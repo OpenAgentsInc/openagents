@@ -13,7 +13,7 @@ import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
 import path from "node:path"
-import { Schema } from "effect"
+import { Clock, Data, Duration, Effect, Exit, FiberMap, Schedule, Schema, Scope } from "effect"
 import { WebSocketServer, type WebSocket } from "ws"
 import {
   LAN_PROTOCOL_VERSION,
@@ -86,6 +86,7 @@ export interface LanDiscoveryOptions {
   readonly pruneIntervalMs?: number | undefined
   readonly includeSelf?: boolean | undefined
   readonly unicastTargets?: ReadonlyArray<string> | undefined
+  readonly now?: (() => number) | undefined
 }
 
 export interface LanHostInfo extends LanWorldBeaconPayload {
@@ -233,6 +234,148 @@ export const createMemoryBlobStore = (): WorldBlobStore => {
   }
 }
 
+class LanHostIoError extends Data.TaggedError("LanHostIoError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const bindUdpSocketEffect = (
+  sock: dgram.Socket,
+  port: number,
+  bindAddress?: string
+): Effect.Effect<void, LanHostIoError> =>
+  Effect.callback<void, LanHostIoError>((resume) => {
+    let settled = false
+    const cleanup = (): void => {
+      sock.off("error", onErr)
+      sock.off("listening", onListening)
+    }
+    const onErr = (err: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new LanHostIoError({ message: err.message, cause: err })))
+    }
+    const onListening = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.void)
+    }
+    sock.once("error", onErr)
+    sock.once("listening", onListening)
+    if (bindAddress) {
+      sock.bind(port, bindAddress)
+    } else {
+      sock.bind(port)
+    }
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+      try {
+        sock.close()
+      } catch (err) {
+        Effect.runFork(
+          Effect.logDebug(
+            `[gamebuilder] UDP socket close on bind interrupt ignored: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
+      }
+    })
+  })
+
+const closeUdpSocketEffect = (sock: dgram.Socket): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      resume(Effect.void)
+    }
+    try {
+      sock.close(done)
+    } catch (err) {
+      Effect.runFork(
+        Effect.logDebug(
+          `[gamebuilder] UDP socket close ignored: ${err instanceof Error ? err.message : String(err)}`
+        )
+      )
+      done()
+    }
+    return Effect.sync(() => {
+      settled = true
+    })
+  })
+
+const listenHttpServerEffect = (
+  server: http.Server,
+  port: number,
+  host: string
+): Effect.Effect<void, LanHostIoError> =>
+  Effect.callback<void, LanHostIoError>((resume) => {
+    let settled = false
+    const cleanup = (): void => {
+      server.off("error", onError)
+      server.off("listening", onListening)
+    }
+    const onError = (err: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new LanHostIoError({ message: err.message, cause: err })))
+    }
+    const onListening = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.void)
+    }
+    server.once("error", onError)
+    server.once("listening", onListening)
+    server.listen(port, host)
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+      try {
+        server.close()
+      } catch (err) {
+        Effect.runFork(
+          Effect.logDebug(
+            `[gamebuilder] LAN HTTP server close on listen interrupt ignored: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
+      }
+    })
+  })
+
+const closeWebSocketServerEffect = (wss: WebSocketServer): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      resume(Effect.void)
+    }
+    wss.close(done)
+    return Effect.sync(() => {
+      settled = true
+    })
+  })
+
+const closeHttpServerEffect = (server: http.Server): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      resume(Effect.void)
+    }
+    server.close(done)
+    return Effect.sync(() => {
+      settled = true
+    })
+  })
+
 /**
  * UDP Multicast / DNS-SD-style LAN Beacon & Peer Discovery Listener.
  *
@@ -251,12 +394,13 @@ export class LanDiscoveryService {
   readonly senderId: string
 
   private readonly unicastTargets: ReadonlyArray<string>
+  private readonly nowFn: () => number
   private readonly advertised = new Map<string, LanWorldBeaconPayload>()
   private readonly peers = new Map<string, LanWorldBeacon>()
   private readonly listeners = new Set<(peers: ReadonlyArray<LanWorldBeacon>) => void>()
   private socket: dgram.Socket | null = null
-  private beaconTimer: ReturnType<typeof setInterval> | null = null
-  private pruneTimer: ReturnType<typeof setInterval> | null = null
+  private loopScope: Scope.Closeable | null = null
+  private loopFibers: FiberMap.FiberMap<string, unknown, never> | null = null
   private fallbackUnsub: (() => void) | null = null
   private mode: LanDiscoveryTransportMode = "stopped"
 
@@ -273,6 +417,7 @@ export class LanDiscoveryService {
     )
     this.includeSelf = options.includeSelf ?? false
     this.unicastTargets = options.unicastTargets ?? []
+    this.nowFn = options.now ?? (() => Date.now())
     this.senderId = `lan_${crypto.randomBytes(6).toString("hex")}`
   }
 
@@ -287,117 +432,153 @@ export class LanDiscoveryService {
     }
   }
 
-  async start(): Promise<void> {
-    if (this.mode !== "stopped") return
+  startEffect(): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      if (self.mode !== "stopped") return
 
-    try {
-      const sock = dgram.createSocket({ type: "udp4", reuseAddr: true })
-      this.socket = sock
+      const bindResult = yield* Effect.gen(function* () {
+        const sock = dgram.createSocket({ type: "udp4", reuseAddr: true })
+        self.socket = sock
 
-      sock.on("error", () => {
-        // Non-fatal socket errors (e.g. EHOSTUNREACH on offline interfaces)
-      })
+        sock.on("error", (err) => {
+          Effect.runFork(
+            Effect.logDebug(`[gamebuilder] LAN UDP socket non-fatal error: ${err.message}`)
+          )
+        })
 
-      sock.on("message", (buf, rinfo) => {
-        this.handleRawDatagram(buf, rinfo.address)
-      })
+        sock.on("message", (buf, rinfo) => {
+          self.handleRawDatagram(buf, rinfo.address)
+        })
 
-      await new Promise<void>((resolve, reject) => {
-        const onErr = (err: Error) => {
-          sock.off("listening", onListening)
-          reject(err)
-        }
-        const onListening = () => {
-          sock.off("error", onErr)
-          resolve()
-        }
-        sock.once("error", onErr)
-        sock.once("listening", onListening)
-        if (this.bindAddress) {
-          sock.bind(this.port, this.bindAddress)
-        } else {
-          sock.bind(this.port)
-        }
-      })
+        yield* bindUdpSocketEffect(sock, self.port, self.bindAddress)
 
-      let multicastOk = false
-      try {
-        sock.setBroadcast(true)
-      } catch {
-        // ignore
-      }
-      try {
-        sock.setMulticastTTL(1)
-        sock.setMulticastLoopback(true)
-        if (this.multicastInterface) {
-          sock.addMembership(this.multicastAddress, this.multicastInterface)
-          sock.setMulticastInterface(this.multicastInterface)
-        } else {
-          try {
-            sock.addMembership(this.multicastAddress)
-          } catch {
-            sock.addMembership(this.multicastAddress, "127.0.0.1")
-            sock.setMulticastInterface("127.0.0.1")
-          }
-        }
-        multicastOk = true
-      } catch {
-        multicastOk = false
-      }
-
-      this.mode = multicastOk ? "udp-multicast" : "udp-unicast"
-    } catch {
-      // Restricted sandbox cannot bind UDP; fall back cleanly to process-local bus.
-      if (this.socket) {
+        let multicastOk = false
         try {
-          this.socket.close()
-        } catch {
-          // ignore
+          sock.setBroadcast(true)
+        } catch (err) {
+          yield* Effect.logDebug(
+            `[gamebuilder] LAN setBroadcast skipped: ${err instanceof Error ? err.message : String(err)}`
+          )
         }
-        this.socket = null
-      }
-      const key = `${this.multicastAddress}:${this.port}`
-      const bus = getFallbackBus(key)
-      const handler: FallbackBusListener = (packet) => {
-        this.handlePacket(packet, "127.0.0.1")
-      }
-      bus.add(handler)
-      this.fallbackUnsub = () => {
-        bus.delete(handler)
-        if (bus.size === 0) fallbackBuses.delete(key)
-      }
-      this.mode = "memory-fallback"
-    }
+        try {
+          sock.setMulticastTTL(1)
+          sock.setMulticastLoopback(true)
+          if (self.multicastInterface) {
+            sock.addMembership(self.multicastAddress, self.multicastInterface)
+            sock.setMulticastInterface(self.multicastInterface)
+          } else {
+            try {
+              sock.addMembership(self.multicastAddress)
+            } catch {
+              sock.addMembership(self.multicastAddress, "127.0.0.1")
+              sock.setMulticastInterface("127.0.0.1")
+            }
+          }
+          multicastOk = true
+        } catch (err) {
+          yield* Effect.logDebug(
+            `[gamebuilder] LAN multicast membership unavailable; falling back to unicast: ${err instanceof Error ? err.message : String(err)}`
+          )
+          multicastOk = false
+        }
 
-    this.beaconTimer = setInterval(() => {
-      this.broadcastAllAdvertised()
-    }, this.beaconIntervalMs)
-    this.beaconTimer.unref?.()
+        return multicastOk ? ("udp-multicast" as const) : ("udp-unicast" as const)
+      }).pipe(
+        Effect.catch((err) =>
+          Effect.gen(function* () {
+            yield* Effect.logDebug(
+              `[gamebuilder] LAN UDP bind unavailable (${err.message}); using memory fallback bus`
+            )
+            if (self.socket) {
+              const oldSock = self.socket
+              self.socket = null
+              yield* closeUdpSocketEffect(oldSock)
+            }
+            const key = `${self.multicastAddress}:${self.port}`
+            const bus = getFallbackBus(key)
+            const handler: FallbackBusListener = (packet) => {
+              self.handlePacket(packet, "127.0.0.1")
+            }
+            bus.add(handler)
+            self.fallbackUnsub = () => {
+              bus.delete(handler)
+              if (bus.size === 0) fallbackBuses.delete(key)
+            }
+            return "memory-fallback" as const
+          })
+        )
+      )
 
-    this.pruneTimer = setInterval(() => {
-      this.pruneStale()
-    }, this.pruneIntervalMs)
-    this.pruneTimer.unref?.()
+      self.mode = bindResult
 
-    if (this.advertised.size > 0) {
-      this.broadcastAllAdvertised()
-    }
-    this.sendQuery()
+      const loopScope = yield* Scope.make()
+      const loopFibers = yield* FiberMap.make<string, unknown, never>().pipe(
+        Scope.provide(loopScope)
+      )
+      self.loopScope = loopScope
+      self.loopFibers = loopFibers
+
+      const beaconInterval = Duration.millis(self.beaconIntervalMs)
+      const pruneInterval = Duration.millis(self.pruneIntervalMs)
+
+      yield* FiberMap.run(
+        loopFibers,
+        "beacon",
+        Effect.sleep(beaconInterval).pipe(
+          Effect.andThen(
+            Effect.repeat(
+              Effect.gen(function* () {
+                const nowMs = yield* Clock.currentTimeMillis
+                self.broadcastAllAdvertised(nowMs)
+              }),
+              Schedule.spaced(beaconInterval)
+            )
+          )
+        )
+      )
+
+      yield* FiberMap.run(
+        loopFibers,
+        "prune",
+        Effect.sleep(pruneInterval).pipe(
+          Effect.andThen(
+            Effect.repeat(
+              Effect.gen(function* () {
+                const nowMs = yield* Clock.currentTimeMillis
+                self.pruneStale(nowMs)
+              }),
+              Schedule.spaced(pruneInterval)
+            )
+          )
+        )
+      )
+
+      const nowMs = yield* Clock.currentTimeMillis
+      if (self.advertised.size > 0) {
+        self.broadcastAllAdvertised(nowMs)
+      }
+      self.sendQuery(nowMs)
+    })
   }
 
-  advertise(beacon: LanWorldBeaconPayload): void {
+  async start(): Promise<void> {
+    await Effect.runPromise(this.startEffect())
+  }
+
+  advertise(beacon: LanWorldBeaconPayload, nowMs = this.nowFn()): void {
     const validated = Schema.decodeUnknownSync(LanWorldBeaconPayloadSchema)(beacon)
     this.advertised.set(validated.worldId, validated)
     if (this.includeSelf) {
-      this.peers.set(validated.worldId, { ...validated, lastSeenMs: Date.now() })
-      this.emitChange()
+      this.peers.set(validated.worldId, { ...validated, lastSeenMs: nowMs })
+      this.emitChange(nowMs)
     }
     if (this.mode !== "stopped") {
       this.sendPacket({
         service: LAN_DISCOVERY_SERVICE_TYPE,
         kind: "announce",
         senderId: this.senderId,
-        sentAtMs: Date.now(),
+        sentAtMs: nowMs,
         world: validated
       })
     }
@@ -412,35 +593,35 @@ export class LanDiscoveryService {
     this.advertise({ ...existing, ...patch, worldId })
   }
 
-  unadvertise(worldId: string, sendBye = true): void {
+  unadvertise(worldId: string, sendBye = true, nowMs = this.nowFn()): void {
     const existing = this.advertised.get(worldId)
     if (!existing) return
     this.advertised.delete(worldId)
     if (this.includeSelf && this.peers.delete(worldId)) {
-      this.emitChange()
+      this.emitChange(nowMs)
     }
     if (sendBye && this.mode !== "stopped") {
       this.sendPacket({
         service: LAN_DISCOVERY_SERVICE_TYPE,
         kind: "bye",
         senderId: this.senderId,
-        sentAtMs: Date.now(),
+        sentAtMs: nowMs,
         world: existing
       })
     }
   }
 
-  sendQuery(): void {
+  sendQuery(nowMs = this.nowFn()): void {
     if (this.mode === "stopped") return
     this.sendPacket({
       service: LAN_DISCOVERY_SERVICE_TYPE,
       kind: "query",
       senderId: this.senderId,
-      sentAtMs: Date.now()
+      sentAtMs: nowMs
     })
   }
 
-  pruneStale(nowMs = Date.now()): number {
+  pruneStale(nowMs = this.nowFn()): number {
     let removed = 0
     for (const [worldId, peer] of this.peers.entries()) {
       if (this.includeSelf && this.advertised.has(worldId)) continue
@@ -449,66 +630,70 @@ export class LanDiscoveryService {
         removed += 1
       }
     }
-    if (removed > 0) this.emitChange()
+    if (removed > 0) this.emitChange(nowMs)
     return removed
   }
 
-  listPeers(nowMs = Date.now()): ReadonlyArray<LanWorldBeacon> {
+  listPeers(nowMs = this.nowFn()): ReadonlyArray<LanWorldBeacon> {
     this.pruneStale(nowMs)
     return Array.from(this.peers.values()).sort((a, b) => b.lastSeenMs - a.lastSeenMs)
   }
 
-  async stop(options: { readonly sendBye?: boolean | undefined } = {}): Promise<void> {
-    if (this.mode === "stopped") return
-    const shouldSendBye = options.sendBye ?? true
+  stopEffect(options: { readonly sendBye?: boolean | undefined } = {}): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      if (self.mode === "stopped") return
+      const shouldSendBye = options.sendBye ?? true
+      const nowMs = yield* Clock.currentTimeMillis
 
-    if (shouldSendBye) {
-      for (const world of this.advertised.values()) {
-        this.sendPacket({
-          service: LAN_DISCOVERY_SERVICE_TYPE,
-          kind: "bye",
-          senderId: this.senderId,
-          sentAtMs: Date.now(),
-          world
-        })
-      }
-    }
-
-    if (this.beaconTimer) {
-      clearInterval(this.beaconTimer)
-      this.beaconTimer = null
-    }
-    if (this.pruneTimer) {
-      clearInterval(this.pruneTimer)
-      this.pruneTimer = null
-    }
-    if (this.fallbackUnsub) {
-      this.fallbackUnsub()
-      this.fallbackUnsub = null
-    }
-
-    const sock = this.socket
-    this.socket = null
-    this.mode = "stopped"
-
-    if (sock) {
-      await new Promise<void>((resolve) => {
-        try {
-          sock.close(() => resolve())
-        } catch {
-          resolve()
+      if (shouldSendBye) {
+        for (const world of self.advertised.values()) {
+          self.sendPacket({
+            service: LAN_DISCOVERY_SERVICE_TYPE,
+            kind: "bye",
+            senderId: self.senderId,
+            sentAtMs: nowMs,
+            world
+          })
         }
-      })
-    }
+      }
+
+      const fibers = self.loopFibers
+      self.loopFibers = null
+      if (fibers) {
+        yield* FiberMap.clear(fibers)
+      }
+      const scope = self.loopScope
+      self.loopScope = null
+      if (scope) {
+        yield* Scope.close(scope, Exit.void)
+      }
+      if (self.fallbackUnsub) {
+        self.fallbackUnsub()
+        self.fallbackUnsub = null
+      }
+
+      const sock = self.socket
+      self.socket = null
+      self.mode = "stopped"
+
+      if (sock) {
+        yield* closeUdpSocketEffect(sock)
+      }
+    })
   }
 
-  private broadcastAllAdvertised(): void {
+  async stop(options: { readonly sendBye?: boolean | undefined } = {}): Promise<void> {
+    await Effect.runPromise(this.stopEffect(options))
+  }
+
+  private broadcastAllAdvertised(nowMs = this.nowFn()): void {
     for (const world of this.advertised.values()) {
       this.sendPacket({
         service: LAN_DISCOVERY_SERVICE_TYPE,
         kind: "announce",
         senderId: this.senderId,
-        sentAtMs: Date.now(),
+        sentAtMs: nowMs,
         world
       })
     }
@@ -522,8 +707,12 @@ export class LanDiscoveryService {
       for (const listener of bus) {
         try {
           listener(packet)
-        } catch {
-          // ignore
+        } catch (err) {
+          Effect.runFork(
+            Effect.logDebug(
+              `[gamebuilder] LAN fallback bus listener error: ${err instanceof Error ? err.message : String(err)}`
+            )
+          )
         }
       }
       return
@@ -544,8 +733,12 @@ export class LanDiscoveryService {
     for (const addr of targets) {
       try {
         this.socket.send(payload, 0, payload.byteLength, this.port, addr)
-      } catch {
-        // ignore transient send errors on offline interfaces
+      } catch (err) {
+        Effect.runFork(
+          Effect.logDebug(
+            `[gamebuilder] LAN UDP send(${addr}) failed: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
       }
     }
   }
@@ -555,8 +748,12 @@ export class LanDiscoveryService {
       const raw = JSON.parse(buf.toString("utf8")) as unknown
       const packet = Schema.decodeUnknownSync(LanBeaconPacketSchema)(raw)
       this.handlePacket(packet, sourceAddress)
-    } catch {
-      // Ignore unrelated or malformed datagrams on the UDP port
+    } catch (err) {
+      Effect.runFork(
+        Effect.logDebug(
+          `[gamebuilder] ignored malformed LAN datagram from ${sourceAddress}: ${err instanceof Error ? err.message : String(err)}`
+        )
+      )
     }
   }
 
@@ -565,7 +762,7 @@ export class LanDiscoveryService {
 
     if (packet.kind === "query") {
       if (this.advertised.size > 0 && packet.senderId !== this.senderId) {
-        this.broadcastAllAdvertised()
+        this.broadcastAllAdvertised(packet.sentAtMs)
       }
       return
     }
@@ -574,26 +771,31 @@ export class LanDiscoveryService {
 
     if (packet.kind === "bye") {
       if (this.peers.delete(packet.world.worldId)) {
-        this.emitChange()
+        this.emitChange(packet.sentAtMs)
       }
       return
     }
 
+    const seenMs = Number.isFinite(packet.sentAtMs) ? packet.sentAtMs : this.nowFn()
     this.peers.set(packet.world.worldId, {
       ...packet.world,
-      lastSeenMs: Date.now(),
+      lastSeenMs: seenMs,
       sourceAddress
     })
-    this.emitChange()
+    this.emitChange(seenMs)
   }
 
-  private emitChange(): void {
-    const snapshot = this.listPeers()
+  private emitChange(nowMs = this.nowFn()): void {
+    const snapshot = this.listPeers(nowMs)
     for (const listener of this.listeners) {
       try {
         listener(snapshot)
-      } catch {
-        // ignore listener errors
+      } catch (err) {
+        Effect.runFork(
+          Effect.logDebug(
+            `[gamebuilder] LAN peer listener error: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
       }
     }
   }
@@ -1000,10 +1202,7 @@ export const startLanWorldHost = async (
   const bindHost = options.host ?? "0.0.0.0"
   const bindPort = options.port ?? 0
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(bindPort, bindHost, () => resolve())
-  })
+  await Effect.runPromise(listenHttpServerEffect(server, bindPort, bindHost))
 
   const addr = server.address()
   actualPort = typeof addr === "object" && addr ? addr.port : bindPort
@@ -1053,9 +1252,9 @@ export const startLanWorldHost = async (
         await ownedDiscovery.stop({ sendBye: true })
       }
       await manager.drainAll()
-      await new Promise<void>((resolve) => wss.close(() => resolve()))
+      await Effect.runPromise(closeWebSocketServerEffect(wss))
       server.closeAllConnections?.()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await Effect.runPromise(closeHttpServerEffect(server))
       await db.close()
     }
   }

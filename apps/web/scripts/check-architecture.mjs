@@ -861,7 +861,6 @@ export const MAX_NEW_TEST_FILE_LINES = 2000
  * and never raise them. Any new file exceeding the ceiling fails `check:arch`.
  */
 export const LEGACY_FILE_LINE_RATCHET = {
-  "apps/web/public/desktop-host-bridge.mjs": 13000,
   "apps/web/src/client/App.ts": 1860,
   "apps/web/src/tests/OpenAgentsApp.test.ts": 5938,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
@@ -872,7 +871,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/confect/projectWorkspace.impl.ts": 3566,
   "apps/web/src/server/AgentReadyData.ts": 2924,
   "apps/web/src/sandbox/workspace.ts": 3135,
-  "apps/web/public/openagents-mcp.mjs": 2980,
   "apps/web/src/sandbox/providers.ts": 2965,
   "packages/effect-3d/src/prefabs/tensor-viz.ts": 2964,
   "apps/web/src/client/pages/SettingsPage.ts": 2530,
@@ -952,12 +950,19 @@ async function walkRatchetFiles(dir) {
   return out
 }
 
+// Generated Vite/Rolldown standalone bundles (sources live in apps/web/src/standalone/ under the 1,500-line ceiling).
+const GENERATED_STANDALONE_BUNDLES = new Set([
+  "apps/web/public/desktop-host-bridge.mjs",
+  "apps/web/public/openagents-mcp.mjs"
+])
+
 export async function auditMonolithRatchetAndDuplicateScripts(monorepoRoot) {
   const violations = []
   for (const top of ["apps", "packages"]) {
     const files = await walkRatchetFiles(path.join(monorepoRoot, top))
     for (const abs of files) {
       const rel = path.relative(monorepoRoot, abs).replaceAll(path.sep, "/")
+      if (GENERATED_STANDALONE_BUNDLES.has(rel)) continue
       const content = await fs.readFile(abs, "utf8")
       const lineCount = content.length === 0 ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0)
       const isTest = rel.endsWith(".test.ts") || rel.endsWith(".spec.ts")

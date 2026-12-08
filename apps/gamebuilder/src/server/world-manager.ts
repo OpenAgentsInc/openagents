@@ -97,10 +97,7 @@ export interface WorldSseEvent {
 }
 
 const logWorldDebug = (op: string, err: unknown): void => {
-  if (process.env["OA_GAMEBUILDER_DEBUG"] === "1") {
-    const msg = err instanceof Error ? err.message : String(err)
-    console.debug(`[gamebuilder] ${op}: ${msg}`)
-  }
+  Effect.runFork(Effect.logDebug(`[gamebuilder] ${op}: ${err instanceof Error ? err.message : String(err)}`))
 }
 
 export class WorldManager {
@@ -158,6 +155,14 @@ export class WorldManager {
     this.worldLoops = this.effectRuntime.runSync(
       FiberMap.make<string, unknown, never>().pipe(Scope.provide(this.managerScope))
     )
+  }
+
+  private runNonFatal<A>(op: string, task: () => Promise<A>, fallback: A): Promise<A> {
+    const eff = Effect.tryPromise({
+      try: task,
+      catch: (err) => (err instanceof Error ? err.message : String(err))
+    }).pipe(Effect.catch((msg) => Effect.logDebug(`[gamebuilder] ${op}: ${msg}`).pipe(Effect.as(fallback))))
+    return this.runtimeDisposed ? Effect.runPromise(eff) : this.effectRuntime.runPromise(eff)
   }
 
   /** Reactive Effect `PubSub` stream of SSE events (optionally filtered by channelKey) (#14509). */
@@ -269,11 +274,9 @@ export class WorldManager {
     const saved = await this.blobs.saveSnapshot(snap)
     await this.db.upsertWorld(snap, saved.snapshotKey)
     if (preMigrationBackup) {
-      await this.backups
-        .createBackup(preMigrationBackup.migrated, "pre_migration", this.now(), preMigrationBackup.raw)
-        .catch(() => undefined)
+      await this.runNonFatal("publish.preMigrationBackup", () => this.backups.createBackup(preMigrationBackup.migrated, "pre_migration", this.now(), preMigrationBackup.raw), undefined)
     }
-    await this.backups.maybeCreateRollingBackups(snap, this.now()).catch(() => undefined)
+    await this.runNonFatal("publish.rollingBackups", () => this.backups.maybeCreateRollingBackups(snap, this.now()), undefined)
 
     const existing = this.activeWorlds.get(snap.manifest.worldId)
     if (existing) {
@@ -367,9 +370,7 @@ export class WorldManager {
 
     const migrated = migrateWorldSnapshot(raw)
     if (migrated.report.migrated) {
-      await this.backups
-        .createBackup(migrated.snapshot, "pre_migration", this.now(), raw)
-        .catch(() => undefined)
+      await this.runNonFatal("load.preMigrationBackup", () => this.backups.createBackup(migrated.snapshot, "pre_migration", this.now(), raw), undefined)
     }
     const state = fromWorldSnapshot(migrated.snapshot)
 
@@ -743,10 +744,11 @@ export class WorldManager {
     if (outcome.ok) {
       runtime.dirty = true
       if (outcome.auditEntry) {
-        await this.db.appendAuditEntry(worldId, outcome.auditEntry).catch(() => undefined)
+        const entry = outcome.auditEntry
+        await this.runNonFatal("command.appendAudit", () => this.db.appendAuditEntry(worldId, entry), undefined)
       }
       if (cmd.kind === "BanActor" || cmd.kind === "UndoActorActions") {
-        await this.db.syncAuditUndoneFlags(worldId, runtime.state.auditLog).catch(() => undefined)
+        await this.runNonFatal("command.syncAuditUndone", () => this.db.syncAuditUndoneFlags(worldId, runtime.state.auditLog), undefined)
       }
 
       let kickedList = Array.from(outcome.kickedActors ?? [])
@@ -861,7 +863,7 @@ export class WorldManager {
     runtime.lastActivityMs = Date.now()
     for (const entry of nextState.auditLog) {
       if (entry.seq >= prevNextSeq) {
-        await this.db.appendAuditEntry(worldId, entry).catch(() => undefined)
+        await this.runNonFatal("moderation.appendAudit", () => this.db.appendAuditEntry(worldId, entry), undefined)
       }
     }
     const snap = toWorldSnapshot(runtime.state)
@@ -876,7 +878,7 @@ export class WorldManager {
     requestId: string,
     filter: { readonly targetId?: string | undefined; readonly actorId?: string | undefined }
   ): Promise<void> {
-    const dbRows = await this.db.queryAuditLog(worldId, { ...filter, limit: 50 }).catch(() => [])
+    const dbRows = await this.runNonFatal("auditQuery.db", () => this.db.queryAuditLog(worldId, { ...filter, limit: 50 }), [])
     if (dbRows.length > 0) {
       this.sendWs(ws, { type: "AuditResult", requestId, entries: dbRows })
       return
@@ -1149,7 +1151,8 @@ export class WorldManager {
     runtime.state = closed.state
     runtime.dirty = true
     if (closed.auditEntry) {
-      await this.db.appendAuditEntry(worldId, closed.auditEntry).catch(() => undefined)
+      const entry = closed.auditEntry
+      await this.runNonFatal("closeWindow.appendAudit", () => this.db.appendAuditEntry(worldId, entry), undefined)
     }
 
     for (const targetId of closed.kickedActors) {
@@ -1208,7 +1211,9 @@ export class WorldManager {
       runtime.dirty = false
       runtime.lastFlushMs = Date.now()
     } catch (err) {
-      console.error(`[gamebuilder] flush failed for ${runtime.worldId}:`, err)
+      const logEff = Effect.logError(`[gamebuilder] flush failed for ${runtime.worldId}: ${err instanceof Error ? err.message : String(err)}`)
+      if (this.runtimeDisposed) Effect.runFork(logEff)
+      else this.effectRuntime.runFork(logEff)
     }
   }
 
@@ -1342,10 +1347,10 @@ export class WorldManager {
       })
       const savedClone = await this.blobs.saveSnapshot(cloned.clonedSnapshot)
       await this.db.upsertWorld(cloned.clonedSnapshot, savedClone.snapshotKey)
-      await this.db.appendAuditEntry(newWorldId, cloned.cloneAuditEntry).catch(() => undefined)
+      await this.runNonFatal("clone.appendCloneAudit", () => this.db.appendAuditEntry(newWorldId, cloned.cloneAuditEntry), undefined)
       await this.backups.createBackup(cloned.clonedSnapshot, "manual", nowMs)
 
-      await this.db.appendAuditEntry(worldId, cloned.sourceAuditEntry).catch(() => undefined)
+      await this.runNonFatal("clone.appendSourceAudit", () => this.db.appendAuditEntry(worldId, cloned.sourceAuditEntry), undefined)
       const updatedSourceSnap = toWorldSnapshot(cloned.sourceStateUpdated)
       await this.db.upsertWorld(updatedSourceSnap)
       if (active) {
@@ -1388,7 +1393,7 @@ export class WorldManager {
 
     const saved = await this.blobs.saveSnapshot(restored.snapshot)
     await this.db.upsertWorld(restored.snapshot, saved.snapshotKey)
-    await this.db.appendAuditEntry(worldId, restored.auditEntry).catch(() => undefined)
+    await this.runNonFatal("restore.appendAudit", () => this.db.appendAuditEntry(worldId, restored.auditEntry), undefined)
 
     if (active) {
       active.state = restored.state

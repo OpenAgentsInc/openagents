@@ -3,6 +3,7 @@ import type { ChildProcess } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
+import { Data, Deferred, Duration, Effect, Exit, Fiber, Option } from "effect"
 import { asObj, errStatus, isObj, type UnknownRecord } from "./bridge-types.ts"
 import { activeDesktopBridgePorts, redactDesktopSecrets } from "./constants-and-env.ts"
 import {
@@ -126,6 +127,120 @@ type UpstreamExecutionMode =
   | "google_chat_translate"
   | "google_chat_json"
 
+class DesktopLoopbackError extends Data.TaggedError("DesktopLoopbackError")<{
+  readonly message: string
+  readonly status?: number | undefined
+  readonly cause?: unknown
+}> {}
+
+const readJsonBodyEffect = (
+  req: http.IncomingMessage,
+  limitBytes: number
+): Effect.Effect<Buffer<ArrayBuffer>, DesktopLoopbackError> =>
+  Effect.callback<Buffer<ArrayBuffer>, DesktopLoopbackError>((resume) => {
+    const chunks: Array<Buffer> = []
+    let total = 0
+    let settled = false
+    const cleanup = (): void => {
+      req.off("data", onData)
+      req.off("end", onEnd)
+      req.off("error", onError)
+      req.off("aborted", onAborted)
+    }
+    const onData = (c: Buffer | string): void => {
+      if (settled) return
+      const buf = Buffer.isBuffer(c) ? c : Buffer.from(c)
+      total += buf.length
+      if (total > limitBytes) {
+        settled = true
+        cleanup()
+        req.pause()
+        resume(Effect.fail(new DesktopLoopbackError({ message: "Body too large", status: 413 })))
+        return
+      }
+      chunks.push(buf)
+    }
+    const onEnd = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.succeed(Buffer.concat(chunks)))
+    }
+    const onError = (err: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new DesktopLoopbackError({ message: err.message, cause: err })))
+    }
+    const onAborted = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new DesktopLoopbackError({ message: "Request aborted", status: 499 })))
+    }
+    req.on("data", onData)
+    req.once("end", onEnd)
+    req.once("error", onError)
+    req.once("aborted", onAborted)
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+    })
+  })
+
+const listenLoopbackServerEffect = (
+  server: http.Server
+): Effect.Effect<void, DesktopLoopbackError> =>
+  Effect.callback<void, DesktopLoopbackError>((resume) => {
+    let settled = false
+    const cleanup = (): void => {
+      server.off("error", onError)
+      server.off("listening", onListening)
+    }
+    const onError = (err: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new DesktopLoopbackError({ message: err.message, cause: err })))
+    }
+    const onListening = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.void)
+    }
+    server.once("error", onError)
+    server.once("listening", onListening)
+    server.listen(0, "127.0.0.1")
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+      try {
+        server.close()
+      } catch (err) {
+        Effect.runFork(
+          Effect.logDebug(
+            `[desktop-bridge] loopback server close on listen interrupt ignored: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
+      }
+    })
+  })
+
+const closeLoopbackServerEffect = (server: http.Server): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    let settled = false
+    const onClose = (): void => {
+      if (settled) return
+      settled = true
+      resume(Effect.void)
+    }
+    server.close(onClose)
+    return Effect.sync(() => {
+      settled = true
+    })
+  })
+
 export const createDesktopLoopbackProviderServer = async ({
   origin = "",
   token = "",
@@ -144,22 +259,7 @@ export const createDesktopLoopbackProviderServer = async ({
   let bindEpoch = 0
 
   const readJsonBody = (req: http.IncomingMessage, limitBytes: number): Promise<Buffer<ArrayBuffer>> =>
-    new Promise((resolve, reject) => {
-      const chunks: Array<Buffer> = []
-      let total = 0
-      req.on("data", (c: Buffer | string) => {
-        const buf = Buffer.isBuffer(c) ? c : Buffer.from(c)
-        total += buf.length
-        if (total > limitBytes) {
-          req.pause()
-          reject(Object.assign(new Error("Body too large"), { status: 413 }))
-          return
-        }
-        chunks.push(buf)
-      })
-      req.on("end", () => resolve(Buffer.concat(chunks)))
-      req.on("error", reject)
-    })
+    Effect.runPromise(readJsonBodyEffect(req, limitBytes))
 
   const sendJsonRes = (res: http.ServerResponse, status: number, body: unknown): void => {
     if (res.headersSent || res.writableEnded) {
@@ -711,8 +811,12 @@ export const createDesktopLoopbackProviderServer = async ({
           if (limit) {
             try {
               await onUsageLimit?.(limit)
-            } catch {
-              // non-fatal callback error
+            } catch (err) {
+              Effect.runFork(
+                Effect.logDebug(
+                  `[desktop-bridge] onUsageLimit callback failed: ${err instanceof Error ? err.message : String(err)}`
+                )
+              )
             }
             const msgWithReset =
               limit.resetAtMs !== undefined && !limit.message.includes("reset_at_ms=")
@@ -834,10 +938,7 @@ export const createDesktopLoopbackProviderServer = async ({
     })
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => resolve())
-  })
+  await Effect.runPromise(listenLoopbackServerEffect(server))
   const addr = server.address()
   const port = typeof addr === "object" && addr ? addr.port : 0
   if (port > 0) activeDesktopBridgePorts.add(port)
@@ -859,7 +960,7 @@ export const createDesktopLoopbackProviderServer = async ({
       bindEpoch += 1
       credCache.clear()
       if (port > 0) activeDesktopBridgePorts.delete(port)
-      await new Promise<void>((resolve) => server.close(() => resolve()))
+      await Effect.runPromise(closeLoopbackServerEffect(server))
     }
   }
 }
@@ -1005,48 +1106,71 @@ export const safeDesktopUnlink = (targetPath: string | null | undefined): void =
   if (!targetPath) return
   try {
     fs.rmSync(targetPath, { recursive: true, force: true })
-  } catch {
-    // ignore cleanup error
+  } catch (err) {
+    Effect.runFork(
+      Effect.logDebug(
+        `[desktop-bridge] safeDesktopUnlink(${targetPath}) ignored: ${err instanceof Error ? err.message : String(err)}`
+      )
+    )
   }
 }
+
+const sendChildSignalEffect = (child: ChildProcess, sig: NodeJS.Signals): Effect.Effect<void> =>
+  Effect.try({
+    try: () => {
+      if (child.exitCode === null && child.signalCode === null) {
+        child.kill(sig)
+      }
+    },
+    catch: (err) => (err instanceof Error ? err.message : String(err))
+  }).pipe(
+    Effect.catch((reason) =>
+      Effect.logDebug(`[desktop-bridge] child.kill(${sig}) ignored: ${reason}`)
+    )
+  )
+
+export const killDesktopChildGracefullyEffect = (
+  child: ChildProcess | null | undefined
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    if (!child || child.exitCode !== null || child.signalCode !== null) return
+    yield* sendChildSignalEffect(child, "SIGINT")
+
+    const escalationFiber = yield* Effect.forkChild(
+      Effect.sleep(Duration.millis(250)).pipe(
+        Effect.andThen(sendChildSignalEffect(child, "SIGTERM")),
+        Effect.andThen(Effect.sleep(Duration.millis(1_250))),
+        Effect.andThen(sendChildSignalEffect(child, "SIGKILL"))
+      )
+    )
+
+    yield* Effect.callback<void>((resume) => {
+      if (child.exitCode !== null || child.signalCode !== null) {
+        resume(Effect.void)
+        return Effect.void
+      }
+      let settled = false
+      const onExit = (): void => {
+        if (settled) return
+        settled = true
+        child.off("exit", onExit)
+        resume(Effect.void)
+      }
+      child.once("exit", onExit)
+      return Effect.sync(() => {
+        settled = true
+        child.off("exit", onExit)
+      })
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(2_000)),
+      Effect.asVoid,
+      Effect.ensuring(Fiber.interrupt(escalationFiber))
+    )
+  })
 
 export const killDesktopChildGracefully = (child: ChildProcess | null | undefined): void => {
   if (!child || child.exitCode !== null || child.signalCode !== null) return
-  try {
-    child.kill("SIGINT")
-  } catch {
-    // ignore
-  }
-  const termTimer = setTimeout(() => {
-    if (child.exitCode === null && child.signalCode === null) {
-      try {
-        child.kill("SIGTERM")
-      } catch {
-        // ignore
-      }
-    }
-  }, 250)
-  if (typeof termTimer.unref === "function") termTimer.unref()
-  const killTimer = setTimeout(() => {
-    if (child.exitCode === null && child.signalCode === null) {
-      try {
-        child.kill("SIGKILL")
-      } catch {
-        // ignore
-      }
-    }
-  }, 1500)
-  if (typeof killTimer.unref === "function") killTimer.unref()
-  child.once("exit", () => {
-    clearTimeout(termTimer)
-    clearTimeout(killTimer)
-  })
-}
-
-interface PendingJsonRpcEntry {
-  readonly resolve: (value: UnknownRecord) => void
-  readonly reject: (reason?: unknown) => void
-  readonly timer: ReturnType<typeof setTimeout>
+  Effect.runFork(killDesktopChildGracefullyEffect(child))
 }
 
 export const createDesktopJsonRpcLineTransport = (
@@ -1055,7 +1179,7 @@ export const createDesktopJsonRpcLineTransport = (
   timeoutMs = 30_000
 ): DesktopJsonRpcLineTransport => {
   let nextId = 1
-  const pending = new Map<number, PendingJsonRpcEntry>()
+  const pending = new Map<number, Deferred.Deferred<UnknownRecord, DesktopLoopbackError>>()
 
   const writeJson = (payload: unknown): void => {
     if (!child.stdin || child.stdin.destroyed || !child.stdin.writable) return
@@ -1074,15 +1198,18 @@ export const createDesktopJsonRpcLineTransport = (
           const entry = pending.get(id)
           if (entry) {
             pending.delete(id)
-            clearTimeout(entry.timer)
-            entry.resolve(parsed)
+            Deferred.doneUnsafe(entry, Exit.succeed(parsed))
             return
           }
         }
         onIncoming(parsed)
       }
-    } catch {
-      // ignore non-json stdout noise
+    } catch (err) {
+      Effect.runFork(
+        Effect.logDebug(
+          `[desktop-bridge] ignored non-json JSON-RPC stdout line: ${err instanceof Error ? err.message : String(err)}`
+        )
+      )
     }
   }
 
@@ -1111,33 +1238,59 @@ export const createDesktopJsonRpcLineTransport = (
 
   const failAllPending = (reason: string): void => {
     for (const [id, entry] of pending.entries()) {
-      clearTimeout(entry.timer)
       pending.delete(id)
-      entry.reject(new Error(reason))
+      Deferred.doneUnsafe(entry, Exit.fail(new DesktopLoopbackError({ message: reason })))
     }
   }
 
+  const sendRequestEffect = (
+    method: string,
+    params?: unknown
+  ): Effect.Effect<UnknownRecord, DesktopLoopbackError> =>
+    Effect.gen(function* () {
+      if (
+        child.killed ||
+        child.exitCode !== null ||
+        !child.stdin ||
+        child.stdin.destroyed ||
+        !child.stdin.writable
+      ) {
+        return yield* Effect.fail(
+          new DesktopLoopbackError({
+            message: `Cannot send JSON-RPC "${method}": process stdin is closed`
+          })
+        )
+      }
+      const id = nextId++
+      const deferred = yield* Deferred.make<UnknownRecord, DesktopLoopbackError>()
+      pending.set(id, deferred)
+      writeJson({
+        jsonrpc: "2.0",
+        id,
+        method,
+        ...(params !== undefined ? { params } : {})
+      })
+      const timed = yield* Deferred.await(deferred).pipe(
+        Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
+        Effect.ensuring(
+          Effect.sync(() => {
+            pending.delete(id)
+          })
+        )
+      )
+      if (Option.isNone(timed)) {
+        return yield* Effect.fail(
+          new DesktopLoopbackError({
+            message: `JSON-RPC "${method}" timed out after ${timeoutMs}ms`
+          })
+        )
+      }
+      return timed.value
+    })
+
   return {
     sendRequest: (method: string, params?: unknown): Promise<UnknownRecord> =>
-      new Promise((resolve, reject) => {
-        if (child.killed || child.exitCode !== null || !child.stdin || child.stdin.destroyed || !child.stdin.writable) {
-          reject(new Error(`Cannot send JSON-RPC "${method}": process stdin is closed`))
-          return
-        }
-        const id = nextId++
-        const timer = setTimeout(() => {
-          pending.delete(id)
-          reject(new Error(`JSON-RPC "${method}" timed out after ${timeoutMs}ms`))
-        }, timeoutMs)
-        if (typeof timer.unref === "function") timer.unref()
-        pending.set(id, { resolve, reject, timer })
-        writeJson({
-          jsonrpc: "2.0",
-          id,
-          method,
-          ...(params !== undefined ? { params } : {})
-        })
-      }),
+      Effect.runPromise(sendRequestEffect(method, params)),
     sendNotification: (method: string, params?: unknown): void => {
       writeJson({
         jsonrpc: "2.0",

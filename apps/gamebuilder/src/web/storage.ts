@@ -5,6 +5,7 @@
  * - Client-side `.e3dworld.zip` export & offline drag-and-drop import
  */
 
+import { Data, Effect } from "effect"
 import {
   decodeE3dWorldZip,
   encodeE3dWorldZip,
@@ -28,13 +29,31 @@ export interface GuestDeviceIdentity {
   readonly createdAtMs: number
 }
 
-const openDb = (): Promise<IDBDatabase> =>
-  new Promise((resolve, reject) => {
+class GameBuilderStorageError extends Data.TaggedError("GameBuilderStorageError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toStorageError = (err: unknown, fallback: string): GameBuilderStorageError =>
+  new GameBuilderStorageError({
+    message: err instanceof Error ? err.message : err ? String(err) : fallback,
+    cause: err
+  })
+
+const openDbEffect = (): Effect.Effect<IDBDatabase, GameBuilderStorageError> =>
+  Effect.callback<IDBDatabase, GameBuilderStorageError>((resume) => {
     if (typeof indexedDB === "undefined") {
-      reject(new Error("IndexedDB unavailable"))
-      return
+      resume(Effect.fail(new GameBuilderStorageError({ message: "IndexedDB unavailable" })))
+      return Effect.void
     }
+    let settled = false
+    let openedDb: IDBDatabase | null = null
     const req = indexedDB.open(DB_NAME, 1)
+    const cleanup = (): void => {
+      req.onupgradeneeded = null
+      req.onsuccess = null
+      req.onerror = null
+    }
     req.onupgradeneeded = () => {
       const db = req.result
       if (!db.objectStoreNames.contains(STORE_WORLDS)) {
@@ -44,64 +63,269 @@ const openDb = (): Promise<IDBDatabase> =>
         db.createObjectStore(STORE_META, { keyPath: "key" })
       }
     }
-    req.onsuccess = () => resolve(req.result)
-    req.onerror = () => reject(req.error ?? new Error("IndexedDB open error"))
+    req.onsuccess = () => {
+      if (settled) {
+        req.result.close()
+        return
+      }
+      settled = true
+      openedDb = req.result
+      cleanup()
+      resume(Effect.succeed(req.result))
+    }
+    req.onerror = () => {
+      if (settled) return
+      settled = true
+      const err = req.error
+      cleanup()
+      resume(Effect.fail(toStorageError(err, "IndexedDB open error")))
+    }
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+      openedDb?.close()
+    })
   })
 
-const idbGet = async <T>(storeName: string, key: string): Promise<T | null> => {
-  try {
-    const db = await openDb()
-    return await new Promise<T | null>((resolve, reject) => {
+const withIdbEffect = <A>(
+  use: (db: IDBDatabase) => Effect.Effect<A, GameBuilderStorageError>
+): Effect.Effect<A, GameBuilderStorageError> =>
+  Effect.acquireUseRelease(openDbEffect(), use, (db) =>
+    Effect.sync(() => {
+      db.close()
+    })
+  )
+
+const idbGetEffect = <T>(storeName: string, key: string): Effect.Effect<T | null> =>
+  withIdbEffect((db) =>
+    Effect.callback<T | null, GameBuilderStorageError>((resume) => {
+      let settled = false
       const tx = db.transaction(storeName, "readonly")
       const req = tx.objectStore(storeName).get(key)
-      req.onsuccess = () => resolve((req.result as T | undefined) ?? null)
-      req.onerror = () => reject(req.error)
+      const cleanup = (): void => {
+        req.onsuccess = null
+        req.onerror = null
+      }
+      req.onsuccess = () => {
+        if (settled) return
+        settled = true
+        const val = (req.result as T | undefined) ?? null
+        cleanup()
+        resume(Effect.succeed(val))
+      }
+      req.onerror = () => {
+        if (settled) return
+        settled = true
+        const err = req.error
+        cleanup()
+        resume(Effect.fail(toStorageError(err, "IndexedDB get error")))
+      }
+      return Effect.sync(() => {
+        settled = true
+        cleanup()
+        try {
+          tx.abort()
+        } catch {
+          // transaction already completed
+        }
+      })
     })
-  } catch {
-    if (typeof localStorage === "undefined") return null
-    const ls = localStorage.getItem(`gb:${storeName}:${key}`)
-    return ls ? (JSON.parse(ls) as T) : null
-  }
-}
+  ).pipe(
+    Effect.catch((err) =>
+      Effect.logDebug(`[gamebuilder] idbGet(${storeName}, ${key}) fallback: ${err.message}`).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (typeof localStorage === "undefined") return null
+            const ls = localStorage.getItem(`gb:${storeName}:${key}`)
+            return ls ? (JSON.parse(ls) as T) : null
+          })
+        )
+      )
+    )
+  )
 
-const idbPut = async (storeName: string, value: Record<string, unknown>, fallbackKey: string): Promise<void> => {
-  try {
-    const db = await openDb()
-    await new Promise<void>((resolve, reject) => {
+const idbPutEffect = (
+  storeName: string,
+  value: Record<string, unknown>,
+  fallbackKey: string
+): Effect.Effect<void> =>
+  withIdbEffect((db) =>
+    Effect.callback<void, GameBuilderStorageError>((resume) => {
+      let settled = false
       const tx = db.transaction(storeName, "readwrite")
+      const cleanup = (): void => {
+        tx.oncomplete = null
+        tx.onerror = null
+        tx.onabort = null
+      }
+      tx.oncomplete = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resume(Effect.void)
+      }
+      tx.onerror = () => {
+        if (settled) return
+        settled = true
+        const err = tx.error
+        cleanup()
+        resume(Effect.fail(toStorageError(err, "IndexedDB put error")))
+      }
+      tx.onabort = () => {
+        if (settled) return
+        settled = true
+        const err = tx.error
+        cleanup()
+        resume(Effect.fail(toStorageError(err, "IndexedDB transaction aborted")))
+      }
       tx.objectStore(storeName).put(value)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
+      return Effect.sync(() => {
+        settled = true
+        cleanup()
+        try {
+          tx.abort()
+        } catch {
+          // transaction already completed
+        }
+      })
     })
-  } catch {
-    if (typeof localStorage !== "undefined") {
-      localStorage.setItem(`gb:${storeName}:${fallbackKey}`, JSON.stringify(value))
-    }
-  }
-}
+  ).pipe(
+    Effect.catch((err) =>
+      Effect.logDebug(`[gamebuilder] idbPut(${storeName}, ${fallbackKey}) fallback: ${err.message}`).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (typeof localStorage !== "undefined") {
+              localStorage.setItem(`gb:${storeName}:${fallbackKey}`, JSON.stringify(value))
+            }
+          })
+        )
+      )
+    )
+  )
 
-const idbGetAll = async <T>(storeName: string): Promise<ReadonlyArray<T>> => {
-  try {
-    const db = await openDb()
-    return await new Promise<ReadonlyArray<T>>((resolve, reject) => {
+const idbGetAllEffect = <T>(storeName: string): Effect.Effect<ReadonlyArray<T>> =>
+  withIdbEffect((db) =>
+    Effect.callback<ReadonlyArray<T>, GameBuilderStorageError>((resume) => {
+      let settled = false
       const tx = db.transaction(storeName, "readonly")
       const req = tx.objectStore(storeName).getAll()
-      req.onsuccess = () => resolve((req.result as Array<T>) ?? [])
-      req.onerror = () => reject(req.error)
-    })
-  } catch {
-    if (typeof localStorage === "undefined") return []
-    const out: Array<T> = []
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i)
-      if (k?.startsWith(`gb:${storeName}:`)) {
-        const raw = localStorage.getItem(k)
-        if (raw) out.push(JSON.parse(raw) as T)
+      const cleanup = (): void => {
+        req.onsuccess = null
+        req.onerror = null
       }
-    }
-    return out
-  }
-}
+      req.onsuccess = () => {
+        if (settled) return
+        settled = true
+        const rows = (req.result as Array<T>) ?? []
+        cleanup()
+        resume(Effect.succeed(rows))
+      }
+      req.onerror = () => {
+        if (settled) return
+        settled = true
+        const err = req.error
+        cleanup()
+        resume(Effect.fail(toStorageError(err, "IndexedDB getAll error")))
+      }
+      return Effect.sync(() => {
+        settled = true
+        cleanup()
+        try {
+          tx.abort()
+        } catch {
+          // transaction already completed
+        }
+      })
+    })
+  ).pipe(
+    Effect.catch((err) =>
+      Effect.logDebug(`[gamebuilder] idbGetAll(${storeName}) fallback: ${err.message}`).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (typeof localStorage === "undefined") return []
+            const out: Array<T> = []
+            for (let i = 0; i < localStorage.length; i++) {
+              const k = localStorage.key(i)
+              if (k?.startsWith(`gb:${storeName}:`)) {
+                const raw = localStorage.getItem(k)
+                if (raw) out.push(JSON.parse(raw) as T)
+              }
+            }
+            return out
+          })
+        )
+      )
+    )
+  )
+
+const idbDeleteEffect = (storeName: string, key: string): Effect.Effect<boolean> =>
+  withIdbEffect((db) =>
+    Effect.callback<boolean, GameBuilderStorageError>((resume) => {
+      let settled = false
+      const tx = db.transaction(storeName, "readwrite")
+      const cleanup = (): void => {
+        tx.oncomplete = null
+        tx.onerror = null
+        tx.onabort = null
+      }
+      tx.oncomplete = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resume(Effect.succeed(true))
+      }
+      tx.onerror = () => {
+        if (settled) return
+        settled = true
+        const err = tx.error
+        cleanup()
+        resume(Effect.fail(toStorageError(err, "IndexedDB delete error")))
+      }
+      tx.onabort = () => {
+        if (settled) return
+        settled = true
+        const err = tx.error
+        cleanup()
+        resume(Effect.fail(toStorageError(err, "IndexedDB transaction aborted")))
+      }
+      tx.objectStore(storeName).delete(key)
+      return Effect.sync(() => {
+        settled = true
+        cleanup()
+        try {
+          tx.abort()
+        } catch {
+          // transaction already completed
+        }
+      })
+    })
+  ).pipe(
+    Effect.catch((err) =>
+      Effect.logDebug(`[gamebuilder] idbDelete(${storeName}, ${key}) fallback: ${err.message}`).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            if (typeof localStorage !== "undefined") {
+              localStorage.removeItem(`gb:${storeName}:${key}`)
+              return true
+            }
+            return false
+          })
+        )
+      )
+    )
+  )
+
+const idbGet = <T>(storeName: string, key: string): Promise<T | null> =>
+  Effect.runPromise(idbGetEffect<T>(storeName, key))
+
+const idbPut = (
+  storeName: string,
+  value: Record<string, unknown>,
+  fallbackKey: string
+): Promise<void> => Effect.runPromise(idbPutEffect(storeName, value, fallbackKey))
+
+const idbGetAll = <T>(storeName: string): Promise<ReadonlyArray<T>> =>
+  Effect.runPromise(idbGetAllEffect<T>(storeName))
 
 const toHex = (buf: ArrayBuffer | Uint8Array): string => {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
@@ -310,22 +534,7 @@ export const deleteWorldLocal = async (
       return false
     }
   }
-  try {
-    const db = await openDb()
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(STORE_WORLDS, "readwrite")
-      tx.objectStore(STORE_WORLDS).delete(worldId)
-      tx.oncomplete = () => resolve()
-      tx.onerror = () => reject(tx.error)
-    })
-    return true
-  } catch {
-    if (typeof localStorage !== "undefined") {
-      localStorage.removeItem(`gb:${STORE_WORLDS}:${worldId}`)
-      return true
-    }
-    return false
-  }
+  return Effect.runPromise(idbDeleteEffect(STORE_WORLDS, worldId))
 }
 
 export const buildE3dWorldZipFilename = (snapshot: WorldSnapshot): string => {

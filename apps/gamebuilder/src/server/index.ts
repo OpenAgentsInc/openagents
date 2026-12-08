@@ -12,7 +12,20 @@ import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { Option, Redacted, Schema } from "effect"
+import {
+  Data,
+  Duration,
+  Effect,
+  Exit,
+  FiberMap,
+  Layer,
+  ManagedRuntime,
+  Option,
+  Redacted,
+  Schedule,
+  Schema,
+  Scope
+} from "effect"
 import { loadGameBuilderServerConfig } from "./serverConfig.ts"
 import { WebSocketServer, type WebSocket } from "ws"
 import {
@@ -243,6 +256,13 @@ export const createGameBuilderServer = async (
     await lanDiscovery.start()
   }
 
+  const serverRuntime = ManagedRuntime.make(Layer.empty)
+  const serverScope = serverRuntime.runSync(Scope.make())
+  const sseKeepaliveFibers = serverRuntime.runSync(
+    FiberMap.make<number, unknown, never>().pipe(Scope.provide(serverScope))
+  )
+  let nextSseConnId = 1
+
   const server = http.createServer(async (req, res) => {
     try {
       const urlObj = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`)
@@ -448,12 +468,28 @@ export const createGameBuilderServer = async (
         if (actorId) unsubs.push(manager.subscribeSse(`actor:${actorId}`, push))
         if (requestId) unsubs.push(manager.subscribeSse(`request:${requestId}`, push))
 
-        const keepalive = setInterval(() => {
-          res.write(": keepalive\n\n")
-        }, 20_000)
+        const connId = nextSseConnId++
+        serverRuntime.runFork(
+          FiberMap.run(
+            sseKeepaliveFibers,
+            connId,
+            Effect.sleep(Duration.seconds(20)).pipe(
+              Effect.andThen(
+                Effect.repeat(
+                  Effect.sync(() => {
+                    if (!res.writableEnded && !res.destroyed) {
+                      res.write(": keepalive\n\n")
+                    }
+                  }),
+                  Schedule.spaced(Duration.seconds(20))
+                )
+              )
+            )
+          )
+        )
 
         req.on("close", () => {
-          clearInterval(keepalive)
+          serverRuntime.runFork(FiberMap.remove(sseKeepaliveFibers, connId))
           for (const u of unsubs) u()
         })
         return
@@ -899,7 +935,11 @@ export const createGameBuilderServer = async (
 
       sendJson(res, 404, { error: "Not found" })
     } catch (err) {
-      console.error("[gamebuilder] HTTP error:", err)
+      serverRuntime.runFork(
+        Effect.logError(
+          `[gamebuilder] HTTP error: ${err instanceof Error ? err.message : String(err)}`
+        )
+      )
       sendJson(res, 500, { error: err instanceof Error ? err.message : "Internal server error" })
     }
   })
@@ -975,10 +1015,43 @@ export const createGameBuilderServer = async (
   const port = options.port ?? envCfg.port
   const host = options.host ?? envCfg.host
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(port, host, () => resolve())
+  const listenServerEffect = Effect.callback<void, GameBuilderServerIoError>((resume) => {
+    let settled = false
+    const cleanup = (): void => {
+      server.off("error", onError)
+      server.off("listening", onListening)
+    }
+    const onError = (err: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new GameBuilderServerIoError({ message: err.message, cause: err })))
+    }
+    const onListening = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.void)
+    }
+    server.once("error", onError)
+    server.once("listening", onListening)
+    server.listen(port, host)
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+      try {
+        server.close()
+      } catch (err) {
+        serverRuntime.runFork(
+          Effect.logDebug(
+            `[gamebuilder] server close on listen interrupt ignored: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
+      }
+    })
   })
+
+  await serverRuntime.runPromise(listenServerEffect)
 
   const addr = server.address()
   const actualPort = typeof addr === "object" && addr ? addr.port : port
@@ -997,21 +1070,60 @@ export const createGameBuilderServer = async (
     port: actualPort,
     url,
     close: async () => {
-      for (const lanHost of managedLanHosts.values()) {
-        await lanHost.close().catch(() => undefined)
-      }
-      managedLanHosts.clear()
-      if (lanDiscovery) {
-        await lanDiscovery.stop({ sendBye: true })
-      }
-      await manager.drainAll()
-      await new Promise<void>((resolve) => wss.close(() => resolve()))
-      server.closeAllConnections?.()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-      await db.close()
+      await serverRuntime.runPromise(
+        Effect.gen(function* () {
+          for (const lanHost of managedLanHosts.values()) {
+            yield* Effect.tryPromise({
+              try: () => lanHost.close(),
+              catch: (err) => (err instanceof Error ? err.message : String(err))
+            }).pipe(
+              Effect.catch((msg) =>
+                Effect.logDebug(`[gamebuilder] managed LAN host close error: ${msg}`)
+              )
+            )
+          }
+          managedLanHosts.clear()
+          if (lanDiscovery) {
+            yield* lanDiscovery.stopEffect({ sendBye: true })
+          }
+          yield* FiberMap.clear(sseKeepaliveFibers)
+          yield* Scope.close(serverScope, Exit.void)
+          yield* Effect.promise(() => manager.drainAll())
+          yield* Effect.callback<void>((resume) => {
+            let settled = false
+            wss.close(() => {
+              if (settled) return
+              settled = true
+              resume(Effect.void)
+            })
+            return Effect.sync(() => {
+              settled = true
+            })
+          })
+          server.closeAllConnections?.()
+          yield* Effect.callback<void>((resume) => {
+            let settled = false
+            server.close(() => {
+              if (settled) return
+              settled = true
+              resume(Effect.void)
+            })
+            return Effect.sync(() => {
+              settled = true
+            })
+          })
+          yield* Effect.promise(() => db.close())
+        })
+      )
+      await serverRuntime.dispose()
     }
   }
 }
+
+class GameBuilderServerIoError extends Data.TaggedError("GameBuilderServerIoError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
 
 const isMain =
   typeof process !== "undefined" &&
@@ -1020,31 +1132,59 @@ const isMain =
 
 if (isMain) {
   const mainCfg = loadGameBuilderServerConfig(process.env)
-  createGameBuilderServer({
-    port: mainCfg.port,
-    host: mainCfg.host,
-    databaseUrl: Option.match(mainCfg.databaseUrl, {
-      onNone: () => undefined,
-      onSome: (r) => Redacted.value(r)
-    }),
-    gcsBucket: Option.getOrUndefined(mainCfg.gcsBucket),
-    gcsLocalDir: Option.getOrUndefined(mainCfg.gcsLocalDir),
-    staticDir: Option.getOrUndefined(mainCfg.staticDir)
-  })
-    .then((handle) => {
-      console.log(
-        `[openagents-gamebuilder] listening on :${handle.port} (pack=${handle.contentPack.id}, db=${handle.db.kind}, blobs=${handle.blobs.kind})`
+  const mainProgram = Effect.gen(function* () {
+    const handle = yield* Effect.tryPromise({
+      try: () =>
+        createGameBuilderServer({
+          port: mainCfg.port,
+          host: mainCfg.host,
+          databaseUrl: Option.match(mainCfg.databaseUrl, {
+            onNone: () => undefined,
+            onSome: (r) => Redacted.value(r)
+          }),
+          gcsBucket: Option.getOrUndefined(mainCfg.gcsBucket),
+          gcsLocalDir: Option.getOrUndefined(mainCfg.gcsLocalDir),
+          staticDir: Option.getOrUndefined(mainCfg.staticDir)
+        }),
+      catch: (err) =>
+        new GameBuilderServerIoError({
+          message: err instanceof Error ? err.message : String(err),
+          cause: err
+        })
+    })
+    yield* Effect.logInfo(
+      `[openagents-gamebuilder] listening on :${handle.port} (pack=${handle.contentPack.id}, db=${handle.db.kind}, blobs=${handle.blobs.kind})`
+    )
+    const ctx = yield* Effect.context<never>()
+    const runFork = Effect.runForkWith(ctx)
+    const shutdown = () => {
+      runFork(
+        Effect.logInfo(
+          "[openagents-gamebuilder] SIGTERM received — draining active worlds..."
+        ).pipe(
+          Effect.andThen(Effect.promise(() => handle.close())),
+          Effect.andThen(
+            Effect.sync((): void => {
+              process.exit(0)
+            })
+          )
+        )
       )
-      const shutdown = async () => {
-        console.log("[openagents-gamebuilder] SIGTERM received — draining active worlds...")
-        await handle.close()
-        process.exit(0)
-      }
-      process.on("SIGTERM", shutdown)
-      process.on("SIGINT", shutdown)
-    })
-    .catch((err) => {
-      console.error("[openagents-gamebuilder] fatal startup error:", err)
-      process.exit(1)
-    })
+    }
+    process.on("SIGTERM", shutdown)
+    process.on("SIGINT", shutdown)
+  }).pipe(
+    Effect.catch((err) =>
+      Effect.logError(
+        `[openagents-gamebuilder] fatal startup error: ${err.message}`
+      ).pipe(
+        Effect.andThen(
+          Effect.sync((): void => {
+            process.exit(1)
+          })
+        )
+      )
+    )
+  )
+  Effect.runFork(mainProgram)
 }

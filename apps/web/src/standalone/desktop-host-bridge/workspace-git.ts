@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Duration, Effect, Fiber } from "effect"
 import { buildSanitizedDesktopChildEnv } from "./constants-and-env.ts"
 
 export const wsLstatSafe = async (target: string): Promise<fs.Stats | null> => {
@@ -46,8 +47,12 @@ export const wsDiscoverGitRepos = async (realRoot: string): Promise<string[]> =>
         repos.push(entry.name)
       }
     }
-  } catch {
-    // ignore scan failure
+  } catch (err) {
+    Effect.runFork(
+      Effect.logDebug(
+        `[desktop-bridge] wsDiscoverGitRepos scan failed (${realRoot}): ${err instanceof Error ? err.message : String(err)}`
+      )
+    )
   }
   return repos.sort((a, b) => a.localeCompare(b))
 }
@@ -661,13 +666,14 @@ const wsGitEnv = (): NodeJS.ProcessEnv =>
     SSH_CONNECTION: "1"
   })
 
-export const wsRunGit = (
+export const wsRunGitEffect = (
   cwd: string,
   args: readonly string[],
   opts: WsRunGitOptions = {}
-): Promise<WsRunGitResult> =>
-  new Promise((resolve) => {
-    execFile(
+): Effect.Effect<WsRunGitResult> =>
+  Effect.callback<WsRunGitResult>((resume) => {
+    let settled = false
+    const child = execFile(
       "git",
       [...args],
       {
@@ -677,13 +683,36 @@ export const wsRunGit = (
         env: opts.env ?? wsGitEnv()
       },
       (err, stdout, stderr) => {
+        if (settled) return
+        settled = true
         const out = typeof stdout === "string" ? stdout : String(stdout ?? "")
         const errOut = typeof stderr === "string" ? stderr : String(stderr ?? "")
-        if (err) resolve({ ok: false, stdout: out, stderr: errOut || err.message, exitCode: 1 })
-        else resolve({ ok: true, stdout: out, stderr: errOut, exitCode: 0 })
+        if (err) {
+          resume(Effect.succeed({ ok: false, stdout: out, stderr: errOut || err.message, exitCode: 1 }))
+        } else {
+          resume(Effect.succeed({ ok: true, stdout: out, stderr: errOut, exitCode: 0 }))
+        }
       }
     )
+    return Effect.sync(() => {
+      settled = true
+      try {
+        child.kill("SIGTERM")
+      } catch (err) {
+        Effect.runFork(
+          Effect.logDebug(
+            `[desktop-bridge] wsRunGit interrupt kill ignored: ${err instanceof Error ? err.message : String(err)}`
+          )
+        )
+      }
+    })
   })
+
+export const wsRunGit = (
+  cwd: string,
+  args: readonly string[],
+  opts: WsRunGitOptions = {}
+): Promise<WsRunGitResult> => Effect.runPromise(wsRunGitEffect(cwd, args, opts))
 
 const wsIsValidCheckpointSeg = (raw: unknown): raw is string =>
   typeof raw === "string" &&
@@ -721,12 +750,12 @@ export const wsIsValidGitBranchOrRef = (raw: unknown): raw is string => {
   return true
 }
 
-export const wsRunGitStreaming = (
+export const wsRunGitStreamingEffect = (
   cwd: string,
   args: readonly string[],
   opts: WsRunGitStreamingOptions = {}
-): Promise<WsRunGitStreamingResult> =>
-  new Promise((resolve) => {
+): Effect.Effect<WsRunGitStreamingResult> =>
+  Effect.gen(function* () {
     const child = spawn("git", [...args], {
       cwd,
       env: opts.env ?? wsGitEnv(),
@@ -737,8 +766,19 @@ export const wsRunGitStreaming = (
     const stderrChunks: string[] = []
     let stdoutBuf = ""
     let stderrBuf = ""
-    let settled = false
     let timedOut = false
+
+    const killChildSafeEffect = (sig: NodeJS.Signals): Effect.Effect<void> =>
+      Effect.try({
+        try: () => {
+          child.kill(sig)
+        },
+        catch: (err) => (err instanceof Error ? err.message : String(err))
+      }).pipe(
+        Effect.catch((reason) =>
+          Effect.logDebug(`[desktop-bridge] wsRunGitStreaming kill(${sig}) ignored: ${reason}`)
+        )
+      )
 
     const pushLine = (stream: "stdout" | "stderr", rawText: string): void => {
       const text = String(rawText || "").replace(/\r$/, "")
@@ -757,44 +797,80 @@ export const wsRunGitStreaming = (
       return rem
     }
 
-    const timer = setTimeout(() => {
-      timedOut = true
-      try { child.kill("SIGTERM") } catch { /* ignore */ }
-    }, opts.timeoutMs ?? 60_000)
-    timer.unref?.()
+    const timeoutFiber = yield* Effect.forkChild(
+      Effect.sleep(Duration.millis(Math.max(1, opts.timeoutMs ?? 60_000))).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            timedOut = true
+          })
+        ),
+        Effect.andThen(killChildSafeEffect("SIGTERM"))
+      )
+    )
 
-    child.stdout.on("data", (chunk: Buffer) => {
-      const s = chunk.toString("utf8")
-      stdoutChunks.push(s)
-      stdoutBuf = drain("stdout", s, stdoutBuf)
-    })
-    child.stderr.on("data", (chunk: Buffer) => {
-      const s = chunk.toString("utf8")
-      stderrChunks.push(s)
-      stderrBuf = drain("stderr", s, stderrBuf)
-    })
+    return yield* Effect.callback<WsRunGitStreamingResult>((resume) => {
+      let settled = false
+      const cleanup = (): void => {
+        child.stdout.off("data", onStdout)
+        child.stderr.off("data", onStderr)
+        child.off("error", onError)
+        child.off("close", onClose)
+      }
 
-    const finish = (code: number): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (stdoutBuf) pushLine("stdout", stdoutBuf)
-      if (stderrBuf) pushLine("stderr", stderrBuf)
-      resolve({
-        ok: !timedOut && code === 0,
-        exitCode: timedOut ? 124 : code,
-        stdout: stdoutChunks.join(""),
-        stderr: timedOut ? `${stderrChunks.join("")}\nGit command timed out.` : stderrChunks.join(""),
-        lines
-      })
-    }
+      const finish = (code: number): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        if (stdoutBuf) pushLine("stdout", stdoutBuf)
+        if (stderrBuf) pushLine("stderr", stderrBuf)
+        resume(
+          Effect.succeed({
+            ok: !timedOut && code === 0,
+            exitCode: timedOut ? 124 : code,
+            stdout: stdoutChunks.join(""),
+            stderr: timedOut
+              ? `${stderrChunks.join("")}\nGit command timed out.`
+              : stderrChunks.join(""),
+            lines
+          })
+        )
+      }
 
-    child.on("error", (err) => {
-      pushLine("stderr", err.message)
-      finish(1)
-    })
-    child.on("close", (code, signal) => finish(signal !== null ? 1 : (code ?? 1)))
+      const onStdout = (chunk: Buffer): void => {
+        const s = chunk.toString("utf8")
+        stdoutChunks.push(s)
+        stdoutBuf = drain("stdout", s, stdoutBuf)
+      }
+      const onStderr = (chunk: Buffer): void => {
+        const s = chunk.toString("utf8")
+        stderrChunks.push(s)
+        stderrBuf = drain("stderr", s, stderrBuf)
+      }
+      const onError = (err: Error): void => {
+        pushLine("stderr", err.message)
+        finish(1)
+      }
+      const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
+        finish(signal !== null ? 1 : (code ?? 1))
+      }
+
+      child.stdout.on("data", onStdout)
+      child.stderr.on("data", onStderr)
+      child.on("error", onError)
+      child.on("close", onClose)
+
+      return Effect.sync(() => {
+        settled = true
+        cleanup()
+      }).pipe(Effect.andThen(killChildSafeEffect("SIGTERM")))
+    }).pipe(Effect.ensuring(Fiber.interrupt(timeoutFiber)))
   })
+
+export const wsRunGitStreaming = (
+  cwd: string,
+  args: readonly string[],
+  opts: WsRunGitStreamingOptions = {}
+): Promise<WsRunGitStreamingResult> => Effect.runPromise(wsRunGitStreamingEffect(cwd, args, opts))
 
 export const wsGetHeadAndBranch = async (realRepoRoot: string): Promise<WorkspaceHeadAndBranch> => {
   const symBranch = await wsRunGit(realRepoRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"])
@@ -1183,21 +1259,14 @@ export const wsGetGitStatusAtRoot = async (
   }
 }
 
-export const wsRunGitBounded = (
+export const wsRunGitBoundedEffect = (
   cwd: string,
   args: readonly string[],
   maxCaptureBytes: number
-): Promise<WsRunGitBoundedResult> =>
-  new Promise((resolve) => {
-    let settled = false
-    let killTimer: ReturnType<typeof setTimeout> | null = null
-    const finish = (res: WsRunGitBoundedResult): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (killTimer !== null) clearTimeout(killTimer)
-      resolve(res)
-    }
+): Effect.Effect<WsRunGitBoundedResult> =>
+  Effect.gen(function* () {
+    const ctx = yield* Effect.context<never>()
+    const runFork = Effect.runForkWith(ctx)
 
     const child = spawn("git", [...args], {
       cwd,
@@ -1209,68 +1278,126 @@ export const wsRunGitBounded = (
     let capturedBytes = 0
     let overflowed = false
     let timedOut = false
+    let killFiber: Fiber.Fiber<void> | null = null
+
+    const killChildSafeEffect = (sig: NodeJS.Signals): Effect.Effect<void> =>
+      Effect.try({
+        try: () => {
+          child.kill(sig)
+        },
+        catch: (err) => (err instanceof Error ? err.message : String(err))
+      }).pipe(
+        Effect.catch((reason) =>
+          Effect.logDebug(`[desktop-bridge] wsRunGitBounded kill(${sig}) ignored: ${reason}`)
+        )
+      )
 
     const terminateChild = (): void => {
-      try {
-        child.kill("SIGTERM")
-      } catch {
-        // already exited
-      }
-      if (killTimer === null) {
-        killTimer = setTimeout(() => {
-          try {
-            child.kill("SIGKILL")
-          } catch {
-            // already exited
-          }
-        }, 500)
-        killTimer.unref?.()
-      }
+      if (killFiber !== null) return
+      killFiber = runFork(
+        killChildSafeEffect("SIGTERM").pipe(
+          Effect.andThen(Effect.sleep(Duration.millis(500))),
+          Effect.andThen(killChildSafeEffect("SIGKILL"))
+        )
+      )
     }
 
-    const timer = setTimeout(() => {
-      timedOut = true
-      terminateChild()
-      finish({ ok: false, stdout: "", overflowed: false })
-    }, WS_GIT_TIMEOUT_MS)
-    timer.unref?.()
+    let timeoutFinish: (() => void) | null = null
+    const timeoutFiber = yield* Effect.forkChild(
+      Effect.sleep(Duration.millis(WS_GIT_TIMEOUT_MS)).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            timedOut = true
+            terminateChild()
+            timeoutFinish?.()
+          })
+        )
+      )
+    )
 
-    child.stdout.on("error", () => undefined)
-    child.stderr.on("error", () => undefined)
-    child.stderr.resume()
+    return yield* Effect.callback<WsRunGitBoundedResult>((resume) => {
+      let settled = false
+      const onIgnoreStreamError = (): void => undefined
+      const cleanup = (): void => {
+        timeoutFinish = null
+        child.stdout.off("error", onIgnoreStreamError)
+        child.stderr.off("error", onIgnoreStreamError)
+        child.stdout.off("data", onStdout)
+        child.off("error", onError)
+        child.off("close", onClose)
+      }
 
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (settled || overflowed) return
-      const remaining = maxCaptureBytes - capturedBytes
-      if (chunk.length <= remaining) {
-        chunks.push(chunk)
-        capturedBytes += chunk.length
-      } else {
-        if (remaining > 0) {
-          chunks.push(chunk.subarray(0, remaining))
-          capturedBytes += remaining
+      const finish = (res: WsRunGitBoundedResult): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resume(Effect.succeed(res))
+      }
+
+      timeoutFinish = () => finish({ ok: false, stdout: "", overflowed: false })
+
+      const onStdout = (chunk: Buffer): void => {
+        if (settled || overflowed) return
+        const remaining = maxCaptureBytes - capturedBytes
+        if (chunk.length <= remaining) {
+          chunks.push(chunk)
+          capturedBytes += chunk.length
+        } else {
+          if (remaining > 0) {
+            chunks.push(chunk.subarray(0, remaining))
+            capturedBytes += remaining
+          }
+          overflowed = true
+          child.stdout.destroy()
+          terminateChild()
         }
-        overflowed = true
+      }
+
+      const onError = (): void => {
+        finish({ ok: false, stdout: "", overflowed: false })
+      }
+
+      const onClose = (code: number | null, signal: NodeJS.Signals | null): void => {
+        if (timedOut) {
+          finish({ ok: false, stdout: "", overflowed: false })
+          return
+        }
+        const buf = chunks.length > 0 ? Buffer.concat(chunks, capturedBytes) : Buffer.alloc(0)
+        const stdout = new TextDecoder("utf-8").decode(buf, { stream: overflowed })
+        if (overflowed) {
+          finish({ ok: true, stdout, overflowed: true })
+          return
+        }
+        finish({ ok: code === 0 && signal === null, stdout, overflowed: false })
+      }
+
+      child.stdout.on("error", onIgnoreStreamError)
+      child.stderr.on("error", onIgnoreStreamError)
+      child.stderr.resume()
+      child.stdout.on("data", onStdout)
+      child.on("error", onError)
+      child.on("close", onClose)
+
+      return Effect.sync(() => {
+        settled = true
+        cleanup()
         child.stdout.destroy()
         terminateChild()
-      }
-    })
-
-    child.on("error", () => {
-      finish({ ok: false, stdout: "", overflowed: false })
-    })
-
-    child.on("close", (code, signal) => {
-      if (timedOut) {
-        finish({ ok: false, stdout: "", overflowed: false })
-        return
-      }
-      const buf = chunks.length > 0 ? Buffer.concat(chunks, capturedBytes) : Buffer.alloc(0)
-      const stdout = new TextDecoder("utf-8").decode(buf, { stream: overflowed })
-      if (overflowed) {
-        finish({ ok: true, stdout, overflowed: true })
-        return
-      }
-      finish({ ok: code === 0 && signal === null, stdout, overflowed: false })
-    })
+      })
+    }).pipe(
+      Effect.ensuring(
+        Fiber.interrupt(timeoutFiber).pipe(
+          Effect.andThen(
+            Effect.suspend(() => (killFiber !== null ? Fiber.interrupt(killFiber) : Effect.void))
+          )
+        )
+      )
+    )
   })
+
+export const wsRunGitBounded = (
+  cwd: string,
+  args: readonly string[],
+  maxCaptureBytes: number
+): Promise<WsRunGitBoundedResult> =>
+  Effect.runPromise(wsRunGitBoundedEffect(cwd, args, maxCaptureBytes))

@@ -14,6 +14,9133 @@ var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var asObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
 var errCode = (err) => isObj(err) && typeof err["code"] === "string" ? err["code"] : "";
 var errStatus = (err) => isObj(err) && typeof err["status"] === "number" ? err["status"] : void 0;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
+/**
+* The `Pipeable` module defines the shared interface and implementation helpers
+* for values that support Effect-style method chaining with `.pipe(...)`.
+*
+* A `Pipeable` value can pass itself through a sequence of unary functions from
+* left to right, so code can be written as `value.pipe(f, g, h)` instead of
+* deeply nesting calls. This is the method form used by many Effect data types
+* to compose transformations, validations, and effectful operations while
+* keeping the original value as the starting point of the pipeline.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Applies a `pipe` method's variadic arguments to an initial value from left
+* to right.
+*
+* **When to use**
+*
+* Use to implement a custom `.pipe(...)` method from JavaScript's `arguments`
+* object.
+*
+* **Details**
+*
+* This helper is intended for implementing `Pipeable.pipe` methods that
+* receive JavaScript's `arguments` object. With no functions it returns the
+* original value; otherwise it feeds each result into the next function.
+*
+* **Example** (Implementing a pipe method)
+*
+* ```ts import.meta.vitest
+* import { Pipeable } from "effect"
+*
+* class NumberBox {
+*   constructor(readonly value: number) {}
+*
+*   pipe(..._fns: ReadonlyArray<(value: number) => number>): number {
+*     return Pipeable.pipeArguments(this.value, arguments) as number
+*   }
+* }
+*
+* const result = new NumberBox(5).pipe(
+*   (n) => n + 2,
+*   (n) => n * 3
+* )
+* result // => 21
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var pipeArguments = (self, args) => {
+	let ret = self;
+	for (let i = 0; i < args.length; i++) ret = args[i](ret);
+	return ret;
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
+/**
+* Creates a function that can be called in data-first style or data-last
+* (`pipe`-friendly) style.
+*
+* **When to use**
+*
+* Use to expose one implementation through both direct and `pipe`-friendly
+* call styles.
+*
+* **Details**
+*
+* Pass either the arity of the uncurried function or a predicate that decides
+* whether the current call is data-first. Arity is the common case. Use a
+* predicate when optional arguments make arity ambiguous.
+*
+* **Example** (Selecting data-first or data-last style by arity)
+*
+* ```ts import.meta.vitest
+* import { Function, pipe } from "effect"
+*
+* const sum = Function.dual<
+*   (that: number) => (self: number) => number,
+*   (self: number, that: number) => number
+* >(2, (self, that) => self + that)
+*
+* sum(2, 3) // => 5
+* pipe(2, sum(3)) // => 5
+* ```
+*
+* **Example** (Defining overloads with call signatures)
+*
+* ```ts import.meta.vitest
+* import { Function, pipe } from "effect"
+*
+* const sum: {
+*   (that: number): (self: number) => number
+*   (self: number, that: number): number
+* } = Function.dual(2, (self: number, that: number): number => self + that)
+*
+* sum(2, 3) // => 5
+* pipe(2, sum(3)) // => 5
+* ```
+*
+* **Example** (Selecting data-first or data-last style with a predicate)
+*
+* ```ts import.meta.vitest
+* import { Function, pipe } from "effect"
+*
+* const sum = Function.dual<
+*   (that: number) => (self: number) => number,
+*   (self: number, that: number) => number
+* >(
+*   (args) => args.length === 2,
+*   (self, that) => self + that
+* )
+*
+* sum(2, 3) // => 5
+* pipe(2, sum(3)) // => 5
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var dual = function(arity, body) {
+	switch (arity) {
+		case 0:
+		case 1: throw new RangeError(`Invalid arity ${arity}`);
+		case 2: return function(a, b) {
+			if (arguments.length >= 2) return body(a, b);
+			return function(self) {
+				return body(self, a);
+			};
+		};
+		case 3: return function(a, b, c) {
+			if (arguments.length >= 3) return body(a, b, c);
+			return function(self) {
+				return body(self, a, b);
+			};
+		};
+	}
+	return function() {
+		if (typeof arity === "function" ? arity(arguments) : arguments.length >= arity) return body.apply(this, arguments);
+		const args = Array.prototype.slice.call(arguments);
+		return (self) => body(self, ...args);
+	};
+};
+/**
+* Returns its input argument unchanged.
+*
+* **When to use**
+*
+* Use to return a value unchanged where a function is required.
+*
+* **Example** (Returning the same value)
+*
+* ```ts import.meta.vitest
+* import { identity } from "effect"
+*
+* identity(5) // => 5
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var identity = (a) => a;
+/**
+* Creates a zero-argument function that always returns the provided value.
+*
+* **When to use**
+*
+* Use when you need a thunk or callback that returns the same value on every
+* invocation.
+*
+* **Example** (Creating a constant thunk)
+*
+* ```ts import.meta.vitest
+* import { Function } from "effect"
+*
+* const constNull = Function.constant(null)
+*
+* constNull() // => null
+* constNull() // => null
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var constant = (value) => () => value;
+/**
+* Returns `true` when called.
+*
+* **When to use**
+*
+* Use when you need a thunk that returns `true` on every invocation.
+*
+* **Example** (Returning true from a thunk)
+*
+* ```ts import.meta.vitest
+* import { Function } from "effect"
+*
+* Function.constTrue() // => true
+* ```
+*
+* @stability stable
+* @category constants
+* @since 2.0.0
+*/
+var constTrue = /*#__PURE__*/ constant(true);
+/**
+* Returns `false` when called.
+*
+* **When to use**
+*
+* Use when you need a thunk that returns `false` on every invocation.
+*
+* **Example** (Returning false from a thunk)
+*
+* ```ts import.meta.vitest
+* import { Function } from "effect"
+*
+* Function.constFalse() // => false
+* ```
+*
+* @stability stable
+* @category constants
+* @since 2.0.0
+*/
+var constFalse = /*#__PURE__*/ constant(false);
+/**
+* Returns `undefined` when called.
+*
+* **When to use**
+*
+* Use when you need a thunk that returns `undefined` on every invocation.
+*
+* **Example** (Returning undefined from a thunk)
+*
+* ```ts import.meta.vitest
+* import { Function } from "effect"
+*
+* Function.constUndefined() // => undefined
+* ```
+*
+* @stability stable
+* @category constants
+* @since 2.0.0
+*/
+var constUndefined = /*#__PURE__*/ constant(void 0);
+/**
+* Returns no meaningful value when called.
+*
+* **When to use**
+*
+* Use when you need a thunk that is called only for its effect and has no
+* meaningful return value.
+*
+* **Example** (Returning void from a thunk)
+*
+* ```ts import.meta.vitest
+* import { Function } from "effect"
+*
+* Function.constVoid() // => undefined
+* ```
+*
+* @stability stable
+* @category constants
+* @since 2.0.0
+*/
+var constVoid = constUndefined;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
+var errorSiteKeys = [
+	"line",
+	"column",
+	"sourceURL",
+	"originalLine",
+	"originalColumn"
+];
+var ownKeys = (obj) => {
+	const names = Object.getOwnPropertyNames(obj);
+	const syms = Object.getOwnPropertySymbols(obj);
+	return syms.length > 0 ? [...names, ...syms] : names;
+};
+/** @internal */
+var getAllObjectKeys = (obj) => {
+	const own = ownKeys(obj);
+	const proto = Object.getPrototypeOf(obj);
+	if (proto === Object.prototype || proto === null) return own;
+	const keys = new Set(own);
+	if (obj instanceof Error) {
+		keys.delete("stack");
+		for (const key of errorSiteKeys) if (!Object.prototype.propertyIsEnumerable.call(obj, key)) keys.delete(key);
+	}
+	let current = proto;
+	while (current !== null && current !== Object.prototype) {
+		for (const key of ownKeys(current)) keys.add(key);
+		current = Object.getPrototypeOf(current);
+	}
+	if (typeof obj.constructor === "function" && proto === obj.constructor.prototype) keys.delete("constructor");
+	return keys;
+};
+/** @internal */
+var byReferenceInstances = /*#__PURE__*/ new WeakSet();
+/** @internal */
+var objectKind = (u) => Array.isArray(u) ? 5 : ArrayBuffer.isView(u) ? u instanceof DataView ? 7 : 6 : Object.getPrototypeOf(u) === Object.prototype ? 0 : u instanceof Date ? 1 : u instanceof RegExp ? 2 : u instanceof Map ? 3 : u instanceof Set ? 4 : u instanceof ArrayBuffer ? 8 : typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer ? 9 : 0;
+/**
+* Returns `undefined` for detached buffers, which can no longer be read.
+*
+* @internal
+*/
+var toBytes = (u, kind) => {
+	try {
+		return kind === 7 ? new Uint8Array(u.buffer, u.byteOffset, u.byteLength) : new Uint8Array(u);
+	} catch {
+		return;
+	}
+};
+/**
+* Back-edge count used to avoid caching entry-point-dependent hashes and
+* comparisons.
+*
+* @internal
+*/
+var backEdges = 0;
+/** @internal */
+var addBackEdge = () => {
+	backEdges++;
+};
+/** @internal */
+var hashCache = /*#__PURE__*/ new WeakMap();
+/** @internal */
+var mix = (h) => {
+	h ^= h >>> 16;
+	h = Math.imul(h, 2246822507);
+	h ^= h >>> 13;
+	h = Math.imul(h, 3266489909);
+	return h ^ h >>> 16;
+};
+/**
+* Data-first `Hash.combine` used by `Hash.ts` and runtime data types so
+* hashing does not pull in `Function.dual`.
+*
+* @internal
+*/
+var combine$1 = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
+/**
+* Data-first `Predicate.hasProperty`.
+*
+* The guards of the runtime data types call this directly, so bundles that only
+* run an effect do not carry `Function.dual` for the curried form.
+*
+* @internal
+*/
+var hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
+/**
+* Computes Effect hash values and defines the interface for objects that want
+* to provide their own hash implementation. Hashes are small numeric
+* fingerprints used by Effect data structures to bucket values quickly; they
+* are not cryptographic digests and they are not proof that two values are
+* equal. The module also includes helpers for primitive, structure, array, and
+* reference-based hashes, plus functions for combining and optimizing numeric
+* hash values.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Defines the unique identifier used to identify objects that implement the Hash interface.
+*
+* **When to use**
+*
+* Use as the computed property key for the method that supplies a custom hash
+* value on a `Hash` implementor.
+*
+* @see {@link Hash} for the interface implemented with this symbol
+* @see {@link isHash} for checking whether a value implements `Hash`
+* @see {@link hash} for computing hash values
+*
+* @stability stable
+* @category symbols
+* @since 2.0.0
+*/
+var symbol$1 = "~effect/Hash";
+/**
+* Computes a hash value for any given value.
+*
+* **When to use**
+*
+* Use to compute an Effect hash for primitives, collections, and hashable
+* objects.
+*
+* **Details**
+*
+* This function can hash primitives (numbers, strings, booleans, etc.) as well as
+* objects, arrays, and other complex data structures. It automatically handles
+* different types and provides a consistent hash value for equivalent inputs.
+*
+* **Gotchas**
+*
+* Objects being hashed must be treated as immutable after their first hash
+* computation. Hash results are cached, so mutating an object after hashing will
+* lead to stale cached values and broken hash-based operations. For mutable
+* objects, implement a custom `Hash` interface that hashes the object reference
+* rather than its content.
+*
+* **Example** (Hashing different values)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.hash(42) === Hash.hash(42) // => true
+* Hash.hash("hello") === Hash.hash("hello") // => true
+* Hash.hash([1, 2, 3]) === Hash.hash([1, 2, 3]) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var hash = (self) => {
+	switch (typeof self) {
+		case "number": return number(self);
+		case "bigint": return string(self.toString(10));
+		case "string": return string(self);
+		case "function":
+		case "object": {
+			if (self === null) break;
+			const kind = objectKind(self);
+			if (kind === 1) {
+				if (Number.isNaN(self.getTime())) return string("Invalid Date");
+				return string(self.toISOString());
+			} else if (kind === 2) return string(self.toString());
+			else {
+				if (byReferenceInstances.has(self)) return random$1(self);
+				const cached = hashCache.get(self);
+				if (cached !== void 0) return cached;
+				if (visitedObjects.has(self)) {
+					addBackEdge();
+					return string("[Circular]");
+				}
+				visitedObjects.add(self);
+				const seen = backEdges;
+				let h;
+				try {
+					if (isHash(self)) h = self[symbol$1]();
+					else if (typeof self === "function") h = random$1(self);
+					else if (kind >= 7) {
+						const bytes = toBytes(self, kind);
+						h = bytes === void 0 ? random$1(self) : hashIndexed(bytes);
+					} else if (kind >= 5) h = hashIndexed(self);
+					else if (kind === 3) h = hashUnordered(mapSeed, self, hashMapEntry);
+					else if (kind === 4) h = hashUnordered(setSeed, self, hashSetElement);
+					else h = structure(self);
+				} finally {
+					visitedObjects.delete(self);
+				}
+				if (seen === backEdges) hashCache.set(self, h);
+				return h;
+			}
+		}
+	}
+	return optimize(mix(string(String(self))));
+};
+/**
+* Generates a random hash value for an object and caches it.
+*
+* **When to use**
+*
+* Use to hash an object by reference identity instead of structural content.
+*
+* **Details**
+*
+* This function creates a random hash value for objects that don't have their own
+* hash implementation. The hash value is cached using a WeakMap, so the same object
+* will always return the same hash value during its lifetime.
+*
+* **Example** (Hashing objects by reference)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const obj1 = { a: 1 }
+* const obj2 = { a: 1 }
+*
+* Hash.random(obj1) === Hash.random(obj1) // => true
+*
+* typeof Hash.random(obj2) // => "number"
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var random$1 = (self) => {
+	let h = randomHashCache.get(self);
+	if (h === void 0) randomHashCache.set(self, h = optimize(Math.random() * 4294967296 | 0));
+	return h;
+};
+/**
+* Combines two hash values into a single hash value.
+*
+* **When to use**
+*
+* Use to build a hash for a composite value by folding together hash values for
+* its parts.
+*
+* **Details**
+*
+* Supports direct and pipeable usage. Argument order affects the result.
+*
+* **Example** (Combining hash values)
+*
+* ```ts import.meta.vitest
+* import { Hash, pipe } from "effect"
+*
+* const hash1 = Hash.hash("hello")
+* const hash2 = Hash.hash("world")
+*
+* const combined = Hash.combine(hash2)(hash1)
+* combined === pipe(hash1, Hash.combine(hash2)) // => true
+* ```
+*
+* @see {@link hash} for computing hash values from arbitrary inputs
+* @see {@link structureKeys} for hashing selected object fields without manual combination
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var combine = /*#__PURE__*/ dual(2, combine$1);
+/**
+* Applies bit manipulation techniques to optimize a hash value.
+*
+* **When to use**
+*
+* Use to improve the bit distribution of a raw numeric hash value.
+*
+* **Details**
+*
+* This function takes a hash value and applies bitwise operations to improve
+* the distribution of hash values, reducing the likelihood of collisions.
+*
+* **Example** (Optimizing a hash value)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.optimize(1234567890) // => 160826066
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var optimize = (n) => n & 3221225471 | n >>> 1 & 1073741824;
+/**
+* Checks whether a value implements the Hash interface.
+*
+* **When to use**
+*
+* Use to detect whether an unknown value provides a custom hash implementation.
+*
+* **Details**
+*
+* This function determines whether a given value has a function under the Hash
+* symbol, indicating that it can provide its own hash value implementation.
+* Data that merely carries the key, such as parsed JSON, is hashed as data.
+*
+* **Example** (Checking for Hash support)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* class MyHashable implements Hash.Hash {
+*   [Hash.symbol]() {
+*     return 42
+*   }
+* }
+*
+* Hash.isHash(new MyHashable()) // => true
+* Hash.isHash({}) // => false
+* Hash.isHash("string") // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
+var float64 = /*#__PURE__*/ new DataView(/*#__PURE__*/ new ArrayBuffer(8));
+/**
+* Computes a hash value for a number.
+*
+* **When to use**
+*
+* Use to hash a JavaScript number with Effect's numeric hash semantics.
+*
+* **Details**
+*
+* Int32 values hash to themselves. Other numbers hash from their IEEE-754 bits,
+* with a canonical representation for `NaN`.
+*
+* **Example** (Hashing numbers)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Number.isInteger(Hash.number(42)) // => true
+* Number.isInteger(Hash.number(3.14)) // => true
+* Hash.number(NaN) === Hash.number(NaN) // => true
+* Hash.number(Infinity) === Hash.number(Infinity) // => true
+* Hash.number(100) === Hash.number(100) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var number = (n) => {
+	const h = n | 0;
+	if (h === n) return optimize(h);
+	float64.setFloat64(0, n !== n ? NaN : n);
+	return optimize(combine$1(float64.getInt32(0), float64.getInt32(4)));
+};
+/**
+* Computes a hash value for a string using the djb2 algorithm.
+*
+* **When to use**
+*
+* Use when you need a string field to contribute to a custom structural hash
+* implementation.
+*
+* **Details**
+*
+* This function implements a variation of the djb2 hash algorithm, which is
+* known for its good distribution properties and speed. It processes each
+* character of the string to produce a consistent hash value.
+*
+* **Example** (Hashing strings)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.string("hello") // => 181380007
+* Hash.string("world") // => 164394279
+* Hash.string("") // => 5381
+* Hash.string("test") === Hash.string("test") // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var string = (str) => {
+	let h = 5381, i = str.length;
+	while (i) h = h * 33 ^ str.charCodeAt(--i);
+	return optimize(h);
+};
+/**
+* Computes a hash value for an object using only the specified keys.
+*
+* **When to use**
+*
+* Use to hash an object by a selected set of property keys.
+*
+* **Details**
+*
+* This function allows you to hash an object by considering only specific keys,
+* which is useful when you want to create a hash based on a subset of an object's
+* properties.
+*
+* **Example** (Hashing selected object keys)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const person = { name: "John", age: 30, city: "New York" }
+*
+* const hash1 = Hash.structureKeys(person, ["name", "age"])
+* const hash2 = Hash.structureKeys(person, ["name", "city"])
+*
+* hash1 // => -731887653
+* hash2 // => 148523102
+*
+* const person2 = { name: "John", age: 30, city: "Boston" }
+* const hash3 = Hash.structureKeys(person2, ["name", "age"])
+* hash1 === hash3 // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var structureKeys = (o, keys) => hashUnordered(12289, keys, (key) => combine$1(hash(key), hash(o[key])));
+/**
+* Computes a structural hash for an object using Effect's object key collection.
+*
+* **When to use**
+*
+* Use to hash an object from all structural keys collected by Effect.
+*
+* **Details**
+*
+* The hash is based on the object's structural keys and their values, including
+* symbol keys and relevant prototype keys for non-plain objects.
+*
+* **Example** (Hashing object structures)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const obj1 = { name: "John", age: 30 }
+* const obj2 = { name: "Jane", age: 25 }
+* const obj3 = { name: "John", age: 30 }
+*
+* Hash.structure(obj1) // => -731887653
+* Hash.structure(obj2) // => -222100417
+* Hash.structure(obj3) // => -731887653
+* Hash.structure(obj1) === Hash.structure(obj3) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var structure = (o) => structureKeys(o, getAllObjectKeys(o));
+var hashUnordered = (seed, iter, f) => {
+	let h = seed;
+	for (const element of iter) h ^= f(element);
+	return optimize(h);
+};
+/**
+* Computes a hash value for an iterable by hashing all of its elements.
+*
+* **When to use**
+*
+* Use to hash the values yielded by an iterable with Effect hash semantics.
+*
+* **Details**
+*
+* Folds element hashes with {@link combine}, so order and length affect the
+* result.
+*
+* **Gotchas**
+*
+* A hash is not an equality proof. Distinct inputs can still share a hash.
+*
+* **Example** (Hashing arrays)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const arr1 = [1, 2, 3]
+* const arr2 = [1, 2, 3]
+* const arr3 = [3, 2, 1]
+*
+* Hash.array(arr1) === Hash.array(arr2) // => true
+* Hash.array(arr1) === Hash.array(arr3) // => false
+* ```
+*
+* @see {@link hash} for the general-purpose hash dispatcher
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var array = (arr) => {
+	let h = 6151;
+	for (const element of arr) h = combine$1(h, hash(element));
+	return optimize(h);
+};
+var hashIndexed = (arr) => {
+	let h = 6151;
+	for (let i = 0; i < arr.length; i++) h = combine$1(h, hash(arr[i]));
+	return optimize(h);
+};
+var mapSeed = /*#__PURE__*/ string("Map");
+var setSeed = /*#__PURE__*/ string("Set");
+var hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
+var hashSetElement = (element) => combine$1(setSeed, hash(element));
+var randomHashCache = /*#__PURE__*/ new WeakMap();
+var visitedObjects = /*#__PURE__*/ new WeakSet();
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equal.js
+/**
+* Defines the unique string identifier for the `Equal` interface.
+*
+* **When to use**
+*
+* Use when you implement custom equality and need the computed property key for
+* the equality method.
+*
+* **Details**
+*
+* This is a pure constant with no allocation or side effects.
+*
+* **Example** (Implementing Equal on a class)
+*
+* ```ts import.meta.vitest
+* import { Equal, Hash } from "effect"
+*
+* class UserId implements Equal.Equal {
+*   constructor(readonly id: string) {}
+*
+*   [Equal.symbol](that: Equal.Equal): boolean {
+*     return that instanceof UserId && this.id === that.id
+*   }
+*
+*   [Hash.symbol](): number {
+*     return Hash.string(this.id)
+*   }
+* }
+*
+* Equal.equals(new UserId("1"), new UserId("1")) // => true
+* Equal.equals(new UserId("1"), new UserId("2")) // => false
+* ```
+*
+* @see {@link Equal} — the interface that uses this symbol
+* @see {@link isEqual} — type guard for `Equal` implementors
+* @stability stable
+* @category symbols
+* @since 2.0.0
+*/
+var symbol = "~effect/Equal";
+function equals$1() {
+	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
+	return compareBoth(arguments[0], arguments[1]);
+}
+function compareBoth(self, that) {
+	if (self == null || that == null) return self === that;
+	const selfType = typeof self;
+	if (selfType !== "object" && selfType !== "function") return self === that || self !== self && that !== that;
+	if (self === that) {
+		if (pathLeft.length > 0 && !hashCache.has(self)) hash(self);
+		return true;
+	}
+	if (selfType !== typeof that || byReferenceInstances.has(self) || byReferenceInstances.has(that)) return false;
+	return compareObjects(self, that);
+}
+function compareObjects(self, that) {
+	const depth = pathLeft.length;
+	const prev = seen.get(self);
+	if (prev === that) return true;
+	let known;
+	if (!depth || prev !== void 0) {
+		known = results.get(self);
+		const cached = known?.get(that);
+		if (cached !== void 0) return cached;
+	}
+	let revisited = false;
+	for (let i = depth; i-- > 0;) {
+		const sameLeft = pathLeft[i] === self;
+		if (sameLeft || pathRight[i] === that) {
+			addBackEdge();
+			if (sameLeft && pathRight[i] === that) return true;
+			revisited = true;
+		}
+	}
+	if (revisited && hash(self) !== hash(that)) return false;
+	const seenBack = backEdges;
+	pathLeft.push(self);
+	pathRight.push(that);
+	let result;
+	try {
+		result = compareStructure(self, that);
+	} finally {
+		pathLeft.pop();
+		pathRight.pop();
+		if (!depth) seen.clear();
+	}
+	if (seenBack !== backEdges) return result && hash(self) === hash(that);
+	if (depth && prev === void 0) {
+		if (result) seen.set(self, that);
+	} else {
+		if (!known) results.set(self, known = /* @__PURE__ */ new WeakMap());
+		known.set(that, result);
+	}
+	return result;
+}
+var pathLeft = [];
+var pathRight = [];
+var seen = /*#__PURE__*/ new Map();
+var results = /*#__PURE__*/ new WeakMap();
+function compareStructure(self, that) {
+	const selfHash = hashCache.get(self);
+	if (selfHash !== void 0 && selfHash !== (hashCache.get(that) ?? selfHash)) return false;
+	const kind = objectKind(self);
+	if (kind === 1 || kind === 2) {
+		if (objectKind(that) !== kind) return false;
+		if (kind === 2) return self.toString() === that.toString();
+		if (hash(self) !== hash(that)) return false;
+		const a = self.getTime();
+		const b = that.getTime();
+		return a === b || a !== a && b !== b;
+	}
+	const bothEquals = isEqual(self);
+	if (bothEquals !== isEqual(that) || typeof self === "function" && !bothEquals) return false;
+	if ((bothEquals || isHash(self) || isHash(that)) && hash(self) !== hash(that)) return false;
+	if (bothEquals) return self[symbol](that);
+	if (kind !== objectKind(that)) return false;
+	if (kind >= 7) {
+		const selfBytes = toBytes(self, kind);
+		const thatBytes = toBytes(that, kind);
+		return selfBytes !== void 0 && thatBytes !== void 0 && compareTypedArrays(selfBytes, thatBytes);
+	} else if (kind === 5) return compareArrays(self, that);
+	else if (kind === 6) return self.byteLength === that.byteLength && compareTypedArrays(self, that);
+	else if (kind === 3) return self.size === that.size && compareHashed(self, that, entryHash, equalEntries);
+	else if (kind === 4) return self.size === that.size && compareHashed(self, that, hash, compareBoth);
+	return compareRecords(self, that);
+}
+function compareArrays(self, that) {
+	if (self.length !== that.length) return false;
+	for (let i = 0; i < self.length; i++) if (!compareBoth(self[i], that[i])) return false;
+	return true;
+}
+function compareTypedArrays(self, that) {
+	if (self.length !== that.length) return false;
+	for (let i = 0; i < self.length; i++) if (self[i] !== that[i]) return false;
+	return true;
+}
+function compareRecords(self, that) {
+	const selfKeys = getAllObjectKeys(self);
+	const thatKeys = getAllObjectKeys(that);
+	const thatIsSet = thatKeys instanceof Set;
+	if ((selfKeys instanceof Set ? selfKeys.size : selfKeys.length) !== (thatIsSet ? thatKeys.size : thatKeys.length)) return false;
+	for (const key of selfKeys) if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key)) || !compareBoth(self[key], that[key])) return false;
+	return true;
+}
+function compareHashed(self, that, hashOf, equivalent) {
+	const groups = /* @__PURE__ */ new Map();
+	let remaining = 0;
+	for (const item of that) {
+		const h = hashOf(item);
+		const group = groups.get(h);
+		if (group) group.push(item);
+		else groups.set(h, [item]);
+		remaining++;
+	}
+	outer: for (const item of self) {
+		const group = groups.get(hashOf(item));
+		if (group) {
+			for (let i = 0; i < group.length; i++) if (equivalent(item, group[i])) {
+				group[i] = group[group.length - 1];
+				group.pop();
+				remaining--;
+				continue outer;
+			}
+		}
+		return false;
+	}
+	return remaining === 0;
+}
+var entryHash = (entry) => hash(entry[0]);
+var equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
+/**
+* Checks whether a value implements the {@link Equal} interface.
+*
+* **When to use**
+*
+* Use when you need generic utility code to distinguish `Equal` implementors
+* from plain values before calling `[Equal.symbol]` directly.
+*
+* **Details**
+*
+* - Pure function, no side effects.
+* - Returns `true` if and only if `u` has a function keyed by {@link symbol}.
+*   Data that merely carries the key, such as parsed JSON, is not `Equal`.
+* - Acts as a TypeScript type guard, narrowing the input to {@link Equal}.
+*
+* **Example** (Checking Equal values)
+*
+* ```ts import.meta.vitest
+* import { Equal, Hash } from "effect"
+*
+* class Token implements Equal.Equal {
+*   constructor(readonly value: string) {}
+*   [Equal.symbol](that: Equal.Equal): boolean {
+*     return that instanceof Token && this.value === that.value
+*   }
+*   [Hash.symbol](): number {
+*     return Hash.string(this.value)
+*   }
+* }
+*
+* Equal.isEqual(new Token("abc")) // => true
+* Equal.isEqual({ x: 1 }) // => false
+* Equal.isEqual(42) // => false
+* ```
+*
+* @see {@link Equal} — the interface being checked
+* @see {@link symbol} — the property key that signals `Equal` support
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
+/**
+* Lists own enumerable string and symbol keys without reading property values.
+* Use this when discovering struct fields; explicitly selected fields are read
+* independently of their enumerability.
+*
+* @internal
+*/
+function ownEnumerableKeys(self) {
+	const keys = Object.keys(self);
+	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
+	return keys;
+}
+/** @internal */
+function assignProperty(self, key, value) {
+	if (key === "__proto__") Object.defineProperty(self, key, {
+		value,
+		writable: true,
+		enumerable: true,
+		configurable: true
+	});
+	else self[key] = value;
+}
+/** @internal */
+function assignProperties(self, source) {
+	if (!Object.hasOwn(source, "__proto__")) {
+		Object.assign(self, source);
+		return;
+	}
+	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
+/**
+* Defines runtime checks for values.
+*
+* A `Predicate<A>` returns `true` or `false` for an `A`. A
+* `Refinement<A, B>` is a predicate that also narrows the TypeScript type when
+* it succeeds. This module includes guards for common JavaScript values,
+* property and tag checks, tuple and struct checks, boolean combinators, and
+* helpers for composing predicates and refinements.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Checks whether a value is a `number`.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard to narrow an `unknown` value to a
+* number.
+*
+* **Details**
+*
+* Uses `typeof input === "number"` and does not exclude `NaN` or `Infinity`.
+*
+* **Example** (Guarding numbers)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const data: unknown = 42
+*
+* if (Predicate.isNumber(data)) {
+*   data + 1 // => 43
+* }
+* ```
+*
+* @see {@link isBigInt}
+* @see {@link isString}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+function isNumber(input) {
+	return typeof input === "number";
+}
+/**
+* Checks whether a value is a `function`.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard to narrow an `unknown` value to a
+* callable function.
+*
+* **Details**
+*
+* Uses `typeof input === "function"`.
+*
+* **Example** (Guarding functions)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const data: unknown = () => 1
+*
+* if (Predicate.isFunction(data)) {
+*   data() // => 1
+* }
+* ```
+*
+* @see {@link isObjectKeyword}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+function isFunction(input) {
+	return typeof input === "function";
+}
+/**
+* Checks whether a value has a given property key.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard for property access on `unknown`
+* values with a simple structural object check.
+*
+* **Details**
+*
+* Uses the `in` operator and `isObjectKeyword`. This does not check property
+* value types.
+*
+* **Example** (Guarding object properties)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const hasName = Predicate.hasProperty("name")
+* const data: unknown = { name: "Ada" }
+*
+* if (hasName(data)) {
+*   data.name // => "Ada"
+* }
+* ```
+*
+* @see {@link isTagged}
+* @see {@link isObjectKeyword}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var hasProperty = /*#__PURE__*/ dual(2, hasProperty$1);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
+/**
+* Defines the symbol used to identify objects that implement the {@link Redactable}
+* protocol.
+*
+* **When to use**
+*
+* Use as the property key when implementing the `Redactable` protocol.
+*
+* **Details**
+*
+* Add a method under this key to make an object redactable. The method receives
+* the current `Context` and must return the replacement value. The symbol is
+* registered globally via `Symbol.for("~effect/Redactable")`, so it is
+* identical across multiple copies of the library at runtime.
+*
+* **Example** (Masking an API key)
+*
+* ```ts import.meta.vitest
+* import { Context, Redactable } from "effect"
+*
+* class ApiKey {
+*   constructor(readonly raw: string) {}
+*
+*   [Redactable.symbolRedactable](_ctx: Context.Context<never>) {
+*     return this.raw.slice(0, 4) + "..."
+*   }
+* }
+*
+* Redactable.redact(new ApiKey("secret-key")) // => "secr..."
+* ```
+*
+* @see {@link Redactable} for the interface this symbol belongs to
+* @see {@link isRedactable} to check whether a value has this symbol
+* @stability stable
+* @category symbols
+* @since 3.10.0
+*/
+var symbolRedactable = /*#__PURE__*/ Symbol.for("~effect/Redactable");
+/**
+* Type guard that checks whether a value implements the {@link Redactable}
+* interface.
+*
+* **When to use**
+*
+* Use to narrow an unknown value before calling redaction-specific helpers.
+*
+* @see {@link Redactable} for the interface being checked
+* @see {@link redact} to apply redaction if the value is redactable
+* @stability stable
+* @category guards
+* @since 3.10.0
+*/
+var isRedactable = (u) => hasProperty(u, symbolRedactable);
+/**
+* Returns a redacted value if it implements {@link Redactable}, otherwise returns it
+* unchanged.
+*
+* **When to use**
+*
+* Use as the general-purpose entry point for redaction when the input may
+* or may not implement the redaction protocol.
+*
+* **Details**
+*
+* This function calls {@link isRedactable} and, when it returns `true`,
+* delegates to {@link getRedacted}.
+*
+* **Gotchas**
+*
+* Redaction is not recursive. Nested redactable values inside the returned
+* object are not automatically redacted.
+*
+* @see {@link isRedactable} to check before redacting
+* @see {@link getRedacted} for the lower-level variant for known redactables
+* @stability stable
+* @category destructors
+* @since 3.10.0
+*/
+function redact(u) {
+	if (isRedactable(u)) return getRedacted(u);
+	return u;
+}
+/**
+* Returns the result of calling `[symbolRedactable]` on a value that is
+* already known to be {@link Redactable}.
+*
+* **When to use**
+*
+* Use when you need to read the redacted representation from a value already
+* verified as `Redactable`.
+*
+* **Details**
+*
+* This function reads the current fiber's `Context` from the global fiber
+* reference and passes it to the redaction method.
+*
+* **Gotchas**
+*
+* If no fiber is active, an empty `Context` is passed to the redaction method.
+*
+* @see {@link redact} for the higher-level variant that handles non-redactable values
+* @see {@link isRedactable} for the type guard to verify before calling this
+* @stability stable
+* @category destructors
+* @since 4.0.0
+*/
+function getRedacted(redactable) {
+	return redactable[symbolRedactable](globalThis["~effect/Fiber/currentFiber"]?.context ?? emptyContext$1);
+}
+/** @internal */
+var currentFiberTypeId = "~effect/Fiber/currentFiber";
+var emptyMap = /*#__PURE__*/ new Map();
+var emptyContext$1 = {
+	"~effect/Context": {},
+	base: emptyMap,
+	depth: 0,
+	mapUnsafe: emptyMap,
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
+/**
+* Formats JavaScript values into readable strings.
+*
+* `format` is intended for logs, diagnostics, and error messages. It handles
+* primitives, objects, arrays, dates, regular expressions, maps, sets, class
+* instances, errors, circular references, and redactable values. `formatJson`
+* wraps JSON formatting with redaction and circular-reference handling, and the
+* module also includes helpers for property keys, paths, and dates.
+*
+* @stability stable
+* @since 4.0.0
+*/
+/**
+* Converts any JavaScript value into a human-readable string.
+*
+* **When to use**
+*
+* Use when you need to format arbitrary JavaScript values for debugging,
+* logging, or error messages.
+*
+* **Details**
+*
+* - Output is **not** valid JSON; use {@link formatJson} when you need
+*   parseable JSON.
+* - Handles `BigInt`, `Symbol`, `Set`, `Map`, `Date`, `RegExp`, and class
+*   instances that `JSON.stringify` cannot represent.
+* - Circular references are shown as `"[Circular]"` instead of throwing.
+* - Failures while inspecting a value are rendered as diagnostic placeholders instead of throwing.
+* - Primitives: stringified naturally (`null`, `undefined`, `123`, `true`).
+*   Strings are JSON-quoted.
+* - Objects with a custom `toString` (not `Object.prototype.toString`):
+*   `toString()` is called unless `ignoreToString` is `true`.
+* - Errors with a `cause`: formatted as `"<message> (cause: <cause>)"`.
+* - Iterables (`Set`, `Map`, etc.): formatted as
+*   `ClassName([...elements])`.
+* - Class instances: wrapped as `ClassName({...})`.
+* - When listing object properties, includes own string and symbol keys,
+*   including non-enumerable ones. Inherited properties are not listed.
+* - `Redactable` values are automatically redacted.
+* - Arrays/objects with 0–1 entries are inline; larger ones are
+*   pretty-printed when `space` is set.
+* - `space` — indentation unit (number of spaces, or a string like
+*   `"\t"`). Defaults to `0` (compact).
+* - `ignoreToString` — skip calling `toString()`. Defaults to `false`.
+*
+* **Example** (Formatting compact output)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* Formatter.format({ a: 1, b: [2, 3] }) // => "{\"a\":1,\"b\":[2,3]}"
+* ```
+*
+* **Example** (Pretty-printed output)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* const output = Formatter.format({ a: 1, b: [2, 3] }, { space: 2 })
+* output // => "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}"
+* ```
+*
+* **Example** (Handling circular references)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* const obj: any = { name: "loop" }
+* obj.self = obj
+* Formatter.format(obj) // => "{\"name\":\"loop\",\"self\":[Circular]}"
+* ```
+*
+* @see {@link formatJson}
+* @see {@link Formatter}
+* @stability stable
+* @category formatting
+* @since 2.0.0
+*/
+function format(input, options) {
+	const space = options?.space ?? 0;
+	const ancestors = /* @__PURE__ */ new WeakSet();
+	const gap = !space ? "" : typeof space === "number" ? " ".repeat(space) : space;
+	const ind = (d) => gap.repeat(d);
+	const wrap = (v, body) => {
+		const ctor = v?.constructor;
+		return ctor && ctor !== Object.prototype.constructor && ctor.name ? `${ctor.name}(${body})` : body;
+	};
+	const ownKeys = (o) => {
+		try {
+			return Reflect.ownKeys(o);
+		} catch {
+			return ["[ownKeys threw]"];
+		}
+	};
+	function recur(v, d = 0) {
+		try {
+			return recurUnsafe(v, d);
+		} catch {
+			if (typeof v === "object" && v !== null || typeof v === "function") ancestors.delete(v);
+			return "[inspection threw]";
+		}
+	}
+	function recurUnsafe(v, d = 0) {
+		if (typeof v === "string") return JSON.stringify(v);
+		if (typeof v === "number" || v == null || typeof v === "boolean" || typeof v === "symbol") return String(v);
+		if (typeof v === "bigint") return String(v) + "n";
+		if (typeof v === "object" || typeof v === "function") {
+			if (ancestors.has(v)) return CIRCULAR;
+			ancestors.add(v);
+			let output;
+			if (symbolRedactable in v) output = recur(getRedacted(v), d);
+			else if (Array.isArray(v)) output = !gap || v.length <= 1 ? `[${v.map((x) => recur(x, d)).join(",")}]` : `[\n${ind(d + 1)}${v.map((x) => recur(x, d + 1)).join(",\n" + ind(d + 1))}\n${ind(d)}]`;
+			else if (v instanceof Date) output = formatDate(v);
+			else if (!options?.ignoreToString && hasProperty$1(v, "toString") && typeof v["toString"] === "function" && v["toString"] !== Object.prototype.toString && v["toString"] !== Array.prototype.toString) {
+				const s = safeToString(v);
+				output = v instanceof Error && v.cause !== void 0 ? `${s} (cause: ${recur(v.cause, d)})` : s;
+			} else if (Symbol.iterator in v) output = `${v.constructor.name}(${recur(Array.from(v), d)})`;
+			else {
+				const keys = ownKeys(v);
+				if (!gap || keys.length <= 1) {
+					const body = `{${keys.map((k) => `${formatPropertyKey(k)}:${recur(safeGet(v, k), d)}`).join(",")}}`;
+					output = wrap(v, body);
+				} else {
+					const body = `{\n${keys.map((k) => `${ind(d + 1)}${formatPropertyKey(k)}: ${recur(safeGet(v, k), d + 1)}`).join(",\n")}\n${ind(d)}}`;
+					output = wrap(v, body);
+				}
+			}
+			ancestors.delete(v);
+			return output;
+		}
+		return String(v);
+	}
+	return recur(input, 0);
+}
+var CIRCULAR = "[Circular]";
+/**
+* @internal
+*/
+function formatPropertyKey(name) {
+	return typeof name === "string" ? JSON.stringify(name) : String(name);
+}
+/**
+* Formats a `Date` as an ISO 8601 string, returning `"Invalid Date"` for
+* invalid dates instead of throwing.
+*
+* @internal
+*/
+function formatDate(date) {
+	try {
+		return date.toISOString();
+	} catch {
+		return "Invalid Date";
+	}
+}
+function safeToString(input) {
+	try {
+		const s = input.toString();
+		return typeof s === "string" ? s : String(s);
+	} catch {
+		return "[toString threw]";
+	}
+}
+function safeGet(input, key) {
+	try {
+		return input[key];
+	} catch {
+		return "[property access threw]";
+	}
+}
+/**
+* Stringifies a value to JSON safely, silently dropping circular references.
+*
+* **When to use**
+*
+* Use when you need valid JSON output, unlike `format`, and the input may
+* contain circular references that should be silently omitted rather than
+* throwing a `TypeError`.
+*
+* **Details**
+*
+* Uses `JSON.stringify` internally with a replacer that tracks the current
+* object ancestry. Circular references are replaced with `undefined`, which
+* omits them from object output. `Redactable` values are automatically redacted
+* before serialization. `BigInt` values are stringified with an `n` suffix.
+* `Error` instances without a `toJSON` property include their enumerable
+* properties plus `name` and `message`. Errors with `toJSON` keep their custom
+* representation. Other values follow standard `JSON.stringify` behavior. The
+* `space` parameter controls indentation and defaults to `0`.
+*
+* **Gotchas**
+*
+* When the root input is `undefined`, a symbol, or a function, `formatJson`
+* returns `"null"` instead of the `undefined` returned by `JSON.stringify`.
+* Nested values retain standard `JSON.stringify` behavior.
+*
+* **Example** (Formatting compact JSON)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* Formatter.formatJson({ name: "Alice", age: 30 }) // => "{\"name\":\"Alice\",\"age\":30}"
+* ```
+*
+* **Example** (Handling circular references)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* const obj: any = { name: "test" }
+* obj.self = obj
+* Formatter.formatJson(obj) // => "{\"name\":\"test\"}"
+* ```
+*
+* **Example** (Pretty-printed JSON)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* const output = Formatter.formatJson({ name: "Alice", age: 30 }, { space: 2 })
+* output // => "{\n  \"name\": \"Alice\",\n  \"age\": 30\n}"
+* ```
+*
+* @see {@link format}
+* @see {@link Formatter}
+* @stability stable
+* @category serialization
+* @since 4.0.0
+*/
+function formatJson(input, options) {
+	const ancestors = [];
+	let sources;
+	return JSON.stringify(input, function(key, value) {
+		const original = Object.getOwnPropertyDescriptor(sources?.get(this) ?? this, key)?.value;
+		const redacted = hasProperty$1(original, symbolRedactable) ? redact(original) : redact(value);
+		if (typeof redacted === "bigint") return format(redacted);
+		if (typeof redacted !== "object" || redacted === null) return redacted;
+		const current = redacted instanceof Error && !hasProperty$1(redacted, "toJSON") ? {
+			...redacted,
+			name: redacted.name,
+			message: redacted.message
+		} : redacted;
+		while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) ancestors.pop();
+		if (ancestors.includes(redacted)) return;
+		ancestors.push(redacted);
+		if (current !== redacted) ancestors.push(current);
+		if (!hasGetter(current) || isJsonPrimitiveWrapper(current)) return current;
+		const view = redactingView(current);
+		(sources ??= /* @__PURE__ */ new WeakMap()).set(view, current);
+		ancestors.push(view);
+		return view;
+	}, options?.space) ?? "null";
+}
+var lookupGetter = Object.prototype.__lookupGetter__;
+function hasGetter(object) {
+	const keys = Object.getOwnPropertyNames(object);
+	for (let i = 0; i < keys.length; i++) if ((lookupGetter !== void 0 ? lookupGetter.call(object, keys[i]) : Object.getOwnPropertyDescriptor(object, keys[i])?.get) !== void 0) return true;
+	return false;
+}
+function redactingView(object) {
+	const view = Array.isArray(object) ? [] : {};
+	const keys = Array.isArray(object) ? Array.from({ length: object.length }, (_, i) => String(i)) : Object.keys(object);
+	for (const key of keys) Object.defineProperty(view, key, {
+		enumerable: true,
+		get: () => {
+			const value = Reflect.get(object, key);
+			return Object.getOwnPropertyDescriptor(object, key)?.get !== void 0 ? redact(value) : value;
+		}
+	});
+	return view;
+}
+function isJsonPrimitiveWrapper(object) {
+	for (const valueOf of [
+		Number.prototype.valueOf,
+		Boolean.prototype.valueOf,
+		String.prototype.valueOf
+	]) try {
+		Reflect.apply(valueOf, object, []);
+		return true;
+	} catch {}
+	return false;
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Inspectable.js
+/**
+* Controls how values appear in logs and debugging output.
+*
+* Effect data types use `Inspectable` to provide stable string, JSON, and
+* Node.js inspection output. This keeps custom values readable in logs, REPLs,
+* test failures, and diagnostics. This module defines the Node inspect symbol,
+* the `Inspectable` interface, safe conversion helpers, and shared prototype or
+* class implementations for custom values.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Defines the symbol used by Node.js for custom object inspection.
+*
+* **When to use**
+*
+* Use to implement Node.js custom inspection for a value.
+*
+* **Details**
+*
+* This symbol is recognized by Node.js's `util.inspect()` function and the REPL
+* for custom object representation. When an object has a method with this symbol,
+* it will be called to determine how the object should be displayed.
+*
+* **Example** (Defining custom Node inspection)
+*
+* ```ts import.meta.vitest
+* import { Inspectable } from "effect"
+*
+* class CustomObject {
+*   constructor(private value: string) {}
+*
+*   [Inspectable.NodeInspectSymbol]() {
+*     return `CustomObject(${this.value})`
+*   }
+* }
+*
+* const obj = new CustomObject("hello")
+* obj[Inspectable.NodeInspectSymbol]() // => "CustomObject(hello)"
+* ```
+*
+* @stability stable
+* @category symbols
+* @since 2.0.0
+*/
+var NodeInspectSymbol = /*#__PURE__*/ Symbol.for("nodejs.util.inspect.custom");
+/**
+* Converts a value to its structured inspection representation.
+*
+* **When to use**
+*
+* Use when you need the structured representation of an inspectable value
+* without risking unhandled errors.
+*
+* **Details**
+*
+* This function applies redaction before extracting data from objects that
+* implement `toJSON`, recursively processes arrays, and handles errors
+* gracefully. Plain objects are returned unchanged, so the result is not
+* guaranteed to be accepted by `JSON.stringify`; it may still contain values
+* such as `BigInt`, functions, or circular references.
+*
+* @see {@link toStringUnknown} for converting unknown values to strings
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+var toJson = (input) => {
+	try {
+		input = redact(input);
+		if (hasProperty(input, "toJSON") && isFunction(input["toJSON"]) && input["toJSON"].length === 0) return input.toJSON();
+		else if (Array.isArray(input)) return input.map(toJson);
+		return input;
+	} catch {
+		return "[toJSON threw]";
+	}
+};
+/**
+* Converts an unknown value to a string for diagnostics.
+*
+* **When to use**
+*
+* Use to produce a diagnostic string from a value whose runtime type is unknown.
+*
+* **Details**
+*
+* Strings are returned unchanged. Objects are formatted as JSON using the
+* provided whitespace setting when possible, and values that cannot be
+* formatted are converted with `String`.
+*
+* @stability stable
+* @category converting
+* @since 2.0.0
+*/
+var toStringUnknown = (u, whitespace = 2) => {
+	if (typeof u === "string") return u;
+	try {
+		return typeof u === "object" ? formatJson(u, { space: whitespace }) : format(u, { space: whitespace });
+	} catch {
+		return String(u);
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
+/**
+* Check if `Error.stackTraceLimit` is writable.
+* Returns `false` if the property is frozen, non-writable, or `Error` is non-extensible.
+*
+* @internal
+*/
+var isStackTraceLimitWritable = () => {
+	const desc = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
+	if (desc === void 0) return Object.isExtensible(Error);
+	return Object.hasOwn(desc, "writable") ? desc.writable === true : desc.set !== void 0;
+};
+var canWriteStackTraceLimit = /*#__PURE__*/ isStackTraceLimitWritable();
+/**
+* Get the current `Error.stackTraceLimit` value.
+* Returns `undefined` if the property doesn't exist.
+*
+* @internal
+*/
+var getStackTraceLimit = () => Error.stackTraceLimit;
+/**
+* Safely set `Error.stackTraceLimit` if possible, otherwise no-op.
+*
+* Accepts `undefined` so a value read via {@link getStackTraceLimit} can be
+* restored faithfully.
+*
+* @internal
+*/
+var setStackTraceLimit = (value) => {
+	if (canWriteStackTraceLimit) Error.stackTraceLimit = value;
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Utils.js
+/**
+* Yields its wrapped value exactly once, then completes with the value sent
+* back in.
+*
+* **When to use**
+*
+* Use to implement `[Symbol.iterator]()` on Effect-like types so they can be
+* `yield*`-ed inside generator functions, such as `Effect.gen` and
+* `Option.gen`.
+*
+* **Details**
+*
+* The first call to `next()` returns a fresh `{ value: self, done: false }`.
+* Every subsequent call returns `{ value: a, done: true }` where `a` is the
+* argument passed to `next()`. To keep `yield*` cheap, the completion result
+* is the iterator itself rather than a new object, so only the iterator and
+* the single yielded result are allocated per `yield*`.
+*
+* **Example** (Yielding a wrapped value in a generator)
+*
+* ```ts import.meta.vitest
+* import { Utils } from "effect"
+*
+* const gen = new Utils.SingleShotGen<string, number>("hello")
+*
+* gen.next(0).value // => "hello"
+*
+* gen.next(42).value // => 42
+* ```
+*
+* @see {@link Gen} for the type-level signature that relies on `SingleShotGen`
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var SingleShotGen = class {
+	constructor(self) {
+		this.value = self;
+		this.done = false;
+	}
+	/**
+	* Yields the stored value once, then completes with the value sent back in.
+	*
+	* **When to use**
+	*
+	* Use to advance a `SingleShotGen` through its single yield and completion
+	* step.
+	*
+	* @since 2.0.0
+	*/
+	next(a) {
+		if (this.done) {
+			this.value = a;
+			return this;
+		}
+		this.done = true;
+		return {
+			value: this.value,
+			done: false
+		};
+	}
+};
+var pickInternalCall = () => {
+	const InternalTypeId = "~effect/Utils/internal";
+	const standard = { [InternalTypeId]: (body) => {
+		return body();
+	} };
+	const forced = { [InternalTypeId]: (body) => {
+		try {
+			return body();
+		} finally {}
+	} };
+	const limit = getStackTraceLimit();
+	if (limit === 0) return forced[InternalTypeId];
+	setStackTraceLimit(2);
+	const error = standard[InternalTypeId](() => /* @__PURE__ */ new Error());
+	setStackTraceLimit(limit);
+	return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId];
+};
+/** @internal */
+var internalCall = /*#__PURE__*/ pickInternalCall();
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/core.js
+/** @internal */
+var EffectTypeId = `~effect/Effect`;
+/** @internal */
+var ExitTypeId = `~effect/Exit`;
+var effectVariance = {
+	_A: identity,
+	_E: identity,
+	_R: identity
+};
+/** @internal */
+var identifier = `${EffectTypeId}/identifier`;
+/** @internal */
+var args = `${EffectTypeId}/args`;
+/** @internal */
+var evaluate = `${EffectTypeId}/evaluate`;
+/** @internal */
+var contA = `${EffectTypeId}/successCont`;
+/** @internal */
+var contE = `${EffectTypeId}/failureCont`;
+/** @internal */
+var contAll = `${EffectTypeId}/ensureCont`;
+/** @internal */
+var Yield = /*#__PURE__*/ Symbol.for("effect/Effect/Yield");
+/** @internal */
+var PipeInspectableProto = {
+	pipe() {
+		return pipeArguments(this, arguments);
+	},
+	toJSON() {
+		return { ...this };
+	},
+	toString() {
+		return format(this.toJSON(), {
+			ignoreToString: true,
+			space: 2
+		});
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+};
+/** @internal */
+var EffectProto = {
+	[EffectTypeId]: effectVariance,
+	...PipeInspectableProto,
+	[Symbol.iterator]() {
+		return new SingleShotGen(this);
+	}
+};
+/** @internal */
+var isEffect$1 = (u) => hasProperty$1(u, EffectTypeId);
+/** @internal */
+var isExit = (u) => hasProperty$1(u, ExitTypeId);
+/** @internal */
+var CauseTypeId = "~effect/Cause";
+/** @internal */
+var CauseReasonTypeId = "~effect/Cause/Reason";
+/** @internal */
+var isCause = (self) => hasProperty$1(self, CauseTypeId);
+/** @internal */
+var CauseImpl = class {
+	constructor(failures) {
+		this[CauseTypeId] = CauseTypeId;
+		this.reasons = failures;
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	toJSON() {
+		return {
+			_id: "Cause",
+			reasons: this.reasons.map((f) => f.toJSON())
+		};
+	}
+	toString() {
+		return `Cause(${format(this.reasons)})`;
+	}
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+	[symbol](that) {
+		return isCause(that) && this.reasons.length === that.reasons.length && this.reasons.every((e, i) => equals$1(e, that.reasons[i]));
+	}
+	[symbol$1]() {
+		return array(this.reasons);
+	}
+};
+var annotationsMap = /*#__PURE__*/ new WeakMap();
+var annotateReasonMap = (reason, annotations, options) => {
+	if (annotations.size === 0) return reason;
+	const overwrite = options?.overwrite === true;
+	const newAnnotations = new Map(reason.annotations);
+	for (const [key, value] of annotations) if (overwrite || !newAnnotations.has(key)) newAnnotations.set(key, value);
+	if (!overwrite && newAnnotations.size === reason.annotations.size) return reason;
+	const self = Object.assign(Object.create(Object.getPrototypeOf(reason)), reason);
+	self.annotations = newAnnotations;
+	return self;
+};
+/** @internal */
+var ReasonBase = class {
+	constructor(_tag, annotations, originalError) {
+		if (annotations !== constEmptyAnnotations && typeof originalError === "object" && originalError !== null && annotations.size > 0) {
+			const prevAnnotations = annotationsMap.get(originalError);
+			if (prevAnnotations) annotations = new Map([...prevAnnotations, ...annotations]);
+			annotationsMap.set(originalError, annotations);
+		}
+		this[CauseReasonTypeId] = CauseReasonTypeId;
+		this.annotations = annotations;
+		this._tag = _tag;
+	}
+	annotate(annotations, options) {
+		return annotateReasonMap(this, annotations.mapUnsafe, options);
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	[NodeInspectSymbol]() {
+		return this.toString();
+	}
+};
+/** @internal */
+var constEmptyAnnotations = /*#__PURE__*/ new Map();
+/** @internal */
+var Fail = class extends ReasonBase {
+	constructor(error, annotations = constEmptyAnnotations) {
+		super("Fail", annotations, error);
+		this.error = error;
+	}
+	toString() {
+		return `Fail(${format(this.error)})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Fail",
+			error: this.error
+		};
+	}
+	[symbol](that) {
+		return isFailReason(that) && equals$1(this.error, that.error) && equals$1(this.annotations, that.annotations);
+	}
+	[symbol$1]() {
+		const error = hash(this.error);
+		return combine$1(combine$1(hash(this.annotations), error), string(this._tag));
+	}
+};
+/** @internal */
+var causeFromReasons = (reasons) => new CauseImpl(reasons);
+var dedupeReasons = (self, that) => {
+	const buckets = /* @__PURE__ */ new Map();
+	const out = [];
+	for (const reason of self.concat(that)) {
+		const hash$6 = hash(reason);
+		const bucket = buckets.get(hash$6);
+		if (bucket === void 0) buckets.set(hash$6, [reason]);
+		else if (bucket.some((previous) => equals$1(previous, reason))) continue;
+		else bucket.push(reason);
+		out.push(reason);
+	}
+	return out;
+};
+/** @internal */
+var causeCombine = /*#__PURE__*/ dual(2, (self, that) => {
+	if (self.reasons.length === 0) return that;
+	else if (that.reasons.length === 0) return self;
+	const reasons = dedupeReasons(self.reasons, that.reasons);
+	return reasons.length === self.reasons.length && reasons.every((reason, i) => reason === self.reasons[i]) ? self : new CauseImpl(reasons);
+});
+/**
+* Appends the interrupts from `interrupts` that `self` does not contain yet.
+* Unlike `causeCombine`, it never calls hash or equality methods, which can be
+* user-defined, random, or throwing.
+*
+* @internal
+*/
+var causeAddInterrupts = (self, interrupts) => {
+	const reasons = self.reasons.slice();
+	for (const reason of interrupts.reasons) if (isInterruptReason(reason) && !reasons.some((r) => isInterruptReason(r) && r.fiberId === reason.fiberId && r.annotations === reason.annotations)) reasons.push(reason);
+	return reasons.length === self.reasons.length ? self : new CauseImpl(reasons);
+};
+/** @internal */
+var causeEmpty = /*#__PURE__*/ new CauseImpl([]);
+/** @internal */
+var causeFail = (error) => new CauseImpl([new Fail(error)]);
+/** @internal */
+var Die = class extends ReasonBase {
+	constructor(defect, annotations = constEmptyAnnotations) {
+		super("Die", annotations, defect);
+		this.defect = defect;
+	}
+	toString() {
+		return `Die(${format(this.defect)})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Die",
+			defect: this.defect
+		};
+	}
+	[symbol](that) {
+		return isDieReason(that) && equals$1(this.defect, that.defect) && equals$1(this.annotations, that.annotations);
+	}
+	[symbol$1]() {
+		const defect = hash(this.defect);
+		return combine$1(combine$1(hash(this.annotations), defect), string(this._tag));
+	}
+};
+/** @internal */
+var causeDie = (defect) => new CauseImpl([new Die(defect)]);
+/**
+* Data-first `causeAnnotate` taking a plain annotation map, so the fiber
+* runtime does not pull in `Function.dual` or wrap maps in a `Context`.
+*
+* @internal
+*/
+var causeAnnotateMap = (self, annotations, options) => {
+	if (annotations.size === 0) return self;
+	return new CauseImpl(self.reasons.map((f) => annotateReasonMap(f, annotations, options)));
+};
+/** @internal */
+var isFailReason = (self) => self._tag === "Fail";
+/** @internal */
+var isDieReason = (self) => self._tag === "Die";
+/** @internal */
+var isInterruptReason = (self) => self._tag === "Interrupt";
+function defaultEvaluate(_fiber) {
+	return exitDie(`Effect.evaluate: Not implemented`);
+}
+/** @internal */
+var makePrimitiveProto = (options) => ({
+	...EffectProto,
+	toJSON() {
+		return {
+			_id: "Effect",
+			op: this[identifier],
+			..."~effect/Effect/args" in this ? { args: this[args] } : void 0
+		};
+	},
+	[identifier]: options.op,
+	[evaluate]: options["~effect/Effect/evaluate"] ?? defaultEvaluate,
+	[contA]: options[contA],
+	[contE]: options[contE],
+	[contAll]: options[contAll]
+});
+/** @internal */
+var makePrimitive = (options) => {
+	const Proto = makePrimitiveProto(options);
+	const PrimitiveImpl = function(value) {
+		this[args] = value;
+	};
+	PrimitiveImpl.prototype = Proto;
+	return function(value) {
+		return new PrimitiveImpl(value);
+	};
+};
+/** @internal */
+var makeExit = (options) => {
+	const opHash = string(options.op);
+	const Proto = {
+		[ExitTypeId]: ExitTypeId,
+		_tag: options.op,
+		get [options.prop]() {
+			return this[args];
+		},
+		...EffectProto,
+		[identifier]: options.op,
+		[evaluate]: options[evaluate],
+		toString() {
+			return `${options.op}(${format(this[args])})`;
+		},
+		toJSON() {
+			return {
+				_id: "Exit",
+				_tag: options.op,
+				[options.prop]: this[args]
+			};
+		},
+		[symbol](that) {
+			return isExit(that) && that._tag === this._tag && equals$1(this["~effect/Effect/args"], that["~effect/Effect/args"]);
+		},
+		[symbol$1]() {
+			return combine$1(opHash, hash(this[args]));
+		}
+	};
+	const ExitPrimitive = function(value) {
+		this[args] = value;
+	};
+	ExitPrimitive.prototype = Proto;
+	return function(value) {
+		return new ExitPrimitive(value);
+	};
+};
+/** @internal */
+var exitSucceed = /*#__PURE__*/ makeExit({
+	op: "Success",
+	prop: "value",
+	[evaluate](fiber) {
+		const cont = fiber.getCont(contA);
+		return cont ? cont[contA](this[args], fiber, this) : fiber.yieldWith(this);
+	}
+});
+/** @internal */
+var StackTraceKey = "effect/Cause/StackTrace";
+/** @internal */
+var InterruptorStackTrace = { key: "effect/Cause/InterruptorStackTrace" };
+var needsStackFrame = (cause) => {
+	for (let i = 0; i < cause.reasons.length; i++) if (!cause.reasons[i].annotations.has("effect/Cause/StackTrace")) return true;
+	return false;
+};
+/** @internal */
+var exitFailCause = /*#__PURE__*/ makeExit({
+	op: "Failure",
+	prop: "cause",
+	[evaluate](fiber) {
+		let cause = this[args];
+		let annotated = false;
+		if (fiber.cache.stackFrame && needsStackFrame(cause)) {
+			cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, fiber.cache.stackFrame]]));
+			annotated = true;
+		}
+		let cont = fiber.getCont(contE);
+		const interruptedCause = fiber._interruptedCause;
+		if (interruptedCause && fiber.interruptible) {
+			let skippedHandler = false;
+			while (cont && fiber.interruptible) {
+				skippedHandler ||= identifier in cont;
+				cont = fiber.getCont(contE);
+			}
+			if (skippedHandler) cause = causeFromReasons(cause.reasons.filter((reason) => reason._tag !== "Fail"));
+			cause = causeAddInterrupts(cause, interruptedCause);
+			annotated = true;
+		}
+		return cont ? cont[contE](cause, fiber, annotated ? void 0 : this) : fiber.yieldWith(annotated ? exitFailCause(cause) : this);
+	}
+});
+/** @internal */
+var exitFail = (e) => exitFailCause(causeFail(e));
+/** @internal */
+var exitDie = (defect) => exitFailCause(causeDie(defect));
+/** @internal */
+var withFiber$1 = /*#__PURE__*/ makePrimitive({
+	op: "WithFiber",
+	[evaluate](fiber) {
+		return this[args](fiber);
+	}
+});
+/**
+* Accesses the current fiber to compute a value without a separate `succeed`
+* operation.
+*
+* @internal
+*/
+var withFiberSucceed = /*#__PURE__*/ makePrimitive({
+	op: "WithFiberSucceed",
+	[evaluate](fiber) {
+		const value = this[args](fiber);
+		const cont = fiber.getCont(contA);
+		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
+	}
+});
+/** @internal */
+var YieldableError = /*#__PURE__*/ function() {
+	class YieldableError extends globalThis.Error {}
+	const proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "YieldableError",
+		[evaluate]() {
+			return exitFail(this);
+		}
+	});
+	delete proto.toString;
+	Object.assign(YieldableError.prototype, proto);
+	return YieldableError;
+}();
+/** @internal */
+var Error$1 = /*#__PURE__*/ function() {
+	const plainArgsSymbol = /*#__PURE__*/ Symbol.for("effect/Data/Error/plainArgs");
+	return class Base extends YieldableError {
+		constructor(args) {
+			super(args?.message, args?.cause ? { cause: args.cause } : void 0);
+			if (args) {
+				assignProperties(this, args);
+				Object.defineProperty(this, plainArgsSymbol, {
+					value: args,
+					enumerable: false
+				});
+			}
+		}
+		toJSON() {
+			return {
+				...this[plainArgsSymbol],
+				...this
+			};
+		}
+	};
+}();
+/** @internal */
+var TaggedError$1 = (tag) => {
+	class Base extends Error$1 {
+		_tag = tag;
+	}
+	Base.prototype.name = tag;
+	return Base;
+};
+/** @internal */
+var DoneTypeId = "~effect/Cause/Done";
+/** @internal */
+var isDone$1 = (u) => hasProperty$1(u, DoneTypeId);
+var DoneVoid = {
+	[DoneTypeId]: DoneTypeId,
+	_tag: "Done",
+	value: void 0
+};
+/** @internal */
+var Done = (value) => {
+	if (value === void 0) return DoneVoid;
+	return {
+		[DoneTypeId]: DoneTypeId,
+		_tag: "Done",
+		value
+	};
+};
+var doneVoid = /*#__PURE__*/ exitFail(DoneVoid);
+/** @internal */
+var done$2 = (value) => {
+	if (value === void 0) return doneVoid;
+	return exitFail(Done(value));
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effectable.js
+/**
+* Create a low-level `Effect` prototype.
+*
+* **When to use**
+*
+* Use when you need to create a custom Effect-like value without extending a
+* class, by providing a label and an evaluate function that receives the
+* current fiber.
+*
+* **Details**
+*
+* When the effect is evaluated, it calls `evaluate` with the current fiber.
+*
+* @see {@link Class} for a class-based approach to defining custom Effect values
+* @see {@link Mixin} for wrapping an existing class constructor
+*
+* @stability stable
+* @category prototypes
+* @since 4.0.0
+*/
+var Prototype = (options) => makePrimitiveProto({
+	op: options.label,
+	[evaluate]: options.evaluate
+});
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/fiberCachedKeys.js
+/**
+* Reading cached services by key lets bundlers drop unused service constructors.
+*/
+/** @internal */
+var SchedulerKey = "effect/Scheduler";
+/** @internal */
+var MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
+/** @internal */
+var PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
+/** @internal */
+var TracerKey = "effect/Tracer";
+/** @internal */
+var ParentSpanKey = "effect/Tracer/ParentSpan";
+/** @internal */
+var TracerEnabledKey = "effect/References/TracerEnabled";
+/** @internal */
+var CurrentStackFrameKey = "effect/References/CurrentStackFrame";
+/** @internal */
+var CurrentLogLevelKey = "effect/References/CurrentLogLevel";
+/** @internal */
+var MinimumLogLevelKey = "effect/References/MinimumLogLevel";
+/** @internal */
+var FiberRuntimeMetricsKey = "effect/Metric/FiberRuntimeMetrics";
+/** @internal */
+var SupervisorKey = "effect/Supervisor";
+/**
+* Pre-register runtime keys so cache invalidation survives tree-shaking of
+* their service constructors. `fiberCached: true` registers additional keys.
+*
+* @internal
+*/
+var fiberCachedKeys = /*#__PURE__*/ new Set([
+	SchedulerKey,
+	TracerKey,
+	TracerEnabledKey,
+	ParentSpanKey,
+	CurrentLogLevelKey,
+	MinimumLogLevelKey,
+	CurrentStackFrameKey,
+	FiberRuntimeMetricsKey,
+	SupervisorKey,
+	MaxOpsBeforeYieldKey,
+	PreventSchedulerYieldKey
+]);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
+/**
+* @since 2.0.0
+*/
+var TypeId$8 = "~effect/Option";
+var CommonProto$1 = {
+	[TypeId$8]: { _A: (_) => _ },
+	...PipeInspectableProto,
+	[Symbol.iterator]() {
+		return new SingleShotGen(this);
+	}
+};
+var SomeProto = /*#__PURE__*/ Object.defineProperty(/*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto$1), {
+	_tag: "Some",
+	_op: "Some",
+	[symbol](that) {
+		return isOption(that) && isSome$1(that) && equals$1(this.value, that.value);
+	},
+	[symbol$1]() {
+		return combine(hash(this._tag))(hash(this.value));
+	},
+	toString() {
+		return `some(${format(this.value)})`;
+	},
+	toJSON() {
+		return {
+			_id: "Option",
+			_tag: this._tag,
+			value: toJson(this.value)
+		};
+	}
+}), "valueOrUndefined", { get() {
+	return this.value;
+} });
+var NoneHash = /*#__PURE__*/ hash("None");
+var NoneProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto$1), {
+	_tag: "None",
+	_op: "None",
+	valueOrUndefined: void 0,
+	[symbol](that) {
+		return isOption(that) && isNone$1(that);
+	},
+	[symbol$1]() {
+		return NoneHash;
+	},
+	toString() {
+		return `none()`;
+	},
+	toJSON() {
+		return {
+			_id: "Option",
+			_tag: this._tag
+		};
+	}
+});
+/** @internal */
+var isOption = (input) => hasProperty(input, TypeId$8);
+/** @internal */
+var isNone$1 = (fa) => fa._tag === "None";
+/** @internal */
+var isSome$1 = (fa) => fa._tag === "Some";
+/** @internal */
+var none$1 = /*#__PURE__*/ Object.create(NoneProto);
+/** @internal */
+var SomeImpl = function(value) {
+	this.value = value;
+};
+SomeImpl.prototype = SomeProto;
+/** @internal */
+var some$1 = (value) => new SomeImpl(value);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
+var TypeId$7 = "~effect/Result";
+var CommonProto = {
+	[TypeId$7]: {
+		/* v8 ignore next 2 */
+		_A: (_) => _,
+		_E: (_) => _
+	},
+	...PipeInspectableProto,
+	[Symbol.iterator]() {
+		return new SingleShotGen(this);
+	}
+};
+var SuccessProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto), {
+	_tag: "Success",
+	_op: "Success",
+	[symbol](that) {
+		return isResult(that) && isSuccess(that) && equals$1(this.success, that.success);
+	},
+	[symbol$1]() {
+		return combine(hash(this._tag))(hash(this.success));
+	},
+	toString() {
+		return `success(${format(this.success)})`;
+	},
+	toJSON() {
+		return {
+			_id: "Result",
+			_tag: this._tag,
+			success: toJson(this.success)
+		};
+	}
+});
+var FailureProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto), {
+	_tag: "Failure",
+	_op: "Failure",
+	[symbol](that) {
+		return isResult(that) && isFailure$2(that) && equals$1(this.failure, that.failure);
+	},
+	[symbol$1]() {
+		return combine(hash(this._tag))(hash(this.failure));
+	},
+	toString() {
+		return `failure(${format(this.failure)})`;
+	},
+	toJSON() {
+		return {
+			_id: "Result",
+			_tag: this._tag,
+			failure: toJson(this.failure)
+		};
+	}
+});
+/** @internal */
+var isResult = (input) => hasProperty(input, TypeId$7);
+/** @internal */
+var isFailure$2 = (result) => result._tag === "Failure";
+/** @internal */
+var isSuccess = (result) => result._tag === "Success";
+/** @internal */
+var FailureImpl = function(failure) {
+	this.failure = failure;
+};
+FailureImpl.prototype = FailureProto;
+/** @internal */
+var fail$4 = (failure) => new FailureImpl(failure);
+/** @internal */
+var SuccessImpl = function(success) {
+	this.success = success;
+};
+SuccessImpl.prototype = SuccessProto;
+/** @internal */
+var succeed$4 = (success) => new SuccessImpl(success);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
+/**
+* Defines comparison functions for ordered values.
+*
+* An `Order<A>` compares two `A` values and returns whether the first is less
+* than, equal to, or greater than the second. Orders are used for sorting,
+* choosing minimum or maximum values, checking ranges, and building ordered data
+* structures. This module includes built-in orders, constructors for custom
+* orders, tools for reversing and combining comparisons, tuple and struct
+* helpers, comparison predicates, clamping, and reducer support.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Creates a new `Order` instance from a comparison function.
+*
+* **When to use**
+*
+* Use when you need a sorting rule not covered by the built-in orders or input
+* mapping helpers, and you can provide a total comparison.
+*
+* **Details**
+*
+* Uses reference equality (`===`) as a shortcut: if `self === that`, it returns
+* `0` without calling the comparison function. The comparison function should
+* return `-1`, `0`, or `1`, and the returned order satisfies total ordering
+* laws when the comparison function does.
+*
+* **Example** (Creating an Order)
+*
+* ```ts import.meta.vitest
+* import { Order } from "effect"
+*
+* const byAge = Order.make<{ name: string; age: number }>((self, that) => {
+*   if (self.age < that.age) return -1
+*   if (self.age > that.age) return 1
+*   return 0
+* })
+*
+* byAge({ name: "Alice", age: 30 }, { name: "Bob", age: 25 }) // => 1
+* byAge({ name: "Alice", age: 25 }, { name: "Bob", age: 30 }) // => -1
+* ```
+*
+* @see {@link mapInput} to transform an order by mapping the input type
+* @see {@link combine} to combine multiple orders
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+function make$6(compare) {
+	return (self, that) => self === that ? 0 : compare(self, that);
+}
+/**
+* Order instance for numbers that compares them numerically.
+*
+* **When to use**
+*
+* Use when you need numeric ordering for numbers.
+*
+* **Details**
+*
+* `0` is considered equal to `-0`. All `NaN` values are considered equal to
+* each other, and any `NaN` is considered less than any non-`NaN` number. All
+* other values use standard numeric comparison.
+*
+* **Example** (Ordering numbers)
+*
+* ```ts import.meta.vitest
+* import { Order } from "effect"
+*
+* Order.Number(1, 1) // => 0
+* Order.Number(1, 2) // => -1
+* Order.Number(2, 1) // => 1
+*
+* Order.Number(0, -0) // => 0
+* Order.Number(NaN, 1) // => -1
+* ```
+*
+* @see {@link mapInput} to compare objects by a number property
+* @see {@link BigInt} for bigint comparisons
+* @stability stable
+* @category instances
+* @since 4.0.0
+*/
+var Number$1 = /*#__PURE__*/ make$6((self, that) => {
+	if (globalThis.Number.isNaN(self) && globalThis.Number.isNaN(that)) return 0;
+	if (globalThis.Number.isNaN(self)) return -1;
+	if (globalThis.Number.isNaN(that)) return 1;
+	return self < that ? -1 : 1;
+});
+/**
+* Transforms an `Order` on type `A` into an `Order` on type `B` by providing a function that
+* maps values of type `B` to values of type `A`.
+*
+* **When to use**
+*
+* Use when you need to adapt an `Order` to compare a larger value by one
+* derived property.
+*
+* **Details**
+*
+* Applies the mapping function to both values before comparison. The mapping
+* function should be pure and not have side effects so the ordering properties
+* of the original order are preserved.
+*
+* **Example** (Mapping Input)
+*
+* ```ts import.meta.vitest
+* import { Order } from "effect"
+*
+* const byLength = Order.mapInput(Order.Number, (s: string) => s.length)
+*
+* byLength("a", "bb") // => -1
+* byLength("bb", "a") // => 1
+* byLength("aa", "bb") // => 0
+* ```
+*
+* @see {@link combine} to combine mapped orders for multi-criteria comparison
+* @see {@link Struct} to create orders for structs with multiple fields
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var mapInput = /*#__PURE__*/ dual(2, (self, f) => make$6((b1, b2) => self(f(b1), f(b2))));
+/**
+* Checks whether one value is strictly greater than another according to the given order.
+*
+* **When to use**
+*
+* Use when you need a boolean greater-than predicate using an `Order`.
+*
+* **Details**
+*
+* Returns `true` if the order returns `1`, meaning the first value is greater
+* than the second. Equal or lesser values return `false`.
+*
+* **Example** (Checking greater-than comparisons)
+*
+* ```ts import.meta.vitest
+* import { Order } from "effect"
+*
+* const isGreaterThanNumber = Order.isGreaterThan(Order.Number)
+*
+* isGreaterThanNumber(2, 1) // => true
+* isGreaterThanNumber(1, 2) // => false
+* isGreaterThanNumber(1, 1) // => false
+* ```
+*
+* @see {@link isGreaterThanOrEqualTo} for non-strict greater than or equal
+* @see {@link isLessThan} for strict less than
+* @stability stable
+* @category predicates
+* @since 4.0.0
+*/
+var isGreaterThan = (O) => dual(2, (self, that) => O(self, that) === 1);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
+/**
+* Creates an `Option` representing the absence of a value.
+*
+* **When to use**
+*
+* Use to represent a missing or uninitialized value, such as returning "no
+* result" from a function.
+*
+* **Details**
+*
+* - Returns `Option<never>`, which is a subtype of `Option<A>` for any `A`
+* - Always returns the same singleton instance
+*
+* **Example** (Creating an empty Option)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* //      ┌─── Option<never>
+* //      ▼
+* const noValue = Option.none() // => Option.none()
+* ```
+*
+* @see {@link some} for the opposite operation.
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var none = () => none$1;
+/**
+* Wraps the given value into an `Option` to represent its presence.
+*
+* **When to use**
+*
+* Use to wrap a known present value as `Option`
+* - Returning a successful result from a partial function
+*
+* **Details**
+*
+* - Always returns `Some<A>`
+* - Does not filter `null` or `undefined`; use {@link fromNullishOr} for that
+*
+* **Example** (Wrapping a value)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* //      ┌─── Option<number>
+* //      ▼
+* const value = Option.some(1) // => Option.some(1)
+* ```
+*
+* @see {@link none} for the opposite operation.
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var some = some$1;
+/**
+* Checks whether an `Option` is `None` (absent).
+*
+* **When to use**
+*
+* Use when you need to branch on an absent `Option` before accessing `.value`.
+*
+* **Details**
+*
+* - Acts as a type guard, narrowing to `None<A>`
+*
+* **Example** (Checking for None)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* Option.isNone(Option.some(1)) // => false
+* Option.isNone(Option.none()) // => true
+* ```
+*
+* @see {@link isSome} for the opposite check.
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isNone = isNone$1;
+/**
+* Checks whether an `Option` contains a value (`Some`).
+*
+* **When to use**
+*
+* Use when you need to branch on a present `Option` before accessing `.value`.
+*
+* **Details**
+*
+* - Acts as a type guard, narrowing to `Some<A>`
+*
+* **Example** (Checking for Some)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* Option.isSome(Option.some(1)) // => true
+* Option.isSome(Option.none()) // => false
+* ```
+*
+* @see {@link isNone} for the opposite check.
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isSome = isSome$1;
+/**
+* Extracts the value from a `Some`, or evaluates a fallback thunk on `None`.
+*
+* **When to use**
+*
+* Use when providing a default value for an absent `Option`
+* - Unwrapping with lazy evaluation of the fallback
+*
+* **Details**
+*
+* - `Some` → returns the inner value
+* - `None` → calls `onNone()` and returns its result
+* - `onNone` is only called when needed (lazy)
+*
+* **Example** (Unwrapping with a fallback)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* Option.some(1).pipe(Option.getOrElse(() => 0)) // => 1
+* Option.none().pipe(Option.getOrElse(() => 0)) // => 0
+* ```
+*
+* @see {@link getOrNull} to fall back to `null`
+* @see {@link getOrUndefined} to fall back to `undefined`
+* @see {@link getOrThrow} to throw on `None`
+*
+* @stability stable
+* @category getters
+* @since 2.0.0
+*/
+var getOrElse = /*#__PURE__*/ dual(2, (self, onNone) => isNone(self) ? onNone() : self.value);
+/**
+* Extracts the value from a `Some`, or returns `undefined` for `None`.
+*
+* **When to use**
+*
+* Use when you need to pass absent `Option` values to APIs that expect
+* `undefined`.
+*
+* **Details**
+*
+* - `Some` → the inner value
+* - `None` → `undefined`
+*
+* **Example** (Unwrapping to undefined)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* Option.getOrUndefined(Option.some(1)) // => 1
+* Option.getOrUndefined(Option.none()) // => undefined
+* ```
+*
+* @see {@link getOrNull} to return `null` instead
+* @see {@link getOrElse} for a custom fallback
+*
+* @stability stable
+* @category getters
+* @since 2.0.0
+*/
+var getOrUndefined = /*#__PURE__*/ getOrElse(constUndefined);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Context.js
+/**
+* Runtime type identifier attached to `Context` service keys and used by
+* `isKey` to recognize them.
+*
+* @stability stable
+* @category type IDs
+* @since 4.0.0
+*/
+var ServiceTypeId = "~effect/Context/Service";
+/**
+* Creates a `Context` service key.
+*
+* **When to use**
+*
+* Use when you need to define a context service key for a dependency that must
+* be provided by the surrounding context.
+*
+* **Details**
+*
+* Call `Context.Service("Key")` for a function-style key, or use the two-stage
+* form `Context.Service<Self, Shape>()("Key")` for class-style service
+* declarations. The returned key can be yielded as an Effect and passed to
+* `Context.make`, `Context.add`, and the Context getter functions.
+*
+* **Gotchas**
+*
+* The string key is the runtime identity of the service. Reusing the same key
+* string for unrelated services makes them occupy the same slot in a
+* `Context`.
+*
+* **Example** (Creating service keys)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* // Create a simple service
+* const Database = Context.Service<{
+*   query: (sql: string) => string
+* }>("Database")
+*
+* // Create a service class
+* class Config extends Context.Service<Config, {
+*   port: number
+* }>()("Config") {}
+*
+* // Use the services to create contexts
+* const db = Context.make(Database, {
+*   query: (sql) => `Result: ${sql}`
+* })
+* const config = Context.make(Config, { port: 8080 })
+* Context.get(db, Database).query("SELECT 1") // => "Result: SELECT 1"
+* Context.get(config, Config).port // => 8080
+* ```
+*
+* @see {@link Reference} for service keys with default values
+*
+* @stability stable
+* @category services
+* @since 4.0.0
+*/
+var Service = function() {
+	function KeyClass() {}
+	const self = KeyClass;
+	Object.setPrototypeOf(self, ServiceProto);
+	const init = (key, options) => {
+		self.key = key;
+		if (options?.defaultValue) {
+			self[ReferenceTypeId] = ReferenceTypeId;
+			self.defaultValue = options.defaultValue;
+		}
+		if (options?.make) self.make = options.make;
+		if (options?.fiberCached) fiberCachedKeys.add(key);
+		return self;
+	};
+	return arguments.length > 0 ? init(arguments[0], arguments[1]) : init;
+};
+var ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId }, /*#__PURE__*/ Prototype({
+	label: "Service",
+	evaluate(fiber) {
+		return exitSucceed(get$1(fiber.context, this));
+	}
+}), {
+	toJSON() {
+		return {
+			_id: "Service",
+			key: this.key
+		};
+	},
+	of(self) {
+		return self;
+	},
+	context(self) {
+		return make$5(this, self);
+	},
+	use(f) {
+		return withFiber$1((fiber) => f(get$1(fiber.context, this)));
+	},
+	useSync(f) {
+		return withFiber$1((fiber) => exitSucceed(f(get$1(fiber.context, this))));
+	}
+});
+var ReferenceTypeId = "~effect/Context/Reference";
+var TypeId$6 = "~effect/Context";
+var FlattenAfterBaseHits = 8;
+var makeFlat = (cacheRoot, base, maxDepth) => {
+	const self = Object.create(Proto$1);
+	self.cacheRoot = cacheRoot ?? {};
+	self.base = base;
+	self.depth = 0;
+	self.maxDepth = maxDepth;
+	return self;
+};
+var makeOverlay = (cacheRoot, base, overlay, depth, maxDepth) => {
+	const self = Object.create(OverlayProto);
+	self.cacheRoot = cacheRoot ?? {};
+	self.base = base;
+	self.overlay = overlay;
+	self.depth = depth;
+	self._flat = void 0;
+	self.baseHits = 0;
+	self.maxDepth = maxDepth;
+	return self;
+};
+var applyOverlays = (map, overlay) => {
+	if (!overlay) return;
+	applyOverlays(map, overlay.parent);
+	map.set(overlay.key, overlay.value);
+};
+var replaceOverlay = (overlay, key, value) => {
+	let target = overlay;
+	while (target !== void 0 && target.key !== key) target = target.parent;
+	if (target === void 0) return void 0;
+	const replaced = {
+		key,
+		value,
+		parent: target.parent
+	};
+	let head;
+	let tail;
+	for (let node = overlay; node !== target; node = node.parent) {
+		const copy = {
+			key: node.key,
+			value: node.value,
+			parent: replaced
+		};
+		if (tail === void 0) head = copy;
+		else tail.parent = copy;
+		tail = copy;
+	}
+	return head ?? replaced;
+};
+var flatten = (self) => {
+	if (self._flat) return self._flat;
+	if (!self.overlay) return self._flat = self.base;
+	const map = new Map(self.base);
+	applyOverlays(map, self.overlay);
+	return self._flat = map;
+};
+var copyMap = (self) => {
+	const map = new Map(self._flat ?? self.base);
+	if (!self._flat) applyOverlays(map, self.overlay);
+	return map;
+};
+var notFound = /*#__PURE__*/ Symbol();
+var lookup = (self, key) => {
+	const impl = self;
+	if (impl.overlay !== void 0) return overlayLookup(impl, key);
+	const value = impl.base.get(key);
+	return value === void 0 && !impl.base.has(key) ? notFound : value;
+};
+var overlayLookup = (self, key) => {
+	for (let overlay = self.overlay; overlay; overlay = overlay.parent) if (overlay.key === key) return overlay.value;
+	const value = self.base.get(key);
+	if (value === void 0 && !self.base.has(key)) return notFound;
+	if (++self.baseHits >= self.base.size && self.baseHits >= FlattenAfterBaseHits) {
+		self.base = self.mapUnsafe;
+		self.overlay = void 0;
+		self.depth = 0;
+	}
+	return value;
+};
+/**
+* Creates a `Context` from an existing service map.
+*
+* **When to use**
+*
+* Use when constructing a low-level `Context` from a trusted map whose lifecycle
+* you control.
+*
+* **Details**
+*
+* `options.maxDepth` sets how many distinct services `add` or `merge` keep as
+* overlays before the context is rebased into a flat map (default `8`).
+* Re-adding an overlaid service replaces it and does not count toward the
+* limit. Lower values make lookups cheaper, higher values make additions to a
+* large base cheaper. Invalid values fall back to the default.
+*
+* Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
+* (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`
+* use the default. Layers are combined with `mergeAll`, so apply it to the
+* final context rather than inside a layer.
+*
+* **Gotchas**
+*
+* Excessively large `maxDepth` values can cause stack overflow when overlays
+* are materialized or rebased. Choose a modest value.
+*
+* The provided map is retained without copying and must not be mutated after
+* construction. Prefer `empty`, `make`, `add`, or `merge` for normal Context
+* construction.
+*
+* **Example** (Creating a context from a map)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* // Create a context from a Map (unsafe)
+* const map = new Map([
+*   ["Logger", { log: (_msg: string) => {} }]
+* ])
+*
+* const context = Context.makeUnsafe(map)
+* context.mapUnsafe.size // => 1
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var makeUnsafe$2 = (mapUnsafe, options) => {
+	const maxDepth = options?.maxDepth;
+	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
+};
+var Proto$1 = {
+	get mapUnsafe() {
+		return this.base;
+	},
+	...PipeInspectableProto,
+	[TypeId$6]: { _Services: identity },
+	toJSON() {
+		return {
+			_id: "Context",
+			services: Array.from(this.mapUnsafe, ([key, value]) => ({
+				key,
+				value
+			}))
+		};
+	},
+	[symbol](that) {
+		if (!isContext(that)) return false;
+		const self = this.mapUnsafe;
+		const other = that.mapUnsafe;
+		if (self.size !== other.size) return false;
+		for (const [key, value] of self) if (!other.has(key) || !equals$1(value, other.get(key))) return false;
+		return true;
+	},
+	[symbol$1]() {
+		return number(this.mapUnsafe.size);
+	}
+};
+var OverlayProto = /*#__PURE__*/ Object.create(Proto$1, { mapUnsafe: {
+	get() {
+		return flatten(this);
+	},
+	enumerable: true,
+	configurable: true
+} });
+/** @internal */
+var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
+/**
+* Checks whether the provided argument is a `Context`.
+*
+* **When to use**
+*
+* Use to narrow an unknown value before passing it to APIs that require a
+* `Context`.
+*
+* **Details**
+*
+* This checks the runtime `Context` marker and does not inspect which services
+* the context contains.
+*
+* **Gotchas**
+*
+* This guard only proves that the value is a `Context`; it does not prove that
+* any specific service is present.
+*
+* **Example** (Checking for contexts)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+* Context.isContext(Context.empty()) // => true
+* ```
+*
+* @see {@link isKey} for checking service keys
+* @see {@link isReference} for checking references with defaults
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isContext = (u) => hasProperty$1(u, TypeId$6);
+/**
+* Checks whether the provided argument is a `Reference`.
+*
+* **Example** (Checking for references)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* const LoggerRef = Context.Reference("Logger", {
+*   defaultValue: () => ({ log: (_msg: string) => {} })
+* })
+*
+* Context.isReference(LoggerRef) // => true
+* Context.isReference(Context.Service("Key")) // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 3.11.0
+*/
+var isReference = (u) => !!u[ReferenceTypeId];
+/**
+* Returns an empty `Context`.
+*
+* **Example** (Creating an empty context)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+* Context.empty().mapUnsafe.size // => 0
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var empty$3 = () => emptyContext;
+var emptyContext = /*#__PURE__*/ makeUnsafe$2(/*#__PURE__*/ new Map());
+/**
+* Creates a new `Context` with a single service associated to the key.
+*
+* **Example** (Creating a context with one service)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+*
+* const context = Context.make(Port, { PORT: 8080 })
+*
+* Context.get(context, Port).PORT // => 8080
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$5 = (key, service) => makeUnsafe$2(/* @__PURE__ */ new Map([[key.key, service]]));
+/**
+* Adds a service to a given `Context`.
+*
+* **When to use**
+*
+* Use when you need to store a known service value in a `Context`.
+*
+* **Details**
+*
+* If the context already contains the same service key, the new service
+* replaces the previous one.
+*
+* **Example** (Adding a service to a context)
+*
+* ```ts import.meta.vitest
+* import { Context, pipe } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
+*
+* const someContext = Context.make(Port, { PORT: 8080 })
+*
+* const context = pipe(
+*   someContext,
+*   Context.add(Timeout, { TIMEOUT: 5000 })
+* )
+*
+* const values = [Context.get(context, Port).PORT, Context.get(context, Timeout).TIMEOUT]
+* values // => [8080, 5000]
+* ```
+*
+* @see {@link addOrOmit} for adding or removing a service from an `Option`
+*
+* @stability stable
+* @category combining
+* @since 2.0.0
+*/
+var add = /*#__PURE__*/ dual(3, (self, key, service) => addUnsafe(self, key.key, service));
+/**
+* Adds a service by key to a given `Context` using a string key.
+*
+* @stability stable
+* @category combining
+* @since 4.0.0
+*/
+var addUnsafe = (self, key, service) => {
+	const impl = self;
+	const cacheRoot = fiberCachedKeys.has(key) ? void 0 : impl.cacheRoot;
+	const overlay = replaceOverlay(impl.overlay, key, service);
+	if (overlay !== void 0) return makeOverlay(cacheRoot, impl.base, overlay, impl.depth, impl.maxDepth);
+	if (impl.depth >= impl.maxDepth) {
+		const map = copyMap(impl);
+		map.set(key, service);
+		return makeFlat(cacheRoot, map, impl.maxDepth);
+	}
+	return makeOverlay(cacheRoot, impl.base, {
+		key,
+		value: service,
+		parent: impl.overlay
+	}, impl.depth + 1, impl.maxDepth);
+};
+/** @internal */
+var getOrUndefinedUnsafe = (self, key) => {
+	const value = lookup(self, key);
+	return value === notFound ? void 0 : value;
+};
+/**
+* Gets a service from the context that corresponds to the given key.
+*
+* **When to use**
+*
+* Use when you need type-checked access to a service already included in the
+* context type.
+*
+* **Example** (Getting a service from a context)
+*
+* ```ts import.meta.vitest
+* import { Context, pipe } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
+*
+* const context = pipe(
+*   Context.make(Port, { PORT: 8080 }),
+*   Context.add(Timeout, { TIMEOUT: 5000 })
+* )
+*
+* Context.get(context, Timeout).TIMEOUT // => 5000
+* ```
+*
+* @see {@link getOption} for optional service access
+* @see {@link getOrElse} for fallback values
+*
+* @stability stable
+* @category getters
+* @since 2.0.0
+*/
+var get$1 = /* @__PURE__ */ dual(2, (self, service) => {
+	const value = lookup(self, service.key);
+	if (value === notFound) {
+		if (isReference(service)) return getDefaultValue(service);
+		throw serviceNotFoundError(service);
+	}
+	return value;
+});
+var defaultValueCacheKey = "~effect/Context/defaultValue";
+var getDefaultValue = (ref) => {
+	if (defaultValueCacheKey in ref) return ref[defaultValueCacheKey];
+	return ref[defaultValueCacheKey] = ref.defaultValue();
+};
+/**
+* Reads a reference, falling back to its cached default.
+*
+* @internal
+*/
+var getReferenceUnsafe = (self, ref) => {
+	const value = lookup(self, ref.key);
+	return value === notFound ? getDefaultValue(ref) : value;
+};
+var ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError";
+var serviceNotFoundError = (service) => {
+	const error = Object.assign(/* @__PURE__ */ new Error(`Service not found${service.key ? `: ${service.key}` : ""}`), { key: service.key });
+	Object.defineProperty(error, ServiceNotFoundErrorTypeId, { value: ServiceNotFoundErrorTypeId });
+	if (error.stack) {
+		const lines = error.stack.split("\n");
+		lines.splice(1, 3);
+		error.stack = lines.join("\n");
+	}
+	return error;
+};
+/**
+* Merges two `Context`s into one.
+*
+* **When to use**
+*
+* Use when you need to combine two contexts.
+*
+* **Details**
+*
+* When both contexts contain the same service key, the service from `that`
+* overrides the service from `self`.
+*
+* The result shares the map underlying `self` when the overlays of `self` and
+* the services of `that` together have at most `maxDepth` distinct keys (see
+* {@link makeUnsafe}) and none of those keys is in that map. Otherwise `self`
+* is copied, so a replaced service is not kept alive.
+*
+* **Example** (Merging two contexts)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
+*
+* const firstContext = Context.make(Port, { PORT: 8080 })
+* const secondContext = Context.make(Timeout, { TIMEOUT: 5000 })
+*
+* const context = Context.merge(firstContext, secondContext)
+*
+* const values = [Context.get(context, Port).PORT, Context.get(context, Timeout).TIMEOUT]
+* values // => [8080, 5000]
+* ```
+*
+* @see {@link mergeAll} for merging more than two contexts at once
+*
+* @stability stable
+* @category combining
+* @since 2.0.0
+*/
+var merge = /*#__PURE__*/ dual(2, (self, that) => {
+	const impl = self;
+	if (impl.overlay === void 0 && impl.base.size === 0) return that;
+	const right = that.mapUnsafe;
+	if (right.size === 0) return self;
+	let cacheRoot = isContext(impl.cacheRoot) ? void 0 : impl.cacheRoot;
+	right.forEach((_, key) => {
+		if (fiberCachedKeys.has(key)) cacheRoot = void 0;
+	});
+	if (right.size <= impl.maxDepth) {
+		const entries = /* @__PURE__ */ new Map();
+		applyOverlays(entries, impl.overlay);
+		right.forEach((value, key) => entries.set(key, value));
+		let overlay;
+		for (const [key, value] of entries) {
+			if (entries.size > impl.maxDepth || impl.base.has(key)) {
+				overlay = void 0;
+				break;
+			}
+			overlay = {
+				key,
+				value,
+				parent: overlay
+			};
+		}
+		if (overlay) return makeOverlay(cacheRoot, impl.base, overlay, entries.size, impl.maxDepth);
+	}
+	const map = copyMap(impl);
+	right.forEach((value, key) => map.set(key, value));
+	return makeFlat(cacheRoot, map, impl.maxDepth);
+});
+/**
+* Creates a context key with a default value.
+*
+* **When to use**
+*
+* Use when you need to define a context key with a lazily computed default
+* value.
+*
+* **Details**
+*
+* `Context.Reference` allows you to create a key that can hold a value. You
+* can provide a default value for the service, which will automatically be used
+* when the context is accessed, or override it with a custom implementation
+* when needed. The default value is computed lazily and cached on the
+* reference.
+*
+* **Example** (Creating references with default values)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* // Create a reference with a default value
+* const messages: Array<string> = []
+* const LoggerRef = Context.Reference("Logger", {
+*   defaultValue: () => ({ log: (msg: string) => messages.push(`Default: ${msg}`) })
+* })
+*
+* // The reference provides the default value when accessed from an empty context
+* const context = Context.empty()
+* const logger = Context.get(context, LoggerRef)
+*
+* // You can also override the default value
+* const customContext = Context.make(LoggerRef, {
+*   log: (msg: string) => messages.push(`Custom: ${msg}`)
+* })
+* const customLogger = Context.get(customContext, LoggerRef)
+* logger.log("default")
+* customLogger.log("message")
+* messages // => ["Default: default", "Custom: message"]
+* ```
+*
+* @see {@link Service} for required services without default values
+*
+* @stability stable
+* @category services
+* @since 3.11.0
+*/
+var Reference = Service;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Result.js
+/**
+* Creates a `Result` holding a `Success` value.
+*
+* **Details**
+*
+* - Use when you have a value and want to lift it into the `Result` type
+* - The error type `E` defaults to `never`
+*
+* **Example** (Wrapping a value)
+*
+* ```ts import.meta.vitest
+* import { Result } from "effect"
+*
+* Result.succeed(42) // => Result.succeed(42)
+* ```
+*
+* @see {@link fail} to create a Failure
+* @see {@link void_ void} for a pre-built `Success<void>`
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var succeed$3 = succeed$4;
+/**
+* Creates a `Result` holding a `Failure` value.
+*
+* **When to use**
+*
+* Use to represent a failed `Result` with a typed failure value.
+*
+* **Details**
+*
+* - The success type `A` defaults to `never`
+*
+* **Example** (Creating a failure)
+*
+* ```ts import.meta.vitest
+* import { Result } from "effect"
+*
+* Result.fail("Something went wrong") // => Result.fail("Something went wrong")
+* ```
+*
+* @see {@link succeed} to create a Success
+* @see {@link mapError} to transform the error
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fail$3 = fail$4;
+/**
+* Checks whether a `Result` is a `Failure`.
+*
+* **When to use**
+*
+* Use to narrow a known `Result` to the `Failure` variant.
+*
+* **Details**
+*
+* - Acts as a TypeScript type guard, narrowing to `Failure<A, E>`
+* - After narrowing, you can access `.failure` to read the error value
+*
+* **Example** (Narrowing to failure)
+*
+* ```ts import.meta.vitest
+* import { Result } from "effect"
+*
+* const result = Result.fail("oops")
+*
+* if (Result.isFailure(result)) {
+*   result.failure // => "oops"
+* }
+* ```
+*
+* @see {@link isSuccess} for the opposite check
+* @see {@link isResult} to check if a value is any Result
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isFailure$1 = isFailure$2;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Iterable.js
+var constEmpty = { [Symbol.iterator]() {
+	return constEmptyIterator;
+} };
+var constEmptyIterator = { next() {
+	return {
+		done: true,
+		value: void 0
+	};
+} };
+/**
+* Creates an empty iterable that yields no elements.
+*
+* **When to use**
+*
+* Use when you need an empty iterable as a typed "no data" value or a base
+* case for iterable operations.
+*
+* **Example** (Creating an empty iterable)
+*
+* ```ts import.meta.vitest
+* import { Iterable } from "effect"
+*
+* Array.from(Iterable.empty<string>()) // => []
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var empty$2 = () => constEmpty;
+globalThis.Array.isArray;
+/**
+* Creates an empty array.
+*
+* **When to use**
+*
+* Use to create a typed empty array without allocating placeholder elements.
+*
+* **Example** (Creating an empty array)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.empty<number>() // => []
+* ```
+*
+* @see {@link of} — create a single-element array
+* @see {@link make} — create from multiple values
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var empty$1 = () => [];
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
+var TypeId$5 = "~effect/Duration";
+var bigint0$1 = /*#__PURE__*/ BigInt(0);
+var bigint1 = /*#__PURE__*/ BigInt(1);
+var bigint2 = /*#__PURE__*/ BigInt(2);
+var bigint10 = /*#__PURE__*/ BigInt(10);
+var bigint1e3 = /*#__PURE__*/ BigInt(1e3);
+var bigint1e6 = /*#__PURE__*/ BigInt(1e6);
+var bigint1e9 = /*#__PURE__*/ BigInt(1e9);
+var bigintNanosPerMinute = /*#__PURE__*/ BigInt(6e10);
+var bigintNanosPerHour = /*#__PURE__*/ BigInt(36e11);
+var bigintNanosPerDay = /*#__PURE__*/ BigInt(864e11);
+var bigintNanosPerWeek = /*#__PURE__*/ BigInt(6048e11);
+var roundTiesAwayFromZero = (input) => BigInt(Math.sign(input) * Math.round(Math.abs(input)));
+var roundMillisToNanos = (millis) => Number.isInteger(millis) ? BigInt(millis) * bigint1e6 : roundTiesAwayFromZero(millis * 1e6);
+var fromNanosNumber = (nanos) => make$4(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
+var nanosToUnit = (nanos, divisor) => {
+	const value = Number(nanos);
+	if (Number.isFinite(value)) return value / divisor;
+	const scale = BigInt(divisor);
+	return Number(nanos / scale) + Number(nanos % scale) / divisor;
+};
+var parseNanos = (input, scale) => {
+	const decimalIndex = input.indexOf(".");
+	if (decimalIndex === -1) return BigInt(input) * scale;
+	const isNegative = input[0] === "-";
+	const fractional = input.slice(decimalIndex + 1);
+	const fractionalScale = bigint10 ** BigInt(fractional.length);
+	const scaled = (BigInt(input.slice(isNegative ? 1 : 0, decimalIndex)) * fractionalScale + BigInt(fractional)) * scale;
+	return divideTiesAwayFromZero(isNegative ? -scaled : scaled, fractionalScale);
+};
+var divideTiesAwayFromZero = (numerator, denominator) => {
+	const absolute = numerator < bigint0$1 ? -numerator : numerator;
+	const rounded = absolute / denominator + (absolute % denominator * bigint2 >= denominator ? bigint1 : bigint0$1);
+	return numerator < bigint0$1 ? -rounded : rounded;
+};
+var fromMillisString = (input, scale) => {
+	const millis = Number(input) * scale;
+	if (!Number.isFinite(millis)) return make$4(millis);
+	const nanos = parseNanos(input, BigInt(scale) * bigint1e6);
+	return make$4(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
+};
+var DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$/;
+/**
+* Decodes a `Duration.Input` into a `Duration`.
+*
+* **When to use**
+*
+* Use when the input has already been validated or comes from a trusted source
+* and throwing is acceptable for invalid duration syntax.
+*
+* **Gotchas**
+*
+* If the input is not a valid `Duration.Input`, it throws an error.
+*
+* **Example** (Decoding duration inputs)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.fromInputUnsafe(1000) // => Duration.millis(1000)
+* Duration.fromInputUnsafe("5 seconds") // => Duration.seconds(5)
+* Duration.fromInputUnsafe("Infinity") // => Duration.infinity
+* Duration.fromInputUnsafe([2, 500_000_000]) // => Duration.nanos(2_500_000_000n)
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromInputUnsafe = (input) => {
+	switch (typeof input) {
+		case "number": return millis(input);
+		case "bigint": return nanos(input);
+		case "string": {
+			if (input === "Infinity") return infinity;
+			if (input === "-Infinity") return negativeInfinity;
+			const match = DURATION_REGEXP.exec(input);
+			if (!match) break;
+			const [_, valueStr, unit] = match;
+			if (unit === "nano" || unit === "nanos") return nanos(parseNanos(valueStr, bigint1));
+			if (unit === "micro" || unit === "micros") return nanos(parseNanos(valueStr, bigint1e3));
+			switch (unit) {
+				case "milli":
+				case "millis": return fromMillisString(valueStr, 1);
+				case "second":
+				case "seconds": return fromMillisString(valueStr, 1e3);
+				case "minute":
+				case "minutes": return fromMillisString(valueStr, 6e4);
+				case "hour":
+				case "hours": return fromMillisString(valueStr, 36e5);
+				case "day":
+				case "days": return fromMillisString(valueStr, 864e5);
+				case "week":
+				case "weeks": return fromMillisString(valueStr, 6048e5);
+			}
+			break;
+		}
+		case "object": {
+			if (input === null) break;
+			if (TypeId$5 in input) return input;
+			if (Array.isArray(input)) {
+				if (input.length !== 2 || !input.every(isNumber)) return invalid(input);
+				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero;
+				if (input[0] === -Infinity || input[1] === -Infinity) return negativeInfinity;
+				if (input[0] === Infinity || input[1] === Infinity) return infinity;
+				const nanos = input[0] * 1e9 + input[1];
+				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$4(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
+			}
+			const obj = input;
+			let millis = 0;
+			if (obj.weeks) millis += obj.weeks * 6048e5;
+			if (obj.days) millis += obj.days * 864e5;
+			if (obj.hours) millis += obj.hours * 36e5;
+			if (obj.minutes) millis += obj.minutes * 6e4;
+			if (obj.seconds) millis += obj.seconds * 1e3;
+			if (obj.milliseconds) millis += obj.milliseconds;
+			if (!obj.microseconds && !obj.nanoseconds) {
+				if (!Number.isFinite(millis)) return make$4(millis);
+				const exact = sumObjectNanos(obj);
+				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$4(millis) : make$4(exact);
+			}
+			const nanos = millis * 1e6 + (obj.microseconds ?? 0) * 1e3 + (obj.nanoseconds ?? 0);
+			const exact = Number.isFinite(nanos) ? sumObjectNanos(obj) : void 0;
+			return exact === void 0 ? fromNanosNumber(nanos) : make$4(exact);
+		}
+	}
+	return invalid(input);
+};
+var isIntegerOrUnset = (n) => !n || Number.isInteger(n);
+var sumObjectNanos = (obj) => {
+	if (!isIntegerOrUnset(obj.weeks) || !isIntegerOrUnset(obj.days) || !isIntegerOrUnset(obj.hours) || !isIntegerOrUnset(obj.minutes) || !isIntegerOrUnset(obj.seconds) || !isIntegerOrUnset(obj.milliseconds) || !isIntegerOrUnset(obj.microseconds) || !isIntegerOrUnset(obj.nanoseconds)) return void 0;
+	let nanos = bigint0$1;
+	if (obj.weeks) nanos += BigInt(obj.weeks) * bigintNanosPerWeek;
+	if (obj.days) nanos += BigInt(obj.days) * bigintNanosPerDay;
+	if (obj.hours) nanos += BigInt(obj.hours) * bigintNanosPerHour;
+	if (obj.minutes) nanos += BigInt(obj.minutes) * bigintNanosPerMinute;
+	if (obj.seconds) nanos += BigInt(obj.seconds) * bigint1e9;
+	if (obj.milliseconds) nanos += BigInt(obj.milliseconds) * bigint1e6;
+	if (obj.microseconds) nanos += BigInt(obj.microseconds) * bigint1e3;
+	if (obj.nanoseconds) nanos += BigInt(obj.nanoseconds);
+	return nanos;
+};
+var invalid = (input) => {
+	throw new Error(`Invalid Input: ${input}`);
+};
+var zeroDurationValue = {
+	_tag: "Millis",
+	millis: 0
+};
+var infinityDurationValue = { _tag: "Infinity" };
+var negativeInfinityDurationValue = { _tag: "NegativeInfinity" };
+var DurationProto = {
+	[TypeId$5]: TypeId$5,
+	[symbol$1]() {
+		switch (this.value._tag) {
+			case "Millis": return hash(roundMillisToNanos(this.value.millis));
+			case "Nanos": return hash(this.value.nanos);
+			default: return structure(this.value);
+		}
+	},
+	[symbol](that) {
+		return isDuration(that) && equals(this, that);
+	},
+	toString() {
+		switch (this.value._tag) {
+			case "Infinity": return "Infinity";
+			case "NegativeInfinity": return "-Infinity";
+			case "Nanos": return `${this.value.nanos} nanos`;
+			case "Millis": return `${this.value.millis} millis`;
+		}
+	},
+	toJSON() {
+		switch (this.value._tag) {
+			case "Millis": return {
+				_id: "Duration",
+				_tag: "Millis",
+				millis: this.value.millis
+			};
+			case "Nanos": return {
+				_id: "Duration",
+				_tag: "Nanos",
+				nanos: String(this.value.nanos)
+			};
+			case "Infinity": return {
+				_id: "Duration",
+				_tag: "Infinity"
+			};
+			case "NegativeInfinity": return {
+				_id: "Duration",
+				_tag: "NegativeInfinity"
+			};
+		}
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+var make$4 = (input) => {
+	const duration = Object.create(DurationProto);
+	if (typeof input === "number") {
+		if (isNaN(input) || input === 0 || Object.is(input, -0)) duration.value = zeroDurationValue;
+		else if (!Number.isFinite(input)) duration.value = input > 0 ? infinityDurationValue : negativeInfinityDurationValue;
+		else if (!Number.isInteger(input)) duration.value = {
+			_tag: "Nanos",
+			nanos: roundMillisToNanos(input)
+		};
+		else duration.value = {
+			_tag: "Millis",
+			millis: input
+		};
+	} else if (input === bigint0$1) duration.value = zeroDurationValue;
+	else duration.value = {
+		_tag: "Nanos",
+		nanos: input
+	};
+	return duration;
+};
+/**
+* Checks whether a value is a Duration.
+*
+* **Example** (Checking for durations)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.isDuration(Duration.seconds(1)) // => true
+* Duration.isDuration(1000) // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isDuration = (u) => hasProperty(u, TypeId$5);
+/**
+* A Duration representing zero time.
+*
+* **Example** (Referencing the zero duration)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.toMillis(Duration.zero) // => 0
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var zero = /*#__PURE__*/ make$4(0);
+/**
+* A Duration representing infinite time.
+*
+* **Example** (Referencing infinite duration)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.toMillis(Duration.infinity) // => Infinity
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var infinity = /*#__PURE__*/ make$4(Infinity);
+/**
+* A Duration representing negative infinite time.
+*
+* **Example** (Referencing negative infinite duration)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.toMillis(Duration.negativeInfinity) // => -Infinity
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var negativeInfinity = /*#__PURE__*/ make$4(-Infinity);
+/**
+* Creates a Duration from nanoseconds.
+*
+* **Example** (Creating durations from nanoseconds)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.nanos(500_000_000n) // => Duration.nanos(500_000_000n)
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var nanos = (nanos) => make$4(nanos);
+/**
+* Creates a Duration from milliseconds.
+*
+* **Example** (Creating durations from milliseconds)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.toMillis(Duration.millis(1000)) // => 1000
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var millis = (millis) => make$4(millis);
+/**
+* Converts a Duration to milliseconds.
+*
+* **Example** (Converting durations to milliseconds)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.toMillis(Duration.seconds(5)) // => 5000
+* Duration.toMillis(Duration.minutes(2)) // => 120_000
+* ```
+*
+* @stability stable
+* @category getters
+* @since 2.0.0
+*/
+var toMillis = (self) => match(fromInputUnsafe(self), {
+	onMillis: identity,
+	onNanos: (nanos) => nanosToUnit(nanos, 1e6),
+	onInfinity: () => Infinity,
+	onNegativeInfinity: () => -Infinity
+});
+/**
+* Gets the duration in nanoseconds as a bigint.
+*
+* **When to use**
+*
+* Use when the duration is known to be finite and you need the nanosecond value
+* as a `bigint`.
+*
+* **Details**
+*
+* Millisecond-backed fractional durations are rounded to the nearest
+* nanosecond, with ties away from zero.
+*
+* **Gotchas**
+*
+* If the duration is infinite, it throws an error.
+*
+* **Example** (Reading nanoseconds unsafely)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.toNanosUnsafe(Duration.seconds(2)) // => 2_000_000_000n
+*
+* // Duration.toNanosUnsafe(Duration.infinity)
+* // throws Error: "Cannot convert infinite duration to nanos"
+* ```
+*
+* @stability stable
+* @category getters
+* @since 4.0.0
+*/
+var toNanosUnsafe = (input) => {
+	const self = fromInputUnsafe(input);
+	switch (self.value._tag) {
+		case "Infinity":
+		case "NegativeInfinity": throw new Error("Cannot convert infinite duration to nanos");
+		case "Nanos": return self.value.nanos;
+		case "Millis": return roundMillisToNanos(self.value.millis);
+	}
+};
+/**
+* Pattern matches on the representation of a `Duration`.
+*
+* **Details**
+*
+* Provide handlers for millisecond-backed values, nanosecond-backed values,
+* and positive infinity. Use `onNegativeInfinity` to handle negative infinity
+* separately; otherwise negative infinity is handled by `onInfinity`.
+*
+* **Example** (Pattern matching on duration representations)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.match(Duration.seconds(5), {
+*   onMillis: (millis) => `${millis} milliseconds`,
+*   onNanos: (nanos) => `${nanos} nanoseconds`,
+*   onInfinity: () => "infinite"
+* }) // => "5000 milliseconds"
+* ```
+*
+* @stability stable
+* @category pattern matching
+* @since 2.0.0
+*/
+var match = /*#__PURE__*/ dual(2, (self, options) => {
+	switch (self.value._tag) {
+		case "Millis": return options.onMillis(self.value.millis);
+		case "Nanos": return options.onNanos(self.value.nanos);
+		case "Infinity": return options.onInfinity();
+		case "NegativeInfinity": return (options.onNegativeInfinity ?? options.onInfinity)();
+	}
+});
+/**
+* Pattern matches on two `Duration`s, providing handlers that receive both values.
+*
+* **Example** (Pattern matching on duration pairs)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.matchPair(Duration.seconds(3), Duration.seconds(2), {
+*   onMillis: (a, b) => a + b,
+*   onNanos: (a, b) => Number(a + b),
+*   onInfinity: () => Infinity
+* }) // => 5000
+* ```
+*
+* @stability stable
+* @category pattern matching
+* @since 4.0.0
+*/
+var matchPair = /*#__PURE__*/ dual(3, (self, that, options) => {
+	if (self.value._tag === "Infinity" || self.value._tag === "NegativeInfinity" || that.value._tag === "Infinity" || that.value._tag === "NegativeInfinity") return options.onInfinity(self, that);
+	if (self.value._tag === "Millis") return that.value._tag === "Millis" ? options.onMillis(self.value.millis, that.value.millis) : options.onNanos(toNanosUnsafe(self), that.value.nanos);
+	else return options.onNanos(self.value.nanos, toNanosUnsafe(that));
+});
+/**
+* Provides an `Equivalence` instance for comparing `Duration` values.
+*
+* **Example** (Comparing durations for equivalence)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.Equivalence(Duration.seconds(5), Duration.millis(5000)) // => true
+* ```
+*
+* @stability stable
+* @category instances
+* @since 2.0.0
+*/
+var Equivalence = (self, that) => matchPair(self, that, {
+	onMillis: (self, that) => self === that,
+	onNanos: (self, that) => self === that,
+	onInfinity: (self, that) => self.value._tag === that.value._tag
+});
+/**
+* Checks whether two Durations are equal.
+*
+* **Example** (Checking duration equality)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.equals(Duration.seconds(5), Duration.millis(5000)) // => true
+* ```
+*
+* @stability stable
+* @category predicates
+* @since 2.0.0
+*/
+var equals = /*#__PURE__*/ dual(2, (self, that) => Equivalence(self, that));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Filter.js
+/**
+* Converts a Filter into a predicate function.
+*
+* **When to use**
+*
+* Use to reuse a `Filter` with APIs that accept only boolean predicates when
+* the pass and fail payloads are not needed.
+*
+* @see {@link toOption} for keeping passed values and discarding failure values
+* @see {@link toResult} for preserving both pass and failure values
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+var toPredicate = (self) => (input) => !isFailure$1(self(input));
+/**
+* Creates a `Filter` that passes inputs whose `has(key)` method returns
+* `true` for the specified key.
+*
+* **When to use**
+*
+* Use to keep inputs that expose a `has` method, such as `Set` or `Map`, when
+* they contain a required key.
+*
+* @see {@link fromPredicate} for custom predicate filters or inputs without a
+* `has` method
+* @see {@link Predicate.hasProperty} for guarding property presence instead of
+* calling an input's `has` method
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var has$1 = (key) => (input) => input.has(key) ? succeed$3(input) : fail$3(input);
+/**
+* Composes two filters sequentially, feeding the output of the first into the second.
+*
+* **Example** (Composing filters)
+*
+* ```ts import.meta.vitest
+* import { Filter, Result } from "effect"
+*
+* const stringFilter = Filter.string
+* const nonEmptyUpper = Filter.make((s: string) =>
+*   s.length > 0 ? Result.succeed(s.toUpperCase()) : Result.fail(s)
+* )
+*
+* const stringToUpper = Filter.compose(stringFilter, nonEmptyUpper)
+* stringToUpper("hello") // => Result.succeed("HELLO")
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 4.0.0
+*/
+var compose = /*#__PURE__*/ dual(2, (left, right) => (input) => {
+	const leftOut = left(input);
+	if (isFailure$1(leftOut)) return leftOut;
+	return right(leftOut.success);
+});
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
+var defaultScheduler;
+/**
+* The scheduler of fibers whose context provides none. `Scheduler` resolves to
+* the same instance, so a fiber and `Context.get` agree on the scheduler in use.
+*
+* @internal
+*/
+var getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
+var setMicrotask = (f) => {
+	let cancelled = false;
+	Promise.resolve().then(() => {
+		if (!cancelled) f();
+	});
+	return () => {
+		cancelled = true;
+	};
+};
+var postTask = (scheduler, f) => {
+	let cancelled = false;
+	scheduler.postTask(() => {
+		if (cancelled) return;
+		try {
+			f();
+		} catch (error) {
+			setTimeout(() => {
+				throw error;
+			}, 0);
+		}
+	});
+	return () => {
+		cancelled = true;
+	};
+};
+var setTimer = typeof globalThis.setImmediate === "function" ? (f) => {
+	const timer = globalThis.setImmediate(f);
+	return () => globalThis.clearImmediate(timer);
+} : (f) => {
+	const scheduler = globalThis.scheduler;
+	if (typeof scheduler?.postTask === "function") return postTask(scheduler, f);
+	const timer = setTimeout(f, 0);
+	return () => clearTimeout(timer);
+};
+var setImmediate = (f) => {
+	try {
+		return setTimer(f);
+	} catch {
+		return setMicrotask(f);
+	}
+};
+/**
+* Provides a scheduler implementation that batches queued tasks and dispatches them by
+* priority.
+*
+* **When to use**
+*
+* Use when you need the default runtime scheduler directly, including a
+* scheduler that batches queued work by priority and preserves FIFO order within
+* each priority.
+*
+* **Details**
+*
+* `MixedScheduler` supports synchronous and asynchronous execution modes, uses
+* operation counts to decide when fibers should yield, and is the default
+* scheduler implementation.
+*
+* **Gotchas**
+*
+* On Cloudflare Workers, request-owned scheduler timers can be discarded,
+* leaving shared fibers suspended. Use `new MixedScheduler("sync")` for the
+* whole application; see `HttpRouter.toWebHandler` for a recipe.
+* Sync mode does not yield to the event loop: CPU-heavy work delays other
+* requests, and I/O-polling loops can exhaust the CPU limit. It does not fix
+* request-owned timers (such as `Effect.sleep`) or request-bound async contexts.
+*
+* @stability stable
+* @category models
+* @since 2.0.0
+*/
+var MixedScheduler = class {
+	executionMode;
+	setImmediate;
+	constructor(executionMode = "async", setImmediateFn) {
+		this.executionMode = executionMode;
+		this.setImmediate = setImmediateFn ?? (executionMode === "sync" ? setMicrotask : setImmediate);
+	}
+	/**
+	* Returns whether the fiber has reached its operation budget and should yield.
+	*
+	* **When to use**
+	*
+	* Use to decide whether a fiber should yield after consuming its current
+	* operation budget.
+	*
+	* @since 2.0.0
+	*/
+	shouldYield(fiber) {
+		return fiber.currentOpCount >= fiber.cache.maxOpsBeforeYield;
+	}
+	/**
+	* Creates a dispatcher that schedules work through this scheduler.
+	*
+	* **When to use**
+	*
+	* Use when you need a standalone dispatcher from a scheduler instance, for
+	* example in tests that enqueue tasks and then flush them deterministically.
+	*
+	* @since 4.0.0
+	*/
+	makeDispatcher() {
+		return new MixedSchedulerDispatcher(this.setImmediate);
+	}
+};
+var MixedSchedulerDispatcher = class {
+	buckets = [];
+	running = void 0;
+	setImmediate;
+	constructor(setImmediateFn) {
+		this.setImmediate = setImmediateFn;
+	}
+	/**
+	* @since 2.0.0
+	*/
+	scheduleTask(task, priority) {
+		const buckets = this.buckets;
+		let index = 0;
+		while (index < buckets.length && buckets[index][0] < priority) index++;
+		if (index === buckets.length) buckets.push([priority, [task]]);
+		else if (buckets[index][0] === priority) buckets[index][1].push(task);
+		else buckets.splice(index, 0, [priority, [task]]);
+		this.running ??= this.setImmediate(this.afterScheduled);
+	}
+	/**
+	* @since 2.0.0
+	*/
+	afterScheduled = () => {
+		this.running = void 0;
+		this.runTasks();
+	};
+	/**
+	* @since 2.0.0
+	*/
+	runTasks() {
+		const buckets = this.buckets;
+		this.buckets = [];
+		for (let i = 0; i < buckets.length; i++) {
+			const toRun = buckets[i][1];
+			for (let j = 0; j < toRun.length; j++) toRun[j]();
+		}
+	}
+	/**
+	* @since 2.0.0
+	*/
+	flush() {
+		while (this.buckets.length > 0) {
+			this.running?.();
+			this.running = void 0;
+			this.runTasks();
+		}
+	}
+};
+/**
+* Creates a tagged error class with a `_tag` discriminator.
+*
+* **When to use**
+*
+* Use when you need domain errors with discriminated-union handling.
+*
+* **Details**
+*
+* Like {@link Error}, but instances also carry a `readonly _tag` property,
+* enabling `Effect.catchTag` and `Effect.catchTags` for tag-based recovery.
+* The `_tag` is excluded from the constructor argument. Yielding an instance
+* inside `Effect.gen` fails the effect with this error.
+*
+* **Example** (Recovering by tag)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class NotFound extends Data.TaggedError("NotFound")<{
+*   readonly resource: string
+* }> {}
+*
+* class Forbidden extends Data.TaggedError("Forbidden")<{
+*   readonly reason: string
+* }> {}
+*
+* const program = Effect.gen(function*() {
+*   return yield* new NotFound({ resource: "/users/42" })
+* })
+*
+* const recovered = program.pipe(
+*   Effect.catchTag("NotFound", (e) =>
+*     Effect.succeed(`missing: ${e.resource}`))
+* )
+*
+* await Effect.runPromise(recovered) // => "missing: /users/42"
+* ```
+*
+* @see {@link Error} — without a `_tag`
+* @see {@link TaggedClass} — tagged class that is not an error
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var TaggedError = TaggedError$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/encoding/Hex.js
+/**
+* Generates a random lowercase hexadecimal string, optimized for lengths that
+* are multiples of 8.
+*
+* **Details**
+*
+* `length` is not validated. The function generates `length >>> 3` random
+* 8-character words, so non-negative lengths below `2 ** 32` are rounded down
+* to a multiple of 8 and other values follow JavaScript's unsigned 32-bit
+* coercion rules.
+*
+* This function uses `Math.random()` and is not cryptographically secure. For
+* security-sensitive values, draw bytes with the `randomBytes` method of the
+* `SecureRandom` service from `effect/crypto/SecureRandom`, and encode them with
+* {@link encode}.
+*
+* @stability stable
+* @category encoding
+* @since 4.0.0
+*/
+var random = (length) => {
+	switch (length) {
+		case 16: return random16();
+		case 32: return random32();
+		default: {
+			let result = "";
+			for (let i = length >>> 3; i > 0; i--) result += random8();
+			return result;
+		}
+	}
+};
+var hexCharCodes = /*#__PURE__*/ Uint8Array.from("0123456789abcdef", (c) => c.charCodeAt(0));
+var randomWord = () => Math.random() * 4294967296 >>> 0;
+var random8 = () => {
+	const a = randomWord();
+	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15]);
+};
+var random16 = () => {
+	const a = randomWord();
+	const b = randomWord();
+	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15]);
+};
+var random32 = () => {
+	const a = randomWord();
+	const b = randomWord();
+	const c = randomWord();
+	const d = randomWord();
+	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15], hexCharCodes[c >>> 28], hexCharCodes[c >>> 24 & 15], hexCharCodes[c >>> 20 & 15], hexCharCodes[c >>> 16 & 15], hexCharCodes[c >>> 12 & 15], hexCharCodes[c >>> 8 & 15], hexCharCodes[c >>> 4 & 15], hexCharCodes[c & 15], hexCharCodes[d >>> 28], hexCharCodes[d >>> 24 & 15], hexCharCodes[d >>> 20 & 15], hexCharCodes[d >>> 16 & 15], hexCharCodes[d >>> 12 & 15], hexCharCodes[d >>> 8 & 15], hexCharCodes[d >>> 4 & 15], hexCharCodes[d & 15]);
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tracer.js
+/**
+* Defines the low-level tracing model used by Effect.
+*
+* A span records the lifetime of an operation, including its name, parent,
+* attributes, links, annotations, sampling decision, kind, and completion
+* status. The module also defines the tracer service, parent-span context,
+* external span support, trace propagation settings, and the default in-memory
+* span implementation.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Creates a `Tracer` value from a tracer implementation object.
+*
+* **When to use**
+*
+* Use to create a custom tracing backend value that Effect can use when
+* creating spans.
+*
+* **Details**
+*
+* `make` returns the supplied implementation object unchanged. The object must
+* satisfy the `Tracer` contract, including a `span` method that returns a
+* `Span`.
+*
+* @see {@link Span} for the span values returned by tracer implementations
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$3 = (options) => options;
+/**
+* Context reference for disabling trace propagation.
+*
+* **When to use**
+*
+* Use to prevent spans in a scope from propagating tracing context.
+*
+* **Details**
+*
+* When enabled on fiber or span annotations, new spans are created as
+* non-propagating no-op spans and disabled spans are skipped when deriving a
+* parent span.
+*
+* **Example** (Disabling span propagation)
+*
+* ```ts import.meta.vitest
+* import { Effect, Tracer } from "effect"
+*
+* // Disable span propagation for a specific effect
+* const program = Tracer.DisablePropagation.pipe(
+*   Effect.provideService(Tracer.DisablePropagation, true)
+* )
+*
+* await Effect.runPromise(program) // => true
+* ```
+*
+* @stability stable
+* @category services
+* @since 3.12.0
+*/
+var DisablePropagation = /*#__PURE__*/ Reference("effect/Tracer/DisablePropagation", { defaultValue: constFalse });
+/**
+* Context reference for controlling the current trace level for dynamic filtering.
+*
+* **When to use**
+*
+* Use to set the default trace level for spans in a scope when span options do
+* not provide `level`.
+*
+* **Details**
+*
+* The default value is `"Info"`. Span creation uses `options.level ??
+* CurrentTraceLevel` before applying `MinimumTraceLevel`.
+*
+* @see {@link MinimumTraceLevel} for the threshold that decides whether spans at that level are sampled
+*
+* @stability stable
+* @category services
+* @since 4.0.0
+*/
+var CurrentTraceLevel = /*#__PURE__*/ Reference("effect/Tracer/CurrentTraceLevel", { defaultValue: () => "Info" });
+/**
+* Context reference for setting the minimum trace level threshold. Spans and their
+* descendants below this level will have their sampling decision forced to
+* false, preventing them from being exported.
+*
+* **When to use**
+*
+* Use to set the trace-level threshold that controls whether spans are sampled
+* by default.
+*
+* **Details**
+*
+* The default value is `"All"`. Span creation compares the span level from
+* `options.level ?? CurrentTraceLevel` against this threshold.
+*
+* **Gotchas**
+*
+* Explicit `options.sampled` bypasses threshold computation.
+*
+* @see {@link CurrentTraceLevel} for the default span level used when options do not specify one
+*
+* @stability stable
+* @category services
+* @since 4.0.0
+*/
+var MinimumTraceLevel = /*#__PURE__*/ Reference("effect/Tracer/MinimumTraceLevel", { defaultValue: () => "All" });
+/**
+* The default `Tracer` implementation backing the `Tracer` reference. It
+* creates in-memory `NativeSpan` instances and does not export them anywhere.
+*
+* **Details**
+*
+* Runtime code can compare the active tracer against `nativeTracer` to detect
+* that no tracing backend is installed and skip work that only a backend could
+* observe, such as recording span attributes.
+*
+* @stability stable
+* @category references
+* @since 4.0.0
+*/
+var nativeTracer = /*#__PURE__*/ make$3({ span: (options) => new NativeSpan(options) });
+/**
+* Default in-memory `Span` implementation used by the native tracer. It
+* generates span and trace identifiers, stores attributes, events, and links,
+* and records `Started` or `Ended` status.
+*
+* **Details**
+*
+* The constructor initializes the span with `Started` status. Trace and span
+* identifiers, the attribute map, and the event list are created lazily on
+* first access, so spans that are never inspected allocate as little as
+* possible. Attributes, events, links, and status are mutated through `Span`
+* methods. Once the span has ended, those methods do nothing, so a second `end`
+* keeps the original end time and exit.
+*
+* @see {@link Span} for the interface implemented by native spans
+*
+* @stability stable
+* @category models
+* @since 4.0.0
+*/
+var NativeSpan = class {
+	_tag = "Span";
+	sampled;
+	name;
+	parent;
+	annotations;
+	links;
+	startTime;
+	kind;
+	status;
+	_traceId = void 0;
+	_spanId = void 0;
+	_attributes = void 0;
+	_events = void 0;
+	constructor(options) {
+		this.name = options.name;
+		this.parent = options.parent;
+		this.annotations = options.annotations;
+		this.links = options.links;
+		this.startTime = options.startTime;
+		this.kind = options.kind;
+		this.sampled = options.sampled;
+		this.status = {
+			_tag: "Started",
+			startTime: options.startTime
+		};
+	}
+	get traceId() {
+		return this._traceId ??= getOrUndefined(this.parent)?.traceId ?? random(32);
+	}
+	get spanId() {
+		return this._spanId ??= random(16);
+	}
+	get attributes() {
+		return this._attributes ??= /* @__PURE__ */ new Map();
+	}
+	get events() {
+		return this._events ??= [];
+	}
+	end(endTime, exit) {
+		if (this.status._tag === "Ended") return;
+		this.status = {
+			_tag: "Ended",
+			endTime,
+			exit,
+			startTime: this.status.startTime
+		};
+	}
+	attribute(key, value) {
+		if (this.status._tag === "Ended") return;
+		this.attributes.set(key, value);
+	}
+	event(name, startTime, attributes) {
+		if (this.status._tag === "Ended") return;
+		this.events.push([
+			name,
+			startTime,
+			attributes ?? {}
+		]);
+	}
+	addLinks(links) {
+		if (this.status._tag === "Ended") return;
+		this.links.push(...links);
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/references.js
+/** @internal */
+var TracerTimingEnabled = /*#__PURE__*/ Reference("effect/References/TracerTimingEnabled", { defaultValue: constTrue });
+/** @internal */
+var TracerSpanAnnotations = /*#__PURE__*/ Reference("effect/References/TracerSpanAnnotations", { defaultValue: () => ({}) });
+/** @internal */
+var TracerSpanLinks = /*#__PURE__*/ Reference("effect/References/TracerSpanLinks", { defaultValue: () => [] });
+/** @internal */
+var CurrentLogAnnotations = /*#__PURE__*/ Reference("effect/References/CurrentLogAnnotations", { defaultValue: () => ({}) });
+/** @internal */
+var CurrentLogSpans = /*#__PURE__*/ Reference("effect/References/CurrentLogSpans", { defaultValue: () => [] });
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
+/** @internal */
+var Interrupt = class extends ReasonBase {
+	constructor(fiberId, annotations = constEmptyAnnotations) {
+		super("Interrupt", annotations, "Interrupted");
+		this.fiberId = fiberId;
+	}
+	toString() {
+		return `Interrupt(${this.fiberId})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Interrupt",
+			fiberId: this.fiberId
+		};
+	}
+	[symbol](that) {
+		return isInterruptReason(that) && this.fiberId === that.fiberId && this.annotations === that.annotations;
+	}
+	[symbol$1]() {
+		return string(`${this._tag}:${this.fiberId}`);
+	}
+};
+/** @internal */
+var causeInterrupt = (fiberId) => new CauseImpl([new Interrupt(fiberId)]);
+/** @internal */
+var hasFails = (self) => self.reasons.some(isFailReason);
+/** @internal */
+var findError = (self) => {
+	for (let i = 0; i < self.reasons.length; i++) {
+		const reason = self.reasons[i];
+		if (reason._tag === "Fail") return succeed$3(reason.error);
+	}
+	return fail$3(self);
+};
+/** @internal */
+var hasDies = (self) => self.reasons.some(isDieReason);
+/**
+* Defects take precedence over typed failures when causes are combined: if
+* the cause contains a `Die`, every `Fail` becomes a `Die`. `Done` signals
+* stay typed so pulls still complete.
+*
+* @internal
+*/
+var causeElectDefects = (self) => hasDies(self) && hasFails(self) ? causeFromReasons(self.reasons.map((reason) => reason._tag === "Fail" && !isDone$1(reason.error) ? new Die(reason.error, reason.annotations) : reason)) : self;
+/**
+* Selects the first typed error unless a defect is present, in which case
+* every `Fail` is elected to `Die`. Interrupts do not block typed recovery.
+*
+* @internal
+*/
+var findRecoverableError = (self) => hasDies(self) ? fail$3(causeElectDefects(self)) : findError(self);
+/** @internal */
+var hasInterrupts = (self) => self.reasons.some(isInterruptReason);
+/** @internal */
+var causeFilterInterruptors = (self) => {
+	let interruptors;
+	for (let i = 0; i < self.reasons.length; i++) {
+		const f = self.reasons[i];
+		if (f._tag !== "Interrupt") continue;
+		interruptors ??= /* @__PURE__ */ new Set();
+		if (f.fiberId !== void 0) interruptors.add(f.fiberId);
+	}
+	return interruptors ? succeed$3(interruptors) : fail$3(self);
+};
+/** @internal */
+var hasInterruptsOnly$1 = (self) => self.reasons.length > 0 && self.reasons.every(isInterruptReason);
+/** @internal */
+var causeSquash = (self) => {
+	let die;
+	for (const reason of self.reasons) {
+		if (reason._tag === "Fail") return reason.error;
+		if (reason._tag === "Die") die ??= reason;
+	}
+	if (die !== void 0) return die.defect;
+	if (self.reasons.length > 0) return new globalThis.Error("All fibers interrupted without error");
+	return new globalThis.Error("Empty cause");
+};
+/** @internal */
+var causePrettyErrors = (self, options) => {
+	const errors = [];
+	const interrupts = [];
+	if (self.reasons.length === 0) return errors;
+	const prevStackLimit = getStackTraceLimit();
+	if (prevStackLimit !== 0) setStackTraceLimit(1);
+	try {
+		for (const failure of self.reasons) {
+			if (failure._tag === "Interrupt") {
+				interrupts.push(failure);
+				continue;
+			}
+			errors.push(causePrettyError(failure._tag === "Die" ? failure.defect : failure.error, failure.annotations, options));
+		}
+		if (errors.length === 0) {
+			const cause = /* @__PURE__ */ new Error("The fiber was interrupted by:");
+			cause.name = "InterruptCause";
+			cause.stack = interruptCauseStack(cause, interrupts);
+			const error = new globalThis.Error("All fibers interrupted without error", { cause });
+			error.name = "InterruptError";
+			error.stack = `${error.name}: ${error.message}`;
+			errors.push(causePrettyError(error, interrupts[0].annotations, options));
+		}
+	} finally {
+		if (prevStackLimit !== 0) setStackTraceLimit(prevStackLimit);
+	}
+	return errors;
+};
+/** @internal */
+var causePrettyError = (original, annotations, options, seen = /* @__PURE__ */ new Set()) => {
+	const kind = typeof original;
+	let error;
+	if (original && kind === "object") {
+		seen.add(original);
+		const cause = original.cause;
+		error = new globalThis.Error(causePrettyMessage(original), { cause: cause !== void 0 && !seen.has(cause) ? causePrettyError(cause, void 0, void 0, seen) : void 0 });
+		if (typeof original.name === "string") error.name = original.name;
+		if (typeof original.stack === "string") error.stack = cleanErrorStack(original.stack, error, annotations);
+		else {
+			const stack = `${error.name}: ${error.message}`;
+			error.stack = annotations ? addStackAnnotations(stack, annotations) : stack;
+		}
+		if (options?.includeCauseInStack) error.stack = renderPrettyError(error);
+		for (const key of Object.keys(original)) if (!(key in error)) error[key] = original[key];
+	} else {
+		error = new globalThis.Error(!original ? `Unknown error: ${original}` : kind === "string" ? original : formatJson(original));
+		const stack = `${error.name}: ${error.message}`;
+		error.stack = annotations ? addStackAnnotations(stack, annotations) : stack;
+	}
+	return error;
+};
+var causePrettyMessage = (u) => {
+	if (typeof u.message === "string") return u.message;
+	else if (typeof u.toString === "function" && u.toString !== Object.prototype.toString && u.toString !== Array.prototype.toString) try {
+		return u.toString();
+	} catch {}
+	return formatJson(u);
+};
+var locationRegExp = /\((.*)\)/g;
+var cleanErrorStack = (stack, error, annotations) => {
+	const message = `${error.name}: ${error.message}`;
+	const lines = (stack.startsWith(message) ? stack.slice(message.length) : stack).split("\n");
+	const out = [message];
+	for (let i = 1; i < lines.length; i++) {
+		if (/Generator\.next|~effect\/(?:Effect|Utils)/.test(lines[i])) break;
+		out.push(lines[i]);
+	}
+	return annotations ? addStackAnnotations(out.join("\n"), annotations) : out.join("\n");
+};
+var addStackAnnotations = (stack, annotations) => {
+	const frame = annotations?.get(StackTraceKey);
+	if (frame) stack = `${stack}\n${currentStackTrace(frame)}`;
+	return stack;
+};
+var interruptCauseStack = (error, interrupts) => {
+	const out = [`${error.name}: ${error.message}`];
+	for (const current of interrupts) {
+		const fiberId = current.fiberId !== void 0 ? `#${current.fiberId}` : "unknown";
+		const frame = current.annotations.get(InterruptorStackTrace.key);
+		out.push(`    at fiber (${fiberId})`);
+		if (frame) out.push(currentStackTrace(frame));
+	}
+	return out.join("\n");
+};
+var currentStackTrace = (frame) => {
+	const out = [];
+	let current = frame;
+	let i = 0;
+	while (current && i < 10) {
+		const stack = current.stack();
+		if (stack) {
+			const locationMatchAll = stack.matchAll(locationRegExp);
+			let match = false;
+			for (const [, location] of locationMatchAll) {
+				match = true;
+				out.push(`    at ${current.name} (${location})`);
+			}
+			if (!match) out.push(`    at ${current.name} (${stack.replace(/^at /, "")})`);
+		} else out.push(`    at ${current.name}`);
+		current = current.parent;
+		i++;
+	}
+	return out.join("\n");
+};
+/** @internal */
+var causePretty = (cause) => causePrettyErrors(cause).map(renderPrettyError).join("\n");
+var renderPrettyError = (e) => e.cause ? `${e.stack} {\n${renderErrorCause(e.cause, "  ")}\n}` : e.stack;
+var renderErrorCause = (cause, prefix) => {
+	const lines = cause.stack.split("\n");
+	let stack = `${prefix}[cause]: ${lines[0]}`;
+	for (let i = 1, len = lines.length; i < len; i++) stack += `\n${prefix}${lines[i]}`;
+	if (cause.cause) stack += ` {\n${renderErrorCause(cause.cause, `${prefix}  `)}\n${prefix}}`;
+	return stack;
+};
+/** @internal */
+var FiberTypeId = "~effect/Fiber";
+var fiberVariance = {
+	_A: identity,
+	_E: identity
+};
+var nextFiberId = 0;
+var AsyncResource = /*#__PURE__*/ (() => {
+	try {
+		return globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncResource;
+	} catch {
+		return;
+	}
+})();
+var captureAsyncContext = () => AsyncResource === void 0 ? void 0 : new AsyncResource("effect/Fiber");
+/** @internal */
+var getCurrentFiber = () => globalThis[currentFiberTypeId];
+/** @internal */
+var FiberImpl = class {
+	constructor(context, interruptible = true, parent) {
+		this.setContext(context);
+		this.id = ++nextFiberId;
+		this.currentOpCount = 0;
+		this.interruptible = interruptible;
+		this._stack = [];
+		this._observers = void 0;
+		this._exit = void 0;
+		this._children = void 0;
+		this._interruptedCause = void 0;
+		this._yielded = void 0;
+		this._autoYielded = false;
+		this._running = false;
+		this._deferredInterrupt = false;
+		this._parent = void 0;
+		this._asyncContext = void 0;
+		this.cache.runtimeMetrics?.recordFiberStart(this.context);
+		this.supervisor = this.cache.supervisor;
+		this.supervisor?.onStart(this, parent);
+	}
+	get [FiberTypeId]() {
+		return fiberVariance;
+	}
+	get currentDispatcher() {
+		return this._dispatcher ??= this.cache.scheduler.makeDispatcher();
+	}
+	getRef(ref) {
+		return getReferenceUnsafe(this.context, ref);
+	}
+	addObserver(cb) {
+		if (this._exit) {
+			cb(this._exit);
+			return constVoid;
+		}
+		(this._observers ??= []).push(cb);
+		return () => this.removeObserver(cb);
+	}
+	removeObserver(cb) {
+		if (this._exit || this._observers === void 0) return;
+		const index = this._observers.indexOf(cb);
+		if (index >= 0) this._observers.splice(index, 1);
+	}
+	interruptUnsafe(fiberId, annotations) {
+		if (this._exit) return;
+		let cause = causeInterrupt(fiberId);
+		if (this.cache.stackFrame) cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, this.cache.stackFrame]]));
+		if (annotations) cause = causeAnnotateMap(cause, annotations.mapUnsafe);
+		this._interruptedCause = this._interruptedCause ? causeAddInterrupts(this._interruptedCause, cause) : cause;
+		if (this.interruptible) {
+			if (this._running) this._deferredInterrupt = true;
+			else this.evaluate(failCause(this._interruptedCause));
+		}
+	}
+	pollUnsafe() {
+		return this._exit;
+	}
+	evaluate(effect) {
+		if (this._exit) return;
+		else if (this._asyncContext !== void 0) {
+			const asyncContext = this._asyncContext;
+			this._asyncContext = void 0;
+			let entered = false;
+			try {
+				return asyncContext.runInAsyncScope(() => {
+					entered = true;
+					return this.evaluate(effect);
+				});
+			} catch (error) {
+				if (entered) throw error;
+			} finally {
+				asyncContext.emitDestroy();
+			}
+			return this.evaluate(effect);
+		} else if (this._yielded !== void 0) {
+			const yielded = this._yielded;
+			this._yielded = void 0;
+			yielded();
+		}
+		const exit = this.runLoop(effect);
+		if (exit === Yield) {
+			this._asyncContext = captureAsyncContext();
+			return;
+		}
+		const interruptChildren = fiberMiddleware.interruptChildren && fiberMiddleware.interruptChildren(this, exit);
+		if (interruptChildren !== void 0) {
+			this.interruptible = false;
+			return this.evaluate(interruptChildren);
+		}
+		this._exit = exit;
+		this.cache.runtimeMetrics?.recordFiberEnd(this.context, exit);
+		if (this._parent) {
+			this._parent._children?.delete(this);
+			this._parent = void 0;
+		}
+		this.supervisor?.onEnd(this, exit);
+		if (this._observers !== void 0) {
+			const observers = this._observers;
+			this._observers = void 0;
+			for (let i = 0; i < observers.length; i++) observers[i](exit);
+		}
+		this._children = void 0;
+		this.context = empty$3();
+		const cache = this.cache;
+		if (cache.span !== void 0 || cache.stackFrame !== void 0) this.cache = {
+			...cache,
+			span: void 0,
+			stackFrame: void 0
+		};
+	}
+	runLoop(effect) {
+		const prevFiber = globalThis[currentFiberTypeId];
+		globalThis[currentFiberTypeId] = this;
+		const prevRunning = this._running;
+		this._running = true;
+		let yielding = false;
+		let resuming = this._autoYielded;
+		this._autoYielded = false;
+		let current = effect;
+		this.currentOpCount = resuming ? 1 : 0;
+		try {
+			while (true) try {
+				if (this._deferredInterrupt) {
+					this._deferredInterrupt = false;
+					current = failCause(this._interruptedCause);
+				}
+				this.currentOpCount++;
+				const cache = this.cache;
+				if (!resuming && !yielding && !cache.preventYield && cache.scheduler.shouldYield(this)) {
+					yielding = true;
+					current = this.yieldNow(current, 0, true);
+				} else {
+					resuming = false;
+					current = cache.tracerContext ? cache.tracerContext(current, this) : current[evaluate](this);
+				}
+				if (current === Yield) {
+					const yielded = this._yielded;
+					if ("~effect/Exit" in yielded) {
+						this._deferredInterrupt = false;
+						this._yielded = void 0;
+						return yielded;
+					} else if (this._deferredInterrupt) {
+						this._yielded = void 0;
+						yielded();
+						continue;
+					}
+					return Yield;
+				}
+			} catch (error) {
+				if (!hasProperty$1(current, "~effect/Effect/evaluate")) {
+					this._stack.length = 0;
+					return exitDie(`Fiber.runLoop: Not a valid effect: ${String(current)}`);
+				}
+				current = exitDie(error);
+			}
+		} finally {
+			this._running = prevRunning;
+			globalThis[currentFiberTypeId] = prevFiber;
+		}
+	}
+	getCont(symbol) {
+		if (this._deferredInterrupt) {
+			this._deferredInterrupt = false;
+			return deferredInterruptCont;
+		}
+		while (true) {
+			const op = this._stack.pop();
+			if (!op) return void 0;
+			const all = op[contAll];
+			if (all !== void 0) {
+				const cont = all.call(op, this);
+				if (cont) {
+					cont[symbol] = cont;
+					return cont;
+				}
+			}
+			if (op[symbol]) return op;
+		}
+	}
+	succeedWith(value) {
+		if ((++this.currentOpCount & maxInlineSteps - 1) === 0) return exitSucceed(value);
+		const cont = this.getCont(contA);
+		return cont ? cont[contA](value, this) : this.yieldWith(exitSucceed(value));
+	}
+	yieldWith(value) {
+		this._yielded = value;
+		return Yield;
+	}
+	yieldNow(effect, priority = 0, automatic = false, dispatcher = this.currentDispatcher) {
+		let resumed = false;
+		dispatcher.scheduleTask(() => {
+			if (resumed) return;
+			this._autoYielded = automatic;
+			this.evaluate(effect);
+		}, priority);
+		return this.yieldWith(() => {
+			resumed = true;
+		});
+	}
+	children() {
+		return this._children ??= /* @__PURE__ */ new Set();
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	setContext(context) {
+		const previous = this.context;
+		this.context = context;
+		if (previous !== void 0 && hasSameCache(previous, context)) return;
+		const root = context.cacheRoot;
+		const cache = root._fiberCache ??= deriveFiberContextCache(previous, context) ?? makeFiberContextCache(context);
+		if (this.cache?.scheduler !== cache.scheduler) this._dispatcher = void 0;
+		this.cache = cache;
+	}
+	get currentSpanLocal() {
+		const span = this.cache.span;
+		return span?._tag === "Span" ? span : void 0;
+	}
+};
+var deriveFiberContextCache = (previous, context) => {
+	const overlay = context.overlay;
+	const cache = previous?.cacheRoot._fiberCache;
+	if (cache === void 0 || overlay === void 0 || overlay.parent !== previous.overlay || context.base !== previous.base) return;
+	if (overlay.key === "effect/Tracer/ParentSpan") return {
+		...cache,
+		span: overlay.value
+	};
+	if (overlay.key === "effect/References/CurrentStackFrame") return {
+		...cache,
+		stackFrame: overlay.value
+	};
+};
+var makeFiberContextCache = (context) => {
+	const get = (key) => getOrUndefinedUnsafe(context, key);
+	const currentTracer = get(TracerKey);
+	return {
+		scheduler: get("effect/Scheduler") ?? getDefaultScheduler(),
+		tracer: currentTracer,
+		tracerContext: currentTracer?.["context"],
+		tracerEnabled: get("effect/References/TracerEnabled") ?? true,
+		span: get(ParentSpanKey),
+		logLevel: get("effect/References/CurrentLogLevel") ?? "Info",
+		minimumLogLevel: get("effect/References/MinimumLogLevel") ?? "Info",
+		stackFrame: get(CurrentStackFrameKey),
+		runtimeMetrics: get(FiberRuntimeMetricsKey),
+		supervisor: get(SupervisorKey),
+		maxOpsBeforeYield: get("effect/Scheduler/MaxOpsBeforeYield") ?? 2048,
+		preventYield: get("effect/Scheduler/PreventSchedulerYield") ?? false
+	};
+};
+var deferredInterruptCont = {
+	[contA](_value, fiber) {
+		return failCause(fiber._interruptedCause);
+	},
+	[contE](_cause, fiber) {
+		return failCause(fiber._interruptedCause);
+	}
+};
+var maxInlineSteps = 32;
+var fiberMiddleware = { interruptChildren: void 0 };
+var fiberStackAnnotations = (fiber) => {
+	if (!fiber.cache.stackFrame) return void 0;
+	const annotations = /* @__PURE__ */ new Map();
+	annotations.set(InterruptorStackTrace.key, fiber.cache.stackFrame);
+	return makeUnsafe$2(annotations);
+};
+var fiberInterruptChildren = (fiber, exit) => {
+	if (fiber._children === void 0 || fiber._children.size === 0) return;
+	return flatMap(fiberInterruptAll(fiber._children), () => exit);
+};
+/** @internal */
+var fiberAwait = (self) => {
+	const impl = self;
+	if (impl._exit) return succeed$2(impl._exit);
+	return callbackNoSignal((resume) => {
+		if (impl._exit) return resume(succeed$2(impl._exit));
+		return sync$1(self.addObserver((exit) => resume(succeed$2(exit))));
+	}, impl);
+};
+/** @internal */
+var fiberAwaitAll = (self) => suspend$1(() => {
+	const fibers = Array.from(self);
+	return callbackNoSignal((resume) => {
+		const exits = [];
+		let cancel = void 0;
+		function loop() {
+			while (exits.length < fibers.length) {
+				const fiber = fibers[exits.length];
+				if (fiber._exit) {
+					exits.push(fiber._exit);
+					continue;
+				}
+				cancel = fiber.addObserver((exit) => {
+					exits.push(exit);
+					loop();
+				});
+				return;
+			}
+			resume(succeed$2(exits));
+		}
+		loop();
+		return sync$1(() => cancel?.());
+	}, fibers);
+});
+/** @internal */
+var fiberInterrupt = (self) => withFiber$1((fiber) => fiberInterruptAs(self, fiber.id));
+/** @internal */
+var fiberInterruptAs = /*#__PURE__*/ dual((args) => hasProperty$1(args[0], FiberTypeId), (self, fiberId, annotations) => withFiber$1((parent) => {
+	let ann = fiberStackAnnotations(parent);
+	ann = ann && annotations ? merge(ann, annotations) : ann ?? annotations;
+	self.interruptUnsafe(fiberId, ann);
+	return asVoid$1(fiberAwait(self));
+}));
+/** @internal */
+var fiberInterruptAll = (fibers) => withFiber$1((parent) => {
+	const annotations = fiberStackAnnotations(parent);
+	let fiberArr = empty$1();
+	for (const fiber of fibers) {
+		fiber.interruptUnsafe(parent.id, annotations);
+		fiberArr.push(fiber);
+	}
+	return asVoid$1(fiberAwaitAll(fiberArr));
+});
+/** @internal */
+var succeed$2 = exitSucceed;
+/** @internal */
+var failCause = exitFailCause;
+/** @internal */
+var fail$2 = exitFail;
+/** @internal */
+var sync$1 = /*#__PURE__*/ makePrimitive({
+	op: "Sync",
+	[evaluate](fiber) {
+		const thunk = this[args];
+		const value = thunk();
+		const cont = fiber.getCont(contA);
+		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
+	}
+});
+/** @internal */
+var suspend$1 = /*#__PURE__*/ makePrimitive({
+	op: "Suspend",
+	[evaluate](_fiber) {
+		const thunk = this[args];
+		return thunk();
+	}
+});
+/** @internal */
+var yieldNow = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
+	op: "Yield",
+	[evaluate](fiber) {
+		return fiber.yieldNow(exitVoid, this["~effect/Effect/args"] ?? 0);
+	}
+}))(0);
+/** @internal */
+var succeedNone = /*#__PURE__*/ succeed$2(/*#__PURE__*/ none());
+/** @internal */
+var die = (defect) => exitDie(defect);
+/** @internal */
+var void_$2 = /*#__PURE__*/ succeed$2(void 0);
+/** @internal */
+var try_$1 = (options) => {
+	const evaluate = typeof options === "function" ? options : options.try;
+	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.try") : options.catch;
+	return suspend$1(() => {
+		try {
+			return succeed$2(evaluate());
+		} catch (err) {
+			return fail$2(catcher(err));
+		}
+	});
+};
+/** @internal */
+var tryPromise$1 = (options) => {
+	const f = typeof options === "function" ? options : options.try;
+	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.tryPromise") : options.catch;
+	return callbackOptions(function(resume, signal) {
+		const failWithCatch = (cause) => suspend$1(() => {
+			try {
+				return fail$2(internalCall(() => catcher(cause)));
+			} catch (err) {
+				return die(err);
+			}
+		});
+		try {
+			f(signal).then((a) => resume(succeed$2(a)), (e) => resume(failWithCatch(e)));
+		} catch (err) {
+			resume(failWithCatch(err));
+		}
+	}, f.length !== 0);
+};
+var callbackOptions = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "Async",
+		[evaluate](fiber) {
+			let resumed = false;
+			let yielded = false;
+			const controller = this.withSignal ? new AbortController() : void 0;
+			const onCancel = this.register.call(fiber.cache.scheduler, (effect) => {
+				if (resumed) return;
+				resumed = true;
+				if (yielded) fiber.evaluate(effect);
+				else yielded = effect;
+			}, controller?.signal);
+			if (yielded !== false) return yielded;
+			yielded = true;
+			fiber.supervisor?.onBlock(fiber, this.blockedOn);
+			fiber.yieldWith(() => {
+				resumed = true;
+				fiber.supervisor?.onUnblock(fiber);
+			});
+			const cancel = controller === void 0 ? onCancel : suspend$1(() => {
+				controller.abort();
+				return onCancel ?? exitVoid;
+			});
+			if (cancel !== void 0) fiber._stack.push(asyncFinalizer(cancel));
+			return Yield;
+		}
+	});
+	const AsyncImpl = function(register, withSignal, blockedOn) {
+		this.register = register;
+		this.withSignal = withSignal;
+		this.blockedOn = blockedOn;
+	};
+	AsyncImpl.prototype = Proto;
+	return function(register, withSignal, blockedOn) {
+		return new AsyncImpl(register, withSignal, blockedOn);
+	};
+}();
+var asyncFinalizer = /*#__PURE__*/ makePrimitive({
+	op: "AsyncFinalizer",
+	[contAll](fiber) {
+		if (fiber.interruptible) {
+			fiber.interruptible = false;
+			fiber._stack.push(setInterruptibleTrue);
+		}
+	},
+	[contE](cause, _fiber) {
+		return hasInterrupts(cause) ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause(cause)) : failCause(cause);
+	}
+});
+/** @internal */
+var callback$1 = (register, options) => callbackOptions(register, register.length >= 2, options?.blockedOn);
+/**
+* `callback` for a register that never reads the AbortSignal. Internal waits
+* use it because reading `length` from a fresh closure, as `callback` does to
+* decide whether to create a signal, is slow in JavaScriptCore.
+*
+* @internal
+*/
+var callbackNoSignal = (register, blockedOn) => callbackOptions(register, false, blockedOn);
+/** @internal */
+var never = /*#__PURE__*/ (() => {
+	const self = /*#__PURE__*/ callback$1(constVoid);
+	self.blockedOn = self;
+	return self;
+})();
+/** @internal */
+var gen$1 = (...args) => {
+	if (args.length === 1) {
+		const body = args[0];
+		return suspend$1(() => fromIteratorUnsafe(body()));
+	}
+	const [options, body] = args;
+	return suspend$1(() => fromIteratorUnsafe(body.call(options.self)));
+};
+var fnBody = (bodyOrOptions, pipeables) => typeof bodyOrOptions === "function" ? bodyOrOptions : pipeables.shift().bind(bodyOrOptions.self);
+/** @internal */
+var fnUntraced = (bodyOrOptions, ...pipeables) => {
+	const body = fnBody(bodyOrOptions, pipeables);
+	const fn = pipeables.length === 0 ? function() {
+		return suspend$1(() => fromIteratorUnsafe(body.apply(this, arguments)));
+	} : function(...args) {
+		let effect = suspend$1(() => fromIteratorUnsafe(body.apply(this, args)));
+		for (let i = 0; i < pipeables.length; i++) effect = pipeables[i](effect, ...args);
+		return effect;
+	};
+	return defineFunctionLength(body.length, fn);
+};
+var defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length", {
+	value: length,
+	configurable: true
+});
+var fromIteratorUnsafe = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "Iterator",
+		[contA](value, fiber) {
+			const iter = this.iterator;
+			while (true) {
+				const state = iter.next(value);
+				if (state.done) return fiber.succeedWith(state.value);
+				if (!effectIsExit(state.value)) {
+					fiber._stack.push(this);
+					return state.value;
+				} else if (state.value._tag === "Failure") return state.value;
+				value = state.value.value;
+			}
+		},
+		[evaluate](fiber) {
+			return this[contA](this.initial, fiber);
+		}
+	});
+	const IteratorImpl = function(iterator, initial) {
+		this.iterator = iterator;
+		this.initial = initial;
+	};
+	IteratorImpl.prototype = Proto;
+	return function(iterator, initial) {
+		return new IteratorImpl(iterator, initial);
+	};
+}();
+/** @internal */
+var as$1 = /*#__PURE__*/ dual(2, (self, value) => new ContImpl(self, returnPayload, succeed$2(value)));
+var evaluateCont = function(fiber) {
+	fiber._stack.push(this);
+	return this[args];
+};
+var OnSuccessProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnSuccess",
+	[evaluate]: evaluateCont
+});
+var ContImpl = function(self, cont, payload) {
+	this[args] = self;
+	this[contA] = cont;
+	this.payload = payload;
+};
+ContImpl.prototype = OnSuccessProto;
+var returnPayload = function() {
+	return this.payload;
+};
+var succeedPayload = function(_value, fiber) {
+	return fiber.succeedWith(this.payload);
+};
+var continuationMarksStack = /*#__PURE__*/ (() => {
+	const limit = /*#__PURE__*/ getStackTraceLimit();
+	if (limit === 0) return false;
+	const marker = "~effect/Effect/stackProbe";
+	const probe = { [marker]: function stackProbe() {
+		return /* @__PURE__ */ new Error();
+	} };
+	setStackTraceLimit(1);
+	const error = /*#__PURE__*/ probe[marker]();
+	setStackTraceLimit(limit);
+	return error.stack?.includes("[as " + marker + "]") === true;
+})();
+var mapCont = function(value, fiber) {
+	const f = this.payload;
+	return fiber.succeedWith(continuationMarksStack ? f(value) : internalCall(() => f(value)));
+};
+var andThenCont = function(value) {
+	const f = this.payload;
+	return f(value);
+};
+var tapCont = function(value) {
+	const f = this.payload;
+	return new ContImpl(f(value), succeedPayload, value);
+};
+var tapEffectCont = function(value) {
+	return new ContImpl(this.payload, succeedPayload, value);
+};
+/** @internal */
+var asSome = (self) => map(self, some);
+/** @internal */
+var andThen$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, isEffect$1(f) ? returnPayload : andThenCont, f));
+/** @internal */
+var tap = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, isEffect$1(f) ? tapEffectCont : tapCont, f));
+/** @internal */
+var asVoid$1 = (self) => new ContImpl(self, returnPayload, exitVoid);
+/** @internal */
+var raceAllFirst = (all, options) => withFiber$1((parent) => {
+	const fibers = /* @__PURE__ */ new Set();
+	onExitUnsafe(parent, () => fibers.size === 0 ? void 0 : fiberInterruptAll(fibers));
+	return callbackNoSignal((resume) => {
+		let done = false;
+		let i = 0;
+		for (const effect of all) {
+			if (done) break;
+			const index = i++;
+			const fiber = new FiberImpl(parent.context);
+			fibers.add(fiber);
+			fiber.addObserver((exit) => {
+				fibers.delete(fiber);
+				const isWinner = !done;
+				done = true;
+				resume(exit);
+				if (isWinner) {
+					interruptRaceLosers(fibers, parent);
+					options?.onWinner?.({
+						fiber,
+						index,
+						parentFiber: parent
+					});
+				}
+			});
+			if (done) fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent));
+			else fiber.evaluate(effect);
+			if (done) break;
+		}
+	}, fibers);
+});
+var interruptRaceLosers = (fibers, parent) => {
+	const annotations = fiberStackAnnotations(parent);
+	for (const fiber of fibers) fiber.interruptUnsafe(parent.id, annotations);
+};
+/** @internal */
+var raceFirst = /*#__PURE__*/ dual((args) => isEffect$1(args[1]), (self, that, options) => raceAllFirst([self, that], options));
+/** @internal */
+var flatMap = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, andThenCont, f));
+/** @internal */
+var effectIsExit = (effect) => effect[ExitTypeId] !== void 0;
+/** @internal */
+var map = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, mapCont, f));
+/** @internal */
+var exitIsSuccess = (self) => self._tag === "Success";
+/** @internal */
+var exitIsFailure = (self) => self._tag === "Failure";
+/** @internal */
+var exitVoid = /*#__PURE__*/ exitSucceed(void 0);
+/** @internal */
+var exitAsVoidAll = (exits) => {
+	const failures = [];
+	for (const exit of exits) if (exit._tag === "Failure") failures.push(...exit.cause.reasons);
+	return failures.length === 0 ? exitVoid : exitFailCause(causeFromReasons(failures));
+};
+/** @internal */
+var updateContext = /*#__PURE__*/ dual(2, (self, f) => withFiber$1((fiber) => {
+	const prevContext = fiber.context;
+	const nextContext = f(prevContext);
+	if (prevContext === nextContext) return self;
+	fiber.setContext(nextContext);
+	onExitUnsafe(fiber, () => {
+		fiber.setContext(prevContext);
+	});
+	return self;
+}));
+/** @internal */
+var context$1 = () => getContext;
+var getContext = /*#__PURE__*/ withFiber$1((fiber) => succeed$2(fiber.context));
+/** @internal */
+var contextWith = (f) => withFiber$1((fiber) => f(fiber.context));
+/** @internal */
+var provideContext = /*#__PURE__*/ dual(2, (self, context) => {
+	if (effectIsExit(self)) return self;
+	return updateContext(self, merge(context));
+});
+/** @internal */
+var provideService = function(first, second, third) {
+	switch (arguments.length) {
+		case 1: return dual(2, (self, implementation) => provideServiceImpl(self, first, implementation));
+		case 2: return (self) => provideServiceImpl(self, first, second);
+	}
+	return provideServiceImpl(first, second, third);
+};
+var provideServiceImpl = (self, service, implementation) => updateContext(self, add(service, implementation));
+/** @internal */
+var catchCause = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
+var catchCauseUnary = (self, f) => new OnFailureImpl(self, f);
+var OnFailureProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnFailure",
+	[evaluate]: evaluateCont
+});
+var OnFailureImpl = function(self, f) {
+	this[args] = self;
+	this[contE] = f;
+};
+OnFailureImpl.prototype = OnFailureProto;
+/** @internal */
+var catchCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
+	const eb = filter(cause);
+	return isFailure$1(eb) ? failCause(eb.failure) : f(eb.success, cause);
+}));
+/** @internal */
+var catch_$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseFilter(self, findRecoverableError, (e) => f(e)));
+/** @internal */
+var matchCauseEffect = /*#__PURE__*/ dual(2, (self, options) => new OnSuccessAndFailureImpl(self, options.onSuccess.length !== 1 ? (a) => options.onSuccess(a) : options.onSuccess, options.onFailure.length !== 1 ? (cause) => options.onFailure(cause) : options.onFailure));
+var OnSuccessAndFailureProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnSuccessAndFailure",
+	[evaluate]: evaluateCont
+});
+var OnSuccessAndFailureImpl = function(self, onSuccess, onFailure) {
+	this[args] = self;
+	this[contA] = onSuccess;
+	this[contE] = onFailure;
+};
+OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto;
+/** @internal */
+var matchEffect$2 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(self, {
+	onFailure: (cause) => {
+		const error = findRecoverableError(cause);
+		return isFailure$1(error) ? failCause(error.failure) : options.onFailure(error.success);
+	},
+	onSuccess: options.onSuccess
+}));
+/** @internal */
+var exit = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
+var exitPrimitive = /*#__PURE__*/ makePrimitive({
+	op: "Exit",
+	[evaluate](fiber) {
+		fiber._stack.push(this);
+		return this[args];
+	},
+	[contA](value, fiber, exit) {
+		return fiber.succeedWith(exit ?? exitSucceed(value));
+	},
+	[contE](cause, fiber, exit) {
+		return fiber.succeedWith(exit ?? exitFailCause(cause));
+	}
+});
+/** @internal */
+var timeoutOption$1 = /*#__PURE__*/ dual(2, (self, duration) => raceFirst(asSome(self), as$1(sleep$1(duration), none())));
+/** @internal */
+var ScopeTypeId = "~effect/Scope";
+/** @internal */
+var ScopeCloseableTypeId = "~effect/Scope/Closeable";
+/** @internal */
+var scopeTag = /*#__PURE__*/ Service("effect/Scope");
+/** @internal */
+var scopeCloseUnsafe = (self, exit_) => {
+	const state = self.state;
+	if (state._tag === "Closed") return;
+	self.state = {
+		_tag: "Closed",
+		exit: exit_
+	};
+	if (self.parent !== void 0) scopeRemoveFinalizerUnsafe(self.parent, self);
+	if (state._tag === "Empty") return;
+	if (state.finalizer !== void 0) return runFinalizer(state.finalizer, exit_);
+	const finalizers = state.finalizers;
+	if (finalizers.size === 1) return runFinalizer(finalizers.values().next().value, exit_);
+	return scopeCloseFinalizers(self, finalizers, exit_);
+};
+var runFinalizer = (finalizer, exit_) => {
+	try {
+		return finalizer(exit_);
+	} catch (defect) {
+		return exitDie(defect);
+	}
+};
+var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause(causeElectDefects(causeCombine(exit_.cause, cause))));
+var scopeCloseFinalizers = /*#__PURE__*/ fnUntraced(function* (self, finalizers, exit_) {
+	let exits = [];
+	const fibers = [];
+	const arr = Array.from(finalizers);
+	const parent = getCurrentFiber();
+	for (let i = arr.length - 1; i >= 0; i--) {
+		const [key, finalizer] = arr[i];
+		if (self.strategy === "sequential") exits.push(yield* exit(runFinalizer(finalizer, exit_)));
+		else if (key !== parent) fibers.push(forkUnsafe(parent, runFinalizer(finalizer, exit_), true, true, "inherit"));
+	}
+	if (fibers.length > 0) exits = yield* fiberAwaitAll(fibers);
+	return yield* exitAsVoidAll(exits);
+});
+/** @internal */
+var scopeAddFinalizerExit = (scope, finalizer) => {
+	return suspend$1(() => {
+		if (scope.state._tag === "Closed") return finalizer(scope.state.exit);
+		scopeAddFinalizerUnsafe(scope, {}, finalizer);
+		return void_$2;
+	});
+};
+/** @internal */
+var scopeAddFinalizer = (scope, finalizer) => scopeAddFinalizerExit(scope, constant(finalizer));
+/** @internal */
+var scopeAddFinalizerUnsafe = (scope, key, finalizer) => {
+	if (scope.state._tag === "Empty") scope.state = {
+		_tag: "Open",
+		finalizerKey: key,
+		finalizer,
+		finalizers: void 0
+	};
+	else if (scope.state._tag === "Open") {
+		const state = scope.state;
+		if (state.finalizer !== void 0) {
+			state.finalizers = /* @__PURE__ */ new Map([[state.finalizerKey, state.finalizer]]);
+			state.finalizerKey = void 0;
+			state.finalizer = void 0;
+			state.finalizers.set(key, finalizer);
+		} else state.finalizers.set(key, finalizer);
+	}
+};
+/** @internal */
+var scopeRemoveFinalizerUnsafe = (scope, key) => {
+	if (scope.state._tag !== "Open") return;
+	const state = scope.state;
+	if (state.finalizerKey === key) scope.state = constScopeEmpty;
+	else if (state.finalizers !== void 0) {
+		state.finalizers.delete(key);
+		if (state.finalizers.size === 0) scope.state = constScopeEmpty;
+	}
+};
+/** @internal */
+var scopeMakeUnsafe = (finalizerStrategy) => makeScope(finalizerStrategy, void 0);
+var makeScope = (finalizerStrategy = "sequential", parent) => ({
+	[ScopeCloseableTypeId]: ScopeCloseableTypeId,
+	[ScopeTypeId]: ScopeTypeId,
+	strategy: finalizerStrategy,
+	parent,
+	state: constScopeEmpty
+});
+var constScopeEmpty = { _tag: "Empty" };
+/** @internal */
+var scope = scopeTag;
+/** @internal */
+var scoped$1 = (self) => withFiber$1((fiber) => {
+	const prev = fiber.context;
+	const scope = scopeMakeUnsafe();
+	fiber.setContext(add(fiber.context, scopeTag, scope));
+	onExitUnsafe(fiber, (exit) => {
+		fiber.setContext(prev);
+		return scopeCloseUnsafe(scope, exit);
+	});
+	return self;
+});
+/** @internal */
+var acquireRelease$1 = (acquire, release, options) => contextWith((context) => uninterruptibleMask((restore) => flatMap(scope, (scope) => tap(options?.interruptible ? restore(acquire) : acquire, (a) => scopeAddFinalizerExit(scope, (exit) => provideContext(release(a, exit), context))))));
+/** @internal */
+var addFinalizer$1 = (finalizer) => flatMap(scope, (scope) => contextWith((context) => scopeAddFinalizerExit(scope, (exit) => provideContext(finalizer(exit), context))));
+var OnExitImpl = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "OnExit",
+		[evaluate](fiber) {
+			fiber._stack.push(this);
+			return this.effect;
+		},
+		[contAll](fiber) {
+			if (fiber.interruptible && this.interruptible !== true) {
+				fiber._stack.push(setInterruptibleTrue);
+				fiber.interruptible = false;
+			}
+		},
+		[contA](value, _, exit) {
+			exit ??= exitSucceed(value);
+			let eff;
+			try {
+				eff = this.onExit(exit);
+			} catch (defect) {
+				eff = exitDie(defect);
+			}
+			return eff ? new ContImpl(eff, returnPayload, exit) : exit;
+		},
+		[contE](cause, _, exit) {
+			exit ??= exitFailCause(cause);
+			let eff;
+			try {
+				eff = this.onExit(exit);
+			} catch (defect) {
+				eff = exitDie(defect);
+			}
+			return eff ? new ContImpl(combineFinalizerCause(exit, eff), returnPayload, exit) : exit;
+		}
+	});
+	const OnExitImpl = function(effect, onExit, interruptible) {
+		this.effect = effect;
+		this.onExit = onExit;
+		this.interruptible = interruptible;
+	};
+	OnExitImpl.prototype = Proto;
+	return OnExitImpl;
+}();
+/** @internal */
+var onExitPrimitive = (effect, onExit, interruptible) => new OnExitImpl(effect, onExit, interruptible);
+/**
+* Pushes an exit finalizer for the current `withFiber` evaluation. Only call inside `withFiber`.
+* @internal
+*/
+var onExitUnsafe = (fiber, f) => {
+	fiber._stack.push(new OnExitImpl(void 0, f, void 0));
+};
+/** @internal */
+var onExit = /*#__PURE__*/ dual(2, onExitPrimitive);
+/** @internal */
+var ensuring$1 = /*#__PURE__*/ dual(2, (self, finalizer) => onExit(self, (_) => finalizer));
+/** @internal */
+var acquireUseRelease$1 = (acquire, use, release) => uninterruptibleMask((restore) => flatMap(acquire, (a) => onExitPrimitive(suspend$1(() => restore(use(a))), (exit) => release(a, exit), true)));
+/** @internal */
+var interrupt$2 = /*#__PURE__*/ withFiber$1((fiber) => failCause(causeInterrupt(fiber.id)));
+var setInterruptible = /*#__PURE__*/ makePrimitive({
+	op: "SetInterruptible",
+	[contAll](fiber) {
+		fiber.interruptible = this[args];
+		if (fiber._interruptedCause && fiber.interruptible) return () => failCause(fiber._interruptedCause);
+	}
+});
+var setInterruptibleTrue = /*#__PURE__*/ setInterruptible(true);
+var setInterruptibleFalse = /*#__PURE__*/ setInterruptible(false);
+var setFiberInterruptible = (fiber) => {
+	fiber.interruptible = true;
+	fiber._stack.push(setInterruptibleFalse);
+	if (fiber._interruptedCause) return failCause(fiber._interruptedCause);
+};
+/** @internal */
+var interruptible = (self) => withFiber$1((fiber) => {
+	if (fiber.interruptible) return self;
+	return setFiberInterruptible(fiber) ?? self;
+});
+/** @internal */
+var uninterruptibleMask = (f) => withFiber$1((fiber) => {
+	if (!fiber.interruptible) return f(identity);
+	fiber.interruptible = false;
+	fiber._stack.push(setInterruptibleTrue);
+	return f(interruptible);
+});
+Array.prototype[Symbol.iterator];
+/** @internal */
+var forkChild$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, options) => withFiberSucceed((fiber) => {
+	interruptChildrenPatch();
+	return forkUnsafe(fiber, self, options?.startImmediately, false, options?.uninterruptible ?? false);
+}));
+/** @internal */
+var forkUnsafe = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
+	const parentRuntime = parent;
+	const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible;
+	const child = new FiberImpl(parentRuntime.context, interruptible, parentRuntime);
+	if (!daemon) {
+		parentRuntime.children().add(child);
+		child._parent = parentRuntime;
+	}
+	if (immediate) child.evaluate(effect);
+	else {
+		child._asyncContext = captureAsyncContext();
+		child.yieldNow(effect, 0, false, parentRuntime.currentDispatcher);
+	}
+	return child;
+};
+var fiberScopeFinalizer = (fiber) => () => withFiber$1((current) => current === fiber ? void_$2 : fiberInterrupt(fiber));
+/** @internal */
+var forkIn = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, scope, options) => withFiber$1((parent) => {
+	const fiber = scope.state._tag === "Closed" ? new FiberImpl(parent.context, true, parent) : forkUnsafe(parent, self, options?.startImmediately, true, options?.uninterruptible);
+	if (!fiber._exit) {
+		if (scope.state._tag !== "Closed") {
+			scopeAddFinalizerUnsafe(scope, fiber, fiberScopeFinalizer(fiber));
+			fiber.addObserver(() => scopeRemoveFinalizerUnsafe(scope, fiber));
+		} else fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent));
+	}
+	return succeed$2(fiber);
+}));
+/** @internal */
+var forkScoped$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, options) => flatMap(scope, (scope) => forkIn(self, scope, options)));
+var runFiber = (context, effect, options) => {
+	const fiber = new FiberImpl(context, options?.uninterruptible !== true);
+	fiber.evaluate(effect);
+	if (!fiber._exit) {
+		const signal = options?.signal;
+		if (signal) {
+			if (signal.aborted) fiber.interruptUnsafe();
+			else {
+				const abort = () => fiber.interruptUnsafe();
+				signal.addEventListener("abort", abort, { once: true });
+				fiber.addObserver(() => signal.removeEventListener("abort", abort));
+			}
+		}
+		options?.onFiberStart?.(fiber);
+	}
+	return fiber;
+};
+/** @internal */
+var runForkWith$1 = (context) => (effect, options) => runFiber(options?.scheduler ? addUnsafe(context, SchedulerKey, options.scheduler) : context, effect, options);
+/** @internal */
+var runFork$1 = (effect, options) => runFiber(options?.scheduler ? makeUnsafe$2(/* @__PURE__ */ new Map([[SchedulerKey, options.scheduler]])) : empty$3(), effect, options);
+/** @internal */
+var runPromiseExitWith = (context) => {
+	const runFork = runForkWith$1(context);
+	return (effect, options) => {
+		const fiber = runFork(effect, options);
+		return new Promise((resolve) => {
+			fiber.addObserver((exit) => resolve(exit));
+		});
+	};
+};
+/** @internal */
+var runPromiseWith$1 = (context) => {
+	const runPromiseExit = runPromiseExitWith(context);
+	return (effect, options) => runPromiseExit(effect, options).then((exit) => {
+		if (exit._tag === "Failure") throw causeSquash(exit.cause);
+		return exit.value;
+	});
+};
+/** @internal */
+var runPromise$1 = /*#__PURE__*/ runPromiseWith$1(/*#__PURE__*/ empty$3());
+var bigint0 = /*#__PURE__*/ BigInt(0);
+var NoopSpanProto = {
+	_tag: "Span",
+	spanId: "noop",
+	traceId: "noop",
+	sampled: false,
+	status: {
+		_tag: "Ended",
+		startTime: bigint0,
+		endTime: bigint0,
+		exit: exitVoid
+	},
+	attributes: /*#__PURE__*/ new Map(),
+	links: [],
+	kind: "internal",
+	attribute() {},
+	event() {},
+	end() {},
+	addLinks() {}
+};
+/** @internal */
+var noopSpan = (options) => Object.assign(Object.create(NoopSpanProto), options);
+/** @internal */
+var filterDisablePropagation = (span) => {
+	if (!span) return none();
+	return get$1(span.annotations, DisablePropagation) ? span._tag === "Span" ? filterDisablePropagation(getOrUndefined(span.parent)) : none() : some(span);
+};
+/** @internal */
+var makeSpanUnsafe = (fiber, name, options) => {
+	const disablePropagation = !fiber.cache.tracerEnabled || options?.annotations && get$1(options.annotations, DisablePropagation);
+	const parent = options?.parent !== void 0 ? some(options.parent) : options?.root ? none() : filterDisablePropagation(fiber.cache.span);
+	let span;
+	if (disablePropagation) span = noopSpan({
+		name,
+		parent,
+		annotations: add(options?.annotations ?? empty$3(), DisablePropagation, true)
+	});
+	else {
+		const tracer = fiber.cache.tracer ?? nativeTracer;
+		const clock = fiber.getRef(ClockRef);
+		const timingEnabled = fiber.getRef(TracerTimingEnabled);
+		const annotationsFromEnv = fiber.getRef(TracerSpanAnnotations);
+		const linksFromEnv = fiber.getRef(TracerSpanLinks);
+		const level = options?.level ?? fiber.getRef(CurrentTraceLevel);
+		const links = options?.links !== void 0 ? [...linksFromEnv, ...options.links] : linksFromEnv.length === 0 ? [] : linksFromEnv.slice();
+		span = tracer.span({
+			name,
+			parent,
+			annotations: options?.annotations ?? empty$3(),
+			links,
+			startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0,
+			kind: options?.kind ?? "internal",
+			root: options?.root ?? false,
+			sampled: options?.sampled ?? (isSome(parent) && parent.value.sampled === false ? false : !isLogLevelGreaterThan(fiber.getRef(MinimumTraceLevel), level))
+		});
+		for (const key in annotationsFromEnv) span.attribute(key, annotationsFromEnv[key]);
+		if (options?.attributes !== void 0) for (const key in options.attributes) span.attribute(key, options.attributes[key]);
+	}
+	return span;
+};
+/** @internal */
+var endSpanUnsafe = (span, exit, clock, timingEnabled) => {
+	if (span.status._tag === "Ended") return;
+	span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0, exit);
+};
+/** @internal */
+var ClockRef = /*#__PURE__*/ Reference("effect/Clock", { defaultValue: () => new ClockImpl() });
+var MAX_TIMER_MILLIS = 2 ** 31 - 1;
+var ClockImpl = class {
+	currentTimeMillisUnsafe() {
+		return Date.now();
+	}
+	currentTimeMillis = /*#__PURE__*/ sync$1(() => this.currentTimeMillisUnsafe());
+	currentTimeNanosUnsafe() {
+		return wallTimeNanos();
+	}
+	currentTimeNanos = /*#__PURE__*/ sync$1(() => this.currentTimeNanosUnsafe());
+	monotonicTimeNanosUnsafe() {
+		return monotonicNowNanos();
+	}
+	monotonicTimeNanos = /*#__PURE__*/ sync$1(() => this.monotonicTimeNanosUnsafe());
+	sleep(duration) {
+		return this.sleepMillis(toMillis(duration));
+	}
+	sleepMillis(millis) {
+		if (millis <= 0) return yieldNow;
+		else if (!Number.isFinite(millis)) return never;
+		return callbackNoSignal((resume) => {
+			const continuation = millis > MAX_TIMER_MILLIS ? this.sleepMillis(millis - MAX_TIMER_MILLIS) : void_$2;
+			const handle = setTimeout(() => resume(continuation), Math.min(millis, MAX_TIMER_MILLIS));
+			return sync$1(() => clearTimeout(handle));
+		});
+	}
+};
+var nanosPerMilli = /*#__PURE__*/ BigInt(1e6);
+var monotonicNowNanos = /*#__PURE__*/ function() {
+	const processHrtime = globalThis.process?.hrtime;
+	if (typeof processHrtime?.bigint === "function") return () => processHrtime.bigint();
+	if (typeof performance !== "undefined" && typeof performance.now === "function") return () => BigInt(Math.round(performance.now() * 1e6));
+	let previous = /*#__PURE__*/ BigInt(0);
+	return () => {
+		const current = BigInt(Date.now()) * nanosPerMilli;
+		if (current > previous) previous = current;
+		return previous;
+	};
+}();
+var wallTimeNanos = /*#__PURE__*/ function() {
+	const reanchorThresholdNanos = /*#__PURE__*/ BigInt(1e9);
+	let origin;
+	return () => {
+		const monotonic = monotonicNowNanos();
+		const wall = BigInt(Date.now()) * nanosPerMilli;
+		if (origin === void 0) origin = wall - monotonic;
+		else {
+			const projected = origin + monotonic;
+			if ((wall > projected ? wall - projected : projected - wall) > reanchorThresholdNanos) origin = wall - monotonic;
+		}
+		return origin + monotonic;
+	};
+}();
+/** @internal */
+var clockWith = (f) => withFiber$1((fiber) => f(fiber.getRef(ClockRef)));
+/** @internal */
+var sleep$1 = (duration) => clockWith((clock) => clock.sleep(fromInputUnsafe(duration)));
+/** @internal */
+var currentTimeMillis$1 = /*#__PURE__*/ clockWith((clock) => clock.currentTimeMillis);
+/** @internal */
+var UnknownErrorTypeId = "~effect/Cause/UnknownError";
+/** @internal */
+var UnknownError = class extends (/*#__PURE__*/ TaggedError$1("UnknownError")) {
+	[UnknownErrorTypeId] = UnknownErrorTypeId;
+	constructor(cause, message) {
+		super({
+			message,
+			cause
+		});
+	}
+};
+/** @internal */
+var ConsoleRef = /*#__PURE__*/ Reference("effect/Console", { defaultValue: () => globalThis.console });
+/** @internal */
+var logLevelToOrder = (level) => {
+	switch (level) {
+		case "All": return Number.MIN_SAFE_INTEGER;
+		case "Fatal": return 5e4;
+		case "Error": return 4e4;
+		case "Warn": return 3e4;
+		case "Info": return 2e4;
+		case "Debug": return 1e4;
+		case "Trace": return 0;
+		case "None": return Number.MAX_SAFE_INTEGER;
+	}
+};
+/** @internal */
+var isLogLevelGreaterThan = /*#__PURE__*/ isGreaterThan(/* @__PURE__ */ mapInput(Number$1, logLevelToOrder));
+/** @internal */
+var CurrentLoggers = /*#__PURE__*/ Reference("effect/Logger/CurrentLoggers", { defaultValue: () => /* @__PURE__ */ new Set([defaultLogger, tracerLogger]) });
+/** @internal */
+var LogToStderr = /*#__PURE__*/ Reference("effect/Logger/LogToStderr", { defaultValue: constFalse });
+var LoggerProto = {
+	["~effect/Logger"]: {
+		_Message: identity,
+		_Output: identity
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/** @internal */
+var loggerMake = (log) => {
+	const self = Object.create(LoggerProto);
+	self.log = log;
+	return self;
+};
+/**
+* Sanitize a given string by replacing spaces, equal signs, and double quotes
+* with underscores.
+*
+* @internal
+*/
+var formatLabel = (key) => key.replace(/[\s="]/g, "_");
+/**
+* Formats a log span into a `<label>=<value>ms` string.
+*
+* @internal
+*/
+var formatLogSpan = (self, now) => {
+	return `${formatLabel(self[0])}=${now - self[1]}ms`;
+};
+/** @internal */
+var logWithLevel = (level) => (...message) => {
+	let cause = void 0;
+	for (let i = 0, len = message.length; i < len; i++) {
+		const msg = message[i];
+		if (isCause(msg)) {
+			if (cause) message.splice(i, 1);
+			else message = message.slice(0, i).concat(message.slice(i + 1));
+			cause = cause ? causeFromReasons(cause.reasons.concat(msg.reasons)) : msg;
+			i--;
+		}
+	}
+	if (cause === void 0) cause = causeEmpty;
+	return withFiber$1((fiber) => {
+		const logLevel = level ?? fiber.cache.logLevel;
+		if (isLogLevelGreaterThan(fiber.cache.minimumLogLevel, logLevel)) return void_$2;
+		const clock = fiber.getRef(ClockRef);
+		const loggers = fiber.getRef(CurrentLoggers);
+		if (loggers.size > 0) {
+			const date = new Date(clock.currentTimeMillisUnsafe());
+			for (const logger of loggers) logger.log({
+				cause,
+				fiber,
+				date,
+				logLevel,
+				message
+			});
+		}
+		return void_$2;
+	});
+};
+var colors = {
+	bold: "1",
+	red: "31",
+	green: "32",
+	yellow: "33",
+	blue: "34",
+	cyan: "36",
+	white: "37",
+	gray: "90",
+	black: "30",
+	bgBrightRed: "101"
+};
+colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrightRed, colors.black;
+var defaultDateFormat = (date) => `${date.getHours().toString().padStart(2, "0")}:${date.getMinutes().toString().padStart(2, "0")}:${date.getSeconds().toString().padStart(2, "0")}.${date.getMilliseconds().toString().padStart(3, "0")}`;
+/** @internal */
+var defaultLogger = /*#__PURE__*/ loggerMake(({ cause, date, fiber, logLevel, message }) => {
+	const message_ = Array.isArray(message) ? message.slice() : [message];
+	if (cause.reasons.length > 0) message_.push(causePretty(cause));
+	const now = date.getTime();
+	const spans = fiber.getRef(CurrentLogSpans);
+	let spanString = "";
+	for (const span of spans) spanString += ` ${formatLogSpan(span, now)}`;
+	const annotations = fiber.getRef(CurrentLogAnnotations);
+	if (Object.keys(annotations).length > 0) message_.push(annotations);
+	const console = fiber.getRef(ConsoleRef);
+	(fiber.getRef(LogToStderr) ? console.error : console.log)(`[${defaultDateFormat(date)}] ${logLevel.toUpperCase()} (#${fiber.id})${spanString}:`, ...message_);
+});
+/** @internal */
+var tracerLogger = /*#__PURE__*/ loggerMake(({ cause, fiber, logLevel, message }) => {
+	const clock = fiber.getRef(ClockRef);
+	const annotations = fiber.getRef(CurrentLogAnnotations);
+	const span = fiber.cache.span;
+	if (span === void 0 || span._tag === "ExternalSpan" || span.status._tag === "Ended") return;
+	const attributes = {};
+	for (const [key, value] of Object.entries(annotations)) assignProperty(attributes, key, value);
+	attributes["effect.fiberId"] = fiber.id;
+	attributes["effect.logLevel"] = logLevel.toUpperCase();
+	if (cause.reasons.length > 0) attributes["effect.cause"] = causePretty(cause);
+	span.event(toStringUnknown(Array.isArray(message) && message.length === 1 ? message[0] : message), clock.currentTimeNanosUnsafe(), attributes);
+});
+/** @internal */
+function interruptChildrenPatch() {
+	fiberMiddleware.interruptChildren ??= fiberInterruptChildren;
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
+/**
+* Creates a `Cause` from an array of `Reason` values.
+*
+* **When to use**
+*
+* Use when you already have individual reasons (e.g. from filtering or
+* transforming another cause's `reasons` array) and need to wrap them back
+* into a `Cause`.
+*
+* **Details**
+*
+* - Returns a new `Cause`.
+* - An empty array produces a cause equivalent to `empty`.
+*
+* **Gotchas**
+*
+* The `reasons` array is stored as provided. Treat the array as immutable
+* after passing it to this function.
+*
+* **Example** (Building a cause from reasons)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* const reasons = [
+*   Cause.makeFailReason("err1"),
+*   Cause.makeFailReason("err2")
+* ]
+* Cause.fromReasons(reasons) // => Cause.combine(Cause.fail("err1"), Cause.fail("err2"))
+* ```
+*
+* @see {@link combine} — merge two existing causes
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromReasons = causeFromReasons;
+/**
+* Returns `true` if every reason in the cause is an `Interrupt` (and
+* there is at least one reason).
+*
+* **When to use**
+*
+* Use when you need to detect failures caused only by interruption.
+*
+* **Example** (Checking interrupt-only causes)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* Cause.hasInterruptsOnly(Cause.interrupt(123)) // => true
+* Cause.hasInterruptsOnly(Cause.fail("error")) // => false
+* Cause.hasInterruptsOnly(Cause.empty) // => false
+* ```
+*
+* @see {@link hasInterrupts} — `true` if the cause contains *any* interrupts
+*
+* @stability stable
+* @category predicates
+* @since 4.0.0
+*/
+var hasInterruptsOnly = hasInterruptsOnly$1;
+/**
+* Returns a `Result` whose success value is the set of defined fiber IDs from
+* the cause's `Interrupt` reasons. If the cause has no `Interrupt`
+* reason, the failure value is the original cause.
+*
+* **When to use**
+*
+* Use when you need absence of interrupt reasons to fail with the original
+* cause.
+*
+* **Gotchas**
+*
+* Interrupt reasons without a `fiberId` still count as interrupts, so the
+* function succeeds with an empty `Set` when every interrupt reason has an
+* undefined fiber ID.
+*
+* **Example** (Extracting interruptors with Result)
+*
+* ```ts import.meta.vitest
+* import { Cause, Result } from "effect"
+*
+* Cause.filterInterruptors(Cause.interrupt(1)) // => Result.succeed(new Set([1]))
+* ```
+*
+* @see {@link interruptors} — always-succeeding variant
+*
+* @stability stable
+* @category filtering
+* @since 4.0.0
+*/
+var filterInterruptors = causeFilterInterruptors;
+/**
+* Checks whether an arbitrary value is a `Done` signal.
+*
+* **Example** (Checking the runtime type)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* Cause.isDone(Cause.Done()) // => true
+* Cause.isDone("not done") // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isDone = isDone$1;
+/**
+* Creates an Effect that fails with a `Done` error. Shorthand for
+* `Effect.fail(Cause.Done(value))`.
+*
+* **When to use**
+*
+* Use when you model stream or queue completion through the error channel.
+*
+* **Example** (Failing with Done)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect, Exit } from "effect"
+*
+* const program = Cause.done("finished")
+*
+* await Effect.runPromiseExit(program) // => Exit.fail(Cause.Done("finished"))
+* ```
+*
+* @see {@link Done} — create the signal value without an Effect
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var done$1 = done$2;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
+/**
+* Creates a successful Exit containing the given value.
+*
+* **When to use**
+*
+* Use when you need an Exit that contains a known success value.
+*
+* **Details**
+*
+* Returns a `Success<A>` with the provided value. Does not perform any
+* computation.
+*
+* **Example** (Creating a successful Exit)
+*
+* ```ts import.meta.vitest
+* import { Exit } from "effect"
+*
+* Exit.succeed(42) // => Exit.succeed(42)
+* ```
+*
+* @see {@link fail} to create a failed Exit
+* @see {@link void_ void} for a pre-allocated success with no value
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var succeed$1 = exitSucceed;
+/**
+* Creates a failed Exit from a typed error value.
+*
+* **When to use**
+*
+* Use when you need to represent an expected typed failure as an `Exit`.
+*
+* **Details**
+*
+* The error is wrapped in a `Cause.Fail` internally.
+*
+* Returns a `Failure<never, E>`.
+*
+* **Example** (Creating a failed Exit)
+*
+* ```ts import.meta.vitest
+* import { Exit } from "effect"
+*
+* Exit.fail("Something went wrong") // => Exit.fail("Something went wrong")
+* ```
+*
+* @see {@link succeed} to create a successful Exit
+* @see {@link die} to create a Failure from an unexpected defect
+* @see {@link failCause} to create a Failure from a full Cause
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail$1 = exitFail;
+var void_$1 = exitVoid;
+/**
+* Checks whether an Exit is a Failure.
+*
+* **When to use**
+*
+* Use as a type guard to narrow `Exit<A, E>` to `Failure<A, E>` and access the
+* `cause` property.
+*
+* **Example** (Narrowing to failure)
+*
+* ```ts import.meta.vitest
+* import { Cause, Exit } from "effect"
+*
+* const exit = Exit.fail("error")
+*
+* if (Exit.isFailure(exit)) {
+*   exit.cause // => Cause.fail("error")
+* }
+* ```
+*
+* @see {@link isSuccess} for the opposite check
+* @see {@link match} for exhaustive pattern matching
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isFailure = exitIsFailure;
+var DeferredProto = {
+	["~effect/Deferred"]: {
+		_A: identity,
+		_E: identity
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+var DeferredImpl = function() {
+	this.resumes = void 0;
+	this.effect = void 0;
+};
+DeferredImpl.prototype = DeferredProto;
+/**
+* Creates an empty `Deferred` synchronously outside the `Effect` runtime.
+*
+* **When to use**
+*
+* Use to allocate a `Deferred` synchronously when direct allocation outside
+* `Effect` is required.
+*
+* **Example** (Creating a Deferred unsafely)
+*
+* ```ts import.meta.vitest
+* import { Deferred } from "effect"
+*
+* const deferred = Deferred.makeUnsafe<number>()
+* Deferred.isDoneUnsafe(deferred) // => false
+* ```
+*
+* @stability stable
+* @category unsafe
+* @since 4.0.0
+*/
+var makeUnsafe$1 = () => new DeferredImpl();
+/**
+* Creates a new `Deferred`.
+*
+* **When to use**
+*
+* Use to allocate an empty `Deferred` inside an `Effect` workflow.
+*
+* **Example** (Creating a Deferred)
+*
+* ```ts import.meta.vitest
+* import { Deferred, Effect } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const deferred = yield* Deferred.make<number>()
+*   yield* Deferred.succeed(deferred, 42)
+*   return yield* Deferred.await(deferred)
+* })
+*
+* await Effect.runPromise(program) // => 42
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$2 = () => sync$1(() => makeUnsafe$1());
+var _await = (self) => callbackNoSignal((resume) => {
+	if (self.effect) return resume(self.effect);
+	self.resumes ??= [];
+	self.resumes.push(resume);
+	return sync$1(() => {
+		const resumes = self.resumes;
+		if (resumes === void 0) return;
+		const index = resumes.indexOf(resume);
+		if (index >= 0) resumes.splice(index, 1);
+	});
+}, self);
+/**
+* Completes the `Deferred` with the specified `Exit` value, which will be
+* propagated to all fibers waiting on the value of the `Deferred`.
+*
+* **When to use**
+*
+* Use to complete a `Deferred` from an already computed `Exit`.
+*
+* **Details**
+*
+* The returned effect succeeds with `true` when this call completed the
+* `Deferred`, or `false` if it was already completed.
+*
+* **Example** (Completing a Deferred with an Exit)
+*
+* ```ts import.meta.vitest
+* import { Deferred, Effect, Exit } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const deferred = yield* Deferred.make<number>()
+*   yield* Deferred.done(deferred, Exit.succeed(42))
+*   return yield* Effect.exit(Deferred.await(deferred))
+* })
+*
+* await Effect.runPromise(program) // => Exit.succeed(42)
+* ```
+*
+* @see {@link complete} for completing from an effect and memoizing its result
+* @see {@link completeWith} for storing an effect directly
+* @see {@link succeed} for completing with a success value
+* @see {@link failCause} for completing with a failure cause
+*
+* @stability stable
+* @category completion
+* @since 2.0.0
+*/
+var done = /* @__PURE__ */ dual(2, (self, effect) => sync$1(() => doneUnsafe(self, effect)));
+/**
+* Attempts to complete the `Deferred` synchronously with the specified
+* completion effect.
+*
+* **When to use**
+*
+* Use to complete a `Deferred` synchronously in low-level code that already has
+* the completion effect.
+*
+* **Details**
+*
+* This mutates the `Deferred` directly and should be reserved for low-level
+* code; prefer the effectful completion APIs when possible. Returns `true` if
+* this call completed the `Deferred`, or `false` if it was already completed.
+*
+* **Example** (Completing a Deferred unsafely)
+*
+* ```ts import.meta.vitest
+* import { Deferred, Effect } from "effect"
+*
+* const deferred = Deferred.makeUnsafe<number>()
+* Deferred.doneUnsafe(deferred, Effect.succeed(42)) // => true
+* ```
+*
+* @stability stable
+* @category unsafe
+* @since 4.0.0
+*/
+var doneUnsafe = (self, effect) => {
+	if (self.effect) return false;
+	self.effect = effect;
+	if (self.resumes) {
+		const resumes = self.resumes;
+		self.resumes = void 0;
+		for (let i = 0; i < resumes.length; i++) resumes[i](effect);
+	}
+	return true;
+};
+/**
+* Runs an `Effect` and attempts to complete a `Deferred` with the effect's
+* result.
+*
+* **When to use**
+*
+* Use to pipe an effect result into a `Deferred` while preserving success,
+* failure, defects, and interruption.
+*
+* **Details**
+*
+* If the effect succeeds, fails, dies, or is interrupted, that result is used
+* as the attempted completion. The returned effect cannot fail; it succeeds
+* with `true` if it completed the `Deferred`, or `false` if the `Deferred` was
+* already completed.
+*
+* **Example** (Completing a Deferred from an effect result)
+*
+* ```ts import.meta.vitest
+* import { Deferred, Effect } from "effect"
+*
+* const successEffect = Effect.succeed(42)
+*
+* const program = Effect.gen(function*() {
+*   const deferred = yield* Deferred.make<number, string>()
+*   const isCompleted = yield* Deferred.into(successEffect, deferred)
+*   const value = yield* Deferred.await(deferred)
+*   return [isCompleted, value]
+* })
+*
+* await Effect.runPromise(program) // => [true, 42]
+* ```
+*
+* @stability stable
+* @category completion
+* @since 4.0.0
+*/
+var into = /*#__PURE__*/ dual(2, (self, deferred) => uninterruptibleMask((restore) => flatMap(exit(restore(self)), (exit) => done(deferred, exit))));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Clock.js
+/**
+* Returns an Effect that succeeds with the current Unix time in milliseconds.
+*
+* **When to use**
+*
+* Use to create wall-clock timestamps from the active `Clock` service with
+* millisecond precision.
+*
+* **Gotchas**
+*
+* The value can move backward or forward when the system wall clock is
+* corrected, so it is not suitable for measuring elapsed time.
+*
+* **Example** (Reading milliseconds)
+*
+* ```ts import.meta.vitest
+* import { Clock, Effect } from "effect"
+*
+* const testClock: Clock.Clock = {
+*   currentTimeMillisUnsafe: () => 1_000,
+*   currentTimeMillis: Effect.succeed(1_000),
+*   monotonicTimeNanosUnsafe: () => 1_000_000_000n,
+*   monotonicTimeNanos: Effect.succeed(1_000_000_000n),
+*   currentTimeNanosUnsafe: () => 1_000_000_000n,
+*   currentTimeNanos: Effect.succeed(1_000_000_000n),
+*   sleep: () => Effect.void
+* }
+*
+* await Effect.runPromise(Effect.provideService(Clock.currentTimeMillis, Clock.Clock, testClock)) // => 1_000
+* ```
+*
+* @see {@link currentTimeNanos} for nanosecond precision
+* @see {@link monotonicTimeNanos} for measuring elapsed time
+* @see {@link clockWith} for accessing the full Clock service
+*
+* @stability stable
+* @category accessors
+* @since 2.0.0
+*/
+var currentTimeMillis = currentTimeMillis$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pull.js
+/**
+* Models one low-level pull step for stream-like consumers.
+*
+* A `Pull<A, E, Done, R>` is an `Effect` that can produce one `A`, fail with an
+* ordinary error `E`, or signal end-of-input with `Cause.Done<Done>`. The
+* separate done signal lets low-level consumers distinguish normal completion
+* from failure. This module includes type extractors and helpers for detecting,
+* filtering, catching, converting, and matching done signals separately from
+* ordinary failures.
+*
+* @stability stable
+* @since 4.0.0
+*/
+/**
+* Checks whether a `Cause.Reason` is a `Fail` reason whose error is a
+* `Cause.Done` signal.
+*
+* **When to use**
+*
+* Use when you need to identify done completion reasons while traversing
+* `cause.reasons`, before handling ordinary failures.
+*
+* @see {@link isDoneCause} for checking an entire `Cause` for any done reason
+* @see {@link filterDone} for extracting the `Cause.Done` value from a `Cause`
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isDoneFailure = (failure) => failure._tag === "Fail" && isDone(failure.error);
+/**
+* Finds a `Cause.Done` failure in a `Cause`.
+*
+* **When to use**
+*
+* Use to separate `Cause.Done` completion from ordinary causes while preserving
+* the typed done value.
+*
+* **Details**
+*
+* Returns a successful `Result` with the `Cause.Done` value when the cause
+* contains a done signal and no other failures besides interruptions. When the
+* done signal was merged with a real failure (for example a failing
+* finalizer), the `Result` fails with the remaining cause, stripped of the
+* done signal. Without a done signal the `Result` fails with the original
+* cause.
+*
+* @stability stable
+* @category filtering
+* @since 4.0.0
+*/
+var filterDone = (cause) => {
+	let done;
+	let hasFailure = false;
+	for (const reason of cause.reasons) if (isDoneFailure(reason)) done ??= reason.error;
+	else if (reason._tag !== "Interrupt") hasFailure = true;
+	if (done === void 0) return fail$3(cause);
+	return hasFailure ? fail$3(fromReasons(cause.reasons.filter((reason) => !isDoneFailure(reason)))) : succeed$3(done);
+};
+/**
+* Pattern matches on a Pull, handling success, failure, and done cases.
+*
+* **When to use**
+*
+* Use to handle all three `Pull` outcomes with effectful handlers.
+*
+* **Example** (Matching Pull outcomes)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect, Pull } from "effect"
+*
+* const pull = Cause.done("stream ended")
+*
+* const result = Pull.matchEffect(pull, {
+*   onSuccess: (value) => Effect.succeed(`Got value: ${value}`),
+*   onFailure: (cause) => Effect.succeed(`Got error: ${cause}`),
+*   onDone: (leftover) => Effect.succeed(`Stream halted with: ${leftover}`)
+* })
+*
+* await Effect.runPromise(result) // => "Stream halted with: stream ended"
+* ```
+*
+* @stability stable
+* @category pattern matching
+* @since 4.0.0
+*/
+var matchEffect$1 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(self, {
+	onSuccess: options.onSuccess,
+	onFailure: (cause) => {
+		const halt = filterDone(cause);
+		return !isFailure$1(halt) ? options.onDone(halt.success.value) : options.onFailure(halt.failure);
+	}
+}));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schedule.js
+var TypeId$3 = "~effect/Schedule";
+/**
+* Context reference containing metadata for the currently running schedule step.
+*
+* **Details**
+*
+* Repeat, retry, stream, and channel scheduling operations provide this service
+* to effects run between schedule steps. The default value contains undefined
+* input and output values, zero duration, and zeroed timing fields before any
+* schedule step has produced metadata.
+*
+* @stability stable
+* @category services
+* @since 4.0.0
+*/
+var CurrentMetadata = /*#__PURE__*/ Reference("effect/Schedule/CurrentMetadata", { defaultValue: /*#__PURE__*/ constant({
+	input: void 0,
+	output: void 0,
+	duration: zero,
+	attempt: 0,
+	start: 0,
+	now: 0,
+	elapsed: 0,
+	elapsedSincePrevious: 0
+}) });
+var ScheduleProto = {
+	[TypeId$3]: {
+		_Out: identity,
+		_In: identity,
+		_Env: identity
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/**
+* Type guard that checks if a value is a Schedule.
+*
+* **Example** (Checking for schedules)
+*
+* ```ts import.meta.vitest
+* import { Schedule } from "effect"
+*
+* const schedule = Schedule.exponential("100 millis")
+* const notSchedule = { foo: "bar" }
+*
+* Schedule.isSchedule(schedule) // => true
+* Schedule.isSchedule(notSchedule) // => false
+* Schedule.isSchedule(null) // => false
+* Schedule.isSchedule(undefined) // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isSchedule = (u) => hasProperty(u, TypeId$3);
+/**
+* Creates a Schedule from a step function that returns a Pull.
+*
+* **Example** (Creating a custom schedule from a step function)
+*
+* ```ts import.meta.vitest
+* import { Cause, Duration, Effect, Schedule } from "effect"
+*
+* const schedule = Schedule.fromStep(Effect.sync(() => {
+*   let count = 0
+*
+*   return (_now: number, _input: string) => {
+*     if (count >= 3) {
+*       return Cause.done(count)
+*     }
+*     return Effect.succeed([count++, Duration.millis(100)] as [number, Duration.Duration])
+*   }
+* }))
+*
+* const program = Effect.gen(function*() {
+*   const step = yield* Schedule.toStep(schedule)
+*   const [output] = yield* step(0, "input")
+*   return output
+* })
+*
+* await Effect.runPromise(program) // => 0
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromStep = (step) => {
+	const self = Object.create(ScheduleProto);
+	self.step = step;
+	return self;
+};
+var metadataFn = () => {
+	let n = 0;
+	let previous;
+	let start;
+	return (now, input) => {
+		if (start === void 0) start = now;
+		const elapsed = now - start;
+		const elapsedSincePrevious = previous === void 0 ? 0 : now - previous;
+		previous = now;
+		return {
+			input,
+			attempt: ++n,
+			start,
+			now,
+			elapsed,
+			elapsedSincePrevious
+		};
+	};
+};
+/**
+* Creates a Schedule from a step function that receives metadata about the schedule's execution.
+*
+* **Example** (Creating a metadata-aware schedule)
+*
+* ```ts import.meta.vitest
+* import { Cause, Duration, Effect, Schedule } from "effect"
+*
+* const firstThreeInputs = Schedule.fromStepWithMetadata(Effect.succeed((metadata: Schedule.InputMetadata<string>) => {
+*   if (metadata.attempt > 3) {
+*     return Cause.done("finished")
+*   }
+*
+*   return Effect.succeed([
+*     `attempt ${metadata.attempt}: ${metadata.input}`,
+*     Duration.millis(250)
+*   ] as [string, Duration.Duration])
+* }))
+*
+* const program = Effect.gen(function*() {
+*   const step = yield* Schedule.toStep(firstThreeInputs)
+*   const [output] = yield* step(0, "input")
+*   return output
+* })
+*
+* await Effect.runPromise(program) // => "attempt 1: input"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromStepWithMetadata = (step) => fromStep(map(step, (f) => {
+	const meta = metadataFn();
+	return (now, input) => f(meta(now, input));
+}));
+/**
+* Extracts the step function from a Schedule.
+*
+* **Example** (Extracting a schedule step function)
+*
+* ```ts import.meta.vitest
+* import { Duration, Effect, Schedule } from "effect"
+*
+* // Extract step function from an existing schedule
+* const schedule = Schedule.exponential("100 millis").pipe(Schedule.upTo({ times: 3 }))
+*
+* const program = Effect.gen(function*() {
+*   const stepFn = yield* Schedule.toStep(schedule)
+*
+*   // Use the step function directly for custom logic. The timestamp is
+*   // supplied by the caller, so tests can pass a deterministic value.
+*   const now = 0
+*   return yield* stepFn(now, "input")
+* })
+*
+* await Effect.runPromise(program) // => [Duration.millis(100), Duration.millis(100)]
+* ```
+*
+* @stability stable
+* @category destructors
+* @since 4.0.0
+*/
+var toStep = (schedule) => catchCause(schedule.step, (cause) => succeed$2(() => failCause(cause)));
+/**
+* Extracts a step function from a `Schedule` that sleeps for each computed
+* delay and returns metadata for the completed step.
+*
+* **When to use**
+*
+* Use to drive a schedule manually while preserving the computed output,
+* delay, input, attempt, and elapsed timing metadata for each step.
+*
+* **Details**
+*
+* The returned step reads the current time from `Clock` when invoked, calls the
+* schedule step with that timestamp and input, sleeps for the returned
+* duration, and then yields `Metadata`.
+*
+* @see {@link toStep} for manually supplying the timestamp and handling the returned delay yourself
+* @see {@link toStepWithSleep} for the same automatic sleeping behavior when only the schedule output is needed
+*
+* @stability stable
+* @category destructors
+* @since 4.0.0
+*/
+var toStepWithMetadata = (schedule) => clockWith((clock) => map(toStep(schedule), (step) => {
+	const metaFn = metadataFn();
+	return (input) => suspend$1(() => {
+		const now = clock.currentTimeMillisUnsafe();
+		return flatMap(step(now, input), ([output, duration]) => {
+			const meta = metaFn(now, input);
+			meta.output = output;
+			meta.duration = duration;
+			return as$1(sleep$1(duration), meta);
+		});
+	});
+}));
+/**
+* Returns a new `Schedule` that outputs the inputs of the specified schedule.
+*
+* **Example** (Passing inputs through as outputs)
+*
+* ```ts import.meta.vitest
+* import { Effect, Schedule } from "effect"
+*
+* const inputSchedule = Schedule.passthrough(
+*   Schedule.exponential("100 millis").pipe(Schedule.upTo({ times: 3 }))
+* )
+* const program = Effect.gen(function*() {
+*   const step = yield* Schedule.toStep(inputSchedule)
+*   const [output] = yield* step(0, "input")
+*   return output
+* })
+*
+* await Effect.runPromise(program) // => "input"
+* ```
+*
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var passthrough = (self) => fromStep(map(toStep(self), (step) => (now, input) => matchEffect$1(step(now, input), {
+	onSuccess: (result) => succeed$2([input, result[1]]),
+	onFailure: failCause,
+	onDone: () => done$1(input)
+})));
+/**
+* Returns a schedule that recurs continuously, each repetition spaced the
+* specified duration from the last run.
+*
+* **When to use**
+*
+* Use when each delay should start after the previous action completes.
+*
+* **Example** (Repeating with fixed spacing)
+*
+* ```ts import.meta.vitest
+* import { Duration, Effect, Schedule } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const step = yield* Schedule.toStep(Schedule.spaced("2 seconds"))
+*   return yield* step(0, undefined)
+* })
+*
+* await Effect.runPromise(program) // => [0, Duration.seconds(2)]
+* ```
+*
+* @see {@link fixed} for recurrence aligned to a regular cadence
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var spaced = (duration) => {
+	const decoded = fromInputUnsafe(duration);
+	return fromStepWithMetadata(succeed$2((meta) => succeed$2([meta.attempt - 1, decoded])));
+};
+var while_ = /*#__PURE__*/ dual(2, (self, predicate) => fromStep(map(toStep(self), (step) => {
+	const meta = metadataFn();
+	return (now, input) => flatMap(step(now, input), (result) => {
+		const [output, duration] = result;
+		const eff = predicate({
+			...meta(now, input),
+			output,
+			duration
+		});
+		return flatMap(isEffect$1(eff) ? eff : succeed$2(eff), (check) => check ? succeed$2(result) : done$1(output));
+	});
+})));
+/**
+* Returns a new `Schedule` that will recur forever.
+*
+* **Details**
+*
+* The output of the schedule is the current count of its repetitions thus far
+* (i.e. `0, 1, 2, ...`).
+*
+* **Example** (Repeating forever)
+*
+* ```ts import.meta.vitest
+* import { Effect, Schedule } from "effect"
+* import { TestClock } from "effect/testing"
+*
+* const executions: Array<number> = []
+* const schedule = Schedule.forever.pipe(Schedule.upTo({ times: 2 }))
+* const program = Effect.sync(() => executions.push(executions.length + 1)).pipe(
+*   Effect.repeat(schedule),
+*   Effect.as(executions)
+* )
+*
+* await Effect.runPromise(Effect.provide(program, TestClock.layer())) // => [1, 2, 3]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var forever = /*#__PURE__*/ spaced(zero);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schedule.js
+/** @internal */
+var repeatOrElse = /*#__PURE__*/ dual(3, (self, schedule, orElse) => flatMap(toStepWithMetadata(schedule), (step) => {
+	let meta = CurrentMetadata.defaultValue();
+	const loop = (input) => matchEffect$1(step(input), {
+		onSuccess(meta_) {
+			meta = meta_;
+			return flatMap(provideService(self, CurrentMetadata, meta), loop);
+		},
+		onFailure: failCause,
+		onDone: succeed$2
+	});
+	return catchCauseFilter(flatMap(provideService(self, CurrentMetadata, meta), loop), findRecoverableError, (error) => orElse(error, meta.attempt === 0 ? none() : some(meta)));
+}));
+/** @internal */
+var repeat$1 = /*#__PURE__*/ dual(2, (self, options) => {
+	return repeatOrElse(self, typeof options === "function" ? options(identity) : isSchedule(options) ? options : buildFromOptions(options), fail$2);
+});
+var passthroughForever = /*#__PURE__*/ passthrough(forever);
+/** @internal */
+var buildFromOptions = (options) => {
+	let schedule = options.schedule ? passthrough(options.schedule) : passthroughForever;
+	if (options.while) schedule = while_(schedule, ({ input }) => {
+		const applied = options.while(input);
+		return isEffect$1(applied) ? applied : succeed$2(applied);
+	});
+	if (options.until) schedule = while_(schedule, ({ input }) => {
+		const applied = options.until(input);
+		return isEffect$1(applied) ? map(applied, (b) => !b) : succeed$2(!applied);
+	});
+	if (options.times !== void 0) schedule = while_(schedule, ({ attempt }) => succeed$2(attempt <= options.times));
+	return schedule;
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableHashMap.js
+var TypeId$2 = "~effect/MutableHashMap";
+var MutableHashMapProto = {
+	[TypeId$2]: TypeId$2,
+	[Symbol.iterator]() {
+		return this.backing[Symbol.iterator]();
+	},
+	toString() {
+		return `MutableHashMap(${format(Array.from(this))})`;
+	},
+	toJSON() {
+		return {
+			_id: "MutableHashMap",
+			values: toJson(Array.from(this))
+		};
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/**
+* Creates an empty MutableHashMap.
+*
+* **When to use**
+*
+* Use to create a fresh mutable map before adding entries over time.
+*
+* **Details**
+*
+* Each call returns a new empty map instance.
+*
+* **Example** (Creating an empty map)
+*
+* ```ts import.meta.vitest
+* import { MutableHashMap } from "effect"
+*
+* const map = MutableHashMap.empty<string, number>()
+*
+* // Add some entries
+* MutableHashMap.set(map, "key1", 42)
+* MutableHashMap.set(map, "key2", 100)
+*
+* MutableHashMap.size(map) // => 2
+* ```
+*
+* @see {@link make} for creating a map from explicit entries
+* @see {@link fromIterable} for creating a map from an iterable of entries
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var empty = () => {
+	const self = Object.create(MutableHashMapProto);
+	self.backing = /* @__PURE__ */ new Map();
+	self.buckets = /* @__PURE__ */ new Map();
+	return self;
+};
+/**
+* Looks up a key in the `MutableHashMap` safely.
+*
+* **When to use**
+*
+* Use to safely read a `MutableHashMap` value for a key as an `Option`.
+*
+* **Details**
+*
+* Returns `Some(value)` when an equal key is present and `None` when the key is
+* absent.
+*
+* **Example** (Getting a value)
+*
+* ```ts import.meta.vitest
+* import { MutableHashMap, Option } from "effect"
+*
+* const map = MutableHashMap.make(["key1", 42], ["key2", 100])
+*
+* MutableHashMap.get(map, "key1") // => Option.some(42)
+* MutableHashMap.get(map, "key3") // => Option.none()
+*
+* // Pipe-able version
+* MutableHashMap.get("key1")(map) // => Option.some(42)
+* ```
+*
+* @see {@link has} for checking only whether a key is present
+* @see {@link set} for inserting or replacing a value by key
+*
+* @stability stable
+* @category getters
+* @since 2.0.0
+*/
+var get = /*#__PURE__*/ dual(2, (self, key) => {
+	if (self.backing.has(key)) return some(self.backing.get(key));
+	else if (isSimpleKey(key)) return none();
+	const hash$2 = hash(key);
+	const bucket = self.buckets.get(hash$2);
+	if (bucket === void 0) return none();
+	return getFromBucket(self, bucket, key);
+});
+var isSimpleKey = (u) => typeof u !== "object" && typeof u !== "function";
+var getFromBucket = (self, bucket, key) => {
+	for (let i = 0, len = bucket.length; i < len; i++) if (equals$1(key, bucket[i])) {
+		const refKey = bucket[i];
+		return some(self.backing.get(refKey));
+	}
+	return none();
+};
+/**
+* Checks whether the MutableHashMap contains the specified key.
+*
+* **When to use**
+*
+* Use to test whether a key is present in a `MutableHashMap` without reading
+* its value.
+*
+* **Example** (Checking for a key)
+*
+* ```ts import.meta.vitest
+* import { MutableHashMap } from "effect"
+*
+* const map = MutableHashMap.make(["key1", 42], ["key2", 100])
+*
+* MutableHashMap.has(map, "key1") // => true
+* MutableHashMap.has(map, "key3") // => false
+*
+* // Pipe-able version
+* MutableHashMap.has("key1")(map) // => true
+* ```
+*
+* @see {@link get} for reading the value as an `Option`
+*
+* @stability stable
+* @category predicates
+* @since 2.0.0
+*/
+var has = /*#__PURE__*/ dual(2, (self, key) => isSome(get(self, key)));
+/**
+* Sets a key-value pair in the MutableHashMap, mutating the map in place.
+* If the key already exists, its value is updated.
+*
+* **When to use**
+*
+* Use to insert a new `MutableHashMap` entry or replace an existing entry in
+* place.
+*
+* **Example** (Setting key-value pairs)
+*
+* ```ts import.meta.vitest
+* import { MutableHashMap, Option } from "effect"
+*
+* const map = MutableHashMap.empty<string, number>()
+*
+* // Add new entries
+* MutableHashMap.set(map, "key1", 42)
+* MutableHashMap.set(map, "key2", 100)
+*
+* MutableHashMap.get(map, "key1") // => Option.some(42)
+* MutableHashMap.size(map) // => 2
+*
+* // Update existing entry
+* MutableHashMap.set(map, "key1", 999)
+* MutableHashMap.get(map, "key1") // => Option.some(999)
+*
+* // Pipe-able version
+* MutableHashMap.set("key3", 300)(map)
+* MutableHashMap.size(map) // => 3
+* ```
+*
+* @see {@link modify} for updating an existing value with a function
+* @see {@link modifyAt} for setting or removing based on the current optional value
+* @see {@link remove} for deleting an entry by key
+*
+* @stability stable
+* @category mutations
+* @since 2.0.0
+*/
+var set = /*#__PURE__*/ dual(3, (self, key, value) => {
+	if (self.backing.has(key) || isSimpleKey(key)) {
+		self.backing.set(key, value);
+		return self;
+	}
+	const hash$4 = hash(key);
+	const bucket = self.buckets.get(hash$4);
+	if (bucket === void 0) {
+		self.buckets.set(hash$4, [key]);
+		self.backing.set(key, value);
+		return self;
+	}
+	let refKey = getRefKey(bucket, key);
+	if (refKey === void 0) {
+		bucket.push(key);
+		refKey = key;
+	}
+	self.backing.set(refKey, value);
+	return self;
+});
+var getRefKey = (bucket, key) => {
+	for (let i = 0, len = bucket.length; i < len; i++) if (equals$1(key, bucket[i])) return bucket[i];
+};
+/**
+* Removes the specified key from the MutableHashMap, mutating the map in place.
+* If the key doesn't exist, the map remains unchanged.
+*
+* **When to use**
+*
+* Use to delete one key from a mutable hash map in place.
+*
+* **Example** (Removing a key)
+*
+* ```ts import.meta.vitest
+* import { MutableHashMap } from "effect"
+*
+* const map = MutableHashMap.make(
+*   ["key1", 42],
+*   ["key2", 100],
+*   ["key3", 200]
+* )
+*
+* MutableHashMap.size(map) // => 3
+*
+* // Remove existing key
+* MutableHashMap.remove(map, "key2")
+* MutableHashMap.size(map) // => 2
+* MutableHashMap.has(map, "key2") // => false
+*
+* // Remove non-existent key (no effect)
+* MutableHashMap.remove(map, "nonexistent")
+* MutableHashMap.size(map) // => 2
+*
+* // Pipe-able version
+* MutableHashMap.remove("key1")(map)
+* MutableHashMap.size(map) // => 1
+* ```
+*
+* @see {@link clear} for removing all entries
+* @see {@link modifyAt} for conditionally removing based on the current value
+*
+* @stability stable
+* @category mutations
+* @since 2.0.0
+*/
+var remove = /*#__PURE__*/ dual(2, (self, key_) => {
+	if (isSimpleKey(key_)) {
+		self.backing.delete(key_);
+		return self;
+	}
+	const hash$1 = hash(key_);
+	const bucket = self.buckets.get(hash$1);
+	if (bucket === void 0) return self;
+	for (let i = 0, len = bucket.length; i < len; i++) {
+		const bkey = bucket[i];
+		if (bkey === key_ || equals$1(key_, bkey)) {
+			self.backing.delete(bkey);
+			bucket.splice(i, 1);
+			break;
+		}
+	}
+	if (bucket.length === 0) self.buckets.delete(hash$1);
+	return self;
+});
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effect.js
+/**
+* Checks whether a value is an `Effect`.
+*
+* **Example** (Checking whether a value is an Effect)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* Effect.isEffect(Effect.succeed(1)) // => true
+* Effect.isEffect("hello") // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isEffect = isEffect$1;
+/**
+* Creates an `Effect` from an asynchronous computation that may throw or
+* reject, mapping failures into the error channel.
+*
+* **When to use**
+*
+* Use when you need to perform asynchronous operations that might fail, such
+* as fetching data from an API, and want thrown exceptions or rejected promises
+* captured as Effect errors.
+*
+* **Details**
+*
+* The promise thunk is evaluated when the effect runs. If it returns a promise
+* that resolves, the resolved value becomes the success value. If the thunk
+* throws before returning a promise, or if the returned promise rejects, the
+* thrown or rejected value is mapped into the error channel.
+*
+* Passing the thunk directly maps failures to {@link Cause.UnknownError}.
+* Passing `{ try, catch }` uses `catch` to map failures to an error of type
+* `E`.
+*
+* If the thunk declares a parameter, it receives an `AbortSignal` that is
+* aborted if the effect is interrupted. The underlying asynchronous operation
+* only stops if it observes that signal. Zero-argument thunks do not allocate
+* an `AbortController`.
+*
+* **Gotchas**
+*
+* If `catch` throws while mapping the error, that thrown value is treated as a
+* defect. Return the error value you want in the error channel instead of
+* throwing it.
+*
+* The parameter check reads the thunk's `length` property, which does not
+* count a rest parameter or any parameter from the first default value
+* onward. `(...args) => ...` and `(signal = fallback) => ...` therefore
+* receive `undefined` instead of a signal, as do wrappers that forward
+* arguments through rest parameters. Declare the signal as an ordinary
+* parameter: `(signal) => ...`.
+*
+* **Example** (Wrapping a fetch request that may fail)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const getTodo = (id: number) =>
+*   Effect.tryPromise(() => Promise.resolve({ id, completed: false }))
+*
+* //      ┌─── Effect<{ id: number; completed: boolean }, UnknownError, never>
+* //      ▼
+* const program = getTodo(1)
+* await Effect.runPromise(program) // => { id: 1, completed: false }
+* ```
+*
+* **Example** (Mapping Promise rejections to a tagged error)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class TodoFetchError extends Data.TaggedError("TodoFetchError")<{ readonly cause: unknown }> {}
+*
+* const getTodo = (id: number) =>
+*   Effect.tryPromise({
+*     try: () => Promise.reject(`Todo ${id} is unavailable`),
+*     // remap the error
+*     catch: (cause) => new TodoFetchError({ cause })
+*   })
+*
+* //      ┌─── Effect<never, TodoFetchError, never>
+* //      ▼
+* const program = Effect.flip(getTodo(1))
+* const error = await Effect.runPromise(program)
+* error._tag // => "TodoFetchError"
+* ```
+*
+* @see {@link promise} if the effectful computation is asynchronous and does not throw errors.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var tryPromise = tryPromise$1;
+/**
+* Creates an `Effect` that always succeeds with a given value.
+*
+* **When to use**
+*
+* Use when an effect should complete successfully with a specific value without any errors
+* or external dependencies.
+*
+* **Example** (Creating a successful effect)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* // Creating an effect that represents a successful scenario
+* //
+* //      ┌─── Effect<number, never, never>
+* //      ▼
+* const success = Effect.succeed(42)
+* Effect.runSync(success) // => 42
+* ```
+*
+* @see {@link fail} to create an effect that represents a failure.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var succeed = succeed$2;
+/**
+* Creates an `Effect` lazily, delaying construction until it is needed.
+*
+* **When to use**
+*
+* Use when you need to defer the evaluation of an effect until it is required.
+*
+* **Details**
+*
+* `suspend` takes a thunk that represents an effect and delays creating it
+* until the suspended effect is evaluated. This is useful for optimizing
+* expensive computations, managing circular dependencies such as recursive
+* functions, and helping TypeScript unify return types when branches construct
+* different effects. Any side effects or scoped captures inside the thunk are
+* re-executed on each invocation.
+*
+* **Gotchas**
+*
+* If the thunk throws, the thrown value is treated as a defect, not as a typed
+* failure. Use `Effect.try` when a throw should become a typed failure.
+*
+* **Example** (Lazily evaluating side effects)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* let i = 0
+*
+* const bad = Effect.succeed(i++)
+*
+* const good = Effect.suspend(() => Effect.succeed(i++))
+*
+* Effect.runSync(bad) // => 0
+* Effect.runSync(bad) // => 0
+*
+* Effect.runSync(good) // => 1
+* Effect.runSync(good) // => 2
+* ```
+*
+* **Example** (Suspending recursive Fibonacci evaluation)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const blowsUp = (n: number): Effect.Effect<number> =>
+*   n < 2
+*     ? Effect.succeed(1)
+*     : Effect.zipWith(blowsUp(n - 1), blowsUp(n - 2), (a, b) => a + b)
+*
+* // console.log(Effect.runSync(blowsUp(32)))
+* // crash: JavaScript heap out of memory
+*
+* const allGood = (n: number): Effect.Effect<number> =>
+*   n < 2
+*     ? Effect.succeed(1)
+*     : Effect.zipWith(
+*         Effect.suspend(() => allGood(n - 1)),
+*         Effect.suspend(() => allGood(n - 2)),
+*         (a, b) => a + b
+*       )
+*
+* Effect.runSync(allGood(16)) // => 1597
+* ```
+*
+* **Example** (Helping TypeScript infer recursive effect types)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* //   Without suspend, TypeScript may struggle with type inference.
+* //   Inferred type:
+* //     (a: number, b: number) =>
+* //       Effect<never, Error, never> | Effect<number, never, never>
+* const withoutSuspend = (a: number, b: number) =>
+*   b === 0
+*     ? Effect.fail(new Error("Cannot divide by zero"))
+*     : Effect.succeed(a / b)
+*
+* //   Using suspend to unify return types.
+* //   Inferred type:
+* //     (a: number, b: number) => Effect<number, Error, never>
+* const withSuspend = (a: number, b: number) =>
+*   Effect.suspend(() =>
+*     b === 0
+*       ? Effect.fail(new Error("Cannot divide by zero"))
+*       : Effect.succeed(a / b)
+*   )
+*
+* Effect.runSync(withSuspend(6, 2)) // => 3
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var suspend = suspend$1;
+/**
+* Creates an `Effect` that represents a synchronous side-effectful computation.
+*
+* **When to use**
+*
+* Use when you need to wrap a synchronous side-effectful operation that is not
+* expected to throw.
+*
+* **Details**
+*
+* The provided function is evaluated lazily when the effect runs.
+*
+* **Gotchas**
+*
+* The function must not throw. If it throws, the thrown value is treated as a
+* defect, not as a typed failure. Use `try` when throwing is expected.
+*
+* **Example** (Capturing synchronous logging in an Effect)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const log = (message: string) =>
+*   Effect.sync(() => {
+*     void output.push(message) // side effect
+*   })
+*
+* //      ┌─── Effect<void, never, never>
+* //      ▼
+* const program = log("Hello, World!")
+* Effect.runSync(program)
+* output // => ["Hello, World!"]
+* ```
+*
+* @see {@link try_ | try} for a version that can handle failures.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var sync = sync$1;
+var void_ = void_$2;
+/**
+* Creates an `Effect` from a callback-based asynchronous API.
+*
+* **When to use**
+*
+* Use when you need to integrate APIs that complete through callbacks instead
+* of returning a `Promise`.
+*
+* **Details**
+*
+* The registration function receives a `resume` callback and, if it declares
+* a second parameter, an `AbortSignal` that is aborted if the fiber is
+* interrupted. Call `resume` at most once with the effect that should complete
+* the fiber; later calls are ignored. Return an optional cleanup effect from
+* the registration function to run if the fiber is interrupted.
+*
+* Pass `blockedOn` when only the program itself can complete the wait, as in
+* a custom synchronization primitive. A `Supervisor` receives it in
+* `onBlock` while the fiber waits; without it, `onBlock` receives
+* `undefined`.
+*
+* **Gotchas**
+*
+* The parameter check reads the registration function's `length` property,
+* which must be at least `2` and does not count a rest parameter or any
+* parameter from the first default value onward. `(...args) => ...` and
+* `(resume, signal = fallback) => ...` therefore receive `undefined` instead
+* of a signal, as do wrappers that forward arguments through rest parameters.
+* Declare both as ordinary parameters: `(resume, signal) => ...`.
+*
+* **Example** (Integrating callback APIs)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const fromCallback = (message: string) =>
+*   Effect.callback<void>((resume) => {
+*     queueMicrotask(() => {
+*       void output.push(message)
+*       resume(Effect.void)
+*     })
+*   })
+*
+* await Effect.runPromise(fromCallback("callback completed"))
+* output // => ["callback completed"]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var callback = callback$1;
+/**
+* Provides a way to write effectful code using generator functions, simplifying
+* control flow and error handling.
+*
+* **When to use**
+*
+* Use when you want to write effectful code that looks and behaves like
+* synchronous code, while still handling asynchronous tasks, errors, and complex
+* control flow such as loops and conditions.
+*
+* Generator functions work similarly to `async/await` but keep errors,
+* requirements, and interruption in the Effect type. You can `yield*` values
+* from effects and return the final result at the end.
+*
+* **Example** (Sequencing effects with generators)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class DiscountRateError extends Data.TaggedError("DiscountRateError")<{}> {}
+*
+* const addServiceCharge = (amount: number) => amount + 1
+*
+* const applyDiscount = (
+*   total: number,
+*   discountRate: number
+* ): Effect.Effect<number, DiscountRateError> =>
+*   discountRate === 0
+*     ? Effect.fail(new DiscountRateError())
+*     : Effect.succeed(total - (total * discountRate) / 100)
+*
+* const fetchTransactionAmount = Effect.promise(() => Promise.resolve(100))
+*
+* const fetchDiscountRate = Effect.promise(() => Promise.resolve(5))
+*
+* export const program = Effect.gen(function*() {
+*   const transactionAmount = yield* fetchTransactionAmount
+*   const discountRate = yield* fetchDiscountRate
+*   const discountedAmount = yield* applyDiscount(
+*     transactionAmount,
+*     discountRate
+*   )
+*   const finalAmount = addServiceCharge(discountedAmount)
+*   return `Final amount to charge: ${finalAmount}`
+* })
+*
+* await Effect.runPromise(program) // => "Final amount to charge: 96"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var gen = gen$1;
+/**
+* Creates an `Effect` that represents a recoverable error.
+*
+* **When to use**
+*
+* Use to explicitly signal a recoverable error in an `Effect`.
+*
+* **Details**
+*
+* The error keeps propagating unless it is handled. You can handle tagged
+* errors with functions like {@link catchTag} or {@link catchTags}.
+*
+* **Example** (Creating a failed effect)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class OperationFailedError extends Data.TaggedError("OperationFailedError")<{}> {}
+*
+* //      ┌─── Effect<never, OperationFailedError, never>
+* //      ▼
+* const failure = Effect.fail(
+*   new OperationFailedError()
+* )
+* Effect.runSync(Effect.flip(failure))._tag // => "OperationFailedError"
+* ```
+*
+* @see {@link succeed} to create an effect that represents a successful value.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail = fail$2;
+var try_ = try_$1;
+/**
+* Provides access to the current fiber within an effect computation.
+*
+* **Example** (Reading the current fiber)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const program = Effect.withFiber((fiber) => Effect.succeed(typeof fiber.id))
+*
+* Effect.runSync(program) // => "number"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var withFiber = withFiber$1;
+/**
+* Runs this effect and then runs another effect, optionally using the first
+* effect's success value to choose the next effect.
+*
+* **When to use**
+*
+* Use when you need one effect to run after another and the second effect may
+* depend on the first effect's success value.
+*
+* **Details**
+*
+* When the second argument is an `Effect`, the first success value is discarded
+* and the returned effect produces the second effect's value. When the second
+* argument is a function, it receives the first success value and must return
+* the next `Effect`.
+*
+* Failures or requirements from either effect are preserved in the returned
+* effect.
+*
+* **Example** (Choosing andThen syntax variants)
+*
+* ```ts import.meta.vitest
+* import { Effect, pipe } from "effect"
+* const output: Array<unknown> = []
+*
+* const myEffect = Effect.succeed(1)
+* const anotherEffect = Effect.succeed("done")
+*
+* const transformedWithPipe = pipe(myEffect, Effect.andThen(anotherEffect))
+* const transformedWithDataFirst = Effect.andThen(myEffect, anotherEffect)
+* const transformedWithMethod = myEffect.pipe(Effect.andThen(anotherEffect))
+*
+* void output.push(Effect.runSync(Effect.all([
+*   transformedWithPipe,
+*   transformedWithDataFirst,
+*   transformedWithMethod
+* ])))
+* output // => [['done', 'done', 'done']]
+* ```
+*
+* **Example** (Sequencing a discount calculation after fetching a total)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect, pipe } from "effect"
+*
+* class DiscountRateError extends Data.TaggedError("DiscountRateError")<{}> {}
+*
+* // Function to apply a discount safely to a transaction amount
+* const applyDiscount = (
+*   total: number,
+*   discountRate: number
+* ): Effect.Effect<number, DiscountRateError> =>
+*   discountRate === 0
+*     ? Effect.fail(new DiscountRateError())
+*     : Effect.succeed(total - (total * discountRate) / 100)
+*
+* // Simulated asynchronous task to fetch a transaction amount from database
+* const fetchTransactionAmount = Effect.promise(() => Promise.resolve(100))
+*
+* // Using Effect.map and Effect.flatMap
+* const result1 = pipe(
+*   fetchTransactionAmount,
+*   Effect.map((amount) => amount * 2),
+*   Effect.flatMap((amount) => applyDiscount(amount, 5))
+* )
+*
+* await Effect.runPromise(result1) // => 190
+*
+* // Using Effect.andThen
+* const result2 = pipe(
+*   fetchTransactionAmount,
+*   Effect.andThen((amount) => Effect.succeed(amount * 2)),
+*   Effect.andThen((amount) => applyDiscount(amount, 5))
+* )
+*
+* await Effect.runPromise(result2) // => 190
+* ```
+*
+* @stability stable
+* @category sequencing
+* @since 2.0.0
+*/
+var andThen = andThen$1;
+/**
+* Replaces the value inside an effect with a constant value.
+*
+* **When to use**
+*
+* Use to replace a successful value with a constant while preserving failures
+* and requirements.
+*
+* **Details**
+*
+* `as` allows you to ignore the original value inside an effect and
+* replace it with a new constant value.
+*
+* **Example** (Replacing a success value)
+*
+* ```ts import.meta.vitest
+* import { Effect, pipe } from "effect"
+*
+* // Replaces the value 5 with the constant "new value"
+* const program = pipe(Effect.succeed(5), Effect.as("new value"))
+*
+* Effect.runSync(program) // => "new value"
+* ```
+*
+* @see {@link map} for deriving the replacement value from the success value
+* @see {@link asVoid} for replacing the success value with `void`
+*
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var as = as$1;
+/**
+* Maps the success value of an `Effect` to `void`, preserving failures.
+*
+* **Example** (Discarding success values)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const program = Effect.asVoid(Effect.succeed(42))
+*
+* Effect.runSync(program) // => undefined
+* ```
+*
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var asVoid = asVoid$1;
+var catch_ = catch_$1;
+/**
+* Runs an effect with a time limit and represents only the timeout case as
+* `Option.none`.
+*
+* **When to use**
+*
+* Use when a timeout of an `Effect` should be handled as `Option.none`.
+*
+* **Details**
+*
+* If the source effect succeeds before the timeout, the returned effect
+* succeeds with `Option.some(value)`. If the timeout wins, the source effect is
+* interrupted and the returned effect succeeds with `Option.none`. If the
+* source effect fails before the timeout, that failure is preserved.
+*
+* Any contender the timeout starts (source or timer) is initially
+* interruptible, even when the timeout runs in an uninterruptible region. The
+* timer uses the context's `Clock`.
+*
+* **Gotchas**
+*
+* If the timeout wins, the source is interrupted and the returned effect waits
+* for the source fiber to finish, including its finalizers. The duration
+* determines when interruption is requested, not a deadline for completion.
+* If the source enters its own uninterruptible region, completion can be
+* delayed until that region finishes. The eventual source result is
+* discarded and the timeout still produces `Option.none`.
+*
+* Waiting for fiber cleanup does not ensure external work stops: a Promise
+* can keep running unless the operation honors cancellation. Fibers started
+* with `forkDetach` are not awaited.
+*
+* **Example** (Returning None on timeout)
+*
+* ```ts import.meta.vitest
+* import { Effect, Option } from "effect"
+*
+* const timedOutEffect = Effect.never.pipe(Effect.timeoutOption(0))
+* await Effect.runPromise(timedOutEffect) // => Option.none()
+* ```
+*
+* @see {@link timeout} for a version that raises a `TimeoutError`.
+* @see {@link timeoutOrElse} for a version that allows specifying both success and timeout handlers.
+*
+* @stability stable
+* @category delays & timeouts
+* @since 3.1.0
+*/
+var timeoutOption = timeoutOption$1;
+/**
+* Returns an effect that suspends the current fiber for the specified duration
+* using the context's `Clock`, without blocking a JavaScript thread.
+*
+* **Example** (Pausing without blocking)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.gen(function*() {
+*   yield* Effect.sync(() => { output.push("Start") })
+*   yield* Effect.sleep(0)
+*   yield* Effect.sync(() => { output.push("End") })
+* })
+*
+* await Effect.runPromise(program)
+* output // => ["Start", "End"]
+* ```
+*
+* @stability stable
+* @category delays & timeouts
+* @since 2.0.0
+*/
+var sleep = sleep$1;
+/**
+* Handles both success and failure by running effectful handlers.
+*
+* **When to use**
+*
+* Use when you need to handle an `Effect`'s failure or success with handlers
+* that return effects.
+*
+* **Details**
+*
+* Use `matchEffect` when either branch needs to return an `Effect`, such as
+* performing logging, recovery, notification, or other effectful work. The
+* returned effect succeeds or fails according to the handler that is run.
+*
+* **Gotchas**
+*
+* If the cause contains a defect, the handler is skipped and every typed error
+* is converted to a defect, preserving reason order and interrupts. An
+* interruption alongside a typed error does not prevent recovery.
+*
+* **Example** (Matching success and failure with effectful handlers)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class ExampleError extends Data.TaggedError("ExampleError")<{ readonly message: string }> {}
+*
+* const success: Effect.Effect<number, ExampleError> = Effect.succeed(42)
+* const failure: Effect.Effect<number, ExampleError> = Effect.fail(
+*   new ExampleError({ message: "Uh oh!" })
+* )
+*
+* const program1 = Effect.matchEffect(success, {
+*   onFailure: (error) =>
+*     Effect.succeed(`failure: ${error.message}`),
+*   onSuccess: (value) =>
+*     Effect.succeed(`success: ${value}`)
+* })
+*
+* Effect.runSync(program1) // => "success: 42"
+*
+* const program2 = Effect.matchEffect(failure, {
+*   onFailure: (error) =>
+*     Effect.succeed(`failure: ${error.message}`),
+*   onSuccess: (value) =>
+*     Effect.succeed(`success: ${value}`)
+* })
+*
+* Effect.runSync(program2) // => "failure: Uh oh!"
+* ```
+*
+* @see {@link match} if you don't need side effects and only want to handle the
+* result or failure.
+* @stability stable
+* @category pattern matching
+* @since 2.0.0
+*/
+var matchEffect = matchEffect$2;
+/**
+* Returns the complete context.
+*
+* **When to use**
+*
+* Use to read the complete `Context` available to the current effect.
+*
+* **Details**
+*
+* This function allows you to access all services that are currently available
+* in the effect's environment. This can be useful for debugging, introspection,
+* or when you need to pass the entire context to another function.
+*
+* **Example** (Reading the full context)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Option } from "effect"
+* const output: Array<unknown> = []
+*
+* const Logger = Context.Service<{
+*   log: (msg: string) => void
+* }>("Logger")
+* const Database = Context.Service<{
+*   query: (sql: string) => string
+* }>("Database")
+*
+* const program = Effect.gen(function*() {
+*   const allServices = yield* Effect.context()
+*
+*   // Check if specific services are available
+*   const loggerOption = Context.getOption(allServices, Logger)
+*   const databaseOption = Context.getOption(allServices, Database)
+*
+*   yield* Effect.sync(() => { output.push(`Logger available: ${Option.isSome(loggerOption)}`) })
+*   yield* Effect.sync(() => { output.push(`Database available: ${Option.isSome(databaseOption)}`) })
+* })
+*
+* const context = Context.make(Logger, { log: () => {} })
+*   .pipe(Context.add(Database, { query: () => "result" }))
+*
+* const provided = Effect.provideContext(program, context)
+* Effect.runSync(provided)
+* output // => ["Logger available: true", "Database available: true"]
+* ```
+*
+* @see {@link contextWith} for deriving an effect from the complete context
+* @see {@link service} for reading one service from the context
+*
+* @stability stable
+* @category accessors
+* @since 2.0.0
+*/
+var context = context$1;
+/**
+* Runs an effect with a scope that closes when the effect completes.
+*
+* **When to use**
+*
+* Use to acquire scoped resources for the duration of a single workflow.
+*
+* **Details**
+*
+* Finalizers for resources acquired inside the workflow run as soon as the
+* workflow completes, whether by success, failure, or interruption.
+*
+* **Example** (Running a scoped acquisition)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const resource = Effect.acquireRelease(
+*   Effect.sync(() => { output.push("Acquiring resource") }).pipe(Effect.as("resource")),
+*   () => Effect.sync(() => { output.push("Releasing resource") })
+* )
+*
+* const program = Effect.scoped(
+*   Effect.gen(function*() {
+*     const res = yield* resource
+*     yield* Effect.sync(() => { output.push(`Using ${res}`) })
+*     return res
+*   })
+* )
+*
+* Effect.runSync(program)
+* output // => ["Acquiring resource", "Using resource", "Releasing resource"]
+* ```
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var scoped = scoped$1;
+/**
+* Constructs a scoped resource from an acquisition effect and a release
+* finalizer.
+*
+* **When to use**
+*
+* Use to acquire a scoped resource with an explicit release finalizer.
+*
+* **Details**
+*
+* After successful acquisition, release is registered on the scope. If the
+* scope is open, `Scope.close` runs it according to the scope's finalizer
+* strategy and passes it the closing `Exit`. If the scope is already closed,
+* release runs immediately with that `Exit`.
+*
+* By default, acquisition is protected by an uninterruptible region. Pass
+* `{ interruptible: true }` to allow the acquisition effect to be interrupted.
+*
+* **Example** (Acquiring and releasing a resource)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* // Simulate a resource that needs cleanup
+* interface FileHandle {
+*   readonly path: string
+*   readonly content: string
+* }
+*
+* // Acquire a file handle
+* const acquire = Effect.gen(function*() {
+*   yield* Effect.sync(() => { output.push("Opening file") })
+*   return { path: "/tmp/file.txt", content: "file content" }
+* })
+*
+* // Release the file handle
+* const release = (handle: FileHandle, exit: Exit.Exit<unknown, unknown>) =>
+*   Effect.sync(() => { output.push(
+*     `Closing file ${handle.path} with exit: ${
+*       Exit.isSuccess(exit) ? "success" : "failure"
+*     }`
+*   ) })
+*
+* // Create a scoped resource
+* const resource = Effect.acquireRelease(acquire, release)
+*
+* // Use the resource within a scope
+* const program = Effect.scoped(
+*   Effect.gen(function*() {
+*     const handle = yield* resource
+*     yield* Effect.sync(() => { output.push(`Using file: ${handle.path}`) })
+*     return handle.content
+*   })
+* )
+*
+* void output.push(Effect.runSync(program))
+* output // => ["Opening file", "Using file: /tmp/file.txt", "Closing file /tmp/file.txt with exit: success", "file content"]
+* ```
+*
+* @see {@link acquireDisposable} for resources that implement JavaScript disposal protocols
+* @see {@link acquireUseRelease} for bracketing acquire, use, and release in one effect
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var acquireRelease = acquireRelease$1;
+/**
+* Runs resource acquisition, usage, and release as one bracketed effect.
+*
+* **When to use**
+*
+* Use to bracket acquire, use, and release logic in one effect.
+*
+* **Details**
+*
+* `acquireUseRelease` does the following:
+*
+*   1. Ensures that the `Effect` value that acquires the resource will not be
+*      interrupted. Note that acquisition may still fail due to internal
+*      reasons (such as an uncaught exception).
+*   2. Ensures that the `release` `Effect` value will not be interrupted,
+*      and will be executed as long as the acquisition `Effect` value
+*      successfully acquires the resource.
+*
+* `use` runs with the interruptibility of the surrounding region. In an
+* interruptible region, it can be interrupted, and `release` receives an `Exit`
+* whose cause contains the interruption. In an uninterruptible region, `use`
+* runs to completion unless it explicitly restores interruptibility.
+*
+* The returned effect waits for release to finish, including when interrupted.
+*
+* If the `release` `Effect` value fails, then the entire `Effect` value will
+* fail, even if the `use` `Effect` value succeeds. If this fail-fast behavior
+* is not desired, errors produced by the `release` `Effect` value can be caught
+* and ignored.
+*
+* **Example** (Acquiring resources with cleanup)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* interface Database {
+*   readonly connection: string
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }
+*
+* const program = Effect.acquireUseRelease(
+*   // Acquire - connect to database
+*   Effect.gen(function*() {
+*     yield* Effect.sync(() => { output.push("Connecting to database...") })
+*     return {
+*       connection: "db://localhost:5432",
+*       query: (sql: string) => Effect.succeed(`Result for: ${sql}`)
+*     }
+*   }),
+*   // Use - perform database operations
+*   (db) =>
+*     Effect.gen(function*() {
+*       yield* Effect.sync(() => { output.push(`Connected to ${db.connection}`) })
+*       const result = yield* db.query("SELECT * FROM users")
+*       yield* Effect.sync(() => { output.push(`Query result: ${result}`) })
+*       return result
+*     }),
+*   // Release - close database connection
+*   (db, exit) =>
+*     Effect.gen(function*() {
+*       if (Exit.isSuccess(exit)) {
+*         yield* Effect.sync(() => { output.push(`Closing connection to ${db.connection} (success)`) })
+*       } else {
+*         yield* Effect.sync(() => { output.push(`Closing connection to ${db.connection} (failure)`) })
+*       }
+*     })
+* )
+*
+* await Effect.runPromise(program)
+* output // => ["Connecting to database...", "Connected to db://localhost:5432", "Query result: Result for: SELECT * FROM users", "Closing connection to db://localhost:5432 (success)"]
+* ```
+*
+* @see {@link acquireRelease} for scoped resources whose use happens later
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var acquireUseRelease = acquireUseRelease$1;
+/**
+* Adds a finalizer to the current scope.
+*
+* **When to use**
+*
+* Use to register low-level cleanup in the current scope.
+*
+* **Details**
+*
+* If the scope is open, `Scope.close` runs the finalizer according to the
+* scope's finalizer strategy and passes it the closing `Exit`. If the scope is
+* already closed, the finalizer runs immediately with that `Exit`.
+*
+* **Example** (Registering scope finalizers)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.scoped(
+*   Effect.gen(function*() {
+*     // Add a finalizer that runs when the scope closes
+*     yield* Effect.addFinalizer((exit) =>
+*       Effect.sync(() => { output.push(
+*         Exit.isSuccess(exit)
+*           ? "Cleanup: Operation completed successfully"
+*           : "Cleanup: Operation failed, cleaning up resources"
+*       ) })
+*     )
+*
+*     yield* Effect.sync(() => { output.push("Performing main operation...") })
+*
+*     // This could succeed or fail
+*     return "operation result"
+*   })
+* )
+*
+* void output.push(Effect.runSync(program))
+* output // => ["Performing main operation...", "Cleanup: Operation completed successfully", "operation result"]
+* ```
+*
+* @see {@link acquireRelease} for resource acquisition with a release finalizer
+* @see {@link ensuring} for attaching a finalizer to one effect
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var addFinalizer = addFinalizer$1;
+/**
+* Returns an effect that, if this effect _starts_ execution, then the
+* specified `finalizer` is guaranteed to be executed, whether this effect
+* succeeds, fails, or is interrupted.
+*
+* **Details**
+*
+* Finalizers offer very powerful guarantees, but they are low-level, and
+* should generally not be used for releasing resources. For higher-level
+* logic built on `ensuring`, see the `acquireRelease` family of methods.
+*
+* Like {@link onExit} cleanup, the finalizer runs in an uninterruptible region.
+*
+* **Example** (Always running cleanup)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const task = Effect.gen(function*() {
+*   yield* Effect.sync(() => { output.push("Task started") })
+*   yield* Effect.sync(() => { output.push("Task completed") })
+*   return 42
+* })
+*
+* // Ensure cleanup always runs, regardless of success or failure
+* const program = Effect.ensuring(
+*   task,
+*   Effect.sync(() => { output.push("Cleanup: This always runs!") })
+* )
+*
+* void output.push(Effect.runSync(program))
+* output // => ["Task started", "Task completed", "Cleanup: This always runs!", 42]
+* ```
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var ensuring = ensuring$1;
+/**
+* Fails with an `Interrupt` reason that names the current fiber. This does not
+* request interruption of the fiber itself, so a cause handler can recover.
+*
+* **Example** (Creating an interrupted effect)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   return yield* Effect.interrupt
+*   yield* Effect.succeed("This won't execute and is unreachable")
+* })
+*
+* Effect.runSyncExit(program)._tag // => "Failure"
+* ```
+*
+* @see {@link catchCause} for recovering from an interruption in the cause
+*
+* @stability stable
+* @category interruption
+* @since 2.0.0
+*/
+var interrupt$1 = interrupt$2;
+/**
+* Repeats an effect based on a specified schedule or until the first failure.
+*
+* **When to use**
+*
+* Use to rerun an effect after successful executions.
+*
+* **Details**
+*
+* This function executes an effect repeatedly according to the given schedule.
+* Each repetition occurs after the initial execution of the effect, meaning
+* that the schedule determines the number of additional repetitions. For
+* example, using `Schedule.once` will result in the effect being executed twice
+* (once initially and once as part of the repetition).
+*
+* If the effect succeeds, it is repeated according to the schedule. If it
+* fails, the repetition stops immediately, and the failure is returned.
+*
+* Delays between repetitions use the context's `Clock`.
+*
+* You can combine schedules for more advanced repetition logic, such as adding
+* delays, limiting recursions, or dynamically adjusting based on the outcome of
+* each execution.
+*
+* **Gotchas**
+*
+* The source effect is always evaluated once before the schedule is stepped.
+* The schedule controls additional repetitions, not the initial execution.
+*
+* If the effect or policy fails with a cause that contains a defect, the
+* failure is propagated with every typed error converted to a defect.
+* An interruption alongside a typed error does not block the typed error path.
+*
+* **Example** (Repeating successful effects with a schedule)
+*
+* ```ts import.meta.vitest
+* // Success Example
+* import { Effect, Schedule } from "effect"
+* const output: Array<unknown> = []
+*
+* const action = Effect.sync(() => { output.push("success") })
+* const policy = Schedule.recurs(2)
+* const program = Effect.repeat(action, policy)
+*
+* void output.push(Effect.runSync(program))
+* output // => ["success", "success", "success", 2]
+* ```
+*
+* **Example** (Stopping repetition on failure)
+*
+* ```ts import.meta.vitest
+* // Failure Example
+* import { Effect, Schedule } from "effect"
+* const output: Array<unknown> = []
+*
+* let count = 0
+*
+* // Define a callback effect that simulates an action with possible failures
+* const action = Effect.callback<string, string>((resume) => {
+*   if (count > 1) {
+*     void output.push("failure")
+*     resume(Effect.fail("Uh oh!"))
+*   } else {
+*     count++
+*     void output.push("success")
+*     resume(Effect.succeed("yay!"))
+*   }
+* })
+*
+* const policy = Schedule.recurs(2)
+* const program = Effect.repeat(action, policy)
+*
+* void output.push((await Effect.runPromiseExit(program))._tag)
+* output // => ["success", "success", "failure", "Failure"]
+* ```
+*
+* @see {@link retry} for failure-based repetition
+* @see {@link repeatOrElse} for fallback handling when repetition fails
+*
+* @stability stable
+* @category repetition
+* @since 2.0.0
+*/
+var repeat = repeat$1;
+/**
+* Forks this effect into a child fiber and returns its handle.
+*
+* **Details**
+*
+* You can use the `forkChild` method whenever you want to execute an effect in a
+* new fiber, concurrently and without "blocking" the fiber executing other
+* effects. Using fibers can be tricky, so instead of using this method
+* directly, consider higher-level methods such as `Effect.race`,
+* `Effect.raceFirst`, or `Effect.all` with a concurrency option.
+*
+* The fiber returned by this method has methods to interrupt the fiber and to
+* wait for it to finish executing the effect. See `Fiber` for more
+* information.
+*
+* Whenever you use this method to launch a new fiber, the new fiber is
+* attached to the parent fiber's scope. This means when the parent fiber
+* terminates, the child fiber will be terminated as well, ensuring that no
+* fibers leak. This behavior is called "auto supervision", and if this
+* behavior is not desired, you may use the `forkDetach` or `forkIn` methods.
+*
+* Fork options:
+*
+* - `startImmediately` defaults to `false`: the fork returns before the new
+*   fiber runs, without promising a scheduler turn. With `true`, the fiber
+*   runs synchronously until it suspends, yields, or completes before the fork
+*   returns.
+* - `uninterruptible` defaults to `false`, even in an uninterruptible caller.
+*   With `true`, the fiber starts uninterruptible: `Fiber.interrupt` waits for
+*   completion without replacing its result. Explicit `Effect.interruptible`
+*   regions can still be interrupted. `"inherit"` copies the caller's
+*   interruptibility at the fork.
+*
+* **Example** (Forking a child fiber)
+*
+* ```ts import.meta.vitest
+* import { Effect, Fiber } from "effect"
+*
+* const task = Effect.succeed("result")
+*
+* const program = Effect.gen(function*() {
+*   const fiber = yield* task.pipe(Effect.forkChild)
+*   const result = yield* Fiber.join(fiber)
+*   return result
+* })
+*
+* await Effect.runPromise(program) // => "result"
+* ```
+*
+* @stability stable
+* @category forking
+* @since 4.0.0
+*/
+var forkChild = forkChild$1;
+/**
+* Forks the fiber in a `Scope`, interrupting it when the scope is closed.
+*
+* **Details**
+*
+* The scope owns the fiber, not the forker: it can outlive the forker's
+* completion or interruption. Closing the scope from another fiber interrupts
+* it and waits for completion, including finalizers.
+*
+* Forking and registration are interruption-safe: interrupting the forker
+* cannot leave the new fiber outside the scope. If the scope is already
+* closed, the effect is not started and the returned fiber is interrupted.
+*
+* Fork options:
+*
+* - `startImmediately` defaults to `false`: the fork returns before the new
+*   fiber runs, without promising a scheduler turn. With `true`, the fiber
+*   runs synchronously until it suspends, yields, or completes before the fork
+*   returns.
+* - `uninterruptible` defaults to `false`, even in an uninterruptible caller.
+*   With `true`, the fiber starts uninterruptible: `Fiber.interrupt` waits for
+*   completion without replacing its result. Explicit `Effect.interruptible`
+*   regions can still be interrupted. `"inherit"` copies the caller's
+*   interruptibility at the fork.
+*
+* **Gotchas**
+*
+* A fiber that closes its own scope is not interrupted or awaited by that
+* close. An uninterruptible fiber can delay scope closure.
+*
+* **Example** (Forking into the current scope)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const backgroundTask = Effect.never
+*
+* const program = Effect.scoped(
+*   Effect.gen(function*() {
+*     yield* backgroundTask.pipe(Effect.forkScoped)
+*
+*     // Fiber will be interrupted when scope closes
+*     return "scope completed"
+*   })
+* )
+*
+* await Effect.runPromise(program) // => "scope completed"
+* ```
+*
+* @stability stable
+* @category forking
+* @since 2.0.0
+*/
+var forkScoped = forkScoped$1;
+/**
+* Runs an effect in the background, returning a fiber that can
+* be observed or interrupted.
+*
+* **When to use**
+*
+* Use when you need to start an effect in the background and receive a fiber.
+*
+* **Details**
+*
+* The fiber starts immediately and runs synchronously until it suspends,
+* yields, or completes. It starts interruptible unless `uninterruptible: true`
+* is set.
+*
+* **Example** (Running an effect in the background)
+*
+* ```ts import.meta.vitest
+* import { Effect, Fiber } from "effect"
+* const output: Array<unknown> = []
+*
+* //      ┌─── Effect<string, never, never>
+* //      ▼
+* const program = Effect.sync(() => { output.push("running...") }).pipe(Effect.as("done"))
+*
+* //      ┌─── Fiber<string, never>
+* //      ▼
+* const fiber = Effect.runFork(program)
+*
+* void output.push(await Effect.runPromise(Fiber.join(fiber)))
+* output // => ["running...", "done"]
+* ```
+*
+* @see {@link RunOptions} for configuring the fiber
+* @see {@link forkChild} for starting a child of the current fiber
+* @stability stable
+* @category running
+* @since 2.0.0
+*/
+var runFork = runFork$1;
+/**
+* Runs an effect in the background with the provided services.
+*
+* **When to use**
+*
+* Use when an effect still requires services, you already have a `Context`, and
+* you want a background fiber.
+*
+* **Details**
+*
+* The fiber starts immediately and runs synchronously until it suspends,
+* yields, or completes. It starts interruptible unless `uninterruptible: true`
+* is set.
+*
+* **Example** (Running with services in the background)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Fiber } from "effect"
+* const output: Array<unknown> = []
+*
+* interface Logger {
+*   log: (message: string) => void
+* }
+*
+* const Logger = Context.Service<Logger>("Logger")
+*
+* const services = Context.make(Logger, {
+*   log: (message) => void output.push(message)
+* })
+*
+* const program = Effect.gen(function*() {
+*   const logger = yield* Logger
+*   logger.log("Hello from service!")
+*   return "done"
+* })
+*
+* const fiber = Effect.runForkWith(services)(program)
+* void output.push(await Effect.runPromise(Fiber.join(fiber)))
+* output // => ["Hello from service!", "done"]
+* ```
+*
+* @see {@link RunOptions} for configuring the fiber
+* @see {@link forkChild} for starting a child of the current fiber
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var runForkWith = runForkWith$1;
+/**
+* Executes an effect and returns the result as a `Promise`.
+*
+* **When to use**
+*
+* Use when you need to execute an effect and work with the
+* result using `Promise` syntax, typically for compatibility with other
+* promise-based code.
+*
+* If the effect succeeds, the promise will resolve with the result. If the
+* effect fails, the promise will reject with an error.
+*
+* **Example** (Running a successful effect as a Promise)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* await Effect.runPromise(Effect.succeed(1)) // => 1
+* ```
+*
+* **Example** (Running effects as promises)
+*
+* ```ts import.meta.vitest
+* //Example: Handling a Failing Effect as a Rejected Promise
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* await Effect.runPromise(Effect.fail("my error")).catch(() => {
+*   void output.push("rejected")
+* })
+* output // => ["rejected"]
+* ```
+*
+* @see {@link runPromiseExit} for a version that returns an `Exit` type instead of rejecting.
+* @stability stable
+* @category running
+* @since 2.0.0
+*/
+var runPromise = runPromise$1;
+/**
+* Executes an effect as a Promise with the provided services.
+*
+* **When to use**
+*
+* Use when you already have a `Context` and need Promise interop that rejects on
+* effect failure.
+*
+* **Example** (Running with services as a promise)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect } from "effect"
+*
+* interface Config {
+*   apiUrl: string
+* }
+*
+* const Config = Context.Service<Config>("Config")
+*
+* const context = Context.make(Config, {
+*   apiUrl: "https://api.example.com"
+* })
+*
+* const program = Effect.gen(function*() {
+*   const config = yield* Config
+*   return `Connecting to ${config.apiUrl}`
+* })
+*
+* await Effect.runPromiseWith(context)(program) // => "Connecting to https://api.example.com"
+* ```
+*
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var runPromiseWith = runPromiseWith$1;
+/**
+* Logs one or more messages at the WARNING level.
+*
+* **Example** (Logging warnings)
+*
+* ```ts import.meta.vitest
+* import { Effect, Logger } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.gen(function*() {
+*   yield* Effect.logWarning("API rate limit approaching")
+* })
+*
+* const logger = Logger.make<unknown, void>(({ logLevel, message }) => {
+*   void output.push(`${logLevel}: ${Array.isArray(message) ? message.map(String).join(" ") : String(message)}`)
+* })
+* Effect.runSync(Effect.provide(program, Logger.layer([logger])))
+* output // => ["Warn: API rate limit approaching"]
+* ```
+*
+* @stability stable
+* @category logging
+* @since 2.0.0
+*/
+var logWarning = /*#__PURE__*/ logWithLevel("Warn");
+/**
+* Logs one or more messages at the ERROR level.
+*
+* **Example** (Logging errors)
+*
+* ```ts import.meta.vitest
+* import { Effect, Logger } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.gen(function*() {
+*   yield* Effect.logError("Database connection failed")
+* })
+*
+* const logger = Logger.make<unknown, void>(({ logLevel, message }) => {
+*   void output.push(`${logLevel}: ${Array.isArray(message) ? message.map(String).join(" ") : String(message)}`)
+* })
+* Effect.runSync(Effect.provide(program, Logger.layer([logger])))
+* output // => ["Error: Database connection failed"]
+* ```
+*
+* @stability stable
+* @category logging
+* @since 2.0.0
+*/
+var logError = /*#__PURE__*/ logWithLevel("Error");
+/**
+* Logs one or more messages at the INFO level.
+*
+* **Example** (Logging information)
+*
+* ```ts import.meta.vitest
+* import { Effect, Logger } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.gen(function*() {
+*   yield* Effect.logInfo("Application starting up")
+* })
+*
+* const logger = Logger.make<unknown, void>(({ logLevel, message }) => {
+*   void output.push(`${logLevel}: ${Array.isArray(message) ? message.map(String).join(" ") : String(message)}`)
+* })
+* Effect.runSync(Effect.provide(program, Logger.layer([logger])))
+* output // => ["Info: Application starting up"]
+* ```
+*
+* @stability stable
+* @category logging
+* @since 2.0.0
+*/
+var logInfo = /*#__PURE__*/ logWithLevel("Info");
+/**
+* Logs one or more messages at the DEBUG level.
+*
+* **Example** (Logging debug messages)
+*
+* ```ts import.meta.vitest
+* import { Effect, Logger, References } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.gen(function*() {
+*   yield* Effect.logDebug("Debug mode enabled")
+* })
+*
+* const logger = Logger.make<unknown, void>(({ logLevel, message }) => {
+*   void output.push(`${logLevel}: ${Array.isArray(message) ? message.map(String).join(" ") : String(message)}`)
+* })
+* const runnable = program.pipe(
+*   Effect.provideService(References.MinimumLogLevel, "Debug"),
+*   Effect.provide(Logger.layer([logger]))
+* )
+* Effect.runSync(runnable)
+* output // => ["Debug: Debug mode enabled"]
+* ```
+*
+* @stability stable
+* @category logging
+* @since 2.0.0
+*/
+var logDebug = /*#__PURE__*/ logWithLevel("Debug");
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Fiber.js
+/**
+* Interrupts a fiber, causing it to stop executing and clean up any
+* acquired resources.
+*
+* **When to use**
+*
+* Use when you need to cancel a forked fiber and wait for its cleanup to
+* complete.
+*
+* **Details**
+*
+* The returned Effect completes only after the interrupted fiber has completed.
+*
+* **Gotchas**
+*
+* Interruption is cooperative. A fiber can continue running while it is inside
+* uninterruptible work or finalizers.
+*
+* **Example** (Interrupting a fiber)
+*
+* ```ts import.meta.vitest
+* import { Effect, Fiber } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const fiber = yield* Effect.forkChild(
+*     Effect.delay("1 second")(Effect.succeed(42))
+*   )
+*   yield* Fiber.interrupt(fiber)
+* })
+*
+* await Effect.runPromise(program)
+* ```
+*
+* @see {@link interruptAs} for specifying the interrupting fiber ID
+* @see {@link await_ await} for observing the interrupted fiber's Exit
+*
+* @stability stable
+* @category interruption
+* @since 2.0.0
+*/
+var interrupt = fiberInterrupt;
+/**
+* Interrupts all fibers in the provided iterable, causing them to stop executing
+* and clean up any acquired resources.
+*
+* **When to use**
+*
+* Use when you need to cancel several forked fibers and wait for their cleanup
+* to complete.
+*
+* **Details**
+*
+* The current fiber is recorded as the interruptor. The returned Effect
+* completes only after all interrupted fibers have completed.
+*
+* **Gotchas**
+*
+* Interruption is cooperative for each fiber. The returned Effect can wait for
+* uninterruptible work and finalizers in any interrupted fiber.
+*
+* **Example** (Interrupting multiple fibers)
+*
+* ```ts import.meta.vitest
+* import { Effect, Fiber } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const fiber1 = yield* Effect.forkChild(Effect.never)
+*   const fiber2 = yield* Effect.forkChild(Effect.never)
+*   const fiber3 = yield* Effect.forkChild(Effect.never)
+*   yield* Fiber.interruptAll([fiber1, fiber2, fiber3])
+* })
+*
+* await Effect.runPromise(program)
+* ```
+*
+* @see {@link interruptAllAs} for specifying the interrupting fiber ID
+*
+* @stability stable
+* @category interruption
+* @since 2.0.0
+*/
+var interruptAll = fiberInterruptAll;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Semaphore.js
+var firstAvailableWaiter = (self) => {
+	if (self.free < self.waiterPermitsLowerBound) return void 0;
+	for (const waiter of self.waiters) if (waiter.permits <= self.free) return waiter;
+};
+var takePermits = (self, n, onAcquire, restore = identity, spanName, options) => withFiber$1((fiber) => {
+	if (self.free >= n && firstAvailableWaiter(self) === void 0) {
+		self.taken += n;
+		return onAcquire(fiber);
+	}
+	const span = spanName === void 0 ? void 0 : makeSpanUnsafe(fiber, spanName, options);
+	const waiter = {
+		permits: n,
+		resume: void 0
+	};
+	const remove = (exit) => {
+		if (self.waiters.delete(waiter)) {
+			if (self.waiters.size === 0) self.waiterPermitsLowerBound = Infinity;
+			self.releaseUnsafe(fiber, 0);
+			if (span) endSpanUnsafe(span, exit, fiber.getRef(ClockRef), fiber.getRef(TracerTimingEnabled));
+		}
+	};
+	self.waiters.add(waiter);
+	if (n < self.waiterPermitsLowerBound) self.waiterPermitsLowerBound = n;
+	onExitUnsafe(fiber, remove);
+	const wait = restore(callbackNoSignal((resume) => {
+		if (firstAvailableWaiter(self) === waiter) resume(void_$2);
+		else waiter.resume = resume;
+	}, self));
+	const claim = withFiber$1(() => {
+		if (firstAvailableWaiter(self) !== waiter) return loop;
+		self.taken += n;
+		const acquired = onAcquire(fiber);
+		remove(exitVoid);
+		return acquired;
+	});
+	const loop = flatMap(wait, () => claim);
+	return loop;
+});
+var TypeId$1 = "~effect/Semaphore";
+var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibleMask((restore) => takePermits(self, n, (fiber) => {
+	onExitUnsafe(fiber, () => {
+		self.releaseUnsafe(fiber, n);
+	});
+	return restore(effect);
+}, restore, spanName, options));
+var SemaphoreImpl = class {
+	[TypeId$1] = TypeId$1;
+	waiters = /*#__PURE__*/ new Set();
+	waiterPermitsLowerBound = Infinity;
+	taken = 0;
+	permits;
+	constructor(permits) {
+		this.permits = permits;
+	}
+	get free() {
+		return this.permits - this.taken;
+	}
+	take(n) {
+		return takePermits(this, n, () => succeed$2(n));
+	}
+	takeScoped(n) {
+		return uninterruptibleMask((restore) => flatMap(scope, (scope) => takePermits(this, n, () => scopeAddFinalizer(scope, this.release(n)), restore)));
+	}
+	takeIfAvailable(n) {
+		return suspend$1(() => {
+			if (this.free < n) return succeed$2(false);
+			this.taken += n;
+			return succeed$2(true);
+		});
+	}
+	releaseUnsafe(fiber, n) {
+		this.taken -= n;
+		if (this.waiters.size > 0) fiber.currentDispatcher.scheduleTask(() => {
+			let remaining = this.free;
+			const woken = [];
+			for (const waiter of this.waiters) {
+				if (remaining < this.waiterPermitsLowerBound) break;
+				if (waiter.permits > remaining) continue;
+				remaining -= waiter.permits;
+				woken.push(waiter);
+			}
+			for (const waiter of woken) {
+				if (!this.waiters.has(waiter)) continue;
+				const resume = waiter.resume;
+				waiter.resume = void 0;
+				resume?.(void_$2);
+			}
+		}, 0);
+		return this.free;
+	}
+	resize(permits) {
+		return withFiber$1((fiber) => {
+			this.permits = permits;
+			if (this.free < 0) return void_$2;
+			this.releaseUnsafe(fiber, 0);
+			return void_$2;
+		});
+	}
+	release(n) {
+		return withFiber$1((fiber) => succeed$2(this.releaseUnsafe(fiber, n)));
+	}
+	get releaseAll() {
+		return withFiber$1((fiber) => succeed$2(this.releaseUnsafe(fiber, this.taken)));
+	}
+	withPermits(n) {
+		return withPermitsImpl(this, n);
+	}
+	withPermit = /*#__PURE__*/ this.withPermits(1);
+	withPermitsIfAvailable(n) {
+		return (self) => uninterruptibleMask((restore) => {
+			if (this.free < n) return succeedNone;
+			this.taken += n;
+			return onExitPrimitive(restore(asSome(self)), () => {
+				this.releaseUnsafe(getCurrentFiber(), n);
+			}, true);
+		});
+	}
+};
+/**
+* Creates a `Semaphore` initialized with the specified total number of permits.
+*
+* **When to use**
+*
+* Use to create a semaphore inside Effect code for bounding concurrency with
+* automatic or manual permit management.
+*
+* **Example** (Creating a semaphore)
+*
+* ```ts import.meta.vitest
+* import { Effect, Semaphore } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const semaphore = yield* Semaphore.make(2)
+*
+*   const task = (id: number) =>
+*     semaphore.withPermits(1)(
+*       Effect.gen(function*() {
+*         yield* Effect.yieldNow
+*         return id
+*       })
+*     )
+*
+*   // Run 4 tasks, but only 2 can run concurrently
+*   return yield* Effect.all([task(1), task(2), task(3), task(4)])
+* })
+*
+* await Effect.runPromise(program) // => [1, 2, 3, 4]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var make$1 = (permits) => sync$1(() => new SemaphoreImpl(permits));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/FiberMap.js
+/**
+* Manages fibers by key inside a scope.
+*
+* A `FiberMap<K, A, E>` owns a map of running fibers, interrupts them when its
+* scope closes, and automatically removes each entry when the corresponding
+* fiber completes. Use it when a program needs to start, replace, join, or
+* interrupt background work by a stable key while keeping all fibers tied to
+* one scope.
+*
+* A fiber's success or failure does not interrupt the other fibers or close
+* the map. The map removes the completed fiber and keeps accepting new ones.
+*
+* @stability stable
+* @since 2.0.0
+*/
+var TypeId = "~effect/FiberMap";
+/**
+* Returns `true` if a value is a `FiberMap`.
+*
+* **Details**
+*
+* This is a type guard that checks for the `FiberMap` runtime marker.
+*
+* **Example** (Checking if a value is a FiberMap)
+*
+* ```ts import.meta.vitest
+* import { Effect, FiberMap } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const map = yield* FiberMap.make<string>()
+*
+*   return [FiberMap.isFiberMap(map), FiberMap.isFiberMap({}), FiberMap.isFiberMap(null)]
+* })
+*
+* const actual = await Effect.runPromise(Effect.scoped(program))
+* actual // => [true, false, false]
+* ```
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isFiberMap = (u) => hasProperty(u, TypeId);
+var Proto = {
+	[TypeId]: TypeId,
+	[Symbol.iterator]() {
+		if (this.state._tag === "Closed") return empty$2();
+		return this.state.backing[Symbol.iterator]();
+	},
+	...PipeInspectableProto,
+	toJSON() {
+		return {
+			_id: "FiberMap",
+			state: this.state
+		};
+	}
+};
+var makeUnsafe = (backing, deferred) => {
+	const self = Object.create(Proto);
+	self.state = {
+		_tag: "Open",
+		backing,
+		fibers: /* @__PURE__ */ new Set()
+	};
+	self.deferred = deferred;
+	return self;
+};
+/**
+* Creates a scoped `FiberMap` for storing fibers by key.
+*
+* **Details**
+*
+* When the associated Scope is closed, all fibers in the map will be
+* interrupted. You can add fibers to the map using `FiberMap.set` or
+* `FiberMap.run`, and the fibers will be automatically removed from the
+* `FiberMap` when they complete.
+*
+* **Example** (Creating a scoped FiberMap)
+*
+* ```ts import.meta.vitest
+* import { Effect, FiberMap } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const map = yield* FiberMap.make<string>()
+*
+*   // run some effects and add the fibers to the map
+*   yield* FiberMap.run(map, "fiber a", Effect.never)
+*   yield* FiberMap.run(map, "fiber b", Effect.never)
+*
+*   yield* Effect.yieldNow
+*   return yield* FiberMap.size(map)
+* }).pipe(
+*   Effect.scoped // The fibers will be interrupted when the scope is closed
+* )
+*
+* const actual = await Effect.runPromise(program)
+* actual // => 2
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make = () => acquireRelease(sync(() => makeUnsafe(empty(), makeUnsafe$1())), (map) => suspend(() => {
+	const state = map.state;
+	if (state._tag === "Closed") return void_;
+	map.state = { _tag: "Closed" };
+	return interruptAll(state.fibers).pipe(into(map.deferred));
+}));
+var internalFiberId = -1;
+var isInternalInterruption = /*#__PURE__*/ toPredicate(/*#__PURE__*/ compose(filterInterruptors, /*#__PURE__*/ has$1(internalFiberId)));
+/**
+* Adds a fiber to the `FiberMap` under a key using a synchronous, unsafe
+* mutation.
+*
+* **When to use**
+*
+* Use when an existing forked fiber must be installed under a key immediately
+* and synchronous interruption of the replaced fiber is acceptable.
+*
+* **Details**
+*
+* When the fiber completes, it is removed from the map. If the key already has
+* a fiber, that previous fiber is interrupted unless `onlyIfMissing` is set;
+* in that case a different new fiber is interrupted and the existing entry is
+* kept, while re-registering the existing fiber is a no-op.
+*
+* **Example** (Adding a fiber unsafely)
+*
+* ```ts import.meta.vitest
+* import { Deferred, Effect, Fiber, FiberMap } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const map = yield* FiberMap.make<string>()
+*   const deferred = yield* Deferred.make<string>()
+*
+*   // Create a fiber and add it to the map
+*   const fiber = yield* Effect.forkChild(Deferred.await(deferred))
+*   FiberMap.setUnsafe(map, "greeting", fiber)
+*
+*   yield* Deferred.succeed(deferred, "Hello")
+*
+*   // Join the fiber to get its successful value
+*   return yield* Fiber.join(fiber)
+* })
+*
+* const actual = await Effect.runPromise(Effect.scoped(program))
+* actual // => "Hello"
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 4.0.0
+*/
+var setUnsafe = /*#__PURE__*/ dual((args) => isFiberMap(args[0]), (self, key, fiber, options) => {
+	if (self.state._tag === "Closed") {
+		fiber.interruptUnsafe(internalFiberId);
+		return;
+	}
+	const previous = get(self.state.backing, key);
+	if (previous._tag === "Some") {
+		if (previous.value === fiber) return;
+		else if (options?.onlyIfMissing === true) {
+			fiber.interruptUnsafe(internalFiberId);
+			return;
+		}
+	}
+	set(self.state.backing, key, fiber);
+	self.state.fibers.add(fiber);
+	if (previous._tag === "Some") previous.value.interruptUnsafe(internalFiberId);
+	fiber.addObserver((exit) => {
+		if (self.state._tag === "Closed") return;
+		self.state.fibers.delete(fiber);
+		const current = get(self.state.backing, key);
+		if (isSome(current) && fiber === current.value) remove(self.state.backing, key);
+		if (isFailure(exit) && (options?.propagateInterruption === true ? !isInternalInterruption(exit.cause) : !hasInterruptsOnly(exit.cause))) doneUnsafe(self.deferred, exit);
+	});
+});
+/**
+* Checks whether a key exists in the FiberMap.
+*
+* **Example** (Checking if a key exists unsafely)
+*
+* ```ts import.meta.vitest
+* import { Effect, FiberMap } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const map = yield* FiberMap.make<string>()
+*
+*   // Add a fiber to the map
+*   yield* FiberMap.run(map, "task1", Effect.never)
+*
+*   // Check if keys exist
+*   return [FiberMap.hasUnsafe(map, "task1"), FiberMap.hasUnsafe(map, "task2")]
+* })
+*
+* const actual = await Effect.runPromise(Effect.scoped(program))
+* actual // => [true, false]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 4.0.0
+*/
+var hasUnsafe = /*#__PURE__*/ dual(2, (self, key) => self.state._tag === "Closed" ? false : has(self.state.backing, key));
+var constInterruptedFiber = /*#__PURE__*/ function() {
+	let fiber = void 0;
+	return () => {
+		if (fiber === void 0) fiber = runFork(interrupt$1);
+		return fiber;
+	};
+}();
+/**
+* Forks an Effect and stores the resulting fiber in the `FiberMap` under a key.
+*
+* **Details**
+*
+* When the fiber completes, it is removed from the map. If the key already has
+* a fiber, the previous fiber is interrupted unless `onlyIfMissing` is set.
+*
+* The new fiber starts interruptible, even when the caller is uninterruptible.
+* By default, it runs synchronously until it suspends, yields, or completes
+* before `run` returns. Set `startImmediately: false` to defer startup as in
+* `Effect.forkChild`.
+*
+* The map owns the fiber, not the caller: it can outlive the caller's
+* completion or interruption. Forking and registration are interruption-safe,
+* so caller interruption cannot leave the fiber untracked. Closing the owning
+* scope from another fiber interrupts managed fibers and awaits their finalizers.
+*
+* Set `propagateInterruption: true` to report external interruptions to
+* {@link join}.
+*
+* **Gotchas**
+*
+* Uninterruptible work can delay scope closure.
+*
+* Replacement requests interruption of the previous fiber without waiting
+* for its cleanup.
+*
+* **Example** (Forking effects into a map)
+*
+* ```ts import.meta.vitest
+* import { Effect, Fiber, FiberMap } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const map = yield* FiberMap.make<string>()
+*
+*   // Run effects and add the fibers to the map
+*   const fiber1 = yield* FiberMap.run(map, "task1", Effect.succeed("Hello"))
+*   const fiber2 = yield* FiberMap.run(map, "task2", Effect.succeed("World"))
+*
+*   // Join the fibers to get their successful values
+*   const result1 = yield* Fiber.join(fiber1)
+*   const result2 = yield* Fiber.join(fiber2)
+*   return [result1, result2, yield* FiberMap.size(map)]
+* })
+*
+* const actual = await Effect.runPromise(Effect.scoped(program))
+* actual // => ["Hello", "World", 0]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var run = function() {
+	const self = arguments[0];
+	if (isEffect(arguments[2])) return runImpl(self, arguments[1], arguments[2], arguments[3]);
+	const key = arguments[1];
+	const options = arguments[2];
+	return (effect) => runImpl(self, key, effect, options);
+};
+var runImpl = (self, key, effect, options) => withFiber((parent) => {
+	if (self.state._tag === "Closed") return interrupt$1;
+	else if (options?.onlyIfMissing === true && hasUnsafe(self, key)) return sync(constInterruptedFiber);
+	const fiber = forkUnsafe(parent, effect, options?.startImmediately ?? true, true);
+	setUnsafe(self, key, fiber, options);
+	return succeed(fiber);
+});
 // ../../packages/shared/src/error-format.ts
 var isNonFatalDebugEnabled = () => {
 	try {
@@ -3387,7 +12514,9 @@ var wsDiscoverGitRepos = async (realRoot) => {
 			const gitEntry = await wsLstatSafe(path.join(realChild, ".git"));
 			if (gitEntry !== null && !gitEntry.isSymbolicLink()) repos.push(entry.name);
 		}
-	} catch {}
+	} catch (err) {
+		runFork(logDebug(`[desktop-bridge] wsDiscoverGitRepos scan failed (${realRoot}): ${err instanceof Error ? err.message : String(err)}`));
+	}
 	return repos.sort((a, b) => a.localeCompare(b));
 };
 var WS_SKIP_DIRS = /* @__PURE__ */ new Set([
@@ -3737,29 +12866,41 @@ var wsGitEnv = () => buildSanitizedDesktopChildEnv(process.env, {
 	SSH_ASKPASS_REQUIRE: "never",
 	SSH_CONNECTION: "1"
 });
-var wsRunGit = (cwd, args, opts = {}) => new Promise((resolve) => {
-	execFile("git", [...args], {
+var wsRunGitEffect = (cwd, args, opts = {}) => callback((resume) => {
+	let settled = false;
+	const child = execFile("git", [...args], {
 		cwd,
 		timeout: opts.timeoutMs ?? WS_GIT_TIMEOUT_MS,
 		maxBuffer: WS_GIT_MAX_BUFFER_BYTES,
 		env: opts.env ?? wsGitEnv()
 	}, (err, stdout, stderr) => {
+		if (settled) return;
+		settled = true;
 		const out = typeof stdout === "string" ? stdout : String(stdout ?? "");
 		const errOut = typeof stderr === "string" ? stderr : String(stderr ?? "");
-		if (err) resolve({
+		if (err) resume(succeed({
 			ok: false,
 			stdout: out,
 			stderr: errOut || err.message,
 			exitCode: 1
-		});
-		else resolve({
+		}));
+		else resume(succeed({
 			ok: true,
 			stdout: out,
 			stderr: errOut,
 			exitCode: 0
-		});
+		}));
+	});
+	return sync(() => {
+		settled = true;
+		try {
+			child.kill("SIGTERM");
+		} catch (err) {
+			runFork(logDebug(`[desktop-bridge] wsRunGit interrupt kill ignored: ${err instanceof Error ? err.message : String(err)}`));
+		}
 	});
 });
+var wsRunGit = (cwd, args, opts = {}) => runPromise(wsRunGitEffect(cwd, args, opts));
 var wsIsValidCheckpointSeg = (raw) => typeof raw === "string" && WS_CHECKPOINT_SEG_RE.test(raw) && !raw.includes("..") && !raw.endsWith(".") && !raw.endsWith(".lock");
 var wsBuildCheckpointRef = (threadId, turnId) => wsIsValidSessionId(threadId) && wsIsValidCheckpointSeg(turnId) ? `${WS_CHECKPOINT_REF_PREFIX}${threadId}/${turnId}` : null;
 var wsParseCheckpointRef = (ref) => {
@@ -3783,7 +12924,7 @@ var wsIsValidGitBranchOrRef = (raw) => {
 	for (const part of raw.split("/")) if (!part || part.startsWith(".") || part.startsWith("-") || part.endsWith(".lock")) return false;
 	return true;
 };
-var wsRunGitStreaming = (cwd, args, opts = {}) => new Promise((resolve) => {
+var wsRunGitStreamingEffect = (cwd, args, opts = {}) => gen(function* () {
 	const child = spawn("git", [...args], {
 		cwd,
 		env: opts.env ?? wsGitEnv(),
@@ -3798,8 +12939,13 @@ var wsRunGitStreaming = (cwd, args, opts = {}) => new Promise((resolve) => {
 	const stderrChunks = [];
 	let stdoutBuf = "";
 	let stderrBuf = "";
-	let settled = false;
 	let timedOut = false;
+	const killChildSafeEffect = (sig) => try_({
+		try: () => {
+			child.kill(sig);
+		},
+		catch: (err) => err instanceof Error ? err.message : String(err)
+	}).pipe(catch_((reason) => logDebug(`[desktop-bridge] wsRunGitStreaming kill(${sig}) ignored: ${reason}`)));
 	const pushLine = (stream, rawText) => {
 		const text = String(rawText || "").replace(/\r$/, "");
 		if (!text) return;
@@ -3817,43 +12963,59 @@ var wsRunGitStreaming = (cwd, args, opts = {}) => new Promise((resolve) => {
 		for (const p of parts) pushLine(stream, p);
 		return rem;
 	};
-	const timer = setTimeout(() => {
+	const timeoutFiber = yield* forkChild(sleep(millis(Math.max(1, opts.timeoutMs ?? 6e4))).pipe(andThen(sync(() => {
 		timedOut = true;
-		try {
-			child.kill("SIGTERM");
-		} catch {}
-	}, opts.timeoutMs ?? 6e4);
-	timer.unref?.();
-	child.stdout.on("data", (chunk) => {
-		const s = chunk.toString("utf8");
-		stdoutChunks.push(s);
-		stdoutBuf = drain("stdout", s, stdoutBuf);
-	});
-	child.stderr.on("data", (chunk) => {
-		const s = chunk.toString("utf8");
-		stderrChunks.push(s);
-		stderrBuf = drain("stderr", s, stderrBuf);
-	});
-	const finish = (code) => {
-		if (settled) return;
-		settled = true;
-		clearTimeout(timer);
-		if (stdoutBuf) pushLine("stdout", stdoutBuf);
-		if (stderrBuf) pushLine("stderr", stderrBuf);
-		resolve({
-			ok: !timedOut && code === 0,
-			exitCode: timedOut ? 124 : code,
-			stdout: stdoutChunks.join(""),
-			stderr: timedOut ? `${stderrChunks.join("")}\nGit command timed out.` : stderrChunks.join(""),
-			lines
-		});
-	};
-	child.on("error", (err) => {
-		pushLine("stderr", err.message);
-		finish(1);
-	});
-	child.on("close", (code, signal) => finish(signal !== null ? 1 : code ?? 1));
+	})), andThen(killChildSafeEffect("SIGTERM"))));
+	return yield* callback((resume) => {
+		let settled = false;
+		const cleanup = () => {
+			child.stdout.off("data", onStdout);
+			child.stderr.off("data", onStderr);
+			child.off("error", onError);
+			child.off("close", onClose);
+		};
+		const finish = (code) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			if (stdoutBuf) pushLine("stdout", stdoutBuf);
+			if (stderrBuf) pushLine("stderr", stderrBuf);
+			resume(succeed({
+				ok: !timedOut && code === 0,
+				exitCode: timedOut ? 124 : code,
+				stdout: stdoutChunks.join(""),
+				stderr: timedOut ? `${stderrChunks.join("")}\nGit command timed out.` : stderrChunks.join(""),
+				lines
+			}));
+		};
+		const onStdout = (chunk) => {
+			const s = chunk.toString("utf8");
+			stdoutChunks.push(s);
+			stdoutBuf = drain("stdout", s, stdoutBuf);
+		};
+		const onStderr = (chunk) => {
+			const s = chunk.toString("utf8");
+			stderrChunks.push(s);
+			stderrBuf = drain("stderr", s, stderrBuf);
+		};
+		const onError = (err) => {
+			pushLine("stderr", err.message);
+			finish(1);
+		};
+		const onClose = (code, signal) => {
+			finish(signal !== null ? 1 : code ?? 1);
+		};
+		child.stdout.on("data", onStdout);
+		child.stderr.on("data", onStderr);
+		child.on("error", onError);
+		child.on("close", onClose);
+		return sync(() => {
+			settled = true;
+			cleanup();
+		}).pipe(andThen(killChildSafeEffect("SIGTERM")));
+	}).pipe(ensuring(interrupt(timeoutFiber)));
 });
+var wsRunGitStreaming = (cwd, args, opts = {}) => runPromise(wsRunGitStreamingEffect(cwd, args, opts));
 var wsGetHeadAndBranch = async (realRepoRoot) => {
 	const symBranch = await wsRunGit(realRepoRoot, [
 		"symbolic-ref",
@@ -4325,16 +13487,8 @@ var wsGetGitStatusAtRoot = async (realRoot, repoDir) => {
 		source: "desktop_host"
 	};
 };
-var wsRunGitBounded = (cwd, args, maxCaptureBytes) => new Promise((resolve) => {
-	let settled = false;
-	let killTimer = null;
-	const finish = (res) => {
-		if (settled) return;
-		settled = true;
-		clearTimeout(timer);
-		if (killTimer !== null) clearTimeout(killTimer);
-		resolve(res);
-	};
+var wsRunGitBoundedEffect = (cwd, args, maxCaptureBytes) => gen(function* () {
+	const runFork = runForkWith(yield* context());
 	const child = spawn("git", [...args], {
 		cwd,
 		env: wsGitEnv(),
@@ -4348,81 +13502,108 @@ var wsRunGitBounded = (cwd, args, maxCaptureBytes) => new Promise((resolve) => {
 	let capturedBytes = 0;
 	let overflowed = false;
 	let timedOut = false;
+	let killFiber = null;
+	const killChildSafeEffect = (sig) => try_({
+		try: () => {
+			child.kill(sig);
+		},
+		catch: (err) => err instanceof Error ? err.message : String(err)
+	}).pipe(catch_((reason) => logDebug(`[desktop-bridge] wsRunGitBounded kill(${sig}) ignored: ${reason}`)));
 	const terminateChild = () => {
-		try {
-			child.kill("SIGTERM");
-		} catch {}
-		if (killTimer === null) {
-			killTimer = setTimeout(() => {
-				try {
-					child.kill("SIGKILL");
-				} catch {}
-			}, 500);
-			killTimer.unref?.();
-		}
+		if (killFiber !== null) return;
+		killFiber = runFork(killChildSafeEffect("SIGTERM").pipe(andThen(sleep(millis(500))), andThen(killChildSafeEffect("SIGKILL"))));
 	};
-	const timer = setTimeout(() => {
+	let timeoutFinish = null;
+	const timeoutFiber = yield* forkChild(sleep(millis(WS_GIT_TIMEOUT_MS)).pipe(andThen(sync(() => {
 		timedOut = true;
 		terminateChild();
-		finish({
+		timeoutFinish?.();
+	}))));
+	return yield* callback((resume) => {
+		let settled = false;
+		const onIgnoreStreamError = () => void 0;
+		const cleanup = () => {
+			timeoutFinish = null;
+			child.stdout.off("error", onIgnoreStreamError);
+			child.stderr.off("error", onIgnoreStreamError);
+			child.stdout.off("data", onStdout);
+			child.off("error", onError);
+			child.off("close", onClose);
+		};
+		const finish = (res) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resume(succeed(res));
+		};
+		timeoutFinish = () => finish({
 			ok: false,
 			stdout: "",
 			overflowed: false
 		});
-	}, WS_GIT_TIMEOUT_MS);
-	timer.unref?.();
-	child.stdout.on("error", () => void 0);
-	child.stderr.on("error", () => void 0);
-	child.stderr.resume();
-	child.stdout.on("data", (chunk) => {
-		if (settled || overflowed) return;
-		const remaining = maxCaptureBytes - capturedBytes;
-		if (chunk.length <= remaining) {
-			chunks.push(chunk);
-			capturedBytes += chunk.length;
-		} else {
-			if (remaining > 0) {
-				chunks.push(chunk.subarray(0, remaining));
-				capturedBytes += remaining;
+		const onStdout = (chunk) => {
+			if (settled || overflowed) return;
+			const remaining = maxCaptureBytes - capturedBytes;
+			if (chunk.length <= remaining) {
+				chunks.push(chunk);
+				capturedBytes += chunk.length;
+			} else {
+				if (remaining > 0) {
+					chunks.push(chunk.subarray(0, remaining));
+					capturedBytes += remaining;
+				}
+				overflowed = true;
+				child.stdout.destroy();
+				terminateChild();
 			}
-			overflowed = true;
-			child.stdout.destroy();
-			terminateChild();
-		}
-	});
-	child.on("error", () => {
-		finish({
-			ok: false,
-			stdout: "",
-			overflowed: false
-		});
-	});
-	child.on("close", (code, signal) => {
-		if (timedOut) {
+		};
+		const onError = () => {
 			finish({
 				ok: false,
 				stdout: "",
 				overflowed: false
 			});
-			return;
-		}
-		const buf = chunks.length > 0 ? Buffer.concat(chunks, capturedBytes) : Buffer.alloc(0);
-		const stdout = new TextDecoder("utf-8").decode(buf, { stream: overflowed });
-		if (overflowed) {
+		};
+		const onClose = (code, signal) => {
+			if (timedOut) {
+				finish({
+					ok: false,
+					stdout: "",
+					overflowed: false
+				});
+				return;
+			}
+			const buf = chunks.length > 0 ? Buffer.concat(chunks, capturedBytes) : Buffer.alloc(0);
+			const stdout = new TextDecoder("utf-8").decode(buf, { stream: overflowed });
+			if (overflowed) {
+				finish({
+					ok: true,
+					stdout,
+					overflowed: true
+				});
+				return;
+			}
 			finish({
-				ok: true,
+				ok: code === 0 && signal === null,
 				stdout,
-				overflowed: true
+				overflowed: false
 			});
-			return;
-		}
-		finish({
-			ok: code === 0 && signal === null,
-			stdout,
-			overflowed: false
+		};
+		child.stdout.on("error", onIgnoreStreamError);
+		child.stderr.on("error", onIgnoreStreamError);
+		child.stderr.resume();
+		child.stdout.on("data", onStdout);
+		child.on("error", onError);
+		child.on("close", onClose);
+		return sync(() => {
+			settled = true;
+			cleanup();
+			child.stdout.destroy();
+			terminateChild();
 		});
-	});
+	}).pipe(ensuring(interrupt(timeoutFiber).pipe(andThen(suspend(() => killFiber !== null ? interrupt(killFiber) : void_)))));
 });
+var wsRunGitBounded = (cwd, args, maxCaptureBytes) => runPromise(wsRunGitBoundedEffect(cwd, args, maxCaptureBytes));
 // src/standalone/desktop-host-bridge/workspace-fs.ts
 var WS_MAX_SYMLINK_EXPANSIONS = 32;
 var WS_MAX_SYMLINK_WALK_STEPS = 512;
@@ -9323,6 +18504,112 @@ var desktopGeminiJsonToOpenAiJson = (raw, fallbackModel) => {
 	};
 };
 // src/standalone/desktop-host-bridge/provider-loopback.ts
+var DesktopLoopbackError = class extends TaggedError("DesktopLoopbackError") {};
+var readJsonBodyEffect = (req, limitBytes) => callback((resume) => {
+	const chunks = [];
+	let total = 0;
+	let settled = false;
+	const cleanup = () => {
+		req.off("data", onData);
+		req.off("end", onEnd);
+		req.off("error", onError);
+		req.off("aborted", onAborted);
+	};
+	const onData = (c) => {
+		if (settled) return;
+		const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
+		total += buf.length;
+		if (total > limitBytes) {
+			settled = true;
+			cleanup();
+			req.pause();
+			resume(fail(new DesktopLoopbackError({
+				message: "Body too large",
+				status: 413
+			})));
+			return;
+		}
+		chunks.push(buf);
+	};
+	const onEnd = () => {
+		if (settled) return;
+		settled = true;
+		cleanup();
+		resume(succeed(Buffer.concat(chunks)));
+	};
+	const onError = (err) => {
+		if (settled) return;
+		settled = true;
+		cleanup();
+		resume(fail(new DesktopLoopbackError({
+			message: err.message,
+			cause: err
+		})));
+	};
+	const onAborted = () => {
+		if (settled) return;
+		settled = true;
+		cleanup();
+		resume(fail(new DesktopLoopbackError({
+			message: "Request aborted",
+			status: 499
+		})));
+	};
+	req.on("data", onData);
+	req.once("end", onEnd);
+	req.once("error", onError);
+	req.once("aborted", onAborted);
+	return sync(() => {
+		settled = true;
+		cleanup();
+	});
+});
+var listenLoopbackServerEffect = (server) => callback((resume) => {
+	let settled = false;
+	const cleanup = () => {
+		server.off("error", onError);
+		server.off("listening", onListening);
+	};
+	const onError = (err) => {
+		if (settled) return;
+		settled = true;
+		cleanup();
+		resume(fail(new DesktopLoopbackError({
+			message: err.message,
+			cause: err
+		})));
+	};
+	const onListening = () => {
+		if (settled) return;
+		settled = true;
+		cleanup();
+		resume(void_);
+	};
+	server.once("error", onError);
+	server.once("listening", onListening);
+	server.listen(0, "127.0.0.1");
+	return sync(() => {
+		settled = true;
+		cleanup();
+		try {
+			server.close();
+		} catch (err) {
+			runFork(logDebug(`[desktop-bridge] loopback server close on listen interrupt ignored: ${err instanceof Error ? err.message : String(err)}`));
+		}
+	});
+});
+var closeLoopbackServerEffect = (server) => callback((resume) => {
+	let settled = false;
+	const onClose = () => {
+		if (settled) return;
+		settled = true;
+		resume(void_);
+	};
+	server.close(onClose);
+	return sync(() => {
+		settled = true;
+	});
+});
 var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cookie = "", fetchImpl = fetch, resolveCredential = void 0, defaultUpstreamOrigins = void 0, upstreamTimeoutMs = DESKTOP_DEFAULT_UPSTREAM_TIMEOUT_MS, onUsageLimit = void 0 } = {}) => {
 	const providerProxySecret = `oa_lbp_${randomBytes(24).toString("hex")}`;
 	const providerTokenSecret = `oa_ptk_${randomBytes(24).toString("hex")}`;
@@ -9330,22 +18617,7 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 	const credCache = /* @__PURE__ */ new Map();
 	let inflightTokenBrokerJobs = 0;
 	let bindEpoch = 0;
-	const readJsonBody = (req, limitBytes) => new Promise((resolve, reject) => {
-		const chunks = [];
-		let total = 0;
-		req.on("data", (c) => {
-			const buf = Buffer.isBuffer(c) ? c : Buffer.from(c);
-			total += buf.length;
-			if (total > limitBytes) {
-				req.pause();
-				reject(Object.assign(/* @__PURE__ */ new Error("Body too large"), { status: 413 }));
-				return;
-			}
-			chunks.push(buf);
-		});
-		req.on("end", () => resolve(Buffer.concat(chunks)));
-		req.on("error", reject);
-	});
+	const readJsonBody = (req, limitBytes) => runPromise(readJsonBodyEffect(req, limitBytes));
 	const sendJsonRes = (res, status, body) => {
 		if (res.headersSent || res.writableEnded) {
 			if (!res.writableEnded && !res.destroyed) res.end();
@@ -9763,7 +19035,9 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 					if (limit) {
 						try {
 							await onUsageLimit?.(limit);
-						} catch {}
+						} catch (err) {
+							runFork(logDebug(`[desktop-bridge] onUsageLimit callback failed: ${err instanceof Error ? err.message : String(err)}`));
+						}
 						const msgWithReset = limit.resetAtMs !== void 0 && !limit.message.includes("reset_at_ms=") ? `${limit.message} (reset_at_ms=${limit.resetAtMs})` : limit.message;
 						sendJsonRes(res, 429, {
 							error: {
@@ -9855,10 +19129,7 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 			sendJsonRes(res, errStatus(err) ?? 500, { error: redactDesktopSecrets(err instanceof Error ? err.message : String(err)) });
 		});
 	});
-	await new Promise((resolve, reject) => {
-		server.once("error", reject);
-		server.listen(0, "127.0.0.1", () => resolve());
-	});
+	await runPromise(listenLoopbackServerEffect(server));
 	const addr = server.address();
 	const port = typeof addr === "object" && addr ? addr.port : 0;
 	if (port > 0) activeDesktopBridgePorts.add(port);
@@ -9878,7 +19149,7 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 			bindEpoch += 1;
 			credCache.clear();
 			if (port > 0) activeDesktopBridgePorts.delete(port);
-			await new Promise((resolve) => server.close(() => resolve()));
+			await runPromise(closeLoopbackServerEffect(server));
 		}
 	};
 };
@@ -9982,29 +19253,42 @@ var safeDesktopUnlink = (targetPath) => {
 			recursive: true,
 			force: true
 		});
-	} catch {}
+	} catch (err) {
+		runFork(logDebug(`[desktop-bridge] safeDesktopUnlink(${targetPath}) ignored: ${err instanceof Error ? err.message : String(err)}`));
+	}
 };
+var sendChildSignalEffect = (child, sig) => try_({
+	try: () => {
+		if (child.exitCode === null && child.signalCode === null) child.kill(sig);
+	},
+	catch: (err) => err instanceof Error ? err.message : String(err)
+}).pipe(catch_((reason) => logDebug(`[desktop-bridge] child.kill(${sig}) ignored: ${reason}`)));
+var killDesktopChildGracefullyEffect = (child) => gen(function* () {
+	if (!child || child.exitCode !== null || child.signalCode !== null) return;
+	yield* sendChildSignalEffect(child, "SIGINT");
+	const escalationFiber = yield* forkChild(sleep(millis(250)).pipe(andThen(sendChildSignalEffect(child, "SIGTERM")), andThen(sleep(millis(1250))), andThen(sendChildSignalEffect(child, "SIGKILL"))));
+	yield* callback((resume) => {
+		if (child.exitCode !== null || child.signalCode !== null) {
+			resume(void_);
+			return void_;
+		}
+		let settled = false;
+		const onExit = () => {
+			if (settled) return;
+			settled = true;
+			child.off("exit", onExit);
+			resume(void_);
+		};
+		child.once("exit", onExit);
+		return sync(() => {
+			settled = true;
+			child.off("exit", onExit);
+		});
+	}).pipe(timeoutOption(millis(2e3)), asVoid, ensuring(interrupt(escalationFiber)));
+});
 var killDesktopChildGracefully = (child) => {
 	if (!child || child.exitCode !== null || child.signalCode !== null) return;
-	try {
-		child.kill("SIGINT");
-	} catch {}
-	const termTimer = setTimeout(() => {
-		if (child.exitCode === null && child.signalCode === null) try {
-			child.kill("SIGTERM");
-		} catch {}
-	}, 250);
-	if (typeof termTimer.unref === "function") termTimer.unref();
-	const killTimer = setTimeout(() => {
-		if (child.exitCode === null && child.signalCode === null) try {
-			child.kill("SIGKILL");
-		} catch {}
-	}, 1500);
-	if (typeof killTimer.unref === "function") killTimer.unref();
-	child.once("exit", () => {
-		clearTimeout(termTimer);
-		clearTimeout(killTimer);
-	});
+	runFork(killDesktopChildGracefullyEffect(child));
 };
 var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => {
 	let nextId = 1;
@@ -10025,14 +19309,15 @@ var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => 
 					const entry = pending.get(id);
 					if (entry) {
 						pending.delete(id);
-						clearTimeout(entry.timer);
-						entry.resolve(parsed);
+						doneUnsafe(entry, succeed$1(parsed));
 						return;
 					}
 				}
 				onIncoming(parsed);
 			}
-		} catch {}
+		} catch (err) {
+			runFork(logDebug(`[desktop-bridge] ignored non-json JSON-RPC stdout line: ${err instanceof Error ? err.message : String(err)}`));
+		}
 	};
 	let buf = "";
 	const flushBuffer = () => {
@@ -10057,35 +19342,29 @@ var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => 
 	}
 	const failAllPending = (reason) => {
 		for (const [id, entry] of pending.entries()) {
-			clearTimeout(entry.timer);
 			pending.delete(id);
-			entry.reject(new Error(reason));
+			doneUnsafe(entry, fail$1(new DesktopLoopbackError({ message: reason })));
 		}
 	};
+	const sendRequestEffect = (method, params) => gen(function* () {
+		if (child.killed || child.exitCode !== null || !child.stdin || child.stdin.destroyed || !child.stdin.writable) return yield* fail(new DesktopLoopbackError({ message: `Cannot send JSON-RPC "${method}": process stdin is closed` }));
+		const id = nextId++;
+		const deferred = yield* make$2();
+		pending.set(id, deferred);
+		writeJson({
+			jsonrpc: "2.0",
+			id,
+			method,
+			...params !== void 0 ? { params } : {}
+		});
+		const timed = yield* _await(deferred).pipe(timeoutOption(millis(Math.max(1, timeoutMs))), ensuring(sync(() => {
+			pending.delete(id);
+		})));
+		if (isNone(timed)) return yield* fail(new DesktopLoopbackError({ message: `JSON-RPC "${method}" timed out after ${timeoutMs}ms` }));
+		return timed.value;
+	});
 	return {
-		sendRequest: (method, params) => new Promise((resolve, reject) => {
-			if (child.killed || child.exitCode !== null || !child.stdin || child.stdin.destroyed || !child.stdin.writable) {
-				reject(/* @__PURE__ */ new Error(`Cannot send JSON-RPC "${method}": process stdin is closed`));
-				return;
-			}
-			const id = nextId++;
-			const timer = setTimeout(() => {
-				pending.delete(id);
-				reject(/* @__PURE__ */ new Error(`JSON-RPC "${method}" timed out after ${timeoutMs}ms`));
-			}, timeoutMs);
-			if (typeof timer.unref === "function") timer.unref();
-			pending.set(id, {
-				resolve,
-				reject,
-				timer
-			});
-			writeJson({
-				jsonrpc: "2.0",
-				id,
-				method,
-				...params !== void 0 ? { params } : {}
-			});
-		}),
+		sendRequest: (method, params) => runPromise(sendRequestEffect(method, params)),
 		sendNotification: (method, params) => {
 			writeJson({
 				jsonrpc: "2.0",
@@ -11000,8 +20279,14 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 	};
 };
 // src/standalone/desktop-host-bridge/relay-convex.ts
-var runBoundedCommand = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OUTPUT_BYTES) => new Promise((resolve) => {
-	const startedAt = Date.now();
+var DesktopBridgeError = class extends TaggedError("DesktopBridgeError") {};
+var formatBridgeError = (err) => err instanceof Error ? err.message : String(err);
+var toBridgeError = (err) => err instanceof DesktopBridgeError ? err : new DesktopBridgeError({
+	message: formatBridgeError(err),
+	cause: err
+});
+var runBoundedCommandEffect = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OUTPUT_BYTES) => gen(function* () {
+	const startedAt = yield* currentTimeMillis;
 	const isWin = process.platform === "win32";
 	const shell = isWin ? process.env["COMSPEC"] || "cmd.exe" : "/bin/sh";
 	const args = isWin ? [
@@ -11026,106 +20311,149 @@ var runBoundedCommand = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OUTPUT_B
 		],
 		env: buildSanitizedDesktopChildEnv(process.env, { SSH_CONNECTION: "1" })
 	});
-	const killTree = (sig) => {
-		try {
+	const killTreeEffect = (sig) => try_({
+		try: () => {
 			if (!isWin && child.pid) process.kill(-child.pid, sig);
 			else child.kill(sig);
-		} catch {}
-	};
-	const timer = setTimeout(() => {
+		},
+		catch: (err) => formatBridgeError(err)
+	}).pipe(catch_((reason) => logDebug(`[desktop-bridge] killTree(${sig}) ignored (process exited): ${reason}`)));
+	const timeoutFiber = yield* forkChild(sleep(millis(Math.max(0, timeoutMs))).pipe(andThen(sync(() => {
 		timedOut = true;
-		killTree("SIGTERM");
-		setTimeout(() => killTree("SIGKILL"), 2e3).unref();
-	}, timeoutMs);
-	child.stdout.on("data", (chunk) => {
-		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-		if (stdoutBytes + buf.length <= maxCaptureBytes) {
-			stdoutChunks.push(buf);
-			stdoutBytes += buf.length;
-		} else {
-			const remain = maxCaptureBytes - stdoutBytes;
-			if (remain > 0) {
-				stdoutChunks.push(buf.subarray(0, remain));
-				stdoutBytes += remain;
+	})), andThen(killTreeEffect("SIGTERM")), andThen(sleep(millis(2e3))), andThen(killTreeEffect("SIGKILL"))));
+	const outcome = yield* callback((resume) => {
+		let settled = false;
+		const cleanup = () => {
+			child.stdout.off("data", onStdout);
+			child.stderr.off("data", onStderr);
+			child.off("error", onError);
+			child.off("close", onClose);
+		};
+		const onStdout = (chunk) => {
+			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+			if (stdoutBytes + buf.length <= maxCaptureBytes) {
+				stdoutChunks.push(buf);
+				stdoutBytes += buf.length;
+			} else {
+				const remain = maxCaptureBytes - stdoutBytes;
+				if (remain > 0) {
+					stdoutChunks.push(buf.subarray(0, remain));
+					stdoutBytes += remain;
+				}
+				truncated = true;
 			}
-			truncated = true;
-		}
-	});
-	child.stderr.on("data", (chunk) => {
-		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-		if (stderrBytes + buf.length <= maxCaptureBytes) {
-			stderrChunks.push(buf);
-			stderrBytes += buf.length;
-		} else {
-			const remain = maxCaptureBytes - stderrBytes;
-			if (remain > 0) {
-				stderrChunks.push(buf.subarray(0, remain));
-				stderrBytes += remain;
+		};
+		const onStderr = (chunk) => {
+			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+			if (stderrBytes + buf.length <= maxCaptureBytes) {
+				stderrChunks.push(buf);
+				stderrBytes += buf.length;
+			} else {
+				const remain = maxCaptureBytes - stderrBytes;
+				if (remain > 0) {
+					stderrChunks.push(buf.subarray(0, remain));
+					stderrBytes += remain;
+				}
+				truncated = true;
 			}
-			truncated = true;
-		}
-	});
-	child.on("error", (err) => {
-		clearTimeout(timer);
-		resolve({
+		};
+		const onError = (err) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resume(succeed({
+				kind: "error",
+				code: null,
+				signal: null,
+				errorMessage: err.message
+			}));
+		};
+		const onClose = (code, signal) => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			resume(succeed({
+				kind: "close",
+				code,
+				signal
+			}));
+		};
+		child.stdout.on("data", onStdout);
+		child.stderr.on("data", onStderr);
+		child.on("error", onError);
+		child.on("close", onClose);
+		return sync(() => {
+			settled = true;
+			cleanup();
+		}).pipe(andThen(killTreeEffect("SIGTERM")));
+	}).pipe(ensuring(interrupt(timeoutFiber)));
+	const durationMs = Math.max(0, (yield* currentTimeMillis) - startedAt);
+	const stdout = Buffer.concat(stdoutChunks).toString("utf8");
+	const stderr = Buffer.concat(stderrChunks).toString("utf8");
+	if (outcome.kind === "error") {
+		const errorMessage = outcome.errorMessage ?? "spawn error";
+		return {
 			status: "failed",
 			exitCode: null,
 			signal: null,
-			stdout: Buffer.concat(stdoutChunks).toString("utf8"),
-			stderr: `${Buffer.concat(stderrChunks).toString("utf8")}\n${err.message}`.trim(),
-			truncated,
-			durationMs: Date.now() - startedAt,
-			error: err.message
-		});
-	});
-	child.on("close", (code, signal) => {
-		clearTimeout(timer);
-		const stdout = Buffer.concat(stdoutChunks).toString("utf8");
-		const stderr = Buffer.concat(stderrChunks).toString("utf8");
-		if (timedOut) {
-			resolve({
-				status: "timeout",
-				exitCode: code,
-				signal: signal || "SIGTERM",
-				stdout,
-				stderr: `${stderr}\n[desktop-host-bridge: command timed out after ${timeoutMs}ms]`.trim(),
-				truncated,
-				durationMs: Date.now() - startedAt,
-				error: `Command timed out after ${timeoutMs}ms`
-			});
-			return;
-		}
-		resolve({
-			status: "completed",
-			exitCode: code,
-			signal: signal || null,
 			stdout,
-			stderr,
+			stderr: `${stderr}\n${errorMessage}`.trim(),
 			truncated,
-			durationMs: Date.now() - startedAt
-		});
-	});
+			durationMs,
+			error: errorMessage
+		};
+	}
+	if (timedOut) return {
+		status: "timeout",
+		exitCode: outcome.code,
+		signal: outcome.signal || "SIGTERM",
+		stdout,
+		stderr: `${stderr}\n[desktop-host-bridge: command timed out after ${timeoutMs}ms]`.trim(),
+		truncated,
+		durationMs,
+		error: `Command timed out after ${timeoutMs}ms`
+	};
+	return {
+		status: "completed",
+		exitCode: outcome.code,
+		signal: outcome.signal || null,
+		stdout,
+		stderr,
+		truncated,
+		durationMs
+	};
 });
-var uploadDesktopBlobToConvex = async ({ convexUrl, generateUploadUrl, payload, contentType = "text/plain; charset=utf-8", fetchImpl = fetch }) => {
-	const rawUploadUrl = await generateUploadUrl();
-	if (typeof rawUploadUrl !== "string" || rawUploadUrl.trim().length === 0) throw new Error("events:generateUploadUrl returned empty URL");
+var runBoundedCommand = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OUTPUT_BYTES) => runPromise(runBoundedCommandEffect(command, cwd, timeoutMs, maxCaptureBytes));
+var uploadDesktopBlobToConvexEffect = ({ convexUrl, generateUploadUrl, payload, contentType = "text/plain; charset=utf-8", fetchImpl = fetch }) => gen(function* () {
+	const rawUploadUrl = yield* tryPromise({
+		try: () => generateUploadUrl(),
+		catch: toBridgeError
+	});
+	if (typeof rawUploadUrl !== "string" || rawUploadUrl.trim().length === 0) return yield* fail(new DesktopBridgeError({ message: "events:generateUploadUrl returned empty URL" }));
 	const uploadUrl = rawUploadUrl.startsWith("http://") || rawUploadUrl.startsWith("https://") ? rawUploadUrl : `${convexUrl.replace(/\/+$/, "")}${rawUploadUrl.startsWith("/") ? "" : "/"}${rawUploadUrl}`;
 	const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), "utf8");
-	const res = await fetchImpl(uploadUrl, {
-		method: "POST",
-		headers: { "content-type": contentType },
-		body: new Uint8Array(bytes)
+	const res = yield* tryPromise({
+		try: () => fetchImpl(uploadUrl, {
+			method: "POST",
+			headers: { "content-type": contentType },
+			body: new Uint8Array(bytes)
+		}),
+		catch: toBridgeError
 	});
-	if (!res.ok) throw new Error(`Convex storage upload failed (HTTP ${res.status})`);
-	const body = await res.json();
+	if (!res.ok) return yield* fail(new DesktopBridgeError({ message: `Convex storage upload failed (HTTP ${res.status})` }));
+	const body = yield* tryPromise({
+		try: () => res.json(),
+		catch: toBridgeError
+	});
 	const storageId = asObj(body)["storageId"];
-	if (!isObj(body) || typeof storageId !== "string" || storageId.length === 0) throw new Error("Convex storage upload response missing storageId");
+	if (!isObj(body) || typeof storageId !== "string" || storageId.length === 0) return yield* fail(new DesktopBridgeError({ message: "Convex storage upload response missing storageId" }));
 	return {
 		storageId,
 		byteLength: bytes.byteLength
 	};
-};
-var prepareCompleteExecPayload = async ({ execId, result, convexUrl, generateUploadUrl, fetchImpl = fetch }) => {
+});
+var uploadDesktopBlobToConvex = (options) => runPromise(uploadDesktopBlobToConvexEffect(options));
+var prepareCompleteExecPayloadEffect = ({ execId, result, convexUrl, generateUploadUrl, fetchImpl = fetch }) => gen(function* () {
 	const rawStdout = String(result.stdout || "");
 	const rawStderr = String(result.stderr || "");
 	const stdoutBytes = utf8ByteLength(rawStdout);
@@ -11136,19 +20464,20 @@ var prepareCompleteExecPayload = async ({ execId, result, convexUrl, generateUpl
 	let truncated = Boolean(result.truncated);
 	if (stdoutBytes > 262144 || stderrBytes > 262144) {
 		const uploadAsJson = stderrBytes > MAX_OUTPUT_BYTES;
-		const blobContent = uploadAsJson ? JSON.stringify({
-			stdout: rawStdout,
-			stderr: rawStderr
-		}) : rawStdout;
-		const contentType = uploadAsJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8";
-		try {
-			const uploaded = await uploadDesktopBlobToConvex({
-				convexUrl,
-				generateUploadUrl,
-				payload: blobContent,
-				contentType,
-				fetchImpl
-			});
+		const uploaded = yield* uploadDesktopBlobToConvexEffect({
+			convexUrl,
+			generateUploadUrl,
+			payload: uploadAsJson ? JSON.stringify({
+				stdout: rawStdout,
+				stderr: rawStderr
+			}) : rawStdout,
+			contentType: uploadAsJson ? "application/json; charset=utf-8" : "text/plain; charset=utf-8",
+			fetchImpl
+		}).pipe(matchEffect({
+			onFailure: (err) => logDebug(`[desktop-bridge] Convex storage offload failed; truncating inline output: ${err.message}`).pipe(as(null)),
+			onSuccess: (res) => succeed(res)
+		}));
+		if (uploaded) {
 			stdoutStorageId = uploaded.storageId;
 			if (stdoutBytes > 262144) {
 				const notice = `\n[desktop-host-bridge: ${stdoutBytes} bytes offloaded to Convex storage ${uploaded.storageId}]`;
@@ -11158,7 +20487,7 @@ var prepareCompleteExecPayload = async ({ execId, result, convexUrl, generateUpl
 				const notice = `\n[desktop-host-bridge: ${stderrBytes} bytes offloaded to Convex storage ${uploaded.storageId}]`;
 				inlineStderr = `${sliceUtf8Bytes(rawStderr, Math.max(512, INLINE_PREVIEW_BYTES - utf8ByteLength(notice)))}${notice}`;
 			}
-		} catch {
+		} else {
 			if (stdoutBytes > 262144) {
 				inlineStdout = sliceUtf8Bytes(rawStdout, MAX_OUTPUT_BYTES);
 				truncated = true;
@@ -11181,28 +20510,31 @@ var prepareCompleteExecPayload = async ({ execId, result, convexUrl, generateUpl
 		durationMs: typeof result.durationMs === "number" ? result.durationMs : 0,
 		...result.error ? { error: String(result.error) } : {}
 	};
-};
-var loadConvexModules = async () => {
-	try {
+});
+var prepareCompleteExecPayload = (options) => runPromise(prepareCompleteExecPayloadEffect(options));
+var loadConvexModulesEffect = () => tryPromise({
+	try: async () => {
 		const [browserMod, serverMod] = await Promise.all([import("convex/browser"), import("convex/server")]);
 		if (typeof browserMod.ConvexClient === "function" && typeof serverMod.makeFunctionReference === "function") return {
 			ConvexClient: browserMod.ConvexClient,
 			makeFunctionReference: serverMod.makeFunctionReference
 		};
 		return null;
-	} catch {
-		return null;
-	}
-};
+	},
+	catch: (err) => formatBridgeError(err)
+}).pipe(catch_((reason) => logDebug(`[desktop-bridge] convex/browser modules unavailable: ${reason}`).pipe(as(null))));
 var writeStateFileIfConfigured = (opts, payload) => {
 	if (!opts.stateFile) return;
 	fs.writeFileSync(opts.stateFile, JSON.stringify(payload, null, 2), { mode: 384 });
 };
-var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fetchImpl = fetch, createClientImpl = null, makeFunctionRefImpl = null, runCommandImpl = runBoundedCommand, chatHistoryOpts = void 0, worktreeOpts = void 0 }) => {
+var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fetchImpl = fetch, createClientImpl = null, makeFunctionRefImpl = null, runCommandImpl = runBoundedCommand, chatHistoryOpts = void 0, worktreeOpts = void 0, authTimeoutMs = 12e3 }) => scoped(gen(function* () {
+	const ctx = yield* context();
+	const runFork = runForkWith(ctx);
+	const runPromise = runPromiseWith(ctx);
 	let ConvexClientCtor = null;
 	let makeFnRef = makeFunctionRefImpl;
 	if (!createClientImpl || !makeFnRef) {
-		const loaded = await loadConvexModules();
+		const loaded = yield* loadConvexModulesEffect();
 		if (!loaded) return {
 			started: false,
 			reason: "convex_browser_unavailable"
@@ -11231,31 +20563,44 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 		started: false,
 		reason: "convex_browser_unavailable"
 	};
-	const fetchFreshToken = async ({ forceRefreshToken } = {}) => {
-		if (!forceRefreshToken && cachedToken && Date.now() < cachedExpiresAtMs - 6e4) return cachedToken;
-		const refreshed = await acquireSyncToken(opts, fetchImpl);
+	const closeClientSafeEffect = () => tryPromise({
+		try: () => client.close(),
+		catch: (err) => formatBridgeError(err)
+	}).pipe(catch_((reason) => logDebug(`[desktop-bridge] Convex client close ignored: ${reason}`)));
+	const mutateEffect = (fnRef, args) => tryPromise({
+		try: () => client.mutation(fnRef, args),
+		catch: toBridgeError
+	});
+	const fetchFreshTokenEffect = ({ forceRefreshToken } = {}) => gen(function* () {
+		const now = yield* currentTimeMillis;
+		if (!forceRefreshToken && cachedToken && now < cachedExpiresAtMs - 6e4) return cachedToken;
+		const refreshed = yield* tryPromise({
+			try: () => acquireSyncToken(opts, fetchImpl),
+			catch: (err) => formatBridgeError(err)
+		}).pipe(catch_((reason) => succeed({
+			ok: false,
+			reason
+		})));
 		if (!refreshed.ok || typeof refreshed.token !== "string") {
-			const reason = "reason" in refreshed && typeof refreshed.reason === "string" ? refreshed.reason : "unknown";
-			console.warn(`[desktop-bridge] sync-token refresh failed (${reason})`);
+			yield* logWarning(`[desktop-bridge] sync-token refresh failed (${"reason" in refreshed && typeof refreshed.reason === "string" ? refreshed.reason : "unknown"})`);
 			return null;
 		}
 		cachedToken = refreshed.token;
-		cachedExpiresAtMs = typeof refreshed.expiresAtMs === "number" ? refreshed.expiresAtMs : Date.now() + 54e4;
+		const refreshedNow = yield* currentTimeMillis;
+		cachedExpiresAtMs = typeof refreshed.expiresAtMs === "number" ? refreshed.expiresAtMs : refreshedNow + 54e4;
 		return cachedToken;
-	};
-	let authResolve = null;
-	const initialAuthPromise = new Promise((resolve) => {
-		authResolve = resolve;
 	});
+	const fetchFreshToken = (args = {}) => runPromise(fetchFreshTokenEffect(args));
+	const authDeferred = yield* make$2();
 	let authSettled = false;
 	client.setAuth(fetchFreshToken, (isAuthenticated) => {
 		if (!authSettled) {
 			authSettled = true;
-			authResolve?.(Boolean(isAuthenticated));
-		} else if (!isAuthenticated && !stopping) console.warn("[desktop-bridge] Convex auth dropped; awaiting JWT refresh…");
+			doneUnsafe(authDeferred, succeed$1(Boolean(isAuthenticated)));
+		} else if (!isAuthenticated && !stopping) runFork(logWarning("[desktop-bridge] Convex auth dropped; awaiting JWT refresh…"));
 	});
-	if (!await Promise.race([initialAuthPromise, new Promise((resolve) => setTimeout(() => resolve(false), 12e3))])) {
-		await client.close().catch(() => void 0);
+	if (!getOrElse(yield* _await(authDeferred).pipe(timeoutOption(millis(Math.max(1, authTimeoutMs)))), () => false)) {
+		yield* closeClientSafeEffect();
 		return {
 			started: false,
 			reason: "convex_auth_failed"
@@ -11281,30 +20626,36 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 	const admittedWorktreeRoots = /* @__PURE__ */ new Set();
 	let activeExecCount = 0;
 	let lastDiscoveredFingerprint = "";
-	const syncDiscoveredLocalAccountsConvex = async () => {
-		try {
-			const payloadAccounts = probeLocalProviderClis({
-				hostId,
-				hostLabel: opts.label
-			}).accounts.map((a) => ({
-				providerAccountId: a.providerAccountId,
-				provider: a.provider,
-				label: a.label,
-				identitySummary: a.identitySummary,
-				availableModels: a.availableModels,
-				status: a.status,
-				...a.statusDetail ? { statusDetail: a.statusDetail } : {}
-			}));
-			const fingerprint = JSON.stringify(payloadAccounts);
-			if (fingerprint === lastDiscoveredFingerprint) return;
-			await client.mutation(refSyncLocalDiscovered, {
-				desktopHostId: hostId,
-				hostLabel: opts.label,
-				accounts: payloadAccounts
-			});
-			lastDiscoveredFingerprint = fingerprint;
-		} catch {}
+	const refreshLocalModelsSafeEffect = () => {
+		const refresh = collectCapabilities.refreshLocalModels;
+		if (!refresh) return void_;
+		return tryPromise({
+			try: () => refresh(),
+			catch: (err) => formatBridgeError(err)
+		}).pipe(asVoid, catch_((reason) => logDebug(`[desktop-bridge] refreshLocalModels ignored: ${reason}`)));
 	};
+	const syncDiscoveredLocalAccountsConvexEffect = () => gen(function* () {
+		const payloadAccounts = probeLocalProviderClis({
+			hostId,
+			hostLabel: opts.label
+		}).accounts.map((a) => ({
+			providerAccountId: a.providerAccountId,
+			provider: a.provider,
+			label: a.label,
+			identitySummary: a.identitySummary,
+			availableModels: a.availableModels,
+			status: a.status,
+			...a.statusDetail ? { statusDetail: a.statusDetail } : {}
+		}));
+		const fingerprint = JSON.stringify(payloadAccounts);
+		if (fingerprint === lastDiscoveredFingerprint) return;
+		yield* mutateEffect(refSyncLocalDiscovered, {
+			desktopHostId: hostId,
+			hostLabel: opts.label,
+			accounts: payloadAccounts
+		});
+		lastDiscoveredFingerprint = fingerprint;
+	}).pipe(catch_((err) => logDebug(`[desktop-bridge] syncLocalDiscovered skipped (non-fatal): ${formatBridgeError(err)}`)));
 	const readLocalSwarmSummaryForRelay = () => {
 		try {
 			const modelsRoot = process.env["OPENAGENTS_MODELS_DIR"]?.trim() || path.join(os.homedir(), ".openagents", "models");
@@ -11319,9 +20670,9 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 			return;
 		}
 	};
-	await collectCapabilities.refreshLocalModels?.().catch(() => void 0);
+	yield* refreshLocalModelsSafeEffect();
 	const initialSwarmSummary = readLocalSwarmSummaryForRelay();
-	const hostDoc = asObj(await client.mutation(refRegisterHost, {
+	const hostDoc = asObj(yield* mutateEffect(refRegisterHost, {
 		hostId,
 		label: opts.label,
 		hostname: os.hostname(),
@@ -11332,13 +20683,13 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 		capabilities: collectCapabilities(0),
 		...initialSwarmSummary !== void 0 ? { swarmSummary: initialSwarmSummary } : {}
 	}));
-	const grantDoc = asObj(await client.mutation(refIssueGrant, {
+	const grantDoc = asObj(yield* mutateEffect(refIssueGrant, {
 		hostId,
 		rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
 		workspaceRoots: grantWorkspaceRoots,
 		ttlSeconds: opts.ttlSeconds
 	}));
-	await syncDiscoveredLocalAccountsConvex();
+	yield* syncDiscoveredLocalAccountsConvexEffect();
 	const fallbackEpoch = typeof hostDoc["epoch"] === "number" ? hostDoc["epoch"] : 1;
 	let currentEpoch = typeof grantDoc["epoch"] === "number" ? grantDoc["epoch"] : fallbackEpoch;
 	const activeGrantId = typeof grantDoc["grantId"] === "string" ? grantDoc["grantId"] : String(grantDoc["grantId"] ?? "");
@@ -11351,102 +20702,88 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 		epoch: currentEpoch,
 		origin: opts.origin,
 		workspaceRoots: realRoots,
-		startedAtMs: Date.now()
+		startedAtMs: yield* currentTimeMillis
 	});
-	console.log(`[desktop-bridge] connected (convex) url=${syncAuth.convexUrl} host=${hostId.slice(0, 16)}… grant=${activeGrantId} epoch=${currentEpoch}`);
-	console.log(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`);
-	if (opts.allowChatHistory) console.log(`[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`);
+	yield* logInfo(`[desktop-bridge] connected (convex) url=${syncAuth.convexUrl} host=${hostId.slice(0, 16)}… grant=${activeGrantId} epoch=${currentEpoch}`);
+	yield* logInfo(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`);
+	if (opts.allowChatHistory) yield* logInfo(`[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`);
 	let unsubPending = null;
-	let doneResolve = null;
-	const donePromise = new Promise((resolve) => {
-		doneResolve = resolve;
-	});
-	const publishHeartbeat = async () => {
+	const doneDeferred = yield* make$2();
+	const execFibers = yield* make();
+	const execSemaphore = yield* make$1(maxRuns);
+	const publishHeartbeatEffect = () => gen(function* () {
 		if (stopping) return;
-		try {
-			await collectCapabilities.refreshLocalModels?.().catch(() => void 0);
-			const hbSwarmSummary = readLocalSwarmSummaryForRelay();
-			const rawHb = await client.mutation(refHeartbeatHost, {
-				hostId,
-				capabilities: collectCapabilities(activeExecCount),
-				...hbSwarmSummary !== void 0 ? { swarmSummary: hbSwarmSummary } : {}
-			});
-			const hbEpoch = asObj(rawHb)["epoch"];
-			if (isObj(rawHb) && typeof hbEpoch === "number" && hbEpoch > currentEpoch) {
-				console.log(`[desktop-bridge] host epoch bumped remotely (${currentEpoch} -> ${hbEpoch}); local grant ${activeGrantId} revoked.`);
-				currentEpoch = hbEpoch;
-			}
-			await syncDiscoveredLocalAccountsConvex();
-		} catch (err) {
-			if (!stopping) console.warn(`[desktop-bridge] heartbeatHost failed:`, err instanceof Error ? err.message : String(err));
+		yield* refreshLocalModelsSafeEffect();
+		const hbSwarmSummary = readLocalSwarmSummaryForRelay();
+		const rawHb = yield* mutateEffect(refHeartbeatHost, {
+			hostId,
+			capabilities: collectCapabilities(activeExecCount),
+			...hbSwarmSummary !== void 0 ? { swarmSummary: hbSwarmSummary } : {}
+		});
+		const hbEpoch = asObj(rawHb)["epoch"];
+		if (isObj(rawHb) && typeof hbEpoch === "number" && hbEpoch > currentEpoch) {
+			yield* logInfo(`[desktop-bridge] host epoch bumped remotely (${currentEpoch} -> ${hbEpoch}); local grant ${activeGrantId} revoked.`);
+			currentEpoch = hbEpoch;
 		}
-	};
-	const heartbeatTimer = setInterval(() => {
-		publishHeartbeat();
-	}, opts.heartbeatMs);
-	heartbeatTimer.unref?.();
-	const cleanupAndStop = async (reason, exitProcess = false) => {
+		yield* syncDiscoveredLocalAccountsConvexEffect();
+	}).pipe(catch_((err) => stopping ? void_ : logWarning(`[desktop-bridge] heartbeatHost failed: ${formatBridgeError(err)}`)));
+	const heartbeatInterval = millis(Math.max(1, opts.heartbeatMs));
+	const heartbeatFiber = yield* forkScoped(sleep(heartbeatInterval).pipe(andThen(repeat(publishHeartbeatEffect(), spaced(heartbeatInterval)))));
+	const cleanupAndStopEffect = (reason, exitProcess = false) => gen(function* () {
 		if (stopping) return;
 		stopping = true;
-		clearInterval(heartbeatTimer);
-		try {
-			if (typeof unsubPending === "function") unsubPending();
-			else if (unsubPending && typeof unsubPending.unsubscribe === "function") unsubPending.unsubscribe();
-		} catch {}
-		try {
-			await client.mutation(refRevokeHost, {
-				hostId,
-				reason
-			});
-		} catch {}
-		await client.close().catch(() => void 0);
-		doneResolve?.();
+		yield* interrupt(heartbeatFiber);
+		yield* try_({
+			try: () => {
+				if (typeof unsubPending === "function") unsubPending();
+				else if (unsubPending && typeof unsubPending.unsubscribe === "function") unsubPending.unsubscribe();
+			},
+			catch: (err) => formatBridgeError(err)
+		}).pipe(catch_((errReason) => logDebug(`[desktop-bridge] unsubscribe ignored: ${errReason}`)));
+		yield* mutateEffect(refRevokeHost, {
+			hostId,
+			reason
+		}).pipe(asVoid, catch_((err) => logDebug(`[desktop-bridge] best-effort revokeHost failed on exit: ${formatBridgeError(err)}`)));
+		yield* closeClientSafeEffect();
+		doneUnsafe(doneDeferred, void_$1);
 		if (exitProcess) process.exit(0);
-	};
-	const onSigInt = () => {
-		console.log("\n[desktop-bridge] SIGINT received — revoking NIP-HOST grant and closing Convex socket…");
-		cleanupAndStop("desktop-bridge shutdown (SIGINT)", true);
-	};
-	const onSigTerm = () => {
-		console.log("\n[desktop-bridge] SIGTERM received — revoking NIP-HOST grant and closing Convex socket…");
-		cleanupAndStop("desktop-bridge shutdown (SIGTERM)", true);
-	};
-	process.on("SIGINT", onSigInt);
-	process.on("SIGTERM", onSigTerm);
+	});
+	yield* addFinalizer(() => stopping ? void_ : cleanupAndStopEffect("desktop-bridge scope closed", false));
+	yield* acquireRelease(sync(() => {
+		const onSigInt = () => {
+			runFork(logInfo("[desktop-bridge] SIGINT received — revoking NIP-HOST grant and closing Convex socket…").pipe(andThen(cleanupAndStopEffect("desktop-bridge shutdown (SIGINT)", true))));
+		};
+		const onSigTerm = () => {
+			runFork(logInfo("[desktop-bridge] SIGTERM received — revoking NIP-HOST grant and closing Convex socket…").pipe(andThen(cleanupAndStopEffect("desktop-bridge shutdown (SIGTERM)", true))));
+		};
+		process.on("SIGINT", onSigInt);
+		process.on("SIGTERM", onSigTerm);
+		return {
+			onSigInt,
+			onSigTerm
+		};
+	}), ({ onSigInt, onSigTerm }) => sync(() => {
+		process.removeListener("SIGINT", onSigInt);
+		process.removeListener("SIGTERM", onSigTerm);
+	}));
 	const seenExecIds = /* @__PURE__ */ new Set();
-	const execQueue = [];
-	let inFlightWorkers = 0;
-	const pumpQueue = () => {
-		while (!stopping && inFlightWorkers < maxRuns && execQueue.length > 0) {
-			const nextExec = execQueue.shift();
-			if (!nextExec) break;
-			inFlightWorkers += 1;
-			processExec(nextExec).catch((err) => {
-				console.error(`[desktop-bridge] exec processing error:`, err instanceof Error ? err.message : String(err));
-			}).finally(() => {
-				inFlightWorkers = Math.max(0, inFlightWorkers - 1);
-				if (opts.once && inFlightWorkers === 0 && execQueue.length === 0) cleanupAndStop("desktop-bridge --once completed", false);
-				else pumpQueue();
-			});
-		}
-	};
-	const processExec = async (exec) => {
+	let pendingExecCount = 0;
+	const processExecEffect = (exec) => gen(function* () {
 		const rawExecId = exec["execId"];
 		if (stopping || typeof rawExecId !== "string" || !rawExecId) return;
 		const execId = rawExecId;
-		let claimed;
-		try {
-			claimed = await client.mutation(refClaimExec, {
-				execId,
-				claimedBy: hostId
-			});
-		} catch (err) {
-			console.warn(`[desktop-bridge] claimExec skipped exec=${execId}:`, err instanceof Error ? err.message : String(err));
-			return;
-		}
+		const claimedOpt = yield* mutateEffect(refClaimExec, {
+			execId,
+			claimedBy: hostId
+		}).pipe(matchEffect({
+			onFailure: (err) => logWarning(`[desktop-bridge] claimExec skipped exec=${execId}: ${err.message}`).pipe(as(none())),
+			onSuccess: (val) => succeed(some(val))
+		}));
+		if (isNone(claimedOpt)) return;
+		const claimed = claimedOpt.value;
 		const req = isObj(claimed) ? claimed : exec;
 		if (req["grantId"] !== activeGrantId || req["epoch"] !== activeGrantEpoch || currentEpoch !== activeGrantEpoch) {
-			await client.mutation(refCompleteExec, {
+			yield* mutateEffect(refCompleteExec, {
 				execId,
 				status: "refused",
 				refusalCode: currentEpoch !== activeGrantEpoch ? "revoked" : "stale_epoch",
@@ -11461,136 +20798,150 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 		});
 		if (chatsOutcome !== null) {
 			if (chatsOutcome.refused) {
-				console.warn(`[desktop-bridge] REFUSED ${chatsOutcome.refusalCode} exec=${execId}`);
-				try {
-					await client.mutation(refCompleteExec, {
-						execId,
-						status: "refused",
-						refusalCode: chatsOutcome.refusalCode,
-						error: chatsOutcome.error
-					});
-				} catch {
-					await client.mutation(refCompleteExec, {
-						execId,
-						status: "refused",
-						refusalCode: "forbidden",
-						error: chatsOutcome.error
-					});
-				}
+				yield* logWarning(`[desktop-bridge] REFUSED ${chatsOutcome.refusalCode} exec=${execId}`);
+				yield* mutateEffect(refCompleteExec, {
+					execId,
+					status: "refused",
+					refusalCode: chatsOutcome.refusalCode,
+					error: chatsOutcome.error
+				}).pipe(catch_(() => mutateEffect(refCompleteExec, {
+					execId,
+					status: "refused",
+					refusalCode: "forbidden",
+					error: chatsOutcome.error
+				})));
 				return;
 			}
-			console.log(`[desktop-bridge] CHATS (convex) exec=${execId} exit=${String(chatsOutcome.exitCode)} duration=${chatsOutcome.durationMs}ms`);
-			const payload = await prepareCompleteExecPayload({
+			yield* logInfo(`[desktop-bridge] CHATS (convex) exec=${execId} exit=${String(chatsOutcome.exitCode)} duration=${chatsOutcome.durationMs}ms`);
+			const payload = yield* prepareCompleteExecPayloadEffect({
 				execId,
 				result: chatsOutcome,
 				convexUrl: syncAuth.convexUrl,
 				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
 				fetchImpl
 			});
-			await client.mutation(refCompleteExec, payload);
+			yield* mutateEffect(refCompleteExec, payload);
 			return;
 		}
-		const worktreeOutcome = await executeDesktopWorktreeCommand(reqCommand, {
-			realRoots,
-			...worktreeOpts !== void 0 ? { worktreeOpts } : {},
-			onAdmitWorktree: (wtRealPath) => {
-				admittedWorktreeRoots.add(wtRealPath);
-			},
-			onRevokeWorktree: (wtRealPath) => {
-				admittedWorktreeRoots.delete(wtRealPath);
-			}
+		const worktreeOutcome = yield* tryPromise({
+			try: () => executeDesktopWorktreeCommand(reqCommand, {
+				realRoots,
+				...worktreeOpts !== void 0 ? { worktreeOpts } : {},
+				onAdmitWorktree: (wtRealPath) => {
+					admittedWorktreeRoots.add(wtRealPath);
+				},
+				onRevokeWorktree: (wtRealPath) => {
+					admittedWorktreeRoots.delete(wtRealPath);
+				}
+			}),
+			catch: toBridgeError
 		});
 		if (worktreeOutcome !== null) {
-			console.log(`[desktop-bridge] WORKTREE (convex) exec=${execId} exit=${String(worktreeOutcome.exitCode)} duration=${worktreeOutcome.durationMs}ms`);
-			const payload = await prepareCompleteExecPayload({
+			yield* logInfo(`[desktop-bridge] WORKTREE (convex) exec=${execId} exit=${String(worktreeOutcome.exitCode)} duration=${worktreeOutcome.durationMs}ms`);
+			const payload = yield* prepareCompleteExecPayloadEffect({
 				execId,
 				result: worktreeOutcome,
 				convexUrl: syncAuth.convexUrl,
 				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
 				fetchImpl
 			});
-			await client.mutation(refCompleteExec, payload);
+			yield* mutateEffect(refCompleteExec, payload);
 			return;
 		}
-		const workspaceOutcome = await executeDesktopWorkspaceCommand(reqCommand, {
-			realRoots: [...realRoots],
-			admittedWorktreeRoots: Array.from(admittedWorktreeRoots),
-			...worktreeOpts !== void 0 ? { worktreeOpts } : {}
+		const workspaceOutcome = yield* tryPromise({
+			try: () => executeDesktopWorkspaceCommand(reqCommand, {
+				realRoots: [...realRoots],
+				admittedWorktreeRoots: Array.from(admittedWorktreeRoots),
+				...worktreeOpts !== void 0 ? { worktreeOpts } : {}
+			}),
+			catch: toBridgeError
 		});
 		if (workspaceOutcome !== null) {
-			console.log(`[desktop-bridge] WORKSPACE (convex) exec=${execId} exit=${String(workspaceOutcome.exitCode)} duration=${workspaceOutcome.durationMs}ms`);
-			const payload = await prepareCompleteExecPayload({
+			yield* logInfo(`[desktop-bridge] WORKSPACE (convex) exec=${execId} exit=${String(workspaceOutcome.exitCode)} duration=${workspaceOutcome.durationMs}ms`);
+			const payload = yield* prepareCompleteExecPayloadEffect({
 				execId,
 				result: workspaceOutcome,
 				convexUrl: syncAuth.convexUrl,
 				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
 				fetchImpl
 			});
-			await client.mutation(refCompleteExec, payload);
+			yield* mutateEffect(refCompleteExec, payload);
 			return;
 		}
-		const handoffOutcome = await executeDesktopHandoffCommand(reqCommand, {
-			realRoots,
-			admittedWorktreeRoots,
-			...worktreeOpts !== void 0 ? { worktreeOpts } : {},
-			onAdmitWorktree: (wtRealPath) => {
-				admittedWorktreeRoots.add(wtRealPath);
-			}
+		const handoffOutcome = yield* tryPromise({
+			try: () => executeDesktopHandoffCommand(reqCommand, {
+				realRoots,
+				admittedWorktreeRoots,
+				...worktreeOpts !== void 0 ? { worktreeOpts } : {},
+				onAdmitWorktree: (wtRealPath) => {
+					admittedWorktreeRoots.add(wtRealPath);
+				}
+			}),
+			catch: toBridgeError
 		});
 		if (handoffOutcome !== null) {
-			console.log(`[desktop-bridge] HANDOFF (convex) exec=${execId} exit=${String(handoffOutcome.exitCode)} duration=${handoffOutcome.durationMs}ms`);
-			const payload = await prepareCompleteExecPayload({
+			yield* logInfo(`[desktop-bridge] HANDOFF (convex) exec=${execId} exit=${String(handoffOutcome.exitCode)} duration=${handoffOutcome.durationMs}ms`);
+			const payload = yield* prepareCompleteExecPayloadEffect({
 				execId,
 				result: handoffOutcome,
 				convexUrl: syncAuth.convexUrl,
 				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
 				fetchImpl
 			});
-			await client.mutation(refCompleteExec, payload);
+			yield* mutateEffect(refCompleteExec, payload);
 			return;
 		}
-		const previewOutcome = await executeDesktopPreviewCommand(reqCommand, { fetchImpl });
+		const previewOutcome = yield* tryPromise({
+			try: () => executeDesktopPreviewCommand(reqCommand, { fetchImpl }),
+			catch: toBridgeError
+		});
 		if (previewOutcome !== null) {
-			console.log(`[desktop-bridge] PREVIEW (convex) exec=${execId} exit=${String(previewOutcome.exitCode)} duration=${previewOutcome.durationMs}ms`);
-			const payload = await prepareCompleteExecPayload({
+			yield* logInfo(`[desktop-bridge] PREVIEW (convex) exec=${execId} exit=${String(previewOutcome.exitCode)} duration=${previewOutcome.durationMs}ms`);
+			const payload = yield* prepareCompleteExecPayloadEffect({
 				execId,
 				result: previewOutcome,
 				convexUrl: syncAuth.convexUrl,
 				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
 				fetchImpl
 			});
-			await client.mutation(refCompleteExec, payload);
+			yield* mutateEffect(refCompleteExec, payload);
 			return;
 		}
-		const acpRuntimeOutcome = await executeDesktopAcpRuntimeCommand(reqCommand, { fetchImpl });
+		const acpRuntimeOutcome = yield* tryPromise({
+			try: () => executeDesktopAcpRuntimeCommand(reqCommand, { fetchImpl }),
+			catch: toBridgeError
+		});
 		if (acpRuntimeOutcome !== null) {
-			console.log(`[desktop-bridge] ACP_RUNTIME (convex) exec=${execId} exit=${String(acpRuntimeOutcome.exitCode)} duration=${acpRuntimeOutcome.durationMs}ms`);
-			const payload = await prepareCompleteExecPayload({
+			yield* logInfo(`[desktop-bridge] ACP_RUNTIME (convex) exec=${execId} exit=${String(acpRuntimeOutcome.exitCode)} duration=${acpRuntimeOutcome.durationMs}ms`);
+			const payload = yield* prepareCompleteExecPayloadEffect({
 				execId,
 				result: acpRuntimeOutcome,
 				convexUrl: syncAuth.convexUrl,
 				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
 				fetchImpl
 			});
-			await client.mutation(refCompleteExec, payload);
+			yield* mutateEffect(refCompleteExec, payload);
 			return;
 		}
-		const providerTurnOutcome = await executeDesktopProviderTurnCommand(reqCommand, {
-			realRoots,
-			admittedWorktreeRoots,
-			...worktreeOpts !== void 0 ? { worktreeOpts } : {},
-			onAdmitWorktree: (wtRealPath) => {
-				admittedWorktreeRoots.add(wtRealPath);
-			},
-			onRevokeWorktree: (wtRealPath) => {
-				admittedWorktreeRoots.delete(wtRealPath);
-			},
-			bridgeOpts: opts,
-			fetchImpl
+		const providerTurnOutcome = yield* tryPromise({
+			try: () => executeDesktopProviderTurnCommand(reqCommand, {
+				realRoots,
+				admittedWorktreeRoots,
+				...worktreeOpts !== void 0 ? { worktreeOpts } : {},
+				onAdmitWorktree: (wtRealPath) => {
+					admittedWorktreeRoots.add(wtRealPath);
+				},
+				onRevokeWorktree: (wtRealPath) => {
+					admittedWorktreeRoots.delete(wtRealPath);
+				},
+				bridgeOpts: opts,
+				fetchImpl
+			}),
+			catch: toBridgeError
 		});
 		if (providerTurnOutcome !== null) {
 			if (providerTurnOutcome.refused) {
-				await client.mutation(refCompleteExec, {
+				yield* mutateEffect(refCompleteExec, {
 					execId,
 					status: "refused",
 					refusalCode: providerTurnOutcome.refusalCode || "forbidden",
@@ -11598,15 +20949,15 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 				});
 				return;
 			}
-			console.log(`[desktop-bridge] PROVIDER_TURN (convex) exec=${execId} exit=${String(providerTurnOutcome.exitCode)} duration=${providerTurnOutcome.durationMs}ms`);
-			const payload = await prepareCompleteExecPayload({
+			yield* logInfo(`[desktop-bridge] PROVIDER_TURN (convex) exec=${execId} exit=${String(providerTurnOutcome.exitCode)} duration=${providerTurnOutcome.durationMs}ms`);
+			const payload = yield* prepareCompleteExecPayloadEffect({
 				execId,
 				result: providerTurnOutcome,
 				convexUrl: syncAuth.convexUrl,
 				generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
 				fetchImpl
 			});
-			await client.mutation(refCompleteExec, payload);
+			yield* mutateEffect(refCompleteExec, payload);
 			return;
 		}
 		const effectiveRoots = admittedWorktreeRoots.size > 0 ? [...realRoots, ...admittedWorktreeRoots] : realRoots;
@@ -11616,8 +20967,8 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 			realTarget: ""
 		};
 		if (!pathCheck.ok) {
-			console.warn(`[desktop-bridge] REFUSED outside_workspace exec=${execId} cwd=${String(rawReqCwd ?? "")}`);
-			await client.mutation(refCompleteExec, {
+			yield* logWarning(`[desktop-bridge] REFUSED outside_workspace exec=${execId} cwd=${String(rawReqCwd ?? "")}`);
+			yield* mutateEffect(refCompleteExec, {
 				execId,
 				status: "refused",
 				refusalCode: "outside_workspace",
@@ -11626,56 +20977,73 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 			return;
 		}
 		const reqTimeoutMs = typeof req["timeoutMs"] === "number" && req["timeoutMs"] > 0 ? req["timeoutMs"] : 6e4;
-		activeExecCount += 1;
-		if (!opts.once) publishHeartbeat();
-		let result;
-		try {
-			console.log(`[desktop-bridge] EXEC (convex) exec=${execId} active=${activeExecCount}/${maxRuns} cwd=${pathCheck.realTarget} cmd=${reqCommand.slice(0, 120)}`);
-			result = await runCommandImpl(reqCommand, pathCheck.realTarget, reqTimeoutMs, MAX_CONVEX_CAPTURE_BYTES);
-			console.log(`[desktop-bridge] DONE (convex) exec=${execId} status=${result.status} exit=${String(result.exitCode)} duration=${result.durationMs}ms`);
-		} finally {
-			activeExecCount = Math.max(0, activeExecCount - 1);
-			if (!opts.once) publishHeartbeat();
-		}
-		const payload = await prepareCompleteExecPayload({
+		const payload = yield* prepareCompleteExecPayloadEffect({
 			execId,
-			result,
+			result: yield* acquireUseRelease(sync(() => {
+				activeExecCount += 1;
+				if (!opts.once) runFork(publishHeartbeatEffect());
+			}), () => gen(function* () {
+				yield* logInfo(`[desktop-bridge] EXEC (convex) exec=${execId} active=${activeExecCount}/${maxRuns} cwd=${pathCheck.realTarget} cmd=${reqCommand.slice(0, 120)}`);
+				const cmdResult = runCommandImpl === runBoundedCommand ? yield* runBoundedCommandEffect(reqCommand, pathCheck.realTarget, reqTimeoutMs, MAX_CONVEX_CAPTURE_BYTES) : yield* tryPromise({
+					try: () => runCommandImpl(reqCommand, pathCheck.realTarget, reqTimeoutMs, MAX_CONVEX_CAPTURE_BYTES),
+					catch: toBridgeError
+				});
+				yield* logInfo(`[desktop-bridge] DONE (convex) exec=${execId} status=${cmdResult.status} exit=${String(cmdResult.exitCode)} duration=${cmdResult.durationMs}ms`);
+				return cmdResult;
+			}), () => sync(() => {
+				activeExecCount = Math.max(0, activeExecCount - 1);
+				if (!opts.once) runFork(publishHeartbeatEffect());
+			})),
 			convexUrl: syncAuth.convexUrl,
 			generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
 			fetchImpl
 		});
-		await client.mutation(refCompleteExec, payload);
-	};
+		yield* mutateEffect(refCompleteExec, payload);
+	});
 	unsubPending = client.onUpdate(refPendingForHost, {
 		hostId,
 		limit: 20
 	}, (pendingList) => {
 		if (stopping) return;
 		const items = Array.isArray(pendingList) ? pendingList : [];
+		const newlyQueued = [];
 		for (const exec of items) {
 			if (!isObj(exec) || typeof exec["execId"] !== "string") continue;
 			const execId = exec["execId"];
 			if (seenExecIds.has(execId)) continue;
 			seenExecIds.add(execId);
-			execQueue.push(exec);
+			pendingExecCount += 1;
+			newlyQueued.push({
+				execId,
+				exec
+			});
 		}
-		pumpQueue();
-		if (opts.once && items.length === 0 && inFlightWorkers === 0 && execQueue.length === 0) cleanupAndStop("desktop-bridge --once idle", false);
+		for (const { execId, exec } of newlyQueued) runFork(run(execFibers, execId, execSemaphore.withPermits(1)(processExecEffect(exec)).pipe(catch_((err) => logError(`[desktop-bridge] exec processing error: ${formatBridgeError(err)}`)), ensuring(suspend(() => {
+			pendingExecCount = Math.max(0, pendingExecCount - 1);
+			if (opts.once && pendingExecCount === 0) return cleanupAndStopEffect("desktop-bridge --once completed", false);
+			return void_;
+		})))));
+		if (opts.once && items.length === 0 && pendingExecCount === 0) runFork(cleanupAndStopEffect("desktop-bridge --once idle", false));
 	}, (err) => {
-		if (!stopping) console.error("[desktop-bridge] pendingForHost subscription error:", err instanceof Error ? err.message : String(err));
+		if (!stopping) runFork(logError(`[desktop-bridge] pendingForHost subscription error: ${formatBridgeError(err)}`));
 	});
-	await donePromise;
-	process.removeListener("SIGINT", onSigInt);
-	process.removeListener("SIGTERM", onSigTerm);
+	yield* _await(doneDeferred);
 	return {
 		started: true,
 		hostId,
 		grantId: activeGrantId,
 		epoch: currentEpoch
 	};
-};
+}));
+var runConvexRelay = (options) => runPromise(runConvexRelayEffect(options));
 // src/standalone/desktop-host-bridge/relay-http.ts
-var runHttpLongPollRelay = async ({ opts, hostId, realRoots, generation, fetchImpl = fetch, runCommandImpl = runBoundedCommand, chatHistoryOpts = void 0, worktreeOpts = void 0 }) => {
+var formatHttpRelayError = (err) => err instanceof Error ? err.message : String(err);
+var toHttpBridgeError = (err) => err instanceof DesktopBridgeError ? err : new DesktopBridgeError({
+	message: formatHttpRelayError(err),
+	cause: err
+});
+var runHttpLongPollRelayEffect = ({ opts, hostId, realRoots, generation, fetchImpl = fetch, runCommandImpl = runBoundedCommand, chatHistoryOpts = void 0, worktreeOpts = void 0 }) => scoped(gen(function* () {
+	const runFork = runForkWith(yield* context());
 	const collectCapabilities = createHostTelemetryCollector(realRoots, Math.max(1, Math.min(16, Number(opts.maxRuns) || computeDefaultMaxRuns())), {
 		allowChatHistory: Boolean(opts.allowChatHistory),
 		hostId,
@@ -11684,8 +21052,18 @@ var runHttpLongPollRelay = async ({ opts, hostId, realRoots, generation, fetchIm
 	const managedWorktreeRoot = resolveManagedWorktreeRoot(worktreeOpts);
 	const grantWorkspaceRoots = realRoots.includes(managedWorktreeRoot) ? [...realRoots] : [...realRoots, managedWorktreeRoot];
 	const admittedWorktreeRoots = /* @__PURE__ */ new Set();
-	await collectCapabilities.refreshLocalModels?.().catch(() => void 0);
-	const reg = await apiJson(opts, "POST", "/api/desktop/hosts/register", {
+	const apiJsonEffect = (method, routePath, body) => tryPromise({
+		try: () => apiJson(opts, method, routePath, body, fetchImpl),
+		catch: toHttpBridgeError
+	});
+	if (collectCapabilities.refreshLocalModels) {
+		const refresh = collectCapabilities.refreshLocalModels;
+		yield* tryPromise({
+			try: () => refresh(),
+			catch: (err) => formatHttpRelayError(err)
+		}).pipe(asVoid, catch_((reason) => logDebug(`[desktop-bridge] refreshLocalModels ignored (http): ${reason}`)));
+	}
+	const reg = yield* apiJsonEffect("POST", "/api/desktop/hosts/register", {
 		hostId,
 		label: opts.label,
 		hostname: os.hostname(),
@@ -11694,47 +21072,45 @@ var runHttpLongPollRelay = async ({ opts, hostId, realRoots, generation, fetchIm
 		generation,
 		workspaceRoots: grantWorkspaceRoots,
 		capabilities: collectCapabilities(0)
-	}, fetchImpl);
+	});
 	const regBody = asObj(reg.body);
-	if (!reg.ok || !isObj(regBody["host"])) throw new Error(`registration failed (${reg.status}): ${JSON.stringify(reg.body)}`);
-	const grantRes = await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/grants`, {
+	if (!reg.ok || !isObj(regBody["host"])) return yield* fail(new DesktopBridgeError({ message: `registration failed (${reg.status}): ${JSON.stringify(reg.body)}` }));
+	const grantRes = yield* apiJsonEffect("POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/grants`, {
 		rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
 		workspaceRoots: grantWorkspaceRoots,
 		ttlSeconds: opts.ttlSeconds
-	}, fetchImpl);
+	});
 	const rawGrant = asObj(grantRes.body)["grant"];
-	if (!grantRes.ok || !isObj(rawGrant)) throw new Error(`grant issuance failed (${grantRes.status}): ${JSON.stringify(grantRes.body)}`);
+	if (!grantRes.ok || !isObj(rawGrant)) return yield* fail(new DesktopBridgeError({ message: `grant issuance failed (${grantRes.status}): ${JSON.stringify(grantRes.body)}` }));
 	const activeGrantId = typeof rawGrant["id"] === "string" ? rawGrant["id"] : String(rawGrant["id"] ?? "");
 	const activeGrantEpoch = typeof rawGrant["epoch"] === "number" ? rawGrant["epoch"] : 0;
 	let currentEpoch = activeGrantEpoch;
 	let stopping = false;
 	let lastHttpDiscoveredFingerprint = "";
 	let lastHttpDiscoveredAtMs = 0;
-	const syncDiscoveredLocalAccountsHttp = async () => {
-		try {
-			const payloadAccounts = probeLocalProviderClis({
-				hostId,
-				hostLabel: opts.label
-			}).accounts.map((a) => ({
-				providerAccountId: a.providerAccountId,
-				provider: a.provider,
-				label: a.label,
-				identitySummary: a.identitySummary,
-				availableModels: a.availableModels,
-				status: a.status,
-				...a.statusDetail ? { statusDetail: a.statusDetail } : {}
-			}));
-			lastHttpDiscoveredAtMs = Date.now();
-			const fingerprint = JSON.stringify(payloadAccounts);
-			if (fingerprint === lastHttpDiscoveredFingerprint) return;
-			if ((await apiJson(opts, "POST", "/api/provider-accounts/local-discovered", {
-				desktopHostId: hostId,
-				hostLabel: opts.label,
-				accounts: payloadAccounts
-			}, fetchImpl)).ok) lastHttpDiscoveredFingerprint = fingerprint;
-		} catch {}
-	};
-	await syncDiscoveredLocalAccountsHttp();
+	const syncDiscoveredLocalAccountsHttpEffect = () => gen(function* () {
+		const payloadAccounts = probeLocalProviderClis({
+			hostId,
+			hostLabel: opts.label
+		}).accounts.map((a) => ({
+			providerAccountId: a.providerAccountId,
+			provider: a.provider,
+			label: a.label,
+			identitySummary: a.identitySummary,
+			availableModels: a.availableModels,
+			status: a.status,
+			...a.statusDetail ? { statusDetail: a.statusDetail } : {}
+		}));
+		lastHttpDiscoveredAtMs = yield* currentTimeMillis;
+		const fingerprint = JSON.stringify(payloadAccounts);
+		if (fingerprint === lastHttpDiscoveredFingerprint) return;
+		if ((yield* apiJsonEffect("POST", "/api/provider-accounts/local-discovered", {
+			desktopHostId: hostId,
+			hostLabel: opts.label,
+			accounts: payloadAccounts
+		})).ok) lastHttpDiscoveredFingerprint = fingerprint;
+	}).pipe(catch_((err) => logDebug(`[desktop-bridge] local-discovered sync skipped (http, non-fatal): ${formatHttpRelayError(err)}`)));
+	yield* syncDiscoveredLocalAccountsHttpEffect();
 	writeStateFileIfConfigured(opts, {
 		transport: "http",
 		hostId,
@@ -11742,94 +21118,102 @@ var runHttpLongPollRelay = async ({ opts, hostId, realRoots, generation, fetchIm
 		epoch: currentEpoch,
 		origin: opts.origin,
 		workspaceRoots: realRoots,
-		startedAtMs: Date.now()
+		startedAtMs: yield* currentTimeMillis
 	});
-	console.log(`[desktop-bridge] connected (http) origin=${opts.origin} host=${hostId.slice(0, 16)}… grant=${activeGrantId} epoch=${currentEpoch}`);
-	console.log(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`);
-	if (opts.allowChatHistory) console.log(`[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`);
-	const shutdown = async (sig) => {
+	yield* logInfo(`[desktop-bridge] connected (http) origin=${opts.origin} host=${hostId.slice(0, 16)}… grant=${activeGrantId} epoch=${currentEpoch}`);
+	yield* logInfo(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`);
+	if (opts.allowChatHistory) yield* logInfo(`[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`);
+	const shutdownEffect = (sig) => gen(function* () {
 		if (stopping) return;
 		stopping = true;
-		console.log(`\n[desktop-bridge] ${sig} received — revoking NIP-HOST grant and bumping epoch…`);
-		try {
-			await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/revoke`, { reason: `desktop-bridge shutdown (${sig})` }, fetchImpl);
-		} catch {}
+		yield* logInfo(`[desktop-bridge] ${sig} received — revoking NIP-HOST grant and bumping epoch…`);
+		yield* apiJsonEffect("POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/revoke`, { reason: `desktop-bridge shutdown (${sig})` }).pipe(asVoid, catch_((err) => logDebug(`[desktop-bridge] best-effort HTTP revoke failed on exit: ${formatHttpRelayError(err)}`)));
 		process.exit(0);
-	};
-	const onSigInt = () => void shutdown("SIGINT");
-	const onSigTerm = () => void shutdown("SIGTERM");
-	process.on("SIGINT", onSigInt);
-	process.on("SIGTERM", onSigTerm);
+	});
+	yield* acquireRelease(sync(() => {
+		const onSigInt = () => {
+			runFork(shutdownEffect("SIGINT"));
+		};
+		const onSigTerm = () => {
+			runFork(shutdownEffect("SIGTERM"));
+		};
+		process.on("SIGINT", onSigInt);
+		process.on("SIGTERM", onSigTerm);
+		return {
+			onSigInt,
+			onSigTerm
+		};
+	}), ({ onSigInt, onSigTerm }) => sync(() => {
+		process.removeListener("SIGINT", onSigInt);
+		process.removeListener("SIGTERM", onSigTerm);
+	}));
+	const postResultEffect = (reqId, body) => apiJsonEffect("POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, body);
 	let backoffMs = 1e3;
 	const discoveryResyncIntervalMs = Math.max(5e3, Number(opts.heartbeatMs) || 3e4);
-	try {
-		while (!stopping) {
-			if (!opts.once && Date.now() - lastHttpDiscoveredAtMs >= discoveryResyncIntervalMs) await syncDiscoveredLocalAccountsHttp();
-			try {
-				const poll = await apiJson(opts, "GET", `/api/desktop/hosts/${encodeURIComponent(hostId)}/poll?waitMs=${opts.pollWaitMs}`, void 0, fetchImpl);
-				if (!poll.ok) {
-					console.error(`[desktop-bridge] poll failed (${poll.status}):`, poll.body);
-					if (opts.once) break;
-					await new Promise((r) => setTimeout(r, backoffMs));
-					backoffMs = Math.min(15e3, backoffMs * 2);
-					continue;
-				}
-				backoffMs = 1e3;
-				const pollBody = asObj(poll.body);
-				const polledEpoch = pollBody["epoch"];
-				if (typeof polledEpoch === "number" && polledEpoch > currentEpoch) {
-					console.log(`[desktop-bridge] host epoch bumped remotely (${currentEpoch} -> ${polledEpoch}); local grant ${activeGrantId} revoked.`);
-					currentEpoch = polledEpoch;
-				}
-				const req = pollBody["request"];
-				if (!isObj(req)) {
-					if (opts.once) break;
-					continue;
-				}
-				const reqId = typeof req["requestId"] === "string" ? req["requestId"] : String(req["requestId"] ?? "");
-				const reqCommand = typeof req["command"] === "string" ? req["command"] : "";
-				if (req["grantId"] !== activeGrantId || req["epoch"] !== activeGrantEpoch || currentEpoch !== activeGrantEpoch) {
-					await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-						status: "refused",
-						refusalCode: currentEpoch !== activeGrantEpoch ? "revoked" : "stale_epoch",
-						error: "Desktop host refused request: grant or epoch mismatch."
-					}, fetchImpl);
-					if (opts.once) break;
-					continue;
-				}
-				const chatsOutcome = executeDesktopChatsCommand(reqCommand, {
-					allowChatHistory: Boolean(opts.allowChatHistory),
-					chatHistoryOpts
+	while (!stopping) {
+		const nowMs = yield* currentTimeMillis;
+		if (!opts.once && nowMs - lastHttpDiscoveredAtMs >= discoveryResyncIntervalMs) yield* syncDiscoveredLocalAccountsHttpEffect();
+		if ((yield* gen(function* () {
+			const poll = yield* apiJsonEffect("GET", `/api/desktop/hosts/${encodeURIComponent(hostId)}/poll?waitMs=${opts.pollWaitMs}`);
+			if (!poll.ok) {
+				yield* logError(`[desktop-bridge] poll failed (${poll.status}): ${JSON.stringify(poll.body)}`);
+				if (opts.once) return "stop";
+				yield* sleep(millis(backoffMs));
+				backoffMs = Math.min(15e3, backoffMs * 2);
+				return "continue";
+			}
+			backoffMs = 1e3;
+			const pollBody = asObj(poll.body);
+			const polledEpoch = pollBody["epoch"];
+			if (typeof polledEpoch === "number" && polledEpoch > currentEpoch) {
+				yield* logInfo(`[desktop-bridge] host epoch bumped remotely (${currentEpoch} -> ${polledEpoch}); local grant ${activeGrantId} revoked.`);
+				currentEpoch = polledEpoch;
+			}
+			const req = pollBody["request"];
+			if (!isObj(req)) return opts.once ? "stop" : "continue";
+			const reqId = typeof req["requestId"] === "string" ? req["requestId"] : String(req["requestId"] ?? "");
+			const reqCommand = typeof req["command"] === "string" ? req["command"] : "";
+			if (req["grantId"] !== activeGrantId || req["epoch"] !== activeGrantEpoch || currentEpoch !== activeGrantEpoch) {
+				yield* postResultEffect(reqId, {
+					status: "refused",
+					refusalCode: currentEpoch !== activeGrantEpoch ? "revoked" : "stale_epoch",
+					error: "Desktop host refused request: grant or epoch mismatch."
 				});
-				if (chatsOutcome !== null) {
-					if (chatsOutcome.refused) {
-						console.warn(`[desktop-bridge] REFUSED ${chatsOutcome.refusalCode} req=${reqId}`);
-						const refRes = await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-							status: "refused",
-							refusalCode: chatsOutcome.refusalCode,
-							error: chatsOutcome.error
-						}, fetchImpl);
-						if (!refRes.ok && refRes.status === 400) await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-							status: "refused",
-							refusalCode: "forbidden",
-							error: chatsOutcome.error
-						}, fetchImpl);
-					} else {
-						console.log(`[desktop-bridge] CHATS (http) req=${reqId} exit=${String(chatsOutcome.exitCode)} duration=${chatsOutcome.durationMs}ms`);
-						await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-							status: chatsOutcome.status,
-							exitCode: chatsOutcome.exitCode,
-							signal: chatsOutcome.signal,
-							stdout: chatsOutcome.stdout,
-							stderr: chatsOutcome.stderr,
-							truncated: chatsOutcome.truncated,
-							durationMs: chatsOutcome.durationMs
-						}, fetchImpl);
-					}
-					if (opts.once) break;
-					continue;
+				return opts.once ? "stop" : "continue";
+			}
+			const chatsOutcome = executeDesktopChatsCommand(reqCommand, {
+				allowChatHistory: Boolean(opts.allowChatHistory),
+				chatHistoryOpts
+			});
+			if (chatsOutcome !== null) {
+				if (chatsOutcome.refused) {
+					yield* logWarning(`[desktop-bridge] REFUSED ${chatsOutcome.refusalCode} req=${reqId}`);
+					const refRes = yield* postResultEffect(reqId, {
+						status: "refused",
+						refusalCode: chatsOutcome.refusalCode,
+						error: chatsOutcome.error
+					});
+					if (!refRes.ok && refRes.status === 400) yield* postResultEffect(reqId, {
+						status: "refused",
+						refusalCode: "forbidden",
+						error: chatsOutcome.error
+					});
+				} else {
+					yield* logInfo(`[desktop-bridge] CHATS (http) req=${reqId} exit=${String(chatsOutcome.exitCode)} duration=${chatsOutcome.durationMs}ms`);
+					yield* postResultEffect(reqId, {
+						status: chatsOutcome.status,
+						exitCode: chatsOutcome.exitCode,
+						signal: chatsOutcome.signal,
+						stdout: chatsOutcome.stdout,
+						stderr: chatsOutcome.stderr,
+						truncated: chatsOutcome.truncated,
+						durationMs: chatsOutcome.durationMs
+					});
 				}
-				const worktreeOutcome = await executeDesktopWorktreeCommand(reqCommand, {
+				return opts.once ? "stop" : "continue";
+			}
+			const worktreeOutcome = yield* tryPromise({
+				try: () => executeDesktopWorktreeCommand(reqCommand, {
 					realRoots,
 					...worktreeOpts !== void 0 ? { worktreeOpts } : {},
 					onAdmitWorktree: (wtRealPath) => {
@@ -11838,93 +21222,103 @@ var runHttpLongPollRelay = async ({ opts, hostId, realRoots, generation, fetchIm
 					onRevokeWorktree: (wtRealPath) => {
 						admittedWorktreeRoots.delete(wtRealPath);
 					}
+				}),
+				catch: toHttpBridgeError
+			});
+			if (worktreeOutcome !== null) {
+				yield* logInfo(`[desktop-bridge] WORKTREE (http) req=${reqId} exit=${String(worktreeOutcome.exitCode)} duration=${worktreeOutcome.durationMs}ms`);
+				yield* postResultEffect(reqId, {
+					status: worktreeOutcome.status,
+					exitCode: worktreeOutcome.exitCode,
+					signal: worktreeOutcome.signal,
+					stdout: worktreeOutcome.stdout,
+					stderr: worktreeOutcome.stderr,
+					truncated: worktreeOutcome.truncated,
+					durationMs: worktreeOutcome.durationMs
 				});
-				if (worktreeOutcome !== null) {
-					console.log(`[desktop-bridge] WORKTREE (http) req=${reqId} exit=${String(worktreeOutcome.exitCode)} duration=${worktreeOutcome.durationMs}ms`);
-					await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-						status: worktreeOutcome.status,
-						exitCode: worktreeOutcome.exitCode,
-						signal: worktreeOutcome.signal,
-						stdout: worktreeOutcome.stdout,
-						stderr: worktreeOutcome.stderr,
-						truncated: worktreeOutcome.truncated,
-						durationMs: worktreeOutcome.durationMs
-					}, fetchImpl);
-					if (opts.once) break;
-					continue;
-				}
-				const workspaceOutcome = await executeDesktopWorkspaceCommand(reqCommand, {
+				return opts.once ? "stop" : "continue";
+			}
+			const workspaceOutcome = yield* tryPromise({
+				try: () => executeDesktopWorkspaceCommand(reqCommand, {
 					realRoots: [...realRoots],
 					admittedWorktreeRoots: Array.from(admittedWorktreeRoots),
 					...worktreeOpts !== void 0 ? { worktreeOpts } : {}
+				}),
+				catch: toHttpBridgeError
+			});
+			if (workspaceOutcome !== null) {
+				yield* logInfo(`[desktop-bridge] WORKSPACE (http) req=${reqId} exit=${String(workspaceOutcome.exitCode)} duration=${workspaceOutcome.durationMs}ms`);
+				yield* postResultEffect(reqId, {
+					status: workspaceOutcome.status,
+					exitCode: workspaceOutcome.exitCode,
+					signal: workspaceOutcome.signal,
+					stdout: workspaceOutcome.stdout,
+					stderr: workspaceOutcome.stderr,
+					truncated: workspaceOutcome.truncated,
+					durationMs: workspaceOutcome.durationMs
 				});
-				if (workspaceOutcome !== null) {
-					console.log(`[desktop-bridge] WORKSPACE (http) req=${reqId} exit=${String(workspaceOutcome.exitCode)} duration=${workspaceOutcome.durationMs}ms`);
-					await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-						status: workspaceOutcome.status,
-						exitCode: workspaceOutcome.exitCode,
-						signal: workspaceOutcome.signal,
-						stdout: workspaceOutcome.stdout,
-						stderr: workspaceOutcome.stderr,
-						truncated: workspaceOutcome.truncated,
-						durationMs: workspaceOutcome.durationMs
-					}, fetchImpl);
-					if (opts.once) break;
-					continue;
-				}
-				const handoffOutcome = await executeDesktopHandoffCommand(reqCommand, {
+				return opts.once ? "stop" : "continue";
+			}
+			const handoffOutcome = yield* tryPromise({
+				try: () => executeDesktopHandoffCommand(reqCommand, {
 					realRoots,
 					admittedWorktreeRoots,
 					...worktreeOpts !== void 0 ? { worktreeOpts } : {},
 					onAdmitWorktree: (wtRealPath) => {
 						admittedWorktreeRoots.add(wtRealPath);
 					}
+				}),
+				catch: toHttpBridgeError
+			});
+			if (handoffOutcome !== null) {
+				yield* logInfo(`[desktop-bridge] HANDOFF (http) req=${reqId} exit=${String(handoffOutcome.exitCode)} duration=${handoffOutcome.durationMs}ms`);
+				yield* postResultEffect(reqId, {
+					status: handoffOutcome.status,
+					exitCode: handoffOutcome.exitCode,
+					signal: handoffOutcome.signal,
+					stdout: handoffOutcome.stdout,
+					stderr: handoffOutcome.stderr,
+					truncated: handoffOutcome.truncated,
+					durationMs: handoffOutcome.durationMs
 				});
-				if (handoffOutcome !== null) {
-					console.log(`[desktop-bridge] HANDOFF (http) req=${reqId} exit=${String(handoffOutcome.exitCode)} duration=${handoffOutcome.durationMs}ms`);
-					await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-						status: handoffOutcome.status,
-						exitCode: handoffOutcome.exitCode,
-						signal: handoffOutcome.signal,
-						stdout: handoffOutcome.stdout,
-						stderr: handoffOutcome.stderr,
-						truncated: handoffOutcome.truncated,
-						durationMs: handoffOutcome.durationMs
-					}, fetchImpl);
-					if (opts.once) break;
-					continue;
-				}
-				const previewOutcome = await executeDesktopPreviewCommand(reqCommand, { fetchImpl });
-				if (previewOutcome !== null) {
-					console.log(`[desktop-bridge] PREVIEW (http) req=${reqId} exit=${String(previewOutcome.exitCode)} duration=${previewOutcome.durationMs}ms`);
-					await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-						status: previewOutcome.status,
-						exitCode: previewOutcome.exitCode,
-						signal: previewOutcome.signal,
-						stdout: previewOutcome.stdout,
-						stderr: previewOutcome.stderr,
-						truncated: previewOutcome.truncated,
-						durationMs: previewOutcome.durationMs
-					}, fetchImpl);
-					if (opts.once) break;
-					continue;
-				}
-				const acpRuntimeOutcome = await executeDesktopAcpRuntimeCommand(reqCommand, { fetchImpl });
-				if (acpRuntimeOutcome !== null) {
-					console.log(`[desktop-bridge] ACP_RUNTIME (http) req=${reqId} exit=${String(acpRuntimeOutcome.exitCode)} duration=${acpRuntimeOutcome.durationMs}ms`);
-					await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-						status: acpRuntimeOutcome.status,
-						exitCode: acpRuntimeOutcome.exitCode,
-						signal: acpRuntimeOutcome.signal,
-						stdout: acpRuntimeOutcome.stdout,
-						stderr: acpRuntimeOutcome.stderr,
-						truncated: acpRuntimeOutcome.truncated,
-						durationMs: acpRuntimeOutcome.durationMs
-					}, fetchImpl);
-					if (opts.once) break;
-					continue;
-				}
-				const providerTurnOutcome = await executeDesktopProviderTurnCommand(reqCommand, {
+				return opts.once ? "stop" : "continue";
+			}
+			const previewOutcome = yield* tryPromise({
+				try: () => executeDesktopPreviewCommand(reqCommand, { fetchImpl }),
+				catch: toHttpBridgeError
+			});
+			if (previewOutcome !== null) {
+				yield* logInfo(`[desktop-bridge] PREVIEW (http) req=${reqId} exit=${String(previewOutcome.exitCode)} duration=${previewOutcome.durationMs}ms`);
+				yield* postResultEffect(reqId, {
+					status: previewOutcome.status,
+					exitCode: previewOutcome.exitCode,
+					signal: previewOutcome.signal,
+					stdout: previewOutcome.stdout,
+					stderr: previewOutcome.stderr,
+					truncated: previewOutcome.truncated,
+					durationMs: previewOutcome.durationMs
+				});
+				return opts.once ? "stop" : "continue";
+			}
+			const acpRuntimeOutcome = yield* tryPromise({
+				try: () => executeDesktopAcpRuntimeCommand(reqCommand, { fetchImpl }),
+				catch: toHttpBridgeError
+			});
+			if (acpRuntimeOutcome !== null) {
+				yield* logInfo(`[desktop-bridge] ACP_RUNTIME (http) req=${reqId} exit=${String(acpRuntimeOutcome.exitCode)} duration=${acpRuntimeOutcome.durationMs}ms`);
+				yield* postResultEffect(reqId, {
+					status: acpRuntimeOutcome.status,
+					exitCode: acpRuntimeOutcome.exitCode,
+					signal: acpRuntimeOutcome.signal,
+					stdout: acpRuntimeOutcome.stdout,
+					stderr: acpRuntimeOutcome.stderr,
+					truncated: acpRuntimeOutcome.truncated,
+					durationMs: acpRuntimeOutcome.durationMs
+				});
+				return opts.once ? "stop" : "continue";
+			}
+			const providerTurnOutcome = yield* tryPromise({
+				try: () => executeDesktopProviderTurnCommand(reqCommand, {
 					realRoots,
 					admittedWorktreeRoots,
 					...worktreeOpts !== void 0 ? { worktreeOpts } : {},
@@ -11936,65 +21330,65 @@ var runHttpLongPollRelay = async ({ opts, hostId, realRoots, generation, fetchIm
 					},
 					bridgeOpts: opts,
 					fetchImpl
+				}),
+				catch: toHttpBridgeError
+			});
+			if (providerTurnOutcome !== null) {
+				if (providerTurnOutcome.refused) yield* postResultEffect(reqId, {
+					status: "refused",
+					refusalCode: providerTurnOutcome.refusalCode || "forbidden",
+					error: providerTurnOutcome.error || "Refused local provider turn."
 				});
-				if (providerTurnOutcome !== null) {
-					if (providerTurnOutcome.refused) await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-						status: "refused",
-						refusalCode: providerTurnOutcome.refusalCode || "forbidden",
-						error: providerTurnOutcome.error || "Refused local provider turn."
-					}, fetchImpl);
-					else {
-						console.log(`[desktop-bridge] PROVIDER_TURN (http) req=${reqId} exit=${String(providerTurnOutcome.exitCode)} duration=${providerTurnOutcome.durationMs}ms`);
-						await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-							status: providerTurnOutcome.status,
-							exitCode: providerTurnOutcome.exitCode,
-							signal: providerTurnOutcome.signal,
-							stdout: providerTurnOutcome.stdout,
-							stderr: providerTurnOutcome.stderr,
-							truncated: providerTurnOutcome.truncated,
-							durationMs: providerTurnOutcome.durationMs
-						}, fetchImpl);
-					}
-					if (opts.once) break;
-					continue;
+				else {
+					yield* logInfo(`[desktop-bridge] PROVIDER_TURN (http) req=${reqId} exit=${String(providerTurnOutcome.exitCode)} duration=${providerTurnOutcome.durationMs}ms`);
+					yield* postResultEffect(reqId, {
+						status: providerTurnOutcome.status,
+						exitCode: providerTurnOutcome.exitCode,
+						signal: providerTurnOutcome.signal,
+						stdout: providerTurnOutcome.stdout,
+						stderr: providerTurnOutcome.stderr,
+						truncated: providerTurnOutcome.truncated,
+						durationMs: providerTurnOutcome.durationMs
+					});
 				}
-				const effectiveRoots = admittedWorktreeRoots.size > 0 ? [...realRoots, ...admittedWorktreeRoots] : realRoots;
-				const rawReqCwd = req["cwd"];
-				const pathCheck = typeof rawReqCwd === "string" ? isRealPathAllowed(rawReqCwd, effectiveRoots) : {
-					ok: false,
-					realTarget: ""
-				};
-				if (!pathCheck.ok) {
-					console.warn(`[desktop-bridge] REFUSED outside_workspace req=${reqId} cwd=${String(rawReqCwd ?? "")}`);
-					await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, {
-						status: "refused",
-						refusalCode: "outside_workspace",
-						error: `Desktop host refused cwd outside admitted NIP-WS workspace roots: ${String(rawReqCwd ?? "")}`
-					}, fetchImpl);
-					if (opts.once) break;
-					continue;
-				}
-				const reqTimeoutMs = typeof req["timeoutMs"] === "number" && req["timeoutMs"] > 0 ? req["timeoutMs"] : 6e4;
-				console.log(`[desktop-bridge] EXEC req=${reqId} cwd=${pathCheck.realTarget} cmd=${reqCommand.slice(0, 120)}`);
-				const result = await runCommandImpl(reqCommand, pathCheck.realTarget, reqTimeoutMs, MAX_OUTPUT_BYTES);
-				console.log(`[desktop-bridge] DONE req=${reqId} status=${result.status} exit=${String(result.exitCode)} duration=${result.durationMs}ms`);
-				const httpResult = result.status === "timeout" ? {
-					...result,
-					status: "failed"
-				} : result;
-				await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`, httpResult, fetchImpl);
-				if (opts.once) break;
-			} catch (err) {
-				if (stopping) break;
-				console.error(`[desktop-bridge] poll loop error:`, err instanceof Error ? err.message : String(err));
-				if (opts.once) break;
-				await new Promise((r) => setTimeout(r, backoffMs));
-				backoffMs = Math.min(15e3, backoffMs * 2);
+				return opts.once ? "stop" : "continue";
 			}
-		}
-	} finally {
-		process.removeListener("SIGINT", onSigInt);
-		process.removeListener("SIGTERM", onSigTerm);
+			const effectiveRoots = admittedWorktreeRoots.size > 0 ? [...realRoots, ...admittedWorktreeRoots] : realRoots;
+			const rawReqCwd = req["cwd"];
+			const pathCheck = typeof rawReqCwd === "string" ? isRealPathAllowed(rawReqCwd, effectiveRoots) : {
+				ok: false,
+				realTarget: ""
+			};
+			if (!pathCheck.ok) {
+				yield* logWarning(`[desktop-bridge] REFUSED outside_workspace req=${reqId} cwd=${String(rawReqCwd ?? "")}`);
+				yield* postResultEffect(reqId, {
+					status: "refused",
+					refusalCode: "outside_workspace",
+					error: `Desktop host refused cwd outside admitted NIP-WS workspace roots: ${String(rawReqCwd ?? "")}`
+				});
+				return opts.once ? "stop" : "continue";
+			}
+			const reqTimeoutMs = typeof req["timeoutMs"] === "number" && req["timeoutMs"] > 0 ? req["timeoutMs"] : 6e4;
+			yield* logInfo(`[desktop-bridge] EXEC req=${reqId} cwd=${pathCheck.realTarget} cmd=${reqCommand.slice(0, 120)}`);
+			const result = runCommandImpl === runBoundedCommand ? yield* runBoundedCommandEffect(reqCommand, pathCheck.realTarget, reqTimeoutMs, 262144) : yield* tryPromise({
+				try: () => runCommandImpl(reqCommand, pathCheck.realTarget, reqTimeoutMs, 262144),
+				catch: toHttpBridgeError
+			});
+			yield* logInfo(`[desktop-bridge] DONE req=${reqId} status=${result.status} exit=${String(result.exitCode)} duration=${result.durationMs}ms`);
+			const httpResult = result.status === "timeout" ? {
+				...result,
+				status: "failed"
+			} : result;
+			yield* postResultEffect(reqId, httpResult);
+			return opts.once ? "stop" : "continue";
+		}).pipe(catch_((err) => gen(function* () {
+			if (stopping) return "stop";
+			yield* logError(`[desktop-bridge] poll loop error: ${formatHttpRelayError(err)}`);
+			if (opts.once) return "stop";
+			yield* sleep(millis(backoffMs));
+			backoffMs = Math.min(15e3, backoffMs * 2);
+			return "continue";
+		})))) === "stop") break;
 	}
 	return {
 		transport: "http",
@@ -12002,21 +21396,26 @@ var runHttpLongPollRelay = async ({ opts, hostId, realRoots, generation, fetchIm
 		grantId: activeGrantId,
 		epoch: currentEpoch
 	};
-};
-var startDesktopHostBridge = async (opts, deps = {}) => {
+}));
+var runHttpLongPollRelay = (options) => runPromise(runHttpLongPollRelayEffect(options));
+var startDesktopHostBridgeEffect = (opts, deps = {}) => gen(function* () {
 	const fetchImpl = deps.fetchImpl || fetch;
 	const runCommandImpl = deps.runCommandImpl || runBoundedCommand;
 	const hostId = resolveHostId(opts.hostId);
 	const realRoots = resolveRealWorkspaces(opts.workspaces);
-	const generation = Math.floor(Date.now() / 1e3);
+	const generation = Math.floor((yield* currentTimeMillis) / 1e3);
 	if (!opts.httpOnly) {
-		const syncAuth = await acquireSyncToken(opts, fetchImpl);
+		const syncAuth = yield* tryPromise({
+			try: () => acquireSyncToken(opts, fetchImpl),
+			catch: toHttpBridgeError
+		});
 		if (syncAuth.ok && typeof syncAuth.token === "string" && typeof syncAuth.convexUrl === "string") {
-			const convexOutcome = await runConvexRelay({
+			const nowMs = yield* currentTimeMillis;
+			const convexOutcome = yield* runConvexRelayEffect({
 				opts,
 				syncAuth: {
 					token: syncAuth.token,
-					expiresAtMs: typeof syncAuth.expiresAtMs === "number" ? syncAuth.expiresAtMs : Date.now() + 54e4,
+					expiresAtMs: typeof syncAuth.expiresAtMs === "number" ? syncAuth.expiresAtMs : nowMs + 54e4,
 					convexUrl: syncAuth.convexUrl,
 					...typeof syncAuth.accountId === "string" ? { accountId: syncAuth.accountId } : {},
 					...typeof syncAuth.sid === "string" ? { sid: syncAuth.sid } : {}
@@ -12035,10 +21434,10 @@ var startDesktopHostBridge = async (opts, deps = {}) => {
 				transport: "convex",
 				...convexOutcome
 			};
-			console.log(`[desktop-bridge] Convex reactive relay unavailable (${convexOutcome.reason}); falling back to HTTP long-poll.`);
-		} else if (!syncAuth.ok && syncAuth.reason !== "http_only_requested") console.log(`[desktop-bridge] sync-token did not return Convex endpoint (${syncAuth.reason}); falling back to HTTP long-poll.`);
+			yield* logInfo(`[desktop-bridge] Convex reactive relay unavailable (${convexOutcome.reason}); falling back to HTTP long-poll.`);
+		} else if (!syncAuth.ok && syncAuth.reason !== "http_only_requested") yield* logInfo(`[desktop-bridge] sync-token did not return Convex endpoint (${syncAuth.reason}); falling back to HTTP long-poll.`);
 	}
-	return await runHttpLongPollRelay({
+	return yield* runHttpLongPollRelayEffect({
 		opts,
 		hostId,
 		realRoots,
@@ -12048,7 +21447,8 @@ var startDesktopHostBridge = async (opts, deps = {}) => {
 		chatHistoryOpts: deps.chatHistoryOpts,
 		worktreeOpts: deps.worktreeOpts
 	});
-};
+});
+var startDesktopHostBridge = (opts, deps = {}) => runPromise(startDesktopHostBridgeEffect(opts, deps));
 // src/standalone/desktop-host-bridge.ts
 if (Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) startDesktopHostBridge(parseArgs(process.argv.slice(2))).catch((err) => {
 	console.error("[desktop-bridge] fatal:", err);

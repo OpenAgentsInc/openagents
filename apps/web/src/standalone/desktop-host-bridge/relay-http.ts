@@ -1,10 +1,13 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript standalone desktop-host-bridge module: relay-http, #14322).
 import os from "node:os"
+import { Clock, Duration, Effect } from "effect"
 import type { DesktopChatsOptions } from "@openagentsinc/shared/node/desktop-chat-history.ts"
 import { asObj, isObj } from "./bridge-types.ts"
 import {
+  DesktopBridgeError,
   runBoundedCommand,
-  runConvexRelay,
+  runBoundedCommandEffect,
+  runConvexRelayEffect,
   writeStateFileIfConfigured,
   type ConvexClientOptionsLike,
   type ConvexRelayClient,
@@ -72,7 +75,15 @@ export type DesktopHostBridgeOutcome =
     }
   | HttpRelayOutcome
 
-export const runHttpLongPollRelay = async ({
+const formatHttpRelayError = (err: unknown): string =>
+  err instanceof Error ? err.message : String(err)
+
+const toHttpBridgeError = (err: unknown): DesktopBridgeError =>
+  err instanceof DesktopBridgeError
+    ? err
+    : new DesktopBridgeError({ message: formatHttpRelayError(err), cause: err })
+
+export const runHttpLongPollRelayEffect = ({
   opts,
   hostId,
   realRoots,
@@ -81,252 +92,285 @@ export const runHttpLongPollRelay = async ({
   runCommandImpl = runBoundedCommand,
   chatHistoryOpts = undefined,
   worktreeOpts = undefined
-}: RunHttpLongPollRelayOptions): Promise<HttpRelayOutcome> => {
-  const maxRuns = Math.max(1, Math.min(16, Number(opts.maxRuns) || computeDefaultMaxRuns()))
-  const collectCapabilities = createHostTelemetryCollector(realRoots, maxRuns, {
-    allowChatHistory: Boolean(opts.allowChatHistory),
-    hostId,
-    hostLabel: opts.label
-  })
-  const managedWorktreeRoot = resolveManagedWorktreeRoot(worktreeOpts)
-  const grantWorkspaceRoots = realRoots.includes(managedWorktreeRoot)
-    ? [...realRoots]
-    : [...realRoots, managedWorktreeRoot]
-  const admittedWorktreeRoots = new Set<string>()
-  await collectCapabilities.refreshLocalModels?.().catch(() => undefined)
-  const reg = await apiJson(
-    opts,
-    "POST",
-    "/api/desktop/hosts/register",
-    {
-      hostId,
-      label: opts.label,
-      hostname: os.hostname(),
-      platform: process.platform,
-      arch: process.arch,
-      generation,
-      workspaceRoots: grantWorkspaceRoots,
-      capabilities: collectCapabilities(0)
-    },
-    fetchImpl
-  )
-  const regBody = asObj(reg.body)
-  if (!reg.ok || !isObj(regBody["host"])) {
-    throw new Error(`registration failed (${reg.status}): ${JSON.stringify(reg.body)}`)
-  }
+}: RunHttpLongPollRelayOptions): Effect.Effect<HttpRelayOutcome, DesktopBridgeError> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const ctx = yield* Effect.context<never>()
+      const runFork = Effect.runForkWith(ctx)
 
-  const grantRes = await apiJson(
-    opts,
-    "POST",
-    `/api/desktop/hosts/${encodeURIComponent(hostId)}/grants`,
-    {
-      rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
-      workspaceRoots: grantWorkspaceRoots,
-      ttlSeconds: opts.ttlSeconds
-    },
-    fetchImpl
-  )
-  const grantBody = asObj(grantRes.body)
-  const rawGrant = grantBody["grant"]
-  if (!grantRes.ok || !isObj(rawGrant)) {
-    throw new Error(`grant issuance failed (${grantRes.status}): ${JSON.stringify(grantRes.body)}`)
-  }
-
-  const activeGrantId =
-    typeof rawGrant["id"] === "string" ? rawGrant["id"] : String(rawGrant["id"] ?? "")
-  const activeGrantEpoch = typeof rawGrant["epoch"] === "number" ? rawGrant["epoch"] : 0
-  let currentEpoch = activeGrantEpoch
-  let stopping = false
-  let lastHttpDiscoveredFingerprint = ""
-  let lastHttpDiscoveredAtMs = 0
-
-  // Passively sync local CLI provider discovery metadata in HTTP mode with fingerprint caching (non-fatal).
-  const syncDiscoveredLocalAccountsHttp = async (): Promise<void> => {
-    try {
-      const discovered = probeLocalProviderClis({
+      const maxRuns = Math.max(1, Math.min(16, Number(opts.maxRuns) || computeDefaultMaxRuns()))
+      const collectCapabilities = createHostTelemetryCollector(realRoots, maxRuns, {
+        allowChatHistory: Boolean(opts.allowChatHistory),
         hostId,
         hostLabel: opts.label
       })
-      const payloadAccounts = discovered.accounts.map((a) => ({
-        providerAccountId: a.providerAccountId,
-        provider: a.provider,
-        label: a.label,
-        identitySummary: a.identitySummary,
-        availableModels: a.availableModels,
-        status: a.status,
-        ...(a.statusDetail ? { statusDetail: a.statusDetail } : {})
-      }))
-      lastHttpDiscoveredAtMs = Date.now()
-      const fingerprint = JSON.stringify(payloadAccounts)
-      if (fingerprint === lastHttpDiscoveredFingerprint) return
-      const res = await apiJson(
-        opts,
-        "POST",
-        "/api/provider-accounts/local-discovered",
-        {
-          desktopHostId: hostId,
-          hostLabel: opts.label,
-          accounts: payloadAccounts
-        },
-        fetchImpl
-      )
-      if (res.ok) {
-        lastHttpDiscoveredFingerprint = fingerprint
-      }
-    } catch {
-      // Non-fatal: never block HTTP relay startup or polling if provider-accounts route is unavailable.
-    }
-  }
+      const managedWorktreeRoot = resolveManagedWorktreeRoot(worktreeOpts)
+      const grantWorkspaceRoots = realRoots.includes(managedWorktreeRoot)
+        ? [...realRoots]
+        : [...realRoots, managedWorktreeRoot]
+      const admittedWorktreeRoots = new Set<string>()
 
-  await syncDiscoveredLocalAccountsHttp()
+      const apiJsonEffect = (
+        method: string,
+        routePath: string,
+        body?: unknown
+      ): Effect.Effect<Awaited<ReturnType<typeof apiJson>>, DesktopBridgeError> =>
+        Effect.tryPromise({
+          try: () => apiJson(opts, method, routePath, body, fetchImpl),
+          catch: toHttpBridgeError
+        })
 
-  writeStateFileIfConfigured(opts, {
-    transport: "http",
-    hostId,
-    grantId: activeGrantId,
-    epoch: currentEpoch,
-    origin: opts.origin,
-    workspaceRoots: realRoots,
-    startedAtMs: Date.now()
-  })
-
-  console.log(
-    `[desktop-bridge] connected (http) origin=${opts.origin} host=${hostId.slice(0, 16)}… grant=${activeGrantId} epoch=${currentEpoch}`
-  )
-  console.log(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`)
-  if (opts.allowChatHistory) {
-    console.log(`[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`)
-  }
-
-  const shutdown = async (sig: string): Promise<void> => {
-    if (stopping) return
-    stopping = true
-    console.log(`\n[desktop-bridge] ${sig} received — revoking NIP-HOST grant and bumping epoch…`)
-    try {
-      await apiJson(
-        opts,
-        "POST",
-        `/api/desktop/hosts/${encodeURIComponent(hostId)}/revoke`,
-        { reason: `desktop-bridge shutdown (${sig})` },
-        fetchImpl
-      )
-    } catch {
-      // best-effort revoke on exit
-    }
-    process.exit(0)
-  }
-  const onSigInt = (): void => void shutdown("SIGINT")
-  const onSigTerm = (): void => void shutdown("SIGTERM")
-  process.on("SIGINT", onSigInt)
-  process.on("SIGTERM", onSigTerm)
-
-  let backoffMs = 1000
-  const discoveryResyncIntervalMs = Math.max(5_000, Number(opts.heartbeatMs) || 30_000)
-  try {
-    while (!stopping) {
-      if (!opts.once && Date.now() - lastHttpDiscoveredAtMs >= discoveryResyncIntervalMs) {
-        await syncDiscoveredLocalAccountsHttp()
-      }
-      try {
-        const poll = await apiJson(
-          opts,
-          "GET",
-          `/api/desktop/hosts/${encodeURIComponent(hostId)}/poll?waitMs=${opts.pollWaitMs}`,
-          undefined,
-          fetchImpl
-        )
-        if (!poll.ok) {
-          console.error(`[desktop-bridge] poll failed (${poll.status}):`, poll.body)
-          if (opts.once) break
-          await new Promise<void>((r) => setTimeout(r, backoffMs))
-          backoffMs = Math.min(15_000, backoffMs * 2)
-          continue
-        }
-        backoffMs = 1000
-
-        const pollBody = asObj(poll.body)
-        const polledEpoch = pollBody["epoch"]
-        if (typeof polledEpoch === "number" && polledEpoch > currentEpoch) {
-          console.log(
-            `[desktop-bridge] host epoch bumped remotely (${currentEpoch} -> ${polledEpoch}); local grant ${activeGrantId} revoked.`
+      if (collectCapabilities.refreshLocalModels) {
+        const refresh = collectCapabilities.refreshLocalModels
+        yield* Effect.tryPromise({
+          try: () => refresh(),
+          catch: (err) => formatHttpRelayError(err)
+        }).pipe(
+          Effect.asVoid,
+          Effect.catch((reason) =>
+            Effect.logDebug(`[desktop-bridge] refreshLocalModels ignored (http): ${reason}`)
           )
-          currentEpoch = polledEpoch
+        )
+      }
+
+      const reg = yield* apiJsonEffect("POST", "/api/desktop/hosts/register", {
+        hostId,
+        label: opts.label,
+        hostname: os.hostname(),
+        platform: process.platform,
+        arch: process.arch,
+        generation,
+        workspaceRoots: grantWorkspaceRoots,
+        capabilities: collectCapabilities(0)
+      })
+      const regBody = asObj(reg.body)
+      if (!reg.ok || !isObj(regBody["host"])) {
+        return yield* Effect.fail(
+          new DesktopBridgeError({
+            message: `registration failed (${reg.status}): ${JSON.stringify(reg.body)}`
+          })
+        )
+      }
+
+      const grantRes = yield* apiJsonEffect(
+        "POST",
+        `/api/desktop/hosts/${encodeURIComponent(hostId)}/grants`,
+        {
+          rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
+          workspaceRoots: grantWorkspaceRoots,
+          ttlSeconds: opts.ttlSeconds
+        }
+      )
+      const grantBody = asObj(grantRes.body)
+      const rawGrant = grantBody["grant"]
+      if (!grantRes.ok || !isObj(rawGrant)) {
+        return yield* Effect.fail(
+          new DesktopBridgeError({
+            message: `grant issuance failed (${grantRes.status}): ${JSON.stringify(grantRes.body)}`
+          })
+        )
+      }
+
+      const activeGrantId =
+        typeof rawGrant["id"] === "string" ? rawGrant["id"] : String(rawGrant["id"] ?? "")
+      const activeGrantEpoch = typeof rawGrant["epoch"] === "number" ? rawGrant["epoch"] : 0
+      let currentEpoch = activeGrantEpoch
+      let stopping = false
+      let lastHttpDiscoveredFingerprint = ""
+      let lastHttpDiscoveredAtMs = 0
+
+      // Passively sync local CLI provider discovery metadata in HTTP mode with fingerprint caching (non-fatal).
+      const syncDiscoveredLocalAccountsHttpEffect = (): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          const discovered = probeLocalProviderClis({
+            hostId,
+            hostLabel: opts.label
+          })
+          const payloadAccounts = discovered.accounts.map((a) => ({
+            providerAccountId: a.providerAccountId,
+            provider: a.provider,
+            label: a.label,
+            identitySummary: a.identitySummary,
+            availableModels: a.availableModels,
+            status: a.status,
+            ...(a.statusDetail ? { statusDetail: a.statusDetail } : {})
+          }))
+          lastHttpDiscoveredAtMs = yield* Clock.currentTimeMillis
+          const fingerprint = JSON.stringify(payloadAccounts)
+          if (fingerprint === lastHttpDiscoveredFingerprint) return
+          const res = yield* apiJsonEffect("POST", "/api/provider-accounts/local-discovered", {
+            desktopHostId: hostId,
+            hostLabel: opts.label,
+            accounts: payloadAccounts
+          })
+          if (res.ok) {
+            lastHttpDiscoveredFingerprint = fingerprint
+          }
+        }).pipe(
+          Effect.catch((err) =>
+            Effect.logDebug(
+              `[desktop-bridge] local-discovered sync skipped (http, non-fatal): ${formatHttpRelayError(err)}`
+            )
+          )
+        )
+
+      yield* syncDiscoveredLocalAccountsHttpEffect()
+
+      writeStateFileIfConfigured(opts, {
+        transport: "http",
+        hostId,
+        grantId: activeGrantId,
+        epoch: currentEpoch,
+        origin: opts.origin,
+        workspaceRoots: realRoots,
+        startedAtMs: yield* Clock.currentTimeMillis
+      })
+
+      yield* Effect.logInfo(
+        `[desktop-bridge] connected (http) origin=${opts.origin} host=${hostId.slice(0, 16)}… grant=${activeGrantId} epoch=${currentEpoch}`
+      )
+      yield* Effect.logInfo(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`)
+      if (opts.allowChatHistory) {
+        yield* Effect.logInfo(
+          `[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`
+        )
+      }
+
+      const shutdownEffect = (sig: string): Effect.Effect<void> =>
+        Effect.gen(function* () {
+          if (stopping) return
+          stopping = true
+          yield* Effect.logInfo(
+            `[desktop-bridge] ${sig} received — revoking NIP-HOST grant and bumping epoch…`
+          )
+          yield* apiJsonEffect("POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/revoke`, {
+            reason: `desktop-bridge shutdown (${sig})`
+          }).pipe(
+            Effect.asVoid,
+            Effect.catch((err) =>
+              Effect.logDebug(
+                `[desktop-bridge] best-effort HTTP revoke failed on exit: ${formatHttpRelayError(err)}`
+              )
+            )
+          )
+          process.exit(0)
+        })
+
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const onSigInt = (): void => {
+            runFork(shutdownEffect("SIGINT"))
+          }
+          const onSigTerm = (): void => {
+            runFork(shutdownEffect("SIGTERM"))
+          }
+          process.on("SIGINT", onSigInt)
+          process.on("SIGTERM", onSigTerm)
+          return { onSigInt, onSigTerm }
+        }),
+        ({ onSigInt, onSigTerm }) =>
+          Effect.sync(() => {
+            process.removeListener("SIGINT", onSigInt)
+            process.removeListener("SIGTERM", onSigTerm)
+          })
+      )
+
+      const postResultEffect = (
+        reqId: string,
+        body: unknown
+      ): Effect.Effect<Awaited<ReturnType<typeof apiJson>>, DesktopBridgeError> =>
+        apiJsonEffect(
+          "POST",
+          `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
+          body
+        )
+
+      let backoffMs = 1000
+      const discoveryResyncIntervalMs = Math.max(5_000, Number(opts.heartbeatMs) || 30_000)
+
+      while (!stopping) {
+        const nowMs = yield* Clock.currentTimeMillis
+        if (!opts.once && nowMs - lastHttpDiscoveredAtMs >= discoveryResyncIntervalMs) {
+          yield* syncDiscoveredLocalAccountsHttpEffect()
         }
 
-        const req = pollBody["request"]
-        if (!isObj(req)) {
-          if (opts.once) break
-          continue
-        }
+        const stepOutcome = yield* Effect.gen(function* () {
+          const poll = yield* apiJsonEffect(
+            "GET",
+            `/api/desktop/hosts/${encodeURIComponent(hostId)}/poll?waitMs=${opts.pollWaitMs}`
+          )
+          if (!poll.ok) {
+            yield* Effect.logError(
+              `[desktop-bridge] poll failed (${poll.status}): ${JSON.stringify(poll.body)}`
+            )
+            if (opts.once) return "stop" as const
+            yield* Effect.sleep(Duration.millis(backoffMs))
+            backoffMs = Math.min(15_000, backoffMs * 2)
+            return "continue" as const
+          }
+          backoffMs = 1000
 
-        const reqId =
-          typeof req["requestId"] === "string"
-            ? req["requestId"]
-            : String(req["requestId"] ?? "")
-        const reqCommand = typeof req["command"] === "string" ? req["command"] : ""
+          const pollBody = asObj(poll.body)
+          const polledEpoch = pollBody["epoch"]
+          if (typeof polledEpoch === "number" && polledEpoch > currentEpoch) {
+            yield* Effect.logInfo(
+              `[desktop-bridge] host epoch bumped remotely (${currentEpoch} -> ${polledEpoch}); local grant ${activeGrantId} revoked.`
+            )
+            currentEpoch = polledEpoch
+          }
 
-        // Independent desktop-side NIP-HOST + NIP-WS verification before executing anything
-        if (
-          req["grantId"] !== activeGrantId ||
-          req["epoch"] !== activeGrantEpoch ||
-          currentEpoch !== activeGrantEpoch
-        ) {
-          await apiJson(
-            opts,
-            "POST",
-            `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-            {
+          const req = pollBody["request"]
+          if (!isObj(req)) {
+            return opts.once ? ("stop" as const) : ("continue" as const)
+          }
+
+          const reqId =
+            typeof req["requestId"] === "string"
+              ? req["requestId"]
+              : String(req["requestId"] ?? "")
+          const reqCommand = typeof req["command"] === "string" ? req["command"] : ""
+
+          // Independent desktop-side NIP-HOST + NIP-WS verification before executing anything
+          if (
+            req["grantId"] !== activeGrantId ||
+            req["epoch"] !== activeGrantEpoch ||
+            currentEpoch !== activeGrantEpoch
+          ) {
+            yield* postResultEffect(reqId, {
               status: "refused",
               refusalCode: currentEpoch !== activeGrantEpoch ? "revoked" : "stale_epoch",
               error: "Desktop host refused request: grant or epoch mismatch."
-            },
-            fetchImpl
-          )
-          if (opts.once) break
-          continue
-        }
+            })
+            return opts.once ? ("stop" as const) : ("continue" as const)
+          }
 
-        // Intercept opt-in read-only __oa_chats__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
-        const chatsOutcome = executeDesktopChatsCommand(reqCommand, {
-          allowChatHistory: Boolean(opts.allowChatHistory),
-          chatHistoryOpts
-        })
-        if (chatsOutcome !== null) {
-          if (chatsOutcome.refused) {
-            console.warn(`[desktop-bridge] REFUSED ${chatsOutcome.refusalCode} req=${reqId}`)
-            const refRes = await apiJson(
-              opts,
-              "POST",
-              `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-              {
+          // Intercept opt-in read-only __oa_chats__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
+          const chatsOutcome = executeDesktopChatsCommand(reqCommand, {
+            allowChatHistory: Boolean(opts.allowChatHistory),
+            chatHistoryOpts
+          })
+          if (chatsOutcome !== null) {
+            if (chatsOutcome.refused) {
+              yield* Effect.logWarning(
+                `[desktop-bridge] REFUSED ${chatsOutcome.refusalCode} req=${reqId}`
+              )
+              const refRes = yield* postResultEffect(reqId, {
                 status: "refused",
                 refusalCode: chatsOutcome.refusalCode,
                 error: chatsOutcome.error
-              },
-              fetchImpl
-            )
-            if (!refRes.ok && refRes.status === 400) {
-              await apiJson(
-                opts,
-                "POST",
-                `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-                {
+              })
+              if (!refRes.ok && refRes.status === 400) {
+                yield* postResultEffect(reqId, {
                   status: "refused",
                   refusalCode: "forbidden",
                   error: chatsOutcome.error
-                },
-                fetchImpl
+                })
+              }
+            } else {
+              yield* Effect.logInfo(
+                `[desktop-bridge] CHATS (http) req=${reqId} exit=${String(chatsOutcome.exitCode)} duration=${chatsOutcome.durationMs}ms`
               )
-            }
-          } else {
-            console.log(
-              `[desktop-bridge] CHATS (http) req=${reqId} exit=${String(chatsOutcome.exitCode)} duration=${chatsOutcome.durationMs}ms`
-            )
-            await apiJson(
-              opts,
-              "POST",
-              `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-              {
+              yield* postResultEffect(reqId, {
                 status: chatsOutcome.status,
                 exitCode: chatsOutcome.exitCode,
                 signal: chatsOutcome.signal,
@@ -334,34 +378,31 @@ export const runHttpLongPollRelay = async ({
                 stderr: chatsOutcome.stderr,
                 truncated: chatsOutcome.truncated,
                 durationMs: chatsOutcome.durationMs
-              },
-              fetchImpl
-            )
+              })
+            }
+            return opts.once ? ("stop" as const) : ("continue" as const)
           }
-          if (opts.once) break
-          continue
-        }
 
-        // Intercept isolated per-thread __oa_worktree__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
-        const worktreeOutcome = await executeDesktopWorktreeCommand(reqCommand, {
-          realRoots,
-          ...(worktreeOpts !== undefined ? { worktreeOpts } : {}),
-          onAdmitWorktree: (wtRealPath: string) => {
-            admittedWorktreeRoots.add(wtRealPath)
-          },
-          onRevokeWorktree: (wtRealPath: string) => {
-            admittedWorktreeRoots.delete(wtRealPath)
-          }
-        })
-        if (worktreeOutcome !== null) {
-          console.log(
-            `[desktop-bridge] WORKTREE (http) req=${reqId} exit=${String(worktreeOutcome.exitCode)} duration=${worktreeOutcome.durationMs}ms`
-          )
-          await apiJson(
-            opts,
-            "POST",
-            `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-            {
+          // Intercept isolated per-thread __oa_worktree__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
+          const worktreeOutcome = yield* Effect.tryPromise({
+            try: () =>
+              executeDesktopWorktreeCommand(reqCommand, {
+                realRoots,
+                ...(worktreeOpts !== undefined ? { worktreeOpts } : {}),
+                onAdmitWorktree: (wtRealPath: string) => {
+                  admittedWorktreeRoots.add(wtRealPath)
+                },
+                onRevokeWorktree: (wtRealPath: string) => {
+                  admittedWorktreeRoots.delete(wtRealPath)
+                }
+              }),
+            catch: toHttpBridgeError
+          })
+          if (worktreeOutcome !== null) {
+            yield* Effect.logInfo(
+              `[desktop-bridge] WORKTREE (http) req=${reqId} exit=${String(worktreeOutcome.exitCode)} duration=${worktreeOutcome.durationMs}ms`
+            )
+            yield* postResultEffect(reqId, {
               status: worktreeOutcome.status,
               exitCode: worktreeOutcome.exitCode,
               signal: worktreeOutcome.signal,
@@ -369,28 +410,25 @@ export const runHttpLongPollRelay = async ({
               stderr: worktreeOutcome.stderr,
               truncated: worktreeOutcome.truncated,
               durationMs: worktreeOutcome.durationMs
-            },
-            fetchImpl
-          )
-          if (opts.once) break
-          continue
-        }
+            })
+            return opts.once ? ("stop" as const) : ("continue" as const)
+          }
 
-        // Intercept read-only __oa_workspace__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
-        const workspaceOutcome = await executeDesktopWorkspaceCommand(reqCommand, {
-          realRoots: [...realRoots],
-          admittedWorktreeRoots: Array.from(admittedWorktreeRoots),
-          ...(worktreeOpts !== undefined ? { worktreeOpts } : {})
-        })
-        if (workspaceOutcome !== null) {
-          console.log(
-            `[desktop-bridge] WORKSPACE (http) req=${reqId} exit=${String(workspaceOutcome.exitCode)} duration=${workspaceOutcome.durationMs}ms`
-          )
-          await apiJson(
-            opts,
-            "POST",
-            `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-            {
+          // Intercept read-only __oa_workspace__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
+          const workspaceOutcome = yield* Effect.tryPromise({
+            try: () =>
+              executeDesktopWorkspaceCommand(reqCommand, {
+                realRoots: [...realRoots],
+                admittedWorktreeRoots: Array.from(admittedWorktreeRoots),
+                ...(worktreeOpts !== undefined ? { worktreeOpts } : {})
+              }),
+            catch: toHttpBridgeError
+          })
+          if (workspaceOutcome !== null) {
+            yield* Effect.logInfo(
+              `[desktop-bridge] WORKSPACE (http) req=${reqId} exit=${String(workspaceOutcome.exitCode)} duration=${workspaceOutcome.durationMs}ms`
+            )
+            yield* postResultEffect(reqId, {
               status: workspaceOutcome.status,
               exitCode: workspaceOutcome.exitCode,
               signal: workspaceOutcome.signal,
@@ -398,31 +436,28 @@ export const runHttpLongPollRelay = async ({
               stderr: workspaceOutcome.stderr,
               truncated: workspaceOutcome.truncated,
               durationMs: workspaceOutcome.durationMs
-            },
-            fetchImpl
-          )
-          if (opts.once) break
-          continue
-        }
-
-        // Intercept Cloud ↔ Local __oa_handoff__ git snapshot/apply commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
-        const handoffOutcome = await executeDesktopHandoffCommand(reqCommand, {
-          realRoots,
-          admittedWorktreeRoots,
-          ...(worktreeOpts !== undefined ? { worktreeOpts } : {}),
-          onAdmitWorktree: (wtRealPath: string) => {
-            admittedWorktreeRoots.add(wtRealPath)
+            })
+            return opts.once ? ("stop" as const) : ("continue" as const)
           }
-        })
-        if (handoffOutcome !== null) {
-          console.log(
-            `[desktop-bridge] HANDOFF (http) req=${reqId} exit=${String(handoffOutcome.exitCode)} duration=${handoffOutcome.durationMs}ms`
-          )
-          await apiJson(
-            opts,
-            "POST",
-            `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-            {
+
+          // Intercept Cloud ↔ Local __oa_handoff__ git snapshot/apply commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
+          const handoffOutcome = yield* Effect.tryPromise({
+            try: () =>
+              executeDesktopHandoffCommand(reqCommand, {
+                realRoots,
+                admittedWorktreeRoots,
+                ...(worktreeOpts !== undefined ? { worktreeOpts } : {}),
+                onAdmitWorktree: (wtRealPath: string) => {
+                  admittedWorktreeRoots.add(wtRealPath)
+                }
+              }),
+            catch: toHttpBridgeError
+          })
+          if (handoffOutcome !== null) {
+            yield* Effect.logInfo(
+              `[desktop-bridge] HANDOFF (http) req=${reqId} exit=${String(handoffOutcome.exitCode)} duration=${handoffOutcome.durationMs}ms`
+            )
+            yield* postResultEffect(reqId, {
               status: handoffOutcome.status,
               exitCode: handoffOutcome.exitCode,
               signal: handoffOutcome.signal,
@@ -430,24 +465,20 @@ export const runHttpLongPollRelay = async ({
               stderr: handoffOutcome.stderr,
               truncated: handoffOutcome.truncated,
               durationMs: handoffOutcome.durationMs
-            },
-            fetchImpl
-          )
-          if (opts.once) break
-          continue
-        }
+            })
+            return opts.once ? ("stop" as const) : ("continue" as const)
+          }
 
-        // Intercept loopback-only __oa_preview__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn (#35)
-        const previewOutcome = await executeDesktopPreviewCommand(reqCommand, { fetchImpl })
-        if (previewOutcome !== null) {
-          console.log(
-            `[desktop-bridge] PREVIEW (http) req=${reqId} exit=${String(previewOutcome.exitCode)} duration=${previewOutcome.durationMs}ms`
-          )
-          await apiJson(
-            opts,
-            "POST",
-            `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-            {
+          // Intercept loopback-only __oa_preview__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn (#35)
+          const previewOutcome = yield* Effect.tryPromise({
+            try: () => executeDesktopPreviewCommand(reqCommand, { fetchImpl }),
+            catch: toHttpBridgeError
+          })
+          if (previewOutcome !== null) {
+            yield* Effect.logInfo(
+              `[desktop-bridge] PREVIEW (http) req=${reqId} exit=${String(previewOutcome.exitCode)} duration=${previewOutcome.durationMs}ms`
+            )
+            yield* postResultEffect(reqId, {
               status: previewOutcome.status,
               exitCode: previewOutcome.exitCode,
               signal: previewOutcome.signal,
@@ -455,24 +486,20 @@ export const runHttpLongPollRelay = async ({
               stderr: previewOutcome.stderr,
               truncated: previewOutcome.truncated,
               durationMs: previewOutcome.durationMs
-            },
-            fetchImpl
-          )
-          if (opts.once) break
-          continue
-        }
+            })
+            return opts.once ? ("stop" as const) : ("continue" as const)
+          }
 
-        // Intercept managed ACP Registry install/probe __oa_acp_runtime__ commands strictly in-process (#44)
-        const acpRuntimeOutcome = await executeDesktopAcpRuntimeCommand(reqCommand, { fetchImpl })
-        if (acpRuntimeOutcome !== null) {
-          console.log(
-            `[desktop-bridge] ACP_RUNTIME (http) req=${reqId} exit=${String(acpRuntimeOutcome.exitCode)} duration=${acpRuntimeOutcome.durationMs}ms`
-          )
-          await apiJson(
-            opts,
-            "POST",
-            `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-            {
+          // Intercept managed ACP Registry install/probe __oa_acp_runtime__ commands strictly in-process (#44)
+          const acpRuntimeOutcome = yield* Effect.tryPromise({
+            try: () => executeDesktopAcpRuntimeCommand(reqCommand, { fetchImpl }),
+            catch: toHttpBridgeError
+          })
+          if (acpRuntimeOutcome !== null) {
+            yield* Effect.logInfo(
+              `[desktop-bridge] ACP_RUNTIME (http) req=${reqId} exit=${String(acpRuntimeOutcome.exitCode)} duration=${acpRuntimeOutcome.durationMs}ms`
+            )
+            yield* postResultEffect(reqId, {
               status: acpRuntimeOutcome.status,
               exitCode: acpRuntimeOutcome.exitCode,
               signal: acpRuntimeOutcome.signal,
@@ -480,49 +507,40 @@ export const runHttpLongPollRelay = async ({
               stderr: acpRuntimeOutcome.stderr,
               truncated: acpRuntimeOutcome.truncated,
               durationMs: acpRuntimeOutcome.durationMs
-            },
-            fetchImpl
-          )
-          if (opts.once) break
-          continue
-        }
+            })
+            return opts.once ? ("stop" as const) : ("continue" as const)
+          }
 
-        // Intercept multi-provider local __oa_provider_turn__ commands strictly in-process BEFORE shell spawn (#28)
-        const providerTurnOutcome = await executeDesktopProviderTurnCommand(reqCommand, {
-          realRoots,
-          admittedWorktreeRoots,
-          ...(worktreeOpts !== undefined ? { worktreeOpts } : {}),
-          onAdmitWorktree: (wtRealPath: string) => {
-            admittedWorktreeRoots.add(wtRealPath)
-          },
-          onRevokeWorktree: (wtRealPath: string) => {
-            admittedWorktreeRoots.delete(wtRealPath)
-          },
-          bridgeOpts: opts,
-          fetchImpl
-        })
-        if (providerTurnOutcome !== null) {
-          if (providerTurnOutcome.refused) {
-            await apiJson(
-              opts,
-              "POST",
-              `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-              {
+          // Intercept multi-provider local __oa_provider_turn__ commands strictly in-process BEFORE shell spawn (#28)
+          const providerTurnOutcome = yield* Effect.tryPromise({
+            try: () =>
+              executeDesktopProviderTurnCommand(reqCommand, {
+                realRoots,
+                admittedWorktreeRoots,
+                ...(worktreeOpts !== undefined ? { worktreeOpts } : {}),
+                onAdmitWorktree: (wtRealPath: string) => {
+                  admittedWorktreeRoots.add(wtRealPath)
+                },
+                onRevokeWorktree: (wtRealPath: string) => {
+                  admittedWorktreeRoots.delete(wtRealPath)
+                },
+                bridgeOpts: opts,
+                fetchImpl
+              }),
+            catch: toHttpBridgeError
+          })
+          if (providerTurnOutcome !== null) {
+            if (providerTurnOutcome.refused) {
+              yield* postResultEffect(reqId, {
                 status: "refused",
                 refusalCode: providerTurnOutcome.refusalCode || "forbidden",
                 error: providerTurnOutcome.error || "Refused local provider turn."
-              },
-              fetchImpl
-            )
-          } else {
-            console.log(
-              `[desktop-bridge] PROVIDER_TURN (http) req=${reqId} exit=${String(providerTurnOutcome.exitCode)} duration=${providerTurnOutcome.durationMs}ms`
-            )
-            await apiJson(
-              opts,
-              "POST",
-              `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-              {
+              })
+            } else {
+              yield* Effect.logInfo(
+                `[desktop-bridge] PROVIDER_TURN (http) req=${reqId} exit=${String(providerTurnOutcome.exitCode)} duration=${providerTurnOutcome.durationMs}ms`
+              )
+              yield* postResultEffect(reqId, {
                 status: providerTurnOutcome.status,
                 exitCode: providerTurnOutcome.exitCode,
                 signal: providerTurnOutcome.signal,
@@ -530,144 +548,158 @@ export const runHttpLongPollRelay = async ({
                 stderr: providerTurnOutcome.stderr,
                 truncated: providerTurnOutcome.truncated,
                 durationMs: providerTurnOutcome.durationMs
-              },
-              fetchImpl
-            )
+              })
+            }
+            return opts.once ? ("stop" as const) : ("continue" as const)
           }
-          if (opts.once) break
-          continue
-        }
 
-        const effectiveRoots =
-          admittedWorktreeRoots.size > 0 ? [...realRoots, ...admittedWorktreeRoots] : realRoots
-        const rawReqCwd = req["cwd"]
-        const pathCheck =
-          typeof rawReqCwd === "string"
-            ? isRealPathAllowed(rawReqCwd, effectiveRoots)
-            : { ok: false, realTarget: "" }
-        if (!pathCheck.ok) {
-          console.warn(
-            `[desktop-bridge] REFUSED outside_workspace req=${reqId} cwd=${String(rawReqCwd ?? "")}`
-          )
-          await apiJson(
-            opts,
-            "POST",
-            `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-            {
+          const effectiveRoots =
+            admittedWorktreeRoots.size > 0 ? [...realRoots, ...admittedWorktreeRoots] : realRoots
+          const rawReqCwd = req["cwd"]
+          const pathCheck =
+            typeof rawReqCwd === "string"
+              ? isRealPathAllowed(rawReqCwd, effectiveRoots)
+              : { ok: false, realTarget: "" }
+          if (!pathCheck.ok) {
+            yield* Effect.logWarning(
+              `[desktop-bridge] REFUSED outside_workspace req=${reqId} cwd=${String(rawReqCwd ?? "")}`
+            )
+            yield* postResultEffect(reqId, {
               status: "refused",
               refusalCode: "outside_workspace",
               error: `Desktop host refused cwd outside admitted NIP-WS workspace roots: ${String(rawReqCwd ?? "")}`
-            },
-            fetchImpl
+            })
+            return opts.once ? ("stop" as const) : ("continue" as const)
+          }
+
+          const reqTimeoutMs =
+            typeof req["timeoutMs"] === "number" && req["timeoutMs"] > 0 ? req["timeoutMs"] : 60_000
+
+          yield* Effect.logInfo(
+            `[desktop-bridge] EXEC req=${reqId} cwd=${pathCheck.realTarget} cmd=${reqCommand.slice(0, 120)}`
           )
-          if (opts.once) break
-          continue
-        }
+          const result =
+            runCommandImpl === runBoundedCommand
+              ? yield* runBoundedCommandEffect(
+                  reqCommand,
+                  pathCheck.realTarget,
+                  reqTimeoutMs,
+                  MAX_OUTPUT_BYTES
+                )
+              : yield* Effect.tryPromise({
+                  try: () =>
+                    runCommandImpl(
+                      reqCommand,
+                      pathCheck.realTarget,
+                      reqTimeoutMs,
+                      MAX_OUTPUT_BYTES
+                    ),
+                  catch: toHttpBridgeError
+                })
+          yield* Effect.logInfo(
+            `[desktop-bridge] DONE req=${reqId} status=${result.status} exit=${String(result.exitCode)} duration=${result.durationMs}ms`
+          )
+          const httpResult =
+            result.status === "timeout" ? { ...result, status: "failed" as const } : result
+          yield* postResultEffect(reqId, httpResult)
+          return opts.once ? ("stop" as const) : ("continue" as const)
+        }).pipe(
+          Effect.catch((err) =>
+            Effect.gen(function* () {
+              if (stopping) return "stop" as const
+              yield* Effect.logError(
+                `[desktop-bridge] poll loop error: ${formatHttpRelayError(err)}`
+              )
+              if (opts.once) return "stop" as const
+              yield* Effect.sleep(Duration.millis(backoffMs))
+              backoffMs = Math.min(15_000, backoffMs * 2)
+              return "continue" as const
+            })
+          )
+        )
 
-        const reqTimeoutMs =
-          typeof req["timeoutMs"] === "number" && req["timeoutMs"] > 0 ? req["timeoutMs"] : 60_000
-
-        console.log(
-          `[desktop-bridge] EXEC req=${reqId} cwd=${pathCheck.realTarget} cmd=${reqCommand.slice(0, 120)}`
-        )
-        const result = await runCommandImpl(
-          reqCommand,
-          pathCheck.realTarget,
-          reqTimeoutMs,
-          MAX_OUTPUT_BYTES
-        )
-        console.log(
-          `[desktop-bridge] DONE req=${reqId} status=${result.status} exit=${String(result.exitCode)} duration=${result.durationMs}ms`
-        )
-        const httpResult =
-          result.status === "timeout" ? { ...result, status: "failed" as const } : result
-        await apiJson(
-          opts,
-          "POST",
-          `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-          httpResult,
-          fetchImpl
-        )
-        if (opts.once) break
-      } catch (err: unknown) {
-        if (stopping) break
-        console.error(
-          `[desktop-bridge] poll loop error:`,
-          err instanceof Error ? err.message : String(err)
-        )
-        if (opts.once) break
-        await new Promise<void>((r) => setTimeout(r, backoffMs))
-        backoffMs = Math.min(15_000, backoffMs * 2)
+        if (stepOutcome === "stop") break
       }
-    }
-  } finally {
-    process.removeListener("SIGINT", onSigInt)
-    process.removeListener("SIGTERM", onSigTerm)
-  }
 
-  return { transport: "http" as const, hostId, grantId: activeGrantId, epoch: currentEpoch }
-}
+      return { transport: "http" as const, hostId, grantId: activeGrantId, epoch: currentEpoch }
+    })
+  )
 
-export const startDesktopHostBridge = async <TFnRef = unknown>(
+export const runHttpLongPollRelay = (
+  options: RunHttpLongPollRelayOptions
+): Promise<HttpRelayOutcome> => Effect.runPromise(runHttpLongPollRelayEffect(options))
+
+export const startDesktopHostBridgeEffect = <TFnRef = unknown>(
   opts: DesktopBridgeParsedArgs,
   deps: StartDesktopHostBridgeDeps<TFnRef> = {}
-): Promise<DesktopHostBridgeOutcome> => {
-  const fetchImpl = deps.fetchImpl || fetch
-  const runCommandImpl = deps.runCommandImpl || runBoundedCommand
-  const hostId = resolveHostId(opts.hostId)
-  const realRoots = resolveRealWorkspaces(opts.workspaces)
-  const generation = Math.floor(Date.now() / 1000)
+): Effect.Effect<DesktopHostBridgeOutcome, DesktopBridgeError> =>
+  Effect.gen(function* () {
+    const fetchImpl = deps.fetchImpl || fetch
+    const runCommandImpl = deps.runCommandImpl || runBoundedCommand
+    const hostId = resolveHostId(opts.hostId)
+    const realRoots = resolveRealWorkspaces(opts.workspaces)
+    const generation = Math.floor((yield* Clock.currentTimeMillis) / 1000)
 
-  if (!opts.httpOnly) {
-    const syncAuth = await acquireSyncToken(opts, fetchImpl)
-    if (
-      syncAuth.ok &&
-      typeof syncAuth.token === "string" &&
-      typeof syncAuth.convexUrl === "string"
-    ) {
-      const convexOutcome = await runConvexRelay({
-        opts,
-        syncAuth: {
-          token: syncAuth.token,
-          expiresAtMs:
-            typeof syncAuth.expiresAtMs === "number"
-              ? syncAuth.expiresAtMs
-              : Date.now() + 9 * 60_000,
-          convexUrl: syncAuth.convexUrl,
-          ...(typeof syncAuth.accountId === "string" ? { accountId: syncAuth.accountId } : {}),
-          ...(typeof syncAuth.sid === "string" ? { sid: syncAuth.sid } : {})
-        },
-        hostId,
-        realRoots,
-        generation,
-        fetchImpl,
-        createClientImpl: deps.createClientImpl || null,
-        makeFunctionRefImpl: deps.makeFunctionRefImpl || null,
-        runCommandImpl,
-        chatHistoryOpts: deps.chatHistoryOpts,
-        worktreeOpts: deps.worktreeOpts
+    if (!opts.httpOnly) {
+      const syncAuth = yield* Effect.tryPromise({
+        try: () => acquireSyncToken(opts, fetchImpl),
+        catch: toHttpBridgeError
       })
-      if (convexOutcome.started) {
-        return { transport: "convex" as const, ...convexOutcome }
+      if (
+        syncAuth.ok &&
+        typeof syncAuth.token === "string" &&
+        typeof syncAuth.convexUrl === "string"
+      ) {
+        const nowMs = yield* Clock.currentTimeMillis
+        const convexOutcome = yield* runConvexRelayEffect({
+          opts,
+          syncAuth: {
+            token: syncAuth.token,
+            expiresAtMs:
+              typeof syncAuth.expiresAtMs === "number"
+                ? syncAuth.expiresAtMs
+                : nowMs + 9 * 60_000,
+            convexUrl: syncAuth.convexUrl,
+            ...(typeof syncAuth.accountId === "string" ? { accountId: syncAuth.accountId } : {}),
+            ...(typeof syncAuth.sid === "string" ? { sid: syncAuth.sid } : {})
+          },
+          hostId,
+          realRoots,
+          generation,
+          fetchImpl,
+          createClientImpl: deps.createClientImpl || null,
+          makeFunctionRefImpl: deps.makeFunctionRefImpl || null,
+          runCommandImpl,
+          chatHistoryOpts: deps.chatHistoryOpts,
+          worktreeOpts: deps.worktreeOpts
+        })
+        if (convexOutcome.started) {
+          return { transport: "convex" as const, ...convexOutcome }
+        }
+        yield* Effect.logInfo(
+          `[desktop-bridge] Convex reactive relay unavailable (${convexOutcome.reason}); falling back to HTTP long-poll.`
+        )
+      } else if (!syncAuth.ok && syncAuth.reason !== "http_only_requested") {
+        yield* Effect.logInfo(
+          `[desktop-bridge] sync-token did not return Convex endpoint (${syncAuth.reason}); falling back to HTTP long-poll.`
+        )
       }
-      console.log(
-        `[desktop-bridge] Convex reactive relay unavailable (${convexOutcome.reason}); falling back to HTTP long-poll.`
-      )
-    } else if (!syncAuth.ok && syncAuth.reason !== "http_only_requested") {
-      console.log(
-        `[desktop-bridge] sync-token did not return Convex endpoint (${syncAuth.reason}); falling back to HTTP long-poll.`
-      )
     }
-  }
 
-  return await runHttpLongPollRelay({
-    opts,
-    hostId,
-    realRoots,
-    generation,
-    fetchImpl,
-    runCommandImpl,
-    chatHistoryOpts: deps.chatHistoryOpts,
-    worktreeOpts: deps.worktreeOpts
+    return yield* runHttpLongPollRelayEffect({
+      opts,
+      hostId,
+      realRoots,
+      generation,
+      fetchImpl,
+      runCommandImpl,
+      chatHistoryOpts: deps.chatHistoryOpts,
+      worktreeOpts: deps.worktreeOpts
+    })
   })
-}
+
+export const startDesktopHostBridge = <TFnRef = unknown>(
+  opts: DesktopBridgeParsedArgs,
+  deps: StartDesktopHostBridgeDeps<TFnRef> = {}
+): Promise<DesktopHostBridgeOutcome> =>
+  Effect.runPromise(startDesktopHostBridgeEffect(opts, deps))
