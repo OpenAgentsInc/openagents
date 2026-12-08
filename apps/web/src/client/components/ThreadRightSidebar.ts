@@ -3,13 +3,22 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
-import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
+import { ChatMessage } from "@openagentsinc/shared/wire.ts"
+import {
+  RsiChatInfoLoopSnapshot,
+  RsiChatInfoSection,
+  sanitizeRsiActionHref
+} from "@openagentsinc/ui/rsi"
 import {
   ChatInfoSidebar,
   type ChatInfoConnectorItem,
   type ChatInfoFileItem,
   type ChatInfoInlinePreview
 } from "@openagentsinc/ui/workbench"
+import {
+  deriveConversationRsiLoopSnapshot,
+  extractRsiLoopFromSessionSnapshotJson
+} from "./rsiSidebarBridge.ts"
 
 export const ThreadRightSidebarOutputItem = Schema.Struct({
   id: Schema.String,
@@ -49,7 +58,9 @@ export const ThreadRightSidebarProps = Schema.Struct({
   modelLabel: Schema.optional(Schema.NullOr(Schema.String)),
   modeLabel: Schema.optional(Schema.NullOr(Schema.String)),
   isMobile: Schema.optional(Schema.Boolean),
-  messageOutputs: Schema.Array(ThreadRightSidebarOutputItem)
+  messageOutputs: Schema.Array(ThreadRightSidebarOutputItem),
+  rsiLoop: Schema.optional(Schema.NullOr(RsiChatInfoLoopSnapshot)),
+  messages: Schema.optional(Schema.Array(ChatMessage))
 })
 export type ThreadRightSidebarProps = typeof ThreadRightSidebarProps.Type
 
@@ -61,7 +72,8 @@ const RailTelemetryResult = Schema.Struct({
   changedFileCount: Schema.Number,
   gitBranch: Schema.NullOr(Schema.String),
   prUrl: Schema.NullOr(Schema.String),
-  prNumber: Schema.NullOr(Schema.Number)
+  prNumber: Schema.NullOr(Schema.Number),
+  rsiLoop: Schema.NullOr(RsiChatInfoLoopSnapshot)
 })
 type RailTelemetryResult = typeof RailTelemetryResult.Type
 
@@ -90,7 +102,10 @@ const ThreadRightSidebarModel = Schema.Struct({
   gitBranch: Schema.NullOr(Schema.String),
   prUrl: Schema.NullOr(Schema.String),
   prNumber: Schema.NullOr(Schema.Number),
-  preview: Schema.NullOr(InlinePreviewState)
+  preview: Schema.NullOr(InlinePreviewState),
+  rsiLoop: Schema.NullOr(RsiChatInfoLoopSnapshot),
+  rsiOutputsExpanded: Schema.Boolean,
+  rsiStatusOverride: Schema.NullOr(Schema.Literals(["active", "paused_user"]))
 })
 
 const ThreadRightSidebarMessage = UiSchema.TaggedEnum({
@@ -110,14 +125,19 @@ const ThreadRightSidebarMessage = UiSchema.TaggedEnum({
   },
   SwitchedPreviewMode: { mode: Schema.Literals(["diff", "file"]) },
   ClosedPreview: {},
-  SettledFilePreview: {
-    path: Schema.String,
-    ok: Schema.Boolean,
-    content: Schema.NullOr(Schema.String),
-    truncated: Schema.Boolean,
-    error: Schema.NullOr(Schema.String)
-  }
-})
+    SettledFilePreview: {
+      path: Schema.String,
+      ok: Schema.Boolean,
+      content: Schema.NullOr(Schema.String),
+      truncated: Schema.Boolean,
+      error: Schema.NullOr(Schema.String)
+    },
+    ToggledRsiOutputs: {},
+    ToggledRsiPause: {
+      action: Schema.Literals(["pause", "resume"]),
+      loopId: Schema.String
+    }
+  })
 type ThreadRightSidebarMessage = typeof ThreadRightSidebarMessage.Type
 
 export const ThreadRightSidebarEvents = UiSchema.TaggedEnum({
@@ -266,6 +286,7 @@ const LoadRailTelemetryCmd = Command.make(
       let gitBranch: string | null = null
       let prUrl: string | null = null
       let prNumber: number | null = null
+      let rsiLoop: RsiChatInfoLoopSnapshot | null = null
 
       const tasks: Array<Promise<void>> = []
 
@@ -403,6 +424,26 @@ const LoadRailTelemetryCmd = Command.make(
             } catch {
               // silently degrade
             }
+          })(),
+          (async () => {
+            const res = await defaultApiHttpBoundary
+              .fetch(`/api/sessions/${encodeURIComponent(sessionId)}/snapshot`, {
+                credentials: "same-origin",
+                cache: "no-store",
+                timeoutMs: 10_000
+              })
+              .then(
+                (r) => r,
+                (err: unknown) => (err ? null : null)
+              )
+            if (!res || !res.ok) return
+            const rawText = await res.text().then(
+              (t) => t,
+              (err: unknown) => (err ? "" : "")
+            )
+            if (rawText.length > 0) {
+              rsiLoop = extractRsiLoopFromSessionSnapshotJson(rawText)
+            }
           })()
         )
       }
@@ -417,7 +458,8 @@ const LoadRailTelemetryCmd = Command.make(
           changedFileCount,
           gitBranch,
           prUrl,
-          prNumber
+          prNumber,
+          rsiLoop
         }
       })
     })
@@ -500,7 +542,10 @@ export const ThreadRightSidebar = Html.component({
     gitBranch: null,
     prUrl: null,
     prNumber: null,
-    preview: null
+    preview: null,
+    rsiLoop: null,
+    rsiOutputsExpanded: true,
+    rsiStatusOverride: null
   }),
 
   subscriptions: ({ props, model }) => {
@@ -538,7 +583,8 @@ export const ThreadRightSidebar = Html.component({
         changedFileCount: result.changedFileCount,
         gitBranch: result.gitBranch,
         prUrl: result.prUrl,
-        prNumber: result.prNumber
+        prNumber: result.prNumber,
+        rsiLoop: result.rsiLoop
       }),
 
     ToggledConnectors: ($) => $.evolve({ connectorsOpen: !$.model.connectorsOpen }),
@@ -638,7 +684,15 @@ export const ThreadRightSidebar = Html.component({
           error: ok ? null : error
         }
       })
-    }
+    },
+
+    ToggledRsiOutputs: ($) =>
+      $.evolve({ rsiOutputsExpanded: !$.model.rsiOutputsExpanded }),
+
+    ToggledRsiPause: ($, { action }) =>
+      $.evolve({
+        rsiStatusOverride: action === "pause" ? ("paused_user" as const) : ("active" as const)
+      })
   },
 
   view: (h, model) => {
@@ -724,6 +778,35 @@ export const ThreadRightSidebar = Html.component({
       props.running ||
       (props.environmentName.trim().length > 0 && props.environmentName.trim() !== "Default")
 
+    const propRsiLoop = deriveConversationRsiLoopSnapshot({
+      ...(props.rsiLoop !== undefined ? { rsiLoop: props.rsiLoop } : {}),
+      ...(props.messages !== undefined ? { messages: props.messages } : {})
+    })
+    const baseRsiLoop =
+      props.rsiLoop !== undefined ? props.rsiLoop : (propRsiLoop ?? model.rsiLoop)
+    const effectiveRsiLoop =
+      baseRsiLoop !== null && model.rsiStatusOverride !== null
+        ? { ...baseRsiLoop, status: model.rsiStatusOverride }
+        : baseRsiLoop
+    const rsiSectionSlot = RsiChatInfoSection(h, {
+      loop: effectiveRsiLoop,
+      outputsExpanded: model.rsiOutputsExpanded,
+      onToggleOutputs: () => ThreadRightSidebarMessage.ToggledRsiOutputs(),
+      onTogglePause: (nextAction, loopId) =>
+        ThreadRightSidebarMessage.ToggledRsiPause({ action: nextAction, loopId }),
+      onOpenArtifact: (item) => {
+        const safeHref = sanitizeRsiActionHref(item.href)
+        if (safeHref !== undefined) {
+          return ThreadRightSidebarMessage.ClickedOpenPrUrl({ url: safeHref })
+        }
+        return ThreadRightSidebarMessage.SelectedOutputItem({
+          path: item.label,
+          name: item.label,
+          source: "message"
+        })
+      }
+    })
+
     return ChatInfoSidebar(h, {
       testId: "thread-right-sidebar",
       ariaLabel: "Chat info",
@@ -788,7 +871,8 @@ export const ThreadRightSidebar = Html.component({
       connectors: connectorItems,
       connectorsOpen: model.connectorsOpen,
       onToggleConnectors: ThreadRightSidebarMessage.ToggledConnectors(),
-      onConnectTools: ThreadRightSidebarMessage.ClickedOpenSettings()
+      onConnectTools: ThreadRightSidebarMessage.ClickedOpenSettings(),
+      extraSections: [rsiSectionSlot]
     })
   }
 })

@@ -28,6 +28,7 @@
     "./workbench": "./src/workbench/index.ts",
     "./desktop-kit": "./src/desktop-kit/index.ts",
     "./voice": "./src/voice/index.ts",
+    "./rsi": "./src/RsiLoopPrimitives.ts",
     "./slots": "./src/slots/SlotRegistry.ts",
     "./showcase": "./src/showcase/index.ts",
     "./library": "./src/library/index.ts",

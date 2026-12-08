@@ -23,6 +23,7 @@ export type AgentPlaybookSlug =
   | "mcp-and-handoff"
   | "slack"
   | "cloud"
+  | "rsi"
 
 export interface AgentPlaybookEntry {
   readonly slug: AgentPlaybookSlug
@@ -385,6 +386,97 @@ Confirm \`oa-desktop hosts --json\` returns \`200\` with the user's connected ho
 Back to router: [\`${o}/AGENTS.md\`](${o}/AGENTS.md)
 `
     }
+  },
+  {
+    slug: "rsi",
+    path: "/agents/rsi.md",
+    title: "Recursive Self-Improvement as a Service (OpenAgents RSI)",
+    summary:
+      "Synthesize sealed Dev/Confirm/Vault benchmarks (`T1-T6`), run Day-Zero calibration, launch USD-capped `openagents.rsi.*` loops, and inspect promoted wins.",
+    body: (origin) => {
+      const o = cleanOrigin(origin)
+      return `# Recursive Self-Improvement as a Service (OpenAgents RSI)
+
+Run calibrated 5-rung autonomous hillclimbing loops across repositories, coding agents, support/ops playbooks, company operators, browser workflows, and sovereign Psionic LoRAs, metered strictly in Cloud USD Credits (\`1 USD = 1_000_000\` USD-micros).
+
+## Safety & Spend Rules
+- **USD credits only:** All RSI budgets, cycle estimates, and ledgers use Cloud USD Credits (\`monthly_cap_usd_micros\`) with a protected \`$5.00\` (\`5000000\` USD-micros) account reserve floor kept untouched for interactive chat.
+- **Confirm before paid shifts:** Present the Day-Zero calibration receipt and monthly USD cap before arming \`openagents.rsi.start\`.
+- **Sealed holdouts & zero raw secrets:** Never read \`Confirm\` or \`Vault\` holdout splits from \`proposer\` or \`explorer\` principals (\`403 Forbidden\`), and never inject raw GitHub/API tokens into candidate sandboxes.
+
+## 1. Detect — Check Cloud USD Credits, Tag Spend & Existing Loops
+
+\`\`\`sh
+openagents invoke openagents.billing.summarize_tag_usage \\
+  --scope project --scope-id <PROJECT_ID> \\
+  --input '{"tag":"rsi:<slug>"}'
+
+openagents invoke openagents.rsi.status \\
+  --scope project --scope-id <PROJECT_ID> \\
+  --input '{"loop_id":"rsi_<LOOP_ID>"}'
+\`\`\`
+
+Optional local \`$0.00\` Rung 0-2 host check:
+\`\`\`sh
+oa-desktop doctor --json
+\`\`\`
+
+## 2. Act — Synthesize, Calibrate, Launch & Inspect
+
+### Step A — Synthesize & seal a 3-split \`Dev / Confirm (403) / Vault\` benchmark (\`T1-T6\`)
+Turnkey templates: \`T1_repo_performance\`, \`T2_pr_replay_harbor\`, \`T3_support_ops\`, \`T4_company_operator\`, \`T5_browser_workflow\`, and \`T6_custom_scorer\` (stdout JSON \`openagents.rsi.score.v1\`).
+
+\`\`\`sh
+openagents invoke openagents.rsi.synthesize_benchmark \\
+  --scope project --scope-id <PROJECT_ID> \\
+  --input '{
+    "slug": "checkout-latency",
+    "template": "T1_repo_performance",
+    "repo_slug": "acme/checkout-service",
+    "golden_test_cmd": "pnpm test",
+    "bench_cmd": "pnpm bench:json",
+    "direction": "minimize",
+    "unit_label": "p95_ms"
+  }'
+\`\`\`
+
+### Step B — Create, Day-Zero calibrate (\`Null\`, \`Baseline\`, \`CV\`), and start the RSI loop
+\`\`\`sh
+openagents invoke openagents.rsi.create_loop \\
+  --scope project --scope-id <PROJECT_ID> \\
+  --input '{
+    "slug": "checkout-latency",
+    "benchmark_id": "rsib_<BENCHMARK_ID>",
+    "allowed_levers": ["L-B_skill_tool_recipe", "L-C_repo_code_harness", "L-E_exact_authority_core"],
+    "promotion_mode": "draft_pr_human_merge",
+    "confidentiality_tier": "hardened_os",
+    "monthly_cap_usd_micros": 40000000,
+    "min_account_floor_usd_micros": 5000000
+  }'
+
+openagents invoke openagents.rsi.calibrate --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
+openagents invoke openagents.rsi.start     --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
+\`\`\`
+
+Equivalent hosted HTTP Action Bus call: \`POST ${o}/api/v1/invoke\` with \`{"action":"openagents.rsi.calibrate","scope":"project","scope_id":"<PROJECT_ID>","input":{"loop_id":"rsi_<LOOP_ID>"}}\`.
+In-chat slash command: \`/rsi [goal | status | pause | resume | cap $<amount>]\`.
+
+### Step C — Inspect promoted wins & distilled negative lessons
+\`\`\`sh
+openagents invoke openagents.rsi.ledger \\
+  --scope project --scope-id <PROJECT_ID> \\
+  --input '{"loop_id":"rsi_<LOOP_ID>"}'
+\`\`\`
+Read \`/workspace/rsi/<slug>/lessons.md\` before proposing new hypotheses so falsified dead ends are never repeated. Pause anytime with \`openagents.rsi.pause\`.
+
+## 3. Verify
+
+- Confirm \`openagents.rsi.calibrate\` returns \`admitted: true\`, \`reason: "ok"\`, \`nullProbeCaughtFailure: true\`, \`confirmProtected403Verified: true\`, and \`baselineRepeatabilityCvBps <= maxRepeatabilityCvBps\`.
+- Confirm \`openagents.rsi.status\` reports \`status: "active"\` and \`openagents.billing.summarize_tag_usage\` stays within \`monthly_cap_usd_micros\` with the \`$5.00\` account reserve floor intact.
+
+Back to router: [\`${o}/AGENTS.md\`](${o}/AGENTS.md)
+`
+    }
   }
 ]
 
@@ -464,6 +556,7 @@ oa-desktop doctor --json
 | List Antigravity & Claude delegates | \`oa-desktop agent-q delegates --json\` |
 | Delegate isolated worktree patch | \`oa-desktop agent-q delegate antigravity "<prompt>" --mode worktree_patch --cwd "$PWD" --json\` |
 | Validate Slack agent workspace | \`pnpm --dir apps/web oa:slack check\` |
+| Calibrate & run an RSI loop | \`openagents invoke openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'\` |
 
 ## 3. Focused Playbooks (Fetch Only What You Need)
 
@@ -488,3 +581,5 @@ Read \`baseUrl\` + \`bearerToken\` in code (\`Authorization: Bearer <token>\`) f
 `
   )
 }
+
+export const renderAgentsMdRouter = buildAgentsMd

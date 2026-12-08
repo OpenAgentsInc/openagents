@@ -4,6 +4,7 @@ import { Effect, Queue, Stream } from "effect"
 import { ActivityGroup, WorkingRow } from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, MarkdownView, Textarea } from "@openagentsinc/ui/primitives"
+import { RsiChatInfoSection, sanitizeRsiActionHref } from "@openagentsinc/ui/rsi"
 import {
   ChatInfoSidebar,
   type ChatInfoConnectorItem,
@@ -11,6 +12,7 @@ import {
   type ChatInfoInlinePreview,
   type ChatInfoWorkItem
 } from "@openagentsinc/ui/workbench"
+import { deriveConversationRsiLoopSnapshot } from "../../components/rsiSidebarBridge.ts"
 import { inferOutputFileKind } from "../../components/ThreadRightSidebar.ts"
 import { fetchIdeWorkspaceDiff } from "../../services/IdeWorkspace.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
@@ -485,6 +487,23 @@ export const renderAppChatInfoSidebar = (
   const hasChanges =
     model.chatInfoDiffFiles.length > 0 || totalAdditions > 0 || totalDeletions > 0
 
+  const rsiLoop = deriveConversationRsiLoopSnapshot({ messages: model.messages })
+  const rsiSectionSlot = RsiChatInfoSection(h, {
+    loop: rsiLoop,
+    onTogglePause: (action, loopId) =>
+      AppMsg.DraftChanged({ value: `/rsi ${action} ${loopId}` }),
+    onRaiseCap: () => AppMsg.DraftChanged({ value: "/rsi cap $100" }),
+    onOpenArtifact: (item) => {
+      const safeHref = sanitizeRsiActionHref(item.href)
+      if (safeHref !== undefined) return undefined
+      return AppMsg.ChatInfoSelectedFile({
+        path: item.label,
+        name: item.label,
+        source: "message"
+      })
+    }
+  })
+
   return ChatInfoSidebar(h, {
     key: "app-chat-info-sidebar",
     testId: "app-chat-info-sidebar",
@@ -543,6 +562,7 @@ export const renderAppChatInfoSidebar = (
           onToggleConnectors: AppMsg.ChatInfoToggledConnectors(),
           onConnectTools: AppMsg.RequestedOpenSettings()
         }
-      : {})
+      : {}),
+    extraSections: [rsiSectionSlot]
   })
 }

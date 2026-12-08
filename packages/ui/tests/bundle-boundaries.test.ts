@@ -89,7 +89,8 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
       "src/composer/index.ts",
       "src/workbench/index.ts",
       "src/desktop-kit/index.ts",
-      "src/voice/index.ts"
+      "src/voice/index.ts",
+      "src/RsiLoopPrimitives.ts"
     ]
     for (const rel of nonProseMirrorEntries) {
       const graph = collectTransitiveGraph(path.join(pkgRoot, rel))

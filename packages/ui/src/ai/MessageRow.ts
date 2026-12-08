@@ -1,3 +1,4 @@
+import { Option, Schema } from "effect"
 import type { Html } from "effect/ui/html"
 import { resolveMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import {
@@ -9,7 +10,10 @@ import {
   extractMessageMcpElicitations
 } from "@openagentsinc/shared/mcp-chat-extract.ts"
 import { extractMessageConnectorActions } from "@openagentsinc/shared/connector-chat-extract.ts"
-import { extractChatControlCards } from "@openagentsinc/shared/chat-control-tools.ts"
+import {
+  extractChatControlCards,
+  redactChatControlText
+} from "@openagentsinc/shared/chat-control-tools.ts"
 import { extractHtmlRenderBlocks } from "@openagentsinc/shared/preview.ts"
 import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
 import {
@@ -41,6 +45,19 @@ import {
   MarkdownView,
   renderHighlightedTextNodes
 } from "../primitives/index.ts"
+import {
+  DEFAULT_RSI_RESERVE_FLOOR_MICROS,
+  RsiConfidentialityTier,
+  type RsiCutoffReasonKind,
+  RsiLeverKind,
+  RsiOnboardingCalibrationCard,
+  type RsiOnboardingCalibrationCardOptions,
+  type RsiPromotedOutputItem,
+  RsiPromotionReceiptCard,
+  type RsiPromotionReceiptCardOptions,
+  RsiTargetKind,
+  sanitizeRsiActionHref
+} from "../RsiLoopPrimitives.ts"
 
 export interface McpElicitationDecisionPayload {
   readonly messageId: string
@@ -129,6 +146,512 @@ export interface MessageRowOptions<Msg> {
         readonly provider: string | null
       }) => Msg)
     | undefined
+  readonly selectedRsiCapMicrosByLoopId?: Readonly<Record<string, number>> | undefined
+  readonly startingRsiLoopIds?: ReadonlyArray<string> | undefined
+  readonly onSelectRsiCapMicros?:
+    | ((args: {
+        readonly messageId: string
+        readonly loopId: string
+        readonly capMicros: number
+      }) => Msg)
+    | undefined
+  readonly onStartRsiLoop?:
+    | ((args: {
+        readonly messageId: string
+        readonly loopId: string
+        readonly selectedCapMicros: number
+      }) => Msg)
+    | undefined
+  readonly onAdjustRsiInChat?:
+    | ((args: {
+        readonly messageId: string
+        readonly loopId: string
+      }) => Msg)
+    | undefined
+  readonly onOpenRsiArtifact?:
+    | ((args: {
+        readonly messageId: string
+        readonly loopId: string
+        readonly artifact: RsiPromotedOutputItem
+      }) => Msg)
+    | undefined
+  readonly onRaiseRsiCap?:
+    | ((args: {
+        readonly messageId: string
+        readonly loopId: string
+      }) => Msg)
+    | undefined
+  readonly onResumeRsiLoop?:
+    | ((args: {
+        readonly messageId: string
+        readonly loopId: string
+      }) => Msg)
+    | undefined
+}
+
+const RsiJsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeRsiJsonUnknownOption = Schema.decodeUnknownOption(RsiJsonUnknownSchema)
+const decodeRsiTargetKindOption = Schema.decodeUnknownOption(RsiTargetKind)
+const decodeRsiLeverKindOption = Schema.decodeUnknownOption(RsiLeverKind)
+const decodeRsiConfidentialityOption = Schema.decodeUnknownOption(RsiConfidentialityTier)
+
+const FENCED_RSI_CALIBRATION_RE = /```oa-rsi-calibration\s*\n([\s\S]*?)```/gi
+const FENCED_RSI_PROMOTION_RE = /```oa-rsi-promotion\s*\n([\s\S]*?)```/gi
+
+const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v)
+
+const strField = (obj: Record<string, unknown>, ...keys: ReadonlyArray<string>): string | undefined => {
+  for (const key of keys) {
+    const val = obj[key]
+    if (typeof val === "string" && val.trim().length > 0) {
+      return redactChatControlText(val.trim())
+    }
+  }
+  return undefined
+}
+
+const numField = (obj: Record<string, unknown>, ...keys: ReadonlyArray<string>): number | undefined => {
+  for (const key of keys) {
+    const val = obj[key]
+    if (typeof val === "number" && Number.isFinite(val)) {
+      return val
+    }
+  }
+  return undefined
+}
+
+const boolField = (obj: Record<string, unknown>, ...keys: ReadonlyArray<string>): boolean | undefined => {
+  for (const key of keys) {
+    const val = obj[key]
+    if (typeof val === "boolean") {
+      return val
+    }
+  }
+  return undefined
+}
+
+const decodeJsonRecordsFromOutput = (raw: string): ReadonlyArray<Record<string, unknown>> => {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0 || !trimmed.includes("{")) return []
+  const whole = decodeRsiJsonUnknownOption(trimmed)
+  if (Option.isSome(whole) && isPlainRecord(whole.value)) {
+    return [whole.value]
+  }
+  const records: Array<Record<string, unknown>> = []
+  const lines = trimmed.split("\n")
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = (lines[i] ?? "").trim()
+    if (!line.startsWith("{") || !line.endsWith("}")) continue
+    const decoded = decodeRsiJsonUnknownOption(line)
+    if (Option.isSome(decoded) && isPlainRecord(decoded.value)) {
+      records.push(decoded.value)
+    }
+  }
+  return records
+}
+
+const mergeEnvelopeRecord = (raw: Record<string, unknown>): Record<string, unknown> => {
+  const merged: Record<string, unknown> = { ...raw }
+  for (const nestedKey of ["loop", "budget", "benchmark", "data", "result", "receipt"]) {
+    const sub = raw[nestedKey]
+    if (isPlainRecord(sub)) {
+      Object.assign(merged, sub)
+      for (const deepKey of ["loop", "budget", "benchmark", "receipt"]) {
+        const deep = sub[deepKey]
+        if (isPlainRecord(deep)) {
+          Object.assign(merged, deep)
+        }
+      }
+    }
+  }
+  return merged
+}
+
+const formatBpsMetric = (bps: number, unitLabel?: string | undefined): string => {
+  const safe = Number.isFinite(bps) ? bps : 0
+  const unit = unitLabel?.trim() ?? ""
+  if (unit === "ms" || unit === "p95_ms") {
+    return `${(safe / 100).toFixed(1).replace(/\.0$/, "")} ms`
+  }
+  const pct = (safe / 100).toFixed(1).replace(/\.0$/, "")
+  if (unit.length > 0 && !unit.includes("%") && unit.toLowerCase() !== "bps") {
+    return `${pct}% ${unit}`
+  }
+  return `${pct}%`
+}
+
+const formatSignedDeltaBps = (deltaBps: number): string => {
+  const safe = Number.isFinite(deltaBps) ? deltaBps : 0
+  const absPct = (Math.abs(safe) / 100).toFixed(1).replace(/\.0$/, "")
+  if (safe < 0) return `−${absPct}%`
+  if (safe > 0) return `+${absPct}%`
+  return "0%"
+}
+
+const formatMcNemarPValue = (p: number | undefined): string => {
+  if (p === undefined || !Number.isFinite(p) || p < 0) return "0.01"
+  if (p < 0.001) return "<0.001"
+  return p.toFixed(3).replace(/0+$/, "").replace(/\.$/, "")
+}
+
+const parsePrNumberFromRef = (ref: string | undefined): number | undefined => {
+  if (!ref) return undefined
+  const m = /(?:#|\/pull\/)(\d+)\b/i.exec(ref)
+  if (!m?.[1]) return undefined
+  const n = Number(m[1])
+  return Number.isInteger(n) && n > 0 ? n : undefined
+}
+
+const normalizeCutoffReasonKind = (raw: string | undefined): RsiCutoffReasonKind => {
+  const clean = (raw ?? "").trim().toLowerCase()
+  if (clean.includes("floor") || clean === "reserve_floor") return "reserve_floor"
+  if (clean.includes("exhaust") || clean.includes("credit")) return "credit_exhausted"
+  if (clean.includes("fail") || clean.includes("streak")) return "failure_streak"
+  return "monthly_cap"
+}
+
+export interface ExtractedRsiCalibrationItem {
+  readonly key: string
+  readonly loopId: string
+  readonly card: Omit<
+    RsiOnboardingCalibrationCardOptions<never>,
+    "onSelectCapMicros" | "onStartLoop" | "onAdjustInChat" | "testId"
+  >
+}
+
+export interface ExtractedRsiPromotionItem {
+  readonly key: string
+  readonly loopId: string
+  readonly receipt:
+    | Omit<
+        Extract<RsiPromotionReceiptCardOptions<never>, { readonly kind: "promoted" }>,
+        "onOpenArtifact" | "testId"
+      >
+    | Omit<
+        Extract<RsiPromotionReceiptCardOptions<never>, { readonly kind: "cutoff_paused" }>,
+        "onRaiseCap" | "onResume" | "testId"
+      >
+}
+
+export interface ExtractedMessageRsiCards {
+  readonly calibrations: ReadonlyArray<ExtractedRsiCalibrationItem>
+  readonly promotions: ReadonlyArray<ExtractedRsiPromotionItem>
+  readonly textWithoutBlocks: string
+}
+
+const tryBuildCalibrationCard = (
+  rawObj: Record<string, unknown>,
+  toolHint: string
+): ExtractedRsiCalibrationItem | null => {
+  const obj = mergeEnvelopeRecord(rawObj)
+  const explicitCard = obj["_card"] === "rsi_calibration"
+  const schemaMatch = obj["schema"] === "openagents.rsi.calibration.v1"
+  const actionStr = `${toolHint} ${strField(obj, "action", "tool", "toolName") ?? ""}`.toLowerCase()
+  const isCalibrateTool = actionStr.includes("openagents.rsi.calibrate")
+
+  if (!explicitCard && !schemaMatch && !isCalibrateTool) return null
+
+  const baselineFormattedDirect = strField(obj, "baselineFormatted", "baseline_formatted")
+  const baselineBps = numField(obj, "baselineScoreBps", "baseline_score_bps")
+  if (
+    !explicitCard &&
+    !schemaMatch &&
+    baselineFormattedDirect === undefined &&
+    baselineBps === undefined
+  ) {
+    return null
+  }
+
+  const loopId = strField(obj, "loopId", "loop_id") ?? "rsi_loop"
+  const receiptId = strField(obj, "receiptId", "receipt_id") ?? loopId
+  const slug = strField(obj, "slug")
+  const title =
+    strField(obj, "title", "loopTitle", "loop_title") ??
+    (slug ? `RSI Loop · ${slug}` : "RSI Benchmark Calibration")
+  const rawTarget = strField(obj, "targetKind", "target_kind")
+  const targetDecoded = decodeRsiTargetKindOption(rawTarget)
+  const targetKind = Option.isSome(targetDecoded) ? targetDecoded.value : "codebase"
+  const templateLabel = strField(obj, "templateLabel", "template_label")
+  const unitLabel = strField(obj, "unitLabel", "unit_label")
+  const baselineFormatted =
+    baselineFormattedDirect ?? formatBpsMetric(baselineBps ?? 0, unitLabel)
+
+  const cvBps =
+    numField(obj, "cvBps", "cv_bps", "baselineRepeatabilityCvBps", "baseline_repeatability_cv_bps") ?? 0
+  const maxCvBps =
+    numField(obj, "maxRepeatabilityCvBps", "max_repeatability_cv_bps") ?? 500
+  const harnessErrors =
+    numField(obj, "baselineHarnessErrors", "baseline_harness_errors") ?? 0
+  const cvPassed =
+    boolField(obj, "cvPassed", "cv_passed") ?? (cvBps <= maxCvBps && harnessErrors === 0)
+  const nullProbePassed =
+    boolField(
+      obj,
+      "nullProbePassed",
+      "null_probe_passed",
+      "nullProbeCaughtFailure",
+      "null_probe_caught_failure"
+    ) ?? true
+  const nullProbeLabel = strField(obj, "nullProbeLabel", "null_probe_label")
+  const confirmHoldoutSealed =
+    boolField(
+      obj,
+      "confirmHoldoutSealed",
+      "confirm_holdout_sealed",
+      "confirmProtected403Verified",
+      "confirm_protected_403_verified"
+    ) ?? true
+  const holdoutLabel = strField(obj, "holdoutLabel", "holdout_label")
+  const devCaseCount = numField(obj, "devCaseCount", "dev_case_count") ?? 0
+  const confirmCaseCount = numField(obj, "confirmCaseCount", "confirm_case_count") ?? 0
+  const vaultCaseCount = numField(obj, "vaultCaseCount", "vault_case_count") ?? 0
+  const estimatedCycleUsdMicros =
+    numField(obj, "estimatedCycleUsdMicros", "estimated_cycle_usd_micros") ?? 500_000
+  const selectedMonthlyCapUsdMicros =
+    numField(
+      obj,
+      "selectedMonthlyCapUsdMicros",
+      "monthlyCapUsdMicros",
+      "monthly_cap_usd_micros"
+    ) ?? 40_000_000
+  const reserveFloorUsdMicros =
+    numField(
+      obj,
+      "reserveFloorUsdMicros",
+      "minAccountFloorUsdMicros",
+      "min_account_floor_usd_micros"
+    ) ?? DEFAULT_RSI_RESERVE_FLOOR_MICROS
+  const rawConf = strField(obj, "confidentialityTier", "confidentiality_tier")
+  const confDecoded = decodeRsiConfidentialityOption(rawConf)
+  const confidentialityTier = Option.isSome(confDecoded) ? confDecoded.value : "standard_zdr"
+
+  return {
+    key: `${loopId}:${receiptId}`,
+    loopId,
+    card: {
+      loopId,
+      title,
+      targetKind,
+      ...(templateLabel !== undefined ? { templateLabel } : {}),
+      baselineFormatted,
+      cvBps,
+      cvPassed,
+      nullProbePassed,
+      ...(nullProbeLabel !== undefined ? { nullProbeLabel } : {}),
+      confirmHoldoutSealed,
+      ...(holdoutLabel !== undefined ? { holdoutLabel } : {}),
+      devCaseCount,
+      confirmCaseCount,
+      vaultCaseCount,
+      estimatedCycleUsdMicros,
+      selectedMonthlyCapUsdMicros,
+      reserveFloorUsdMicros,
+      confidentialityTier
+    }
+  }
+}
+
+const tryBuildPromotionCard = (
+  rawObj: Record<string, unknown>,
+  toolHint: string
+): ExtractedRsiPromotionItem | null => {
+  const obj = mergeEnvelopeRecord(rawObj)
+  const explicitPromo = obj["_card"] === "rsi_promotion"
+  const explicitCutoff = obj["_card"] === "rsi_cutoff"
+  const schemaMatch = obj["schema"] === "openagents.rsi.promotion-receipt.v1"
+  const actionStr = `${toolHint} ${strField(obj, "action", "tool", "toolName") ?? ""}`.toLowerCase()
+  const isPromoteTool = actionStr.includes("openagents.rsi.promote_or_rollback")
+
+  if (!explicitPromo && !explicitCutoff && !schemaMatch && !isPromoteTool) return null
+
+  const loopId = strField(obj, "loopId", "loop_id") ?? "rsi_loop"
+  const reason = strField(obj, "reason", "cutoffDecision", "cutoff_decision")
+  const status = strField(obj, "status")
+  const explicitKind = strField(obj, "kind")
+  const isCutoff =
+    explicitCutoff ||
+    explicitKind === "cutoff_paused" ||
+    reason === "cutoff_tripped" ||
+    status === "paused_cutoff" ||
+    (reason !== undefined && reason.startsWith("cutoff_"))
+
+  if (isCutoff) {
+    const reasonKind = normalizeCutoffReasonKind(
+      strField(obj, "reasonKind", "reason_kind", "cutoffReason", "cutoff_reason") ?? reason
+    )
+    const thresholdUsdMicros = numField(
+      obj,
+      "thresholdUsdMicros",
+      "threshold_usd_micros",
+      "monthlyCapUsdMicros",
+      "monthly_cap_usd_micros"
+    )
+    const spentUsdMicros = numField(obj, "spentUsdMicros", "spent_usd_micros")
+    const reasonText = strField(obj, "reasonText", "reason_text")
+    const totalGainsSummary =
+      strField(obj, "totalGainsSummary", "total_gains_summary", "summary") ??
+      "Paused safely with verified gains preserved"
+    return {
+      key: `cutoff:${loopId}:${reasonKind}`,
+      loopId,
+      receipt: {
+        kind: "cutoff_paused",
+        loopId,
+        reasonKind,
+        ...(thresholdUsdMicros !== undefined ? { thresholdUsdMicros } : {}),
+        ...(reasonText !== undefined ? { reasonText } : {}),
+        totalGainsSummary,
+        ...(spentUsdMicros !== undefined ? { spentUsdMicros } : {})
+      }
+    }
+  }
+
+  const admitted = boolField(obj, "admitted", "promoted")
+  const isPromoted =
+    explicitPromo ||
+    explicitKind === "promoted" ||
+    admitted === true ||
+    reason === "promoted" ||
+    (admitted === undefined &&
+      reason === undefined &&
+      (strField(obj, "championFormatted", "champion_formatted") !== undefined ||
+        numField(obj, "newChampionScoreBps", "new_champion_score_bps") !== undefined))
+
+  if (!isPromoted) return null
+
+  const experimentId =
+    strField(obj, "experimentId", "experiment_id", "claimId", "claim_id", "promotionId", "promotion_id") ??
+    "exp_1"
+  const promotionId = strField(obj, "promotionId", "promotion_id") ?? experimentId
+  const rawLever = strField(obj, "lever")
+  const leverDecoded = decodeRsiLeverKindOption(rawLever)
+  const lever = Option.isSome(leverDecoded) ? leverDecoded.value : "L-C_repo_code_harness"
+  const unitLabel = strField(obj, "unitLabel", "unit_label")
+  const prevBps = numField(obj, "previousScoreBps", "previous_score_bps", "baselineScoreBps")
+  const nextBps = numField(obj, "newChampionScoreBps", "new_champion_score_bps", "championScoreBps")
+  const deltaBps =
+    numField(obj, "confirmDeltaBps", "confirm_delta_bps") ??
+    (prevBps !== undefined && nextBps !== undefined ? nextBps - prevBps : 0)
+
+  const baselineFormatted =
+    strField(obj, "baselineFormatted", "baseline_formatted", "previousFormatted") ??
+    formatBpsMetric(prevBps ?? 0, unitLabel)
+  const championFormatted =
+    strField(obj, "championFormatted", "champion_formatted", "newChampionFormatted") ??
+    formatBpsMetric(nextBps ?? 0, unitLabel)
+  const deltaFormatted =
+    strField(obj, "deltaFormatted", "delta_formatted") ?? formatSignedDeltaBps(deltaBps)
+  const confirmPValueFormatted =
+    strField(obj, "confirmPValueFormatted", "confirm_p_value_formatted") ??
+    formatMcNemarPValue(numField(obj, "pMcNemarOneSided", "p_mcnemar_one_sided"))
+  const regressionCount =
+    numField(obj, "regressionCount", "regression_count", "regressionsN10", "regressions_n10") ?? 0
+  const marginalSpendUsdMicros =
+    numField(obj, "marginalSpendUsdMicros", "marginal_spend_usd_micros", "spentUsdMicros", "spent_usd_micros") ??
+    0
+  const artifactRef = strField(obj, "promotedArtifactRef", "promoted_artifact_ref")
+  const prNumber = numField(obj, "prNumber", "pr_number") ?? parsePrNumberFromRef(artifactRef)
+  const actionHref = sanitizeRsiActionHref(
+    strField(obj, "actionHref", "action_href", "promotedArtifactUrl") ?? artifactRef
+  )
+  const actionLabel = strField(obj, "actionLabel", "action_label")
+  const title = strField(obj, "title", "hypothesisSummary", "hypothesis_summary")
+
+  return {
+    key: `promo:${loopId}:${promotionId}`,
+    loopId,
+    receipt: {
+      kind: "promoted",
+      loopId,
+      experimentId,
+      ...(title !== undefined ? { title } : {}),
+      baselineFormatted,
+      championFormatted,
+      deltaFormatted,
+      lever,
+      confirmPValueFormatted,
+      regressionCount,
+      marginalSpendUsdMicros,
+      ...(prNumber !== undefined ? { prNumber } : {}),
+      ...(actionLabel !== undefined ? { actionLabel } : {}),
+      ...(actionHref !== undefined ? { actionHref } : {})
+    }
+  }
+}
+
+/**
+ * Extracts schema-validated inline RSI calibration and promotion/cutoff cards
+ * from assistant tool/activity outputs and `oa-rsi-*` fenced blocks without
+ * raw `JSON.parse`, `console.*`, or `Date.now()`.
+ */
+export const extractMessageRsiCards = (
+  msg: ChatMessage,
+  text: string
+): ExtractedMessageRsiCards => {
+  const calibrations: Array<ExtractedRsiCalibrationItem> = []
+  const promotions: Array<ExtractedRsiPromotionItem> = []
+  const seenCalKeys = new Set<string>()
+  const seenPromoKeys = new Set<string>()
+
+  const inspectRecord = (rec: Record<string, unknown>, toolHint: string) => {
+    const cal = tryBuildCalibrationCard(rec, toolHint)
+    if (cal !== null && !seenCalKeys.has(cal.key)) {
+      seenCalKeys.add(cal.key)
+      calibrations.push(cal)
+    }
+    const promo = tryBuildPromotionCard(rec, toolHint)
+    if (promo !== null && !seenPromoKeys.has(promo.key)) {
+      seenPromoKeys.add(promo.key)
+      promotions.push(promo)
+    }
+  }
+
+  for (const tool of msg.tools) {
+    const hint = `${tool.command} ${tool.path}`
+    if (!hint.toLowerCase().includes("rsi") && !tool.output.includes("rsi")) continue
+    for (const rec of decodeJsonRecordsFromOutput(tool.output)) {
+      inspectRecord(rec, hint)
+    }
+  }
+
+  if (msg.activity) {
+    for (const act of msg.activity) {
+      if (act.kind !== "command" || typeof act.output !== "string") continue
+      const hint = `${act.command ?? ""} ${act.path ?? ""} ${act.text ?? ""}`
+      if (!hint.toLowerCase().includes("rsi") && !act.output.includes("rsi")) continue
+      for (const rec of decodeJsonRecordsFromOutput(act.output)) {
+        inspectRecord(rec, hint)
+      }
+    }
+  }
+
+  let cleaned = text
+  if (cleaned.includes("oa-rsi-calibration")) {
+    cleaned = cleaned.replace(FENCED_RSI_CALIBRATION_RE, (_full, body: string) => {
+      for (const rec of decodeJsonRecordsFromOutput(body)) {
+        inspectRecord({ _card: "rsi_calibration", ...rec }, "openagents.rsi.calibrate")
+      }
+      return ""
+    })
+  }
+  if (cleaned.includes("oa-rsi-promotion")) {
+    cleaned = cleaned.replace(FENCED_RSI_PROMOTION_RE, (_full, body: string) => {
+      for (const rec of decodeJsonRecordsFromOutput(body)) {
+        inspectRecord({ _card: "rsi_promotion", ...rec }, "openagents.rsi.promote_or_rollback")
+      }
+      return ""
+    })
+  }
+
+  const normalizedText =
+    cleaned === text ? text : cleaned.replace(/\n{3,}/g, "\n\n").trim()
+
+  return {
+    calibrations,
+    promotions,
+    textWithoutBlocks: normalizedText
+  }
 }
 
 const NORMAL_TURN_ENDINGS = new Set([
@@ -314,7 +837,12 @@ export const renderMessageRow = <Msg>(
   const actionCards = extractedControlCards.actionCards
   const hasSettingChanges = settingChanges.length > 0
   const hasActionCards = actionCards.length > 0
-  const extractedHtmlRenders = extractHtmlRenderBlocks(extractedControlCards.textWithoutBlocks)
+  const extractedRsiCards = extractMessageRsiCards(msg, extractedControlCards.textWithoutBlocks)
+  const rsiCalibrations = extractedRsiCards.calibrations
+  const rsiPromotions = extractedRsiCards.promotions
+  const hasRsiCalibrations = rsiCalibrations.length > 0
+  const hasRsiPromotions = rsiPromotions.length > 0
+  const extractedHtmlRenders = extractHtmlRenderBlocks(extractedRsiCards.textWithoutBlocks)
   const visibleProse = extractedHtmlRenders.textWithoutBlocks
   const inlineHtmlRenders = extractedHtmlRenders.renders
   const hasProse = visibleProse.length > 0
@@ -331,7 +859,9 @@ export const renderMessageRow = <Msg>(
     hasMcpElicitations ||
     hasConnectorActions ||
     hasSettingChanges ||
-    hasActionCards
+    hasActionCards ||
+    hasRsiCalibrations ||
+    hasRsiPromotions
   const activePhase =
     typeof options?.phase === "string" && options.phase.trim().length > 0
       ? options.phase.trim()
@@ -377,6 +907,8 @@ export const renderMessageRow = <Msg>(
       hasConnectorActions ||
       hasSettingChanges ||
       hasActionCards ||
+      hasRsiCalibrations ||
+      hasRsiPromotions ||
       Boolean(effectiveInfoText) ||
       (canRetry && (isInterrupted || isStopped || isOtherEnding)))
 
@@ -658,6 +1190,111 @@ export const renderMessageRow = <Msg>(
                       }
                     : {})
                 })
+              )
+            )
+        : null,
+
+      hasRsiCalibrations
+        ? h.div
+            .attrs({ "data-testid": `message-rsi-calibrations-${msg.id}` })
+            .class("mt-2.5 flex flex-col gap-2.5")
+            .children(
+              ...rsiCalibrations.map((item, idx) => {
+                const capOverride = options?.selectedRsiCapMicrosByLoopId?.[item.loopId]
+                const isStarting = options?.startingRsiLoopIds?.includes(item.loopId) ?? false
+                return RsiOnboardingCalibrationCard(h, {
+                  ...item.card,
+                  ...(capOverride !== undefined
+                    ? { selectedMonthlyCapUsdMicros: capOverride }
+                    : {}),
+                  ...(isStarting ? { starting: true } : {}),
+                  testId:
+                    rsiCalibrations.length === 1
+                      ? "rsi-onboarding-calibration-card"
+                      : `message-rsi-calibration-${msg.id}-${idx}`,
+                  ...(options?.onSelectRsiCapMicros !== undefined
+                    ? {
+                        onSelectCapMicros: (capMicros) =>
+                          options.onSelectRsiCapMicros!({
+                            messageId: msg.id,
+                            loopId: item.loopId,
+                            capMicros
+                          })
+                      }
+                    : {}),
+                  ...(options?.onStartRsiLoop !== undefined
+                    ? {
+                        onStartLoop: (selectedCapMicros) =>
+                          options.onStartRsiLoop!({
+                            messageId: msg.id,
+                            loopId: item.loopId,
+                            selectedCapMicros
+                          })
+                      }
+                    : {}),
+                  ...(options?.onAdjustRsiInChat !== undefined
+                    ? {
+                        onAdjustInChat: () =>
+                          options.onAdjustRsiInChat!({
+                            messageId: msg.id,
+                            loopId: item.loopId
+                          })
+                      }
+                    : {})
+                })
+              })
+            )
+        : null,
+
+      hasRsiPromotions
+        ? h.div
+            .attrs({ "data-testid": `message-rsi-promotions-${msg.id}` })
+            .class("mt-2.5 flex flex-col gap-2.5")
+            .children(
+              ...rsiPromotions.map((item, idx) =>
+                item.receipt.kind === "promoted"
+                  ? RsiPromotionReceiptCard(h, {
+                      ...item.receipt,
+                      testId:
+                        rsiPromotions.length === 1
+                          ? `rsi-promotion-receipt-${item.receipt.experimentId}`
+                          : `message-rsi-promotion-${msg.id}-${idx}`,
+                      ...(options?.onOpenRsiArtifact !== undefined
+                        ? {
+                            onOpenArtifact: (artifact) =>
+                              options.onOpenRsiArtifact!({
+                                messageId: msg.id,
+                                loopId: item.loopId,
+                                artifact
+                              })
+                          }
+                        : {})
+                    })
+                  : RsiPromotionReceiptCard(h, {
+                      ...item.receipt,
+                      testId:
+                        rsiPromotions.length === 1
+                          ? `rsi-cutoff-receipt-${item.loopId}`
+                          : `message-rsi-cutoff-${msg.id}-${idx}`,
+                      ...(options?.onRaiseRsiCap !== undefined
+                        ? {
+                            onRaiseCap: (loopId) =>
+                              options.onRaiseRsiCap!({
+                                messageId: msg.id,
+                                loopId
+                              })
+                          }
+                        : {}),
+                      ...(options?.onResumeRsiLoop !== undefined
+                        ? {
+                            onResume: (loopId) =>
+                              options.onResumeRsiLoop!({
+                                messageId: msg.id,
+                                loopId
+                              })
+                          }
+                        : {})
+                    })
               )
             )
         : null,

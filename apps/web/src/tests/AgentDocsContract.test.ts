@@ -11,7 +11,8 @@ import {
   AGENT_PLAYBOOKS,
   AGENTS_MD_MAX_LINES,
   buildAgentPlaybookMd,
-  buildAgentsMd
+  buildAgentsMd,
+  renderAgentsMdRouter
 } from "../server/AgentOnboardingDocs.ts"
 import { SITE_CHROME_CSS } from "@openagentsinc/shared/site-chrome.ts"
 import { buildHomeMarkdown } from "../server/AgentReadyData.ts"
@@ -45,7 +46,11 @@ const makeHandler = () => {
 }
 
 describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #14423)", () => {
-  it("serves GET /AGENTS.md, GET /agents.md, and all 6 /agents/*.md playbooks with Link headers", async () => {
+  it("serves GET /AGENTS.md, GET /agents.md, and all 7 /agents/*.md playbooks with Link headers", async () => {
+    assert.isAtMost(
+      renderAgentsMdRouter("https://openagents.com").split("\n").length,
+      AGENTS_MD_MAX_LINES
+    )
     const { handler, dispose } = makeHandler()
     try {
       for (const reqPath of ["/AGENTS.md", "/agents.md"]) {
@@ -74,6 +79,18 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
         assert.include(body, `canonical: https://openagents.com${pb.path}`)
         assert.include(body, "https://openagents.com/AGENTS.md")
       }
+
+      const rsiRes = await handler(new Request("https://openagents.com/agents/rsi.md"))
+      assert.strictEqual(rsiRes.status, 200)
+      const rsiBody = await rsiRes.text()
+      assert.include(rsiBody, "openagents.billing.summarize_tag_usage")
+      assert.include(rsiBody, "openagents.rsi.synthesize_benchmark")
+      assert.include(rsiBody, "openagents.rsi.create_loop")
+      assert.include(rsiBody, "openagents.rsi.calibrate")
+      assert.include(rsiBody, "openagents.rsi.start")
+      assert.include(rsiBody, "openagents.rsi.ledger")
+      assert.include(rsiBody, "/workspace/rsi/<slug>/lessons.md")
+      assert.notMatch(rsiBody, /\b(sats?|bitcoin|btc|lightning|wallet)\b/i)
 
       for (const id of Object.keys(AGENT_SETUP_PROMPTS) as ReadonlyArray<AgentSetupIntentId>) {
         const pbPath = AGENT_SETUP_PROMPTS[id].playbookPath

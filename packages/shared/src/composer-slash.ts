@@ -8,6 +8,7 @@ export const ComposerSlashCommandName = Schema.Literals([
   "clear",
   "model",
   "settings",
+  "rsi",
   "infer",
   "exec",
   "tbench",
@@ -82,6 +83,12 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     usage: "/settings [approvals|activity|notifications|voice|model|host] [value]"
   },
   {
+    command: "rsi",
+    label: "/rsi",
+    description: "Recursively self-improve a repo, agent, operator, or workflow",
+    usage: "/rsi [goal | status | pause | resume | cap $<amount>]"
+  },
+  {
     command: "infer",
     label: "/infer",
     description: "Route Agent Q inference to a connected Tailscale GPU host or back to this computer",
@@ -136,3 +143,150 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     usage: "/surface <title> :: <prompt or options>"
   }
 ]
+
+// ---------------------------------------------------------------------------
+// `/rsi` Slash Command Parser & Onboarding Prompt Builder (#14591)
+// ---------------------------------------------------------------------------
+
+const USD_MICROS_PER_DOLLAR = 1_000_000
+
+export type ParsedRsiSlashCommand =
+  | {
+      readonly kind: "onboard"
+      readonly goal: string
+      readonly prompt: string
+    }
+  | {
+      readonly kind: "status"
+      readonly loopRef?: string | undefined
+      readonly prompt: string
+    }
+  | {
+      readonly kind: "pause"
+      readonly loopRef?: string | undefined
+      readonly prompt: string
+    }
+  | {
+      readonly kind: "resume"
+      readonly loopRef?: string | undefined
+      readonly prompt: string
+    }
+  | {
+      readonly kind: "cap"
+      readonly capUsdMicros: number
+      readonly capFormatted: string
+      readonly prompt: string
+    }
+  | {
+      readonly kind: "invalid"
+      readonly message: string
+    }
+
+const formatSlashUsdMicros = (micros: number): string => {
+  const cents = Math.round(Math.max(0, micros) / 10_000)
+  const whole = Math.floor(cents / 100)
+  const rem = cents % 100
+  return `$${whole.toLocaleString("en-US")}.${String(rem).padStart(2, "0")}`
+}
+
+export const resolveRsiSlashPrompt = (rawArgs: string): string => {
+  const args = rawArgs.trim()
+  if (args.length === 0) {
+    return "Start guided OpenAgents RSI onboarding for this project: inspect attached repos or context, propose a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration, and present a Cloud USD Credit cap card ($5.00 reserve floor)."
+  }
+  const tokens = args.split(/\s+/)
+  const sub = (tokens[0] ?? "").toLowerCase()
+  const rest = tokens.slice(1).join(" ").trim()
+
+  if (sub === "status") {
+    return rest.length > 0
+      ? `Check RSI loop status, Confirm trajectory, and Cloud USD Credit spend for \`${rest}\` (\`openagents.rsi.status\`).`
+      : "Check active RSI loop status, Confirm trajectory, and Cloud USD Credit spend for this project (`openagents.rsi.status`)."
+  }
+  if (sub === "pause") {
+    return rest.length > 0
+      ? `Pause RSI loop \`${rest}\` cleanly after any in-flight rung trial (\`openagents.rsi.pause\`).`
+      : "Pause the active RSI loop cleanly after any in-flight rung trial (`openagents.rsi.pause`)."
+  }
+  if (sub === "resume" || sub === "start") {
+    return rest.length > 0
+      ? `Resume autonomous RSI shifts for \`${rest}\` (\`openagents.rsi.start\`).`
+      : "Resume autonomous RSI shifts for the active loop (`openagents.rsi.start`)."
+  }
+  if (sub === "cap") {
+    const cleaned = rest.replace(/^\$/, "").replace(/,/g, "")
+    const parsedDollars = Number(cleaned)
+    if (cleaned.length > 0 && Number.isFinite(parsedDollars) && parsedDollars > 0) {
+      const capMicros = Math.round(parsedDollars * USD_MICROS_PER_DOLLAR)
+      const capFormatted = formatSlashUsdMicros(capMicros)
+      return `Update the monthly Cloud USD Credit cap for this RSI loop to ${capFormatted} (${capMicros} USD-micros, keeping the $5.00 account reserve floor).`
+    }
+    return "Usage: `/rsi cap $<monthly-usd>` (for example `/rsi cap $40`)."
+  }
+
+  return `Recursively self-improve: ${args}\nSynthesize and seal a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration (Null, Baseline, CV, Confirm 403), and present a Cloud USD Credit cap card ($5.00 reserve floor) before starting.`
+}
+
+export const parseRsiSlashCommand = (rawTask: string): ParsedRsiSlashCommand | null => {
+  const trimmed = rawTask.trim()
+  const match = /^\/rsi(?:\s+([\s\S]*))?$/i.exec(trimmed)
+  if (!match) return null
+
+  const rest = (match[1] ?? "").trim()
+  if (rest.length === 0) {
+    return {
+      kind: "onboard",
+      goal: "",
+      prompt: resolveRsiSlashPrompt("")
+    }
+  }
+
+  const tokens = rest.split(/\s+/)
+  const sub = (tokens[0] ?? "").toLowerCase()
+  const tail = tokens.slice(1).join(" ").trim()
+
+  if (sub === "status") {
+    return {
+      kind: "status",
+      ...(tail.length > 0 ? { loopRef: tail } : {}),
+      prompt: resolveRsiSlashPrompt(rest)
+    }
+  }
+  if (sub === "pause") {
+    return {
+      kind: "pause",
+      ...(tail.length > 0 ? { loopRef: tail } : {}),
+      prompt: resolveRsiSlashPrompt(rest)
+    }
+  }
+  if (sub === "resume" || sub === "start") {
+    return {
+      kind: "resume",
+      ...(tail.length > 0 ? { loopRef: tail } : {}),
+      prompt: resolveRsiSlashPrompt(rest)
+    }
+  }
+  if (sub === "cap") {
+    const cleaned = tail.replace(/^\$/, "").replace(/,/g, "")
+    const parsedDollars = Number(cleaned)
+    if (cleaned.length === 0 || !Number.isFinite(parsedDollars) || parsedDollars <= 0) {
+      return {
+        kind: "invalid",
+        message: "Usage: `/rsi cap $<monthly-usd>` (for example `/rsi cap $40`)"
+      }
+    }
+    const capUsdMicros = Math.round(parsedDollars * USD_MICROS_PER_DOLLAR)
+    return {
+      kind: "cap",
+      capUsdMicros,
+      capFormatted: formatSlashUsdMicros(capUsdMicros),
+      prompt: resolveRsiSlashPrompt(rest)
+    }
+  }
+
+  return {
+    kind: "onboard",
+    goal: rest,
+    prompt: resolveRsiSlashPrompt(rest)
+  }
+}
