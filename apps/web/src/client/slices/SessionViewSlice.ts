@@ -605,7 +605,9 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
   RequestedCopyChat: ($, { text }) => $.run(CopyChatTextCmd.make({ text })),
   RequestedOpenPath: ($, { url }) => $.run(AssignLocationCmd.make({ url })),
   ToggledThreadRightSidebar: ($) =>
-    $.evolve({ threadRightSidebarOpen: !$.model.threadRightSidebarOpen })
+    $.evolve({ threadRightSidebarOpen: !$.model.threadRightSidebarOpen }),
+  ToggledApprovalsDrawer: ($) =>
+    $.evolve({ approvalsDrawerOpen: !$.model.approvalsDrawerOpen })
 })
 
 const CopyChatTextCmd = Command.make(

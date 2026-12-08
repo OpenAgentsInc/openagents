@@ -12,7 +12,6 @@ import {
   BROWSER_DEFAULT_LEASE_TTL_MS,
   BROWSER_MAX_BATCH_STEPS,
   type BrowserBatchStepSpec,
-  type BrowserBatchStepVerb,
   type BrowserLandmarkExpectation,
   isPasswordFieldStep,
   isValidBrowserElementRef,
@@ -26,56 +25,25 @@ import {
   type ActionInvokeServiceApi,
   type RegisteredActionHandlerSpec
 } from "./ActionInvokeService.ts"
-import {
-  BrowserSessionVault,
-  type BrowserSessionVaultApi,
-  type BrowserSessionVaultError
-} from "./BrowserSessionVault.ts"
+import { BrowserSessionVault, type BrowserSessionVaultApi } from "./BrowserSessionVault.ts"
 import { PersistedMap, type SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
 import {
   WorkspaceBrowserCdpRunner,
   type WorkspaceBrowserCdpRunnerApi
 } from "./WorkspaceBrowserCdpRunner.ts"
+import {
+  mapVaultError,
+  objSchema,
+  parseStepSpec,
+  RECIPE_SLUG_RE,
+  type StoredBrowserDomFixtureDoc,
+  type StoredBrowserProfileLeaseDoc,
+  type StoredBrowserRecipeDoc,
+  type StoredBrowserSnapshotElement,
+  type StoredPendingBrowserApproval
+} from "./workspaceBrowserHelpers.ts"
 
-interface StoredBrowserProfileLeaseDoc {
-  readonly leaseId: string
-  readonly sessionId: string
-  readonly scope: ActionScopeKind
-  readonly scopeId: string
-  readonly holderId: string
-  expiresAtMs: number
-  readonly createdAtMs: number
-  updatedAtMs: number
-}
-
-export interface StoredBrowserSnapshotElement {
-  readonly ref: string
-  readonly role: string
-  readonly label: string
-  readonly text?: string | undefined
-}
-
-interface StoredBrowserDomFixtureDoc {
-  readonly sessionId: string
-  readonly currentOrigin: string
-  readonly elements: ReadonlyArray<StoredBrowserSnapshotElement>
-  readonly updatedAtMs: number
-}
-
-export interface StoredBrowserRecipeDoc {
-  readonly recipeSlug: string
-  readonly scope: ActionScopeKind
-  readonly scopeId: string
-  readonly ownerAccountId: string
-  readonly sessionId: string | null
-  readonly origin: string
-  readonly steps: ReadonlyArray<BrowserBatchStepSpec>
-  readonly expectedLandmarks: ReadonlyArray<BrowserLandmarkExpectation>
-  readonly minExtractedRows: number
-  readonly emitDriftEvent: boolean
-  readonly createdAtMs: number
-  updatedAtMs: number
-}
+export type { StoredBrowserRecipeDoc, StoredBrowserSnapshotElement }
 
 export interface WorkspaceBrowserServiceApi {
   readonly seedSessionDomSnapshotForTest: (params: {
@@ -89,62 +57,6 @@ export interface WorkspaceBrowserServiceApi {
     sessionId: string,
     nowMs?: number
   ) => StoredBrowserProfileLeaseDoc | undefined
-}
-
-const VALID_STEP_OPS = new Set<string>([
-  "navigate",
-  "snapshot",
-  "click",
-  "fill",
-  "select",
-  "extract_text",
-  "wait_for"
-])
-
-const RECIPE_SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/
-
-const objSchema = (required: ReadonlyArray<string> = []): Record<string, unknown> => ({
-  type: "object",
-  additionalProperties: true,
-  ...(required.length > 0 ? { required } : {})
-})
-
-const mapVaultError = (err: BrowserSessionVaultError): ActionInvokeError =>
-  new ActionInvokeError({
-    status: err.status >= 400 && err.status < 600 ? err.status : 500,
-    code: err.code,
-    message: err.message
-  })
-
-const parseStepSpec = (raw: unknown, idx: number): BrowserBatchStepSpec | ActionInvokeError => {
-  if (typeof raw !== "object" || raw === null) {
-    return new ActionInvokeError({
-      status: 400,
-      code: "invalid_input",
-      message: `Step ${idx} must be a JSON object.`
-    })
-  }
-  const r = raw as Record<string, unknown>
-  const op = typeof r["op"] === "string" ? r["op"].trim().toLowerCase() : ""
-  if (!VALID_STEP_OPS.has(op)) {
-    return new ActionInvokeError({
-      status: 400,
-      code: "invalid_input",
-      message: `Step ${idx} has unsupported op '${op}'; expected navigate|snapshot|click|fill|select|extract_text|wait_for.`
-    })
-  }
-  return {
-    op: op as BrowserBatchStepVerb,
-    ...(typeof r["url"] === "string" ? { url: r["url"].trim() } : {}),
-    ...(typeof r["ref"] === "string" ? { ref: r["ref"].trim() } : {}),
-    ...(typeof r["selector"] === "string" ? { selector: r["selector"].trim() } : {}),
-    ...(typeof r["label"] === "string" ? { label: r["label"].trim() } : {}),
-    ...(typeof r["field_type"] === "string" ? { field_type: r["field_type"].trim() } : {}),
-    ...(typeof r["value"] === "string" ? { value: r["value"] } : {}),
-    ...(typeof r["approval_token"] === "string"
-      ? { approval_token: r["approval_token"].trim() }
-      : {})
-  }
 }
 
 export const makeWorkspaceBrowserServiceImpl = (deps: {
@@ -205,6 +117,8 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
         updatedAtMs: Date.now()
       })
     }
+
+  const pendingBrowserApprovals = new Map<string, StoredPendingBrowserApproval>()
 
   const getActiveLeaseSync: WorkspaceBrowserServiceApi["getActiveLeaseSync"] = (
     scope,
@@ -669,6 +583,18 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
               .pipe(Effect.mapError(mapVaultError))
 
             if (evaluated.status === "approval_required") {
+              pendingBrowserApprovals.set(evaluated.approvalId, {
+                approvalId: evaluated.approvalId,
+                scope,
+                scopeId,
+                accountId,
+                sessionId,
+                holderId,
+                pausedAtIndex: i,
+                remainingSteps: rawSteps.slice(i),
+                approvalCard: evaluated.approvalCard as unknown as Record<string, unknown>,
+                createdAtMs: Date.now()
+              })
               return {
                 status: "approval_required" as const,
                 session_id: sessionId,
@@ -1339,6 +1265,127 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
             }
           })
         return { recipes: items, count: items.length }
+      })
+    },
+    {
+      name: "openagents.browser.pending_approvals",
+      version: 1,
+      description:
+        "List paused browser batch ApprovalCards awaiting human approval in the current scope.",
+      effect: "view",
+      idempotency: "no_side_effects",
+      inputSchema: objSchema(),
+      invoke: Effect.fn("WorkspaceBrowserService.pending_approvals")(function*({
+        caller,
+        scope,
+        scopeId
+      }: Parameters<RegisteredActionHandlerSpec["invoke"]>[0]) {
+        const items = Array.from(pendingBrowserApprovals.values())
+          .filter(
+            (item) =>
+              item.scope === scope &&
+              item.scopeId === scopeId &&
+              item.accountId === caller.accountId
+          )
+          .sort((a, b) => b.createdAtMs - a.createdAtMs)
+          .map((item) => ({
+            approval_id: item.approvalId,
+            session_id: item.sessionId,
+            paused_at_index: item.pausedAtIndex,
+            remaining_step_count: item.remainingSteps.length,
+            approval_card: item.approvalCard,
+            created_at_ms: item.createdAtMs
+          }))
+        return { approvals: items, count: items.length }
+      })
+    },
+    {
+      name: "openagents.browser.resolve_approval",
+      version: 1,
+      description:
+        "Approve or deny a paused browser ApprovalCard and optionally auto-resume the paused browser.batch with the minted single-use approval_token.",
+      effect: "use",
+      idempotency: "non_idempotent",
+      inputSchema: objSchema(["approval_id", "decision"]),
+      invoke: Effect.fn("WorkspaceBrowserService.resolve_approval")(function*({
+        caller,
+        input,
+        scope,
+        scopeId
+      }: Parameters<RegisteredActionHandlerSpec["invoke"]>[0]) {
+        const approvalId =
+          typeof input["approval_id"] === "string" ? input["approval_id"].trim() : ""
+        const decision = input["decision"]
+        if (decision !== "approve" && decision !== "deny") {
+          return yield* Effect.fail(
+            new ActionInvokeError({
+              status: 400,
+              code: "invalid_input",
+              message: "'decision' must be 'approve' or 'deny'."
+            })
+          )
+        }
+        const entry = pendingBrowserApprovals.get(approvalId)
+        if (
+          !entry ||
+          entry.scope !== scope ||
+          entry.scopeId !== scopeId ||
+          entry.accountId !== caller.accountId
+        ) {
+          return yield* Effect.fail(
+            new ActionInvokeError({
+              status: 404,
+              code: "resource_not_found",
+              message: `Pending browser approval '${approvalId}' not found.`
+            })
+          )
+        }
+        pendingBrowserApprovals.delete(approvalId)
+        if (decision === "deny") {
+          return {
+            approval_id: approvalId,
+            session_id: entry.sessionId,
+            decision: "denied" as const,
+            resumed: false
+          }
+        }
+        const minted = yield* browserVault
+          .approvePendingAction(caller.accountId, entry.sessionId, approvalId)
+          .pipe(Effect.mapError(mapVaultError))
+        const autoResume = input["auto_resume"] !== false
+        if (!autoResume || entry.remainingSteps.length === 0) {
+          return {
+            approval_id: approvalId,
+            session_id: entry.sessionId,
+            decision: "approved" as const,
+            approval_token: minted.approvalToken,
+            resumed: false
+          }
+        }
+        const stepsWithToken = entry.remainingSteps.map((s, idx) =>
+          idx === 0 ? { ...s, approval_token: minted.approvalToken } : s
+        )
+        const resumed = yield* actionInvoke.invoke({
+          caller,
+          request: {
+            action: "openagents.browser.batch",
+            scope,
+            scope_id: scopeId,
+            input: {
+              session_id: entry.sessionId,
+              holder_id: entry.holderId,
+              steps: stepsWithToken
+            },
+            options: { version: 1 }
+          }
+        })
+        return {
+          approval_id: approvalId,
+          session_id: entry.sessionId,
+          decision: "approved" as const,
+          resumed: true,
+          batch_result: resumed.result
+        }
       })
     }
   ]

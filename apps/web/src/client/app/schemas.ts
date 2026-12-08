@@ -1467,7 +1467,7 @@ export const AppModel = Schema.Struct({
   jobsStripExpanded: Schema.NullOr(Schema.Boolean),
   jobStoppingId: Schema.NullOr(Schema.String),
   jobLoadingId: Schema.NullOr(Schema.String),
-  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs", "qwen4_inference"]),
+  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs", "qwen4_inference", "approvals"]),
   rightPaneExpanded: Schema.Boolean,
   rightPaneWidthPx: Schema.Number,
   qwen4VizFocus: Qwen4FocusId,

@@ -207,6 +207,7 @@ export const AppModel = Schema.Struct({
   lastAutoOpenedDocKey: Schema.NullOr(Schema.String),
   projectOverviewOpen: Schema.Boolean,
   threadRightSidebarOpen: Schema.Boolean,
+  approvalsDrawerOpen: Schema.Boolean,
   projectSettingsOpen: Schema.Boolean,
   activeEnvId: Schema.NullOr(Schema.String),
   unsavedDraftSessionId: Schema.NullOr(Schema.String),
@@ -331,6 +332,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedProjectWorkspace: { projectId: Schema.String },
   ToggledProjectOverview: {},
   ToggledThreadRightSidebar: {},
+  ToggledApprovalsDrawer: {},
   OpenedProjectOverview: {},
   ClosedProjectOverview: {},
   OpenedProjectSettings: {},
@@ -681,6 +683,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     // Open on desktop by default: two-pane Project Chat + status-grouped Threads/Context/Scheduled.
     projectOverviewOpen: true,
     threadRightSidebarOpen: true,
+    approvalsDrawerOpen: false,
     projectSettingsOpen: false,
     activeEnvId: null,
     unsavedDraftSessionId: null,

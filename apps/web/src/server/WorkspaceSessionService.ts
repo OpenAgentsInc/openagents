@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Option } from "effect"
 import {
   type ActionScopeKind,
   effectSatisfies
@@ -208,7 +208,37 @@ export const makeWorkspaceSessionServiceImpl = (deps: {
           })
         )
       }
-      const doc = sessions.get(docKey(scope, scopeId, sessionId))
+      let doc = sessions.get(docKey(scope, scopeId, sessionId))
+      if (!doc) {
+        const existingConv = yield* Effect.option(
+          sessionEventStore.getConversation(callerAccountId, sessionId)
+        )
+        if (Option.isSome(existingConv) && existingConv.value !== null) {
+          const conv = existingConv.value
+          const nowMs = Date.now()
+          doc = {
+            sessionId,
+            scope,
+            scopeId,
+            title: conv.title || "Chat session",
+            visibility: "workspace",
+            ownerAccountId: callerAccountId,
+            status: "idle",
+            runtimeId: null,
+            model: null,
+            waitingRevision: 0,
+            upNow: [],
+            upNext: [],
+            forkedFromSessionId: null,
+            forkedAtReplySeq: null,
+            forkDepth: 0,
+            usdSpendMicros: 0,
+            createdAtMs: conv.createdAtMs ?? nowMs,
+            updatedAtMs: conv.updatedAtMs ?? nowMs
+          }
+          persistSession(doc)
+        }
+      }
       if (!doc || !isVisibleToCaller(doc, callerAccountId)) {
         return yield* Effect.fail(
           new ActionInvokeError({

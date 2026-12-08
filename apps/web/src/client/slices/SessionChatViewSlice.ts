@@ -17,7 +17,9 @@ import { ComposerStatusBanner } from "@openagentsinc/ui/workbench"
 import { resolveTheme } from "@openagentsinc/ui/tokens"
 import { generateFallbackPromptSuggestions } from "../../acp/normalizer.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
+import { ChatWaitingQueueBar } from "../components/ChatWaitingQueueBar.ts"
 import { Composer } from "../components/Composer.ts"
+import { GovernanceApprovalsDrawer } from "../components/GovernanceApprovalsDrawer.ts"
 import {
   extractMessageOutputItems,
   ThreadRightSidebar
@@ -63,6 +65,7 @@ export interface SessionChatViewContext {
   readonly sessionTitle: string
   readonly sessionContextPct: number
   readonly signedIn: boolean
+  readonly accountId?: string | null | undefined
 }
 
 export const renderActiveSessionChatMain = (
@@ -443,6 +446,40 @@ export const renderActiveSessionChatMain = (
                   )
                 : null,
 
+              !isEmptyChat && model.sessionId.trim().length > 0
+                ? (() => {
+                    const substrateProjectId =
+                      (effectiveProject?.id ?? snapshot?.projectId ?? "").trim()
+                    const substrateScope: "account" | "team" | "project" =
+                      substrateProjectId.length > 0 ? "project" : "account"
+                    const substrateScopeId =
+                      substrateProjectId.length > 0
+                        ? substrateProjectId
+                        : (ctx.accountId ?? "").trim() || "acct_local_dev"
+                    return h.div.class("mx-auto w-full max-w-3xl px-3").children(
+                      h.div.class("mb-1.5 flex items-center justify-end").children(
+                        Button(h, {
+                          variant: model.approvalsDrawerOpen ? "soft" : "ghost",
+                          color: model.approvalsDrawerOpen ? "primary" : "secondary",
+                          size: "xs",
+                          attrs: { "data-testid": "approvals-drawer-toggle" },
+                          onClick: AppMessage.ToggledApprovalsDrawer(),
+                          children: "Approvals"
+                        })
+                      ),
+                      ChatWaitingQueueBar(h, {
+                        key: `waiting-queue-${model.sessionId}`,
+                        props: {
+                          sessionId: model.sessionId,
+                          scope: substrateScope,
+                          scopeId: substrateScopeId,
+                          streaming: running
+                        }
+                      })
+                    )
+                  })()
+                : null,
+
               Composer(h, {
                 key: `composer-${model.sessionId}`,
                 props: {
@@ -674,10 +711,37 @@ export const renderActiveSessionChatMain = (
       })
     : null
 
+  const approvalsPaneNode = model.approvalsDrawerOpen
+    ? (() => {
+        const substrateProjectId = (effectiveProject?.id ?? snapshot?.projectId ?? "").trim()
+        const substrateScope: "account" | "team" | "project" =
+          substrateProjectId.length > 0 ? "project" : "account"
+        const substrateScopeId =
+          substrateProjectId.length > 0
+            ? substrateProjectId
+            : (ctx.accountId ?? "").trim() || "acct_local_dev"
+        return h.div
+          .key("chat-governance-approvals-pane")
+          .class("w-[360px] shrink-0 overflow-hidden")
+          .children(
+            GovernanceApprovalsDrawer(h, {
+              key: `chat-approvals-${substrateScope}-${substrateScopeId}`,
+              props: {
+                scope: substrateScope,
+                scopeId: substrateScopeId
+              },
+              onEmit: {
+                Closed: () => AppMessage.ToggledApprovalsDrawer()
+              }
+            })
+          )
+      })()
+    : null
+
   return h.div
     .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
     .children(
       primaryMain,
-      rightSidebarNode
+      approvalsPaneNode ?? rightSidebarNode
     )
 }

@@ -71,6 +71,17 @@ export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionIte
     ...(voiceLive
       ? [{ value: "voice-end", label: "End voice", icon: "stop" as const, testId: "app-voice-mini-end" }]
       : []),
+    ...(inChat
+      ? [
+          {
+            value: "approvals",
+            label: "Approvals",
+            icon: "shield" as const,
+            ...(model.rightPaneMode === "approvals" ? { checked: true } : {}),
+            testId: "app-header-approvals-btn"
+          }
+        ]
+      : []),
     { value: "focus", label: "Focus", icon: "maximize-2", detail: "⌘.", separatorBefore: true, testId: "app-header-focus-btn" }
   ]
 }
@@ -87,6 +98,8 @@ const appHeaderMenuTarget = (model: AppModel, value: string): AppMsg | undefined
       return AppMsg.VoiceToggledMute()
     case "voice-end":
       return AppMsg.VoiceDisconnectRequested()
+    case "approvals":
+      return AppMsg.ToggledApprovalsDrawer()
     case "focus":
       return AppMsg.ToggledFocusMode()
     default:

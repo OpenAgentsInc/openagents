@@ -25,6 +25,8 @@ import { renderAppEnvironmentsPane } from "../../pages/EnvironmentsPage.ts"
 import { renderAppProjectsPane } from "../../pages/appProjectsPane.ts"
 import { renderAppProjectWorkspacePane } from "../../pages/appProjectWorkspacePane.ts"
 import { SplitRoutingBar } from "../../components/SplitRoutingBar.ts"
+import { ChatWaitingQueueBar } from "../../components/ChatWaitingQueueBar.ts"
+import { GovernanceApprovalsDrawer } from "../../components/GovernanceApprovalsDrawer.ts"
 import { renderAppVoiceScreen } from "../../components/AppVoiceScreen.ts"
 import {
   type AppModel,
@@ -372,20 +374,35 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           })
                       })
                     : (() => {
+                      const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
+                      const activeSubstrateScope: "account" | "team" | "project" =
+                        activeProjectId.length > 0 ? "project" : "account"
+                      const activeSubstrateScopeId =
+                        activeProjectId.length > 0
+                          ? activeProjectId
+                          : model.authAccountId.trim() || "acct_local_dev"
+                      const showApprovalsPane =
+                        !model.focusMode && model.rightPaneMode === "approvals"
                       const showQwen4DebugPane =
                         !model.focusMode &&
+                        !showApprovalsPane &&
                         showQwen4HudPill &&
                         model.rightPaneMode === "qwen4_inference"
                       const showChatInfoSidebar =
-                        !model.focusMode && !showQwen4DebugPane && model.chatInfoOpen
+                        !model.focusMode &&
+                        !showApprovalsPane &&
+                        !showQwen4DebugPane &&
+                        model.chatInfoOpen
                       return h.div
                         .class("oa-app-content-split")
                         .attrs({
-                          "data-right-pane-mode": showQwen4DebugPane
-                            ? "qwen4_inference"
-                            : showChatInfoSidebar
-                              ? "chat_info"
-                              : "closed",
+                          "data-right-pane-mode": showApprovalsPane
+                            ? "approvals"
+                            : showQwen4DebugPane
+                              ? "qwen4_inference"
+                              : showChatInfoSidebar
+                                ? "chat_info"
+                                : "closed",
                           "data-qwen4-viz-open": showQwen4DebugPane ? "true" : "false"
                         })
                         .children(
@@ -609,6 +626,30 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                                       ariaLabel: "Copy response"
                                                     })
                                                   : null,
+                                                hasReply &&
+                                                !model.streaming &&
+                                                model.conversationId.trim().length > 0
+                                                  ? Button(h, {
+                                                      key: `fork-${msg.id}`,
+                                                      variant: "ghost",
+                                                      size: "xs",
+                                                      type: "button",
+                                                      attrs: {
+                                                        "data-testid": `message-fork-${msg.id}`,
+                                                        title: "Fork from this reply"
+                                                      },
+                                                      onClick: () =>
+                                                        AppMsg.RequestedForkFromTurn({
+                                                          sessionId: model.conversationId,
+                                                          replySeq: msgIndex + 1,
+                                                          turnId: msg.id
+                                                        }),
+                                                      children: [
+                                                        Icon(h, { name: "git-fork", size: 12 }),
+                                                        h.span("Fork from here")
+                                                      ]
+                                                    })
+                                                  : null,
                                                 metricsText !== undefined
                                                   ? h.span
                                                       .class("oa-app-msg-metrics")
@@ -678,6 +719,17 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       showLocalOnlyHomeWidget
                     })
                   })(),
+                  model.conversationId.trim().length > 0
+                    ? ChatWaitingQueueBar(h, {
+                        key: "app-chat-waiting-queue",
+                        props: {
+                          sessionId: model.conversationId,
+                          scope: activeSubstrateScope,
+                          scopeId: activeSubstrateScopeId,
+                          streaming: model.streaming
+                        }
+                      })
+                    : null,
                   SplitRoutingBar(h, {
                     key: "app-split-routing-bar",
                     props: {
@@ -1030,11 +1082,31 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                 )
               )
             ),
-            showQwen4DebugPane
-              ? renderQwen4DebugRightPane(h, model)
-              : showChatInfoSidebar
-                ? renderAppChatInfoSidebar(h, model, isBusy)
-                : null
+            showApprovalsPane
+              ? h.div
+                  .key("app-approvals-right-pane")
+                  .class("oa-app-right-pane")
+                  .attrs({
+                    "data-testid": "app-approvals-right-pane",
+                    style: `width:${model.rightPaneWidthPx}px;min-width:340px;max-width:460px;`
+                  })
+                  .children(
+                    GovernanceApprovalsDrawer(h, {
+                      key: "app-governance-approvals",
+                      props: {
+                        scope: activeSubstrateScope,
+                        scopeId: activeSubstrateScopeId
+                      },
+                      onEmit: {
+                        Closed: () => AppMsg.ToggledApprovalsDrawer()
+                      }
+                    })
+                  )
+              : showQwen4DebugPane
+                ? renderQwen4DebugRightPane(h, model)
+                : showChatInfoSidebar
+                  ? renderAppChatInfoSidebar(h, model, isBusy)
+                  : null
           )
               })()
         )

@@ -723,6 +723,19 @@ export const AppMsg = UiSchema.TaggedEnum({
   OpenedJob: { id: Schema.String },
   ClosedJobPane: {},
   ToggledJobPane: {},
+  ToggledApprovalsDrawer: {},
+  RequestedForkFromTurn: {
+    sessionId: Schema.String,
+    replySeq: Schema.Number,
+    turnId: Schema.String
+  },
+  SettledForkFromTurn: {
+    ok: Schema.Boolean,
+    forkedSessionId: Schema.String,
+    forkedTitle: Schema.String,
+    copiedTurns: Schema.Number,
+    error: Schema.NullOr(Schema.String)
+  },
   ToggledJobsStrip: {},
   RefreshedJobDetail: { id: Schema.String },
   JobDetailLoaded: {

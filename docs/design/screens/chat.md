@@ -44,6 +44,21 @@ Inherits `sidebar.md` and `header.md`.
 | Deny action | `approve-deny` | Denies pending tool request (optional) | Above composer |
 | Approval details | `approval-details` | Expands request details (optional) | Inside approval card |
 | Fork message | `message-fork-*` | Forks thread from assistant turn (optional) | Message hover bar |
+| Approvals drawer toggle | `approvals-drawer-toggle` | Opens or closes Pending Approvals & Access Requests drawer (optional) | Above composer |
+| Queue toggle | `waiting-queue-toggle` | Expands or collapses two-lane Up now / Up next waiting queue (optional) | Above composer |
+| Queue refresh | `waiting-queue-refresh` | Refreshes two-lane waiting queue revision (optional) | Waiting queue header |
+| Queue draft lane | `waiting-draft-lane-*` | Selects Up now (steer) or Up next (follow-up) lane (optional) | Waiting queue bar |
+| Queue message input | `waiting-enqueue-input` | Enters queued steer or follow-up prompt (optional) | Waiting queue bar |
+| Queue submit | `waiting-enqueue-submit` | Enqueues message into selected lane with CAS revision (optional) | Waiting queue bar |
+| Queue move | `waiting-move-*` | Reorders or moves queued message between Up now and Up next (optional) | Waiting queue row |
+| Queue remove | `waiting-remove-*` | Removes queued message with CAS revision (optional) | Waiting queue row |
+| Approvals refresh | `approvals-refresh-btn` | Refreshes pending governance and browser approvals (optional) | Approvals drawer header |
+| Approvals close | `approvals-close-btn` | Closes Pending Approvals drawer (optional) | Approvals drawer header |
+| Approve access request | `access-request-approve-*` | Approves k-of-n access request and auto-resumes on quorum (optional) | Approvals drawer card |
+| Deny access request | `access-request-deny-*` | Denies k-of-n access request (optional) | Approvals drawer card |
+| Resume access request | `access-request-resume-*` | Resumes approved k-of-n access request (optional) | Approvals drawer card |
+| Approve browser action | `browser-approval-approve-*` | Approves paused browser ApprovalCard and auto-resumes batch (optional) | Approvals drawer card |
+| Deny browser action | `browser-approval-deny-*` | Denies paused browser ApprovalCard (optional) | Approvals drawer card |
 
 ## Findings
 

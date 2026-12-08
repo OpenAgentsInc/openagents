@@ -1583,7 +1583,8 @@ export const App = AppSpec.make({
       showZeroCreditsBanner,
       sessionTitle,
       sessionContextPct,
-      signedIn: authSignedIn
+      signedIn: authSignedIn,
+      accountId: authStatus?.accountId ?? null
     }
 
     const domainScreenView = renderDomainWorkspaceScreen(h, model, {

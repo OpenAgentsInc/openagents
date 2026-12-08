@@ -883,6 +883,54 @@ export const makeWorkloadGovernanceServiceImpl = (deps: {
         })
     },
     {
+      name: "openagents.access_request.list",
+      version: 1,
+      description:
+        "List k-of-n access requests visible to the caller (as requester or eligible reviewer) with review/resume eligibility.",
+      effect: "view",
+      idempotency: "no_side_effects",
+      inputSchema: objSchema(),
+      invoke: Effect.fn("WorkloadGovernanceService.listAccessRequests")(function*({
+        caller,
+        input,
+        scope,
+        scopeId
+      }: Parameters<RegisteredActionHandlerSpec["invoke"]>[0]) {
+        const nowMs = Date.now()
+        const stateFilter =
+          typeof input["state"] === "string" && input["state"].trim().length > 0
+            ? input["state"].trim()
+            : null
+        const callerCredKey = callerCredentialKeyOf(caller)
+        const requests: Array<Record<string, unknown>> = []
+        for (const doc of st.accessRequests.values()) {
+          if (doc.scope !== scope || doc.scopeId !== scopeId) continue
+          if (doc.state === "pending" && nowMs >= doc.expiresAtMs) {
+            doc.state = "expired"
+            doc.updatedAtMs = nowMs
+          }
+          const isRequesterCred = doc.callerCredentialKey === callerCredKey
+          const isRequesterAccount = doc.callerAccountId === caller.accountId
+          const isReviewer = doc.profileSnapshot.reviewers.includes(caller.accountId)
+          if (!isRequesterCred && !isRequesterAccount && !isReviewer) continue
+          if (stateFilter && doc.state !== stateFilter) continue
+          const canReview =
+            doc.state === "pending" &&
+            isReviewer &&
+            !doc.votes.has(caller.accountId) &&
+            (doc.profileSnapshot.allowSelfReview || caller.accountId !== doc.callerAccountId)
+          const canResume = doc.state === "approved" && (isRequesterCred || isRequesterAccount)
+          requests.push({
+            ...toPublicAccessRequest(doc),
+            can_review: canReview,
+            can_resume: canResume
+          })
+        }
+        requests.sort((a, b) => Number(b["created_at_ms"] ?? 0) - Number(a["created_at_ms"] ?? 0))
+        return { requests, count: requests.length }
+      })
+    },
+    {
       name: "openagents.access_request.cancel",
       version: 1,
       description: "Cancel an unconsumed access request made by this credential.",
@@ -928,70 +976,105 @@ export const makeWorkloadGovernanceServiceImpl = (deps: {
       effect: "use",
       idempotency: "non_idempotent",
       inputSchema: objSchema(["request_id", "decision"]),
-      invoke: ({ caller, input }) =>
-        Effect.sync(() => {
-          const reqId = typeof input["request_id"] === "string" ? input["request_id"].trim() : ""
-          const decision = input["decision"]
-          if (decision !== "approve" && decision !== "deny") {
-            throw new ActionInvokeError({
+      invoke: Effect.fn("WorkloadGovernanceService.reviewAccessRequest")(function*({
+        caller,
+        input
+      }: Parameters<RegisteredActionHandlerSpec["invoke"]>[0]) {
+        const reqId = typeof input["request_id"] === "string" ? input["request_id"].trim() : ""
+        const decision = input["decision"]
+        if (decision !== "approve" && decision !== "deny") {
+          return yield* Effect.fail(
+            new ActionInvokeError({
               status: 400,
               code: "invalid_input",
               message: "'decision' must be 'approve' or 'deny'."
             })
-          }
-          const doc = st.accessRequests.get(reqId)
-          if (!doc) {
-            throw new ActionInvokeError({
+          )
+        }
+        const doc = st.accessRequests.get(reqId)
+        if (!doc) {
+          return yield* Effect.fail(
+            new ActionInvokeError({
               status: 404,
               code: "resource_not_found",
               message: `Access request '${reqId}' not found.`
             })
-          }
-          const nowMs = Date.now()
-          let priorApproves = 0
-          for (const v of doc.votes.values()) {
-            if (v === "approve") priorApproves += 1
-          }
-          const eligibleSet = new Set(doc.profileSnapshot.reviewers)
-          const remainingAfter = doc.profileSnapshot.reviewers.filter(
-            (r) => r !== caller.accountId && !doc.votes.has(r)
-          ).length
+          )
+        }
+        const nowMs = Date.now()
+        let priorApproves = 0
+        for (const v of doc.votes.values()) {
+          if (v === "approve") priorApproves += 1
+        }
+        const eligibleSet = new Set(doc.profileSnapshot.reviewers)
+        const remainingAfter = doc.profileSnapshot.reviewers.filter(
+          (r) => r !== caller.accountId && !doc.votes.has(r)
+        ).length
 
-          const transition = evaluateReviewVoteTransition({
-            currentState: doc.state,
-            nowMs,
-            expiresAtMs: doc.expiresAtMs,
-            reviewerEligible: eligibleSet.has(caller.accountId),
-            isSelfReview: caller.accountId === doc.callerAccountId,
-            allowSelfReview: doc.profileSnapshot.allowSelfReview,
-            alreadyVoted: doc.votes.has(caller.accountId),
-            isApproveVote: decision === "approve",
-            rejectOnAnyDeny: doc.profileSnapshot.rejectOnAnyDeny,
-            priorApproveVotes: priorApproves,
-            approvalsRequired: doc.profileSnapshot.approvalsRequired,
-            remainingUnvotedReviewersAfter: remainingAfter
-          })
+        const transition = evaluateReviewVoteTransition({
+          currentState: doc.state,
+          nowMs,
+          expiresAtMs: doc.expiresAtMs,
+          reviewerEligible: eligibleSet.has(caller.accountId),
+          isSelfReview: caller.accountId === doc.callerAccountId,
+          allowSelfReview: doc.profileSnapshot.allowSelfReview,
+          alreadyVoted: doc.votes.has(caller.accountId),
+          isApproveVote: decision === "approve",
+          rejectOnAnyDeny: doc.profileSnapshot.rejectOnAnyDeny,
+          priorApproveVotes: priorApproves,
+          approvalsRequired: doc.profileSnapshot.approvalsRequired,
+          remainingUnvotedReviewersAfter: remainingAfter
+        })
 
-          if (!transition.ok) {
-            if (transition.reason === "expired") {
-              doc.state = "expired"
-              doc.updatedAtMs = nowMs
-            }
-            const isForbidden =
-              transition.reason === "ineligible" || transition.reason === "self_review_forbidden"
-            throw new ActionInvokeError({
+        if (!transition.ok) {
+          if (transition.reason === "expired") {
+            doc.state = "expired"
+            doc.updatedAtMs = nowMs
+          }
+          const isForbidden =
+            transition.reason === "ineligible" || transition.reason === "self_review_forbidden"
+          return yield* Effect.fail(
+            new ActionInvokeError({
               status: isForbidden ? 403 : 409,
               code: isForbidden ? "permission_denied" : "conflict",
               message: `Review vote rejected: ${transition.reason}.`,
               reason: transition.reason
             })
-          }
+          )
+        }
 
-          doc.votes.set(caller.accountId, decision)
-          doc.state = transition.nextState
-          doc.updatedAtMs = nowMs
-          return { state: doc.state, request: toPublicAccessRequest(doc) }
+        doc.votes.set(caller.accountId, decision)
+        doc.state = transition.nextState
+        doc.updatedAtMs = nowMs
+        return { state: doc.state, request: toPublicAccessRequest(doc) }
+      })
+    },
+    {
+      name: "openagents.access_request.decide",
+      version: 1,
+      description:
+        "Approve or deny a pending k-of-n access request (canonical alias of openagents.access_request.review).",
+      effect: "use",
+      idempotency: "non_idempotent",
+      inputSchema: objSchema(["request_id", "decision"]),
+      invoke: Effect.fn("WorkloadGovernanceService.decideAccessRequest")(function*({
+        caller,
+        input,
+        scope,
+        scopeId
+      }: Parameters<RegisteredActionHandlerSpec["invoke"]>[0]) {
+        const res = yield* actionInvoke.invoke({
+          caller,
+          request: {
+            action: "openagents.access_request.review",
+            scope,
+            scope_id: scopeId,
+            input,
+            options: { version: 1 }
+          }
         })
+        return res.result
+      })
     },
     {
       name: "openagents.access_request.resume",
