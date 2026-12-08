@@ -6,18 +6,24 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Effect, Layer } from "effect"
 import { describe, expect, it } from "vitest"
-import { runSparkBridgeCli } from "../bin/oa-spark-bridge.ts"
+import { runSparkBridgeCli, runSparkBridgeCliEffect } from "../bin/oa-spark-bridge.ts"
 import {
   buildBitcoinOnlySparkConfig,
   computeSettlementCommitment,
+  defaultWalletPolicyWasmPath,
+  makeEncryptedFileSeedCustodyEffectLayer,
   makeEncryptedFileSeedCustodyLayer,
   makeEnvSeedCustodyLayer,
   makeFakeSparkDriver,
+  makeFileWalletLedgerEffectLayer,
   makeFileWalletLedgerLayer,
   makeInMemoryWalletLedgerLayer,
+  makeMemoryFileSystem,
+  makeWalletPolicyWasmEffectLayer,
   makeWalletServiceLayer,
   normalizeSparkTransferId,
   SeedCustody,
+  WalletLedger,
   WalletPolicy,
   WalletPolicyWasmLive,
   WalletService
@@ -525,5 +531,91 @@ describe("Phase 2: Cross-platform oa-spark-bridge CLI (#14552)", () => {
     const parsed = JSON.parse(stdout) as Record<string, unknown>
     expect(parsed["ok"]).toBe(true)
     expect(parsed["settled_sats"]).toBe(50)
+  })
+})
+
+describe("Phase 3: Zero-disk Effect FileSystem, Path & Config persistence (#14583)", () => {
+  it("runs FileWalletLedger, EncryptedFileSeedCustody, and WalletPolicyWasm over makeMemoryFileSystem with zero disk I/O", async () => {
+    const wasmBytes = new Uint8Array(fs.readFileSync(defaultWalletPolicyWasmPath()))
+    const memFs = makeMemoryFileSystem({
+      "/mem/wallet-policy.wasm": wasmBytes
+    })
+    const key = crypto.randomBytes(32)
+
+    const memLayer = Layer.mergeAll(
+      makeFileWalletLedgerEffectLayer({ dir: "/mem/ledger" }),
+      makeEncryptedFileSeedCustodyEffectLayer({
+        filePath: "/mem/custody/wallet-seed.enc",
+        deriveKey: () => Effect.succeed(key)
+      }),
+      makeWalletPolicyWasmEffectLayer("/mem/wallet-policy.wasm")
+    ).pipe(Layer.provide(memFs.layer))
+
+    const program = Effect.gen(function* () {
+      const ledger = yield* WalletLedger
+      const custody = yield* SeedCustody
+      const policy = yield* WalletPolicy
+
+      const abi = yield* policy.abiVersion()
+
+      const storedFirst = yield* custody.storeMnemonicIfMissing(TEST_MNEMONIC)
+      const storedSecond = yield* custody.storeMnemonicIfMissing(
+        "zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo zoo wrong"
+      )
+      const loadedMnemonic = yield* custody.loadMnemonic()
+      const custodyStatus = yield* custody.checkStatus()
+
+      const nowSec = Math.floor(Date.now() / 1000)
+      yield* ledger.appendReceipt({
+        timestamp: nowSec,
+        id: "pay_mem_1",
+        idempotencyKey: normalizeSparkTransferId("mem-job-1"),
+        rail: "spark",
+        amount_sats: 300,
+        fee_sats: 5,
+        outcome: "sent"
+      })
+      yield* ledger.recordPendingSend({
+        idempotencyUuid: normalizeSparkTransferId("mem-unknown-1"),
+        rawKey: "mem-unknown-1",
+        destination: "spark1test",
+        rail: "spark",
+        amountSats: 150,
+        feeSats: 2,
+        state: "unknown",
+        createdAtSec: nowSec,
+        updatedAtSec: nowSec
+      })
+
+      const receipts = yield* ledger.listReceipts()
+      const unknownSends = yield* ledger.listUnknownSends()
+      const spent = yield* ledger.spentInLast24hSats(nowSec)
+      return { abi, storedFirst, storedSecond, loadedMnemonic, custodyStatus, receipts, unknownSends, spent }
+    })
+
+    const res = await Effect.runPromise(program.pipe(Effect.provide(memLayer)))
+    expect(res.abi).toBe(1)
+    expect(res.storedFirst).toBe(true)
+    expect(res.storedSecond).toBe(false)
+    expect(res.loadedMnemonic).toBe(TEST_MNEMONIC)
+    expect(res.custodyStatus).toBe("ok")
+    expect(res.receipts).toHaveLength(1)
+    expect(res.unknownSends).toHaveLength(1)
+    expect(res.spent).toBe(305)
+    expect(memFs.hasDir("/mem/ledger")).toBe(true)
+    expect(memFs.hasDir("/mem/custody")).toBe(true)
+    expect(memFs.modeOf("/mem/custody/wallet-seed.enc")).toBe(0o600)
+    expect(Object.keys(memFs.snapshotFiles())).toContain("/mem/ledger/receipts.jsonl")
+    expect(Object.keys(memFs.snapshotFiles())).toContain("/mem/ledger/pending-sends.json")
+
+    // Composed Effect CLI entrypoint works cleanly without Effect.run* inside the CLI module
+    const cliRes = await Effect.runPromise(
+      runSparkBridgeCliEffect(["status", "--network", "regtest"], {
+        OA_SPARK_BRIDGE_FAKE: "1",
+        OA_SPARK_FAKE_BALANCE_SATS: "12345"
+      })
+    )
+    expect(cliRes.exitCode).toBe(0)
+    expect(cliRes.payload["balance_sats"]).toBe(12345)
   })
 })

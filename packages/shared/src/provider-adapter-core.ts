@@ -8,7 +8,14 @@
  * so standalone Node 24 `--experimental-strip-types` sandbox runtimes share
  * the exact same logic as Vercel control plane and Effect Schema codecs.
  */
+import { Option, Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
 import { redactProviderSecrets, sanitizeProviderShortText } from "./provider-security.ts"
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const JsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
+const decodeJsonUnknownOption = Schema.decodeUnknownOption(JsonUnknownSchema)
 import {
   buildHarnessMcpGatewayConfig,
   detectAntigravitySoftQuotaStop,
@@ -354,11 +361,8 @@ export const classifyProviderUsageLimit = (
   let bodyRawText = ""
   if (typeof input.body === "string") {
     bodyRawText = input.body
-    try {
-      bodyObj = asRecord(JSON.parse(input.body))
-    } catch {
-      bodyObj = null
-    }
+    const decodedBody = decodeJsonRecordOption(input.body)
+    bodyObj = Option.isSome(decodedBody) ? decodedBody.value : null
   } else if (input.body !== undefined && input.body !== null) {
     bodyObj = asRecord(input.body)
     try {
@@ -725,9 +729,10 @@ export const parseUsageLimitFromCloudEvent = (ev: {
   readonly createdAtMs?: number | undefined
 }): ProviderUsageLimit | null => {
   if (ev.toolName === PROVIDER_USAGE_LIMIT_TOOL_NAME && typeof ev.toolArgs === "string") {
-    try {
-      const parsed = asRecord(JSON.parse(ev.toolArgs))
-      if (parsed && parsed["code"] === "usage_limit" && typeof parsed["message"] === "string") {
+    const decodedArgs = decodeJsonRecordOption(ev.toolArgs)
+    if (Option.isSome(decodedArgs)) {
+      const parsed = decodedArgs.value
+      if (parsed["code"] === "usage_limit" && typeof parsed["message"] === "string") {
         const providerRaw = parsed["provider"]
         const provider: ProviderUsageLimitProvider =
           providerRaw === "anthropic" ||
@@ -774,8 +779,6 @@ export const parseUsageLimitFromCloudEvent = (ev: {
             : {})
         }
       }
-    } catch {
-      // fall through to heuristic classification
     }
   }
   if (ev.stopReason === "usage_limit" || ev.stopReason === "no_capacity") {
@@ -1173,13 +1176,9 @@ export const normalizeOaWorkerLine = (
 ): ReadonlyArray<CanonicalCloudEventInput> => {
   const trimmed = rawLine.trim()
   if (trimmed.length === 0 || trimmed[0] !== "{") return []
-  try {
-    const parsed = asRecord(JSON.parse(trimmed))
-    if (!parsed) return []
-    return normalizeOaWorkerEvent(parsed, ctx)
-  } catch {
-    return []
-  }
+  const decoded = decodeJsonRecordOption(trimmed)
+  if (Option.isNone(decoded)) return []
+  return normalizeOaWorkerEvent(decoded.value, ctx)
 }
 
 // ---- 2. `claude-code` Stream Normalizer (`--output-format stream-json --verbose`) ----
@@ -1356,10 +1355,9 @@ export const createClaudeStreamNormalizer = (
         if (block && block.blockType === "tool_use" && block.toolId && block.toolName) {
           let parsedInput: unknown = block.inputJson
           if (block.inputJson.trim().length > 0) {
-            try {
-              parsedInput = JSON.parse(block.inputJson)
-            } catch {
-              parsedInput = block.inputJson
+            const decodedInput = decodeJsonUnknownOption(block.inputJson)
+            if (Option.isSome(decodedInput)) {
+              parsedInput = decodedInput.value
             }
           }
           const args = formatToolArgsCompact(block.toolName, parsedInput)
@@ -1583,12 +1581,8 @@ export const createClaudeStreamNormalizer = (
     pushLine: (rawLine) => {
       const trimmed = rawLine.trim()
       if (trimmed.length === 0 || trimmed[0] !== "{") return []
-      try {
-        const parsed = asRecord(JSON.parse(trimmed))
-        return parsed ? push(parsed) : []
-      } catch {
-        return []
-      }
+      const decoded = decodeJsonRecordOption(trimmed)
+      return Option.isSome(decoded) ? push(decoded.value) : []
     },
     resolveControlRequestId: (ticket) => controlRequestByTicket.get(ticket),
     getCachedResetAtMs: () => cachedResetAtMs
@@ -1932,12 +1926,8 @@ export const createCodexAppServerNormalizer = (
     pushLine: (rawLine) => {
       const trimmed = rawLine.trim()
       if (trimmed.length === 0 || trimmed[0] !== "{") return []
-      try {
-        const parsed = asRecord(JSON.parse(trimmed))
-        return parsed ? push(parsed) : []
-      } catch {
-        return []
-      }
+      const decoded = decodeJsonRecordOption(trimmed)
+      return Option.isSome(decoded) ? push(decoded.value) : []
     },
     resolveApprovalRequest: (ticket) => approvalByTicket.get(ticket),
     getCachedResetAtMs: () => cachedResetAtMs
@@ -2015,8 +2005,8 @@ const extractAcpContentText = (content: unknown, rawOutput: unknown): { readonly
     } else {
       try {
         texts.push(JSON.stringify(rawOutput))
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("provider-adapter-core.extractTexts", err)
       }
     }
   }
@@ -2296,12 +2286,8 @@ export const createAcpNormalizer = (
     pushLine: (rawLine) => {
       const trimmed = rawLine.trim()
       if (trimmed.length === 0 || trimmed[0] !== "{") return []
-      try {
-        const parsed = asRecord(JSON.parse(trimmed))
-        return parsed ? push(parsed) : []
-      } catch {
-        return []
-      }
+      const decoded = decodeJsonRecordOption(trimmed)
+      return Option.isSome(decoded) ? push(decoded.value) : []
     },
     resolvePermissionRequest: (ticket) => permissionByTicket.get(ticket)
   }

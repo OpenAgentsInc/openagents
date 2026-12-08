@@ -1,3 +1,8 @@
+import { Option, Schema } from "effect"
+
+const JsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeJsonUnknownOption = Schema.decodeUnknownOption(JsonUnknownSchema)
+
 /**
  * Base64 Tool-Output Media Stripping & Preview-Compacted Cold Thread Snapshots (`#14418`, Wave T3-N3).
  *
@@ -104,11 +109,8 @@ const extractFileReferenceFromValue = (value: unknown, depth = 0): string | null
     const fileMatch = INLINE_FILE_ID_RE.exec(trimmed)
     if (fileMatch?.[1]) return fileMatch[1]
     if (trimmed.startsWith("{") && trimmed.length <= 8_192) {
-      try {
-        return extractFileReferenceFromValue(JSON.parse(trimmed), depth + 1)
-      } catch {
-        return null
-      }
+      const decoded = decodeJsonUnknownOption(trimmed)
+      return Option.isSome(decoded) ? extractFileReferenceFromValue(decoded.value, depth + 1) : null
     }
     return null
   }
@@ -194,14 +196,13 @@ const stripBase64FromText = (raw: string, ref: string): string => {
   // If the text is a JSON payload (e.g. serialized MCP/dynamic tool result), strip structured fields first.
   const trimmed = raw.trim()
   if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed)
+    const decoded = decodeJsonUnknownOption(trimmed)
+    if (Option.isSome(decoded)) {
+      const parsed = decoded.value
       const stripped = stripStructuredValue(parsed, undefined, ref, 0, true)
       if (stripped !== parsed) {
         return JSON.stringify(stripped)
       }
-    } catch {
-      // fall through to string regex stripping
     }
   }
 
@@ -390,10 +391,9 @@ export const countInlineBase64MediaBytes = (value: unknown, depth = 0): number =
       bytes += Buffer.byteLength(trimmed, "utf8")
     }
     if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
-      try {
-        bytes += countInlineBase64MediaBytes(JSON.parse(trimmed), depth + 1)
-      } catch {
-        // ignore non-JSON
+      const decoded = decodeJsonUnknownOption(trimmed)
+      if (Option.isSome(decoded)) {
+        bytes += countInlineBase64MediaBytes(decoded.value, depth + 1)
       }
     }
     return bytes

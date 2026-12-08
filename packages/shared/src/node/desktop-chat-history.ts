@@ -1,9 +1,14 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { ByteSize, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect"
+import { ByteSize, Effect, FileSystem, Layer, Option, Path, PlatformError, Schema } from "effect"
 import { recordNonFatalError } from "../error-format.ts"
 import { NodePersistenceLayer } from "./effect-filesystem.ts"
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const JsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
+const decodeJsonUnknownOption = Schema.decodeUnknownOption(JsonUnknownSchema)
 
 const toSyncFsError = (method: string, pathOrDescriptor: string, cause: unknown): PlatformError.PlatformError =>
   PlatformError.systemError({
@@ -375,14 +380,9 @@ export const parseAntigravityTranscriptJsonl = (raw: string): ReadonlyArray<Desk
   for (const line of lines) {
     const trimmed = line.trim()
     if (!trimmed || trimmed[0] !== "{") continue
-    let obj: Record<string, unknown>
-    try {
-      const parsed: unknown = JSON.parse(trimmed)
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue
-      obj = parsed as Record<string, unknown>
-    } catch {
-      continue
-    }
+    const decoded = decodeJsonRecordOption(trimmed)
+    if (Option.isNone(decoded)) continue
+    const obj = decoded.value
 
     const stepType = typeof obj["type"] === "string" ? obj["type"].toUpperCase() : ""
     const rawRole = typeof obj["role"] === "string" ? obj["role"].toLowerCase() : ""
@@ -594,21 +594,19 @@ const extractAjrAssistantReply = (rawPayload: string): string => {
   const trimmed = rawPayload.trim()
   if (!trimmed) return ""
   if (trimmed.startsWith("{")) {
-    try {
-      const parsed: unknown = JSON.parse(trimmed)
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        const rec = parsed as Record<string, unknown>
-        const reply = typeof rec["reply"] === "string" ? rec["reply"].trim() : ""
-        const ask = typeof rec["ask"] === "string" ? rec["ask"].trim() : ""
-        if (reply && ask && ask !== reply) return `${reply}\n\n${ask}`
-        if (reply) return reply
-        if (ask) return ask
-        // Structured intermediate tool-planning JSON without user-facing reply/ask
-        if ("commands" in rec || "edits" in rec || "rationale" in rec || "view" in rec) {
-          return ""
-        }
+    const decoded = decodeJsonRecordOption(trimmed)
+    if (Option.isSome(decoded)) {
+      const rec = decoded.value
+      const reply = typeof rec["reply"] === "string" ? rec["reply"].trim() : ""
+      const ask = typeof rec["ask"] === "string" ? rec["ask"].trim() : ""
+      if (reply && ask && ask !== reply) return `${reply}\n\n${ask}`
+      if (reply) return reply
+      if (ask) return ask
+      // Structured intermediate tool-planning JSON without user-facing reply/ask
+      if ("commands" in rec || "edits" in rec || "rationale" in rec || "view" in rec) {
+        return ""
       }
-    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
+    }
   }
   return trimmed
 }
@@ -678,19 +676,21 @@ export const parseOpenAgentsAjrBuffer = (
     for (const g of grouped) {
       const payload = g.chunks.join("")
       if (g.kind === 0) {
-        try {
-          const hdr = JSON.parse(payload) as Record<string, unknown>
+        const hdrOpt = decodeJsonRecordOption(payload)
+        if (Option.isSome(hdrOpt)) {
+          const hdr = hdrOpt.value
           if (typeof hdr["session"] === "string" && hdr["session"].trim()) {
             sessionName = collapseLine(scrubChatSecrets(hdr["session"]), 100)
           }
           if (typeof hdr["cwd"] === "string" && hdr["cwd"].trim()) {
             cwd = collapseLine(scrubChatSecrets(hdr["cwd"]), 200)
           }
-        } catch (err) { recordNonFatalError("desktop-chat-history", err) }
+        }
       } else if (g.kind === 1) {
         if (payload.length > 512 * 1024) continue
-        try {
-          const reqObj = JSON.parse(payload) as Record<string, unknown>
+        const reqOpt = decodeJsonRecordOption(payload)
+        if (Option.isSome(reqOpt)) {
+          const reqObj = reqOpt.value
           const userPrompts = extractAjrPromptMessagesFromRequest(reqObj)
           for (const prompt of userPrompts) {
             const scrubbed = clipText(scrubChatSecrets(prompt), MAX_MESSAGE_CHARS)
@@ -700,7 +700,7 @@ export const parseOpenAgentsAjrBuffer = (
             seenUserTexts.add(dedupeKey)
             messages.push({ role: "user", text: scrubbed })
           }
-        } catch (err) { recordNonFatalError("desktop-chat-history", err) }
+        }
       } else if (g.kind === 3) {
         const reply = extractAjrAssistantReply(payload)
         if (!reply) continue
@@ -731,14 +731,9 @@ export const parseOpenAgentsAjrBuffer = (
   for (const line of text.split("\n")) {
     const trimmed = line.trim()
     if (!trimmed || trimmed[0] !== "{") continue
-    let obj: Record<string, unknown>
-    try {
-      const parsed: unknown = JSON.parse(trimmed)
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue
-      obj = parsed as Record<string, unknown>
-    } catch {
-      continue
-    }
+    const decoded = decodeJsonRecordOption(trimmed)
+    if (Option.isNone(decoded)) continue
+    const obj = decoded.value
 
     if (typeof obj["session"] === "string" && obj["session"].trim() && !sessionName) {
       sessionName = collapseLine(scrubChatSecrets(obj["session"]), 100)
@@ -1122,12 +1117,9 @@ const readClaudeChatEffect = (
     for (const line of raw.split(/\r?\n/)) {
       const trimmed = line.trim()
       if (!trimmed.startsWith("{")) continue
-      let obj: Record<string, unknown>
-      try {
-        obj = JSON.parse(trimmed) as Record<string, unknown>
-      } catch {
-        continue
-      }
+      const decoded = decodeJsonRecordOption(trimmed)
+      if (Option.isNone(decoded)) continue
+      const obj = decoded.value
       if (!cwd && typeof obj["cwd"] === "string" && obj["cwd"].trim().length > 0) {
         cwd = obj["cwd"].trim()
       }
@@ -1182,12 +1174,11 @@ export const parseDesktopChatsCommand = (
   if (!rawJson) {
     return { ok: false, error: "Missing JSON payload for desktop chats request." }
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawJson)
-  } catch {
+  const parsedOpt = decodeJsonUnknownOption(rawJson)
+  if (Option.isNone(parsedOpt)) {
     return { ok: false, error: "Malformed JSON payload for desktop chats request." }
   }
+  const parsed = parsedOpt.value
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return { ok: false, error: "Desktop chats payload must be a JSON object." }
   }

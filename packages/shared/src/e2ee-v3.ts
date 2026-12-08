@@ -14,6 +14,7 @@
  * or a browser WASM/SubtleCrypto provider via `Oa3eCryptoProvider`.
  */
 
+import { recordNonFatalError } from "./error-format.ts"
 import {
   aes256GcmOpen,
   aes256GcmSeal,
@@ -832,8 +833,8 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
           zeroizeBytes(sharedSecret)
           zeroizeBytes(kek)
         }
-      } catch {
-        // Continue if another wrap shares the 8-byte KID prefix
+      } catch (err) {
+        recordNonFatalError("e2ee-v3.tryUnwrapRecipient", err)
       }
     }
     if (!unwrapped || unwrapped.length !== 32) {

@@ -1,4 +1,5 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
 import {
   BUILTIN_SLASH_COMMANDS,
   ComposerSlashCommandName,
@@ -1127,25 +1128,26 @@ export const encodeQueuedTurnsToolArgs = (
   items: ReadonlyArray<QueuedTurnItem>
 ): string => JSON.stringify({ queuedTurns: items })
 
+const ComposerJsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeComposerJsonRecordOption = Schema.decodeUnknownOption(ComposerJsonRecordSchema)
+
 export const decodeQueuedTurnsToolArgs = (
   toolName: string,
   toolArgs: string
 ): ReadonlyArray<QueuedTurnItem> | null => {
   if (toolName !== QUEUED_TURNS_TOOL_NAME || toolArgs.trim().length === 0) return null
-  try {
-    const parsed = JSON.parse(toolArgs) as { queuedTurns?: unknown }
-    if (!Array.isArray(parsed.queuedTurns)) return []
-    const out: Array<QueuedTurnItem> = []
-    for (const raw of parsed.queuedTurns) {
-      const decoded = Schema.decodeUnknownOption(QueuedTurnItem)(raw)
-      if (decoded._tag === "Some") {
-        out.push(decoded.value)
-      }
+  const decodedJson = decodeComposerJsonRecordOption(toolArgs)
+  if (Option.isNone(decodedJson)) return null
+  const parsed = decodedJson.value as { queuedTurns?: unknown }
+  if (!Array.isArray(parsed.queuedTurns)) return []
+  const out: Array<QueuedTurnItem> = []
+  for (const raw of parsed.queuedTurns) {
+    const decoded = Schema.decodeUnknownOption(QueuedTurnItem)(raw)
+    if (decoded._tag === "Some") {
+      out.push(decoded.value)
     }
-    return out
-  } catch {
-    return null
   }
+  return out
 }
 
 export const stripFileAttachmentExtractedTextForEvent = (
@@ -1223,51 +1225,49 @@ export const decodeComposerContextToolArgs = (
   readonly author?: MessageAuthor | undefined
 } | null => {
   if (toolName !== COMPOSER_CONTEXT_TOOL_NAME || toolArgs.trim().length === 0) return null
-  try {
-    const parsed = JSON.parse(toolArgs) as {
-      attachments?: unknown
-      fileAttachments?: unknown
-      contextChips?: unknown
-      environmentId?: unknown
-      author?: unknown
+  const decodedJson = decodeComposerJsonRecordOption(toolArgs)
+  if (Option.isNone(decodedJson)) return null
+  const parsed = decodedJson.value as {
+    attachments?: unknown
+    fileAttachments?: unknown
+    contextChips?: unknown
+    environmentId?: unknown
+    author?: unknown
+  }
+  const attachments: Array<ImageAttachment> = []
+  if (Array.isArray(parsed.attachments)) {
+    for (const raw of parsed.attachments) {
+      const d = Schema.decodeUnknownOption(ImageAttachment)(raw)
+      if (d._tag === "Some") attachments.push(d.value)
     }
-    const attachments: Array<ImageAttachment> = []
-    if (Array.isArray(parsed.attachments)) {
-      for (const raw of parsed.attachments) {
-        const d = Schema.decodeUnknownOption(ImageAttachment)(raw)
-        if (d._tag === "Some") attachments.push(d.value)
-      }
+  }
+  const fileAttachments: Array<FileAttachmentRef> = []
+  if (Array.isArray(parsed.fileAttachments)) {
+    for (const raw of parsed.fileAttachments) {
+      const d = Schema.decodeUnknownOption(FileAttachmentRef)(raw)
+      if (d._tag === "Some") fileAttachments.push(d.value)
     }
-    const fileAttachments: Array<FileAttachmentRef> = []
-    if (Array.isArray(parsed.fileAttachments)) {
-      for (const raw of parsed.fileAttachments) {
-        const d = Schema.decodeUnknownOption(FileAttachmentRef)(raw)
-        if (d._tag === "Some") fileAttachments.push(d.value)
-      }
+  }
+  const contextChips: Array<ContextChipRecord> = []
+  if (Array.isArray(parsed.contextChips)) {
+    for (const raw of parsed.contextChips) {
+      const d = Schema.decodeUnknownOption(ContextChipRecord)(raw)
+      if (d._tag === "Some") contextChips.push(d.value)
     }
-    const contextChips: Array<ContextChipRecord> = []
-    if (Array.isArray(parsed.contextChips)) {
-      for (const raw of parsed.contextChips) {
-        const d = Schema.decodeUnknownOption(ContextChipRecord)(raw)
-        if (d._tag === "Some") contextChips.push(d.value)
-      }
-    }
-    const environmentId =
-      typeof parsed.environmentId === "string" && parsed.environmentId.trim().length > 0
-        ? parsed.environmentId.trim()
-        : undefined
-    const decodedAuthor =
-      parsed.author !== undefined ? Schema.decodeUnknownOption(MessageAuthor)(parsed.author) : null
-    const author = decodedAuthor && decodedAuthor._tag === "Some" ? decodedAuthor.value : undefined
-    return {
-      attachments,
-      fileAttachments,
-      contextChips,
-      ...(environmentId !== undefined ? { environmentId } : {}),
-      ...(author !== undefined ? { author } : {})
-    }
-  } catch {
-    return null
+  }
+  const environmentId =
+    typeof parsed.environmentId === "string" && parsed.environmentId.trim().length > 0
+      ? parsed.environmentId.trim()
+      : undefined
+  const decodedAuthor =
+    parsed.author !== undefined ? Schema.decodeUnknownOption(MessageAuthor)(parsed.author) : null
+  const author = decodedAuthor && decodedAuthor._tag === "Some" ? decodedAuthor.value : undefined
+  return {
+    attachments,
+    fileAttachments,
+    contextChips,
+    ...(environmentId !== undefined ? { environmentId } : {}),
+    ...(author !== undefined ? { author } : {})
   }
 }
 
@@ -1301,19 +1301,17 @@ const writeStorage = (key: string, value: string): boolean => {
 export const readLocalPromptStash = (): ReadonlyArray<PromptStashEntry> => {
   const raw = readStorage(PROMPT_STASH_STORAGE_KEY)
   if (!raw) return memoryStashEntries
-  try {
-    const parsed = JSON.parse(raw) as { entries?: unknown }
-    if (!Array.isArray(parsed.entries)) return memoryStashEntries
-    const out: Array<PromptStashEntry> = []
-    for (const item of parsed.entries) {
-      const decoded = Schema.decodeUnknownOption(PromptStashEntry)(item)
-      if (decoded._tag === "Some") out.push(decoded.value)
-    }
-    memoryStashEntries = out.slice(0, MAX_STASH_ENTRIES)
-    return memoryStashEntries
-  } catch {
-    return memoryStashEntries
+  const decodedJson = decodeComposerJsonRecordOption(raw)
+  if (Option.isNone(decodedJson)) return memoryStashEntries
+  const parsed = decodedJson.value as { entries?: unknown }
+  if (!Array.isArray(parsed.entries)) return memoryStashEntries
+  const out: Array<PromptStashEntry> = []
+  for (const item of parsed.entries) {
+    const decoded = Schema.decodeUnknownOption(PromptStashEntry)(item)
+    if (decoded._tag === "Some") out.push(decoded.value)
   }
+  memoryStashEntries = out.slice(0, MAX_STASH_ENTRIES)
+  return memoryStashEntries
 }
 
 export const writeLocalPromptStash = (
@@ -1336,8 +1334,8 @@ export const resetLocalPromptStashForTest = (): void => {
       globalThis.localStorage.removeItem(PROMPT_STASH_STORAGE_KEY)
       globalThis.localStorage.removeItem(DISPATCH_MODE_STORAGE_KEY)
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    recordNonFatalError("composer.clearLocalStorage", err)
   }
 }
 

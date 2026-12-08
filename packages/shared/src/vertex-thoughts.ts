@@ -1,3 +1,8 @@
+import { Option, Schema } from "effect"
+
+const VertexJsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeVertexJsonUnknownOption = Schema.decodeUnknownOption(VertexJsonUnknownSchema)
+
 /**
  * Vertex AI OpenAI-compatible Gemini thinking & lineage-tagged `thought_signature` helpers (`#14253`).
  *
@@ -629,12 +634,11 @@ export const rewriteVertexThoughtJsonPayload = (
   if (!payload.includes('"thought"') && !payload.includes('"thought_signature"')) {
     return payload
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(payload)
-  } catch {
+  const parsedOpt = decodeVertexJsonUnknownOption(payload)
+  if (Option.isNone(parsedOpt)) {
     return payload
   }
+  const parsed: unknown = parsedOpt.value
   if (!isRecord(parsed) || !Array.isArray(parsed["choices"])) return payload
 
   const modelId = normalizeThoughtSignatureModelId(

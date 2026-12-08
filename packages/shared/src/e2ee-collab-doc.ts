@@ -13,6 +13,11 @@
  * Strictly isomorphic (zero `node:*` imports).
  */
 
+import { Schema } from "effect"
+
+const decodeCollabJsonRecordSync = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+)
 import {
   OA3E_SUITE_MLKEM768_XCHACHA20,
   openOa3e,
@@ -373,7 +378,7 @@ export class E2eeCollabDoc {
     if (Number(opened.header.epochId) !== frame.epochId) {
       throw new Error("Collab frame header epoch mismatch")
     }
-    const parsed = JSON.parse(utf8Decoder.decode(opened.plaintext)) as {
+    const parsed = decodeCollabJsonRecordSync(utf8Decoder.decode(opened.plaintext)) as {
       readonly schema?: string
       readonly kind?: string
       readonly docId?: string
@@ -468,7 +473,9 @@ export class E2eeCollabDoc {
         : {}),
       ...(options.provider ? { provider: options.provider } : {})
     })
-    const snapshot = JSON.parse(utf8Decoder.decode(opened.plaintext)) as CollabDocSnapshot
+    const snapshot = decodeCollabJsonRecordSync(
+      utf8Decoder.decode(opened.plaintext)
+    ) as unknown as CollabDocSnapshot
     if (snapshot.schema !== E2EE_COLLAB_DOC_SCHEMA || snapshot.docId !== this.docId) {
       throw new Error("Malformed decrypted E2EE collab snapshot payload")
     }

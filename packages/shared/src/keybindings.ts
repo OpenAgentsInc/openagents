@@ -1,4 +1,10 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
+
+const KeybindingOverridesJsonSchema = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Unknown)
+)
+const decodeKeybindingOverridesJson = Schema.decodeUnknownOption(KeybindingOverridesJsonSchema)
 
 /**
  * Customizable keybindings schema, 35+ default bindable commands,
@@ -974,18 +980,18 @@ export const readLocalKeybindingOverrides = (): Record<string, string> => {
   try {
     const raw = window.localStorage.getItem(KEYBINDINGS_STORAGE_KEY)
     if (!raw) return {}
-    const parsed: unknown = JSON.parse(raw)
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    const decoded = decodeKeybindingOverridesJson(raw)
+    if (Option.isSome(decoded)) {
       const out: Record<string, string> = {}
-      for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      for (const [k, v] of Object.entries(decoded.value)) {
         if (typeof v === "string" && (KEYBINDING_COMMANDS as ReadonlyArray<string>).includes(k)) {
           out[k] = v
         }
       }
       return out
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    recordNonFatalError("keybindings.readLocalKeybindingOverrides", err)
   }
   return {}
 }
@@ -994,8 +1000,8 @@ export const writeLocalKeybindingOverrides = (overrides: Readonly<Record<string,
   if (typeof window === "undefined") return
   try {
     window.localStorage.setItem(KEYBINDINGS_STORAGE_KEY, JSON.stringify(overrides))
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    recordNonFatalError("keybindings.writeLocalKeybindingOverrides", err)
   }
 }
 

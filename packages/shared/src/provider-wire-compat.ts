@@ -1,4 +1,8 @@
 // Firm reason: 6 (Approved packages/shared TypeScript leaf module for provider duration/quota helpers, context splitting, and MCP gateway config #14343).
+import { Option, Schema } from "effect"
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
 
 export type ProviderUsageLimitWindowKind =
   | "minute"
@@ -264,11 +268,8 @@ export const parseAntigravityQuotaErrorReset = (input: {
 
   if (input.body !== undefined && input.body !== null) {
     if (typeof input.body === "string") {
-      try {
-        inspectObject(asPlainRecord(JSON.parse(input.body)))
-      } catch {
-        // fall through to text regex extraction
-      }
+      const decoded = decodeJsonRecordOption(input.body)
+      if (Option.isSome(decoded)) inspectObject(decoded.value)
     } else {
       inspectObject(asPlainRecord(input.body))
     }
@@ -280,12 +281,8 @@ export const parseAntigravityQuotaErrorReset = (input: {
     const firstBrace = rawText.indexOf("{")
     const lastBrace = rawText.lastIndexOf("}")
     if (firstBrace >= 0 && lastBrace > firstBrace) {
-      try {
-        const parsedEmbedded = asPlainRecord(JSON.parse(rawText.slice(firstBrace, lastBrace + 1)))
-        if (parsedEmbedded) inspectObject(parsedEmbedded)
-      } catch {
-        // ignore non-JSON braces
-      }
+      const decoded = decodeJsonRecordOption(rawText.slice(firstBrace, lastBrace + 1))
+      if (Option.isSome(decoded)) inspectObject(decoded.value)
     }
 
     if (/\breason\s*[:=]\s*"?QUOTA_EXHAUSTED"?/i.test(rawText)) {

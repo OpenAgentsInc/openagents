@@ -1,5 +1,6 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import type { AgentRuntimeCapabilities } from "./agent-runtimes.ts"
+import { recordNonFatalError } from "./error-format.ts"
 import {
   KnowledgeCanvasItem,
   KnowledgeDraftItem,
@@ -552,17 +553,18 @@ export const rightPanelTabToLegacyInspectorTab = (
 // ---- Local Persistence ----
 
 const RIGHT_PANEL_STORAGE_KEY = "openagents:right-panel-layout:v1"
+const RightPanelLayoutJsonSchema = Schema.fromJsonString(RightPanelLayoutState)
+const decodeRightPanelLayoutJson = Schema.decodeUnknownOption(RightPanelLayoutJsonSchema)
 
 export const readLocalRightPanelLayout = (): RightPanelLayoutState => {
   if (typeof window === "undefined") return { byThreadId: {} }
   try {
     const raw = window.localStorage.getItem(RIGHT_PANEL_STORAGE_KEY)
     if (!raw) return { byThreadId: {} }
-    const parsed: unknown = JSON.parse(raw)
-    const decoded = Schema.decodeUnknownOption(RightPanelLayoutState)(parsed)
-    if (decoded._tag === "Some") return decoded.value
-  } catch {
-    // ignore storage errors
+    const decoded = decodeRightPanelLayoutJson(raw)
+    if (Option.isSome(decoded)) return decoded.value
+  } catch (err) {
+    recordNonFatalError("right-panel.readLocalRightPanelLayout", err)
   }
   return { byThreadId: {} }
 }
@@ -578,8 +580,8 @@ export const writeLocalRightPanelLayout = (layout: RightPanelLayoutState): void 
       RIGHT_PANEL_STORAGE_KEY,
       JSON.stringify({ byThreadId: trimmed })
     )
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    recordNonFatalError("right-panel.writeLocalRightPanelLayout", err)
   }
 }
 
@@ -628,17 +630,18 @@ export const unpinReferenceTab = (
 ): Array<PinnedReferenceTab> => pinned.filter((item) => item.pinId !== pinId)
 
 const PINNED_REFERENCE_TABS_STORAGE_KEY = "openagents:pinned-reference-tabs:v1"
+const PinnedReferenceTabsJsonSchema = Schema.fromJsonString(Schema.Array(PinnedReferenceTab))
+const decodePinnedReferenceTabsJson = Schema.decodeUnknownOption(PinnedReferenceTabsJsonSchema)
 
 export const readLocalPinnedReferenceTabs = (): Array<PinnedReferenceTab> => {
   if (typeof window === "undefined") return []
   try {
     const raw = window.localStorage.getItem(PINNED_REFERENCE_TABS_STORAGE_KEY)
     if (!raw) return []
-    const parsed: unknown = JSON.parse(raw)
-    const decoded = Schema.decodeUnknownOption(Schema.Array(PinnedReferenceTab))(parsed)
-    if (decoded._tag === "Some") return [...decoded.value].slice(0, MAX_PINNED_REFERENCE_TABS)
-  } catch {
-    // ignore storage errors
+    const decoded = decodePinnedReferenceTabsJson(raw)
+    if (Option.isSome(decoded)) return [...decoded.value].slice(0, MAX_PINNED_REFERENCE_TABS)
+  } catch (err) {
+    recordNonFatalError("right-panel.readLocalPinnedReferenceTabs", err)
   }
   return []
 }
@@ -650,7 +653,7 @@ export const writeLocalPinnedReferenceTabs = (tabs: ReadonlyArray<PinnedReferenc
       PINNED_REFERENCE_TABS_STORAGE_KEY,
       JSON.stringify(tabs.slice(0, MAX_PINNED_REFERENCE_TABS))
     )
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    recordNonFatalError("right-panel.writeLocalPinnedReferenceTabs", err)
   }
 }

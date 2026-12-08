@@ -7,7 +7,11 @@
  *  - Ledger 1 (`NIP-XP`): Non-spendable, Schnorr-signed reputation derived from verified third-party checks.
  *  - Ledger 2 (Pro USD Credits): Separate, budget-bounded promotional USD-micro grants (never sats/BTC in v1 UI).
  */
+import { Option } from "effect"
 import * as Schema from "effect/Schema"
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
 import {
   generateNostrKeypair,
   getPublicKeyHex,
@@ -716,12 +720,11 @@ export function parseAndVerifySwarmCheckLabel(
   if (!verifyNostrEvent(event).ok) {
     return { ok: false, reason: "invalid_signature" }
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(event.content)
-  } catch {
+  const decoded = decodeJsonRecordOption(event.content)
+  if (Option.isNone(decoded)) {
     return { ok: false, reason: "invalid_json" }
   }
+  const parsed: unknown = decoded.value
   if (!parsed || typeof parsed !== "object") {
     return { ok: false, reason: "invalid_body" }
   }
@@ -788,12 +791,11 @@ export function parseAndVerifySwarmQuest(
 ): { readonly ok: true; readonly body: SwarmSeedQuestBody; readonly coordinate: string } | { readonly ok: false; readonly reason: string } {
   if (event.kind !== SWARM_XP_KINDS.quest) return { ok: false, reason: "wrong_kind" }
   if (!verifyNostrEvent(event).ok) return { ok: false, reason: "invalid_signature" }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(event.content)
-  } catch {
+  const decoded = decodeJsonRecordOption(event.content)
+  if (Option.isNone(decoded)) {
     return { ok: false, reason: "invalid_json" }
   }
+  const parsed: unknown = decoded.value
   if (!parsed || typeof parsed !== "object") return { ok: false, reason: "invalid_body" }
   const b = parsed as Record<string, unknown>
   if (b["v"] !== 1 || b["type"] !== "quest" || b["completions"] !== "per-awardee") {
@@ -1027,19 +1029,20 @@ export function deriveSwarmXpLedger(input: {
       refusals.push({ eventId: re.id, reason: "revocation:invalid_signature" })
       continue
     }
-    try {
-      const b = JSON.parse(re.content) as Partial<SwarmRevocationBody>
-      if (b.v !== 1 || b.type !== "revocation" || !b.award || b.award.pubkey !== re.pubkey || !HEX_64_RE.test(b.award.id ?? "")) {
-        refusals.push({ eventId: re.id, reason: "revocation:invalid_body" })
-        continue
-      }
-      const set = revokedByReferee.get(re.pubkey) ?? new Set<string>()
-      set.add(b.award.id)
-      revokedByReferee.set(re.pubkey, set)
-      revokedIds.add(b.award.id)
-    } catch {
+    const decodedRev = decodeJsonRecordOption(re.content)
+    if (Option.isNone(decodedRev)) {
       refusals.push({ eventId: re.id, reason: "revocation:invalid_json" })
+      continue
     }
+    const b = decodedRev.value as Partial<SwarmRevocationBody>
+    if (b.v !== 1 || b.type !== "revocation" || !b.award || b.award.pubkey !== re.pubkey || !HEX_64_RE.test(b.award.id ?? "")) {
+      refusals.push({ eventId: re.id, reason: "revocation:invalid_body" })
+      continue
+    }
+    const set = revokedByReferee.get(re.pubkey) ?? new Set<string>()
+    set.add(b.award.id)
+    revokedByReferee.set(re.pubkey, set)
+    revokedIds.add(b.award.id)
   }
 
   // 3. Index check events by ID.
@@ -1060,13 +1063,12 @@ export function deriveSwarmXpLedger(input: {
       refusals.push({ eventId: ae.id, reason: "award:invalid_signature" })
       continue
     }
-    let body: SwarmSeedAwardBody
-    try {
-      body = JSON.parse(ae.content) as SwarmSeedAwardBody
-    } catch {
+    const decodedAward = decodeJsonRecordOption(ae.content)
+    if (Option.isNone(decodedAward)) {
       refusals.push({ eventId: ae.id, reason: "award:invalid_json" })
       continue
     }
+    const body = decodedAward.value as unknown as SwarmSeedAwardBody
     if (body.v !== 1 || body.type !== "award" || !Array.isArray(body.requires) || body.requires.length !== 0) {
       refusals.push({ eventId: ae.id, reason: "award:invalid_envelope" })
       continue

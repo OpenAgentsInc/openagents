@@ -17,6 +17,8 @@ import {
   HttpClientResponse
 } from "effect/http"
 
+const decodeHttpJsonUnknownOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
+
 export class HttpApiError extends Schema.TaggedError<HttpApiError>()("HttpApiError", {
   method: Schema.String,
   url: Schema.String,
@@ -242,11 +244,8 @@ const makeApiHttpClient = (http: HttpClient.HttpClient): ApiHttpClientApi => {
       text,
       json: <T = unknown>(): T | null => {
         if (text.trim().length === 0) return null
-        try {
-          return JSON.parse(text) as T
-        } catch {
-          return null
-        }
+        const decoded = decodeHttpJsonUnknownOption(text)
+        return Option.isSome(decoded) ? (decoded.value as T) : null
       }
     }))
 

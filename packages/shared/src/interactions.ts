@@ -8,7 +8,8 @@
  * 100% browser-safe (zero `node:*` imports). Server-side HMAC reply token
  * minting and verification live in `@openagentsinc/shared/node/interaction-tokens.ts`.
  */
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
 import { renderDarklitEmail } from "./outbound-layout.ts"
 
 export const InteractionTargetKind = Schema.Literals([
@@ -996,8 +997,8 @@ export const renderInteractionEmailDigest = (
   let markOrigin: string | undefined = undefined
   try {
     markOrigin = new URL(input.workspaceUrl).origin
-  } catch {
-    // the layout falls back to the public origin
+  } catch (err) {
+    recordNonFatalError("interactions.buildInteractionEmailHtml.workspaceUrl", err)
   }
 
   const html = renderDarklitEmail({
@@ -1205,26 +1206,23 @@ export const parseInboundInteractionReply = (input: {
   }
 }
 
+const InteractionDraftPayloadJsonSchema = Schema.fromJsonString(InteractionDraftPayload)
+const InteractionResolutionJsonSchema = Schema.fromJsonString(InteractionResolution)
+const decodeInteractionDraftPayloadJson = Schema.decodeUnknownOption(InteractionDraftPayloadJsonSchema)
+const decodeInteractionResolutionJson = Schema.decodeUnknownOption(InteractionResolutionJsonSchema)
+
 export const parseInteractionDraftPayload = (
   draftPayloadJson: string | undefined
 ): InteractionDraftPayload | null => {
   if (!draftPayloadJson || draftPayloadJson.trim().length === 0) return null
-  try {
-    const raw = JSON.parse(draftPayloadJson) as unknown
-    return Schema.decodeUnknownSync(InteractionDraftPayload)(raw)
-  } catch {
-    return null
-  }
+  const decoded = decodeInteractionDraftPayloadJson(draftPayloadJson)
+  return Option.isSome(decoded) ? decoded.value : null
 }
 
 export const parseInteractionResolution = (
   resolutionJson: string | undefined
 ): InteractionResolution | null => {
   if (!resolutionJson || resolutionJson.trim().length === 0) return null
-  try {
-    const raw = JSON.parse(resolutionJson) as unknown
-    return Schema.decodeUnknownSync(InteractionResolution)(raw)
-  } catch {
-    return null
-  }
+  const decoded = decodeInteractionResolutionJson(resolutionJson)
+  return Option.isSome(decoded) ? decoded.value : null
 }

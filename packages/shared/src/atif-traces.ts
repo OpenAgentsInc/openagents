@@ -1,4 +1,9 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+
+const AtifJsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const AtifJsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeAtifJsonRecordOption = Schema.decodeUnknownOption(AtifJsonRecordSchema)
+const decodeAtifJsonUnknownOption = Schema.decodeUnknownOption(AtifJsonUnknownSchema)
 import {
   ConversationAccessSchema,
   type ConversationAccess
@@ -605,10 +610,10 @@ export const parseAndValidateAtif = (
 
   let parsedAsSingleDocument = false
   if (trimmed.startsWith("{")) {
-    try {
-      const maybeDoc = JSON.parse(trimmed) as unknown
-      const doc = asRecord(maybeDoc)
-      if (doc && Array.isArray(doc["steps"]) && typeof doc["record"] !== "string") {
+    const decodedDoc = decodeAtifJsonRecordOption(trimmed)
+    if (Option.isSome(decodedDoc)) {
+      const doc = decodedDoc.value
+      if (Array.isArray(doc["steps"]) && typeof doc["record"] !== "string") {
         parsedAsSingleDocument = true
         const ver = asNonEmptyString(doc["schema_version"]) ?? ""
         if (!isAtifVersionSupported(ver)) {
@@ -689,8 +694,6 @@ export const parseAndValidateAtif = (
           })
         )
       }
-    } catch {
-      // Not a single JSON object; parse as JSONL below.
     }
   }
 
@@ -707,10 +710,8 @@ export const parseAndValidateAtif = (
     for (let i = 0; i < effectiveCount; i++) {
       const line = rawLines[i]!.replace(/\r$/, "")
       if (line.trim().length === 0) continue
-      let parsedObj: Record<string, unknown> | null = null
-      try {
-        parsedObj = asRecord(JSON.parse(line))
-      } catch {
+      const decodedUnknown = decodeAtifJsonUnknownOption(line)
+      if (Option.isNone(decodedUnknown)) {
         return {
           ok: false,
           status: 400,
@@ -718,6 +719,7 @@ export const parseAndValidateAtif = (
           message: `Malformed JSON on ATIF log line ${i + 1}.`
         }
       }
+      const parsedObj = asRecord(decodedUnknown.value)
       if (!parsedObj) {
         return {
           ok: false,

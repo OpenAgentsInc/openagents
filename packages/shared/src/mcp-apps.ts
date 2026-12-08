@@ -143,13 +143,8 @@ export const parseMcpAppBridgeMessage = (raw: unknown): McpAppBridgeMessage | nu
     const trimmed = raw.trim()
     if (trimmed.length === 0) return null
     if (utf8ByteLength(raw) > MAX_MCP_APP_BRIDGE_BYTES) return null
-    try {
-      const parsed = JSON.parse(raw) as unknown
-      const decoded = Schema.decodeUnknownOption(McpAppBridgeRequestSchema)(parsed)
-      return decoded._tag === "Some" ? decoded.value : null
-    } catch {
-      return null
-    }
+    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(McpAppBridgeRequestSchema))(raw)
+    return decoded._tag === "Some" ? decoded.value : null
   }
   if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
     try {

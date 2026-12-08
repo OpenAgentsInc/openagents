@@ -1,4 +1,9 @@
-import { Data } from "effect"
+import { Data, Option, Schema } from "effect"
+
+const PreviewJsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const PreviewJsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodePreviewJsonUnknownOption = Schema.decodeUnknownOption(PreviewJsonUnknownSchema)
+const decodePreviewJsonRecordOption = Schema.decodeUnknownOption(PreviewJsonRecordSchema)
 /**
  * Zero-dependency Live App Preview, Port Scanner, Loopback/SSRF Guard,
  * Desktop Preview Tunnel (`__oa_preview__`), and Inline `html_render` Protocol.
@@ -806,12 +811,11 @@ export const parseDesktopPreviewCommand = (command: string): ParsedDesktopPrevie
   } else {
     rawJson = rest
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawJson)
-  } catch {
+  const parsedOpt = decodePreviewJsonUnknownOption(rawJson)
+  if (Option.isNone(parsedOpt)) {
     return { matched: true, ok: false, error: "Malformed JSON payload for __oa_preview__ command." }
   }
+  const parsed: unknown = parsedOpt.value
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     return { matched: true, ok: false, error: "Expected JSON object payload for __oa_preview__ command." }
   }
@@ -1617,62 +1621,56 @@ export const extractHtmlRenderBlocks = (markdown: string): ExtractedHtmlRenderCo
   }
   const renders: Array<HtmlRenderArtifact> = []
   const cleaned = markdown.replace(HTML_RENDER_FENCE_RE, (full, body: string) => {
-    try {
-      const parsed = JSON.parse(body.trim()) as Record<string, unknown>
-      if (
-        typeof parsed !== "object" ||
-        parsed === null ||
-        Array.isArray(parsed) ||
-        typeof parsed["html"] !== "string" ||
-        parsed["html"].trim().length === 0
-      ) {
-        return full
-      }
-      const id =
-        typeof parsed["id"] === "string" && parsed["id"].trim().length > 0
-          ? parsed["id"].trim()
-          : `hr_${renders.length + 1}`
-      const title =
-        typeof parsed["title"] === "string" && parsed["title"].trim().length > 0
-          ? parsed["title"].trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH)
-          : "Visual Reply"
-      const height = clampHtmlRenderHeight(
-        typeof parsed["height"] === "number" ? parsed["height"] : HTML_RENDER_DEFAULT_HEIGHT
-      )
-      const width =
-        typeof parsed["width"] === "number" && Number.isFinite(parsed["width"])
-          ? Math.round(parsed["width"])
-          : undefined
-      const verified = parsed["verified"] === true
-      const verifiedBy = parsed["verifiedBy"] === "chromium" ? "chromium" : "static"
-      const consoleErrors = Array.isArray(parsed["consoleErrors"])
-        ? parsed["consoleErrors"].filter((e): e is string => typeof e === "string").slice(0, 20)
-        : []
-      const inlinedAssets =
-        typeof parsed["inlinedAssets"] === "number" && Number.isFinite(parsed["inlinedAssets"])
-          ? Math.max(0, Math.floor(parsed["inlinedAssets"]))
-          : 0
-      const createdAtMs =
-        typeof parsed["createdAtMs"] === "number" && Number.isFinite(parsed["createdAtMs"])
-          ? parsed["createdAtMs"]
-          : Date.now()
-      renders.push({
-        id,
-        title,
-        html: parsed["html"],
-        height,
-        ...(width !== undefined ? { width } : {}),
-        verified,
-        verifiedBy,
-        consoleErrors,
-        inlinedAssets,
-        csp: buildHtmlRenderCsp(),
-        createdAtMs
-      })
-      return ""
-    } catch {
+    const decoded = decodePreviewJsonRecordOption(body.trim())
+    if (Option.isNone(decoded)) {
       return full
     }
+    const parsed = decoded.value
+    if (typeof parsed["html"] !== "string" || parsed["html"].trim().length === 0) {
+      return full
+    }
+    const id =
+      typeof parsed["id"] === "string" && parsed["id"].trim().length > 0
+        ? parsed["id"].trim()
+        : `hr_${renders.length + 1}`
+    const title =
+      typeof parsed["title"] === "string" && parsed["title"].trim().length > 0
+        ? parsed["title"].trim().slice(0, HTML_RENDER_MAX_TITLE_LENGTH)
+        : "Visual Reply"
+    const height = clampHtmlRenderHeight(
+      typeof parsed["height"] === "number" ? parsed["height"] : HTML_RENDER_DEFAULT_HEIGHT
+    )
+    const width =
+      typeof parsed["width"] === "number" && Number.isFinite(parsed["width"])
+        ? Math.round(parsed["width"])
+        : undefined
+    const verified = parsed["verified"] === true
+    const verifiedBy = parsed["verifiedBy"] === "chromium" ? "chromium" : "static"
+    const consoleErrors = Array.isArray(parsed["consoleErrors"])
+      ? parsed["consoleErrors"].filter((e): e is string => typeof e === "string").slice(0, 20)
+      : []
+    const inlinedAssets =
+      typeof parsed["inlinedAssets"] === "number" && Number.isFinite(parsed["inlinedAssets"])
+        ? Math.max(0, Math.floor(parsed["inlinedAssets"]))
+        : 0
+    const createdAtMs =
+      typeof parsed["createdAtMs"] === "number" && Number.isFinite(parsed["createdAtMs"])
+        ? parsed["createdAtMs"]
+        : Date.now()
+    renders.push({
+      id,
+      title,
+      html: parsed["html"],
+      height,
+      ...(width !== undefined ? { width } : {}),
+      verified,
+      verifiedBy,
+      consoleErrors,
+      inlinedAssets,
+      csp: buildHtmlRenderCsp(),
+      createdAtMs
+    })
+    return ""
   })
   return {
     textWithoutBlocks: cleaned.replace(/\n{3,}/g, "\n\n").trim(),

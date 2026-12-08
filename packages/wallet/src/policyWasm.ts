@@ -1,8 +1,8 @@
-import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, FileSystem, Layer } from "effect"
 import { WalletPolicyLoadError, WalletPolicyRefusedError } from "./errors.ts"
+import { NodePersistenceLayer } from "./persistence.ts"
 import type {
   BalanceObservationStatus,
   ExecutorDecision,
@@ -637,22 +637,29 @@ export function createWalletPolicyFromWasmBytes(
   })
 }
 
+export const makeWalletPolicyWasmEffectLayer = (
+  wasmPath: string = defaultWalletPolicyWasmPath()
+): Layer.Layer<WalletPolicy, WalletPolicyLoadError, FileSystem.FileSystem> =>
+  Layer.effect(
+    WalletPolicy,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const bytes = yield* fs.readFile(wasmPath).pipe(
+        Effect.mapError(
+          (err) =>
+            new WalletPolicyLoadError({
+              message: `Failed to read wallet-policy.wasm at ${wasmPath}: ${err instanceof Error ? err.message : String(err)}`
+            })
+        )
+      )
+      return yield* createWalletPolicyFromWasmBytes(bytes)
+    })
+  )
+
 export const makeWalletPolicyWasmLayer = (
   wasmPath: string = defaultWalletPolicyWasmPath()
 ): Layer.Layer<WalletPolicy, WalletPolicyLoadError> =>
-  Layer.effect(
-    WalletPolicy,
-    Effect.flatMap(
-      Effect.try({
-        try: () => fs.readFileSync(wasmPath),
-        catch: (err) =>
-          new WalletPolicyLoadError({
-            message: `Failed to read wallet-policy.wasm at ${wasmPath}: ${err instanceof Error ? err.message : String(err)}`
-          })
-      }),
-      (bytes) => createWalletPolicyFromWasmBytes(bytes)
-    )
-  )
+  makeWalletPolicyWasmEffectLayer(wasmPath).pipe(Layer.provide(NodePersistenceLayer))
 
 export const WalletPolicyWasmLive: Layer.Layer<WalletPolicy, WalletPolicyLoadError> =
   makeWalletPolicyWasmLayer()

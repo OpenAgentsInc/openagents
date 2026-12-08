@@ -1,14 +1,13 @@
 import crypto from "node:crypto"
-import fs from "node:fs"
 import os from "node:os"
-import path from "node:path"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, FileSystem, Layer, Option, Path, Redacted } from "effect"
 import { SeedCustody } from "./custody.ts"
 import {
   WalletNotSentError,
   WalletOutcomeUnknownError,
   type WalletSeedCustodyError
 } from "./errors.ts"
+import { NodePersistenceLayer, sparkApiKeyConfig } from "./persistence.ts"
 import type {
   BalanceObservation,
   PaymentLookupResult,
@@ -82,11 +81,7 @@ export function buildBitcoinOnlySparkConfig(
   delete raw["stableBalanceConfig"]
   delete raw["realTimeSyncServerUrl"]
 
-  const apiKey =
-    options.apiKey?.trim() ||
-    process.env["BREEZ_API_KEY"]?.trim() ||
-    process.env["SPARK_API_KEY"]?.trim() ||
-    undefined
+  const apiKey = options.apiKey?.trim() || undefined
   if (apiKey) {
     raw["apiKey"] = apiKey
   }
@@ -103,6 +98,7 @@ export interface SparkDriverNodeOptions {
   readonly apiKey?: string | undefined
   readonly serverMode?: boolean | undefined
   readonly preferSparkOverLightning?: boolean | undefined
+  readonly persistenceLayer?: Layer.Layer<FileSystem.FileSystem | Path.Path> | undefined
 }
 
 interface BreezNodeSdkModule {
@@ -188,21 +184,28 @@ function isDefinitelyNotSentError(msg: string): boolean {
 }
 
 /**
- * Live Node.js Breez Spark SDK driver (`@breeztech/breez-sdk-spark/nodejs`).
+ * Pure Effect `FileSystem` + `Path` live Node.js Breez Spark SDK driver
+ * (`@breeztech/breez-sdk-spark/nodejs`).
  * Runs identically on macOS, Linux, Windows Electron Main, CLI, Pylon, and Cloud servers.
  * Scoped via `Effect.acquireRelease` so `sdk.disconnect()` always runs on shutdown.
  */
-export const makeSparkDriverNodeLayer = (
-  options: SparkDriverNodeOptions
-): Layer.Layer<SparkDriver, WalletSeedCustodyError | WalletNotSentError, SeedCustody> =>
+export const makeSparkDriverNodeEffectLayer = (
+  options: Omit<SparkDriverNodeOptions, "persistenceLayer">
+): Layer.Layer<
+  SparkDriver,
+  WalletSeedCustodyError | WalletNotSentError,
+  SeedCustody | FileSystem.FileSystem | Path.Path
+> =>
   Layer.effect(
     SparkDriver,
     Effect.gen(function* () {
       const custody = yield* SeedCustody
+      const fs = yield* FileSystem.FileSystem
+      const pathService = yield* Path.Path
       const mnemonic = yield* custody.loadMnemonic()
       const storageDir =
         options.storageDir ??
-        path.join(os.homedir(), ".openagents", "spark", options.network)
+        pathService.join(os.homedir(), ".openagents", "spark", options.network)
 
       const breez = yield* Effect.tryPromise({
         try: async () =>
@@ -215,39 +218,68 @@ export const makeSparkDriverNodeLayer = (
           })
       })
 
+      const configuredApiKey = yield* sparkApiKeyConfig.pipe(
+        Effect.catch((err) =>
+          Effect.logDebug("wallet.sparkDriver.readApiKeyConfig failed", err).pipe(
+            Effect.as(Option.none<Redacted.Redacted<string>>())
+          )
+        )
+      )
+      const resolvedApiKey =
+        options.apiKey?.trim() ||
+        (Option.isSome(configuredApiKey) ? Redacted.value(configuredApiKey.value) : undefined)
+
       const factory =
         options.serverMode && breez.defaultServerConfig
           ? breez.defaultServerConfig
           : breez.defaultConfig
       const config = buildBitcoinOnlySparkConfig(factory, {
         network: options.network,
-        apiKey: options.apiKey,
+        apiKey: resolvedApiKey,
         serverMode: options.serverMode,
         preferSparkOverLightning: options.preferSparkOverLightning
       })
 
       const sdk = yield* Effect.acquireRelease(
-        Effect.tryPromise({
-          try: async () => {
-            fs.mkdirSync(storageDir, { recursive: true, mode: 0o700 })
-            return await breez.connect({
-              config,
-              seed: { type: "mnemonic", mnemonic },
-              storageDir
-            })
-          },
-          catch: (err) =>
-            new WalletNotSentError({
-              code: "sdk_connect_failed",
-              message: `Breez Spark SDK connect failed: ${err instanceof Error ? err.message : String(err)}`,
-              retryable: true
-            })
+        Effect.gen(function* () {
+          yield* fs.makeDirectory(storageDir, { recursive: true, mode: 0o700 }).pipe(
+            Effect.mapError(
+              (err) =>
+                new WalletNotSentError({
+                  code: "sdk_storage_dir_failed",
+                  message: `Failed to create Spark storage directory ${storageDir}: ${err instanceof Error ? err.message : String(err)}`,
+                  retryable: true
+                })
+            )
+          )
+          return yield* Effect.tryPromise({
+            try: () =>
+              breez.connect({
+                config,
+                seed: { type: "mnemonic", mnemonic },
+                storageDir
+              }),
+            catch: (err) =>
+              new WalletNotSentError({
+                code: "sdk_connect_failed",
+                message: `Breez Spark SDK connect failed: ${err instanceof Error ? err.message : String(err)}`,
+                retryable: true
+              })
+          })
         }),
         (instance) =>
-          Effect.promise(() =>
-            instance.disconnect().catch(() => {
-              // best-effort shutdown
-            })
+          Effect.tryPromise({
+            try: () => instance.disconnect(),
+            catch: (err) =>
+              new WalletNotSentError({
+                code: "sdk_disconnect_failed",
+                message: err instanceof Error ? err.message : String(err),
+                retryable: false
+              })
+          }).pipe(
+            Effect.catch((err) =>
+              Effect.logDebug("wallet.sparkDriver.disconnect best-effort failed", err)
+            )
           )
       )
 
@@ -261,31 +293,38 @@ export const makeSparkDriverNodeLayer = (
         network: options.network,
 
         getBalance: () =>
-          Effect.tryPromise({
-            try: async () => {
-              const info = await sdk.getInfo({})
-              let sparkAddress: string | undefined
-              try {
-                const recv = await sdk.receivePayment({
-                  paymentMethod: { type: "sparkAddress" }
+          Effect.gen(function* () {
+            const info = yield* Effect.tryPromise({
+              try: () => sdk.getInfo({}),
+              catch: (err) =>
+                new WalletNotSentError({
+                  code: "get_balance_failed",
+                  message: err instanceof Error ? err.message : String(err),
+                  retryable: true
                 })
-                sparkAddress = recv.paymentRequest
-              } catch {
-                // sparkAddress optional if sync still warming
-              }
-              return {
-                status: "ok" as const,
-                balanceSats: toNum(info.balanceSats),
-                ...(sparkAddress ? { sparkAddress } : {}),
-                network: options.network
-              }
-            },
-            catch: (err) =>
-              new WalletNotSentError({
-                code: "get_balance_failed",
-                message: err instanceof Error ? err.message : String(err),
-                retryable: true
-              })
+            })
+            const sparkAddress = yield* Effect.tryPromise({
+              try: () => sdk.receivePayment({ paymentMethod: { type: "sparkAddress" } }),
+              catch: (err) =>
+                new WalletNotSentError({
+                  code: "spark_address_warming",
+                  message: err instanceof Error ? err.message : String(err),
+                  retryable: true
+                })
+            }).pipe(
+              Effect.map((recv) => recv.paymentRequest as string | undefined),
+              Effect.catch((err) =>
+                Effect.logDebug("wallet.sparkDriver.sparkAddress lookup deferred while warming", err).pipe(
+                  Effect.as(undefined)
+                )
+              )
+            )
+            return {
+              status: "ok" as const,
+              balanceSats: toNum(info.balanceSats),
+              ...(sparkAddress ? { sparkAddress } : {}),
+              network: options.network
+            }
           }),
 
         sync: () =>
@@ -415,73 +454,95 @@ export const makeSparkDriverNodeLayer = (
           }),
 
         getPaymentByIdempotencyKey: (idempotencyUuid) =>
-          Effect.tryPromise({
-            try: async () => {
-              const cached = sentByIdem.get(idempotencyUuid)
-              if (cached) {
-                return { found: true, status: cached.status, payment: cached }
-              }
-              if (sdk.getPayment) {
-                try {
-                  const got = await sdk.getPayment({ paymentId: idempotencyUuid })
-                  const p = got.payment
-                  if (p) {
-                    const status =
-                      p["status"] === "completed"
-                        ? ("completed" as const)
-                        : p["status"] === "failed"
-                          ? ("failed" as const)
-                          : ("pending" as const)
-                    return {
-                      found: true,
-                      status,
-                      ...(status === "completed" || status === "pending"
-                        ? {
-                            payment: {
-                              paymentId: String(p["id"] ?? idempotencyUuid),
-                              idempotencyUuid,
-                              rail: "spark" as const,
-                              amountSats: toNum(p["amount"]),
-                              feeSats: toNum(p["fees"]),
-                              timestampSec: toNum(p["timestamp"], Math.floor(Date.now() / 1000)),
-                              status
-                            }
-                          }
-                        : {})
-                    }
-                  }
-                } catch {
-                  // fall through to listPayments scan
+          Effect.gen(function* () {
+            const cached = sentByIdem.get(idempotencyUuid)
+            if (cached) {
+              return { found: true, status: cached.status, payment: cached }
+            }
+            if (sdk.getPayment) {
+              const getPayment = sdk.getPayment
+              const directLookup = yield* Effect.tryPromise({
+                try: () => getPayment({ paymentId: idempotencyUuid }),
+                catch: (err) =>
+                  new WalletNotSentError({
+                    code: "direct_payment_lookup_fallback",
+                    message: err instanceof Error ? err.message : String(err),
+                    retryable: true
+                  })
+              }).pipe(
+                Effect.catch((err) =>
+                  Effect.logDebug(
+                    "wallet.sparkDriver.getPayment fell back to listPayments scan",
+                    err
+                  ).pipe(Effect.as(undefined))
+                )
+              )
+              const p = directLookup?.payment
+              if (p) {
+                const status =
+                  p["status"] === "completed"
+                    ? ("completed" as const)
+                    : p["status"] === "failed"
+                      ? ("failed" as const)
+                      : ("pending" as const)
+                return {
+                  found: true,
+                  status,
+                  ...(status === "completed" || status === "pending"
+                    ? {
+                        payment: {
+                          paymentId: String(p["id"] ?? idempotencyUuid),
+                          idempotencyUuid,
+                          rail: "spark" as const,
+                          amountSats: toNum(p["amount"]),
+                          feeSats: toNum(p["fees"]),
+                          timestampSec: toNum(p["timestamp"], Math.floor(Date.now() / 1000)),
+                          status
+                        }
+                      }
+                    : {})
                 }
               }
-              const list = await sdk.listPayments({ limit: 50, sortAscending: false })
-              for (const p of list.payments) {
-                if (String(p["id"] ?? "") === idempotencyUuid) {
-                  const st =
-                    p["status"] === "completed"
-                      ? ("completed" as const)
-                      : p["status"] === "failed"
-                        ? ("failed" as const)
-                        : ("pending" as const)
-                  return { found: true, status: st }
-                }
+            }
+            const list = yield* Effect.tryPromise({
+              try: () => sdk.listPayments({ limit: 50, sortAscending: false }),
+              catch: (err) =>
+                new WalletNotSentError({
+                  code: "payment_lookup_failed",
+                  message: err instanceof Error ? err.message : String(err),
+                  retryable: true
+                })
+            })
+            for (const p of list.payments) {
+              if (String(p["id"] ?? "") === idempotencyUuid) {
+                const st =
+                  p["status"] === "completed"
+                    ? ("completed" as const)
+                    : p["status"] === "failed"
+                      ? ("failed" as const)
+                      : ("pending" as const)
+                return { found: true, status: st }
               }
-              return { found: false, status: "none" as const }
-            },
-            catch: (err) =>
-              new WalletNotSentError({
-                code: "payment_lookup_failed",
-                message: err instanceof Error ? err.message : String(err),
-                retryable: true
-              })
+            }
+            return { found: false, status: "none" as const }
           }),
 
-        exportExitState: () =>
-          Effect.succeed(new Uint8Array(0))
+        exportExitState: () => Effect.succeed(new Uint8Array(0))
       }
 
       return driver
     })
+  )
+
+/**
+ * Live Node.js Breez Spark SDK driver backed by `NodePersistenceLayer`
+ * (or an injected `options.persistenceLayer`).
+ */
+export const makeSparkDriverNodeLayer = (
+  options: SparkDriverNodeOptions
+): Layer.Layer<SparkDriver, WalletSeedCustodyError | WalletNotSentError, SeedCustody> =>
+  makeSparkDriverNodeEffectLayer(options).pipe(
+    Layer.provide(options.persistenceLayer ?? NodePersistenceLayer)
   )
 
 export interface FakeSparkDriverOptions {

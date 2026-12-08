@@ -2,7 +2,13 @@
  * The document schema of team docs (docs/team-docs/README.md), shared by the
  * editor and by the server, which applies steps to the stored document.
  */
+import { Schema as EffectSchema } from "effect"
 import { Fragment, type Mark, Node as ProseMirrorNode, Schema } from "prosemirror-model"
+import { recordNonFatalError } from "./error-format.ts"
+
+const decodeTeamDocJsonUnknownSync = EffectSchema.decodeUnknownSync(
+  EffectSchema.fromJsonString(EffectSchema.Unknown)
+)
 import { Step, Transform } from "prosemirror-transform"
 
 export const teamDocSchema = new Schema({
@@ -124,7 +130,7 @@ export const teamDocSchema = new Schema({
 
 /** Parses and checks a stored document. Throws when it does not fit the schema. */
 export const parseTeamDocJson = (docJson: string): ProseMirrorNode => {
-  const node = teamDocSchema.nodeFromJSON(JSON.parse(docJson))
+  const node = teamDocSchema.nodeFromJSON(decodeTeamDocJsonUnknownSync(docJson))
   node.check()
   return node
 }
@@ -138,7 +144,7 @@ export const applyTeamDocSteps = (docJson: string, stepJsons: ReadonlyArray<stri
   try {
     let doc = parseTeamDocJson(docJson)
     for (const stepJson of stepJsons) {
-      const result = Step.fromJSON(teamDocSchema, JSON.parse(stepJson)).apply(doc)
+      const result = Step.fromJSON(teamDocSchema, decodeTeamDocJsonUnknownSync(stepJson)).apply(doc)
       if (result.doc === null || result.doc === undefined) {
         return { ok: false, reason: result.failed ?? "step did not apply" }
       }
@@ -494,8 +500,8 @@ export const extractLatestDocFromAssistantMessage = (message: {
       let decodedTeam = urlMatch[1]!
       try {
         decodedTeam = decodeURIComponent(decodedTeam)
-      } catch {
-        // Keep raw team segment if malformed.
+      } catch (err) {
+        recordNonFatalError("team-doc-schema.decodeTeamSegment", err)
       }
       return {
         docId: urlMatch[2]!,
@@ -518,8 +524,8 @@ export const extractLatestDocFromAssistantMessage = (message: {
     let decodedTeam = textUrl[1]!
     try {
       decodedTeam = decodeURIComponent(decodedTeam)
-    } catch {
-      // Keep raw team segment if malformed.
+    } catch (err) {
+      recordNonFatalError("team-doc-schema.decodeTeamTextUrl", err)
     }
     return {
       docId: textUrl[2]!,

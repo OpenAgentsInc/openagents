@@ -1,4 +1,11 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+
+const DesktopBridgeJsonRecordSchema = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Unknown)
+)
+const decodeDesktopBridgeJsonRecordOption = Schema.decodeUnknownOption(
+  DesktopBridgeJsonRecordSchema
+)
 import {
   applyCommandResultToMessage,
   applyReplyToMessage,
@@ -430,14 +437,9 @@ export const legacyDesktopChatToSnapshot = (
     workerPid: null
   }
   if (!rawJson || rawJson.trim().length === 0) return empty
-  let parsed: Record<string, unknown>
-  try {
-    const raw = JSON.parse(rawJson)
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return empty
-    parsed = raw as Record<string, unknown>
-  } catch {
-    return empty
-  }
+  const decoded = decodeDesktopBridgeJsonRecordOption(rawJson)
+  if (Option.isNone(decoded)) return empty
+  const parsed = decoded.value
 
   // Native snapshot envelope written by the new Effect UI Desktop host
   if (parsed["schema"] === "oa.desktop.snapshot.v1" && typeof parsed["snapshot"] === "object" && parsed["snapshot"] !== null) {

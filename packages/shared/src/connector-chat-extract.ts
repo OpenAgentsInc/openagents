@@ -1,4 +1,7 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
 import {
   ConnectorAccessMode,
   isScopedOAuthProviderKind,
@@ -301,15 +304,8 @@ const parseLeadingJsonObject = (output: string): Record<string, unknown> | null 
   // Strip common shell runner trailers like "\n\nExit code: 1..."
   const exitIdx = trimmed.search(/\n\s*Exit code:\s*-?\d+/)
   const candidate = (exitIdx >= 0 ? trimmed.slice(0, exitIdx) : trimmed).trim()
-  try {
-    const parsed: unknown = JSON.parse(candidate)
-    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>
-    }
-  } catch {
-    // Not clean JSON; fall through
-  }
-  return null
+  const decoded = decodeJsonRecordOption(candidate)
+  return Option.isSome(decoded) ? decoded.value : null
 }
 
 const collectFailedToolErrors = (msg: ChatMessage): ReadonlyArray<FailedToolErrorEntry> => {
@@ -443,11 +439,12 @@ export const extractMessageConnectorActions = (
   // 1. Explicit fenced ```oa-connector-action``` JSON blocks (stripped from visible prose)
   const textWithoutBlocks = rawText
     .replace(FENCED_CONNECTOR_BLOCK_RE, (_full, inner: string) => {
-      try {
-        const parsed = JSON.parse(inner.trim()) as Record<string, unknown>
-        const provider = normalizeProvider(parsed["provider"])
-        if (!provider) return ""
-        const actionKind = normalizeActionKind(parsed["action"] ?? parsed["actionKind"])
+      const decoded = decodeJsonRecordOption(inner.trim())
+      if (Option.isNone(decoded)) return ""
+      const parsed = decoded.value
+      const provider = normalizeProvider(parsed["provider"])
+      if (!provider) return ""
+      const actionKind = normalizeActionKind(parsed["action"] ?? parsed["actionKind"])
         const detail =
           typeof parsed["detail"] === "string" && parsed["detail"].trim().length > 0
             ? parsed["detail"].trim()
@@ -481,9 +478,6 @@ export const extractMessageConnectorActions = (
             projectId: options?.projectId
           })
         )
-      } catch {
-        // Ignore malformed directive JSON; keep prose clean
-      }
       return ""
     })
     .replace(/\n{3,}/g, "\n\n")

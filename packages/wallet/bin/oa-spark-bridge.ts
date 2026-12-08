@@ -8,9 +8,10 @@
  * and Windows.
  *
  * Security invariants:
- * - Reads mnemonic strictly from `OA_SPARK_MNEMONIC` in memory (or generates an
- *   ephemeral in-memory throwaway seed on non-mainnet networks when `--ephemeral`
- *   is passed). NEVER writes or logs mnemonics/preimages/raw invoices.
+ * - Reads mnemonic strictly from `OA_SPARK_MNEMONIC` in memory via Effect
+ *   `Config.Redacted` (or generates an ephemeral in-memory throwaway seed on
+ *   non-mainnet networks when `--ephemeral` is passed). NEVER writes or logs
+ *   mnemonics/preimages/raw invoices.
  * - Refuses `--ephemeral` on `bitcoin` mainnet.
  * - Refuses `pay` on `bitcoin` mainnet unless BOTH `--arm-mainnet` AND
  *   `OA_EXECUTOR_MAINNET_ARMED=1` are set.
@@ -18,10 +19,10 @@
  *   normalizes idempotency keys via RFC-4122 UUIDv5 (`normalizeSparkTransferId`).
  * - Emits strictly sanitized JSON (`settlement_commitment`, `real_bitcoin_moved`).
  */
+import crypto from "node:crypto"
 import os from "node:os"
 import path from "node:path"
-import crypto from "node:crypto"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, ManagedRuntime, Option, Redacted } from "effect"
 import {
   computeSettlementCommitment,
   makeEnvSeedCustodyLayer,
@@ -29,7 +30,10 @@ import {
   makeInMemoryWalletLedgerLayer,
   makeSparkDriverNodeLayer,
   makeWalletServiceLayer,
+  NodePersistenceLayer,
   normalizeSparkTransferId,
+  provideOptionalEnvConfig,
+  sparkBridgeEnvConfig,
   WalletPolicy,
   WalletPolicyWasmLive,
   WalletService,
@@ -70,235 +74,265 @@ function parseNetwork(raw: string): WalletNetwork | null {
   }
 }
 
+export function runSparkBridgeCliEffect(
+  argv: ReadonlyArray<string>,
+  env?: Readonly<Record<string, string | undefined>>
+): Effect.Effect<BridgeCliResult> {
+  return provideOptionalEnvConfig(
+    Effect.gen(function* () {
+      const verb = argv[0]
+      if (!verb || !["status", "receive", "pay"].includes(verb)) {
+        return {
+          exitCode: 2,
+          payload: {
+            ok: false,
+            real_bitcoin_moved: false,
+            error:
+              "usage: oa-spark-bridge <status|receive|pay> [--network regtest|signet|bitcoin] [--storage-dir DIR] [--ephemeral] [--kind spark|lightning|bitcoin] [--dest ADDR] [--amount-sats N] [--idempotency-key KEY] [--fee-cap-sats N] [--daily-remaining-sats N] [--arm-mainnet]"
+          }
+        } satisfies BridgeCliResult
+      }
+
+      const network = parseNetwork(flagValue(argv, "--network") ?? "regtest")
+      if (!network) {
+        return {
+          exitCode: 2,
+          payload: {
+            ok: false,
+            real_bitcoin_moved: false,
+            error: "unsupported network (use regtest, signet, testnet, or bitcoin)"
+          }
+        } satisfies BridgeCliResult
+      }
+
+      const envCfg = yield* sparkBridgeEnvConfig.pipe(
+        Effect.catch((err) =>
+          Effect.logDebug("wallet.bridge.readEnvConfig fell back to defaults", err).pipe(
+            Effect.as({
+              useFakeDriver: false,
+              mainnetArmed: false,
+              mnemonic: Option.none<Redacted.Redacted<string>>(),
+              apiKey: Option.none<Redacted.Redacted<string>>(),
+              fakeBalanceSats: 50_000,
+              fakeFeeSats: 0
+            })
+          )
+        )
+      )
+
+      const ephemeral = argv.includes("--ephemeral")
+      const armMainnet = argv.includes("--arm-mainnet")
+      const useFakeDriver = envCfg.useFakeDriver
+
+      if (network === "bitcoin" && ephemeral) {
+        return {
+          exitCode: 2,
+          payload: {
+            ok: false,
+            real_bitcoin_moved: false,
+            status: "ephemeral_refused_mainnet",
+            network,
+            error: "--ephemeral is strictly refused on bitcoin mainnet"
+          }
+        } satisfies BridgeCliResult
+      }
+
+      if (verb === "pay" && network === "bitcoin") {
+        if (!armMainnet || !envCfg.mainnetArmed) {
+          return {
+            exitCode: 3,
+            payload: {
+              ok: false,
+              real_bitcoin_moved: false,
+              status: "held_for_owner",
+              network,
+              error:
+                "mainnet auto-settlement is not armed (requires --arm-mainnet and OA_EXECUTOR_MAINNET_ARMED=1)"
+            }
+          } satisfies BridgeCliResult
+        }
+      }
+
+      const hasSeed = Option.isSome(envCfg.mnemonic)
+      if (!useFakeDriver && !hasSeed && !ephemeral) {
+        return {
+          exitCode: 3,
+          payload: {
+            ok: false,
+            real_bitcoin_moved: false,
+            status: "no_wallet_seed",
+            network,
+            error: "OA_SPARK_MNEMONIC is not set (or pass --ephemeral on regtest/signet)"
+          }
+        } satisfies BridgeCliResult
+      }
+
+      const storageDir =
+        flagValue(argv, "--storage-dir") ??
+        path.join(os.tmpdir(), `oa-spark-bridge-${network}-${crypto.randomUUID()}`)
+
+      const custodyLayer = makeEnvSeedCustodyLayer({
+        network,
+        env,
+        allowEphemeral: ephemeral
+      })
+
+      const driverLayer = useFakeDriver
+        ? makeFakeSparkDriver({
+            network,
+            initialBalanceSats: envCfg.fakeBalanceSats,
+            feeSats: envCfg.fakeFeeSats
+          }).layer
+        : makeSparkDriverNodeLayer({
+            network,
+            storageDir,
+            apiKey: Option.isSome(envCfg.apiKey) ? Redacted.value(envCfg.apiKey.value) : undefined
+          }).pipe(Layer.provide(custodyLayer))
+
+      const baseLayer = Layer.mergeAll(
+        WalletPolicyWasmLive,
+        driverLayer,
+        makeInMemoryWalletLedgerLayer()
+      )
+      const appLayer = makeWalletServiceLayer().pipe(Layer.provideMerge(baseLayer))
+
+      const program = Effect.gen(function* () {
+        const wallet = yield* WalletService
+        const policy = yield* WalletPolicy
+
+        if (verb === "status") {
+          const st = yield* wallet.status()
+          return {
+            exitCode: 0,
+            payload: {
+              ok: true,
+              network,
+              status: st.observation.status,
+              balance_sats: st.observation.balanceSats,
+              ...(st.observation.sparkAddress ? { spark_address: st.observation.sparkAddress } : {})
+            }
+          } satisfies BridgeCliResult
+        }
+
+        if (verb === "receive") {
+          const kindRaw = flagValue(argv, "--kind") ?? "spark"
+          const kind =
+            kindRaw === "lightning" || kindRaw === "bitcoin" ? kindRaw : ("spark" as const)
+          const amt = flagValue(argv, "--amount-sats")
+          const amountSats = amt !== undefined ? Number(amt) : undefined
+          const inv = yield* wallet.receive({
+            kind,
+            ...(amountSats !== undefined && Number.isSafeInteger(amountSats) ? { amountSats } : {}),
+            description: "OpenAgents Pylon"
+          })
+          return {
+            exitCode: 0,
+            payload: {
+              ok: true,
+              network,
+              kind: inv.kind,
+              payment_request: inv.paymentRequest,
+              fee_sats: inv.feeSats
+            }
+          } satisfies BridgeCliResult
+        }
+
+        // verb === "pay"
+        const dest = (flagValue(argv, "--dest") ?? "").trim()
+        const amountSats = parseIntFlag(argv, "--amount-sats", -1)
+        const feeCapSats = parseIntFlag(argv, "--fee-cap-sats", 500)
+        const dailyRemainingSats = parseIntFlag(argv, "--daily-remaining-sats", 20_000)
+        const rawIdem = flagValue(argv, "--idempotency-key") ?? crypto.randomUUID()
+        const idempotencyUuid = normalizeSparkTransferId(rawIdem)
+
+        if (dest.length === 0 || amountSats <= 0) {
+          return {
+            exitCode: 2,
+            payload: {
+              ok: false,
+              real_bitcoin_moved: false,
+              status: "bad_input",
+              network,
+              error: "pay requires --dest ADDR and positive --amount-sats N"
+            }
+          } satisfies BridgeCliResult
+        }
+
+        const settled = yield* wallet.pay({
+          destination: dest,
+          amountSats,
+          feeCapSats,
+          dailyLimitSats: dailyRemainingSats,
+          idempotencyKey: idempotencyUuid,
+          reason: "pylon-settle",
+          approved: true,
+          requireMainnetBolt11: network === "bitcoin"
+        })
+
+        const realMoved = !useFakeDriver && settled.status === "completed" && settled.amountSats > 0
+        const hasId = (settled.paymentHash ?? settled.paymentId).length > 0
+        const truthful = yield* policy.isReceiptTruthful(
+          realMoved,
+          realMoved ? settled.amountSats : 0,
+          hasId
+        )
+        const commitment = computeSettlementCommitment(
+          network,
+          settled.paymentHash ?? settled.paymentId
+        )
+
+        return {
+          exitCode: 0,
+          payload: {
+            ok: true,
+            network,
+            status: settled.status === "completed" ? "settled" : "pending",
+            real_bitcoin_moved: truthful && realMoved,
+            settled_sats: settled.amountSats,
+            fee_sats: settled.feeSats,
+            settled_at: settled.timestampSec,
+            idempotency_uuid: settled.idempotencyUuid,
+            settlement_commitment: commitment
+          }
+        } satisfies BridgeCliResult
+      }).pipe(
+        Effect.provide(appLayer),
+        Effect.scoped,
+        Effect.catch((err) =>
+          Effect.succeed<BridgeCliResult>({
+            exitCode: err._tag === "WalletPolicyRefusedError" ? 3 : 1,
+            payload: {
+              ok: false,
+              real_bitcoin_moved: false,
+              status:
+                err._tag === "WalletOutcomeUnknownError"
+                  ? "pending"
+                  : err._tag === "WalletPolicyRefusedError"
+                    ? "refused_by_policy"
+                    : err._tag === "WalletSeedCustodyError"
+                      ? "no_wallet_seed"
+                      : "failed",
+              network,
+              error_tag: err._tag,
+              error: err.message
+            }
+          })
+        )
+      )
+
+      return yield* program
+    }),
+    env
+  )
+}
+
+const bridgeCliRuntime = ManagedRuntime.make(NodePersistenceLayer)
+
 export async function runSparkBridgeCli(
   argv: ReadonlyArray<string>,
-  env: NodeJS.ProcessEnv = process.env
+  env?: Readonly<Record<string, string | undefined>>
 ): Promise<BridgeCliResult> {
-  const verb = argv[0]
-  if (!verb || !["status", "receive", "pay"].includes(verb)) {
-    return {
-      exitCode: 2,
-      payload: {
-        ok: false,
-        real_bitcoin_moved: false,
-        error:
-          "usage: oa-spark-bridge <status|receive|pay> [--network regtest|signet|bitcoin] [--storage-dir DIR] [--ephemeral] [--kind spark|lightning|bitcoin] [--dest ADDR] [--amount-sats N] [--idempotency-key KEY] [--fee-cap-sats N] [--daily-remaining-sats N] [--arm-mainnet]"
-      }
-    }
-  }
-
-  const network = parseNetwork(flagValue(argv, "--network") ?? "regtest")
-  if (!network) {
-    return {
-      exitCode: 2,
-      payload: {
-        ok: false,
-        real_bitcoin_moved: false,
-        error: "unsupported network (use regtest, signet, testnet, or bitcoin)"
-      }
-    }
-  }
-
-  const ephemeral = argv.includes("--ephemeral")
-  const armMainnet = argv.includes("--arm-mainnet")
-  const useFakeDriver = env["OA_SPARK_BRIDGE_FAKE"] === "1"
-
-  if (network === "bitcoin" && ephemeral) {
-    return {
-      exitCode: 2,
-      payload: {
-        ok: false,
-        real_bitcoin_moved: false,
-        status: "ephemeral_refused_mainnet",
-        network,
-        error: "--ephemeral is strictly refused on bitcoin mainnet"
-      }
-    }
-  }
-
-  if (verb === "pay" && network === "bitcoin") {
-    const envArmed = env["OA_EXECUTOR_MAINNET_ARMED"] === "1"
-    if (!armMainnet || !envArmed) {
-      return {
-        exitCode: 3,
-        payload: {
-          ok: false,
-          real_bitcoin_moved: false,
-          status: "held_for_owner",
-          network,
-          error:
-            "mainnet auto-settlement is not armed (requires --arm-mainnet and OA_EXECUTOR_MAINNET_ARMED=1)"
-        }
-      }
-    }
-  }
-
-  const hasSeed = (env["OA_SPARK_MNEMONIC"] ?? "").trim().length > 0
-  if (!useFakeDriver && !hasSeed && !ephemeral) {
-    return {
-      exitCode: 3,
-      payload: {
-        ok: false,
-        real_bitcoin_moved: false,
-        status: "no_wallet_seed",
-        network,
-        error: "OA_SPARK_MNEMONIC is not set (or pass --ephemeral on regtest/signet)"
-      }
-    }
-  }
-
-  const storageDir =
-    flagValue(argv, "--storage-dir") ??
-    path.join(os.tmpdir(), `oa-spark-bridge-${network}-${crypto.randomUUID()}`)
-
-  const custodyLayer = makeEnvSeedCustodyLayer({
-    network,
-    env,
-    allowEphemeral: ephemeral
-  })
-
-  const driverLayer = useFakeDriver
-    ? makeFakeSparkDriver({
-        network,
-        initialBalanceSats: Number(env["OA_SPARK_FAKE_BALANCE_SATS"] ?? "50000"),
-        feeSats: Number(env["OA_SPARK_FAKE_FEE_SATS"] ?? "0")
-      }).layer
-    : makeSparkDriverNodeLayer({
-        network,
-        storageDir,
-        apiKey: env["BREEZ_API_KEY"] ?? env["SPARK_API_KEY"]
-      }).pipe(Layer.provide(custodyLayer))
-
-  const baseLayer = Layer.mergeAll(
-    WalletPolicyWasmLive,
-    driverLayer,
-    makeInMemoryWalletLedgerLayer()
-  )
-  const appLayer = makeWalletServiceLayer().pipe(Layer.provideMerge(baseLayer))
-
-  const program = Effect.gen(function* () {
-    const wallet = yield* WalletService
-    const policy = yield* WalletPolicy
-
-    if (verb === "status") {
-      const st = yield* wallet.status()
-      return {
-        exitCode: 0,
-        payload: {
-          ok: true,
-          network,
-          status: st.observation.status,
-          balance_sats: st.observation.balanceSats,
-          ...(st.observation.sparkAddress ? { spark_address: st.observation.sparkAddress } : {})
-        }
-      } satisfies BridgeCliResult
-    }
-
-    if (verb === "receive") {
-      const kindRaw = flagValue(argv, "--kind") ?? "spark"
-      const kind =
-        kindRaw === "lightning" || kindRaw === "bitcoin" ? kindRaw : ("spark" as const)
-      const amt = flagValue(argv, "--amount-sats")
-      const amountSats = amt !== undefined ? Number(amt) : undefined
-      const inv = yield* wallet.receive({
-        kind,
-        ...(amountSats !== undefined && Number.isSafeInteger(amountSats) ? { amountSats } : {}),
-        description: "OpenAgents Pylon"
-      })
-      return {
-        exitCode: 0,
-        payload: {
-          ok: true,
-          network,
-          kind: inv.kind,
-          payment_request: inv.paymentRequest,
-          fee_sats: inv.feeSats
-        }
-      } satisfies BridgeCliResult
-    }
-
-    // verb === "pay"
-    const dest = (flagValue(argv, "--dest") ?? "").trim()
-    const amountSats = parseIntFlag(argv, "--amount-sats", -1)
-    const feeCapSats = parseIntFlag(argv, "--fee-cap-sats", 500)
-    const dailyRemainingSats = parseIntFlag(argv, "--daily-remaining-sats", 20_000)
-    const rawIdem = flagValue(argv, "--idempotency-key") ?? crypto.randomUUID()
-    const idempotencyUuid = normalizeSparkTransferId(rawIdem)
-
-    if (dest.length === 0 || amountSats <= 0) {
-      return {
-        exitCode: 2,
-        payload: {
-          ok: false,
-          real_bitcoin_moved: false,
-          status: "bad_input",
-          network,
-          error: "pay requires --dest ADDR and positive --amount-sats N"
-        }
-      } satisfies BridgeCliResult
-    }
-
-    const settled = yield* wallet.pay({
-      destination: dest,
-      amountSats,
-      feeCapSats,
-      dailyLimitSats: dailyRemainingSats,
-      idempotencyKey: idempotencyUuid,
-      reason: "pylon-settle",
-      approved: true,
-      requireMainnetBolt11: network === "bitcoin"
-    })
-
-    const realMoved = !useFakeDriver && settled.status === "completed" && settled.amountSats > 0
-    const hasId = (settled.paymentHash ?? settled.paymentId).length > 0
-    const truthful = yield* policy.isReceiptTruthful(
-      realMoved,
-      realMoved ? settled.amountSats : 0,
-      hasId
-    )
-    const commitment = computeSettlementCommitment(
-      network,
-      settled.paymentHash ?? settled.paymentId
-    )
-
-    return {
-      exitCode: 0,
-      payload: {
-        ok: true,
-        network,
-        status: settled.status === "completed" ? "settled" : "pending",
-        real_bitcoin_moved: truthful && realMoved,
-        settled_sats: settled.amountSats,
-        fee_sats: settled.feeSats,
-        settled_at: settled.timestampSec,
-        idempotency_uuid: settled.idempotencyUuid,
-        settlement_commitment: commitment
-      }
-    } satisfies BridgeCliResult
-  }).pipe(
-    Effect.catch((err) =>
-      Effect.succeed<BridgeCliResult>({
-        exitCode: err._tag === "WalletPolicyRefusedError" ? 3 : 1,
-        payload: {
-          ok: false,
-          real_bitcoin_moved: false,
-          status:
-            err._tag === "WalletOutcomeUnknownError"
-              ? "pending"
-              : err._tag === "WalletPolicyRefusedError"
-                ? "refused_by_policy"
-                : err._tag === "WalletSeedCustodyError"
-                  ? "no_wallet_seed"
-                  : "failed",
-          network,
-          error_tag: err._tag,
-          error: err.message
-        }
-      })
-    )
-  )
-
-  return Effect.runPromise(program.pipe(Effect.provide(appLayer), Effect.scoped))
+  return bridgeCliRuntime.runPromise(runSparkBridgeCliEffect(argv, env))
 }
 
 const isMain =
@@ -307,11 +341,12 @@ const isMain =
 
 if (isMain) {
   runSparkBridgeCli(process.argv.slice(2))
-    .then((res) => {
+    .then(async (res) => {
       process.stdout.write(`${JSON.stringify(res.payload)}\n`)
+      await bridgeCliRuntime.dispose()
       process.exit(res.exitCode)
     })
-    .catch((err: unknown) => {
+    .catch(async (err: unknown) => {
       process.stdout.write(
         `${JSON.stringify({
           ok: false,
@@ -320,6 +355,7 @@ if (isMain) {
           error: err instanceof Error ? err.message : String(err)
         })}\n`
       )
+      await bridgeCliRuntime.dispose()
       process.exit(1)
     })
 }

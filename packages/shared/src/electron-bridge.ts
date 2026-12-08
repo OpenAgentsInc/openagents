@@ -1,3 +1,9 @@
+import { Option, Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
+
+const JsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeJsonUnknownOption = Schema.decodeUnknownOption(JsonUnknownSchema)
+
 export const DESKTOP_BRIDGE_VERSION = 1 as const
 export const DESKTOP_BOOTSTRAP_ARG_PREFIX = "--oa-desktop-state=" as const
 
@@ -201,8 +207,8 @@ export function isTrustedAppUrl(
       if (url.origin === devUrl.origin) {
         return true
       }
-    } catch {
-      // ignore invalid devOrigin
+    } catch (err) {
+      recordNonFatalError("electron-bridge.devOrigin", err)
     }
   }
 
@@ -224,8 +230,8 @@ export function isTrustedAppUrl(
       if (parsed.protocol === "https:") {
         allowed.add(parsed.origin)
       }
-    } catch {
-      // ignore invalid extra origin
+    } catch (err) {
+      recordNonFatalError("electron-bridge.extraOrigin", err)
     }
   }
 
@@ -290,8 +296,9 @@ export function parseDesktopBootstrapArg(
   if (matches.length !== 1) return null
   try {
     const raw = decodeURIComponent(matches[0]!.slice(DESKTOP_BOOTSTRAP_ARG_PREFIX.length))
-    const parsed: unknown = JSON.parse(raw)
-    return isValidDesktopBootstrapState(parsed) ? parsed : null
+    const decoded = decodeJsonUnknownOption(raw)
+    if (Option.isNone(decoded)) return null
+    return isValidDesktopBootstrapState(decoded.value) ? decoded.value : null
   } catch {
     return null
   }

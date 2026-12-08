@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
 
 /**
  * Shared domain schemas and pure deterministic logic for Thread Hygiene,
@@ -396,8 +397,8 @@ export const readLocalActivityLogMode = (): ActivityLogDisplayMode => {
     if (raw === "show_all" || raw === "hide_successful" || raw === "hide_all") {
       return raw
     }
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    recordNonFatalError("thread-hygiene.readLocalActivityLogMode", err)
   }
   return "show_all"
 }
@@ -407,8 +408,8 @@ export const writeLocalActivityLogMode = (mode: ActivityLogDisplayMode): void =>
   try {
     if (mode === "zen") return
     window.localStorage.setItem(ACTIVITY_MODE_STORAGE_KEY, mode)
-  } catch {
-    // ignore storage errors
+  } catch (err) {
+    recordNonFatalError("thread-hygiene.writeLocalActivityLogMode", err)
   }
 }
 
@@ -425,8 +426,8 @@ export const writeLocalAdvancedProjectView = (enabled: boolean): void => {
   if (typeof window === "undefined") return
   try {
     window.localStorage.setItem(ADVANCED_PROJECT_VIEW_STORAGE_KEY, String(enabled))
-  } catch {
-    // ignore
+  } catch (err) {
+    recordNonFatalError("thread-hygiene.writeLocalAdvancedProjectView", err)
   }
 }
 
@@ -437,8 +438,8 @@ export const readLocalAutoSettleDays = (): number => {
     if (Number.isFinite(raw) && raw >= AUTO_SETTLE_MIN_INACTIVE_DAYS && raw <= AUTO_SETTLE_MAX_INACTIVE_DAYS) {
       return Math.floor(raw)
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    recordNonFatalError("thread-hygiene.readLocalAutoSettleDays", err)
   }
   return AUTO_SETTLE_DEFAULT_INACTIVE_DAYS
 }
@@ -451,8 +452,8 @@ export const writeLocalAutoSettleDays = (days: number): void => {
       Math.min(AUTO_SETTLE_MAX_INACTIVE_DAYS, Math.floor(days))
     )
     window.localStorage.setItem(AUTO_SETTLE_DAYS_STORAGE_KEY, String(clamped))
-  } catch {
-    // ignore
+  } catch (err) {
+    recordNonFatalError("thread-hygiene.writeLocalAutoSettleDays", err)
   }
 }
 
@@ -461,8 +462,8 @@ export const readLocalAnnouncerLevel = (): ScreenReaderAnnouncerLevel => {
   try {
     const raw = window.localStorage.getItem(ANNOUNCER_LEVEL_STORAGE_KEY)
     if (raw === "status" || raw === "messages" || raw === "everything") return raw
-  } catch {
-    // ignore
+  } catch (err) {
+    recordNonFatalError("thread-hygiene.readLocalAnnouncerLevel", err)
   }
   return "status"
 }
@@ -471,8 +472,8 @@ export const writeLocalAnnouncerLevel = (level: ScreenReaderAnnouncerLevel): voi
   if (typeof window === "undefined") return
   try {
     window.localStorage.setItem(ANNOUNCER_LEVEL_STORAGE_KEY, level)
-  } catch {
-    // ignore
+  } catch (err) {
+    recordNonFatalError("thread-hygiene.writeLocalAnnouncerLevel", err)
   }
 }
 

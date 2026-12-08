@@ -1,4 +1,8 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
+
+const BriefingsJsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeBriefingsJsonRecordOption = Schema.decodeUnknownOption(BriefingsJsonRecordSchema)
 import { memorySha256Hex } from "./memory-ledger.ts"
 import { extractHtmlRenderBlocks } from "./preview.ts"
 import { validateProviderBaseUrl } from "./provider-security.ts"
@@ -646,8 +650,8 @@ export const parseFeedXml = (
     if (resolvedUrl.length > 0 && opts?.baseUrl && !/^https?:\/\//i.test(resolvedUrl)) {
       try {
         resolvedUrl = new URL(resolvedUrl, opts.baseUrl).toString()
-      } catch {
-        // leave as-is
+      } catch (err) {
+        recordNonFatalError("briefings.resolveRelativeUrl", err)
       }
     }
     if (title.length === 0 && resolvedUrl.length === 0) continue
@@ -1031,8 +1035,9 @@ export const extractKnowledgeArtifactsFromSnapshot = (
           title = first.title
           html = first.html
         } else {
-          try {
-            const parsed = JSON.parse(tool.output || "{}") as Record<string, unknown>
+          const decodedOutput = decodeBriefingsJsonRecordOption(tool.output || "{}")
+          if (Option.isSome(decodedOutput)) {
+            const parsed = decodedOutput.value
             if (typeof parsed["title"] === "string" && parsed["title"].trim().length > 0) {
               title = parsed["title"].trim()
             }
@@ -1047,10 +1052,8 @@ export const extractKnowledgeArtifactsFromSnapshot = (
                 (p): p is string => typeof p === "string" && p.trim().length > 0
               )
             }
-          } catch {
-            if (tool.output.trim().length > 0) {
-              summary = tool.output.trim().slice(0, 240)
-            }
+          } else if (tool.output.trim().length > 0) {
+            summary = tool.output.trim().slice(0, 240)
           }
         }
         const looksFiveVersions =

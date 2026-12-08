@@ -342,13 +342,8 @@ export const decodeCloudTunnelInvite = (
   if (!payloadBytes || payloadBytes.length === 0) {
     throw new Error("Malformed base64url payload in oat1_ cloud tunnel invite.")
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(payloadBytes))
-  } catch {
-    throw new Error("Malformed JSON payload in oat1_ cloud tunnel invite.")
-  }
-  const decoded = Schema.decodeUnknownSync(QCloudTunnelInvite)(parsed)
+  const payloadJson = new TextDecoder().decode(payloadBytes)
+  const decoded = Schema.decodeUnknownSync(Schema.fromJsonString(QCloudTunnelInvite))(payloadJson)
   return validateCloudTunnelInvite(decoded, opts)
 }
 

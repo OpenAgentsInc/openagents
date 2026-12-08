@@ -1,4 +1,7 @@
-import { Effect } from "effect"
+import { Effect, Option, Schema } from "effect"
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
 
 /**
  * Parses raw HTTP / JSON / stream / sandbox worker error strings into
@@ -39,8 +42,9 @@ export const extractMessageFromRawBody = (raw: string): string => {
   const trimmed = raw.trim()
   if (trimmed.length === 0) return ""
   if (trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    const decoded = decodeJsonRecordOption(trimmed)
+    if (Option.isSome(decoded)) {
+      const parsed = decoded.value
       for (const key of ["error", "message", "detail", "reason"]) {
         const val = parsed[key]
         if (typeof val === "string" && val.trim().length > 0) {
@@ -53,8 +57,6 @@ export const extractMessageFromRawBody = (raw: string): string => {
           }
         }
       }
-    } catch {
-      // fall through
     }
   }
   return trimmed
@@ -62,13 +64,12 @@ export const extractMessageFromRawBody = (raw: string): string => {
 
 const parseStructured = (raw: string): StructuredCommandErrorPayload | null => {
   if (!raw.startsWith(STRUCTURED_PREFIX)) return null
-  try {
-    const parsed = JSON.parse(raw.slice(STRUCTURED_PREFIX.length)) as Record<string, unknown>
+  const decoded = decodeJsonRecordOption(raw.slice(STRUCTURED_PREFIX.length))
+  if (Option.isSome(decoded)) {
+    const parsed = decoded.value
     if (parsed["kind"] === "oa_http_error" && typeof parsed["message"] === "string") {
       return parsed as unknown as StructuredCommandErrorPayload
     }
-  } catch {
-    // ignore
   }
   return null
 }

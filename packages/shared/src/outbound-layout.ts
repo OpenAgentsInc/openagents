@@ -1,3 +1,5 @@
+import { recordNonFatalError } from "./error-format.ts"
+
 // Firm reason: 1 (Shared Darklit layout for every outbound email and standalone notice page, #14435).
 //
 // Email clients strip <style>, block inline SVG and web fonts, and some invert
@@ -39,8 +41,8 @@ const cleanOrigin = (origin: string | undefined): string => {
       if (parsed.protocol === "https:" || parsed.protocol === "http:") {
         return parsed.origin
       }
-    } catch {
-      // fall through to the default origin
+    } catch (err) {
+      recordNonFatalError("outbound-layout.parseOrigin", err)
     }
   }
   return DEFAULT_OUTBOUND_ORIGIN

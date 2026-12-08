@@ -1,5 +1,15 @@
 // Firm reason: 6 (Approved web/ TypeScript Effect v4 workspace exception #14167/#14190)
 import zlib from "node:zlib"
+import { recordNonFatalError } from "../error-format.ts"
+
+const cancelQuietly = async (
+  target: { readonly cancel: () => Promise<unknown> },
+  scope: string
+): Promise<void> => {
+  await target.cancel().catch((err) => {
+    recordNonFatalError(scope, err)
+  })
+}
 
 export const MAX_INFERENCE_DECODED_BYTES = 32 * 1024 * 1024
 const DECOMPRESS_CHUNK_BYTES = 64 * 1024
@@ -52,7 +62,7 @@ export const decodeInferenceRequestBodyStream = async (
   } else if (rawEncodingHeader === "gzip" || rawEncodingHeader === "x-gzip") {
     encoding = "gzip"
   } else {
-    await stream.cancel().catch(() => undefined)
+    await cancelQuietly(stream, "inference-compression.unsupported-encoding")
     return {
       ok: false,
       status: 415,
@@ -65,7 +75,7 @@ export const decodeInferenceRequestBodyStream = async (
   if (declaredDecodedRaw !== undefined && declaredDecodedRaw.trim().length > 0) {
     const declaredDecoded = Number(declaredDecodedRaw.trim())
     if (Number.isFinite(declaredDecoded) && declaredDecoded > ceiling) {
-      await stream.cancel().catch(() => undefined)
+      await cancelQuietly(stream, "inference-compression.declared-decoded-exceeded")
       return {
         ok: false,
         status: 413,
@@ -80,7 +90,7 @@ export const decodeInferenceRequestBodyStream = async (
     if (contentLengthRaw !== undefined && contentLengthRaw.trim().length > 0) {
       const declaredLen = Number(contentLengthRaw.trim())
       if (Number.isFinite(declaredLen) && declaredLen > ceiling) {
-        await stream.cancel().catch(() => undefined)
+        await cancelQuietly(stream, "inference-compression.content-length-exceeded")
         return {
           ok: false,
           status: 413,
@@ -100,7 +110,7 @@ export const decodeInferenceRequestBodyStream = async (
         totalBytes += value.byteLength
         if (totalBytes > ceiling) {
           chunks.length = 0
-          await reader.cancel().catch(() => undefined)
+          await cancelQuietly(reader, "inference-compression.identity-overflow")
           return {
             ok: false,
             status: 413,
@@ -216,7 +226,7 @@ export const decodeInferenceRequestBodyStream = async (
   } finally {
     decompressor.destroy()
     if (overflowed || decompressError !== null) {
-      await reader.cancel().catch(() => undefined)
+      await cancelQuietly(reader, "inference-compression.decompressor-abort")
     }
   }
 

@@ -2,7 +2,12 @@
  * Native multi-harness conversation adapters -> canonical ATIF-v1.8 JSONL (#14334).
  * Zero node:* imports — browser and server safe.
  */
+import { Option } from "effect"
 import * as Schema from "effect/Schema"
+
+const decodeAtifAdapterJsonUnknownOption = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Unknown)
+)
 import type { AtifTraceSource } from "./atif-traces.ts"
 
 export const IMPORT_CONVERSATION_FORMATS = [
@@ -98,11 +103,8 @@ export const isoFromMs = (ms: number): string => {
 }
 
 export const parseJsonSafe = (text: string): unknown => {
-  try {
-    return JSON.parse(text)
-  } catch {
-    return undefined
-  }
+  const decoded = decodeAtifAdapterJsonUnknownOption(text)
+  return Option.isSome(decoded) ? decoded.value : undefined
 }
 
 export const parseJsonlRecords = (rawText: string): Array<Record<string, unknown>> => {

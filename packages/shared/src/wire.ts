@@ -1,4 +1,9 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+
+const WireJsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const WireJsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeWireJsonUnknownOption = Schema.decodeUnknownOption(WireJsonUnknownSchema)
+const decodeWireJsonRecordOption = Schema.decodeUnknownOption(WireJsonRecordSchema)
 import { AgentRuntimeCapabilities, AgentRuntimeKind } from "./agent-runtimes.ts"
 import { ConversationAccessSchema } from "./conversation-access.ts"
 import {
@@ -437,11 +442,11 @@ const asBool = (v: unknown, fallback = false): boolean => typeof v === "boolean"
 const parseOptions = (v: unknown): ReadonlyArray<string> => {
   let list: unknown = v
   if (typeof v === "string" && v.trim().startsWith("[")) {
-    try {
-      list = JSON.parse(v)
-    } catch {
+    const decoded = decodeWireJsonUnknownOption(v)
+    if (Option.isNone(decoded)) {
       return v.split("\n").map((s) => s.trim()).filter((s) => s.length > 0)
     }
+    list = decoded.value
   }
   if (Array.isArray(list)) {
     const out: Array<string> = []
@@ -465,14 +470,9 @@ const parseOptions = (v: unknown): ReadonlyArray<string> => {
 export const parseWorkerLine = (raw: string): WorkerEvent | null => {
   const trimmed = raw.trim()
   if (trimmed.length === 0 || trimmed[0] !== "{") return null
-  let obj: Record<string, unknown>
-  try {
-    const parsed: unknown = JSON.parse(trimmed)
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
-    obj = parsed as Record<string, unknown>
-  } catch {
-    return null
-  }
+  const decoded = decodeWireJsonRecordOption(trimmed)
+  if (Option.isNone(decoded)) return null
+  const obj = decoded.value
   const kind = obj["kind"]
   if (typeof kind !== "string") return null
 

@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
 
 /**
  * Lightweight, zero-dependency typed message catalog foundation for OpenAgents UI.
@@ -239,8 +240,8 @@ export const setActiveLocale = (locale: SupportedLocale): SupportedLocale => {
   for (const listener of [...localeListeners]) {
     try {
       listener(next)
-    } catch {
-      // isolate subscriber errors
+    } catch (err) {
+      recordNonFatalError("i18n.localeListener", err)
     }
   }
   return activeLocale

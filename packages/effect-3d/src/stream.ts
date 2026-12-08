@@ -358,7 +358,7 @@ export const bindStreamToWorld = <T, E, R, R2 = never>(
     const producerFiber = yield* Effect.forkScoped(
       stream.pipe(
         Stream.runForEach((frame) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             received += 1
             latestFrame = frame
             options.replay?.push(frame)
@@ -366,11 +366,11 @@ export const bindStreamToWorld = <T, E, R, R2 = never>(
             if (options.replay?.isFrozen()) {
               return
             }
-            const beforeSize = Queue.sizeUnsafe(mailbox)
-            if (beforeSize !== undefined && beforeSize >= 1) {
+            const beforeSize = yield* Queue.size(mailbox)
+            if (beforeSize >= 1) {
               coalesced += 1
             }
-            Queue.offerUnsafe(mailbox, frame)
+            yield* Queue.offer(mailbox, frame)
           })
         ),
         Effect.catch((err) =>
@@ -378,19 +378,11 @@ export const bindStreamToWorld = <T, E, R, R2 = never>(
             options.onError?.(err)
           })
         ),
-        Effect.ensuring(
-          Effect.sync(() => {
-            Queue.endUnsafe(mailbox)
-          })
-        )
+        Effect.ensuring(Queue.end(mailbox).pipe(Effect.asVoid))
       )
     )
 
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        Queue.endUnsafe(mailbox)
-      })
-    )
+    yield* Effect.addFinalizer(() => Queue.end(mailbox).pipe(Effect.asVoid))
 
     return {
       producerFiber,

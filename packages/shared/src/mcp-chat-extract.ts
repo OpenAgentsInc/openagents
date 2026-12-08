@@ -1,9 +1,12 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import {
   extractMcpAppUiMeta,
   McpAppCspConfigSchema,
   resolveBuiltInMcpAppHtml
 } from "./mcp-apps.ts"
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
 
 /**
  * Browser-safe schemas and pure extractors for inline MCP `2026-07-28`
@@ -87,11 +90,8 @@ const parseToolOutputJsonObject = (raw: string): JsonRec | null => {
   if (trimmed.length === 0) return null
 
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      return asRecord(JSON.parse(trimmed))
-    } catch {
-      // fall through
-    }
+    const decoded = decodeJsonRecordOption(trimmed)
+    if (Option.isSome(decoded)) return decoded.value
   }
 
   // Try fenced ```json ... ``` blocks
@@ -100,12 +100,8 @@ const parseToolOutputJsonObject = (raw: string): JsonRec | null => {
   while (match !== null) {
     const candidate = match[1]?.trim() ?? ""
     if (candidate.startsWith("{")) {
-      try {
-        const parsed = asRecord(JSON.parse(candidate))
-        if (parsed !== null) return parsed
-      } catch {
-        // continue scanning
-      }
+      const decoded = decodeJsonRecordOption(candidate)
+      if (Option.isSome(decoded)) return decoded.value
     }
     match = fenceRe.exec(trimmed)
   }
@@ -120,11 +116,8 @@ const parseToolOutputJsonObject = (raw: string): JsonRec | null => {
     const firstBrace = trimmed.indexOf("{")
     const lastBrace = trimmed.lastIndexOf("}")
     if (firstBrace >= 0 && lastBrace > firstBrace) {
-      try {
-        return asRecord(JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)))
-      } catch {
-        // ignore
-      }
+      const decoded = decodeJsonRecordOption(trimmed.slice(firstBrace, lastBrace + 1))
+      if (Option.isSome(decoded)) return decoded.value
     }
   }
 

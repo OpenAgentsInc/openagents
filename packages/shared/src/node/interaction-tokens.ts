@@ -7,7 +7,11 @@
  * recipient; Convex stores only the SHA-256 hex `primaryReplyTokenDigest`.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { Option, Schema } from "effect"
 import type { InteractionDeliveryChannel } from "../interactions.ts"
+
+const InteractionTokenJsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeInteractionTokenJsonOption = Schema.decodeUnknownOption(InteractionTokenJsonUnknownSchema)
 
 const TOKEN_PREFIX = "oair1"
 const DEFAULT_TTL_MS = 14 * 24 * 60 * 60 * 1_000 // 14 days
@@ -93,12 +97,13 @@ export const verifyInteractionReplyToken = (input: {
     return { ok: false, reason: "invalid_signature" }
   }
 
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"))
-  } catch {
+  const parsedOpt = decodeInteractionTokenJsonOption(
+    Buffer.from(payloadB64, "base64url").toString("utf8")
+  )
+  if (Option.isNone(parsedOpt)) {
     return { ok: false, reason: "malformed" }
   }
+  const parsed: unknown = parsedOpt.value
 
   if (typeof parsed !== "object" || parsed === null) {
     return { ok: false, reason: "malformed" }

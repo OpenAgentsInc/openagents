@@ -18,6 +18,13 @@
  * exact implementation.
  */
 
+import { Option, Schema } from "effect"
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const JsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
+const decodeJsonUnknownOption = Schema.decodeUnknownOption(JsonUnknownSchema)
+
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000
 export const MIN_HANDOFF_TOKEN_CAP = 1_024
 export const MAX_HANDOFF_TOKEN_CAP = 64_000
@@ -391,15 +398,14 @@ const extractFilePathFromToolArgs = (toolArgs: string): string | null => {
   const trimmed = toolArgs.trim()
   if (trimmed.length === 0) return null
   if (trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    const decoded = decodeJsonRecordOption(trimmed)
+    if (Option.isSome(decoded)) {
+      const parsed = decoded.value
       for (const key of ["path", "file_path", "filePath", "file", "target"]) {
         if (typeof parsed[key] === "string" && parsed[key].trim().length > 0) {
           return parsed[key].trim()
         }
       }
-    } catch {
-      // fall through
     }
   }
   if (!trimmed.includes("\n") && trimmed.length <= 240 && !trimmed.includes(" ")) {
@@ -1227,16 +1233,15 @@ export const extractRemotePrHandoffTarget = (
     const text = (ev.text ?? "").trim()
 
     if (toolArgs.startsWith("{") || toolArgs.startsWith("[")) {
-      try {
-        const parsed: unknown = JSON.parse(toolArgs)
+      const decoded = decodeJsonUnknownOption(toolArgs)
+      if (Option.isSome(decoded)) {
+        const parsed = decoded.value
         if (!branch) {
           branch = extractBranchFromJsonObject(parsed)
         }
         if (!prMeta) {
           prMeta = extractPrFromString(toolArgs)
         }
-      } catch {
-        // ignore invalid JSON toolArgs
       }
     }
 
@@ -1365,10 +1370,10 @@ export const decodeHandoffCloudEvent = (ev: {
   }
   const raw = (ev.toolArgs ?? "").trim()
   if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null
-    const kind = parsed["kind"]
+  const decoded = decodeJsonRecordOption(raw)
+  if (Option.isNone(decoded)) return null
+  const parsed = decoded.value
+  const kind = parsed["kind"]
     if (
       kind !== "provider_handoff" &&
       kind !== "target_handoff" &&
@@ -1456,7 +1461,4 @@ export const decodeHandoffCloudEvent = (ev: {
       retrievalHint,
       createdAtMs
     }
-  } catch {
-    return null
-  }
 }

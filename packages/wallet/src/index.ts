@@ -1,6 +1,7 @@
 export * from "./custody.ts"
 export * from "./errors.ts"
 export * from "./ledger.ts"
+export * from "./persistence.ts"
 export * from "./policyWasm.ts"
 export * from "./schema.ts"
 export * from "./sparkDriver.ts"

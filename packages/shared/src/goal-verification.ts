@@ -9,7 +9,12 @@
  * Zero Node-only imports so it runs identically in browser bundles, SSR, Vercel
  * serverless functions, and Vitest.
  */
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
+
+const GoalJsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const GoalJsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeGoalJsonUnknownOption = Schema.decodeUnknownOption(GoalJsonUnknownSchema)
+const decodeGoalJsonRecordOption = Schema.decodeUnknownOption(GoalJsonRecordSchema)
 import {
   GoalStatus,
   evaluateGoalContinuation,
@@ -1219,10 +1224,8 @@ export const parseStageBVerdictResponse = (params: {
     }
   }
 
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(candidate)
-  } catch {
+  const parsedOpt = decodeGoalJsonUnknownOption(candidate)
+  if (Option.isNone(parsedOpt)) {
     const reason = "Stage B verifier returned unparseable JSON verdict (fail-closed)."
     return {
       ...baseMeta,
@@ -1234,6 +1237,7 @@ export const parseStageBVerdictResponse = (params: {
       failClosedReason: "malformed_verdict"
     }
   }
+  const parsed: unknown = parsedOpt.value
 
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     const reason = "Stage B verifier verdict must be a JSON object (fail-closed)."
@@ -1375,17 +1379,14 @@ export const parseGoalVerificationReceipt = (raw: unknown): GoalVerificationRepo
   const text = typeof rec["text"] === "string" ? rec["text"].trim() : ""
   if (text.length === 0 || text[0] !== "{") return null
 
-  try {
-    const parsed = JSON.parse(text) as unknown
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return null
-    if ((parsed as Record<string, unknown>)["kind"] !== GOAL_VERIFICATION_RECEIPT_KIND) {
-      return null
-    }
-    const decoded = decodeGoalVerificationReportSync(parsed)
-    return decoded._tag === "Some" ? decoded.value : null
-  } catch {
+  const parsedOpt = decodeGoalJsonRecordOption(text)
+  if (Option.isNone(parsedOpt)) return null
+  const parsed = parsedOpt.value
+  if (parsed["kind"] !== GOAL_VERIFICATION_RECEIPT_KIND) {
     return null
   }
+  const decoded = decodeGoalVerificationReportSync(parsed)
+  return decoded._tag === "Some" ? decoded.value : null
 }
 
 export const extractGoalVerificationReceipts = (

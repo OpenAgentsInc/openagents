@@ -11,6 +11,12 @@
  * Strictly isomorphic (zero `node:*` imports); accepts any `Oa3eCryptoProvider`.
  */
 
+import { Schema } from "effect"
+import { recordNonFatalError } from "./error-format.ts"
+
+const decodeWelcomePayloadJsonSync = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+)
 import {
   blake3Hash,
   blake3Keyed,
@@ -672,7 +678,9 @@ export const joinGroupFromWelcome = (
       : {}),
     provider: p
   })
-  const payload = JSON.parse(new TextDecoder().decode(opened.plaintext)) as SerializedWelcomePayload
+  const payload = decodeWelcomePayloadJsonSync(
+    new TextDecoder().decode(opened.plaintext)
+  ) as unknown as SerializedWelcomePayload
   if (payload.groupId !== welcome.groupId || payload.epoch !== welcome.epoch) {
     throw new Error("PQ-MLS Welcome payload groupId/epoch mismatch")
   }
@@ -1092,8 +1100,8 @@ export const processCommit = (
         )
         startIdx = i
         break
-      } catch {
-        // Not decodable with this key
+      } catch (err) {
+        recordNonFatalError("pq-mls-team.tryDecryptCommit", err)
       }
     }
     if (recoveredPathSecret !== null) break

@@ -1,6 +1,10 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Effect, FileSystem, Option, Path, Schema } from "effect"
+
+const JsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeJsonUnknownOption = Schema.decodeUnknownOption(JsonUnknownSchema)
 
 /**
  * Pure zero-dependency helpers for isolated per-thread Git worktrees on
@@ -401,12 +405,11 @@ export const parseDesktopWorktreeCommand = (
   if (!rawJson) {
     return { ok: false, code: "invalid_request", error: "Missing JSON payload for desktop worktree request." }
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawJson)
-  } catch {
+  const parsedOpt = decodeJsonUnknownOption(rawJson)
+  if (Option.isNone(parsedOpt)) {
     return { ok: false, code: "invalid_request", error: "Malformed JSON payload for desktop worktree request." }
   }
+  const parsed = parsedOpt.value
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
     return { ok: false, code: "invalid_request", error: "Desktop worktree payload must be a JSON object." }
   }
@@ -516,3 +519,176 @@ export const parseDesktopWorktreeCommand = (
     error: `Unsupported desktop worktree action: ${String(action ?? "")}`
   }
 }
+
+/**
+ * Effect `FileSystem` + `Path` counterpart of `resolveCanonicalPath` (zero blocking `fs.*Sync`).
+ */
+export const resolveCanonicalPathEffect = (
+  targetPath: string
+): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem
+    const pathService = yield* Path.Path
+    const abs = pathService.resolve(targetPath)
+    const suffix: Array<string> = []
+    let current = abs
+    while (true) {
+      const resolved = yield* fileSystem.realPath(current).pipe(Effect.option)
+      if (Option.isSome(resolved)) {
+        return suffix.length === 0 ? resolved.value : pathService.join(resolved.value, ...suffix.reverse())
+      }
+      const parent = pathService.dirname(current)
+      if (parent === current) {
+        return abs
+      }
+      suffix.push(pathService.basename(current))
+      current = parent
+    }
+  })
+
+/**
+ * Effect `FileSystem` + `Path` counterpart of `checkWorktreeContainment` (zero blocking `fs.*Sync`).
+ */
+export const checkWorktreeContainmentEffect = (
+  candidatePath: string,
+  worktreeRoot: string,
+  opts?: { readonly requireExisting?: boolean | undefined }
+): Effect.Effect<
+  {
+    readonly ok: boolean
+    readonly canonicalRoot: string
+    readonly canonicalTarget: string
+    readonly reason?: string | undefined
+  },
+  never,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem
+    const pathService = yield* Path.Path
+    const canonicalRoot = yield* resolveCanonicalPathEffect(worktreeRoot)
+    let canonicalTarget: string
+    if (opts?.requireExisting) {
+      const existing = yield* fileSystem
+        .realPath(pathService.resolve(candidatePath))
+        .pipe(Effect.option)
+      if (Option.isNone(existing)) {
+        return {
+          ok: false,
+          canonicalRoot,
+          canonicalTarget: "",
+          reason: "Target path does not exist."
+        }
+      }
+      canonicalTarget = existing.value
+    } else {
+      canonicalTarget = yield* resolveCanonicalPathEffect(candidatePath)
+    }
+
+    const rel = pathService.relative(canonicalRoot, canonicalTarget)
+    if (
+      !rel ||
+      rel === "." ||
+      rel === ".." ||
+      rel.startsWith(`..${pathService.sep}`) ||
+      pathService.isAbsolute(rel)
+    ) {
+      return {
+        ok: false,
+        canonicalRoot,
+        canonicalTarget,
+        reason: `Path "${candidatePath}" escapes managed worktree root "${canonicalRoot}".`
+      }
+    }
+    return { ok: true, canonicalRoot, canonicalTarget }
+  })
+
+/**
+ * Effect `FileSystem` + `Path` counterpart of `isDisjointFromMainCheckouts` (zero blocking `fs.*Sync`).
+ */
+export const isDisjointFromMainCheckoutsEffect = (
+  worktreePath: string,
+  mainWorkspaceRoots: ReadonlyArray<string>
+): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const pathService = yield* Path.Path
+    const canonicalWt = yield* resolveCanonicalPathEffect(worktreePath)
+    for (const root of mainWorkspaceRoots) {
+      const canonicalMain = yield* resolveCanonicalPathEffect(root)
+      if (canonicalWt === canonicalMain) return false
+      const relWtInMain = pathService.relative(canonicalMain, canonicalWt)
+      if (relWtInMain && !relWtInMain.startsWith("..") && !pathService.isAbsolute(relWtInMain)) {
+        return false
+      }
+      const relMainInWt = pathService.relative(canonicalWt, canonicalMain)
+      if (relMainInWt && !relMainInWt.startsWith("..") && !pathService.isAbsolute(relMainInWt)) {
+        return false
+      }
+    }
+    return true
+  })
+
+/**
+ * Effect `FileSystem` + `Path` counterpart of `buildDesktopWorktreePath` (zero blocking `fs.*Sync`).
+ */
+export const buildDesktopWorktreePathEffect = (params: {
+  readonly threadId: string
+  readonly repoSlug: string
+  readonly worktreeRoot?: string | undefined
+}): Effect.Effect<
+  | {
+      readonly ok: true
+      readonly worktreeRoot: string
+      readonly threadDir: string
+      readonly worktreePath: string
+      readonly repoDir: string
+      readonly normalizedRepo: string
+    }
+  | { readonly ok: false; readonly code: DesktopWorktreeErrorCode; readonly error: string },
+  never,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* () {
+    const pathService = yield* Path.Path
+    if (!isValidWorktreeThreadId(params.threadId)) {
+      return {
+        ok: false as const,
+        code: "invalid_thread_id" as const,
+        error: `Invalid threadId "${String(params.threadId ?? "")}": must match UUID or [a-zA-Z0-9_-]{4,64} without leading '-' or path traversal.`
+      }
+    }
+    const parsedRepo = parseWorktreeRepoSlug(params.repoSlug)
+    if (!parsedRepo.ok) {
+      return { ok: false as const, code: "invalid_repo" as const, error: parsedRepo.error }
+    }
+    const worktreeRoot = yield* resolveCanonicalPathEffect(
+      params.worktreeRoot ?? getDefaultWorktreeRoot()
+    )
+    const threadDir = pathService.join(worktreeRoot, params.threadId)
+    const worktreePath = pathService.join(threadDir, parsedRepo.repoDir)
+
+    const threadCheck = yield* checkWorktreeContainmentEffect(threadDir, worktreeRoot)
+    if (!threadCheck.ok) {
+      return {
+        ok: false as const,
+        code: "outside_worktree_root" as const,
+        error: threadCheck.reason ?? "Thread directory escapes managed worktree root."
+      }
+    }
+    const wtCheck = yield* checkWorktreeContainmentEffect(worktreePath, worktreeRoot)
+    if (!wtCheck.ok) {
+      return {
+        ok: false as const,
+        code: "outside_worktree_root" as const,
+        error: wtCheck.reason ?? "Worktree path escapes managed worktree root."
+      }
+    }
+    return {
+      ok: true as const,
+      worktreeRoot,
+      threadDir: threadCheck.canonicalTarget,
+      worktreePath: wtCheck.canonicalTarget,
+      repoDir: parsedRepo.repoDir,
+      normalizedRepo: parsedRepo.slug
+    }
+  })

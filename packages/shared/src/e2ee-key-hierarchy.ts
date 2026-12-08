@@ -17,6 +17,14 @@
  * WKWebView, Convex, and Node share one canonical implementation via `Oa3eCryptoProvider`.
  */
 
+import { Option, Schema } from "effect"
+import {
+  DeviceApprovalQrPayloadJsonSchema,
+  EpochDirectoryPayloadJsonSchema,
+  EpochHistoryBoxPayloadJsonSchema,
+  PrevEpochDirectoryRevokedJsonSchema,
+  WrappedAccountSlotPayloadJsonSchema
+} from "./e2ee-key-hierarchy-schemas.ts"
 import {
   base64ToBytes,
   bytesToBase64,
@@ -323,25 +331,11 @@ export const verifyDeviceApprovalQrPayload = (
     throw new Error("Invalid pairing QR payload prefix")
   }
   const json = UTF8_DECODER.decode(base64ToBytes(qrString.slice(QR_PREFIX.length)))
-  const parsed = JSON.parse(json) as Partial<DeviceApprovalQrPayload>
-  if (
-    parsed.v !== 1 ||
-    typeof parsed.accountId !== "string" ||
-    typeof parsed.deviceId !== "string" ||
-    typeof parsed.name !== "string" ||
-    typeof parsed.platform !== "string" ||
-    typeof parsed.suiteId !== "number" ||
-    typeof parsed.kemPublicKeyB64 !== "string" ||
-    typeof parsed.sigPublicKeyB64 !== "string" ||
-    typeof parsed.kemPubHash !== "string" ||
-    typeof parsed.sigPubHash !== "string" ||
-    typeof parsed.sasCode !== "string" ||
-    typeof parsed.issuedAtMs !== "number" ||
-    typeof parsed.expiresAtMs !== "number" ||
-    typeof parsed.selfSig !== "string"
-  ) {
+  const decodedOpt = Schema.decodeUnknownOption(DeviceApprovalQrPayloadJsonSchema)(json)
+  if (Option.isNone(decodedOpt)) {
     throw new Error("Malformed pairing QR payload fields")
   }
+  const parsed = decodedOpt.value as DeviceApprovalQrPayload
   if (parsed.accountId !== options.expectedAccountId.trim()) {
     throw new Error("Pairing QR payload accountId mismatch")
   }
@@ -665,16 +659,14 @@ export const openEpochHistoryBox = (
       `EpochHistoryBox epoch mismatch: expected ${options.expectedEpoch}, got ${opened.header.epochId}`
     )
   }
-  const parsed = JSON.parse(UTF8_DECODER.decode(opened.plaintext)) as Partial<EpochHistoryBoxPayload>
+  const decodedOpt = Schema.decodeUnknownOption(EpochHistoryBoxPayloadJsonSchema)(
+    UTF8_DECODER.decode(opened.plaintext)
+  )
   zeroizeBytes(opened.plaintext)
-  if (
-    parsed.v !== 1 ||
-    parsed.accountId !== options.accountId ||
-    typeof parsed.keys !== "object" ||
-    parsed.keys === null
-  ) {
+  if (Option.isNone(decodedOpt) || decodedOpt.value.accountId !== options.accountId) {
     throw new Error("Malformed EpochHistoryBox payload")
   }
+  const parsed = decodedOpt.value
   const out = new Map<number, Uint8Array>()
   for (const [k, b64] of Object.entries(parsed.keys)) {
     const ep = Number(k)
@@ -784,22 +776,14 @@ export const unwrapAccountKeysFromPasskeyPrf = (input: {
       epochBaseKey: kek,
       aad: prfSlotAad(cleanAccount, headerEpoch)
     })
-    const parsed = JSON.parse(
+    const decodedOpt = Schema.decodeUnknownOption(WrappedAccountSlotPayloadJsonSchema)(
       UTF8_DECODER.decode(opened.plaintext)
-    ) as Partial<WrappedAccountSlotPayload>
+    )
     zeroizeBytes(opened.plaintext)
-    if (
-      parsed.v !== 1 ||
-      parsed.accountId !== cleanAccount ||
-      typeof parsed.epoch !== "number" ||
-      typeof parsed.askB64 !== "string" ||
-      (parsed.aikAlgorithm !== "ed25519-ml-dsa-65" &&
-        parsed.aikAlgorithm !== "ed25519-ml-dsa-87") ||
-      typeof parsed.aikPublicKeyB64 !== "string" ||
-      typeof parsed.aikSecretKeyB64 !== "string"
-    ) {
+    if (Option.isNone(decodedOpt) || decodedOpt.value.accountId !== cleanAccount) {
       throw new Error("Malformed Passkey PRF key slot payload")
     }
+    const parsed = decodedOpt.value
     if (epochHint !== undefined && parsed.epoch !== epochHint) {
       throw new Error(`Passkey PRF slot epoch mismatch: expected ${epochHint}, got ${parsed.epoch}`)
     }
@@ -992,22 +976,14 @@ export const unwrapAccountKeysFromRecoveryKey = (input: {
       epochBaseKey: kek,
       aad: recoverySlotAad(cleanAccount, headerEpoch)
     })
-    const parsed = JSON.parse(
+    const decodedOpt = Schema.decodeUnknownOption(WrappedAccountSlotPayloadJsonSchema)(
       UTF8_DECODER.decode(opened.plaintext)
-    ) as Partial<WrappedAccountSlotPayload>
+    )
     zeroizeBytes(opened.plaintext)
-    if (
-      parsed.v !== 1 ||
-      parsed.accountId !== cleanAccount ||
-      typeof parsed.epoch !== "number" ||
-      typeof parsed.askB64 !== "string" ||
-      (parsed.aikAlgorithm !== "ed25519-ml-dsa-65" &&
-        parsed.aikAlgorithm !== "ed25519-ml-dsa-87") ||
-      typeof parsed.aikPublicKeyB64 !== "string" ||
-      typeof parsed.aikSecretKeyB64 !== "string"
-    ) {
+    if (Option.isNone(decodedOpt) || decodedOpt.value.accountId !== cleanAccount) {
       throw new Error("Malformed Recovery Kit key slot payload")
     }
+    const parsed = decodedOpt.value
     if (input.expectedEpoch !== undefined && parsed.epoch !== input.expectedEpoch) {
       throw new Error(
         `Recovery Kit slot epoch mismatch: expected ${input.expectedEpoch}, got ${parsed.epoch}`
@@ -1209,7 +1185,9 @@ export const rotateAccountEpoch = (input: {
   const nextEpoch = prevEpoch + 1
   const suiteId = input.suiteId ?? OA3E_SUITE_MLKEM768_XCHACHA20
 
-  const prevDir = JSON.parse(input.prevEpochRecord.epochDirectoryJson) as Partial<EpochDirectoryPayload>
+  const prevDir = Schema.decodeUnknownSync(PrevEpochDirectoryRevokedJsonSchema)(
+    input.prevEpochRecord.epochDirectoryJson
+  )
   const revokedSet = new Set(
     canonicalSortStrings([
       ...(prevDir.revokedDeviceIds ?? []),
@@ -1390,12 +1368,13 @@ export const verifyEpochDirectoryChain = (
       )
     }
 
-    let dir: EpochDirectoryPayload
-    try {
-      dir = JSON.parse(rec.epochDirectoryJson) as EpochDirectoryPayload
-    } catch {
+    const decodedDir = Schema.decodeUnknownOption(EpochDirectoryPayloadJsonSchema)(
+      rec.epochDirectoryJson
+    )
+    if (Option.isNone(decodedDir)) {
       throw new Error(`Malformed epochDirectoryJson at epoch ${rec.epoch}`)
     }
+    const dir = decodedDir.value as EpochDirectoryPayload
     if (
       dir.v !== 1 ||
       dir.accountId !== rec.accountId ||

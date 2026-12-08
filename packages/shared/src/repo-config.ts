@@ -321,6 +321,7 @@ export type RepoConfigParseResult =
   | { readonly ok: false; readonly error: string }
 
 const decodeRepoConfigSync = Schema.decodeUnknownSync(OpenAgentsRepoConfig)
+const decodeJsonUnknownSync = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown))
 
 export const parseOpenAgentsRepoConfig = (
   input: string | unknown
@@ -328,7 +329,7 @@ export const parseOpenAgentsRepoConfig = (
   let raw: unknown = input
   if (typeof input === "string") {
     try {
-      raw = JSON.parse(input)
+      raw = decodeJsonUnknownSync(input)
     } catch (err) {
       return {
         ok: false,

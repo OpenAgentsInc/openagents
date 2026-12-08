@@ -1,5 +1,9 @@
 // Firm reason: 1 (Node crypto implementation of Slack v0 HMAC-SHA256 request signature verification and form-encoded interactivity payload decoding, paired with #authority runtime/cloud/slack-agent-policy.coax).
 import { createHmac, timingSafeEqual } from "node:crypto"
+import { Option, Schema } from "effect"
+
+const SlackJsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeSlackJsonRecordOption = Schema.decodeUnknownOption(SlackJsonRecordSchema)
 
 export const SLACK_SIGNATURE_MAX_SKEW_SECONDS = 300
 
@@ -83,24 +87,12 @@ export const parseSlackFormParams = (rawBody: string): URLSearchParams =>
 export const parseSlackInteractivePayload = (rawBody: string): Record<string, unknown> | null => {
   const trimmed = rawBody.trim()
   if (trimmed.startsWith("{")) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown
-      return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : null
-    } catch {
-      return null
-    }
+    const decoded = decodeSlackJsonRecordOption(trimmed)
+    return Option.isSome(decoded) ? decoded.value : null
   }
   const params = parseSlackFormParams(rawBody)
   const payloadRaw = params.get("payload")
   if (!payloadRaw) return null
-  try {
-    const parsed = JSON.parse(payloadRaw) as unknown
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
+  const decoded = decodeSlackJsonRecordOption(payloadRaw)
+  return Option.isSome(decoded) ? decoded.value : null
 }

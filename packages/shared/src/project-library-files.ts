@@ -1,5 +1,7 @@
+import { Effect, FileSystem, Path, type PlatformError } from "effect"
+
 /**
- * Zero-dependency Shared Project Library file classification, path sanitization,
+ * Shared Project Library file classification, path sanitization,
  * and sandbox `.library/` materialization primitives.
  *
  * Must stay dependency-free and erasable-TypeScript compatible because it is
@@ -686,3 +688,46 @@ export const materializeSandboxLibraryFiles = (
 
   return { writtenPaths, skippedCount }
 }
+
+/**
+ * Effect `FileSystem` + `Path` counterpart of `materializeSandboxLibraryFiles` (zero blocking `fs.*Sync`).
+ */
+export const materializeSandboxLibraryFilesEffect = (
+  cwd: string,
+  files: ReadonlyArray<SandboxLibraryFile>
+): Effect.Effect<
+  MaterializeSandboxLibraryResult,
+  PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* () {
+    const plan = planSandboxLibraryWrites(files)
+    if (plan.writes.length === 0) {
+      return { writtenPaths: [], skippedCount: plan.skippedCount }
+    }
+    const fs = yield* FileSystem.FileSystem
+    const pathService = yield* Path.Path
+    const libraryRoot = pathService.resolve(cwd, ".library")
+    const libraryPrefix = `${libraryRoot}${pathService.sep}`
+    yield* fs.makeDirectory(libraryRoot, { recursive: true })
+    const writtenPaths: Array<string> = []
+    let skippedCount = plan.skippedCount
+
+    for (const entry of plan.writes) {
+      const resolvedPath = pathService.resolve(libraryRoot, entry.relativePath)
+      if (!resolvedPath.startsWith(libraryPrefix)) {
+        skippedCount += 1
+        continue
+      }
+      const parentDir = pathService.dirname(resolvedPath)
+      if (parentDir !== libraryRoot && !parentDir.startsWith(libraryPrefix)) {
+        skippedCount += 1
+        continue
+      }
+      yield* fs.makeDirectory(parentDir, { recursive: true })
+      yield* fs.writeFileString(resolvedPath, entry.content)
+      writtenPaths.push(entry.relativePath)
+    }
+
+    return { writtenPaths, skippedCount }
+  })

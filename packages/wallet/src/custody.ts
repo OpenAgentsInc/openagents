@@ -1,8 +1,11 @@
 import crypto from "node:crypto"
-import fs from "node:fs"
-import path from "node:path"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, FileSystem, Layer, Option, Path, Redacted } from "effect"
 import { WalletSeedCustodyError } from "./errors.ts"
+import {
+  NodePersistenceLayer,
+  provideOptionalEnvConfig,
+  sparkMnemonicConfig
+} from "./persistence.ts"
 import type { WalletNetwork } from "./schema.ts"
 
 export interface SeedCustodyShape {
@@ -49,76 +52,95 @@ const REGTEST_EPHEMERAL_SEEDS: ReadonlyArray<string> = [
 export const makeInMemorySeedCustodyLayer = (
   initialMnemonic?: string | undefined
 ): Layer.Layer<SeedCustody> =>
-  Layer.succeed(SeedCustody, (() => {
-    let current = initialMnemonic?.trim() ?? ""
-    return {
-      loadMnemonic: () =>
-        Effect.suspend(() => {
-          if (current.length === 0) {
-            return Effect.fail(
-              new WalletSeedCustodyError({
-                status: "missing",
-                statusCode: 2,
-                message: "No wallet seed stored in custody."
-              })
-            )
-          }
-          if (!isPlausibleMnemonic(current)) {
-            return Effect.fail(
-              new WalletSeedCustodyError({
-                status: "unreadable",
-                statusCode: 4,
-                message: "Stored wallet seed is malformed."
-              })
-            )
-          }
-          return Effect.succeed(current)
-        }),
-      storeMnemonicIfMissing: (mnemonic) =>
-        Effect.suspend(() => {
-          const trimmed = mnemonic.trim()
-          if (!isPlausibleMnemonic(trimmed)) {
-            return Effect.fail(
-              new WalletSeedCustodyError({
-                status: "unreadable",
-                statusCode: 4,
-                message: "Refusing to store non-BIP39 mnemonic."
-              })
-            )
-          }
-          if (current.length > 0) return Effect.succeed(false)
-          current = trimmed
-          return Effect.succeed(true)
-        }),
-      checkStatus: () =>
-        Effect.sync(() => {
-          if (current.length === 0) return "missing" as const
-          return isPlausibleMnemonic(current) ? ("ok" as const) : ("unreadable" as const)
-        })
-    }
-  })())
+  Layer.succeed(
+    SeedCustody,
+    (() => {
+      let current = initialMnemonic?.trim() ?? ""
+      return {
+        loadMnemonic: () =>
+          Effect.suspend(() => {
+            if (current.length === 0) {
+              return Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "missing",
+                  statusCode: 2,
+                  message: "No wallet seed stored in custody."
+                })
+              )
+            }
+            if (!isPlausibleMnemonic(current)) {
+              return Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "unreadable",
+                  statusCode: 4,
+                  message: "Stored wallet seed is malformed."
+                })
+              )
+            }
+            return Effect.succeed(current)
+          }),
+        storeMnemonicIfMissing: (mnemonic) =>
+          Effect.suspend(() => {
+            const trimmed = mnemonic.trim()
+            if (!isPlausibleMnemonic(trimmed)) {
+              return Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "unreadable",
+                  statusCode: 4,
+                  message: "Refusing to store non-BIP39 mnemonic."
+                })
+              )
+            }
+            if (current.length > 0) return Effect.succeed(false)
+            current = trimmed
+            return Effect.succeed(true)
+          }),
+        checkStatus: () =>
+          Effect.sync(() => {
+            if (current.length === 0) return "missing" as const
+            return isPlausibleMnemonic(current) ? ("ok" as const) : ("unreadable" as const)
+          })
+      }
+    })()
+  )
 
 export interface EnvSeedCustodyOptions {
   readonly network: WalletNetwork
-  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly allowEphemeral?: boolean | undefined
 }
 
+const readConfiguredMnemonic = (
+  env?: Readonly<Record<string, string | undefined>>
+): Effect.Effect<Option.Option<Redacted.Redacted<string>>> =>
+  provideOptionalEnvConfig(
+    Effect.gen(function* () {
+      return yield* sparkMnemonicConfig
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.logDebug("wallet.custody.readConfiguredMnemonic failed", err).pipe(
+          Effect.as(Option.none<Redacted.Redacted<string>>())
+        )
+      )
+    ),
+    env
+  )
+
 /**
- * Headless Pylon / Cloud custody reading `OA_SPARK_MNEMONIC` strictly in memory.
- * Refuses `--ephemeral` on `bitcoin` mainnet.
+ * Headless Pylon / Cloud custody reading `OA_SPARK_MNEMONIC` strictly in memory
+ * via Effect `Config.Redacted`. Refuses `--ephemeral` on `bitcoin` mainnet.
  */
 export const makeEnvSeedCustodyLayer = (
   options: EnvSeedCustodyOptions
 ): Layer.Layer<SeedCustody> =>
   Layer.succeed(SeedCustody, {
     loadMnemonic: () =>
-      Effect.suspend(() => {
-        const env = options.env ?? process.env
-        const raw = (env["OA_SPARK_MNEMONIC"] ?? "").trim()
-        if (raw.length > 0) {
+      Effect.gen(function* () {
+        const configured = yield* readConfiguredMnemonic(options.env)
+        if (Option.isSome(configured)) {
+          const raw = Redacted.value(configured.value)
           if (!isPlausibleMnemonic(raw)) {
-            return Effect.fail(
+            return yield* Effect.fail(
               new WalletSeedCustodyError({
                 status: "unreadable",
                 statusCode: 4,
@@ -126,11 +148,11 @@ export const makeEnvSeedCustodyLayer = (
               })
             )
           }
-          return Effect.succeed(raw)
+          return raw
         }
         if (options.allowEphemeral) {
           if (options.network === "bitcoin") {
-            return Effect.fail(
+            return yield* Effect.fail(
               new WalletSeedCustodyError({
                 status: "unavailable",
                 statusCode: 5,
@@ -139,9 +161,9 @@ export const makeEnvSeedCustodyLayer = (
             )
           }
           const idx = crypto.randomInt(0, REGTEST_EPHEMERAL_SEEDS.length)
-          return Effect.succeed(REGTEST_EPHEMERAL_SEEDS[idx]!)
+          return REGTEST_EPHEMERAL_SEEDS[idx]!
         }
-        return Effect.fail(
+        return yield* Effect.fail(
           new WalletSeedCustodyError({
             status: "missing",
             statusCode: 2,
@@ -158,11 +180,12 @@ export const makeEnvSeedCustodyLayer = (
         })
       ),
     checkStatus: () =>
-      Effect.sync(() => {
-        const env = options.env ?? process.env
-        const raw = (env["OA_SPARK_MNEMONIC"] ?? "").trim()
-        if (raw.length > 0) {
-          return isPlausibleMnemonic(raw) ? ("ok" as const) : ("unreadable" as const)
+      Effect.gen(function* () {
+        const configured = yield* readConfiguredMnemonic(options.env)
+        if (Option.isSome(configured)) {
+          return isPlausibleMnemonic(Redacted.value(configured.value))
+            ? ("ok" as const)
+            : ("unreadable" as const)
         }
         if (options.allowEphemeral && options.network !== "bitcoin") {
           return "ok" as const
@@ -178,32 +201,213 @@ export interface EncryptedFileSeedCustodyOptions {
   readonly deriveKey: () => Effect.Effect<Uint8Array, WalletSeedCustodyError>
   /** Optional read-only legacy fallback (e.g. macOS Keychain `com.openagents.app.spark` / `seed-v1`). */
   readonly legacyFallback?: (() => Effect.Effect<string | null, WalletSeedCustodyError>) | undefined
+  /** Optional persistence layer override (defaults to `NodePersistenceLayer`; tests may pass `makeMemoryFileSystem().layer`). */
+  readonly persistenceLayer?: Layer.Layer<FileSystem.FileSystem | Path.Path> | undefined
 }
 
 const ENVELOPE_VERSION = 1
 const AAD = Buffer.from("openagents.wallet-seed.v1", "utf8")
 
-function writeAtomic0600(filePath: string, data: Buffer): void {
-  const dir = path.dirname(filePath)
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  if (process.platform !== "win32") {
-    try {
-      fs.chmodSync(dir, 0o700)
-    } catch {
-      // best effort
-    }
-  }
-  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`
-  fs.writeFileSync(tmp, data, { mode: 0o600 })
-  if (process.platform !== "win32") {
-    try {
-      fs.chmodSync(tmp, 0o600)
-    } catch {
-      // best effort
-    }
-  }
-  fs.renameSync(tmp, filePath)
-}
+/**
+ * Pure Effect `FileSystem` + `Path` AES-256-GCM encrypted file custody (read/add-only —
+ * never overwrites an existing seed).
+ */
+export const makeEncryptedFileSeedCustodyEffectLayer = (
+  options: Omit<EncryptedFileSeedCustodyOptions, "persistenceLayer">
+): Layer.Layer<SeedCustody, never, FileSystem.FileSystem | Path.Path> =>
+  Layer.effect(
+    SeedCustody,
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem
+      const pathService = yield* Path.Path
+
+      const writeAtomic0600 = (
+        filePath: string,
+        data: Uint8Array
+      ): Effect.Effect<void, WalletSeedCustodyError> =>
+        Effect.gen(function* () {
+          const dir = pathService.dirname(filePath)
+          yield* fs.makeDirectory(dir, { recursive: true, mode: 0o700 })
+          if (process.platform !== "win32") {
+            yield* fs.chmod(dir, 0o700).pipe(
+              Effect.catch((err) =>
+                Effect.logDebug("wallet.custody.chmod dir best-effort failed", err)
+              )
+            )
+          }
+          const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`
+          yield* fs.writeFile(tmp, data, { mode: 0o600 })
+          if (process.platform !== "win32") {
+            yield* fs.chmod(tmp, 0o600).pipe(
+              Effect.catch((err) =>
+                Effect.logDebug("wallet.custody.chmod tmp best-effort failed", err)
+              )
+            )
+          }
+          yield* fs.rename(tmp, filePath)
+        }).pipe(
+          Effect.mapError(
+            (err) =>
+              new WalletSeedCustodyError({
+                status: "unavailable",
+                statusCode: 5,
+                message: `Failed to store encrypted seed: ${err instanceof Error ? err.message : String(err)}`
+              })
+          )
+        )
+
+      const fileExists = (filePath: string): Effect.Effect<boolean> =>
+        fs.exists(filePath).pipe(
+          Effect.catch((err) =>
+            Effect.logDebug("wallet.custody.exists failed", err).pipe(Effect.as(false))
+          )
+        )
+
+      return {
+        loadMnemonic: () =>
+          Effect.gen(function* () {
+            const exists = yield* fileExists(options.filePath)
+            if (!exists) {
+              if (options.legacyFallback) {
+                const legacy = yield* options.legacyFallback()
+                if (legacy && isPlausibleMnemonic(legacy)) {
+                  return legacy.trim()
+                }
+              }
+              return yield* Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "missing",
+                  statusCode: 2,
+                  message: "No encrypted wallet seed file exists."
+                })
+              )
+            }
+            const key = yield* options.deriveKey()
+            if (key.byteLength !== 32) {
+              return yield* Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "unavailable",
+                  statusCode: 5,
+                  message: "Seed wrapping key must be 32 bytes."
+                })
+              )
+            }
+            const raw = yield* fs.readFile(options.filePath).pipe(
+              Effect.mapError(
+                () =>
+                  new WalletSeedCustodyError({
+                    status: "unavailable",
+                    statusCode: 5,
+                    message: "Unable to read encrypted wallet seed file."
+                  })
+              )
+            )
+            // Format: [1B version][12B iv][16B authTag][ciphertext...]
+            if (raw.byteLength < 1 + 12 + 16 + 1 || raw[0] !== ENVELOPE_VERSION) {
+              return yield* Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "unreadable",
+                  statusCode: 4,
+                  message: "Encrypted wallet seed envelope is corrupted."
+                })
+              )
+            }
+            const iv = raw.subarray(1, 13)
+            const tag = raw.subarray(13, 29)
+            const ciphertext = raw.subarray(29)
+            const plaintext = yield* Effect.try({
+              try: () => {
+                const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv)
+                decipher.setAAD(AAD)
+                decipher.setAuthTag(tag)
+                return Buffer.concat([decipher.update(ciphertext), decipher.final()])
+                  .toString("utf8")
+                  .trim()
+              },
+              catch: () =>
+                new WalletSeedCustodyError({
+                  status: "locked",
+                  statusCode: 3,
+                  message: "Failed to decrypt wallet seed (keychain locked or wrong key)."
+                })
+            })
+            if (!isPlausibleMnemonic(plaintext)) {
+              return yield* Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "unreadable",
+                  statusCode: 4,
+                  message: "Decrypted wallet seed is not a valid BIP-39 mnemonic."
+                })
+              )
+            }
+            return plaintext
+          }),
+
+        storeMnemonicIfMissing: (mnemonic) =>
+          Effect.gen(function* () {
+            const trimmed = mnemonic.trim()
+            if (!isPlausibleMnemonic(trimmed)) {
+              return yield* Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "unreadable",
+                  statusCode: 4,
+                  message: "Refusing to store invalid BIP-39 mnemonic."
+                })
+              )
+            }
+            // Strict read/add-only contract: never overwrite an existing seed file.
+            if (yield* fileExists(options.filePath)) {
+              return false
+            }
+            const key = yield* options.deriveKey()
+            if (key.byteLength !== 32) {
+              return yield* Effect.fail(
+                new WalletSeedCustodyError({
+                  status: "unavailable",
+                  statusCode: 5,
+                  message: "Seed wrapping key must be 32 bytes."
+                })
+              )
+            }
+            const envelope = yield* Effect.try({
+              try: () => {
+                const iv = crypto.randomBytes(12)
+                const cipher = crypto.createCipheriv("aes-256-gcm", key, iv)
+                cipher.setAAD(AAD)
+                const enc = Buffer.concat([cipher.update(trimmed, "utf8"), cipher.final()])
+                const tag = cipher.getAuthTag()
+                return Uint8Array.from(Buffer.concat([Buffer.from([ENVELOPE_VERSION]), iv, tag, enc]))
+              },
+              catch: (err) =>
+                new WalletSeedCustodyError({
+                  status: "unavailable",
+                  statusCode: 5,
+                  message: `Failed to encrypt wallet seed: ${err instanceof Error ? err.message : String(err)}`
+                })
+            })
+            yield* writeAtomic0600(options.filePath, envelope)
+            return true
+          }),
+
+        checkStatus: () =>
+          Effect.gen(function* () {
+            if (yield* fileExists(options.filePath)) {
+              return "ok" as const
+            }
+            if (!options.legacyFallback) {
+              return "missing" as const
+            }
+            const res = yield* Effect.result(
+              Effect.map(options.legacyFallback(), (v) =>
+                v && isPlausibleMnemonic(v) ? ("ok" as const) : ("missing" as const)
+              )
+            )
+            if (res._tag === "Failure") return res.failure.status
+            return res.success
+          })
+      }
+    })
+  )
 
 /**
  * Cross-platform AES-256-GCM encrypted file custody (read/add-only — never overwrites an existing seed).
@@ -213,142 +417,6 @@ function writeAtomic0600(filePath: string, data: Buffer): void {
 export const makeEncryptedFileSeedCustodyLayer = (
   options: EncryptedFileSeedCustodyOptions
 ): Layer.Layer<SeedCustody> =>
-  Layer.succeed(SeedCustody, {
-    loadMnemonic: () =>
-      Effect.gen(function* () {
-        if (!fs.existsSync(options.filePath)) {
-          if (options.legacyFallback) {
-            const legacy = yield* options.legacyFallback()
-            if (legacy && isPlausibleMnemonic(legacy)) {
-              return legacy.trim()
-            }
-          }
-          return yield* Effect.fail(
-            new WalletSeedCustodyError({
-              status: "missing",
-              statusCode: 2,
-              message: "No encrypted wallet seed file exists."
-            })
-          )
-        }
-        const key = yield* options.deriveKey()
-        if (key.byteLength !== 32) {
-          return yield* Effect.fail(
-            new WalletSeedCustodyError({
-              status: "unavailable",
-              statusCode: 5,
-              message: "Seed wrapping key must be 32 bytes."
-            })
-          )
-        }
-        const raw = yield* Effect.try({
-          try: () => fs.readFileSync(options.filePath),
-          catch: () =>
-            new WalletSeedCustodyError({
-              status: "unavailable",
-              statusCode: 5,
-              message: "Unable to read encrypted wallet seed file."
-            })
-        })
-        // Format: [1B version][12B iv][16B authTag][ciphertext...]
-        if (raw.byteLength < 1 + 12 + 16 + 1 || raw[0] !== ENVELOPE_VERSION) {
-          return yield* Effect.fail(
-            new WalletSeedCustodyError({
-              status: "unreadable",
-              statusCode: 4,
-              message: "Encrypted wallet seed envelope is corrupted."
-            })
-          )
-        }
-        const iv = raw.subarray(1, 13)
-        const tag = raw.subarray(13, 29)
-        const ciphertext = raw.subarray(29)
-        const plaintext = yield* Effect.try({
-          try: () => {
-            const decipher = crypto.createDecipheriv("aes-256-gcm", key, iv)
-            decipher.setAAD(AAD)
-            decipher.setAuthTag(tag)
-            return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8").trim()
-          },
-          catch: () =>
-            new WalletSeedCustodyError({
-              status: "locked",
-              statusCode: 3,
-              message: "Failed to decrypt wallet seed (keychain locked or wrong key)."
-            })
-        })
-        if (!isPlausibleMnemonic(plaintext)) {
-          return yield* Effect.fail(
-            new WalletSeedCustodyError({
-              status: "unreadable",
-              statusCode: 4,
-              message: "Decrypted wallet seed is not a valid BIP-39 mnemonic."
-            })
-          )
-        }
-        return plaintext
-      }),
-
-    storeMnemonicIfMissing: (mnemonic) =>
-      Effect.gen(function* () {
-        const trimmed = mnemonic.trim()
-        if (!isPlausibleMnemonic(trimmed)) {
-          return yield* Effect.fail(
-            new WalletSeedCustodyError({
-              status: "unreadable",
-              statusCode: 4,
-              message: "Refusing to store invalid BIP-39 mnemonic."
-            })
-          )
-        }
-        // Strict read/add-only contract: never overwrite an existing seed file.
-        if (fs.existsSync(options.filePath)) {
-          return false
-        }
-        const key = yield* options.deriveKey()
-        if (key.byteLength !== 32) {
-          return yield* Effect.fail(
-            new WalletSeedCustodyError({
-              status: "unavailable",
-              statusCode: 5,
-              message: "Seed wrapping key must be 32 bytes."
-            })
-          )
-        }
-        yield* Effect.try({
-          try: () => {
-            const iv = crypto.randomBytes(12)
-            const cipher = crypto.createCipheriv("aes-256-gcm", key, iv)
-            cipher.setAAD(AAD)
-            const enc = Buffer.concat([cipher.update(trimmed, "utf8"), cipher.final()])
-            const tag = cipher.getAuthTag()
-            const envelope = Buffer.concat([Buffer.from([ENVELOPE_VERSION]), iv, tag, enc])
-            writeAtomic0600(options.filePath, envelope)
-          },
-          catch: (err) =>
-            new WalletSeedCustodyError({
-              status: "unavailable",
-              statusCode: 5,
-              message: `Failed to store encrypted seed: ${err instanceof Error ? err.message : String(err)}`
-            })
-        })
-        return true
-      }),
-
-    checkStatus: () =>
-      Effect.gen(function* () {
-        const res = yield* Effect.result(
-          Effect.suspend(() =>
-            fs.existsSync(options.filePath)
-              ? Effect.succeed("ok" as const)
-              : options.legacyFallback
-                ? Effect.map(options.legacyFallback(), (v) =>
-                    v && isPlausibleMnemonic(v) ? ("ok" as const) : ("missing" as const)
-                  )
-                : Effect.succeed("missing" as const)
-          )
-        )
-        if (res._tag === "Failure") return res.failure.status
-        return res.success
-      })
-  })
+  makeEncryptedFileSeedCustodyEffectLayer(options).pipe(
+    Layer.provide(options.persistenceLayer ?? NodePersistenceLayer)
+  )
