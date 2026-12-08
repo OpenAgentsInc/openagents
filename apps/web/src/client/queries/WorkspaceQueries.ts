@@ -77,6 +77,10 @@ import {
   mapConvexConversations,
   mapConvexEnvironments
 } from "../services/SharedSyncNormalizer.ts"
+import {
+  conversationsListHasVaultV2Ciphertext,
+  projectWorkspaceDocHasVaultV2Ciphertext
+} from "../services/kmsHydrationBridge.ts"
 
 export { mapConvexConversations, mapConvexEnvironments }
 import { DesktopQueriesWeb } from "./DesktopQueries.ts"
@@ -549,7 +553,15 @@ export class ConversationsQuery extends Query.Service<ConversationsQuery>()(
         subscribe: (conn) =>
           conn.client
             .reactiveQuery(refs.public.conversations.list, { archived: false })
-            .pipe(Stream.map(mapConvexConversations)),
+            .pipe(
+              Stream.mapEffect((raw) =>
+                conversationsListHasVaultV2Ciphertext(raw)
+                  ? fetchConversationsRest({ archived: false }).pipe(
+                      Effect.catch(() => Effect.succeed(mapConvexConversations(raw)))
+                    )
+                  : Effect.succeed(mapConvexConversations(raw))
+              )
+            ),
         restFallback: () => fetchConversationsRest()
       })
       yield* Effect.addFinalizer(() => bridge.stopSubscription())
@@ -571,7 +583,15 @@ export class ConversationsQuery extends Query.Service<ConversationsQuery>()(
               ...(cleanProject.length > 0 ? { projectId: cleanProject } : {})
             })
             .pipe(
-              Effect.map(mapConvexConversations),
+              Effect.flatMap((raw) =>
+                conversationsListHasVaultV2Ciphertext(raw)
+                  ? fetchConversationsRest({
+                      archived: false,
+                      teamId: cleanTeam || null,
+                      projectId: cleanProject || null
+                    }).pipe(Effect.catch(() => Effect.succeed(mapConvexConversations(raw))))
+                  : Effect.succeed(mapConvexConversations(raw))
+              ),
               Effect.catch(() =>
                 fetchConversationsRest({ teamId: cleanTeam || null, projectId: cleanProject || null })
               )
@@ -638,7 +658,13 @@ export class ConversationsStreamQuery extends Query.StreamService<ConversationsS
                     ...(cleanProject.length > 0 ? { projectId: cleanProject } : {})
                   })
                   .pipe(
-                    Stream.map(mapConvexConversations),
+                    Stream.mapEffect((raw) =>
+                      conversationsListHasVaultV2Ciphertext(raw)
+                        ? fetchConversationsRest(restArgs).pipe(
+                            Effect.catch(() => Effect.succeed(mapConvexConversations(raw)))
+                          )
+                        : Effect.succeed(mapConvexConversations(raw))
+                    ),
                     Stream.tap((res) =>
                       usePersonalCache
                         ? cache.setConversations(conn.accountId, res.conversations).pipe(Effect.ignore)
@@ -1665,14 +1691,31 @@ export class ProjectWorkspaceQuery extends Query.StreamService<ProjectWorkspaceQ
               return conn.client
                 .reactiveQuery(refs.public.projectWorkspace.getWorkspace, { projectId: clean })
                 .pipe(
-                  Stream.map((doc): ProjectWorkspaceResult =>
-                    notify({
-                      workspace:
-                        doc !== null && typeof doc === "object" && doc.project != null
-                          ? mapConvexWorkspace(doc)
-                          : null
-                    })
-                  ),
+                  Stream.mapEffect((doc) => {
+                    if (projectWorkspaceDocHasVaultV2Ciphertext(doc)) {
+                      return fetchProjectWorkspaceRest(clean).pipe(
+                        Effect.map(notify),
+                        Effect.catch(() =>
+                          Effect.succeed(
+                            notify({
+                              workspace:
+                                doc !== null && typeof doc === "object" && doc.project != null
+                                  ? mapConvexWorkspace(doc)
+                                  : null
+                            })
+                          )
+                        )
+                      )
+                    }
+                    return Effect.succeed(
+                      notify({
+                        workspace:
+                          doc !== null && typeof doc === "object" && doc.project != null
+                            ? mapConvexWorkspace(doc)
+                            : null
+                      })
+                    )
+                  }),
                   Stream.catch(() =>
                     Stream.fromEffect(fetchProjectWorkspaceRest(clean).pipe(Effect.map(notify)))
                   )

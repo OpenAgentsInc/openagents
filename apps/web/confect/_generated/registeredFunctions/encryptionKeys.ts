@@ -18,4 +18,11 @@ export default {
 ["getCmkConfigByIdInternal"]: RegisteredConvexFunction.register({ ...definitions["getCmkConfigByIdInternal"], handler: forward(definitions["getCmkConfigByIdInternal"].handler) }),
 ["upsertCmkConfigInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertCmkConfigInternal"], handler: forward(definitions["upsertCmkConfigInternal"].handler) }),
 ["updateCmkConfigStatusInternal"]: RegisteredConvexFunction.register({ ...definitions["updateCmkConfigStatusInternal"], handler: forward(definitions["updateCmkConfigStatusInternal"].handler) }),
+["listAccountsForBackfillInternal"]: RegisteredConvexFunction.register({ ...definitions["listAccountsForBackfillInternal"], handler: forward(definitions["listAccountsForBackfillInternal"].handler) }),
+["listConversationsPageForBackfillInternal"]: RegisteredConvexFunction.register({ ...definitions["listConversationsPageForBackfillInternal"], handler: forward(definitions["listConversationsPageForBackfillInternal"].handler) }),
+["listTurnsPageForBackfillInternal"]: RegisteredConvexFunction.register({ ...definitions["listTurnsPageForBackfillInternal"], handler: forward(definitions["listTurnsPageForBackfillInternal"].handler) }),
+["listTurnEventsPageForBackfillInternal"]: RegisteredConvexFunction.register({ ...definitions["listTurnEventsPageForBackfillInternal"], handler: forward(definitions["listTurnEventsPageForBackfillInternal"].handler) }),
+["patchConversationBackfillInternal"]: RegisteredConvexFunction.register({ ...definitions["patchConversationBackfillInternal"], handler: forward(definitions["patchConversationBackfillInternal"].handler) }),
+["patchTurnsBackfillBatchInternal"]: RegisteredConvexFunction.register({ ...definitions["patchTurnsBackfillBatchInternal"], handler: forward(definitions["patchTurnsBackfillBatchInternal"].handler) }),
+["patchTurnEventsBackfillBatchInternal"]: RegisteredConvexFunction.register({ ...definitions["patchTurnEventsBackfillBatchInternal"], handler: forward(definitions["patchTurnEventsBackfillBatchInternal"].handler) }),
 } as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../encryptionKeys.spec")["default"]>;

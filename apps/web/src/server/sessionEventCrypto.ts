@@ -813,3 +813,166 @@ export const prepareSyncRequestEventsForEncryption = (
       anyEncrypted: true
     }
   })
+
+export const encryptTurnSnapshotForBackfill = (
+  opts: SessionEventStoreOptions | undefined,
+  ctx: SessionTenantContext,
+  turnId: string,
+  checkpointRef: string | undefined,
+  snapshot: TurnCheckpointSnapshot
+): Effect.Effect<{ readonly encrypted: boolean; readonly snapshot: TurnCheckpointSnapshot }, EventStoreError> =>
+  Effect.gen(function*() {
+    if (!opts?.encryptionService || isOpaqueE2eeContext(ctx)) {
+      return { encrypted: false, snapshot }
+    }
+    let anyEncrypted = false
+    let nextWorkspace = snapshot.workspace
+    if (snapshot.workspace) {
+      const wsEnc = yield* encryptWorkspaceCheckpointPayload(opts, ctx, turnId, snapshot.workspace)
+      nextWorkspace = wsEnc.checkpoint
+      if (wsEnc.encrypted) anyEncrypted = true
+    }
+
+    let nextGitCheckpoint = snapshot.gitCheckpoint
+    if (snapshot.gitCheckpoint) {
+      const ref = checkpointRef ?? snapshot.gitCheckpoint.ref
+      const gitEnc = yield* encryptTurnGitCheckpointPayload(
+        opts,
+        ctx,
+        turnId,
+        ref,
+        snapshot.gitCheckpoint
+      )
+      nextGitCheckpoint = gitEnc.gitCheckpoint
+      if (gitEnc.encrypted) anyEncrypted = true
+    }
+
+    let nextResumeReason = snapshot.lastResumeReason
+    if (
+      typeof snapshot.lastResumeReason === "string" &&
+      snapshot.lastResumeReason.length > 0 &&
+      !isAlreadySealedPayload(snapshot.lastResumeReason)
+    ) {
+      const reasonEnc = yield* encryptSessionFieldString(opts, {
+        tableName: "turns",
+        ctx,
+        recordId: turnId,
+        subPurpose: "snapshot_resume_reason",
+        plaintext: snapshot.lastResumeReason
+      })
+      nextResumeReason = reasonEnc.value
+      if (reasonEnc.encrypted) anyEncrypted = true
+    }
+
+    if (!anyEncrypted) {
+      return { encrypted: false, snapshot }
+    }
+
+    return {
+      encrypted: true,
+      snapshot: {
+        resumeAttempts: snapshot.resumeAttempts,
+        ...(snapshot.lastResumeAtMs !== undefined ? { lastResumeAtMs: snapshot.lastResumeAtMs } : {}),
+        ...(nextResumeReason !== undefined ? { lastResumeReason: nextResumeReason } : {}),
+        ...(nextWorkspace !== undefined ? { workspace: nextWorkspace } : {}),
+        ...(nextGitCheckpoint !== undefined ? { gitCheckpoint: nextGitCheckpoint } : {})
+      }
+    }
+  })
+
+export const decryptProjectThreadDocStrings = <
+  T extends {
+    readonly accountId?: string | undefined
+    readonly externalId: string
+    readonly teamId?: string | undefined
+    readonly encryptionTier?: string | undefined
+    readonly ciphertextEnvelope?: string | undefined
+    readonly title: string
+    readonly triageSummary?: string | undefined
+    readonly blockedQuestion?: string | undefined
+  }
+>(
+  opts: SessionEventStoreOptions | undefined,
+  fallbackAccountId: string,
+  fallbackTeamId: string | null | undefined,
+  doc: T
+): Effect.Effect<T, EventStoreError> =>
+  Effect.gen(function*() {
+    const ctx: SessionTenantContext = {
+      accountId: doc.accountId ?? fallbackAccountId,
+      teamId: doc.teamId ?? fallbackTeamId,
+      encryptionTier: doc.encryptionTier,
+      ciphertextEnvelope: doc.ciphertextEnvelope
+    }
+    const dec = yield* decryptConversationStrings(opts, ctx, doc.externalId, {
+      title: doc.title,
+      triageSummary: doc.triageSummary,
+      blockedQuestion: doc.blockedQuestion
+    })
+  return {
+    ...doc,
+    title: dec.title,
+    ...(dec.triageSummary !== undefined ? { triageSummary: dec.triageSummary } : {}),
+    ...(dec.blockedQuestion !== undefined ? { blockedQuestion: dec.blockedQuestion } : {})
+  }
+  })
+
+export const mapHydratedProjectThreadDoc = <
+  TTriage extends string,
+  TEffort extends string,
+  TTarget extends string,
+  THarness,
+  TCaps
+>(
+  doc: {
+    readonly externalId: string
+    readonly projectId?: string | undefined
+    readonly teamId?: string | undefined
+    readonly title: string
+    readonly branchName?: string | undefined
+    readonly executionTarget?: TTarget | undefined
+    readonly desktopHostId?: string | undefined
+    readonly triageState?: TTriage | undefined
+    readonly triageSummary?: string | undefined
+    readonly blockedQuestion?: string | undefined
+    readonly progressDone?: number | undefined
+    readonly progressTotal?: number | undefined
+    readonly threadModel?: string | undefined
+    readonly threadEffort?: TEffort | undefined
+    readonly providerAccountId?: string | undefined
+    readonly harness?: THarness | undefined
+    readonly providerCapabilities?: TCaps | undefined
+    readonly unread?: boolean | undefined
+    readonly createdMs: number
+    readonly updatedMs: number
+  },
+  projectId: string,
+  defaultTriage: TTriage,
+  defaultTarget: TTarget,
+  defaultEffort: TEffort
+) => ({
+  conversationId: doc.externalId,
+  projectId: doc.projectId ?? projectId,
+  teamId: doc.teamId ?? null,
+  title: doc.title,
+  branchName: doc.branchName ?? "",
+  executionTarget: doc.executionTarget ?? defaultTarget,
+  desktopHostId: doc.desktopHostId ?? null,
+  triageState: doc.triageState ?? defaultTriage,
+  triageSummary: doc.triageSummary ?? "",
+  blockedQuestion: doc.blockedQuestion ?? null,
+  progressDone: doc.progressDone ?? 0,
+  progressTotal: doc.progressTotal ?? 0,
+  model: doc.threadModel ?? "",
+  effort: doc.threadEffort ?? defaultEffort,
+  providerAccountId: doc.providerAccountId ?? null,
+  ...(doc.harness !== undefined ? { harness: doc.harness } : {}),
+  ...(doc.providerCapabilities !== undefined
+    ? { providerCapabilities: doc.providerCapabilities }
+    : {}),
+  artifactCount: 0,
+  unread: doc.unread ?? false,
+  prs: [],
+  createdAtMs: doc.createdMs,
+  updatedAtMs: doc.updatedMs
+})

@@ -662,6 +662,8 @@ interface CachedDekEntry {
   readonly cmkConfigId?: string | undefined
   readonly dek: Buffer
   readonly expiresAtMs: number
+  writeCountEstimate: number
+  unflushedWrites: number
 }
 
 export interface ResolvedTenantDek {
@@ -676,6 +678,7 @@ export interface ResolvedTenantDek {
 
 export const DEFAULT_DEK_CACHE_TTL_MS = 300_000 // 5 minutes
 export const DEFAULT_DEK_CACHE_MAX_ENTRIES = 4096
+export const DEFAULT_WRITE_COUNT_FLUSH_INTERVAL = 250
 
 export class TenantDekManager {
   readonly kmsProvider: KmsProvider
@@ -683,8 +686,11 @@ export class TenantDekManager {
   readonly store: TenantDekStore
   private readonly ttlMs: number
   private readonly maxEntries: number
+  private readonly writeCountFlushInterval: number
   private readonly nowMs: () => number
   private readonly cache = new Map<string, CachedDekEntry>()
+  private readonly activeEpochCache = new Map<string, { readonly keyEpoch: number; readonly expiresAtMs: number }>()
+  private readonly teamCmkCache = new Map<string, { readonly cmk: CmkConfigurationRecord | null; readonly expiresAtMs: number }>()
 
   constructor(opts: {
     readonly kmsProvider: KmsProvider
@@ -692,6 +698,7 @@ export class TenantDekManager {
     readonly store?: TenantDekStore | undefined
     readonly ttlMs?: number | undefined
     readonly maxEntries?: number | undefined
+    readonly writeCountFlushInterval?: number | undefined
     readonly nowMs?: (() => number) | undefined
   }) {
     this.kmsProvider = opts.kmsProvider
@@ -699,7 +706,16 @@ export class TenantDekManager {
     this.store = opts.store ?? new InMemoryTenantDekStore()
     this.ttlMs = opts.ttlMs ?? DEFAULT_DEK_CACHE_TTL_MS
     this.maxEntries = Math.max(1, opts.maxEntries ?? DEFAULT_DEK_CACHE_MAX_ENTRIES)
+    this.writeCountFlushInterval = Math.max(
+      1,
+      opts.writeCountFlushInterval ??
+        (this.store instanceof InMemoryTenantDekStore ? 1 : DEFAULT_WRITE_COUNT_FLUSH_INTERVAL)
+    )
     this.nowMs = opts.nowMs ?? (() => Date.now())
+  }
+
+  private tenantKey(scope: VaultTenantScope, tenantId: string): string {
+    return `${scope}\0${tenantId}`
   }
 
   private cacheKey(scope: VaultTenantScope, tenantId: string, keyEpoch: number): string {
@@ -719,6 +735,16 @@ export class TenantDekManager {
       if (entry.expiresAtMs <= now) {
         entry.dek.fill(0)
         this.cache.delete(k)
+      }
+    }
+    for (const [k, entry] of this.activeEpochCache) {
+      if (entry.expiresAtMs <= now) {
+        this.activeEpochCache.delete(k)
+      }
+    }
+    for (const [k, entry] of this.teamCmkCache) {
+      if (entry.expiresAtMs <= now) {
+        this.teamCmkCache.delete(k)
       }
     }
   }
@@ -759,6 +785,10 @@ export class TenantDekManager {
 
   /** Immediately evicts and zeroizes all cached DEKs for `(tenantScope, tenantId)`. */
   evictTenant(tenantScope: VaultTenantScope, tenantId: string): number {
+    this.activeEpochCache.delete(this.tenantKey(tenantScope, tenantId))
+    if (tenantScope === "team") {
+      this.teamCmkCache.delete(tenantId)
+    }
     let evicted = 0
     for (const [k, entry] of this.cache) {
       if (entry.tenantScope === tenantScope && entry.tenantId === tenantId) {
@@ -772,6 +802,8 @@ export class TenantDekManager {
 
   /** Immediately evicts and zeroizes every cached DEK in RAM. */
   evictAll(): number {
+    this.activeEpochCache.clear()
+    this.teamCmkCache.clear()
     let evicted = 0
     for (const [k, entry] of this.cache) {
       entry.dek.fill(0)
@@ -781,12 +813,24 @@ export class TenantDekManager {
     return evicted
   }
 
+  /** Resolves the team CMEK config using the TTL-bounded RAM cache (evicted on `evictTenant`). */
+  async getCachedTeamCmk(teamId: string): Promise<CmkConfigurationRecord | null> {
+    const now = this.nowMs()
+    const cached = this.teamCmkCache.get(teamId)
+    if (cached && cached.expiresAtMs > now) {
+      return cached.cmk
+    }
+    const cmk = await this.store.getTeamCmk(teamId)
+    this.teamCmkCache.set(teamId, { cmk, expiresAtMs: this.nowMs() + this.ttlMs })
+    return cmk
+  }
+
   private async resolveKeyResourceForTenant(
     tenantScope: VaultTenantScope,
     tenantId: string
   ): Promise<{ readonly keyResource: string; readonly cmkConfigId?: string | undefined }> {
     if (tenantScope === "team") {
-      const cmk = await this.store.getTeamCmk(tenantId)
+      const cmk = await this.getCachedTeamCmk(tenantId)
       if (cmk && cmk.status !== "revoked") {
         return { keyResource: cmk.kmsKeyResource, cmkConfigId: cmk.cmkKeyId }
       }
@@ -848,6 +892,12 @@ export class TenantDekManager {
       hkdfSaltKeyVersion: wrapped.kmsKeyVersion,
       cmkConfigId: params.cmkConfigId,
       dek: rawDek,
+      expiresAtMs: now + this.ttlMs,
+      writeCountEstimate: 0,
+      unflushedWrites: 0
+    })
+    this.activeEpochCache.set(this.tenantKey(params.tenantScope, params.tenantId), {
+      keyEpoch: params.keyEpoch,
       expiresAtMs: now + this.ttlMs
     })
     return {
@@ -866,6 +916,23 @@ export class TenantDekManager {
    * Returns a borrowed RAM Buffer reference that is zeroized automatically on eviction/expiry.
    */
   async getActiveDek(tenantScope: VaultTenantScope, tenantId: string): Promise<ResolvedTenantDek> {
+    const tk = this.tenantKey(tenantScope, tenantId)
+    const now = this.nowMs()
+    const activePtr = this.activeEpochCache.get(tk)
+    if (activePtr && activePtr.expiresAtMs > now) {
+      const hit = this.getCached(tenantScope, tenantId, activePtr.keyEpoch)
+      if (hit) {
+        return {
+          dek: hit.dek,
+          keyEpoch: hit.keyEpoch,
+          kmsKeyVersion: hit.kmsKeyVersion,
+          hkdfSaltKeyVersion: hit.hkdfSaltKeyVersion,
+          kmsKeyResource: hit.kmsKeyResource,
+          cmkConfigId: hit.cmkConfigId,
+          writeCountEstimate: hit.writeCountEstimate
+        }
+      }
+    }
     const existing = await this.store.getActiveKey(tenantScope, tenantId)
     if (!existing) {
       const target = await this.resolveKeyResourceForTenant(tenantScope, tenantId)
@@ -877,7 +944,12 @@ export class TenantDekManager {
         cmkConfigId: target.cmkConfigId
       })
     }
-    return await this.resolveRecordDek(existing)
+    const resolved = await this.resolveRecordDek(existing)
+    this.activeEpochCache.set(tk, {
+      keyEpoch: existing.keyEpoch,
+      expiresAtMs: this.nowMs() + this.ttlMs
+    })
+    return resolved
   }
 
   /**
@@ -888,6 +960,18 @@ export class TenantDekManager {
     tenantId: string,
     keyEpoch: number
   ): Promise<ResolvedTenantDek> {
+    const hit = this.getCached(tenantScope, tenantId, keyEpoch)
+    if (hit) {
+      return {
+        dek: hit.dek,
+        keyEpoch: hit.keyEpoch,
+        kmsKeyVersion: hit.kmsKeyVersion,
+        hkdfSaltKeyVersion: hit.hkdfSaltKeyVersion,
+        kmsKeyResource: hit.kmsKeyResource,
+        cmkConfigId: hit.cmkConfigId,
+        writeCountEstimate: hit.writeCountEstimate
+      }
+    }
     const record = await this.store.getKeyByEpoch(tenantScope, tenantId, keyEpoch)
     if (!record) {
       throw new VaultCryptoError(
@@ -915,7 +999,7 @@ export class TenantDekManager {
         hkdfSaltKeyVersion: hit.hkdfSaltKeyVersion,
         kmsKeyResource: hit.kmsKeyResource,
         cmkConfigId: hit.cmkConfigId,
-        writeCountEstimate: record.writeCountEstimate
+        writeCountEstimate: hit.writeCountEstimate
       }
     }
     let unwrapped: Buffer
@@ -937,7 +1021,9 @@ export class TenantDekManager {
       hkdfSaltKeyVersion: saltVersion,
       cmkConfigId: record.cmkConfigId,
       dek: unwrapped,
-      expiresAtMs: now + this.ttlMs
+      expiresAtMs: now + this.ttlMs,
+      writeCountEstimate: record.writeCountEstimate,
+      unflushedWrites: 0
     })
     return {
       dek: unwrapped,
@@ -1070,6 +1156,37 @@ export class TenantDekManager {
     }
   }
 
+  private async bumpWriteCount(
+    tenantScope: VaultTenantScope,
+    tenantId: string,
+    keyEpoch: number
+  ): Promise<void> {
+    const cached = this.cache.get(this.cacheKey(tenantScope, tenantId, keyEpoch))
+    if (cached) {
+      cached.writeCountEstimate += 1
+      cached.unflushedWrites += 1
+      if (
+        cached.unflushedWrites < this.writeCountFlushInterval &&
+        cached.writeCountEstimate < VAULT_V2_MAX_WRITES_PER_DEK
+      ) {
+        return
+      }
+      const delta = cached.unflushedWrites
+      cached.unflushedWrites = 0
+      const rec = await this.store.getKeyByEpoch(tenantScope, tenantId, keyEpoch)
+      if (rec) {
+        const nextCount = Math.max(rec.writeCountEstimate + delta, cached.writeCountEstimate)
+        cached.writeCountEstimate = nextCount
+        await this.store.saveKey({ ...rec, writeCountEstimate: nextCount })
+      }
+      return
+    }
+    const rec = await this.store.getKeyByEpoch(tenantScope, tenantId, keyEpoch)
+    if (rec) {
+      await this.store.saveKey({ ...rec, writeCountEstimate: rec.writeCountEstimate + 1 })
+    }
+  }
+
   /** High-level helper: encrypts a UTF-8 string under the tenant's active DEK and increments writeCountEstimate. */
   async encryptString(params: {
     readonly tableName: string
@@ -1096,10 +1213,7 @@ export class TenantDekManager {
       plaintext: params.plaintext,
       subPurpose: params.subPurpose
     })
-    const rec = await this.store.getKeyByEpoch(params.tenantScope, params.tenantId, active.keyEpoch)
-    if (rec) {
-      await this.store.saveKey({ ...rec, writeCountEstimate: rec.writeCountEstimate + 1 })
-    }
+    await this.bumpWriteCount(params.tenantScope, params.tenantId, active.keyEpoch)
     return { envelope, keyEpoch: active.keyEpoch, cmkConfigId: active.cmkConfigId }
   }
 
@@ -1129,10 +1243,7 @@ export class TenantDekManager {
       plaintext: params.plaintext,
       subPurpose: params.subPurpose
     })
-    const rec = await this.store.getKeyByEpoch(params.tenantScope, params.tenantId, active.keyEpoch)
-    if (rec) {
-      await this.store.saveKey({ ...rec, writeCountEstimate: rec.writeCountEstimate + 1 })
-    }
+    await this.bumpWriteCount(params.tenantScope, params.tenantId, active.keyEpoch)
     return { envelope, keyEpoch: active.keyEpoch, cmkConfigId: active.cmkConfigId }
   }
 

@@ -44,6 +44,17 @@ import {
   TeamProjectStore,
   type TeamProjectStoreApi
 } from "./TeamProjectStore.ts"
+import {
+  ConvexTenantDekStore,
+  EncryptionKeyService,
+  makeEncryptionKeyService
+} from "./crypto/EncryptionKeyService.ts"
+import {
+  decryptProjectThreadDocStrings,
+  encryptConversationStrings,
+  mapHydratedProjectThreadDoc,
+  type SessionEventStoreOptions
+} from "./sessionEventCrypto.ts"
 
 export class ProjectWorkspaceStoreError {
   readonly _tag = "ProjectWorkspaceStoreError"
@@ -253,9 +264,12 @@ const mapConvexError = (err: ConvexAdminError): ProjectWorkspaceStoreError => {
 }
 
 interface ConvexConversationDoc {
+  readonly accountId?: string | undefined
   readonly externalId: string
   readonly projectId?: string | undefined
   readonly teamId?: string | undefined
+  readonly encryptionTier?: string | undefined
+  readonly ciphertextEnvelope?: string | undefined
   readonly threadRole?: "standalone" | "project_coordinator" | "project_thread" | undefined
   readonly lastEventSeq?: number | undefined
   readonly title: string
@@ -1210,157 +1224,112 @@ export class ProjectWorkspaceStore extends Context.Service<
     })
   }
 
-  static readonly makeConvex = (client: ConvexAdminClientApi): ProjectWorkspaceStoreApi =>
-    ProjectWorkspaceStore.of({
+  static readonly makeConvex = (
+    client: ConvexAdminClientApi,
+    options?: SessionEventStoreOptions
+  ): ProjectWorkspaceStoreApi => {
+    const mapCryptoErr = (e: { readonly message: string; readonly status: number }) =>
+      new ProjectWorkspaceStoreError(e.message, e.status)
+    const resolveProjectTeamId = (accountId: string, projectId: string) =>
+      options?.encryptionService
+        ? client
+            .query<ConvexProjectDoc | null>("projects:getInternal", { accountId, projectId })
+            .pipe(
+              Effect.map((p) => p?.teamId),
+              Effect.catch(() => Effect.succeed(undefined as string | undefined))
+            )
+        : Effect.succeed(undefined as string | undefined)
+
+    return ProjectWorkspaceStore.of({
       mode: "convex",
-
       getWorkspace: (accountId, projectId) =>
-        client
-          .query<ConvexWorkspacePayload | null>("projectWorkspace:getWorkspaceInternal", {
-            accountId,
-            projectId
-          })
-          .pipe(
-            Effect.map((doc) => (doc ? mapConvexWorkspacePayload(doc) : null)),
-            Effect.mapError(mapConvexError)
-          ),
-
+        Effect.gen(function*() {
+          const doc = yield* client
+            .query<ConvexWorkspacePayload | null>("projectWorkspace:getWorkspaceInternal", { accountId, projectId })
+            .pipe(Effect.mapError(mapConvexError))
+          if (!doc) return null
+          if (!options?.encryptionService || doc.threads.length === 0) return mapConvexWorkspacePayload(doc)
+          const decThreads: Array<ConvexConversationDoc> = []
+          for (const th of doc.threads) {
+            decThreads.push(
+              yield* decryptProjectThreadDocStrings(options, accountId, doc.project.teamId, th).pipe(Effect.mapError(mapCryptoErr))
+            )
+          }
+          return mapConvexWorkspacePayload({ ...doc, threads: decThreads })
+        }),
       ensureCoordinator: (accountId, projectId) =>
         client
-          .mutation<string>("projectWorkspace:ensureCoordinatorInternal", {
-            accountId,
-            projectId
-          })
+          .mutation<string>("projectWorkspace:ensureCoordinatorInternal", { accountId, projectId })
           .pipe(Effect.mapError(mapConvexError)),
-
       spawnThread: (accountId, projectId, input) =>
-        client
-          .mutation<ConvexConversationDoc>("projectWorkspace:spawnThreadInternal", {
-            accountId,
-            projectId,
-            ...(input.externalId !== undefined ? { externalId: input.externalId } : {}),
+        Effect.gen(function*() {
+          const externalId = input.externalId?.trim() || randomUUID()
+          const teamId = yield* resolveProjectTeamId(accountId, projectId)
+          const enc = yield* encryptConversationStrings(options, { accountId, teamId }, externalId, {
             title: input.title,
-            ...(input.branchName !== undefined ? { branchName: input.branchName } : {}),
-            ...(input.executionTarget !== undefined
-              ? { executionTarget: input.executionTarget }
-              : {}),
-            ...(input.desktopHostId !== undefined ? { desktopHostId: input.desktopHostId } : {}),
-            ...(input.triageState !== undefined ? { triageState: input.triageState } : {}),
-            ...(input.triageSummary !== undefined ? { triageSummary: input.triageSummary } : {}),
-            ...(input.blockedQuestion !== undefined
-              ? { blockedQuestion: input.blockedQuestion }
-              : {}),
-            ...(input.progressDone !== undefined ? { progressDone: input.progressDone } : {}),
-            ...(input.progressTotal !== undefined ? { progressTotal: input.progressTotal } : {}),
-            ...(input.threadModel !== undefined ? { threadModel: input.threadModel } : {}),
-            ...(input.threadEffort !== undefined ? { threadEffort: input.threadEffort } : {}),
-            ...(input.providerAccountId !== undefined
-              ? { providerAccountId: input.providerAccountId }
-              : {}),
-            ...(input.harness !== undefined ? { harness: input.harness } : {}),
-            ...(input.providerCapabilities !== undefined
-              ? { providerCapabilities: input.providerCapabilities }
-              : {})
-          })
-          .pipe(
-            Effect.map(
-              (doc): ProjectThreadSummary => ({
-                conversationId: doc.externalId,
-                projectId: doc.projectId ?? projectId,
-                teamId: doc.teamId ?? null,
-                title: doc.title,
-                branchName: doc.branchName ?? "",
-                executionTarget: doc.executionTarget ?? "cloud",
-                desktopHostId: doc.desktopHostId ?? null,
-                triageState: doc.triageState ?? "working",
-                triageSummary: doc.triageSummary ?? "",
-                blockedQuestion: doc.blockedQuestion ?? null,
-                progressDone: doc.progressDone ?? 0,
-                progressTotal: doc.progressTotal ?? 0,
-                model: doc.threadModel ?? "",
-                effort: doc.threadEffort ?? "medium",
-                providerAccountId: doc.providerAccountId ?? null,
-                ...(doc.harness !== undefined ? { harness: doc.harness } : {}),
-                ...(doc.providerCapabilities !== undefined
-                  ? { providerCapabilities: doc.providerCapabilities }
-                  : {}),
-                artifactCount: 0,
-                unread: doc.unread ?? false,
-                prs: [],
-                createdAtMs: doc.createdMs,
-                updatedAtMs: doc.updatedMs
-              })
-            ),
-            Effect.mapError(mapConvexError)
-          ),
-
+            triageSummary: input.triageSummary,
+            blockedQuestion: input.blockedQuestion
+          }).pipe(Effect.mapError(mapCryptoErr))
+          const doc = yield* client
+            .mutation<ConvexConversationDoc>("projectWorkspace:spawnThreadInternal", {
+              accountId,
+              projectId,
+              externalId,
+              title: enc.title ?? input.title,
+              ...(input.branchName !== undefined ? { branchName: input.branchName } : {}),
+              ...(input.executionTarget !== undefined ? { executionTarget: input.executionTarget } : {}),
+              ...(input.desktopHostId !== undefined ? { desktopHostId: input.desktopHostId } : {}),
+              ...(input.triageState !== undefined ? { triageState: input.triageState } : {}),
+              ...(typeof enc.triageSummary === "string" ? { triageSummary: enc.triageSummary } : {}),
+              ...(typeof enc.blockedQuestion === "string" ? { blockedQuestion: enc.blockedQuestion } : {}),
+              ...(input.progressDone !== undefined ? { progressDone: input.progressDone } : {}),
+              ...(input.progressTotal !== undefined ? { progressTotal: input.progressTotal } : {}),
+              ...(input.threadModel !== undefined ? { threadModel: input.threadModel } : {}),
+              ...(input.threadEffort !== undefined ? { threadEffort: input.threadEffort } : {}),
+              ...(input.providerAccountId !== undefined ? { providerAccountId: input.providerAccountId } : {}),
+              ...(input.harness !== undefined ? { harness: input.harness } : {}),
+              ...(input.providerCapabilities !== undefined ? { providerCapabilities: input.providerCapabilities } : {})
+            })
+            .pipe(Effect.mapError(mapConvexError))
+          const hydrated = yield* decryptProjectThreadDocStrings(options, accountId, teamId, doc).pipe(Effect.mapError(mapCryptoErr))
+          return mapHydratedProjectThreadDoc(hydrated, projectId, "working", "cloud", "medium")
+        }),
       updateThreadState: (accountId, projectId, conversationId, patch) =>
-        client
-          .mutation<ConvexConversationDoc | null>("projectWorkspace:updateThreadStateInternal", {
-            accountId,
-            projectId,
-            conversationId,
-            ...(patch.title !== undefined ? { title: patch.title } : {}),
-            ...(patch.branchName !== undefined ? { branchName: patch.branchName } : {}),
-            ...(patch.executionTarget !== undefined
-              ? { executionTarget: patch.executionTarget }
-              : {}),
-            ...(patch.desktopHostId !== undefined ? { desktopHostId: patch.desktopHostId } : {}),
-            ...(patch.triageState !== undefined ? { triageState: patch.triageState } : {}),
-            ...(patch.triageSummary !== undefined ? { triageSummary: patch.triageSummary } : {}),
-            ...(patch.blockedQuestion !== undefined
-              ? { blockedQuestion: patch.blockedQuestion }
-              : {}),
-            ...(patch.progressDone !== undefined ? { progressDone: patch.progressDone } : {}),
-            ...(patch.progressTotal !== undefined ? { progressTotal: patch.progressTotal } : {}),
-            ...(patch.threadModel !== undefined ? { threadModel: patch.threadModel } : {}),
-            ...(patch.threadEffort !== undefined ? { threadEffort: patch.threadEffort } : {}),
-            ...(patch.providerAccountId !== undefined
-              ? { providerAccountId: patch.providerAccountId }
-              : {}),
-            ...(patch.harness !== undefined ? { harness: patch.harness } : {}),
-            ...(patch.providerCapabilities !== undefined
-              ? { providerCapabilities: patch.providerCapabilities }
-              : {}),
-            ...(patch.unread !== undefined ? { unread: patch.unread } : {}),
-            ...(patch.snoozedUntilMs !== undefined
-              ? { snoozedUntilMs: patch.snoozedUntilMs }
-              : {}),
-            ...(patch.settledAtMs !== undefined ? { settledAtMs: patch.settledAtMs } : {})
-          })
-          .pipe(
-            Effect.map((doc) =>
-              doc === null
-                ? null
-                : {
-                  conversationId: doc.externalId,
-                  projectId: doc.projectId ?? projectId,
-                  teamId: doc.teamId ?? null,
-                  title: doc.title,
-                  branchName: doc.branchName ?? "",
-                  executionTarget: doc.executionTarget ?? "cloud",
-                  desktopHostId: doc.desktopHostId ?? null,
-                  triageState: doc.triageState ?? "idle",
-                  triageSummary: doc.triageSummary ?? "",
-                  blockedQuestion: doc.blockedQuestion ?? null,
-                  progressDone: doc.progressDone ?? 0,
-                  progressTotal: doc.progressTotal ?? 0,
-                  model: doc.threadModel ?? "",
-                  effort: doc.threadEffort ?? "medium",
-                  providerAccountId: doc.providerAccountId ?? null,
-                  ...(doc.harness !== undefined ? { harness: doc.harness } : {}),
-                  ...(doc.providerCapabilities !== undefined
-                    ? { providerCapabilities: doc.providerCapabilities }
-                    : {}),
-                  artifactCount: 0,
-                  unread: doc.unread ?? false,
-                  prs: [],
-                  createdAtMs: doc.createdMs,
-                  updatedAtMs: doc.updatedMs
-                }
-            ),
-            Effect.mapError(mapConvexError)
-          ),
+        Effect.gen(function*() {
+          const teamId = yield* resolveProjectTeamId(accountId, projectId)
+          const enc = yield* encryptConversationStrings(options, { accountId, teamId }, conversationId, {
+            title: patch.title,
+            triageSummary: patch.triageSummary,
+            blockedQuestion: patch.blockedQuestion
+          }).pipe(Effect.mapError(mapCryptoErr))
+          const doc = yield* client
+            .mutation<ConvexConversationDoc | null>("projectWorkspace:updateThreadStateInternal", {
+              accountId,
+              projectId,
+              conversationId,
+              ...(enc.title !== undefined ? { title: enc.title } : {}),
+              ...(patch.branchName !== undefined ? { branchName: patch.branchName } : {}),
+              ...(patch.executionTarget !== undefined ? { executionTarget: patch.executionTarget } : {}),
+              ...(patch.desktopHostId !== undefined ? { desktopHostId: patch.desktopHostId } : {}),
+              ...(patch.triageState !== undefined ? { triageState: patch.triageState } : {}),
+              ...(enc.triageSummary !== undefined ? { triageSummary: enc.triageSummary } : {}),
+              ...(enc.blockedQuestion !== undefined ? { blockedQuestion: enc.blockedQuestion } : {}),
+              ...(patch.progressDone !== undefined ? { progressDone: patch.progressDone } : {}),
+              ...(patch.progressTotal !== undefined ? { progressTotal: patch.progressTotal } : {}),
+              ...(patch.threadModel !== undefined ? { threadModel: patch.threadModel } : {}),
+              ...(patch.threadEffort !== undefined ? { threadEffort: patch.threadEffort } : {}),
+              ...(patch.providerAccountId !== undefined ? { providerAccountId: patch.providerAccountId } : {}),
+              ...(patch.harness !== undefined ? { harness: patch.harness } : {}),
+              ...(patch.providerCapabilities !== undefined ? { providerCapabilities: patch.providerCapabilities } : {}),
+              ...(patch.unread !== undefined ? { unread: patch.unread } : {}),
+              ...(patch.snoozedUntilMs !== undefined ? { snoozedUntilMs: patch.snoozedUntilMs } : {}),
+              ...(patch.settledAtMs !== undefined ? { settledAtMs: patch.settledAtMs } : {})
+            })
+            .pipe(Effect.mapError(mapConvexError))
+          if (doc === null) return null
+          const hydrated = yield* decryptProjectThreadDocStrings(options, accountId, teamId, doc).pipe(Effect.mapError(mapCryptoErr))
+          return mapHydratedProjectThreadDoc(hydrated, projectId, "idle", "cloud", "medium")
+        }),
 
       upsertPullRequest: (accountId, projectId, req) =>
         client
@@ -1618,6 +1587,7 @@ export class ProjectWorkspaceStore extends Context.Service<
             Effect.mapError(mapConvexError)
           )
     })
+  }
 
   static readonly layerMemory: Layer.Layer<ProjectWorkspaceStore, never, TeamProjectStore> =
     Layer.effect(
@@ -1626,10 +1596,21 @@ export class ProjectWorkspaceStore extends Context.Service<
     )
 
   static readonly layerConvex = (
-    config: ConvexAdminClientConfig
+    config: ConvexAdminClientConfig,
+    options?: SessionEventStoreOptions
   ): Layer.Layer<ProjectWorkspaceStore> =>
-    Layer.sync(ProjectWorkspaceStore, () =>
-      ProjectWorkspaceStore.makeConvex(ConvexAdminClient.make(config))
+    Layer.effect(
+      ProjectWorkspaceStore,
+      Effect.gen(function*() {
+        const encryptionOpt = yield* Effect.serviceOption(EncryptionKeyService)
+        const sharedEncryption = encryptionOpt._tag === "Some" ? encryptionOpt.value : undefined
+        const client = ConvexAdminClient.make(config)
+        const encryptionService =
+          options?.encryptionService ??
+          sharedEncryption ??
+          makeEncryptionKeyService({ store: new ConvexTenantDekStore(client) })
+        return ProjectWorkspaceStore.makeConvex(client, { ...options, encryptionService })
+      })
     )
 
   static readonly layerFromEnv: Layer.Layer<ProjectWorkspaceStore, never, TeamProjectStore> =

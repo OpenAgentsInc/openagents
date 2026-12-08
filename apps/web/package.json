@@ -27,6 +27,7 @@
     "oa:project": "node scripts/oa-project.mjs",
     "oa:pro": "node scripts/oa-pro.mjs",
     "oa:slack": "node --experimental-strip-types scripts/oa-slack.mjs",
+    "backfill:kms": "node --experimental-strip-types --import ./scripts/ts-esm-hooks.mjs scripts/backfill-session-events-kms.ts",
     "generate:acp": "node scripts/generate-acp-schemas.mjs",
     "confect:codegen": "confect codegen",
     "check": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json",

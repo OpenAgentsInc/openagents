@@ -464,7 +464,7 @@ export const makeEncryptionKeyService = (opts?: {
         try: async (): Promise<WorkspaceFileEncryptionResult> => {
           const tenant = resolveWorkspaceFileTenant(params)
           const teamCmk =
-            tenant.tenantScope === "team" ? await manager.store.getTeamCmk(tenant.tenantId) : null
+            tenant.tenantScope === "team" ? await manager.getCachedTeamCmk(tenant.tenantId) : null
           const hasTeamCmk = Boolean(teamCmk && teamCmk.status !== "revoked")
           if (!hasTeamCmk && !cloudKmsConfigured) {
             return {
@@ -548,7 +548,7 @@ export const makeEncryptionKeyService = (opts?: {
         try: async (): Promise<RecordStringEncryptionResult> => {
           const tenant = resolveRecordTenant(params)
           const teamCmk =
-            tenant.tenantScope === "team" ? await manager.store.getTeamCmk(tenant.tenantId) : null
+            tenant.tenantScope === "team" ? await manager.getCachedTeamCmk(tenant.tenantId) : null
           const hasTeamCmk = Boolean(teamCmk && teamCmk.status !== "revoked")
           if (!hasTeamCmk && !cloudKmsConfigured && !params.forceEncrypt) {
             return { encrypted: false, value: params.plaintext }
@@ -599,7 +599,7 @@ export const makeEncryptionKeyService = (opts?: {
         try: async (): Promise<RecordBytesEncryptionResult> => {
           const tenant = resolveRecordTenant(params)
           const teamCmk =
-            tenant.tenantScope === "team" ? await manager.store.getTeamCmk(tenant.tenantId) : null
+            tenant.tenantScope === "team" ? await manager.getCachedTeamCmk(tenant.tenantId) : null
           const hasTeamCmk = Boolean(teamCmk && teamCmk.status !== "revoked")
           if (!hasTeamCmk && !cloudKmsConfigured && !params.forceEncrypt) {
             return { encrypted: false, bytes: params.plaintext }

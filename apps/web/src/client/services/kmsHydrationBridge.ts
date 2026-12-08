@@ -16,6 +16,41 @@ const OA_V2_PREFIX = "oa_v2:"
 export const isVaultV2CiphertextString = (value: unknown): value is string =>
   typeof value === "string" && value.startsWith(OA_V2_PREFIX)
 
+export const conversationDocHasVaultV2Ciphertext = (doc: {
+  readonly title?: unknown
+  readonly triageSummary?: unknown
+  readonly blockedQuestion?: unknown
+}): boolean =>
+  isVaultV2CiphertextString(doc.title) ||
+  isVaultV2CiphertextString(doc.triageSummary) ||
+  isVaultV2CiphertextString(doc.blockedQuestion)
+
+export const conversationsListHasVaultV2Ciphertext = (
+  docs: ReadonlyArray<{
+    readonly title?: unknown
+    readonly triageSummary?: unknown
+    readonly blockedQuestion?: unknown
+  }>
+): boolean => Array.isArray(docs) && docs.some(conversationDocHasVaultV2Ciphertext)
+
+export const projectWorkspaceDocHasVaultV2Ciphertext = (
+  doc:
+    | {
+        readonly threads?:
+          | ReadonlyArray<{
+              readonly title?: unknown
+              readonly triageSummary?: unknown
+              readonly blockedQuestion?: unknown
+            }>
+          | undefined
+      }
+    | null
+    | undefined
+): boolean =>
+  doc != null &&
+  Array.isArray(doc.threads) &&
+  doc.threads.some(conversationDocHasVaultV2Ciphertext)
+
 export const eventHasVaultV2Ciphertext = (ev: {
   readonly text?: unknown
   readonly toolArgs?: unknown
@@ -26,19 +61,32 @@ export const eventHasVaultV2Ciphertext = (ev: {
   isVaultV2CiphertextString(ev.diff)
 
 export const snapshotPayloadHasVaultV2Ciphertext = (payload: {
-  readonly conversation?: { readonly title?: unknown } | null | undefined
+  readonly conversation?:
+    | {
+        readonly title?: unknown
+        readonly triageSummary?: unknown
+        readonly blockedQuestion?: unknown
+      }
+    | null
+    | undefined
   readonly events?: ReadonlyArray<{
     readonly text?: unknown
     readonly toolArgs?: unknown
     readonly diff?: unknown
   }> | undefined
 }): boolean =>
-  isVaultV2CiphertextString(payload.conversation?.title) ||
+  (payload.conversation != null && conversationDocHasVaultV2Ciphertext(payload.conversation)) ||
   (Array.isArray(payload.events) && payload.events.some(eventHasVaultV2Ciphertext))
 
-export async function fetchDecryptedConversationTitlesMap(
+export interface DecryptedConversationMetaStrings {
+  readonly title: string
+  readonly triageSummary?: string | undefined
+  readonly blockedQuestion?: string | undefined
+}
+
+export async function fetchDecryptedConversationMetaMap(
   limit: number
-): Promise<ReadonlyMap<string, string>> {
+): Promise<ReadonlyMap<string, DecryptedConversationMetaStrings>> {
   if (typeof fetch !== "function") return new Map()
   try {
     const res = await fetch(`/api/v1/conversations?limit=${Math.max(1, Math.min(limit, 500))}`, {
@@ -49,12 +97,21 @@ export async function fetchDecryptedConversationTitlesMap(
     })
     if (!res.ok) return new Map()
     const body = (await res.json()) as {
-      readonly conversations?: ReadonlyArray<{ readonly id?: unknown; readonly title?: unknown }>
+      readonly conversations?: ReadonlyArray<{
+        readonly id?: unknown
+        readonly title?: unknown
+        readonly triageSummary?: unknown
+        readonly blockedQuestion?: unknown
+      }>
     }
-    const map = new Map<string, string>()
+    const map = new Map<string, DecryptedConversationMetaStrings>()
     for (const c of body.conversations ?? []) {
       if (typeof c.id === "string" && typeof c.title === "string") {
-        map.set(c.id, c.title)
+        map.set(c.id, {
+          title: c.title,
+          ...(typeof c.triageSummary === "string" ? { triageSummary: c.triageSummary } : {}),
+          ...(typeof c.blockedQuestion === "string" ? { blockedQuestion: c.blockedQuestion } : {})
+        })
       }
     }
     return map
@@ -63,10 +120,23 @@ export async function fetchDecryptedConversationTitlesMap(
   }
 }
 
+export async function fetchDecryptedConversationTitlesMap(
+  limit: number
+): Promise<ReadonlyMap<string, string>> {
+  const meta = await fetchDecryptedConversationMetaMap(limit)
+  const out = new Map<string, string>()
+  for (const [id, m] of meta.entries()) {
+    out.set(id, m.title)
+  }
+  return out
+}
+
 export interface DecryptedConversationDetailWire {
   readonly conversation?: {
     readonly id?: string
     readonly title?: string
+    readonly triageSummary?: string
+    readonly blockedQuestion?: string
   } | null
   readonly events?: ReadonlyArray<Record<string, unknown>>
 }
@@ -92,14 +162,25 @@ export async function fetchDecryptedConversationDetail(
 }
 
 export async function hydrateConvexConversationsIfEncrypted<
-  T extends { readonly externalId?: string | undefined; readonly title?: string | undefined }
+  T extends {
+    readonly externalId?: string | undefined
+    readonly title?: string | undefined
+    readonly triageSummary?: string | undefined
+    readonly blockedQuestion?: string | undefined
+  }
 >(list: ReadonlyArray<T>, limit: number): Promise<ReadonlyArray<T>> {
-  if (!list.some((c) => isVaultV2CiphertextString(c.title))) return list
-  const titles = await fetchDecryptedConversationTitlesMap(limit)
-  if (titles.size === 0) return list
+  if (!conversationsListHasVaultV2Ciphertext(list)) return list
+  const metaMap = await fetchDecryptedConversationMetaMap(limit)
+  if (metaMap.size === 0) return list
   return list.map((c) => {
-    const dec = c.externalId ? titles.get(c.externalId) : undefined
-    return dec !== undefined ? { ...c, title: dec } : c
+    const dec = c.externalId ? metaMap.get(c.externalId) : undefined
+    if (!dec) return c
+    return {
+      ...c,
+      title: dec.title,
+      ...(dec.triageSummary !== undefined ? { triageSummary: dec.triageSummary } : {}),
+      ...(dec.blockedQuestion !== undefined ? { blockedQuestion: dec.blockedQuestion } : {})
+    }
   })
 }
 
