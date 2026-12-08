@@ -7,7 +7,13 @@ import os from "node:os"
 import path from "node:path"
 import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it } from "vitest"
+import { makeMemoryFileSystem } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { loadDesktopMainEnvConfig } from "./desktopEnvConfig.ts"
+import {
+  canonicalExistingDirectoryEffect,
+  readDesktopStateJsonEffect,
+  writeDesktopStateJsonEffect
+} from "./state.ts"
 import { DesktopIpcError, serializeDesktopIpcError } from "./effectErrors.ts"
 import {
   AgentQSplitRouterService,
@@ -355,5 +361,27 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
     expect(JSON.stringify(cfg)).not.toContain("AIza_secret_456")
     expect(Redacted.value(Option.getOrThrow(cfg.authToken))).toBe("tok_secret_desktop_123")
     expect(Redacted.value(Option.getOrThrow(cfg.geminiApiKey))).toBe("AIza_secret_456")
+  })
+
+  it("reads/writes DesktopCwdState and checks directories via in-memory FileSystem with zero disk I/O (#14524)", async () => {
+    const mem = makeMemoryFileSystem({}, ["/virtual/repo"])
+    const result = await Effect.runPromise(
+      Effect.gen(function*() {
+        const dir = yield* canonicalExistingDirectoryEffect("/virtual/repo")
+        const missing = yield* canonicalExistingDirectoryEffect("/virtual/missing")
+        yield* writeDesktopStateJsonEffect("/virtual/config/cwd.json", {
+          cwd: "/virtual/repo",
+          recentCwds: ["/virtual/repo"]
+        })
+        const loaded = yield* readDesktopStateJsonEffect("/virtual/config/cwd.json")
+        return { dir, missing, loaded }
+      }).pipe(Effect.provide(mem.layer))
+    )
+    expect(Option.getOrUndefined(result.dir)).toBe("/virtual/repo")
+    expect(Option.isNone(result.missing)).toBe(true)
+    expect(Option.getOrUndefined(result.loaded)).toEqual({
+      cwd: "/virtual/repo",
+      recentCwds: ["/virtual/repo"]
+    })
   })
 })

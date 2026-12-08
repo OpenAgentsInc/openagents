@@ -1,3 +1,9 @@
+import { Effect, FileSystem, Option, Path, PlatformError, Schema } from "effect"
+import {
+  ensureParentDirEffect,
+  readJsonFileEffect,
+  writeJsonAtomicEffect
+} from "@openagentsinc/shared/node/effect-filesystem.ts"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -251,3 +257,34 @@ export class PersistedSet extends Set<string> {
     }
   }
 }
+
+export const SubstrateSnapshotSchema = Schema.Struct({
+  namespace: Schema.String,
+  entries: Schema.Array(Schema.Tuple([Schema.String, Schema.String]))
+})
+
+/** Ensures substrate DB parent directory exists via Effect `FileSystem` + `Path` (#14524). */
+export const ensureSubstrateStorageDirEffect = (
+  dbPath: string
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  dbPath.trim() === ":memory:" ? Effect.void : ensureParentDirEffect(dbPath)
+
+/** Exports a substrate namespace snapshot atomically via Effect `FileSystem` + `Path` (#14524). */
+export const exportSubstrateSnapshotEffect = (
+  filePath: string,
+  persistence: SubstratePersistenceAdapter,
+  namespace: string
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  writeJsonAtomicEffect(filePath, {
+    namespace,
+    entries: persistence.entriesRaw(namespace)
+  })
+
+/** Reads a substrate namespace snapshot via Effect `FileSystem` (#14524). */
+export const readSubstrateSnapshotEffect = (
+  filePath: string
+): Effect.Effect<
+  Option.Option<typeof SubstrateSnapshotSchema.Type>,
+  PlatformError.PlatformError,
+  FileSystem.FileSystem
+> => readJsonFileEffect(filePath, SubstrateSnapshotSchema)

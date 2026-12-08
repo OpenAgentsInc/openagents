@@ -1,5 +1,10 @@
 // Firm reason: 6 (Extracted Electron Psionic store types, GGUF header validator, SHA-256 verifier, and HTTP Range streamer #14343).
 
+import { Effect, FileSystem, Option, Path, PlatformError, Schema } from "effect";
+import {
+  readJsonFileEffect,
+  writeJsonAtomicEffect
+} from "@openagentsinc/shared/node/effect-filesystem.ts";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
@@ -1188,3 +1193,32 @@ export function findQwen4RepackCacheFilesOnDisk(
     return [];
   }
 }
+
+/** Atomically writes sidecar store JSON metadata via Effect `FileSystem` + `Path` (#14524). */
+export const writeStoreMetadataAtomicEffect = (
+  filePath: string,
+  metadata: unknown
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  writeJsonAtomicEffect(filePath, metadata);
+
+/** Reads & validates sidecar store JSON metadata via Effect `FileSystem` (#14524). */
+export const readStoreMetadataEffect = <A, I>(
+  filePath: string,
+  schema: Schema.Codec<A, I>
+): Effect.Effect<Option.Option<A>, PlatformError.PlatformError, FileSystem.FileSystem> =>
+  readJsonFileEffect(filePath, schema);
+
+/** Lists cached repack `.bin` files in `cacheDir` via Effect `FileSystem` + `Path` (#14524). */
+export const listRepackCacheFilesEffect = (
+  cacheDir: string
+): Effect.Effect<ReadonlyArray<string>, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem;
+    const pSvc = yield* Path.Path;
+    if (!(yield* fsSvc.exists(cacheDir))) return [];
+    const entries = yield* fsSvc.readDirectory(cacheDir);
+    return entries
+      .filter((e) => e.toLowerCase().startsWith("repack-") && e.toLowerCase().endsWith(".bin"))
+      .map((e) => pSvc.join(cacheDir, e))
+      .sort();
+  });

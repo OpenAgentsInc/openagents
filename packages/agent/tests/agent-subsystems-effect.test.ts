@@ -1,13 +1,27 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Duration, Effect, Fiber, Layer, Option, Ref, Stream } from "effect"
+import { Duration, Effect, Fiber, Layer, Option, Ref, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { describe, expect, it } from "vitest"
 import {
   AntigravityConfigOptionsCacheService,
   makeAntigravityConfigOptionsCacheLayer
 } from "@openagentsinc/shared/antigravity-acp-helpers.ts"
+import { makeMemoryFileSystem } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import {
+  readAgentStoreManifestEffect,
+  writeAgentStoreManifestEffect
+} from "../src/agentStores.ts"
+import {
+  listRepackCacheFilesEffect,
+  readStoreMetadataEffect,
+  writeStoreMetadataAtomicEffect
+} from "../src/sidecars/storeIo.ts"
+import {
+  appendVerifiedMemoryRecordEffect,
+  readVerifiedMemoryRecordsEffect
+} from "../src/verifiedMemory.ts"
 import {
   AntigravityQuotaCacheService,
   AutoResumeSchedulerService,
@@ -213,5 +227,50 @@ describe("packages/agent & packages/shared Effect v4 subsystem services (#14519)
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it("persists agent stores, verified memory, and sidecar storeIo via in-memory FileSystem with zero disk I/O (#14524)", async () => {
+    const mem = makeMemoryFileSystem(
+      { "/virtual/repack/repack-q4-01.bin": "bin" },
+      ["/virtual/repack"]
+    )
+    const MetaSchema = Schema.Struct({ model: Schema.String, ready: Schema.Boolean })
+    const out = await Effect.runPromise(
+      Effect.gen(function*() {
+        yield* writeAgentStoreManifestEffect("/virtual/store", {
+          storeRoot: "/virtual/store",
+          quotaBytes: 1024,
+          updatedAtMs: 123
+        })
+        const manifest = yield* readAgentStoreManifestEffect("/virtual/store")
+
+        yield* appendVerifiedMemoryRecordEffect("/virtual/mem/ledger.jsonl", {
+          id: "m1",
+          scope: "project",
+          key: "stack",
+          value: "effect-v4",
+          version: 1
+        })
+        const records = yield* readVerifiedMemoryRecordsEffect("/virtual/mem/ledger.jsonl")
+
+        yield* writeStoreMetadataAtomicEffect("/virtual/sidecar/meta.json", {
+          model: "qwen4",
+          ready: true
+        })
+        const meta = yield* readStoreMetadataEffect("/virtual/sidecar/meta.json", MetaSchema)
+        const repacks = yield* listRepackCacheFilesEffect("/virtual/repack")
+        return { manifest, records, meta, repacks }
+      }).pipe(Effect.provide(mem.layer))
+    )
+
+    expect(Option.getOrUndefined(out.manifest)).toEqual({
+      storeRoot: "/virtual/store",
+      quotaBytes: 1024,
+      updatedAtMs: 123
+    })
+    expect(out.records).toHaveLength(1)
+    expect(out.records[0]?.value).toBe("effect-v4")
+    expect(Option.getOrUndefined(out.meta)).toEqual({ model: "qwen4", ready: true })
+    expect(out.repacks).toEqual(["/virtual/repack/repack-q4-01.bin"])
   })
 })

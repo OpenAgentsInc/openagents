@@ -13,6 +13,11 @@
  *     surfacing on competing values, and bounded non-evictable `# Active Verified Memory Facts`
  *     projection immune to compaction.
  */
+import { Effect, FileSystem, Path, PlatformError, Schema } from "effect"
+import {
+  appendJsonLineEffect,
+  readJsonLinesEffect
+} from "@openagentsinc/shared/node/effect-filesystem.ts"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -616,3 +621,27 @@ export class VerifiedMemoryLedger {
     return lines.length > 1 ? lines.join("\n") : ""
   }
 }
+
+export const VerifiedMemoryLineSchema = Schema.Struct({
+  id: Schema.String,
+  scope: Schema.String,
+  key: Schema.String,
+  value: Schema.String,
+  version: Schema.Number
+})
+
+/** Appends a verified memory record via Effect `FileSystem` + `Path` (#14524). */
+export const appendVerifiedMemoryRecordEffect = (
+  logPath: string,
+  record: typeof VerifiedMemoryLineSchema.Type
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  appendJsonLineEffect(logPath, record)
+
+/** Reads verified memory JSONL records via Effect `FileSystem` (#14524). */
+export const readVerifiedMemoryRecordsEffect = (
+  logPath: string
+): Effect.Effect<
+  ReadonlyArray<typeof VerifiedMemoryLineSchema.Type>,
+  PlatformError.PlatformError,
+  FileSystem.FileSystem
+> => readJsonLinesEffect(logPath, VerifiedMemoryLineSchema)

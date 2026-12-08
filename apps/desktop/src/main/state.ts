@@ -1,4 +1,9 @@
 // Firm reason: 6 (Electron persisted desktop working-directory state facade backed by SQLite desktop.db).
+import { Effect, FileSystem, Option, Path, PlatformError, Schema } from "effect"
+import {
+  readJsonFileEffect,
+  writeJsonAtomicEffect
+} from "@openagentsinc/shared/node/effect-filesystem.ts"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -56,3 +61,37 @@ export function loadPersistedCwdState(): DesktopCwdState {
 export function savePersistedCwdState(cwd: string, recent: ReadonlyArray<string>): ReadonlyArray<string> {
   return getSharedDesktopStore().saveWorkspaceState(cwd, recent)
 }
+
+export const DesktopCwdStateSchema = Schema.Struct({
+  cwd: Schema.String,
+  recentCwds: Schema.Array(Schema.String)
+})
+
+/** Resolves an existing canonical directory via Effect `FileSystem` + `Path` (#14524). */
+export const canonicalExistingDirectoryEffect = (
+  rawPath: string | null | undefined
+): Effect.Effect<Option.Option<string>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const trimmed = rawPath?.trim() ?? ""
+    if (trimmed.length === 0) return Option.none<string>()
+    const fsSvc = yield* FileSystem.FileSystem
+    const pSvc = yield* Path.Path
+    const resolved = pSvc.resolve(trimmed)
+    const canonical = yield* fsSvc.realPath(resolved).pipe(Effect.option)
+    if (Option.isNone(canonical)) return Option.none<string>()
+    const info = yield* fsSvc.stat(canonical.value).pipe(Effect.option)
+    if (Option.isNone(info) || info.value.type !== "Directory") return Option.none<string>()
+    return Option.some(canonical.value)
+  })
+
+/** Reads/writes `DesktopCwdState` via Effect `FileSystem` + `Path` (#14524). */
+export const writeDesktopStateJsonEffect = (
+  filePath: string,
+  state: DesktopCwdState
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  writeJsonAtomicEffect(filePath, state)
+
+export const readDesktopStateJsonEffect = (
+  filePath: string
+): Effect.Effect<Option.Option<DesktopCwdState>, PlatformError.PlatformError, FileSystem.FileSystem> =>
+  readJsonFileEffect(filePath, DesktopCwdStateSchema)

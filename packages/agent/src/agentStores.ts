@@ -15,6 +15,11 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Effect, FileSystem, Option, Path, PlatformError, Schema } from "effect"
+import {
+  readJsonFileEffect,
+  writeJsonAtomicEffect
+} from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { DatabaseSync } from "node:sqlite"
 import { sanitizeArtifactSegment } from "./sessionArtifacts.ts"
 import { detectSecretInMemoryText } from "./verifiedMemory.ts"
@@ -614,3 +619,32 @@ export const evictUnpinnedSessionStores = (opts: {
   }
   return evicted
 }
+
+export const AgentStoreManifestSchema = Schema.Struct({
+  storeRoot: Schema.String,
+  quotaBytes: Schema.Number,
+  updatedAtMs: Schema.Number
+})
+
+/** Writes an agent store manifest atomically via Effect `FileSystem` + `Path` (#14524). */
+export const writeAgentStoreManifestEffect = (
+  storeRoot: string,
+  manifest: typeof AgentStoreManifestSchema.Type
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const p = yield* Path.Path
+    yield* writeJsonAtomicEffect(p.join(storeRoot, "manifest.json"), manifest)
+  })
+
+/** Reads an agent store manifest via Effect `FileSystem` + `Path` (#14524). */
+export const readAgentStoreManifestEffect = (
+  storeRoot: string
+): Effect.Effect<
+  Option.Option<typeof AgentStoreManifestSchema.Type>,
+  PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function*() {
+    const p = yield* Path.Path
+    return yield* readJsonFileEffect(p.join(storeRoot, "manifest.json"), AgentStoreManifestSchema)
+  })
