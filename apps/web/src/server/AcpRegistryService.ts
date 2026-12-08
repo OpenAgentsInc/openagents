@@ -889,7 +889,7 @@ const buildService = (config: AcpRegistryServiceConfig = {}): AcpRegistryService
           }
           return (await res.json()) as unknown
         },
-        catch: (err) => err
+        catch: (err) => (err instanceof Error ? err.message : String(err))
       }).pipe(
         Effect.flatMap((raw) => Schema.decodeUnknownEffect(AcpRegistryCatalog)(raw)),
         Effect.result

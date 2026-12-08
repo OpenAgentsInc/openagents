@@ -154,7 +154,7 @@ export const createSessionWorkerSupervisor = (
                         turnId: tid,
                         source: "local"
                       }),
-                    catch: (err) => err
+                    catch: (err) => (err instanceof Error ? err.message : String(err))
                   }).pipe(
                     Effect.flatMap((cap) => {
                       if (cap.status !== "ready" || cap.repos.length === 0) return Effect.void

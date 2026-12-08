@@ -199,21 +199,23 @@ const readHookFileFailClosed = (
   Effect.gen(function*() {
     const statRes = yield* Effect.tryPromise({
       try: () => fs.stat(file),
-      catch: (err) => err
+      catch: (err) => ({
+        code:
+          typeof err === "object" && err !== null && "code" in err
+            ? String((err as { readonly code?: unknown }).code)
+            : "",
+        message: String(err)
+      })
     }).pipe(Effect.result)
 
     if (statRes._tag === "Failure") {
-      const err = statRes.failure
-      const code =
-        typeof err === "object" && err !== null && "code" in err
-          ? String((err as { readonly code?: unknown }).code)
-          : ""
+      const { code, message } = statRes.failure
       // Absent file or non-directory hooksPath like /dev/null -> no hook.
       if (code === "ENOENT" || code === "ENOTDIR") {
         return null
       }
       return yield* Effect.fail(
-        new GitPushHookError("hook_unreadable", `Could not stat hook ${file}: ${String(err)}`)
+        new GitPushHookError("hook_unreadable", `Could not stat hook ${file}: ${message}`)
       )
     }
 
@@ -273,7 +275,7 @@ const prepareApprovedLauncherDir = (
           }
         }
       },
-      catch: (err) => err
+      catch: (err) => (err instanceof Error ? err.message : String(err))
     }).pipe(Effect.result)
 
     if (writeRes._tag === "Failure") {
@@ -309,7 +311,7 @@ const prepareApprovedLauncherDir = (
           })
           await fs.rm(probePath, { force: true })
         },
-        catch: (err) => err
+        catch: (err) => (err instanceof Error ? err.message : String(err))
       }).pipe(Effect.result)
 
       if (probeRes._tag === "Failure") {

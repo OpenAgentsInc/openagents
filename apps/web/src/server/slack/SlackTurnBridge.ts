@@ -199,7 +199,7 @@ export const makeSlackTurnBridge = (deps: {
           text: card.text,
           blocks: card.blocks
         }),
-      catch: (err) => err
+      catch: (err) => (err instanceof Error ? err.message : String(err))
     }).pipe(Effect.ignore)
   })
 
@@ -468,12 +468,12 @@ export const makeSlackTurnBridge = (deps: {
       if (deps.customTurnRunner) {
         const out = yield* Effect.tryPromise({
           try: () => deps.customTurnRunner!(input),
-          catch: (err) => err
+          catch: (err) => (err instanceof Error ? err.message : String(err))
         }).pipe(
-          Effect.catch((err) =>
+          Effect.catch((msg) =>
             Effect.succeed<SlackTurnExecutionOutcome>({
               status: "error",
-              replyText: `Unable to run turn: ${err instanceof Error ? err.message : String(err)}`,
+              replyText: `Unable to run turn: ${msg}`,
               costUsdMicros: 0,
               effectiveTarget: input.executionTarget
             })
@@ -516,7 +516,7 @@ export const makeSlackTurnBridge = (deps: {
                 signal: AbortSignal.timeout(3_000)
               }
             ),
-          catch: (err) => err
+          catch: (err) => (err instanceof Error ? err.message : String(err))
         }).pipe(Effect.ignore)
         inFlightAgentQSessions.delete(sessionId)
       }

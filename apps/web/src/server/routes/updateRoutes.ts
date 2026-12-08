@@ -7,7 +7,11 @@
  *   - `channel=production`: monitors latest tagged SemVer releases (GitHub Releases `latest`
  *     and/or signed `openagents.desktop.update.v1` feed), never triggering on untagged main commits.
  */
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
+
+class UpdateManifestError extends Data.TaggedError("UpdateManifestError")<{
+  readonly message: string
+}> {}
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   type AppUpdateAppKind,
@@ -543,7 +547,9 @@ export const makeUpdateRoutes = (options?: UpdateRoutesOptions) =>
               }
             },
             catch: (err) =>
-              err instanceof Error ? err : new Error("Failed to build update manifest.")
+              new UpdateManifestError({
+                message: err instanceof Error ? err.message : "Failed to build update manifest."
+              })
           }).pipe(
             Effect.flatMap((manifest) =>
               HttpServerResponse.json(manifest, {

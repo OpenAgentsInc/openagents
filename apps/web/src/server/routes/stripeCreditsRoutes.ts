@@ -328,7 +328,7 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
                 },
                 body: form.toString()
               }),
-            catch: () => new Error("stripe_network_error")
+            catch: () => "stripe_network_error"
           }).pipe(Effect.orElseSucceed(() => null))
 
           if (!stripeResp || !stripeResp.ok) {
@@ -344,7 +344,7 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
 
           const payload = (yield* Effect.tryPromise({
             try: () => stripeResp.json() as Promise<Record<string, unknown>>,
-            catch: () => new Error("invalid_stripe_json")
+            catch: () => "invalid_stripe_json"
           }).pipe(Effect.orElseSucceed(() => null))) as Record<string, unknown> | null
 
           const sessionId = typeof payload?.["id"] === "string" ? payload["id"] : ""

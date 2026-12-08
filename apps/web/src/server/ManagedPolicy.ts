@@ -305,16 +305,18 @@ export const loadManagedPolicyFile = (
   Effect.gen(function*() {
     const readRes = yield* Effect.tryPromise({
       try: () => fs.readFile(filePath, "utf8"),
-      catch: (err) => err
+      catch: (err) => ({
+        code:
+          typeof err === "object" && err !== null && "code" in err
+            ? String((err as { readonly code?: unknown }).code)
+            : "",
+        message: err instanceof Error ? err.message : String(err)
+      })
     }).pipe(Effect.result)
 
     if (readRes._tag === "Failure") {
       const err = readRes.failure
-      const code =
-        typeof err === "object" && err !== null && "code" in err
-          ? String((err as { readonly code?: unknown }).code)
-          : ""
-      if (code === "ENOENT") {
+      if (err.code === "ENOENT") {
         return buildManagedPolicyApi(filePath, undefined)
       }
       return yield* Effect.fail(

@@ -12,7 +12,11 @@
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
-import { Effect, Queue, Stream } from "effect"
+import { Data, Effect, Queue, Stream } from "effect"
+
+class InferenceGatewayError extends Data.TaggedError("InferenceGatewayError")<{
+  readonly message: string
+}> {}
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
 import {
@@ -718,7 +722,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                   req.headers,
                   maxDecodedBytes
                 ),
-              catch: () => new Error("Unable to read request body.")
+              catch: () => new InferenceGatewayError({ message: "Unable to read request body." })
             })
             if (!decodedBody.ok) {
               return yield* jsonResponse(
@@ -759,7 +763,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               try: () =>
                 performUpstreamFetch(upstreamUrls, upstreamBodyText, env, fetchImpl, controller.signal),
               catch: (err) =>
-                new Error(err instanceof Error ? err.message : "Inference upstream failed.")
+                new InferenceGatewayError({
+                  message: err instanceof Error ? err.message : "Inference upstream failed."
+                })
             })
 
             if (!outcome.ok) {
@@ -777,7 +783,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             if (upstream.status === 400 && Array.isArray(normalized.value.upstreamBody["messages"])) {
               const errText = yield* Effect.tryPromise({
                 try: () => upstream.text(),
-                catch: () => new Error("Unable to read upstream error body.")
+                catch: () =>
+                  new InferenceGatewayError({ message: "Unable to read upstream error body." })
               }).pipe(Effect.orElseSucceed(() => ""))
               if (isUpstreamMalformedMediaError(400, errText)) {
                 const stripped = sanitizeMultimodalMessages(
@@ -803,7 +810,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                         controller.signal
                       ),
                     catch: (err) =>
-                      new Error(err instanceof Error ? err.message : "Inference upstream retry failed.")
+                      new InferenceGatewayError({
+                        message:
+                          err instanceof Error ? err.message : "Inference upstream retry failed."
+                      })
                   })
                   if (!retryOutcome.ok) {
                     controller.abort()
@@ -1011,7 +1021,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
 
             const rawBodyText = yield* Effect.tryPromise({
               try: () => upstream.text(),
-              catch: () => new Error("Failed reading upstream inference response.")
+              catch: () =>
+                new InferenceGatewayError({ message: "Failed reading upstream inference response." })
             })
             const bodyText = upstream.ok
               ? rewriteVertexThoughtJsonPayload(rawBodyText, {

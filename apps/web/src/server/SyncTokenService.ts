@@ -1328,11 +1328,11 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
           recordLocalRevocation(accountId, cleanSid, nowMs)
           const notifiedConvex = yield* Effect.tryPromise({
             try: () => notifyConvexRevocation(accountId, cleanSid, nowMs),
-            catch: (err) => err
+            catch: (err) => (err instanceof Error ? err.message : String(err))
           }).pipe(
-            Effect.catch((err) =>
+            Effect.catch((msg) =>
               Effect.logWarning(
-                `sync_token.revoke_convex_failed account=${accountId} sid=${cleanSid} msg=${err instanceof Error ? err.message : String(err)}`
+                `sync_token.revoke_convex_failed account=${accountId} sid=${cleanSid} msg=${msg}`
               ).pipe(Effect.as(false))
             )
           )
@@ -1348,11 +1348,11 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
       syncAccountProfile: (principal, minted, opts) =>
         Effect.tryPromise({
           try: () => syncAccountProfileToConvex(principal, minted, opts?.nowMs ?? Date.now()),
-          catch: (err) => err
+          catch: (err) => (err instanceof Error ? err.message : String(err))
         }).pipe(
-          Effect.catch((err) =>
+          Effect.catch((msg) =>
             Effect.logWarning(
-              `sync_token.profile_sync_failed account=${principal.accountId} msg=${err instanceof Error ? err.message : String(err)}`
+              `sync_token.profile_sync_failed account=${principal.accountId} msg=${msg}`
             ).pipe(Effect.as(false))
           )
         )

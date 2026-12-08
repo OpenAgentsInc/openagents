@@ -3,6 +3,7 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import * as Data from "effect/Data"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
@@ -729,10 +730,14 @@ export const createAcpSandboxDriver = (
     )
   })
 
+class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
+  readonly message: string
+}> {}
+
   const runEffectWithIdleWatchdog = <T, E>(
     work: Effect.Effect<T, E>,
     onIdleTimeout: Effect.Effect<void>
-  ): Effect.Effect<T, E | Error> =>
+  ): Effect.Effect<T, E | AcpSandboxDriverError> =>
     Effect.gen(function*() {
       const idleTimeoutMs =
         opts.rpcTimeoutMs !== undefined ? opts.rpcTimeoutMs : DEFAULT_PROMPT_IDLE_TIMEOUT_MS
@@ -752,7 +757,9 @@ export const createAcpSandboxDriver = (
           if (Date.now() - lastBump >= idleTimeoutMs) {
             yield* onIdleTimeout.pipe(Effect.ignore)
             return yield* Effect.fail(
-              new Error(`ACP prompt timed out after ${idleTimeoutMs}ms of inactivity`)
+              new AcpSandboxDriverError({
+                message: `ACP prompt timed out after ${idleTimeoutMs}ms of inactivity`
+              })
             )
           }
         }
@@ -783,7 +790,9 @@ export const createAcpSandboxDriver = (
       yield* ensureInitializedProcessEffect(input)
       if (userStopped) return
       const client = activeClient
-      if (!client) return yield* Effect.fail(new Error("ACP client unavailable"))
+      if (!client) {
+        return yield* Effect.fail(new AcpSandboxDriverError({ message: "ACP client unavailable" }))
+      }
 
       const cwd = canonicalizeCwd(input.runtimeLaunch?.cwd ?? opts.runtimeLaunch?.cwd ?? input.cwd)
       const additionalDirs = [...(input.additionalDirectories ?? [])].map((d) => d.trim()).filter(Boolean)

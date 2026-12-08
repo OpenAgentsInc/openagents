@@ -555,7 +555,7 @@ export class AuthRateLimitStore extends Context.Service<
           Effect.flatMap((wire) =>
             isValidWireDecision(wire)
               ? Effect.succeed(wireToRateLimitDecision(wire))
-              : Effect.fail(new Error("Malformed authRateLimits decision"))
+              : Effect.fail(new RateLimitBackendError({ message: "Malformed authRateLimits decision" }))
           ),
           Effect.catch((err) =>
             Effect.logWarning(
@@ -581,7 +581,7 @@ export class AuthRateLimitStore extends Context.Service<
           Effect.flatMap((wire) =>
             isValidWireDecision(wire)
               ? Effect.succeed(wireToRateLimitDecision(wire))
-              : Effect.fail(new Error("Malformed authRateLimits decision"))
+              : Effect.fail(new RateLimitBackendError({ message: "Malformed authRateLimits decision" }))
           ),
           Effect.catch((err) =>
             Effect.logWarning(

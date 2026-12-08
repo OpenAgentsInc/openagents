@@ -116,14 +116,14 @@ export const makeSlackEventProcessor = (deps: {
     get: (_t, prop: string) => (...args: ReadonlyArray<unknown>) =>
       Effect.tryPromise({
         try: () => (slackApi[prop as keyof SlackWebApiClient] as (...a: ReadonlyArray<unknown>) => Promise<unknown>)(...args),
-        catch: (err) => err
+        catch: (err) => (err instanceof Error ? err.message : String(err))
       }).pipe(Effect.orDie)
   })
   const slackFxIgnore = new Proxy({} as EffectSlackApi, {
     get: (_t, prop: string) => (...args: ReadonlyArray<unknown>) =>
       Effect.tryPromise({
         try: () => (slackApi[prop as keyof SlackWebApiClient] as (...a: ReadonlyArray<unknown>) => Promise<unknown>)(...args),
-        catch: (err) => err
+        catch: (err) => (err instanceof Error ? err.message : String(err))
       }).pipe(Effect.ignore)
   })
   const assistantContextByThread = new Map<string, string>()

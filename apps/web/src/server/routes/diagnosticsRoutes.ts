@@ -1,5 +1,9 @@
 import * as os from "node:os"
-import { Effect, Schema } from "effect"
+import { Data, Effect, Schema } from "effect"
+
+class DiagnosticsRouteError extends Data.TaggedError("DiagnosticsRouteError")<{
+  readonly message: string
+}> {}
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   computeResourcePressure,
@@ -230,10 +234,12 @@ export const DiagnosticsRoutes = HttpRouter.addAll(
           yield* policy.assertSettingUnlocked("telemetry")
 
           const raw = yield* req.json.pipe(
-            Effect.catch(() => Effect.fail(new Error("Invalid JSON body")))
+            Effect.catch(() => Effect.fail(new DiagnosticsRouteError({ message: "Invalid JSON body" })))
           )
           const parsed = yield* Schema.decodeUnknownEffect(OtlpConfigUpdateRequest)(raw).pipe(
-            Effect.mapError(() => new Error("Invalid OTLP configuration payload"))
+            Effect.mapError(
+              () => new DiagnosticsRouteError({ message: "Invalid OTLP configuration payload" })
+            )
           )
           if (!isValidOtlpEndpoint(parsed.endpoint)) {
             return yield* jsonResponse(

@@ -238,7 +238,7 @@ export const makeProAudioRoutes = (opts?: {
                   apiKey: geminiKey,
                   fetchImpl: fetchFn
                 }),
-              catch: (err) => err
+              catch: (err) => (err instanceof Error ? err.message : String(err))
             }).pipe(Effect.orElseSucceed(() => null))
 
             if (!minted) {
@@ -372,7 +372,7 @@ export const makeProAudioRoutes = (opts?: {
                     mime_type: input.mimeType ?? "audio/wav"
                   })
                 }),
-              catch: () => new Error("asr_upstream_network_error")
+              catch: () => "asr_upstream_network_error"
             }).pipe(Effect.orElseSucceed(() => null))
 
             if (!upstream || !upstream.ok) {
@@ -389,7 +389,7 @@ export const makeProAudioRoutes = (opts?: {
 
             const upstreamJson = (yield* Effect.tryPromise({
               try: () => upstream.json() as Promise<Record<string, unknown>>,
-              catch: () => new Error("asr_invalid_json")
+              catch: () => "asr_invalid_json"
             }).pipe(Effect.orElseSucceed(() => null))) as Record<string, unknown> | null
 
             const text = typeof upstreamJson?.["text"] === "string" ? upstreamJson["text"] : ""
