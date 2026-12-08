@@ -56,6 +56,7 @@ import {
 import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectArtifactSurfaceModal } from "../components/ProjectArtifactSurfaceModal.ts"
+import { ProjectKnowledgeSearchHost } from "../components/ProjectKnowledgeSearchHost.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
 import { applyOutboxTriageOverlay, getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
@@ -1298,6 +1299,12 @@ export const ProjectWorkspacePage = Html.component({
                           .attrs({ "data-testid": "project-context-tab" })
                           .class("oa-proj-pane-body px-3.5")
                           .children(
+                            // Semantic search across Personal + Project + Team/Org context (#14492)
+                            ProjectKnowledgeSearchHost(h, {
+                              key: `project-knowledge-search-${project.id}`,
+                              props: { projectId: project.id }
+                            }),
+
                             // Instructions & Memory
                             h.div.class("flex flex-col gap-2").children(
                               h.div.class("flex items-center justify-between gap-2").children(

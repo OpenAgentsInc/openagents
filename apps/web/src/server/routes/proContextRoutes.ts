@@ -256,7 +256,8 @@ export const ProContextRoutes = HttpRouter.addAll(
           const principal = yield* authenticate(req)
           const params = yield* HttpRouter.params
           const scope = parseScopeParam(params["scope"])
-          const scopeId = (params["scopeId"] ?? "").trim()
+          const rawScopeId = (params["scopeId"] ?? "").trim()
+          const scopeId = scope === "user" && rawScopeId === "me" ? principal.accountId : rawScopeId
           if (!scope || !scopeId) {
             return yield* jsonError(400, "Valid scope (session|user|project|team) and scopeId required.")
           }
@@ -272,7 +273,8 @@ export const ProContextRoutes = HttpRouter.addAll(
           const principal = yield* authenticate(req)
           const params = yield* HttpRouter.params
           const scope = parseScopeParam(params["scope"])
-          const scopeId = (params["scopeId"] ?? "").trim()
+          const rawScopeId = (params["scopeId"] ?? "").trim()
+          const scopeId = scope === "user" && rawScopeId === "me" ? principal.accountId : rawScopeId
           if (!scope || !scopeId) {
             return yield* jsonError(400, "Valid scope (session|user|project|team) and scopeId required.")
           }

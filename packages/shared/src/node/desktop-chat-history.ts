@@ -43,8 +43,8 @@ const AJR1_MIN_RECORD_BYTES = AJR1_HEADER_BYTES + AJR1_TRAILER_BYTES
 const ANTIGRAVITY_ID_RE = /^[a-zA-Z0-9_-]{4,80}$/
 const OPENAGENTS_ID_RE = /^[a-zA-Z0-9._-]{3,120}$/
 
-export type DesktopChatsSource = "all" | "antigravity" | "openagents"
-export type DesktopChatsConcreteSource = "antigravity" | "openagents"
+export type DesktopChatsSource = "all" | "antigravity" | "openagents" | "claude"
+export type DesktopChatsConcreteSource = "antigravity" | "openagents" | "claude"
 
 export interface DesktopChatsListRequest {
   readonly action: "list"
@@ -75,6 +75,7 @@ export type DesktopChatsRequest =
 export interface DesktopChatsOptions {
   readonly antigravityDir?: string | undefined
   readonly openagentsDir?: string | undefined
+  readonly claudeDir?: string | undefined
   readonly maxScanFiles?: number | undefined
 }
 
@@ -932,20 +933,161 @@ const clampMaxChars = (raw: unknown): number => {
 }
 
 const normalizeSource = (raw: unknown): DesktopChatsSource => {
-  if (raw === "antigravity" || raw === "openagents" || raw === "all") return raw
+  if (raw === "antigravity" || raw === "openagents" || raw === "claude" || raw === "all") return raw
   return "all"
 }
 
-const resolveBaseDirs = (opts?: DesktopChatsOptions): { antigravityDir: string; openagentsDir: string; maxScanFiles: number } => {
+const resolveBaseDirs = (
+  opts?: DesktopChatsOptions
+): { antigravityDir: string; openagentsDir: string; claudeDir: string; maxScanFiles: number } => {
   const home = os.homedir()
   const maxScanFiles =
     typeof opts?.maxScanFiles === "number" && Number.isFinite(opts.maxScanFiles) && opts.maxScanFiles > 0
       ? Math.min(500, Math.floor(opts.maxScanFiles))
       : DESKTOP_CHATS_DEFAULT_MAX_SCAN_FILES
+  const hasExplicitOtherDir = opts?.antigravityDir !== undefined || opts?.openagentsDir !== undefined
   return {
     antigravityDir: opts?.antigravityDir ?? path.join(home, ".gemini", "antigravity", "brain"),
     openagentsDir: opts?.openagentsDir ?? path.join(home, ".openagents", "coder", "sessions"),
+    claudeDir: opts?.claudeDir ?? (hasExplicitOtherDir ? "" : path.join(home, ".claude", "projects")),
     maxScanFiles
+  }
+}
+
+const CLAUDE_ID_RE = /^[a-zA-Z0-9._-]{3,160}$/
+
+const extractClaudeContentText = (content: unknown): string => {
+  if (typeof content === "string") return content.trim()
+  if (!Array.isArray(content)) return ""
+  const parts: Array<string> = []
+  for (const item of content) {
+    if (typeof item === "string" && item.trim().length > 0) {
+      parts.push(item.trim())
+    } else if (
+      item &&
+      typeof item === "object" &&
+      (item as Record<string, unknown>)["type"] === "text" &&
+      typeof (item as Record<string, unknown>)["text"] === "string"
+    ) {
+      const t = String((item as Record<string, unknown>)["text"]).trim()
+      if (t.length > 0) parts.push(t)
+    }
+  }
+  return parts.join("\n").trim()
+}
+
+const listClaudeCandidates = (
+  claudeDir: string,
+  maxFiles: number
+): ReadonlyArray<{ readonly chatId: string; readonly fullPath: string; readonly mtimeMs: number }> => {
+  if (!claudeDir || !fs.existsSync(claudeDir)) return []
+  let rootReal = ""
+  try {
+    rootReal = fs.realpathSync(claudeDir)
+  } catch {
+    return []
+  }
+  const found: Array<{ readonly chatId: string; readonly fullPath: string; readonly mtimeMs: number }> = []
+  const scanDir = (dir: string, depth: number): void => {
+    if (depth > 2 || found.length >= maxFiles * 3) return
+    let entries: Array<fs.Dirent> = []
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const ent of entries) {
+      if (ent.name.startsWith(".")) continue
+      const full = path.join(dir, ent.name)
+      try {
+        const real = fs.realpathSync(full)
+        if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) continue
+        if (ent.isDirectory()) {
+          scanDir(real, depth + 1)
+        } else if (ent.isFile() && ent.name.endsWith(".jsonl")) {
+          const base = ent.name.slice(0, -".jsonl".length)
+          if (!CLAUDE_ID_RE.test(base)) continue
+          const st = fs.statSync(real)
+          found.push({ chatId: base, fullPath: real, mtimeMs: st.mtimeMs })
+        }
+      } catch {
+        // ignore unreadable entries
+      }
+    }
+  }
+  scanDir(rootReal, 0)
+  found.sort((a, b) => b.mtimeMs - a.mtimeMs)
+  return found.slice(0, maxFiles)
+}
+
+const readClaudeChat = (
+  claudeDir: string,
+  fullPath: string,
+  chatId: string,
+  opts?: { readonly maxBytes?: number | undefined }
+): ParsedLocalChat | null => {
+  try {
+    const rootReal = fs.realpathSync(claudeDir)
+    const fileReal = fs.realpathSync(fullPath)
+    if (!fileReal.startsWith(`${rootReal}${path.sep}`)) return null
+    const st = fs.statSync(fileReal)
+    const maxBytes = opts?.maxBytes ?? MAX_READ_BYTES
+    const raw =
+      st.size > maxBytes
+        ? fs.readFileSync(fileReal, "utf8").slice(-maxBytes)
+        : fs.readFileSync(fileReal, "utf8")
+    const messages: Array<DesktopChatMessage> = []
+    let cwd: string | undefined
+    for (const line of raw.split(/\r?\n/)) {
+      const trimmed = line.trim()
+      if (!trimmed.startsWith("{")) continue
+      let obj: Record<string, unknown>
+      try {
+        obj = JSON.parse(trimmed) as Record<string, unknown>
+      } catch {
+        continue
+      }
+      if (!cwd && typeof obj["cwd"] === "string" && obj["cwd"].trim().length > 0) {
+        cwd = obj["cwd"].trim()
+      }
+      const rawType = obj["type"]
+      const msgObj =
+        obj["message"] && typeof obj["message"] === "object"
+          ? (obj["message"] as Record<string, unknown>)
+          : null
+      const role =
+        rawType === "user" || msgObj?.["role"] === "user"
+          ? "user"
+          : rawType === "assistant" || msgObj?.["role"] === "assistant"
+            ? "assistant"
+            : null
+      if (!role) continue
+      const extracted = extractClaudeContentText(msgObj?.["content"] ?? obj["content"])
+      if (extracted.length === 0) continue
+      const tsRaw = obj["timestamp"]
+      const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : typeof tsRaw === "number" ? tsRaw : undefined
+      messages.push({
+        role,
+        text: scrubChatSecrets(extracted).slice(0, MAX_MESSAGE_CHARS),
+        ...(tsMs !== undefined && Number.isFinite(tsMs) ? { timestampMs: tsMs } : {})
+      })
+    }
+    if (messages.length === 0) return null
+    const firstUser = messages.find((m) => m.role === "user") ?? messages[0]!
+    const title = firstUser.text.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS) || chatId
+    const lastMsg = messages[messages.length - 1]!
+    return {
+      chatId,
+      source: "claude",
+      title,
+      preview: lastMsg.text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_CHARS),
+      updatedAtMs: Math.round(st.mtimeMs),
+      messages,
+      artifacts: [],
+      ...(cwd ? { cwd } : {})
+    }
+  } catch {
+    return null
   }
 }
 
@@ -1029,7 +1171,7 @@ export const handleDesktopChatsRequest = (
   req: DesktopChatsRequest,
   opts?: DesktopChatsOptions
 ): DesktopChatsResponse => {
-  const { antigravityDir, openagentsDir, maxScanFiles } = resolveBaseDirs(opts)
+  const { antigravityDir, claudeDir, openagentsDir, maxScanFiles } = resolveBaseDirs(opts)
 
   if (!req || typeof req !== "object") {
     return { ok: false, code: "invalid_request", error: "Desktop chats request must be an object." }
@@ -1057,6 +1199,18 @@ export const handleDesktopChatsRequest = (
       let added = 0
       for (const c of candidates) {
         const chat = readOpenAgentsChat(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES })
+        if (!chat) continue
+        summaries.push(toSummary(chat))
+        added += 1
+        if (added >= limit) break
+      }
+    }
+
+    if (source === "all" || source === "claude") {
+      const candidates = listClaudeCandidates(claudeDir, Math.max(limit * 3, 40))
+      let added = 0
+      for (const c of candidates) {
+        const chat = readClaudeChat(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES })
         if (!chat) continue
         summaries.push(toSummary(chat))
         added += 1
@@ -1113,6 +1267,21 @@ export const handleDesktopChatsRequest = (
       }
     }
 
+    if (source === "all" || source === "claude") {
+      const candidates = listClaudeCandidates(claudeDir, maxScanFiles)
+      for (const c of candidates) {
+        const chat = readClaudeChat(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES })
+        if (!chat) continue
+        const found = searchChatForQuery(chat, lowerQuery)
+        if (!found) continue
+        hits.push({
+          ...toSummary(chat),
+          matchSnippet: found.matchSnippet,
+          matchCount: found.matchCount
+        })
+      }
+    }
+
     hits.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
     return {
       ok: true,
@@ -1126,14 +1295,18 @@ export const handleDesktopChatsRequest = (
   if (req.action === "read") {
     const rawChatId = typeof req.chatId === "string" ? req.chatId.trim() : ""
     const requestedSource =
-      req.source === "antigravity" || req.source === "openagents" ? req.source : undefined
+      req.source === "antigravity" || req.source === "openagents" || req.source === "claude"
+        ? req.source
+        : undefined
 
     const validAg = isValidAntigravityChatId(rawChatId)
     const validOa = isValidOpenAgentsChatId(rawChatId)
+    const validClaude = CLAUDE_ID_RE.test(rawChatId)
     if (
       (requestedSource === "antigravity" && !validAg) ||
       (requestedSource === "openagents" && !validOa) ||
-      (!requestedSource && !validAg && !validOa)
+      (requestedSource === "claude" && !validClaude) ||
+      (!requestedSource && !validAg && !validOa && !validClaude)
     ) {
       return {
         ok: false,
@@ -1142,14 +1315,23 @@ export const handleDesktopChatsRequest = (
       }
     }
 
+    const findAndReadClaude = (): ParsedLocalChat | null => {
+      if (!validClaude) return null
+      const match = listClaudeCandidates(claudeDir, maxScanFiles).find((c) => c.chatId === rawChatId)
+      return match ? readClaudeChat(claudeDir, match.fullPath, match.chatId) : null
+    }
+
     let chat: ParsedLocalChat | null = null
     if (requestedSource === "antigravity") {
       chat = readAntigravityChat(antigravityDir, rawChatId)
     } else if (requestedSource === "openagents") {
       chat = readOpenAgentsChat(openagentsDir, rawChatId)
+    } else if (requestedSource === "claude") {
+      chat = findAndReadClaude()
     } else {
       if (validAg) chat = readAntigravityChat(antigravityDir, rawChatId)
       if (!chat && validOa) chat = readOpenAgentsChat(openagentsDir, rawChatId)
+      if (!chat && validClaude) chat = findAndReadClaude()
     }
 
     if (!chat) {

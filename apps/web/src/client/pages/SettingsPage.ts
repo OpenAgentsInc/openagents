@@ -39,6 +39,7 @@ import { ConnectedRuntimesSection } from "../components/ConnectedRuntimesSection
 import { DiagnosticsSettingsPanel } from "../components/DiagnosticsSettingsPanel.ts"
 import { EncryptionSecuritySection } from "../components/EncryptionSecuritySection.ts"
 import { NotificationsSettingsPanel } from "../components/NotificationsSettingsPanel.ts"
+import { PersonalMemoryAndConsultHost } from "../components/PersonalMemoryAndConsultHost.ts"
 import { SovereignIdentitySection } from "../components/SovereignIdentitySection.ts"
 import { AccountBalanceSummary } from "../queries/WorkspaceQueries.ts"
 
@@ -1466,6 +1467,12 @@ export const SettingsPage = Html.component({
                 : null
             ],
             after: [
+              props.signedIn
+                ? PersonalMemoryAndConsultHost(h, {
+                    key: "settings-personal-memory-consult",
+                    props: { signedIn: true }
+                  })
+                : null,
               extendedUi
                 ? SettingsAdvanced(h, {
                   id: "general",

@@ -305,7 +305,8 @@ export const ProGovernanceRoutes = HttpRouter.addAll(
           const principal = yield* authenticate(req)
           const params = yield* HttpRouter.params
           const scope = parseOwnerScopeParam(params["scope"])
-          const scopeId = (params["scopeId"] ?? "").trim()
+          const rawScopeId = (params["scopeId"] ?? "").trim()
+          const scopeId = scope === "account" && rawScopeId === "me" ? principal.accountId : rawScopeId
           if (!scope || !scopeId) return yield* jsonError(400, "Invalid scope or scopeId.")
           const policy = yield* gov.getDisclosurePolicy(principal.accountId, scope, scopeId)
           return yield* jsonResponse({ policy }, 200, { "cache-control": "no-store" })
@@ -317,7 +318,8 @@ export const ProGovernanceRoutes = HttpRouter.addAll(
           const principal = yield* authenticate(req)
           const params = yield* HttpRouter.params
           const scope = parseOwnerScopeParam(params["scope"])
-          const scopeId = (params["scopeId"] ?? "").trim()
+          const rawScopeId = (params["scopeId"] ?? "").trim()
+          const scopeId = scope === "account" && rawScopeId === "me" ? principal.accountId : rawScopeId
           if (!scope || !scopeId) return yield* jsonError(400, "Invalid scope or scopeId.")
           const body = yield* decodeJsonBody(PutDisclosurePolicyRequestSchema, req)
           const policy = yield* gov.putDisclosurePolicy(principal.accountId, scope, scopeId, body)
