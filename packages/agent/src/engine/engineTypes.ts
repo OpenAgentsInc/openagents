@@ -498,5 +498,27 @@ export interface OpenAgentsEngineOptions {
     | undefined
   /** Lock engine model selection and turn execution exclusively to Agent Q (`agent-q/agent-q`, #14457). */
   readonly enforceAgentQOnly?: boolean | undefined
+  /**
+   * Optional smart fallback resolver invoked when an Agent Q (`agent-q/agent-q`) turn cannot
+   * start local `psionic-qwen4-serve` (e.g., VRAM contention, missing weights, unsupported GPU).
+   */
+  readonly resolveAgentQUnavailableFallback?:
+    | ((input: {
+        readonly sessionId: string
+        readonly conversationId?: string | undefined
+        readonly localError: string
+      }) => Promise<AgentQSmartFallbackResolution | null> | AgentQSmartFallbackResolution | null)
+    | undefined
+}
+
+export interface AgentQSmartFallbackResolution {
+  /** Alternative model ID to route this turn to (e.g. `"openagents/google/gemini-4-neon"`, Fireworks, SubQ, or Ergo). */
+  readonly fallbackModelId?: string | undefined
+  /** True when the session was rerouted onto a remote Tailscale/Cloud GPU host while staying on `agent-q/agent-q`. */
+  readonly reroutedRemote?: boolean | undefined
+  /** Short human-readable label for the selected fallback backend (e.g. `"OpenAgents Cloud"`). */
+  readonly routeLabel?: string | undefined
+  /** Concise human-readable reason local Agent Q was unavailable. */
+  readonly reason?: string | undefined
 }
 

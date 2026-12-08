@@ -951,4 +951,192 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
         }
       })
   )
+
+  it.effect(
+    "surfaces Agent Q pre-send weights/VRAM failure and Cloud-fallback contention banners before sending a message",
+    () =>
+      Effect.gen(function* () {
+        const win = globalThis as unknown as Record<string, unknown>
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevDesktopPost = win["__oaDesktopPostMessage"]
+
+        const base = makeInitialQwen4LocalSnapshot()
+        const installedVariants = base.variants.map((v) =>
+          v.id === "qwen4-35b-a3b-q4km"
+            ? { ...v, installed: true, state: "ready" as const, verifyPct: 100, downloadedBytes: v.expectedBytes }
+            : v
+        )
+        let currentSnap: AppLocalModelSnapshot & { readonly qwen4: AppLocalModelQwen4 } = {
+          ...base,
+          hardware: {
+            ...base.hardware,
+            probed: true,
+            supported: false,
+            temporarilyBlocked: true,
+            verdict: "LM_HW_VRAM_CONTENTION",
+            reason: "RTX 4080 has 1.9 GB free (~13.9 GB used by another app).",
+            backend: "cuda",
+            deviceName: "NVIDIA GeForce RTX 4080",
+            unifiedMemory: false,
+            gpuVramTotalGB: 16,
+            gpuVramFreeMB: 1_992,
+            devices: [
+              {
+                index: 0,
+                vendor: "nvidia",
+                name: "NVIDIA GeForce RTX 4080",
+                memoryType: "discrete",
+                vramTotalMB: 16_376,
+                vramFreeMB: 1_992,
+                vramUsedByOthersMB: 13_933,
+                contentionWarning: true,
+                smMajor: 8,
+                smMinor: 9,
+                appleFamily: 0,
+                integratedIgpu: false,
+                interconnectRank: 1,
+                supportedByEngine: true,
+                diagnosticCode: "LM_HW_VRAM_CONTENTION"
+              }
+            ]
+          },
+          variants: installedVariants,
+          qwen4: {
+            ...base.qwen4,
+            installed: true,
+            server: {
+              ...base.qwen4.server,
+              state: "failed",
+              error:
+                "Not enough free GPU VRAM to load Agent Q weights (1,992 MB free, need at least 3,000 MB). Close other GPU workloads and retry, or use Cloud / a remote GPU."
+            }
+          }
+        }
+
+        const ideCalls: Array<{ readonly method: string }> = []
+        const ideListeners = new Set<(event: unknown) => void>()
+        const emitIdeEvent = (event: unknown) => {
+          for (const listener of ideListeners) listener(event)
+        }
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string) => {
+            ideCalls.push({ method })
+            if (method === "ideGetState") {
+              return {
+                ok: true,
+                platform: "electron",
+                cwd: "/home/chris/openagents",
+                prefs: {
+                  selectedModel: "agent-q/agent-q",
+                  interactiveApprovals: false
+                },
+                models: [
+                  {
+                    id: "agent-q/agent-q",
+                    name: "Agent Q",
+                    contextLimit: 262_144,
+                    outputLimit: 16_384,
+                    local: true,
+                    ready: true
+                  }
+                ],
+                localModel: currentSnap
+              }
+            }
+            if (method === "localModelGetState") {
+              return { ok: true, localModel: currentSnap, snapshot: currentSnap }
+            }
+            if (method === "localModelServerStart") {
+              currentSnap = {
+                ...currentSnap,
+                qwen4: {
+                  ...currentSnap.qwen4,
+                  server: { ...currentSnap.qwen4.server, state: "idle", error: null }
+                }
+              }
+              emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+              return { ok: true, snapshot: currentSnap }
+            }
+            if (method === "localModelReprobeHardware") {
+              currentSnap = {
+                ...currentSnap,
+                hardware: {
+                  ...currentSnap.hardware,
+                  supported: true,
+                  temporarilyBlocked: false,
+                  verdict: "LM_HW_OK_CUDA",
+                  gpuVramFreeMB: 15_200,
+                  devices: currentSnap.hardware.devices?.map((d) => ({
+                    ...d,
+                    vramFreeMB: 15_200,
+                    vramUsedByOthersMB: 200,
+                    contentionWarning: false,
+                    diagnosticCode: null
+                  }))
+                }
+              }
+              emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
+              return { ok: true, hardware: currentSnap.hardware, snapshot: currentSnap }
+            }
+            return { ok: true, localModel: currentSnap, snapshot: currentSnap }
+          },
+          onIdeEvent: (listener: (event: unknown) => void) => {
+            ideListeners.add(listener)
+            return () => ideListeners.delete(listener)
+          }
+        }
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          const rec = payload as Record<string, unknown>
+          if (String(rec["method"] ?? "") === "getAuth") {
+            dispatchAppWorkerEvent({
+              kind: "auth",
+              state: "signed_in",
+              accountId: "wos_user_qwen4",
+              email: "chris@openagents.com",
+              label: "Chris"
+            })
+          }
+        }
+
+        try {
+          const submitted: Array<string> = []
+          yield* Effect.gen(function* () {
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+            yield* TestHost.settle
+            yield* TestClock.adjust("20 millis")
+            yield* TestHost.settle
+
+            // 1. Before sending any message, failed Agent Q startup renders exact VRAM diagnosis + Cloud fallback notice
+            yield* play.expect(Locator.testId("app-local-model-error-banner")).toExist()
+            yield* play
+              .expect(Locator.testId("app-local-model-error-banner"))
+              .toHaveText(/Local GPU busy · using Cloud/)
+            yield* play
+              .expect(Locator.testId("app-local-model-error-banner"))
+              .toHaveText(/1,992 MB free/)
+
+            // 2. Click Retry local -> clears server error, proactive VRAM contention banner still shows while GPU is busy
+            yield* play.click(Locator.testId("app-local-error-retry-btn"))
+            yield* TestHost.settle
+            assert.ok(ideCalls.some((c) => c.method === "localModelServerStart"))
+            yield* play.expect(Locator.testId("app-local-vram-contention-banner")).toExist()
+            yield* play
+              .expect(Locator.testId("app-local-vram-contention-banner"))
+              .toHaveText(/NVIDIA GeForce RTX 4080 has 1\.9 GB free/)
+
+            // 3. Click Re-check GPU once VRAM is freed -> contention banner disappears
+            yield* play.click(Locator.testId("app-local-vram-reprobe-btn"))
+            yield* TestHost.settle
+            assert.ok(ideCalls.some((c) => c.method === "localModelReprobeHardware"))
+            yield* play.expect(Locator.testId("app-local-vram-contention-banner")).toBeAbsent()
+          }).pipe(Effect.provide(makeQwen4AppTestLayer(submitted)))
+        } finally {
+          if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+          else win["__oaIdeBridge"] = prevIdeBridge
+          if (prevDesktopPost === undefined) delete win["__oaDesktopPostMessage"]
+          else win["__oaDesktopPostMessage"] = prevDesktopPost
+        }
+      })
+  )
 })

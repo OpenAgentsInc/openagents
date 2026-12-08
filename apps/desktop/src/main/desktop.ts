@@ -51,6 +51,7 @@ import {
   type LocalModelControllerDeps
 } from "./psionic/localModelController.ts"
 import { AgentQSplitRouter } from "./psionic/agentQSplitRouter.ts"
+import { resolveDesktopAgentQFallback } from "./psionic/agentQSmartFallback.ts"
 import { createDesktopCollaborators, exportDesktopRuntimeDiagnostics } from "./runtimeFactory.ts"
 import { buildDesktopModelsList } from "./providers/byokDesktopHelpers.ts"
 import {
@@ -159,6 +160,47 @@ function ensureRuntime(): DesktopRuntime {
     apiOrigin: authManager.apiOrigin,
     requireAuth: true,
     enforceAgentQOnly: true,
+    resolveAgentQUnavailableFallback: async (input) =>
+      resolveDesktopAgentQFallback(
+        {
+          isLocalOnlyMode: () => rt?.localOnlyMode ?? c.initialPrefs.localOnlyMode,
+          isFailClosed: () => c.getCurrentPrefs().agentQFailoverPolicy === "fail_closed",
+          resolveFallbackRemoteRoute: (sessionId) =>
+            agentQSplitRouter.resolveFallbackRemoteRoute(sessionId),
+          getFreshCloudAuthHeader: async () => {
+            if (!authManager.isAuthenticated && !rt?.authVerified) {
+              return null
+            }
+            return await authManager.getFreshAuthHeader({ force: false })
+          },
+          onCloudAuthRefreshed: (header) => {
+            const token = header.replace(/^Bearer\s+/i, "").trim()
+            if (token) engineRef?.setAccessToken(token)
+          },
+          isFireworksAvailable: () => {
+            const hasKey = Boolean(resolveFireworksApiKey(store, safeStorage).apiKey)
+            if (!hasKey) return false
+            const fw = rt?.fireworksStatus
+            return !fw || fw.reachable || fw.checkedAtMs === 0
+          },
+          isSubqAvailable: () => {
+            const hasKey =
+              store.hasSecret(SUBQ_API_KEY_SECRET_NAME) ||
+              Boolean(process.env["SUBQ_API_KEY"]?.trim())
+            if (!hasKey) return false
+            const sq = rt?.subqStatus
+            return !sq || sq.reachable || !sq.error
+          },
+          isErgoAvailable: () => {
+            const es = rt?.ergoStatus
+            return Boolean(es?.configured && es.reachable)
+          },
+          onLocalFailureNoFallback: () => {
+            localModels.broadcastNow()
+          }
+        },
+        input
+      ),
     initialAuthHeader: null,
     refreshAuthHeader: ({ force }) => authManager.getFreshAuthHeader({ force }),
     ...(c.localMemoryEncryptionKey !== undefined

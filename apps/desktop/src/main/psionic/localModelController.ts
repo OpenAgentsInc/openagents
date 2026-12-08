@@ -614,11 +614,49 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         const probeRes = await psionic.probeHardware(activeQ4)
         const snapshot = buildEnrichedSnapshot()
         inner.broadcastNow()
+        if (
+          !snapshot.hardware.temporarilyBlocked &&
+          snapshot.hardware.supported &&
+          snapshot.qwen4?.installed &&
+          (snapshot.qwen4.server.state === "failed" || snapshot.qwen4.server.state === "idle")
+        ) {
+          prewarmIfConfigured()
+        }
         return {
           ok: true,
           hardware: snapshot.hardware,
           policy: probeRes.policy,
           snapshot
+        }
+      }
+
+      if (
+        (method === "localModelServerStart" || method === "localModelServerRestart") &&
+        qwen4Local &&
+        (isCanonicalAgentQModelId(deps.getPrefs().selectedModel) ||
+          isPsionicQwen4ModelId(deps.getPrefs().selectedModel))
+      ) {
+        const activeQ4 = resolveActiveQwen4VariantId() ?? undefined
+        await psionic.probeHardware(activeQ4).catch(() => undefined)
+        try {
+          if (psionic.getSupervisorSnapshot().state !== "idle") {
+            await psionic.stopServer().catch(() => undefined)
+          }
+          const baseUrl =
+            method === "localModelServerRestart"
+              ? await qwen4Local.restartServerBaseUrl()
+              : await qwen4Local.ensureServerBaseUrl()
+          const snapshot = buildEnrichedSnapshot()
+          inner.broadcastNow()
+          return { ok: true, baseUrl, snapshot }
+        } catch (err) {
+          const snapshot = buildEnrichedSnapshot()
+          inner.broadcastNow()
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : String(err),
+            snapshot
+          }
         }
       }
 

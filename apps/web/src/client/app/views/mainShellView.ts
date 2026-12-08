@@ -8,8 +8,6 @@ import {
   MessageError,
   messageErrorLine,
   ModelPicker,
-  plainStatusLine,
-  statusLineDetail,
   WorkingDirPicker,
   WorkingRow
 } from "@openagentsinc/ui/ai"
@@ -17,8 +15,8 @@ import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { isMobileHost } from "../../services/MobileBridge.ts"
 import type { OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Button, LoadingIndicator, MarkdownView, MoreMenu } from "@openagentsinc/ui/primitives"
-import { ComposerStatusBanner, SidebarBackdrop } from "@openagentsinc/ui/workbench"
+import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
+import { SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import {
   APP_PERSONAL_TEAM_VALUE
 } from "../teamsProjectsState.ts"
@@ -36,9 +34,6 @@ import {
   buildAppModelPickerOptions,
   formatAppMessageMetricsText,
   formatAppMessageMetricsTooltip,
-  formatLocalBytes,
-  formatLocalEta,
-  formatLocalSpeed,
   formatServerEngineLabel,
   isAgentQModel,
   isFireworksModel,
@@ -79,7 +74,10 @@ import {
 import {
   renderQwen4VizPane
 } from "./qwen4VizPaneView.ts"
-import { renderComposerProviderSetupBanner } from "./composerProviderBannersView.ts"
+import {
+  renderComposerProviderSetupBanner,
+  renderLocalAgentQReadinessBanner
+} from "./composerProviderBannersView.ts"
 import { renderSwarmClientPane } from "./swarmClientView.ts"
 import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
 import {
@@ -142,13 +140,17 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
             model.localModel.variants[0] ??
             null)
         : null
+    const localActiveInstalled =
+      activeModelIsAgentQ && model.localModel?.qwen4 !== undefined
+        ? Boolean(model.localModel.qwen4.installed)
+        : Boolean(localActiveVariant?.installed)
     const showLocalOnlyHomeWidget =
       isElectronLocalModelHost() &&
       isLocalOnly &&
       (activeModelIsLocal || activeModelIsAgentQ) &&
       !hasMessages &&
       !isLoadingConv &&
-      !Boolean(localActiveVariant?.installed)
+      !localActiveInstalled
     const isBusy = model.submitting || model.streaming
     const activePendingQuestions = selectActivePendingQuestions(model)
     const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
@@ -711,184 +713,13 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     if (providerBanner !== undefined) {
                       return providerBanner
                     }
-                    if ((!activeModelIsLocal && !activeModelIsQwen4 && !activeModelIsAgentQ) || model.localModel === null) {
-                      return null
-                    }
-                    const lm = model.localModel
-                    const serverStarting = activeModelIsQwen4 || activeModelIsAgentQ
-                      ? lm.qwen4?.server.state === "starting"
-                      : lm.server.state === "starting"
-                    if (serverStarting) {
-                      const loadingModelName = activeModelIsAgentQ
-                        ? "Agent Q"
-                        : activeModelIsQwen4
-                          ? "Qwen4 35B-A3B"
-                          : "Inkling 2 Mini"
-                      const srvEngine = activeModelIsQwen4 || activeModelIsAgentQ
-                        ? (lm.qwen4?.server.engine ?? null)
-                        : lm.server.engine
-                      const startupPhase = activeModelIsQwen4 || activeModelIsAgentQ
-                        ? (lm.qwen4?.server.startupPhase ?? null)
-                        : null
-                      const startupDetail = activeModelIsQwen4 || activeModelIsAgentQ
-                        ? (lm.qwen4?.server.startupDetail ?? null)
-                        : null
-                      const engineLabel = formatServerEngineLabel(srvEngine, lm.hardware.backend)
-                      // The server's own phase text names internal parts, so the
-                      // line is at most three plain words and the rest is the tooltip.
-                      return ComposerStatusBanner(h, {
-                        key: "app-local-warmup",
-                        testId: "app-local-warmup-banner",
-                        ring: { state: "working" },
-                        title: plainStatusLine(startupPhase ?? "Loading model"),
-                        detail:
-                          statusLineDetail(startupPhase, startupDetail) ??
-                          `${loadingModelName} on ${engineLabel}`
-                      })
-                    }
-                    if (activeModelIsAgentQ) {
-                      return null
-                    }
-                    const activeVariant = activeModelIsQwen4
-                      ? (lm.qwen4
-                          ? lm.variants.find((v) => v.id === lm.qwen4?.activeVariantId) ?? null
-                          : lm.variants.find((v) => v.modelFamily === "qwen4-35b-a3b") ?? null)
-                      : (lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null)
-                    const dl = lm.download
-                    if (dl.phase === "downloading" || dl.phase === "verifying" || dl.phase === "paused") {
-                      const isCompanionDl =
-                        dl.variantId === "dspark-mtp" ||
-                        dl.variantId === "qwen4-mtp-q4km" ||
-                        dl.variantId === "qwen4-mmproj-bf16"
-                      if (showLocalOnlyHomeWidget && !isCompanionDl) {
-                        return null
-                      }
-                      const dlLabel =
-                        dl.variantId === "dspark-mtp"
-                          ? "Fast Decode (DSpark)"
-                          : dl.variantId === "qwen4-mtp-q4km"
-                            ? "Qwen4 Turbo Decode (MTP)"
-                            : dl.variantId === "qwen4-mmproj-bf16"
-                              ? "Qwen4 Vision Encoder"
-                              : (lm.variants.find((v) => v.id === dl.variantId)?.name ??
-                                  (activeModelIsQwen4 ? "Qwen4 35B-A3B" : "Inkling 2 Mini"))
-                      const pct =
-                        dl.phase === "verifying"
-                          ? Math.max(0, Math.min(100, Math.round(dl.verifyPct)))
-                          : Math.max(0, Math.min(100, Math.round(dl.pct)))
-                      const etaText = formatLocalEta(dl.etaSeconds)
-                      const detail =
-                        dl.phase === "verifying"
-                          ? `Verifying ${dlLabel}`
-                          : dl.phase === "paused"
-                            ? `${dlLabel} · ${formatLocalBytes(dl.downloadedBytes)} of ${formatLocalBytes(dl.totalBytes)}`
-                            : `${formatLocalSpeed(dl.bytesPerSec)}${etaText ? ` · ${etaText} left` : ""}`
-                      return ComposerStatusBanner(h, {
-                        key: "app-local-download-banner",
-                        testId: "app-local-download-banner",
-                        ring: dl.phase === "paused" ? { state: "idle" } : { state: "working" },
-                        title:
-                          dl.phase === "verifying"
-                            ? `Verifying ${pct}%`
-                            : dl.phase === "paused"
-                              ? `Paused ${pct}%`
-                              : `${dlLabel} ${pct}%`,
-                        detail,
-                        action:
-                          dl.phase === "downloading"
-                            ? isCompanionDl
-                              ? Button(h, {
-                                  color: "primary",
-                                  variant: "solid",
-                                  size: "xs",
-                                  attrs: { "data-testid": "app-local-composer-cancel-btn" },
-                                  onClick: AppMsg.LocalModelClickedCancel(),
-                                  children: "Cancel"
-                                })
-                              : Button(h, {
-                                  color: "primary",
-                                  variant: "solid",
-                                  size: "xs",
-                                  attrs: { "data-testid": "app-local-composer-pause-btn" },
-                                  onClick: AppMsg.LocalModelClickedPause(),
-                                  children: "Pause"
-                                })
-                            : dl.phase === "paused"
-                              ? Button(h, {
-                                  color: "primary",
-                                  variant: "solid",
-                                  size: "xs",
-                                  attrs: { "data-testid": "app-local-composer-resume-btn" },
-                                  onClick: AppMsg.LocalModelClickedResume({
-                                    variantId: dl.variantId || activeVariant?.id
-                                  }),
-                                  children: "Resume"
-                                })
-                              : undefined,
-                        more: MoreMenu(h, {
-                          key: "app-local-composer-more",
-                          label: "More",
-                          align: "end",
-                          side: "top",
-                          testId: "app-local-composer-more",
-                          items: [{ value: "settings", label: "Local models" }],
-                          onPick: (value) =>
-                            value === "settings" ? AppMsg.RequestedOpenLocalModelsSettings() : undefined
-                        })
-                      })
-                    }
-                    const variantInstalled = activeModelIsQwen4
-                      ? Boolean(lm.qwen4?.installed ?? activeVariant?.installed)
-                      : Boolean(activeVariant?.installed)
-                    if (activeVariant && !variantInstalled) {
-                      if (showLocalOnlyHomeWidget) return null
-                      const supported = activeModelIsQwen4
-                        ? Boolean(lm.qwen4?.supported ?? lm.hardware.supported)
-                        : lm.hardware.supported
-                      return ComposerStatusBanner(h, {
-                        key: "app-local-download-banner",
-                        testId: "app-local-download-banner",
-                        ring: supported ? { state: "idle" } : { state: "semantic", tone: "alert" },
-                        title: supported
-                          ? `${activeVariant.name} · ${formatLocalBytes(activeVariant.expectedBytes)}`
-                          : "No local hardware",
-                        detail: supported
-                          ? undefined
-                          : activeVariant.hardwareReason ||
-                            "Local inference requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM.",
-                        action: supported
-                          ? Button(h, {
-                              color: "primary",
-                              variant: "solid",
-                              size: "xs",
-                              disabled: model.localModelActionBusy,
-                              attrs: { "data-testid": "app-local-composer-download-btn" },
-                              onClick: AppMsg.LocalModelClickedDownload({
-                                variantId: activeVariant.id
-                              }),
-                              children: "Download"
-                            })
-                          : Button(h, {
-                              color: "secondary",
-                              variant: "outline",
-                              size: "xs",
-                              attrs: { "data-testid": "app-local-composer-settings-btn" },
-                              onClick: AppMsg.RequestedOpenLocalModelsSettings(),
-                              children: "Local models"
-                            }),
-                        more: supported ? MoreMenu(h, {
-                          key: "app-local-composer-more",
-                          label: "More",
-                          align: "end",
-                          side: "top",
-                          testId: "app-local-composer-more",
-                          items: [{ value: "settings", label: "Local models" }],
-                          onPick: (value) =>
-                            value === "settings" ? AppMsg.RequestedOpenLocalModelsSettings() : undefined
-                        }) : undefined
-                      })
-                    }
-                    return null
+                    return renderLocalAgentQReadinessBanner(h, model, {
+                      isLocalOnly,
+                      activeModelIsAgentQ,
+                      activeModelIsQwen4,
+                      activeModelIsLocal,
+                      showLocalOnlyHomeWidget
+                    })
                   })(),
                   SplitRoutingBar(h, {
                     key: "app-split-routing-bar",

@@ -726,6 +726,7 @@ export {
   type ExternalSubagentEvent,
   type InferencePrewarmResult,
   type OpenAgentsEngineEvent,
+  type AgentQSmartFallbackResolution,
   type OpenAgentsEngineOptions,
   type QuestionAnswerValue
 } from "./OpenAgentsEngine.ts"

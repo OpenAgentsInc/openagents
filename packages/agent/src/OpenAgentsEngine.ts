@@ -74,20 +74,8 @@ import type {
 } from "./q/delegates/sovereignDelegates.ts"
 import { type ActiveProviderAndContext } from "./oaWorkerHarnessPlugin.ts"
 import { type TrackedToolCall } from "./engine/engineHelpers.ts"
-import {
-  type EngineBackgroundJobDetail,
-  type EngineBackgroundJobSnapshot,
-  type EngineDiagnosticsSnapshot,
-  type EngineImageAttachment,
-  type EngineRecallPair,
-  type EngineSubagentDetail,
-  type EngineTurnStats,
-  type ExternalSubagentAdapter,
-  type ExternalSubagentEvent,
-  type InferencePrewarmResult,
-  type OpenAgentsEngineEvent,
-  type OpenAgentsEngineOptions
-} from "./engine/engineTypes.ts"
+import { resolveAgentQTurnRouteOrFailEffect } from "./engine/agentQTurnFallback.ts"
+import type { EngineBackgroundJobDetail, EngineBackgroundJobSnapshot, EngineDiagnosticsSnapshot, EngineImageAttachment, EngineRecallPair, EngineSubagentDetail, EngineTurnStats, ExternalSubagentAdapter, ExternalSubagentEvent, InferencePrewarmResult, OpenAgentsEngineEvent, OpenAgentsEngineOptions } from "./engine/engineTypes.ts"
 import {
   normalizeBase64ForAttachment,
   parseModelRef,
@@ -1161,6 +1149,8 @@ export class OpenAgentsEngine {
         recall: opts?.recall
       })
       boundSessionId = sessionID
+
+      yield* resolveAgentQTurnRouteOrFailEffect({ ctx, oc, sessionID, targetProviderID: targetRef.providerID, targetConvId, convField, emit: (ev) => self.emit(ev) })
 
       const files = (opts?.attachments ?? [])
         .filter((att) => att.data.trim().length > 0 && att.mimeType.trim().length > 0)

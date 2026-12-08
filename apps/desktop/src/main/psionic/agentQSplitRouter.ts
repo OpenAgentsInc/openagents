@@ -484,4 +484,35 @@ export class AgentQSplitRouter {
       failoverPolicy
     })
   }
+
+  /**
+   * Finds the best available online Tailscale / connected Psionic inference peer
+   * when local `psionic-qwen4-serve` cannot start (e.g. VRAM contention or missing weights).
+   */
+  async resolveFallbackRemoteRoute(
+    sessionId: string | undefined,
+    opts?: { readonly timeoutMs?: number | undefined }
+  ): Promise<{ readonly hostLabel: string; readonly hostId: string } | null> {
+    const prefs = this.deps.getPrefs()
+    if (prefs.agentQFailoverPolicy === "fail_closed") {
+      return null
+    }
+    const timeoutMs = Math.max(300, Math.min(4_000, opts?.timeoutMs ?? 2_000))
+    let hosts = this.cachedHosts
+    let best = this.findHostByTarget("auto", hosts)
+    if (!best) {
+      hosts = await Promise.race([
+        this.refreshHosts({ force: true }).catch(() => [] as ReadonlyArray<DiscoveredInferenceHost>),
+        new Promise<ReadonlyArray<DiscoveredInferenceHost>>((resolve) =>
+          setTimeout(() => resolve([]), timeoutMs)
+        )
+      ])
+      best = this.findHostByTarget("auto", hosts)
+    }
+    if (!best) return null
+    if (sessionId) {
+      this.setSessionInferenceTarget(sessionId, best.hostId)
+    }
+    return { hostLabel: best.hostLabel, hostId: best.hostId }
+  }
 }

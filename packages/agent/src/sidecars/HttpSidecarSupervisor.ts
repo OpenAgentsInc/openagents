@@ -302,6 +302,21 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
 
     let child: ChildProcess
     let logStream: fs.WriteStream | null = null
+    const recentOutputLines: Array<string> = []
+    const pushRecentLine = (line: string): void => {
+      const clean = line.trim()
+      if (!clean) return
+      recentOutputLines.push(clean)
+      if (recentOutputLines.length > 64) {
+        recentOutputLines.splice(0, recentOutputLines.length - 64)
+      }
+    }
+    let childClosed = false
+    let resolveChildClosed: (() => void) | null = null
+    const childClosedPromise = new Promise<void>((resolve) => {
+      resolveChildClosed = resolve
+    })
+    const pendingStreamBuffers: Array<() => void> = []
     if (spec.onLogLine) {
       logStream = fs.createWriteStream(spec.logFilePath, { flags: "a" })
       logStream.on("error", () => {})
@@ -321,6 +336,19 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
       const attachStream = (stream: NodeJS.ReadableStream | null | undefined) => {
         if (!stream) return
         let buf = ""
+        const flushTail = () => {
+          const tail = buf.replace(/\r$/, "")
+          buf = ""
+          if (tail.length > 0) {
+            pushRecentLine(tail)
+            try {
+              onLine(tail)
+            } catch {
+              // Ignore listener errors.
+            }
+          }
+        }
+        pendingStreamBuffers.push(flushTail)
         stream.on("data", (chunk: Buffer | string) => {
           const text = typeof chunk === "string" ? chunk : chunk.toString("utf8")
           logStream?.write(text)
@@ -330,6 +358,7 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
             const rawLine = buf.slice(0, nl).replace(/\r$/, "")
             buf = buf.slice(nl + 1)
             if (rawLine.length > 0) {
+              pushRecentLine(rawLine)
               try {
                 onLine(rawLine)
               } catch {
@@ -339,21 +368,14 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
             nl = buf.indexOf("\n")
           }
         })
-        stream.on("end", () => {
-          const tail = buf.replace(/\r$/, "")
-          buf = ""
-          if (tail.length > 0) {
-            try {
-              onLine(tail)
-            } catch {
-              // Ignore listener errors.
-            }
-          }
-        })
+        stream.on("end", flushTail)
       }
       attachStream(child.stdout)
       attachStream(child.stderr)
       child.once("close", () => {
+        for (const flush of pendingStreamBuffers) flush()
+        childClosed = true
+        resolveChildClosed?.()
         logStream?.end()
         logStream = null
       })
@@ -372,6 +394,10 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
         )
       }
       fs.closeSync(logFd)
+      child.once("close", () => {
+        childClosed = true
+        resolveChildClosed?.()
+      })
     }
 
     this.child = child
@@ -414,12 +440,23 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
       }
     })
 
+    const collectTailLines = async (): Promise<ReadonlyArray<string>> => {
+      if (!childClosed) {
+        await Promise.race([childClosedPromise, sleep(150)])
+      }
+      for (const flush of pendingStreamBuffers) flush()
+      if (recentOutputLines.length > 0) {
+        return recentOutputLines.slice(-tailCount)
+      }
+      return await readLogTail(spec.logFilePath, tailCount)
+    }
+
     const tailCount = spec.logTailLines ?? 5
     const deadline = Date.now() + this.bootTimeoutMs
     while (Date.now() < deadline) {
       if (exitedEarly) {
         await this.cleanupRunFiles()
-        const tail = await readLogTail(spec.logFilePath, tailCount)
+        const tail = await collectTailLines()
         const detail =
           spawnErrMessage ??
           `exited with code=${exitCode ?? "null"}, signal=${exitSignal ?? "none"}`
@@ -442,7 +479,7 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
     }
 
     await this.stopProcess()
-    const tail = await readLogTail(spec.logFilePath, tailCount)
+    const tail = await collectTailLines()
     const logSummary = tail.length > 0 ? `\nLast log lines:\n${tail.join("\n")}` : ""
     throw new Error(
       `${this.name} did not become healthy within ${this.bootTimeoutMs} ms.${logSummary}`
