@@ -6,13 +6,18 @@ import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
-import { HttpRouter, HttpServer } from "effect/http"
+import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
 import { ActionCatalogBridgeLive } from "../mcp/ActionCatalogBridgeLive.ts"
+import { McpCacheStore } from "../mcp/CacheStore.ts"
+import { McpCredentialVault } from "../mcp/CredentialVault.ts"
+import { McpOAuthClient } from "../mcp/OAuthClient.ts"
+import { McpGateway } from "../mcp/Gateway.ts"
 import { ProjectAutomationsInspector } from "../client/components/ProjectAutomationsInspector.ts"
 import { ActionInvokeService } from "../server/ActionInvokeService.ts"
 import { Auth, signSessionToken } from "../server/Auth.ts"
 import { AutonomousSubstrateService } from "../server/AutonomousSubstrateService.ts"
+import { BrowserSessionVault } from "../server/BrowserSessionVault.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { ActionInvokeRoutes } from "../server/routes/actionInvokeRoutes.ts"
 import { AutonomousSubstrateRoutes } from "../server/routes/autonomousSubstrateRoutes.ts"
@@ -20,10 +25,13 @@ import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { WorkloadGovernanceService } from "../server/WorkloadGovernanceService.ts"
+import { WorkspaceArchAndSkillsService } from "../server/WorkspaceArchAndSkillsService.ts"
+import { WorkspaceBrowserService } from "../server/WorkspaceBrowserService.ts"
 import { WorkspaceDatabaseService } from "../server/WorkspaceDatabaseService.ts"
 import { WorkspaceFunctionService } from "../server/WorkspaceFunctionService.ts"
 import { WorkspaceKnowledgeAndTelemetryService } from "../server/WorkspaceKnowledgeAndTelemetryService.ts"
 import { WorkspaceMachineService } from "../server/WorkspaceMachineService.ts"
+import { WorkspaceMcpConnectionService } from "../server/WorkspaceMcpConnectionService.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 import { WorkspaceWebsiteService } from "../server/WorkspaceWebsiteService.ts"
 
@@ -69,7 +77,48 @@ describe("Substrate UI (#14497): Darklit Project Automations & Resources Inspect
           actionInvoke,
           machineService: machineSvc
         })
-        WorkspaceKnowledgeAndTelemetryService.makeMemory({ actionInvoke })
+        const knowledgeSvc = WorkspaceKnowledgeAndTelemetryService.makeMemory({ actionInvoke })
+        WorkspaceArchAndSkillsService.makeMemory({
+          actionInvoke,
+          knowledgeService: knowledgeSvc,
+          websiteService: websiteSvc
+        })
+        const mcpVault = McpCredentialVault.make({
+          secret: "mcp-vault-play-test-secret-0123456789abcdef",
+          persistPath: path.join(tmpDir, "mcp-vault.json")
+        })
+        const mcpGatewayCtx = yield* Effect.promise(() =>
+          Effect.runPromise(
+            Effect.scoped(
+              Layer.build(
+                McpGateway.layer.pipe(
+                  Layer.provideMerge(McpOAuthClient.layer),
+                  Layer.provideMerge(
+                    Layer.mergeAll(
+                      Layer.succeed(McpCredentialVault, mcpVault),
+                      McpCacheStore.layerMemory(),
+                      FetchHttpClient.layer
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+        const mcpGateway = Context.get(mcpGatewayCtx, McpGateway)
+        WorkspaceMcpConnectionService.makeMemory({
+          actionInvoke,
+          vault: mcpVault,
+          gateway: mcpGateway,
+          allowLoopbackDev: true
+        })
+        const browserVault = BrowserSessionVault.makeMemory({
+          keyRing: BrowserSessionVault.makeKeyRingForTests()
+        })
+        const browserSvc = WorkspaceBrowserService.makeMemory({
+          actionInvoke,
+          browserVault
+        })
 
         const auth = Auth.make({
           mode: "required",
@@ -165,6 +214,68 @@ describe("Substrate UI (#14497): Darklit Project Automations & Resources Inspect
             duration_ms: 28,
             http_status: 200
           })
+          // Seed Skills, Remote MCP proxy, Tag assignment, and Browser Recipe + active lease (#14559)
+          yield* seedAction("openagents.skill.put_bundle", {
+            slug: "release-refinery",
+            title: "Release Refinery Skill",
+            files: [
+              {
+                path: "SKILL.md",
+                content: "# Release Refinery\nVerify builds before shipping."
+              }
+            ]
+          })
+          yield* seedAction("openagents.connection.mcp.register", {
+            name: "Linear Ops Proxy",
+            url: "https://mcp.linear.example.com/v1",
+            auth_mode: "bearer",
+            bearer_token: "lin_secret_demo_token_0123456789"
+          })
+          const startedBrowser = yield* browserVault.startSignIn("acct_alice", {
+            url: "https://console.example.com/kpi",
+            label: "KPI Console"
+          })
+          const bSessId = startedBrowser.session.sessionId
+          yield* browserVault.completeSignIn("acct_alice", bSessId, {
+            cookies: [
+              {
+                name: "sid",
+                value: "ok",
+                domain: "console.example.com",
+                path: "/",
+                secure: true
+              }
+            ]
+          })
+          browserSvc.seedSessionDomSnapshotForTest({
+            sessionId: bSessId,
+            currentOrigin: "https://console.example.com",
+            elements: [
+              { ref: "e1", role: "heading", label: "KPI Console", text: "KPI Console" },
+              { ref: "e2", role: "row", label: "MRR Row", text: "Monthly Revenue $12,500" }
+            ]
+          })
+          yield* seedAction("openagents.browser.record_recipe", {
+            recipe_slug: "daily-kpi-scrape",
+            origin: "https://console.example.com",
+            session_id: bSessId,
+            steps: [
+              { op: "navigate", url: "https://console.example.com/kpi" },
+              { op: "snapshot" },
+              { op: "extract_text", ref: "e2" }
+            ],
+            expected_landmarks: [{ role: "heading", label: "KPI Console", ref: "e1" }],
+            min_extracted_rows: 1
+          })
+          yield* seedAction("openagents.browser.acquire_lease", {
+            session_id: bSessId,
+            holder_id: "acct_alice_tab",
+            ttl_ms: 60_000
+          })
+          yield* seedAction("openagents.tag.assign", {
+            tag: "sys:refinery",
+            targets: [{ resource_type: "schedule", resource_id: schedId }]
+          })
 
           // Mount Darklit ProjectAutomationsInspector in HtmlPlay!
           yield* Effect.gen(function*() {
@@ -180,6 +291,16 @@ describe("Substrate UI (#14497): Darklit Project Automations & Resources Inspect
             yield* play.expect(Locator.text("15m-health-sweep")).toExist()
             yield* play.expect(Locator.text("$2.50 / $10.00")).toExist()
 
+            // Verify Skills, Remote MCP & Browser Recipes panels (#14559)
+            yield* play.expect(Locator.testId("substrate-skills-panel")).toExist()
+            yield* play.expect(Locator.text("release-refinery")).toExist()
+            yield* play.expect(Locator.testId("substrate-mcp-panel")).toExist()
+            yield* play.expect(Locator.text("Linear Ops Proxy")).toExist()
+            yield* play.expect(Locator.testId("substrate-browser-recipes-panel")).toExist()
+            yield* play.expect(Locator.text("daily-kpi-scrape")).toExist()
+            yield* play.expect(Locator.testId("browser-recipe-lease-daily-kpi-scrape")).toExist()
+            yield* play.expect(Locator.text("Lease Active")).toExist()
+
             // Click "Run" on the RRULE schedule -> fires live schedule.trigger_due & updates Runs: 1!
             yield* play.click(Locator.testId(`substrate-schedule-run-${schedId}`))
             yield* TestClock.adjust("50 millis")
@@ -194,6 +315,41 @@ describe("Substrate UI (#14497): Darklit Project Automations & Resources Inspect
             yield* play.click(Locator.testId(`substrate-schedule-toggle-${schedId}`))
             yield* TestClock.adjust("50 millis")
             yield* play.expect(Locator.text("Runs: 1")).toExist()
+
+            // Click 1-click "$0.00" Browser Recipe Replay (fails if leased by another holder or succeeds when released — verify release + replay!)
+            const activeLease = browserSvc.getActiveLeaseSync("project", projectId, bSessId)
+            if (activeLease) {
+              yield* seedAction("openagents.browser.release_lease", {
+                session_id: bSessId,
+                lease_id: activeLease.leaseId
+              })
+            }
+            yield* play.click(Locator.testId("browser-recipe-replay-daily-kpi-scrape"))
+            yield* TestClock.adjust("50 millis")
+            yield* play.expect(Locator.text("$0.00 Replay OK")).toExist()
+
+            // Switch to Architecture Atlas tab -> live openagents.arch.render_svg, tag filter, Copy prompt & Publish Blueprint!
+            yield* play.click(Locator.testId("substrate-tab-atlas"))
+            yield* TestClock.adjust("50 millis")
+            yield* play.expect(Locator.testId("project-architecture-atlas-panel")).toExist()
+            yield* play.expect(Locator.testId("arch-atlas-svg-img")).toExist()
+
+            // Filter Architecture Atlas by tag `sys:refinery`
+            yield* play.click(Locator.testId("arch-tag-filter-sys:refinery"))
+            yield* TestClock.adjust("50 millis")
+            yield* play.expect(Locator.testId("arch-atlas-svg-img")).toExist()
+
+            // Reset to All tags, Copy prompt for OpenAgents, and Publish Blueprint
+            yield* play.click(Locator.testId("arch-tag-filter-all"))
+            yield* TestClock.adjust("50 millis")
+            yield* play.click(Locator.testId("arch-copy-prompt-btn"))
+            yield* TestClock.adjust("50 millis")
+            yield* play.expect(Locator.text("Copied prompt")).toExist()
+
+            yield* play.click(Locator.testId("arch-publish-blueprint-btn"))
+            yield* TestClock.adjust("50 millis")
+            yield* play.expect(Locator.testId("arch-published-link")).toExist()
+            yield* play.expect(Locator.text("Blueprint published")).toExist()
           }).pipe(Effect.provide(TestHost.layer()))
         } finally {
           globalThis.fetch = prevFetch

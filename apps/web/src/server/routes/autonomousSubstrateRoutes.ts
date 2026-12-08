@@ -2,6 +2,11 @@ import { timingSafeEqual } from "node:crypto"
 import { Effect, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { ActionScopeKindSchema } from "@openagentsinc/shared/action-catalog.ts"
+import {
+  type ArchitectureGraph,
+  renderStarterBlueprintPrompt,
+  sanitizeArchitectureGraphForPublic
+} from "@openagentsinc/shared/workspace-arch-skills.ts"
 import { ActionInvokeError, ActionInvokeService } from "../ActionInvokeService.ts"
 import { Auth } from "../Auth.ts"
 import { AutonomousSubstrateService } from "../AutonomousSubstrateService.ts"
@@ -176,6 +181,9 @@ export const AutonomousSubstrateRoutes = HttpRouter.addAll(
                 )
               )
 
+          const urlObj = new URL(req.url, "http://localhost")
+          const filterTag = (urlObj.searchParams.get("tag") ?? "").trim()
+
           const [
             schedRes,
             fnRes,
@@ -185,7 +193,11 @@ export const AutonomousSubstrateRoutes = HttpRouter.addAll(
             siteRes,
             tagRes,
             billRes,
-            telemRes
+            telemRes,
+            archRes,
+            skillsRes,
+            mcpRes,
+            recipesRes
           ] = yield* Effect.all([
             callSafe("openagents.schedule.list"),
             callSafe("openagents.function.list"),
@@ -195,7 +207,14 @@ export const AutonomousSubstrateRoutes = HttpRouter.addAll(
             callSafe("openagents.website.list"),
             callSafe("openagents.tag.list"),
             callSafe("openagents.billing.summarize_tag_usage"),
-            callSafe("openagents.telemetry.query_aggregate")
+            callSafe("openagents.telemetry.query_aggregate"),
+            callSafe(
+              "openagents.arch.render_svg",
+              filterTag.length > 0 ? { tag: filterTag } : {}
+            ),
+            callSafe("openagents.skill.list_manifest"),
+            callSafe("openagents.connection.mcp.list"),
+            callSafe("openagents.browser.list_recipes")
           ])
 
           const tagSpends = Array.isArray(billRes["tags"]) ? billRes["tags"] : []
@@ -208,6 +227,18 @@ export const AutonomousSubstrateRoutes = HttpRouter.addAll(
                   0
                 )
 
+          const rawGraph =
+            archRes["graph"] &&
+            typeof archRes["graph"] === "object" &&
+            Array.isArray((archRes["graph"] as Record<string, unknown>)["nodes"])
+              ? (archRes["graph"] as ArchitectureGraph)
+              : null
+          const archSvg = typeof archRes["svg"] === "string" ? archRes["svg"] : ""
+          const starterPrompt =
+            rawGraph && rawGraph.nodes.length > 0
+              ? renderStarterBlueprintPrompt(sanitizeArchitectureGraphForPublic(rawGraph))
+              : ""
+
           return yield* jsonResponse(
             {
               project_id: projectId,
@@ -218,6 +249,24 @@ export const AutonomousSubstrateRoutes = HttpRouter.addAll(
               machines: Array.isArray(machRes["machines"]) ? machRes["machines"] : [],
               websites: Array.isArray(siteRes["websites"]) ? siteRes["websites"] : [],
               tags: Array.isArray(tagRes["tags"]) ? tagRes["tags"] : [],
+              skills: Array.isArray(skillsRes["skills"]) ? skillsRes["skills"] : [],
+              mcp_connections: Array.isArray(mcpRes["connections"]) ? mcpRes["connections"] : [],
+              browser_recipes: Array.isArray(recipesRes["recipes"]) ? recipesRes["recipes"] : [],
+              architecture: {
+                tag: filterTag.length > 0 ? filterTag : null,
+                title: rawGraph?.title ?? `Project ${projectId}`,
+                svg: archSvg,
+                node_count: rawGraph ? rawGraph.nodes.length : 0,
+                edge_count: rawGraph ? rawGraph.edges.length : 0,
+                nodes: rawGraph
+                  ? rawGraph.nodes.slice(0, 64).map((n) => ({
+                      id: n.id,
+                      label: n.display_name,
+                      kind: n.resource_type
+                    }))
+                  : [],
+                starter_prompt: starterPrompt
+              },
               billing: {
                 total_month_spend_usd_micros: totalSpendUsdMicros,
                 tags: tagSpends

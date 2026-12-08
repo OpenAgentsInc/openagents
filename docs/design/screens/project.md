@@ -43,9 +43,15 @@ Inherits `sidebar.md` and `header.md` (`Project page`).
 | Toggle routine | `routine-toggle-*` | Enables or pauses routine (optional) | Routine row right |
 | Run routine now | `routine-run-btn-*` | Triggers immediate routine run (optional) | Routine row actions |
 | Delete routine | `routine-delete-btn-*` | Deletes routine (optional) | Routine row actions |
+| Resources tab | `substrate-tab-overview` | Shows project schedules, resources, skills, MCP proxies, and browser recipes | Resources header left |
+| Architecture Atlas tab | `substrate-tab-atlas` | Shows live orthogonal Architecture Atlas SVG schematics and blueprint publisher | Resources header left |
 | Refresh resources | `substrate-refresh-btn` | Refreshes project schedules and resources | Resources header right |
 | Toggle schedule | `substrate-schedule-toggle-*` | Pauses or resumes schedule (optional) | Schedule card actions |
 | Run schedule | `substrate-schedule-run-*` | Runs schedule immediately (optional) | Schedule card actions |
+| Replay browser recipe | `browser-recipe-replay-*` | Replays a recorded browser recipe at $0.00 (optional) | Browser recipe card actions |
+| Filter architecture tag | `arch-tag-filter-*` | Filters Architecture Atlas schematic by tag (optional) | Architecture Atlas filter bar |
+| Copy blueprint prompt | `arch-copy-prompt-btn` | Copies starter blueprint prompt for OpenAgents (optional) | Architecture Atlas actions |
+| Publish blueprint | `arch-publish-blueprint-btn` | Publishes sanitized schematic blueprint to /sites (optional) | Architecture Atlas actions |
 
 ## Findings
 
