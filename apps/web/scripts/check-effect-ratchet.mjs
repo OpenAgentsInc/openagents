@@ -28,12 +28,15 @@ import ts from "typescript"
 export const EFFECT_RATCHET_CEILINGS = {
   eventEmitterClasses: 0,
   nonWorkerPlainErrorClasses: 0,
-  fsSyncCalls: 929,
-  swallowedCatches: 735,
-  rawFetchCalls: 111,
-  rawProcessEnvReads: 538,
-  effectRunCalls: 220,
-  unsafePrimitiveCalls: 271
+  fsSyncCalls: 764,
+  swallowedCatches: 574,
+  rawFetchCalls: 46,
+  rawProcessEnvReads: 500,
+  effectRunCalls: 74,
+  unsafePrimitiveCalls: 227,
+  consoleCalls: 3,
+  rawTimerCalls: 156,
+  newPromiseCalls: 114
 }
 
 const SKIP_DIRS = new Set([
@@ -103,8 +106,10 @@ const EFFECT_UNSAFE_MODULES = new Set([
   "SynchronizedRef"
 ])
 
+const CONSOLE_METHODS = new Set(["log", "warn", "error", "info", "debug"])
+
 const QUICK_AST_PREFILTER_RE =
-  /EventEmitter|\bextends\b|Sync\s*\(|\bcatch\b|\bfetch\s*\(|process\.env|Effect\.run|Unsafe|unsafe(?:Make|Get|Set|Offer)/
+  /EventEmitter|\bextends\b|Sync\s*\(|\bcatch\b|\bfetch\s*\(|process\.env|Effect\.run|Unsafe|unsafe(?:Make|Get|Set|Offer)|console\.|setTimeout|setInterval|new\s+Promise/
 
 const lineOf = (sf, node) =>
   sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1
@@ -174,7 +179,10 @@ export const auditEffectRatchetFile = (relPath, content) => {
     rawFetchCalls: 0,
     rawProcessEnvReads: 0,
     effectRunCalls: 0,
-    unsafePrimitiveCalls: 0
+    unsafePrimitiveCalls: 0,
+    consoleCalls: 0,
+    rawTimerCalls: 0,
+    newPromiseCalls: 0
   }
   const hardViolations = []
 
@@ -228,7 +236,16 @@ export const auditEffectRatchetFile = (relPath, content) => {
       counts.rawProcessEnvReads += 1
     }
 
-    // 4. Call expressions: fs.*Sync, .catch(() => {}), fetch(), Effect.run*, *Unsafe
+    // 3b. new Promise(...) expressions
+    if (
+      ts.isNewExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "Promise"
+    ) {
+      counts.newPromiseCalls += 1
+    }
+
+    // 4. Call expressions: fs.*Sync, .catch(() => {}), fetch(), Effect.run*, *Unsafe, console.*, timers
     if (ts.isCallExpression(node)) {
       const callee = unwrapExpr(node.expression)
 
@@ -237,6 +254,8 @@ export const auditEffectRatchetFile = (relPath, content) => {
           counts.rawFetchCalls += 1
         } else if (FS_SYNC_METHODS.has(callee.text)) {
           counts.fsSyncCalls += 1
+        } else if (callee.text === "setTimeout" || callee.text === "setInterval") {
+          counts.rawTimerCalls += 1
         } else if (
           callee.text === "unsafeMake" ||
           callee.text === "unsafeGet" ||
@@ -257,6 +276,18 @@ export const auditEffectRatchetFile = (relPath, content) => {
           (obj.text === "globalThis" || obj.text === "window" || obj.text === "self")
         ) {
           counts.rawFetchCalls += 1
+        } else if (
+          (prop === "setTimeout" || prop === "setInterval") &&
+          ts.isIdentifier(obj) &&
+          (obj.text === "globalThis" || obj.text === "window" || obj.text === "self")
+        ) {
+          counts.rawTimerCalls += 1
+        } else if (
+          ts.isIdentifier(obj) &&
+          obj.text === "console" &&
+          CONSOLE_METHODS.has(prop)
+        ) {
+          counts.consoleCalls += 1
         } else if (
           prop === "catch" &&
           node.arguments.length >= 1 &&
@@ -329,7 +360,10 @@ export async function auditEffectWorkspaceRatchet(
     rawFetchCalls: 0,
     rawProcessEnvReads: 0,
     effectRunCalls: 0,
-    unsafePrimitiveCalls: 0
+    unsafePrimitiveCalls: 0,
+    consoleCalls: 0,
+    rawTimerCalls: 0,
+    newPromiseCalls: 0
   }
   const violations = []
 
@@ -372,6 +406,21 @@ export async function auditEffectWorkspaceRatchet(
       "unsafePrimitiveCalls",
       "Effect *Unsafe primitive calls",
       "initialize Ref/Semaphore/Deferred/PubSub inside Effect.gen or Layer.effect"
+    ],
+    [
+      "consoleCalls",
+      "unstructured console.* calls",
+      "use Effect.log* (Effect.logInfo/Warning/Error/Debug)"
+    ],
+    [
+      "rawTimerCalls",
+      "raw setTimeout/setInterval calls",
+      "use Effect.sleep, Schedule, Effect.timeoutOption, or Fiber"
+    ],
+    [
+      "newPromiseCalls",
+      "manual new Promise(...) wrappers",
+      "use Effect.callback, Deferred, or Effect.tryPromise"
     ]
   ]
 

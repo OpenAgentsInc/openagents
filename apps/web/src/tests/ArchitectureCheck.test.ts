@@ -212,6 +212,8 @@ describe("scripts/check-architecture.mjs static route-auth, Effect & anti-flake 
         Promise.resolve().catch(() => {})
         Effect.runSync(Effect.succeed(raw + key))
         Ref.makeUnsafe(0)
+        console.warn("unstructured")
+        await new Promise((r) => setTimeout(r, 10))
       }
     `
     const bad = auditEffectRatchetFile("packages/agent/src/badService.ts", badSource)
@@ -224,6 +226,9 @@ describe("scripts/check-architecture.mjs static route-auth, Effect & anti-flake 
     expect(bad.counts.swallowedCatches).toBe(2)
     expect(bad.counts.effectRunCalls).toBe(1)
     expect(bad.counts.unsafePrimitiveCalls).toBe(1)
+    expect(bad.counts.consoleCalls).toBe(1)
+    expect(bad.counts.rawTimerCalls).toBe(1)
+    expect(bad.counts.newPromiseCalls).toBe(1)
 
     // Worker files and string literals containing codegen templates must not false-positive
     const allowedWorker = `
