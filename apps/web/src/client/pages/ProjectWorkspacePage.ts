@@ -148,7 +148,7 @@ export const ProjectWorkspacePage = Html.component({
       query: ProjectWorkspaceQuery,
       args: ({ model, props }) => ({
         projectId: props.projectId,
-        refresh: model.refreshNonce
+        refresh: model.refreshNonce + (props.signedIn ? 1 : 0)
       })
     },
     coordinatorSession: {
@@ -665,8 +665,16 @@ export const ProjectWorkspacePage = Html.component({
     const wsRes = h.queries.workspace
     const coordRes = h.queries.coordinatorSession
     const workspace = AsyncResult.isSuccess(wsRes) ? wsRes.value.workspace : null
+    const workspaceUnconfirmed =
+      AsyncResult.isSuccess(wsRes) && wsRes.value.confirmed === false
+    const workspaceLoading =
+      AsyncResult.isInitial(wsRes) ||
+      (workspace === null &&
+        (workspaceUnconfirmed ||
+          AsyncResult.isWaiting(wsRes) ||
+          props.authChecked === false))
 
-    if (AsyncResult.isInitial(wsRes)) {
+    if (workspaceLoading) {
       return h.div
         .attrs({ "data-testid": "project-workspace-loading" })
         .class("flex flex-1 items-center justify-center")

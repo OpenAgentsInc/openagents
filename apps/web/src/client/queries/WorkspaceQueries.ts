@@ -1374,9 +1374,11 @@ const fetchProjectWorkspaceRest = (
     `/api/projects/${encodeURIComponent(projectId)}/workspace`,
     ProjectWorkspaceEnvelopeSchema
   ).pipe(
-    Effect.map((data) => ({ workspace: data.workspace ?? null })),
+    Effect.map((data) => ({ workspace: data.workspace ?? null, confirmed: true })),
     Effect.catch((err) =>
-      err.status === 404 ? Effect.succeed({ workspace: null }) : Effect.fail(err)
+      err.status === 404
+        ? Effect.succeed({ workspace: null, confirmed: true })
+        : Effect.fail(err)
     )
   )
 
@@ -1701,19 +1703,30 @@ export class ProjectWorkspaceQuery extends Query.StreamService<ProjectWorkspaceQ
                               workspace:
                                 doc !== null && typeof doc === "object" && doc.project != null
                                   ? mapConvexWorkspace(doc)
-                                  : null
+                                  : null,
+                              confirmed: true
                             })
                           )
                         )
                       )
                     }
-                    return Effect.succeed(
-                      notify({
-                        workspace:
-                          doc !== null && typeof doc === "object" && doc.project != null
-                            ? mapConvexWorkspace(doc)
-                            : null
-                      })
+                    if (doc !== null && typeof doc === "object" && doc.project != null) {
+                      return Effect.succeed(
+                        notify({
+                          workspace: mapConvexWorkspace(doc),
+                          confirmed: true
+                        })
+                      )
+                    }
+                    // Convex returned null (e.g. auth handshake in flight or REST-backed project):
+                    // verify via REST before confirming not-found so we never flash "Project not found".
+                    return fetchProjectWorkspaceRest(clean).pipe(
+                      Effect.map(notify),
+                      Effect.catch((err) =>
+                        err.status === 401 || err.code === "unauthenticated"
+                          ? Effect.fail(err)
+                          : Effect.succeed(notify({ workspace: null, confirmed: true }))
+                      )
                     )
                   }),
                   Stream.catch(() =>
