@@ -358,6 +358,7 @@ export {
   isToolAllowedForSpecialistRole,
   isTransientNeonError,
   isTruncatedStreamError,
+  isUntrackedBuildArtifactGhost,
   isWriteOrEditToolCall,
   LOOP_CYCLE_LOOKBACK,
   LOOP_WINDOW_SIZE,

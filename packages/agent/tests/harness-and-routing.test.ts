@@ -1,4 +1,5 @@
 // Firm reason: 6 (Approved packages/agent TypeScript Effect v4 workspace exception #14321)
+import { execFileSync } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -25,6 +26,10 @@ import {
   EXECUTE_BATCH_DEFAULT_TIMEOUT_MS,
   EXECUTE_BATCH_MAX_TIMEOUT_MS,
   extractChunkSliceTargetKey,
+  buildCompactLocalCodingSystemPrompt,
+  captureCacheStableGitSnapshot,
+  COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES,
+  isUntrackedBuildArtifactGhost,
   normalizeAgentQQwen4RequestBody,
   resolveAgentCapabilityProfile,
   FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
@@ -622,4 +627,50 @@ describe("@openagentsinc/agent TCC confinement, loop breaker, execute_batch & ve
     expect(cloneLoopReq["enable_thinking"]).toBe(false)
   })
 
+  it("includes compact landmarks in local Agent Q system prompt and filters untracked build-artifact ghosts (#14488)", () => {
+    const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ghost-git-test-"))
+    tempDirs.push(repoDir)
+    execFileSync("git", ["init"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["config", "user.email", "test@openagents.com"], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir, stdio: "ignore" })
+    fs.mkdirSync(path.join(repoDir, "apps", "desktop", "src"), { recursive: true })
+    fs.writeFileSync(path.join(repoDir, "apps", "desktop", "src", "index.ts"), "export const ok = true\n")
+    execFileSync("git", ["add", "."], { cwd: repoDir, stdio: "ignore" })
+    execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir, stdio: "ignore" })
+
+    // Leftover untracked ghost dir containing only `linux/build/c/gallery.c` (build artifacts)
+    const ghostDir = path.join(repoDir, "apps", "openagents-desktop", "linux", "build", "c")
+    fs.mkdirSync(ghostDir, { recursive: true })
+    fs.writeFileSync(path.join(ghostDir, "gallery.c"), "/* old artifact */\n")
+
+    // Genuine untracked source file in active tree
+    fs.writeFileSync(path.join(repoDir, "apps", "desktop", "src", "header.ts"), "export const header = 1\n")
+
+    expect(isUntrackedBuildArtifactGhost(path.join(repoDir, "apps", "openagents-desktop"))).toBe(true)
+    expect(isUntrackedBuildArtifactGhost(path.join(repoDir, "apps", "desktop"))).toBe(false)
+
+    const snapshot = captureCacheStableGitSnapshot(repoDir)
+    expect(snapshot).not.toContain("openagents-desktop")
+    expect(snapshot).toContain("apps/desktop/src/header.ts")
+
+    const localPrompt = buildCompactLocalCodingSystemPrompt({
+      cwd: repoDir,
+      modelIdentity: "Agent Q",
+      contextTokens: 32_768,
+      landmarkSection: [
+        "# Workspace Structural Map (captured at session start)",
+        "Key landmarks:",
+        "- AGENTS.md (governance)",
+        "- apps/desktop/src/main/index.ts (entrypoint)",
+        "- packages/ui/styles/app-shell.css (entrypoint)"
+      ].join("\n"),
+      gitSnapshotSection: snapshot
+    })
+    expect(Buffer.byteLength(localPrompt, "utf8")).toBeLessThan(COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES)
+    expect(localPrompt).toContain(
+      "Landmarks: AGENTS.md, apps/desktop/src/main/index.ts, packages/ui/styles/app-shell.css"
+    )
+    expect(localPrompt).toContain("never excavate deleted git history")
+    expect(localPrompt).not.toContain("openagents-desktop")
+  })
 })

@@ -491,7 +491,7 @@ export const registerHarnessPromptAndContextHooks = (
               if (includeWorkspaceDumps && cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
                 st.staticGitSnapshotSection = captureCacheStableGitSnapshot(st.cwd)
               }
-              if (!isScoutRole && !isLocalQwen && cfg.workspaceIndex && st.staticLandmarkSection === null) {
+              if (includeWorkspaceDumps && cfg.workspaceIndex && st.staticLandmarkSection === null) {
                 st.staticLandmarkSection = captureCacheStableWorkspaceLandmarks(
                   st.cwd,
                   options.indexDir ? { indexRootDir: options.indexDir } : undefined
@@ -581,6 +581,7 @@ export const registerHarnessPromptAndContextHooks = (
                       cwd: st.cwd,
                       modelIdentity,
                       contextTokens: active.contextTokens,
+                      landmarkSection: includeWorkspaceDumps ? (st.staticLandmarkSection ?? "") : "",
                       multiRepoSection: includeWorkspaceDumps ? (st.staticMultiRepoSection ?? "") : "",
                       gitSnapshotSection: includeWorkspaceDumps ? (st.staticGitSnapshotSection ?? "") : "",
                       pinnedContext: currentPinnedContext,

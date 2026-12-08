@@ -743,6 +743,32 @@ const compactLocalGitSnapshot = (raw: string, maxBytes: number): string => {
   return `${header}${sliced}`
 }
 
+const compactLocalLandmarks = (raw: string, maxBytes: number): string => {
+  const trimmed = raw.trim()
+  if (!trimmed || maxBytes < 48) return ""
+  const items = trimmed
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("- "))
+    .map((l) => l.slice(2).replace(/\s+\([^)]*\)\s*$/, "").trim())
+    .filter(Boolean)
+  if (items.length === 0) return ""
+  const header = "Landmarks: "
+  const avail = maxBytes - Buffer.byteLength(header, "utf8")
+  if (avail <= 16) return ""
+  const chosen: string[] = []
+  let used = 0
+  for (const item of items) {
+    const sep = chosen.length > 0 ? 2 : 0
+    const itemBytes = Buffer.byteLength(item, "utf8")
+    if (used + sep + itemBytes > avail) break
+    chosen.push(item)
+    used += sep + itemBytes
+  }
+  if (chosen.length === 0) return ""
+  return `${header}${chosen.join(", ")}`
+}
+
 const compactLocalMultiRepo = (raw: string, maxBytes: number): string => {
   const trimmed = raw.trim()
   if (!trimmed || maxBytes < 48) return ""
@@ -825,6 +851,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "- Read relevant lines with `read` before modifying any file unless exact lines are already provided in `<step_zero_briefing>`. Use `edit` for minimal targeted diffs and `write` for new files; rely on recent tool output without re-reading unchanged ranges.",
           "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
           "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
+          "- Inspect current tracked workspace files (`Landmarks:` / active directories) first; ignore untracked build leftovers and never excavate deleted git history (`git show <rev>:...`) unless the user explicitly asks about git history or retired code.",
           "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
           ...(isAgentQ
             ? [
@@ -874,13 +901,17 @@ export const buildCompactLocalCodingSystemPrompt = (
     tryPush(opts.activeMemorySection.trim(), 320)
   }
   if (ctxTokens > 16_384) {
+    if (opts.landmarkSection?.trim()) {
+      const compactLm = compactLocalLandmarks(opts.landmarkSection, Math.min(300, remainingBytes - 2))
+      if (compactLm) tryPush(compactLm, 300)
+    }
     if (opts.multiRepoSection?.trim()) {
       const compactRepo = compactLocalMultiRepo(opts.multiRepoSection, Math.min(220, remainingBytes - 2))
       if (compactRepo) tryPush(compactRepo, 220)
     }
     if (opts.gitSnapshotSection?.trim()) {
-      const compactGit = compactLocalGitSnapshot(opts.gitSnapshotSection, Math.min(280, remainingBytes - 2))
-      if (compactGit) tryPush(compactGit, 280)
+      const compactGit = compactLocalGitSnapshot(opts.gitSnapshotSection, Math.min(240, remainingBytes - 2))
+      if (compactGit) tryPush(compactGit, 240)
     }
     if (opts.terminalsDir?.trim()) {
       tryPush(`Terminals: ${opts.terminalsDir.trim()}`, 160)
@@ -943,6 +974,76 @@ export const discoverMultiRepoWorkspaceSection = (cwd: string): string => {
   }
 }
 
+const BUILD_GHOST_DIR_NAMES = new Set([
+  ".git",
+  "node_modules",
+  ".build",
+  "build",
+  "target",
+  "dist",
+  "out",
+  ".next",
+  ".turbo",
+  "coverage",
+  ".venv",
+  "venv",
+  ".cache",
+  "DerivedData",
+  "__pycache__"
+])
+
+/**
+ * Returns `true` when an untracked path in `git status --short` (`?? dir/`) is an empty
+ * or build-artifact-only ghost tree (e.g. leftover `apps/openagents-desktop/linux/build/`
+ * from a deleted directory) with zero real untracked source files (#14488).
+ */
+export const isUntrackedBuildArtifactGhost = (absPath: string, depth = 0): boolean => {
+  if (depth > 5) return false
+  try {
+    const base = path.basename(absPath)
+    if (BUILD_GHOST_DIR_NAMES.has(base)) return true
+    const st = fs.lstatSync(absPath)
+    if (st.isSymbolicLink() || st.isFile()) return false
+    if (!st.isDirectory()) return true
+    const entries = fs
+      .readdirSync(absPath, { withFileTypes: true })
+      .filter((e) => e.name !== ".DS_Store")
+    if (entries.length === 0) return true
+    if (entries.length > 32) return false
+    for (const ent of entries) {
+      if (BUILD_GHOST_DIR_NAMES.has(ent.name)) continue
+      if (!ent.isDirectory()) return false
+      if (!isUntrackedBuildArtifactGhost(path.join(absPath, ent.name), depth + 1)) {
+        return false
+      }
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+const filterUntrackedGhostStatusLines = (cwd: string, statusRaw: string): string => {
+  if (!statusRaw) return ""
+  const kept: string[] = []
+  for (const line of statusRaw.split(/\r?\n/)) {
+    if (!line.startsWith("?? ")) {
+      kept.push(line)
+      continue
+    }
+    let rel = line.slice(3).trim()
+    if (rel.startsWith('"') && rel.endsWith('"') && rel.length >= 2) {
+      rel = rel.slice(1, -1)
+    }
+    const cleanRel = rel.replace(/\/+$/, "")
+    if (cleanRel && isUntrackedBuildArtifactGhost(path.join(cwd, cleanRel))) {
+      continue
+    }
+    kept.push(line)
+  }
+  return kept.join("\n")
+}
+
 /**
  * Captures a one-time, cache-stable git snapshot at session start so the model never wastes
  * Turn 1 running `git status && git log`. Never acquire optional git locks; bounded 1200ms timeout.
@@ -965,7 +1066,7 @@ export const captureCacheStableGitSnapshot = (cwd: string): string => {
   }
   const branch = runGit(["rev-parse", "--abbrev-ref", "HEAD"])
   if (!branch) return ""
-  const statusRaw = runGit(["status", "--short"])
+  const statusRaw = filterUntrackedGhostStatusLines(cwd, runGit(["status", "--short"]))
   const status = statusRaw.length > 1024 ? `${statusRaw.slice(0, 1024)}\n... (truncated)` : statusRaw
   const logRaw = runGit(["log", "--oneline", "-n", "5"])
   const parts: Array<string> = [
@@ -1045,6 +1146,7 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
       "- Think concisely and iterate from real execution: apply your concrete edits early and run targeted build/test checks right after editing so real execution exposes edge cases quickly.",
       "- Always read a file before using `edit` on it. Keep each edit hunk minimal and surgical.",
       "- Never re-read unchanged file ranges or repeat identical grep/glob/git queries already in context. Chain dependent build/test checks with `&&` in one shell call.",
+      "- Inspect active tracked workspace files (`# Workspace Structural Map`) first; ignore untracked build leftovers and never excavate deleted files from git history (`git show <rev>:...`) unless the user explicitly asks about git history or retired code.",
       "- Thorough verification before stopping: after your final edit, run the test suite against the current files on disk, audit every explicit requirement and downstream consumer, clean up any temporary files, and report ONLY verified tool results.",
       ...(isCloudSandbox
         ? [
