@@ -1,0 +1,132 @@
+// #authority Cloud Agent Session Action Bus: Reply-Point Forking, CAS Waiting Queue & 768 KiB History Pagination (#14527).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-session-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-session-policy.coax --changed origin/main
+#authority;
+
+SESSION_LANE_UP_NOW :: 1;
+SESSION_LANE_UP_NEXT :: 2;
+
+SESSION_QUEUE_MAX_ITEMS :: 32;
+SESSION_MSG_MAX_BYTES :: 65536;
+SESSION_FORK_MAX_DEPTH :: 64;
+SESSION_HISTORY_PAGE_MAX_BYTES :: 786432;
+SESSION_HISTORY_MAX_LIMIT :: 500;
+
+SESSION_ADMIT_OK :: 0;
+SESSION_ERR_CAS_CONFLICT :: 1;
+SESSION_ERR_BAD_LANE :: 2;
+SESSION_ERR_QUEUE_FULL :: 3;
+SESSION_ERR_BAD_MSG_SIZE :: 4;
+SESSION_ERR_BAD_INDEX :: 5;
+SESSION_ERR_BAD_FORK_SEQ :: 6;
+SESSION_ERR_FORK_DEPTH :: 7;
+SESSION_ERR_BAD_LIMIT :: 8;
+
+session_cas_waiting_admit :: (has_expected: bool, expected_rev: int, current_rev: int) -> int #effects(all) {
+  if !has_expected { return SESSION_ADMIT_OK; }
+  if expected_rev < 0 || expected_rev != current_rev {
+    return SESSION_ERR_CAS_CONFLICT;
+  }
+  return SESSION_ADMIT_OK;
+}
+
+session_lane_valid :: (lane_code: int) -> bool #effects(all) {
+  return lane_code == SESSION_LANE_UP_NOW || lane_code == SESSION_LANE_UP_NEXT;
+}
+
+session_waiting_enqueue_admit :: (
+  has_expected: bool,
+  expected_rev: int,
+  current_rev: int,
+  lane_code: int,
+  total_queued: int,
+  msg_bytes: int
+) -> int #effects(all) {
+  if !session_lane_valid(lane_code) { return SESSION_ERR_BAD_LANE; }
+  if msg_bytes < 1 || msg_bytes > SESSION_MSG_MAX_BYTES { return SESSION_ERR_BAD_MSG_SIZE; }
+  cas := session_cas_waiting_admit(has_expected, expected_rev, current_rev);
+  if cas != SESSION_ADMIT_OK { return cas; }
+  if total_queued >= SESSION_QUEUE_MAX_ITEMS { return SESSION_ERR_QUEUE_FULL; }
+  return SESSION_ADMIT_OK;
+}
+
+session_waiting_move_admit :: (
+  expected_rev: int,
+  current_rev: int,
+  target_lane_code: int,
+  target_index: int,
+  target_lane_len_after_remove: int
+) -> int #effects(all) {
+  if !session_lane_valid(target_lane_code) { return SESSION_ERR_BAD_LANE; }
+  if expected_rev < 0 || expected_rev != current_rev { return SESSION_ERR_CAS_CONFLICT; }
+  if target_index < 0 || target_index > target_lane_len_after_remove { return SESSION_ERR_BAD_INDEX; }
+  return SESSION_ADMIT_OK;
+}
+
+session_fork_admit :: (reply_seq: int, current_event_count: int, parent_fork_depth: int) -> int #effects(all) {
+  if reply_seq < 0 || reply_seq > current_event_count { return SESSION_ERR_BAD_FORK_SEQ; }
+  if parent_fork_depth < 0 || parent_fork_depth >= SESSION_FORK_MAX_DEPTH { return SESSION_ERR_FORK_DEPTH; }
+  return SESSION_ADMIT_OK;
+}
+
+session_history_limit_admit :: (limit: int) -> int #effects(all) {
+  if limit < 1 || limit > SESSION_HISTORY_MAX_LIMIT { return SESSION_ERR_BAD_LIMIT; }
+  return SESSION_ADMIT_OK;
+}
+
+session_history_item_fits :: (used_bytes: int, item_bytes: int, admitted_count: int) -> bool #effects(all) {
+  if admitted_count == 0 { return true; }
+  if item_bytes < 0 { return false; }
+  return used_bytes + item_bytes <= SESSION_HISTORY_PAGE_MAX_BYTES;
+}
+
+#test "CAS waiting queue lanes, index bounds, and capacity limits" {
+  #assert session_cas_waiting_admit(false, -1, 5) == SESSION_ADMIT_OK;
+  #assert session_cas_waiting_admit(true, 0, 0) == SESSION_ADMIT_OK;
+  #assert session_cas_waiting_admit(true, 5, 5) == SESSION_ADMIT_OK;
+  #assert session_cas_waiting_admit(true, -1, -1) == SESSION_ERR_CAS_CONFLICT;
+  #assert session_cas_waiting_admit(true, 4, 5) == SESSION_ERR_CAS_CONFLICT;
+
+  #assert session_lane_valid(SESSION_LANE_UP_NOW);
+  #assert session_lane_valid(SESSION_LANE_UP_NEXT);
+  #assert !session_lane_valid(0);
+  #assert !session_lane_valid(3);
+
+  #assert session_waiting_enqueue_admit(false, 0, 0, SESSION_LANE_UP_NOW, 0, 1) == SESSION_ADMIT_OK;
+  #assert session_waiting_enqueue_admit(true, 3, 3, SESSION_LANE_UP_NEXT, 31, 65536) == SESSION_ADMIT_OK;
+  #assert session_waiting_enqueue_admit(false, 0, 0, 0, 0, 10) == SESSION_ERR_BAD_LANE;
+  #assert session_waiting_enqueue_admit(false, 0, 0, SESSION_LANE_UP_NOW, 0, 0) == SESSION_ERR_BAD_MSG_SIZE;
+  #assert session_waiting_enqueue_admit(false, 0, 0, SESSION_LANE_UP_NOW, 0, 65537) == SESSION_ERR_BAD_MSG_SIZE;
+  #assert session_waiting_enqueue_admit(true, 2, 3, SESSION_LANE_UP_NOW, 0, 10) == SESSION_ERR_CAS_CONFLICT;
+  #assert session_waiting_enqueue_admit(false, 0, 0, SESSION_LANE_UP_NOW, 32, 10) == SESSION_ERR_QUEUE_FULL;
+  #assert session_waiting_enqueue_admit(false, 0, 0, SESSION_LANE_UP_NOW, 33, 10) == SESSION_ERR_QUEUE_FULL;
+
+  #assert session_waiting_move_admit(0, 0, SESSION_LANE_UP_NOW, 0, 0) == SESSION_ADMIT_OK;
+  #assert session_waiting_move_admit(4, 4, SESSION_LANE_UP_NEXT, 3, 3) == SESSION_ADMIT_OK;
+  #assert session_waiting_move_admit(4, 4, 3, 0, 3) == SESSION_ERR_BAD_LANE;
+  #assert session_waiting_move_admit(-1, -1, SESSION_LANE_UP_NOW, 0, 3) == SESSION_ERR_CAS_CONFLICT;
+  #assert session_waiting_move_admit(3, 4, SESSION_LANE_UP_NOW, 0, 3) == SESSION_ERR_CAS_CONFLICT;
+  #assert session_waiting_move_admit(4, 4, SESSION_LANE_UP_NOW, -1, 3) == SESSION_ERR_BAD_INDEX;
+  #assert session_waiting_move_admit(4, 4, SESSION_LANE_UP_NOW, 4, 3) == SESSION_ERR_BAD_INDEX;
+}
+
+#test "reply_seq fork admission and 768 KiB history page budget" {
+  #assert session_fork_admit(0, 0, 0) == SESSION_ADMIT_OK;
+  #assert session_fork_admit(10, 10, 63) == SESSION_ADMIT_OK;
+  #assert session_fork_admit(-1, 10, 0) == SESSION_ERR_BAD_FORK_SEQ;
+  #assert session_fork_admit(11, 10, 0) == SESSION_ERR_BAD_FORK_SEQ;
+  #assert session_fork_admit(5, 10, -1) == SESSION_ERR_FORK_DEPTH;
+  #assert session_fork_admit(5, 10, 64) == SESSION_ERR_FORK_DEPTH;
+  #assert session_fork_admit(5, 10, 65) == SESSION_ERR_FORK_DEPTH;
+
+  #assert session_history_limit_admit(1) == SESSION_ADMIT_OK;
+  #assert session_history_limit_admit(500) == SESSION_ADMIT_OK;
+  #assert session_history_limit_admit(0) == SESSION_ERR_BAD_LIMIT;
+  #assert session_history_limit_admit(501) == SESSION_ERR_BAD_LIMIT;
+
+  #assert session_history_item_fits(0, 900000, 0);
+  #assert session_history_item_fits(786432, 0, 1);
+  #assert session_history_item_fits(786400, 32, 1);
+  #assert !session_history_item_fits(786400, 33, 1);
+  #assert !session_history_item_fits(100, -1, 1);
+}

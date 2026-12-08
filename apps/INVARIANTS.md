@@ -296,11 +296,18 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   `docs_preflight_and_sync` short-circuits in `0` LLM calls on unchanged tree hashes, stages
   lease-fenced `/workspace/docs/...` updates on clean drift, and escalates ambiguous/book-check
   failures via `InteractionService`.
+- **Cloud Agent Session Action Bus (`openagents.agent_session.*`, `#14527`).**
+  `#authority` `workspace-session-policy.coax` enforces CAS `expected_waiting_revision` (`409`
+  `revision_conflict`) across two-lane waiting queues (`up_now` priority steering vs `up_next`
+  follow-ups, `<= 32` items), reply-point conversation branching (`fork` at `reply_seq`, depth
+  `<= 64`) without mutating parent turns, `<= 768 KiB` (`786,432` bytes) history pages with exact
+  `omitted_updates` accounting, `protected` holdout `404` invisibility, and USD spend-cutoff
+  preflight on `agent_session.send`.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
 `runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
 `runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax`,
 `runtime/cloud/workspace-website-policy.coax`, `runtime/cloud/workspace-knowledge-telemetry-policy.coax`,
-`runtime/cloud/dogfood-refinery-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts`.
+`runtime/cloud/dogfood-refinery-policy.coax`, `runtime/cloud/workspace-session-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts`.

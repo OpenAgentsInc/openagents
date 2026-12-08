@@ -1263,7 +1263,14 @@ export const buildConvexSessionEventStoreApi = (
 
         let eventsToCopy = allEvents
         let turnsToCopy = allTurns
-        if (resolvedTurnId) {
+        if (opts?.replySeq !== undefined) {
+          const clampedSeq = Math.max(0, Math.min(allEvents.length, Math.trunc(opts.replySeq)))
+          eventsToCopy = allEvents.slice(0, clampedSeq)
+          const keptTurnIds = new Set(eventsToCopy.map((e) => e.turn))
+          turnsToCopy = allTurns.filter((t) => keptTurnIds.has(t.id))
+          resolvedTurnId =
+            eventsToCopy.length > 0 ? eventsToCopy[eventsToCopy.length - 1]!.turn : null
+        } else if (resolvedTurnId) {
           let lastIdx = -1
           for (let i = 0; i < allEvents.length; i += 1) {
             if (allEvents[i]!.turn === resolvedTurnId) lastIdx = i

@@ -1486,7 +1486,14 @@ export class SessionEventStore extends Context.Service<
 
             let turnsToCopy = allTurns
             let eventsToCopy = allEvents
-            if (resolvedTurnId) {
+            if (opts?.replySeq !== undefined) {
+              const clampedSeq = Math.max(0, Math.min(allEvents.length, Math.trunc(opts.replySeq)))
+              eventsToCopy = allEvents.slice(0, clampedSeq)
+              const keptTurns = new Set(eventsToCopy.map((ev) => ev.turn))
+              turnsToCopy = allTurns.filter((t) => keptTurns.has(t.id))
+              resolvedTurnId =
+                eventsToCopy.length > 0 ? eventsToCopy[eventsToCopy.length - 1]!.turn : null
+            } else if (resolvedTurnId) {
               const matchedTurn = allTurns.find((t) => t.id === resolvedTurnId)
               if (matchedTurn) {
                 turnsToCopy = allTurns.filter((t) => t.ordinal <= matchedTurn.ordinal)

@@ -211,6 +211,7 @@ export const syncTurnStateFromEvent = (
 export interface ForkConversationOptions {
   readonly turnId?: string | undefined
   readonly messageId?: string | undefined
+  readonly replySeq?: number | undefined
   readonly title?: string | undefined
   readonly newConversationId?: string | undefined
 }
