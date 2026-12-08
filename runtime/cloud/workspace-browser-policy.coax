@@ -1,0 +1,151 @@
+// #authority Batched Cloud Browser Execution, Single-Writer Profile Leases & Recorded Replay Policy (#14533).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-browser-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-browser-policy.coax --changed origin/main
+#authority;
+
+BROWSER_MIN_LEASE_TTL_MS :: 5000;
+BROWSER_MAX_LEASE_TTL_MS :: 900000;
+BROWSER_MAX_BATCH_STEPS :: 50;
+BROWSER_MAX_SELECTOR_LEN :: 512;
+
+BROWSER_LEASE_GRANT_NEW :: 0;
+BROWSER_LEASE_RENEW_HOLDER :: 1;
+BROWSER_LEASE_REJECT_IN_USE :: 2;
+BROWSER_LEASE_REJECT_BAD_TTL :: 3;
+
+BROWSER_STEP_ADMIT :: 0;
+BROWSER_STEP_REJECT_BATCH_BOUNDS :: 1;
+BROWSER_STEP_REJECT_PASSWORD :: 2;
+BROWSER_STEP_REJECT_BAD_TARGET :: 3;
+BROWSER_STEP_PAUSE_APPROVAL :: 4;
+
+BROWSER_REPLAY_OK :: 0;
+BROWSER_REPLAY_ORIGIN_REDIRECT_BLOCKED :: 1;
+BROWSER_REPLAY_DOM_DRIFT_DETECTED :: 2;
+
+browser_admit_lease :: (
+  has_active_lease: bool,
+  lease_expires_at_ms: int,
+  now_ms: int,
+  same_holder: bool,
+  requested_ttl_ms: int
+) -> int #effects(all) {
+  if requested_ttl_ms < BROWSER_MIN_LEASE_TTL_MS || requested_ttl_ms > BROWSER_MAX_LEASE_TTL_MS {
+    return BROWSER_LEASE_REJECT_BAD_TTL;
+  }
+  if !has_active_lease || now_ms >= lease_expires_at_ms {
+    return BROWSER_LEASE_GRANT_NEW;
+  }
+  if same_holder {
+    return BROWSER_LEASE_RENEW_HOLDER;
+  }
+  return BROWSER_LEASE_REJECT_IN_USE;
+}
+
+browser_is_valid_elem_ref :: (s: string) -> bool #effects(all) {
+  if s.count < 2 || s.count > 7 {
+    return false;
+  }
+  if s[0] != 101 {
+    return false;
+  }
+  if s[1] < 49 || s[1] > 57 {
+    return false;
+  }
+  for i: 2..<s.count {
+    c := s[i];
+    if c < 48 || c > 57 {
+      return false;
+    }
+  }
+  return true;
+}
+
+browser_admit_batch_step :: (
+  batch_len: int,
+  step_needs_target: bool,
+  has_valid_elem_ref: bool,
+  selector_len: int,
+  is_password_field: bool,
+  is_write_risk: bool,
+  has_step_approval: bool
+) -> int #effects(all) {
+  if batch_len < 1 || batch_len > BROWSER_MAX_BATCH_STEPS {
+    return BROWSER_STEP_REJECT_BATCH_BOUNDS;
+  }
+  if is_password_field {
+    return BROWSER_STEP_REJECT_PASSWORD;
+  }
+  if step_needs_target && !has_valid_elem_ref && (selector_len < 1 || selector_len > BROWSER_MAX_SELECTOR_LEN) {
+    return BROWSER_STEP_REJECT_BAD_TARGET;
+  }
+  if is_write_risk && !has_step_approval {
+    return BROWSER_STEP_PAUSE_APPROVAL;
+  }
+  return BROWSER_STEP_ADMIT;
+}
+
+browser_verify_replay_drift :: (
+  origin_matches: bool,
+  required_landmarks: int,
+  matched_landmarks: int,
+  min_extracted_rows: int,
+  actual_extracted_rows: int
+) -> int #effects(all) {
+  if !origin_matches {
+    return BROWSER_REPLAY_ORIGIN_REDIRECT_BLOCKED;
+  }
+  if matched_landmarks < required_landmarks || actual_extracted_rows < min_extracted_rows {
+    return BROWSER_REPLAY_DOM_DRIFT_DETECTED;
+  }
+  return BROWSER_REPLAY_OK;
+}
+
+#test "Single-writer profile lease TTL bounds, expiry reclaim, renewal, and 409 conflict" {
+  #assert browser_admit_lease(false, 0, 1000, false, 4999) == BROWSER_LEASE_REJECT_BAD_TTL;
+  #assert browser_admit_lease(false, 0, 1000, false, 900001) == BROWSER_LEASE_REJECT_BAD_TTL;
+
+  #assert browser_admit_lease(false, 99999, 1000, false, 5000) == BROWSER_LEASE_GRANT_NEW;
+  #assert browser_admit_lease(true, 1000, 1000, false, 900000) == BROWSER_LEASE_GRANT_NEW;
+  #assert browser_admit_lease(true, 1000, 1001, true, 60000) == BROWSER_LEASE_GRANT_NEW;
+
+  #assert browser_admit_lease(true, 2000, 1999, true, 60000) == BROWSER_LEASE_RENEW_HOLDER;
+  #assert browser_admit_lease(true, 2000, 1999, false, 60000) == BROWSER_LEASE_REJECT_IN_USE;
+}
+
+#test "Element eN ref syntax, 1..50 batch bounds, password rejection, write approval halt, and DOM drift gate" {
+  #assert browser_is_valid_elem_ref("e1");
+  #assert browser_is_valid_elem_ref("e9");
+  #assert browser_is_valid_elem_ref("e109450");
+  #assert !browser_is_valid_elem_ref("");
+  #assert !browser_is_valid_elem_ref("e");
+  #assert !browser_is_valid_elem_ref("e0");
+  #assert !browser_is_valid_elem_ref("e01");
+  #assert !browser_is_valid_elem_ref("e:");
+  #assert !browser_is_valid_elem_ref("f1");
+  #assert !browser_is_valid_elem_ref("e1a");
+  #assert !browser_is_valid_elem_ref("e1/");
+  #assert !browser_is_valid_elem_ref("e1:");
+  #assert !browser_is_valid_elem_ref("e1234567");
+
+  #assert browser_admit_batch_step(0, false, false, 0, false, false, false) == BROWSER_STEP_REJECT_BATCH_BOUNDS;
+  #assert browser_admit_batch_step(51, false, false, 0, false, false, false) == BROWSER_STEP_REJECT_BATCH_BOUNDS;
+  #assert browser_admit_batch_step(1, false, false, 0, true, false, true) == BROWSER_STEP_REJECT_PASSWORD;
+  #assert browser_admit_batch_step(50, false, false, 0, false, false, false) == BROWSER_STEP_ADMIT;
+
+  #assert browser_admit_batch_step(5, true, true, 0, false, false, false) == BROWSER_STEP_ADMIT;
+  #assert browser_admit_batch_step(5, true, false, 1, false, false, false) == BROWSER_STEP_ADMIT;
+  #assert browser_admit_batch_step(5, true, false, 512, false, false, false) == BROWSER_STEP_ADMIT;
+  #assert browser_admit_batch_step(5, true, false, 0, false, false, false) == BROWSER_STEP_REJECT_BAD_TARGET;
+  #assert browser_admit_batch_step(5, true, false, -1, false, false, false) == BROWSER_STEP_REJECT_BAD_TARGET;
+  #assert browser_admit_batch_step(5, true, false, 513, false, false, false) == BROWSER_STEP_REJECT_BAD_TARGET;
+
+  #assert browser_admit_batch_step(5, true, true, 0, false, true, false) == BROWSER_STEP_PAUSE_APPROVAL;
+  #assert browser_admit_batch_step(5, true, true, 0, false, true, true) == BROWSER_STEP_ADMIT;
+
+  #assert browser_verify_replay_drift(false, 0, 0, 0, 0) == BROWSER_REPLAY_ORIGIN_REDIRECT_BLOCKED;
+  #assert browser_verify_replay_drift(true, 3, 2, 1, 5) == BROWSER_REPLAY_DOM_DRIFT_DETECTED;
+  #assert browser_verify_replay_drift(true, 3, 3, 2, 1) == BROWSER_REPLAY_DOM_DRIFT_DETECTED;
+  #assert browser_verify_replay_drift(true, 3, 3, 2, 2) == BROWSER_REPLAY_OK;
+  #assert browser_verify_replay_drift(true, 3, 4, 2, 5) == BROWSER_REPLAY_OK;
+}

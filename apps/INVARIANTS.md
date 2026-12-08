@@ -336,6 +336,12 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   `escalate_human` via `InteractionService`), SQL `feedback_clusters` rollups, and lease-fenced +
   `expected_revision` CAS distillation of verified resolved threads into
   `/workspace/docs/SUPPORT_PLAYBOOK.md` (`system:support-ops`).
+- **Batched Cloud Browser Execution, Single-Writer Profile Leases & Recorded Replay (`openagents.browser.*`, `#14533`).**
+  `#authority` `workspace-browser-policy.coax` enforces single-writer profile leases (`5,000..900,000`
+  ms TTL, `409 profile_in_use` on concurrent contenders), `1..50`-step `eN`-referenced batches with
+  zero-password rejection (`422 password_field_rejected`) and exact `paused_at_index` `ApprovalCard`
+  halts before unapproved `write` steps, and `$0.00` zero-LLM `record_recipe` / `replay_recipe`
+  execution with `422 dom_drift_detected` + `browser.dom_drift` event emission on landmark drift.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/sdk-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
@@ -344,5 +350,6 @@ Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/
 `runtime/cloud/workspace-website-policy.coax`, `runtime/cloud/workspace-knowledge-telemetry-policy.coax`,
 `runtime/cloud/dogfood-refinery-policy.coax`, `runtime/cloud/workspace-session-policy.coax`,
 `runtime/cloud/workspace-mcp-proxy-policy.coax`, `runtime/cloud/workspace-arch-and-skills-policy.coax`,
-`runtime/cloud/dogfood-reliability-policy.coax`, `runtime/cloud/dogfood-support-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts src/tests/WorkspaceArchAndSkillsFoundation.test.ts src/tests/DogfoodReliabilityFoundation.test.ts src/tests/DogfoodSupportOpsFoundation.test.ts`.
+`runtime/cloud/dogfood-reliability-policy.coax`, `runtime/cloud/dogfood-support-policy.coax`,
+`runtime/cloud/workspace-browser-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts src/tests/WorkspaceArchAndSkillsFoundation.test.ts src/tests/DogfoodReliabilityFoundation.test.ts src/tests/DogfoodSupportOpsFoundation.test.ts src/tests/WorkspaceBrowserFoundation.test.ts`.

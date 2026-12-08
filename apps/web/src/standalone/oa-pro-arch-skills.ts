@@ -8,7 +8,23 @@ import {
   type SkillSyncForceMode
 } from "@openagentsinc/shared/workspace-arch-skills.ts"
 import { isRecord, parseJsonSafe } from "./env-utils.ts"
-import type { FetchLike, OaProRuntimeOptions, ProAuthConfig } from "./oa-pro.ts"
+
+export type EnvMap = Readonly<Record<string, string | undefined>>
+export type FetchLike = typeof fetch
+
+export interface OaProRuntimeOptions {
+  readonly env?: EnvMap | undefined
+  readonly envFile?: string | undefined
+  readonly cwd?: string | undefined
+  readonly fetchImpl?: FetchLike | undefined
+  readonly stdout?: ((text: string) => void) | undefined
+  readonly stderr?: ((text: string) => void) | undefined
+}
+
+export interface ProAuthConfig {
+  readonly origin: string
+  readonly headers: Readonly<Record<string, string>>
+}
 
 export interface ParsedCliFlags {
   readonly bools: ReadonlySet<string>
