@@ -819,11 +819,6 @@
   transition: border-color 140ms ease;
 }
 
-/* Desktop quiet_empty header: omit heavy bottom divider on clean empty chats */
-[data-slot="workspace-header"][data-quiet="true"] {
-  border-bottom-color: transparent;
-}
-
 /* Mobile drawer backdrop & mobile-only buttons (hidden on desktop) */
 [data-slot="sidebar-backdrop"],
 [data-slot="sidebar-icon-btn"][data-mobile-only="true"] {

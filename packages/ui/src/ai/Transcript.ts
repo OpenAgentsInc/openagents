@@ -116,7 +116,6 @@ export const renderTranscript = <Msg>(
       tabindex: "-1"
     })
     .children(
-      h.div.attrs({ "data-slot": "transcript-fade-top", "aria-hidden": "true" }),
       AssistantSelectionToolbar(h, {
         key: "assistant-selection-toolbar",
         props: {}

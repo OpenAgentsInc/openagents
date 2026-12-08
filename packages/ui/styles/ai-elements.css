@@ -646,16 +646,6 @@
   overflow: hidden;
 }
 
-[data-slot="transcript-fade-top"] {
-  pointer-events: none;
-  position: absolute;
-  inset-inline: 0;
-  top: 0;
-  z-index: 10;
-  height: 18px;
-  background: linear-gradient(to bottom, var(--oa-frame-bg, var(--color-surface)), transparent);
-}
-
 /* Monochrome inline find-in-thread <mark> highlights */
 mark.oa-find-mark {
   border-radius: var(--oa-radius-control);

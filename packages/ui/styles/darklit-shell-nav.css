@@ -398,7 +398,8 @@
     width: 100%;
     min-height: 44px;
     padding: 0 8px 0 12px;
-    border-bottom: 0;
+    /* The same hairline as the sidebars' edges. */
+    border-bottom: var(--oa-thin-pixel, 1px) solid var(--oa-border-divider);
     background-color: var(--oa-void);
     font-family: var(--font-sans);
     color: var(--oa-ink-primary);
