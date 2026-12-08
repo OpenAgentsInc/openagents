@@ -18,6 +18,11 @@ import {
 } from "@openagentsinc/shared/workload-governance.ts"
 import type { ActionCallerContext } from "./actionInvokeTypes.ts"
 import type { ActionInvokeServiceApi } from "./ActionInvokeService.ts"
+import {
+  PersistedMap,
+  PersistedSet,
+  type SubstratePersistenceAdapter
+} from "./substrateSqliteStore.ts"
 
 export interface StoredCredentialDoc {
   readonly credentialId: string
@@ -186,14 +191,39 @@ export const toPublicAccessRequest = (doc: StoredAccessRequestDoc): AccessReques
   }
 }
 
-export const makeWorkloadGovernanceStore = (actionInvoke: ActionInvokeServiceApi) => {
-  const serviceAccounts = new Map<string, ServiceAccountRecord & { status: "active" | "revoked" }>()
-  const credentials = new Map<string, StoredCredentialDoc>()
-  const forbidPolicies = new Map<string, ForbidPolicyRule>()
-  const protectedOwnerGrants = new Set<string>()
-  const approvalProfiles = new Map<string, StoredApprovalProfileDoc>()
-  const savedEvaluations = new Map<string, StoredEvaluationDoc>()
-  const accessRequests = new Map<string, StoredAccessRequestDoc>()
+export const makeWorkloadGovernanceStore = (
+  actionInvoke: ActionInvokeServiceApi,
+  persistence?: SubstratePersistenceAdapter | undefined
+) => {
+  const persist = persistence ?? actionInvoke.persistence
+  const serviceAccounts = new PersistedMap<ServiceAccountRecord & { status: "active" | "revoked" }>(
+    persist,
+    "workload.service_accounts"
+  )
+  const credentials = new PersistedMap<StoredCredentialDoc>(persist, "workload.credentials")
+  const forbidPolicies = new PersistedMap<ForbidPolicyRule>(persist, "workload.forbid_policies")
+  const protectedOwnerGrants = new PersistedSet(persist, "workload.protected_grants")
+  const approvalProfiles = new PersistedMap<StoredApprovalProfileDoc>(
+    persist,
+    "workload.approval_profiles"
+  )
+  const savedEvaluations = new PersistedMap<StoredEvaluationDoc>(persist, "workload.evaluations")
+  const accessRequests = new PersistedMap<StoredAccessRequestDoc>(
+    persist,
+    "workload.access_requests",
+    {
+      serialize: (doc) => ({
+        ...doc,
+        votes: Object.fromEntries(doc.votes.entries())
+      }),
+      deserialize: (raw: any): StoredAccessRequestDoc => ({
+        ...raw,
+        votes: new Map(
+          raw?.votes && typeof raw.votes === "object" ? Object.entries(raw.votes) : []
+        )
+      })
+    }
+  )
 
   const resolveCollaboratorSync = (
     rawBearerToken: string,

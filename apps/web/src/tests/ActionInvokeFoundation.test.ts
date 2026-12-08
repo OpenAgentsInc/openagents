@@ -75,7 +75,7 @@ describe("Foundation 1 (#14467): Uniform Action Bus, Catalog Export & Cross-Reso
       id: "res_agent_alpha",
       resourceType: "agent",
       scope: "team",
-      scopeId: "team_zo_parity",
+      scopeId: "team_autonomous_ops",
       displayName: "Release Refinery Agent",
       visibility: "workspace",
       ownerAccountId: "acct_alice",
@@ -217,7 +217,7 @@ describe("Foundation 1 (#14467): Uniform Action Bus, Catalog Export & Cross-Reso
         body: JSON.stringify({
           action: "openagents.tag.assign",
           scope: "team",
-          scope_id: "team_zo_parity",
+          scope_id: "team_autonomous_ops",
           input: {
             tag: "software-factory",
             targets: [
@@ -242,7 +242,7 @@ describe("Foundation 1 (#14467): Uniform Action Bus, Catalog Export & Cross-Reso
         body: JSON.stringify({
           action: "openagents.tag.rename",
           scope: "team",
-          scope_id: "team_zo_parity",
+          scope_id: "team_autonomous_ops",
           input: {
             tag_id: assignJson.result.tag.tag_id,
             new_name: "release-factory",
@@ -258,7 +258,7 @@ describe("Foundation 1 (#14467): Uniform Action Bus, Catalog Export & Cross-Reso
       expect(staleErr.error.details.current_revision).toBe(assignJson.result.tag.revision)
 
       // 4. Cacheable GET /api/v1/invoke/:scope/:scopeId/v1/:action -> ETag + 304 Not Modified
-      const getItemsUrl = `${origin}/api/v1/invoke/team/team_zo_parity/v1/openagents.tag.items?input=${encodeURIComponent(
+      const getItemsUrl = `${origin}/api/v1/invoke/team/team_autonomous_ops/v1/openagents.tag.items?input=${encodeURIComponent(
         JSON.stringify({ tag: "software-factory" })
       )}`
       const get1 = await fetch(getItemsUrl, { headers: { authorization: `Bearer ${token}` } })
@@ -277,14 +277,14 @@ describe("Foundation 1 (#14467): Uniform Action Bus, Catalog Export & Cross-Reso
 
       // Mutating action over GET fails closed with 405 method_not_allowed
       const badMutateGet = await fetch(
-        `${origin}/api/v1/invoke/team/team_zo_parity/v1/openagents.tag.assign`,
+        `${origin}/api/v1/invoke/team/team_autonomous_ops/v1/openagents.tag.assign`,
         { headers: { authorization: `Bearer ${token}` } }
       )
       expect(badMutateGet.status).toBe(405)
 
       // 5. Row-level view vs read redaction
       const fullReadRes = await fetch(
-        `${origin}/api/v1/invoke/team/team_zo_parity/v1/openagents.workspace.list_resources_redacted`,
+        `${origin}/api/v1/invoke/team/team_autonomous_ops/v1/openagents.workspace.list_resources_redacted`,
         { headers: { authorization: `Bearer ${token}` } }
       )
       expect(fullReadRes.status).toBe(200)
@@ -314,7 +314,7 @@ describe("Foundation 1 (#14467): Uniform Action Bus, Catalog Export & Cross-Reso
             tool: tagOfTool!,
             arguments: {
               scope: "team",
-              scope_id: "team_zo_parity",
+              scope_id: "team_autonomous_ops",
               resource_type: "agent",
               resource_id: "res_agent_alpha"
             }

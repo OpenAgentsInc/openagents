@@ -15,6 +15,7 @@ import {
   encryptProviderSecret,
   type ProviderVaultKeyRing
 } from "./ProviderVaultCrypto.ts"
+import { PersistedMap, type SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
 
 export interface StoredEventDefinition {
   readonly eventType: string
@@ -44,7 +45,7 @@ export interface StoredSubscriptionDoc {
   readonly scopeId: string
   readonly eventType: string
   filter: EventFilterPredicate | null
-  readonly targetKind: "workflow" | "conversation"
+  readonly targetKind: "workflow" | "conversation" | "function"
   readonly targetId: string
   readonly sessionPolicy: "new" | "fixed" | "per_conversation"
   active: boolean
@@ -161,18 +162,77 @@ export const interpolateWorkflowValue = (
   return template
 }
 
-export const makeAutonomousSubstrateStore = (keyRing?: ProviderVaultKeyRing) => {
-  const ring = keyRing ?? buildProviderVaultKeyRingFromEnv()
+export const makeAutonomousSubstrateStore = (opts?: {
+  readonly keyRing?: ProviderVaultKeyRing | undefined
+  readonly persistence?: SubstratePersistenceAdapter | undefined
+}) => {
+  const ring = opts?.keyRing ?? buildProviderVaultKeyRingFromEnv()
+  const persist = opts?.persistence
 
-  const events = new Map<string, StoredEventDefinition>()
-  const occurrences = new Map<string, StoredEventOccurrence>()
-  const eventIdempotency = new Map<string, { readonly payloadHash: string; readonly occurrenceId: string; readonly expiresAtMs: number }>()
-  const subscriptions = new Map<string, StoredSubscriptionDoc>()
-  const workflows = new Map<string, StoredWorkflowDoc>()
-  const workflowRuns = new Map<string, StoredWorkflowRunDoc>()
-  const cutoffConfigs = new Map<string, StoredCutoffConfig>()
-  const tagSpendMicros = new Map<string, number>()
-  const egressRules = new Map<string, StoredSealedEgressRule>()
+  const events = new PersistedMap<StoredEventDefinition>(persist, "substrate.events")
+  const occurrences = new PersistedMap<StoredEventOccurrence>(persist, "substrate.occurrences")
+  const eventIdempotency = new PersistedMap<{
+    readonly payloadHash: string
+    readonly occurrenceId: string
+    readonly expiresAtMs: number
+  }>(persist, "substrate.event_idempotency")
+  const subscriptions = new PersistedMap<StoredSubscriptionDoc>(
+    persist,
+    "substrate.subscriptions",
+    {
+      serialize: (s) => ({
+        ...s,
+        conversationSessions: Object.fromEntries(s.conversationSessions.entries())
+      }),
+      deserialize: (raw: any): StoredSubscriptionDoc => ({
+        ...raw,
+        conversationSessions: new Map(
+          raw?.conversationSessions && typeof raw.conversationSessions === "object"
+            ? Object.entries(raw.conversationSessions)
+            : []
+        )
+      })
+    }
+  )
+  const workflows = new PersistedMap<StoredWorkflowDoc>(persist, "substrate.workflows", {
+    serialize: (w) => ({
+      ...w,
+      revisions: Array.from(w.revisions.entries())
+    }),
+    deserialize: (raw: any): StoredWorkflowDoc => ({
+      ...raw,
+      revisions: new Map(
+        Array.isArray(raw?.revisions)
+          ? raw.revisions.map(([rev, doc]: [number, StoredWorkflowRevision]) => [Number(rev), doc])
+          : []
+      )
+    })
+  })
+  const workflowRuns = new PersistedMap<StoredWorkflowRunDoc>(persist, "substrate.workflow_runs")
+  const cutoffConfigs = new PersistedMap<StoredCutoffConfig>(
+    persist,
+    "substrate.cutoff_configs",
+    {
+      serialize: (c) => ({
+        ...c,
+        consecutiveFailuresByLane: Object.fromEntries(c.consecutiveFailuresByLane.entries())
+      }),
+      deserialize: (raw: any): StoredCutoffConfig => ({
+        ...raw,
+        consecutiveFailuresByLane: new Map(
+          raw?.consecutiveFailuresByLane && typeof raw.consecutiveFailuresByLane === "object"
+            ? Object.entries(raw.consecutiveFailuresByLane).map(([k, v]) => [k, Number(v)])
+            : []
+        )
+      })
+    }
+  )
+  const tagSpendMicros = new PersistedMap<number>(persist, "substrate.tag_spend_micros")
+  const egressRules = new PersistedMap<StoredSealedEgressRule>(persist, "substrate.egress_rules")
+  const creditBalanceFloors = new PersistedMap<{
+    readonly lastBalanceMicros: number
+    readonly lowFloorMicros: number
+  }>(persist, "substrate.credit_balance_floors")
 
   const sealEgressSecret = (
     ownerAccountId: string,
@@ -210,6 +270,7 @@ export const makeAutonomousSubstrateStore = (keyRing?: ProviderVaultKeyRing) => 
     cutoffConfigs,
     tagSpendMicros,
     egressRules,
+    creditBalanceFloors,
     sealEgressSecret,
     unsealEgressSecret,
     computeOccurrencePayloadHash

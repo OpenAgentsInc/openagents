@@ -1,0 +1,253 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { DatabaseSync } from "node:sqlite"
+import { canonicalJsonStringify } from "@openagentsinc/shared/action-catalog.ts"
+
+export interface PersistedMapCodec<V, S = unknown> {
+  readonly serialize: (val: V) => S
+  readonly deserialize: (raw: S) => V
+}
+
+export interface SubstratePersistenceAdapter {
+  readonly dbPath: string
+  readonly putRaw: (namespace: string, key: string, jsonText: string, nowMs?: number) => void
+  readonly del: (namespace: string, key: string) => void
+  readonly clearNamespace: (namespace: string) => void
+  readonly entriesRaw: (namespace: string) => ReadonlyArray<readonly [string, string]>
+  readonly registerFlushable: (fn: () => void) => void
+  readonly flushAll: () => void
+  readonly close: () => void
+}
+
+export const makeSqliteSubstratePersistence = (opts?: {
+  readonly dbPath?: string | undefined
+}): SubstratePersistenceAdapter => {
+  const dbPath = (opts?.dbPath ?? ":memory:").trim() || ":memory:"
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true, mode: 0o700 })
+  }
+  const db = new DatabaseSync(dbPath)
+  if (dbPath !== ":memory:") {
+    db.exec("PRAGMA journal_mode = WAL;")
+    db.exec("PRAGMA synchronous = NORMAL;")
+  }
+  db.exec("PRAGMA foreign_keys = ON;")
+  db.exec("PRAGMA busy_timeout = 3000;")
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS _oa_substrate_meta (
+      meta_key TEXT PRIMARY KEY,
+      meta_value TEXT NOT NULL
+    );
+    INSERT INTO _oa_substrate_meta (meta_key, meta_value)
+      VALUES ('schema_version', '1')
+      ON CONFLICT(meta_key) DO NOTHING;
+    CREATE TABLE IF NOT EXISTS substrate_kv_records (
+      namespace TEXT NOT NULL,
+      record_key TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      updated_at_ms INTEGER NOT NULL,
+      PRIMARY KEY (namespace, record_key)
+    ) WITHOUT ROWID;
+    CREATE INDEX IF NOT EXISTS idx_substrate_kv_ns
+      ON substrate_kv_records(namespace);
+  `)
+
+  const upsertStmt = db.prepare(`
+    INSERT INTO substrate_kv_records (namespace, record_key, payload_json, updated_at_ms)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(namespace, record_key) DO UPDATE SET
+      payload_json = excluded.payload_json,
+      updated_at_ms = excluded.updated_at_ms
+  `)
+  const deleteStmt = db.prepare(`
+    DELETE FROM substrate_kv_records WHERE namespace = ? AND record_key = ?
+  `)
+  const clearNsStmt = db.prepare(`
+    DELETE FROM substrate_kv_records WHERE namespace = ?
+  `)
+  const listNsStmt = db.prepare(`
+    SELECT record_key, payload_json FROM substrate_kv_records WHERE namespace = ? ORDER BY record_key ASC
+  `)
+
+  const flushables: Array<() => void> = []
+  let closed = false
+
+  return {
+    dbPath,
+    putRaw: (namespace, key, jsonText, nowMs = Date.now()) => {
+      if (closed) return
+      upsertStmt.run(namespace, key, jsonText, nowMs)
+    },
+    del: (namespace, key) => {
+      if (closed) return
+      deleteStmt.run(namespace, key)
+    },
+    clearNamespace: (namespace) => {
+      if (closed) return
+      clearNsStmt.run(namespace)
+    },
+    entriesRaw: (namespace) => {
+      if (closed) return []
+      const rows = listNsStmt.all(namespace) as Array<{
+        readonly record_key: string
+        readonly payload_json: string
+      }>
+      return rows.map((r) => [r.record_key, r.payload_json] as const)
+    },
+    registerFlushable: (fn) => {
+      flushables.push(fn)
+    },
+    flushAll: () => {
+      if (closed || flushables.length === 0) return
+      db.exec("BEGIN IMMEDIATE;")
+      try {
+        for (const fn of flushables) fn()
+        db.exec("COMMIT;")
+      } catch (err) {
+        try {
+          db.exec("ROLLBACK;")
+        } catch {
+          // ignore
+        }
+        throw err
+      }
+    },
+    close: () => {
+      if (closed) return
+      closed = true
+      db.close()
+    }
+  }
+}
+
+export const resolveSubstratePersistenceFromEnv = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): SubstratePersistenceAdapter | undefined => {
+  const explicitPath = (env["OPENAGENTS_SUBSTRATE_DB_PATH"] ?? "").trim()
+  if (explicitPath.length > 0) {
+    return makeSqliteSubstratePersistence({ dbPath: explicitPath })
+  }
+  if ((env["OPENAGENTS_SUBSTRATE_PERSIST"] ?? "").trim() === "1") {
+    const defaultPath = path.join(os.homedir(), ".openagents", "web", "workspace-substrate.sqlite")
+    return makeSqliteSubstratePersistence({ dbPath: defaultPath })
+  }
+  return undefined
+}
+
+const identityCodec: PersistedMapCodec<any, any> = {
+  serialize: (v) => v,
+  deserialize: (v) => v
+}
+
+export class PersistedMap<V> extends Map<string, V> {
+  readonly #persistence: SubstratePersistenceAdapter | undefined
+  readonly #namespace: string
+  readonly #codec: PersistedMapCodec<V, any>
+  readonly #lastWrittenJson = new Map<string, string>()
+
+  constructor(
+    persistence: SubstratePersistenceAdapter | undefined,
+    namespace: string,
+    codec: PersistedMapCodec<V, any> = identityCodec
+  ) {
+    super()
+    this.#persistence = persistence
+    this.#namespace = namespace
+    this.#codec = codec
+
+    if (persistence) {
+      for (const [k, rawJson] of persistence.entriesRaw(namespace)) {
+        try {
+          const parsed = JSON.parse(rawJson)
+          const hydrated = codec.deserialize(parsed)
+          super.set(k, hydrated)
+          this.#lastWrittenJson.set(k, rawJson)
+        } catch {
+          // Ignore malformed legacy row rather than crashing startup
+        }
+      }
+      persistence.registerFlushable(() => this.flushDirty())
+    }
+  }
+
+  override set(key: string, value: V): this {
+    super.set(key, value)
+    if (this.#persistence) {
+      const jsonText = canonicalJsonStringify(this.#codec.serialize(value))
+      if (this.#lastWrittenJson.get(key) !== jsonText) {
+        this.#persistence.putRaw(this.#namespace, key, jsonText)
+        this.#lastWrittenJson.set(key, jsonText)
+      }
+    }
+    return this
+  }
+
+  override delete(key: string): boolean {
+    const existed = super.delete(key)
+    if (existed && this.#persistence) {
+      this.#persistence.del(this.#namespace, key)
+      this.#lastWrittenJson.delete(key)
+    }
+    return existed
+  }
+
+  override clear(): void {
+    super.clear()
+    if (this.#persistence) {
+      this.#persistence.clearNamespace(this.#namespace)
+      this.#lastWrittenJson.clear()
+    }
+  }
+
+  flushDirty(): void {
+    if (!this.#persistence) return
+    for (const [key, value] of super.entries()) {
+      const jsonText = canonicalJsonStringify(this.#codec.serialize(value))
+      if (this.#lastWrittenJson.get(key) !== jsonText) {
+        this.#persistence.putRaw(this.#namespace, key, jsonText)
+        this.#lastWrittenJson.set(key, jsonText)
+      }
+    }
+  }
+}
+
+export class PersistedSet extends Set<string> {
+  readonly #persistence: SubstratePersistenceAdapter | undefined
+  readonly #namespace: string
+
+  constructor(persistence: SubstratePersistenceAdapter | undefined, namespace: string) {
+    super()
+    this.#persistence = persistence
+    this.#namespace = namespace
+    if (persistence) {
+      for (const [k] of persistence.entriesRaw(namespace)) {
+        super.add(k)
+      }
+    }
+  }
+
+  override add(value: string): this {
+    const had = super.has(value)
+    super.add(value)
+    if (!had && this.#persistence) {
+      this.#persistence.putRaw(this.#namespace, value, "true")
+    }
+    return this
+  }
+
+  override delete(value: string): boolean {
+    const existed = super.delete(value)
+    if (existed && this.#persistence) {
+      this.#persistence.del(this.#namespace, value)
+    }
+    return existed
+  }
+
+  override clear(): void {
+    super.clear()
+    if (this.#persistence) {
+      this.#persistence.clearNamespace(this.#namespace)
+    }
+  }
+}

@@ -56,6 +56,7 @@
 #load "module.coax";
 #load "executor-mcp.coax";
 #load "executor.coax";
+#load "rpc.coax";
 
 CLI_VERSION :: "1.0.0-dev";
 
@@ -73,9 +74,9 @@ cxcli_keychain_get :: (account: [] u8, out: [] u8) -> int #foreign #effects(all)
 cxcli_keychain_remove :: (account: [] u8) -> int #foreign #effects(all);
 // cxrand_draw comes from coax/lib/net/relay_conn.coax (loaded by relay.coax).
 
-HELP_N :: 31;
+HELP_N :: 33;
 HELP_PAD :: "              ";
-HELP_NAMES :: [HELP_N] string.["login", "logout", "whoami", "account", "access", "referral", "agent", "chat", "projects", "project", "environments", "tasks", "sync", "traces", "vault", "wallet", "nostr", "pylon", "models", "module", "executor", "transcribe", "dictate", "desktop", "browser", "os", "contribute", "mcp", "admin", "version", "help"];
+HELP_NAMES :: [HELP_N] string.["login", "logout", "whoami", "account", "access", "referral", "agent", "chat", "projects", "project", "environments", "tasks", "sync", "traces", "vault", "wallet", "nostr", "pylon", "models", "module", "executor", "transcribe", "dictate", "desktop", "browser", "os", "contribute", "mcp", "rpc", "docs", "admin", "version", "help"];
 HELP_WORDS :: [HELP_N] string.[
   "Log in on this computer",
   "Log out and forget this computer's key",
@@ -105,6 +106,8 @@ HELP_WORDS :: [HELP_N] string.[
   "Check OpenAgents OS services",
   "Choose whether to share redacted traces",
   "Serve tools to agents",
+  "Call any workspace action",
+  "Search and read workspace guides",
   "Run site admin tasks",
   "Print the version",
   "Show this list, or one command's detail"];
@@ -165,6 +168,7 @@ usage_for :: (topic: string) -> bool {
   if topic == "executor" { executor_usage(); return true; }
   if topic == "models" { models_usage(); return true; }
   if topic == "mcp" { mcp_usage(); return true; }
+  if topic == "rpc" || topic == "docs" { rpc_usage(); return true; }
   return false;
 }
 
@@ -199,6 +203,7 @@ usage_all :: () {
   executor_usage();
   models_usage();
   mcp_usage();
+  rpc_usage();
   print("%\n", "Other:");
   print("%\n", "  version, help [COMMAND | all]");
   print("%\n", "");
@@ -270,5 +275,7 @@ cli_dispatch :: (a: [] Args, r: [] Rep, profile: string, domain: string, verb: s
   if domain == "executor" { return executor_main(a, r, profile, verb); }
   if domain == "models" { return models_main(a, r, verb); }
   if domain == "mcp" { return mcp_main(a, r, profile); }
+  if domain == "rpc" { return rpc_main(a, r, profile, verb); }
+  if domain == "docs" { return docs_main(a, r, profile, verb); }
   return fail(r, EXIT_USAGE, "unknown command (openagents help)");
 }

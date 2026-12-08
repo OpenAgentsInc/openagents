@@ -16,6 +16,7 @@ import {
   type RegisteredActionHandlerSpec,
   type StoredProtectedAwareResource
 } from "./actionInvokeTypes.ts"
+import { PersistedMap, type SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
 
 export type { StoredProtectedAwareResource }
 
@@ -40,13 +41,13 @@ const BUILTIN_DOCS_PAGES: ReadonlyArray<{
     uri: "openagents-docs:///index.md",
     title: "OpenAgents Autonomous Workspace Index",
     summary:
-      "Entry index for the OpenAgents Action Bus, Governance Boundaries, Workflows, and Zo parity guides.",
+      "Entry index for the OpenAgents Action Bus, Governance Boundaries, Databases, Functions, Schedules, and Workflows.",
     markdown: [
       "# OpenAgents Programmable Workspace Index",
       "",
-      "- `openagents-docs:///action-bus.md` — Uniform `/api/v1/invoke`, cacheable `GET`, CAS `expected_revision`, and `openagents.tag.*` system tags.",
+      "- `openagents-docs:///action-bus.md` — Uniform `/api/v1/invoke`, cacheable `GET`, CAS `expected_revision`, `openagents rpc` / `oa-pro rpc`, and `openagents.tag.*` system tags.",
       "- `openagents-docs:///governance-and-approvals.md` — Workload boundaries, `forbid` policies, `oa_collab1` accountless keys, `protected` holdouts, and `access_request.resume`.",
-      "- `openagents-docs:///events-workflows-and-cutoffs.md` — Pub/sub events, zero-compute `wait` workflows, sandbox `outbound_network_policies`, and 4-tripwire USD cutoffs."
+      "- `openagents-docs:///events-workflows-and-cutoffs.md` — Pub/sub events, zero-compute `wait` workflows, `openagents.database.*` SQL, `openagents.function.*`, `openagents.schedule.*`, `openagents.model.decide`, sandbox `outbound_network_policies`, and 4-tripwire USD cutoffs."
     ].join("\n")
   },
   {
@@ -76,11 +77,39 @@ const BUILTIN_DOCS_PAGES: ReadonlyArray<{
 ]
 
 export const makeActionBusBuiltinStore = (
-  getAllActions: () => ReadonlyArray<ActionCatalogEntry>
+  getAllActions: () => ReadonlyArray<ActionCatalogEntry>,
+  persistence?: SubstratePersistenceAdapter | undefined
 ) => {
-  const tagsById = new Map<string, StoredTagState>()
+  const tagsById = new PersistedMap<StoredTagState>(persistence, "action_bus.tags", {
+    serialize: (t) => ({
+      tagId: t.tagId,
+      scope: t.scope,
+      scopeId: t.scopeId,
+      name: t.name,
+      revision: t.revision,
+      targets: Array.from(t.targets.entries()),
+      createdAtMs: t.createdAtMs,
+      updatedAtMs: t.updatedAtMs
+    }),
+    deserialize: (raw: any): StoredTagState => ({
+      tagId: String(raw.tagId),
+      scope: raw.scope,
+      scopeId: String(raw.scopeId),
+      name: String(raw.name),
+      revision: Number(raw.revision),
+      targets: new Map(Array.isArray(raw.targets) ? raw.targets : []),
+      createdAtMs: Number(raw.createdAtMs),
+      updatedAtMs: Number(raw.updatedAtMs)
+    })
+  })
   const tagIdByScopeAndName = new Map<string, string>()
-  const listedResources = new Map<string, StoredProtectedAwareResource>()
+  for (const state of tagsById.values()) {
+    tagIdByScopeAndName.set(`${state.scope}:${state.scopeId}:${state.name}`, state.tagId)
+  }
+  const listedResources = new PersistedMap<StoredProtectedAwareResource>(
+    persistence,
+    "action_bus.listed_resources"
+  )
 
   const toPublicTagRecord = (t: StoredTagState): ResourceTagRecord => ({
     tag_id: t.tagId,

@@ -1,6 +1,10 @@
 import { randomBytes } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
-import { admitCasRevision } from "@openagentsinc/shared/action-catalog.ts"
+import {
+  type ActionEffectKind,
+  type ActionScopeKind,
+  admitCasRevision
+} from "@openagentsinc/shared/action-catalog.ts"
 import {
   type AccessRequestRecord,
   admitAccessRequestResume,
@@ -19,6 +23,7 @@ import {
   type RegisteredActionHandlerSpec
 } from "./ActionInvokeService.ts"
 import { InteractionService, type InteractionServiceApi } from "./InteractionService.ts"
+import type { SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
 import {
   callerCredentialKeyOf,
   makeWorkloadGovernanceStore,
@@ -39,14 +44,64 @@ export interface WorkloadGovernanceServiceApi {
     nowMs: number,
     origin: string
   ) => Effect.Effect<ActionCallerContext | null>
+  readonly mintRunScopedWorkloadToken: (params: {
+    readonly ownerAccountId: string
+    readonly principalId: string
+    readonly label: string
+    readonly scope: ActionScopeKind
+    readonly scopeId: string
+    readonly maxEffect: ActionEffectKind
+    readonly allowedActions: ReadonlyArray<string>
+    readonly allowedTags?: ReadonlyArray<string> | undefined
+    readonly ttlSeconds: number
+  }) => { readonly token: string; readonly credentialId: string; readonly expiresAtMs: number }
 }
 
 export const makeWorkloadGovernanceServiceImpl = (deps: {
   readonly actionInvoke: ActionInvokeServiceApi
   readonly interactionService?: InteractionServiceApi | undefined
+  readonly persistence?: SubstratePersistenceAdapter | undefined
 }): WorkloadGovernanceServiceApi => {
-  const { actionInvoke, interactionService } = deps
-  const st = makeWorkloadGovernanceStore(actionInvoke)
+  const { actionInvoke, interactionService, persistence } = deps
+  const st = makeWorkloadGovernanceStore(actionInvoke, persistence)
+
+  const mintRunScopedWorkloadToken: WorkloadGovernanceServiceApi["mintRunScopedWorkloadToken"] = (
+    params
+  ) => {
+    if (!isWorkloadTokenTtlValid(params.ttlSeconds)) {
+      throw new ActionInvokeError({
+        status: 400,
+        code: "invalid_input",
+        message: "Run-scoped workload token TTL must be 1..300 seconds."
+      })
+    }
+    const nowMs = Date.now()
+    const credentialId = `cred_${randomBytes(8).toString("hex")}`
+    const secretPart = randomBytes(24).toString("base64url")
+    const expiresAtMs = nowMs + params.ttlSeconds * 1000
+    st.credentials.set(credentialId, {
+      credentialId,
+      secretSha256Hex: sha256Hex(secretPart),
+      principalKind: "workload",
+      principalId: params.principalId,
+      ownerAccountId: params.ownerAccountId,
+      label: params.label,
+      scope: params.scope,
+      scopeId: params.scopeId,
+      maxEffect: params.maxEffect,
+      allowedActions: params.allowedActions.length > 0 ? [...params.allowedActions] : ["openagents.docs.catalog_read"],
+      allowedTags: params.allowedTags ? [...params.allowedTags] : [],
+      rotationRevision: 1,
+      expiresAtMs,
+      revokedAtMs: null,
+      createdAtMs: nowMs
+    })
+    return {
+      token: `${COLLAB_CREDENTIAL_PREFIX}.${credentialId}.${secretPart}`,
+      credentialId,
+      expiresAtMs
+    }
+  }
 
   const resolveCollaboratorToken: WorkloadGovernanceServiceApi["resolveCollaboratorToken"] = (
     rawBearerToken,
@@ -1074,7 +1129,7 @@ export const makeWorkloadGovernanceServiceImpl = (deps: {
 
   actionInvoke.registerActions(specs)
 
-  return { resolveCollaboratorToken }
+  return { resolveCollaboratorToken, mintRunScopedWorkloadToken }
 }
 
 export class WorkloadGovernanceService extends Context.Service<

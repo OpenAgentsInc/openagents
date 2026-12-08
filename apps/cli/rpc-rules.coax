@@ -1,0 +1,133 @@
+// #authority CLI & Credit-Event Admission Rules for Uniform Workspace RPC (#14470).
+//   ./vendor/coax/coax/bin/coax test apps/cli/rpc-rules.coax --library
+//   ./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax --changed origin/main
+#authority;
+
+RPC_EXIT_OK :: 0;
+RPC_EXIT_USAGE :: 2;
+RPC_EXIT_AUTH :: 3;
+RPC_EXIT_FORBIDDEN :: 4;
+RPC_EXIT_CONFLICT_OR_RUNTIME :: 5;
+
+RPC_MAX_GET_URL_BYTES :: 8192;
+
+RPC_CREDIT_EV_NONE :: 0;
+RPC_CREDIT_EV_EXHAUSTED :: 1;
+RPC_CREDIT_EV_LOW :: 2;
+RPC_CREDIT_EV_TOPPED_UP :: 3;
+
+rpc_action_name_ok :: (name: string) -> bool #effects(all) {
+  if name.count < 14 || name.count > 128 { return false; }
+  prefix := "openagents.";
+  for i: 0..<11 {
+    if name[i] != prefix[i] { return false; }
+  }
+  has_dot := false;
+  seg_nonempty := false;
+  for i: 11..<name.count {
+    c := name[i];
+    if c == '.' {
+      if !seg_nonempty { return false; }
+      has_dot = true;
+      seg_nonempty = false;
+    } else {
+      lower := c >= 'a' && c <= 'z';
+      digit := c >= '0' && c <= '9';
+      if !(lower || digit || c == '_') { return false; }
+      seg_nonempty = true;
+    }
+  }
+  return has_dot && seg_nonempty;
+}
+
+rpc_url_admit :: (is_get: bool, url_bytes: int) -> bool #effects(all) {
+  if url_bytes < 1 { return false; }
+  if is_get && url_bytes > RPC_MAX_GET_URL_BYTES { return false; }
+  return true;
+}
+
+rpc_automation_exit_code :: (http_status: int) -> int #effects(all) {
+  if (http_status >= 200 && http_status <= 299) || http_status == 304 {
+    return RPC_EXIT_OK;
+  }
+  if http_status == 400 || http_status == 404 || http_status == 405 || http_status == 422 {
+    return RPC_EXIT_USAGE;
+  }
+  if http_status == 401 { return RPC_EXIT_AUTH; }
+  if http_status == 403 { return RPC_EXIT_FORBIDDEN; }
+  return RPC_EXIT_CONFLICT_OR_RUNTIME;
+}
+
+rpc_credit_event_kind :: (prev_micros: int, next_micros: int, low_floor_micros: int) -> int #effects(all) {
+  if next_micros > prev_micros { return RPC_CREDIT_EV_TOPPED_UP; }
+  if next_micros <= 0 && prev_micros > 0 { return RPC_CREDIT_EV_EXHAUSTED; }
+  if next_micros > 0 && next_micros <= low_floor_micros && prev_micros > low_floor_micros { // mutant: equivalent (when next_micros == 0 and prev_micros > low_floor_micros >= 0, prev_micros > 0 so line 62 already returned RPC_CREDIT_EV_EXHAUSTED)
+    return RPC_CREDIT_EV_LOW;
+  }
+  return RPC_CREDIT_EV_NONE;
+}
+
+#test "action name grammar and GET 8 KiB URL bounds" {
+  #assert rpc_action_name_ok("openagents.a.b");
+  #assert rpc_action_name_ok("openagents.tag.assign_v1");
+  #assert rpc_action_name_ok("openagents.db9.q0_z");
+  long128 := "openagents.domain_alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota_kappa_lambda_mu_nu_xi_omicron.verb_one_two_three_four_five_";
+  #assert long128.count == 128 && rpc_action_name_ok(long128);
+  long129 := "openagents.domain_alpha_beta_gamma_delta_epsilon_zeta_eta_theta_iota_kappa_lambda_mu_nu_xi_omicron.verb_one_two_three_four_five_x";
+  #assert long129.count == 129 && !rpc_action_name_ok(long129);
+  #assert !rpc_action_name_ok("openagents.ab");
+  #assert !rpc_action_name_ok("xpenagents.a.b");
+  #assert !rpc_action_name_ok("openagentsXa.b");
+  #assert !rpc_action_name_ok("openagents..ab");
+  #assert !rpc_action_name_ok("openagents.a..b");
+  #assert !rpc_action_name_ok("openagents.ab.");
+  #assert !rpc_action_name_ok("openagents.abcde");
+  #assert !rpc_action_name_ok("openagents.A.bc");
+  #assert !rpc_action_name_ok("openagents.a-b.c");
+  #assert !rpc_action_name_ok("openagents.a/b.c");
+  #assert !rpc_action_name_ok("openagents.a:b.c");
+  #assert !rpc_action_name_ok("openagents.a`b.c");
+  #assert !rpc_action_name_ok("openagents.a{b.c");
+
+  #assert !rpc_url_admit(true, 0);
+  #assert rpc_url_admit(true, 1);
+  #assert rpc_url_admit(true, 8192);
+  #assert !rpc_url_admit(true, 8193);
+  #assert !rpc_url_admit(false, 0);
+  #assert rpc_url_admit(false, 1);
+  #assert rpc_url_admit(false, 8193);
+}
+
+#test "deterministic CLI automation exit codes and reactive USD credit threshold events" {
+  #assert rpc_automation_exit_code(199) == RPC_EXIT_CONFLICT_OR_RUNTIME;
+  #assert rpc_automation_exit_code(200) == RPC_EXIT_OK;
+  #assert rpc_automation_exit_code(299) == RPC_EXIT_OK;
+  #assert rpc_automation_exit_code(300) == RPC_EXIT_CONFLICT_OR_RUNTIME;
+  #assert rpc_automation_exit_code(303) == RPC_EXIT_CONFLICT_OR_RUNTIME;
+  #assert rpc_automation_exit_code(304) == RPC_EXIT_OK;
+  #assert rpc_automation_exit_code(305) == RPC_EXIT_CONFLICT_OR_RUNTIME;
+  #assert rpc_automation_exit_code(400) == RPC_EXIT_USAGE;
+  #assert rpc_automation_exit_code(401) == RPC_EXIT_AUTH;
+  #assert rpc_automation_exit_code(402) == RPC_EXIT_CONFLICT_OR_RUNTIME;
+  #assert rpc_automation_exit_code(403) == RPC_EXIT_FORBIDDEN;
+  #assert rpc_automation_exit_code(404) == RPC_EXIT_USAGE;
+  #assert rpc_automation_exit_code(405) == RPC_EXIT_USAGE;
+  #assert rpc_automation_exit_code(409) == RPC_EXIT_CONFLICT_OR_RUNTIME;
+  #assert rpc_automation_exit_code(422) == RPC_EXIT_USAGE;
+  #assert rpc_automation_exit_code(429) == RPC_EXIT_CONFLICT_OR_RUNTIME;
+  #assert rpc_automation_exit_code(500) == RPC_EXIT_CONFLICT_OR_RUNTIME;
+
+  #assert rpc_credit_event_kind(1000, 1001, 500) == RPC_CREDIT_EV_TOPPED_UP;
+  #assert rpc_credit_event_kind(1000, 1000, 1000) == RPC_CREDIT_EV_NONE;
+  #assert rpc_credit_event_kind(1, 0, 500) == RPC_CREDIT_EV_EXHAUSTED;
+  #assert rpc_credit_event_kind(1, -1, 500) == RPC_CREDIT_EV_EXHAUSTED;
+  #assert rpc_credit_event_kind(0, -1, 500) == RPC_CREDIT_EV_NONE;
+  #assert rpc_credit_event_kind(501, 500, 500) == RPC_CREDIT_EV_LOW;
+  #assert rpc_credit_event_kind(2, 1, 1) == RPC_CREDIT_EV_LOW;
+  #assert rpc_credit_event_kind(0, -1, -1) == RPC_CREDIT_EV_NONE;
+  #assert rpc_credit_event_kind(0, 0, 0) == RPC_CREDIT_EV_NONE;
+  #assert rpc_credit_event_kind(501, 501, 500) == RPC_CREDIT_EV_NONE;
+  #assert rpc_credit_event_kind(502, 501, 500) == RPC_CREDIT_EV_NONE;
+  #assert rpc_credit_event_kind(500, 400, 500) == RPC_CREDIT_EV_NONE;
+  #assert rpc_credit_event_kind(501, 400, 0) == RPC_CREDIT_EV_NONE;
+}

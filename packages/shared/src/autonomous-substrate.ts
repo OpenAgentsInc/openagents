@@ -132,6 +132,29 @@ export const isHardCutoffDecision = (decision: CutoffDecisionKind): boolean =>
   decision === "cutoff_tag_spend_cap" ||
   decision === "cutoff_failure_streak"
 
+export type CreditBalanceEventKind =
+  | "none"
+  | "billing.credit_exhausted"
+  | "billing.credit_low"
+  | "billing.credit_topped_up"
+
+/**
+ * Mirrors `#authority` `apps/cli/rpc-rules.coax` `rpc_credit_event_kind`.
+ */
+export const evaluateCreditBalanceTransition = (params: {
+  readonly prevMicros: number
+  readonly nextMicros: number
+  readonly lowFloorMicros: number
+}): CreditBalanceEventKind => {
+  const prev = Math.trunc(params.prevMicros)
+  const next = Math.trunc(params.nextMicros)
+  const floor = Math.trunc(params.lowFloorMicros)
+  if (next > prev) return "billing.credit_topped_up"
+  if (next <= 0 && prev > 0) return "billing.credit_exhausted"
+  if (next > 0 && next <= floor && prev > floor) return "billing.credit_low"
+  return "none"
+}
+
 export const formatUsdMicrosDecimal = (usdMicros: number): string => {
   const clean = Math.max(0, Math.trunc(usdMicros))
   const whole = Math.floor(clean / 1_000_000)

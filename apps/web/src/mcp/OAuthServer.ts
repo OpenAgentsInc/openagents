@@ -376,8 +376,7 @@ export const ACTION_BUS_MCP_WRITE_TOOLS = new Set<string>([
   "tag_assign",
   "tag_unassign",
   "tag_rename",
-  "tag_delete",
-  "invoke_workspace_action"
+  "tag_delete"
 ])
 
 /**

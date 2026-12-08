@@ -18,6 +18,11 @@ import {
 } from "@openagentsinc/shared/action-catalog.ts"
 import { makeActionBusBuiltinStore } from "./actionBusBuiltins.ts"
 import {
+  PersistedMap,
+  resolveSubstratePersistenceFromEnv,
+  type SubstratePersistenceAdapter
+} from "./substrateSqliteStore.ts"
+import {
   type ActionAuthorizationDecision,
   type ActionAuthorizationHook,
   type ActionCallerContext,
@@ -64,6 +69,7 @@ interface StoredIdempotencyRecord {
 }
 
 export interface ActionInvokeServiceApi {
+  readonly persistence?: SubstratePersistenceAdapter | undefined
   readonly setBridge: (bridge: ActionCatalogBridgeApi) => void
   readonly registerActions: (specs: ReadonlyArray<RegisteredActionHandlerSpec>) => void
   readonly setAuthorizationHook: (hook: ActionAuthorizationHook) => void
@@ -123,14 +129,19 @@ const defaultPolicyHintForEffect = (effect: ActionEffectKind): ReadonlyArray<str
 
 export const makeActionInvokeServiceImpl = (deps?: {
   readonly bridge?: ActionCatalogBridgeApi | undefined
+  readonly persistence?: SubstratePersistenceAdapter | undefined
 }): ActionInvokeServiceApi => {
   let currentBridge = deps?.bridge
+  const persistence = deps?.persistence
   let authHook: ActionAuthorizationHook | undefined
   let catalogRevision = 1
 
   const customHandlers = new Map<string, RegisteredActionHandlerSpec>()
   const customEntries = new Map<string, ActionCatalogEntry>()
-  const idempotencyCache = new Map<string, StoredIdempotencyRecord>()
+  const idempotencyCache = new PersistedMap<StoredIdempotencyRecord>(
+    persistence,
+    "action_bus.idempotency"
+  )
 
   const collectMergedEntries = (): Array<ActionCatalogEntry> => {
     const byKey = new Map<string, ActionCatalogEntry>()
@@ -145,7 +156,7 @@ export const makeActionInvokeServiceImpl = (deps?: {
     return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name))
   }
 
-  const builtinStore = makeActionBusBuiltinStore(collectMergedEntries)
+  const builtinStore = makeActionBusBuiltinStore(collectMergedEntries, persistence)
 
   const registerActions = (specs: ReadonlyArray<RegisteredActionHandlerSpec>): void => {
     for (const spec of specs) {
@@ -518,7 +529,13 @@ export const makeActionInvokeServiceImpl = (deps?: {
         idempotencyCache.set(cacheKey, { payloadHash, envelope, createdAtMs: Date.now() })
       }
       return envelope
-    })
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          persistence?.flushAll()
+        })
+      )
+    )
 
   const invokeGet: ActionInvokeServiceApi["invokeGet"] = ({
     caller,
@@ -643,6 +660,7 @@ export const makeActionInvokeServiceImpl = (deps?: {
     })
 
   return {
+    persistence,
     setBridge: (bridge) => {
       currentBridge = bridge
       catalogRevision += 1
@@ -682,5 +700,15 @@ export class ActionInvokeService extends Context.Service<
     })
   )
 
-  static readonly layerFromEnv = ActionInvokeService.layerMemory
+  static readonly layerFromEnv = Layer.effect(
+    ActionInvokeService,
+    Effect.gen(function*() {
+      const bridgeOpt = yield* Effect.serviceOption(ActionCatalogBridge)
+      const persistence = resolveSubstratePersistenceFromEnv()
+      return makeActionInvokeServiceImpl({
+        bridge: bridgeOpt._tag === "Some" ? bridgeOpt.value : undefined,
+        persistence
+      })
+    })
+  )
 }

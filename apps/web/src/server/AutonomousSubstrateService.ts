@@ -8,13 +8,13 @@ import {
 import {
   admitEventDispatch,
   areWorkflowBoundsValid,
+  type CutoffDecisionKind,
+  evaluateCreditBalanceTransition,
   type EventFilterPredicate,
-  evaluateFourTripwireCutoff,
   evaluateOutboundNetworkPolicy,
   evaluateSubscriptionFilter,
   formatInjectedSecretHeaderValue,
   formatUsdMicrosDecimal,
-  isHardCutoffDecision,
   type OutboundNetworkPolicyRule,
   resolveJsonPointer,
   shouldRetryWorkflowStep,
@@ -29,16 +29,17 @@ import {
   type ActionInvokeServiceApi,
   type RegisteredActionHandlerSpec
 } from "./ActionInvokeService.ts"
+import { buildBillingAndCutoffActionSpecs } from "./autonomousBillingAndCutoffSpecs.ts"
 import {
   interpolateWorkflowValue,
   makeAutonomousSubstrateStore,
-  type StoredCutoffConfig,
   type StoredEventOccurrence,
   type StoredSubscriptionDoc,
   type StoredWorkflowDoc,
   type StoredWorkflowRunDoc
 } from "./autonomousSubstrateState.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
+import type { SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000
 
@@ -73,19 +74,32 @@ export interface EgressProxyExecuteOutput {
   readonly injected_header: string
 }
 
+export type FunctionSubscriptionExecutor = (params: {
+  readonly caller: ActionCallerContext
+  readonly scope: ActionScopeKind
+  readonly scopeId: string
+  readonly functionId: string
+  readonly occurrence: StoredEventOccurrence
+  readonly deliveryDepth: number
+}) => Effect.Effect<{ readonly run_id: string }, ActionInvokeError>
+
 export interface AutonomousSubstrateServiceApi {
   readonly executeEgressProxyRequest: (
     input: EgressProxyExecuteInput
   ) => Effect.Effect<EgressProxyExecuteOutput, ActionInvokeError>
+  readonly setFunctionTargetExecutor: (executor: FunctionSubscriptionExecutor) => void
+  readonly getScopeCutoffTier: (scope: ActionScopeKind, scopeId: string) => CutoffDecisionKind
 }
 
 export const makeAutonomousSubstrateServiceImpl = (deps: {
   readonly actionInvoke: ActionInvokeServiceApi
   readonly creditLedger?: CreditLedgerServiceApi | undefined
   readonly allowLoopbackEgressForTest?: boolean | undefined
+  readonly persistence?: SubstratePersistenceAdapter | undefined
 }): AutonomousSubstrateServiceApi => {
-  const { actionInvoke, creditLedger, allowLoopbackEgressForTest } = deps
-  const st = makeAutonomousSubstrateStore()
+  const { actionInvoke, creditLedger, allowLoopbackEgressForTest, persistence } = deps
+  const st = makeAutonomousSubstrateStore({ persistence: persistence ?? actionInvoke.persistence })
+  let fnExecutor: FunctionSubscriptionExecutor | undefined
 
   const isScopeTagCutoffTripped = (scope: ActionScopeKind, scopeId: string): boolean => {
     for (const cfg of st.cutoffConfigs.values()) {
@@ -597,13 +611,16 @@ export const makeAutonomousSubstrateServiceImpl = (deps: {
           const targetId = typeof input["target_id"] === "string" ? input["target_id"].trim() : ""
           if (
             eventType.length === 0 ||
-            (targetKind !== "workflow" && targetKind !== "conversation") ||
+            (targetKind !== "workflow" &&
+              targetKind !== "conversation" &&
+              targetKind !== "function") ||
             targetId.length === 0
           ) {
             throw new ActionInvokeError({
               status: 400,
               code: "invalid_input",
-              message: "Requires 'event_type', 'target_kind' ('workflow' | 'conversation'), and 'target_id'."
+              message:
+                "Requires 'event_type', 'target_kind' ('function' | 'workflow' | 'conversation'), and 'target_id'."
             })
           }
           let filter: EventFilterPredicate | null = null
@@ -749,7 +766,11 @@ export const makeAutonomousSubstrateServiceImpl = (deps: {
 
           const depth = typeof input["delivery_depth"] === "number" ? input["delivery_depth"] : 0
           const payloadBytes = Buffer.byteLength(canonicalJsonStringify(dataObj), "utf8")
-          const cutoffTripped = isScopeTagCutoffTripped(scope, scopeId)
+          const isSystemCreditEvent =
+            eventType === "billing.credit_low" ||
+            eventType === "billing.credit_exhausted" ||
+            eventType === "billing.credit_topped_up"
+          const cutoffTripped = !isSystemCreditEvent && isScopeTagCutoffTripped(scope, scopeId)
           if (!admitEventDispatch({ payloadBytes, deliveryDepth: depth, cutoffTripped })) {
             return yield* Effect.fail(
               new ActionInvokeError({
@@ -839,7 +860,15 @@ export const makeAutonomousSubstrateServiceImpl = (deps: {
               const wf = st.workflows.get(run.workflowId)
               const rev = wf?.revisions.get(run.workflowRevision)
               if (rev) {
-                yield* advanceWorkflowRun(run, rev.steps, caller, occ)
+                const runOwnerCaller: ActionCallerContext = {
+                  accountId: run.callerAccountId,
+                  kind: "person",
+                  label: `workflow:${run.workflowId}`,
+                  sessionId: `ses_wrun_${run.runId}`,
+                  scopes: ["mcp:read", "mcp:write"],
+                  origin: caller.origin
+                }
+                yield* advanceWorkflowRun(run, rev.steps, runOwnerCaller, occ)
                 resumedRuns.push(run.runId)
               }
             }
@@ -895,6 +924,24 @@ export const makeAutonomousSubstrateServiceImpl = (deps: {
                     subscription_id: sub.subscriptionId,
                     target_kind: "workflow",
                     run_id: run.runId
+                  })
+                }
+              }
+            } else if (sub.targetKind === "function") {
+              if (fnExecutor) {
+                const fnOut = yield* fnExecutor({
+                  caller,
+                  scope,
+                  scopeId,
+                  functionId: sub.targetId,
+                  occurrence: occ,
+                  deliveryDepth: depth + 1
+                }).pipe(Effect.result)
+                if (fnOut._tag === "Success") {
+                  triggeredSubscriptions.push({
+                    subscription_id: sub.subscriptionId,
+                    target_kind: "function",
+                    run_id: fnOut.success.run_id
                   })
                 }
               }
@@ -1169,202 +1216,6 @@ export const makeAutonomousSubstrateServiceImpl = (deps: {
         })
     },
     {
-      name: "openagents.billing.record_tag_usage",
-      version: 1,
-      description: "Record metered USD microdollar usage against a workspace system tag.",
-      effect: "write",
-      idempotency: "idempotency_key",
-      inputSchema: objSchema(["tag", "amount_usd_micros"]),
-      invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
-          const tag = typeof input["tag"] === "string" ? input["tag"].trim() : ""
-          const micros =
-            typeof input["amount_usd_micros"] === "number"
-              ? Math.trunc(input["amount_usd_micros"])
-              : -1
-          if (tag.length === 0 || micros < 0) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message: "Requires non-empty 'tag' and non-negative integer 'amount_usd_micros'."
-            })
-          }
-          const key = `${scope}:${scopeId}:${tag}`
-          const next = (st.tagSpendMicros.get(key) ?? 0) + micros
-          st.tagSpendMicros.set(key, next)
-          return {
-            tag,
-            period_spend_usd_micros: next,
-            period_spend_usd: formatUsdMicrosDecimal(next)
-          }
-        })
-    },
-    {
-      name: "openagents.billing.summarize_tag_usage",
-      version: 1,
-      description: "Summarize USD credit balance and period USD spend for a workspace tag.",
-      effect: "read",
-      idempotency: "no_side_effects",
-      inputSchema: objSchema(["tag"]),
-      invoke: ({ caller, input, scope, scopeId }) =>
-        Effect.gen(function*() {
-          const tag = typeof input["tag"] === "string" ? input["tag"].trim() : ""
-          const spendMicros = st.tagSpendMicros.get(`${scope}:${scopeId}:${tag}`) ?? 0
-          const summary = creditLedger
-            ? yield* creditLedger.getAccountSummary(caller.accountId)
-            : null
-          const balanceMicros =
-            typeof input["override_balance_usd_micros"] === "number"
-              ? Math.trunc(input["override_balance_usd_micros"])
-              : (summary?.balanceUsdMicros ?? 20_000_000)
-          return {
-            tag,
-            currency: "USD",
-            balance_usd_micros: balanceMicros,
-            balance_usd: formatUsdMicrosDecimal(balanceMicros),
-            period_spend_usd_micros: spendMicros,
-            period_spend_usd: formatUsdMicrosDecimal(spendMicros)
-          }
-        })
-    },
-    {
-      name: "openagents.guard.configure_cutoff",
-      version: 1,
-      description:
-        "Configure the zero-LLM 4-tripwire USD spend & failure cutoff guard for a tagged workspace system.",
-      effect: "manage",
-      idempotency: "idempotency_key",
-      inputSchema: objSchema(["tag"]),
-      invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
-          const tag = typeof input["tag"] === "string" ? input["tag"].trim() : ""
-          if (tag.length === 0) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message: "'tag' is required."
-            })
-          }
-          const key = `${scope}:${scopeId}:${tag}`
-          const cfg: StoredCutoffConfig = {
-            tag,
-            scope,
-            scopeId,
-            minBalanceFloorMicros:
-              typeof input["min_balance_floor_usd_micros"] === "number"
-                ? Math.max(0, Math.trunc(input["min_balance_floor_usd_micros"]))
-                : 0,
-            tagMonthlyCapMicros:
-              typeof input["tag_monthly_cap_usd_micros"] === "number"
-                ? Math.max(0, Math.trunc(input["tag_monthly_cap_usd_micros"]))
-                : 0,
-            maxConsecutiveFailures:
-              typeof input["max_consecutive_failures"] === "number"
-                ? Math.max(1, Math.trunc(input["max_consecutive_failures"]))
-                : 3,
-            creditEventTripped: input["reset"] === true ? false : (st.cutoffConfigs.get(key)?.creditEventTripped ?? false),
-            consecutiveFailuresByLane:
-              input["reset"] === true
-                ? new Map()
-                : (st.cutoffConfigs.get(key)?.consecutiveFailuresByLane ?? new Map()),
-            trippedReason: input["reset"] === true ? null : (st.cutoffConfigs.get(key)?.trippedReason ?? null),
-            updatedAtMs: Date.now()
-          }
-          st.cutoffConfigs.set(key, cfg)
-          return {
-            tag: cfg.tag,
-            min_balance_floor_usd: formatUsdMicrosDecimal(cfg.minBalanceFloorMicros),
-            tag_monthly_cap_usd: formatUsdMicrosDecimal(cfg.tagMonthlyCapMicros),
-            max_consecutive_failures: cfg.maxConsecutiveFailures,
-            tripped_reason: cfg.trippedReason
-          }
-        })
-    },
-    {
-      name: "openagents.guard.record_outcome",
-      version: 1,
-      description: "Record a lane run success or failure for the 3-strike failure-streak tripwire.",
-      effect: "write",
-      idempotency: "non_idempotent",
-      inputSchema: objSchema(["tag", "lane", "succeeded"]),
-      invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
-          const tag = typeof input["tag"] === "string" ? input["tag"].trim() : ""
-          const lane = typeof input["lane"] === "string" ? input["lane"].trim() : "default"
-          const succeeded = Boolean(input["succeeded"])
-          const cfg = st.cutoffConfigs.get(`${scope}:${scopeId}:${tag}`)
-          if (!cfg) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Cutoff config for tag '${tag}' not found.`
-            })
-          }
-          const prev = cfg.consecutiveFailuresByLane.get(lane) ?? 0
-          const next = succeeded ? 0 : prev + 1
-          cfg.consecutiveFailuresByLane.set(lane, next)
-          return { tag, lane, consecutive_failures: next }
-        })
-    },
-    {
-      name: "openagents.guard.evaluate_cutoff",
-      version: 1,
-      description:
-        "Evaluate all 4 auto-recharge-safe USD cutoff tripwires + 70%/85% soft tiers, automatically pausing tagged subscriptions on hard trip.",
-      effect: "use",
-      idempotency: "no_side_effects",
-      inputSchema: objSchema(["tag"]),
-      invoke: ({ caller, input, scope, scopeId }) =>
-        Effect.gen(function*() {
-          const tag = typeof input["tag"] === "string" ? input["tag"].trim() : ""
-          const lane = typeof input["lane"] === "string" ? input["lane"].trim() : "default"
-          const cfg = st.cutoffConfigs.get(`${scope}:${scopeId}:${tag}`)
-          if (!cfg) {
-            return yield* Effect.fail(
-              new ActionInvokeError({
-                status: 404,
-                code: "resource_not_found",
-                message: `Cutoff config for tag '${tag}' not found.`
-              })
-            )
-          }
-          const spendMicros = st.tagSpendMicros.get(`${scope}:${scopeId}:${tag}`) ?? 0
-          const summary = creditLedger
-            ? yield* creditLedger.getAccountSummary(caller.accountId)
-            : null
-          const balanceMicros =
-            typeof input["balance_usd_micros"] === "number"
-              ? Math.trunc(input["balance_usd_micros"])
-              : (summary?.balanceUsdMicros ?? 20_000_000)
-          const laneFailures = cfg.consecutiveFailuresByLane.get(lane) ?? 0
-
-          const decision = evaluateFourTripwireCutoff({
-            creditEventTripped: cfg.creditEventTripped || input["credit_event_tripped"] === true,
-            balanceUsdMicros: balanceMicros,
-            minBalanceFloorMicros: cfg.minBalanceFloorMicros,
-            tagPeriodSpendMicros: spendMicros,
-            tagMonthlyCapMicros: cfg.tagMonthlyCapMicros,
-            consecutiveLaneFailures: laneFailures,
-            maxConsecutiveFailures: cfg.maxConsecutiveFailures
-          })
-
-          let pausedSubscriptions: Array<string> = []
-          if (isHardCutoffDecision(decision)) {
-            cfg.trippedReason = decision
-            pausedSubscriptions = pauseTaggedSubscriptions(scope, scopeId, tag)
-          }
-
-          return {
-            tag,
-            decision,
-            hard_cutoff: isHardCutoffDecision(decision),
-            paused_subscriptions: pausedSubscriptions,
-            balance_usd: formatUsdMicrosDecimal(balanceMicros),
-            period_spend_usd: formatUsdMicrosDecimal(spendMicros)
-          }
-        })
-    },
-    {
       name: "openagents.egress_policy.upsert",
       version: 1,
       description:
@@ -1448,9 +1299,101 @@ export const makeAutonomousSubstrateServiceImpl = (deps: {
     }
   ]
 
-  actionInvoke.registerActions(specs)
+  const billingAndCutoff = buildBillingAndCutoffActionSpecs({
+    st,
+    creditLedger,
+    pauseTaggedSubscriptions,
+    dispatchInternalBillingEvent: ({ caller, scope, scopeId, eventType, data }) =>
+      actionInvoke
+        .invoke({
+          caller,
+          request: {
+            action: "openagents.event.dispatch",
+            scope,
+            scope_id: scopeId,
+            input: { event_type: eventType, data },
+            options: { version: 1 }
+          },
+          bypassApprovalCheck: true
+        })
+        .pipe(Effect.map((env) => ({ occurrence_id: String((env.result as any).occurrence_id) })))
+  })
 
-  return { executeEgressProxyRequest }
+  if (creditLedger?.subscribeBalanceChanges) {
+    creditLedger.subscribeBalanceChanges((ev) => {
+      const teamMatch = /^team:(.+)$/.exec(ev.accountId)
+      const scope: ActionScopeKind = teamMatch ? "team" : "account"
+      const scopeId = teamMatch ? teamMatch[1]! : ev.accountId
+      let lowFloor = 2_000_000
+      for (const cfg of st.cutoffConfigs.values()) {
+        if (cfg.scope === scope && cfg.scopeId === scopeId && cfg.minBalanceFloorMicros > 0) {
+          lowFloor = Math.max(lowFloor, cfg.minBalanceFloorMicros)
+        }
+      }
+      const transition = evaluateCreditBalanceTransition({
+        prevMicros: ev.prevBalanceMicros,
+        nextMicros: ev.nextBalanceMicros,
+        lowFloorMicros: lowFloor
+      })
+      if (transition === "none") return
+      if (transition === "billing.credit_topped_up" && ev.nextBalanceMicros > lowFloor) {
+        for (const cfg of st.cutoffConfigs.values()) {
+          if (
+            cfg.scope === scope &&
+            cfg.scopeId === scopeId &&
+            cfg.trippedReason === "cutoff_credit_event"
+          ) {
+            cfg.creditEventTripped = false
+            cfg.trippedReason = null
+          }
+        }
+      }
+      const sysCaller: ActionCallerContext = {
+        accountId: ev.accountId,
+        kind: "person",
+        label: "CreditLedger",
+        sessionId: "ses_credit_ledger",
+        scopes: ["mcp:read", "mcp:write"],
+        origin: "https://openagents.com"
+      }
+      void Effect.runPromise(
+        actionInvoke
+          .invoke({
+            caller: sysCaller,
+            request: {
+              action: "openagents.event.dispatch",
+              scope,
+              scope_id: scopeId,
+              input: {
+                event_type: transition,
+                data: {
+                  currency: "USD",
+                  prev_balance_usd_micros: ev.prevBalanceMicros,
+                  prev_balance_usd: formatUsdMicrosDecimal(Math.max(0, ev.prevBalanceMicros)),
+                  balance_usd_micros: ev.nextBalanceMicros,
+                  balance_usd: formatUsdMicrosDecimal(Math.max(0, ev.nextBalanceMicros)),
+                  low_floor_usd_micros: lowFloor,
+                  low_floor_usd: formatUsdMicrosDecimal(lowFloor)
+                }
+              },
+              options: { version: 1 }
+            },
+            bypassApprovalCheck: true
+          })
+          .pipe(Effect.ignore)
+      )
+    })
+  }
+
+  actionInvoke.registerActions([...specs, ...billingAndCutoff.specs])
+
+  return {
+    executeEgressProxyRequest,
+    setFunctionTargetExecutor: (executor) => {
+      fnExecutor = executor
+    },
+    getScopeCutoffTier: billingAndCutoff.evaluateScopeCutoffTier
+  }
 }
 
 export class AutonomousSubstrateService extends Context.Service<

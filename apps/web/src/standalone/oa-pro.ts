@@ -10,6 +10,8 @@
  *   - `oa-pro consult --project <id> --to <@teammate> <question>`
  *   - `oa-pro surface --project <id> [--title <t>] <prompt>`
  *   - `oa-pro resume [--session <id>] [--harness <h>] [--cwd <dir>] [--apply] [--confirm <interactionId>] [--json]`
+ *   - `oa-pro rpc <openagents.domain.verb> [--input <json|@file>] [--scope <s>] [--scope-id <id>] [--idempotency-key <k>] [--get] [--if-none-match <etag>] [--preview] [--token <t>] [--origin <url>]`
+ *   - `oa-pro docs [uri] [--query <q>] [--token <t>] [--origin <url>]`
  */
 import fs from "node:fs"
 import os from "node:os"
@@ -17,6 +19,19 @@ import path from "node:path"
 import { asOptionalString, asString, isRecord, parseEnvFile, parseJsonSafe } from "./env-utils.ts"
 
 const DEFAULT_ORIGIN = "https://openagents.com"
+
+const mapRpcExitCode = (httpStatus: number): number => {
+  if ((httpStatus >= 200 && httpStatus <= 299) || httpStatus === 304) return 0
+  if (httpStatus === 400 || httpStatus === 404 || httpStatus === 405 || httpStatus === 422) return 2
+  if (httpStatus === 401) return 3
+  if (httpStatus === 403) return 4
+  return 5
+}
+
+const isValidRpcActionName = (name: string): boolean =>
+  name.length >= 14 &&
+  name.length <= 128 &&
+  /^openagents\.[a-z0-9_]+(?:\.[a-z0-9_]+)+$/.test(name)
 const HTTP_TIMEOUT_MS = 10_000
 
 export type EnvMap = Readonly<Record<string, string | undefined>>
@@ -362,7 +377,9 @@ const parseFlagArgs = (argv: ReadonlyArray<string>) => {
     "apply",
     "json",
     "help",
-    "auto-resume"
+    "auto-resume",
+    "get",
+    "preview"
   ])
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -424,6 +441,8 @@ const printUsage = (write: (s: string) => void) => {
       "  consult        Run a governed read-only ACP consultation with a teammate (@handle)",
       "  surface        Publish a live interactive MCP Apps decision surface to the Project Library",
       "  resume         List or apply answered [ASK] decisions back into a local/Desktop session",
+      "  rpc            Invoke any registered openagents.<domain>.<verb> action uniformly (--input, --get, --preview)",
+      "  docs           Read or search the OpenAgents Programmable Workspace catalog",
       ""
     ].join("\n")
   )
@@ -486,6 +505,140 @@ export const runCli = async (
       )
     }
     return 0
+  }
+
+  if (subcommand === "rpc" || subcommand === "docs") {
+    const isDocs = subcommand === "docs"
+    const action = isDocs ? "openagents.docs.catalog_read" : (parsed.positional[0] ?? "").trim()
+    if (!isValidRpcActionName(action)) {
+      stderr(`Invalid or missing action "${action}". Expected openagents.<domain>.<verb>.\n`)
+      return 2
+    }
+    let inputObj: Record<string, unknown> = {}
+    if (isDocs) {
+      const posUri = (parsed.positional[0] ?? "").trim()
+      const uri =
+        posUri && posUri !== "read" && posUri !== "search" ? posUri : parsed.getOne("uri")
+      const query = parsed.getOne("query")
+      inputObj = {
+        ...(uri ? { uri } : !query ? { uri: "openagents-docs:///index.md" } : {}),
+        ...(query ? { query } : {})
+      }
+    } else {
+      const rawInput = parsed.getOne("input")
+      const inputFile = parsed.getOne("input-file")
+      const jsonText = inputFile
+        ? fs.readFileSync(path.resolve(defaultCwd, inputFile), "utf8")
+        : rawInput?.startsWith("@")
+          ? fs.readFileSync(path.resolve(defaultCwd, rawInput.slice(1)), "utf8")
+          : (rawInput ?? "{}")
+      const decoded = parseJsonSafe(jsonText)
+      if (!decoded.ok || !isRecord(decoded.value)) {
+        stderr("oa-pro rpc --input must be a JSON object.\n")
+        return 2
+      }
+      inputObj = decoded.value
+    }
+
+    const version = Number.parseInt(parsed.getOne("version") ?? "1", 10)
+    if (!Number.isInteger(version) || version < 1) {
+      stderr("oa-pro rpc --version must be a positive integer.\n")
+      return 2
+    }
+    const scope = parsed.getOne("scope")
+    const scopeId = parsed.getOne("scope-id")
+    const idempotencyKey = parsed.getOne("idempotency-key")
+    const ifNoneMatch = parsed.getOne("if-none-match")
+    const isGet = parsed.bools.has("get")
+    const isPreview = parsed.bools.has("preview")
+    const explicitOrigin = (
+      parsed.getOne("origin") ||
+      opts.env?.["OA_CONTROL_PLANE_ORIGIN"] ||
+      process.env["OA_CONTROL_PLANE_ORIGIN"] ||
+      DEFAULT_ORIGIN
+    )
+      .trim()
+      .replace(/\/+$/, "")
+
+    let method: "GET" | "POST" = "POST"
+    let fullUrl = `${explicitOrigin}/api/v1/invoke`
+    let reqBody: Record<string, unknown> | undefined
+    if (isGet) {
+      method = "GET"
+      const effScope = scope || "account"
+      const effScopeId = scopeId || "self"
+      const qs =
+        Object.keys(inputObj).length > 0
+          ? `?input=${encodeURIComponent(JSON.stringify(inputObj))}`
+          : ""
+      fullUrl = `${explicitOrigin}/api/v1/invoke/${encodeURIComponent(effScope)}/${encodeURIComponent(effScopeId)}/v${version}/${encodeURIComponent(action)}${qs}`
+      if (Buffer.byteLength(fullUrl, "utf8") > 8192) {
+        stderr("oa-pro rpc --get URL exceeds 8,192 bytes; omit --get to use POST.\n")
+        return 2
+      }
+    } else {
+      reqBody = {
+        action,
+        ...(scope ? { scope } : {}),
+        ...(scopeId ? { scope_id: scopeId } : {}),
+        input: inputObj,
+        options: {
+          version,
+          ...(idempotencyKey ? { idempotency_key: idempotencyKey } : {})
+        }
+      }
+    }
+
+    if (isPreview) {
+      stdout(
+        `${JSON.stringify(
+          {
+            preview: true,
+            method,
+            url: fullUrl,
+            ...(reqBody ? { body: reqBody } : {})
+          },
+          null,
+          2
+        )}\n`
+      )
+      return 0
+    }
+
+    const explicitToken = (parsed.getOne("token") ?? "").trim()
+    let rpcHeaders: Record<string, string> = { accept: "application/json" }
+    if (explicitToken) {
+      rpcHeaders["authorization"] = `Bearer ${explicitToken}`
+    } else {
+      try {
+        const resolved = resolveProAuth(explicitOrigin, opts)
+        rpcHeaders = { ...rpcHeaders, ...resolved.headers }
+      } catch (e) {
+        stderr(`${e instanceof Error ? e.message : String(e)}\n`)
+        return 3
+      }
+    }
+    if (method === "POST") rpcHeaders["content-type"] = "application/json"
+    if (method === "GET" && ifNoneMatch) rpcHeaders["if-none-match"] = ifNoneMatch
+
+    try {
+      const res = await fetchImpl(fullUrl, {
+        method,
+        headers: rpcHeaders,
+        ...(reqBody ? { body: JSON.stringify(reqBody) } : {}),
+        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS)
+      })
+      if (res.status === 304) {
+        stdout(`${JSON.stringify({ not_modified: true, status: 304 })}\n`)
+        return 0
+      }
+      const rawText = await res.text()
+      if (rawText.trim().length > 0) stdout(`${rawText.trim()}\n`)
+      return mapRpcExitCode(res.status)
+    } catch (e) {
+      stderr(`oa-pro rpc network error: ${e instanceof Error ? e.message : String(e)}\n`)
+      return 5
+    }
   }
 
   let auth: ProAuthConfig | undefined

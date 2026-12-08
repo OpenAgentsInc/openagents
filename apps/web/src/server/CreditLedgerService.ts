@@ -105,8 +105,18 @@ export interface BumpStarterCreditsResult {
   readonly upgradedAccounts: ReadonlyArray<BumpStarterCreditsAccountResult>
 }
 
+export interface CreditBalanceChangeEvent {
+  readonly accountId: string
+  readonly prevBalanceMicros: number
+  readonly nextBalanceMicros: number
+  readonly nowMs: number
+}
+
+export type CreditBalanceChangeListener = (event: CreditBalanceChangeEvent) => void
+
 export interface CreditLedgerServiceApi {
   readonly mode: "convex" | "memory"
+  readonly subscribeBalanceChanges?: (listener: CreditBalanceChangeListener) => () => void
   /** When true, zero/expired credit balances should block managed cloud inference. */
   readonly enforceBalance: boolean
   readonly maxStarterClaims: number
@@ -352,18 +362,41 @@ export class CreditLedgerService extends Context.Service<
       }
     }
 
+    const balanceListeners = new Set<CreditBalanceChangeListener>()
+
     const syncBalance = (accountId: string, nowMs: number) => {
+      const prev = balanceByAccount.get(accountId)?.promoMicros ?? 0
       const summary = computeSummary(accountId, nowMs)
       balanceByAccount.set(accountId, {
         promoMicros: summary.balanceUsdMicros,
         promoNearestExpiryMs: summary.nearestExpiryMs,
         updatedMs: nowMs
       })
+      if (prev !== summary.balanceUsdMicros) {
+        for (const listener of balanceListeners) {
+          try {
+            listener({
+              accountId,
+              prevBalanceMicros: prev,
+              nextBalanceMicros: summary.balanceUsdMicros,
+              nowMs
+            })
+          } catch {
+            // Never fail ledger mutations on listener error
+          }
+        }
+      }
       return summary
     }
 
     return {
       mode: "memory",
+      subscribeBalanceChanges: (listener) => {
+        balanceListeners.add(listener)
+        return () => {
+          balanceListeners.delete(listener)
+        }
+      },
       enforceBalance: opts?.enforceBalance === true,
       maxStarterClaims,
 

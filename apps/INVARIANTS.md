@@ -241,7 +241,16 @@ workload authority, and zero-secret autonomous execution:
   USD microdollars only) enforces credit events, balance floors, per-tag monthly USD caps (`70%` /
   `85%` soft tiers, `100%` hard cutoff), and 3-strike lane failure streaks, automatically pausing
   tagged subscriptions and halting further workflow/event dispatch (`429 cutoff_active`).
+- **ACID SQLite WAL persistence, reactive USD `CreditLedger` events, & deterministic `rpc` CLIs (`#14470`).**
+  `substrateSqliteStore.ts` (`OPENAGENTS_SUBSTRATE_DB_PATH` / `OPENAGENTS_SUBSTRATE_PERSIST=1`)
+  persists tags, idempotency envelopes, `oa_collab1` SHA-256 digests, `forbid` rules, approvals,
+  events, subscriptions, parked `wait` workflow runs, cutoff counters, and AES-256-GCM sealed
+  egress ciphertexts across cold server restarts with zero plaintext secrets on disk.
+  `CreditLedgerService` balance transitions emit `billing.credit_low`, `billing.credit_exhausted`,
+  and `billing.credit_topped_up` (`#authority` `apps/cli/rpc-rules.coax`), while `openagents rpc`
+  and `oa-pro rpc` enforce `--preview`, `<= 8,192` B `--get`, and exit codes `0/2/3/4/5`.
 
-Checks: `./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-action-policy.coax`,
-`runtime/cloud/workload-boundary-policy.coax`, `runtime/cloud/workflow-cutoff-policy.coax`
-(`0` surviving mutants), and `pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts`.
+Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
+`runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
+`runtime/cloud/workflow-cutoff-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts`.
