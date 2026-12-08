@@ -1,0 +1,1352 @@
+// #authority `openagents.e2ee.v3` (`OA3E`) — Streaming, Key-Committing, Multi-Recipient PQ Envelope
+// (`docs/encryption/01-assurance-levels-and-pqc-architecture.md` §3).
+//
+// Implements:
+//   - Fixed 39-byte header: magic("OA3E") || ver(3) || suite_id(2be) || epoch_id(8be) ||
+//     object_id(16) || chunk_size(4be) || flags(2be) || n_recipients(2be)
+//   - Suites:
+//       0x0201 = X25519 + ML-KEM-768  + XChaCha20-Poly1305-CTX (NIST Level 3)
+//       0x0202 = X25519 + ML-KEM-1024 + XChaCha20-Poly1305-CTX (CNSA 2.0 Level 5)
+//       0x0203 = X25519 + ML-KEM-768  + AES-256-GCM
+//   - Standard BLAKE3-Keyed 32-byte key commitment tag & per-chunk key derivation
+//     (preventing multi-key / invisible-salamander attacks, matching `@noble/hashes/blake3`)
+//   - Arbitrary-size streaming chunked encryption/decryption binding monotonic be64(k) + is_final
+//     so truncation, reordering, duplication, or swapping any chunk fails authentication
+//   - Hybrid KEM DEK wrapping for both ML-KEM-768 and ML-KEM-1024 with X-Wing transcript binding
+//   - Optional hybrid sender signatures (`Ed25519 + ML-DSA-65` and `Ed25519 + ML-DSA-87`)
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/crypto/pqc_envelope_v3.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/crypto/pqc_envelope_v3.coax --library --changed origin/main --native --jobs 6
+#load "@coax/crypto/bytes.coax";
+#load "@coax/crypto/blake3.coax";
+#load "@coax/crypto/sha3.coax";
+#load "@coax/crypto/hkdf.coax";
+#load "@coax/crypto/x25519.coax";
+#load "@coax/crypto/ml_kem.coax";
+#load "@coax/crypto/ml_dsa.coax";
+#load "@coax/crypto/ed25519.coax";
+#load "@coax/crypto/xchacha20_poly1305.coax";
+#load "@coax/crypto/aes_gcm.coax";
+#authority;
+
+OA3E_MAGIC_0 :: cast(u8) 0x4f; // 'O'
+OA3E_MAGIC_1 :: cast(u8) 0x41; // 'A'
+OA3E_MAGIC_2 :: cast(u8) 0x33; // '3'
+OA3E_MAGIC_3 :: cast(u8) 0x45; // 'E'
+OA3E_VERSION :: cast(u8) 3;
+
+OA3E_SUITE_MLKEM768_XCP    :: cast(u16) 0x0201; // X25519 + ML-KEM-768  + XChaCha20-Poly1305-CTX
+OA3E_SUITE_MLKEM1024_XCP   :: cast(u16) 0x0202; // X25519 + ML-KEM-1024 + XChaCha20-Poly1305-CTX (CNSA 2.0)
+OA3E_SUITE_MLKEM768_AESGCM :: cast(u16) 0x0203; // X25519 + ML-KEM-768  + AES-256-GCM
+
+OA3E_HEADER_BYTES          :: 39;
+OA3E_COMMIT_TAG_BYTES      :: 32;
+OA3E_AEAD_TAG_BYTES        :: 16;
+OA3E_DEK_BYTES             :: 32;
+OA3E_KID_BYTES             :: 8;
+OA3E_WRAPPED_DEK_BYTES     :: 48; // dek(32) + Poly1305 tag(16)
+
+OA3E_FLAG_PQ_SENDER_SIG    :: cast(u16) 0x0001;
+OA3E_FLAG_EPOCH_DERIVED    :: cast(u16) 0x0002;
+OA3E_FLAGS_KNOWN_MASK      :: cast(u16) 0x0003;
+
+OA3E_MIN_CHUNK_SIZE        :: cast(u32) 4096;
+OA3E_MAX_CHUNK_SIZE        :: cast(u32) 1048576;
+OA3E_XCP_MAX_CHUNK         :: cast(u32) 4096; // matches XCP_MAX_TEXT
+OA3E_MAX_RECIPIENTS        :: cast(u16) 64;
+
+OA3E_KEM_SEED_BYTES        :: 96;   // x25519_sk(32) + mlkem_seed(64)
+OA3E_KEM_EPH_SEED_BYTES    :: 64;   // eph_x25519_sk(32) + mlkem_m(32)
+
+OA3E_KEM768_PUB_BYTES      :: 1216; // x25519_pk(32) + mlkem768_ek(1184)
+OA3E_KEM768_DK_BYTES       :: 2432; // x25519_sk(32) + mlkem768_dk(2400)
+OA3E_KEM768_CAPSULE_BYTES  :: 1120; // eph_x25519(32) + mlkem768_ct(1088)
+OA3E_RECIPIENT_768_BYTES   :: 1176; // kid(8) + capsule(1120) + wrapped_dek(48)
+
+OA3E_KEM1024_PUB_BYTES     :: 1600; // x25519_pk(32) + mlkem1024_ek(1568)
+OA3E_KEM1024_DK_BYTES      :: 3200; // x25519_sk(32) + mlkem1024_dk(3168)
+OA3E_KEM1024_CAPSULE_BYTES :: 1600; // eph_x25519(32) + mlkem1024_ct(1568)
+OA3E_RECIPIENT_1024_BYTES  :: 1656; // kid(8) + capsule(1600) + wrapped_dek(48)
+
+OA3E_BLAKE3_FLAG_KEYED     :: cast(u32) 16;
+
+Oa3eHeader :: struct {
+  suite_id: u16;
+  epoch_id: u64;
+  object_id: [16] u8;
+  chunk_size: u32;
+  flags: u16;
+  n_recipients: u16;
+  ok: bool;
+}
+
+// ------------------------------------------------ Header Admission, Encode & Decode
+
+oa3e_suite_valid :: (suite_id: u16) -> bool #effects() {
+  return suite_id == OA3E_SUITE_MLKEM768_XCP ||
+         suite_id == OA3E_SUITE_MLKEM1024_XCP ||
+         suite_id == OA3E_SUITE_MLKEM768_AESGCM;
+}
+
+oa3e_header_valid :: (h: Oa3eHeader) -> bool #effects() {
+  if !oa3e_suite_valid(h.suite_id) { return false; }
+  if h.chunk_size < OA3E_MIN_CHUNK_SIZE || h.chunk_size > OA3E_MAX_CHUNK_SIZE { return false; }
+  if (h.suite_id == OA3E_SUITE_MLKEM768_XCP || h.suite_id == OA3E_SUITE_MLKEM1024_XCP) &&
+     h.chunk_size > OA3E_XCP_MAX_CHUNK {
+    return false;
+  }
+  if (h.flags & (0xFFFF ^ OA3E_FLAGS_KNOWN_MASK)) != 0 { return false; }
+  epoch_derived := (h.flags & OA3E_FLAG_EPOCH_DERIVED) != 0;
+  if epoch_derived {
+    return h.n_recipients == 0;
+  }
+  return h.n_recipients >= 1 && h.n_recipients <= OA3E_MAX_RECIPIENTS;
+}
+
+oa3e_encode_header :: (h: Oa3eHeader, out39: [] u8) -> bool #effects(all) {
+  if out39.count < OA3E_HEADER_BYTES || !oa3e_header_valid(h) { return false; }
+  out39[0] = OA3E_MAGIC_0;
+  out39[1] = OA3E_MAGIC_1;
+  out39[2] = OA3E_MAGIC_2;
+  out39[3] = OA3E_MAGIC_3;
+  out39[4] = OA3E_VERSION;
+  out39[5] = cast,trunc(u8) (h.suite_id >> 8);
+  out39[6] = cast,trunc(u8) (h.suite_id & 0xff);
+  _ = cb_store_be64(out39, 7, h.epoch_id);
+  for i: 0..<16 { out39[15 + i] = h.object_id[i]; }
+  _ = cb_store_be32(out39, 31, h.chunk_size);
+  out39[35] = 0;
+  out39[36] = cast,trunc(u8) h.flags;
+  out39[37] = 0;
+  out39[38] = cast,trunc(u8) h.n_recipients;
+  return true;
+}
+
+oa3e_decode_header :: (buf: [] u8) -> Oa3eHeader #effects(all) {
+  bad: Oa3eHeader;
+  if buf.count < OA3E_HEADER_BYTES { return bad; }
+  if buf[0] != OA3E_MAGIC_0 || buf[1] != OA3E_MAGIC_1 ||
+     buf[2] != OA3E_MAGIC_2 || buf[3] != OA3E_MAGIC_3 ||
+     buf[4] != OA3E_VERSION {
+    return bad;
+  }
+  if buf[35] != 0 || buf[37] != 0 { return bad; }
+  h: Oa3eHeader;
+  h.suite_id = (cast(u16) buf[5] << 8) | cast(u16) buf[6];
+  h.epoch_id = cb_load_be64(buf, 7).value;
+  for i: 0..<16 { h.object_id[i] = buf[15 + i]; }
+  h.chunk_size = cb_load_be32(buf, 31).value;
+  h.flags = cast(u16) buf[36];
+  h.n_recipients = cast(u16) buf[38];
+  if !oa3e_header_valid(h) { return bad; }
+  h.ok = true;
+  return h;
+}
+
+// ------------------------------------------------ BLAKE3 Keyed Hash, Header Hash & Commitment Tag
+
+// Standard BLAKE3-Keyed single-block hash (`key32`, `msg.count <= 64`).
+// Bit-for-bit compatible with official `blake3` crate and `@noble/hashes/blake3` (`blake3(msg, { key })`).
+oa3e_blake3_keyed_block :: (key32: [] u8, msg: [] u8, out32: [] u8) -> bool #effects(all) {
+  if key32.count != 32 || msg.count > BLAKE3_BLOCK_LEN || out32.count < 32 { return false; }
+  key_cv: [8] u32;
+  out_cv: [8] u32;
+  block_bytes: [64] u8;
+  block_words: [16] u32;
+  defer {
+    secure_zero(key_cv[..]); #assert crypto_zeroed(key_cv[..]); // mutant: equivalent // erases dead stack key CV before return
+    secure_zero(out_cv[..]); #assert crypto_zeroed(out_cv[..]); // mutant: equivalent // erases dead stack output CV before return
+  }
+  blake3_bytes_to_cv(key32, key_cv[..]);
+  for i: 0..<msg.count { block_bytes[i] = msg[i]; }
+  for i: 0..<16 { block_words[i] = b3_load_le32(block_bytes[..], i * 4); }
+  flags := BLAKE3_FLAG_CHUNK_START | BLAKE3_FLAG_CHUNK_END | BLAKE3_FLAG_ROOT | OA3E_BLAKE3_FLAG_KEYED;
+  blake3_compress_words(key_cv[..], block_words[..], 0, cast(u32) msg.count, flags, out_cv[..]);
+  blake3_cv_to_bytes(out_cv[..], out32);
+  return true;
+}
+
+// Streaming BLAKE3-256 over `"oa.e2ee.v3.hdr" || hdr39 || recipients_bytes` (arbitrary recipient count).
+// Matches `BLAKE3("oa.e2ee.v3.hdr" || hdr39 || recipients_bytes)` identically.
+oa3e_header_hash :: (hdr39: [] u8, recipients_bytes: [] u8, out32: [] u8) -> bool #effects(all) {
+  if hdr39.count != OA3E_HEADER_BYTES || out32.count < 32 { return false; }
+  prefix := "oa.e2ee.v3.hdr"; // 14 bytes; 14 + 39 = 53 bytes
+  total_len := 53 + recipients_bytes.count;
+
+  if total_len <= BLAKE3_CHUNK_LEN {
+    buf: [BLAKE3_CHUNK_LEN] u8;
+    for i: 0..<14 { buf[i] = prefix[i]; }
+    for i: 0..<OA3E_HEADER_BYTES { buf[14 + i] = hdr39[i]; }
+    for i: 0..<recipients_bytes.count { buf[53 + i] = recipients_bytes[i]; }
+    return blake3_hash(buf[0..<total_len], out32);
+  }
+
+  // Multi-chunk BLAKE3 Merkle CV stack (> 1024 B when >= 1 recipient entry is present).
+  stack: [32][8] u32;
+  stack_len := 0;
+  chunk_idx: u64 = 0;
+  chunk_buf: [BLAKE3_CHUNK_LEN] u8;
+  chunk_pos := 0;
+
+  // Feed 53-byte fixed prefix+header into chunk 0.
+  for i: 0..<14 { chunk_buf[chunk_pos] = prefix[i]; chunk_pos += 1; }
+  for i: 0..<OA3E_HEADER_BYTES { chunk_buf[chunk_pos] = hdr39[i]; chunk_pos += 1; }
+
+  // Feed recipients_bytes across 1024-byte chunks.
+  r_off := 0;
+  while r_off < recipients_bytes.count {
+    space := BLAKE3_CHUNK_LEN - chunk_pos;
+    avail := recipients_bytes.count - r_off;
+    take := ifx avail < space then avail else space; // mutant: equivalent // equal branches select same count
+    for i: 0..<take { chunk_buf[chunk_pos + i] = recipients_bytes[r_off + i]; }
+    chunk_pos += take;
+    r_off += take;
+    if chunk_pos == BLAKE3_CHUNK_LEN || r_off == recipients_bytes.count {
+      new_cv: [8] u32;
+      _ = blake3_chunk_cv(chunk_buf[0..<chunk_pos], chunk_idx, false, new_cv[..]);
+      chunk_idx += 1;
+      chunk_pos = 0;
+      if r_off < recipients_bytes.count {
+        t := chunk_idx;
+        while (t & 1) == 0 {
+          stack_len -= 1;
+          merged: [8] u32;
+          _ = blake3_parent_cv(stack[stack_len][..], new_cv[..], false, merged[..]);
+          for i: 0..<8 { new_cv[i] = merged[i]; }
+          t = t >> 1;
+        }
+      }
+      for i: 0..<8 { stack[stack_len][i] = new_cv[i]; }
+      stack_len += 1;
+    }
+  }
+
+  cur: [8] u32;
+  stack_len -= 1;
+  for i: 0..<8 { cur[i] = stack[stack_len][i]; }
+  while stack_len > 0 {
+    stack_len -= 1;
+    is_root := stack_len == 0;
+    merged: [8] u32;
+    _ = blake3_parent_cv(stack[stack_len][..], cur[..], is_root, merged[..]);
+    for i: 0..<8 { cur[i] = merged[i]; }
+  }
+  blake3_cv_to_bytes(cur[..], out32);
+  return true;
+}
+
+// Key Commitment Tag (32 B): BLAKE3-Keyed(dek32, "oa.e2ee.v3.commit" || header_hash32).
+oa3e_commit_tag :: (dek32: [] u8, header_hash32: [] u8, out32: [] u8) -> bool #export_c #effects(all) {
+  if dek32.count != OA3E_DEK_BYTES || header_hash32.count != 32 || out32.count < OA3E_COMMIT_TAG_BYTES {
+    return false;
+  }
+  msg: [49] u8; // 17 + 32
+  lbl := "oa.e2ee.v3.commit";
+  for i: 0..<17 { msg[i] = lbl[i]; }
+  for i: 0..<32 { msg[17 + i] = header_hash32[i]; }
+  return oa3e_blake3_keyed_block(dek32, msg[..], out32);
+}
+
+oa3e_verify_commit_tag :: (dek32: [] u8, header_hash32: [] u8, expected_tag32: [] u8) -> bool #export_c #effects(all) {
+  if expected_tag32.count != OA3E_COMMIT_TAG_BYTES { return false; }
+  computed: [32] u8;
+  defer { secure_zero(computed[..]); #assert crypto_zeroed(computed[..]); } // mutant: equivalent // erases dead stack tag before return
+  if !oa3e_commit_tag(dek32, header_hash32, computed[..]) { return false; }
+  return cb_ct_equal(computed[..], expected_tag32) == CB_MAX64;
+}
+
+// ------------------------------------------------ Streaming Chunked AEAD Seal & Open
+
+// chunk_key_k = BLAKE3-Keyed(dek32, "oa.e2ee.v3.chunk" || header_hash32 || be64(k) || u8(is_final))
+oa3e_derive_chunk_key :: (
+  dek32: [] u8,
+  header_hash32: [] u8,
+  chunk_idx: u64,
+  is_final: bool,
+  out_key32: [] u8
+) -> bool #effects(all) {
+  if dek32.count != OA3E_DEK_BYTES || header_hash32.count != 32 || out_key32.count < 32 {
+    return false;
+  }
+  msg: [57] u8; // 16 + 32 + 8 + 1
+  lbl := "oa.e2ee.v3.chunk";
+  for i: 0..<16 { msg[i] = lbl[i]; }
+  for i: 0..<32 { msg[16 + i] = header_hash32[i]; }
+  _ = cb_store_be64(msg[..], 48, chunk_idx);
+  msg[56] = ifx is_final then cast(u8) 1 else cast(u8) 0;
+  return oa3e_blake3_keyed_block(dek32, msg[..], out_key32);
+}
+
+// aad_k = header_hash32 || be64(chunk_idx) || u8(is_final) || caller_aad_hash32 (73 bytes)
+oa3e_build_chunk_aad :: (
+  header_hash32: [] u8,
+  chunk_idx: u64,
+  is_final: bool,
+  caller_aad_hash32: [] u8,
+  out73: [] u8
+) -> bool #effects(all) {
+  if header_hash32.count != 32 || caller_aad_hash32.count != 32 || out73.count < 73 {
+    return false;
+  }
+  for i: 0..<32 { out73[i] = header_hash32[i]; }
+  _ = cb_store_be64(out73, 32, chunk_idx);
+  out73[40] = ifx is_final then cast(u8) 1 else cast(u8) 0;
+  for i: 0..<32 { out73[41 + i] = caller_aad_hash32[i]; }
+  return true;
+}
+
+oa3e_seal_chunk :: (
+  suite_id: u16,
+  dek32: [] u8,
+  header_hash32: [] u8,
+  caller_aad_hash32: [] u8,
+  chunk_idx: u64,
+  is_final: bool,
+  pt: [] u8,
+  ct_out: [] u8
+) -> bool #export_c #effects(all) {
+  if !oa3e_suite_valid(suite_id) || ct_out.count < pt.count + OA3E_AEAD_TAG_BYTES {
+    return false;
+  }
+  ckey: [32] u8;
+  aad73: [73] u8;
+  defer { secure_zero(ckey[..]); #assert crypto_zeroed(ckey[..]); } // mutant: equivalent // erases dead stack chunk key before return
+  if !oa3e_derive_chunk_key(dek32, header_hash32, chunk_idx, is_final, ckey[..]) { return false; }
+  if !oa3e_build_chunk_aad(header_hash32, chunk_idx, is_final, caller_aad_hash32, aad73[..]) { return false; }
+
+  if suite_id == OA3E_SUITE_MLKEM768_AESGCM {
+    nonce12: [12] u8;
+    _ = cb_store_be64(nonce12[..], 4, chunk_idx);
+    written := aes256_gcm_seal(ckey[..], nonce12[..], aad73[..], pt, ct_out[0 ..< pt.count + OA3E_AEAD_TAG_BYTES]);
+    return written == pt.count + OA3E_AEAD_TAG_BYTES;
+  }
+  nonce24: [24] u8;
+  _ = cb_store_be64(nonce24[..], 16, chunk_idx);
+  return xcp_seal(ckey[..], nonce24[..], aad73[..], pt, ct_out[0 ..< pt.count + OA3E_AEAD_TAG_BYTES], false);
+}
+
+oa3e_open_chunk :: (
+  suite_id: u16,
+  dek32: [] u8,
+  header_hash32: [] u8,
+  caller_aad_hash32: [] u8,
+  chunk_idx: u64,
+  is_final: bool,
+  ct: [] u8,
+  pt_out: [] u8
+) -> bool #export_c #effects(all) {
+  if !oa3e_suite_valid(suite_id) || ct.count < OA3E_AEAD_TAG_BYTES { return false; }
+  pt_len := ct.count - OA3E_AEAD_TAG_BYTES;
+  if pt_out.count < pt_len { return false; }
+  ckey: [32] u8;
+  aad73: [73] u8;
+  defer { secure_zero(ckey[..]); #assert crypto_zeroed(ckey[..]); } // mutant: equivalent // erases dead stack chunk key before return
+  if !oa3e_derive_chunk_key(dek32, header_hash32, chunk_idx, is_final, ckey[..]) { return false; }
+  if !oa3e_build_chunk_aad(header_hash32, chunk_idx, is_final, caller_aad_hash32, aad73[..]) { return false; }
+
+  if suite_id == OA3E_SUITE_MLKEM768_AESGCM {
+    nonce12: [12] u8;
+    _ = cb_store_be64(nonce12[..], 4, chunk_idx);
+    got := aes256_gcm_open(ckey[..], nonce12[..], aad73[..], ct, pt_out[0..<pt_len]);
+    return got == pt_len;
+  }
+  nonce24: [24] u8;
+  _ = cb_store_be64(nonce24[..], 16, chunk_idx);
+  return xcp_open(ckey[..], nonce24[..], aad73[..], ct, pt_out[0..<pt_len], false);
+}
+
+// Computes exact ciphertext length for streaming `pt_len` bytes at `chunk_size`, or -1 if invalid.
+oa3e_stream_ciphertext_len :: (pt_len: int, chunk_size: u32) -> int #effects(all) {
+  if pt_len < 0 || chunk_size < OA3E_MIN_CHUNK_SIZE || chunk_size > OA3E_MAX_CHUNK_SIZE { return -1; }
+  if pt_len == 0 { return OA3E_AEAD_TAG_BYTES; }
+  cs := cast(int) chunk_size;
+  n_chunks := (pt_len + cs - 1) / cs;
+  return pt_len + n_chunks * OA3E_AEAD_TAG_BYTES;
+}
+
+// Seals an arbitrary-length payload across monotonic chunks (supporting 0 B to multi-chunk streams).
+// Returns total ciphertext bytes written, or -1 on error.
+oa3e_seal_stream :: (
+  hdr: Oa3eHeader,
+  dek32: [] u8,
+  header_hash32: [] u8,
+  caller_aad: [] u8,
+  pt: [] u8,
+  ct_out: [] u8
+) -> int #effects(all) {
+  if !oa3e_header_valid(hdr) { return -1; }
+  need := oa3e_stream_ciphertext_len(pt.count, hdr.chunk_size);
+  if ct_out.count < need { return -1; }
+  aad_hash: [32] u8;
+  _ = blake3_hash(caller_aad, aad_hash[..]);
+
+  if pt.count == 0 {
+    if !oa3e_seal_chunk(hdr.suite_id, dek32, header_hash32, aad_hash[..], 0, true, pt[0..<0], ct_out[0..<OA3E_AEAD_TAG_BYTES]) {
+      return -1;
+    }
+    return OA3E_AEAD_TAG_BYTES;
+  }
+
+  cs := cast(int) hdr.chunk_size;
+  pt_off := 0;
+  ct_off := 0;
+  k: u64 = 0;
+  while pt_off < pt.count {
+    rem := pt.count - pt_off;
+    take := ifx rem < cs then rem else cs; // mutant: equivalent // equal branches select same count
+    is_final := (pt_off + take) == pt.count;
+    if !oa3e_seal_chunk(
+      hdr.suite_id, dek32, header_hash32, aad_hash[..], k, is_final,
+      pt[pt_off ..< pt_off + take],
+      ct_out[ct_off ..< ct_off + take + OA3E_AEAD_TAG_BYTES]
+    ) {
+      return -1;
+    }
+    pt_off += take;
+    ct_off += take + OA3E_AEAD_TAG_BYTES;
+    k += 1;
+  }
+  return ct_off;
+}
+
+// Opens a streaming multi-chunk ciphertext; zeros pt_out and returns -1 on any tamper/truncation/reorder.
+oa3e_open_stream :: (
+  hdr: Oa3eHeader,
+  dek32: [] u8,
+  header_hash32: [] u8,
+  caller_aad: [] u8,
+  ct: [] u8,
+  pt_out: [] u8
+) -> int #effects(all) {
+  if !oa3e_header_valid(hdr) || ct.count == 0 { return -1; }
+  aad_hash: [32] u8;
+  _ = blake3_hash(caller_aad, aad_hash[..]);
+
+  cs := cast(int) hdr.chunk_size;
+  ct_chunk_max := cs + OA3E_AEAD_TAG_BYTES;
+  ct_off := 0;
+  pt_off := 0;
+  k: u64 = 0;
+
+  while ct_off < ct.count {
+    rem := ct.count - ct_off;
+    if rem < OA3E_AEAD_TAG_BYTES {
+      secure_zero(pt_out[0..<pt_off]);
+      return -1;
+    }
+    take_ct := ifx rem < ct_chunk_max then rem else ct_chunk_max; // mutant: equivalent // equal branches select same count
+    is_final := (ct_off + take_ct) == ct.count;
+    take_pt := take_ct - OA3E_AEAD_TAG_BYTES;
+    if pt_off + take_pt > pt_out.count {
+      secure_zero(pt_out[0..<pt_off]);
+      return -1;
+    }
+    if !oa3e_open_chunk(
+      hdr.suite_id, dek32, header_hash32, aad_hash[..], k, is_final,
+      ct[ct_off ..< ct_off + take_ct],
+      pt_out[pt_off ..< pt_off + take_pt]
+    ) {
+      secure_zero(pt_out[0..<pt_off]);
+      return -1;
+    }
+    ct_off += take_ct;
+    pt_off += take_pt;
+    k += 1;
+  }
+  return pt_off;
+}
+
+// ------------------------------------------------ Hybrid KEM DEK Wrapping (ML-KEM-768 & ML-KEM-1024)
+
+oa3e_recipient_kid :: (rx_pub: [] u8, out8: [] u8) -> bool #effects(all) {
+  if rx_pub.count == 0 || out8.count < OA3E_KID_BYTES { return false; }
+  h: [32] u8;
+  _ = sha3_256_bytes(rx_pub, h[..]);
+  for i: 0..<OA3E_KID_BYTES { out8[i] = h[i]; }
+  return true;
+}
+
+// X-Wing-style KEM transcript hash: SHA3-256("oa.e2ee.v3.kem" || hdr39 || rx_pub || eph_x32 || mlkem_ct).
+oa3e_kem_transcript_hash :: (
+  hdr39: [] u8,
+  rx_pub: [] u8,
+  eph_x32: [] u8,
+  mlkem_ct: [] u8,
+  out32: [] u8
+) -> bool #effects(all) {
+  if hdr39.count != OA3E_HEADER_BYTES || eph_x32.count != 32 || out32.count < 32 { return false; }
+  sp: [1] Sha3Sponge;
+  defer sha3_wipe(sp[..]); // mutant: equivalent // erases dead stack sponge before return
+  _ = sha3_256_init(sp[..]);
+  _ = sha3_absorb_str(sp[..], "oa.e2ee.v3.kem");
+  _ = sha3_absorb(sp[..], hdr39);
+  _ = sha3_absorb(sp[..], rx_pub);
+  _ = sha3_absorb(sp[..], eph_x32);
+  _ = sha3_absorb(sp[..], mlkem_ct);
+  return sha3_final(sp[..], out32);
+}
+
+// Derives 32-byte KEK via HKDF-SHA256(salt="", ikm=pq_ss32||x_ss32, info="oa.e2ee.v3.kek"||th32).
+oa3e_derive_kek :: (pq_ss32: [] u8, x_ss32: [] u8, th32: [] u8, out_kek32: [] u8) -> bool #effects(all) {
+  if pq_ss32.count != 32 || x_ss32.count != 32 || th32.count != 32 || out_kek32.count < 32 {
+    return false;
+  }
+  ikm: [64] u8;
+  prk: [32] u8;
+  info: [46] u8; // 14 + 32
+  defer {
+    secure_zero(ikm[..]); #assert crypto_zeroed(ikm[..]); // mutant: equivalent // erases dead stack IKM before return
+    secure_zero(prk[..]); #assert crypto_zeroed(prk[..]); // mutant: equivalent // erases dead stack PRK before return
+  }
+  for i: 0..<32 {
+    ikm[i] = pq_ss32[i];
+    ikm[32 + i] = x_ss32[i];
+  }
+  lbl := "oa.e2ee.v3.kek";
+  for i: 0..<14 { info[i] = lbl[i]; }
+  for i: 0..<32 { info[14 + i] = th32[i]; }
+  _ = hkdf_extract_checked(info[0..<0], ikm[..], prk[..], false);
+  return hkdf_expand_checked(prk[..], info[..], out_kek32[0..<32], 32, false) == SHA_OK;
+}
+
+oa3e_kem768_keygen :: (seed96: [] u8, pub1216: [] u8, dk2432: [] u8) -> bool #export_c #effects(all) {
+  if seed96.count != OA3E_KEM_SEED_BYTES || pub1216.count < OA3E_KEM768_PUB_BYTES || dk2432.count < OA3E_KEM768_DK_BYTES {
+    return false;
+  }
+  _ = x25519_public_from_secret(seed96[0..<32], pub1216[0..<32]); // mutant: equivalent // callee writes fixed 32 B; mlkem overwrites pub[32..]
+  for i: 0..<32 { dk2432[i] = seed96[i]; } // mutant: equivalent // mlkem keygen overwrites dk[32..]
+  return mlkem768_keygen_internal(seed96[32..<96], pub1216[32..<OA3E_KEM768_PUB_BYTES], dk2432[32..<OA3E_KEM768_DK_BYTES]);
+}
+
+oa3e_kem1024_keygen :: (seed96: [] u8, pub1600: [] u8, dk3200: [] u8) -> bool #export_c #effects(all) {
+  if seed96.count != OA3E_KEM_SEED_BYTES || pub1600.count < OA3E_KEM1024_PUB_BYTES || dk3200.count < OA3E_KEM1024_DK_BYTES {
+    return false;
+  }
+  _ = x25519_public_from_secret(seed96[0..<32], pub1600[0..<32]); // mutant: equivalent // callee writes fixed 32 B; mlkem overwrites pub[32..]
+  for i: 0..<32 { dk3200[i] = seed96[i]; } // mutant: equivalent // mlkem keygen overwrites dk[32..]
+  return mlkem1024_keygen_internal(seed96[32..<96], pub1600[32..<OA3E_KEM1024_PUB_BYTES], dk3200[32..<OA3E_KEM1024_DK_BYTES]);
+}
+
+oa3e_wrap_dek_768 :: (
+  hdr39: [] u8,
+  rx_pub1216: [] u8,
+  dek32: [] u8,
+  eph_seed64: [] u8,
+  out_entry1176: [] u8
+) -> bool #export_c #effects(all) {
+  if hdr39.count != OA3E_HEADER_BYTES || rx_pub1216.count != OA3E_KEM768_PUB_BYTES ||
+     dek32.count != OA3E_DEK_BYTES || eph_seed64.count != OA3E_KEM_EPH_SEED_BYTES ||
+     out_entry1176.count < OA3E_RECIPIENT_768_BYTES {
+    return false;
+  }
+  x_ss: [32] u8; pq_ss: [32] u8; th: [32] u8; kek: [32] u8; nonce24: [24] u8;
+  defer {
+    secure_zero(x_ss[..]); #assert crypto_zeroed(x_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(pq_ss[..]); #assert crypto_zeroed(pq_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(kek[..]); #assert crypto_zeroed(kek[..]); // mutant: equivalent // erases dead stack KEK before return
+  }
+  _ = oa3e_recipient_kid(rx_pub1216, out_entry1176[0..<8]); // mutant: equivalent // callee writes fixed 8 B; next field starts at 8
+  _ = x25519_public_from_secret(eph_seed64[0..<32], out_entry1176[8..<40]); // mutant: equivalent // callee writes fixed 32 B; next field starts at 40
+  if !x25519_ecdh(eph_seed64[0..<32], rx_pub1216[0..<32], x_ss[..]) { return false; }
+  if !mlkem768_encaps_internal(rx_pub1216[32..<OA3E_KEM768_PUB_BYTES], eph_seed64[32..<64], out_entry1176[40..<1128], pq_ss[..]) { // mutant: equivalent // callee writes fixed 1088 B; xcp_seal overwrites 1128..
+    return false;
+  }
+  _ = oa3e_kem_transcript_hash(hdr39, rx_pub1216, out_entry1176[8..<40], out_entry1176[40..<1128], th[..]);
+  _ = oa3e_derive_kek(pq_ss[..], x_ss[..], th[..], kek[..]);
+  return xcp_seal(kek[..], nonce24[..], th[..], dek32, out_entry1176[1128..<1176], false);
+}
+
+oa3e_unwrap_dek_768 :: (
+  hdr39: [] u8,
+  dk2432: [] u8,
+  entry1176: [] u8,
+  out_dek32: [] u8
+) -> bool #export_c #effects(all) {
+  if hdr39.count != OA3E_HEADER_BYTES || dk2432.count != OA3E_KEM768_DK_BYTES ||
+     entry1176.count != OA3E_RECIPIENT_768_BYTES || out_dek32.count < OA3E_DEK_BYTES {
+    return false;
+  }
+  rx_pub: [OA3E_KEM768_PUB_BYTES] u8;
+  expected_kid: [8] u8;
+  _ = x25519_public_from_secret(dk2432[0..<32], rx_pub[0..<32]); // mutant: equivalent // callee writes fixed 32 B; next loop overwrites rx_pub[32..]
+  for i: 0..<MLKEM768_EK_BYTES { rx_pub[32 + i] = dk2432[32 + 1152 + i]; }
+  _ = oa3e_recipient_kid(rx_pub[..], expected_kid[..]);
+  if cb_ct_equal(expected_kid[..], entry1176[0..<8]) != CB_MAX64 { return false; }
+
+  x_ss: [32] u8; pq_ss: [32] u8; th: [32] u8; kek: [32] u8; nonce24: [24] u8;
+  defer {
+    secure_zero(x_ss[..]); #assert crypto_zeroed(x_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(pq_ss[..]); #assert crypto_zeroed(pq_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(kek[..]); #assert crypto_zeroed(kek[..]); // mutant: equivalent // erases dead stack KEK before return
+  }
+  if !x25519_ecdh(dk2432[0..<32], entry1176[8..<40], x_ss[..]) { return false; }
+  if !mlkem768_decaps_internal(dk2432[32..<OA3E_KEM768_DK_BYTES], entry1176[40..<1128], pq_ss[..]) {
+    return false;
+  }
+  _ = oa3e_kem_transcript_hash(hdr39, rx_pub[..], entry1176[8..<40], entry1176[40..<1128], th[..]);
+  _ = oa3e_derive_kek(pq_ss[..], x_ss[..], th[..], kek[..]);
+  return xcp_open(kek[..], nonce24[..], th[..], entry1176[1128..<1176], out_dek32[0..<32], false);
+}
+
+oa3e_wrap_dek_1024 :: (
+  hdr39: [] u8,
+  rx_pub1600: [] u8,
+  dek32: [] u8,
+  eph_seed64: [] u8,
+  out_entry1656: [] u8
+) -> bool #export_c #effects(all) {
+  if hdr39.count != OA3E_HEADER_BYTES || rx_pub1600.count != OA3E_KEM1024_PUB_BYTES ||
+     dek32.count != OA3E_DEK_BYTES || eph_seed64.count != OA3E_KEM_EPH_SEED_BYTES ||
+     out_entry1656.count < OA3E_RECIPIENT_1024_BYTES {
+    return false;
+  }
+  x_ss: [32] u8; pq_ss: [32] u8; th: [32] u8; kek: [32] u8; nonce24: [24] u8;
+  defer {
+    secure_zero(x_ss[..]); #assert crypto_zeroed(x_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(pq_ss[..]); #assert crypto_zeroed(pq_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(kek[..]); #assert crypto_zeroed(kek[..]); // mutant: equivalent // erases dead stack KEK before return
+  }
+  _ = oa3e_recipient_kid(rx_pub1600, out_entry1656[0..<8]); // mutant: equivalent // callee writes fixed 8 B; next field starts at 8
+  _ = x25519_public_from_secret(eph_seed64[0..<32], out_entry1656[8..<40]); // mutant: equivalent // callee writes fixed 32 B; next field starts at 40
+  if !x25519_ecdh(eph_seed64[0..<32], rx_pub1600[0..<32], x_ss[..]) { return false; }
+  if !mlkem1024_encaps_internal(rx_pub1600[32..<OA3E_KEM1024_PUB_BYTES], eph_seed64[32..<64], out_entry1656[40..<1608], pq_ss[..]) { // mutant: equivalent // callee writes fixed 1568 B; xcp_seal overwrites 1608..
+    return false;
+  }
+  _ = oa3e_kem_transcript_hash(hdr39, rx_pub1600, out_entry1656[8..<40], out_entry1656[40..<1608], th[..]);
+  _ = oa3e_derive_kek(pq_ss[..], x_ss[..], th[..], kek[..]);
+  return xcp_seal(kek[..], nonce24[..], th[..], dek32, out_entry1656[1608..<1656], false);
+}
+
+oa3e_unwrap_dek_1024 :: (
+  hdr39: [] u8,
+  dk3200: [] u8,
+  entry1656: [] u8,
+  out_dek32: [] u8
+) -> bool #export_c #effects(all) {
+  if hdr39.count != OA3E_HEADER_BYTES || dk3200.count != OA3E_KEM1024_DK_BYTES ||
+     entry1656.count != OA3E_RECIPIENT_1024_BYTES || out_dek32.count < OA3E_DEK_BYTES {
+    return false;
+  }
+  rx_pub: [OA3E_KEM1024_PUB_BYTES] u8;
+  expected_kid: [8] u8;
+  _ = x25519_public_from_secret(dk3200[0..<32], rx_pub[0..<32]); // mutant: equivalent // callee writes fixed 32 B; next loop overwrites rx_pub[32..]
+  // ML-KEM-1024 dk layout: dk_PKE (4*384 = 1536) || ek (1568) || H(ek) (32) || z (32)
+  for i: 0..<MLKEM1024_EK_BYTES { rx_pub[32 + i] = dk3200[32 + 1536 + i]; }
+  _ = oa3e_recipient_kid(rx_pub[..], expected_kid[..]);
+  if cb_ct_equal(expected_kid[..], entry1656[0..<8]) != CB_MAX64 { return false; }
+
+  x_ss: [32] u8; pq_ss: [32] u8; th: [32] u8; kek: [32] u8; nonce24: [24] u8;
+  defer {
+    secure_zero(x_ss[..]); #assert crypto_zeroed(x_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(pq_ss[..]); #assert crypto_zeroed(pq_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(kek[..]); #assert crypto_zeroed(kek[..]); // mutant: equivalent // erases dead stack KEK before return
+  }
+  if !x25519_ecdh(dk3200[0..<32], entry1656[8..<40], x_ss[..]) { return false; }
+  if !mlkem1024_decaps_internal(dk3200[32..<OA3E_KEM1024_DK_BYTES], entry1656[40..<1608], pq_ss[..]) {
+    return false;
+  }
+  _ = oa3e_kem_transcript_hash(hdr39, rx_pub[..], entry1656[8..<40], entry1656[40..<1608], th[..]);
+  _ = oa3e_derive_kek(pq_ss[..], x_ss[..], th[..], kek[..]);
+  return xcp_open(kek[..], nonce24[..], th[..], entry1656[1608..<1656], out_dek32[0..<32], false);
+}
+
+// ------------------------------------------------ Optional Hybrid Sender Signature (Ed25519 + ML-DSA-65/87)
+
+// Signed digest: BLAKE3("oa.e2ee.v3.sig" || header_hash32 || commit_tag32 || tag_merkle_root32).
+oa3e_sig_digest :: (
+  header_hash32: [] u8,
+  commit_tag32: [] u8,
+  tag_merkle_root32: [] u8,
+  out32: [] u8
+) -> bool #effects(all) {
+  if header_hash32.count != 32 || commit_tag32.count != 32 || tag_merkle_root32.count != 32 || out32.count < 32 {
+    return false;
+  }
+  buf: [110] u8; // 14 + 32 + 32 + 32
+  lbl := "oa.e2ee.v3.sig";
+  for i: 0..<14 { buf[i] = lbl[i]; }
+  for i: 0..<32 {
+    buf[14 + i] = header_hash32[i];
+    buf[46 + i] = commit_tag32[i];
+    buf[78 + i] = tag_merkle_root32[i];
+  }
+  return blake3_hash(buf[..], out32);
+}
+
+// RFC 8032 §5.1.5 Ed25519 public key derivation from 32-byte seed.
+oa3e_ed25519_keygen :: (seed32: [] u8, pub32: [] u8) -> bool #effects(all) {
+  if seed32.count != 32 || pub32.count < 32 { return false; }
+  h: [64] u8;
+  defer { secure_zero(h[..]); #assert crypto_zeroed(h[..]); } // mutant: equivalent // erases dead stack expanded seed before return
+  _ = sha512_two(seed32, seed32[0..<0], h[..]);
+  h[0] &= 248;
+  h[31] &= 127; // mutant: equivalent // ed_double_mul inspects bits 0..254 only
+  h[31] |= 64;
+  a := ed_load(h[0..<32]);
+  ed_encode(ed_double_mul(a, P2Num.{}, ed_identity()), pub32[0..<32]);
+  return true;
+}
+
+// RFC 8032 §5.1.6 deterministic Ed25519 signing over short digests/messages.
+oa3e_ed25519_sign :: (seed32: [] u8, msg: [] u8, sig64: [] u8) -> bool #effects(all) {
+  if seed32.count != 32 || sig64.count < 64 { return false; }
+  h: [64] u8;
+  pub: [32] u8;
+  r_hash: [64] u8;
+  k_hash: [64] u8;
+  ra_prefix: [64] u8;
+  defer {
+    secure_zero(h[..]); #assert crypto_zeroed(h[..]); // mutant: equivalent // erases dead stack secret key before return
+    secure_zero(r_hash[..]); #assert crypto_zeroed(r_hash[..]); // mutant: equivalent // erases dead stack nonce hash before return
+  }
+  _ = sha512_two(seed32, seed32[0..<0], h[..]);
+  h[0] &= 248;
+  h[31] &= 127;
+  h[31] |= 64;
+  a_raw := ed_load(h[0..<32]);
+  ed_encode(ed_double_mul(a_raw, P2Num.{}, ed_identity()), pub[..]);
+
+  _ = sha512_two(h[32..<64], msg, r_hash[..]);
+  r := ed_reduce64(r_hash[..]);
+  ed_encode(ed_double_mul(r, P2Num.{}, ed_identity()), sig64[0..<32]); // mutant: equivalent // ed_encode writes fixed 32 B; ed_store overwrites sig64[32..]
+
+  for i: 0..<32 {
+    ra_prefix[i] = sig64[i];
+    ra_prefix[32 + i] = pub[i];
+  }
+  _ = sha512_two(ra_prefix[..], msg, k_hash[..]);
+  k := ed_reduce64(k_hash[..]);
+
+  // s = (r + k * a) mod L
+  a_mod_l := p2_from(p2_to(a_raw, ED_L), ED_L);
+  ka := p2_mont(p2_to(k, ED_L), a_mod_l, ED_L);
+  s := p2_add(r, ka, ED_L);
+  ed_store(s, sig64[32..<64]);
+  return true;
+}
+
+oa3e_sign_hybrid_65 :: (
+  ws: [] MlDsaWork,
+  ed_seed32: [] u8,
+  mldsa_sk4032: [] u8,
+  digest32: [] u8,
+  ed_sig64: [] u8,
+  pq_sig3309: [] u8
+) -> bool #effects(all) {
+  if digest32.count != 32 || ed_sig64.count < 64 || pq_sig3309.count < MLDSA65_SIG_BYTES { return false; }
+  if !oa3e_ed25519_sign(ed_seed32, digest32, ed_sig64[0..<64]) { return false; }
+  ctx := "oa.e2ee.v3.sig65";
+  ctx_bytes: [16] u8;
+  for i: 0..<16 { ctx_bytes[i] = ctx[i]; }
+  return mldsa65_sign_det(ws, mldsa_sk4032, digest32, ctx_bytes[..], pq_sig3309[0..<MLDSA65_SIG_BYTES]);
+}
+
+oa3e_verify_hybrid_65 :: (
+  ws: [] MlDsaWork,
+  ed_pk32: [] u8,
+  mldsa_pk1952: [] u8,
+  digest32: [] u8,
+  ed_sig64: [] u8,
+  pq_sig3309: [] u8
+) -> bool #effects(all) {
+  if digest32.count != 32 || ed_sig64.count != 64 || pq_sig3309.count != MLDSA65_SIG_BYTES { return false; }
+  if !ed25519_verify(ed_sig64, digest32, ed_pk32) { return false; }
+  ctx := "oa.e2ee.v3.sig65";
+  ctx_bytes: [16] u8;
+  for i: 0..<16 { ctx_bytes[i] = ctx[i]; }
+  return mldsa65_verify(ws, mldsa_pk1952, digest32, ctx_bytes[..], pq_sig3309);
+}
+
+oa3e_sign_hybrid_87 :: (
+  ws: [] MlDsaWork,
+  ed_seed32: [] u8,
+  mldsa_sk4896: [] u8,
+  digest32: [] u8,
+  ed_sig64: [] u8,
+  pq_sig4627: [] u8
+) -> bool #effects(all) {
+  if digest32.count != 32 || ed_sig64.count < 64 || pq_sig4627.count < MLDSA87_SIG_BYTES { return false; }
+  if !oa3e_ed25519_sign(ed_seed32, digest32, ed_sig64[0..<64]) { return false; }
+  ctx := "oa.e2ee.v3.sig87";
+  ctx_bytes: [16] u8;
+  for i: 0..<16 { ctx_bytes[i] = ctx[i]; }
+  return mldsa87_sign_det(ws, mldsa_sk4896, digest32, ctx_bytes[..], pq_sig4627[0..<MLDSA87_SIG_BYTES]);
+}
+
+oa3e_verify_hybrid_87 :: (
+  ws: [] MlDsaWork,
+  ed_pk32: [] u8,
+  mldsa_pk2592: [] u8,
+  digest32: [] u8,
+  ed_sig64: [] u8,
+  pq_sig4627: [] u8
+) -> bool #effects(all) {
+  if digest32.count != 32 || ed_sig64.count != 64 || pq_sig4627.count != MLDSA87_SIG_BYTES { return false; }
+  if !ed25519_verify(ed_sig64, digest32, ed_pk32) { return false; }
+  ctx := "oa.e2ee.v3.sig87";
+  ctx_bytes: [16] u8;
+  for i: 0..<16 { ctx_bytes[i] = ctx[i]; }
+  return mldsa87_verify(ws, mldsa_pk2592, digest32, ctx_bytes[..], pq_sig4627);
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "OA3E Header: 39-byte encode/decode, suite/chunk/flag/recipient admission bounds" {
+  h: Oa3eHeader;
+  h.suite_id = OA3E_SUITE_MLKEM768_XCP;
+  h.epoch_id = 0x0102030405060708;
+  for i: 0..<16 { h.object_id[i] = cast(u8) (0xA0 + i); }
+  h.chunk_size = OA3E_XCP_MAX_CHUNK;
+  h.flags = OA3E_FLAG_EPOCH_DERIVED;
+  h.n_recipients = 0;
+
+  raw: [OA3E_HEADER_BYTES] u8;
+  for i: 0..<OA3E_HEADER_BYTES { raw[i] = 0xFF; }
+  #assert !oa3e_encode_header(h, raw[0..<OA3E_HEADER_BYTES - 1]);
+  #assert oa3e_encode_header(h, raw[..]);
+  #assert raw[0] == OA3E_MAGIC_0 && raw[1] == OA3E_MAGIC_1 && raw[2] == OA3E_MAGIC_2 && raw[3] == OA3E_MAGIC_3;
+  #assert raw[4] == OA3E_VERSION && raw[5] == 0x02 && raw[6] == 0x01;
+  #assert raw[35] == 0 && raw[36] == 0x02 && raw[37] == 0 && raw[38] == 0;
+
+  dec := oa3e_decode_header(raw[..]);
+  #assert dec.ok && dec.suite_id == h.suite_id && dec.epoch_id == h.epoch_id;
+  #assert dec.chunk_size == h.chunk_size && dec.flags == h.flags && dec.n_recipients == 0;
+  for i: 0..<16 { #assert dec.object_id[i] == h.object_id[i]; }
+
+  // Multi-recipient header round-trip (non-zero n_recipients = 5 & flags = PQ_SENDER_SIG)
+  h_rec := h; h_rec.flags = OA3E_FLAG_PQ_SENDER_SIG; h_rec.n_recipients = 5;
+  for i: 0..<OA3E_HEADER_BYTES { raw[i] = 0xFF; }
+  #assert oa3e_encode_header(h_rec, raw[..]);
+  #assert raw[35] == 0 && raw[36] == 0x01 && raw[37] == 0 && raw[38] == 5;
+  dec_rec := oa3e_decode_header(raw[..]);
+  #assert dec_rec.ok && dec_rec.flags == OA3E_FLAG_PQ_SENDER_SIG && dec_rec.n_recipients == 5;
+  #assert oa3e_encode_header(h, raw[..]);
+
+  // Decode rejects short buffer, bad magic bytes, wrong version
+  #assert !oa3e_decode_header(raw[0..<OA3E_HEADER_BYTES - 1]).ok;
+  for idx: 0..<5 {
+    bad := raw;
+    bad[idx] ^= 1;
+    #assert !oa3e_decode_header(bad[..]).ok;
+  }
+
+  // Bad suite, bad chunk_size, unknown flags, epoch_derived vs n_recipients mismatch
+  bad_h := h; bad_h.suite_id = 0x0200; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.chunk_size = OA3E_MIN_CHUNK_SIZE - 1; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.chunk_size = OA3E_XCP_MAX_CHUNK + 1; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.suite_id = OA3E_SUITE_MLKEM1024_XCP; bad_h.chunk_size = OA3E_XCP_MAX_CHUNK + 1; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.suite_id = OA3E_SUITE_MLKEM768_AESGCM; bad_h.chunk_size = OA3E_MAX_CHUNK_SIZE; #assert oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.suite_id = OA3E_SUITE_MLKEM768_AESGCM; bad_h.chunk_size = OA3E_MAX_CHUNK_SIZE + 1; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.flags = 0x0004; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.n_recipients = 1; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.flags = OA3E_FLAG_PQ_SENDER_SIG; bad_h.n_recipients = 0; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.flags = OA3E_FLAG_PQ_SENDER_SIG; bad_h.n_recipients = OA3E_MAX_RECIPIENTS; #assert oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.flags = OA3E_FLAG_PQ_SENDER_SIG; bad_h.n_recipients = OA3E_MAX_RECIPIENTS + 1; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_raw := raw; bad_raw[6] = 0x99; #assert !oa3e_decode_header(bad_raw[..]).ok;
+  bad_raw = raw; bad_raw[35] = 0x01; #assert !oa3e_decode_header(bad_raw[..]).ok;
+  bad_raw = raw; bad_raw[37] = 0x01; #assert !oa3e_decode_header(bad_raw[..]).ok;
+}
+
+#test "OA3E KAT: BLAKE3-Keyed, Header Hash, Commitment Tag, Chunk Key & Small XCP/AES-GCM Vectors" #steps 50000000 {
+  // Deterministic OA3E Cross-Host KAT Vectors (for `packages/shared/src/e2ee-v3.ts` parity):
+  //   suite_id   = 0x0201 (MLKEM768_XCP), epoch_id = 7, object_id = 0x10..0x1f
+  //   chunk_size = 4096, flags = OA3E_FLAG_EPOCH_DERIVED (0x0002), n_recipients = 0
+  //   dek        = 0x20..0x3f, caller_aad = "openagents.e2ee.v3.kat"
+  //   pt         = "hello openagents e2ee v3!" (25 B)
+  //   hdr39:             4f4133450302010000000000000007101112131415161718191a1b1c1d1e1f0000100000020000
+  //   header_hash:       cccc9fa72a69f0e098f2f9a98a93db022ad8dde1c08b84bcb2c456483d344730
+  //   commit_tag:        31de9c1401d39d73ba2494737623dc38c641e715b703750cb5f878915b11ed4d
+  //   chunk_key_0_final: cbe239ed3a01d1fed8648159fa1e5d75944c2e221884b48daf50e27980f8b796
+  //   caller_aad_hash:   9728c6138a36e9ccf9db45b19abb154b6a6e80b5093ec09e404a5c07cdfdf3dc
+  //   chunk0_xcp_ct:     a005f28051fd5cb583082c69b9a38a1b0e8585bc940621b29e3ecb9400547b96cf00eae2c4918e3d83
+  //   chunk0_gcm_ct:     1f7b9202655ef868413780194928ce3831ec7fc0270d9c938ad9f26c0e0fd48eb9c6f58342298c0523
+  h: Oa3eHeader;
+  h.suite_id = OA3E_SUITE_MLKEM768_XCP;
+  h.epoch_id = 7;
+  for i: 0..<16 { h.object_id[i] = cast(u8) (0x10 + i); }
+  h.chunk_size = OA3E_XCP_MAX_CHUNK;
+  h.flags = OA3E_FLAG_EPOCH_DERIVED;
+  h.n_recipients = 0;
+
+  hdr_raw: [OA3E_HEADER_BYTES] u8;
+  #assert oa3e_encode_header(h, hdr_raw[..]);
+
+  empty: [1] u8;
+  hdr_hash: [32] u8;
+  #assert !oa3e_header_hash(hdr_raw[0..<38], empty[0..<0], hdr_hash[..]);
+  #assert !oa3e_header_hash(hdr_raw[..], empty[0..<0], hdr_hash[0..<31]);
+  #assert oa3e_header_hash(hdr_raw[..], empty[0..<0], hdr_hash[..]);
+  exp_hdr_hash := [32] u8.[
+    0xcc, 0xcc, 0x9f, 0xa7, 0x2a, 0x69, 0xf0, 0xe0, 0x98, 0xf2, 0xf9, 0xa9, 0x8a, 0x93, 0xdb, 0x02,
+    0x2a, 0xd8, 0xdd, 0xe1, 0xc0, 0x8b, 0x84, 0xbc, 0xb2, 0xc4, 0x56, 0x48, 0x3d, 0x34, 0x47, 0x30
+  ];
+  #assert cb_ct_equal(hdr_hash[..], exp_hdr_hash[..]) == CB_MAX64;
+
+  // Exact 1024-byte (53 + 971) and 1025-byte (53 + 972) and 2153-byte (3-chunk) header_hash boundaries
+  big_rec: [2100] u8;
+  for i: 0..<2100 { big_rec[i] = cast,trunc(u8) (i * 13 + 7); }
+  big_hdr_hash: [32] u8; big_ref_in: [2153] u8; big_ref_hash: [32] u8;
+  hp := "oa.e2ee.v3.hdr";
+  for i: 0..<14 { big_ref_in[i] = hp[i]; }
+  for i: 0..<39 { big_ref_in[14 + i] = hdr_raw[i]; }
+  for i: 0..<2100 { big_ref_in[53 + i] = big_rec[i]; }
+  #assert oa3e_header_hash(hdr_raw[..], big_rec[0..<971], big_hdr_hash[..]);
+  #assert blake3_hash(big_ref_in[0..<1024], big_ref_hash[..]);
+  #assert cb_ct_equal(big_hdr_hash[..], big_ref_hash[..]) == CB_MAX64;
+  #assert oa3e_header_hash(hdr_raw[..], big_rec[0..<972], big_hdr_hash[..]);
+  #assert blake3_hash(big_ref_in[0..<1025], big_ref_hash[..]);
+  #assert cb_ct_equal(big_hdr_hash[..], big_ref_hash[..]) == CB_MAX64;
+  #assert oa3e_header_hash(hdr_raw[..], big_rec[..], big_hdr_hash[..]);
+  #assert blake3_hash(big_ref_in[..], big_ref_hash[..]);
+  #assert cb_ct_equal(big_hdr_hash[..], big_ref_hash[..]) == CB_MAX64;
+
+  // Exact BLAKE3-Keyed official test vector: key = "whats the Elvish word for friend", msg = [0,1,2]
+  b3k: [32] u8; b3m := [3] u8.[0, 1, 2]; b3o: [32] u8;
+  elv := "whats the Elvish word for friend";
+  for i: 0..<32 { b3k[i] = elv[i]; }
+  #assert oa3e_blake3_keyed_block(b3k[..], b3m[..], b3o[..]);
+  exp_b3k := [32] u8.[
+    0x39, 0xe6, 0x7b, 0x76, 0xb5, 0xa0, 0x07, 0xd4, 0x92, 0x19, 0x69, 0x77, 0x9f, 0xe6, 0x66, 0xda,
+    0x67, 0xb5, 0x21, 0x3b, 0x09, 0x60, 0x84, 0xab, 0x67, 0x47, 0x42, 0xf0, 0xd5, 0xec, 0x62, 0xb9
+  ];
+  #assert cb_ct_equal(b3o[..], exp_b3k[..]) == CB_MAX64;
+
+  // Commitment tag + chunk key KAT checks
+  dek: [32] u8; bad_dek: [32] u8;
+  for i: 0..<32 { dek[i] = cast(u8) (0x20 + i); bad_dek[i] = dek[i]; }
+  bad_dek[0] ^= 1;
+
+  commit: [32] u8;
+  #assert !oa3e_blake3_keyed_block(dek[0..<31], empty[0..<0], commit[..]);
+  #assert oa3e_blake3_keyed_block(dek[..], big_rec[0..<64], commit[..]);
+  #assert !oa3e_blake3_keyed_block(dek[..], big_rec[0..<65], commit[..]);
+  #assert !oa3e_blake3_keyed_block(dek[..], empty[0..<0], commit[0..<31]);
+  #assert !oa3e_commit_tag(dek[0..<31], hdr_hash[..], commit[..]);
+  #assert !oa3e_commit_tag(dek[..], hdr_hash[0..<31], commit[..]);
+  #assert !oa3e_commit_tag(dek[..], hdr_hash[..], commit[0..<31]);
+  #assert oa3e_commit_tag(dek[..], hdr_hash[..], commit[..]);
+  exp_commit := [32] u8.[
+    0x31, 0xde, 0x9c, 0x14, 0x01, 0xd3, 0x9d, 0x73, 0xba, 0x24, 0x94, 0x73, 0x76, 0x23, 0xdc, 0x38,
+    0xc6, 0x41, 0xe7, 0x15, 0xb7, 0x03, 0x75, 0x0c, 0xb5, 0xf8, 0x78, 0x91, 0x5b, 0x11, 0xed, 0x4d
+  ];
+  #assert cb_ct_equal(commit[..], exp_commit[..]) == CB_MAX64;
+  #assert oa3e_verify_commit_tag(dek[..], hdr_hash[..], commit[..]);
+  #assert !oa3e_verify_commit_tag(dek[0..<31], hdr_hash[..], commit[..]);
+  #assert !oa3e_verify_commit_tag(dek[..], hdr_hash[..], commit[0..<31]);
+  #assert !oa3e_verify_commit_tag(bad_dek[..], hdr_hash[..], commit[..]);
+  bad_commit := commit; bad_commit[15] ^= 0x80;
+  #assert !oa3e_verify_commit_tag(dek[..], hdr_hash[..], bad_commit[..]);
+
+  ck0: [32] u8; ck_nf: [32] u8; ck_ref: [32] u8;
+  #assert !oa3e_derive_chunk_key(dek[0..<31], hdr_hash[..], 0, true, ck0[..]);
+  #assert !oa3e_derive_chunk_key(dek[..], hdr_hash[0..<31], 0, true, ck0[..]);
+  #assert !oa3e_derive_chunk_key(dek[..], hdr_hash[..], 0, true, ck0[0..<31]);
+  #assert oa3e_derive_chunk_key(dek[..], hdr_hash[..], 0, true, ck0[..]);
+  exp_ck0 := [32] u8.[
+    0xcb, 0xe2, 0x39, 0xed, 0x3a, 0x01, 0xd1, 0xfe, 0xd8, 0x64, 0x81, 0x59, 0xfa, 0x1e, 0x5d, 0x75,
+    0x94, 0x4c, 0x2e, 0x22, 0x18, 0x84, 0xb4, 0x8d, 0xaf, 0x50, 0xe2, 0x79, 0x80, 0xf8, 0xb7, 0x96
+  ];
+  #assert cb_ct_equal(ck0[..], exp_ck0[..]) == CB_MAX64;
+  // Non-final chunk with non-zero chunk_idx = 0x0102030405060708 matches exact BLAKE3-Keyed formula
+  #assert oa3e_derive_chunk_key(dek[..], hdr_hash[..], 0x0102030405060708, false, ck_nf[..]);
+  ck_msg: [57] u8; clbl := "oa.e2ee.v3.chunk";
+  for i: 0..<16 { ck_msg[i] = clbl[i]; }
+  for i: 0..<32 { ck_msg[16 + i] = hdr_hash[i]; }
+  #assert cb_store_be64(ck_msg[..], 48, 0x0102030405060708);
+  ck_msg[56] = 0;
+  #assert oa3e_blake3_keyed_block(dek[..], ck_msg[..], ck_ref[..]);
+  #assert cb_ct_equal(ck_nf[..], ck_ref[..]) == CB_MAX64;
+
+  // Small chunk KAT for BOTH XCP (0x0201) and AES-256-GCM (0x0203)
+  aad_str := "openagents.e2ee.v3.kat";
+  aad: [22] u8; for i: 0..<22 { aad[i] = aad_str[i]; }
+  aad_h: [32] u8; #assert blake3_hash(aad[..], aad_h[..]);
+  aad73: [73] u8;
+  #assert !oa3e_build_chunk_aad(hdr_hash[0..<31], 0, true, aad_h[..], aad73[..]);
+  #assert !oa3e_build_chunk_aad(hdr_hash[..], 0, true, aad_h[0..<31], aad73[..]);
+  #assert !oa3e_build_chunk_aad(hdr_hash[..], 0, true, aad_h[..], aad73[0..<72]);
+  #assert oa3e_build_chunk_aad(hdr_hash[..], 0x0102030405060708, false, aad_h[..], aad73[..]);
+  #assert aad73[32] == 1 && aad73[39] == 8 && aad73[40] == 0;
+
+  pt_str := "hello openagents e2ee v3!";
+  pt: [25] u8; for i: 0..<25 { pt[i] = pt_str[i]; }
+  ct_xcp: [41] u8; ct_gcm: [41] u8; ct_gcm1: [41] u8; ct_gcm1_ref: [41] u8; out_pt: [25] u8;
+
+  #assert oa3e_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], aad_h[..], 0, true, pt[..], ct_xcp[..]);
+  exp_xcp := [41] u8.[
+    0xa0, 0x05, 0xf2, 0x80, 0x51, 0xfd, 0x5c, 0xb5, 0x83, 0x08, 0x2c, 0x69, 0xb9, 0xa3, 0x8a, 0x1b,
+    0x0e, 0x85, 0x85, 0xbc, 0x94, 0x06, 0x21, 0xb2, 0x9e, 0x3e, 0xcb, 0x94, 0x00, 0x54, 0x7b, 0x96,
+    0xcf, 0x00, 0xea, 0xe2, 0xc4, 0x91, 0x8e, 0x3d, 0x83
+  ];
+  #assert cb_ct_equal(ct_xcp[..], exp_xcp[..]) == CB_MAX64;
+  #assert oa3e_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], aad_h[..], 0, true, ct_xcp[..], out_pt[..]);
+  #assert cb_ct_equal(out_pt[..], pt[..]) == CB_MAX64;
+
+  #assert oa3e_seal_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], aad_h[..], 0, true, pt[..], ct_gcm[..]);
+  exp_gcm := [41] u8.[
+    0x1f, 0x7b, 0x92, 0x02, 0x65, 0x5e, 0xf8, 0x68, 0x41, 0x37, 0x80, 0x19, 0x49, 0x28, 0xce, 0x38,
+    0x31, 0xec, 0x7f, 0xc0, 0x27, 0x0d, 0x9c, 0x93, 0x8a, 0xd9, 0xf2, 0x6c, 0x0e, 0x0f, 0xd4, 0x8e,
+    0xb9, 0xc6, 0xf5, 0x83, 0x42, 0x29, 0x8c, 0x05, 0x23
+  ];
+  #assert cb_ct_equal(ct_gcm[..], exp_gcm[..]) == CB_MAX64;
+  for i: 0..<25 { out_pt[i] = 0; }
+  #assert oa3e_open_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], aad_h[..], 0, true, ct_gcm[..], out_pt[..]);
+  #assert cb_ct_equal(out_pt[..], pt[..]) == CB_MAX64;
+  // AES-GCM with non-zero chunk_idx = 1 matches exact nonce12 = [0;4] || be64(1)
+  #assert oa3e_seal_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], aad_h[..], 1, false, pt[..], ct_gcm1[..]);
+  ck_g1: [32] u8; aad_g1: [73] u8; n12_g1: [12] u8;
+  #assert oa3e_derive_chunk_key(dek[..], hdr_hash[..], 1, false, ck_g1[..]);
+  #assert oa3e_build_chunk_aad(hdr_hash[..], 1, false, aad_h[..], aad_g1[..]);
+  #assert cb_store_be64(n12_g1[..], 4, 1);
+  #assert aes256_gcm_seal(ck_g1[..], n12_g1[..], aad_g1[..], pt[..], ct_gcm1_ref[..]) == 41;
+  #assert cb_ct_equal(ct_gcm1[..], ct_gcm1_ref[..]) == CB_MAX64;
+  for i: 0..<25 { out_pt[i] = 0; }
+  #assert oa3e_open_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], aad_h[..], 1, false, ct_gcm1[..], out_pt[..]);
+  #assert cb_ct_equal(out_pt[..], pt[..]) == CB_MAX64;
+  ct_gcm[5] ^= 1;
+  #assert !oa3e_open_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], aad_h[..], 0, true, ct_gcm[..], out_pt[..]);
+
+  // Chunk bounds guards (including invalid dek and invalid caller_aad_hash)
+  #assert !oa3e_seal_chunk(0x0001, dek[..], hdr_hash[..], aad_h[..], 0, true, pt[..], ct_xcp[..]);
+  #assert !oa3e_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], aad_h[..], 0, true, pt[..], ct_xcp[0..<40]);
+  #assert !oa3e_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[0..<31], hdr_hash[..], aad_h[..], 0, true, pt[..], ct_xcp[..]);
+  #assert !oa3e_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], aad_h[0..<31], 0, true, pt[..], ct_xcp[..]);
+  #assert !oa3e_open_chunk(0x0001, dek[..], hdr_hash[..], aad_h[..], 0, true, ct_xcp[..], out_pt[..]);
+  #assert !oa3e_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], aad_h[..], 0, true, ct_xcp[0..<15], out_pt[..]);
+  #assert !oa3e_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], aad_h[..], 0, true, ct_xcp[..], out_pt[0..<24]);
+  #assert !oa3e_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[0..<31], hdr_hash[..], aad_h[..], 0, true, ct_xcp[..], out_pt[..]);
+  #assert !oa3e_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], aad_h[0..<31], 0, true, ct_xcp[..], out_pt[..]);
+
+  // Direct independent reference checks for oa3e_recipient_kid & oa3e_derive_kek
+  kid8: [8] u8; kid_ref32: [32] u8;
+  #assert oa3e_recipient_kid(dek[..], kid8[..]);
+  #assert sha3_256_bytes(dek[..], kid_ref32[..]);
+  #assert cb_ct_equal(kid8[..], kid_ref32[0..<8]) == CB_MAX64;
+
+  kek_got: [32] u8; kek_ref: [32] u8; ikm_ref: [64] u8; prk_ref: [32] u8; info_ref: [46] u8;
+  #assert oa3e_derive_kek(dek[..], hdr_hash[..], aad_h[..], kek_got[..]);
+  for i: 0..<32 { ikm_ref[i] = dek[i]; ikm_ref[32 + i] = hdr_hash[i]; }
+  klbl := "oa.e2ee.v3.kek";
+  for i: 0..<14 { info_ref[i] = klbl[i]; }
+  for i: 0..<32 { info_ref[14 + i] = aad_h[i]; }
+  #assert hkdf_extract_checked(empty[0..<0], ikm_ref[..], prk_ref[..], false) == SHA_OK;
+  #assert hkdf_expand_checked(prk_ref[..], info_ref[..], kek_ref[..], 32, false) == SHA_OK;
+  #assert cb_ct_equal(kek_got[..], kek_ref[..]) == CB_MAX64;
+}
+
+#test "OA3E Streaming 12 KiB (3-chunk) XCP round-trip, truncation, reordering & tamper rejection" #steps 200000000 {
+  h: Oa3eHeader;
+  h.suite_id = OA3E_SUITE_MLKEM768_XCP;
+  h.epoch_id = 7;
+  for i: 0..<16 { h.object_id[i] = cast(u8) (0x10 + i); }
+  h.chunk_size = OA3E_XCP_MAX_CHUNK;
+  h.flags = OA3E_FLAG_EPOCH_DERIVED;
+  h.n_recipients = 0;
+
+  hdr_raw: [OA3E_HEADER_BYTES] u8; empty: [1] u8; hdr_hash: [32] u8;
+  #assert oa3e_encode_header(h, hdr_raw[..]);
+  #assert oa3e_header_hash(hdr_raw[..], empty[0..<0], hdr_hash[..]);
+
+  dek: [32] u8; bad_dek: [32] u8;
+  for i: 0..<32 { dek[i] = cast(u8) (0x20 + i); bad_dek[i] = dek[i]; }
+  bad_dek[0] ^= 1;
+  aad_str := "openagents.e2ee.v3.kat";
+  aad: [22] u8; for i: 0..<22 { aad[i] = aad_str[i]; }
+
+  pt12k: [12288] u8;
+  for i: 0..<12288 { pt12k[i] = cast,trunc(u8) ((i * 37 + 11) & 0xff); }
+
+  #assert oa3e_stream_ciphertext_len(-1, 4096) == -1;
+  #assert oa3e_stream_ciphertext_len(10, 4095) == -1;
+  #assert oa3e_stream_ciphertext_len(10, OA3E_MAX_CHUNK_SIZE) == 26;
+  #assert oa3e_stream_ciphertext_len(10, OA3E_MAX_CHUNK_SIZE + 1) == -1;
+  #assert oa3e_stream_ciphertext_len(0, 4096) == 16;
+  #assert oa3e_stream_ciphertext_len(4097, 4096) == 4097 + 32;
+  #assert oa3e_stream_ciphertext_len(12288, 4096) == 12288 + 3 * 16;
+
+  ct12k: [12288 + 48] u8;
+  out12k: [12288] u8;
+  bad_hdr := h; bad_hdr.suite_id = 0x0001;
+  #assert oa3e_seal_stream(bad_hdr, dek[..], hdr_hash[..], aad[..], pt12k[..], ct12k[..]) == -1;
+  #assert oa3e_seal_stream(h, dek[..], hdr_hash[..], aad[..], pt12k[..], ct12k[0..<12288 + 47]) == -1;
+  #assert oa3e_seal_stream(h, dek[..], hdr_hash[..], aad[..], pt12k[..], ct12k[..]) == 12288 + 48;
+  #assert oa3e_open_stream(bad_hdr, dek[..], hdr_hash[..], aad[..], ct12k[..], out12k[..]) == -1;
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], ct12k[0..<0], out12k[..]) == -1;
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], ct12k[0..<15], out12k[..]) == -1;
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], ct12k[..], out12k[0..<12287]) == -1;
+  #assert crypto_zeroed(out12k[0..<8192]);
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], ct12k[..], out12k[..]) == 12288;
+  #assert cb_ct_equal(out12k[..], pt12k[..]) == CB_MAX64;
+
+  // 1) Truncation attack: dropping final chunk (keeping only chunks 0..1) MUST fail is_final check!
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], ct12k[0 ..< 2 * (4096 + 16)], out12k[..]) == -1;
+  #assert crypto_zeroed(out12k[0..<4096]);
+
+  // 2) Truncation with short trailing fragment (< 16 B) MUST fail and zero partial output!
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], ct12k[0 ..< (4096 + 16) + 10], out12k[..]) == -1;
+  #assert crypto_zeroed(out12k[0..<4096]);
+
+  // 3) Reordering / swapping chunk 0 and chunk 1 MUST fail monotonic be64(k) check!
+  swapped := ct12k;
+  c_sz := 4096 + 16;
+  for i: 0..<c_sz {
+    tmp := swapped[i];
+    swapped[i] = swapped[c_sz + i];
+    swapped[c_sz + i] = tmp;
+  }
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], swapped[..], out12k[..]) == -1;
+
+  // 4) Wrong caller AAD or wrong DEK MUST fail authentication!
+  bad_aad := aad; bad_aad[0] ^= 1;
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], bad_aad[..], ct12k[..], out12k[..]) == -1;
+  #assert oa3e_open_stream(h, bad_dek[..], hdr_hash[..], aad[..], ct12k[..], out12k[..]) == -1;
+
+  // 5) 0-byte payload round-trip + non-multiple 9000 B (2 full + 1 partial 808 B chunk) round-trip + bad DEK error paths
+  ct0: [16] u8; out0: [1] u8;
+  #assert oa3e_seal_stream(h, dek[0..<31], hdr_hash[..], aad[..], empty[0..<0], ct0[..]) == -1;
+  #assert oa3e_seal_stream(h, dek[0..<31], hdr_hash[..], aad[..], pt12k[0..<100], ct12k[..]) == -1;
+  #assert oa3e_seal_stream(h, dek[..], hdr_hash[..], aad[..], empty[0..<0], ct0[..]) == 16;
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], ct0[..], out0[0..<0]) == 0;
+  // Partial-final-chunk stream (9000 B = 4096 + 4096 + 808) kills rem = pt.count - pt_off & ct.count - ct_off mutants!
+  ct9k: [9000 + 48] u8; out9k: [9000] u8;
+  #assert oa3e_seal_stream(h, dek[..], hdr_hash[..], aad[..], pt12k[0..<9000], ct9k[..]) == 9000 + 48;
+  #assert oa3e_open_stream(h, dek[..], hdr_hash[..], aad[..], ct9k[..], out9k[..]) == 9000;
+  #assert cb_ct_equal(out9k[..], pt12k[0..<9000]) == CB_MAX64;
+  #assert !oa3e_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], hdr_hash[..], 0, true, pt12k[0..<4097], ct12k[..]);
+  #assert !oa3e_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], hdr_hash[..], 0, true, ct12k[0..<4097 + 16], pt12k[..]);
+}
+
+#test "OA3E KEM & Sig Bounds: fast argument validation without heavy crypto" {
+  hdr: [OA3E_HEADER_BYTES] u8;
+  seed96: [96] u8; eph64: [64] u8; dek: [32] u8; kid8: [8] u8; th32: [32] u8;
+  pub768: [OA3E_KEM768_PUB_BYTES] u8; dk768: [OA3E_KEM768_DK_BYTES] u8; ent768: [OA3E_RECIPIENT_768_BYTES] u8;
+  pub1024: [OA3E_KEM1024_PUB_BYTES] u8; dk1024: [OA3E_KEM1024_DK_BYTES] u8; ent1024: [OA3E_RECIPIENT_1024_BYTES] u8;
+  ed_pk: [32] u8; ed_sig: [64] u8;
+  ws: [1] MlDsaWork;
+  pk65: [MLDSA65_PK_BYTES] u8; sk65: [MLDSA65_SK_BYTES] u8; sig65: [MLDSA65_SIG_BYTES] u8;
+  pk87: [MLDSA87_PK_BYTES] u8; sk87: [MLDSA87_SK_BYTES] u8; sig87: [MLDSA87_SIG_BYTES] u8;
+
+  #assert !oa3e_recipient_kid(pub768[0..<0], kid8[..]);
+  #assert !oa3e_recipient_kid(pub768[..], kid8[0..<7]);
+  #assert !oa3e_kem_transcript_hash(hdr[0..<38], pub768[..], dek[..], ent768[40..<1128], th32[..]);
+  #assert !oa3e_kem_transcript_hash(hdr[..], pub768[..], dek[0..<31], ent768[40..<1128], th32[..]);
+  #assert !oa3e_kem_transcript_hash(hdr[..], pub768[..], dek[..], ent768[40..<1128], th32[0..<31]);
+  #assert !oa3e_derive_kek(dek[0..<31], dek[..], th32[..], th32[..]);
+  #assert !oa3e_derive_kek(dek[..], dek[0..<31], th32[..], th32[..]);
+  #assert !oa3e_derive_kek(dek[..], dek[..], th32[0..<31], th32[..]);
+  #assert !oa3e_derive_kek(dek[..], dek[..], th32[..], th32[0..<31]);
+
+  #assert !oa3e_kem768_keygen(seed96[0..<95], pub768[..], dk768[..]);
+  #assert !oa3e_kem768_keygen(seed96[..], pub768[0..<OA3E_KEM768_PUB_BYTES - 1], dk768[..]);
+  #assert !oa3e_kem768_keygen(seed96[..], pub768[..], dk768[0..<OA3E_KEM768_DK_BYTES - 1]);
+  #assert !oa3e_wrap_dek_768(hdr[0..<38], pub768[..], dek[..], eph64[..], ent768[..]);
+  #assert !oa3e_wrap_dek_768(hdr[..], pub768[0..<OA3E_KEM768_PUB_BYTES - 1], dek[..], eph64[..], ent768[..]);
+  #assert !oa3e_wrap_dek_768(hdr[..], pub768[..], dek[0..<31], eph64[..], ent768[..]);
+  #assert !oa3e_wrap_dek_768(hdr[..], pub768[..], dek[..], eph64[0..<63], ent768[..]);
+  #assert !oa3e_wrap_dek_768(hdr[..], pub768[..], dek[..], eph64[..], ent768[0..<OA3E_RECIPIENT_768_BYTES - 1]);
+  #assert !oa3e_unwrap_dek_768(hdr[0..<38], dk768[..], ent768[..], dek[..]);
+  #assert !oa3e_unwrap_dek_768(hdr[..], dk768[0..<OA3E_KEM768_DK_BYTES - 1], ent768[..], dek[..]);
+  #assert !oa3e_unwrap_dek_768(hdr[..], dk768[..], ent768[0..<OA3E_RECIPIENT_768_BYTES - 1], dek[..]);
+  #assert !oa3e_unwrap_dek_768(hdr[..], dk768[..], ent768[..], dek[0..<31]);
+
+  #assert !oa3e_kem1024_keygen(seed96[0..<95], pub1024[..], dk1024[..]);
+  #assert !oa3e_kem1024_keygen(seed96[..], pub1024[0..<OA3E_KEM1024_PUB_BYTES - 1], dk1024[..]);
+  #assert !oa3e_kem1024_keygen(seed96[..], pub1024[..], dk1024[0..<OA3E_KEM1024_DK_BYTES - 1]);
+  #assert !oa3e_wrap_dek_1024(hdr[0..<38], pub1024[..], dek[..], eph64[..], ent1024[..]);
+  #assert !oa3e_wrap_dek_1024(hdr[..], pub1024[0..<OA3E_KEM1024_PUB_BYTES - 1], dek[..], eph64[..], ent1024[..]);
+  #assert !oa3e_wrap_dek_1024(hdr[..], pub1024[..], dek[0..<31], eph64[..], ent1024[..]);
+  #assert !oa3e_wrap_dek_1024(hdr[..], pub1024[..], dek[..], eph64[0..<63], ent1024[..]);
+  #assert !oa3e_wrap_dek_1024(hdr[..], pub1024[..], dek[..], eph64[..], ent1024[0..<OA3E_RECIPIENT_1024_BYTES - 1]);
+  #assert !oa3e_unwrap_dek_1024(hdr[0..<38], dk1024[..], ent1024[..], dek[..]);
+  #assert !oa3e_unwrap_dek_1024(hdr[..], dk1024[0..<OA3E_KEM1024_DK_BYTES - 1], ent1024[..], dek[..]);
+  #assert !oa3e_unwrap_dek_1024(hdr[..], dk1024[..], ent1024[0..<OA3E_RECIPIENT_1024_BYTES - 1], dek[..]);
+  #assert !oa3e_unwrap_dek_1024(hdr[..], dk1024[..], ent1024[..], dek[0..<31]);
+
+  #assert !oa3e_sig_digest(dek[0..<31], dek[..], dek[..], th32[..]);
+  #assert !oa3e_sig_digest(dek[..], dek[0..<31], dek[..], th32[..]);
+  #assert !oa3e_sig_digest(dek[..], dek[..], dek[0..<31], th32[..]);
+  #assert !oa3e_sig_digest(dek[..], dek[..], dek[..], th32[0..<31]);
+  #assert !oa3e_ed25519_keygen(dek[0..<31], ed_pk[..]);
+  #assert !oa3e_ed25519_keygen(dek[..], ed_pk[0..<31]);
+  #assert !oa3e_ed25519_sign(dek[0..<31], dek[..], ed_sig[..]);
+  #assert !oa3e_ed25519_sign(dek[..], dek[..], ed_sig[0..<63]);
+  #assert !oa3e_sign_hybrid_65(ws[..], dek[0..<31], sk65[..], th32[..], ed_sig[..], sig65[..]);
+  #assert !oa3e_sign_hybrid_65(ws[..], dek[..], sk65[..], th32[0..<31], ed_sig[..], sig65[..]);
+  #assert !oa3e_sign_hybrid_65(ws[..], dek[..], sk65[..], th32[..], ed_sig[0..<63], sig65[..]);
+  #assert !oa3e_sign_hybrid_65(ws[..], dek[..], sk65[..], th32[..], ed_sig[..], sig65[0..<MLDSA65_SIG_BYTES - 1]);
+  #assert !oa3e_verify_hybrid_65(ws[..], ed_pk[..], pk65[..], th32[0..<31], ed_sig[..], sig65[..]);
+  #assert !oa3e_verify_hybrid_65(ws[..], ed_pk[..], pk65[..], th32[..], ed_sig[0..<63], sig65[..]);
+  #assert !oa3e_verify_hybrid_65(ws[..], ed_pk[..], pk65[..], th32[..], ed_sig[..], sig65[0..<MLDSA65_SIG_BYTES - 1]);
+  #assert !oa3e_sign_hybrid_87(ws[..], dek[0..<31], sk87[..], th32[..], ed_sig[..], sig87[..]);
+  #assert !oa3e_sign_hybrid_87(ws[..], dek[..], sk87[..], th32[0..<31], ed_sig[..], sig87[..]);
+  #assert !oa3e_sign_hybrid_87(ws[..], dek[..], sk87[..], th32[..], ed_sig[0..<63], sig87[..]);
+  #assert !oa3e_sign_hybrid_87(ws[..], dek[..], sk87[..], th32[..], ed_sig[..], sig87[0..<MLDSA87_SIG_BYTES - 1]);
+  #assert !oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], th32[0..<31], ed_sig[..], sig87[..]);
+  #assert !oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], th32[..], ed_sig[0..<63], sig87[..]);
+  #assert !oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], th32[..], ed_sig[..], sig87[0..<MLDSA87_SIG_BYTES - 1]);
+}
+
+#test "OA3E Hybrid KEM-768 (0x0201) DEK Wrap/Unwrap & Tamper Rejection" #steps 800000000 {
+  seed96: [96] u8; eph64: [64] u8; dek: [32] u8;
+  for i: 0..<96 { seed96[i] = cast,trunc(u8) (i * 19 + 0x1F); }
+  for i: 0..<64 { eph64[i] = cast,trunc(u8) (i * 29 + 13); }
+  for i: 0..<32 { dek[i] = cast,trunc(u8) (0x50 + i); }
+
+  h768: Oa3eHeader;
+  h768.suite_id = OA3E_SUITE_MLKEM768_XCP;
+  h768.epoch_id = 1;
+  h768.chunk_size = OA3E_XCP_MAX_CHUNK;
+  h768.flags = 0;
+  h768.n_recipients = 1;
+  hdr768: [OA3E_HEADER_BYTES] u8;
+  #assert oa3e_encode_header(h768, hdr768[..]);
+
+  pub768: [OA3E_KEM768_PUB_BYTES] u8;
+  dk768: [OA3E_KEM768_DK_BYTES] u8;
+  ent768: [OA3E_RECIPIENT_768_BYTES] u8;
+  dek_out: [32] u8;
+  #assert oa3e_kem768_keygen(seed96[..], pub768[..], dk768[..]);
+  #assert oa3e_wrap_dek_768(hdr768[..], pub768[..], dek[..], eph64[..], ent768[..]);
+  #assert oa3e_unwrap_dek_768(hdr768[..], dk768[..], ent768[..], dek_out[..]);
+  #assert cb_ct_equal(dek_out[..], dek[..]) == CB_MAX64;
+
+  // Tampering header, kid, eph_x25519, mlkem768_ct, or wrapped_dek MUST fail unwrap!
+  bad_hdr768 := hdr768; bad_hdr768[14] ^= 1;
+  #assert !oa3e_unwrap_dek_768(bad_hdr768[..], dk768[..], ent768[..], dek_out[..]);
+  t768 := ent768; t768[0] ^= 1; #assert !oa3e_unwrap_dek_768(hdr768[..], dk768[..], t768[..], dek_out[..]);
+  t768 = ent768; t768[10] ^= 1; #assert !oa3e_unwrap_dek_768(hdr768[..], dk768[..], t768[..], dek_out[..]);
+  t768 = ent768; t768[100] ^= 1; #assert !oa3e_unwrap_dek_768(hdr768[..], dk768[..], t768[..], dek_out[..]);
+  t768 = ent768; t768[1175] ^= 1; #assert !oa3e_unwrap_dek_768(hdr768[..], dk768[..], t768[..], dek_out[..]);
+  // All-zero X25519 peer or corrupted ML-KEM ek/dk fails closed!
+  bad_pub768 := pub768; for i: 0..<32 { bad_pub768[i] = 0; }
+  #assert !oa3e_wrap_dek_768(hdr768[..], bad_pub768[..], dek[..], eph64[..], t768[..]);
+  bad_pub768 = pub768; for i: 32..<64 { bad_pub768[i] = 0xFF; }
+  #assert !oa3e_wrap_dek_768(hdr768[..], bad_pub768[..], dek[..], eph64[..], t768[..]);
+  t768 = ent768; for i: 8..<40 { t768[i] = 0; }
+  #assert !oa3e_unwrap_dek_768(hdr768[..], dk768[..], t768[..], dek_out[..]);
+  bad_dk768 := dk768; bad_dk768[OA3E_KEM768_DK_BYTES - 40] ^= 1;
+  #assert !oa3e_unwrap_dek_768(hdr768[..], bad_dk768[..], ent768[..], dek_out[..]);
+}
+
+#test "OA3E CNSA 2.0 Hybrid KEM-1024 (0x0202) DEK Wrap/Unwrap & Tamper Rejection" #steps 800000000 {
+  seed96: [96] u8; eph64: [64] u8; dek: [32] u8;
+  for i: 0..<96 { seed96[i] = cast,trunc(u8) (i * 19 + 0x1F); }
+  for i: 0..<64 { eph64[i] = cast,trunc(u8) (i * 29 + 13); }
+  for i: 0..<32 { dek[i] = cast,trunc(u8) (0x50 + i); }
+
+  h1024: Oa3eHeader;
+  h1024.suite_id = OA3E_SUITE_MLKEM1024_XCP;
+  h1024.epoch_id = 1;
+  h1024.chunk_size = OA3E_XCP_MAX_CHUNK;
+  h1024.flags = 0;
+  h1024.n_recipients = 1;
+  hdr1024: [OA3E_HEADER_BYTES] u8;
+  #assert oa3e_encode_header(h1024, hdr1024[..]);
+
+  pub1024: [OA3E_KEM1024_PUB_BYTES] u8;
+  dk1024: [OA3E_KEM1024_DK_BYTES] u8;
+  ent1024: [OA3E_RECIPIENT_1024_BYTES] u8;
+  dek_out: [32] u8;
+  #assert oa3e_kem1024_keygen(seed96[..], pub1024[..], dk1024[..]);
+  #assert oa3e_wrap_dek_1024(hdr1024[..], pub1024[..], dek[..], eph64[..], ent1024[..]);
+  #assert oa3e_unwrap_dek_1024(hdr1024[..], dk1024[..], ent1024[..], dek_out[..]);
+  #assert cb_ct_equal(dek_out[..], dek[..]) == CB_MAX64;
+
+  // Tampering header, kid, eph_x25519, mlkem1024_ct, or wrapped_dek MUST fail unwrap!
+  bad_hdr1024 := hdr1024; bad_hdr1024[14] ^= 1;
+  #assert !oa3e_unwrap_dek_1024(bad_hdr1024[..], dk1024[..], ent1024[..], dek_out[..]);
+  t1024 := ent1024; t1024[0] ^= 1; #assert !oa3e_unwrap_dek_1024(hdr1024[..], dk1024[..], t1024[..], dek_out[..]);
+  t1024 = ent1024; t1024[10] ^= 1; #assert !oa3e_unwrap_dek_1024(hdr1024[..], dk1024[..], t1024[..], dek_out[..]);
+  t1024 = ent1024; t1024[100] ^= 1; #assert !oa3e_unwrap_dek_1024(hdr1024[..], dk1024[..], t1024[..], dek_out[..]);
+  t1024 = ent1024; t1024[1655] ^= 1; #assert !oa3e_unwrap_dek_1024(hdr1024[..], dk1024[..], t1024[..], dek_out[..]);
+  // All-zero X25519 peer or corrupted ML-KEM ek/dk fails closed!
+  bad_pub1024 := pub1024; for i: 0..<32 { bad_pub1024[i] = 0; }
+  #assert !oa3e_wrap_dek_1024(hdr1024[..], bad_pub1024[..], dek[..], eph64[..], t1024[..]);
+  bad_pub1024 = pub1024; for i: 32..<64 { bad_pub1024[i] = 0xFF; }
+  #assert !oa3e_wrap_dek_1024(hdr1024[..], bad_pub1024[..], dek[..], eph64[..], t1024[..]);
+  t1024 = ent1024; for i: 8..<40 { t1024[i] = 0; }
+  #assert !oa3e_unwrap_dek_1024(hdr1024[..], dk1024[..], t1024[..], dek_out[..]);
+  bad_dk1024 := dk1024; bad_dk1024[OA3E_KEM1024_DK_BYTES - 40] ^= 1;
+  #assert !oa3e_unwrap_dek_1024(hdr1024[..], bad_dk1024[..], ent1024[..], dek_out[..]);
+}
+
+#test "OA3E RFC 8032 Ed25519 KAT & Signature Digest" #steps 600000000 {
+  rfc_seed := [32] u8.[
+    0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60, 0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4,
+    0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19, 0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60
+  ];
+  rfc_pub_exp := [32] u8.[
+    0xd7, 0x5a, 0x98, 0x01, 0x82, 0xb1, 0x0a, 0xb7, 0xd5, 0x4b, 0xfe, 0xd3, 0xc9, 0x64, 0x07, 0x3a,
+    0x0e, 0xe1, 0x72, 0xf3, 0xda, 0xa6, 0x23, 0x25, 0xaf, 0x02, 0x1a, 0x68, 0xf7, 0x07, 0x51, 0x1a
+  ];
+  rfc_sig_exp := [64] u8.[
+    0xe5, 0x56, 0x43, 0x00, 0xc3, 0x60, 0xac, 0x72, 0x90, 0x86, 0xe2, 0xcc, 0x80, 0x6e, 0x82, 0x8a,
+    0x84, 0x87, 0x7f, 0x1e, 0xb8, 0xe5, 0xd9, 0x74, 0xd8, 0x73, 0xe0, 0x65, 0x22, 0x49, 0x01, 0x55,
+    0x5f, 0xb8, 0x82, 0x15, 0x90, 0xa3, 0x3b, 0xac, 0xc6, 0x1e, 0x39, 0x70, 0x1c, 0xf9, 0xb4, 0x6b,
+    0xd2, 0x5b, 0xf5, 0xf0, 0x59, 0x5b, 0xbe, 0x24, 0x65, 0x51, 0x41, 0x43, 0x8e, 0x7a, 0x10, 0x0b
+  ];
+  ed_pk: [32] u8; ed_sig: [64] u8; empty: [1] u8;
+  #assert oa3e_ed25519_keygen(rfc_seed[..], ed_pk[..]);
+  #assert cb_ct_equal(ed_pk[..], rfc_pub_exp[..]) == CB_MAX64;
+  #assert oa3e_ed25519_sign(rfc_seed[..], empty[0..<0], ed_sig[..]);
+  #assert cb_ct_equal(ed_sig[..], rfc_sig_exp[..]) == CB_MAX64;
+  #assert ed25519_verify(ed_sig[..], empty[0..<0], ed_pk[..]);
+
+  // 2nd Ed25519 KAT (seed = 0x01*32, msg = "oa") where SHA512(seed)[31] = 0xEE (bit7=1, bit0=0) -> exercises full clamping!
+  seed2: [32] u8; for i: 0..<32 { seed2[i] = 0x01; }
+  msg2 := [2] u8.[111, 97];
+  pub2_exp := [32] u8.[
+    0x8a, 0x88, 0xe3, 0xdd, 0x74, 0x09, 0xf1, 0x95, 0xfd, 0x52, 0xdb, 0x2d, 0x3c, 0xba, 0x5d, 0x72,
+    0xca, 0x67, 0x09, 0xbf, 0x1d, 0x94, 0x12, 0x1b, 0xf3, 0x74, 0x88, 0x01, 0xb4, 0x0f, 0x6f, 0x5c
+  ];
+  sig2_exp := [64] u8.[
+    0xc6, 0x84, 0xcc, 0xe8, 0xdb, 0x10, 0x98, 0xe6, 0xe5, 0x9c, 0xcf, 0x3f, 0x1d, 0xe2, 0xaf, 0xff,
+    0x46, 0xbc, 0xff, 0xae, 0xfd, 0x08, 0x1b, 0x5a, 0xe6, 0x26, 0xb3, 0xa2, 0x53, 0x18, 0x6e, 0x60,
+    0xc4, 0x60, 0x4b, 0x2c, 0xb1, 0xaa, 0x06, 0x63, 0x23, 0x67, 0xda, 0x3b, 0x81, 0x53, 0xb7, 0x52,
+    0xe1, 0x44, 0xf5, 0x94, 0xbb, 0xd2, 0x7a, 0x74, 0xe0, 0x97, 0x0c, 0xb2, 0x14, 0xfe, 0xe0, 0x0a
+  ];
+  #assert oa3e_ed25519_keygen(seed2[..], ed_pk[..]);
+  #assert cb_ct_equal(ed_pk[..], pub2_exp[..]) == CB_MAX64;
+  #assert oa3e_ed25519_sign(seed2[..], msg2[..], ed_sig[..]);
+  #assert cb_ct_equal(ed_sig[..], sig2_exp[..]) == CB_MAX64;
+  #assert ed25519_verify(ed_sig[..], msg2[..], ed_pk[..]);
+
+  // Verify exact oa3e_sig_digest = BLAKE3("oa.e2ee.v3.sig" || h1 || h2 || h3)
+  h1: [32] u8; h2: [32] u8; h3: [32] u8; dig: [32] u8; ref_dig: [32] u8; ref_buf: [110] u8;
+  for i: 0..<32 { h1[i] = cast(u8) (1 + i); h2[i] = cast(u8) (41 + i); h3[i] = cast(u8) (81 + i); }
+  #assert oa3e_sig_digest(h1[..], h2[..], h3[..], dig[..]);
+  slbl := "oa.e2ee.v3.sig";
+  for i: 0..<14 { ref_buf[i] = slbl[i]; }
+  for i: 0..<32 { ref_buf[14 + i] = h1[i]; ref_buf[46 + i] = h2[i]; ref_buf[78 + i] = h3[i]; }
+  #assert blake3_hash(ref_buf[..], ref_dig[..]);
+  #assert cb_ct_equal(dig[..], ref_dig[..]) == CB_MAX64;
+}
+
+#test "OA3E Hybrid Sender Signature: Ed25519 + ML-DSA-65 (suites 0x0201 / 0x0203)" #steps 600000000 {
+  ed_seed: [32] u8; pq_seed: [32] u8; dig: [32] u8;
+  for i: 0..<32 { ed_seed[i] = cast(u8) (0x11 + i); pq_seed[i] = cast(u8) (0x33 + i); dig[i] = cast(u8) (0x77 + i); }
+  ed_pk: [32] u8; ed_sig: [64] u8;
+  ws: [1] MlDsaWork;
+  pk65: [MLDSA65_PK_BYTES] u8; sk65: [MLDSA65_SK_BYTES] u8; sig65: [MLDSA65_SIG_BYTES] u8;
+  #assert oa3e_ed25519_keygen(ed_seed[..], ed_pk[..]);
+  #assert mldsa65_keygen(ws[..], pq_seed[..], pk65[..], sk65[..]);
+  #assert oa3e_sign_hybrid_65(ws[..], ed_seed[..], sk65[..], dig[..], ed_sig[..], sig65[..]);
+  #assert oa3e_verify_hybrid_65(ws[..], ed_pk[..], pk65[..], dig[..], ed_sig[..], sig65[..]);
+  ed_sig[0] ^= 1; #assert !oa3e_verify_hybrid_65(ws[..], ed_pk[..], pk65[..], dig[..], ed_sig[..], sig65[..]); ed_sig[0] ^= 1;
+  sig65[10] ^= 1; #assert !oa3e_verify_hybrid_65(ws[..], ed_pk[..], pk65[..], dig[..], ed_sig[..], sig65[..]); sig65[10] ^= 1;
+}
+
+#test "OA3E CNSA 2.0 Hybrid Sender Signature: Ed25519 + ML-DSA-87 (suite 0x0202)" #steps 800000000 {
+  ed_seed: [32] u8; pq_seed: [32] u8; dig: [32] u8;
+  for i: 0..<32 { ed_seed[i] = cast(u8) (0x11 + i); pq_seed[i] = cast(u8) (0x33 + i); dig[i] = cast(u8) (0x77 + i); }
+  ed_pk: [32] u8; ed_sig: [64] u8;
+  ws: [1] MlDsaWork;
+  pk87: [MLDSA87_PK_BYTES] u8; sk87: [MLDSA87_SK_BYTES] u8; sig87: [MLDSA87_SIG_BYTES] u8;
+  #assert oa3e_ed25519_keygen(ed_seed[..], ed_pk[..]);
+  #assert mldsa87_keygen(ws[..], pq_seed[..], pk87[..], sk87[..]);
+  #assert oa3e_sign_hybrid_87(ws[..], ed_seed[..], sk87[..], dig[..], ed_sig[..], sig87[..]);
+  #assert oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], dig[..], ed_sig[..], sig87[..]);
+  ed_sig[0] ^= 1; #assert !oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], dig[..], ed_sig[..], sig87[..]); ed_sig[0] ^= 1;
+  sig87[10] ^= 1; #assert !oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], dig[..], ed_sig[..], sig87[..]); sig87[10] ^= 1;
+}

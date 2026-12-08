@@ -33,6 +33,22 @@ CXS_PROMOTE_DENY_LOCAL_ONLY :: 3;
 CXS_PROMOTE_DENY_SECRET     :: 4;
 CXS_PROMOTE_DENY_SCOPE      :: 5;
 
+// Wave E3A encryption tier constants (`docs/encryption/04-implementation-plan.md`).
+CXS_ENC_E2EE_PQ        :: 1;
+CXS_ENC_PRO_CLOUD_CMEK :: 2;
+CXS_ENC_PRO_TEE        :: 3;
+CXS_ENC_MIN            :: 1;
+CXS_ENC_MAX            :: 3;
+
+CXS_TIER_ALLOW                 :: 0;
+CXS_TIER_DENY_INVALID          :: 1;
+CXS_TIER_DENY_DOWNGRADE_CONSENT :: 2;
+
+CXS_WRITE_ALLOW         :: 0;
+CXS_DENY_TIER_INVALID   :: 1;
+CXS_DENY_DEVICE_REVOKED :: 2;
+CXS_DENY_EPOCH_STALE    :: 3;
+
 // Fail-closed Convex WebSocket egress gate.
 cxs_admit_egress :: (
   mode: int,
@@ -74,6 +90,46 @@ cxs_admit_promotion :: (
   return CXS_PROMOTE_ALLOW;
 }
 
+// Fail-closed encryption tier transition gate.
+// Refuses silent downgrade from client-only PQ E2EE (or attested TEE) to
+// cloud-processed CMEK without explicit user consent.
+cxs_admit_tier_transition :: (
+  from_tier: int,
+  to_tier: int,
+  explicit_downgrade_consent: bool
+) -> int #effects() {
+  if from_tier < CXS_ENC_MIN || from_tier > CXS_ENC_MAX {
+    return CXS_TIER_DENY_INVALID;
+  }
+  if to_tier < CXS_ENC_MIN || to_tier > CXS_ENC_MAX {
+    return CXS_TIER_DENY_INVALID;
+  }
+  if from_tier != CXS_ENC_PRO_CLOUD_CMEK && to_tier == CXS_ENC_PRO_CLOUD_CMEK && !explicit_downgrade_consent {
+    return CXS_TIER_DENY_DOWNGRADE_CONSENT;
+  }
+  return CXS_TIER_ALLOW;
+}
+
+// Fail-closed E2EE sync write admission gate.
+// Enforces valid encryptionTier, !device_revoked, and write_epoch >= min_write_epoch.
+cxs_admit_e2ee_write :: (
+  encryption_tier: int,
+  write_epoch: u64,
+  min_write_epoch: u64,
+  device_revoked: bool
+) -> int #effects() {
+  if encryption_tier < CXS_ENC_MIN || encryption_tier > CXS_ENC_MAX {
+    return CXS_DENY_TIER_INVALID;
+  }
+  if device_revoked {
+    return CXS_DENY_DEVICE_REVOKED;
+  }
+  if write_epoch < min_write_epoch {
+    return CXS_DENY_EPOCH_STALE;
+  }
+  return CXS_WRITE_ALLOW;
+}
+
 // ---------------------------------------------------------------- checks
 
 #test "Convex egress refuses Local mode, offline lock, unconsented sync, invalid token, and bad scope" {
@@ -99,5 +155,49 @@ cxs_admit_promotion :: (
   #assert cxs_admit_promotion(CXS_MODE_PRO, false, true, false, false, CXS_SCOPE_TRANSCRIPT) == CXS_PROMOTE_DENY_SECRET;
   for s: CXS_SCOPE_CONVERSATION..<(CXS_SCOPE_MAX + 1) {
     #assert cxs_admit_promotion(CXS_MODE_PRO, false, true, false, true, s) == CXS_PROMOTE_ALLOW;
+  }
+}
+
+#test "Encryption tier transition refuses silent downgrade to Cloud CMEK without explicit consent" {
+  // Invalid tier boundaries
+  #assert cxs_admit_tier_transition(CXS_ENC_MIN - 1, CXS_ENC_E2EE_PQ, true) == CXS_TIER_DENY_INVALID;
+  #assert cxs_admit_tier_transition(CXS_ENC_MAX + 1, CXS_ENC_E2EE_PQ, true) == CXS_TIER_DENY_INVALID;
+  #assert cxs_admit_tier_transition(CXS_ENC_E2EE_PQ, CXS_ENC_MIN - 1, true) == CXS_TIER_DENY_INVALID;
+  #assert cxs_admit_tier_transition(CXS_ENC_E2EE_PQ, CXS_ENC_MAX + 1, true) == CXS_TIER_DENY_INVALID;
+
+  // Silent downgrade to PRO_CLOUD_CMEK refused without consent, allowed with explicit consent
+  #assert cxs_admit_tier_transition(CXS_ENC_E2EE_PQ, CXS_ENC_PRO_CLOUD_CMEK, false) == CXS_TIER_DENY_DOWNGRADE_CONSENT;
+  #assert cxs_admit_tier_transition(CXS_ENC_E2EE_PQ, CXS_ENC_PRO_CLOUD_CMEK, true) == CXS_TIER_ALLOW;
+  #assert cxs_admit_tier_transition(CXS_ENC_PRO_TEE, CXS_ENC_PRO_CLOUD_CMEK, false) == CXS_TIER_DENY_DOWNGRADE_CONSENT;
+  #assert cxs_admit_tier_transition(CXS_ENC_PRO_TEE, CXS_ENC_PRO_CLOUD_CMEK, true) == CXS_TIER_ALLOW;
+
+  // Upgrades and same-tier transitions allowed without downgrade consent
+  #assert cxs_admit_tier_transition(CXS_ENC_E2EE_PQ, CXS_ENC_E2EE_PQ, false) == CXS_TIER_ALLOW;
+  #assert cxs_admit_tier_transition(CXS_ENC_E2EE_PQ, CXS_ENC_PRO_TEE, false) == CXS_TIER_ALLOW;
+  #assert cxs_admit_tier_transition(CXS_ENC_PRO_CLOUD_CMEK, CXS_ENC_PRO_CLOUD_CMEK, false) == CXS_TIER_ALLOW;
+  #assert cxs_admit_tier_transition(CXS_ENC_PRO_CLOUD_CMEK, CXS_ENC_E2EE_PQ, false) == CXS_TIER_ALLOW;
+  #assert cxs_admit_tier_transition(CXS_ENC_PRO_CLOUD_CMEK, CXS_ENC_PRO_TEE, false) == CXS_TIER_ALLOW;
+  #assert cxs_admit_tier_transition(CXS_ENC_PRO_TEE, CXS_ENC_E2EE_PQ, false) == CXS_TIER_ALLOW;
+  #assert cxs_admit_tier_transition(CXS_ENC_PRO_TEE, CXS_ENC_PRO_TEE, false) == CXS_TIER_ALLOW;
+}
+
+#test "E2EE write gate enforces valid encryptionTier, revocation, and monotonic min_write_epoch" {
+  // Invalid tier boundaries
+  #assert cxs_admit_e2ee_write(CXS_ENC_MIN - 1, 5, 5, false) == CXS_DENY_TIER_INVALID;
+  #assert cxs_admit_e2ee_write(CXS_ENC_MAX + 1, 5, 5, false) == CXS_DENY_TIER_INVALID;
+
+  // Distinct denial codes for revoked device vs stale epoch
+  #assert CXS_DENY_DEVICE_REVOKED != CXS_DENY_EPOCH_STALE;
+  #assert CXS_DENY_DEVICE_REVOKED != CXS_DENY_TIER_INVALID;
+  #assert CXS_DENY_EPOCH_STALE != CXS_DENY_TIER_INVALID;
+
+  for tier: CXS_ENC_MIN..<(CXS_ENC_MAX + 1) {
+    #assert cxs_admit_e2ee_write(tier, 5, 5, true) == CXS_DENY_DEVICE_REVOKED;
+    #assert cxs_admit_e2ee_write(tier, 4, 5, true) == CXS_DENY_DEVICE_REVOKED;
+    #assert cxs_admit_e2ee_write(tier, 4, 5, false) == CXS_DENY_EPOCH_STALE;
+    #assert cxs_admit_e2ee_write(tier, 0, 1, false) == CXS_DENY_EPOCH_STALE;
+    #assert cxs_admit_e2ee_write(tier, 5, 5, false) == CXS_WRITE_ALLOW;
+    #assert cxs_admit_e2ee_write(tier, 6, 5, false) == CXS_WRITE_ALLOW;
+    #assert cxs_admit_e2ee_write(tier, 0, 0, false) == CXS_WRITE_ALLOW;
   }
 }

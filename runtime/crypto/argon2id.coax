@@ -1,0 +1,672 @@
+// #authority RFC 9106 Argon2id v1.3 Password KDF & Self-Contained BLAKE2b-512
+// (`docs/encryption/01-assurance-levels-and-pqc-architecture.md` §4, RFC 9106, RFC 7693).
+//
+// Exposes:
+//   - blake2b_init / blake2b_update / blake2b_final / blake2b_hash (unkeyed BLAKE2b, 1..64 B)
+//   - argon2_h_prime (RFC 9106 §3.3 variable-length hash H')
+//   - argon2id_required_u64s (workspace size helper for caller-owned memory slice)
+//   - argon2id_admit_params (#authority production policy for Interactive & Archive profiles)
+//   - argon2id_hash_raw (RFC 9106 Argon2id v1.3, type = 2, caller-owned memory slice for native & wasm32)
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/crypto/argon2id.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/crypto/argon2id.coax --library --changed origin/main --native --jobs 6
+#load "@coax/crypto/bytes.coax";
+#authority;
+
+ARGON2_VERSION_13     :: cast(u32) 0x13;
+ARGON2_TYPE_ID        :: cast(u32) 2;
+ARGON2_BLOCK_U64S     :: 128; // 1024 bytes per block
+ARGON2_BLOCK_BYTES    :: 1024;
+ARGON2_SYNC_POINTS    :: cast(u32) 4;
+ARGON2_MAX_LANES      :: cast(u32) 16777215;
+
+// Production admission profiles (`docs/encryption/01-assurance-levels-and-pqc-architecture.md` §4).
+ARGON2ID_PROD_INTERACTIVE :: 1; // m >= 64 MiB (65536 KiB), t >= 3, p >= 1
+ARGON2ID_PROD_ARCHIVE     :: 2; // m >= 256 MiB (262144 KiB), t >= 4, p >= 1
+
+ARGON2ID_INTERACTIVE_MIN_M_KIB :: cast(u32) 65536;
+ARGON2ID_INTERACTIVE_MIN_T     :: cast(u32) 3;
+ARGON2ID_ARCHIVE_MIN_M_KIB     :: cast(u32) 262144;
+ARGON2ID_ARCHIVE_MIN_T         :: cast(u32) 4;
+ARGON2ID_PROD_MIN_SALT         :: 16;
+ARGON2ID_PROD_MIN_OUT          :: 32;
+
+// ------------------------------------------------ Self-Contained BLAKE2b-512 (RFC 7693)
+
+BLAKE2B_IV :: [8] u64.[
+  0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1,
+  0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179
+];
+
+BLAKE2B_SIGMA :: [10][16] int.[
+  [16] int.[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+  [16] int.[14, 10, 4, 8, 9, 15, 13, 6, 1, 12, 0, 2, 11, 7, 5, 3],
+  [16] int.[11, 8, 12, 0, 5, 2, 15, 13, 10, 14, 3, 6, 7, 1, 9, 4],
+  [16] int.[7, 9, 3, 1, 13, 12, 11, 14, 2, 6, 5, 10, 4, 0, 15, 8],
+  [16] int.[9, 0, 5, 7, 2, 4, 10, 15, 14, 1, 11, 12, 6, 8, 3, 13],
+  [16] int.[2, 12, 6, 10, 0, 11, 8, 3, 4, 13, 7, 5, 15, 14, 1, 9],
+  [16] int.[12, 5, 1, 15, 14, 13, 4, 10, 0, 7, 6, 3, 9, 2, 8, 11],
+  [16] int.[13, 11, 7, 14, 12, 1, 3, 9, 5, 0, 15, 4, 8, 6, 2, 10],
+  [16] int.[6, 15, 14, 9, 11, 3, 0, 8, 12, 2, 13, 7, 1, 4, 10, 5],
+  [16] int.[10, 2, 8, 4, 7, 6, 1, 5, 15, 11, 9, 14, 3, 12, 13, 0]
+];
+
+Blake2bState :: struct {
+  h: [8] u64;
+  buf: [128] u8;
+  buflen: int;
+  t: u64;
+  outlen: int;
+}
+
+b2b_rotr64 :: (x: u64, n: u64) -> u64 #effects(all) {
+  return (x >> n) | (x << (64 - n));
+}
+
+b2b_g :: (v: [] u64, a: int, b: int, c: int, d: int, x: u64, y: u64) #effects(all) {
+  v[a] = add_wrap(add_wrap(v[a], v[b]), x);
+  v[d] = b2b_rotr64(v[d] ^ v[a], 32);
+  v[c] = add_wrap(v[c], v[d]);
+  v[b] = b2b_rotr64(v[b] ^ v[c], 24);
+  v[a] = add_wrap(add_wrap(v[a], v[b]), y);
+  v[d] = b2b_rotr64(v[d] ^ v[a], 16);
+  v[c] = add_wrap(v[c], v[d]);
+  v[b] = b2b_rotr64(v[b] ^ v[c], 63);
+}
+
+b2b_compress :: (st: [] Blake2bState, is_last: bool) #effects(all) {
+  v: [16] u64;
+  m: [16] u64;
+  for i: 0..<8 {
+    v[i] = st[0].h[i];
+    v[8 + i] = BLAKE2B_IV[i];
+  }
+  v[12] ^= st[0].t;
+  if is_last { v[14] ^= CB_MAX64; }
+  for i: 0..<16 {
+    m[i] = cb_load_le64(st[0].buf[..], i * 8).value;
+  }
+  for r: 0..<12 {
+    s := BLAKE2B_SIGMA[r % 10];
+    b2b_g(v[..], 0, 4,  8, 12, m[s[0]],  m[s[1]]);
+    b2b_g(v[..], 1, 5,  9, 13, m[s[2]],  m[s[3]]);
+    b2b_g(v[..], 2, 6, 10, 14, m[s[4]],  m[s[5]]);
+    b2b_g(v[..], 3, 7, 11, 15, m[s[6]],  m[s[7]]);
+    b2b_g(v[..], 0, 5, 10, 15, m[s[8]],  m[s[9]]);
+    b2b_g(v[..], 1, 6, 11, 12, m[s[10]], m[s[11]]);
+    b2b_g(v[..], 2, 7,  8, 13, m[s[12]], m[s[13]]);
+    b2b_g(v[..], 3, 4,  9, 14, m[s[14]], m[s[15]]);
+  }
+  for i: 0..<8 {
+    st[0].h[i] = st[0].h[i] ^ v[i] ^ v[8 + i];
+  }
+}
+
+blake2b_init :: (st: [] Blake2bState, outlen: int) -> bool #effects(all) {
+  if st.count < 1 || outlen < 1 || outlen > 64 { return false; }
+  for i: 0..<8 { st[0].h[i] = BLAKE2B_IV[i]; }
+  st[0].h[0] ^= (cast(u64) 0x01010000) ^ cast(u64) outlen;
+  st[0].buflen = 0;
+  st[0].t = 0;
+  st[0].outlen = outlen;
+  return true;
+}
+
+blake2b_update :: (st: [] Blake2bState, data: [] u8) #effects(all) {
+  for i: 0..<data.count {
+    if st[0].buflen == 128 {
+      st[0].t = add_wrap(st[0].t, 128);
+      b2b_compress(st, false);
+      st[0].buflen = 0;
+    }
+    st[0].buf[st[0].buflen] = data[i];
+    st[0].buflen += 1;
+  }
+}
+
+blake2b_update_le32 :: (st: [] Blake2bState, v: u32) #effects(all) {
+  b: [4] u8;
+  _ = cb_store_le32(b[..], 0, v);
+  blake2b_update(st, b[..]);
+}
+
+blake2b_final :: (st: [] Blake2bState, out: [] u8) -> bool #effects(all) {
+  if st.count < 1 || out.count < st[0].outlen { return false; }
+  st[0].t = add_wrap(st[0].t, cast(u64) st[0].buflen);
+  for i: st[0].buflen..<128 { st[0].buf[i] = 0; }
+  b2b_compress(st, true);
+  digest: [64] u8;
+  defer {
+    secure_zero(digest[..]); #assert crypto_zeroed(digest[..]); // mutant: equivalent // erases dead stack digest before return
+    secure_zero(st[0].h[..]); #assert crypto_zeroed(st[0].h[..]); // mutant: equivalent // erases dead state before return
+    secure_zero(st[0].buf[..]); #assert crypto_zeroed(st[0].buf[..]); // mutant: equivalent // erases dead state before return
+  }
+  for i: 0..<8 { _ = cb_store_le64(digest[..], i * 8, st[0].h[i]); }
+  for i: 0..<st[0].outlen { out[i] = digest[i]; }
+  return true;
+}
+
+blake2b_hash :: (input: [] u8, out: [] u8) -> bool #effects(all) {
+  if out.count < 1 || out.count > 64 { return false; }
+  st: [1] Blake2bState;
+  _ = blake2b_init(st[..], out.count);
+  blake2b_update(st[..], input);
+  return blake2b_final(st[..], out);
+}
+
+// ------------------------------------------------ RFC 9106 §3.3 Variable-Length Hash H'
+
+argon2_h_prime :: (input: [] u8, out: [] u8) -> bool #effects(all) {
+  if out.count < 4 || out.count > 1024 { return false; }
+  st: [1] Blake2bState;
+  if out.count <= 64 {
+    _ = blake2b_init(st[..], out.count);
+    blake2b_update_le32(st[..], cast(u32) out.count);
+    blake2b_update(st[..], input);
+    return blake2b_final(st[..], out);
+  }
+  v_cur: [64] u8;
+  v_next: [64] u8;
+  defer {
+    secure_zero(v_cur[..]); #assert crypto_zeroed(v_cur[..]); // mutant: equivalent // erases dead stack intermediate before return
+    secure_zero(v_next[..]); #assert crypto_zeroed(v_next[..]); // mutant: equivalent // erases dead stack intermediate before return
+  }
+  _ = blake2b_init(st[..], 64);
+  blake2b_update_le32(st[..], cast(u32) out.count);
+  blake2b_update(st[..], input);
+  _ = blake2b_final(st[..], v_cur[..]);
+  for i: 0..<32 { out[i] = v_cur[i]; } // mutant: equivalent // next chunk immediately overwrites out[32]
+  pos := 32;
+  rem := out.count - 32;
+  while rem > 64 {
+    _ = blake2b_hash(v_cur[..], v_next[..]);
+    for i: 0..<32 { out[pos + i] = v_next[i]; } // mutant: equivalent // next chunk immediately overwrites out[pos+32]
+    for i: 0..<64 { v_cur[i] = v_next[i]; }
+    pos += 32;
+    rem -= 32;
+  }
+  return blake2b_hash(v_cur[..], out[pos ..< pos + rem]);
+}
+
+// ------------------------------------------------ RFC 9106 §3.5 Compression Function G
+
+a2_blamka_mul :: (x: u64, y: u64) -> u64 #effects(all) {
+  p := (x & 0xFFFFFFFF) * (y & 0xFFFFFFFF);
+  return add_wrap(add_wrap(x, y), add_wrap(p, p));
+}
+
+a2_g :: (v: [] u64, a: int, b: int, c: int, d: int) #effects(all) {
+  v[a] = a2_blamka_mul(v[a], v[b]);
+  v[d] = b2b_rotr64(v[d] ^ v[a], 32);
+  v[c] = a2_blamka_mul(v[c], v[d]);
+  v[b] = b2b_rotr64(v[b] ^ v[c], 24);
+  v[a] = a2_blamka_mul(v[a], v[b]);
+  v[d] = b2b_rotr64(v[d] ^ v[a], 16);
+  v[c] = a2_blamka_mul(v[c], v[d]);
+  v[b] = b2b_rotr64(v[b] ^ v[c], 63);
+}
+
+a2_perm_p :: (v: [] u64) #effects(all) {
+  a2_g(v, 0, 4,  8, 12);
+  a2_g(v, 1, 5,  9, 13);
+  a2_g(v, 2, 6, 10, 14);
+  a2_g(v, 3, 7, 11, 15);
+  a2_g(v, 0, 5, 10, 15);
+  a2_g(v, 1, 6, 11, 12);
+  a2_g(v, 2, 7,  8, 13);
+  a2_g(v, 3, 4,  9, 14);
+}
+
+// Computes Argon2 compression G(x, y) into out (128 u64 words).
+// When xor_into_out == true (pass > 0 in v1.3), XORs result into out instead of overwriting.
+a2_compress_block :: (x: [] u64, y: [] u64, out: [] u64, xor_into_out: bool) #effects(all) {
+  r: [128] u64;
+  z: [128] u64;
+  lane16: [16] u64;
+  defer {
+    secure_zero(r[..]); #assert crypto_zeroed(r[..]); // mutant: equivalent // erases dead stack block before return
+    secure_zero(z[..]); #assert crypto_zeroed(z[..]); // mutant: equivalent // erases dead stack block before return
+    secure_zero(lane16[..]); #assert crypto_zeroed(lane16[..]); // mutant: equivalent // erases dead stack lane before return
+  }
+  for i: 0..<128 {
+    r[i] = x[i] ^ y[i];
+    z[i] = r[i];
+  }
+  // Row-wise permutation (8 rows of 16 u64 words)
+  for row: 0..<8 {
+    base := row * 16;
+    a2_perm_p(z[base ..< base + 16]);
+  }
+  // Column-wise permutation (8 columns of 8 pairs of u64 words)
+  for col: 0..<8 {
+    c2 := col * 2;
+    for row: 0..<8 {
+      lane16[row * 2]     = z[row * 16 + c2];
+      lane16[row * 2 + 1] = z[row * 16 + c2 + 1];
+    }
+    a2_perm_p(lane16[..]);
+    for row: 0..<8 {
+      z[row * 16 + c2]     = lane16[row * 2];
+      z[row * 16 + c2 + 1] = lane16[row * 2 + 1];
+    }
+  }
+  if xor_into_out {
+    for i: 0..<128 { out[i] ^= z[i] ^ r[i]; }
+  } else {
+    for i: 0..<128 { out[i] = z[i] ^ r[i]; }
+  }
+}
+
+a2_next_addresses :: (
+  addr_block: [] u64,
+  input_block: [] u64,
+  zero_block: [] u64
+) #effects(all) {
+  input_block[6] += 1;
+  tmp: [128] u64;
+  defer { secure_zero(tmp[..]); #assert crypto_zeroed(tmp[..]); } // mutant: equivalent // erases dead stack block before return
+  a2_compress_block(zero_block, input_block, tmp[..], false); // mutant: equivalent // tmp is zero-initialized so XOR equals overwrite
+  a2_compress_block(zero_block, tmp[..], addr_block, false);
+}
+
+a2_bytes_to_block :: (src1024: [] u8, dst128: [] u64) #effects(all) {
+  #assert dst128.count == ARGON2_BLOCK_U64S;
+  for w: 0..<ARGON2_BLOCK_U64S {
+    dst128[w] = cb_load_le64(src1024, w * 8).value;
+  }
+}
+
+// RFC 9106 §3.4.2 reference block index mapping within ref_lane.
+a2_index_alpha :: (
+  pass: u32,
+  slice: u32,
+  idx: u32,
+  same_lane: bool,
+  lane_len: u32,
+  seg_len: u32,
+  j1: u32
+) -> u32 #effects(all) {
+  ref_area: u32;
+  if pass == 0 {
+    if slice == 0 {
+      ref_area = idx - 1;
+    } else if same_lane {
+      ref_area = slice * seg_len + idx - 1;
+    } else {
+      ref_area = slice * seg_len - (ifx idx == 0 then cast(u32) 1 else cast(u32) 0);
+    }
+  } else {
+    if same_lane {
+      ref_area = lane_len - seg_len + idx - 1;
+    } else {
+      ref_area = lane_len - seg_len - (ifx idx == 0 then cast(u32) 1 else cast(u32) 0);
+    }
+  }
+  x := (cast(u64) j1 * cast(u64) j1) >> 32;
+  rel := cast(u64) ref_area - 1 - ((cast(u64) ref_area * x) >> 32);
+  start_pos: u32 = 0;
+  if pass != 0 {
+    start_pos = (slice + 1) * seg_len;
+  }
+  return cast(u32) ((cast(u64) start_pos + rel) % cast(u64) lane_len);
+}
+
+// ------------------------------------------------ #authority Parameter Admission & Workspace Helper
+
+// Returns exact number of u64 elements needed in `mem_blocks`, or 0 on invalid parameters.
+argon2id_required_u64s :: (m_cost_kib: u32, parallelism: u32) -> int #effects(all) {
+  if parallelism < 1 || parallelism > ARGON2_MAX_LANES { return 0; }
+  min_m := cast(u64) parallelism * 8;
+  if cast(u64) m_cost_kib < min_m { return 0; }
+  seg_len := m_cost_kib / (4 * parallelism);
+  mem_blocks := cast(u64) seg_len * 4 * cast(u64) parallelism;
+  return cast(int) (mem_blocks * cast(u64) ARGON2_BLOCK_U64S);
+}
+
+// Fail-closed production parameter admission gate (`docs/encryption/01-...md` §4).
+argon2id_admit_params :: (
+  profile: int,
+  m_cost_kib: u32,
+  t_cost: u32,
+  parallelism: u32,
+  salt_len: int,
+  out_len: int
+) -> bool #effects() {
+  if parallelism < 1 || parallelism > ARGON2_MAX_LANES { return false; }
+  if salt_len < ARGON2ID_PROD_MIN_SALT || out_len < ARGON2ID_PROD_MIN_OUT || out_len > 1024 { return false; }
+  if profile == ARGON2ID_PROD_INTERACTIVE {
+    return m_cost_kib >= ARGON2ID_INTERACTIVE_MIN_M_KIB && t_cost >= ARGON2ID_INTERACTIVE_MIN_T;
+  }
+  if profile == ARGON2ID_PROD_ARCHIVE {
+    return m_cost_kib >= ARGON2ID_ARCHIVE_MIN_M_KIB && t_cost >= ARGON2ID_ARCHIVE_MIN_T;
+  }
+  return false;
+}
+
+// RFC 9106 Argon2id v1.3 raw hash with caller-owned memory slice (works on native & wasm32).
+argon2id_hash_raw :: (
+  password: [] u8,
+  salt: [] u8,
+  secret: [] u8,
+  ad: [] u8,
+  t_cost: u32,
+  m_cost_kib: u32,
+  parallelism: u32,
+  mem_blocks: [] u64,
+  out: [] u8
+) -> bool #export_c #effects(all) {
+  if t_cost < 1 || salt.count < 8 || out.count < 4 || out.count > 1024 { return false; }
+  req_u64s := argon2id_required_u64s(m_cost_kib, parallelism);
+  if req_u64s == 0 || mem_blocks.count < req_u64s { return false; }
+
+  seg_len := m_cost_kib / (4 * parallelism);
+  lane_len := seg_len * ARGON2_SYNC_POINTS;
+  mem_block_count := lane_len * parallelism;
+
+  // Step 1: H_0 = BLAKE2b-512(p, T, m, t, v, y, len(P), P, len(S), S, len(K), K, len(X), X)
+  h0: [64] u8;
+  init_in: [72] u8;
+  block_bytes: [1024] u8;
+  zero_block: [128] u64;
+  input_block: [128] u64;
+  addr_block: [128] u64;
+  final_block: [128] u64;
+  defer {
+    secure_zero(h0[..]); #assert crypto_zeroed(h0[..]); // mutant: equivalent // erases dead stack H_0 before return
+    secure_zero(init_in[..]); #assert crypto_zeroed(init_in[..]); // mutant: equivalent // erases dead stack seed before return
+    secure_zero(block_bytes[..]); #assert crypto_zeroed(block_bytes[..]); // mutant: equivalent // erases dead stack block before return
+    secure_zero(input_block[..]); #assert crypto_zeroed(input_block[..]); // mutant: equivalent // erases dead stack block before return
+    secure_zero(addr_block[..]); #assert crypto_zeroed(addr_block[..]); // mutant: equivalent // erases dead stack block before return
+    secure_zero(final_block[..]); #assert crypto_zeroed(final_block[..]); // mutant: equivalent // erases dead stack block before return
+  }
+
+  st: [1] Blake2bState;
+  _ = blake2b_init(st[..], 64);
+  blake2b_update_le32(st[..], parallelism);
+  blake2b_update_le32(st[..], cast(u32) out.count);
+  blake2b_update_le32(st[..], m_cost_kib);
+  blake2b_update_le32(st[..], t_cost);
+  blake2b_update_le32(st[..], ARGON2_VERSION_13);
+  blake2b_update_le32(st[..], ARGON2_TYPE_ID);
+  blake2b_update_le32(st[..], cast(u32) password.count);
+  blake2b_update(st[..], password);
+  blake2b_update_le32(st[..], cast(u32) salt.count);
+  blake2b_update(st[..], salt);
+  blake2b_update_le32(st[..], cast(u32) secret.count);
+  blake2b_update(st[..], secret);
+  blake2b_update_le32(st[..], cast(u32) ad.count);
+  blake2b_update(st[..], ad);
+  _ = blake2b_final(st[..], h0[..]);
+
+  // Step 2: Initialize first two blocks of every lane: B[lane][0], B[lane][1]
+  for i: 0..<64 { init_in[i] = h0[i]; }
+  for lane: cast(u32) 0..<parallelism {
+    lane_base := cast(int) (lane * lane_len) * ARGON2_BLOCK_U64S;
+    _ = cb_store_le32(init_in[..], 68, lane);
+    _ = cb_store_le32(init_in[..], 64, 0);
+    _ = argon2_h_prime(init_in[..], block_bytes[..]);
+    a2_bytes_to_block(block_bytes[..], mem_blocks[lane_base ..< lane_base + ARGON2_BLOCK_U64S]);
+    _ = cb_store_le32(init_in[..], 64, 1);
+    _ = argon2_h_prime(init_in[..], block_bytes[..]);
+    dst1 := lane_base + ARGON2_BLOCK_U64S;
+    a2_bytes_to_block(block_bytes[..], mem_blocks[dst1 ..< dst1 + ARGON2_BLOCK_U64S]);
+  }
+
+  // Step 3: Fill segments across passes, slices, and lanes
+  for pass: cast(u32) 0..<t_cost {
+    for slice: cast(u32) 0..<ARGON2_SYNC_POINTS {
+      data_independent := (pass == 0) && (slice < 2);
+      for lane: cast(u32) 0..<parallelism {
+        if data_independent {
+          input_block[1] = cast(u64) lane;
+          input_block[2] = cast(u64) slice;
+          input_block[3] = cast(u64) mem_block_count;
+          input_block[4] = cast(u64) t_cost;
+          input_block[5] = cast(u64) ARGON2_TYPE_ID;
+          input_block[6] = 0;
+          if slice == 0 {
+            a2_next_addresses(addr_block[..], input_block[..], zero_block[..]);
+          }
+        }
+        start_idx: u32 = ifx (pass == 0 && slice == 0) then cast(u32) 2 else cast(u32) 0;
+        lane_base := cast(int) (lane * lane_len);
+        for idx: start_idx..<seg_len {
+          curr_offset := slice * seg_len + idx;
+          prev_offset := ifx curr_offset == 0 then lane_len - 1 else curr_offset - 1;
+          prev_u64 := (lane_base + cast(int) prev_offset) * ARGON2_BLOCK_U64S;
+          curr_u64 := (lane_base + cast(int) curr_offset) * ARGON2_BLOCK_U64S;
+
+          pseudo_rand: u64;
+          if data_independent {
+            if (idx % 128) == 0 {
+              a2_next_addresses(addr_block[..], input_block[..], zero_block[..]);
+            }
+            pseudo_rand = addr_block[cast(int) (idx % 128)];
+          } else {
+            pseudo_rand = mem_blocks[prev_u64];
+          }
+
+          j1 := cast,trunc(u32) pseudo_rand;
+          j2 := cast,trunc(u32) (pseudo_rand >> 32);
+          ref_lane := ifx (pass == 0 && slice == 0) then lane else (j2 % parallelism);
+          same_lane := ref_lane == lane;
+          ref_idx := a2_index_alpha(pass, slice, idx, same_lane, lane_len, seg_len, j1);
+          ref_u64 := (cast(int) (ref_lane * lane_len + ref_idx)) * ARGON2_BLOCK_U64S;
+
+          a2_compress_block(
+            mem_blocks[prev_u64 ..< prev_u64 + ARGON2_BLOCK_U64S],
+            mem_blocks[ref_u64 ..< ref_u64 + ARGON2_BLOCK_U64S],
+            mem_blocks[curr_u64 ..< curr_u64 + ARGON2_BLOCK_U64S],
+            pass != 0
+          );
+        }
+      }
+    }
+  }
+
+  // Step 4: Finalization: C = XOR over last block of all lanes; tag = H'(T, C)
+  for lane: cast(u32) 0..<parallelism {
+    last_u64 := cast(int) (lane * lane_len + lane_len - 1) * ARGON2_BLOCK_U64S;
+    for w: 0..<ARGON2_BLOCK_U64S {
+      final_block[w] ^= mem_blocks[last_u64 + w];
+    }
+  }
+  for w: 0..<ARGON2_BLOCK_U64S {
+    _ = cb_store_le64(block_bytes[..], w * 8, final_block[w]);
+  }
+  return argon2_h_prime(block_bytes[..], out);
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "BLAKE2b-512 RFC 7693 official test vectors (empty, abc, 128B+ multi-block, variable outlen)" {
+  out64: [64] u8;
+  out32: [32] u8;
+  empty: [1] u8;
+  st: [1] Blake2bState;
+
+  // Invalid init / final / hash guards (including exact outlen == 1 boundary)
+  #assert !blake2b_init(st[0..<0], 64);
+  #assert !blake2b_init(st[..], 0);
+  #assert !blake2b_init(st[..], 65);
+  #assert blake2b_init(st[..], 1);
+  #assert blake2b_init(st[..], 32);
+  #assert !blake2b_final(st[0..<0], out32[..]);
+  #assert !blake2b_final(st[..], out32[0..<31]);
+  #assert !blake2b_hash(empty[0..<0], out64[0..<0]);
+  #assert !blake2b_hash(empty[0..<0], empty[0..<0]);
+  big_out: [65] u8;
+  #assert !blake2b_hash(empty[0..<0], big_out[..]);
+
+  // BLAKE2b-512("") = 786a02f742015903c6c6fd852552d272912f4740e15847618a86e217f71f5419d25e1031afee585313896444934eb04b903a685b1448b755d56f701afe9be2ce
+  #assert blake2b_hash(empty[0..<0], out64[..]);
+  exp_empty := [64] u8.[
+    0x78, 0x6a, 0x02, 0xf7, 0x42, 0x01, 0x59, 0x03, 0xc6, 0xc6, 0xfd, 0x85, 0x25, 0x52, 0xd2, 0x72,
+    0x91, 0x2f, 0x47, 0x40, 0xe1, 0x58, 0x47, 0x61, 0x8a, 0x86, 0xe2, 0x17, 0xf7, 0x1f, 0x54, 0x19,
+    0xd2, 0x5e, 0x10, 0x31, 0xaf, 0xee, 0x58, 0x53, 0x13, 0x89, 0x64, 0x44, 0x93, 0x4e, 0xb0, 0x4b,
+    0x90, 0x3a, 0x68, 0x5b, 0x14, 0x48, 0xb7, 0x55, 0xd5, 0x6f, 0x70, 0x1a, 0xfe, 0x9b, 0xe2, 0xce
+  ];
+  #assert cb_ct_equal(out64[..], exp_empty[..]) == CB_MAX64;
+
+  // BLAKE2b-512("abc") = ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923
+  abc := [3] u8.[97, 98, 99];
+  #assert blake2b_hash(abc[..], out64[..]);
+  exp_abc := [64] u8.[
+    0xba, 0x80, 0xa5, 0x3f, 0x98, 0x1c, 0x4d, 0x0d, 0x6a, 0x27, 0x97, 0xb6, 0x9f, 0x12, 0xf6, 0xe9,
+    0x4c, 0x21, 0x2f, 0x14, 0x68, 0x5a, 0xc4, 0xb7, 0x4b, 0x12, 0xbb, 0x6f, 0xdb, 0xff, 0xa2, 0xd1,
+    0x7d, 0x87, 0xc5, 0x39, 0x2a, 0xab, 0x79, 0x2d, 0xc2, 0x52, 0xd5, 0xde, 0x45, 0x33, 0xcc, 0x95,
+    0x18, 0xd3, 0x8a, 0xa8, 0xdb, 0xf1, 0x92, 0x5a, 0xb9, 0x23, 0x86, 0xed, 0xd4, 0x00, 0x99, 0x23
+  ];
+  #assert cb_ct_equal(out64[..], exp_abc[..]) == CB_MAX64;
+
+  // BLAKE2b-256("abc") = bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319
+  #assert blake2b_hash(abc[..], out32[..]);
+  exp_abc32 := [32] u8.[
+    0xbd, 0xdd, 0x81, 0x3c, 0x63, 0x42, 0x39, 0x72, 0x31, 0x71, 0xef, 0x3f, 0xee, 0x98, 0x57, 0x9b,
+    0x94, 0x96, 0x4e, 0x3b, 0xb1, 0xcb, 0x3e, 0x42, 0x72, 0x62, 0xc8, 0xc0, 0x68, 0xd5, 0x23, 0x19
+  ];
+  #assert cb_ct_equal(out32[..], exp_abc32[..]) == CB_MAX64;
+
+  // Multi-block streaming boundary (> 128 bytes): 200 bytes of 0x42 matches split updates
+  msg200: [200] u8;
+  for i: 0..<200 { msg200[i] = 0x42; }
+  d1: [64] u8; d2: [64] u8; out1: [1] u8;
+  #assert blake2b_hash(abc[..], out1[..]);
+  #assert blake2b_hash(msg200[..], d1[..]);
+  // Re-initialize a dirty state (non-zero buf, buflen, t) to verify full reset
+  #assert blake2b_init(st[..], 64);
+  blake2b_update(st[..], msg200[0..<128]);
+  blake2b_update(st[..], msg200[128..<200]);
+  #assert blake2b_final(st[..], d2[..]);
+  #assert cb_ct_equal(d1[..], d2[..]) == CB_MAX64;
+  // Dirty st.buf/st.buflen/st.t before blake2b_init and verify empty digest matches exp_empty
+  for i: 0..<128 { st[0].buf[i] = 0xAA; }
+  st[0].buflen = 77;
+  st[0].t = 999;
+  #assert blake2b_init(st[..], 64);
+  #assert blake2b_final(st[..], d2[..]);
+  #assert cb_ct_equal(d2[..], exp_empty[..]) == CB_MAX64;
+}
+
+#test "Argon2id RFC 9106 §5.3 official KAT vector + parameter admission bounds" #steps 500000000 {
+  // RFC 9106 §5.3 Argon2id KAT:
+  //   p = 4, T = 32, m = 32 KiB, t = 3, v = 0x13 (19), type = 2 (Argon2id)
+  //   password = 0x01 * 32, salt = 0x02 * 16, secret = 0x03 * 8, ad = 0x04 * 12
+  //   expected = 0d640df58d78766c08c037a34a8b53c9d01ef0452d75b65eb52520e96b01e659
+  pw: [32] u8; salt: [16] u8; secret: [8] u8; ad: [12] u8;
+  for i: 0..<32 { pw[i] = 0x01; }
+  for i: 0..<16 { salt[i] = 0x02; }
+  for i: 0..<8  { secret[i] = 0x03; }
+  for i: 0..<12 { ad[i] = 0x04; }
+
+  req := argon2id_required_u64s(32, 4);
+  #assert req == 32 * ARGON2_BLOCK_U64S;
+  mem: [32 * ARGON2_BLOCK_U64S] u64;
+  out: [32] u8;
+
+  #assert argon2id_hash_raw(pw[..], salt[..], secret[..], ad[..], 3, 32, 4, mem[..], out[..]);
+  exp_kat := [32] u8.[
+    0x0d, 0x64, 0x0d, 0xf5, 0x8d, 0x78, 0x76, 0x6c, 0x08, 0xc0, 0x37, 0xa3, 0x4a, 0x8b, 0x53, 0xc9,
+    0xd0, 0x1e, 0xf0, 0x45, 0x2d, 0x75, 0xb6, 0x5e, 0xb5, 0x25, 0x20, 0xe9, 0x6b, 0x01, 0xe6, 0x59
+  ];
+  #assert cb_ct_equal(out[..], exp_kat[..]) == CB_MAX64;
+
+  // Test H' boundary sizes (3 invalid, 4 valid, 64 valid, 65 valid, 96 valid, 97 valid, 1025 invalid)
+  h_small: [4] u8; h_64: [64] u8; h_64_ref: [64] u8; h_65: [65] u8; h_96: [96] u8; h_97: [97] u8; h_over: [1025] u8;
+  #assert !argon2_h_prime(pw[..], h_small[0..<3]);
+  #assert argon2_h_prime(pw[..], h_small[..]);
+  #assert argon2_h_prime(pw[..], h_64[..]);
+  // Verify exact H'(64, pw) == BLAKE2b_64(LE32(64) || pw)
+  h64_in: [36] u8;
+  #assert cb_store_le32(h64_in[..], 0, 64);
+  for i: 0..<32 { h64_in[4 + i] = pw[i]; }
+  #assert blake2b_hash(h64_in[..], h_64_ref[..]);
+  #assert cb_ct_equal(h_64[..], h_64_ref[..]) == CB_MAX64;
+  // Verify exact H'(65, pw) and H'(96, pw) and H'(97, pw) boundary transitions
+  #assert argon2_h_prime(pw[..], h_65[..]);
+  h65_in: [36] u8; v1_65: [64] u8; v2_65: [33] u8;
+  #assert cb_store_le32(h65_in[..], 0, 65);
+  for i: 0..<32 { h65_in[4 + i] = pw[i]; }
+  #assert blake2b_hash(h65_in[..], v1_65[..]);
+  #assert blake2b_hash(v1_65[..], v2_65[..]);
+  #assert cb_ct_equal(h_65[0..<32], v1_65[0..<32]) == CB_MAX64;
+  #assert cb_ct_equal(h_65[32..<65], v2_65[..]) == CB_MAX64;
+  #assert argon2_h_prime(pw[..], h_96[..]);
+  #assert argon2_h_prime(pw[..], h_97[..]);
+  h96_in: [36] u8; v1_96: [64] u8; v2_96: [64] u8;
+  #assert cb_store_le32(h96_in[..], 0, 96);
+  for i: 0..<32 { h96_in[4 + i] = pw[i]; }
+  #assert blake2b_hash(h96_in[..], v1_96[..]);
+  #assert blake2b_hash(v1_96[..], v2_96[..]);
+  #assert cb_ct_equal(h_96[0..<32], v1_96[0..<32]) == CB_MAX64;
+  #assert cb_ct_equal(h_96[32..<96], v2_96[0..<64]) == CB_MAX64;
+  #assert !argon2_h_prime(pw[..], h_over[..]);
+
+  // Direct a2_index_alpha branch & boundary coverage (pass=0/1, slice=0..3, same_lane=true/false)
+  #assert a2_index_alpha(0, 0, 2, true, 16, 4, 0) == 0;
+  #assert a2_index_alpha(0, 0, 3, true, 16, 4, 0) == 1;
+  #assert a2_index_alpha(0, 1, 2, true, 16, 4, 0) == 4;
+  #assert a2_index_alpha(0, 1, 2, false, 16, 4, 0) == 3;
+  #assert a2_index_alpha(1, 0, 2, true, 16, 4, 0) == 0;
+  #assert a2_index_alpha(1, 0, 2, false, 16, 4, 0) == 15;
+  #assert a2_index_alpha(1, 3, 2, true, 16, 4, 0) == 12;
+  #assert a2_index_alpha(1, 3, 2, false, 16, 4, 0) == 11;
+
+  // Invalid raw hash parameter guards & boundary sizes (out=4, out=1024, max lanes)
+  #assert argon2id_required_u64s(32, 0) == 0;
+  #assert argon2id_required_u64s(32, ARGON2_MAX_LANES + 1) == 0;
+  #assert argon2id_required_u64s(8 * ARGON2_MAX_LANES, ARGON2_MAX_LANES) > 0;
+  #assert argon2id_required_u64s(31, 4) == 0;
+  #assert argon2id_required_u64s(8, 1) == 8 * ARGON2_BLOCK_U64S;
+  #assert !argon2id_hash_raw(pw[..], salt[..], secret[..], ad[..], 0, 32, 4, mem[..], out[..]);
+  #assert !argon2id_hash_raw(pw[..], salt[0..<7], secret[..], ad[..], 3, 32, 4, mem[..], out[..]);
+  #assert !argon2id_hash_raw(pw[..], salt[..], secret[..], ad[..], 3, 32, 4, mem[..], h_small[0..<3]);
+  mem[0] = 0xDEADBEEFCAFEBABE;
+  #assert !argon2id_hash_raw(pw[..], salt[..], secret[..], ad[..], 3, 32, 4, mem[..], h_over[..]);
+  #assert mem[0] == 0xDEADBEEFCAFEBABE;
+  #assert !argon2id_hash_raw(pw[..], salt[..], secret[..], ad[..], 3, 31, 4, mem[..], out[..]);
+  #assert !argon2id_hash_raw(pw[..], salt[..], secret[..], ad[..], 3, 32, 4, mem[0..<req - 1], out[..]);
+  out1024: [1024] u8;
+  #assert argon2id_hash_raw(pw[..], salt[0..<8], secret[0..<0], ad[0..<0], 1, 8, 1, mem[..], h_small[..]);
+  #assert argon2id_hash_raw(pw[..], salt[0..<8], secret[0..<0], ad[0..<0], 1, 8, 1, mem[..], out1024[..]);
+
+  // Independent OpenSSL/Node KAT #2: p=2, m=24 KiB (seg_len=3), t=2 -> exercises same_lane for idx >= 2!
+  // Expected: 3adca227bb89d286328ac972eaef2f3cc9461f290d71cf523311696599f2022d
+  out_p2: [32] u8;
+  #assert argon2id_hash_raw(pw[..], salt[..], secret[0..<0], ad[0..<0], 2, 24, 2, mem[..], out_p2[..]);
+  exp_p2 := [32] u8.[
+    0x3a, 0xdc, 0xa2, 0x27, 0xbb, 0x89, 0xd2, 0x86, 0x32, 0x8a, 0xc9, 0x72, 0xea, 0xef, 0x2f, 0x3c,
+    0xc9, 0x46, 0x1f, 0x29, 0x0d, 0x71, 0xcf, 0x52, 0x33, 0x11, 0x69, 0x65, 0x99, 0xf2, 0x02, 0x2d
+  ];
+  #assert cb_ct_equal(out_p2[..], exp_p2[..]) == CB_MAX64;
+
+  // Independent OpenSSL/Node KAT #3: p=1, m=516 KiB (seg_len=129), t=1 -> exercises idx=128 address-block refill & pass=0 slice=0 start_idx=2!
+  // Expected: 1bdeb8722fde4d59b85945400a49980caf89b940e82e6602ca1b7b60998070f8
+  mem516: [516 * ARGON2_BLOCK_U64S] u64;
+  out_516: [32] u8;
+  #assert argon2id_hash_raw(pw[..], salt[..], secret[0..<0], ad[0..<0], 1, 516, 1, mem516[..], out_516[..]);
+  exp_516 := [32] u8.[
+    0x1b, 0xde, 0xb8, 0x72, 0x2f, 0xde, 0x4d, 0x59, 0xb8, 0x59, 0x45, 0x40, 0x0a, 0x49, 0x98, 0x0c,
+    0xaf, 0x89, 0xb9, 0x40, 0xe8, 0x2e, 0x66, 0x02, 0xca, 0x1b, 0x7b, 0x60, 0x99, 0x80, 0x70, 0xf8
+  ];
+  #assert cb_ct_equal(out_516[..], exp_516[..]) == CB_MAX64;
+
+  // #authority production profile admission bounds
+  #assert argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65536, 3, 1, 16, 32);
+  #assert argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65536, 3, ARGON2_MAX_LANES, 16, 1024);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65535, 3, 1, 16, 32);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65536, 2, 1, 16, 32);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65536, 3, 0, 16, 32);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65536, 3, ARGON2_MAX_LANES + 1, 16, 32);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65536, 3, 1, 15, 32);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65536, 3, 1, 16, 31);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_INTERACTIVE, 65536, 3, 1, 16, 1025);
+
+  #assert argon2id_admit_params(ARGON2ID_PROD_ARCHIVE, 262144, 4, 1, 16, 32);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_ARCHIVE, 262143, 4, 1, 16, 32);
+  #assert !argon2id_admit_params(ARGON2ID_PROD_ARCHIVE, 262144, 3, 1, 16, 32);
+
+  #assert !argon2id_admit_params(0, 262144, 4, 1, 16, 32);
+  #assert !argon2id_admit_params(3, 262144, 4, 1, 16, 32);
+}

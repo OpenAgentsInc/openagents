@@ -1,0 +1,503 @@
+// #authority PQ-MLS TreeKEM Geometry, Epoch Secret Schedule & Commit Admission
+// (`docs/encryption/01-assurance-levels-and-pqc-architecture.md` §5, RFC 9420 Appendix C).
+//
+// Implements:
+//   1. Left-balanced binary tree math (`pq_mls_node_count`, `pq_mls_level`, `pq_mls_root`,
+//      `pq_mls_left`, `pq_mls_right`, `pq_mls_parent`, `pq_mls_sibling`,
+//      `pq_mls_direct_path`, `pq_mls_copath`) with O(log N) direct paths.
+//   2. Epoch secret schedule (`pq_mls_derive_epoch_secrets`, `pq_mls_derive_path_secret`)
+//      via HKDF-SHA256 + BLAKE3 producing joiner, epoch, application, exporter, and
+//      next-init secrets with Post-Compromise Security after member removal.
+//   3. `#authority pq_mls_admit_commit` policy enforcing hybrid PQ ciphersuites
+//      (ML-KEM-768+X25519 / ML-KEM-1024+X25519 + Ed25519+ML-DSA), strictly monotonic
+//      epochs, active-member authorization, and downgrade refusal.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/crypto/pq_mls_tree.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/crypto/pq_mls_tree.coax --library --changed origin/main --native --jobs 6
+#load "@coax/crypto/bytes.coax";
+#load "@coax/crypto/blake3.coax";
+#load "@coax/crypto/hkdf.coax";
+#authority;
+
+PQ_MLS_MAX_LEAVES :: 65536;
+PQ_MLS_MAX_PATH   :: 32;
+
+// Approved hybrid post-quantum MLS 1.0 ciphersuites (private-use range).
+PQ_MLS_SUITE_HYBRID_768  :: cast(u16) 0xF001; // MLS_256_X25519MLKEM768_CHACHA20POLY1305_SHA512_MLDSA65
+PQ_MLS_SUITE_HYBRID_1024 :: cast(u16) 0xF002; // MLS_256_X25519MLKEM1024_CHACHA20POLY1305_SHA512_MLDSA87
+
+// Commit admission codes.
+PQ_MLS_ALLOW                    :: 0;
+PQ_MLS_DENY_CIPHERSUITE         :: 1;
+PQ_MLS_DENY_EPOCH_NON_MONOTONIC :: 2;
+PQ_MLS_DENY_INVALID_LEAF        :: 3;
+PQ_MLS_DENY_SENDER_REMOVED      :: 4;
+PQ_MLS_DENY_MISSING_PQ_PATH     :: 5;
+PQ_MLS_DENY_MISSING_HYBRID_SIG  :: 6;
+
+// ------------------------------------------------ RFC 9420 Left-Balanced Binary Tree
+
+pq_mls_node_count :: (n_leaves: int) -> int #effects(all) {
+  if n_leaves < 1 || n_leaves > PQ_MLS_MAX_LEAVES { return 0; }
+  return 2 * n_leaves - 1;
+}
+
+pq_mls_leaf_node :: (leaf_index: int) -> int #effects(all) {
+  if leaf_index < 0 || leaf_index >= PQ_MLS_MAX_LEAVES { return -1; }
+  return 2 * leaf_index;
+}
+
+// Level of node x in the array-indexed binary tree (number of trailing 1-bits).
+pq_mls_level :: (x: int) -> int #effects(all) {
+  if x < 0 { return -1; }
+  k := 0;
+  v := x;
+  while (v & 1) == 1 {
+    k += 1;
+    v = v >> 1;
+  }
+  return k;
+}
+
+// Floor(log2(v)) for v >= 1.
+pq_mls_log2 :: (v: int) -> int #effects(all) {
+  if v < 1 { return -1; }
+  r := 0;
+  cur := v;
+  while cur > 1 {
+    cur = cur >> 1;
+    r += 1;
+  }
+  return r;
+}
+
+// Root node index of a left-balanced binary tree with n_leaves leaves.
+pq_mls_root :: (n_leaves: int) -> int #effects(all) {
+  w := pq_mls_node_count(n_leaves);
+  if w == 0 { return -1; }
+  return (1 << pq_mls_log2(w)) - 1;
+}
+
+// Left child of an interior node x (level >= 1).
+pq_mls_left :: (x: int) -> int #effects(all) {
+  k := pq_mls_level(x);
+  if k < 1 { return -1; }
+  return x ^ (1 << (k - 1));
+}
+
+// Right child of an interior node x in a tree with n_leaves leaves.
+pq_mls_right :: (x: int, n_leaves: int) -> int #effects(all) {
+  if n_leaves < 2 || n_leaves > PQ_MLS_MAX_LEAVES { return -1; }
+  k := pq_mls_level(x);
+  if k < 1 { return -1; }
+  w := 2 * n_leaves - 1;
+  r := x ^ (3 << (k - 1));
+  while r >= w {
+    r = pq_mls_left(r);
+  }
+  return r;
+}
+
+// Immediate parent step in an unbounded complete binary tree.
+pq_mls_parent_step :: (x: int) -> int #effects(all) {
+  k := pq_mls_level(x);
+  b := (x >> (k + 1)) & 1;
+  return (x | (1 << k)) ^ (b << (k + 1));
+}
+
+// Parent of node x in a left-balanced binary tree with n_leaves leaves.
+pq_mls_parent :: (x: int, n_leaves: int) -> int #effects(all) {
+  if n_leaves < 2 || n_leaves > PQ_MLS_MAX_LEAVES { return -1; }
+  w := 2 * n_leaves - 1;
+  if x < 0 || x >= w { return -1; }
+  r := pq_mls_root(n_leaves);
+  if x == r { return -1; }
+  p := pq_mls_parent_step(x);
+  while p >= w {
+    p = pq_mls_parent_step(p);
+  }
+  return p;
+}
+
+// Sibling of node x in a left-balanced binary tree with n_leaves leaves.
+pq_mls_sibling :: (x: int, n_leaves: int) -> int #effects(all) {
+  p := pq_mls_parent(x, n_leaves);
+  if x < p { // mutant: equivalent // a node is never equal to its own parent
+    return pq_mls_right(p, n_leaves);
+  }
+  return pq_mls_left(p);
+}
+
+// Writes the direct path from node x up to (and including) root into out_nodes.
+// Returns the number of nodes written, or -1 on invalid input / insufficient capacity.
+pq_mls_direct_path :: (x: int, n_leaves: int, out_nodes: [] int) -> int #effects(all) {
+  w := pq_mls_node_count(n_leaves);
+  if w == 0 || x < 0 || x >= w { return -1; }
+  r := pq_mls_root(n_leaves);
+  cur := x;
+  count := 0;
+  while cur != r {
+    p := pq_mls_parent(cur, n_leaves);
+    if count >= out_nodes.count { return -1; }
+    out_nodes[count] = p;
+    count += 1;
+    cur = p;
+  }
+  return count;
+}
+
+// Writes the copath (siblings of x and each non-root ancestor on direct_path) into out_nodes.
+// Returns the number of nodes written, or -1 on invalid input / insufficient capacity.
+pq_mls_copath :: (x: int, n_leaves: int, out_nodes: [] int) -> int #effects(all) {
+  w := pq_mls_node_count(n_leaves);
+  if w == 0 || x < 0 || x >= w { return -1; }
+  r := pq_mls_root(n_leaves);
+  cur := x;
+  count := 0;
+  while cur != r {
+    sib := pq_mls_sibling(cur, n_leaves);
+    if count >= out_nodes.count { return -1; }
+    out_nodes[count] = sib;
+    count += 1;
+    cur = pq_mls_parent(cur, n_leaves);
+  }
+  return count;
+}
+
+// ------------------------------------------------ PQ-MLS Epoch Secret Schedule
+
+// HKDF-Expand-Label domain-separated derivation for PQ-MLS secrets.
+pq_mls_derive_secret :: (
+  secret32: [] u8,
+  label: string,
+  context_hash32: [] u8,
+  out32: [] u8
+) -> bool #effects(all) {
+  if secret32.count != 32 || context_hash32.count != 32 || out32.count < 32 { return false; }
+  if label.count == 0 || label.count > 32 { return false; }
+  // info = "oa.pq_mls.v1:" (13) || label (1..32) || ":" (1) || context_hash32 (32) <= 78 bytes
+  info: [80] u8;
+  prefix := "oa.pq_mls.v1:";
+  pos := 0;
+  for i: 0..<prefix.count { info[pos] = prefix[i]; pos += 1; }
+  for i: 0..<label.count { info[pos] = label[i]; pos += 1; }
+  info[pos] = ':';
+  pos += 1;
+  for i: 0..<32 { info[pos] = context_hash32[i]; pos += 1; }
+  return hkdf_expand_checked(secret32, info[0..<pos], out32[0..<32], 32, false) == SHA_OK;
+}
+
+// Advances a leaf path secret up `steps` parent nodes via BLAKE3 domain-separated ratchet
+// to derive the root commit_secret (steps >= 1).
+pq_mls_derive_path_secret :: (
+  leaf_secret32: [] u8,
+  steps: int,
+  out_commit_secret32: [] u8
+) -> bool #effects(all) {
+  if leaf_secret32.count != 32 || out_commit_secret32.count < 32 || steps < 1 || steps > PQ_MLS_MAX_PATH {
+    return false;
+  }
+  cur: [32] u8;
+  buf: [48] u8;
+  defer {
+    secure_zero(cur[..]); #assert crypto_zeroed(cur[..]); // mutant: equivalent // erases dead stack secret before return
+    secure_zero(buf[..]); #assert crypto_zeroed(buf[..]); // mutant: equivalent // erases dead stack secret before return
+  }
+  for i: 0..<32 { cur[i] = leaf_secret32[i]; }
+  tag := "oa.pq_mls.path01";
+  for i: 0..<16 { buf[i] = tag[i]; }
+  for s: 0..<steps {
+    for i: 0..<32 { buf[16 + i] = cur[i]; }
+    _ = blake3_hash(buf[..], cur[..]);
+  }
+  for i: 0..<32 { out_commit_secret32[i] = cur[i]; }
+  return true;
+}
+
+// RFC 9420 §8 epoch key schedule:
+//   joiner_secret = HKDF-Extract(salt = init_secret, ikm = commit_secret)
+//   epoch_secret  = DeriveSecret(joiner_secret, "epoch", group_context_hash)
+//   app_secret    = DeriveSecret(epoch_secret,  "application", group_context_hash)
+//   exporter      = DeriveSecret(epoch_secret,  "exporter", group_context_hash)
+//   next_init     = DeriveSecret(epoch_secret,  "init", group_context_hash)
+pq_mls_derive_epoch_secrets :: (
+  init_secret32: [] u8,
+  commit_secret32: [] u8,
+  group_context_hash32: [] u8,
+  out_joiner32: [] u8,
+  out_epoch32: [] u8,
+  out_app32: [] u8,
+  out_exporter32: [] u8,
+  out_next_init32: [] u8
+) -> bool #effects(all) {
+  if init_secret32.count != 32 || commit_secret32.count != 32 || group_context_hash32.count != 32 {
+    return false;
+  }
+  if out_joiner32.count < 32 || out_epoch32.count < 32 || out_app32.count < 32 ||
+     out_exporter32.count < 32 || out_next_init32.count < 32 {
+    return false;
+  }
+  joiner: [32] u8;
+  epoch_sec: [32] u8;
+  defer {
+    secure_zero(joiner[..]); #assert crypto_zeroed(joiner[..]); // mutant: equivalent // erases dead stack secret before return
+    secure_zero(epoch_sec[..]); #assert crypto_zeroed(epoch_sec[..]); // mutant: equivalent // erases dead stack secret before return
+  }
+  _ = hkdf_extract_checked(init_secret32, commit_secret32, joiner[..], false);
+  _ = pq_mls_derive_secret(joiner[..], "epoch", group_context_hash32, epoch_sec[..]);
+  _ = pq_mls_derive_secret(epoch_sec[..], "application", group_context_hash32, out_app32);
+  _ = pq_mls_derive_secret(epoch_sec[..], "exporter", group_context_hash32, out_exporter32);
+  _ = pq_mls_derive_secret(epoch_sec[..], "init", group_context_hash32, out_next_init32);
+  for i: 0..<32 {
+    out_joiner32[i] = joiner[i];
+    out_epoch32[i] = epoch_sec[i];
+  }
+  return true;
+}
+
+// ------------------------------------------------ #authority Commit Admission Policy
+
+// Fail-closed PQ-MLS commit admission gate:
+//   - Refuses classical/downgrade ciphersuites (requires hybrid ML-KEM-768 or ML-KEM-1024).
+//   - Requires strictly monotonic epoch increment (commit_epoch == current_epoch + 1).
+//   - Requires valid sender leaf index within [0, n_leaves).
+//   - Refuses commits authored by a removed member.
+//   - Requires both hybrid KEM path secrets and hybrid Ed25519+ML-DSA commit signature.
+pq_mls_admit_commit :: (
+  ciphersuite: u16,
+  current_epoch: u64,
+  commit_epoch: u64,
+  sender_leaf: int,
+  n_leaves: int,
+  sender_removed: bool,
+  has_hybrid_kem_path: bool,
+  has_hybrid_sig: bool
+) -> int #effects(all) {
+  if ciphersuite != PQ_MLS_SUITE_HYBRID_768 && ciphersuite != PQ_MLS_SUITE_HYBRID_1024 {
+    return PQ_MLS_DENY_CIPHERSUITE;
+  }
+  if current_epoch == CB_MAX64 || commit_epoch != current_epoch + 1 {
+    return PQ_MLS_DENY_EPOCH_NON_MONOTONIC;
+  }
+  if n_leaves < 1 || n_leaves > PQ_MLS_MAX_LEAVES || sender_leaf < 0 || sender_leaf >= n_leaves {
+    return PQ_MLS_DENY_INVALID_LEAF;
+  }
+  if sender_removed {
+    return PQ_MLS_DENY_SENDER_REMOVED;
+  }
+  if !has_hybrid_kem_path {
+    return PQ_MLS_DENY_MISSING_PQ_PATH;
+  }
+  if !has_hybrid_sig {
+    return PQ_MLS_DENY_MISSING_HYBRID_SIG;
+  }
+  return PQ_MLS_ALLOW;
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "PQ-MLS TreeKEM: RFC 9420 small tree bounds, level, root, left, right, parent, sibling" {
+  // Invalid bounds
+  #assert pq_mls_node_count(0) == 0 && pq_mls_node_count(-1) == 0;
+  #assert pq_mls_node_count(PQ_MLS_MAX_LEAVES) == 2 * PQ_MLS_MAX_LEAVES - 1;
+  #assert pq_mls_node_count(PQ_MLS_MAX_LEAVES + 1) == 0;
+  #assert pq_mls_leaf_node(-1) == -1 && pq_mls_leaf_node(0) == 0 && pq_mls_leaf_node(25) == 50;
+  #assert pq_mls_leaf_node(PQ_MLS_MAX_LEAVES - 1) == 2 * (PQ_MLS_MAX_LEAVES - 1);
+  #assert pq_mls_leaf_node(PQ_MLS_MAX_LEAVES) == -1;
+  #assert pq_mls_level(-1) == -1 && pq_mls_level(0) == 0 && pq_mls_level(1) == 1 && pq_mls_level(3) == 2 && pq_mls_level(7) == 3 && pq_mls_level(63) == 6;
+  #assert pq_mls_log2(0) == -1 && pq_mls_log2(1) == 0 && pq_mls_log2(2) == 1 && pq_mls_log2(3) == 1 && pq_mls_log2(99) == 6;
+
+  // Roots for n = 1..5
+  #assert pq_mls_root(0) == -1;
+  #assert pq_mls_root(1) == 0 && pq_mls_root(2) == 1 && pq_mls_root(3) == 3 && pq_mls_root(4) == 3 && pq_mls_root(5) == 7;
+
+  // Left/right children & invalid guards
+  #assert pq_mls_left(-1) == -1 && pq_mls_left(0) == -1 && pq_mls_left(1) == 0 && pq_mls_left(3) == 1 && pq_mls_left(7) == 3;
+  #assert pq_mls_right(1, 0) == -1 && pq_mls_right(1, 1) == -1 && pq_mls_right(1, PQ_MLS_MAX_LEAVES + 1) == -1;
+  #assert pq_mls_right(1, PQ_MLS_MAX_LEAVES) == 2;
+  #assert pq_mls_right(-1, 3) == -1 && pq_mls_right(5, 3) == -1 && pq_mls_right(0, 3) == -1;
+  #assert pq_mls_right(1, 2) == 2 && pq_mls_right(3, 3) == 4 && pq_mls_right(3, 4) == 5 && pq_mls_right(7, 5) == 8;
+
+  // Parent & sibling for n = 1, 2, 3, 5, MAX
+  #assert pq_mls_parent(0, 0) == -1 && pq_mls_parent(0, 1) == -1 && pq_mls_parent(0, PQ_MLS_MAX_LEAVES + 1) == -1;
+  #assert pq_mls_parent(0, PQ_MLS_MAX_LEAVES) == 1;
+  #assert pq_mls_parent(-1, 3) == -1 && pq_mls_parent(5, 3) == -1;
+  #assert pq_mls_parent(0, 2) == 1 && pq_mls_parent(2, 2) == 1 && pq_mls_parent(1, 2) == -1;
+  #assert pq_mls_parent(0, 3) == 1 && pq_mls_parent(2, 3) == 1 && pq_mls_parent(1, 3) == 3 && pq_mls_parent(4, 3) == 3 && pq_mls_parent(3, 3) == -1;
+  #assert pq_mls_parent(8, 5) == 7 && pq_mls_parent(7, 5) == -1;
+  #assert pq_mls_sibling(3, 3) == -1 && pq_mls_sibling(-2, 3) == -1 && pq_mls_sibling(0, 3) == 2 && pq_mls_sibling(2, 3) == 0 && pq_mls_sibling(1, 3) == 4 && pq_mls_sibling(4, 3) == 1;
+}
+
+#test "PQ-MLS TreeKEM: 50-leaf tree O(log N) = 6-node direct path and copath geometry" {
+  // 50 leaves -> 99 nodes (0..98), root = 63
+  #assert pq_mls_node_count(50) == 99;
+  #assert pq_mls_root(50) == 63;
+
+  dp: [16] int;
+  cp: [16] int;
+  // Error cases: invalid n_leaves, out-of-range node, insufficient output buffer, and 1-leaf tree
+  dp[0] = -99; cp[0] = -99;
+  #assert pq_mls_direct_path(0, 0, dp[..]) == -1 && dp[0] == -99;
+  #assert pq_mls_direct_path(-1, 50, dp[..]) == -1 && dp[0] == -99;
+  #assert pq_mls_direct_path(99, 50, dp[..]) == -1 && dp[0] == -99;
+  #assert pq_mls_direct_path(0, 50, dp[0..<5]) == -1;
+  #assert pq_mls_direct_path(0, 1, dp[..]) == 0;
+  #assert pq_mls_copath(0, 0, cp[..]) == -1 && cp[0] == -99;
+  #assert pq_mls_copath(-1, 50, cp[..]) == -1 && cp[0] == -99;
+  #assert pq_mls_copath(99, 50, cp[..]) == -1 && cp[0] == -99;
+  #assert pq_mls_copath(0, 50, cp[0..<5]) == -1;
+  #assert pq_mls_copath(0, 1, cp[..]) == 0;
+
+  // Leaf 0 (node 0): direct_path = [1, 3, 7, 15, 31, 63], len = 6 = ceil(log2(50))
+  n_dp := pq_mls_direct_path(pq_mls_leaf_node(0), 50, dp[0..<6]);
+  n_cp := pq_mls_copath(pq_mls_leaf_node(0), 50, cp[0..<6]);
+  #assert n_dp == 6 && n_cp == 6;
+  #assert dp[0] == 1 && dp[1] == 3 && dp[2] == 7 && dp[3] == 15 && dp[4] == 31 && dp[5] == 63;
+  #assert cp[0] == 2 && cp[1] == 5 && cp[2] == 11 && cp[3] == 23 && cp[4] == 47 && cp[5] == 95;
+
+  // Leaf 49 (node 98, rightmost leaf of 50-leaf tree): parent skips virtual nodes past 98!
+  n_dp49 := pq_mls_direct_path(pq_mls_leaf_node(49), 50, dp[..]);
+  n_cp49 := pq_mls_copath(pq_mls_leaf_node(49), 50, cp[..]);
+  #assert n_dp49 == 3 && n_cp49 == 3;
+  #assert dp[0] == 97 && dp[1] == 95 && dp[2] == 63;
+  #assert cp[0] == 96 && cp[1] == 79 && cp[2] == 31;
+
+  // Root has empty direct_path and copath
+  #assert pq_mls_direct_path(63, 50, dp[0..<0]) == 0;
+  #assert pq_mls_copath(63, 50, cp[0..<0]) == 0;
+
+  // Every leaf in the 50-leaf tree reaches root 63 in <= 6 steps with valid sibling symmetry
+  for leaf: 0..<50 {
+    node := pq_mls_leaf_node(leaf);
+    dlen := pq_mls_direct_path(node, 50, dp[..]);
+    clen := pq_mls_copath(node, 50, cp[..]);
+    #assert dlen >= 1 && dlen <= 6 && clen == dlen;
+    #assert dp[dlen - 1] == 63;
+    // Sibling of leaf has same parent as leaf
+    #assert pq_mls_parent(cp[0], 50) == dp[0];
+  }
+}
+
+#test "PQ-MLS Epoch Secret Schedule & Post-Compromise Security after member removal" #steps 100000000 {
+  init0: [32] u8;
+  leaf_sec_e1: [32] u8;
+  leaf_sec_e2: [32] u8;
+  ctx_e1: [32] u8;
+  ctx_e2: [32] u8;
+  for i: 0..<32 {
+    init0[i] = cast,trunc(u8) (0x10 + i);
+    leaf_sec_e1[i] = cast,trunc(u8) (0x40 + i * 3);
+    leaf_sec_e2[i] = cast,trunc(u8) (0x90 + i * 5);
+    ctx_e1[i] = cast,trunc(u8) (0xA0 + i);
+    ctx_e2[i] = cast,trunc(u8) (0xB0 + i);
+  }
+
+  commit1: [32] u8; commit1_other_steps: [32] u8; commit_step1: [32] u8; commit_max: [32] u8;
+  #assert !pq_mls_derive_path_secret(leaf_sec_e1[0..<31], 6, commit1[..]);
+  #assert !pq_mls_derive_path_secret(leaf_sec_e1[..], 6, commit1[0..<31]);
+  #assert !pq_mls_derive_path_secret(leaf_sec_e1[..], 0, commit1[..]);
+  #assert !pq_mls_derive_path_secret(leaf_sec_e1[..], PQ_MLS_MAX_PATH + 1, commit1[..]);
+  #assert pq_mls_derive_path_secret(leaf_sec_e1[..], 1, commit_step1[..]);
+  #assert pq_mls_derive_path_secret(leaf_sec_e1[..], PQ_MLS_MAX_PATH, commit_max[..]);
+  #assert pq_mls_derive_path_secret(leaf_sec_e1[..], 6, commit1[..]);
+  #assert pq_mls_derive_path_secret(leaf_sec_e1[..], 5, commit1_other_steps[..]);
+  #assert cb_ct_equal(commit1[..], commit1_other_steps[..]) == 0;
+
+  // Verify exact 1-step path secret formula: BLAKE3("oa.pq_mls.path01" || leaf_sec_e1)
+  exp_buf: [48] u8; exp_step1: [32] u8;
+  ptag := "oa.pq_mls.path01";
+  for i: 0..<16 { exp_buf[i] = ptag[i]; }
+  for i: 0..<32 { exp_buf[16 + i] = leaf_sec_e1[i]; }
+  #assert blake3_hash(exp_buf[..], exp_step1[..]);
+  #assert cb_ct_equal(commit_step1[..], exp_step1[..]) == CB_MAX64;
+
+  // Verify exact 2-step chaining matches calling 1-step twice
+  commit_step2: [32] u8; commit_step2_ref: [32] u8;
+  #assert pq_mls_derive_path_secret(leaf_sec_e1[..], 2, commit_step2[..]);
+  #assert pq_mls_derive_path_secret(commit_step1[..], 1, commit_step2_ref[..]);
+  #assert cb_ct_equal(commit_step2[..], commit_step2_ref[..]) == CB_MAX64;
+
+  j1: [32] u8; e1: [32] u8; app1: [32] u8; exp1: [32] u8; init1: [32] u8;
+  // Argument validation checks (including exact 32-byte max label boundary)
+  lbl32 := "01234567890123456789012345678901";
+  #assert pq_mls_derive_secret(init0[..], lbl32, ctx_e1[..], e1[..]);
+  #assert !pq_mls_derive_secret(init0[0..<31], "epoch", ctx_e1[..], e1[..]);
+  #assert !pq_mls_derive_secret(init0[..], "epoch", ctx_e1[0..<31], e1[..]);
+  #assert !pq_mls_derive_secret(init0[..], "epoch", ctx_e1[..], e1[0..<31]);
+  #assert !pq_mls_derive_secret(init0[..], "", ctx_e1[..], e1[..]);
+  #assert !pq_mls_derive_secret(init0[..], "012345678901234567890123456789012", ctx_e1[..], e1[..]);
+  #assert !pq_mls_derive_epoch_secrets(init0[0..<31], commit1[..], ctx_e1[..], j1[..], e1[..], app1[..], exp1[..], init1[..]);
+  #assert !pq_mls_derive_epoch_secrets(init0[..], commit1[0..<31], ctx_e1[..], j1[..], e1[..], app1[..], exp1[..], init1[..]);
+  #assert !pq_mls_derive_epoch_secrets(init0[..], commit1[..], ctx_e1[0..<31], j1[..], e1[..], app1[..], exp1[..], init1[..]);
+  #assert !pq_mls_derive_epoch_secrets(init0[..], commit1[..], ctx_e1[..], j1[0..<31], e1[..], app1[..], exp1[..], init1[..]);
+  #assert !pq_mls_derive_epoch_secrets(init0[..], commit1[..], ctx_e1[..], j1[..], e1[0..<31], app1[..], exp1[..], init1[..]);
+  #assert !pq_mls_derive_epoch_secrets(init0[..], commit1[..], ctx_e1[..], j1[..], e1[..], app1[0..<31], exp1[..], init1[..]);
+  #assert !pq_mls_derive_epoch_secrets(init0[..], commit1[..], ctx_e1[..], j1[..], e1[..], app1[..], exp1[0..<31], init1[..]);
+  #assert !pq_mls_derive_epoch_secrets(init0[..], commit1[..], ctx_e1[..], j1[..], e1[..], app1[..], exp1[..], init1[0..<31]);
+
+  // Epoch 1 derivation + exact independent HKDF reference verification
+  #assert pq_mls_derive_epoch_secrets(init0[..], commit1[..], ctx_e1[..], j1[..], e1[..], app1[..], exp1[..], init1[..]);
+  ref_j1: [32] u8; ref_e1: [32] u8; ref_info: [51] u8;
+  #assert hkdf_extract_checked(init0[..], commit1[..], ref_j1[..], false) == SHA_OK;
+  #assert cb_ct_equal(j1[..], ref_j1[..]) == CB_MAX64;
+  ep_lbl := "oa.pq_mls.v1:epoch:";
+  for i: 0..<19 { ref_info[i] = ep_lbl[i]; }
+  for i: 0..<32 { ref_info[19 + i] = ctx_e1[i]; }
+  #assert hkdf_expand_checked(ref_j1[..], ref_info[..], ref_e1[..], 32, false) == SHA_OK;
+  #assert cb_ct_equal(e1[..], ref_e1[..]) == CB_MAX64;
+  // All derived secrets within Epoch 1 are domain-separated and distinct
+  #assert cb_ct_equal(j1[..], e1[..]) == 0;
+  #assert cb_ct_equal(e1[..], app1[..]) == 0;
+  #assert cb_ct_equal(app1[..], exp1[..]) == 0;
+  #assert cb_ct_equal(exp1[..], init1[..]) == 0;
+  #assert cb_ct_equal(app1[..], init1[..]) == 0;
+
+  // Epoch 2 after removing a member: remaining members receive fresh commit2 from new leaf_sec_e2.
+  // Removed member only knows init1 + ctx_e2 (or guesses zero commit secret) -> completely separate keys!
+  commit2: [32] u8; zero_commit: [32] u8;
+  #assert pq_mls_derive_path_secret(leaf_sec_e2[..], 6, commit2[..]);
+  j2: [32] u8; e2: [32] u8; app2: [32] u8; exp2: [32] u8; init2: [32] u8;
+  #assert pq_mls_derive_epoch_secrets(init1[..], commit2[..], ctx_e2[..], j2[..], e2[..], app2[..], exp2[..], init2[..]);
+
+  j_rem: [32] u8; e_rem: [32] u8; app_rem: [32] u8; exp_rem: [32] u8; init_rem: [32] u8;
+  #assert pq_mls_derive_epoch_secrets(init1[..], zero_commit[..], ctx_e2[..], j_rem[..], e_rem[..], app_rem[..], exp_rem[..], init_rem[..]);
+
+  // Post-Compromise Security: Epoch 2 app/exporter/init keys differ from Epoch 1 AND from removed-member guess
+  #assert cb_ct_equal(app2[..], app1[..]) == 0;
+  #assert cb_ct_equal(app2[..], app_rem[..]) == 0;
+  #assert cb_ct_equal(exp2[..], exp_rem[..]) == 0;
+  #assert cb_ct_equal(init2[..], init_rem[..]) == 0;
+}
+
+#test "PQ-MLS Commit Admission: refuses downgrade ciphersuites, non-monotonic epochs, removed members, and missing PQ proofs" {
+  // Valid commits on both NIST Level 3 (768) and CNSA 2.0 (1024) suites
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 0, 1, 0, 50, false, true, true) == PQ_MLS_ALLOW;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_1024, 41, 42, 49, 50, false, true, true) == PQ_MLS_ALLOW;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 0, 1, 0, 1, false, true, true) == PQ_MLS_ALLOW;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 0, 1, PQ_MLS_MAX_LEAVES - 1, PQ_MLS_MAX_LEAVES, false, true, true) == PQ_MLS_ALLOW;
+
+  // Classical downgrade ciphersuites refused (e.g., standard RFC 9420 0x0001 / 0x0003)
+  #assert pq_mls_admit_commit(0x0001, 0, 1, 0, 50, false, true, true) == PQ_MLS_DENY_CIPHERSUITE;
+  #assert pq_mls_admit_commit(0x0003, 0, 1, 0, 50, false, true, true) == PQ_MLS_DENY_CIPHERSUITE;
+  #assert pq_mls_admit_commit(0xF000, 0, 1, 0, 50, false, true, true) == PQ_MLS_DENY_CIPHERSUITE;
+
+  // Non-monotonic epoch (replay, rollback, skip, overflow) refused
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 5, 5, 0, 50, false, true, true) == PQ_MLS_DENY_EPOCH_NON_MONOTONIC;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 5, 4, 0, 50, false, true, true) == PQ_MLS_DENY_EPOCH_NON_MONOTONIC;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 5, 7, 0, 50, false, true, true) == PQ_MLS_DENY_EPOCH_NON_MONOTONIC;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, CB_MAX64, 0, 0, 50, false, true, true) == PQ_MLS_DENY_EPOCH_NON_MONOTONIC;
+
+  // Invalid leaf or tree size refused
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 0, 1, 0, 0, false, true, true) == PQ_MLS_DENY_INVALID_LEAF;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 0, 1, 0, PQ_MLS_MAX_LEAVES + 1, false, true, true) == PQ_MLS_DENY_INVALID_LEAF;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 0, 1, -1, 50, false, true, true) == PQ_MLS_DENY_INVALID_LEAF;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 0, 1, 50, 50, false, true, true) == PQ_MLS_DENY_INVALID_LEAF;
+
+  // Removed sender refused
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 1, 2, 7, 50, true, true, true) == PQ_MLS_DENY_SENDER_REMOVED;
+
+  // Missing hybrid KEM path secret or missing hybrid Ed25519+ML-DSA signature refused
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 1, 2, 7, 50, false, false, true) == PQ_MLS_DENY_MISSING_PQ_PATH;
+  #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 1, 2, 7, 50, false, true, false) == PQ_MLS_DENY_MISSING_HYBRID_SIG;
+}
