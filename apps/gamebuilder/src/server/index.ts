@@ -35,6 +35,13 @@ import {
 } from "@openagentsinc/worlds"
 import { createMemoryDb, createPostgresDb, type WorldsDb } from "./db.ts"
 import { createDiskBlobStore, createGcsBlobStore, type WorldBlobStore } from "./gcs.ts"
+import {
+  LanDiscoveryService,
+  startLanWorldHost,
+  type LanDiscoveryOptions,
+  type LanWorldBeacon,
+  type LanWorldHostHandle
+} from "./lan-host.ts"
 import { WorldManager } from "./world-manager.ts"
 
 export interface GameBuilderServerOptions {
@@ -50,6 +57,7 @@ export interface GameBuilderServerOptions {
   readonly now?: (() => number) | undefined
   readonly contentPack?: WorldContentPack | undefined
   readonly botGlbFile?: string | undefined
+  readonly lanDiscovery?: boolean | LanDiscoveryOptions | undefined
 }
 
 export interface GameBuilderServerHandle {
@@ -59,6 +67,7 @@ export interface GameBuilderServerHandle {
   readonly db: WorldsDb
   readonly blobs: WorldBlobStore
   readonly contentPack: WorldContentPack
+  readonly lanDiscovery: LanDiscoveryService | null
   readonly port: number
   readonly url: string
   readonly close: () => Promise<void>
@@ -170,6 +179,17 @@ export const createGameBuilderServer = async (
     : path.resolve(process.cwd(), "apps/gamebuilder/dist/web")
   const staticDir = options.staticDir ?? process.env.STATIC_DIR ?? defaultStaticDir
 
+  const managedLanHosts = new Map<string, LanWorldHostHandle>()
+  const lanDiscovery =
+    options.lanDiscovery === false
+      ? null
+      : new LanDiscoveryService(
+          typeof options.lanDiscovery === "object" ? options.lanDiscovery : undefined
+        )
+  if (lanDiscovery) {
+    await lanDiscovery.start()
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const urlObj = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`)
@@ -238,6 +258,106 @@ export const createGameBuilderServer = async (
 
       if (method === "GET" && pathname === "/api/starters") {
         sendJson(res, 200, { starters: contentPack.starterTemplates })
+        return
+      }
+
+      // ---- LAN Discovery & Local Host Mode ----
+      if (method === "GET" && pathname === "/api/lan/worlds") {
+        const byId = new Map<string, LanWorldBeacon>()
+        if (lanDiscovery) {
+          for (const peer of lanDiscovery.listPeers()) {
+            byId.set(peer.worldId, peer)
+          }
+        }
+        const localHosts = Array.from(managedLanHosts.values()).map((h) => h.getInfo())
+        const nowMs = Date.now()
+        for (const info of localHosts) {
+          byId.set(info.worldId, {
+            worldId: info.worldId,
+            worldName: info.worldName,
+            hostName: info.hostName,
+            inviteCode: info.inviteCode,
+            lanUrl: info.lanUrl,
+            wsUrl: info.wsUrl,
+            playerCount: info.playerCount,
+            seed: info.seed,
+            protocolVersion: info.protocolVersion,
+            lastSeenMs: nowMs
+          })
+        }
+        sendJson(res, 200, {
+          worlds: Array.from(byId.values()),
+          localHosts
+        })
+        return
+      }
+
+      if (method === "POST" && pathname === "/api/lan/host") {
+        const body = await readJsonBody(req)
+        if (body.stop === true && typeof body.worldId === "string") {
+          const existing = managedLanHosts.get(body.worldId)
+          if (existing) {
+            managedLanHosts.delete(body.worldId)
+            await existing.close()
+          }
+          sendJson(res, 200, { ok: true, stopped: true, worldId: body.worldId })
+          return
+        }
+
+        let snapshot = body.snapshot
+          ? migrateWorldSnapshot(body.snapshot).snapshot
+          : undefined
+        if (!snapshot && typeof body.worldId === "string" && body.worldId) {
+          snapshot = (await manager.getWorldSnapshot(body.worldId)) ?? undefined
+        }
+
+        const requestedWorldId = snapshot?.manifest.worldId ?? (typeof body.worldId === "string" ? body.worldId : undefined)
+        if (requestedWorldId && managedLanHosts.has(requestedWorldId)) {
+          const running = managedLanHosts.get(requestedWorldId)!
+          const info = running.getInfo()
+          sendJson(res, 200, {
+            ok: true,
+            host: info,
+            worldId: running.worldId,
+            inviteCode: running.inviteCode,
+            lanUrl: running.lanUrl,
+            wsUrl: running.wsUrl,
+            qrSvg: running.qrSvg
+          })
+          return
+        }
+
+        const lanHost = await startLanWorldHost({
+          host: typeof body.host === "string" ? body.host : "0.0.0.0",
+          port: typeof body.port === "number" ? body.port : 0,
+          advertiseIp: typeof body.advertiseIp === "string" ? body.advertiseIp : undefined,
+          snapshot,
+          worldName: typeof body.name === "string" ? body.name : undefined,
+          seed: typeof body.seed === "string" ? body.seed : undefined,
+          hostName: typeof body.hostName === "string"
+            ? body.hostName
+            : typeof body.ownerName === "string"
+              ? body.ownerName
+              : undefined,
+          ownerActorId: typeof body.ownerActorId === "string" ? body.ownerActorId : undefined,
+          ownerPubKey: typeof body.ownerPubKey === "string" ? body.ownerPubKey : undefined,
+          starterTemplateId: typeof body.starterTemplateId === "string" ? body.starterTemplateId : undefined,
+          contentPack,
+          staticDir,
+          enableDiscovery: lanDiscovery !== null,
+          discovery: lanDiscovery ?? undefined
+        })
+        managedLanHosts.set(lanHost.worldId, lanHost)
+        const info = lanHost.getInfo()
+        sendJson(res, 200, {
+          ok: true,
+          host: info,
+          worldId: lanHost.worldId,
+          inviteCode: lanHost.inviteCode,
+          lanUrl: lanHost.lanUrl,
+          wsUrl: lanHost.wsUrl,
+          qrSvg: lanHost.qrSvg
+        })
         return
       }
 
@@ -629,9 +749,17 @@ export const createGameBuilderServer = async (
     db,
     blobs,
     contentPack,
+    lanDiscovery,
     port: actualPort,
     url,
     close: async () => {
+      for (const lanHost of managedLanHosts.values()) {
+        await lanHost.close().catch(() => undefined)
+      }
+      managedLanHosts.clear()
+      if (lanDiscovery) {
+        await lanDiscovery.stop({ sendBye: true })
+      }
       await manager.drainAll()
       await new Promise<void>((resolve) => wss.close(() => resolve()))
       server.closeAllConnections?.()

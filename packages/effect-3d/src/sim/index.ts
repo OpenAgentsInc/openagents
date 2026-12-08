@@ -62,13 +62,23 @@ export {
 } from "./physics3d.ts"
 
 export {
+  LAN_PROTOCOL_VERSION,
+  LanDiscoverySourceSchema,
+  LanTransportMetadataSchema,
   MemoryTransportHub,
   MemoryTransportLayer,
   NetEnvelopeSchema,
   NetTransport,
   NetTransportError,
   WebSocketTransportLayer,
+  createLanTransportMetadata,
+  createLanWebSocketTransport,
   createWebSocketTransport,
+  isPrivateLanHost,
+  type CreateLanTransportMetadataInput,
+  type LanDiscoverySource,
+  type LanTransportMetadata,
+  type LanWebSocketTransportOptions,
   type MemoryEndpointOptions,
   type NetConnectionState,
   type NetEnvelope,

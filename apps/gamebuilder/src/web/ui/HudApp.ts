@@ -70,6 +70,15 @@ const HudMsg = UiSchema.TaggedEnum({
   DownloadZip: {},
   TriggerImportZip: {},
   ShareToCloud: {},
+  HostOnLan: {},
+  RefreshLan: {},
+  JoinLanWorld: {
+    worldId: Schema.String,
+    wsUrl: Schema.String,
+    lanUrl: Schema.String,
+    worldName: Schema.String
+  },
+  PromoteLanToCloud: {},
   JoinInviteCode: {},
   SubmitGuestJoin: {},
   ParentDecision: { decision: Schema.Literals(["approved", "denied"]) },
@@ -198,11 +207,25 @@ export const mountGameBuilderHud = (
           void session.shareWorldToCloud()
           return $.model
         },
+        HostOnLan: () => {
+          void session.hostWorldOnLan()
+          return $.model
+        },
+        RefreshLan: () => {
+          void session.refreshLanWorlds()
+          return $.model
+        },
+        JoinLanWorld: ({ worldId, wsUrl, lanUrl, worldName }) => {
+          void session.joinLanWorld({ worldId, wsUrl, lanUrl, worldName })
+          return $.model
+        },
+        PromoteLanToCloud: () => {
+          void session.promoteLanToCloud()
+          return $.model
+        },
         JoinInviteCode: () => {
           const raw = $.model.inviteCodeInput.trim()
-          const match = /\/j\/([A-Za-z0-9_-]+)/.exec(raw)
-          const code = match ? match[1]! : raw
-          if (code) void session.loadInviteCode(code)
+          if (raw) void session.joinLanOrInvite(raw)
           return $.model
         },
         SubmitGuestJoin: () => {
@@ -557,11 +580,36 @@ export const mountGameBuilderHud = (
             h.div.class("gb-fields").children(
               h.input
                 .class("gb-input")
-                .attrs({ placeholder: "Invite link", "aria-label": "Invite link" })
+                .attrs({ placeholder: "Invite or LAN IP", "aria-label": "Invite or LAN IP" })
                 .value(model.inviteCodeInput)
                 .on("input", ({ value }) => HudMsg.SetInviteCodeInput({ value })),
               button("Join", HudMsg.JoinInviteCode())
             )
+          ),
+          section(
+            "LAN",
+            h.div.class("gb-fields").children(
+              tile("refresh", "Refresh", HudMsg.RefreshLan())
+            ),
+            s.lanWorlds.length === 0
+              ? empty("No LAN worlds")
+              : h.div.class("gb-list").children(
+                  s.lanWorlds.slice(0, 6).map((w) =>
+                    h.div.key(w.worldId).class("gb-row").children(
+                      h.span.class("gb-row-label").children(w.worldName),
+                      h.span.class("gb-muted").children(String(w.playerCount)),
+                      button(
+                        "Join",
+                        HudMsg.JoinLanWorld({
+                          worldId: w.worldId,
+                          wsUrl: w.wsUrl,
+                          lanUrl: w.lanUrl,
+                          worldName: w.worldName
+                        })
+                      )
+                    )
+                  )
+                )
           ),
           section(
             "Saved",
@@ -585,7 +633,10 @@ export const mountGameBuilderHud = (
         drawerView = drawer(
           "Share",
           s.mode !== "online"
-            ? button("Share world", HudMsg.ShareToCloud(), { hint: "Friends join with one link" })
+            ? h.div.class("gb-fields").children(
+                button("Share world", HudMsg.ShareToCloud(), { hint: "Friends join with one link" }),
+                button("Host LAN", HudMsg.HostOnLan())
+              )
             : h.div.class("gb-fields").children(
                 qrDataUri
                   ? h.div.class("gb-qr").children(
@@ -600,6 +651,7 @@ export const mountGameBuilderHud = (
               ),
           s.mode === "online"
             ? advanced(
+                s.isLanSession ? button("Move to cloud", HudMsg.PromoteLanToCloud()) : null,
                 tile("download", "Download world", HudMsg.DownloadZip()),
                 button("Test reconnect", HudMsg.SimulateDrop())
               )

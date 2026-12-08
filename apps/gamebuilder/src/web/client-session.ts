@@ -4,7 +4,7 @@
  * 4-Bus Web Audio with Streamer Safe Mode + dynamic runtime `WorldContentPack`).
  */
 
-import { Effect, Schema } from "effect"
+import { Effect } from "effect"
 import {
   FixedClock,
   createWebAudioService,
@@ -15,7 +15,6 @@ import {
   CURRENT_PROTOCOL_VERSION,
   DEFAULT_CONTENT_PACK,
   PROTOCOL_CAPABILITIES,
-  WorldContentPackSchema,
   applyWorldCommand,
   computeTerrainDigest,
   createWorldState,
@@ -29,7 +28,6 @@ import {
   type AccessState,
   type AuditEntry,
   type ParentApprovalRequest,
-  type PieceKind,
   type PlayerState,
   type Role,
   type ScheduleEvaluation,
@@ -48,9 +46,7 @@ import {
   loadLastLocalWorld,
   loadWorldLocal,
   saveWorldLocal,
-  updateGuestDisplayName,
-  type GuestDeviceIdentity,
-  type StoredLocalWorld
+  updateGuestDisplayName
 } from "./storage.ts"
 import type { RendererStatus } from "./renderer.ts"
 import {
@@ -58,95 +54,36 @@ import {
   OptimisticPieceTracker,
   RemoteInterpolationBuffer
 } from "./prediction.ts"
+import {
+  discoverLanWorlds,
+  parseLanJoinTarget,
+  promoteLanWorldToCloud,
+  resolveLanJoinTarget,
+  startLocalLanHost,
+  stopLocalLanHost
+} from "./lan-discovery.ts"
 
-export type HudPanelId =
-  | "none"
-  | "worlds"
-  | "share"
-  | "inspect"
-  | "chest"
-  | "mods_stream"
+import {
+  BUILD_HOTBAR,
+  fetchParentRequestApi,
+  postConnectTwitchApi,
+  postDemoStreamChatApi,
+  postParentDecisionApi,
+  randomId,
+  type ClientUiViewState,
+  type HudPanelId,
+  type PendingInviteInfo
+} from "./session-types.ts"
 
-export type ConnectionMode = "offline" | "connecting" | "online" | "reconnecting" | "outage_offline"
-
-export interface ToastNotice {
-  readonly id: number
-  readonly text: string
-  readonly tone: "info" | "warn" | "error"
-}
-
-export interface PendingInviteInfo {
-  readonly code: string
-  readonly worldId: string
-  readonly name: string
-  readonly seed: string
-  readonly ownerName: string
-  readonly accessState: string
-}
-
-export interface ClientUiViewState {
-  readonly contentPack: WorldContentPack
-  readonly identity: GuestDeviceIdentity
-  readonly mode: ConnectionMode
-  readonly world: WorldSimState
-  readonly terrainDigest: string
-  readonly selectedSlot: number
-  readonly targetedPieceId: string | null
-  readonly openPanel: HudPanelId
-  readonly inspectedTargetId: string | null
-  readonly inspectEntries: ReadonlyArray<AuditEntry>
-  readonly activeChestId: string | null
-  readonly localWorlds: ReadonlyArray<StoredLocalWorld>
-  readonly inviteUrl: string | null
-  readonly inviteQrSvg: string | null
-  readonly twitchChannel: string | null
-  readonly streamerSafeMode: boolean
-  readonly musicPlaying: boolean
-  readonly rendererStatus: RendererStatus
-  readonly toast: ToastNotice | null
-  readonly lockBanner: string | null
-  readonly dragActive: boolean
-  readonly pendingInvite: PendingInviteInfo | null
-  readonly childAccountMode: boolean
-  readonly waitingParentRequest: {
-    readonly request: ParentApprovalRequest
-    readonly parentApprovalUrl: string
-  } | null
-  readonly parentReviewRequest: ParentApprovalRequest | null
-  readonly parentReviewDone: string | null
-  readonly kickedReason: string | null
-  readonly negotiatedProtocolVersion: number | null
-  readonly serverProtocolVersion: number | null
-  readonly negotiatedCapabilities: ReadonlyArray<string>
-  readonly compatNotice: string | null
-}
-
-export const BUILD_HOTBAR: ReadonlyArray<{ readonly kind: PieceKind; readonly label: string }> = [
-  { kind: "hab_wall", label: "1 Hab Wall" },
-  { kind: "solar_panel", label: "2 Solar" },
-  { kind: "chest", label: "3 Chest" },
-  { kind: "beacon", label: "4 Beacon" },
-  { kind: "bridge", label: "5 Bridge" },
-  { kind: "battery_pedestal", label: "6 Battery" }
-]
-
-const randomId = (prefix: string): string => {
-  const bytes = new Uint8Array(5)
-  crypto.getRandomValues(bytes)
-  return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`
-}
-
-export const fetchRuntimeContentPack = async (): Promise<WorldContentPack> => {
-  try {
-    const res = await fetch("/api/content-pack", { signal: AbortSignal.timeout(2500) })
-    if (!res.ok) return DEFAULT_CONTENT_PACK
-    const data = (await res.json()) as { contentPack?: unknown }
-    if (!data.contentPack) return DEFAULT_CONTENT_PACK
-    return Schema.decodeUnknownSync(WorldContentPackSchema)(data.contentPack)
-  } catch {
-    return DEFAULT_CONTENT_PACK
-  }
-}
+export {
+  BUILD_HOTBAR,
+  fetchRuntimeContentPack,
+  type ClientUiViewState,
+  type ConnectionMode,
+  type HudPanelId,
+  type PendingInviteInfo,
+  type ToastNotice
+} from "./session-types.ts"
 
 export class GameBuilderClientSession {
   readonly audio: AudioEngineService
@@ -167,6 +104,8 @@ export class GameBuilderClientSession {
   private manualDisconnect = false
   private authoritativeWorld: WorldSimState | null = null
   private lastSentYaw = 0
+  private activeHttpOrigin: string | null = null
+  private activeInviteUrlOverride: string | null = null
 
   state!: ClientUiViewState
 
@@ -189,6 +128,7 @@ export class GameBuilderClientSession {
   private patch(partial: Partial<ClientUiViewState>): void {
     this.state = { ...this.state, ...partial }
     this.emit()
+    void this.refreshLanWorlds()
   }
 
   notify(text: string, tone: "info" | "warn" | "error" = "info"): void {
@@ -264,6 +204,9 @@ export class GameBuilderClientSession {
       inspectEntries: [],
       activeChestId: null,
       localWorlds: await listLocalWorlds(),
+      lanWorlds: [],
+      lanHost: null,
+      isLanSession: false,
       inviteUrl: null,
       inviteQrSvg: null,
       twitchChannel: null,
@@ -307,6 +250,7 @@ export class GameBuilderClientSession {
     }
 
     this.emit()
+    void this.refreshLanWorlds()
   }
 
   toggleMusic(): void {
@@ -603,33 +547,24 @@ export class GameBuilderClientSession {
   }
 
   async loadParentApprovalPage(requestId: string): Promise<void> {
-    try {
-      const res = await fetch(`/api/parent/requests/${encodeURIComponent(requestId)}`, {
-        signal: AbortSignal.timeout(6000)
-      })
-      if (!res.ok) {
-        this.notify("Approval link expired or not found", "error")
-        return
-      }
-      const data = (await res.json()) as { request: ParentApprovalRequest }
-      this.patch({ parentReviewRequest: data.request })
-    } catch {
-      this.notify("Unable to load parent approval request", "error")
+    const res = await fetchParentRequestApi(requestId)
+    if (!res.ok) {
+      this.notify(
+        res.kind === "not_found" ? "Approval link expired or not found" : "Unable to load parent approval request",
+        "error"
+      )
+      return
     }
+    this.patch({ parentReviewRequest: res.request })
   }
 
   async submitParentDecision(decision: "approved" | "denied"): Promise<void> {
     const req = this.state.parentReviewRequest
     if (!req) return
-    const res = await fetch("/api/parent/approve", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ requestId: req.requestId, decision })
-    })
-    if (res.ok) {
-      const data = (await res.json()) as { request: ParentApprovalRequest }
+    const updated = await postParentDecisionApi(req.requestId, decision)
+    if (updated) {
       this.patch({
-        parentReviewRequest: data.request,
+        parentReviewRequest: updated,
         parentReviewDone:
           decision === "approved"
             ? `Approved. ${req.childName} can join now.`
@@ -638,13 +573,140 @@ export class GameBuilderClientSession {
     }
   }
 
-  async connectCloudWorld(worldId: string): Promise<void> {
-    this.disconnectCloud()
-    this.manualDisconnect = false
-    this.patch({ mode: "connecting", kickedReason: null })
+  async refreshLanWorlds(): Promise<void> {
+    const lanWorlds = await discoverLanWorlds()
+    if (this.state) {
+      this.patch({ lanWorlds })
+    }
+  }
 
+  async hostWorldOnLan(): Promise<void> {
+    try {
+      const snap = toWorldSnapshot(this.state.world)
+      const res = await startLocalLanHost({
+        snapshot: snap,
+        ownerActorId: this.state.identity.actorId,
+        ownerName: this.state.identity.displayName,
+        ownerPubKey: this.state.identity.pubKey
+      })
+      const lanOrigin = new URL(res.lanUrl).origin
+      this.patch({
+        lanHost: res,
+        isLanSession: true,
+        inviteUrl: res.lanUrl,
+        inviteQrSvg: res.qrSvg,
+        openPanel: "share"
+      })
+      await this.connectWorldEndpoint(res.worldId, res.wsUrl, {
+        isLan: true,
+        httpOrigin: lanOrigin,
+        inviteUrl: res.lanUrl
+      })
+      void this.refreshLanWorlds()
+      this.notify("LAN host live")
+    } catch {
+      this.notify("LAN host unavailable", "warn")
+    }
+  }
+
+  async joinLanOrInvite(raw: string): Promise<void> {
+    const parsed = parseLanJoinTarget(raw)
+    if (!parsed) return
+    if (parsed.kind === "invite-code") {
+      await this.loadInviteCode(parsed.code)
+      return
+    }
+    const resolved = await resolveLanJoinTarget(raw)
+    if (!resolved) {
+      this.notify("LAN host not found", "error")
+      return
+    }
+    await this.joinLanWorld(resolved)
+  }
+
+  async joinLanWorld(target: {
+    readonly worldId: string
+    readonly wsUrl: string
+    readonly lanUrl?: string | undefined
+    readonly worldName?: string | undefined
+  }): Promise<void> {
+    const httpOrigin = target.lanUrl
+      ? new URL(target.lanUrl).origin
+      : target.wsUrl.replace(/^ws/i, "http").replace(/\/ws\/.*$/, "")
+    const inviteUrl = target.lanUrl ?? httpOrigin
+    this.patch({
+      isLanSession: true,
+      openPanel: "none",
+      pendingInvite: null,
+      kickedReason: null,
+      inviteUrl,
+      inviteQrSvg: renderQrSvg(inviteUrl, 176)
+    })
+    await this.connectWorldEndpoint(target.worldId, target.wsUrl, {
+      isLan: true,
+      httpOrigin,
+      inviteUrl
+    })
+    this.playCue("unlock_chime")
+    this.notify(`Joined ${target.worldName ?? "LAN world"}`)
+  }
+
+  async promoteLanToCloud(): Promise<void> {
+    try {
+      const snap = toWorldSnapshot(this.state.world)
+      const prevLanHost = this.state.lanHost
+      const promoted = await promoteLanWorldToCloud({
+        snapshot: snap,
+        lanOrigin: this.activeHttpOrigin ?? undefined,
+        worldId: snap.manifest.worldId,
+        ownerActorId: this.state.identity.actorId,
+        ownerName: this.state.identity.displayName,
+        ownerPubKey: this.state.identity.pubKey
+      })
+      if (prevLanHost) {
+        void stopLocalLanHost(prevLanHost.worldId)
+      }
+      const nextWorld = fromWorldSnapshot(promoted.snapshot)
+      await saveWorldLocal(promoted.snapshot)
+      this.patch({
+        world: nextWorld,
+        lanHost: null,
+        isLanSession: false,
+        inviteUrl: promoted.inviteUrl,
+        inviteQrSvg: promoted.qrSvg,
+        openPanel: "share"
+      })
+      await this.connectCloudWorld(promoted.worldId)
+      this.notify("Moved to cloud")
+    } catch {
+      this.notify("Cloud server unreachable", "warn")
+    }
+  }
+
+  async connectCloudWorld(worldId: string): Promise<void> {
     const wsProto = window.location.protocol === "https:" ? "wss:" : "ws:"
     const wsUrl = `${wsProto}//${window.location.host}/ws/${encodeURIComponent(worldId)}`
+    await this.connectWorldEndpoint(worldId, wsUrl, {
+      isLan: false,
+      httpOrigin: null,
+      inviteUrl: null
+    })
+  }
+
+  private async connectWorldEndpoint(
+    worldId: string,
+    wsUrl: string,
+    opts: {
+      readonly isLan: boolean
+      readonly httpOrigin: string | null
+      readonly inviteUrl: string | null
+    }
+  ): Promise<void> {
+    this.disconnectCloud()
+    this.manualDisconnect = false
+    this.activeHttpOrigin = opts.httpOrigin
+    this.activeInviteUrlOverride = opts.inviteUrl
+    this.patch({ mode: "connecting", isLanSession: opts.isLan, kickedReason: null })
 
     const openSocket = (isReconnect: boolean) => {
       const ws = new WebSocket(wsUrl)
@@ -705,6 +767,8 @@ export class GameBuilderClientSession {
 
   disconnectCloud(): void {
     this.manualDisconnect = true
+    this.activeHttpOrigin = null
+    this.activeInviteUrlOverride = null
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = null
@@ -815,7 +879,8 @@ export class GameBuilderClientSession {
           nextWorld.tick,
           selfId
         )
-        const inviteUrl = `${window.location.origin}/j/${nextWorld.manifest.inviteCode}`
+        const inviteUrl =
+          this.activeInviteUrlOverride ?? `${window.location.origin}/j/${nextWorld.manifest.inviteCode}`
         const negotiatedProtocolVersion = msg.protocolVersion ?? 1
         const serverProtocolVersion = msg.serverProtocolVersion ?? negotiatedProtocolVersion
         const negotiatedCapabilities = msg.capabilities ?? []
@@ -1176,8 +1241,9 @@ export class GameBuilderClientSession {
     if (this.state.mode === "online") {
       try {
         const qs = id ? `?targetId=${encodeURIComponent(id)}` : ""
+        const apiOrigin = this.activeHttpOrigin ?? ""
         const res = await fetch(
-          `/api/worlds/${encodeURIComponent(this.state.world.manifest.worldId)}/audit${qs}`,
+          `${apiOrigin}/api/worlds/${encodeURIComponent(this.state.world.manifest.worldId)}/audit${qs}`,
           { signal: AbortSignal.timeout(4000) }
         )
         if (res.ok) {
@@ -1347,26 +1413,15 @@ export class GameBuilderClientSession {
     const cleanText = text.trim()
     if (!cleanText) return
     if (this.state.mode === "online") {
-      try {
-        const res = await fetch(
-          `/api/worlds/${encodeURIComponent(this.state.world.manifest.worldId)}/stream-chat`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              source: "demo",
-              channel: this.state.twitchChannel ?? "gamebuilder_live",
-              sender: sender.trim() || "MarsViewer",
-              badge: "SUB",
-              text: cleanText
-            })
-          }
-        )
-        const data = (await res.json()) as { ok?: boolean; reason?: string }
-        if (!res.ok && data.reason) this.notify(data.reason, "warn")
+      const apiRes = await postDemoStreamChatApi(
+        this.state.world.manifest.worldId,
+        this.state.twitchChannel ?? "gamebuilder_live",
+        sender,
+        cleanText
+      )
+      if (apiRes) {
+        if (!apiRes.ok && apiRes.reason) this.notify(apiRes.reason, "warn")
         return
-      } catch {
-        // fallback offline
       }
     }
     const lower = cleanText.toLowerCase()
@@ -1413,22 +1468,10 @@ export class GameBuilderClientSession {
       this.notify("Share the world first to link Twitch", "warn")
       return
     }
-    const res = await fetch(
-      `/api/worlds/${encodeURIComponent(this.state.world.manifest.worldId)}/twitch`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ channel })
-      }
-    )
-    if (res.ok) {
-      const data = (await res.json()) as { connected: boolean; channel: string | null }
+    const data = await postConnectTwitchApi(this.state.world.manifest.worldId, channel)
+    if (data) {
       this.patch({ twitchChannel: data.channel })
-      this.notify(
-        data.connected
-          ? `Linked Twitch channel ${data.channel}`
-          : "Twitch unlinked"
-      )
+      this.notify(data.connected ? `Linked Twitch channel ${data.channel}` : "Twitch unlinked")
     }
   }
 
@@ -1437,6 +1480,8 @@ export class GameBuilderClientSession {
     this.patch({ openPanel: next })
     if (next === "inspect") {
       void this.inspectTarget(this.state.targetedPieceId)
+    } else if (next === "worlds") {
+      void this.refreshLanWorlds()
     }
   }
 

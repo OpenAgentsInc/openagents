@@ -378,3 +378,101 @@ export const WebSocketTransportLayer = (
   options: WebSocketTransportOptions
 ): Layer.Layer<NetTransport> =>
   Layer.succeed(NetTransport, createWebSocketTransport(options))
+
+// ---- LAN Transport Metadata & Helper (Zero-Internet Local Host Mode) ----
+
+export const LAN_PROTOCOL_VERSION = 1
+
+export const LanDiscoverySourceSchema = Schema.Literals(["multicast", "manual", "qr", "http"])
+export type LanDiscoverySource = typeof LanDiscoverySourceSchema.Type
+
+export const LanTransportMetadataSchema = Schema.Struct({
+  mode: Schema.Literals(["lan", "cloud", "offline"]),
+  hostAddress: Schema.String,
+  port: Schema.Number,
+  wsUrl: Schema.String,
+  lanUrl: Schema.optional(Schema.String),
+  inviteCode: Schema.optional(Schema.String),
+  protocolVersion: Schema.Number,
+  discoveredVia: Schema.optional(LanDiscoverySourceSchema)
+})
+export type LanTransportMetadata = typeof LanTransportMetadataSchema.Type
+
+/**
+ * Returns true if `host` refers to a local loopback, RFC1918 private LAN, link-local,
+ * or `.local` mDNS address suitable for direct zero-internet LAN multiplayer.
+ */
+export const isPrivateLanHost = (host: string): boolean => {
+  const clean = host.trim().toLowerCase().replace(/^\[|\]$/g, "")
+  if (!clean) return false
+  if (clean === "localhost" || clean === "::1" || clean.endsWith(".local")) return true
+  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean)
+  if (!ipv4) return false
+  const a = Number(ipv4[1])
+  const b = Number(ipv4[2])
+  const c = Number(ipv4[3])
+  const d = Number(ipv4[4])
+  if (a > 255 || b > 255 || c > 255 || d > 255) return false
+  if (a === 127) return true
+  if (a === 10) return true
+  if (a === 192 && b === 168) return true
+  if (a === 172 && b >= 16 && b <= 31) return true
+  if (a === 169 && b === 254) return true
+  return false
+}
+
+export interface CreateLanTransportMetadataInput {
+  readonly hostAddress: string
+  readonly port: number
+  readonly worldId: string
+  readonly inviteCode?: string | undefined
+  readonly protocolVersion?: number | undefined
+  readonly discoveredVia?: LanDiscoverySource | undefined
+  readonly secure?: boolean | undefined
+}
+
+/**
+ * Builds normalized `LanTransportMetadata` for connecting to a local LAN world host.
+ */
+export const createLanTransportMetadata = (
+  input: CreateLanTransportMetadataInput
+): LanTransportMetadata => {
+  const host = input.hostAddress.trim() || "127.0.0.1"
+  const port = Math.max(1, Math.min(65535, Math.floor(input.port)))
+  const httpProto = input.secure ? "https" : "http"
+  const wsProto = input.secure ? "wss" : "ws"
+  const encodedWorld = encodeURIComponent(input.worldId)
+  const wsUrl = `${wsProto}://${host}:${port}/ws/${encodedWorld}`
+  const lanUrl = input.inviteCode
+    ? `${httpProto}://${host}:${port}/j/${encodeURIComponent(input.inviteCode)}`
+    : `${httpProto}://${host}:${port}`
+  return {
+    mode: isPrivateLanHost(host) ? "lan" : "cloud",
+    hostAddress: host,
+    port,
+    wsUrl,
+    lanUrl,
+    ...(input.inviteCode !== undefined ? { inviteCode: input.inviteCode } : {}),
+    protocolVersion: input.protocolVersion ?? LAN_PROTOCOL_VERSION,
+    ...(input.discoveredVia !== undefined ? { discoveredVia: input.discoveredVia } : {})
+  }
+}
+
+export interface LanWebSocketTransportOptions
+  extends Omit<WebSocketTransportOptions, "url"> {
+  readonly metadata: LanTransportMetadata
+}
+
+/**
+ * Creates a `NetTransportService` configured for low-latency LAN WebSocket sessions
+ * with fast local reconnect backoff defaults.
+ */
+export const createLanWebSocketTransport = (
+  options: LanWebSocketTransportOptions
+): NetTransportService =>
+  createWebSocketTransport({
+    ...options,
+    url: options.metadata.wsUrl,
+    reconnectBaseMs: options.reconnectBaseMs ?? 300,
+    maxReconnectMs: options.maxReconnectMs ?? 3000
+  })

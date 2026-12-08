@@ -5,6 +5,7 @@ import {
   BoxGeometry,
   ConstructedComponent,
   HeadlessAudioLayer,
+  LanTransportMetadataSchema,
   MemoryTransportHub,
   SeededRng,
   SimClock,
@@ -19,8 +20,10 @@ import {
   capsuleVsAabb,
   checkTwoClientDesync,
   computeCanonicalHash,
+  createLanTransportMetadata,
   encodeGlbFromGeometryData,
   fbm2D,
+  isPrivateLanHost,
   mergeGeometryData,
   noise2D,
   noise3D,
@@ -345,5 +348,28 @@ describe("@openagentsinc/effect-3d sim, gltf-lite & audio primitives", () => {
       a.send({ channel: "broadcast", seq: 3, senderId: "a", sentAtTick: 3, payload: "back" })
     )
     expect(received).toEqual([1, 3])
+  })
+
+  it("validates LanTransportMetadata and private LAN host classification", () => {
+    expect(isPrivateLanHost("192.168.1.42")).toBe(true)
+    expect(isPrivateLanHost("10.0.0.5")).toBe(true)
+    expect(isPrivateLanHost("172.16.4.8")).toBe(true)
+    expect(isPrivateLanHost("127.0.0.1")).toBe(true)
+    expect(isPrivateLanHost("my-mac.local")).toBe(true)
+    expect(isPrivateLanHost("8.8.8.8")).toBe(false)
+    expect(isPrivateLanHost("example.com")).toBe(false)
+
+    const meta = createLanTransportMetadata({
+      hostAddress: "192.168.1.42",
+      port: 8787,
+      worldId: "w_lan1",
+      inviteCode: "ABC123",
+      discoveredVia: "multicast"
+    })
+    const decoded = Schema.decodeUnknownSync(LanTransportMetadataSchema)(meta)
+    expect(decoded.mode).toBe("lan")
+    expect(decoded.wsUrl).toBe("ws://192.168.1.42:8787/ws/w_lan1")
+    expect(decoded.lanUrl).toBe("http://192.168.1.42:8787/j/ABC123")
+    expect(decoded.protocolVersion).toBe(1)
   })
 })
