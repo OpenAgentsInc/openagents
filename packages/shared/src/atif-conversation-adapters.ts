@@ -175,7 +175,13 @@ const extractTextFromContentBlocks = (content: unknown): {
           ? inner
           : Array.isArray(inner)
             ? inner
-                .map((p) => (isRecord(p) && typeof p["text"] === "string" ? p["text"] : stringifyUnknown(p)))
+                .map((p) =>
+                  isRecord(p) && typeof p["text"] === "string"
+                    ? p["text"]
+                    : isRecord(p) && (p["type"] === "image" || p["type"] === "input_image")
+                      ? "[image]"
+                      : stringifyUnknown(p)
+                )
                 .filter((s) => s.length > 0)
                 .join("\n")
             : stringifyUnknown(inner)

@@ -115,7 +115,7 @@ Every conversation imported into an OpenAgents Team is envelope-encrypted at res
 - \`"private"\` — Stored inside the Team's encrypted boundary, but visible **only to the uploader and the uploader's own agent**.
 - \`"people"\` (with \`"memberAccountIds": ["acct_..."]\`) — Visible **only to the uploader, the listed teammates, and their agents**.
 
-**Large sessions:** a request body must stay under about 4.5 MB. Gzip the raw JSONL, base64-encode it, and send it with \`"contentEncoding": "gzip+base64"\` (JSONL usually shrinks about 10x). Send large sessions one per request. Up to 64 MB of decompressed transcript is accepted per session.
+**Large sessions:** a request body must stay under about 4.5 MB. Gzip the raw JSONL, base64-encode it, and send it with \`"contentEncoding": "gzip+base64"\` (JSONL usually shrinks about 10x). Images are not imported, so first replace each inline base64 image \`"data"\` value with \`""\`. Screenshots are often most of a session file. Send large sessions one per request. Up to 64 MB of decompressed transcript is accepted per session.
 
 Upload a single session (\`POST ${o}/api/v1/conversations/import\`) or a batch of up to 25 sessions (\`POST ${o}/api/v1/conversations/import/batch\`), or call the MCP \`import_conversations_batch\` / \`import_trace_conversation\` tools on \`POST ${o}/mcp\`:
 

@@ -20,3 +20,28 @@ describe("decodeImportContent", () => {
     expect(JSON.stringify(exit)).toContain("invalid_content_encoding")
   })
 })
+
+describe("tool result images", () => {
+  it("stores an [image] placeholder instead of base64 data", async () => {
+    const { convertConversationImport } = await import(
+      "@openagentsinc/shared/atif-conversation-import.ts"
+    )
+    const big = "A".repeat(200_000)
+    const lines = [
+      { type: "user", uuid: "u1", timestamp: "2026-12-08T10:00:00Z", message: { role: "user", content: "take a screenshot" } },
+      {
+        type: "assistant", uuid: "a1", timestamp: "2026-12-08T10:00:01Z",
+        message: { role: "assistant", model: "claude-opus-5-5", content: [{ type: "tool_use", id: "t1", name: "Screenshot", input: {} }] }
+      },
+      {
+        type: "user", uuid: "u2", timestamp: "2026-12-08T10:00:02Z",
+        message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: [{ type: "image", source: { type: "base64", media_type: "image/png", data: big } }] }] }
+      }
+    ].map((l) => JSON.stringify(l)).join("\n")
+    const res = convertConversationImport(lines, { format: "claude_jsonl" })
+    expect(res.ok).toBe(true)
+    const stored = JSON.stringify(res)
+    expect(stored).not.toContain(big.slice(0, 1000))
+    expect(stored).toContain("[image]")
+  })
+})
