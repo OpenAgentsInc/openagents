@@ -28,14 +28,14 @@ export interface ProjectPaneHeaderOptions<Msg> {
 
 /**
  * Single 44px Darklit top bar for the right Project workspace pane:
- * `Threads [N]` | `Context` | `Scheduled` on the left, `+` `🔍` `⤢` `◫` on the right.
+ * `Threads [N]` | `Context` | `Scheduled` on the left, `+` `🔍` `⤢` on the right. The page header holds the switch that hides the pane.
  */
 export const ProjectPaneHeader = <Msg>(
   h: Html.H<Msg>,
   opts: ProjectPaneHeaderOptions<Msg>
 ) => {
   const iconBtn = (
-    icon: "plus" | "search" | "maximize-2" | "minimize-2" | "panel-right" | "x",
+    icon: "plus" | "search" | "maximize-2" | "minimize-2" | "x",
     label: string,
     testId: string,
     onClick: Msg,
@@ -118,10 +118,7 @@ export const ProjectPaneHeader = <Msg>(
               opts.expanded ? "Restore split view" : "Expand",
               "overview-expand-btn",
               opts.onToggleExpand
-            ),
-        opts.isMobile !== true
-          ? iconBtn("panel-right", "Hide panel", "project-pane-collapse-btn", opts.onClose)
-          : null
+            )
       )
     )
 }
