@@ -16,6 +16,8 @@ import {
   setDefaultOa3eCryptoProvider,
   type HybridKemEncapResult,
   type HybridKemKeyPair,
+  type HybridKemRawDecapResult,
+  type HybridKemRawEncapResult,
   type HybridSigKeyPair,
   type HybridSignature,
   type Oa3eCryptoProvider,
@@ -31,7 +33,13 @@ import {
   x25519PublicFromSecret
 } from "./pqc-curve25519.ts"
 import { mldsaKeygen, mldsaSignExt, mldsaVerifyExt, type MlDsaLevel } from "./pqc-ml-dsa.ts"
-import { mlkemDecapsInternal, mlkemEncaps, mlkemKeygen, type MlKemLevel } from "./pqc-ml-kem.ts"
+import {
+  mlkemDecapsInternal,
+  mlkemEncaps,
+  mlkemEncapsInternal,
+  mlkemKeygen,
+  type MlKemLevel
+} from "./pqc-ml-kem.ts"
 import { concatBytes } from "./sha256.ts"
 
 const encodeTwoBlobs = (a: Uint8Array, b: Uint8Array): Uint8Array =>
@@ -152,6 +160,61 @@ export const createBrowserOa3eCryptoProvider = (): Oa3eCryptoProvider => ({
     return sharedSecret
   },
 
+  encapsulateRaw(
+    algorithm: Oa3eKemAlgorithm,
+    recipientPublicKey: Uint8Array,
+    ephemeralSeed64?: Uint8Array
+  ): HybridKemRawEncapResult {
+    const expectedLen = expectedKemPubBytes(algorithm)
+    if (recipientPublicKey.length !== expectedLen) {
+      throw new RangeError(
+        `Invalid ${algorithm} public key length: expected ${expectedLen}, got ${recipientPublicKey.length}`
+      )
+    }
+    if (ephemeralSeed64 !== undefined && ephemeralSeed64.length !== 64) {
+      throw new RangeError(`ephemeralSeed64 must be 64 bytes (got ${ephemeralSeed64.length})`)
+    }
+    const level = kemLevel(algorithm)
+    const xRecipPub = recipientPublicKey.subarray(0, 32)
+    const pqRecipPub = recipientPublicKey.subarray(32)
+    const xEphSk = ephemeralSeed64 ? ephemeralSeed64.slice(0, 32) : randomBytes(32)
+    try {
+      const xEphPub = x25519PublicFromSecret(xEphSk)
+      const xSs = x25519Ecdh(xEphSk, xRecipPub)
+      const pq = ephemeralSeed64
+        ? mlkemEncapsInternal(level, pqRecipPub, ephemeralSeed64.subarray(32, 64))
+        : mlkemEncaps(level, pqRecipPub)
+      return {
+        capsule: concatBytes(xEphPub, pq.ciphertext),
+        x25519SharedSecret: xSs,
+        mlkemSharedSecret: pq.sharedSecret
+      }
+    } finally {
+      zeroizeBytes(xEphSk)
+    }
+  },
+
+  decapsulateRaw(
+    algorithm: Oa3eKemAlgorithm,
+    recipientSecretKey: Uint8Array,
+    capsule: Uint8Array
+  ): HybridKemRawDecapResult {
+    const expectedCap = expectedKemCapsuleBytes(algorithm)
+    if (capsule.length !== expectedCap) {
+      throw new RangeError(
+        `Invalid ${algorithm} capsule length: expected ${expectedCap}, got ${capsule.length}`
+      )
+    }
+    const level = kemLevel(algorithm)
+    const [xSk, pqDk] = decodeTwoBlobs(recipientSecretKey)
+    const xEphPub = capsule.subarray(0, 32)
+    const pqCt = capsule.subarray(32)
+    return {
+      x25519SharedSecret: x25519Ecdh(xSk, xEphPub),
+      mlkemSharedSecret: mlkemDecapsInternal(level, pqDk, pqCt)
+    }
+  },
+
   generateSigKeyPair(algorithm: Oa3eSigAlgorithm): HybridSigKeyPair {
     const level = sigLevel(algorithm)
     const edSeed = randomBytes(32)
@@ -206,3 +269,46 @@ export const installBrowserOa3eCryptoProvider = (): Oa3eCryptoProvider => {
   setDefaultOa3eCryptoProvider(browserOa3eCryptoProvider)
   return browserOa3eCryptoProvider
 }
+
+export {
+  OA3E_FLAG_HW_PSK,
+  OA3E_FLAGS_KNOWN_MASK,
+  OA3E_HW_PSK_RECIPIENT_1024_BYTES,
+  OA3E_HW_PSK_RECIPIENT_768_BYTES,
+  OA3E_OACI_MAX_REQUEST_ID_BYTES,
+  OA3E_OACI_NONCE_PREFIX_BYTES,
+  OA3E_OACI_PAD_BUCKET_1024,
+  OA3E_OACI_PAD_BUCKET_256,
+  OA3E_OACI_PAD_BUCKET_256K,
+  OA3E_OACI_PAD_BUCKET_MAX,
+  OA3E_OACI_PAD_PREFIX_BYTES,
+  OA3E_P256_PK_BYTES,
+  OA3E_P256_SK_BYTES,
+  OA3E_P256_SS_BYTES,
+  buildOaciResponseChunkAad,
+  buildOaciResponseChunkNonce,
+  combineOaciMasterSecret,
+  computeOaciPaddedLength,
+  computeOaciTranscriptHash,
+  deriveOaciSubkeys,
+  isValidOaciPadBucket,
+  isValidP256PublicKey,
+  openOa3eHwPsk,
+  openOaciResponseChunk,
+  p256Ecdh,
+  p256GenerateKeyPair,
+  p256PublicFromSecret,
+  padOaciChunk,
+  sealOa3eHwPsk,
+  sealOaciResponseChunk,
+  selectOaciBulkPadBucket,
+  unpadOaciChunk,
+  zeroizeOaciSubkeys,
+  type HybridKemRawDecapResult,
+  type HybridKemRawEncapResult,
+  type OaciDerivedSubkeys,
+  type OpenOa3eHwPskOptions,
+  type OpenOa3eHwPskResult,
+  type SealOa3eHwPskOptions,
+  type SealOa3eHwPskResult
+} from "./e2ee-v3.ts"

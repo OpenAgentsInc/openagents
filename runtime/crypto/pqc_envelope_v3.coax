@@ -49,7 +49,8 @@ OA3E_WRAPPED_DEK_BYTES     :: 48; // dek(32) + Poly1305 tag(16)
 
 OA3E_FLAG_PQ_SENDER_SIG    :: cast(u16) 0x0001;
 OA3E_FLAG_EPOCH_DERIVED    :: cast(u16) 0x0002;
-OA3E_FLAGS_KNOWN_MASK      :: cast(u16) 0x0003;
+OA3E_FLAG_HW_PSK           :: cast(u16) 0x0004;
+OA3E_FLAGS_KNOWN_MASK      :: cast(u16) 0x0007;
 
 OA3E_MIN_CHUNK_SIZE        :: cast(u32) 4096;
 OA3E_MAX_CHUNK_SIZE        :: cast(u32) 1048576;
@@ -69,7 +70,31 @@ OA3E_KEM1024_DK_BYTES      :: 3200; // x25519_sk(32) + mlkem1024_dk(3168)
 OA3E_KEM1024_CAPSULE_BYTES :: 1600; // eph_x25519(32) + mlkem1024_ct(1568)
 OA3E_RECIPIENT_1024_BYTES  :: 1656; // kid(8) + capsule(1600) + wrapped_dek(48)
 
-OA3E_BLAKE3_FLAG_KEYED     :: cast(u32) 16;
+OA3E_P256_PK_BYTES               :: 65;   // SEC1 uncompressed 0x04 || x(32) || y(32)
+OA3E_P256_SK_BYTES               :: 32;
+OA3E_P256_SS_BYTES               :: 32;
+OA3E_HW_PSK_RECIPIENT_768_BYTES  :: 1193; // kid(8) + capsule(1120) + eph_p256_pk(65)
+OA3E_HW_PSK_RECIPIENT_1024_BYTES :: 1673; // kid(8) + capsule(1600) + eph_p256_pk(65)
+
+OA3E_OACI_NONCE_PREFIX_BYTES     :: 16;
+OA3E_OACI_PAD_PREFIX_BYTES       :: 4;
+OA3E_OACI_PAD_BUCKET_256         :: cast(u32) 256;
+OA3E_OACI_PAD_BUCKET_1024        :: cast(u32) 1024;
+OA3E_OACI_PAD_BUCKET_256K        :: cast(u32) 262144;
+OA3E_OACI_PAD_BUCKET_MAX         :: cast(u32) 16777216;
+OA3E_OACI_MAX_REQUEST_ID_BYTES   :: 128;
+
+OA3E_BLAKE3_FLAG_KEYED               :: cast(u32) 16;
+OA3E_BLAKE3_FLAG_DERIVE_KEY_CONTEXT  :: cast(u32) 32;
+OA3E_BLAKE3_FLAG_DERIVE_KEY_MATERIAL :: cast(u32) 64;
+
+Oa3eOaciSubkeys :: struct {
+  k_req: [32] u8;
+  k_resp: [32] u8;
+  k_commit: [32] u8;
+  n_resp_prefix: [16] u8;
+  ok: bool;
+}
 
 Oa3eHeader :: struct {
   suite_id: u16;
@@ -98,8 +123,13 @@ oa3e_header_valid :: (h: Oa3eHeader) -> bool #effects() {
   }
   if (h.flags & (0xFFFF ^ OA3E_FLAGS_KNOWN_MASK)) != 0 { return false; }
   epoch_derived := (h.flags & OA3E_FLAG_EPOCH_DERIVED) != 0;
+  hw_psk := (h.flags & OA3E_FLAG_HW_PSK) != 0;
   if epoch_derived {
-    return h.n_recipients == 0;
+    return !hw_psk && h.n_recipients == 0;
+  }
+  if hw_psk {
+    return (h.suite_id == OA3E_SUITE_MLKEM768_XCP || h.suite_id == OA3E_SUITE_MLKEM1024_XCP) &&
+           h.n_recipients == 1;
   }
   return h.n_recipients >= 1 && h.n_recipients <= OA3E_MAX_RECIPIENTS;
 }
@@ -790,6 +820,494 @@ oa3e_verify_hybrid_87 :: (
   return mldsa87_verify(ws, mldsa_pk2592, digest32, ctx_bytes[..], pq_sig4627);
 }
 
+// ------------------------------------------------ OACI v1 Hardware-Bound PSK (0x0004) & Bucket Padding (RFC-002 §4.2, §5.3)
+
+// Single-chunk (<= 1024 B) BLAKE3 compression with explicit key chaining value and domain flags.
+oa3e_blake3_chunk_flagged :: (
+  key_cv: [] u32,
+  msg: [] u8,
+  base_flags: u32,
+  out32: [] u8
+) -> bool #effects(all) {
+  if key_cv.count != 8 || msg.count > BLAKE3_CHUNK_LEN || out32.count < 32 { return false; }
+  cv: [8] u32;
+  next_cv: [8] u32;
+  block_bytes: [64] u8;
+  block_words: [16] u32;
+  defer {
+    secure_zero(cv[..]); #assert crypto_zeroed(cv[..]); // mutant: equivalent // erases dead stack CV before return
+    secure_zero(next_cv[..]); #assert crypto_zeroed(next_cv[..]); // mutant: equivalent // erases dead stack CV before return
+    secure_zero(block_bytes[..]); #assert crypto_zeroed(block_bytes[..]); // mutant: equivalent // erases dead stack block before return
+    secure_zero(block_words[..]); #assert crypto_zeroed(block_words[..]); // mutant: equivalent // erases dead stack words before return
+  }
+  for i: 0..<8 { cv[i] = key_cv[i]; }
+  if msg.count == 0 {
+    flags := base_flags | BLAKE3_FLAG_CHUNK_START | BLAKE3_FLAG_CHUNK_END | BLAKE3_FLAG_ROOT;
+    blake3_compress_words(cv[..], block_words[..], 0, 0, flags, next_cv[..]);
+    blake3_cv_to_bytes(next_cv[..], out32);
+    return true;
+  }
+  off := 0;
+  while off < msg.count {
+    take := msg.count - off;
+    if take > BLAKE3_BLOCK_LEN { take = BLAKE3_BLOCK_LEN; } // mutant: equivalent // equal value assigns same constant
+    for i: 0..<take { block_bytes[i] = msg[off + i]; }
+    for i: take..<64 { block_bytes[i] = 0; }
+    for i: 0..<16 { block_words[i] = b3_load_le32(block_bytes[..], i * 4); }
+    flags := base_flags;
+    if off == 0 { flags |= BLAKE3_FLAG_CHUNK_START; }
+    if off + take == msg.count { flags |= BLAKE3_FLAG_CHUNK_END | BLAKE3_FLAG_ROOT; }
+    blake3_compress_words(cv[..], block_words[..], 0, cast(u32) take, flags, next_cv[..]);
+    for i: 0..<8 { cv[i] = next_cv[i]; }
+    off += take;
+  }
+  blake3_cv_to_bytes(cv[..], out32);
+  return true;
+}
+
+// Standard BLAKE3-Keyed hash for single-chunk messages (0 <= msg.count <= 1024).
+oa3e_blake3_keyed_chunk :: (key32: [] u8, msg: [] u8, out32: [] u8) -> bool #export_c #effects(all) {
+  if key32.count != 32 { return false; }
+  key_cv: [8] u32;
+  defer { secure_zero(key_cv[..]); #assert crypto_zeroed(key_cv[..]); } // mutant: equivalent // erases dead stack key CV before return
+  blake3_bytes_to_cv(key32, key_cv[..]);
+  return oa3e_blake3_chunk_flagged(key_cv[..], msg, OA3E_BLAKE3_FLAG_KEYED, out32);
+}
+
+// Standard BLAKE3-DeriveKey over raw context bytes (context.count <= 1024, ikm.count <= 1024, 32-byte output).
+oa3e_blake3_derive_key_bytes :: (context: [] u8, ikm: [] u8, out32: [] u8) -> bool #export_c #effects(all) {
+  if context.count > BLAKE3_CHUNK_LEN { return false; }
+  iv: [8] u32;
+  for i: 0..<8 { iv[i] = BLAKE3_IV[i]; }
+  ctx_hash: [32] u8;
+  ctx_cv: [8] u32;
+  defer {
+    secure_zero(ctx_hash[..]); #assert crypto_zeroed(ctx_hash[..]); // mutant: equivalent // erases dead stack context hash before return
+    secure_zero(ctx_cv[..]); #assert crypto_zeroed(ctx_cv[..]); // mutant: equivalent // erases dead stack context CV before return
+  }
+  _ = oa3e_blake3_chunk_flagged(iv[..], context, OA3E_BLAKE3_FLAG_DERIVE_KEY_CONTEXT, ctx_hash[..]);
+  blake3_bytes_to_cv(ctx_hash[..], ctx_cv[..]);
+  return oa3e_blake3_chunk_flagged(ctx_cv[..], ikm, OA3E_BLAKE3_FLAG_DERIVE_KEY_MATERIAL, out32);
+}
+
+// Standard BLAKE3-DeriveKey for short ASCII context strings (context.count <= 64).
+oa3e_blake3_derive_key :: (context: string, ikm: [] u8, out32: [] u8) -> bool #effects(all) {
+  if context.count > BLAKE3_BLOCK_LEN { return false; }
+  ctx_bytes: [BLAKE3_BLOCK_LEN] u8;
+  for i: 0..<context.count { ctx_bytes[i] = context[i]; }
+  return oa3e_blake3_derive_key_bytes(ctx_bytes[0..<context.count], ikm, out32);
+}
+
+// Validates a 65-byte uncompressed SEC1 P-256 public key on the NIST P-256 curve.
+// Rejects non-65-byte encodings, compressed prefixes, out-of-field coordinates, off-curve points, and identity.
+oa3e_p256_pk_valid :: (pk65: [] u8) -> bool #export_c #effects(all) {
+  if pk65.count != OA3E_P256_PK_BYTES || pk65[0] != 4 { return false; }
+  return p2_decode(pk65).ok;
+}
+
+// Derives 65-byte uncompressed SEC1 P-256 public key from 32-byte big-endian scalar in [1, n - 1].
+oa3e_p256_public_from_secret :: (sk32: [] u8, out_pk65: [] u8) -> bool #export_c #effects(all) {
+  if out_pk65.count < OA3E_P256_PK_BYTES { return false; }
+  d := p2_load(sk32, P2_N);
+  if !d.ok { return false; }
+  if p2_is_zero(d.value) == 1 { return false; } // mutant: equivalent // fast exit for d==0; p2_base_mul(0) is identity and p2_encode returns false without writing out
+  return p2_encode(p2_base_mul(d.value), out_pk65);
+}
+
+// Computes raw 32-byte big-endian x-coordinate z_hw = ECDH-P256(sk32, peer_pk65).
+oa3e_p256_ecdh :: (sk32: [] u8, peer_pk65: [] u8, out_z32: [] u8) -> bool #export_c #effects(all) {
+  if out_z32.count < OA3E_P256_SS_BYTES || !oa3e_p256_pk_valid(peer_pk65) { return false; }
+  d := p2_load(sk32, P2_N);
+  if !d.ok { return false; }
+  if p2_is_zero(d.value) == 1 { return false; } // mutant: equivalent // fast exit for d==0; p2_mul(0,peer) is identity and p2_affine returns false without writing out
+  peer := p2_decode(peer_pk65);
+  xy: [64] u8;
+  defer { secure_zero(xy[..]); #assert crypto_zeroed(xy[..]); } // mutant: equivalent // erases dead stack shared point before return
+  if !p2_affine(p2_mul(d.value, peer.point), xy[..]) { return false; } // mutant: equivalent // P-256 has prime order n; 1 <= d < n times finite point is never identity
+  for i: 0..<OA3E_P256_SS_BYTES { out_z32[i] = xy[i]; }
+  return true;
+}
+
+// RFC-002 §4.2:
+// transcript_hash = SHA3-256(
+//   "openagents.oaci.th.v1\0" || oa3e_hdr(39) || len64be(aad) || aad ||
+//   rx_oa3e_pk || hw_psk_pk || eph_x25519(32) || mlkem_ct || eph_p256_pk
+// )
+oa3e_oaci_transcript_hash :: (
+  hdr39: [] u8,
+  aad: [] u8,
+  rx_oa3e_pk: [] u8,
+  hw_psk_pk: [] u8,
+  eph_x32: [] u8,
+  mlkem_ct: [] u8,
+  eph_p256_pk: [] u8,
+  out32: [] u8
+) -> bool #export_c #effects(all) {
+  h := oa3e_decode_header(hdr39);
+  if !h.ok || eph_x32.count != 32 || out32.count < 32 { return false; }
+  hw_psk := (h.flags & OA3E_FLAG_HW_PSK) != 0;
+  if hw_psk {
+    if !oa3e_p256_pk_valid(hw_psk_pk) || !oa3e_p256_pk_valid(eph_p256_pk) { return false; }
+  } else {
+    if hw_psk_pk.count != 0 || eph_p256_pk.count != 0 { return false; }
+  }
+  if h.suite_id == OA3E_SUITE_MLKEM1024_XCP {
+    if rx_oa3e_pk.count != OA3E_KEM1024_PUB_BYTES || mlkem_ct.count != MLKEM1024_CT_BYTES { return false; }
+  } else {
+    if rx_oa3e_pk.count != OA3E_KEM768_PUB_BYTES || mlkem_ct.count != MLKEM768_CT_BYTES { return false; }
+  }
+  len_buf: [8] u8;
+  _ = cb_store_be64(len_buf[..], 0, cast(u64) aad.count);
+  nul := [1] u8.[0];
+  sp: [1] Sha3Sponge;
+  defer sha3_wipe(sp[..]); // mutant: equivalent // erases dead stack sponge before return
+  _ = sha3_256_init(sp[..]);
+  _ = sha3_absorb_str(sp[..], "openagents.oaci.th.v1");
+  _ = sha3_absorb(sp[..], nul[..]);
+  _ = sha3_absorb(sp[..], hdr39);
+  _ = sha3_absorb(sp[..], len_buf[..]);
+  _ = sha3_absorb(sp[..], aad);
+  _ = sha3_absorb(sp[..], rx_oa3e_pk);
+  _ = sha3_absorb(sp[..], hw_psk_pk);
+  _ = sha3_absorb(sp[..], eph_x32);
+  _ = sha3_absorb(sp[..], mlkem_ct);
+  _ = sha3_absorb(sp[..], eph_p256_pk);
+  return sha3_final(sp[..], out32);
+}
+
+// RFC-002 §4.2:
+// ss_master = BLAKE3-Keyed(key = transcript_hash, msg = "openagents.oaci.comb.v1" || pq_ss || x_ss || z_hw)
+oa3e_oaci_combine_master :: (
+  th32: [] u8,
+  pq_ss32: [] u8,
+  x_ss32: [] u8,
+  z_hw: [] u8,
+  require_hw_psk: bool,
+  out_master32: [] u8
+) -> bool #export_c #effects(all) {
+  if th32.count != 32 || pq_ss32.count != 32 || x_ss32.count != 32 || out_master32.count < 32 {
+    return false;
+  }
+  if require_hw_psk {
+    if z_hw.count != OA3E_P256_SS_BYTES { return false; }
+    zero32: [32] u8;
+    if cb_ct_equal(z_hw, zero32[..]) == CB_MAX64 { return false; }
+  } else {
+    if z_hw.count != 0 { return false; }
+  }
+  msg: [119] u8; // 23 + 32 + 32 + 32
+  defer { secure_zero(msg[..]); #assert crypto_zeroed(msg[..]); } // mutant: equivalent // erases dead stack combiner input before return
+  lbl := "openagents.oaci.comb.v1";
+  for i: 0..<23 { msg[i] = lbl[i]; }
+  for i: 0..<32 {
+    msg[23 + i] = pq_ss32[i];
+    msg[55 + i] = x_ss32[i];
+  }
+  msg_len := 87;
+  if require_hw_psk {
+    for i: 0..<32 { msg[87 + i] = z_hw[i]; }
+    msg_len = 119;
+  }
+  return oa3e_blake3_keyed_chunk(th32, msg[0..<msg_len], out_master32);
+}
+
+// RFC-002 §4.2: derives K_req, K_resp, K_commit (32 B each) and N_resp_prefix (16 B) via BLAKE3-DeriveKey.
+oa3e_oaci_derive_subkeys :: (ss_master32: [] u8) -> Oa3eOaciSubkeys #effects(all) {
+  out: Oa3eOaciSubkeys;
+  if ss_master32.count != 32 { return out; }
+  nonce_full: [32] u8;
+  defer { secure_zero(nonce_full[..]); #assert crypto_zeroed(nonce_full[..]); } // mutant: equivalent // erases dead stack nonce buffer before return
+  _ = oa3e_blake3_derive_key("openagents.oaci.req.v1", ss_master32, out.k_req[..]);
+  _ = oa3e_blake3_derive_key("openagents.oaci.resp.v1", ss_master32, out.k_resp[..]);
+  _ = oa3e_blake3_derive_key("openagents.oaci.commit.v1", ss_master32, out.k_commit[..]);
+  _ = oa3e_blake3_derive_key("openagents.oaci.resp-nonce.v1", ss_master32, nonce_full[..]);
+  for i: 0..<OA3E_OACI_NONCE_PREFIX_BYTES { out.n_resp_prefix[i] = nonce_full[i]; }
+  out.ok = true;
+  return out;
+}
+
+// Client-side OA3E_FLAG_HW_PSK (0x0004) encapsulation for suite 0x0201 (ML-KEM-768 + X25519 + P-256 HW-PSK).
+// Writes kid(8) || eph_x25519(32) || mlkem768_ct(1088) || eph_p256_pk(65) into out_entry1193.
+oa3e_hw_psk_encap_768 :: (
+  hdr39: [] u8,
+  aad: [] u8,
+  rx_pub1216: [] u8,
+  hw_psk_pk65: [] u8,
+  eph_seed64: [] u8,
+  eph_p256_sk32: [] u8,
+  out_entry1193: [] u8
+) -> Oa3eOaciSubkeys #effects(all) {
+  bad: Oa3eOaciSubkeys;
+  h := oa3e_decode_header(hdr39);
+  if !h.ok || h.suite_id != OA3E_SUITE_MLKEM768_XCP || (h.flags & OA3E_FLAG_HW_PSK) == 0 {
+    return bad;
+  }
+  if rx_pub1216.count != OA3E_KEM768_PUB_BYTES || eph_seed64.count != OA3E_KEM_EPH_SEED_BYTES ||
+     out_entry1193.count < OA3E_HW_PSK_RECIPIENT_768_BYTES {
+    return bad;
+  }
+  if !oa3e_p256_pk_valid(hw_psk_pk65) { return bad; }
+  x_ss: [32] u8; pq_ss: [32] u8; z_hw: [32] u8; th: [32] u8; ss_master: [32] u8;
+  defer {
+    secure_zero(x_ss[..]); #assert crypto_zeroed(x_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(pq_ss[..]); #assert crypto_zeroed(pq_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(z_hw[..]); #assert crypto_zeroed(z_hw[..]); // mutant: equivalent // erases dead stack hardware ECDH secret before return
+    secure_zero(ss_master[..]); #assert crypto_zeroed(ss_master[..]); // mutant: equivalent // erases dead stack master secret before return
+  }
+  _ = oa3e_recipient_kid(rx_pub1216, out_entry1193[0..<8]); // mutant: equivalent // callee writes fixed 8 B; next field starts at 8
+  _ = x25519_public_from_secret(eph_seed64[0..<32], out_entry1193[8..<40]); // mutant: equivalent // callee writes fixed 32 B; next field starts at 40
+  if !x25519_ecdh(eph_seed64[0..<32], rx_pub1216[0..<32], x_ss[..]) { return bad; }
+  if !mlkem768_encaps_internal(rx_pub1216[32..<OA3E_KEM768_PUB_BYTES], eph_seed64[32..<64], out_entry1193[40..<1128], pq_ss[..]) { // mutant: equivalent // callee writes fixed 1088 B; eph_p256_pk starts at 1128
+    return bad;
+  }
+  if !oa3e_p256_ecdh(eph_p256_sk32, hw_psk_pk65, z_hw[..]) { return bad; }
+  _ = oa3e_p256_public_from_secret(eph_p256_sk32, out_entry1193[1128..<1193]); // mutant: equivalent // sk32 already validated by oa3e_p256_ecdh above
+  _ = oa3e_oaci_transcript_hash(hdr39, aad, rx_pub1216, hw_psk_pk65, out_entry1193[8..<40], out_entry1193[40..<1128], out_entry1193[1128..<1193], th[..]);
+  if !oa3e_oaci_combine_master(th[..], pq_ss[..], x_ss[..], z_hw[..], true, ss_master[..]) { return bad; } // mutant: equivalent // inputs fixed-size and non-zero P-256 x-coord
+  return oa3e_oaci_derive_subkeys(ss_master[..]);
+}
+
+// Provider-side OA3E_FLAG_HW_PSK (0x0004) decapsulation for suite 0x0201 using hardware-computed z_hw32.
+oa3e_hw_psk_decap_768 :: (
+  hdr39: [] u8,
+  aad: [] u8,
+  dk2432: [] u8,
+  hw_psk_pk65: [] u8,
+  z_hw32: [] u8,
+  entry1193: [] u8
+) -> Oa3eOaciSubkeys #effects(all) {
+  bad: Oa3eOaciSubkeys;
+  h := oa3e_decode_header(hdr39);
+  if !h.ok || h.suite_id != OA3E_SUITE_MLKEM768_XCP || (h.flags & OA3E_FLAG_HW_PSK) == 0 {
+    return bad;
+  }
+  if dk2432.count != OA3E_KEM768_DK_BYTES || entry1193.count != OA3E_HW_PSK_RECIPIENT_768_BYTES {
+    return bad;
+  }
+  if !oa3e_p256_pk_valid(hw_psk_pk65) || !oa3e_p256_pk_valid(entry1193[1128..<1193]) {
+    return bad;
+  }
+  rx_pub: [OA3E_KEM768_PUB_BYTES] u8;
+  expected_kid: [8] u8;
+  _ = x25519_public_from_secret(dk2432[0..<32], rx_pub[0..<32]); // mutant: equivalent // callee writes fixed 32 B; loop overwrites rx_pub[32..]
+  for i: 0..<MLKEM768_EK_BYTES { rx_pub[32 + i] = dk2432[32 + 1152 + i]; }
+  _ = oa3e_recipient_kid(rx_pub[..], expected_kid[..]);
+  if cb_ct_equal(expected_kid[..], entry1193[0..<8]) != CB_MAX64 { return bad; }
+
+  x_ss: [32] u8; pq_ss: [32] u8; th: [32] u8; ss_master: [32] u8;
+  defer {
+    secure_zero(x_ss[..]); #assert crypto_zeroed(x_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(pq_ss[..]); #assert crypto_zeroed(pq_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(ss_master[..]); #assert crypto_zeroed(ss_master[..]); // mutant: equivalent // erases dead stack master secret before return
+  }
+  if !x25519_ecdh(dk2432[0..<32], entry1193[8..<40], x_ss[..]) { return bad; }
+  if !mlkem768_decaps_internal(dk2432[32..<OA3E_KEM768_DK_BYTES], entry1193[40..<1128], pq_ss[..]) {
+    return bad;
+  }
+  _ = oa3e_oaci_transcript_hash(hdr39, aad, rx_pub[..], hw_psk_pk65, entry1193[8..<40], entry1193[40..<1128], entry1193[1128..<1193], th[..]);
+  if !oa3e_oaci_combine_master(th[..], pq_ss[..], x_ss[..], z_hw32, true, ss_master[..]) { return bad; }
+  return oa3e_oaci_derive_subkeys(ss_master[..]);
+}
+
+// Client-side OA3E_FLAG_HW_PSK (0x0004) encapsulation for suite 0x0202 (CNSA 2.0 ML-KEM-1024 + X25519 + P-256 HW-PSK).
+// Writes kid(8) || eph_x25519(32) || mlkem1024_ct(1568) || eph_p256_pk(65) into out_entry1673.
+oa3e_hw_psk_encap_1024 :: (
+  hdr39: [] u8,
+  aad: [] u8,
+  rx_pub1600: [] u8,
+  hw_psk_pk65: [] u8,
+  eph_seed64: [] u8,
+  eph_p256_sk32: [] u8,
+  out_entry1673: [] u8
+) -> Oa3eOaciSubkeys #effects(all) {
+  bad: Oa3eOaciSubkeys;
+  h := oa3e_decode_header(hdr39);
+  if !h.ok || h.suite_id != OA3E_SUITE_MLKEM1024_XCP || (h.flags & OA3E_FLAG_HW_PSK) == 0 {
+    return bad;
+  }
+  if rx_pub1600.count != OA3E_KEM1024_PUB_BYTES || eph_seed64.count != OA3E_KEM_EPH_SEED_BYTES ||
+     out_entry1673.count < OA3E_HW_PSK_RECIPIENT_1024_BYTES {
+    return bad;
+  }
+  if !oa3e_p256_pk_valid(hw_psk_pk65) { return bad; }
+  x_ss: [32] u8; pq_ss: [32] u8; z_hw: [32] u8; th: [32] u8; ss_master: [32] u8;
+  defer {
+    secure_zero(x_ss[..]); #assert crypto_zeroed(x_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(pq_ss[..]); #assert crypto_zeroed(pq_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(z_hw[..]); #assert crypto_zeroed(z_hw[..]); // mutant: equivalent // erases dead stack hardware ECDH secret before return
+    secure_zero(ss_master[..]); #assert crypto_zeroed(ss_master[..]); // mutant: equivalent // erases dead stack master secret before return
+  }
+  _ = oa3e_recipient_kid(rx_pub1600, out_entry1673[0..<8]); // mutant: equivalent // callee writes fixed 8 B; next field starts at 8
+  _ = x25519_public_from_secret(eph_seed64[0..<32], out_entry1673[8..<40]); // mutant: equivalent // callee writes fixed 32 B; next field starts at 40
+  if !x25519_ecdh(eph_seed64[0..<32], rx_pub1600[0..<32], x_ss[..]) { return bad; }
+  if !mlkem1024_encaps_internal(rx_pub1600[32..<OA3E_KEM1024_PUB_BYTES], eph_seed64[32..<64], out_entry1673[40..<1608], pq_ss[..]) { // mutant: equivalent // callee writes fixed 1568 B; eph_p256_pk starts at 1608
+    return bad;
+  }
+  if !oa3e_p256_ecdh(eph_p256_sk32, hw_psk_pk65, z_hw[..]) { return bad; }
+  _ = oa3e_p256_public_from_secret(eph_p256_sk32, out_entry1673[1608..<1673]); // mutant: equivalent // sk32 already validated by oa3e_p256_ecdh above
+  _ = oa3e_oaci_transcript_hash(hdr39, aad, rx_pub1600, hw_psk_pk65, out_entry1673[8..<40], out_entry1673[40..<1608], out_entry1673[1608..<1673], th[..]);
+  if !oa3e_oaci_combine_master(th[..], pq_ss[..], x_ss[..], z_hw[..], true, ss_master[..]) { return bad; } // mutant: equivalent // inputs fixed-size and non-zero P-256 x-coord
+  return oa3e_oaci_derive_subkeys(ss_master[..]);
+}
+
+// Provider-side OA3E_FLAG_HW_PSK (0x0004) decapsulation for suite 0x0202 using hardware-computed z_hw32.
+oa3e_hw_psk_decap_1024 :: (
+  hdr39: [] u8,
+  aad: [] u8,
+  dk3200: [] u8,
+  hw_psk_pk65: [] u8,
+  z_hw32: [] u8,
+  entry1673: [] u8
+) -> Oa3eOaciSubkeys #effects(all) {
+  bad: Oa3eOaciSubkeys;
+  h := oa3e_decode_header(hdr39);
+  if !h.ok || h.suite_id != OA3E_SUITE_MLKEM1024_XCP || (h.flags & OA3E_FLAG_HW_PSK) == 0 {
+    return bad;
+  }
+  if dk3200.count != OA3E_KEM1024_DK_BYTES || entry1673.count != OA3E_HW_PSK_RECIPIENT_1024_BYTES {
+    return bad;
+  }
+  if !oa3e_p256_pk_valid(hw_psk_pk65) || !oa3e_p256_pk_valid(entry1673[1608..<1673]) {
+    return bad;
+  }
+  rx_pub: [OA3E_KEM1024_PUB_BYTES] u8;
+  expected_kid: [8] u8;
+  _ = x25519_public_from_secret(dk3200[0..<32], rx_pub[0..<32]); // mutant: equivalent // callee writes fixed 32 B; loop overwrites rx_pub[32..]
+  for i: 0..<MLKEM1024_EK_BYTES { rx_pub[32 + i] = dk3200[32 + 1536 + i]; }
+  _ = oa3e_recipient_kid(rx_pub[..], expected_kid[..]);
+  if cb_ct_equal(expected_kid[..], entry1673[0..<8]) != CB_MAX64 { return bad; }
+
+  x_ss: [32] u8; pq_ss: [32] u8; th: [32] u8; ss_master: [32] u8;
+  defer {
+    secure_zero(x_ss[..]); #assert crypto_zeroed(x_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(pq_ss[..]); #assert crypto_zeroed(pq_ss[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(ss_master[..]); #assert crypto_zeroed(ss_master[..]); // mutant: equivalent // erases dead stack master secret before return
+  }
+  if !x25519_ecdh(dk3200[0..<32], entry1673[8..<40], x_ss[..]) { return bad; }
+  if !mlkem1024_decaps_internal(dk3200[32..<OA3E_KEM1024_DK_BYTES], entry1673[40..<1608], pq_ss[..]) {
+    return bad;
+  }
+  _ = oa3e_oaci_transcript_hash(hdr39, aad, rx_pub[..], hw_psk_pk65, entry1673[8..<40], entry1673[40..<1608], entry1673[1608..<1673], th[..]);
+  if !oa3e_oaci_combine_master(th[..], pq_ss[..], x_ss[..], z_hw32, true, ss_master[..]) { return bad; }
+  return oa3e_oaci_derive_subkeys(ss_master[..]);
+}
+
+// RFC-002 §5.3: Deterministic OACI bucket padding validation (256 B, 1024 B, or power-of-2 >= 256 KiB).
+oa3e_oaci_bucket_valid :: (bucket: u32) -> bool #effects(all) {
+  if bucket == OA3E_OACI_PAD_BUCKET_256 || bucket == OA3E_OACI_PAD_BUCKET_1024 {
+    return true;
+  }
+  return bucket >= OA3E_OACI_PAD_BUCKET_256K &&
+         bucket <= OA3E_OACI_PAD_BUCKET_MAX &&
+         (bucket & (bucket - 1)) == 0; // mutant: equivalent // for bucket >= 256 KiB >= 4, (b & (b - 2)) == 0 iff b is a power of 2
+}
+
+oa3e_oaci_padded_len :: (real_len: int, bucket: u32) -> int #effects(all) {
+  if real_len < 0 || !oa3e_oaci_bucket_valid(bucket) { return -1; }
+  b := cast(int) bucket;
+  if real_len > CB_MAX_BYTES - OA3E_OACI_PAD_PREFIX_BYTES - b { return -1; }
+  need := real_len + OA3E_OACI_PAD_PREFIX_BYTES;
+  return ((need + b - 1) / b) * b;
+}
+
+// Encodes u32_be(real_len) || plaintext || zero_pad to the next multiple of `bucket`.
+oa3e_oaci_pad_chunk :: (pt: [] u8, bucket: u32, out: [] u8) -> int #export_c #effects(all) {
+  padded_len := oa3e_oaci_padded_len(pt.count, bucket);
+  if padded_len < 0 { return -1; } // mutant: equivalent // oa3e_oaci_padded_len returns -1 or >= 256, never 0
+  if out.count < padded_len { return -1; }
+  _ = cb_store_be32(out, 0, cast(u32) pt.count);
+  for i: 0..<pt.count { out[OA3E_OACI_PAD_PREFIX_BYTES + i] = pt[i]; }
+  for i: (OA3E_OACI_PAD_PREFIX_BYTES + pt.count)..<padded_len { out[i] = 0; }
+  return padded_len;
+}
+
+// Decodes deterministic OACI bucket padding fail-closed: rejects invalid bucket, non-multiple length,
+// out-of-bounds or non-minimal real_len, any non-zero padding byte, or undersized out_pt.
+oa3e_oaci_unpad_chunk :: (padded: [] u8, bucket: u32, out_pt: [] u8) -> int #export_c #effects(all) {
+  if !oa3e_oaci_bucket_valid(bucket) { return -1; }
+  b := cast(int) bucket;
+  if padded.count < b || (padded.count % b) != 0 { return -1; } // mutant: equivalent // fast precheck; real_len+4<=count and padded_len==count below independently require >= b and % b == 0
+  real_len_u32 := cb_load_be32(padded, 0).value;
+  if cast(u64) real_len_u32 + cast(u64) OA3E_OACI_PAD_PREFIX_BYTES > cast(u64) padded.count {
+    return -1;
+  }
+  real_len := cast(int) real_len_u32;
+  if oa3e_oaci_padded_len(real_len, bucket) != padded.count { return -1; }
+  pad_or: u8 = 0;
+  for i: (OA3E_OACI_PAD_PREFIX_BYTES + real_len)..<padded.count {
+    pad_or |= padded[i];
+  }
+  if pad_or != 0 || out_pt.count < real_len { return -1; }
+  for i: 0..<real_len { out_pt[i] = padded[OA3E_OACI_PAD_PREFIX_BYTES + i]; }
+  return real_len;
+}
+
+// RFC-002 §5.3: builds response chunk AAD "OACI_RESP_V1" || request_id || be64(k) || u8(is_final).
+oa3e_oaci_build_resp_aad :: (
+  request_id: [] u8,
+  chunk_idx: u64,
+  is_final: bool,
+  out_aad: [] u8
+) -> int #effects(all) {
+  if request_id.count == 0 || request_id.count > OA3E_OACI_MAX_REQUEST_ID_BYTES { return -1; }
+  total := 12 + request_id.count + 9;
+  if out_aad.count < total { return -1; }
+  lbl := "OACI_RESP_V1";
+  for i: 0..<12 { out_aad[i] = lbl[i]; }
+  for i: 0..<request_id.count { out_aad[12 + i] = request_id[i]; }
+  _ = cb_store_be64(out_aad, 12 + request_id.count, chunk_idx);
+  out_aad[12 + request_id.count + 8] = ifx is_final then cast(u8) 1 else cast(u8) 0;
+  return total;
+}
+
+// RFC-002 §5.3: seals a padded response chunk under K_resp with nonce N_resp_prefix || be64(k).
+oa3e_oaci_seal_resp_chunk :: (
+  k_resp32: [] u8,
+  n_resp_prefix16: [] u8,
+  request_id: [] u8,
+  chunk_idx: u64,
+  is_final: bool,
+  padded_pt: [] u8,
+  ct_out: [] u8
+) -> bool #export_c #effects(all) {
+  if k_resp32.count != 32 || n_resp_prefix16.count != OA3E_OACI_NONCE_PREFIX_BYTES ||
+     ct_out.count < padded_pt.count + OA3E_AEAD_TAG_BYTES {
+    return false;
+  }
+  aad_buf: [149] u8; // 12 + 128 + 9
+  aad_len := oa3e_oaci_build_resp_aad(request_id, chunk_idx, is_final, aad_buf[..]);
+  if aad_len < 0 { return false; } // mutant: equivalent // oa3e_oaci_build_resp_aad returns -1 or >= 22, never 0
+  nonce24: [24] u8;
+  for i: 0..<OA3E_OACI_NONCE_PREFIX_BYTES { nonce24[i] = n_resp_prefix16[i]; }
+  _ = cb_store_be64(nonce24[..], OA3E_OACI_NONCE_PREFIX_BYTES, chunk_idx);
+  return xcp_seal(k_resp32, nonce24[..], aad_buf[0..<aad_len], padded_pt, ct_out[0 ..< padded_pt.count + OA3E_AEAD_TAG_BYTES], false);
+}
+
+// RFC-002 §5.3: unseals a padded response chunk under K_resp with nonce N_resp_prefix || be64(k).
+oa3e_oaci_open_resp_chunk :: (
+  k_resp32: [] u8,
+  n_resp_prefix16: [] u8,
+  request_id: [] u8,
+  chunk_idx: u64,
+  is_final: bool,
+  ct: [] u8,
+  padded_pt_out: [] u8
+) -> bool #export_c #effects(all) {
+  if k_resp32.count != 32 || n_resp_prefix16.count != OA3E_OACI_NONCE_PREFIX_BYTES ||
+     ct.count < OA3E_AEAD_TAG_BYTES {
+    return false;
+  }
+  pt_len := ct.count - OA3E_AEAD_TAG_BYTES;
+  if padded_pt_out.count < pt_len { return false; }
+  aad_buf: [149] u8; // 12 + 128 + 9
+  aad_len := oa3e_oaci_build_resp_aad(request_id, chunk_idx, is_final, aad_buf[..]);
+  if aad_len < 0 { return false; } // mutant: equivalent // oa3e_oaci_build_resp_aad returns -1 or >= 22, never 0
+  nonce24: [24] u8;
+  for i: 0..<OA3E_OACI_NONCE_PREFIX_BYTES { nonce24[i] = n_resp_prefix16[i]; }
+  _ = cb_store_be64(nonce24[..], OA3E_OACI_NONCE_PREFIX_BYTES, chunk_idx);
+  return xcp_open(k_resp32, nonce24[..], aad_buf[0..<aad_len], ct, padded_pt_out[0..<pt_len], false);
+}
+
 // ---------------------------------------------------------------- checks
 
 #test "OA3E Header: 39-byte encode/decode, suite/chunk/flag/recipient admission bounds" {
@@ -839,6 +1357,12 @@ oa3e_verify_hybrid_87 :: (
   bad_h = h; bad_h.suite_id = OA3E_SUITE_MLKEM768_AESGCM; bad_h.chunk_size = OA3E_MAX_CHUNK_SIZE; #assert oa3e_encode_header(bad_h, raw[..]);
   bad_h = h; bad_h.suite_id = OA3E_SUITE_MLKEM768_AESGCM; bad_h.chunk_size = OA3E_MAX_CHUNK_SIZE + 1; #assert !oa3e_encode_header(bad_h, raw[..]);
   bad_h = h; bad_h.flags = 0x0004; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.flags = 0x0008; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.flags = OA3E_FLAG_EPOCH_DERIVED | OA3E_FLAG_HW_PSK; bad_h.n_recipients = 0; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.flags = OA3E_FLAG_HW_PSK; bad_h.n_recipients = 1; #assert oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.suite_id = OA3E_SUITE_MLKEM1024_XCP; bad_h.flags = OA3E_FLAG_HW_PSK; bad_h.n_recipients = 1; #assert oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.suite_id = OA3E_SUITE_MLKEM768_AESGCM; bad_h.flags = OA3E_FLAG_HW_PSK; bad_h.n_recipients = 1; #assert !oa3e_encode_header(bad_h, raw[..]);
+  bad_h = h; bad_h.flags = OA3E_FLAG_HW_PSK; bad_h.n_recipients = 2; #assert !oa3e_encode_header(bad_h, raw[..]);
   bad_h = h; bad_h.n_recipients = 1; #assert !oa3e_encode_header(bad_h, raw[..]);
   bad_h = h; bad_h.flags = OA3E_FLAG_PQ_SENDER_SIG; bad_h.n_recipients = 0; #assert !oa3e_encode_header(bad_h, raw[..]);
   bad_h = h; bad_h.flags = OA3E_FLAG_PQ_SENDER_SIG; bad_h.n_recipients = OA3E_MAX_RECIPIENTS; #assert oa3e_encode_header(bad_h, raw[..]);
@@ -1349,4 +1873,654 @@ oa3e_verify_hybrid_87 :: (
   #assert oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], dig[..], ed_sig[..], sig87[..]);
   ed_sig[0] ^= 1; #assert !oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], dig[..], ed_sig[..], sig87[..]); ed_sig[0] ^= 1;
   sig87[10] ^= 1; #assert !oa3e_verify_hybrid_87(ws[..], ed_pk[..], pk87[..], dig[..], ed_sig[..], sig87[..]); sig87[10] ^= 1;
+}
+
+#test "OACI v1: BLAKE3 multi-block keyed & derive_key KATs" #steps 50000000 {
+  // Official BLAKE3-Keyed & BLAKE3-DeriveKey test vectors
+  b3k: [32] u8; elv := "whats the Elvish word for friend";
+  for i: 0..<32 { b3k[i] = elv[i]; }
+  seq: [1025] u8; for i: 0..<1025 { seq[i] = cast,trunc(u8) (i % 251); }
+  out32: [32] u8; out_ref: [32] u8;
+  cv7: [7] u32; cv8: [8] u32; for i: 0..<8 { cv8[i] = BLAKE3_IV[i]; }
+
+  // Bounds checks for chunk_flagged, keyed_chunk, derive_key
+  #assert !oa3e_blake3_chunk_flagged(cv7[..], seq[0..<3], 0, out32[..]);
+  #assert !oa3e_blake3_chunk_flagged(cv8[..], seq[0..<1025], 0, out32[..]);
+  #assert !oa3e_blake3_chunk_flagged(cv8[..], seq[0..<3], 0, out32[0..<31]);
+  #assert oa3e_blake3_chunk_flagged(cv8[..], seq[0..<1024], 0, out32[..]);
+  #assert blake3_hash(seq[0..<1024], out_ref[..]);
+  #assert cb_ct_equal(out32[..], out_ref[..]) == CB_MAX64;
+  // Empty message path in chunk_flagged & keyed_chunk
+  #assert oa3e_blake3_keyed_chunk(b3k[..], seq[0..<0], out32[..]);
+  exp_keyed_empty := [32] u8.[
+    0x92, 0xb2, 0xb7, 0x56, 0x04, 0xed, 0x3c, 0x76, 0x1f, 0x9d, 0x6f, 0x62, 0x39, 0x2c, 0x8a, 0x92,
+    0x27, 0xad, 0x0e, 0xa3, 0xf0, 0x95, 0x73, 0xe7, 0x83, 0xf1, 0x49, 0x8a, 0x4e, 0xd6, 0x0d, 0x26
+  ];
+  #assert cb_ct_equal(out32[..], exp_keyed_empty[..]) == CB_MAX64;
+  #assert !oa3e_blake3_keyed_chunk(b3k[0..<31], seq[0..<3], out32[..]);
+  // 64 B and 65 B multi-block keyed check (matches official BLAKE3 keyed vector len=65)
+  #assert oa3e_blake3_keyed_chunk(b3k[..], seq[0..<64], out32[..]);
+  #assert oa3e_blake3_keyed_block(b3k[..], seq[0..<64], out_ref[..]);
+  #assert cb_ct_equal(out32[..], out_ref[..]) == CB_MAX64;
+  #assert oa3e_blake3_keyed_chunk(b3k[..], seq[0..<65], out32[..]);
+  exp_keyed_65 := [32] u8.[
+    0xc0, 0xa4, 0xed, 0xef, 0xa2, 0xd2, 0xac, 0xcb, 0x92, 0x77, 0xc3, 0x71, 0xac, 0x12, 0xfc, 0xdb,
+    0xb5, 0x29, 0x88, 0xa8, 0x6e, 0xdc, 0x54, 0xf0, 0x71, 0x6e, 0x15, 0x91, 0xb4, 0x32, 0x6e, 0x72
+  ];
+  #assert cb_ct_equal(out32[..], exp_keyed_65[..]) == CB_MAX64;
+
+  // Official BLAKE3 derive_key vector: ctx="BLAKE3 2019-12-27 16:29:52 test vectors context", ikm=[0,1,2]
+  #assert oa3e_blake3_derive_key("BLAKE3 2019-12-27 16:29:52 test vectors context", seq[0..<3], out32[..]);
+  exp_dk3 := [32] u8.[
+    0x44, 0x0a, 0xba, 0x35, 0xcb, 0x00, 0x6b, 0x61, 0xfc, 0x17, 0xc0, 0x52, 0x92, 0x55, 0xde, 0x43,
+    0x8e, 0xfc, 0x06, 0xa8, 0xc9, 0xeb, 0xf3, 0xf2, 0xdd, 0xac, 0x3b, 0x5a, 0x86, 0x70, 0x57, 0x97
+  ];
+  #assert cb_ct_equal(out32[..], exp_dk3[..]) == CB_MAX64;
+  #assert oa3e_blake3_derive_key("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", seq[0..<3], out32[..]);
+  #assert !oa3e_blake3_derive_key("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdefX", seq[0..<3], out32[..]);
+  #assert oa3e_blake3_derive_key_bytes(seq[0..<1024], seq[0..<3], out32[..]);
+  #assert !oa3e_blake3_derive_key_bytes(seq[0..<1025], seq[0..<3], out32[..]);
+}
+
+#test "OACI v1: P-256 public_from_secret & bounds" #steps 200000000 {
+  sk_2: [32] u8; sk_2[31] = 2;
+  pk_out: [65] u8;
+  g2_exp := [65] u8.[
+    0x04,
+    0x7c, 0xf2, 0x7b, 0x18, 0x8d, 0x03, 0x4f, 0x7e, 0x8a, 0x52, 0x38, 0x03, 0x04, 0xb5, 0x1a, 0xc3,
+    0xc0, 0x89, 0x69, 0xe2, 0x77, 0xf2, 0x1b, 0x35, 0xa6, 0x0b, 0x48, 0xfc, 0x47, 0x66, 0x99, 0x78,
+    0x07, 0x77, 0x55, 0x10, 0xdb, 0x8e, 0xd0, 0x40, 0x29, 0x3d, 0x9a, 0xc6, 0x9f, 0x74, 0x30, 0xdb,
+    0xba, 0x7d, 0xad, 0xe6, 0x3c, 0xe9, 0x82, 0x29, 0x9e, 0x04, 0xb7, 0x9d, 0x22, 0x78, 0x73, 0xd1
+  ];
+  zero_sk: [32] u8; n_sk: [32] u8; #assert p2_store(P2_N.m, n_sk[..]);
+  n_plus1_sk := n_sk; n_plus1_sk[31] += 1;
+  #assert !oa3e_p256_public_from_secret(sk_2[..], pk_out[0..<64]);
+  #assert !oa3e_p256_public_from_secret(zero_sk[..], pk_out[..]);
+  #assert !oa3e_p256_public_from_secret(n_sk[..], pk_out[..]);
+  #assert !oa3e_p256_public_from_secret(n_plus1_sk[..], pk_out[..]);
+  #assert !oa3e_p256_public_from_secret(sk_2[0..<31], pk_out[..]);
+  #assert oa3e_p256_public_from_secret(sk_2[..], pk_out[..]);
+  #assert cb_ct_equal(pk_out[..], g2_exp[..]) == CB_MAX64;
+}
+
+#test "OACI v1: P-256 ECDH KAT & bounds" #steps 200000000 {
+  eph_sk: [32] u8; for i: 0..<32 { eph_sk[i] = cast(u8) (0x61 + i); }
+  hw_pk := [65] u8.[
+    0x04, 0x0c, 0x7f, 0xcc, 0x32, 0x1c, 0x77, 0x11, 0x92, 0x03, 0xdb, 0xe7, 0x98, 0x64, 0x90, 0x7e,
+    0x4f, 0x0a, 0x01, 0x91, 0x77, 0x89, 0xde, 0xa2, 0xd4, 0x73, 0x15, 0x31, 0xa5, 0x2a, 0x22, 0xe2,
+    0xba, 0xc1, 0x76, 0x6d, 0x21, 0xe4, 0x61, 0x7d, 0x72, 0xfb, 0xbe, 0xf8, 0x7d, 0x6e, 0xdf, 0x2d,
+    0x8f, 0x80, 0xb5, 0x26, 0x95, 0x6e, 0x3c, 0x2c, 0x17, 0x01, 0xf1, 0x6b, 0x7f, 0x31, 0x15, 0x00,
+    0xc6
+  ];
+  exp_z := [32] u8.[
+    0x58, 0x3e, 0xe2, 0x06, 0x00, 0x71, 0x53, 0x47, 0xc3, 0xef, 0xff, 0x81, 0x36, 0xb2, 0xef, 0x28,
+    0x02, 0xf6, 0xa0, 0xf4, 0x93, 0xc2, 0x78, 0x90, 0x9e, 0x81, 0xf1, 0x07, 0x63, 0xe7, 0xb5, 0x55
+  ];
+  z_out: [32] u8; zero_sk: [32] u8; n_sk: [32] u8; #assert p2_store(P2_N.m, n_sk[..]);
+  n_plus1_sk := n_sk; n_plus1_sk[31] += 1;
+  bad_pk := hw_pk; bad_pk[64] ^= 1;
+  #assert !oa3e_p256_ecdh(eph_sk[..], hw_pk[..], z_out[0..<31]);
+  #assert !oa3e_p256_ecdh(eph_sk[..], bad_pk[..], z_out[..]);
+  #assert !oa3e_p256_ecdh(zero_sk[..], hw_pk[..], z_out[..]);
+  #assert !oa3e_p256_ecdh(n_sk[..], hw_pk[..], z_out[..]);
+  #assert !oa3e_p256_ecdh(n_plus1_sk[..], hw_pk[..], z_out[..]);
+  #assert oa3e_p256_ecdh(eph_sk[..], hw_pk[..], z_out[..]);
+  #assert cb_ct_equal(z_out[..], exp_z[..]) == CB_MAX64;
+}
+
+#test "OACI v1: Fast Bounds, Transcript Hash, Master Combiner & Subkey Derivation" #steps 200000000 {
+  // Fast zero-ML-KEM, zero-P256-mul test covering all bounds & exact formula checks
+  // Precomputed valid P-256 uncompressed SEC1 points (G and 2G)
+  g_pk := [65] u8.[
+    0x04,
+    0x6b, 0x17, 0xd1, 0xf2, 0xe1, 0x2c, 0x42, 0x47, 0xf8, 0xbc, 0xe6, 0xe5, 0x63, 0xa4, 0x40, 0xf2,
+    0x77, 0x03, 0x7d, 0x81, 0x2d, 0xeb, 0x33, 0xa0, 0xf4, 0xa1, 0x39, 0x45, 0xd8, 0x98, 0xc2, 0x96,
+    0x4f, 0xe3, 0x42, 0xe2, 0xfe, 0x1a, 0x7f, 0x9b, 0x8e, 0xe7, 0xeb, 0x4a, 0x7c, 0x0f, 0x9e, 0x16,
+    0x2b, 0xce, 0x33, 0x57, 0x6b, 0x31, 0x5e, 0xce, 0xcb, 0xb6, 0x40, 0x68, 0x37, 0xbf, 0x51, 0xf5
+  ];
+  g2_pk := [65] u8.[
+    0x04,
+    0x7c, 0xf2, 0x7b, 0x18, 0x8d, 0x03, 0x4f, 0x7e, 0x8a, 0x52, 0x38, 0x03, 0x04, 0xb5, 0x1a, 0xc3,
+    0xc0, 0x89, 0x69, 0xe2, 0x77, 0xf2, 0x1b, 0x35, 0xa6, 0x0b, 0x48, 0xfc, 0x47, 0x66, 0x99, 0x78,
+    0x07, 0x77, 0x55, 0x10, 0xdb, 0x8e, 0xd0, 0x40, 0x29, 0x3d, 0x9a, 0xc6, 0x9f, 0x74, 0x30, 0xdb,
+    0xba, 0x7d, 0xad, 0xe6, 0x3c, 0xe9, 0x82, 0x29, 0x9e, 0x04, 0xb7, 0x9d, 0x22, 0x78, 0x73, 0xd1
+  ];
+  bad_pk := g_pk; bad_pk[64] ^= 1;
+  #assert oa3e_p256_pk_valid(g_pk[..]) && oa3e_p256_pk_valid(g2_pk[..]);
+  #assert !oa3e_p256_pk_valid(g_pk[0..<0]) && !oa3e_p256_pk_valid(g_pk[0..<64]) && !oa3e_p256_pk_valid(g_pk[0..<33]);
+  bad_pref := g_pk; bad_pref[0] = 2; #assert !oa3e_p256_pk_valid(bad_pref[..]);
+  #assert !oa3e_p256_pk_valid(bad_pk[..]);
+  zero_pk: [65] u8; zero_pk[0] = 4; #assert !oa3e_p256_pk_valid(zero_pk[..]);
+
+  aad_str := "{\"v\":\"openagents.oaci.v1\"}";
+  aad: [26] u8; for i: 0..<26 { aad[i] = aad_str[i]; }
+  empty: [1] u8;
+
+  h768: Oa3eHeader;
+  h768.suite_id = OA3E_SUITE_MLKEM768_XCP; h768.epoch_id = 1;
+  h768.chunk_size = OA3E_XCP_MAX_CHUNK; h768.flags = OA3E_FLAG_HW_PSK; h768.n_recipients = 1;
+  hdr768: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h768, hdr768[..]);
+  h768_t1 := h768; h768_t1.flags = 0; hdr768_t1: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h768_t1, hdr768_t1[..]);
+  h1024 := h768; h1024.suite_id = OA3E_SUITE_MLKEM1024_XCP; hdr1024: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h1024, hdr1024[..]);
+  h1024_t1 := h1024; h1024_t1.flags = 0; hdr1024_t1: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h1024_t1, hdr1024_t1[..]);
+
+  pub768: [OA3E_KEM768_PUB_BYTES] u8; dk768: [OA3E_KEM768_DK_BYTES] u8; ent768: [OA3E_HW_PSK_RECIPIENT_768_BYTES] u8;
+  pub1024: [OA3E_KEM1024_PUB_BYTES] u8; dk1024: [OA3E_KEM1024_DK_BYTES] u8; ent1024: [OA3E_HW_PSK_RECIPIENT_1024_BYTES] u8;
+  eph64: [64] u8; sk32: [32] u8; sk32[31] = 7;
+  for i: 0..<OA3E_KEM768_PUB_BYTES { pub768[i] = cast,trunc(u8) (i + 1); }
+  for i: 0..<OA3E_KEM1024_PUB_BYTES { pub1024[i] = cast,trunc(u8) (i + 2); }
+  for i: 0..<40 { ent768[i] = cast,trunc(u8) (i + 3); ent1024[i] = cast,trunc(u8) (i + 4); }
+  for i: 0..<65 { ent768[1128 + i] = g2_pk[i]; ent1024[1608 + i] = g2_pk[i]; }
+
+  // Exact transcript_hash formula check against independent SHA3-256 sponge
+  th_got: [32] u8; th_ref: [32] u8;
+  #assert oa3e_oaci_transcript_hash(hdr768[..], aad[..], pub768[..], g_pk[..], ent768[8..<40], ent768[40..<1128], g2_pk[..], th_got[..]);
+  sp: [1] Sha3Sponge; len_b: [8] u8; nul := [1] u8.[0];
+  #assert cb_store_be64(len_b[..], 0, 26);
+  #assert sha3_256_init(sp[..]);
+  #assert sha3_absorb_str(sp[..], "openagents.oaci.th.v1");
+  #assert sha3_absorb(sp[..], nul[..]);
+  #assert sha3_absorb(sp[..], hdr768[..]);
+  #assert sha3_absorb(sp[..], len_b[..]);
+  #assert sha3_absorb(sp[..], aad[..]);
+  #assert sha3_absorb(sp[..], pub768[..]);
+  #assert sha3_absorb(sp[..], g_pk[..]);
+  #assert sha3_absorb(sp[..], ent768[8..<40]);
+  #assert sha3_absorb(sp[..], ent768[40..<1128]);
+  #assert sha3_absorb(sp[..], g2_pk[..]);
+  #assert sha3_final(sp[..], th_ref[..]);
+  #assert cb_ct_equal(th_got[..], th_ref[..]) == CB_MAX64;
+
+  // Non-HW-PSK transcript_hash + combine_master + derive_subkeys exact checks
+  th_t1: [32] u8;
+  #assert oa3e_oaci_transcript_hash(hdr768_t1[..], aad[..], pub768[..], empty[0..<0], ent768[8..<40], ent768[40..<1128], empty[0..<0], th_t1[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr768_t1[..], aad[..], pub768[..], g_pk[..], ent768[8..<40], ent768[40..<1128], empty[0..<0], th_t1[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr768_t1[..], aad[..], pub768[..], empty[0..<0], ent768[8..<40], ent768[40..<1128], g2_pk[..], th_t1[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr768[0..<38], aad[..], pub768[..], g_pk[..], ent768[8..<40], ent768[40..<1128], g2_pk[..], th_got[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr768[..], aad[..], pub768[..], g_pk[..], ent768[8..<39], ent768[40..<1128], g2_pk[..], th_got[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr768[..], aad[..], pub768[..], g_pk[..], ent768[8..<40], ent768[40..<1128], g2_pk[..], th_got[0..<31]);
+  #assert !oa3e_oaci_transcript_hash(hdr768[..], aad[..], pub768[..], bad_pk[..], ent768[8..<40], ent768[40..<1128], g2_pk[..], th_got[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr768[..], aad[..], pub768[..], g_pk[..], ent768[8..<40], ent768[40..<1128], bad_pk[..], th_got[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr768[..], aad[..], pub768[0..<1215], g_pk[..], ent768[8..<40], ent768[40..<1128], g2_pk[..], th_got[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr768[..], aad[..], pub768[..], g_pk[..], ent768[8..<40], ent768[40..<1127], g2_pk[..], th_got[..]);
+  #assert oa3e_oaci_transcript_hash(hdr1024[..], aad[..], pub1024[..], g_pk[..], ent1024[8..<40], ent1024[40..<1608], g2_pk[..], th_got[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr1024[..], aad[..], pub1024[0..<1599], g_pk[..], ent1024[8..<40], ent1024[40..<1608], g2_pk[..], th_got[..]);
+  #assert !oa3e_oaci_transcript_hash(hdr1024[..], aad[..], pub1024[..], g_pk[..], ent1024[8..<40], ent1024[40..<1607], g2_pk[..], th_got[..]);
+
+  pq_s: [32] u8; x_s: [32] u8; z_s: [32] u8; zero32: [32] u8;
+  for i: 0..<32 { pq_s[i] = cast(u8) (0x10 + i); x_s[i] = cast(u8) (0x40 + i); z_s[i] = cast(u8) (0x80 + i); }
+  ss_got: [32] u8; ss_ref: [32] u8; comb_in: [119] u8; clbl := "openagents.oaci.comb.v1";
+  for i: 0..<23 { comb_in[i] = clbl[i]; }
+  for i: 0..<32 { comb_in[23 + i] = pq_s[i]; comb_in[55 + i] = x_s[i]; comb_in[87 + i] = z_s[i]; }
+  #assert oa3e_oaci_combine_master(th_ref[..], pq_s[..], x_s[..], z_s[..], true, ss_got[..]);
+  #assert oa3e_blake3_keyed_chunk(th_ref[..], comb_in[..], ss_ref[..]);
+  #assert cb_ct_equal(ss_got[..], ss_ref[..]) == CB_MAX64;
+  #assert oa3e_oaci_combine_master(th_t1[..], pq_s[..], x_s[..], empty[0..<0], false, ss_got[..]);
+  #assert oa3e_blake3_keyed_chunk(th_t1[..], comb_in[0..<87], ss_ref[..]);
+  #assert cb_ct_equal(ss_got[..], ss_ref[..]) == CB_MAX64;
+  #assert !oa3e_oaci_combine_master(th_t1[..], pq_s[..], x_s[..], z_s[..], false, ss_got[..]);
+  #assert !oa3e_oaci_combine_master(th_ref[0..<31], pq_s[..], x_s[..], z_s[..], true, ss_got[..]);
+  #assert !oa3e_oaci_combine_master(th_ref[..], pq_s[0..<31], x_s[..], z_s[..], true, ss_got[..]);
+  #assert !oa3e_oaci_combine_master(th_ref[..], pq_s[..], x_s[0..<31], z_s[..], true, ss_got[..]);
+  #assert !oa3e_oaci_combine_master(th_ref[..], pq_s[..], x_s[..], z_s[0..<31], true, ss_got[..]);
+  #assert !oa3e_oaci_combine_master(th_ref[..], pq_s[..], x_s[..], zero32[..], true, ss_got[..]);
+  #assert !oa3e_oaci_combine_master(th_ref[..], pq_s[..], x_s[..], z_s[..], true, ss_got[0..<31]);
+
+  sks := oa3e_oaci_derive_subkeys(ss_got[..]);
+  #assert sks.ok;
+  k_ref: [32] u8;
+  #assert oa3e_blake3_derive_key("openagents.oaci.req.v1", ss_got[..], k_ref[..]);
+  #assert cb_ct_equal(sks.k_req[..], k_ref[..]) == CB_MAX64;
+  #assert oa3e_blake3_derive_key("openagents.oaci.resp.v1", ss_got[..], k_ref[..]);
+  #assert cb_ct_equal(sks.k_resp[..], k_ref[..]) == CB_MAX64;
+  #assert oa3e_blake3_derive_key("openagents.oaci.commit.v1", ss_got[..], k_ref[..]);
+  #assert cb_ct_equal(sks.k_commit[..], k_ref[..]) == CB_MAX64;
+  #assert oa3e_blake3_derive_key("openagents.oaci.resp-nonce.v1", ss_got[..], k_ref[..]);
+  #assert cb_ct_equal(sks.n_resp_prefix[..], k_ref[0..<16]) == CB_MAX64;
+  #assert !oa3e_oaci_derive_subkeys(ss_got[0..<31]).ok;
+
+  // Fast encap/decap bounds checks without running ML-KEM or P-256 mul
+  #assert !oa3e_hw_psk_encap_768(hdr768[0..<38], aad[..], pub768[..], g_pk[..], eph64[..], sk32[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_encap_768(hdr1024[..], aad[..], pub768[..], g_pk[..], eph64[..], sk32[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_encap_768(hdr768_t1[..], aad[..], pub768[..], g_pk[..], eph64[..], sk32[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_encap_768(hdr768[..], aad[..], pub768[0..<1215], g_pk[..], eph64[..], sk32[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_encap_768(hdr768[..], aad[..], pub768[..], g_pk[..], eph64[0..<63], sk32[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_encap_768(hdr768[..], aad[..], pub768[..], g_pk[..], eph64[..], sk32[..], ent768[0..<1192]).ok;
+  #assert !oa3e_hw_psk_encap_768(hdr768[..], aad[..], pub768[..], bad_pk[..], eph64[..], sk32[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_decap_768(hdr768[0..<38], aad[..], dk768[..], g_pk[..], z_s[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_decap_768(hdr1024[..], aad[..], dk768[..], g_pk[..], z_s[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_decap_768(hdr768_t1[..], aad[..], dk768[..], g_pk[..], z_s[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[0..<OA3E_KEM768_DK_BYTES - 1], g_pk[..], z_s[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], g_pk[..], z_s[..], ent768[0..<1192]).ok;
+  #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], bad_pk[..], z_s[..], ent768[..]).ok;
+  t768 := ent768; t768[1192] ^= 1;
+  #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], g_pk[..], z_s[..], t768[..]).ok;
+
+  #assert !oa3e_hw_psk_encap_1024(hdr1024[0..<38], aad[..], pub1024[..], g_pk[..], eph64[..], sk32[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_encap_1024(hdr768[..], aad[..], pub1024[..], g_pk[..], eph64[..], sk32[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_encap_1024(hdr1024_t1[..], aad[..], pub1024[..], g_pk[..], eph64[..], sk32[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_encap_1024(hdr1024[..], aad[..], pub1024[0..<1599], g_pk[..], eph64[..], sk32[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_encap_1024(hdr1024[..], aad[..], pub1024[..], g_pk[..], eph64[0..<63], sk32[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_encap_1024(hdr1024[..], aad[..], pub1024[..], g_pk[..], eph64[..], sk32[..], ent1024[0..<1672]).ok;
+  #assert !oa3e_hw_psk_encap_1024(hdr1024[..], aad[..], pub1024[..], bad_pk[..], eph64[..], sk32[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[0..<38], aad[..], dk1024[..], g_pk[..], z_s[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_decap_1024(hdr768[..], aad[..], dk1024[..], g_pk[..], z_s[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024_t1[..], aad[..], dk1024[..], g_pk[..], z_s[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[0..<OA3E_KEM1024_DK_BYTES - 1], g_pk[..], z_s[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], g_pk[..], z_s[..], ent1024[0..<1672]).ok;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], bad_pk[..], z_s[..], ent1024[..]).ok;
+  t1024 := ent1024; t1024[1672] ^= 1;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], g_pk[..], z_s[..], t1024[..]).ok;
+}
+
+#test "OACI v1: HW-PSK (0x0004) Suite 0x0201 Encap KAT & Error Paths" #steps 500000000 {
+  seed96: [96] u8; eph64: [64] u8; eph_p256_sk: [32] u8;
+  for i: 0..<96 { seed96[i] = cast,trunc(u8) (i * 19 + 0x1F); }
+  for i: 0..<64 { eph64[i] = cast,trunc(u8) (i * 29 + 13); }
+  for i: 0..<32 { eph_p256_sk[i] = cast(u8) (0x61 + i); }
+  hw_pk := [65] u8.[
+    0x04, 0x0c, 0x7f, 0xcc, 0x32, 0x1c, 0x77, 0x11, 0x92, 0x03, 0xdb, 0xe7, 0x98, 0x64, 0x90, 0x7e,
+    0x4f, 0x0a, 0x01, 0x91, 0x77, 0x89, 0xde, 0xa2, 0xd4, 0x73, 0x15, 0x31, 0xa5, 0x2a, 0x22, 0xe2,
+    0xba, 0xc1, 0x76, 0x6d, 0x21, 0xe4, 0x61, 0x7d, 0x72, 0xfb, 0xbe, 0xf8, 0x7d, 0x6e, 0xdf, 0x2d,
+    0x8f, 0x80, 0xb5, 0x26, 0x95, 0x6e, 0x3c, 0x2c, 0x17, 0x01, 0xf1, 0x6b, 0x7f, 0x31, 0x15, 0x00,
+    0xc6
+  ];
+  eph_pk_exp := [65] u8.[
+    0x04, 0xbd, 0x57, 0x14, 0xb9, 0xc2, 0x04, 0x00, 0x41, 0x1f, 0x1e, 0x51, 0xdb, 0xff, 0x63, 0x64,
+    0x7f, 0x05, 0xd1, 0xd7, 0x0b, 0x55, 0xfc, 0x20, 0x0c, 0x6c, 0xad, 0x10, 0xc2, 0xf4, 0x61, 0x4d,
+    0xc1, 0xe5, 0x04, 0x85, 0x62, 0xf7, 0x31, 0xf5, 0x45, 0x73, 0xc0, 0x42, 0x24, 0xd9, 0x73, 0xa9,
+    0x16, 0xa5, 0x9f, 0x52, 0x6a, 0x82, 0x68, 0x07, 0x6f, 0xc1, 0xcf, 0xa9, 0x2a, 0x5f, 0x14, 0x3f,
+    0x19
+  ];
+  aad_str := "{\"v\":\"openagents.oaci.v1\"}";
+  aad: [26] u8; for i: 0..<26 { aad[i] = aad_str[i]; }
+
+  h768: Oa3eHeader;
+  h768.suite_id = OA3E_SUITE_MLKEM768_XCP; h768.epoch_id = 1;
+  for i: 0..<16 { h768.object_id[i] = cast(u8) (0xA0 + i); }
+  h768.chunk_size = OA3E_XCP_MAX_CHUNK; h768.flags = OA3E_FLAG_HW_PSK; h768.n_recipients = 1;
+  hdr768: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h768, hdr768[..]);
+
+  pub768: [OA3E_KEM768_PUB_BYTES] u8; dk768: [OA3E_KEM768_DK_BYTES] u8; ent768: [OA3E_HW_PSK_RECIPIENT_768_BYTES] u8;
+  #assert oa3e_kem768_keygen(seed96[..], pub768[..], dk768[..]);
+
+  sub_c := oa3e_hw_psk_encap_768(hdr768[..], aad[..], pub768[..], hw_pk[..], eph64[..], eph_p256_sk[..], ent768[..]);
+  #assert sub_c.ok;
+  #assert cb_ct_equal(ent768[1128..<1193], eph_pk_exp[..]) == CB_MAX64;
+
+  exp_kreq := [32] u8.[
+    0xf8, 0x7c, 0x29, 0x9c, 0xa4, 0xbd, 0xa3, 0x73, 0xd7, 0xb8, 0x58, 0x5b, 0x5a, 0x4a, 0x25, 0x13,
+    0x49, 0x19, 0x94, 0xf7, 0xab, 0xca, 0x25, 0x8c, 0x29, 0x6b, 0xcd, 0x69, 0xe9, 0xe3, 0xec, 0x1c
+  ];
+  exp_kresp := [32] u8.[
+    0x49, 0x3d, 0xf9, 0x14, 0x9d, 0xdd, 0xa6, 0x11, 0x6a, 0xf6, 0xa3, 0xd6, 0x67, 0xc3, 0x79, 0x95,
+    0x95, 0xdd, 0x83, 0x5e, 0x24, 0x4d, 0x90, 0xb2, 0x59, 0xb3, 0xfc, 0x08, 0x91, 0x45, 0xa5, 0x03
+  ];
+  exp_kcommit := [32] u8.[
+    0x02, 0x1c, 0x88, 0x48, 0xd5, 0xe4, 0x2a, 0x3c, 0x31, 0xa3, 0x89, 0xc6, 0xc8, 0xa6, 0x92, 0x1f,
+    0xb5, 0xc4, 0xf1, 0xf7, 0x2b, 0xa1, 0x8c, 0x06, 0x82, 0x92, 0x9c, 0x24, 0xcb, 0x5d, 0x08, 0x2c
+  ];
+  exp_npref := [16] u8.[
+    0xac, 0x4b, 0x47, 0x7b, 0x08, 0x76, 0xac, 0x15, 0xaf, 0xb2, 0xc6, 0x12, 0x21, 0xf3, 0xbd, 0xa5
+  ];
+  exp_commit := [32] u8.[
+    0xc0, 0x6a, 0xa2, 0xfd, 0x9e, 0x72, 0xe9, 0xf8, 0x90, 0x55, 0xd1, 0x56, 0xc6, 0x81, 0x35, 0xb7,
+    0x79, 0x0b, 0xde, 0xce, 0xff, 0x1b, 0x87, 0x30, 0x2f, 0xec, 0xc8, 0xb3, 0xda, 0xa4, 0x85, 0xc3
+  ];
+  #assert cb_ct_equal(sub_c.k_req[..], exp_kreq[..]) == CB_MAX64;
+  #assert cb_ct_equal(sub_c.k_resp[..], exp_kresp[..]) == CB_MAX64;
+  #assert cb_ct_equal(sub_c.k_commit[..], exp_kcommit[..]) == CB_MAX64;
+  #assert cb_ct_equal(sub_c.n_resp_prefix[..], exp_npref[..]) == CB_MAX64;
+  hdr_hash: [32] u8; commit_tag: [32] u8;
+  #assert oa3e_header_hash(hdr768[..], ent768[..], hdr_hash[..]);
+  #assert oa3e_commit_tag(sub_c.k_commit[..], hdr_hash[..], commit_tag[..]);
+  #assert cb_ct_equal(commit_tag[..], exp_commit[..]) == CB_MAX64;
+
+  // Fast encap refusal paths (0 extra P-256 muls on valid code; uses real valid pub768 so header-gate mutants cannot hide behind ML-KEM failure)
+  h768_t1 := h768; h768_t1.flags = 0; hdr768_t1: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h768_t1, hdr768_t1[..]);
+  h1024 := h768; h1024.suite_id = OA3E_SUITE_MLKEM1024_XCP; hdr1024: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h1024, hdr1024[..]);
+  zero32: [32] u8; t768: [OA3E_HW_PSK_RECIPIENT_768_BYTES] u8;
+  #assert !oa3e_hw_psk_encap_768(hdr768_t1[..], aad[..], pub768[..], hw_pk[..], eph64[..], eph_p256_sk[..], t768[..]).ok;
+  #assert !oa3e_hw_psk_encap_768(hdr1024[..], aad[..], pub768[..], hw_pk[..], eph64[..], eph_p256_sk[..], t768[..]).ok;
+  bad_pub := pub768; for i: 0..<32 { bad_pub[i] = 0; }
+  #assert !oa3e_hw_psk_encap_768(hdr768[..], aad[..], bad_pub[..], hw_pk[..], eph64[..], eph_p256_sk[..], t768[..]).ok;
+  bad_pub = pub768; for i: 32..<64 { bad_pub[i] = 0xFF; }
+  #assert !oa3e_hw_psk_encap_768(hdr768[..], aad[..], bad_pub[..], hw_pk[..], eph64[..], eph_p256_sk[..], t768[..]).ok;
+  #assert !oa3e_hw_psk_encap_768(hdr768[..], aad[..], pub768[..], hw_pk[..], eph64[..], zero32[..], t768[..]).ok;
+}
+
+#test "OACI v1: HW-PSK (0x0004) Suite 0x0201 Decap KAT & Tamper Rejection" #steps 500000000 {
+  // Zero P-256 scalar muls: builds exact wire ent768 with precomputed eph_p256_pk + z_hw
+  seed96: [96] u8; eph64: [64] u8;
+  for i: 0..<96 { seed96[i] = cast,trunc(u8) (i * 19 + 0x1F); }
+  for i: 0..<64 { eph64[i] = cast,trunc(u8) (i * 29 + 13); }
+  hw_pk := [65] u8.[
+    0x04, 0x0c, 0x7f, 0xcc, 0x32, 0x1c, 0x77, 0x11, 0x92, 0x03, 0xdb, 0xe7, 0x98, 0x64, 0x90, 0x7e,
+    0x4f, 0x0a, 0x01, 0x91, 0x77, 0x89, 0xde, 0xa2, 0xd4, 0x73, 0x15, 0x31, 0xa5, 0x2a, 0x22, 0xe2,
+    0xba, 0xc1, 0x76, 0x6d, 0x21, 0xe4, 0x61, 0x7d, 0x72, 0xfb, 0xbe, 0xf8, 0x7d, 0x6e, 0xdf, 0x2d,
+    0x8f, 0x80, 0xb5, 0x26, 0x95, 0x6e, 0x3c, 0x2c, 0x17, 0x01, 0xf1, 0x6b, 0x7f, 0x31, 0x15, 0x00,
+    0xc6
+  ];
+  eph_p256_pk := [65] u8.[
+    0x04, 0xbd, 0x57, 0x14, 0xb9, 0xc2, 0x04, 0x00, 0x41, 0x1f, 0x1e, 0x51, 0xdb, 0xff, 0x63, 0x64,
+    0x7f, 0x05, 0xd1, 0xd7, 0x0b, 0x55, 0xfc, 0x20, 0x0c, 0x6c, 0xad, 0x10, 0xc2, 0xf4, 0x61, 0x4d,
+    0xc1, 0xe5, 0x04, 0x85, 0x62, 0xf7, 0x31, 0xf5, 0x45, 0x73, 0xc0, 0x42, 0x24, 0xd9, 0x73, 0xa9,
+    0x16, 0xa5, 0x9f, 0x52, 0x6a, 0x82, 0x68, 0x07, 0x6f, 0xc1, 0xcf, 0xa9, 0x2a, 0x5f, 0x14, 0x3f,
+    0x19
+  ];
+  z_hw := [32] u8.[
+    0x58, 0x3e, 0xe2, 0x06, 0x00, 0x71, 0x53, 0x47, 0xc3, 0xef, 0xff, 0x81, 0x36, 0xb2, 0xef, 0x28,
+    0x02, 0xf6, 0xa0, 0xf4, 0x93, 0xc2, 0x78, 0x90, 0x9e, 0x81, 0xf1, 0x07, 0x63, 0xe7, 0xb5, 0x55
+  ];
+  aad_str := "{\"v\":\"openagents.oaci.v1\"}";
+  aad: [26] u8; for i: 0..<26 { aad[i] = aad_str[i]; }
+
+  h768: Oa3eHeader;
+  h768.suite_id = OA3E_SUITE_MLKEM768_XCP; h768.epoch_id = 1;
+  for i: 0..<16 { h768.object_id[i] = cast(u8) (0xA0 + i); }
+  h768.chunk_size = OA3E_XCP_MAX_CHUNK; h768.flags = OA3E_FLAG_HW_PSK; h768.n_recipients = 1;
+  hdr768: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h768, hdr768[..]);
+
+  pub768: [OA3E_KEM768_PUB_BYTES] u8; dk768: [OA3E_KEM768_DK_BYTES] u8;
+  ent768: [OA3E_HW_PSK_RECIPIENT_768_BYTES] u8; pq_tmp: [32] u8;
+  #assert oa3e_kem768_keygen(seed96[..], pub768[..], dk768[..]);
+  #assert oa3e_recipient_kid(pub768[..], ent768[0..<8]);
+  #assert x25519_public_from_secret(eph64[0..<32], ent768[8..<40]);
+  #assert mlkem768_encaps_internal(pub768[32..<OA3E_KEM768_PUB_BYTES], eph64[32..<64], ent768[40..<1128], pq_tmp[..]);
+  for i: 0..<65 { ent768[1128 + i] = eph_p256_pk[i]; }
+
+  sub_s := oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], hw_pk[..], z_hw[..], ent768[..]);
+  #assert sub_s.ok;
+  exp_kreq := [32] u8.[
+    0xf8, 0x7c, 0x29, 0x9c, 0xa4, 0xbd, 0xa3, 0x73, 0xd7, 0xb8, 0x58, 0x5b, 0x5a, 0x4a, 0x25, 0x13,
+    0x49, 0x19, 0x94, 0xf7, 0xab, 0xca, 0x25, 0x8c, 0x29, 0x6b, 0xcd, 0x69, 0xe9, 0xe3, 0xec, 0x1c
+  ];
+  exp_commit := [32] u8.[
+    0xc0, 0x6a, 0xa2, 0xfd, 0x9e, 0x72, 0xe9, 0xf8, 0x90, 0x55, 0xd1, 0x56, 0xc6, 0x81, 0x35, 0xb7,
+    0x79, 0x0b, 0xde, 0xce, 0xff, 0x1b, 0x87, 0x30, 0x2f, 0xec, 0xc8, 0xb3, 0xda, 0xa4, 0x85, 0xc3
+  ];
+  #assert cb_ct_equal(sub_s.k_req[..], exp_kreq[..]) == CB_MAX64;
+  hdr_hash: [32] u8; #assert oa3e_header_hash(hdr768[..], ent768[..], hdr_hash[..]);
+  #assert oa3e_verify_commit_tag(sub_s.k_commit[..], hdr_hash[..], exp_commit[..]);
+
+  // Header-flag, suite-mismatch, invalid P-256 key, wrong z_hw, zero z_hw, tampered kid, zero x25519, swapped eph_p256_pk, corrupted dk fail closed
+  h768_t1 := h768; h768_t1.flags = 0; hdr768_t1: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h768_t1, hdr768_t1[..]);
+  h1024 := h768; h1024.suite_id = OA3E_SUITE_MLKEM1024_XCP; hdr1024: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h1024, hdr1024[..]);
+  #assert !oa3e_hw_psk_decap_768(hdr768_t1[..], aad[..], dk768[..], hw_pk[..], z_hw[..], ent768[..]).ok;
+  #assert !oa3e_hw_psk_decap_768(hdr1024[..], aad[..], dk768[..], hw_pk[..], z_hw[..], ent768[..]).ok;
+  bad_hw_pk := hw_pk; bad_hw_pk[64] ^= 1;
+  #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], bad_hw_pk[..], z_hw[..], ent768[..]).ok;
+  t768_badpk := ent768; t768_badpk[1192] ^= 1;
+  #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], hw_pk[..], z_hw[..], t768_badpk[..]).ok;
+  bad_z := z_hw; bad_z[0] ^= 1;
+  sub_badz := oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], hw_pk[..], bad_z[..], ent768[..]);
+  #assert sub_badz.ok && !oa3e_verify_commit_tag(sub_badz.k_commit[..], hdr_hash[..], exp_commit[..]);
+  zero32: [32] u8;
+  #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], hw_pk[..], zero32[..], ent768[..]).ok;
+  t768 := ent768; t768[0] ^= 1; #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], hw_pk[..], z_hw[..], t768[..]).ok;
+  t768 = ent768; for i: 8..<40 { t768[i] = 0; } #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], hw_pk[..], z_hw[..], t768[..]).ok;
+  t768 = ent768; for i: 0..<65 { t768[1128 + i] = hw_pk[i]; }
+  sub_swap := oa3e_hw_psk_decap_768(hdr768[..], aad[..], dk768[..], hw_pk[..], z_hw[..], t768[..]);
+  #assert sub_swap.ok && !oa3e_verify_commit_tag(sub_swap.k_commit[..], hdr_hash[..], exp_commit[..]);
+  bad_dk := dk768; bad_dk[OA3E_KEM768_DK_BYTES - 40] ^= 1;
+  #assert !oa3e_hw_psk_decap_768(hdr768[..], aad[..], bad_dk[..], hw_pk[..], z_hw[..], ent768[..]).ok;
+}
+
+#test "OACI v1: HW-PSK (0x0004) CNSA 2.0 Suite 0x0202 Encap KAT & Error Paths" #steps 500000000 {
+  seed96: [96] u8; eph64: [64] u8; eph_p256_sk: [32] u8;
+  for i: 0..<96 { seed96[i] = cast,trunc(u8) (i * 19 + 0x1F); }
+  for i: 0..<64 { eph64[i] = cast,trunc(u8) (i * 29 + 13); }
+  for i: 0..<32 { eph_p256_sk[i] = cast(u8) (0x61 + i); }
+  hw_pk := [65] u8.[
+    0x04, 0x0c, 0x7f, 0xcc, 0x32, 0x1c, 0x77, 0x11, 0x92, 0x03, 0xdb, 0xe7, 0x98, 0x64, 0x90, 0x7e,
+    0x4f, 0x0a, 0x01, 0x91, 0x77, 0x89, 0xde, 0xa2, 0xd4, 0x73, 0x15, 0x31, 0xa5, 0x2a, 0x22, 0xe2,
+    0xba, 0xc1, 0x76, 0x6d, 0x21, 0xe4, 0x61, 0x7d, 0x72, 0xfb, 0xbe, 0xf8, 0x7d, 0x6e, 0xdf, 0x2d,
+    0x8f, 0x80, 0xb5, 0x26, 0x95, 0x6e, 0x3c, 0x2c, 0x17, 0x01, 0xf1, 0x6b, 0x7f, 0x31, 0x15, 0x00,
+    0xc6
+  ];
+  eph_pk_exp := [65] u8.[
+    0x04, 0xbd, 0x57, 0x14, 0xb9, 0xc2, 0x04, 0x00, 0x41, 0x1f, 0x1e, 0x51, 0xdb, 0xff, 0x63, 0x64,
+    0x7f, 0x05, 0xd1, 0xd7, 0x0b, 0x55, 0xfc, 0x20, 0x0c, 0x6c, 0xad, 0x10, 0xc2, 0xf4, 0x61, 0x4d,
+    0xc1, 0xe5, 0x04, 0x85, 0x62, 0xf7, 0x31, 0xf5, 0x45, 0x73, 0xc0, 0x42, 0x24, 0xd9, 0x73, 0xa9,
+    0x16, 0xa5, 0x9f, 0x52, 0x6a, 0x82, 0x68, 0x07, 0x6f, 0xc1, 0xcf, 0xa9, 0x2a, 0x5f, 0x14, 0x3f,
+    0x19
+  ];
+  aad_str := "{\"v\":\"openagents.oaci.v1\"}";
+  aad: [26] u8; for i: 0..<26 { aad[i] = aad_str[i]; }
+
+  h1024: Oa3eHeader;
+  h1024.suite_id = OA3E_SUITE_MLKEM1024_XCP; h1024.epoch_id = 1;
+  for i: 0..<16 { h1024.object_id[i] = cast(u8) (0xA0 + i); }
+  h1024.chunk_size = OA3E_XCP_MAX_CHUNK; h1024.flags = OA3E_FLAG_HW_PSK; h1024.n_recipients = 1;
+  hdr1024: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h1024, hdr1024[..]);
+
+  pub1024: [OA3E_KEM1024_PUB_BYTES] u8; dk1024: [OA3E_KEM1024_DK_BYTES] u8; ent1024: [OA3E_HW_PSK_RECIPIENT_1024_BYTES] u8;
+  #assert oa3e_kem1024_keygen(seed96[..], pub1024[..], dk1024[..]);
+
+  sub_c := oa3e_hw_psk_encap_1024(hdr1024[..], aad[..], pub1024[..], hw_pk[..], eph64[..], eph_p256_sk[..], ent1024[..]);
+  #assert sub_c.ok;
+  #assert cb_ct_equal(ent1024[1608..<1673], eph_pk_exp[..]) == CB_MAX64;
+
+  exp_kreq := [32] u8.[
+    0xac, 0x19, 0x91, 0x38, 0xf8, 0x55, 0x5f, 0xa2, 0xd0, 0xc1, 0xce, 0x45, 0x97, 0xdd, 0xd7, 0x9f,
+    0x91, 0x8a, 0x6e, 0x99, 0xe5, 0xf2, 0xeb, 0x8f, 0x09, 0x22, 0x19, 0xed, 0xb6, 0x15, 0x01, 0x41
+  ];
+  exp_kresp := [32] u8.[
+    0x87, 0xf8, 0x19, 0xcf, 0xe3, 0x93, 0x14, 0x4b, 0x8c, 0xeb, 0xc2, 0x69, 0x55, 0x13, 0xf2, 0xd3,
+    0xbe, 0x28, 0x3f, 0xe9, 0x23, 0xc7, 0xa6, 0x2b, 0xae, 0xfc, 0x4e, 0xb2, 0x01, 0xb8, 0xc3, 0x50
+  ];
+  exp_kcommit := [32] u8.[
+    0x31, 0xf8, 0x07, 0xf3, 0x1d, 0x86, 0xcd, 0x4d, 0x47, 0xb9, 0x69, 0x42, 0xb5, 0x77, 0x7a, 0x60,
+    0x5d, 0xf0, 0x80, 0xaa, 0xfc, 0x54, 0x83, 0x6f, 0x61, 0xf5, 0xeb, 0x40, 0x9f, 0x70, 0xbb, 0x85
+  ];
+  exp_npref := [16] u8.[
+    0x70, 0x44, 0x61, 0x31, 0xbc, 0x0d, 0x0c, 0x53, 0x04, 0x4e, 0x77, 0xb1, 0x5e, 0xa0, 0x74, 0xfb
+  ];
+  exp_commit := [32] u8.[
+    0x55, 0xbb, 0x38, 0x33, 0xe7, 0x05, 0x72, 0x4e, 0xde, 0xb0, 0xda, 0x67, 0x06, 0x9c, 0x4c, 0x5d,
+    0x61, 0x0a, 0x33, 0x02, 0xd0, 0xbf, 0xbc, 0x28, 0x56, 0xb5, 0xc1, 0x37, 0xc3, 0x80, 0x1c, 0x06
+  ];
+  #assert cb_ct_equal(sub_c.k_req[..], exp_kreq[..]) == CB_MAX64;
+  #assert cb_ct_equal(sub_c.k_resp[..], exp_kresp[..]) == CB_MAX64;
+  #assert cb_ct_equal(sub_c.k_commit[..], exp_kcommit[..]) == CB_MAX64;
+  #assert cb_ct_equal(sub_c.n_resp_prefix[..], exp_npref[..]) == CB_MAX64;
+  hdr_hash: [32] u8; commit_tag: [32] u8;
+  #assert oa3e_header_hash(hdr1024[..], ent1024[..], hdr_hash[..]);
+  #assert oa3e_commit_tag(sub_c.k_commit[..], hdr_hash[..], commit_tag[..]);
+  #assert cb_ct_equal(commit_tag[..], exp_commit[..]) == CB_MAX64;
+
+  // Fast encap refusal paths (0 extra P-256 muls on valid code; uses real valid pub1024 so header-gate mutants cannot hide behind ML-KEM failure)
+  h1024_t1 := h1024; h1024_t1.flags = 0; hdr1024_t1: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h1024_t1, hdr1024_t1[..]);
+  h768 := h1024; h768.suite_id = OA3E_SUITE_MLKEM768_XCP; hdr768: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h768, hdr768[..]);
+  zero32: [32] u8; t1024: [OA3E_HW_PSK_RECIPIENT_1024_BYTES] u8;
+  #assert !oa3e_hw_psk_encap_1024(hdr1024_t1[..], aad[..], pub1024[..], hw_pk[..], eph64[..], eph_p256_sk[..], t1024[..]).ok;
+  #assert !oa3e_hw_psk_encap_1024(hdr768[..], aad[..], pub1024[..], hw_pk[..], eph64[..], eph_p256_sk[..], t1024[..]).ok;
+  bad_pub := pub1024; for i: 0..<32 { bad_pub[i] = 0; }
+  #assert !oa3e_hw_psk_encap_1024(hdr1024[..], aad[..], bad_pub[..], hw_pk[..], eph64[..], eph_p256_sk[..], t1024[..]).ok;
+  bad_pub = pub1024; for i: 32..<64 { bad_pub[i] = 0xFF; }
+  #assert !oa3e_hw_psk_encap_1024(hdr1024[..], aad[..], bad_pub[..], hw_pk[..], eph64[..], eph_p256_sk[..], t1024[..]).ok;
+  #assert !oa3e_hw_psk_encap_1024(hdr1024[..], aad[..], pub1024[..], hw_pk[..], eph64[..], zero32[..], t1024[..]).ok;
+}
+
+#test "OACI v1: HW-PSK (0x0004) CNSA 2.0 Suite 0x0202 Decap KAT & Tamper Rejection" #steps 500000000 {
+  // Zero P-256 scalar muls: builds exact wire ent1024 with precomputed eph_p256_pk + z_hw
+  seed96: [96] u8; eph64: [64] u8;
+  for i: 0..<96 { seed96[i] = cast,trunc(u8) (i * 19 + 0x1F); }
+  for i: 0..<64 { eph64[i] = cast,trunc(u8) (i * 29 + 13); }
+  hw_pk := [65] u8.[
+    0x04, 0x0c, 0x7f, 0xcc, 0x32, 0x1c, 0x77, 0x11, 0x92, 0x03, 0xdb, 0xe7, 0x98, 0x64, 0x90, 0x7e,
+    0x4f, 0x0a, 0x01, 0x91, 0x77, 0x89, 0xde, 0xa2, 0xd4, 0x73, 0x15, 0x31, 0xa5, 0x2a, 0x22, 0xe2,
+    0xba, 0xc1, 0x76, 0x6d, 0x21, 0xe4, 0x61, 0x7d, 0x72, 0xfb, 0xbe, 0xf8, 0x7d, 0x6e, 0xdf, 0x2d,
+    0x8f, 0x80, 0xb5, 0x26, 0x95, 0x6e, 0x3c, 0x2c, 0x17, 0x01, 0xf1, 0x6b, 0x7f, 0x31, 0x15, 0x00,
+    0xc6
+  ];
+  eph_p256_pk := [65] u8.[
+    0x04, 0xbd, 0x57, 0x14, 0xb9, 0xc2, 0x04, 0x00, 0x41, 0x1f, 0x1e, 0x51, 0xdb, 0xff, 0x63, 0x64,
+    0x7f, 0x05, 0xd1, 0xd7, 0x0b, 0x55, 0xfc, 0x20, 0x0c, 0x6c, 0xad, 0x10, 0xc2, 0xf4, 0x61, 0x4d,
+    0xc1, 0xe5, 0x04, 0x85, 0x62, 0xf7, 0x31, 0xf5, 0x45, 0x73, 0xc0, 0x42, 0x24, 0xd9, 0x73, 0xa9,
+    0x16, 0xa5, 0x9f, 0x52, 0x6a, 0x82, 0x68, 0x07, 0x6f, 0xc1, 0xcf, 0xa9, 0x2a, 0x5f, 0x14, 0x3f,
+    0x19
+  ];
+  z_hw := [32] u8.[
+    0x58, 0x3e, 0xe2, 0x06, 0x00, 0x71, 0x53, 0x47, 0xc3, 0xef, 0xff, 0x81, 0x36, 0xb2, 0xef, 0x28,
+    0x02, 0xf6, 0xa0, 0xf4, 0x93, 0xc2, 0x78, 0x90, 0x9e, 0x81, 0xf1, 0x07, 0x63, 0xe7, 0xb5, 0x55
+  ];
+  aad_str := "{\"v\":\"openagents.oaci.v1\"}";
+  aad: [26] u8; for i: 0..<26 { aad[i] = aad_str[i]; }
+
+  h1024: Oa3eHeader;
+  h1024.suite_id = OA3E_SUITE_MLKEM1024_XCP; h1024.epoch_id = 1;
+  for i: 0..<16 { h1024.object_id[i] = cast(u8) (0xA0 + i); }
+  h1024.chunk_size = OA3E_XCP_MAX_CHUNK; h1024.flags = OA3E_FLAG_HW_PSK; h1024.n_recipients = 1;
+  hdr1024: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h1024, hdr1024[..]);
+
+  pub1024: [OA3E_KEM1024_PUB_BYTES] u8; dk1024: [OA3E_KEM1024_DK_BYTES] u8;
+  ent1024: [OA3E_HW_PSK_RECIPIENT_1024_BYTES] u8; pq_tmp: [32] u8;
+  #assert oa3e_kem1024_keygen(seed96[..], pub1024[..], dk1024[..]);
+  #assert oa3e_recipient_kid(pub1024[..], ent1024[0..<8]);
+  #assert x25519_public_from_secret(eph64[0..<32], ent1024[8..<40]);
+  #assert mlkem1024_encaps_internal(pub1024[32..<OA3E_KEM1024_PUB_BYTES], eph64[32..<64], ent1024[40..<1608], pq_tmp[..]);
+  for i: 0..<65 { ent1024[1608 + i] = eph_p256_pk[i]; }
+
+  sub_s := oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], hw_pk[..], z_hw[..], ent1024[..]);
+  #assert sub_s.ok;
+  exp_kreq := [32] u8.[
+    0xac, 0x19, 0x91, 0x38, 0xf8, 0x55, 0x5f, 0xa2, 0xd0, 0xc1, 0xce, 0x45, 0x97, 0xdd, 0xd7, 0x9f,
+    0x91, 0x8a, 0x6e, 0x99, 0xe5, 0xf2, 0xeb, 0x8f, 0x09, 0x22, 0x19, 0xed, 0xb6, 0x15, 0x01, 0x41
+  ];
+  exp_commit := [32] u8.[
+    0x55, 0xbb, 0x38, 0x33, 0xe7, 0x05, 0x72, 0x4e, 0xde, 0xb0, 0xda, 0x67, 0x06, 0x9c, 0x4c, 0x5d,
+    0x61, 0x0a, 0x33, 0x02, 0xd0, 0xbf, 0xbc, 0x28, 0x56, 0xb5, 0xc1, 0x37, 0xc3, 0x80, 0x1c, 0x06
+  ];
+  #assert cb_ct_equal(sub_s.k_req[..], exp_kreq[..]) == CB_MAX64;
+  hdr_hash: [32] u8; #assert oa3e_header_hash(hdr1024[..], ent1024[..], hdr_hash[..]);
+  #assert oa3e_verify_commit_tag(sub_s.k_commit[..], hdr_hash[..], exp_commit[..]);
+
+  h1024_t1 := h1024; h1024_t1.flags = 0; hdr1024_t1: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h1024_t1, hdr1024_t1[..]);
+  h768 := h1024; h768.suite_id = OA3E_SUITE_MLKEM768_XCP; hdr768: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h768, hdr768[..]);
+  #assert !oa3e_hw_psk_decap_1024(hdr1024_t1[..], aad[..], dk1024[..], hw_pk[..], z_hw[..], ent1024[..]).ok;
+  #assert !oa3e_hw_psk_decap_1024(hdr768[..], aad[..], dk1024[..], hw_pk[..], z_hw[..], ent1024[..]).ok;
+  bad_hw_pk := hw_pk; bad_hw_pk[64] ^= 1;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], bad_hw_pk[..], z_hw[..], ent1024[..]).ok;
+  t1024_badpk := ent1024; t1024_badpk[1672] ^= 1;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], hw_pk[..], z_hw[..], t1024_badpk[..]).ok;
+  zero32: [32] u8;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], hw_pk[..], zero32[..], ent1024[..]).ok;
+  t1024 := ent1024; t1024[0] ^= 1; #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], hw_pk[..], z_hw[..], t1024[..]).ok;
+  t1024 = ent1024; for i: 8..<40 { t1024[i] = 0; } #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], dk1024[..], hw_pk[..], z_hw[..], t1024[..]).ok;
+  bad_dk := dk1024; bad_dk[OA3E_KEM1024_DK_BYTES - 40] ^= 1;
+  #assert !oa3e_hw_psk_decap_1024(hdr1024[..], aad[..], bad_dk[..], hw_pk[..], z_hw[..], ent1024[..]).ok;
+}
+
+#test "OACI v1: Deterministic Bucket Padding (256 B / 1024 B / 256 KiB+) & Response Chunk AEAD" #steps 50000000 {
+  // Bucket validity boundaries
+  #assert oa3e_oaci_bucket_valid(256);
+  #assert oa3e_oaci_bucket_valid(1024);
+  #assert oa3e_oaci_bucket_valid(262144);
+  #assert oa3e_oaci_bucket_valid(524288);
+  #assert oa3e_oaci_bucket_valid(16777216);
+  #assert !oa3e_oaci_bucket_valid(0);
+  #assert !oa3e_oaci_bucket_valid(128);
+  #assert !oa3e_oaci_bucket_valid(512);
+  #assert !oa3e_oaci_bucket_valid(2048);
+  #assert !oa3e_oaci_bucket_valid(131072);
+  #assert !oa3e_oaci_bucket_valid(262143);
+  #assert !oa3e_oaci_bucket_valid(393216); // not a power of 2
+  #assert !oa3e_oaci_bucket_valid(33554432); // > OA3E_OACI_PAD_BUCKET_MAX
+
+  // Padded length boundaries & overflow guard
+  #assert oa3e_oaci_padded_len(-1, 256) == -1;
+  #assert oa3e_oaci_padded_len(0, 512) == -1;
+  #assert oa3e_oaci_padded_len(CB_MAX_BYTES - 259, 256) == -1;
+  #assert oa3e_oaci_padded_len(CB_MAX_BYTES - 260, 256) > 0;
+  #assert oa3e_oaci_padded_len(0, 256) == 256;
+  #assert oa3e_oaci_padded_len(252, 256) == 256;
+  #assert oa3e_oaci_padded_len(253, 256) == 512;
+  #assert oa3e_oaci_padded_len(1020, 1024) == 1024;
+  #assert oa3e_oaci_padded_len(1021, 1024) == 2048;
+  #assert oa3e_oaci_padded_len(100, 262144) == 262144;
+
+  // Pad/unpad round-trips across boundary lengths (0, 1, 252, 253, 508, 1020, 1021)
+  src: [1025] u8; for i: 0..<1025 { src[i] = cast,trunc(u8) (i * 41 + 9); }
+  padded: [2048] u8;
+  out_pt: [1025] u8;
+  test_lens := [7] int.[0, 1, 252, 253, 508, 1020, 1021];
+  for idx: 0..<7 {
+    n := test_lens[idx];
+    b := ifx n <= 508 then OA3E_OACI_PAD_BUCKET_256 else OA3E_OACI_PAD_BUCKET_1024;
+    for j: 0..<2048 { padded[j] = 0xAA; }
+    plen := oa3e_oaci_pad_chunk(src[0..<n], b, padded[..]);
+    #assert plen == oa3e_oaci_padded_len(n, b);
+    // Short output buffer refused
+    #assert oa3e_oaci_pad_chunk(src[0..<n], b, padded[0..<plen - 1]) == -1;
+    // Unpad succeeds with exact-fit output buffer & recovers exact plaintext
+    ulen := oa3e_oaci_unpad_chunk(padded[0..<plen], b, out_pt[0..<n]);
+    #assert ulen == n;
+    if n > 0 { #assert cb_ct_equal(out_pt[0..<n], src[0..<n]) == CB_MAX64; }
+    if n > 0 { #assert oa3e_oaci_unpad_chunk(padded[0..<plen], b, out_pt[0..<n - 1]) == -1; }
+  }
+  #assert oa3e_oaci_pad_chunk(src[0..<10], 512, padded[..]) == -1;
+
+  // Fail-closed unpad rejections: invalid bucket, non-multiple, out-of-bounds real_len, over-padded, non-zero pad
+  #assert oa3e_oaci_pad_chunk(src[0..<20], 256, padded[..]) == 256;
+  #assert oa3e_oaci_unpad_chunk(padded[0..<256], 512, out_pt[..]) == -1;
+  #assert oa3e_oaci_unpad_chunk(padded[0..<255], 256, out_pt[..]) == -1;
+  #assert oa3e_oaci_unpad_chunk(padded[0..<257], 256, out_pt[..]) == -1;
+  // Non-zero pad byte at first pad position (24) and last pad position (255)
+  padded[24] = 1; #assert oa3e_oaci_unpad_chunk(padded[0..<256], 256, out_pt[..]) == -1; padded[24] = 0;
+  padded[255] = 0x80; #assert oa3e_oaci_unpad_chunk(padded[0..<256], 256, out_pt[..]) == -1; padded[255] = 0;
+  // Out-of-bounds real_len (253 in 256 B, and 0xFFFFFFFF overflow attempt)
+  bad_len_buf: [512] u8;
+  #assert cb_store_be32(bad_len_buf[..], 0, 253);
+  #assert oa3e_oaci_unpad_chunk(bad_len_buf[0..<256], 256, out_pt[..]) == -1;
+  #assert cb_store_be32(bad_len_buf[..], 0, 0xFFFFFFFF);
+  #assert oa3e_oaci_unpad_chunk(bad_len_buf[0..<256], 256, out_pt[..]) == -1;
+  // Over-padded (real_len = 20 inside 512 B for bucket 256)
+  #assert cb_store_be32(bad_len_buf[..], 0, 20);
+  #assert oa3e_oaci_unpad_chunk(bad_len_buf[0..<512], 256, out_pt[..]) == -1;
+
+  // Response chunk AAD & AEAD round-trip + tamper checks
+  k_resp: [32] u8; n_pref: [16] u8;
+  for i: 0..<32 { k_resp[i] = cast(u8) (0x70 + i); }
+  for i: 0..<16 { n_pref[i] = cast(u8) (0xB0 + i); }
+  rid_str := "0194f000-0000-7000-8000-000000000001";
+  rid: [36] u8; for i: 0..<36 { rid[i] = rid_str[i]; }
+  big_rid: [129] u8; aad_out: [150] u8;
+  #assert oa3e_oaci_build_resp_aad(rid[0..<0], 0, false, aad_out[..]) == -1;
+  #assert oa3e_oaci_build_resp_aad(big_rid[..], 0, false, aad_out[..]) == -1;
+  #assert oa3e_oaci_build_resp_aad(big_rid[0..<128], 0, false, aad_out[0..<149]) == 149;
+  #assert oa3e_oaci_build_resp_aad(rid[..], 5, true, aad_out[0..<56]) == -1;
+  #assert oa3e_oaci_build_resp_aad(rid[..], 5, true, aad_out[..]) == 57;
+  #assert aad_out[0] == 'O' && aad_out[11] == '1' && aad_out[12] == '0' && aad_out[47] == '1' && aad_out[55] == 5 && aad_out[56] == 1;
+
+  // Empty-payload (16-byte tag-only) response chunk round-trip exercises exact ct.count == 16 boundary
+  ct_empty: [16] u8; pt_empty: [1] u8;
+  #assert oa3e_oaci_seal_resp_chunk(k_resp[..], n_pref[..], rid[..], 0, true, padded[0..<0], ct_empty[..]);
+  #assert oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 0, true, ct_empty[..], pt_empty[0..<0]);
+
+  ct_resp: [272] u8; pt_resp: [256] u8; ct_ref: [272] u8; nonce_ref: [24] u8;
+  #assert oa3e_oaci_seal_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, false, padded[0..<256], ct_resp[..]);
+  for i: 0..<16 { nonce_ref[i] = n_pref[i]; }
+  #assert cb_store_be64(nonce_ref[..], 16, 5);
+  aad_len := oa3e_oaci_build_resp_aad(rid[..], 5, false, aad_out[..]);
+  #assert xcp_seal(k_resp[..], nonce_ref[..], aad_out[0..<aad_len], padded[0..<256], ct_ref[..], false);
+  #assert cb_ct_equal(ct_resp[..], ct_ref[..]) == CB_MAX64;
+  #assert oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, false, ct_resp[..], pt_resp[..]);
+  #assert cb_ct_equal(pt_resp[..], padded[0..<256]) == CB_MAX64;
+  // Wrong chunk_idx, wrong is_final, wrong request_id, tampered tag, or bad bounds fail closed
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 6, false, ct_resp[..], pt_resp[..]);
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, true, ct_resp[..], pt_resp[..]);
+  bad_rid := rid; bad_rid[0] ^= 1;
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], bad_rid[..], 5, false, ct_resp[..], pt_resp[..]);
+  ct_resp[271] ^= 1;
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, false, ct_resp[..], pt_resp[..]);
+  #assert !oa3e_oaci_seal_resp_chunk(k_resp[0..<31], n_pref[..], rid[..], 5, false, padded[0..<256], ct_resp[..]);
+  #assert !oa3e_oaci_seal_resp_chunk(k_resp[..], n_pref[0..<15], rid[..], 5, false, padded[0..<256], ct_resp[..]);
+  #assert !oa3e_oaci_seal_resp_chunk(k_resp[..], n_pref[..], rid[0..<0], 5, false, padded[0..<256], ct_resp[..]);
+  #assert !oa3e_oaci_seal_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, false, padded[0..<256], ct_resp[0..<271]);
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[0..<31], n_pref[..], rid[..], 5, false, ct_resp[..], pt_resp[..]);
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[0..<15], rid[..], 5, false, ct_resp[..], pt_resp[..]);
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[0..<0], 5, false, ct_resp[..], pt_resp[..]);
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, false, ct_resp[0..<15], pt_resp[..]);
+  #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, false, ct_resp[..], pt_resp[0..<255]);
 }

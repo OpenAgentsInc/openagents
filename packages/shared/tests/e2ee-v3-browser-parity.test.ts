@@ -1,16 +1,35 @@
+import * as nodeCrypto from "node:crypto"
 import { describe, expect, it } from "vitest"
 import {
+  OA3E_FLAG_HW_PSK,
   OA3E_SUITE_MLKEM1024_XCHACHA20,
   OA3E_SUITE_MLKEM768_XCHACHA20,
+  buildOaciResponseChunkAad,
+  combineOaciMasterSecret,
+  computeOaciTranscriptHash,
   createBrowserOa3eCryptoProvider,
   createInitialAccountEpoch,
+  deriveOaciSubkeys,
   generateAccountIdentityKeyPair,
   generateDeviceKeyPair,
   generateRecoveryKey256,
+  inspectOa3eHeader,
+  isValidOaciPadBucket,
+  isValidP256PublicKey,
   openOa3e,
+  openOa3eHwPsk,
+  openOaciResponseChunk,
+  p256Ecdh,
+  p256GenerateKeyPair,
+  p256PublicFromSecret,
+  padOaciChunk,
   rotateAccountEpoch,
   sealOa3e,
+  sealOa3eHwPsk,
+  sealOaciResponseChunk,
+  selectOaciBulkPadBucket,
   toEpochDirectoryDeviceEntry,
+  unpadOaciChunk,
   unwrapDeviceEpochKey,
   verifyEpochDirectoryChain,
   wrapDeviceEpochKey
@@ -25,8 +44,13 @@ import {
   x25519Scalarmult
 } from "../src/pqc-curve25519.ts"
 import { mldsaKeygenInternal, mldsaSignExt, mldsaVerifyExt } from "../src/pqc-ml-dsa.ts"
-import { mlkemDecapsInternal, mlkemEncapsInternal, mlkemKeygenInternal } from "../src/pqc-ml-kem.ts"
+import {
+  mlkemDecapsInternal,
+  mlkemEncapsInternal,
+  mlkemKeygenInternal
+} from "../src/pqc-ml-kem.ts"
 import { sha3_256Bytes } from "../src/pqc-sha3.ts"
+import { concatBytes, utf8Encode } from "../src/sha256.ts"
 
 const unhex = (hex: string): Uint8Array => {
   const clean = hex.replace(/\s+/g, "")
@@ -327,5 +351,320 @@ describe("Isomorphic Browser PQC Provider — NIST ACVP KATs & Node v24 Interop"
     )
     expect(verifiedChain.latestEpoch).toBe(2)
     expect(verifiedChain.latestDirectory.revokedDeviceIds).toEqual([desktopDevice.deviceId])
+  })
+
+  it("matches Coax #authority KATs bit-for-bit for OA3E_FLAG_HW_PSK (0x0004) across 0x0201 & 0x0202 and rejects tamper/wrong z_hw", () => {
+    // Deterministic seed matching `runtime/crypto/pqc_envelope_v3.coax` #test
+    const seed96 = new Uint8Array(96)
+    for (let i = 0; i < 96; i++) seed96[i] = (i * 19 + 0x1f) & 0xff
+    const eph64 = new Uint8Array(64)
+    for (let i = 0; i < 64; i++) eph64[i] = (i * 29 + 13) & 0xff
+    const hwSk = new Uint8Array(32)
+    const ephP256Sk = new Uint8Array(32)
+    for (let i = 0; i < 32; i++) {
+      hwSk[i] = 0x31 + i
+      ephP256Sk[i] = 0x61 + i
+    }
+    const objectId = new Uint8Array(16)
+    for (let i = 0; i < 16; i++) objectId[i] = 0xa0 + i
+
+    const hwPk = p256PublicFromSecret(hwSk)
+    const ephP256Pk = p256PublicFromSecret(ephP256Sk)
+    const zHw = p256Ecdh(ephP256Sk, hwPk)
+    expect(isValidP256PublicKey(hwPk)).toBe(true)
+    expect(isValidP256PublicKey(ephP256Pk)).toBe(true)
+    expect(toHex(zHw)).toBe("583ee20600715347c3efff8136b2ef2802f6a0f493c278909e81f10763e7b555")
+
+    // Cross-check P-256 keygen & ECDH against Node OpenSSL prime256v1
+    const nodeEph = nodeCrypto.createECDH("prime256v1")
+    nodeEph.setPrivateKey(Buffer.from(ephP256Sk))
+    const nodeHw = nodeCrypto.createECDH("prime256v1")
+    nodeHw.setPrivateKey(Buffer.from(hwSk))
+    expect(toHex(hwPk)).toBe(nodeHw.getPublicKey("hex"))
+    expect(toHex(zHw)).toBe(nodeEph.computeSecret(nodeHw.getPublicKey()).toString("hex"))
+
+    // Reject invalid/compressed/off-curve/identity P-256 points
+    expect(isValidP256PublicKey(hwPk.subarray(0, 64))).toBe(false)
+    expect(isValidP256PublicKey(hwPk.subarray(0, 33))).toBe(false)
+    const badPrefix = new Uint8Array(hwPk)
+    badPrefix[0] = 0x02
+    expect(isValidP256PublicKey(badPrefix)).toBe(false)
+    const offCurve = new Uint8Array(hwPk)
+    offCurve[64] = offCurve[64]! ^ 1
+    expect(isValidP256PublicKey(offCurve)).toBe(false)
+    const zeroPoint = new Uint8Array(65)
+    zeroPoint[0] = 0x04
+    expect(isValidP256PublicKey(zeroPoint)).toBe(false)
+
+    const aad = '{"v":"openagents.oaci.v1"}'
+    const pt = utf8Encode("hello oaci v1 blind inference")
+
+    const expectedKats = {
+      [OA3E_SUITE_MLKEM768_XCHACHA20]: {
+        th: "9af5549d1de368818cb75d548c50afa319b1d33f993b1d7f681478f1683e720a",
+        kReq: "f87c299ca4bda373d7b8585b5a4a2513491994f7abca258c296bcd69e9e3ec1c",
+        kResp: "493df9149ddda6116af6a3d667c3799595dd835e244d90b259b3fc089145a503",
+        kCommit: "021c8848d5e42a3c31a389c6c8a6921fb5c4f1f72ba18c0682929c24cb5d082c",
+        nRespPrefix: "ac4b477b0876ac15afb2c61221f3bda5",
+        commitTag: "c06aa2fd9e72e9f89055d156c68135b7790bdeceff1b87302fecc8b3daa485c3"
+      },
+      [OA3E_SUITE_MLKEM1024_XCHACHA20]: {
+        th: "9e8dd2568e83e5b2bc549580b9e296ad0cacd971dfeb0012af4313e7bc0255fc",
+        kReq: "ac199138f8555fa2d0c1ce4597ddd79f918a6e99e5f2eb8f092219edb6150141",
+        kResp: "87f819cfe393144b8cebc2695513f2d3be283fe923c7a62baefc4eb201b8c350",
+        kCommit: "31f807f31d86cd4d47b96942b5777a605df080aafc54836f61f5eb409f70bb85",
+        nRespPrefix: "70446131bc0d0c53044e77b15ea074fb",
+        commitTag: "55bb3833e705724edeb0da67069c4c5d610a3302d0bfbc2856b5c137c3801c06"
+      }
+    } as const
+
+    for (const suiteId of [
+      OA3E_SUITE_MLKEM768_XCHACHA20,
+      OA3E_SUITE_MLKEM1024_XCHACHA20
+    ] as const) {
+      const level = suiteId === OA3E_SUITE_MLKEM1024_XCHACHA20 ? 1024 : 768
+      const xPub = x25519PublicFromSecret(seed96.subarray(0, 32))
+      const pq = mlkemKeygenInternal(level, seed96.subarray(32, 96))
+      const rxPub = concatBytes(xPub, pq.ek)
+      const rxDkRaw = concatBytes(seed96.subarray(0, 32), pq.dk)
+
+      const sealed = sealOa3eHwPsk(pt, {
+        suiteId,
+        epochId: 1n,
+        objectId,
+        chunkSize: 4096,
+        aad,
+        recipientPublicKey: rxPub,
+        hwPskPublicKey: hwPk,
+        ephemeralKemSeed64: eph64,
+        ephemeralP256SecretKey: ephP256Sk
+      })
+
+      const kat = expectedKats[suiteId]
+      expect(toHex(sealed.transcriptHash)).toBe(kat.th)
+      expect(toHex(sealed.subkeys.kReq)).toBe(kat.kReq)
+      expect(toHex(sealed.subkeys.kResp)).toBe(kat.kResp)
+      expect(toHex(sealed.subkeys.kCommit)).toBe(kat.kCommit)
+      expect(toHex(sealed.subkeys.nRespPrefix)).toBe(kat.nRespPrefix)
+      expect(toHex(sealed.commitTag)).toBe(kat.commitTag)
+
+      const parsed = inspectOa3eHeader(sealed.envelope)
+      expect(parsed.hasHwPsk).toBe(true)
+      expect(parsed.flags & OA3E_FLAG_HW_PSK).toBe(OA3E_FLAG_HW_PSK)
+      expect(parsed.recipients[0]?.ephP256Pk).toEqual(ephP256Pk)
+
+      const opened = openOa3eHwPsk(sealed.envelope, {
+        aad,
+        recipientSecretKeyRaw: rxDkRaw,
+        hwPskPublicKey: hwPk,
+        hwPskSharedSecret: zHw
+      })
+      expect(opened.plaintext).toEqual(pt)
+      expect(opened.subkeys.kResp).toEqual(sealed.subkeys.kResp)
+      expect(opened.subkeys.nRespPrefix).toEqual(sealed.subkeys.nRespPrefix)
+
+      // Also works via standard sealOa3e / openOa3e entrypoints with browser keypair
+      const browserProvider = createBrowserOa3eCryptoProvider()
+      const browserKem = browserProvider.generateKemKeyPair(
+        suiteId === OA3E_SUITE_MLKEM1024_XCHACHA20 ? "x25519-ml-kem-1024" : "x25519-ml-kem-768"
+      )
+      const hwKp = p256GenerateKeyPair()
+      const viaUnified = sealOa3e(pt, {
+        suiteId,
+        aad,
+        recipientPublicKeys: [browserKem.publicKey],
+        hwPskPublicKey: hwKp.publicKey,
+        provider: browserProvider
+      })
+      const openedUnified = openOa3e(viaUnified, {
+        aad,
+        recipientKeyPair: browserKem,
+        hwPskPublicKey: hwKp.publicKey,
+        hwPskSecretKey: hwKp.secretKey,
+        provider: browserProvider
+      })
+      expect(openedUnified.plaintext).toEqual(pt)
+
+      // Wrong z_hw MUST fail closed on commit tag
+      const badZ = new Uint8Array(zHw)
+      badZ[0] = badZ[0]! ^ 1
+      expect(() =>
+        openOa3eHwPsk(sealed.envelope, {
+          aad,
+          recipientSecretKeyRaw: rxDkRaw,
+          hwPskPublicKey: hwPk,
+          hwPskSharedSecret: badZ
+        })
+      ).toThrow(/commitment/)
+
+      // Missing / all-zero z_hw MUST fail closed
+      expect(() =>
+        openOa3eHwPsk(sealed.envelope, {
+          aad,
+          recipientSecretKeyRaw: rxDkRaw,
+          hwPskPublicKey: hwPk
+        })
+      ).toThrow(/hwPskSharedSecret/)
+      expect(() =>
+        openOa3eHwPsk(sealed.envelope, {
+          aad,
+          recipientSecretKeyRaw: rxDkRaw,
+          hwPskPublicKey: hwPk,
+          hwPskSharedSecret: new Uint8Array(32)
+        })
+      ).toThrow(/all-zero/)
+
+      // Tampered eph_p256_pk (off-curve) MUST fail closed during header inspection
+      const ephOffset = 39 + 8 + (suiteId === OA3E_SUITE_MLKEM1024_XCHACHA20 ? 1600 : 1120)
+      const tamperedOffCurve = new Uint8Array(sealed.envelope)
+      tamperedOffCurve[ephOffset + 64] = tamperedOffCurve[ephOffset + 64]! ^ 1
+      expect(() =>
+        openOa3eHwPsk(tamperedOffCurve, {
+          aad,
+          recipientSecretKeyRaw: rxDkRaw,
+          hwPskPublicKey: hwPk,
+          hwPskSharedSecret: zHw
+        })
+      ).toThrow(/P-256/)
+
+      // Substituted valid on-curve eph_p256_pk MUST fail closed on transcript/commit tag
+      const swappedOnCurve = new Uint8Array(sealed.envelope)
+      swappedOnCurve.set(hwPk, ephOffset)
+      expect(() =>
+        openOa3eHwPsk(swappedOnCurve, {
+          aad,
+          recipientSecretKeyRaw: rxDkRaw,
+          hwPskPublicKey: hwPk,
+          hwPskSharedSecret: zHw
+        })
+      ).toThrow(/commitment/)
+
+      // Tampered AAD MUST fail closed
+      expect(() =>
+        openOa3eHwPsk(sealed.envelope, {
+          aad: '{"v":"openagents.oaci.v1","tampered":true}',
+          recipientSecretKeyRaw: rxDkRaw,
+          hwPskPublicKey: hwPk,
+          hwPskSharedSecret: zHw
+        })
+      ).toThrow(/commitment/)
+
+      // Direct combiner / subkey helpers reject invalid sizes
+      expect(() =>
+        combineOaciMasterSecret({
+          transcriptHash: sealed.transcriptHash,
+          mlkemSharedSecret: new Uint8Array(32),
+          x25519SharedSecret: new Uint8Array(32),
+          hwPskSharedSecret: new Uint8Array(0),
+          requireHwPsk: true
+        })
+      ).toThrow(/z_hw/)
+      expect(() => deriveOaciSubkeys(new Uint8Array(31))).toThrow(/32 bytes/)
+      expect(() =>
+        computeOaciTranscriptHash({
+          headerBytes: sealed.headerBytes,
+          aad,
+          recipientPublicKey: rxPub,
+          hwPskPublicKey: offCurve,
+          ephemeralX25519Pub: sealed.recipientEntry.subarray(8, 40),
+          mlkemCiphertext: sealed.recipientEntry.subarray(40, ephOffset - 39),
+          ephemeralP256Pub: ephP256Pk
+        })
+      ).toThrow(/hw_psk_pk/)
+    }
+  })
+
+  it("enforces deterministic OACI bucket padding (256 B / 1024 B / 256 KiB+) and response chunk AEAD", () => {
+    expect(isValidOaciPadBucket(256)).toBe(true)
+    expect(isValidOaciPadBucket(1024)).toBe(true)
+    expect(isValidOaciPadBucket(262_144)).toBe(true)
+    expect(isValidOaciPadBucket(524_288)).toBe(true)
+    expect(isValidOaciPadBucket(0)).toBe(false)
+    expect(isValidOaciPadBucket(512)).toBe(false)
+    expect(isValidOaciPadBucket(393_216)).toBe(false)
+    expect(selectOaciBulkPadBucket(100)).toBe(262_144)
+    expect(selectOaciBulkPadBucket(300_000)).toBe(524_288)
+
+    for (const [len, bucket, expectedPadded] of [
+      [0, 256, 256],
+      [252, 256, 256],
+      [253, 256, 512],
+      [1020, 1024, 1024],
+      [1021, 1024, 2048]
+    ] as const) {
+      const pt = new Uint8Array(len)
+      for (let i = 0; i < len; i++) pt[i] = (i * 37 + 5) & 0xff
+      const padded = padOaciChunk(pt, bucket)
+      expect(padded.length).toBe(expectedPadded)
+      expect(unpadOaciChunk(padded, bucket)).toEqual(pt)
+    }
+
+    // Reject non-zero padding byte, out-of-bounds real_len, over-padding, non-multiple length
+    const p256 = padOaciChunk(utf8Encode("hello"), 256)
+    const dirtyPad = new Uint8Array(p256)
+    dirtyPad[255] = 0x01
+    expect(() => unpadOaciChunk(dirtyPad, 256)).toThrow(/non-zero/)
+    const dirtyFirstPad = new Uint8Array(p256)
+    dirtyFirstPad[9] = 0xff
+    expect(() => unpadOaciChunk(dirtyFirstPad, 256)).toThrow(/non-zero/)
+
+    const badRealLen = new Uint8Array(256)
+    badRealLen[2] = 0x01 // real_len = 256 (> 252)
+    expect(() => unpadOaciChunk(badRealLen, 256)).toThrow(/exceeds/)
+
+    const overPadded = new Uint8Array(512)
+    overPadded[3] = 5 // real_len = 5 inside 512 B for bucket 256
+    expect(() => unpadOaciChunk(overPadded, 256)).toThrow(/non-canonical/)
+
+    expect(() => unpadOaciChunk(new Uint8Array(255), 256)).toThrow(/multiple/)
+
+    // Response chunk seal/open + tamper rejection
+    const kResp = new Uint8Array(32).fill(0x77)
+    const nPref = new Uint8Array(16).fill(0xbb)
+    const rid = "0194f000-0000-7000-8000-000000000001"
+    const aadBytes = buildOaciResponseChunkAad(rid, 5n, true)
+    expect(aadBytes.length).toBe(12 + rid.length + 9)
+    expect(aadBytes[aadBytes.length - 1]).toBe(1)
+
+    const sealed = sealOaciResponseChunk({
+      kResp32: kResp,
+      nRespPrefix16: nPref,
+      requestId: rid,
+      chunkIndex: 5,
+      isFinal: false,
+      paddedPlaintext: p256
+    })
+    expect(sealed.frame.length).toBe(24 + 256 + 16)
+    const opened = openOaciResponseChunk({
+      kResp32: kResp,
+      nRespPrefix16: nPref,
+      requestId: rid,
+      chunkIndex: 5,
+      isFinal: false,
+      frame: sealed.frame
+    })
+    expect(unpadOaciChunk(opened, 256)).toEqual(utf8Encode("hello"))
+
+    // Wrong chunkIndex, wrong isFinal, tampered nonce, tampered tag all fail closed
+    expect(() =>
+      openOaciResponseChunk({
+        kResp32: kResp,
+        nRespPrefix16: nPref,
+        requestId: rid,
+        chunkIndex: 6,
+        isFinal: false,
+        frame: sealed.frame
+      })
+    ).toThrow(/nonce mismatch/)
+    expect(() =>
+      openOaciResponseChunk({
+        kResp32: kResp,
+        nRespPrefix16: nPref,
+        requestId: rid,
+        chunkIndex: 5,
+        isFinal: true,
+        frame: sealed.frame
+      })
+    ).toThrow(/Poly1305/)
   })
 })
