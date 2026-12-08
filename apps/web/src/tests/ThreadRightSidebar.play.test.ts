@@ -58,7 +58,9 @@ describe("ThreadRightSidebar (Environment, Context, Connectors, Outputs, Changes
     Effect.gen(function*() {
       const origFetch = globalThis.fetch
       globalThis.fetch = (async (input: RequestInfo | URL) => {
-        const url = String(input)
+        const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        const parsedUrl = new URL(rawUrl, "http://localhost")
+        const url = `${parsedUrl.pathname}${parsedUrl.search}`
         if (url === "/api/oauth-connections") {
           return new Response(
             JSON.stringify({

@@ -92,7 +92,9 @@ describe("Connected Accounts SSR Redaction & Desktop SharedCloudLayers (#27)", (
         let refreshedViaHttp = 0
 
         globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = String(input)
+          const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+          const parsedUrl = new URL(rawUrl, "http://localhost")
+          const url = `${parsedUrl.pathname}${parsedUrl.search}`
           if (url === "/api/provider-accounts") {
             fetchedProviderAccounts += 1
             return new Response(

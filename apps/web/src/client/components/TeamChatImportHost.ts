@@ -15,6 +15,7 @@ import {
   ConversationAccessSchema,
   type ConversationAccess
 } from "@openagentsinc/shared/conversation-access.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -112,10 +113,11 @@ const fetchTokensHelper = async (
   teamId: string | null
 ): Promise<ReadonlyArray<typeof AgentTokenItemSchema.Type>> => {
   const qs = teamId ? `?teamId=${encodeURIComponent(teamId)}` : ""
-  const res = await fetch(`/api/auth/agent/tokens${qs}`, {
+  const res = await defaultApiHttpBoundary.fetch(`/api/auth/agent/tokens${qs}`, {
     method: "GET",
     credentials: "same-origin",
-    headers: { accept: "application/json" }
+    headers: { accept: "application/json" },
+    timeoutMs: 15_000
   })
   const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
   if (!res.ok) {
@@ -183,7 +185,7 @@ const MintAgentTokenCommand = Command.make(
   ({ teamId, defaultAccess }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch("/api/auth/agent/tokens", {
+        const res = await defaultApiHttpBoundary.fetch("/api/auth/agent/tokens", {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json", accept: "application/json" },
@@ -192,7 +194,8 @@ const MintAgentTokenCommand = Command.make(
             teamId,
             defaultAccess,
             scopes: ["mcp:read", "mcp:write"]
-          })
+          }),
+          timeoutMs: 15_000
         })
         const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
         if (!res.ok) {
@@ -235,9 +238,10 @@ const RevokeAgentTokenCommand = Command.make(
   ({ sessionId, teamId }) =>
     Effect.promise(async () => {
       try {
-        await fetch(`/api/auth/agent/tokens/${encodeURIComponent(sessionId)}`, {
+        await defaultApiHttpBoundary.fetch(`/api/auth/agent/tokens/${encodeURIComponent(sessionId)}`, {
           method: "DELETE",
-          credentials: "same-origin"
+          credentials: "same-origin",
+          timeoutMs: 15_000
         })
         const tokens = await fetchTokensHelper(teamId)
         return TeamChatImportHostMessage.SettledTokens({
@@ -291,7 +295,7 @@ const ImportRawTranscriptCommand = Command.make(
   ({ content, title, teamId, projectId, access, memberAccountIds, redact }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch("/api/v1/conversations/import", {
+        const res = await defaultApiHttpBoundary.fetch("/api/v1/conversations/import", {
           method: "POST",
           credentials: "same-origin",
           headers: { "content-type": "application/json", accept: "application/json" },
@@ -303,7 +307,8 @@ const ImportRawTranscriptCommand = Command.make(
             access,
             ...(access === "people" ? { memberAccountIds } : {}),
             redact
-          })
+          }),
+          timeoutMs: 30_000
         })
         const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
         if (!res.ok) {

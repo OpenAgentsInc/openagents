@@ -7,6 +7,7 @@
  */
 import { Effect } from "effect"
 import type http from "node:http"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   applySideEffectEventToEntries,
@@ -241,14 +242,15 @@ export const handleLocalDesktopRoute = async (
         sendJson(res, 200, { hosts: summaries.map(mapConvexDesktopSummaryToCliHost) })
         return true
       }
-      const upRes = await fetch(
+      const upRes = await defaultApiHttpBoundary.fetch(
         `${cpOrigin}/api/internal/desktop/hosts?accountId=${encodeURIComponent(live.accountId)}`,
         {
           method: "GET",
           headers: {
             accept: "application/json",
             ...(TOKEN ? { "x-oa-sandbox-token": TOKEN } : {})
-          }
+          },
+          timeoutMs: 15_000
         }
       )
       const text = await upRes.text()
@@ -501,7 +503,7 @@ export const handleLocalDesktopRoute = async (
         }
       }
       try {
-        const upRes = await fetch(`${cpOrigin}/api/internal/desktop/exec`, {
+        const upRes = await defaultApiHttpBoundary.fetch(`${cpOrigin}/api/internal/desktop/exec`, {
           method: "POST",
           headers: {
             accept: "application/json",
@@ -517,7 +519,8 @@ export const handleLocalDesktopRoute = async (
             turnId: live.currentTurnId,
             toolCallId,
             idempotencyKey
-          })
+          }),
+          timeoutMs: 190_000
         })
         const text = await upRes.text()
         let parsed: unknown = { error: text }
@@ -699,7 +702,7 @@ export const invokeProgressiveGatewayOp = async (
     }
 
     try {
-      const upRes = await fetch(`${cpOrigin}${upstreamPath}`, {
+      const upRes = await defaultApiHttpBoundary.fetch(`${cpOrigin}${upstreamPath}`, {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -714,7 +717,8 @@ export const invokeProgressiveGatewayOp = async (
             ? { project_id: effectiveProjectId, projectId: effectiveProjectId }
             : {}),
           accountId: live.accountId
-        })
+        }),
+        timeoutMs: 120_000
       })
       const text = await upRes.text()
       let parsed: unknown = { error: text }
@@ -776,7 +780,7 @@ export const invokeProgressiveGatewayOp = async (
     }
   }
 
-  const upRes = await fetch(`${cpOrigin}${upstreamPath}`, {
+  const upRes = await defaultApiHttpBoundary.fetch(`${cpOrigin}${upstreamPath}`, {
     method: "POST",
     headers: {
       accept: "application/json",
@@ -789,7 +793,8 @@ export const invokeProgressiveGatewayOp = async (
         ? { project_id: effectiveProjectId, projectId: effectiveProjectId }
         : {}),
       accountId: live.accountId
-    })
+    }),
+    timeoutMs: 60_000
   })
   const text = await upRes.text()
   let parsed: unknown = { error: text }

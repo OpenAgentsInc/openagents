@@ -1,5 +1,9 @@
 import { Command, Component } from "effect/ui"
-import { Effect, Layer, Redacted, Schema } from "effect"
+import { Effect, Layer, Option, Redacted, Schema } from "effect"
+import {
+  ApiHttpClient,
+  defaultApiHttpBoundary
+} from "@openagentsinc/shared/effect-http-client.ts"
 import {
   DisconnectProviderAccountAck,
   ProviderAccountMutationAck,
@@ -16,6 +20,37 @@ import {
 import { invokeDesktopRpc, isDesktopHost } from "../services/DesktopBridge.ts"
 import { decodeResponseJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
 import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
+
+class ProviderAccountHttpError extends Schema.TaggedError<ProviderAccountHttpError>()(
+  "ProviderAccountHttpError",
+  {
+    message: Schema.String
+  }
+) {}
+
+const toProviderHttpError = (err: unknown): ProviderAccountHttpError =>
+  err instanceof ProviderAccountHttpError
+    ? err
+    : new ProviderAccountHttpError({
+        message: err instanceof Error ? err.message : String(err)
+      })
+
+const execProviderHttpFetch = (
+  url: string,
+  init?: RequestInit & { readonly timeoutMs?: number | undefined }
+): Effect.Effect<Response, ProviderAccountHttpError> =>
+  Effect.gen(function*() {
+    const clientOpt = yield* Effect.serviceOption(ApiHttpClient)
+    if (Option.isSome(clientOpt)) {
+      return yield* clientOpt.value
+        .fetchCompat(url, init)
+        .pipe(Effect.mapError((err) => new ProviderAccountHttpError({ message: err.message })))
+    }
+    return yield* Effect.tryPromise({
+      try: () => defaultApiHttpBoundary.fetch(url, init),
+      catch: toProviderHttpError
+    })
+  })
 
 export class StartProviderOAuthCommand extends Command.Service<StartProviderOAuthCommand>()(
   "openagents/StartProviderOAuth",
@@ -44,38 +79,41 @@ export class StartProviderOAuthCommand extends Command.Service<StartProviderOAut
     readonly returnTo?: string | undefined
     readonly callbackMode?: ProviderOAuthCallbackMode | undefined
   }): Effect.Effect<StartProviderOAuthAck> =>
-    Effect.tryPromise({
-      try: async () => {
-        const res = await fetch(
-          `/api/provider-accounts/${encodeURIComponent(provider)}/oauth/start`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              accept: "application/json"
-            },
-            credentials: "same-origin",
-            body: JSON.stringify({
-              ...(label ? { label } : {}),
-              ...(teamId ? { teamId } : {}),
-              ...(returnTo ? { returnTo } : {}),
-              ...(callbackMode ? { callbackMode } : {})
-            })
-          }
-        )
-        if (!res.ok) {
-          return StartProviderOAuthAck.Failed({
-            message: await parseHttpErrorMessage(res, "Could not start login flow")
-          })
+    Effect.gen(function*() {
+      const res = yield* execProviderHttpFetch(
+        `/api/provider-accounts/${encodeURIComponent(provider)}/oauth/start`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json"
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            ...(label ? { label } : {}),
+            ...(teamId ? { teamId } : {}),
+            ...(returnTo ? { returnTo } : {}),
+            ...(callbackMode ? { callbackMode } : {})
+          }),
+          timeoutMs: 15_000
         }
-        const data = await decodeResponseJson(res, StartProviderOAuthWireSchema)
-        return StartProviderOAuthAck.Started(data)
-      },
-      catch: (err) =>
-        StartProviderOAuthAck.Failed({
-          message: err instanceof Error ? err.message : String(err)
-        })
-    }).pipe(Effect.catch((ack) => Effect.succeed(ack)))
+      )
+      if (!res.ok) {
+        const message = yield* Effect.promise(() =>
+          parseHttpErrorMessage(res, "Could not start login flow")
+        )
+        return StartProviderOAuthAck.Failed({ message })
+      }
+      const data = yield* Effect.tryPromise({
+        try: () => decodeResponseJson(res, StartProviderOAuthWireSchema),
+        catch: toProviderHttpError
+      })
+      return StartProviderOAuthAck.Started(data)
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(StartProviderOAuthAck.Failed({ message: err.message }))
+      )
+    )
 
   static readonly layerBrowser = this.toLayer((args) => StartProviderOAuthCommand.runHttp(args))
   static readonly layerDesktop = this.toLayer((args) => StartProviderOAuthCommand.runHttp(args))
@@ -106,38 +144,41 @@ export class CompleteProviderOAuthCommand extends Command.Service<CompleteProvid
     readonly flowId: string
     readonly callbackInput: Redacted.Redacted<string>
   }): Effect.Effect<ProviderAccountMutationAck> =>
-    Effect.tryPromise({
-      try: async () => {
-        // Unwrap Redacted ONLY at the HTTP boundary immediately prior to JSON body serialization.
-        const rawCallback = Redacted.value(callbackInput).trim()
-        const res = await fetch(
-          `/api/provider-accounts/${encodeURIComponent(provider)}/oauth/callback`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              accept: "application/json"
-            },
-            credentials: "same-origin",
-            body: JSON.stringify({
-              flowId,
-              callbackUrl: rawCallback
-            })
-          }
-        )
-        if (!res.ok) {
-          return ProviderAccountMutationAck.Failed({
-            message: await parseHttpErrorMessage(res, "Could not complete login")
-          })
+    Effect.gen(function*() {
+      // Unwrap Redacted ONLY at the HTTP boundary immediately prior to JSON body serialization.
+      const rawCallback = Redacted.value(callbackInput).trim()
+      const res = yield* execProviderHttpFetch(
+        `/api/provider-accounts/${encodeURIComponent(provider)}/oauth/callback`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json"
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            flowId,
+            callbackUrl: rawCallback
+          }),
+          timeoutMs: 15_000
         }
-        const { account } = await decodeResponseJson(res, ProviderAccountEnvelopeSchema)
-        return ProviderAccountMutationAck.Saved({ account })
-      },
-      catch: (err) =>
-        ProviderAccountMutationAck.Failed({
-          message: err instanceof Error ? err.message : String(err)
-        })
-    }).pipe(Effect.catch((ack) => Effect.succeed(ack)))
+      )
+      if (!res.ok) {
+        const message = yield* Effect.promise(() =>
+          parseHttpErrorMessage(res, "Could not complete login")
+        )
+        return ProviderAccountMutationAck.Failed({ message })
+      }
+      const { account } = yield* Effect.tryPromise({
+        try: () => decodeResponseJson(res, ProviderAccountEnvelopeSchema),
+        catch: toProviderHttpError
+      })
+      return ProviderAccountMutationAck.Saved({ account })
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(ProviderAccountMutationAck.Failed({ message: err.message }))
+      )
+    )
 
   static readonly layerBrowser = this.toLayer((args) => CompleteProviderOAuthCommand.runHttp(args))
   static readonly layerDesktop = this.toLayer((args) => CompleteProviderOAuthCommand.runHttp(args))
@@ -182,66 +223,69 @@ export class SaveProviderCredentialCommand extends Command.Service<SaveProviderC
     readonly gcpProject?: string | undefined
     readonly gcpLocation?: string | undefined
   }): Effect.Effect<ProviderAccountMutationAck> =>
-    Effect.tryPromise({
-      try: async () => {
-        // Unwrap Redacted secrets ONLY at the HTTP boundary immediately prior to serialization.
-        const primary = Redacted.value(args.secret).trim()
-        const secondary = args.secondarySecret ? Redacted.value(args.secondarySecret).trim() : ""
+    Effect.gen(function*() {
+      // Unwrap Redacted secrets ONLY at the HTTP boundary immediately prior to serialization.
+      const primary = Redacted.value(args.secret).trim()
+      const secondary = args.secondarySecret ? Redacted.value(args.secondarySecret).trim() : ""
 
-        const payload: Record<string, unknown> = {
-          provider: args.provider,
-          authKind: args.authKind,
-          ...(args.backend ? { backend: args.backend } : {}),
-          ...(args.label?.trim() ? { label: args.label.trim() } : {}),
-          ...(args.teamId?.trim() ? { teamId: args.teamId.trim() } : {}),
-          ...(args.baseUrl?.trim() ? { baseUrl: args.baseUrl.trim() } : {}),
-          ...(args.organizationId?.trim() ? { organizationId: args.organizationId.trim() } : {})
-        }
+      const payload: Record<string, unknown> = {
+        provider: args.provider,
+        authKind: args.authKind,
+        ...(args.backend ? { backend: args.backend } : {}),
+        ...(args.label?.trim() ? { label: args.label.trim() } : {}),
+        ...(args.teamId?.trim() ? { teamId: args.teamId.trim() } : {}),
+        ...(args.baseUrl?.trim() ? { baseUrl: args.baseUrl.trim() } : {}),
+        ...(args.organizationId?.trim() ? { organizationId: args.organizationId.trim() } : {})
+      }
 
-        if (args.authKind === "setup_token") {
-          payload["setupToken"] = primary
-        } else if (args.backend === "bedrock") {
-          payload["awsRegion"] = (args.awsRegion ?? "").trim()
-          if (secondary.length > 0) {
-            payload["awsAccessKeyId"] = primary
-            payload["awsSecretAccessKey"] = secondary
-          } else {
-            payload["bedrockApiKey"] = primary
-          }
-        } else if (args.authKind === "vertex_adc" || args.backend === "vertex") {
-          payload["gcpProject"] = (args.gcpProject ?? "").trim()
-          payload["gcpLocation"] = (args.gcpLocation ?? "us-central1").trim() || "us-central1"
-          if (primary.startsWith("{")) {
-            payload["serviceAccountJson"] = primary
-          } else {
-            payload["vertexAccessToken"] = primary
-          }
+      if (args.authKind === "setup_token") {
+        payload["setupToken"] = primary
+      } else if (args.backend === "bedrock") {
+        payload["awsRegion"] = (args.awsRegion ?? "").trim()
+        if (secondary.length > 0) {
+          payload["awsAccessKeyId"] = primary
+          payload["awsSecretAccessKey"] = secondary
         } else {
-          payload["apiKey"] = primary
+          payload["bedrockApiKey"] = primary
         }
+      } else if (args.authKind === "vertex_adc" || args.backend === "vertex") {
+        payload["gcpProject"] = (args.gcpProject ?? "").trim()
+        payload["gcpLocation"] = (args.gcpLocation ?? "us-central1").trim() || "us-central1"
+        if (primary.startsWith("{")) {
+          payload["serviceAccountJson"] = primary
+        } else {
+          payload["vertexAccessToken"] = primary
+        }
+      } else {
+        payload["apiKey"] = primary
+      }
 
-        const res = await fetch("/api/provider-accounts/api-key", {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json"
-          },
-          credentials: "same-origin",
-          body: JSON.stringify(payload)
-        })
-        if (!res.ok) {
-          return ProviderAccountMutationAck.Failed({
-            message: await parseHttpErrorMessage(res, "Could not save provider credentials")
-          })
-        }
-        const { account } = await decodeResponseJson(res, ProviderAccountEnvelopeSchema)
-        return ProviderAccountMutationAck.Saved({ account })
-      },
-      catch: (err) =>
-        ProviderAccountMutationAck.Failed({
-          message: err instanceof Error ? err.message : String(err)
-        })
-    }).pipe(Effect.catch((ack) => Effect.succeed(ack)))
+      const res = yield* execProviderHttpFetch("/api/provider-accounts/api-key", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json"
+        },
+        credentials: "same-origin",
+        body: JSON.stringify(payload),
+        timeoutMs: 15_000
+      })
+      if (!res.ok) {
+        const message = yield* Effect.promise(() =>
+          parseHttpErrorMessage(res, "Could not save provider credentials")
+        )
+        return ProviderAccountMutationAck.Failed({ message })
+      }
+      const { account } = yield* Effect.tryPromise({
+        try: () => decodeResponseJson(res, ProviderAccountEnvelopeSchema),
+        catch: toProviderHttpError
+      })
+      return ProviderAccountMutationAck.Saved({ account })
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(ProviderAccountMutationAck.Failed({ message: err.message }))
+      )
+    )
 
   static readonly layerBrowser = this.toLayer((args) => SaveProviderCredentialCommand.runHttp(args))
   static readonly layerDesktop = this.toLayer((args) => SaveProviderCredentialCommand.runHttp(args))
@@ -264,28 +308,28 @@ export class DisconnectProviderAccountCommand extends Command.Service<Disconnect
   }: {
     readonly providerAccountId: string
   }): Effect.Effect<DisconnectProviderAccountAck> =>
-    Effect.tryPromise({
-      try: async () => {
-        const res = await fetch(
-          `/api/provider-accounts/${encodeURIComponent(providerAccountId)}`,
-          {
-            method: "DELETE",
-            headers: { accept: "application/json" },
-            credentials: "same-origin"
-          }
-        )
-        if (!res.ok) {
-          return DisconnectProviderAccountAck.Failed({
-            message: await parseHttpErrorMessage(res, "Could not disconnect provider account")
-          })
+    Effect.gen(function*() {
+      const res = yield* execProviderHttpFetch(
+        `/api/provider-accounts/${encodeURIComponent(providerAccountId)}`,
+        {
+          method: "DELETE",
+          headers: { accept: "application/json" },
+          credentials: "same-origin",
+          timeoutMs: 15_000
         }
-        return DisconnectProviderAccountAck.Disconnected({ providerAccountId })
-      },
-      catch: (err) =>
-        DisconnectProviderAccountAck.Failed({
-          message: err instanceof Error ? err.message : String(err)
-        })
-    }).pipe(Effect.catch((ack) => Effect.succeed(ack)))
+      )
+      if (!res.ok) {
+        const message = yield* Effect.promise(() =>
+          parseHttpErrorMessage(res, "Could not disconnect provider account")
+        )
+        return DisconnectProviderAccountAck.Failed({ message })
+      }
+      return DisconnectProviderAccountAck.Disconnected({ providerAccountId })
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(DisconnectProviderAccountAck.Failed({ message: err.message }))
+      )
+    )
 
   static readonly layerBrowser = this.toLayer((args) =>
     DisconnectProviderAccountCommand.runHttp(args)
@@ -317,33 +361,36 @@ export class RefreshProviderAccountCommand extends Command.Service<RefreshProvid
     readonly providerAccountId: string
     readonly force?: boolean | undefined
   }): Effect.Effect<ProviderAccountMutationAck> =>
-    Effect.tryPromise({
-      try: async () => {
-        const res = await fetch(
-          `/api/provider-accounts/${encodeURIComponent(providerAccountId)}/refresh`,
-          {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              accept: "application/json"
-            },
-            credentials: "same-origin",
-            body: JSON.stringify({ force: force ?? true })
-          }
-        )
-        if (!res.ok) {
-          return ProviderAccountMutationAck.Failed({
-            message: await parseHttpErrorMessage(res, "Could not refresh provider account")
-          })
+    Effect.gen(function*() {
+      const res = yield* execProviderHttpFetch(
+        `/api/provider-accounts/${encodeURIComponent(providerAccountId)}/refresh`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json"
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({ force: force ?? true }),
+          timeoutMs: 15_000
         }
-        const { account } = await decodeResponseJson(res, ProviderAccountEnvelopeSchema)
-        return ProviderAccountMutationAck.Saved({ account })
-      },
-      catch: (err) =>
-        ProviderAccountMutationAck.Failed({
-          message: err instanceof Error ? err.message : String(err)
-        })
-    }).pipe(Effect.catch((ack) => Effect.succeed(ack)))
+      )
+      if (!res.ok) {
+        const message = yield* Effect.promise(() =>
+          parseHttpErrorMessage(res, "Could not refresh provider account")
+        )
+        return ProviderAccountMutationAck.Failed({ message })
+      }
+      const { account } = yield* Effect.tryPromise({
+        try: () => decodeResponseJson(res, ProviderAccountEnvelopeSchema),
+        catch: toProviderHttpError
+      })
+      return ProviderAccountMutationAck.Saved({ account })
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.succeed(ProviderAccountMutationAck.Failed({ message: err.message }))
+      )
+    )
 
   static readonly layerBrowser = this.toLayer((args) => RefreshProviderAccountCommand.runHttp(args))
   static readonly layerDesktop = this.toLayer((args) => RefreshProviderAccountCommand.runHttp(args))

@@ -6,7 +6,17 @@
 import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
+import { Schema } from "effect"
 import type { WorldSnapshot } from "@openagentsinc/worlds"
+import {
+  defaultGameBuilderServerHttpBoundary,
+  type GameBuilderServerHttpBoundary
+} from "./http-client.ts"
+
+const MetadataTokenSchema = Schema.Struct({
+  access_token: Schema.String,
+  expires_in: Schema.Number
+})
 
 export interface WorldBlobStore {
   readonly kind: "gcs" | "disk"
@@ -100,7 +110,15 @@ export const createDiskBlobStore = (baseDir: string): WorldBlobStore => {
   }
 }
 
-export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
+export const createGcsBlobStore = (
+  bucket: string,
+  options: {
+    readonly httpBoundary?: GameBuilderServerHttpBoundary | undefined
+    readonly retries?: number | undefined
+  } = {}
+): WorldBlobStore => {
+  const httpBoundary = options.httpBoundary ?? defaultGameBuilderServerHttpBoundary
+  const retries = options.retries ?? 2
   let cachedToken: { token: string; expiresAtMs: number } | null = null
 
   const getAccessToken = async (): Promise<string> => {
@@ -108,17 +126,18 @@ export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
     if (cachedToken && Date.now() < cachedToken.expiresAtMs - 30_000) {
       return cachedToken.token
     }
-    const res = await fetch(
+    const res = await httpBoundary.fetch(
       "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token",
       {
         headers: { "Metadata-Flavor": "Google" },
-        signal: AbortSignal.timeout(4000)
+        timeoutMs: 4000,
+        retries
       }
     )
     if (!res.ok) {
       throw new Error(`GCP Metadata token error (${res.status})`)
     }
-    const body = (await res.json()) as { access_token: string; expires_in: number }
+    const body = Schema.decodeUnknownSync(MetadataTokenSchema)(await res.json())
     cachedToken = {
       token: body.access_token,
       expiresAtMs: Date.now() + body.expires_in * 1000
@@ -131,14 +150,15 @@ export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
     const url = `https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(
       bucket
     )}/o?uploadType=media&name=${encodeURIComponent(objectName)}`
-    const res = await fetch(url, {
+    const res = await httpBoundary.fetch(url, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json"
       },
       body,
-      signal: AbortSignal.timeout(10_000)
+      timeoutMs: 10_000,
+      retries
     })
     if (!res.ok) {
       const txt = await res.text().catch(() => "")
@@ -151,9 +171,10 @@ export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
     const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(
       bucket
     )}/o/${encodeURIComponent(objectName)}?alt=media`
-    const res = await fetch(url, {
+    const res = await httpBoundary.fetch(url, {
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.timeout(10_000)
+      timeoutMs: 10_000,
+      retries
     })
     if (res.status === 404) return null
     if (!res.ok) {
@@ -199,10 +220,11 @@ export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
       const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(
         bucket
       )}/o/${encodeURIComponent(key)}`
-      const res = await fetch(url, {
+      const res = await httpBoundary.fetch(url, {
         method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(10_000)
+        timeoutMs: 10_000,
+        retries
       })
       if (!res.ok && res.status !== 404) {
         throw new Error(`GCS delete failed (${res.status}) for ${key}`)
@@ -213,14 +235,15 @@ export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
       const url = `https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(
         bucket
       )}/o?uploadType=media&name=${encodeURIComponent(key)}`
-      const res = await fetch(url, {
+      const res = await httpBoundary.fetch(url, {
         method: "POST",
         headers: {
           Authorization: `Bearer ${token}`,
           "Content-Type": contentType
         },
         body: new Uint8Array(bytes),
-        signal: AbortSignal.timeout(15_000)
+        timeoutMs: 15_000,
+        retries
       })
       if (!res.ok) {
         const txt = await res.text().catch(() => "")
@@ -232,9 +255,10 @@ export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
       const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(
         bucket
       )}/o/${encodeURIComponent(key)}?alt=media`
-      const res = await fetch(url, {
+      const res = await httpBoundary.fetch(url, {
         headers: { Authorization: `Bearer ${token}` },
-        signal: AbortSignal.timeout(15_000)
+        timeoutMs: 15_000,
+        retries
       })
       if (res.status === 404) return null
       if (!res.ok) {

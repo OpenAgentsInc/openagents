@@ -2,6 +2,7 @@
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import {
   SlackAmbientMode,
   SlackChannelVisibility,
@@ -159,21 +160,25 @@ const openExternalLink = (url: string) => {
 const fetchSlackBundle = async (teamId: string): Promise<LoadSlackBundleResult> => {
   try {
     const [ovRes, manRes, prjRes, opsRes] = await Promise.all([
-      fetch(`/api/teams/${encodeURIComponent(teamId)}/slack`, {
+      defaultApiHttpBoundary.fetch(`/api/teams/${encodeURIComponent(teamId)}/slack`, {
         credentials: "same-origin",
-        cache: "no-store"
+        cache: "no-store",
+        timeoutMs: 15_000
       }),
-      fetch(`/api/teams/${encodeURIComponent(teamId)}/slack/manifest`, {
+      defaultApiHttpBoundary.fetch(`/api/teams/${encodeURIComponent(teamId)}/slack/manifest`, {
         credentials: "same-origin",
-        cache: "no-store"
+        cache: "no-store",
+        timeoutMs: 15_000
       }),
-      fetch(`/api/projects?teamId=${encodeURIComponent(teamId)}`, {
+      defaultApiHttpBoundary.fetch(`/api/projects?teamId=${encodeURIComponent(teamId)}`, {
         credentials: "same-origin",
-        cache: "no-store"
+        cache: "no-store",
+        timeoutMs: 15_000
       }),
-      fetch(`/api/teams/${encodeURIComponent(teamId)}/slack/operations`, {
+      defaultApiHttpBoundary.fetch(`/api/teams/${encodeURIComponent(teamId)}/slack/operations`, {
         credentials: "same-origin",
-        cache: "no-store"
+        cache: "no-store",
+        timeoutMs: 15_000
       })
     ])
     if (!ovRes.ok) {
@@ -230,7 +235,7 @@ const PostSlackJsonCmd = Command.make(
   ({ method, url, bodyJson, successNotice, returnsOverview }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch(url, {
+        const res = await defaultApiHttpBoundary.fetch(url, {
           method,
           ...(method === "DELETE"
             ? {}
@@ -238,7 +243,8 @@ const PostSlackJsonCmd = Command.make(
                 headers: { "content-type": "application/json" },
                 body: bodyJson
               }),
-          credentials: "same-origin"
+          credentials: "same-origin",
+          timeoutMs: 15_000
         })
         if (!res.ok) {
           return TeamSlackAgentHostMessage.SettledMutation({

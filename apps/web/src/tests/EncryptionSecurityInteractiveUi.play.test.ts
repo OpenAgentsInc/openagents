@@ -319,9 +319,16 @@ describe("Interactive Security, Synced Devices, Passkey PRF E2EE, Team BYOK/CMEK
         let cmkKeyId: string | null = null
 
         globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = typeof input === "string" ? input : input.toString()
+          const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+          const parsedUrl = new URL(rawUrl, "http://localhost")
+          const url = `${parsedUrl.pathname}${parsedUrl.search}`
           const method = (init?.method ?? "GET").toUpperCase()
-          const body = typeof init?.body === "string" ? init.body : ""
+          const body =
+            typeof init?.body === "string"
+              ? init.body
+              : init?.body instanceof Uint8Array
+                ? new TextDecoder().decode(init.body)
+                : ""
           calls.push({ method, url, body })
 
           if (url.startsWith("/api/encryption/status")) {

@@ -2,6 +2,7 @@
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { Icon, type IconName } from "@openagentsinc/ui/icons"
 import { Button } from "@openagentsinc/ui/primitives"
@@ -264,9 +265,10 @@ const LoadRailTelemetryCmd = Command.make(
         tasks.push(
           (async () => {
             try {
-              const res = await fetch("/api/oauth-connections", {
+              const res = await defaultApiHttpBoundary.fetch("/api/oauth-connections", {
                 credentials: "same-origin",
-                cache: "no-store"
+                cache: "no-store",
+                timeoutMs: 10_000
               })
               if (!res.ok) return
               const data = (await res.json()) as {
@@ -297,9 +299,9 @@ const LoadRailTelemetryCmd = Command.make(
           tasks.push(
             (async () => {
               try {
-                const res = await fetch(
+                const res = await defaultApiHttpBoundary.fetch(
                   `/api/projects/${encodeURIComponent(projectId)}/mcp/connectors`,
-                  { credentials: "same-origin", cache: "no-store" }
+                  { credentials: "same-origin", cache: "no-store", timeoutMs: 10_000 }
                 )
                 if (!res.ok) return
                 const data = (await res.json()) as {
@@ -330,9 +332,9 @@ const LoadRailTelemetryCmd = Command.make(
         tasks.push(
           (async () => {
             try {
-              const res = await fetch(
+              const res = await defaultApiHttpBoundary.fetch(
                 `/api/workspace/diff?sessionId=${encodeURIComponent(sessionId)}`,
-                { credentials: "same-origin", cache: "no-store" }
+                { credentials: "same-origin", cache: "no-store", timeoutMs: 10_000 }
               )
               if (!res.ok) return
               const data = (await res.json()) as {
@@ -365,9 +367,9 @@ const LoadRailTelemetryCmd = Command.make(
           })(),
           (async () => {
             try {
-              const res = await fetch(
+              const res = await defaultApiHttpBoundary.fetch(
                 `/api/workspace/git/status?sessionId=${encodeURIComponent(sessionId)}`,
-                { credentials: "same-origin", cache: "no-store" }
+                { credentials: "same-origin", cache: "no-store", timeoutMs: 10_000 }
               )
               if (!res.ok) return
               const data = (await res.json()) as {

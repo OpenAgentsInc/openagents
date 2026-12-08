@@ -1,4 +1,5 @@
 import { Context, Effect, Layer } from "effect"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { lookupPqcKnowledge } from "@openagentsinc/shared/sarah-pqc.ts"
 import { SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION } from "@openagentsinc/voice"
 import {
@@ -486,10 +487,8 @@ export class SarahHostedBroker extends Context.Service<
           const systemPrompt = `${SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION}\n\n## Live Prospect Scorecard\n- Overall Tier: ${input.scorecard.overallTier} (${input.scorecard.completenessPct}% profile captured)\n- Recommended Offer ID: ${input.scorecard.recommendedOfferId}\n- Live TLS Probes: ${probesSummary}\n- Relevant PQC Facts:\n${kbFacts}${repoBlock}\n\nKeep replies concise, technically grounded, USD-only on pricing, and never mention internal voice IDs.`
 
           if (directKey) {
-            const directCtrl = new AbortController()
-            const directTimer = setTimeout(() => directCtrl.abort(), 12_000)
             try {
-              const res = await fetch(
+              const res = await defaultApiHttpBoundary.fetch(
                 `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(directTextModel)}:generateContent`,
                 {
                   method: "POST",
@@ -514,7 +513,7 @@ export class SarahHostedBroker extends Context.Service<
                         : {})
                     }
                   }),
-                  signal: directCtrl.signal
+                  timeoutMs: 12_000
                 }
               )
               if (res.ok) {
@@ -544,47 +543,46 @@ export class SarahHostedBroker extends Context.Service<
               }
             } catch {
               // Fall through to AI Gateway if configured
-            } finally {
-              clearTimeout(directTimer)
             }
           }
 
           if (!bearer) return null
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), 8_000)
           try {
-            const res = await fetch("https://ai-gateway.vercel.sh/v1/chat/completions", {
-              method: "POST",
-              headers: {
-                Authorization: `Bearer ${bearer}`,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                model: textModel,
-                providerOptions: {
-                  gateway: {
-                    order: ["vertex", "google"]
-                  }
+            const res = await defaultApiHttpBoundary.fetch(
+              "https://ai-gateway.vercel.sh/v1/chat/completions",
+              {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${bearer}`,
+                  "Content-Type": "application/json"
                 },
-                messages: [
-                  {
-                    role: "system",
-                    content: systemPrompt
+                body: JSON.stringify({
+                  model: textModel,
+                  providerOptions: {
+                    gateway: {
+                      order: ["vertex", "google"]
+                    }
                   },
-                  ...input.history.slice(-8).map((turn) => ({
-                    role: turn.role,
-                    content: turn.text
-                  })),
-                  {
-                    role: "user",
-                    content: input.message
-                  }
-                ],
-                temperature: 0.35,
-                max_tokens: 450
-              }),
-              signal: controller.signal
-            })
+                  messages: [
+                    {
+                      role: "system",
+                      content: systemPrompt
+                    },
+                    ...input.history.slice(-8).map((turn) => ({
+                      role: turn.role,
+                      content: turn.text
+                    })),
+                    {
+                      role: "user",
+                      content: input.message
+                    }
+                  ],
+                  temperature: 0.35,
+                  max_tokens: 450
+                }),
+                timeoutMs: 8_000
+              }
+            )
             if (!res.ok) return null
             const data = (await res.json()) as {
               readonly choices?: ReadonlyArray<{
@@ -600,8 +598,6 @@ export class SarahHostedBroker extends Context.Service<
             }
           } catch {
             return null
-          } finally {
-            clearTimeout(timer)
           }
         }),
       createPaymentLink: (input) =>
@@ -620,8 +616,6 @@ export class SarahHostedBroker extends Context.Service<
               mode: "dry_run" as const
             }
           }
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), 8_000)
           try {
             const params = new URLSearchParams()
             params.set("mode", "payment")
@@ -638,14 +632,14 @@ export class SarahHostedBroker extends Context.Service<
             params.set("metadata[prospect_ref]", input.prospectRef)
             if (input.company) params.set("metadata[company]", input.company)
 
-            const res = await fetch("https://api.stripe.com/v1/checkout/sessions", {
+            const res = await defaultApiHttpBoundary.fetch("https://api.stripe.com/v1/checkout/sessions", {
               method: "POST",
               headers: {
                 Authorization: `Bearer ${stripeKey}`,
                 "Content-Type": "application/x-www-form-urlencoded"
               },
               body: params.toString(),
-              signal: controller.signal
+              timeoutMs: 8_000
             })
             if (!res.ok) {
               return {
@@ -670,8 +664,6 @@ export class SarahHostedBroker extends Context.Service<
               ok: false as const,
               error: err instanceof Error ? err.message : "Stripe checkout request failed."
             }
-          } finally {
-            clearTimeout(timer)
           }
         }),
       sendLeadOrBriefNotification: (input) =>
@@ -687,23 +679,19 @@ export class SarahHostedBroker extends Context.Service<
             }
           }
           const sendOne = async (to: string, subject: string, text: string): Promise<boolean> => {
-            const controller = new AbortController()
-            const timer = setTimeout(() => controller.abort(), 8_000)
             try {
-              const res = await fetch("https://api.resend.com/emails", {
+              const res = await defaultApiHttpBoundary.fetch("https://api.resend.com/emails", {
                 method: "POST",
                 headers: {
                   Authorization: `Bearer ${resendKey}`,
                   "Content-Type": "application/json"
                 },
                 body: JSON.stringify({ from: fromEmail, to: [to], subject, text }),
-                signal: controller.signal
+                timeoutMs: 8_000
               })
               return res.ok
             } catch {
               return false
-            } finally {
-              clearTimeout(timer)
             }
           }
 

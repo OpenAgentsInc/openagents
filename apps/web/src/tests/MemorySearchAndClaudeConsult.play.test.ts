@@ -94,9 +94,17 @@ describe("Personal Memory, Org Semantic Search, Disclosure Policy UI & Claude Co
         const calls: Array<{ url: string; method: string; body?: unknown }> = []
         const prevFetch = globalThis.fetch
         globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const url = String(input)
-          const method = init?.method ?? "GET"
-          const body = typeof init?.body === "string" ? JSON.parse(init.body) : undefined
+          const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+          const parsedUrl = new URL(rawUrl, "http://localhost")
+          const url = `${parsedUrl.pathname}${parsedUrl.search}`
+          const method = (init?.method ?? "GET").toUpperCase()
+          const rawBody =
+            typeof init?.body === "string"
+              ? init.body
+              : init?.body instanceof Uint8Array
+                ? new TextDecoder().decode(init.body)
+                : undefined
+          const body = rawBody !== undefined && rawBody.length > 0 ? JSON.parse(rawBody) : undefined
           calls.push({ url, method, ...(body !== undefined ? { body } : {}) })
           if (url === "/api/scopes/user/me/memory" && method === "GET") {
             return new Response(

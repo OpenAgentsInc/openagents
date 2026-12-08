@@ -10,6 +10,10 @@ import {
   renderQrSvg,
   type WorldSnapshot
 } from "@openagentsinc/worlds"
+import {
+  defaultGameBuilderHttpBoundary,
+  type GameBuilderHttpBoundary
+} from "./http-client.ts"
 
 export const LanDiscoveredWorldSchema = Schema.Struct({
   worldId: Schema.String,
@@ -96,21 +100,31 @@ export interface PromoteLanWorldToCloudResult {
 
 const stripTrailingSlash = (base: string): string => base.replace(/\/+$/, "")
 
+let activeLanHttpBoundary: GameBuilderHttpBoundary = defaultGameBuilderHttpBoundary
+
+export const setLanDiscoveryHttpBoundary = (boundary: GameBuilderHttpBoundary): void => {
+  activeLanHttpBoundary = boundary
+}
+
 /**
  * Queries `/api/lan/worlds` (with fallback to `/api/lan/peers`) on the local
  * GameBuilder server or desktop companion to discover active LAN worlds on Wi-Fi.
  */
 export const discoverLanWorlds = async (
   baseUrl = "",
-  options: { readonly timeoutMs?: number | undefined } = {}
+  options: {
+    readonly timeoutMs?: number | undefined
+    readonly httpBoundary?: GameBuilderHttpBoundary | undefined
+  } = {}
 ): Promise<ReadonlyArray<LanDiscoveredWorld>> => {
   const timeoutMs = options.timeoutMs ?? 2500
+  const boundary = options.httpBoundary ?? activeLanHttpBoundary
   const prefix = stripTrailingSlash(baseUrl)
 
   const tryEndpoint = async (endpoint: string): Promise<ReadonlyArray<LanDiscoveredWorld> | null> => {
     try {
-      const res = await fetch(`${prefix}${endpoint}`, {
-        signal: AbortSignal.timeout(timeoutMs)
+      const res = await boundary.fetch(`${prefix}${endpoint}`, {
+        timeoutMs
       })
       if (!res.ok) return null
       const body = (await res.json()) as { worlds?: unknown; peers?: unknown }
@@ -144,14 +158,18 @@ export const discoverLanWorlds = async (
 export const startLocalLanHost = async (
   input: LanHostStartRequest,
   baseUrl = "",
-  options: { readonly timeoutMs?: number | undefined } = {}
+  options: {
+    readonly timeoutMs?: number | undefined
+    readonly httpBoundary?: GameBuilderHttpBoundary | undefined
+  } = {}
 ): Promise<LanHostStartResponse> => {
   const prefix = stripTrailingSlash(baseUrl)
-  const res = await fetch(`${prefix}/api/lan/host`, {
+  const boundary = options.httpBoundary ?? activeLanHttpBoundary
+  const res = await boundary.fetch(`${prefix}/api/lan/host`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
-    signal: AbortSignal.timeout(options.timeoutMs ?? 8000)
+    timeoutMs: options.timeoutMs ?? 8000
   })
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string }
@@ -165,15 +183,19 @@ export const startLocalLanHost = async (
  */
 export const stopLocalLanHost = async (
   worldId: string,
-  baseUrl = ""
+  baseUrl = "",
+  options: { readonly httpBoundary?: GameBuilderHttpBoundary | undefined } = {}
 ): Promise<void> => {
   const prefix = stripTrailingSlash(baseUrl)
-  await fetch(`${prefix}/api/lan/host`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ stop: true, worldId }),
-    signal: AbortSignal.timeout(4000)
-  }).catch(() => undefined)
+  const boundary = options.httpBoundary ?? activeLanHttpBoundary
+  await boundary
+    .fetch(`${prefix}/api/lan/host`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ stop: true, worldId }),
+      timeoutMs: 4000
+    })
+    .catch(() => undefined)
 }
 
 /**
@@ -240,15 +262,19 @@ export const parseLanJoinTarget = (raw: string): ParsedLanJoinTarget | null => {
  */
 export const resolveLanJoinTarget = async (
   raw: string,
-  options: { readonly timeoutMs?: number | undefined } = {}
+  options: {
+    readonly timeoutMs?: number | undefined
+    readonly httpBoundary?: GameBuilderHttpBoundary | undefined
+  } = {}
 ): Promise<ResolvedLanJoinTarget | null> => {
   const parsed = parseLanJoinTarget(raw)
   if (!parsed || parsed.kind !== "lan-url") return null
   const timeoutMs = options.timeoutMs ?? 4000
+  const boundary = options.httpBoundary ?? activeLanHttpBoundary
 
   try {
-    const res = await fetch(`${parsed.origin}/api/lan/info`, {
-      signal: AbortSignal.timeout(timeoutMs)
+    const res = await boundary.fetch(`${parsed.origin}/api/lan/info`, {
+      timeoutMs
     })
     if (res.ok) {
       const info = (await res.json()) as LanDiscoveredWorld
@@ -272,9 +298,9 @@ export const resolveLanJoinTarget = async (
 
   if (parsed.inviteCode) {
     try {
-      const res = await fetch(
+      const res = await boundary.fetch(
         `${parsed.origin}/api/invites/${encodeURIComponent(parsed.inviteCode)}`,
-        { signal: AbortSignal.timeout(timeoutMs) }
+        { timeoutMs }
       )
       if (res.ok) {
         const data = (await res.json()) as {
@@ -325,9 +351,12 @@ export const resolveLanJoinTarget = async (
  * GameBuilder server while preserving all pieces, chests, claims, members, and audit log.
  */
 export const promoteLanWorldToCloud = async (
-  input: PromoteLanWorldToCloudInput
+  input: PromoteLanWorldToCloudInput & {
+    readonly httpBoundary?: GameBuilderHttpBoundary | undefined
+  }
 ): Promise<PromoteLanWorldToCloudResult> => {
   const timeoutMs = input.timeoutMs ?? 8000
+  const boundary = input.httpBoundary ?? activeLanHttpBoundary
   let snapshot = input.snapshot
 
   if (!snapshot) {
@@ -335,9 +364,9 @@ export const promoteLanWorldToCloud = async (
       throw new Error("Either snapshot or lanOrigin + worldId is required to promote a LAN world")
     }
     const lanPrefix = stripTrailingSlash(input.lanOrigin)
-    const snapRes = await fetch(
+    const snapRes = await boundary.fetch(
       `${lanPrefix}/api/worlds/${encodeURIComponent(input.worldId)}`,
-      { signal: AbortSignal.timeout(timeoutMs) }
+      { timeoutMs }
     )
     if (!snapRes.ok) {
       throw new Error(`Failed to fetch LAN world snapshot (HTTP ${snapRes.status})`)
@@ -347,7 +376,7 @@ export const promoteLanWorldToCloud = async (
   }
 
   const cloudPrefix = stripTrailingSlash(input.cloudOrigin ?? "")
-  const res = await fetch(`${cloudPrefix}/api/worlds`, {
+  const res = await boundary.fetch(`${cloudPrefix}/api/worlds`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -356,7 +385,7 @@ export const promoteLanWorldToCloud = async (
       ownerName: input.ownerName,
       ownerPubKey: input.ownerPubKey
     }),
-    signal: AbortSignal.timeout(timeoutMs)
+    timeoutMs
   })
   if (!res.ok) {
     const errBody = (await res.json().catch(() => ({}))) as { error?: string }

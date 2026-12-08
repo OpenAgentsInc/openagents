@@ -1,5 +1,6 @@
 import { Command, Query, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import {
   EMPTY_SOVEREIGN_IDENTITY_STATUS,
   NIP98_EVENT_KIND,
@@ -114,7 +115,7 @@ export class UpdateDataRightsCommand extends Command.Service<UpdateDataRightsCom
   }): Effect.Effect<UpdateDataRightsAck> =>
     Effect.tryPromise({
       try: async (): Promise<UpdateDataRightsAck> => {
-        const res = await fetch("/api/identity/data-rights", {
+        const res = await defaultApiHttpBoundary.fetch("/api/identity/data-rights", {
           method: "PUT",
           headers: {
             "content-type": "application/json",
@@ -128,7 +129,8 @@ export class UpdateDataRightsCommand extends Command.Service<UpdateDataRightsCom
             ...(args.allowRedactedEvalSharing !== undefined
               ? { allowRedactedEvalSharing: args.allowRedactedEvalSharing }
               : {})
-          })
+          }),
+          timeoutMs: 15_000
         })
         if (!res.ok) {
           return UpdateDataRightsAck.Failed({
@@ -200,7 +202,7 @@ export class ExportSovereignBundleCommand extends Command.Service<ExportSovereig
     Effect.tryPromise({
       try: async (): Promise<ExportSovereignBundleAck> => {
         const [atifRes, agentRes] = await Promise.all([
-          fetch("/api/identity/atif/export", {
+          defaultApiHttpBoundary.fetch("/api/identity/atif/export", {
             method: "POST",
             headers: {
               "content-type": "application/json",
@@ -210,16 +212,18 @@ export class ExportSovereignBundleCommand extends Command.Service<ExportSovereig
             body: JSON.stringify({
               mode: "encrypted",
               ...(args.passphrase ? { passphrase: args.passphrase } : {})
-            })
+            }),
+            timeoutMs: 30_000
           }),
-          fetch("/api/identity/nip-agent/export", {
+          defaultApiHttpBoundary.fetch("/api/identity/nip-agent/export", {
             method: "POST",
             headers: {
               "content-type": "application/json",
               accept: "application/json"
             },
             credentials: "same-origin",
-            body: JSON.stringify({})
+            body: JSON.stringify({}),
+            timeoutMs: 30_000
           })
         ])
         if (!atifRes.ok) {
@@ -322,14 +326,15 @@ export class SignInWithNostrCommand extends Command.Service<SignInWithNostrComma
           ],
           content: ""
         })
-        const res = await fetch("/api/auth/nostr/nip98", {
+        const res = await defaultApiHttpBoundary.fetch("/api/auth/nostr/nip98", {
           method: "POST",
           headers: {
             "content-type": "application/json",
             accept: "application/json"
           },
           credentials: "same-origin",
-          body: JSON.stringify({ event: signedEvent, mode: "signin" })
+          body: JSON.stringify({ event: signedEvent, mode: "signin" }),
+          timeoutMs: 15_000
         })
         if (!res.ok) {
           return NostrSignInAck.Failed({

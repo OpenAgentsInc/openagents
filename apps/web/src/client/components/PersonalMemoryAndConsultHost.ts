@@ -2,6 +2,7 @@
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, Input, Switch } from "@openagentsinc/ui/primitives"
 
@@ -65,10 +66,15 @@ const loadPersonalAndPolicy = async (): Promise<{
 }> => {
   try {
     const [memRes, polRes] = await Promise.all([
-      fetch("/api/scopes/user/me/memory", { credentials: "same-origin", cache: "no-store" }),
-      fetch("/api/scopes/account/me/disclosure-policy", {
+      defaultApiHttpBoundary.fetch("/api/scopes/user/me/memory", {
         credentials: "same-origin",
-        cache: "no-store"
+        cache: "no-store",
+        timeoutMs: 15_000
+      }),
+      defaultApiHttpBoundary.fetch("/api/scopes/account/me/disclosure-policy", {
+        credentials: "same-origin",
+        cache: "no-store",
+        timeoutMs: 15_000
       })
     ])
     const facts: Array<PersonalFactItem> = []
@@ -136,7 +142,7 @@ const MutatePersonalMemoryCommand = Command.make(
   ({ key, op, text }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch("/api/scopes/user/me/memory", {
+        const res = await defaultApiHttpBoundary.fetch("/api/scopes/user/me/memory", {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
           credentials: "same-origin",
@@ -144,7 +150,8 @@ const MutatePersonalMemoryCommand = Command.make(
             op,
             ...(text ? { text } : {}),
             ...(key ? { key } : {})
-          })
+          }),
+          timeoutMs: 15_000
         })
         if (!res.ok) {
           return PersonalMemoryAndConsultMessage.SettledMutation({
@@ -181,7 +188,7 @@ const SaveDisclosurePolicyCommand = Command.make(
   ({ maxRows, redactedFields, requireSignoffForExternal }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch("/api/scopes/account/me/disclosure-policy", {
+        const res = await defaultApiHttpBoundary.fetch("/api/scopes/account/me/disclosure-policy", {
           method: "PUT",
           headers: { "content-type": "application/json", accept: "application/json" },
           credentials: "same-origin",
@@ -189,7 +196,8 @@ const SaveDisclosurePolicyCommand = Command.make(
             requireSignoffForExternal,
             redactedFields,
             maxRows
-          })
+          }),
+          timeoutMs: 15_000
         })
         if (!res.ok) {
           return PersonalMemoryAndConsultMessage.SettledMutation({

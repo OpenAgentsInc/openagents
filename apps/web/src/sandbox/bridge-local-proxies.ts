@@ -8,6 +8,7 @@
 import fs from "node:fs"
 import type http from "node:http"
 import path from "node:path"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   buildSideEffectLedger,
@@ -213,7 +214,7 @@ export const handleLocalLoopbackProxies = async (
         }
 
         try {
-          const upRes = await fetch(`${cpOrigin}${upstreamPath}`, {
+          const upRes = await defaultApiHttpBoundary.fetch(`${cpOrigin}${upstreamPath}`, {
             method: "POST",
             headers: {
               accept: "application/json",
@@ -230,7 +231,8 @@ export const handleLocalLoopbackProxies = async (
               turnId: live.currentTurnId,
               toolCallId,
               idempotencyKey
-            })
+            }),
+            timeoutMs: 120_000
           })
           const text = await upRes.text()
           let parsed: unknown = { error: text }
@@ -302,7 +304,7 @@ export const handleLocalLoopbackProxies = async (
         return true
       }
 
-      const upRes = await fetch(`${cpOrigin}${upstreamPath}`, {
+      const upRes = await defaultApiHttpBoundary.fetch(`${cpOrigin}${upstreamPath}`, {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -313,7 +315,8 @@ export const handleLocalLoopbackProxies = async (
           ...body,
           ...(effectiveProjectId.length > 0 ? { projectId: effectiveProjectId } : {}),
           accountId: live.accountId
-        })
+        }),
+        timeoutMs: 60_000
       })
       const text = await upRes.text()
       let parsed: unknown = { error: text }
@@ -513,7 +516,7 @@ export const handleLocalLoopbackProxies = async (
     }
 
     try {
-      const upRes = await fetch(upstreamUrl, {
+      const upRes = await defaultApiHttpBoundary.fetch(upstreamUrl, {
         method,
         headers: {
           accept: "application/json",
@@ -521,7 +524,8 @@ export const handleLocalLoopbackProxies = async (
           ...(TOKEN ? { "x-oa-sandbox-token": TOKEN } : {}),
           ...(forwardBody !== undefined ? { "content-type": "application/json" } : {})
         },
-        ...(forwardBody !== undefined ? { body: forwardBody } : {})
+        ...(forwardBody !== undefined ? { body: forwardBody } : {}),
+        timeoutMs: 30_000
       })
       const text = await upRes.text()
       let parsed: unknown = { error: text }
@@ -734,7 +738,7 @@ export const handleLocalLoopbackProxies = async (
           : "/api/internal/chats/search"
 
     try {
-      const upRes = await fetch(`${cpOrigin}${upstreamPath}`, {
+      const upRes = await defaultApiHttpBoundary.fetch(`${cpOrigin}${upstreamPath}`, {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -742,7 +746,8 @@ export const handleLocalLoopbackProxies = async (
           "x-oa-account-id": live.accountId,
           ...(TOKEN ? { "x-oa-sandbox-token": TOKEN } : {})
         },
-        body: JSON.stringify(forwardPayload)
+        body: JSON.stringify(forwardPayload),
+        timeoutMs: 30_000
       })
       const text = await upRes.text()
       let parsed: unknown = { error: text }
@@ -785,7 +790,7 @@ export const handleLocalLoopbackProxies = async (
     const cpOrigin = resolveControlPlaneOrigin(live.callbackUrl)
     try {
       const body = await readBody(req)
-      const upRes = await fetch(`${cpOrigin}/api/internal/sandbox/egress-proxy`, {
+      const upRes = await defaultApiHttpBoundary.fetch(`${cpOrigin}/api/internal/sandbox/egress-proxy`, {
         method: "POST",
         headers: {
           accept: "application/json",
@@ -798,7 +803,7 @@ export const handleLocalLoopbackProxies = async (
           scope: live.projectId.length > 0 ? "project" : "account",
           scope_id: live.projectId.length > 0 ? live.projectId : live.accountId
         }),
-        signal: AbortSignal.timeout(20_000)
+        timeoutMs: 20_000
       })
       const text = await upRes.text()
       let parsed: unknown = { error: text }

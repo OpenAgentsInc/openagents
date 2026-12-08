@@ -1,6 +1,7 @@
 // Firm reason: 1 (Effect v4 client Query & Command services for Project-scoped Interactions).
 import { Command, Query, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import {
   AttentionInboxResponse,
   AttentionRoutingRulesResponse,
@@ -95,7 +96,7 @@ export class CreateProjectInteractionCommand extends Command.Service<CreateProje
     ({ projectId, channel, recipientRef, prompt, resumeMode, targetId }) =>
       Effect.promise(async (): Promise<InteractionMutationAck> => {
         try {
-          const res = await fetch(
+          const res = await defaultApiHttpBoundary.fetch(
             `/api/projects/${encodeURIComponent(projectId)}/interactions`,
             {
               method: "POST",
@@ -110,7 +111,8 @@ export class CreateProjectInteractionCommand extends Command.Service<CreateProje
                 prompt,
                 resumeMode,
                 ...(targetId ? { targetId } : {})
-              })
+              }),
+              timeoutMs: 15_000
             }
           )
           if (!res.ok) {
@@ -159,7 +161,7 @@ export class ResolveProjectInteractionCommand extends Command.Service<ResolvePro
     ({ projectId, interactionId, choiceId, freeformText, injectIntoSession }) =>
       Effect.promise(async (): Promise<InteractionMutationAck> => {
         try {
-          const res = await fetch(
+          const res = await defaultApiHttpBoundary.fetch(
             `/api/projects/${encodeURIComponent(projectId)}/interactions/${encodeURIComponent(
               interactionId
             )}/resolve`,
@@ -174,7 +176,8 @@ export class ResolveProjectInteractionCommand extends Command.Service<ResolvePro
                 ...(choiceId ? { choiceId } : {}),
                 ...(freeformText ? { freeformText } : {}),
                 injectIntoSession
-              })
+              }),
+              timeoutMs: 15_000
             }
           )
           if (!res.ok) {
@@ -220,7 +223,7 @@ export class WithdrawProjectInteractionCommand extends Command.Service<WithdrawP
   static readonly layerBrowser = this.toLayer(({ projectId, interactionId }) =>
     Effect.promise(async (): Promise<InteractionMutationAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projects/${encodeURIComponent(projectId)}/interactions/${encodeURIComponent(
             interactionId
           )}/withdraw`,
@@ -231,7 +234,8 @@ export class WithdrawProjectInteractionCommand extends Command.Service<WithdrawP
               accept: "application/json"
             },
             credentials: "same-origin",
-            body: JSON.stringify({})
+            body: JSON.stringify({}),
+            timeoutMs: 15_000
           }
         )
         if (!res.ok) {
@@ -337,7 +341,7 @@ export class RouteAttentionInteractionCommand extends Command.Service<RouteAtten
     }) =>
       Effect.promise(async (): Promise<InteractionMutationAck> => {
         try {
-          const res = await fetch(
+          const res = await defaultApiHttpBoundary.fetch(
             `/api/projections/attention/${encodeURIComponent(interactionId)}/route`,
             {
               method: "POST",
@@ -352,7 +356,8 @@ export class RouteAttentionInteractionCommand extends Command.Service<RouteAtten
                 ...(targetConversationId ? { targetConversationId } : {}),
                 ...(saveAsRule !== undefined ? { saveAsRule } : {}),
                 ...(senderPattern ? { senderPattern } : {})
-              })
+              }),
+              timeoutMs: 15_000
             }
           )
           if (!res.ok) {
@@ -393,12 +398,13 @@ export class DeleteAttentionRoutingRuleCommand extends Command.Service<DeleteAtt
   static readonly layerBrowser = this.toLayer(({ ruleId }) =>
     Effect.promise(async (): Promise<InteractionMutationAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projections/attention/rules/${encodeURIComponent(ruleId)}`,
           {
             method: "DELETE",
             headers: { accept: "application/json" },
-            credentials: "same-origin"
+            credentials: "same-origin",
+            timeoutMs: 15_000
           }
         )
         if (!res.ok) {

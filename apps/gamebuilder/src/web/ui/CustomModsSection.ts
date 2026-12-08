@@ -14,6 +14,7 @@ import {
   type ModScriptManifest,
   type WorldSnapshot
 } from "@openagentsinc/worlds"
+import { defaultGameBuilderHttpBoundary } from "../http-client.ts"
 
 export interface CustomContentApiResult {
   readonly ok: boolean
@@ -41,7 +42,7 @@ export const uploadCustomGlbAssetApi = async (
       kind: "glb",
       audioProvenance: "mod-unverified"
     })
-    const res = await fetch(
+    const res = await defaultGameBuilderHttpBoundary.fetch(
       `/api/worlds/${encodeURIComponent(worldId)}/content/assets?${params.toString()}`,
       {
         method: "POST",
@@ -49,7 +50,8 @@ export const uploadCustomGlbAssetApi = async (
           "Content-Type": "model/gltf-binary",
           "X-Actor-Id": actorId
         },
-        body: bytes
+        body: bytes,
+        timeoutMs: 15_000
       }
     )
     const data = (await res.json()) as {
@@ -93,11 +95,15 @@ export const uploadCustomModPackApi = async (
     customItems: [{ itemId: "custom_core", name: "Custom Core", qty: 1 }]
   }
   try {
-    const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}/content/mods`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ actorId, modPack, activateModPack: true })
-    })
+    const res = await defaultGameBuilderHttpBoundary.fetch(
+      `/api/worlds/${encodeURIComponent(worldId)}/content/mods`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actorId, modPack, activateModPack: true }),
+        timeoutMs: 10_000
+      }
+    )
     const data = (await res.json()) as { ok?: boolean; error?: string; snapshot?: WorldSnapshot }
     if (!res.ok || !data.ok) {
       return { ok: false, error: data.error ?? "Pack upload failed" }
@@ -121,22 +127,26 @@ export const uploadCustomModScriptApi = async (
   const cleanName = name.trim() || "World Script"
   const slug = cleanName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "script"
   try {
-    const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}/content/mods`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        actorId,
-        modScript: {
-          modId: `mod-${slug.slice(0, 32)}`,
-          name: cleanName.slice(0, 48),
-          version: "1.0.0",
-          apiVersion: MOD_API_VERSION,
-          capabilities: ["world_read", "spawn_piece", "chat_trigger", "audio_cue"],
-          source,
-          enabled: true
-        }
-      })
-    })
+    const res = await defaultGameBuilderHttpBoundary.fetch(
+      `/api/worlds/${encodeURIComponent(worldId)}/content/mods`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actorId,
+          modScript: {
+            modId: `mod-${slug.slice(0, 32)}`,
+            name: cleanName.slice(0, 48),
+            version: "1.0.0",
+            apiVersion: MOD_API_VERSION,
+            capabilities: ["world_read", "spawn_piece", "chat_trigger", "audio_cue"],
+            source,
+            enabled: true
+          }
+        }),
+        timeoutMs: 10_000
+      }
+    )
     const data = (await res.json()) as { ok?: boolean; error?: string; snapshot?: WorldSnapshot }
     if (!res.ok || !data.ok) {
       return { ok: false, error: data.error ?? "Script upload failed" }
@@ -155,7 +165,7 @@ export const triggerCustomModScriptApi = async (
   actorName: string
 ): Promise<CustomContentApiResult> => {
   try {
-    const res = await fetch(
+    const res = await defaultGameBuilderHttpBoundary.fetch(
       `/api/worlds/${encodeURIComponent(worldId)}/content/mods/${encodeURIComponent(modId)}/trigger`,
       {
         method: "POST",
@@ -164,7 +174,8 @@ export const triggerCustomModScriptApi = async (
           hook: "onChatTrigger",
           streamerSafeMode,
           event: { actorId, actorName, text: "!mod" }
-        })
+        }),
+        timeoutMs: 10_000
       }
     )
     const data = (await res.json()) as {

@@ -3,6 +3,7 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import type { DesktopIdeInvokeMethod } from "@openagentsinc/shared/electron-bridge.ts"
 import {
   SwarmXpStatusSnapshotSchema,
@@ -87,7 +88,11 @@ const FetchSwarmXpStatusCommand = Command.make(
   () =>
     Effect.gen(function*() {
       const res = yield* Effect.tryPromise({
-        try: () => fetch("/api/xp/swarm/status", { credentials: "include" }),
+        try: () =>
+          defaultApiHttpBoundary.fetch("/api/xp/swarm/status", {
+            credentials: "include",
+            timeoutMs: 15_000
+          }),
         catch: (err) => (err instanceof Error ? err.message : String(err))
       })
       if (!res.ok) {
@@ -128,11 +133,12 @@ const LinkSeederKeyCommand = Command.make(
       }
       const res = yield* Effect.tryPromise({
         try: () =>
-          fetch("/api/xp/swarm/link", {
+          defaultApiHttpBoundary.fetch("/api/xp/swarm/link", {
             method: "POST",
             credentials: "include",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ linkEvent: signed["linkEvent"] })
+            body: JSON.stringify({ linkEvent: signed["linkEvent"] }),
+            timeoutMs: 15_000
           }),
         catch: (err) => (err instanceof Error ? err.message : String(err))
       })
@@ -168,11 +174,12 @@ const VerifyCheckNowCommand = Command.make(
     Effect.gen(function*() {
       const chRes = yield* Effect.tryPromise({
         try: () =>
-          fetch("/api/xp/swarm/challenge", {
+          defaultApiHttpBoundary.fetch("/api/xp/swarm/challenge", {
             method: "POST",
             credentials: "include",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({ seederPubkey, btmh })
+            body: JSON.stringify({ seederPubkey, btmh }),
+            timeoutMs: 15_000
           }),
         catch: (err) => (err instanceof Error ? err.message : String(err))
       })
@@ -197,7 +204,7 @@ const VerifyCheckNowCommand = Command.make(
       const ans = answered["answer"] as Record<string, unknown>
       const subRes = yield* Effect.tryPromise({
         try: () =>
-          fetch("/api/xp/swarm/challenge/submit", {
+          defaultApiHttpBoundary.fetch("/api/xp/swarm/challenge/submit", {
             method: "POST",
             credentials: "include",
             headers: { "content-type": "application/json" },
@@ -206,7 +213,8 @@ const VerifyCheckNowCommand = Command.make(
               proofs: ans["proofs"],
               responseEvent: ans["responseEvent"],
               reportedBurstMs: ans["elapsedMs"]
-            })
+            }),
+            timeoutMs: 15_000
           }),
         catch: (err) => (err instanceof Error ? err.message : String(err))
       })
@@ -245,11 +253,12 @@ const ClaimSwarmCreditsCommand = Command.make(
     Effect.gen(function*() {
       const res = yield* Effect.tryPromise({
         try: () =>
-          fetch("/api/xp/swarm/claim", {
+          defaultApiHttpBoundary.fetch("/api/xp/swarm/claim", {
             method: "POST",
             credentials: "include",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({})
+            body: JSON.stringify({}),
+            timeoutMs: 15_000
           }),
         catch: (err) => (err instanceof Error ? err.message : String(err))
       })

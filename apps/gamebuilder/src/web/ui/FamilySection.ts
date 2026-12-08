@@ -11,6 +11,7 @@ import type {
   ParentPermissionGrant,
   ParentPermissionScope
 } from "@openagentsinc/worlds"
+import { defaultGameBuilderHttpBoundary } from "../http-client.ts"
 
 const SCOPE_OPTIONS: ReadonlyArray<{
   readonly scope: ParentPermissionScope
@@ -191,10 +192,11 @@ export const postParentDecision = async (
   readonly grant?: ParentPermissionGrant | undefined
   readonly error?: string | undefined
 }> => {
-  const res = await fetch("/api/parent/approve", {
+  const res = await defaultGameBuilderHttpBoundary.fetch("/api/parent/approve", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ requestId, decision, scope })
+    body: JSON.stringify({ requestId, decision, scope }),
+    timeoutMs: 8000
   })
   const data = (await res.json()) as {
     request?: ParentApprovalRequest
@@ -205,10 +207,11 @@ export const postParentDecision = async (
 }
 
 export const postRevokeParentGrant = async (grantId: string): Promise<boolean> => {
-  const res = await fetch("/api/parent/revoke", {
+  const res = await defaultGameBuilderHttpBoundary.fetch("/api/parent/revoke", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ grantId })
+    body: JSON.stringify({ grantId }),
+    timeoutMs: 8000
   })
   return res.ok
 }
@@ -221,7 +224,9 @@ export const fetchParentAudit = async (
 } | null> => {
   try {
     const qs = childActorId ? `?childActorId=${encodeURIComponent(childActorId)}` : ""
-    const res = await fetch(`/api/parent/audit${qs}`, { signal: AbortSignal.timeout(4000) })
+    const res = await defaultGameBuilderHttpBoundary.fetch(`/api/parent/audit${qs}`, {
+      timeoutMs: 4000
+    })
     if (!res.ok) return null
     const data = (await res.json()) as {
       events?: ReadonlyArray<ParentAuditEvent>
