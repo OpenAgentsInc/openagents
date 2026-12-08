@@ -163,7 +163,7 @@ export class PromiseLedgerService extends Context.Service<
             turnEvents: [],
             nowMs
           })
-          if (report.passed) {
+          if (report.status === "complete") {
             return {
               verified: true,
               evidenceRef: `goal_verifier:${report.goalId}:${report.status}`
@@ -191,14 +191,14 @@ export class PromiseLedgerService extends Context.Service<
             if (Option.isSome(interactionOpt) && Option.isSome(projectIdOpt)) {
               const created = yield* interactionOpt.value
                 .createInteraction(opts.defaultAccountId ?? "system:operator", projectIdOpt.value, {
-                  kind: kind === "nudge" ? "question" : "escalation",
+                  kind: kind === "nudge" ? "question" : "review",
                   title:
                     kind === "nudge"
                       ? `Promise follow-up: ${promise.title}`
                       : `Missed promise escalation: ${promise.title}`,
-                  bodyMarkdown: message,
-                  targetKind: "project",
-                  targetId: projectIdOpt.value,
+                  prompt: message,
+                  targetKind: "work_item",
+                  targetId: promise.linkedWorkItemId ?? promise.promiseId,
                   allowFreeform: true
                 })
                 .pipe(
@@ -545,10 +545,8 @@ export class PromiseLedgerService extends Context.Service<
             teamId,
             sweepDuePromises(teamId).pipe(
               Effect.asVoid,
-              Effect.catchTag("OperatorRoleError", (err) =>
-                recordNonFatalErrorEffect("PromiseLedgerService.sweepDuePromises", err)
-              ),
-              Effect.repeat(Schedule.fixed(Duration.minutes(5)))
+              Effect.repeat(Schedule.fixed(Duration.minutes(5))),
+              Effect.asVoid
             )
           )
         })

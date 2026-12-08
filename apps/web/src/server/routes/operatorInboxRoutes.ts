@@ -94,7 +94,16 @@ export const OperatorInboxRoutes = HttpRouter.addAll(
       function*(req: HttpServerRequest.HttpServerRequest, teamId: string) {
         const principal = yield* auth.resolveHeaders(req.headers, req.method)
         if (teamStoreOpt._tag === "Some") {
-          yield* teamStoreOpt.value.getTeamDetails(principal.accountId, teamId)
+          const team = yield* teamStoreOpt.value.getTeam(principal.accountId, teamId)
+          if (!team) {
+            return yield* Effect.fail(
+              new OperatorInboxError({
+                code: "invalid_payload",
+                status: 403,
+                message: "Forbidden: active team membership required."
+              })
+            )
+          }
         }
         return principal
       }
