@@ -1,4 +1,4 @@
-import { Data, Schema } from "effect"
+import { Schema } from "effect"
 
 export const GEMINI_LIVE_DEFAULT_MODEL = "gemini-4-live" as const
 export const GEMINI_LIVE_TRANSLATE_MODEL = "gemini-4-live-translate" as const
@@ -267,17 +267,29 @@ export const INITIAL_VOICE_SESSION_SNAPSHOT: VoiceSessionSnapshot = {
   actions: []
 }
 
-export class VoiceError extends Data.TaggedError("VoiceError")<{
-  readonly code:
-    | "auth_missing"
-    | "token_mint_failed"
-    | "websocket_error"
-    | "connection_timeout"
-    | "request_timeout"
-    | "session_disconnected"
-    | "mic_unavailable"
-    | "audio_playback_failed"
-    | "protocol_error"
-  readonly message: string
-  readonly cause?: unknown
-}> {}
+export const VoiceErrorCodeSchema = Schema.Literals([
+  "auth_missing",
+  "token_mint_failed",
+  "websocket_error",
+  "connection_timeout",
+  "request_timeout",
+  "session_disconnected",
+  "mic_unavailable",
+  "audio_playback_failed",
+  "protocol_error"
+])
+export type VoiceErrorCode = typeof VoiceErrorCodeSchema.Type
+
+export class VoiceError extends Schema.TaggedError<VoiceError>()("VoiceError", {
+  code: VoiceErrorCodeSchema,
+  message: Schema.String,
+  cause: Schema.optional(Schema.Unknown)
+}) {}
+
+export class LocalDictationError extends Schema.TaggedError<LocalDictationError>()(
+  "LocalDictationError",
+  {
+    code: Schema.String,
+    message: Schema.String
+  }
+) {}

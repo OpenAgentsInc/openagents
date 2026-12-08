@@ -1,3 +1,5 @@
+import { Context, Effect, Layer } from "effect"
+import { LocalDictationError } from "@openagentsinc/voice"
 import { getAppIdeBridge, isElectronLocalModelHost } from "../app/bridge.ts"
 
 export interface LocalDictationStartOutcome {
@@ -289,6 +291,49 @@ export class LocalDictationClient {
       this.workletUrl = null
     }
   }
+  startEffect(opts?: {
+    readonly onLevel?: ((level: number) => void) | undefined
+  }): Effect.Effect<LocalDictationStartOutcome, LocalDictationError> {
+    return Effect.tryPromise({
+      try: () => this.start(opts),
+      catch: (err) =>
+        new LocalDictationError({
+          code: "dictation_start_failed",
+          message: err instanceof Error ? err.message : String(err)
+        })
+    })
+  }
+
+  readonly stopEffect: Effect.Effect<LocalDictationStopOutcome, LocalDictationError> =
+    Effect.tryPromise({
+      try: () => this.stop(),
+      catch: (err) =>
+        new LocalDictationError({
+          code: "dictation_stop_failed",
+          message: err instanceof Error ? err.message : String(err)
+        })
+    })
+
+  readonly cancelEffect: Effect.Effect<void> = Effect.tryPromise({
+    try: () => this.cancel(),
+    catch: (err) => (err instanceof Error ? err.message : String(err))
+  }).pipe(Effect.catch(() => Effect.void))
 }
+
+export class LocalDictationService extends Context.Service<
+  LocalDictationService,
+  LocalDictationClient
+>()("@openagentsinc/web/LocalDictationService") {}
+
+export const makeLocalDictationLayer = (
+  client?: LocalDictationClient
+): Layer.Layer<LocalDictationService> =>
+  Layer.effect(
+    LocalDictationService,
+    Effect.acquireRelease(
+      Effect.sync(() => client ?? new LocalDictationClient()),
+      (dictation) => dictation.cancelEffect
+    )
+  )
 
 export const localDictationClient = new LocalDictationClient()

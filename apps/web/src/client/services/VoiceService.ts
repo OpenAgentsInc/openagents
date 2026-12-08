@@ -1,4 +1,4 @@
-import { Option, Schema } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 import {
   DEFAULT_VOICE_SETTINGS,
   StreamingSpeechChunker,
@@ -900,3 +900,23 @@ export const voiceService = new VoiceController()
 export const setVoiceTestAdapter = (adapter: VoiceTestAdapter | null): void => {
   voiceService.setTestAdapter(adapter)
 }
+
+export class VoiceControllerService extends Context.Service<
+  VoiceControllerService,
+  VoiceController
+>()("@openagentsinc/web/VoiceControllerService") {}
+
+export const makeVoiceControllerLayer = (
+  controller?: VoiceController
+): Layer.Layer<VoiceControllerService> =>
+  Layer.effect(
+    VoiceControllerService,
+    Effect.acquireRelease(
+      Effect.sync(() => controller ?? new VoiceController()),
+      (ctrl) =>
+        Effect.tryPromise({
+          try: () => ctrl.stopAll(),
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(Effect.catch(() => Effect.void))
+    )
+  )

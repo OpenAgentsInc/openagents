@@ -1,9 +1,14 @@
+import { Effect, Layer, Schema, SubscriptionRef } from "effect"
 import { describe, expect, it } from "vitest"
 import {
+  BrowserAudioInputService,
+  BrowserAudioOutputService,
   computeRmsLevel,
   decodePcm16Base64,
   encodePcm16Base64,
   float32ToPcm16,
+  makeBrowserAudioInputLayer,
+  makeBrowserAudioOutputLayer,
   pcm16ToFloat32,
   resampleLinear,
   type AudioInputAdapter,
@@ -11,6 +16,8 @@ import {
 } from "./src/audio.ts"
 import {
   GeminiLiveVoiceSession,
+  GeminiLiveVoiceSessionService,
+  makeGeminiLiveVoiceSessionLayer,
   type CompletedVoiceTurn,
   type VoiceWebSocketLike
 } from "./src/client.ts"
@@ -851,5 +858,69 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     expect(completedTurns[0]?.assistantText).toBe("openagents.com negotiates X25519MLKEM768!")
     expect(Boolean(completedTurns[0]?.assistantAudioWavBase64)).toBe(true)
     await session.disconnect()
+  })
+
+  it("composes scoped GeminiLiveVoiceSessionService / BrowserAudioInputService / BrowserAudioOutputService layers and cleans up on scope close (#14508)", async () => {
+    let inputStopped = false
+    let outputClosed = false
+    let socketRef: MockWebSocket | null = null
+
+    const mockInput: AudioInputAdapter = {
+      start: async () => {},
+      setMuted: () => {},
+      stop: async () => {
+        inputStopped = true
+      }
+    }
+    const mockOutput: AudioOutputAdapter = {
+      enqueuePcm16Base64: () => {},
+      flush: () => {},
+      close: async () => {
+        outputClosed = true
+      }
+    }
+
+    const layer = Layer.mergeAll(
+      makeBrowserAudioInputLayer({ adapter: mockInput }),
+      makeBrowserAudioOutputLayer({ adapter: mockOutput }),
+      makeGeminiLiveVoiceSessionLayer({
+        enableMic: false,
+        audioInput: mockInput,
+        audioOutput: mockOutput,
+        createWebSocket: () => {
+          socketRef = new MockWebSocket()
+          queueMicrotask(() => {
+            socketRef?.open()
+            socketRef?.receive({ setupComplete: {} })
+          })
+          return socketRef
+        }
+      })
+    )
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* BrowserAudioInputService
+        yield* BrowserAudioOutputService
+        const session = yield* GeminiLiveVoiceSessionService
+        yield* session.connectEffect({ authToken: "auth_tokens/effect-scoped" })
+        const snap = yield* SubscriptionRef.get(session.snapshotRef)
+        expect(snap.status).toBe("connected")
+      }).pipe(Effect.provide(layer))
+    )
+
+    expect(socketRef).not.toBeNull()
+    expect(socketRef!.closed).toBe(true)
+    expect(socketRef!.listenerCount()).toBe(0)
+    expect(inputStopped).toBe(true)
+    expect(outputClosed).toBe(true)
+
+    const decodedErr = Schema.decodeUnknownSync(VoiceError)({
+      _tag: "VoiceError",
+      code: "connection_timeout",
+      message: "timed out"
+    })
+    expect(decodedErr).toBeInstanceOf(VoiceError)
+    expect(decodedErr.code).toBe("connection_timeout")
   })
 })

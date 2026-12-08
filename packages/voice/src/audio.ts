@@ -1,3 +1,5 @@
+import { Context, Effect, Layer, PubSub, Stream } from "effect"
+import { VoiceError } from "./contracts.ts"
 import {
   GEMINI_LIVE_INPUT_SAMPLE_RATE,
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE
@@ -126,6 +128,11 @@ class OaPcmCaptureProcessor extends AudioWorkletProcessor {
 registerProcessor("oa-pcm-capture-processor", OaPcmCaptureProcessor);
 `
 
+export interface AudioPcmChunkEvent {
+  readonly pcm16Base64: string
+  readonly rmsLevel: number
+}
+
 /**
  * Browser/Electron microphone capture adapter producing 16 kHz mono PCM16 chunks
  * (~100 ms cadence) using an inline Blob AudioWorklet with ScriptProcessor fallback.
@@ -133,6 +140,7 @@ registerProcessor("oa-pcm-capture-processor", OaPcmCaptureProcessor);
 export class BrowserAudioInput implements AudioInputAdapter {
   private readonly targetSampleRate: number
   private readonly chunkSamples: number
+  private readonly chunkPubSub: PubSub.PubSub<AudioPcmChunkEvent>
   private stream: MediaStream | null = null
   private context: AudioContext | null = null
   private sourceNode: MediaStreamAudioSourceNode | null = null
@@ -147,7 +155,33 @@ export class BrowserAudioInput implements AudioInputAdapter {
     this.targetSampleRate = options?.targetSampleRate ?? GEMINI_LIVE_INPUT_SAMPLE_RATE
     const chunkMs = options?.chunkMs ?? 100
     this.chunkSamples = Math.max(320, Math.round((this.targetSampleRate * chunkMs) / 1000))
+    this.chunkPubSub = Effect.runSync(PubSub.sliding<AudioPcmChunkEvent>(128))
   }
+
+  /** Effect Stream of captured 16 kHz PCM16 chunks & RMS levels (#14508). */
+  get chunkStream(): Stream.Stream<AudioPcmChunkEvent> {
+    return Stream.fromPubSub(this.chunkPubSub)
+  }
+
+  startEffect(handlers: {
+    readonly onChunk: (pcm16Base64: string, rmsLevel: number) => void
+    readonly onLevel?: (rmsLevel: number) => void
+  }): Effect.Effect<void, VoiceError> {
+    return Effect.tryPromise({
+      try: () => this.start(handlers),
+      catch: (err) =>
+        new VoiceError({
+          code: "mic_unavailable",
+          message: err instanceof Error ? err.message : String(err),
+          cause: err
+        })
+    })
+  }
+
+  readonly stopEffect: Effect.Effect<void> = Effect.tryPromise({
+    try: () => this.stop(),
+    catch: (err) => (err instanceof Error ? err.message : String(err))
+  }).pipe(Effect.catch(() => Effect.void))
 
   async start(handlers: {
     readonly onChunk: (pcm16Base64: string, rmsLevel: number) => void
@@ -203,7 +237,9 @@ export class BrowserAudioInput implements AudioInputAdapter {
         }
         this.pending = []
         this.pendingCount = 0
-        handlers.onChunk(encodePcm16Base64(merged), level)
+        const encoded = encodePcm16Base64(merged)
+        PubSub.publishUnsafe(this.chunkPubSub, { pcm16Base64: encoded, rmsLevel: level })
+        handlers.onChunk(encoded, level)
       }
     }
 
@@ -300,6 +336,41 @@ export class BrowserAudioInput implements AudioInputAdapter {
   }
 }
 
+export class BrowserAudioInputService extends Context.Service<
+  BrowserAudioInputService,
+  AudioInputAdapter
+>()("@openagentsinc/voice/BrowserAudioInputService") {}
+
+/**
+ * Scoped Effect `Layer` providing `BrowserAudioInputService` with guaranteed
+ * `MediaStream` / `AudioContext` teardown on `Scope` close (#14508).
+ */
+export const makeBrowserAudioInputLayer = (options?: {
+  readonly targetSampleRate?: number
+  readonly chunkMs?: number
+  readonly adapter?: AudioInputAdapter | undefined
+}): Layer.Layer<BrowserAudioInputService> =>
+  Layer.effect(
+    BrowserAudioInputService,
+    Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          options?.adapter ??
+          new BrowserAudioInput({
+            ...(options?.targetSampleRate !== undefined
+              ? { targetSampleRate: options.targetSampleRate }
+              : {}),
+            ...(options?.chunkMs !== undefined ? { chunkMs: options.chunkMs } : {})
+          })
+      ),
+      (input) =>
+        Effect.tryPromise({
+          try: () => input.stop(),
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(Effect.catch(() => Effect.void))
+    )
+  )
+
 /**
  * Browser/Electron gapless 24 kHz PCM16 WebAudio player with instant barge-in `flush()`
  * and live output energy metering.
@@ -390,7 +461,43 @@ export class BrowserAudioOutput implements AudioOutputAdapter {
       this.context = null
     }
   }
+
+  readonly closeEffect: Effect.Effect<void> = Effect.tryPromise({
+    try: () => this.close(),
+    catch: (err) => (err instanceof Error ? err.message : String(err))
+  }).pipe(Effect.catch(() => Effect.void))
 }
+
+export class BrowserAudioOutputService extends Context.Service<
+  BrowserAudioOutputService,
+  AudioOutputAdapter
+>()("@openagentsinc/voice/BrowserAudioOutputService") {}
+
+/**
+ * Scoped Effect `Layer` providing `BrowserAudioOutputService` with guaranteed
+ * playback flush & `AudioContext.close()` on `Scope` close (#14508).
+ */
+export const makeBrowserAudioOutputLayer = (options?: {
+  readonly onStateChange?: (playing: boolean, level: number) => void
+  readonly adapter?: AudioOutputAdapter | undefined
+}): Layer.Layer<BrowserAudioOutputService> =>
+  Layer.effect(
+    BrowserAudioOutputService,
+    Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          options?.adapter ??
+          new BrowserAudioOutput(
+            options?.onStateChange ? { onStateChange: options.onStateChange } : undefined
+          )
+      ),
+      (output) =>
+        Effect.tryPromise({
+          try: () => output.close(),
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(Effect.catch(() => Effect.void))
+    )
+  )
 
 /**
  * Encodes an array of base64-encoded mono PCM16 chunks into a self-contained

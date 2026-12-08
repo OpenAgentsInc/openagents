@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html"
-import { Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 import {
   formatVoiceDisplayName,
   GEMINI_LIVE_DEFAULT_MODEL,
@@ -534,6 +534,26 @@ class AppVoiceRuntime {
 }
 
 export const bareVoiceRuntime = new AppVoiceRuntime()
+
+export class AppVoiceRuntimeService extends Context.Service<
+  AppVoiceRuntimeService,
+  AppVoiceRuntime
+>()("@openagentsinc/web/AppVoiceRuntimeService") {}
+
+export const makeAppVoiceRuntimeLayer = (
+  runtime?: AppVoiceRuntime
+): Layer.Layer<AppVoiceRuntimeService> =>
+  Layer.effect(
+    AppVoiceRuntimeService,
+    Effect.acquireRelease(
+      Effect.sync(() => runtime ?? new AppVoiceRuntime()),
+      (rt) =>
+        Effect.tryPromise({
+          try: () => rt.disconnect(),
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(Effect.catch(() => Effect.void))
+    )
+  )
 
 export interface AppVoiceScreenCallbacks<Msg> {
   readonly onConnect: () => Msg
