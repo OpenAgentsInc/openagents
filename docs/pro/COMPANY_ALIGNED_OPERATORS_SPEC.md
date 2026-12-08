@@ -2,7 +2,7 @@
 
 - **Date:** 2026-12-08
 - **Status:** Canonical Engineering Specification (`Phases O1–O6` — Proposed for Implementation & Live E2E Qualification)
-- **Baseline:** `origin/main` @ `c1b3e09768`
+- **Baseline:** `origin/main` @ `bc9c5152bd`
 - **Scope:** `docs/pro`, `packages/shared`, `packages/ui`, `packages/agent`, `packages/voice`, `apps/web/confect`, `apps/web/convex`, `apps/web/src/server`, `apps/desktop`, `apps/ios`, `apps/android`, `apps/cli`, `runtime/cloud`, `runtime/agent`, `evals/company-agent-bench`, `evals/session-history`, `vendor/psionic`, `protocols/proto`
 - **Companion Specifications & Research Anchors:**
   - [`docs/research/2026-12-08-concept-operator-and-opera-1.md`](../research/2026-12-08-concept-operator-and-opera-1.md) (*Concept AI Labs, Operator & Opera-1 Research Audit*)
@@ -10,6 +10,7 @@
   - [`docs/pro/SLACK_AGENT_SPEC.md`](SLACK_AGENT_SPEC.md) (*OpenAgents in Slack (`@OpenAgents`) — Multiplayer Team Agent Specification*)
   - [`docs/agent-q/MASTER_SPEC.md`](../agent-q/MASTER_SPEC.md) (*Agent Q Local-First Full-Stack Co-Design Master Specification*)
   - [`docs/research/2026-12-08-spellbreaker-parity-bench-psionic-marketplace.md`](../research/2026-12-08-spellbreaker-parity-bench-psionic-marketplace.md) (*Spellbreaker Attention-Only Behavioral Surgery & Psionic Post-Training Integration*)
+  - [`docs/audits/2026-12-08-effect-best-practices-audit.md`](../audits/2026-12-08-effect-best-practices-audit.md), [`2026-12-08-effect-best-practices-audit-wave2.md`](../audits/2026-12-08-effect-best-practices-audit-wave2.md), [`2026-12-08-effect-refactor-receipt.md`](../audits/2026-12-08-effect-refactor-receipt.md), & [`2026-12-08-effect-refactor-receipt-wave2.md`](../audits/2026-12-08-effect-refactor-receipt-wave2.md) (*Effect v4.2.0 Best-Practices Audits & Wave 1–2 Refactor Receipts*)
 
 > **Honesty & verification discipline (`AGENTS.md`):** Every section below explicitly distinguishes **what is shipped and verified on `origin/main` today** from **what this specification defines to build and prove**. No role runtime, ambient triage gate, memory predicate filter, sovereign LoRA adapter, or voice pipeline enters default production paths without passing its deterministic `#authority` mutation checks, benchmark baselines, and real end-to-end user-flow verification. OpenAgents v1.0 UI displays **USD credits only** (zero sats, Bitcoin, Lightning, or Wallet UI surfaces).
 
@@ -28,9 +29,10 @@
 9. [Pillar 7 — Open "Company Agent Bench" & Colleague Communication Eval Harness](#9-pillar-7--open-company-agent-bench--colleague-communication-eval-harness)
 10. [Pillar 8 — Two-Tier Ambient Room Voice & Multimodal Context Buildup](#10-pillar-8--two-tier-ambient-room-voice--multimodal-context-buildup)
 11. [UX, Cross-Surface Parity & Onboarding Flows](#11-ux-cross-surface-parity--onboarding-flows)
-12. [API Routes, Confect Tables, Wire Registry & File-Level Change Map](#12-api-routes-confect-tables-wire-registry--file-level-change-map)
-13. [Phased Execution Roadmap (Phases O1 -> O6) & E2E Acceptance Matrix](#13-phased-execution-roadmap-phases-o1---o6--e2e-acceptance-matrix)
-14. [Failure Modes, Threat Model & Mitigations](#14-failure-modes-threat-model--mitigations)
+12. [Effect v4 Best-Practices Implementation Architecture (`effect@4.2.0`)](#12-effect-v4-best-practices-implementation-architecture-effect420)
+13. [API Routes, Confect Tables, Wire Registry & File-Level Change Map](#13-api-routes-confect-tables-wire-registry--file-level-change-map)
+14. [Phased Execution Roadmap (Phases O1 -> O6) & E2E Acceptance Matrix](#14-phased-execution-roadmap-phases-o1---o6--e2e-acceptance-matrix)
+15. [Failure Modes, Threat Model & Mitigations](#15-failure-modes-threat-model--mitigations)
 
 ---
 
@@ -805,7 +807,229 @@ All UI surfaces live in `@openagentsinc/ui` (`packages/ui/`) and render identica
 
 ---
 
-## 12. API Routes, Confect Tables, Wire Registry & File-Level Change Map
+## 12. Effect v4 Best-Practices Implementation Architecture (`effect@4.2.0`)
+
+Following OpenAgents' Wave 1 & Wave 2 Effect v4 refactors (`#14499`–`#14526`, [`2026-12-08-effect-best-practices-audit.md`](../audits/2026-12-08-effect-best-practices-audit.md), [`2026-12-08-effect-best-practices-audit-wave2.md`](../audits/2026-12-08-effect-best-practices-audit-wave2.md), and [`2026-12-08-effect-refactor-receipt-wave2.md`](../audits/2026-12-08-effect-refactor-receipt-wave2.md)), **every TypeScript module built for Company-Aligned Operators (`Phases O1–O6`) MUST be Effect v4-native from line 1**—zero legacy imperative class debt, zero `*Unsafe` bridge facades, and zero compiler warnings.
+
+### 12.1 Compiler-Enforced Baseline & Hard Prohibitions
+
+The workspace runs **`effect@4.2.0`**, **`@effect/language-service@^0.87.5`**, **`@effect/platform-node@4.2.0`**, and **`@effect/vitest@4.2.0`** with `ignoreEffectErrorsInTscExitCode: false` and `ignoreEffectWarningsInTscExitCode: false` enforced across **1,810+ files** (all 7 packages, `apps/web/{sandbox,server,client}`, `apps/web/confect`, `apps/desktop` node + web, and `apps/gamebuilder`).
+
+Every PR implementing Phases O1–O6 obeys **eight non-negotiable Effect v4 rules**:
+
+1. **Zero `@effect/language-service` Errors or Warnings:** `pnpm effect:diagnostics` (`--severity warning,error`) must pass with **0 errors, 0 warnings, 0 messages** — zero `globalErrorInEffectFailure`, `unknownInEffectCatch`, `globalErrorInEffectCatch`, `floatingEffect`, `tryCatchInEffectGen`, or `unnecessaryEffectGen`.
+2. **Zero Plain Imperative Service Classes & Zero `EventEmitter`s:** All stateful/effectful modules use `Context.Service` + `Layer.effect` (remember: in Effect v4, `Layer.scoped` was unified into `Layer.effect`, which natively manages `Scope.Scope` via `Exclude<R, Scope.Scope>`). Never subclass `EventEmitter` (`0` remain in production after `#14517`).
+3. **Zero `*Unsafe` Allocation & Zero Mid-Stack `Effect.run*`:** Never allocate `Ref.makeUnsafe`, `Semaphore.makeUnsafe`, `PubSub.publishUnsafe`, or `Deferred.doneUnsafe` inside service constructors, and never call `Effect.runPromise` / `Effect.runSync` / `Effect.runFork` inside services, stores, or callbacks. `ManagedRuntime.make` is permitted **only** at outer process/HTTP/Electron/UI boundaries (`apps/desktop/src/main/mainRuntime.ts`, `apps/web/src/server/createServerLayer.ts`), with `runtime.dispose()` wired to shutdown.
+4. **Zero Untyped Error Channels & Zero Swallowed Catches:** Every `Effect<A, E, R>` exposes a closed union of `Schema.TaggedError` (wire/HTTP/IPC/Confect boundaries) or `Data.TaggedError` (internal domain errors)—never `Error | unknown | any | string`. Never write silent `catch {}` or `.catch(() => {})`; handle expected failures with `Effect.catchTag`, or log and degrade explicitly via `recordNonFatalErrorEffect` (`packages/shared/src/error-format.ts`).
+5. **100% `Effect.fn` Span Tracing & `Effect.log*` Observability:** Every public service method and Confect handler uses `Effect.fn("ServiceName.methodName")(function* (...) { ... })` so every call automatically carries call-site stack frames and OpenTelemetry spans. Use `Effect.logInfo`/`logWarning`/`logError` + `Effect.annotateLogs({ teamId, operatorId, promiseId, channelId })`; zero `console.*` inside services or routes.
+6. **Zero Raw `process.env` Reads:** Every environment variable and secret is parsed fail-fast via `Config.*` and **`Config.redacted`** (`ConfigProvider.fromEnv({ env })`), matching `#14523` (`ServerEnvConfig.ts`, `desktopEnvConfig.ts`).
+7. **Zero Raw `fetch()` & Zero Raw `JSON.parse(...) as T`:** All outbound HTTP calls route through **`ApiHttpClient`** (`packages/shared/src/effect-http-client.ts` over `effect/http`'s `HttpClient` + `FetchHttpClient`) with uniform `Effect.timeout`, `Schedule.exponential`, and `Schema` decoding. All untrusted JSON wire/webhook/IPC/storage payloads decode through **`Schema.decodeUnknownEffect(Schema.fromJsonString(MySchema))`**.
+8. **Zero Direct `node:fs` in Testable Stores & Zero Manual `setInterval`/`setTimeout`:** All testable local file persistence (eval miners, context-bank stores, local LoRA staging) uses **`FileSystem.FileSystem` + `Path.Path`** via `NodePersistenceLayer` / `makeMemoryFileSystem` (`packages/shared/src/node/effect-filesystem.ts`, `#14524`). All retries, heartbeats, cooldowns, and timeouts use **`Schedule`**, **`FiberMap`**, **`Effect.sleep`**, and **`Effect.timeoutOption`** so every time-dependent behavior is deterministically testable under `TestClock`.
+
+### 12.2 Canonical Service & Layer Composition Graph
+
+```mermaid
+flowchart TB
+    subgraph Foundation["Foundation Layers (Config, HTTP, FS, Crypto, Convex)"]
+        Cfg["OperatorServerConfig<br/>(Config.* + Config.Redacted)"]
+        Http["ApiHttpClient<br/>(effect/http + Schedule.exponential)"]
+        Fs["NodePersistenceLayer /<br/>makeMemoryFileSystem"]
+        Kms["KmsProvider + EncryptionKeyService<br/>(Scoped DEK Zeroization)"]
+        Convex["ConvexAdminClient"]
+    end
+
+    subgraph Core["Operator Core Services (Context.Service + Layer.effect)"]
+        Roles["OperatorRoleService<br/>(Ref + Semaphore(1) + Convex)"]
+        Promises["PromiseLedgerService<br/>(FiberMap + Schedule.fixed + GoalVerifier)"]
+        Inbox["OperatorInboxService<br/>(Cache.make Message-ID Dedup + ApiHttpClient)"]
+        Triage["SlackAmbientTriageService<br/>(Cache.make Rate/Streak + 0-Token Gate)"]
+        Critic["ColleagueModeCriticService<br/>(Effect.timeoutOption <= 1500ms)"]
+        Harvest["ImplicitFeedbackHarvesterService<br/>(Queue + Batch Consolidation Fiber)"]
+        Lora["CompanyAlignmentLoraService<br/>(FiberMap Training Jobs + Quarantine Gate)"]
+    end
+
+    subgraph Edge["Edge / Client Services (Desktop & Voice)"]
+        Voice["AmbientVoiceControllerService<br/>(SubscriptionRef + Effect.acquireRelease<br/>Mic/WS + FiberMap Silence Timeout)"]
+        DesktopRt["Electron mainRuntime.ts<br/>(Single Root ManagedRuntime)"]
+    end
+
+    Cfg --> Inbox
+    Cfg --> Triage
+    Cfg --> Lora
+    Http --> Inbox
+    Http --> Triage
+    Http --> Lora
+    Fs --> Lora
+    Kms --> Lora
+    Convex --> Roles
+    Convex --> Promises
+    Convex --> Inbox
+    Convex --> Harvest
+
+    Roles --> Triage
+    Roles --> Promises
+    Roles --> Inbox
+    Triage --> Critic
+    Triage --> Harvest
+    Inbox --> Harvest
+    Harvest --> Lora
+    Voice --> DesktopRt
+```
+
+**Canonical Effect v4 Service Blueprint (Exact Pattern Used Across `apps/web/src/server/*`):**
+
+```ts
+import {
+  Cache,
+  Clock,
+  Config,
+  Context,
+  Duration,
+  Effect,
+  FiberMap,
+  Layer,
+  Redacted,
+  Schedule,
+  Schema,
+  Semaphore
+} from "effect"
+import { ApiHttpClient, type HttpApiError } from "@openagentsinc/shared/effect-http-client.ts"
+import { recordNonFatalErrorEffect } from "@openagentsinc/shared/error-format.ts"
+
+// 1. Wire/HTTP/IPC errors use Schema.TaggedError (serializable, YieldableError, stack traces)
+export class OperatorRoleError extends Schema.TaggedError<OperatorRoleError>()(
+  "OperatorRoleError",
+  {
+    code: Schema.Literals([
+      "not_found",
+      "budget_exceeded",
+      "handoff_depth_exceeded",
+      "handoff_cycle_detected",
+      "personal_oauth_forbidden",
+      "tainted_write_requires_approval",
+      "invalid_payload"
+    ]),
+    status: Schema.Number,
+    message: Schema.String
+  }
+) {}
+
+// 2. Typed Config with Config.redacted for secrets (zero raw process.env)
+export const OperatorServerConfig = Config.all({
+  resendApiKey: Config.option(Config.redacted("RESEND_API_KEY")),
+  inboundWebhookSecret: Config.option(Config.redacted("OA_OPERATOR_EMAIL_WEBHOOK_SECRET")),
+  geminiDecisionsApiKey: Config.option(Config.redacted("OA_GEMINI_DECISIONS_KEY")),
+  defaultAmbientThreshold: Config.number("OA_OPERATOR_AMBIENT_THRESHOLD").pipe(
+    Config.withDefault(0.78)
+  ),
+  criticTimeoutMs: Config.integer("OA_OPERATOR_CRITIC_TIMEOUT_MS").pipe(
+    Config.withDefault(1_500)
+  )
+})
+
+// 3. Context.Service definition + Layer.effect (unified scoped layer in Effect v4)
+export class PromiseLedgerService extends Context.Service<
+  PromiseLedgerService,
+  {
+    readonly createPromise: (
+      input: CreatePromiseInput
+    ) => Effect.Effect<OperatorPromiseRecord, OperatorRoleError>
+    readonly sweepDuePromises: () => Effect.Effect<number, OperatorRoleError>
+    readonly startFollowUpLoop: (
+      teamId: string
+    ) => Effect.Effect<void, never>
+  }
+>()("openagents/PromiseLedgerService") {
+  static readonly Live = Layer.effect(
+    PromiseLedgerService,
+    Effect.gen(function* () {
+      const fibers = yield* FiberMap.make<string>() // auto-interrupts all team loops when Layer Scope closes
+      const writeLock = yield* Semaphore.make(1)
+
+      const createPromise = Effect.fn("PromiseLedgerService.createPromise")(function* (
+        input: CreatePromiseInput
+      ) {
+        const nowMs = yield* Clock.currentTimeMillis // TestClock-friendly; zero Date.now()
+        return yield* writeLock.withPermits(1)(
+          Effect.gen(function* () {
+            yield* Effect.annotateLogs({ teamId: input.teamId, operatorId: input.operatorId })
+            yield* Effect.logInfo("Creating operator promise")
+            // ... validate, persist via ConvexAdminClient, return OperatorPromiseRecord
+            return { ...input, createdMs: nowMs, updatedMs: nowMs } as unknown as OperatorPromiseRecord
+          })
+        )
+      })
+
+      const sweepDuePromises = Effect.fn("PromiseLedgerService.sweepDuePromises")(function* () {
+        // Check GoalVerifier receipts, emit ixn_ nudges with exponential backoff (4h -> 24h -> 72h)
+        return 0
+      })
+
+      const startFollowUpLoop = Effect.fn("PromiseLedgerService.startFollowUpLoop")(function* (
+        teamId: string
+      ) {
+        yield* FiberMap.run(
+          fibers,
+          teamId,
+          sweepDuePromises().pipe(
+            Effect.catchTag("OperatorRoleError", (err) =>
+              recordNonFatalErrorEffect("PromiseLedgerService.sweepDuePromises", err)
+            ),
+            Effect.repeat(Schedule.fixed(Duration.minutes(5)))
+          )
+        )
+      })
+
+      return { createPromise, sweepDuePromises, startFollowUpLoop }
+    })
+  )
+}
+```
+
+### 12.3 Typed Error Taxonomy (Zero Untyped `Error | unknown`)
+
+| Service / Boundary | Error Type & Mechanism | Closed Failure Codes / Recovery |
+| --- | --- | --- |
+| `OperatorRoleService` / `PromiseLedgerService` | `OperatorRoleError` (`Schema.TaggedError`) | `not_found`, `budget_exceeded`, `handoff_depth_exceeded`, `handoff_cycle_detected`, `invalid_payload` — mapped deterministically to HTTP 400/403/404/409/429 in route handlers via `Effect.catchTag` |
+| `operator-identity-policy` / `SlackCredentialProxy` | `OperatorIdentityPolicyError` (`Schema.TaggedError`) | `personal_oauth_forbidden_for_trigger_or_taint`, `first_use_tool_consent_required`, `tainted_session_requires_internal_human_signoff`, `mandatory_authorized_human_review` |
+| `OperatorInboxService` | `OperatorInboxError` (`Schema.TaggedError`) + `HttpApiError` | `invalid_webhook_signature`, `spf_dkim_failed`, `duplicate_message_id`, `outbound_approval_required`, `resend_delivery_failed` |
+| `SlackAmbientTriageService` | `AmbientTriageError` (`Data.TaggedError`) | `decision_gate_timeout`, `rate_limited`, `channel_backoff_active` — degraded explicitly via `Effect.catchTag` to `SILENT_ABSORB` with structured `Effect.logWarning` (fail-closed toward silence!) |
+| `ColleagueModeCriticService` | `ColleagueCriticError` (`Data.TaggedError`) | `lint_timeout`, `critic_unavailable` — bounded by `Effect.timeoutOption(Duration.millis(1500))`; falls back to deterministic lint result with telemetry annotation |
+| `CompanyAlignmentLoraService` | `CompanyAlignmentError` (`Schema.TaggedError`) | `insufficient_snapshots`, `judge_agreement_below_threshold`, `gate_1_to_7_failed`, `cmek_unavailable`, `psionic_train_failed` |
+| `AmbientVoiceControllerService` | `AmbientVoiceError` (`Schema.TaggedError`) | `room_consent_required`, `local_asr_unavailable`, `duplex_connect_timeout`, `audio_device_lost` |
+
+### 12.4 Effect v4 Primitive Mapping Across All 8 Pillars
+
+| Operator Mechanism | Forbidden Imperative Anti-Pattern | Required Effect v4 Primitive |
+| --- | --- | --- |
+| **Inbound email & webhook dedup** | Hand-rolled `Map<string, number>` + manual `setInterval` eviction | `Cache.make({ capacity: 4096, timeToLive: Duration.hours(24), lookup })` |
+| **Channel ambient rate caps & `ignoredAmbientStreak`** | Mutable module globals + `Date.now()` | `Ref<ReadonlyMap<...>>` + `Clock.currentTimeMillis` + `Cache.make` with rolling TTL |
+| **Promise follow-up loops & 30m silence post-checks** | `setInterval` / `setTimeout` + `AbortController` | `FiberMap.make` + `Schedule.fixed` / `Schedule.exponential` + `Effect.sleep` |
+| **Per-operator promise / memory write serialization** | `writeChainByOp = new Map<string, Promise<void>>()` | `Semaphore.make(1)` (`withPermits(1)`) — auto-releases on fiber interruption |
+| **Outbound HTTP (Resend, Slack, Gemini Decisions, Judge, Psionic)** | Raw `fetch(...)` + ad-hoc `try/catch` retry loops | `ApiHttpClient` (`packages/shared/src/effect-http-client.ts`) + `Effect.timeout` + `Schedule.exponential` + `Schema.fromJsonString` |
+| **Live Operator status, Voting Sprint progress, Voice snapshots** | `EventEmitter` / `listeners = new Set(...)` | `SubscriptionRef.make` (stateful snapshots) + `PubSub.bounded` (event fan-out, backpressure-safe) |
+| **Bounded concurrent Judge / GRPO / Eval rollouts** | Unbounded `Promise.all(...)` | `Effect.forEach(items, fn, { concurrency: N })` or `Semaphore.make(N)` |
+| **WebSocket (`gemini-4-live`), Mic/Speaker audio, CMEK DEK zeroization, Psionic LoRA load** | Manual `cleanup()` flags & `finally` teardown | `Effect.acquireRelease(acquire, release)` inside `Layer.effect` / `Effect.scoped` |
+| **IndexedDB / DOM / native audio callback APIs** | `new Promise((resolve, reject) => ...)` | Interruptible `Effect.callback` returning cleanup `Effect` on fiber cancellation |
+| **Local eval mining, context-bank fixtures & LoRA staging I/O** | Direct `import fs from "node:fs"` + real temp dirs in tests | `FileSystem.FileSystem` + `Path.Path` (`NodePersistenceLayer` in prod, `makeMemoryFileSystem` in tests) |
+
+### 12.5 Explicit Non-Goals (Keep Plain & Synchronous)
+
+Matching §4 of both Effect v4 audits, **do not** wrap pure synchronous algorithms or platform-mandated subclasses in Effect services:
+- **Pure deterministic math & text transforms:** Bradley-Terry Elo solver + bootstrap CI sampler (`evals/company-agent-bench/tools/bradley-terry.ts`), surface-form casing/punctuation normalizer (`normalize-surface.ts`), FIPS 180-4 SHA-256 hash-chain & secret-scanner core (`packages/shared/src/memory-ledger.ts`), and pure `operator-identity-policy` / `operator-triage-policy` decision evaluators (pure functions returning tagged verdicts).
+- **Platform-mandated Web Audio subclasses:** `AudioWorkletProcessor` subclasses inside `packages/voice/src/audio.ts` (`OaPcmCaptureProcessor`) remain plain classes bridged into `AmbientVoiceControllerService` via `Effect.acquireRelease` + `Stream.async` / `Queue`.
+- **Standalone CLI / script stdout formatters:** `evals/company-agent-bench/run.sh` CLI output formatting may write directly to stdout while delegating all core logic to Effect layers.
+
+### 12.6 Deterministic Testing Standard (`@effect/vitest` + `TestClock` + Zero-Disk/Zero-Network Layers)
+
+Every new service in Phases O1–O6 ships with `@effect/vitest` (`it.effect` / `it.scoped`) suites obeying three anti-flake rules enforced by `cd apps/web && node scripts/check-architecture.mjs`:
+1. **Zero Real-Time Sleeps (`TestClock.adjust`):** Test Promise Ledger exponential nudges (`4h -> 24h -> 72h`), 30-minute ambient silence post-checks, 24-hour channel backoff recovery, and 30-minute voice ring-buffer TTL eviction in `< 5 ms` using `TestClock.adjust(Duration.minutes(30))`.
+2. **Zero Global `fetch` Monkey-Patching:** Inject a deterministic test `HttpClient` layer into `ApiHttpClient` verifying exact Resend/Slack/Gemini payloads, timeout fallback behavior, and `Schedule.exponential` retry counts.
+3. **Zero Temp-Dir Disk Leaks & Zero `process.env` Mutation:** Inject `makeMemoryFileSystem` (`packages/shared/src/node/effect-filesystem.ts`) for all eval/mining/LoRA staging tests and `ConfigProvider.fromMap(...)` for all config & `Config.Redacted` secret-masking tests.
+
+---
+
+## 13. API Routes, Confect Tables, Wire Registry & File-Level Change Map
 
 ### 12.1 New Confect / Convex Tables (`apps/web/confect/tables/`)
 
@@ -849,15 +1073,16 @@ All UI surfaces live in `@openagentsinc/ui` (`packages/ui/`) and render identica
 
 ---
 
-## 13. Phased Execution Roadmap (Phases O1 -> O6) & E2E Acceptance Matrix
+## 14. Phased Execution Roadmap (Phases O1 -> O6) & E2E Acceptance Matrix
 
-Each phase is independently shippable, verifiable, and rebases cleanly onto `origin/main`. No phase may be declared done on compile checks or unit tests alone (`AGENTS.md` *"Done means the real installed thing works end-to-end"*).
+Each phase is independently shippable, verifiable, and rebases cleanly onto `origin/main`. No phase may be declared done on compile checks or unit tests alone (`AGENTS.md` *"Done means the real installed thing works end-to-end"*). **Every phase enforces `pnpm effect:diagnostics` at `--severity warning,error` (0 errors, 0 warnings, 0 messages across all workspace projects including `apps/web/confect`)**.
 
 ### Phase O1 — Operator Role Primitive, Promise Ledger & Dual-Identity `#authority` (P0)
 - **Deliverables:** `packages/shared/src/operator-roles.ts`, `runtime/cloud/operator-identity-policy.coax`, `OperatorRoleService.ts`, `PromiseLedgerService.ts`, `OperatorInboxService.ts`, `SlackCredentialProxy.ts` identity enforcement, "Hire an Operator" Wizard & Roster UI (`packages/ui/` + `apps/web/`).
 - **Mandatory Gates:**
   - `./vendor/coax/coax/bin/coax test runtime/cloud/operator-identity-policy.coax` & `./vendor/coax/coax/bin/coax mutate runtime/cloud/operator-identity-policy.coax --changed origin/main` (**0 surviving mutants**).
-  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify`.
+  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm effect:diagnostics` (**0 errors, 0 warnings**).
+  - `@effect/vitest` `TestClock` tests for Promise backoff (`4h -> 24h -> 72h`), `Cache.make` email Message-ID dedup, and `Config.Redacted` secret masking.
 - **Real E2E Acceptance:**
   - Hire 2 real internal OpenAgents Operators (**DevRel/Docs Operator** + **Product Eng Code-Upkeep Operator**) in our live workspace via the real UI wizard.
   - Verify an ambient or email-triggered turn attempting to invoke a personal user OAuth connector is **hard-denied** with an immutable audit receipt; verify an explicit user request by the token owner succeeds.
@@ -868,7 +1093,8 @@ Each phase is independently shippable, verifiable, and rebases cleanly onto `ori
 - **Deliverables:** `runtime/cloud/operator-triage-policy.coax`, `SlackAmbientTriage.ts`, `packages/shared/src/colleague-communication.ts`, `ColleagueModeCritic.ts`, `SlackTurnBridge.ts` 4-slot context-bank assembly.
 - **Mandatory Gates:**
   - `coax test` + `coax mutate --changed origin/main` on `runtime/cloud/operator-triage-policy.coax` (**0 surviving mutants**).
-  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify`.
+  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm effect:diagnostics` (**0 errors, 0 warnings**).
+  - `@effect/vitest` `TestClock` suites verifying rolling 1h/24h caps, 90s human-deference boost, 30m ignored-interjection check, 24h backoff recovery, and `1500ms` `Effect.timeoutOption` critic fallback.
 - **Real E2E Acceptance:**
   - Run an Operator in an active internal Slack channel (`ambientMode: "active"`) over >=50 real channel messages: confirm `>= 85%` silence rate on casual chatter, `0` rate-limit violations, accurate un-@mentioned interjection when an actual goal-relevant alert/question lands, and dynamic backoff firing when 3 synthetic unmentioned posts go unacknowledged.
   - Run blind grader on >=30 real Slack replies before vs. after Colleague-Mode harness: confirm thread-recap & group-decision assistant habits drop by `>= 50%`.
@@ -876,16 +1102,16 @@ Each phase is independently shippable, verifiable, and rebases cleanly onto `ori
 ### Phase O3 — Context-Conditioned Continual Learning & Implicit Feedback Loop (P1)
 - **Deliverables:** `MemoryApplicabilityPredicate` in `packages/shared/src/memory-ledger.ts` + `MemoryLedgerStore.ts` + `SlackMemoryAndSurfaces.ts`, `ImplicitFeedbackHarvester.ts` (draft diffs, action rejections, human takeovers, ambient silence), weekly consolidation cron, Memory & Learnings scope-editor UI.
 - **Mandatory Gates:**
-  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify`.
-  - Hash-chain integrity property tests (`verifyMemoryEventChain`) across backward-compatible and predicate-scoped records + fail-closed secret scan tests.
+  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm effect:diagnostics` (**0 errors, 0 warnings**).
+  - Hash-chain integrity property tests (`verifyMemoryEventChain`) across backward-compatible and predicate-scoped records + fail-closed secret scan tests + zero swallowed catches.
 - **Real E2E Acceptance:**
   - Edit an Operator's drafted executive update to make it concise -> confirm `ImplicitFeedbackHarvester` captures the diff, creates a `predicate_scoped` rule (`audience: role:ceo, taskKind: status_update`), shortens the *next* CEO update automatically, and does **not** shorten a subsequent engineering RFC reply (`0` over-generalization).
 
 ### Phase O4 — Open "Company Agent Bench" & Mandatory Retrieval Regression Gate (P1)
 - **Deliverables:** `evals/company-agent-bench/` (`run.sh`, Suite A chronological replay, `SimpleChronologicalSearchHarness`, `OpenAgentsMemoryHarness`, Suite B Context-Bank Elo, surface-normalization & stripped-prompt ablations, blind behavior grader, synthetic CI fixture).
 - **Mandatory Gates:**
-  - `evals/company-agent-bench/run.sh gate --fixture synthetic-acme-workspace` passes cleanly in `< 60s`.
-  - Sanitization audit verifying `0` leaked emails/secrets/tokens on mined workspace snapshots.
+  - `evals/company-agent-bench/run.sh gate --fixture synthetic-acme-workspace` passes cleanly in `< 60s` using `makeMemoryFileSystem` + test `HttpClient` layer (zero disk/network flake).
+  - `pnpm effect:diagnostics` (**0 errors, 0 warnings**) + sanitization audit verifying `0` leaked emails/secrets/tokens on mined workspace snapshots.
 - **Real E2E Acceptance:**
   - Mine `>= 150` sanitized replay questions + `>= 100` Context-Bank snapshots from OpenAgents' own team history; publish baseline scorecard comparing `SimpleChronologicalSearchHarness` vs. `OpenAgentsMemoryHarness` and verify our memory layer equals or beats simple chronological search across Authorship, Mentions (`perspective_collaboration`), and Reply Matching.
 
@@ -894,20 +1120,22 @@ Each phase is independently shippable, verifiable, and rebases cleanly onto `ori
 - **Mandatory Gates:**
   - `./vendor/coax/coax/web/tool.sh wire-check && scripts/proto.sh check`.
   - `coax test` + `coax mutate --changed` on updated `quarantine-gate.coax`.
-  - Full Gate 1–7 qualification pass on real trained adapter.
+  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm effect:diagnostics` (**0 errors, 0 warnings**).
+  - Full Gate 1–7 qualification pass on real trained adapter + scoped CMEK DEK zeroization test (`Effect.acquireRelease`).
 - **Real E2E Acceptance:**
   - Complete a real 300–400 vote Blind Sprint with the OpenAgents team, calibrate `ColleagueJudge` (`>= 70%` held-out human agreement), train a rank-32 attention-only LoRA on `psionic/inkling-2-small` (and `psionic/qwen4-35b-a3b`) in `~90–110` steps, verify **all 7 gates pass** (`>= +100` Elo, `>= 60%` surface-equalized win rate, `>= 55%` stripped-prompt win rate, `ReasonParity` / coding parity intact, `fast_moe_ok == true`), hot-load the CMEK-encrypted adapter in OpenAgents Desktop / self-hosted Agent Q, and observe live Slack colleague replies served locally at `$0.00` marginal API cost.
 
 ### Phase O6 — Two-Tier Ambient Room Voice (`@openagentsinc/voice`) (P2)
 - **Deliverables:** `packages/voice/src/ambientController.ts`, local streaming ASR ring buffer + speaker-change tags + wake/relevance classifier, `< 2s` `gemini-4-live` duplex escalation, async `OpenAgentsEngine` tool handoff, visible room-consent indicator across Desktop/Web/iOS/Android.
 - **Mandatory Gates:**
-  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test && apps/ios/build.sh && apps/ios/check.sh`.
+  - `pnpm check:packages && pnpm test:packages && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test && pnpm effect:diagnostics && apps/ios/build.sh && apps/ios/check.sh`.
+  - `@effect/vitest` `it.scoped` + `TestClock` suites verifying `Effect.acquireRelease` mic/WebSocket teardown, 20s duplex idle timeout, 30m ring-buffer TTL eviction, and `0` cloud audio bytes during Tier-1 `AMBIENT_LOCAL_BUFFER`.
 - **Real E2E Acceptance:**
   - Run a live 60-minute room/desk voice test with background conversation + 5 explicit wake callouts requiring real tool lookups: confirm `0` cloud audio bytes transmitted during Tier-1 background chatter, `< 2.0s` median time-to-first-spoken-ack on wake, accurate reference to passive context from 10 minutes earlier, and automatic ring-buffer purge on mute.
 
 ---
 
-## 14. Failure Modes, Threat Model & Mitigations
+## 15. Failure Modes, Threat Model & Mitigations
 
 | Risk / Failure Mode | Concrete Symptom | Structural Mitigation in This Spec |
 | --- | --- | --- |
