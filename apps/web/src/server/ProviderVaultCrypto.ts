@@ -1,4 +1,4 @@
-import { Data } from "effect"
+import { Schema } from "effect"
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
 import { isProductionEnvironment } from "./Auth.ts"
 
@@ -13,17 +13,23 @@ import { isProductionEnvironment } from "./Auth.ts"
  *  - Errors NEVER contain plaintext secrets, key material, or tokens.
  */
 
-export type ProviderVaultCryptoErrorReason =
-  | "invalid_config"
-  | "invalid_envelope"
-  | "unknown_key_version"
-  | "encrypt_failed"
-  | "decrypt_failed"
+export const ProviderVaultCryptoErrorReasonSchema = Schema.Literals([
+  "invalid_config",
+  "invalid_envelope",
+  "unknown_key_version",
+  "encrypt_failed",
+  "decrypt_failed"
+])
 
-export class ProviderVaultCryptoError extends Data.TaggedError("ProviderVaultCryptoError")<{
-  readonly reason: ProviderVaultCryptoErrorReason
-  readonly message: string
-}> {
+export type ProviderVaultCryptoErrorReason = typeof ProviderVaultCryptoErrorReasonSchema.Type
+
+export class ProviderVaultCryptoError extends Schema.TaggedError<ProviderVaultCryptoError>()(
+  "ProviderVaultCryptoError",
+  {
+    reason: ProviderVaultCryptoErrorReasonSchema,
+    message: Schema.String
+  }
+) {
   constructor(reason: ProviderVaultCryptoErrorReason, message: string) {
     super({ reason, message })
   }

@@ -1,4 +1,4 @@
-import { Data } from "effect"
+import { Schema } from "effect"
 import {
   createCipheriv,
   createDecipheriv,
@@ -31,18 +31,21 @@ export const VAULT_V2_TAG_BYTES = 16
 export const VAULT_V2_KEY_BYTES = 32
 export const VAULT_V2_MAX_WRITES_PER_DEK = 1 << 28 // 268,435,456 writes ceiling before mandatory DEK rotation
 
-export type VaultCryptoErrorReason =
-  | "invalid_envelope"
-  | "invalid_aad"
-  | "decrypt_failed"
-  | "cmk_unavailable"
-  | "kms_unconfigured"
+export const VaultCryptoErrorReasonSchema = Schema.Literals([
+  "invalid_envelope",
+  "invalid_aad",
+  "decrypt_failed",
+  "cmk_unavailable",
+  "kms_unconfigured"
+])
 
-export class VaultCryptoError extends Data.TaggedError("VaultCryptoError")<{
-  readonly reason: VaultCryptoErrorReason
-  readonly message: string
-  readonly status: number
-}> {
+export type VaultCryptoErrorReason = typeof VaultCryptoErrorReasonSchema.Type
+
+export class VaultCryptoError extends Schema.TaggedError<VaultCryptoError>()("VaultCryptoError", {
+  reason: VaultCryptoErrorReasonSchema,
+  message: Schema.String,
+  status: Schema.Number
+}) {
   constructor(reason: VaultCryptoErrorReason, message: string, status?: number) {
     super({
       reason,

@@ -1,11 +1,10 @@
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, ManagedRuntime } from "effect"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
   resolveConvexAdminEnv
 } from "../ConvexAdminClient.ts"
 import {
-  CmekUnavailableError,
   type CmkConfigStatus,
   type CmkConfigurationRecord,
   createKmsProviderFromEnv,
@@ -17,100 +16,107 @@ import {
   type TenantEncryptionKeyRecord
 } from "./CloudKmsProvider.ts"
 import {
+  KmsProviderService,
+  makeUnconfiguredProductionKmsProvider,
+  readKmsEnvConfig,
+  TenantDekManagerService,
+  TenantDekStoreService,
+  toVaultCryptoError,
+  type TenantDekStoreServiceApi
+} from "./KmsEffectServices.ts"
+import {
   isVaultCryptoV2Envelope,
   VaultCryptoError,
   type VaultTenantScope
 } from "./VaultCryptoV2.ts"
 
+export {
+  KmsProviderService,
+  readKmsEnvConfig,
+  TenantDekManagerService,
+  TenantDekStoreService
+}
+
 /**
- * Effect v4 service wrapping `TenantDekManager`, `KmsProvider`, and Convex/In-Memory
- * `tenantEncryptionKeys` + `cmkConfigurations` persistence.
+ * Effect v4 service wrapping `TenantDekManager`, `KmsProviderService`, and Convex/In-Memory
+ * `tenantEncryptionKeys` + `cmkConfigurations` persistence (#14504).
  */
 
-export class ConvexTenantDekStore implements TenantDekStore {
-  private readonly convex: ConvexAdminClientApi
+const mapKeyRow = (row: Record<string, unknown>): TenantEncryptionKeyRecord => ({
+  tenantScope: (row["tenantScope"] as VaultTenantScope) ?? "account",
+  tenantId: String(row["tenantId"] ?? ""),
+  keyEpoch: Number(row["keyEpoch"] ?? 1),
+  kmsProvider: (row["kmsProvider"] as KmsProviderKind) ?? "local_dev",
+  kmsKeyResource: String(row["kmsKeyResource"] ?? ""),
+  kmsKeyVersion: String(row["kmsKeyVersion"] ?? ""),
+  ...(typeof row["hkdfSaltKeyVersion"] === "string"
+    ? { hkdfSaltKeyVersion: row["hkdfSaltKeyVersion"] }
+    : {}),
+  wrappedDekB64: String(row["wrappedDekB64"] ?? ""),
+  ...(typeof row["cmkConfigId"] === "string" ? { cmkConfigId: row["cmkConfigId"] } : {}),
+  status: (row["status"] as TenantEncryptionKeyRecord["status"]) ?? "active",
+  writeCountEstimate: Number(row["writeCountEstimate"] ?? 0),
+  createdMs: Number(row["createdMs"] ?? 0),
+  ...(typeof row["rotatedAtMs"] === "number" ? { rotatedAtMs: row["rotatedAtMs"] } : {}),
+  ...(typeof row["revokedAtMs"] === "number" ? { revokedAtMs: row["revokedAtMs"] } : {})
+})
 
-  constructor(convex: ConvexAdminClientApi) {
-    this.convex = convex
-  }
+const mapCmkRow = (row: Record<string, unknown>): CmkConfigurationRecord => ({
+  teamId: String(row["teamId"] ?? ""),
+  cmkKeyId: String(row["cmkKeyId"] ?? ""),
+  kmsProvider: (row["kmsProvider"] as "gcp_kms" | "aws_kms") ?? "gcp_kms",
+  kmsKeyResource: String(row["kmsKeyResource"] ?? ""),
+  serviceAccountEmail: String(row["serviceAccountEmail"] ?? ""),
+  status: (row["status"] as CmkConfigStatus) ?? "pending_verify",
+  lastVerifiedMs: Number(row["lastVerifiedMs"] ?? 0),
+  createdMs: Number(row["createdMs"] ?? 0)
+})
 
-  private mapKeyRow(row: Record<string, unknown>): TenantEncryptionKeyRecord {
-    return {
-      tenantScope: (row["tenantScope"] as VaultTenantScope) ?? "account",
-      tenantId: String(row["tenantId"] ?? ""),
-      keyEpoch: Number(row["keyEpoch"] ?? 1),
-      kmsProvider: (row["kmsProvider"] as KmsProviderKind) ?? "local_dev",
-      kmsKeyResource: String(row["kmsKeyResource"] ?? ""),
-      kmsKeyVersion: String(row["kmsKeyVersion"] ?? ""),
-      ...(typeof row["hkdfSaltKeyVersion"] === "string"
-        ? { hkdfSaltKeyVersion: row["hkdfSaltKeyVersion"] }
-        : {}),
-      wrappedDekB64: String(row["wrappedDekB64"] ?? ""),
-      ...(typeof row["cmkConfigId"] === "string" ? { cmkConfigId: row["cmkConfigId"] } : {}),
-      status: (row["status"] as TenantEncryptionKeyRecord["status"]) ?? "active",
-      writeCountEstimate: Number(row["writeCountEstimate"] ?? 0),
-      createdMs: Number(row["createdMs"] ?? 0),
-      ...(typeof row["rotatedAtMs"] === "number" ? { rotatedAtMs: row["rotatedAtMs"] } : {}),
-      ...(typeof row["revokedAtMs"] === "number" ? { revokedAtMs: row["revokedAtMs"] } : {})
-    }
-  }
-
-  private mapCmkRow(row: Record<string, unknown>): CmkConfigurationRecord {
-    return {
-      teamId: String(row["teamId"] ?? ""),
-      cmkKeyId: String(row["cmkKeyId"] ?? ""),
-      kmsProvider: (row["kmsProvider"] as "gcp_kms" | "aws_kms") ?? "gcp_kms",
-      kmsKeyResource: String(row["kmsKeyResource"] ?? ""),
-      serviceAccountEmail: String(row["serviceAccountEmail"] ?? ""),
-      status: (row["status"] as CmkConfigStatus) ?? "pending_verify",
-      lastVerifiedMs: Number(row["lastVerifiedMs"] ?? 0),
-      createdMs: Number(row["createdMs"] ?? 0)
-    }
-  }
-
-  async getActiveKey(
+const makeConvexTenantDekStoreEffects = (convex: ConvexAdminClientApi) => ({
+  getActiveKey: Effect.fn("convexDekStore.getActiveKey")(function*(
     tenantScope: VaultTenantScope,
     tenantId: string
-  ): Promise<TenantEncryptionKeyRecord | null> {
-    const row = await Effect.runPromise(
-      this.convex.query<Record<string, unknown> | null>(
-        "encryptionKeys:getActiveTenantKeyInternal",
-        { tenantScope, tenantId }
-      )
-    )
-    return row ? this.mapKeyRow(row) : null
-  }
+  ) {
+    const row = yield* convex
+      .query<Record<string, unknown> | null>("encryptionKeys:getActiveTenantKeyInternal", {
+        tenantScope,
+        tenantId
+      })
+      .pipe(Effect.mapError(toVaultCryptoError))
+    return row ? mapKeyRow(row) : null
+  }),
 
-  async getKeyByEpoch(
+  getKeyByEpoch: Effect.fn("convexDekStore.getKeyByEpoch")(function*(
     tenantScope: VaultTenantScope,
     tenantId: string,
     keyEpoch: number
-  ): Promise<TenantEncryptionKeyRecord | null> {
-    const row = await Effect.runPromise(
-      this.convex.query<Record<string, unknown> | null>(
-        "encryptionKeys:getTenantKeyByEpochInternal",
-        { tenantScope, tenantId, keyEpoch }
-      )
-    )
-    return row ? this.mapKeyRow(row) : null
-  }
+  ) {
+    const row = yield* convex
+      .query<Record<string, unknown> | null>("encryptionKeys:getTenantKeyByEpochInternal", {
+        tenantScope,
+        tenantId,
+        keyEpoch
+      })
+      .pipe(Effect.mapError(toVaultCryptoError))
+    return row ? mapKeyRow(row) : null
+  }),
 
-  async listKeys(
+  listKeys: Effect.fn("convexDekStore.listKeys")(function*(
     tenantScope: VaultTenantScope,
     tenantId: string
-  ): Promise<ReadonlyArray<TenantEncryptionKeyRecord>> {
-    const rows = await Effect.runPromise(
-      this.convex.query<ReadonlyArray<Record<string, unknown>>>(
-        "encryptionKeys:listTenantKeysInternal",
-        { tenantScope, tenantId }
-      )
-    )
-    return rows.map((r) => this.mapKeyRow(r))
-  }
+  ) {
+    const rows = yield* convex
+      .query<ReadonlyArray<Record<string, unknown>>>("encryptionKeys:listTenantKeysInternal", {
+        tenantScope,
+        tenantId
+      })
+      .pipe(Effect.mapError(toVaultCryptoError))
+    return rows.map(mapKeyRow)
+  }),
 
-  async saveKey(record: TenantEncryptionKeyRecord): Promise<TenantEncryptionKeyRecord> {
-    const saved = await Effect.runPromise(
-      this.convex.mutation<Record<string, unknown>>("encryptionKeys:upsertTenantKeyInternal", {
+  saveKey: Effect.fn("convexDekStore.saveKey")(function*(record: TenantEncryptionKeyRecord) {
+    const saved = yield* convex
+      .mutation<Record<string, unknown>>("encryptionKeys:upsertTenantKeyInternal", {
         tenantScope: record.tenantScope,
         tenantId: record.tenantId,
         keyEpoch: record.keyEpoch,
@@ -128,23 +134,20 @@ export class ConvexTenantDekStore implements TenantDekStore {
         ...(record.rotatedAtMs !== undefined ? { rotatedAtMs: record.rotatedAtMs } : {}),
         ...(record.revokedAtMs !== undefined ? { revokedAtMs: record.revokedAtMs } : {})
       })
-    )
-    return this.mapKeyRow(saved)
-  }
+      .pipe(Effect.mapError(toVaultCryptoError))
+    return mapKeyRow(saved)
+  }),
 
-  async getTeamCmk(teamId: string): Promise<CmkConfigurationRecord | null> {
-    const row = await Effect.runPromise(
-      this.convex.query<Record<string, unknown> | null>(
-        "encryptionKeys:getTeamCmkConfigInternal",
-        { teamId }
-      )
-    )
-    return row ? this.mapCmkRow(row) : null
-  }
+  getTeamCmk: Effect.fn("convexDekStore.getTeamCmk")(function*(teamId: string) {
+    const row = yield* convex
+      .query<Record<string, unknown> | null>("encryptionKeys:getTeamCmkConfigInternal", { teamId })
+      .pipe(Effect.mapError(toVaultCryptoError))
+    return row ? mapCmkRow(row) : null
+  }),
 
-  async saveTeamCmk(record: CmkConfigurationRecord): Promise<CmkConfigurationRecord> {
-    const saved = await Effect.runPromise(
-      this.convex.mutation<Record<string, unknown>>("encryptionKeys:upsertCmkConfigInternal", {
+  saveTeamCmk: Effect.fn("convexDekStore.saveTeamCmk")(function*(record: CmkConfigurationRecord) {
+    const saved = yield* convex
+      .mutation<Record<string, unknown>>("encryptionKeys:upsertCmkConfigInternal", {
         teamId: record.teamId,
         cmkKeyId: record.cmkKeyId,
         kmsProvider: record.kmsProvider,
@@ -154,24 +157,100 @@ export class ConvexTenantDekStore implements TenantDekStore {
         lastVerifiedMs: record.lastVerifiedMs,
         createdMs: record.createdMs
       })
-    )
-    return this.mapCmkRow(saved)
-  }
+      .pipe(Effect.mapError(toVaultCryptoError))
+    return mapCmkRow(saved)
+  }),
 
-  async updateTeamCmkStatus(
+  updateTeamCmkStatus: Effect.fn("convexDekStore.updateTeamCmkStatus")(function*(
     teamId: string,
     status: CmkConfigStatus,
     verifiedMs?: number
-  ): Promise<void> {
-    await Effect.runPromise(
-      this.convex.mutation("encryptionKeys:updateCmkConfigStatusInternal", {
+  ) {
+    yield* convex
+      .mutation("encryptionKeys:updateCmkConfigStatusInternal", {
         teamId,
         status,
         ...(verifiedMs !== undefined ? { lastVerifiedMs: verifiedMs } : {})
       })
-    )
+      .pipe(Effect.mapError(toVaultCryptoError))
+  })
+})
+
+export class ConvexTenantDekStore implements TenantDekStore {
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private readonly effects: ReturnType<typeof makeConvexTenantDekStoreEffects>
+
+  constructor(convex: ConvexAdminClientApi) {
+    this.effects = makeConvexTenantDekStoreEffects(convex)
+  }
+
+  getActiveKey(
+    tenantScope: VaultTenantScope,
+    tenantId: string
+  ): Promise<TenantEncryptionKeyRecord | null> {
+    return this.runtime.runPromise(this.effects.getActiveKey(tenantScope, tenantId))
+  }
+
+  getKeyByEpoch(
+    tenantScope: VaultTenantScope,
+    tenantId: string,
+    keyEpoch: number
+  ): Promise<TenantEncryptionKeyRecord | null> {
+    return this.runtime.runPromise(this.effects.getKeyByEpoch(tenantScope, tenantId, keyEpoch))
+  }
+
+  listKeys(
+    tenantScope: VaultTenantScope,
+    tenantId: string
+  ): Promise<ReadonlyArray<TenantEncryptionKeyRecord>> {
+    return this.runtime.runPromise(this.effects.listKeys(tenantScope, tenantId))
+  }
+
+  saveKey(record: TenantEncryptionKeyRecord): Promise<TenantEncryptionKeyRecord> {
+    return this.runtime.runPromise(this.effects.saveKey(record))
+  }
+
+  getTeamCmk(teamId: string): Promise<CmkConfigurationRecord | null> {
+    return this.runtime.runPromise(this.effects.getTeamCmk(teamId))
+  }
+
+  saveTeamCmk(record: CmkConfigurationRecord): Promise<CmkConfigurationRecord> {
+    return this.runtime.runPromise(this.effects.saveTeamCmk(record))
+  }
+
+  updateTeamCmkStatus(
+    teamId: string,
+    status: CmkConfigStatus,
+    verifiedMs?: number
+  ): Promise<void> {
+    return this.runtime.runPromise(this.effects.updateTeamCmkStatus(teamId, status, verifiedMs))
+  }
+
+  dispose(): Promise<void> {
+    return this.runtime.dispose()
   }
 }
+
+export const ConvexDekStoreLive: Layer.Layer<
+  TenantDekStoreService,
+  never,
+  ConvexAdminClient
+> = Layer.effect(
+  TenantDekStoreService,
+  Effect.gen(function*() {
+    const convex = yield* ConvexAdminClient
+    const effects = makeConvexTenantDekStoreEffects(convex)
+    const raw = yield* Effect.acquireRelease(
+      Effect.sync(() => new ConvexTenantDekStore(convex)),
+      (store) => Effect.promise(() => store.dispose()).pipe(Effect.ignore)
+    )
+    const api: TenantDekStoreServiceApi = {
+      raw,
+      ...effects
+    }
+    return TenantDekStoreService.of(api)
+  })
+)
 
 export interface EncryptionStatusSnapshot {
   readonly kmsProvider: KmsProviderKind
@@ -294,16 +373,6 @@ export interface EncryptionKeyServiceApi {
   }) => Effect.Effect<Uint8Array, VaultCryptoError>
 }
 
-const mapUnknownToCryptoError = (err: unknown): VaultCryptoError => {
-  if (err instanceof CmekUnavailableError) return err
-  if (err instanceof VaultCryptoError) return err
-  return new VaultCryptoError(
-    "kms_unconfigured",
-    err instanceof Error ? err.message : "Encryption key operation failed.",
-    503
-  )
-}
-
 const resolveWorkspaceFileTenant = (params: {
   readonly ownerScope: "account" | "team" | "project"
   readonly ownerId: string
@@ -342,81 +411,25 @@ export const hasVaultV2BytesPrefix = (bytes: Uint8Array): boolean => {
   return true
 }
 
-/**
- * Fail-closed KMS adapter used when the HTTP server boots in production before
- * `OA_KMS_KEY_RESOURCE` is provisioned. Keeps non-KMS routes booting cleanly
- * while strictly refusing every wrap/unwrap/verify operation with HTTP 503
- * (`kms_unconfigured`) and zero fallback to local dev keys.
- */
-class UnconfiguredProductionKmsAdapter implements KmsProvider {
-  readonly providerKind: KmsProviderKind = "gcp_kms"
-  readonly #message: string
-
-  constructor(message: string) {
-    this.#message = message
-  }
-
-  async wrapDek(_keyResource: string, _dek32: Buffer): Promise<never> {
-    throw new VaultCryptoError("kms_unconfigured", this.#message, 503)
-  }
-
-  async unwrapDek(_keyResource: string, _wrappedDekB64: string): Promise<never> {
-    throw new VaultCryptoError("kms_unconfigured", this.#message, 503)
-  }
-
-  async verifyKeyAccess(_keyResource: string): Promise<never> {
-    throw new VaultCryptoError("kms_unconfigured", this.#message, 503)
-  }
-}
-
-export const makeEncryptionKeyService = (opts?: {
-  readonly kmsProvider?: KmsProvider | undefined
-  readonly defaultKeyResource?: string | undefined
-  readonly store?: TenantDekStore | undefined
-  readonly ttlMs?: number | undefined
-  readonly maxEntries?: number | undefined
-  readonly nowMs?: (() => number) | undefined
-  readonly env?: Readonly<Record<string, string | undefined>> | undefined
-}): EncryptionKeyServiceApi => {
-  let kmsConfigured = true
-  let resolved: { readonly kmsProvider: KmsProvider; readonly defaultKeyResource: string }
-  if (opts?.kmsProvider && opts?.defaultKeyResource) {
-    resolved = { kmsProvider: opts.kmsProvider, defaultKeyResource: opts.defaultKeyResource }
-  } else {
-    try {
-      resolved = createKmsProviderFromEnv(opts?.env)
-    } catch (err) {
-      if (err instanceof VaultCryptoError && err.reason === "kms_unconfigured") {
-        kmsConfigured = false
-        resolved = {
-          kmsProvider: new UnconfiguredProductionKmsAdapter(err.message),
-          defaultKeyResource: "unconfigured://OA_KMS_KEY_RESOURCE"
-        }
-      } else {
-        throw err
-      }
-    }
-  }
-
-  const manager = new TenantDekManager({
-    kmsProvider: opts?.kmsProvider ?? resolved.kmsProvider,
-    defaultKeyResource: opts?.defaultKeyResource ?? resolved.defaultKeyResource,
-    store: opts?.store ?? new InMemoryTenantDekStore(),
-    ttlMs: opts?.ttlMs,
-    maxEntries: opts?.maxEntries,
-    nowMs: opts?.nowMs
-  })
-
+const buildEncryptionKeyServiceFromManager = (
+  manager: TenantDekManager,
+  cloudKmsConfigured: boolean
+): EncryptionKeyServiceApi => {
   const kmsProviderKind = manager.kmsProvider.providerKind
-  const cloudKmsConfigured = kmsConfigured && kmsProviderKind !== "local_dev"
 
   return {
     manager,
     kmsProviderKind,
     cloudKmsConfigured,
 
-    getStatus: ({ accountId, teamId }) =>
-      Effect.tryPromise({
+    getStatus: Effect.fn("encryptionKeyService.getStatus")(function*({
+      accountId,
+      teamId
+    }: {
+      readonly accountId: string
+      readonly teamId?: string | undefined
+    }) {
+      return yield* Effect.tryPromise({
         try: async () => {
           const teamCmk = teamId ? await manager.store.getTeamCmk(teamId) : null
           const activeKey = teamId
@@ -430,17 +443,24 @@ export const makeEncryptionKeyService = (opts?: {
             ...(teamCmk ? { teamCmkKeyId: teamCmk.cmkKeyId, teamCmkStatus: teamCmk.status } : {})
           }
         },
-        catch: mapUnknownToCryptoError
-      }),
+        catch: toVaultCryptoError
+      })
+    }),
 
-    getTeamCmk: (teamId) =>
-      Effect.tryPromise({
+    getTeamCmk: Effect.fn("encryptionKeyService.getTeamCmk")(function*(teamId: string) {
+      return yield* Effect.tryPromise({
         try: () => manager.store.getTeamCmk(teamId),
-        catch: mapUnknownToCryptoError
-      }),
+        catch: toVaultCryptoError
+      })
+    }),
 
-    registerTeamCmk: (params) =>
-      Effect.tryPromise({
+    registerTeamCmk: Effect.fn("encryptionKeyService.registerTeamCmk")(function*(params: {
+      readonly teamId: string
+      readonly kmsKeyResource: string
+      readonly kmsProvider?: "gcp_kms" | "aws_kms" | undefined
+      readonly serviceAccountEmail?: string | undefined
+    }) {
+      return yield* Effect.tryPromise({
         try: async () => {
           const res = await manager.registerTeamCmk(params)
           return {
@@ -451,16 +471,24 @@ export const makeEncryptionKeyService = (opts?: {
             kmsKeyVersion: res.kmsKeyVersion
           }
         },
-        catch: mapUnknownToCryptoError
-      }),
+        catch: toVaultCryptoError
+      })
+    }),
 
     evictTeamDeks: (teamId) =>
       Effect.sync(() => ({
         evictedCount: manager.evictTenant("team", teamId)
       })),
 
-    encryptWorkspaceFile: (params) =>
-      Effect.tryPromise({
+    encryptWorkspaceFile: Effect.fn("encryptionKeyService.encryptWorkspaceFile")(function*(params: {
+      readonly fileId: string
+      readonly ownerScope: "account" | "team" | "project"
+      readonly ownerId: string
+      readonly teamId?: string | undefined
+      readonly bytes: Buffer
+      readonly extractedText?: string | undefined
+    }) {
+      return yield* Effect.tryPromise({
         try: async (): Promise<WorkspaceFileEncryptionResult> => {
           const tenant = resolveWorkspaceFileTenant(params)
           const teamCmk =
@@ -503,11 +531,20 @@ export const makeEncryptionKeyService = (opts?: {
             bytesEnvelope: bytesRes.envelope
           }
         },
-        catch: mapUnknownToCryptoError
-      }),
+        catch: toVaultCryptoError
+      })
+    }),
 
-    decryptWorkspaceFile: (params) =>
-      Effect.tryPromise({
+    decryptWorkspaceFile: Effect.fn("encryptionKeyService.decryptWorkspaceFile")(function*(params: {
+      readonly fileId: string
+      readonly ownerScope: "account" | "team" | "project"
+      readonly ownerId: string
+      readonly teamId?: string | undefined
+      readonly cmkKeyId?: string | undefined
+      readonly extractedText?: string | undefined
+      readonly bytesEnvelope?: string | undefined
+    }) {
+      return yield* Effect.tryPromise({
         try: async (): Promise<WorkspaceFileDecryptionResult> => {
           const tenant = resolveWorkspaceFileTenant(params)
           let bytes: Buffer | undefined
@@ -540,11 +577,21 @@ export const makeEncryptionKeyService = (opts?: {
             ...(extractedText !== undefined ? { extractedText } : {})
           }
         },
-        catch: mapUnknownToCryptoError
-      }),
+        catch: toVaultCryptoError
+      })
+    }),
 
-    encryptRecordString: (params) =>
-      Effect.tryPromise({
+    encryptRecordString: Effect.fn("encryptionKeyService.encryptRecordString")(function*(params: {
+      readonly tableName: string
+      readonly tenantScope: VaultTenantScope
+      readonly tenantId: string
+      readonly recordId: string
+      readonly plaintext: string
+      readonly subPurpose?: string | undefined
+      readonly teamId?: string | undefined
+      readonly forceEncrypt?: boolean | undefined
+    }) {
+      return yield* Effect.tryPromise({
         try: async (): Promise<RecordStringEncryptionResult> => {
           const tenant = resolveRecordTenant(params)
           const teamCmk =
@@ -572,11 +619,20 @@ export const makeEncryptionKeyService = (opts?: {
                 : {})
           }
         },
-        catch: mapUnknownToCryptoError
-      }),
+        catch: toVaultCryptoError
+      })
+    }),
 
-    decryptRecordString: (params) =>
-      Effect.tryPromise({
+    decryptRecordString: Effect.fn("encryptionKeyService.decryptRecordString")(function*(params: {
+      readonly tableName: string
+      readonly tenantScope: VaultTenantScope
+      readonly tenantId: string
+      readonly recordId: string
+      readonly stored: string
+      readonly subPurpose?: string | undefined
+      readonly teamId?: string | undefined
+    }) {
+      return yield* Effect.tryPromise({
         try: async (): Promise<string> => {
           if (!isVaultCryptoV2Envelope(params.stored)) {
             return params.stored
@@ -591,11 +647,21 @@ export const makeEncryptionKeyService = (opts?: {
             subPurpose: params.subPurpose
           })
         },
-        catch: mapUnknownToCryptoError
-      }),
+        catch: toVaultCryptoError
+      })
+    }),
 
-    encryptRecordBytes: (params) =>
-      Effect.tryPromise({
+    encryptRecordBytes: Effect.fn("encryptionKeyService.encryptRecordBytes")(function*(params: {
+      readonly tableName: string
+      readonly tenantScope: VaultTenantScope
+      readonly tenantId: string
+      readonly recordId: string
+      readonly plaintext: Uint8Array
+      readonly subPurpose?: string | undefined
+      readonly teamId?: string | undefined
+      readonly forceEncrypt?: boolean | undefined
+    }) {
+      return yield* Effect.tryPromise({
         try: async (): Promise<RecordBytesEncryptionResult> => {
           const tenant = resolveRecordTenant(params)
           const teamCmk =
@@ -624,11 +690,20 @@ export const makeEncryptionKeyService = (opts?: {
                 : {})
           }
         },
-        catch: mapUnknownToCryptoError
-      }),
+        catch: toVaultCryptoError
+      })
+    }),
 
-    decryptRecordBytes: (params) =>
-      Effect.tryPromise({
+    decryptRecordBytes: Effect.fn("encryptionKeyService.decryptRecordBytes")(function*(params: {
+      readonly tableName: string
+      readonly tenantScope: VaultTenantScope
+      readonly tenantId: string
+      readonly recordId: string
+      readonly stored: Uint8Array
+      readonly subPurpose?: string | undefined
+      readonly teamId?: string | undefined
+    }) {
+      return yield* Effect.tryPromise({
         try: async (): Promise<Uint8Array> => {
           if (!hasVaultV2BytesPrefix(params.stored)) {
             return params.stored
@@ -648,15 +723,73 @@ export const makeEncryptionKeyService = (opts?: {
           })
           return new Uint8Array(buf)
         },
-        catch: mapUnknownToCryptoError
+        catch: toVaultCryptoError
       })
+    })
   }
+}
+
+export const makeEncryptionKeyService = (opts?: {
+  readonly kmsProvider?: KmsProvider | undefined
+  readonly defaultKeyResource?: string | undefined
+  readonly store?: TenantDekStore | undefined
+  readonly ttlMs?: number | undefined
+  readonly maxEntries?: number | undefined
+  readonly nowMs?: (() => number) | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+}): EncryptionKeyServiceApi => {
+  let kmsConfigured = true
+  let resolved: { readonly kmsProvider: KmsProvider; readonly defaultKeyResource: string }
+  if (opts?.kmsProvider && opts?.defaultKeyResource) {
+    resolved = { kmsProvider: opts.kmsProvider, defaultKeyResource: opts.defaultKeyResource }
+  } else {
+    try {
+      resolved = createKmsProviderFromEnv(opts?.env)
+    } catch (err) {
+      if (err instanceof VaultCryptoError && err.reason === "kms_unconfigured") {
+        kmsConfigured = false
+        resolved = {
+          kmsProvider: makeUnconfiguredProductionKmsProvider(err.message),
+          defaultKeyResource: "unconfigured://OA_KMS_KEY_RESOURCE"
+        }
+      } else {
+        throw err
+      }
+    }
+  }
+
+  const manager = new TenantDekManager({
+    kmsProvider: opts?.kmsProvider ?? resolved.kmsProvider,
+    defaultKeyResource: opts?.defaultKeyResource ?? resolved.defaultKeyResource,
+    store: opts?.store ?? new InMemoryTenantDekStore(),
+    ttlMs: opts?.ttlMs,
+    maxEntries: opts?.maxEntries,
+    nowMs: opts?.nowMs
+  })
+
+  const cloudKmsConfigured = kmsConfigured && manager.kmsProvider.providerKind !== "local_dev"
+  return buildEncryptionKeyServiceFromManager(manager, cloudKmsConfigured)
 }
 
 export class EncryptionKeyService extends Context.Service<
   EncryptionKeyService,
   EncryptionKeyServiceApi
 >()("openagents/EncryptionKeyService") {
+  static readonly layerFromServices: Layer.Layer<
+    EncryptionKeyService,
+    never,
+    KmsProviderService | TenantDekManagerService
+  > = Layer.effect(
+    EncryptionKeyService,
+    Effect.gen(function*() {
+      const kms = yield* KmsProviderService
+      const manager = yield* TenantDekManagerService
+      return EncryptionKeyService.of(
+        buildEncryptionKeyServiceFromManager(manager, kms.cloudKmsConfigured)
+      )
+    })
+  )
+
   static readonly layerMemory = (opts?: {
     readonly kmsProvider?: KmsProvider | undefined
     readonly defaultKeyResource?: string | undefined
@@ -666,7 +799,13 @@ export class EncryptionKeyService extends Context.Service<
     readonly nowMs?: (() => number) | undefined
     readonly env?: Readonly<Record<string, string | undefined>> | undefined
   }): Layer.Layer<EncryptionKeyService> =>
-    Layer.sync(EncryptionKeyService, () => EncryptionKeyService.of(makeEncryptionKeyService(opts)))
+    Layer.effect(
+      EncryptionKeyService,
+      Effect.acquireRelease(
+        Effect.sync(() => EncryptionKeyService.of(makeEncryptionKeyService(opts))),
+        (svc) => Effect.sync(() => { svc.manager.evictAll() })
+      )
+    )
 
   static readonly layerFromEnv: Layer.Layer<EncryptionKeyService> = Layer.unwrap(
     Effect.gen(function*() {
@@ -674,23 +813,16 @@ export class EncryptionKeyService extends Context.Service<
       if (!env) {
         return EncryptionKeyService.layerMemory()
       }
-      return Layer.effect(
-        EncryptionKeyService,
-        Effect.gen(function*() {
-          const convexClient = yield* ConvexAdminClient
-          return EncryptionKeyService.of(
-            makeEncryptionKeyService({
-              store: new ConvexTenantDekStore(convexClient)
-            })
-          )
-        })
-      ).pipe(
-        Layer.provide(
-          ConvexAdminClient.layer({
-            convexUrl: env.convexUrl,
-            deployKey: env.deployKey
-          })
-        )
+      const convexLayer = ConvexAdminClient.layer({
+        convexUrl: env.convexUrl,
+        deployKey: env.deployKey
+      })
+      const storeLayer = ConvexDekStoreLive.pipe(Layer.provide(convexLayer))
+      const kmsLayer = KmsProviderService.FromEnvLive()
+      const depsLayer = Layer.mergeAll(kmsLayer, storeLayer)
+      const managerLayer = TenantDekManagerService.layer().pipe(Layer.provide(depsLayer))
+      return EncryptionKeyService.layerFromServices.pipe(
+        Layer.provide(Layer.mergeAll(kmsLayer, managerLayer))
       )
     })
   )
