@@ -837,6 +837,59 @@ export const ENCRYPTION_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRouteSpec> =
 )
 
 /**
+ * Registered static authorization policy for Torrent Seeding XP (`NIP-XP` `swarm-seed`)
+ * and OpenAgents Pro USD credit reward routes (`src/server/routes/swarmXpRoutes.ts`, #14534, #14536).
+ */
+export const SWARM_XP_ROUTE_AUTH_SPECS = {
+  status: {
+    method: "GET",
+    path: "/api/xp/swarm/status",
+    authScope: "authenticated",
+    summary:
+      "Return authenticated user's verified NIP-XP swarm-seed XP, trainer-curve-v1 level, quest progress, and Pro USD credit grants"
+  },
+  link: {
+    method: "POST",
+    path: "/api/xp/swarm/link",
+    authScope: "authenticated",
+    summary:
+      "Verify a BIP-340 Schnorr kind 13195 key-link event and bind a Seeder Nostr pubkey to the authenticated OpenAgents account"
+  },
+  challenge: {
+    method: "POST",
+    path: "/api/xp/swarm/challenge",
+    authScope: "authenticated",
+    summary:
+      "Issue a CSPRNG K=8 random 16 KiB BEP 52 Merkle block Proof-of-Seeding challenge for a pinned swarm model"
+  },
+  submitChallenge: {
+    method: "POST",
+    path: "/api/xp/swarm/challenge/submit",
+    authScope: "authenticated",
+    summary:
+      "Verify signed BEP 52 Merkle block proofs within burst deadline, emit signed kind 1985 openagents.swarm verdict, and mint kind 3193 XP award when qualified"
+  },
+  claim: {
+    method: "POST",
+    path: "/api/xp/swarm/claim",
+    authScope: "authenticated",
+    summary:
+      "Settle unclaimed verified swarm-seed XP milestones and weekly stipends into expiring Pro USD credit grants via CreditLedgerService"
+  },
+  revoke: {
+    method: "POST",
+    path: "/api/xp/swarm/revoke",
+    authScope: "authenticated",
+    summary:
+      "Admin-gated referee route: publish an irreversible kind 3194 NIP-XP revocation for a swarm-seed award and claw back unspent Pro USD credits"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const SWARM_XP_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  SWARM_XP_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered static authorization policy for RFC 8628-compatible Agent Device Auth &
  * scoped `oa_mcp1.*` token management routes (`src/server/routes/agentDeviceAuthRoutes.ts`, #14514).
  */
@@ -994,6 +1047,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "actionInvokeRoutes",
   "autonomousSubstrateRoutes",
   "encryptionRoutes",
+  "swarmXpRoutes",
   "agentDeviceAuthRoutes"
 ]
 

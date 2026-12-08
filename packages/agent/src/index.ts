@@ -1212,3 +1212,14 @@ export {
   makeShellOutputWatchdogLayer
 } from "./sandbox/shellOutputWatchdog.ts"
 export * from "./agentSubsystemServices.ts"
+export {
+  answerSwarmXpChallengeFromFile,
+  createNewSeederIdentity,
+  createSignedSeederLinkEvent,
+  deriveSeederIdentitySummary,
+  indexLocalFileBep52Merkle,
+  type LocalFileMerkleIndex,
+  type SwarmSeederIdentitySummary,
+  type SwarmXpChallengeAnswer,
+  type SwarmXpChallengeInput
+} from "./sidecars/swarmXpResponder.ts"

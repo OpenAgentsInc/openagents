@@ -35,6 +35,7 @@ import { renderSwarmDetailInspector } from "./swarmInspectorView.ts"
 import { computeSwarmProgressRatio, swarmRowActionMsg, swarmRowActions } from "./swarmRowActions.ts"
 import { renderSwarmActiveModal } from "./swarmModalsView.ts"
 import { groupSwarmTorrentRows } from "./swarmShardGrouping.ts"
+import { SwarmXpRewardsPanel } from "../../components/SwarmXpRewardsPanel.ts"
 
 const UPLOAD_LIMIT_ITEMS = [
   { value: "2", label: "2 MB/s" },
@@ -628,7 +629,13 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                   )
                 ]
               })
-            })
+            }),
+            model.swarm.advancedOpen
+              ? SwarmXpRewardsPanel(h, {
+                  key: "swarm-xp-rewards-panel",
+                  props: { accountId: null }
+                })
+              : null
           ),
         selectedTorrent !== null && model.swarm.graph.view === "list"
           ? h.aside

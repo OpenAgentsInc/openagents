@@ -61,6 +61,7 @@ export interface LocalModelControllerDeps
   readonly swarmBinaryPath?: string | null | undefined
   readonly swarmEnv?: NodeJS.ProcessEnv | undefined
   readonly piratefaceSecretStorage?: PsionicSecretStorage | undefined
+  readonly swarmXpSecretStorage?: PsionicSecretStorage | undefined
   readonly hasPiratefaceKey?: (() => boolean) | undefined
   readonly pickTorrentFile?: (() => Promise<string | null>) | undefined
   readonly pickPublishFiles?: (() => Promise<ReadonlyArray<string>>) | undefined
@@ -276,6 +277,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     swarmBinaryPath: deps.swarmBinaryPath,
     swarmEnv: deps.swarmEnv,
     piratefaceSecretStorage: deps.piratefaceSecretStorage,
+    swarmXpSecretStorage: deps.swarmXpSecretStorage,
     getPrefs: deps.getPrefs,
     savePrefs: deps.savePrefs,
     broadcastPrefs: deps.broadcastPrefs,

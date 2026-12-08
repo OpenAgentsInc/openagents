@@ -478,6 +478,9 @@ export type DesktopLocalModelIdeMethod =
   | "localModelSwarmPickPublishFiles"
   | "localModelSwarmAddTransfer"
   | "localModelSwarmSubmit"
+  | "localModelGetSwarmXpIdentity"
+  | "localModelSignSwarmXpLink"
+  | "localModelAnswerSwarmXpChallenge"
 
 export type DesktopOpenAgentsOsIdeMethod =
   | "openagents-os:status"

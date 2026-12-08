@@ -527,6 +527,41 @@ older than the receipt, and both fall inside the season. The award's
 pylon once per suite version. XP never converts to sats, and no NIP-PYLON
 record pays XP.
 
+### `swarm-seed`
+
+`draft` — added 2026-12-08 (`#14534`, `#14535`; see [docs/xp/01-torrent-seeding-xp-and-pro-credits-spec.md](../../../../docs/xp/01-torrent-seeding-xp-and-pro-credits-spec.md)).
+XP for independently verified BitTorrent v2 (BEP 52) seeding of pinned
+open-weight model artifacts on the PirateFace swarm.
+
+```json
+"acceptance": {
+  "rule": "swarm-seed",
+  "btmh": "<64-hex infohashV2>",
+  "pieces_root": "<64-hex BEP 52 SHA-256 Merkle root>",
+  "epoch": "2026-W50",
+  "checkers": ["<64-hex trusted checker pubkey>"],
+  "min_passes": 12,
+  "min_distinct_days": 4,
+  "max_fail_ratio_bps": 1500,
+  "min_delivery_receipts": 0
+},
+"award": {"seeder": 120}
+```
+
+The one role is `seeder`. A completion requires `min_passes` distinct
+`1985` NIP-32 labels (`L: openagents.swarm`, `l: seed-pass`) signed by
+checkers in `acceptance.checkers` (never the seeder itself), each naming
+`btmh`, `pieces_root`, `epoch`, `seeder`, a unique `challenge_nonce`,
+`blocks_verified >= 8`, and `burst_ms <= 750` (defeating on-the-fly CDN
+proxying). Passing checks MUST span at least `min_distinct_days` distinct
+UTC days inside `[season.opens_at, season.closes_at]` with fail ratio at
+most `max_fail_ratio_bps`. Self-reported upload counters never count.
+The award's uniqueness key is
+`swarm-seed:<epoch>:<btmh>:seeder:<seeder pubkey>`, paying each seeder at
+most once per `(model, epoch)`. As with every NIP-XP rule, XP stays
+non-spendable evidence; any OpenAgents Pro USD credit reward program runs
+as a separate, budget-bounded settlement layer outside NIP-XP.
+
 Rules are closed: a reader refuses a quest whose rule it doesn't implement.
 A future rule, such as a coding quest with an integrator, needs its own
 rule name and roles.

@@ -94,6 +94,11 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     "psionic.pirateface_key",
     safeStorage
   )
+  const swarmXpSecretStorage = createDesktopSecretStorage(
+    store,
+    "psionic.swarm_seeder_nsec",
+    safeStorage
+  )
   const getCurrentPrefs = (): DesktopPrefs => opts.getRuntime()?.prefs ?? initialPrefs
   const swarmBinaryPath = resolveSwarmBinaryPath({
     resourcesPath: process.resourcesPath,
@@ -248,6 +253,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     swarmSeedManager,
     swarmBinaryPath,
     piratefaceSecretStorage,
+    swarmXpSecretStorage,
     hasPiratefaceKey: hasAnyPiratefaceKey,
     getPrefs: () => getCurrentPrefs(),
     savePrefs: (patch) => {

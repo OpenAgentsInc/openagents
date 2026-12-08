@@ -120,6 +120,8 @@ import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
 import { EncryptionRoutes } from "./routes/encryptionRoutes.ts"
+import { SwarmXpRoutes } from "./routes/swarmXpRoutes.ts"
+import { SwarmXpRewardsService } from "./SwarmXpRewardsService.ts"
 import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import { HandoffRoutes } from "./routes/handoffRoutes.ts"
 import { InferenceRoutes } from "./routes/inferenceRoutes.ts"
@@ -431,6 +433,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SecretProviderRegistryLive,
     PublicProjectService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     SarahFunnelService.layerLive.pipe(Layer.provideMerge(BaseStores)),
+    SwarmXpRewardsService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
     TestTimeCapabilityService.layer.pipe(Layer.provideMerge(CapabilityGrantService.layerFromEnv))
   ).pipe(
     Layer.provideMerge(
@@ -678,6 +681,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SecretRoutes,
     DiagnosticsRoutes,
     EncryptionRoutes,
+    SwarmXpRoutes,
     AgentDeviceAuthRoutes,
     CapabilityRoutes,
     WebReaderRoutes,

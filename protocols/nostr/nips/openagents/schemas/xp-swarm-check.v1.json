@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openagents.com/schemas/nip-xp/xp-swarm-check.v1.json",
+  "title": "NIP-XP Swarm Seeding Check Verdict (kind 1985 openagents.swarm)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "v",
+    "type",
+    "btmh",
+    "pieces_root",
+    "seeder",
+    "epoch",
+    "checked_at",
+    "challenge_nonce",
+    "blocks_verified",
+    "burst_ms",
+    "observed_seeders",
+    "verdict"
+  ],
+  "properties": {
+    "v": {
+      "const": 1
+    },
+    "type": {
+      "const": "swarm-check"
+    },
+    "btmh": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "pieces_root": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "seeder": {
+      "type": "string",
+      "minLength": 64,
+      "maxLength": 64
+    },
+    "epoch": {
+      "type": "string",
+      "minLength": 4,
+      "maxLength": 32
+    },
+    "checked_at": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "challenge_nonce": {
+      "type": "string",
+      "minLength": 16,
+      "maxLength": 64
+    },
+    "blocks_verified": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 64
+    },
+    "burst_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 60000
+    },
+    "observed_seeders": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000
+    },
+    "verdict": {
+      "enum": [
+        "seed-pass",
+        "seed-fail"
+      ]
+    }
+  }
+}
