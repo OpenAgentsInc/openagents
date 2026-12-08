@@ -1020,6 +1020,95 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
     }
   })
 
+  it("restarts without the companion --mtp when the GGUF already embeds a NextN MTP block, instead of failing Agent Q startup", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-embedded-mtp-test-"))
+    try {
+      const homeDir = path.join(tmp, "home")
+      const qwenModelDir = path.join(homeDir, ".openagents", "models", "qwen4-35b-a3b")
+      fs.mkdirSync(qwenModelDir, { recursive: true })
+      fs.writeFileSync(path.join(qwenModelDir, "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"), "GGUF")
+      fs.writeFileSync(path.join(qwenModelDir, "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"), "GGUF")
+      fs.writeFileSync(path.join(qwenModelDir, "mtp-Qwen4-35B-A3B-Q4_0.gguf"), "GGUF")
+      const qwenKernelsPath = path.join(tmp, "qwen4-kernels-cuda.ptxb")
+      const qwenBinPath = path.join(tmp, "psionic-qwen4-serve")
+      fs.writeFileSync(qwenKernelsPath, makePtxb())
+      fs.writeFileSync(qwenBinPath, "#!/bin/sh\nexit 0\n")
+
+      const argLog = path.join(tmp, "spawn-args.log")
+      const mockSidecar = path.join(tmp, "mock-embedded-mtp-sidecar.mjs")
+      fs.writeFileSync(
+        mockSidecar,
+        [
+          'import fs from "node:fs";',
+          'import http from "node:http";',
+          "const args = process.argv.slice(2);",
+          `fs.appendFileSync(${JSON.stringify(argLog)}, JSON.stringify(args) + "\\n");`,
+          'if (args.includes("--mtp")) {',
+          '  process.stderr.write("psionic-qwen4-serve: failed to open session: model already has a NextN MTP block\\n");',
+          "  process.exit(1);",
+          "}",
+          'const port = Number(args[args.indexOf("--port") + 1]);',
+          "const server = http.createServer((req, res) => {",
+          '  if (req.url === "/health") {',
+          '    res.writeHead(200, { "content-type": "application/json" });',
+          '    res.end(JSON.stringify({ status: "ok", backend: "psionic-cuda", max_ctx: 8192, model: "qwen4-35b-a3b", mtp_ready: true }));',
+          "    return;",
+          "  }",
+          "  res.writeHead(404); res.end();",
+          "});",
+          'server.listen(port, "127.0.0.1");',
+          'process.on("SIGTERM", () => { server.close(() => process.exit(0)); });'
+        ].join("\n"),
+        "utf8"
+      )
+
+      const warnings: Array<string> = []
+      const qwenSup = new Qwen4LocalSupervisor({
+        homeDir,
+        repoRoot: null,
+        platform: "linux",
+        arch: "x64",
+        defaultPort: await findFreeLocalPort(),
+        healthPollMs: 25,
+        bootTimeoutMs: 4_000,
+        stopTimeoutMs: 1_500,
+        env: {
+          ...process.env,
+          OA_PSIONIC_QWEN4_BIN: qwenBinPath,
+          OA_PSIONIC_QWEN4_KERNELS: qwenKernelsPath
+        },
+        logWarn: (msg) => warnings.push(msg),
+        spawnCommand: { command: process.execPath, prefixArgs: [mockSidecar] }
+      })
+      try {
+        await qwenSup.ensureServerBaseUrl()
+        const snapshot = qwenSup.getServerSnapshot()
+        expect(snapshot.state).toBe("ready")
+        expect(snapshot.error).toBeNull()
+        expect(snapshot.mtpActive).toBe(true)
+        const spawns = fs
+          .readFileSync(argLog, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as Array<string>)
+        expect(spawns).toHaveLength(2)
+        expect(spawns[0]).toContain("--mtp")
+        expect(spawns[1]).not.toContain("--mtp")
+        expect(warnings.some((w) => w.includes("already embeds an MTP block"))).toBe(true)
+
+        // A restart (e.g. the banner's Retry) goes straight to the working arguments.
+        await qwenSup.restartServerBaseUrl()
+        const after = fs.readFileSync(argLog, "utf8").trim().split("\n")
+        expect(after).toHaveLength(3)
+        expect(JSON.parse(after[2]!) as Array<string>).not.toContain("--mtp")
+      } finally {
+        await qwenSup.dispose()
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
   it("runs background prefix prewarm (/v1/prefix/prewarm -> 404 fallback), aborts prewarm on ensureServerBaseUrl(), and forwards <= 64 KB workspace context (#14357)", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-prewarm-sup-test-"))
     try {

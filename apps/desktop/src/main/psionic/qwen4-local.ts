@@ -732,6 +732,12 @@ export class Qwen4LocalSupervisor {
   private lifecycleGen = 0;
   private lastSpawnedModelFile: string | null = null;
   private lastSpawnedWithMtp = false;
+  /**
+   * Model files whose GGUF already embeds a NextN MTP block: `psionic-qwen4-serve`
+   * refuses a companion `--mtp` for these, so they spawn without it and use the
+   * embedded speculative head instead.
+   */
+  private readonly embeddedMtpModelPaths = new Set<string>();
   private lastSpawnedWithMmproj = false;
   private activePrewarmController: AbortController | null = null;
   private activePrewarmPromise: Promise<boolean> | null = null;
@@ -1317,7 +1323,10 @@ export class Qwen4LocalSupervisor {
     const ctxSize = this.getEffectiveContextTokens();
     const mtpEnabled = this.opts.getMtpEnabled?.() ?? true;
     const mmprojEnabled = this.opts.getMmprojEnabled?.() ?? true;
-    const useMtp = mtpEnabled && resolved.mtpPresent && Boolean(resolved.mtpPath);
+    const modelEmbedsMtp =
+      resolved.modelPath !== null && this.embeddedMtpModelPaths.has(resolved.modelPath);
+    const useMtp =
+      mtpEnabled && resolved.mtpPresent && Boolean(resolved.mtpPath) && !modelEmbedsMtp;
     const useMmproj = mmprojEnabled && resolved.mmprojPresent && Boolean(resolved.mmprojPath);
 
     const env = this.opts.env ?? process.env;
@@ -1456,6 +1465,21 @@ export class Qwen4LocalSupervisor {
       return baseUrl;
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : String(err);
+      // The model already carries its own NextN MTP block, so the companion `--mtp`
+      // file is redundant and the server refuses it. Retry once without it.
+      if (
+        useMtp &&
+        resolved.modelPath &&
+        this.lifecycleGen === bootGen &&
+        /already has a NextN MTP block/i.test(rawMsg)
+      ) {
+        this.embeddedMtpModelPaths.add(resolved.modelPath);
+        this.opts.logWarn?.(
+          `${path.basename(resolved.modelPath)} already embeds an MTP block; restarting psionic-qwen4-serve without companion ${path.basename(resolved.mtpPath ?? "")}`,
+        );
+        this.starting = false;
+        return await this.spawnAndWait();
+      }
       const formatted = formatQwen4StartupFailure(rawMsg);
       this.lastError = formatted;
       for (const listener of this.statusListeners) {
