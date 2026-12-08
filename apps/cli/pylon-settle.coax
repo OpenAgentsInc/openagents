@@ -4,7 +4,7 @@
 // Connects a live Nostr relay's signed W4.2 ReplayVerdict (kind 30211) and
 // ExecutionTraceReceipt (kind 30210) events -> #authority two-leg escrow & rolling
 // 24h UTC daily caps (`psionic/lib/peer/pay.coax` + `runtime/pay/executor-settlement.coax`) ->
-// real Breez Spark wallet bridge (`spark-settle-helper.sh` / Desktop Wallet RPC / dry-run) ->
+// real Breez Spark wallet bridge (`scripts/oa-spark-bridge.sh` / Desktop Wallet RPC / dry-run) ->
 // append-only W2.1 SettlementReceipt ledger -> #authority reconciled settled feed &
 // NIP-PYLON kind 30201 pool aggregate (`psionic/lib/peer/settled-feed.coax`).
 #load "@psionic/peer/pay.coax";
@@ -240,7 +240,7 @@ ps_execute_bridge :: (
     if helper == "" {
       root := source_root(root_b[..]);
       if root != "" {
-        helper = fs_join(root, "apps/openagents-desktop/spark-settle-helper.sh", h_path[..]);
+        helper = fs_join(root, "scripts/oa-spark-bridge.sh", h_path[..]);
       }
     }
     if helper == "" || fs_kind(helper) != FS_FILE {
