@@ -279,8 +279,12 @@ const main = async (): Promise<void> => {
 }
 
 main().catch((err) => {
-  process.stderr.write(
-    `[backfill] fatal: ${err instanceof Error ? err.message : String(err)}\n`
-  )
+  const detail =
+    err instanceof Error
+      ? err.message
+      : typeof err === "object" && err !== null && "message" in err
+        ? String((err as { readonly message: unknown }).message)
+        : JSON.stringify(err)
+  process.stderr.write(`[backfill] fatal: ${detail}\n`)
   process.exitCode = 1
 })

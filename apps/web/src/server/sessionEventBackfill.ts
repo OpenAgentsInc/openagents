@@ -201,7 +201,7 @@ export const computeAccountSessionHydrationDigest = (params: {
 
     for (const convId of convIds) {
       const conv = yield* store.getConversation(params.accountId, convId)
-      const turns = yield* store.listTurns(params.accountId, convId, { includeRolledBack: true })
+      const turns = yield* store.listTurns(params.accountId, convId)
       const events = yield* loadAllConversationEvents(store, params.accountId, convId)
       totalTurns += turns.length
       totalEvents += events.length

@@ -1,6 +1,6 @@
 # 05 · Current Encryption Implementation & Source Reference
 
-- **Last Verified Against `main`:** 2026-12-07
+- **Last Verified Against `main`:** 2026-12-08
 - **Companion Docs:** [README](./README.md) · [RFC-001](./RFC-001-openagents-encryption-and-pqc.md) · [01 · Assurance Levels & PQC](./01-assurance-levels-and-pqc-architecture.md) · [02 · Cloud KMS & CMEK](./02-cloud-kms-and-cmek-spec.md) · [03 · At-Rest & Synced Devices](./03-at-rest-encryption-and-synced-devices.md) · [04 · Implementation Plan](./04-implementation-plan.md)
 
 This document is the **up-to-date implementation reference** for OpenAgents' encryption, post-quantum cryptography (PQC), key custody, multi-device zero-knowledge sync, and Enterprise BYOK/CMEK stack. Every section distinguishes what is **live in production today**, what is **shipped in repository code**, and where the exact implementation and verification tests live.
@@ -103,7 +103,7 @@ flowchart TB
   - [EncryptionKeyService.ts](../../apps/web/src/server/crypto/EncryptionKeyService.ts) — Effect v4 service backed by Convex `tenantEncryptionKeys` and `cmkConfigurations`.
   - [encryptionRoutes.ts](../../apps/web/src/server/routes/encryptionRoutes.ts) — `GET /api/encryption/status`, `POST /api/teams/:teamId/cmk`, and `POST /api/teams/:teamId/cmk/evict`.
 - **Pro Cloud Stores Encrypted at Rest (`oa_v2:`):**
-  - [SessionEventStore.ts](../../apps/web/src/server/SessionEventStore.ts), [sessionEventCrypto.ts](../../apps/web/src/server/sessionEventCrypto.ts), [sessionEventConvex.ts](../../apps/web/src/server/sessionEventConvex.ts), [sessionEventCompaction.ts](../../apps/web/src/server/sessionEventCompaction.ts), and [kmsHydrationBridge.ts](../../apps/web/src/client/services/kmsHydrationBridge.ts) — envelope-encrypts Pro Cloud `conversations.{title,triageSummary,blockedQuestion}`, `turns.{request,snapshot}`, and `turnEvents.{text,toolArgs,diff}` before writing to Convex while leaving `e2ee_pq` `OA3E` envelopes untouched and preserving legacy plaintext hydration.
+  - [SessionEventStore.ts](../../apps/web/src/server/SessionEventStore.ts), [sessionEventCrypto.ts](../../apps/web/src/server/sessionEventCrypto.ts), [sessionEventConvex.ts](../../apps/web/src/server/sessionEventConvex.ts), [sessionEventCompaction.ts](../../apps/web/src/server/sessionEventCompaction.ts), [sessionEventBackfill.ts](../../apps/web/src/server/sessionEventBackfill.ts), [ProjectWorkspaceStore.ts](../../apps/web/src/server/ProjectWorkspaceStore.ts), [WorkspaceQueries.ts](../../apps/web/src/client/queries/WorkspaceQueries.ts), and [kmsHydrationBridge.ts](../../apps/web/src/client/services/kmsHydrationBridge.ts) — envelope-encrypts Pro Cloud `conversations.{title,triageSummary,blockedQuestion}`, `turns.{request,workspace,snapshot,error}`, and `turnEvents.{text,toolArgs,diff}` before writing to Convex while leaving `e2ee_pq` `OA3E` envelopes untouched. All pre-cutover historical Convex rows have been backfilled to `oa_v2:` via [backfill-session-events-kms.ts](../../apps/web/scripts/backfill-session-events-kms.ts) (`pnpm --dir apps/web run backfill:kms`).
   - [PlatformV1CoreService.ts](../../apps/web/src/server/PlatformV1CoreService.ts) — `workspaceFiles` encryption with team `cmkKeyId` and `423 Locked` enforcement.
   - [TraceArchiveStore.ts](../../apps/web/src/server/TraceArchiveStore.ts), [MemoryLedgerStore.ts](../../apps/web/src/server/MemoryLedgerStore.ts), [SessionUploadStore.ts](../../apps/web/src/server/SessionUploadStore.ts) — KMS-backed encryption for ATIF trace archives, durable memory facts, and session uploads.
   - Credential & token vaults: [ProviderVaultCrypto.ts](../../apps/web/src/server/ProviderVaultCrypto.ts), [BrowserSessionVault.ts](../../apps/web/src/server/BrowserSessionVault.ts), [CredentialVault.ts](../../apps/web/src/mcp/CredentialVault.ts), [GitHubConnectionStore.ts](../../apps/web/src/server/GitHubConnectionStore.ts), [ScopedConnectorStore.ts](../../apps/web/src/server/connectors/ScopedConnectorStore.ts), [AtifPrivacyService.ts](../../apps/web/src/server/AtifPrivacyService.ts).
@@ -148,6 +148,7 @@ pnpm --dir apps/desktop test src/main/localAtRestEncryption.test.ts
 pnpm --dir apps/web exec vitest run \
   src/tests/VaultCryptoV2AndKms.test.ts \
   src/tests/SessionEventStoreKms.test.ts \
+  src/tests/SessionEventBackfillKms.test.ts \
   src/tests/ProStoresKmsAtRest.test.ts \
   src/tests/E2eeMultiDeviceDesyncE2E.test.ts \
   src/tests/E2eeSyncAndOpaquePush.test.ts \
@@ -165,8 +166,10 @@ pnpm --dir apps/web exec vitest run \
 
 ---
 
-## 6. Remaining Optional Horizons
+## 6. Completed Migrations & Remaining Optional Horizons
 
-1. **Historical Pre-Cutover Convex Backfill (Optional):** Legacy plaintext rows written prior to Cloud KMS activation hydrate transparently and re-encrypt lazily when updated; an optional background migration can re-seal untouched historical rows under `oa_v2:`.
-2. **Production Confidential Compute (`pro_tee`) Hardware Cluster:** Enclave quote verification ([teeQuoteVerifier.ts](../../packages/agent/src/q/teeQuoteVerifier.ts)) and UI tier disclosure ([EncryptionTierBadge.ts](../../packages/ui/src/ai/EncryptionTierBadge.ts)) are shipped; live `pro_tee` execution awaits dedicated Intel TDX / AMD SEV-SNP / NVIDIA CC cluster provisioning.
-3. **AWS KMS BYOK Adapter Transport:** `KmsProvider` and team CMEK schemas already model `aws_kms` alongside `gcp_kms`; adding AWS KMS SigV4 `Encrypt`/`Decrypt` transport in [CloudKmsProvider.ts](../../apps/web/src/server/crypto/CloudKmsProvider.ts) will enable cross-cloud AWS BYOK tenants.
+- **Historical Pre-Cutover Convex Backfill (Completed Live):** 100% of historical Pro Cloud `conversations`, `turns`, and `turnEvents` rows in production and staging Convex have been re-sealed in place under `oa_v2:` via [backfill-session-events-kms.ts](../../apps/web/scripts/backfill-session-events-kms.ts) with cold-instance SHA-256 hydration verification and `0` remaining plaintext rows.
+
+### Optional Future Horizons
+1. **Production Confidential Compute (`pro_tee`) Hardware Cluster:** Enclave quote verification ([teeQuoteVerifier.ts](../../packages/agent/src/q/teeQuoteVerifier.ts)) and UI tier disclosure ([EncryptionTierBadge.ts](../../packages/ui/src/ai/EncryptionTierBadge.ts)) are shipped; live `pro_tee` execution awaits dedicated Intel TDX / AMD SEV-SNP / NVIDIA CC cluster provisioning.
+2. **AWS KMS BYOK Adapter Transport:** `KmsProvider` and team CMEK schemas already model `aws_kms` alongside `gcp_kms`; adding AWS KMS SigV4 `Encrypt`/`Decrypt` transport in [CloudKmsProvider.ts](../../apps/web/src/server/crypto/CloudKmsProvider.ts) will enable cross-cloud AWS BYOK tenants.
