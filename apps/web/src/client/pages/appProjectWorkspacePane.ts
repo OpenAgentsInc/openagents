@@ -158,7 +158,9 @@ export const renderAppProjectWorkspacePane = <Msg>(
         },
         onEmit: {
           SelectedThread: ({ conversationId }) => cb.onOpenConversation(conversationId),
-          SelectedArtifact: () => undefined
+          SelectedArtifact: () => undefined,
+          RequestedFeedInteractionReply: () => undefined,
+          RequestedResolveInteractionChoice: () => undefined
         }
       })
 

@@ -122,7 +122,11 @@ export default defineStories({
           },
           onEmit: {
             SelectedThread: ({ conversationId }) => ctx.action("SelectedThread", conversationId),
-            SelectedArtifact: ({ itemId }) => ctx.action("SelectedArtifact", itemId)
+            SelectedArtifact: ({ itemId }) => ctx.action("SelectedArtifact", itemId),
+            RequestedFeedInteractionReply: ({ interactionId }) =>
+              ctx.action("RequestedFeedInteractionReply", interactionId),
+            RequestedResolveInteractionChoice: ({ choiceId, interactionId }) =>
+              ctx.action("RequestedResolveInteractionChoice", `${interactionId}:${choiceId}`)
           }
         })
       )

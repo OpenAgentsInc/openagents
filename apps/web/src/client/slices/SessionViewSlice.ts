@@ -636,6 +636,7 @@ export interface WorkspaceHeaderViewContext {
   readonly projects: ReadonlyArray<ProjectRecord>
   readonly onChatScreen: boolean
   readonly onProjectsScreen: boolean
+  readonly onInboxScreen?: boolean | undefined
   readonly onProjectWorkspaceScreen: boolean
   readonly onTeamsScreen: boolean
   /** The team whose docs are open, and the open doc, or null. */
@@ -663,7 +664,9 @@ export interface WorkspaceHeaderViewContext {
 const workspaceHeaderTitle = (ctx: WorkspaceHeaderViewContext): string =>
   ctx.onProjectsScreen
     ? "Projects"
-    : ctx.onProjectWorkspaceScreen
+    : ctx.onInboxScreen
+      ? "Inbox"
+      : ctx.onProjectWorkspaceScreen
       ? (ctx.workspaceProject?.name ?? "Project")
       : ctx.onTeamsScreen
         ? "Teams"

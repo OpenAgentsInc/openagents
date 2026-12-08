@@ -44,6 +44,7 @@ import {
 } from "@openagentsinc/ui/workbench"
 import { CommandPalette } from "../components/CommandPalette.ts"
 import { ExternalSessionView } from "../components/ExternalSessionView.ts"
+import { AttentionInboxPage } from "../pages/AttentionInboxPage.ts"
 import { EnvironmentsPage } from "../pages/EnvironmentsPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
@@ -516,6 +517,7 @@ export interface DomainWorkspaceScreenContext {
   /** The team whose docs are open, and the open doc, or null. */
   readonly teamDocs: { readonly teamId: string; readonly docId: string | null } | null
   readonly onProjectsScreen: boolean
+  readonly onInboxScreen: boolean
   readonly onProjectWorkspaceScreen: boolean
   readonly onEnvironmentsScreen: boolean
   readonly onSettingsScreen: boolean
@@ -585,6 +587,18 @@ export const renderDomainWorkspaceScreen = (
         OpenedDoc: (opened) => AppMessage.OpenedTeamDocs({ teamId, docId: opened.docId }),
         ChangedHeader: ({ title, sync }) => AppMessage.ChangedTeamDocHeader({ title, sync }),
         ClosedShare: () => AppMessage.SetTeamDocShare({ open: false })
+      }
+    })
+  }
+
+  if (ctx.onInboxScreen) {
+    return AttentionInboxPage(h, {
+      key: "attention-inbox-page",
+      props: {
+        projects: [...ctx.projects]
+      },
+      onEmit: {
+        OpenedProject: ({ projectId }) => AppMessage.OpenedProjectWorkspace({ projectId })
       }
     })
   }

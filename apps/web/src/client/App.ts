@@ -656,6 +656,12 @@ export const App = AppSpec.make({
         invalidations: invalidateQueryDomains($.model.invalidations, ["projects"]),
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)),
+    OpenedInbox: ($) =>
+      $.evolve({
+        paletteOpen: false,
+        projectSettingsOpen: false,
+        ...($.model.isMobile ? { sidebarOpen: false } : {})
+      }).run(Command.map(Router.push(AppRoute, AppRoute.Inbox()), () => Component.noop)),
     RequestedPickFolder: ($) =>
       $.evolve({ paletteOpen: false }).run(
         Command.map(PickLocalFolderCommand.make({}), (result) =>
@@ -1510,6 +1516,7 @@ export const App = AppSpec.make({
     const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const onProjectsScreen = teamsProjectsUi && model.route._tag === "Projects"
     const onProjectWorkspaceScreen = teamsProjectsUi && model.route._tag === "ProjectWorkspace"
+    const onInboxScreen = teamsProjectsUi && model.route._tag === "Inbox"
     const onTeamsScreen = teamsProjectsUi && model.route._tag === "Teams"
     const teamDocs = !teamsProjectsUi
       ? null
@@ -1530,6 +1537,7 @@ export const App = AppSpec.make({
     const onChatScreen =
       !onProjectsScreen &&
       !onProjectWorkspaceScreen &&
+      !onInboxScreen &&
       !onTeamsScreen &&
       teamDocs === null &&
       !onEnvironmentsScreen &&
@@ -1613,6 +1621,7 @@ export const App = AppSpec.make({
       onTeamsScreen,
       teamDocs,
       onProjectsScreen,
+      onInboxScreen,
       onProjectWorkspaceScreen,
       onEnvironmentsScreen,
       onSettingsScreen,
@@ -1760,6 +1769,7 @@ export const App = AppSpec.make({
                       ? AppMessage.OpenedTeamDocs({ teamId: effectiveTeamId, docId: null })
                       : AppMessage.OpenedTeams(),
                   RequestedOpenProjects: () => AppMessage.OpenedProjects(),
+                  RequestedOpenInbox: () => AppMessage.OpenedInbox(),
                   RequestedPickFolder: () => AppMessage.RequestedPickFolder(),
                   RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
                   RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
@@ -1814,6 +1824,7 @@ export const App = AppSpec.make({
               projects: [...projects],
               onChatScreen,
               onProjectsScreen,
+      onInboxScreen,
               onProjectWorkspaceScreen,
               onTeamsScreen,
               teamDocs,

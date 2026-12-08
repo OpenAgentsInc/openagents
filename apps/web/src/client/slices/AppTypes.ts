@@ -364,6 +364,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedCopyTeamDocLink: { teamId: Schema.String, docId: Schema.String },
   RequestedArchiveTeamDoc: { teamId: Schema.String, docId: Schema.String },
   OpenedProjects: {},
+  OpenedInbox: {},
   RequestedPickFolder: {},
   SettledPickFolder: { result: PickFolderAck },
   RequestedDesktopSignIn: {},
@@ -581,6 +582,7 @@ export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   isChatRoute(route) ||
   route._tag === "Projects" ||
   route._tag === "ProjectWorkspace" ||
+  route._tag === "Inbox" ||
   route._tag === "Teams" ||
   route._tag === "TeamDocs" ||
   route._tag === "TeamDoc" ||

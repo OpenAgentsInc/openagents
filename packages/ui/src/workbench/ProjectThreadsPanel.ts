@@ -1,12 +1,14 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
+import { InteractionRecord } from "@openagentsinc/shared/interactions.ts"
 import {
   ProjectLibraryItem,
   ProjectThreadSummary
 } from "@openagentsinc/shared/teams-projects.ts"
 import { Icon } from "../icons/index.ts"
 import { primitiveButton } from "../primitives/ControlPrimitives.ts"
+import { Button } from "../primitives/index.ts"
 import { RingGlyph, type RingGlyphOptions } from "../RingGlyph.ts"
 
 export type ProjectRightTab = "threads" | "context" | "scheduled"
@@ -128,6 +130,7 @@ const DEFAULT_GROUP_LIMIT = 5
 
 export const ProjectThreadsPanelProps = Schema.Struct({
   threads: Schema.Array(ProjectThreadSummary),
+  interactions: Schema.optional(Schema.Array(InteractionRecord)),
   libraryItems: Schema.optional(Schema.Array(ProjectLibraryItem)),
   selectedThreadId: Schema.optional(Schema.NullOr(Schema.String)),
   searchQuery: Schema.optional(Schema.String),
@@ -150,13 +153,17 @@ export const ProjectThreadsPanelMessage = UiSchema.TaggedEnum({
   ToggledGroup: { group: Schema.Literals(["waiting", "working", "idle"]) },
   ToggledShowMore: { group: Schema.Literals(["waiting", "working", "idle"]) },
   ClickedThread: { conversationId: Schema.String },
-  ClickedArtifact: { itemId: Schema.String }
+  ClickedArtifact: { itemId: Schema.String },
+  ClickedFeedInteractionReply: { interactionId: Schema.String },
+  ClickedResolveInteractionChoice: { interactionId: Schema.String, choiceId: Schema.String }
 })
 export type ProjectThreadsPanelMessage = typeof ProjectThreadsPanelMessage.Type
 
 export const ProjectThreadsPanelEvents = UiSchema.TaggedEnum({
   SelectedThread: { conversationId: Schema.String },
-  SelectedArtifact: { itemId: Schema.String }
+  SelectedArtifact: { itemId: Schema.String },
+  RequestedFeedInteractionReply: { interactionId: Schema.String },
+  RequestedResolveInteractionChoice: { interactionId: Schema.String, choiceId: Schema.String }
 })
 export type ProjectThreadsPanelEvents = typeof ProjectThreadsPanelEvents.Type
 
@@ -241,7 +248,15 @@ export const ProjectThreadsPanel = Html.component({
       $.emit(ProjectThreadsPanelEvents.SelectedThread({ conversationId })),
 
     ClickedArtifact: ($, { itemId }) =>
-      $.emit(ProjectThreadsPanelEvents.SelectedArtifact({ itemId }))
+      $.emit(ProjectThreadsPanelEvents.SelectedArtifact({ itemId })),
+
+    ClickedFeedInteractionReply: ($, { interactionId }) =>
+      $.emit(ProjectThreadsPanelEvents.RequestedFeedInteractionReply({ interactionId })),
+
+    ClickedResolveInteractionChoice: ($, { choiceId, interactionId }) =>
+      $.emit(
+        ProjectThreadsPanelEvents.RequestedResolveInteractionChoice({ interactionId, choiceId })
+      )
   },
 
   view: (h, model) => {
@@ -272,10 +287,95 @@ export const ProjectThreadsPanel = Html.component({
     const waitingThreads = sorted.filter(
       (t) => t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
     )
+    const activeInteractions = (props.interactions ?? [])
+      .filter((ixn) => {
+        const isActive =
+          ixn.state === "open" ||
+          ixn.state === "viewed" ||
+          ixn.state === "draft" ||
+          ixn.hasPendingExternalReply
+        if (!isActive) return false
+        if (query.length === 0) return true
+        return (
+          ixn.title.toLowerCase().includes(query) ||
+          ixn.prompt.toLowerCase().includes(query) ||
+          (ixn.pendingExternalReply?.rawText ?? "").toLowerCase().includes(query)
+        )
+      })
+      .sort((a, b) => {
+        if (a.hasPendingExternalReply !== b.hasPendingExternalReply) {
+          return a.hasPendingExternalReply ? -1 : 1
+        }
+        return b.updatedMs - a.updatedMs
+      })
     const workingThreads = sorted.filter((t) => t.triageState === "working")
     const idleThreads = sorted.filter(
       (t) => t.triageState === "idle" || t.triageState === "resolved"
     )
+
+    const renderWaitingAsks = () =>
+      activeInteractions.map((ixn) => {
+        const replyText = ixn.pendingExternalReply?.rawText?.trim() ?? ""
+        const replySender = ixn.pendingExternalReply?.respondentLabel?.trim() ?? ""
+        const summary =
+          replyText.length > 0
+            ? `${replySender ? `${replySender}: ` : ""}${replyText}`
+            : ixn.prompt.trim()
+        const age = formatCompactAge(ixn.updatedMs, nowMs)
+        return h.div
+          .key(`ixn-${ixn.interactionId}`)
+          .attrs({ "data-testid": `waiting-ask-row-${ixn.interactionId}` })
+          .class("oa-proj-thread-item px-2 py-1.5")
+          .children(
+            h.div.class("flex items-start gap-2").children(
+              h.span.class("oa-proj-thread-glyph").children(RingGlyph(h, ringForGroup("waiting"))),
+              h.div.class("oa-proj-thread-main").children(
+                h.div.class("oa-proj-thread-title-row").children(
+                  h.span.class("oa-proj-thread-title").children(ixn.title)
+                ),
+                summary.length > 0
+                  ? h.span.class("oa-proj-thread-summary").children(summary)
+                  : null,
+                h.div.class("mt-1.5 flex flex-wrap items-center gap-1.5").children(
+                  ixn.hasPendingExternalReply
+                    ? Button(h, {
+                        color: "primary",
+                        variant: "solid",
+                        size: "3xs",
+                        attrs: { "data-testid": `waiting-ask-feed-${ixn.interactionId}` },
+                        onClick: ProjectThreadsPanelMessage.ClickedFeedInteractionReply({
+                          interactionId: ixn.interactionId
+                        }),
+                        children: "Feed into session"
+                      })
+                    : null,
+                  !ixn.hasPendingExternalReply
+                    ? ixn.choices.slice(0, 3).map((c) =>
+                        Button(h, {
+                          key: c.id,
+                          color: c.recommended ? "primary" : "secondary",
+                          variant: c.recommended ? "solid" : "outline",
+                          size: "3xs",
+                          attrs: {
+                            "data-testid": `waiting-ask-choice-${ixn.interactionId}-${c.id}`
+                          },
+                          onClick: ProjectThreadsPanelMessage.ClickedResolveInteractionChoice({
+                            interactionId: ixn.interactionId,
+                            choiceId: c.id
+                          }),
+                          children: c.label
+                        })
+                      )
+                    : null
+                )
+              ),
+              h.div.class("oa-proj-thread-meta").children(
+                age.length > 0 ? h.span.class("oa-proj-thread-age").children(age) : null,
+                h.span.attrs({ "aria-label": "Needs attention" }).class("oa-proj-unread-dot")
+              )
+            )
+          )
+      })
 
     const renderGroup = (
       group: "waiting" | "working" | "idle",
@@ -284,7 +384,9 @@ export const ProjectThreadsPanel = Html.component({
       collapsed: boolean,
       expandedAll: boolean
     ) => {
-      if (items.length === 0) return null
+      const extraAskNodes = group === "waiting" ? renderWaitingAsks() : []
+      const totalCount = items.length + extraAskNodes.length
+      if (totalCount === 0) return null
       const limit = expandedAll || query.length > 0 ? items.length : DEFAULT_GROUP_LIMIT
       const visible = items.slice(0, limit)
       const hasMore = items.length > DEFAULT_GROUP_LIMIT && query.length === 0
@@ -303,7 +405,7 @@ export const ProjectThreadsPanel = Html.component({
             .class("oa-proj-status-toggle")
             .on("click", ProjectThreadsPanelMessage.ToggledGroup({ group }))
             .children(
-              h.span(`${label} · ${items.length}`),
+              h.span(`${label} · ${totalCount}`),
               Icon(h, {
                 name: collapsed ? "chevron-right" : "chevron-down",
                 size: 14
@@ -312,6 +414,7 @@ export const ProjectThreadsPanel = Html.component({
 
           !collapsed
             ? h.div.class("oa-proj-thread-list").children(
+                ...extraAskNodes,
                 ...visible.map((t) => {
                   const summary = cleanThreadSummary(t)
                   const age = formatCompactAge(t.updatedAtMs, nowMs)
@@ -407,7 +510,7 @@ export const ProjectThreadsPanel = Html.component({
         )
     }
 
-    if (sorted.length === 0) {
+    if (sorted.length === 0 && activeInteractions.length === 0) {
       return h.div
         .attrs({ "data-testid": "project-threads-empty" })
         .class("flex flex-col items-center justify-center py-10 text-center text-xs text-tertiary")

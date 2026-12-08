@@ -42,6 +42,10 @@ import {
   UpdateProjectMemoryCommand,
   UpsertRoutineCommand
 } from "../commands/SessionCommands.ts"
+import {
+  ProjectInteractionsQuery,
+  ResolveProjectInteractionCommand
+} from "../queries/InteractionQueries.ts"
 import { ProviderAccountsQuery } from "../queries/ProviderAccountQueries.ts"
 import { SessionStream } from "../queries/SessionStream.ts"
 import {
@@ -157,6 +161,13 @@ export const ProjectWorkspacePage = Html.component({
     desktopHosts: {
       query: DesktopHostsQuery,
       args: ({ model }) => ({ refresh: model.refreshNonce })
+    },
+    interactions: {
+      query: ProjectInteractionsQuery,
+      args: ({ model, props }) => ({
+        projectId: props.projectId,
+        refresh: model.refreshNonce
+      })
     }
   }
 }).make({
@@ -491,6 +502,36 @@ export const ProjectWorkspacePage = Html.component({
 
     ClosedArtifact: ($) => $.evolve({ selectedArtifactId: null }),
 
+    ClickedFeedInteractionReply: ($, { interactionId }) =>
+      $.evolve({ error: null }).run(
+        Command.map(
+          ResolveProjectInteractionCommand.make({
+            projectId: $.props.projectId,
+            interactionId,
+            injectIntoSession: true
+          }),
+          (result) => ProjectWorkspacePageMessage.SettledInteractionMutation({ result })
+        )
+      ),
+
+    ClickedResolveInteractionChoice: ($, { choiceId, interactionId }) =>
+      $.evolve({ error: null }).run(
+        Command.map(
+          ResolveProjectInteractionCommand.make({
+            projectId: $.props.projectId,
+            interactionId,
+            choiceId,
+            injectIntoSession: true
+          }),
+          (result) => ProjectWorkspacePageMessage.SettledInteractionMutation({ result })
+        )
+      ),
+
+    SettledInteractionMutation: ($, { result }) =>
+      result._tag === "Failed"
+        ? $.evolve({ error: result.message })
+        : $.evolve({ error: null, refreshNonce: $.model.refreshNonce + 1 }),
+
     StartedEditMemory: ($, { initial }) =>
       $.evolve({ editingMemory: true, memoryDraft: initial, error: null }),
 
@@ -773,9 +814,20 @@ export const ProjectWorkspacePage = Html.component({
     const coordOutboxItems = model.outboxItems.filter(
       (item) => item.sessionId === coordSessionId
     )
-    const waitingCount = effectiveThreads.filter(
-      (t) => t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
+    const projectInteractions = AsyncResult.isSuccess(h.queries.interactions)
+      ? h.queries.interactions.value.interactions
+      : []
+    const activeAskCount = projectInteractions.filter(
+      (ixn) =>
+        ixn.state === "open" ||
+        ixn.state === "viewed" ||
+        ixn.state === "draft" ||
+        ixn.hasPendingExternalReply
     ).length
+    const waitingCount =
+      effectiveThreads.filter(
+        (t) => t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
+      ).length + activeAskCount
     const selectedThread = model.selectedThreadId
       ? (effectiveThreads.find((t) => t.conversationId === model.selectedThreadId) ?? null)
       : null
@@ -1219,6 +1271,7 @@ export const ProjectWorkspacePage = Html.component({
                           key: `project-threads-${project.id}`,
                           props: {
                             threads: [...effectiveThreads],
+                            interactions: [...projectInteractions],
                             libraryItems: [...workspace.libraryItems],
                             selectedThreadId: model.selectedThreadId,
                             searchQuery: model.threadSearchQuery
@@ -1227,7 +1280,16 @@ export const ProjectWorkspacePage = Html.component({
                             SelectedThread: ({ conversationId }) =>
                               ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
                             SelectedArtifact: ({ itemId }) =>
-                              ProjectWorkspacePageMessage.OpenedArtifact({ itemId })
+                              ProjectWorkspacePageMessage.OpenedArtifact({ itemId }),
+                            RequestedFeedInteractionReply: ({ interactionId }) =>
+                              ProjectWorkspacePageMessage.ClickedFeedInteractionReply({
+                                interactionId
+                              }),
+                            RequestedResolveInteractionChoice: ({ choiceId, interactionId }) =>
+                              ProjectWorkspacePageMessage.ClickedResolveInteractionChoice({
+                                interactionId,
+                                choiceId
+                              })
                           }
                         })
                       )

@@ -242,6 +242,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedOpenDocs: {},
   ClickedOpenEnvironments: {},
   ClickedOpenProjects: {},
+  ClickedOpenInbox: {},
   ClickedPickFolder: {},
   ClickedDesktopSignIn: {},
   ClickedClose: {},
@@ -276,6 +277,7 @@ export const SidebarEmit = UiSchema.TaggedEnum({
   RequestedOpenTeams: {},
   RequestedOpenDocs: {},
   RequestedOpenProjects: {},
+  RequestedOpenInbox: {},
   RequestedPickFolder: {},
   RequestedDesktopSignIn: {},
   RequestedOpenSettings: {},
@@ -693,6 +695,7 @@ export const Sidebar = Html.component({
     ClickedOpenDocs: ($) => $.emit(SidebarEmit.RequestedOpenDocs()),
     ClickedOpenEnvironments: ($) => $.emit(SidebarEmit.RequestedOpenEnvironments()),
     ClickedOpenProjects: ($) => $.emit(SidebarEmit.RequestedOpenProjects()),
+    ClickedOpenInbox: ($) => $.emit(SidebarEmit.RequestedOpenInbox()),
     ClickedPickFolder: ($) => $.emit(SidebarEmit.RequestedPickFolder()),
     ClickedDesktopSignIn: ($) => $.emit(SidebarEmit.RequestedDesktopSignIn()),
     ClickedClose: ($) => $.emit(SidebarEmit.RequestedClose()),
@@ -1271,6 +1274,14 @@ export const Sidebar = Html.component({
                       })
                     }
                   : {})
+              },
+              {
+                key: "inbox",
+                label: "Inbox",
+                icon: "inbox" as const,
+                current: h.props.activeRouteTag === "Inbox",
+                testId: "sidebar-inbox-btn",
+                onSelect: SidebarMessage.ClickedOpenInbox()
               }
             ]
           : []),

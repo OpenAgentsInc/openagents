@@ -918,6 +918,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
         s.keepPending("coordinatorSession")
         s.keepPending("providerAccounts")
         s.keepPending("desktopHosts")
+        s.keepPending("interactions")
         assert.isNull(s.model.error)
 
         s.send(
@@ -939,6 +940,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
         s.keepPending("workspace")
         s.keepPending("providerAccounts")
         s.keepPending("desktopHosts")
+        s.keepPending("interactions")
         assert.isNull(s.model.error)
         assert.strictEqual(s.model.sendingCoordinator, false)
       }))
@@ -960,6 +962,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
         s.keepPending("coordinatorSession")
         s.keepPending("providerAccounts")
         s.keepPending("desktopHosts")
+        s.keepPending("interactions")
         assert.isNull(s.model.pendingCoordinatorPrompt)
 
         // Submitting immediately sets pendingCoordinatorPrompt before any network response arrives

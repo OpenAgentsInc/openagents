@@ -2,13 +2,17 @@
 import { Command, Query, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import {
+  AttentionInboxResponse,
+  AttentionRoutingRulesResponse,
   CreateInteractionResponse,
+  EMPTY_ATTENTION_INBOX_RESPONSE,
   EMPTY_PROJECT_INTERACTIONS_RESPONSE,
   InteractionDeliveryChannel,
   InteractionRecord,
   InteractionResumeMode,
   ProjectInteractionsListResponse,
-  ResolveInteractionResponse
+  ResolveInteractionResponse,
+  RouteInteractionResponse
 } from "@openagentsinc/shared/interactions.ts"
 import {
   decodeResponseJson,
@@ -17,6 +21,8 @@ import {
 } from "../services/fetchSchemaJson.ts"
 
 export const ProjectInteractionsTag = Query.Tag("openagents/ProjectInteractions")
+export const AttentionInboxTag = Query.Tag("openagents/AttentionInbox")
+export const AttentionRulesTag = Query.Tag("openagents/AttentionRules")
 
 export const InteractionQueryError = Schema.TaggedStruct("InteractionQueryError", {
   message: Schema.String
@@ -248,6 +254,172 @@ export class WithdrawProjectInteractionCommand extends Command.Service<WithdrawP
   )
 }
 
+export class AttentionInboxQuery extends Query.Service<AttentionInboxQuery>()(
+  "openagents/AttentionInboxQuery",
+  {
+    args: {
+      refresh: Schema.Number
+    },
+    success: AttentionInboxResponse,
+    error: InteractionQueryError,
+    tags: [AttentionInboxTag],
+    staleTime: "0 millis"
+  }
+) {
+  static readonly layerBrowser = this.toLayer(() =>
+    Effect.tryPromise({
+      try: () =>
+        fetchSchemaJson("/api/projections/attention", AttentionInboxResponse, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          errorFallback: "Failed to load attention inbox"
+        }),
+      catch: toQueryError
+    })
+  )
+
+  static readonly layerSsr = this.toLayer(() => Effect.succeed(EMPTY_ATTENTION_INBOX_RESPONSE))
+}
+
+export class AttentionRoutingRulesQuery extends Query.Service<AttentionRoutingRulesQuery>()(
+  "openagents/AttentionRoutingRulesQuery",
+  {
+    args: {
+      refresh: Schema.Number
+    },
+    success: AttentionRoutingRulesResponse,
+    error: InteractionQueryError,
+    tags: [AttentionRulesTag],
+    staleTime: "0 millis"
+  }
+) {
+  static readonly layerBrowser = this.toLayer(() =>
+    Effect.tryPromise({
+      try: () =>
+        fetchSchemaJson("/api/projections/attention/rules", AttentionRoutingRulesResponse, {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+          errorFallback: "Failed to load routing rules"
+        }),
+      catch: toQueryError
+    })
+  )
+
+  static readonly layerSsr = this.toLayer(() => Effect.succeed({ rules: [] }))
+}
+
+export class RouteAttentionInteractionCommand extends Command.Service<RouteAttentionInteractionCommand>()(
+  "openagents/RouteAttentionInteraction",
+  {
+    args: {
+      interactionId: Schema.String,
+      sourceProjectId: Schema.optional(Schema.String),
+      targetProjectId: Schema.String,
+      targetConversationId: Schema.optional(Schema.String),
+      saveAsRule: Schema.optional(Schema.Boolean),
+      senderPattern: Schema.optional(Schema.String)
+    },
+    success: InteractionMutationAck,
+    mode: "queue",
+    invalidates: () => [AttentionInboxTag, AttentionRulesTag, ProjectInteractionsTag]
+  }
+) {
+  static readonly layerBrowser = this.toLayer(
+    ({
+      interactionId,
+      saveAsRule,
+      senderPattern,
+      sourceProjectId,
+      targetConversationId,
+      targetProjectId
+    }) =>
+      Effect.promise(async (): Promise<InteractionMutationAck> => {
+        try {
+          const res = await fetch(
+            `/api/projections/attention/${encodeURIComponent(interactionId)}/route`,
+            {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                accept: "application/json"
+              },
+              credentials: "same-origin",
+              body: JSON.stringify({
+                ...(sourceProjectId ? { sourceProjectId } : {}),
+                targetProjectId,
+                ...(targetConversationId ? { targetConversationId } : {}),
+                ...(saveAsRule !== undefined ? { saveAsRule } : {}),
+                ...(senderPattern ? { senderPattern } : {})
+              })
+            }
+          )
+          if (!res.ok) {
+            return InteractionMutationAck.Failed({
+              message: await parseHttpErrorMessage(res, "Failed to route ask")
+            })
+          }
+          const decoded = await decodeResponseJson(res, RouteInteractionResponse)
+          return InteractionMutationAck.Ok({
+            message: decoded.createdRule
+              ? "Routed ask and saved standing routing rule."
+              : "Routed ask to target session."
+          })
+        } catch (err) {
+          return InteractionMutationAck.Failed({
+            message: err instanceof Error ? err.message : String(err)
+          })
+        }
+      })
+  )
+
+  static readonly layerNoop = this.toLayer(() =>
+    Effect.succeed(InteractionMutationAck.Ok({ message: "Routed ask." }))
+  )
+}
+
+export class DeleteAttentionRoutingRuleCommand extends Command.Service<DeleteAttentionRoutingRuleCommand>()(
+  "openagents/DeleteAttentionRoutingRule",
+  {
+    args: {
+      ruleId: Schema.String
+    },
+    success: InteractionMutationAck,
+    mode: "queue",
+    invalidates: () => [AttentionRulesTag]
+  }
+) {
+  static readonly layerBrowser = this.toLayer(({ ruleId }) =>
+    Effect.promise(async (): Promise<InteractionMutationAck> => {
+      try {
+        const res = await fetch(
+          `/api/projections/attention/rules/${encodeURIComponent(ruleId)}`,
+          {
+            method: "DELETE",
+            headers: { accept: "application/json" },
+            credentials: "same-origin"
+          }
+        )
+        if (!res.ok) {
+          return InteractionMutationAck.Failed({
+            message: await parseHttpErrorMessage(res, "Failed to delete rule")
+          })
+        }
+        return InteractionMutationAck.Ok({ message: "Routing rule deleted." })
+      } catch (err) {
+        return InteractionMutationAck.Failed({
+          message: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
+  )
+
+  static readonly layerNoop = this.toLayer(() =>
+    Effect.succeed(InteractionMutationAck.Ok({ message: "Routing rule deleted." }))
+  )
+}
+
 import {
   ProPrimitivesCommandsBrowser,
   ProPrimitivesCommandsNoop,
@@ -257,11 +429,15 @@ import {
 
 export const InteractionQueriesBrowser = Layer.mergeAll(
   ProjectInteractionsQuery.layerBrowser,
+  AttentionInboxQuery.layerBrowser,
+  AttentionRoutingRulesQuery.layerBrowser,
   ProPrimitivesQueriesBrowser
 )
 
 export const InteractionQueriesSsr = Layer.mergeAll(
   ProjectInteractionsQuery.layerSsr,
+  AttentionInboxQuery.layerSsr,
+  AttentionRoutingRulesQuery.layerSsr,
   ProPrimitivesQueriesSsr
 )
 
@@ -269,6 +445,8 @@ export const InteractionCommandsBrowser = Layer.mergeAll(
   CreateProjectInteractionCommand.layerBrowser,
   ResolveProjectInteractionCommand.layerBrowser,
   WithdrawProjectInteractionCommand.layerBrowser,
+  RouteAttentionInteractionCommand.layerBrowser,
+  DeleteAttentionRoutingRuleCommand.layerBrowser,
   ProPrimitivesCommandsBrowser
 )
 
@@ -276,5 +454,7 @@ export const InteractionCommandsNoop = Layer.mergeAll(
   CreateProjectInteractionCommand.layerNoop,
   ResolveProjectInteractionCommand.layerNoop,
   WithdrawProjectInteractionCommand.layerNoop,
+  RouteAttentionInteractionCommand.layerNoop,
+  DeleteAttentionRoutingRuleCommand.layerNoop,
   ProPrimitivesCommandsNoop
 )

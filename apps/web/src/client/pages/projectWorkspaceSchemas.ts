@@ -179,6 +179,14 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
   SettledSpawnThread: { result: SpawnProjectThreadAck },
   OpenedArtifact: { itemId: Schema.String },
   ClosedArtifact: {},
+  ClickedFeedInteractionReply: { interactionId: Schema.String },
+  ClickedResolveInteractionChoice: { interactionId: Schema.String, choiceId: Schema.String },
+  SettledInteractionMutation: {
+    result: Schema.Union([
+      Schema.TaggedStruct("Ok", { message: Schema.String }),
+      Schema.TaggedStruct("Failed", { message: Schema.String })
+    ])
+  },
   StartedEditMemory: { initial: Schema.String },
   CancelledEditMemory: {},
   UpdatedMemoryDraft: { value: Schema.String },
