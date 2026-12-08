@@ -3,7 +3,8 @@ import { createHash, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Context, Effect, Layer } from "effect"
+import { Context, Duration, Effect, Fiber, FileSystem, Layer, Option, Path } from "effect"
+import { nodeFileSystem } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { admitCasRevision, type ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import {
   admitMachineIo,
@@ -135,6 +136,18 @@ interface StoredSalvageBundleDoc {
   readonly createdAtMs: number
 }
 
+export type MachineWebsiteFileReadResult =
+  | {
+      readonly ok: true
+      readonly bytes: Buffer
+      readonly sha256: string
+    }
+  | {
+      readonly ok: false
+      readonly status: number
+      readonly message: string
+    }
+
 export interface WorkspaceMachineServiceApi {
   readonly resolveMachineRecord: (
     scope: ActionScopeKind,
@@ -146,18 +159,20 @@ export interface WorkspaceMachineServiceApi {
     readonly scopeId: string
     readonly machineSlugOrId: string
     readonly relativePath: string
-  }) =>
-    | {
-        readonly ok: true
-        readonly bytes: Buffer
-        readonly sha256: string
-      }
-    | {
-        readonly ok: false
-        readonly status: number
-        readonly message: string
-      }
+  }) => MachineWebsiteFileReadResult
+  readonly readMachineFileForWebsiteEffect: (params: {
+    readonly scope: ActionScopeKind
+    readonly scopeId: string
+    readonly machineSlugOrId: string
+    readonly relativePath: string
+  }) => Effect.Effect<MachineWebsiteFileReadResult>
 }
+
+const defaultNodePath: Path.Path = Effect.runSync(
+  Effect.gen(function*() {
+    return yield* Path.Path
+  }).pipe(Effect.provide(Path.layer))
+)
 
 const objSchema = (required: ReadonlyArray<string> = []): Record<string, unknown> => ({
   type: "object",
@@ -172,15 +187,45 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
   readonly actionInvoke: ActionInvokeServiceApi
   readonly storageRoot?: string | undefined
   readonly persistence?: SubstratePersistenceAdapter | undefined
+  readonly fileSystem?: FileSystem.FileSystem | undefined
+  readonly pathService?: Path.Path | undefined
 }): WorkspaceMachineServiceApi => {
   const { actionInvoke, persistence } = deps
-  const rootDir = path.resolve(
+  const fsSvc = deps.fileSystem ?? nodeFileSystem
+  const pathSvc = deps.pathService ?? defaultNodePath
+  const rootDir = pathSvc.resolve(
     deps.storageRoot ??
       process.env["OPENAGENTS_WORKSPACE_MACHINE_ROOT"] ??
-      path.join(os.tmpdir(), "openagents-workspace-machines")
+      pathSvc.join(os.tmpdir(), "openagents-workspace-machines")
   )
-  fs.mkdirSync(rootDir, { recursive: true, mode: 0o700 })
-  const canonicalRoot = fs.realpathSync(rootDir)
+  let cachedCanonicalRoot: string | null = null
+
+  const failErr = (status: number, code: string, message: string, currentRevision?: number) =>
+    Effect.fail(
+      new ActionInvokeError({
+        status,
+        code,
+        message,
+        ...(currentRevision !== undefined ? { currentRevision } : {})
+      })
+    )
+
+  const mapFsErr = (label: string) =>
+    Effect.mapError(
+      (err: { readonly message: string }) =>
+        new ActionInvokeError({ status: 500, code: "internal_error", message: `${label}: ${err.message}` })
+    )
+
+  const ensureCanonicalRootEffect = (): Effect.Effect<string, ActionInvokeError> =>
+    Effect.gen(function*() {
+      if (cachedCanonicalRoot !== null) return cachedCanonicalRoot
+      yield* fsSvc.makeDirectory(rootDir, { recursive: true, mode: 0o700 }).pipe(
+        mapFsErr("Failed to initialize machine storage root")
+      )
+      const resolved = yield* fsSvc.realPath(rootDir).pipe(Effect.orElseSucceed(() => rootDir))
+      cachedCanonicalRoot = resolved
+      return resolved
+    })
 
   const store = persistence ?? actionInvoke.persistence
   const machines = new PersistedMap<StoredMachineDoc>(store, "workspace_machine.machines")
@@ -235,92 +280,99 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
     updated_at_ms: doc.updatedAtMs
   })
 
-  const resolveMachineWorkspaceDir = (doc: StoredMachineDoc): string => {
-    const scopeSeg = `${doc.scope}_${sha256Hex(`${doc.scope}:${doc.scopeId}`).slice(0, 24)}`
-    const machineDir = path.join(canonicalRoot, scopeSeg, doc.machineId, "workspace")
-    fs.mkdirSync(machineDir, { recursive: true, mode: 0o700 })
-    const realDir = fs.realpathSync(machineDir)
-    if (!realDir.startsWith(`${canonicalRoot}${path.sep}`)) {
-      throw new ActionInvokeError({
-        status: 403,
-        code: "forbidden",
-        message: "Machine workspace escaped confined storage root."
-      })
-    }
-    return realDir
+  const requireMachine = (
+    scope: ActionScopeKind,
+    scopeId: string,
+    rawRef: unknown
+  ): Effect.Effect<StoredMachineDoc, ActionInvokeError> => {
+    const ref = typeof rawRef === "string" ? rawRef.trim() : ""
+    const doc = findMachine(scope, scopeId, ref)
+    return doc ? Effect.succeed(doc) : failErr(404, "resource_not_found", `Machine '${ref}' not found.`)
   }
 
-  const resolveConfinedFilePath = (
+  const resolveMachineWorkspaceDirEffect = (
+    doc: StoredMachineDoc
+  ): Effect.Effect<string, ActionInvokeError> =>
+    Effect.gen(function*() {
+      const canonicalRoot = yield* ensureCanonicalRootEffect()
+      const scopeSeg = `${doc.scope}_${sha256Hex(`${doc.scope}:${doc.scopeId}`).slice(0, 24)}`
+      const machineDir = pathSvc.join(canonicalRoot, scopeSeg, doc.machineId, "workspace")
+      yield* fsSvc.makeDirectory(machineDir, { recursive: true, mode: 0o700 }).pipe(
+        mapFsErr("Failed to prepare machine workspace")
+      )
+      const realDir = yield* fsSvc.realPath(machineDir).pipe(Effect.orElseSucceed(() => machineDir))
+      if (!realDir.startsWith(`${canonicalRoot}${pathSvc.sep}`)) {
+        return yield* failErr(403, "forbidden", "Machine workspace escaped confined storage root.")
+      }
+      return realDir
+    })
+
+  const resolveConfinedFilePathEffect = (
     workspaceDir: string,
     rawRelPath: string,
     ensureParentDir = false
-  ): { readonly relPath: string; readonly absPath: string } => {
-    const norm = normalizeConfinedRelativePath(rawRelPath)
-    if (!norm.ok) {
-      throw new ActionInvokeError({
-        status: 400,
-        code: "invalid_input",
-        message: norm.reason
-      })
-    }
-    const candidate = path.resolve(workspaceDir, norm.path)
-    if (!candidate.startsWith(`${workspaceDir}${path.sep}`)) {
-      throw new ActionInvokeError({
-        status: 403,
-        code: "forbidden",
-        message: "File path escaped machine workspace root."
-      })
-    }
-    const parent = path.dirname(candidate)
-    if (ensureParentDir) {
-      fs.mkdirSync(parent, { recursive: true, mode: 0o700 })
-    }
-    if (fs.existsSync(parent)) {
-      const realParent = fs.realpathSync(parent)
-      if (realParent !== workspaceDir && !realParent.startsWith(`${workspaceDir}${path.sep}`)) {
-        throw new ActionInvokeError({
-          status: 403,
-          code: "forbidden",
-          message: "Symlink parent escaped machine workspace root."
-        })
+  ): Effect.Effect<{ readonly relPath: string; readonly absPath: string }, ActionInvokeError> =>
+    Effect.gen(function*() {
+      const norm = normalizeConfinedRelativePath(rawRelPath)
+      if (!norm.ok) return yield* failErr(400, "invalid_input", norm.reason)
+      const candidate = pathSvc.resolve(workspaceDir, norm.path)
+      if (!candidate.startsWith(`${workspaceDir}${pathSvc.sep}`)) {
+        return yield* failErr(403, "forbidden", "File path escaped machine workspace root.")
       }
-    }
-    return { relPath: norm.path, absPath: candidate }
-  }
-
-  const walkWorkspaceFiles = (
-    workspaceDir: string
-  ): Array<{ readonly path: string; readonly absPath: string; readonly byteLength: number; readonly sha256: string }> => {
-    const results: Array<{
-      readonly path: string
-      readonly absPath: string
-      readonly byteLength: number
-      readonly sha256: string
-    }> = []
-    const visit = (dir: string, relPrefix: string) => {
-      const entries = fs.readdirSync(dir, { withFileTypes: true })
-      for (const entry of entries) {
-        if (entry.name === ".oa_slice_run.pid" || entry.name === ".oa_tmp") continue
-        const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name
-        const abs = path.join(dir, entry.name)
-        if (entry.isSymbolicLink()) continue
-        if (entry.isDirectory()) {
-          visit(abs, rel)
-        } else if (entry.isFile()) {
-          const buf = fs.readFileSync(abs)
-          results.push({
-            path: rel,
-            absPath: abs,
-            byteLength: buf.byteLength,
-            sha256: sha256Hex(buf)
-          })
+      const parent = pathSvc.dirname(candidate)
+      if (ensureParentDir) {
+        yield* fsSvc.makeDirectory(parent, { recursive: true, mode: 0o700 }).pipe(
+          mapFsErr("Failed to create parent directory")
+        )
+      }
+      if (yield* fsSvc.exists(parent).pipe(Effect.orElseSucceed(() => false))) {
+        const realParent = yield* fsSvc.realPath(parent).pipe(Effect.orElseSucceed(() => parent))
+        if (realParent !== workspaceDir && !realParent.startsWith(`${workspaceDir}${pathSvc.sep}`)) {
+          return yield* failErr(403, "forbidden", "Symlink parent escaped machine workspace root.")
         }
       }
-    }
-    visit(workspaceDir, "")
-    results.sort((a, b) => a.path.localeCompare(b.path))
-    return results
-  }
+      return { relPath: norm.path, absPath: candidate }
+    })
+
+  const walkWorkspaceFilesEffect = (
+    workspaceDir: string
+  ): Effect.Effect<
+    Array<{ readonly path: string; readonly absPath: string; readonly byteLength: number; readonly sha256: string }>,
+    ActionInvokeError
+  > =>
+    Effect.gen(function*() {
+      const results: Array<{
+        readonly path: string
+        readonly absPath: string
+        readonly byteLength: number
+        readonly sha256: string
+      }> = []
+      const visit = (dir: string, relPrefix: string): Effect.Effect<void, ActionInvokeError> =>
+        Effect.gen(function*() {
+          const names = yield* fsSvc
+            .readDirectory(dir)
+            .pipe(Effect.orElseSucceed(() => [] as Array<string>))
+          for (const name of names) {
+            if (name === ".oa_slice_run.pid" || name === ".oa_tmp") continue
+            const rel = relPrefix ? `${relPrefix}/${name}` : name
+            const abs = pathSvc.join(dir, name)
+            const realOpt = yield* fsSvc.realPath(abs).pipe(Effect.option)
+            if (Option.isNone(realOpt) || realOpt.value !== abs) continue
+            const stOpt = yield* fsSvc.stat(abs).pipe(Effect.option)
+            if (Option.isNone(stOpt) || stOpt.value.type === "SymbolicLink") continue
+            if (stOpt.value.type === "Directory") {
+              yield* visit(abs, rel)
+            } else if (stOpt.value.type === "File") {
+              const raw = yield* fsSvc.readFile(abs).pipe(mapFsErr(`Failed reading workspace file '${rel}'`))
+              const buf = Buffer.from(raw)
+              results.push({ path: rel, absPath: abs, byteLength: buf.byteLength, sha256: sha256Hex(buf) })
+            }
+          }
+        })
+      yield* visit(workspaceDir, "")
+      results.sort((a, b) => a.path.localeCompare(b.path))
+      return results
+    })
 
   const isSlicePidCurrentlyAlive = (doc: StoredMachineDoc, nowMs: number): boolean =>
     doc.activeSlicePidAlive &&
@@ -433,21 +485,13 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       idempotency: "idempotency_key",
       inputSchema: objSchema(["slug"]),
       invoke: ({ caller, input, scope, scopeId }) =>
-        Effect.sync(() => {
+        Effect.gen(function*() {
           const slug = typeof input["slug"] === "string" ? input["slug"].trim() : ""
           if (!isValidMachineSlug(slug)) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message: "Machine slug must match ^[a-z][a-z0-9_-]{1,47}$."
-            })
+            return yield* failErr(400, "invalid_input", "Machine slug must match ^[a-z][a-z0-9_-]{1,47}$.")
           }
           if (findMachine(scope, scopeId, slug)) {
-            throw new ActionInvokeError({
-              status: 409,
-              code: "conflict",
-              message: `Machine '${slug}' already exists in ${scope}:${scopeId}.`
-            })
+            return yield* failErr(409, "conflict", `Machine '${slug}' already exists in ${scope}:${scopeId}.`)
           }
           const backendKind = (
             typeof input["backend_kind"] === "string" ? input["backend_kind"].trim() : "cloud_sandbox"
@@ -472,12 +516,11 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
               maxRunSec: maxRunSeconds
             })
           ) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message:
-                "Invalid machine profile bounds (backend cloud_sandbox|byo_host|gpu_worker, vcpu 1..64, memory_mib 512..262144, idle_timeout_seconds 60..86400, max_run_seconds >= idle_timeout_seconds && <= 604800)."
-            })
+            return yield* failErr(
+              400,
+              "invalid_input",
+              "Invalid machine profile bounds (backend cloud_sandbox|byo_host|gpu_worker, vcpu 1..64, memory_mib 512..262144, idle_timeout_seconds 60..86400, max_run_seconds >= idle_timeout_seconds && <= 604800)."
+            )
           }
 
           const fromSnapshotId =
@@ -486,20 +529,12 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
             ? snapshots.get(`${scope}:${scopeId}:${fromSnapshotId}`)
             : undefined
           if (fromSnapshotId && !snapDoc) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Snapshot '${fromSnapshotId}' not found.`
-            })
+            return yield* failErr(404, "resource_not_found", `Snapshot '${fromSnapshotId}' not found.`)
           }
 
           const imageId = typeof input["image_id"] === "string" ? input["image_id"].trim() : null
           if (imageId && !images.get(`${scope}:${scopeId}:${imageId}`)) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Machine image '${imageId}' not found.`
-            })
+            return yield* failErr(404, "resource_not_found", `Machine image '${imageId}' not found.`)
           }
 
           const nowMs = Date.now()
@@ -537,11 +572,13 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
             updatedAtMs: nowMs
           }
 
-          const wsDir = resolveMachineWorkspaceDir(doc)
+          const wsDir = yield* resolveMachineWorkspaceDirEffect(doc)
           if (snapDoc) {
             for (const sf of snapDoc.files) {
-              const target = resolveConfinedFilePath(wsDir, sf.path, true)
-              fs.writeFileSync(target.absPath, Buffer.from(sf.contentBase64, "base64"))
+              const target = yield* resolveConfinedFilePathEffect(wsDir, sf.path, true)
+              yield* fsSvc
+                .writeFile(target.absPath, Buffer.from(sf.contentBase64, "base64"))
+                .pipe(mapFsErr(`Failed restoring snapshot file '${sf.path}'`))
             }
           }
 
@@ -630,30 +667,18 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       idempotency: "idempotency_key",
       inputSchema: objSchema(["machine", "path"]),
       invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
-          const ref = typeof input["machine"] === "string" ? input["machine"].trim() : ""
-          const doc = findMachine(scope, scopeId, ref)
-          if (!doc) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Machine '${ref}' not found.`
-            })
-          }
+        Effect.gen(function*() {
+          const doc = yield* requireMachine(scope, scopeId, input["machine"])
           const buf =
             typeof input["content_base64"] === "string"
               ? Buffer.from(input["content_base64"], "base64")
               : Buffer.from(typeof input["text"] === "string" ? input["text"] : "", "utf8")
           if (!admitMachineIo({ opKind: "file_rw", payloadBytes: buf.byteLength, timeoutSec: 0 })) {
-            throw new ActionInvokeError({
-              status: 413,
-              code: "invalid_input",
-              message: `Inline file write exceeds ${MACHINE_MAX_INLINE_FILE_BYTES} bytes.`
-            })
+            return yield* failErr(413, "invalid_input", `Inline file write exceeds ${MACHINE_MAX_INLINE_FILE_BYTES} bytes.`)
           }
-          const wsDir = resolveMachineWorkspaceDir(doc)
-          const target = resolveConfinedFilePath(wsDir, String(input["path"] ?? ""), true)
-          fs.writeFileSync(target.absPath, buf)
+          const wsDir = yield* resolveMachineWorkspaceDirEffect(doc)
+          const target = yield* resolveConfinedFilePathEffect(wsDir, String(input["path"] ?? ""), true)
+          yield* fsSvc.writeFile(target.absPath, buf).pipe(mapFsErr(`Failed writing file '${target.relPath}'`))
           doc.lastActivityAtMs = Date.now()
           doc.updatedAtMs = doc.lastActivityAtMs
           persistMachine(doc)
@@ -673,32 +698,18 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       idempotency: "no_side_effects",
       inputSchema: objSchema(["machine", "path"]),
       invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
-          const ref = typeof input["machine"] === "string" ? input["machine"].trim() : ""
-          const doc = findMachine(scope, scopeId, ref)
-          if (!doc) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Machine '${ref}' not found.`
-            })
+        Effect.gen(function*() {
+          const doc = yield* requireMachine(scope, scopeId, input["machine"])
+          const wsDir = yield* resolveMachineWorkspaceDirEffect(doc)
+          const target = yield* resolveConfinedFilePathEffect(wsDir, String(input["path"] ?? ""), false)
+          const stOpt = yield* fsSvc.stat(target.absPath).pipe(Effect.option)
+          if (Option.isNone(stOpt) || stOpt.value.type !== "File") {
+            return yield* failErr(404, "resource_not_found", `File '${target.relPath}' not found.`)
           }
-          const wsDir = resolveMachineWorkspaceDir(doc)
-          const target = resolveConfinedFilePath(wsDir, String(input["path"] ?? ""), false)
-          if (!fs.existsSync(target.absPath) || !fs.statSync(target.absPath).isFile()) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `File '${target.relPath}' not found.`
-            })
-          }
-          const buf = fs.readFileSync(target.absPath)
+          const raw = yield* fsSvc.readFile(target.absPath).pipe(mapFsErr(`Failed reading file '${target.relPath}'`))
+          const buf = Buffer.from(raw)
           if (!admitMachineIo({ opKind: "file_rw", payloadBytes: buf.byteLength, timeoutSec: 0 })) {
-            throw new ActionInvokeError({
-              status: 413,
-              code: "invalid_input",
-              message: `File '${target.relPath}' exceeds ${MACHINE_MAX_INLINE_FILE_BYTES} bytes.`
-            })
+            return yield* failErr(413, "invalid_input", `File '${target.relPath}' exceeds ${MACHINE_MAX_INLINE_FILE_BYTES} bytes.`)
           }
           return {
             machine_id: doc.machineId,
@@ -718,25 +729,14 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       idempotency: "no_side_effects",
       inputSchema: objSchema(["machine"]),
       invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
-          const ref = typeof input["machine"] === "string" ? input["machine"].trim() : ""
-          const doc = findMachine(scope, scopeId, ref)
-          if (!doc) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Machine '${ref}' not found.`
-            })
-          }
+        Effect.gen(function*() {
+          const doc = yield* requireMachine(scope, scopeId, input["machine"])
           const prefix = typeof input["prefix"] === "string" ? input["prefix"].trim() : ""
-          const wsDir = resolveMachineWorkspaceDir(doc)
-          const entries = walkWorkspaceFiles(wsDir)
+          const wsDir = yield* resolveMachineWorkspaceDirEffect(doc)
+          const files = yield* walkWorkspaceFilesEffect(wsDir)
+          const entries = files
             .filter((f) => !prefix || f.path === prefix || f.path.startsWith(`${prefix}/`))
-            .map((f) => ({
-              path: f.path,
-              byte_length: f.byteLength,
-              sha256: f.sha256
-            }))
+            .map((f) => ({ path: f.path, byte_length: f.byteLength, sha256: f.sha256 }))
           return { machine_id: doc.machineId, files: entries, count: entries.length }
         })
     },
@@ -748,62 +748,40 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       idempotency: "idempotency_key",
       inputSchema: objSchema(["machine", "patch"]),
       invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
-          const ref = typeof input["machine"] === "string" ? input["machine"].trim() : ""
-          const doc = findMachine(scope, scopeId, ref)
-          if (!doc) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Machine '${ref}' not found.`
-            })
-          }
+        Effect.gen(function*() {
+          const doc = yield* requireMachine(scope, scopeId, input["machine"])
           const patchText = typeof input["patch"] === "string" ? input["patch"] : ""
           const patchBytes = Buffer.byteLength(patchText, "utf8")
           if (!admitMachineIo({ opKind: "apply_patch", payloadBytes: patchBytes, timeoutSec: 0 })) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message: "Patch must be 1..524288 bytes."
-            })
+            return yield* failErr(400, "invalid_input", "Patch must be 1..524288 bytes.")
           }
           const parsed = parseUnifiedDiff(patchText)
-          if (!parsed.ok) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "patch_invalid",
-              message: parsed.reason
-            })
-          }
-          const wsDir = resolveMachineWorkspaceDir(doc)
+          if (!parsed.ok) return yield* failErr(400, "patch_invalid", parsed.reason)
+          const wsDir = yield* resolveMachineWorkspaceDirEffect(doc)
           const existingMap = new Map<string, string | null>()
           for (const fp of parsed.files) {
             for (const p of [fp.oldPath, fp.newPath]) {
               if (!p) continue
-              const resolved = resolveConfinedFilePath(wsDir, p, false)
-              if (fs.existsSync(resolved.absPath) && fs.statSync(resolved.absPath).isFile()) {
-                existingMap.set(resolved.relPath, fs.readFileSync(resolved.absPath, "utf8"))
+              const resolved = yield* resolveConfinedFilePathEffect(wsDir, p, false)
+              const stOpt = yield* fsSvc.stat(resolved.absPath).pipe(Effect.option)
+              if (Option.isSome(stOpt) && stOpt.value.type === "File") {
+                const content = yield* fsSvc.readFileString(resolved.absPath).pipe(Effect.orElseSucceed(() => ""))
+                existingMap.set(resolved.relPath, content)
               } else {
                 existingMap.set(resolved.relPath, null)
               }
             }
           }
           const applied = applyUnifiedDiffInMemory(existingMap, patchText)
-          if (!applied.ok) {
-            throw new ActionInvokeError({
-              status: 409,
-              code: "patch_conflict",
-              message: applied.reason
-            })
-          }
+          if (!applied.ok) return yield* failErr(409, "patch_conflict", applied.reason)
           for (const rel of applied.touchedPaths) {
             const nextVal = applied.updatedFiles.get(rel)
             if (nextVal === null || nextVal === undefined) {
-              const resolved = resolveConfinedFilePath(wsDir, rel, false)
-              fs.rmSync(resolved.absPath, { force: true })
+              const resolved = yield* resolveConfinedFilePathEffect(wsDir, rel, false)
+              yield* fsSvc.remove(resolved.absPath, { force: true }).pipe(Effect.ignore)
             } else {
-              const resolved = resolveConfinedFilePath(wsDir, rel, true)
-              fs.writeFileSync(resolved.absPath, nextVal, "utf8")
+              const resolved = yield* resolveConfinedFilePathEffect(wsDir, rel, true)
+              yield* fsSvc.writeFileString(resolved.absPath, nextVal).pipe(mapFsErr(`Failed applying patch to '${rel}'`))
             }
           }
           doc.lastActivityAtMs = Date.now()
@@ -866,16 +844,8 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       idempotency: "idempotency_key",
       inputSchema: objSchema(["machine", "command"]),
       invoke: ({ input, scope, scopeId }) =>
-        Effect.promise(async () => {
-          const ref = typeof input["machine"] === "string" ? input["machine"].trim() : ""
-          const doc = findMachine(scope, scopeId, ref)
-          if (!doc) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Machine '${ref}' not found.`
-            })
-          }
+        Effect.gen(function*() {
+          const doc = yield* requireMachine(scope, scopeId, input["machine"])
           const command = typeof input["command"] === "string" ? input["command"] : ""
           const timeoutSec =
             typeof input["timeout_seconds"] === "number"
@@ -893,22 +863,14 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
               timeoutSec
             })
           ) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message: "Exec command must be 1..65536 bytes with timeout_seconds 1..120."
-            })
+            return yield* failErr(400, "invalid_input", "Exec command must be 1..65536 bytes with timeout_seconds 1..120.")
           }
 
           const nowMs = Date.now()
           let autoWoke = false
           if (doc.state === "stopped") {
             if (!doc.autoWake) {
-              throw new ActionInvokeError({
-                status: 409,
-                code: "machine_stopped",
-                message: `Machine '${doc.slug}' is stopped and auto_wake is disabled.`
-              })
+              return yield* failErr(409, "machine_stopped", `Machine '${doc.slug}' is stopped and auto_wake is disabled.`)
             }
             doc.state = "running"
             doc.runStartedAtMs = nowMs
@@ -922,19 +884,15 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
             doc.state = "stopped"
             doc.updatedAtMs = nowMs
             persistMachine(doc)
-            throw new ActionInvokeError({
-              status: 429,
-              code: "max_run_exceeded",
-              message: `Machine '${doc.slug}' reached max_run_seconds (${doc.maxRunSeconds}s).`
-            })
+            return yield* failErr(429, "max_run_exceeded", `Machine '${doc.slug}' reached max_run_seconds (${doc.maxRunSeconds}s).`)
           }
 
-          const wsDir = resolveMachineWorkspaceDir(doc)
-          const tmpDir = path.join(wsDir, ".oa_tmp")
-          fs.mkdirSync(tmpDir, { recursive: true, mode: 0o700 })
+          const wsDir = yield* resolveMachineWorkspaceDirEffect(doc)
+          const tmpDir = pathSvc.join(wsDir, ".oa_tmp")
+          yield* fsSvc.makeDirectory(tmpDir, { recursive: true, mode: 0o700 }).pipe(Effect.ignore)
 
           const preFiles = new Map<string, string>()
-          for (const f of walkWorkspaceFiles(wsDir)) {
+          for (const f of yield* walkWorkspaceFilesEffect(wsDir)) {
             preFiles.set(f.path, f.sha256)
           }
 
@@ -947,7 +905,7 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
             }
           }
 
-          const pidFile = path.join(wsDir, ".oa_slice_run.pid")
+          const pidFile = pathSvc.join(wsDir, ".oa_slice_run.pid")
           inFlightExecByMachine.set(
             doc.machineId,
             (inFlightExecByMachine.get(doc.machineId) ?? 0) + 1
@@ -957,12 +915,7 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
           persistMachine(doc)
 
           const startedAt = Date.now()
-          const execResult = await new Promise<{
-            readonly exitCode: number | null
-            readonly stdout: string
-            readonly stderr: string
-            readonly timedOut: boolean
-          }>((resolve) => {
+          const execResult = yield* Effect.gen(function*() {
             const child = spawn("/bin/sh", ["-c", command], {
               cwd: wsDir,
               detached: true,
@@ -980,18 +933,14 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
               },
               stdio: ["ignore", "pipe", "pipe"]
             })
-            if (child.pid) {
-              try {
-                fs.writeFileSync(pidFile, `${child.pid}\n`, "utf8")
-              } catch {
-                // ignore
-              }
-            }
             const outChunks: Array<Buffer> = []
             const errChunks: Array<Buffer> = []
             let outBytes = 0
             let errBytes = 0
             let timedOut = false
+            let closedCode: number | null | undefined = undefined
+            let spawnError: Error | null = null
+            let notifySettled: (() => void) | null = null
 
             child.stdout.on("data", (c: Buffer) => {
               if (outBytes < 262_144) {
@@ -1005,9 +954,20 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
                 errBytes += c.byteLength
               }
             })
+            child.once("close", (code) => {
+              closedCode = code
+              notifySettled?.()
+            })
+            child.once("error", (err) => {
+              spawnError = err
+              notifySettled?.()
+            })
 
-            const timer = setTimeout(() => {
-              timedOut = true
+            if (child.pid) {
+              yield* fsSvc.writeFileString(pidFile, `${child.pid}\n`).pipe(Effect.ignore)
+            }
+
+            const killChildGroup = () => {
               if (child.pid) {
                 try {
                   process.kill(-child.pid, "SIGKILL")
@@ -1017,51 +977,85 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
               } else {
                 child.kill("SIGKILL")
               }
-            }, timeoutMsOverride)
+            }
 
-            child.on("close", (code) => {
-              clearTimeout(timer)
-              try {
-                fs.rmSync(pidFile, { force: true })
-              } catch {
-                // ignore
+            const timeoutFiber = yield* Effect.sleep(Duration.millis(timeoutMsOverride)).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  timedOut = true
+                  killChildGroup()
+                })
+              ),
+              Effect.forkChild
+            )
+
+            return yield* Effect.callback<{
+              readonly exitCode: number | null
+              readonly stdout: string
+              readonly stderr: string
+              readonly timedOut: boolean
+            }>((resume) => {
+              let settled = false
+              const finish = () => {
+                if (settled) return
+                settled = true
+                notifySettled = null
+                if (spawnError !== null) {
+                  resume(
+                    Effect.succeed({
+                      exitCode: 127,
+                      stdout: "",
+                      stderr: spawnError.message,
+                      timedOut
+                    })
+                  )
+                } else {
+                  resume(
+                    Effect.succeed({
+                      exitCode: closedCode ?? null,
+                      stdout: Buffer.concat(outChunks).toString("utf8").slice(0, 262_144),
+                      stderr: Buffer.concat(errChunks).toString("utf8").slice(0, 262_144),
+                      timedOut
+                    })
+                  )
+                }
               }
-              resolve({
-                exitCode: code,
-                stdout: Buffer.concat(outChunks).toString("utf8").slice(0, 262_144),
-                stderr: Buffer.concat(errChunks).toString("utf8").slice(0, 262_144),
-                timedOut
-              })
-            })
-            child.on("error", (err) => {
-              clearTimeout(timer)
-              try {
-                fs.rmSync(pidFile, { force: true })
-              } catch {
-                // ignore
+              if (closedCode !== undefined || spawnError !== null) {
+                finish()
+                return
               }
-              resolve({
-                exitCode: 127,
-                stdout: "",
-                stderr: err.message,
-                timedOut
+              notifySettled = finish
+              return Effect.sync(() => {
+                if (!settled) {
+                  settled = true
+                  notifySettled = null
+                  killChildGroup()
+                }
               })
-            })
-          }).finally(() => {
-            const rem = Math.max(0, (inFlightExecByMachine.get(doc.machineId) ?? 1) - 1)
-            if (rem === 0) inFlightExecByMachine.delete(doc.machineId)
-            else inFlightExecByMachine.set(doc.machineId, rem)
-          })
+            }).pipe(
+              Effect.ensuring(Fiber.interrupt(timeoutFiber)),
+              Effect.ensuring(fsSvc.remove(pidFile, { force: true }).pipe(Effect.ignore))
+            )
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                const rem = Math.max(0, (inFlightExecByMachine.get(doc.machineId) ?? 1) - 1)
+                if (rem === 0) inFlightExecByMachine.delete(doc.machineId)
+                else inFlightExecByMachine.set(doc.machineId, rem)
+              })
+            )
+          )
 
           let salvageId: string | null = null
           if (execResult.timedOut) {
-            const postFiles = walkWorkspaceFiles(wsDir)
+            const postFiles = yield* walkWorkspaceFilesEffect(wsDir)
             const dirtyEntries: Array<SalvagedFileEntry> = []
             let totalBytes = 0
             for (const pf of postFiles) {
               const prevHash = preFiles.get(pf.path)
               if (prevHash !== pf.sha256) {
-                const buf = fs.readFileSync(pf.absPath)
+                const raw = yield* fsSvc.readFile(pf.absPath).pipe(mapFsErr(`Failed reading salvage file '${pf.path}'`))
+                const buf = Buffer.from(raw)
                 totalBytes += buf.byteLength
                 dirtyEntries.push({
                   path: pf.path,
@@ -1112,13 +1106,7 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
             stderr: execResult.stderr,
             salvage_id: salvageId
           }
-        }).pipe(
-          Effect.catchDefect((defect) =>
-            defect instanceof ActionInvokeError
-              ? Effect.fail(defect)
-              : Effect.die(defect)
-          )
-        )
+        })
     },
     {
       name: "openagents.machine.stop",
@@ -1212,24 +1200,17 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       idempotency: "idempotency_key",
       inputSchema: objSchema(["machine"]),
       invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
-          const ref = typeof input["machine"] === "string" ? input["machine"].trim() : ""
-          const doc = findMachine(scope, scopeId, ref)
-          if (!doc) {
-            throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `Machine '${ref}' not found.`
-            })
-          }
+        Effect.gen(function*() {
+          const doc = yield* requireMachine(scope, scopeId, input["machine"])
           const label = typeof input["label"] === "string" ? input["label"].trim() : `${doc.slug}-snap`
-          const wsDir = resolveMachineWorkspaceDir(doc)
-          const rawFiles = walkWorkspaceFiles(wsDir)
+          const wsDir = yield* resolveMachineWorkspaceDirEffect(doc)
+          const rawFiles = yield* walkWorkspaceFilesEffect(wsDir)
           let totalBytes = 0
           const snapFiles: Array<StoredSnapshotFile> = []
           const hash = createHash("sha256")
           for (const f of rawFiles) {
-            const buf = fs.readFileSync(f.absPath)
+            const raw = yield* fsSvc.readFile(f.absPath).pipe(mapFsErr(`Failed reading snapshot file '${f.path}'`))
+            const buf = Buffer.from(raw)
             totalBytes += buf.byteLength
             hash.update(`${f.path}:${f.sha256}\n`, "utf8")
             snapFiles.push({
@@ -1312,18 +1293,46 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       const found = findMachine(scope, scopeId, slugOrId)
       return found ? toPublicMachine(found) : undefined
     },
+    readMachineFileForWebsiteEffect: ({ scope, scopeId, machineSlugOrId, relativePath }) =>
+      Effect.gen(function*() {
+        const doc = findMachine(scope, scopeId, machineSlugOrId)
+        if (!doc) {
+          return { ok: false, status: 404, message: `Machine '${machineSlugOrId}' not found.` } as const
+        }
+        const wsDir = yield* resolveMachineWorkspaceDirEffect(doc)
+        const resolved = yield* resolveConfinedFilePathEffect(wsDir, relativePath, false)
+        const stOpt = yield* fsSvc.stat(resolved.absPath).pipe(Effect.option)
+        if (Option.isNone(stOpt) || stOpt.value.type !== "File") {
+          return { ok: false, status: 404, message: `File '${resolved.relPath}' not found.` } as const
+        }
+        const raw = yield* fsSvc.readFile(resolved.absPath).pipe(mapFsErr("Failed reading machine file"))
+        const bytes = Buffer.from(raw)
+        return { ok: true, bytes, sha256: sha256Hex(bytes) } as const
+      }).pipe(
+        Effect.catch((err: ActionInvokeError) =>
+          Effect.succeed({ ok: false, status: err.status, message: err.message } as const)
+        )
+      ),
     readMachineFileForWebsite: ({ scope, scopeId, machineSlugOrId, relativePath }) => {
       const doc = findMachine(scope, scopeId, machineSlugOrId)
       if (!doc) {
         return { ok: false, status: 404, message: `Machine '${machineSlugOrId}' not found.` }
       }
       try {
-        const wsDir = resolveMachineWorkspaceDir(doc)
-        const resolved = resolveConfinedFilePath(wsDir, relativePath, false)
-        if (!fs.existsSync(resolved.absPath) || !fs.statSync(resolved.absPath).isFile()) {
-          return { ok: false, status: 404, message: `File '${resolved.relPath}' not found.` }
+        const norm = normalizeConfinedRelativePath(relativePath)
+        if (!norm.ok) return { ok: false, status: 400, message: norm.reason }
+        const baseRoot = cachedCanonicalRoot ?? fs.realpathSync(rootDir)
+        const scopeSeg = `${doc.scope}_${sha256Hex(`${doc.scope}:${doc.scopeId}`).slice(0, 24)}`
+        const wsDir = path.join(baseRoot, scopeSeg, doc.machineId, "workspace")
+        const candidate = path.resolve(wsDir, norm.path)
+        if (!candidate.startsWith(`${wsDir}${path.sep}`)) {
+          return { ok: false, status: 403, message: "File path escaped machine workspace root." }
         }
-        const bytes = fs.readFileSync(resolved.absPath)
+        const st = fs.statSync(candidate, { throwIfNoEntry: false })
+        if (!st || !st.isFile()) {
+          return { ok: false, status: 404, message: `File '${norm.path}' not found.` }
+        }
+        const bytes = fs.readFileSync(candidate)
         return { ok: true, bytes, sha256: sha256Hex(bytes) }
       } catch (err) {
         return {
@@ -1346,7 +1355,13 @@ export class WorkspaceMachineService extends Context.Service<
     WorkspaceMachineService,
     Effect.gen(function*() {
       const actionInvoke = yield* ActionInvokeService
-      return makeWorkspaceMachineServiceImpl({ actionInvoke })
+      const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem)
+      const pathOpt = yield* Effect.serviceOption(Path.Path)
+      return makeWorkspaceMachineServiceImpl({
+        actionInvoke,
+        ...(Option.isSome(fsOpt) ? { fileSystem: fsOpt.value } : {}),
+        ...(Option.isSome(pathOpt) ? { pathService: pathOpt.value } : {})
+      })
     })
   )
 }

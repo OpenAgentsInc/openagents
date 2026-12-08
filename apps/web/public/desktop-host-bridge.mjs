@@ -5,6 +5,8 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
+import fsp from "node:fs/promises";
+import { promisify } from "node:util";
 import { inflateRawSync } from "node:zlib";
 import http from "node:http";
 // src/standalone/desktop-host-bridge/bridge-types.ts
@@ -12,6 +14,30 @@ var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var asObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
 var errCode = (err) => isObj(err) && typeof err["code"] === "string" ? err["code"] : "";
 var errStatus = (err) => isObj(err) && typeof err["status"] === "number" ? err["status"] : void 0;
+// ../../packages/shared/src/error-format.ts
+var isNonFatalDebugEnabled = () => {
+	try {
+		if (typeof process !== "undefined" && process.env) {
+			const flag = process.env["OA_DEBUG_ERRORS"] ?? process.env["DEBUG"];
+			return flag === "1" || flag === "true" || Boolean(flag && flag.includes("openagents"));
+		}
+		if (typeof globalThis !== "undefined") return Boolean(globalThis["__OA_DEBUG_ERRORS__"]);
+	} catch {
+		return false;
+	}
+	return false;
+};
+/**
+* Records a non-fatal caught error in structured debug logs when `OA_DEBUG_ERRORS=1`
+* (or `DEBUG` / `globalThis.__OA_DEBUG_ERRORS__`) is enabled, eliminating silent empty
+* `catch {}` blocks without altering non-fatal recovery semantics (#14521).
+*/
+var recordNonFatalError = (scope, error, detail) => {
+	if (!isNonFatalDebugEnabled()) return;
+	const message = error instanceof Error ? error.message : String(error);
+	const suffix = detail ? ` (${detail})` : "";
+	console.debug(`[${scope}] non-fatal error${suffix}: ${message}`);
+};
 var DESKTOP_CHATS_DEFAULT_MAX_CHARS = 12e3;
 var DESKTOP_CHATS_MAX_CHARS = 32e3;
 var MAX_MESSAGE_CHARS = 4e3;
@@ -186,7 +212,9 @@ var readAntigravityArtifacts = (brainDirReal) => {
 				excerpt,
 				updatedAtMs: Math.floor(stat.mtimeMs)
 			});
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-chat-history", err);
+		}
 		if (artifacts.length >= 16) break;
 	}
 	artifacts.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
@@ -214,7 +242,9 @@ var readAntigravityChat = (baseDir, chatId, opts) => {
 		if (tStat.mtimeMs > updatedAtMs) updatedAtMs = Math.floor(tStat.mtimeMs);
 		const buf = readBoundedBuffer(transcriptReal, opts?.maxBytes ?? MAX_READ_BYTES);
 		if (buf) messages = parseAntigravityTranscriptJsonl(buf.toString("utf8"));
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-chat-history", err);
+	}
 	const artifacts = readAntigravityArtifacts(brainDirReal);
 	for (const art of artifacts) if (art.updatedAtMs > updatedAtMs) updatedAtMs = art.updatedAtMs;
 	for (const msg of messages) if (msg.timestampMs !== void 0 && msg.timestampMs > updatedAtMs) updatedAtMs = msg.timestampMs;
@@ -268,7 +298,9 @@ var extractAjrAssistantReply = (rawPayload) => {
 			if (ask) return ask;
 			if ("commands" in rec || "edits" in rec || "rationale" in rec || "view" in rec) return "";
 		}
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-chat-history", err);
+	}
 	return trimmed;
 };
 /**
@@ -312,7 +344,9 @@ var parseOpenAgentsAjrBuffer = (buf) => {
 				const hdr = JSON.parse(payload);
 				if (typeof hdr["session"] === "string" && hdr["session"].trim()) sessionName = collapseLine(scrubChatSecrets(hdr["session"]), 100);
 				if (typeof hdr["cwd"] === "string" && hdr["cwd"].trim()) cwd = collapseLine(scrubChatSecrets(hdr["cwd"]), 200);
-			} catch {}
+			} catch (err) {
+				recordNonFatalError("desktop-chat-history", err);
+			}
 			else if (g.kind === 1) {
 				if (payload.length > 524288) continue;
 				try {
@@ -328,7 +362,9 @@ var parseOpenAgentsAjrBuffer = (buf) => {
 							text: scrubbed
 						});
 					}
-				} catch {}
+				} catch (err) {
+					recordNonFatalError("desktop-chat-history", err);
+				}
 			} else if (g.kind === 3) {
 				const reply = extractAjrAssistantReply(payload);
 				if (!reply) continue;
@@ -453,12 +489,16 @@ var listAntigravityCandidates = (baseDir, maxScan) => {
 			try {
 				const tStat = fs.statSync(transcriptPath);
 				if (tStat.mtimeMs > mtimeMs) mtimeMs = tStat.mtimeMs;
-			} catch {}
+			} catch (err) {
+				recordNonFatalError("desktop-chat-history", err);
+			}
 			candidates.push({
 				id: entry.name,
 				mtimeMs
 			});
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-chat-history", err);
+		}
 	}
 	candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 	return candidates.slice(0, maxScan);
@@ -481,7 +521,9 @@ var listOpenAgentsCandidates = (baseDir, maxScan) => {
 				filename: entry.name,
 				mtimeMs: stat.mtimeMs
 			});
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-chat-history", err);
+		}
 	}
 	candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 	return candidates.slice(0, maxScan);
@@ -598,7 +640,9 @@ var listClaudeCandidates = (claudeDir, maxFiles) => {
 						mtimeMs: st.mtimeMs
 					});
 				}
-			} catch {}
+			} catch (err) {
+				recordNonFatalError("desktop-chat-history", err);
+			}
 		}
 	};
 	scanDir(rootReal, 0);
@@ -2432,6 +2476,14 @@ var parseWorktreeRepoSlug = (raw) => {
 		repoDir: normalizedRepo
 	};
 };
+var pathExistsAsync = async (targetPath) => {
+	try {
+		await fsp.access(targetPath);
+		return true;
+	} catch {
+		return false;
+	}
+};
 var resolveCanonicalWorktreePath = (targetPath) => {
 	const abs = path.resolve(targetPath);
 	const suffix = [];
@@ -2446,8 +2498,25 @@ var resolveCanonicalWorktreePath = (targetPath) => {
 		current = parent;
 	}
 };
+var resolveCanonicalWorktreePathAsync = async (targetPath) => {
+	const abs = path.resolve(targetPath);
+	const suffix = [];
+	let current = abs;
+	while (true) try {
+		const real = await fsp.realpath(current);
+		return suffix.length === 0 ? real : path.join(real, ...suffix.reverse());
+	} catch {
+		const parent = path.dirname(current);
+		if (parent === current) return abs;
+		suffix.push(path.basename(current));
+		current = parent;
+	}
+};
 var resolveManagedWorktreeRoot = (worktreeOpts = void 0) => {
 	return resolveCanonicalWorktreePath(typeof worktreeOpts?.worktreeRoot === "string" && worktreeOpts.worktreeRoot.trim().length > 0 ? worktreeOpts.worktreeRoot.trim() : path.join(os.homedir(), ".openagents", "worktrees"));
+};
+var resolveManagedWorktreeRootAsync = (worktreeOpts = void 0) => {
+	return resolveCanonicalWorktreePathAsync(typeof worktreeOpts?.worktreeRoot === "string" && worktreeOpts.worktreeRoot.trim().length > 0 ? worktreeOpts.worktreeRoot.trim() : path.join(os.homedir(), ".openagents", "worktrees"));
 };
 var checkManagedWorktreeContainment = (candidatePath, worktreeRoot, { requireExisting = false } = {}) => {
 	const canonicalRoot = resolveCanonicalWorktreePath(worktreeRoot);
@@ -2476,10 +2545,37 @@ var checkManagedWorktreeContainment = (candidatePath, worktreeRoot, { requireExi
 		canonicalTarget
 	};
 };
-var isDisjointFromMainCheckouts = (candidatePath, realRoots) => {
-	const canonicalWt = resolveCanonicalWorktreePath(candidatePath);
+var checkManagedWorktreeContainmentAsync = async (candidatePath, worktreeRoot, { requireExisting = false } = {}) => {
+	const canonicalRoot = await resolveCanonicalWorktreePathAsync(worktreeRoot);
+	let canonicalTarget = "";
+	if (requireExisting) try {
+		canonicalTarget = await fsp.realpath(path.resolve(candidatePath));
+	} catch {
+		return {
+			ok: false,
+			canonicalRoot,
+			canonicalTarget: "",
+			reason: "Worktree path does not exist."
+		};
+	}
+	else canonicalTarget = await resolveCanonicalWorktreePathAsync(candidatePath);
+	const rel = path.relative(canonicalRoot, canonicalTarget);
+	if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return {
+		ok: false,
+		canonicalRoot,
+		canonicalTarget,
+		reason: `Path "${candidatePath}" escapes managed worktree root "${canonicalRoot}".`
+	};
+	return {
+		ok: true,
+		canonicalRoot,
+		canonicalTarget
+	};
+};
+var isDisjointFromMainCheckoutsAsync = async (candidatePath, realRoots) => {
+	const canonicalWt = await resolveCanonicalWorktreePathAsync(candidatePath);
 	for (const root of realRoots) {
-		const canonicalMain = resolveCanonicalWorktreePath(root);
+		const canonicalMain = await resolveCanonicalWorktreePathAsync(root);
 		if (canonicalWt === canonicalMain) return false;
 		const relWtInMain = path.relative(canonicalMain, canonicalWt);
 		if (relWtInMain && !relWtInMain.startsWith("..") && !path.isAbsolute(relWtInMain)) return false;
@@ -2549,6 +2645,35 @@ var findBaseRepoForWorktree = (normalizedSlug, repoDir, realRoots) => {
 	}
 	return null;
 };
+var findBaseRepoForWorktreeAsync = async (normalizedSlug, repoDir, realRoots) => {
+	const localRepos = discoverLocalRepos(realRoots, 64);
+	for (const r of localRepos) if (r.slug === normalizedSlug) {
+		const allowed = isRealPathAllowed(r.path, realRoots);
+		if (allowed.ok) return allowed.realTarget;
+	}
+	const checkCandidate = async (dirPath) => {
+		const allowed = isRealPathAllowed(dirPath, realRoots);
+		if (!allowed.ok) return null;
+		if (!await pathExistsAsync(path.join(allowed.realTarget, ".git"))) return null;
+		const remoteSlug = parseGitHubSlugFromGitConfig(path.join(allowed.realTarget, ".git", "config"));
+		if (remoteSlug && remoteSlug !== normalizedSlug) return null;
+		if (path.basename(allowed.realTarget).toLowerCase() === repoDir) return allowed.realTarget;
+		return null;
+	};
+	for (const root of realRoots) {
+		const direct = await checkCandidate(root);
+		if (direct) return direct;
+		try {
+			const entries = await fsp.readdir(root, { withFileTypes: true });
+			for (const entry of entries) {
+				if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+				const matched = await checkCandidate(path.join(root, entry.name));
+				if (matched) return matched;
+			}
+		} catch {}
+	}
+	return null;
+};
 var resolveBaseRepoFromWorktree = async (wtPath) => {
 	const res = await execGit([
 		"-C",
@@ -2562,12 +2687,12 @@ var resolveBaseRepoFromWorktree = async (wtPath) => {
 	const abs = path.resolve(wtPath, raw);
 	let realCommon = abs;
 	try {
-		realCommon = fs.realpathSync(abs);
+		realCommon = await fsp.realpath(abs);
 	} catch {}
 	return path.basename(realCommon) === ".git" ? path.dirname(realCommon) : realCommon;
 };
 var isExistingValidWorktreeForRepo = async (wtPath, baseRepo) => {
-	if (!fs.existsSync(path.join(wtPath, ".git"))) return false;
+	if (!await pathExistsAsync(path.join(wtPath, ".git"))) return false;
 	const inside = await execGit([
 		"-C",
 		wtPath,
@@ -2589,27 +2714,27 @@ var isExistingValidWorktreeForRepo = async (wtPath, baseRepo) => {
 	]);
 	if (!wtCommon.ok || !baseCommon.ok) return false;
 	try {
-		return fs.realpathSync(path.resolve(wtPath, wtCommon.stdout.trim())) === fs.realpathSync(path.resolve(baseRepo, baseCommon.stdout.trim()));
+		return await fsp.realpath(path.resolve(wtPath, wtCommon.stdout.trim())) === await fsp.realpath(path.resolve(baseRepo, baseCommon.stdout.trim()));
 	} catch {
 		return false;
 	}
 };
-var hydrateCoaxBinIntoWorktree = (baseRepo, wtPath) => {
+var hydrateCoaxBinIntoWorktree = async (baseRepo, wtPath) => {
 	const baseCoaxExe = path.join(baseRepo, "coax", "bin", "coax");
 	const wtCoaxExe = path.join(wtPath, "coax", "bin", "coax");
-	if (!fs.existsSync(baseCoaxExe) || fs.existsSync(wtCoaxExe)) return false;
+	if (!await pathExistsAsync(baseCoaxExe) || await pathExistsAsync(wtCoaxExe)) return false;
 	try {
-		const baseRepoReal = fs.realpathSync(baseRepo);
-		const wtReal = fs.realpathSync(wtPath);
-		const baseCoaxBinReal = fs.realpathSync(path.join(baseRepoReal, "coax", "bin"));
+		const baseRepoReal = await fsp.realpath(baseRepo);
+		const wtReal = await fsp.realpath(wtPath);
+		const baseCoaxBinReal = await fsp.realpath(path.join(baseRepoReal, "coax", "bin"));
 		if (baseCoaxBinReal !== baseRepoReal && !baseCoaxBinReal.startsWith(`${baseRepoReal}${path.sep}`)) return false;
 		const wtCoaxDir = path.join(wtReal, "coax");
 		const wtCoaxBin = path.join(wtCoaxDir, "bin");
-		fs.mkdirSync(wtCoaxDir, { recursive: true });
+		await fsp.mkdir(wtCoaxDir, { recursive: true });
 		let wtCoaxBinExists = false;
 		let wtCoaxBinIsDir = false;
 		try {
-			const st = fs.lstatSync(wtCoaxBin);
+			const st = await fsp.lstat(wtCoaxBin);
 			wtCoaxBinExists = true;
 			wtCoaxBinIsDir = st.isDirectory();
 		} catch {
@@ -2617,25 +2742,25 @@ var hydrateCoaxBinIntoWorktree = (baseRepo, wtPath) => {
 		}
 		if (!wtCoaxBinExists) {
 			try {
-				fs.symlinkSync(baseCoaxBinReal, wtCoaxBin, "dir");
+				await fsp.symlink(baseCoaxBinReal, wtCoaxBin, "dir");
 			} catch {
-				fs.cpSync(baseCoaxBinReal, wtCoaxBin, { recursive: true });
+				await fsp.cp(baseCoaxBinReal, wtCoaxBin, { recursive: true });
 			}
-			return fs.existsSync(wtCoaxExe);
+			return await pathExistsAsync(wtCoaxExe);
 		}
 		if (wtCoaxBinIsDir) {
-			const entries = fs.readdirSync(baseCoaxBinReal, { withFileTypes: true });
+			const entries = await fsp.readdir(baseCoaxBinReal, { withFileTypes: true });
 			for (const entry of entries) {
 				const src = path.join(baseCoaxBinReal, entry.name);
 				const dst = path.join(wtCoaxBin, entry.name);
-				if (fs.existsSync(dst)) continue;
+				if (await pathExistsAsync(dst)) continue;
 				try {
-					fs.symlinkSync(src, dst);
+					await fsp.symlink(src, dst);
 				} catch {
-					fs.cpSync(src, dst, { recursive: true });
+					await fsp.cp(src, dst, { recursive: true });
 				}
 			}
-			return fs.existsSync(wtCoaxExe);
+			return await pathExistsAsync(wtCoaxExe);
 		}
 	} catch {}
 	return false;
@@ -2668,9 +2793,9 @@ var resolveWorktreeStartPoint = async (baseRepo, baseRef) => {
 	return null;
 };
 var inspectManagedWorktree = async (threadId, repoDir, wtPath, worktreeRoot) => {
-	const check = checkManagedWorktreeContainment(wtPath, worktreeRoot, { requireExisting: true });
+	const check = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot, { requireExisting: true });
 	if (!check.ok) return null;
-	if (!fs.existsSync(path.join(check.canonicalTarget, ".git"))) return null;
+	if (!await pathExistsAsync(path.join(check.canonicalTarget, ".git"))) return null;
 	const [branchRes, headRes, statusRes, baseRepo] = await Promise.all([
 		execGit([
 			"-C",
@@ -2697,7 +2822,7 @@ var inspectManagedWorktree = async (threadId, repoDir, wtPath, worktreeRoot) => 
 	const remoteSlug = baseRepo ? parseGitHubSlugFromGitConfig(path.join(baseRepo, ".git", "config")) : null;
 	let updatedAtMs = Date.now();
 	try {
-		updatedAtMs = Math.floor(fs.statSync(check.canonicalTarget).mtimeMs);
+		updatedAtMs = Math.floor((await fsp.stat(check.canonicalTarget)).mtimeMs);
 	} catch {}
 	const statusText = statusRes.ok ? statusRes.stdout.trimEnd() : "";
 	return {
@@ -2719,7 +2844,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		code: "invalid_request",
 		error: "Desktop worktree request must be a JSON object."
 	};
-	const worktreeRoot = resolveManagedWorktreeRoot(worktreeOpts);
+	const worktreeRoot = await resolveManagedWorktreeRootAsync(worktreeOpts);
 	if (req.action === "ensure") {
 		const threadId = typeof req.threadId === "string" ? req.threadId.trim() : "";
 		if (!isValidWorktreeThreadId(threadId)) return {
@@ -2745,7 +2870,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			code: "invalid_base_ref",
 			error: `Invalid baseRef "${baseRef}": unsafe git ref or illegal characters.`
 		};
-		const baseRepo = findBaseRepoForWorktree(parsedRepo.slug, parsedRepo.repoDir, realRoots);
+		const baseRepo = await findBaseRepoForWorktreeAsync(parsedRepo.slug, parsedRepo.repoDir, realRoots);
 		if (!baseRepo) return {
 			ok: false,
 			code: "repo_not_found",
@@ -2753,14 +2878,14 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		};
 		const threadDir = path.join(worktreeRoot, threadId);
 		const wtPath = path.join(threadDir, parsedRepo.repoDir);
-		const threadCheck = checkManagedWorktreeContainment(threadDir, worktreeRoot);
-		const wtCheck = checkManagedWorktreeContainment(wtPath, worktreeRoot);
+		const threadCheck = await checkManagedWorktreeContainmentAsync(threadDir, worktreeRoot);
+		const wtCheck = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot);
 		if (!threadCheck.ok || !wtCheck.ok) return {
 			ok: false,
 			code: "outside_worktree_root",
 			error: wtCheck.reason || threadCheck.reason || "Worktree path escapes managed worktree root."
 		};
-		if (!isDisjointFromMainCheckouts(wtCheck.canonicalTarget, [...realRoots, baseRepo])) return {
+		if (!await isDisjointFromMainCheckoutsAsync(wtCheck.canonicalTarget, [...realRoots, baseRepo])) return {
 			ok: false,
 			code: "outside_worktree_root",
 			error: "Worktree path must not overlap admitted main checkout roots."
@@ -2779,15 +2904,15 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			code: "git_error",
 			error: `Could not resolve a valid git commit for baseRef "${baseRef}" in "${baseRepo}".`
 		};
-		fs.mkdirSync(worktreeRoot, {
+		await fsp.mkdir(worktreeRoot, {
 			recursive: true,
 			mode: 448
 		});
-		fs.mkdirSync(threadDir, {
+		await fsp.mkdir(threadDir, {
 			recursive: true,
 			mode: 448
 		});
-		const postDirCheck = checkManagedWorktreeContainment(wtPath, worktreeRoot);
+		const postDirCheck = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot);
 		if (!postDirCheck.ok) return {
 			ok: false,
 			code: "outside_worktree_root",
@@ -2797,7 +2922,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		let reused = false;
 		let wtPathExists = false;
 		try {
-			if (fs.lstatSync(wtPath).isSymbolicLink()) return {
+			if ((await fsp.lstat(wtPath)).isSymbolicLink()) return {
 				ok: false,
 				code: "outside_worktree_root",
 				error: "Refused symlink at managed worktree path."
@@ -2837,7 +2962,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 					"worktree",
 					"prune"
 				]);
-				fs.rmSync(postDirCheck.canonicalTarget, {
+				await fsp.rm(postDirCheck.canonicalTarget, {
 					recursive: true,
 					force: true
 				});
@@ -2869,13 +2994,13 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			};
 			created = true;
 		}
-		const finalCheck = checkManagedWorktreeContainment(wtPath, worktreeRoot, { requireExisting: true });
+		const finalCheck = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot, { requireExisting: true });
 		if (!finalCheck.ok) return {
 			ok: false,
 			code: "outside_worktree_root",
 			error: finalCheck.reason || "Created worktree failed realpath containment check."
 		};
-		const coaxBinLinked = hydrateCoaxBinIntoWorktree(baseRepo, finalCheck.canonicalTarget);
+		const coaxBinLinked = await hydrateCoaxBinIntoWorktree(baseRepo, finalCheck.canonicalTarget);
 		const [headRes, branchRes] = await Promise.all([execGit([
 			"-C",
 			finalCheck.canonicalTarget,
@@ -2914,7 +3039,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			code: "invalid_thread_id",
 			error: `Invalid threadId "${filterThreadId}".`
 		};
-		if (!fs.existsSync(worktreeRoot)) return {
+		if (!await pathExistsAsync(worktreeRoot)) return {
 			ok: true,
 			action: "list",
 			worktreeRoot,
@@ -2923,12 +3048,12 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		const threadDirs = [];
 		if (filterThreadId) {
 			const td = path.join(worktreeRoot, filterThreadId);
-			if (fs.existsSync(td)) threadDirs.push({
+			if (await pathExistsAsync(td)) threadDirs.push({
 				threadId: filterThreadId,
 				dir: td
 			});
 		} else try {
-			for (const entry of fs.readdirSync(worktreeRoot, { withFileTypes: true })) {
+			for (const entry of await fsp.readdir(worktreeRoot, { withFileTypes: true })) {
 				if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
 				if (!isValidWorktreeThreadId(entry.name)) continue;
 				threadDirs.push({
@@ -2941,7 +3066,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		for (const td of threadDirs) {
 			let repoEntries = [];
 			try {
-				repoEntries = fs.readdirSync(td.dir, { withFileTypes: true });
+				repoEntries = await fsp.readdir(td.dir, { withFileTypes: true });
 			} catch {
 				continue;
 			}
@@ -2991,7 +3116,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			};
 			targetRepoDir = parsedRepo.repoDir;
 		} else {
-			const tdCheck = checkManagedWorktreeContainment(threadDir, worktreeRoot, { requireExisting: true });
+			const tdCheck = await checkManagedWorktreeContainmentAsync(threadDir, worktreeRoot, { requireExisting: true });
 			if (!tdCheck.ok) return {
 				ok: false,
 				code: "not_found",
@@ -2999,7 +3124,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			};
 			let repoNames = [];
 			try {
-				repoNames = fs.readdirSync(tdCheck.canonicalTarget, { withFileTypes: true }).filter((e) => !e.name.startsWith(".") && (e.isDirectory() || e.isSymbolicLink())).map((e) => e.name);
+				repoNames = (await fsp.readdir(tdCheck.canonicalTarget, { withFileTypes: true })).filter((e) => !e.name.startsWith(".") && (e.isDirectory() || e.isSymbolicLink())).map((e) => e.name);
 			} catch {
 				repoNames = [];
 			}
@@ -3018,7 +3143,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		const candidatePath = path.join(threadDir, targetRepoDir);
 		let st;
 		try {
-			st = fs.lstatSync(candidatePath);
+			st = await fsp.lstat(candidatePath);
 		} catch {
 			return {
 				ok: false,
@@ -3031,7 +3156,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			code: "outside_worktree_root",
 			error: `Refused symlink at managed worktree path for thread "${threadId}".`
 		};
-		const contain = checkManagedWorktreeContainment(candidatePath, worktreeRoot, { requireExisting: true });
+		const contain = await checkManagedWorktreeContainmentAsync(candidatePath, worktreeRoot, { requireExisting: true });
 		if (!contain.ok) return {
 			ok: false,
 			code: "outside_worktree_root",
@@ -3068,7 +3193,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		const threadDir = path.join(worktreeRoot, threadId);
 		let tdStat;
 		try {
-			tdStat = fs.lstatSync(threadDir);
+			tdStat = await fsp.lstat(threadDir);
 		} catch {
 			return {
 				ok: false,
@@ -3081,7 +3206,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			code: "outside_worktree_root",
 			error: `Refused non-directory or symlink thread worktree path for "${threadId}".`
 		};
-		const tdContain = checkManagedWorktreeContainment(threadDir, worktreeRoot, { requireExisting: true });
+		const tdContain = await checkManagedWorktreeContainmentAsync(threadDir, worktreeRoot, { requireExisting: true });
 		if (!tdContain.ok) return {
 			ok: false,
 			code: "outside_worktree_root",
@@ -3096,7 +3221,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 				error: parsedRepo.error
 			};
 			targets.push(parsedRepo.repoDir);
-		} else for (const entry of fs.readdirSync(tdContain.canonicalTarget, { withFileTypes: true })) {
+		} else for (const entry of await fsp.readdir(tdContain.canonicalTarget, { withFileTypes: true })) {
 			if (entry.name.startsWith(".")) continue;
 			targets.push(entry.name);
 		}
@@ -3110,7 +3235,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			const candidatePath = path.join(tdContain.canonicalTarget, repoDir);
 			let st;
 			try {
-				st = fs.lstatSync(candidatePath);
+				st = await fsp.lstat(candidatePath);
 			} catch {
 				return {
 					ok: false,
@@ -3123,20 +3248,20 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 				code: "outside_worktree_root",
 				error: `Refused to remove symlink at "${candidatePath}".`
 			};
-			const wtContain = checkManagedWorktreeContainment(candidatePath, worktreeRoot, { requireExisting: true });
+			const wtContain = await checkManagedWorktreeContainmentAsync(candidatePath, worktreeRoot, { requireExisting: true });
 			if (!wtContain.ok) return {
 				ok: false,
 				code: "outside_worktree_root",
 				error: wtContain.reason || "Worktree target escaped managed root."
 			};
-			if (!isDisjointFromMainCheckouts(wtContain.canonicalTarget, realRoots)) return {
+			if (!await isDisjointFromMainCheckoutsAsync(wtContain.canonicalTarget, realRoots)) return {
 				ok: false,
 				code: "outside_worktree_root",
 				error: "Refused to remove a path overlapping an admitted main checkout."
 			};
 			const baseRepo = await resolveBaseRepoFromWorktree(wtContain.canonicalTarget);
 			let gitRemoved = false;
-			if (baseRepo && fs.existsSync(baseRepo)) {
+			if (baseRepo && await pathExistsAsync(baseRepo)) {
 				gitRemoved = (await execGit([
 					"-C",
 					baseRepo,
@@ -3152,12 +3277,12 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 					"prune"
 				]);
 			}
-			if (!gitRemoved && fs.existsSync(wtContain.canonicalTarget)) {
-				fs.rmSync(wtContain.canonicalTarget, {
+			if (!gitRemoved && await pathExistsAsync(wtContain.canonicalTarget)) {
+				await fsp.rm(wtContain.canonicalTarget, {
 					recursive: true,
 					force: true
 				});
-				if (baseRepo && fs.existsSync(baseRepo)) await execGit([
+				if (baseRepo && await pathExistsAsync(baseRepo)) await execGit([
 					"-C",
 					baseRepo,
 					"worktree",
@@ -3173,8 +3298,8 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		}
 		let removedThreadDir = false;
 		try {
-			if (fs.readdirSync(tdContain.canonicalTarget).length === 0) {
-				fs.rmdirSync(tdContain.canonicalTarget);
+			if ((await fsp.readdir(tdContain.canonicalTarget)).length === 0) {
+				await fsp.rmdir(tdContain.canonicalTarget);
 				removedThreadDir = true;
 			}
 		} catch {}
@@ -6723,7 +6848,15 @@ var resolveSafeDesktopExtractPath = (baseDir, relPath) => {
 	if (targetResolved === baseResolved || !targetResolved.startsWith(`${baseResolved}${path.sep}`)) return null;
 	return targetResolved;
 };
-var extractDesktopZipSafely = (zipBuf, destDir) => {
+var execFileAsync = promisify(execFile);
+var isFileAsync = async (targetPath) => {
+	try {
+		return (await fsp.stat(targetPath)).isFile();
+	} catch {
+		return false;
+	}
+};
+var extractDesktopZipSafely = async (zipBuf, destDir) => {
 	const minEocd = 22;
 	const maxSearch = Math.min(zipBuf.length, 65557);
 	let eocdOffset = -1;
@@ -6754,7 +6887,7 @@ var extractDesktopZipSafely = (zipBuf, destDir) => {
 		if (cleanName.endsWith("/")) {
 			const dirPath = resolveSafeDesktopExtractPath(destDir, cleanName.slice(0, -1));
 			if (!dirPath) throw Object.assign(/* @__PURE__ */ new Error(`ZIP directory escapes target: ${fileName}`), { code: "unsafe_archive_path" });
-			fs.mkdirSync(dirPath, { recursive: true });
+			await fsp.mkdir(dirPath, { recursive: true });
 			continue;
 		}
 		const targetPath = resolveSafeDesktopExtractPath(destDir, cleanName);
@@ -6768,12 +6901,12 @@ var extractDesktopZipSafely = (zipBuf, destDir) => {
 		if (method === 0) outBytes = slice;
 		else if (method === 8) outBytes = inflateRawSync(slice);
 		else throw Object.assign(/* @__PURE__ */ new Error(`Unsupported ZIP method ${method}.`), { code: "extraction_failed" });
-		fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-		fs.writeFileSync(targetPath, outBytes);
+		await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+		await fsp.writeFile(targetPath, outBytes);
 		if (process.platform !== "win32" && unixMode !== 0) {
 			const perms = unixMode & 511;
 			if (perms !== 0) try {
-				fs.chmodSync(targetPath, perms);
+				await fsp.chmod(targetPath, perms);
 			} catch {}
 		}
 	}
@@ -6793,7 +6926,7 @@ var probeLocalAcpRuntimes = (probeOpts = {}) => {
 	const env = probeOpts.env ?? process.env;
 	const homeDir = probeOpts.homeDir !== void 0 ? String(probeOpts.homeDir) : os.homedir();
 	const pathEnv = probeOpts.pathEnv !== void 0 ? probeOpts.pathEnv : env["PATH"] || "";
-	const existsFn = probeOpts.existsSync ?? ((p) => fs.existsSync(p));
+	const existsFn = probeOpts.existsSync;
 	const statFn = probeOpts.statSync ?? ((p) => fs.statSync(p));
 	const accessFn = probeOpts.accessSync ?? ((p, mode) => fs.accessSync(p, mode));
 	const dirs = String(pathEnv || "").split(path.delimiter).filter(Boolean);
@@ -6805,7 +6938,7 @@ var probeLocalAcpRuntimes = (probeOpts = {}) => {
 			`/usr/local/bin/${cmd}`
 		];
 		for (const c of candidates) try {
-			if (!existsFn(c)) continue;
+			if (existsFn && !existsFn(c)) continue;
 			const st = statFn(c);
 			if (st && typeof st.isFile === "function" && !st.isFile()) continue;
 			if (typeof accessFn === "function") accessFn(c, fs.constants.X_OK);
@@ -6816,6 +6949,44 @@ var probeLocalAcpRuntimes = (probeOpts = {}) => {
 	const discovered = [];
 	for (const entry of ACP_KNOWN_LOCAL_BINARIES) {
 		const foundPath = findExecutable(entry.command);
+		if (foundPath) discovered.push({
+			id: entry.id,
+			name: entry.name,
+			command: entry.command,
+			resolvedPath: foundPath,
+			args: [...entry.defaultArgs],
+			...entry.defaultEnv ? { env: { ...entry.defaultEnv } } : {},
+			installed: true
+		});
+	}
+	return {
+		platform: detectDesktopAcpPlatformTarget(),
+		runtimes: discovered
+	};
+};
+var probeLocalAcpRuntimesAsync = async (probeOpts = {}) => {
+	if (probeOpts.existsSync || probeOpts.statSync || probeOpts.accessSync) return probeLocalAcpRuntimes(probeOpts);
+	const env = probeOpts.env ?? process.env;
+	const homeDir = probeOpts.homeDir !== void 0 ? String(probeOpts.homeDir) : os.homedir();
+	const pathEnv = probeOpts.pathEnv !== void 0 ? probeOpts.pathEnv : env["PATH"] || "";
+	const dirs = String(pathEnv || "").split(path.delimiter).filter(Boolean);
+	const findExecutable = async (cmd) => {
+		const candidates = [
+			...dirs.map((d) => path.join(d, cmd)),
+			...homeDir ? [path.join(homeDir, ".local", "bin", cmd)] : [],
+			`/opt/homebrew/bin/${cmd}`,
+			`/usr/local/bin/${cmd}`
+		];
+		for (const c of candidates) try {
+			if (!(await fsp.stat(c)).isFile()) continue;
+			await fsp.access(c, fs.constants.X_OK);
+			return c;
+		} catch {}
+		return null;
+	};
+	const discovered = [];
+	for (const entry of ACP_KNOWN_LOCAL_BINARIES) {
+		const foundPath = await findExecutable(entry.command);
 		if (foundPath) discovered.push({
 			id: entry.id,
 			name: entry.name,
@@ -6893,7 +7064,7 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 	const finalDir = path.join(resolvedRoot, agentId, version, platform);
 	const cachedExec = resolveSafeDesktopExtractPath(finalDir, relativeCmd);
 	if (!cachedExec) throw Object.assign(/* @__PURE__ */ new Error(`Unsafe binary cmd path: ${relativeCmd}`), { code: "unsafe_archive_path" });
-	if (fs.existsSync(cachedExec) && fs.statSync(cachedExec).isFile()) return {
+	if (await isFileAsync(cachedExec)) return {
 		ok: true,
 		distributionKind: "binary",
 		command: cachedExec,
@@ -6903,10 +7074,10 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 		verifiedSha256: expectedSha256 || null,
 		fromCache: true
 	};
-	fs.mkdirSync(resolvedRoot, { recursive: true });
+	await fsp.mkdir(resolvedRoot, { recursive: true });
 	const stagingDir = path.join(resolvedRoot, `.staging-${agentId}-${randomBytes(6).toString("hex")}`);
 	const extractDir = path.join(stagingDir, "extract");
-	fs.mkdirSync(extractDir, { recursive: true });
+	await fsp.mkdir(extractDir, { recursive: true });
 	try {
 		const res = await fetchImpl(archiveUrl, { method: "GET" });
 		if (!res.ok) throw Object.assign(/* @__PURE__ */ new Error(`Failed to download ACP binary archive (HTTP ${res.status}).`), { code: "download_failed" });
@@ -6924,20 +7095,21 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 			verifiedSha256 = check.actualSha256;
 		}
 		const fmt = detectDesktopArchiveFormat(archiveUrl);
-		if (fmt === "zip") extractDesktopZipSafely(archiveBytes, extractDir);
+		if (fmt === "zip") await extractDesktopZipSafely(archiveBytes, extractDir);
 		else if (fmt === "tar.gz" || fmt === "tar.bz2") {
 			const ext = fmt === "tar.bz2" ? ".tar.bz2" : ".tar.gz";
 			const tmpArchive = path.join(stagingDir, `archive${ext}`);
-			fs.writeFileSync(tmpArchive, archiveBytes);
+			await fsp.writeFile(tmpArchive, archiveBytes);
 			const listFlag = fmt === "tar.bz2" ? "-tjf" : "-tzf";
 			const extractFlag = fmt === "tar.bz2" ? "-xjf" : "-xzf";
-			const entries = execFileSync("tar", [listFlag, tmpArchive], {
+			const { stdout: listed } = await execFileAsync("tar", [listFlag, tmpArchive], {
 				encoding: "utf8",
 				maxBuffer: 16777216
-			}).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+			});
+			const entries = listed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 			if (entries.length > DESKTOP_ACP_MAX_EXTRACTED_ENTRIES) throw Object.assign(/* @__PURE__ */ new Error("Tar archive exceeds max entry count."), { code: "unsafe_archive_path" });
 			for (const entry of entries) if (!isSafeDesktopArchiveEntry(entry)) throw Object.assign(/* @__PURE__ */ new Error(`Unsafe tar entry blocked: ${entry}`), { code: "unsafe_archive_path" });
-			execFileSync("tar", [
+			await execFileAsync("tar", [
 				extractFlag,
 				tmpArchive,
 				"-C",
@@ -6946,20 +7118,20 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 		} else {
 			const rawTarget = resolveSafeDesktopExtractPath(extractDir, relativeCmd);
 			if (!rawTarget) throw Object.assign(/* @__PURE__ */ new Error(`Unsafe raw binary path: ${relativeCmd}`), { code: "unsafe_archive_path" });
-			fs.mkdirSync(path.dirname(rawTarget), { recursive: true });
-			fs.writeFileSync(rawTarget, archiveBytes);
+			await fsp.mkdir(path.dirname(rawTarget), { recursive: true });
+			await fsp.writeFile(rawTarget, archiveBytes);
 		}
 		const stagedExec = resolveSafeDesktopExtractPath(extractDir, relativeCmd);
-		if (!stagedExec || !fs.existsSync(stagedExec) || !fs.statSync(stagedExec).isFile()) throw Object.assign(/* @__PURE__ */ new Error(`Extracted ACP archive did not contain expected binary "${relativeCmd}".`), { code: "extraction_failed" });
-		const realExtract = fs.realpathSync(extractDir);
-		if (!fs.realpathSync(stagedExec).startsWith(`${realExtract}${path.sep}`)) throw Object.assign(/* @__PURE__ */ new Error("Extracted binary escapes extraction directory."), { code: "unsafe_archive_path" });
-		if (process.platform !== "win32") fs.chmodSync(stagedExec, 493);
-		fs.mkdirSync(path.dirname(finalDir), { recursive: true });
-		fs.rmSync(finalDir, {
+		if (!stagedExec || !await isFileAsync(stagedExec)) throw Object.assign(/* @__PURE__ */ new Error(`Extracted ACP archive did not contain expected binary "${relativeCmd}".`), { code: "extraction_failed" });
+		const realExtract = await fsp.realpath(extractDir);
+		if (!(await fsp.realpath(stagedExec)).startsWith(`${realExtract}${path.sep}`)) throw Object.assign(/* @__PURE__ */ new Error("Extracted binary escapes extraction directory."), { code: "unsafe_archive_path" });
+		if (process.platform !== "win32") await fsp.chmod(stagedExec, 493);
+		await fsp.mkdir(path.dirname(finalDir), { recursive: true });
+		await fsp.rm(finalDir, {
 			recursive: true,
 			force: true
 		});
-		fs.renameSync(extractDir, finalDir);
+		await fsp.rename(extractDir, finalDir);
 		const finalExec = resolveSafeDesktopExtractPath(finalDir, relativeCmd);
 		return {
 			ok: true,
@@ -6973,7 +7145,7 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 		};
 	} finally {
 		try {
-			fs.rmSync(stagingDir, {
+			await fsp.rm(stagingDir, {
 				recursive: true,
 				force: true
 			});
@@ -7006,7 +7178,7 @@ var executeDesktopAcpRuntimeCommand = async (command, { fetchImpl = fetch, insta
 	const action = String(payload["action"] || "probe").trim();
 	try {
 		if (action === "probe") {
-			const probed = probeLocalAcpRuntimes(probeOpts);
+			const probed = await probeLocalAcpRuntimesAsync(probeOpts);
 			const localModelsOpts = isObj(payload["localModels"]) ? payload["localModels"] : {};
 			const localModels = probeOpts?.skipLocalModels === true ? {
 				gpuLabel: formatHostGpuLabel(probeHostGpu()),

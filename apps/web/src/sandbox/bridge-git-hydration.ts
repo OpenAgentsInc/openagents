@@ -7,7 +7,10 @@
  */
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import path from "node:path"
+import { Data, Effect, FileSystem, Option, Path } from "effect"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import { isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
 import {
@@ -121,6 +124,23 @@ export const writeSessionGitAuth = (sessionId: string, auth: GitAuthPayload) => 
   rec.auth = auth
 }
 
+export const clearSessionGitAuthFilesEffect = (
+  sessionId: string
+): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const safeId = sessionId.replace(/[^a-zA-Z0-9._-]/g, "_") || "default"
+    const authFile = pathSvc.join("/tmp", `oa-git-auth-${safeId}.json`)
+    const ghDir = pathSvc.join("/tmp", `oa-gh-${safeId}`)
+    yield* fsSvc.remove(authFile, { force: true }).pipe(
+      Effect.catch((err) => Effect.sync(() => recordNonFatalError("bridge-git-hydration", err)))
+    )
+    yield* fsSvc.remove(ghDir, { recursive: true, force: true }).pipe(
+      Effect.catch((err) => Effect.sync(() => recordNonFatalError("bridge-git-hydration", err)))
+    )
+  })
+
 export const clearSessionGitAuth = (sessionId: string) => {
   const rec = sessionGitAuthBySession.get(sessionId)
   if (rec) {
@@ -128,13 +148,7 @@ export const clearSessionGitAuth = (sessionId: string) => {
     sessionGitAuthBySession.delete(sessionId)
   }
   // Best-effort cleanup of any legacy /tmp files from prior bridge versions
-  const { authFile, ghDir } = gitAuthPaths(sessionId)
-  try {
-    fs.rmSync(authFile, { force: true })
-  } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
-  try {
-    fs.rmSync(ghDir, { recursive: true, force: true })
-  } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
+  Effect.runFork(clearSessionGitAuthFilesEffect(sessionId).pipe(Effect.provide(NodePersistenceLayer)))
 }
 
 export const sessionGitEnv = (sessionId: string, auth?: GitAuthPayload): NodeJS.ProcessEnv => {
@@ -249,29 +263,50 @@ export const parseRequestedRepos = (raw: unknown): ReadonlyArray<RepoSpec> | und
 
 let cachedRepoIndex: Map<string, string> | null = null
 
-export const scanCachedRepos = async (): Promise<Map<string, string>> => {
-  if (cachedRepoIndex) return cachedRepoIndex
-  const map = new Map<string, string>()
-  try {
-    if (fs.existsSync(REPO_CACHE_ROOT)) {
-      const entries = fs.readdirSync(REPO_CACHE_ROOT, { withFileTypes: true })
-      for (const entry of entries) {
-        if (!entry.isDirectory()) continue
-        const full = path.join(REPO_CACHE_ROOT, entry.name)
-        if (!fs.existsSync(path.join(full, ".git"))) continue
-        const res = await runExec("git", ["-C", full, "remote", "get-url", "origin"], {
+export const scanCachedReposEffect = (opts?: {
+  readonly cacheRoot?: string | undefined
+  readonly execGit?: typeof runExec | undefined
+}): Effect.Effect<Map<string, string>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const cacheRoot = opts?.cacheRoot ?? REPO_CACHE_ROOT
+    const execGit = opts?.execGit ?? runExec
+    const map = new Map<string, string>()
+    const rootExists = yield* fsSvc.exists(cacheRoot).pipe(Effect.orElseSucceed(() => false))
+    if (!rootExists) return map
+    const names = yield* fsSvc
+      .readDirectory(cacheRoot)
+      .pipe(Effect.orElseSucceed(() => [] as Array<string>))
+    for (const name of names) {
+      const full = pathSvc.join(cacheRoot, name)
+      const stOpt = yield* fsSvc.stat(full).pipe(Effect.option)
+      if (Option.isNone(stOpt) || stOpt.value.type !== "Directory") continue
+      const hasGit = yield* fsSvc
+        .exists(pathSvc.join(full, ".git"))
+        .pipe(Effect.orElseSucceed(() => false))
+      if (!hasGit) continue
+      const resOpt = yield* Effect.tryPromise(() =>
+        execGit("git", ["-C", full, "remote", "get-url", "origin"], {
           timeoutMs: 5_000
         })
-        if (res.ok) {
-          const url = res.stdout.trim()
-          const m = /github\.com[:/]([a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+?)(?:\.git)?$/i.exec(url)
-          if (m && m[1]) {
-            map.set(m[1].toLowerCase(), full)
-          }
+      ).pipe(Effect.option)
+      if (Option.isSome(resOpt) && resOpt.value.ok) {
+        const url = resOpt.value.stdout.trim()
+        const m = /github\.com[:/]([a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+?)(?:\.git)?$/i.exec(url)
+        if (m && m[1]) {
+          map.set(m[1].toLowerCase(), full)
         }
       }
     }
-  } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
+    return map
+  })
+
+export const scanCachedRepos = async (): Promise<Map<string, string>> => {
+  if (cachedRepoIndex) return cachedRepoIndex
+  const map = await Effect.runPromise(
+    scanCachedReposEffect().pipe(Effect.provide(NodePersistenceLayer))
+  )
   cachedRepoIndex = map
   return map
 }
@@ -297,45 +332,75 @@ export const acquireHydrationSlot = async (onWait?: () => void): Promise<() => v
   }
 }
 
-export const pruneOldWorkspaces = (keepSessionId: string) => {
-  try {
-    const keepSafe = keepSessionId.replace(/[^a-zA-Z0-9._-]/g, "_") || "default"
-    const entries = fs
-      .readdirSync(WORKSPACE_ROOT, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && e.name !== keepSafe && !e.name.startsWith(".oa-trash-"))
-      .map((e) => {
-        const full = path.join(WORKSPACE_ROOT, e.name)
-        const stat = fs.statSync(full)
-        return { name: e.name, full, mtimeMs: stat.mtimeMs }
-      })
-      .sort((a, b) => b.mtimeMs - a.mtimeMs)
+export const pruneOldWorkspacesEffect = (
+  keepSessionId: string,
+  opts?: {
+    readonly workspaceRoot?: string | undefined
+    readonly maxIdleDirs?: number | undefined
+    readonly activeDirs?: ReadonlySet<string> | undefined
+    readonly reapSession?: ((name: string) => void) | undefined
+  }
+): Effect.Effect<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const workspaceRoot = opts?.workspaceRoot ?? WORKSPACE_ROOT
+    const maxIdleDirs = opts?.maxIdleDirs ?? MAX_IDLE_SESSION_DIRS
+    const activeDirs = opts?.activeDirs ?? new Set(Array.from(workers.values()).map((w) => w.cwd))
+    const reapSession =
+      opts?.reapSession ??
+      ((name: string) => sessionIsolation.reapSession(name, { removeWorkspace: false }))
 
-    const activeDirs = new Set(Array.from(workers.values()).map((w) => w.cwd))
+    const keepSafe = keepSessionId.replace(/[^a-zA-Z0-9._-]/g, "_") || "default"
+    const names = yield* fsSvc
+      .readDirectory(workspaceRoot)
+      .pipe(Effect.orElseSucceed(() => [] as Array<string>))
+
+    const entries: Array<{ readonly name: string; readonly full: string; readonly mtimeMs: number }> = []
+    for (const name of names) {
+      if (name === keepSafe || name.startsWith(".oa-trash-")) continue
+      const full = pathSvc.join(workspaceRoot, name)
+      const stOpt = yield* fsSvc.stat(full).pipe(Effect.option)
+      if (Option.isNone(stOpt) || stOpt.value.type !== "Directory") continue
+      const mtimeMs = Option.isSome(stOpt.value.mtime) ? stOpt.value.mtime.value.getTime() : 0
+      entries.push({ name, full, mtimeMs })
+    }
+    entries.sort((a, b) => b.mtimeMs - a.mtimeMs)
+
+    const pruned: Array<string> = []
     let kept = 1 // include keepSessionId
     for (const entry of entries) {
       if (activeDirs.has(entry.full)) {
         kept += 1
         continue
       }
-      if (kept >= MAX_IDLE_SESSION_DIRS) {
-        sessionIsolation.reapSession(entry.name, { removeWorkspace: false })
-        // Rename out of the way in <1ms and delete asynchronously so Turn 1 never stalls
-        // synchronously removing 27k+ files from old session workspaces.
-        const trashPath = path.join(
-          WORKSPACE_ROOT,
+      if (kept >= maxIdleDirs) {
+        reapSession(entry.name)
+        const trashPath = pathSvc.join(
+          workspaceRoot,
           `.oa-trash-${Date.now()}-${randomBytes(4).toString("hex")}`
         )
-        try {
-          fs.renameSync(entry.full, trashPath)
-          void fs.promises.rm(trashPath, { recursive: true, force: true }).catch((err) => { recordNonFatalError("bridge-git-hydration", err) })
-        } catch {
-          void fs.promises.rm(entry.full, { recursive: true, force: true }).catch((err) => { recordNonFatalError("bridge-git-hydration", err) })
-        }
+        const renamed = yield* fsSvc.rename(entry.full, trashPath).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false)
+        )
+        yield* fsSvc
+          .remove(renamed ? trashPath : entry.full, { recursive: true, force: true })
+          .pipe(
+            Effect.catch((err) => Effect.sync(() => recordNonFatalError("bridge-git-hydration", err)))
+          )
+        pruned.push(entry.name)
       } else {
         kept += 1
       }
     }
-  } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
+    return pruned
+  })
+
+export const pruneOldWorkspaces = (keepSessionId: string) => {
+  Effect.runFork(
+    pruneOldWorkspacesEffect(keepSessionId).pipe(Effect.provide(NodePersistenceLayer))
+  )
 }
 
 export const resolveSessionCwd = (
@@ -368,9 +433,11 @@ export const resolveSessionCwd = (
     cwd: sessionRoot,
     ...(accountId && accountId.trim().length > 0 ? { accountId: accountId.trim() } : {})
   })
-  if (target !== sessionRoot && !fs.existsSync(target)) {
-    fs.mkdirSync(target, { recursive: true, mode: 0o700 })
-    chownSessionTree(iso, target)
+  if (target !== sessionRoot) {
+    const created = fs.mkdirSync(target, { recursive: true, mode: 0o700 })
+    if (created) {
+      chownSessionTree(iso, target)
+    }
   }
   return target
 }
@@ -396,48 +463,97 @@ export const configureRepoIdentity = async (
   })
 }
 
-export const willSeedCachedCoaxBin = (cachedDir: string | undefined, targetDir: string): boolean => {
-  if (!cachedDir) return false
-  const srcBin = path.join(cachedDir, "coax", "bin")
-  const dstCoax = path.join(targetDir, "coax")
-  const dstBin = path.join(dstCoax, "bin")
-  return (
-    fs.existsSync(path.join(srcBin, "coax")) &&
-    fs.existsSync(dstCoax) &&
-    !fs.existsSync(path.join(dstBin, "coax"))
+export const willSeedCachedCoaxBinEffect = (
+  cachedDir: string | undefined,
+  targetDir: string
+): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    if (!cachedDir) return false
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const srcBin = pathSvc.join(cachedDir, "coax", "bin")
+    const dstCoax = pathSvc.join(targetDir, "coax")
+    const dstBin = pathSvc.join(dstCoax, "bin")
+    const hasSrc = yield* fsSvc
+      .exists(pathSvc.join(srcBin, "coax"))
+      .pipe(Effect.orElseSucceed(() => false))
+    if (!hasSrc) return false
+    const hasDstCoax = yield* fsSvc.exists(dstCoax).pipe(Effect.orElseSucceed(() => false))
+    if (!hasDstCoax) return false
+    const hasDstBin = yield* fsSvc
+      .exists(pathSvc.join(dstBin, "coax"))
+      .pipe(Effect.orElseSucceed(() => false))
+    return !hasDstBin
+  })
+
+export const willSeedCachedCoaxBin = (
+  cachedDir: string | undefined,
+  targetDir: string
+): Promise<boolean> =>
+  Effect.runPromise(
+    willSeedCachedCoaxBinEffect(cachedDir, targetDir).pipe(Effect.provide(NodePersistenceLayer))
   )
-}
+
+export const seedCachedCoaxBinEffect = (
+  cachedDir: string | undefined,
+  targetDir: string,
+  iso?: SessionIsolationContext
+): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    if (!(yield* willSeedCachedCoaxBinEffect(cachedDir, targetDir))) return false
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const srcBin = pathSvc.join(cachedDir!, "coax", "bin")
+    const dstBin = pathSvc.join(targetDir, "coax", "bin")
+    const seeded = yield* Effect.gen(function*() {
+      // Symlink individual entries inside a real coax/bin directory so executing
+      // ./coax/bin/coax reads directly from the read-only image lowerdir (0 bytes
+      // of tmpfs RAM copy-up) while allowing atomic rebuilds inside targetDir.
+      yield* fsSvc.makeDirectory(dstBin, { recursive: true })
+      const entries = yield* fsSvc.readDirectory(srcBin)
+      for (const name of entries) {
+        const srcPath = pathSvc.join(srcBin, name)
+        const dstPath = pathSvc.join(dstBin, name)
+        if (yield* fsSvc.exists(dstPath).pipe(Effect.orElseSucceed(() => false))) continue
+        yield* Effect.tryPromise(async () => {
+          try {
+            await fsp.symlink(srcPath, dstPath)
+          } catch {
+            await fsp.cp(srcPath, dstPath, { recursive: true })
+          }
+        })
+      }
+      chownSessionTree(iso, dstBin)
+      return true
+    }).pipe(Effect.orElseSucceed(() => false))
+    return seeded
+  })
 
 export const seedCachedCoaxBin = (
   cachedDir: string | undefined,
   targetDir: string,
   iso?: SessionIsolationContext
-): boolean => {
-  if (!willSeedCachedCoaxBin(cachedDir, targetDir)) return false
-  const srcBin = path.join(cachedDir!, "coax", "bin")
-  const dstBin = path.join(targetDir, "coax", "bin")
-  try {
-    // Symlink individual entries inside a real coax/bin directory so executing
-    // ./coax/bin/coax reads directly from the read-only image lowerdir (0 bytes
-    // of tmpfs RAM copy-up) while allowing atomic rebuilds inside targetDir.
-    fs.mkdirSync(dstBin, { recursive: true })
-    for (const entry of fs.readdirSync(srcBin, { withFileTypes: true })) {
-      const srcPath = path.join(srcBin, entry.name)
-      const dstPath = path.join(dstBin, entry.name)
-      if (fs.existsSync(dstPath)) continue
-      try {
-        fs.symlinkSync(srcPath, dstPath)
-      } catch {
-        fs.cpSync(srcPath, dstPath, { recursive: true })
-      }
-    }
-    chownSessionTree(iso, dstBin)
-    return true
-  } catch {
-    // non-fatal; agent can still run ./coax/build.sh with installed C/C++ toolchain
-    return false
-  }
-}
+): Promise<boolean> =>
+  Effect.runPromise(
+    seedCachedCoaxBinEffect(cachedDir, targetDir, iso).pipe(Effect.provide(NodePersistenceLayer))
+  )
+
+/**
+ * Effect-native check for whether refreshing a warm cached repo from GitHub should block
+ * hydration synchronously before starting the turn.
+ */
+export const shouldSyncCachedRepoEffect = (
+  cachedDir: string,
+  targetRef: string
+): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const ref = targetRef.trim()
+    if (ref.length === 0 || ref === "main") return false
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const localHead = pathSvc.join(cachedDir, ".git", "refs", "heads", ref)
+    return !(yield* fsSvc.exists(localHead).pipe(Effect.orElseSucceed(() => false)))
+  })
 
 /**
  * Whether refreshing a warm cached repo from GitHub should block hydration
@@ -511,110 +627,157 @@ export const refreshCachedRepo = async (
   }
 }
 
-export const hydrateFromCachedRepoZeroCopy = async (
+class ZeroCopyHydrationError extends Data.TaggedError("ZeroCopyHydrationError")<{
+  readonly message: string
+}> {}
+
+export const hydrateFromCachedRepoZeroCopyEffect = (
+  cachedDir: string,
+  targetDir: string,
+  targetRef: string,
+  remoteUrl: string,
+  env: NodeJS.ProcessEnv,
+  iso?: SessionIsolationContext,
+  execGit: typeof runExec = runExec
+): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const objectsDir = pathSvc.resolve(cachedDir, ".git", "objects")
+    if (!(yield* fsSvc.exists(objectsDir).pipe(Effect.orElseSucceed(() => false)))) return false
+
+    let branch = targetRef || "main"
+    let shaRes = yield* Effect.promise(() =>
+      execGit("git", ["-C", cachedDir, "rev-parse", "--verify", `refs/heads/${branch}`], {
+        timeoutMs: 5_000,
+        env
+      })
+    )
+    if (!shaRes.ok) {
+      shaRes = yield* Effect.promise(() =>
+        execGit("git", ["-C", cachedDir, "rev-parse", "--verify", `refs/remotes/origin/${branch}`], {
+          timeoutMs: 5_000,
+          env
+        })
+      )
+    }
+    if (!shaRes.ok) {
+      const headBranch = yield* Effect.promise(() =>
+        execGit("git", ["-C", cachedDir, "symbolic-ref", "--short", "HEAD"], {
+          timeoutMs: 5_000,
+          env
+        })
+      )
+      if (headBranch.ok && headBranch.stdout.trim().length > 0) {
+        branch = headBranch.stdout.trim()
+      }
+      shaRes = yield* Effect.promise(() =>
+        execGit("git", ["-C", cachedDir, "rev-parse", "--verify", "HEAD"], {
+          timeoutMs: 5_000,
+          env
+        })
+      )
+    }
+    const sha = shaRes.ok ? shaRes.stdout.trim() : ""
+    if (!/^[0-9a-f]{40}$/i.test(sha)) return false
+
+    const sessionExec = { env, uid: iso?.uid, gid: iso?.gid }
+    return yield* Effect.gen(function*() {
+      yield* fsSvc.makeDirectory(targetDir, { recursive: true })
+      chownSessionPath(iso, targetDir)
+      const initRes = yield* Effect.promise(() =>
+        execGit("git", ["init", "-q", "-b", branch, targetDir], {
+          timeoutMs: 10_000,
+          ...sessionExec
+        })
+      )
+      if (!initRes.ok) return yield* Effect.fail(new ZeroCopyHydrationError({ message: "git init failed" }))
+
+      const infoDir = pathSvc.join(targetDir, ".git", "objects", "info")
+      yield* fsSvc.makeDirectory(infoDir, { recursive: true })
+      const altPath = pathSvc.join(infoDir, "alternates")
+      yield* fsSvc.writeFileString(altPath, `${objectsDir}\n`)
+      chownSessionPath(iso, infoDir)
+      chownSessionPath(iso, altPath)
+
+      const cachedShallow = pathSvc.join(cachedDir, ".git", "shallow")
+      if (yield* fsSvc.exists(cachedShallow).pipe(Effect.orElseSucceed(() => false))) {
+        const targetShallow = pathSvc.join(targetDir, ".git", "shallow")
+        const shallowBytes = yield* fsSvc.readFile(cachedShallow)
+        yield* fsSvc.writeFile(targetShallow, shallowBytes)
+        chownSessionPath(iso, targetShallow)
+      }
+
+      const r1 = yield* Effect.promise(() =>
+        execGit("git", ["-C", targetDir, "remote", "add", "origin", remoteUrl], {
+          timeoutMs: 5_000,
+          ...sessionExec
+        })
+      )
+      const r2 = yield* Effect.promise(() =>
+        execGit("git", ["-C", targetDir, "config", `branch.${branch}.remote`, "origin"], {
+          timeoutMs: 5_000,
+          ...sessionExec
+        })
+      )
+      const r3 = yield* Effect.promise(() =>
+        execGit(
+          "git",
+          ["-C", targetDir, "config", `branch.${branch}.merge`, `refs/heads/${branch}`],
+          { timeoutMs: 5_000, ...sessionExec }
+        )
+      )
+      const [r4, r5] = yield* Effect.promise(() =>
+        Promise.all([
+          execGit("git", ["-C", targetDir, "update-ref", `refs/heads/${branch}`, sha], {
+            timeoutMs: 5_000,
+            ...sessionExec
+          }),
+          execGit("git", ["-C", targetDir, "update-ref", `refs/remotes/origin/${branch}`, sha], {
+            timeoutMs: 5_000,
+            ...sessionExec
+          })
+        ])
+      )
+      if (!r1.ok || !r2.ok || !r3.ok || !r4.ok || !r5.ok) {
+        return yield* Effect.fail(new ZeroCopyHydrationError({ message: "git ref/remote setup failed" }))
+      }
+
+      const checkoutRes = yield* Effect.promise(() =>
+        execGit("git", ["-C", targetDir, "checkout", "-q", "-f", branch], {
+          timeoutMs: 30_000,
+          ...sessionExec
+        })
+      )
+      if (!checkoutRes.ok) {
+        return yield* Effect.fail(
+          new ZeroCopyHydrationError({ message: `git checkout failed: ${checkoutRes.stderr}` })
+        )
+      }
+      return true
+    }).pipe(
+      Effect.catch(() =>
+        fsSvc.remove(targetDir, { recursive: true, force: true }).pipe(
+          Effect.catch((err) => Effect.sync(() => recordNonFatalError("bridge-git-hydration", err))),
+          Effect.as(false)
+        )
+      )
+    )
+  })
+
+export const hydrateFromCachedRepoZeroCopy = (
   cachedDir: string,
   targetDir: string,
   targetRef: string,
   remoteUrl: string,
   env: NodeJS.ProcessEnv,
   iso?: SessionIsolationContext
-): Promise<boolean> => {
-  const objectsDir = path.resolve(cachedDir, ".git", "objects")
-  if (!fs.existsSync(objectsDir)) return false
-
-  let branch = targetRef || "main"
-  let shaRes = await runExec(
-    "git",
-    ["-C", cachedDir, "rev-parse", "--verify", `refs/heads/${branch}`],
-    { timeoutMs: 5_000, env }
+): Promise<boolean> =>
+  Effect.runPromise(
+    hydrateFromCachedRepoZeroCopyEffect(cachedDir, targetDir, targetRef, remoteUrl, env, iso).pipe(
+      Effect.provide(NodePersistenceLayer)
+    )
   )
-  if (!shaRes.ok) {
-    shaRes = await runExec(
-      "git",
-      ["-C", cachedDir, "rev-parse", "--verify", `refs/remotes/origin/${branch}`],
-      { timeoutMs: 5_000, env }
-    )
-  }
-  if (!shaRes.ok) {
-    const headBranch = await runExec("git", ["-C", cachedDir, "symbolic-ref", "--short", "HEAD"], {
-      timeoutMs: 5_000,
-      env
-    })
-    if (headBranch.ok && headBranch.stdout.trim().length > 0) {
-      branch = headBranch.stdout.trim()
-    }
-    shaRes = await runExec("git", ["-C", cachedDir, "rev-parse", "--verify", "HEAD"], {
-      timeoutMs: 5_000,
-      env
-    })
-  }
-  const sha = shaRes.ok ? shaRes.stdout.trim() : ""
-  if (!/^[0-9a-f]{40}$/i.test(sha)) return false
-
-  const sessionExec = { env, uid: iso?.uid, gid: iso?.gid }
-  try {
-    fs.mkdirSync(targetDir, { recursive: true })
-    chownSessionPath(iso, targetDir)
-    const initRes = await runExec("git", ["init", "-q", "-b", branch, targetDir], {
-      timeoutMs: 10_000,
-      ...sessionExec
-    })
-    if (!initRes.ok) throw new Error("git init failed")
-
-    const infoDir = path.join(targetDir, ".git", "objects", "info")
-    fs.mkdirSync(infoDir, { recursive: true })
-    const altPath = path.join(infoDir, "alternates")
-    fs.writeFileSync(altPath, `${objectsDir}\n`, "utf8")
-    chownSessionPath(iso, infoDir)
-    chownSessionPath(iso, altPath)
-
-    const cachedShallow = path.join(cachedDir, ".git", "shallow")
-    if (fs.existsSync(cachedShallow)) {
-      const targetShallow = path.join(targetDir, ".git", "shallow")
-      fs.copyFileSync(cachedShallow, targetShallow)
-      chownSessionPath(iso, targetShallow)
-    }
-
-    const r1 = await runExec("git", ["-C", targetDir, "remote", "add", "origin", remoteUrl], {
-      timeoutMs: 5_000,
-      ...sessionExec
-    })
-    const r2 = await runExec("git", ["-C", targetDir, "config", `branch.${branch}.remote`, "origin"], {
-      timeoutMs: 5_000,
-      ...sessionExec
-    })
-    const r3 = await runExec(
-      "git",
-      ["-C", targetDir, "config", `branch.${branch}.merge`, `refs/heads/${branch}`],
-      { timeoutMs: 5_000, ...sessionExec }
-    )
-    const [r4, r5] = await Promise.all([
-      runExec("git", ["-C", targetDir, "update-ref", `refs/heads/${branch}`, sha], {
-        timeoutMs: 5_000,
-        ...sessionExec
-      }),
-      runExec("git", ["-C", targetDir, "update-ref", `refs/remotes/origin/${branch}`, sha], {
-        timeoutMs: 5_000,
-        ...sessionExec
-      })
-    ])
-    if (!r1.ok || !r2.ok || !r3.ok || !r4.ok || !r5.ok) {
-      throw new Error("git ref/remote setup failed")
-    }
-
-    const checkoutRes = await runExec("git", ["-C", targetDir, "checkout", "-q", "-f", branch], {
-      timeoutMs: 30_000,
-      ...sessionExec
-    })
-    if (!checkoutRes.ok) throw new Error(`git checkout failed: ${checkoutRes.stderr}`)
-    return true
-  } catch {
-    try {
-      fs.rmSync(targetDir, { recursive: true, force: true })
-    } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
-    return false
-  }
-}
 
 export const hydrateSingleRepo = async (
   sessionId: string,
@@ -623,103 +786,119 @@ export const hydrateSingleRepo = async (
   cacheMap: Map<string, string>,
   auth?: GitAuthPayload,
   onStage?: (stage: "cloning" | "syncing" | "seeding") => void
-): Promise<boolean> => {
-  const iso = sessionIsolation.getSession(sessionId)
-  const targetDir = path.join(sessionCwd, repo.dir)
-  const env = sessionGitEnv(sessionId, auth)
-  const sessionExec = { env, uid: iso?.uid, gid: iso?.gid }
-  const cachedDir = cacheMap.get(repo.slug.toLowerCase())
-  if (fs.existsSync(path.join(targetDir, ".git"))) {
-    await configureRepoIdentity(targetDir, auth, env, iso)
-    if (willSeedCachedCoaxBin(cachedDir, targetDir)) {
-      onStage?.("seeding")
-      seedCachedCoaxBin(cachedDir, targetDir, iso)
-    }
-    return true
-  }
-  const remoteUrl = `https://github.com/${repo.slug}.git`
+): Promise<boolean> =>
+  Effect.runPromise(
+    Effect.gen(function*() {
+      const fsSvc = yield* FileSystem.FileSystem
+      const pathSvc = yield* Path.Path
+      const iso = sessionIsolation.getSession(sessionId)
+      const targetDir = pathSvc.join(sessionCwd, repo.dir)
+      const env = sessionGitEnv(sessionId, auth)
+      const sessionExec = { env, uid: iso?.uid, gid: iso?.gid }
+      const cachedDir = cacheMap.get(repo.slug.toLowerCase())
+      if (yield* fsSvc.exists(pathSvc.join(targetDir, ".git")).pipe(Effect.orElseSucceed(() => false))) {
+        yield* Effect.promise(() => configureRepoIdentity(targetDir, auth, env, iso))
+        if (yield* willSeedCachedCoaxBinEffect(cachedDir, targetDir)) {
+          onStage?.("seeding")
+          yield* seedCachedCoaxBinEffect(cachedDir, targetDir, iso)
+        }
+        return true
+      }
+      const remoteUrl = `https://github.com/${repo.slug}.git`
 
-  if (cachedDir && fs.existsSync(path.join(cachedDir, ".git"))) {
-    const targetRef = repo.ref || "main"
-    // Never block a turn waiting on `git fetch` when the warm cache already has
-    // the repo/branch on disk: refresh in the background and hydrate immediately.
-    // Only block synchronously for an explicit non-default ref missing from cache.
-    if (auth || targetRef !== "main") {
-      if (shouldSyncCachedRepoSynchronously(cachedDir, targetRef)) {
-        onStage?.("syncing")
-        await refreshCachedRepo(cachedDir, repo.slug, targetRef, env)
-      } else {
-        void refreshCachedRepo(cachedDir, repo.slug, targetRef, env).catch((err) => { recordNonFatalError("bridge-git-hydration", err) })
-      }
-    }
-    onStage?.("cloning")
-    let hydrated = await hydrateFromCachedRepoZeroCopy(
-      cachedDir,
-      targetDir,
-      targetRef,
-      remoteUrl,
-      env,
-      iso
-    )
-    if (!hydrated) {
-      const cloneArgs = ["clone", "--local", "--shared", "--quiet"]
-      if (targetRef.length > 0) {
-        cloneArgs.push("--branch", targetRef)
-      }
-      cloneArgs.push(cachedDir, targetDir)
-      let cloned = await runExec("git", cloneArgs, { timeoutMs: 30_000, ...sessionExec })
-      if (!cloned.ok && targetRef.length > 0) {
-        cloned = await runExec(
-          "git",
-          ["clone", "--local", "--shared", "--quiet", cachedDir, targetDir],
-          { timeoutMs: 30_000, ...sessionExec }
+      if (
+        cachedDir &&
+        (yield* fsSvc.exists(pathSvc.join(cachedDir, ".git")).pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        const targetRef = repo.ref || "main"
+        // Never block a turn waiting on `git fetch` when the warm cache already has
+        // the repo/branch on disk: refresh in the background and hydrate immediately.
+        // Only block synchronously for an explicit non-default ref missing from cache.
+        if (auth || targetRef !== "main") {
+          if (yield* shouldSyncCachedRepoEffect(cachedDir, targetRef)) {
+            onStage?.("syncing")
+            yield* Effect.promise(() => refreshCachedRepo(cachedDir, repo.slug, targetRef, env))
+          } else {
+            void refreshCachedRepo(cachedDir, repo.slug, targetRef, env).catch((err) => {
+              recordNonFatalError("bridge-git-hydration", err)
+            })
+          }
+        }
+        onStage?.("cloning")
+        let hydrated = yield* hydrateFromCachedRepoZeroCopyEffect(
+          cachedDir,
+          targetDir,
+          targetRef,
+          remoteUrl,
+          env,
+          iso
         )
+        if (!hydrated) {
+          const cloneArgs = ["clone", "--local", "--shared", "--quiet"]
+          if (targetRef.length > 0) {
+            cloneArgs.push("--branch", targetRef)
+          }
+          cloneArgs.push(cachedDir, targetDir)
+          let cloned = yield* Effect.promise(() =>
+            runExec("git", cloneArgs, { timeoutMs: 30_000, ...sessionExec })
+          )
+          if (!cloned.ok && targetRef.length > 0) {
+            cloned = yield* Effect.promise(() =>
+              runExec("git", ["clone", "--local", "--shared", "--quiet", cachedDir, targetDir], {
+                timeoutMs: 30_000,
+                ...sessionExec
+              })
+            )
+          }
+          if (cloned.ok) {
+            yield* Effect.promise(() =>
+              runExec("git", ["-C", targetDir, "remote", "set-url", "origin", remoteUrl], {
+                timeoutMs: 5_000,
+                ...sessionExec
+              })
+            )
+            hydrated = true
+          }
+        }
+        if (hydrated) {
+          yield* Effect.promise(() => configureRepoIdentity(targetDir, auth, env, iso))
+          if (yield* willSeedCachedCoaxBinEffect(cachedDir, targetDir)) {
+            onStage?.("seeding")
+            yield* seedCachedCoaxBinEffect(cachedDir, targetDir, iso)
+          }
+          return true
+        }
       }
-      if (cloned.ok) {
-        await runExec("git", ["-C", targetDir, "remote", "set-url", "origin", remoteUrl], {
-          timeoutMs: 5_000,
-          ...sessionExec
-        })
-        hydrated = true
-      }
-    }
-    if (hydrated) {
-      await configureRepoIdentity(targetDir, auth, env, iso)
-      if (willSeedCachedCoaxBin(cachedDir, targetDir)) {
-        onStage?.("seeding")
-        seedCachedCoaxBin(cachedDir, targetDir, iso)
-      }
-      return true
-    }
-  }
 
-  // On-demand shallow clone from GitHub for any user-specified repository not in warm cache.
-  onStage?.("syncing")
-  const args = ["clone", "--depth=1", "--single-branch", "--quiet"]
-  if (repo.ref && repo.ref.length > 0) {
-    args.push("--branch", repo.ref)
-  }
-  args.push(remoteUrl, targetDir)
-  const res = await runExec("git", args, { timeoutMs: 60_000, ...sessionExec })
-  if (res.ok) {
-    await configureRepoIdentity(targetDir, auth, env, iso)
-    return true
-  }
+      // On-demand shallow clone from GitHub for any user-specified repository not in warm cache.
+      onStage?.("syncing")
+      const args = ["clone", "--depth=1", "--single-branch", "--quiet"]
+      if (repo.ref && repo.ref.length > 0) {
+        args.push("--branch", repo.ref)
+      }
+      args.push(remoteUrl, targetDir)
+      const res = yield* Effect.promise(() => runExec("git", args, { timeoutMs: 60_000, ...sessionExec }))
+      if (res.ok) {
+        yield* Effect.promise(() => configureRepoIdentity(targetDir, auth, env, iso))
+        return true
+      }
 
-  // Fallback without --branch in case default branch is not `main` (e.g. `master`).
-  if (repo.ref === "main") {
-    const retry = await runExec(
-      "git",
-      ["clone", "--depth=1", "--single-branch", "--quiet", remoteUrl, targetDir],
-      { timeoutMs: 60_000, ...sessionExec }
-    )
-    if (retry.ok) {
-      await configureRepoIdentity(targetDir, auth, env, iso)
-    }
-    return retry.ok
-  }
-  return false
-}
+      // Fallback without --branch in case default branch is not `main` (e.g. `master`).
+      if (repo.ref === "main") {
+        const retry = yield* Effect.promise(() =>
+          runExec("git", ["clone", "--depth=1", "--single-branch", "--quiet", remoteUrl, targetDir], {
+            timeoutMs: 60_000,
+            ...sessionExec
+          })
+        )
+        if (retry.ok) {
+          yield* Effect.promise(() => configureRepoIdentity(targetDir, auth, env, iso))
+        }
+        return retry.ok
+      }
+      return false
+    }).pipe(Effect.provide(NodePersistenceLayer))
+  )
 
 export const resolveDesktopHostInSummaries = (
   summaries: ReadonlyArray<ConvexDesktopHostSummary>,
@@ -856,6 +1035,58 @@ export const fetchLiveDesktopHosts = async (
   }
 }
 
+export const writeWorkspaceManifestEffect = (
+  sessionCwd: string,
+  repos: ReadonlyArray<RepoSpec>,
+  env: NodeJS.ProcessEnv,
+  desktopHosts?: ReadonlyArray<ConnectedDesktopSummary>,
+  manifestOpts?: WorkspaceManifestOptions,
+  iso?: SessionIsolationContext,
+  execGit: typeof runExec = runExec
+): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const summaries: Array<HydratedRepoSummary> = []
+    for (const repo of repos) {
+      const dirPath = pathSvc.join(sessionCwd, repo.dir)
+      if (!(yield* fsSvc.exists(pathSvc.join(dirPath, ".git")).pipe(Effect.orElseSucceed(() => false)))) {
+        continue
+      }
+      const [branchRes, headRes] = yield* Effect.promise(() =>
+        Promise.all([
+          execGit("git", ["-C", dirPath, "rev-parse", "--abbrev-ref", "HEAD"], {
+            timeoutMs: 5_000,
+            env,
+            uid: iso?.uid,
+            gid: iso?.gid
+          }),
+          execGit("git", ["-C", dirPath, "log", "-1", "--format=%h %s"], {
+            timeoutMs: 5_000,
+            env,
+            uid: iso?.uid,
+            gid: iso?.gid
+          })
+        ])
+      )
+      summaries.push({
+        dir: repo.dir,
+        slug: repo.slug,
+        branch: branchRes.ok ? branchRes.stdout.trim() : repo.ref || "main",
+        head: headRes.ok ? headRes.stdout.trim().slice(0, 100) : ""
+      })
+    }
+    const manifestPath = pathSvc.join(sessionCwd, "AGENTS.md")
+    const content = formatWorkspaceManifest(sessionCwd, summaries, desktopHosts, manifestOpts)
+    if (content.length > 0) {
+      yield* fsSvc.writeFileString(manifestPath, content).pipe(
+        Effect.tap(() => Effect.sync(() => chownSessionPath(iso, manifestPath, 0o600))),
+        Effect.catch((err) => Effect.sync(() => recordNonFatalError("bridge-git-hydration", err)))
+      )
+    }
+    return content
+  })
+
 export const writeWorkspaceManifest = async (
   sessionCwd: string,
   repos: ReadonlyArray<RepoSpec>,
@@ -864,39 +1095,11 @@ export const writeWorkspaceManifest = async (
   manifestOpts?: WorkspaceManifestOptions,
   iso?: SessionIsolationContext
 ) => {
-  const summaries: Array<HydratedRepoSummary> = []
-  for (const repo of repos) {
-    const dirPath = path.join(sessionCwd, repo.dir)
-    if (!fs.existsSync(path.join(dirPath, ".git"))) continue
-    const [branchRes, headRes] = await Promise.all([
-      runExec("git", ["-C", dirPath, "rev-parse", "--abbrev-ref", "HEAD"], {
-        timeoutMs: 5_000,
-        env,
-        uid: iso?.uid,
-        gid: iso?.gid
-      }),
-      runExec("git", ["-C", dirPath, "log", "-1", "--format=%h %s"], {
-        timeoutMs: 5_000,
-        env,
-        uid: iso?.uid,
-        gid: iso?.gid
-      })
-    ])
-    summaries.push({
-      dir: repo.dir,
-      slug: repo.slug,
-      branch: branchRes.ok ? branchRes.stdout.trim() : repo.ref || "main",
-      head: headRes.ok ? headRes.stdout.trim().slice(0, 100) : ""
-    })
-  }
-  const manifestPath = path.join(sessionCwd, "AGENTS.md")
-  const content = formatWorkspaceManifest(sessionCwd, summaries, desktopHosts, manifestOpts)
-  if (content.length > 0) {
-    try {
-      fs.writeFileSync(manifestPath, content, { encoding: "utf8", mode: 0o600 })
-      chownSessionPath(iso, manifestPath, 0o600)
-    } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
-  }
+  await Effect.runPromise(
+    writeWorkspaceManifestEffect(sessionCwd, repos, env, desktopHosts, manifestOpts, iso).pipe(
+      Effect.provide(NodePersistenceLayer)
+    )
+  )
 }
 
 let preHydrateMemoryReclaimFn:
@@ -926,10 +1129,32 @@ export const prepareSessionRepos = async (
   if (gitAuth) {
     writeSessionGitAuth(live.sessionId, gitAuth)
   }
+  const hasGitDir = (dir: string): Promise<boolean> =>
+    Effect.runPromise(
+      Effect.gen(function*() {
+        const fsSvc = yield* FileSystem.FileSystem
+        const pathSvc = yield* Path.Path
+        return yield* fsSvc
+          .exists(pathSvc.join(live.cwd, dir, ".git"))
+          .pipe(Effect.orElseSucceed(() => false))
+      }).pipe(Effect.provide(NodePersistenceLayer))
+    )
+
+  const listHydratedDirs = async (): Promise<ReadonlyArray<string>> => {
+    const ready: Array<string> = []
+    for (const r of repos) {
+      if (await hasGitDir(r.dir)) ready.push(r.dir)
+    }
+    return ready
+  }
+
   const iso = sessionIsolation.getSession(live.sessionId)
-  const missing = repos.filter(
-    (r) => !live.hydratedDirs.has(r.dir) && !fs.existsSync(path.join(live.cwd, r.dir, ".git"))
-  )
+  const missing: Array<RepoSpec> = []
+  for (const r of repos) {
+    if (!live.hydratedDirs.has(r.dir) && !(await hasGitDir(r.dir))) {
+      missing.push(r)
+    }
+  }
   const shouldRunSetup =
     typeof setupCommand === "string" && setupCommand.trim().length > 0 && !live.setupRan
 
@@ -938,19 +1163,27 @@ export const prepareSessionRepos = async (
 
   // Refresh git author identity on already-hydrated repos only when identity changed.
   if (gitAuth && missing.length === 0 && nextAuthSig !== live.gitAuthSig) {
+    const existingDirs = await listHydratedDirs()
     await Promise.all(
-      repos
-        .filter((r) => fs.existsSync(path.join(live.cwd, r.dir, ".git")))
-        .map((r) => configureRepoIdentity(path.join(live.cwd, r.dir), gitAuth, env, iso))
+      existingDirs.map((d) => configureRepoIdentity(path.join(live.cwd, d), gitAuth, env, iso))
     )
     live.gitAuthSig = nextAuthSig
   }
 
   if (missing.length === 0 && !shouldRunSetup) {
-    if (!opts?.skipManifest && repos.length > 0 && !fs.existsSync(path.join(live.cwd, "AGENTS.md"))) {
+    const hasManifest = await Effect.runPromise(
+      Effect.gen(function*() {
+        const fsSvc = yield* FileSystem.FileSystem
+        const pathSvc = yield* Path.Path
+        return yield* fsSvc
+          .exists(pathSvc.join(live.cwd, "AGENTS.md"))
+          .pipe(Effect.orElseSucceed(() => false))
+      }).pipe(Effect.provide(NodePersistenceLayer))
+    )
+    if (!opts?.skipManifest && repos.length > 0 && !hasManifest) {
       await writeWorkspaceManifest(live.cwd, repos, env, undefined, undefined, iso)
     }
-    return repos.map((r) => r.dir).filter((d) => fs.existsSync(path.join(live.cwd, d, ".git")))
+    return await listHydratedDirs()
   }
 
   const work = (async () => {
@@ -1039,7 +1272,7 @@ export const prepareSessionRepos = async (
           gid: iso?.gid
         })
       }
-      return repos.map((r) => r.dir).filter((d) => fs.existsSync(path.join(live.cwd, d, ".git")))
+      return await listHydratedDirs()
     } finally {
       releaseSlot()
     }

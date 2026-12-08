@@ -1,9 +1,11 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript standalone desktop-host-bridge module: acp-runtimes, #14322).
-import { execFileSync } from "node:child_process"
+import { execFile } from "node:child_process"
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
 import { inflateRawSync } from "node:zlib"
 import { errCode, isObj } from "./bridge-types.ts"
 import type { AccessSyncFn, ExistsSyncFn, StatSyncFn } from "./cli-and-chats.ts"
@@ -99,7 +101,17 @@ const resolveSafeDesktopExtractPath = (baseDir: string, relPath: string): string
   return targetResolved
 }
 
-const extractDesktopZipSafely = (zipBuf: Buffer, destDir: string): void => {
+const execFileAsync = promisify(execFile)
+
+const isFileAsync = async (targetPath: string): Promise<boolean> => {
+  try {
+    return (await fsp.stat(targetPath)).isFile()
+  } catch {
+    return false
+  }
+}
+
+const extractDesktopZipSafely = async (zipBuf: Buffer, destDir: string): Promise<void> => {
   const minEocd = 22
   const maxSearch = Math.min(zipBuf.length, 65_557)
   let eocdOffset = -1
@@ -153,7 +165,7 @@ const extractDesktopZipSafely = (zipBuf: Buffer, destDir: string): void => {
           code: "unsafe_archive_path"
         })
       }
-      fs.mkdirSync(dirPath, { recursive: true })
+      await fsp.mkdir(dirPath, { recursive: true })
       continue
     }
     const targetPath = resolveSafeDesktopExtractPath(destDir, cleanName)
@@ -177,13 +189,13 @@ const extractDesktopZipSafely = (zipBuf: Buffer, destDir: string): void => {
         code: "extraction_failed"
       })
     }
-    fs.mkdirSync(path.dirname(targetPath), { recursive: true })
-    fs.writeFileSync(targetPath, outBytes)
+    await fsp.mkdir(path.dirname(targetPath), { recursive: true })
+    await fsp.writeFile(targetPath, outBytes)
     if (process.platform !== "win32" && unixMode !== 0) {
       const perms = unixMode & 0o777
       if (perms !== 0) {
         try {
-          fs.chmodSync(targetPath, perms)
+          await fsp.chmod(targetPath, perms)
         } catch {
           // ignore
         }
@@ -233,7 +245,7 @@ export const probeLocalAcpRuntimes = (
   const env = probeOpts.env ?? process.env
   const homeDir = probeOpts.homeDir !== undefined ? String(probeOpts.homeDir) : os.homedir()
   const pathEnv = probeOpts.pathEnv !== undefined ? probeOpts.pathEnv : (env["PATH"] || "")
-  const existsFn: ExistsSyncFn = probeOpts.existsSync ?? ((p) => fs.existsSync(p))
+  const existsFn: ExistsSyncFn | undefined = probeOpts.existsSync
   const statFn: StatSyncFn = probeOpts.statSync ?? ((p) => fs.statSync(p))
   const accessFn: AccessSyncFn = probeOpts.accessSync ?? ((p, mode) => fs.accessSync(p, mode))
   const dirs = String(pathEnv || "")
@@ -249,7 +261,7 @@ export const probeLocalAcpRuntimes = (
     ]
     for (const c of candidates) {
       try {
-        if (!existsFn(c)) continue
+        if (existsFn && !existsFn(c)) continue
         const st = statFn(c)
         if (st && typeof st.isFile === "function" && !st.isFile()) continue
         if (typeof accessFn === "function") accessFn(c, fs.constants.X_OK)
@@ -264,6 +276,60 @@ export const probeLocalAcpRuntimes = (
   const discovered: Array<DiscoveredLocalAcpRuntime> = []
   for (const entry of ACP_KNOWN_LOCAL_BINARIES) {
     const foundPath = findExecutable(entry.command)
+    if (foundPath) {
+      discovered.push({
+        id: entry.id,
+        name: entry.name,
+        command: entry.command,
+        resolvedPath: foundPath,
+        args: [...entry.defaultArgs],
+        ...(entry.defaultEnv ? { env: { ...entry.defaultEnv } } : {}),
+        installed: true
+      })
+    }
+  }
+  return {
+    platform: detectDesktopAcpPlatformTarget(),
+    runtimes: discovered
+  }
+}
+
+export const probeLocalAcpRuntimesAsync = async (
+  probeOpts: ProbeLocalAcpRuntimesOptions = {}
+): Promise<{ readonly platform: string; readonly runtimes: ReadonlyArray<DiscoveredLocalAcpRuntime> }> => {
+  if (probeOpts.existsSync || probeOpts.statSync || probeOpts.accessSync) {
+    return probeLocalAcpRuntimes(probeOpts)
+  }
+  const env = probeOpts.env ?? process.env
+  const homeDir = probeOpts.homeDir !== undefined ? String(probeOpts.homeDir) : os.homedir()
+  const pathEnv = probeOpts.pathEnv !== undefined ? probeOpts.pathEnv : (env["PATH"] || "")
+  const dirs = String(pathEnv || "")
+    .split(path.delimiter)
+    .filter(Boolean)
+
+  const findExecutable = async (cmd: string): Promise<string | null> => {
+    const candidates = [
+      ...dirs.map((d) => path.join(d, cmd)),
+      ...(homeDir ? [path.join(homeDir, ".local", "bin", cmd)] : []),
+      `/opt/homebrew/bin/${cmd}`,
+      `/usr/local/bin/${cmd}`
+    ]
+    for (const c of candidates) {
+      try {
+        const st = await fsp.stat(c)
+        if (!st.isFile()) continue
+        await fsp.access(c, fs.constants.X_OK)
+        return c
+      } catch {
+        // continue
+      }
+    }
+    return null
+  }
+
+  const discovered: Array<DiscoveredLocalAcpRuntime> = []
+  for (const entry of ACP_KNOWN_LOCAL_BINARIES) {
+    const foundPath = await findExecutable(entry.command)
     if (foundPath) {
       discovered.push({
         id: entry.id,
@@ -389,7 +455,7 @@ export const installDesktopAcpDistribution = async (
       code: "unsafe_archive_path"
     })
   }
-  if (fs.existsSync(cachedExec) && fs.statSync(cachedExec).isFile()) {
+  if (await isFileAsync(cachedExec)) {
     return {
       ok: true,
       distributionKind: "binary",
@@ -402,13 +468,13 @@ export const installDesktopAcpDistribution = async (
     }
   }
 
-  fs.mkdirSync(resolvedRoot, { recursive: true })
+  await fsp.mkdir(resolvedRoot, { recursive: true })
   const stagingDir = path.join(
     resolvedRoot,
     `.staging-${agentId}-${randomBytes(6).toString("hex")}`
   )
   const extractDir = path.join(stagingDir, "extract")
-  fs.mkdirSync(extractDir, { recursive: true })
+  await fsp.mkdir(extractDir, { recursive: true })
 
   try {
     const res = await fetchImpl(archiveUrl, { method: "GET" })
@@ -446,14 +512,14 @@ export const installDesktopAcpDistribution = async (
 
     const fmt = detectDesktopArchiveFormat(archiveUrl)
     if (fmt === "zip") {
-      extractDesktopZipSafely(archiveBytes, extractDir)
+      await extractDesktopZipSafely(archiveBytes, extractDir)
     } else if (fmt === "tar.gz" || fmt === "tar.bz2") {
       const ext = fmt === "tar.bz2" ? ".tar.bz2" : ".tar.gz"
       const tmpArchive = path.join(stagingDir, `archive${ext}`)
-      fs.writeFileSync(tmpArchive, archiveBytes)
+      await fsp.writeFile(tmpArchive, archiveBytes)
       const listFlag = fmt === "tar.bz2" ? "-tjf" : "-tzf"
       const extractFlag = fmt === "tar.bz2" ? "-xjf" : "-xzf"
-      const listed = execFileSync("tar", [listFlag, tmpArchive], {
+      const { stdout: listed } = await execFileAsync("tar", [listFlag, tmpArchive], {
         encoding: "utf8",
         maxBuffer: 16 * 1024 * 1024
       })
@@ -473,7 +539,7 @@ export const installDesktopAcpDistribution = async (
           })
         }
       }
-      execFileSync("tar", [extractFlag, tmpArchive, "-C", extractDir], {
+      await execFileAsync("tar", [extractFlag, tmpArchive, "-C", extractDir], {
         maxBuffer: 16 * 1024 * 1024
       })
     } else {
@@ -483,31 +549,31 @@ export const installDesktopAcpDistribution = async (
           code: "unsafe_archive_path"
         })
       }
-      fs.mkdirSync(path.dirname(rawTarget), { recursive: true })
-      fs.writeFileSync(rawTarget, archiveBytes)
+      await fsp.mkdir(path.dirname(rawTarget), { recursive: true })
+      await fsp.writeFile(rawTarget, archiveBytes)
     }
 
     const stagedExec = resolveSafeDesktopExtractPath(extractDir, relativeCmd)
-    if (!stagedExec || !fs.existsSync(stagedExec) || !fs.statSync(stagedExec).isFile()) {
+    if (!stagedExec || !(await isFileAsync(stagedExec))) {
       throw Object.assign(
         new Error(`Extracted ACP archive did not contain expected binary "${relativeCmd}".`),
         { code: "extraction_failed" }
       )
     }
-    const realExtract = fs.realpathSync(extractDir)
-    const realExec = fs.realpathSync(stagedExec)
+    const realExtract = await fsp.realpath(extractDir)
+    const realExec = await fsp.realpath(stagedExec)
     if (!realExec.startsWith(`${realExtract}${path.sep}`)) {
       throw Object.assign(new Error("Extracted binary escapes extraction directory."), {
         code: "unsafe_archive_path"
       })
     }
     if (process.platform !== "win32") {
-      fs.chmodSync(stagedExec, 0o755)
+      await fsp.chmod(stagedExec, 0o755)
     }
 
-    fs.mkdirSync(path.dirname(finalDir), { recursive: true })
-    fs.rmSync(finalDir, { recursive: true, force: true })
-    fs.renameSync(extractDir, finalDir)
+    await fsp.mkdir(path.dirname(finalDir), { recursive: true })
+    await fsp.rm(finalDir, { recursive: true, force: true })
+    await fsp.rename(extractDir, finalDir)
     const finalExec = resolveSafeDesktopExtractPath(finalDir, relativeCmd)
     return {
       ok: true,
@@ -521,7 +587,7 @@ export const installDesktopAcpDistribution = async (
     }
   } finally {
     try {
-      fs.rmSync(stagingDir, { recursive: true, force: true })
+      await fsp.rm(stagingDir, { recursive: true, force: true })
     } catch {
       // ignore cleanup error
     }
@@ -565,7 +631,7 @@ export const executeDesktopAcpRuntimeCommand = async (
   const action = String(payload["action"] || "probe").trim()
   try {
     if (action === "probe") {
-      const probed = probeLocalAcpRuntimes(probeOpts)
+      const probed = await probeLocalAcpRuntimesAsync(probeOpts)
       const localModelsOpts = isObj(payload["localModels"])
         ? (payload["localModels"] as ProbeLocalOpenWeightModelsOptions)
         : {}

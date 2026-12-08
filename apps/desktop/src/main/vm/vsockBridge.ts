@@ -8,10 +8,24 @@
  */
 import crypto from "node:crypto"
 import dns from "node:dns"
-import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
 import type { Duplex } from "node:stream"
+import { Data, Duration, Effect, FileSystem, Option } from "effect"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+
+export class VsockBridgeError extends Data.TaggedError("VsockBridgeError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toVsockError = (cause: unknown): VsockBridgeError =>
+  cause instanceof VsockBridgeError
+    ? cause
+    : new VsockBridgeError({
+        message: cause instanceof Error ? cause.message : String(cause),
+        cause
+      })
 
 export type CoworkRoutedToolName = "shell" | "read" | "edit" | "write" | "glob" | "grep"
 
@@ -243,151 +257,199 @@ const parseProxyFirstLine = (
  * Enforces `evaluateVsockEgressHost` BEFORE connecting AND re-verifies DNS-resolved IP addresses
  * against SSRF / cloud-metadata / RFC1918 ranges so DNS rebinding cannot escape policy.
  */
-export const startHostVsockEgressProxy = async (options: {
+export const startHostVsockEgressProxyEffect = (options: {
   readonly unixSocketPath: string
   readonly getPolicy: () => VsockEgressPolicy
   readonly customUpstreamResolver?:
     | ((host: string, port: number) => { readonly host: string; readonly port: number } | null)
     | undefined
-}): Promise<HostVsockEgressProxyHandle> => {
-  fs.rmSync(options.unixSocketPath, { force: true })
-  const blockedRequests: Array<{ readonly host: string; readonly reason: string }> = []
-  const allowedRequests: Array<{ readonly host: string; readonly port: number }> = []
-  const openClients = new Set<net.Socket>()
+}): Effect.Effect<HostVsockEgressProxyHandle, VsockBridgeError, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    yield* fs.remove(options.unixSocketPath, { force: true }).pipe(Effect.ignore)
+    const blockedRequests: Array<{ readonly host: string; readonly reason: string }> = []
+    const allowedRequests: Array<{ readonly host: string; readonly port: number }> = []
+    const openClients = new Set<net.Socket>()
 
-  const rejectHttp = (sock: net.Socket, statusLine: string, reason: string, host: string): void => {
-    const body = `OpenAgents vsock egress blocked (${host}): ${reason}\n`
-    const resp = [
-      `HTTP/1.1 ${statusLine}`,
-      "Content-Type: text/plain; charset=utf-8",
-      `Content-Length: ${Buffer.byteLength(body)}`,
-      `X-OA-Egress-Verdict: ${reason}`,
-      "Connection: close",
-      "",
-      body
-    ].join("\r\n")
-    sock.end(resp)
-  }
-
-  const server = net.createServer((clientSock) => {
-    openClients.add(clientSock)
-    clientSock.once("close", () => openClients.delete(clientSock))
-    clientSock.on("error", () => clientSock.destroy())
-
-    let headerBuf = Buffer.alloc(0)
-    const onHeaderChunk = (chunk: Buffer): void => {
-      headerBuf = Buffer.concat([headerBuf, chunk])
-      const sepIdx = headerBuf.indexOf("\r\n\r\n")
-      if (sepIdx < 0) {
-        if (headerBuf.length > 65_536) {
-          clientSock.off("data", onHeaderChunk)
-          rejectHttp(clientSock, "431 Request Header Fields Too Large", "oversize_header", "unknown")
-        }
-        return
-      }
-
-      clientSock.off("data", onHeaderChunk)
-      const rawHead = headerBuf.subarray(0, sepIdx).toString("utf8")
-      const leftover = headerBuf.subarray(sepIdx + 4)
-      const lines = rawHead.split("\r\n")
-      const parsed = parseProxyFirstLine(lines[0] ?? "", lines.slice(1))
-      if (!parsed) {
-        rejectHttp(clientSock, "400 Bad Request", "malformed_proxy_request", "unknown")
-        return
-      }
-
-      const policy = options.getPolicy()
-      const verdict = evaluateVsockEgressHost(parsed.host, policy)
-      if (!verdict.allowed) {
-        blockedRequests.push({ host: parsed.host.toLowerCase(), reason: verdict.reason })
-        rejectHttp(clientSock, "403 Forbidden", verdict.reason, parsed.host)
-        return
-      }
-
-      void (async () => {
-        try {
-          let connectHost = parsed.host
-          let connectPort = parsed.port
-          const custom = options.customUpstreamResolver?.(parsed.host.toLowerCase(), parsed.port) ?? null
-          if (custom) {
-            connectHost = custom.host
-            connectPort = custom.port
-          } else {
-            const resolved = await dns.promises.lookup(parsed.host)
-            const ipPriv = isPrivateOrMetadataHost(resolved.address)
-            if (
-              ipPriv.blocked &&
-              (ipPriv.label.includes("metadata") || !policy.allowPrivateNetwork)
-            ) {
-              const reason = `dns_rebind_blocked_${ipPriv.label}`
-              blockedRequests.push({ host: parsed.host.toLowerCase(), reason })
-              rejectHttp(clientSock, "403 Forbidden", reason, parsed.host)
-              return
-            }
-            connectHost = resolved.address
-          }
-
-          allowedRequests.push({ host: parsed.host.toLowerCase(), port: parsed.port })
-          const upstream = net.connect({ host: connectHost, port: connectPort })
-          upstream.on("error", (err) => {
-            if (!clientSock.destroyed) {
-              rejectHttp(clientSock, "502 Bad Gateway", `upstream_error:${err.message}`, parsed.host)
-            }
-          })
-          upstream.once("connect", () => {
-            if (parsed.mode === "connect") {
-              clientSock.write("HTTP/1.1 200 Connection Established\r\n\r\n")
-              if (leftover.length > 0) upstream.write(leftover)
-              clientSock.pipe(upstream)
-              upstream.pipe(clientSock)
-            } else {
-              const rewrittenHeaders = [
-                `${parsed.method} ${parsed.pathAndQuery} ${parsed.httpVersion}`,
-                ...lines
-                  .slice(1)
-                  .filter((h) => !/^proxy-connection:/i.test(h) && !/^connection:/i.test(h)),
-                "Connection: close",
-                "",
-                ""
-              ].join("\r\n")
-              upstream.write(rewrittenHeaders)
-              if (leftover.length > 0) upstream.write(leftover)
-              clientSock.pipe(upstream)
-              upstream.pipe(clientSock)
-            }
-          })
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err)
-          rejectHttp(clientSock, "502 Bad Gateway", `dns_or_connect_failed:${msg}`, parsed.host)
-        }
-      })()
+    const rejectHttp = (sock: net.Socket, statusLine: string, reason: string, host: string): void => {
+      const body = `OpenAgents vsock egress blocked (${host}): ${reason}\n`
+      const resp = [
+        `HTTP/1.1 ${statusLine}`,
+        "Content-Type: text/plain; charset=utf-8",
+        `Content-Length: ${Buffer.byteLength(body)}`,
+        `X-OA-Egress-Verdict: ${reason}`,
+        "Connection: close",
+        "",
+        body
+      ].join("\r\n")
+      sock.end(resp)
     }
 
-    clientSock.on("data", onHeaderChunk)
-  })
+    const server = net.createServer((clientSock) => {
+      openClients.add(clientSock)
+      clientSock.once("close", () => openClients.delete(clientSock))
+      clientSock.on("error", () => clientSock.destroy())
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(options.unixSocketPath, () => {
-      server.off("error", reject)
-      resolve()
+      let headerBuf = Buffer.alloc(0)
+      const onHeaderChunk = (chunk: Buffer): void => {
+        headerBuf = Buffer.concat([headerBuf, chunk])
+        const sepIdx = headerBuf.indexOf("\r\n\r\n")
+        if (sepIdx < 0) {
+          if (headerBuf.length > 65_536) {
+            clientSock.off("data", onHeaderChunk)
+            rejectHttp(clientSock, "431 Request Header Fields Too Large", "oversize_header", "unknown")
+          }
+          return
+        }
+
+        clientSock.off("data", onHeaderChunk)
+        const rawHead = headerBuf.subarray(0, sepIdx).toString("utf8")
+        const leftover = headerBuf.subarray(sepIdx + 4)
+        const lines = rawHead.split("\r\n")
+        const parsed = parseProxyFirstLine(lines[0] ?? "", lines.slice(1))
+        if (!parsed) {
+          rejectHttp(clientSock, "400 Bad Request", "malformed_proxy_request", "unknown")
+          return
+        }
+
+        const policy = options.getPolicy()
+        const verdict = evaluateVsockEgressHost(parsed.host, policy)
+        if (!verdict.allowed) {
+          blockedRequests.push({ host: parsed.host.toLowerCase(), reason: verdict.reason })
+          rejectHttp(clientSock, "403 Forbidden", verdict.reason, parsed.host)
+          return
+        }
+
+        void (async () => {
+          try {
+            let connectHost = parsed.host
+            let connectPort = parsed.port
+            const custom = options.customUpstreamResolver?.(parsed.host.toLowerCase(), parsed.port) ?? null
+            if (custom) {
+              connectHost = custom.host
+              connectPort = custom.port
+            } else {
+              const resolved = await dns.promises.lookup(parsed.host)
+              const ipPriv = isPrivateOrMetadataHost(resolved.address)
+              if (
+                ipPriv.blocked &&
+                (ipPriv.label.includes("metadata") || !policy.allowPrivateNetwork)
+              ) {
+                const reason = `dns_rebind_blocked_${ipPriv.label}`
+                blockedRequests.push({ host: parsed.host.toLowerCase(), reason })
+                rejectHttp(clientSock, "403 Forbidden", reason, parsed.host)
+                return
+              }
+              connectHost = resolved.address
+            }
+
+            allowedRequests.push({ host: parsed.host.toLowerCase(), port: parsed.port })
+            const upstream = net.connect({ host: connectHost, port: connectPort })
+            upstream.on("error", (err) => {
+              if (!clientSock.destroyed) {
+                rejectHttp(clientSock, "502 Bad Gateway", `upstream_error:${err.message}`, parsed.host)
+              }
+            })
+            upstream.once("connect", () => {
+              if (parsed.mode === "connect") {
+                clientSock.write("HTTP/1.1 200 Connection Established\r\n\r\n")
+                if (leftover.length > 0) upstream.write(leftover)
+                clientSock.pipe(upstream)
+                upstream.pipe(clientSock)
+              } else {
+                const rewrittenHeaders = [
+                  `${parsed.method} ${parsed.pathAndQuery} ${parsed.httpVersion}`,
+                  ...lines
+                    .slice(1)
+                    .filter((h) => !/^proxy-connection:/i.test(h) && !/^connection:/i.test(h)),
+                  "Connection: close",
+                  "",
+                  ""
+                ].join("\r\n")
+                upstream.write(rewrittenHeaders)
+                if (leftover.length > 0) upstream.write(leftover)
+                clientSock.pipe(upstream)
+                upstream.pipe(clientSock)
+              }
+            })
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            rejectHttp(clientSock, "502 Bad Gateway", `dns_or_connect_failed:${msg}`, parsed.host)
+          }
+        })()
+      }
+
+      clientSock.on("data", onHeaderChunk)
     })
-  })
 
-  return {
-    socketPath: options.unixSocketPath,
-    blockedRequests,
-    allowedRequests,
-    close: async () => {
+    yield* Effect.callback<void, VsockBridgeError>((resume) => {
+      let settled = false
+      const cleanup = () => {
+        server.off("error", onError)
+        server.off("listening", onListening)
+      }
+      const onError = (err: Error) => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resume(Effect.fail(toVsockError(err)))
+      }
+      const onListening = () => {
+        if (settled) return
+        settled = true
+        cleanup()
+        resume(Effect.void)
+      }
+      server.once("error", onError)
+      server.once("listening", onListening)
+      server.listen(options.unixSocketPath)
+      return Effect.sync(() => {
+        if (!settled) {
+          settled = true
+          cleanup()
+          server.close()
+        }
+      })
+    })
+
+    const closeEffect = Effect.gen(function*() {
       for (const s of openClients) {
         s.destroy()
       }
       openClients.clear()
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-      fs.rmSync(options.unixSocketPath, { force: true })
+      yield* Effect.callback<void>((resume) => {
+        let settled = false
+        const cleanup = () => {
+          settled = true
+        }
+        server.close(() => {
+          if (settled) return
+          cleanup()
+          resume(Effect.void)
+        })
+        return Effect.sync(cleanup)
+      })
+      yield* fs.remove(options.unixSocketPath, { force: true }).pipe(Effect.ignore)
+    })
+
+    return {
+      socketPath: options.unixSocketPath,
+      blockedRequests,
+      allowedRequests,
+      close: () => Effect.runPromise(closeEffect)
     }
-  }
-}
+  })
+
+export const startHostVsockEgressProxy = (options: {
+  readonly unixSocketPath: string
+  readonly getPolicy: () => VsockEgressPolicy
+  readonly customUpstreamResolver?:
+    | ((host: string, port: number) => { readonly host: string; readonly port: number } | null)
+    | undefined
+}): Promise<HostVsockEgressProxyHandle> =>
+  Effect.runPromise(
+    startHostVsockEgressProxyEffect(options).pipe(Effect.provide(NodePersistenceLayer))
+  )
 
 export interface VsockToolRequest {
   readonly id: string
@@ -445,9 +507,7 @@ export class VsockGuestToolRouter {
   private readonly pending = new Map<
     string,
     {
-      readonly resolve: (res: VsockToolResponse) => void
-      readonly reject: (err: Error) => void
-      readonly timer: ReturnType<typeof setTimeout>
+      readonly finish: (eff: Effect.Effect<VsockToolResponse, VsockBridgeError>) => void
     }
   >()
   private readBuffer = ""
@@ -471,12 +531,14 @@ export class VsockGuestToolRouter {
     const onStreamEnd = (err?: Error): void => {
       if (this.closed) return
       this.closed = true
-      const reason = err ?? new Error("Cowork vsock guest stream closed unexpectedly.")
-      for (const [, entry] of this.pending.entries()) {
-        clearTimeout(entry.timer)
-        entry.reject(reason)
-      }
+      const reason = err
+        ? toVsockError(err)
+        : new VsockBridgeError({ message: "Cowork vsock guest stream closed unexpectedly." })
+      const waiters = [...this.pending.values()]
       this.pending.clear()
+      for (const entry of waiters) {
+        entry.finish(Effect.fail(reason))
+      }
     }
     this.stream.on("error", (err) => onStreamEnd(err))
     this.stream.on("close", () => onStreamEnd())
@@ -494,9 +556,7 @@ export class VsockGuestToolRouter {
           if (parsed && parsed.type === "tool.result" && typeof parsed.id === "string") {
             const waiter = this.pending.get(parsed.id)
             if (waiter) {
-              this.pending.delete(parsed.id)
-              clearTimeout(waiter.timer)
-              waiter.resolve(parsed)
+              waiter.finish(Effect.succeed(parsed))
             }
           }
         } catch {
@@ -548,50 +608,87 @@ export class VsockGuestToolRouter {
     return cloned
   }
 
-  async invokeTool(params: {
+  invokeToolEffect(params: {
+    readonly sessionId: string
+    readonly tool: CoworkRoutedToolName
+    readonly input: Readonly<Record<string, unknown>>
+    readonly timeoutMs?: number | undefined
+  }): Effect.Effect<VsockToolResponse, VsockBridgeError> {
+    const self = this
+    return Effect.gen(function*() {
+      if (self.closed) {
+        return yield* Effect.fail(
+          new VsockBridgeError({ message: "Cowork vsock guest router is closed." })
+        )
+      }
+      self.invokedTools.push({ sessionId: params.sessionId, tool: params.tool })
+      const normalizedInput = yield* Effect.try({
+        try: () => self.normalizeInputForGuest(params.tool, params.input),
+        catch: toVsockError
+      })
+      const id = `vsock_${crypto.randomBytes(6).toString("hex")}`
+      const req: VsockToolRequest = {
+        id,
+        type: "tool.invoke",
+        sessionId: params.sessionId,
+        tool: params.tool,
+        input: normalizedInput
+      }
+      const timeoutMs = Math.max(100, params.timeoutMs ?? self.defaultTimeoutMs)
+
+      const maybeResult = yield* Effect.callback<VsockToolResponse, VsockBridgeError>((resume) => {
+        let settled = false
+        const cleanup = () => {
+          self.pending.delete(id)
+        }
+        const finish = (eff: Effect.Effect<VsockToolResponse, VsockBridgeError>) => {
+          if (settled) return
+          settled = true
+          cleanup()
+          resume(eff)
+        }
+        self.pending.set(id, { finish })
+        self.stream.write(`${JSON.stringify(req)}\n`, (err) => {
+          if (err) {
+            finish(Effect.fail(toVsockError(err)))
+          }
+        })
+        return Effect.sync(() => {
+          if (!settled) {
+            settled = true
+            cleanup()
+          }
+        })
+      }).pipe(Effect.timeoutOption(Duration.millis(timeoutMs)))
+
+      if (Option.isNone(maybeResult)) {
+        return yield* Effect.fail(
+          new VsockBridgeError({
+            message: `Cowork vsock tool "${params.tool}" timed out after ${timeoutMs} ms.`
+          })
+        )
+      }
+      return maybeResult.value
+    })
+  }
+
+  invokeTool(params: {
     readonly sessionId: string
     readonly tool: CoworkRoutedToolName
     readonly input: Readonly<Record<string, unknown>>
     readonly timeoutMs?: number | undefined
   }): Promise<VsockToolResponse> {
-    if (this.closed) {
-      throw new Error("Cowork vsock guest router is closed.")
-    }
-    this.invokedTools.push({ sessionId: params.sessionId, tool: params.tool })
-    const normalizedInput = this.normalizeInputForGuest(params.tool, params.input)
-    const id = `vsock_${crypto.randomBytes(6).toString("hex")}`
-    const req: VsockToolRequest = {
-      id,
-      type: "tool.invoke",
-      sessionId: params.sessionId,
-      tool: params.tool,
-      input: normalizedInput
-    }
-    const timeoutMs = Math.max(100, params.timeoutMs ?? this.defaultTimeoutMs)
-
-    return await new Promise<VsockToolResponse>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new Error(`Cowork vsock tool "${params.tool}" timed out after ${timeoutMs} ms.`))
-      }, timeoutMs)
-      this.pending.set(id, { resolve, reject, timer })
-      this.stream.write(`${JSON.stringify(req)}\n`, (err) => {
-        if (err) {
-          this.pending.delete(id)
-          clearTimeout(timer)
-          reject(err)
-        }
-      })
-    })
+    return Effect.runPromise(this.invokeToolEffect(params))
   }
 
   dispose(): void {
     this.closed = true
-    for (const [, entry] of this.pending.entries()) {
-      clearTimeout(entry.timer)
-      entry.reject(new Error("Cowork vsock guest router disposed."))
-    }
+    const waiters = [...this.pending.values()]
     this.pending.clear()
+    const err = new VsockBridgeError({ message: "Cowork vsock guest router disposed." })
+    for (const entry of waiters) {
+      entry.finish(Effect.fail(err))
+    }
     this.stream.destroy()
   }
 }

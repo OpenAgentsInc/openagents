@@ -10,14 +10,23 @@
  *      and `/init` (`mount -t virtiofs oa_workspace /workspace` + `oa-cowork-vsockd`).
  *   4. Produces a zstd-compressed base `rootfs.img.zst` disk image for `VZVirtioBlockDeviceConfiguration`.
  */
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import zlib from "node:zlib"
-import { inspectCoworkVmHostReadiness, resolveOpenAgentsVmRoot } from "./coworkVmManager.ts"
+import { Effect, FileSystem, Option, Path } from "effect"
+import {
+  CoworkVmOperationError,
+  inspectCoworkVmHostReadinessEffect,
+  resolveOpenAgentsVmRoot,
+  syncCoworkFileSystem,
+  syncCoworkPersistenceLayer,
+  toCoworkVmOperationError
+} from "./coworkVmManager.ts"
 
 export const ALPINE_V321_MIRROR = "https://dl-cdn.alpinelinux.org/alpine/v3.21"
 export const ALPINE_LINUX_VIRT_APK_URL = `${ALPINE_V321_MIRROR}/main/aarch64/linux-virt-6.12.120-r0.apk`
@@ -74,6 +83,25 @@ mount -t virtiofs "$MOUNT_TAG" /workspace
 poweroff -f
 `
 
+export interface CoworkVmArtifactDownload {
+  readonly url: string
+  readonly destPath: string
+  readonly expectedSha256?: string | undefined
+}
+
+export interface CoworkVmProvisioningPlan {
+  readonly vmRootDir: string
+  readonly cacheDir: string
+  readonly kernelPath: string
+  readonly initrdPath: string
+  readonly compressedRootfsPath: string
+  readonly alreadyProvisioned: boolean
+  readonly linuxVirtApk: string
+  readonly minirootfsTar: string
+  readonly quickjsApk: string
+  readonly downloadsNeeded: ReadonlyArray<CoworkVmArtifactDownload>
+}
+
 /**
  * Extracts a raw ARM64 `Image` (`ARMd` magic at byte `0x38`) from an EFI `zimg` zboot kernel image
  * (or returns the buffer directly if it already carries the `ARMd` header).
@@ -103,30 +131,345 @@ export const extractArm64KernelImage = (vmlinuzBytes: Buffer): Buffer => {
   )
 }
 
-const downloadFileIfMissing = (url: string, destPath: string, expectedSha256?: string): void => {
-  if (fs.existsSync(destPath) && fs.statSync(destPath).size > 0) {
-    if (!expectedSha256) return
-    const existingSha = crypto
-      .createHash("sha256")
-      .update(fs.readFileSync(destPath))
-      .digest("hex")
-    if (existingSha === expectedSha256) return
-  }
-  fs.mkdirSync(path.dirname(destPath), { recursive: true })
-  execFileSync("curl", ["-fsSL", "--retry", "2", "-o", destPath, url], {
-    stdio: ["ignore", "pipe", "pipe"],
-    timeout: 120_000
+const isCachedArtifactValidEffect = (
+  item: CoworkVmArtifactDownload
+): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const present = yield* fsSvc.exists(item.destPath).pipe(Effect.orElseSucceed(() => false))
+    if (!present) return false
+    const stOpt = yield* fsSvc.stat(item.destPath).pipe(Effect.option)
+    if (Option.isNone(stOpt) || Number(stOpt.value.size) <= 0) return false
+    if (!item.expectedSha256) return true
+    const bytesOpt = yield* fsSvc.readFile(item.destPath).pipe(Effect.option)
+    if (Option.isNone(bytesOpt)) return false
+    const existingSha = crypto.createHash("sha256").update(bytesOpt.value).digest("hex")
+    return existingSha === item.expectedSha256
   })
-  if (expectedSha256) {
-    const actual = crypto.createHash("sha256").update(fs.readFileSync(destPath)).digest("hex")
-    if (actual !== expectedSha256) {
-      fs.rmSync(destPath, { force: true })
-      throw new Error(
-        `SHA-256 mismatch for downloaded ${url}: expected ${expectedSha256}, got ${actual}`
+
+/**
+ * Pure Effect `FileSystem` + `Path` provisioning planner: inspects host readiness,
+ * initrd presence, and cached build artifacts (including SHA-256 verification) with zero disk assumptions.
+ */
+export const planCoworkVmProvisioningEffect = (options?: {
+  readonly vmRootDir?: string | undefined
+  readonly cacheDir?: string | undefined
+  readonly forceRebuildInitrd?: boolean | undefined
+  readonly platform?: NodeJS.Platform | undefined
+  readonly arch?: string | undefined
+}): Effect.Effect<CoworkVmProvisioningPlan, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const p = yield* Path.Path
+    const vmRootDir = resolveOpenAgentsVmRoot(options?.vmRootDir)
+    const readiness = yield* inspectCoworkVmHostReadinessEffect({
+      vmRootDir,
+      platform: options?.platform,
+      arch: options?.arch
+    })
+    const initrdStat = yield* fsSvc.stat(readiness.initrdPath).pipe(Effect.option)
+    const hasInitrd = Option.isSome(initrdStat) && Number(initrdStat.value.size) > 0
+    const alreadyProvisioned =
+      readiness.readyToBoot && hasInitrd && !options?.forceRebuildInitrd
+
+    const cacheDir = options?.cacheDir ?? p.join(vmRootDir, ".build-cache")
+    const linuxVirtApk = p.join(cacheDir, "linux-virt-6.12.120-r0.apk")
+    const minirootfsTar = p.join(cacheDir, "alpine-minirootfs-3.21.10-aarch64.tar.gz")
+    const quickjsApk = p.join(cacheDir, "quickjs-0.20240113-r0.apk")
+
+    const allDownloads: ReadonlyArray<CoworkVmArtifactDownload> = [
+      { url: ALPINE_LINUX_VIRT_APK_URL, destPath: linuxVirtApk },
+      {
+        url: ALPINE_MINIROOTFS_URL,
+        destPath: minirootfsTar,
+        expectedSha256: ALPINE_MINIROOTFS_SHA256
+      },
+      { url: ALPINE_QUICKJS_APK_URL, destPath: quickjsApk }
+    ]
+
+    const downloadsNeeded: Array<CoworkVmArtifactDownload> = []
+    if (!alreadyProvisioned) {
+      for (const item of allDownloads) {
+        if (!(yield* isCachedArtifactValidEffect(item))) {
+          downloadsNeeded.push(item)
+        }
+      }
+    }
+
+    return {
+      vmRootDir,
+      cacheDir,
+      kernelPath: readiness.kernelPath,
+      initrdPath: readiness.initrdPath,
+      compressedRootfsPath: readiness.compressedRootfsPath,
+      alreadyProvisioned,
+      linuxVirtApk,
+      minirootfsTar,
+      quickjsApk,
+      downloadsNeeded
+    }
+  })
+
+/**
+ * Stages the raw ARM64 Linux `Image`, gunzipped VirtioFS/vsock guest kernel modules,
+ * and `/init` script through Effect `FileSystem.FileSystem` and `Path.Path`.
+ */
+export const stageCoworkVmKernelAndModulesEffect = (params: {
+  readonly kDir: string
+  readonly rDir: string
+  readonly kernelPath: string
+}): Effect.Effect<
+  { readonly modVerName: string; readonly stagedModules: ReadonlyArray<string>; readonly initPath: string },
+  CoworkVmOperationError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const p = yield* Path.Path
+
+    const vmlinuzVirtPath = p.join(params.kDir, "boot", "vmlinuz-virt")
+    const vmlinuzBytes = yield* fsSvc
+      .readFile(vmlinuzVirtPath)
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+    const rawKernel = yield* Effect.try({
+      try: () => extractArm64KernelImage(Buffer.from(vmlinuzBytes)),
+      catch: toCoworkVmOperationError
+    })
+    yield* fsSvc
+      .writeFile(params.kernelPath, rawKernel)
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+
+    const modVerRoot = p.join(params.kDir, "lib", "modules")
+    const modEntries = yield* fsSvc
+      .readDirectory(modVerRoot)
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+    const modVerName = modEntries.find((d) => d.endsWith("-virt"))
+    if (!modVerName) {
+      return yield* Effect.fail(
+        new CoworkVmOperationError({
+          message: "Could not find /lib/modules/*-virt inside linux-virt APK."
+        })
       )
     }
-  }
-}
+
+    const oaModDir = p.join(params.rDir, "lib", "oa-modules")
+    yield* fsSvc
+      .makeDirectory(oaModDir, { recursive: true })
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+
+    const stagedModules: Array<string> = []
+    for (const relModGz of REQUIRED_KERNEL_MODULES) {
+      const fullGz = p.join(modVerRoot, modVerName, relModGz)
+      const present = yield* fsSvc.exists(fullGz).pipe(Effect.orElseSucceed(() => false))
+      if (!present) {
+        return yield* Effect.fail(
+          new CoworkVmOperationError({ message: `Missing required Linux guest module: ${relModGz}` })
+        )
+      }
+      const gzBytes = yield* fsSvc
+        .readFile(fullGz)
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      const koBytes = yield* Effect.try({
+        try: () => zlib.gunzipSync(gzBytes),
+        catch: toCoworkVmOperationError
+      })
+      const baseKoName = p.basename(relModGz).replace(/\.gz$/, "")
+      yield* fsSvc
+        .writeFile(p.join(oaModDir, baseKoName), koBytes)
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      stagedModules.push(baseKoName)
+    }
+
+    const initPath = p.join(params.rDir, "init")
+    yield* fsSvc
+      .writeFileString(initPath, GUEST_INIT_SCRIPT)
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+
+    return { modVerName, stagedModules, initPath }
+  })
+
+const execFileEffect = (
+  file: string,
+  args: ReadonlyArray<string>,
+  timeoutMs: number
+): Effect.Effect<void, CoworkVmOperationError> =>
+  Effect.callback<void, CoworkVmOperationError>((resume) => {
+    let settled = false
+    const child = execFile(
+      file,
+      [...args],
+      { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 },
+      (err) => {
+        if (settled) return
+        settled = true
+        if (err) resume(Effect.fail(toCoworkVmOperationError(err)))
+        else resume(Effect.void)
+      }
+    )
+    return Effect.sync(() => {
+      if (!settled) {
+        settled = true
+        child.kill("SIGKILL")
+      }
+    })
+  })
+
+export const ensureCoworkVmProvisionedEffect = (options?: {
+  readonly vmRootDir?: string | undefined
+  readonly cacheDir?: string | undefined
+  readonly forceRebuildInitrd?: boolean | undefined
+}): Effect.Effect<
+  {
+    readonly vmRootDir: string
+    readonly kernelPath: string
+    readonly initrdPath: string
+    readonly compressedRootfsPath: string
+  },
+  CoworkVmOperationError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const p = yield* Path.Path
+    const vmRootDir = resolveOpenAgentsVmRoot(options?.vmRootDir)
+    yield* fsSvc
+      .makeDirectory(vmRootDir, { recursive: true })
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+
+    const plan = yield* planCoworkVmProvisioningEffect({
+      ...options,
+      vmRootDir
+    })
+    if (plan.alreadyProvisioned) {
+      return {
+        vmRootDir: plan.vmRootDir,
+        kernelPath: plan.kernelPath,
+        initrdPath: plan.initrdPath,
+        compressedRootfsPath: plan.compressedRootfsPath
+      }
+    }
+
+    yield* fsSvc
+      .makeDirectory(plan.cacheDir, { recursive: true })
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+
+    for (const item of plan.downloadsNeeded) {
+      yield* fsSvc
+        .makeDirectory(p.dirname(item.destPath), { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* execFileEffect("curl", ["-fsSL", "--retry", "2", "-o", item.destPath, item.url], 120_000)
+      if (item.expectedSha256) {
+        const bytes = yield* fsSvc
+          .readFile(item.destPath)
+          .pipe(Effect.mapError(toCoworkVmOperationError))
+        const actual = crypto.createHash("sha256").update(bytes).digest("hex")
+        if (actual !== item.expectedSha256) {
+          yield* fsSvc.remove(item.destPath, { force: true }).pipe(Effect.ignore)
+          return yield* Effect.fail(
+            new CoworkVmOperationError({
+              message: `SHA-256 mismatch for downloaded ${item.url}: expected ${item.expectedSha256}, got ${actual}`
+            })
+          )
+        }
+      }
+    }
+
+    const workDir = yield* Effect.tryPromise({
+      try: () => fsp.mkdtemp(p.join(os.tmpdir(), "oa-vm-prov-")),
+      catch: toCoworkVmOperationError
+    })
+
+    return yield* Effect.gen(function*() {
+      const kDir = p.join(workDir, "kernel")
+      const rDir = p.join(workDir, "rootfs")
+      const qDir = p.join(workDir, "qjs")
+      yield* fsSvc
+        .makeDirectory(kDir, { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc
+        .makeDirectory(rDir, { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc
+        .makeDirectory(qDir, { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+
+      yield* execFileEffect("bsdtar", ["-xf", plan.linuxVirtApk, "-C", kDir], 60_000)
+      yield* execFileEffect("bsdtar", ["-xf", plan.minirootfsTar, "-C", rDir], 60_000)
+      yield* execFileEffect("bsdtar", ["-xf", plan.quickjsApk, "-C", qDir], 60_000)
+
+      const staged = yield* stageCoworkVmKernelAndModulesEffect({
+        kDir,
+        rDir,
+        kernelPath: plan.kernelPath
+      })
+
+      yield* fsSvc
+        .makeDirectory(p.join(rDir, "usr", "bin"), { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc
+        .makeDirectory(p.join(rDir, "usr", "local", "bin"), { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+
+      const qjsDst = p.join(rDir, "usr", "bin", "qjs")
+      const qjsBytes = yield* fsSvc
+        .readFile(p.join(qDir, "usr", "bin", "qjs"))
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc.writeFile(qjsDst, qjsBytes).pipe(Effect.mapError(toCoworkVmOperationError))
+
+      const thisDir = p.dirname(fileURLToPath(import.meta.url))
+      const cSrc = p.join(thisDir, "oa-cowork-vsockd.c")
+      const jsSrc = p.join(thisDir, "oa-cowork-agent.js")
+      const vsockdOut = p.join(rDir, "usr", "local", "bin", "oa-cowork-vsockd")
+      const agentJsOut = p.join(rDir, "usr", "local", "bin", "oa-cowork-agent.js")
+
+      yield* execFileEffect(
+        "zig",
+        ["cc", "-target", "aarch64-linux-musl", "-O2", "-static", "-pthread", cSrc, "-o", vsockdOut],
+        120_000
+      )
+      const jsBytes = yield* fsSvc
+        .readFile(jsSrc)
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc.writeFile(agentJsOut, jsBytes).pipe(Effect.mapError(toCoworkVmOperationError))
+
+      yield* Effect.tryPromise({
+        try: async () => {
+          await fsp.chmod(qjsDst, 0o755)
+          await fsp.chmod(vsockdOut, 0o755)
+          await fsp.chmod(agentJsOut, 0o644)
+          await fsp.chmod(staged.initPath, 0o755)
+        },
+        catch: toCoworkVmOperationError
+      })
+
+      yield* execFileEffect(
+        "bsdtar",
+        ["--format=newc", "--uid", "0", "--gid", "0", "-czf", plan.initrdPath, "-C", rDir, "."],
+        120_000
+      )
+
+      const rawDiskPath = p.join(workDir, "rootfs.raw")
+      yield* Effect.tryPromise({
+        try: async () => {
+          const fh = await fsp.open(rawDiskPath, "w")
+          try {
+            await fh.truncate(64 * 1024 * 1024)
+          } finally {
+            await fh.close()
+          }
+        },
+        catch: toCoworkVmOperationError
+      })
+      yield* execFileEffect("zstd", ["-1", "-f", rawDiskPath, "-o", plan.compressedRootfsPath], 60_000)
+
+      return {
+        vmRootDir: plan.vmRootDir,
+        kernelPath: plan.kernelPath,
+        initrdPath: plan.initrdPath,
+        compressedRootfsPath: plan.compressedRootfsPath
+      }
+    }).pipe(Effect.ensuring(fsSvc.remove(workDir, { recursive: true, force: true }).pipe(Effect.ignore)))
+  })
 
 export const ensureCoworkVmProvisioned = (options?: {
   readonly vmRootDir?: string | undefined
@@ -139,85 +482,83 @@ export const ensureCoworkVmProvisioned = (options?: {
   readonly compressedRootfsPath: string
 } => {
   const vmRootDir = resolveOpenAgentsVmRoot(options?.vmRootDir)
-  fs.mkdirSync(vmRootDir, { recursive: true })
+  Effect.runSync(syncCoworkFileSystem.makeDirectory(vmRootDir, { recursive: true }))
 
-  const readiness = inspectCoworkVmHostReadiness({ vmRootDir })
-  if (
-    readiness.readyToBoot &&
-    fs.existsSync(readiness.initrdPath) &&
-    fs.statSync(readiness.initrdPath).size > 0 &&
-    !options?.forceRebuildInitrd
-  ) {
+  const plan = Effect.runSync(
+    planCoworkVmProvisioningEffect({ ...options, vmRootDir }).pipe(
+      Effect.provide(syncCoworkPersistenceLayer)
+    )
+  )
+  if (plan.alreadyProvisioned) {
     return {
-      vmRootDir,
-      kernelPath: readiness.kernelPath,
-      initrdPath: readiness.initrdPath,
-      compressedRootfsPath: readiness.compressedRootfsPath
+      vmRootDir: plan.vmRootDir,
+      kernelPath: plan.kernelPath,
+      initrdPath: plan.initrdPath,
+      compressedRootfsPath: plan.compressedRootfsPath
     }
   }
 
-  const dlCache =
-    options?.cacheDir ?? path.join(vmRootDir, ".build-cache")
-  fs.mkdirSync(dlCache, { recursive: true })
+  Effect.runSync(syncCoworkFileSystem.makeDirectory(plan.cacheDir, { recursive: true }))
+  for (const item of plan.downloadsNeeded) {
+    Effect.runSync(syncCoworkFileSystem.makeDirectory(path.dirname(item.destPath), { recursive: true }))
+    execFileSync("curl", ["-fsSL", "--retry", "2", "-o", item.destPath, item.url], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 120_000
+    })
+    if (item.expectedSha256) {
+      const bytes = Effect.runSync(syncCoworkFileSystem.readFile(item.destPath))
+      const actual = crypto.createHash("sha256").update(bytes).digest("hex")
+      if (actual !== item.expectedSha256) {
+        Effect.runSync(syncCoworkFileSystem.remove(item.destPath, { force: true }))
+        throw new Error(
+          `SHA-256 mismatch for downloaded ${item.url}: expected ${item.expectedSha256}, got ${actual}`
+        )
+      }
+    }
+  }
 
-  const linuxVirtApk = path.join(dlCache, "linux-virt-6.12.120-r0.apk")
-  const minirootfsTar = path.join(dlCache, "alpine-minirootfs-3.21.10-aarch64.tar.gz")
-  const quickjsApk = path.join(dlCache, "quickjs-0.20240113-r0.apk")
-
-  downloadFileIfMissing(ALPINE_LINUX_VIRT_APK_URL, linuxVirtApk)
-  downloadFileIfMissing(ALPINE_MINIROOTFS_URL, minirootfsTar, ALPINE_MINIROOTFS_SHA256)
-  downloadFileIfMissing(ALPINE_QUICKJS_APK_URL, quickjsApk)
-
-  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-vm-prov-"))
+  const workDir = path.join(os.tmpdir(), `oa-vm-prov-${crypto.randomBytes(6).toString("hex")}`)
+  Effect.runSync(syncCoworkFileSystem.makeDirectory(workDir, { recursive: true, mode: 0o700 }))
   try {
     const kDir = path.join(workDir, "kernel")
     const rDir = path.join(workDir, "rootfs")
     const qDir = path.join(workDir, "qjs")
-    fs.mkdirSync(kDir, { recursive: true })
-    fs.mkdirSync(rDir, { recursive: true })
-    fs.mkdirSync(qDir, { recursive: true })
+    Effect.runSync(syncCoworkFileSystem.makeDirectory(kDir, { recursive: true }))
+    Effect.runSync(syncCoworkFileSystem.makeDirectory(rDir, { recursive: true }))
+    Effect.runSync(syncCoworkFileSystem.makeDirectory(qDir, { recursive: true }))
 
-    execFileSync("bsdtar", ["-xf", linuxVirtApk, "-C", kDir], {
+    execFileSync("bsdtar", ["-xf", plan.linuxVirtApk, "-C", kDir], {
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 60_000
     })
-    execFileSync("bsdtar", ["-xf", minirootfsTar, "-C", rDir], {
+    execFileSync("bsdtar", ["-xf", plan.minirootfsTar, "-C", rDir], {
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 60_000
     })
-    execFileSync("bsdtar", ["-xf", quickjsApk, "-C", qDir], {
+    execFileSync("bsdtar", ["-xf", plan.quickjsApk, "-C", qDir], {
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 60_000
     })
 
-    // 1. Extract raw ARM64 Linux Image (`vmlinuz`)
-    const vmlinuzVirtPath = path.join(kDir, "boot", "vmlinuz-virt")
-    const rawKernel = extractArm64KernelImage(fs.readFileSync(vmlinuzVirtPath))
-    fs.writeFileSync(readiness.kernelPath, rawKernel)
+    const staged = Effect.runSync(
+      stageCoworkVmKernelAndModulesEffect({
+        kDir,
+        rDir,
+        kernelPath: plan.kernelPath
+      }).pipe(Effect.provide(syncCoworkPersistenceLayer))
+    )
 
-    // 2. Copy gunzipped kernel modules into `/lib/oa-modules/` inside initramfs root
-    const modVerRoot = path.join(kDir, "lib", "modules")
-    const modVerName = fs.readdirSync(modVerRoot).find((d) => d.endsWith("-virt"))
-    if (!modVerName) {
-      throw new Error("Could not find /lib/modules/*-virt inside linux-virt APK.")
-    }
-    const oaModDir = path.join(rDir, "lib", "oa-modules")
-    fs.mkdirSync(oaModDir, { recursive: true })
-    for (const relModGz of REQUIRED_KERNEL_MODULES) {
-      const fullGz = path.join(modVerRoot, modVerName, relModGz)
-      if (!fs.existsSync(fullGz)) {
-        throw new Error(`Missing required Linux guest module: ${relModGz}`)
-      }
-      const koBytes = zlib.gunzipSync(fs.readFileSync(fullGz))
-      const baseKoName = path.basename(relModGz).replace(/\.gz$/, "")
-      fs.writeFileSync(path.join(oaModDir, baseKoName), koBytes)
-    }
-
-    // 3. Install `qjs`, compile static `oa-cowork-vsockd`, and install `oa-cowork-agent.js` + `/init`
-    fs.mkdirSync(path.join(rDir, "usr", "bin"), { recursive: true })
-    fs.mkdirSync(path.join(rDir, "usr", "local", "bin"), { recursive: true })
-    fs.copyFileSync(path.join(qDir, "usr", "bin", "qjs"), path.join(rDir, "usr", "bin", "qjs"))
-    fs.chmodSync(path.join(rDir, "usr", "bin", "qjs"), 0o755)
+    Effect.runSync(syncCoworkFileSystem.makeDirectory(path.join(rDir, "usr", "bin"), { recursive: true }))
+    Effect.runSync(
+      syncCoworkFileSystem.makeDirectory(path.join(rDir, "usr", "local", "bin"), { recursive: true })
+    )
+    const qjsDst = path.join(rDir, "usr", "bin", "qjs")
+    Effect.runSync(
+      syncCoworkFileSystem.writeFile(
+        qjsDst,
+        Effect.runSync(syncCoworkFileSystem.readFile(path.join(qDir, "usr", "bin", "qjs")))
+      )
+    )
 
     const thisDir = path.dirname(fileURLToPath(import.meta.url))
     const cSrc = path.join(thisDir, "oa-cowork-vsockd.c")
@@ -233,44 +574,42 @@ export const ensureCoworkVmProvisioned = (options?: {
         timeout: 120_000
       }
     )
-    fs.chmodSync(vsockdOut, 0o755)
-    fs.copyFileSync(jsSrc, agentJsOut)
-    fs.chmodSync(agentJsOut, 0o644)
+    Effect.runSync(
+      syncCoworkFileSystem.writeFile(agentJsOut, Effect.runSync(syncCoworkFileSystem.readFile(jsSrc)))
+    )
+    for (const [target, mode] of [
+      [qjsDst, 0o755],
+      [vsockdOut, 0o755],
+      [agentJsOut, 0o644],
+      [staged.initPath, 0o755]
+    ] as const) {
+      fs.chmodSync(target, mode)
+    }
 
-    const initPath = path.join(rDir, "init")
-    fs.writeFileSync(initPath, GUEST_INIT_SCRIPT, { encoding: "utf8", mode: 0o755 })
-    fs.chmodSync(initPath, 0o755)
-
-    // 4. Pack `initramfs.img` (`newc` cpio.gz with root:root ownership)
     execFileSync(
       "bsdtar",
-      ["--format=newc", "--uid", "0", "--gid", "0", "-czf", readiness.initrdPath, "-C", rDir, "."],
+      ["--format=newc", "--uid", "0", "--gid", "0", "-czf", plan.initrdPath, "-C", rDir, "."],
       {
         stdio: ["ignore", "pipe", "pipe"],
         timeout: 120_000
       }
     )
 
-    // 5. Create compressed base `rootfs.img.zst` block image (64 MiB sparse raw disk)
     const rawDiskPath = path.join(workDir, "rootfs.raw")
-    const fd = fs.openSync(rawDiskPath, "w")
-    try {
-      fs.ftruncateSync(fd, 64 * 1024 * 1024)
-    } finally {
-      fs.closeSync(fd)
-    }
-    execFileSync("zstd", ["-1", "-f", rawDiskPath, "-o", readiness.compressedRootfsPath], {
+    Effect.runSync(syncCoworkFileSystem.writeFileString(rawDiskPath, ""))
+    fs.truncateSync(rawDiskPath, 64 * 1024 * 1024)
+    execFileSync("zstd", ["-1", "-f", rawDiskPath, "-o", plan.compressedRootfsPath], {
       stdio: ["ignore", "pipe", "pipe"],
       timeout: 60_000
     })
 
     return {
-      vmRootDir,
-      kernelPath: readiness.kernelPath,
-      initrdPath: readiness.initrdPath,
-      compressedRootfsPath: readiness.compressedRootfsPath
+      vmRootDir: plan.vmRootDir,
+      kernelPath: plan.kernelPath,
+      initrdPath: plan.initrdPath,
+      compressedRootfsPath: plan.compressedRootfsPath
     }
   } finally {
-    fs.rmSync(workDir, { recursive: true, force: true })
+    Effect.runSync(syncCoworkFileSystem.remove(workDir, { recursive: true, force: true }))
   }
 }

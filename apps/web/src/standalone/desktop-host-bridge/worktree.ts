@@ -1,6 +1,7 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript standalone desktop-host-bridge module: worktree, #14322).
 import { execFile } from "node:child_process"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { isObj } from "./bridge-types.ts"
@@ -219,6 +220,15 @@ export const parseWorktreeRepoSlug = (raw: unknown): ParsedWorktreeRepoSlug => {
   }
 }
 
+const pathExistsAsync = async (targetPath: string): Promise<boolean> => {
+  try {
+    await fsp.access(targetPath)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const resolveCanonicalWorktreePath = (targetPath: string): string => {
   const abs = path.resolve(targetPath)
   const suffix: string[] = []
@@ -236,12 +246,39 @@ const resolveCanonicalWorktreePath = (targetPath: string): string => {
   }
 }
 
+const resolveCanonicalWorktreePathAsync = async (targetPath: string): Promise<string> => {
+  const abs = path.resolve(targetPath)
+  const suffix: string[] = []
+  let current = abs
+  while (true) {
+    try {
+      const real = await fsp.realpath(current)
+      return suffix.length === 0 ? real : path.join(real, ...suffix.reverse())
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) return abs
+      suffix.push(path.basename(current))
+      current = parent
+    }
+  }
+}
+
 export const resolveManagedWorktreeRoot = (worktreeOpts: WorktreeOptions | undefined = undefined): string => {
   const raw =
     typeof worktreeOpts?.worktreeRoot === "string" && worktreeOpts.worktreeRoot.trim().length > 0
       ? worktreeOpts.worktreeRoot.trim()
       : path.join(os.homedir(), ".openagents", "worktrees")
   return resolveCanonicalWorktreePath(raw)
+}
+
+const resolveManagedWorktreeRootAsync = (
+  worktreeOpts: WorktreeOptions | undefined = undefined
+): Promise<string> => {
+  const raw =
+    typeof worktreeOpts?.worktreeRoot === "string" && worktreeOpts.worktreeRoot.trim().length > 0
+      ? worktreeOpts.worktreeRoot.trim()
+      : path.join(os.homedir(), ".openagents", "worktrees")
+  return resolveCanonicalWorktreePathAsync(raw)
 }
 
 export const checkManagedWorktreeContainment = (
@@ -272,10 +309,41 @@ export const checkManagedWorktreeContainment = (
   return { ok: true, canonicalRoot, canonicalTarget }
 }
 
-const isDisjointFromMainCheckouts = (candidatePath: string, realRoots: ReadonlyArray<string>): boolean => {
-  const canonicalWt = resolveCanonicalWorktreePath(candidatePath)
+const checkManagedWorktreeContainmentAsync = async (
+  candidatePath: string,
+  worktreeRoot: string,
+  { requireExisting = false }: { readonly requireExisting?: boolean | undefined } = {}
+): Promise<ManagedWorktreeContainmentResult> => {
+  const canonicalRoot = await resolveCanonicalWorktreePathAsync(worktreeRoot)
+  let canonicalTarget = ""
+  if (requireExisting) {
+    try {
+      canonicalTarget = await fsp.realpath(path.resolve(candidatePath))
+    } catch {
+      return { ok: false, canonicalRoot, canonicalTarget: "", reason: "Worktree path does not exist." }
+    }
+  } else {
+    canonicalTarget = await resolveCanonicalWorktreePathAsync(candidatePath)
+  }
+  const rel = path.relative(canonicalRoot, canonicalTarget)
+  if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return {
+      ok: false,
+      canonicalRoot,
+      canonicalTarget,
+      reason: `Path "${candidatePath}" escapes managed worktree root "${canonicalRoot}".`
+    }
+  }
+  return { ok: true, canonicalRoot, canonicalTarget }
+}
+
+const isDisjointFromMainCheckoutsAsync = async (
+  candidatePath: string,
+  realRoots: ReadonlyArray<string>
+): Promise<boolean> => {
+  const canonicalWt = await resolveCanonicalWorktreePathAsync(candidatePath)
   for (const root of realRoots) {
-    const canonicalMain = resolveCanonicalWorktreePath(root)
+    const canonicalMain = await resolveCanonicalWorktreePathAsync(root)
     if (canonicalWt === canonicalMain) return false
     const relWtInMain = path.relative(canonicalMain, canonicalWt)
     if (relWtInMain && !relWtInMain.startsWith("..") && !path.isAbsolute(relWtInMain)) {
@@ -377,6 +445,49 @@ export const findBaseRepoForWorktree = (
   return null
 }
 
+const findBaseRepoForWorktreeAsync = async (
+  normalizedSlug: string,
+  repoDir: string,
+  realRoots: ReadonlyArray<string>
+): Promise<string | null> => {
+  const localRepos = discoverLocalRepos(realRoots, 64)
+  for (const r of localRepos) {
+    if (r.slug === normalizedSlug) {
+      const allowed = isRealPathAllowed(r.path, realRoots)
+      if (allowed.ok) return allowed.realTarget
+    }
+  }
+
+  const checkCandidate = async (dirPath: string): Promise<string | null> => {
+    const allowed = isRealPathAllowed(dirPath, realRoots)
+    if (!allowed.ok) return null
+    const gitMarker = path.join(allowed.realTarget, ".git")
+    if (!(await pathExistsAsync(gitMarker))) return null
+    const remoteSlug = parseGitHubSlugFromGitConfig(path.join(allowed.realTarget, ".git", "config"))
+    if (remoteSlug && remoteSlug !== normalizedSlug) return null
+    if (path.basename(allowed.realTarget).toLowerCase() === repoDir) {
+      return allowed.realTarget
+    }
+    return null
+  }
+
+  for (const root of realRoots) {
+    const direct = await checkCandidate(root)
+    if (direct) return direct
+    try {
+      const entries = await fsp.readdir(root, { withFileTypes: true })
+      for (const entry of entries) {
+        if (!entry.isDirectory() || entry.name.startsWith(".")) continue
+        const matched = await checkCandidate(path.join(root, entry.name))
+        if (matched) return matched
+      }
+    } catch {
+      // ignore unreadable root
+    }
+  }
+  return null
+}
+
 const resolveBaseRepoFromWorktree = async (wtPath: string): Promise<string> => {
   const res = await execGit(["-C", wtPath, "rev-parse", "--git-common-dir"])
   if (!res.ok) return ""
@@ -385,7 +496,7 @@ const resolveBaseRepoFromWorktree = async (wtPath: string): Promise<string> => {
   const abs = path.resolve(wtPath, raw)
   let realCommon = abs
   try {
-    realCommon = fs.realpathSync(abs)
+    realCommon = await fsp.realpath(abs)
   } catch {
     // keep abs
   }
@@ -393,42 +504,42 @@ const resolveBaseRepoFromWorktree = async (wtPath: string): Promise<string> => {
 }
 
 const isExistingValidWorktreeForRepo = async (wtPath: string, baseRepo: string): Promise<boolean> => {
-  if (!fs.existsSync(path.join(wtPath, ".git"))) return false
+  if (!(await pathExistsAsync(path.join(wtPath, ".git")))) return false
   const inside = await execGit(["-C", wtPath, "rev-parse", "--is-inside-work-tree"])
   if (!inside.ok || inside.stdout.trim() !== "true") return false
   const wtCommon = await execGit(["-C", wtPath, "rev-parse", "--git-common-dir"])
   const baseCommon = await execGit(["-C", baseRepo, "rev-parse", "--git-common-dir"])
   if (!wtCommon.ok || !baseCommon.ok) return false
   try {
-    const wtReal = fs.realpathSync(path.resolve(wtPath, wtCommon.stdout.trim()))
-    const baseReal = fs.realpathSync(path.resolve(baseRepo, baseCommon.stdout.trim()))
+    const wtReal = await fsp.realpath(path.resolve(wtPath, wtCommon.stdout.trim()))
+    const baseReal = await fsp.realpath(path.resolve(baseRepo, baseCommon.stdout.trim()))
     return wtReal === baseReal
   } catch {
     return false
   }
 }
 
-const hydrateCoaxBinIntoWorktree = (baseRepo: string, wtPath: string): boolean => {
+const hydrateCoaxBinIntoWorktree = async (baseRepo: string, wtPath: string): Promise<boolean> => {
   const baseCoaxExe = path.join(baseRepo, "coax", "bin", "coax")
   const wtCoaxExe = path.join(wtPath, "coax", "bin", "coax")
-  if (!fs.existsSync(baseCoaxExe) || fs.existsSync(wtCoaxExe)) {
+  if (!(await pathExistsAsync(baseCoaxExe)) || (await pathExistsAsync(wtCoaxExe))) {
     return false
   }
   try {
-    const baseRepoReal = fs.realpathSync(baseRepo)
-    const wtReal = fs.realpathSync(wtPath)
-    const baseCoaxBinReal = fs.realpathSync(path.join(baseRepoReal, "coax", "bin"))
+    const baseRepoReal = await fsp.realpath(baseRepo)
+    const wtReal = await fsp.realpath(wtPath)
+    const baseCoaxBinReal = await fsp.realpath(path.join(baseRepoReal, "coax", "bin"))
     if (baseCoaxBinReal !== baseRepoReal && !baseCoaxBinReal.startsWith(`${baseRepoReal}${path.sep}`)) {
       return false
     }
     const wtCoaxDir = path.join(wtReal, "coax")
     const wtCoaxBin = path.join(wtCoaxDir, "bin")
-    fs.mkdirSync(wtCoaxDir, { recursive: true })
+    await fsp.mkdir(wtCoaxDir, { recursive: true })
 
     let wtCoaxBinExists = false
     let wtCoaxBinIsDir = false
     try {
-      const st = fs.lstatSync(wtCoaxBin)
+      const st = await fsp.lstat(wtCoaxBin)
       wtCoaxBinExists = true
       wtCoaxBinIsDir = st.isDirectory()
     } catch {
@@ -437,26 +548,26 @@ const hydrateCoaxBinIntoWorktree = (baseRepo: string, wtPath: string): boolean =
 
     if (!wtCoaxBinExists) {
       try {
-        fs.symlinkSync(baseCoaxBinReal, wtCoaxBin, "dir")
+        await fsp.symlink(baseCoaxBinReal, wtCoaxBin, "dir")
       } catch {
-        fs.cpSync(baseCoaxBinReal, wtCoaxBin, { recursive: true })
+        await fsp.cp(baseCoaxBinReal, wtCoaxBin, { recursive: true })
       }
-      return fs.existsSync(wtCoaxExe)
+      return await pathExistsAsync(wtCoaxExe)
     }
 
     if (wtCoaxBinIsDir) {
-      const entries = fs.readdirSync(baseCoaxBinReal, { withFileTypes: true })
+      const entries = await fsp.readdir(baseCoaxBinReal, { withFileTypes: true })
       for (const entry of entries) {
         const src = path.join(baseCoaxBinReal, entry.name)
         const dst = path.join(wtCoaxBin, entry.name)
-        if (fs.existsSync(dst)) continue
+        if (await pathExistsAsync(dst)) continue
         try {
-          fs.symlinkSync(src, dst)
+          await fsp.symlink(src, dst)
         } catch {
-          fs.cpSync(src, dst, { recursive: true })
+          await fsp.cp(src, dst, { recursive: true })
         }
       }
-      return fs.existsSync(wtCoaxExe)
+      return await pathExistsAsync(wtCoaxExe)
     }
   } catch {
     // non-fatal best-effort hydration
@@ -487,9 +598,9 @@ const inspectManagedWorktree = async (
   wtPath: string,
   worktreeRoot: string
 ): Promise<ManagedWorktreeInspection | null> => {
-  const check = checkManagedWorktreeContainment(wtPath, worktreeRoot, { requireExisting: true })
+  const check = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot, { requireExisting: true })
   if (!check.ok) return null
-  if (!fs.existsSync(path.join(check.canonicalTarget, ".git"))) return null
+  if (!(await pathExistsAsync(path.join(check.canonicalTarget, ".git")))) return null
 
   const [branchRes, headRes, statusRes, baseRepo] = await Promise.all([
     execGit(["-C", check.canonicalTarget, "rev-parse", "--abbrev-ref", "HEAD"]),
@@ -504,7 +615,7 @@ const inspectManagedWorktree = async (
     : null
   let updatedAtMs = Date.now()
   try {
-    updatedAtMs = Math.floor(fs.statSync(check.canonicalTarget).mtimeMs)
+    updatedAtMs = Math.floor((await fsp.stat(check.canonicalTarget)).mtimeMs)
   } catch {
     // keep fallback
   }
@@ -535,7 +646,7 @@ export const handleDesktopWorktreeRequest = async (
   if (!isObj(req)) {
     return { ok: false, code: "invalid_request", error: "Desktop worktree request must be a JSON object." }
   }
-  const worktreeRoot = resolveManagedWorktreeRoot(worktreeOpts)
+  const worktreeRoot = await resolveManagedWorktreeRootAsync(worktreeOpts)
 
   if (req.action === "ensure") {
     const threadId = typeof req.threadId === "string" ? req.threadId.trim() : ""
@@ -571,7 +682,7 @@ export const handleDesktopWorktreeRequest = async (
       }
     }
 
-    const baseRepo = findBaseRepoForWorktree(parsedRepo.slug, parsedRepo.repoDir, realRoots)
+    const baseRepo = await findBaseRepoForWorktreeAsync(parsedRepo.slug, parsedRepo.repoDir, realRoots)
     if (!baseRepo) {
       return {
         ok: false,
@@ -582,8 +693,8 @@ export const handleDesktopWorktreeRequest = async (
 
     const threadDir = path.join(worktreeRoot, threadId)
     const wtPath = path.join(threadDir, parsedRepo.repoDir)
-    const threadCheck = checkManagedWorktreeContainment(threadDir, worktreeRoot)
-    const wtCheck = checkManagedWorktreeContainment(wtPath, worktreeRoot)
+    const threadCheck = await checkManagedWorktreeContainmentAsync(threadDir, worktreeRoot)
+    const wtCheck = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot)
     if (!threadCheck.ok || !wtCheck.ok) {
       return {
         ok: false,
@@ -591,7 +702,7 @@ export const handleDesktopWorktreeRequest = async (
         error: wtCheck.reason || threadCheck.reason || "Worktree path escapes managed worktree root."
       }
     }
-    if (!isDisjointFromMainCheckouts(wtCheck.canonicalTarget, [...realRoots, baseRepo])) {
+    if (!(await isDisjointFromMainCheckoutsAsync(wtCheck.canonicalTarget, [...realRoots, baseRepo]))) {
       return {
         ok: false,
         code: "outside_worktree_root",
@@ -616,11 +727,11 @@ export const handleDesktopWorktreeRequest = async (
       }
     }
 
-    fs.mkdirSync(worktreeRoot, { recursive: true, mode: 0o700 })
-    fs.mkdirSync(threadDir, { recursive: true, mode: 0o700 })
+    await fsp.mkdir(worktreeRoot, { recursive: true, mode: 0o700 })
+    await fsp.mkdir(threadDir, { recursive: true, mode: 0o700 })
 
     // Re-check containment after directory creation to defeat symlink races
-    const postDirCheck = checkManagedWorktreeContainment(wtPath, worktreeRoot)
+    const postDirCheck = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot)
     if (!postDirCheck.ok) {
       return {
         ok: false,
@@ -634,7 +745,7 @@ export const handleDesktopWorktreeRequest = async (
 
     let wtPathExists = false
     try {
-      const st = fs.lstatSync(wtPath)
+      const st = await fsp.lstat(wtPath)
       if (st.isSymbolicLink()) {
         return {
           ok: false,
@@ -665,7 +776,7 @@ export const handleDesktopWorktreeRequest = async (
         }
       } else {
         await execGit(["-C", baseRepo, "worktree", "prune"])
-        fs.rmSync(postDirCheck.canonicalTarget, { recursive: true, force: true })
+        await fsp.rm(postDirCheck.canonicalTarget, { recursive: true, force: true })
         wtPathExists = false
       }
     }
@@ -693,7 +804,7 @@ export const handleDesktopWorktreeRequest = async (
       created = true
     }
 
-    const finalCheck = checkManagedWorktreeContainment(wtPath, worktreeRoot, { requireExisting: true })
+    const finalCheck = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot, { requireExisting: true })
     if (!finalCheck.ok) {
       return {
         ok: false,
@@ -702,7 +813,7 @@ export const handleDesktopWorktreeRequest = async (
       }
     }
 
-    const coaxBinLinked = hydrateCoaxBinIntoWorktree(baseRepo, finalCheck.canonicalTarget)
+    const coaxBinLinked = await hydrateCoaxBinIntoWorktree(baseRepo, finalCheck.canonicalTarget)
     const [headRes, branchRes] = await Promise.all([
       execGit(["-C", finalCheck.canonicalTarget, "rev-parse", "HEAD"]),
       execGit(["-C", finalCheck.canonicalTarget, "rev-parse", "--abbrev-ref", "HEAD"])
@@ -741,16 +852,16 @@ export const handleDesktopWorktreeRequest = async (
         error: `Invalid threadId "${filterThreadId}".`
       }
     }
-    if (!fs.existsSync(worktreeRoot)) {
+    if (!(await pathExistsAsync(worktreeRoot))) {
       return { ok: true, action: "list", worktreeRoot, worktrees: [] }
     }
     const threadDirs: Array<{ readonly threadId: string; readonly dir: string }> = []
     if (filterThreadId) {
       const td = path.join(worktreeRoot, filterThreadId)
-      if (fs.existsSync(td)) threadDirs.push({ threadId: filterThreadId, dir: td })
+      if (await pathExistsAsync(td)) threadDirs.push({ threadId: filterThreadId, dir: td })
     } else {
       try {
-        for (const entry of fs.readdirSync(worktreeRoot, { withFileTypes: true })) {
+        for (const entry of await fsp.readdir(worktreeRoot, { withFileTypes: true })) {
           if (!entry.isDirectory() || entry.isSymbolicLink()) continue
           if (!isValidWorktreeThreadId(entry.name)) continue
           threadDirs.push({ threadId: entry.name, dir: path.join(worktreeRoot, entry.name) })
@@ -764,7 +875,7 @@ export const handleDesktopWorktreeRequest = async (
     for (const td of threadDirs) {
       let repoEntries: fs.Dirent[] = []
       try {
-        repoEntries = fs.readdirSync(td.dir, { withFileTypes: true })
+        repoEntries = await fsp.readdir(td.dir, { withFileTypes: true })
       } catch {
         continue
       }
@@ -810,14 +921,13 @@ export const handleDesktopWorktreeRequest = async (
       if (!parsedRepo.ok) return { ok: false, code: "invalid_repo", error: parsedRepo.error }
       targetRepoDir = parsedRepo.repoDir
     } else {
-      const tdCheck = checkManagedWorktreeContainment(threadDir, worktreeRoot, { requireExisting: true })
+      const tdCheck = await checkManagedWorktreeContainmentAsync(threadDir, worktreeRoot, { requireExisting: true })
       if (!tdCheck.ok) {
         return { ok: false, code: "not_found", error: `No managed worktree found for thread "${threadId}".` }
       }
       let repoNames: string[] = []
       try {
-        repoNames = fs
-          .readdirSync(tdCheck.canonicalTarget, { withFileTypes: true })
+        repoNames = (await fsp.readdir(tdCheck.canonicalTarget, { withFileTypes: true }))
           .filter((e) => !e.name.startsWith(".") && (e.isDirectory() || e.isSymbolicLink()))
           .map((e) => e.name)
       } catch {
@@ -839,7 +949,7 @@ export const handleDesktopWorktreeRequest = async (
     const candidatePath = path.join(threadDir, targetRepoDir)
     let st: fs.Stats
     try {
-      st = fs.lstatSync(candidatePath)
+      st = await fsp.lstat(candidatePath)
     } catch {
       return {
         ok: false,
@@ -854,7 +964,7 @@ export const handleDesktopWorktreeRequest = async (
         error: `Refused symlink at managed worktree path for thread "${threadId}".`
       }
     }
-    const contain = checkManagedWorktreeContainment(candidatePath, worktreeRoot, { requireExisting: true })
+    const contain = await checkManagedWorktreeContainmentAsync(candidatePath, worktreeRoot, { requireExisting: true })
     if (!contain.ok) {
       return {
         ok: false,
@@ -895,7 +1005,7 @@ export const handleDesktopWorktreeRequest = async (
     const threadDir = path.join(worktreeRoot, threadId)
     let tdStat: fs.Stats
     try {
-      tdStat = fs.lstatSync(threadDir)
+      tdStat = await fsp.lstat(threadDir)
     } catch {
       return { ok: false, code: "not_found", error: `No managed worktree directory found for thread "${threadId}".` }
     }
@@ -906,7 +1016,7 @@ export const handleDesktopWorktreeRequest = async (
         error: `Refused non-directory or symlink thread worktree path for "${threadId}".`
       }
     }
-    const tdContain = checkManagedWorktreeContainment(threadDir, worktreeRoot, { requireExisting: true })
+    const tdContain = await checkManagedWorktreeContainmentAsync(threadDir, worktreeRoot, { requireExisting: true })
     if (!tdContain.ok) {
       return { ok: false, code: "outside_worktree_root", error: tdContain.reason || "Thread dir escaped root." }
     }
@@ -917,7 +1027,7 @@ export const handleDesktopWorktreeRequest = async (
       if (!parsedRepo.ok) return { ok: false, code: "invalid_repo", error: parsedRepo.error }
       targets.push(parsedRepo.repoDir)
     } else {
-      for (const entry of fs.readdirSync(tdContain.canonicalTarget, { withFileTypes: true })) {
+      for (const entry of await fsp.readdir(tdContain.canonicalTarget, { withFileTypes: true })) {
         if (entry.name.startsWith(".")) continue
         targets.push(entry.name)
       }
@@ -932,7 +1042,7 @@ export const handleDesktopWorktreeRequest = async (
       const candidatePath = path.join(tdContain.canonicalTarget, repoDir)
       let st: fs.Stats
       try {
-        st = fs.lstatSync(candidatePath)
+        st = await fsp.lstat(candidatePath)
       } catch {
         return {
           ok: false,
@@ -947,7 +1057,7 @@ export const handleDesktopWorktreeRequest = async (
           error: `Refused to remove symlink at "${candidatePath}".`
         }
       }
-      const wtContain = checkManagedWorktreeContainment(candidatePath, worktreeRoot, { requireExisting: true })
+      const wtContain = await checkManagedWorktreeContainmentAsync(candidatePath, worktreeRoot, { requireExisting: true })
       if (!wtContain.ok) {
         return {
           ok: false,
@@ -955,7 +1065,7 @@ export const handleDesktopWorktreeRequest = async (
           error: wtContain.reason || "Worktree target escaped managed root."
         }
       }
-      if (!isDisjointFromMainCheckouts(wtContain.canonicalTarget, realRoots)) {
+      if (!(await isDisjointFromMainCheckoutsAsync(wtContain.canonicalTarget, realRoots))) {
         return {
           ok: false,
           code: "outside_worktree_root",
@@ -965,7 +1075,7 @@ export const handleDesktopWorktreeRequest = async (
 
       const baseRepo = await resolveBaseRepoFromWorktree(wtContain.canonicalTarget)
       let gitRemoved = false
-      if (baseRepo && fs.existsSync(baseRepo)) {
+      if (baseRepo && (await pathExistsAsync(baseRepo))) {
         const rmRes = await execGit([
           "-C",
           baseRepo,
@@ -979,9 +1089,9 @@ export const handleDesktopWorktreeRequest = async (
           await execGit(["-C", baseRepo, "worktree", "prune"])
         }
       }
-      if (!gitRemoved && fs.existsSync(wtContain.canonicalTarget)) {
-        fs.rmSync(wtContain.canonicalTarget, { recursive: true, force: true })
-        if (baseRepo && fs.existsSync(baseRepo)) {
+      if (!gitRemoved && (await pathExistsAsync(wtContain.canonicalTarget))) {
+        await fsp.rm(wtContain.canonicalTarget, { recursive: true, force: true })
+        if (baseRepo && (await pathExistsAsync(baseRepo))) {
           await execGit(["-C", baseRepo, "worktree", "prune"])
         }
       }
@@ -991,9 +1101,9 @@ export const handleDesktopWorktreeRequest = async (
 
     let removedThreadDir = false
     try {
-      const remaining = fs.readdirSync(tdContain.canonicalTarget)
+      const remaining = await fsp.readdir(tdContain.canonicalTarget)
       if (remaining.length === 0) {
-        fs.rmdirSync(tdContain.canonicalTarget)
+        await fsp.rmdir(tdContain.canonicalTarget)
         removedThreadDir = true
       }
     } catch {
