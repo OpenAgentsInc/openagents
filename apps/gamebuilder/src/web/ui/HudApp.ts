@@ -14,13 +14,21 @@ import {
   type IconName,
   type RingGlyphOptions
 } from "@openagentsinc/ui"
-import { getModPack, isAdminRole } from "@openagentsinc/worlds"
+import {
+  DEFAULT_WARNING_LEAD_MINUTES,
+  evaluateWorldSchedule,
+  getModPack,
+  isAdminRole,
+  isValidIanaTimeZone,
+  parseTimeToMinute
+} from "@openagentsinc/worlds"
 import {
   BUILD_HOTBAR,
   type GameBuilderClientSession,
   type HudPanelId
 } from "../client-session.ts"
 import type { UnifiedControls } from "../controls.ts"
+import { renderScheduleSection } from "./ScheduleSection.ts"
 
 const HudModelSchema = Schema.Struct({
   rev: Schema.Number,
@@ -34,7 +42,12 @@ const HudModelSchema = Schema.Struct({
   chatInput: Schema.String,
   childChecked: Schema.Boolean,
   showTouchControls: Schema.Boolean,
-  advancedOpen: Schema.Boolean
+  advancedOpen: Schema.Boolean,
+  scheduleDays: Schema.Array(Schema.Number),
+  scheduleStartInput: Schema.String,
+  scheduleEndInput: Schema.String,
+  scheduleTzInput: Schema.String,
+  scheduleLeadInput: Schema.String
 })
 
 const HudMsg = UiSchema.TaggedEnum({
@@ -73,6 +86,13 @@ const HudMsg = UiSchema.TaggedEnum({
   BanAndUndo: { actorId: Schema.String },
   CreateClaim: {},
   ToggleWorldLock: {},
+  ToggleScheduleDay: { day: Schema.Number },
+  SetScheduleStart: { value: Schema.String },
+  SetScheduleEnd: { value: Schema.String },
+  SetScheduleTz: { value: Schema.String },
+  SetScheduleLead: { value: Schema.String },
+  SaveSchedule: {},
+  ClearScheduleMode: {},
   ToggleModPack: {},
   ToggleTriggersPaused: {},
   ConnectTwitch: {},
@@ -123,7 +143,13 @@ export const mountGameBuilderHud = (
       chatInput: "!drop supply crate!",
       childChecked: false,
       showTouchControls: isCompactDefault,
-      advancedOpen: false
+      advancedOpen: false,
+      scheduleDays: [1, 2, 3, 4, 5],
+      scheduleStartInput: "15:00",
+      scheduleEndInput: "18:00",
+      scheduleTzInput:
+        typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" : "UTC",
+      scheduleLeadInput: String(DEFAULT_WARNING_LEAD_MINUTES)
     }),
     update: ($, msg) =>
       HudMsg.match(msg, {
@@ -242,6 +268,53 @@ export const mountGameBuilderHud = (
           session.toggleWorldLock()
           return $.model
         },
+        ToggleScheduleDay: ({ day }) => {
+          const exists = $.model.scheduleDays.includes(day)
+          const next = exists
+            ? $.model.scheduleDays.filter((d) => d !== day)
+            : [...$.model.scheduleDays, day].sort((a, b) => a - b)
+          return $.set({ ...$.model, scheduleDays: next })
+        },
+        SetScheduleStart: ({ value }) => $.set({ ...$.model, scheduleStartInput: value }),
+        SetScheduleEnd: ({ value }) => $.set({ ...$.model, scheduleEndInput: value }),
+        SetScheduleTz: ({ value }) => $.set({ ...$.model, scheduleTzInput: value }),
+        SetScheduleLead: ({ value }) => $.set({ ...$.model, scheduleLeadInput: value }),
+        SaveSchedule: () => {
+          const startMin = parseTimeToMinute($.model.scheduleStartInput)
+          const endMin = parseTimeToMinute($.model.scheduleEndInput)
+          const tz = $.model.scheduleTzInput.trim() || "UTC"
+          const lead = Number($.model.scheduleLeadInput)
+          if (
+            startMin === null ||
+            endMin === null ||
+            startMin >= endMin ||
+            $.model.scheduleDays.length === 0 ||
+            !isValidIanaTimeZone(tz) ||
+            !Number.isFinite(lead) ||
+            lead < 0 ||
+            lead > 120
+          ) {
+            session.notify("Check open hours", "warn")
+            return $.model
+          }
+          session.setWorldSchedule(
+            {
+              timezone: tz,
+              windows: $.model.scheduleDays.map((dayOfWeek) => ({
+                dayOfWeek,
+                startMinute: startMin,
+                endMinute: endMin
+              })),
+              warningLeadMinutes: Math.round(lead)
+            },
+            true
+          )
+          return $.model
+        },
+        ClearScheduleMode: () => {
+          session.setAccessState("open")
+          return $.model
+        },
         ToggleModPack: () => {
           session.toggleModPack()
           return $.model
@@ -303,6 +376,7 @@ export const mountGameBuilderHud = (
       const onlinePlayers = Object.values(s.world.players).filter((p) => p.connected || p.inReconnectHold)
       const targetedPiece = s.targetedPieceId ? s.world.pieces[s.targetedPieceId] : undefined
       const locked = m.accessState === "locked"
+      const schedEval = m.accessState === "scheduled" && m.schedule ? evaluateWorldSchedule(m.schedule, Date.now()) : null
 
       // The HUD's one ring: how the world is connected.
       const modeRing: RingGlyphOptions =
@@ -315,11 +389,15 @@ export const mountGameBuilderHud = (
               : { state: "idle", label: "Offline" }
       const modeWord = locked
         ? "Locked"
-        : s.mode === "online"
-          ? `${onlinePlayers.length} online`
-          : s.mode === "reconnecting"
-            ? "Reconnecting"
-            : "Offline"
+        : m.accessState === "scheduled" && schedEval && !schedEval.isOpen
+          ? "Closed"
+          : m.accessState === "scheduled" && schedEval?.inClosingWarning
+            ? `Closes ${schedEval.minutesUntilClose}m`
+            : s.mode === "online"
+              ? `${onlinePlayers.length} online`
+              : s.mode === "reconnecting"
+                ? "Reconnecting"
+                : "Offline"
 
       const button = (
         label: string,
@@ -568,7 +646,24 @@ export const mountGameBuilderHud = (
                   })
                 )
               )
-            : null
+            : null,
+          renderScheduleSection(h, {
+            accessState: m.accessState,
+            schedule: m.schedule,
+            amAdmin,
+            days: model.scheduleDays,
+            startTime: model.scheduleStartInput,
+            endTime: model.scheduleEndInput,
+            timezone: model.scheduleTzInput,
+            leadMinutes: model.scheduleLeadInput,
+            onToggleDay: (day) => HudMsg.ToggleScheduleDay({ day }),
+            onStartTime: (value) => HudMsg.SetScheduleStart({ value }),
+            onEndTime: (value) => HudMsg.SetScheduleEnd({ value }),
+            onTimezone: (value) => HudMsg.SetScheduleTz({ value }),
+            onLeadMinutes: (value) => HudMsg.SetScheduleLead({ value }),
+            onSave: HudMsg.SaveSchedule(),
+            onAlwaysOpen: HudMsg.ClearScheduleMode()
+          })
         )
       } else if (s.openPanel === "inspect") {
         drawerView = drawer(

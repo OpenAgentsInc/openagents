@@ -23,10 +23,13 @@ import {
   WorldContentPackSchema,
   buildUtilityBotGlbBytes,
   encodeE3dWorldZip,
+  evaluateWorldSchedule,
+  formatScheduleClosedReason,
   fromWorldSnapshot,
   getActorRole,
   isActorBanned,
   isAdminRole,
+  isWorldOpenAt,
   migrateWorldSnapshot,
   type WorldContentPack
 } from "@openagentsinc/worlds"
@@ -43,6 +46,8 @@ export interface GameBuilderServerOptions {
   readonly staticDir?: string | undefined
   readonly ticketSecret?: string | undefined
   readonly idleFlushMs?: number | undefined
+  readonly scheduleCheckIntervalMs?: number | undefined
+  readonly now?: (() => number) | undefined
   readonly contentPack?: WorldContentPack | undefined
   readonly botGlbFile?: string | undefined
 }
@@ -147,7 +152,9 @@ export const createGameBuilderServer = async (
     db,
     blobs,
     contentPack,
-    idleFlushMs: options.idleFlushMs ?? 60_000
+    idleFlushMs: options.idleFlushMs ?? 60_000,
+    scheduleCheckIntervalMs: options.scheduleCheckIntervalMs,
+    now: options.now
   })
 
   const ticketSecret = options.ticketSecret ?? process.env.TICKET_SECRET ?? "gamebuilder-dev-secret"
@@ -385,6 +392,22 @@ export const createGameBuilderServer = async (
             sendJson(res, 403, {
               error: "World is locked.",
               code: "WORLD_LOCKED"
+            })
+            return
+          }
+          const nowMs = manager.now()
+          if (
+            simState.manifest.accessState === "scheduled" &&
+            !isAdminRole(role) &&
+            !isWorldOpenAt(simState.manifest, nowMs)
+          ) {
+            const evaluation = simState.manifest.schedule
+              ? evaluateWorldSchedule(simState.manifest.schedule, nowMs)
+              : null
+            sendJson(res, 403, {
+              error: formatScheduleClosedReason(simState.manifest, nowMs),
+              code: "WORLD_SCHEDULED_CLOSED",
+              nextOpenAtMs: evaluation?.nextOpenAtMs ?? null
             })
             return
           }

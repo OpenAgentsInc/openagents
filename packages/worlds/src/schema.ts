@@ -1,4 +1,5 @@
 import { Schema } from "effect"
+import { WorldScheduleSchema } from "./schedule.ts"
 
 export const MIN_SUPPORTED_SCHEMA_VERSION = 1
 export const CURRENT_SCHEMA_VERSION = 2
@@ -108,6 +109,7 @@ export const AuditActionSchema = Schema.Literals([
   "BanActor",
   "UndoActorActions",
   "SetAccessState",
+  "SetWorldSchedule",
   "SetModPack",
   "TriggerStreamEvent"
 ])
@@ -187,6 +189,7 @@ export const WorldManifestSchema = Schema.Struct({
   worldRev: Schema.Number,
   modPackId: Schema.String,
   accessState: AccessStateSchema,
+  schedule: Schema.optional(WorldScheduleSchema),
   nightMode: Schema.Boolean,
   autoOwnership: Schema.Boolean,
   triggersPaused: Schema.Boolean,

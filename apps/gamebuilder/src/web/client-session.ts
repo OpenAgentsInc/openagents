@@ -19,20 +19,24 @@ import {
   applyWorldCommand,
   computeTerrainDigest,
   createWorldState,
+  evaluateWorldSchedule,
   fromWorldSnapshot,
   getModPack,
   queryAuditLog,
   renderQrSvg,
   stepWorldTick,
   toWorldSnapshot,
+  type AccessState,
   type AuditEntry,
   type ParentApprovalRequest,
   type PieceKind,
   type PlayerState,
   type Role,
+  type ScheduleEvaluation,
   type ServerWireMessage,
   type WorldCommand,
   type WorldContentPack,
+  type WorldSchedule,
   type WorldSimState,
   type WorldSnapshot
 } from "@openagentsinc/worlds"
@@ -1280,15 +1284,36 @@ export class GameBuilderClientSession {
 
   toggleWorldLock(): void {
     const next = this.state.world.manifest.accessState === "locked" ? "open" : "locked"
+    this.setAccessState(next)
+  }
+
+  setAccessState(accessState: AccessState): void {
     this.dispatchCommand({
       kind: "SetAccessState",
       commandId: randomId("cmd"),
       actorId: this.state.identity.actorId,
       actorName: this.state.identity.displayName,
       wallTimeMs: Date.now(),
-      accessState: next,
-      kickNonOwners: next === "locked"
+      accessState,
+      kickNonOwners: accessState === "locked"
     })
+  }
+
+  setWorldSchedule(schedule: WorldSchedule, activateScheduledAccess = true): void {
+    this.dispatchCommand({
+      kind: "SetWorldSchedule",
+      commandId: randomId("cmd"),
+      actorId: this.state.identity.actorId,
+      actorName: this.state.identity.displayName,
+      wallTimeMs: Date.now(),
+      schedule,
+      activateScheduledAccess
+    })
+  }
+
+  getScheduleEvaluation(nowMs = Date.now()): ScheduleEvaluation | null {
+    const schedule = this.state.world.manifest.schedule
+    return schedule ? evaluateWorldSchedule(schedule, nowMs) : null
   }
 
   toggleModPack(): void {

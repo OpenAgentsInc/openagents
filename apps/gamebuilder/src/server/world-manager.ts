@@ -12,7 +12,14 @@ import {
   DEFAULT_CONTENT_PACK,
   applyWorldCommand,
   createWorldState,
+  enforceScheduledWorldClose,
+  evaluateWorldSchedule,
+  formatScheduleClosedReason,
   fromWorldSnapshot,
+  getActorRole,
+  isActorBanned,
+  isAdminRole,
+  isWorldOpenAt,
   joinOrResumePlayer,
   markPlayerConnectionState,
   migrateWorldSnapshot,
@@ -39,6 +46,8 @@ export interface WorldManagerOptions {
   readonly idleFlushMs?: number | undefined
   readonly reconnectHoldMs?: number | undefined
   readonly tickHz?: number | undefined
+  readonly scheduleCheckIntervalMs?: number | undefined
+  readonly now?: (() => number) | undefined
 }
 
 interface PlayerSession {
@@ -60,11 +69,13 @@ interface ActiveWorldRuntime {
   dirty: boolean
   lastActivityMs: number
   lastFlushMs: number
+  scheduleWarningSent: boolean
   readonly sessions: Map<string, PlayerSession>
   readonly pendingInputs: Map<string, Array<InputFrame>>
   readonly lastProcessedSeqByActor: Map<string, number>
   readonly tickTimer: ReturnType<typeof setInterval>
   readonly idleTimer: ReturnType<typeof setInterval>
+  readonly scheduleTimer: ReturnType<typeof setInterval>
 }
 
 export type SseEventListener = (eventName: string, data: unknown) => void
@@ -77,6 +88,8 @@ export class WorldManager {
   readonly idleFlushMs: number
   readonly reconnectHoldMs: number
   readonly tickHz: number
+  readonly scheduleCheckIntervalMs: number
+  readonly now: () => number
 
   private readonly activeWorlds = new Map<string, ActiveWorldRuntime>()
   private readonly sseListeners = new Map<string, Set<SseEventListener>>()
@@ -89,6 +102,8 @@ export class WorldManager {
     this.idleFlushMs = options.idleFlushMs ?? 60_000
     this.reconnectHoldMs = options.reconnectHoldMs ?? 60_000
     this.tickHz = options.tickHz ?? 30
+    this.scheduleCheckIntervalMs = options.scheduleCheckIntervalMs ?? 5_000
+    this.now = options.now ?? (() => Date.now())
   }
 
   isDraining(): boolean {
@@ -248,11 +263,13 @@ export class WorldManager {
       dirty: migrated.report.migrated,
       lastActivityMs: Date.now(),
       lastFlushMs: Date.now(),
+      scheduleWarningSent: false,
       sessions: new Map(),
       pendingInputs: new Map(),
       lastProcessedSeqByActor: new Map(),
       tickTimer: setInterval(() => this.stepActiveWorld(worldId), Math.round(1000 / this.tickHz)),
-      idleTimer: setInterval(() => void this.checkIdleAndHolds(worldId), 5000)
+      idleTimer: setInterval(() => void this.checkIdleAndHolds(worldId), 5000),
+      scheduleTimer: setInterval(() => void this.checkWorldSchedule(worldId), this.scheduleCheckIntervalMs)
     }
 
     Effect.runSync(
@@ -261,6 +278,7 @@ export class WorldManager {
         Effect.sync(() => {
           clearInterval(runtime.tickTimer)
           clearInterval(runtime.idleTimer)
+          clearInterval(runtime.scheduleTimer)
           this.twitch.disconnect(worldId)
         })
       )
@@ -312,6 +330,33 @@ export class WorldManager {
             reason: negotiation.rejectReason ?? "Unsupported protocol version."
           })
           ws.close(4002, "unsupported protocol")
+          return
+        }
+        const nowMs = this.now()
+        const role = getActorRole(runtime.state, msg.actorId)
+        if (isActorBanned(runtime.state, msg.actorId, existing.pubKey)) {
+          this.sendWs(ws, { type: "Kicked", reason: "You are banned from this world." })
+          ws.close(4003, "banned")
+          runtime.sessions.delete(msg.actorId)
+          return
+        }
+        if (runtime.state.manifest.accessState === "locked" && !isAdminRole(role)) {
+          this.sendWs(ws, { type: "Kicked", reason: "World is currently locked by the owner." })
+          ws.close(4003, "locked")
+          runtime.sessions.delete(msg.actorId)
+          return
+        }
+        if (
+          runtime.state.manifest.accessState === "scheduled" &&
+          !isAdminRole(role) &&
+          !isWorldOpenAt(runtime.state.manifest, nowMs)
+        ) {
+          this.sendWs(ws, {
+            type: "Kicked",
+            reason: formatScheduleClosedReason(runtime.state.manifest, nowMs)
+          })
+          ws.close(4003, "scheduled close")
+          runtime.sessions.delete(msg.actorId)
           return
         }
         if (existing.ws && existing.ws !== ws) {
@@ -366,7 +411,7 @@ export class WorldManager {
 
     const displayName = (msg.displayName ?? "Explorer").trim().slice(0, 28) || "Explorer"
     const pubKey = msg.pubKey ?? `ed25519:${msg.actorId}`
-    const joined = joinOrResumePlayer(runtime.state, msg.actorId, displayName, pubKey, Date.now())
+    const joined = joinOrResumePlayer(runtime.state, msg.actorId, displayName, pubKey, this.now())
     if (!joined.ok) {
       this.sendWs(ws, { type: "Kicked", reason: joined.reason ?? "Access denied" })
       ws.close(4003, "denied")
@@ -485,6 +530,25 @@ export class WorldManager {
     if (!runtime) return { ok: false, reason: "World not found" }
 
     runtime.lastActivityMs = Date.now()
+    const serverNowMs = this.now()
+    if (
+      runtime.state.manifest.accessState === "scheduled" &&
+      cmd.kind !== "TriggerStreamEvent" &&
+      !isAdminRole(getActorRole(runtime.state, cmd.actorId)) &&
+      !isWorldOpenAt(runtime.state.manifest, serverNowMs)
+    ) {
+      const reason = formatScheduleClosedReason(runtime.state.manifest, serverNowMs)
+      if (ws) {
+        this.sendWs(ws, {
+          type: "CommandResult",
+          commandId: cmd.commandId,
+          ok: false,
+          reason,
+          audioCue: "protected_buzz"
+        })
+      }
+      return { ok: false, reason }
+    }
     const outcome = applyWorldCommand(runtime.state, cmd, this.contentPack)
     runtime.state = outcome.state
 
@@ -547,6 +611,10 @@ export class WorldManager {
           }
           runtime.sessions.delete(targetId)
         }
+      }
+
+      if (cmd.kind === "SetWorldSchedule" || cmd.kind === "SetAccessState") {
+        runtime.scheduleWarningSent = false
       }
 
       const snap = toWorldSnapshot(runtime.state)
@@ -706,6 +774,88 @@ export class WorldManager {
       players: Object.values(runtime.state.players),
       ackedSeqByActor
     })
+  }
+
+  async checkWorldSchedule(worldId: string): Promise<void> {
+    const runtime = this.activeWorlds.get(worldId)
+    if (!runtime) return
+    const manifest = runtime.state.manifest
+    if (manifest.accessState !== "scheduled") {
+      runtime.scheduleWarningSent = false
+      return
+    }
+
+    const nowMs = this.now()
+    const evaluation = manifest.schedule
+      ? evaluateWorldSchedule(manifest.schedule, nowMs)
+      : {
+          isOpen: false,
+          inClosingWarning: false,
+          minutesUntilClose: null,
+          nextOpenAtMs: null,
+          summary: "Closed, no hours set"
+        }
+
+    if (evaluation.isOpen) {
+      if (evaluation.inClosingWarning) {
+        if (!runtime.scheduleWarningSent) {
+          runtime.scheduleWarningSent = true
+          const mins = evaluation.minutesUntilClose ?? 1
+          const warningMessage = `World closes in ${mins} min (scheduled hours).`
+          for (const sess of runtime.sessions.values()) {
+            if (sess.ws) {
+              this.sendWs(sess.ws, {
+                type: "LockCountdown",
+                secondsRemaining: mins * 60,
+                message: warningMessage
+              })
+            }
+          }
+          this.broadcast(runtime, {
+            type: "SnapshotSync",
+            snapshot: toWorldSnapshot(runtime.state),
+            audioCue: "lock_alarm",
+            notice: warningMessage
+          })
+        }
+      } else {
+        runtime.scheduleWarningSent = false
+      }
+      return
+    }
+
+    runtime.scheduleWarningSent = false
+    const reason = formatScheduleClosedReason(manifest, nowMs)
+    const closed = enforceScheduledWorldClose(runtime.state, nowMs, reason)
+    if (closed.kickedActors.length === 0) return
+
+    runtime.state = closed.state
+    runtime.dirty = true
+    if (closed.auditEntry) {
+      await this.db.appendAuditEntry(worldId, closed.auditEntry).catch(() => undefined)
+    }
+
+    for (const targetId of closed.kickedActors) {
+      const sess = runtime.sessions.get(targetId)
+      if (sess?.ws) {
+        this.sendWs(sess.ws, { type: "Kicked", reason })
+        try {
+          sess.ws.close(4003, "scheduled close")
+        } catch {
+          // ignore
+        }
+        sess.ws = null
+      }
+      runtime.sessions.delete(targetId)
+    }
+
+    this.broadcast(runtime, {
+      type: "SnapshotSync",
+      snapshot: toWorldSnapshot(runtime.state),
+      audioCue: "lock_alarm",
+      ...(closed.auditEntry ? { notice: closed.auditEntry.summary } : {})
+    })
+    void this.flushWorld(runtime)
   }
 
   private async checkIdleAndHolds(worldId: string): Promise<void> {

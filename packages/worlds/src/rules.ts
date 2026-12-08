@@ -7,7 +7,6 @@
 import { Schema } from "effect"
 import {
   aabbFromCenterHalf,
-  computeCanonicalHash,
   pointInAabb,
   stepKinematicCapsule,
   type Aabb3,
@@ -31,15 +30,14 @@ import {
   type StreamChatMessage,
   type WorldContentPack,
   type WorldManifest,
-  type WorldMember,
-  type WorldSnapshot
+  type WorldMember
 } from "./schema.ts"
 import {
   DEFAULT_GENERATOR_VERSION,
   computeTerrainDigest,
   sampleTerrainHeight
 } from "./generator.ts"
-import { migrateWorldSnapshot } from "./migrations.ts"
+import { applySetWorldScheduleCommand, formatScheduleClosedReason, isWorldOpenAt } from "./schedule.ts"
 import {
   BanActorCommandSchema,
   BreakPieceCommandSchema,
@@ -52,6 +50,7 @@ import {
   SetModPackCommandSchema,
   SetRoleCommandSchema,
   SetTriggersPausedCommandSchema,
+  SetWorldScheduleCommandSchema,
   TriggerStreamEventCommandSchema,
   UndoActorActionsCommandSchema,
   WorldCommandSchema,
@@ -70,6 +69,7 @@ export {
   SetModPackCommandSchema,
   SetRoleCommandSchema,
   SetTriggersPausedCommandSchema,
+  SetWorldScheduleCommandSchema,
   TriggerStreamEventCommandSchema,
   UndoActorActionsCommandSchema,
   WorldCommandSchema,
@@ -283,6 +283,9 @@ export const joinOrResumePlayer = (
   const role = getActorRole(state, actorId)
   if (state.manifest.accessState === "locked" && !isAdminRole(role)) {
     return { state, ok: false, reason: "World is currently locked by the owner." }
+  }
+  if (state.manifest.accessState === "scheduled" && !isAdminRole(role) && !isWorldOpenAt(state.manifest, nowMs)) {
+    return { state, ok: false, reason: formatScheduleClosedReason(state.manifest, nowMs) }
   }
 
   const members: Record<string, WorldMember> = { ...state.members }
@@ -655,6 +658,14 @@ export const applyWorldCommand = (
     cmd.kind !== "TriggerStreamEvent"
   ) {
     return { state, ok: false, reason: "World is locked by the owner.", audioCue: "protected_buzz" }
+  }
+  if (
+    state.manifest.accessState === "scheduled" &&
+    !isAdminRole(role) &&
+    cmd.kind !== "TriggerStreamEvent" &&
+    !isWorldOpenAt(state.manifest, cmd.wallTimeMs)
+  ) {
+    return { state, ok: false, reason: formatScheduleClosedReason(state.manifest, cmd.wallTimeMs), audioCue: "protected_buzz" }
   }
 
   switch (cmd.kind) {
@@ -1202,6 +1213,9 @@ export const applyWorldCommand = (
       }
     }
 
+    case "SetWorldSchedule":
+      return applySetWorldScheduleCommand(state, role, cmd)
+
     case "SetModPack": {
       if (!isAdminRole(role)) {
         return { state, ok: false, reason: "Only Owner or Co-Owner can toggle data-pack mods.", audioCue: "protected_buzz" }
@@ -1395,92 +1409,10 @@ export const applyWorldCommand = (
   }
 }
 
-export interface AuditQueryFilter {
-  readonly targetId?: string | undefined
-  readonly actorId?: string | undefined
-  readonly limit?: number | undefined
-}
-
-export const queryAuditLog = (
-  state: WorldSimState,
-  filter: AuditQueryFilter = {}
-): ReadonlyArray<AuditEntry> => {
-  const limit = filter.limit ?? 50
-  const filtered = state.auditLog.filter((e) => {
-    if (filter.targetId && e.targetId !== filter.targetId) return false
-    if (filter.actorId && e.actorId !== filter.actorId) return false
-    return true
-  })
-  return filtered.slice(-limit).reverse()
-}
-
-export const toWorldSnapshot = (state: WorldSimState): WorldSnapshot => ({
-  manifest: state.manifest,
-  tick: state.tick,
-  nextAuditSeq: state.nextAuditSeq,
-  pieces: Object.values(state.pieces).sort((a, b) => a.id.localeCompare(b.id)),
-  chests: Object.values(state.chests).sort((a, b) => a.pieceId.localeCompare(b.pieceId)),
-  members: Object.values(state.members).sort((a, b) => a.actorId.localeCompare(b.actorId)),
-  bans: Object.values(state.bans).sort((a, b) => a.actorId.localeCompare(b.actorId)),
-  claims: Object.values(state.claims).sort((a, b) => a.id.localeCompare(b.id)),
-  auditLog: state.auditLog,
-  players: Object.values(state.players).sort((a, b) => a.actorId.localeCompare(b.actorId)),
-  streamChat: state.streamChat
-})
-
-export const fromWorldSnapshot = (raw: unknown): WorldSimState => {
-  const snap = migrateWorldSnapshot(raw).snapshot
-  const pieces: Record<string, PlacedPiece> = {}
-  for (const p of snap.pieces) pieces[p.id] = p
-  const chests: Record<string, ChestState> = {}
-  for (const c of snap.chests) chests[c.pieceId] = c
-  const members: Record<string, WorldMember> = {}
-  for (const m of snap.members) members[m.actorId] = m
-  const bans: Record<string, BanRecord> = {}
-  for (const b of snap.bans) bans[b.actorId] = b
-  const claims: Record<string, ClaimBox> = {}
-  for (const c of snap.claims) claims[c.id] = c
-  const players: Record<string, PlayerState> = {}
-  for (const p of snap.players) players[p.actorId] = p
-
-  return {
-    manifest: snap.manifest,
-    tick: snap.tick,
-    nextAuditSeq: snap.nextAuditSeq,
-    pieces,
-    chests,
-    members,
-    bans,
-    claims,
-    auditLog: snap.auditLog,
-    players,
-    streamChat: snap.streamChat,
-    lastTriggerByKindMs: {},
-    lastTriggerBySenderMs: {}
-  }
-}
-
-export const computeWorldStateHash = (state: WorldSimState): string => {
-  const snap = toWorldSnapshot(state)
-  return computeCanonicalHash({
-    manifest: {
-      worldId: snap.manifest.worldId,
-      seed: snap.manifest.seed,
-      modPackId: snap.manifest.modPackId,
-      accessState: snap.manifest.accessState,
-      nightMode: snap.manifest.nightMode
-    },
-    pieces: snap.pieces,
-    chests: snap.chests,
-    claims: snap.claims,
-    bans: snap.bans.map((b) => b.actorId),
-    players: snap.players.map((p) => ({
-      actorId: p.actorId,
-      x: p.x,
-      y: p.y,
-      z: p.z,
-      role: p.role,
-      inventory: p.inventory
-    }))
-  })
-}
+export {
+  type AuditQueryFilter,
+  queryAuditLog,
+  toWorldSnapshot,
+  fromWorldSnapshot,
+  computeWorldStateHash
+} from "./snapshot.ts"

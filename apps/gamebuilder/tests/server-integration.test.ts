@@ -509,4 +509,203 @@ describe("@openagentsinc/gamebuilder — Live HTTP, WebSocket, SSE Parent Approv
     expect(postBody.snapshot.manifest.generatorVersion).toBe(1)
     expect(postBody.snapshot.chests[0]?.items[0]?.qty).toBe(7)
   })
+
+  it("enforces scheduled open hours: rejects non-owners outside hours, allows owners, sends closing warning, and auto-disconnects guests on close", async () => {
+    // 2026-01-05 is Monday (dayOfWeek = 1). Schedule: Mon 15:00-17:00 UTC, 5m lead warning.
+    let fakeNowMs = Date.parse("2026-01-05T14:00:00Z")
+    const schedGcsDir = fs.mkdtempSync(path.join(os.tmpdir(), "gb-sched-test-"))
+    const schedSrv = await createGameBuilderServer({
+      port: 0,
+      host: "127.0.0.1",
+      gcsLocalDir: schedGcsDir,
+      idleFlushMs: 60_000,
+      scheduleCheckIntervalMs: 40,
+      now: () => fakeNowMs
+    })
+
+    const sockets: Array<WebSocket> = []
+    const openWs = async (url: string): Promise<WebSocket> => {
+      const ws = new WebSocket(url)
+      sockets.push(ws)
+      await new Promise<void>((r) => ws.once("open", () => r()))
+      return ws
+    }
+
+    try {
+      const createRes = await fetch(`${schedSrv.url}/api/worlds`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Scheduled Frontier",
+          seed: "MARS-42",
+          ownerActorId: "host",
+          ownerName: "Host"
+        })
+      })
+      expect(createRes.status).toBe(200)
+      const created = (await createRes.json()) as { worldId: string }
+      const wsUrl = schedSrv.url.replace("http://", "ws://") + `/ws/${created.worldId}`
+
+      // Owner connects and configures Mon 15:00-17:00 UTC schedule
+      const ownerWs = await openWs(wsUrl)
+      const ownerWelcomeP = waitForMessage(ownerWs, (m) => m.type === "Welcome")
+      ownerWs.send(
+        JSON.stringify({
+          type: "Hello",
+          worldId: created.worldId,
+          actorId: "host",
+          displayName: "Host",
+          pubKey: "ed25519:host"
+        })
+      )
+      await ownerWelcomeP
+
+      const schedAckP = waitForMessage(ownerWs, (m) => m.type === "CommandResult" && m.commandId === "sched_1")
+      ownerWs.send(
+        JSON.stringify({
+          type: "Command",
+          command: {
+            kind: "SetWorldSchedule",
+            commandId: "sched_1",
+            actorId: "host",
+            actorName: "Host",
+            wallTimeMs: fakeNowMs,
+            schedule: {
+              timezone: "UTC",
+              windows: [{ dayOfWeek: 1, startMinute: 900, endMinute: 1020 }],
+              warningLeadMinutes: 5
+            },
+            activateScheduledAccess: true
+          }
+        })
+      )
+      const schedAck = (await schedAckP) as Extract<ServerWireMessage, { type: "CommandResult" }>
+      expect(schedAck.ok).toBe(true)
+
+      // 1. Outside open hours (14:00 UTC): non-owner HTTP /join is rejected with nextOpenAtMs
+      const joinDenied = await fetch(`${schedSrv.url}/api/worlds/${created.worldId}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actorId: "guest_1", displayName: "Guest", pubKey: "ed25519:guest_1" })
+      })
+      expect(joinDenied.status).toBe(403)
+      const joinDeniedBody = (await joinDenied.json()) as {
+        code: string
+        error: string
+        nextOpenAtMs: number
+      }
+      expect(joinDeniedBody.code).toBe("WORLD_SCHEDULED_CLOSED")
+      expect(joinDeniedBody.nextOpenAtMs).toBe(Date.parse("2026-01-05T15:00:00Z"))
+      expect(joinDeniedBody.error).toContain("2026-01-05T15:00:00.000Z")
+
+      // 2. Outside open hours: non-owner WebSocket Hello is rejected with Kicked + next open timestamp
+      const rejectedGuestWs = await openWs(wsUrl)
+      const kickedOutsideP = waitForMessage(rejectedGuestWs, (m) => m.type === "Kicked")
+      rejectedGuestWs.send(
+        JSON.stringify({
+          type: "Hello",
+          worldId: created.worldId,
+          actorId: "guest_1",
+          displayName: "Guest",
+          pubKey: "ed25519:guest_1"
+        })
+      )
+      const kickedOutside = (await kickedOutsideP) as Extract<ServerWireMessage, { type: "Kicked" }>
+      expect(kickedOutside.reason).toContain("2026-01-05T15:00:00.000Z")
+
+      // 3. Outside open hours: owner retains full HTTP join & WebSocket build access
+      const ownerJoin = await fetch(`${schedSrv.url}/api/worlds/${created.worldId}/join`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actorId: "host", displayName: "Host", pubKey: "ed25519:host" })
+      })
+      expect(ownerJoin.status).toBe(200)
+
+      const ownerBuildP = waitForMessage(ownerWs, (m) => m.type === "CommandResult" && m.commandId === "owner_b1")
+      ownerWs.send(
+        JSON.stringify({
+          type: "Command",
+          command: {
+            kind: "PlacePiece",
+            commandId: "owner_b1",
+            actorId: "host",
+            actorName: "Host",
+            wallTimeMs: fakeNowMs,
+            pieceId: "owner-beacon",
+            pieceKind: "beacon",
+            x: 2,
+            z: 2
+          }
+        })
+      )
+      const ownerBuild = (await ownerBuildP) as Extract<ServerWireMessage, { type: "CommandResult" }>
+      expect(ownerBuild.ok).toBe(true)
+
+      // 4. Advance into open hours (15:30 UTC): guest joins & builds
+      fakeNowMs = Date.parse("2026-01-05T15:30:00Z")
+      const guestWs = await openWs(wsUrl)
+      const guestWelcomeP = waitForMessage(guestWs, (m) => m.type === "Welcome")
+      guestWs.send(
+        JSON.stringify({
+          type: "Hello",
+          worldId: created.worldId,
+          actorId: "guest_1",
+          displayName: "Guest",
+          pubKey: "ed25519:guest_1"
+        })
+      )
+      const guestWelcome = (await guestWelcomeP) as Extract<ServerWireMessage, { type: "Welcome" }>
+      expect(guestWelcome.actorId).toBe("guest_1")
+
+      // 5. Advance into closing warning lead time (16:56 UTC = 4 min before 17:00 close)
+      const guestCountdownP = waitForMessage(guestWs, (m) => m.type === "LockCountdown")
+      const ownerWarnSyncP = waitForMessage(
+        ownerWs,
+        (m) => m.type === "SnapshotSync" && typeof m.notice === "string" && m.notice.includes("closes in 4 min")
+      )
+      fakeNowMs = Date.parse("2026-01-05T16:56:00Z")
+
+      const countdown = (await guestCountdownP) as Extract<ServerWireMessage, { type: "LockCountdown" }>
+      expect(countdown.secondsRemaining).toBe(240)
+      expect(countdown.message).toContain("4 min")
+      const warnSync = (await ownerWarnSyncP) as Extract<ServerWireMessage, { type: "SnapshotSync" }>
+      expect(warnSync.notice).toContain("4 min")
+
+      // 6. Advance past closing boundary (17:00 UTC): guest is gracefully disconnected, owner stays connected
+      const guestAutoKickP = waitForMessage(guestWs, (m) => m.type === "Kicked")
+      const guestClosedP = new Promise<number>((resolve) => guestWs.once("close", (code) => resolve(code)))
+      const ownerCloseSyncP = waitForMessage(
+        ownerWs,
+        (m) => m.type === "SnapshotSync" && typeof m.notice === "string" && m.notice.includes("Scheduled hours ended")
+      )
+      fakeNowMs = Date.parse("2026-01-05T17:00:00Z")
+
+      const autoKick = (await guestAutoKickP) as Extract<ServerWireMessage, { type: "Kicked" }>
+      expect(autoKick.reason).toContain("2026-01-12T15:00:00.000Z")
+      expect(await guestClosedP).toBe(4003)
+      await ownerCloseSyncP
+      expect(ownerWs.readyState).toBe(WebSocket.OPEN)
+
+      // 7. Audit log records both SetWorldSchedule and automated scheduled close
+      const auditRes = await fetch(`${schedSrv.url}/api/worlds/${created.worldId}/audit`)
+      expect(auditRes.status).toBe(200)
+      const auditBody = (await auditRes.json()) as { entries: ReadonlyArray<{ action: string; actorId: string; summary: string }> }
+      expect(auditBody.entries.some((e) => e.action === "SetWorldSchedule")).toBe(true)
+      expect(
+        auditBody.entries.some(
+          (e) => e.action === "SetAccessState" && e.actorId === "system:schedule" && e.summary.includes("disconnected 1 guest")
+        )
+      ).toBe(true)
+    } finally {
+      for (const s of sockets) {
+        try {
+          s.close()
+        } catch {
+          // ignore
+        }
+      }
+      await schedSrv.close()
+      fs.rmSync(schedGcsDir, { recursive: true, force: true })
+    }
+  })
 })

@@ -1,4 +1,5 @@
 export * from "./src/schema.ts"
+export * from "./src/schedule.ts"
 export * from "./src/generator.ts"
 export * from "./src/migrations.ts"
 export * from "./src/rules.ts"

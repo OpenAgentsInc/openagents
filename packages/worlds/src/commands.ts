@@ -6,6 +6,7 @@ import {
   RoleSchema,
   StreamTriggerSchema
 } from "./schema.ts"
+import { WorldScheduleSchema } from "./schedule.ts"
 
 export const PlacePieceCommandSchema = Schema.Struct({
   kind: Schema.Literal("PlacePiece"),
@@ -126,6 +127,16 @@ export const SetAccessStateCommandSchema = Schema.Struct({
   kickNonOwners: Schema.optional(Schema.Boolean)
 })
 
+export const SetWorldScheduleCommandSchema = Schema.Struct({
+  kind: Schema.Literal("SetWorldSchedule"),
+  commandId: Schema.String,
+  actorId: Schema.String,
+  actorName: Schema.String,
+  wallTimeMs: Schema.Number,
+  schedule: WorldScheduleSchema,
+  activateScheduledAccess: Schema.optional(Schema.Boolean)
+})
+
 export const SetModPackCommandSchema = Schema.Struct({
   kind: Schema.Literal("SetModPack"),
   commandId: Schema.String,
@@ -169,6 +180,7 @@ export const WorldCommandSchema = Schema.Union([
   BanActorCommandSchema,
   UndoActorActionsCommandSchema,
   SetAccessStateCommandSchema,
+  SetWorldScheduleCommandSchema,
   SetModPackCommandSchema,
   TriggerStreamEventCommandSchema,
   SetTriggersPausedCommandSchema
