@@ -6,8 +6,8 @@
 - **Repositories:** `OpenAgentsInc/openagents` · `OpenAgentsInc/psionic` · `OpenAgentsInc/coax` · `OpenAgentsInc/openagents-os`
 - **Companion Specs:**
   - [`RFC-001 · Securing OpenAgents`](./RFC-001-openagents-encryption-and-pqc.md) · [`01 · Assurance Levels & PQC`](./01-assurance-levels-and-pqc-architecture.md) · [`05 · Current Implementation Reference`](./05-implementation-reference.md)
-  - [`Darkbloom Audit & Psionic+Coax Confidential Inference Research`](../research/2026-12-08-darkbloom-audit-psionic-coax-confidential-inference.md)
-  - [`Earn Mode & Multi-Class NIP-XP Roadmap`](../xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md)
+  - [`Darkbloom Audit & Psionic+Coax Confidential Inference Research`](../research/2026-12-08-darkbloom-audit-psionic-coax-confidential-inference.md) · [`Mesh-LLM Spec & Psionic/XP/Bitcoin Integration`](../research/2026-12-08-mesh-llm-spec-psionic-xp-bitcoin-integration.md)
+  - [`Earn Mode & Multi-Class NIP-XP Roadmap`](../xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md) · [`Breez Spark Coax+Effect Architecture`](../architecture/2026-12-08-breez-spark-coax-effect-architecture.md)
   - [`NIP-ATT`](../../protocols/nostr/nips/openagents/NIP-ATT.md) · [`NIP-POL`](../../protocols/nostr/nips/openagents/NIP-POL.md) · [`NIP-PYLON`](../../protocols/nostr/nips/openagents/NIP-PYLON.md) · [`CLOUD_GPU_TUNNEL_SPEC.md`](../agent-q/CLOUD_GPU_TUNNEL_SPEC.md)
 
 ---
@@ -41,6 +41,8 @@ Clients MUST compute an endpoint's `AtLevel` exclusively by verifying cryptograp
 ### 2.1 Fail-Closed Tier Routing Policy (`NIP-POL`)
 - Every client request carries a local `min_tier` floor (e.g., `open` for public evals; `hardened-os` for personal chats; `measured-bare-metal` for proprietary repos; `tee-gpu` / `tee-cloud` for regulated/vault workloads).
 - `#authority` admission (`q_split_admit_cloud_attestation` / `at_may_send`) MUST refuse (`REFUSE_TIER_MISMATCH`) if `verified_at_level < min_tier`, if any quote field or `report_data` binding is invalid, or if an endpoint claims a quote with `kind == none`. **Silent fallback to a lower tier is strictly forbidden.**
+- **Uniform Split-Stage & `@private` Scope Enforcement:** Because intermediate hidden-state activations are invertible back to prompt tokens (`psionic/lib/peer/trust.coax`, Ch 194), **every stage `0..k`** of a multi-node split pipeline MUST independently satisfy `verified_at_level >= min_tier` AND (when `@private` / `x-mesh-scope: private` is active) belong to the entry node's non-transitive Ed25519 `EndpointId` allowlist before Stage 0 seals or forwards a single byte. A higher-tier entry stage MUST NEVER forward activations to a lower-tier or unlisted worker stage.
+- **Origin-Signed Gossip & Cache-Affinity Metadata:** Relayed `NIP-PYLON` / `@coax/p2p` node capability records, `AtLevel` quote references, and salted cache-affinity advertisements MUST be signed by the origin's `endpoint_identity_pk` (only hop-local RTT observations remain unsigned), preventing untrusted relays from steering requests via forged tier claims or prefix-hit hints.
 
 ---
 
@@ -219,8 +221,9 @@ Darkbloom's `threat-model.yaml` candidly admits two structural holes inherent to
    - Enqueued on the **same GPU command buffer / CUDA stream** as the final decode step on every request completion, error, or cancellation (`< 2 ms` inter-layer cancel fence).
    - Overwrites: (a) all paged KV blocks owned by the retiring slot (when `zdr_required == true` or `cache_policy == "memory_only"`), (b) all recurrent states (`gdn_ssm_buf`, `gdn_conv_buf`, `ple_conv_buf`, `mtp_h_nextn`), and (c) the slot's scratch activation and output logit slabs.
    - **Latency Budget:** Zeroing 128 MiB at 400–3,350 GB/s HBM/unified bandwidth completes in **`0.04–0.32 ms`** (`< 0.5 ms` p99 gate).
-2. **Multi-Tenant `B > 1` Batching Isolation (`psionic#1195`):**
+2. **Multi-Tenant `B > 1` Batching, Request-Tier & Shared-Serving Isolation (`psionic#1195`):**
    - `#authority` `serve-pages.coax` enforces strict page-table disjointness between slots and guarantees every retired page passes `ps_zero_slot_kv_and_act` before returning to the free list.
+   - When a single loaded model serves multiple scopes simultaneously (owner `local` > `trusted` team mesh > `mesh` public Pylon via shared serving), the host MUST enforce owner-first KV reservation (`local_kv_reserve_percent`), tier-ordered eviction (lowest tier evicted first), and non-spoofable host-assigned `(membership_scope_id, request_tier, private_flag)` partitioning so cross-scope prompts never share KV pages or resident prefixes (peers may only lower, never raise, a forwarded tier).
    - Requests setting `isolation: "single_tenant_batch"` (default on `Tier 4` enterprise policies) restrict scheduling to `B = 1` or same-tenant-only micro-batches to eliminate cross-tenant MoE routing / KV-timing side channels.
 
 ---
@@ -230,7 +233,7 @@ Darkbloom's `threat-model.yaml` candidly admits two structural holes inherent to
 ### 7.1 `PSQ4ENC3` (Upgrading `psionic/lib/cache-security.coax` + `l3-cache.coax`)
 When `zdr_required == false` AND `cache_policy != "memory_only"`, Psionic's Skip-DRAM L1↔L3 prefix cache (`#1196`) upgrades `PSQ4ENC2` to **`PSQ4ENC3`**:
 - **Zero Token IDs on Disk:** Stores only `prefix_digest = BLAKE3-Keyed(K_lookup, "psionic.l3.prefix.v3" || u64_le(n_tokens) || tokens_u32le)` in encrypted chunk 0, zeroes all MTP token tensors before write, and recomputes/reconstructs from the incoming prompt on restore.
-- **Unlinkable Encrypted Filenames:** `<hex(BLAKE3-Keyed(K_lookup, "psionic.l3.name.v3" || tenant_salt || chain_hash)[0..16])>.q4e3`.
+- **Unlinkable Encrypted Filenames & Scope Partitioning:** `<hex(BLAKE3-Keyed(K_lookup, "psionic.l3.name.v3" || membership_scope_id || request_tier || private_flag || tenant_salt || chain_hash)[0..16])>.q4e3` — guaranteeing equal prompts across different shared-serving meshes, request tiers, or `@private` vs. non-private scopes never collide or reuse L3 pages.
 - **Hardware-Rooted KEK Hierarchy with Generation Purge:**
   - macOS/iOS: Secure Enclave ECIES-wrapped KEK (retiring and deleting prior KEK generation on binary upgrade).
   - Linux / `openagents-os`: `TPM2_Seal` KEK locked to measured boot PCRs `{0, 2, 4, 7, 9, 14}` (automatically unreadable if the machine reboots into an unattested OS!).
@@ -265,8 +268,8 @@ For multi-node Tensor Parallel / Pipeline Parallel clusters and `IR7` asymmetric
 
 Hardware attestation proves **which binary and weights started** — not that every forward pass ran without silent degradation, bit-flips, or quantized downgrade. `OACI v1` pairs confidentiality with verifiable compute using two privacy-preserving mechanisms:
 
-1. **Client-Owned Encrypted `logit_commit`:** When `RoutingAAD.logit_audit_positions` is non-empty, the provider captures the top-128 `(token_id, fp16_logit)` pairs at those exact output positions, computes `logit_commit_sha256 = SHA-256(canonical_top128_bytes)` (included in clear `blind_usage`), and seals the raw top-128 payload inside `encrypted_usage` to the client only. The client (or enterprise auditor) can re-run a sampled 1% of its own prompts on a trusted reference node to cryptographically detect silent model substitution.
-2. **Indistinguishable Blind `OA3E` Canary Probes (`#14531` + `IR7 #1199`):** Because every request is blind to relays and indistinguishable before decryption, OpenAgents fleet checkers dispatch synthetic canary prompts sealed identically via `OA3E`, verify `logit_commit_sha256` against deterministic Psionic ground truth (`~1.03×` fleet overhead), and publish irreversible `NIP-XP` `kind: 3194` revocations / deroute strikes against dishonest nodes without ever touching real user prompts.
+1. **Client-Owned Encrypted `logit_commit` & Optional BEP 52 Weight-Row Openings:** When `RoutingAAD.logit_audit_positions` is non-empty, the provider captures the top-128 `(token_id, fp16_logit)` pairs at those exact output positions, computes `logit_commit_sha256 = SHA-256(canonical_top128_bytes)` (included in clear `blind_usage`), and seals the raw top-128 payload inside `encrypted_usage` to the client only (`psionic/lib/mesh/pylon-audit.coax`, `#1199`, calibrated across Metal 4, CUDA, and Cloud TPU). For `Tier 1 (open)` public Pylons lacking hardware attestation, checkers may additionally request VRF-drawn hidden-state/weight-row openings verified against byte-range **BEP 52 / PirateFace** Merkle blocks (avoiding external Hugging Face API dependencies).
+2. **Indistinguishable HMAC-Keyed Blind `OA3E` Canary Probes (`#14531` + `IR7 #1199`):** Because every request is blind to relays and indistinguishable before decryption, OpenAgents fleet checkers dispatch synthetic prompts drawn from a versioned private corpus sealed identically via `OA3E`. While an epoch is live, public audit records carry only `HMAC-SHA-256` keyed digests under the epoch key so targets cannot recognize or memorize active probes; at epoch retirement, the corpus and HMAC key are published so anyone can independently replay every verdict. Irreversible `NIP-XP` `kind: 3194` revocations or escrow slashes require corroboration by **at least two distinct independent adjudicator operators** (or a single verified signed `PA_VERDICT_STRIKE` against the node's own signed commitment).
 
 ---
 
@@ -285,7 +288,7 @@ To let browsers and mobile apps verify hardware attestation quotes locally witho
 `OACI v1` powers the **Pylon** and **Builder** tracks of [`docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md`](../xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md):
 - **Pirate XP (`swarm-seed`, live):** Distributes BEP 52 Merkle-verified base GGUFs & Surgical LoRAs (`model_merkle_root` / `lora_sha256`).
 - **Builder XP (`att-rebuild` `3203`):** Independently rebuilds `psionic-*-serve` and `openagents-os` releases so clients verify `NIP-ATT` releases without trusting a single builder.
-- **Pylon XP (`pylon-serve`) & Metered USD Settlement:** `AtLevel` scales both Pylon XP multipliers (`1.0×` → `1.5×` → `2.25×` → `3.0×`) and buyer-funded per-token USD credit rates (`CreditLedgerService`, USD-only v1 UI).
+- **Pylon XP (`pylon-serve`, `pylon-split-stage`, `pylon-check`) & Dual-Rail Verdict-Gated Settlement:** `AtLevel` scales Pylon XP multipliers (`1.0×` → `1.5×` → `2.25×` → `3.0×`). In **v1.0 product UI**, metered payouts settle strictly in **USD credits** (`CreditLedgerService`, zero sats/BTC in v1 UI). At the **headless protocol / CLI / Pylon / agent-to-agent layer**, settlement uses **Bitcoin-only Lightning + Spark** (`psionic/lib/peer/pay.coax`, `executor-settlement.coax`, `NIP-X402`, `@openagentsinc/wallet`) with cold-buyer admission deposits, warm-buyer standing, and `#authority` N-leg exact-msat conservation across split stages + validators + Surgical LoRA authors — releasing escrow only on verified `blind_usage` receipts and audit verdicts.
 
 ### Honest Implementation Status (What Is Live Today vs. Next)
 
@@ -308,3 +311,4 @@ We invite external cryptographers, systems engineers, and AI security review age
 4. **TPM 2.0 PCR Policy & `openagents-os-bare` DMA Boundaries (§8):** Verify whether any UEFI Boot Services remnant, PCIe option ROM, ACPI DMA table, or `gmmu_v2` sysmem aperture allows DMA extraction of `OA3E` host keys before or after `ExitBootServices`, and whether PCR `{0, 2, 4, 7, 9, 14}` covers every mutable boot input across vendor BIOSes.
 5. **Canary Distinguishability & `logit_commit` Forgery (§9):** Attempt to build a malicious provider heuristic that distinguishes blind `OA3E` canary probes from real user prompts before decryption (via `RoutingAAD` metadata, timing, or `pad_bucket_bytes`) or fakes `logit_commit_sha256` without running the declared `model_merkle_root`.
 6. **Zero-`.wasm` Browser Verifier Parity (§10):** Fuzz ASN.1 X.509, CBOR App Attest, TDX DCAP v4, SEV-SNP v2+, and TPM 2.0 binary parsers in `packages/shared/src/att-verifier.ts` against `@coax/att` for parser differentials, certificate-chain confusion, or validity-window bypasses.
+7. **Multi-Stage Split Downgrade, Shared-Serving Scope Isolation & Origin-Signed Gossip (§2.1, §6.2, §7.1–§7.2):** Attempt to route a `min_tier >= hardened-os` or `@private` split through one under-tiered or unlisted worker stage, induce cross-membership/cross-tier KV or `PSQ4ENC3` L3 cache hits on a shared-serving Pylon, or steer clients via relay-forged cache-affinity advertisements.
