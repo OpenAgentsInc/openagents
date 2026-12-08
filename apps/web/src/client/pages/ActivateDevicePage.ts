@@ -463,6 +463,18 @@ export const ActivateDevicePage = Html.component({
       ...scopedProjects.map((p) => ({ value: p.id, label: p.name }))
     ]
     const isTeamSelected = model.selectedTeamId !== "__personal__"
+    const decided = model.approved || model.denied
+    const selectedTeamName =
+      model.teams.find((t) => t.id === model.selectedTeamId)?.name ?? "Personal"
+    const selectedProjectName =
+      model.projects.find((p) => p.id === model.selectedProjectId)?.name ?? null
+    const accessLabel =
+      ACCESS_SEGMENTS.find((a) => a.value === model.defaultAccess)?.label ?? "Only me"
+    const approvedScopeLabel = [
+      selectedTeamName,
+      ...(selectedProjectName ? [selectedProjectName] : []),
+      isTeamSelected ? `${accessLabel} by default` : "Only me"
+    ].join(" · ")
     const canApprove =
       !model.loading &&
       !model.submitting &&
@@ -483,7 +495,11 @@ export const ActivateDevicePage = Html.component({
           .children(
             h.div.class("flex items-center justify-between gap-3").children(
               h.div.class("flex items-center gap-2.5").children(
-                RingGlyph(h, { state: model.loading || model.submitting ? "working" : "idle", size: 14 }),
+                model.loading || model.submitting
+                  ? RingGlyph(h, { state: "working", size: 14 })
+                  : model.approved
+                    ? RingGlyph(h, { state: "semantic", tone: "ok", size: 14 })
+                    : Icon(h, { name: "shield", size: 14 }),
                 h.h1.class("text-base font-semibold text-primary").children("Authorize Agent")
               ),
               model.accountLabel.length > 0
@@ -494,9 +510,11 @@ export const ActivateDevicePage = Html.component({
                 : null
             ),
 
-            h.p.class("text-xs leading-relaxed text-secondary").children(
-              "Enter your agent code and select its encrypted workspace scope."
-            ),
+            decided
+              ? null
+              : h.p.class("text-xs leading-relaxed text-secondary").children(
+                  "Enter your agent code and select its encrypted workspace scope."
+                ),
 
             model.error
               ? Alert(h, {
@@ -516,7 +534,9 @@ export const ActivateDevicePage = Html.component({
                 })
               : null,
 
-            h.div.class("flex flex-col gap-1.5").children(
+            decided
+              ? null
+              : h.div.class("flex flex-col gap-1.5").children(
               h.span.class("text-xs font-medium text-primary").children("Code"),
               h.div.class("flex items-center gap-2").children(
                 Input(h, {
@@ -560,7 +580,13 @@ export const ActivateDevicePage = Html.component({
                       ),
                       h.span.class("text-tertiary").children(
                         `${model.device.userCode} · ${(model.device.requestedScopes ?? ["mcp:read", "mcp:write"]).join(", ")}`
-                      )
+                      ),
+                      model.approved
+                        ? h.span
+                            .class("text-secondary")
+                            .attrs({ "data-testid": "activate-approved-scope" })
+                            .children(approvedScopeLabel)
+                        : null
                     )
                 : model.codeInput.trim().length > 0 && !model.loading
                   ? Alert(h, {

@@ -35,6 +35,7 @@ import {
 } from "@openagentsinc/shared/conversation-access.ts"
 import {
   ConversationImportError,
+  decodeImportContent,
   importConversationFromRaw,
   importConversationsBatch,
   previewConversationImportOnServer
@@ -201,8 +202,11 @@ const SandboxCheckpointRequest = Schema.Struct({
   checkpoint: Schema.Unknown
 })
 
+const ImportContentEncodingSchema = Schema.Literals(["identity", "gzip+base64"])
+
 const ImportConversationEnvelopeRequest = Schema.Struct({
   content: Schema.String,
+  contentEncoding: Schema.optional(ImportContentEncodingSchema),
   format: Schema.optional(ImportConversationFormatSchema),
   source: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
@@ -393,7 +397,7 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
                     () => new ConversationImportError("Invalid import request envelope.", 400, "invalid_envelope")
                   )
                 )
-                content = env.content
+                content = yield* decodeImportContent(env.content, env.contentEncoding)
                 if (env.format !== undefined) format = env.format
                 if (env.source !== undefined) source = env.source
                 if (env.title !== undefined) title = env.title
@@ -483,7 +487,10 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
               body.projectId?.trim() || principal.defaultProjectId || undefined
             const effectiveAccess = body.access ?? principal.defaultAccess
 
-            const batchItems = body.items.map((item) => {
+            const decodedContents = yield* Effect.forEach(body.items, (item) =>
+              decodeImportContent(item.content, item.contentEncoding)
+            )
+            const batchItems = body.items.map((item, index) => {
               const itemProjectId = item.projectId?.trim() || effectiveProjectId
               const itemTeamId =
                 item.teamId?.trim() || (itemProjectId ? undefined : effectiveTeamId)
@@ -493,7 +500,7 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
               const itemRedact = item.redact ?? body.redact
               const itemArchive = item.archiveTrace ?? body.archiveTrace
               return {
-                content: item.content,
+                content: decodedContents[index] ?? item.content,
                 ...(item.format !== undefined ? { format: item.format } : {}),
                 ...(item.source !== undefined ? { source: item.source } : {}),
                 ...(item.title !== undefined ? { title: item.title } : {}),

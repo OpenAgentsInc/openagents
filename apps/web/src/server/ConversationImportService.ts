@@ -5,6 +5,7 @@
  * mutations with KMS/CMEK `oa_v2:` encryption and granular Team ACLs) and archives
  * canonical ATIF-v1.8 traces into `TraceArchiveStore` under the resolved team scope.
  */
+import { gunzipSync } from "node:zlib"
 import { Data, Effect } from "effect"
 import {
   convertConversationImport,
@@ -341,6 +342,39 @@ export interface ImportConversationsBatchOutcomeItem {
   readonly result?: ImportConversationResult | ImportConversationDryRunResult | undefined
   readonly error?: { readonly code: string; readonly status: number; readonly message: string } | undefined
 }
+
+/** Largest transcript we accept after gunzip (guards against compression bombs). */
+export const MAX_DECODED_IMPORT_CONTENT_BYTES = 64 * 1024 * 1024
+
+/**
+ * Decodes `content` sent with `contentEncoding: "gzip+base64"`. Hosted request
+ * bodies are capped near 4.5 MB, and coding-agent JSONL compresses about 10x,
+ * so agents gzip large sessions before upload. Plain content passes through.
+ */
+export const decodeImportContent = (
+  content: string,
+  contentEncoding: "identity" | "gzip+base64" | undefined
+): Effect.Effect<string, ConversationImportError> =>
+  contentEncoding !== "gzip+base64"
+    ? Effect.succeed(content)
+    : Effect.try({
+        try: () =>
+          gunzipSync(Buffer.from(content, "base64"), {
+            maxOutputLength: MAX_DECODED_IMPORT_CONTENT_BYTES
+          }).toString("utf8"),
+        catch: (e) =>
+          e instanceof RangeError || (e as { code?: string }).code === "ERR_BUFFER_TOO_LARGE"
+            ? new ConversationImportError(
+                `Transcript is larger than ${MAX_DECODED_IMPORT_CONTENT_BYTES / (1024 * 1024)} MB after decompression.`,
+                413,
+                "content_too_large"
+              )
+            : new ConversationImportError(
+                "content is not valid gzip+base64.",
+                400,
+                "invalid_content_encoding"
+              )
+      })
 
 export const importConversationsBatch = (
   deps: ImportConversationDeps,
