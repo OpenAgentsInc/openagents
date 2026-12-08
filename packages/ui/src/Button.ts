@@ -10,7 +10,7 @@ import {
   type UiChild
 } from "./types.ts"
 
-export interface ButtonOptions<Msg, C extends UiChild<Msg>> {
+export interface BaseButtonOptions<Msg, C extends UiChild<Msg>> {
   readonly key?: string | undefined
   readonly color?: SemanticColor | undefined
   readonly variant?: ButtonVariant | undefined
@@ -18,21 +18,38 @@ export interface ButtonOptions<Msg, C extends UiChild<Msg>> {
   readonly pill?: boolean | undefined
   readonly uniform?: boolean | undefined
   readonly block?: boolean | undefined
-  readonly loading?: boolean | undefined
   readonly disabled?: boolean | undefined
   readonly selected?: boolean | undefined
-  readonly type?: "button" | "submit" | "reset" | undefined
   readonly className?: string | undefined
   readonly attrs?: Record<string, string | undefined> | undefined
   readonly onClick?: Msg | (() => Msg | undefined) | undefined
   readonly children: C
 }
 
+export type ButtonOptions<Msg, C extends UiChild<Msg>> =
+  | (BaseButtonOptions<Msg, C> & {
+      readonly type?: "button" | "reset" | undefined
+      readonly loading?: boolean | undefined
+    })
+  | (BaseButtonOptions<Msg, C> & {
+      readonly type: "submit"
+      /** Every submit button MUST bind its in-flight state so it disables and shows a loading spinner. */
+      readonly loading: boolean
+    })
+
+export interface SubmitButtonOptions<Msg, C extends UiChild<Msg>>
+  extends BaseButtonOptions<Msg, C> {
+  readonly type?: "button" | "submit" | undefined
+  /** Required in-flight state: disables the button, blocks re-clicks, and renders the working spinner. */
+  readonly loading: boolean
+}
+
 export const Button = <Msg, C extends UiChild<Msg>>(
   h: Html.H<Msg>,
   options: ButtonOptions<Msg, C>
 ) => {
-  const isInert = Boolean(options.disabled || options.loading)
+  const isLoading = options.loading === true
+  const isInert = Boolean(options.disabled || isLoading)
   let el = h.button
     .class(options.className ? `oa-btn ${options.className}` : "oa-btn")
     .attrs({
@@ -43,10 +60,11 @@ export const Button = <Msg, C extends UiChild<Msg>>(
       "data-pill": options.pill ? "" : undefined,
       "data-uniform": options.uniform ? "" : undefined,
       "data-block": options.block ? "" : undefined,
-      "data-loading": options.loading ? "" : undefined,
+      "data-loading": isLoading ? "" : undefined,
       "data-selected": options.selected ? "" : undefined,
-      "data-disabled": options.disabled ? "" : undefined,
+      "data-disabled": options.disabled && !isLoading ? "" : undefined,
       "aria-disabled": isInert ? "true" : undefined,
+      "aria-busy": isLoading ? "true" : undefined,
       ...options.attrs
     })
     .prop("disabled", isInert)
@@ -64,12 +82,28 @@ export const Button = <Msg, C extends UiChild<Msg>>(
   }
 
   return el.children(
-    options.loading
+    isLoading
       ? h.span.class("oa-btn-working").children(LoadingIndicator(h, { size: 14 }))
       : null,
     h.span.class("oa-btn-inner").children(options.children)
   )
 }
+
+/**
+ * Primary async/form submission button with mandatory `loading: boolean` feedback.
+ * Disables, blocks repeat clicks, sets `aria-busy`, and renders the working spinner while `loading` is true.
+ */
+export const SubmitButton = <Msg, C extends UiChild<Msg>>(
+  h: Html.H<Msg>,
+  options: SubmitButtonOptions<Msg, C>
+) =>
+  Button(h, {
+    ...options,
+    color: options.color ?? "primary",
+    variant: options.variant ?? "solid",
+    type: options.type ?? "button",
+    loading: options.loading
+  } as ButtonOptions<Msg, C>)
 
 export interface ButtonLinkOptions<Msg, C extends UiChild<Msg>> {
   readonly href: string

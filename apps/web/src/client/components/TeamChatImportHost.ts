@@ -609,6 +609,7 @@ export const TeamChatImportHost = Html.component({
                       variant: "outline",
                       size: "xs",
                       disabled: model.busyAction !== null,
+                      loading: model.busyAction === "mint",
                       attrs: { "data-testid": "team-import-mint-token-btn" },
                       onClick: TeamChatImportHostMessage.ClickedMintToken(),
                       children: model.busyAction === "mint" ? "…" : "Mint Token"
@@ -651,6 +652,7 @@ export const TeamChatImportHost = Html.component({
                                 variant: "ghost",
                                 size: "xs",
                                 disabled: model.busyAction !== null,
+                                loading: model.busyAction === `revoke:${tok.tokenSessionId}`,
                                 attrs: {
                                   "data-testid": `revoke-agent-token-${tok.tokenSessionId}`
                                 },
@@ -810,6 +812,7 @@ export const TeamChatImportHost = Html.component({
                     model.busyAction === "import" ||
                     model.rawContent.trim().length === 0 ||
                     (preview !== null && !preview.ok),
+                  loading: model.busyAction === "import",
                   attrs: { "data-testid": "team-import-submit-btn" },
                   onClick: TeamChatImportHostMessage.ClickedImportTranscript(),
                   children: model.busyAction === "import" ? "…" : "Import Chat"

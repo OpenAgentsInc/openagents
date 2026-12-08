@@ -771,6 +771,7 @@ export const ConnectedAccountsPanel = Html.component({
                     variant: "outline",
                     size: "xs",
                     disabled: isBusy,
+                    loading: isBusy,
                     attrs: { "data-testid": "connected-account-disconnect-confirm-btn" },
                     onClick: ConnectedAccountsPanelMessage.ClickedConfirmDisconnect({
                       providerAccountId: acc.providerAccountId

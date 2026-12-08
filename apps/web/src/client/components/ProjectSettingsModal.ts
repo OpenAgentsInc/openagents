@@ -397,6 +397,7 @@ export const ProjectSettingsModal = Html.component({
                 variant: "outline",
                 size: "sm",
                 disabled: model.saving,
+                loading: model.saving,
                 attrs: { "data-testid": "project-settings-delete-btn" },
                 onClick: ProjectSettingsModalMessage.ClickedDelete(),
                 children: "Delete"

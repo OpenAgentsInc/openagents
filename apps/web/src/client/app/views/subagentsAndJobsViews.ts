@@ -201,6 +201,7 @@ export const renderSubagentsLiveStrip = (h: Html.H<AppMsg>, model: AppModel) => 
                         size: "xs",
                         uniform: true,
                         disabled: stopping,
+                        loading: stopping,
                         className: "oa-subagent-card-stop",
                         attrs: {
                           title: "Stop subagent",
@@ -517,6 +518,7 @@ export const renderSubagentTranscriptPane = (
             pill: true,
             uniform: true,
             disabled: !canSendFollowUp,
+            loading: model.subagentSubmitting,
             attrs: {
               "aria-label": "Send message to subagent",
               "data-testid": "app-subagent-send"
@@ -696,6 +698,7 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<AppMsg>, model: AppModel
                         size: "xs",
                         uniform: true,
                         disabled: stopping,
+                        loading: stopping,
                         className: "oa-subagent-card-stop",
                         attrs: {
                           title: "Stop background job",

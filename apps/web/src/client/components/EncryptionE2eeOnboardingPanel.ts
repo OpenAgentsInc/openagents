@@ -79,6 +79,7 @@ export const renderE2eeOnboardingRows = <Msg>(
             variant: "solid",
             size: "sm",
             disabled: busy,
+            loading: state.busyAction === "enable_e2ee",
             attrs: { "data-testid": "e2ee-enable-pq-sync-btn" },
             onClick: cb.onEnablePqSync,
             children: state.busyAction === "enable_e2ee" ? "…" : "Enable"
@@ -94,6 +95,7 @@ export const renderE2eeOnboardingRows = <Msg>(
                 variant: "outline",
                 size: "xs",
                 disabled: busy,
+                loading: state.busyAction === "export_recovery",
                 attrs: { "data-testid": "e2ee-open-recovery-kit-btn" },
                 onClick: cb.onOpenRecoveryModal,
                 children: state.busyAction === "export_recovery" ? "…" : "Kit"
@@ -170,6 +172,7 @@ export const renderE2eeUnlockDeviceCard = <Msg>(
               variant: "solid",
               size: "sm",
               disabled: busy,
+              loading: state.busyAction === "unlock_passkey",
               attrs: { "data-testid": "e2ee-unlock-passkey-btn" },
               onClick: cb.onUnlockWithPasskey,
               children: state.busyAction === "unlock_passkey" ? "…" : "Unlock"
@@ -192,6 +195,7 @@ export const renderE2eeUnlockDeviceCard = <Msg>(
                   variant: "solid",
                   size: "sm",
                   disabled: busy || state.recoveryUnlockDraft.trim().length === 0,
+                  loading: state.busyAction === "unlock_recovery",
                   attrs: { "data-testid": "e2ee-unlock-recovery-submit-btn" },
                   onClick: cb.onUnlockWithRecovery,
                   children: state.busyAction === "unlock_recovery" ? "…" : "Unlock"
@@ -236,6 +240,7 @@ export const renderE2eeUnlockDeviceCard = <Msg>(
                         variant: "solid",
                         size: "sm",
                         disabled: busy,
+                        loading: state.busyAction === "complete_sas",
                         attrs: { "data-testid": "e2ee-complete-sas-btn" },
                         onClick: cb.onCompleteSasApproval,
                         children: state.busyAction === "complete_sas" ? "…" : "Verify"
@@ -251,6 +256,7 @@ export const renderE2eeUnlockDeviceCard = <Msg>(
                       variant: "solid",
                       size: "sm",
                       disabled: busy,
+                      loading: state.busyAction === "request_sas",
                       attrs: { "data-testid": "e2ee-request-sas-btn" },
                       onClick: cb.onRequestSasApproval,
                       children: state.busyAction === "request_sas" ? "…" : "Pair"

@@ -490,6 +490,7 @@ export const DevWalletSettingsPanel = Html.component({
                 color: "primary",
                 size: "xs",
                 disabled: model.loading,
+                loading: model.loading,
                 attrs: { "data-testid": "dev-wallet-receive-btn" },
                 onClick: DevWalletPanelMessage.ClickedReceive(),
                 children: "Create"
@@ -560,6 +561,7 @@ export const DevWalletSettingsPanel = Html.component({
                     color: "primary",
                     size: "xs",
                     disabled: model.loading,
+                    loading: model.loading,
                     attrs: { "data-testid": "dev-wallet-confirm-send" },
                     onClick: DevWalletPanelMessage.ClickedConfirmSend(),
                     children: "Confirm"

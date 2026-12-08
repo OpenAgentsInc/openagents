@@ -654,6 +654,7 @@ export const EncryptionSecuritySection = Html.component({
                     variant: "ghost",
                     size: "xs",
                     disabled: model.loading,
+                    loading: model.loading,
                     attrs: { "data-testid": "encryption-status-refresh-btn" },
                     onClick: EncryptionSecuritySectionMessage.ClickedRefresh(),
                     children: model.loading ? "…" : "Sync"

@@ -97,6 +97,7 @@ const renderFindSheet = (h: Html.H<AppMsg>, model: AppModel) => {
             variant: "solid",
             color: "primary",
             disabled: s.pfSearching,
+            loading: s.pfSearching,
             attrs: { "data-testid": "swarm-pf-search-submit" },
             children: "Search"
           })

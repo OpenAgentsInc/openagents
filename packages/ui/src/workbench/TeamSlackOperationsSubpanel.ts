@@ -355,6 +355,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                       variant: "solid",
                       size: "xs",
                       disabled: props.busy,
+                      loading: props.busy,
                       attrs: { "data-testid": "slack-ops-create-auto-btn" },
                       onClick: TeamSlackOperationsSubpanelMessage.ClickedCreateAutomation(),
                       children: "Save automation"
@@ -458,6 +459,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                       variant: "solid",
                       size: "xs",
                       disabled: props.busy,
+                      loading: props.busy,
                       attrs: { "data-testid": "slack-ops-create-snapshot-btn" },
                       onClick: TeamSlackOperationsSubpanelMessage.ClickedCreateWorkspaceRecipe(),
                       children: "Warm snapshot"
@@ -583,6 +585,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                       variant: "solid",
                       size: "xs",
                       disabled: props.busy,
+                      loading: props.busy,
                       onClick: TeamSlackOperationsSubpanelMessage.ClickedStoreMemory(),
                       children: "Save memory"
                     })

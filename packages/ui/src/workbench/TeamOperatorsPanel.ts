@@ -675,6 +675,7 @@ export const TeamOperatorsPanel = Html.component({
                         !model.dualIdentityConfirmed ||
                         model.displayName.trim().length === 0 ||
                         model.mission.trim().length === 0,
+                      loading: props.busy,
                       onClick: TeamOperatorsPanelMessage.ClickedHireOperator(),
                       attrs: { "data-testid": "hire-operator-submit" },
                       children: props.busy ? "Hiring..." : "Hire Operator"
@@ -856,6 +857,7 @@ export const TeamOperatorsPanel = Html.component({
                       variant: "solid",
                       size: "sm",
                       disabled: props.busy || model.newPromiseTitle.trim().length === 0,
+                      loading: props.busy,
                       onClick: TeamOperatorsPanelMessage.ClickedCreatePromise(),
                       attrs: { "data-testid": "add-promise-btn" },
                       children: "Add Promise"
@@ -903,6 +905,7 @@ export const TeamOperatorsPanel = Html.component({
                                 variant: "solid",
                                 size: "xs",
                                 disabled: props.busy,
+                                loading: props.busy,
                                 onClick: TeamOperatorsPanelMessage.ClickedVerifyPromise({
                                   promiseId: prm.promiseId
                                 }),

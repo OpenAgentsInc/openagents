@@ -233,6 +233,7 @@ export const renderAppProjectWorkspacePane = <Msg>(
           variant: "outline",
           color: "danger",
           disabled: state.busy,
+          loading: state.busy,
           onClick: cb.onDeleteProject(project.id),
           children: "Delete"
         })

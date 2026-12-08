@@ -746,6 +746,11 @@
     transition: opacity 0.15s ease 0.1s;
   }
 
+  .oa-btn[data-loading] {
+    cursor: progress;
+    opacity: 0.72;
+  }
+
   .oa-btn[data-loading] .oa-btn-inner {
     opacity: 0;
   }

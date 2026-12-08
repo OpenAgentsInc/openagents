@@ -5,6 +5,7 @@ import * as checkUiMod from "../../scripts/check-ui-only.mjs"
 const {
   auditBrandFile,
   auditClientFile,
+  auditSubmitButtonLoading,
   FORBIDDEN_BRANDS,
   FORBIDDEN_CONTROLS,
   FORBIDDEN_PALETTES,
@@ -15,6 +16,7 @@ const {
   readonly FORBIDDEN_PALETTES: RegExp
   readonly auditBrandFile: (rel: string, content: string) => ReadonlyArray<string>
   readonly auditClientFile: (rel: string, content: string) => ReadonlyArray<string>
+  readonly auditSubmitButtonLoading: (rel: string, content: string) => ReadonlyArray<string>
   readonly runUiCheck: (rootDir?: string) => Promise<{
     readonly ok: boolean
     readonly clientFileCount: number
@@ -92,10 +94,33 @@ describe("scripts/check-ui-only.mjs design system and branding policy", () => {
     expect(auditClientFile("src/client/clean.ts", cleanClientCode)).toEqual([])
   })
 
+  it("enforces loading spinner binding on submit and async action buttons globally", () => {
+    const badButtons = [
+      'Button(h, { type: "submit", color: "primary", children: "Approve" })',
+      'Button(h, { color: "primary", variant: "solid", disabled: model.submitting, children: "Approve" })',
+      'Button(h, { color: "secondary", variant: "outline", disabled: busy, children: busy ? "Saving…" : "Save" })',
+      'Button(h, { color: "secondary", variant: "outline", disabled: busy, children: busy ? "…" : "Sync" })'
+    ].join("\n")
+
+    const violations = auditSubmitButtonLoading("src/client/bad-submit.ts", badButtons)
+    expect(violations).toHaveLength(4)
+
+    const goodButtons = [
+      'SubmitButton(h, { loading: model.submitting, children: "Approve" })',
+      'Button(h, { type: "submit", color: "primary", loading: model.submitting, children: "Approve" })',
+      'Button(h, { color: "primary", variant: "solid", disabled: model.busy, loading: model.busy, children: "Save" })',
+      'Button(h, { color: "secondary", variant: "outline", disabled: model.busy, children: "Cancel" })',
+      'Button(h, { color: "primary", disabled: model.busy, children: model.busy ? LoadingIndicator(h, { size: 14 }) : "Continue" })',
+      '// ui-allow-no-spinner: opens inline form rather than submitting\nButton(h, { color: "primary", disabled: model.busy, children: "New" })'
+    ].join("\n")
+
+    expect(auditSubmitButtonLoading("src/client/good-submit.ts", goodButtons)).toEqual([])
+  })
+
   it("passes full workspace check cleanly", async () => {
     const result = await runUiCheck(process.cwd())
     expect(result.violations).toEqual([])
     expect(result.ok).toBe(true)
     expect(result.clientFileCount).toBeGreaterThan(0)
-  })
+  }, 30_000)
 })

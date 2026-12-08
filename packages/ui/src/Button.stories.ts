@@ -1,12 +1,12 @@
 import { Effect } from "effect"
-import { Button, ButtonLink, CopyButton } from "./Button.ts"
+import { Button, ButtonLink, CopyButton, SubmitButton } from "./Button.ts"
 import { Icon } from "./Icon.ts"
 import { control, defineStories } from "./library/story.ts"
 
 export default defineStories({
   group: "Primitives",
   title: "Button",
-  covers: ["ButtonLink", "CopyButton"],
+  covers: ["SubmitButton", "ButtonLink", "CopyButton"],
   spec: "COMPONENT-LIBRARY.md#48-button",
   status: "draft",
   tokens: ["--oa-ink-primary", "--oa-ink-inverse", "--oa-hairline", "--oa-radius-control"],
@@ -78,6 +78,17 @@ export default defineStories({
         CopyButton(h, {
           key: ctx.key,
           props: { copyValue: "pnpm verify", label: "Copy", copiedLabel: "Copied", variant: "outline", size: args.size }
+        })
+    },
+    Submit: {
+      render: (h, args, ctx) =>
+        SubmitButton(h, {
+          size: args.size,
+          loading: args.loading,
+          disabled: args.disabled,
+          onClick: ctx.action("Submitted"),
+          attrs: { "data-testid": "story-submit-button" },
+          children: args.label
         })
     }
   },

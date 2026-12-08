@@ -316,6 +316,7 @@ export function renderSplitRoutingPillsBar<Msg>(
                               variant: "ghost",
                               size: "xs",
                               disabled: isQualifying,
+                              loading: isQualifying,
                               attrs: { "data-testid": `split-qualify-btn-${host.hostLabel}` },
                               onClick: props.onQualifyHost(host.hostId),
                               children: isQualifying ? "Testing…" : "Test & Qualify"

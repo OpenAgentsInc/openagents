@@ -603,6 +603,7 @@ export const LoginPage = Html.component({
                 size: "md",
                 block: true,
                 disabled: model.busy,
+                loading: model.busy,
                 className: "lw-secondary-btn",
                 attrs: { "data-testid": "login-logout-btn" },
                 onClick: LoginPageMessage.ClickedLogout(),

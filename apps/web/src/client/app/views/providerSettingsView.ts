@@ -84,6 +84,7 @@ const renderFireworksProvider = (h: Html.H<AppMsg>, model: AppModel) => {
           variant: "outline",
           size: "sm",
           disabled: busy || model.fireworksApiKeyDraft.trim().length === 0,
+          loading: busy,
           attrs: { "data-testid": "app-fireworks-save-btn" },
           onClick: AppMsg.FireworksClickedSaveAndTest(),
           children: busy ? "Testing…" : "Save"
@@ -165,6 +166,7 @@ const renderErgoProvider = (h: Html.H<AppMsg>, model: AppModel) => {
           variant: "outline",
           size: "sm",
           disabled: busy,
+          loading: busy,
           attrs: { "data-testid": "app-ergo-save-btn" },
           onClick: AppMsg.ErgoClickedSaveAndTest(),
           children: busy ? "Testing…" : "Save"
@@ -237,6 +239,7 @@ const renderSubqProvider = (h: Html.H<AppMsg>, model: AppModel) => {
           variant: "outline",
           size: "sm",
           disabled: busy || model.subqApiKeyDraft.trim().length === 0,
+          loading: busy,
           attrs: { "data-testid": "app-subq-save-btn" },
           onClick: AppMsg.SubqClickedSaveAndTest(),
           children: busy ? "Testing…" : "Save"

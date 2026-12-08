@@ -66,6 +66,7 @@ export const renderTeamCmekSection = <Msg>(
                 variant: "outline",
                 size: "xs",
                 disabled: busy,
+                loading: state.busyAction === "evict_cmek",
                 attrs: { "data-testid": "team-cmek-evict-btn" },
                 onClick: cb.onEvictCachedKeys,
                 children: state.busyAction === "evict_cmek" ? "…" : "Evict"
@@ -138,6 +139,7 @@ export const renderTeamCmekSection = <Msg>(
               variant: "solid",
               size: "sm",
               disabled: busy || state.kmsUriDraft.trim().length === 0,
+              loading: state.busyAction === "activate_cmek",
               attrs: { "data-testid": "team-cmek-activate-btn" },
               onClick: cb.onVerifyAndActivateCmek,
               children: state.busyAction === "activate_cmek" ? "…" : "Activate"

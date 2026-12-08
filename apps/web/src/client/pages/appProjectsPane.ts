@@ -342,6 +342,7 @@ export const renderAppProjectsPane = <Msg>(
                 onClick: cb.onRefresh(),
                 children: Icon(h, { name: "refresh", size: 14 })
               }),
+              // ui-allow-no-spinner: opens the inline new-project form rather than submitting
               Button(h, {
                 size: "sm",
                 variant: "solid",

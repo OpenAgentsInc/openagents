@@ -114,6 +114,7 @@ export const ApprovalCardView = <Msg>(
                   variant: "solid",
                   size: "xs",
                   disabled: busy,
+                  loading: status === "submitting",
                   attrs: { "data-testid": `approve-option-${idx}` },
                   onClick: options.onSelectOption!(opt),
                   children: opt

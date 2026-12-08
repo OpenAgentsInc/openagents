@@ -369,6 +369,7 @@ export const ProjectWorkGraphPanel = Html.component({
                     variant: active ? "solid" : "ghost",
                     size: "xs",
                     disabled: isBusy,
+                    loading: isBusy && active,
                     attrs: {
                       "data-testid": `work-disp-btn-${item.workItemId}-${opt.id}`
                     },

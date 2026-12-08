@@ -95,6 +95,7 @@ export const renderMobilePairingSheet = <Msg>(
                     variant: "ghost",
                     color: "danger",
                     disabled: state.busy,
+                    loading: state.busy,
                     attrs: { "data-testid": "app-pair-local-clear" },
                     onClick: handlers.onClearLocalPair(),
                     children: "Unpair"
@@ -105,6 +106,7 @@ export const renderMobilePairingSheet = <Msg>(
                 variant: "solid",
                 color: "primary",
                 disabled: state.busy,
+                loading: state.busy,
                 attrs: { "data-testid": "app-pair-local-submit" },
                 onClick: handlers.onSubmitLocalPair(),
                 children: "Pair"
@@ -130,6 +132,7 @@ export const renderMobilePairingSheet = <Msg>(
                 variant: "solid",
                 color: "primary",
                 disabled: state.busy,
+                loading: state.busy,
                 attrs: { "data-testid": "app-pair-code-submit" },
                 onClick: handlers.onSubmitCode(),
                 children: "Approve"

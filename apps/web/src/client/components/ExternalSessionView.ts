@@ -242,6 +242,7 @@ export const ExternalSessionView = Html.component({
               variant: "soft",
               size: "xs",
               disabled: model.stopping,
+              loading: model.stopping,
               attrs: { "data-testid": "external-session-stop-btn" },
               onClick: ExternalSessionMessage.ClickedStop(),
               children: [Icon(h, { name: "stop", size: 14 }), h.span(isTmux ? "Ctrl-C" : "Stop")]
@@ -339,6 +340,7 @@ export const ExternalSessionView = Html.component({
                 variant: "solid",
                 size: "sm",
                 disabled: model.sending || model.prompt.trim().length === 0,
+                loading: model.sending,
                 attrs: { "data-testid": "external-session-send-btn" },
                 onClick: ExternalSessionMessage.ClickedSend(),
                 children: [Icon(h, { name: "send", size: 14 }), h.span(model.sending ? "Sending…" : "Send")]

@@ -247,6 +247,7 @@ export const EncryptionTierConsentModal = <Msg>(
           variant: "solid",
           size: "sm",
           disabled: options.submitting === true,
+          loading: options.submitting === true,
           attrs: { "data-testid": `${testId}-confirm` },
           onClick: options.onConfirm,
           children: options.submitting ? "Updating…" : `Allow ${surface}`

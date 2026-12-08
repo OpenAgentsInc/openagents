@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (8 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (9 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Coder reads foreign conversations as bounded inert data
 
@@ -396,3 +396,13 @@ encryption, and team/project ACL boundaries as single conversation imports:
   `POST /api/v1/conversations/import`.
 
 Checks: `pnpm --dir apps/web exec vitest run src/tests/ImportContentEncoding.test.ts src/tests/ConversationImport.test.ts src/tests/TeamImportEncryptionAndAcl.test.ts src/tests/AgentDeviceAuthFlow.test.ts` and `pnpm --dir apps/web check:arch`.
+
+## Every submit and async action button disables and renders a loading spinner while in flight
+
+Across `@openagentsinc/ui` (`packages/ui/src/Button.ts`) and OpenAgents Web/Desktop/Mobile clients (`apps/web/src/client/`), every form submit button (`type: "submit"` / `SubmitButton`) and async action button MUST bind its in-flight loading state (`loading: boolean`, or render `LoadingIndicator`/`RingGlyph`) so clicking immediately disables the button, sets `aria-busy="true"` / `data-loading`, prevents duplicate submissions, and displays a visible spinner:
+
+- **Type-level enforcement.** `ButtonOptions` requires `loading: boolean` whenever `type: "submit"`, and `SubmitButton` requires `loading: boolean` unconditionally. Setting `loading: true` on `Button` automatically disables the native `<button>`, suppresses `onClick`, sets `aria-disabled="true"` / `aria-busy="true"` / `data-loading=""`, dims the button (`opacity: 0.72`, `cursor: progress`), and renders `.oa-btn-working` (`LoadingIndicator`).
+- **Global static AST enforcement.** `auditSubmitButtonLoading` in `apps/web/scripts/check-ui-only.mjs` scans all files under `apps/web/src/client/` and `packages/ui/src/` (excluding tests and showcase) and fails `pnpm --dir apps/web check:ui` on any submit button, busy-ellipsis button, or primary/danger async action button missing `loading:` (unless explicitly annotated `// ui-allow-no-spinner: <reason>` for non-submitting UI triggers).
+- **Hydration-safe `/activate` consent flow.** `ActivateDevicePage` keeps `Approve` disabled until initial device lookup resolves, defaults to `"All workspaces (Personal default)"` with explicit copy clarifying that approved `oa_mcp1.*` tokens can access personal and all member team/project scopes, and shows button-level spinners on `Verify`, `Approve`, and `Deny`.
+
+Checks: `pnpm --dir apps/web check:ui`, `pnpm --dir apps/web exec vitest run src/tests/CheckUiOnly.test.ts src/tests/ActivateDevicePage.play.test.ts`, and `pnpm --dir packages/ui check && pnpm --dir packages/ui test`.

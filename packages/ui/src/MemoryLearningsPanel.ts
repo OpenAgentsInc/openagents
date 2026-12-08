@@ -394,6 +394,7 @@ export const MemoryLearningsPanel = Html.component({
                             size: "xs",
                             color: "danger",
                             disabled: isBusy,
+                            loading: isBusy,
                             attrs: { "data-testid": `memory-forget-${rule.factId}` },
                             onClick: MemoryLearningsPanelMessage.ClickedForgetRule({
                               factId: rule.factId,

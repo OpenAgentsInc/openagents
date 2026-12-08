@@ -7,7 +7,8 @@ import {
   Checkbox,
   Input,
   SegmentedControl,
-  Select
+  Select,
+  SubmitButton
 } from "@openagentsinc/ui/primitives"
 import { ConversationAccessSchema } from "@openagentsinc/shared/conversation-access.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
@@ -60,6 +61,7 @@ export const ActivateDevicePageModel = Schema.Struct({
   fetchedKey: Schema.NullOr(Schema.String),
   loading: Schema.Boolean,
   submitting: Schema.Boolean,
+  submittingAction: Schema.NullOr(Schema.Literals(["approved", "denied"])),
   codeInput: Schema.String,
   accountLabel: Schema.String,
   device: Schema.NullOr(DeviceLookupStateSchema),
@@ -274,7 +276,7 @@ const SubmitDeviceDecisionCommand = Command.make(
           decision,
           notice:
             decision === "approved"
-              ? "Agent authorized. Return to your terminal."
+              ? "Agent authorized. It can access your personal workspace and any team or project you belong to. Return to your terminal."
               : "Request denied.",
           error: null
         })
@@ -318,6 +320,7 @@ export const ActivateDevicePage = Html.component({
     fetchedKey: null,
     loading: false,
     submitting: false,
+    submittingAction: null,
     codeInput: props.initialCode.trim().toUpperCase(),
     accountLabel: "",
     device: null,
@@ -325,7 +328,7 @@ export const ActivateDevicePage = Html.component({
     projects: [],
     selectedTeamId: props.initialTeamHint?.trim() || "__personal__",
     selectedProjectId: "__none__",
-    defaultAccess: "team",
+    defaultAccess: "private",
     scopeRead: true,
     scopeWrite: true,
     approved: false,
@@ -364,7 +367,9 @@ export const ActivateDevicePage = Html.component({
       }
       const hint = teamHint.trim() || payload.device.teamHint?.trim() || ""
       const matchedTeam =
-        payload.teams.find((t) => t.id === hint || t.slug === hint) ?? payload.teams[0] ?? null
+        hint.length > 0
+          ? (payload.teams.find((t) => t.id === hint || t.slug === hint) ?? null)
+          : null
       const selectedTeamId = matchedTeam ? matchedTeam.id : "__personal__"
       const projHint = payload.device.projectHint?.trim() ?? ""
       const matchedProj =
@@ -410,7 +415,7 @@ export const ActivateDevicePage = Html.component({
       if (scopes.length === 0) {
         return $.evolve({ error: "Select a scope." })
       }
-      return $.evolve({ submitting: true, error: null }).run(
+      return $.evolve({ submitting: true, submittingAction: "approved" as const, error: null }).run(
         SubmitDeviceDecisionCommand.make({
           decision: "approved",
           userCode: code,
@@ -424,7 +429,7 @@ export const ActivateDevicePage = Html.component({
     ClickedDeny: ($) => {
       const code = $.model.codeInput.trim()
       if (code.length === 0) return $.model
-      return $.evolve({ submitting: true, error: null }).run(
+      return $.evolve({ submitting: true, submittingAction: "denied" as const, error: null }).run(
         SubmitDeviceDecisionCommand.make({
           decision: "denied",
           userCode: code,
@@ -438,6 +443,7 @@ export const ActivateDevicePage = Html.component({
     SettledDecision: ($, { ok, decision, notice, error }) =>
       $.evolve({
         submitting: false,
+        submittingAction: null,
         approved: ok && decision === "approved",
         denied: ok && decision === "denied",
         ...(ok && $.model.device ? { device: { ...$.model.device, status: decision } } : {}),
@@ -446,8 +452,13 @@ export const ActivateDevicePage = Html.component({
       })
   },
   view: (h, model) => {
+    const awaitingInitialLookup =
+      model.loading ||
+      (model.fetchedKey === null &&
+        model.device === null &&
+        h.props.initialCode.trim().length > 0)
     const teamItems = [
-      { value: "__personal__", label: "Personal" },
+      { value: "__personal__", label: "All workspaces (Personal default)" },
       ...model.teams.map((t) => ({
         value: t.id,
         label: `${t.name} (${t.role})`
@@ -459,13 +470,13 @@ export const ActivateDevicePage = Html.component({
         : p.teamId === model.selectedTeamId
     )
     const projectItems = [
-      { value: "__none__", label: "None" },
+      { value: "__none__", label: "None (agent chooses)" },
       ...scopedProjects.map((p) => ({ value: p.id, label: p.name }))
     ]
     const isTeamSelected = model.selectedTeamId !== "__personal__"
     const decided = model.approved || model.denied
     const selectedTeamName =
-      model.teams.find((t) => t.id === model.selectedTeamId)?.name ?? "Personal"
+      model.teams.find((t) => t.id === model.selectedTeamId)?.name ?? "All workspaces"
     const selectedProjectName =
       model.projects.find((p) => p.id === model.selectedProjectId)?.name ?? null
     const accessLabel =
@@ -473,10 +484,10 @@ export const ActivateDevicePage = Html.component({
     const approvedScopeLabel = [
       selectedTeamName,
       ...(selectedProjectName ? [selectedProjectName] : []),
-      isTeamSelected ? `${accessLabel} by default` : "Only me"
+      isTeamSelected ? `${accessLabel} by default` : "All personal & team projects accessible"
     ].join(" · ")
     const canApprove =
-      !model.loading &&
+      !awaitingInitialLookup &&
       !model.submitting &&
       !model.approved &&
       !model.denied &&
@@ -495,7 +506,7 @@ export const ActivateDevicePage = Html.component({
           .children(
             h.div.class("flex items-center justify-between gap-3").children(
               h.div.class("flex items-center gap-2.5").children(
-                model.loading || model.submitting
+                awaitingInitialLookup || model.submitting
                   ? RingGlyph(h, { state: "working", size: 14 })
                   : model.approved
                     ? RingGlyph(h, { state: "semantic", tone: "ok", size: 14 })
@@ -513,7 +524,7 @@ export const ActivateDevicePage = Html.component({
             decided
               ? null
               : h.p.class("text-xs leading-relaxed text-secondary").children(
-                  "Enter your agent code and select its encrypted workspace scope."
+                  "Enter your agent code. Approved tokens can access your personal workspace and any team or project you belong to."
                 ),
 
             model.error
@@ -552,10 +563,11 @@ export const ActivateDevicePage = Html.component({
                   color: "secondary",
                   variant: "outline",
                   size: "md",
-                  disabled: model.loading || model.submitting || model.codeInput.trim().length === 0,
+                  loading: awaitingInitialLookup,
+                  disabled: model.submitting || model.codeInput.trim().length === 0,
                   attrs: { "data-testid": "activate-lookup-btn" },
                   onClick: ActivateDevicePageMessage.SubmittedLookup(),
-                  children: model.loading ? "…" : "Verify"
+                  children: "Verify"
                 })
               )
             ),
@@ -601,36 +613,42 @@ export const ActivateDevicePage = Html.component({
             !model.approved && !model.denied
               ? h.div.class("flex flex-col gap-3.5").children(
                   h.div.class("flex flex-col gap-1").children(
-                    h.span.class("text-xs font-medium text-primary").children("Team"),
+                    h.span.class("text-xs font-medium text-primary").children("Default workspace"),
                     Select(h, {
                       key: "activate-team-select",
                       props: {
                         value: model.selectedTeamId,
                         items: teamItems,
                         size: "sm",
-                        disabled: model.submitting,
-                        ariaLabel: "Team",
+                        disabled: awaitingInitialLookup || model.submitting,
+                        ariaLabel: "Default workspace",
                         testId: "activate-team-select"
                       },
                       onEmit: {
                         Picked: ({ value }) => ActivateDevicePageMessage.PickedTeam({ teamId: value })
                       }
-                    })
+                    }),
+                    h.span
+                      .class("text-[11px] text-tertiary")
+                      .attrs({ "data-testid": "activate-workspace-scope-note" })
+                      .children(
+                        "Used when an agent omits teamId. It can still access any team or project you belong to."
+                      )
                   ),
 
                   scopedProjects.length > 0
                     ? h.div.class("flex flex-col gap-1").children(
                         h.span
                           .class("text-xs font-medium text-primary")
-                          .children("Project"),
+                          .children("Default project (optional)"),
                         Select(h, {
                           key: "activate-project-select",
                           props: {
                             value: model.selectedProjectId,
                             items: projectItems,
                             size: "sm",
-                            disabled: model.submitting,
-                            ariaLabel: "Project",
+                            disabled: awaitingInitialLookup || model.submitting,
+                            ariaLabel: "Default project",
                             testId: "activate-project-select"
                           },
                           onEmit: {
@@ -645,15 +663,15 @@ export const ActivateDevicePage = Html.component({
                     ? h.div.class("flex flex-col gap-1").children(
                         h.span
                           .class("text-xs font-medium text-primary")
-                          .children("Visibility"),
+                          .children("Default visibility"),
                         SegmentedControl(h, {
                           key: "activate-access-segment",
                           value: model.defaultAccess,
                           options: ACCESS_SEGMENTS,
                           size: "sm",
                           block: true,
-                          disabled: model.submitting,
-                          ariaLabel: "Visibility",
+                          disabled: awaitingInitialLookup || model.submitting,
+                          ariaLabel: "Default visibility",
                           testId: "activate-access-segment",
                           onChange: (value) =>
                             ActivateDevicePageMessage.PickedAccess({
@@ -671,7 +689,7 @@ export const ActivateDevicePage = Html.component({
                       Checkbox(h, {
                         key: "activate-scope-read",
                         checked: model.scopeRead,
-                        disabled: model.submitting || model.scopeWrite,
+                        disabled: awaitingInitialLookup || model.submitting || model.scopeWrite,
                         label: "Read (mcp:read)",
                         testId: "activate-scope-read",
                         onCheckedChange: (checked) =>
@@ -680,7 +698,7 @@ export const ActivateDevicePage = Html.component({
                       Checkbox(h, {
                         key: "activate-scope-write",
                         checked: model.scopeWrite,
-                        disabled: model.submitting,
+                        disabled: awaitingInitialLookup || model.submitting,
                         label: "Import & write (mcp:write)",
                         testId: "activate-scope-write",
                         onCheckedChange: (checked) =>
@@ -693,21 +711,26 @@ export const ActivateDevicePage = Html.component({
                       color: "secondary",
                       variant: "ghost",
                       size: "sm",
-                      disabled: model.submitting || model.codeInput.trim().length === 0,
+                      loading: model.submittingAction === "denied",
+                      disabled:
+                        awaitingInitialLookup ||
+                        model.submitting ||
+                        model.codeInput.trim().length === 0,
                       attrs: { "data-testid": "activate-deny-btn" },
                       onClick: ActivateDevicePageMessage.ClickedDeny(),
                       children: "Deny"
                     }),
-                    Button(h, {
+                    SubmitButton(h, {
                       color: "primary",
                       variant: "solid",
                       size: "sm",
+                      loading: model.submittingAction === "approved",
                       disabled: !canApprove,
                       attrs: { "data-testid": "activate-approve-btn" },
                       onClick: ActivateDevicePageMessage.ClickedApprove(),
                       children: [
                         Icon(h, { name: "shield", size: 14 }),
-                        h.span(model.submitting ? "…" : "Approve")
+                        h.span("Approve")
                       ]
                     })
                   )

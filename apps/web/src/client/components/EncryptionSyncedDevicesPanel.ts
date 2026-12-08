@@ -91,6 +91,7 @@ export const renderSyncedDevicesSection = <Msg>(
                 variant: "ghost",
                 size: "xs",
                 disabled: busy,
+                loading: state.busyAction === "refresh_devices",
                 attrs: { "data-testid": "e2ee-refresh-devices-btn" },
                 onClick: cb.onRefreshDevices,
                 children: state.busyAction === "refresh_devices" ? "…" : "Sync"
@@ -135,7 +136,8 @@ export const renderSyncedDevicesSection = <Msg>(
                       ),
                       h.div.class("flex items-center gap-2").children(
                         item.status === "pending" && snap.isUnlocked && !item.isCurrentDevice
-                          ? Button(h, {
+                          ? // ui-allow-no-spinner: opens the device approval confirmation modal
+                            Button(h, {
                               color: "primary",
                               variant: "solid",
                               size: "xs",
@@ -157,6 +159,7 @@ export const renderSyncedDevicesSection = <Msg>(
                               variant: "outline",
                               size: "xs",
                               disabled: busy,
+                              loading: state.busyAction === `remove_${item.deviceId}`,
                               attrs: {
                                 "data-testid": `e2ee-device-remove-btn-${item.deviceId}`
                               },
@@ -234,6 +237,7 @@ export const renderSyncedDevicesSection = <Msg>(
             variant: "solid",
             size: "sm",
             disabled: busy || state.approveSasInput.trim().length === 0,
+            loading: state.busyAction === "approve_device",
             attrs: { "data-testid": "e2ee-approve-confirm-btn" },
             onClick: cb.onConfirmApproveDevice,
             children: state.busyAction === "approve_device" ? "…" : "Confirm"
