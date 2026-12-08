@@ -1,6 +1,7 @@
 // Firm reason: 1 (Effect v4 SlackAgentService control-plane API composing SlackAgentStore, SlackEventProcessor, SlackTurnBridge, and SlackSocketModeManager).
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Option, Redacted } from "effect"
+import { loadSlackAgentEnvConfig } from "../ServerEnvConfig.ts"
 import { verifySlackRequestSignature } from "@openagentsinc/shared/node/slack-signature.ts"
 import {
   buildOpenAgentsSlackAppManifest,
@@ -255,7 +256,7 @@ export const makeSlackAgentServiceImpl = (deps: {
   const snapshotsAndCache = makeSlackWorkspaceSnapshotsAndCacheService()
   const memoryLifecycle = makeSlackMemoryLifecycleService()
   const objectLinksAndAnalytics = makeSlackObjectLinksAndAnalyticsService({
-    cursorSecret: process.env["OA_SESSION_SECRET"] ?? "oa-slack-cursor-secret"
+    cursorSecret: Redacted.value(loadSlackAgentEnvConfig(process.env).cursorSecret)
   })
 
   let socketManagerRef: SlackSocketModeManager | null = null
@@ -421,11 +422,12 @@ export const makeSlackAgentServiceImpl = (deps: {
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
           Effect.gen(function*() {
+            const slackEnv = loadSlackAgentEnvConfig(process.env)
             const existing = yield* store.loadWorkspaceByTeam(teamId)
             const rawBotToken =
               req.botToken?.trim() ||
               (existing ? (store.decryptToken(existing, existing.botTokenEnc) ?? "") : "") ||
-              (process.env["OA_SLACK_BOT_TOKEN"] ?? process.env["SLACK_BOT_TOKEN"] ?? "").trim()
+              Option.match(slackEnv.botToken, { onNone: () => "", onSome: (r) => Redacted.value(r) })
 
             if (!rawBotToken) {
               return yield* Effect.fail(
@@ -445,7 +447,7 @@ export const makeSlackAgentServiceImpl = (deps: {
               req.appToken !== undefined
                 ? req.appToken.trim()
                 : (existing ? (store.decryptToken(existing, existing.appTokenEnc) ?? "") : "") ||
-                  (process.env["OA_SLACK_APP_TOKEN"] ?? process.env["SLACK_APP_TOKEN"] ?? "").trim()
+                  Option.match(slackEnv.appToken, { onNone: () => "", onSome: (r) => Redacted.value(r) })
 
             const rawSigningSecret =
               req.signingSecret !== undefined
@@ -453,11 +455,10 @@ export const makeSlackAgentServiceImpl = (deps: {
                 : (existing
                     ? (store.decryptToken(existing, existing.signingSecretEnc) ?? "")
                     : "") ||
-                  (
-                    process.env["OA_SLACK_SIGNING_SECRET"] ??
-                    process.env["SLACK_SIGNING_SECRET"] ??
-                    ""
-                  ).trim()
+                  Option.match(slackEnv.signingSecret, {
+                    onNone: () => "",
+                    onSome: (r) => Redacted.value(r)
+                  })
 
             const botTokenEnc = store.encryptToken(teamId, connectionId, rawBotToken)
             const appTokenEnc = store.encryptToken(teamId, connectionId, rawAppToken)
@@ -792,11 +793,10 @@ export const makeSlackAgentServiceImpl = (deps: {
     buildOAuthInstallUrl: (accountId, teamId, requestOrigin) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() => {
+          const slackEnv = loadSlackAgentEnvConfig(process.env)
           const clientId = (
             options?.oauthClientId ??
-            process.env["OA_SLACK_CLIENT_ID"] ??
-            process.env["SLACK_CLIENT_ID"] ??
-            ""
+            Option.getOrElse(slackEnv.clientId, () => "")
           ).trim()
           if (!clientId) {
             return Effect.fail(
@@ -844,17 +844,14 @@ export const makeSlackAgentServiceImpl = (deps: {
             new SlackAgentServiceError("Invalid or expired Slack OAuth state", 400)
           )
         }
+        const slackEnv = loadSlackAgentEnvConfig(process.env)
         const clientId = (
           options?.oauthClientId ??
-          process.env["OA_SLACK_CLIENT_ID"] ??
-          process.env["SLACK_CLIENT_ID"] ??
-          ""
+          Option.getOrElse(slackEnv.clientId, () => "")
         ).trim()
         const clientSecret = (
           options?.oauthClientSecret ??
-          process.env["OA_SLACK_CLIENT_SECRET"] ??
-          process.env["SLACK_CLIENT_SECRET"] ??
-          ""
+          Option.match(slackEnv.clientSecret, { onNone: () => "", onSome: (r) => Redacted.value(r) })
         ).trim()
         if (!clientId || !clientSecret) {
           return yield* Effect.fail(
@@ -930,11 +927,10 @@ export const makeSlackAgentServiceImpl = (deps: {
         })
 
         if (parsed["type"] === "url_verification") {
-          const envSecret = (
-            process.env["OA_SLACK_SIGNING_SECRET"] ??
-            process.env["SLACK_SIGNING_SECRET"] ??
-            ""
-          ).trim()
+          const envSecret = Option.match(
+            loadSlackAgentEnvConfig(process.env).signingSecret,
+            { onNone: () => "", onSome: (r) => Redacted.value(r) }
+          )
           if (envSecret && opts.signatureHeader) {
             const check = verifySlackRequestSignature({
               signingSecret: envSecret,

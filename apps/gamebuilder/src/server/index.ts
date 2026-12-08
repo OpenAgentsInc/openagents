@@ -12,7 +12,8 @@ import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { Schema } from "effect"
+import { Option, Redacted, Schema } from "effect"
+import { loadGameBuilderServerConfig } from "./serverConfig.ts"
 import { WebSocketServer, type WebSocket } from "ws"
 import {
   CURRENT_PROTOCOL_VERSION,
@@ -116,9 +117,10 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
 }
 
 const loadContentPackFromEnv = (): WorldContentPack => {
+  const envCfg = loadGameBuilderServerConfig(process.env)
   let pack: WorldContentPack = DEFAULT_CONTENT_PACK
-  const fileEnv = process.env.CONTENT_PACK_FILE
-  const jsonEnv = process.env.CONTENT_PACK_JSON
+  const fileEnv = Option.getOrUndefined(envCfg.contentPackFile)
+  const jsonEnv = Option.getOrUndefined(envCfg.contentPackJson)
   if (fileEnv && fs.existsSync(fileEnv)) {
     const raw = JSON.parse(fs.readFileSync(fileEnv, "utf8")) as unknown
     pack = Schema.decodeUnknownSync(WorldContentPackSchema)(raw)
@@ -128,9 +130,9 @@ const loadContentPackFromEnv = (): WorldContentPack => {
   }
   return {
     ...pack,
-    brandTitle: process.env.WORLD_TITLE?.trim() || pack.brandTitle,
-    defaultSeed: process.env.DEFAULT_SEED?.trim() || pack.defaultSeed,
-    botAssetLabel: process.env.BOT_ASSET_LABEL?.trim() || pack.botAssetLabel
+    brandTitle: Option.getOrElse(envCfg.worldTitle, () => pack.brandTitle),
+    defaultSeed: Option.getOrElse(envCfg.defaultSeed, () => pack.defaultSeed),
+    botAssetLabel: Option.getOrElse(envCfg.botAssetLabel, () => pack.botAssetLabel)
   }
 }
 
@@ -166,6 +168,7 @@ const sendJson = (res: http.ServerResponse, status: number, body: unknown): void
 export const createGameBuilderServer = async (
   options: GameBuilderServerOptions = {}
 ): Promise<GameBuilderServerHandle> => {
+  const envCfg = loadGameBuilderServerConfig(process.env)
   const contentPack = options.contentPack ?? loadContentPackFromEnv()
 
   const db: WorldsDb = options.databaseUrl
@@ -177,7 +180,7 @@ export const createGameBuilderServer = async (
     ? createGcsBlobStore(options.gcsBucket)
     : createDiskBlobStore(options.gcsLocalDir ?? path.resolve(process.cwd(), ".local-gcs"))
 
-  const ticketSecret = options.ticketSecret ?? process.env.TICKET_SECRET ?? "gamebuilder-dev-secret"
+  const ticketSecret = options.ticketSecret ?? Redacted.value(envCfg.ticketSecret)
   const communityGate = new CommunityGateService({
     ticketSecret,
     verifier: options.communityVerifier,
@@ -217,7 +220,7 @@ export const createGameBuilderServer = async (
   })
   await parentPermissions.init()
   manager.setParentAccessCheck((input) => parentPermissions.checkWebSocketAccess(input))
-  const botGlbPathOverride = options.botGlbFile ?? process.env.BOT_GLB_FILE
+  const botGlbPathOverride = options.botGlbFile ?? Option.getOrUndefined(envCfg.botGlbFile)
   const botGlbBytes =
     botGlbPathOverride && fs.existsSync(botGlbPathOverride)
       ? fs.readFileSync(botGlbPathOverride)
@@ -227,7 +230,7 @@ export const createGameBuilderServer = async (
   const defaultStaticDir = fs.existsSync(path.resolve(here, "../web"))
     ? path.resolve(here, "../web")
     : path.resolve(process.cwd(), "apps/gamebuilder/dist/web")
-  const staticDir = options.staticDir ?? process.env.STATIC_DIR ?? defaultStaticDir
+  const staticDir = options.staticDir ?? Option.getOrElse(envCfg.staticDir, () => defaultStaticDir)
 
   const managedLanHosts = new Map<string, LanWorldHostHandle>()
   const lanDiscovery =
@@ -969,8 +972,8 @@ export const createGameBuilderServer = async (
     })
   })
 
-  const port = options.port ?? Number(process.env.PORT ?? 8080)
-  const host = options.host ?? process.env.HOST ?? "0.0.0.0"
+  const port = options.port ?? envCfg.port
+  const host = options.host ?? envCfg.host
 
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject)
@@ -1016,13 +1019,17 @@ const isMain =
   (process.argv[1].endsWith("index.ts") || process.argv[1].endsWith("index.js"))
 
 if (isMain) {
+  const mainCfg = loadGameBuilderServerConfig(process.env)
   createGameBuilderServer({
-    port: Number(process.env.PORT ?? 8080),
-    host: process.env.HOST ?? "0.0.0.0",
-    databaseUrl: process.env.DATABASE_URL,
-    gcsBucket: process.env.GCS_BUCKET,
-    gcsLocalDir: process.env.GCS_LOCAL_DIR,
-    staticDir: process.env.STATIC_DIR
+    port: mainCfg.port,
+    host: mainCfg.host,
+    databaseUrl: Option.match(mainCfg.databaseUrl, {
+      onNone: () => undefined,
+      onSome: (r) => Redacted.value(r)
+    }),
+    gcsBucket: Option.getOrUndefined(mainCfg.gcsBucket),
+    gcsLocalDir: Option.getOrUndefined(mainCfg.gcsLocalDir),
+    staticDir: Option.getOrUndefined(mainCfg.staticDir)
   })
     .then((handle) => {
       console.log(

@@ -1,5 +1,5 @@
 // Firm reason: 6 (Deterministic Effect v4 ManagedRuntime & Layer unit tests for Electron main without booting Electron #14507).
-import { Duration, Effect, Fiber, Layer, ManagedRuntime, Option, Ref, Schema } from "effect"
+import { Duration, Effect, Fiber, Layer, ManagedRuntime, Option, Redacted, Ref, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
@@ -7,6 +7,7 @@ import os from "node:os"
 import path from "node:path"
 import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it } from "vitest"
+import { loadDesktopMainEnvConfig } from "./desktopEnvConfig.ts"
 import { DesktopIpcError, serializeDesktopIpcError } from "./effectErrors.ts"
 import {
   AgentQSplitRouterService,
@@ -336,5 +337,23 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
     await new Promise((r) => setTimeout(r, 35))
     await poller.stop()
     expect(ticks).toBeGreaterThanOrEqual(1)
+  })
+
+  it("loads DesktopMainEnvConfig with defaults and Config.Redacted secret masking (#14523)", () => {
+    const def = loadDesktopMainEnvConfig({})
+    expect(def.skipPsionic).toBe(false)
+    expect(def.smokeExit).toBe(false)
+    expect(Option.isNone(def.authToken)).toBe(true)
+
+    const cfg = loadDesktopMainEnvConfig({
+      OA_SKIP_PSIONIC: "1",
+      OA_AUTH_TOKEN: "tok_secret_desktop_123",
+      GEMINI_API_KEY: "AIza_secret_456"
+    })
+    expect(cfg.skipPsionic).toBe(true)
+    expect(JSON.stringify(cfg)).not.toContain("tok_secret_desktop_123")
+    expect(JSON.stringify(cfg)).not.toContain("AIza_secret_456")
+    expect(Redacted.value(Option.getOrThrow(cfg.authToken))).toBe("tok_secret_desktop_123")
+    expect(Redacted.value(Option.getOrThrow(cfg.geminiApiKey))).toBe("AIza_secret_456")
   })
 })

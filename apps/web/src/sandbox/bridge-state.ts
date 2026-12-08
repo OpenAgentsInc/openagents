@@ -10,7 +10,9 @@ import fs from "node:fs"
 import type http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { Option, Redacted } from "effect"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
+import { loadSandboxBridgeConfig } from "./bridgeConfig.ts"
 import type { ConnectedDesktopSummary } from "@openagentsinc/shared/workspace-manifest.ts"
 import type {
   AuthProbeCache,
@@ -22,15 +24,17 @@ import { createSandboxConvexClient } from "./convex-client.ts"
 import { createPreviewManager } from "./preview-manager.ts"
 import { SessionIsolationManager } from "./session-isolation.ts"
 
-export const PORT = Number(process.env["PORT"] ?? process.env["OA_SANDBOX_BRIDGE_PORT"] ?? "8787")
-export const HOST = process.env["OA_SANDBOX_BRIDGE_HOST"] ?? "0.0.0.0"
+const BRIDGE_CFG = loadSandboxBridgeConfig(process.env)
+
+export const PORT = BRIDGE_CFG.port
+export const HOST = BRIDGE_CFG.host
 export const RUNNING_AS_LINUX_ROOT =
   process.platform === "linux" && typeof process.getuid === "function" && process.getuid() === 0
 export const PREVIEW_CHROME_UID = RUNNING_AS_LINUX_ROOT
-  ? Math.max(1, Number(process.env["OA_PREVIEW_UID"] ?? "1000"))
+  ? Math.max(1, Option.getOrElse(BRIDGE_CFG.previewUid, () => 1000))
   : undefined
 export const PREVIEW_CHROME_GID = RUNNING_AS_LINUX_ROOT
-  ? Math.max(1, Number(process.env["OA_PREVIEW_GID"] ?? String(PREVIEW_CHROME_UID ?? 1000)))
+  ? Math.max(1, Option.getOrElse(BRIDGE_CFG.previewGid, () => PREVIEW_CHROME_UID ?? 1000))
   : undefined
 export const previewManager = createPreviewManager({
   blockedPorts: [PORT],
@@ -39,11 +43,15 @@ export const previewManager = createPreviewManager({
   chromeUid: PREVIEW_CHROME_UID,
   chromeGid: PREVIEW_CHROME_GID
 })
-export const TOKEN = (process.env["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim()
-export const CONVEX_URL = (process.env["CONVEX_URL"] ?? process.env["OA_CONVEX_URL"] ?? "")
-  .trim()
-  .replace(/\/+$/, "")
-export const CONVEX_DEPLOY_KEY = (process.env["CONVEX_DEPLOY_KEY"] ?? "").trim()
+export const TOKEN = Option.match(BRIDGE_CFG.bridgeToken, {
+  onNone: () => "",
+  onSome: (r) => Redacted.value(r)
+})
+export const CONVEX_URL = Option.getOrElse(BRIDGE_CFG.convexUrl, () => "")
+export const CONVEX_DEPLOY_KEY = Option.match(BRIDGE_CFG.convexDeployKey, {
+  onNone: () => "",
+  onSome: (r) => Redacted.value(r)
+})
 export const convexBridge =
   CONVEX_URL.length > 0 && CONVEX_DEPLOY_KEY.length > 0
     ? createSandboxConvexClient({
@@ -65,21 +73,21 @@ for (const secretKey of [
   delete process.env[secretKey]
 }
 
-export const RAW_WORKER_BIN = (process.env["OA_WORKER_BIN"] ?? "").trim()
+export const RAW_WORKER_BIN = BRIDGE_CFG.rawWorkerBin
 export const WORKER_BIN = RAW_WORKER_BIN || "/usr/local/bin/oa-worker"
 export const BRIDGE_DIR = path.dirname(fileURLToPath(import.meta.url))
-const EXPLICIT_WORKER_ENGINE = (process.env["OA_SANDBOX_WORKER_ENGINE"] ?? "").trim().toLowerCase()
+const EXPLICIT_WORKER_ENGINE = BRIDGE_CFG.explicitWorkerEngine
 const CUSTOM_WORKER_BIN_OVERRIDE =
   RAW_WORKER_BIN.length > 0 &&
   RAW_WORKER_BIN !== "/usr/local/bin/oa-worker" &&
   EXPLICIT_WORKER_ENGINE.length === 0
 const LEGACY_OA_WORKER_REQUESTED =
-  process.env["OA_LEGACY_OA_WORKER"] === "1" ||
+  BRIDGE_CFG.legacyOaWorker ||
   EXPLICIT_WORKER_ENGINE === "oa-worker" ||
   CUSTOM_WORKER_BIN_OVERRIDE
 
 const resolveOpenCodeWorkerCliPath = (): string | null => {
-  const explicit = (process.env["OA_OPENCODE_WORKER_CLI"] ?? "").trim()
+  const explicit = Option.getOrElse(BRIDGE_CFG.opencodeWorkerCli, () => "")
   if (explicit.length > 0 && fs.existsSync(explicit)) return explicit
   for (const candidate of [
     path.resolve(BRIDGE_DIR, "opencode-worker-cli.mjs"),
@@ -93,66 +101,38 @@ const resolveOpenCodeWorkerCliPath = (): string | null => {
 export const OPENCODE_WORKER_CLI = resolveOpenCodeWorkerCliPath()
 export const ACTIVE_WORKER_ENGINE: "opencode" | "oa-worker" =
   !LEGACY_OA_WORKER_REQUESTED && OPENCODE_WORKER_CLI !== null ? "opencode" : "oa-worker"
-export const WORKSPACE_ROOT = path.resolve(process.env["OA_SANDBOX_WORKSPACE"] || process.cwd())
+export const WORKSPACE_ROOT = path.resolve(
+  Option.getOrElse(BRIDGE_CFG.workspaceRoot, () => process.cwd())
+)
 export const sessionIsolation = new SessionIsolationManager({
   workspaceRoot: WORKSPACE_ROOT,
-  ...(process.env["OA_SANDBOX_HOMES_ROOT"] ? { homesRoot: process.env["OA_SANDBOX_HOMES_ROOT"] } : {}),
-  ...(process.env["OA_SANDBOX_TMP_ROOT"] ? { tmpRoot: process.env["OA_SANDBOX_TMP_ROOT"] } : {}),
-  ...(process.env["OA_SANDBOX_META_ROOT"] ? { metaRoot: process.env["OA_SANDBOX_META_ROOT"] } : {}),
-  ...(process.env["OA_SANDBOX_UID_BASE"] ? { uidBase: Number(process.env["OA_SANDBOX_UID_BASE"]) } : {}),
-  ...(process.env["OA_SANDBOX_UID_COUNT"] ? { uidCount: Number(process.env["OA_SANDBOX_UID_COUNT"]) } : {})
+  ...(Option.isSome(BRIDGE_CFG.homesRoot) ? { homesRoot: BRIDGE_CFG.homesRoot.value } : {}),
+  ...(Option.isSome(BRIDGE_CFG.tmpRoot) ? { tmpRoot: BRIDGE_CFG.tmpRoot.value } : {}),
+  ...(Option.isSome(BRIDGE_CFG.metaRoot) ? { metaRoot: BRIDGE_CFG.metaRoot.value } : {}),
+  ...(Option.isSome(BRIDGE_CFG.uidBase) ? { uidBase: BRIDGE_CFG.uidBase.value } : {}),
+  ...(Option.isSome(BRIDGE_CFG.uidCount) ? { uidCount: BRIDGE_CFG.uidCount.value } : {})
 })
-export const REPO_CACHE_ROOT = path.resolve(process.env["OA_SANDBOX_REPO_CACHE"] || "/workspace-cache")
-export const MAX_IDLE_SESSION_DIRS = Math.max(2, Number(process.env["OA_MAX_SESSION_DIRS"] ?? "6"))
-export const MEMORY_PRESSURE_PCT = Math.min(
-  92,
-  Math.max(50, Number(process.env["OA_MEMORY_PRESSURE_PCT"] ?? "78"))
-)
+export const REPO_CACHE_ROOT = path.resolve(BRIDGE_CFG.repoCacheRoot)
+export const MAX_IDLE_SESSION_DIRS = BRIDGE_CFG.maxIdleSessionDirs
+export const MEMORY_PRESSURE_PCT = BRIDGE_CFG.memoryPressurePct
 export const PRE_HYDRATE_MEMORY_PCT = Math.max(45, MEMORY_PRESSURE_PCT - 8)
-export const CACHE_REFRESH_TTL_MS = Math.max(
-  10_000,
-  Number(process.env["OA_REPO_CACHE_REFRESH_MS"] ?? "60000")
-)
-export const DESKTOP_HOSTS_CACHE_TTL_MS = Math.max(
-  5_000,
-  Number(process.env["OA_DESKTOP_HOSTS_CACHE_MS"] ?? "30000")
-)
-export const DEFAULT_CALLBACK_URL = (process.env["OA_CONTROL_PLANE_EVENTS_URL"] ?? "").trim()
+export const CACHE_REFRESH_TTL_MS = BRIDGE_CFG.cacheRefreshTtlMs
+export const DESKTOP_HOSTS_CACHE_TTL_MS = BRIDGE_CFG.desktopHostsCacheTtlMs
+export const DEFAULT_CALLBACK_URL = BRIDGE_CFG.defaultCallbackUrl
 export const MAX_HISTORY_ENTRIES = 4000
 export const PERSIST_DEBOUNCE_MS = 250
-export const PERSIST_DELTA_CHECKPOINT_MS = Math.max(
-  100,
-  Number(process.env["OA_PERSIST_DELTA_CHECKPOINT_MS"] ?? "250")
-)
-export const PERSIST_DELTA_CHECKPOINT_BYTES = Math.max(
-  256,
-  Number(process.env["OA_PERSIST_DELTA_CHECKPOINT_BYTES"] ?? "8192")
-)
+export const PERSIST_DELTA_CHECKPOINT_MS = BRIDGE_CFG.persistDeltaCheckpointMs
+export const PERSIST_DELTA_CHECKPOINT_BYTES = BRIDGE_CFG.persistDeltaCheckpointBytes
 export const PERSIST_MAX_RETRIES = 20
-export const CHECKPOINT_DEBOUNCE_MS = Math.max(
-  200,
-  Number(process.env["OA_CHECKPOINT_DEBOUNCE_MS"] ?? "12000")
-)
-export const RECOVERY_INITIAL_DELAY_MS = Math.max(
-  50,
-  Number(process.env["OA_RECOVERY_DELAY_MS"] ?? "1000")
-)
+export const CHECKPOINT_DEBOUNCE_MS = BRIDGE_CFG.checkpointDebounceMs
+export const RECOVERY_INITIAL_DELAY_MS = BRIDGE_CFG.recoveryInitialDelayMs
 // Cap individual NDJSON stream responses below Vercel's 300s timeout so silently
 // frozen serverless callers can never pin Cloud Run concurrency slots for 3600s.
-export const MAX_STREAM_DURATION_MS = Math.max(
-  500,
-  Number(process.env["OA_MAX_STREAM_MS"] ?? String(4 * 60_000))
-)
+export const MAX_STREAM_DURATION_MS = BRIDGE_CFG.maxStreamDurationMs
 // Cap simultaneous heavy git-clone hydrations so launching 4-8 chats at once queues
 // smoothly without spiking CPU or Cloud Run in-memory tmpfs usage.
-export const MAX_CONCURRENT_HYDRATIONS = Math.max(
-  1,
-  Number(process.env["OA_MAX_CONCURRENT_HYDRATIONS"] ?? "3")
-)
-export const IDLE_WORKER_TTL_MS = Math.max(
-  60_000,
-  Number(process.env["OA_IDLE_WORKER_TTL_MS"] ?? String(30 * 60_000))
-)
+export const MAX_CONCURRENT_HYDRATIONS = BRIDGE_CFG.maxConcurrentHydrations
+export const IDLE_WORKER_TTL_MS = BRIDGE_CFG.idleWorkerTtlMs
 
 export const isAllowedCallbackUrl = (raw: string): boolean => {
   const trimmed = raw.trim()

@@ -1,5 +1,6 @@
 import { Effect, Option, Redacted, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
+import { loadSourceControlEnvConfig } from "../ServerEnvConfig.ts"
 import {
   buildWorkOnIssuePrompt,
   defaultBranchNameForIssue,
@@ -434,12 +435,11 @@ export const SourceControlRoutes = HttpRouter.addAll(
         optionalString(cfg, "token") ?? optionalString(cfg, "accessToken")
       if (tokenFromCfg) return tokenFromCfg
       if (provider === "gitlab") {
-        const envTok = (
-          process.env["GITLAB_TOKEN"] ??
-          process.env["OA_GITLAB_TOKEN"] ??
-          ""
-        ).trim()
-        return envTok.length > 0 ? envTok : undefined
+        const scEnv = loadSourceControlEnvConfig(process.env)
+        return Option.match(scEnv.gitlabToken, {
+          onNone: () => undefined,
+          onSome: (r) => Redacted.value(r)
+        })
       }
       return undefined
     }
@@ -451,6 +451,7 @@ export const SourceControlRoutes = HttpRouter.addAll(
       explicitScope?: string | undefined
     ): Effect.Effect<ReadonlyArray<ResolvedTrackerConfig>> =>
       Effect.gen(function*() {
+        const scEnv = loadSourceControlEnvConfig(process.env)
         const configs: Array<ResolvedTrackerConfig> = []
 
         // 1. GitHub Issues
@@ -463,7 +464,7 @@ export const SourceControlRoutes = HttpRouter.addAll(
         const ghToken =
           optionalString(ghCfg, "token") ??
           (ghConn ? Redacted.value(ghConn.token).trim() : undefined) ??
-          ((process.env["GITHUB_TOKEN"] ?? process.env["GH_TOKEN"] ?? "").trim() || undefined)
+          Option.match(scEnv.githubToken, { onNone: () => undefined, onSome: (r) => Redacted.value(r) })
         const ghRepo =
           explicitScope ??
           optionalString(ghCfg, "scope") ??
@@ -486,10 +487,8 @@ export const SourceControlRoutes = HttpRouter.addAll(
         const glCfg = parseConnectorConfig(glConnector)
         const glToken =
           optionalString(glCfg, "token") ??
-          ((process.env["GITLAB_TOKEN"] ?? process.env["OA_GITLAB_TOKEN"] ?? "").trim() || undefined)
-        const glHost =
-          optionalString(glCfg, "host") ??
-          ((process.env["GITLAB_HOST"] ?? "").trim() || "gitlab.com")
+          Option.match(scEnv.gitlabToken, { onNone: () => undefined, onSome: (r) => Redacted.value(r) })
+        const glHost = optionalString(glCfg, "host") ?? scEnv.gitlabHost
         const glRepo =
           explicitScope ??
           optionalString(glCfg, "scope") ??
@@ -513,13 +512,12 @@ export const SourceControlRoutes = HttpRouter.addAll(
         const linearToken =
           optionalString(linearCfg, "token") ??
           optionalString(linearCfg, "apiKey") ??
-          ((process.env["LINEAR_API_KEY"] ?? process.env["OA_LINEAR_API_KEY"] ?? "").trim() ||
-            undefined)
+          Option.match(scEnv.linearApiKey, { onNone: () => undefined, onSome: (r) => Redacted.value(r) })
         const linearScope =
           explicitScope ??
           optionalString(linearCfg, "scope") ??
           optionalString(linearCfg, "teamKey") ??
-          ((process.env["LINEAR_TEAM_KEY"] ?? "").trim() || "")
+          scEnv.linearTeamKey
         if (linearScope.length > 0 || linearToken || linearConnector?.enabled) {
           configs.push({
             tracker: "linear",
@@ -535,20 +533,18 @@ export const SourceControlRoutes = HttpRouter.addAll(
         const jiraToken =
           optionalString(jiraCfg, "token") ??
           optionalString(jiraCfg, "apiToken") ??
-          ((process.env["JIRA_API_TOKEN"] ?? process.env["OA_JIRA_API_TOKEN"] ?? "").trim() ||
-            undefined)
+          Option.match(scEnv.jiraApiToken, { onNone: () => undefined, onSome: (r) => Redacted.value(r) })
         const jiraEmail =
-          optionalString(jiraCfg, "email") ??
-          ((process.env["JIRA_EMAIL"] ?? process.env["OA_JIRA_EMAIL"] ?? "").trim() || undefined)
+          optionalString(jiraCfg, "email") ?? Option.getOrUndefined(scEnv.jiraEmail)
         const jiraSite =
           optionalString(jiraCfg, "site") ??
           optionalString(jiraCfg, "siteUrl") ??
-          ((process.env["JIRA_SITE"] ?? process.env["OA_JIRA_SITE"] ?? "").trim() || undefined)
+          Option.getOrUndefined(scEnv.jiraSite)
         const jiraScope =
           explicitScope ??
           optionalString(jiraCfg, "scope") ??
           optionalString(jiraCfg, "projectKey") ??
-          ((process.env["JIRA_PROJECT_KEY"] ?? "").trim() || "")
+          scEnv.jiraProjectKey
         if (jiraScope.length > 0 || jiraToken || jiraConnector?.enabled) {
           configs.push({
             tracker: "jira",
@@ -952,11 +948,10 @@ export const SourceControlRoutes = HttpRouter.addAll(
       // 11. POST /api/webhooks/gitlab
       declareRoute(ROUTE_GITLAB_WEBHOOK, (req) =>
         Effect.gen(function*() {
-          const secret = (
-            process.env["OA_GITLAB_WEBHOOK_SECRET"] ??
-            process.env["GITLAB_WEBHOOK_SECRET"] ??
-            ""
-          ).trim()
+          const secret = Option.match(
+            loadSourceControlEnvConfig(process.env).gitlabWebhookSecret,
+            { onNone: () => "", onSome: (r) => Redacted.value(r) }
+          )
           if (secret.length === 0) {
             return yield* jsonResponse({ error: "gitlab_webhook_secret_unconfigured" }, 503)
           }

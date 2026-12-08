@@ -2,7 +2,7 @@
  * Effect v4 Service, Layer, FiberMap, PubSub, and Schema.TaggedError tests
  * for `@openagentsinc/gamebuilder` (#14509).
  */
-import { Effect, Fiber, Layer, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Option, Redacted, Schema, Stream } from "effect"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -12,6 +12,7 @@ import {
   defaultGameBuilderHttpBoundary,
   makeTestGameBuilderHttpClientLayer
 } from "../src/web/http-client.ts"
+import { loadGameBuilderServerConfig } from "../src/server/serverConfig.ts"
 import { createMemoryDb } from "../src/server/db.ts"
 import {
   CommunityGateEffectService,
@@ -261,5 +262,23 @@ describe("@openagentsinc/gamebuilder — Effect v4 Services & Layers (#14509)", 
       setGameBuilderHttpBoundary(defaultGameBuilderHttpBoundary)
       await testBoundary.dispose()
     }
+  })
+
+  it("loads GameBuilderServerEnvConfig with defaults and Config.Redacted masking (#14523)", () => {
+    const def = loadGameBuilderServerConfig({})
+    expect(def.port).toBe(8080)
+    expect(def.host).toBe("0.0.0.0")
+    expect(Option.isNone(def.databaseUrl)).toBe(true)
+
+    const cfg = loadGameBuilderServerConfig({
+      PORT: "9090",
+      DATABASE_URL: "postgres://user:supersecret@db.internal/worlds",
+      TICKET_SECRET: "prod-ticket-secret-xyz"
+    })
+    expect(cfg.port).toBe(9090)
+    expect(JSON.stringify(cfg)).not.toContain("supersecret")
+    expect(JSON.stringify(cfg)).not.toContain("prod-ticket-secret-xyz")
+    expect(Redacted.value(Option.getOrThrow(cfg.databaseUrl))).toContain("supersecret")
+    expect(Redacted.value(cfg.ticketSecret)).toBe("prod-ticket-secret-xyz")
   })
 })

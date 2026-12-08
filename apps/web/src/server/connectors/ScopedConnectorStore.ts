@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
-import { Data, Effect } from "effect"
+import { Data, Effect, Option, Redacted } from "effect"
+import { loadOAuthConnectorEnvConfig } from "../ServerEnvConfig.ts"
 import type {
   ConnectorAccessMode,
   ConnectorResourceFilter,
@@ -582,55 +583,14 @@ export const parseOAuthTokenErrorBody = (rawBody: string): ParsedOAuthTokenError
   }
 }
 
-export const resolveOAuthClientId = (provider: ScopedOAuthProviderKind): string => {
-  if (provider === "google_drive" || provider === "google_workspace") {
-    return (
-      process.env["OA_OAUTH_GOOGLE_CLIENT_ID"] ??
-      process.env["OA_CONSUMER_OAUTH_GOOGLE_CLIENT_ID"] ??
-      process.env["GOOGLE_CLIENT_ID"] ??
-      ""
-    ).trim()
-  }
-  if (provider === "dropbox") {
-    return (
-      process.env["OA_OAUTH_DROPBOX_CLIENT_ID"] ??
-      process.env["OA_CONSUMER_OAUTH_DROPBOX_CLIENT_ID"] ??
-      process.env["DROPBOX_APP_KEY"] ??
-      ""
-    ).trim()
-  }
-  const upper = provider.toUpperCase()
-  return (
-    process.env[`OA_OAUTH_${upper}_CLIENT_ID`] ??
-    process.env[`OA_CONSUMER_OAUTH_${upper}_CLIENT_ID`] ??
-    ""
-  ).trim()
-}
+export const resolveOAuthClientId = (provider: ScopedOAuthProviderKind): string =>
+  Option.getOrElse(loadOAuthConnectorEnvConfig(provider, process.env).clientId, () => "")
 
-export const resolveOAuthClientSecret = (provider: ScopedOAuthProviderKind): string => {
-  if (provider === "google_drive" || provider === "google_workspace") {
-    return (
-      process.env["OA_OAUTH_GOOGLE_CLIENT_SECRET"] ??
-      process.env["OA_CONSUMER_OAUTH_GOOGLE_CLIENT_SECRET"] ??
-      process.env["GOOGLE_CLIENT_SECRET"] ??
-      ""
-    ).trim()
-  }
-  if (provider === "dropbox") {
-    return (
-      process.env["OA_OAUTH_DROPBOX_CLIENT_SECRET"] ??
-      process.env["OA_CONSUMER_OAUTH_DROPBOX_CLIENT_SECRET"] ??
-      process.env["DROPBOX_APP_SECRET"] ??
-      ""
-    ).trim()
-  }
-  const upper = provider.toUpperCase()
-  return (
-    process.env[`OA_OAUTH_${upper}_CLIENT_SECRET`] ??
-    process.env[`OA_CONSUMER_OAUTH_${upper}_CLIENT_SECRET`] ??
-    ""
-  ).trim()
-}
+export const resolveOAuthClientSecret = (provider: ScopedOAuthProviderKind): string =>
+  Option.match(loadOAuthConnectorEnvConfig(provider, process.env).clientSecret, {
+    onNone: () => "",
+    onSome: (r) => Redacted.value(r)
+  })
 
 export const parseStoredResourceFilter = (json: string): ConnectorResourceFilter => {
   try {

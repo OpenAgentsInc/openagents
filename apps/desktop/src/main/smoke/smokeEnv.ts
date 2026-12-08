@@ -1,4 +1,5 @@
-// Firm reason: 6 (Captures OA_SMOKE_* flags once in Electron main and strips them from process.env so child processes never recurse).
+// Firm reason: 6 (Captures OA_SMOKE_* flags once in Electron main via Effect Config and strips them from process.env so child processes never recurse #14523).
+import { Config, ConfigProvider, Effect, Option } from "effect"
 
 export interface DesktopSmokeEnv {
   readonly exit: boolean
@@ -24,33 +25,52 @@ export interface DesktopSmokeEnv {
 
 let capturedSmokeEnv: DesktopSmokeEnv | null = null
 
+const smokeFlag = (name: string): Config.Config<boolean> =>
+  Config.option(Config.String(name)).pipe(Config.map((o) => Option.getOrElse(o, () => "") === "1"))
+
+const smokeOptStr = (name: string): Config.Config<string | undefined> =>
+  Config.option(Config.String(name)).pipe(
+    Config.map((o) =>
+      Option.match(o, {
+        onNone: () => undefined,
+        onSome: (v) => {
+          const t = v.trim()
+          return t.length > 0 ? t : undefined
+        }
+      })
+    )
+  )
+
+const desktopSmokeEnvConfig: Config.Config<DesktopSmokeEnv> = Config.all({
+  exit: smokeFlag("OA_SMOKE_EXIT"),
+  subq: smokeFlag("OA_SMOKE_SUBQ"),
+  fireworks: smokeFlag("OA_SMOKE_FIREWORKS"),
+  ergoLocal: smokeFlag("OA_SMOKE_ERGO_LOCAL"),
+  qwen4Local: smokeFlag("OA_SMOKE_QWEN4_LOCAL"),
+  qwen4ScreenshotDir: smokeOptStr("OA_SMOKE_QWEN4_SCREENSHOT_DIR"),
+  swarmUi: smokeFlag("OA_SMOKE_SWARM_UI"),
+  swarmScreenshotDir: smokeOptStr("OA_SMOKE_SWARM_SCREENSHOT_DIR"),
+  voice: smokeFlag("OA_SMOKE_VOICE"),
+  voiceCoding: smokeFlag("OA_SMOKE_VOICE_CODING"),
+  dictation: smokeFlag("OA_SMOKE_DICTATION"),
+  isolation: smokeFlag("OA_SMOKE_ISOLATION"),
+  agentQ: smokeFlag("OA_SMOKE_AGENT_Q"),
+  fastPath: smokeFlag("OA_SMOKE_FASTPATH"),
+  splitRouting: smokeFlag("OA_SMOKE_SPLIT_ROUTING"),
+  splitHost: smokeOptStr("OA_SMOKE_SPLIT_HOST"),
+  tbench: smokeFlag("OA_SMOKE_TBENCH"),
+  tbenchVideoPath: smokeOptStr("OA_SMOKE_TBENCH_VIDEO_PATH"),
+  tbenchTask: smokeOptStr("OA_SMOKE_TBENCH_TASK")
+})
+
 function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
-  const rawDir = env["OA_SMOKE_QWEN4_SCREENSHOT_DIR"]?.trim()
-  const rawSwarmDir = env["OA_SMOKE_SWARM_SCREENSHOT_DIR"]?.trim()
-  const rawTBenchVideo = env["OA_SMOKE_TBENCH_VIDEO_PATH"]?.trim()
-  const rawTBenchTask = env["OA_SMOKE_TBENCH_TASK"]?.trim()
-  const rawSplitHost = env["OA_SMOKE_SPLIT_HOST"]?.trim()
-  return {
-    exit: env["OA_SMOKE_EXIT"] === "1",
-    subq: env["OA_SMOKE_SUBQ"] === "1",
-    fireworks: env["OA_SMOKE_FIREWORKS"] === "1",
-    ergoLocal: env["OA_SMOKE_ERGO_LOCAL"] === "1",
-    qwen4Local: env["OA_SMOKE_QWEN4_LOCAL"] === "1",
-    qwen4ScreenshotDir: rawDir && rawDir.length > 0 ? rawDir : undefined,
-    swarmUi: env["OA_SMOKE_SWARM_UI"] === "1",
-    swarmScreenshotDir: rawSwarmDir && rawSwarmDir.length > 0 ? rawSwarmDir : undefined,
-    voice: env["OA_SMOKE_VOICE"] === "1",
-    voiceCoding: env["OA_SMOKE_VOICE_CODING"] === "1",
-    dictation: env["OA_SMOKE_DICTATION"] === "1",
-    isolation: env["OA_SMOKE_ISOLATION"] === "1",
-    agentQ: env["OA_SMOKE_AGENT_Q"] === "1",
-    fastPath: env["OA_SMOKE_FASTPATH"] === "1",
-    splitRouting: env["OA_SMOKE_SPLIT_ROUTING"] === "1",
-    splitHost: rawSplitHost && rawSplitHost.length > 0 ? rawSplitHost : undefined,
-    tbench: env["OA_SMOKE_TBENCH"] === "1",
-    tbenchVideoPath: rawTBenchVideo && rawTBenchVideo.length > 0 ? rawTBenchVideo : undefined,
-    tbenchTask: rawTBenchTask && rawTBenchTask.length > 0 ? rawTBenchTask : undefined
+  const record: Record<string, string> = {}
+  for (const [k, v] of Object.entries(env)) {
+    if (typeof v === "string") record[k] = v
   }
+  return Effect.runSync(
+    desktopSmokeEnvConfig.parse(ConfigProvider.fromEnv({ env: record })).pipe(Effect.orDie)
+  )
 }
 
 /**
