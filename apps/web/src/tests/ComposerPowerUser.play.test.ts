@@ -271,37 +271,9 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
           assert.strictEqual(ev2.prompt, "Focus on auth bug right now")
         }
 
-        // 3. Configure default to Steer inside Permissions popover
-        captured.length = 0
-        yield* play.click(Locator.testId("oa-permissions-trigger"))
-        yield* play.click(Locator.testId("oa-dispatch-mode-steer"))
-        yield* TestClock.adjust("20 millis")
-        assert.isTrue(
-          captured.some((e) => e._tag === "ChangedDispatchMode" && e.mode === "steer")
-        )
-
-        // Now Enter steers and mod+Enter queues
-        captured.length = 0
-        yield* play.type(input, "Immediate steer on Enter")
-        yield* play.keydown(input, "Enter")
-        yield* TestClock.adjust("20 millis")
-        const ev3 = captured.find((e) => e._tag === "Submitted")
-        assert.isDefined(ev3)
-        if (ev3 && ev3._tag === "Submitted") {
-          assert.strictEqual(ev3.action, "steer")
-        }
-
-        captured.length = 0
-        yield* play.type(input, "Opposite queue on mod+Enter")
-        yield* play.keydown(input, "Enter", { meta: true })
-        yield* TestClock.adjust("20 millis")
-        const ev4 = captured.find((e) => e._tag === "Submitted")
-        assert.isDefined(ev4)
-        if (ev4 && ev4._tag === "Submitted") {
-          assert.strictEqual(ev4.action, "queue")
-        }
-
-        // 4. Alt+Up edits most-recently-queued item (q-2) without clobbering current draft
+        // 3. Alt+Up edits most-recently-queued item (q-2) without clobbering current draft
+        yield* play.expect(Locator.testId("oa-permissions-trigger")).toBeAbsent()
+        yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
         yield* play.type(input, "My precious unfinished draft")
         yield* play.keydown(input, "ArrowUp", { alt: true })
         yield* TestClock.adjust("20 millis")
@@ -441,7 +413,7 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
       }).pipe(Effect.provide(TestHost.layer()))
     }))
 
-  it.effect("Prompt Stash (mod+S) preserves chips + attachments, restores in empty composer, and caps at 100 entries", () =>
+  it.effect("Slim composer omits Prompt Stash drawer & More tray while preserving context chips (#14573)", () =>
     Effect.gen(function*() {
       resetLocalPromptStashForTest()
       const captured: Array<OAComposerEvents> = []
@@ -462,30 +434,8 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
         yield* play.keydown(input, "Enter")
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("composer-context-chip")).toExist()
-
-        // Press mod+S to stash prompt + chip
-        yield* play.keydown(input, "s", { ctrl: true })
-        yield* TestClock.adjust("20 millis")
-
-        yield* play.expect(input).toHaveValue("")
-        yield* play.expect(Locator.testId("composer-context-chip")).toBeAbsent()
-        yield* play.expect(Locator.testId("composer-stash-trigger")).toExist()
-
-        // Open stash drawer and verify entry is shown
-        yield* play.click(Locator.testId("composer-stash-trigger"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("composer-stash-menu")).toExist()
-        yield* play.expect(Locator.testId("composer-stash-item")).toExist()
-        yield* play.click(Locator.testId("composer-stash-close-btn"))
-
-        // Press mod+S in empty composer -> restores prompt AND context chip!
-        yield* play.keydown(input, "s", { meta: true })
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("composer-context-chip")).toExist()
         yield* play.expect(Locator.testId("composer-stash-trigger")).toBeAbsent()
-
-        const stashed = captured.filter((e) => e._tag === "UpdatedStashEntries")
-        assert.isTrue(stashed.length >= 2)
+        yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
         assert.strictEqual(MAX_STASH_ENTRIES, 100)
       }).pipe(Effect.provide(TestHost.layer()))
     }))
@@ -732,12 +682,10 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
         yield* TestClock.adjust("30 millis")
         assert.deepStrictEqual(enqueued, ["Check build output after this turn"])
 
-        // Click Steer button calls SteerCommand
+        // mod+Enter in default queue mode calls SteerCommand without needing a `···` tray
+        yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
         yield* play.type(input, "Steer right now")
-        // Steer lives in the composer's `···` tray.
-        yield* play.click(Locator.testId("oa-composer-more-btn"))
-        yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "true")
-        yield* play.click(HtmlLocator.role("button", { name: "Steer" }))
+        yield* play.keydown(input, "Enter", { ctrl: true })
         yield* TestClock.adjust("30 millis")
         assert.deepStrictEqual(steered, ["Steer right now"])
 

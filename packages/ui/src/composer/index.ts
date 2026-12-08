@@ -1,7 +1,6 @@
 // Core AI Composer shell & textarea adapter — strictly zero ProseMirror bytes.
 // For the ProseMirror-backed OAComposer, import from `@openagentsinc/ui/composer/prosemirror`.
 export * from "./SplitRoutingPills.ts"
-export * from "../ai/ComposerStashMenu.ts"
 export * from "../ai/composer/types.ts"
 export * from "../ai/composer/editorPort.ts"
 export * from "../ai/composer/textareaAdapter.ts"

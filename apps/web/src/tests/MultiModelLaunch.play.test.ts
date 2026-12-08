@@ -150,15 +150,13 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           const play = yield* HtmlPlay.make(Host, {})
           yield* TestClock.adjust("20 millis")
 
-          // 1. Open model picker: Agent Q is enabled, other models are disabled, and multi-model compare is hidden
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-model-picker-popover")).toExist()
-          yield* play.expect(Locator.testId("oa-model-picker-multi-footer")).toBeAbsent()
-          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("aria-selected", "true")
-          yield* play.expect(Locator.testId("oa-model-option-2")).toHaveAttribute("aria-disabled", "true")
-          yield* play.expect(Locator.testId("oa-model-option-2")).toHaveAttribute("disabled", "")
+          // Slim 4-control composer omits model picker popover and multi-model compare chrome (#14573)
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
           yield* play.expect(Locator.testId("oa-multi-model-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
+          yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
+          yield* play.expect(Locator.testId("oa-send-btn")).toExist()
           expect(multiSubmissions).toHaveLength(0)
         }).pipe(Effect.provide(TestHost.layer()))
       })
@@ -285,32 +283,13 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. Mid-thread picker keeps non-Agent-Q models disabled so SwitchProviderCommand cannot switch away from Agent Q
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.type(Locator.testId("oa-model-picker-search"), "gpt-6.1")
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("aria-disabled", "true")
-          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("disabled", "")
+          // Slim 4-control composer omits below-composer model picker & handoff chip subbar (#14573)
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-handoff-target-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-composer-subbar")).toBeAbsent()
+          yield* play.expect(Locator.testId("composer-input")).toExist()
           expect(switchCalls).toHaveLength(0)
-
-          // Close picker before handoff trigger
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-
-          // 2. Cloud -> Local Desktop handoff trigger dispatches HandoffTargetCommand
-          yield* play.click(Locator.testId("oa-handoff-target-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-handoff-target-popover")).toExist()
-          yield* play.click(Locator.testId("oa-handoff-option-desktop-host_mac_studio"))
-          yield* TestClock.adjust("20 millis")
-
-          expect(handoffCalls).toHaveLength(1)
-          expect(handoffCalls[0]).toEqual({
-            sessionId: "sess-live-handoff",
-            target: "desktop",
-            desktopHostId: "host_mac_studio"
-          })
+          expect(handoffCalls).toHaveLength(0)
         }).pipe(Effect.provide(testLayers))
       })
   )

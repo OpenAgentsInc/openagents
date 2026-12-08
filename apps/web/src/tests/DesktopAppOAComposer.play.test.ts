@@ -113,25 +113,24 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           })
           yield* TestClock.adjust("20 millis")
 
-          // Verify OAComposer shell & Claude Desktop ProseMirror controls mounted cleanly
+          // Verify OAComposer renders strictly 4 controls (+ attach, input, voice, send) with zero excess chrome (#14573)
           yield* play.expect(Locator.testId("app-composer-bar")).toExist()
           yield* play
             .expect(Locator.testId("app-composer-bar"))
             .toHaveAttribute("data-composer-engine", "prosemirror")
           yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
-          // One model picker: the shell's, shown with the composer's `···` tray (#14330, #14431).
-          yield* play.expect(Locator.testId("app-model-trigger")).toExist()
-          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
-          // Attach is on the row, and folder and model stay in view under the box.
-          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
-          yield* play.expect(Locator.testId("app-context-strip")).toExist()
-          yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
           yield* play.expect(Locator.testId("app-input")).toExist()
           yield* play
             .expect(Locator.testId("app-input"))
             .toHaveAttribute("data-oa-editor", "prosemirror")
           yield* play.expect(Locator.testId("app-submit")).toExist()
+          yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("split-routing-bar")).toBeAbsent()
 
           // Submit a real prompt through OAComposer -> SubmitAppPrompt
           yield* play.type(Locator.testId("app-input"), "Summarize open issues")
@@ -194,12 +193,16 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           yield* play.expect(Locator.text("All checks green.")).toExist()
           yield* play.expect(Locator.testId("app-submit")).toExist()
 
-          // Slash command /model opens ModelPicker cleanly
+          // Slash command /model opens Settings without submitting a prompt (#14573)
           yield* play.type(Locator.testId("app-input"), "/model")
           yield* TestClock.adjust("10 millis")
           yield* play.click(Locator.testId("app-submit"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("app-settings-view")).toExist()
+          yield* play.click(Locator.testId("app-header-menu"))
+          yield* TestClock.adjust("10 millis")
+          yield* play.click(Locator.testId("app-settings-back"))
+          yield* TestClock.adjust("20 millis")
 
           // Completed background jobs auto-hide from idle chat & New chat clears running jobs (#14330)
           dispatchAppWorkerEvent({
@@ -325,29 +328,10 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             yield* TestClock.adjust("20 millis")
             yield* TestHost.settle
 
-            // Legacy psionic/inkling-2-mini pref is coerced to Agent Q
-            yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Agent Q")
-
-            // Open model picker: Agent Q is enabled, every other model is disabled
-            yield* play.click(Locator.testId("app-model-trigger"))
-            yield* TestHost.settle
-            yield* play
-              .expect(Locator.testId("model-picker-row-agent-q/agent-q"))
-              .toHaveAttribute("aria-selected", "true")
-            yield* play
-              .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
-              .toHaveAttribute("aria-disabled", "true")
-            yield* play
-              .expect(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
-              .toHaveAttribute("aria-disabled", "true")
-            yield* play
-              .expect(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s"))
-              .toHaveAttribute("aria-disabled", "true")
-
-            // Selecting Agent Q closes the picker cleanly
-            yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-model-picker-dialog")).toBeAbsent()
+            // Legacy psionic/inkling-2-mini pref is coerced to Agent Q with zero below-composer model strip (#14573)
+            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-composer-bar")).toExist()
 
             // Pasting an image while Agent Q is active (without local Qwen4 mmproj bottleneck) succeeds cleanly
             const fakePng = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", {

@@ -22,7 +22,7 @@ import {
   AppWorkspaceView
 } from "./teamsProjectsState.ts"
 import { AppEnvironmentsState } from "./environmentsState.ts"
-import { AppVoiceState } from "../components/AppVoiceScreen.ts"
+import { AppVoiceState } from "../services/AppVoiceRuntime.ts"
 import { AppAntigravityUiState, AppMcpUiState } from "./antigravityAndMcpSchemas.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"
 import { AppSwarmUiState } from "./swarmSchemas.ts"

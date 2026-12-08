@@ -7,11 +7,9 @@ Inherits `sidebar.md` and `header.md` (`Project page`).
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
 | Coordinator input | `coordinator-composer-input` | Edits project chat prompt | Left pane bottom composer |
-| Coordinator voice | `oa-composer-voice` | Starts or stops dictation | Left pane composer actions |
-| Coordinator options | `oa-composer-more-btn` | Opens composer options (optional) | Left pane composer actions |
+| Coordinator voice | `oa-composer-voice` | Starts or stops inline voice | Left pane composer actions |
 | Coordinator send | `coordinator-send-btn` | Sends project prompt (optional) | Left pane composer right |
 | Coordinator stop | `coordinator-stop-btn` | Stops active turn (optional) | Left pane composer right |
-| Model picker trigger | `oa-model-picker-trigger` | Opens Model & Effort popover | Below left pane composer |
 | First-run suggestion | `coordinator-suggestion-*` | Sends starter prompt when chat is empty (optional) | Center of empty left pane |
 
 ### Right pane open

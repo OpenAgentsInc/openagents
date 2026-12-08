@@ -332,7 +332,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.click(Locator.testId("sidebar-new-chat"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.text("Alpha Tri-Repo")).toExist()
-          yield* play.expect(Locator.text("3 repos")).toExist()
+          yield* play.expect(Locator.testId("oa-composer-subbar")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-folder-prj_team_1")).toExist()
           yield* play.click(Locator.testId("sidebar-folder-new-prj_team_1"))
           yield* TestClock.adjust("30 millis")
@@ -597,9 +597,10 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. In Personal context: Composer shows Empty Workspace (0 repos), NEVER Graphene Grotto
-          yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
-          const personalEnvText = textOf(play.root.get(Locator.testId("environment-picker-btn")))
+          // 1. In Personal context: Right sidebar shows Empty Workspace, NEVER Graphene Grotto, and composer has no subbar (#14573)
+          yield* play.expect(Locator.testId("oa-composer-subbar")).toBeAbsent()
+          yield* play.expect(Locator.testId("thread-right-sidebar")).toExist()
+          const personalEnvText = textOf(play.root.get(Locator.testId("thread-right-sidebar")))
           expect(personalEnvText).toContain("Empty Workspace")
           expect(personalEnvText).not.toContain("Graphene Grotto")
 
@@ -613,18 +614,14 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.click(Locator.testId("sidebar-new-chat"))
           yield* TestClock.adjust("40 millis")
 
-          // Composer automatically switches to Graphene Grotto (3 repos)
-          yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
-          const teamEnvText = textOf(play.root.get(Locator.testId("environment-picker-btn")))
+          // Active chat environment automatically switches to Graphene Grotto in right sidebar
+          const teamEnvText = textOf(play.root.get(Locator.testId("thread-right-sidebar")))
           expect(teamEnvText).toContain("Graphene Grotto")
-          // The repo count sits beside the folder chip, not inside it.
-          expect(textOf(play.root.get(Locator.testId("oa-composer-subbar")))).toContain("3 repos")
 
           // 3. Start a new chat in Project B (Graphene API) via sidebar collapsible folder `+` -> environment switches to Graphene API Only
           yield* play.click(Locator.testId("sidebar-folder-new-prj_graphene_b"))
           yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
-          const projBEnvText = textOf(play.root.get(Locator.testId("environment-picker-btn")))
+          const projBEnvText = textOf(play.root.get(Locator.testId("thread-right-sidebar")))
           expect(projBEnvText).toContain("Graphene API Only")
 
           // 4. Switch back to Personal via compact Account popover -> clears project/team env and restores Empty Workspace
@@ -634,8 +631,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* TestClock.adjust("50 millis")
           yield* play.click(Locator.testId("sidebar-new-chat"))
           yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
-          const backPersonalEnvText = textOf(play.root.get(Locator.testId("environment-picker-btn")))
+          const backPersonalEnvText = textOf(play.root.get(Locator.testId("thread-right-sidebar")))
           expect(backPersonalEnvText).toContain("Empty Workspace")
           expect(backPersonalEnvText).not.toContain("Graphene Grotto")
         }).pipe(Effect.provide(testLayer))

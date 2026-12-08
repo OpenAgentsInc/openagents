@@ -319,10 +319,9 @@ describe("PirateFace Swarm Distribution Local Models UI & IPC Controls (HtmlPlay
             yield* TestClock.adjust("20 millis")
             yield* TestHost.settle
 
-            // Open Settings -> Local Models
-            yield* play.click(Locator.testId("app-model-trigger"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("model-picker-manage-btn"))
+            // Open Settings -> Local Models via /model slash command
+            yield* play.type(Locator.testId("app-input"), "/model")
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
             // Download source, swarm and key controls sit under Advanced
             yield* play.click(

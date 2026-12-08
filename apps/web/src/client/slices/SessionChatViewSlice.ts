@@ -5,7 +5,6 @@ import type { AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts
 import type { ProviderAccountPublic } from "@openagentsinc/shared/provider-accounts.ts"
 import type { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import { findMatchesInMessages } from "@openagentsinc/shared/thread-hygiene.ts"
-import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import type { ChatMessage, SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type { DesktopHostState } from "@openagentsinc/shared/desktop-bridge.ts"
 import { ErrorBanner, OfflineOutboxIndicator, renderEmptyHero, renderTodosPanel, renderTranscript, ThreadFindBar } from "@openagentsinc/ui/ai"
@@ -516,14 +515,9 @@ export const renderActiveSessionChatMain = (
                   environmentRepos: [...effectiveEnvRepos],
                   environmentSetupCommand: activeEnv.setupCommand || undefined,
                   workspaceMode: activeWorkspaceMode,
-                  ...(isDesktop && activeWorkspaceMode === "code"
-                    ? {
-                        showContextStrip: true,
-                        contextBranchLabel: desktopHost?.gitBranch || "local"
-                      }
-                    : isWebExtendedWorkspaceUiEnabled()
-                      ? { showContextStrip: true }
-                      : {}),
+                  ...(platform.local.localFilesystem && activeEnv.id === "local_mac"
+                    ? { allowFolderAttach: true }
+                    : {}),
                   voiceState: model.voiceState,
                   voiceDuplexActive: model.voiceDuplexActive,
                   voiceLevel: model.voiceLevel,

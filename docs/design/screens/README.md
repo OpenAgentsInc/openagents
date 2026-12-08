@@ -11,6 +11,5 @@
 | `settings.md` | Settings General (`/settings`) |
 | `credits.md` | Credits & Usage (`/settings/usage`) |
 | `profile.md` | Sidebar Account popover |
-| `model-picker.md` | Composer Model & Effort popover |
 | `home.md` | Logged-out Home (`/`) |
 | `login.md` | Log in (`/login`) |

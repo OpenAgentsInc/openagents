@@ -20,11 +20,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) #app {
   overscroll-behavior: none;
 }
 
-/* Hide desktop working-directory picker on iOS */
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-context-strip {
-  display: none;
-}
-
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-shell {
   height: 100%;
   min-height: 0;

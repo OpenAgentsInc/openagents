@@ -16,7 +16,7 @@ import {
 import {
   bareVoiceRuntime,
   type AppVoiceState
-} from "../../components/AppVoiceScreen.ts"
+} from "../../services/AppVoiceRuntime.ts"
 import { writeStoredVoicePrefs } from "../../services/AppVoiceTools.ts"
 import {
   type AppMessage,
@@ -167,35 +167,40 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
 
     ToggledVoiceView: ($) => {
       setLatestAppVoiceModel($.model)
-      if ($.model.activeView === "voice") {
+      const isLive =
+        $.model.voice.status === "connected" || $.model.voice.status === "connecting"
+      if (isLive) {
         return $.evolve({
           settingsOpen: false,
-          activeView: "chat" as const
-        })
+          activeView: "chat" as const,
+          voice: {
+            ...$.model.voice,
+            status: "idle" as const,
+            activity: "idle" as const,
+            micActive: false,
+            inputLevel: 0,
+            outputLevel: 0,
+            error: null
+          }
+        }).run(voiceDisconnectCmd.make())
       }
       const closeAfter = isNarrowViewport()
-      const shouldAutoConnect =
-        $.model.voice.status === "idle" || $.model.voice.status === "error"
       const nextVoice: AppVoiceState = {
         ...$.model.voice,
-        ...(shouldAutoConnect
-          ? { status: "connecting" as const, error: null }
-          : {})
+        status: "connecting" as const,
+        error: null
       }
-      const evolved = $.evolve({
+      return $.evolve({
         settingsOpen: false,
-        activeView: "voice" as const,
+        activeView: "chat" as const,
         voice: nextVoice,
         ...(closeAfter ? { sidebarOpen: false } : {})
-      })
-      return shouldAutoConnect
-        ? evolved.run(
-            voiceConnectCmd.make({
-              voiceName: $.model.voice.voiceName,
-              thinkingLevel: $.model.voice.thinkingLevel
-            })
-          )
-        : evolved
+      }).run(
+        voiceConnectCmd.make({
+          voiceName: $.model.voice.voiceName,
+          thinkingLevel: $.model.voice.thinkingLevel
+        })
+      )
     },
 
     VoiceSnapshotReceived: ($, msg) =>
@@ -659,7 +664,7 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       if (view === "voice") {
         return $.evolve({
           settingsOpen: false,
-          activeView: "voice" as const
+          activeView: "chat" as const
         })
       }
       return $.evolve({
@@ -1183,13 +1188,39 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
 
     LocalDictationToggled: ($) => {
       if (!isElectronLocalModelHost()) {
-        // Non-Desktop web host falls back to Cloud Voice screen
-        const closeAfter = isNarrowViewport()
+        // Non-Desktop host toggles inline live voice inside the active chat.
+        setLatestAppVoiceModel($.model)
+        const isLive =
+          $.model.voice.status === "connected" || $.model.voice.status === "connecting"
+        if (isLive) {
+          return $.evolve({
+            settingsOpen: false,
+            activeView: "chat" as const,
+            voice: {
+              ...$.model.voice,
+              status: "idle" as const,
+              activity: "idle" as const,
+              micActive: false,
+              inputLevel: 0,
+              outputLevel: 0,
+              error: null
+            }
+          }).run(voiceDisconnectCmd.make())
+        }
         return $.evolve({
           settingsOpen: false,
-          activeView: "voice" as const,
-          ...(closeAfter ? { sidebarOpen: false } : {})
-        })
+          activeView: "chat" as const,
+          voice: {
+            ...$.model.voice,
+            status: "connecting" as const,
+            error: null
+          }
+        }).run(
+          voiceConnectCmd.make({
+            voiceName: $.model.voice.voiceName,
+            thinkingLevel: $.model.voice.thinkingLevel
+          })
+        )
       }
       const st = $.model.dictation.status
       if (st === "dictating" || st === "starting") {

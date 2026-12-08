@@ -196,34 +196,13 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           const play = yield* HtmlPlay.make(Host, {})
           yield* TestClock.adjust("20 millis")
 
-          // 1. Open monochrome grouped Model & Effort picker
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-model-picker-popover")).toExist()
-          yield* play.expect(Locator.testId("oa-effort-picker-pane")).toExist()
-          yield* play.expect(Locator.testId("oa-model-group-pa_openai_plus")).toExist()
-          yield* play.expect(Locator.testId("oa-model-group-pa_claude_mac_cli")).toExist()
-
-          // 2. Search narrows options to Claude CLI ("Local" badge visible) and keeps non-Agent-Q rows disabled
-          const searchInput = Locator.testId("oa-model-picker-search")
-          yield* play.type(searchInput, "claude cli")
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-model-group-pa_claude_mac_cli")).toExist()
-          yield* play.expect(Locator.testId("oa-model-group-pa_openai_plus")).toBeAbsent()
-          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("aria-disabled", "true")
-          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("disabled", "")
-
-          // 3. Clear search, select Max effort, and pick Agent Q (#1 enabled option)
-          yield* play.type(searchInput, "")
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("oa-effort-option-max"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-model-picker-effort-badge")).toHaveText("Max")
-          yield* play.click(Locator.testId("oa-model-option-1"))
-          yield* TestClock.adjust("20 millis")
+          // Slim 4-control composer omits model & effort picker chrome and submits with configured Agent Q props (#14573)
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
           yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
+          yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
 
-          // 4. Submit prompt and assert Agent Q model + Max effort
+          // Submit prompt and assert Agent Q model + configured effort
           yield* play.type(Locator.testId("oa-composer-textarea"), "Write the architecture spec")
           yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("oa-send-btn"))
@@ -231,8 +210,8 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
 
           expect(submissions).toHaveLength(1)
           expect(submissions[0]?.prompt).toBe("Write the architecture spec")
-          expect(submissions[0]?.model).toBe("agent-q/agent-q")
-          expect(submissions[0]?.effort).toBe("max")
+          expect(submissions[0]?.model).toBe("google/gemini-4-neon")
+          expect(submissions[0]?.effort).toBe("medium")
         }).pipe(Effect.provide(TestHost.layer()))
       })
   )
@@ -417,10 +396,10 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // Zero telemetry chrome in the top header
+          // Zero telemetry chrome in the top header and zero below-composer model trigger
           yield* play.expect(Locator.testId("worker-status")).toBeAbsent()
           yield* play.expect(Locator.testId("inference-stats")).toBeAbsent()
-          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
 
           // Click under-message (i) info button -> shows quiet provider + model + tok/s + TTFT
           yield* play.click(HtmlLocator.role("button", { name: "Model info" }))

@@ -664,53 +664,65 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
   })
 
   it.effect(
-    "renders selectable working directory below the composer, switches recent dirs, and opens native folder picker",
+    "omits permanent below-composer working directory strip and allows picking working folder via desktop + attach menu",
     () =>
       Effect.gen(function* () {
+        const win = window as unknown as Record<string, unknown>
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+        document.documentElement.setAttribute("data-desktop-host", "electron")
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async () => ({ ok: true }),
+          onIdeEvent: () => () => {}
+        }
         const submitted: Array<string> = []
-        const pickedCwdCalls: Array<string> = []
         let browseCount = 0
         const testLayer = makeAppTestLayer(submitted, {
           onPickCwd: () => {
             browseCount += 1
-          },
-          onSetCwd: (path) => {
-            pickedCwdCalls.push(path)
           }
         })
 
-        yield* Effect.gen(function* () {
-          resetAppNativeBridgeForTests()
-          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
-          signInTestAccount()
-          yield* TestHost.settle
+        try {
+          yield* Effect.gen(function* () {
+            resetAppNativeBridgeForTests()
+            const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+            signInTestAccount()
+            yield* TestHost.settle
 
-          yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("Choose folder")
+            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
 
-          dispatchAppWorkerEvent({
-            kind: "cwd",
-            cwd: "/Users/alice/work/openagents",
-            recentCwds: ["/Users/alice/work/openagents", "/Users/alice/work/other-app"]
-          })
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("openagents")
+            dispatchAppWorkerEvent({
+              kind: "cwd",
+              cwd: "/Users/alice/work/openagents",
+              recentCwds: ["/Users/alice/work/openagents", "/Users/alice/work/other-app"]
+            })
+            yield* TestHost.settle
 
-          yield* play.click(Locator.testId("app-cwd-trigger"))
-          yield* play.expect(Locator.testId("working-dir-popup")).toExist()
-          yield* play.click(Locator.text("other-app", { exact: true }))
-          assert.deepStrictEqual(pickedCwdCalls, ["/Users/alice/work/other-app"])
-          yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("other-app")
-
-          yield* play.click(Locator.testId("app-cwd-trigger"))
-          yield* play.click(Locator.testId("working-dir-browse"))
-          assert.strictEqual(browseCount, 1)
-          resetAppNativeBridgeForTests()
-        }).pipe(Effect.provide(testLayer))
+            // Desktop `+` attach control offers both file attach and choosing a working folder (#14573)
+            yield* play.click(Locator.testId("oa-attach-image-btn"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("oa-attach-menu")).toExist()
+            yield* play.expect(Locator.testId("oa-attach-file-item")).toExist()
+            yield* play.click(Locator.testId("oa-attach-folder-btn"))
+            yield* TestHost.settle
+            assert.strictEqual(browseCount, 1)
+            yield* play.expect(Locator.testId("oa-attach-menu")).toBeAbsent()
+            resetAppNativeBridgeForTests()
+          }).pipe(Effect.provide(testLayer))
+        } finally {
+          if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+          else win["__oaIdeBridge"] = prevIdeBridge
+          if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+          else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
+        }
       })
   )
 
   it.effect(
-    "hydrates saved working directory synchronously from document-start bootstrap without flashing empty state",
+    "hydrates saved working directory synchronously from document-start bootstrap without rendering below-composer strip",
     () =>
       Effect.gen(function* () {
         const win = window as unknown as Record<string, unknown>
@@ -728,9 +740,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("openagents")
-            yield* play.click(Locator.testId("app-cwd-trigger"))
-            yield* play.expect(Locator.text("sidecar", { exact: true })).toExist()
+            yield* play.expect(Locator.testId("app-composer-bar")).toExist()
+            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
           resetAppNativeBridgeForTests()
@@ -739,7 +751,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
   )
 
   it.effect(
-    "replays pre-mount native cwd events and receives synchronous getCwd replies after subscribing",
+    "replays pre-mount native cwd events and requests getCwd after subscribing without below-composer chrome",
     () =>
       Effect.gen(function* () {
         const win = window as unknown as Record<string, unknown>
@@ -757,7 +769,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             const play = yield* HtmlPlay.make(OpenAgentsApp, {})
             signInTestAccount()
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("persisted-early")
+            yield* play.expect(Locator.testId("app-composer-bar")).toExist()
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
 
           resetAppNativeBridgeForTests()
@@ -788,7 +801,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
                   (p as Record<string, unknown>)["method"] === "getCwd"
               )
             )
-            yield* play.expect(Locator.testId("app-cwd-trigger")).toHaveText("win-project")
+            yield* play.expect(Locator.testId("app-composer-bar")).toExist()
+            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
           resetAppNativeBridgeForTests()
@@ -3031,7 +3045,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
             yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Agent Q")
+            yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
 
             // Transition server to ready cleanly
             currentSnap = {
@@ -3809,20 +3824,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
           yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
 
-          // Cloud models stay visibly disabled in the picker; only Agent Q is selectable
-          yield* play.click(Locator.testId("app-model-trigger"))
-          yield* TestHost.settle
-          yield* play
-            .expect(Locator.testId("model-picker-row-agent-q/agent-q"))
-            .toHaveAttribute("aria-selected", "true")
-          yield* play
-            .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
-            .toHaveAttribute("aria-disabled", "true")
-          yield* play
-            .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
-            .toHaveAttribute("disabled", "")
-          yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
-          yield* TestHost.settle
+          // Composer stays strictly 4 controls with zero below-composer model strip; offline prompt submits cleanly
+          yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
           yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toBeAbsent()
           yield* play.type(Locator.testId("app-input"), "Refactor foo.ts locally")
           yield* play.click(Locator.testId("app-submit"))
@@ -4075,78 +4079,29 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           yield* TestHost.settle
 
-          // 1. Composer shows the Agent Q chip next to the working dir picker.
-          yield* play.expect(Locator.testId("app-model-trigger")).toExist()
-          yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Agent Q")
+          // 1. Composer omits below-composer model picker & context strip (#14573).
+          yield* play.expect(Locator.testId("app-composer-bar")).toExist()
+          yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
 
-          // 2. Clicking the trigger opens the searchable grouped picker dialog with Agent Q enabled & others disabled.
-          yield* play.click(Locator.testId("app-model-trigger"))
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
-          yield* play.expect(Locator.testId("model-picker-section-provider:agent-q")).toExist()
-          yield* play.expect(Locator.testId("model-picker-section-provider:google")).toExist()
-          yield* play.expect(Locator.testId("model-picker-section-provider:psionic")).toExist()
-          yield* play
-            .expect(Locator.testId("model-picker-row-agent-q/agent-q"))
-            .toHaveAttribute("aria-selected", "true")
-          yield* play
-            .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
-            .toHaveAttribute("aria-disabled", "true")
-          yield* play
-            .expect(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
-            .toHaveAttribute("aria-disabled", "true")
-          yield* play.expect(Locator.testId("model-picker-fav-psionic/inkling-2-mini")).toBeAbsent()
-
-          // 3. Favoriting Agent Q pins it into the Favorites section without closing the dialog.
-          yield* play.click(Locator.testId("model-picker-fav-agent-q/agent-q"))
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("model-picker-section-favorite")).toExist()
-          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
-
-          // 4. Searching narrows to matching rows (compact query works too) while disabled rows remain disabled.
-          yield* play.type(Locator.testId("model-picker-search"), "2mini")
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("model-picker-row-psionic/inkling-2-mini")).toExist()
-          yield* play
-            .expect(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
-            .toHaveAttribute("disabled", "")
-          yield* play.expect(Locator.testId("model-picker-row-google/gemini-4-neon")).toBeAbsent()
-
-          // 5. Clearing search and selecting Agent Q closes dialog cleanly and syncs setModel.
-          yield* play.type(Locator.testId("model-picker-search"), "")
-          yield* TestHost.settle
-          yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-model-picker-dialog")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Agent Q")
-          assert.ok(
-            postedMessages.some(
-              (m) => m["method"] === "setModel" && m["model"] === "agent-q/agent-q"
-            )
-          )
-
-          // 7. Typing /model opens the picker without submitting a prompt.
+          // 2. Typing /model opens Settings with Local Models visible without submitting a prompt.
           yield* play.type(Locator.testId("app-input"), "/model")
           yield* play.click(Locator.testId("app-submit"))
           yield* TestHost.settle
           assert.deepStrictEqual(submitted, [])
-          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
-
-          // 8. Clicking the Manage (sliders) button opens Settings with Local Models visible.
-          yield* play.click(Locator.testId("model-picker-manage-btn"))
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-model-picker-dialog")).toBeAbsent()
           yield* play.expect(Locator.testId("app-settings-view")).toExist()
           yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
 
-          // 9. Returning to chat and dispatching Electron menu shortcut opens the picker.
+          // 3. Returning to chat shows the slim 4-control composer cleanly.
           yield* play.click(Locator.testId("app-header-menu"))
           yield* TestHost.settle
           yield* play.click(Locator.testId("app-settings-back"))
           yield* TestHost.settle
-          dispatchAppOpenModelPicker()
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("app-composer-bar")).toExist()
+          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
+          yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
+          yield* play.expect(Locator.testId("app-submit")).toExist()
         }).pipe(
           Effect.provide(testLayer),
           Effect.ensuring(
@@ -5465,17 +5420,20 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-header-menu")).toExist()
             yield* play.expect(Locator.testId("app-header-voice-btn")).toExist()
 
-            // Clicking the voice button opens the voice screen and auto-connects to Sulafat.
+            // Clicking the voice button connects inline inside the active chat (no full-screen voice route).
             yield* play.click(Locator.testId("app-header-menu"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("app-voice-screen")).toExist()
-            // At rest the stage shows the Orb and two tiles. The Orb announces its state.
-            yield* play.expect(Locator.testId("app-voice-orb")).toExist()
-            yield* play.expect(Locator.testId("app-voice-panel")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-voice-screen")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-composer-bar")).toExist()
+            yield* play.expect(Locator.testId("app-voice-inline-bar")).toExist()
+            yield* play.expect(Locator.testId("app-voice-mini-pill")).toExist()
+            yield* play
+              .expect(Locator.testId("oa-composer-voice"))
+              .toHaveAttribute("data-active", "true")
             assert.ok(mintedMethods.includes("voiceMintSessionToken"))
             const setupPayload = sentWsPayloads.find((p) => "setup" in p)
             assert.ok(setupPayload !== undefined)
@@ -5495,7 +5453,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             )
             assert.ok(sysText.includes("OPENAGENTS LIVE ACCOUNT CONTEXT"))
 
-            // Trigger a live NON_BLOCKING toolCall from Sarah and verify Action Card + toolResponse!
+            // Trigger a live NON_BLOCKING toolCall from Sarah and verify toolResponse fires inline!
             lastSocket?.emitMessage({
               toolCall: {
                 functionCalls: [
@@ -5510,17 +5468,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
             yield* TestHost.settle
             assert.ok(mintedMethods.includes("ideGitStatus"))
-            // Actions, the transcript and the prompt live behind the More tile.
-            yield* play.click(Locator.testId("app-voice-more-btn"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-voice-panel")).toExist()
-            yield* play.expect(Locator.testId("app-voice-actions")).toExist()
-            yield* play.expect(Locator.testId("app-voice-action-tc_git_1")).toExist()
             assert.ok(sentWsPayloads.some((p) => "toolResponse" in p))
 
-            // Send a live demo prompt and receive Sulafat transcript + audio.
-            yield* play.click(Locator.testId("app-voice-demo-chip-0"))
-            yield* TestHost.settle
+            // Receive Sulafat transcript + audio and verify it appears in the inline voice bar!
             lastSocket?.emitMessage({
               serverContent: {
                 outputTranscription: { text: "Hey! Sarah here on Sulafat." },
@@ -5532,32 +5482,27 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             })
             yield* TestHost.settle
 
-            yield* play.expect(Locator.text("Hey! Sarah here on Sulafat.")).toExist()
-            // The first-reply time is a technical value: it sits under Advanced.
-            yield* play.expect(Locator.testId("app-voice-ttfa-badge")).toBeAbsent()
-            yield* play.click(Locator.className("oa-advanced-trigger"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-voice-ttfa-badge")).toExist()
-            yield* play.expect(Locator.testId("app-voice-apikey-input")).toExist()
+            yield* play
+              .expect(Locator.testId("app-voice-inline-transcript"))
+              .toHaveText("Hey! Sarah here on Sulafat.")
 
-            // Navigate back to chat while connected -> floating header voice mini-pill stays live!
-            yield* play.click(Locator.testId("app-header-menu"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("app-header-voice-btn"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-voice-mini-pill")).toExist()
-            yield* play.click(Locator.testId("app-header-menu"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("app-header-voice-btn"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-voice-screen")).toExist()
-
-            // Toggle mute & end session cleanly.
+            // Toggle mute & end session cleanly from the inline voice bar.
             yield* play.click(Locator.testId("app-voice-mute-btn"))
             yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-voice-inline-status")).toHaveText("Muted")
             yield* play.click(Locator.testId("app-voice-disconnect-btn"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-voice-connect-btn")).toExist()
+            yield* play.expect(Locator.testId("app-voice-inline-bar")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-voice-mini-pill")).toBeAbsent()
+
+            // Clicking the composer waveform button also starts inline voice directly in chat.
+            yield* play.click(Locator.testId("oa-composer-voice"))
+            yield* TestHost.settle
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-voice-inline-bar")).toExist()
+            yield* play.click(Locator.testId("oa-composer-voice"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-voice-inline-bar")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
           ;(globalThis as unknown as { WebSocket: unknown }).WebSocket = prevWebSocket
@@ -5690,13 +5635,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             signInTestAccount()
             yield* TestHost.settle
 
-            // Open Voice screen and connect to Sarah (Sulafat).
+            // Start inline voice and connect to Sarah (Sulafat) directly inside the active chat.
             yield* play.click(Locator.testId("app-header-menu"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-voice-screen")).toExist()
+            yield* play.expect(Locator.testId("app-voice-inline-bar")).toExist()
+            yield* play.expect(Locator.testId("app-voice-screen")).toBeAbsent()
 
             // Phase 1: User speaks -> Sarah invokes start_coding_chat -> Gemini emits first turnComplete (no speech yet).
             lastSocket?.emitMessage({

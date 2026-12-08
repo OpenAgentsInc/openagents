@@ -99,9 +99,10 @@ describe("ChatFlow Play & SSR", () => {
         yield* play.expect(Locator.testId("inference-stats")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-storage-badge")).toBeAbsent()
         yield* play.expect(Locator.text("ready")).toBeAbsent()
-        yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
-        yield* play.expect(Locator.testId("oa-permissions-trigger")).toExist()
-        yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
+        yield* play.expect(Locator.testId("environment-picker-btn")).toBeAbsent()
+        yield* play.expect(Locator.testId("oa-permissions-trigger")).toBeAbsent()
+        yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
+        yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
         yield* play
           .expect(Locator.testId("transcript-empty"))
           .toExist()
@@ -171,12 +172,9 @@ describe("ChatFlow Play & SSR", () => {
         yield* TestClock.adjust("50 millis")
         assert.deepStrictEqual(sentApprovals, [{ ticket: 7, answer: true }])
 
-        // 5. Send a mid-turn steer while running and verify it immediately appears in the transcript
+        // 5. Send a mid-turn steer while running via mod+Enter (opposite of default queue) and verify it immediately appears in the transcript
         yield* play.type(input, "Keep it concise")
-        // Steer lives in the composer's `···` tray.
-        yield* play.click(Locator.testId("oa-composer-more-btn"))
-        yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "true")
-        yield* play.click(HtmlLocator.role("button", { name: "Steer" }))
+        yield* play.keydown(input, "Enter", { ctrl: true })
         yield* TestClock.adjust("50 millis")
         assert.deepStrictEqual(sentSteers, [{ steer: "Keep it concise", turn: 1 }])
         yield* play.expect(Locator.text("Keep it concise")).toExist()

@@ -11,15 +11,11 @@ import {
   formatByteSize,
   MAX_COMPOSER_FILE_ATTACHMENTS,
   MAX_DOCUMENT_UPLOAD_BYTES,
-  MAX_STASH_ENTRIES,
   nextPastedTextFileName,
-  PromptStashEntry,
   replaceTriggerRange,
   shouldAutoAttachPastedText,
   stepPromptHistory,
-  utf8ByteSize,
-  writeLocalDispatchMode,
-  writeLocalPromptStash
+  utf8ByteSize
 } from "@openagentsinc/shared/composer.ts"
 import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
@@ -46,14 +42,9 @@ import { renderAttachmentsTray } from "./composer/attachmentsTray.ts"
 import { nextLocalId } from "./composer/localId.ts"
 import {
   renderComposerActions,
-  composerHasMore,
   renderComposerAttach,
-  renderComposerContext,
-  renderComposerMore,
-  renderComposerPopovers,
   renderComposerVoiceButton,
-  type RenderComposerFooterOpts,
-  type RenderComposerSubbarOpts
+  type RenderComposerFooterOpts
 } from "./composer/controlsBar.ts"
 import {
   getComposerHandle,
@@ -72,9 +63,7 @@ import {
 import { renderProseMirrorEditor } from "./composer/prosemirror/mount.ts"
 import { renderTextareaEditor } from "./composer/textareaAdapter.ts"
 import {
-  EFFORT_LEVELS,
   HistoryPositionSchema,
-  MAX_MULTI_MODEL_SELECTION,
   OA_DEFAULT_MODELS,
   OAComposerEvents,
   OAComposerProps,
@@ -87,17 +76,12 @@ import {
   OARuntimeMode,
   OASelectedModelTarget,
   OAVoiceState,
-  RUNTIME_MODES,
   SavedDraftSchema,
   agentRuntimeToComposerOption,
   buildComposerModelOptions,
-  filterModelCatalog,
   findActiveModelOption,
-  isCatalogTargetDisabled,
   isModelOptionDisabled,
-  modelTargetKey,
   normalizeEffort,
-  optionToModelTarget,
   parseLeadingSlashCommand,
   providerKindIcon,
   resolveModelsCatalog,
@@ -146,19 +130,10 @@ const OAComposerModel = Schema.Struct({
   selectedRuntimeId: Schema.NullOr(Schema.String),
   selectedRuntimeKind: Schema.NullOr(AgentRuntimeKind),
   selectedRuntimeLabel: Schema.NullOr(Schema.String),
-  selectedModels: Schema.Array(OASelectedModelTarget),
   effort: OAEffortLevel,
   runtimeMode: OARuntimeMode,
   dispatchModeOverride: Schema.NullOr(ComposerDispatchMode),
-  modelPickerOpen: Schema.Boolean,
-  permissionsOpen: Schema.Boolean,
-  handoffMenuOpen: Schema.Boolean,
-  stashOpen: Schema.Boolean,
-  moreOpen: Schema.Boolean,
-  stashEntries: Schema.Array(PromptStashEntry),
-  modelSearch: Schema.String,
-  highlightedModelIndex: Schema.Number,
-  previewMode: Schema.NullOr(OARuntimeMode),
+  attachMenuOpen: Schema.Boolean,
   mentionDismissedForPrompt: Schema.NullOr(Schema.String),
   dismissedTriggerFrom: Schema.NullOr(Schema.Number),
   mentionIndex: Schema.Number,
@@ -206,40 +181,12 @@ const OAComposerMessage = UiSchema.TaggedEnum({
   HandledLargePaste: { text: Schema.String, bypassInline: Schema.Boolean },
   NoticedHiddenCharsStripped: { count: Schema.Number },
   ArmedInlinePasteBypass: {},
-  ToggledModelPicker: {},
-  ToggledPermissions: {},
-  ToggledHandoffMenu: {},
-  ToggledStashMenu: {},
-  ToggledMore: {},
-  ClosedPopovers: {},
-  UpdatedModelSearch: { value: Schema.String },
-  MovedModelHighlight: { delta: Schema.Number, count: Schema.Number },
-  SelectedModel: {
-    id: Schema.String,
-    providerAccountId: Schema.optional(Schema.String),
-    harness: Schema.optional(ProviderHarnessSchema),
-    runtimeId: Schema.optional(Schema.String),
-    runtimeKind: Schema.optional(AgentRuntimeKind),
-    runtimeLabel: Schema.optional(Schema.String)
-  },
-  ToggledMultiModel: { target: OASelectedModelTarget },
-  RemovedMultiModel: { key: Schema.String },
-  ClearedMultiModels: {},
-  PickedHandoffTarget: {
-    target: Schema.Literals(["cloud", "desktop"]),
-    desktopHostId: Schema.optional(Schema.String)
-  },
-  SelectedEffort: { effort: OAEffortLevel },
-  SelectedRuntimeMode: { mode: OARuntimeMode },
-  SelectedDispatchMode: { mode: ComposerDispatchMode },
-  HoveredRuntimeMode: { mode: Schema.NullOr(OARuntimeMode) },
+  ToggledAttachMenu: {},
+  ClosedAttachMenu: {},
   MovedMentionHighlight: { delta: Schema.Number, count: Schema.Number },
   PickedMentionIndex: { index: Schema.Number },
   DismissedMentionPopover: { triggerFrom: Schema.optional(Schema.Number) },
   SteppedHistory: { direction: Schema.Literals(["backward", "forward"]) },
-  TriggeredStashShortcut: {},
-  RestoredStashEntry: { id: Schema.String },
-  DeletedStashEntry: { id: Schema.String },
   StartedEditingQueued: { id: Schema.String },
   CancelledEditingQueued: {},
   ClickedSendQueuedNow: { id: Schema.String },
@@ -256,8 +203,7 @@ const OAComposerMessage = UiSchema.TaggedEnum({
     chip: Schema.NullOr(ContextChipRecord),
     error: Schema.NullOr(Schema.String)
   },
-  ClickedDictation: {},
-  ClickedLiveVoice: {},
+  ClickedVoice: {},
   ClickedStopVoice: {}
 })
 
@@ -722,19 +668,10 @@ export const OAComposer = Html.component({
       selectedRuntimeId: initialOption.runtimeId ?? initialRuntimeId,
       selectedRuntimeKind: initialOption.runtimeKind ?? null,
       selectedRuntimeLabel: initialOption.runtimeLabel ?? null,
-      selectedModels: [],
       effort: normalizeEffort($.props.effort ?? "low"),
       runtimeMode: $.props.runtimeMode ?? ("full-access" as const),
       dispatchModeOverride: null,
-      modelPickerOpen: false,
-      permissionsOpen: false,
-      handoffMenuOpen: false,
-      stashOpen: false,
-      moreOpen: $.props.initialMoreOpen === true,
-      stashEntries: $.props.initialStashEntries ? [...$.props.initialStashEntries] : [],
-      modelSearch: "",
-      highlightedModelIndex: 0,
-      previewMode: null,
+      attachMenuOpen: false,
       mentionDismissedForPrompt: null,
       dismissedTriggerFrom: null,
       mentionIndex: 0,
@@ -936,7 +873,8 @@ export const OAComposer = Html.component({
         processingImages: imageFiles.length > 0 ? true : $.model.processingImages,
         processingDocuments: docFiles.length > 0 ? true : $.model.processingDocuments,
         attachmentError: null,
-        draggingImages: false
+        draggingImages: false,
+        attachMenuOpen: false
       }).run(...cmds)
     },
 
@@ -1054,196 +992,13 @@ export const OAComposer = Html.component({
       })
     },
 
-    ToggledModelPicker: ($) =>
+    ToggledAttachMenu: ($) =>
       $.evolve({
-        modelPickerOpen: !$.model.modelPickerOpen,
-        permissionsOpen: false,
-        handoffMenuOpen: false,
-        stashOpen: false,
-        modelSearch: "",
-        highlightedModelIndex: 0
+        attachMenuOpen: !$.model.attachMenuOpen
       }),
 
-    ToggledPermissions: ($) =>
-      $.evolve({
-        permissionsOpen: !$.model.permissionsOpen,
-        modelPickerOpen: false,
-        handoffMenuOpen: false,
-        stashOpen: false,
-        previewMode: null
-      }),
-
-    ToggledHandoffMenu: ($) =>
-      $.evolve({
-        handoffMenuOpen: !$.model.handoffMenuOpen,
-        modelPickerOpen: false,
-        permissionsOpen: false,
-        stashOpen: false,
-        previewMode: null
-      }),
-
-    ToggledStashMenu: ($) =>
-      $.evolve({
-        stashOpen: !$.model.stashOpen,
-        permissionsOpen: false,
-        handoffMenuOpen: false,
-        modelPickerOpen: false
-      }),
-
-    ToggledMore: ($) =>
-      $.evolve({
-        moreOpen: !$.model.moreOpen,
-        modelPickerOpen: false,
-        permissionsOpen: false,
-        handoffMenuOpen: false,
-        stashOpen: false
-      }),
-
-    // Closes the open menu first. With no menu open it closes the tray.
-    ClosedPopovers: ($) => {
-      const menuOpen =
-        $.model.modelPickerOpen ||
-        $.model.permissionsOpen ||
-        $.model.handoffMenuOpen ||
-        $.model.stashOpen
-      return $.evolve({
-        modelPickerOpen: false,
-        permissionsOpen: false,
-        handoffMenuOpen: false,
-        stashOpen: false,
-        moreOpen: menuOpen ? $.model.moreOpen : false,
-        previewMode: null
-      })
-    },
-
-    UpdatedModelSearch: ($, { value }) =>
-      $.evolve({ modelSearch: value, highlightedModelIndex: 0 }),
-
-    MovedModelHighlight: ($, { delta, count }) => {
-      if (count <= 0) return $.evolve({ highlightedModelIndex: 0 })
-      const next = ($.model.highlightedModelIndex + delta + count) % count
-      return $.evolve({ highlightedModelIndex: next })
-    },
-
-    SelectedModel: ($, { id, providerAccountId, harness, runtimeId, runtimeKind, runtimeLabel }) =>
-      isCatalogTargetDisabled(resolveModelsCatalog($.props), id, providerAccountId, runtimeId)
-        ? $.model
-        : $.evolve({
-            selectedModelId: id,
-            selectedProviderAccountId: providerAccountId ?? null,
-            selectedHarness: harness ?? null,
-            selectedRuntimeId: runtimeId ?? null,
-            selectedRuntimeKind: runtimeKind ?? null,
-            selectedRuntimeLabel: runtimeLabel ?? null,
-            selectedModels: [],
-            modelPickerOpen: false,
-            modelSearch: "",
-            highlightedModelIndex: 0
-          }).emit(
-            OAComposerEvents.ChangedModel({
-              model: id,
-              ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-              ...(harness !== undefined ? { harness } : {}),
-              ...(runtimeId !== undefined ? { runtimeId } : {}),
-              ...(runtimeKind !== undefined ? { runtimeKind } : {}),
-              ...(runtimeLabel !== undefined ? { runtimeLabel } : {})
-            })
-          ),
-
-    ToggledMultiModel: ($, { target }) => {
-      const catalog = resolveModelsCatalog($.props)
-      if (isCatalogTargetDisabled(catalog, target.model, target.providerAccountId, target.runtimeId)) return $.model
-      const resolvedModelId = $.props.model ?? $.model.selectedModelId
-      const resolvedAccountId = $.props.providerAccountId ?? $.model.selectedProviderAccountId
-      const resolvedRuntimeId = $.props.selectedRuntimeId ?? $.model.selectedRuntimeId
-      const activeOption = findActiveModelOption(catalog, resolvedModelId, resolvedAccountId, resolvedRuntimeId)
-      const activeTarget = optionToModelTarget(activeOption)
-      const clickedKey = modelTargetKey(target.model, target.providerAccountId, target.runtimeId)
-      const current: ReadonlyArray<OASelectedModelTarget> =
-        $.model.selectedModels.length > 0 ? $.model.selectedModels : [activeTarget]
-      const exists = current.some(
-        (m) => modelTargetKey(m.model, m.providerAccountId, m.runtimeId) === clickedKey
-      )
-      if (exists) {
-        const remaining = current.filter(
-          (m) => modelTargetKey(m.model, m.providerAccountId, m.runtimeId) !== clickedKey
-        )
-        if (remaining.length <= 1) {
-          const single = remaining[0] ?? activeTarget
-          return $.evolve({
-            selectedModelId: single.model,
-            selectedProviderAccountId: single.providerAccountId ?? null,
-            selectedHarness: single.harness ?? null,
-            selectedRuntimeId: single.runtimeId ?? null,
-            selectedRuntimeKind: single.runtimeKind ?? null,
-            selectedRuntimeLabel: single.runtimeLabel ?? null,
-            selectedModels: []
-          })
-        }
-        return $.evolve({ selectedModels: [...remaining] })
-      }
-      if (current.length >= MAX_MULTI_MODEL_SELECTION) return $.model
-      const nextList = [...current, target]
-      return $.evolve({ selectedModels: nextList.length > 1 ? nextList : [] })
-    },
-
-    RemovedMultiModel: ($, { key }) => {
-      const remaining = $.model.selectedModels.filter(
-        (m) => modelTargetKey(m.model, m.providerAccountId, m.runtimeId) !== key
-      )
-      if (remaining.length <= 1) {
-        const single = remaining[0]
-        return $.evolve({
-          ...(single !== undefined
-            ? {
-                selectedModelId: single.model,
-                selectedProviderAccountId: single.providerAccountId ?? null,
-                selectedHarness: single.harness ?? null,
-                selectedRuntimeId: single.runtimeId ?? null,
-                selectedRuntimeKind: single.runtimeKind ?? null,
-                selectedRuntimeLabel: single.runtimeLabel ?? null
-              }
-            : {}),
-          selectedModels: []
-        })
-      }
-      return $.evolve({ selectedModels: [...remaining] })
-    },
-
-    ClearedMultiModels: ($) => $.evolve({ selectedModels: [] }),
-
-    PickedHandoffTarget: ($, { target, desktopHostId }) =>
-      $.evolve({
-        handoffMenuOpen: false,
-        modelPickerOpen: false,
-        permissionsOpen: false,
-        stashOpen: false
-      }).emit(
-        OAComposerEvents.RequestedTargetHandoff({
-          target,
-          ...(desktopHostId !== undefined ? { desktopHostId } : {})
-        })
-      ),
-
-    SelectedEffort: ($, { effort }) =>
-      $.evolve({ effort }).emit(OAComposerEvents.ChangedEffort({ effort })),
-
-    SelectedRuntimeMode: ($, { mode }) =>
-      $.evolve({
-        runtimeMode: mode,
-        permissionsOpen: false,
-        previewMode: null
-      }).emit(OAComposerEvents.ChangedRuntimeMode({ mode })),
-
-    SelectedDispatchMode: ($, { mode }) => {
-      writeLocalDispatchMode(mode)
-      return $.evolve({
-        dispatchModeOverride: mode,
-        permissionsOpen: false
-      }).emit(OAComposerEvents.ChangedDispatchMode({ mode }))
-    },
-
-    HoveredRuntimeMode: ($, { mode }) => $.evolve({ previewMode: mode }),
+    ClosedAttachMenu: ($) =>
+      $.model.attachMenuOpen ? $.evolve({ attachMenuOpen: false }) : $.model,
 
     MovedMentionHighlight: ($, { delta, count }) => {
       if (count <= 0) return $.model
@@ -1334,9 +1089,7 @@ export const OAComposer = Html.component({
           return $.evolve({
             prompt: cleanedPrompt,
             promptSyncVersion: $.model.promptSyncVersion + 1,
-            modelPickerOpen: $.props.showModelPicker !== false,
-            permissionsOpen: false,
-            stashOpen: false,
+            attachMenuOpen: false,
             mentionIndex: 0,
             mentionDismissedForPrompt: null,
             dismissedTriggerFrom: null
@@ -1419,79 +1172,6 @@ export const OAComposer = Html.component({
       })
     },
 
-    TriggeredStashShortcut: ($) => {
-      const hasDraft =
-        $.model.prompt.trim().length > 0 ||
-        $.model.chips.length > 0 ||
-        $.model.attachments.length > 0 ||
-        $.model.fileAttachments.length > 0
-
-      if (hasDraft) {
-        const entry: PromptStashEntry = {
-          id: nextLocalId("stash"),
-          createdAtMs: Date.now(),
-          prompt: $.model.prompt,
-          chips: [...$.model.chips],
-          attachments: [...$.model.attachments],
-          fileAttachments: [...$.model.fileAttachments]
-        }
-        const nextEntries = [entry, ...$.model.stashEntries].slice(0, MAX_STASH_ENTRIES)
-        writeLocalPromptStash(nextEntries)
-        return $.evolve({
-          prompt: "",
-          promptSyncVersion: $.model.promptSyncVersion + 1,
-          chips: [],
-          attachments: [],
-          fileAttachments: [],
-          stashEntries: nextEntries,
-          stashOpen: false,
-          pasteNotice: null,
-          historyPosition: null
-        }).emit(OAComposerEvents.UpdatedStashEntries({ entries: nextEntries }))
-      }
-
-      if ($.model.stashEntries.length === 0) return $.model
-      const [latest, ...rest] = $.model.stashEntries
-      if (!latest) return $.model
-      writeLocalPromptStash(rest)
-      return $.evolve({
-        prompt: latest.prompt,
-        promptSyncVersion: $.model.promptSyncVersion + 1,
-        chips: [...latest.chips],
-        attachments: [...latest.attachments],
-        fileAttachments: [...latest.fileAttachments],
-        stashEntries: rest,
-        stashOpen: false,
-        historyPosition: null
-      }).emit(OAComposerEvents.UpdatedStashEntries({ entries: rest }))
-    },
-
-    RestoredStashEntry: ($, { id }) => {
-      const target = $.model.stashEntries.find((e) => e.id === id)
-      if (!target) return $.model
-      const rest = $.model.stashEntries.filter((e) => e.id !== id)
-      writeLocalPromptStash(rest)
-      return $.evolve({
-        prompt: target.prompt,
-        promptSyncVersion: $.model.promptSyncVersion + 1,
-        chips: [...target.chips],
-        attachments: [...target.attachments],
-        fileAttachments: [...target.fileAttachments],
-        stashEntries: rest,
-        stashOpen: false,
-        historyPosition: null
-      }).emit(OAComposerEvents.UpdatedStashEntries({ entries: rest }))
-    },
-
-    DeletedStashEntry: ($, { id }) => {
-      const rest = $.model.stashEntries.filter((e) => e.id !== id)
-      writeLocalPromptStash(rest)
-      return $.evolve({
-        stashEntries: rest,
-        stashOpen: rest.length > 0 ? $.model.stashOpen : false
-      }).emit(OAComposerEvents.UpdatedStashEntries({ entries: rest }))
-    },
-
     StartedEditingQueued: ($, { id }) => {
       const queuedTurns = $.props.queuedTurns ?? []
       const target = queuedTurns.find((item) => item.id === id)
@@ -1515,9 +1195,7 @@ export const OAComposer = Html.component({
         fileAttachments: target.fileAttachments ? [...target.fileAttachments] : [],
         mentionDismissedForPrompt: target.text,
         historyPosition: null,
-        stashOpen: false,
-        permissionsOpen: false,
-        modelPickerOpen: false
+        attachMenuOpen: false
       })
     },
 
@@ -1696,9 +1374,7 @@ export const OAComposer = Html.component({
                 selectedRuntimeId: matched.runtimeId ?? null,
                 selectedRuntimeKind: matched.runtimeKind ?? null,
                 selectedRuntimeLabel: matched.runtimeLabel ?? null,
-                modelPickerOpen: false,
-                modelSearch: "",
-                highlightedModelIndex: 0
+                attachMenuOpen: false
               }).emit(
                 OAComposerEvents.ChangedModel({
                   model: matched.id,
@@ -1721,11 +1397,7 @@ export const OAComposer = Html.component({
           return $.evolve({
             prompt: "",
             promptSyncVersion: $.model.promptSyncVersion + 1,
-            modelPickerOpen: $.props.showModelPicker !== false,
-            permissionsOpen: false,
-            stashOpen: false,
-            modelSearch: "",
-            highlightedModelIndex: 0
+            attachMenuOpen: false
           }).emit(OAComposerEvents.ExecutedSlashCommand(slash))
         }
         return $.evolve({
@@ -1780,35 +1452,6 @@ export const OAComposer = Html.component({
       const resolvedEffort = normalizeEffort($.props.effort ?? $.model.effort)
       const resolvedMode = $.props.runtimeMode ?? $.model.runtimeMode
 
-      if (!running && $.props.allowMultiModel !== false && $.model.selectedModels.length > 1) {
-        const targets = [...$.model.selectedModels]
-        return $.evolve({
-          prompt: "",
-          promptSyncVersion: $.model.promptSyncVersion + 1,
-          chips: [],
-          attachments: [],
-          fileAttachments: [],
-          selectedModels: [],
-          attachmentError: null,
-          pasteNotice: null,
-          modelPickerOpen: false,
-          permissionsOpen: false,
-          handoffMenuOpen: false,
-          stashOpen: false,
-          historyPosition: null
-        }).emit(
-          OAComposerEvents.SubmittedMultiModel({
-            prompt: combinedPrompt,
-            attachments,
-            ...(fileAttachments.length > 0 ? { fileAttachments } : {}),
-            ...(chips.length > 0 ? { chips } : {}),
-            effort: resolvedEffort,
-            runtimeMode: resolvedMode,
-            targets
-          })
-        )
-      }
-
       return $.evolve({
         prompt: "",
         promptSyncVersion: $.model.promptSyncVersion + 1,
@@ -1817,10 +1460,7 @@ export const OAComposer = Html.component({
         fileAttachments: [],
         attachmentError: null,
         pasteNotice: null,
-        modelPickerOpen: false,
-        permissionsOpen: false,
-        handoffMenuOpen: false,
-        stashOpen: false,
+        attachMenuOpen: false,
         historyPosition: null
       }).emit(
         OAComposerEvents.Submitted({
@@ -1844,13 +1484,9 @@ export const OAComposer = Html.component({
     },
 
     RequestedStop: ($) =>
-      $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        OAComposerEvents.Stopped()
-      ),
+      $.evolve({ attachMenuOpen: false }).emit(OAComposerEvents.Stopped()),
     ClickedEnvironments: ($) =>
-      $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        OAComposerEvents.RequestedOpenEnvironments()
-      ),
+      $.evolve({ attachMenuOpen: false }).emit(OAComposerEvents.RequestedOpenEnvironments()),
     AcceptedPromptSuggestion: ($, { text }) =>
       $.evolve({
         prompt: text,
@@ -1902,18 +1538,10 @@ export const OAComposer = Html.component({
         chips: [...deduped, chip]
       })
     },
-    ClickedDictation: ($) =>
-      $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        OAComposerEvents.ToggledDictation()
-      ),
-    ClickedLiveVoice: ($) =>
-      $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        OAComposerEvents.ToggledLiveVoice()
-      ),
+    ClickedVoice: ($) =>
+      $.evolve({ attachMenuOpen: false }).emit(OAComposerEvents.ToggledDictation()),
     ClickedStopVoice: ($) =>
-      $.evolve({ modelPickerOpen: false, permissionsOpen: false, stashOpen: false }).emit(
-        OAComposerEvents.StoppedVoice()
-      )
+      $.evolve({ attachMenuOpen: false }).emit(OAComposerEvents.StoppedVoice())
   },
   view: (h, model) => {
     const props = h.props
@@ -1925,37 +1553,7 @@ export const OAComposer = Html.component({
     const dispatchMode: ComposerDispatchMode =
       model.dispatchModeOverride ?? props.dispatchMode ?? "queue"
     const queuedTurns = props.queuedTurns ?? []
-    const catalog = resolveModelsCatalog(props)
-    const models = catalog
-    const resolvedModelId = props.model ?? model.selectedModelId
-    const resolvedAccountId = props.providerAccountId ?? model.selectedProviderAccountId
-    const resolvedRuntimeId =
-      props.selectedRuntimeId !== undefined ? props.selectedRuntimeId : model.selectedRuntimeId
-    const activeModelOption = findActiveModelOption(
-      catalog,
-      resolvedModelId,
-      resolvedAccountId,
-      resolvedRuntimeId
-    )
-    const visibleModels = filterModelCatalog(catalog, model.modelSearch)
-    const allowMultiModel = props.allowMultiModel !== false && !running && catalog.length > 1
-    const multiModels =
-      allowMultiModel && model.selectedModels.length > 1 ? model.selectedModels : []
-    const isMultiModelMode = multiModels.length > 1
-    const modelTriggerLabel = isMultiModelMode
-      ? multiModels.length === 2
-        ? `${multiModels[0]!.label}, ${multiModels[1]!.label}`
-        : `${multiModels[0]!.label}, ${multiModels[1]!.label} +${multiModels.length - 2}`
-      : activeModelOption.label
-    const desktopHosts = props.desktopHosts ?? []
-    const onlineDesktopHosts = desktopHosts.filter((host) => host.online)
-    const activeTargetLabel =
-      props.executionTarget === "desktop"
-        ? (desktopHosts.find((host) => host.id === props.desktopHostId)?.label ?? "Desktop")
-        : "Cloud"
-    const activeEffort = normalizeEffort(props.effort ?? model.effort)
-    const activeEffortMeta =
-      EFFORT_LEVELS.find((l) => l.value === activeEffort) ?? EFFORT_LEVELS[0]!
+    const models = resolveModelsCatalog(props)
 
     const hasPrompt = model.prompt.trim().length > 0
     const hasAttachments = model.attachments.length > 0
@@ -1968,8 +1566,6 @@ export const OAComposer = Html.component({
     const atAttachmentLimit =
       model.attachments.length >= MAX_IMAGE_ATTACHMENTS &&
       model.fileAttachments.length >= MAX_COMPOSER_FILE_ATTACHMENTS
-    const resolvedMode = props.runtimeMode ?? model.runtimeMode
-    const activeMode = RUNTIME_MODES.find((m) => m.mode === resolvedMode) ?? RUNTIME_MODES[0]!
     const computedRows = Math.min(8, Math.max(1, model.prompt.split("\n").length))
     const voiceState = props.voiceState ?? "off"
     const voiceDuplexActive = Boolean(props.voiceDuplexActive)
@@ -2080,10 +1676,6 @@ export const OAComposer = Html.component({
         return OAComposerMessage.ArmedInlinePasteBypass()
       }
 
-      if (mod && !ev.alt && !ev.shift && ev.key.toLowerCase() === "s") {
-        return OAComposerMessage.TriggeredStashShortcut()
-      }
-
       if (ev.alt && !mod && ev.key === "ArrowUp" && queuedTurns.length > 0) {
         const latestQueued = queuedTurns[queuedTurns.length - 1]
         if (latestQueued) {
@@ -2114,14 +1706,7 @@ export const OAComposer = Html.component({
         }
       }
 
-      if (
-        !mod &&
-        !ev.alt &&
-        !ev.shift &&
-        !model.stashOpen &&
-        !model.permissionsOpen &&
-        !model.modelPickerOpen
-      ) {
+      if (!mod && !ev.alt && !ev.shift && !model.attachMenuOpen) {
         if (
           ev.key === "ArrowUp" &&
           (model.prompt.trim().length === 0 || model.historyPosition !== null) &&
@@ -2151,14 +1736,8 @@ export const OAComposer = Html.component({
 
       if (ev.key === "Escape") {
         if (isEditingQueued) return OAComposerMessage.CancelledEditingQueued()
-        if (
-          model.modelPickerOpen ||
-          model.permissionsOpen ||
-          model.handoffMenuOpen ||
-          model.stashOpen ||
-          model.moreOpen
-        ) {
-          return OAComposerMessage.ClosedPopovers()
+        if (model.attachMenuOpen) {
+          return OAComposerMessage.ClosedAttachMenu()
         }
         if (activeSuggestion !== null) {
           return OAComposerMessage.DismissedPromptSuggestion({ key: suggestionsKey })
@@ -2219,7 +1798,7 @@ export const OAComposer = Html.component({
         case "HistoryStep":
           return OAComposerMessage.SteppedHistory({ direction: ev.direction })
         case "StashShortcut":
-          return OAComposerMessage.TriggeredStashShortcut()
+          return OAComposerMessage.Noop()
         case "EditLatestQueued": {
           const latest = queuedTurns[queuedTurns.length - 1]
           return latest
@@ -2228,14 +1807,8 @@ export const OAComposer = Html.component({
         }
         case "EscapePressed":
           if (isEditingQueued) return OAComposerMessage.CancelledEditingQueued()
-          if (
-            model.modelPickerOpen ||
-            model.permissionsOpen ||
-            model.handoffMenuOpen ||
-            model.stashOpen ||
-            model.moreOpen
-          ) {
-            return OAComposerMessage.ClosedPopovers()
+          if (model.attachMenuOpen) {
+            return OAComposerMessage.ClosedAttachMenu()
           }
           if (activeSuggestion !== null) {
             return OAComposerMessage.DismissedPromptSuggestion({ key: suggestionsKey })
@@ -2248,107 +1821,36 @@ export const OAComposer = Html.component({
     }
 
     const controls: RenderComposerFooterOpts<typeof OAComposerMessage.Type> = {
-        size,
-        submitting,
-        isProcessing,
-        atAttachmentLimit,
-        running,
-        hasDraft,
-        canSend,
-        isEditingQueued,
-        dispatchMode,
-        defaultRunningActionLabel,
-        activeModelOption,
-        activeEffort,
-        activeEffortMeta,
-        resolvedMode,
-        modelTriggerLabel,
-        isMultiModelMode,
-        allowMultiModel,
-        selectedModels: model.selectedModels,
-        visibleModels,
-        modelPickerOpen: model.modelPickerOpen,
-        modelSearch: model.modelSearch,
-        highlightedModelIndex: model.highlightedModelIndex,
-        stashOpen: model.stashOpen,
-        stashEntries: model.stashEntries,
-        voiceState,
-        voiceDuplexActive,
-        extendedWorkspaceUi: props.extendedWorkspaceUi,
-      showModelPicker: props.showModelPicker !== false,
-      attachDisabledReason: props.attachDisabledReason,
-      sendDisabled: props.sendDisabled === true,
-      moreOpen: model.moreOpen,
-      onToggleMore: () => OAComposerMessage.ToggledMore(),
-        sendAriaLabel: props.sendAriaLabel,
-        stopAriaLabel: props.stopAriaLabel,
-        sendTestId: props.sendTestId,
-        stopTestId: props.stopTestId,
-        onChoseFiles: (files) => OAComposerMessage.ChoseFiles({ files: [...files] }),
-        onToggleModelPicker: () => OAComposerMessage.ToggledModelPicker(),
-        onModelSearch: (value) => OAComposerMessage.UpdatedModelSearch({ value }),
-        onMoveModelHighlight: (delta, count) =>
-          OAComposerMessage.MovedModelHighlight({ delta, count }),
-        onSelectModel: (opt) =>
-          OAComposerMessage.SelectedModel({
-            id: opt.id,
-            ...(opt.providerAccountId !== undefined
-              ? { providerAccountId: opt.providerAccountId }
-              : {}),
-            ...(opt.harness !== undefined ? { harness: opt.harness } : {}),
-            ...(opt.runtimeId !== undefined ? { runtimeId: opt.runtimeId } : {}),
-            ...(opt.runtimeKind !== undefined ? { runtimeKind: opt.runtimeKind } : {}),
-            ...(opt.runtimeLabel !== undefined
-              ? { runtimeLabel: opt.runtimeLabel }
-              : {})
-          }),
-        onToggleMultiModel: (opt) =>
-          OAComposerMessage.ToggledMultiModel({ target: optionToModelTarget(opt) }),
-        onClearMultiModels: () => OAComposerMessage.ClearedMultiModels(),
-        onSelectEffort: (effort) => OAComposerMessage.SelectedEffort({ effort }),
-        onSelectRuntimeMode: (mode) =>
-          OAComposerMessage.SelectedRuntimeMode({ mode }),
-        onClosePopovers: () => OAComposerMessage.ClosedPopovers(),
-        onToggleStashMenu: () => OAComposerMessage.ToggledStashMenu(),
-        onRestoreStash: (id) => OAComposerMessage.RestoredStashEntry({ id }),
-        onDeleteStash: (id) => OAComposerMessage.DeletedStashEntry({ id }),
-        onClickDictation: () => OAComposerMessage.ClickedDictation(),
-        onClickLiveVoice: () => OAComposerMessage.ClickedLiveVoice(),
-        onSubmit: (overrideAction) =>
-          OAComposerMessage.RequestedSubmit({
-            ...(overrideAction !== undefined ? { overrideAction } : {})
-          }),
-        onStop: () => OAComposerMessage.RequestedStop()
-      }
-    const context: RenderComposerSubbarOpts<typeof OAComposerMessage.Type> | null =
-      props.showContextStrip === false
-        ? null
-        : {
-      environmentLabel: props.environmentLabel,
-      branchLabel: props.branchLabel,
-      envTestId: props.envTestId,
-      allowTargetHandoff: Boolean(props.allowTargetHandoff),
-      executionTarget: props.executionTarget,
-      desktopHostId: props.desktopHostId,
-      activeTargetLabel,
-      onlineDesktopHosts,
-      handoffMenuOpen: model.handoffMenuOpen,
-      permissionsOpen: model.permissionsOpen,
-      resolvedMode,
-      activeMode,
-      previewMode: model.previewMode,
+      size,
+      submitting,
+      isProcessing,
+      atAttachmentLimit,
+      running,
+      hasDraft,
+      canSend,
+      isEditingQueued,
       dispatchMode,
-      onClickEnvironments: () => OAComposerMessage.ClickedEnvironments(),
-      onToggleHandoffMenu: () => OAComposerMessage.ToggledHandoffMenu(),
-      onPickHandoffTarget: (target, desktopHostId) =>
-        OAComposerMessage.PickedHandoffTarget({
-          target,
-          ...(desktopHostId !== undefined ? { desktopHostId } : {})
+      defaultRunningActionLabel,
+      voiceState,
+      voiceDuplexActive,
+      attachDisabledReason: props.attachDisabledReason,
+      allowFolderAttach: props.allowFolderAttach === true,
+      attachMenuOpen: model.attachMenuOpen,
+      attachInputId: `oa-composer-file-input-${handleKey}`,
+      sendDisabled: props.sendDisabled === true,
+      sendAriaLabel: props.sendAriaLabel,
+      stopAriaLabel: props.stopAriaLabel,
+      sendTestId: props.sendTestId,
+      stopTestId: props.stopTestId,
+      onToggleAttachMenu: () => OAComposerMessage.ToggledAttachMenu(),
+      onPickFolder: () => OAComposerMessage.ClickedEnvironments(),
+      onChoseFiles: (files) => OAComposerMessage.ChoseFiles({ files: [...files] }),
+      onClickVoice: () => OAComposerMessage.ClickedVoice(),
+      onSubmit: (overrideAction) =>
+        OAComposerMessage.RequestedSubmit({
+          ...(overrideAction !== undefined ? { overrideAction } : {})
         }),
-      onTogglePermissions: () => OAComposerMessage.ToggledPermissions(),
-      onSelectRuntimeMode: (mode) => OAComposerMessage.SelectedRuntimeMode({ mode }),
-      onHoverRuntimeMode: (mode) => OAComposerMessage.HoveredRuntimeMode({ mode }),
-      onSelectDispatchMode: (mode) => OAComposerMessage.SelectedDispatchMode({ mode })
+      onStop: () => OAComposerMessage.RequestedStop()
     }
 
     return h.div
@@ -2357,7 +1859,6 @@ export const OAComposer = Html.component({
         "data-slot": "composer-shell",
         "data-composer-engine": editorEngine,
         "data-text-notch": props.compactNotch ? "true" : undefined,
-        "data-more-open": model.moreOpen ? "true" : "false",
         "data-running": running ? "true" : undefined,
         "data-testid": props.testId ?? "oa-composer"
       })
@@ -2379,7 +1880,7 @@ export const OAComposer = Html.component({
             })
           : null,
 
-        // Attachments and context: a quiet row above the composer, only when present.
+        // Attachments and active voice bar: a quiet row above the composer, only when present.
         h.div
           .key("composer-above")
           .class("oa-composer-above")
@@ -2400,8 +1901,6 @@ export const OAComposer = Html.component({
             attachments: model.attachments,
             processingImages: model.processingImages,
             attachmentError: model.attachmentError,
-            isMultiModelMode,
-            multiModels,
             showUrlIngestChip,
             detectedPasteableUrl,
             isIngestingDetectedUrl,
@@ -2415,8 +1914,6 @@ export const OAComposer = Html.component({
             onRemoveAttachment: (id) => OAComposerMessage.RemovedAttachment({ id }),
             onDismissAttachmentError: () =>
               OAComposerMessage.DismissedAttachmentError(),
-            onRemoveMultiModel: (key) => OAComposerMessage.RemovedMultiModel({ key }),
-            onClearMultiModels: () => OAComposerMessage.ClearedMultiModels(),
             onIngestUrl: (url) => OAComposerMessage.ClickedIngestUrl({ url })
           })
           ),
@@ -2455,9 +1952,7 @@ export const OAComposer = Html.component({
                 })
               : null,
 
-            ...renderComposerPopovers(h, controls, context),
-
-            // The row: attach, text, voice, `···`, send.
+            // Strictly 4 controls: + attach, text input, waveform voice, ↑/■ send/stop.
             h.div
               .key("composer-main")
               .class("oa-composer-main")
@@ -2524,10 +2019,7 @@ export const OAComposer = Html.component({
                 renderComposerVoiceButton(h, controls),
                 renderComposerActions(h, controls)
               )
-          ),
-
-        renderComposerContext(h, controls, context),
-        composerHasMore(controls) ? renderComposerMore(h, controls) : null
+          )
       )
   }
 })

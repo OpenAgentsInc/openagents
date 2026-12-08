@@ -6,11 +6,7 @@ import { Icon } from "../../Icon.ts"
 import { RingGlyph } from "../../RingGlyph.ts"
 import { renderContextChip, renderFileAttachmentChip } from "../ContextChip.ts"
 import { attachmentPreviewUrl } from "../ImageAttachments.ts"
-import {
-  modelTargetKey,
-  type OASelectedModelTarget,
-  type OAVoiceState
-} from "./types.ts"
+import type { OAVoiceState } from "./types.ts"
 import { primitiveButton } from "../../primitives/ControlPrimitives.ts"
 
 export interface RenderAttachmentsTrayOpts<Msg> {
@@ -28,8 +24,6 @@ export interface RenderAttachmentsTrayOpts<Msg> {
   readonly attachments: ReadonlyArray<ImageAttachment>
   readonly processingImages: boolean
   readonly attachmentError: string | null
-  readonly isMultiModelMode: boolean
-  readonly multiModels: ReadonlyArray<OASelectedModelTarget>
   readonly showUrlIngestChip: boolean
   readonly detectedPasteableUrl: DetectedPasteableWebUrl | null
   readonly isIngestingDetectedUrl: boolean
@@ -41,8 +35,6 @@ export interface RenderAttachmentsTrayOpts<Msg> {
   readonly onDismissPasteNotice: () => Msg
   readonly onRemoveAttachment: (id: string) => Msg
   readonly onDismissAttachmentError: () => Msg
-  readonly onRemoveMultiModel: (key: string) => Msg
-  readonly onClearMultiModels: () => Msg
   readonly onIngestUrl: (url: string) => Msg
 }
 
@@ -232,54 +224,6 @@ export const renderAttachmentsTray = <Msg>(
                       .children(Icon(h, { name: "x", size: 14 }))
                   )
               : null
-          )
-      : null,
-
-    opts.isMultiModelMode
-      ? h.div
-          .key("composer-multi-model-strip")
-          .class("oa-multi-model-strip")
-          .attrs({
-            role: "region",
-            "aria-label": "Parallel model comparison targets",
-            "data-testid": "oa-multi-model-strip"
-          })
-          .children(
-            h.span.class("oa-multi-model-label").children(`Compare (${opts.multiModels.length})`),
-            ...opts.multiModels.map((target, idx) => {
-              const key = modelTargetKey(
-                target.model,
-                target.providerAccountId,
-                target.runtimeId
-              )
-              return h.span
-                .key(key)
-                .class("oa-multi-model-chip")
-                .attrs({ "data-testid": `oa-multi-model-chip-${idx + 1}` })
-                .children(
-                  h.span.class("truncate max-w-36").children(target.label),
-                  target.executionScope === "local_only"
-                    ? h.span.class("text-xs text-tertiary").children("Local")
-                    : null,
-                  primitiveButton(h)
-                    .class("oa-multi-model-chip-remove")
-                    .attrs({
-                      type: "button",
-                      "aria-label": `Remove ${target.label}`,
-                      "data-testid": `oa-multi-model-remove-${idx + 1}`
-                    })
-                    .on("click", () => opts.onRemoveMultiModel(key))
-                    .children(Icon(h, { name: "x", size: 14 }))
-                )
-            }),
-            primitiveButton(h)
-              .class("oa-multi-model-clear")
-              .attrs({
-                type: "button",
-                "data-testid": "oa-multi-model-clear-btn"
-              })
-              .on("click", () => opts.onClearMultiModels())
-              .children("Clear")
           )
       : null,
 

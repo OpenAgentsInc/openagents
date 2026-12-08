@@ -9,21 +9,9 @@ const models = [
 
 const queued = [{ id: "q1", text: "Then open a pull request", createdAtMs: 0, updatedAtMs: 0 }]
 
-const stash = [
-  {
-    id: "s1",
-    createdAtMs: 0,
-    prompt: "Compare the two migrations",
-    chips: [],
-    attachments: [],
-    fileAttachments: []
-  }
-]
-
 /**
- * The composer: one 48px row. Voice at the left, the text, `···`, then send,
- * which is stop while a turn runs. Model, folder, permissions, stash and attach
- * sit in the `···` tray.
+ * The composer: one 48px row with strictly 4 controls (`+` attach, text input,
+ * waveform voice toggle, and `↑` send / `■` stop).
  */
 export default defineStories({
   group: "Patterns",
@@ -43,30 +31,22 @@ export default defineStories({
   args: {
     running: control.boolean(false),
     draft: control.text(""),
-    more: control.boolean(false),
-    context: control.boolean(false),
     queue: control.boolean(false),
-    stash: control.boolean(false),
+    allowFolderAttach: control.boolean(false),
     engine: control.select(["prosemirror", "textarea"], "prosemirror")
   },
   render: (h, args, ctx) =>
     h.div.attrs({ style: "width: 100%; max-width: 520px" }).children(
       OAComposer(h, {
-        key: `${ctx.key}/${args.engine}/${args.more}/${args.draft}/${args.stash}`,
+        key: `${ctx.key}/${args.engine}/${args.draft}/${args.allowFolderAttach}`,
         props: {
           editorEngine: args.engine,
           models,
           model: "opus",
           running: args.running,
           initialPrompt: args.draft,
-          initialMoreOpen: args.more,
-          showContextStrip: args.context,
-          environmentLabel: "openagents",
-          branchLabel: "main",
-          runtimeMode: "approval-required",
-          allowMultiModel: false,
+          allowFolderAttach: args.allowFolderAttach,
           ...(args.queue ? { queuedTurns: queued } : {}),
-          ...(args.stash ? { initialStashEntries: stash } : {}),
           testId: "composer"
         },
         onEmit: {
@@ -100,10 +80,11 @@ export default defineStories({
             "placeholder",
             "Ask anything"
           )
+          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
           yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
           yield* play.expect(Locator.testId("oa-send-btn")).toHaveAttribute("aria-disabled", "true")
-          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
           yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
         })
     },
     Draft: {
@@ -123,7 +104,7 @@ export default defineStories({
         })
     },
     RunningWithDraft: {
-      args: { running: true, draft: "Also update the docs", more: true },
+      args: { running: true, draft: "Also update the docs" },
       play: ({ play, Locator }) =>
         Effect.gen(function* () {
           yield* play.expect(Locator.testId("oa-stop-btn")).toHaveAttribute("data-quiet", "true")
@@ -131,23 +112,18 @@ export default defineStories({
             "aria-label",
             "Queue"
           )
-          yield* play.expect(Locator.testId("composer-queue")).toExist()
-          yield* play.expect(Locator.testId("composer-steer")).toExist()
         })
     },
-    More: {
-      args: { context: true, stash: true },
+    DesktopAttachMenu: {
+      args: { allowFolderAttach: true },
       play: ({ play, Locator }) =>
         Effect.gen(function* () {
-          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toHaveText("Opus")
-          yield* play.expect(Locator.testId("oa-permissions-trigger")).toHaveText("Ask first")
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* play.expect(Locator.testId("oa-model-picker-popover")).toExist()
+          yield* play.click(Locator.testId("oa-attach-image-btn"))
+          yield* play.expect(Locator.testId("oa-attach-menu")).toExist()
+          yield* play.expect(Locator.testId("oa-attach-folder-btn")).toExist()
         })
     },
-    MoreOpen: { args: { more: true, context: true, stash: true } },
     Queued: { args: { running: true, queue: true } },
     Plain: { args: { engine: "textarea" } }
   }
-  // No budget: the draft and the names in the tray are the person's own.
 })

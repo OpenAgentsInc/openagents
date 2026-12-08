@@ -1,12 +1,9 @@
-import type { Html } from "effect/ui/html"
 import { Context, Effect, Layer, Schema } from "effect"
 import {
-  formatVoiceDisplayName,
   GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
   GeminiLiveVoiceSession,
   SARAH_VOICE_CONFIG,
-  VOICE_PRESETS,
   VoiceActionRecord,
   VoiceActivityState,
   VoiceConnectionStatus,
@@ -16,18 +13,6 @@ import {
   type CompletedVoiceTurn,
   type VoiceSessionSnapshot
 } from "@openagentsinc/voice"
-import { Advanced, GlyphTile, InlinePair, Row, RowList, type PresenceOrbState } from "@openagentsinc/ui"
-import { Alert } from "@openagentsinc/ui/primitives"
-import { Button } from "@openagentsinc/ui/primitives"
-import { Icon } from "@openagentsinc/ui/icons"
-import { Input } from "@openagentsinc/ui/primitives"
-import { Select } from "@openagentsinc/ui/primitives"
-import {
-  LiveVoiceTranscript,
-  VoiceActionRail,
-  VoicePanel,
-  VoiceStage
-} from "@openagentsinc/ui/voice"
 import {
   VOICE_AGENT_TOOLS,
   buildVoiceSystemInstruction,
@@ -36,7 +21,7 @@ import {
   type VoiceAccountContextInput,
   type VoiceAccountConversationSummary,
   type VoiceToolHostDeps
-} from "../services/AppVoiceTools.ts"
+} from "./AppVoiceTools.ts"
 
 export const AppVoiceState = Schema.Struct({
   status: VoiceConnectionStatus,
@@ -483,7 +468,10 @@ class AppVoiceRuntime {
         : {})
     })
     this.session = session
+    let awaitingConnecting = true
     this.sessionUnsub = session.subscribe((snap) => {
+      if (awaitingConnecting && snap.status === "idle") return
+      if (snap.status !== "idle") awaitingConnecting = false
       if (this.session === session) {
         this.emit(snap)
       }
@@ -491,8 +479,10 @@ class AppVoiceRuntime {
 
     try {
       await session.connect(authToken ? { authToken } : { apiKey })
+      awaitingConnecting = false
       return { ok: true, config }
     } catch (err) {
+      awaitingConnecting = false
       return {
         ok: false,
         error: err instanceof Error ? err.message : String(err),
@@ -554,418 +544,3 @@ export const makeAppVoiceRuntimeLayer = (
         }).pipe(Effect.catch(() => Effect.void))
     )
   )
-
-export interface AppVoiceScreenCallbacks<Msg> {
-  readonly onConnect: () => Msg
-  readonly onDisconnect: () => Msg
-  readonly onToggleMute: () => Msg
-  readonly onInterrupt: () => Msg
-  readonly onSelectVoice: (voiceName: string) => Msg
-  readonly onSelectThinkingLevel: (level: VoiceThinkingLevel) => Msg
-  readonly onChangePromptDraft: (value: string) => Msg
-  readonly onSendPrompt: () => Msg
-  readonly onQuickPrompt: (text: string) => Msg
-  readonly onToggleMore: () => Msg
-  readonly onToggleKeyPanel: () => Msg
-  readonly onChangeApiKeyDraft: (value: string) => Msg
-  readonly onSaveApiKey: () => Msg
-  readonly onClearApiKey: () => Msg
-  readonly onOpenActionTarget: (target: {
-    readonly view: string | null
-    readonly projectId: string | null
-    readonly conversationId: string | null
-  }) => Msg
-  readonly onOpenSavedConversation: (conversationId: string) => Msg
-}
-
-const DEMO_PROMPTS: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
-  { label: "What projects do I have?", text: "What projects do I have in my account right now?" },
-  { label: "Check git status", text: "Check git status in my current local repository and summarize it." },
-  { label: "Catch me up", text: "List my recent chats and catch me up on what I was working on." }
-]
-
-const THINKING_OPTIONS: ReadonlyArray<{ readonly value: VoiceThinkingLevel; readonly label: string }> = [
-  { value: "MINIMAL", label: "Fast" },
-  { value: "LOW", label: "Low" },
-  { value: "MEDIUM", label: "Medium" },
-  { value: "HIGH", label: "High" }
-]
-
-function formatKeySourceLabel(source: VoiceKeySource): string | null {
-  switch (source) {
-    case "desktop_secret":
-      return "Desktop Keychain"
-    case "env":
-      return "Env Key"
-    case "opencode_auth":
-      return "OpenCode Auth"
-    case "hosted_broker":
-      return "Hosted Broker"
-    default:
-      return null
-  }
-}
-
-/**
- * The voice state as the orb shows it and as a screen reader hears it. The
- * screen shows no words: the label is announced, and the mini pill reads it.
- */
-export function voiceStatusPresentation(voice: AppVoiceState): {
-  readonly label: string
-  readonly orbState: PresenceOrbState
-  readonly level: number
-} {
-  if (voice.status === "connecting" || voice.status === "reconnecting") {
-    return { label: "Connecting", orbState: "thinking", level: 0 }
-  }
-  if (voice.status === "error") {
-    return { label: "Disconnected", orbState: "muted", level: 0 }
-  }
-  if (voice.status === "connected") {
-    if (voice.actions.some((a) => a.status === "running")) {
-      return { label: "Working", orbState: "thinking", level: 0 }
-    }
-    if (voice.activity === "speaking") {
-      return { label: "Speaking", orbState: "speaking", level: voice.outputLevel }
-    }
-    if (voice.activity === "thinking") {
-      return { label: "Thinking", orbState: "thinking", level: 0 }
-    }
-    if (voice.muted) {
-      return { label: "Muted", orbState: "muted", level: 0 }
-    }
-    return { label: "Listening", orbState: "listening", level: voice.inputLevel }
-  }
-  return { label: "Ready", orbState: "idle", level: 0 }
-}
-
-export const renderAppVoiceMiniPill = <Msg>(
-  h: Html.H<Msg>,
-  voice: AppVoiceState,
-  cb: {
-    readonly onExpand: () => Msg
-    readonly onToggleMute: () => Msg
-    readonly onDisconnect: () => Msg
-  }
-) => {
-  const pres = voiceStatusPresentation(voice)
-  return h.div
-    .key("app-voice-mini-pill")
-    .class("oa-voice-mini-pill")
-    .attrs({
-      "data-testid": "app-voice-mini-pill",
-      "data-voice-status": voice.status,
-      "data-voice-activity": voice.activity
-    })
-    .children(
-      Button(h, {
-        size: "xs",
-        variant: "ghost",
-        color: "secondary",
-        pill: true,
-        className: "oa-voice-mini-pill-main",
-        attrs: {
-          "data-testid": "app-voice-mini-expand",
-          title: "Return to live Voice screen"
-        },
-        onClick: cb.onExpand,
-        children: [
-          h.span.class("oa-voice-mini-dot"),
-          h.span(`${formatVoiceDisplayName(voice.voiceName)} · ${pres.label}`)
-        ]
-      }),
-      voice.status === "connected"
-        ? Button(h, {
-            size: "xs",
-            variant: "ghost",
-            color: voice.muted ? "warning" : "secondary",
-            uniform: true,
-            pill: true,
-            attrs: {
-              "data-testid": "app-voice-mini-mute",
-              "aria-label": voice.muted ? "Unmute microphone" : "Mute microphone",
-              title: voice.muted ? "Unmute" : "Mute"
-            },
-            onClick: cb.onToggleMute,
-            children: Icon(h, { name: voice.muted ? "mic-off" : "mic", size: 14 })
-          })
-        : null,
-      Button(h, {
-        size: "xs",
-        variant: "ghost",
-        color: "danger",
-        uniform: true,
-        pill: true,
-        attrs: {
-          "data-testid": "app-voice-mini-end",
-          "aria-label": "End voice session",
-          title: "End voice"
-        },
-        onClick: cb.onDisconnect,
-        children: Icon(h, { name: "stop", size: 14 })
-      })
-    )
-}
-
-export const renderAppVoiceScreen = <Msg>(
-  h: Html.H<Msg>,
-  voice: AppVoiceState,
-  cb: AppVoiceScreenCallbacks<Msg>
-) => {
-  const pres = voiceStatusPresentation(voice)
-  const activePreset =
-    VOICE_PRESETS.find((v) => v.voiceName === voice.voiceName) ?? VOICE_PRESETS[0]!
-  const keySourceLabel = formatKeySourceLabel(voice.keySource)
-  const isConnected = voice.status === "connected"
-  const isConnecting = voice.status === "connecting" || voice.status === "reconnecting"
-  const canSend = isConnected && voice.promptDraft.trim().length > 0
-
-  // One line under the orb, and only when something is wrong.
-  const notice = voice.error
-    ? Alert(h, {
-        color: "danger",
-        description: voice.error,
-        attrs: { "data-testid": "app-voice-error" }
-      })
-    : voice.micNotice
-      ? Alert(h, {
-          color: "warning",
-          description: voice.micNotice,
-          attrs: { "data-testid": "app-voice-mic-notice" }
-        })
-      : undefined
-
-  const panel = VoicePanel(h, {
-    onClose: cb.onToggleMore(),
-    testId: "app-voice-panel",
-    children: [
-      RowList(h, {
-        label: "Voice options",
-        dividers: true,
-        children: [
-          Row(h, {
-            key: "voice",
-            label: "Voice",
-            size: "settings",
-            control: Select(h, {
-              key: "app-voice-preset-select",
-              props: {
-                value: voice.voiceName,
-                size: "xs",
-                variant: "outline",
-                ariaLabel: "Voice preset",
-                testId: "app-voice-preset-select",
-                items: VOICE_PRESETS.map((preset) => ({
-                  value: preset.voiceName,
-                  label: `${preset.name} · ${preset.tone}`
-                }))
-              },
-              onEmit: {
-                Picked: ({ value }) => cb.onSelectVoice(value)
-              }
-            })
-          }),
-          Row(h, {
-            key: "thinking",
-            label: "Thinking",
-            size: "settings",
-            control: Select(h, {
-              key: "app-voice-thinking-select",
-              props: {
-                value: voice.thinkingLevel,
-                size: "xs",
-                variant: "outline",
-                ariaLabel: "Thinking level",
-                testId: "app-voice-thinking-select",
-                items: THINKING_OPTIONS.map((opt) => ({
-                  value: opt.value,
-                  label: opt.label
-                }))
-              },
-              onEmit: {
-                Picked: ({ value }) => {
-                  if (
-                    value === "MINIMAL" ||
-                    value === "LOW" ||
-                    value === "MEDIUM" ||
-                    value === "HIGH"
-                  ) {
-                    return cb.onSelectThinkingLevel(value)
-                  }
-                  return undefined
-                }
-              }
-            })
-          }),
-          voice.voiceConversationId && voice.savedTurnCount > 0
-            ? Row(h, {
-                key: "saved",
-                label: "Saved chat",
-                size: "settings",
-                control: Button(h, {
-                  size: "xs",
-                  variant: "ghost",
-                  color: "secondary",
-                  attrs: { "data-testid": "app-voice-saved-chat-btn" },
-                  onClick: () => cb.onOpenSavedConversation(voice.voiceConversationId!),
-                  children: "Open"
-                })
-              })
-            : null,
-          isConnected || isConnecting
-            ? Row(h, {
-                key: "session",
-                pair: { primary: activePreset.name, muted: pres.label },
-                size: "settings",
-                control: h.span.class("oa-voice-panel-session").children(
-                  isConnected && voice.activity === "speaking"
-                    ? Button(h, {
-                        size: "xs",
-                        variant: "ghost",
-                        color: "secondary",
-                        attrs: { "data-testid": "app-voice-interrupt-btn" },
-                        onClick: cb.onInterrupt,
-                        children: "Interrupt"
-                      })
-                    : null,
-                  Button(h, {
-                    size: "xs",
-                    variant: "ghost",
-                    color: "secondary",
-                    attrs: { "data-testid": "app-voice-disconnect-btn" },
-                    onClick: cb.onDisconnect,
-                    children: "End"
-                  })
-                )
-              })
-            : null
-        ]
-      }),
-      VoiceActionRail(h, {
-        actions: voice.actions,
-        maxVisible: 6,
-        testIdPrefix: "app-voice",
-        onOpenTarget: (target) => cb.onOpenActionTarget(target)
-      }),
-      LiveVoiceTranscript(h, {
-        transcripts: voice.transcripts,
-        assistantSpeakerName: activePreset.name,
-        emptyLabel: "No transcript",
-        showQuickChips: isConnected,
-        quickChips: DEMO_PROMPTS,
-        testIdPrefix: "app-voice",
-        onQuickPrompt: (text) => cb.onQuickPrompt(text)
-      }),
-      isConnected
-        ? h.div.class("oa-voice-panel-prompt").children(
-            h.div.class("min-w-0 flex-1").children(
-              Input(h, {
-                size: "sm",
-                value: voice.promptDraft,
-                placeholder: "Ask anything",
-                ariaLabel: `Send a message to ${activePreset.name}`,
-                testId: "app-voice-prompt-input",
-                onInput: (value) => cb.onChangePromptDraft(value),
-                onKeyDown: (ev) =>
-                  ev.key === "Enter" && !ev.composing && canSend ? cb.onSendPrompt() : undefined
-              })
-            ),
-            GlyphTile(h, {
-              icon: "arrow-up",
-              label: "Send",
-              activeAs: "current",
-              disabled: !canSend,
-              onPress: cb.onSendPrompt(),
-              testId: "app-voice-prompt-send"
-            })
-          )
-        : null,
-      Advanced(h, {
-        key: "app-voice-advanced",
-        open: voice.keyPanelOpen,
-        onOpenChange: (open) => (open !== voice.keyPanelOpen ? cb.onToggleKeyPanel() : undefined),
-        testId: "app-voice-key-panel",
-        children: h.div.class("oa-voice-panel-advanced").children(
-          h.div.class("oa-voice-panel-prompt").children(
-            h.div.class("min-w-0 flex-1").children(
-              Input(h, {
-                type: "password",
-                size: "sm",
-                value: voice.apiKeyDraft,
-                placeholder: "Gemini API key",
-                ariaLabel: "Gemini API key",
-                testId: "app-voice-apikey-input",
-                disabled: voice.keyBusy,
-                onInput: (value) => cb.onChangeApiKeyDraft(value),
-                onKeyDown: (ev) =>
-                  ev.key === "Enter" && !ev.composing && voice.apiKeyDraft.trim().length > 0
-                    ? cb.onSaveApiKey()
-                    : undefined
-              })
-            ),
-            Button(h, {
-              size: "sm",
-              variant: "outline",
-              color: "secondary",
-              loading: voice.keyBusy,
-              disabled: voice.apiKeyDraft.trim().length === 0,
-              attrs: { "data-testid": "app-voice-apikey-save" },
-              onClick: cb.onSaveApiKey,
-              children: "Save"
-            }),
-            voice.keySource === "desktop_secret"
-              ? Button(h, {
-                  size: "sm",
-                  variant: "ghost",
-                  color: "secondary",
-                  disabled: voice.keyBusy,
-                  attrs: { "data-testid": "app-voice-apikey-clear" },
-                  onClick: cb.onClearApiKey,
-                  children: "Clear"
-                })
-              : null
-          ),
-          InlinePair(h, { primary: "Model", muted: voice.model }),
-          keySourceLabel ? InlinePair(h, { primary: "Key", muted: keySourceLabel }) : null,
-          voice.ttfaMs !== null
-            ? InlinePair(h, {
-                primary: "First reply",
-                muted: `${Math.round(voice.ttfaMs)} ms`,
-                testId: "app-voice-ttfa-badge"
-              })
-            : null
-        )
-      })
-    ]
-  })
-
-  return VoiceStage(h, {
-    key: "app-voice-screen",
-    state: pres.orbState,
-    level: pres.level,
-    stateLabel: pres.label,
-    moreOpen: voice.moreOpen,
-    onToggleMore: cb.onToggleMore(),
-    voiceTile: isConnected
-      ? {
-          icon: voice.muted ? "mic-off" : "audio-lines",
-          label: voice.muted ? "Unmute" : "Mute",
-          onPress: cb.onToggleMute(),
-          testId: "app-voice-mute-btn"
-        }
-      : {
-          icon: "audio-lines",
-          label: "Start voice",
-          disabled: isConnecting,
-          onPress: cb.onConnect(),
-          testId: "app-voice-connect-btn"
-        },
-    notice,
-    panel,
-    testIdPrefix: "app-voice",
-    attrs: {
-      "data-voice-status": voice.status,
-      "data-voice-activity": voice.activity
-    }
-  })
-}

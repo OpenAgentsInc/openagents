@@ -7,7 +7,7 @@ import {
 } from "@openagentsinc/ui/ai"
 import { INITIAL_APP_TEAMS_PROJECTS_STATE } from "./app/teamsProjectsState.ts"
 import { makeInitialAppEnvironmentsState } from "./app/environmentsState.ts"
-import { makeInitialAppVoiceState } from "./components/AppVoiceScreen.ts"
+import { makeInitialAppVoiceState } from "./services/AppVoiceRuntime.ts"
 import {
   AppAuthRpcAck,
   AppAuthState,
@@ -386,8 +386,7 @@ export const OpenAgentsApp = Html.component({
         : []),
       ...(activeRunningJob !== null ? [makeAppJobPollSubscription(activeRunningJob.id)] : []),
       ...(isElectronLocalModelHost() ? [bareLocalModelSubscription] : []),
-      ...(model.activeView === "voice" ||
-      model.voice.status === "connecting" ||
+      ...(model.voice.status === "connecting" ||
       model.voice.status === "connected"
         ? [bareVoiceEventsSubscription]
         : []),

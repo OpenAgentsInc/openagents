@@ -90,12 +90,6 @@
     overflow-y: auto;
     overscroll-behavior: contain;
   }
-  .oa-voice-panel-session,
-  .oa-voice-panel-prompt {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
   .oa-voice-panel-advanced {
     display: flex;
     flex-direction: column;

@@ -686,9 +686,8 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* play.expect(Locator.testId("app-sidebar-swarm-badge")).toBeAbsent()
 
             // Also verify Settings -> Local Models -> "Open Swarm Client" button opens the Swarm view:
-            yield* play.click(Locator.testId("app-model-trigger"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("model-picker-manage-btn"))
+            yield* play.type(Locator.testId("app-input"), "/model")
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
             yield* play.click(
               Locator.inside(

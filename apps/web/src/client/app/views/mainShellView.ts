@@ -1,5 +1,6 @@
 import { Html } from "effect/ui/html"
 import { defaultImagePrompt } from "@openagentsinc/shared/wire.ts"
+import { RingGlyph } from "@openagentsinc/ui"
 import {
   ActivityGroup,
   MessageActions,
@@ -7,8 +8,6 @@ import {
   MessageCopyAction,
   MessageError,
   messageErrorLine,
-  ModelPicker,
-  WorkingDirPicker,
   WorkingRow
 } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
@@ -24,10 +23,8 @@ import { renderAppTeamsPane } from "../../pages/TeamsPage.ts"
 import { renderAppEnvironmentsPane } from "../../pages/EnvironmentsPage.ts"
 import { renderAppProjectsPane } from "../../pages/appProjectsPane.ts"
 import { renderAppProjectWorkspacePane } from "../../pages/appProjectWorkspacePane.ts"
-import { SplitRoutingBar } from "../../components/SplitRoutingBar.ts"
 import { ChatWaitingQueueBar } from "../../components/ChatWaitingQueueBar.ts"
 import { GovernanceApprovalsDrawer } from "../../components/GovernanceApprovalsDrawer.ts"
-import { renderAppVoiceScreen } from "../../components/AppVoiceScreen.ts"
 import {
   type AppModel,
   isAppInteractiveAuth
@@ -78,13 +75,133 @@ import {
 import { renderSwarmClientPane } from "./swarmClientView.ts"
 import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
 import { renderAppDocsPane } from "./docsView.ts"
-import {
-  renderMobileOfflineTargetNotice,
-  renderMobileTargetChip,
-  renderMobileTargetHandoffSheet,
-  renderMobileTargetSheet
-} from "./mobileTargetStripView.ts"
-import { renderMobilePairingSheet } from "./mobilePairingSheetView.ts"
+
+const renderInlineVoiceBar = (h: Html.H<AppMsg>, model: AppModel) => {
+  const voice = model.voice
+  if (voice.status === "idle") return null
+  const isConnecting = voice.status === "connecting"
+  const isConnected = voice.status === "connected"
+  const isError = voice.status === "error"
+  const isSpeaking = isConnected && voice.activity === "speaking"
+  const isThinking = isConnected && voice.activity === "thinking"
+  const level = Math.min(1, Math.max(0, Math.max(voice.inputLevel, voice.outputLevel)))
+  const barHeights = [0.45, 0.9, 0.65, 1.0].map((w) => {
+    const activeAmp = !voice.muted && isConnected ? Math.max(0.25, level) : 0.2
+    return `${Math.round(3 + activeAmp * w * 10)}px`
+  })
+  const latestTranscript =
+    voice.transcripts.length > 0 ? voice.transcripts[voice.transcripts.length - 1]!.text.trim() : ""
+  const statusText = isError
+    ? (voice.error ?? "Voice error")
+    : isConnecting
+      ? "Connecting voice…"
+      : voice.muted
+        ? "Muted"
+        : isSpeaking
+          ? "Speaking"
+          : isThinking
+            ? "Thinking"
+            : "Listening"
+
+  return h.div
+    .key("app-voice-inline-bar")
+    .class("oa-voice-inline-bar")
+    .attrs({
+      role: "status",
+      "aria-live": "polite",
+      "data-testid": "app-voice-inline-bar",
+      "data-voice-status": voice.status,
+      "data-voice-activity": voice.activity
+    })
+    .children(
+      h.div.class("oa-voice-inline-main").children(
+        isError
+          ? RingGlyph(h, { state: "semantic", tone: "alert", size: 10, decorative: true })
+          : isConnecting || isThinking
+            ? RingGlyph(h, { state: "working", size: 10, decorative: true })
+            : voice.muted
+              ? RingGlyph(h, { state: "idle", size: 10, decorative: true })
+              : h.span
+                  .class("oa-composer-voice-meter")
+                  .attrs({ "aria-hidden": "true", "data-testid": "app-voice-inline-meter" })
+                  .children(
+                    ...barHeights.map((height) =>
+                      h.span.class("oa-composer-voice-meter-bar").style({ height })
+                    )
+                  ),
+        h.span
+          .class("oa-voice-inline-status")
+          .attrs({ "data-testid": "app-voice-inline-status" })
+          .children(statusText),
+        latestTranscript.length > 0
+          ? h.span
+              .class("oa-voice-inline-transcript")
+              .attrs({ "data-testid": "app-voice-inline-transcript" })
+              .children(latestTranscript)
+          : null
+      ),
+      h.div.class("oa-voice-inline-actions").children(
+        isConnected
+          ? Button(h, {
+              variant: "ghost",
+              color: "secondary",
+              size: "2xs",
+              className: "oa-voice-inline-btn",
+              attrs: {
+                "aria-label": voice.muted ? "Unmute microphone" : "Mute microphone",
+                "aria-pressed": voice.muted ? "true" : "false",
+                "data-active": voice.muted ? "true" : undefined,
+                "data-testid": "app-voice-mute-btn"
+              },
+              onClick: AppMsg.VoiceToggledMute(),
+              children: [
+                Icon(h, { name: voice.muted ? "mic-off" : "mic", size: 14 }),
+                h.span(voice.muted ? "Unmute" : "Mute")
+              ]
+            })
+          : null,
+        isSpeaking
+          ? Button(h, {
+              variant: "ghost",
+              color: "secondary",
+              size: "2xs",
+              className: "oa-voice-inline-btn",
+              attrs: {
+                "aria-label": "Interrupt voice",
+                "data-testid": "app-voice-interrupt-btn"
+              },
+              onClick: AppMsg.VoiceInterrupted(),
+              children: [Icon(h, { name: "volume-x", size: 14 }), h.span("Interrupt")]
+            })
+          : null,
+        isError && !voice.configured
+          ? Button(h, {
+              variant: "ghost",
+              color: "secondary",
+              size: "2xs",
+              className: "oa-voice-inline-btn",
+              attrs: {
+                "data-testid": "app-voice-settings-btn"
+              },
+              onClick: AppMsg.RequestedOpenSettings(),
+              children: "Settings"
+            })
+          : null,
+        Button(h, {
+          variant: "ghost",
+          color: "secondary",
+          size: "2xs",
+          className: "oa-voice-inline-btn",
+          attrs: {
+            "aria-label": "End voice",
+            "data-testid": "app-voice-disconnect-btn"
+          },
+          onClick: AppMsg.VoiceDisconnectRequested(),
+          children: [Icon(h, { name: "x", size: 14 }), h.span("End")]
+        })
+      )
+    )
+}
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     setLatestAppVoiceModel(model)
@@ -344,35 +461,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     ? isElectronLocalModelHost()
                       ? renderSwarmClientPane(h, model)
                       : renderSwarmReadOnlyPane(h, model)
-                    : model.activeView === "voice"
-                    ? renderAppVoiceScreen(h, model.voice, {
-                        onConnect: () => AppMsg.VoiceConnectRequested(),
-                        onDisconnect: () => AppMsg.VoiceDisconnectRequested(),
-                        onToggleMute: () => AppMsg.VoiceToggledMute(),
-                        onInterrupt: () => AppMsg.VoiceInterrupted(),
-                        onSelectVoice: (voiceName) =>
-                          AppMsg.VoicePresetSelected({ voiceName }),
-                        onSelectThinkingLevel: (thinkingLevel) =>
-                          AppMsg.VoiceThinkingLevelSelected({ thinkingLevel }),
-                        onChangePromptDraft: (value) =>
-                          AppMsg.VoicePromptDraftChanged({ value }),
-                        onSendPrompt: () => AppMsg.VoicePromptSent(),
-                        onQuickPrompt: (text) => AppMsg.VoiceQuickPromptSent({ text }),
-                        onToggleMore: () => AppMsg.VoiceMoreToggled(),
-                        onToggleKeyPanel: () => AppMsg.VoiceKeyPanelToggled(),
-                        onChangeApiKeyDraft: (value) =>
-                          AppMsg.VoiceApiKeyDraftChanged({ value }),
-                        onSaveApiKey: () => AppMsg.VoiceApiKeySaveRequested(),
-                        onClearApiKey: () => AppMsg.VoiceApiKeyClearRequested(),
-                        onOpenActionTarget: ({ conversationId, projectId, view }) =>
-                          AppMsg.VoiceOpenTargetRequested({ view, projectId, conversationId }),
-                        onOpenSavedConversation: (conversationId) =>
-                          AppMsg.VoiceOpenTargetRequested({
-                            view: "conversation",
-                            projectId: null,
-                            conversationId
-                          })
-                      })
                     : (() => {
                       const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
                       const activeSubstrateScope: "account" | "team" | "project" =
@@ -730,75 +818,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         }
                       })
                     : null,
-                  SplitRoutingBar(h, {
-                    key: "app-split-routing-bar",
-                    props: {
-                      sessionId: model.conversationId || "desktop-draft",
-                      selectedModel: model.selectedModel
-                    }
-                  }),
                   (() => {
                     const RichComposer = OAComposer
                     const placeholderText = "Ask anything"
-                    const contextStrip = h.div
-                      .class("oa-app-context-strip")
-                      .attrs({ "data-testid": "app-context-strip" })
-                      .children(
-                        WorkingDirPicker(h, {
-                          key: "app-cwd-picker",
-                          props: {
-                            cwd: model.cwd,
-                            recentCwds: [...model.recentCwds],
-                            disabled: isBusy,
-                            testId: "app-cwd-trigger"
-                          },
-                          onEmit: {
-                            RequestedBrowse: () => AppMsg.RequestedPickCwd(),
-                            SelectedDirectory: ({ path }) => AppMsg.SelectedCwd({ path })
-                          }
-                        }),
-                        ModelPicker(h, {
-                          key: "app-model-picker",
-                          props: {
-                            open: model.modelPickerOpen,
-                            selectedModel: model.selectedModel,
-                            models: buildAppModelPickerOptions(model),
-                            favoriteModels: [...model.favoriteModels],
-                            recentModels: [...model.recentModels],
-                            disabled: isBusy,
-                            hideTrigger: false,
-                            showManageButton: true,
-                            manageLabel: isElectronLocalModelHost()
-                              ? "Manage models & local weights"
-                              : "Model settings",
-                            canDownloadLocal:
-                              isElectronLocalModelHost() &&
-                              model.localModel !== null &&
-                              model.localModel.hardware.supported,
-                            testId: "app-model-trigger"
-                          },
-                          onEmit: {
-                            RequestedOpen: () => AppMsg.OpenedModelPicker(),
-                            RequestedClose: () => AppMsg.ClosedModelPicker(),
-                            SelectedModel: ({ modelId }) =>
-                              AppMsg.SettingsSelectedModel({ model: modelId }),
-                            ToggledFavorite: ({ modelId }) =>
-                              AppMsg.ToggledFavoriteModel({ modelId }),
-                            RequestedManage: () =>
-                              isElectronLocalModelHost()
-                                ? AppMsg.RequestedOpenLocalModelsSettings()
-                                : AppMsg.RequestedOpenSettings(),
-                            RequestedDownloadLocal: ({ modelId }) =>
-                              AppMsg.ModelPickerRequestedDownloadLocal(
-                                modelId ? { modelId } : {}
-                              )
-                          }
-                        }),
-                        !isElectronLocalModelHost()
-                          ? renderMobileTargetChip(h, model.env, isBusy)
-                          : null
-                      )
-
                     {
                       const oaModels: Array<OAModelOption> = buildAppModelPickerOptions(model).map(
                         (opt) => {
@@ -844,19 +866,13 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         model.dictation.status === "dictating" ||
                         model.dictation.status === "transcribing" ||
                         model.dictation.status === "downloading"
+                      const voiceLive =
+                        model.voice.status === "connected" || model.voice.status === "connecting"
                       const oaVoiceState = localDictating
                         ? ("dictating" as const)
                         : model.dictation.status === "error"
                           ? ("error" as const)
-                          : model.voice.status === "error"
-                            ? ("error" as const)
-                            : model.voice.status === "connected"
-                              ? model.voice.activity === "speaking"
-                                ? ("speaking" as const)
-                                : model.voice.activity === "thinking"
-                                  ? ("thinking" as const)
-                                  : ("listening" as const)
-                              : ("off" as const)
+                          : ("off" as const)
                       const composerVoicePartial =
                         model.dictation.status === "downloading"
                           ? `Downloading Cohere Transcribe 2 (${model.dictation.downloadPercent ?? 0}%)…`
@@ -867,9 +883,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               : model.dictation.partial
 
                       return h.div.class("oa-app-form").children(
-                        !isElectronLocalModelHost()
-                          ? renderMobileOfflineTargetNotice(h, model.env)
-                          : null,
+                        renderInlineVoiceBar(h, model),
                         model.attachmentError !== null
                           ? h.div
                               .key("app-att-error")
@@ -918,6 +932,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             compactNotch: false,
                             showContextStrip: false,
                             showModelPicker: false,
+                            allowFolderAttach: isElectronLocalModelHost(),
                             sendDisabled: localCloudBlocked,
                             ...(isAppModelTextOnly(model.selectedModel, model.localModel)
                               ? {
@@ -959,12 +974,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               ? { tbenchTasks: model.tbenchTasks }
                               : {}),
                             voiceState: oaVoiceState,
-                            voiceDuplexActive: model.voice.status === "connected",
+                            voiceDuplexActive: voiceLive,
                             voiceLevel: localDictating
                               ? model.dictation.level
                               : Math.max(model.voice.inputLevel, model.voice.outputLevel),
                             voicePartial: composerVoicePartial,
-                            voiceError: model.dictation.error ?? model.voice.error
+                            voiceError: model.dictation.error
                           },
                           onEmit: {
                             Submitted: ({
@@ -1010,7 +1025,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             SavedQueuedEdit: ({ id, prompt }) =>
                               AppMsg.SavedQueuedEdit({ id, text: prompt }),
                             ExecutedSlashCommand: ({ command, args }) => {
-                              if (command === "model") return AppMsg.OpenedModelPicker()
+                              if (command === "model") {
+                                return isElectronLocalModelHost()
+                                  ? AppMsg.RequestedOpenLocalModelsSettings()
+                                  : AppMsg.RequestedOpenSettings()
+                              }
                               if (command === "clear") return AppMsg.StartedNewConversation()
                               if (command === "settings") {
                                 return AppMsg.SubmittedRichComposer({
@@ -1042,40 +1061,21 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             },
                             UpdatedStashEntries: () => undefined,
                             RequestedOpenEnvironments: () =>
-                              isLocalOnly
+                              isElectronLocalModelHost()
                                 ? AppMsg.RequestedPickCwd()
                                 : AppMsg.EnvOpenedEnvironments(),
                             RequestedIngestUrl: () => undefined,
-                            ToggledDictation: () => AppMsg.LocalDictationToggled(),
+                            ToggledDictation: () =>
+                              localDictating
+                                ? AppMsg.LocalDictationStopped()
+                                : AppMsg.ToggledVoiceView(),
                             ToggledLiveVoice: () => AppMsg.ToggledVoiceView(),
                             StoppedVoice: () =>
                               localDictating
                                 ? AppMsg.LocalDictationStopped()
-                                : AppMsg.ToggledVoiceView()
+                                : AppMsg.VoiceDisconnectRequested()
                           }
-                        }),
-                        contextStrip,
-                        !isElectronLocalModelHost()
-                          ? renderMobileTargetSheet(h, model.env)
-                          : null,
-                        !isElectronLocalModelHost()
-                          ? renderMobileTargetHandoffSheet(h, model.env)
-                          : null,
-                        !isElectronLocalModelHost()
-                          ? renderMobilePairingSheet(h, model.env, {
-                              onClose: () => AppMsg.EnvClosedPairSheet(),
-                              onChangeMode: (mode) => AppMsg.EnvPairDraftChanged({ field: "mode", value: mode }),
-                              onChangeCode: (value) => AppMsg.EnvPairDraftChanged({ field: "code", value }),
-                              onSubmitCode: () => AppMsg.EnvSubmittedPairCode(),
-                              onChangeLocalOrigin: (value) => AppMsg.EnvPairDraftChanged({ field: "origin", value }),
-                              onChangeLocalToken: (value) => AppMsg.EnvPairDraftChanged({ field: "token", value }),
-                              onSubmitLocalPair: () => AppMsg.EnvSubmittedLocalPair(),
-                              onClearLocalPair: () => AppMsg.EnvClearedLocalPair(),
-                              ...(isMobileHost()
-                                ? { onScanQr: () => AppMsg.EnvRequestedScanPairQr() }
-                                : {})
-                            })
-                          : null
+                        })
                       )
                     }
                   })()

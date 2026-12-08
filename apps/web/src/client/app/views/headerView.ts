@@ -33,8 +33,6 @@ export const appHeaderTitle = (model: AppModel): string => {
         model.tp.projects.find((project) => project.id === model.tp.activeProjectId)?.name ??
         "Project"
       )
-    case "voice":
-      return "Voice"
     case "swarm":
       return "Swarm"
   }
@@ -53,8 +51,8 @@ export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionIte
     ...appDocsHeaderMenuItems(model),
     {
       value: "voice",
-      label: model.activeView === "voice" ? "Close voice" : "Voice",
-      icon: "mic",
+      label: voiceLive ? "End voice" : "Voice",
+      icon: "audio-lines",
       ...(voiceLive ? { checked: true } : {}),
       testId: "app-header-voice-btn"
     },
@@ -129,7 +127,7 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
     },
     title: appHeaderTitle(model),
     titleTestId: "app-header-title",
-    ...(voiceLive && model.activeView !== "voice"
+    ...(voiceLive
       ? { ring: { state: "active" as const, label: "Voice live", testId: "app-voice-mini-pill" } }
       : model.activeView === "chat" && isBusy
         ? { ring: { state: "working" as const, label: "Working" } }

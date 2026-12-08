@@ -57,7 +57,6 @@ export const AppWorkspaceView = Schema.Literals([
   "teams",
   "projects",
   "project",
-  "voice",
   "swarm",
   "docs"
 ])

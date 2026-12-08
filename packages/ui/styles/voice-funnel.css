@@ -346,32 +346,6 @@
   white-space: nowrap;
 }
 
-.oa-voice-mini-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 2px 4px 2px 6px;
-  border-radius: 9999px;
-  border: 1px solid var(--color-accent, var(--color-border));
-  background-color: var(--color-surface-elevated, var(--color-surface));
-  -webkit-app-region: no-drag;
-  app-region: no-drag;
-}
-
-.oa-voice-mini-pill-main {
-  font-size: var(--text-micro);
-  font-weight: 500;
-}
-
-.oa-voice-mini-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 9999px;
-  background-color: var(--color-success, var(--color-accent));
-  display: inline-block;
-  flex: 0 0 auto;
-}
-
 /* ── Sarah Quantum Risk Assessment & Lead-Gen Funnel (/sarah) ──
  * Architectural monochrome palette & zero-radius framing borrowed directly from
  * openagents.com/site/index.html. Colours come from the Darklit tokens.

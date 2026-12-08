@@ -392,7 +392,7 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
     }).pipe(Effect.provide(makePolishAppLayer()))
   )
 
-  it.effect("declutters OAComposer inside row and moves Environment, Handoff & Permissions to quiet sub-bar + model popover footer", () =>
+  it.effect("slims OAComposer to strictly 4 controls (+, input, voice, send) with zero permanent subbar or popover chrome (#14573)", () =>
     Effect.gen(function*() {
       const play = yield* HtmlPlay.make(OAComposer, {
         sessionId: "sess_composer_declutter",
@@ -407,26 +407,19 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
       })
       yield* TestClock.adjust("20 millis")
 
-      // Sub-bar exists below the composer card and hosts Environment, Target Handoff & Permissions
-      yield* play.expect(Locator.testId("oa-composer-subbar")).toExist()
-      yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
-      yield* play.expect(Locator.testId("oa-handoff-target-trigger")).toExist()
-      yield* play.expect(Locator.testId("oa-permissions-trigger")).toExist()
-      yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
+      // Strictly 4 controls exist: + attach, text input, voice toggle, send button
       yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
+      yield* play.expect(Locator.testId("oa-composer-textarea")).toExist()
+      yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
+      yield* play.expect(Locator.testId("oa-send-btn")).toExist()
 
-      const subbarNode = play.root.get(Locator.testId("oa-composer-subbar"))
-      expect(hasDescendantTestId(subbarNode, "environment-picker-btn")).toBe(true)
-      expect(hasDescendantTestId(subbarNode, "oa-handoff-target-trigger")).toBe(true)
-      expect(hasDescendantTestId(subbarNode, "oa-permissions-trigger")).toBe(true)
-
-      // Model/Effort popover includes tucked Permissions quick selector in footer
-      yield* play.click(Locator.testId("oa-model-picker-trigger"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("oa-model-popover-permissions")).toExist()
-      yield* play.click(Locator.testId("oa-model-popover-perm-plan"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("oa-permissions-trigger")).toHaveText("Plan mode")
+      // Zero permanent context subbar, model picker, handoff, permissions, or more tray chrome
+      yield* play.expect(Locator.testId("oa-composer-subbar")).toBeAbsent()
+      yield* play.expect(Locator.testId("environment-picker-btn")).toBeAbsent()
+      yield* play.expect(Locator.testId("oa-handoff-target-trigger")).toBeAbsent()
+      yield* play.expect(Locator.testId("oa-permissions-trigger")).toBeAbsent()
+      yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
+      yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
     }).pipe(Effect.provide(TestHost.layer()))
   )
 

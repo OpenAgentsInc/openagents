@@ -40,7 +40,7 @@ const mountHydratedApp = (route: AppRoute, signedIn = true) =>
   })
 
 describe("ScreenControlInventory: every control on screen is in docs/design/screens/*.md", () => {
-  it("parses all 12 screen inventory files with non-empty entries and ignores Findings sections", () => {
+  it("parses all 11 screen inventory files with non-empty entries and ignores Findings sections", () => {
     const names = [
       "header",
       "sidebar",
@@ -51,7 +51,6 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       "settings",
       "credits",
       "profile",
-      "model-picker",
       "home",
       "login"
     ]
@@ -239,7 +238,7 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
     }).pipe(Effect.provide(makeScreenTestLayer({ url: "/settings/usage" })))
   )
 
-  it.effect("matches inventory on opened profile menu and model picker popovers", () =>
+  it.effect("matches inventory on opened profile menu popover", () =>
     Effect.gen(function* () {
       yield* verifyMountedScreenInventory({
         screen: "profile-menu",
@@ -265,21 +264,6 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
             yield* TestHost.settle
             yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
             return play.root
-          })
-      })
-
-      yield* verifyMountedScreenInventory({
-        screen: "model-picker",
-        inventories: ["model-picker"],
-        withinSubtreeTestId: "oa-model-picker-popover",
-        mount: () =>
-          Effect.gen(function* () {
-            const root = yield* mountHydratedApp(
-              AppRoute.Conversation({ params: { id: SCREEN_TEST_CONVERSATIONS[1]!.id } })
-            )
-            Locator.fire(root.get(Locator.testId("oa-model-picker-trigger")), "click")
-            yield* TestHost.settle
-            return root
           })
       })
     }).pipe(

@@ -8,11 +8,9 @@ Inherits `sidebar.md` and `header.md`.
 |---|---|---|---|
 | Composer input | `composer-input` | Edits message prompt | Bottom composer bar |
 | Attach file | `oa-attach-btn` | Attaches image or file (optional) | Composer leading icon |
-| Voice dictation | `oa-composer-voice` | Starts or stops voice dictation | Composer trailing actions |
-| Composer options | `oa-composer-more-btn` | Opens permissions / runtime tray (optional) | Composer trailing actions |
+| Voice dictation | `oa-composer-voice` | Starts or stops inline voice | Composer trailing actions |
 | Send message | `oa-send-btn` | Submits prompt (optional) | Composer far right |
 | Stop run | `composer-stop` | Stops active turn (optional) | Composer far right |
-| Model picker trigger | `oa-model-picker-trigger` | Opens Model & Effort popover | Below composer, bottom left |
 | Environment settings | `right-sidebar-env-settings-btn` | Opens `/environments` (optional) | ChatInfoSidebar, Scope section |
 | Session project | `right-sidebar-project-btn` | Opens session's project workspace (optional) | ChatInfoSidebar, Scope section |
 | Active work item | `chat-info-work-open-*` | Opens sub-chat or expands job output inline (optional) | ChatInfoSidebar, Active Work section |

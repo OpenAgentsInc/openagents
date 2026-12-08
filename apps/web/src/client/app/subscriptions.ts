@@ -23,7 +23,7 @@ import {
   parseAppProjectItem,
   parseAppProjectWorkspace
 } from "../pages/appProjectData.ts"
-import { bareVoiceRuntime } from "../components/AppVoiceScreen.ts"
+import { bareVoiceRuntime } from "../services/AppVoiceRuntime.ts"
 import {
   mapDictationIdeEventToMsg,
   parseDictationStatusPayload,

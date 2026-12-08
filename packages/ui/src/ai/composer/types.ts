@@ -495,6 +495,8 @@ export const OAComposerProps = Schema.Struct({
   sendDisabled: Schema.optional(Schema.Boolean),
   /** Why attaching is off, in one line: the model takes text only. Unset when attaching works. */
   attachDisabledReason: Schema.optional(Schema.String),
+  /** When true (e.g. Desktop), `+` attach offers both file attach and choosing a working folder. */
+  allowFolderAttach: Schema.optional(Schema.Boolean),
   /** `false` when the host shows its own model picker beside the tray. Defaults to `true`. */
   showModelPicker: Schema.optional(Schema.Boolean),
   running: Schema.optional(Schema.Boolean),

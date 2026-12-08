@@ -42,7 +42,6 @@ import {
 } from "@openagentsinc/ui/composer"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { ErrorBanner } from "@openagentsinc/ui/ai"
-import { SplitRoutingBar } from "./SplitRoutingBar.ts"
 import {
   CommandAck,
   EditQueuedTurnCommand,
@@ -175,6 +174,7 @@ export const ComposerProps = Schema.Struct({
   workspaceMode: Schema.optional(WorkspaceModeKind),
   customModels: Schema.optional(Schema.Array(OAModelOptionSchema)),
   showContextStrip: Schema.optional(Schema.Boolean),
+  allowFolderAttach: Schema.optional(Schema.Boolean),
   contextBranchLabel: Schema.optional(Schema.String),
   voiceState: Schema.optional(OAVoiceState),
   voiceDuplexActive: Schema.optional(Schema.Boolean),
@@ -760,14 +760,6 @@ export const Composer = Html.component({
             )
           : null,
 
-        SplitRoutingBar(h, {
-          key: "chat-split-routing-bar",
-          props: {
-            sessionId: props.sessionId,
-            selectedModel: selectedModelId
-          }
-        }),
-
         OAComposer(h, {
           key: "chat-oa-composer",
           props: {
@@ -804,7 +796,8 @@ export const Composer = Html.component({
               ? { initialStashEntries: [...props.initialStashEntries] }
               : {}),
             controlSize: "sm",
-            showContextStrip: Boolean(props.showContextStrip),
+            showContextStrip: false,
+            ...(props.allowFolderAttach ? { allowFolderAttach: true } : {}),
             running: props.running,
             submitting: model.submitting,
             autoFocus: !props.isMobile,

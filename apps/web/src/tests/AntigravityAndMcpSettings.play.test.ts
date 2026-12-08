@@ -291,10 +291,9 @@ describe("Google Antigravity & Centralized MCP Settings UI (HtmlPlay, #14345)", 
             yield* TestClock.adjust("20 millis")
             yield* TestHost.settle
 
-            // Open Settings pane
-            yield* play.click(Locator.testId("app-model-trigger"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("model-picker-manage-btn"))
+            // Open Settings pane via /model slash command
+            yield* play.type(Locator.testId("app-input"), "/model")
+            yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
 
             yield* play.expect(Locator.testId("app-settings-antigravity")).toExist()

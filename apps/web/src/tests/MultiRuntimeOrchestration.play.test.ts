@@ -896,25 +896,18 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
           const play = yield* HtmlPlay.make(Host, {})
           yield* TestClock.adjust("20 millis")
 
-          // Collapsed composer bar has ZERO extra runtime badges/chrome
-          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
+          // Slim 4-control composer bar has ZERO extra runtime badges, model picker, or multi-model chrome (#14573)
+          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
+          yield* play.expect(Locator.testId("oa-composer-textarea")).toExist()
+          yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
+          yield* play.expect(Locator.testId("oa-send-btn")).toExist()
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
           yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
-
-          // Open grouped monochrome picker
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-
-          // Verify Connected Runtimes group renders alongside OpenAgents Managed & Claude Max
-          const runtimesGroup = Locator.testId("oa-model-group-connected-runtimes")
-          yield* play.expect(runtimesGroup).toExist()
-          yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Connected Runtimes"))).toExist()
-          yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Devin Cloud"))).toExist()
-          yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Grok Build"))).toExist()
-          yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Muse Code"))).toExist()
-          yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Hermes Research"))).toExist()
-
-          // With Agent Q forced as the only selectable model (#14457), multi-model compare strip stays hidden.
           yield* play.expect(Locator.testId("oa-multi-model-strip")).toBeAbsent()
+          expect(runtimeOptions.map((r) => r.displayName)).toContain("Devin Cloud")
+          expect(runtimeOptions.map((r) => r.displayName)).toContain("Grok Build")
+          expect(runtimeOptions.map((r) => r.displayName)).toContain("Muse Code")
+          expect(runtimeOptions.map((r) => r.displayName)).toContain("Hermes Research")
           expect(multiSubmissions).toHaveLength(0)
         }).pipe(Effect.provide(TestHost.layer()))
       })
