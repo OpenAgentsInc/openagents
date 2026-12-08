@@ -356,7 +356,6 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
             teamDocTitle: "Architecture Spec"
           }
           return renderWorkspaceHeader(h as never, model, {
-            extendedUi: false,
             teamsProjectsUi: true,
             teamContextReady: false,
             activeTeamId: "team_1",

@@ -12,7 +12,6 @@ import type {
 } from "@openagentsinc/shared/teams-projects.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { SessionCommandsNoop } from "../../client/commands/SessionCommands.ts"
-import { BriefingsQueriesSsr } from "../../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../../client/queries/ConsumerAppQueries.ts"
 import { DesktopQueriesWeb } from "../../client/queries/DesktopQueries.ts"
@@ -23,7 +22,6 @@ import { PublicProjectQueriesSsr } from "../../client/queries/PublicProjectQueri
 import { RuntimeQueriesSsr } from "../../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../../client/queries/SessionStream.ts"
 import { SourceControlQueriesSsr } from "../../client/queries/SourceControlQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../../client/queries/SovereignIdentityQueries.ts"
 import {
   TeamDocQuery,
   TeamDocsListQuery,
@@ -53,7 +51,7 @@ import {
 } from "../../client/queries/WorkspaceQueries.ts"
 import { PlatformCapabilitiesQuery } from "../../client/services/PlatformCapabilities.ts"
 
-const NOW_MS = 1_796_700_000_000
+const NOW_MS = Date.now()
 
 export const SCREEN_TEST_TEAM: TeamSummary = {
   id: "team_northstar",
@@ -540,8 +538,6 @@ export const makeScreenTestLayer = (opts: {
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
     ConsumerAppsQueriesSsr,
-    BriefingsQueriesSsr,
-    SovereignIdentityQueriesSsr,
     MobilePushQueriesSsr,
     SourceControlQueriesSsr,
     PublicProjectQueriesSsr,

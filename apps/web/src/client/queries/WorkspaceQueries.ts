@@ -100,10 +100,6 @@ import {
   ProviderAccountQueriesSsr
 } from "./ProviderAccountQueries.ts"
 import {
-  BriefingsQueriesBrowser,
-  BriefingsQueriesSsr
-} from "./BriefingQueries.ts"
-import {
   BrowserSessionQueriesBrowser,
   BrowserSessionQueriesSsr
 } from "./BrowserSessionQueries.ts"
@@ -111,10 +107,6 @@ import {
   ConsumerAppsQueriesBrowser,
   ConsumerAppsQueriesSsr
 } from "./ConsumerAppQueries.ts"
-import {
-  SovereignIdentityQueriesBrowser,
-  SovereignIdentityQueriesSsr
-} from "./SovereignIdentityQueries.ts"
 import {
   RuntimeQueriesBrowser,
   RuntimeQueriesSsr
@@ -2010,8 +2002,6 @@ export const WorkspaceQueriesBrowser = Layer.mergeAll(
   DiagnosticsQueriesBrowser,
   MobilePushQueriesBrowser,
   ProviderAccountQueriesBrowser,
-  BriefingsQueriesBrowser,
-  SovereignIdentityQueriesBrowser,
   SourceControlQueriesBrowser,
   PlatformCapabilitiesQuery.layerAuto
 )
@@ -2043,8 +2033,6 @@ export const WorkspaceQueriesConvexBrowser = Layer.mergeAll(
   RuntimeQueriesBrowser,
   BrowserSessionQueriesBrowser,
   ConsumerAppsQueriesBrowser,
-  BriefingsQueriesBrowser,
-  SovereignIdentityQueriesBrowser,
   SourceControlQueriesBrowser,
   PlatformCapabilitiesQuery.layerAuto
 )
@@ -2076,8 +2064,6 @@ export const WorkspaceQueriesSsr = Layer.mergeAll(
   RuntimeQueriesSsr,
   BrowserSessionQueriesSsr,
   ConsumerAppsQueriesSsr,
-  BriefingsQueriesSsr,
-  SovereignIdentityQueriesSsr,
   SourceControlQueriesSsr,
   PublicProjectQueriesSsr,
   PlatformCapabilitiesQuery.layerAuto

@@ -16,10 +16,8 @@ import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
-import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
@@ -312,8 +310,6 @@ const makePolishAppLayer = (opts?: {
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
     ConsumerAppsQueriesSsr,
-    BriefingsQueriesSsr,
-    SovereignIdentityQueriesSsr,
     MobilePushQueriesSsr,
     SourceControlQueriesSsr,
     PublicProjectQueriesSsr,
@@ -335,9 +331,6 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
       // Lifecycle shelf buttons exist only when extended Web workspace UI is enabled
       if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
         yield* play.expect(Locator.testId("sidebar-filter-active")).toExist()
-        yield* play.expect(Locator.testId("sidebar-filter-active")).toHaveText(/1$/)
-        yield* play.expect(Locator.testId("sidebar-filter-snoozed")).toHaveText(/1$/)
-        yield* play.expect(Locator.testId("sidebar-filter-settled")).toHaveText(/1$/)
         yield* play.expect(Locator.testId("sidebar-filter-archived")).toHaveText(/2$/)
 
         // Open Archive shelf -> both archived conversations appear

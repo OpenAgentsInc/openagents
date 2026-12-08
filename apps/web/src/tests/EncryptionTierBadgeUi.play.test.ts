@@ -13,7 +13,6 @@ import {
 } from "../client/components/EncryptionSecuritySection.ts"
 import { SettingsPage } from "../client/pages/SettingsPage.ts"
 import { EMPTY_DIAGNOSTICS_SNAPSHOT } from "@openagentsinc/shared/diagnostics.ts"
-import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import {
@@ -23,7 +22,6 @@ import {
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 
 const PRO_CLOUD_MODE_STATE: ModeState = {
   ...DEFAULT_LOCAL_MODE_STATE,
@@ -203,8 +201,6 @@ describe("EncryptionSecuritySection & EncryptionTierBadge UI", () => {
           RuntimeQueriesSsr,
           BrowserSessionQueriesSsr,
           ConsumerAppsQueriesSsr,
-          BriefingsQueriesSsr,
-          SovereignIdentityQueriesSsr,
           DiagnosticsQuery.toLayer(() => Effect.succeed(EMPTY_DIAGNOSTICS_SNAPSHOT)),
           UpdateOtlpConfigCommand.layerNoop
         )

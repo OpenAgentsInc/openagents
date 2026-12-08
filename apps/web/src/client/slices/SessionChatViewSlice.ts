@@ -1,4 +1,3 @@
-import { AsyncResult } from "effect/reactivity"
 import { inferWorkspaceMode } from "@openagentsinc/shared/briefings.ts"
 import type { ComposerMentionFile, ComposerMentionPr, ComposerMentionThread, PromptHistoryEntry } from "@openagentsinc/shared/composer.ts"
 import type { EnvironmentRepo, SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
@@ -13,7 +12,7 @@ import { ErrorBanner, OfflineOutboxIndicator, renderEmptyHero, renderTodosPanel,
 import { SuggestionStack } from "@openagentsinc/ui"
 import type { OAComposerRuntimeOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Button, EmptyMessage, LoadingIndicator, MoreMenu, Select } from "@openagentsinc/ui/primitives"
+import { Button, LoadingIndicator, MoreMenu } from "@openagentsinc/ui/primitives"
 import { ComposerStatusBanner } from "@openagentsinc/ui/workbench"
 import { resolveTheme } from "@openagentsinc/ui/tokens"
 import { generateFallbackPromptSuggestions } from "../../acp/normalizer.ts"
@@ -25,7 +24,6 @@ import {
 } from "../components/ThreadRightSidebar.ts"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
 import { AppMessage, type AppModel, type AppViewH, type DesktopHostSelectSummary } from "./AppTypes.ts"
-import { orderThreadsForDirectJump } from "./KeybindingAndMruSlice.ts"
 import {
   activeThreadView,
   renderThreadViewDock,
@@ -699,155 +697,10 @@ export const renderActiveSessionChatMain = (
       })
     : null
 
-  const primaryWithDetailsSidebar = h.div
+  return h.div
     .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
     .children(
       primaryMain,
       threadViewColumn ? threadViewPane : rightSidebarNode
-    )
-
-  if (model.splitThreadId === null) {
-    return primaryWithDetailsSidebar
-  }
-
-  const splitThreadId = model.splitThreadId
-  const splitRes = h.queries.splitSession
-  const splitSnapshot = AsyncResult.isSuccess(splitRes) ? splitRes.value : null
-  const splitMessages = splitSnapshot?.messages ?? []
-  const mentionConvsRes = h.queries.mentionConversations
-  const allVisibleConvs =
-    AsyncResult.isSuccess(mentionConvsRes) &&
-    Array.isArray(mentionConvsRes.value?.conversations)
-      ? orderThreadsForDirectJump(mentionConvsRes.value.conversations)
-      : []
-  const splitCandidates = allVisibleConvs.filter((c) => c.id !== model.sessionId)
-  const splitSelectItems = [
-    ...splitCandidates.map((c) => ({
-      value: c.id,
-      label: c.title && c.title.trim().length > 0 ? c.title.trim() : `Thread ${c.id.slice(0, 8)}`
-    })),
-    ...(!splitCandidates.some((c) => c.id === splitThreadId)
-      ? [
-          {
-            value: splitThreadId,
-            label:
-              splitSnapshot?.title && splitSnapshot.title.trim().length > 0
-                ? splitSnapshot.title.trim()
-                : `Thread ${splitThreadId.slice(0, 8)}`
-          }
-        ]
-      : [])
-  ]
-
-  return h.div
-    .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
-    .attrs({ "data-testid": "split-thread-layout" })
-    .children(
-      primaryMain,
-      h.section
-        .class(
-          "flex w-1/2 min-w-[340px] max-w-[50%] flex-col min-h-0 border-l border-subtle bg-surface overflow-hidden"
-        )
-        .attrs({
-          "aria-label": "Split-thread compare pane",
-          "data-testid": "split-thread-pane",
-          "data-split-thread-id": splitThreadId
-        })
-        .children(
-          h.div
-            .class(
-              "flex h-10 shrink-0 items-center justify-between gap-2 border-b border-subtle bg-surface px-3"
-            )
-            .children(
-              h.div.class("flex items-center gap-2 min-w-0 flex-1").children(
-                Icon(h, {
-                  name: "columns",
-                  size: 14,
-                  className: "shrink-0 text-tertiary"
-                }),
-                Select(h, {
-                  key: `split-select-${splitThreadId}`,
-                  props: {
-                    value: splitThreadId,
-                    items: splitSelectItems,
-                    size: "xs",
-                    variant: "ghost",
-                    ariaLabel: "Select thread to compare",
-                    testId: "split-thread-select",
-                    className: "min-w-0 max-w-[260px]"
-                  },
-                  onEmit: {
-                    Picked: ({ value }) => AppMessage.SelectedSplitThread({ threadId: value })
-                  }
-                })
-              ),
-              h.div.class("flex items-center gap-1 shrink-0").children(
-                Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  uniform: true,
-                  attrs: {
-                    "aria-label": "Swap primary and compare threads",
-                    title: "Swap threads",
-                    "data-testid": "split-thread-swap-btn"
-                  },
-                  onClick: AppMessage.SwappedSplitThreads(),
-                  children: Icon(h, { name: "rotate-cw", size: 14 })
-                }),
-                Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  uniform: true,
-                  attrs: {
-                    "aria-label": "Close split-thread compare",
-                    title: "Close compare pane",
-                    "data-testid": "split-thread-close-btn"
-                  },
-                  onClick: AppMessage.ClosedSplitThread(),
-                  children: Icon(h, { name: "x", size: 14 })
-                })
-              )
-            ),
-          h.div
-            .class("flex flex-1 min-h-0 flex-col gap-3 overflow-y-auto px-4 py-4")
-            .attrs({ "data-testid": "split-thread-messages" })
-            .children(
-              AsyncResult.isInitial(splitRes)
-                ? h.div
-                    .class("flex flex-1 items-center justify-center p-6")
-                    .children(LoadingIndicator(h, { size: 15, label: "Loading compare thread" }))
-                : splitMessages.length === 0
-                  ? h.div
-                      .class("flex flex-1 items-center justify-center p-6")
-                      .children(
-                        EmptyMessage(h, {
-                          icon: "message-square",
-                          title: "No messages yet",
-                          description: "Messages in the compared thread appear live here."
-                        })
-                      )
-                  : splitMessages.map((msg, idx) =>
-                      h.div
-                        .key(`split-msg-${msg.id || idx}`)
-                        .class(
-                          msg.role === "user"
-                            ? "ml-auto max-w-[85%] rounded-lg border border-default bg-surface-secondary px-3 py-2 text-xs text-primary whitespace-pre-wrap"
-                            : "max-w-full rounded-lg border border-subtle bg-surface px-3 py-2 text-xs text-primary whitespace-pre-wrap"
-                        )
-                        .attrs({
-                          "data-testid": `split-thread-message-${idx + 1}`,
-                          "data-role": msg.role
-                        })
-                        .children(
-                          h.div
-                            .class("mb-1 text-xs font-medium text-tertiary")
-                            .children(msg.role === "user" ? "You" : "Assistant"),
-                          h.div.class("leading-relaxed").children(msg.text)
-                        )
-                    )
-            )
-        )
     )
 }

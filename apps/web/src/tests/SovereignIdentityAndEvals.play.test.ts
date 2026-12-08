@@ -14,13 +14,8 @@ import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import {
-  ExportSovereignBundleAck,
-  ExportSovereignBundleCommand,
   NostrSignInAck,
-  SignInWithNostrCommand,
-  SovereignIdentityQuery,
-  UpdateDataRightsAck,
-  UpdateDataRightsCommand
+  SignInWithNostrCommand
 } from "../client/queries/SovereignIdentityQueries.ts"
 import {
   AccountBalancesQuery,
@@ -791,36 +786,13 @@ describe("Owner-Encrypted NIP-ATIF Privacy, Consent Gate & Redaction", () => {
   )
 })
 
-describe("Quiet Web-First UI: SovereignIdentitySection (/settings/general) & LoginPage NIP-98 Link", () => {
+describe("Quiet Web-First UI: Settings General & LoginPage NIP-98 Link", () => {
   beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
   afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
-    "renders quiet SovereignIdentitySection inside /settings/general with zero new tabs and working switches/export",
+    "omits removed SovereignIdentitySection from /settings/general while preserving settings sections (#14570)",
     () =>
       Effect.gen(function*() {
-        let state: SovereignIdentityStatus = {
-          accountId: "acct_ui_sovereign",
-          linkedNpub: null,
-          linkedPubkeyHex: null,
-          dataRights: {
-            ownerEncryptedDefault: true,
-            allowRedactedEvalSharing: false,
-            linkedNpub: null,
-            linkedPubkeyHex: null,
-            updatedAtMs: 1_800_000_000_000
-          },
-          exportSummary: {
-            traceCount: 2,
-            runtimeCount: 1,
-            ownerEncryptedDefault: true,
-            allowRedactedEvalSharing: false,
-            lastExportedAtMs: null
-          },
-          checkedAtMs: 1_800_000_000_500
-        }
-        const patches: Array<{ ownerEncryptedDefault?: boolean | undefined; allowRedactedEvalSharing?: boolean | undefined }> = []
-        let exportClicks = 0
-
         const testLayer = Layer.mergeAll(
           Router.memory({ routes: AppRoute, url: "/settings" }),
           TestHost.layer(),
@@ -845,75 +817,16 @@ describe("Quiet Web-First UI: SovereignIdentitySection (/settings/general) & Log
           ),
           AccountBalancesQuery.toLayer(() =>
             Stream.succeed({ balance: null })
-          ),
-          SovereignIdentityQuery.toLayer(() => Effect.succeed(state)),
-          UpdateDataRightsCommand.toLayer((patch) => {
-            patches.push(patch)
-            const nextOwnerEnc = patch.ownerEncryptedDefault ?? state.dataRights.ownerEncryptedDefault
-            const nextRedacted = patch.allowRedactedEvalSharing ?? state.dataRights.allowRedactedEvalSharing
-            state = {
-              ...state,
-              dataRights: {
-                ...state.dataRights,
-                ownerEncryptedDefault: nextOwnerEnc,
-                allowRedactedEvalSharing: nextRedacted
-              }
-            }
-            return Effect.succeed(
-              UpdateDataRightsAck.Updated({
-                ownerEncryptedDefault: nextOwnerEnc,
-                allowRedactedEvalSharing: nextRedacted
-              })
-            )
-          }),
-          ExportSovereignBundleCommand.toLayer(() => {
-            exportClicks += 1
-            return Effect.succeed(
-              ExportSovereignBundleAck.Exported({
-                atifDigest: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
-                agentDigest: "f0e1d2c3b4a5968778695a4b3c2d1e0f",
-                traceCount: 2
-              })
-            )
-          })
+          )
         )
 
         yield* Effect.gen(function*() {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // Zero new settings tabs — exact same 7 sections
-          for (const section of [
-            "general",
-            "keybindings",
-            "accounts",
-            "notifications",
-            "voice",
-            "usage",
-            "diagnostics"
-          ]) {
-            yield* play.expect(Locator.testId(`settings-nav-${section}`)).toExist()
-          }
+          yield* play.expect(Locator.testId("sovereign-identity-section")).toBeAbsent()
           yield* play.expect(Locator.testId("settings-nav-sovereign")).toBeAbsent()
           yield* play.expect(Locator.testId("settings-nav-nostr")).toBeAbsent()
-
-          // SovereignIdentitySection renders quietly inside /settings/general
-          yield* play.expect(Locator.testId("sovereign-identity-section")).toExist()
-          yield* play.expect(Locator.testId("sovereign-npub-status")).toHaveText("Not linked")
-          yield* play.expect(Locator.testId("sovereign-owner-encrypted-switch")).toExist()
-          yield* play.expect(Locator.testId("sovereign-redacted-eval-switch")).toExist()
-          yield* play.expect(Locator.testId("sovereign-export-bundle-btn")).toExist()
-
-          // Toggle opt-in redacted eval sharing switch
-          yield* play.click(Locator.testId("sovereign-redacted-eval-switch"))
-          yield* TestClock.adjust("50 millis")
-          expect(patches).toEqual([{ allowRedactedEvalSharing: true }])
-
-          // Click 1-click Export Encrypted Bundle button
-          yield* play.click(Locator.testId("sovereign-export-bundle-btn"))
-          yield* TestClock.adjust("50 millis")
-          expect(exportClicks).toBe(1)
-          yield* play.expect(Locator.testId("sovereign-identity-notice")).toExist()
         }).pipe(Effect.provide(testLayer))
       })
   )

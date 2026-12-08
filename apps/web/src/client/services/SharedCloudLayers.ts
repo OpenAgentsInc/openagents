@@ -66,10 +66,6 @@ import {
   WorkflowCommandsBrowser
 } from "../commands/SessionCommands.ts"
 import {
-  BriefingCommandsBrowser,
-  BriefingsQueriesBrowser
-} from "../queries/BriefingQueries.ts"
-import {
   BrowserSessionCommandsBrowser,
   BrowserSessionQueriesBrowser
 } from "../queries/BrowserSessionQueries.ts"
@@ -94,10 +90,7 @@ import {
   ProviderAccountQueriesDesktopConvex
 } from "../queries/ProviderAccountQueries.ts"
 import { RuntimeQueriesBrowser } from "../queries/RuntimeQueries.ts"
-import {
-  SovereignIdentityCommandsBrowser,
-  SovereignIdentityQueriesBrowser
-} from "../queries/SovereignIdentityQueries.ts"
+import { SovereignIdentityCommandsBrowser } from "../queries/SovereignIdentityQueries.ts"
 import { SourceControlQueriesBrowser } from "../queries/SourceControlQueries.ts"
 import { SessionStream } from "../queries/SessionStream.ts"
 import {
@@ -176,8 +169,6 @@ export const makeSharedCloudQueriesLayer = (hooks?: SharedCloudQueryHooks) => {
     RuntimeQueriesBrowser,
     BrowserSessionQueriesBrowser,
     ConsumerAppsQueriesBrowser,
-    BriefingsQueriesBrowser,
-    SovereignIdentityQueriesBrowser,
     SourceControlQueriesBrowser,
     PublicProjectQueriesBrowser,
     PlatformCapabilitiesQuery.layerFromService
@@ -344,7 +335,6 @@ export const makeSharedCloudCommandsLayer = (hooks?: SharedCloudCommandHooks) =>
     RuntimeCommandsBrowser,
     BrowserSessionCommandsBrowser,
     ConsumerAppsCommandsBrowser,
-    BriefingCommandsBrowser,
     SovereignIdentityCommandsBrowser,
     // Mobile Push & Notification Preferences (3)
     MobilePushCommandsBrowser,

@@ -20,8 +20,6 @@ import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQuer
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
-import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
@@ -305,8 +303,6 @@ describe("Public Teams & Public Follow-Along Projects", () => {
           RuntimeQueriesSsr,
           BrowserSessionQueriesSsr,
           ConsumerAppsQueriesSsr,
-          BriefingsQueriesSsr,
-          SovereignIdentityQueriesSsr,
           MobilePushQueriesSsr,
           SourceControlQueriesSsr,
           PlatformCapabilitiesQuery.layerSsr,

@@ -6,7 +6,6 @@ import { document } from "virtual:effect/ui/document"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { TeamDocsQueriesSsr } from "../client/queries/TeamDocsQueries.ts"
-import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
@@ -21,7 +20,6 @@ import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQuer
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
@@ -663,8 +661,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
     ConsumerAppsQueriesSsr,
-    BriefingsQueriesSsr,
-    SovereignIdentityQueriesSsr,
     MobilePushQueriesSsr,
     SourceControlQueriesSsr,
     PublicGraphQuery.toLayer(

@@ -277,14 +277,6 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
       }
       return $.model
     }
-    if (command === "side" || command === "btw") {
-      const trimmed = args.trim()
-      return $.evolve({
-        btwOpen: true,
-        btwQuestion: trimmed,
-        btwError: ""
-      })
-    }
     if (command === "clear") {
       return $.run(
         Command.map(
@@ -654,7 +646,6 @@ const ForwardNavTargetCmd = Command.make(
 
 
 export interface WorkspaceHeaderViewContext {
-  readonly extendedUi: boolean
   readonly teamsProjectsUi: boolean
   readonly teamContextReady: boolean
   readonly activeTeamId: string | null
@@ -801,41 +792,7 @@ export const buildWorkspaceHeaderMenu = (
                   testId: "thread-view-split"
                 }
               ]
-            : []),
-          // The old details panel always offered this. The extended menu has its own.
-          ...(ctx.extendedUi
-            ? []
-            : [
-                {
-                  value: "btw",
-                  label: "Side question",
-                  icon: "message-square" as const,
-                  detail: "⌘⇧K",
-                  testId: "thread-view-side-chat"
-                }
-              ])
-        ]
-      : []),
-    ...(ctx.extendedUi && hasThread && (model.isUltrawide || model.splitThreadId !== null)
-      ? [
-          {
-            value: "split",
-            label: "Compare",
-            icon: "columns" as const,
-            ...(model.splitThreadId !== null ? { checked: true } : {}),
-            testId: "toggle-split-thread-btn"
-          }
-        ]
-      : []),
-    ...(ctx.extendedUi && ctx.onChatScreen && !model.isMobile
-      ? [
-          {
-            value: "btw",
-            label: "Side question",
-            icon: "message-square" as const,
-            detail: "⌘⇧K",
-            testId: "header-btw-btn"
-          }
+            : [])
         ]
       : []),
     {
@@ -896,10 +853,6 @@ const workspaceHeaderMenuTarget = (
       })
     case "view-split":
       return AppMessage.ToggledThreadViewSplit()
-    case "split":
-      return AppMessage.ToggledSplitThreadCompare()
-    case "btw":
-      return AppMessage.OpenedBtw()
     case "focus":
       return AppMessage.ToggledZenMode()
     default:

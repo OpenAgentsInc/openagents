@@ -9,10 +9,8 @@ import { HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
@@ -393,8 +391,6 @@ const makeAppPlayLayer = (url = "/chat/thread_alpha") =>
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
     ConsumerAppsQueriesSsr,
-    SovereignIdentityQueriesSsr,
-    BriefingsQueriesSsr,
     MobilePushQueriesSsr,
     SourceControlQueriesSsr,
     PublicProjectQueriesSsr,
@@ -557,11 +553,10 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
   )
 
   it.effect(
-    "renders ultrawide split-thread compare (>= 1600px) with zero extra collapsed chrome on narrow viewports",
+    "keeps split-thread compare chrome removed across standard and ultrawide viewports (#14570)",
     () =>
       Effect.gen(function*() {
         window.localStorage.clear()
-        // Standard viewport (< 1600px): ZERO extra split-compare chrome!
         setViewportWidth(1280)
         const play = yield* HtmlPlay.make(App, {
           route: AppRoute.Conversation({ params: { id: "thread_alpha" } })
@@ -570,33 +565,9 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
         yield* play.expect(Locator.testId("toggle-split-thread-btn")).toBeAbsent()
         yield* play.expect(Locator.testId("split-thread-pane")).toBeAbsent()
 
-        // Resize to ultrawide (>= 1600px) and open side-by-side split-thread compare via Command Palette
         setViewportWidth(1680)
         yield* TestClock.adjust("40 millis")
-        yield* play.press("k", { meta: true })
-        yield* TestClock.adjust("20 millis")
-        yield* play.click(Locator.testId("palette-item-toggle-split-compare"))
-        yield* TestClock.adjust("60 millis")
-        yield* play.expect(Locator.testId("split-thread-pane")).toExist()
-        yield* play
-          .expect(Locator.testId("split-thread-pane"))
-          .toHaveAttribute("data-split-thread-id", "thread_pinned")
-        yield* play.expect(Locator.testId("split-thread-select")).toExist()
-        yield* play.expect(Locator.testId("split-thread-message-1")).toExist()
-
-        // Swap primary (thread_alpha) and secondary (thread_pinned) threads
-        yield* play.click(Locator.testId("split-thread-swap-btn"))
-        yield* TestClock.adjust("60 millis")
-        yield* play
-          .expect(Locator.testId("split-thread-pane"))
-          .toHaveAttribute("data-split-thread-id", "thread_alpha")
-        yield* play
-          .expect(Locator.testId("workspace-header-title"))
-          .toHaveText("Pinned Architecture Spec")
-
-        // Close split-thread compare -> zero leftover split pane
-        yield* play.click(Locator.testId("split-thread-close-btn"))
-        yield* TestClock.adjust("30 millis")
+        yield* play.expect(Locator.testId("toggle-split-thread-btn")).toBeAbsent()
         yield* play.expect(Locator.testId("split-thread-pane")).toBeAbsent()
       }).pipe(Effect.provide(makeAppPlayLayer("/chat/thread_alpha")))
   )

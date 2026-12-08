@@ -48,8 +48,6 @@ const ALLOWED_NAV_PATHS = new Set([
   "/login",
   "/chat",
   "/projects",
-  "/pull-requests",
-  "/issues",
   "/environments",
   "/teams",
   "/settings"

@@ -4,7 +4,6 @@ import { Context, Effect, Layer, Queue, Schema, Stream } from "effect"
 import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { ModeStateSchema } from "@openagentsinc/shared/mode.ts"
-import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReaderAnnouncerLevel } from "@openagentsinc/shared/thread-hygiene.ts"
 import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type ProviderQuotaSnapshot, quotaToneForPct, UsageSummary } from "@openagentsinc/shared/usage.ts"
 import { normalizeCustomDictionary, parseCustomDictionaryInput } from "@openagentsinc/shared/voice.ts"
 import {
@@ -19,7 +18,6 @@ import {
   KeybindingOverrideEntry,
   KeybindingsEditor,
   renderVoiceSettingsPanel,
-  SettingsAdvanced,
   SettingsNote,
   SettingsRow,
   SettingsSection as SettingsSectionView,
@@ -33,8 +31,7 @@ import {
   GitHubRow,
   LinkRow,
   SETTINGS_SECTIONS,
-  type SettingsSectionEntry,
-  SettingsRowAction
+  type SettingsSectionEntry
 } from "../settings/settingsSections.ts"
 import { CommandAck, DisconnectGitHubCommand } from "../commands/SessionCommands.ts"
 import { ConnectedAccountsPanel } from "../components/ConnectedAccountsPanel.ts"
@@ -46,7 +43,6 @@ import { DiagnosticsSettingsPanel } from "../components/DiagnosticsSettingsPanel
 import { EncryptionSecuritySection } from "../components/EncryptionSecuritySection.ts"
 import { NotificationsSettingsPanel } from "../components/NotificationsSettingsPanel.ts"
 import { PersonalMemoryAndConsultHost } from "../components/PersonalMemoryAndConsultHost.ts"
-import { SovereignIdentitySection } from "../components/SovereignIdentitySection.ts"
 import { AccountBalanceSummary } from "../queries/WorkspaceQueries.ts"
 
 export const SettingsSection = Schema.Literals([
@@ -114,10 +110,7 @@ export const SettingsPageProps = Schema.Struct({
   voiceSilenceFiltering: Schema.optional(Schema.Boolean),
   voiceRemoveFillerWords: Schema.optional(Schema.Boolean),
   voiceCustomDictionary: Schema.optional(Schema.Array(Schema.String)),
-  activityLogMode: Schema.optional(ActivityLogDisplayMode),
   advancedProjectView: Schema.optional(Schema.Boolean),
-  autoSettleInactiveDays: Schema.optional(Schema.Number),
-  announcerLevel: Schema.optional(ScreenReaderAnnouncerLevel),
   keybindingOverrides: Schema.optional(Schema.Array(KeybindingOverrideEntry)),
   sidebarOpen: Schema.optional(Schema.Boolean),
   isDesktop: Schema.optional(Schema.Boolean),
@@ -153,11 +146,7 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   SubmittedNavSearch: {},
   SelectedSection: { section: SettingsSection },
   SelectedMode: { mode: Schema.String },
-  SelectedActivityLogMode: { mode: Schema.String },
   ToggledAdvancedProjectView: { enabled: Schema.Boolean },
-  SelectedAutoSettleDays: { days: Schema.String },
-  SelectedAnnouncerLevel: { level: Schema.String },
-  ClickedRunAutoSettle: {},
   UpdatedKeybindingOverride: { command: Schema.String, key: Schema.String },
   ResetKeybindingCommand: { command: Schema.String },
   ResetAllKeybindings: {},
@@ -203,11 +192,7 @@ type SettingsPageMessage = typeof SettingsPageMessage.Type
 export const SettingsPageEmit = UiSchema.TaggedEnum({
   SelectedSection: { section: SettingsSection },
   SelectedMode: { mode: SettingsExecutionMode },
-  ChangedActivityLogMode: { mode: ActivityLogDisplayMode },
   ChangedAdvancedProjectView: { enabled: Schema.Boolean },
-  ChangedAutoSettleDays: { days: Schema.Number },
-  ChangedAnnouncerLevel: { level: ScreenReaderAnnouncerLevel },
-  RequestedRunAutoSettle: {},
   UpdatedKeybindingOverride: { command: Schema.String, key: Schema.String },
   ResetKeybindingCommand: { command: Schema.String },
   ResetAllKeybindings: {},
@@ -1076,33 +1061,8 @@ export const SettingsPage = Html.component({
     SelectedMode: ($, { mode }) =>
       $.emit(SettingsPageEmit.SelectedMode({ mode: toExecutionMode(mode) })),
 
-    SelectedActivityLogMode: ($, { mode }) => {
-      const safe: ActivityLogDisplayMode =
-        mode === "hide_successful" || mode === "hide_all" || mode === "zen"
-          ? mode
-          : "show_all"
-      return $.emit(SettingsPageEmit.ChangedActivityLogMode({ mode: safe }))
-    },
-
     ToggledAdvancedProjectView: ($, { enabled }) =>
       $.emit(SettingsPageEmit.ChangedAdvancedProjectView({ enabled })),
-
-    SelectedAutoSettleDays: ($, { days }) => {
-      const parsed = Number.parseInt(days, 10)
-      if (!Number.isFinite(parsed) || parsed < 1) return $.model
-      return $.emit(SettingsPageEmit.ChangedAutoSettleDays({ days: parsed }))
-    },
-
-    SelectedAnnouncerLevel: ($, { level }) => {
-      const safe: ScreenReaderAnnouncerLevel =
-        level === "messages" || level === "everything" ? level : "status"
-      return $.emit(SettingsPageEmit.ChangedAnnouncerLevel({ level: safe }))
-    },
-
-    ClickedRunAutoSettle: ($) =>
-      $.evolve({ notice: "Auto-settle sweep requested for inactive threads." }).emit(
-        SettingsPageEmit.RequestedRunAutoSettle()
-      ),
 
     UpdatedKeybindingOverride: ($, { command, key }) =>
       $.evolve({ notice: `Updated shortcut for ${command}.` }).emit(
@@ -1387,83 +1347,6 @@ export const SettingsPage = Html.component({
                     SettingsPageMessage.ToggledAdvancedProjectView({ enabled })
                 })
               }),
-              extendedUi
-                ? SettingsRow(h, {
-                  key: "settings-row-activity",
-                  icon: "activity",
-                  label: "Activity log",
-                  hint: {
-                    id: "settings-hint-activity",
-                    sentence: "How much tool activity a thread shows. Zen hides the side panels."
-                  },
-                  control: SegmentedControl(h, {
-                    key: "settings-activity-log-mode",
-                    value: props.activityLogMode ?? "show_all",
-                    size: "sm",
-                    ariaLabel: "Activity log",
-                    testId: "settings-activity-log-mode",
-                    options: [
-                      { value: "show_all", label: "All" },
-                      { value: "hide_successful", label: "Errors" },
-                      { value: "hide_all", label: "None" },
-                      { value: "zen", label: "Zen" }
-                    ],
-                    onChange: (mode) => SettingsPageMessage.SelectedActivityLogMode({ mode })
-                  })
-                })
-                : null,
-              extendedUi
-                ? SettingsRow(h, {
-                  key: "settings-row-settle",
-                  icon: "archive",
-                  label: "Settle idle threads",
-                  hint: {
-                    id: "settings-hint-settle",
-                    name: "Settle",
-                    sentence: "Settle a thread after this many idle days, or when its pull request merges."
-                  },
-                  control: SegmentedControl(h, {
-                    key: "settings-auto-settle-days",
-                    value: String(
-                      props.autoSettleInactiveDays ?? AUTO_SETTLE_DEFAULT_INACTIVE_DAYS
-                    ),
-                    size: "sm",
-                    ariaLabel: "Idle days before a thread settles",
-                    testId: "settings-auto-settle-days",
-                    options: [
-                      { value: "3", label: "3d" },
-                      { value: "7", label: "7d" },
-                      { value: "14", label: "14d" },
-                      { value: "30", label: "30d" }
-                    ],
-                    onChange: (days) => SettingsPageMessage.SelectedAutoSettleDays({ days })
-                  })
-                })
-                : null,
-              extendedUi
-                ? SettingsRow(h, {
-                  key: "settings-row-announcer",
-                  icon: "info",
-                  label: "Screen reader",
-                  hint: {
-                    id: "settings-hint-announcer",
-                    sentence: "How much a screen reader announces while an agent works."
-                  },
-                  control: SegmentedControl(h, {
-                    key: "settings-announcer-level",
-                    value: props.announcerLevel ?? "status",
-                    size: "sm",
-                    ariaLabel: "Screen reader announcements",
-                    testId: "settings-announcer-level",
-                    options: [
-                      { value: "status", label: "Status" },
-                      { value: "messages", label: "Messages" },
-                      { value: "everything", label: "Everything" }
-                    ],
-                    onChange: (level) => SettingsPageMessage.SelectedAnnouncerLevel({ level })
-                  })
-                })
-                : null,
               LinkRow(h, {
                 key: "settings-row-environments",
                 icon: "git-branch",
@@ -1495,25 +1378,6 @@ export const SettingsPage = Html.component({
                     key: "settings-personal-memory-consult",
                     props: { signedIn: true }
                   })
-                : null,
-              extendedUi
-                ? SettingsAdvanced(h, {
-                  id: "general",
-                  openIds: model.advancedOpen,
-                  onToggle: onToggleAdvanced,
-                  testId: "settings-general-advanced",
-                  rows: [
-                    SettingsRow(h, {
-                      key: "settings-row-settle-now",
-                      label: "Settle idle threads now",
-                      control: SettingsRowAction(h, {
-                        label: "Run",
-                        onClick: SettingsPageMessage.ClickedRunAutoSettle(),
-                        testId: "settings-run-autosettle-btn"
-                      })
-                    })
-                  ]
-                })
                 : null
             ]
           }),
@@ -1527,16 +1391,7 @@ export const SettingsPage = Html.component({
               teamId: props.activeTeamId ?? null,
               modeState: props.modeState ?? null
             }
-          }),
-
-          extendedUi
-            ? SovereignIdentitySection(h, {
-              key: "settings-sovereign-identity",
-              props: {
-                signedIn: props.signedIn
-              }
-            })
-            : null
+          })
         )
 
     const renderVoiceSection = () =>
@@ -1683,16 +1538,7 @@ export const SettingsPage = Html.component({
               ...(card.note !== "" && !connectable
                 ? { hint: { id: `usage-quota-hint-${card.id}`, sentence: card.note } }
                 : {}),
-              control:
-                head !== undefined
-                  ? value(head)
-                  : connectable && extendedUi
-                    ? SettingsRowAction(h, {
-                        label: "Connect",
-                        onClick: SettingsPageMessage.SelectedSection({ section: "accounts" }),
-                        testId: `usage-quota-connect-${card.id}`
-                      })
-                    : undefined
+              control: head !== undefined ? value(head) : undefined
             }),
             ...windows.slice(1).map((w) =>
               SettingsRow(h, {

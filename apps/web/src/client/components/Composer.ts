@@ -18,7 +18,6 @@ import {
 import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import { WorkspaceModeKind } from "@openagentsinc/shared/briefings.ts"
 import { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
-import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import { parseSessionMention } from "@openagentsinc/shared/introspect.ts"
 import { ProviderAccountPublic } from "@openagentsinc/shared/provider-accounts.ts"
 import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
@@ -365,15 +364,6 @@ export const Composer = Html.component({
       const files = fileAttachments ?? []
       const contextChips = chips ?? []
       if ($.model.submitting) return $.model
-
-      const sideMatch = /^\/(side|btw)(?:\s+([\s\S]*))?$/i.exec(text)
-      if (sideMatch) {
-        const slashCmd = sideMatch[1]!.toLowerCase() === "btw" ? "btw" : "side"
-        const slashArgs = (sideMatch[2] ?? "").trim()
-        return $.evolve({ error: null })
-          .emit(ComposerEmit.ExecutedSlashCommand({ command: slashCmd, args: slashArgs }))
-          .run(ClearComposerDraftCommand.make({ sessionId: $.props.sessionId }))
-      }
 
       const mention = parseSessionMention(text)
       if (mention !== null) {
@@ -815,7 +805,6 @@ export const Composer = Html.component({
               : {}),
             controlSize: "sm",
             showContextStrip: Boolean(props.showContextStrip),
-            extendedWorkspaceUi: isWebExtendedWorkspaceUiEnabled(),
             running: props.running,
             submitting: model.submitting,
             autoFocus: !props.isMobile,

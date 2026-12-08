@@ -17,17 +17,11 @@ import type {
 import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ThreadActivityAnnouncer } from "@openagentsinc/ui/ai"
-import { dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
 import {
-  Alert,
-  Button,
   ButtonLink,
-  Dialog,
-  Input,
   UndoToast
 } from "@openagentsinc/ui/primitives"
-import { PanelHeader } from "@openagentsinc/ui"
 import {
   UiComposerPage,
   UiDesktopKitPage,
@@ -62,7 +56,6 @@ import type {
   CloudConnectionStatus
 } from "../queries/WorkspaceQueries.ts"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
-import { askWebBtwInference } from "../services/WebIdeBridge.ts"
 import { startWebUpdateWatcher } from "../services/WebUpdateWatcher.ts"
 import {
   AppMessage,
@@ -116,18 +109,6 @@ export const ToggleMiniPlayerControlCommand = Command.make(
         // best-effort live sync
       }
       return Component.noop
-    })
-)
-
-export const AskWebBtwCmd = Command.make(
-  "openagents/AskWebBtw",
-  { args: { question: Schema.String, model: Schema.String }, mode: "switch" },
-  ({ question, model }) =>
-    Effect.promise(async () => {
-      const res = await askWebBtwInference(question, model)
-      return res.ok
-        ? AppMessage.SettledBtw({ ok: true, answer: res.answer, error: "" })
-        : AppMessage.SettledBtw({ ok: false, answer: "", error: res.error })
     })
 )
 
@@ -256,34 +237,6 @@ export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
     }
     return $.model
   },
-  OpenedBtw: ($) =>
-    $.evolve({ paletteOpen: false, btwOpen: true, btwError: "" }),
-  ClosedBtw: ($) =>
-    $.evolve({ btwOpen: false, btwLoading: false }),
-  ChangedBtwQuestion: ($, { value }) =>
-    $.evolve({ btwQuestion: value, btwError: "" }),
-  RequestedSubmitBtw: ($) => {
-    const q = $.model.btwQuestion.trim()
-    if (!q || $.model.btwLoading) return $.model
-    return $.evolve({ btwLoading: true, btwError: "" }).run(
-      AskWebBtwCmd.make({
-        question: q,
-        model: $.model.model || "google/gemini-4-neon"
-      })
-    )
-  },
-  SettledBtw: ($, { ok, answer, error }) =>
-    $.evolve({
-      btwLoading: false,
-      btwAnswer: ok ? answer : $.model.btwAnswer,
-      btwError: ok ? "" : error
-    }),
-  InsertedBtwAnswer: ($) => {
-    const ans = $.model.btwAnswer.trim()
-    if (!ans) return $.model
-    dispatchComposerPrefill(`${ans}\n`, true)
-    return $.evolve({ btwOpen: false, announcerPolite: "Inserted side answer into composer." })
-  },
   SettledSessionUtility: ($, { ok, message }) =>
     ok
       ? $.evolve({ announcerPolite: message })
@@ -383,26 +336,27 @@ export const renderEarlyPublicOrAuthRoute = (
 
   const isAdmin = Boolean(opts.authStatus?.isAdmin || isAdminEmail(opts.authStatus?.email))
   const uiRouteBlocked =
-    opts.authStatus !== null &&
-    opts.authStatus.checked &&
-    opts.authStatus.authRequired &&
-    !isAdmin
+    !import.meta.env.DEV ||
+    (opts.authStatus !== null &&
+      opts.authStatus.checked &&
+      opts.authStatus.authRequired &&
+      !isAdmin)
 
   const isLocalhostDev =
-    typeof window !== "undefined"
+    import.meta.env.DEV &&
+    (typeof window !== "undefined"
       ? window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-      : Boolean(import.meta.env?.DEV)
+      : true)
 
-  if (model.route._tag === "UiMultiplayer" && isLocalhostDev) {
+  if (import.meta.env.DEV && model.route._tag === "UiMultiplayer" && isLocalhostDev) {
     return UiMultiplayerRoomShowcase(h, {
       key: "ui-multiplayer-room-showcase",
       props: { theme: model.theme }
     })
   }
 
-  // The component library: the same route check as the showcase. Darklit is the
-  // only theme, and the shell is a fixed viewport, so the page never scrolls.
-  if (isLibraryRoute(model.route) && !uiRouteBlocked) {
+  // The component library: dev-only route, kept out of production bundles.
+  if (import.meta.env.DEV && isLibraryRoute(model.route) && !uiRouteBlocked) {
     return ThemeProvider(h, {
       theme: "dark",
       className: "fixed inset-0 overflow-hidden overscroll-none"
@@ -414,7 +368,7 @@ export const renderEarlyPublicOrAuthRoute = (
     )
   }
 
-  if (model.route._tag === "UiSidebar" && !uiRouteBlocked) {
+  if (import.meta.env.DEV && model.route._tag === "UiSidebar" && !uiRouteBlocked) {
     return ThemeProvider(h, {
       theme: model.theme,
       className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
@@ -452,12 +406,15 @@ export const renderUiShowcaseOrNotFoundView = (
 ) => {
   const isAdmin = Boolean(authStatus?.isAdmin || isAdminEmail(authStatus?.email))
   const uiRouteBlocked =
-    authStatus !== null && authStatus.checked && authStatus.authRequired && !isAdmin
-  const isUiRoute = model.route._tag === "Ui" && !uiRouteBlocked
-  const isUiComposerRoute = model.route._tag === "UiComposer" && !uiRouteBlocked
-  const isUiDesktopKitRoute = model.route._tag === "UiDesktopKit" && !uiRouteBlocked
+    !import.meta.env.DEV ||
+    (authStatus !== null && authStatus.checked && authStatus.authRequired && !isAdmin)
+  const isUiRoute = import.meta.env.DEV && model.route._tag === "Ui" && !uiRouteBlocked
+  const isUiComposerRoute = import.meta.env.DEV && model.route._tag === "UiComposer" && !uiRouteBlocked
+  const isUiDesktopKitRoute = import.meta.env.DEV && model.route._tag === "UiDesktopKit" && !uiRouteBlocked
   const isNotFound =
-    model.route._tag === "NotFound" || (isUiShowcaseRoute(model.route) && uiRouteBlocked)
+    !import.meta.env.DEV ||
+    model.route._tag === "NotFound" ||
+    (isUiShowcaseRoute(model.route) && uiRouteBlocked)
   const isScrollableUiShowcase = isUiRoute || isUiComposerRoute || isUiDesktopKitRoute
 
   // 404: the public header and footer around one ring, two words and one link.
@@ -528,17 +485,17 @@ export const renderUiShowcaseOrNotFoundView = (
           })
         )
       ),
-    isUiRoute
+    import.meta.env.DEV && isUiRoute
       ? UiShowcase(h, {
           key: "ui-showcase",
           props: { theme: model.theme }
         })
-      : isUiComposerRoute
+      : import.meta.env.DEV && isUiComposerRoute
         ? UiComposerPage(h, {
             key: "ui-composer-page",
             props: { theme: model.theme }
           })
-        : isUiDesktopKitRoute
+        : import.meta.env.DEV && isUiDesktopKitRoute
           ? UiDesktopKitPage(h, {
               key: "ui-desktop-kit-page",
               props: { theme: model.theme }
@@ -787,10 +744,7 @@ export const renderDomainWorkspaceScreen = (
         voiceSilenceFiltering: model.voiceSilenceFiltering,
         voiceRemoveFillerWords: model.voiceRemoveFillerWords,
         voiceCustomDictionary: [...model.voiceCustomDictionary],
-        activityLogMode: model.activityLogMode,
         advancedProjectView: model.advancedProjectView,
-        autoSettleInactiveDays: model.autoSettleInactiveDays,
-        announcerLevel: model.announcerLevel,
         keybindingOverrides: [...model.keybindingOverrides],
         sidebarOpen: model.sidebarOpen && !model.isMobile,
         isDesktop: ctx.isDesktop,
@@ -799,12 +753,8 @@ export const renderDomainWorkspaceScreen = (
       onEmit: {
         SelectedSection: ({ section }) => AppMessage.OpenedSettings({ section }),
         SelectedMode: ({ mode }) => AppMessage.SelectedMode({ mode }),
-        ChangedActivityLogMode: ({ mode }) => AppMessage.ChangedActivityLogMode({ mode }),
         ChangedAdvancedProjectView: ({ enabled }) =>
           AppMessage.ChangedAdvancedProjectView({ enabled }),
-        ChangedAutoSettleDays: ({ days }) => AppMessage.ChangedAutoSettleDays({ days }),
-        ChangedAnnouncerLevel: ({ level }) => AppMessage.ChangedAnnouncerLevel({ level }),
-        RequestedRunAutoSettle: () => AppMessage.RequestedRunAutoSettle(),
         UpdatedKeybindingOverride: ({ command, key }) =>
           AppMessage.UpdatedKeybindingOverride({ command, key }),
         ResetKeybindingCommand: ({ command }) =>
@@ -893,68 +843,6 @@ export const renderWorkspaceOverlays = (
               ? `Error: ${opts.snapshot.lastError}`
               : "")
       }
-    }),
-
-    Dialog(h, {
-      key: "web-btw-dialog",
-      open: model.btwOpen,
-      onClose: AppMessage.ClosedBtw(),
-      title: "Side question",
-      hideHeader: true,
-      size: "md",
-      testId: "web-btw-dialog",
-      children: h.div.class("flex flex-col gap-3").children(
-        PanelHeader(h, {
-          icon: "message-square",
-          title: "Question",
-          onClose: AppMessage.ClosedBtw(),
-          testId: "web-btw-header"
-        }),
-        h.div.class("flex items-center gap-2").children(
-          Input(h, {
-            value: model.btwQuestion,
-            placeholder: "Ask anything",
-            size: "md",
-            className: "flex-1",
-            ariaLabel: "Side question",
-            testId: "web-btw-input",
-            onInput: (value) => AppMessage.ChangedBtwQuestion({ value }),
-            onKeyDown: (evt) =>
-              evt.key === "Enter" && !evt.composing ? AppMessage.RequestedSubmitBtw() : undefined
-          }),
-          Button(h, {
-            size: "md",
-            variant: "solid",
-            color: "primary",
-            loading: model.btwLoading,
-            attrs: { "data-testid": "web-btw-ask" },
-            onClick: AppMessage.RequestedSubmitBtw(),
-            children: "Ask"
-          })
-        ),
-        model.btwError
-          ? Alert(h, {
-              color: "danger",
-              variant: "soft",
-              title: model.btwError,
-              attrs: { "data-testid": "web-btw-error" }
-            })
-          : null,
-        model.btwAnswer
-          ? h.div.class("flex flex-col gap-2").children(
-              h.pre.class("oa-ide-btw-answer").children(model.btwAnswer),
-              h.div.class("flex justify-end").children(
-                Button(h, {
-                  size: "xs",
-                  variant: "soft",
-                  color: "secondary",
-                  onClick: AppMessage.InsertedBtwAnswer(),
-                  children: "Insert"
-                })
-              )
-            )
-          : null
-      )
     }),
 
     CommandPalette(h, {

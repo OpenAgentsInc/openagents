@@ -19,10 +19,8 @@ import {
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
-import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
 import { PublicProjectQueriesSsr } from "../client/queries/PublicProjectQueries.ts"
@@ -226,8 +224,6 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         RuntimeQueriesSsr,
         BrowserSessionQueriesSsr,
         ConsumerAppsQueriesSsr,
-        BriefingsQueriesSsr,
-        SovereignIdentityQueriesSsr,
         SourceControlQueriesSsr,
         PublicProjectQueriesSsr,
         HealthQuery.toLayer(() =>

@@ -24,8 +24,7 @@ import {
   UNDO_TOAST_DURATION_MS,
   writeLocalActivityLogMode,
   writeLocalAdvancedProjectView,
-  writeLocalAnnouncerLevel,
-  writeLocalAutoSettleDays,
+  writeLocalAnnouncerLevel
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { KeybindingOverrideEntry, MruThreadSwitcherItem } from "@openagentsinc/ui/workbench"
 import { CreateConversationCommand, FocusComposerCommand } from "../commands/SessionCommands.ts"
@@ -129,21 +128,6 @@ export const buildMruSwitcherItems = (
   return items
 }
 
-export const pickDefaultSplitThreadId = (
-  currentSessionId: string,
-  mruThreadIds: ReadonlyArray<string>,
-  conversations: ReadonlyArray<ThreadJumpCandidate>
-): string | null => {
-  for (const id of mruThreadIds) {
-    if (id.length > 0 && id !== "demo" && id !== currentSessionId) return id
-  }
-  const ordered = orderThreadsForDirectJump(conversations)
-  for (const conv of ordered) {
-    if (conv.id !== currentSessionId) return conv.id
-  }
-  return null
-}
-
 export const mruControlReleaseSubscription = Subscription.make(
   "openagents/MruControlRelease",
   Stream.callback<AppMessage>((queue) =>
@@ -182,15 +166,6 @@ export const matchAppDocumentKeydown = (
   const { key, meta, ctrl, alt, shift, composing } = ev
   if (composing) return undefined
   if (isBrowserReservedTabShortcut(ev)) return undefined
-  if ((meta || ctrl) && shift && !alt && key.toLowerCase() === "k") {
-    return AppMessage.OpenedBtw()
-  }
-  if (model.btwOpen) {
-    if (key === "Escape") {
-      return AppMessage.ClosedBtw()
-    }
-    return undefined
-  }
   if (model.mruSwitcherOpen) {
     if (key === "Escape") {
       return AppMessage.CancelledMruSwitcher()
@@ -215,7 +190,7 @@ export const matchAppDocumentKeydown = (
     threadOpen: isChatWorkspaceRoute(model.route),
     rightPanelOpen: false,
     paletteOpen: model.paletteOpen,
-    modalOpen: model.paletteOpen || model.mruSwitcherOpen || model.btwOpen,
+    modalOpen: model.paletteOpen || model.mruSwitcherOpen,
     findBarOpen: model.findOpen,
     zenMode: model.activityLogMode === "zen",
     undoAvailable: model.undoToast !== null
@@ -645,12 +620,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         }).run(Command.map(Router.push(AppRoute, AppRoute.SettingsUsage()), () => Component.noop))
       case "toggle-sidebar":
         return $.evolve({ paletteOpen: false, sidebarOpen: !$.model.sidebarOpen })
-      case "open-btw":
-        return $.evolve({
-          paletteOpen: false,
-          btwOpen: true,
-          btwError: ""
-        })
       case "compact-session": {
         const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
         const msgs = (snap?.messages ?? []).map((m) => ({
@@ -690,36 +659,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
             messageCount: snap?.messages.length ?? 0
           })
         )
-      }
-      case "toggle-split-compare": {
-        if ($.model.splitThreadId !== null) {
-          return $.evolve({
-            paletteOpen: false,
-            splitThreadId: null,
-            announcerPolite: "Closed split-thread compare."
-          })
-        }
-        const convs =
-          AsyncResult.isSuccess($.queries.mentionConversations) &&
-          Array.isArray($.queries.mentionConversations.value?.conversations)
-            ? $.queries.mentionConversations.value.conversations
-            : []
-        const candidate = pickDefaultSplitThreadId(
-          $.model.sessionId,
-          $.model.mruThreadIds,
-          convs
-        )
-        if (!candidate) {
-          return $.evolve({
-            paletteOpen: false,
-            announcerPolite: "Open at least two threads to compare side-by-side."
-          })
-        }
-        return $.evolve({
-          paletteOpen: false,
-          splitThreadId: candidate,
-          announcerPolite: "Opened split-thread compare."
-        })
       }
       case "find-in-thread":
         return $.evolve({
@@ -1027,18 +966,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       announcerPolite: enabled ? "Advanced project view enabled." : "Advanced project view disabled."
     })
   },
-  ChangedAutoSettleDays: ($, { days }) => {
-    writeLocalAutoSettleDays(days)
-    return $.evolve({ autoSettleInactiveDays: days })
-  },
-  RequestedRunAutoSettle: ($) =>
-    $.run(
-      PostThreadHygieneCmd.make({
-        url: "/api/sessions/auto-settle",
-        bodyJson: JSON.stringify({ inactiveDays: $.model.autoSettleInactiveDays }),
-        successMessage: "Auto-settle sweep completed."
-      })
-    ),
   ChangedAnnouncerLevel: ($, { level }) => {
     writeLocalAnnouncerLevel(level)
     return $.evolve({ announcerLevel: level })
@@ -1086,8 +1013,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         return $.evolve({ paletteOpen: !$.model.paletteOpen })
       case "sidebar.toggle":
         return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
-      case "sideChat.open":
-        return $.evolve({ btwOpen: true, btwError: "" })
       case "chat.new": {
         const nextId = mintFreshSessionId()
         return $.evolve({
@@ -1267,33 +1192,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
           announcerPolite: "Opened recent thread switcher."
         })
       }
-      case "thread.toggleSplitCompare": {
-        if ($.model.splitThreadId !== null) {
-          return $.evolve({
-            splitThreadId: null,
-            announcerPolite: "Closed split-thread compare."
-          })
-        }
-        const convs =
-          AsyncResult.isSuccess($.queries.mentionConversations) &&
-          Array.isArray($.queries.mentionConversations.value?.conversations)
-            ? $.queries.mentionConversations.value.conversations
-            : []
-        const candidate = pickDefaultSplitThreadId(
-          $.model.sessionId,
-          $.model.mruThreadIds,
-          convs
-        )
-        if (!candidate) {
-          return $.evolve({
-            announcerPolite: "Open at least two threads to compare side-by-side."
-          })
-        }
-        return $.evolve({
-          splitThreadId: candidate,
-          announcerPolite: "Opened split-thread compare."
-        })
-      }
       default: {
         const jumpSlot = threadJumpIndexFromCommand(command)
         if (jumpSlot !== null) {
@@ -1316,7 +1214,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
             route: nextRoute,
             sessionId: target.id,
             mruThreadIds: recordMruThread($.model.mruThreadIds, target.id),
-            ...(target.id === $.model.splitThreadId ? { splitThreadId: null } : {}),
             mruSwitcherOpen: false,
             paletteOpen: false,
             activeExternalSession: null,
@@ -1373,7 +1270,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       route: nextRoute,
       sessionId: targetId,
       mruThreadIds: recordMruThread($.model.mruThreadIds, targetId),
-      ...(targetId === $.model.splitThreadId ? { splitThreadId: null } : {}),
       mruSwitcherOpen: false,
       mruSwitcherIndex: 0,
       paletteOpen: false,
@@ -1388,57 +1284,5 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
     }).run(Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
   },
   CancelledMruSwitcher: ($) =>
-    $.evolve({ mruSwitcherOpen: false, mruSwitcherIndex: 0 }),
-  ToggledSplitThreadCompare: ($) => {
-    if ($.model.splitThreadId !== null) {
-      return $.evolve({
-        splitThreadId: null,
-        announcerPolite: "Closed split-thread compare."
-      })
-    }
-    const convs =
-      AsyncResult.isSuccess($.queries.mentionConversations) &&
-      Array.isArray($.queries.mentionConversations.value?.conversations)
-        ? $.queries.mentionConversations.value.conversations
-        : []
-    const candidate = pickDefaultSplitThreadId(
-      $.model.sessionId,
-      $.model.mruThreadIds,
-      convs
-    )
-    if (!candidate) {
-      return $.evolve({
-        announcerPolite: "Open at least two threads to compare side-by-side."
-      })
-    }
-    return $.evolve({
-      splitThreadId: candidate,
-      announcerPolite: "Opened split-thread compare."
-    })
-  },
-  SelectedSplitThread: ($, { threadId }) => {
-    const clean = threadId.trim()
-    if (clean.length === 0 || clean === $.model.sessionId) return $.model
-    return $.evolve({ splitThreadId: clean })
-  },
-  SwappedSplitThreads: ($) => {
-    const secondary = $.model.splitThreadId
-    const primary = $.model.sessionId
-    if (!secondary || !primary || secondary === primary) return $.model
-    const nextRoute = AppRoute.Conversation({ params: { id: secondary } })
-    return $.evolve({
-      route: nextRoute,
-      sessionId: secondary,
-      splitThreadId: primary,
-      mruThreadIds: recordMruThread($.model.mruThreadIds, secondary),
-      pendingPrompt: null,
-      pendingSteers: [],
-      announcerPolite: "Swapped split-compare threads."
-    }).run(Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
-  },
-  ClosedSplitThread: ($) =>
-    $.evolve({
-      splitThreadId: null,
-      announcerPolite: "Closed split-thread compare."
-    })
+    $.evolve({ mruSwitcherOpen: false, mruSwitcherIndex: 0 })
 })

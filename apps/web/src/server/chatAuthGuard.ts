@@ -3,8 +3,7 @@ import { Effect } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { isAdminEmail, isAdminUiPath } from "@openagentsinc/shared/admin.ts"
 import {
-  ENABLE_TEAMS_AND_PROJECTS_UI,
-  ENABLE_WEB_EXTENDED_WORKSPACE_UI
+  ENABLE_TEAMS_AND_PROJECTS_UI
 } from "@openagentsinc/shared/workspace-flags.ts"
 import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
@@ -53,10 +52,6 @@ export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname.startsWith("/c/") ||
   pathname === "/projects" ||
   pathname.startsWith("/projects/") ||
-  pathname === "/pull-requests" ||
-  pathname.startsWith("/pull-requests/") ||
-  pathname === "/issues" ||
-  pathname.startsWith("/issues/") ||
   pathname === "/teams" ||
   pathname.startsWith("/teams/") ||
   pathname === "/environments" ||
@@ -123,7 +118,11 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
             url.pathname === "/attention" ||
             url.pathname.startsWith("/attention/") ||
             url.pathname === "/models" ||
-            url.pathname.startsWith("/models/")
+            url.pathname.startsWith("/models/") ||
+            url.pathname === "/pull-requests" ||
+            url.pathname.startsWith("/pull-requests/") ||
+            url.pathname === "/issues" ||
+            url.pathname.startsWith("/issues/")
           ) {
             return HttpServerResponse.empty({
               status: 302,
@@ -179,21 +178,14 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                   return randomUUID()
                 })
 
-              const isParkedExtendedRoute =
-                !ENABLE_WEB_EXTENDED_WORKSPACE_UI &&
-                (url.pathname === "/pull-requests" ||
-                  url.pathname.startsWith("/pull-requests/") ||
-                  url.pathname === "/issues" ||
-                  url.pathname.startsWith("/issues/"))
               const isParkedTeamsProjectsRoute =
                 !ENABLE_TEAMS_AND_PROJECTS_UI &&
-                !ENABLE_WEB_EXTENDED_WORKSPACE_UI &&
                 (url.pathname === "/teams" ||
                   url.pathname.startsWith("/teams/") ||
                   url.pathname === "/projects" ||
                   url.pathname.startsWith("/projects/"))
 
-              if (isParkedExtendedRoute || isParkedTeamsProjectsRoute) {
+              if (isParkedTeamsProjectsRoute) {
                 const targetId = yield* resolveCanonicalUuid(false)
                 return HttpServerResponse.empty({
                   status: 302,

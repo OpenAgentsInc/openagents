@@ -6,9 +6,8 @@
 export const ENABLE_TEAMS_AND_PROJECTS_UI = true
 
 /**
- * Feature flag gating extended Web workspace surfaces (thread triage buckets
- * `Active/Snoozed/Settled/Archive/Briefings`, `/btw`, split-thread compare,
- * project PRs/Issues/Library/Workflows/Connectors tabs, and secondary Settings sections).
+ * Feature flag gating extended Web workspace surfaces (secondary Settings sections,
+ * extended sidebar archive/TUI filters, and composer context strip in test harnesses).
  *
  * Kept `false` by default so the Web workspace stays clean and focused.
  */

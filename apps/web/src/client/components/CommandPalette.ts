@@ -31,8 +31,6 @@ export const PaletteActionId = Schema.Literals([
   "open-keybindings",
   "open-credits",
   "toggle-sidebar",
-  "open-btw",
-  "toggle-split-compare",
   "find-in-thread",
   "cycle-activity-mode",
   "toggle-zen-mode",
@@ -179,8 +177,6 @@ const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem
           }
         ]
       : []),
-    { kind: "action", id: "open-btw", label: "Side question", keywords: "quick side question /btw", group: "Threads", icon: "message-square", shortcut: "⌘⇧K" },
-    { kind: "action", id: "toggle-split-compare", label: "Compare threads", keywords: "toggle split-thread compare", group: "Threads", icon: "columns", shortcut: "⌘⌥\\" },
     { kind: "action", id: "compact-session", label: "Compact thread", keywords: "compact session context", group: "Threads", icon: "layers" },
     { kind: "action", id: "export-transcript", label: "Copy transcript", keywords: "copy transcript markdown export", group: "Threads", icon: "copy" },
     { kind: "action", id: "fork-thread", label: "Fork thread", keywords: "fork current thread", group: "Threads", icon: "git-fork", shortcut: "⌘⇧F" },

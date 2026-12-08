@@ -10,14 +10,9 @@ import {
 } from "@openagentsinc/shared/introspect.ts"
 import { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 import {
-  classifyThreadLifecycle,
-  isThreadSettled,
-  isThreadSnoozed,
   isThreadUnread,
-  SNOOZE_PRESET_OPTIONS,
   ThreadUndoToastState,
-  UNDO_TOAST_DURATION_MS,
-  type SnoozePresetId
+  UNDO_TOAST_DURATION_MS
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import { AppUpdateState } from "@openagentsinc/shared/app-update.ts"
 import { UsageSummary } from "@openagentsinc/shared/usage.ts"
@@ -27,10 +22,9 @@ import {
   OLDER_CHATS_PAGE_SIZE,
   partitionRecentChats
 } from "@openagentsinc/shared/workspace-flags.ts"
-import { BriefingsPanel } from "./BriefingsPanel.ts"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Button, Input, MoreMenu } from "@openagentsinc/ui/primitives"
+import { Input, MoreMenu } from "@openagentsinc/ui/primitives"
 import {
   AccountMenuAction,
   formatSidebarConversationTitle,
@@ -48,7 +42,6 @@ import {
   CommandAck,
   UpdateConversationMetaCommand
 } from "../commands/SessionCommands.ts"
-import { BriefingsQuery } from "../queries/BriefingQueries.ts"
 import { ConversationsStreamQuery } from "../queries/WorkspaceQueries.ts"
 
 const FetchArchivedConversationsCmd = Command.make(
@@ -138,7 +131,6 @@ export const SidebarProps = Schema.Struct({
   showProjects: Schema.optional(Schema.Boolean),
   showTeams: Schema.optional(Schema.Boolean),
   showEnvironments: Schema.optional(Schema.Boolean),
-  extendedWorkspaceUi: Schema.optional(Schema.Boolean),
   localFolderLabel: Schema.optional(Schema.String),
   localBranch: Schema.optional(Schema.String),
   usageSummary: Schema.optional(Schema.NullOr(UsageSummary)),
@@ -163,13 +155,7 @@ const ArchivedSummaryLite = Schema.Struct({
   projectId: Schema.optional(Schema.String)
 })
 
-const SidebarShelfFilter = Schema.Literals([
-  "active",
-  "snoozed",
-  "settled",
-  "archived",
-  "briefings"
-])
+const SidebarShelfFilter = Schema.Literals(["active", "archived"])
 type SidebarShelfFilter = typeof SidebarShelfFilter.Type
 
 export const SidebarModel = Schema.Struct({
@@ -180,8 +166,6 @@ export const SidebarModel = Schema.Struct({
   archivedItems: Schema.Array(ArchivedSummaryLite),
   optimisticRestoredIds: Schema.Array(Schema.String),
   optimisticArchivedIds: Schema.Array(Schema.String),
-  openMenuConversationId: Schema.NullOr(Schema.String),
-  customSnoozeInput: Schema.String,
   localRefresh: Schema.Number,
   workingCollapsed: Schema.Boolean,
   projectsCollapsed: Schema.Boolean,
@@ -198,43 +182,13 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ToggledSearch: {},
   SelectedLifecycleFilter: { filter: Schema.String },
   LoadedArchived: { conversations: Schema.Array(Schema.Any) },
-  ToggledRowMenu: { id: Schema.String },
-  ClosedRowMenu: {},
-  UpdatedCustomSnooze: { value: Schema.String },
   ClickedNew: {},
   ClickedSelect: { id: Schema.String, archived: Schema.optional(Schema.Boolean) },
   ClickedSelectExternal: { session: IntrospectSessionRecord },
   ClickedRefreshIntrospect: {},
   ClickedPin: { id: Schema.String, title: Schema.String, pinned: Schema.Boolean },
-  ClickedSettle: {
-    id: Schema.String,
-    title: Schema.String,
-    settled: Schema.Boolean,
-    previousSettledAtMs: Schema.NullOr(Schema.Number)
-  },
-  ClickedToggleAutoSettleOptOut: {
-    id: Schema.String,
-    currentOptOut: Schema.Boolean
-  },
-  ClickedSnoozePreset: {
-    id: Schema.String,
-    title: Schema.String,
-    preset: Schema.String,
-    previousSnoozedUntilMs: Schema.NullOr(Schema.Number)
-  },
-  ClickedSnoozeCustom: {
-    id: Schema.String,
-    title: Schema.String,
-    previousSnoozedUntilMs: Schema.NullOr(Schema.Number)
-  },
-  ClickedWake: {
-    id: Schema.String,
-    title: Schema.String,
-    previousSnoozedUntilMs: Schema.NullOr(Schema.Number)
-  },
   ClickedArchive: { id: Schema.String, title: Schema.String },
   ClickedRestore: { id: Schema.String, title: Schema.String },
-  ClickedMarkReadToggle: { id: Schema.String, unread: Schema.Boolean },
   SettledMeta: { result: CommandAck },
   ClickedOpenPalette: {},
   ClickedHome: {},
@@ -257,10 +211,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PickedAccountMenuAction: { action: AccountMenuAction },
   ClickedOpenUsage: {},
   ClickedRefreshUsage: {},
-  ClickedReloadForWebUpdate: {},
-  RequestedTalkToBriefing: { prompt: Schema.String },
-  RequestedFiveVersionsBriefing: { prompt: Schema.String },
-  RefreshedBriefings: {}
+  ClickedReloadForWebUpdate: {}
 })
 export type SidebarMessage = typeof SidebarMessage.Type
 
@@ -286,22 +237,11 @@ export const SidebarEmit = UiSchema.TaggedEnum({
   RequestedReloadForWebUpdate: {},
   RequestedRefreshIntrospect: {},
   RequestedSignOut: {},
-  RequestedTalkToBriefing: { prompt: Schema.String },
-  RequestedFiveVersionsBriefing: { prompt: Schema.String },
   RequestedClose: {}
 })
 export type SidebarEmit = typeof SidebarEmit.Type
 
 const PERSONAL_VALUE = "__personal__"
-
-/** Short names for the snooze presets. */
-const SNOOZE_SHORT_LABELS: Readonly<Record<string, string>> = {
-  "1h": "1 hour",
-  "3h": "3 hours",
-  "tomorrow-9am": "Tomorrow",
-  "next-monday": "Monday",
-  indefinite: "Until woken"
-}
 
 const formatTitle = (conv: { readonly id: string; readonly title: string }): string =>
   formatSidebarConversationTitle(conv)
@@ -353,8 +293,6 @@ const makeUndoToast = (params: {
   readonly label: string
   readonly previousPinned?: boolean | undefined
   readonly previousArchived?: boolean | undefined
-  readonly previousSettledAtMs?: number | null | undefined
-  readonly previousSnoozedUntilMs?: number | null | undefined
 }): ThreadUndoToastState => {
   const now = Date.now()
   return {
@@ -365,12 +303,6 @@ const makeUndoToast = (params: {
     label: params.label,
     ...(params.previousPinned !== undefined ? { previousPinned: params.previousPinned } : {}),
     ...(params.previousArchived !== undefined ? { previousArchived: params.previousArchived } : {}),
-    ...(params.previousSettledAtMs !== undefined
-      ? { previousSettledAtMs: params.previousSettledAtMs }
-      : {}),
-    ...(params.previousSnoozedUntilMs !== undefined
-      ? { previousSnoozedUntilMs: params.previousSnoozedUntilMs }
-      : {}),
     createdAtMs: now,
     expiresAtMs: now + UNDO_TOAST_DURATION_MS
   }
@@ -406,12 +338,6 @@ export const Sidebar = Html.component({
               teamId: props.activeTeamId ?? null,
               projectId: props.activeProjectId ?? null
             }
-    },
-    briefings: {
-      query: BriefingsQuery,
-      args: ({ props, model }) => ({
-        refresh: props.refreshNonce + model.localRefresh
-      })
     }
   }
 }).make({
@@ -423,8 +349,6 @@ export const Sidebar = Html.component({
     archivedItems: [],
     optimisticRestoredIds: [],
     optimisticArchivedIds: [],
-    openMenuConversationId: null,
-    customSnoozeInput: "",
     localRefresh: 0,
     workingCollapsed: false,
     projectsCollapsed: false,
@@ -441,20 +365,13 @@ export const Sidebar = Html.component({
         ? $.evolve({ searchOpen: false, search: "" })
         : $.evolve({ searchOpen: true, sessionsCollapsed: false }),
     SelectedLifecycleFilter: ($, { filter }) => {
-      const requested: SidebarShelfFilter =
-        filter === "snoozed" ||
-        filter === "settled" ||
-        filter === "archived" ||
-        filter === "briefings"
-          ? filter
-          : "active"
+      const requested: SidebarShelfFilter = filter === "archived" ? "archived" : "active"
       const nextFilter: SidebarShelfFilter =
         requested !== "active" && $.model.lifecycleFilter === requested ? "active" : requested
       if (nextFilter === "archived") {
         return $.evolve({
           lifecycleFilter: nextFilter,
-          archivedLoading: true,
-          openMenuConversationId: null
+          archivedLoading: true
         }).run(
           FetchArchivedConversationsCmd.make({
             teamId: $.props.activeTeamId ?? null,
@@ -462,7 +379,7 @@ export const Sidebar = Html.component({
           })
         )
       }
-      return $.evolve({ lifecycleFilter: nextFilter, openMenuConversationId: null })
+      return $.evolve({ lifecycleFilter: nextFilter })
     },
     LoadedArchived: ($, { conversations }) => {
       const mapped = (conversations as ReadonlyArray<ConversationSummary>).map((c) => ({
@@ -477,36 +394,27 @@ export const Sidebar = Html.component({
       }))
       return $.evolve({ archivedLoading: false, archivedItems: mapped })
     },
-    ToggledRowMenu: ($, { id }) =>
-      $.evolve({
-        openMenuConversationId: $.model.openMenuConversationId === id ? null : id,
-        customSnoozeInput: ""
-      }),
-    ClosedRowMenu: ($) => $.evolve({ openMenuConversationId: null }),
-    UpdatedCustomSnooze: ($, { value }) => $.evolve({ customSnoozeInput: value }),
     ClickedNew: ($) => $.evolve({ error: null }).emit(SidebarEmit.RequestedNewConversation()),
     ClickedSelect: ($, { id, archived }) =>
-      $.evolve({ openMenuConversationId: null })
-        .emit(
-          SidebarEmit.SelectedConversation({
-            id,
-            ...(archived !== undefined ? { archived } : {})
-          })
+      $.emit(
+        SidebarEmit.SelectedConversation({
+          id,
+          ...(archived !== undefined ? { archived } : {})
+        })
+      ).run(
+        Command.map(
+          RunThreadHygienePostCmd.make({
+            url: `/api/sessions/${encodeURIComponent(id)}/read`,
+            bodyJson: JSON.stringify({ unread: false })
+          }),
+          (result) => SidebarMessage.SettledMeta({ result })
         )
-        .run(
-          Command.map(
-            RunThreadHygienePostCmd.make({
-              url: `/api/sessions/${encodeURIComponent(id)}/read`,
-              bodyJson: JSON.stringify({ unread: false })
-            }),
-            (result) => SidebarMessage.SettledMeta({ result })
-          )
-        ),
+      ),
     ClickedSelectExternal: ($, { session }) =>
       $.emit(SidebarEmit.SelectedExternalSession({ session })),
     ClickedRefreshIntrospect: ($) => $.emit(SidebarEmit.RequestedRefreshIntrospect()),
     ClickedPin: ($, { id, title, pinned }) =>
-      $.evolve({ error: null, openMenuConversationId: null })
+      $.evolve({ error: null })
         .emit(
           SidebarEmit.PerformedUndoableAction({
             toast: makeUndoToast({
@@ -524,108 +432,9 @@ export const Sidebar = Html.component({
             (result) => SidebarMessage.SettledMeta({ result })
           )
         ),
-    ClickedSettle: ($, { id, title, settled, previousSettledAtMs }) =>
-      $.evolve({ error: null, openMenuConversationId: null })
-        .emit(
-          SidebarEmit.PerformedUndoableAction({
-            toast: makeUndoToast({
-              conversationId: id,
-              title,
-              action: settled ? "settle" : "unsettle",
-              label: `${settled ? "Settled" : "Reopened"} "${title}"`,
-              previousSettledAtMs
-            })
-          })
-        )
-        .run(
-          Command.map(
-            RunThreadHygienePostCmd.make({
-              url: `/api/sessions/${encodeURIComponent(id)}/settle`,
-              bodyJson: JSON.stringify({ settled })
-            }),
-            (result) => SidebarMessage.SettledMeta({ result })
-          )
-        ),
-    ClickedToggleAutoSettleOptOut: ($, { id, currentOptOut }) =>
-      $.evolve({ error: null, openMenuConversationId: null }).run(
-        Command.map(
-          UpdateConversationMetaCommand.make({ id, autoSettleOptOut: !currentOptOut }),
-          (result) => SidebarMessage.SettledMeta({ result })
-        )
-      ),
-    ClickedSnoozePreset: ($, { id, title, preset, previousSnoozedUntilMs }) =>
-      $.evolve({ error: null, openMenuConversationId: null })
-        .emit(
-          SidebarEmit.PerformedUndoableAction({
-            toast: makeUndoToast({
-              conversationId: id,
-              title,
-              action: "snooze",
-              label: `Snoozed "${title}"`,
-              previousSnoozedUntilMs
-            })
-          })
-        )
-        .run(
-          Command.map(
-            RunThreadHygienePostCmd.make({
-              url: `/api/sessions/${encodeURIComponent(id)}/snooze`,
-              bodyJson: JSON.stringify({ preset })
-            }),
-            (result) => SidebarMessage.SettledMeta({ result })
-          )
-        ),
-    ClickedSnoozeCustom: ($, { id, title, previousSnoozedUntilMs }) => {
-      const raw = $.model.customSnoozeInput.trim()
-      if (raw.length === 0) return $.model
-      return $.evolve({ error: null, openMenuConversationId: null, customSnoozeInput: "" })
-        .emit(
-          SidebarEmit.PerformedUndoableAction({
-            toast: makeUndoToast({
-              conversationId: id,
-              title,
-              action: "snooze",
-              label: `Snoozed "${title}"`,
-              previousSnoozedUntilMs
-            })
-          })
-        )
-        .run(
-          Command.map(
-            RunThreadHygienePostCmd.make({
-              url: `/api/sessions/${encodeURIComponent(id)}/snooze`,
-              bodyJson: JSON.stringify({ untilIso: raw })
-            }),
-            (result) => SidebarMessage.SettledMeta({ result })
-          )
-        )
-    },
-    ClickedWake: ($, { id, title, previousSnoozedUntilMs }) =>
-      $.evolve({ error: null, openMenuConversationId: null })
-        .emit(
-          SidebarEmit.PerformedUndoableAction({
-            toast: makeUndoToast({
-              conversationId: id,
-              title,
-              action: "wake",
-              label: `Woke "${title}"`,
-              previousSnoozedUntilMs
-            })
-          })
-        )
-        .run(
-          Command.map(
-            RunThreadHygienePostCmd.make({
-              url: `/api/sessions/${encodeURIComponent(id)}/snooze`,
-              bodyJson: JSON.stringify({ wake: true })
-            }),
-            (result) => SidebarMessage.SettledMeta({ result })
-          )
-        ),
     ClickedArchive: ($, { id, title }) =>
       $.evolve({
         error: null,
-        openMenuConversationId: null,
         optimisticRestoredIds: $.model.optimisticRestoredIds.filter((itemId) => itemId !== id),
         optimisticArchivedIds: $.model.optimisticArchivedIds.includes(id)
           ? $.model.optimisticArchivedIds
@@ -651,7 +460,6 @@ export const Sidebar = Html.component({
     ClickedRestore: ($, { id, title }) =>
       $.evolve({
         error: null,
-        openMenuConversationId: null,
         archivedItems: $.model.archivedItems.filter((item) => item.id !== id),
         optimisticArchivedIds: $.model.optimisticArchivedIds.filter((itemId) => itemId !== id),
         optimisticRestoredIds: $.model.optimisticRestoredIds.includes(id)
@@ -675,16 +483,6 @@ export const Sidebar = Html.component({
             (result) => SidebarMessage.SettledMeta({ result })
           )
         ),
-    ClickedMarkReadToggle: ($, { id, unread }) =>
-      $.evolve({ error: null, openMenuConversationId: null }).run(
-        Command.map(
-          RunThreadHygienePostCmd.make({
-            url: `/api/sessions/${encodeURIComponent(id)}/read`,
-            bodyJson: JSON.stringify({ unread })
-          }),
-          (result) => SidebarMessage.SettledMeta({ result })
-        )
-      ),
     SettledMeta: ($, { result }) =>
       result._tag === "Ok"
         ? $.evolve({ localRefresh: $.model.localRefresh + 1, error: null })
@@ -732,15 +530,10 @@ export const Sidebar = Html.component({
     },
     ClickedOpenUsage: ($) => $.emit(SidebarEmit.RequestedOpenCredits()),
     ClickedRefreshUsage: ($) => $.emit(SidebarEmit.RequestedRefreshUsage()),
-    ClickedReloadForWebUpdate: ($) => $.emit(SidebarEmit.RequestedReloadForWebUpdate()),
-    RequestedTalkToBriefing: ($, { prompt }) =>
-      $.emit(SidebarEmit.RequestedTalkToBriefing({ prompt })),
-    RequestedFiveVersionsBriefing: ($, { prompt }) =>
-      $.emit(SidebarEmit.RequestedFiveVersionsBriefing({ prompt })),
-    RefreshedBriefings: ($) => $.evolve({ localRefresh: $.model.localRefresh + 1 })
+    ClickedReloadForWebUpdate: ($) => $.emit(SidebarEmit.RequestedReloadForWebUpdate())
   },
   view: (h, model) => {
-    const extendedUi = h.props.extendedWorkspaceUi ?? isWebExtendedWorkspaceUiEnabled()
+    const extendedUi = isWebExtendedWorkspaceUiEnabled()
     const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const activeId = h.props.activeSessionId
     const activeRunning = h.props.activeSessionRunning ?? null
@@ -750,15 +543,6 @@ export const Sidebar = Html.component({
     const projects = h.props.projects ?? []
     const convResult = h.queries.conversations
     const archivedResult = h.queries.archivedConversations
-    const briefingsResult = h.queries.briefings
-    const briefingsData = AsyncResult.isSuccess(briefingsResult) ? briefingsResult.value : null
-    const briefingsItems = briefingsData ? [...briefingsData.items] : []
-    const briefingsLoading =
-      AsyncResult.isInitial(briefingsResult) ||
-      (briefingsItems.length === 0 && AsyncResult.isWaiting(briefingsResult))
-    const briefingsUnreadCount = briefingsData
-      ? briefingsData.unreadCount
-      : briefingsItems.filter((item) => item.status === "unread").length
     const nowMs = Date.now()
 
     const teamsById = new Map<string, string>(teams.map((t) => [t.id, t.name]))
@@ -872,15 +656,10 @@ export const Sidebar = Html.component({
       mergedArchivedItems.length === 0 &&
       (model.archivedLoading || AsyncResult.isInitial(archivedResult))
 
-    const activeCount = allConvs.filter((c) => classifyThreadLifecycle(c, nowMs) === "active").length
-    const snoozedCount = allConvs.filter((c) => classifyThreadLifecycle(c, nowMs) === "snoozed").length
-    const settledCount = allConvs.filter((c) => classifyThreadLifecycle(c, nowMs) === "settled").length
+    const activeCount = allConvs.length
     const archivedCount = mergedArchivedItems.length
 
-    const lifecycleFiltered =
-      model.lifecycleFilter === "archived" || model.lifecycleFilter === "briefings"
-        ? []
-        : allConvs.filter((c) => classifyThreadLifecycle(c, nowMs) === model.lifecycleFilter)
+    const lifecycleFiltered = model.lifecycleFilter === "archived" ? [] : allConvs
 
     const needle = model.search.trim().toLowerCase()
     const filtered =
@@ -940,106 +719,15 @@ export const Sidebar = Html.component({
       onSelect: SidebarMessage.ClickedSelectExternal({ session: s })
     })
 
-    const renderSnoozePanel = (conv: ConversationSummary, title: string, snoozed: boolean, unread: boolean) =>
-      h.div
-        .class("oa-sidebar-thread-panel")
-        .attrs({
-          role: "group",
-          "aria-label": `Snooze ${title}`,
-          "data-testid": `sidebar-thread-menu-${conv.id}`
-        })
-        .children(
-          h.div.class("flex flex-wrap gap-1").children(
-            snoozed
-              ? Button(h, {
-                  color: "secondary",
-                  variant: "outline",
-                  size: "2xs",
-                  attrs: { "data-testid": `sidebar-wake-${conv.id}` },
-                  onClick: SidebarMessage.ClickedWake({
-                    id: conv.id,
-                    title,
-                    previousSnoozedUntilMs: conv.snoozedUntilMs ?? null
-                  }),
-                  children: "Wake now"
-                })
-              : null,
-            ...SNOOZE_PRESET_OPTIONS.map((preset) =>
-              Button(h, {
-                key: preset.id,
-                color: "secondary",
-                variant: "ghost",
-                size: "2xs",
-                attrs: { "data-testid": `sidebar-snooze-${conv.id}-${preset.id}` },
-                onClick: SidebarMessage.ClickedSnoozePreset({
-                  id: conv.id,
-                  title,
-                  preset: preset.id as SnoozePresetId,
-                  previousSnoozedUntilMs: conv.snoozedUntilMs ?? null
-                }),
-                children: SNOOZE_SHORT_LABELS[preset.id] ?? preset.label
-              })
-            )
-          ),
-          h.div.class("flex items-center gap-1").children(
-            Input(h, {
-              value: model.customSnoozeInput,
-              placeholder: "2026-12-01T09:00",
-              size: "xs",
-              variant: "outline",
-              ariaLabel: "Snooze until",
-              testId: `sidebar-snooze-custom-input-${conv.id}`,
-              onInput: (value) => SidebarMessage.UpdatedCustomSnooze({ value })
-            }),
-            Button(h, {
-              color: "secondary",
-              variant: "outline",
-              size: "2xs",
-              attrs: { "data-testid": `sidebar-snooze-custom-apply-${conv.id}` },
-              onClick: SidebarMessage.ClickedSnoozeCustom({
-                id: conv.id,
-                title,
-                previousSnoozedUntilMs: conv.snoozedUntilMs ?? null
-              }),
-              children: "Snooze"
-            })
-          ),
-          h.div.class("flex flex-wrap items-center justify-between gap-1").children(
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "2xs",
-              attrs: { "data-testid": `sidebar-unread-toggle-${conv.id}` },
-              onClick: SidebarMessage.ClickedMarkReadToggle({ id: conv.id, unread: !unread }),
-              children: unread ? "Mark read" : "Mark unread"
-            }),
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "2xs",
-              attrs: { "data-testid": `sidebar-autosettle-optout-${conv.id}` },
-              onClick: SidebarMessage.ClickedToggleAutoSettleOptOut({
-                id: conv.id,
-                currentOptOut: conv.autoSettleOptOut === true
-              }),
-              children: conv.autoSettleOptOut === true ? "Allow auto-settle" : "Keep open"
-            })
-          )
-        )
-
     const conversationThread = (conv: ConversationSummary): SidebarThread<SidebarMessage> => {
       const isActive = conv.id === activeId && activeExternalId === null
       const title = formatTitle(conv)
-      const snoozed = isThreadSnoozed(conv, nowMs)
-      const settled = isThreadSettled(conv)
       const unread = !isActive && isThreadUnread(conv)
-      const panelOpen = extendedUi && model.openMenuConversationId === conv.id
       return {
         key: conv.id,
         title,
         state: isConvActivelyRunning(conv) ? "working" : "idle",
         current: isActive,
-        quiet: settled || snoozed,
         unread,
         testId: `sidebar-conv-${conv.id}`,
         onSelect: SidebarMessage.ClickedSelect({ id: conv.id }),
@@ -1055,42 +743,15 @@ export const Sidebar = Html.component({
               icon: "pin",
               testId: `sidebar-pin-${conv.id}`
             },
-            ...(extendedUi
-              ? [
-                  {
-                    value: "settle",
-                    label: settled ? "Reopen" : "Settle",
-                    icon: settled ? ("rotate-ccw" as const) : ("check-circle" as const),
-                    testId: `sidebar-settle-${conv.id}`
-                  },
-                  {
-                    value: "snooze",
-                    label: "Snooze",
-                    icon: "clock" as const,
-                    ...(panelOpen ? { checked: true } : {}),
-                    testId: `sidebar-menu-btn-${conv.id}`
-                  }
-                ]
-              : []),
             { value: "archive", label: "Archive", icon: "archive", testId: `sidebar-archive-${conv.id}` }
           ],
           onPick: (value) =>
             value === "pin"
               ? SidebarMessage.ClickedPin({ id: conv.id, title, pinned: conv.pinned })
-              : value === "settle"
-                ? SidebarMessage.ClickedSettle({
-                    id: conv.id,
-                    title,
-                    settled: !settled,
-                    previousSettledAtMs: conv.settledAtMs ?? null
-                  })
-                : value === "snooze"
-                  ? SidebarMessage.ToggledRowMenu({ id: conv.id })
-                  : value === "archive"
-                    ? SidebarMessage.ClickedArchive({ id: conv.id, title })
-                    : undefined
-        }),
-        ...(panelOpen ? { below: renderSnoozePanel(conv, title, snoozed, unread) } : {})
+              : value === "archive"
+                ? SidebarMessage.ClickedArchive({ id: conv.id, title })
+                : undefined
+        })
       }
     }
 
@@ -1152,7 +813,7 @@ export const Sidebar = Html.component({
     const lifecycleItem = (
       value: SidebarShelfFilter,
       label: string,
-      icon: "inbox" | "clock" | "check-circle" | "archive" | "radio",
+      icon: "inbox" | "archive",
       count: number,
       separatorBefore = false
     ) => ({
@@ -1224,10 +885,7 @@ export const Sidebar = Html.component({
           ...(extendedUi
             ? [
                 lifecycleItem("active", "Active", "inbox", activeCount, true),
-                lifecycleItem("snoozed", "Snoozed", "clock", snoozedCount),
-                lifecycleItem("settled", "Settled", "check-circle", settledCount),
-                lifecycleItem("archived", "Archive", "archive", archivedCount),
-                lifecycleItem("briefings", "Briefings", "radio", briefingsUnreadCount)
+                lifecycleItem("archived", "Archive", "archive", archivedCount)
               ]
             : [])
         ],
@@ -1320,32 +978,9 @@ export const Sidebar = Html.component({
       loading:
         model.lifecycleFilter === "archived"
           ? isArchivedLoading
-          : model.lifecycleFilter !== "briefings" && isLoadingSessions,
+          : isLoadingSessions,
       emptyLabel: needle.length > 0 ? "No matches" : "No threads",
-      ...(model.lifecycleFilter === "briefings"
-        ? {
-            body: BriefingsPanel(h, {
-              key: "sidebar-briefings-panel",
-              props: {
-                items: briefingsItems,
-                loading: briefingsLoading,
-                sourceCount: briefingsData?.sources.length ?? 0
-              },
-              onEmit: {
-                RequestedTalkToItem: ({ prompt }) =>
-                  SidebarMessage.RequestedTalkToBriefing({ prompt }),
-                RequestedFiveVersions: ({ prompt }) =>
-                  SidebarMessage.RequestedFiveVersionsBriefing({ prompt }),
-                SavedToLibrary: () => SidebarMessage.RefreshedBriefings(),
-                MutedTopic: () => SidebarMessage.RefreshedBriefings(),
-                RefreshedBriefings: () => SidebarMessage.RefreshedBriefings()
-              }
-            })
-          }
-        : {}),
-      ...(model.lifecycleFilter !== "archived" &&
-      model.lifecycleFilter !== "briefings" &&
-      recentPart.remainingOlder > 0
+      ...(model.lifecycleFilter !== "archived" && recentPart.remainingOlder > 0
         ? { more: { onSelect: SidebarMessage.ClickedLoadMoreOlder(), testId: "sidebar-load-more-btn" } }
         : {}),
       notice:

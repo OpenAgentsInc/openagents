@@ -36,8 +36,6 @@ export const AppRoute = Route.union({
   Projects: Route.make("/projects"),
   ProjectWorkspace: Route.make("/projects/:id", { params: { id: Schema.String } }),
   Inbox: Route.make("/inbox"),
-  PullRequests: Route.make("/pull-requests"),
-  Issues: Route.make("/issues"),
   Teams: Route.make("/teams"),
   TeamDocs: Route.make("/teams/:teamId/docs", { params: { teamId: Schema.String } }),
   TeamDoc: Route.make("/teams/:teamId/docs/:docId", {

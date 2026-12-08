@@ -335,8 +335,8 @@ describe("P0 Projects Overview Hub Overflow Fix & P2 Cross-Project PR/Issues Inb
     expect(issuesInboxSpec?.authScope).toBe("authenticated")
     expect(isValidRouteAuthScope(prInboxSpec!.authScope)).toBe(true)
     expect(isValidRouteAuthScope(issuesInboxSpec!.authScope)).toBe(true)
-    expect(isProtectedChatPagePath("/pull-requests")).toBe(true)
-    expect(isProtectedChatPagePath("/issues")).toBe(true)
+    expect(isProtectedChatPagePath("/pull-requests")).toBe(false)
+    expect(isProtectedChatPagePath("/issues")).toBe(false)
 
     const TEST_SECRET = "test-secret-inbox-routes-c"
     const authLayer = Layer.succeed(

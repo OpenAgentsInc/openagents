@@ -20,7 +20,6 @@ import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   ActivityLogDisplayMode,
-  AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
   ScreenReaderAnnouncerLevel,
   ThreadUndoToastState
 } from "@openagentsinc/shared/thread-hygiene.ts"
@@ -274,7 +273,6 @@ export const AppModel = Schema.Struct({
   teamDocSync: Schema.Literals(["idle", "saving", "offline", "rejected"]),
   teamDocShareOpen: Schema.Boolean,
   advancedProjectView: Schema.Boolean,
-  autoSettleInactiveDays: Schema.Number,
   announcerLevel: ScreenReaderAnnouncerLevel,
   findOpen: Schema.Boolean,
   findQuery: Schema.String,
@@ -288,12 +286,6 @@ export const AppModel = Schema.Struct({
   mruThreadIds: Schema.Array(Schema.String),
   mruSwitcherOpen: Schema.Boolean,
   mruSwitcherIndex: Schema.Number,
-  splitThreadId: Schema.NullOr(Schema.String),
-  btwOpen: Schema.Boolean,
-  btwQuestion: Schema.String,
-  btwAnswer: Schema.String,
-  btwError: Schema.String,
-  btwLoading: Schema.Boolean,
   verifiedExistingSessionId: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type AppModel = typeof AppModel.Type
@@ -425,8 +417,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   DismissedEmptySuggestion: { id: Schema.String },
   CycledActivityLogMode: {},
   ChangedAdvancedProjectView: { enabled: Schema.Boolean },
-  ChangedAutoSettleDays: { days: Schema.Number },
-  RequestedRunAutoSettle: {},
   ChangedAnnouncerLevel: { level: ScreenReaderAnnouncerLevel },
   UpdatedKeybindingOverride: { command: Schema.String, key: Schema.String },
   ResetKeybindingCommand: { command: Schema.String },
@@ -560,16 +550,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   HighlightedMruIndex: { index: Schema.Number },
   CommittedMruSwitcher: { id: Schema.optional(Schema.String) },
   CancelledMruSwitcher: {},
-  ToggledSplitThreadCompare: {},
-  SelectedSplitThread: { threadId: Schema.String },
-  SwappedSplitThreads: {},
-  ClosedSplitThread: {},
-  OpenedBtw: {},
-  ClosedBtw: {},
-  ChangedBtwQuestion: { value: Schema.String },
-  RequestedSubmitBtw: {},
-  SettledBtw: { ok: Schema.Boolean, answer: Schema.String, error: Schema.String },
-  InsertedBtwAnswer: {},
   SettledSessionUtility: { ok: Schema.Boolean, message: Schema.String }
 })
 export type AppMessage = typeof AppMessage.Type
@@ -794,7 +774,6 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     teamDocSync: "idle" as const,
     teamDocShareOpen: false,
     advancedProjectView: false,
-    autoSettleInactiveDays: AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
     announcerLevel: "status" as const,
     findOpen: false,
     findQuery: "",
@@ -807,13 +786,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     focusedLandmark: null,
     mruThreadIds: initialSessionId && initialSessionId !== "demo" ? [initialSessionId] : [],
     mruSwitcherOpen: false,
-    mruSwitcherIndex: 0,
-    splitThreadId: null,
-    btwOpen: false,
-    btwQuestion: "",
-    btwAnswer: "",
-    btwError: "",
-    btwLoading: false
+    mruSwitcherIndex: 0
   }
 }
 
@@ -856,14 +829,6 @@ export const AppSpec = Html.component({
             })
           : undefined
       }
-    },
-    splitSession: {
-      query: SessionStream,
-      dropPrevious: true,
-      args: ({ model }) =>
-        isChatRoute(model.route) && model.splitThreadId !== null
-          ? { sessionId: model.splitThreadId }
-          : undefined
     },
     environments: {
       query: EnvironmentsQuery,

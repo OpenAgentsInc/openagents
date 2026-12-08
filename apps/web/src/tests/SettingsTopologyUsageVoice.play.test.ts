@@ -17,10 +17,8 @@ import {
 } from "../client/queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
-import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { DesktopHostsQuery } from "../client/queries/WorkspaceQueries.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
@@ -657,11 +655,7 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
                     SelectedSection: ({ section }) =>
                       HarnessMessage.SelectedSection({ section }),
                     SelectedMode: () => undefined,
-                    ChangedActivityLogMode: () => undefined,
                     ChangedAdvancedProjectView: () => undefined,
-                    ChangedAutoSettleDays: () => undefined,
-                    ChangedAnnouncerLevel: () => undefined,
-                    RequestedRunAutoSettle: () => undefined,
                     UpdatedKeybindingOverride: () => undefined,
                     ResetKeybindingCommand: () => undefined,
                     ResetAllKeybindings: () => undefined,
@@ -686,8 +680,6 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
           RuntimeQueriesSsr,
           BrowserSessionQueriesSsr,
           ConsumerAppsQueriesSsr,
-          BriefingsQueriesSsr,
-          SovereignIdentityQueriesSsr,
           DiagnosticsQuery.toLayer(() => Effect.succeed(liveDiagnosticsSnapshot)),
           UpdateOtlpConfigCommand.layerNoop
         )

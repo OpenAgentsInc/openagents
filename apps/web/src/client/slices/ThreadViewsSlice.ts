@@ -46,15 +46,12 @@ export const renderThreadViewDock = (
         onToggleSplit: AppMessage.ToggledThreadViewSplit(),
         ...(model.isMobile ? { menuSide: "top" as const } : {}),
         more: [
-          { value: "side-chat", label: "Side chat", icon: "message-square", testId: "thread-view-side-chat" },
           { value: "environment", label: "Environment", icon: "box", testId: "thread-view-environment" }
         ],
         onMore: (value) =>
-          value === "side-chat"
-            ? AppMessage.OpenedBtw()
-            : value === "environment"
-              ? AppMessage.OpenedEnvironments()
-              : undefined
+          value === "environment"
+            ? AppMessage.OpenedEnvironments()
+            : undefined
       })
     : null
 

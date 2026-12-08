@@ -11,10 +11,8 @@ import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
 import { ProviderAccountQueriesSsr } from "../client/queries/ProviderAccountQueries.ts"
-import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { RuntimeQueriesSsr } from "../client/queries/RuntimeQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { SourceControlQueriesSsr } from "../client/queries/SourceControlQueries.ts"
@@ -167,8 +165,6 @@ const makeAppLayer = (url = "/chat/sess_ergo_34") =>
     RuntimeQueriesSsr,
     BrowserSessionQueriesSsr,
     ConsumerAppsQueriesSsr,
-    BriefingsQueriesSsr,
-    SovereignIdentityQueriesSsr,
     MobilePushQueriesSsr,
     SourceControlQueriesSsr,
     PublicProjectQueriesSsr,
@@ -294,11 +290,8 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* TestClock.adjust("5100 millis")
       yield* play.expect(Locator.testId("thread-undo-toast")).toBeAbsent()
 
-      // /btw slash command opens Quick Side Question dialog
-      yield* play.type(Locator.testId("composer-input"), "/btw What does token parser line 42 check?")
-      yield* play.keydown(Locator.testId("composer-input"), "Enter")
-      yield* TestClock.adjust("50 millis")
-      yield* play.expect(Locator.testId("web-btw-dialog")).toExist()
+      // WebBtwDialog was removed in UI simplification (#14570)
+      yield* play.expect(Locator.testId("web-btw-dialog")).toBeAbsent()
     }).pipe(Effect.provide(makeAppLayer()))
   )
 

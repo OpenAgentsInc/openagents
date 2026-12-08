@@ -56,10 +56,6 @@ import {
   ProviderAccountCommandsNoop
 } from "./ProviderAccountCommands.ts"
 import {
-  BriefingCommandsBrowser,
-  BriefingCommandsNoop
-} from "../queries/BriefingQueries.ts"
-import {
   BrowserSessionCommandsBrowser,
   BrowserSessionCommandsNoop
 } from "../queries/BrowserSessionQueries.ts"
@@ -3562,7 +3558,6 @@ export const SessionCommandsBrowser = Layer.mergeAll(
   RuntimeCommandsBrowser,
   BrowserSessionCommandsBrowser,
   ConsumerAppsCommandsBrowser,
-  BriefingCommandsBrowser,
   SovereignIdentityCommandsBrowser,
   MobilePushCommandsBrowser,
   SourceControlCommandsBrowser
@@ -3634,7 +3629,6 @@ export const SessionCommandsNoop = Layer.mergeAll(
   RuntimeCommandsNoop,
   BrowserSessionCommandsNoop,
   ConsumerAppsCommandsNoop,
-  BriefingCommandsNoop,
   SovereignIdentityCommandsNoop,
   MobilePushCommandsNoop,
   SourceControlCommandsNoop

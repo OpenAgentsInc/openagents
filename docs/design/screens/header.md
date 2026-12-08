@@ -37,8 +37,6 @@
 | Project settings | `open-project-settings-btn` | Opens project settings modal (optional) | Header `···` popup |
 | Copy chat | `header-copy-chat` | Copies transcript markdown (optional) | Header `···` popup |
 | Preview | `ide-toggle-preview` | Toggles live preview pane (optional) | Header `···` popup |
-| Split | `header-split-compare` | Toggles split thread comparison (optional) | Header `···` popup |
-| Side question | `header-open-btw` | Opens `/btw` side-question dialog (optional) | Header `···` popup |
 | Focus | `header-focus-mode` | Enters or exits focus mode (optional) | Header `···` popup |
 
 ## Findings

@@ -16,17 +16,8 @@ import { BriefingForbiddenError } from "../../confect/briefings.spec"
 import { UnauthenticatedError } from "../../confect/middleware/RequireAccount.spec"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { Sidebar } from "../client/components/Sidebar.ts"
-import {
-  BriefingsQuery,
-  MuteBriefingTopicAck,
-  MuteBriefingTopicCommand,
-  UpdateBriefingStatusAck,
-  UpdateBriefingStatusCommand
-} from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
-import { SovereignIdentityQueriesSsr } from "../client/queries/SovereignIdentityQueries.ts"
 import { DesktopQueriesWeb } from "../client/queries/DesktopQueries.ts"
 import { DiagnosticsQueriesSsr } from "../client/queries/DiagnosticsQueries.ts"
 import { MobilePushQueriesSsr } from "../client/queries/MobilePushQueries.ts"
@@ -1072,39 +1063,6 @@ const knowledgeSnapshot: SessionSnapshot = {
   workerPid: null
 }
 
-const sampleBriefingItems: ReadonlyArray<BriefingItemRecord> = [
-  {
-    itemId: "brit_ui_1",
-    accountId: "acct_chris",
-    subscriptionId: "bsub_arxiv",
-    canonicalUrl: "https://arxiv.org/abs/2611.12345",
-    dedupeKey: "brf_ui_1",
-    title: "Deterministic Capability Isolation for ACP Browser Agents",
-    sourceLabel: "arXiv cs.AI",
-    summary: "Formal verification architecture for browser-agent sandboxing over ACP.",
-    signalScore: 94,
-    topics: ["acp", "browser-agent"],
-    status: "unread",
-    publishedAtMs: Date.now() - 3_600_000,
-    ingestedAtMs: Date.now() - 1_800_000
-  },
-  {
-    itemId: "brit_ui_2",
-    accountId: "acct_chris",
-    subscriptionId: "bsub_effect",
-    canonicalUrl: "https://effect.website/blog/effect-v4-mcp-runtime",
-    dedupeKey: "brf_ui_2",
-    title: "Effect v4 Scoped Layers for Typed MCP Runtimes",
-    sourceLabel: "Effect Blog",
-    summary: "Zero-leak service composition and streaming tool schemas in Effect v4.",
-    signalScore: 88,
-    topics: ["effect", "mcp"],
-    status: "unread",
-    publishedAtMs: Date.now() - 7_200_000,
-    ingestedAtMs: Date.now() - 3_000_000
-  }
-]
-
 const sampleKnowledgeConversations: ReadonlyArray<ConversationSummary> = [
   {
     id: "sess_knowledge_1",
@@ -1135,41 +1093,17 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
   )
 
   it.effect(
-    "auto-infers Knowledge mode on non-repo thread in App and renders quiet Briefings sidebar shelf with Talk to it, 5 versions, Save to Library, and Mute topic",
+    "auto-infers Knowledge mode on non-repo thread in App without removed Briefings shelf or WebBtwDialog (#14570)",
     () => {
-      const statusUpdates: Array<{ readonly itemId: string; readonly status: string }> = []
-      const mutedTopics: Array<string> = []
-
       const appLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/chat/sess_knowledge_1" }),
         TestHost.layer(),
         SessionCommandsNoop,
-        UpdateBriefingStatusCommand.toLayer(({ itemId, status }) =>
-          Effect.sync(() => {
-            statusUpdates.push({ itemId, status })
-            return UpdateBriefingStatusAck.Updated({ itemId, status })
-          })
-        ),
-        MuteBriefingTopicCommand.toLayer(({ topic }) =>
-          Effect.sync(() => {
-            mutedTopics.push(topic)
-            return MuteBriefingTopicAck.Muted({ topic, mutedItems: 1 })
-          })
-        ),
         SessionStream.toLayer(() => Stream.succeed(knowledgeSnapshot)),
         ConversationsStreamQuery.toLayer(({ archived }) =>
           Stream.succeed({
             conversations: archived === true ? [] : [...sampleKnowledgeConversations],
             confirmed: true
-          })
-        ),
-        BriefingsQuery.toLayer(() =>
-          Effect.succeed({
-            items: [...sampleBriefingItems],
-            sources: [],
-            mutedTopics: [],
-            unreadCount: sampleBriefingItems.length,
-            checkedAtMs: Date.now()
           })
         ),
         // Non-repo default environment ("Empty Workspace", 0 repos) -> auto-infers Knowledge mode!
@@ -1212,7 +1146,6 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         RuntimeQueriesSsr,
         BrowserSessionQueriesSsr,
         ConsumerAppsQueriesSsr,
-        SovereignIdentityQueriesSsr,
         MobilePushQueriesSsr,
         SourceControlQueriesSsr,
         PublicProjectQueriesSsr,
@@ -1226,54 +1159,10 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         })
         yield* TestClock.adjust("80 millis")
 
-        // 1. The side question is behind the header's menu.
-        yield* play.click(Locator.testId("workspace-header-menu"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.click(Locator.testId("thread-view-side-chat"))
-        yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.testId("web-btw-dialog")).toExist()
-
-        // 3. Quiet Briefings bottom sidebar shelf works when extendedWorkspaceUi is enabled on Sidebar
-        const sbPlay = yield* HtmlPlay.make(Sidebar, {
-          activeSessionId: "sess_knowledge_1",
-          refreshNonce: 0,
-          extendedWorkspaceUi: true,
-          signedIn: true,
-          authChecked: true
-        })
-        yield* TestClock.adjust("50 millis")
-        yield* sbPlay.expect(Locator.testId("sidebar-filter-briefings")).toExist()
-        yield* sbPlay.expect(Locator.testId("sidebar-filter-briefings")).toHaveText(/2$/)
-
-        // 4. Clicking Briefings shelf reveals monochrome signal cards with all 4 1-click actions
-        yield* sbPlay.click(Locator.testId("sidebar-menu"))
-        yield* sbPlay.click(Locator.testId("sidebar-filter-briefings"))
-        yield* TestClock.adjust("30 millis")
-        yield* sbPlay.expect(Locator.testId("briefings-panel")).toExist()
-        yield* sbPlay.expect(Locator.testId("briefing-card-brit_ui_1")).toExist()
-        yield* sbPlay.expect(Locator.testId("briefing-talk-brit_ui_1")).toHaveText("Talk to it")
-        yield* sbPlay.expect(Locator.testId("briefing-five-versions-brit_ui_1")).toHaveText("5 versions")
-        yield* sbPlay.expect(Locator.testId("briefing-save-brit_ui_1")).toHaveText("Save to Library")
-        yield* sbPlay.expect(Locator.testId("briefing-mute-brit_ui_1")).toHaveText("Mute topic")
-
-        // 5. Clicking Save to Library saves item optimistically and invokes UpdateBriefingStatusCommand
-        yield* sbPlay.click(Locator.testId("briefing-save-brit_ui_1"))
-        yield* TestClock.adjust("20 millis")
-        yield* sbPlay.expect(Locator.testId("briefing-save-brit_ui_1")).toHaveText("Saved")
-        expect(statusUpdates).toContainEqual({ itemId: "brit_ui_1", status: "saved" })
-
-        // 6. Clicking Mute topic hides the second card and invokes MuteBriefingTopicCommand
-        yield* sbPlay.click(Locator.testId("briefing-mute-brit_ui_2"))
-        yield* TestClock.adjust("20 millis")
-        yield* sbPlay.expect(Locator.testId("briefing-card-brit_ui_2")).toBeAbsent()
-        expect(mutedTopics).toContain("effect")
-
-        // 7. Clicking Talk to it marks item read
-        yield* sbPlay.click(Locator.testId("briefing-talk-brit_ui_1"))
-        yield* TestClock.adjust("30 millis")
-        expect(statusUpdates).toContainEqual({ itemId: "brit_ui_1", status: "read" })
-
         yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+        yield* play.expect(Locator.testId("web-btw-dialog")).toBeAbsent()
+        yield* play.expect(Locator.testId("sidebar-filter-briefings")).toBeAbsent()
+        yield* play.expect(Locator.testId("briefings-panel")).toBeAbsent()
       }).pipe(Effect.provide(appLayer))
     }
   )

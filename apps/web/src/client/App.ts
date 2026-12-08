@@ -34,8 +34,7 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   readLocalActivityLogMode,
   readLocalAdvancedProjectView,
-  readLocalAnnouncerLevel,
-  readLocalAutoSettleDays,
+  readLocalAnnouncerLevel
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { estimateSessionContextPct } from "@openagentsinc/shared/usage.ts"
@@ -419,7 +418,6 @@ export const App = AppSpec.make({
         route,
         sessionId: nextSessionId,
         mruThreadIds: nextMru,
-        ...(nextSessionId === $.model.splitThreadId ? { splitThreadId: null } : {}),
         activeTeamId: teamChanged ? routeTeamId : $.model.activeTeamId,
         activeProjectId: teamChanged ? null : nextProjectId,
         ...(teamChanged || projectChanged ? { activeEnvId: null } : {}),
@@ -473,7 +471,6 @@ export const App = AppSpec.make({
         stashEntries: [...readLocalPromptStash()],
         activityLogMode: readLocalActivityLogMode(),
         advancedProjectView: readLocalAdvancedProjectView(),
-        autoSettleInactiveDays: readLocalAutoSettleDays(),
         announcerLevel: readLocalAnnouncerLevel(),
         keybindingOverrides: overridesRecordToArray(readLocalKeybindingOverrides()),
         activeTeamId: routeTeamIdOf($.model.route) ?? savedCtx.activeTeamId,
@@ -536,7 +533,6 @@ export const App = AppSpec.make({
           invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
         })
       }
-      const second = sessions[1]
       const nextRoute = AppRoute.Conversation({ params: { id: first.sessionId } })
       let nextMru = $.model.mruThreadIds
       for (let i = sessions.length - 1; i >= 0; i -= 1) {
@@ -546,7 +542,6 @@ export const App = AppSpec.make({
         route: nextRoute,
         sessionId: first.sessionId,
         mruThreadIds: nextMru,
-        ...(second && $.model.isUltrawide ? { splitThreadId: second.sessionId } : {}),
         invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"]),
         pendingPrompt: null,
         pendingSteers: []
@@ -1050,7 +1045,6 @@ export const App = AppSpec.make({
         sessionId: id,
         unsavedDraftSessionId: null,
         mruThreadIds: recordMruThread($.model.mruThreadIds, id),
-        ...(id === $.model.splitThreadId ? { splitThreadId: null } : {}),
         activeConversationArchived: Boolean(archived),
         activeEnvId: readSessionEnvHint(id, acctKey),
         activeExternalSession: null,
@@ -1724,7 +1718,6 @@ export const App = AppSpec.make({
                   showProjects: teamsProjectsUi && platform.cloud.projectsV2,
                   showTeams: teamsProjectsUi && platform.cloud.teams,
                   showEnvironments: platform.cloud.environments,
-                  extendedWorkspaceUi: extendedUi,
                   webUpdate: model.webUpdate,
                   ...(desktopHost
                     ? { localFolderLabel: desktopHost.folderLabel, localBranch: desktopHost.gitBranch }
@@ -1763,10 +1756,6 @@ export const App = AppSpec.make({
                   RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
                   RequestedRefreshIntrospect: () => AppMessage.RefreshedIntrospect(),
                   RequestedSignOut: () => AppMessage.RequestedSignOut(),
-                  RequestedTalkToBriefing: ({ prompt }) =>
-                    AppMessage.OpenedChatWithPrompt({ prompt }),
-                  RequestedFiveVersionsBriefing: ({ prompt }) =>
-                    AppMessage.OpenedChatWithPrompt({ prompt }),
                   RequestedClose: () => AppMessage.ClosedSidebar()
                 }
               }),
@@ -1789,7 +1778,7 @@ export const App = AppSpec.make({
           h.div.attrs({ "data-slot": "workspace-frame" }).children(
             ...(() => {
               const headerCtx: WorkspaceHeaderViewContext = {
-                extendedUi, teamsProjectsUi, activeTeamId: effectiveTeamId,
+                teamsProjectsUi, activeTeamId: effectiveTeamId,
                 teamContextReady:
                   isBrowserHydrated(model.invalidations) &&
                   ((AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed !== false) || AsyncResult.isFailure(teamsResult)) &&
