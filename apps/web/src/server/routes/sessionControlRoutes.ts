@@ -28,6 +28,7 @@ import { InteractionService } from "../InteractionService.ts"
 import { ProContextService } from "../ProContextService.ts"
 import { ProGovernanceService } from "../ProGovernanceService.ts"
 import { ProWorkAndSurfaceService } from "../ProWorkAndSurfaceService.ts"
+import { ChatControlToolService } from "../ChatControlToolService.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
@@ -152,6 +153,7 @@ export const SessionControlRoutes = HttpRouter.addAll(
     const proContextOpt = yield* Effect.serviceOption(ProContextService)
     const proGovernanceOpt = yield* Effect.serviceOption(ProGovernanceService)
     const proWorkAndSurfaceOpt = yield* Effect.serviceOption(ProWorkAndSurfaceService)
+    const chatControlToolOpt = yield* Effect.serviceOption(ChatControlToolService)
 
     return [
       declareRoute(
@@ -603,6 +605,18 @@ export const SessionControlRoutes = HttpRouter.addAll(
               if (surfSnap) {
                 if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, surfSnap)
                 return yield* jsonResponse(surfSnap, 202)
+              }
+            }
+            if (chatControlToolOpt._tag === "Some") {
+              const settingsSnap = yield* chatControlToolOpt.value.tryHandleSessionSettingsSlash(
+                principal.accountId,
+                id,
+                payload,
+                slashTurnCtx
+              )
+              if (settingsSnap) {
+                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, settingsSnap)
+                return yield* jsonResponse(settingsSnap, 202)
               }
             }
             const usesByoProvider = !isManagedProviderAccountId(payload.providerAccountId)

@@ -60,6 +60,7 @@ import { BriefingService } from "./BriefingService.ts"
 import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
 import { ChatAuthGuard } from "./chatAuthGuard.ts"
+import { ChatControlToolService } from "./ChatControlToolService.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
 import { ScopedConnectorService } from "./connectors/ScopedConnectorService.ts"
 import { ConversationImportUploadStore } from "./ConversationImportUploadStore.ts"
@@ -402,6 +403,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceMcpConnectionService.layerFromEnv.pipe(
       Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane))
     )
+  const ChatControlToolServiceLive = ChatControlToolService.layerFromEnv.pipe(
+    Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane))
+  )
   const WorkspaceArchAndSkillsServiceLive =
     WorkspaceArchAndSkillsService.layerFromEnv.pipe(
       Layer.provideMerge(
@@ -475,6 +479,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceKnowledgeAndTelemetryServiceLive,
     WorkspaceSessionServiceLive,
     WorkspaceMcpConnectionServiceLive,
+    ChatControlToolServiceLive,
     WorkspaceArchAndSkillsServiceLive,
     WorkspaceBrowserServiceLive,
     DogfoodSystemsServiceLive,

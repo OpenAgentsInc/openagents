@@ -1003,6 +1003,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             ExecutedSlashCommand: ({ command, args }) => {
                               if (command === "model") return AppMsg.OpenedModelPicker()
                               if (command === "clear") return AppMsg.StartedNewConversation()
+                              if (command === "settings") {
+                                return AppMsg.SubmittedRichComposer({
+                                  prompt: args.trim().length > 0 ? `/settings ${args.trim()}` : "/settings",
+                                  attachments: []
+                                })
+                              }
                               if (command === "tbench") {
                                 return AppMsg.SubmittedRichComposer({
                                   prompt: args.trim().length > 0 ? `/tbench ${args.trim()}` : "/tbench",

@@ -7,6 +7,7 @@ export const ComposerSlashCommandName = Schema.Literals([
   "btw",
   "clear",
   "model",
+  "settings",
   "infer",
   "exec",
   "tbench",
@@ -73,6 +74,12 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     label: "/model",
     description: "Switch the active model or pick a model for the next turn",
     usage: "/model [name]"
+  },
+  {
+    command: "settings",
+    label: "/settings",
+    description: "Inspect or update settings in chat (approvals, activity, notifications, voice, model, host)",
+    usage: "/settings [approvals|activity|notifications|voice|model|host] [value]"
   },
   {
     command: "infer",

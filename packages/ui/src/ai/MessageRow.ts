@@ -9,6 +9,7 @@ import {
   extractMessageMcpElicitations
 } from "@openagentsinc/shared/mcp-chat-extract.ts"
 import { extractMessageConnectorActions } from "@openagentsinc/shared/connector-chat-extract.ts"
+import { extractChatControlCards } from "@openagentsinc/shared/chat-control-tools.ts"
 import { extractHtmlRenderBlocks } from "@openagentsinc/shared/preview.ts"
 import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
 import {
@@ -16,8 +17,10 @@ import {
   type ActivityLogDisplayMode
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
+import { ActionCard } from "./ActionCard.ts"
 import { ActivityGroup } from "./ActivityGroup.ts"
 import { ConnectorActionCard } from "./ConnectorActionCard.ts"
+import { SettingConfirmCard } from "./SettingConfirmCard.ts"
 import { UserMessageContextChips } from "./ContextChip.ts"
 import { HtmlRenderFrame } from "./HtmlRenderFrame.ts"
 import { MessageAttachmentGallery } from "./ImageAttachments.ts"
@@ -106,6 +109,26 @@ export interface MessageRowOptions<Msg> {
   readonly onMcpAppOpenLink?: ((payload: McpAppOpenLinkPayload) => Msg) | undefined
   readonly onSelectSubagent?: ((id: string) => Msg) | undefined
   readonly onStopSubagent?: ((id: string) => Msg) | undefined
+  readonly onUndoSettingChange?:
+    | ((args: {
+        readonly messageId: string
+        readonly id: string
+        readonly key: string
+        readonly setting: string
+        readonly previousValue: string
+        readonly previousRaw?: unknown
+      }) => Msg)
+    | undefined
+  readonly onTriggerActionCard?:
+    | ((args: {
+        readonly messageId: string
+        readonly id: string
+        readonly kind: string
+        readonly actionId: string
+        readonly href: string | null
+        readonly provider: string | null
+      }) => Msg)
+    | undefined
 }
 
 const NORMAL_TURN_ENDINGS = new Set([
@@ -286,7 +309,12 @@ export const renderMessageRow = <Msg>(
   const hasMcpApps = mcpApps.length > 0
   const hasMcpElicitations = mcpElicitations.length > 0
   const hasConnectorActions = connectorActions.length > 0
-  const extractedHtmlRenders = extractHtmlRenderBlocks(extractedConnectorActions.textWithoutBlocks)
+  const extractedControlCards = extractChatControlCards(extractedConnectorActions.textWithoutBlocks)
+  const settingChanges = extractedControlCards.settingChanges
+  const actionCards = extractedControlCards.actionCards
+  const hasSettingChanges = settingChanges.length > 0
+  const hasActionCards = actionCards.length > 0
+  const extractedHtmlRenders = extractHtmlRenderBlocks(extractedControlCards.textWithoutBlocks)
   const visibleProse = extractedHtmlRenders.textWithoutBlocks
   const inlineHtmlRenders = extractedHtmlRenders.renders
   const hasProse = visibleProse.length > 0
@@ -301,7 +329,9 @@ export const renderMessageRow = <Msg>(
     msg.thinking.length > 0 ||
     hasMcpApps ||
     hasMcpElicitations ||
-    hasConnectorActions
+    hasConnectorActions ||
+    hasSettingChanges ||
+    hasActionCards
   const activePhase =
     typeof options?.phase === "string" && options.phase.trim().length > 0
       ? options.phase.trim()
@@ -345,6 +375,8 @@ export const renderMessageRow = <Msg>(
       hasMcpApps ||
       hasMcpElicitations ||
       hasConnectorActions ||
+      hasSettingChanges ||
+      hasActionCards ||
       Boolean(effectiveInfoText) ||
       (canRetry && (isInterrupted || isStopped || isOtherEnding)))
 
@@ -559,6 +591,72 @@ export const renderMessageRow = <Msg>(
                     action,
                     testId: `message-connector-action-${msg.id}-${idx}`
                   }
+                })
+              )
+            )
+        : null,
+
+      hasSettingChanges
+        ? h.div
+            .attrs({ "data-testid": `message-setting-confirms-${msg.id}` })
+            .class("mt-2 flex flex-col gap-2")
+            .children(
+              ...settingChanges.map((change, idx) =>
+                SettingConfirmCard(h, {
+                  key: `setting-chg-${msg.id}-${change.id}`,
+                  props: {
+                    change,
+                    testId: `message-setting-confirm-${msg.id}-${idx}`
+                  },
+                  ...(options?.onUndoSettingChange !== undefined
+                    ? {
+                        onEmit: {
+                          Undid: (ev) =>
+                            options.onUndoSettingChange!({
+                              messageId: msg.id,
+                              id: ev.id,
+                              key: ev.key,
+                              setting: ev.setting,
+                              previousValue: ev.previousValue,
+                              ...(ev.previousRaw !== undefined
+                                ? { previousRaw: ev.previousRaw }
+                                : {})
+                            })
+                        }
+                      }
+                    : {})
+                })
+              )
+            )
+        : null,
+
+      hasActionCards
+        ? h.div
+            .attrs({ "data-testid": `message-action-cards-${msg.id}` })
+            .class("mt-2 flex flex-col gap-2")
+            .children(
+              ...actionCards.map((action, idx) =>
+                ActionCard(h, {
+                  key: `action-card-${msg.id}-${action.id}`,
+                  props: {
+                    action,
+                    testId: `message-action-card-${msg.id}-${idx}`
+                  },
+                  ...(options?.onTriggerActionCard !== undefined
+                    ? {
+                        onEmit: {
+                          Triggered: (ev) =>
+                            options.onTriggerActionCard!({
+                              messageId: msg.id,
+                              id: ev.id,
+                              kind: ev.kind,
+                              actionId: ev.actionId,
+                              href: ev.href,
+                              provider: ev.provider
+                            })
+                        }
+                      }
+                    : {})
                 })
               )
             )

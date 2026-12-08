@@ -339,6 +339,32 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
         pendingSteers: []
       }).run(startCmd)
     }
+    if (command === "settings") {
+      const trimmed = args.trim()
+      const settingsTask = trimmed.length > 0 ? `/settings ${trimmed}` : "/settings"
+      const startCmd = Command.map(
+        StartTurnCommand.make({
+          sessionId: $.model.sessionId,
+          task: settingsTask,
+          model: $.model.model,
+          effort: $.model.effort,
+          gated: $.model.gated,
+          mode: $.model.executionMode,
+          ...($.model.activeEnvId ? { environmentId: $.model.activeEnvId } : {}),
+          ...($.model.activeTeamId ? { teamId: $.model.activeTeamId } : {}),
+          ...($.model.activeProjectId ? { projectId: $.model.activeProjectId } : {})
+        }),
+        () => Component.noop
+      )
+      return $.evolve({
+        pendingPrompt: {
+          sessionId: $.model.sessionId,
+          text: settingsTask,
+          minCount: messageCount
+        },
+        pendingSteers: []
+      }).run(startCmd)
+    }
     if (command === "compact") {
       const compactTask =
         args.trim().length > 0
