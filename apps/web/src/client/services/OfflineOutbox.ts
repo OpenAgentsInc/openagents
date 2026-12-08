@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, ManagedRuntime, PubSub, Schema, Semaphore, Stream } from "effect"
 import { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
 import {
   type ProjectThreadSummary,
@@ -340,6 +340,38 @@ export const applyOutboxTriageOverlay = (
   })
 }
 
+export interface OfflineOutboxEffectApi {
+  readonly load: (accountId?: string) => Effect.Effect<OutboxSnapshot>
+  readonly setAccountId: (accountId: string) => Effect.Effect<OutboxSnapshot>
+  readonly flush: (opts?: { readonly forceRetry?: boolean | undefined }) => Effect.Effect<OutboxFlushResult>
+  readonly enqueueMessage: (
+    payload: OutboxSendMessagePayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ) => Effect.Effect<OutboxEntry>
+  readonly enqueueSteer: (
+    payload: OutboxSteerMessagePayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ) => Effect.Effect<OutboxEntry>
+  readonly enqueueApprovalReply: (
+    payload: OutboxApprovalReplyPayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ) => Effect.Effect<OutboxEntry>
+  readonly enqueueTriageMutation: (
+    payload: OutboxTriageMutationPayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ) => Effect.Effect<OutboxEntry | null>
+  readonly retryEntry: (id: string) => Effect.Effect<OutboxFlushResult>
+  readonly discardEntry: (id: string) => Effect.Effect<boolean>
+  readonly saveDraft: (
+    sessionId: string,
+    draft: { readonly text: string; readonly attachments?: ReadonlyArray<ImageAttachment> | undefined }
+  ) => Effect.Effect<void>
+  readonly loadDraft: (sessionId: string) => Effect.Effect<PersistedDraftRecord | null>
+  readonly clearDraft: (sessionId: string) => Effect.Effect<void>
+  readonly clearAccountOutbox: (accountId?: string) => Effect.Effect<void>
+  readonly snapshots: Stream.Stream<OutboxSnapshot>
+}
+
 export interface OfflineOutboxApi {
   readonly getAccountId: () => string
   readonly setAccountId: (accountId: string) => Promise<OutboxSnapshot>
@@ -376,6 +408,8 @@ export interface OfflineOutboxApi {
   readonly clearDraft: (sessionId: string) => Promise<void>
   readonly clearAccountOutbox: (accountId?: string) => Promise<void>
   readonly installLifecycleListeners: () => () => void
+  readonly effect: OfflineOutboxEffectApi
+  readonly dispose: () => Promise<void>
 }
 
 export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutboxApi => {
@@ -383,6 +417,9 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
   const readOnline = options.isOnline ?? defaultIsOnline
   const nowFn = options.now ?? (() => Date.now())
   const uuidFn = options.randomId ?? defaultUuid
+  const runtime = ManagedRuntime.make(Layer.empty)
+  const mutationSemaphore = Semaphore.makeUnsafe(1)
+  const snapshotPubSub = runtime.runSync(PubSub.sliding<OutboxSnapshot>(64))
 
   let activeAccountId = options.defaultAccountId?.trim() || DEFAULT_OUTBOX_ACCOUNT_ID
   let online = readOnline()
@@ -391,18 +428,11 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
   let nextSeq = 0
   let entries: Array<OutboxEntry> = []
   let loadedAccount: string | null = null
-  let mutationChain: Promise<void> = Promise.resolve()
   let activeFlushPromise: Promise<OutboxFlushResult> | null = null
   const listeners = new Set<(snapshot: OutboxSnapshot) => void>()
 
-  const serialize = <A>(task: () => Promise<A>): Promise<A> => {
-    const result = mutationChain.then(task, task)
-    mutationChain = result.then(
-      () => undefined,
-      () => undefined
-    )
-    return result
-  }
+  const serializeEffect = <A>(task: Effect.Effect<A>): Effect.Effect<A> =>
+    mutationSemaphore.withPermits(1)(task)
 
   const buildSnapshot = (): OutboxSnapshot => {
     const ordered = [...entries].sort((a, b) =>
@@ -428,6 +458,7 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
 
   const emit = (): void => {
     const snap = buildSnapshot()
+    PubSub.publishUnsafe(snapshotPubSub, snap)
     for (const listener of listeners) {
       try {
         listener(snap)
@@ -437,37 +468,37 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
     }
   }
 
-  const loadUnlocked = async (accountId: string): Promise<void> => {
-    await webLocalCrypto.ensureInitializedFromNativeBridge().catch(() => false)
-    const persisted = await Effect.runPromise(options.cache.listOutboxItems(accountId))
-    const valid = persisted.filter(isPersistedEntryValid).map((item) =>
-      // Any entry previously stuck in "syncing" prior to an app crash/reload reverts to "pending"
-      item.status === "syncing" ? ({ ...item, status: "pending" } as OutboxEntry) : item
-    )
-    let maxSeq = nextSeq
-    for (const item of valid) {
-      if (item.sequence > maxSeq) maxSeq = item.sequence
-    }
-    nextSeq = maxSeq
-    entries = valid
-    loadedAccount = accountId
-  }
+  const loadUnlockedEffect = (accountId: string): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      yield* Effect.promise(() =>
+        webLocalCrypto.ensureInitializedFromNativeBridge().catch(() => false)
+      )
+      const persisted = yield* options.cache.listOutboxItems(accountId)
+      const valid = persisted.filter(isPersistedEntryValid).map((item) =>
+        // Any entry previously stuck in "syncing" prior to an app crash/reload reverts to "pending"
+        item.status === "syncing" ? ({ ...item, status: "pending" } as OutboxEntry) : item
+      )
+      let maxSeq = nextSeq
+      for (const item of valid) {
+        if (item.sequence > maxSeq) maxSeq = item.sequence
+      }
+      nextSeq = maxSeq
+      entries = valid
+      loadedAccount = accountId
+    })
 
-  const ensureLoadedUnlocked = async (): Promise<void> => {
-    if (loadedAccount !== activeAccountId) {
-      await loadUnlocked(activeAccountId)
-    }
-  }
+  const ensureLoadedUnlockedEffect = (): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      if (loadedAccount !== activeAccountId) {
+        yield* loadUnlockedEffect(activeAccountId)
+      }
+    })
 
-  const persistEntryUnlocked = async (entry: OutboxEntry): Promise<void> => {
-    await Effect.runPromise(
-      options.cache.putOutboxItem(activeAccountId, entry as unknown as PersistedOutboxRecord)
-    )
-  }
+  const persistEntryUnlockedEffect = (entry: OutboxEntry): Effect.Effect<void> =>
+    options.cache.putOutboxItem(activeAccountId, entry as unknown as PersistedOutboxRecord)
 
-  const deleteEntryUnlocked = async (entryId: string): Promise<void> => {
-    await Effect.runPromise(options.cache.deleteOutboxItem(activeAccountId, entryId))
-  }
+  const deleteEntryUnlockedEffect = (entryId: string): Effect.Effect<void> =>
+    options.cache.deleteOutboxItem(activeAccountId, entryId)
 
   const deliverEntry = async (
     entry: OutboxEntry
@@ -575,240 +606,227 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
     }
   }
 
-  const flushInternal = async (forceRetry: boolean): Promise<OutboxFlushResult> => {
-    if (offlineForced) {
-      return {
-        flushed: 0,
-        remaining: entries.length,
-        failed: entries.filter((e) => e.status === "failed").length,
-        skippedOffline: true
-      }
-    }
-    if (!online || !readOnline()) {
-      online = false
-      emit()
-      return {
-        flushed: 0,
-        remaining: entries.length,
-        failed: entries.filter((e) => e.status === "failed").length,
-        skippedOffline: true
-      }
-    }
-
-    await serialize(async () => {
-      await ensureLoadedUnlocked()
-      syncing = true
-      emit()
-    })
-
-    let flushed = 0
-    const blockedScopes = new Set<string>()
-
-    try {
-      while (true) {
-        const nowMs = nowFn()
-        const nextCandidate = await serialize(async (): Promise<OutboxEntry | null> => {
-          await ensureLoadedUnlocked()
-          const ordered = [...entries].sort((a, b) =>
-            a.sequence !== b.sequence ? a.sequence - b.sequence : a.createdAtMs - b.createdAtMs
-          )
-          for (const item of ordered) {
-            if (blockedScopes.has(item.scopeKey)) continue
-            if (item.status === "failed" && !forceRetry) continue
-            if (
-              !forceRetry &&
-              item.nextRetryAtMs !== null &&
-              item.nextRetryAtMs > nowMs
-            ) {
-              blockedScopes.add(item.scopeKey)
-              continue
-            }
-            // Mark syncing durably so UI shows active progress
-            const syncingItem: OutboxEntry = {
-              ...item,
-              status: "syncing",
-              updatedAtMs: nowMs
-            } as OutboxEntry
-            entries = entries.map((e) => (e.id === item.id ? syncingItem : e))
-            await persistEntryUnlocked(syncingItem)
-            emit()
-            return syncingItem
-          }
-          return null
-        })
-
-        if (nextCandidate === null) break
-
-        const delivery = await deliverEntry(nextCandidate)
-        const settledAt = nowFn()
-
-        if (delivery.outcome === "ok") {
-          flushed += 1
-          await serialize(async () => {
-            entries = entries.filter((e) => e.id !== nextCandidate.id)
-            await deleteEntryUnlocked(nextCandidate.id)
-            emit()
-          })
-        } else if (delivery.outcome === "transient") {
-          blockedScopes.add(nextCandidate.scopeKey)
-          const attempts = nextCandidate.attempts + 1
-          const backoff =
-            RETRY_BACKOFF_MS[Math.min(attempts - 1, RETRY_BACKOFF_MS.length - 1)]!
-          await serialize(async () => {
-            const current = entries.find((e) => e.id === nextCandidate.id)
-            if (!current) return
-            const updated: OutboxEntry = {
-              ...current,
-              status: "pending",
-              attempts,
-              lastError: delivery.message,
-              updatedAtMs: settledAt,
-              nextRetryAtMs: settledAt + backoff
-            } as OutboxEntry
-            entries = entries.map((e) => (e.id === current.id ? updated : e))
-            await persistEntryUnlocked(updated)
-            emit()
-          })
-        } else {
-          await serialize(async () => {
-            const current = entries.find((e) => e.id === nextCandidate.id)
-            if (!current) return
-            const updated: OutboxEntry = {
-              ...current,
-              status: "failed",
-              attempts: current.attempts + 1,
-              lastError: delivery.message,
-              updatedAtMs: settledAt,
-              nextRetryAtMs: null
-            } as OutboxEntry
-            entries = entries.map((e) => (e.id === current.id ? updated : e))
-            await persistEntryUnlocked(updated)
-            emit()
-          })
+  const flushInternalEffect = (forceRetry: boolean): Effect.Effect<OutboxFlushResult> =>
+    Effect.gen(function*() {
+      if (offlineForced) {
+        return {
+          flushed: 0,
+          remaining: entries.length,
+          failed: entries.filter((e) => e.status === "failed").length,
+          skippedOffline: true
         }
       }
-    } finally {
-      await serialize(async () => {
-        syncing = false
+      if (!online || !readOnline()) {
+        online = false
         emit()
-      })
-    }
+        return {
+          flushed: 0,
+          remaining: entries.length,
+          failed: entries.filter((e) => e.status === "failed").length,
+          skippedOffline: true
+        }
+      }
 
-    return {
-      flushed,
-      remaining: entries.length,
-      failed: entries.filter((e) => e.status === "failed").length,
-      skippedOffline: false
-    }
-  }
+      yield* serializeEffect(
+        Effect.gen(function*() {
+          yield* ensureLoadedUnlockedEffect()
+          syncing = true
+          emit()
+        })
+      )
+
+      let flushed = 0
+      const blockedScopes = new Set<string>()
+
+      yield* Effect.ensuring(
+        Effect.gen(function*() {
+          while (true) {
+            const nowMs = nowFn()
+            const nextCandidate = yield* serializeEffect(
+              Effect.gen(function*() {
+                yield* ensureLoadedUnlockedEffect()
+                const ordered = [...entries].sort((a, b) =>
+                  a.sequence !== b.sequence ? a.sequence - b.sequence : a.createdAtMs - b.createdAtMs
+                )
+                for (const item of ordered) {
+                  if (blockedScopes.has(item.scopeKey)) continue
+                  if (item.status === "failed" && !forceRetry) continue
+                  if (
+                    !forceRetry &&
+                    item.nextRetryAtMs !== null &&
+                    item.nextRetryAtMs > nowMs
+                  ) {
+                    blockedScopes.add(item.scopeKey)
+                    continue
+                  }
+                  // Mark syncing durably so UI shows active progress
+                  const syncingItem: OutboxEntry = {
+                    ...item,
+                    status: "syncing",
+                    updatedAtMs: nowMs
+                  } as OutboxEntry
+                  entries = entries.map((e) => (e.id === item.id ? syncingItem : e))
+                  yield* persistEntryUnlockedEffect(syncingItem)
+                  emit()
+                  return syncingItem as OutboxEntry | null
+                }
+                return null as OutboxEntry | null
+              })
+            )
+
+            if (nextCandidate === null) break
+
+            const delivery = yield* Effect.promise(() => deliverEntry(nextCandidate))
+            const settledAt = nowFn()
+
+            if (delivery.outcome === "ok") {
+              flushed += 1
+              yield* serializeEffect(
+                Effect.gen(function*() {
+                  entries = entries.filter((e) => e.id !== nextCandidate.id)
+                  yield* deleteEntryUnlockedEffect(nextCandidate.id)
+                  emit()
+                })
+              )
+            } else if (delivery.outcome === "transient") {
+              blockedScopes.add(nextCandidate.scopeKey)
+              const attempts = nextCandidate.attempts + 1
+              const backoff =
+                RETRY_BACKOFF_MS[Math.min(attempts - 1, RETRY_BACKOFF_MS.length - 1)]!
+              yield* serializeEffect(
+                Effect.gen(function*() {
+                  const current = entries.find((e) => e.id === nextCandidate.id)
+                  if (!current) return
+                  const updated: OutboxEntry = {
+                    ...current,
+                    status: "pending",
+                    attempts,
+                    lastError: delivery.message,
+                    updatedAtMs: settledAt,
+                    nextRetryAtMs: settledAt + backoff
+                  } as OutboxEntry
+                  entries = entries.map((e) => (e.id === current.id ? updated : e))
+                  yield* persistEntryUnlockedEffect(updated)
+                  emit()
+                })
+              )
+            } else {
+              yield* serializeEffect(
+                Effect.gen(function*() {
+                  const current = entries.find((e) => e.id === nextCandidate.id)
+                  if (!current) return
+                  const updated: OutboxEntry = {
+                    ...current,
+                    status: "failed",
+                    attempts: current.attempts + 1,
+                    lastError: delivery.message,
+                    updatedAtMs: settledAt,
+                    nextRetryAtMs: null
+                  } as OutboxEntry
+                  entries = entries.map((e) => (e.id === current.id ? updated : e))
+                  yield* persistEntryUnlockedEffect(updated)
+                  emit()
+                })
+              )
+            }
+          }
+        }),
+        serializeEffect(
+          Effect.sync(() => {
+            syncing = false
+            emit()
+          })
+        )
+      )
+
+      return {
+        flushed,
+        remaining: entries.length,
+        failed: entries.filter((e) => e.status === "failed").length,
+        skippedOffline: false
+      }
+    })
 
   const flush = (opts?: { readonly forceRetry?: boolean | undefined }): Promise<OutboxFlushResult> => {
     if (activeFlushPromise !== null) {
       return activeFlushPromise
     }
-    activeFlushPromise = flushInternal(Boolean(opts?.forceRetry)).finally(() => {
-      activeFlushPromise = null
-    })
+    activeFlushPromise = runtime
+      .runPromise(flushInternalEffect(Boolean(opts?.forceRetry)))
+      .finally(() => {
+        activeFlushPromise = null
+      })
     return activeFlushPromise
   }
 
-  const enqueueGeneric = <K extends OutboxEntry["kind"]>(
+  const enqueueGenericEffect = <K extends OutboxEntry["kind"]>(
     kind: K,
     scopeKey: string,
     payload: Extract<OutboxEntry, { readonly kind: K }>["payload"],
     idempotencyKey?: string | undefined
-  ): Promise<OutboxEntry> =>
-    serialize(async () => {
-      await ensureLoadedUnlocked()
-      const cleanIdem = idempotencyKey?.trim() || `idem_${uuidFn()}`
-      const existingDup = entries.find((e) => e.idempotencyKey === cleanIdem)
-      if (existingDup) return existingDup
+  ): Effect.Effect<OutboxEntry> =>
+    serializeEffect(
+      Effect.gen(function*() {
+        yield* ensureLoadedUnlockedEffect()
+        const cleanIdem = idempotencyKey?.trim() || `idem_${uuidFn()}`
+        const existingDup = entries.find((e) => e.idempotencyKey === cleanIdem)
+        if (existingDup) return existingDup
 
-      const nowMs = nowFn()
-      nextSeq += 1
-      const entry = {
-        id: `ob_${uuidFn()}`,
-        idempotencyKey: cleanIdem,
-        accountId: activeAccountId,
-        scopeKey,
-        kind,
-        sequence: nextSeq,
-        status: "pending",
-        attempts: 0,
-        lastError: null,
-        createdAtMs: nowMs,
-        updatedAtMs: nowMs,
-        nextRetryAtMs: null,
-        payload
-      } as OutboxEntry
+        const nowMs = nowFn()
+        nextSeq += 1
+        const entry = {
+          id: `ob_${uuidFn()}`,
+          idempotencyKey: cleanIdem,
+          accountId: activeAccountId,
+          scopeKey,
+          kind,
+          sequence: nextSeq,
+          status: "pending",
+          attempts: 0,
+          lastError: null,
+          createdAtMs: nowMs,
+          updatedAtMs: nowMs,
+          nextRetryAtMs: null,
+          payload
+        } as OutboxEntry
 
-      entries = [...entries, entry]
-      await persistEntryUnlocked(entry)
-      emit()
-      return entry
-    })
+        entries = [...entries, entry]
+        yield* persistEntryUnlockedEffect(entry)
+        emit()
+        return entry
+      })
+    )
 
-  return {
-    getAccountId: () => activeAccountId,
-    setAccountId: (accountId) =>
-      serialize(async () => {
+  const setAccountIdEffect = (accountId: string): Effect.Effect<OutboxSnapshot> =>
+    serializeEffect(
+      Effect.gen(function*() {
         const clean = accountId.trim() || DEFAULT_OUTBOX_ACCOUNT_ID
         activeAccountId = clean
-        await loadUnlocked(clean)
+        yield* loadUnlockedEffect(clean)
         emit()
         return buildSnapshot()
-      }),
-    getSnapshot: () => buildSnapshot(),
-    subscribe: (listener) => {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-    load: (accountId) =>
-      serialize(async () => {
+      })
+    )
+
+  const loadEffect = (accountId?: string): Effect.Effect<OutboxSnapshot> =>
+    serializeEffect(
+      Effect.gen(function*() {
         if (accountId !== undefined && accountId.trim().length > 0) {
           activeAccountId = accountId.trim()
         }
-        await loadUnlocked(activeAccountId)
+        yield* loadUnlockedEffect(activeAccountId)
         emit()
         return buildSnapshot()
-      }),
-    setOnline: async (nextOnline) => {
-      const changed = online !== nextOnline
-      online = nextOnline
-      if (changed) emit()
-      if (nextOnline && !offlineForced) {
-        await flush({ forceRetry: false })
-      }
-    },
-    setOfflineForced: async (forced) => {
-      const next = Boolean(forced)
-      const changed = offlineForced !== next
-      offlineForced = next
-      if (changed) emit()
-      if (!next && online && readOnline()) {
-        await flush({ forceRetry: false })
-      }
-    },
-    isOfflineForced: () => offlineForced,
-    enqueueMessage: (payload, opts) =>
-      enqueueGeneric(
-        "send_message",
-        `session:${payload.sessionId}`,
-        payload,
-        opts?.idempotencyKey
-      ),
-    enqueueSteer: (payload, opts) =>
-      enqueueGeneric(
-        "steer_message",
-        `session:${payload.sessionId}`,
-        payload,
-        opts?.idempotencyKey
-      ),
-    enqueueApprovalReply: (payload, opts) =>
-      serialize(async () => {
-        await ensureLoadedUnlocked()
+      })
+    )
+
+  const enqueueApprovalReplyEffect = (
+    payload: OutboxApprovalReplyPayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ): Effect.Effect<OutboxEntry> =>
+    serializeEffect(
+      Effect.gen(function*() {
+        yield* ensureLoadedUnlockedEffect()
         // Dedupe per (sessionId, ticket) so tapping Allow twice offline queues only one reply
         const idemKey =
           opts?.idempotencyKey?.trim() ||
@@ -840,13 +858,19 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
           payload
         }
         entries = [...entries, entry]
-        await persistEntryUnlocked(entry)
+        yield* persistEntryUnlockedEffect(entry)
         emit()
         return entry
-      }),
-    enqueueTriageMutation: (payload, opts) =>
-      serialize(async () => {
-        await ensureLoadedUnlocked()
+      })
+    )
+
+  const enqueueTriageMutationEffect = (
+    payload: OutboxTriageMutationPayload,
+    opts?: { readonly idempotencyKey?: string | undefined }
+  ): Effect.Effect<OutboxEntry | null> =>
+    serializeEffect(
+      Effect.gen(function*() {
+        yield* ensureLoadedUnlockedEffect()
         const scopeKey = `project:${payload.projectId}:thread:${payload.threadId}`
         const existingSameThread = entries.filter(
           (e): e is Extract<OutboxEntry, { readonly kind: "triage_mutation" }> =>
@@ -873,7 +897,7 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
           const toRemove = existingSameThread.filter((e) => e.payload.action === "snooze")
           for (const rem of toRemove) {
             entries = entries.filter((e) => e.id !== rem.id)
-            await deleteEntryUnlocked(rem.id)
+            yield* deleteEntryUnlockedEffect(rem.id)
           }
           emit()
           return null
@@ -883,7 +907,7 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
         if (payload.action !== "quick_answer" && existingSameThread.length > 0) {
           for (const rem of existingSameThread) {
             entries = entries.filter((e) => e.id !== rem.id)
-            await deleteEntryUnlocked(rem.id)
+            yield* deleteEntryUnlockedEffect(rem.id)
           }
         }
 
@@ -906,79 +930,175 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
           payload
         }
         entries = [...entries, entry]
-        await persistEntryUnlocked(entry)
+        yield* persistEntryUnlockedEffect(entry)
         emit()
         return entry
-      }),
-    retryEntry: async (id) => {
-      await serialize(async () => {
-        await ensureLoadedUnlocked()
-        const target = entries.find((e) => e.id === id)
-        if (!target) return
-        const reset: OutboxEntry = {
-          ...target,
-          status: "pending",
-          nextRetryAtMs: null,
-          lastError: null,
-          updatedAtMs: nowFn()
-        } as OutboxEntry
-        entries = entries.map((e) => (e.id === id ? reset : e))
-        await persistEntryUnlocked(reset)
-        emit()
       })
-      return await flush({ forceRetry: true })
-    },
-    discardEntry: (id) =>
-      serialize(async () => {
-        await ensureLoadedUnlocked()
+    )
+
+  const retryEntryEffect = (id: string): Effect.Effect<OutboxFlushResult> =>
+    Effect.gen(function*() {
+      yield* serializeEffect(
+        Effect.gen(function*() {
+          yield* ensureLoadedUnlockedEffect()
+          const target = entries.find((e) => e.id === id)
+          if (!target) return
+          const reset: OutboxEntry = {
+            ...target,
+            status: "pending",
+            nextRetryAtMs: null,
+            lastError: null,
+            updatedAtMs: nowFn()
+          } as OutboxEntry
+          entries = entries.map((e) => (e.id === id ? reset : e))
+          yield* persistEntryUnlockedEffect(reset)
+          emit()
+        })
+      )
+      return yield* Effect.promise(() => flush({ forceRetry: true }))
+    })
+
+  const discardEntryEffect = (id: string): Effect.Effect<boolean> =>
+    serializeEffect(
+      Effect.gen(function*() {
+        yield* ensureLoadedUnlockedEffect()
         const exists = entries.some((e) => e.id === id)
         if (!exists) return false
         entries = entries.filter((e) => e.id !== id)
-        await deleteEntryUnlocked(id)
+        yield* deleteEntryUnlockedEffect(id)
         emit()
         return true
-      }),
-    flush,
-    saveDraft: (sessionId, draft) =>
-      serialize(async () => {
+      })
+    )
+
+  const saveDraftEffect = (
+    sessionId: string,
+    draft: { readonly text: string; readonly attachments?: ReadonlyArray<ImageAttachment> | undefined }
+  ): Effect.Effect<void> =>
+    serializeEffect(
+      Effect.gen(function*() {
         const cleanSession = sessionId.trim()
         if (cleanSession.length === 0) return
         const text = draft.text
         const attachments = draft.attachments ? [...draft.attachments] : []
         if (text.trim().length === 0 && attachments.length === 0) {
-          await Effect.runPromise(options.cache.deleteDraft(activeAccountId, cleanSession))
+          yield* options.cache.deleteDraft(activeAccountId, cleanSession)
           return
         }
-        await Effect.runPromise(
-          options.cache.setDraft(activeAccountId, cleanSession, {
-            sessionId: cleanSession,
-            text,
-            attachments,
-            updatedAtMs: nowFn()
-          })
-        )
-      }),
-    loadDraft: (sessionId) =>
-      serialize(async () => {
+        yield* options.cache.setDraft(activeAccountId, cleanSession, {
+          sessionId: cleanSession,
+          text,
+          attachments,
+          updatedAtMs: nowFn()
+        })
+      })
+    )
+
+  const loadDraftEffect = (sessionId: string): Effect.Effect<PersistedDraftRecord | null> =>
+    serializeEffect(
+      Effect.gen(function*() {
         const cleanSession = sessionId.trim()
         if (cleanSession.length === 0) return null
-        return await Effect.runPromise(options.cache.getDraft(activeAccountId, cleanSession))
-      }),
-    clearDraft: (sessionId) =>
-      serialize(async () => {
+        return yield* options.cache.getDraft(activeAccountId, cleanSession)
+      })
+    )
+
+  const clearDraftEffect = (sessionId: string): Effect.Effect<void> =>
+    serializeEffect(
+      Effect.gen(function*() {
         const cleanSession = sessionId.trim()
         if (cleanSession.length === 0) return
-        await Effect.runPromise(options.cache.deleteDraft(activeAccountId, cleanSession))
-      }),
-    clearAccountOutbox: (accountId) =>
-      serialize(async () => {
+        yield* options.cache.deleteDraft(activeAccountId, cleanSession)
+      })
+    )
+
+  const clearAccountOutboxEffect = (accountId?: string): Effect.Effect<void> =>
+    serializeEffect(
+      Effect.gen(function*() {
         const target = accountId?.trim() || activeAccountId
-        await Effect.runPromise(options.cache.clearOutbox(target))
+        yield* options.cache.clearOutbox(target)
         if (target === activeAccountId) {
           entries = []
           emit()
         }
-      }),
+      })
+    )
+
+  const effectApi: OfflineOutboxEffectApi = {
+    load: loadEffect,
+    setAccountId: setAccountIdEffect,
+    flush: (opts) => Effect.promise(() => flush(opts)),
+    enqueueMessage: (payload, opts) =>
+      enqueueGenericEffect(
+        "send_message",
+        `session:${payload.sessionId}`,
+        payload,
+        opts?.idempotencyKey
+      ),
+    enqueueSteer: (payload, opts) =>
+      enqueueGenericEffect(
+        "steer_message",
+        `session:${payload.sessionId}`,
+        payload,
+        opts?.idempotencyKey
+      ),
+    enqueueApprovalReply: enqueueApprovalReplyEffect,
+    enqueueTriageMutation: enqueueTriageMutationEffect,
+    retryEntry: retryEntryEffect,
+    discardEntry: discardEntryEffect,
+    saveDraft: saveDraftEffect,
+    loadDraft: loadDraftEffect,
+    clearDraft: clearDraftEffect,
+    clearAccountOutbox: clearAccountOutboxEffect,
+    snapshots: Stream.fromPubSub(snapshotPubSub)
+  }
+
+  return {
+    getAccountId: () => activeAccountId,
+    setAccountId: (accountId) => runtime.runPromise(setAccountIdEffect(accountId)),
+    getSnapshot: () => buildSnapshot(),
+    subscribe: (listener) => {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
+    load: (accountId) => runtime.runPromise(loadEffect(accountId)),
+    setOnline: async (nextOnline) => {
+      const changed = online !== nextOnline
+      online = nextOnline
+      if (changed) emit()
+      if (nextOnline && !offlineForced) {
+        await flush({ forceRetry: false })
+      }
+    },
+    setOfflineForced: async (forced) => {
+      const next = Boolean(forced)
+      const changed = offlineForced !== next
+      offlineForced = next
+      if (changed) emit()
+      if (!next && online && readOnline()) {
+        await flush({ forceRetry: false })
+      }
+    },
+    isOfflineForced: () => offlineForced,
+    enqueueMessage: (payload, opts) =>
+      runtime.runPromise(effectApi.enqueueMessage(payload, opts)),
+    enqueueSteer: (payload, opts) =>
+      runtime.runPromise(effectApi.enqueueSteer(payload, opts)),
+    enqueueApprovalReply: (payload, opts) =>
+      runtime.runPromise(enqueueApprovalReplyEffect(payload, opts)),
+    enqueueTriageMutation: (payload, opts) =>
+      runtime.runPromise(enqueueTriageMutationEffect(payload, opts)),
+    retryEntry: (id) => runtime.runPromise(retryEntryEffect(id)),
+    discardEntry: (id) => runtime.runPromise(discardEntryEffect(id)),
+    flush,
+    saveDraft: (sessionId, draft) => runtime.runPromise(saveDraftEffect(sessionId, draft)),
+    loadDraft: (sessionId) => runtime.runPromise(loadDraftEffect(sessionId)),
+    clearDraft: (sessionId) => runtime.runPromise(clearDraftEffect(sessionId)),
+    clearAccountOutbox: (accountId) => runtime.runPromise(clearAccountOutboxEffect(accountId)),
+    effect: effectApi,
+    dispose: () => runtime.dispose(),
     installLifecycleListeners: () => {
       const cleanups: Array<() => void> = []
 
@@ -1032,7 +1152,7 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
         cleanups.push(unsub)
       }
 
-      void loadUnlocked(activeAccountId).then(() => {
+      void runtime.runPromise(loadUnlockedEffect(activeAccountId)).then(() => {
         emit()
         if (online && entries.some((e) => e.status === "pending")) {
           void flush({ forceRetry: false })
@@ -1080,12 +1200,24 @@ export class OfflineOutbox extends Context.Service<
     OfflineOutbox,
     Effect.gen(function*() {
       const cache = yield* LocalCache
-      const outbox = createOfflineOutbox({ cache })
-      defaultBrowserOutbox = outbox
+      const outbox = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const instance = createOfflineOutbox({ cache })
+          defaultBrowserOutbox = instance
+          return instance
+        }),
+        (instance) => Effect.promise(() => instance.dispose()).pipe(Effect.ignore)
+      )
       return OfflineOutbox.of(outbox)
     })
   )
-  static readonly layerMemory: Layer.Layer<OfflineOutbox> = Layer.sync(OfflineOutbox, () =>
-    OfflineOutbox.of(createOfflineOutbox({ cache: LocalCache.makeMemory() }))
+  static readonly layerMemory: Layer.Layer<OfflineOutbox> = Layer.effect(
+    OfflineOutbox,
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        OfflineOutbox.of(createOfflineOutbox({ cache: LocalCache.makeMemory() }))
+      ),
+      (instance) => Effect.promise(() => instance.dispose()).pipe(Effect.ignore)
+    )
   )
 }

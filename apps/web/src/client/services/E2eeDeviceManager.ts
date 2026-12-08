@@ -1,3 +1,4 @@
+import { Context, Effect, Layer } from "effect"
 import {
   computeDeviceSasCode,
   createInitialAccountEpoch,
@@ -44,6 +45,13 @@ import {
   type ReSealEntryFn
 } from "@openagentsinc/shared/offline-outbox-core.ts"
 import { sha256Hex, utf8Encode } from "@openagentsinc/shared/sha256.ts"
+import {
+  E2eeDeviceError,
+  E2eeEpochError,
+  E2eeKeyError,
+  toE2eeServiceError,
+  type E2eeServiceError
+} from "./syncErrors.ts"
 import type { WebLocalCryptoController } from "./WebLocalCrypto.ts"
 import {
   unlockLocalAndE2eeWithPasskeyPrf,
@@ -321,7 +329,11 @@ export class E2eeDeviceManager {
   }): Promise<{ readonly device: E2eeDeviceDoc; readonly epoch: number }> {
     const chain = await this.rpc.getEpochChain()
     if (chain.length === 0) {
-      throw new Error("Cannot enroll via Passkey PRF: no accountKeyEpochs exist yet")
+      throw new E2eeEpochError({
+        currentEpoch: this.currentEpoch,
+        reason: "NO_EPOCHS",
+        message: "Cannot enroll via Passkey PRF: no accountKeyEpochs exist yet"
+      })
     }
     const latestRec = chain[chain.length - 1]!
     const prfBundle = await this.rpc.getDeviceKeyBundle({
@@ -329,7 +341,11 @@ export class E2eeDeviceManager {
       targetId: `prf:${input.credentialId.trim()}`
     })
     if (!prfBundle) {
-      throw new Error(`Passkey PRF bundle prf:${input.credentialId} not found at epoch ${latestRec.epoch}`)
+      throw new E2eeKeyError({
+        operation: "enrollWithPasskeyPrf",
+        reason: "BUNDLE_NOT_FOUND",
+        message: `Passkey PRF bundle prf:${input.credentialId} not found at epoch ${latestRec.epoch}`
+      })
     }
 
     const unwrapped = unwrapAccountKeysFromPasskeyPrf({
@@ -363,7 +379,12 @@ export class E2eeDeviceManager {
 
     const approverDeviceId = verified.latestDirectory.devices[0]?.deviceId
     if (!approverDeviceId) {
-      throw new Error("Verified EpochDirectory contains no active approver device")
+      throw new E2eeDeviceError({
+        deviceId: this.deviceId,
+        code: "NO_ACTIVE_APPROVER",
+        reason: "NO_ACTIVE_APPROVER",
+        message: "Verified EpochDirectory contains no active approver device"
+      })
     }
 
     const kemPublicKeyB64 = bytesToBase64(this.deviceKeyPair.kem.publicKey)
@@ -432,7 +453,11 @@ export class E2eeDeviceManager {
   }): Promise<{ readonly device: E2eeDeviceDoc; readonly epoch: number }> {
     const chain = await this.rpc.getEpochChain()
     if (chain.length === 0) {
-      throw new Error("Cannot enroll via Recovery Kit: no accountKeyEpochs exist yet")
+      throw new E2eeEpochError({
+        currentEpoch: this.currentEpoch,
+        reason: "NO_EPOCHS",
+        message: "Cannot enroll via Recovery Kit: no accountKeyEpochs exist yet"
+      })
     }
     const latestRec = chain[chain.length - 1]!
     const rkBundle = await this.rpc.getDeviceKeyBundle({
@@ -440,7 +465,11 @@ export class E2eeDeviceManager {
       targetId: (input.targetId ?? "recovery_kit").trim()
     })
     if (!rkBundle) {
-      throw new Error(`Recovery Kit bundle not found at epoch ${latestRec.epoch}`)
+      throw new E2eeKeyError({
+        operation: "enrollWithRecoveryKey",
+        reason: "BUNDLE_NOT_FOUND",
+        message: `Recovery Kit bundle not found at epoch ${latestRec.epoch}`
+      })
     }
     const unwrapped = unwrapAccountKeysFromRecoveryKey({
       envelopeB64: rkBundle.wrappedKeyEnvelopeB64,
@@ -472,7 +501,12 @@ export class E2eeDeviceManager {
 
     const approverDeviceId = verified.latestDirectory.devices[0]?.deviceId
     if (!approverDeviceId) {
-      throw new Error("Verified EpochDirectory contains no active approver device")
+      throw new E2eeDeviceError({
+        deviceId: this.deviceId,
+        code: "NO_ACTIVE_APPROVER",
+        reason: "NO_ACTIVE_APPROVER",
+        message: "Verified EpochDirectory contains no active approver device"
+      })
     }
     const approvalSig = signDeviceApproval(
       {
@@ -549,7 +583,11 @@ export class E2eeDeviceManager {
   }): Promise<{ readonly device: E2eeDeviceDoc; readonly verifiedPayload: DeviceApprovalQrPayload }> {
     const askCurrent = this.epochKeys.get(this.currentEpoch)
     if (!askCurrent || this.currentEpoch < 1) {
-      throw new Error("Approving device has no active epoch key")
+      throw new E2eeKeyError({
+        operation: "approvePendingDeviceBySas",
+        reason: "NO_ACTIVE_EPOCH_KEY",
+        message: "Approving device has no active epoch key"
+      })
     }
     const verifiedPayload = verifyDeviceApprovalQrPayload(input.qrString, {
       expectedAccountId: this.accountId,
@@ -609,9 +647,11 @@ export class E2eeDeviceManager {
       targetId: `dev:${this.deviceId}`
     })
     if (!bundle) {
-      throw new Error(
-        `No deviceKeyBundle found for dev:${this.deviceId} at epoch ${verified.latestEpoch}`
-      )
+      throw new E2eeKeyError({
+        operation: "completeEnrollmentAfterApproval",
+        reason: "BUNDLE_NOT_FOUND",
+        message: `No deviceKeyBundle found for dev:${this.deviceId} at epoch ${verified.latestEpoch}`
+      })
     }
     const ask = unwrapDeviceEpochKey(
       bundle.wrappedKeyEnvelopeB64,
@@ -649,10 +689,18 @@ export class E2eeDeviceManager {
     readonly revokedSessionCount: number
   }> {
     if (!this.aikKeyPair) {
-      throw new Error("Epoch rotation requires Account Identity Key (AIK)")
+      throw new E2eeKeyError({
+        operation: "revokeDeviceAndRotateEpoch",
+        reason: "MISSING_AIK",
+        message: "Epoch rotation requires Account Identity Key (AIK)"
+      })
     }
     if (!this.latestEpochRecord) {
-      throw new Error("Cannot rotate epoch before syncing initial EpochDirectory")
+      throw new E2eeEpochError({
+        currentEpoch: this.currentEpoch,
+        reason: "MISSING_EPOCH_DIRECTORY",
+        message: "Cannot rotate epoch before syncing initial EpochDirectory"
+      })
     }
     const cleanTarget = input.targetDeviceId.trim()
     const allActive = await this.rpc.listE2eeDevices({ includeRevoked: false })
@@ -758,9 +806,12 @@ export class E2eeDeviceManager {
       return null
     }
     if (verified.latestEpoch < targetEpoch) {
-      throw new Error(
-        `Verified EpochDirectory chain reached epoch ${verified.latestEpoch}, below required ${targetEpoch}`
-      )
+      throw new E2eeEpochError({
+        currentEpoch: verified.latestEpoch,
+        minWriteEpoch: targetEpoch,
+        reason: "EPOCH_BELOW_REQUIRED",
+        message: `Verified EpochDirectory chain reached epoch ${verified.latestEpoch}, below required ${targetEpoch}`
+      })
     }
 
     const latestRec = chain[chain.length - 1]!
@@ -831,11 +882,20 @@ export class E2eeDeviceManager {
     readonly aad?: string | undefined
   }): Promise<EncryptedOutboxEntry> {
     if (this.revoked) {
-      throw new Error(`Device ${this.deviceId} is revoked; cannot enqueue E2EE operations`)
+      throw new E2eeDeviceError({
+        deviceId: this.deviceId,
+        code: "DEVICE_REVOKED",
+        reason: "DEVICE_REVOKED",
+        message: `Device ${this.deviceId} is revoked; cannot enqueue E2EE operations`
+      })
     }
     const ask = this.epochKeys.get(this.currentEpoch)
     if (!ask || this.currentEpoch < 1) {
-      throw new Error(`Device ${this.deviceId} has no active ASK for epoch ${this.currentEpoch}`)
+      throw new E2eeKeyError({
+        operation: "enqueueConversationOp",
+        reason: "MISSING_EPOCH_ASK",
+        message: `Device ${this.deviceId} has no active ASK for epoch ${this.currentEpoch}`
+      })
     }
     const cdek = deriveConversationDek(ask, input.conversationId, this.currentEpoch)
     try {
@@ -928,9 +988,11 @@ export class E2eeDeviceManager {
   }): string {
     const ask = this.epochKeys.get(input.keyEpoch)
     if (!ask) {
-      throw new Error(
-        `Device ${this.deviceId} does not possess ASK for epoch ${input.keyEpoch}`
-      )
+      throw new E2eeKeyError({
+        operation: "decryptConversationEnvelope",
+        reason: "MISSING_EPOCH_ASK",
+        message: `Device ${this.deviceId} does not possess ASK for epoch ${input.keyEpoch}`
+      })
     }
     const cdek = deriveConversationDek(ask, input.conversationId, input.keyEpoch)
     try {
@@ -965,9 +1027,11 @@ export class E2eeDeviceManager {
     return async (entry, newEpoch) => {
       const oldAsk = this.epochKeys.get(entry.keyEpoch)
       if (!oldAsk) {
-        throw new Error(
-          `Cannot re-seal outbox op ${entry.opId}: missing prior ASK for epoch ${entry.keyEpoch}`
-        )
+        throw new E2eeKeyError({
+          operation: "reSealOutboxEntry",
+          reason: "MISSING_PRIOR_ASK",
+          message: `Cannot re-seal outbox op ${entry.opId}: missing prior ASK for epoch ${entry.keyEpoch}`
+        })
       }
       const oldCdek = deriveConversationDek(oldAsk, entry.conversationId, entry.keyEpoch)
       const newCdek = deriveConversationDek(askNew32, entry.conversationId, newEpoch)
@@ -996,6 +1060,109 @@ export class E2eeDeviceManager {
       }
     }
   }
+
+  zeroizeSecrets(): void {
+    for (const key of this.epochKeys.values()) {
+      zeroizeBytes(key)
+    }
+    this.epochKeys.clear()
+    if (this.aikKeyPair) {
+      zeroizeBytes(this.aikKeyPair.secretKey)
+      this.aikKeyPair = null
+    }
+  }
+
+  enrollWithPasskeyPrfEffect(input: {
+    readonly credentialId: string
+    readonly prfOutput32: Uint8Array
+    readonly expectedRootAikPublicKey?: Uint8Array | undefined
+  }): Effect.Effect<{ readonly device: E2eeDeviceDoc; readonly epoch: number }, E2eeServiceError> {
+    return Effect.tryPromise({
+      try: () => this.enrollWithPasskeyPrf(input),
+      catch: (err) => toE2eeServiceError("enrollWithPasskeyPrf", err)
+    })
+  }
+
+  enrollWithRecoveryKeyEffect(input: {
+    readonly recoveryKey: Uint8Array | string
+    readonly targetId?: string | undefined
+  }): Effect.Effect<{ readonly device: E2eeDeviceDoc; readonly epoch: number }, E2eeServiceError> {
+    return Effect.tryPromise({
+      try: () => this.enrollWithRecoveryKey(input),
+      catch: (err) => toE2eeServiceError("enrollWithRecoveryKey", err)
+    })
+  }
+
+  revokeDeviceAndRotateEpochEffect(input: {
+    readonly targetDeviceId: string
+    readonly revokedSids?: ReadonlyArray<string> | undefined
+    readonly reason?: string | undefined
+    readonly passkeyPrfSlots?: ReadonlyArray<PasskeyPrfSlotConfig> | undefined
+    readonly recoveryKitSlots?: ReadonlyArray<RecoveryKitSlotConfig> | undefined
+  }): Effect.Effect<
+    {
+      readonly newEpoch: number
+      readonly uploadedBundles: number
+      readonly revokedSessionCount: number
+    },
+    E2eeServiceError
+  > {
+    return Effect.tryPromise({
+      try: () => this.revokeDeviceAndRotateEpoch(input),
+      catch: (err) => toE2eeServiceError("revokeDeviceAndRotateEpoch", err)
+    })
+  }
+
+  enqueueConversationOpEffect(input: {
+    readonly opId: string
+    readonly conversationId: string
+    readonly turnId?: string | undefined
+    readonly compute?: "local" | "cloud" | "sandbox" | undefined
+    readonly plaintext: Uint8Array | string
+    readonly aad?: string | undefined
+  }): Effect.Effect<EncryptedOutboxEntry, E2eeServiceError> {
+    return Effect.tryPromise({
+      try: () => this.enqueueConversationOp(input),
+      catch: (err) => toE2eeServiceError("enqueueConversationOp", err)
+    })
+  }
+
+  flushOutboxEffect(options?: {
+    readonly maxEpochRetries?: number | undefined
+  }): Effect.Effect<EncryptedOutboxFlushResult, E2eeServiceError> {
+    return Effect.tryPromise({
+      try: () => this.flushOutbox(options),
+      catch: (err) => toE2eeServiceError("flushOutbox", err)
+    })
+  }
+
+  decryptConversationEnvelopeEffect(input: {
+    readonly conversationId: string
+    readonly keyEpoch: number
+    readonly ciphertextEnvelopeB64: string
+    readonly aad: string
+  }): Effect.Effect<string, E2eeServiceError> {
+    return Effect.try({
+      try: () => this.decryptConversationEnvelope(input),
+      catch: (err) => toE2eeServiceError("decryptConversationEnvelope", err)
+    })
+  }
+}
+
+export class E2eeDeviceManagerService extends Context.Service<
+  E2eeDeviceManagerService,
+  E2eeDeviceManager
+>()("openagents/E2eeDeviceManagerService") {
+  static readonly layer = (
+    options: E2eeDeviceManagerOptions
+  ): Layer.Layer<E2eeDeviceManagerService> =>
+    Layer.effect(
+      E2eeDeviceManagerService,
+      Effect.acquireRelease(
+        Effect.sync(() => new E2eeDeviceManager(options)),
+        (manager) => Effect.sync(() => manager.zeroizeSecrets())
+      )
+    )
 }
 
 /**

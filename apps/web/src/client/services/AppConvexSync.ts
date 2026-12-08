@@ -1,5 +1,15 @@
-import { ConvexClient } from "convex/browser"
-import { makeFunctionReference } from "convex/server"
+import {
+  Context,
+  Duration,
+  Effect,
+  Layer,
+  ManagedRuntime,
+  PubSub,
+  Ref,
+  Schedule,
+  Semaphore,
+  Stream
+} from "effect"
 import type { ActivityItem } from "@openagentsinc/shared/wire.ts"
 import {
   ATTACHMENTS_TOOL_NAME,
@@ -8,6 +18,11 @@ import {
   encodeAttachmentsToolArgs,
   type ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
+import {
+  AppConvexLiveConnection,
+  AppConvexLiveConnectionService,
+  type AppConvexLiveConnectionOptions
+} from "./AppConvexLiveConnection.ts"
 import {
   E2eeDeviceManager,
   type E2eeApplySyncInput,
@@ -50,8 +65,12 @@ import {
   normalizeConvexTeamsBundle,
   type SyncEventPayload
 } from "./SharedSyncNormalizer.ts"
+import { ConvexSyncError } from "./syncErrors.ts"
 
 export {
+  AppConvexLiveConnection,
+  AppConvexLiveConnectionService,
+  type AppConvexLiveConnectionOptions,
   E2eeDeviceManager,
   type E2eeApplySyncInput,
   type E2eeDeviceDoc,
@@ -92,7 +111,6 @@ const TOKEN_REFRESH_MARGIN_MS = 60_000
 const DEFAULT_RETRY_DELAYS_MS: ReadonlyArray<number> = [300, 1000]
 const LIST_EVENTS_PAGE_LIMIT = 500
 const LIST_EVENTS_MAX_PAGES = 50
-const FALLBACK_POLL_INTERVAL_MS = 5_000
 
 export interface AppConvexSyncToken {
   readonly token: string
@@ -114,72 +132,6 @@ interface ConvexCreditStatusWire {
     readonly githubLogin?: string | null
   } | null
 }
-
-const LIST_CONVERSATIONS_QUERY = makeFunctionReference<
-  "query",
-  { readonly archived?: boolean; readonly limit?: number },
-  ReadonlyArray<ConvexConversationSummary>
->("conversations:list")
-
-const SESSION_SNAPSHOT_QUERY = makeFunctionReference<
-  "query",
-  { readonly conversationId: string },
-  ConvexSessionSnapshotWire
->("snapshots:getSessionSnapshot")
-
-const CREDIT_STATUS_QUERY = makeFunctionReference<
-  "query",
-  { readonly teamId?: string },
-  ConvexCreditStatusWire
->("accounts:getCreditStatus")
-
-const TEAMS_LIST_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  unknown
->("teams:list")
-
-const TEAM_GET_QUERY = makeFunctionReference<
-  "query",
-  { readonly teamId: string },
-  unknown
->("teams:get")
-
-const PROJECTS_LIST_QUERY = makeFunctionReference<
-  "query",
-  { readonly teamId?: string; readonly includeArchived?: boolean },
-  ReadonlyArray<unknown>
->("projects:list")
-
-const ENVIRONMENTS_LIST_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  ReadonlyArray<unknown>
->("environments:list")
-
-const PROJECT_WORKSPACE_QUERY = makeFunctionReference<
-  "query",
-  { readonly projectId: string },
-  unknown
->("projectWorkspace:getWorkspace")
-
-const GITHUB_STATUS_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  unknown
->("github:getStatus")
-
-const ACCOUNT_ME_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  unknown
->("accounts:me")
-
-const DESKTOP_LIST_HOSTS_QUERY = makeFunctionReference<
-  "query",
-  Record<string, never>,
-  ReadonlyArray<unknown>
->("desktop:listHosts")
 
 export const generateAppUuid = (): string => {
   if (typeof globalThis.crypto?.randomUUID === "function") {
@@ -206,34 +158,63 @@ export const deriveAppTitle = (prompt: string): string => {
 
 export type SyncTokenFetcher = (forceRefresh: boolean) => Promise<AppConvexSyncToken | null>
 
-const sleepMs = (ms: number): Promise<void> =>
-  ms <= 0 ? Promise.resolve() : new Promise((resolve) => setTimeout(resolve, ms))
+export interface AppConvexSyncClientOptions {
+  readonly getSyncToken: SyncTokenFetcher
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly retryDelaysMs?: ReadonlyArray<number> | undefined
+  readonly e2eeManager?: E2eeDeviceManager | undefined
+}
 
 const isTransientHttpStatus = (status: number): boolean =>
   status === 408 || status === 425 || status === 429 || status >= 500
 
+type ConvexDetailedResult<T> =
+  | { readonly ok: true; readonly value: T }
+  | {
+      readonly ok: false
+      readonly status: number
+      readonly errorData: Record<string, unknown> | undefined
+      readonly errorMessage: string | undefined
+    }
+
+interface RetryableConvexFailure {
+  readonly _tag: "RetryableConvexFailure"
+  readonly result: Extract<ConvexDetailedResult<never>, { readonly ok: false }>
+}
+
 export class AppConvexSyncClient {
-  private cachedToken: AppConvexSyncToken | null = null
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private readonly cachedTokenRef = Ref.makeUnsafe<AppConvexSyncToken | null>(null)
+  private readonly inFlightWritesRef = Ref.makeUnsafe<ReadonlyMap<string, number>>(new Map())
+  private readonly minCommittedSeqRef = Ref.makeUnsafe<ReadonlyMap<string, number>>(new Map())
+  private readonly finalizedTurnsRef = Ref.makeUnsafe<ReadonlyArray<string>>([])
+  private readonly convSemaphores = new Map<string, Semaphore.Semaphore>()
+  private readonly writeSettledPubSub: PubSub.PubSub<string>
+  private readonly writeSettledListeners = new Set<(conversationId: string) => void>()
+
   private e2eeManager: E2eeDeviceManager | null = null
   private readonly getSyncToken: SyncTokenFetcher
   private readonly fetchImpl: typeof fetch
   private readonly retryDelaysMs: ReadonlyArray<number>
-  private readonly writeChainByConv = new Map<string, Promise<void>>()
-  private readonly inFlightWritesByConv = new Map<string, number>()
-  private readonly minCommittedSeqByConv = new Map<string, number>()
-  private readonly finalizedTurns = new Set<string>()
-  private readonly writeSettledListeners = new Set<(conversationId: string) => void>()
 
-  constructor(opts: {
-    readonly getSyncToken: SyncTokenFetcher
-    readonly fetchImpl?: typeof fetch | undefined
-    readonly retryDelaysMs?: ReadonlyArray<number> | undefined
-    readonly e2eeManager?: E2eeDeviceManager | undefined
-  }) {
+  readonly writeSettledStream: Stream.Stream<string>
+
+  constructor(opts: AppConvexSyncClientOptions) {
     this.getSyncToken = opts.getSyncToken
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis)
     this.retryDelaysMs = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
     this.e2eeManager = opts.e2eeManager ?? null
+    this.writeSettledPubSub = this.runtime.runSync(PubSub.sliding<string>(256))
+    this.writeSettledStream = Stream.fromPubSub(this.writeSettledPubSub)
+  }
+
+  private getConversationSemaphore(id: string): Semaphore.Semaphore {
+    let sem = this.convSemaphores.get(id)
+    if (!sem) {
+      sem = Semaphore.makeUnsafe(1)
+      this.convSemaphores.set(id, sem)
+    }
+    return sem
   }
 
   setE2eeManager(manager: E2eeDeviceManager | null): void {
@@ -255,14 +236,20 @@ export class AppConvexSyncClient {
       path: string,
       args: Record<string, unknown>
     ): Promise<T> => {
-      const res = await this.callConvexDetailed<T>(endpoint, path, args)
+      const res = await this.runtime.runPromise(this.callConvexDetailedEffect<T>(endpoint, path, args))
       if (res.ok) return res.value
       const tag = typeof res.errorData?.["_tag"] === "string" ? res.errorData["_tag"] : "ConvexError"
       const reason =
         typeof res.errorData?.["reason"] === "string"
           ? res.errorData["reason"]
           : res.errorMessage ?? `${path} failed (${res.status})`
-      throw new Error(`${tag}: ${reason}`)
+      throw new ConvexSyncError({
+        endpoint,
+        path,
+        status: res.status,
+        ...(res.errorMessage !== undefined ? { errorMessage: res.errorMessage } : {}),
+        message: `${tag}: ${reason}`
+      })
     }
 
     return {
@@ -281,14 +268,16 @@ export class AppConvexSyncClient {
       uploadDeviceKeyBundle: (args) =>
         requireOk<E2eeKeyBundleDoc>("mutation", "e2eeDevices:uploadDeviceKeyBundle", args),
       applyEncryptedSync: async (args: E2eeApplySyncInput) => {
-        const res = await this.callConvexDetailed<Record<string, unknown>>(
-          "mutation",
-          "sync:applySync",
-          args as unknown as Record<string, unknown>,
-          { retryTransient: false }
+        const res = await this.runtime.runPromise(
+          this.callConvexDetailedEffect<Record<string, unknown>>(
+            "mutation",
+            "sync:applySync",
+            args as unknown as Record<string, unknown>,
+            { retryTransient: false }
+          )
         )
         if (res.ok) {
-          this.recordCommittedSeq(args.conversation, res.value)
+          this.recordCommittedSeqSync(args.conversation, res.value)
           return { kind: "ok", replayed: Boolean(res.value?.["replayed"]) }
         }
         const err = res.errorData
@@ -314,17 +303,21 @@ export class AppConvexSyncClient {
   }
 
   clearToken(): void {
-    this.cachedToken = null
+    this.runtime.runSync(Ref.set(this.cachedTokenRef, null))
   }
 
   hasInFlightWrite(conversationId: string): boolean {
     const id = conversationId.trim()
-    return id.length > 0 && (this.inFlightWritesByConv.get(id) ?? 0) > 0
+    if (id.length === 0) return false
+    const current = this.runtime.runSync(Ref.get(this.inFlightWritesRef))
+    return (current.get(id) ?? 0) > 0
   }
 
   getMinCommittedSeq(conversationId: string): number {
     const id = conversationId.trim()
-    return id.length > 0 ? (this.minCommittedSeqByConv.get(id) ?? 0) : 0
+    if (id.length === 0) return 0
+    const current = this.runtime.runSync(Ref.get(this.minCommittedSeqRef))
+    return current.get(id) ?? 0
   }
 
   onWriteSettled(listener: (conversationId: string) => void): () => void {
@@ -334,120 +327,164 @@ export class AppConvexSyncClient {
     }
   }
 
+  getTokenEffect(forceRefresh = false): Effect.Effect<AppConvexSyncToken | null> {
+    return this.resolveTokenEffect(forceRefresh)
+  }
+
   async getToken(forceRefresh = false): Promise<AppConvexSyncToken | null> {
-    return this.resolveToken(forceRefresh)
+    return this.runtime.runPromise(this.resolveTokenEffect(forceRefresh))
   }
 
-  private async resolveToken(forceRefresh = false): Promise<AppConvexSyncToken | null> {
-    const now = Date.now()
-    if (
-      !forceRefresh &&
-      this.cachedToken !== null &&
-      this.cachedToken.expiresAtMs - TOKEN_REFRESH_MARGIN_MS > now
-    ) {
-      return this.cachedToken
-    }
-    const fresh = await this.getSyncToken(forceRefresh)
-    if (!fresh || fresh.token.length === 0) {
-      this.cachedToken = null
-      return null
-    }
-    this.cachedToken = fresh
-    return fresh
-  }
-
-  private enqueueConversationWrite<T>(
-    conversationId: string,
-    task: () => Promise<T>
-  ): Promise<T> {
-    const id = conversationId.trim()
-    if (id.length === 0) return task()
-    this.inFlightWritesByConv.set(id, (this.inFlightWritesByConv.get(id) ?? 0) + 1)
-    const prev = this.writeChainByConv.get(id) ?? Promise.resolve()
-    const run = prev
-      .catch(() => undefined)
-      .then(async () => {
-        try {
-          return await task()
-        } finally {
-          const remaining = Math.max(0, (this.inFlightWritesByConv.get(id) ?? 1) - 1)
-          if (remaining === 0) {
-            this.inFlightWritesByConv.delete(id)
-            for (const listener of this.writeSettledListeners) {
-              try {
-                listener(id)
-              } catch {
-                // ignore listener errors
-              }
-            }
-          } else {
-            this.inFlightWritesByConv.set(id, remaining)
-          }
-        }
-      })
-    const tail = run.then(
-      () => undefined,
-      () => undefined
-    )
-    this.writeChainByConv.set(id, tail)
-    void tail.finally(() => {
-      if (this.writeChainByConv.get(id) === tail) {
-        this.writeChainByConv.delete(id)
+  private resolveTokenEffect(forceRefresh = false): Effect.Effect<AppConvexSyncToken | null> {
+    const self = this
+    return Effect.gen(function*() {
+      const cached = yield* Ref.get(self.cachedTokenRef)
+      const now = Date.now()
+      if (
+        !forceRefresh &&
+        cached !== null &&
+        cached.expiresAtMs - TOKEN_REFRESH_MARGIN_MS > now
+      ) {
+        return cached
       }
+      const fresh = yield* Effect.promise(() => self.getSyncToken(forceRefresh))
+      if (!fresh || fresh.token.length === 0) {
+        yield* Ref.set(self.cachedTokenRef, null)
+        return null
+      }
+      yield* Ref.set(self.cachedTokenRef, fresh)
+      return fresh
     })
-    return run
   }
 
-  private recordCommittedSeq(conversationId: string, res: Record<string, unknown> | null): void {
-    if (!res) return
-    const seq = res["lastEventSeq"]
-    if (typeof seq === "number" && Number.isFinite(seq) && seq > 0) {
-      const id = conversationId.trim()
-      if (id.length > 0) {
-        const prev = this.minCommittedSeqByConv.get(id) ?? 0
-        if (seq > prev) {
-          this.minCommittedSeqByConv.set(id, seq)
-        }
+  private emitWriteSettled(conversationId: string): void {
+    PubSub.publishUnsafe(this.writeSettledPubSub, conversationId)
+    for (const listener of this.writeSettledListeners) {
+      try {
+        listener(conversationId)
+      } catch {
+        // ignore listener errors
       }
     }
   }
 
-  private async callConvexDetailed<T>(
+  private enqueueConversationWriteEffect<T>(
+    conversationId: string,
+    task: Effect.Effect<T>
+  ): Effect.Effect<T> {
+    const id = conversationId.trim()
+    if (id.length === 0) return task
+    const self = this
+    const sem = this.getConversationSemaphore(id)
+
+    return Effect.gen(function*() {
+      yield* Ref.update(self.inFlightWritesRef, (map) => {
+        const next = new Map(map)
+        next.set(id, (next.get(id) ?? 0) + 1)
+        return next
+      })
+      return yield* sem.withPermits(1)(task).pipe(
+        Effect.ensuring(
+          Effect.gen(function*() {
+            let settled = false
+            yield* Ref.update(self.inFlightWritesRef, (map) => {
+              const next = new Map(map)
+              const remaining = Math.max(0, (next.get(id) ?? 1) - 1)
+              if (remaining === 0) {
+                next.delete(id)
+                settled = true
+              } else {
+                next.set(id, remaining)
+              }
+              return next
+            })
+            if (settled) {
+              self.emitWriteSettled(id)
+            }
+          })
+        )
+      )
+    })
+  }
+
+  private recordCommittedSeqEffect(
+    conversationId: string,
+    res: Record<string, unknown> | null
+  ): Effect.Effect<void> {
+    if (!res) return Effect.void
+    const seq = res["lastEventSeq"]
+    if (typeof seq !== "number" || !Number.isFinite(seq) || seq <= 0) {
+      return Effect.void
+    }
+    const id = conversationId.trim()
+    if (id.length === 0) return Effect.void
+    return Ref.update(this.minCommittedSeqRef, (map) => {
+      const prev = map.get(id) ?? 0
+      if (seq <= prev) return map
+      const next = new Map(map)
+      next.set(id, seq)
+      return next
+    })
+  }
+
+  private recordCommittedSeqSync(
+    conversationId: string,
+    res: Record<string, unknown> | null
+  ): void {
+    this.runtime.runSync(this.recordCommittedSeqEffect(conversationId, res))
+  }
+
+  callConvexDetailedEffect<T>(
     endpoint: "query" | "mutation",
     path: string,
     args: Record<string, unknown>,
     opts?: { readonly retryTransient?: boolean | undefined }
-  ): Promise<
-    | { readonly ok: true; readonly value: T }
-    | {
-        readonly ok: false
-        readonly status: number
-        readonly errorData: Record<string, unknown> | undefined
-        readonly errorMessage: string | undefined
-      }
-  > {
+  ): Effect.Effect<ConvexDetailedResult<T>> {
+    const self = this
     const retryTransient = opts?.retryTransient !== false
-    const maxTransientAttempts = retryTransient ? this.retryDelaysMs.length + 1 : 1
-    let authRetried = false
-    let transientAttempt = 0
+    const delays = retryTransient ? this.retryDelaysMs : []
 
-    while (transientAttempt < maxTransientAttempts) {
-      const grant = await this.resolveToken(authRetried && transientAttempt === 0)
-      if (!grant) {
-        return { ok: false, status: 401, errorData: undefined, errorMessage: "No sync token" }
-      }
-      const base = (grant.convexUrl || DEFAULT_CONVEX_URL).replace(/\/+$/, "")
-      try {
-        const res = await this.fetchImpl(`${base}/api/${endpoint}`, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json",
-            authorization: `Bearer ${grant.token}`
+    const attemptOnce = (
+      forceRefreshToken: boolean
+    ): Effect.Effect<ConvexDetailedResult<T>, RetryableConvexFailure> =>
+      Effect.gen(function*() {
+        const grant = yield* self.resolveTokenEffect(forceRefreshToken)
+        if (!grant) {
+          return {
+            ok: false as const,
+            status: 401,
+            errorData: undefined,
+            errorMessage: "No sync token"
+          }
+        }
+        const base = (grant.convexUrl || DEFAULT_CONVEX_URL).replace(/\/+$/, "")
+
+        const fetchOutcome = yield* Effect.tryPromise({
+          try: async () => {
+            const res = await self.fetchImpl(`${base}/api/${endpoint}`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                accept: "application/json",
+                authorization: `Bearer ${grant.token}`
+              },
+              body: JSON.stringify({ path, args, format: "json" })
+            })
+            const raw = await res.text()
+            return { res, raw }
           },
-          body: JSON.stringify({ path, args, format: "json" })
+          catch: (err): RetryableConvexFailure => ({
+            _tag: "RetryableConvexFailure",
+            result: {
+              ok: false,
+              status: 0,
+              errorData: undefined,
+              errorMessage: err instanceof Error ? err.message : String(err)
+            }
+          })
         })
-        const raw = await res.text()
+
+        const { res, raw } = fetchOutcome
         let parsed: Record<string, unknown> | null = null
         try {
           const decoded: unknown = JSON.parse(raw)
@@ -459,10 +496,12 @@ export class AppConvexSyncClient {
         }
 
         if (res.ok && parsed?.["status"] === "success") {
-          return { ok: true, value: (parsed["value"] as T) ?? (null as T) }
+          return { ok: true as const, value: (parsed["value"] as T) ?? (null as T) }
         }
 
         const errData = parsed?.["errorData"] as Record<string, unknown> | undefined
+        const errorMessage =
+          typeof parsed?.["errorMessage"] === "string" ? parsed["errorMessage"] : undefined
         const isDeviceRevoked =
           errData?.["code"] === "DEVICE_REVOKED" || errData?.["_tag"] === "DeviceRevokedError"
         const isAuthErr =
@@ -470,56 +509,130 @@ export class AppConvexSyncClient {
           (res.status === 401 ||
             res.status === 403 ||
             errData?.["_tag"] === "UnauthenticatedError")
-        if (isAuthErr && !authRetried) {
-          authRetried = true
-          this.cachedToken = null
-          continue
+
+        if (isAuthErr && !forceRefreshToken) {
+          yield* Ref.set(self.cachedTokenRef, null)
+          return yield* attemptOnce(true)
         }
 
-        if (
-          retryTransient &&
-          isTransientHttpStatus(res.status) &&
-          transientAttempt + 1 < maxTransientAttempts
-        ) {
-          const delay = this.retryDelaysMs[transientAttempt] ?? 0
-          transientAttempt += 1
-          await sleepMs(delay)
-          continue
-        }
-
-        return {
+        const failure: Extract<ConvexDetailedResult<never>, { readonly ok: false }> = {
           ok: false,
           status: res.status,
           errorData: errData,
-          errorMessage:
-            typeof parsed?.["errorMessage"] === "string" ? parsed["errorMessage"] : undefined
+          errorMessage
         }
-      } catch (err) {
-        if (retryTransient && transientAttempt + 1 < maxTransientAttempts) {
-          const delay = this.retryDelaysMs[transientAttempt] ?? 0
-          transientAttempt += 1
-          await sleepMs(delay)
-          continue
+
+        if (retryTransient && isTransientHttpStatus(res.status)) {
+          return yield* Effect.fail<RetryableConvexFailure>({
+            _tag: "RetryableConvexFailure",
+            result: failure
+          })
         }
-        return {
-          ok: false,
-          status: 0,
-          errorData: undefined,
-          errorMessage: err instanceof Error ? err.message : String(err)
-        }
-      }
+
+        return failure
+      })
+
+    if (!retryTransient || delays.length === 0) {
+      return attemptOnce(false).pipe(
+        Effect.catch((err) => Effect.succeed<ConvexDetailedResult<T>>(err.result))
+      )
     }
-    return { ok: false, status: 0, errorData: undefined, errorMessage: "Retry budget exhausted" }
+
+    const baseDelayMs = Math.max(0, delays[0] ?? 0)
+    const retryOpts =
+      baseDelayMs === 0
+        ? { times: delays.length }
+        : {
+            schedule: Schedule.exponential(Duration.millis(baseDelayMs), 2),
+            times: delays.length
+          }
+
+    return attemptOnce(false).pipe(
+      Effect.retry(retryOpts),
+      Effect.catch((err) => Effect.succeed<ConvexDetailedResult<T>>(err.result))
+    )
   }
 
-  private async callConvex<T>(
+  private callConvexEffect<T>(
     endpoint: "query" | "mutation",
     path: string,
     args: Record<string, unknown>,
     opts?: { readonly retryTransient?: boolean | undefined }
-  ): Promise<T | null> {
-    const res = await this.callConvexDetailed<T>(endpoint, path, args, opts)
-    return res.ok ? res.value : null
+  ): Effect.Effect<T | null> {
+    return this.callConvexDetailedEffect<T>(endpoint, path, args, opts).pipe(
+      Effect.map((res) => (res.ok ? res.value : null))
+    )
+  }
+
+  saveUserMessageEffect(params: {
+    readonly conversationId: string
+    readonly turnId: string
+    readonly text: string
+    readonly attachments?: ReadonlyArray<ImageAttachment> | undefined
+    readonly cwd: string
+    readonly isFirstMessage: boolean
+    readonly model?: string | undefined
+    readonly sourceDevice?: string | undefined
+  }): Effect.Effect<boolean> {
+    const persisted =
+      params.attachments && params.attachments.length > 0
+        ? buildPersistedAttachments(params.attachments)
+        : []
+    const effectiveText =
+      params.text.trim().length > 0
+        ? params.text
+        : persisted.length > 0
+          ? defaultImagePrompt(persisted.length)
+          : ""
+    const clipped = clipUtf8Bytes(effectiveText)
+    if (clipped.length === 0 && persisted.length === 0) return Effect.succeed(false)
+
+    const self = this
+    return this.enqueueConversationWriteEffect(
+      params.conversationId,
+      Effect.gen(function*() {
+        const now = Date.now()
+        const events: Array<SyncEventPayload> = [
+          {
+            kind: "user_message",
+            text: clipped,
+            createdMs: now
+          }
+        ]
+        if (persisted.length > 0) {
+          events.push({
+            kind: "tool_call",
+            toolId: `att-${params.turnId}`,
+            toolName: ATTACHMENTS_TOOL_NAME,
+            toolArgs: encodeAttachmentsToolArgs(persisted),
+            createdMs: now + 1
+          })
+        }
+        const resolvedModel = (params.model ?? "").trim() || "google/gemini-4-neon"
+        const args: Record<string, unknown> = {
+          operation: `app-u:${params.conversationId}:${params.turnId}`,
+          conversation: params.conversationId,
+          turn: params.turnId,
+          compute: "local",
+          model: resolvedModel,
+          costMsat: 0,
+          sourceDevice: params.sourceDevice ?? detectAppSourceDevice(),
+          workspace: params.cwd,
+          userText: clipped,
+          events
+        }
+        if (params.isFirstMessage) {
+          args["title"] = deriveAppTitle(clipped)
+        }
+        const res = yield* self.callConvexEffect<Record<string, unknown>>(
+          "mutation",
+          "sync:applySync",
+          args
+        )
+        yield* self.recordCommittedSeqEffect(params.conversationId, res)
+        return res !== null
+      })
+    )
   }
 
   async saveUserMessage(params: {
@@ -532,55 +645,59 @@ export class AppConvexSyncClient {
     readonly model?: string | undefined
     readonly sourceDevice?: string | undefined
   }): Promise<boolean> {
-    const persisted =
-      params.attachments && params.attachments.length > 0
-        ? buildPersistedAttachments(params.attachments)
-        : []
-    const effectiveText =
-      params.text.trim().length > 0
-        ? params.text
-        : persisted.length > 0
-          ? defaultImagePrompt(persisted.length)
-          : ""
-    const clipped = clipUtf8Bytes(effectiveText)
-    if (clipped.length === 0 && persisted.length === 0) return false
+    return this.runtime.runPromise(this.saveUserMessageEffect(params))
+  }
 
-    return this.enqueueConversationWrite(params.conversationId, async () => {
-      const now = Date.now()
-      const events: Array<SyncEventPayload> = [
-        {
-          kind: "user_message",
-          text: clipped,
-          createdMs: now
-        }
-      ]
-      if (persisted.length > 0) {
-        events.push({
-          kind: "tool_call",
-          toolId: `att-${params.turnId}`,
-          toolName: ATTACHMENTS_TOOL_NAME,
-          toolArgs: encodeAttachmentsToolArgs(persisted),
-          createdMs: now + 1
-        })
+  appendStreamDeltaEffect(params: {
+    readonly conversationId: string
+    readonly turnId: string
+    readonly kind: "thinking_delta" | "text_delta"
+    readonly text: string
+    readonly deltaSeq?: number | undefined
+  }): Effect.Effect<boolean> {
+    const convId = params.conversationId.trim()
+    const turnId = params.turnId.trim()
+    const turnKey = `${convId}:${turnId}`
+    if (convId.length === 0 || turnId.length === 0) {
+      return Effect.succeed(false)
+    }
+    const clipped = clipUtf8Bytes(params.text, MAX_STREAM_DELTA_BYTES)
+    if (clipped.length === 0) return Effect.succeed(false)
+
+    const self = this
+    return Effect.gen(function*() {
+      const finalizedBefore = yield* Ref.get(self.finalizedTurnsRef)
+      if (finalizedBefore.includes(turnKey)) return false
+
+      // Wait for an earlier user_message write on this conversation to land before streaming deltas,
+      // without holding the semaphore during the delta RPC itself.
+      const existingSem = self.convSemaphores.get(convId)
+      if (existingSem) {
+        yield* existingSem.withPermits(1)(Effect.void)
       }
-      const resolvedModel = (params.model ?? "").trim() || "google/gemini-4-neon"
+
+      const finalizedAfter = yield* Ref.get(self.finalizedTurnsRef)
+      if (finalizedAfter.includes(turnKey)) return false
+
       const args: Record<string, unknown> = {
-        operation: `app-u:${params.conversationId}:${params.turnId}`,
-        conversation: params.conversationId,
-        turn: params.turnId,
-        compute: "local",
-        model: resolvedModel,
-        costMsat: 0,
-        sourceDevice: params.sourceDevice ?? detectAppSourceDevice(),
-        workspace: params.cwd,
-        userText: clipped,
-        events
+        conversationId: convId,
+        turnId,
+        kind: params.kind,
+        text: clipped
       }
-      if (params.isFirstMessage) {
-        args["title"] = deriveAppTitle(clipped)
+      if (
+        typeof params.deltaSeq === "number" &&
+        Number.isFinite(params.deltaSeq) &&
+        params.deltaSeq > 0
+      ) {
+        args["deltaSeq"] = params.deltaSeq
       }
-      const res = await this.callConvex<Record<string, unknown>>("mutation", "sync:applySync", args)
-      this.recordCommittedSeq(params.conversationId, res)
+      const res = yield* self.callConvexEffect<Record<string, unknown>>(
+        "mutation",
+        "events:appendStreamDelta",
+        args,
+        { retryTransient: false }
+      )
       return res !== null
     })
   }
@@ -592,39 +709,98 @@ export class AppConvexSyncClient {
     readonly text: string
     readonly deltaSeq?: number | undefined
   }): Promise<boolean> {
-    const convId = params.conversationId.trim()
-    const turnId = params.turnId.trim()
-    const turnKey = `${convId}:${turnId}`
-    if (convId.length === 0 || turnId.length === 0 || this.finalizedTurns.has(turnKey)) {
-      return false
-    }
-    const clipped = clipUtf8Bytes(params.text, MAX_STREAM_DELTA_BYTES)
-    if (clipped.length === 0) return false
+    return this.runtime.runPromise(this.appendStreamDeltaEffect(params))
+  }
 
-    // Wait for an earlier user_message write on this conversation to land before streaming deltas,
-    // without blocking final saveAssistantTurn in the main write queue.
-    const existingChain = this.writeChainByConv.get(convId)
-    if (existingChain) {
-      await existingChain.catch(() => undefined)
-    }
-    if (this.finalizedTurns.has(turnKey)) return false
+  saveAssistantTurnEffect(params: {
+    readonly conversationId: string
+    readonly turnId: string
+    readonly text: string
+    readonly activity: ReadonlyArray<ActivityItem>
+    readonly errorText: string
+    readonly ending: string
+    readonly cwd: string
+    readonly model?: string | undefined
+    readonly sourceDevice?: string | undefined
+  }): Effect.Effect<boolean> {
+    const turnKey = `${params.conversationId.trim()}:${params.turnId.trim()}`
+    const self = this
+    return Effect.gen(function*() {
+      yield* Ref.update(self.finalizedTurnsRef, (prev) => {
+        if (prev.includes(turnKey)) return prev
+        const next = [...prev, turnKey]
+        return next.length > 200 ? next.slice(next.length - 200) : next
+      })
 
-    const args: Record<string, unknown> = {
-      conversationId: convId,
-      turnId,
-      kind: params.kind,
-      text: clipped
-    }
-    if (typeof params.deltaSeq === "number" && Number.isFinite(params.deltaSeq) && params.deltaSeq > 0) {
-      args["deltaSeq"] = params.deltaSeq
-    }
-    const res = await this.callConvex<Record<string, unknown>>(
-      "mutation",
-      "events:appendStreamDelta",
-      args,
-      { retryTransient: false }
-    )
-    return res !== null
+      return yield* self.enqueueConversationWriteEffect(
+        params.conversationId,
+        Effect.gen(function*() {
+          const now = Date.now()
+          const clippedOutput = clipUtf8Bytes(params.text)
+          const events = buildAssistantTurnSyncEvents({
+            text: clippedOutput,
+            activity: params.activity,
+            errorText: params.errorText,
+            ending: params.ending,
+            createdMs: now
+          })
+          const resolvedModel = (params.model ?? "").trim() || "google/gemini-4-neon"
+          const baseArgs: Record<string, unknown> = {
+            conversation: params.conversationId,
+            turn: params.turnId,
+            compute: "local",
+            model: resolvedModel,
+            costMsat: 0,
+            sourceDevice: params.sourceDevice ?? detectAppSourceDevice(),
+            workspace: params.cwd,
+            output: clippedOutput,
+            stopReason: params.ending || "finished"
+          }
+          if (params.errorText.length > 0) {
+            baseArgs["error"] = clipUtf8Bytes(params.errorText, 16 * 1024)
+          }
+
+          const fullRes = yield* self.callConvexEffect<Record<string, unknown>>(
+            "mutation",
+            "sync:applySync",
+            {
+              ...baseArgs,
+              operation: `app-a:${params.conversationId}:${params.turnId}`,
+              events
+            }
+          )
+          if (fullRes !== null) {
+            yield* self.recordCommittedSeqEffect(params.conversationId, fullRes)
+            return true
+          }
+
+          // Fallback: if a large full-activity turn was rejected, guarantee the final answer still persists.
+          if (events.length > 1) {
+            const minimalEvents = buildMinimalAssistantTurnSyncEvents({
+              text: clippedOutput,
+              errorText: params.errorText,
+              ending: params.ending,
+              createdMs: now
+            })
+            const minimalRes = yield* self.callConvexEffect<Record<string, unknown>>(
+              "mutation",
+              "sync:applySync",
+              {
+                ...baseArgs,
+                operation: `app-a:${params.conversationId}:${params.turnId}:min`,
+                events: minimalEvents
+              }
+            )
+            if (minimalRes !== null) {
+              yield* self.recordCommittedSeqEffect(params.conversationId, minimalRes)
+              return true
+            }
+          }
+
+          return false
+        })
+      )
+    })
   }
 
   async saveAssistantTurn(params: {
@@ -638,117 +814,76 @@ export class AppConvexSyncClient {
     readonly model?: string | undefined
     readonly sourceDevice?: string | undefined
   }): Promise<boolean> {
-    const turnKey = `${params.conversationId.trim()}:${params.turnId.trim()}`
-    this.finalizedTurns.add(turnKey)
-    if (this.finalizedTurns.size > 200) {
-      const oldest = this.finalizedTurns.values().next().value
-      if (oldest !== undefined) this.finalizedTurns.delete(oldest)
-    }
+    return this.runtime.runPromise(this.saveAssistantTurnEffect(params))
+  }
 
-    return this.enqueueConversationWrite(params.conversationId, async () => {
-      const now = Date.now()
-      const clippedOutput = clipUtf8Bytes(params.text)
-      const events = buildAssistantTurnSyncEvents({
-        text: clippedOutput,
-        activity: params.activity,
-        errorText: params.errorText,
-        ending: params.ending,
-        createdMs: now
-      })
-      const resolvedModel = (params.model ?? "").trim() || "google/gemini-4-neon"
-      const baseArgs: Record<string, unknown> = {
-        conversation: params.conversationId,
-        turn: params.turnId,
-        compute: "local",
-        model: resolvedModel,
-        costMsat: 0,
-        sourceDevice: params.sourceDevice ?? detectAppSourceDevice(),
-        workspace: params.cwd,
-        output: clippedOutput,
-        stopReason: params.ending || "finished"
-      }
-      if (params.errorText.length > 0) {
-        baseArgs["error"] = clipUtf8Bytes(params.errorText, 16 * 1024)
-      }
-
-      const fullRes = await this.callConvex<Record<string, unknown>>("mutation", "sync:applySync", {
-        ...baseArgs,
-        operation: `app-a:${params.conversationId}:${params.turnId}`,
-        events
-      })
-      if (fullRes !== null) {
-        this.recordCommittedSeq(params.conversationId, fullRes)
-        return true
-      }
-
-      // Fallback: if a large full-activity turn was rejected, guarantee the final answer still persists.
-      if (events.length > 1) {
-        const minimalEvents = buildMinimalAssistantTurnSyncEvents({
-          text: clippedOutput,
-          errorText: params.errorText,
-          ending: params.ending,
-          createdMs: now
-        })
-        const minimalRes = await this.callConvex<Record<string, unknown>>("mutation", "sync:applySync", {
-          ...baseArgs,
-          operation: `app-a:${params.conversationId}:${params.turnId}:min`,
-          events: minimalEvents
-        })
-        if (minimalRes !== null) {
-          this.recordCommittedSeq(params.conversationId, minimalRes)
-          return true
-        }
-      }
-
-      return false
+  listConversationsEffect(
+    limit = 50
+  ): Effect.Effect<ReadonlyArray<AppConversationSummary> | null> {
+    const self = this
+    return Effect.gen(function*() {
+      const list = yield* self.callConvexEffect<ReadonlyArray<ConvexConversationSummary>>(
+        "query",
+        "conversations:list",
+        { archived: false, limit }
+      )
+      if (!Array.isArray(list)) return null
+      const hydrated = yield* Effect.promise(() =>
+        hydrateConvexConversationsIfEncrypted(list, limit)
+      )
+      return normalizeConvexConversations(hydrated)
     })
   }
 
   async listConversations(limit = 50): Promise<ReadonlyArray<AppConversationSummary> | null> {
-    const list = await this.callConvex<ReadonlyArray<ConvexConversationSummary>>(
-      "query",
-      "conversations:list",
-      { archived: false, limit }
-    )
-    if (!Array.isArray(list)) return null
-    return normalizeConvexConversations(await hydrateConvexConversationsIfEncrypted(list, limit))
+    return this.runtime.runPromise(this.listConversationsEffect(limit))
+  }
+
+  loadConversationEventsEffect(
+    conversationId: string,
+    startAfterSeq?: number | undefined
+  ): Effect.Effect<ReadonlyArray<ConvexTurnEventWire> | null> {
+    const id = conversationId.trim()
+    if (id.length === 0) return Effect.succeed([])
+    const self = this
+    return Effect.gen(function*() {
+      const allEvents: Array<ConvexTurnEventWire> = []
+      let afterSeq: number | undefined = startAfterSeq
+
+      for (let page = 0; page < LIST_EVENTS_MAX_PAGES; page += 1) {
+        const args: Record<string, unknown> = {
+          conversationId: id,
+          limit: LIST_EVENTS_PAGE_LIMIT
+        }
+        if (afterSeq !== undefined) {
+          args["afterSeq"] = afterSeq
+        }
+        const chunk = yield* self.callConvexEffect<ReadonlyArray<ConvexTurnEventWire>>(
+          "query",
+          "events:listEvents",
+          args
+        )
+        if (!Array.isArray(chunk)) {
+          return page === 0 ? null : allEvents
+        }
+        if (chunk.length === 0) break
+        allEvents.push(...chunk)
+        if (chunk.length < LIST_EVENTS_PAGE_LIMIT) break
+        const last = chunk[chunk.length - 1]
+        const lastSeq = typeof last?.sequence === "number" ? last.sequence : undefined
+        if (lastSeq === undefined || (afterSeq !== undefined && lastSeq <= afterSeq)) break
+        afterSeq = lastSeq
+      }
+
+      return allEvents
+    })
   }
 
   async loadConversationEvents(
     conversationId: string,
     startAfterSeq?: number | undefined
   ): Promise<ReadonlyArray<ConvexTurnEventWire> | null> {
-    const id = conversationId.trim()
-    if (id.length === 0) return []
-    const allEvents: Array<ConvexTurnEventWire> = []
-    let afterSeq: number | undefined = startAfterSeq
-
-    for (let page = 0; page < LIST_EVENTS_MAX_PAGES; page += 1) {
-      const args: Record<string, unknown> = {
-        conversationId: id,
-        limit: LIST_EVENTS_PAGE_LIMIT
-      }
-      if (afterSeq !== undefined) {
-        args["afterSeq"] = afterSeq
-      }
-      const chunk = await this.callConvex<ReadonlyArray<ConvexTurnEventWire>>(
-        "query",
-        "events:listEvents",
-        args
-      )
-      if (!Array.isArray(chunk)) {
-        return page === 0 ? null : allEvents
-      }
-      if (chunk.length === 0) break
-      allEvents.push(...chunk)
-      if (chunk.length < LIST_EVENTS_PAGE_LIMIT) break
-      const last = chunk[chunk.length - 1]
-      const lastSeq = typeof last?.sequence === "number" ? last.sequence : undefined
-      if (lastSeq === undefined || (afterSeq !== undefined && lastSeq <= afterSeq)) break
-      afterSeq = lastSeq
-    }
-
-    return allEvents
+    return this.runtime.runPromise(this.loadConversationEventsEffect(conversationId, startAfterSeq))
   }
 
   async loadConversation(conversationId: string): Promise<ReadonlyArray<AppSavedMessage> | null> {
@@ -757,89 +892,103 @@ export class AppConvexSyncClient {
     return mapConvexEventsToAppMessages(events)
   }
 
-  async loadConversationSnapshot(
+  loadConversationSnapshotEffect(
     conversationId: string
-  ): Promise<AppConversationSnapshot | null> {
+  ): Effect.Effect<AppConversationSnapshot | null> {
     const id = conversationId.trim()
     if (id.length === 0) {
-      return {
+      return Effect.succeed({
         conversationId: "",
         lastEventSeq: 0,
         updatedMs: 0,
         messages: [],
         remoteStreaming: false
-      }
+      })
     }
-
-    const rawSnap = await this.callConvex<ConvexSessionSnapshotWire>(
-      "query",
-      "snapshots:getSessionSnapshot",
-      { conversationId: id }
-    )
-    if (rawSnap && typeof rawSnap === "object") {
-      const events = Array.isArray(rawSnap.events) ? [...rawSnap.events] : []
-      const convSeq =
-        typeof rawSnap.conversation?.lastEventSeq === "number" &&
-        Number.isFinite(rawSnap.conversation.lastEventSeq)
-          ? rawSnap.conversation.lastEventSeq
-          : 0
-      const lastSeq =
-        events.length > 0 && typeof events[events.length - 1]?.sequence === "number"
-          ? events[events.length - 1]!.sequence!
-          : 0
-      if (convSeq > lastSeq && lastSeq > 0) {
-        const tail = await this.loadConversationEvents(id, lastSeq)
-        if (tail && tail.length > 0) {
-          events.push(...tail)
-        }
-      }
-      const hydratedSnap = await hydrateConvexSnapshotIfEncrypted(id, rawSnap.conversation, events)
-      return mapConvexSnapshotToAppMessages(
-        {
-          ...rawSnap,
-          conversation: hydratedSnap.conversation,
-          events: hydratedSnap.events
-        },
+    const self = this
+    return Effect.gen(function*() {
+      const rawSnap = yield* self.callConvexEffect<ConvexSessionSnapshotWire>(
+        "query",
+        "snapshots:getSessionSnapshot",
         { conversationId: id }
       )
-    }
+      if (rawSnap && typeof rawSnap === "object") {
+        const events = Array.isArray(rawSnap.events) ? [...rawSnap.events] : []
+        const convSeq =
+          typeof rawSnap.conversation?.lastEventSeq === "number" &&
+          Number.isFinite(rawSnap.conversation.lastEventSeq)
+            ? rawSnap.conversation.lastEventSeq
+            : 0
+        const lastSeq =
+          events.length > 0 && typeof events[events.length - 1]?.sequence === "number"
+            ? events[events.length - 1]!.sequence!
+            : 0
+        if (convSeq > lastSeq && lastSeq > 0) {
+          const tail = yield* self.loadConversationEventsEffect(id, lastSeq)
+          if (tail && tail.length > 0) {
+            events.push(...tail)
+          }
+        }
+        const hydratedSnap = yield* Effect.promise(() =>
+          hydrateConvexSnapshotIfEncrypted(id, rawSnap.conversation, events)
+        )
+        return mapConvexSnapshotToAppMessages(
+          {
+            ...rawSnap,
+            conversation: hydratedSnap.conversation,
+            events: hydratedSnap.events
+          },
+          { conversationId: id }
+        )
+      }
 
-    const fallbackEvents = await this.loadConversationEvents(id)
-    if (fallbackEvents === null) return null
-    const hydratedFallback = await hydrateConvexEventsIfEncrypted(id, fallbackEvents)
-    let maxSeq = 0
-    let maxMs = 0
-    for (const ev of hydratedFallback) {
-      if (typeof ev.sequence === "number" && ev.sequence > maxSeq) maxSeq = ev.sequence
-      if (typeof ev.createdMs === "number" && ev.createdMs > maxMs) maxMs = ev.createdMs
-    }
-    return {
-      conversationId: id,
-      lastEventSeq: maxSeq,
-      updatedMs: maxMs,
-      messages: mapConvexEventsToAppMessages(hydratedFallback),
-      remoteStreaming: false
-    }
+      const fallbackEvents = yield* self.loadConversationEventsEffect(id)
+      if (fallbackEvents === null) return null
+      const hydratedFallback = yield* Effect.promise(() =>
+        hydrateConvexEventsIfEncrypted(id, fallbackEvents)
+      )
+      let maxSeq = 0
+      let maxMs = 0
+      for (const ev of hydratedFallback) {
+        if (typeof ev.sequence === "number" && ev.sequence > maxSeq) maxSeq = ev.sequence
+        if (typeof ev.createdMs === "number" && ev.createdMs > maxMs) maxMs = ev.createdMs
+      }
+      return {
+        conversationId: id,
+        lastEventSeq: maxSeq,
+        updatedMs: maxMs,
+        messages: mapConvexEventsToAppMessages(hydratedFallback),
+        remoteStreaming: false
+      }
+    })
+  }
+
+  async loadConversationSnapshot(
+    conversationId: string
+  ): Promise<AppConversationSnapshot | null> {
+    return this.runtime.runPromise(this.loadConversationSnapshotEffect(conversationId))
   }
 
   async getCreditStatus(): Promise<AppLiveCreditStatus | null> {
-    const raw = await this.callConvex<ConvexCreditStatusWire>(
-      "query",
-      "accounts:getCreditStatus",
-      {}
+    const raw = await this.runtime.runPromise(
+      this.callConvexEffect<ConvexCreditStatusWire>("query", "accounts:getCreditStatus", {})
     )
     return normalizeConvexCreditStatus(raw)
   }
 
   async listTeams(): Promise<AppLiveTeamsBundle | null> {
-    const raw = await this.callConvex<unknown>("query", "teams:list", {})
+    const raw = await this.runtime.runPromise(
+      this.callConvexEffect<unknown>("query", "teams:list", {})
+    )
     return normalizeConvexTeamsBundle(raw)
   }
 
   async getTeamDetails(teamId: string): Promise<AppLiveTeamDetails | null> {
     const clean = teamId.trim()
     if (clean.length === 0) return null
-    const raw = await this.callConvex<unknown>("query", "teams:get", { teamId: clean })
+    const raw = await this.runtime.runPromise(
+      this.callConvexEffect<unknown>("query", "teams:get", { teamId: clean })
+    )
     return normalizeConvexTeamDetails(clean, raw)
   }
 
@@ -847,36 +996,48 @@ export class AppConvexSyncClient {
     const clean = teamId?.trim() ?? ""
     const args: Record<string, unknown> =
       clean.length > 0 ? { teamId: clean, includeArchived: true } : { includeArchived: true }
-    const raw = await this.callConvex<unknown>("query", "projects:list", args)
+    const raw = await this.runtime.runPromise(
+      this.callConvexEffect<unknown>("query", "projects:list", args)
+    )
     return Array.isArray(raw) ? raw : null
   }
 
   async listEnvironmentRepos(): Promise<ReadonlyArray<string> | null> {
-    const raw = await this.callConvex<unknown>("query", "environments:list", {})
+    const raw = await this.runtime.runPromise(
+      this.callConvexEffect<unknown>("query", "environments:list", {})
+    )
     return Array.isArray(raw) ? extractConvexEnvironmentRepos(raw) : null
   }
 
   async getProjectWorkspace(projectId: string): Promise<unknown> {
     const clean = projectId.trim()
     if (clean.length === 0) return null
-    return await this.callConvex<unknown>("query", "projectWorkspace:getWorkspace", {
-      projectId: clean
-    })
+    return await this.runtime.runPromise(
+      this.callConvexEffect<unknown>("query", "projectWorkspace:getWorkspace", {
+        projectId: clean
+      })
+    )
   }
 
   async getGitHubStatus(): Promise<AppLiveGitHubStatus | null> {
-    const raw = await this.callConvex<unknown>("query", "github:getStatus", {})
+    const raw = await this.runtime.runPromise(
+      this.callConvexEffect<unknown>("query", "github:getStatus", {})
+    )
     if (raw === null) return { connected: false, login: null, needsReauth: false }
     return normalizeConvexGitHubStatus(raw)
   }
 
   async getAccountProfile(): Promise<AppLiveAccountProfile | null> {
-    const raw = await this.callConvex<unknown>("query", "accounts:me", {})
+    const raw = await this.runtime.runPromise(
+      this.callConvexEffect<unknown>("query", "accounts:me", {})
+    )
     return normalizeConvexAccountProfile(raw)
   }
 
   async listDesktopHosts(): Promise<ReadonlyArray<unknown> | null> {
-    const raw = await this.callConvex<unknown>("query", "desktop:listHosts", {})
+    const raw = await this.runtime.runPromise(
+      this.callConvexEffect<unknown>("query", "desktop:listHosts", {})
+    )
     return Array.isArray(raw) ? raw : null
   }
 
@@ -905,751 +1066,28 @@ export class AppConvexSyncClient {
       messages: snapshot?.messages ?? []
     }
   }
+
+  disposeEffect(): Effect.Effect<void> {
+    return Effect.promise(() => this.runtime.dispose()).pipe(Effect.ignore)
+  }
+
+  dispose(): Promise<void> {
+    return this.runtime.dispose()
+  }
 }
 
-export class AppConvexLiveConnection {
-  private readonly syncClient: AppConvexSyncClient
-  private readonly onConversations: (
-    accountId: string,
-    conversations: ReadonlyArray<AppConversationSummary>
-  ) => void
-  private readonly onSnapshot: (
-    accountId: string,
-    snapshot: AppConversationSnapshot
-  ) => void
-  private readonly onCreditsStatus:
-    | ((accountId: string, credits: AppLiveCreditStatus) => void)
-    | undefined
-  private readonly onTeams:
-    | ((accountId: string, bundle: AppLiveTeamsBundle) => void)
-    | undefined
-  private readonly onTeamDetails:
-    | ((accountId: string, details: AppLiveTeamDetails) => void)
-    | undefined
-  private readonly onProjects:
-    | ((accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void)
-    | undefined
-  private readonly onCachedRepos:
-    | ((accountId: string, repos: ReadonlyArray<string>) => void)
-    | undefined
-  private readonly onProjectWorkspace:
-    | ((accountId: string, projectId: string, rawWorkspace: unknown) => void)
-    | undefined
-  private readonly onGitHubStatus:
-    | ((accountId: string, status: AppLiveGitHubStatus) => void)
-    | undefined
-  private readonly onAccountProfile:
-    | ((accountId: string, profile: AppLiveAccountProfile) => void)
-    | undefined
-  private readonly onDesktopHosts:
-    | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
-    | undefined
-  private accountId = ""
-  private watchedConversationId = ""
-  private watchedProjectsTeamId: string | null = null
-  private watchedTeamDetailsId = ""
-  private watchedProjectWorkspaceId = ""
-  private client: ConvexClient | null = null
-  private unsubConversations: (() => void) | null = null
-  private unsubSnapshot: (() => void) | null = null
-  private unsubCredits: (() => void) | null = null
-  private unsubTeams: (() => void) | null = null
-  private unsubTeamDetails: (() => void) | null = null
-  private unsubProjects: (() => void) | null = null
-  private unsubEnvironments: (() => void) | null = null
-  private unsubProjectWorkspace: (() => void) | null = null
-  private unsubGitHubStatus: (() => void) | null = null
-  private unsubAccountProfile: (() => void) | null = null
-  private unsubDesktopHosts: (() => void) | null = null
-  private unsubWriteSettled: (() => void) | null = null
-  private pollTimer: ReturnType<typeof setInterval> | null = null
-  private startGen = 0
-  private snapshotFetchGen = 0
-  private lastDeliveredSeqByConv = new Map<string, number>()
-  private pendingResyncAfterWrite = new Set<string>()
-  private wsConnected = false
-
-  constructor(opts: {
-    readonly syncClient: AppConvexSyncClient
-    readonly onConversations: (
-      accountId: string,
-      conversations: ReadonlyArray<AppConversationSummary>
-    ) => void
-    readonly onSnapshot: (
-      accountId: string,
-      snapshot: AppConversationSnapshot
-    ) => void
-    readonly onCreditsStatus?:
-      | ((accountId: string, credits: AppLiveCreditStatus) => void)
-      | undefined
-    readonly onTeams?:
-      | ((accountId: string, bundle: AppLiveTeamsBundle) => void)
-      | undefined
-    readonly onTeamDetails?:
-      | ((accountId: string, details: AppLiveTeamDetails) => void)
-      | undefined
-    readonly onProjects?:
-      | ((accountId: string, teamId: string | null, projects: ReadonlyArray<unknown>) => void)
-      | undefined
-    readonly onCachedRepos?:
-      | ((accountId: string, repos: ReadonlyArray<string>) => void)
-      | undefined
-    readonly onProjectWorkspace?:
-      | ((accountId: string, projectId: string, rawWorkspace: unknown) => void)
-      | undefined
-    readonly onGitHubStatus?:
-      | ((accountId: string, status: AppLiveGitHubStatus) => void)
-      | undefined
-    readonly onAccountProfile?:
-      | ((accountId: string, profile: AppLiveAccountProfile) => void)
-      | undefined
-    readonly onDesktopHosts?:
-      | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
-      | undefined
-  }) {
-    this.syncClient = opts.syncClient
-    this.onConversations = opts.onConversations
-    this.onSnapshot = opts.onSnapshot
-    this.onCreditsStatus = opts.onCreditsStatus
-    this.onTeams = opts.onTeams
-    this.onTeamDetails = opts.onTeamDetails
-    this.onProjects = opts.onProjects
-    this.onCachedRepos = opts.onCachedRepos
-    this.onProjectWorkspace = opts.onProjectWorkspace
-    this.onGitHubStatus = opts.onGitHubStatus
-    this.onAccountProfile = opts.onAccountProfile
-    this.onDesktopHosts = opts.onDesktopHosts
-  }
-
-  start(accountId: string): void {
-    const trimmed = accountId.trim()
-    if (trimmed.length === 0) {
-      this.stop()
-      return
-    }
-    if (this.accountId === trimmed && this.client !== null) {
-      return
-    }
-    this.stop()
-    this.accountId = trimmed
-    const myGen = ++this.startGen
-
-    this.unsubWriteSettled = this.syncClient.onWriteSettled((convId) => {
-      if (this.accountId !== trimmed) return
-      if (this.pendingResyncAfterWrite.delete(convId) && convId === this.watchedConversationId) {
-        void this.refreshConversationHttp(trimmed, convId)
-      }
-    })
-
-    if (typeof setInterval === "function") {
-      this.pollTimer = setInterval(() => {
-        if (this.accountId !== trimmed) return
-        if (!this.wsConnected) {
-          void this.refreshNow()
-        }
-      }, FALLBACK_POLL_INTERVAL_MS)
-    }
-
-    void this.connectWebSocket(trimmed, myGen)
-  }
-
-  watchConversation(conversationId: string): void {
-    const next = conversationId.trim()
-    if (next === this.watchedConversationId) return
-    this.watchedConversationId = next
-    if (this.unsubSnapshot !== null) {
-      try {
-        this.unsubSnapshot()
-      } catch {
-        // ignore
-      }
-      this.unsubSnapshot = null
-    }
-    if (this.client !== null && this.accountId.length > 0 && next.length > 0) {
-      this.subscribeToSnapshot(this.client, this.accountId, next)
-    }
-  }
-
-  unwatchConversation(conversationId: string): void {
-    if (this.watchedConversationId === conversationId.trim()) {
-      this.watchConversation("")
-    }
-  }
-
-  private subscribeToCredits(
-    client: ConvexClient,
-    accountId: string,
-    teamId: string | null
-  ): void {
-    if (!this.onCreditsStatus) return
-    if (this.unsubCredits !== null) {
-      try {
-        this.unsubCredits()
-      } catch {
-        // ignore
-      }
-      this.unsubCredits = null
-    }
-    const cleanTeamId = teamId && teamId.trim().length > 0 ? teamId.trim() : undefined
-    this.unsubCredits = client.onUpdate(
-      CREDIT_STATUS_QUERY,
-      cleanTeamId !== undefined ? { teamId: cleanTeamId } : {},
-      (rawStatus) => {
-        if (this.accountId !== accountId) return
-        if ((this.watchedProjectsTeamId ?? undefined) !== cleanTeamId) return
-        const normalized = normalizeConvexCreditStatus(rawStatus)
-        if (!normalized) return
-        this.wsConnected = true
-        this.onCreditsStatus?.(accountId, normalized)
-      },
-      () => {
-        // Query errors (e.g. transient token refresh) are recovered by ConvexClient + focus refresh.
-      }
-    )
-  }
-
-  watchProjectsTeam(teamId: string | null): void {
-    const next = teamId && teamId.trim().length > 0 ? teamId.trim() : null
-    if (next === this.watchedProjectsTeamId) return
-    this.watchedProjectsTeamId = next
-    if (this.unsubProjects !== null) {
-      try {
-        this.unsubProjects()
-      } catch {
-        // ignore
-      }
-      this.unsubProjects = null
-    }
-    if (this.client !== null && this.accountId.length > 0 && this.onProjects) {
-      this.subscribeToProjects(this.client, this.accountId, next)
-    }
-    if (this.client !== null && this.accountId.length > 0 && this.onCreditsStatus) {
-      this.subscribeToCredits(this.client, this.accountId, next)
-    }
-  }
-
-  watchTeamDetails(teamId: string | null): void {
-    const next = teamId ? teamId.trim() : ""
-    if (next === this.watchedTeamDetailsId) return
-    this.watchedTeamDetailsId = next
-    if (this.unsubTeamDetails !== null) {
-      try {
-        this.unsubTeamDetails()
-      } catch {
-        // ignore
-      }
-      this.unsubTeamDetails = null
-    }
-    if (this.client !== null && this.accountId.length > 0 && next.length > 0 && this.onTeamDetails) {
-      this.subscribeToTeamDetails(this.client, this.accountId, next)
-    }
-  }
-
-  unwatchTeamDetails(teamId: string): void {
-    if (this.watchedTeamDetailsId === teamId.trim()) {
-      this.watchTeamDetails(null)
-    }
-  }
-
-  watchProjectWorkspace(projectId: string | null): void {
-    const next = projectId ? projectId.trim() : ""
-    if (next === this.watchedProjectWorkspaceId) return
-    this.watchedProjectWorkspaceId = next
-    if (this.unsubProjectWorkspace !== null) {
-      try {
-        this.unsubProjectWorkspace()
-      } catch {
-        // ignore
-      }
-      this.unsubProjectWorkspace = null
-    }
-    if (
-      this.client !== null &&
-      this.accountId.length > 0 &&
-      next.length > 0 &&
-      this.onProjectWorkspace
-    ) {
-      this.subscribeToProjectWorkspace(this.client, this.accountId, next)
-    }
-  }
-
-  unwatchProjectWorkspace(projectId: string): void {
-    if (this.watchedProjectWorkspaceId === projectId.trim()) {
-      this.watchProjectWorkspace(null)
-    }
-  }
-
-  async refreshNow(): Promise<void> {
-    const accountId = this.accountId
-    if (accountId.length === 0) return
-    if (this.client === null && typeof WebSocket !== "undefined") {
-      void this.connectWebSocket(accountId, ++this.startGen)
-    }
-    const projectsTeamId = this.watchedProjectsTeamId
-    const teamDetailsId = this.watchedTeamDetailsId
-    const projectWorkspaceId = this.watchedProjectWorkspaceId
-    const [
-      conversations,
-      credits,
-      teams,
-      teamDetails,
-      projects,
-      cachedRepos,
-      projectWorkspace,
-      githubStatus,
-      accountProfile,
-      desktopHosts
-    ] = await Promise.all([
-      this.syncClient.listConversations(50),
-      this.onCreditsStatus ? this.syncClient.getCreditStatus() : Promise.resolve(null),
-      this.onTeams ? this.syncClient.listTeams() : Promise.resolve(null),
-      this.onTeamDetails && teamDetailsId.length > 0
-        ? this.syncClient.getTeamDetails(teamDetailsId)
-        : Promise.resolve(null),
-      this.onProjects ? this.syncClient.listProjects(projectsTeamId) : Promise.resolve(null),
-      this.onCachedRepos ? this.syncClient.listEnvironmentRepos() : Promise.resolve(null),
-      this.onProjectWorkspace && projectWorkspaceId.length > 0
-        ? this.syncClient.getProjectWorkspace(projectWorkspaceId)
-        : Promise.resolve(null),
-      this.onGitHubStatus ? this.syncClient.getGitHubStatus() : Promise.resolve(null),
-      this.onAccountProfile ? this.syncClient.getAccountProfile() : Promise.resolve(null),
-      this.onDesktopHosts ? this.syncClient.listDesktopHosts() : Promise.resolve(null)
-    ])
-    if (this.accountId !== accountId) return
-    if (conversations !== null) {
-      this.onConversations(accountId, conversations)
-    }
-    if (credits !== null && this.onCreditsStatus) {
-      this.onCreditsStatus(accountId, credits)
-    }
-    if (teams !== null && this.onTeams) {
-      this.onTeams(accountId, teams)
-    }
-    if (teamDetails !== null && this.onTeamDetails && this.watchedTeamDetailsId === teamDetailsId) {
-      this.onTeamDetails(accountId, teamDetails)
-    }
-    if (projects !== null && this.onProjects && this.watchedProjectsTeamId === projectsTeamId) {
-      this.onProjects(accountId, projectsTeamId, projects)
-    }
-    if (cachedRepos !== null && this.onCachedRepos) {
-      this.onCachedRepos(accountId, cachedRepos)
-    }
-    if (
-      projectWorkspace !== null &&
-      this.onProjectWorkspace &&
-      this.watchedProjectWorkspaceId === projectWorkspaceId
-    ) {
-      this.onProjectWorkspace(accountId, projectWorkspaceId, projectWorkspace)
-    }
-    if (githubStatus !== null && this.onGitHubStatus) {
-      this.onGitHubStatus(accountId, githubStatus)
-    }
-    if (accountProfile !== null && this.onAccountProfile) {
-      this.onAccountProfile(accountId, accountProfile)
-    }
-    if (desktopHosts !== null && this.onDesktopHosts) {
-      this.onDesktopHosts(accountId, desktopHosts)
-    }
-    const convId = this.watchedConversationId
-    if (convId.length > 0) {
-      await this.refreshConversationHttp(accountId, convId)
-    }
-  }
-
-  stop(): void {
-    this.startGen += 1
-    this.snapshotFetchGen += 1
-    this.accountId = ""
-    this.watchedConversationId = ""
-    this.watchedProjectsTeamId = null
-    this.watchedTeamDetailsId = ""
-    this.watchedProjectWorkspaceId = ""
-    this.wsConnected = false
-    this.lastDeliveredSeqByConv.clear()
-    this.pendingResyncAfterWrite.clear()
-
-    if (this.pollTimer !== null) {
-      clearInterval(this.pollTimer)
-      this.pollTimer = null
-    }
-    const unsubs = [
-      this.unsubSnapshot,
-      this.unsubConversations,
-      this.unsubCredits,
-      this.unsubTeams,
-      this.unsubTeamDetails,
-      this.unsubProjects,
-      this.unsubEnvironments,
-      this.unsubProjectWorkspace,
-      this.unsubGitHubStatus,
-      this.unsubAccountProfile,
-      this.unsubDesktopHosts
-    ]
-    this.unsubSnapshot = null
-    this.unsubConversations = null
-    this.unsubCredits = null
-    this.unsubTeams = null
-    this.unsubTeamDetails = null
-    this.unsubProjects = null
-    this.unsubEnvironments = null
-    this.unsubProjectWorkspace = null
-    this.unsubGitHubStatus = null
-    this.unsubAccountProfile = null
-    this.unsubDesktopHosts = null
-    for (const unsub of unsubs) {
-      if (unsub !== null) {
-        try {
-          unsub()
-        } catch {
-          // ignore
-        }
-      }
-    }
-    if (this.unsubWriteSettled !== null) {
-      this.unsubWriteSettled()
-      this.unsubWriteSettled = null
-    }
-    if (this.client !== null) {
-      const closing = this.client
-      this.client = null
-      void closing.close().catch(() => undefined)
-    }
-  }
-
-  private async connectWebSocket(accountId: string, gen: number): Promise<void> {
-    if (typeof WebSocket === "undefined") {
-      return
-    }
-    const grant = await this.syncClient.getToken(false)
-    if (gen !== this.startGen || this.accountId !== accountId || !grant) {
-      return
-    }
-    const convexUrl = (grant.convexUrl || DEFAULT_CONVEX_URL).replace(/\/+$/, "")
-    let client: ConvexClient
-    try {
-      client = new ConvexClient(convexUrl, {
-        skipConvexDeploymentUrlCheck: true,
-        unsavedChangesWarning: false
-      })
-    } catch {
-      return
-    }
-    if (gen !== this.startGen || this.accountId !== accountId) {
-      void client.close().catch(() => undefined)
-      return
-    }
-
-    this.client = client
-    client.setAuth(async ({ forceRefreshToken }) => {
-      const nextGrant = await this.syncClient.getToken(forceRefreshToken)
-      return nextGrant?.token ?? null
-    })
-
-    const updateConnState = () => {
-      try {
-        this.wsConnected = client.connectionState().isWebSocketConnected
-      } catch {
-        this.wsConnected = false
-      }
-    }
-    updateConnState()
-    try {
-      client.client.subscribeToConnectionState((state) => {
-        if (this.client === client) {
-          const becameConnected = !this.wsConnected && state.isWebSocketConnected
-          this.wsConnected = state.isWebSocketConnected
-          if (becameConnected && this.watchedConversationId.length > 0) {
-            void this.refreshConversationHttp(accountId, this.watchedConversationId)
-          }
-        }
-      })
-    } catch {
-      // ignore if internal subscription unavailable
-    }
-
-    this.unsubConversations = client.onUpdate(
-      LIST_CONVERSATIONS_QUERY,
-      { archived: false, limit: 50 },
-      (rawList) => {
-        if (this.accountId !== accountId || !Array.isArray(rawList)) return
-        this.wsConnected = true
-        this.onConversations(accountId, normalizeConvexConversations(rawList))
-
-        // If the active conversation has advanced beyond the last delivered snapshot
-        // (for instance >4,096 events or a delayed snapshot), pull the latest snapshot over HTTP.
-        const watched = this.watchedConversationId
-        if (watched.length > 0) {
-          const row = rawList.find(
-            (item) => typeof item.externalId === "string" && item.externalId.trim() === watched
-          )
-          const rowSeq =
-            typeof row?.lastEventSeq === "number" && Number.isFinite(row.lastEventSeq)
-              ? row.lastEventSeq
-              : 0
-          const deliveredSeq = this.lastDeliveredSeqByConv.get(watched) ?? 0
-          if (rowSeq > deliveredSeq && rowSeq >= 4096) {
-            void this.refreshConversationHttp(accountId, watched)
-          }
-        }
-      },
-      () => {
-        // Query errors (e.g. transient token refresh) are recovered by ConvexClient + focus refresh.
-      }
-    )
-
-    if (this.onCreditsStatus) {
-      this.subscribeToCredits(client, accountId, this.watchedProjectsTeamId)
-    }
-
-    if (this.onTeams) {
-      this.unsubTeams = client.onUpdate(
-        TEAMS_LIST_QUERY,
-        {},
-        (rawTeams) => {
-          if (this.accountId !== accountId) return
-          const normalized = normalizeConvexTeamsBundle(rawTeams)
-          if (!normalized) return
-          this.wsConnected = true
-          this.onTeams?.(accountId, normalized)
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
-        }
+export class AppConvexSyncService extends Context.Service<
+  AppConvexSyncService,
+  AppConvexSyncClient
+>()("openagents/AppConvexSyncService") {
+  static readonly layer = (
+    opts: AppConvexSyncClientOptions
+  ): Layer.Layer<AppConvexSyncService> =>
+    Layer.effect(
+      AppConvexSyncService,
+      Effect.acquireRelease(
+        Effect.sync(() => new AppConvexSyncClient(opts)),
+        (client) => client.disposeEffect()
       )
-    }
-
-    if (this.onProjects) {
-      this.subscribeToProjects(client, accountId, this.watchedProjectsTeamId)
-    }
-
-    if (this.onCachedRepos) {
-      this.unsubEnvironments = client.onUpdate(
-        ENVIRONMENTS_LIST_QUERY,
-        {},
-        (rawEnvs) => {
-          if (this.accountId !== accountId || !Array.isArray(rawEnvs)) return
-          this.wsConnected = true
-          this.onCachedRepos?.(accountId, extractConvexEnvironmentRepos(rawEnvs))
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
-        }
-      )
-    }
-
-    if (this.onGitHubStatus) {
-      this.unsubGitHubStatus = client.onUpdate(
-        GITHUB_STATUS_QUERY,
-        {},
-        (rawStatus) => {
-          if (this.accountId !== accountId) return
-          this.wsConnected = true
-          this.onGitHubStatus?.(accountId, normalizeConvexGitHubStatus(rawStatus))
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
-        }
-      )
-    }
-
-    if (this.onAccountProfile) {
-      this.unsubAccountProfile = client.onUpdate(
-        ACCOUNT_ME_QUERY,
-        {},
-        (rawMe) => {
-          if (this.accountId !== accountId) return
-          const normalized = normalizeConvexAccountProfile(rawMe)
-          if (!normalized) return
-          this.wsConnected = true
-          this.onAccountProfile?.(accountId, normalized)
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
-        }
-      )
-    }
-
-    if (this.onDesktopHosts) {
-      this.unsubDesktopHosts = client.onUpdate(
-        DESKTOP_LIST_HOSTS_QUERY,
-        {},
-        (rawHosts) => {
-          if (this.accountId !== accountId || !Array.isArray(rawHosts)) return
-          this.wsConnected = true
-          this.onDesktopHosts?.(accountId, rawHosts)
-        },
-        () => {
-          // Recovered by ConvexClient + focus refresh.
-        }
-      )
-    }
-
-    if (this.watchedTeamDetailsId.length > 0 && this.onTeamDetails) {
-      this.subscribeToTeamDetails(client, accountId, this.watchedTeamDetailsId)
-    }
-
-    if (this.watchedProjectWorkspaceId.length > 0 && this.onProjectWorkspace) {
-      this.subscribeToProjectWorkspace(client, accountId, this.watchedProjectWorkspaceId)
-    }
-
-    if (this.watchedConversationId.length > 0) {
-      this.subscribeToSnapshot(client, accountId, this.watchedConversationId)
-    }
-  }
-
-  private subscribeToProjects(
-    client: ConvexClient,
-    accountId: string,
-    teamId: string | null
-  ): void {
-    const args: { readonly teamId?: string; readonly includeArchived: boolean } =
-      teamId !== null ? { teamId, includeArchived: true } : { includeArchived: true }
-    this.unsubProjects = client.onUpdate(
-      PROJECTS_LIST_QUERY,
-      args,
-      (rawProjects) => {
-        if (
-          this.accountId !== accountId ||
-          this.watchedProjectsTeamId !== teamId ||
-          !Array.isArray(rawProjects)
-        ) {
-          return
-        }
-        this.wsConnected = true
-        this.onProjects?.(accountId, teamId, rawProjects)
-      },
-      () => {
-        // Recovered by ConvexClient + focus refresh.
-      }
     )
-  }
-
-  private subscribeToTeamDetails(
-    client: ConvexClient,
-    accountId: string,
-    teamId: string
-  ): void {
-    this.unsubTeamDetails = client.onUpdate(
-      TEAM_GET_QUERY,
-      { teamId },
-      (rawDetails) => {
-        if (this.accountId !== accountId || this.watchedTeamDetailsId !== teamId) return
-        const normalized = normalizeConvexTeamDetails(teamId, rawDetails)
-        if (!normalized) return
-        this.wsConnected = true
-        this.onTeamDetails?.(accountId, normalized)
-      },
-      () => {
-        // Recovered by ConvexClient + focus refresh.
-      }
-    )
-  }
-
-  private subscribeToProjectWorkspace(
-    client: ConvexClient,
-    accountId: string,
-    projectId: string
-  ): void {
-    this.unsubProjectWorkspace = client.onUpdate(
-      PROJECT_WORKSPACE_QUERY,
-      { projectId },
-      (rawWorkspace) => {
-        if (
-          this.accountId !== accountId ||
-          this.watchedProjectWorkspaceId !== projectId ||
-          !rawWorkspace
-        ) {
-          return
-        }
-        this.wsConnected = true
-        this.onProjectWorkspace?.(accountId, projectId, rawWorkspace)
-      },
-      () => {
-        // Recovered by ConvexClient + focus refresh.
-      }
-    )
-  }
-
-  private subscribeToSnapshot(
-    client: ConvexClient,
-    accountId: string,
-    conversationId: string
-  ): void {
-    this.unsubSnapshot = client.onUpdate(
-      SESSION_SNAPSHOT_QUERY,
-      { conversationId },
-      (rawSnap) => {
-        if (
-          this.accountId !== accountId ||
-          this.watchedConversationId !== conversationId ||
-          !rawSnap ||
-          typeof rawSnap !== "object"
-        ) {
-          return
-        }
-        this.wsConnected = true
-        if (this.syncClient.hasInFlightWrite(conversationId)) {
-          this.pendingResyncAfterWrite.add(conversationId)
-          return
-        }
-        const events = Array.isArray(rawSnap.events) ? rawSnap.events : []
-        const convSeq =
-          typeof rawSnap.conversation?.lastEventSeq === "number" &&
-          Number.isFinite(rawSnap.conversation.lastEventSeq)
-            ? rawSnap.conversation.lastEventSeq
-            : 0
-        const lastEventSeq =
-          events.length > 0 && typeof events[events.length - 1]?.sequence === "number"
-            ? events[events.length - 1]!.sequence!
-            : 0
-
-        if (convSeq > lastEventSeq && lastEventSeq > 0) {
-          void this.refreshConversationHttp(accountId, conversationId)
-          return
-        }
-
-        const mapped = mapConvexSnapshotToAppMessages(rawSnap, { conversationId })
-        this.deliverSnapshot(accountId, mapped)
-      },
-      () => {
-        // Recover via focus / fallback HTTP refresh.
-      }
-    )
-  }
-
-  private async refreshConversationHttp(
-    accountId: string,
-    conversationId: string
-  ): Promise<void> {
-    if (this.syncClient.hasInFlightWrite(conversationId)) {
-      this.pendingResyncAfterWrite.add(conversationId)
-      return
-    }
-    const gen = ++this.snapshotFetchGen
-    const snapshot = await this.syncClient.loadConversationSnapshot(conversationId)
-    if (
-      gen !== this.snapshotFetchGen ||
-      this.accountId !== accountId ||
-      this.watchedConversationId !== conversationId ||
-      snapshot === null
-    ) {
-      return
-    }
-    if (this.syncClient.hasInFlightWrite(conversationId)) {
-      this.pendingResyncAfterWrite.add(conversationId)
-      return
-    }
-    this.deliverSnapshot(accountId, snapshot)
-  }
-
-  private deliverSnapshot(accountId: string, snapshot: AppConversationSnapshot): void {
-    const convId = snapshot.conversationId
-    if (convId.length === 0) return
-    const minCommitted = this.syncClient.getMinCommittedSeq(convId)
-    if (minCommitted > 0 && snapshot.lastEventSeq > 0 && snapshot.lastEventSeq < minCommitted) {
-      return
-    }
-    this.lastDeliveredSeqByConv.set(convId, snapshot.lastEventSeq)
-    this.onSnapshot(accountId, snapshot)
-  }
 }

@@ -13,11 +13,11 @@
  *   - Server CMEK routes (`POST /api/teams/:teamId/cmk`, `POST /api/teams/:teamId/cmk/evict`)
  */
 
+import { Context, Effect, Layer } from "effect"
 import {
   base64ToBytes,
   bytesToBase64,
   computeDeviceSasCode,
-  computeEpochHash,
   formatRecoveryKey256,
   generateDeviceKeyPair,
   generateRecoveryKey256,
@@ -37,14 +37,20 @@ import {
   AppConvexSyncClient,
   E2eeDeviceManager,
   type AppConvexSyncToken,
-  type E2eeApplySyncInput,
   type E2eeDeviceDoc,
   type E2eeEpochDoc,
-  type E2eeKeyBundleDoc,
   type E2eeRpcTransport
 } from "./AppConvexSync.ts"
 import { parseSyncTokenResponse } from "./ConvexClientLayer.ts"
+import {
+  createLocalLedgerE2eeRpcTransport,
+  readDeviceMeta,
+  saveDeviceMeta
+} from "./E2eeLocalLedger.ts"
+import { toE2eeServiceError, type E2eeServiceError } from "./syncErrors.ts"
 import { webLocalCrypto } from "./WebLocalCrypto.ts"
+
+export { createLocalLedgerE2eeRpcTransport }
 import {
   createPasskeyWithPrf,
   isWebAuthnPrfSupported,
@@ -117,9 +123,6 @@ interface AccountSessionContext {
   lastExportedRecoveryKey: string | null
   aikKeyPairRef: AccountIdentityKeyPair | null
 }
-
-const STORAGE_META_PREFIX = "oa.e2ee.device_meta.v1:"
-const LOCAL_LEDGER_PREFIX = "oa.e2ee.local_ledger.v1:"
 
 let rpcOverride: E2eeRpcTransport | null = null
 let webAuthnEnvOverride: WebAuthnPrfEnvironment | undefined
@@ -202,318 +205,11 @@ const detectDevicePlatformAndName = (isDesktop?: boolean): {
   }
 }
 
-interface StoredDeviceMeta {
-  readonly deviceId: string
-  readonly deviceName: string
-  readonly platform: string
-  readonly kemPubB64: string
-  readonly kemSecB64: string
-  readonly sigPubB64: string
-  readonly sigSecB64: string
-  readonly passkeyCredentialId?: string | null | undefined
-  readonly e2eeEnabled?: boolean | undefined
-}
-
-const readStorageSafe = (key: string): string | null => {
-  try {
-    if (typeof globalThis.localStorage !== "undefined") {
-      return globalThis.localStorage.getItem(key)
-    }
-  } catch {
-    // ignore private browsing / sandbox storage restrictions
-  }
-  return null
-}
-
-const writeStorageSafe = (key: string, value: string): void => {
-  try {
-    if (typeof globalThis.localStorage !== "undefined") {
-      globalThis.localStorage.setItem(key, value)
-    }
-  } catch {
-    // ignore storage quota / sandbox restrictions
-  }
-}
-
-const readDeviceMeta = (accountId: string): StoredDeviceMeta | null => {
-  const raw = readStorageSafe(`${STORAGE_META_PREFIX}${accountId}`)
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as Partial<StoredDeviceMeta>
-    if (
-      typeof parsed.deviceId === "string" &&
-      typeof parsed.deviceName === "string" &&
-      typeof parsed.platform === "string" &&
-      typeof parsed.kemPubB64 === "string" &&
-      typeof parsed.kemSecB64 === "string" &&
-      typeof parsed.sigPubB64 === "string" &&
-      typeof parsed.sigSecB64 === "string"
-    ) {
-      return parsed as StoredDeviceMeta
-    }
-  } catch {
-    // ignore malformed entry
-  }
-  return null
-}
-
-const saveDeviceMeta = (accountId: string, meta: StoredDeviceMeta): void => {
-  writeStorageSafe(`${STORAGE_META_PREFIX}${accountId}`, JSON.stringify(meta))
-}
-
 const generateRandomDeviceId = (): string => {
   const bytes = randomBytes(8)
   const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
   return `dev_${hex}`
 }
-
-// ---------------------------------------------------------------------------
-// Local Device Ledger Fallback (used when Convex URL is unconfigured in local dev)
-// ---------------------------------------------------------------------------
-
-interface LocalLedgerState {
-  devices: Array<E2eeDeviceDoc>
-  epochs: Array<E2eeEpochDoc>
-  bundles: Array<E2eeKeyBundleDoc>
-}
-
-const inMemoryLedgers = new Map<string, LocalLedgerState>()
-
-const loadLocalLedger = (accountId: string): LocalLedgerState => {
-  const raw = readStorageSafe(`${LOCAL_LEDGER_PREFIX}${accountId}`)
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as Partial<LocalLedgerState>
-      if (
-        Array.isArray(parsed.devices) &&
-        Array.isArray(parsed.epochs) &&
-        Array.isArray(parsed.bundles)
-      ) {
-        const state: LocalLedgerState = {
-          devices: [...parsed.devices],
-          epochs: [...parsed.epochs],
-          bundles: [...parsed.bundles]
-        }
-        inMemoryLedgers.set(accountId, state)
-        return state
-      }
-    } catch {
-      // fall through
-    }
-  }
-  const existing = inMemoryLedgers.get(accountId)
-  if (existing) return existing
-  const fresh: LocalLedgerState = { devices: [], epochs: [], bundles: [] }
-  inMemoryLedgers.set(accountId, fresh)
-  return fresh
-}
-
-const persistLocalLedger = (accountId: string, state: LocalLedgerState): void => {
-  inMemoryLedgers.set(accountId, state)
-  writeStorageSafe(`${LOCAL_LEDGER_PREFIX}${accountId}`, JSON.stringify(state))
-}
-
-export const createLocalLedgerE2eeRpcTransport = (accountId: string): E2eeRpcTransport => ({
-  async registerE2eeDevice(args) {
-    const state = loadLocalLedger(accountId)
-    const existingIdx = state.devices.findIndex((d) => d.deviceId === args.deviceId)
-    if (existingIdx >= 0 && state.devices[existingIdx]!.status === "revoked") {
-      throw new Error("DeviceRevokedError: DEVICE_REVOKED")
-    }
-    const isBootstrap = args.bootstrapInitialEpoch !== undefined && state.epochs.length === 0
-    const doc: E2eeDeviceDoc = {
-      accountId,
-      deviceId: args.deviceId,
-      name: args.name,
-      platform: args.platform,
-      kemPublicKeyB64: args.kemPublicKeyB64,
-      sigPublicKeyB64: args.sigPublicKeyB64,
-      status: isBootstrap
-        ? "active"
-        : existingIdx >= 0
-          ? state.devices[existingIdx]!.status
-          : "pending",
-      ...(isBootstrap ? { approvedByDeviceId: args.deviceId } : {})
-    }
-    if (existingIdx >= 0) {
-      state.devices[existingIdx] = doc
-    } else {
-      state.devices.push(doc)
-    }
-
-    if (args.bootstrapInitialEpoch) {
-      if (state.epochs.length > 0) {
-        throw new Error("BootstrapConflict: Epoch 1 already exists")
-      }
-      const epochDoc: E2eeEpochDoc = {
-        accountId,
-        epoch: 1,
-        minWriteEpoch: 1,
-        prevEpochHash: "",
-        epochDirectoryJson: args.bootstrapInitialEpoch.epochDirectoryJson,
-        directorySig: args.bootstrapInitialEpoch.directorySig,
-        createdByDeviceId: args.deviceId,
-        createdMs: Date.now()
-      }
-      state.epochs.push(epochDoc)
-      for (const b of args.bootstrapInitialEpoch.bundles ?? []) {
-        state.bundles = state.bundles.filter(
-          (x) => !(x.epoch === 1 && x.targetId === b.targetId)
-        )
-        state.bundles.push({
-          accountId,
-          epoch: 1,
-          targetId: b.targetId,
-          targetKind: b.targetKind,
-          wrappedKeyEnvelopeB64: b.wrappedKeyEnvelopeB64
-        })
-      }
-    }
-
-    persistLocalLedger(accountId, state)
-    return doc
-  },
-
-  async approveE2eeDevice(args) {
-    const state = loadLocalLedger(accountId)
-    const idx = state.devices.findIndex((d) => d.deviceId === args.deviceId)
-    if (idx < 0) {
-      throw new Error(`Device ${args.deviceId} not found`)
-    }
-    const cur = state.devices[idx]!
-    if (cur.status === "revoked") {
-      throw new Error("Cannot approve a permanently revoked device")
-    }
-    const updated: E2eeDeviceDoc = {
-      ...cur,
-      status: "active",
-      approvedByDeviceId: args.approvedByDeviceId,
-      approvalSig: args.approvalSig
-    }
-    state.devices[idx] = updated
-    if (args.keyBundle) {
-      const targetId = `dev:${args.deviceId}`
-      state.bundles = state.bundles.filter(
-        (b) => !(b.epoch === args.keyBundle!.epoch && b.targetId === targetId)
-      )
-      state.bundles.push({
-        accountId,
-        epoch: args.keyBundle.epoch,
-        targetId,
-        targetKind: "device",
-        wrappedKeyEnvelopeB64: args.keyBundle.wrappedKeyEnvelopeB64
-      })
-    }
-    persistLocalLedger(accountId, state)
-    return updated
-  },
-
-  async revokeE2eeDevice(args) {
-    const state = loadLocalLedger(accountId)
-    const idx = state.devices.findIndex((d) => d.deviceId === args.deviceId)
-    if (idx < 0) {
-      throw new Error(`Device ${args.deviceId} not found`)
-    }
-    const prev = state.epochs[state.epochs.length - 1]
-    if (!prev) {
-      throw new Error("No initial epoch exists to rotate")
-    }
-    const expectedPrevHash = computeEpochHash({
-      accountId: prev.accountId,
-      epoch: prev.epoch,
-      minWriteEpoch: prev.minWriteEpoch,
-      prevEpochHash: prev.prevEpochHash,
-      epochDirectoryJson: prev.epochDirectoryJson,
-      directorySig: prev.directorySig
-    })
-    if (args.prevEpochHash !== expectedPrevHash) {
-      throw new Error("Epoch prevEpochHash mismatch")
-    }
-    const nextEpochNum = prev.epoch + 1
-    const revokedDoc: E2eeDeviceDoc = {
-      ...state.devices[idx]!,
-      status: "revoked",
-      revokedAtMs: Date.now()
-    }
-    state.devices[idx] = revokedDoc
-
-    const epochDoc: E2eeEpochDoc = {
-      accountId,
-      epoch: nextEpochNum,
-      minWriteEpoch: nextEpochNum,
-      prevEpochHash: args.prevEpochHash,
-      epochDirectoryJson: args.epochDirectoryJson,
-      directorySig: args.directorySig,
-      epochHistoryBoxEnc: args.epochHistoryBoxEnc,
-      createdByDeviceId: args.revokedByDeviceId,
-      createdMs: Date.now()
-    }
-    state.epochs.push(epochDoc)
-
-    for (const b of args.replacementBundles) {
-      state.bundles = state.bundles.filter(
-        (x) => !(x.epoch === nextEpochNum && x.targetId === b.targetId)
-      )
-      state.bundles.push({
-        accountId,
-        epoch: nextEpochNum,
-        targetId: b.targetId,
-        targetKind: b.targetKind,
-        wrappedKeyEnvelopeB64: b.wrappedKeyEnvelopeB64
-      })
-    }
-
-    persistLocalLedger(accountId, state)
-    return {
-      device: revokedDoc,
-      epoch: epochDoc,
-      uploadedBundles: args.replacementBundles.length,
-      revokedSessionCount: args.revokedSids?.length ?? 1
-    }
-  },
-
-  async listE2eeDevices(args) {
-    const state = loadLocalLedger(accountId)
-    if (args?.includeRevoked) return [...state.devices]
-    return state.devices.filter((d) => d.status !== "revoked")
-  },
-
-  async getEpochChain(args) {
-    const state = loadLocalLedger(accountId)
-    const after = args?.afterEpoch ?? 0
-    return state.epochs.filter((e) => e.epoch > after).sort((a, b) => a.epoch - b.epoch)
-  },
-
-  async getDeviceKeyBundle(args) {
-    const state = loadLocalLedger(accountId)
-    const targetEpoch =
-      args.epoch ?? (state.epochs.length > 0 ? state.epochs[state.epochs.length - 1]!.epoch : 1)
-    return (
-      state.bundles.find((b) => b.epoch === targetEpoch && b.targetId === args.targetId) ?? null
-    )
-  },
-
-  async uploadDeviceKeyBundle(args) {
-    const state = loadLocalLedger(accountId)
-    const doc: E2eeKeyBundleDoc = {
-      accountId,
-      epoch: args.epoch,
-      targetId: args.targetId,
-      targetKind: args.targetKind ?? "recovery_kit",
-      wrappedKeyEnvelopeB64: args.wrappedKeyEnvelopeB64
-    }
-    state.bundles = state.bundles.filter(
-      (b) => !(b.epoch === args.epoch && b.targetId === args.targetId)
-    )
-    state.bundles.push(doc)
-    persistLocalLedger(accountId, state)
-    return doc
-  },
-
-  async applyEncryptedSync(_args: E2eeApplySyncInput) {
-    return { kind: "ok", replayed: false }
-  }
-})
 
 // ---------------------------------------------------------------------------
 // Live Web HTTP -> Convex Sync Token Transport
@@ -1480,4 +1176,98 @@ export const evictTeamCmekCacheHttp = async (
   } finally {
     if (timer !== null) clearTimeout(timer)
   }
+}
+
+export interface E2eeSecurityServiceApi {
+  readonly loadSnapshot: (
+    input: Parameters<typeof loadE2eeSecuritySnapshot>[0]
+  ) => Effect.Effect<E2eeSecuritySnapshot, E2eeServiceError>
+  readonly enableEndToEndPqSync: (
+    input: Parameters<typeof enableEndToEndPqSync>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof enableEndToEndPqSync>>, E2eeServiceError>
+  readonly generateAndUploadRecoveryKit: (
+    input: Parameters<typeof generateAndUploadRecoveryKit>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof generateAndUploadRecoveryKit>>, E2eeServiceError>
+  readonly unlockWithPasskeyPrf: (
+    input: Parameters<typeof unlockThisDeviceWithPasskeyPrf>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof unlockThisDeviceWithPasskeyPrf>>, E2eeServiceError>
+  readonly unlockWithRecoveryKit: (
+    input: Parameters<typeof unlockThisDeviceWithRecoveryKit>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof unlockThisDeviceWithRecoveryKit>>, E2eeServiceError>
+  readonly requestSasApproval: (
+    input: Parameters<typeof requestSasApprovalForThisDevice>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof requestSasApprovalForThisDevice>>, E2eeServiceError>
+  readonly completeSasApproval: (
+    input: Parameters<typeof completeSasApprovalForThisDevice>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof completeSasApprovalForThisDevice>>, E2eeServiceError>
+  readonly approvePendingDevice: (
+    input: Parameters<typeof approvePendingSyncedDevice>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof approvePendingSyncedDevice>>, E2eeServiceError>
+  readonly removeDeviceAndRotateEpoch: (
+    input: Parameters<typeof removeSyncedDeviceAndRotateEpoch>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof removeSyncedDeviceAndRotateEpoch>>, E2eeServiceError>
+  readonly registerTeamCmek: (
+    input: Parameters<typeof registerTeamCmekHttp>[0]
+  ) => Effect.Effect<Awaited<ReturnType<typeof registerTeamCmekHttp>>, E2eeServiceError>
+  readonly evictTeamCmekCache: (
+    teamId: string
+  ) => Effect.Effect<Awaited<ReturnType<typeof evictTeamCmekCacheHttp>>, E2eeServiceError>
+}
+
+const wrapE2eeEffect = <I, A>(
+  operation: string,
+  fn: (input: I) => Promise<A>
+): ((input: I) => Effect.Effect<A, E2eeServiceError>) =>
+  (input) =>
+    Effect.tryPromise({
+      try: () => fn(input),
+      catch: (err) => toE2eeServiceError(operation, err)
+    })
+
+export class E2eeSecurityService extends Context.Service<
+  E2eeSecurityService,
+  E2eeSecurityServiceApi
+>()("openagents/E2eeSecurityService") {
+  static readonly layer: Layer.Layer<E2eeSecurityService> = Layer.effect(
+    E2eeSecurityService,
+    Effect.acquireRelease(
+      Effect.sync(() =>
+        E2eeSecurityService.of({
+          loadSnapshot: wrapE2eeEffect("loadE2eeSecuritySnapshot", loadE2eeSecuritySnapshot),
+          enableEndToEndPqSync: wrapE2eeEffect("enableEndToEndPqSync", enableEndToEndPqSync),
+          generateAndUploadRecoveryKit: wrapE2eeEffect(
+            "generateAndUploadRecoveryKit",
+            generateAndUploadRecoveryKit
+          ),
+          unlockWithPasskeyPrf: wrapE2eeEffect(
+            "unlockThisDeviceWithPasskeyPrf",
+            unlockThisDeviceWithPasskeyPrf
+          ),
+          unlockWithRecoveryKit: wrapE2eeEffect(
+            "unlockThisDeviceWithRecoveryKit",
+            unlockThisDeviceWithRecoveryKit
+          ),
+          requestSasApproval: wrapE2eeEffect(
+            "requestSasApprovalForThisDevice",
+            requestSasApprovalForThisDevice
+          ),
+          completeSasApproval: wrapE2eeEffect(
+            "completeSasApprovalForThisDevice",
+            completeSasApprovalForThisDevice
+          ),
+          approvePendingDevice: wrapE2eeEffect(
+            "approvePendingSyncedDevice",
+            approvePendingSyncedDevice
+          ),
+          removeDeviceAndRotateEpoch: wrapE2eeEffect(
+            "removeSyncedDeviceAndRotateEpoch",
+            removeSyncedDeviceAndRotateEpoch
+          ),
+          registerTeamCmek: wrapE2eeEffect("registerTeamCmekHttp", registerTeamCmekHttp),
+          evictTeamCmekCache: wrapE2eeEffect("evictTeamCmekCacheHttp", evictTeamCmekCacheHttp)
+        })
+      ),
+      () => Effect.sync(() => resetE2eeSecurityClientState())
+    )
+  )
 }
