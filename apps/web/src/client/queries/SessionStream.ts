@@ -327,6 +327,30 @@ const isCacheableSnapshot = (snap: SessionSnapshot | null): snap is SessionSnaps
   snap !== null &&
   (snap.seq > 0 || snap.messages.length > 0 || snap.title.trim().length > 0)
 
+/**
+ * Fetches the server-decrypted snapshot. Encrypted (`oa_v2:`) chats can only be
+ * shown from this endpoint, so a chat opened without a cached copy starts this
+ * request right away instead of waiting for the Convex payload first.
+ */
+const fetchServerSnapshot = async (sessionId: string): Promise<SessionSnapshot | null> => {
+  try {
+    const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/snapshot`, {
+      headers: { accept: "application/json" },
+      credentials: "same-origin",
+      cache: "no-store"
+    })
+    if (!res.ok) return null
+    return await decodeResponseJson(res, SessionSnapshot)
+  } catch {
+    return null
+  }
+}
+
+const payloadEventCount = (payload: unknown): number => {
+  const events = (payload as { readonly events?: unknown } | null)?.events
+  return Array.isArray(events) ? events.length : 0
+}
+
 export const makeConvexSessionStream = (
   convex: typeof ConvexBrowserClient.Service,
   cache: typeof LocalCache.Service,
@@ -341,9 +365,27 @@ export const makeConvexSessionStream = (
           : null
       const cachedHintSnap = isCacheableSnapshot(rawCachedHint) ? rawCachedHint : null
 
+      // Without a cached copy, the server snapshot is fetched in parallel with the first
+      // Convex payload so the transcript shows after one round trip, not two in a row.
+      let earlySnapshot: Promise<SessionSnapshot | null> | null = null
+      let resolveFirstEarly: (p: Promise<SessionSnapshot | null> | null) => void = () => {}
+      const firstEarly = new Promise<Promise<SessionSnapshot | null> | null>((resolve) => {
+        resolveFirstEarly = resolve
+      })
+      let liveShowedMessages = false
+      const takeEarlySnapshot = (): Promise<SessionSnapshot | null> | null => {
+        const pending = earlySnapshot
+        earlySnapshot = null
+        return pending
+      }
+
       const liveStream = Stream.unwrap(
         Effect.gen(function*() {
           const conn = yield* convex.getClient()
+          if (conn !== null && cachedHintSnap === null) {
+            earlySnapshot = fetchServerSnapshot(sessionId)
+          }
+          resolveFirstEarly(earlySnapshot)
           if (conn === null) {
             return createSseSessionStream(sessionId).pipe(
               Stream.tap((snap) =>
@@ -368,11 +410,20 @@ export const makeConvexSessionStream = (
             })
             .pipe(
               Stream.mapEffect((payload) => {
-                if (!snapshotPayloadHasVaultV2Ciphertext(payload)) {
-                  return Effect.succeed(foldConvexSnapshotToSessionSnapshot(sessionId, payload))
+                const folded = foldConvexSnapshotToSessionSnapshot(sessionId, payload)
+                // Encrypted payloads, and payloads whose events fold to nothing readable,
+                // are shown from the server snapshot. Never show them as an empty chat.
+                const needsServer =
+                  snapshotPayloadHasVaultV2Ciphertext(payload) ||
+                  (folded.messages.length === 0 && payloadEventCount(payload) > 0)
+                if (!needsServer) {
+                  return Effect.succeed(folded)
                 }
+                const pending = takeEarlySnapshot()
                 return Effect.tryPromise({
                   try: async () => {
+                    const early = pending !== null ? await pending : null
+                    if (early !== null) return early
                     const res = await fetch(
                       `/api/sessions/${encodeURIComponent(sessionId)}/snapshot`,
                       {
@@ -391,11 +442,12 @@ export const makeConvexSessionStream = (
                   Effect.catch((fallback) => Effect.succeed(fallback))
                 )
               }),
-              Stream.tap((snap) =>
-                isCacheableSnapshot(snap)
+              Stream.tap((snap) => {
+                if (snap.messages.length > 0) liveShowedMessages = true
+                return isCacheableSnapshot(snap)
                   ? cache.setSnapshot(conn.accountId, sessionId, snap).pipe(Effect.ignore)
                   : Effect.void
-              ),
+              }),
               Stream.catch(() =>
                 createSseSessionStream(sessionId).pipe(
                   Stream.tap((snap) =>
@@ -413,9 +465,25 @@ export const makeConvexSessionStream = (
         })
       )
 
-      return cachedHintSnap !== null
-        ? Stream.concat(Stream.succeed(cachedHintSnap), liveStream)
-        : liveStream
+      if (cachedHintSnap !== null) {
+        return Stream.concat(Stream.succeed(cachedHintSnap), liveStream)
+      }
+      // Show the server snapshot as soon as it lands, unless live data got there first.
+      const earlyStream = Stream.fromEffect(
+        Effect.promise(async () => {
+          const pending = await Promise.race([
+            firstEarly,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 15_000))
+          ])
+          return pending === null ? null : await pending
+        })
+      ).pipe(
+        Stream.filter(
+          (snap): snap is SessionSnapshot =>
+            snap !== null && snap.messages.length > 0 && !liveShowedMessages
+        )
+      )
+      return Stream.merge(earlyStream, liveStream)
     })
   )
 

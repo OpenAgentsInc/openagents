@@ -45,3 +45,20 @@ describe("tool result images", () => {
     expect(stored).toContain("[image]")
   })
 })
+
+describe("claude_jsonl record types", () => {
+  it("skips api-request-blob records that repeat earlier messages", async () => {
+    const { convertConversationImport } = await import(
+      "@openagentsinc/shared/atif-conversation-import.ts"
+    )
+    const user = { role: "user", content: "hello there" }
+    const lines = [
+      { type: "user", uuid: "u1", timestamp: "2026-12-08T10:00:00Z", message: user },
+      { type: "assistant", uuid: "a1", timestamp: "2026-12-08T10:00:01Z", message: { role: "assistant", model: "m", content: [{ type: "text", text: "hi" }] } },
+      { type: "api-request-blob", uuid: "b1", timestamp: "2026-12-08T10:00:02Z", message: user }
+    ].map((l) => JSON.stringify(l)).join("\n")
+    const res = convertConversationImport(lines, { format: "claude_jsonl" })
+    expect(res.ok).toBe(true)
+    if (res.ok) expect(res.plan.importedMessages).toBe(2)
+  })
+})

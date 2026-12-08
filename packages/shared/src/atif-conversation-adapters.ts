@@ -418,6 +418,9 @@ export const convertClaudeJsonlToAtif = (rawText: string, nowMs: number): string
     const tsIso = isoFromMs(tsMs)
 
     const type = asNonEmptyString(r["type"])
+    // Claude Code also writes api-request-blob and similar records that repeat
+    // earlier messages; only user and assistant records are transcript turns.
+    if (type !== undefined && type !== "user" && type !== "assistant") continue
     const msg = isRecord(r["message"]) ? r["message"] : null
     if (!msg) continue
     const role = asNonEmptyString(msg["role"]) ?? type
