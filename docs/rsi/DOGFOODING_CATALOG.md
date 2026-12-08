@@ -1,0 +1,100 @@
+# OpenAgents Internal RSI Dogfooding Catalog (`Loops D1–D10`)
+
+- **Date:** 2026-12-08
+- **Status:** Active Production & Engineering Operations Catalog
+- **Companion Documents:** [`README.md`](README.md) · [`MASTER_SPEC.md`](MASTER_SPEC.md) · [`ONBOARDING_AND_BENCHMARKS_GUIDE.md`](ONBOARDING_AND_BENCHMARKS_GUIDE.md) · [`../agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [`../pro/COMPANY_ALIGNED_OPERATORS_SPEC.md`](../pro/COMPANY_ALIGNED_OPERATORS_SPEC.md) · [`../xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md`](../xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md)
+
+---
+
+## 1. Dogfooding Principle: Zero Internal-Only Magic
+
+OpenAgents is its own Customer Zero for **Recursive Self-Improvement as a Service**. Every loop we run internally to improve `Agent Q`, `Psionic`, `OpenAgents Web/Desktop/iOS/Android`, our documentation books, our support inbox, and our Pylon fleet runs on the **exact same Substrate primitives, `#authority` Coax policies, `SubstrateSchedulerDaemon` leases, sealed holdout firewalls, and USD tag-cutoff ledgers** specified in [`MASTER_SPEC.md`](MASTER_SPEC.md) for external customers.
+
+Whenever an internal dogfood loop hits a friction point—a flaky container mount, a noisy judge, an unrecorded dead end, or an awkward approval card—fixing that friction directly upgrades the product every customer gets.
+
+---
+
+## 2. Master Matrix of OpenAgents' 10 Dogfood RSI Loops
+
+| Loop ID | System Tag | Target Artifact Being Self-Improved | Primary Benchmark / Verifier | `#authority` Gate & Policy | Status on `origin/main` |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`D1`** | `rsi:agent-q-tbench` | **Agent Q (`Qwen4-35B-A3B` + L1–L5 Stack)** | **Terminal-Bench 4.1** (`51` SHA-256 Harbor tasks: `24 Dev / 15 Confirm / 12 Vault`) + **TB 2.0** (`104` anchor/holdout tasks) | `q_authority.coax`, `quarantine-gate.coax` (`Ch 274` 4-Gate + Paired `ABBA` McNemar & Cluster Bootstrap) | **Live** (`TERMINAL_BENCH_HILLCLIMBING_SPEC.md`, `experiment_ledger.jsonl`, `tbench-lessons-log.md`) |
+| **`D2`** | `system:fleet-reliability` | **Agent Turn Reliability, Fast-Path Latency & Fleet/Pylon Health** | Daily **`ATIF-v1.8` Transcript Friction** (`rework`, `tool_fail`, `empty_reply`, `polling`, `cost`) + `evals/fastpath-bench/` (`ABBA`) | `runtime/cloud/dogfood-reliability-policy.coax` (`122/122` mutants killed, `#14531`) | **Live** (`DogfoodSystemsService` + `SubstrateSchedulerDaemon` `#14557` + `fastpath-experiment-ledger.jsonl`) |
+| **`D3`** | `sys:release-refinery` | **Autonomous PR Verification, Cross-Family Review & Safe Deployments** | Hop-1 unprivileged full repo check suite + cross-principal review + 24-bin post-deploy `p95` / `5xx` histogram verdict | `runtime/cloud/dogfood-refinery-policy.coax` (`47/47` mutants killed, `#14498`) | **Live** (`openagents.dogfood.refinery_{submit,verify_hop,review,merge_hop}`) |
+| **`D4`** | `sys:docs-maintainer` | **Repository Books (`coax`, `psionic`, `coder`, `bitcoin`, `nostr`, `claude-code`) & Specs** | `scripts/check-books.sh --check` + watched source tree SHA-256 drift detector + ambiguity score (`< 5000 bps`) | `dogfood-refinery-policy.coax` (`evaluateDocsMaintainerPreflight`, `0`-token noop when clean, `#14498`) | **Live** (`openagents.dogfood.docs_preflight_and_sync` + lease-fenced `/workspace/docs/*`) |
+| **`D5`** | `system:support-ops` | **Slack/Inbound Support Resolution & `/workspace/docs/SUPPORT_PLAYBOOK.md`** | Resolution rate, `<= 6` auto-reply loop cap, `>= 8000 bps` confidence floor, weekly SQL `feedback_clusters` consolidation | `runtime/cloud/dogfood-support-policy.coax` (`35/35` mutants killed, `#14532`) | **Live** (`SlackEventProcessor` PubSub -> `support_ingest_thread` + `support_distill_playbook` `#14557`) |
+| **`D6`** | `rsi:behavioral-surgery` | **Uncensored, Honest & Tool-Safe Attention LoRAs (`Qwen4`, `Inkling 2`, `Ergo`)** | **`Parity-Bench`** (`ReasonParity v1.0`, `VoiceParity v1.0`, `WordLoopWatch`) + `SimpleQA` + `AgentDojo` + `KL <= 0.10` | `behavioral-surgery.ts` (`openagents.surgery.v1alpha1` Gates 1–6 `#14548`) + `quarantine-gate.coax` | **Foundation Shipped** (`4a83fa8101` `--lora` verified hot-swap; full forge/marketplace in `#14548` & `psionic#1212`) |
+| **`D7`** | `rsi:company-operators` | **OpenAgents Internal Slack/Email Operators & Colleague Communication** | **`evals/company-agent-bench/`** (`Suite A` chronological replay vs `SimpleChronologicalSearchHarness` + `Suite B` Context-Bank Elo) | `operator-identity-policy.coax` + `operator-triage-policy.coax` + `Gate 7` surface-equalized Elo | **Bench & Voice Shipped** (`66fc634dc5` `#14566`, `7d2ee8947b` `#14568`); Phases `O1–O3, O5` in flight (`#14562`–`#14567`) |
+| **`D8`** | `rsi:ui-simplification` | **Unified 4-Primitive `@effect/ui` Shell (`188k -> ~50k LOC`), Darklit Tokens & Copy** | `pnpm --dir apps/web eval:ade` + `scripts/design-lint.mjs` + `scripts/wordiness-audit.mjs` + `scripts/check-screen-claims.mjs` (`#14515`) | `apps/ios/check.sh` (`0 .wasm`), `check:ui`, duplicate-action gate, Darklit chasm ban (`#14534`) | **Audit & Gates Live** (`#14515`, `2b97b05dcd`); Phases `S0–S3` tracked in `#14569`–`#14578` |
+| **`D9`** | `rsi:arch-and-authority` | **Effect v4.2.0 Codebase Hygiene & Coax `#authority` Zero-Mutant Coverage** | `apps/web/scripts/check-architecture.mjs` AST ratchet + `effect-language-service` (`0` warnings) + `coax mutate` + `Rogue XP` fuzzing | `pre-push` hook + `#authority` `0`-survivor gate + `oa:rogue-scope:v1` (`docs/xp/02-*`) | **Waves 1–3, W4-P0.1/P2.1 & Earn Wave E0 Shipped** (`#14499`–`#14547`, `#14579`, `#14586`); remaining Wave 4 in `#14580`–`#14584` |
+| **`D10`** | `rsi:psionic-kernels` | **Psionic Metal 4 / CUDA `.ptxb` / TPU `v6e` Kernels & Agentic Pre-Training** | `evals/agentic-pretrain/` (`AgenticPPL` `obsgain-easy` 2-bit cap, `c2_bpb_full`, close-delimiter log-odds) + `tok/s` & `MTP >= 0.72` | `vendor/psionic` 89 invariants + `Snapshot B` `0` invalidations + bit-exact `Ch 234` replay | **Live** (`docs/agent-q/AGENTIC_PRETRAINING_SPEC.md`, `ap0-ap2` & `q0-q8` baseline receipts) |
+
+---
+
+## 3. Deep Dive: How the Loops Compound Into Each Other
+
+Unlike isolated cron scripts, OpenAgents' 10 dogfood loops form a **closed, self-reinforcing flywheel**:
+
+```mermaid
+flowchart LR
+    Support["D5: Support Ops & Slack\n(Clusters real user friction)"] --> Friction["D2: ATIF-v1.8 Daily Triage\n(Pinpoints rework, tool_fail, polling)"]
+    Friction --> TBench["D1: Agent Q Full-Stack Lab\n(Fixes L1–L5 root causes F1–F10)"]
+    Kernels["D10: Psionic Kernels & Pretrain\n(Faster tok/s, Snapshot B, AgenticPPL)"] --> TBench
+    Surgery["D6: Behavioral Surgery LoRAs\n(Zero-collateral 30–100 MiB adapters)"] --> TBench
+    Surgery --> Operators["D7: Company-Aligned Operators\n(Colleague Elo + Opera-1 LoRAs)"]
+    UI["D8: 4-Primitive UI & ADE Eval\n(Simpler UX, 0 dead controls)"] --> Support
+    Arch["D9: Effect v4 & #authority Ratchet\n(0 swallowed errors, 0 surviving mutants)"] --> Refinery["D3: Two-Hop Release Refinery\n(Unprivileged verify -> safe merge)"]
+    TBench --> Refinery
+    Operators --> Refinery
+    UI --> Refinery
+    Refinery --> Docs["D4: Docs & Books Maintainer\n(Keeps docs/ & books/ in sync)"]
+```
+
+### 3.1 Concrete Receipts Already Recorded in Git
+Every dogfood loop writes auditable, machine-readable receipts in-repo or in Substrate SQL so any engineer (or external auditor) can inspect both wins and rolled-back negatives:
+- **Agent Q & Terminal-Bench Receipts:** [`docs/agent-q/baselines/experiment_ledger.jsonl`](../agent-q/baselines/experiment_ledger.jsonl), [`docs/agent-q/lessons/tbench-lessons-log.md`](../agent-q/lessons/tbench-lessons-log.md), and `q0`–`q8` + `ap0-ap2` receipts under [`docs/agent-q/baselines/`](../agent-q/baselines/).
+- **Fast-Path & Latency Hillclimb Receipts:** [`docs/agent-q/baselines/fastpath-experiment-ledger.jsonl`](../agent-q/baselines/fastpath-experiment-ledger.jsonl), [`docs/agent-q/baselines/fastpath-scorecard.md`](../agent-q/baselines/fastpath-scorecard.md), and [`docs/agent-q/lessons/fastpath-lessons-log.md`](../agent-q/lessons/fastpath-lessons-log.md).
+- **Effect v4 Architecture Ratchet Receipts:** [`docs/audits/2026-12-08-effect-refactor-receipt.md`](../audits/2026-12-08-effect-refactor-receipt.md) (`Wave 1`), [`2026-12-08-effect-refactor-receipt-wave2.md`](../audits/2026-12-08-effect-refactor-receipt-wave2.md) (`Wave 2`), and [`2026-12-08-effect-refactor-receipt-wave3.md`](../audits/2026-12-08-effect-refactor-receipt-wave3.md) (`Wave 3` `#14547`).
+- **UI Wordiness, CSS & Design Lint Baselines:** [`docs/audits/2026-12-07-ui-wordiness-baseline.json`](../audits/2026-12-07-ui-wordiness-baseline.json), [`docs/audits/css-audit-baseline.json`](../audits/css-audit-baseline.json), and [`docs/audits/design-lint-baseline.json`](../audits/design-lint-baseline.json).
+- **Live Substrate Dogfood Suites (`apps/web/src/tests/`):**
+  - `SubstrateSchedulerDaemon.test.ts` (`#14557` — single-leader WAL lease, failover, and USD cutoff circuit breaking)
+  - `DogfoodWaveP2Foundation.test.ts` (`#14498` — Two-Hop Release Refinery & Docs Maintainer)
+  - `DogfoodReliabilityFoundation.test.ts` (`#14531` — Fleet/Pylon probing & daily ATIF-v1.8 friction triage)
+  - `DogfoodSupportOpsFoundation.test.ts` (`#14532` — Autonomous support ops & weekly `/workspace/docs/SUPPORT_PLAYBOOK.md` distillation)
+
+---
+
+## 4. Operational Playbook: Bootstrapping & Inspecting Dogfood Loops
+
+On any OpenAgents Cloud or local server instance, `SubstrateSchedulerDaemon` (`apps/web/src/server/SubstrateSchedulerDaemon.ts`) automatically acquires the SQLite WAL single-leader lease (`substrate_leader_leases`) on boot and ticks registered dogfood schedules under `#authority` `substrate-scheduler-leader-policy.coax`:
+
+```sh
+# 1. Verify all 4 Substrate dogfood systems + scheduler daemon lease & failover
+pnpm --dir apps/web exec vitest run \
+  src/tests/DogfoodWaveP2Foundation.test.ts \
+  src/tests/DogfoodReliabilityFoundation.test.ts \
+  src/tests/DogfoodSupportOpsFoundation.test.ts \
+  src/tests/SubstrateSchedulerDaemon.test.ts
+
+# 2. Verify all 4 Coax #authority dogfood & scheduler policies (0 surviving mutants)
+./vendor/coax/coax/bin/coax test runtime/cloud/substrate-scheduler-leader-policy.coax --library
+./vendor/coax/coax/bin/coax test runtime/cloud/dogfood-refinery-policy.coax --library
+./vendor/coax/coax/bin/coax test runtime/cloud/dogfood-reliability-policy.coax --library
+./vendor/coax/coax/bin/coax test runtime/cloud/dogfood-support-policy.coax --library
+./vendor/coax/coax/bin/coax test runtime/gbench/policy.coax --library
+
+# 3. Run the Company Agent Bench & Transcript Friction gates locally (< 10s)
+evals/company-agent-bench/run.sh gate --fixture synthetic-acme-workspace
+evals/session-history/run.sh friction
+```
+
+---
+
+## 5. Immediate Next Steps for the OpenAgents RSI Effort
+
+As `Phase R1–R5` (`MASTER_SPEC.md` §10) roll out on top of this specification:
+
+1. **Migrate Loops `D1`, `D6`, `D7`, and `D8` onto the Unified `openagents.rsi.*` Action Bus (`Phase R1`):** Register our internal Terminal-Bench, Behavioral Surgery, Company Operator, and UI ADE hillclimbs as live `rsiLoops` records in our own OpenAgents workspace so every OpenAgents engineer sees live `Baseline -> Champion` scores and marginal USD ROI right inside the `ChatInfoSidebar`.
+2. **Ship Turnkey Templates `T1–T6` in `RsiBenchmarkSynthesizer` (`Phase R2`):** Package our internal PR-to-Harbor task miner (`D1`/`D2`), `Company Agent Bench` miner (`D7`), and `Support Ops` clusterer (`D5`) as 1-click conversational onboarding templates for external customers.
+3. **Expose the 3 Inline RSI Cards inside the 4-Primitive UI (`Phase R3`, synced with `#14574` & `#14578`):** Ensure RSI onboarding adds zero route bloat and renders natively across Web, Desktop, iOS, and Android.
+4. **Close the `Earn Mode` <-> `RSI` Credit Loop (`Phase R5`, synced with `#14548`, `#14585`, `#14586`):** Allow external `Wizard` and `Pylon` nodes in `OpenAgents Earn Mode` to execute blind `OACI v1` trials and Gate 1–7 LoRA verifications, earning Pro USD Credits funded by customer RSI spend.

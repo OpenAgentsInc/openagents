@@ -1,0 +1,114 @@
+# OpenAgents RSI — Recursive Self-Improvement as a Service
+
+- **Date:** 2026-12-08
+- **Status:** Canonical Architecture & Product Specification (`Phases R0–R5`) · Core Substrate, Dogfood Loops, Eval Harnesses & LoRA Admission Live on `origin/main`
+- **Scope:** `docs/rsi`, `docs/pro`, `packages/shared`, `packages/ui`, `packages/agent`, `apps/web/src/server`, `apps/web/confect`, `apps/desktop`, `apps/ios`, `apps/android`, `apps/cli`, `runtime/cloud`, `runtime/gbench`, `runtime/pay`, `evals/*`, `vendor/psionic`, `protocols/proto`
+- **Companion Specifications:**
+  - [`MASTER_SPEC.md`](MASTER_SPEC.md) — **Unified Master Architecture & Implementation Specification (`Phases R0–R5`)**
+  - [`ONBOARDING_AND_BENCHMARKS_GUIDE.md`](ONBOARDING_AND_BENCHMARKS_GUIDE.md) — **Dirt-Simple Customer Onboarding & Turnkey Benchmark Authoring Guide**
+  - [`DOGFOODING_CATALOG.md`](DOGFOODING_CATALOG.md) — **OpenAgents Internal 24/7 RSI Dogfooding Catalog (`Loops D1–D10`)**
+  - [`../pro/README.md`](../pro/README.md) · [`../pro/COMPANY_ALIGNED_OPERATORS_SPEC.md`](../pro/COMPANY_ALIGNED_OPERATORS_SPEC.md) · [`../pro/SLACK_AGENT_SPEC.md`](../pro/SLACK_AGENT_SPEC.md) (*OpenAgents Pro & Company-Aligned Operators*)
+  - [`../agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [`../agent-q/MASTER_SPEC.md`](../agent-q/MASTER_SPEC.md) (*Agent Q Scientific Hillclimbing & 5-Layer Full-Stack Co-Design*)
+  - [`../audits/2026-12-08-ui-simplification-audit.md`](../audits/2026-12-08-ui-simplification-audit.md) (*4-Primitive Chat-Centric UI Architecture*)
+  - [`../encryption/RFC-001-openagents-encryption-and-pqc.md`](../encryption/RFC-001-openagents-encryption-and-pqc.md) · [`../encryption/RFC-002-confidential-inference.md`](../encryption/RFC-002-confidential-inference.md) (*Post-Quantum E2EE, CMEK & 4-Tier `OACI v1` Confidential Inference*)
+  - [`../xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md`](../xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md) (*Unified `Earn Mode` Supply Flywheel*)
+
+---
+
+## 1. What OpenAgents RSI Is
+
+**OpenAgents RSI** offers **Recursive Self-Improvement as a Service**—making frontier-grade, statistically rigorous, non-Goodharting autonomous self-improvement **dirt simple** for any individual developer, startup, or enterprise.
+
+Historically, running an autonomous self-improvement loop required an internal frontier-lab team to wire together container sandboxes, sealed holdout vaults, paired statistical graders, anti-contamination scanners, git merge queues, post-training LoRA clusters, and spend circuit breakers. Without those guardrails, naive "self-improving agents" immediately memorize test cases, regress adjacent capabilities, corrupt production state, or burn thousands of dollars in runaway retry loops.
+
+Over the past 48 hours on `origin/main`, OpenAgents completed the underlying infrastructure required to offer **safe, verifiable Recursive Self-Improvement as a first-class extension of [OpenAgents Pro](../pro/README.md)**:
+
+1. **Create an account & fund Cloud USD Credits** (or claim starter credits / earn Pro USD credits via `OpenAgents Earn Mode`).
+2. **Say what you want to recursively self-improve right in Chat**—a codebase, an agent harness, a customer-support or sales operator, a web/browser workflow, a kernel/compiler, or a sovereign model behavior.
+3. **Walk through conversational Day-Zero Onboarding (`<= 5 minutes`)**—if you already have a benchmark, we import and calibrate it (`Null = 0.0`, `Oracle = 1.0`); if you do not have a benchmark yet, our Onboarding Agent mines your merged PRs, `ATIF-v1.8` transcripts, Slack history, or ticket logs to build and seal a 3-split (`Dev / Confirm / Vault`) benchmark *with* you.
+4. **Set a hard USD Credit budget cap & let `SubstrateSchedulerDaemon` hillclimb 24/7**—isolated Proposer, Explorer, Blind Judge, and Two-Hop Release Refinery principals propose single-causal improvements across prompts, skills, tools, code, `#authority` policies, and sovereign `30–100 MiB` Psionic LoRAs, promoting **only** changes that pass paired blind `Confirm` gates while drawing cleanly against your Cloud USD Credits balance.
+
+---
+
+## 2. How RSI Extends OpenAgents Pro (Zero New Silos)
+
+Following the core design law of [`docs/pro/README.md`](../pro/README.md)—*compose inside `Project` & `Scope`, never invent parallel SaaS silos*—OpenAgents RSI introduces **zero standalone admin dashboards** and **zero parallel billing systems**. Every RSI loop is a tagged system (`tag = "rsi:<slug>"`) inside a `Project` (`prj_`) composing six shipped OpenAgents layers:
+
+```mermaid
+flowchart TB
+  subgraph UX["1. 4-Primitive Chat-Centric UX (@openagentsinc/ui)"]
+    Chat["Center Stream: Guided Onboarding + Quiet Promotion Receipts + [ASK] Cards"]
+    Rail["Right ChatInfoSidebar: Baseline -> Champion Score, Active Rung, Tag USD Spend, PRs/LoRAs"]
+  end
+
+  subgraph Pro["2. OpenAgents Pro Primitives (Confect / Convex)"]
+    Prj["Project (prj_) + Work Graph (workItems) + Interactions (ixn_)"]
+    Mem["Scoped MemoryLedger + Versioned /workspace Knowledge Tree (CAS Leases)"]
+    Vault["Zero-Secret Egress Proxy + Vaults (vlt_) + Team CMEK (oa_v2)"]
+  end
+
+  subgraph Substrate["3. Self-Driving Autonomous Substrate (apps/web/src/server)"]
+    Sched["SubstrateSchedulerDaemon (SQLite WAL Single-Leader Lease + Fencing Epoch)"]
+    Bus["Uniform Action Bus (/api/v1/invoke) + Durable Workflows + Pub/Sub Events"]
+    Compute["Elastic Machines (openagents.machine.*) + Serverless Functions + SQL DBs + Cloud Browsers"]
+    Gov["WorkloadGovernanceService: protected Holdout Vaults + forbid Rules + 300s Workload Tokens"]
+  end
+
+  subgraph Science["4. Scientific Hillclimbing & Quarantine Engine"]
+    Splits["Sealed 3-Way Partition: Dev (Inspectable) | Confirm (Judge-Only) | Vault (Milestone)"]
+    Ladder["5-Rung Funnel: Rung 0 Smoke -> Rung 1 Canary/SPRT -> Rung 2 Dev+Ablation -> Rung 3 Blind ABBA"]
+    Refinery["Two-Hop Release Refinery (Hop-1 Unprivileged Verify -> Cross-Model Review -> Hop-2 Merge)"]
+  end
+
+  subgraph Levers["5. Full-Stack Self-Improvement Levers"]
+    Soft["Prompts · Skills (skill.put_bundle) · Browser Recipes · Serverless Tools"]
+    Code["Repo Code · Agent Harnesses · Class-E / #authority Coax Exact Modules"]
+    Weights["Sovereign 30–100 MiB Attention LoRAs (behavioral-surgery-v1 + Opera-1 GRPO + 85% Null-Space)"]
+  end
+
+  subgraph Credits["6. Cloud USD Credits & Confidential Supply"]
+    Ledger["CreditLedgerService (ACID USD-Micros) + 4-Tripwire USD Cutoff (70% Warn / 85% Conserve / 100% Halt)"]
+    Exec["Cloud Sandboxes · OACI v1 Confidential Inference (Tiers 1–4) · $0.00 Enrolled Host Agent Q"]
+  end
+
+  UX <--> Pro
+  Pro <--> Substrate
+  Substrate --> Science
+  Science --> Levers
+  Levers --> Science
+  Substrate <--> Credits
+```
+
+---
+
+## 3. Infrastructure Readiness Snapshot (`origin/main`)
+
+| Layer / Subsystem | Shipped & Verified on `origin/main` Today | Active Open Issues & RSI Composition (`Phases R0–R5`) |
+| :--- | :--- | :--- |
+| **Self-Driving Scheduler & Substrate** | `SubstrateSchedulerDaemon.ts` (`#14557`), `substrate-scheduler-leader-policy.coax` (`0` mutants), `AutonomousSubstrateService.ts`, `WorkspaceMachineService.ts` (`#14494`), `WorkspaceFunctionService.ts`, `WorkspaceDatabaseService.ts`, `WorkspaceBrowserService.ts` (`#14533`), `WorkspaceKnowledgeAndTelemetryService.ts` (`#14496`), `WorkspaceArchAndSkillsService.ts` (`#14530`), `WorkspaceWebsiteService.ts` (`#14495`) | Compose `openagents.rsi.*` lifecycle actions (`create_loop`, `calibrate`, `start`, `pause`, `status`, `promote`, `ledger`) directly onto the Action Bus & generated TS/Python Workspace SDK (`#14561`) |
+| **Holdout Isolation & Safe Code Promotion** | `WorkloadGovernanceService.ts` (`openagents.policy.grant_protected`, `create_forbid`, `probe_boundaries`, `1..300s` run-scoped tokens), `DogfoodSystemsService.ts` Two-Hop Release Refinery (`#14498`), `AutonomousOrchestrator.ts` & `GoalVerifier.ts` (Stage A OS oracle + Stage B read-only verifier) | `#authority` `runtime/cloud/rsi-loop-policy.coax` binding `protected` `Confirm`/`Vault` holdout ACLs, One-Way Burn tracking, and immutable verifier/policy `forbiddenPathGlobs` |
+| **Benchmark & Evaluation Engines** | `runtime/gbench/policy.coax` (`#authority` scaffold lock, Wilson CIs, CV & cost gates), `evals/company-agent-bench/` (`#14566`), `evals/session-history/` (`ATIF-v1.8` friction `#14531`), `evals/agentic-pretrain/`, `evals/fastpath-bench/`, `evals/paper-lab/`, `apps/web/eval:ade`, `TERMINAL_BENCH_HILLCLIMBING_SPEC.md` | Turnkey Customer Benchmark Synthesizer & Day-Zero Calibrator (`Null == 0.0`, `Oracle == 1.0`, flake CV gate) + custom Docker/Function/Browser/SQL scorer adapters |
+| **Sovereign Post-Training & Surgical LoRAs** | `protocols/proto/openagents/surgery/v1alpha1/surgery.proto` & `packages/shared/src/behavioral-surgery.ts` (`#14548` Gates 1–6), Desktop `--lora` SHA-256 verified hot-swap (`qwen4-local.ts`), Psionic TPU `GSPO` + `quarantine-gate.coax` | Complete `#14548` Marketplace & `psionic#1212` Bounded-IPO + 85% Benign Null-Space forging + `#14567` Sovereign Company-Alignment LoRAs (`Gate 7`) triggered automatically when prompt/skill/code levers plateau |
+| **Cloud USD Credits & Spend Cutoffs** | `CreditLedgerService.ts` (ACID integer USD-micros), `autonomousBillingAndCutoffSpecs.ts` & `workflow-cutoff-policy.coax` (`4-Tripwire` hard cutoffs + `70%` warn / `85%` conserve soft tiers + reactive `billing.credit_topped_up`), Pirate XP -> Pro USD Credits (`#14534`–`#14537`), Pylon XP (`#14555`), Wave E0 Multi-Class `Earn Mode` (`#14586`: `earn-policy.coax`, `openagents earn` CLI, `EarnModeView`) | Per-experiment marginal ROI tracking (`Δscore_bps / $1.00`), 1-click inline USD budget card in Chat, and Waves E1–E5 `Earn Mode` buyer-funded confidential trial execution |
+| **Confidentiality & UI Experience** | `RFC-001` KMS/CMEK `oa_v2` (`#14504`), `RFC-002` `OACI v1` 4-tier spec, Darklit right sidebar & two-pane foundation | 4-Primitive Chat-Centric UI Simplification (`#14569`–`#14578`), Darklit Two-Lane Waiting Queue (`#14560`), and `OACI v1` Slice 4 blind client transport (`#14585`) |
+
+---
+
+## 4. Document Map (`docs/rsi/`)
+
+| Document | Purpose & Audience |
+| :--- | :--- |
+| **[`MASTER_SPEC.md`](MASTER_SPEC.md)** | **Authoritative engineering specification:** system architecture, 6-lever escalation ladder, non-colluding principal topology, 5-rung statistical promotion funnel, Cloud USD credit & cutoff math, `openagents.rsi.*` Action Bus & Confect schemas, `#authority` `rsi-loop-policy.coax` rules, Effect v4.2.0 service blueprint, threat model, and `Phases R0–R5` execution roadmap. |
+| **[`ONBOARDING_AND_BENCHMARKS_GUIDE.md`](ONBOARDING_AND_BENCHMARKS_GUIDE.md)** | **Product & onboarding playbook:** step-by-step conversational onboarding in the 4-primitive UI, how we synthesize benchmarks for users starting from raw repos/tickets/chats, 6 turnkey benchmark templates, inline OAuth/calibration/budget cards, and CLI/SDK/`/v1` API headless quickstart. |
+| **[`DOGFOODING_CATALOG.md`](DOGFOODING_CATALOG.md)** | **Internal operations & dogfood reference:** how OpenAgents runs 10 continuous RSI loops (`D1–D10`) on its own codebase, models, docs, UI, support inbox, and fleet—dogfooding the exact customer service in production. |
+
+---
+
+## 5. Non-Negotiable RSI Invariants
+
+1. **USD Credits Only in Product UI (`docs/INVARIANTS-CROSS-CUTTING.md`):** Every RSI budget slider, per-rung cost estimate, experiment receipt, and account balance across Web, Desktop, iOS, and Android displays **USD credits only** (e.g., `$25.00`, backed by integer USD-micros in `creditLedger`). Zero `sats`, `Bitcoin`, `Lightning`, or `Wallet` labels ever appear in v1 UI.
+2. **Physical Holdout Isolation Over Prompt Honor Systems:** Proposer/Builder agents never rely on system-prompt instructions to "avoid peeking at tests." `Confirm` and `Vault` splits live behind `WorkloadGovernanceService` `protected` visibility (`openagents.policy.grant_protected`) and separate verifier containers (`verifier.environment_mode = "separate"`), audited hourly by negative `403` boundary probes (`openagents.policy.probe_boundaries`).
+3. **Immutable Judge, Policy & Budget Kernel:** No RSI candidate may modify its own benchmark scorer, split manifest, `#authority` admission policy, or USD spend cutoff (`forbiddenPathGlobs` + SHA-256 `scorer_sha256` / `cases_sha256` / `policy_sha256` pins enforced by Hop-1 of the Two-Hop Release Refinery).
+4. **Negative Results Are Persisted First-Class Assets:** Rolled-back experiments are never silently discarded; every failed hypothesis, `first_bad_seq` autopsy, and falsified dead end is recorded in the loop's append-only `experiment_ledger` and distilled into `/workspace/rsi/<slug>/lessons.md` so subsequent shifts never pay twice for the same dead end.
+5. **Sovereign Tenant Data & Weights:** Customer repositories, transcripts, benchmarks, and post-trained `30–100 MiB` LoRAs are tenant-isolated (`oa_v2` KMS/CMEK + optional `OACI v1` Tier 2–4 confidential inference) with **zero cross-customer trace pooling**.
+6. **4-Primitive Chat-Centric UX:** Onboarding, steering, approvals, and progress inspection happen inside OpenAgents' unified 4-primitive chat shell (`Left Sidebar`, `Center Stream`, `Input Bar`, `Right ChatInfoSidebar`)—never a sprawling multi-route SaaS admin console.
