@@ -23,6 +23,104 @@ export const setWebExtendedWorkspaceUiForTests = (enabled: boolean | null): void
   testExtendedWorkspaceUiOverride = enabled
 }
 
+/**
+ * Dev-only localStorage key for opting into the post-v1 Spark Wallet UI
+ * during development (#14554). Never honored in production/release builds.
+ */
+export const DEV_WALLET_STORAGE_KEY = "oa.dev.wallet" as const
+
+let testDevWalletUiOverride: boolean | null = null
+
+export interface DevWalletFlagContext {
+  readonly isDevBuild?: boolean | undefined
+  readonly envFlag?: string | undefined
+  readonly storageFlag?: string | null | undefined
+}
+
+const detectDevRuntime = (): boolean => {
+  try {
+    const g = globalThis as Record<string, unknown>
+    const win = g["window"] as Record<string, unknown> | undefined
+    const oaDesktop = win?.["oaDesktop"] as
+      | { readonly initialState?: { readonly isDevBuild?: boolean } }
+      | undefined
+    if (typeof oaDesktop?.initialState?.isDevBuild === "boolean") {
+      return oaDesktop.initialState.isDevBuild
+    }
+    const mobileInit = win?.["__OA_MOBILE_INIT__"] as
+      | { readonly channel?: string; readonly devWalletEnabled?: boolean }
+      | undefined
+    if (mobileInit && typeof mobileInit === "object") {
+      if (mobileInit.devWalletEnabled === true) return true
+      if (typeof mobileInit.channel === "string") {
+        return mobileInit.channel !== "production" && mobileInit.channel !== "prod"
+      }
+    }
+  } catch {
+    // ignore host probes
+  }
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+  if (proc?.env) {
+    if (proc.env["NODE_ENV"] === "production") return false
+    if (proc.env["OA_IS_PACKAGED"] === "1") return false
+    return true
+  }
+  const metaEnv = (import.meta as { env?: { DEV?: boolean; PROD?: boolean } }).env
+  if (metaEnv) {
+    if (metaEnv.PROD === true) return false
+    if (metaEnv.DEV === true) return true
+  }
+  return false
+}
+
+const readDefaultDevWalletOptIn = (): boolean => {
+  try {
+    const g = globalThis as Record<string, unknown>
+    const win = g["window"] as Record<string, unknown> | undefined
+    const mobileInit = win?.["__OA_MOBILE_INIT__"] as
+      | { readonly devWalletEnabled?: boolean }
+      | undefined
+    if (mobileInit?.devWalletEnabled === true) return true
+    const ls = win?.["localStorage"] as { getItem?: (k: string) => string | null } | undefined
+    if (ls?.getItem?.(DEV_WALLET_STORAGE_KEY) === "1") return true
+  } catch {
+    // ignore storage restrictions
+  }
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
+  if (proc?.env?.["OA_DEV_WALLET"] === "1" || proc?.env?.["VITE_OA_DEV_WALLET"] === "1") {
+    return true
+  }
+  const metaEnv = (import.meta as { env?: Record<string, unknown> }).env
+  if (metaEnv?.["VITE_OA_DEV_WALLET"] === "1" || metaEnv?.["VITE_OA_DEV_WALLET"] === "true") {
+    return true
+  }
+  return false
+}
+
+/**
+ * Dev-only feature flag gating the Spark Wallet UI & bridge (#14554).
+ *
+ * Returns `true` ONLY when running in a dev build AND explicitly opted in via
+ * `OA_DEV_WALLET=1`, `VITE_OA_DEV_WALLET=1`, `localStorage["oa.dev.wallet"]="1"`,
+ * or native mobile dev-flag init metadata. Hard-disabled in production/release builds.
+ */
+export const isDevWalletUiEnabled = (ctx?: DevWalletFlagContext): boolean => {
+  if (testDevWalletUiOverride !== null) return testDevWalletUiOverride
+  const isDev = ctx?.isDevBuild ?? detectDevRuntime()
+  if (!isDev) return false
+  if (ctx?.envFlag !== undefined) {
+    return ctx.envFlag === "1" || ctx.envFlag.toLowerCase() === "true"
+  }
+  if (ctx?.storageFlag !== undefined) {
+    return ctx.storageFlag === "1" || ctx.storageFlag === "true"
+  }
+  return readDefaultDevWalletOptIn()
+}
+
+export const setDevWalletUiForTests = (enabled: boolean | null): void => {
+  testDevWalletUiOverride = enabled
+}
+
 /** Recent chat recency cutoff in sidebars (12 hours). Older chats sit behind "Load more". */
 export const RECENT_CHAT_WINDOW_MS = 12 * 60 * 60 * 1000
 

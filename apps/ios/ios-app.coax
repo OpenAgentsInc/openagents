@@ -8,6 +8,10 @@
 #load "../../runtime/agent/engine/placement-policy.coax";
 #load "../../runtime/agent/desktop/full-auto.coax";
 #load "../../runtime/agent/desktop/voice-duplex.coax";
+#load "../../runtime/pay/wallet.coax";
+#load "../../runtime/pay/wallet-rpc.coax";
+#load "../../runtime/pay/wallet-policy.coax";
+#load "../../runtime/pay/wallet-balance-policy.coax";
 
 ios_cc_copy :: (out: [] u8, src: string) -> int #effects(all) {
   if src.count > out.count { return -1; }
@@ -85,6 +89,27 @@ ios_cc_vd_sentence_end :: (src: string) -> int #export_c #effects(all) {
   return vd_sentence_end(src);
 }
 
+ios_cc_wallet_may_send :: (state: int, amount: int, fee: int, cap: int, left: int, now: int, expires: int) -> int #export_c #effects(all) {
+  if state < 0 || state > 5 { return 5; }
+  return cast(int) metaverse_wallet_may_send(cast(Pay) state, amount, fee, cap, left, now, expires);
+}
+
+ios_cc_wallet_rpc_spend_admit :: (ready: bool, approved: bool, amount: int, fee: int, fee_cap: int, daily_remaining: int, now: int, expires: int) -> int #export_c #effects(all) {
+  return cast(int) wallet_rpc_spend_admit(ready, approved, amount, fee, fee_cap, daily_remaining, now, expires);
+}
+
+ios_cc_wallet_wb_status :: (status: int, sats: u64) -> int #export_c #effects(all) {
+  return wb_status(status, sats);
+}
+
+ios_cc_wallet_wb_value :: (status: int, sats: u64) -> int #export_c #effects(all) {
+  return wb_value(status, sats);
+}
+
+ios_cc_wallet_wp_p2mr_sweep :: (balance_sat: int, fee_sat: int, max_fee_bps: int, dest_address: string, l2_age_ms: int, limited: bool) -> int #export_c #effects(all) {
+  return wp_p2mr_sweep(balance_sat, fee_sat, max_fee_bps, dest_address, l2_age_ms, limited);
+}
+
 #test "OpenAgents iOS Cloud root exports submit, stop, tools, placement, Full Auto, and Voice Duplex policies" {
   buf: [4096] u8;
   sn := ios_cc_submit_write("ios-op-1", "", 0, "", -1, "Check the build", buf[..]);
@@ -105,4 +130,7 @@ ios_cc_vd_sentence_end :: (src: string) -> int #export_c #effects(all) {
   #assert ios_cc_vd_vad_step(vd[..], 100, 1300) == VD_EV_AUTO_SEND;
   #assert ios_cc_vd_sentence_end("Hello world. Next") == 12;
   #assert ios_cc_vd_sanitize_speech("**Hi** `there`", buf[..]) > 0;
+  #assert ios_cc_wallet_may_send(1, 1000, 10, 50, 5000, 100, 200) == 0;
+  #assert ios_cc_wallet_rpc_spend_admit(true, false, 1000, 10, 50, 5000, 100, 200) == 2;
+  #assert ios_cc_wallet_wb_status(2, 0) == 2 && ios_cc_wallet_wb_value(2, 0) == -1;
 }

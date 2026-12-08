@@ -7,7 +7,11 @@ import { ModeStateSchema } from "@openagentsinc/shared/mode.ts"
 import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReaderAnnouncerLevel } from "@openagentsinc/shared/thread-hygiene.ts"
 import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type ProviderQuotaSnapshot, quotaToneForPct, UsageSummary } from "@openagentsinc/shared/usage.ts"
 import { normalizeCustomDictionary, parseCustomDictionaryInput } from "@openagentsinc/shared/voice.ts"
-import { ENABLE_TEAMS_AND_PROJECTS_UI, isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
+import {
+  ENABLE_TEAMS_AND_PROJECTS_UI,
+  isDevWalletUiEnabled,
+  isWebExtendedWorkspaceUiEnabled
+} from "@openagentsinc/shared/workspace-flags.ts"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"
 import {
@@ -37,6 +41,7 @@ import { ConnectedAccountsPanel } from "../components/ConnectedAccountsPanel.ts"
 import { ConnectedBrowserSessionsSection } from "../components/ConnectedBrowserSessionsSection.ts"
 import { ConnectedConsumerAppsSection } from "../components/ConnectedConsumerAppsSection.ts"
 import { ConnectedRuntimesSection } from "../components/ConnectedRuntimesSection.ts"
+import { DevWalletSettingsPanel } from "../components/DevWalletSettingsPanel.ts"
 import { DiagnosticsSettingsPanel } from "../components/DiagnosticsSettingsPanel.ts"
 import { EncryptionSecuritySection } from "../components/EncryptionSecuritySection.ts"
 import { NotificationsSettingsPanel } from "../components/NotificationsSettingsPanel.ts"
@@ -2001,16 +2006,24 @@ export const SettingsPage = Html.component({
               : activeSection === "usage"
                 ? renderUsageSection()
                 : activeSection === "diagnostics"
-                  ? DiagnosticsSettingsPanel(h, {
-                      key: "diagnostics-settings",
-                      props: {
-                        signedIn: props.signedIn,
-                        workosEnabled: props.workosEnabled,
-                        ...(props.authChecked !== undefined
-                          ? { authChecked: props.authChecked }
-                          : {})
-                      }
-                    })
+                  ? h.div.class("oa-settings-stack").children(
+                      DiagnosticsSettingsPanel(h, {
+                        key: "diagnostics-settings",
+                        props: {
+                          signedIn: props.signedIn,
+                          workosEnabled: props.workosEnabled,
+                          ...(props.authChecked !== undefined
+                            ? { authChecked: props.authChecked }
+                            : {})
+                        }
+                      }),
+                      isDevWalletUiEnabled()
+                        ? DevWalletSettingsPanel(h, {
+                            key: "dev-wallet-settings",
+                            props: {}
+                          })
+                        : null
+                    )
                   : renderGeneralSection()
 
     const hideRedundantNav = !extendedUi && props.sidebarOpen === true

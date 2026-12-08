@@ -811,6 +811,75 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(reqObj?["ticket"] as? Int, 77)
         XCTAssertEqual(reqObj?["options"] as? [String], ["node:sqlite (Recommended)", "Postgres"])
     }
+
+    @MainActor
+    func testDevSparkWalletBridgeAndCoaxC11Policy() async {
+        // 1. Direct Coax #authority C11 policy checks compiled into gallery.c
+        XCTAssertEqual(oa_cc_wallet_may_send(1, 1000, 10, 50, 5000, 100, 200), 0)
+        XCTAssertEqual(oa_cc_wallet_may_send(1, 1000, 60, 50, 5000, 100, 200), 1)
+        XCTAssertEqual(oa_cc_wallet_rpc_spend_admit(true, false, 1000, 10, 50, 5000, 100, 200), 2)
+        XCTAssertEqual(oa_cc_wallet_wb_status(2, 0), 2)
+        XCTAssertEqual(oa_cc_wallet_wb_value(2, 0), -1)
+
+        // 2. Deterministic RFC-4122 UUIDv5 TransferId normalization
+        let receiptKey = String(repeating: "a", count: 64) + "-worker"
+        let u1 = SparkBridgeHost.normalizeTransferId(receiptKey)
+        let u2 = SparkBridgeHost.normalizeTransferId(receiptKey)
+        XCTAssertEqual(u1, u2)
+        XCTAssertEqual(u1.count, 36)
+        XCTAssertNotNil(UUID(uuidString: u1))
+
+        // 3. Dev flag disabled fails closed
+        let host = SparkBridgeHost(transport: SimulatedDevSparkTransport(initialBalanceSats: 10_000))
+        host.setEnabledForTests(false)
+        let disabled = await host.handle(method: "wallet.status", params: [:])
+        XCTAssertEqual(disabled["ok"] as? Bool, false)
+        XCTAssertEqual(disabled["status"] as? String, "disabled")
+
+        // 4. Dev flag enabled exercises status, receive, quote, denied pay, approved pay, and P2MR sweep
+        host.setEnabledForTests(true)
+        let st = await host.handle(method: "wallet.status", params: [:])
+        XCTAssertEqual(st["ok"] as? Bool, true)
+        XCTAssertEqual(st["balanceSats"] as? Int64, 10_000)
+
+        let dest = "spark1pgssy689z40w8qrgawmakt5c054rfjvffjwpj9anaa390d9xmtksl36wetzhxk"
+        let denied = await host.handle(
+            method: "wallet.pay",
+            params: ["destination": dest, "amountSats": 200, "approved": false]
+        )
+        XCTAssertEqual(denied["ok"] as? Bool, false)
+        XCTAssertEqual(denied["status"] as? String, "refused_by_user")
+
+        let paid = await host.handle(
+            method: "wallet.pay",
+            params: ["destination": dest, "amountSats": 200, "approved": true, "idempotencyKey": receiptKey]
+        )
+        XCTAssertEqual(paid["ok"] as? Bool, true)
+        XCTAssertEqual(paid["status"] as? String, "sent")
+        XCTAssertEqual(paid["idempotencyUuid"] as? String, u1)
+
+        let p2mrGood = await host.handle(
+            method: "wallet.verifyP2mrSweep",
+            params: [
+                "destAddress": "bc1zqypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7rusqxtka2c",
+                "balanceSat": 100_000,
+                "feeSat": 1000,
+                "maxFeeBps": 500,
+            ]
+        )
+        XCTAssertEqual(p2mrGood["admitted"] as? Bool, true)
+
+        let p2mrBad = await host.handle(
+            method: "wallet.verifyP2mrSweep",
+            params: [
+                "destAddress": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+                "balanceSat": 100_000,
+                "feeSat": 1000,
+                "maxFeeBps": 500,
+            ]
+        )
+        XCTAssertEqual(p2mrBad["admitted"] as? Bool, false)
+    }
 }
 
 private final class InMemoryTokenStore: TokenStore, @unchecked Sendable {

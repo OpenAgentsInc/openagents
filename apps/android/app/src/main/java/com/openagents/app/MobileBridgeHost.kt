@@ -52,6 +52,7 @@ class MobileBridgeHost(
 ) {
     private val eventSeq = AtomicInteger(0)
     private val activeSseJobs = ConcurrentHashMap<String, Job>()
+    val sparkWallet = SparkBridgeHost(context = context)
 
     @Volatile private var updateStatePayload: JSONObject? = null
     @Volatile private var updateCheckInFlight: Boolean = false
@@ -422,6 +423,9 @@ class MobileBridgeHost(
     }
 
     private suspend fun dispatch(method: String, params: JSONObject): Any {
+        if (sparkWallet.canHandle(method)) {
+            return sparkWallet.handle(method, params)
+        }
         return when (method) {
             "http.request" -> handleHttpRequest(params)
             "http.sseOpen" -> handleSseOpen(params)

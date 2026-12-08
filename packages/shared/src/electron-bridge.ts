@@ -493,6 +493,16 @@ export type DesktopOpenAgentsOsIdeMethod =
   | "openagents-os:vmm-read-run-events"
   | "openagents-os:vmm-stop-run"
 
+export type DesktopWalletIdeMethod =
+  | "wallet:status"
+  | "wallet:receive"
+  | "wallet:quote"
+  | "wallet:pay"
+  | "wallet:history"
+  | "wallet:backup-status"
+  | "wallet:export-exit"
+  | "wallet:verify-p2mr-sweep"
+
 export type DesktopIdeInvokeMethod =
   | DesktopProviderIdeMethod
   | DesktopGitIdeMethod
@@ -501,6 +511,7 @@ export type DesktopIdeInvokeMethod =
   | DesktopAuthIdeMethod
   | DesktopLocalModelIdeMethod
   | DesktopOpenAgentsOsIdeMethod
+  | DesktopWalletIdeMethod
 
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
 export type LocalModelEntryReasoningEffort = "off" | "low" | "medium" | "high" | "xhigh"

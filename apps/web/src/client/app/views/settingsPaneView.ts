@@ -13,6 +13,8 @@ import {
   SettingsSection,
   SettingsShell
 } from "@openagentsinc/ui/workbench"
+import { isDevWalletUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
+import { DevWalletSettingsPanel } from "../../components/DevWalletSettingsPanel.ts"
 import { TailnetInferenceSharingCard } from "../../components/TailnetInferenceSharingCard.ts"
 import {
   AccountRow,
@@ -367,7 +369,17 @@ export const renderAppSettingsPane = (
                   }
                 : {})
             })
-          ]
+          ],
+          ...(isDevWalletUiEnabled()
+            ? {
+                after: [
+                  DevWalletSettingsPanel(h, {
+                    key: "app-dev-wallet-settings",
+                    props: {}
+                  })
+                ]
+              }
+            : {})
         })
       default:
         return null

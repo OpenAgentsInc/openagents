@@ -11,6 +11,8 @@
 		0533DBC1E5C459D490A1BF91 /* AppAuth.swift in Sources */ = {isa = PBXBuildFile; fileRef = F60A9BF01A6CC4A141DC5BD1 /* AppAuth.swift */; };
 		081E3A62541047FEE99EB0A7 /* AppAccount.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3B13BEC052F71BC69B51EAF9 /* AppAccount.swift */; };
 		0ACE2BBE3D3C6C261E063A77 /* VoiceDictationController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA582415B707553CC69B42D0 /* VoiceDictationController.swift */; };
+		0C129C5342A058EA4AADD92D /* SparkBridgeHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0883E1DA7931BB83D70525 /* SparkBridgeHost.swift */; };
+		10F9AACFD93A99B84B88837C /* WalletKeychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 011642C585AE2D24C280015C /* WalletKeychain.swift */; };
 		11365140A832F08A371BF42A /* KitPasskey.swift in Sources */ = {isa = PBXBuildFile; fileRef = F23F91E01C98D11F1441234A /* KitPasskey.swift */; };
 		1310BBEABAF2BF245999C552 /* TurnNotifications.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF75972EB91F08AA7258E690 /* TurnNotifications.swift */; };
 		1CB465FA16809D46124EE8FB /* MobileCoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A57A0784FAE75887DF978AA /* MobileCoreTests.swift */; };
@@ -21,13 +23,14 @@
 		56C85340359B060D8BA79CE4 /* WebUI in Resources */ = {isa = PBXBuildFile; fileRef = BF5BDD61084835F510043EFF /* WebUI */; };
 		7092C376B8AD93FA4E7ECE1B /* GeneratedDarklitTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90F7113AB98C489B8AD1147B /* GeneratedDarklitTokens.swift */; };
 		7A6DFC254BAF0FC93B53307F /* MobileWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */; };
-		8C4D5E6F708192A3B4C5D6E7 /* GameBuilderBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D5E6F708192A3B4C5D6E7F8 /* GameBuilderBridge.swift */; };
 		9ACF93FBF39B83D0E6C83A4E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2055820A908A3ED4ED7700E /* RootView.swift */; };
 		9D277FECD7983C700B492B16 /* OpenAgentsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D220059D60690578918F03F6 /* OpenAgentsUITests.swift */; };
 		AA5CA67DC0A5E60019DF08A1 /* MobileCloudSessionBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28BA9AF7859A421C3D5D4B25 /* MobileCloudSessionBridge.swift */; };
+		B4E9A62C810847F05D27D864 /* OpaqueWakeNotification.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32629EB2BA021D3E7506578A /* OpaqueWakeNotification.swift */; };
 		B7534D42EF6007443F2C66E2 /* DeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F408ED81C4E663E2458CEEE /* DeviceKey.swift */; };
 		C4DE63BE0EA9ACA9D5C271FD /* CloudCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA438CE337B8EACD86AEBCE9 /* CloudCore.swift */; };
 		D2336215C40E814FC1DD3C62 /* MobileAccountController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 72E06FF982F973DDE2F2AA7E /* MobileAccountController.swift */; };
+		D4E5CFD7479C92F6E74E3FBF /* GameBuilderBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08B548329CF51C91C492E9B5 /* GameBuilderBridge.swift */; };
 		EACCDF372C9B7D3E4A54D946 /* cloud-chat-bridge.c in Sources */ = {isa = PBXBuildFile; fileRef = B9A62D01F6742CC09FE1BA96 /* cloud-chat-bridge.c */; settings = {COMPILER_FLAGS = "-IGenerated"; }; };
 /* End PBXBuildFile section */
 
@@ -49,10 +52,13 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		011642C585AE2D24C280015C /* WalletKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletKeychain.swift; sourceTree = "<group>"; };
+		08B548329CF51C91C492E9B5 /* GameBuilderBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameBuilderBridge.swift; sourceTree = "<group>"; };
 		1A57A0784FAE75887DF978AA /* MobileCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCoreTests.swift; sourceTree = "<group>"; };
 		285CD8F8F9EFEFB6BCC6933D /* OpenAgentsTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OpenAgentsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		28BA9AF7859A421C3D5D4B25 /* MobileCloudSessionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCloudSessionBridge.swift; sourceTree = "<group>"; };
 		2F408ED81C4E663E2458CEEE /* DeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKey.swift; sourceTree = "<group>"; };
+		32629EB2BA021D3E7506578A /* OpaqueWakeNotification.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpaqueWakeNotification.swift; sourceTree = "<group>"; };
 		3B13BEC052F71BC69B51EAF9 /* AppAccount.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppAccount.swift; sourceTree = "<group>"; };
 		550581B2872EB638FBFB4619 /* gallery.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = gallery.c; sourceTree = "<group>"; };
 		5BF240B28DA6C43A1A9B3A2E /* PairCodeCameraViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairCodeCameraViewController.swift; sourceTree = "<group>"; };
@@ -61,11 +67,11 @@
 		8229C5D27BC40A99010E48D9 /* OpenAgents.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OpenAgents.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileBridgeHost.swift; sourceTree = "<group>"; };
 		90F7113AB98C489B8AD1147B /* GeneratedDarklitTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GeneratedDarklitTokens.swift; sourceTree = "<group>"; };
-		9D5E6F708192A3B4C5D6E7F8 /* GameBuilderBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameBuilderBridge.swift; sourceTree = "<group>"; };
 		910026A6E3B72DD866AF23FD /* OpenAgentsUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OpenAgentsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA438CE337B8EACD86AEBCE9 /* CloudCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudCore.swift; sourceTree = "<group>"; };
 		B2055820A908A3ED4ED7700E /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		B9A62D01F6742CC09FE1BA96 /* cloud-chat-bridge.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = "cloud-chat-bridge.c"; sourceTree = "<group>"; };
+		BA0883E1DA7931BB83D70525 /* SparkBridgeHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SparkBridgeHost.swift; sourceTree = "<group>"; };
 		BF5BDD61084835F510043EFF /* WebUI */ = {isa = PBXFileReference; lastKnownFileType = folder; name = WebUI; path = Generated/WebUI; sourceTree = SOURCE_ROOT; };
 		C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileWebViewController.swift; sourceTree = "<group>"; };
 		D220059D60690578918F03F6 /* OpenAgentsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenAgentsUITests.swift; sourceTree = "<group>"; };
@@ -84,6 +90,9 @@
 				F60A9BF01A6CC4A141DC5BD1 /* AppAuth.swift */,
 				2F408ED81C4E663E2458CEEE /* DeviceKey.swift */,
 				F23F91E01C98D11F1441234A /* KitPasskey.swift */,
+				32629EB2BA021D3E7506578A /* OpaqueWakeNotification.swift */,
+				BA0883E1DA7931BB83D70525 /* SparkBridgeHost.swift */,
+				011642C585AE2D24C280015C /* WalletKeychain.swift */,
 			);
 			path = Platform;
 			sourceTree = "<group>";
@@ -126,7 +135,7 @@
 			isa = PBXGroup;
 			children = (
 				AA438CE337B8EACD86AEBCE9 /* CloudCore.swift */,
-				9D5E6F708192A3B4C5D6E7F8 /* GameBuilderBridge.swift */,
+				08B548329CF51C91C492E9B5 /* GameBuilderBridge.swift */,
 				90F7113AB98C489B8AD1147B /* GeneratedDarklitTokens.swift */,
 				72E06FF982F973DDE2F2AA7E /* MobileAccountController.swift */,
 				898E9AC2C7D13BDFA3FBD7C9 /* MobileBridgeHost.swift */,
@@ -287,18 +296,21 @@
 				0533DBC1E5C459D490A1BF91 /* AppAuth.swift in Sources */,
 				C4DE63BE0EA9ACA9D5C271FD /* CloudCore.swift in Sources */,
 				B7534D42EF6007443F2C66E2 /* DeviceKey.swift in Sources */,
-				8C4D5E6F708192A3B4C5D6E7 /* GameBuilderBridge.swift in Sources */,
+				D4E5CFD7479C92F6E74E3FBF /* GameBuilderBridge.swift in Sources */,
 				7092C376B8AD93FA4E7ECE1B /* GeneratedDarklitTokens.swift in Sources */,
 				11365140A832F08A371BF42A /* KitPasskey.swift in Sources */,
 				D2336215C40E814FC1DD3C62 /* MobileAccountController.swift in Sources */,
 				3D083C7AAAFD40E5E80158D0 /* MobileBridgeHost.swift in Sources */,
 				AA5CA67DC0A5E60019DF08A1 /* MobileCloudSessionBridge.swift in Sources */,
 				7A6DFC254BAF0FC93B53307F /* MobileWebViewController.swift in Sources */,
+				B4E9A62C810847F05D27D864 /* OpaqueWakeNotification.swift in Sources */,
 				3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */,
 				016BFE76CCA5D6BA86758EAF /* PairCodeCameraViewController.swift in Sources */,
 				9ACF93FBF39B83D0E6C83A4E /* RootView.swift in Sources */,
+				0C129C5342A058EA4AADD92D /* SparkBridgeHost.swift in Sources */,
 				1310BBEABAF2BF245999C552 /* TurnNotifications.swift in Sources */,
 				0ACE2BBE3D3C6C261E063A77 /* VoiceDictationController.swift in Sources */,
+				10F9AACFD93A99B84B88837C /* WalletKeychain.swift in Sources */,
 				EACCDF372C9B7D3E4A54D946 /* cloud-chat-bridge.c in Sources */,
 				2DA485D5475D62C7827367D5 /* gallery.c in Sources */,
 			);

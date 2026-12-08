@@ -22,6 +22,7 @@ android {
         buildConfigField("String", "OA_API_ORIGIN", "\"https://openagents.com\"")
         buildConfigField("String", "OA_COMMIT", "\"$oaCommitSha\"")
         buildConfigField("String", "OA_CHANNEL", "\"dev\"")
+        buildConfigField("boolean", "OA_DEV_WALLET", "false")
     }
 
     val releaseKeystorePath = System.getenv("OPENAGENTS_ANDROID_KEYSTORE")?.trim().orEmpty()
@@ -47,6 +48,11 @@ android {
     buildTypes {
         debug {
             buildConfigField("String", "OA_CHANNEL", "\"dev\"")
+            buildConfigField(
+                "boolean",
+                "OA_DEV_WALLET",
+                if (System.getenv("OA_DEV_WALLET") == "1") "true" else "false"
+            )
         }
         release {
             isMinifyEnabled = false
@@ -54,6 +60,7 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
             buildConfigField("String", "OA_CHANNEL", "\"production\"")
+            buildConfigField("boolean", "OA_DEV_WALLET", "false")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

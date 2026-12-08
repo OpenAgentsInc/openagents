@@ -90,3 +90,23 @@ int64_t oa_cc_vd_sanitize_speech(const char *src, uint8_t *out, int64_t out_cap)
 int64_t oa_cc_vd_sentence_end(const char *src) {
   return ios_cc_vd_sentence_end(cc_s(src));
 }
+
+int64_t oa_cc_wallet_may_send(int64_t state, int64_t amount, int64_t fee, int64_t cap, int64_t left, int64_t now, int64_t expires) {
+  return ios_cc_wallet_may_send(state, amount, fee, cap, left, now, expires);
+}
+
+int64_t oa_cc_wallet_rpc_spend_admit(bool ready, bool approved, int64_t amount, int64_t fee, int64_t fee_cap, int64_t daily_remaining, int64_t now, int64_t expires) {
+  return ios_cc_wallet_rpc_spend_admit(ready, approved, amount, fee, fee_cap, daily_remaining, now, expires);
+}
+
+int64_t oa_cc_wallet_wb_status(int64_t status, uint64_t sats) {
+  return ios_cc_wallet_wb_status(status, sats);
+}
+
+int64_t oa_cc_wallet_wb_value(int64_t status, uint64_t sats) {
+  return ios_cc_wallet_wb_value(status, sats);
+}
+
+int64_t oa_cc_wallet_wp_p2mr_sweep(int64_t balance_sat, int64_t fee_sat, int64_t max_fee_bps, const char *dest_address, int64_t l2_age_ms, bool limited) {
+  return ios_cc_wallet_wp_p2mr_sweep(balance_sat, fee_sat, max_fee_bps, cc_s(dest_address), l2_age_ms, limited);
+}

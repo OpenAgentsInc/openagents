@@ -24,6 +24,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private let account: MobileAccountController
     private let shell: MobileShellState
     let sessionBridge: MobileCloudSessionBridge
+    let sparkWallet = SparkBridgeHost()
     private var eventSeq: Int = 0
     private var activeSseTasks: [String: Task<Void, Never>] = [:]
 
@@ -624,6 +625,9 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     // MARK: - RPC Dispatch
 
     private func dispatch(method: String, params: [String: Any]) async throws -> Any {
+        if sparkWallet.canHandle(method: method) {
+            return await sparkWallet.handle(method: method, params: params)
+        }
         switch method {
         case "http.request":
             return try await handleHttpRequest(params)

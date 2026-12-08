@@ -418,4 +418,64 @@ class MobileCoreTests {
         assertNull(OpaqueWakeHandler.parse(mapOf("mode" to "opaque_wake", "conversationId" to "conv_1", "eventSeq" to "not_a_num", "triggerKind" to "turn_completed")))
         assertNull(OpaqueWakeHandler.parse(mapOf("mode" to "opaque_wake", "conversationId" to "conv_1", "eventSeq" to "1", "triggerKind" to "bad trigger!")))
     }
+
+    @Test
+    fun devSparkWalletBridgeEnforcesFlagAndPolicy() {
+        val receiptKey = "a".repeat(64) + "-worker"
+        val u1 = SparkBridgeHost.normalizeTransferId(receiptKey)
+        val u2 = SparkBridgeHost.normalizeTransferId(receiptKey)
+        assertEquals(u1, u2)
+        assertEquals(36, u1.length)
+
+        val host = SparkBridgeHost(transport = SimulatedDevSparkAndroidTransport(initialBalanceSats = 10_000L))
+        host.setEnabledForTests(false)
+        val disabled = host.handle("wallet.status", JSONObject())
+        assertFalse(disabled.getBoolean("ok"))
+        assertEquals("disabled", disabled.getString("status"))
+
+        host.setEnabledForTests(true)
+        val status = host.handle("wallet.status", JSONObject())
+        assertTrue(status.getBoolean("ok"))
+        assertEquals(10_000L, status.getLong("balanceSats"))
+
+        val dest = "spark1pgssy689z40w8qrgawmakt5c054rfjvffjwpj9anaa390d9xmtksl36wetzhxk"
+        val denied = host.handle(
+            "wallet.pay",
+            JSONObject().put("destination", dest).put("amountSats", 200L).put("approved", false),
+        )
+        assertFalse(denied.getBoolean("ok"))
+        assertEquals("refused_by_user", denied.getString("status"))
+
+        val paid = host.handle(
+            "wallet.pay",
+            JSONObject()
+                .put("destination", dest)
+                .put("amountSats", 200L)
+                .put("approved", true)
+                .put("idempotencyKey", receiptKey),
+        )
+        assertTrue(paid.getBoolean("ok"))
+        assertEquals("sent", paid.getString("status"))
+        assertEquals(u1, paid.getString("idempotencyUuid"))
+
+        val p2mrGood = host.handle(
+            "wallet.verifyP2mrSweep",
+            JSONObject()
+                .put("destAddress", "bc1zqypqxpq9qcrsszg2pvxq6rs0zqg3yyc5z5tpwxqergd3c8g7rusqxtka2c")
+                .put("balanceSat", 100_000L)
+                .put("feeSat", 1000L)
+                .put("maxFeeBps", 500L),
+        )
+        assertTrue(p2mrGood.getBoolean("admitted"))
+
+        val p2mrBad = host.handle(
+            "wallet.verifyP2mrSweep",
+            JSONObject()
+                .put("destAddress", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4")
+                .put("balanceSat", 100_000L)
+                .put("feeSat", 1000L)
+                .put("maxFeeBps", 500L),
+        )
+        assertFalse(p2mrBad.getBoolean("admitted"))
+    }
 }
