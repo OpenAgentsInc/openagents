@@ -4,12 +4,12 @@ Before designing, building, or modifying ANY OpenAgents UI (`apps/web/`, `apps/d
 
 ## Hard Bans (Zero Exceptions)
 
-1. **NEVER put a label on the left and static read-only info on the far right (`Label ........... Value`).**
-   - That split key-value layout across an empty void is **strictly forbidden**.
-   - Put the label and its value **together on the left** using `InlinePair` (`pair: { primary, muted }` — bright `#F5F5F7` beside muted `#78787E`).
-   - Reserve `Row.control` / `SettingsRow.control` **exclusively for ONE interactive control** (`Switch`, `Select`, `ValueChip`, `Button`, or `···` `MoreMenu`). Never place passive readouts, raw strings, or status labels in `control`.
-2. **Respect Darklit's `640px` readable measure for row/settings lists.**
-   - Never stretch flat row lists or `SettingsSection`s across an unconstrained 1100–1440 px desktop pane where controls float a kilometer away from their `InlinePair`.
+1. **NEVER strand a label on the far left side of a wide screen/pane with its info on the far right side (`Label ...................... Value`).**
+   - Full-width key-value rows stretched across a wide desktop pane (where the eye has to cross 600–1200 px of empty black space to connect a label to its value) are **strictly forbidden**.
+   - Label-left / value-right rows are fine **only when they stay close together** inside a tight container (e.g., an inspector card or compact column ≤ ~480 px).
+   - On wider surfaces, either keep label and value right beside each other with `InlinePair` (`pair: { primary, muted }`) or constrain the layout to a balanced, centered column (`max-width: 640px`) / multi-column grid so controls and values never float across the screen from their labels.
+2. **Respect Darklit's readable measure (`max-width: 640px` centered or balanced multi-column grid).**
+   - Never leave a narrow left-aligned stump with a dead right-side black hole, and never stretch flat settings/info rows across an unconstrained 1100–1440 px pane.
 3. **Zero descriptions at rest (`0` words).**
    - Never render explanatory paragraphs or `SettingsNote` manuals under a heading or row at rest.
    - Move explanations into a `HintTriad` (`Row.hint`, ≤ 12 words, shown only on hover/focus).

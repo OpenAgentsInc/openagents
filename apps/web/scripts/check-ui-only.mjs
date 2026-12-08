@@ -94,9 +94,10 @@ export const auditBrandFile = (rel, content) => {
 const FORBIDDEN_LEGACY_BARE = /\b(?:oa-bare-(?!git-escape-)[a-z0-9-]+|__oaBare[A-Za-z0-9_]*)\b|data-testid="bare-[a-z0-9-]+"/g
 
 /**
- * Darklit UI ban: never place a static read-only info value in a Row's right
- * `control` slot (`Label ....... Value`). Put label + value together on the
- * left using `InlinePair` (`pair: { primary, muted }`).
+ * Darklit UI guard: block wide-pane `Row` / `SettingsRow` calls that push
+ * static `rawValue(...)` readouts to the far right edge across the screen.
+ * Compact label-left / value-right layouts belong inside tight containers
+ * (<= ~480px); wide rows should pair label + value together via `InlinePair`.
  */
 const FORBIDDEN_STATIC_ROW_CONTROL =
   /\b(?:advancedRow|SettingsRow|Row)\s*\([^;]*\brawValue\s*\(|\bcontrol:\s*rawValue\s*\(/g
@@ -108,7 +109,7 @@ export const auditRowStaticInfoControl = (rel, content) => {
     FORBIDDEN_STATIC_ROW_CONTROL.lastIndex = 0
     for (const match of lines[idx].matchAll(FORBIDDEN_STATIC_ROW_CONTROL)) {
       violations.push(
-        `${rel}:${idx + 1}: forbidden split label-left / static-info-right row "${match[0]}" (use Darklit InlinePair via pair: { primary, muted } on the left; reserve control for interactive controls only)`
+        `${rel}:${idx + 1}: wide-pane label-left / static-info-right row "${match[0]}" (keep label and value close together via InlinePair or a compact <=480px column; never strand info across a wide pane)`
       )
     }
   }

@@ -82,7 +82,7 @@ Before shipping any UI string, run it through this filter in order:
 
 Reject UI PRs that introduce any of these:
 - **Mandatory card/section descriptions:** Every `SettingsSectionHeader` or `Item` should default to title + control only.
-- **Split label-left / static-info-right rows (`Label ........ Value`):** Never place a label on the left edge and passive read-only info/status text in a row's right `control` slot. Put both together on the left as a two-tone `InlinePair` (`pair: { primary, muted }`) and leave `control` strictly for interactive controls (`Button`, `Switch`, `Select`, `ValueChip`, `···`). Constrain settings/row sections to `max-width: 640px`.
+- **Screen-wide label-left / info-right chasms (`Label ...................... Value`):** Never stretch a key-value row across a wide desktop pane so the label sits on the far left side of the screen and its value sits on the far right side. Label-left / value-right is fine when the two stay close together inside a compact card/column (`≤ ~480 px`); on wider surfaces, keep them adjacent with `InlinePair` (`pair: { primary, muted }`) or constrain the layout to a balanced `max-width: 640px` centered column or multi-column grid.
 - **Badge stacks (> 1 badge on one row):** Use a single `RingGlyph` semantic stroke instead.
 - **Multi-sentence product chrome:** Zero 2-sentence tooltips, alerts, empty states, or card descriptions.
 - **Instructional placeholders (> 5 words):** Placeholders show an example (`xoxb-...`, `Ask anything`), never a manual.

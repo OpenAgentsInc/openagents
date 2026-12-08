@@ -240,7 +240,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 - **Anatomy:** Optional `RingGlyph` or 16 px icon. An `InlinePair` or a label. One interactive control or one ghost action on the right. A 1 px `--oa-hairline-subtle` line between rows.
 - **States:** rest, hover (`--oa-surface-1` wash, 8 px radius), focus (hairline-strong), selected (label in `--oa-ink-primary`), disabled.
 - **Sizes:** 32 px in navigation, 44 px in settings and on touch. Settings/row sections cap at `max-width: 640px`.
-- **Rules:** No border, no fill at rest, no description. Explanation is a `HintTriad`. At most one interactive control in `control` (`Switch`, `Select`, `ValueChip`, `Button`, or `···`) — **never** static read-only text or status readouts pushed to the right edge (use `pair: InlinePair` on the left instead). More actions go in `···`.
+- **Rules:** No border, no fill at rest, no description. Explanation is a `HintTriad`. At most one control on the right; more actions go in `···`. Never stretch a label on the far left edge of a wide pane with static info stranded on the far right edge — keep label and value close together (via `pair: InlinePair`, or inside a compact container `≤ ~480 px`).
 - **Fold:** A row with `expanded` opens a fold under it. The label side is the button, with a chevron that turns when open.
 - **Words:** at most 4.
 
