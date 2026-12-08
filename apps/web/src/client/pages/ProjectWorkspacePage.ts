@@ -6,108 +6,96 @@ import {
   CANONICAL_AGENT_Q_MODEL_ID,
   isCanonicalAgentQModelId
 } from "@openagentsinc/shared/agent-q-routing.ts"
-import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
-import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID, providerDisplayName } from "@openagentsinc/shared/provider-accounts.ts"
-import type { ProjectLibraryItem } from "@openagentsinc/shared/teams-projects.ts"
+import type { ProjectLibraryItem, ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
-import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagentsinc/shared/workflows.ts"
 import { ErrorBanner, OfflineOutboxIndicator, renderTodosPanel, renderTranscript } from "@openagentsinc/ui/ai"
 import { buildComposerModelOptions } from "@openagentsinc/ui/composer"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
-import { MoreMenu, PanelHeader, RingGlyph } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Tabs, Textarea } from "@openagentsinc/ui/primitives"
-import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
 import {
-  AddPrCommentCommand, CommentIssueCommand, CreateIssueCommand, GeneratePrReviewGuideCommand,
-  LinkIssueThreadCommand, ReplyPrReviewThreadCommand, ResolvePrReviewThreadCommand, SubmitPrReviewCommand,
-  TransitionIssueCommand, UpdatePrLabelsCommand, UpdatePrReviewersCommand, WorkOnIssueCommand, WorkOnPrCommand
-} from "../commands/SourceControlCommands.ts"
+  Alert,
+  Button,
+  Dialog,
+  EmptyMessage,
+  Input,
+  LoadingIndicator,
+  MarkdownView,
+  Switch,
+  Textarea
+} from "@openagentsinc/ui/primitives"
 import {
-  AddLibraryCommentCommand,
-  AnswerProjectThreadCommand,
-  AnswerWorkflowQuestionCommand,
-  CancelWorkflowRunCommand,
-  DeleteLibraryItemCommand,
-  DeleteProjectMcpConnectorCommand,
+  ProjectPaneHeader,
+  ProjectThreadsPanel
+} from "@openagentsinc/ui/workbench"
+import {
   DeleteRoutineCommand,
   FocusComposerCommand,
-  LaunchCoordinatorPlanCommand,
-  MergePullRequestCommand,
   PatchProjectThreadCommand,
-  PatchPullRequestCommand,
   PrefillComposerCommand,
-  ResumeWorkflowRunCommand,
   RunRoutineNowCommand,
   SendCoordinatorMessageCommand,
   SpawnProjectThreadCommand,
-  StartProjectMcpOAuthCommand,
-  StartWorkflowRunCommand,
   SteerCommand,
   StopCommand,
-  SyncProjectPullRequestsCommand,
-  ToggleConnectorCommand,
   ToggleRoutineCommand,
-  UploadLibraryFileCommand,
-  UpsertLibraryItemCommand,
-  UpsertProjectMcpConnectorCommand,
-  UpsertPullRequestCommand,
+  UpdateProjectMemoryCommand,
   UpsertRoutineCommand
 } from "../commands/SessionCommands.ts"
 import { ProviderAccountsQuery } from "../queries/ProviderAccountQueries.ts"
 import { SessionStream } from "../queries/SessionStream.ts"
 import {
-  ProjectIssueDetailQuery,
-  ProjectIssuesQuery,
-  ProjectPrDetailQuery,
-  ProjectPrReviewGuideQuery
-} from "../queries/SourceControlQueries.ts"
-import {
   classifyWorkspaceQueryFailure,
   DesktopHostsQuery,
-  ProjectMcpStateQuery,
-  ProjectWorkflowsQuery,
   ProjectWorkspaceQuery
 } from "../queries/WorkspaceQueries.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
-import { ProjectInteractionsHost } from "../components/ProjectInteractionsHost.ts"
-import { ProjectSurfaceCanvasHost } from "../components/ProjectSurfaceCanvasHost.ts"
-import { ProjectWorkGraphHost } from "../components/ProjectWorkGraphHost.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
 import { applyOutboxTriageOverlay, getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
-
 import {
   buildFirstRunSuggestions,
   fromRuntimeMode,
-  OverviewTab,
   ProjectWorkspacePageEmit,
   ProjectWorkspacePageMessage,
   ProjectWorkspacePageModel,
   ProjectWorkspacePageProps,
   projectOutboxSubscription,
   safeProjectIcon,
-  synthPullRequestDetail,
-  toOverviewTab,
   toRuntimeMode
 } from "./projectWorkspaceSchemas.ts"
-import {
-  renderContextRows,
-  renderLibraryRows,
-  renderNewThreadSheet,
-  renderPullRows,
-  renderRoutineRows,
-  renderTrackPullSheet
-} from "./projectWorkspaceParts.ts"
 
 export {
-  OverviewTab,
   ProjectWorkspacePageEmit,
   ProjectWorkspacePageMessage,
   ProjectWorkspacePageModel,
   ProjectWorkspacePageProps
+} from "./projectWorkspaceSchemas.ts"
+
+const LEGACY_SENT_TO_THREAD_RE =
+  /↳\s*Sent to thread \*\*([^*]+)\*\*(?:\s*\(`([^`]+)`\))?\.?/g
+
+/**
+ * Turns legacy plain-text `↳ Sent to thread **Title** (\`branch\`).` replies into
+ * clickable markdown links to the matching thread so old transcripts are 1-click navigable.
+ */
+const linkifyLegacyThreadMentions = (
+  text: string,
+  threads: ReadonlyArray<ProjectThreadSummary>
+): string => {
+  if (!text.includes("Sent to thread") || threads.length === 0) return text
+  return text.replace(LEGACY_SENT_TO_THREAD_RE, (full, rawTitle: string, rawBranch?: string) => {
+    const titleLower = rawTitle.trim().toLowerCase()
+    const branchLower = (rawBranch ?? "").trim().toLowerCase()
+    const match = threads.find(
+      (t) =>
+        t.title.trim().toLowerCase() === titleLower ||
+        (branchLower.length > 0 && t.branchName.trim().toLowerCase() === branchLower)
+    )
+    if (!match) return full
+    return `↗ [${match.title}](/chat/${encodeURIComponent(match.conversationId)})`
+  })
 }
 
 const ProjectFlushOutboxCommand = Command.make(
@@ -149,113 +137,37 @@ export const ProjectWorkspacePage = Html.component({
   queries: {
     workspace: {
       query: ProjectWorkspaceQuery,
-      args: ({ props, model }) => ({
+      args: ({ model, props }) => ({
         projectId: props.projectId,
         refresh: model.refreshNonce
-      })
-    },
-    mcpState: {
-      query: ProjectMcpStateQuery,
-      args: ({ props, model }) => ({
-        projectId: props.projectId,
-        refresh: model.mcpRefreshNonce,
-        refreshTools: model.mcpForceRefreshTools
-      })
-    },
-    workflows: {
-      query: ProjectWorkflowsQuery,
-      args: ({ props, model }) => ({
-        projectId: props.projectId,
-        refresh: model.workflowRefreshNonce
       })
     },
     coordinatorSession: {
       query: SessionStream,
       dropPrevious: true,
-      args: ({ queries }) =>
-        AsyncResult.isSuccess(queries.workspace) && queries.workspace.value.workspace !== null
-          ? { sessionId: queries.workspace.value.workspace.coordinatorConversationId }
-          : undefined
-    },
-    prDetail: {
-      query: ProjectPrDetailQuery,
-      args: ({ props, model }) =>
-        model.selectedPrId !== null
-          ? {
-              projectId: props.projectId,
-              prId: model.selectedPrId,
-              refresh: model.prDetailRefreshNonce
-            }
-          : undefined
-    },
-    prReviewGuide: {
-      query: ProjectPrReviewGuideQuery,
-      args: ({ props, model, queries }) =>
-        model.selectedPrId !== null
-          ? {
-              projectId: props.projectId,
-              prId: model.selectedPrId,
-              headSha:
-                AsyncResult.isSuccess(queries.prDetail) && queries.prDetail.value.detail !== null
-                  ? queries.prDetail.value.detail.headSha
-                  : null,
-              refresh: model.prDetailRefreshNonce
-            }
-          : undefined
-    },
-    issuesList: {
-      query: ProjectIssuesQuery,
-      args: ({ props, model }) =>
-        model.overviewTab === "issues"
-          ? {
-              projectId: props.projectId,
-              tracker: model.issueTrackerFilter,
-              state: model.issueStateFilter,
-              query: model.issueSearchQuery,
-              refresh: model.issuesRefreshNonce
-            }
-          : undefined
-    },
-    issueDetail: {
-      query: ProjectIssueDetailQuery,
-      args: ({ props, model }) =>
-        model.selectedIssueRef !== null
-          ? {
-              projectId: props.projectId,
-              tracker: model.selectedIssueRef.tracker,
-              scope: model.selectedIssueRef.scope,
-              key: model.selectedIssueRef.key,
-              refresh: model.issuesRefreshNonce
-            }
-          : undefined
+      args: ({ props }) => ({
+        sessionId: `coord_${props.projectId}`
+      })
     },
     providerAccounts: {
       query: ProviderAccountsQuery,
-      args: ({ props }) =>
-        props.providerAccounts === undefined ? { refresh: 0 } : undefined
+      args: ({ model }) => ({ refresh: model.refreshNonce })
     },
     desktopHosts: {
       query: DesktopHostsQuery,
-      args: ({ props }) =>
-        props.desktopHosts === undefined ? { refresh: 0 } : undefined
+      args: ({ model }) => ({ refresh: model.refreshNonce })
     }
   }
 }).make({
+  subscriptions: () => [projectOutboxSubscription],
   init: ($) => ({
     refreshNonce: 0,
-    mcpRefreshNonce: 0,
-    workflowRefreshNonce: 0,
-    interactionsRefreshNonce: 0,
-    busyWorkflowRunId: null,
-    busyWorkflowQuestionKey: null,
-    mcpForceRefreshTools: false,
-    mcpBusyConnectorId: null,
-    mcpNotice: null,
     overviewTab: "threads" as const,
     overviewExpanded: false,
     selectedThreadId: $.props.initialSelectedThreadId ?? null,
     selectedArtifactId: null,
-    answeringThreadId: null,
+    threadSearchOpen: false,
+    threadSearchQuery: "",
     executionTarget: "cloud" as const,
     coordinatorModel: null,
     coordinatorProviderAccountId: null,
@@ -265,63 +177,30 @@ export const ProjectWorkspacePage = Html.component({
     pendingCoordinatorPrompt: null,
     pendingCoordinatorSteers: [],
     sendingCoordinator: false,
-    proposedPlan: null,
-    coordinatorNotice: null,
     error: null,
-    dismissedWorkerError: null,
     dismissedStreamError: null,
+    dismissedWorkerError: null,
     newThreadOpen: false,
     newThreadTitle: "",
     newThreadPrompt: "",
-    newPrOpen: false,
-    newPrRepo: "",
-    newPrNumber: "",
-    newPrTitle: "",
-    selectedPrId: null,
-    inspectedPrId: null,
-    inspectedRoutineId: null,
-    prDetailRefreshNonce: 0,
-    prGuideGenerating: false,
-    prGuideOverride: null,
-    prActionBusy: false,
-    issueTrackerFilter: "all" as const,
-    issueStateFilter: "open" as const,
-    issueSearchQuery: "",
-    issuesRefreshNonce: 0,
-    selectedIssueRef: null,
-    issueActionBusy: false,
-    libraryFilter: "all" as const,
-    newLibOpen: false,
-    newLibKind: "artifact" as const,
-    newLibTitle: "",
-    newLibContent: "",
-    artifactCommentDraft: "",
     newRoutineOpen: false,
     newRoutineName: "",
-    newRoutineSchedule: "Daily at 9:00 AM",
+    newRoutineSchedule: "Every weekday at 9am",
     newRoutinePrompt: "",
-    connectorsSubTab: "discover" as const,
-    connectorSearch: "",
-    connectorCategory: "All",
-    outboxOnline: true,
-    outboxSyncing: false,
-    outboxItems: [],
-    advancedRightTab: "threads" as const,
-    advancedThreadSearch: "",
-    advancedActiveCollapsed: false,
-    advancedArtifactsCollapsed: false,
-    advancedResolvedExpanded: false
+    editingMemory: false,
+    memoryDraft: "",
+    savingMemory: false,
+    outboxOnline: getDefaultOfflineOutbox().getSnapshot().online,
+    outboxSyncing: getDefaultOfflineOutbox().getSnapshot().syncing,
+    outboxItems: [...getDefaultOfflineOutbox().getSnapshot().summaries]
   }),
-  subscriptions: () => [projectOutboxSubscription],
+
   update: {
-    PickedExecutionTarget: ($, { value }) =>
-      $.evolve({ executionTarget: value === "desktop" ? ("desktop" as const) : ("cloud" as const) }),
     SubmittedCoordinatorPrompt: (
       $,
       {
         prompt,
         attachments,
-        model,
         providerAccountId,
         harness,
         effort,
@@ -333,296 +212,194 @@ export const ProjectWorkspacePage = Html.component({
       }
     ) => {
       const text = prompt.trim()
+      const atts = attachments ?? []
+      if (text.length === 0 && atts.length === 0) return $.model
       if ($.model.sendingCoordinator) return $.model
-      if (running) {
-        if (text.length === 0) return $.model
+      const nextEffort = effort
+      const nextRuntimeMode = runtimeMode
+      const coordMode = fromRuntimeMode(nextRuntimeMode)
+      const coordGated = coordMode === "ask"
+      const effectiveProviderAccountId =
+        providerAccountId ?? $.model.coordinatorProviderAccountId ?? undefined
+      const effectiveHarness = harness ?? $.model.coordinatorHarness ?? undefined
+
+      if (running && atts.length === 0) {
         return $.evolve({
           sendingCoordinator: true,
+          error: null,
           pendingCoordinatorSteers: [
             ...$.model.pendingCoordinatorSteers,
             {
               sessionId: coordinatorConversationId,
               text,
-              minCount: messageCount
+              minCount: messageCount + 1
             }
-          ],
-          error: null,
-          dismissedWorkerError: null,
-          dismissedStreamError: null
+          ]
         }).run(
           Command.map(
             SteerCommand.make({
               sessionId: coordinatorConversationId,
               steer: text,
-              turn: activeTurn
+              turn: activeTurn > 0 ? activeTurn : 1
             }),
-            (result) => ProjectWorkspacePageMessage.SettledStopOrSteer({ result })
-          ),
-          FocusComposerCommand.make()
+            (result) =>
+              ProjectWorkspacePageMessage.SettledCoordinatorMessage({
+                result:
+                  result._tag === "Ok"
+                    ? {
+                        _tag: "Handled" as const,
+                        response: {
+                          action: "replied_coordinator" as const,
+                          summary: "",
+                          coordinatorConversationId,
+                          spawnedThreadIds: [],
+                          routedThreadId: null,
+                          routineId: null,
+                          mergedPrIds: []
+                        }
+                      }
+                    : { _tag: "Failed" as const, message: result.message }
+              })
+          )
         )
       }
-      if (text.length === 0 && attachments.length === 0) return $.model
-      const nextMode = fromRuntimeMode(runtimeMode)
-      const nextGated = runtimeMode !== "full-access"
-      const resolvedModel = model === "local" || model.trim().length === 0 ? undefined : model
-      const resolvedProviderAccountId =
-        providerAccountId ?? $.model.coordinatorProviderAccountId ?? undefined
-      const resolvedHarness = harness ?? $.model.coordinatorHarness ?? undefined
+
       return $.evolve({
         sendingCoordinator: true,
+        error: null,
+        coordinatorModel: CANONICAL_AGENT_Q_MODEL_ID,
+        ...(effectiveProviderAccountId !== undefined
+          ? { coordinatorProviderAccountId: effectiveProviderAccountId }
+          : {}),
+        ...(effectiveHarness !== undefined ? { coordinatorHarness: effectiveHarness } : {}),
+        coordinatorEffort: nextEffort,
+        coordinatorRuntimeMode: nextRuntimeMode,
         pendingCoordinatorPrompt: {
           sessionId: coordinatorConversationId,
           text,
-          ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
-          minCount: messageCount
-        },
-        pendingCoordinatorSteers: [],
-        proposedPlan: null,
-        error: null,
-        coordinatorNotice: null,
-        dismissedWorkerError: null,
-        dismissedStreamError: null
+          ...(atts.length > 0 ? { attachments: [...atts] } : {}),
+          minCount: messageCount + 1
+        }
       }).run(
         Command.map(
           SendCoordinatorMessageCommand.make({
             projectId: $.props.projectId,
             text,
-            ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
-            ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
-            ...(resolvedProviderAccountId !== undefined
-              ? { providerAccountId: resolvedProviderAccountId }
+            ...(atts.length > 0 ? { attachments: [...atts] } : {}),
+            model: CANONICAL_AGENT_Q_MODEL_ID,
+            effort: nextEffort,
+            ...(effectiveProviderAccountId !== undefined
+              ? { providerAccountId: effectiveProviderAccountId }
               : {}),
-            ...(resolvedHarness !== undefined ? { harness: resolvedHarness } : {}),
-            effort,
-            gated: nextGated,
-            mode: nextMode
+            ...(effectiveHarness !== undefined ? { harness: effectiveHarness } : {}),
+            gated: coordGated,
+            mode: coordMode
           }),
           (result) => ProjectWorkspacePageMessage.SettledCoordinatorMessage({ result })
-        ),
-        FocusComposerCommand.make()
+        )
       )
     },
-    SubmittedCoordinatorMultiModel: (
-      $,
-      { prompt, effort, targets, desktopHosts, providerAccounts }
-    ) => {
+
+    PickedSuggestion: ($, { prompt, messageCount, coordinatorConversationId }) => {
       const text = prompt.trim()
-      if (text.length === 0 || targets.length === 0 || $.model.sendingCoordinator) return $.model
-      const baseSlug =
-        text
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, "-")
-          .replace(/^-+|-+$/g, "")
-          .slice(0, 28) || "compare"
-      const onlineHost = desktopHosts.find((h) => h.online)
-      const usedBranches = new Set<string>()
-      const tasks: Array<ProposedPlanTask> = targets.map((t, idx) => {
-        const acct = t.providerAccountId
-          ? providerAccounts.find((a) => a.providerAccountId === t.providerAccountId)
-          : undefined
-        const isLocal = t.executionScope === "local_only" || acct?.executionScope === "local_only"
-        const executionTarget: "cloud" | "desktop" = isLocal ? "desktop" : $.model.executionTarget
-        const desktopHostId =
-          executionTarget === "desktop" ? (acct?.desktopHostId ?? onlineHost?.id) : undefined
-        const modelSlug =
-          t.label
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, "-")
-            .replace(/^-+|-+$/g, "")
-            .slice(0, 20) || `m${idx + 1}`
-        let branchName = `oa/${baseSlug}-${modelSlug}`
-        if (usedBranches.has(branchName)) {
-          branchName = `oa/${baseSlug}-${modelSlug}-${idx + 1}`
-        }
-        usedBranches.add(branchName)
-        const baseTitle = text.length <= 44 ? text : `${text.slice(0, 41).trimEnd()}…`
-        return {
-          id: `multi-${idx + 1}`,
-          title: `${baseTitle} (${t.label})`,
-          prompt: text,
-          branchName,
-          executionTarget,
-          ...(desktopHostId ? { desktopHostId } : {}),
-          ...(t.providerAccountId ? { providerAccountId: t.providerAccountId } : {}),
-          model: t.model,
-          ...(t.harness !== undefined ? { harness: t.harness } : {}),
-          effort,
-          selected: true
-        }
-      })
+      if (text.length === 0 || $.model.sendingCoordinator) return $.model
+      const coordEffort = $.model.coordinatorEffort ?? "low"
+      const coordRuntimeMode =
+        $.model.coordinatorRuntimeMode ??
+        toRuntimeMode($.props.executionMode, Boolean($.props.gated))
+      const coordMode = fromRuntimeMode(coordRuntimeMode)
       return $.evolve({
         sendingCoordinator: true,
-        proposedPlan: null,
         error: null,
-        coordinatorNotice: null
+        pendingCoordinatorPrompt: {
+          sessionId: coordinatorConversationId,
+          text,
+          minCount: messageCount + 1
+        }
       }).run(
         Command.map(
-          LaunchCoordinatorPlanCommand.make({
+          SendCoordinatorMessageCommand.make({
             projectId: $.props.projectId,
-            tasks
+            text,
+            model: CANONICAL_AGENT_Q_MODEL_ID,
+            effort: coordEffort,
+            ...($.model.coordinatorProviderAccountId
+              ? { providerAccountId: $.model.coordinatorProviderAccountId }
+              : {}),
+            ...($.model.coordinatorHarness ? { harness: $.model.coordinatorHarness } : {}),
+            gated: coordMode === "ask",
+            mode: coordMode
           }),
           (result) => ProjectWorkspacePageMessage.SettledCoordinatorMessage({ result })
-        ),
-        FocusComposerCommand.make()
+        )
       )
     },
-    ClickedStopCoordinator: ($, { coordinatorConversationId }) =>
-      $.evolve({ error: null }).run(
-        Command.map(
-          StopCommand.make({ sessionId: coordinatorConversationId }),
-          (result) => ProjectWorkspacePageMessage.SettledStopOrSteer({ result })
-        )
+
+    EditedCoordinatorPrompt: ($, { text }) =>
+      $.run(
+        Command.map(PrefillComposerCommand.make({ text }), () => Component.noop),
+        Command.map(FocusComposerCommand.make({}), () => Component.noop)
       ),
-    SettledStopOrSteer: ($, { result }) =>
-      result._tag === "Failed"
-        ? $.evolve({ sendingCoordinator: false, error: result.message })
-        : $.evolve({ sendingCoordinator: false, error: null }),
-    PickedCoordinatorModel: ($, { model, providerAccountId, harness }) =>
+
+    PickedCoordinatorModel: ($, { providerAccountId, harness }) =>
       $.evolve({
-        coordinatorModel: model,
+        coordinatorModel: CANONICAL_AGENT_Q_MODEL_ID,
         ...(providerAccountId !== undefined
           ? { coordinatorProviderAccountId: providerAccountId }
           : {}),
         ...(harness !== undefined ? { coordinatorHarness: harness } : {})
       }),
+
     PickedCoordinatorEffort: ($, { effort }) => $.evolve({ coordinatorEffort: effort }),
+
     PickedCoordinatorRuntimeMode: ($, { mode }) => $.evolve({ coordinatorRuntimeMode: mode }),
-    EditedCoordinatorPrompt: ($, { text }) => $.run(PrefillComposerCommand.make({ text })),
-    DismissedError: ($) => $.evolve({ error: null }),
-    DismissedWorkerError: ($, { error }) => $.evolve({ dismissedWorkerError: error }),
-    DismissedStreamError: ($, { error }) => $.evolve({ dismissedStreamError: error }),
-    ClickedDictation: ($) => $.emit(ProjectWorkspacePageEmit.RequestedToggleDictation()),
-    ClickedLiveVoice: ($) => $.emit(ProjectWorkspacePageEmit.RequestedToggleLiveVoice()),
-    ClickedStopVoice: ($) => $.emit(ProjectWorkspacePageEmit.RequestedStopVoice()),
-    ClickedSpeakMessage: ($, { messageId, text }) =>
-      $.emit(ProjectWorkspacePageEmit.RequestedToggleSpeakMessage({ messageId, text })),
-    PickedSuggestion: ($, { prompt, messageCount, coordinatorConversationId }) => {
-      const text = prompt.trim()
-      if (text.length === 0 || $.model.sendingCoordinator) return $.model
-      const resolvedMode =
-        $.model.coordinatorRuntimeMode ??
-        toRuntimeMode($.props.executionMode, Boolean($.props.gated))
-      const nextMode = fromRuntimeMode(resolvedMode)
-      const nextGated = resolvedMode !== "full-access"
-      const resolvedModel =
-        $.model.coordinatorModel && $.model.coordinatorModel !== "local"
-          ? $.model.coordinatorModel
-          : undefined
-      const resolvedProviderAccountId =
-        $.model.coordinatorProviderAccountId &&
-        $.model.coordinatorProviderAccountId.trim().length > 0
-          ? $.model.coordinatorProviderAccountId
-          : undefined
-      const resolvedHarness =
-        $.model.coordinatorHarness !== null ? $.model.coordinatorHarness : undefined
-      return $.evolve({
-        sendingCoordinator: true,
-        ...(coordinatorConversationId !== undefined
-          ? {
-            pendingCoordinatorPrompt: {
-              sessionId: coordinatorConversationId,
-              text,
-              minCount: messageCount ?? 0
-            },
-            pendingCoordinatorSteers: []
-          }
-          : {}),
-        proposedPlan: null,
-        error: null,
-        coordinatorNotice: null,
-        dismissedWorkerError: null,
-        dismissedStreamError: null
-      }).run(
-        Command.map(
-          SendCoordinatorMessageCommand.make({
-            projectId: $.props.projectId,
-            text,
-            ...(resolvedModel !== undefined ? { model: resolvedModel } : {}),
-            ...(resolvedProviderAccountId !== undefined
-              ? { providerAccountId: resolvedProviderAccountId }
-              : {}),
-            ...(resolvedHarness !== undefined ? { harness: resolvedHarness } : {}),
-            ...($.model.coordinatorEffort !== null
-              ? { effort: $.model.coordinatorEffort }
-              : {}),
-            gated: nextGated,
-            mode: nextMode,
-            executionTarget: $.model.executionTarget
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledCoordinatorMessage({ result })
-        )
-      )
-    },
-    ApprovedProposedPlan: ($, { tasks }) =>
-      $.evolve({
-        sendingCoordinator: true,
-        error: null,
-        coordinatorNotice: null
-      }).run(
-        Command.map(
-          LaunchCoordinatorPlanCommand.make({
-            projectId: $.props.projectId,
-            tasks: [...tasks]
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledCoordinatorMessage({ result })
+
+    ClickedStopCoordinator: ($, { coordinatorConversationId }) =>
+      $.evolve({ sendingCoordinator: false }).run(
+        Command.map(StopCommand.make({ sessionId: coordinatorConversationId }), (result) =>
+          ProjectWorkspacePageMessage.SettledMutation({ result })
         )
       ),
-    DismissedProposedPlan: ($) => $.evolve({ proposedPlan: null }),
+
     SettledCoordinatorMessage: ($, { result }) => {
       if (result._tag === "Failed") {
         return $.evolve({
           sendingCoordinator: false,
           pendingCoordinatorPrompt: null,
+          pendingCoordinatorSteers: [],
           error: result.message
         })
       }
-      const resp = result.response
-      const nextTab: OverviewTab =
-        resp.action === "created_routine"
-          ? "routines"
-          : resp.action === "merged_prs"
-            ? "prs"
-            : $.model.overviewTab
-      const trimmedSummary = resp.summary.trim()
-      const nextNotice =
-        trimmedSummary.length > 0 && trimmedSummary !== "Coordinator turn started."
-          ? trimmedSummary
-          : null
       return $.evolve({
         sendingCoordinator: false,
+        pendingCoordinatorSteers: [],
         refreshNonce: $.model.refreshNonce + 1,
-        interactionsRefreshNonce: $.model.interactionsRefreshNonce + 1,
-        overviewTab: nextTab,
-        proposedPlan: resp.proposedPlan ?? null,
-        coordinatorNotice: nextNotice,
         error: null
       })
     },
+
     SelectedOverviewTab: ($, { tab }) =>
       $.evolve({
         overviewTab: tab,
         selectedThreadId: tab === "threads" ? $.model.selectedThreadId : null
       }),
+
     ToggledOverviewExpanded: ($) =>
       $.evolve({ overviewExpanded: !$.model.overviewExpanded }),
+
     ClickedCloseOverview: ($) => $.emit(ProjectWorkspacePageEmit.RequestedCloseOverview()),
-    SelectedAdvancedRightTab: ($, { tab }) =>
+
+    ToggledThreadSearch: ($) =>
       $.evolve({
-        advancedRightTab: tab,
-        selectedThreadId: tab === "threads" ? $.model.selectedThreadId : null
+        threadSearchOpen: !$.model.threadSearchOpen,
+        ...($.model.threadSearchOpen ? { threadSearchQuery: "" } : {})
       }),
-    UpdatedAdvancedThreadSearch: ($, { value }) =>
-      $.evolve({ advancedThreadSearch: value }),
-    ToggledAdvancedActiveGroup: ($) =>
-      $.evolve({ advancedActiveCollapsed: !$.model.advancedActiveCollapsed }),
-    ToggledAdvancedArtifactsGroup: ($) =>
-      $.evolve({ advancedArtifactsCollapsed: !$.model.advancedArtifactsCollapsed }),
-    ToggledAdvancedResolvedGroup: ($) =>
-      $.evolve({ advancedResolvedExpanded: !$.model.advancedResolvedExpanded }),
+
+    UpdatedThreadSearch: ($, { value }) => $.evolve({ threadSearchQuery: value }),
+
     SelectedThread: ($, { conversationId }) => {
       const next = $.evolve({
         overviewTab: "threads" as const,
-        advancedRightTab: "threads" as const,
         selectedThreadId: conversationId
       }).run(
         Command.map(
@@ -638,37 +415,21 @@ export const ProjectWorkspacePage = Html.component({
         ? next.emit(ProjectWorkspacePageEmit.RequestedOpenOverview())
         : next
     },
-    SubmittedQuickThreadAnswer: ($, { conversationId, answer }) =>
-      $.evolve({ answeringThreadId: conversationId, error: null }).run(
-        Command.map(
-          AnswerProjectThreadCommand.make({
-            projectId: $.props.projectId,
-            threadId: conversationId,
-            answer
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledQuickThreadAnswer({ result })
-        )
-      ),
-    SettledQuickThreadAnswer: ($, { result }) =>
-      result._tag === "Failed"
-        ? $.evolve({ answeringThreadId: null, error: result.message })
-        : $.evolve({
-          answeringThreadId: null,
-          refreshNonce: $.model.refreshNonce + 1,
-          error: null
-        }),
+
     ClearedSelectedThread: ($) => $.evolve({ selectedThreadId: null }),
+
     RequestedOpenSession: ($, { conversationId }) =>
       $.emit(ProjectWorkspacePageEmit.RequestedOpenSession({ conversationId })),
+
     RequestedOpenSettings: ($) => $.emit(ProjectWorkspacePageEmit.RequestedOpenSettings()),
+
     ClosedSettings: ($) => $.emit(ProjectWorkspacePageEmit.RequestedCloseSettings()),
+
     RefreshedWorkspace: ($) =>
-      $.evolve({
-        refreshNonce: $.model.refreshNonce + 1,
-        workflowRefreshNonce: $.model.workflowRefreshNonce + 1
-      }).emit(
+      $.evolve({ refreshNonce: $.model.refreshNonce + 1 }).emit(
         ProjectWorkspacePageEmit.ChangedProjects()
       ),
+
     DeletedProject: ($) => $.emit(ProjectWorkspacePageEmit.DeletedProject()),
 
     ToggledNewThreadForm: ($) =>
@@ -676,13 +437,16 @@ export const ProjectWorkspacePage = Html.component({
         newThreadOpen: !$.model.newThreadOpen,
         error: null
       }),
+
     UpdatedNewThreadTitle: ($, { value }) => $.evolve({ newThreadTitle: value }),
+
     UpdatedNewThreadPrompt: ($, { value }) => $.evolve({ newThreadPrompt: value }),
+
     SubmittedNewThread: ($) => {
       const title = $.model.newThreadTitle.trim()
-      const prompt = $.model.newThreadPrompt.trim() || title
-      if (title.length === 0) {
-        return $.evolve({ error: "Enter a title for the new thread." })
+      const prompt = $.model.newThreadPrompt.trim()
+      if (title.length === 0 || prompt.length === 0) {
+        return $.evolve({ error: "Enter both a thread title and initial prompt." })
       }
       return $.evolve({
         newThreadOpen: false,
@@ -701,442 +465,64 @@ export const ProjectWorkspacePage = Html.component({
         )
       )
     },
+
     SettledSpawnThread: ($, { result }) =>
       result._tag === "Failed"
         ? $.evolve({ error: result.message })
         : $.evolve({
-          refreshNonce: $.model.refreshNonce + 1,
-          overviewTab: "threads" as const,
-          selectedThreadId: result.thread.conversationId,
-          error: null
-        }),
-
-    ToggledNewPrForm: ($) => $.evolve({ newPrOpen: !$.model.newPrOpen, error: null }),
-    UpdatedNewPrRepo: ($, { value }) => $.evolve({ newPrRepo: value }),
-    UpdatedNewPrNumber: ($, { value }) => $.evolve({ newPrNumber: value }),
-    UpdatedNewPrTitle: ($, { value }) => $.evolve({ newPrTitle: value }),
-    SubmittedNewPr: ($) => {
-      const repoSlug = $.model.newPrRepo.trim()
-      const prNumber = Number($.model.newPrNumber.trim())
-      const title = $.model.newPrTitle.trim()
-      if (repoSlug.length === 0 || !Number.isFinite(prNumber) || prNumber <= 0 || title.length === 0) {
-        return $.evolve({ error: "Enter repository (owner/repo), PR #, and title." })
-      }
-      const wsBundle = AsyncResult.isSuccess($.queries.workspace)
-        ? $.queries.workspace.value.workspace
-        : null
-      const fallbackCoordId =
-        wsBundle?.coordinatorConversationId ??
-        wsBundle?.project.coordinatorConversationId ??
-        `coord_${$.props.projectId}`
-      return $.evolve({
-        newPrOpen: false,
-        newPrRepo: "",
-        newPrNumber: "",
-        newPrTitle: "",
-        error: null
-      }).run(
-        Command.map(
-          UpsertPullRequestCommand.make({
-            projectId: $.props.projectId,
-            conversationId: $.model.selectedThreadId ?? fallbackCoordId,
-            repoSlug,
-            prNumber: Math.floor(prNumber),
-            title,
-            status: "open"
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      )
-    },
-    ClickedSyncPrs: ($) =>
-      $.evolve({ error: null }).run(
-        Command.map(
-          SyncProjectPullRequestsCommand.make({
-            projectId: $.props.projectId
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
-    SelectedPrForReview: ($, { prId }) =>
-      $.evolve({
-        overviewTab: "prs" as const,
-        selectedPrId: prId,
-        prGuideOverride: null,
-        prGuideGenerating: false,
-        error: null
-      }),
-    ToggledInspectedPr: ($, { prId }) =>
-      $.evolve({ inspectedPrId: $.model.inspectedPrId === prId ? null : prId }),
-    ToggledInspectedRoutine: ($, { routineId }) =>
-      $.evolve({
-        inspectedRoutineId: $.model.inspectedRoutineId === routineId ? null : routineId
-      }),
-    ClearedSelectedPr: ($) =>
-      $.evolve({
-        selectedPrId: null,
-        prGuideOverride: null,
-        prGuideGenerating: false
-      }),
-    RequestedWorkOnPr: ($, { prId }) =>
-      $.evolve({ prActionBusy: true, error: null }).run(
-        Command.map(
-          WorkOnPrCommand.make({ projectId: $.props.projectId, prId }),
-          (result) => ProjectWorkspacePageMessage.SettledWorkOnItem({ result })
-        )
-      ),
-    SubmittedPrComment: ($, { prId, body }) =>
-      $.evolve({ prActionBusy: true, error: null }).run(
-        Command.map(
-          AddPrCommentCommand.make({ projectId: $.props.projectId, prId, body }),
-          (result) => ProjectWorkspacePageMessage.SettledPrAction({ result })
-        )
-      ),
-    SubmittedPrReview: ($, { prId, verdict, body, comments }) =>
-      $.evolve({ prActionBusy: true, error: null }).run(
-        Command.map(
-          SubmitPrReviewCommand.make({
-            projectId: $.props.projectId,
-            prId,
-            verdict,
-            body,
-            comments
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledPrAction({ result })
-        )
-      ),
-    RepliedPrThread: ($, { prId, threadId, body }) =>
-      $.evolve({ prActionBusy: true, error: null }).run(
-        Command.map(
-          ReplyPrReviewThreadCommand.make({
-            projectId: $.props.projectId,
-            prId,
-            threadId,
-            body
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledPrAction({ result })
-        )
-      ),
-    ToggledResolvePrThread: ($, { prId, threadId, resolved }) =>
-      $.evolve({ prActionBusy: true, error: null }).run(
-        Command.map(
-          ResolvePrReviewThreadCommand.make({
-            projectId: $.props.projectId,
-            prId,
-            threadId,
-            resolved
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledPrAction({ result })
-        )
-      ),
-    UpdatedPrReviewers: ($, { prId, add, remove }) =>
-      $.evolve({ prActionBusy: true, error: null }).run(
-        Command.map(
-          UpdatePrReviewersCommand.make({
-            projectId: $.props.projectId,
-            prId,
-            add,
-            remove
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledPrAction({ result })
-        )
-      ),
-    UpdatedPrLabels: ($, { prId, labels }) =>
-      $.evolve({ prActionBusy: true, error: null }).run(
-        Command.map(
-          UpdatePrLabelsCommand.make({
-            projectId: $.props.projectId,
-            prId,
-            labels
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledPrAction({ result })
-        )
-      ),
-    RequestedGeneratePrGuide: ($, { prId, providerAccountId, provider, model, instructions }) =>
-      $.evolve({ prGuideGenerating: true, error: null }).run(
-        Command.map(
-          GeneratePrReviewGuideCommand.make({
-            projectId: $.props.projectId,
-            prId,
-            ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-            ...(provider !== undefined ? { provider } : {}),
-            ...(model !== undefined ? { model } : {}),
-            ...(instructions !== undefined ? { instructions } : {})
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledGeneratePrGuide({ result })
-        )
-      ),
-    SettledGeneratePrGuide: ($, { result }) =>
-      result._tag === "Failed"
-        ? $.evolve({ prGuideGenerating: false, error: result.message })
-        : $.evolve({
-            prGuideGenerating: false,
-            prGuideOverride: result.result,
-            prDetailRefreshNonce: $.model.prDetailRefreshNonce + 1,
-            error: null
-          }),
-    SettledPrAction: ($, { result }) =>
-      result._tag === "Failed"
-        ? $.evolve({ prActionBusy: false, error: result.message })
-        : $.evolve({
-            prActionBusy: false,
-            prDetailRefreshNonce: $.model.prDetailRefreshNonce + 1,
-            refreshNonce: $.model.refreshNonce + 1,
-            error: null
-          }),
-    ChangedIssueFilters: ($, { tracker, state, query }) =>
-      $.evolve({
-        issueTrackerFilter: tracker,
-        issueStateFilter: state,
-        issueSearchQuery: query
-      }),
-    RefreshedIssues: ($) =>
-      $.evolve({ issuesRefreshNonce: $.model.issuesRefreshNonce + 1, error: null }),
-    SelectedIssueItem: ($, { tracker, scope, key }) =>
-      $.evolve({ selectedIssueRef: { tracker, scope, key }, error: null }),
-    ClearedSelectedIssue: ($) => $.evolve({ selectedIssueRef: null }),
-    SubmittedCreateIssue: ($, { tracker, scope, title, body, labels }) =>
-      $.evolve({ issueActionBusy: true, error: null }).run(
-        Command.map(
-          CreateIssueCommand.make({
-            projectId: $.props.projectId,
-            tracker,
-            scope,
-            title,
-            body,
-            labels
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledIssueAction({ result })
-        )
-      ),
-    SubmittedIssueComment: ($, { tracker, scope, key, body, audience }) =>
-      $.evolve({ issueActionBusy: true, error: null }).run(
-        Command.map(
-          CommentIssueCommand.make({
-            projectId: $.props.projectId,
-            tracker,
-            scope,
-            key,
-            body,
-            audience
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledIssueAction({ result })
-        )
-      ),
-    RequestedTransitionIssue: ($, { tracker, scope, key, state }) =>
-      $.evolve({ issueActionBusy: true, error: null }).run(
-        Command.map(
-          TransitionIssueCommand.make({
-            projectId: $.props.projectId,
-            tracker,
-            scope,
-            key,
-            state
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledIssueAction({ result })
-        )
-      ),
-    RequestedWorkOnIssue: ($, { tracker, scope, key, displayKey, title, url, body }) =>
-      $.evolve({ issueActionBusy: true, error: null }).run(
-        Command.map(
-          WorkOnIssueCommand.make({
-            projectId: $.props.projectId,
-            tracker,
-            scope,
-            key,
-            displayKey,
-            title,
-            url,
-            body
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledWorkOnItem({ result })
-        )
-      ),
-    RequestedLinkIssueThread: (
-      $,
-      { tracker, scope, key, displayKey, issueTitle, issueUrl, conversationId, unlink }
-    ) =>
-      $.evolve({ issueActionBusy: true, error: null }).run(
-        Command.map(
-          LinkIssueThreadCommand.make({
-            projectId: $.props.projectId,
-            tracker,
-            scope,
-            key,
-            displayKey,
-            issueTitle,
-            issueUrl,
-            conversationId,
-            unlink
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledIssueAction({ result })
-        )
-      ),
-    SettledIssueAction: ($, { result }) =>
-      result._tag === "Failed"
-        ? $.evolve({ issueActionBusy: false, error: result.message })
-        : $.evolve({
-            issueActionBusy: false,
-            issuesRefreshNonce: $.model.issuesRefreshNonce + 1,
-            error: null
-          }),
-    SettledWorkOnItem: ($, { result }) =>
-      result._tag === "Failed"
-        ? $.evolve({ prActionBusy: false, issueActionBusy: false, error: result.message })
-        : $.evolve({
-            prActionBusy: false,
-            issueActionBusy: false,
-            refreshNonce: $.model.refreshNonce + 1,
-            issuesRefreshNonce: $.model.issuesRefreshNonce + 1,
             overviewTab: "threads" as const,
             selectedThreadId: result.thread.conversationId,
-            selectedPrId: null,
+            refreshNonce: $.model.refreshNonce + 1,
             error: null
           }),
-    ClickedMergePr: ($, { prId }) =>
-      $.evolve({ error: null }).run(
+
+    OpenedArtifact: ($, { itemId }) => $.evolve({ selectedArtifactId: itemId }),
+
+    ClosedArtifact: ($) => $.evolve({ selectedArtifactId: null }),
+
+    StartedEditMemory: ($, { initial }) =>
+      $.evolve({ editingMemory: true, memoryDraft: initial, error: null }),
+
+    CancelledEditMemory: ($) => $.evolve({ editingMemory: false, error: null }),
+
+    UpdatedMemoryDraft: ($, { value }) => $.evolve({ memoryDraft: value }),
+
+    SavedMemoryDraft: ($) =>
+      $.evolve({ savingMemory: true, error: null }).run(
         Command.map(
-          MergePullRequestCommand.make({
+          UpdateProjectMemoryCommand.make({
             projectId: $.props.projectId,
-            prId
+            mode: "replace",
+            text: $.model.memoryDraft
           }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
-    ToggledPrAutoFix: ($, { prId, checked }) =>
-      $.run(
-        Command.map(
-          PatchPullRequestCommand.make({
-            projectId: $.props.projectId,
-            prId,
-            autoFixCi: checked
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
-    ToggledPrAutoMerge: ($, { prId, checked }) =>
-      $.run(
-        Command.map(
-          PatchPullRequestCommand.make({
-            projectId: $.props.projectId,
-            prId,
-            autoMerge: checked
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
+          (result) => ProjectWorkspacePageMessage.SettledMemorySave({ result })
         )
       ),
 
-    PickedLibraryFilter: ($, { value }) =>
-      $.evolve({
-        libraryFilter:
-          value === "upload" || value === "artifact" ? value : ("all" as const)
-      }),
-    ToggledNewLibForm: ($) => $.evolve({ newLibOpen: !$.model.newLibOpen, error: null }),
-    PickedNewLibKind: ($, { value }) =>
-      $.evolve({ newLibKind: value === "upload" ? ("upload" as const) : ("artifact" as const) }),
-    UpdatedNewLibTitle: ($, { value }) => $.evolve({ newLibTitle: value }),
-    UpdatedNewLibContent: ($, { value }) => $.evolve({ newLibContent: value }),
-    SubmittedNewLibItem: ($) => {
-      const title = $.model.newLibTitle.trim()
-      const content = $.model.newLibContent.trim()
-      if (title.length === 0 || content.length === 0) {
-        return $.evolve({ error: "Provide a title and content for the library item." })
-      }
-      return $.evolve({
-        newLibOpen: false,
-        newLibTitle: "",
-        newLibContent: "",
-        error: null
-      }).run(
-        Command.map(
-          UpsertLibraryItemCommand.make({
-            projectId: $.props.projectId,
-            kind: $.model.newLibKind,
-            title,
-            content
+    SettledMemorySave: ($, { result }) =>
+      result._tag === "Failed"
+        ? $.evolve({ savingMemory: false, error: result.message })
+        : $.evolve({
+            savingMemory: false,
+            editingMemory: false,
+            refreshNonce: $.model.refreshNonce + 1,
+            error: null
           }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      )
-    },
-    SelectedLibraryFileUpload: ($, { fileName, mimeType, file }) =>
-      $.evolve({ error: null }).run(
-        Command.map(
-          UploadLibraryFileCommand.make({
-            projectId: $.props.projectId,
-            fileName,
-            mimeType,
-            file
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
-    OpenedArtifact: ($, { itemId }) =>
-      $.evolve({ selectedArtifactId: itemId, artifactCommentDraft: "" }),
-    ClosedArtifact: ($) => $.evolve({ selectedArtifactId: null, artifactCommentDraft: "" }),
-    UpdatedArtifactComment: ($, { value }) => $.evolve({ artifactCommentDraft: value }),
-    SubmittedArtifactComment: ($, { itemId }) => {
-      const text = $.model.artifactCommentDraft.trim()
-      if (text.length === 0) return $.model
-      return $.evolve({ artifactCommentDraft: "" }).run(
-        Command.map(
-          AddLibraryCommentCommand.make({
-            projectId: $.props.projectId,
-            itemId,
-            text
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      )
-    },
-    SubmittedViewerComment: ($, { itemId, text }) => {
-      const clean = text.trim()
-      if (clean.length === 0) return $.model
-      return $.run(
-        Command.map(
-          AddLibraryCommentCommand.make({
-            projectId: $.props.projectId,
-            itemId,
-            text: clean
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      )
-    },
-    ClickedTogglePinLib: ($, { itemId, kind, title, content, pinned }) =>
-      $.run(
-        Command.map(
-          UpsertLibraryItemCommand.make({
-            projectId: $.props.projectId,
-            id: itemId,
-            kind,
-            title,
-            content,
-            pinned: !pinned
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
-    ClickedDeleteLib: ($, { itemId }) =>
-      $.evolve({
-        selectedArtifactId: $.model.selectedArtifactId === itemId ? null : $.model.selectedArtifactId
-      }).run(
-        Command.map(
-          DeleteLibraryItemCommand.make({ projectId: $.props.projectId, itemId }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
 
     ToggledNewRoutineForm: ($) =>
       $.evolve({ newRoutineOpen: !$.model.newRoutineOpen, error: null }),
+
     UpdatedNewRoutineName: ($, { value }) => $.evolve({ newRoutineName: value }),
+
     UpdatedNewRoutineSchedule: ($, { value }) => $.evolve({ newRoutineSchedule: value }),
+
     UpdatedNewRoutinePrompt: ($, { value }) => $.evolve({ newRoutinePrompt: value }),
+
     SubmittedNewRoutine: ($) => {
       const name = $.model.newRoutineName.trim()
       const prompt = $.model.newRoutinePrompt.trim()
       if (name.length === 0 || prompt.length === 0) {
-        return $.evolve({ error: "Enter a routine name and prompt." })
+        return $.evolve({ error: "Enter a name and prompt for the scheduled task." })
       }
       return $.evolve({
         newRoutineOpen: false,
@@ -1148,7 +534,7 @@ export const ProjectWorkspacePage = Html.component({
           UpsertRoutineCommand.make({
             projectId: $.props.projectId,
             name,
-            scheduleLabel: $.model.newRoutineSchedule.trim() || "Daily at 9:00 AM",
+            scheduleLabel: $.model.newRoutineSchedule.trim() || "Daily",
             prompt,
             enabled: true
           }),
@@ -1156,465 +542,171 @@ export const ProjectWorkspacePage = Html.component({
         )
       )
     },
-    ToggledRoutineEnabled: ($, { routineId, enabled }) =>
+
+    ClickedToggleRoutine: ($, { routineId, enabled }) =>
       $.run(
         Command.map(
-          ToggleRoutineCommand.make({ projectId: $.props.projectId, routineId, enabled }),
+          ToggleRoutineCommand.make({
+            projectId: $.props.projectId,
+            routineId,
+            enabled
+          }),
           (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
         )
       ),
+
     ClickedRunRoutine: ($, { routineId }) =>
       $.run(
         Command.map(
-          RunRoutineNowCommand.make({ projectId: $.props.projectId, routineId }),
+          RunRoutineNowCommand.make({
+            projectId: $.props.projectId,
+            routineId
+          }),
           (result) => ProjectWorkspacePageMessage.SettledSpawnThread({ result })
         )
       ),
+
     ClickedDeleteRoutine: ($, { routineId }) =>
       $.run(
         Command.map(
-          DeleteRoutineCommand.make({ projectId: $.props.projectId, routineId }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
-
-    PickedConnectorsSubTab: ($, { value }) =>
-      $.evolve({
-        connectorsSubTab: value === "yours" ? ("yours" as const) : ("discover" as const)
-      }),
-    UpdatedConnectorSearch: ($, { value }) => $.evolve({ connectorSearch: value }),
-    PickedConnectorCategory: ($, { category }) => $.evolve({ connectorCategory: category }),
-    ClickedToggleConnector: ($, { slug, enabled, name, category, description }) =>
-      $.run(
-        Command.map(
-          ToggleConnectorCommand.make({
+          DeleteRoutineCommand.make({
             projectId: $.props.projectId,
-            connectorSlug: slug,
-            enabled,
-            name,
-            category,
-            description
+            routineId
           }),
           (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
         )
       ),
-    RequestedUpsertMcpConnector: ($, args) =>
-      $.evolve({
-        mcpBusyConnectorId: args.id ?? args.name,
-        mcpNotice: null,
-        error: null
-      }).run(
-        Command.map(
-          UpsertProjectMcpConnectorCommand.make({
-            projectId: $.props.projectId,
-            ...(args.id !== undefined ? { id: args.id } : {}),
-            name: args.name,
-            url: args.url,
-            enabled: args.enabled,
-            authMode: args.authMode,
-            ...(args.bearerToken !== undefined ? { bearerToken: args.bearerToken } : {}),
-            ...(args.scopes !== undefined ? { scopes: [...args.scopes] } : {})
-          }),
-          (result) =>
-            ProjectWorkspacePageMessage.SettledMcpMutation({
-              result,
-              notice: `Saved MCP connector "${args.name}".`
-            })
-        )
-      ),
-    RequestedDeleteMcpConnector: ($, { connectorId }) =>
-      $.evolve({ mcpBusyConnectorId: connectorId, mcpNotice: null, error: null }).run(
-        Command.map(
-          DeleteProjectMcpConnectorCommand.make({
-            projectId: $.props.projectId,
-            connectorId
-          }),
-          (result) =>
-            ProjectWorkspacePageMessage.SettledMcpMutation({
-              result,
-              notice: "Disconnected MCP connector."
-            })
-        )
-      ),
-    RequestedStartMcpOAuth: ($, { connectorId, scopes }) =>
-      $.evolve({ mcpBusyConnectorId: connectorId, mcpNotice: null, error: null }).run(
-        Command.map(
-          StartProjectMcpOAuthCommand.make({
-            projectId: $.props.projectId,
-            connectorId,
-            ...(scopes !== undefined ? { scopes: [...scopes] } : {})
-          }),
-          (result) =>
-            ProjectWorkspacePageMessage.SettledMcpMutation({
-              result,
-              notice: "Redirecting to OAuth authorization…"
-            })
-        )
-      ),
-    RequestedRefreshMcpTools: ($) =>
-      $.evolve({
-        mcpRefreshNonce: $.model.mcpRefreshNonce + 1,
-        mcpForceRefreshTools: true,
-        mcpNotice: null
-      }),
-    SettledMcpMutation: ($, { result, notice }) =>
-      result._tag === "Failed"
-        ? $.evolve({ mcpBusyConnectorId: null, error: result.message })
-        : $.evolve({
-          mcpBusyConnectorId: null,
-          mcpRefreshNonce: $.model.mcpRefreshNonce + 1,
-          mcpForceRefreshTools: true,
-          mcpNotice: notice ?? null,
-          error: null
-        }),
-
-    AnsweredWorkflowQuestion: ($, { runId, stepName, choice, reason }) =>
-      $.evolve({
-        busyWorkflowQuestionKey: `${runId}:${stepName}`,
-        error: null
-      }).run(
-        Command.map(
-          AnswerWorkflowQuestionCommand.make({
-            projectId: $.props.projectId,
-            runId,
-            stepName,
-            choice,
-            ...(reason !== undefined ? { reason } : {})
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledWorkflowAction({ result })
-        )
-      ),
-    RequestedResumeWorkflowRun: ($, { runId }) =>
-      $.evolve({ busyWorkflowRunId: runId, error: null }).run(
-        Command.map(
-          ResumeWorkflowRunCommand.make({
-            projectId: $.props.projectId,
-            runId
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledWorkflowAction({ result })
-        )
-      ),
-    RequestedCancelWorkflowRun: ($, { runId }) =>
-      $.evolve({ busyWorkflowRunId: runId, error: null }).run(
-        Command.map(
-          CancelWorkflowRunCommand.make({
-            projectId: $.props.projectId,
-            runId
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledWorkflowAction({ result })
-        )
-      ),
-    RequestedStartWorkflowRun: ($, { workflowId }) =>
-      $.evolve({ busyWorkflowRunId: workflowId, error: null }).run(
-        Command.map(
-          StartWorkflowRunCommand.make({
-            projectId: $.props.projectId,
-            workflowId
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledWorkflowAction({ result })
-        )
-      ),
-    SettledWorkflowAction: ($, { result }) =>
-      result._tag === "Failed"
-        ? $.evolve({
-            busyWorkflowRunId: null,
-            busyWorkflowQuestionKey: null,
-            error: result.message
-          })
-        : $.evolve({
-            busyWorkflowRunId: null,
-            busyWorkflowQuestionKey: null,
-            workflowRefreshNonce: $.model.workflowRefreshNonce + 1,
-            error: null
-          }),
-    NotifiedInteractionsChanged: ($, { notice }) =>
-      $.evolve({
-        refreshNonce: $.model.refreshNonce + 1,
-        interactionsRefreshNonce: $.model.interactionsRefreshNonce + 1,
-        coordinatorNotice: notice,
-        error: null
-      }),
-    NotifiedInteractionsError: ($, { message }) =>
-      $.evolve({ error: message }),
-    ClickedViewWorkflowsTab: ($) =>
-      $.evolve({
-        overviewTab: "routines" as const,
-        selectedThreadId: null
-      }),
 
     SettledMutation: ($, { result }) =>
       result._tag === "Failed"
         ? $.evolve({ error: result.message })
         : $.evolve({ refreshNonce: $.model.refreshNonce + 1, error: null }),
 
+    DismissedError: ($) => $.evolve({ error: null }),
+    DismissedStreamError: ($, { error }) => $.evolve({ dismissedStreamError: error }),
+    DismissedWorkerError: ($, { error }) => $.evolve({ dismissedWorkerError: error }),
+    ClickedDictation: ($) => $.emit(ProjectWorkspacePageEmit.RequestedToggleDictation()),
+    ClickedLiveVoice: ($) => $.emit(ProjectWorkspacePageEmit.RequestedToggleLiveVoice()),
+    ClickedStopVoice: ($) => $.emit(ProjectWorkspacePageEmit.RequestedStopVoice()),
+    ClickedSpeakMessage: ($, { messageId, text }) =>
+      $.emit(ProjectWorkspacePageEmit.RequestedToggleSpeakMessage({ messageId, text })),
     ClickedSignIn: ($) => $.emit(ProjectWorkspacePageEmit.RequestedSignIn()),
-
-    ClickedRetryWorkspace: ($) =>
-      $.evolve({
-        refreshNonce: $.model.refreshNonce + 1,
-        mcpRefreshNonce: $.model.mcpRefreshNonce + 1,
-        workflowRefreshNonce: $.model.workflowRefreshNonce + 1,
-        error: null
-      }).emit(ProjectWorkspacePageEmit.RequestedRetry()),
-
-    ClickedSettleThread: ($, { conversationId }) =>
-      $.evolve({ error: null }).run(
-        Command.map(
-          PatchProjectThreadCommand.make({
-            projectId: $.props.projectId,
-            threadId: conversationId,
-            triageState: "resolved",
-            unread: false,
-            settledAtMs: Date.now()
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
+    ClickedRetryCloud: ($) =>
+      $.evolve({ refreshNonce: $.model.refreshNonce + 1, error: null }).emit(
+        ProjectWorkspacePageEmit.RequestedRetry()
       ),
-
-    ClickedSnoozeThread: ($, { conversationId, durationMs }) =>
-      $.evolve({ error: null }).run(
-        Command.map(
-          PatchProjectThreadCommand.make({
-            projectId: $.props.projectId,
-            threadId: conversationId,
-            snoozedUntilMs: Date.now() + durationMs
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
-
-    ClickedUnsnoozeThread: ($, { conversationId }) =>
-      $.evolve({ error: null }).run(
-        Command.map(
-          PatchProjectThreadCommand.make({
-            projectId: $.props.projectId,
-            threadId: conversationId,
-            snoozedUntilMs: null
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
-        )
-      ),
-
-    ReceivedOutboxSnapshot: ($, { online, syncing, items }) =>
-      $.evolve({
-        outboxOnline: online,
-        outboxSyncing: syncing,
-        outboxItems: [...items]
-      }),
-
+    OutboxUpdated: ($, { online, syncing, items }) =>
+      $.evolve({ outboxOnline: online, outboxSyncing: syncing, outboxItems: items }),
     ClickedSyncOutbox: ($) => $.run(ProjectFlushOutboxCommand.make()),
-    ClickedRetryOutboxItem: ($, { id }) =>
-      $.run(ProjectRetryOutboxItemCommand.make({ id })),
-    ClickedDiscardOutboxItem: ($, { id }) =>
-      $.run(ProjectDiscardOutboxItemCommand.make({ id }))
+    ClickedRetryOutboxItem: ($, { id }) => $.run(ProjectRetryOutboxItemCommand.make({ id })),
+    ClickedDiscardOutboxItem: ($, { id }) => $.run(ProjectDiscardOutboxItemCommand.make({ id }))
   },
+
   view: (h, model) => {
     const props = h.props
     const wsRes = h.queries.workspace
-    const mcpRes = h.queries.mcpState
-    const workflowsRes = h.queries.workflows
     const coordRes = h.queries.coordinatorSession
-    const prDetailRes = h.queries.prDetail
-    const prGuideRes = h.queries.prReviewGuide
-    const issuesListRes = h.queries.issuesList
-    const issueDetailRes = h.queries.issueDetail
-
-    const renderSignInState = () =>
-      h.main
-        .attrs({ "data-testid": "project-workspace-signin-state" })
-        .class("flex flex-1 items-center justify-center p-8")
-        .children(
-          EmptyMessage(h, {
-            icon: "briefcase",
-            title: "Log in to open this project",
-            description:
-              "Log in to open project threads, PRs, Library, and Connectors.",
-            actions: Button(h, {
-              color: "primary",
-              variant: "solid",
-              size: "sm",
-              attrs: { "data-testid": "project-workspace-signin-btn" },
-              onClick: ProjectWorkspacePageMessage.ClickedSignIn(),
-              children: "Log in"
-            })
-          })
-        )
-
-    const renderOfflineState = (description: string) =>
-      h.main
-        .attrs({ "data-testid": "project-workspace-offline-state" })
-        .class("flex flex-1 items-center justify-center p-8")
-        .children(
-          EmptyMessage(h, {
-            icon: "briefcase",
-            title: "Unable to reach OpenAgents Cloud",
-            description,
-            actions: Button(h, {
-              color: "secondary",
-              variant: "outline",
-              size: "sm",
-              attrs: { "data-testid": "project-workspace-retry-btn" },
-              onClick: ProjectWorkspacePageMessage.ClickedRetryWorkspace(),
-              children: "Retry"
-            })
-          })
-        )
-
-    const desktopUnauthenticated =
-      (props.isDesktop === true && props.authChecked === true && props.signedIn === false) ||
-      props.cloudStatus === "sign_in_required"
-
-    if (AsyncResult.isFailure(wsRes)) {
-      const classified = classifyWorkspaceQueryFailure(wsRes.cause)
-      if (desktopUnauthenticated || classified.kind === "unauthenticated") {
-        return renderSignInState()
-      }
-      return renderOfflineState(classified.message)
-    }
-
-    if (desktopUnauthenticated && !(AsyncResult.isSuccess(wsRes) && wsRes.value.workspace !== null)) {
-      return renderSignInState()
-    }
-
     const workspace = AsyncResult.isSuccess(wsRes) ? wsRes.value.workspace : null
-    const workspaceUnconfirmed =
-      AsyncResult.isInitial(wsRes) ||
-      (workspace === null &&
-        (props.authChecked === false ||
-          AsyncResult.isWaiting(wsRes) ||
-          (AsyncResult.isSuccess(wsRes) && wsRes.value.confirmed === false)))
 
-    if (workspaceUnconfirmed) {
-      return h.main
+    if (AsyncResult.isInitial(wsRes)) {
+      return h.div
         .attrs({ "data-testid": "project-workspace-loading" })
-        .class("flex flex-1 items-center justify-center p-8")
-        .children(LoadingIndicator(h, { size: 18, label: "Loading project workspace" }))
+        .class("flex flex-1 items-center justify-center")
+        .children(LoadingIndicator(h, { size: 18, label: "Loading project" }))
     }
 
-    if (workspace === null) {
-      if (props.cloudStatus === "offline") {
-        return renderOfflineState(
-          "Unable to reach OpenAgents Cloud. Your local workspace chats remain available offline."
-        )
-      }
-      return h.main
-        .attrs({ "data-testid": "project-workspace-not-found" })
-        .class("flex flex-1 items-center justify-center p-8")
+    if (AsyncResult.isFailure(wsRes) || workspace === null) {
+      const failure = AsyncResult.isFailure(wsRes)
+        ? classifyWorkspaceQueryFailure(wsRes.cause)
+        : null
+      const title =
+        failure?.kind === "unauthenticated"
+          ? "Log in to open this project"
+          : failure?.kind === "offline"
+            ? "Could not reach OpenAgents"
+            : "Project not found"
+      return h.div
+        .attrs({ "data-testid": "project-workspace-error" })
+        .class("flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center")
         .children(
-          EmptyMessage(h, {
-            icon: "briefcase",
-            title: "Project not found",
-            description:
-              "This project may have been removed or belongs to another team workspace."
-          })
+          EmptyMessage(h, { title }),
+          failure?.kind === "unauthenticated"
+            ? Button(h, {
+                color: "primary",
+                variant: "solid",
+                size: "sm",
+                onClick: ProjectWorkspacePageMessage.ClickedSignIn(),
+                children: "Log in"
+              })
+            : Button(h, {
+                color: "secondary",
+                variant: "outline",
+                size: "sm",
+                onClick: ProjectWorkspacePageMessage.ClickedRetryCloud(),
+                children: "Retry"
+              })
         )
     }
 
     const project = workspace.project
     const coordSessionId = workspace.coordinatorConversationId
     const coordSnapshot = AsyncResult.isSuccess(coordRes) ? coordRes.value : null
-    const coordStreamError = AsyncResult.isFailure(coordRes)
-      ? coordRes.cause.reasons
-          .map((r) => (r._tag === "Fail" ? r.error.message : String(r)))
-          .join("; ") || "Stream disconnected"
-      : null
+    const coordStreamError = AsyncResult.isFailure(coordRes) ? String(coordRes.cause) : null
     const coordBaseMessages = coordSnapshot?.messages ?? []
-    const showOptimistic =
+    const coordRunning =
+      coordSnapshot?.status === "running" ||
+      coordSnapshot?.status === "waiting_approval" ||
+      model.sendingCoordinator
+
+    const pendingPrompt =
       model.pendingCoordinatorPrompt !== null &&
       model.pendingCoordinatorPrompt.sessionId === coordSessionId &&
-      coordBaseMessages.length <= model.pendingCoordinatorPrompt.minCount
+      coordBaseMessages.length < model.pendingCoordinatorPrompt.minCount
+        ? model.pendingCoordinatorPrompt
+        : null
 
-    const optimisticCoordBase: Array<ChatMessage> = showOptimistic
-      ? [
-        ...coordBaseMessages,
+    const effectiveThreads =
+      model.outboxItems.length > 0
+        ? applyOutboxTriageOverlay(
+            workspace.threads,
+            getDefaultOfflineOutbox().getSnapshot().entries
+          )
+        : workspace.threads
+
+    const coordDisplayMessages: Array<ChatMessage> = coordBaseMessages.map((m) =>
+      m.role === "assistant" && m.text.includes("Sent to thread")
+        ? { ...m, text: linkifyLegacyThreadMentions(m.text, effectiveThreads) }
+        : m
+    )
+    if (pendingPrompt !== null) {
+      const nextTurn = (coordSnapshot?.activeTurn ?? 0) + 1
+      coordDisplayMessages.push(
         {
-          id: `optimistic-coord-user-${model.pendingCoordinatorPrompt!.minCount}`,
+          id: `pending-user-${coordSessionId}`,
           role: "user",
-          turn: (coordSnapshot?.activeTurn ?? 0) + 1,
+          turn: nextTurn,
+          text: pendingPrompt.text,
           thinking: "",
-          text: model.pendingCoordinatorPrompt!.text,
-          ...(model.pendingCoordinatorPrompt!.attachments !== undefined &&
-            model.pendingCoordinatorPrompt!.attachments.length > 0
-            ? { attachments: [...model.pendingCoordinatorPrompt!.attachments] }
-            : {}),
-          tools: [],
+          streaming: false,
           ending: null,
-          streaming: false
+          tools: [],
+          ...(pendingPrompt.attachments && pendingPrompt.attachments.length > 0
+            ? { attachments: pendingPrompt.attachments }
+            : {})
         },
         {
-          id: `optimistic-coord-asst-${model.pendingCoordinatorPrompt!.minCount}`,
+          id: `pending-assistant-${coordSessionId}`,
           role: "assistant",
-          turn: (coordSnapshot?.activeTurn ?? 0) + 1,
-          thinking: "",
+          turn: nextTurn,
           text: "",
-          tools: [],
+          thinking: "",
+          streaming: true,
           ending: null,
-          streaming: true
+          tools: []
         }
-      ]
-      : [...coordBaseMessages]
-
-    const coordActivelyRunning =
-      showOptimistic ||
-      coordSnapshot?.status === "running" ||
-      coordSnapshot?.status === "waiting_approval"
-
-    if (
-      !showOptimistic &&
-      coordActivelyRunning &&
-      optimisticCoordBase.length > 0 &&
-      optimisticCoordBase[optimisticCoordBase.length - 1]!.role === "user"
-    ) {
-      const lastUser = optimisticCoordBase[optimisticCoordBase.length - 1]!
-      optimisticCoordBase.push({
-        id: `pending-coord-asst-${lastUser.id}`,
-        role: "assistant",
-        turn: coordSnapshot?.activeTurn || lastUser.turn,
-        thinking: "",
-        text: "",
-        tools: [],
-        ending: null,
-        streaming: true
-      })
+      )
     }
 
-    const activeCoordPhase = showOptimistic
-      ? "Starting"
-      : (coordSnapshot?.phase ?? undefined)
-    const activeCoordPhaseDetail = showOptimistic
-      ? undefined
-      : (coordSnapshot?.phaseDetail ?? undefined)
-
-    const visiblePendingSteers = coordActivelyRunning
-      ? model.pendingCoordinatorSteers.filter((st) => {
-        if (st.sessionId !== coordSessionId) return false
-        const alreadyRendered = coordBaseMessages
-          .slice(Math.max(0, st.minCount - 1))
-          .some((m) => m.role === "user" && m.text === st.text)
-        return !alreadyRendered
-      })
-      : []
-
-    const coordDisplayMessages: ReadonlyArray<ChatMessage> =
-      visiblePendingSteers.length > 0
-        ? [
-          ...optimisticCoordBase,
-          ...visiblePendingSteers.map(
-            (st, idx): ChatMessage => ({
-              id: `optimistic-coord-steer-${st.minCount}-${idx}`,
-              role: "user",
-              turn: coordSnapshot?.activeTurn ?? 1,
-              thinking: "",
-              text: st.text,
-              tools: [],
-              ending: null,
-              streaming: false
-            })
-          )
-        ]
-        : optimisticCoordBase
-
-    const coordRunning = coordActivelyRunning
     const resolvedProviderAccounts =
       props.providerAccounts ??
       (AsyncResult.isSuccess(h.queries.providerAccounts) &&
@@ -1626,18 +718,18 @@ export const ProjectWorkspacePage = Html.component({
       (AsyncResult.isSuccess(h.queries.desktopHosts) &&
       Array.isArray(h.queries.desktopHosts.value?.hosts)
         ? h.queries.desktopHosts.value.hosts.map((dh) => ({
-          id: dh.id,
-          label: dh.label || dh.hostname || dh.id.slice(0, 12),
-          ...(dh.platform !== undefined ? { platform: dh.platform } : {}),
-          online: dh.online
-        }))
+            id: dh.id,
+            label: dh.label || dh.hostname || dh.id.slice(0, 12),
+            ...(dh.platform !== undefined ? { platform: dh.platform } : {}),
+            online: dh.online
+          }))
         : [])
+
     const effectiveCoordProviderAccountId =
       model.coordinatorProviderAccountId ?? project.coordinatorProviderAccountId ?? null
     const effectiveCoordModel =
       model.coordinatorModel ?? project.coordinatorModel ?? project.defaultModel ?? props.defaultModel
-    const effectiveCoordEffort =
-      model.coordinatorEffort ?? project.coordinatorEffort ?? "low"
+    const effectiveCoordEffort = model.coordinatorEffort ?? project.coordinatorEffort ?? "low"
     const effectiveCoordProviderLabel = (() => {
       if (coordSnapshot?.providerLabel && coordSnapshot.providerLabel.trim().length > 0) {
         return coordSnapshot.providerLabel
@@ -1659,1532 +751,716 @@ export const ProjectWorkspacePage = Html.component({
     const projectEnv = project.defaultEnvironmentId
       ? (props.environments.find((e) => e.id === project.defaultEnvironmentId) ?? null)
       : null
-    const coordEnvLabel = projectEnv?.name ?? (project.repos.length > 0 ? project.name : "Cloud Sandbox")
+    const coordEnvLabel = projectEnv?.name ?? (project.repos.length > 0 ? project.name : "Cloud")
     const coordBranchLabel =
       project.repos.length === 1
-        ? (project.repos[0]!.ref || "main")
+        ? project.repos[0]!.ref || "main"
         : project.repos.length > 1
           ? `${project.repos.length} repos`
           : undefined
 
-    const projectOutboxItems = model.outboxItems.filter(
-      (item) => item.projectId === project.id || item.sessionId === coordSessionId
-    )
     const coordOutboxItems = model.outboxItems.filter(
       (item) => item.sessionId === coordSessionId
     )
-    const effectiveThreads =
-      model.outboxItems.length > 0
-        ? applyOutboxTriageOverlay(
-            workspace.threads,
-            getDefaultOfflineOutbox().getSnapshot().entries
-          )
-        : workspace.threads
-
-    const workflowsSnapshot = AsyncResult.isSuccess(workflowsRes)
-      ? workflowsRes.value
-      : EMPTY_PROJECT_WORKFLOWS_SNAPSHOT(project.id)
-    const openWorkflowQuestions = workflowsSnapshot.openQuestions
-
-    const waitingThreads = effectiveThreads.filter((t) => t.triageState === "waiting_on_user")
-    const reviewThreads = effectiveThreads.filter((t) => t.triageState === "ready_for_review")
-    const workingThreads = effectiveThreads.filter((t) => t.triageState === "working")
-    const idleThreads = effectiveThreads.filter((t) => t.triageState === "idle")
-    const resolvedThreads = effectiveThreads.filter((t) => t.triageState === "resolved")
-    const attentionCount =
-      waitingThreads.length + reviewThreads.length + openWorkflowQuestions.length
-
+    const waitingCount = effectiveThreads.filter(
+      (t) => t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
+    ).length
     const selectedThread = model.selectedThreadId
       ? (effectiveThreads.find((t) => t.conversationId === model.selectedThreadId) ?? null)
       : null
     const selectedArtifact: ProjectLibraryItem | null = model.selectedArtifactId
       ? (workspace.libraryItems.find((i) => i.id === model.selectedArtifactId) ?? null)
       : null
-
+    const hasRepos = project.repos.length > 0 || project.githubRepo.trim().length > 0
     const defaultRepoSlug = project.repos[0]?.slug ?? project.githubRepo ?? ""
-    const openPrs = workspace.pullRequests.filter(
-      (p) => p.status !== "merged" && p.status !== "closed"
-    )
-    const mergedPrs = workspace.pullRequests.filter((p) => p.status === "merged")
-
-    const filteredLibrary = workspace.libraryItems.filter((i) =>
-      model.libraryFilter === "all" ? true : i.kind === model.libraryFilter
-    )
-
-    const mcpState = AsyncResult.isSuccess(mcpRes)
-      ? mcpRes.value
-      : { connectors: [], tools: [], authChallenges: [], error: null }
-    const mcpLoadingTools = AsyncResult.isInitial(mcpRes)
-
     const suggestions = buildFirstRunSuggestions(workspace)
-
-    const connectorsPanel = () =>
-        h.div.class("flex flex-col gap-4").children(
-          ScopedConnectorsHost(h, {
-            key: `project-scoped-connectors-${project.id}`,
-            props: {
-              scope: "project",
-              scopeId: project.id,
-              scopeLabel: project.name,
-              returnTo: `/projects/${encodeURIComponent(project.id)}?tab=connectors`
-            }
-          }),
-          ProjectConnectorsPanel(h, {
-            key: `project-connectors-panel-${project.id}`,
-            props: {
-              projectId: project.id,
-              legacyConnectors: [...workspace.connectors],
-              mcpConnectors: [...mcpState.connectors],
-              mcpTools: [...mcpState.tools],
-              authChallenges: [...mcpState.authChallenges],
-              loadingTools: mcpLoadingTools,
-              busyConnectorId: model.mcpBusyConnectorId,
-              error: mcpState.error,
-              notice: model.mcpNotice
-            },
-            onEmit: {
-              RequestedUpsertMcpConnector: (args) =>
-                ProjectWorkspacePageMessage.RequestedUpsertMcpConnector({
-                  ...(args.id !== undefined ? { id: args.id } : {}),
-                  name: args.name,
-                  url: args.url,
-                  enabled: args.enabled,
-                  authMode: args.authMode,
-                  ...(args.bearerToken !== undefined
-                    ? { bearerToken: args.bearerToken }
-                    : {}),
-                  ...(args.scopes !== undefined
-                    ? { scopes: [...args.scopes] }
-                    : {})
-                }),
-              RequestedDeleteMcpConnector: ({ connectorId }) =>
-                ProjectWorkspacePageMessage.RequestedDeleteMcpConnector({
-                  connectorId
-                }),
-              RequestedStartOAuth: ({ connectorId, scopes }) =>
-                ProjectWorkspacePageMessage.RequestedStartMcpOAuth({
-                  connectorId,
-                  ...(scopes !== undefined ? { scopes: [...scopes] } : {})
-                }),
-              RequestedRefreshTools: ({ connectorId }) =>
-                ProjectWorkspacePageMessage.RequestedRefreshMcpTools({
-                  ...(connectorId !== undefined ? { connectorId } : {})
-                }),
-              RequestedToggleLegacyConnector: (args) =>
-                ProjectWorkspacePageMessage.ClickedToggleConnector(args)
-            }
-          })
-        )
-
     const isMobile = props.isMobile === true
-    const showCoordinatorPane = !props.overviewOpen || (!model.overviewExpanded && !isMobile)
-    const renderMobileOverviewCloseBtn = () =>
-      Button(h, {
-        color: "secondary",
-        variant: "ghost",
-        size: "xs",
-        uniform: true,
-        attrs: { "data-testid": "overview-close-mobile-btn", title: "Back to chat", "aria-label": "Back to chat" },
-        onClick: ProjectWorkspacePageMessage.ClickedCloseOverview(),
-        children: Icon(h, { name: "x", size: 14 })
-      })
+    const showChatPane = !props.overviewOpen || (!model.overviewExpanded && !isMobile)
+    const contextDoc = (project.memoryDoc ?? "").trim() || (project.instructions ?? "").trim()
 
     return h.div
       .attrs({ "data-testid": "project-workspace-page" })
       .class("flex min-h-0 flex-1 overflow-hidden")
       .children(
-        renderNewThreadSheet(h, model),
-        renderTrackPullSheet(h, model, defaultRepoSlug),
-        // LEFT PANE: Persistent Project Coordinator Conversation (standard Chat components)
-        showCoordinatorPane
-          ? h.section
-            .attrs({
-              "data-testid": "project-coordinator-pane",
-              "data-slot": "chat-main",
-              "data-empty": String(coordDisplayMessages.length === 0)
+        // New Thread Dialog (triggered from `+` in right pane top bar)
+        Dialog(h, {
+          key: `new-thread-dialog-${project.id}`,
+          open: model.newThreadOpen,
+          title: "New thread",
+          size: "sm",
+          testId: "new-thread-sheet",
+          onClose: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
+          children: h.div.class("flex flex-col gap-3 p-4").children(
+            Input(h, {
+              value: model.newThreadTitle,
+              placeholder: "Title",
+              size: "sm",
+              ariaLabel: "Thread title",
+              testId: "new-thread-title-input",
+              onInput: (value) => ProjectWorkspacePageMessage.UpdatedNewThreadTitle({ value })
+            }),
+            Textarea(h, {
+              value: model.newThreadPrompt,
+              placeholder: "What should this thread work on?",
+              rows: 4,
+              size: "sm",
+              attrs: {
+                "aria-label": "Thread prompt",
+                "data-testid": "new-thread-prompt-input"
+              },
+              onInput: (value) => ProjectWorkspacePageMessage.UpdatedNewThreadPrompt({ value })
+            }),
+            h.div.class("flex justify-end gap-1.5").children(
+              Button(h, {
+                color: "secondary",
+                variant: "ghost",
+                size: "sm",
+                onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
+                children: "Cancel"
+              }),
+              Button(h, {
+                color: "primary",
+                variant: "solid",
+                size: "sm",
+                disabled:
+                  model.newThreadTitle.trim().length === 0 ||
+                  model.newThreadPrompt.trim().length === 0,
+                attrs: { "data-testid": "new-thread-submit-btn" },
+                onClick: ProjectWorkspacePageMessage.SubmittedNewThread(),
+                children: "Start"
+              })
+            )
+          )
+        }),
+
+        // Artifact preview dialog
+        selectedArtifact !== null
+          ? Dialog(h, {
+              key: `artifact-dialog-${selectedArtifact.id}`,
+              open: true,
+              title: selectedArtifact.title,
+              size: "lg",
+              testId: "project-artifact-dialog",
+              onClose: ProjectWorkspacePageMessage.ClosedArtifact(),
+              children: h.div.class("max-h-[70vh] overflow-y-auto p-4").children(
+                MarkdownView(h, { content: selectedArtifact.content })
+              )
             })
-            .class(
-              props.overviewOpen
-                ? "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden border-r border-subtle"
-                : "relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
-            )
-            .children(
-              project.paused === true
-                ? h.div.class("relative z-20 mx-auto w-full max-w-3xl shrink-0 px-3.5 pt-3 sm:px-6").children(
-                  Alert(h, {
-                    color: "warning",
-                    variant: "soft",
-                    title: "Project paused",
-                    description:
-                      "New thread spawning and scheduled routines are paused. Resume in Project Settings."
-                  })
-                )
-                : null,
-
-              model.error !== null ||
-                (coordStreamError !== null && coordStreamError !== model.dismissedStreamError) ||
-                (coordSnapshot?.lastError && coordSnapshot.lastError !== model.dismissedWorkerError)
-                ? h.div
-                  .class("relative z-20 mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-3.5 pt-3 sm:px-6")
-                  .children(
-                    model.error !== null
-                      ? ErrorBanner(h, {
-                        key: `coord-err-${coordSessionId}-${model.error.slice(0, 32)}`,
-                        props: {
-                          rawError: model.error,
-                          source: "composer",
-                          sessionId: coordSessionId,
-                          testId: "coordinator-error"
-                        },
-                        onEmit: {
-                          Dismissed: () => ProjectWorkspacePageMessage.DismissedError()
-                        }
-                      })
-                      : null,
-                    coordStreamError !== null && coordStreamError !== model.dismissedStreamError
-                      ? ErrorBanner(h, {
-                        key: `coord-stream-err-${coordSessionId}-${coordStreamError.slice(0, 32)}`,
-                        props: {
-                          rawError: coordStreamError,
-                          source: "stream",
-                          sessionId: coordSessionId,
-                          testId: "stream-error"
-                        },
-                        onEmit: {
-                          Dismissed: () =>
-                            ProjectWorkspacePageMessage.DismissedStreamError({
-                              error: coordStreamError
-                            })
-                        }
-                      })
-                      : null,
-                    coordSnapshot?.lastError && coordSnapshot.lastError !== model.dismissedWorkerError
-                      ? ErrorBanner(h, {
-                        key: `coord-worker-err-${coordSessionId}-${coordSnapshot.lastError.slice(0, 32)}`,
-                        props: {
-                          rawError: coordSnapshot.lastError,
-                          source: "worker",
-                          sessionId: coordSessionId,
-                          testId: "worker-error"
-                        },
-                        onEmit: {
-                          Dismissed: () =>
-                            ProjectWorkspacePageMessage.DismissedWorkerError({
-                              error: coordSnapshot.lastError!
-                            })
-                        }
-                      })
-                      : null
-                  )
-                : null,
-
-              coordDisplayMessages.length === 0
-                ? h.div.class("flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 pt-8 pb-36").children(
-                  h.div.class("flex w-full max-w-xl flex-col items-center gap-4 text-center").children(
-                    h.div.class("flex h-11 w-11 items-center justify-center rounded-2xl border border-default bg-surface-secondary").children(
-                      Icon(h, { name: safeProjectIcon(project.icon), size: 20 })
-                    ),
-                    h.div.class("flex flex-col gap-1").children(
-                      h.h2.class("text-lg font-semibold text-primary").children(project.name),
-                      project.goal && project.goal.trim().length > 0
-                        ? h.p.class("max-w-lg text-xs text-secondary").children(project.goal.trim())
-                        : project.description.trim().length > 0
-                          ? h.p.class("max-w-lg text-xs text-secondary").children(project.description.trim())
-                          : h.p.class("max-w-lg text-xs text-secondary").children(
-                            "Ask the coordinator"
-                          )
-                    ),
-                    project.repos.length > 0
-                      ? h.p.class("text-xs text-tertiary").children(
-                        project.repos.map((r) => r.slug).join(" · ")
-                      )
-                      : null,
-                    h.div.class("grid w-full grid-cols-1 gap-2 pt-2 sm:grid-cols-2").children(
-                      ...suggestions.map((prompt, idx) =>
-                        Button(h, {
-                          key: `coord-sug-${idx}`,
-                          color: "secondary",
-                          variant: "outline",
-                          size: "sm",
-                          className: "h-auto justify-start whitespace-normal py-2.5 text-left text-xs",
-                          attrs: { "data-testid": `coordinator-suggestion-${idx}` },
-                          onClick: ProjectWorkspacePageMessage.PickedSuggestion({
-                            prompt,
-                            messageCount: coordBaseMessages.length,
-                            coordinatorConversationId: coordSessionId
-                          }),
-                          children: prompt.replace(/\n/g, " · ")
-                        })
-                      )
-                    )
-                  )
-                )
-                : renderTranscript(h, coordDisplayMessages, {
-                  sessionId: coordSessionId,
-                  multiplayer: Boolean(workspace?.project.teamId),
-                  roomMode: props.advancedProjectView === true,
-                  running: coordRunning,
-                  modelLabel: effectiveCoordModel,
-                  ...(effectiveCoordProviderLabel !== undefined
-                    ? { providerLabel: effectiveCoordProviderLabel }
-                    : {}),
-                  lastStats: coordSnapshot?.stats ?? null,
-                  phase: activeCoordPhase,
-                  phaseDetail: activeCoordPhaseDetail,
-                  extraBottomClearance:
-                    Boolean(coordSnapshot?.pendingPermit) ||
-                    (coordSnapshot?.todos.length ?? 0) > 0 ||
-                    model.proposedPlan !== null ||
-                    workspace.threads.length > 0 ||
-                    openPrs.length > 0 ||
-                    (props.voiceState !== undefined && props.voiceState !== "off"),
-                  speakingMessageId: props.speakingMessageId,
-                  onEditPrompt: (text) =>
-                    ProjectWorkspacePageMessage.EditedCoordinatorPrompt({ text }),
-                  onRetryPrompt: (prompt) =>
-                    ProjectWorkspacePageMessage.PickedSuggestion({
-                      prompt,
-                      messageCount: coordBaseMessages.length,
-                      coordinatorConversationId: coordSessionId
-                    }),
-                  onToggleSpeak: ({ messageId, text }) =>
-                    ProjectWorkspacePageMessage.ClickedSpeakMessage({ messageId, text })
-                }),
-
-              // Standard floating Chat Composer Dock (OAComposer + Todos + ApprovalCard + PlanCard)
-              h.div
-                .attrs({
-                  "data-slot": "composer-dock",
-                  "data-testid": "project-coordinator-composer"
-                })
-                .children(
-                  renderTodosPanel(h, coordSnapshot?.todos ?? []),
-
-                  coordSnapshot?.pendingPermit
-                    ? ApprovalCard(h, {
-                      key: `coord-permit-${coordSnapshot.pendingPermit.ticket}`,
-                      props: {
-                        sessionId: coordSessionId,
-                        permit: coordSnapshot.pendingPermit
-                      }
-                    })
-                    : null,
-
-                  model.proposedPlan !== null
-                    ? h.div.class("mx-auto mb-2 w-full max-w-3xl px-3 sm:px-6").children(
-                      CoordinatorPlanCard(h, {
-                        key: `coordinator-plan-${model.proposedPlan.id}`,
-                        props: {
-                          plan: model.proposedPlan,
-                          launching: model.sendingCoordinator,
-                          providerAccounts: [...resolvedProviderAccounts],
-                          desktopHosts: [...resolvedDesktopHosts],
-                          defaultProviderAccountId: project.threadProviderAccountId ?? null,
-                          defaultModel: project.threadModel ?? project.defaultModel ?? props.defaultModel
-                        },
-                        onEmit: {
-                          ApprovedPlan: ({ tasks }) =>
-                            ProjectWorkspacePageMessage.ApprovedProposedPlan({
-                              tasks: [...tasks]
-                            }),
-                          PickedClarifyingOption: ({ promptReply }) =>
-                            ProjectWorkspacePageMessage.PickedSuggestion({
-                              prompt: promptReply,
-                              messageCount: coordBaseMessages.length,
-                              coordinatorConversationId: coordSessionId
-                            }),
-                          DismissedPlan: () =>
-                            ProjectWorkspacePageMessage.DismissedProposedPlan()
-                        }
-                      })
-                    )
-                    : null,
-
-                  workspace.threads.length > 0 ||
-                  (isWebExtendedWorkspaceUiEnabled() && (openPrs.length > 0 || mergedPrs.length > 0))
-                    ? h.div
-                      .attrs({ "data-slot": "coordinator-inline-strip", "data-testid": "coordinator-inline-strip" })
-                      .class("oa-inline-strip mx-auto mb-1.5 w-full max-w-3xl flex-nowrap items-center gap-1.5 overflow-x-auto px-3 text-xs sm:flex-wrap sm:overflow-visible sm:px-6")
-                      .children(
-                        ...workspace.threads.slice(0, 4).map((t) => {
-                          const onPick = ProjectWorkspacePageMessage.SelectedThread({ conversationId: t.conversationId })
-                          if (props.advancedProjectView === true) {
-                            const dotCls = t.triageState === "waiting_on_user" || t.triageState === "ready_for_review" ? "bg-warning" : t.triageState === "working" ? "bg-info" : "bg-success"
-                            const shortStatus = t.triageState === "waiting_on_user" || t.triageState === "ready_for_review" ? "needs review" : t.triageState === "working" ? (t.progressTotal > 0 ? `working ${t.progressDone}/${t.progressTotal}` : "working") : t.triageState === "resolved" ? "resolved" : "ready"
-                            return Button(h, {
-                              key: `inline-thr-${t.conversationId}`,
-                              color: "secondary",
-                              variant: "outline",
-                              size: "2xs",
-                              pill: true,
-                              className: "shrink-0 max-w-[14rem] !border-subtle !bg-surface-elevated/60 hover:!border-default",
-                              attrs: { title: `${t.title} · ${shortStatus}` },
-                              onClick: onPick,
-                              children: [
-                                h.span.class(`h-1.5 w-1.5 shrink-0 rounded-full ${dotCls}`),
-                                h.span.class("oa-text-12 truncate text-secondary").children(`${t.title} · ${shortStatus}`)
-                              ]
-                            })
-                          }
-                          return Button(h, {
-                            key: `inline-thr-${t.conversationId}`,
-                            color: t.triageState === "waiting_on_user" ? "info" : t.triageState === "ready_for_review" ? "success" : "secondary",
-                            variant: "soft",
-                            size: "2xs",
-                            pill: true,
-                            className: "shrink-0 max-w-[13.5rem]",
-                            attrs: { title: t.title },
-                            onClick: onPick,
-                            children: [Icon(h, { name: "git-branch", size: 14, className: "shrink-0" }), h.span.class("truncate").children(t.title)]
-                          })
-                        }),
-                        ...(isWebExtendedWorkspaceUiEnabled()
-                          ? openPrs.slice(0, 2).map((pr) =>
-                              Button(h, {
-                                key: `inline-pr-merge-${pr.id}`,
-                                color: "primary",
-                                variant: "outline",
-                                size: "2xs",
-                                pill: true,
-                                className: "shrink-0",
-                                onClick: ProjectWorkspacePageMessage.ClickedMergePr({ prId: pr.id }),
-                                children: `Merge #${pr.prNumber}`
-                              })
-                            )
-                          : []),
-                        ...(isWebExtendedWorkspaceUiEnabled()
-                          ? mergedPrs.slice(0, 2).map((pr) =>
-                              h.span.key(`inline-pr-merged-${pr.id}`).class("flex shrink-0 items-center gap-1.5 text-xs text-tertiary").children(
-                                RingGlyph(h, { state: "idle", settled: true, size: 12, label: "Merged" }),
-                                `#${pr.prNumber}`
-                              )
-                            )
-                          : [])
-                      )
-                    : null,
-
-                  h.div
-                    .attrs({ "data-slot": "composer-form" })
-                    .class("w-full px-3.5 pt-0 pb-1.5 sm:px-6 sm:pb-2")
-                    .children(
-                      !model.outboxOnline || coordOutboxItems.length > 0
-                        ? h.div.class("mb-2 w-full").children(
-                          OfflineOutboxIndicator(h, {
-                            online: model.outboxOnline,
-                            syncing: model.outboxSyncing,
-                            items: coordOutboxItems,
-                            testId: "coordinator-offline-outbox-indicator",
-                            onSyncNow: ProjectWorkspacePageMessage.ClickedSyncOutbox(),
-                            onRetryItem: (id) =>
-                              ProjectWorkspacePageMessage.ClickedRetryOutboxItem({ id }),
-                            onDiscardItem: (id) =>
-                              ProjectWorkspacePageMessage.ClickedDiscardOutboxItem({ id })
-                          })
-                        )
-                        : null,
-                      OAComposer(h, {
-                        key: `project-oa-composer-${project.id}`,
-                        props: {
-                          models: buildComposerModelOptions(resolvedProviderAccounts).map((m) =>
-                            isCanonicalAgentQModelId(m.id)
-                              ? { ...m, disabled: false }
-                              : { ...m, disabled: true }
-                          ),
-                          providerAccounts: [...resolvedProviderAccounts],
-                          providerAccountId: effectiveCoordProviderAccountId,
-                          model: CANONICAL_AGENT_Q_MODEL_ID,
-                          effort: effectiveCoordEffort,
-                          runtimeMode: effectiveCoordRuntimeMode,
-                          placeholder: "Ask anything",
-                          controlSize: "sm",
-                          showContextStrip: false,
-                          running: coordRunning,
-                          submitting: model.sendingCoordinator,
-                          autoFocus: !isMobile,
-                          ariaLabel: "Message project coordinator",
-                          textareaTestId: "coordinator-composer-input",
-                          sendAriaLabel: "Send",
-                          stopAriaLabel: "Stop",
-                          sendTestId: "coordinator-send-btn",
-                          stopTestId: "coordinator-stop-btn",
-                          envTestId: "coordinator-env-btn",
-                          environmentLabel: coordEnvLabel,
-                          ...(coordBranchLabel !== undefined ? { branchLabel: coordBranchLabel } : {}),
-                          voiceState: props.voiceState,
-                          voiceDuplexActive: props.voiceDuplexActive,
-                          voiceLevel: props.voiceLevel,
-                          voicePartial: props.voicePartial,
-                          voiceError: props.voiceError,
-                          allowMultiModel: false,
-                          testId: "prompt-input-group"
-                        },
-                        onEmit: {
-                          Submitted: ({
-                            prompt,
-                            attachments,
-                            providerAccountId,
-                            harness,
-                            effort,
-                            runtimeMode
-                          }) =>
-                            ProjectWorkspacePageMessage.SubmittedCoordinatorPrompt({
-                              prompt,
-                              attachments: [...attachments],
-                              model: CANONICAL_AGENT_Q_MODEL_ID,
-                              ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-                              ...(harness !== undefined ? { harness } : {}),
-                              effort,
-                              runtimeMode,
-                              messageCount: coordBaseMessages.length,
-                              coordinatorConversationId: coordSessionId,
-                              activeTurn: coordSnapshot?.activeTurn ?? 0,
-                              running: coordRunning
-                            }),
-                          SubmittedMultiModel: ({ prompt, effort, targets }) =>
-                            ProjectWorkspacePageMessage.SubmittedCoordinatorMultiModel({
-                              prompt,
-                              effort,
-                              targets: [...targets],
-                              desktopHosts: [...resolvedDesktopHosts],
-                              providerAccounts: [...resolvedProviderAccounts]
-                            }),
-                          RequestedTargetHandoff: () => undefined,
-                          Stopped: () =>
-                            ProjectWorkspacePageMessage.ClickedStopCoordinator({
-                              coordinatorConversationId: coordSessionId
-                            }),
-                          ChangedDraft: () => undefined,
-                          ChangedModel: ({ model: m, providerAccountId, harness }) =>
-                            ProjectWorkspacePageMessage.PickedCoordinatorModel({
-                              model: m,
-                              ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-                              ...(harness !== undefined ? { harness } : {})
-                            }),
-                          ChangedEffort: ({ effort }) =>
-                            ProjectWorkspacePageMessage.PickedCoordinatorEffort({ effort }),
-                          ChangedRuntimeMode: ({ mode }) =>
-                            ProjectWorkspacePageMessage.PickedCoordinatorRuntimeMode({ mode }),
-                          ChangedDispatchMode: () => undefined,
-                          RequestedSendQueuedNow: () => undefined,
-                          RequestedRemoveQueued: () => undefined,
-                          SavedQueuedEdit: () => undefined,
-                          ExecutedSlashCommand: () => undefined,
-                          UpdatedStashEntries: () => undefined,
-                          RequestedOpenEnvironments: () =>
-                            ProjectWorkspacePageMessage.RequestedOpenSettings(),
-                          RequestedIngestUrl: () => undefined,
-                          ToggledDictation: () => ProjectWorkspacePageMessage.ClickedDictation(),
-                          ToggledLiveVoice: () => ProjectWorkspacePageMessage.ClickedLiveVoice(),
-                          StoppedVoice: () => ProjectWorkspacePageMessage.ClickedStopVoice()
-                        }
-                      })
-                    )
-                )
-            )
           : null,
 
-        // RIGHT PANE: Overview Triage Hub (or Evolved Multiplayer Room Right Sidebar when advancedProjectView is enabled)
-        props.overviewOpen && props.advancedProjectView === true
-          ? (() => {
-              const query = model.advancedThreadSearch.trim().toLowerCase()
-              const activeAll = [
-                ...waitingThreads,
-                ...reviewThreads,
-                ...workingThreads,
-                ...idleThreads
-              ]
-              const filteredActive = activeAll.filter(
-                (t) =>
-                  query.length === 0 ||
-                  t.title.toLowerCase().includes(query) ||
-                  t.triageSummary.toLowerCase().includes(query) ||
-                  t.branchName.toLowerCase().includes(query)
-              )
-              const filteredResolved = resolvedThreads.filter(
-                (t) =>
-                  query.length === 0 ||
-                  t.title.toLowerCase().includes(query) ||
-                  t.triageSummary.toLowerCase().includes(query)
-              )
-              const activeEnvObj = props.environments.find(
-                (e) => e.id === project.defaultEnvironmentId
-              )
-              return h.aside
-                .attrs({
-                  "data-testid": "project-overview-pane",
-                  "data-advanced-project-view": "true"
-                })
-                .class(
-                  model.overviewExpanded || isMobile
-                    ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden overflow-x-hidden bg-[var(--oa-frame-bg)]"
-                    : "flex min-h-0 min-w-0 w-full max-w-[22rem] shrink-0 flex-col overflow-hidden overflow-x-hidden border-l border-subtle bg-[var(--oa-frame-bg)] lg:w-80"
-                )
-                .children(
-                  // Compact 40px top bar: [Threads] [Context] [+] on left, single Expand button on right (no duplicate collapse button!)
-                  h.div
-                    .class("flex h-10 shrink-0 items-center justify-between gap-2 border-b border-subtle px-3")
-                    .children(
-                      h.div.class("flex items-center gap-1").children(
-                        Button(h, {
-                          color: "secondary",
-                          variant: model.advancedRightTab === "threads" ? "soft" : "ghost",
-                          size: "xs",
-                          attrs: { "data-testid": "advanced-tab-threads" },
-                          onClick: ProjectWorkspacePageMessage.SelectedAdvancedRightTab({
-                            tab: "threads"
-                          }),
-                          children: [
-                            Icon(h, { name: "message-square", size: 14 }),
-                            h.span("Threads")
-                          ]
-                        }),
-                        Button(h, {
-                          color: "secondary",
-                          variant: model.advancedRightTab === "context" ? "soft" : "ghost",
-                          size: "xs",
-                          attrs: { "data-testid": "advanced-tab-context" },
-                          onClick: ProjectWorkspacePageMessage.SelectedAdvancedRightTab({
-                            tab: "context"
-                          }),
-                          children: [Icon(h, { name: "file-text", size: 14 }), h.span("Context")]
-                        }),
-                        Button(h, {
-                          color: "secondary",
-                          variant: model.newThreadOpen ? "soft" : "ghost",
-                          size: "xs",
-                          uniform: true,
-                          attrs: {
-                            title: "New thread",
-                            "aria-label": "New thread",
-                            "data-testid": "overview-new-thread-btn"
-                          },
-                          onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                          children: Icon(h, { name: "plus", size: 14 })
+        // LEFT PANE: Persistent Project Chat
+        showChatPane
+          ? h.section
+              .attrs({
+                "data-testid": "project-coordinator-pane",
+                "data-slot": "chat-main",
+                "data-empty": String(coordDisplayMessages.length === 0)
+              })
+              .class("relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden")
+              .children(
+                project.paused === true
+                  ? h.div
+                      .class("relative z-20 mx-auto w-full max-w-3xl shrink-0 px-3.5 pt-3 sm:px-6")
+                      .children(
+                        Alert(h, {
+                          color: "warning",
+                          variant: "soft",
+                          title: "Project paused",
+                          description: "Scheduled tasks are paused. Resume in Project Settings."
                         })
-                      ),
-                      h.div.class("flex shrink-0 items-center gap-0.5").children(
-                        isMobile
-                          ? renderMobileOverviewCloseBtn()
-                          : Button(h, {
-                              color: "secondary",
-                              variant: "ghost",
-                              size: "xs",
-                              uniform: true,
-                              attrs: {
-                                "data-testid": "overview-expand-btn",
-                                title: model.overviewExpanded ? "Restore split view" : "Expand",
-                                "aria-label": model.overviewExpanded ? "Restore split view" : "Expand"
-                              },
-                              onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
-                              children: Icon(h, {
-                                name: model.overviewExpanded ? "minimize-2" : "maximize-2",
-                                size: 14
-                              })
-                            })
                       )
-                    ),
+                  : null,
 
-                  selectedThread !== null && model.advancedRightTab === "threads"
-                    ? ProjectThreadDetail(h, {
-                        key: `thread-detail-${selectedThread.conversationId}`,
-                        props: {
-                          projectId: project.id,
-                          defaultRepoSlug,
-                          thread: selectedThread,
-                          model: project.threadModel ?? project.defaultModel ?? props.defaultModel,
-                          effort: project.threadEffort ?? props.defaultEffort,
-                          providerAccounts: [...resolvedProviderAccounts],
-                          desktopHosts: [...resolvedDesktopHosts]
-                        },
-                        onEmit: {
-                          RequestedBack: () => ProjectWorkspacePageMessage.ClearedSelectedThread(),
-                          RequestedOpenSession: ({ conversationId }) =>
-                            ProjectWorkspacePageMessage.RequestedOpenSession({ conversationId }),
-                          ChangedWorkspace: () => ProjectWorkspacePageMessage.RefreshedWorkspace()
-                        }
-                      })
-                    : model.advancedRightTab === "threads"
-                      ? h.div.class("flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto p-3").children(
-                          !model.outboxOnline || projectOutboxItems.length > 0
-                            ? OfflineOutboxIndicator(h, {
+                model.error !== null ||
+                (coordStreamError !== null && coordStreamError !== model.dismissedStreamError) ||
+                (coordSnapshot?.lastError && coordSnapshot.lastError !== model.dismissedWorkerError)
+                  ? h.div
+                      .class(
+                        "relative z-20 mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 px-3.5 pt-3 sm:px-6"
+                      )
+                      .children(
+                        model.error !== null
+                          ? ErrorBanner(h, {
+                              key: `coord-err-${coordSessionId}-${model.error.slice(0, 32)}`,
+                              props: {
+                                rawError: model.error,
+                                source: "composer",
+                                sessionId: coordSessionId,
+                                testId: "coordinator-error"
+                              },
+                              onEmit: {
+                                Dismissed: () => ProjectWorkspacePageMessage.DismissedError()
+                              }
+                            })
+                          : null,
+                        coordStreamError !== null && coordStreamError !== model.dismissedStreamError
+                          ? ErrorBanner(h, {
+                              key: `coord-stream-err-${coordSessionId}-${coordStreamError.slice(0, 32)}`,
+                              props: {
+                                rawError: coordStreamError,
+                                source: "stream",
+                                sessionId: coordSessionId,
+                                testId: "stream-error"
+                              },
+                              onEmit: {
+                                Dismissed: () =>
+                                  ProjectWorkspacePageMessage.DismissedStreamError({
+                                    error: coordStreamError
+                                  })
+                              }
+                            })
+                          : null,
+                        coordSnapshot?.lastError &&
+                        coordSnapshot.lastError !== model.dismissedWorkerError
+                          ? ErrorBanner(h, {
+                              key: `coord-worker-err-${coordSessionId}-${coordSnapshot.lastError.slice(0, 32)}`,
+                              props: {
+                                rawError: coordSnapshot.lastError,
+                                source: "worker",
+                                sessionId: coordSessionId,
+                                testId: "worker-error"
+                              },
+                              onEmit: {
+                                Dismissed: () =>
+                                  ProjectWorkspacePageMessage.DismissedWorkerError({
+                                    error: coordSnapshot.lastError!
+                                  })
+                              }
+                            })
+                          : null
+                      )
+                  : null,
+
+                coordDisplayMessages.length === 0
+                  ? h.div
+                      .class("flex flex-1 flex-col items-center justify-center overflow-y-auto px-6 pt-8 pb-36")
+                      .children(
+                        h.div
+                          .class("flex w-full max-w-xl flex-col items-center gap-4 text-center")
+                          .children(
+                            h.div
+                              .class(
+                                "flex h-11 w-11 items-center justify-center rounded-2xl border border-default bg-surface-secondary"
+                              )
+                              .children(Icon(h, { name: safeProjectIcon(project.icon), size: 20 })),
+                            h.div.class("flex flex-col gap-1").children(
+                              h.h2.class("text-lg font-semibold text-primary").children(project.name),
+                              project.instructions.trim().length > 0
+                                ? h.p
+                                    .class("max-w-lg line-clamp-2 text-xs text-secondary")
+                                    .children(project.instructions.trim())
+                                : null
+                            ),
+                            h.div.class("grid w-full grid-cols-1 gap-2 pt-2 sm:grid-cols-2").children(
+                              ...suggestions.map((prompt, idx) =>
+                                Button(h, {
+                                  key: `coord-sug-${idx}`,
+                                  color: "secondary",
+                                  variant: "outline",
+                                  size: "sm",
+                                  className:
+                                    "h-auto justify-start whitespace-normal py-2.5 text-left text-xs",
+                                  attrs: { "data-testid": `coordinator-suggestion-${idx}` },
+                                  onClick: ProjectWorkspacePageMessage.PickedSuggestion({
+                                    prompt,
+                                    messageCount: coordBaseMessages.length,
+                                    coordinatorConversationId: coordSessionId
+                                  }),
+                                  children: prompt
+                                })
+                              )
+                            )
+                          )
+                      )
+                  : renderTranscript(h, coordDisplayMessages, {
+                      sessionId: coordSessionId,
+                      projectId: project.id,
+                      multiplayer: Boolean(workspace.project.teamId),
+                      running: coordRunning,
+                      modelLabel: effectiveCoordModel,
+                      ...(effectiveCoordProviderLabel !== undefined
+                        ? { providerLabel: effectiveCoordProviderLabel }
+                        : {}),
+                      lastStats: coordSnapshot?.stats ?? null,
+                      phase:
+                        pendingPrompt !== null
+                          ? "Starting"
+                          : (coordSnapshot?.phase ?? undefined),
+                      phaseDetail: coordSnapshot?.phaseDetail ?? undefined,
+                      extraBottomClearance:
+                        Boolean(coordSnapshot?.pendingPermit) ||
+                        (coordSnapshot?.todos.length ?? 0) > 0 ||
+                        (props.voiceState !== undefined && props.voiceState !== "off"),
+                      speakingMessageId: props.speakingMessageId,
+                      onSelectSubagent: (id) =>
+                        ProjectWorkspacePageMessage.SelectedThread({ conversationId: id }),
+                      onEditPrompt: (text) =>
+                        ProjectWorkspacePageMessage.EditedCoordinatorPrompt({ text }),
+                      onRetryPrompt: (prompt) =>
+                        ProjectWorkspacePageMessage.PickedSuggestion({
+                          prompt,
+                          messageCount: coordBaseMessages.length,
+                          coordinatorConversationId: coordSessionId
+                        }),
+                      onToggleSpeak: ({ messageId, text }) =>
+                        ProjectWorkspacePageMessage.ClickedSpeakMessage({ messageId, text })
+                    }),
+
+                // Clean floating Chat Composer Dock (zero thread-pill clutter, zero plan cards)
+                h.div
+                  .attrs({
+                    "data-slot": "composer-dock",
+                    "data-testid": "project-coordinator-composer"
+                  })
+                  .children(
+                    renderTodosPanel(h, coordSnapshot?.todos ?? []),
+
+                    coordSnapshot?.pendingPermit
+                      ? ApprovalCard(h, {
+                          key: `coord-permit-${coordSnapshot.pendingPermit.ticket}`,
+                          props: {
+                            sessionId: coordSessionId,
+                            permit: coordSnapshot.pendingPermit
+                          }
+                        })
+                      : null,
+
+                    h.div
+                      .attrs({ "data-slot": "composer-form" })
+                      .class("w-full px-3.5 pt-0 pb-1.5 sm:px-6 sm:pb-2")
+                      .children(
+                        !model.outboxOnline || coordOutboxItems.length > 0
+                          ? h.div.class("mb-2 w-full").children(
+                              OfflineOutboxIndicator(h, {
                                 online: model.outboxOnline,
                                 syncing: model.outboxSyncing,
-                                items: projectOutboxItems,
-                                testId: "triage-offline-outbox-indicator",
+                                items: coordOutboxItems,
+                                testId: "coordinator-offline-outbox-indicator",
                                 onSyncNow: ProjectWorkspacePageMessage.ClickedSyncOutbox(),
                                 onRetryItem: (id) =>
                                   ProjectWorkspacePageMessage.ClickedRetryOutboxItem({ id }),
                                 onDiscardItem: (id) =>
                                   ProjectWorkspacePageMessage.ClickedDiscardOutboxItem({ id })
                               })
-                            : null,
-
-                          Input(h, {
-                            value: model.advancedThreadSearch,
-                            placeholder: "Search threads…",
-                            size: "xs",
-                            variant: "outline",
-                            clearable: true,
-                            startAdornment: Icon(h, { name: "search", size: 14 }),
-                            ariaLabel: "Search threads",
-                            testId: "advanced-thread-search-input",
-                            onInput: (value) =>
-                              ProjectWorkspacePageMessage.UpdatedAdvancedThreadSearch({ value }),
-                            onClear: ProjectWorkspacePageMessage.UpdatedAdvancedThreadSearch({
-                              value: ""
-                            })
-                          }),
-
-                          // Active threads section
-                          h.div.class("flex flex-col gap-1.5").children(
-                            h.div.class("flex items-center justify-between").children(
-                              Button(h, {
-                                color: "secondary",
-                                variant: "ghost",
-                                size: "2xs",
-                                className: "!px-1 text-tertiary hover:text-primary",
-                                onClick: ProjectWorkspacePageMessage.ToggledAdvancedActiveGroup(),
-                                children: [
-                                  h.span(`Active · ${filteredActive.length}`),
-                                  Icon(h, {
-                                    name: model.advancedActiveCollapsed
-                                      ? "chevron-right"
-                                      : "chevron-down",
-                                    size: 14
-                                  })
-                                ]
-                              })
+                            )
+                          : null,
+                        OAComposer(h, {
+                          key: `project-oa-composer-${project.id}`,
+                          props: {
+                            models: buildComposerModelOptions(resolvedProviderAccounts).map((m) =>
+                              isCanonicalAgentQModelId(m.id)
+                                ? { ...m, disabled: false }
+                                : { ...m, disabled: true }
                             ),
-                            !model.advancedActiveCollapsed
-                              ? filteredActive.length === 0
-                                ? h.div
-                                    .class("rounded-xl border border-subtle bg-surface-elevated/30 px-3 py-3 oa-text-12 text-tertiary")
-                                    .children(
-                                      query.length > 0
-                                        ? "No threads match your search."
-                                        : "No active threads yet. Click + to spin up parallel work."
-                                    )
-                                : h.div.class("flex flex-col gap-1.5").children(
-                                    ...filteredActive.map((t) => {
-                                      const dotClass =
-                                        t.triageState === "waiting_on_user" ||
-                                        t.triageState === "ready_for_review"
-                                          ? "bg-warning"
-                                          : t.triageState === "working"
-                                            ? "bg-info"
-                                            : "bg-success"
-                                      const statusColor =
-                                        t.triageState === "waiting_on_user" ||
-                                        t.triageState === "ready_for_review"
-                                          ? "text-warning"
-                                          : t.triageState === "working"
-                                            ? "text-secondary"
-                                            : "text-tertiary"
-                                      const statusLabel =
-                                        t.triageState === "waiting_on_user"
-                                          ? "Needs input"
-                                          : t.triageState === "ready_for_review"
-                                            ? "Needs review"
-                                            : t.triageState === "working"
-                                              ? t.progressTotal > 0
-                                                ? `Working · ${t.progressDone}/${t.progressTotal}`
-                                                : "Working"
-                                              : "Ready"
-                                      const subtitle =
-                                        t.blockedQuestion?.trim() ||
-                                        t.triageSummary?.trim() ||
-                                        t.branchName
-                                      return h.div
-                                        .key(t.conversationId)
-                                        .attrs({
-                                          "data-testid": `advanced-thread-card-${t.conversationId}`
-                                        })
-                                        .class(
-                                          "rounded-xl border border-subtle bg-surface-elevated/40 hover:border-default px-3 py-2.5 transition-colors"
-                                        )
-                                        .children(
-                                          h.div.class("flex items-center justify-between gap-2 min-w-0").children(
-                                            h.div.class("flex min-w-0 flex-1 items-center gap-2 overflow-hidden").children(
-                                              h.span.class(`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass}`),
-                                              Button(h, {
-                                                color: "secondary",
-                                                variant: "ghost",
-                                                size: "2xs",
-                                                className:
-                                                  "!h-auto !p-0 min-w-0 max-w-full !justify-start text-left oa-text-13 font-medium text-primary",
-                                                onClick: ProjectWorkspacePageMessage.SelectedThread({
-                                                  conversationId: t.conversationId
-                                                }),
-                                                children: h.span
-                                                  .class("block truncate")
-                                                  .children(t.title)
-                                              })
-                                            ),
-                                            h.span
-                                              .class(`oa-text-12 shrink-0 whitespace-nowrap tabular-nums ${statusColor}`)
-                                              .children(statusLabel)
-                                          ),
-                                          h.div
-                                            .class("mt-1 pl-3.5 oa-text-12 truncate text-tertiary")
-                                            .children(subtitle)
-                                        )
-                                    })
-                                  )
-                              : null
-                          ),
-
-                          // Artifacts thumbnail strip
-                          workspace.libraryItems.length > 0
-                            ? h.div.class("flex flex-col gap-2 pt-1").children(
-                                Button(h, {
-                                  color: "secondary",
-                                  variant: "ghost",
-                                  size: "2xs",
-                                  className: "!w-fit !px-1 text-tertiary hover:text-primary",
-                                  onClick:
-                                    ProjectWorkspacePageMessage.ToggledAdvancedArtifactsGroup(),
-                                  children: [
-                                    h.span(`Artifacts · ${workspace.libraryItems.length}`),
-                                    Icon(h, {
-                                      name: model.advancedArtifactsCollapsed
-                                        ? "chevron-right"
-                                        : "chevron-down",
-                                      size: 14
-                                    })
-                                  ]
-                                }),
-                                !model.advancedArtifactsCollapsed
-                                  ? h.div.class("grid grid-cols-3 gap-1.5").children(
-                                      ...workspace.libraryItems.slice(0, 3).map((item) =>
-                                        Button(h, {
-                                          key: `adv-art-${item.id}`,
-                                          color: "secondary",
-                                          variant: "outline",
-                                          size: "sm",
-                                          className:
-                                            "!h-auto !flex-col !items-start !gap-1.5 !p-2 rounded-lg !border-subtle !bg-surface-elevated/50 hover:!border-default",
-                                          onClick: ProjectWorkspacePageMessage.OpenedArtifact({
-                                            itemId: item.id
-                                          }),
-                                          children: [
-                                            h.div
-                                              .class(
-                                                "flex h-10 w-full flex-col justify-center gap-1 rounded bg-[var(--oa-frame-bg)] p-1.5 border border-subtle"
-                                              )
-                                              .children(
-                                                h.div.class("h-1 w-8 rounded-full bg-secondary/40"),
-                                                h.div.class("h-1 w-11 rounded-full bg-secondary/20"),
-                                                h.div.class("h-1 w-6 rounded-full bg-secondary/25")
-                                              ),
-                                            h.span
-                                              .class("w-full truncate text-left text-xs text-secondary")
-                                              .children(item.title)
-                                          ]
-                                        })
-                                      )
-                                    )
-                                  : null
-                              )
-                            : null,
-
-                          // Collapsible Resolved footer
-                          h.div.class("mt-auto border-t border-subtle pt-2.5").children(
-                            h.div.class("flex items-center justify-between gap-2").children(
-                              Button(h, {
-                                color: "secondary",
-                                variant: "ghost",
-                                size: "2xs",
-                                className: "!px-1 text-tertiary hover:text-primary",
-                                onClick: ProjectWorkspacePageMessage.ToggledAdvancedResolvedGroup(),
-                                children: [
-                                  h.span(`Resolved · ${filteredResolved.length}`),
-                                  Icon(h, {
-                                    name: model.advancedResolvedExpanded
-                                      ? "chevron-down"
-                                      : "chevron-right",
-                                    size: 14
-                                  })
-                                ]
+                            providerAccounts: [...resolvedProviderAccounts],
+                            providerAccountId: effectiveCoordProviderAccountId,
+                            model: CANONICAL_AGENT_Q_MODEL_ID,
+                            effort: effectiveCoordEffort,
+                            runtimeMode: effectiveCoordRuntimeMode,
+                            placeholder: "Ask anything",
+                            controlSize: "sm",
+                            showContextStrip: false,
+                            running: coordRunning,
+                            submitting: model.sendingCoordinator,
+                            autoFocus: !isMobile,
+                            ariaLabel: "Message project",
+                            textareaTestId: "coordinator-composer-input",
+                            sendAriaLabel: "Send",
+                            stopAriaLabel: "Stop",
+                            sendTestId: "coordinator-send-btn",
+                            stopTestId: "coordinator-stop-btn",
+                            envTestId: "coordinator-env-btn",
+                            environmentLabel: coordEnvLabel,
+                            ...(coordBranchLabel !== undefined ? { branchLabel: coordBranchLabel } : {}),
+                            voiceState: props.voiceState,
+                            voiceDuplexActive: props.voiceDuplexActive,
+                            voiceLevel: props.voiceLevel,
+                            voicePartial: props.voicePartial,
+                            voiceError: props.voiceError,
+                            allowMultiModel: false,
+                            testId: "prompt-input-group"
+                          },
+                          onEmit: {
+                            Submitted: ({
+                              prompt,
+                              attachments,
+                              providerAccountId,
+                              harness,
+                              effort,
+                              runtimeMode
+                            }) =>
+                              ProjectWorkspacePageMessage.SubmittedCoordinatorPrompt({
+                                prompt,
+                                attachments: [...attachments],
+                                model: CANONICAL_AGENT_Q_MODEL_ID,
+                                ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+                                ...(harness !== undefined ? { harness } : {}),
+                                effort,
+                                runtimeMode,
+                                messageCount: coordBaseMessages.length,
+                                coordinatorConversationId: coordSessionId,
+                                activeTurn: coordSnapshot?.activeTurn ?? 0,
+                                running: coordRunning
                               }),
-                              filteredResolved.length > 0
-                                ? h.span
-                                    .class("oa-text-12 truncate text-tertiary")
-                                    .children(filteredResolved[0]!.title)
-                                : null
-                            ),
-                            model.advancedResolvedExpanded && filteredResolved.length > 0
-                              ? h.div.class("mt-2 flex flex-col gap-1").children(
-                                  ...filteredResolved.map((r) =>
-                                    Button(h, {
-                                      key: `adv-res-${r.conversationId}`,
+                            SubmittedMultiModel: () => undefined,
+                            RequestedTargetHandoff: () => undefined,
+                            Stopped: () =>
+                              ProjectWorkspacePageMessage.ClickedStopCoordinator({
+                                coordinatorConversationId: coordSessionId
+                              }),
+                            ChangedDraft: () => undefined,
+                            ChangedModel: ({ model: m, providerAccountId, harness }) =>
+                              ProjectWorkspacePageMessage.PickedCoordinatorModel({
+                                model: m,
+                                ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+                                ...(harness !== undefined ? { harness } : {})
+                              }),
+                            ChangedEffort: ({ effort }) =>
+                              ProjectWorkspacePageMessage.PickedCoordinatorEffort({ effort }),
+                            ChangedRuntimeMode: ({ mode }) =>
+                              ProjectWorkspacePageMessage.PickedCoordinatorRuntimeMode({ mode }),
+                            ChangedDispatchMode: () => undefined,
+                            RequestedSendQueuedNow: () => undefined,
+                            RequestedRemoveQueued: () => undefined,
+                            SavedQueuedEdit: () => undefined,
+                            ExecutedSlashCommand: () => undefined,
+                            UpdatedStashEntries: () => undefined,
+                            RequestedOpenEnvironments: () =>
+                              ProjectWorkspacePageMessage.RequestedOpenSettings(),
+                            RequestedIngestUrl: () => undefined,
+                            ToggledDictation: () => ProjectWorkspacePageMessage.ClickedDictation(),
+                            ToggledLiveVoice: () => ProjectWorkspacePageMessage.ClickedLiveVoice(),
+                            StoppedVoice: () => ProjectWorkspacePageMessage.ClickedStopVoice()
+                          }
+                        })
+                      )
+                  )
+              )
+          : null,
+
+        // RIGHT PANE: Darklit 3-Tab Panel (`Threads [N]` | `Context` | `Scheduled`)
+        props.overviewOpen
+          ? h.aside
+              .attrs({ "data-testid": "project-overview-pane" })
+              .class(
+                model.overviewExpanded || isMobile
+                  ? "oa-proj-pane min-w-0 flex-1 overflow-x-hidden"
+                  : "oa-proj-pane min-w-0 w-full max-w-[28rem] shrink-0 overflow-x-hidden lg:w-[26rem]"
+              )
+              .children(
+                ProjectPaneHeader(h, {
+                  activeTab: model.overviewTab,
+                  waitingCount,
+                  searchOpen: model.threadSearchOpen,
+                  expanded: model.overviewExpanded,
+                  isMobile,
+                  onSelectTab: (tab) => ProjectWorkspacePageMessage.SelectedOverviewTab({ tab }),
+                  onNewThread: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
+                  onToggleSearch: ProjectWorkspacePageMessage.ToggledThreadSearch(),
+                  onToggleExpand: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
+                  onClose: ProjectWorkspacePageMessage.ClickedCloseOverview()
+                }),
+
+                selectedThread !== null && model.overviewTab === "threads"
+                  ? ProjectThreadDetail(h, {
+                      key: `thread-detail-${selectedThread.conversationId}`,
+                      props: {
+                        projectId: project.id,
+                        defaultRepoSlug,
+                        hasRepos,
+                        thread: selectedThread,
+                        model: project.threadModel ?? project.defaultModel ?? props.defaultModel,
+                        effort: project.threadEffort ?? props.defaultEffort,
+                        providerAccounts: [...resolvedProviderAccounts],
+                        desktopHosts: [...resolvedDesktopHosts]
+                      },
+                      onEmit: {
+                        RequestedBack: () => ProjectWorkspacePageMessage.ClearedSelectedThread(),
+                        RequestedOpenSession: ({ conversationId }) =>
+                          ProjectWorkspacePageMessage.RequestedOpenSession({ conversationId }),
+                        ChangedWorkspace: () => ProjectWorkspacePageMessage.RefreshedWorkspace()
+                      }
+                    })
+                  : model.overviewTab === "threads"
+                    ? h.div.class("oa-proj-pane-body").children(
+                        model.threadSearchOpen
+                          ? Input(h, {
+                              value: model.threadSearchQuery,
+                              placeholder: "Search threads…",
+                              size: "xs",
+                              variant: "outline",
+                              clearable: true,
+                              startAdornment: Icon(h, { name: "search", size: 14 }),
+                              ariaLabel: "Search threads",
+                              testId: "project-threads-search-input",
+                              onInput: (value) =>
+                                ProjectWorkspacePageMessage.UpdatedThreadSearch({ value }),
+                              onClear: ProjectWorkspacePageMessage.UpdatedThreadSearch({
+                                value: ""
+                              })
+                            })
+                          : null,
+
+                        ProjectThreadsPanel(h, {
+                          key: `project-threads-${project.id}`,
+                          props: {
+                            threads: [...effectiveThreads],
+                            libraryItems: [...workspace.libraryItems],
+                            selectedThreadId: model.selectedThreadId,
+                            searchQuery: model.threadSearchQuery
+                          },
+                          onEmit: {
+                            SelectedThread: ({ conversationId }) =>
+                              ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
+                            SelectedArtifact: ({ itemId }) =>
+                              ProjectWorkspacePageMessage.OpenedArtifact({ itemId })
+                          }
+                        })
+                      )
+                    : model.overviewTab === "context"
+                      ? h.div
+                          .attrs({ "data-testid": "project-context-tab" })
+                          .class("oa-proj-pane-body px-3.5")
+                          .children(
+                            // Instructions & Memory
+                            h.div.class("flex flex-col gap-2").children(
+                              h.div.class("flex items-center justify-between gap-2").children(
+                                h.span
+                                  .class("text-xs font-medium text-secondary")
+                                  .children("Instructions & Memory"),
+                                !model.editingMemory
+                                  ? Button(h, {
                                       color: "secondary",
                                       variant: "ghost",
                                       size: "2xs",
-                                      className:
-                                        "!w-full !justify-between rounded-lg border border-subtle bg-surface-elevated/30 px-2.5 py-1.5",
-                                      onClick: ProjectWorkspacePageMessage.SelectedThread({
-                                        conversationId: r.conversationId
+                                      attrs: { "data-testid": "context-edit-memory-btn" },
+                                      onClick: ProjectWorkspacePageMessage.StartedEditMemory({
+                                        initial: contextDoc
+                                      }),
+                                      children: "Edit"
+                                    })
+                                  : null
+                              ),
+                              model.editingMemory
+                                ? h.div.class("flex flex-col gap-2").children(
+                                    Textarea(h, {
+                                      value: model.memoryDraft,
+                                      placeholder: "Add shared project instructions or notes…",
+                                      rows: 6,
+                                      size: "sm",
+                                      attrs: {
+                                        "aria-label": "Project context",
+                                        "data-testid": "context-memory-textarea"
+                                      },
+                                      onInput: (value) =>
+                                        ProjectWorkspacePageMessage.UpdatedMemoryDraft({ value })
+                                    }),
+                                    h.div.class("flex justify-end gap-1.5").children(
+                                      Button(h, {
+                                        color: "secondary",
+                                        variant: "ghost",
+                                        size: "2xs",
+                                        onClick: ProjectWorkspacePageMessage.CancelledEditMemory(),
+                                        children: "Cancel"
+                                      }),
+                                      Button(h, {
+                                        color: "primary",
+                                        variant: "solid",
+                                        size: "2xs",
+                                        loading: model.savingMemory,
+                                        attrs: { "data-testid": "context-save-memory-btn" },
+                                        onClick: ProjectWorkspacePageMessage.SavedMemoryDraft(),
+                                        children: "Save"
+                                      })
+                                    )
+                                  )
+                                : contextDoc.length > 0
+                                  ? h.div
+                                      .class("rounded-lg border border-subtle bg-surface-tertiary p-3 text-xs")
+                                      .children(MarkdownView(h, { content: contextDoc }))
+                                  : h.p
+                                      .class("text-xs text-tertiary")
+                                      .children("No project instructions yet.")
+                            ),
+
+                            // Scoped Connectors (Google Drive, etc.)
+                            ScopedConnectorsHost(h, {
+                              key: `project-scoped-connectors-${project.id}`,
+                              props: {
+                                scope: "project",
+                                scopeId: project.id,
+                                scopeLabel: project.name,
+                                returnTo: `/projects/${encodeURIComponent(project.id)}`
+                              }
+                            }),
+
+                            // Repositories (when linked)
+                            hasRepos
+                              ? h.div.class("flex flex-col gap-1.5").children(
+                                  h.span
+                                    .class("text-xs font-medium text-secondary")
+                                    .children("Repositories"),
+                                  ...project.repos.map((r) =>
+                                    h.div
+                                      .key(r.slug)
+                                      .class("flex items-center gap-2 text-xs text-primary")
+                                      .children(
+                                        Icon(h, { name: "git-branch", size: 14 }),
+                                        h.span(r.slug)
+                                      )
+                                  )
+                                )
+                              : null,
+
+                            // Project Docs / Artifacts (if any)
+                            workspace.libraryItems.length > 0
+                              ? h.div.class("flex flex-col gap-1.5").children(
+                                  h.span
+                                    .class("text-xs font-medium text-secondary")
+                                    .children(`Files (${workspace.libraryItems.length})`),
+                                  ...workspace.libraryItems.map((item) =>
+                                    Button(h, {
+                                      key: item.id,
+                                      color: "secondary",
+                                      variant: "ghost",
+                                      size: "xs",
+                                      className: "w-full justify-start",
+                                      attrs: { "data-testid": `open-artifact-btn-${item.id}` },
+                                      onClick: ProjectWorkspacePageMessage.OpenedArtifact({
+                                        itemId: item.id
                                       }),
                                       children: [
-                                        h.span
-                                          .class("truncate oa-text-12 text-secondary")
-                                          .children(r.title),
-                                        h.span
-                                          .class("oa-text-11 shrink-0 text-tertiary")
-                                          .children("Resolved")
+                                        Icon(h, { name: "file-text", size: 14 }),
+                                        h.span.class("truncate").children(item.title)
                                       ]
                                     })
                                   )
                                 )
                               : null
                           )
-                        )
-                      : // Context tab
-                        renderContextRows(h, {
-                          environment: activeEnvObj?.name ?? "Default Sandbox",
-                          repos: project.repos.length > 0
-                            ? project.repos.map((r) => r.slug).join(", ")
-                            : project.githubRepo || "None",
-                          openPulls: openPrs.length,
-                          instructions: project.instructions?.trim() ?? ""
-                        })
-                )
-            })()
-          : props.overviewOpen
-          ? h.aside
-            .attrs({ "data-testid": "project-overview-pane" })
-            .class(
-              model.overviewExpanded || isMobile
-                ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden overflow-x-hidden bg-surface-secondary"
-                : "flex min-h-0 min-w-0 w-full max-w-[30rem] shrink-0 flex-col overflow-hidden overflow-x-hidden bg-surface-secondary lg:w-[28rem]"
-            )
-            .children(
-              h.div.class("flex min-w-0 items-center justify-between gap-2 border-b border-subtle px-3.5").children(
-                PanelHeader(h, {
-                  ...(attentionCount > 0
-                    ? { ring: { state: "semantic" as const, tone: "warn" as const, decorative: false, label: "Needs you" } }
-                    : { icon: "layers" as const }),
-                  title: "Overview",
-                  className: "min-w-0 flex-1",
-                  testId: "project-overview-header"
-                }),
-                h.div.class("flex shrink-0 items-center gap-1").children(
-                  // Project settings is in the page header's menu, so this one shows only when it has more.
-                  !isWebExtendedWorkspaceUiEnabled() ? null : MoreMenu(h, {
-                    key: "overview-more",
-                    label: "More",
-                    align: "end",
-                    testId: "overview-more",
-                    items: [
-                      { value: "connectors", label: "Connectors", testId: "tab-connectors" },
-                      { value: "settings", label: "Settings", testId: "overview-settings-btn" }
-                    ],
-                    onPick: (action) =>
-                      action === "connectors"
-                        ? ProjectWorkspacePageMessage.SelectedOverviewTab({ tab: "connectors" })
-                        : action === "settings"
-                        ? ProjectWorkspacePageMessage.RequestedOpenSettings()
-                        : undefined
-                  }),
-                  isMobile
-                    ? renderMobileOverviewCloseBtn()
-                    : Button(h, {
-                        color: "secondary",
-                        variant: "ghost",
-                        size: "2xs",
-                        attrs: {
-                          "data-testid": "overview-expand-btn",
-                          title: model.overviewExpanded ? "Restore split view" : "Expand Overview"
-                        },
-                        onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
-                        children: model.overviewExpanded ? "Split" : "Expand"
-                      })
-                )
-              ),
+                      : // Scheduled tab
+                        h.div
+                          .attrs({ "data-testid": "project-scheduled-tab" })
+                          .class("oa-proj-pane-body px-3.5")
+                          .children(
+                            h.div.class("flex items-center justify-between gap-2").children(
+                              h.span
+                                .class("text-xs font-medium text-secondary")
+                                .children("Scheduled tasks"),
+                              Button(h, {
+                                color: "secondary",
+                                variant: "outline",
+                                size: "2xs",
+                                attrs: { "data-testid": "scheduled-new-btn" },
+                                onClick: ProjectWorkspacePageMessage.ToggledNewRoutineForm(),
+                                children: model.newRoutineOpen ? "Close" : "+ New"
+                              })
+                            ),
 
-              selectedThread !== null && model.overviewTab === "threads"
-                ? ProjectThreadDetail(h, {
-                  key: `thread-detail-${selectedThread.conversationId}`,
-                  props: {
-                    projectId: project.id,
-                    defaultRepoSlug,
-                    thread: selectedThread,
-                    model: project.threadModel ?? project.defaultModel ?? props.defaultModel,
-                    effort: project.threadEffort ?? props.defaultEffort,
-                    providerAccounts: [...resolvedProviderAccounts],
-                    desktopHosts: [...resolvedDesktopHosts]
-                  },
-                  onEmit: {
-                    RequestedBack: () => ProjectWorkspacePageMessage.ClearedSelectedThread(),
-                    RequestedOpenSession: ({ conversationId }) =>
-                      ProjectWorkspacePageMessage.RequestedOpenSession({ conversationId }),
-                    ChangedWorkspace: () => ProjectWorkspacePageMessage.RefreshedWorkspace()
-                  }
-                })
-                : isWebExtendedWorkspaceUiEnabled() && model.overviewTab === "connectors"
-                ? h.div
-                  .attrs({ "data-testid": "tabpanel-connectors" })
-                  .class("flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden px-3.5")
-                  .children(
-                    PanelHeader(h, {
-                      icon: "plug",
-                      title: "Connectors",
-                      level: 3,
-                      onClose: ProjectWorkspacePageMessage.SelectedOverviewTab({ tab: "threads" }),
-                      closeLabel: "Close connectors"
-                    }),
-                    h.div.class("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pb-4 pt-1").children(
-                      connectorsPanel()
-                    )
-                  )
-                : h.div.class("flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden overflow-x-hidden px-3 pt-2").children(
-                  Tabs(h, {
-                    key: `overview-tabs-${project.id}`,
-                    value: isWebExtendedWorkspaceUiEnabled() ? model.overviewTab : "threads",
-                    size: "xs",
-                    testId: "project-overview-tabs",
-                    className: "flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden",
-                    // One tab needs no tab strip.
-                    listClassName: isWebExtendedWorkspaceUiEnabled() ? "min-w-0 max-w-full overflow-x-auto" : "hidden",
-                    panelClassName: "flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-y-auto overflow-x-hidden pb-4 pt-3",
-                    onSelect: (tab) =>
-                      ProjectWorkspacePageMessage.SelectedOverviewTab({ tab: toOverviewTab(tab) }),
-                    tabs: [
-                      {
-                        value: "threads",
-                        label: "Threads",
-                        panel: () =>
-                          h.div.class("flex min-w-0 w-full flex-col gap-3").children(
-                            !model.outboxOnline || projectOutboxItems.length > 0
-                              ? OfflineOutboxIndicator(h, {
-                                online: model.outboxOnline,
-                                syncing: model.outboxSyncing,
-                                items: projectOutboxItems,
-                                testId: "triage-offline-outbox-indicator",
-                                onSyncNow: ProjectWorkspacePageMessage.ClickedSyncOutbox(),
-                                onRetryItem: (id) =>
-                                  ProjectWorkspacePageMessage.ClickedRetryOutboxItem({ id }),
-                                onDiscardItem: (id) =>
-                                  ProjectWorkspacePageMessage.ClickedDiscardOutboxItem({ id })
-                              })
-                              : null,
-                            ProjectInteractionsHost(h, {
-                              key: `project-interactions-host-${project.id}`,
-                              props: {
-                                projectId: project.id,
-                                refresh: model.interactionsRefreshNonce,
-                                defaultTargetConversationId: coordSessionId
-                              },
-                              onEmit: {
-                                RequestedOpenSession: ({ conversationId }) =>
-                                  ProjectWorkspacePageMessage.RequestedOpenSession({ conversationId }),
-                                ChangedInteractions: ({ notice }) =>
-                                  ProjectWorkspacePageMessage.NotifiedInteractionsChanged({ notice }),
-                                InteractionError: ({ message }) =>
-                                  ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
-                              }
-                            }),
-                            ProjectWorkGraphHost(h, {
-                              key: `project-work-graph-host-${project.id}`,
-                              props: {
-                                projectId: project.id,
-                                refresh: model.interactionsRefreshNonce
-                              },
-                              onEmit: {
-                                ChangedWorkGraph: ({ notice }) =>
-                                  ProjectWorkspacePageMessage.NotifiedInteractionsChanged({ notice }),
-                                WorkGraphError: ({ message }) =>
-                                  ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
-                              }
-                            }),
-                            ProjectSurfaceCanvasHost(h, {
-                              key: `project-surface-canvas-host-${project.id}`,
-                              props: {
-                                projectId: project.id,
-                                libraryItems: workspace.libraryItems,
-                                refresh: model.interactionsRefreshNonce
-                              },
-                              onEmit: {
-                                ChangedSurface: ({ notice }) =>
-                                  ProjectWorkspacePageMessage.NotifiedInteractionsChanged({ notice }),
-                                SurfaceError: ({ message }) =>
-                                  ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
-                              }
-                            }),
-                            // The threads themselves are in the sidebar. Only what waits on a person is here.
-                            openWorkflowQuestions.length > 0
-                              ? renderWaitingWorkflowQuestionsSection(h, {
-                                  questions: openWorkflowQuestions,
-                                  busyQuestionKey: model.busyWorkflowQuestionKey,
-                                  onInspectTab: ProjectWorkspacePageMessage.ClickedViewWorkflowsTab(),
-                                  onAnswerChoice: ({ runId, stepName, choice }) =>
-                                    ProjectWorkspacePageMessage.AnsweredWorkflowQuestion({
-                                      runId,
-                                      stepName,
-                                      choice
-                                    })
-                                })
-                              : null
-                          )
-                      },
-                      ...(isWebExtendedWorkspaceUiEnabled()
-                        ? [
-                      {
-                        value: "prs",
-                        label: "Pulls",
-                        panel: () => {
-                          const selectedPr = model.selectedPrId
-                            ? (workspace.pullRequests.find((p) => p.id === model.selectedPrId) ?? null)
-                            : null
-                          if (selectedPr) {
-                            const detail =
-                              AsyncResult.isSuccess(prDetailRes) && prDetailRes.value.detail !== null
-                                ? prDetailRes.value.detail
-                                : synthPullRequestDetail(selectedPr)
-                            const activeGuide =
-                              model.prGuideOverride ??
-                              (AsyncResult.isSuccess(prGuideRes) ? prGuideRes.value : null)
-                            const detailWarning =
-                              AsyncResult.isSuccess(prDetailRes) ? (prDetailRes.value.warning ?? null) : null
-                            return PullRequestReviewPane(h, {
-                              key: `pr-review-pane-${selectedPr.id}`,
-                              props: {
-                                detail,
-                                reviewGuide: activeGuide,
-                                loadingGuide: model.prGuideGenerating,
-                                submitting: model.prActionBusy,
-                                error: detailWarning
-                              },
-                              onEmit: {
-                                RequestedBack: () => ProjectWorkspacePageMessage.ClearedSelectedPr(),
-                                RequestedWorkOnPr: () =>
-                                  ProjectWorkspacePageMessage.RequestedWorkOnPr({ prId: selectedPr.id }),
-                                RequestedMergePr: () =>
-                                  ProjectWorkspacePageMessage.ClickedMergePr({ prId: selectedPr.id }),
-                                SubmittedComment: ({ body }) =>
-                                  ProjectWorkspacePageMessage.SubmittedPrComment({ prId: selectedPr.id, body }),
-                                SubmittedReview: ({ verdict, body, comments }) =>
-                                  ProjectWorkspacePageMessage.SubmittedPrReview({
-                                    prId: selectedPr.id,
-                                    verdict,
-                                    body,
-                                    comments: [...comments]
-                                  }),
-                                RepliedReviewThread: ({ threadId, body }) =>
-                                  ProjectWorkspacePageMessage.RepliedPrThread({
-                                    prId: selectedPr.id,
-                                    threadId,
-                                    body
-                                  }),
-                                ToggledResolveThread: ({ threadId, resolved }) =>
-                                  ProjectWorkspacePageMessage.ToggledResolvePrThread({
-                                    prId: selectedPr.id,
-                                    threadId,
-                                    resolved
-                                  }),
-                                UpdatedReviewers: ({ add, remove }) =>
-                                  ProjectWorkspacePageMessage.UpdatedPrReviewers({
-                                    prId: selectedPr.id,
-                                    add: [...add],
-                                    remove: [...remove]
-                                  }),
-                                UpdatedLabels: ({ labels }) =>
-                                  ProjectWorkspacePageMessage.UpdatedPrLabels({
-                                    prId: selectedPr.id,
-                                    labels: [...labels]
-                                  }),
-                                RequestedGenerateGuide: ({ providerAccountId, provider, model: gModel, instructions }) =>
-                                  ProjectWorkspacePageMessage.RequestedGeneratePrGuide({
-                                    prId: selectedPr.id,
-                                    ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-                                    ...(provider !== undefined ? { provider } : {}),
-                                    ...(gModel !== undefined ? { model: gModel } : {}),
-                                    ...(instructions !== undefined ? { instructions } : {})
-                                  }),
-                                AskedAboutGuideStop: ({ stopTitle, question }) =>
-                                  ProjectWorkspacePageMessage.PickedSuggestion({
-                                    prompt: `Review question for PR #${selectedPr.prNumber} (${stopTitle}): ${question}`
-                                  })
-                              }
-                            })
-                          }
-                          return h.div.class("flex min-w-0 w-full flex-col gap-3").children(
-                            h.div.class("flex items-center justify-end gap-2").children(
-                              h.div.class("flex items-center gap-1.5").children(
-                                openPrs.length > 0
-                                  ? Button(h, {
-                                    color: "secondary",
-                                    variant: "outline",
-                                    size: "2xs",
-                                    attrs: { "data-testid": "overview-sync-prs-btn" },
-                                    onClick: ProjectWorkspacePageMessage.ClickedSyncPrs(),
-                                    children: [Icon(h, { name: "refresh", size: 14 }), h.span("Sync")]
-                                  })
-                                  : null,
-                                Button(h, {
-                                  color: "secondary",
-                                  variant: "outline",
-                                  size: "2xs",
-                                  attrs: { "data-testid": "overview-track-pr-btn" },
-                                  onClick: ProjectWorkspacePageMessage.ToggledNewPrForm(),
-                                  children: [Icon(h, { name: "plus", size: 14 }), h.span("Track")]
-                                })
-                              )
-                            ),
-                            workspace.pullRequests.length === 0
-                              ? EmptyMessage(h, { icon: "git-diff", title: "No pulls" })
-                              : renderPullRows(h, workspace.pullRequests, model.inspectedPrId)
-                          )
-                        }
-                      },
-                      {
-                        value: "issues",
-                        label: "Issues",
-                        panel: () => {
-                          const issuesData = AsyncResult.isSuccess(issuesListRes)
-                            ? issuesListRes.value
-                            : { items: [], nextCursor: null, trackers: [] }
-                          const selectedIssue =
-                            model.selectedIssueRef !== null && AsyncResult.isSuccess(issueDetailRes)
-                              ? issueDetailRes.value.issue
-                              : null
-                          return IssuesInboxPane(h, {
-                            key: `issues-inbox-${project.id}`,
-                            props: {
-                              issues: [...issuesData.items],
-                              trackers: [...issuesData.trackers],
-                              selectedIssue,
-                              loading: AsyncResult.isInitial(issuesListRes),
-                              busy: model.issueActionBusy,
-                              defaultScope: defaultRepoSlug,
-                              availableThreads: workspace.threads.map((t) => ({
-                                conversationId: t.conversationId,
-                                title: t.title
-                              }))
-                            },
-                            onEmit: {
-                              ChangedFilters: ({ tracker, state, query }) =>
-                                ProjectWorkspacePageMessage.ChangedIssueFilters({ tracker, state, query }),
-                              RequestedRefresh: () => ProjectWorkspacePageMessage.RefreshedIssues(),
-                              SelectedIssue: ({ tracker, scope, key }) =>
-                                ProjectWorkspacePageMessage.SelectedIssueItem({ tracker, scope, key }),
-                              ClearedSelectedIssue: () => ProjectWorkspacePageMessage.ClearedSelectedIssue(),
-                              SubmittedCreateIssue: ({ tracker, scope, title, body, labels }) =>
-                                ProjectWorkspacePageMessage.SubmittedCreateIssue({
-                                  tracker,
-                                  scope,
-                                  title,
-                                  body,
-                                  labels: [...labels]
-                                }),
-                              SubmittedIssueComment: ({ tracker, scope, key, body, audience }) =>
-                                ProjectWorkspacePageMessage.SubmittedIssueComment({
-                                  tracker,
-                                  scope,
-                                  key,
-                                  body,
-                                  audience
-                                }),
-                              RequestedTransitionIssue: ({ tracker, scope, key, state }) =>
-                                ProjectWorkspacePageMessage.RequestedTransitionIssue({
-                                  tracker,
-                                  scope,
-                                  key,
-                                  state
-                                }),
-                              RequestedWorkOnIssue: ({ tracker, scope, key, displayKey, title, url, body }) =>
-                                ProjectWorkspacePageMessage.RequestedWorkOnIssue({
-                                  tracker,
-                                  scope,
-                                  key,
-                                  displayKey,
-                                  title,
-                                  url,
-                                  body
-                                }),
-                              RequestedLinkThread: ({
-                                tracker,
-                                scope,
-                                key,
-                                displayKey,
-                                issueTitle,
-                                issueUrl,
-                                conversationId,
-                                unlink
-                              }) =>
-                                ProjectWorkspacePageMessage.RequestedLinkIssueThread({
-                                  tracker,
-                                  scope,
-                                  key,
-                                  displayKey,
-                                  issueTitle,
-                                  issueUrl,
-                                  conversationId,
-                                  unlink
-                                }),
-                              RequestedOpenThread: ({ conversationId }) =>
-                                ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
-                              RequestedOpenPullRequest: ({ number }) => {
-                                const found = workspace.pullRequests.find((p) => p.prNumber === number)
-                                return found
-                                  ? ProjectWorkspacePageMessage.SelectedPrForReview({ prId: found.id })
-                                  : undefined
-                              }
-                            }
-                          })
-                        }
-                      },
-                      {
-                        value: "library",
-                        label: "Library",
-                        panel: () =>
-                          h.div.class("flex min-w-0 w-full flex-col gap-3").children(
-                            h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-                              SegmentedControl(h, {
-                                key: "library-filter-seg",
-                                value: model.libraryFilter,
-                                size: "sm",
-                                ariaLabel: "Filter library items",
-                                options: [
-                                  { value: "all", label: "All" },
-                                  { value: "upload", label: "Uploads" },
-                                  { value: "artifact", label: "Artifacts" }
-                                ],
-                                onChange: (value) =>
-                                  ProjectWorkspacePageMessage.PickedLibraryFilter({ value })
-                              }),
-                              h.div.class("flex items-center gap-1.5").children(
-                                LibraryFilePicker(h, {
-                                  label: "Upload",
-                                  size: "2xs",
-                                  testId: "library-upload-btn",
-                                  onFileSelected: (selected) =>
-                                    ProjectWorkspacePageMessage.SelectedLibraryFileUpload({
-                                      fileName: selected.name,
-                                      mimeType: selected.mimeType,
-                                      file: selected.file
-                                    })
-                                }),
-                                Button(h, {
-                                  color: "secondary",
-                                  variant: "outline",
-                                  size: "2xs",
-                                  attrs: { "data-testid": "library-add-btn" },
-                                  onClick: ProjectWorkspacePageMessage.ToggledNewLibForm(),
-                                  children: [Icon(h, { name: "plus", size: 14 }), h.span("Add")]
-                                })
-                              )
-                            ),
-                            model.newLibOpen
-                              ? h.div.class("flex flex-col gap-2").children(
-                                SegmentedControl(h, {
-                                  key: "new-lib-kind-seg",
-                                  value: model.newLibKind,
-                                  size: "sm",
-                                  ariaLabel: "Library item kind",
-                                  options: [
-                                    { value: "artifact", label: "Artifact" },
-                                    { value: "upload", label: "Upload / Doc" }
-                                  ],
-                                  onChange: (value) =>
-                                    ProjectWorkspacePageMessage.PickedNewLibKind({ value })
-                                }),
-                                Input(h, {
-                                  value: model.newLibTitle,
-                                  placeholder: "Document or artifact title (e.g. Architecture Plan.md)",
-                                  size: "sm",
-                                  ariaLabel: "Library item title",
-                                  testId: "library-title-input",
-                                  onInput: (value) =>
-                                    ProjectWorkspacePageMessage.UpdatedNewLibTitle({ value })
-                                }),
-                                Textarea(h, {
-                                  value: model.newLibContent,
-                                  placeholder: "Markdown content, specification, or notes…",
-                                  rows: 4,
-                                  size: "sm",
-                                  attrs: { "aria-label": "Library content", "data-testid": "library-content-input" },
-                                  onInput: (value) =>
-                                    ProjectWorkspacePageMessage.UpdatedNewLibContent({ value })
-                                }),
-                                h.div.class("flex justify-end gap-1.5").children(
-                                  Button(h, {
-                                    color: "secondary",
-                                    variant: "ghost",
-                                    size: "xs",
-                                    onClick: ProjectWorkspacePageMessage.ToggledNewLibForm(),
-                                    children: "Cancel"
-                                  }),
-                                  Button(h, {
-                                    color: "primary",
-                                    variant: "solid",
-                                    size: "xs",
-                                    attrs: { "data-testid": "library-save-btn" },
-                                    onClick: ProjectWorkspacePageMessage.SubmittedNewLibItem(),
-                                    children: "Save to Library"
-                                  })
-                                )
-                              )
-                              : null,
-                            filteredLibrary.length === 0
-                              ? EmptyMessage(h, {
-                                icon: "file-text",
-                                title: "Library is empty",
-                                description:
-                                  "Upload specs or collect markdown artifacts shared across project threads."
-                              })
-                              : renderLibraryRows(h, filteredLibrary)
-                          )
-                      },
-                      {
-                        value: "routines",
-                        label: "Workflows",
-                        panel: () =>
-                          h.div.class("flex min-w-0 w-full flex-col gap-4").children(
-                            h.div.class("flex flex-col gap-2").children(
-                              h.div.class("flex items-center justify-between gap-2").children(
-                                h.span.class("text-xs font-medium text-primary").children("Runs"),
-                                workflowsSnapshot.openQuestions.length > 0
-                                  ? h.span.class("flex items-center gap-1.5 text-xs text-secondary").children(
-                                    RingGlyph(h, { state: "semantic", tone: "warn", size: 12, label: "Needs you" }),
-                                    String(workflowsSnapshot.openQuestions.length)
-                                  )
-                                  : null
-                              ),
-                              WorkflowRunsPanel(h, {
-                                key: `project-workflows-panel-${project.id}`,
-                                props: {
-                                  snapshot: workflowsSnapshot,
-                                  busyRunId: model.busyWorkflowRunId,
-                                  busyQuestionKey: model.busyWorkflowQuestionKey
-                                },
-                                onEmit: {
-                                  AnsweredQuestion: ({ runId, stepName, choice, reason }) =>
-                                    ProjectWorkspacePageMessage.AnsweredWorkflowQuestion({
-                                      runId,
-                                      stepName,
-                                      choice,
-                                      ...(reason !== undefined ? { reason } : {})
-                                    }),
-                                  RequestedResumeRun: ({ runId }) =>
-                                    ProjectWorkspacePageMessage.RequestedResumeWorkflowRun({ runId }),
-                                  RequestedCancelRun: ({ runId }) =>
-                                    ProjectWorkspacePageMessage.RequestedCancelWorkflowRun({ runId }),
-                                  RequestedStartRun: ({ workflowId }) =>
-                                    ProjectWorkspacePageMessage.RequestedStartWorkflowRun({ workflowId }),
-                                  RequestedOpenThread: ({ threadId }) =>
-                                    ProjectWorkspacePageMessage.SelectedThread({
-                                      conversationId: threadId
-                                    })
-                                }
-                              })
-                            ),
-                            h.div.class("flex flex-col gap-3 border-t border-subtle pt-3").children(
-                              h.div.class("flex items-center justify-between gap-2").children(
-                                h.span.class("text-xs text-secondary").children(
-                                  "Scheduled autonomous runs"
-                                ),
-                                Button(h, {
-                                  color: "secondary",
-                                  variant: "outline",
-                                  size: "2xs",
-                                  attrs: { "data-testid": "routine-new-btn" },
-                                  onClick: ProjectWorkspacePageMessage.ToggledNewRoutineForm(),
-                                  children: [Icon(h, { name: "plus", size: 14 }), h.span("New Routine")]
-                                })
-                              ),
                             model.newRoutineOpen
-                              ? h.div.class("flex flex-col gap-2").children(
-                                Input(h, {
-                                  value: model.newRoutineName,
-                                  placeholder: "Routine name",
-                                  size: "sm",
-                                  ariaLabel: "Routine name",
-                                  testId: "routine-name-input",
-                                  onInput: (value) =>
-                                    ProjectWorkspacePageMessage.UpdatedNewRoutineName({ value })
-                                }),
-                                Input(h, {
-                                  value: model.newRoutineSchedule,
-                                  placeholder: "Schedule",
-                                  size: "sm",
-                                  ariaLabel: "Routine schedule",
-                                  testId: "routine-schedule-input",
-                                  onInput: (value) =>
-                                    ProjectWorkspacePageMessage.UpdatedNewRoutineSchedule({ value })
-                                }),
-                                Textarea(h, {
-                                  value: model.newRoutinePrompt,
-                                  placeholder: "What should this routine run each time?",
-                                  rows: 3,
-                                  size: "sm",
-                                  attrs: { "aria-label": "Routine prompt", "data-testid": "routine-prompt-input" },
-                                  onInput: (value) =>
-                                    ProjectWorkspacePageMessage.UpdatedNewRoutinePrompt({ value })
-                                }),
-                                h.div.class("flex justify-end gap-1.5").children(
-                                  Button(h, {
-                                    color: "secondary",
-                                    variant: "ghost",
-                                    size: "xs",
-                                    onClick: ProjectWorkspacePageMessage.ToggledNewRoutineForm(),
-                                    children: "Cancel"
-                                  }),
-                                  Button(h, {
-                                    color: "primary",
-                                    variant: "solid",
-                                    size: "xs",
-                                    attrs: { "data-testid": "routine-save-btn" },
-                                    onClick: ProjectWorkspacePageMessage.SubmittedNewRoutine(),
-                                    children: "Create Routine"
-                                  })
-                                )
-                              )
+                              ? h.div
+                                  .class("flex flex-col gap-2 rounded-lg border border-subtle bg-surface-tertiary p-3")
+                                  .children(
+                                    Input(h, {
+                                      value: model.newRoutineName,
+                                      placeholder: "Task name",
+                                      size: "xs",
+                                      ariaLabel: "Scheduled task name",
+                                      onInput: (value) =>
+                                        ProjectWorkspacePageMessage.UpdatedNewRoutineName({ value })
+                                    }),
+                                    Input(h, {
+                                      value: model.newRoutineSchedule,
+                                      placeholder: "Every weekday at 9am",
+                                      size: "xs",
+                                      ariaLabel: "Schedule",
+                                      onInput: (value) =>
+                                        ProjectWorkspacePageMessage.UpdatedNewRoutineSchedule({
+                                          value
+                                        })
+                                    }),
+                                    Textarea(h, {
+                                      value: model.newRoutinePrompt,
+                                      placeholder: "What should run on this schedule?",
+                                      rows: 3,
+                                      size: "sm",
+                                      attrs: { "aria-label": "Scheduled prompt" },
+                                      onInput: (value) =>
+                                        ProjectWorkspacePageMessage.UpdatedNewRoutinePrompt({
+                                          value
+                                        })
+                                    }),
+                                    h.div.class("flex justify-end").children(
+                                      Button(h, {
+                                        color: "primary",
+                                        variant: "solid",
+                                        size: "2xs",
+                                        onClick: ProjectWorkspacePageMessage.SubmittedNewRoutine(),
+                                        children: "Create"
+                                      })
+                                    )
+                                  )
                               : null,
+
                             workspace.routines.length === 0
-                              ? EmptyMessage(h, {
-                                icon: "clock",
-                                title: "No routines configured",
-                                description:
-                                  "Create a routine here or ask the coordinator (e.g. \"Every morning at 9am triage Sentry errors\")."
-                              })
-                              : renderRoutineRows(h, workspace.routines, model.inspectedRoutineId)
-                            )
+                              ? h.p
+                                  .class("py-6 text-center text-xs text-tertiary")
+                                  .children("No scheduled tasks yet.")
+                              : h.div.class("flex flex-col gap-2").children(
+                                  ...workspace.routines.map((r) =>
+                                    h.div
+                                      .key(r.id)
+                                      .attrs({ "data-testid": `routine-card-${r.id}` })
+                                      .class("flex flex-col gap-2 rounded-lg border border-subtle bg-surface-tertiary p-3")
+                                      .children(
+                                        h.div.class("flex items-center justify-between gap-2").children(
+                                          h.div.class("min-w-0 flex-1").children(
+                                            h.div
+                                              .class("truncate text-xs font-medium text-primary")
+                                              .children(r.name),
+                                            h.div
+                                              .class("text-xs text-tertiary")
+                                              .children(r.scheduleLabel)
+                                          ),
+                                          Switch(h, {
+                                            checked: r.enabled,
+                                            label: r.enabled ? "On" : "Off",
+                                            onCheckedChange: (enabled) =>
+                                              ProjectWorkspacePageMessage.ClickedToggleRoutine({
+                                                routineId: r.id,
+                                                enabled
+                                              })
+                                          })
+                                        ),
+                                        h.div.class("flex items-center gap-1.5").children(
+                                          Button(h, {
+                                            color: "secondary",
+                                            variant: "outline",
+                                            size: "2xs",
+                                            attrs: { "data-testid": `routine-run-btn-${r.id}` },
+                                            onClick: ProjectWorkspacePageMessage.ClickedRunRoutine({
+                                              routineId: r.id
+                                            }),
+                                            children: "Run now"
+                                          }),
+                                          Button(h, {
+                                            color: "danger",
+                                            variant: "ghost",
+                                            size: "2xs",
+                                            onClick: ProjectWorkspacePageMessage.ClickedDeleteRoutine({
+                                              routineId: r.id
+                                            }),
+                                            children: "Delete"
+                                          })
+                                        )
+                                      )
+                                  )
+                                )
                           )
-                      }
-                        ]
-                        : [])
-                    ]
-                  })
-                )
-            )
+              )
           : null,
 
-        // Rich Interactive Split-Pane Artifact Viewer (Markdown + McpAppFrame HTML/SVG + Image + Download)
-        selectedArtifact !== null
-          ? ProjectArtifactViewer(h, {
-            key: `artifact-viewer-${selectedArtifact.id}`,
-            props: {
-              projectId: project.id,
-              item: selectedArtifact
-            },
-            onEmit: {
-              RequestedClose: () => ProjectWorkspacePageMessage.ClosedArtifact(),
-              RequestedOpenSourceThread: ({ conversationId }) =>
-                ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
-              SubmittedComment: ({ itemId, text }) =>
-                ProjectWorkspacePageMessage.SubmittedViewerComment({ itemId, text }),
-              RequestedMcpAppMessage: ({ text }) =>
-                ProjectWorkspacePageMessage.PickedSuggestion({
-                  prompt: text,
-                  messageCount: coordBaseMessages.length,
-                  coordinatorConversationId: coordSessionId
-                })
-            }
-          })
-          : null,
-
-        // 5-Tab Project Settings Modal
+        // Slim Project Settings Modal
         ProjectSettingsModal(h, {
           key: `project-settings-${project.id}`,
           props: {
@@ -3196,8 +1472,8 @@ export const ProjectWorkspacePage = Html.component({
             cachedRepos: [...props.cachedRepos]
           },
           onEmit: {
-            RequestedClose: () => ProjectWorkspacePageMessage.ClosedSettings(),
-            ChangedProject: () => ProjectWorkspacePageMessage.RefreshedWorkspace(),
+            Closed: () => ProjectWorkspacePageMessage.ClosedSettings(),
+            SavedWorkspace: () => ProjectWorkspacePageMessage.RefreshedWorkspace(),
             DeletedProject: () => ProjectWorkspacePageMessage.DeletedProject()
           }
         })

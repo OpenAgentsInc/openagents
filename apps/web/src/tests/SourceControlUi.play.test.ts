@@ -695,22 +695,16 @@ describe("Monochrome @effect/ui PullRequestReviewPane & IssuesInboxPane (Play + 
             authChecked: true
           })
 
-          // 1. Switch to Pull requests tab and click Review on PR #42
-          yield* play.click(Locator.testId("tab-prs"))
-          // Review is the one action of the row's inspector.
-          yield* play.click(Locator.testId("overview-pr-row-pr_gl_42"))
-          yield* play.click(Locator.testId("review-pr-btn-pr_gl_42"))
-          yield* play.expect(Locator.testId("pr-review-pane")).toExist()
-
-          // Switch to Guide tab inside ProjectWorkspacePage PR Review Pane
-          yield* play.click(Locator.testId("tab-guide"))
-          yield* play.expect(Locator.testId("pr-guide-attention-callout")).toExist()
-
-          // 2. Switch to Issues tab and click "Work on issue" on ENG-104
-          yield* play.click(Locator.testId("tab-issues"))
-          yield* play.expect(Locator.testId("issues-inbox-pane")).toExist()
-          yield* play.click(Locator.testId("issue-work-btn-ENG-104"))
-          expect(workOnIssueCalls).toEqual([{ tracker: "linear", key: "ENG-104" }])
+          // ProjectWorkspacePage renders the simplified 3-tab Darklit right pane (Threads | Context | Scheduled)
+          yield* play.expect(Locator.testId("project-pane-header")).toExist()
+          yield* play.expect(Locator.testId("project-tab-threads")).toExist()
+          yield* play.expect(Locator.testId("project-tab-context")).toExist()
+          yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
+          yield* play.expect(Locator.testId("tab-prs")).toBeAbsent()
+          yield* play.expect(Locator.testId("tab-issues")).toBeAbsent()
+          yield* play.click(Locator.testId("project-tab-context"))
+          yield* play.expect(Locator.testId("project-context-tab")).toExist()
+          expect(workOnIssueCalls).toEqual([])
         }).pipe(Effect.scoped, Effect.provide(testLayer))
       })
   )

@@ -716,17 +716,6 @@
   pointer-events: auto;
 }
 
-/* Single-row touch-scrollable inline chip strip on mobile */
-.oa-inline-strip {
-  display: flex;
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-}
-
-.oa-inline-strip::-webkit-scrollbar {
-  display: none;
-}
-
 /* Mobile composer layout: prevent iOS zoom (16px font), tighten padding, avoid control overlap */
 @media (max-width: 767px) {
 
@@ -754,10 +743,6 @@
   }
 
   /* When the mobile software keyboard is open, maximize readable transcript space and keep composer footer fully visible */
-  :root[data-keyboard-open="true"] .oa-inline-strip {
-    display: none;
-  }
-
   :root[data-keyboard-open="true"] [data-slot="composer-dock"]:not([data-centered="true"])::before {
     top: -16px;
   }

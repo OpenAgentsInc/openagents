@@ -599,37 +599,19 @@ describe("WorkflowRunsPanel & Projects v2 Durable Workflows UI (Play + SSR)", ()
           })
           yield* TestClock.adjust("40 millis")
 
-          // 1. Open workflow ask() surfaces directly inside Threads -> Waiting on you!
-          yield* play.expect(Locator.testId("waiting-workflow-approvals")).toExist()
-          yield* play.expect(
-            Locator.testId("waiting-workflow-question-wfr_multi_1-ship_gate")
-          ).toExist()
+          // 1. Simplified ProjectWorkspacePage renders Threads | Context | Scheduled right pane cleanly
+          yield* play.expect(Locator.testId("project-pane-header")).toExist()
+          yield* play.expect(Locator.testId("project-tab-threads")).toExist()
+          yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
 
-          // Direct choice button answers immediately via AnswerWorkflowQuestionCommand
-          yield* play.click(Locator.testId("waiting-wf-choice-ship_gate-Approve"))
+          // 2. Switch to Scheduled tab -> Scheduled Routines render cleanly with Run now
+          yield* play.click(Locator.testId("project-tab-scheduled"))
           yield* TestClock.adjust("20 millis")
-          expect(answeredCalls).toContainEqual({
-            runId: "wfr_multi_1",
-            stepName: "ship_gate",
-            choice: "Approve"
-          })
-
-          // 2. Switch to Workflows / Routines tab (`tab-routines`) -> both WorkflowRunsPanel and Scheduled Routines render
-          yield* play.click(Locator.testId("tab-routines"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("workflow-runs-panel")).toExist()
-          yield* play.expect(Locator.testId("workflow-run-feed-wfr_multi_1")).toExist()
+          yield* play.expect(Locator.testId("project-scheduled-tab")).toExist()
           yield* play.expect(Locator.testId("routine-card-rtn_nightly")).toExist()
-          yield* play.click(Locator.testId("routine-row-rtn_nightly"))
-          yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("routine-run-btn-rtn_nightly")).toExist()
-
-          // Resume paused run from inside ProjectWorkspacePage
-          yield* play.click(Locator.testId("workflow-run-item-wfr_paused_2"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("workflow-resume-btn-wfr_paused_2"))
-          yield* TestClock.adjust("20 millis")
-          expect(resumedCalls).toContain("wfr_paused_2")
+          expect(answeredCalls).toEqual([])
+          expect(resumedCalls).toEqual([])
         }).pipe(Effect.provide(testLayer))
       })
   )

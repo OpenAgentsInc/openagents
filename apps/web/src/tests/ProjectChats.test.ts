@@ -8,12 +8,11 @@ import { createRequire } from "node:module"
 import { assert, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import { Component, UiSchema } from "effect/ui"
+import { UiSchema } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
 import { Story } from "effect/ui/testing"
 import {
   CoordinatorMessageAck,
-  FocusComposerCommand,
   SendCoordinatorMessageCommand
 } from "../client/commands/SessionCommands.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
@@ -204,6 +203,18 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
       assert.strictEqual(
         stripInternalCoordinatorPreamble("[OpenAgents Project Coordinator — Note] standalone text"),
         "[OpenAgents Project Coordinator — Note] standalone text"
+      )
+      assert.strictEqual(
+        stripInternalCoordinatorPreamble("[Message received from coordinator]\nfind the tech requests doc"),
+        "find the tech requests doc"
+      )
+      assert.strictEqual(
+        stripInternalCoordinatorPreamble("[Answer from project overview]\nUse Option A"),
+        "Use Option A"
+      )
+      assert.strictEqual(
+        stripInternalCoordinatorPreamble("[Plan first before modifying files]\nRefactor routing"),
+        "Refactor routing"
       )
     })
 
@@ -904,11 +915,10 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
 
         const s = yield* Story.make(ProjectWorkspacePage, baseProps)
         s.keepPending("workspace")
-        s.keepPending("mcpState")
-        s.keepPending("workflows")
+        s.keepPending("coordinatorSession")
         s.keepPending("providerAccounts")
         s.keepPending("desktopHosts")
-        assert.isNull(s.model.coordinatorNotice)
+        assert.isNull(s.model.error)
 
         s.send(
           ProjectWorkspacePageMessage.SettledCoordinatorMessage({
@@ -927,48 +937,10 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
           })
         )
         s.keepPending("workspace")
-        assert.isNull(s.model.coordinatorNotice)
-
-        s.send(
-          ProjectWorkspacePageMessage.SettledCoordinatorMessage({
-            result: {
-              _tag: "Handled",
-              response: {
-                action: "replied_coordinator",
-                coordinatorConversationId: "coord_proj_ux",
-                summary: "Coordinator turn started.",
-                spawnedThreadIds: [],
-                routedThreadId: null,
-                routineId: null,
-                mergedPrIds: []
-              }
-            }
-          })
-        )
-        s.keepPending("workspace")
-        assert.isNull(s.model.coordinatorNotice)
-
-        s.send(
-          ProjectWorkspacePageMessage.SettledCoordinatorMessage({
-            result: {
-              _tag: "Handled",
-              response: {
-                action: "updated_memory",
-                coordinatorConversationId: "coord_proj_ux",
-                summary: "Updated MEMORY.md with your note.",
-                spawnedThreadIds: [],
-                routedThreadId: null,
-                routineId: null,
-                mergedPrIds: []
-              }
-            }
-          })
-        )
-        s.keepPending("workspace")
-        assert.strictEqual(
-          s.model.coordinatorNotice,
-          "Updated MEMORY.md with your note."
-        )
+        s.keepPending("providerAccounts")
+        s.keepPending("desktopHosts")
+        assert.isNull(s.model.error)
+        assert.strictEqual(s.model.sendingCoordinator, false)
       }))
 
     it.effect("renderMessageRow strips legacy Coordinator preambles and ProjectWorkspacePage sets optimistic pendingCoordinatorPrompt immediately on submit", () =>
@@ -985,8 +957,7 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
         const coordId = "83cdb3a8-39cd-4d14-a22c-297011bdcb96"
         const s = yield* Story.make(ProjectWorkspacePage, baseProps)
         s.keepPending("workspace")
-        s.keepPending("mcpState")
-        s.keepPending("workflows")
+        s.keepPending("coordinatorSession")
         s.keepPending("providerAccounts")
         s.keepPending("desktopHosts")
         assert.isNull(s.model.pendingCoordinatorPrompt)
@@ -1008,12 +979,11 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
         assert.deepStrictEqual(s.model.pendingCoordinatorPrompt, {
           sessionId: coordId,
           text: "tell me about the tinygrad comparisons",
-          minCount: 0
+          minCount: 1
         })
         assert.strictEqual(s.model.sendingCoordinator, true)
 
         // Failed submit settles the command and clears optimistic pendingCoordinatorPrompt cleanly
-        s.resolve(FocusComposerCommand, Component.noop)
         s.resolve(
           SendCoordinatorMessageCommand,
           CoordinatorMessageAck.Failed({ message: "Network offline" })

@@ -74,6 +74,8 @@ export const renderTranscript = <Msg>(
     readonly onMcpAppToolCall?: ((payload: McpAppToolCallPayload) => Msg) | undefined
     readonly onMcpAppMessage?: ((payload: McpAppMessagePayload) => Msg) | undefined
     readonly onMcpAppOpenLink?: ((payload: McpAppOpenLinkPayload) => Msg) | undefined
+    readonly onSelectSubagent?: ((id: string) => Msg) | undefined
+    readonly onStopSubagent?: ((id: string) => Msg) | undefined
   }
 ) => {
   const keys = messages.map((m) => m.id)
@@ -195,7 +197,9 @@ export const renderTranscript = <Msg>(
                     onMcpElicitationDecision: options?.onMcpElicitationDecision,
                     onMcpAppToolCall: options?.onMcpAppToolCall,
                     onMcpAppMessage: options?.onMcpAppMessage,
-                    onMcpAppOpenLink: options?.onMcpAppOpenLink
+                    onMcpAppOpenLink: options?.onMcpAppOpenLink,
+                    onSelectSubagent: options?.onSelectSubagent,
+                    onStopSubagent: options?.onStopSubagent
                   })
                 )
               })

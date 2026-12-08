@@ -12,6 +12,9 @@ export const MAX_CHAT_SEARCH_HITS = 20
 
 const COORDINATOR_PREAMBLE_HEADER = "[OpenAgents Project Coordinator"
 
+const LEGACY_BRACKET_PREFIX_RE =
+  /^(?:\[(?:Message received from coordinator|Answer from project overview|Plan first before modifying files)\][ \t]*\r?\n)+/i
+
 export interface ChatEventLike {
   readonly eventId?: number | undefined
   readonly turn?: string | undefined
@@ -74,25 +77,37 @@ export interface ChatSearchHit {
 
 /**
  * Strips legacy internal `[OpenAgents Project Coordinator — ...]\n...\n\nUser message: `
- * preambles (including `[Coordinator Mode: Scope First (Read-Only)]` blocks) from
+ * preambles (including `[Coordinator Mode: Scope First (Read-Only)]` blocks) AND legacy
+ * single-line coordinator routing wrappers (`[Message received from coordinator]`,
+ * `[Answer from project overview]`, `[Plan first before modifying files]`) from
  * historical user turns so chat transcripts, UI bubbles, and cross-chat reads show
  * only the user's actual message.
  */
 export const stripInternalCoordinatorPreamble = (text: string): string => {
   if (typeof text !== "string" || text.length === 0) return ""
-  const trimmedStart = text.trimStart()
-  if (!trimmedStart.startsWith(COORDINATOR_PREAMBLE_HEADER)) {
-    return text
+  let current = text
+  for (let pass = 0; pass < 4; pass++) {
+    const trimmedStart = current.trimStart()
+    if (trimmedStart.startsWith(COORDINATOR_PREAMBLE_HEADER)) {
+      const doubleNewlineMarker = /\r?\n\r?\nUser message:[ \t]?/.exec(trimmedStart)
+      if (doubleNewlineMarker && doubleNewlineMarker.index >= 0) {
+        current = trimmedStart.slice(doubleNewlineMarker.index + doubleNewlineMarker[0].length)
+        continue
+      }
+      const singleNewlineMarker = /\r?\nUser message:[ \t]?/.exec(trimmedStart)
+      if (singleNewlineMarker && singleNewlineMarker.index >= 0) {
+        current = trimmedStart.slice(singleNewlineMarker.index + singleNewlineMarker[0].length)
+        continue
+      }
+    }
+    const prefixMatch = LEGACY_BRACKET_PREFIX_RE.exec(trimmedStart)
+    if (prefixMatch) {
+      current = trimmedStart.slice(prefixMatch[0].length)
+      continue
+    }
+    break
   }
-  const doubleNewlineMarker = /\r?\n\r?\nUser message:[ \t]?/.exec(trimmedStart)
-  if (doubleNewlineMarker && doubleNewlineMarker.index >= 0) {
-    return trimmedStart.slice(doubleNewlineMarker.index + doubleNewlineMarker[0].length)
-  }
-  const singleNewlineMarker = /\r?\nUser message:[ \t]?/.exec(trimmedStart)
-  if (singleNewlineMarker && singleNewlineMarker.index >= 0) {
-    return trimmedStart.slice(singleNewlineMarker.index + singleNewlineMarker[0].length)
-  }
-  return text
+  return current
 }
 
 export const clampChatListLimit = (

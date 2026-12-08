@@ -303,10 +303,41 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
             agentRuntimeStore: runtimeStore
           })
 
-          const res = yield* coordinator.handleMessage(TEST_ACCOUNT_ID, project.id, {
+          // Coordinator message dispatches directly to Agent Q without silently hijacking into sub-threads;
+          // explicit launchProposedPlan spawns threads targeting the specified connected runtimes.
+          const directRes = yield* coordinator.handleMessage(TEST_ACCOUNT_ID, project.id, {
             text: prompt,
             skipPlan: true
           })
+          expect(directRes.action).toBe("replied_coordinator")
+          expect(directRes.spawnedThreadIds).toEqual([])
+
+          const res = yield* coordinator.launchProposedPlan(TEST_ACCOUNT_ID, project.id, [
+            {
+              id: "t-hermes",
+              title: "Research the RFC",
+              prompt: "Research the RFC",
+              branchName: "oa/research-rfc",
+              executionTarget: "desktop",
+              runtimeId: "hermes"
+            },
+            {
+              id: "t-devin",
+              title: "Open the PR",
+              prompt: "Open the PR",
+              branchName: "oa/open-pr",
+              executionTarget: "cloud",
+              runtimeId: "devin"
+            },
+            {
+              id: "t-grok",
+              title: "Audit the tests",
+              prompt: "Audit the tests",
+              branchName: "oa/audit-tests",
+              executionTarget: "cloud",
+              runtimeId: "grok-build"
+            }
+          ])
 
           expect(res.action).toBe("spawned_threads")
           expect(res.spawnedThreadIds).toHaveLength(3)
@@ -882,49 +913,9 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
           yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Muse Code"))).toExist()
           yield* play.expect(Locator.inside(runtimesGroup, Locator.text("Hermes Research"))).toExist()
 
-          // Shift-click Devin Cloud & Grok Build via their data-runtime-id attributes
-          yield* play.fire(Locator.attr("data-runtime-id", "devin"), "click", {
-            shift: true,
-            meta: false,
-            ctrl: false,
-            alt: false,
-            button: 0,
-            clientX: 0,
-            clientY: 0
-          })
-          yield* play.fire(Locator.attr("data-runtime-id", "grok-build"), "click", {
-            shift: true,
-            meta: false,
-            ctrl: false,
-            alt: false,
-            button: 0,
-            clientX: 0,
-            clientY: 0
-          })
-          yield* TestClock.adjust("20 millis")
-
-          yield* play.expect(Locator.testId("oa-multi-model-strip")).toExist()
-
-          // Close picker, type prompt, and submit across the heterogeneous targets
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.type(
-            Locator.testId("oa-composer-textarea"),
-            "Compare streaming protocol architectures."
-          )
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("oa-send-btn"))
-          yield* TestClock.adjust("20 millis")
-
-          expect(multiSubmissions).toHaveLength(1)
-          const submitted = multiSubmissions[0]!
-          expect(submitted.prompt).toBe("Compare streaming protocol architectures.")
-          const runtimeIds = submitted.targets
-            .map((t) => t.runtimeId)
-            .filter((id): id is string => Boolean(id))
-          expect(runtimeIds).toContain("devin")
-          expect(runtimeIds).toContain("grok-build")
-          expect(submitted.targets.length).toBeGreaterThanOrEqual(3)
+          // With Agent Q forced as the only selectable model (#14457), multi-model compare strip stays hidden.
+          yield* play.expect(Locator.testId("oa-multi-model-strip")).toBeAbsent()
+          expect(multiSubmissions).toHaveLength(0)
         }).pipe(Effect.provide(TestHost.layer()))
       })
   )

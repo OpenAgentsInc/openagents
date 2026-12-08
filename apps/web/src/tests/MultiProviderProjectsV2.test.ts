@@ -520,40 +520,40 @@ describe("Multi-Provider Projects v2 Coordinator, Confect Schema & Shared Contex
           })
           yield* wsStore.toggleConnector(acct, project.id, "linear", { enabled: true })
 
-          // 4. Ask Coordinator to fan out across Codex (Cloud), Gemini (Local Mac), and Claude (BYOK)
-          const planResp = yield* coordinator.handleMessage(acct, project.id, {
-            text: "have Codex refactor the backend in the cloud, Gemini audit the UI locally on my Mac, and Claude write the spec"
-          })
-          expect(planResp.action).toBe("replied_coordinator")
-          assert.isDefined(planResp.proposedPlan)
-          const proposed = planResp.proposedPlan!
-          expect(proposed.tasks).toHaveLength(3)
-
-          const codexTask = proposed.tasks.find((t) => /codex/i.test(t.prompt))
-          const geminiTask = proposed.tasks.find((t) => /gemini/i.test(t.prompt))
-          const claudeTask = proposed.tasks.find((t) => /claude/i.test(t.prompt))
-          assert.isDefined(codexTask)
-          assert.isDefined(geminiTask)
-          assert.isDefined(claudeTask)
-
-          expect(codexTask.providerAccountId).toBe(openaiAcc.providerAccountId)
-          expect(codexTask.harness).toBe("codex-app-server")
-          expect(codexTask.executionTarget).toBe("cloud")
-
-          expect(geminiTask.providerAccountId).toBe(googleAcc.providerAccountId)
-          expect(geminiTask.harness).toBe("gemini-acp")
-          expect(geminiTask.executionTarget).toBe("desktop")
-          expect(geminiTask.desktopHostId).toBe("host_mac_studio")
-
-          expect(claudeTask.providerAccountId).toBe(claudeAcc.providerAccountId)
-          expect(claudeTask.harness).toBe("claude-code")
-
-          // 5. Approve & launch all 3 threads concurrently from the single Coordinator plan
-          const launchResp = yield* coordinator.launchProposedPlan(
-            acct,
-            project.id,
-            proposed.tasks
-          )
+          // 4. Launch 3 concurrent multi-provider threads explicitly via launchProposedPlan
+          const launchResp = yield* coordinator.launchProposedPlan(acct, project.id, [
+            {
+              id: "task_codex",
+              title: "Refactor backend",
+              prompt: "have Codex refactor the backend in the cloud",
+              branchName: "oa/refactor-backend",
+              executionTarget: "cloud",
+              providerAccountId: openaiAcc.providerAccountId,
+              harness: "codex-app-server",
+              effort: "medium"
+            },
+            {
+              id: "task_gemini",
+              title: "Audit UI locally",
+              prompt: "Gemini audit the UI locally on my Mac",
+              branchName: "oa/audit-ui-locally",
+              executionTarget: "desktop",
+              desktopHostId: "host_mac_studio",
+              providerAccountId: googleAcc.providerAccountId,
+              harness: "gemini-acp",
+              effort: "medium"
+            },
+            {
+              id: "task_claude",
+              title: "Write spec",
+              prompt: "Claude write the spec",
+              branchName: "oa/write-spec",
+              executionTarget: "cloud",
+              providerAccountId: claudeAcc.providerAccountId,
+              harness: "claude-code",
+              effort: "medium"
+            }
+          ])
           expect(launchResp.action).toBe("spawned_threads")
           expect(launchResp.spawnedThreadIds).toHaveLength(3)
 
@@ -646,16 +646,21 @@ describe("Multi-Provider Projects v2 Coordinator, Confect Schema & Shared Contex
           })
 
           const countBeforeOffline = capturedDispatches.length
-          const blockedResp = yield* coordinator.handleMessage(acctOffline, offlineProject.id, {
-            text: "have Claude write the offline guard spec"
-          })
-          expect(blockedResp.action).toBe("replied_coordinator")
-          assert.isDefined(blockedResp.proposedPlan)
-          expect(blockedResp.spawnedThreadIds).toHaveLength(0)
+          const blockedSpawn = yield* coordinator
+            .spawnAndStartThread(acctOffline, offlineProject.id, {
+              title: "Offline guard spec",
+              prompt: "have Claude write the offline guard spec",
+              providerAccountId: localOnlyAcc.providerAccountId,
+              harness: "claude-code",
+              executionTarget: "cloud"
+            })
+            .pipe(Effect.result)
+          expect(blockedSpawn._tag).toBe("Failure")
+          if (blockedSpawn._tag === "Failure") {
+            expect(blockedSpawn.failure.status).toBe(409)
+            expect(blockedSpawn.failure.message).toMatch(/local-only|workstation/i)
+          }
           expect(capturedDispatches.length).toBe(countBeforeOffline)
-          expect(blockedResp.summary).toMatch(/local-only|workstation/i)
-          expect(blockedResp.proposedPlan?.tasks[0]?.executionTarget).toBe("desktop")
-          expect(blockedResp.proposedPlan?.tasks[0]?.executionWarning).toMatch(/local-only|offline/i)
 
           // Direct SessionHub cloud turn with a local_only account MUST fail cleanly (HTTP 400)
           const directCloudRes = yield* hub

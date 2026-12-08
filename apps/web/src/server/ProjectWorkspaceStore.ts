@@ -458,7 +458,7 @@ const mapThreadDoc = (
   projectId: doc.projectId ?? project.id,
   teamId: doc.teamId ?? project.teamId,
   title: doc.title || "Untitled thread",
-  branchName: doc.branchName ?? `oa/${slugifyBranch(doc.title || doc.externalId)}`,
+  branchName: doc.branchName ?? (project.repos.length > 0 || project.githubRepo.trim().length > 0 ? `oa/${slugifyBranch(doc.title || doc.externalId)}` : ""),
   executionTarget: doc.executionTarget ?? "cloud",
   desktopHostId: doc.desktopHostId ?? null,
   triageState: doc.triageState ?? "idle",
@@ -743,10 +743,7 @@ export class ProjectWorkspaceStore extends Context.Service<
             input.externalId && input.externalId.trim().length > 0
               ? input.externalId.trim()
               : randomUUID()
-          const branchName =
-            input.branchName && input.branchName.trim().length > 0
-              ? input.branchName.trim()
-              : `oa/${slugifyBranch(title)}`
+          const branchName = input.branchName !== undefined ? input.branchName.trim() : (project.repos.length > 0 || project.githubRepo.trim().length > 0 ? `oa/${slugifyBranch(title)}` : "")
           const resolvedProviderAccountId =
             input.providerAccountId?.trim() || project.threadProviderAccountId || null
           const resolvedHarness: ProviderHarness | undefined =
@@ -1272,7 +1269,7 @@ export class ProjectWorkspaceStore extends Context.Service<
                 projectId: doc.projectId ?? projectId,
                 teamId: doc.teamId ?? null,
                 title: doc.title,
-                branchName: doc.branchName ?? `oa/${slugifyBranch(doc.title)}`,
+                branchName: doc.branchName ?? "",
                 executionTarget: doc.executionTarget ?? "cloud",
                 desktopHostId: doc.desktopHostId ?? null,
                 triageState: doc.triageState ?? "working",
@@ -1340,7 +1337,7 @@ export class ProjectWorkspaceStore extends Context.Service<
                   projectId: doc.projectId ?? projectId,
                   teamId: doc.teamId ?? null,
                   title: doc.title,
-                  branchName: doc.branchName ?? `oa/${slugifyBranch(doc.title)}`,
+                  branchName: doc.branchName ?? "",
                   executionTarget: doc.executionTarget ?? "cloud",
                   desktopHostId: doc.desktopHostId ?? null,
                   triageState: doc.triageState ?? "idle",

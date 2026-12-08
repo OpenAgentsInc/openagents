@@ -11,13 +11,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import { ProjectSurfaceCanvasHost } from "../client/components/ProjectSurfaceCanvasHost.ts"
-import {
-  ExecuteProjectSurfaceBridgeCommand,
-  ProjectSurfaceRevisionsQuery,
-  PublishProjectSurfaceCommand,
-  SurfaceMutationAck
-} from "../client/queries/ProPrimitivesQueries.ts"
+import { ProjectSurfaceCanvasPanel } from "@openagentsinc/ui/workbench"
 import { parseArgs, runHttpLongPollRelay } from "../standalone/desktop-host-bridge.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { AttentionRoutingService } from "../server/AttentionRoutingService.ts"
@@ -802,47 +796,11 @@ describe("OpenAgents Pro Full-Loop Dogfood & Convex Persistence (#14387)", () =>
     }
   })
 
-  it.effect("renders ProjectSurfaceCanvasHost in HtmlPlay", () =>
+  it.effect("renders ProjectSurfaceCanvasPanel in HtmlPlay", () =>
     Effect.gen(function*() {
-      const layer = Layer.mergeAll(
-        TestHost.layer(),
-        ProjectSurfaceRevisionsQuery.toLayer(() =>
-          Effect.succeed({
-            itemId: "surf_dogfood_1",
-            revisions: [
-              {
-                revisionId: "artv_dogfood_2",
-                itemId: "surf_dogfood_1",
-                projectId: "proj_1",
-                revision: 2,
-                title: "Settlement Scope Gate",
-                mimeType: "text/html;profile=mcp-app",
-                content: "<!doctype html><html><body>r2</body></html>",
-                summary: "Reduced scope",
-                sha256: "c".repeat(64),
-                byteLength: 43,
-                actorAccountId: "acct_founder",
-                createdMs: 6_000
-              }
-            ]
-          })
-        ),
-        ExecuteProjectSurfaceBridgeCommand.toLayer(() =>
-          Effect.succeed(
-            SurfaceMutationAck.Ok({ message: "Updated.", revision: null, createdItemId: null })
-          )
-        ),
-        PublishProjectSurfaceCommand.toLayer(() =>
-          Effect.succeed(
-            SurfaceMutationAck.Ok({ message: "Published.", revision: null, createdItemId: null })
-          )
-        )
-      )
-
       yield* Effect.gen(function*() {
-        const canvasPlay = yield* HtmlPlay.make(ProjectSurfaceCanvasHost, {
-          projectId: "proj_1",
-          libraryItems: [
+        const canvasPlay = yield* HtmlPlay.make(ProjectSurfaceCanvasPanel, {
+          surfaces: [
             {
               id: "surf_dogfood_1",
               projectId: "proj_1",
@@ -861,10 +819,27 @@ describe("OpenAgents Pro Full-Loop Dogfood & Convex Persistence (#14387)", () =>
               updatedAtMs: 6_000
             }
           ],
-          refresh: 0
+          revisions: [
+            {
+              revisionId: "artv_dogfood_2",
+              itemId: "surf_dogfood_1",
+              projectId: "proj_1",
+              revision: 2,
+              title: "Settlement Scope Gate",
+              mimeType: "text/html;profile=mcp-app",
+              content: "<!doctype html><html><body>r2</body></html>",
+              summary: "Reduced scope",
+              sha256: "c".repeat(64),
+              byteLength: 43,
+              actorAccountId: "acct_founder",
+              createdMs: 6_000
+            }
+          ],
+          selectedItemId: "surf_dogfood_1",
+          selectedRevisionNumber: null
         })
         yield* canvasPlay.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r2")
-      }).pipe(Effect.provide(layer))
+      }).pipe(Effect.provide(TestHost.layer()))
     })
   )
 })

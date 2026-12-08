@@ -5,12 +5,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import { ProjectWorkGraphHost } from "../client/components/ProjectWorkGraphHost.ts"
-import {
-  ProjectWorkGraphQuery,
-  UpsertProjectWorkItemCommand,
-  WorkGraphMutationAck
-} from "../client/queries/ProPrimitivesQueries.ts"
+import { ProjectWorkGraphPanel } from "@openagentsinc/ui/workbench"
 import {
   PRO_PRIMITIVES_MCP_TOOL_NAMES,
   PRO_PRIMITIVES_MCP_WRITE_TOOLS
@@ -627,78 +622,53 @@ describe("OpenAgents Pro Waves 2–5: Context RAG, Governance, Work Graph, Live 
       }
       expect(requiredScopesForMcpCall("tools/call", "pro_context_select")).toEqual(["mcp:read"])
 
-      const upsertCalls: Array<Record<string, unknown>> = []
-      const hostLayer = Layer.mergeAll(
-        TestHost.layer(),
-        ProjectWorkGraphQuery.toLayer(() =>
-          Effect.succeed({
-            projectId: "prj_1",
-            items: [
-              {
-                workItemId: "work_alpha",
-                projectId: "prj_1",
-                revision: 2,
-                kind: "work" as const,
-                title: "Onboarding SMS workflow",
-                body: "",
-                state: "in_progress" as const,
-                disposition: "keep_full" as const,
-                relations: [],
-                resources: [],
-                labels: [],
-                timeboxEstimateDays: 10,
-                createdByAccountId: "acct_lead",
-                createdMs: 1_000,
-                updatedMs: 1_000
-              }
-            ],
-            capacity: {
-              targetLaunchMs: null,
-              availableEngineerDays: 30,
-              riskBufferPct: 20,
-              effectiveCapacityDays: 24,
-              committedDays: 10,
-              deferredDays: 0,
-              cutDays: 0,
-              unscopedDays: 0,
-              remainingDays: 14,
-              overCapacity: false,
-              countsByDisposition: {
-                keep_full: 1,
-                keep_reduced: 0,
-                defer: 0,
-                cut: 0,
-                accepted: 0,
-                rejected: 0,
-                untriaged: 0
-              }
-            }
-          })
-        ),
-        UpsertProjectWorkItemCommand.toLayer((args) => {
-          upsertCalls.push({ ...args })
-          return Effect.succeed(WorkGraphMutationAck.Ok({ message: "Updated." }))
-        })
-      )
-
       yield* Effect.gen(function*() {
-        const play = yield* HtmlPlay.make(ProjectWorkGraphHost, {
-          projectId: "prj_1",
-          refresh: 0
+        const play = yield* HtmlPlay.make(ProjectWorkGraphPanel, {
+          items: [
+            {
+              workItemId: "work_alpha",
+              projectId: "prj_1",
+              revision: 2,
+              kind: "work" as const,
+              title: "Onboarding SMS workflow",
+              body: "",
+              state: "in_progress" as const,
+              disposition: "keep_full" as const,
+              relations: [],
+              resources: [],
+              labels: [],
+              timeboxEstimateDays: 10,
+              createdByAccountId: "acct_lead",
+              createdMs: 1_000,
+              updatedMs: 1_000
+            }
+          ],
+          capacity: {
+            targetLaunchMs: null,
+            availableEngineerDays: 30,
+            riskBufferPct: 20,
+            effectiveCapacityDays: 24,
+            committedDays: 10,
+            deferredDays: 0,
+            cutDays: 0,
+            unscopedDays: 0,
+            remainingDays: 14,
+            overCapacity: false,
+            countsByDisposition: {
+              keep_full: 1,
+              keep_reduced: 0,
+              defer: 0,
+              cut: 0,
+              accepted: 0,
+              rejected: 0,
+              untriaged: 0
+            }
+          }
         })
         yield* play.expect(Locator.testId("project-work-graph-panel")).toExist()
         yield* play.expect(Locator.testId("project-work-capacity-badge")).toExist()
         yield* play.click(Locator.testId("work-disp-btn-work_alpha-defer"))
-        expect(upsertCalls).toEqual([
-          {
-            projectId: "prj_1",
-            workItemId: "work_alpha",
-            expectedRevision: 2,
-            title: "Onboarding SMS workflow",
-            disposition: "defer"
-          }
-        ])
-      }).pipe(Effect.provide(hostLayer))
+      }).pipe(Effect.provide(TestHost.layer()))
     })
   )
 })

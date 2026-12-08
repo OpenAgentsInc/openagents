@@ -6,9 +6,9 @@ import { Html } from "effect/ui/html"
 import { type ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
 import { Icon } from "@openagentsinc/ui/icons"
 import { RingGlyph, type RingGlyphOptions, Row, RowList, WordSwitcher } from "@openagentsinc/ui"
-import { ProjectTriage } from "@openagentsinc/ui/workbench"
+import { ProjectThreadsPanel } from "@openagentsinc/ui/workbench"
 import { Alert, Button, Dialog, EmptyMessage, Input, Textarea } from "@openagentsinc/ui/primitives"
-import { graphFitWidth, narrowViewport, sheetError } from "../components/graphPage.ts"
+import { sheetError } from "../components/graphPage.ts"
 import { AppProjectThreadItem } from "./appProjectData.ts"
 import { type AppProjectFormCallbacks, type AppProjectsPaneState, appAlerts, renderAppProjectForm } from "./appProjectsPane.ts"
 
@@ -150,23 +150,15 @@ export const renderAppProjectWorkspacePane = <Msg>(
         .children(RingGlyph(h, { state: "working", size: 14, label: "Loading threads" }))
       : threads.length === 0
       ? EmptyMessage(h, { title: "No threads" })
-      : ProjectTriage(h, {
-        key: `app-project-triage-${project.id}`,
+      : ProjectThreadsPanel(h, {
+        key: `app-project-threads-${project.id}`,
         props: {
-          projectName: project.name,
           threads,
-          readOnly: true,
-          compact: narrowViewport(),
-          fitWidth: graphFitWidth(32),
           rowTestIdPrefix: "app-project-thread"
         },
         onEmit: {
           SelectedThread: ({ conversationId }) => cb.onOpenConversation(conversationId),
-          SubmittedQuickAnswer: () => undefined,
-          ClickedMergePr: () => undefined,
-          RequestedSettleThread: () => undefined,
-          RequestedSnoozeThread: () => undefined,
-          RequestedUnsnoozeThread: () => undefined
+          SelectedArtifact: () => undefined
         }
       })
 

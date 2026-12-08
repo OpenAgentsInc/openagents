@@ -1,44 +1,21 @@
-// Firm reason: 6 (Focused Effect Schemas, messages, and pure helpers extracted from ProjectWorkspacePage.ts #14345).
 import { Subscription, UiSchema } from "effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
-import {
-  ProposedPlanTask,
-  ProposedProjectPlan
-} from "@openagentsinc/shared/coordinator-planning.ts"
 import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
-import {
-  IssueListStateFilter,
-  IssueTrackerKind
-} from "@openagentsinc/shared/issue-trackers.ts"
-import { ProjectMcpAuthMode } from "@openagentsinc/shared/project-connectors.ts"
 import { ProviderAccountPublic } from "@openagentsinc/shared/provider-accounts.ts"
 import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
 import {
-  detectSourceControlProvider,
-  InlineReviewCommentInput,
-  PullRequestReviewGuideResult,
-  PullRequestReviewVerdict,
-  type PullRequestDetail
-} from "@openagentsinc/shared/source-control.ts"
-import {
-  LibraryItemKind,
-  type ProjectPullRequest,
   type ProjectWorkspaceBundle,
   TeamSummary,
   ThreadExecutionTarget
 } from "@openagentsinc/shared/teams-projects.ts"
 import { ImageAttachment } from "@openagentsinc/shared/wire.ts"
-import { OAEffortLevel, OARuntimeMode, OASelectedModelTarget, OAVoiceState } from "@openagentsinc/ui/composer"
+import { OAEffortLevel, OARuntimeMode, OAVoiceState } from "@openagentsinc/ui/composer"
 import type { IconName } from "@openagentsinc/ui/icons"
-import { IssueTrackerFilterValue, PlanDesktopHostOption } from "@openagentsinc/ui/workbench"
-import {
-  GenerateReviewGuideAck,
-  SourceControlActionAck,
-  WorkOnItemAck
-} from "../commands/SourceControlCommands.ts"
+import { PlanDesktopHostOption, type ProjectRightTab } from "@openagentsinc/ui/workbench"
 import {
   CommandAck,
   CoordinatorMessageAck,
+  SaveProjectAck,
   SpawnProjectThreadAck
 } from "../commands/SessionCommands.ts"
 import { CloudConnectionStatus } from "../queries/WorkspaceQueries.ts"
@@ -47,15 +24,22 @@ import {
   OutboxEntrySummary
 } from "../services/OfflineOutbox.ts"
 
-export const OverviewTab = Schema.Literals([
-  "threads",
-  "prs",
-  "issues",
-  "library",
-  "routines",
-  "connectors"
-])
+export const OverviewTab = Schema.Literals(["threads", "context", "scheduled"])
 export type OverviewTab = typeof OverviewTab.Type
+
+export const toOverviewTab = (raw: string): ProjectRightTab => {
+  switch (raw) {
+    case "context":
+    case "connectors":
+    case "library":
+      return "context"
+    case "scheduled":
+    case "routines":
+      return "scheduled"
+    default:
+      return "threads"
+  }
+}
 
 export const PendingCoordinatorPromptSchema = Schema.Struct({
   sessionId: Schema.String,
@@ -101,7 +85,6 @@ export const ProjectWorkspacePageProps = Schema.Struct({
   speakingMessageId: Schema.optional(Schema.NullOr(Schema.String)),
   overviewOpen: Schema.Boolean,
   settingsOpen: Schema.Boolean,
-  advancedProjectView: Schema.optional(Schema.Boolean),
   isMobile: Schema.optional(Schema.Boolean),
   initialSelectedThreadId: Schema.optional(Schema.NullOr(Schema.String)),
   signedIn: Schema.optional(Schema.Boolean),
@@ -113,19 +96,12 @@ export type ProjectWorkspacePageProps = typeof ProjectWorkspacePageProps.Type
 
 export const ProjectWorkspacePageModel = Schema.Struct({
   refreshNonce: Schema.Number,
-  mcpRefreshNonce: Schema.Number,
-  workflowRefreshNonce: Schema.Number,
-  interactionsRefreshNonce: Schema.Number,
-  busyWorkflowRunId: Schema.NullOr(Schema.String),
-  busyWorkflowQuestionKey: Schema.NullOr(Schema.String),
-  mcpForceRefreshTools: Schema.Boolean,
-  mcpBusyConnectorId: Schema.NullOr(Schema.String),
-  mcpNotice: Schema.NullOr(Schema.String),
   overviewTab: OverviewTab,
   overviewExpanded: Schema.Boolean,
   selectedThreadId: Schema.NullOr(Schema.String),
   selectedArtifactId: Schema.NullOr(Schema.String),
-  answeringThreadId: Schema.NullOr(Schema.String),
+  threadSearchOpen: Schema.Boolean,
+  threadSearchQuery: Schema.String,
   executionTarget: ThreadExecutionTarget,
   coordinatorModel: Schema.NullOr(Schema.String),
   coordinatorProviderAccountId: Schema.NullOr(Schema.String),
@@ -135,68 +111,29 @@ export const ProjectWorkspacePageModel = Schema.Struct({
   pendingCoordinatorPrompt: Schema.NullOr(PendingCoordinatorPromptSchema),
   pendingCoordinatorSteers: Schema.Array(PendingCoordinatorSteerSchema),
   sendingCoordinator: Schema.Boolean,
-  proposedPlan: Schema.NullOr(ProposedProjectPlan),
-  coordinatorNotice: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
-  dismissedWorkerError: Schema.NullOr(Schema.String),
   dismissedStreamError: Schema.NullOr(Schema.String),
+  dismissedWorkerError: Schema.NullOr(Schema.String),
   newThreadOpen: Schema.Boolean,
   newThreadTitle: Schema.String,
   newThreadPrompt: Schema.String,
-  newPrOpen: Schema.Boolean,
-  newPrRepo: Schema.String,
-  newPrNumber: Schema.String,
-  newPrTitle: Schema.String,
-  selectedPrId: Schema.NullOr(Schema.String),
-  /** The pull request whose inspector is open in the list. */
-  inspectedPrId: Schema.NullOr(Schema.String),
-  /** The routine whose inspector is open in the list. */
-  inspectedRoutineId: Schema.NullOr(Schema.String),
-  prDetailRefreshNonce: Schema.Number,
-  prGuideGenerating: Schema.Boolean,
-  prGuideOverride: Schema.NullOr(PullRequestReviewGuideResult),
-  prActionBusy: Schema.Boolean,
-  issueTrackerFilter: IssueTrackerFilterValue,
-  issueStateFilter: IssueListStateFilter,
-  issueSearchQuery: Schema.String,
-  issuesRefreshNonce: Schema.Number,
-  selectedIssueRef: Schema.NullOr(
-    Schema.Struct({
-      tracker: IssueTrackerKind,
-      scope: Schema.String,
-      key: Schema.String
-    })
-  ),
-  issueActionBusy: Schema.Boolean,
-  libraryFilter: Schema.Literals(["all", "upload", "artifact"]),
-  newLibOpen: Schema.Boolean,
-  newLibKind: LibraryItemKind,
-  newLibTitle: Schema.String,
-  newLibContent: Schema.String,
-  artifactCommentDraft: Schema.String,
   newRoutineOpen: Schema.Boolean,
   newRoutineName: Schema.String,
   newRoutineSchedule: Schema.String,
   newRoutinePrompt: Schema.String,
-  connectorsSubTab: Schema.Literals(["yours", "discover"]),
-  connectorSearch: Schema.String,
-  connectorCategory: Schema.String,
+  editingMemory: Schema.Boolean,
+  memoryDraft: Schema.String,
+  savingMemory: Schema.Boolean,
   outboxOnline: Schema.Boolean,
   outboxSyncing: Schema.Boolean,
-  outboxItems: Schema.Array(OutboxEntrySummary),
-  advancedRightTab: Schema.Literals(["threads", "context"]),
-  advancedThreadSearch: Schema.String,
-  advancedActiveCollapsed: Schema.Boolean,
-  advancedArtifactsCollapsed: Schema.Boolean,
-  advancedResolvedExpanded: Schema.Boolean
+  outboxItems: Schema.Array(OutboxEntrySummary)
 })
 export type ProjectWorkspacePageModel = typeof ProjectWorkspacePageModel.Type
 
 export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
-  PickedExecutionTarget: { value: Schema.String },
   SubmittedCoordinatorPrompt: {
     prompt: Schema.String,
-    attachments: Schema.Array(ImageAttachment),
+    attachments: Schema.optional(Schema.Array(ImageAttachment)),
     model: Schema.String,
     providerAccountId: Schema.optional(Schema.String),
     harness: Schema.optional(ProviderHarnessSchema),
@@ -207,15 +144,12 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
     activeTurn: Schema.Number,
     running: Schema.Boolean
   },
-  SubmittedCoordinatorMultiModel: {
+  PickedSuggestion: {
     prompt: Schema.String,
-    effort: OAEffortLevel,
-    targets: Schema.Array(OASelectedModelTarget),
-    desktopHosts: Schema.Array(PlanDesktopHostOption),
-    providerAccounts: Schema.Array(ProviderAccountPublic)
+    messageCount: Schema.Number,
+    coordinatorConversationId: Schema.String
   },
-  ClickedStopCoordinator: { coordinatorConversationId: Schema.String },
-  SettledStopOrSteer: { result: CommandAck },
+  EditedCoordinatorPrompt: { text: Schema.String },
   PickedCoordinatorModel: {
     model: Schema.String,
     providerAccountId: Schema.optional(Schema.String),
@@ -223,33 +157,14 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
   },
   PickedCoordinatorEffort: { effort: OAEffortLevel },
   PickedCoordinatorRuntimeMode: { mode: OARuntimeMode },
-  EditedCoordinatorPrompt: { text: Schema.String },
-  DismissedError: {},
-  DismissedWorkerError: { error: Schema.String },
-  DismissedStreamError: { error: Schema.String },
-  ClickedDictation: {},
-  ClickedLiveVoice: {},
-  ClickedStopVoice: {},
-  SelectedAdvancedRightTab: { tab: Schema.Literals(["threads", "context"]) },
-  UpdatedAdvancedThreadSearch: { value: Schema.String },
-  ToggledAdvancedActiveGroup: {},
-  ToggledAdvancedArtifactsGroup: {},
-  ToggledAdvancedResolvedGroup: {},
-  ClickedSpeakMessage: { messageId: Schema.String, text: Schema.String },
-  PickedSuggestion: {
-    prompt: Schema.String,
-    messageCount: Schema.optional(Schema.Number),
-    coordinatorConversationId: Schema.optional(Schema.String)
-  },
-  ApprovedProposedPlan: { tasks: Schema.Array(ProposedPlanTask) },
-  DismissedProposedPlan: {},
+  ClickedStopCoordinator: { coordinatorConversationId: Schema.String },
   SettledCoordinatorMessage: { result: CoordinatorMessageAck },
   SelectedOverviewTab: { tab: OverviewTab },
   ToggledOverviewExpanded: {},
   ClickedCloseOverview: {},
+  ToggledThreadSearch: {},
+  UpdatedThreadSearch: { value: Schema.String },
   SelectedThread: { conversationId: Schema.String },
-  SubmittedQuickThreadAnswer: { conversationId: Schema.String, answer: Schema.String },
-  SettledQuickThreadAnswer: { result: CommandAck },
   ClearedSelectedThread: {},
   RequestedOpenSession: { conversationId: Schema.String },
   RequestedOpenSettings: {},
@@ -261,161 +176,32 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
   UpdatedNewThreadPrompt: { value: Schema.String },
   SubmittedNewThread: {},
   SettledSpawnThread: { result: SpawnProjectThreadAck },
-  ToggledNewPrForm: {},
-  UpdatedNewPrRepo: { value: Schema.String },
-  UpdatedNewPrNumber: { value: Schema.String },
-  UpdatedNewPrTitle: { value: Schema.String },
-  SubmittedNewPr: {},
-  ClickedSyncPrs: {},
-  ClickedMergePr: { prId: Schema.String },
-  ToggledPrAutoFix: { prId: Schema.String, checked: Schema.Boolean },
-  ToggledPrAutoMerge: { prId: Schema.String, checked: Schema.Boolean },
-  SelectedPrForReview: { prId: Schema.String },
-  ToggledInspectedPr: { prId: Schema.String },
-  ToggledInspectedRoutine: { routineId: Schema.String },
-  ClearedSelectedPr: {},
-  RequestedWorkOnPr: { prId: Schema.String },
-  SubmittedPrComment: { prId: Schema.String, body: Schema.String },
-  SubmittedPrReview: {
-    prId: Schema.String,
-    verdict: PullRequestReviewVerdict,
-    body: Schema.String,
-    comments: Schema.Array(InlineReviewCommentInput)
-  },
-  RepliedPrThread: { prId: Schema.String, threadId: Schema.String, body: Schema.String },
-  ToggledResolvePrThread: { prId: Schema.String, threadId: Schema.String, resolved: Schema.Boolean },
-  UpdatedPrReviewers: { prId: Schema.String, add: Schema.Array(Schema.String), remove: Schema.Array(Schema.String) },
-  UpdatedPrLabels: { prId: Schema.String, labels: Schema.Array(Schema.String) },
-  RequestedGeneratePrGuide: {
-    prId: Schema.String,
-    providerAccountId: Schema.optional(Schema.String),
-    provider: Schema.optional(Schema.String),
-    model: Schema.optional(Schema.String),
-    instructions: Schema.optional(Schema.String)
-  },
-  SettledGeneratePrGuide: { result: GenerateReviewGuideAck },
-  SettledPrAction: { result: SourceControlActionAck },
-  ChangedIssueFilters: {
-    tracker: IssueTrackerFilterValue,
-    state: IssueListStateFilter,
-    query: Schema.String
-  },
-  RefreshedIssues: {},
-  SelectedIssueItem: { tracker: IssueTrackerKind, scope: Schema.String, key: Schema.String },
-  ClearedSelectedIssue: {},
-  SubmittedCreateIssue: {
-    tracker: IssueTrackerKind,
-    scope: Schema.String,
-    title: Schema.String,
-    body: Schema.String,
-    labels: Schema.Array(Schema.String)
-  },
-  SubmittedIssueComment: {
-    tracker: IssueTrackerKind,
-    scope: Schema.String,
-    key: Schema.String,
-    body: Schema.String,
-    audience: Schema.Literals(["public", "internal"])
-  },
-  RequestedTransitionIssue: {
-    tracker: IssueTrackerKind,
-    scope: Schema.String,
-    key: Schema.String,
-    state: Schema.String
-  },
-  RequestedWorkOnIssue: {
-    tracker: IssueTrackerKind,
-    scope: Schema.String,
-    key: Schema.String,
-    displayKey: Schema.String,
-    title: Schema.String,
-    url: Schema.String,
-    body: Schema.String
-  },
-  RequestedLinkIssueThread: {
-    tracker: IssueTrackerKind,
-    scope: Schema.String,
-    key: Schema.String,
-    displayKey: Schema.String,
-    issueTitle: Schema.String,
-    issueUrl: Schema.String,
-    conversationId: Schema.String,
-    unlink: Schema.Boolean
-  },
-  SettledIssueAction: { result: SourceControlActionAck },
-  SettledWorkOnItem: { result: WorkOnItemAck },
-  PickedLibraryFilter: { value: Schema.String },
-  ToggledNewLibForm: {},
-  PickedNewLibKind: { value: Schema.String },
-  UpdatedNewLibTitle: { value: Schema.String },
-  UpdatedNewLibContent: { value: Schema.String },
-  SubmittedNewLibItem: {},
-  SelectedLibraryFileUpload: {
-    fileName: Schema.String,
-    mimeType: Schema.String,
-    file: Schema.Unknown
-  },
   OpenedArtifact: { itemId: Schema.String },
   ClosedArtifact: {},
-  UpdatedArtifactComment: { value: Schema.String },
-  SubmittedArtifactComment: { itemId: Schema.String },
-  SubmittedViewerComment: { itemId: Schema.String, text: Schema.String },
-  ClickedTogglePinLib: { itemId: Schema.String, kind: LibraryItemKind, title: Schema.String, content: Schema.String, pinned: Schema.Boolean },
-  ClickedDeleteLib: { itemId: Schema.String },
+  StartedEditMemory: { initial: Schema.String },
+  CancelledEditMemory: {},
+  UpdatedMemoryDraft: { value: Schema.String },
+  SavedMemoryDraft: {},
+  SettledMemorySave: { result: SaveProjectAck },
   ToggledNewRoutineForm: {},
   UpdatedNewRoutineName: { value: Schema.String },
   UpdatedNewRoutineSchedule: { value: Schema.String },
   UpdatedNewRoutinePrompt: { value: Schema.String },
   SubmittedNewRoutine: {},
-  ToggledRoutineEnabled: { routineId: Schema.String, enabled: Schema.Boolean },
+  ClickedToggleRoutine: { routineId: Schema.String, enabled: Schema.Boolean },
   ClickedRunRoutine: { routineId: Schema.String },
   ClickedDeleteRoutine: { routineId: Schema.String },
-  PickedConnectorsSubTab: { value: Schema.String },
-  UpdatedConnectorSearch: { value: Schema.String },
-  PickedConnectorCategory: { category: Schema.String },
-  ClickedToggleConnector: {
-    slug: Schema.String,
-    enabled: Schema.Boolean,
-    name: Schema.String,
-    category: Schema.String,
-    description: Schema.String
-  },
-  RequestedUpsertMcpConnector: {
-    id: Schema.optional(Schema.String),
-    name: Schema.String,
-    url: Schema.String,
-    enabled: Schema.Boolean,
-    authMode: ProjectMcpAuthMode,
-    bearerToken: Schema.optional(Schema.String),
-    scopes: Schema.optional(Schema.Array(Schema.String))
-  },
-  RequestedDeleteMcpConnector: { connectorId: Schema.String },
-  RequestedStartMcpOAuth: {
-    connectorId: Schema.String,
-    scopes: Schema.optional(Schema.Array(Schema.String))
-  },
-  RequestedRefreshMcpTools: { connectorId: Schema.optional(Schema.String) },
-  SettledMcpMutation: { result: CommandAck, notice: Schema.optional(Schema.String) },
-  AnsweredWorkflowQuestion: {
-    runId: Schema.String,
-    stepName: Schema.String,
-    choice: Schema.String,
-    reason: Schema.optional(Schema.String)
-  },
-  RequestedResumeWorkflowRun: { runId: Schema.String },
-  RequestedCancelWorkflowRun: { runId: Schema.String },
-  RequestedStartWorkflowRun: { workflowId: Schema.String },
-  SettledWorkflowAction: { result: CommandAck },
-  ClickedViewWorkflowsTab: {},
-  NotifiedInteractionsChanged: { notice: Schema.String },
-  NotifiedInteractionsError: { message: Schema.String },
   SettledMutation: { result: CommandAck },
+  DismissedError: {},
+  DismissedStreamError: { error: Schema.String },
+  DismissedWorkerError: { error: Schema.String },
+  ClickedDictation: {},
+  ClickedLiveVoice: {},
+  ClickedStopVoice: {},
+  ClickedSpeakMessage: { messageId: Schema.String, text: Schema.String },
   ClickedSignIn: {},
-  ClickedRetryWorkspace: {},
-  ClickedSettleThread: { conversationId: Schema.String },
-  ClickedSnoozeThread: { conversationId: Schema.String, durationMs: Schema.Number },
-  ClickedUnsnoozeThread: { conversationId: Schema.String },
-  ReceivedOutboxSnapshot: {
+  ClickedRetryCloud: {},
+  OutboxUpdated: {
     online: Schema.Boolean,
     syncing: Schema.Boolean,
     items: Schema.Array(OutboxEntrySummary)
@@ -443,121 +229,67 @@ export const ProjectWorkspacePageEmit = UiSchema.TaggedEnum({
 })
 export type ProjectWorkspacePageEmit = typeof ProjectWorkspacePageEmit.Type
 
-export const toOverviewTab = (raw: string): OverviewTab =>
-  raw === "prs" ||
-  raw === "issues" ||
-  raw === "library" ||
-  raw === "routines" ||
-  raw === "connectors"
-    ? raw
-    : "threads"
+export const projectOutboxSubscription = Subscription.make(
+  "project-offline-outbox",
+  Stream.callback<ProjectWorkspacePageMessage>((queue) =>
+    Effect.gen(function*() {
+      const outbox = getDefaultOfflineOutbox()
+      const emit = () => {
+        const snap = outbox.getSnapshot()
+        Queue.offerUnsafe(
+          queue,
+          ProjectWorkspacePageMessage.OutboxUpdated({
+            online: snap.online,
+            syncing: snap.syncing,
+            items: [...snap.summaries]
+          })
+        )
+      }
+      emit()
+      const unsubscribe = outbox.subscribe(() => emit())
+      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe))
+    })
+  )
+)
 
-export const synthPullRequestDetail = (pr: ProjectPullRequest): PullRequestDetail => {
-  const provider = detectSourceControlProvider({ url: pr.url, repoSlug: pr.repoSlug })
-  const nowIso = new Date(pr.updatedAtMs || Date.now()).toISOString()
-  return {
-    provider,
-    host: provider === "gitlab" ? "gitlab.com" : "github.com",
-    repoSlug: pr.repoSlug,
-    prNumber: pr.prNumber,
-    title: pr.title,
-    body: "",
-    url: pr.url,
-    status: pr.status,
-    draft: pr.status === "draft",
-    author: null,
-    headBranch: pr.branchName,
-    baseBranch: "main",
-    headSha: `pr-${pr.prNumber}-${pr.updatedAtMs}`,
-    additions: pr.additions,
-    deletions: pr.deletions,
-    mergeable: pr.status === "open" || pr.status === "approved" ? true : null,
-    mergeableState: null,
-    labels: [],
-    reviewers: [],
-    checks: [],
-    commits: [],
-    comments: [],
-    reviewThreads: [],
-    files: [],
-    ciPassed: pr.ciPassed,
-    ciInProgress: pr.ciInProgress,
-    ciFailed: pr.ciFailed,
-    approvedByLogins: [],
-    changesRequestedByLogins: [],
-    createdAt: new Date(pr.createdAtMs || Date.now()).toISOString(),
-    updatedAt: nowIso
-  }
-}
+const PROJECT_ICON_ALLOWLIST: ReadonlySet<IconName> = new Set([
+  "folder",
+  "layers",
+  "cpu",
+  "globe",
+  "code",
+  "terminal",
+  "shield",
+  "sparkles",
+  "file-text",
+  "database",
+  "zap",
+  "git-branch",
+  "users",
+  "message-square"
+])
 
 export const safeProjectIcon = (raw: string | undefined): IconName => {
-  const valid: ReadonlySet<string> = new Set([
-    "briefcase",
-    "folder",
-    "code",
-    "terminal",
-    "sparkles",
-    "layers",
-    "globe",
-    "database",
-    "bot",
-    "activity"
-  ])
-  return raw && valid.has(raw) ? (raw as IconName) : "briefcase"
+  const candidate = (raw ?? "folder").trim() as IconName
+  return PROJECT_ICON_ALLOWLIST.has(candidate) ? candidate : "folder"
 }
 
-export const buildFirstRunSuggestions = (bundle: ProjectWorkspaceBundle): ReadonlyArray<string> => {
-  const repo = bundle.project.repos[0]?.slug ?? bundle.project.githubRepo
-  if (repo) {
+export const buildFirstRunSuggestions = (
+  workspace: ProjectWorkspaceBundle
+): ReadonlyArray<string> => {
+  const hasRepos = workspace.project.repos.length > 0
+  if (hasRepos) {
     return [
-      `1. Audit ${repo} for open bugs\n2. Check test suite coverage and flag flaky tests`,
-      `Review ${repo} architecture and summarize key modules`,
-      "Every morning at 9am check open PRs and CI status",
-      "Remember to always run verification checks before merging PRs"
+      "Summarize the current state of this project and open threads",
+      "Check open pull requests and recent repository changes",
+      "Draft a plan for the next milestone",
+      "Find any blockers or open questions across threads"
     ]
   }
   return [
-    "1. Outline milestones for this project\n2. Draft an architecture plan",
-    "Every weekday at 9am summarize open project threads",
-    "Remember our key product constraints in MEMORY.md",
-    "What is the current status of this project?"
+    "Summarize the current state of this project and open threads",
+    "Check connected files and docs for open questions",
+    "Put together a concise briefing doc of recent progress",
+    "List what is waiting on me right now"
   ]
 }
-
-export const projectOutboxSubscription = Subscription.make(
-  "openagents/ProjectWorkspaceOutbox",
-  Stream.callback<ProjectWorkspacePageMessage>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        if (typeof window === "undefined") return undefined
-        const outbox = getDefaultOfflineOutbox()
-        const push = () => {
-          const snap = outbox.getSnapshot()
-          Queue.offerUnsafe(
-            queue,
-            ProjectWorkspacePageMessage.ReceivedOutboxSnapshot({
-              online: snap.online,
-              syncing: snap.syncing,
-              items: [...snap.summaries]
-            })
-          )
-        }
-        push()
-        return outbox.subscribe((snap) => {
-          Queue.offerUnsafe(
-            queue,
-            ProjectWorkspacePageMessage.ReceivedOutboxSnapshot({
-              online: snap.online,
-              syncing: snap.syncing,
-              items: [...snap.summaries]
-            })
-          )
-        })
-      }),
-      (cleanup) =>
-        Effect.sync(() => {
-          cleanup?.()
-        })
-    )
-  )
-)

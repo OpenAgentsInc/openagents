@@ -39,7 +39,6 @@ import {
   SourceControlRegistry
 } from "../server/sourceControl/index.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import type { InboxIssueEntry } from "@openagentsinc/shared/issue-trackers.ts"
 import type { InboxPullRequestEntry } from "@openagentsinc/shared/source-control.ts"
 import type { ProjectRecord, ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
@@ -63,14 +62,6 @@ const findByClassToken = (
   for (const child of node.children) {
     const found = findByClassToken(child, token)
     if (found) return found
-  }
-  return null
-}
-
-const firstElementChild = (node: TestHost.TestNode): TestHost.TestNode | null => {
-  if (node._tag !== "Element") return null
-  for (const child of node.children) {
-    if (child._tag === "Element") return child
   }
   return null
 }
@@ -216,64 +207,29 @@ describe("P0 Projects Overview Hub Overflow Fix & P2 Cross-Project PR/Issues Inb
             authChecked: true
           })
 
-          // Verify outer Overview pane prevents horizontal clipping
+          // Verify outer right pane prevents horizontal clipping and renders the 3-tab Darklit header
           yield* play.expect(Locator.testId("project-overview-pane")).toExist()
           const aside = play.root.get(Locator.testId("project-overview-pane"))
           expect(classOf(aside)).toContain("min-w-0")
           expect(classOf(aside)).toContain("overflow-x-hidden")
 
-          // Verify compact tab strip isolates overflow-x-auto and labels match compact 6-tab bar
-          yield* play.expect(Locator.testId("project-overview-tabs")).toExist()
-          const tabsRoot = play.root.get(Locator.testId("project-overview-tabs"))
-          expect(tabsRoot._tag === "Element" ? tabsRoot.attrs["data-size"] : "").toBe("xs")
-          expect(classOf(tabsRoot)).toContain("min-w-0")
-          const tabList = findByClassToken(tabsRoot, "oa-tabs-list")
-          expect(tabList).not.toBeNull()
-          // One tab needs no strip; with more, the strip scrolls on its own.
-          if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-            expect(classOf(tabList!)).toContain("overflow-x-auto")
-            expect(classOf(tabList!)).toContain("min-w-0")
-            expect(classOf(tabList!)).toContain("max-w-full")
-          } else {
-            expect(classOf(tabList!)).toContain("hidden")
-          }
+          yield* play.expect(Locator.testId("project-pane-header")).toExist()
+          yield* play.expect(Locator.testId("project-tab-threads")).toExist()
+          yield* play.expect(Locator.testId("project-tab-context")).toExist()
+          yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
 
-          const tabOrder = ENABLE_WEB_EXTENDED_WORKSPACE_UI
-            ? (["threads", "prs", "issues", "library", "routines", "connectors"] as const)
-            : (["threads"] as const)
-          if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-            yield* play.expect(Locator.testId("tab-prs")).toExist()
-            expect(textOf(play.root.get(Locator.testId("tab-prs")))).toContain("PRs")
-          } else {
-            yield* play.expect(Locator.testId("tab-prs")).toBeAbsent()
-            yield* play.expect(Locator.testId("tab-issues")).toBeAbsent()
-          }
+          // Switch across all 3 tabs cleanly
+          yield* play.click(Locator.testId("project-tab-context"))
+          yield* play.expect(Locator.testId("project-context-tab")).toExist()
 
-          for (const tabValue of tabOrder) {
-            yield* play.click(Locator.testId(`tab-${tabValue}`))
-            yield* play.expect(Locator.testId(`tabpanel-${tabValue}`)).toExist()
-            const panel = play.root.get(Locator.testId(`tabpanel-${tabValue}`))
-            expect(classOf(panel)).toContain("min-w-0")
-            expect(classOf(panel)).toContain("w-full")
-            expect(classOf(panel)).toContain("overflow-x-hidden")
-            expect(classOf(panel)).toContain("overflow-y-auto")
-            const inner = firstElementChild(panel)
-            expect(inner).not.toBeNull()
-            expect(classOf(inner!)).toContain("min-w-0")
-            expect(classOf(inner!)).toContain("w-full")
-          }
+          yield* play.click(Locator.testId("project-tab-scheduled"))
+          yield* play.expect(Locator.testId("project-scheduled-tab")).toExist()
+          yield* play.expect(Locator.text("Nightly Multi-Provider Architecture Audit")).toExist()
 
-          if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-            // Verify Workflows and Issues panels render complete unclipped headings
-            yield* play.click(Locator.testId("tab-routines"))
-            yield* play.expect(Locator.text("No workflow runs yet")).toExist()
-            yield* play.expect(Locator.text("Nightly Multi-Provider Architecture Audit")).toExist()
+          yield* play.click(Locator.testId("project-tab-threads"))
+          yield* play.expect(Locator.testId("project-threads-empty")).toExist()
 
-            yield* play.click(Locator.testId("tab-issues"))
-            yield* play.expect(Locator.testId("issues-inbox-pane")).toExist()
-          }
-
-          // Mobile layout: single-row scrollable inline thread strip when overview is closed
+          // Mobile layout: chat pane alone when right panel is closed, no cluttered thread-pill strip
           const mobileBundleWithThreads: ProjectWorkspaceBundle = {
             ...workspaceBundle,
             threads: [
@@ -342,10 +298,7 @@ describe("P0 Projects Overview Hub Overflow Fix & P2 Cross-Project PR/Issues Inb
             })
             yield* mobileChatPlay.expect(Locator.testId("project-coordinator-pane")).toExist()
             yield* mobileChatPlay.expect(Locator.testId("project-overview-pane")).toBeAbsent()
-            yield* mobileChatPlay.expect(Locator.testId("coordinator-inline-strip")).toExist()
-            const strip = mobileChatPlay.root.get(Locator.testId("coordinator-inline-strip"))
-            expect(classOf(strip)).toContain("flex-nowrap")
-            expect(classOf(strip)).toContain("overflow-x-auto")
+            yield* mobileChatPlay.expect(Locator.testId("coordinator-inline-strip")).toBeAbsent()
           }).pipe(Effect.scoped, Effect.provide(mobileThreadLayer))
 
           // Mobile layout: full-width Overview sheet with close button when overview is open

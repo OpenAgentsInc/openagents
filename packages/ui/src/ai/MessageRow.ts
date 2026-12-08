@@ -104,6 +104,8 @@ export interface MessageRowOptions<Msg> {
   readonly onMcpAppToolCall?: ((payload: McpAppToolCallPayload) => Msg) | undefined
   readonly onMcpAppMessage?: ((payload: McpAppMessagePayload) => Msg) | undefined
   readonly onMcpAppOpenLink?: ((payload: McpAppOpenLinkPayload) => Msg) | undefined
+  readonly onSelectSubagent?: ((id: string) => Msg) | undefined
+  readonly onStopSubagent?: ((id: string) => Msg) | undefined
 }
 
 const NORMAL_TURN_ENDINGS = new Set([
@@ -365,8 +367,17 @@ export const renderMessageRow = <Msg>(
           props: {
             items: [...activity],
             streaming: msg.streaming,
-            ...(msg.durationMs !== undefined ? { durationMs: msg.durationMs } : {})
-          }
+            ...(msg.durationMs !== undefined ? { durationMs: msg.durationMs } : {}),
+            ...(options?.onSelectSubagent !== undefined ? { openableSubagents: true } : {})
+          },
+          ...(options?.onSelectSubagent !== undefined || options?.onStopSubagent !== undefined
+            ? {
+                onEmit: {
+                  SelectedSubagent: ({ id }) => options?.onSelectSubagent?.(id),
+                  StopSubagent: ({ id }) => options?.onStopSubagent?.(id)
+                }
+              }
+            : {})
         })
         : null,
 

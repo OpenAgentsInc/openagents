@@ -701,11 +701,53 @@ describe("ACP-4 End-to-End Conversational Runtime Setup, Coordinator Routing & H
         expect(intent?.action).toBe("connect")
         expect(intent?.mentionedRuntimes).toEqual(["grok-build", "hermes"])
 
-        // 1. ProjectCoordinator guides conversationally via runtimes.* tools (zero coding threads spawned)
+        // 1. ProjectCoordinator dispatches directly to Agent Q without pre-routing hijack (zero coding threads spawned)
+        const dispatched: Array<{ prompt: string }> = []
+        const mockWorker = Layer.succeed(
+          WorkerBackend,
+          WorkerBackend.of({
+            mode: "remote_sandbox",
+            health: () =>
+              Effect.succeed({
+                mode: "remote_sandbox" as const,
+                controlPlaneOk: true,
+                worker: {
+                  binary: "mock-sandbox",
+                  source: "remote_sandbox",
+                  ready: true,
+                  label: "Mock sandbox"
+                }
+              }),
+            direct: {
+              sendTask: (_sessionId, req) =>
+                Effect.sync(() => {
+                  dispatched.push({ prompt: req.task })
+                }),
+              sendAnswer: () => Effect.void,
+              sendSteer: () => Effect.void,
+              sendStop: () => Effect.void
+            },
+            attach: (attachOpts) =>
+              Effect.succeed({
+                mode: "remote_sandbox" as const,
+                pid: null,
+                sandboxId: `sbx_${attachOpts.sessionId}`,
+                persistEvents: false,
+                bridgePersists: false,
+                sendTask: (req) =>
+                  Effect.sync(() => {
+                    dispatched.push({ prompt: req.task })
+                  }),
+                sendAnswer: () => Effect.void,
+                sendSteer: () => Effect.void,
+                sendStop: () => Effect.void
+              })
+          })
+        )
         const baseStores = Layer.mergeAll(
           SessionEventStore.layerMemory,
           EnvironmentStore.layerMemory,
-          WorkerBackend.layerUnattached(),
+          mockWorker,
           DesktopHostHub.layerMemory,
           ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory))
         )
@@ -724,10 +766,9 @@ describe("ACP-4 End-to-End Conversational Runtime Setup, Coordinator Routing & H
           })
           expect(coordResp.action).toBe("replied_coordinator")
           expect(coordResp.spawnedThreadIds).toEqual([])
-          expect(coordResp.summary).toContain("grok-build")
-          expect(coordResp.summary).toContain("hermes")
-          expect(coordResp.summary).toContain("openagents.runtimes")
-          expect(coordResp.summary).not.toContain("Settings →")
+          expect(dispatched).toHaveLength(1)
+          expect(dispatched[0]!.prompt).toBe(prompt)
+          expect(dispatched[0]!.prompt).not.toContain("[OpenAgents Project Coordinator")
         }).pipe(Effect.provide(coordLayer))
 
         // 2. Full MCP conversational setup sequence for Grok Build + Hermes

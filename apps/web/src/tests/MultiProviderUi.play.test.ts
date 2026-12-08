@@ -466,31 +466,11 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           })
           yield* TestClock.adjust("30 millis")
 
-          // Per-role overrides live in the General tab's Advanced fold
-          yield* play.click(Locator.inside(Locator.testId("advanced-general"), Locator.className("oa-advanced-trigger")))
-          yield* TestClock.adjust("10 millis")
-
-          // Change Coordinator settings (model stays locked to Agent Q; other models are disabled)
-          yield* pickUiSelect(play, "project-settings-coord-account", "ChatGPT Plus")
-          yield* pickUiSelect(play, "project-settings-coord-model", "Agent Q")
-          yield* pickUiSelect(play, "project-settings-coord-effort", "Max")
-          yield* pickUiSelect(play, "project-settings-coord-harness", "Codex App Server")
-
-          // Change Default Thread settings (model stays locked to Agent Q; other models are disabled)
-          yield* pickUiSelect(
-            play,
-            "project-settings-thread-account",
-            "Claude CLI (Mac Studio) · Local"
-          )
-          yield* pickUiSelect(play, "project-settings-thread-model", "Agent Q")
-          yield* pickUiSelect(play, "project-settings-thread-effort", "High")
-          yield* pickUiSelect(play, "project-settings-thread-harness", "Claude Code")
-
-          // Change Default Execution Target
-          yield* pickUiSelect(
-            play,
-            "project-settings-default-target",
-            "Connected workstation"
+          // Clean single-screen ProjectSettingsModal saves name & instructions without dead per-role tabs/folds
+          yield* play.expect(Locator.testId("advanced-general")).toBeAbsent()
+          yield* play.type(
+            Locator.testId("project-settings-instructions"),
+            "Keep commits small and run pnpm verify."
           )
           yield* TestClock.adjust("20 millis")
 
@@ -499,15 +479,8 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
 
           expect(savedRequests).toHaveLength(1)
           const req = savedRequests[0]!
-          expect(req["coordinatorProviderAccountId"]).toBe("pa_openai_plus")
-          expect(req["coordinatorModel"]).toBe("agent-q/agent-q")
-          expect(req["coordinatorEffort"]).toBe("max")
-          expect(req["coordinatorHarness"]).toBe("codex-app-server")
-          expect(req["threadProviderAccountId"]).toBe("pa_claude_mac_cli")
-          expect(req["threadModel"]).toBe("agent-q/agent-q")
-          expect(req["threadEffort"]).toBe("high")
-          expect(req["threadHarness"]).toBe("claude-code")
-          expect(req["defaultExecutionTarget"]).toBe("desktop")
+          expect(req["name"]).toBe("Multi-Provider Settings Test")
+          expect(String(req["instructions"] ?? "")).toContain("Keep commits small")
         }).pipe(Effect.provide(layer))
       })
   )

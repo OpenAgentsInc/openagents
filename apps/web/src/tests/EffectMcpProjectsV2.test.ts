@@ -149,27 +149,27 @@ describe("Projects v2 MCP 2026-07-28 Surface (Issue #16)", () => {
         assert.strictEqual(wsData.workspace.project.id, projectId)
         assert.isTrue(wsData.workspace.coordinatorConversationId.length > 0)
 
-        // 3. Coordinator message (proposes plan because plan_before_start=true) -> Launch plan -> Threads list/update/answer
-        const coordRes = yield* client.callTool({
-          name: "project_coordinator_message",
-          arguments: {
-            project_id: projectId,
-            text: "- Implement MCP tools for Projects v2\n- Add Vitest coverage for memory ledger"
-          }
-        })
-        assert.isNotTrue(coordRes.isError)
-        const coordData = coordRes.structuredContent as {
-          action: string
-          proposedPlan?: { tasks: Array<{ id: string; title: string; prompt: string; branchName: string; executionTarget: "cloud" | "desktop" }> } | null
-        }
-        assert.isDefined(coordData.proposedPlan)
-        assert.isAtLeast(coordData.proposedPlan!.tasks.length, 1)
-
+        // 3. Explicit project_launch_plan -> Threads list/update/answer
         const launchRes = yield* client.callTool({
           name: "project_launch_plan",
           arguments: {
             project_id: projectId,
-            tasks: coordData.proposedPlan!.tasks
+            tasks: [
+              {
+                id: "task_1",
+                title: "Implement MCP tools for Projects v2",
+                prompt: "Implement MCP tools for Projects v2",
+                branchName: "oa/mcp-projects-v2",
+                executionTarget: "cloud"
+              },
+              {
+                id: "task_2",
+                title: "Add Vitest coverage for memory ledger",
+                prompt: "Add Vitest coverage for memory ledger",
+                branchName: "oa/memory-ledger-tests",
+                executionTarget: "cloud"
+              }
+            ]
           }
         })
         assert.isNotTrue(launchRes.isError)

@@ -42,11 +42,7 @@ import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
 import { computeGitHubWebhookSignature } from "../server/GitHubWebhookService.ts"
-import {
-  parseCoordinatorTaskIntents,
-  parseRoutineIntent,
-  ProjectCoordinator
-} from "../server/ProjectCoordinator.ts"
+import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
 import {
   applyMemoryInstruction,
   ProjectWorkspaceStore
@@ -729,31 +725,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
         Effect.provide(TestConfect_.layer(confectSchema, convexSchema, confectModules))
       )
   )
-  it("parses rapid-fire multi-intent tasks, routines, and natural-language memory edits accurately", () => {
-    const intents = parseCoordinatorTaskIntents(
-      "1. Fix auth redirect loop\n2. Add dark mode toggle to navbar\n3. Write E2E tests for checkout"
-    )
-    expect(intents).toHaveLength(3)
-    expect(intents[0]!.branchName).toBe("oa/fix-auth-redirect-loop")
-    expect(intents[1]!.branchName).toBe("oa/add-dark-mode-toggle-to-navbar")
-
-    expect(parseCoordinatorTaskIntents("What is the current status of this project?")).toHaveLength(0)
-
-    const routine = parseRoutineIntent("Every weekday at 8:30am triage Sentry errors and summarize")
-    expect(routine).not.toBeNull()
-    expect(routine?.scheduleLabel).toBe("Weekdays at 8:30 AM")
-    expect(routine?.cronExpression).toBe("30 8 * * 1-5")
-
-    const every15m = parseRoutineIntent("Every 15 minutes check staging health and summarize any 5xx spikes")
-    expect(every15m).not.toBeNull()
-    expect(every15m?.scheduleLabel).toBe("Every 15 minutes")
-    expect(every15m?.cronExpression).toBe("*/15 * * * *")
-
-    const fridayDigest = parseRoutineIntent("Every Friday at 5pm summarize all merged PRs this week")
-    expect(fridayDigest).not.toBeNull()
-    expect(fridayDigest?.scheduleLabel).toBe("Fridays at 5:00 PM")
-    expect(fridayDigest?.cronExpression).toBe("0 17 * * 5")
-
+  it("applies natural-language memory edits accurately", () => {
     const mem1 = applyMemoryInstruction(
       "# Project Memory\n- Use Yarn for installs\n- Deploy on Vercel",
       "Forget that we use Yarn for installs"
@@ -786,9 +758,13 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
       expect(created.data.project.coordinatorEffort).toBe("low")
       expect(created.data.project.maxConcurrentThreads).toBe(2)
 
-      // 2. Rapid-fire multi-intent dump spawns 3 isolated threads respecting concurrency limit (2 working + 1 idle)
-      const multi = await jsonReq(handler, "POST", `/api/projects/${projectId}/coordinator/message`, {
-        text: "1. Fix login callback\n2. Add arena selector\n3. Update README docs"
+      // 2. Explicit launch-plan spawns 3 isolated threads respecting concurrency limit (2 working + 1 idle)
+      const multi = await jsonReq(handler, "POST", `/api/projects/${projectId}/coordinator/launch-plan`, {
+        tasks: [
+          { id: "t1", title: "Fix login callback", prompt: "Fix login callback", branchName: "oa/fix-login", executionTarget: "cloud" },
+          { id: "t2", title: "Add arena selector", prompt: "Add arena selector", branchName: "oa/arena-selector", executionTarget: "cloud" },
+          { id: "t3", title: "Update README docs", prompt: "Update README docs", branchName: "oa/update-readme", executionTarget: "cloud" }
+        ]
       })
       expect(multi.status).toBe(200)
       expect(multi.data.action).toBe("spawned_threads")
@@ -802,22 +778,22 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
       expect(workingCount).toBe(2)
       expect(idleCount).toBe(1)
 
-      // 3. Conversational working preferences update
-      const prefRes = await jsonReq(handler, "POST", `/api/projects/${projectId}/coordinator/message`, {
-        text: "Don't run more than 4 threads at once and always plan before starting"
+      // 3. Explicit project preferences update
+      const prefRes = await jsonReq(handler, "PATCH", `/api/projects/${projectId}`, {
+        maxConcurrentThreads: 4,
+        planBeforeStart: true
       })
       expect(prefRes.status).toBe(200)
-      expect(prefRes.data.action).toBe("updated_preferences")
       const projAfterPref = await jsonReq(handler, "GET", `/api/projects/${projectId}`)
       expect(projAfterPref.data.project.maxConcurrentThreads).toBe(4)
       expect(projAfterPref.data.project.planBeforeStart).toBe(true)
 
-      // 4. Conversational MEMORY.md update + natural-language instruction API
-      const memRes = await jsonReq(handler, "POST", `/api/projects/${projectId}/coordinator/message`, {
+      // 4. Explicit MEMORY.md update via PUT /memory
+      const memRes = await jsonReq(handler, "PUT", `/api/projects/${projectId}/memory`, {
+        mode: "instruction",
         text: "Remember that all UI controls live inside src/ui/"
       })
       expect(memRes.status).toBe(200)
-      expect(memRes.data.action).toBe("updated_memory")
 
       const memEdit = await jsonReq(handler, "PUT", `/api/projects/${projectId}/memory`, {
         mode: "instruction",
@@ -827,13 +803,16 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
       expect(memEdit.data.project.memoryDoc).toContain("src/ui/")
       expect(memEdit.data.project.memoryDoc).toContain("Convex")
 
-      // 5. Conversational Routine creation + Run Now
-      const rtnMsg = await jsonReq(handler, "POST", `/api/projects/${projectId}/coordinator/message`, {
-        text: "Every morning at 9am check open PRs and run smoke tests"
+      // 5. Explicit Routine creation + Run Now
+      const rtnMsg = await jsonReq(handler, "POST", `/api/projects/${projectId}/routines`, {
+        name: "Morning PR check",
+        prompt: "Check open PRs and run smoke tests",
+        scheduleLabel: "Every morning at 9am",
+        cronExpression: "0 9 * * *",
+        enabled: true
       })
-      expect(rtnMsg.status).toBe(200)
-      expect(rtnMsg.data.action).toBe("created_routine")
-      const routineId: string = rtnMsg.data.routineId
+      expect(rtnMsg.status).toBe(201)
+      const routineId: string = rtnMsg.data.routine.id
       expect(routineId).toBeTruthy()
 
       const runRes = await jsonReq(
@@ -842,9 +821,9 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
         `/api/projects/${projectId}/routines/${routineId}/run`
       )
       expect(runRes.status).toBe(200)
-      expect(runRes.data.thread.title).toContain("(Routine)")
+      expect(runRes.data.thread.title).toContain("Morning PR check")
 
-      // 6. Track PRs across 2 repos, toggle CI monitoring, then batch-merge via Coordinator
+      // 6. Track PRs across 2 repos, toggle CI monitoring, then merge via PR API
       const t0: string = multi.data.spawnedThreadIds[0]
       const t1: string = multi.data.spawnedThreadIds[1]
       const prA = await jsonReq(handler, "POST", `/api/projects/${projectId}/prs`, {
@@ -875,25 +854,24 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
       expect(ciPatch.status).toBe(200)
       expect(ciPatch.data.pr.autoMerge).toBe(true)
 
-      const mergeMsg = await jsonReq(handler, "POST", `/api/projects/${projectId}/coordinator/message`, {
-        text: "Go ahead and merge all open PRs"
+      const mergeA = await jsonReq(handler, "PATCH", `/api/projects/${projectId}/prs/${prA.data.pr.id}`, {
+        status: "merged"
       })
-      expect(mergeMsg.status).toBe(200)
-      expect(mergeMsg.data.action).toBe("merged_prs")
-      expect(mergeMsg.data.mergedPrIds).toHaveLength(2)
+      expect(mergeA.status).toBe(200)
+      expect(mergeA.data.pr.status).toBe("merged")
 
-      // 7. Implicit follow-up routing to waiting thread
+      // 7. Quick-answer unblocks a waiting thread without synthetic bracketed prefix
       const t2: string = multi.data.spawnedThreadIds[2]
       await jsonReq(handler, "PATCH", `/api/projects/${projectId}/threads/${t2}`, {
         triageState: "waiting_on_user",
         blockedQuestion: "Include screenshots in README?"
       })
-      const followUp = await jsonReq(handler, "POST", `/api/projects/${projectId}/coordinator/message`, {
-        text: "Yes, include screenshots"
+      const followUp = await jsonReq(handler, "POST", `/api/projects/${projectId}/threads/${t2}/answer`, {
+        answer: "Yes, include screenshots"
       })
       expect(followUp.status).toBe(200)
-      expect(followUp.data.action).toBe("routed_followup")
-      expect(followUp.data.routedThreadId).toBe(t2)
+      expect(followUp.data.thread.triageState).toBe("working")
+      expect(followUp.data.thread.blockedQuestion).toBeNull()
 
       // 8. Shared Library item + comment + Connectors
       const lib = await jsonReq(handler, "POST", `/api/projects/${projectId}/library`, {
@@ -1020,18 +998,18 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("60 millis")
 
-          // 1. Split-pane workspace renders Coordinator (standard OAComposer) + Overview + project header
+          // 1. Split-pane workspace renders Coordinator (standard OAComposer) + right Darklit 3-tab pane open by default on desktop
           yield* play.expect(Locator.testId("project-workspace-page")).toExist()
           yield* play.expect(Locator.testId("project-coordinator-pane")).toExist()
-          // The Overview is closed until asked for, from the header's right-pane switch.
-          yield* play.expect(Locator.testId("project-overview-pane")).toBeAbsent()
-          yield* play.click(Locator.testId("toggle-project-overview-btn"))
-          yield* TestClock.adjust("30 millis")
           yield* play.expect(Locator.testId("project-overview-pane")).toExist()
+          yield* play.expect(Locator.testId("project-pane-header")).toExist()
+          yield* play.expect(Locator.testId("project-tab-threads")).toExist()
+          yield* play.expect(Locator.testId("project-tab-context")).toExist()
+          yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
           yield* play.expect(Locator.testId("prompt-input-group")).toExist()
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("SPLICEBOTS")
 
-          // 2. Send a multi-task message to the Coordinator (appears optimistically at 0ms)
+          // 2. Send a message to the Project Chat (appears optimistically at 0ms with zero bracketed metadata)
           yield* play.type(Locator.testId("coordinator-composer-input"), "1. Fix login\n2. Add search")
           yield* play.click(Locator.testId("coordinator-send-btn"))
           yield* TestClock.adjust("30 millis")
@@ -1040,55 +1018,42 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           yield* play.expect(Locator.text("[OpenAgents Project Coordinator")).toBeAbsent()
           yield* play.expect(Locator.text("Coordinator · low")).toBeAbsent()
 
-          // 3. The Overview does not repeat the thread list: the sidebar has it.
-          yield* play.expect(Locator.testId("overview-thread-card-thr_auth_fix")).toBeAbsent()
-          yield* play.expect(Locator.testId("overview-new-thread-btn")).toBeAbsent()
+          // 3. Status-grouped Threads list in right pane with 1-click thread opening into ProjectThreadDetail
+          yield* play.expect(Locator.testId("project-threads-panel")).toExist()
+          yield* play.expect(Locator.testId("project-threads-group-waiting")).toExist()
+          yield* play.click(Locator.testId("project-thread-row-thr_auth_fix"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("thread-detail-back-btn")).toExist()
+          yield* play.click(Locator.testId("thread-detail-back-btn"))
+          yield* TestClock.adjust("20 millis")
 
-          // 5. Switch Overview tabs: Pull requests (verify Sync PRs) -> Library (verify Upload + Artifact Viewer) -> Routines -> Connectors
-          yield* play.click(Locator.testId("tab-prs"))
+          // 4. Context tab: inline Instructions & Memory edit + Artifact Viewer with comments
+          yield* play.click(Locator.testId("project-tab-context"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("overview-pr-card-pr_openagents_42")).toExist()
-          yield* play.expect(Locator.testId("overview-pr-card-pr_splicebots_11")).toExist()
-          yield* play.click(Locator.testId("overview-sync-prs-btn"))
+          yield* play.expect(Locator.testId("project-context-tab")).toExist()
+          yield* play.click(Locator.testId("context-edit-memory-btn"))
           yield* TestClock.adjust("20 millis")
-          expect(syncedProjects).toContain(bundle.project.id)
+          yield* play.type(Locator.testId("context-memory-textarea"), "Remember to check CI logs")
+          yield* play.click(Locator.testId("context-save-memory-btn"))
+          yield* TestClock.adjust("20 millis")
+          expect(memoryUpdates.some((m) => m.text.includes("Remember to check CI logs"))).toBe(true)
 
-          yield* play.click(Locator.testId("tab-library"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("library-upload-btn")).toExist()
           yield* play.click(Locator.testId("open-artifact-btn-lib_arch_plan"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("artifact-viewer-dialog")).toExist()
-          yield* play.type(Locator.testId("artifact-comment-input"), "Add rollback note")
-          yield* play.click(Locator.testId("artifact-comment-submit-btn"))
-          yield* TestClock.adjust("20 millis")
-          expect(postedComments).toContainEqual({ itemId: "lib_arch_plan", text: "Add rollback note" })
-          // Close artifact dialog and verify Routines
+          yield* play.expect(Locator.testId("project-artifact-dialog")).toExist()
           yield* play.click(Locator.testId("oa-dialog-close-btn"))
           yield* TestClock.adjust("20 millis")
+          expect(postedComments).toEqual([])
 
-          yield* play.click(Locator.testId("tab-routines"))
+          // 5. Scheduled tab: run a routine
+          yield* play.click(Locator.testId("project-tab-scheduled"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("routine-card-rtn_morning")).toExist()
-          yield* play.click(Locator.testId("routine-row-rtn_morning"))
-          yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("routine-run-btn-rtn_morning"))
           yield* TestClock.adjust("20 millis")
           expect(ranRoutines).toContain("rtn_morning")
 
-          // Back from spawned thread detail to tabs, test Connectors
-          yield* play.click(Locator.testId("thread-detail-back-btn"))
-          yield* TestClock.adjust("20 millis")
-          // Connectors is behind the overview's `···`.
-          yield* play.click(Locator.testId("overview-more"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("tab-connectors"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("connector-toggle-sentry"))
-          yield* TestClock.adjust("20 millis")
-          expect(toggledConnectors).toContainEqual({ slug: "sentry", enabled: true })
-
-          // 6. Open the 4-tab Project Settings modal (General, Memory, Environment, Usage)
+          // 6. Open the clean single-screen Project Settings modal
           yield* play.click(Locator.testId("workspace-header-menu"))
           yield* play.click(Locator.testId("open-project-settings-btn"))
           yield* TestClock.adjust("30 millis")
@@ -1096,27 +1061,8 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           yield* play.click(Locator.testId("project-settings-save-btn"))
           yield* TestClock.adjust("20 millis")
           expect(savedSettings.some((s) => s.name === "SPLICEBOTS")).toBe(true)
-
-          yield* play.click(Locator.testId("tab-memory"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("memory-preview")).toExist()
-          yield* play.type(Locator.testId("memory-instruction-input"), "Remember to check CI logs")
-          yield* play.click(Locator.testId("memory-apply-btn"))
-          yield* TestClock.adjust("20 millis")
-          expect(memoryUpdates).toContainEqual({
-            mode: "instruction",
-            text: "Remember to check CI logs"
-          })
-
-          yield* play.click(Locator.testId("tab-usage"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.text("Total Turns")).toExist()
-
-          // Raw project data sits in the Usage tab's Advanced fold
-          yield* play.expect(Locator.testId("project-settings-debug-pre")).toBeAbsent()
-          yield* play.click(Locator.inside(Locator.testId("advanced-usage"), Locator.className("oa-advanced-trigger")))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("project-settings-debug-pre")).toExist()
+          expect(syncedProjects).toEqual([])
+          expect(toggledConnectors).toEqual([])
         }).pipe(Effect.provide(testLayer))
 
         // 7. SSR of /projects/:id succeeds cleanly
@@ -1372,7 +1318,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
       const tickJson = (await okTick.json()) as Record<string, unknown>
       expect(tickJson["dispatched"]).toBe(1)
 
-      // 7. Phase Next: planBeforeStart returns coalesced proposedPlan -> launch-plan spawns threads
+      // 7. Explicit launch-plan spawns threads cleanly without hijacking coordinator chat
       const planProj = await jsonReq(handler, "POST", "/api/projects", {
         name: "Plan Parity Project",
         planBeforeStart: true,
@@ -1381,24 +1327,22 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
       expect(planProj.status).toBe(200)
       const planProjId: string = planProj.data.project.id
 
-      const planMsg = await jsonReq(
-        handler,
-        "POST",
-        `/api/projects/${planProjId}/coordinator/message`,
+      const approvedTasks = [
         {
-          text:
-            "1. Fix checkout retry bug\n" +
-            "2. Replay Stripe checkout webhook in test mode\n" +
-            "3. Polish pricing CTA button\n" +
-            "4. Draft release changelog once PRs are merged"
+          id: "plan_1",
+          title: "Fix checkout retry bug",
+          prompt: "Fix checkout retry bug",
+          branchName: "oa/checkout-retry",
+          executionTarget: "cloud"
+        },
+        {
+          id: "plan_2",
+          title: "Polish pricing CTA button",
+          prompt: "Polish pricing CTA button",
+          branchName: "oa/pricing-cta",
+          executionTarget: "cloud"
         }
-      )
-      expect(planMsg.status).toBe(200)
-      expect(planMsg.data.action).toBe("replied_coordinator")
-      expect(planMsg.data.proposedPlan).toBeTruthy()
-      const approvedTasks = planMsg.data.proposedPlan.tasks.filter((t: any) => !t.deferred)
-      expect(approvedTasks.length).toBeGreaterThanOrEqual(2)
-      expect(planMsg.data.proposedPlan.tasks.some((t: any) => t.deferred === true)).toBe(true)
+      ]
 
       const launched = await jsonReq(
         handler,

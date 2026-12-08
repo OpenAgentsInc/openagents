@@ -267,3 +267,18 @@ When the simplification is complete, all of the following must hold end-to-end o
 - [ ] Non-repo projects show zero git branch names (`oa/...`), zero `Create PR` / `CI monitoring` buttons, and zero `Asks & Decisions` / `Scope` / `Decision Canvas` panels.
 - [ ] Project Settings fits on one clean screen (Name, Instructions, Connectors, Optional Repo, Archive/Delete).
 - [ ] Projects production code drops from **64,486 LOC** to **< 7,500 LOC** with `pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify` green.
+
+---
+
+## 8. Shipped Direction Addendum (2026-12-07, `#14474`)
+
+Following product review, we pivoted the UI away from nested folders and shipped the **Darklit Two-Pane Project Workspace**:
+
+- **Left Pane (Project Chat):** Persistent conversational chat (`renderTranscript` + `OAComposer`) that **always** dispatches directly to Agent Q with project instructions/context in `extraPinnedContext`. Removed all pre-routing classifier hijacking (`route_followup`, `spawn_threads`, `scope_first`, `create_routine`, `update_memory`, `merge_prs`, `update_preferences`), zero `[Message received from coordinator]` / `[Answer from project overview]` / `[Plan first before modifying files]` prefixes, zero 4-pill composer strip, and clickable subagent activity cards (`openableSubagents: true`).
+- **Right Pane (3-Tab Darklit Panel — open on desktop by default):**
+  - Single 44px top bar: **`Threads [N]` | `Context` | `Scheduled`** + `+` (new thread), `🔍` (search), `⤢` (expand/split), `◫` (collapse).
+  - **`Threads` tab (`ProjectThreadsPanel`):** Status-grouped collapsible list (`Waiting on you · N`, `Working · N`, `Idle · N`) with 1-click direct thread opening, 2-line clean status/question preview, compact relative age (`58m`, `5h`, `1d`), unread dot, optional L-elbow artifact preview card, and `Show more` cap at 5 per group. Zero nested folders, zero dropdown `InspectorCard`s, zero `Asks & Decisions` / `Scope` / `Decision Canvas` / `SplineGraph`.
+  - **`Context` tab:** Inline editable Instructions & Memory (`Save` in-place), Scoped Connectors (`ScopedConnectorsHost`), Linked Repos (only when present), and Project Files/Artifacts.
+  - **`Scheduled` tab:** Project scheduled routines with enable toggle, Run now, Delete, and `+ New` inline form.
+- **Opened Thread (`ProjectThreadDetail`) & Single-Screen `ProjectSettingsModal`:** 1-click `< Threads / Title` view hiding git branch / `Create PR` / CI chrome on non-repo projects; single-screen Project Settings modal (Name, Visibility, Paused, Instructions, Optional Repos, Archive/Delete).
+- **LOC reduction in this cut:** `ProjectCoordinator.ts` (2,544 → ~695 LOC), `ProjectWorkspacePage.ts` (3,206 → ~900 LOC), `ProjectSettingsModal.ts` (1,246 → ~367 LOC), `ProjectThreadDetail.ts` (884 → ~435 LOC), `projectWorkspaceSchemas.ts` (563 → ~278 LOC), plus deleted `projectWorkspaceParts.ts`, `ProjectInteractionsHost.ts`, `ProjectSurfaceCanvasHost.ts`, and `ProjectWorkGraphHost.ts`.

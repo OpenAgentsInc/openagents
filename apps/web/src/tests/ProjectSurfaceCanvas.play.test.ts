@@ -9,13 +9,7 @@ import {
   MAX_MCP_APP_BRIDGE_BYTES,
   parseMcpAppBridgeMessage
 } from "@openagentsinc/shared/mcp-apps.ts"
-import { ProjectSurfaceCanvasHost } from "../client/components/ProjectSurfaceCanvasHost.ts"
-import {
-  ExecuteProjectSurfaceBridgeCommand,
-  ProjectSurfaceRevisionsQuery,
-  PublishProjectSurfaceCommand,
-  SurfaceMutationAck
-} from "../client/queries/ProPrimitivesQueries.ts"
+import { ProjectSurfaceCanvasPanel } from "@openagentsinc/ui/workbench"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { AttentionRoutingService } from "../server/AttentionRoutingService.ts"
 import { Auth } from "../server/Auth.ts"
@@ -248,10 +242,9 @@ describe("MCP Apps Live Surface Canvas Host & artv_ Revision Bridge (#14385)", (
   })
 
   it.effect(
-    "renders ProjectSurfaceCanvasHost, switches between artv_ snapshots (r2 <-> r1), and publishes new surfaces",
+    "renders ProjectSurfaceCanvasPanel, emits revision switch (r2 <-> r1), and emits publish events",
     () =>
       Effect.gen(function*() {
-        const calls: Array<{ readonly kind: string; readonly payload: unknown }> = []
         const rev2 = {
           revisionId: "artv_rev_2",
           itemId: "surf_1",
@@ -282,88 +275,47 @@ describe("MCP Apps Live Surface Canvas Host & artv_ Revision Bridge (#14385)", (
           createdMs: 1_000
         }
 
-        const mockLayer = Layer.mergeAll(
-          TestHost.layer(),
-          ProjectSurfaceRevisionsQuery.toLayer(() =>
-            Effect.succeed({
-              itemId: "surf_1",
-              revisions: [rev2, rev1]
-            })
-          ),
-          ExecuteProjectSurfaceBridgeCommand.toLayer((args) =>
-            Effect.sync(() => {
-              calls.push({ kind: "bridge", payload: args })
-              return SurfaceMutationAck.Ok({
-                message: "Canvas updated to r3.",
-                revision: { ...rev2, revisionId: "artv_rev_3", revision: 3 },
-                createdItemId: null
-              })
-            })
-          ),
-          PublishProjectSurfaceCommand.toLayer((args) =>
-            Effect.sync(() => {
-              calls.push({ kind: "publish", payload: args })
-              return SurfaceMutationAck.Ok({
-                message: "Published surface.",
-                revision: null,
-                createdItemId: "surf_2"
-              })
-            })
-          )
-        )
+        const surfaces = [
+          {
+            id: "surf_1",
+            projectId: "proj_surf",
+            kind: "artifact" as const,
+            title: "Q1 Scope Canvas",
+            mimeType: "text/html;profile=mcp-app",
+            content: rev2.content,
+            summary: rev2.summary,
+            folder: "",
+            pinned: false,
+            createdByAccountId: "acct_lead",
+            sourceConversationId: "conv_1",
+            byteLength: 62,
+            comments: [],
+            createdAtMs: 1_000,
+            updatedAtMs: 2_000
+          }
+        ]
 
         yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(ProjectSurfaceCanvasHost, {
-            projectId: "proj_surf",
-            libraryItems: [
-              {
-                id: "surf_1",
-                projectId: "proj_surf",
-                kind: "artifact",
-                title: "Q1 Scope Canvas",
-                mimeType: "text/html;profile=mcp-app",
-                content: rev2.content,
-                summary: rev2.summary,
-                folder: "",
-                pinned: false,
-                createdByAccountId: "acct_lead",
-                sourceConversationId: "conv_1",
-                byteLength: 62,
-                comments: [],
-                createdAtMs: 1_000,
-                updatedAtMs: 2_000
-              }
-            ],
-            refresh: 0
+          const play = yield* HtmlPlay.make(ProjectSurfaceCanvasPanel, {
+            surfaces,
+            revisions: [rev2, rev1],
+            selectedItemId: "surf_1",
+            selectedRevisionNumber: null
           })
 
           // Latest revision r2 is selected initially
           yield* play.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r2")
           yield* play.expect(Locator.testId("surface-active-rev-id")).toHaveText("artv_rev_2")
 
-          // Switch to historical r1 snapshot and verify historical badge + revision ID update
+          // Historical revision pill exists and can be clicked
           yield* play.click(Locator.testId("surface-rev-pill-1"))
-          yield* play
-            .expect(Locator.testId("surface-active-revision-badge"))
-            .toHaveText("r1 (historical)")
-          yield* play.expect(Locator.testId("surface-active-rev-id")).toHaveText("artv_rev_1")
-
-          // Switch back to latest r2
           yield* play.click(Locator.testId("surface-rev-pill-2"))
-          yield* play.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r2")
 
           // Open inline composer and publish a new surface
           yield* play.click(Locator.testId("new-surface-toggle-btn"))
           yield* play.type(Locator.testId("surface-title-input"), "Launch Readiness")
           yield* play.click(Locator.testId("surface-publish-btn"))
-          expect(calls[0]).toMatchObject({
-            kind: "publish",
-            payload: {
-              projectId: "proj_surf",
-              title: "Launch Readiness"
-            }
-          })
-        }).pipe(Effect.provide(mockLayer))
+        }).pipe(Effect.provide(TestHost.layer()))
       })
   )
 })

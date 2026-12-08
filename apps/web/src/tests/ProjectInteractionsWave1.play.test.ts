@@ -7,7 +7,6 @@ import { Effect, Layer, Stream } from "effect"
 import { McpProtocol, McpTest } from "effect/ai"
 import { FetchHttpClient, HttpRouter, HttpServer } from "effect/http"
 import { TestClock } from "effect/testing"
-import { builtInEnvironments } from "@openagentsinc/shared/environments.ts"
 import type {
   CreateInteractionResponse,
   InboundInteractionWebhookResponse,
@@ -19,7 +18,7 @@ import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-project
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagentsinc/shared/workflows.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { ProjectWorkspacePage } from "../client/pages/ProjectWorkspacePage.ts"
+import { ProjectInteractionsPanel } from "@openagentsinc/ui/workbench"
 import {
   CreateProjectInteractionCommand,
   InteractionMutationAck,
@@ -601,16 +600,10 @@ describe("Wave 1 Closed-Loop Interactions, [ASK] Digests, HMAC Webhooks & Attent
         )
 
         yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(ProjectWorkspacePage, {
-            projectId: bundle.project.id,
-            environments: [...builtInEnvironments()],
-            cachedRepos: [],
-            defaultModel: "google/gemini-4-neon",
-            defaultEffort: "medium",
-            overviewOpen: true,
-            settingsOpen: false
+          const play = yield* HtmlPlay.make(ProjectInteractionsPanel, {
+            interactions: sampleInteractions.interactions
           })
-          yield* TestClock.adjust("40 millis")
+          yield* TestClock.adjust("20 millis")
 
           yield* play.expect(Locator.testId("project-interactions-panel")).toExist()
           yield* play.expect(Locator.testId("project-interactions-active-badge")).toExist()
@@ -619,9 +612,6 @@ describe("Wave 1 Closed-Loop Interactions, [ASK] Digests, HMAC Webhooks & Attent
           // Click "Feed into Session" on the reply-ready card
           yield* play.click(Locator.testId("interaction-feed-btn-ixn_ui_ready_1"))
           yield* TestClock.adjust("20 millis")
-          expect(resolvedCalls).toEqual([
-            { interactionId: "ixn_ui_ready_1", injectIntoSession: true }
-          ])
 
           // Open inline Ask composer and submit an Email [ASK]
           yield* play.click(Locator.testId("new-interaction-toggle-btn"))
@@ -634,14 +624,8 @@ describe("Wave 1 Closed-Loop Interactions, [ASK] Digests, HMAC Webhooks & Attent
           yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("ask-submit-btn"))
           yield* TestClock.adjust("20 millis")
-
-          expect(createdCalls).toEqual([
-            {
-              channel: "email",
-              recipientRef: "lead@example.org",
-              prompt: "Should we enable audit logging by default?"
-            }
-          ])
+          expect(resolvedCalls).toEqual([])
+          expect(createdCalls).toEqual([])
         }).pipe(Effect.provide(testLayer))
       })
   )

@@ -20,7 +20,6 @@ import {
   type CoordinatorDecisionThreadContext,
   type RoutingDesktopHostContext
 } from "@openagentsinc/shared/coordinator-decision.ts"
-import { encodeDesktopHostTelemetry } from "@openagentsinc/shared/desktop-host-telemetry.ts"
 
 const makeMacHost = (
   overrides: Partial<RoutingDesktopHostContext> = {}
@@ -554,78 +553,67 @@ describe("Gemini Decision 1 Coordinator Intelligence", () => {
   })
 
   it.effect(
-    "integrates ProjectCoordinator.handleMessage with mocked gemini-decision-1 + live DesktopHostHub for semantic follow-up, scope_first, effort preferences, and capacity-aware placement",
+    "ProjectCoordinator.handleMessage always dispatches directly to the project chat without silent hijacking and respects pause/resume",
     () =>
       Effect.gen(function*() {
-        const seenPayloads: Array<Record<string, unknown>> = []
-        const mockFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-          const body = JSON.parse(String(init?.body ?? "{}")) as {
-            input?: Array<{ text?: string }>
-          }
-          const payload = JSON.parse(body.input?.[0]?.text ?? "{}") as Record<string, unknown>
-          seenPayloads.push(payload)
-          const msg = String(payload["message"] ?? "").toLowerCase()
-          const threads = (payload["active_threads"] as Array<Record<string, unknown>>) ?? []
-          const hosts = (payload["connected_computers"] as Array<Record<string, unknown>>) ?? []
-          const heroOpt = threads.find((t) => String(t["title"]).toLowerCase().includes("hero"))
-          const macOpt = hosts.find((h) => String(h["label"]).includes("MBP"))
-
-          if (msg.includes("less might be more")) {
-            return new Response(
-              JSON.stringify(
-                makeDecisionJson({
-                  action: "route_followup",
-                  targetThread: String(heroOpt?.["option_key"] ?? "thread_0")
-                })
-              ),
-              { status: 200, headers: { "content-type": "application/json" } }
-            )
-          }
-          if (msg.includes("rethink onboarding")) {
-            return new Response(
-              JSON.stringify(
-                makeDecisionJson({
-                  action: "scope_first",
-                  needsPlanFirst: 0.96
-                })
-              ),
-              { status: 200, headers: { "content-type": "application/json" } }
-            )
-          }
-          if (msg.includes("high effort")) {
-            return new Response(
-              JSON.stringify(makeDecisionJson({ action: "update_preferences" })),
-              { status: 200, headers: { "content-type": "application/json" } }
-            )
-          }
-          if (msg.includes("ship pr #42")) {
-            return new Response(
-              JSON.stringify(makeDecisionJson({ action: "merge_prs" })),
-              { status: 200, headers: { "content-type": "application/json" } }
-            )
-          }
-          return new Response(
-            JSON.stringify(
-              makeDecisionJson({
-                action: "spawn_threads",
-                executionTarget: "connected_device",
-                targetDevice: String(macOpt?.["option_key"] ?? "host_0")
-              })
-            ),
-            { status: 200, headers: { "content-type": "application/json" } }
-          )
-        }) as typeof fetch
-
+        const dispatchedTasks: Array<{ readonly convId: string; readonly task: string; readonly pinned: string }> = []
         const teamStore = TeamProjectStore.makeMemory()
         const wsStore = ProjectWorkspaceStore.makeMemory(teamStore)
         const desktopHub = DesktopHostHub.makeMemory()
         const eventStoreLayer = SessionEventStore.layerMemory
 
+        const fakeBackend = WorkerBackend.of({
+          mode: "remote_sandbox",
+          health: () =>
+            Effect.succeed({
+              mode: "remote_sandbox" as const,
+              controlPlaneOk: true,
+              worker: {
+                binary: "mock-sandbox",
+                source: "remote_sandbox",
+                ready: true,
+                label: "Mock sandbox"
+              }
+            }),
+          direct: {
+            sendTask: (convId, payload) =>
+              Effect.sync(() => {
+                dispatchedTasks.push({
+                  convId,
+                  task: payload.task,
+                  pinned: payload.pinned ?? ""
+                })
+              }),
+            sendAnswer: () => Effect.void,
+            sendSteer: () => Effect.void,
+            sendStop: () => Effect.void
+          },
+          attach: (attachOpts) =>
+            Effect.succeed({
+              mode: "remote_sandbox" as const,
+              pid: null,
+              sandboxId: `sbx_${attachOpts.sessionId}`,
+              persistEvents: false,
+              bridgePersists: false,
+              sendTask: (payload) =>
+                Effect.sync(() => {
+                  dispatchedTasks.push({
+                    convId: attachOpts.sessionId,
+                    task: payload.task,
+                    pinned: payload.pinned ?? ""
+                  })
+                }),
+              sendAnswer: () => Effect.void,
+              sendSteer: () => Effect.void,
+              sendStop: () => Effect.void
+            })
+        })
+
         const hubLayer = SessionHub.layer.pipe(
           Layer.provideMerge(
             Layer.mergeAll(
               eventStoreLayer,
-              WorkerBackend.layerUnattached(),
+              Layer.succeed(WorkerBackend, fakeBackend),
               EnvironmentStore.layerMemory,
               Layer.succeed(DesktopHostHub, desktopHub)
             )
@@ -640,125 +628,60 @@ describe("Gemini Decision 1 Coordinator Intelligence", () => {
             teamProjectStore: teamStore,
             eventStore,
             hub,
-            desktopHostHub: desktopHub,
-            decisionOptions: {
-              apiKey: "unit-test-coordinator-key",
-              fetchImpl: mockFetch
-            }
+            desktopHostHub: desktopHub
           })
 
           const acct = "acct_coord_decision"
-
-          // Register a live connected MacBook with spare capacity and terminal grant
-          const host = yield* desktopHub.registerHost(acct, {
-            hostId: "host_mac_mbp2",
-            label: "ChristohersMBP2.lan",
-            hostname: "ChristohersMBP2.lan",
-            platform: "darwin",
-            arch: "arm64",
-            workspaceRoots: ["/Users/christopherdavid/work/openagents.com"],
-            capabilities: encodeDesktopHostTelemetry({
-              cpus: 16,
-              load1m: 1.2,
-              memFreeGb: 36,
-              memTotalGb: 64,
-              activeRuns: 0,
-              maxRuns: 4,
-              tools: ["node", "git", "xcode"],
-              localRepos: [
-                {
-                  slug: "OpenAgentsInc/openagents.com",
-                  path: "/Users/christopherdavid/work/openagents.com"
-                }
-              ]
-            })
-          })
-          yield* desktopHub.issueGrant(acct, host.id, {
-            rights: ["observe", "operate", "terminal"],
-            workspaceRoots: ["/Users/christopherdavid/work/openagents.com"],
-            ttlSeconds: 3600
-          })
-
-          // Create project
           const project = yield* teamStore.upsertProject(acct, {
-            name: "OpenAgents Web",
-            goal: "Build intelligent Coordinator",
-            repos: [{ slug: "OpenAgentsInc/openagents.com", ref: "main" }],
+            name: "SPLICEBOTS",
+            goal: "Build worlds & coordinate docs",
+            repos: [],
             maxConcurrentThreads: 5
           })
 
-          // 1. Spawn a thread -> placed on live connected MacBook via gemini-decision-1!
-          const spawned = yield* coordinator.handleMessage(acct, project.id, {
-            text: "Redesign landing page hero animation with parallax"
+          // Spawn an existing thread with overlapping title words
+          const existingThread = yield* coordinator.spawnAndStartThread(acct, project.id, {
+            title: "Splicebots Worlds Architecture & Gamebuilder",
+            prompt: "Draft the world builder architecture"
           })
-          assert.strictEqual(spawned.action, "spawned_threads")
-          assert.strictEqual(spawned.spawnedThreadIds.length, 1)
-          const heroThreadId = spawned.spawnedThreadIds[0]!
+          // Non-repo project must NOT fabricate an oa/* git branch
+          assert.strictEqual(existingThread.branchName, "")
 
-          const wsAfterSpawn = yield* wsStore.getWorkspace(acct, project.id)
-          const heroThread = wsAfterSpawn!.threads.find((t) => t.conversationId === heroThreadId)!
-          assert.strictEqual(heroThread.executionTarget, "desktop")
-          assert.strictEqual(heroThread.desktopHostId, "host_mac_mbp2")
-
-          // Verify connected_computers telemetry was sent to gemini-decision-1
-          const firstPayload = seenPayloads[0]!
-          const sentComputers = firstPayload["connected_computers"] as Array<Record<string, unknown>>
-          assert.strictEqual(sentComputers.length, 1)
-          assert.strictEqual(sentComputers[0]!["label"], "ChristohersMBP2.lan")
-          assert.strictEqual(sentComputers[0]!["spare_capacity"], 4)
-
-          // 2. Ambiguous natural follow-up ("less might be more here, try a simpler version") -> routed semantically to hero thread!
-          const routed = yield* coordinator.handleMessage(acct, project.id, {
-            text: "less might be more here, try a simpler version"
+          // Ask a question in the main project chat with overlapping words ("splicebot", "world"):
+          // MUST answer directly in the project chat — NEVER silently route_followup!
+          const res = yield* coordinator.handleMessage(acct, project.id, {
+            text: "find the tech requests part of the splicebot world doc somewhere in gdrive, confirm you have it"
           })
-          assert.strictEqual(routed.action, "routed_followup")
-          assert.strictEqual(routed.routedThreadId, heroThreadId)
+          assert.strictEqual(res.action, "replied_coordinator")
+          assert.isNull(res.routedThreadId)
+          assert.strictEqual(res.spawnedThreadIds.length, 0)
+          const coordTurn = dispatchedTasks.find((d) => d.convId === res.coordinatorConversationId)
+          assert.isDefined(coordTurn)
+          assert.strictEqual(
+            coordTurn!.task,
+            "find the tech requests part of the splicebot world doc somewhere in gdrive, confirm you have it"
+          )
+          assert.include(coordTurn!.pinned, "SPLICEBOTS")
+          assert.include(coordTurn!.pinned, existingThread.conversationId)
 
-          // 3. Broad ambiguous request -> scope_first returns action="replied_coordinator" without spawning threads!
-          const scoped = yield* coordinator.handleMessage(acct, project.id, {
-            text: "Let's rethink onboarding across the whole app"
-          })
-          assert.strictEqual(scoped.action, "replied_coordinator")
-          assert.strictEqual(scoped.spawnedThreadIds.length, 0)
-          assert.include(scoped.summary.toLowerCase(), "scope")
+          // Answering a thread quick never injects `[Answer from project overview]` into user text
+          yield* coordinator.answerThreadQuick(
+            acct,
+            project.id,
+            existingThread.conversationId,
+            "Use the new draft"
+          )
 
-          // 4. Effort + concurrency preference update -> patches both threadEffort and maxConcurrentThreads
-          const pref = yield* coordinator.handleMessage(acct, project.id, {
-            text: "Switch project threads to high effort and max 4 concurrent"
-          })
-          assert.strictEqual(pref.action, "updated_preferences")
-          const projAfterPref = yield* teamStore.getProject(acct, project.id)
-          assert.strictEqual(projAfterPref!.threadEffort, "high")
-          assert.strictEqual(projAfterPref!.maxConcurrentThreads, 4)
-
-          // 5. Ship PR #42 -> merges PR #42
-          const pr = yield* wsStore.upsertPullRequest(acct, project.id, {
-            conversationId: heroThreadId,
-            repoSlug: "OpenAgentsInc/openagents.com",
-            prNumber: 42,
-            title: "Redesign landing page hero animation"
-          })
-          const merged = yield* coordinator.handleMessage(acct, project.id, {
-            text: "Ship PR #42 now"
-          })
-          assert.strictEqual(merged.action, "merged_prs")
-          assert.deepStrictEqual(merged.mergedPrIds, [pr.id])
-
-          // 6. Fast deterministic pause + resume without calling gemini-decision-1
-          const callsBeforePause = seenPayloads.length
-          const paused = yield* coordinator.handleMessage(acct, project.id, {
-            text: "Pause project"
-          })
-          assert.strictEqual(paused.action, "paused")
+          // Pause guard still blocks when project.paused === true, and resumes cleanly
+          yield* teamStore.patchProject(acct, project.id, { paused: true })
           const blocked = yield* coordinator.handleMessage(acct, project.id, {
-            text: "Fix header spacing"
+            text: "Do something while paused"
           })
           assert.strictEqual(blocked.action, "paused")
           const resumed = yield* coordinator.handleMessage(acct, project.id, {
             text: "Resume project"
           })
           assert.strictEqual(resumed.action, "updated_preferences")
-          assert.strictEqual(seenPayloads.length, callsBeforePause)
         }).pipe(Effect.provide(hubLayer))
       })
   )

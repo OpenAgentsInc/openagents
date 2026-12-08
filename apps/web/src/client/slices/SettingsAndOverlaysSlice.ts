@@ -643,7 +643,6 @@ export const renderDomainWorkspaceScreen = (
         speakingMessageId: model.speakingMessageId,
         overviewOpen: model.projectOverviewOpen,
         settingsOpen: model.projectSettingsOpen,
-        advancedProjectView: model.advancedProjectView,
         isMobile: model.isMobile,
         ...(model.pendingDeepLinkThreadId !== null
           ? { initialSelectedThreadId: model.pendingDeepLinkThreadId }
