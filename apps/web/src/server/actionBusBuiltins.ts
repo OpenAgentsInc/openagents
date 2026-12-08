@@ -644,11 +644,20 @@ export const makeActionBusBuiltinStore = (
     }
   ]
 
+  const listScopeResourcesSync = (
+    scope: ActionScopeKind,
+    scopeId: string
+  ): ReadonlyArray<StoredProtectedAwareResource> =>
+    Array.from(listedResources.values()).filter(
+      (res) => res.scope === scope && res.scopeId === scopeId
+    )
+
   return {
     specs,
     getResourceTags,
     listTaggedTargetsSync,
     registerWorkspaceResourceForListing,
-    getProtectedResourceMeta
+    getProtectedResourceMeta,
+    listScopeResourcesSync
   }
 }

@@ -1,0 +1,111 @@
+// #authority Unified Versioned Knowledge Tree, Single-Writer Leases & 24-Bin Latency Histograms (#14496).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-knowledge-telemetry-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-knowledge-telemetry-policy.coax --changed origin/main
+#authority;
+
+FILE_ROOT_WORKSPACE :: 1;
+FILE_ROOT_SHARED :: 2;
+FILE_ROOT_PRIVATE :: 3;
+
+FILE_ACCESS_OK :: 0;
+FILE_ACCESS_HIDDEN_404 :: 1;
+FILE_ACCESS_BAD_ROOT :: 2;
+
+FILE_MAX_LEASE_TTL_SEC :: 1740;
+FILE_MAX_INLINE_BYTES :: 5242880;
+
+FILE_WRITE_OK :: 0;
+FILE_WRITE_LEASE_HELD :: 1;
+FILE_WRITE_TOO_LARGE :: 2;
+
+TELEM_BINS :: 24;
+TELEM_STATUS_OK :: 1;
+TELEM_STATUS_4XX :: 2;
+TELEM_STATUS_5XX :: 3;
+
+file_access_admit :: (root_kind: int, is_owner: bool, is_protected: bool) -> int #effects(all) {
+  if root_kind == FILE_ROOT_PRIVATE {
+    if is_owner { return FILE_ACCESS_OK; }
+    return FILE_ACCESS_HIDDEN_404;
+  }
+  if root_kind == FILE_ROOT_WORKSPACE || root_kind == FILE_ROOT_SHARED {
+    if is_protected && !is_owner { return FILE_ACCESS_HIDDEN_404; }
+    return FILE_ACCESS_OK;
+  }
+  return FILE_ACCESS_BAD_ROOT;
+}
+
+file_lease_ttl_admit :: (ttl_sec: int) -> bool #effects(all) {
+  return ttl_sec >= 1 && ttl_sec <= FILE_MAX_LEASE_TTL_SEC;
+}
+
+file_write_lease_admit :: (has_active_lease: bool, lease_expired: bool, caller_holds_lease: bool, byte_len: int) -> int #effects(all) {
+  if byte_len < 0 || byte_len > FILE_MAX_INLINE_BYTES {
+    return FILE_WRITE_TOO_LARGE;
+  }
+  if has_active_lease && !lease_expired && !caller_holds_lease {
+    return FILE_WRITE_LEASE_HELD;
+  }
+  return FILE_WRITE_OK;
+}
+
+telemetry_status_class :: (http_status: int) -> int #effects(all) {
+  if http_status >= 100 && http_status <= 399 { return TELEM_STATUS_OK; }
+  if http_status >= 400 && http_status <= 499 { return TELEM_STATUS_4XX; }
+  return TELEM_STATUS_5XX;
+}
+
+telemetry_latency_bin :: (duration_ms: int) -> int #effects(all) {
+  if duration_ms <= 1 { return 0; }
+  bin := 1;
+  bound := 2;
+  while bin < TELEM_BINS - 1 && duration_ms > bound {
+    bound = bound * 2;
+    bin = bin + 1;
+  }
+  return bin;
+}
+
+#test "knowledge tree /workspace, /shared, /private isolation and <=1740s version_lease fencing" {
+  #assert file_access_admit(FILE_ROOT_PRIVATE, true, true) == FILE_ACCESS_OK;
+  #assert file_access_admit(FILE_ROOT_PRIVATE, false, false) == FILE_ACCESS_HIDDEN_404;
+  #assert file_access_admit(FILE_ROOT_WORKSPACE, false, false) == FILE_ACCESS_OK;
+  #assert file_access_admit(FILE_ROOT_SHARED, false, false) == FILE_ACCESS_OK;
+  #assert file_access_admit(FILE_ROOT_WORKSPACE, false, true) == FILE_ACCESS_HIDDEN_404;
+  #assert file_access_admit(FILE_ROOT_SHARED, true, true) == FILE_ACCESS_OK;
+  #assert file_access_admit(0, true, false) == FILE_ACCESS_BAD_ROOT;
+  #assert file_access_admit(4, true, false) == FILE_ACCESS_BAD_ROOT;
+
+  #assert file_lease_ttl_admit(1);
+  #assert file_lease_ttl_admit(1740);
+  #assert !file_lease_ttl_admit(0);
+  #assert !file_lease_ttl_admit(1741);
+
+  #assert file_write_lease_admit(false, false, false, 0) == FILE_WRITE_OK;
+  #assert file_write_lease_admit(true, false, true, 5242880) == FILE_WRITE_OK;
+  #assert file_write_lease_admit(true, true, false, 100) == FILE_WRITE_OK;
+  #assert file_write_lease_admit(true, false, false, 100) == FILE_WRITE_LEASE_HELD;
+  #assert file_write_lease_admit(false, false, false, -1) == FILE_WRITE_TOO_LARGE;
+  #assert file_write_lease_admit(false, false, false, 5242881) == FILE_WRITE_TOO_LARGE;
+}
+
+#test "24-bin log2 latency histogram mapping and 2xx/4xx/5xx status separation" {
+  #assert telemetry_status_class(99) == TELEM_STATUS_5XX;
+  #assert telemetry_status_class(100) == TELEM_STATUS_OK;
+  #assert telemetry_status_class(200) == TELEM_STATUS_OK;
+  #assert telemetry_status_class(399) == TELEM_STATUS_OK;
+  #assert telemetry_status_class(400) == TELEM_STATUS_4XX;
+  #assert telemetry_status_class(499) == TELEM_STATUS_4XX;
+  #assert telemetry_status_class(500) == TELEM_STATUS_5XX;
+
+  #assert telemetry_latency_bin(-5) == 0;
+  #assert telemetry_latency_bin(0) == 0;
+  #assert telemetry_latency_bin(1) == 0;
+  #assert telemetry_latency_bin(2) == 1;
+  #assert telemetry_latency_bin(3) == 2;
+  #assert telemetry_latency_bin(4) == 2;
+  #assert telemetry_latency_bin(5) == 3;
+  #assert telemetry_latency_bin(4194304) == 22;
+  #assert telemetry_latency_bin(4194305) == 23;
+  #assert telemetry_latency_bin(99999999) == 23;
+}

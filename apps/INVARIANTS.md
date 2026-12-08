@@ -278,10 +278,16 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   (constant-time SHA-256), and `public` (`X-Robots-Tag: noindex, nofollow` by default) modes,
   blocking any `public` static or dynamic payload containing API secrets, bearer tokens, or
   unredacted internal `acct_`/`ses_`/`fnrun_` IDs (`422 public_leak_detected`).
+- **Unified versioned knowledge tree & 24-bin mergeable latency histograms (`openagents.file.*`, `openagents.kb.search`, `openagents.telemetry.*`, `#14496`).**
+  `#authority` `workspace-knowledge-telemetry-policy.coax` isolates `/private/users/<id>/...` (`404`
+  fail-closed to all other accounts including admins), enforces single-writer `<= 1,740s`
+  `version_lease` holds (`409 lease_held`) and immutable `{ function_id, run_id }` provenance,
+  performs ACL-before-rank `openagents.kb.search`, and folds cross-hop execution spans (`2xx/3xx` vs
+  `4xx` vs `5xx`) into 5-minute 24-bin log2 histograms for `< 5 ms` `P50`/`P90`/`P95` rollups.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
 `runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
 `runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax`,
-`runtime/cloud/workspace-website-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts`.
+`runtime/cloud/workspace-website-policy.coax`, `runtime/cloud/workspace-knowledge-telemetry-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts`.

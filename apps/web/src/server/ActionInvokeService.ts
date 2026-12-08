@@ -68,17 +68,30 @@ interface StoredIdempotencyRecord {
   readonly createdAtMs: number
 }
 
+export interface ActionSpanObservation {
+  readonly scope: ActionScopeKind
+  readonly scopeId: string
+  readonly actionName: string
+  readonly httpStatus: number
+  readonly durationMs: number
+}
+
 export interface ActionInvokeServiceApi {
   readonly persistence?: SubstratePersistenceAdapter | undefined
   readonly setBridge: (bridge: ActionCatalogBridgeApi) => void
   readonly registerActions: (specs: ReadonlyArray<RegisteredActionHandlerSpec>) => void
   readonly setAuthorizationHook: (hook: ActionAuthorizationHook) => void
+  readonly setSpanObserver: (observer: (span: ActionSpanObservation) => void) => void
   readonly resolveBearerCaller: (
     rawBearerToken: string,
     origin: string,
     nowMs?: number
   ) => Effect.Effect<ActionCallerContext | null>
   readonly registerWorkspaceResourceForListing: (resource: StoredProtectedAwareResource) => void
+  readonly listScopeResourcesSync: (
+    scope: ActionScopeKind,
+    scopeId: string
+  ) => ReadonlyArray<StoredProtectedAwareResource>
   readonly getProtectedResourceMeta: (
     scope: ActionScopeKind,
     scopeId: string,
@@ -134,6 +147,7 @@ export const makeActionInvokeServiceImpl = (deps?: {
   let currentBridge = deps?.bridge
   const persistence = deps?.persistence
   let authHook: ActionAuthorizationHook | undefined
+  let spanObserver: ((span: ActionSpanObservation) => void) | undefined
   let catalogRevision = 1
 
   const customHandlers = new Map<string, RegisteredActionHandlerSpec>()
@@ -312,8 +326,9 @@ export const makeActionInvokeServiceImpl = (deps?: {
     caller,
     request,
     bypassApprovalCheck
-  }) =>
-    Effect.gen(function*() {
+  }) => {
+    const startedAtMs = Date.now()
+    return Effect.gen(function*() {
       const requestId = makeActionRequestId()
       const rawAction = request.action.trim()
       const normalizedAction = rawAction.includes("--")
@@ -528,14 +543,41 @@ export const makeActionInvokeServiceImpl = (deps?: {
       if (cacheKey) {
         idempotencyCache.set(cacheKey, { payloadHash, envelope, createdAtMs: Date.now() })
       }
+      if (spanObserver && !entry.name.startsWith("openagents.telemetry.")) {
+        spanObserver({
+          scope,
+          scopeId,
+          actionName: entry.name,
+          httpStatus: 200,
+          durationMs: Math.max(0, Date.now() - startedAtMs)
+        })
+      }
       return envelope
     }).pipe(
+      Effect.tapError((err) =>
+        Effect.sync(() => {
+          if (spanObserver && !String(request.action ?? "").startsWith("openagents.telemetry.")) {
+            const fallbackScope =
+              caller.pinnedScope?.scope ?? request.scope ?? "account"
+            const fallbackScopeId =
+              caller.pinnedScope?.scopeId ?? request.scope_id ?? caller.accountId
+            spanObserver({
+              scope: fallbackScope,
+              scopeId: fallbackScopeId,
+              actionName: String(request.action ?? ""),
+              httpStatus: err.status,
+              durationMs: Math.max(0, Date.now() - startedAtMs)
+            })
+          }
+        })
+      ),
       Effect.ensuring(
         Effect.sync(() => {
           persistence?.flushAll()
         })
       )
     )
+  }
 
   const invokeGet: ActionInvokeServiceApi["invokeGet"] = ({
     caller,
@@ -670,11 +712,15 @@ export const makeActionInvokeServiceImpl = (deps?: {
       authHook = hook
       catalogRevision += 1
     },
+    setSpanObserver: (observer) => {
+      spanObserver = observer
+    },
     resolveBearerCaller: (rawBearerToken, origin, nowMs = Date.now()) =>
       authHook?.resolveBearerCredential
         ? authHook.resolveBearerCredential(rawBearerToken, nowMs, origin)
         : Effect.succeed(null),
     registerWorkspaceResourceForListing: builtinStore.registerWorkspaceResourceForListing,
+    listScopeResourcesSync: builtinStore.listScopeResourcesSync,
     getProtectedResourceMeta: builtinStore.getProtectedResourceMeta,
     getResourceTags: builtinStore.getResourceTags,
     listTaggedTargetsSync: builtinStore.listTaggedTargetsSync,
