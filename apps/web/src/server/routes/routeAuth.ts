@@ -773,6 +773,20 @@ export const AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS = {
     authScope: "internal_secret",
     summary:
       "Internal sandbox bridge endpoint resolving session-bound outbound_network_policies header injection with zero secret exposure to guest processes"
+  },
+  serveWorkspaceWebsiteRoot: {
+    method: "GET",
+    path: "/sites/:siteSlug",
+    authScope: "public",
+    summary:
+      "Serve root route of a multi-route workspace website enforcing #authority authenticated/access_code/public split access and public leak gating"
+  },
+  serveWorkspaceWebsiteSubpath: {
+    method: "GET",
+    path: "/sites/:siteSlug/*",
+    authScope: "public",
+    summary:
+      "Serve longest-prefix subpath route of a multi-route workspace website enforcing #authority authenticated/access_code/public split access and public leak gating"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

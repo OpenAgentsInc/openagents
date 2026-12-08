@@ -809,6 +809,30 @@ export class WorkspaceMachineProvisionerService extends Context.Service<
   )
 }
 
+// ---- 9. WorkspaceWebsiteProvisionerService (#14495) ----
+
+export type WorkspaceWebsiteBackendKind = "control_plane_embedded" | "edge_custom_domain"
+
+export interface WorkspaceWebsiteProvisionerServiceApi {
+  readonly kind: WorkspaceWebsiteBackendKind
+  readonly maxWebsitesPerScope: number
+}
+
+export class WorkspaceWebsiteProvisionerService extends Context.Service<
+  WorkspaceWebsiteProvisionerService,
+  WorkspaceWebsiteProvisionerServiceApi
+>()("openagents/WorkspaceWebsiteProvisionerService") {
+  static readonly makeSelfHost = (): WorkspaceWebsiteProvisionerServiceApi =>
+    WorkspaceWebsiteProvisionerService.of({
+      kind: "control_plane_embedded",
+      maxWebsitesPerScope: 64
+    })
+
+  static readonly layerSelfHost = Layer.sync(WorkspaceWebsiteProvisionerService, () =>
+    WorkspaceWebsiteProvisionerService.makeSelfHost()
+  )
+}
+
 export const SelfHostControlPlaneSeamsLive = Layer.mergeAll(
   WorkOSService.layerDisabled,
   AuthProviderService.layerOpenSelfHost,
@@ -818,5 +842,6 @@ export const SelfHostControlPlaneSeamsLive = Layer.mergeAll(
   SarahHostedBroker.layerSelfHost,
   WorkspaceDatabaseProvisionerService.layerSelfHost,
   WorkspaceFunctionProvisionerService.layerSelfHost,
-  WorkspaceMachineProvisionerService.layerSelfHost
+  WorkspaceMachineProvisionerService.layerSelfHost,
+  WorkspaceWebsiteProvisionerService.layerSelfHost
 )

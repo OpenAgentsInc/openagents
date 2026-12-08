@@ -272,9 +272,16 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   `apply_patch` rollback, `45s` `run.pid` Shutdown Dance (`409 machine_busy` unless `force: true`),
   and automatic `<= 16 MiB` workspace disk salvage (`openagents.machine.get_salvage`) on command
   timeout.
+- **Multi-route workspace websites & public leak-scanner gate (`openagents.website.*`, `#14495`).**
+  `#authority` `workspace-website-policy.coax` governs `/sites/:siteSlug/*` longest-prefix routing
+  across `static`, `function`, and `machine_file` targets under `authenticated`, `access_code`
+  (constant-time SHA-256), and `public` (`X-Robots-Tag: noindex, nofollow` by default) modes,
+  blocking any `public` static or dynamic payload containing API secrets, bearer tokens, or
+  unredacted internal `acct_`/`ses_`/`fnrun_` IDs (`422 public_leak_detected`).
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
 `runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
-`runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts`.
+`runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax`,
+`runtime/cloud/workspace-website-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts`.

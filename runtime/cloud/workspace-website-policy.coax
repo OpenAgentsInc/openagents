@@ -1,0 +1,138 @@
+// #authority Multi-Route Workspace Websites, Split-Access Routing & Public Leak Gate Policy (#14495).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-website-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-website-policy.coax --changed origin/main
+#authority;
+
+WEBSITE_ACCESS_AUTHENTICATED :: 1;
+WEBSITE_ACCESS_CODE :: 2;
+WEBSITE_ACCESS_PUBLIC :: 3;
+
+WEBSITE_DECISION_ALLOW :: 0;
+WEBSITE_DECISION_DENY_AUTH :: 1;
+WEBSITE_DECISION_DENY_CODE :: 2;
+WEBSITE_DECISION_BLOCK_LEAK :: 3;
+WEBSITE_DECISION_BAD_MODE :: 4;
+
+WEBSITE_MAX_INLINE_BYTES :: 2097152;
+WEBSITE_MAX_ROUTES :: 64;
+
+website_slug_valid :: (slug: string) -> bool #effects(all) {
+  if slug.count < 2 || slug.count > 48 { return false; }
+  c0 := slug[0];
+  if c0 < 'a' || c0 > 'z' { return false; }
+  if slug[slug.count - 1] == '-' { return false; }
+  for i: 1..<slug.count {
+    c := slug[i];
+    ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+    if !ok { return false; }
+  }
+  return true;
+}
+
+website_route_prefix_valid :: (prefix: string) -> bool #effects(all) {
+  if prefix.count < 1 || prefix.count > 128 { return false; }
+  if prefix[0] != '/' { return false; }
+  if prefix.count > 1 && prefix[prefix.count - 1] == '/' { return false; }
+  for i: 1..<prefix.count {
+    c := prefix[i];
+    if c <= ' ' || c == '?' || c == '#' || c == '\\' { return false; }
+    if c == '.' && prefix[i - 1] == '.' { return false; }
+  }
+  return true;
+}
+
+website_access_admit :: (access_mode: int, has_workspace_auth: bool, access_code_valid: bool, leak_scan_clean: bool) -> int #effects(all) {
+  if access_mode == WEBSITE_ACCESS_AUTHENTICATED {
+    if has_workspace_auth { return WEBSITE_DECISION_ALLOW; }
+    return WEBSITE_DECISION_DENY_AUTH;
+  }
+  if access_mode == WEBSITE_ACCESS_CODE {
+    if has_workspace_auth || access_code_valid { return WEBSITE_DECISION_ALLOW; }
+    return WEBSITE_DECISION_DENY_CODE;
+  }
+  if access_mode == WEBSITE_ACCESS_PUBLIC {
+    if !leak_scan_clean { return WEBSITE_DECISION_BLOCK_LEAK; }
+    return WEBSITE_DECISION_ALLOW;
+  }
+  return WEBSITE_DECISION_BAD_MODE;
+}
+
+website_public_noindex_required :: (access_mode: int, explicit_allow_indexing: bool) -> bool #effects(all) {
+  if access_mode != WEBSITE_ACCESS_PUBLIC { return true; }
+  return !explicit_allow_indexing;
+}
+
+website_payload_within_bounds :: (payload_bytes: int, route_count: int) -> bool #effects(all) {
+  return payload_bytes >= 0 && payload_bytes <= WEBSITE_MAX_INLINE_BYTES &&
+         route_count >= 1 && route_count <= WEBSITE_MAX_ROUTES;
+}
+
+#test "website slug and path-prefix grammar bounds" {
+  #assert website_slug_valid("aa");
+  #assert website_slug_valid("az");
+  #assert website_slug_valid("a0");
+  #assert website_slug_valid("z9");
+  #assert website_slug_valid("a-b0-z9");
+  #assert website_slug_valid("a23456789012345678901234567890123456789012345678");
+  #assert !website_slug_valid("a");
+  #assert !website_slug_valid("a234567890123456789012345678901234567890123456789");
+  #assert !website_slug_valid("`a");
+  #assert !website_slug_valid("{a");
+  #assert !website_slug_valid("a-");
+  #assert !website_slug_valid("a/");
+  #assert !website_slug_valid("a:");
+  #assert !website_slug_valid("a`");
+  #assert !website_slug_valid("a{");
+  #assert !website_slug_valid("a_b");
+  #assert !website_slug_valid("a`b");
+  #assert !website_slug_valid("a{b");
+  #assert !website_slug_valid("a/b");
+  #assert !website_slug_valid("a:b");
+
+  #assert website_route_prefix_valid("/");
+  #assert website_route_prefix_valid("/.");
+  #assert website_route_prefix_valid("/!ok");
+  #assert website_route_prefix_valid("/ext/atlas");
+  #assert website_route_prefix_valid("/v1.0/docs");
+  #assert website_route_prefix_valid("/2345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678");
+  #assert !website_route_prefix_valid("");
+  #assert !website_route_prefix_valid("/23456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789");
+  #assert !website_route_prefix_valid("ext");
+  #assert !website_route_prefix_valid("//");
+  #assert !website_route_prefix_valid("/?");
+  #assert !website_route_prefix_valid("/ext/");
+  #assert !website_route_prefix_valid("/ext?x=1");
+  #assert !website_route_prefix_valid("/ext#frag");
+  #assert !website_route_prefix_valid("/ext\\bad");
+  #assert !website_route_prefix_valid("/ext bad");
+  #assert !website_route_prefix_valid("/ext\tbad");
+  #assert !website_route_prefix_valid("/..");
+  #assert !website_route_prefix_valid("/ext/../secret");
+}
+
+#test "split-access admission, public leak gate, noindex header, and payload bounds" {
+  #assert website_access_admit(WEBSITE_ACCESS_AUTHENTICATED, true, false, false) == WEBSITE_DECISION_ALLOW;
+  #assert website_access_admit(WEBSITE_ACCESS_AUTHENTICATED, false, true, true) == WEBSITE_DECISION_DENY_AUTH;
+
+  #assert website_access_admit(WEBSITE_ACCESS_CODE, false, true, false) == WEBSITE_DECISION_ALLOW;
+  #assert website_access_admit(WEBSITE_ACCESS_CODE, true, false, false) == WEBSITE_DECISION_ALLOW;
+  #assert website_access_admit(WEBSITE_ACCESS_CODE, false, false, true) == WEBSITE_DECISION_DENY_CODE;
+
+  #assert website_access_admit(WEBSITE_ACCESS_PUBLIC, false, false, true) == WEBSITE_DECISION_ALLOW;
+  #assert website_access_admit(WEBSITE_ACCESS_PUBLIC, true, true, false) == WEBSITE_DECISION_BLOCK_LEAK;
+
+  #assert website_access_admit(0, true, true, true) == WEBSITE_DECISION_BAD_MODE;
+  #assert website_access_admit(4, true, true, true) == WEBSITE_DECISION_BAD_MODE;
+
+  #assert website_public_noindex_required(WEBSITE_ACCESS_AUTHENTICATED, true);
+  #assert website_public_noindex_required(WEBSITE_ACCESS_CODE, true);
+  #assert website_public_noindex_required(WEBSITE_ACCESS_PUBLIC, false);
+  #assert !website_public_noindex_required(WEBSITE_ACCESS_PUBLIC, true);
+
+  #assert website_payload_within_bounds(0, 1);
+  #assert website_payload_within_bounds(2097152, 64);
+  #assert !website_payload_within_bounds(-1, 1);
+  #assert !website_payload_within_bounds(2097153, 1);
+  #assert !website_payload_within_bounds(100, 0);
+  #assert !website_payload_within_bounds(100, 65);
+}
