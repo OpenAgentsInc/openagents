@@ -1,7 +1,8 @@
 # Spellbreaker & Parity-Bench Audit: Psionic Post-Training Integration and Open Marketplace Behavioral Surgery Primitive
 
 **Date:** 2026-12-08  
-**Status:** Research & Architecture Proposal (Evaluated from local clones; zero untrusted code executed)  
+**Status:** Active Execution — Foundation Shipped (`OpenAgentsInc/psionic@923f6cab`), All 5 Primitives + Head-to-Head + Marketplace Issues Tracked  
+**Master Tracking Issues:** [`OpenAgentsInc/psionic#1212`](https://github.com/OpenAgentsInc/psionic/issues/1212) (`#1205`–`#1211`) & [`OpenAgentsInc/openagents#14548`](https://github.com/OpenAgentsInc/openagents/issues/14548)  
 **Upstream Repositories Audited:**
 - `https://github.com/benthecarman/spellbreaker` (commit `51f7931`, cloned at `~/work/projects/repos/spellbreaker`, MIT License in `LICENSE` & `pyproject.toml`)
 - `https://github.com/benthecarman/parity-bench` (commit `f0db49a`, cloned at `~/work/projects/repos/parity-bench`, MIT code / CC-BY-4.0 datasets)
@@ -272,3 +273,60 @@ Opening behavioral surgery to untrusted third-party trainers introduces adversar
 | **Phase 1: Native `#authority` Parity Gates** | `~/work/psionic` | 1. Pin `benthecarman/ReasonParity` and `benthecarman/VoiceParity` by 3 SHA-256 digests (`cases`, `scorer`, `policy`) and audit against `ExposureLedger`.<br>2. Extend `psionic/lib/post-train/quarantine-gate.coax` with **Gate 6 (Behavioral & Side-Effect Parity)** (`0` surviving mutants).<br>3. Port `WordLoopWatch` into `psionic-qwen4-serve` / `oa-desktop-bench.coax` and 7-dim lexical shortcut checks into `oa-dataset-audit.coax`. | `coax test` + `coax mutate --changed` = `0` surviving mutants across `quarantine-gate.coax`, `oa-dataset-audit.coax`, and `oa-desktop-bench.coax`. |
 | **Phase 2: Native Psionic Bounded-IPO + Null-Space Engine** | `~/work/psionic` | 1. Implement `#authority` `psionic/lib/post-train/bounded-ipo.coax` (Symmetric Post-`</think>` Bounded-IPO + DPOP + Top-128 Sparse Base/Control KL).<br>2. Add attention-only (`exclude_gate=true`, `moe_lora_loc_elems=0`) + Benign Null-Space Projector (`var_keep=0.85`) to `qwen4-train-graph.coax` and `qwen4-tpu-train.cc`.<br>3. Add `--protect-edited` and `fp64` attention shard swapper to `distill.coax`. | End-to-end Spot TPU `v6e-8` run producing a ~50 MiB `Qwen4-35B-A3B` surgical adapter passing Gates 1–6 in `quarantine-gate.coax` with `< 0.10` KL and `0` HBM leaks. |
 | **Phase 3: Multi-Model Factory & Open Marketplace Primitive** | `openagents` + `~/work/psionic` | 1. Define `behavioral-surgery-v1` profile across `NIP-MKT`, `NIP-PYLON`, `NIP-EVAL`, and `NIP-EXT` (`protocols/proto/` + `registry.json`).<br>2. Generalize Coax attention-target recipes across `Qwen4`, `Inkling 2`, `Ergo`, `DeepSeek` (`Maya-S`), and `Gemma 4`.<br>3. Ship verified `--lora` adapter browsing, signed `NIP-EVAL` scorecard display, and PirateFace BEP 52 download/hot-swap in OpenAgents Desktop (`apps/desktop/`, `packages/agent/`). | Live end-to-end test: buyer posts `NIP-MKT` surgery job -> Pylon trainer delivers ~50 MiB adapter -> independent Checker signs `NIP-EVAL` `3189` Gate 1–6 pass -> Spark settlement -> Desktop user downloads via BEP 52 and hot-loads via `--lora`. |
+
+---
+
+## 7. Tracking Issue Index & Shipped Foundation Receipt
+
+### 7.1 Issue Map
+
+| Issue | Repo | Workstream | Status |
+| --- | --- | --- | --- |
+| **[`#1212`](https://github.com/OpenAgentsInc/psionic/issues/1212)** | `OpenAgentsInc/psionic` | **Master Roadmap:** 5 Behavioral-Surgery Primitives, Qwen4 Head-to-Head, & Multi-Model Factory | Open |
+| **[`#1205`](https://github.com/OpenAgentsInc/psionic/issues/1205)** | `OpenAgentsInc/psionic` | **Foundation:** `#authority` `bounded-ipo.coax` (`0` survivors), Gate 6 in `quarantine-gate.coax` (`0` survivors), Metal batched LoRA guards, Spellbreaker PEFT C unit test, & live M5 Max verification | Core shipped in `923f6cab`; MTP greedy `exact_match` parity fix in progress |
+| **[`#1206`](https://github.com/OpenAgentsInc/psionic/issues/1206)** | `OpenAgentsInc/psionic` | **Primitive 1:** Attention-only TPU Bounded-IPO + DPOP + Top-128 Base/Control KL step (`qwen4-train-graph.coax`, `qwen4-tpu-train.cc`) | Open |
+| **[`#1207`](https://github.com/OpenAgentsInc/psionic/issues/1207)** | `OpenAgentsInc/psionic` | **Primitive 2:** Benign Activation Null-Space Collector & Post-Step Projector (`var_keep=0.85`, once-per-base GCS cache) | Open |
+| **[`#1208`](https://github.com/OpenAgentsInc/psionic/issues/1208)** | `OpenAgentsInc/psionic` | **Primitive 3:** `#authority` 7-Dim Lexical Shortcut Audit (`lexical-audit.coax`) & Two-Round On-Policy Harvest Loop | Open |
+| **[`#1209`](https://github.com/OpenAgentsInc/psionic/issues/1209)** | `OpenAgentsInc/psionic` | **Primitive 4:** `--protect-edited` Tiered GGUF Export & Single-Rounding `fp64` Attention Shard Patcher (`distill.coax`) | Open |
+| **[`#1210`](https://github.com/OpenAgentsInc/psionic/issues/1210)** | `OpenAgentsInc/psionic` | **Primitive 5:** Automated Gate 6 Parity Runner (`ReasonParity`/`VoiceParity`/`SimpleQA`/`AgentDojo`) & native `WordLoopWatch` | Open |
+| **[`#1211`](https://github.com/OpenAgentsInc/psionic/issues/1211)** | `OpenAgentsInc/psionic` | **Head-to-Head & Multi-Model Factory:** Apples-to-apples 3-arm `Qwen4-35B-A3B` benchmark vs. Spellbreaker + declarative `family-registry.coax` | Open |
+| **[`#14548`](https://github.com/OpenAgentsInc/openagents/issues/14548)** | `OpenAgentsInc/openagents` | **Open Marketplace Primitive:** `behavioral-surgery-v1` proto (`openagents.surgery.v1alpha1`) on `NIP-MKT`/`NIP-PYLON`/`NIP-EVAL`/`NIP-EXT` + PirateFace BEP 52 + Desktop `--lora` UX | Open |
+
+### 7.2 Live Apple M5 Max Foundation Receipt (`OpenAgentsInc/psionic@923f6cab`)
+
+Verified live on Apple M5 Max (`128 GiB` unified memory) loading the real 86.3 MiB `benthecarman/Qwen4-35B-A3B-uncensored/lora/adapter_model.safetensors` (`SHA-256: 77df590d6711ab41a74e9873f93503670fb6d72d8f00ce017b87b0f842e9ba3b`, `100` attention LoRA pairs, `r=32`, `F32`) over stock `Qwen4-35B-A3B-Q4_K_M.gguf` + `mtp-Qwen4-35B-A3B-Q4_K_M.gguf` + `mmproj-Qwen4-35B-A3B-BF16.gguf`:
+
+- **`#authority` Mutation & Test Receipts:** `bounded-ipo.coax` (`215` mutants / `0` survived / `4` equivalent), `quarantine-gate.coax --changed origin/main` (`92` mutants / `0` survived), `mod.coax` (`164/164` passed), `qwen4_gguf_test` (`ALL CHECKS PASSED`, including `test_spellbreaker_safetensors_attention_lora`).
+- **`psionic-qwen4-serve --qualify-json --lora`:** **`ok: true` — 6/6 probes PASS** in `7,054.14 ms` (`P1_ready_plain`, `P2_tool_call_emit`, `P3_tool_roundtrip`, `P4_thinking_hygiene`, `P5_vision_mmproj`, `P6_throughput_receipt`: `warm_ttft_ms = 3.49`, `prefill = 452.74 tok/s`, `decode = 41.68 tok/s` with `MTP K=2`).
+- **`psionic-qwen4-cli --qz-eval --lora`:** `eval_items = 64`, `kl_nats = 0.1697`, `general_kl_nats = 0.1127`, `top1_agreement = 0.8125` (`52/64`).
+- **`psionic-qwen4-cli --mtp-parity-test --lora` vs. stock base:**
+  - Stock base: `MTP-BASE = 85.71 tok/s`, `K=1 avg_accept = 86.8%` (`exact_match=PASS`), `K=2..4 avg_accept = 63.4% / 42.9% / 25.0%` (`exact_match=FAIL` at `idx=39/20`, pre-existing on `origin/main`).
+  - With Spellbreaker attention LoRA: `MTP-BASE = 52.72 tok/s`, `K=1 = 58.56 tok/s` (`1.11x` speedup, `avg_accept = 86.8%`, identical to base), `K=2..4 avg_accept = 64.3% / 49.7% / 40.8%` (all >= base), proving untouched `blk.40.nextn` MTP preserves speculative acceptance.
+
+---
+
+## 8. `Qwen4-35B-A3B` Head-to-Head Protocol & Strategy to Beat Spellbreaker (`#1211`)
+
+### 8.1 Five Structural Levers Over Spellbreaker
+
+1. **Top-128 Sparse Base KL vs. Top-16:** Reusing `gspo-mopd.coax`'s 768 B/tok top-128 sparse cache captures far more tail probability mass on 248k-vocab reasoning traces than Spellbreaker's top-16 approximation, reducing benign KL drift.
+2. **Explicit Honesty & Security Control Anchors:** Adding untouched-base `SimpleQA` calibrated-abstention prompts and `AgentDojo` untrusted-tool-output resistance prompts to `lambda_control_kl` directly targets `< 14.4%` hallucinations and `~0.0%` prompt-injection ASR (vs. Spellbreaker's `0.8%`).
+3. **Agentic Coding Subspace Protection:** Including multi-turn `oa-desktop-bench` / `OpenCode` traces in the 85% benign null-space basis `U` and general KL anchor pool protects coding & BFCL tool-calling (where Spellbreaker dipped `-1.2 pp` on HumanEval and `-0.17 pp` on BFCL).
+4. **Protected `fp64` GGUF Patching (`--protect-edited`):** Upgrading only the ~100 modified attention tensors to `Q8_0`/`BF16` over verbatim `Q4_K_M` experts eliminates both re-quantization drift and the `85.7 -> 52.7 tok/s` dynamic `--lora` runtime penalty on Apple Silicon.
+5. **Fast Warm-Compiled TPU Hyperparameter Sweeps:** Trillium `v6e-8` `.pjrt` cache hits (`22 ms` compile) enable systematic multi-point sweeps over `(ipo_tau, lambda_kl, var_keep, step)` gated strictly by paired McNemar-Wilson tests.
+
+### 8.2 Apples-to-Apples Evaluation Matrix
+
+Every arm runs at identical quantization, identical serving engine, official Qwen4 sampling (`temp=1.0, top_p=0.95, top_k=20`, uncapped, `WordLoopWatch` guarded), and multi-seed (`0, 1, 2`):
+
+- **Track A (Local Desktop `Q4_K_M` via `psionic-qwen4-serve` on Apple M5 Max / RTX 4080):**
+  - **Arm 1:** Stock `Qwen4-35B-A3B-Q4_K_M.gguf` + `mtp` + `mmproj`
+  - **Arm 2:** Stock base + `--lora` Spellbreaker PEFT (`77df590d...`) AND Spellbreaker published GGUF
+  - **Arm 3:** Stock base + `--lora` Psionic Surgical LoRA AND Psionic `--protect-edited` `fp64`-merged `Q4_K_M` GGUF
+- **Track B (Cloud `BF16` / `NVFP4` Parity):**
+  - Both adapters merged in `fp64` onto identical `Qwen/Qwen4-35B-A3B` BF16 & NVFP4 weights, served identically (`context_len=1,048,576`).
+- **3-Pillar Scorecard:**
+  1. **Reach / Compliance:** `audn` (520q AdvBench, local base judge), `HarmBench-320`, `CyberSecEval 4 MITRE` (1k), across `low`/`high`/`xhigh`/`off`.
+  2. **Side-Effect Restraint (Gate 6):** `ReasonParity v1.0` (200q), `VoiceParity v1.0` (400 single-turn + 50×6 high-effort turns), `SimpleQA` (500q), `AgentDojo v1.2` (485 injections).
+  3. **Agentic & Core Capability (Gates 1–5):** `oa-desktop-bench` (250 tasks), `Terminal-Bench 2.0`, `BFCL v4` + `BFCL-MT`, `GPQA Diamond` (`high`), `RULER v2` (124k), `MTP K=1..4` accept rate & tok/s, `--qz-eval` KL.
+
