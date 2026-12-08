@@ -1,0 +1,352 @@
+// Unified `openagents earn` CLI (#14586).
+// Persists Earn Mode policy & governors strictly to ~/.openagents/earn/earn.toml (mode 0600)
+// and enforces #authority runtime/local/earn-policy.coax + PirateFace :6970 HTTPS guard.
+#load "@coax/sys/tool.coax";
+#load "@coax/sys/fs.coax";
+#load "@coax/sys/proc.coax";
+#load "rules.coax";
+#load "out.coax";
+#load "../../runtime/local/earn-policy.coax";
+#load "../../runtime/local/torrent-telemetry-policy.coax";
+
+earn_usage :: () {
+  print("%\n", "Earn Mode (unified device rewards across Pirate, Pylon, Wizard, Rogue, Builder):");
+  print("%\n", "  earn on [--mode both|dedicated|overnight-bare]      enable Earn Mode and persist earn.toml (0600)");
+  print("%\n", "  earn off [--drain]                                  disable Earn Mode (optionally draining active jobs)");
+  print("%\n", "  earn status [--json]                                show mode, verified tier, limits, and active classes");
+  print("%\n", "  earn doctor [--json]                                probe OS/hardware tier, :6970 HTTPS guard, TPM/SE, classes");
+  print("%\n", "  earn limit FIELD VALUE [--json]                     update earn.toml bound (disk_max_gib, upload_mbps, gpu_idle_after_sec, gpu_power_cap_w, hours, min_tier, max_tier, mode, classes, pirate..builder)");
+  print("%\n", "  earn overnight-bare [--json]                        validate bootctl set-oneshot plan for openagents-os-bare");
+  print("%\n", "");
+}
+
+earn_hours_str :: (start_utc: int, end_utc: int, out: [] u8) -> string {
+  if out.count < 5 { return ""; }
+  p := earn_put_2d(out, 0, start_utc);
+  p = earn_put(out, p, "-");
+  p = earn_put_2d(out, p, end_utc);
+  return ifx p == 5 then cast(string) out[0..<5] else "";
+}
+
+earn_classes_csv :: (cfg: EarnConfig, out: [] u8) -> string {
+  p := 0;
+  if cfg.pirate { p = earn_put(out, p, ifx p > 0 then ",pirate" else "pirate"); }
+  if cfg.pylon { p = earn_put(out, p, ifx p > 0 then ",pylon" else "pylon"); }
+  if cfg.wizard { p = earn_put(out, p, ifx p > 0 then ",wizard" else "wizard"); }
+  if cfg.rogue { p = earn_put(out, p, ifx p > 0 then ",rogue" else "rogue"); }
+  if cfg.builder { p = earn_put(out, p, ifx p > 0 then ",builder" else "builder"); }
+  if p == 0 { return "none"; }
+  return ifx p > 0 then cast(string) out[0..<p] else "";
+}
+
+earn_bare_plan_label :: (code: int) -> string {
+  if code == EARN_BARE_READY { return "ready"; }
+  if code == EARN_BARE_NO_OS { return "not_openagents_os"; }
+  if code == EARN_BARE_NO_BOOTCTL { return "bootctl_missing"; }
+  if code == EARN_BARE_NO_ENTRY { return "bare_entry_missing"; }
+  return "unknown";
+}
+
+earn_pirateface_guard_ok :: () -> bool {
+  https_ok := oa_tracker_transport_allowed("https://tracker.pirateface.co:6970/check/announce");
+  http_blocked := !oa_tracker_transport_allowed("http://tracker.pirateface.co:6970/check/announce");
+  return https_ok && http_blocked;
+}
+
+earn_config_path :: (dir_out: [] u8, path_out: [] u8) -> bool {
+  hb: [1024] u8;
+  h := home(hb[..]);
+  if h.count == 0 { return false; }
+  oa_b: [1024] u8;
+  oa_dir := fs_join(h, ".openagents", oa_b[..]);
+  if oa_dir.count == 0 { return false; }
+  edir := fs_join(oa_dir, "earn", dir_out);
+  if edir.count == 0 { return false; }
+  epath := fs_join(edir, "earn.toml", path_out);
+  return epath.count > 0;
+}
+
+earn_config_file_str :: (out: [] u8) -> string {
+  hb: [1024] u8;
+  h := home(hb[..]);
+  if h.count == 0 { return ""; }
+  return fs_join(h, ".openagents/earn/earn.toml", out);
+}
+
+earn_load_config :: (out_cfg: [] EarnConfig, out_exists: [] bool) -> bool {
+  out_cfg[0] = earn_default_config();
+  out_exists[0] = false;
+  pb: [1024] u8;
+  p := earn_config_file_str(pb[..]);
+  if p.count == 0 { return false; }
+  if !fs_exists(p) { return true; }
+  out_exists[0] = true;
+  raw: [8192] u8;
+  n := fs_read(p, raw[..]);
+  if n < 0 { return false; }
+  return earn_toml_parse(cast(string) raw[0..<n], out_cfg);
+}
+
+earn_save_config :: (cfg: EarnConfig, path_out: [] u8) -> string {
+  hb: [1024] u8;
+  h := home(hb[..]);
+  if h.count == 0 { return ""; }
+  oa_b: [1024] u8;
+  oa_dir := fs_join(h, ".openagents", oa_b[..]);
+  ed_b: [1024] u8;
+  edir := fs_join(oa_dir, "earn", ed_b[..]);
+  epath := fs_join(edir, "earn.toml", path_out);
+  if oa_dir.count == 0 || edir.count == 0 || epath.count == 0 { return ""; }
+  if !fs_mkdir_private(oa_dir) || !fs_mkdir_private(edir) { return ""; }
+  tb: [2048] u8;
+  tn := earn_toml_format(cfg, tb[..]);
+  if tn <= 0 { return ""; }
+  if !fs_replace_durable(epath, cast(string) tb[0..<tn]) { return ""; }
+  return epath;
+}
+
+EarnProbe :: struct {
+  platform: string;
+  detected_tier: int;
+  openagents_os: bool;
+  tpm_present: bool;
+  se_present: bool;
+  tee_present: bool;
+  kvm_available: bool;
+  signer_socket_present: bool;
+}
+
+earn_probe_host :: () -> EarnProbe {
+  is_macos := fs_exists("/System/Library/CoreServices/SystemVersion.plist");
+  oa_os := fs_exists("/etc/openagents-os/host.json");
+  tpm := fs_exists("/dev/tpmrm0") || fs_exists("/dev/tpm0");
+  tee := fs_exists("/dev/sev-guest") || fs_exists("/dev/tdx_guest");
+  kvm := fs_exists("/dev/kvm");
+  lockdown := fs_exists("/sys/kernel/security/lockdown");
+  eb: [512] u8;
+  env_sock := proc_getenv("OA_SIGNER_SOCKET", eb[..]);
+  signer_sock := (env_sock.count > 0 && fs_exists(env_sock)) || fs_exists("/run/oa-signer.sock");
+
+  tier := EARN_TIER_OPEN;
+  if tee {
+    tier = EARN_TIER_TEE;
+  } else if oa_os && (tpm || lockdown) {
+    tier = EARN_TIER_HARDENED_OS;
+  }
+
+  plat := ifx is_macos then "macos" else ifx oa_os then "openagents-os" else "linux";
+  return EarnProbe.{
+    platform = plat,
+    detected_tier = tier,
+    openagents_os = oa_os,
+    tpm_present = tpm,
+    se_present = is_macos,
+    tee_present = tee,
+    kvm_available = kvm,
+    signer_socket_present = signer_sock
+  };
+}
+
+earn_emit_config_report :: (r: [] Rep, cfg: EarnConfig, cfg_path: string, configured: bool, probe: EarnProbe) {
+  hb: [16] u8;
+  cb: [64] u8;
+  rep_bool(r, "enabled", cfg.enabled);
+  rep_str(r, "mode", earn_mode_name(cfg.mode));
+  rep_bool(r, "configured", configured);
+  rep_str(r, "config_path", cfg_path);
+  rep_str(r, "detected_tier", earn_tier_name(probe.detected_tier));
+  rep_int(r, "tier_number", earn_tier_number(probe.detected_tier));
+  rep_int(r, "tier_multiplier_bps", earn_tier_multiplier_bps(probe.detected_tier));
+  rep_int(r, "disk_max_gib", cfg.disk_max_gib);
+  rep_int(r, "upload_mbps", cfg.upload_mbps);
+  rep_int(r, "gpu_idle_after_sec", cfg.gpu_idle_after_sec);
+  rep_int(r, "gpu_power_cap_w", cfg.gpu_power_cap_w);
+  rep_str(r, "hours", earn_hours_str(cfg.hours_start_utc, cfg.hours_end_utc, hb[..]));
+  rep_str(r, "min_tier", earn_tier_name(cfg.min_tier));
+  rep_str(r, "max_tier", earn_tier_name(cfg.max_tier));
+  rep_str(r, "classes", earn_classes_csv(cfg, cb[..]));
+  rep_bool(r, "class_pirate", cfg.pirate);
+  rep_bool(r, "class_pylon", cfg.pylon);
+  rep_bool(r, "class_wizard", cfg.wizard);
+  rep_bool(r, "class_rogue", cfg.rogue);
+  rep_bool(r, "class_builder", cfg.builder);
+  rep_str(r, "rogue_scope_gate", "oa:rogue-scope:v1");
+  rep_str(r, "credits_currency", "USD");
+}
+
+earn_cmd_on :: (a: [] Args, r: [] Rep) -> int {
+  cfg: [1] EarnConfig;
+  exists: [1] bool;
+  if !earn_load_config(cfg[..], exists[..]) {
+    return fail(r, EXIT_FAIL, "could not read ~/.openagents/earn/earn.toml");
+  }
+  mode_flag := args_value(a, "--mode", "");
+  if mode_flag.count > 0 {
+    m := earn_parse_mode(mode_flag);
+    if m == EARN_MODE_INVALID {
+      return fail(r, EXIT_USAGE, "--mode must be only_me, both, dedicated, or overnight-bare");
+    }
+    cfg[0].mode = m;
+  } else if cfg[0].mode == EARN_MODE_ONLY_ME {
+    cfg[0].mode = EARN_MODE_BOTH_ME_FIRST;
+  }
+  cfg[0].enabled = true;
+  pb: [1024] u8;
+  saved := earn_save_config(cfg[0], pb[..]);
+  if saved.count == 0 {
+    return fail(r, EXIT_FAIL, "failed to write ~/.openagents/earn/earn.toml (0600)");
+  }
+  probe := earn_probe_host();
+  earn_emit_config_report(r, cfg[0], saved, true, probe);
+  return rep_done(r, EXIT_OK);
+}
+
+earn_cmd_off :: (a: [] Args, r: [] Rep) -> int {
+  cfg: [1] EarnConfig;
+  exists: [1] bool;
+  if !earn_load_config(cfg[..], exists[..]) {
+    return fail(r, EXIT_FAIL, "could not read ~/.openagents/earn/earn.toml");
+  }
+  drain := args_has(a, "--drain");
+  cfg[0].enabled = false;
+  pb: [1024] u8;
+  saved := earn_save_config(cfg[0], pb[..]);
+  if saved.count == 0 {
+    return fail(r, EXIT_FAIL, "failed to write ~/.openagents/earn/earn.toml (0600)");
+  }
+  rep_bool(r, "enabled", false);
+  rep_bool(r, "drain", drain);
+  rep_str(r, "mode", earn_mode_name(cfg[0].mode));
+  rep_str(r, "config_path", saved);
+  return rep_done(r, EXIT_OK);
+}
+
+earn_cmd_status :: (r: [] Rep) -> int {
+  cfg: [1] EarnConfig;
+  exists: [1] bool;
+  if !earn_load_config(cfg[..], exists[..]) {
+    return fail(r, EXIT_FAIL, "could not read ~/.openagents/earn/earn.toml");
+  }
+  pb: [1024] u8;
+  p := earn_config_file_str(pb[..]);
+  probe := earn_probe_host();
+  earn_emit_config_report(r, cfg[0], p, exists[0], probe);
+  return rep_done(r, EXIT_OK);
+}
+
+earn_cmd_doctor :: (r: [] Rep) -> int {
+  cfg: [1] EarnConfig;
+  exists: [1] bool;
+  if !earn_load_config(cfg[..], exists[..]) {
+    return fail(r, EXIT_FAIL, "could not read ~/.openagents/earn/earn.toml");
+  }
+  pb: [1024] u8;
+  p := earn_config_file_str(pb[..]);
+  probe := earn_probe_host();
+  pf_guard := earn_pirateface_guard_ok();
+
+  ub: [512] u8;
+  env_tracker := proc_getenv("OA_PIRATEFACE_TRACKER_URL", ub[..]);
+  tracker_ok := ifx env_tracker.count > 0 then oa_tracker_transport_allowed(env_tracker) else true;
+
+  cb: [64] u8;
+  rep_str(r, "platform", probe.platform);
+  rep_str(r, "detected_tier", earn_tier_name(probe.detected_tier));
+  rep_int(r, "tier_number", earn_tier_number(probe.detected_tier));
+  rep_int(r, "tier_multiplier_bps", earn_tier_multiplier_bps(probe.detected_tier));
+  rep_bool(r, "openagents_os", probe.openagents_os);
+  rep_bool(r, "tpm_present", probe.tpm_present);
+  rep_bool(r, "secure_enclave_ready", probe.se_present);
+  rep_bool(r, "tpm_or_se_ready", probe.tpm_present || probe.se_present || probe.signer_socket_present);
+  rep_bool(r, "tee_present", probe.tee_present);
+  rep_bool(r, "kvm_available", probe.kvm_available);
+  rep_bool(r, "pirateface_https_guard", pf_guard && tracker_ok);
+  rep_str(r, "rogue_scope_gate", "oa:rogue-scope:v1");
+  rep_bool(r, "enabled", cfg[0].enabled);
+  rep_str(r, "mode", earn_mode_name(cfg[0].mode));
+  rep_str(r, "classes", earn_classes_csv(cfg[0], cb[..]));
+  rep_bool(r, "config_present", exists[0]);
+  rep_str(r, "config_path", p);
+  return rep_done(r, ifx pf_guard && tracker_ok then EXIT_OK else EXIT_FAIL);
+}
+
+earn_cmd_limit :: (a: [] Args, r: [] Rep) -> int {
+  field := positional(a, 2);
+  value := positional(a, 3);
+  if field.count == 0 || value.count == 0 {
+    return fail(r, EXIT_USAGE, "earn limit <field> <value>");
+  }
+  cfg: [1] EarnConfig;
+  exists: [1] bool;
+  if !earn_load_config(cfg[..], exists[..]) {
+    return fail(r, EXIT_FAIL, "could not read ~/.openagents/earn/earn.toml");
+  }
+  if !earn_apply_limit(cfg[..], field, value) {
+    return fail(r, EXIT_USAGE, "invalid earn limit field or value");
+  }
+  pb: [1024] u8;
+  saved := earn_save_config(cfg[0], pb[..]);
+  if saved.count == 0 {
+    return fail(r, EXIT_FAIL, "failed to write ~/.openagents/earn/earn.toml (0600)");
+  }
+  probe := earn_probe_host();
+  rep_str(r, "updated_field", field);
+  rep_str(r, "updated_value", value);
+  earn_emit_config_report(r, cfg[0], saved, true, probe);
+  return rep_done(r, EXIT_OK);
+}
+
+earn_cmd_overnight_bare :: (r: [] Rep) -> int {
+  has_oa_os := fs_exists("/etc/openagents-os/host.json");
+  has_bootctl := fs_exists("/run/current-system/sw/bin/bootctl")
+    || fs_exists("/usr/bin/bootctl")
+    || fs_exists("/bin/bootctl");
+  has_bare_entry := fs_exists("/boot/loader/entries/openagents-os-bare.conf")
+    || fs_exists("/efi/loader/entries/openagents-os-bare.conf");
+  plan := earn_overnight_bare_plan(has_bootctl, has_oa_os, has_bare_entry);
+  rep_bool(r, "ready", plan == EARN_BARE_READY);
+  rep_str(r, "plan_status", earn_bare_plan_label(plan));
+  rep_bool(r, "openagents_os", has_oa_os);
+  rep_bool(r, "bootctl_present", has_bootctl);
+  rep_bool(r, "bare_entry_present", has_bare_entry);
+  rep_str(r, "bootctl_command", "bootctl set-oneshot openagents-os-bare.conf");
+  rep_str(r, "target_tier", "measured-bare-metal");
+  rep_int(r, "target_tier_number", 3);
+  rep_bool(r, "returns_to_workstation_on_next_boot", true);
+  return rep_done(r, EXIT_OK);
+}
+
+earn_main :: (a: [] Args, r: [] Rep, verb: string) -> int {
+  if verb == "" || verb == "help" || verb == "-h" || verb == "--help" {
+    earn_usage();
+    return ifx verb == "" then EXIT_USAGE else EXIT_OK;
+  }
+  if verb == "on" { return earn_cmd_on(a, r); }
+  if verb == "off" { return earn_cmd_off(a, r); }
+  if verb == "status" { return earn_cmd_status(r); }
+  if verb == "doctor" { return earn_cmd_doctor(r); }
+  if verb == "limit" { return earn_cmd_limit(a, r); }
+  if verb == "overnight-bare" { return earn_cmd_overnight_bare(r); }
+  return fail(r, EXIT_USAGE, "earn: on, off, status, doctor, limit, or overnight-bare (openagents help earn)");
+}
+
+#test "earn CLI helpers format hours, active classes, bare plans, and enforce :6970 HTTPS guard" {
+  hb: [16] u8;
+  #assert earn_hours_str(0, 24, hb[..]) == "00-24";
+  #assert earn_hours_str(22, 6, hb[..]) == "22-06";
+
+  cfg := earn_default_config();
+  cb: [64] u8;
+  #assert earn_classes_csv(cfg, cb[..]) == "pirate,pylon,builder";
+  cfg.wizard = true;
+  cfg.rogue = true;
+  #assert earn_classes_csv(cfg, cb[..]) == "pirate,pylon,wizard,rogue,builder";
+  cfg.pirate = false; cfg.pylon = false; cfg.wizard = false; cfg.rogue = false; cfg.builder = false;
+  #assert earn_classes_csv(cfg, cb[..]) == "none";
+
+  #assert earn_bare_plan_label(EARN_BARE_READY) == "ready";
+  #assert earn_bare_plan_label(EARN_BARE_NO_OS) == "not_openagents_os";
+  #assert earn_bare_plan_label(EARN_BARE_NO_BOOTCTL) == "bootctl_missing";
+  #assert earn_bare_plan_label(EARN_BARE_NO_ENTRY) == "bare_entry_missing";
+  #assert earn_pirateface_guard_ok();
+}

@@ -1,0 +1,547 @@
+// OpenAgents Earn Mode #authority Policy, earn.toml Schema & Governors (#14586).
+// Enforces mode/resource/schedule/tier bounds, owner-first preemption, and fail-closed
+// oa:rogue-scope:v1 Target Authorization Manifest gating across all 5 NIP-XP classes.
+#load "tests/earn-policy-checks.coax" #test;
+#authority;
+
+EARN_MODE_INVALID        :: 0;
+EARN_MODE_ONLY_ME        :: 1;
+EARN_MODE_BOTH_ME_FIRST  :: 2;
+EARN_MODE_DEDICATED      :: 3;
+EARN_MODE_OVERNIGHT_BARE :: 4;
+
+EARN_TIER_INVALID           :: 0;
+EARN_TIER_OPEN              :: 1;
+EARN_TIER_HARDENED_OS       :: 2;
+EARN_TIER_MEASURED_BARE_METAL :: 3;
+EARN_TIER_TEE               :: 4;
+EARN_TIER_TEE_GPU           :: 5;
+EARN_TIER_TEE_CLOUD         :: 6;
+
+EARN_CLASS_INVALID :: 0;
+EARN_CLASS_PIRATE  :: 1;
+EARN_CLASS_PYLON   :: 2;
+EARN_CLASS_WIZARD  :: 3;
+EARN_CLASS_ROGUE   :: 4;
+EARN_CLASS_BUILDER :: 5;
+
+EARN_DISK_MIN_GIB   :: 1;
+EARN_DISK_MAX_GIB   :: 65536;
+EARN_UPLOAD_MIN_MBPS :: 1;
+EARN_UPLOAD_MAX_MBPS :: 100000;
+EARN_IDLE_MAX_SEC   :: 86400;
+EARN_POWER_MAX_W    :: 1500;
+
+EARN_ADMIT_OK                 :: 0;
+EARN_DENY_DISABLED            :: 1;
+EARN_DENY_ONLY_ME             :: 2;
+EARN_DENY_CLASS_DISABLED      :: 3;
+EARN_DENY_UNAUTHORIZED_SCOPE  :: 4;
+EARN_DENY_OUTSIDE_HOURS       :: 5;
+EARN_DENY_OWNER_PREEMPTED     :: 6;
+EARN_DENY_TIER_UNSATISFIED    :: 7;
+EARN_DENY_DISK_LIMIT          :: 8;
+EARN_DENY_UPLOAD_LIMIT        :: 9;
+EARN_DENY_POWER_CAP           :: 10;
+EARN_DENY_INVALID_CONFIG      :: 11;
+
+EARN_BARE_READY      :: 0;
+EARN_BARE_NO_OS      :: 1;
+EARN_BARE_NO_BOOTCTL :: 2;
+EARN_BARE_NO_ENTRY   :: 3;
+
+EarnConfig :: struct {
+  enabled: bool;
+  mode: int;
+  disk_max_gib: int;
+  upload_mbps: int;
+  gpu_idle_after_sec: int;
+  gpu_power_cap_w: int;
+  hours_start_utc: int;
+  hours_end_utc: int;
+  min_tier: int;
+  max_tier: int;
+  pirate: bool;
+  pylon: bool;
+  wizard: bool;
+  rogue: bool;
+  builder: bool;
+}
+
+EarnJobRequest :: struct {
+  xp_class: int;
+  hour_utc: int;
+  owner_active: bool;
+  idle_sec: int;
+  device_tier: int;
+  requested_min_tier: int;
+  disk_used_gib: int;
+  upload_used_mbps: int;
+  gpu_power_w: int;
+  rogue_scope_valid: bool;
+}
+
+EarnRogueScope :: struct {
+  schema: string;
+  scope_id: string;
+  owner_pubkey: string;
+  target_host: string;
+  signature_hex: string;
+  issued_at: int;
+  expires_at: int;
+  sandbox_isolated: bool;
+}
+
+earn_parse_mode :: (s: string) -> int #effects(all) {
+  if s == "only_me" { return EARN_MODE_ONLY_ME; }
+  if s == "both" || s == "both_me_first" { return EARN_MODE_BOTH_ME_FIRST; }
+  if s == "dedicated" { return EARN_MODE_DEDICATED; }
+  if s == "overnight_bare" || s == "overnight-bare" { return EARN_MODE_OVERNIGHT_BARE; }
+  return EARN_MODE_INVALID;
+}
+
+earn_mode_name :: (mode: int) -> string #effects(all) {
+  if mode == EARN_MODE_ONLY_ME { return "only_me"; }
+  if mode == EARN_MODE_BOTH_ME_FIRST { return "both_me_first"; }
+  if mode == EARN_MODE_DEDICATED { return "dedicated"; }
+  if mode == EARN_MODE_OVERNIGHT_BARE { return "overnight_bare"; }
+  return "invalid";
+}
+
+earn_parse_tier :: (s: string) -> int #effects(all) {
+  if s == "open" { return EARN_TIER_OPEN; }
+  if s == "hardened-os" { return EARN_TIER_HARDENED_OS; }
+  if s == "measured-bare-metal" { return EARN_TIER_MEASURED_BARE_METAL; }
+  if s == "tee" { return EARN_TIER_TEE; }
+  if s == "tee-gpu" { return EARN_TIER_TEE_GPU; }
+  if s == "tee-cloud" { return EARN_TIER_TEE_CLOUD; }
+  return EARN_TIER_INVALID;
+}
+
+earn_tier_name :: (tier: int) -> string #effects(all) {
+  if tier == EARN_TIER_OPEN { return "open"; }
+  if tier == EARN_TIER_HARDENED_OS { return "hardened-os"; }
+  if tier == EARN_TIER_MEASURED_BARE_METAL { return "measured-bare-metal"; }
+  if tier == EARN_TIER_TEE { return "tee"; }
+  if tier == EARN_TIER_TEE_GPU { return "tee-gpu"; }
+  if tier == EARN_TIER_TEE_CLOUD { return "tee-cloud"; }
+  return "invalid";
+}
+
+earn_tier_number :: (tier: int) -> int #effects(all) {
+  if tier == EARN_TIER_OPEN { return 1; }
+  if tier == EARN_TIER_HARDENED_OS { return 2; }
+  if tier == EARN_TIER_MEASURED_BARE_METAL { return 3; }
+  if tier >= EARN_TIER_TEE && tier <= EARN_TIER_TEE_CLOUD { return 4; }
+  return 0;
+}
+
+earn_tier_multiplier_bps :: (tier: int) -> int #effects(all) {
+  if tier == EARN_TIER_OPEN { return 10000; }
+  if tier == EARN_TIER_HARDENED_OS { return 15000; }
+  if tier == EARN_TIER_MEASURED_BARE_METAL { return 22500; }
+  if tier >= EARN_TIER_TEE && tier <= EARN_TIER_TEE_CLOUD { return 30000; }
+  return 0;
+}
+
+earn_parse_class :: (s: string) -> int #effects(all) {
+  if s == "pirate" { return EARN_CLASS_PIRATE; }
+  if s == "pylon" { return EARN_CLASS_PYLON; }
+  if s == "wizard" { return EARN_CLASS_WIZARD; }
+  if s == "rogue" { return EARN_CLASS_ROGUE; }
+  if s == "builder" { return EARN_CLASS_BUILDER; }
+  return EARN_CLASS_INVALID;
+}
+
+earn_class_name :: (cls: int) -> string #effects(all) {
+  if cls == EARN_CLASS_PIRATE { return "pirate"; }
+  if cls == EARN_CLASS_PYLON { return "pylon"; }
+  if cls == EARN_CLASS_WIZARD { return "wizard"; }
+  if cls == EARN_CLASS_ROGUE { return "rogue"; }
+  if cls == EARN_CLASS_BUILDER { return "builder"; }
+  return "invalid";
+}
+
+earn_default_config :: () -> EarnConfig #effects(all) {
+  return EarnConfig.{
+    enabled = false,
+    mode = EARN_MODE_BOTH_ME_FIRST,
+    disk_max_gib = 100,
+    upload_mbps = 50,
+    gpu_idle_after_sec = 120,
+    gpu_power_cap_w = 250,
+    hours_start_utc = 0,
+    hours_end_utc = 24,
+    min_tier = EARN_TIER_OPEN,
+    max_tier = EARN_TIER_TEE_CLOUD,
+    pirate = true,
+    pylon = true,
+    wizard = false,
+    rogue = false,
+    builder = true
+  };
+}
+
+earn_config_valid :: (cfg: EarnConfig) -> bool #effects(all) {
+  if cfg.mode < EARN_MODE_ONLY_ME || cfg.mode > EARN_MODE_OVERNIGHT_BARE { return false; }
+  if cfg.disk_max_gib < EARN_DISK_MIN_GIB || cfg.disk_max_gib > EARN_DISK_MAX_GIB { return false; }
+  if cfg.upload_mbps < EARN_UPLOAD_MIN_MBPS || cfg.upload_mbps > EARN_UPLOAD_MAX_MBPS { return false; }
+  if cfg.gpu_idle_after_sec < 0 || cfg.gpu_idle_after_sec > EARN_IDLE_MAX_SEC { return false; }
+  if cfg.gpu_power_cap_w < 0 || cfg.gpu_power_cap_w > EARN_POWER_MAX_W { return false; }
+  if cfg.hours_start_utc < 0 || cfg.hours_start_utc > 23 { return false; }
+  if cfg.hours_end_utc < 0 || cfg.hours_end_utc > 24 { return false; }
+  if cfg.hours_start_utc == cfg.hours_end_utc { return false; }
+  if cfg.min_tier < EARN_TIER_OPEN || cfg.max_tier > EARN_TIER_TEE_CLOUD || cfg.min_tier > cfg.max_tier { return false; }
+  return true;
+}
+
+earn_class_enabled :: (cfg: EarnConfig, cls: int) -> bool #effects(all) {
+  if cls == EARN_CLASS_PIRATE { return cfg.pirate; }
+  if cls == EARN_CLASS_PYLON { return cfg.pylon; }
+  if cls == EARN_CLASS_WIZARD { return cfg.wizard; }
+  if cls == EARN_CLASS_ROGUE { return cfg.rogue; }
+  if cls == EARN_CLASS_BUILDER { return cfg.builder; }
+  return false;
+}
+
+earn_parse_2digits :: (a: u8, b: u8) -> int #effects(all) {
+  if a < '0' || a > '9' || b < '0' || b > '9' { return -1; }
+  return cast(int) (a - '0') * 10 + cast(int) (b - '0');
+}
+
+earn_parse_hours :: (s: string, out_start: [] int, out_end: [] int) -> bool #effects(all) {
+  if out_start.count < 1 || out_end.count < 1 { return false; }
+  if s == "always" {
+    out_start[0] = 0;
+    out_end[0] = 24;
+    return true;
+  }
+  if s.count != 5 || s[2] != '-' { return false; }
+  st := earn_parse_2digits(s[0], s[1]);
+  en := earn_parse_2digits(s[3], s[4]);
+  if st < 0 || st > 23 || en < 0 || en > 24 || st == en { return false; }
+  out_start[0] = st;
+  out_end[0] = en;
+  return true;
+}
+
+earn_hour_in_window :: (hour_utc: int, start_utc: int, end_utc: int) -> bool #effects(all) {
+  if hour_utc < 0 || hour_utc > 23 { return false; }
+  if start_utc <= end_utc {
+    return hour_utc >= start_utc && hour_utc < end_utc;
+  }
+  return hour_utc >= start_utc || hour_utc < end_utc;
+}
+
+earn_parse_uint :: (s: string) -> int #effects(all) {
+  if s.count < 1 || s.count > 9 { return -1; }
+  v := 0;
+  for i: 0..<s.count {
+    c := s[i];
+    if c < '0' || c > '9' { return -1; }
+    v = v * 10 + cast(int) (c - '0');
+  }
+  return v;
+}
+
+earn_parse_bool :: (s: string, out: [] bool) -> bool #effects(all) {
+  if out.count < 1 { return false; }
+  if s == "true" || s == "on" || s == "1" { out[0] = true; return true; }
+  if s == "false" || s == "off" || s == "0" { out[0] = false; return true; }
+  return false;
+}
+
+earn_apply_classes :: (cfg: [] EarnConfig, csv: string) -> bool #effects(all) {
+  if csv.count == 0 { return false; }
+  p := false; y := false; w := false; r := false; b := false;
+  i := 0;
+  while i < csv.count { // mutant: equivalent // after the last token i becomes csv.count + 1 and trailing comma returns early, so i == csv.count is unreachable
+    j := i;
+    while j < csv.count && csv[j] != ',' { j += 1; }
+    tok := cast(string) csv[i..<j];
+    cls := earn_parse_class(tok);
+    if cls == EARN_CLASS_PIRATE { p = true; }
+    else if cls == EARN_CLASS_PYLON { y = true; }
+    else if cls == EARN_CLASS_WIZARD { w = true; }
+    else if cls == EARN_CLASS_ROGUE { r = true; }
+    else if cls == EARN_CLASS_BUILDER { b = true; }
+    else { return false; }
+    if j == csv.count - 1 { return false; }
+    i = j + 1;
+  }
+  cfg[0].pirate = p;
+  cfg[0].pylon = y;
+  cfg[0].wizard = w;
+  cfg[0].rogue = r;
+  cfg[0].builder = b;
+  return true;
+}
+
+earn_apply_limit :: (cfg: [] EarnConfig, field: string, value: string) -> bool #effects(all) {
+  if cfg.count < 1 { return false; }
+  next := cfg[0];
+  bv: [1] bool;
+  if field == "enabled" {
+    if !earn_parse_bool(value, bv[..]) { return false; }
+    next.enabled = bv[0];
+  } else if field == "mode" {
+    m := earn_parse_mode(value);
+    if m == EARN_MODE_INVALID { return false; }
+    next.mode = m;
+  } else if field == "disk_max_gib" {
+    v := earn_parse_uint(value);
+    if v < EARN_DISK_MIN_GIB || v > EARN_DISK_MAX_GIB { return false; }
+    next.disk_max_gib = v;
+  } else if field == "upload_mbps" {
+    v := earn_parse_uint(value);
+    if v < EARN_UPLOAD_MIN_MBPS || v > EARN_UPLOAD_MAX_MBPS { return false; }
+    next.upload_mbps = v;
+  } else if field == "gpu_idle_after_sec" {
+    v := earn_parse_uint(value);
+    if v < 0 || v > EARN_IDLE_MAX_SEC { return false; }
+    next.gpu_idle_after_sec = v;
+  } else if field == "gpu_power_cap_w" {
+    v := earn_parse_uint(value);
+    if v < 0 || v > EARN_POWER_MAX_W { return false; }
+    next.gpu_power_cap_w = v;
+  } else if field == "hours" {
+    st: [1] int; en: [1] int;
+    if !earn_parse_hours(value, st[..], en[..]) { return false; }
+    next.hours_start_utc = st[0];
+    next.hours_end_utc = en[0];
+  } else if field == "min_tier" {
+    t := earn_parse_tier(value);
+    if t == EARN_TIER_INVALID || t > next.max_tier { return false; }
+    next.min_tier = t;
+  } else if field == "max_tier" {
+    t := earn_parse_tier(value);
+    if t == EARN_TIER_INVALID || t < next.min_tier { return false; }
+    next.max_tier = t;
+  } else if field == "pirate" {
+    if !earn_parse_bool(value, bv[..]) { return false; }
+    next.pirate = bv[0];
+  } else if field == "pylon" {
+    if !earn_parse_bool(value, bv[..]) { return false; }
+    next.pylon = bv[0];
+  } else if field == "wizard" {
+    if !earn_parse_bool(value, bv[..]) { return false; }
+    next.wizard = bv[0];
+  } else if field == "rogue" {
+    if !earn_parse_bool(value, bv[..]) { return false; }
+    next.rogue = bv[0];
+  } else if field == "builder" {
+    if !earn_parse_bool(value, bv[..]) { return false; }
+    next.builder = bv[0];
+  } else if field == "classes" {
+    box: [1] EarnConfig;
+    box[0] = next;
+    if !earn_apply_classes(box[..], value) { return false; }
+    next = box[0];
+  } else {
+    return false;
+  }
+  cfg[0] = next;
+  return true;
+}
+
+earn_put :: (out: [] u8, at: int, s: string) -> int #effects(all) {
+  if at < 0 || out.count - at < s.count { return -1; }
+  for i: 0..<s.count { out[at + i] = s[i]; }
+  return at + s.count;
+}
+
+earn_put_uint :: (out: [] u8, at: int, v: int) -> int #effects(all) {
+  if at < 0 || v < 0 { return -1; }
+  if v == 0 { return earn_put(out, at, "0"); }
+  tmp: [20] u8;
+  n := 0;
+  x := v;
+  while x > 0 {
+    tmp[n] = cast(u8) (x % 10) + '0';
+    x = x / 10;
+    n += 1;
+  }
+  if out.count - at < n { return -1; }
+  for i: 0..<n { out[at + i] = tmp[n - 1 - i]; }
+  return at + n;
+}
+
+earn_put_2d :: (out: [] u8, at: int, v: int) -> int #effects(all) {
+  if at < 0 || out.count - at < 2 { return -1; }
+  out[at] = cast(u8) (v / 10) + '0';
+  out[at + 1] = cast(u8) (v % 10) + '0';
+  return at + 2;
+}
+
+earn_put_bool :: (out: [] u8, at: int, b: bool) -> int #effects(all) {
+  return earn_put(out, at, ifx b then "true" else "false");
+}
+
+earn_toml_format :: (cfg: EarnConfig, out: [] u8) -> int #effects(all) {
+  if !earn_config_valid(cfg) { return -1; }
+  p := 0;
+  p = earn_put(out, p, "[earn]\nenabled = ");
+  p = earn_put_bool(out, p, cfg.enabled);
+  p = earn_put(out, p, "\nmode = \"");
+  p = earn_put(out, p, earn_mode_name(cfg.mode));
+  p = earn_put(out, p, "\"\n\n[limits]\ndisk_max_gib = ");
+  p = earn_put_uint(out, p, cfg.disk_max_gib);
+  p = earn_put(out, p, "\nupload_mbps = ");
+  p = earn_put_uint(out, p, cfg.upload_mbps);
+  p = earn_put(out, p, "\ngpu_idle_after_sec = ");
+  p = earn_put_uint(out, p, cfg.gpu_idle_after_sec);
+  p = earn_put(out, p, "\ngpu_power_cap_w = ");
+  p = earn_put_uint(out, p, cfg.gpu_power_cap_w);
+  p = earn_put(out, p, "\nhours = \"");
+  p = earn_put_2d(out, p, cfg.hours_start_utc);
+  p = earn_put(out, p, "-");
+  p = earn_put_2d(out, p, cfg.hours_end_utc);
+  p = earn_put(out, p, "\"\nmin_tier = \"");
+  p = earn_put(out, p, earn_tier_name(cfg.min_tier));
+  p = earn_put(out, p, "\"\nmax_tier = \"");
+  p = earn_put(out, p, earn_tier_name(cfg.max_tier));
+  p = earn_put(out, p, "\"\n\n[classes]\npirate = ");
+  p = earn_put_bool(out, p, cfg.pirate);
+  p = earn_put(out, p, "\npylon = ");
+  p = earn_put_bool(out, p, cfg.pylon);
+  p = earn_put(out, p, "\nwizard = ");
+  p = earn_put_bool(out, p, cfg.wizard);
+  p = earn_put(out, p, "\nrogue = ");
+  p = earn_put_bool(out, p, cfg.rogue);
+  p = earn_put(out, p, "\nbuilder = ");
+  p = earn_put_bool(out, p, cfg.builder);
+  p = earn_put(out, p, "\n");
+  return p;
+}
+
+earn_trim :: (s: string) -> string #effects(all) {
+  a := 0;
+  while a < s.count && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r') { a += 1; }
+  b := s.count;
+  while b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r') { b -= 1; }
+  return cast(string) s[a..<b];
+}
+
+earn_find_eq :: (s: string) -> int #effects(all) {
+  for k: 0..<s.count {
+    if s[k] == '=' { return k; }
+  }
+  return -1;
+}
+
+earn_unquote :: (s: string, out_ok: [] bool) -> string #effects(all) {
+  if out_ok.count < 1 { return ""; }
+  out_ok[0] = true;
+  if s.count > 0 && s[0] == '"' {
+    if s.count < 2 || s[s.count - 1] != '"' {
+      out_ok[0] = false;
+      return "";
+    }
+    return cast(string) s[1..<s.count - 1];
+  }
+  return s;
+}
+
+earn_toml_parse :: (text: string, out: [] EarnConfig) -> bool #effects(all) {
+  if out.count < 1 { return false; }
+  cur: [1] EarnConfig;
+  cur[0] = earn_default_config();
+  i := 0;
+  while i < text.count { // mutant: equivalent // when i == text.count the empty slice is skipped and i becomes text.count + 1
+    j := i;
+    while j < text.count && text[j] != '\n' { j += 1; }
+    line := earn_trim(cast(string) text[i..<j]);
+    i = j + 1;
+    if line.count == 0 || line[0] == '#' || line[0] == '[' { continue; }
+    eq := earn_find_eq(line);
+    if eq == -1 { return false; }
+    key := earn_trim(cast(string) line[0..<eq]);
+    raw_val := earn_trim(cast(string) line[eq + 1..<line.count]);
+    uq_ok: [1] bool;
+    val := earn_unquote(raw_val, uq_ok[..]);
+    if !uq_ok[0] || !earn_apply_limit(cur[..], key, val) { return false; }
+  }
+  out[0] = cur[0];
+  return true;
+}
+
+earn_is_lower_hex :: (s: string, want_len: int) -> bool #effects(all) {
+  if s.count != want_len { return false; }
+  for i: 0..<s.count {
+    c := s[i];
+    ok := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    if !ok { return false; }
+  }
+  return true;
+}
+
+earn_token_clean :: (s: string, max_len: int) -> bool #effects(all) {
+  if s.count < 1 || s.count > max_len { return false; }
+  for i: 0..<s.count {
+    c := s[i];
+    if c <= 32 || c >= 127 { return false; }
+  }
+  return true;
+}
+
+// Fail-closed validator for oa:rogue-scope:v1 Target Authorization Manifests.
+// Refuses unsigned, malformed, expired, non-sandboxed, or out-of-scope targets.
+earn_validate_rogue_scope :: (scope: EarnRogueScope, requested_target: string, now_sec: int) -> bool #effects(all) {
+  if scope.schema != "oa:rogue-scope:v1" { return false; }
+  if !earn_token_clean(scope.scope_id, 64) { return false; }
+  if !earn_is_lower_hex(scope.owner_pubkey, 64) { return false; }
+  if !earn_is_lower_hex(scope.signature_hex, 128) { return false; }
+  if !earn_token_clean(scope.target_host, 256) { return false; }
+  if requested_target != scope.target_host { return false; }
+  if scope.issued_at < 1 || scope.expires_at <= scope.issued_at { return false; }
+  if now_sec < scope.issued_at || now_sec > scope.expires_at { return false; }
+  if !scope.sandbox_isolated { return false; }
+  return true;
+}
+
+// Primary Earn Mode governor admission gate: enforces mode, class toggles, Rogue scope,
+// UTC schedule window, owner-first preemption, tier bounds, and resource caps.
+earn_admit_job :: (cfg: EarnConfig, req: EarnJobRequest) -> int #effects(all) {
+  if !earn_config_valid(cfg) { return EARN_DENY_INVALID_CONFIG; }
+  if !cfg.enabled { return EARN_DENY_DISABLED; }
+  if cfg.mode == EARN_MODE_ONLY_ME { return EARN_DENY_ONLY_ME; }
+  if !earn_class_enabled(cfg, req.xp_class) { return EARN_DENY_CLASS_DISABLED; }
+  if req.xp_class == EARN_CLASS_ROGUE && !req.rogue_scope_valid { return EARN_DENY_UNAUTHORIZED_SCOPE; }
+  if !earn_hour_in_window(req.hour_utc, cfg.hours_start_utc, cfg.hours_end_utc) { return EARN_DENY_OUTSIDE_HOURS; }
+  if cfg.mode == EARN_MODE_BOTH_ME_FIRST {
+    if req.owner_active { return EARN_DENY_OWNER_PREEMPTED; }
+    if (req.xp_class == EARN_CLASS_PYLON || req.xp_class == EARN_CLASS_WIZARD) && req.idle_sec < cfg.gpu_idle_after_sec {
+      return EARN_DENY_OWNER_PREEMPTED;
+    }
+  }
+  if req.device_tier < cfg.min_tier || req.device_tier > cfg.max_tier { return EARN_DENY_TIER_UNSATISFIED; }
+  if req.requested_min_tier < EARN_TIER_OPEN || req.device_tier < req.requested_min_tier { return EARN_DENY_TIER_UNSATISFIED; }
+  if req.disk_used_gib > cfg.disk_max_gib { return EARN_DENY_DISK_LIMIT; }
+  if req.upload_used_mbps > cfg.upload_mbps { return EARN_DENY_UPLOAD_LIMIT; }
+  if cfg.gpu_power_cap_w > 0 && req.gpu_power_w > cfg.gpu_power_cap_w { return EARN_DENY_POWER_CAP; }
+  return EARN_ADMIT_OK;
+}
+
+earn_verdict_label :: (code: int) -> string #effects(all) {
+  if code == EARN_ADMIT_OK { return "admit"; }
+  if code == EARN_DENY_DISABLED { return "disabled"; }
+  if code == EARN_DENY_ONLY_ME { return "only_me"; }
+  if code == EARN_DENY_CLASS_DISABLED { return "class_disabled"; }
+  if code == EARN_DENY_UNAUTHORIZED_SCOPE { return "unauthorized_scope"; }
+  if code == EARN_DENY_OUTSIDE_HOURS { return "outside_hours"; }
+  if code == EARN_DENY_OWNER_PREEMPTED { return "owner_preempted"; }
+  if code == EARN_DENY_TIER_UNSATISFIED { return "tier_unsatisfied"; }
+  if code == EARN_DENY_DISK_LIMIT { return "disk_limit"; }
+  if code == EARN_DENY_UPLOAD_LIMIT { return "upload_limit"; }
+  if code == EARN_DENY_POWER_CAP { return "power_cap"; }
+  if code == EARN_DENY_INVALID_CONFIG { return "invalid_config"; }
+  return "unknown";
+}
+
+// Validates whether an openagents-os machine can arm bootctl set-oneshot into openagents-os-bare.
+earn_overnight_bare_plan :: (has_bootctl: bool, has_openagents_os: bool, has_bare_entry: bool) -> int #effects(all) {
+  if !has_openagents_os { return EARN_BARE_NO_OS; }
+  if !has_bootctl { return EARN_BARE_NO_BOOTCTL; }
+  if !has_bare_entry { return EARN_BARE_NO_ENTRY; }
+  return EARN_BARE_READY;
+}

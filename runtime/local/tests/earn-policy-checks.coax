@@ -1,0 +1,516 @@
+// Unit, boundary, and mutation checks for runtime/local/earn-policy.coax (#14586).
+
+#test "modes, tiers, classes, and multipliers round-trip cleanly" {
+  #assert earn_parse_mode("only_me") == EARN_MODE_ONLY_ME;
+  #assert earn_parse_mode("both") == EARN_MODE_BOTH_ME_FIRST;
+  #assert earn_parse_mode("both_me_first") == EARN_MODE_BOTH_ME_FIRST;
+  #assert earn_parse_mode("dedicated") == EARN_MODE_DEDICATED;
+  #assert earn_parse_mode("overnight_bare") == EARN_MODE_OVERNIGHT_BARE;
+  #assert earn_parse_mode("overnight-bare") == EARN_MODE_OVERNIGHT_BARE;
+  #assert earn_parse_mode("") == EARN_MODE_INVALID;
+  #assert earn_parse_mode("turbo") == EARN_MODE_INVALID;
+
+  #assert earn_mode_name(EARN_MODE_ONLY_ME) == "only_me";
+  #assert earn_mode_name(EARN_MODE_BOTH_ME_FIRST) == "both_me_first";
+  #assert earn_mode_name(EARN_MODE_DEDICATED) == "dedicated";
+  #assert earn_mode_name(EARN_MODE_OVERNIGHT_BARE) == "overnight_bare";
+  #assert earn_mode_name(EARN_MODE_INVALID) == "invalid";
+
+  #assert earn_parse_tier("open") == EARN_TIER_OPEN;
+  #assert earn_parse_tier("hardened-os") == EARN_TIER_HARDENED_OS;
+  #assert earn_parse_tier("measured-bare-metal") == EARN_TIER_MEASURED_BARE_METAL;
+  #assert earn_parse_tier("tee") == EARN_TIER_TEE;
+  #assert earn_parse_tier("tee-gpu") == EARN_TIER_TEE_GPU;
+  #assert earn_parse_tier("tee-cloud") == EARN_TIER_TEE_CLOUD;
+  #assert earn_parse_tier("") == EARN_TIER_INVALID;
+  #assert earn_parse_tier("unknown") == EARN_TIER_INVALID;
+
+  #assert earn_tier_name(EARN_TIER_OPEN) == "open";
+  #assert earn_tier_name(EARN_TIER_HARDENED_OS) == "hardened-os";
+  #assert earn_tier_name(EARN_TIER_MEASURED_BARE_METAL) == "measured-bare-metal";
+  #assert earn_tier_name(EARN_TIER_TEE) == "tee";
+  #assert earn_tier_name(EARN_TIER_TEE_GPU) == "tee-gpu";
+  #assert earn_tier_name(EARN_TIER_TEE_CLOUD) == "tee-cloud";
+  #assert earn_tier_name(0) == "invalid";
+
+  #assert earn_tier_number(EARN_TIER_OPEN) == 1;
+  #assert earn_tier_number(EARN_TIER_HARDENED_OS) == 2;
+  #assert earn_tier_number(EARN_TIER_MEASURED_BARE_METAL) == 3;
+  #assert earn_tier_number(EARN_TIER_TEE) == 4;
+  #assert earn_tier_number(EARN_TIER_TEE_GPU) == 4;
+  #assert earn_tier_number(EARN_TIER_TEE_CLOUD) == 4;
+  #assert earn_tier_number(0) == 0;
+  #assert earn_tier_number(7) == 0;
+
+  #assert earn_tier_multiplier_bps(EARN_TIER_OPEN) == 10000;
+  #assert earn_tier_multiplier_bps(EARN_TIER_HARDENED_OS) == 15000;
+  #assert earn_tier_multiplier_bps(EARN_TIER_MEASURED_BARE_METAL) == 22500;
+  #assert earn_tier_multiplier_bps(EARN_TIER_TEE) == 30000;
+  #assert earn_tier_multiplier_bps(EARN_TIER_TEE_GPU) == 30000;
+  #assert earn_tier_multiplier_bps(EARN_TIER_TEE_CLOUD) == 30000;
+  #assert earn_tier_multiplier_bps(0) == 0;
+  #assert earn_tier_multiplier_bps(7) == 0;
+
+  #assert earn_parse_class("pirate") == EARN_CLASS_PIRATE;
+  #assert earn_parse_class("pylon") == EARN_CLASS_PYLON;
+  #assert earn_parse_class("wizard") == EARN_CLASS_WIZARD;
+  #assert earn_parse_class("rogue") == EARN_CLASS_ROGUE;
+  #assert earn_parse_class("builder") == EARN_CLASS_BUILDER;
+  #assert earn_parse_class("other") == EARN_CLASS_INVALID;
+
+  #assert earn_class_name(EARN_CLASS_PIRATE) == "pirate";
+  #assert earn_class_name(EARN_CLASS_PYLON) == "pylon";
+  #assert earn_class_name(EARN_CLASS_WIZARD) == "wizard";
+  #assert earn_class_name(EARN_CLASS_ROGUE) == "rogue";
+  #assert earn_class_name(EARN_CLASS_BUILDER) == "builder";
+  #assert earn_class_name(0) == "invalid";
+}
+
+#test "UTC schedule hour parser, numeric helpers, and wraparound window evaluation" {
+  #assert earn_parse_2digits('9', '9') == 99;
+  #assert earn_parse_2digits('0', '0') == 0;
+  #assert earn_parse_2digits(':', '0') == -1;
+  #assert earn_parse_2digits('0', ':') == -1;
+  #assert earn_parse_2digits('/', '0') == -1;
+  #assert earn_parse_2digits('0', '/') == -1;
+
+  #assert earn_parse_uint("") == -1;
+  #assert earn_parse_uint("123456789") == 123456789;
+  #assert earn_parse_uint("1234567890") == -1;
+  #assert earn_parse_uint("09") == 9;
+  #assert earn_parse_uint(":") == -1;
+  #assert earn_parse_uint("/") == -1;
+
+  bv: [1] bool;
+  #assert !earn_parse_bool("true", bv[0..<0]);
+  bv[0] = true;
+  #assert earn_parse_bool("false", bv[..]) && !bv[0];
+
+  st: [1] int; en: [1] int;
+  #assert !earn_parse_hours("00-24", st[0..<0], en[..]);
+  #assert !earn_parse_hours("00-24", st[..], en[0..<0]);
+
+  st[0] = 9; en[0] = 17;
+  #assert earn_parse_hours("always", st[..], en[..]) && st[0] == 0 && en[0] == 24;
+  #assert earn_parse_hours("00-24", st[..], en[..]) && st[0] == 0 && en[0] == 24;
+  #assert earn_parse_hours("09-17", st[..], en[..]) && st[0] == 9 && en[0] == 17;
+  #assert earn_parse_hours("22-06", st[..], en[..]) && st[0] == 22 && en[0] == 6;
+  #assert earn_parse_hours("23-00", st[..], en[..]) && st[0] == 23 && en[0] == 0;
+  #assert earn_parse_hours("00-01", st[..], en[..]) && st[0] == 0 && en[0] == 1;
+  #assert earn_parse_hours("01-24", st[..], en[..]) && st[0] == 1 && en[0] == 24;
+  #assert earn_parse_hours("22-24", st[..], en[..]) && st[0] == 22 && en[0] == 24;
+
+  for bad: [12] string.[
+    "",
+    "09:17",
+    "9-17",
+    "09-170",
+    "09-09",
+    "24-06",
+    "00-25",
+    "ab-12",
+    "09-xy",
+    "00-00",
+    "24-24",
+    "/0-10"
+  ] {
+    #assert !earn_parse_hours(bad, st[..], en[..]);
+  }
+
+  // All-day 00-24 and equal-endpoint empty window:
+  #assert earn_hour_in_window(0, 0, 24);
+  #assert earn_hour_in_window(23, 0, 24);
+  #assert !earn_hour_in_window(-1, 0, 24);
+  #assert !earn_hour_in_window(24, 0, 24);
+  #assert !earn_hour_in_window(10, 10, 10);
+
+  // Daytime 09-17:
+  #assert !earn_hour_in_window(8, 9, 17);
+  #assert earn_hour_in_window(9, 9, 17);
+  #assert earn_hour_in_window(16, 9, 17);
+  #assert !earn_hour_in_window(17, 9, 17);
+
+  // Overnight wraparound 22-06 (including out-of-range hours -1 and 24):
+  #assert !earn_hour_in_window(-1, 22, 6);
+  #assert !earn_hour_in_window(24, 22, 6);
+  #assert !earn_hour_in_window(21, 22, 6);
+  #assert earn_hour_in_window(22, 22, 6);
+  #assert earn_hour_in_window(23, 22, 6);
+  #assert earn_hour_in_window(0, 22, 6);
+  #assert earn_hour_in_window(5, 22, 6);
+  #assert !earn_hour_in_window(6, 22, 6);
+  #assert !earn_hour_in_window(12, 22, 6);
+
+  // Midnight boundary 23-00 (only hour 23):
+  #assert !earn_hour_in_window(22, 23, 0);
+  #assert earn_hour_in_window(23, 23, 0);
+  #assert !earn_hour_in_window(0, 23, 0);
+}
+
+#test "config bounds validation, live limit updates, and TOML round-trip" {
+  cfg := earn_default_config();
+  #assert earn_config_valid(cfg);
+  #assert !cfg.enabled;
+  #assert cfg.mode == EARN_MODE_BOTH_ME_FIRST;
+  #assert cfg.disk_max_gib == 100;
+  #assert cfg.upload_mbps == 50;
+  #assert cfg.gpu_idle_after_sec == 120;
+  #assert cfg.gpu_power_cap_w == 250;
+  #assert cfg.hours_start_utc == 0 && cfg.hours_end_utc == 24;
+  #assert cfg.min_tier == EARN_TIER_OPEN && cfg.max_tier == EARN_TIER_TEE_CLOUD;
+  #assert cfg.pirate && cfg.pylon && !cfg.wizard && !cfg.rogue && cfg.builder;
+
+  // Boundary validations (exact min/max valid + just-outside invalid):
+  bad := cfg; bad.mode = 0; #assert !earn_config_valid(bad);
+  bad = cfg; bad.mode = EARN_MODE_OVERNIGHT_BARE; #assert earn_config_valid(bad);
+  bad = cfg; bad.mode = 5; #assert !earn_config_valid(bad);
+  bad = cfg; bad.disk_max_gib = 0; #assert !earn_config_valid(bad);
+  bad = cfg; bad.disk_max_gib = EARN_DISK_MIN_GIB; #assert earn_config_valid(bad);
+  bad = cfg; bad.disk_max_gib = EARN_DISK_MAX_GIB; #assert earn_config_valid(bad);
+  bad = cfg; bad.disk_max_gib = EARN_DISK_MAX_GIB + 1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.upload_mbps = 0; #assert !earn_config_valid(bad);
+  bad = cfg; bad.upload_mbps = EARN_UPLOAD_MIN_MBPS; #assert earn_config_valid(bad);
+  bad = cfg; bad.upload_mbps = EARN_UPLOAD_MAX_MBPS; #assert earn_config_valid(bad);
+  bad = cfg; bad.upload_mbps = EARN_UPLOAD_MAX_MBPS + 1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.gpu_idle_after_sec = -1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.gpu_idle_after_sec = 0; #assert earn_config_valid(bad);
+  bad = cfg; bad.gpu_idle_after_sec = EARN_IDLE_MAX_SEC; #assert earn_config_valid(bad);
+  bad = cfg; bad.gpu_idle_after_sec = EARN_IDLE_MAX_SEC + 1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.gpu_power_cap_w = -1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.gpu_power_cap_w = 0; #assert earn_config_valid(bad);
+  bad = cfg; bad.gpu_power_cap_w = EARN_POWER_MAX_W; #assert earn_config_valid(bad);
+  bad = cfg; bad.gpu_power_cap_w = EARN_POWER_MAX_W + 1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.hours_start_utc = -1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.hours_start_utc = 24; bad.hours_end_utc = 6; #assert !earn_config_valid(bad);
+  bad = cfg; bad.hours_end_utc = -1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.hours_end_utc = 25; #assert !earn_config_valid(bad);
+  bad = cfg; bad.hours_start_utc = 10; bad.hours_end_utc = 10; #assert !earn_config_valid(bad);
+  bad = cfg; bad.hours_start_utc = 22; bad.hours_end_utc = 24; #assert earn_config_valid(bad);
+  bad = cfg; bad.hours_start_utc = 23; bad.hours_end_utc = 0; #assert earn_config_valid(bad);
+  bad = cfg; bad.min_tier = 0; #assert !earn_config_valid(bad);
+  bad = cfg; bad.min_tier = 7; bad.max_tier = 7; #assert !earn_config_valid(bad);
+  bad = cfg; bad.min_tier = EARN_TIER_TEE_CLOUD; bad.max_tier = EARN_TIER_TEE_CLOUD; #assert earn_config_valid(bad);
+  bad = cfg; bad.min_tier = EARN_TIER_OPEN; bad.max_tier = EARN_TIER_OPEN; #assert earn_config_valid(bad);
+  bad = cfg; bad.max_tier = 0; #assert !earn_config_valid(bad);
+  bad = cfg; bad.max_tier = 7; #assert !earn_config_valid(bad);
+  bad = cfg; bad.min_tier = EARN_TIER_TEE; bad.max_tier = EARN_TIER_HARDENED_OS; #assert !earn_config_valid(bad);
+  bad = cfg; bad.min_tier = EARN_TIER_TEE; bad.max_tier = EARN_TIER_TEE; #assert earn_config_valid(bad);
+
+  // Formatting primitive boundary tests:
+  fb: [16] u8;
+  #assert earn_put(fb[0..<3], 1, "ab") == 3 && cast(string) fb[1..<3] == "ab";
+  #assert earn_put(fb[0..<2], 1, "ab") == -1;
+  #assert earn_put(fb[..], -1, "a") == -1;
+  #assert earn_put_uint(fb[0..<3], 0, 123) == 3 && cast(string) fb[0..<3] == "123";
+  #assert earn_put_uint(fb[0..<2], 0, 123) == -1;
+  #assert earn_put_uint(fb[0..<3], 1, 12) == 3 && cast(string) fb[1..<3] == "12";
+  #assert earn_put_uint(fb[0..<2], 1, 12) == -1;
+  #assert earn_put_uint(fb[..], -1, 1) == -1;
+  #assert earn_put_uint(fb[..], 0, -1) == -1;
+  #assert earn_put_uint(fb[..], 0, 0) == 1 && fb[0] == '0';
+  #assert earn_put_2d(fb[0..<2], 0, 20) == 2 && cast(string) fb[0..<2] == "20";
+  #assert earn_put_2d(fb[0..<3], 1, 5) == 3 && cast(string) fb[1..<3] == "05";
+  #assert earn_put_2d(fb[0..<2], 1, 5) == -1;
+  #assert earn_put_2d(fb[..], -1, 5) == -1;
+
+  // Live limit updates (including exact min/max boundaries):
+  box: [1] EarnConfig;
+  box[0] = earn_default_config();
+  #assert !earn_apply_limit(box[0..<0], "disk_max_gib", "50");
+  #assert earn_apply_limit(box[..], "enabled", "true") && box[0].enabled;
+  #assert earn_apply_limit(box[..], "enabled", "0") && !box[0].enabled;
+  #assert earn_apply_limit(box[..], "enabled", "on") && box[0].enabled;
+  #assert earn_apply_limit(box[..], "enabled", "off") && !box[0].enabled;
+  #assert earn_apply_limit(box[..], "enabled", "1") && box[0].enabled;
+  #assert earn_apply_limit(box[..], "enabled", "false") && !box[0].enabled;
+  #assert !earn_apply_limit(box[..], "enabled", "maybe");
+
+  #assert earn_apply_limit(box[..], "mode", "dedicated") && box[0].mode == EARN_MODE_DEDICATED;
+  #assert !earn_apply_limit(box[..], "mode", "bogus");
+  #assert earn_apply_limit(box[..], "disk_max_gib", "1") && box[0].disk_max_gib == 1;
+  #assert earn_apply_limit(box[..], "disk_max_gib", "65536") && box[0].disk_max_gib == 65536;
+  #assert !earn_apply_limit(box[..], "disk_max_gib", "0");
+  #assert !earn_apply_limit(box[..], "disk_max_gib", "65537");
+  #assert !earn_apply_limit(box[..], "disk_max_gib", "12x");
+  #assert !earn_apply_limit(box[..], "disk_max_gib", "");
+  #assert earn_apply_limit(box[..], "upload_mbps", "1") && box[0].upload_mbps == 1;
+  #assert earn_apply_limit(box[..], "upload_mbps", "100000") && box[0].upload_mbps == 100000;
+  #assert !earn_apply_limit(box[..], "upload_mbps", "0");
+  #assert !earn_apply_limit(box[..], "upload_mbps", "100001");
+  #assert earn_apply_limit(box[..], "gpu_idle_after_sec", "0") && box[0].gpu_idle_after_sec == 0;
+  #assert earn_apply_limit(box[..], "gpu_idle_after_sec", "86400") && box[0].gpu_idle_after_sec == 86400;
+  #assert !earn_apply_limit(box[..], "gpu_idle_after_sec", "86401");
+  #assert !earn_apply_limit(box[..], "gpu_idle_after_sec", "");
+  #assert earn_apply_limit(box[..], "gpu_power_cap_w", "0") && box[0].gpu_power_cap_w == 0;
+  #assert earn_apply_limit(box[..], "gpu_power_cap_w", "1500") && box[0].gpu_power_cap_w == 1500;
+  #assert !earn_apply_limit(box[..], "gpu_power_cap_w", "1501");
+  #assert !earn_apply_limit(box[..], "gpu_power_cap_w", "");
+  #assert earn_apply_limit(box[..], "hours", "22-06") && box[0].hours_start_utc == 22 && box[0].hours_end_utc == 6;
+  #assert !earn_apply_limit(box[..], "hours", "99-00");
+
+  #assert earn_apply_limit(box[..], "max_tier", "open") && box[0].max_tier == EARN_TIER_OPEN;
+  #assert !earn_apply_limit(box[..], "max_tier", "bogus");
+  #assert earn_apply_limit(box[..], "max_tier", "tee-gpu") && box[0].max_tier == EARN_TIER_TEE_GPU;
+  #assert earn_apply_limit(box[..], "min_tier", "tee-gpu") && box[0].min_tier == EARN_TIER_TEE_GPU;
+  #assert earn_apply_limit(box[..], "min_tier", "hardened-os") && box[0].min_tier == EARN_TIER_HARDENED_OS;
+  #assert !earn_apply_limit(box[..], "min_tier", "tee-cloud");
+  #assert !earn_apply_limit(box[..], "max_tier", "open");
+  #assert !earn_apply_limit(box[..], "min_tier", "bogus");
+
+  #assert earn_apply_limit(box[..], "wizard", "true") && box[0].wizard;
+  #assert earn_apply_limit(box[..], "rogue", "true") && box[0].rogue;
+  #assert earn_apply_limit(box[..], "pirate", "false") && !box[0].pirate;
+  #assert earn_apply_limit(box[..], "pylon", "false") && !box[0].pylon;
+  #assert earn_apply_limit(box[..], "builder", "false") && !box[0].builder;
+  #assert !earn_apply_limit(box[..], "pirate", "nope");
+  #assert !earn_apply_limit(box[..], "pylon", "nope");
+  #assert !earn_apply_limit(box[..], "wizard", "nope");
+  #assert !earn_apply_limit(box[..], "rogue", "nope");
+  #assert !earn_apply_limit(box[..], "builder", "nope");
+
+  #assert earn_apply_limit(box[..], "classes", "pirate,wizard,builder");
+  #assert box[0].pirate && !box[0].pylon && box[0].wizard && !box[0].rogue && box[0].builder;
+  #assert earn_apply_limit(box[..], "classes", "pylon,rogue");
+  #assert !box[0].pirate && box[0].pylon && !box[0].wizard && box[0].rogue && !box[0].builder;
+  #assert !earn_apply_limit(box[..], "classes", "");
+  #assert !earn_apply_limit(box[..], "classes", "pirate,unknown");
+  #assert !earn_apply_limit(box[..], "classes", "pirate,");
+  #assert !earn_apply_limit(box[..], "unknown_field", "1");
+
+  // TOML serialize and parse round-trip:
+  box[0].enabled = true;
+  toml_buf: [1024] u8;
+  inv := box[0]; inv.mode = 0;
+  #assert earn_toml_format(inv, toml_buf[..]) == -1;
+  n := earn_toml_format(box[0], toml_buf[..]);
+  #assert n > 0 && toml_buf[n - 1] == '\n';
+  #assert earn_toml_format(box[0], toml_buf[0..<10]) == -1;
+  parsed: [1] EarnConfig;
+  #assert earn_toml_parse(cast(string) toml_buf[0..<n], parsed[..]);
+  #assert parsed[0].enabled == box[0].enabled;
+  #assert parsed[0].mode == box[0].mode;
+  #assert parsed[0].disk_max_gib == box[0].disk_max_gib;
+  #assert parsed[0].upload_mbps == box[0].upload_mbps;
+  #assert parsed[0].gpu_idle_after_sec == box[0].gpu_idle_after_sec;
+  #assert parsed[0].gpu_power_cap_w == box[0].gpu_power_cap_w;
+  #assert parsed[0].hours_start_utc == box[0].hours_start_utc;
+  #assert parsed[0].hours_end_utc == box[0].hours_end_utc;
+  #assert parsed[0].min_tier == box[0].min_tier;
+  #assert parsed[0].max_tier == box[0].max_tier;
+  #assert parsed[0].pirate == box[0].pirate;
+  #assert parsed[0].pylon == box[0].pylon;
+  #assert parsed[0].wizard == box[0].wizard;
+  #assert parsed[0].rogue == box[0].rogue;
+  #assert parsed[0].builder == box[0].builder;
+
+  // Trim & TOML edge cases (tabs, CR, no spaces around =, single-char quoted value, no trailing LF):
+  #assert earn_trim("\t\r x \t\r") == "x";
+  #assert earn_trim("\nx\n") == "\nx\n";
+  c14 := [3] u8.[14, 'x', 14];
+  #assert earn_trim(cast(string) c14[..]) == cast(string) c14[..];
+  #assert earn_trim(" a ") == "a";
+  #assert earn_trim("a\t") == "a";
+  #assert earn_trim("a ") == "a";
+  #assert earn_trim("ab") == "ab";
+
+  // Direct earn_find_eq & earn_unquote boundary tests:
+  #assert earn_find_eq("=a") == 0;
+  #assert earn_find_eq("a=b") == 1;
+  #assert earn_find_eq("abc") == -1;
+  uq: [1] bool;
+  #assert earn_unquote("\"\"", uq[0..<0]) == "";
+  #assert earn_unquote("", uq[..]) == "" && uq[0];
+  #assert earn_unquote("plain", uq[..]) == "plain" && uq[0];
+  #assert earn_unquote("\"\"", uq[..]) == "" && uq[0];
+  #assert earn_unquote("\"a\"", uq[..]) == "a" && uq[0];
+  #assert earn_unquote("\"", uq[..]) == "" && !uq[0];
+  #assert earn_unquote("\"abc", uq[..]) == "" && !uq[0];
+
+  custom := "# comment\r\n[earn]\r\nenabled=\"1\"\r\nmode = \"both_me_first\"\r\n[limits]\r\ndisk_max_gib = 80\r\nhours = \"00-24\"\r\n[classes]\r\nrogue = false";
+  #assert earn_toml_parse(custom, parsed[..]);
+  #assert parsed[0].enabled && parsed[0].mode == EARN_MODE_BOTH_ME_FIRST && parsed[0].disk_max_gib == 80;
+  // Invalid TOML lines rejected fail-closed:
+  #assert !earn_toml_parse("enabled = true", parsed[0..<0]);
+  #assert !earn_toml_parse("not_a_kv_line\n", parsed[..]);
+  #assert !earn_toml_parse("=true\n", parsed[..]);
+  #assert !earn_toml_parse("enabled = \n", parsed[..]);
+  #assert !earn_toml_parse("enabled = \"\n", parsed[..]);
+  #assert !earn_toml_parse("enabled = \"\"\n", parsed[..]);
+  #assert !earn_toml_parse("unknown_key = 1\n", parsed[..]);
+  #assert !earn_toml_parse("disk_max_gib = 0\n", parsed[..]);
+  #assert !earn_toml_parse("mode = \"unterminated\n", parsed[..]);
+}
+
+#test "strict Rogue oa:rogue-scope:v1 authorization manifest gate fails closed" {
+  pk := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  sig := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  ok := EarnRogueScope.{
+    schema = "oa:rogue-scope:v1",
+    scope_id = "oa-coax-authority-2026",
+    owner_pubkey = pk,
+    target_host = "github.com/OpenAgentsInc/openagents",
+    signature_hex = sig,
+    issued_at = 1,
+    expires_at = 1700086400,
+    sandbox_isolated = true
+  };
+  #assert earn_validate_rogue_scope(ok, "github.com/OpenAgentsInc/openagents", 1);
+  #assert earn_validate_rogue_scope(ok, "github.com/OpenAgentsInc/openagents", 1700086400);
+
+  // Token/hex boundary assertions:
+  #assert earn_token_clean("a", 64);
+  #assert !earn_token_clean(" a", 64);
+  #assert earn_token_clean("!", 64);
+  #assert earn_token_clean("~", 64);
+  del_tok := [1] u8.[127];
+  #assert !earn_token_clean(cast(string) del_tok[..], 64);
+  #assert !earn_is_lower_hex(":123", 4);
+  #assert !earn_is_lower_hex("g123", 4);
+
+  // Any single defect fails closed:
+  s := ok; s.schema = "oa:rogue-scope:v2"; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+  s = ok; s.scope_id = ""; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+  s = ok; s.scope_id = "bad scope"; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+  long_id: [257] u8;
+  for i: 0..<257 { long_id[i] = 'a'; }
+  s = ok; s.scope_id = cast(string) long_id[0..<64]; #assert earn_validate_rogue_scope(s, ok.target_host, 100);
+  s = ok; s.scope_id = cast(string) long_id[0..<65]; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+  s = ok; s.target_host = cast(string) long_id[0..<256]; #assert earn_validate_rogue_scope(s, s.target_host, 100);
+  s = ok; s.target_host = cast(string) long_id[0..<257]; #assert !earn_validate_rogue_scope(s, s.target_host, 100);
+
+  s = ok; s.owner_pubkey = "short"; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+  bad_pk := "G123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  s = ok; s.owner_pubkey = bad_pk; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+  s = ok; s.signature_hex = pk; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+  s = ok; s.target_host = ""; #assert !earn_validate_rogue_scope(s, "", 100);
+  s = ok; s.target_host = "bad host"; #assert !earn_validate_rogue_scope(s, "bad host", 100);
+  #assert !earn_validate_rogue_scope(ok, "evil.example.com", 100);
+  s = ok; s.issued_at = 0; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+  s = ok; s.expires_at = ok.issued_at; #assert !earn_validate_rogue_scope(s, ok.target_host, 1);
+  #assert !earn_validate_rogue_scope(ok, ok.target_host, 0);
+  #assert !earn_validate_rogue_scope(ok, ok.target_host, 1700086401);
+  s = ok; s.sandbox_isolated = false; #assert !earn_validate_rogue_scope(s, ok.target_host, 100);
+}
+
+#test "owner-first preemption, tier enforcement, resource caps, and overnight-bare plan" {
+  cfg := earn_default_config();
+  cfg.enabled = true;
+  cfg.rogue = true;
+  cfg.wizard = true;
+  cfg.hours_start_utc = 22;
+  cfg.hours_end_utc = 6;
+  cfg.min_tier = EARN_TIER_HARDENED_OS;
+  cfg.max_tier = EARN_TIER_TEE_GPU;
+
+  req := EarnJobRequest.{
+    xp_class = EARN_CLASS_PYLON,
+    hour_utc = 23,
+    owner_active = false,
+    idle_sec = 120,
+    device_tier = EARN_TIER_HARDENED_OS,
+    requested_min_tier = EARN_TIER_HARDENED_OS,
+    disk_used_gib = 100,
+    upload_used_mbps = 50,
+    gpu_power_w = 250,
+    rogue_scope_valid = false
+  };
+  #assert earn_admit_job(cfg, req) == EARN_ADMIT_OK;
+  #assert earn_verdict_label(EARN_ADMIT_OK) == "admit";
+
+  // Device tier equal to max_tier is allowed; open min_tier + requested_min_tier == open is allowed:
+  r_max := req; r_max.device_tier = EARN_TIER_TEE_GPU;
+  #assert earn_admit_job(cfg, r_max) == EARN_ADMIT_OK;
+  c_open := cfg; c_open.min_tier = EARN_TIER_OPEN;
+  r_open := req; r_open.device_tier = EARN_TIER_OPEN; r_open.requested_min_tier = EARN_TIER_OPEN;
+  #assert earn_admit_job(c_open, r_open) == EARN_ADMIT_OK;
+
+  // Disabled & only_me:
+  c := cfg; c.enabled = false;
+  #assert earn_admit_job(c, req) == EARN_DENY_DISABLED;
+  #assert earn_verdict_label(EARN_DENY_DISABLED) == "disabled";
+
+  c = cfg; c.mode = EARN_MODE_ONLY_ME;
+  #assert earn_admit_job(c, req) == EARN_DENY_ONLY_ME;
+  #assert earn_verdict_label(EARN_DENY_ONLY_ME) == "only_me";
+
+  // Invalid config fails closed:
+  c = cfg; c.disk_max_gib = 0;
+  #assert earn_admit_job(c, req) == EARN_DENY_INVALID_CONFIG;
+  #assert earn_verdict_label(EARN_DENY_INVALID_CONFIG) == "invalid_config";
+
+  // Class disabled / invalid:
+  c = cfg; c.pylon = false;
+  #assert earn_admit_job(c, req) == EARN_DENY_CLASS_DISABLED;
+  #assert earn_verdict_label(EARN_DENY_CLASS_DISABLED) == "class_disabled";
+  r := req; r.xp_class = EARN_CLASS_INVALID;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_CLASS_DISABLED;
+  #assert earn_class_enabled(cfg, EARN_CLASS_PIRATE);
+  #assert earn_class_enabled(cfg, EARN_CLASS_PYLON);
+  #assert earn_class_enabled(cfg, EARN_CLASS_WIZARD);
+  #assert earn_class_enabled(cfg, EARN_CLASS_ROGUE);
+  #assert earn_class_enabled(cfg, EARN_CLASS_BUILDER);
+  #assert !earn_class_enabled(cfg, EARN_CLASS_INVALID);
+
+  // Rogue fail-closed without signed oa:rogue-scope:v1:
+  r = req; r.xp_class = EARN_CLASS_ROGUE; r.rogue_scope_valid = false;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_UNAUTHORIZED_SCOPE;
+  #assert earn_verdict_label(EARN_DENY_UNAUTHORIZED_SCOPE) == "unauthorized_scope";
+  r.rogue_scope_valid = true;
+  #assert earn_admit_job(cfg, r) == EARN_ADMIT_OK;
+
+  // Schedule window:
+  r = req; r.hour_utc = 12;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_OUTSIDE_HOURS;
+  #assert earn_verdict_label(EARN_DENY_OUTSIDE_HOURS) == "outside_hours";
+
+  // Owner-first preemption in both_me_first mode:
+  r = req; r.owner_active = true;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_OWNER_PREEMPTED;
+  #assert earn_verdict_label(EARN_DENY_OWNER_PREEMPTED) == "owner_preempted";
+  // GPU idle guard preempts pylon & wizard when idle_sec < gpu_idle_after_sec, but allows pirate/builder when owner inactive:
+  r = req; r.owner_active = false; r.idle_sec = 119;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_OWNER_PREEMPTED;
+  r.xp_class = EARN_CLASS_WIZARD;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_OWNER_PREEMPTED;
+  r.xp_class = EARN_CLASS_PIRATE;
+  #assert earn_admit_job(cfg, r) == EARN_ADMIT_OK;
+  // Dedicated mode does not preempt on interactive activity or idle timer:
+  c = cfg; c.mode = EARN_MODE_DEDICATED;
+  r = req; r.owner_active = true; r.idle_sec = 0;
+  #assert earn_admit_job(c, r) == EARN_ADMIT_OK;
+
+  // Tier enforcement (min_tier, max_tier, requested_min_tier):
+  r = req; r.device_tier = EARN_TIER_OPEN;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_TIER_UNSATISFIED;
+  #assert earn_verdict_label(EARN_DENY_TIER_UNSATISFIED) == "tier_unsatisfied";
+  r = req; r.device_tier = EARN_TIER_TEE_CLOUD;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_TIER_UNSATISFIED;
+  r = req; r.requested_min_tier = EARN_TIER_MEASURED_BARE_METAL;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_TIER_UNSATISFIED;
+  r = req; r.requested_min_tier = EARN_TIER_INVALID;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_TIER_UNSATISFIED;
+
+  // Resource bounds:
+  r = req; r.disk_used_gib = 101;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_DISK_LIMIT;
+  #assert earn_verdict_label(EARN_DENY_DISK_LIMIT) == "disk_limit";
+  r = req; r.upload_used_mbps = 51;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_UPLOAD_LIMIT;
+  #assert earn_verdict_label(EARN_DENY_UPLOAD_LIMIT) == "upload_limit";
+  r = req; r.gpu_power_w = 251;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_POWER_CAP;
+  #assert earn_verdict_label(EARN_DENY_POWER_CAP) == "power_cap";
+  // Power cap 1W rejects 2W; power cap 0W means uncapped:
+  c = cfg; c.gpu_power_cap_w = 1;
+  r = req; r.gpu_power_w = 2;
+  #assert earn_admit_job(c, r) == EARN_DENY_POWER_CAP;
+  c.gpu_power_cap_w = 0;
+  #assert earn_admit_job(c, r) == EARN_ADMIT_OK;
+  #assert earn_verdict_label(99) == "unknown";
+
+  // Overnight-bare bootctl plan validation:
+  #assert earn_overnight_bare_plan(true, true, true) == EARN_BARE_READY;
+  #assert earn_overnight_bare_plan(true, false, true) == EARN_BARE_NO_OS;
+  #assert earn_overnight_bare_plan(false, true, true) == EARN_BARE_NO_BOOTCTL;
+  #assert earn_overnight_bare_plan(true, true, false) == EARN_BARE_NO_ENTRY;
+}

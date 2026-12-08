@@ -59,6 +59,7 @@
 #load "rpc.coax";
 #load "sdk.coax";
 #load "arch.coax";
+#load "earn.coax";
 
 CLI_VERSION :: "1.0.0-dev";
 
@@ -76,9 +77,9 @@ cxcli_keychain_get :: (account: [] u8, out: [] u8) -> int #foreign #effects(all)
 cxcli_keychain_remove :: (account: [] u8) -> int #foreign #effects(all);
 // cxrand_draw comes from coax/lib/net/relay_conn.coax (loaded by relay.coax).
 
-HELP_N :: 35;
+HELP_N :: 36;
 HELP_PAD :: "              ";
-HELP_NAMES :: [HELP_N] string.["login", "logout", "whoami", "account", "access", "referral", "agent", "chat", "projects", "project", "environments", "tasks", "sync", "traces", "vault", "wallet", "nostr", "pylon", "models", "module", "executor", "transcribe", "dictate", "desktop", "browser", "os", "contribute", "mcp", "rpc", "docs", "sdk", "arch", "admin", "version", "help"];
+HELP_NAMES :: [HELP_N] string.["login", "logout", "whoami", "account", "access", "referral", "agent", "chat", "projects", "project", "environments", "tasks", "sync", "traces", "vault", "wallet", "nostr", "pylon", "earn", "models", "module", "executor", "transcribe", "dictate", "desktop", "browser", "os", "contribute", "mcp", "rpc", "docs", "sdk", "arch", "admin", "version", "help"];
 HELP_WORDS :: [HELP_N] string.[
   "Log in on this computer",
   "Log out and forget this computer's key",
@@ -98,6 +99,7 @@ HELP_WORDS :: [HELP_N] string.[
   "Check your balance, receive and pay",
   "Manage your identity key and signed events",
   "Sell this computer's compute",
+  "Share idle device compute for credits",
   "List, fetch and share local models",
   "Install, verify and run modules",
   "Update or roll back the executor",
@@ -153,6 +155,7 @@ usage_for :: (topic: string) -> bool {
   if topic == "wallet" { wallet_usage(); return true; }
   if topic == "traces" { traces_usage(); return true; }
   if topic == "pylon" { pylon_usage(); return true; }
+  if topic == "earn" { earn_usage(); return true; }
   if topic == "project" { project_usage(); return true; }
   if topic == "projects" { projects_usage(); return true; }
   if topic == "environments" { environments_usage(); return true; }
@@ -189,6 +192,7 @@ usage_all :: () {
   wallet_usage();
   traces_usage();
   pylon_usage();
+  earn_usage();
   project_usage();
   projects_usage();
   environments_usage();
@@ -265,6 +269,7 @@ cli_dispatch :: (a: [] Args, r: [] Rep, profile: string, domain: string, verb: s
   if domain == "wallet" { return wallet_main(a, r, verb); }
   if domain == "traces" { return traces_main(a, r, profile, verb); }
   if domain == "pylon" { return pylon_main(a, r, profile, verb); }
+  if domain == "earn" { return earn_main(a, r, verb); }
   if domain == "http" { return cli_http(a, r); }   // hidden: one request through coax/lib/net/http.coax
   if domain == "project" { return project_main(a, r, verb); }
   if domain == "projects" { return projects_main(a, r, profile, verb); }
