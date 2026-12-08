@@ -45,7 +45,7 @@ import type { SlackInboundThreadEvent } from "../server/slack/SlackEventProcesso
 
 const adminCaller: ActionCallerContext = {
   accountId: "acct_sched_owner",
-  kind: "session",
+  kind: "service_account",
   label: "scheduler-test-owner",
   sessionId: "ses_sched_owner",
   scopes: ["mcp:read", "mcp:write", "mcp:admin"],

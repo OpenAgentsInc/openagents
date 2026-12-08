@@ -9,6 +9,7 @@
  */
 import { randomUUID } from "node:crypto"
 import { Data, Context, Effect, Layer } from "effect"
+import { effectUploadConvexBlob } from "./http/effectHttp.ts"
 import {
   normalizeTeamDocMembers,
   normalizeTeamDocTitle,
@@ -1006,28 +1007,26 @@ export class TeamDocStore extends Context.Service<TeamDocStore, TeamDocStoreApi>
               docId
             })
             .pipe(Effect.mapError(mapConvexError))
-          const storageId = yield* Effect.tryPromise({
-            try: async () => {
-              const res = await fetch(uploadUrl, {
-                method: "POST",
-                headers: { "content-type": upload.mimeType },
-                body: Buffer.from(upload.bytes)
-              })
-              if (!res.ok) {
-                throw new TeamDocStoreError(`The image upload failed (HTTP ${res.status}).`, 502)
-              }
-              const json = (await res.json()) as Record<string, unknown>
-              const id = typeof json["storageId"] === "string" ? json["storageId"].trim() : ""
-              if (id.length === 0) {
-                throw new TeamDocStoreError("The image upload did not return a storage id.", 502)
-              }
-              return id
-            },
-            catch: (err) =>
-              err instanceof TeamDocStoreError
-                ? err
-                : new TeamDocStoreError(`The image upload failed: ${String(err)}`, 502)
-          })
+          const uploadRes = yield* effectUploadConvexBlob(
+            uploadUrl,
+            upload.bytes,
+            upload.mimeType
+          ).pipe(
+            Effect.mapError(
+              (err) => new TeamDocStoreError(`The image upload failed: ${err.message}`, 502)
+            )
+          )
+          if (!uploadRes.ok) {
+            return yield* Effect.fail(
+              new TeamDocStoreError(`The image upload failed (HTTP ${uploadRes.status}).`, 502)
+            )
+          }
+          const storageId = uploadRes.storageId
+          if (!storageId) {
+            return yield* Effect.fail(
+              new TeamDocStoreError("The image upload did not return a storage id.", 502)
+            )
+          }
           return yield* client
             .mutation<{ readonly imageId: string; readonly url: string }>("teamDocs:attachImageInternal", {
               accountId,

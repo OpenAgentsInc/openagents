@@ -1,6 +1,6 @@
 // Firm reason: 1 (Unified Slack Events API, Block Kit Interactivity, Split-View Assistant, Ambient Gate, and Slash Command processor shared between Socket Mode and HTTPS Webhooks).
 import { randomUUID } from "node:crypto"
-import { Effect } from "effect"
+import { Effect, Option, Schema } from "effect"
 import {
   computeSlackSessionTaint,
   computeSlackSpendAlertLevel,
@@ -39,6 +39,54 @@ import {
   renderSlackAppHomeView,
   type SlackMemoryLifecycleService
 } from "./SlackMemoryAndSurfaces.ts"
+
+const SlackSessionActionMetaSchema = Schema.fromJsonString(
+  Schema.Struct({
+    sessionId: Schema.optional(Schema.String),
+    channelId: Schema.optional(Schema.String),
+    threadTs: Schema.optional(Schema.String)
+  })
+)
+
+const SlackCapIncreaseMetaSchema = Schema.fromJsonString(
+  Schema.Struct({
+    channelId: Schema.optional(Schema.String),
+    channelName: Schema.optional(Schema.String),
+    scope: Schema.optional(Schema.String),
+    capMicros: Schema.optional(Schema.Number)
+  })
+)
+
+const SlackActionReviewMetaSchema = Schema.fromJsonString(
+  Schema.Struct({
+    checkpointId: Schema.optional(Schema.String)
+  })
+)
+
+const SlackUnlinkProviderMetaSchema = Schema.fromJsonString(
+  Schema.Struct({
+    pluginName: Schema.optional(Schema.String)
+  })
+)
+
+const SlackContinueHereMetaSchema = Schema.fromJsonString(
+  Schema.Struct({
+    sessionId: Schema.optional(Schema.String)
+  })
+)
+
+const SlackReplyTokenMetaSchema = Schema.fromJsonString(
+  Schema.Struct({
+    replyToken: Schema.optional(Schema.String),
+    choiceId: Schema.optional(Schema.String)
+  })
+)
+
+const decodeSlackJsonOption = <A, I>(
+  schema: Schema.Codec<A, I>,
+  raw: string
+): Effect.Effect<Option.Option<A>> =>
+  Schema.decodeUnknownEffect(schema)(raw).pipe(Effect.option)
 
 const stripBotMention = (text: string, botUserId: string): string =>
   text
@@ -870,12 +918,9 @@ export const makeSlackEventProcessor = (deps: {
     const actorLabel = String(userObj["username"] ?? userObj["name"] ?? userObj["id"] ?? "user")
 
     if (actionId === "oa_slack_stop") {
-      let meta: { sessionId?: string; channelId?: string; threadTs?: string } = {}
-      try {
-        meta = JSON.parse(rawVal) as typeof meta
-      } catch {
-        return
-      }
+      const metaOpt = yield* decodeSlackJsonOption(SlackSessionActionMetaSchema, rawVal)
+      if (Option.isNone(metaOpt)) return
+      const meta = metaOpt.value
       if (!meta.sessionId || !meta.channelId || !meta.threadTs) return
       yield* turnBridge.stopSession({
         ownerAccountId: ws.updatedByAccountId,
@@ -908,12 +953,9 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     if (actionId === "oa_slack_restart") {
-      let meta: { sessionId?: string; channelId?: string; threadTs?: string } = {}
-      try {
-        meta = JSON.parse(rawVal) as typeof meta
-      } catch {
-        return
-      }
+      const metaOpt = yield* decodeSlackJsonOption(SlackSessionActionMetaSchema, rawVal)
+      if (Option.isNone(metaOpt)) return
+      const meta = metaOpt.value
       if (!meta.channelId || !meta.threadTs) return
       const threadKey = `${ws.slackTeamId}:${meta.channelId}:${meta.threadTs}`
       const existing = yield* store.loadThread(threadKey)
@@ -929,13 +971,9 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     if (actionId === "oa_slack_request_cap_increase") {
-      let meta: { channelId?: string; channelName?: string; scope?: string; capMicros?: number } =
-        {}
-      try {
-        meta = JSON.parse(rawVal) as typeof meta
-      } catch {
-        return
-      }
+      const metaOpt = yield* decodeSlackJsonOption(SlackCapIncreaseMetaSchema, rawVal)
+      if (Option.isNone(metaOpt)) return
+      const meta = metaOpt.value
       const chId = meta.channelId ?? ""
       const chName = meta.channelName ?? chId
       const curCap = Number(meta.capMicros ?? ws.defaultChannelBudgetUsdMicros)
@@ -981,12 +1019,9 @@ export const makeSlackEventProcessor = (deps: {
 
     if (actionId === "oa_slack_action_approve" || actionId === "oa_slack_action_reject") {
       if (!deps.actionReviewer) return
-      let meta: { checkpointId?: string } = {}
-      try {
-        meta = JSON.parse(rawVal) as typeof meta
-      } catch {
-        return
-      }
+      const metaOpt = yield* decodeSlackJsonOption(SlackActionReviewMetaSchema, rawVal)
+      if (Option.isNone(metaOpt)) return
+      const meta = metaOpt.value
       const reviewer = deps.actionReviewer
       const checkpointId = meta.checkpointId
       if (!reviewer || !checkpointId) return
@@ -1024,12 +1059,9 @@ export const makeSlackEventProcessor = (deps: {
 
     if (actionId === "oa_slack_unlink_provider") {
       const responderSlackId = String(userObj["id"] ?? "")
-      let meta: { pluginName?: string } = {}
-      try {
-        meta = JSON.parse(rawVal) as typeof meta
-      } catch {
-        return
-      }
+      const metaOpt = yield* decodeSlackJsonOption(SlackUnlinkProviderMetaSchema, rawVal)
+      if (Option.isNone(metaOpt)) return
+      const meta = metaOpt.value
       if (responderSlackId && meta.pluginName && deps.credentialProxy) {
         deps.credentialProxy.unlinkActorOAuthToken(ws.teamId, responderSlackId, meta.pluginName)
         yield* slackFx.publishAppHomeView(botToken, {
@@ -1048,12 +1080,9 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     if (actionId === "oa_slack_continue_here") {
-      let meta: { sessionId?: string } = {}
-      try {
-        meta = JSON.parse(rawVal) as typeof meta
-      } catch {
-        return
-      }
+      const metaOpt = yield* decodeSlackJsonOption(SlackContinueHereMetaSchema, rawVal)
+      if (Option.isNone(metaOpt)) return
+      const meta = metaOpt.value
       const chObj = (payload["channel"] ?? {}) as Record<string, unknown>
       const chId = String(chObj["id"] ?? "")
       const msgObj = (payload["message"] ?? {}) as Record<string, unknown>
@@ -1089,24 +1118,20 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     if (rawVal.startsWith("{")) {
-      try {
-        const parsedVal = JSON.parse(rawVal) as Record<string, unknown>
-        if (typeof parsedVal["replyToken"] === "string") {
-          yield* (
-            interactionService
-              .ingestExternalReply({
-                replyToken: parsedVal["replyToken"],
-                channel: "slack",
-                ...(typeof parsedVal["choiceId"] === "string"
-                  ? { choiceId: parsedVal["choiceId"] }
-                  : {}),
-                sender: actorLabel
-              })
-              .pipe(Effect.ignore)
-          )
-        }
-      } catch {
-        // ignore non-interaction JSON button payloads
+      const parsedOpt = yield* decodeSlackJsonOption(SlackReplyTokenMetaSchema, rawVal)
+      if (Option.isSome(parsedOpt) && typeof parsedOpt.value.replyToken === "string") {
+        yield* (
+          interactionService
+            .ingestExternalReply({
+              replyToken: parsedOpt.value.replyToken,
+              channel: "slack",
+              ...(typeof parsedOpt.value.choiceId === "string"
+                ? { choiceId: parsedOpt.value.choiceId }
+                : {}),
+              sender: actorLabel
+            })
+            .pipe(Effect.ignore)
+        )
       }
     }
   })

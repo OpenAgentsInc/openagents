@@ -12,6 +12,7 @@ import { resolveBillingAccountId, teamCreditAccountId } from "@openagentsinc/sha
 import { Auth, AuthError } from "../Auth.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { TeamProjectStore } from "../TeamProjectStore.ts"
+import { effectFetchText } from "../http/effectHttp.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
 const STRIPE_TOPUP_TTL_MS = 365 * 24 * 60 * 60 * 1000
@@ -317,18 +318,14 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             cancelUrl
           })
 
-          const stripeResp = yield* Effect.tryPromise({
-            try: () =>
-              fetch("https://api.stripe.com/v1/checkout/sessions", {
-                method: "POST",
-                headers: {
-                  authorization: `Bearer ${stripeSecretKey}`,
-                  "content-type": "application/x-www-form-urlencoded",
-                  "idempotency-key": `oa_topup_${principal.accountId}_${amountUsd}_${Math.floor(Date.now() / 15_000)}`
-                },
-                body: form.toString()
-              }),
-            catch: () => "stripe_network_error"
+          const stripeResp = yield* effectFetchText("https://api.stripe.com/v1/checkout/sessions", {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${stripeSecretKey}`,
+              "content-type": "application/x-www-form-urlencoded",
+              "idempotency-key": `oa_topup_${principal.accountId}_${amountUsd}_${Math.floor(Date.now() / 15_000)}`
+            },
+            body: form.toString()
           }).pipe(Effect.orElseSucceed(() => null))
 
           if (!stripeResp || !stripeResp.ok) {
@@ -342,13 +339,18 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             )
           }
 
-          const payload = (yield* Effect.tryPromise({
-            try: () => stripeResp.json() as Promise<Record<string, unknown>>,
-            catch: () => "invalid_stripe_json"
-          }).pipe(Effect.orElseSucceed(() => null))) as Record<string, unknown> | null
+          const StripeCheckoutSessionSchema = Schema.fromJsonString(
+            Schema.Struct({
+              id: Schema.optional(Schema.String),
+              url: Schema.optional(Schema.String)
+            })
+          )
+          const payload = yield* Schema.decodeUnknownEffect(StripeCheckoutSessionSchema)(
+            stripeResp.text
+          ).pipe(Effect.orElseSucceed(() => null))
 
-          const sessionId = typeof payload?.["id"] === "string" ? payload["id"] : ""
-          const url = typeof payload?.["url"] === "string" ? payload["url"] : ""
+          const sessionId = typeof payload?.id === "string" ? payload.id : ""
+          const url = typeof payload?.url === "string" ? payload.url : ""
           if (!sessionId || !url) {
             return yield* jsonResponse(
               { error: "Stripe response missing checkout session id or url.", code: "stripe_upstream_error" },
@@ -396,10 +398,13 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             )
           }
 
-          let event: Record<string, unknown> | null = null
-          try {
-            event = JSON.parse(rawBody) as Record<string, unknown>
-          } catch {
+          const StripeWebhookEventSchema = Schema.fromJsonString(
+            Schema.Record(Schema.String, Schema.Unknown)
+          )
+          const event = yield* Schema.decodeUnknownEffect(StripeWebhookEventSchema)(rawBody).pipe(
+            Effect.orElseSucceed(() => null)
+          )
+          if (event === null) {
             return yield* jsonResponse({ error: "Malformed JSON body.", code: "invalid_json" }, 400)
           }
 

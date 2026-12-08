@@ -25,6 +25,7 @@ import {
   type PublicTeamProjection,
   TeamProjectStore
 } from "./TeamProjectStore.ts"
+import { serverFetchCompat } from "./http/effectHttp.ts"
 
 export class PublicProjectError extends Data.TaggedError("PublicProjectError")<{
   readonly status: number
@@ -76,20 +77,16 @@ const githubHeaders = (): Record<string, string> => {
 }
 
 const fetchJsonWithTimeout = async <T>(url: string): Promise<T | null> => {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), GITHUB_FETCH_TIMEOUT_MS)
   try {
-    const res = await fetch(url, {
+    const res = await serverFetchCompat(url, {
       method: "GET",
       headers: githubHeaders(),
-      signal: controller.signal
+      timeoutMs: GITHUB_FETCH_TIMEOUT_MS
     })
     if (!res.ok) return null
     return (await res.json()) as T
   } catch {
     return null
-  } finally {
-    clearTimeout(timer)
   }
 }
 

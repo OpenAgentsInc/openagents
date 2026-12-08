@@ -349,33 +349,36 @@ export class SessionHub extends Context.Service<
       )
 
       const hubApi = SessionHub.of({
-        health: () =>
-          Effect.gen(function*() {
-            const backendHealth = yield* backend.health()
-            return {
-              ok: backendHealth.worker.ready,
-              controlPlaneOk: backendHealth.controlPlaneOk,
-              storageMode: store.mode,
-              backendMode: backendHealth.mode,
-              worker: backendHealth.worker,
-              activeSessions: sessions.size,
-              cachedRepos: backendHealth.cachedRepos ?? []
-            }
-          }),
+        health: Effect.fn("SessionHub.health")(function*(): Effect.fn.Return<ExtendedHealthResponse> {
+          const backendHealth = yield* backend.health()
+          return {
+            ok: backendHealth.worker.ready,
+            controlPlaneOk: backendHealth.controlPlaneOk,
+            storageMode: store.mode,
+            backendMode: backendHealth.mode,
+            worker: backendHealth.worker,
+            activeSessions: sessions.size,
+            cachedRepos: backendHealth.cachedRepos ?? []
+          }
+        }),
 
-        getSnapshot: (sessionId, ctx) =>
-          Effect.gen(function*() {
-            const accountId = resolveAccount(ctx)
-            const kind = resolveKind(ctx)
-            const session =
-              backend.mode === "local_worker"
-                ? yield* workerSup.attachWorker(accountId, kind, sessionId)
-                : yield* stateMgr.ensureManaged(accountId, sessionId)
-            return session.snapshot
-          }),
+        getSnapshot: Effect.fn("SessionHub.getSnapshot")(function*(
+          sessionId: string,
+          ctx?: SessionContext | undefined
+        ): Effect.fn.Return<SessionSnapshot, SessionHubError> {
+          const accountId = resolveAccount(ctx)
+          const kind = resolveKind(ctx)
+          const session =
+            backend.mode === "local_worker"
+              ? yield* workerSup.attachWorker(accountId, kind, sessionId)
+              : yield* stateMgr.ensureManaged(accountId, sessionId)
+          return session.snapshot
+        }),
 
-        subscribe: (sessionId, ctx) =>
-          Effect.gen(function*() {
+        subscribe: Effect.fn("SessionHub.subscribe")(function*(
+          sessionId: string,
+          ctx?: (SessionContext & { readonly afterSeq?: number | undefined }) | undefined
+        ): Effect.fn.Return<Stream.Stream<SessionSnapshot>, SessionHubError> {
             const accountId = resolveAccount(ctx)
             const kind = resolveKind(ctx)
             const callbackUrl = ctx?.callbackUrl
@@ -469,8 +472,11 @@ export class SessionHub extends Context.Service<
 
         startTurn,
 
-        approve: (sessionId, req, ctx) =>
-          Effect.gen(function*() {
+        approve: Effect.fn("SessionHub.approve")(function*(
+          sessionId: string,
+          req: ApproveRequest,
+          ctx?: SessionContext | undefined
+        ): Effect.fn.Return<SessionSnapshot, SessionHubError> {
             const accountId = resolveAccount(ctx)
             const kind = resolveKind(ctx)
             const { managed, worker: attachedWorker, useDirect } =
@@ -522,8 +528,11 @@ export class SessionHub extends Context.Service<
             return managed.snapshot
           }),
 
-        steer: (sessionId, req, ctx) =>
-          Effect.gen(function*() {
+        steer: Effect.fn("SessionHub.steer")(function*(
+          sessionId: string,
+          req: SteerRequest,
+          ctx?: SessionContext | undefined
+        ): Effect.fn.Return<SessionSnapshot, SessionHubError> {
             const steer = req.steer.trim()
             if (steer.length === 0) {
               return yield* Effect.fail(new SessionHubError("steer must be non-empty", 400))
@@ -611,8 +620,11 @@ export class SessionHub extends Context.Service<
             return managed.snapshot
           }),
 
-        stop: (sessionId, req, ctx) =>
-          Effect.gen(function*() {
+        stop: Effect.fn("SessionHub.stop")(function*(
+          sessionId: string,
+          req?: StopRequest | undefined,
+          ctx?: SessionContext | undefined
+        ): Effect.fn.Return<SessionSnapshot, SessionHubError> {
             const accountId = resolveAccount(ctx)
             const kind = resolveKind(ctx)
             const { managed, worker: attachedWorker, useDirect } =

@@ -1255,7 +1255,7 @@ export class ProjectCoordinator extends Context.Service<
 
           if (dispatched._tag === "Failure") {
             const err = dispatched.failure
-            console.error(
+            yield* Effect.logError(
               `[project-coordinator] direct_reply startTurn failed project=${project.id} coord=${coordId} status=${err.status}: ${err.message}`
             )
             return yield* Effect.fail(new ProjectCoordinatorError(err.message, err.status))

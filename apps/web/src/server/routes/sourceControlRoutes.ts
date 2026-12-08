@@ -1,6 +1,6 @@
 import { Effect, Option, Redacted, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
-import { loadSourceControlEnvConfig } from "../ServerEnvConfig.ts"
+import { loadSourceControlEnvConfig, loadSourceControlEnvConfigEffect } from "../ServerEnvConfig.ts"
 import {
   buildWorkOnIssuePrompt,
   defaultBranchNameForIssue,
@@ -451,7 +451,7 @@ export const SourceControlRoutes = HttpRouter.addAll(
       explicitScope?: string | undefined
     ): Effect.Effect<ReadonlyArray<ResolvedTrackerConfig>> =>
       Effect.gen(function*() {
-        const scEnv = loadSourceControlEnvConfig(process.env)
+        const scEnv = yield* loadSourceControlEnvConfigEffect()
         const configs: Array<ResolvedTrackerConfig> = []
 
         // 1. GitHub Issues
@@ -948,8 +948,9 @@ export const SourceControlRoutes = HttpRouter.addAll(
       // 11. POST /api/webhooks/gitlab
       declareRoute(ROUTE_GITLAB_WEBHOOK, (req) =>
         Effect.gen(function*() {
+          const scEnv = yield* loadSourceControlEnvConfigEffect()
           const secret = Option.match(
-            loadSourceControlEnvConfig(process.env).gitlabWebhookSecret,
+            scEnv.gitlabWebhookSecret,
             { onNone: () => "", onSome: (r) => Redacted.value(r) }
           )
           if (secret.length === 0) {
@@ -968,12 +969,13 @@ export const SourceControlRoutes = HttpRouter.addAll(
           const rawBody = yield* req.text.pipe(
             Effect.mapError(() => new ProjectWorkspaceStoreError("Unable to read webhook body", 400))
           )
-          let parsedJson: unknown
-          try {
-            parsedJson = JSON.parse(rawBody)
-          } catch {
+          const parsedOpt = yield* Schema.decodeUnknownEffect(
+            Schema.fromJsonString(Schema.Unknown)
+          )(rawBody).pipe(Effect.option)
+          if (Option.isNone(parsedOpt)) {
             return yield* jsonResponse({ error: "invalid_json" }, 400)
           }
+          const parsedJson = parsedOpt.value
 
           const eventHeader =
             typeof req.headers["x-gitlab-event"] === "string"

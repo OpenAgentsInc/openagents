@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { Context, Effect, Layer, Queue, Stream } from "effect"
+import { effectFetchBytes } from "./http/effectHttp.ts"
 import {
   createPreviewManager,
   SandboxPreviewError,
@@ -534,19 +535,23 @@ export class PreviewService extends Context.Service<PreviewService, PreviewServi
             )
           }
           return Stream.callback<PreviewSessionSnapshot>((queue) =>
-            Effect.acquireRelease(
-              Effect.sync(() => {
-                Queue.offerUnsafe(queue, parseDesktopTunnelSnapshot(s))
-                const listener = (snap: PreviewSessionSnapshot) => {
-                  Queue.offerUnsafe(queue, snap)
-                }
-                s.listeners.add(listener)
-                return () => {
-                  s.listeners.delete(listener)
-                }
-              }),
-              (cleanup) => Effect.sync(cleanup)
-            )
+            Effect.gen(function*() {
+              const ctxServices = yield* Effect.context<never>()
+              const runFork = Effect.runForkWith(ctxServices)
+              yield* Queue.offer(queue, parseDesktopTunnelSnapshot(s))
+              yield* Effect.acquireRelease(
+                Effect.sync(() => {
+                  const listener = (snap: PreviewSessionSnapshot) => {
+                    runFork(Queue.offer(queue, snap))
+                  }
+                  s.listeners.add(listener)
+                  return () => {
+                    s.listeners.delete(listener)
+                  }
+                }),
+                (cleanup) => Effect.sync(cleanup)
+              )
+            })
           )
         }
         const initial = localManager.getSession(ctx.sessionId, previewId)
@@ -556,15 +561,19 @@ export class PreviewService extends Context.Service<PreviewService, PreviewServi
           )
         }
         return Stream.callback<PreviewSessionSnapshot>((queue) =>
-          Effect.acquireRelease(
-            Effect.sync(() => {
-              Queue.offerUnsafe(queue, initial)
-              return localManager.subscribe(ctx.sessionId, previewId, (snap) => {
-                Queue.offerUnsafe(queue, snap)
-              })
-            }),
-            (unsub) => Effect.sync(unsub)
-          )
+          Effect.gen(function*() {
+            const ctxServices = yield* Effect.context<never>()
+            const runFork = Effect.runForkWith(ctxServices)
+            yield* Queue.offer(queue, initial)
+            yield* Effect.acquireRelease(
+              Effect.sync(() =>
+                localManager.subscribe(ctx.sessionId, previewId, (snap) => {
+                  runFork(Queue.offer(queue, snap))
+                })
+              ),
+              (unsub) => Effect.sync(unsub)
+            )
+          })
         )
       },
 
@@ -610,47 +619,40 @@ export class PreviewService extends Context.Service<PreviewService, PreviewServi
             return res.data
           }
 
-          return yield* Effect.tryPromise({
-            try: async (): Promise<DesktopPreviewHttpProxyResult> => {
-              const controller = new AbortController()
-              const timer = setTimeout(() => controller.abort(), 8_000)
-              try {
-                const method = input.method ?? "GET"
-                const res = await fetch(target.url, {
-                  method,
-                  redirect: "manual",
-                  signal: controller.signal,
-                  ...(method === "POST" && input.bodyBase64
-                    ? { body: Buffer.from(input.bodyBase64, "base64") }
-                    : {})
-                })
-                const rawBuf = Buffer.from(await res.arrayBuffer())
-                const maxBytes = 160 * 1024
-                const truncated = rawBuf.byteLength > maxBytes
-                const bounded = truncated ? rawBuf.subarray(0, maxBytes) : rawBuf
-                const headers: Record<string, string> = {}
-                res.headers.forEach((v, k) => {
-                  if (k.toLowerCase() !== "set-cookie") headers[k] = v
-                })
-                return {
-                  status: res.status,
-                  contentType: res.headers.get("content-type") ?? "application/octet-stream",
-                  headers,
-                  bodyBase64: bounded.toString("base64"),
-                  truncated,
-                  url: target.url
-                }
-              } finally {
-                clearTimeout(timer)
-              }
-            },
-            catch: (err) =>
-              new PreviewError(
-                `Loopback tunnel request failed: ${err instanceof Error ? err.message : String(err)}`,
-                502,
-                "navigation_failed"
-              )
+          const method = input.method ?? "GET"
+          const res = yield* effectFetchBytes(target.url, {
+            method,
+            redirect: "manual",
+            timeoutMs: 8_000,
+            ...(method === "POST" && input.bodyBase64
+              ? { body: Buffer.from(input.bodyBase64, "base64") }
+              : {})
+          }).pipe(
+            Effect.mapError(
+              (err) =>
+                new PreviewError(
+                  `Loopback tunnel request failed: ${err.message}`,
+                  502,
+                  "navigation_failed"
+                )
+            )
+          )
+          const rawBuf = Buffer.from(res.bytes)
+          const maxBytes = 160 * 1024
+          const truncated = rawBuf.byteLength > maxBytes
+          const bounded = truncated ? rawBuf.subarray(0, maxBytes) : rawBuf
+          const headers: Record<string, string> = {}
+          res.headers.forEach((v, k) => {
+            if (k.toLowerCase() !== "set-cookie") headers[k] = v
           })
+          return {
+            status: res.status,
+            contentType: res.headers.get("content-type") ?? "application/octet-stream",
+            headers,
+            bodyBase64: bounded.toString("base64"),
+            truncated,
+            url: target.url
+          } satisfies DesktopPreviewHttpProxyResult
         }),
 
       renderHtml: (ctx, input) => {

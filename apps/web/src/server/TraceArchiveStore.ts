@@ -23,6 +23,7 @@ import {
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
+import { effectFetchText, effectUploadConvexBlob } from "./http/effectHttp.ts"
 import { isVaultCryptoV2Envelope } from "./crypto/VaultCryptoV2.ts"
 import {
   canListMemoryTrace,
@@ -845,23 +846,26 @@ export class TraceArchiveStore extends Context.Service<
             new TraceArchiveStoreError("Archived ATIF blob was not found in storage.", 404, "blob_not_found")
           )
         }
-        const storedText = yield* Effect.tryPromise({
-          try: async () => {
-            const res = await fetch(url)
-            if (!res.ok) {
-              throw new TraceArchiveStoreError(
-                `Failed to fetch ATIF blob (HTTP ${res.status}).`,
+        const blobRes = yield* effectFetchText(url).pipe(
+          Effect.mapError(
+            (err) =>
+              new TraceArchiveStoreError(
+                `Failed to fetch ATIF blob: ${err.message}`,
                 502,
                 "blob_fetch_failed"
               )
-            }
-            return await res.text()
-          },
-          catch: (err) =>
-            err instanceof TraceArchiveStoreError
-              ? err
-              : new TraceArchiveStoreError(`Failed to fetch ATIF blob: ${String(err)}`, 502, "blob_fetch_failed")
-        })
+          )
+        )
+        if (!blobRes.ok) {
+          return yield* Effect.fail(
+            new TraceArchiveStoreError(
+              `Failed to fetch ATIF blob (HTTP ${blobRes.status}).`,
+              502,
+              "blob_fetch_failed"
+            )
+          )
+        }
+        const storedText = blobRes.text
         return yield* decryptTraceField(
           encryptionService,
           doc.accountId,
@@ -881,32 +885,35 @@ export class TraceArchiveStore extends Context.Service<
         const uploadUrl = yield* client
           .mutation<string>("traces:generateTraceUploadUrlInternal", { accountId })
           .pipe(Effect.mapError(mapConvexError))
-        return yield* Effect.tryPromise({
-          try: async () => {
-            const res = await fetch(uploadUrl, {
-              method: "POST",
-              headers: { "content-type": "application/jsonl; charset=utf-8" },
-              body: Buffer.from(rawAtif, "utf8")
-            })
-            if (!res.ok) {
-              throw new TraceArchiveStoreError(
-                `ATIF blob upload failed (HTTP ${res.status}).`,
-                res.status >= 400 && res.status < 600 ? res.status : 502,
+        const uploadRes = yield* effectUploadConvexBlob(
+          uploadUrl,
+          rawAtif,
+          "application/jsonl; charset=utf-8"
+        ).pipe(
+          Effect.mapError(
+            (err) =>
+              new TraceArchiveStoreError(
+                `ATIF blob upload failed: ${err.message}`,
+                502,
                 "blob_upload_failed"
               )
-            }
-            const json = (await res.json()) as Record<string, unknown>
-            const storageId = typeof json["storageId"] === "string" ? json["storageId"].trim() : ""
-            if (storageId.length === 0) {
-              throw new TraceArchiveStoreError("Storage did not return storageId.", 502, "blob_upload_failed")
-            }
-            return storageId
-          },
-          catch: (err) =>
-            err instanceof TraceArchiveStoreError
-              ? err
-              : new TraceArchiveStoreError(`ATIF blob upload failed: ${String(err)}`, 502, "blob_upload_failed")
-        })
+          )
+        )
+        if (!uploadRes.ok) {
+          return yield* Effect.fail(
+            new TraceArchiveStoreError(
+              `ATIF blob upload failed (HTTP ${uploadRes.status}).`,
+              uploadRes.status >= 400 && uploadRes.status < 600 ? uploadRes.status : 502,
+              "blob_upload_failed"
+            )
+          )
+        }
+        if (!uploadRes.storageId) {
+          return yield* Effect.fail(
+            new TraceArchiveStoreError("Storage did not return storageId.", 502, "blob_upload_failed")
+          )
+        }
+        return uploadRes.storageId
       })
 
     const ingestTrace = (

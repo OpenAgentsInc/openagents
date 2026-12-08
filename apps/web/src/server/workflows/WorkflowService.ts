@@ -396,7 +396,7 @@ export const makeWorkflowService = (deps: {
     const engineHandle: DurableWorkflowEngineHandle = yield* makeDurableWorkflowEngine(
       deps.persistence
     )
-    const poolManager = new ConcurrencyPoolManager()
+    const poolManager = yield* ConcurrencyPoolManager.make
 
     // In-process handle registry keyed by workflowId and by `${projectId}:${tag}`
     const handlesById = new Map<string, RegisteredWorkflowHandle>()

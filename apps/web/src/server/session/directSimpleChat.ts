@@ -14,6 +14,7 @@
 import { Option, Redacted } from "effect"
 import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import { loadDirectSimpleChatEnvConfig } from "../ServerEnvConfig.ts"
+import { logServerInfoSync, serverFetchCompat } from "../http/effectHttp.ts"
 import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import { applyWorkerEvent } from "./sessionEventReducer.ts"
 import type { ManagedSession } from "./sessionHubTypes.ts"
@@ -88,14 +89,14 @@ const openGeminiStream = async (
 
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(bareModel)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(apiKey)}`
   try {
-    const response = await fetch(url, {
+    const response = await serverFetchCompat(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: buildSystemPrompt(input) }] },
         contents
       }),
-      signal: AbortSignal.timeout(12_000)
+      timeoutMs: 12_000
     })
     if (!response.ok || !response.body) return null
     return { kind: "gemini", response }
@@ -123,7 +124,7 @@ const openOpenRouterStream = async (
   messages.push({ role: "user", content: input.task })
 
   try {
-    const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    const response = await serverFetchCompat("https://openrouter.ai/api/v1/chat/completions", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -136,7 +137,7 @@ const openOpenRouterStream = async (
         stream: true,
         messages
       }),
-      signal: AbortSignal.timeout(12_000)
+      timeoutMs: 12_000
     })
     if (!response.ok || !response.body) return null
     return { kind: "openrouter", response }
@@ -360,7 +361,7 @@ export function startPreparedDirectSimpleChat(
   stream: PreparedDirectSimpleChat,
   input: Pick<DirectSimpleChatInput, "managed" | "stateMgr" | "model">
 ): void {
-  console.log(
+  logServerInfoSync(
     `[session-hub] direct_simple_chat session=${input.managed.sessionId} provider=${stream.kind} model=${input.model} container=skipped`
   )
   const bgPromise = consumeSseStream(stream, input.managed, input.stateMgr)

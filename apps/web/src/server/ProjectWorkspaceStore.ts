@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { Data, Context, Effect, Layer } from "effect"
+import { effectUploadConvexBlob } from "./http/effectHttp.ts"
 import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import { findConnectorCatalogEntry } from "@openagentsinc/shared/project-connectors.ts"
 import {
@@ -1527,32 +1528,29 @@ export class ProjectWorkspaceStore extends Context.Service<
               projectId
             })
             .pipe(Effect.mapError(mapConvexError))
-          const uploaded = yield* Effect.tryPromise({
-            try: async () => {
-              const res = await fetch(uploadUrl, {
-                method: "POST",
-                headers: { "content-type": input.mimeType || "application/octet-stream" },
-                body: Buffer.from(input.bytes)
-              })
-              if (!res.ok) {
-                throw new ProjectWorkspaceStoreError(
-                  `Library blob upload failed (HTTP ${res.status})`,
-                  res.status >= 400 && res.status < 600 ? res.status : 502
-                )
-              }
-              const json = (await res.json()) as Record<string, unknown>
-              const storageId = typeof json["storageId"] === "string" ? json["storageId"].trim() : ""
-              if (storageId.length === 0) {
-                throw new ProjectWorkspaceStoreError("Convex storage did not return storageId", 502)
-              }
-              return storageId
-            },
-            catch: (err) =>
-              err instanceof ProjectWorkspaceStoreError
-                ? err
-                : new ProjectWorkspaceStoreError(`Library blob upload failed: ${String(err)}`, 502)
-          })
-          return { storageId: uploaded, byteLength: input.bytes.byteLength }
+          const uploadRes = yield* effectUploadConvexBlob(
+            uploadUrl,
+            input.bytes,
+            input.mimeType || "application/octet-stream"
+          ).pipe(
+            Effect.mapError(
+              (err) => new ProjectWorkspaceStoreError(`Library blob upload failed: ${err.message}`, 502)
+            )
+          )
+          if (!uploadRes.ok) {
+            return yield* Effect.fail(
+              new ProjectWorkspaceStoreError(
+                `Library blob upload failed (HTTP ${uploadRes.status})`,
+                uploadRes.status >= 400 && uploadRes.status < 600 ? uploadRes.status : 502
+              )
+            )
+          }
+          if (!uploadRes.storageId) {
+            return yield* Effect.fail(
+              new ProjectWorkspaceStoreError("Convex storage did not return storageId", 502)
+            )
+          }
+          return { storageId: uploadRes.storageId, byteLength: input.bytes.byteLength }
         }),
 
       getLibraryBlobUrl: (accountId, projectId, storageId) =>

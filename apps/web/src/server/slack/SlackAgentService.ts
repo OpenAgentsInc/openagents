@@ -1,7 +1,7 @@
 // Firm reason: 1 (Effect v4 SlackAgentService control-plane API composing SlackAgentStore, SlackEventProcessor, SlackTurnBridge, and SlackSocketModeManager).
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer, ManagedRuntime, Option, PubSub, Redacted } from "effect"
-import { loadSlackAgentEnvConfig } from "../ServerEnvConfig.ts"
+import { Context, Effect, Layer, ManagedRuntime, Option, PubSub, Redacted, Schema } from "effect"
+import { loadSlackAgentEnvConfig, loadSlackAgentEnvConfigEffect } from "../ServerEnvConfig.ts"
 import { verifySlackRequestSignature } from "@openagentsinc/shared/node/slack-signature.ts"
 import {
   buildOpenAgentsSlackAppManifest,
@@ -455,7 +455,7 @@ export const makeSlackAgentServiceImpl = (deps: {
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
           Effect.gen(function*() {
-            const slackEnv = loadSlackAgentEnvConfig(process.env)
+            const slackEnv = yield* loadSlackAgentEnvConfigEffect()
             const existing = yield* store.loadWorkspaceByTeam(teamId)
             const rawBotToken =
               req.botToken?.trim() ||
@@ -825,48 +825,50 @@ export const makeSlackAgentServiceImpl = (deps: {
 
     buildOAuthInstallUrl: (accountId, teamId, requestOrigin) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
-        Effect.flatMap(() => {
-          const slackEnv = loadSlackAgentEnvConfig(process.env)
-          const clientId = (
-            options?.oauthClientId ??
-            Option.getOrElse(slackEnv.clientId, () => "")
-          ).trim()
-          if (!clientId) {
-            return Effect.fail(
-              new SlackAgentServiceError(
-                "OA_SLACK_CLIENT_ID is not configured on this server — use Socket Mode / Token pairing in Teams -> Slack Agent.",
-                400
+        Effect.flatMap(() =>
+          Effect.gen(function*() {
+            const slackEnv = yield* loadSlackAgentEnvConfigEffect()
+            const clientId = (
+              options?.oauthClientId ??
+              Option.getOrElse(slackEnv.clientId, () => "")
+            ).trim()
+            if (!clientId) {
+              return yield* Effect.fail(
+                new SlackAgentServiceError(
+                  "OA_SLACK_CLIENT_ID is not configured on this server — use Socket Mode / Token pairing in Teams -> Slack Agent.",
+                  400
+                )
               )
-            )
-          }
-          const origin = resolveCleanOrigin(requestOrigin, options?.publicOrigin)
-          const redirectUri = `${origin}/api/oauth/slack/callback`
-          const scopes = [
-            "app_mentions:read",
-            "assistant:write",
-            "channels:history",
-            "channels:read",
-            "chat:write",
-            "commands",
-            "files:read",
-            "files:write",
-            "groups:history",
-            "groups:read",
-            "im:history",
-            "im:read",
-            "im:write",
-            "reactions:write",
-            "users:read"
-          ].join(",")
-          const state = store.signOAuthState(accountId, teamId)
-          const qs = new URLSearchParams({
-            client_id: clientId,
-            scope: scopes,
-            redirect_uri: redirectUri,
-            state
+            }
+            const origin = resolveCleanOrigin(requestOrigin, options?.publicOrigin)
+            const redirectUri = `${origin}/api/oauth/slack/callback`
+            const scopes = [
+              "app_mentions:read",
+              "assistant:write",
+              "channels:history",
+              "channels:read",
+              "chat:write",
+              "commands",
+              "files:read",
+              "files:write",
+              "groups:history",
+              "groups:read",
+              "im:history",
+              "im:read",
+              "im:write",
+              "reactions:write",
+              "users:read"
+            ].join(",")
+            const state = store.signOAuthState(accountId, teamId)
+            const qs = new URLSearchParams({
+              client_id: clientId,
+              scope: scopes,
+              redirect_uri: redirectUri,
+              state
+            })
+            return `https://slack.com/oauth/v2/authorize?${qs.toString()}`
           })
-          return Effect.succeed(`https://slack.com/oauth/v2/authorize?${qs.toString()}`)
-        })
+        )
       ),
 
     handleOAuthCallback: (code, state, requestOrigin) =>
@@ -877,7 +879,7 @@ export const makeSlackAgentServiceImpl = (deps: {
             new SlackAgentServiceError("Invalid or expired Slack OAuth state", 400)
           )
         }
-        const slackEnv = loadSlackAgentEnvConfig(process.env)
+        const slackEnv = yield* loadSlackAgentEnvConfigEffect()
         const clientId = (
           options?.oauthClientId ??
           Option.getOrElse(slackEnv.clientId, () => "")
@@ -954,14 +956,16 @@ export const makeSlackAgentServiceImpl = (deps: {
 
     handleSignedEventsWebhook: (opts) =>
       Effect.gen(function*() {
-        const parsed = yield* Effect.try({
-          try: () => JSON.parse(opts.rawBody) as Record<string, unknown>,
-          catch: () => new SlackAgentServiceError("Invalid JSON body", 400)
-        })
+        const parsed = yield* Schema.decodeUnknownEffect(
+          Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+        )(opts.rawBody).pipe(
+          Effect.mapError(() => new SlackAgentServiceError("Invalid JSON body", 400))
+        )
 
         if (parsed["type"] === "url_verification") {
+          const slackEnv = yield* loadSlackAgentEnvConfigEffect()
           const envSecret = Option.match(
-            loadSlackAgentEnvConfig(process.env).signingSecret,
+            slackEnv.signingSecret,
             { onNone: () => "", onSome: (r) => Redacted.value(r) }
           )
           if (envSecret && opts.signatureHeader) {

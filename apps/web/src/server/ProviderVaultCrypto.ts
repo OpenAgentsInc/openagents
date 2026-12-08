@@ -1,6 +1,7 @@
 import { Data, Schema } from "effect"
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
 import { isProductionEnvironment } from "./Auth.ts"
+import { logServerWarningSync } from "./http/effectHttp.ts"
 
 /**
  * AES-256-GCM provider vault encryption helper with composite AAD binding
@@ -194,7 +195,7 @@ export const buildProviderVaultKeyRingFromEnv = (
   const ephemeral = rawPrimary.length === 0 && !hasJsonActiveKey
 
   if (isProd && rawPrimary.length === 0 && !hasJsonActiveKey) {
-    console.warn(
+    logServerWarningSync(
       "[provider-vault] OA_PROVIDER_VAULT_KEY is not set in production; falling back to OA_SESSION_SECRET."
     )
   }

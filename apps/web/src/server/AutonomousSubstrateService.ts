@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
+import { effectFetchText } from "./http/effectHttp.ts"
 import {
   type ActionScopeKind,
   admitCasRevision,
@@ -491,32 +492,32 @@ export const makeAutonomousSubstrateServiceImpl = (deps: {
       )
 
       const method = (req.method ?? "GET").toUpperCase()
-      const upstreamResp = yield* Effect.tryPromise({
-        try: async () => {
-          const r = await fetch(req.url, {
-            method,
-            headers: outHeaders,
-            ...(method !== "GET" && method !== "HEAD" && req.body !== undefined
-              ? { body: req.body }
-              : {}),
-            signal: AbortSignal.timeout(15_000)
-          })
-          const text = await r.text()
+      const upstreamResp = yield* effectFetchText(req.url, {
+        method,
+        headers: outHeaders,
+        ...(method !== "GET" && method !== "HEAD" && req.body !== undefined
+          ? { body: req.body }
+          : {}),
+        timeoutMs: 15_000
+      }).pipe(
+        Effect.map((r) => {
           const safeHeaders: Record<string, string> = {}
           r.headers.forEach((v, k) => {
             const lk = k.toLowerCase()
             if (lk !== "set-cookie" && lk !== "authorization") safeHeaders[lk] = v
           })
-          return { status: r.status, headers: safeHeaders, body: text }
-        },
-        catch: (err) =>
-          new ActionInvokeError({
-            status: 502,
-            code: "upstream_error",
-            message: err instanceof Error ? err.message : "Upstream HTTPS request failed.",
-            outcome: "unknown"
-          })
-      })
+          return { status: r.status, headers: safeHeaders, body: r.text }
+        }),
+        Effect.mapError(
+          (err) =>
+            new ActionInvokeError({
+              status: 502,
+              code: "upstream_error",
+              message: err.message || "Upstream HTTPS request failed.",
+              outcome: "unknown"
+            })
+        )
+      )
 
       return {
         status: upstreamResp.status,

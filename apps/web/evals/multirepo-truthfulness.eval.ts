@@ -18,7 +18,9 @@ import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Effect } from "effect"
 import { encodeStopLine, encodeTaskLine } from "@openagentsinc/shared/wire-encode.ts"
+import { serverFetchCompat, serverHttpRuntime } from "../src/server/http/effectHttp.ts"
 
 const PROMPT = "what repo do you have"
 const TIMEOUT_MS = Number(process.env["OA_EVAL_TIMEOUT_MS"] ?? "60000")
@@ -216,14 +218,14 @@ const runLiveEval = async (): Promise<EvalResult> => {
   let reply = ""
 
   try {
-    const streamRes = await fetch(`${baseUrl}/sessions/${sessionId}/stream`, {
+    const streamRes = await serverFetchCompat(`${baseUrl}/sessions/${sessionId}/stream`, {
       headers: { "x-oa-sandbox-token": token },
       signal: ac.signal
     })
     if (!streamRes.ok || !streamRes.body) {
       throw new Error(`Stream attach failed: HTTP ${streamRes.status}`)
     }
-    const turnRes = await fetch(`${baseUrl}/sessions/${sessionId}/turn`, {
+    const turnRes = await serverFetchCompat(`${baseUrl}/sessions/${sessionId}/turn`, {
       method: "POST",
       headers,
       body: JSON.stringify({
@@ -289,26 +291,30 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const runner = isLive ? runLiveEval : runLocalEval
   runner()
     .then((res) => {
-      console.log(
-        JSON.stringify(
-          {
-            eval: "multirepo-truthfulness",
-            mode: res.mode,
-            passed: res.passed,
-            hasOpenAgents: res.hasOpenAgents,
-            hasOpenAgentsCom: res.hasOpenAgentsCom,
-            tools: res.tools,
-            reason: res.reason,
-            replyPreview: res.reply.slice(0, 600)
-          },
-          null,
-          2
+      serverHttpRuntime.runSync(
+        Effect.logInfo(
+          JSON.stringify(
+            {
+              eval: "multirepo-truthfulness",
+              mode: res.mode,
+              passed: res.passed,
+              hasOpenAgents: res.hasOpenAgents,
+              hasOpenAgentsCom: res.hasOpenAgentsCom,
+              tools: res.tools,
+              reason: res.reason,
+              replyPreview: res.reply.slice(0, 600)
+            },
+            null,
+            2
+          )
         )
       )
       if (!res.passed) process.exit(1)
     })
     .catch((err) => {
-      console.error("Eval failed:", err instanceof Error ? err.message : String(err))
+      serverHttpRuntime.runSync(
+        Effect.logError(`Eval failed: ${err instanceof Error ? err.message : String(err)}`)
+      )
       process.exit(1)
     })
 }

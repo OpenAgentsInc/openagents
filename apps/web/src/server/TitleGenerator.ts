@@ -6,6 +6,8 @@
  * conversations never show raw UUIDs.
  */
 
+import { serverFetchCompat } from "./http/effectHttp.ts"
+
 export interface TitleGenerationResult {
   readonly title: string
   readonly needsRefinement: boolean
@@ -212,7 +214,7 @@ async function generateViaGemini(
 ): Promise<TitleGenerationResult | null> {
   const model = (process.env["OA_TITLE_GEMINI_MODEL"] ?? "gemini-2.5-flash-lite").trim()
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`
-  const res = await fetch(url, {
+  const res = await serverFetchCompat(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -224,7 +226,7 @@ async function generateViaGemini(
         responseJsonSchema: RESPONSE_JSON_SCHEMA
       }
     }),
-    signal: AbortSignal.timeout(8_000)
+    timeoutMs: 8_000
   })
   if (!res.ok) return null
   const data = (await res.json()) as {
@@ -241,7 +243,7 @@ async function generateViaChatCompletions(
   prompt: string,
   backend: string
 ): Promise<TitleGenerationResult | null> {
-  const res = await fetch(url, {
+  const res = await serverFetchCompat(url, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -253,7 +255,7 @@ async function generateViaChatCompletions(
       max_tokens: 128,
       messages: [{ role: "user", content: prompt }]
     }),
-    signal: AbortSignal.timeout(8_000)
+    timeoutMs: 8_000
   })
   if (!res.ok) return null
   const data = (await res.json()) as {

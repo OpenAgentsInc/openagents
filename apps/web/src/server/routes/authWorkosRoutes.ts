@@ -1044,25 +1044,27 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               contentType.includes("application/json") ||
               rawBody.trim().startsWith("{")
             ) {
-              try {
-                const parsed: unknown = JSON.parse(rawBody)
-                if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-                  return invalidRevokeRequest(
-                    "Request body must be a JSON object with a non-empty 'token' string."
-                  )
-                }
-                const rec = parsed as Record<string, unknown>
-                if (rec["token"] !== undefined && typeof rec["token"] !== "string") {
-                  return invalidRevokeRequest("The 'token' parameter must be a string.")
-                }
-                token = typeof rec["token"] === "string" ? rec["token"] : null
-                tokenTypeHint =
-                  typeof rec["token_type_hint"] === "string" ? rec["token_type_hint"] : null
-              } catch {
+              const parsedOpt = yield* Schema.decodeUnknownEffect(
+                Schema.fromJsonString(Schema.Unknown)
+              )(rawBody).pipe(Effect.option)
+              if (Option.isNone(parsedOpt)) {
                 return invalidRevokeRequest(
                   "Request body must be valid JSON or application/x-www-form-urlencoded."
                 )
               }
+              const parsed = parsedOpt.value
+              if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+                return invalidRevokeRequest(
+                  "Request body must be a JSON object with a non-empty 'token' string."
+                )
+              }
+              const rec = parsed as Record<string, unknown>
+              if (rec["token"] !== undefined && typeof rec["token"] !== "string") {
+                return invalidRevokeRequest("The 'token' parameter must be a string.")
+              }
+              token = typeof rec["token"] === "string" ? rec["token"] : null
+              tokenTypeHint =
+                typeof rec["token_type_hint"] === "string" ? rec["token_type_hint"] : null
             } else if (rawBody.includes("=")) {
               const params = new URLSearchParams(rawBody)
               token = params.get("token")

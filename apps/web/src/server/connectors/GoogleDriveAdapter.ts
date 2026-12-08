@@ -1,4 +1,5 @@
 import { Data, Effect } from "effect"
+import { serverFetchCompat } from "../http/effectHttp.ts"
 import type {
   BrowsableResourceItem,
   DriveFileSummary,
@@ -203,7 +204,7 @@ export interface GoogleDriveAdapterApi {
 }
 
 export const makeGoogleDriveAdapter = (
-  fetchFn: GoogleDriveFetchFn = (input, init) => fetch(input, init)
+  fetchFn: GoogleDriveFetchFn = (input, init) => serverFetchCompat(input, init)
 ): GoogleDriveAdapterApi => {
   const driveJson = <T>(
     accessToken: string,

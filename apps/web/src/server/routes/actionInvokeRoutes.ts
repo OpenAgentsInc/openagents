@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
 import { HttpRouter, HttpServerResponse, type HttpServerRequest } from "effect/http"
 import {
   ActionInvokeRequestSchema,
@@ -16,6 +16,10 @@ import { Auth, type AuthError } from "../Auth.ts"
 import { decodeJsonBody, jsonResponse, mapAnyError } from "../http/apiRouteHelpers.ts"
 import { normalizeV1AuthHeaders } from "./proContextRoutes.ts"
 import { ACTION_INVOKE_ROUTE_AUTH_SPECS, declareRoute } from "./routeAuth.ts"
+
+const JsonObjectStringSchema = Schema.fromJsonString(
+  Schema.Record(Schema.String, Schema.Unknown)
+)
 
 const extractBearerToken = (headers: Readonly<Record<string, string | undefined>>): string | null => {
   const raw = headers["authorization"] ?? headers["Authorization"]
@@ -115,8 +119,11 @@ export const ActionInvokeRoutes = HttpRouter.addAll(
     const actionInvoke = yield* ActionInvokeService
 
     return [
-      declareRoute(ACTION_INVOKE_ROUTE_AUTH_SPECS.invokePost, (req) =>
-        Effect.gen(function*() {
+      declareRoute(
+        ACTION_INVOKE_ROUTE_AUTH_SPECS.invokePost,
+        Effect.fn("ActionInvokeRoutes.invokePost")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<HttpServerResponse.HttpServerResponse, unknown> {
           const caller = yield* resolveActionCallerFromRequest(req, auth, actionInvoke)
           const body = yield* decodeJsonBody(ActionInvokeRequestSchema, req)
           const workspaceHeader = req.headers["oa-workspace-id"] ?? req.headers["x-oa-scope-id"]
@@ -138,11 +145,18 @@ export const ActionInvokeRoutes = HttpRouter.addAll(
           }
           const envelope = yield* actionInvoke.invoke({ caller, request: mergedReq })
           return yield* jsonResponse(envelope, 200, { "cache-control": "no-store" })
-        }).pipe(Effect.catch(sendActionError))
+        }, Effect.catch(sendActionError))
       ),
 
-      declareRoute(ACTION_INVOKE_ROUTE_AUTH_SPECS.invokeGet, (req) =>
-        Effect.gen(function*() {
+      declareRoute(
+        ACTION_INVOKE_ROUTE_AUTH_SPECS.invokeGet,
+        Effect.fn("ActionInvokeRoutes.invokeGet")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<
+          HttpServerResponse.HttpServerResponse,
+          unknown,
+          HttpRouter.RouteContext
+        > {
           const caller = yield* resolveActionCallerFromRequest(req, auth, actionInvoke)
           const params = yield* HttpRouter.params
           const rawScope = params["scope"] ?? "account"
@@ -160,43 +174,33 @@ export const ActionInvokeRoutes = HttpRouter.addAll(
           let input: Record<string, unknown> = {}
           const rawInputJson = parsedUrl.searchParams.get("input")
           if (rawInputJson !== null && rawInputJson.trim().length > 0) {
-            try {
-              const decoded = JSON.parse(rawInputJson)
-              if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
-                throw new Error("input must be a JSON object")
-              }
-              input = decoded as Record<string, unknown>
-            } catch {
-              return yield* Effect.fail(
-                new ActionInvokeError({
-                  status: 400,
-                  code: "invalid_input",
-                  message: "Query parameter 'input' must be a valid JSON object.",
-                  outcome: "not_started"
-                })
+            input = yield* Schema.decodeUnknownEffect(JsonObjectStringSchema)(rawInputJson).pipe(
+              Effect.mapError(
+                () =>
+                  new ActionInvokeError({
+                    status: 400,
+                    code: "invalid_input",
+                    message: "Query parameter 'input' must be a valid JSON object.",
+                    outcome: "not_started"
+                  })
               )
-            }
+            )
           }
 
           let query: ActionQueryOptions | undefined
           const rawQueryJson = parsedUrl.searchParams.get("query")
           if (rawQueryJson !== null && rawQueryJson.trim().length > 0) {
-            try {
-              const decoded = JSON.parse(rawQueryJson)
-              if (!decoded || typeof decoded !== "object" || Array.isArray(decoded)) {
-                throw new Error("query must be a JSON object")
-              }
-              query = decoded as ActionQueryOptions
-            } catch {
-              return yield* Effect.fail(
-                new ActionInvokeError({
-                  status: 400,
-                  code: "invalid_input",
-                  message: "Query parameter 'query' must be a valid JSON object.",
-                  outcome: "not_started"
-                })
+            query = (yield* Schema.decodeUnknownEffect(JsonObjectStringSchema)(rawQueryJson).pipe(
+              Effect.mapError(
+                () =>
+                  new ActionInvokeError({
+                    status: 400,
+                    code: "invalid_input",
+                    message: "Query parameter 'query' must be a valid JSON object.",
+                    outcome: "not_started"
+                  })
               )
-            }
+            )) as ActionQueryOptions
           }
 
           const { envelope, etag } = yield* actionInvoke.invokeGet({
@@ -223,11 +227,14 @@ export const ActionInvokeRoutes = HttpRouter.addAll(
             })
           }
           return yield* jsonResponse(envelope, 200, cacheHeaders)
-        }).pipe(Effect.catch(sendActionError))
+        }, Effect.catch(sendActionError))
       ),
 
-      declareRoute(ACTION_INVOKE_ROUTE_AUTH_SPECS.exportCatalog, (req) =>
-        Effect.gen(function*() {
+      declareRoute(
+        ACTION_INVOKE_ROUTE_AUTH_SPECS.exportCatalog,
+        Effect.fn("ActionInvokeRoutes.exportCatalog")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<HttpServerResponse.HttpServerResponse, unknown> {
           const caller = yield* resolveActionCallerFromRequest(req, auth, actionInvoke)
           const parsedUrl = new URL(req.url, "http://localhost")
           const rawMode = (parsedUrl.searchParams.get("catalog") ?? "scoped").trim().toLowerCase()
@@ -247,7 +254,7 @@ export const ActionInvokeRoutes = HttpRouter.addAll(
             namespace
           })
           return yield* jsonResponse(exported, 200, { "cache-control": "no-store" })
-        }).pipe(Effect.catch(sendActionError))
+        }, Effect.catch(sendActionError))
       )
     ]
   })

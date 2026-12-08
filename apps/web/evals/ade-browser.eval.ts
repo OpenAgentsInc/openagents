@@ -12,6 +12,7 @@
  */
 import path from "node:path"
 import { pathToFileURL } from "node:url"
+import { Effect, Layer, ManagedRuntime } from "effect"
 import { canonicalizeAtifJson, computeSha256Hex } from "@openagentsinc/shared/atif-traces.ts"
 import {
   classifyBrowserActionRisk,
@@ -1210,7 +1211,7 @@ const isDirectCli =
 
 if (isDirectCli) {
   const scorecard = runAdeHeldOutEvalSuite()
-  console.log(JSON.stringify(scorecard, null, 2))
+  ManagedRuntime.make(Layer.empty).runSync(Effect.logInfo(JSON.stringify(scorecard, null, 2)))
   if (!scorecard.overallPassed) {
     process.exit(1)
   }

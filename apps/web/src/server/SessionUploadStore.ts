@@ -23,6 +23,7 @@ import {
 } from "@openagentsinc/shared/composer.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
 import { ConvexAdminClient, resolveConvexAdminEnv } from "./ConvexAdminClient.ts"
+import { effectFetchBytes, effectUploadConvexBlob } from "./http/effectHttp.ts"
 import {
   EncryptionKeyService,
   type EncryptionKeyServiceApi,
@@ -293,21 +294,11 @@ export class SessionUploadStore extends Context.Service<
         .mutation<string>("events:generateUploadUrl", {}, { actingAsAccountId: accountId })
         .pipe(
           Effect.flatMap((uploadUrl) =>
-            Effect.tryPromise({
-              try: async () => {
-                const res = await fetch(uploadUrl, {
-                  method: "POST",
-                  headers: { "content-type": mimeType || "application/octet-stream" },
-                  body: Buffer.from(bytes)
-                })
-                if (!res.ok) return undefined
-                const payload = (await res.json()) as { storageId?: unknown }
-                return typeof payload.storageId === "string" && payload.storageId.length > 0
-                  ? payload.storageId
-                  : undefined
-              },
-              catch: () => undefined
-            })
+            effectUploadConvexBlob(
+              uploadUrl,
+              bytes,
+              mimeType || "application/octet-stream"
+            ).pipe(Effect.map((res) => (res.ok && res.storageId ? res.storageId : undefined)))
           ),
           Effect.catch(() => Effect.succeed(undefined))
         )
@@ -580,14 +571,10 @@ export class SessionUploadStore extends Context.Service<
             )
             .pipe(Effect.orElseSucceed(() => null))
           if (typeof blobUrl === "string" && blobUrl.length > 0) {
-            const remoteBytes = yield* Effect.tryPromise({
-              try: async () => {
-                const res = await fetch(blobUrl)
-                if (!res.ok) return null
-                return new Uint8Array(await res.arrayBuffer())
-              },
-              catch: () => null
-            }).pipe(Effect.orElseSucceed(() => null))
+            const remoteBytes = yield* effectFetchBytes(blobUrl).pipe(
+              Effect.map((res) => (res.ok ? res.bytes : null)),
+              Effect.orElseSucceed(() => null)
+            )
             if (remoteBytes !== null) {
               const plainBytes = yield* decryptStoredBytes(rawRecord, remoteBytes)
               return {

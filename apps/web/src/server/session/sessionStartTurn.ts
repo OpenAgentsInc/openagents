@@ -115,12 +115,11 @@ export const createStartTurnHandler = (
     sessions
   } = deps
 
-  return (
+  return Effect.fn("SessionHub.startTurn")(function*(
     sessionId: string,
     req: StartTurnInput,
     ctx?: SessionContext | undefined
-  ): Effect.Effect<SessionSnapshot, SessionHubError> =>
-    Effect.gen(function*() {
+  ): Effect.fn.Return<SessionSnapshot, SessionHubError> {
       const rawTask = req.task.trim()
       const attachments = sanitizeImageAttachments(req.attachments)
       const rawFileAttachments: ReadonlyArray<FileAttachmentRef> = req.fileAttachments ?? []
@@ -872,7 +871,7 @@ export const createStartTurnHandler = (
         if (bootSandbox) {
           managed.sandboxBooted = true
         }
-        console.log(
+        yield* Effect.logInfo(
           `[session-hub] turn_route session=${sessionId} route=${executionRoute} target=${targetHostLabel ?? "none"} bootSandbox=${bootSandbox} hosts=${routingHosts?.length ?? -1} activeRuns=${activeRunsList.length} source=${decision.source} latencyMs=${decision.latencyMs}${decision.reason ? ` reason=${decision.reason}` : ""}`
         )
       }

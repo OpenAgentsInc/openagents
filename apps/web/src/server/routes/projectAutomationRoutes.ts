@@ -2,7 +2,7 @@
  * Project Pull Requests, CI Verification, Autonomous Merge Queue, Post-Deploy Health, and GitHub Webhook HTTP routes.
  */
 import { timingSafeEqual } from "node:crypto"
-import { Effect, Layer, Schema } from "effect"
+import { Effect, Layer, Option, Schema } from "effect"
 import { HttpRouter } from "effect/http"
 import { detectSourceControlProvider } from "@openagentsinc/shared/source-control.ts"
 import {
@@ -750,12 +750,13 @@ export const ProjectAutomationRoutes = HttpRouter.addAll(
             ) {
               return yield* jsonError(401, "invalid_github_signature")
             }
-            let parsedJson: unknown
-            try {
-              parsedJson = JSON.parse(rawBody)
-            } catch {
+            const parsedOpt = yield* Schema.decodeUnknownEffect(
+              Schema.fromJsonString(Schema.Unknown)
+            )(rawBody).pipe(Effect.option)
+            if (Option.isNone(parsedOpt)) {
               return yield* jsonError(400, "invalid_json")
             }
+            const parsedJson = parsedOpt.value
             const eventName = (req.headers["x-github-event"] ?? "").trim()
             const deliveryId = (req.headers["x-github-delivery"] ?? "").trim() || undefined
             const callbackUrl = resolveSandboxCallbackUrl(req)

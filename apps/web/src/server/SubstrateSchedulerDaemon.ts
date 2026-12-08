@@ -145,7 +145,7 @@ interface DaemonMutableState {
 
 const makeDaemonCaller = (accountId: string): ActionCallerContext => ({
   accountId,
-  kind: "session",
+  kind: "service_account",
   label: "substrate-scheduler-daemon",
   sessionId: `ses_sched_${accountId}`,
   scopes: ["mcp:read", "mcp:write", "mcp:admin"],
@@ -182,7 +182,7 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
   readonly dogfoodSystems?: DogfoodSystemsServiceApi | undefined
   readonly slackAgent?: SlackAgentServiceApi | undefined
   readonly persistence?: SubstratePersistenceAdapter | undefined
-}): Effect.Effect<SubstrateSchedulerDaemonApi> {
+}): Effect.fn.Return<SubstrateSchedulerDaemonApi> {
   const {
     config,
     actionInvoke,
@@ -356,14 +356,13 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
       const machines = workspaceMachines.listAllMachinesSync()
       for (const m of machines) {
         if (m.scope !== scope || m.scope_id !== scopeId) continue
-        if (m.state === "deleted") continue
         const lastHb = m.last_heartbeat_at_ms ?? m.updated_at_ms
         const ageSeconds = Math.max(0, Math.floor((nowMs - lastHb) / 1_000))
         nodes.push({
           node_id: `machine:${m.machine_id}`,
           node_kind: m.backend_kind,
           heartbeat_age_seconds: ageSeconds,
-          consecutive_probe_failures: m.state === "stopping" ? 1 : 0,
+          consecutive_probe_failures: m.state === "stopped" ? 1 : 0,
           disk_free_mib: 8_192,
           error_rate_bps: 0
         })
@@ -753,13 +752,11 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
           while (true) {
             const evt = yield* PubSub.take(sub)
             yield* bridgeSlackSupportEvent(evt).pipe(
-              Effect.tapError((err) =>
+              Effect.catchCause((cause) =>
                 Effect.logWarning("SubstrateSchedulerDaemon Slack bridge failed", {
-                  code: err.code,
-                  message: err.message
+                  cause: String(cause)
                 })
-              ),
-              Effect.ignore
+              )
             )
           }
         })

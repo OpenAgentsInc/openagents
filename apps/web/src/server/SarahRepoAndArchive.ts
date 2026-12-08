@@ -7,6 +7,7 @@ import { Context, Effect, Layer } from "effect"
 import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
 import type { SessionEventStoreApi } from "./SessionEventStore.ts"
+import { effectFetchBytes, effectUploadConvexBlob } from "./http/effectHttp.ts"
 
 export const MAX_SARAH_AUDIO_WAV_BYTES = 12 * 1024 * 1024
 
@@ -576,21 +577,9 @@ export class SarahArchiveAndSyncHelper {
           .mutation<string>("events:generateUploadUrl", {}, { actingAsAccountId: tenant })
           .pipe(
             Effect.flatMap((uploadUrl) =>
-              Effect.tryPromise({
-                try: async () => {
-                  const res = await fetch(uploadUrl, {
-                    method: "POST",
-                    headers: { "content-type": "audio/wav" },
-                    body: Buffer.from(options.wavBytes)
-                  })
-                  if (!res.ok) return null
-                  const payload = (await res.json()) as { storageId?: unknown }
-                  return typeof payload.storageId === "string" && payload.storageId.length > 0
-                    ? payload.storageId
-                    : null
-                },
-                catch: () => null
-              })
+              effectUploadConvexBlob(uploadUrl, options.wavBytes, "audio/wav").pipe(
+                Effect.map((res) => (res.ok ? res.storageId : null))
+              )
             ),
             Effect.catch(() => Effect.succeed(null))
           )
@@ -684,14 +673,10 @@ export class SarahArchiveAndSyncHelper {
           )
           .pipe(Effect.orElseSucceed(() => null))
         if (blobUrl) {
-          const fetched = yield* Effect.tryPromise({
-            try: async () => {
-              const r = await fetch(blobUrl)
-              if (!r.ok) return null
-              return new Uint8Array(await r.arrayBuffer())
-            },
-            catch: () => null
-          }).pipe(Effect.orElseSucceed(() => null))
+          const fetched = yield* effectFetchBytes(blobUrl).pipe(
+            Effect.map((r) => (r.ok ? r.bytes : null)),
+            Effect.orElseSucceed(() => null)
+          )
           if (fetched) return fetched
         }
       }

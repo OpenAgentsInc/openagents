@@ -58,13 +58,32 @@ const flagEqualsOne = (name: string): Config.Config<boolean> =>
     Config.map((v) => v === "1")
   )
 
-const toEnvRecord = (env: Readonly<Record<string, string | undefined>>): Record<string, string> => {
+const toEnvRecord = (
+  env?: Readonly<Record<string, string | undefined>>
+): Record<string, string> => {
+  const source = env ?? process.env
   const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(env)) {
+  for (const [k, v] of Object.entries(source)) {
     if (typeof v === "string") out[k] = v
   }
   return out
 }
+
+export const parseServerEnvConfigEffect = <A>(
+  config: Config.Config<A>,
+  env?: Readonly<Record<string, string | undefined>>
+): Effect.Effect<A> =>
+  config.parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) })).pipe(Effect.orDie)
+
+/**
+ * Single sync boundary helper for truly synchronous callers that cannot yet yield
+ * inside an Effect program (#14582). Effect callers should use the `*Effect`
+ * accessors or `parseServerEnvConfigEffect` directly.
+ */
+const parseServerEnvConfigSync = <A>(
+  config: Config.Config<A>,
+  env?: Readonly<Record<string, string | undefined>>
+): A => Effect.runSync(parseServerEnvConfigEffect(config, env))
 
 export const buildChildProcessEnv = (
   overrides?: Readonly<Record<string, string | undefined>>,
@@ -105,15 +124,13 @@ export const sourceControlEnvConfig: Config.Config<SourceControlEnvConfig> = Con
 })
 
 export const loadSourceControlEnvConfigEffect = (
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Effect.Effect<SourceControlEnvConfig> =>
-  sourceControlEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(sourceControlEnvConfig, env)
 
 export const loadSourceControlEnvConfig = (
-  env: NodeJS.ProcessEnv = process.env
-): SourceControlEnvConfig => Effect.runSync(loadSourceControlEnvConfigEffect(env))
+  env?: NodeJS.ProcessEnv
+): SourceControlEnvConfig => parseServerEnvConfigSync(sourceControlEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Scoped OAuth Connector Env Config
@@ -154,15 +171,17 @@ export const makeOAuthConnectorEnvConfig = (
   })
 }
 
+export const loadOAuthConnectorEnvConfigEffect = (
+  provider: string,
+  env?: NodeJS.ProcessEnv
+): Effect.Effect<OAuthConnectorCredentialsConfig> =>
+  parseServerEnvConfigEffect(makeOAuthConnectorEnvConfig(provider), env)
+
 export const loadOAuthConnectorEnvConfig = (
   provider: string,
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): OAuthConnectorCredentialsConfig =>
-  Effect.runSync(
-    makeOAuthConnectorEnvConfig(provider)
-      .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-      .pipe(Effect.orDie)
-  )
+  parseServerEnvConfigSync(makeOAuthConnectorEnvConfig(provider), env)
 
 // ---------------------------------------------------------------------------
 // Slack Agent Env Config
@@ -189,15 +208,13 @@ export const slackAgentEnvConfig: Config.Config<SlackAgentEnvConfig> = Config.al
 })
 
 export const loadSlackAgentEnvConfigEffect = (
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Effect.Effect<SlackAgentEnvConfig> =>
-  slackAgentEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(slackAgentEnvConfig, env)
 
 export const loadSlackAgentEnvConfig = (
-  env: NodeJS.ProcessEnv = process.env
-): SlackAgentEnvConfig => Effect.runSync(loadSlackAgentEnvConfigEffect(env))
+  env?: NodeJS.ProcessEnv
+): SlackAgentEnvConfig => parseServerEnvConfigSync(slackAgentEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Workspace Function Env Config (#14544)
@@ -212,15 +229,13 @@ export const workspaceFunctionEnvConfig: Config.Config<WorkspaceFunctionEnvConfi
 })
 
 export const loadWorkspaceFunctionEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<WorkspaceFunctionEnvConfig> =>
-  workspaceFunctionEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(workspaceFunctionEnvConfig, env)
 
 export const loadWorkspaceFunctionEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): WorkspaceFunctionEnvConfig => Effect.runSync(loadWorkspaceFunctionEnvConfigEffect(env))
+  env?: Readonly<Record<string, string | undefined>>
+): WorkspaceFunctionEnvConfig => parseServerEnvConfigSync(workspaceFunctionEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Interaction Delivery Env Config (#14544)
@@ -251,15 +266,13 @@ export const interactionDeliveryEnvConfig: Config.Config<InteractionDeliveryEnvC
 })
 
 export const loadInteractionDeliveryEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<InteractionDeliveryEnvConfig> =>
-  interactionDeliveryEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(interactionDeliveryEnvConfig, env)
 
 export const loadInteractionDeliveryEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): InteractionDeliveryEnvConfig => Effect.runSync(loadInteractionDeliveryEnvConfigEffect(env))
+  env?: Readonly<Record<string, string | undefined>>
+): InteractionDeliveryEnvConfig => parseServerEnvConfigSync(interactionDeliveryEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Hosted Control-Plane Seams Env Config (#14544)
@@ -361,15 +374,13 @@ export const hostedSeamsEnvConfig: Config.Config<HostedSeamsEnvConfig> = Config.
 })
 
 export const loadHostedSeamsEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<HostedSeamsEnvConfig> =>
-  hostedSeamsEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(hostedSeamsEnvConfig, env)
 
 export const loadHostedSeamsEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): HostedSeamsEnvConfig => Effect.runSync(loadHostedSeamsEnvConfigEffect(env))
+  env?: Readonly<Record<string, string | undefined>>
+): HostedSeamsEnvConfig => parseServerEnvConfigSync(hostedSeamsEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Goal Verifier Env Config (#14544)
@@ -388,15 +399,13 @@ export const goalVerifierEnvConfig: Config.Config<GoalVerifierEnvConfig> = Confi
 })
 
 export const loadGoalVerifierEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<GoalVerifierEnvConfig> =>
-  goalVerifierEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(goalVerifierEnvConfig, env)
 
 export const loadGoalVerifierEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): GoalVerifierEnvConfig => Effect.runSync(loadGoalVerifierEnvConfigEffect(env))
+  env?: Readonly<Record<string, string | undefined>>
+): GoalVerifierEnvConfig => parseServerEnvConfigSync(goalVerifierEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Sandbox Worker Backend Env Config (#14544)
@@ -417,15 +426,13 @@ export const workerBackendEnvConfig: Config.Config<WorkerBackendEnvConfig> = Con
 })
 
 export const loadWorkerBackendEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<WorkerBackendEnvConfig> =>
-  workerBackendEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(workerBackendEnvConfig, env)
 
 export const loadWorkerBackendEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): WorkerBackendEnvConfig => Effect.runSync(loadWorkerBackendEnvConfigEffect(env))
+  env?: Readonly<Record<string, string | undefined>>
+): WorkerBackendEnvConfig => parseServerEnvConfigSync(workerBackendEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Direct Simple Chat Env Config (#14544)
@@ -450,15 +457,13 @@ export const directSimpleChatEnvConfig: Config.Config<DirectSimpleChatEnvConfig>
 })
 
 export const loadDirectSimpleChatEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<DirectSimpleChatEnvConfig> =>
-  directSimpleChatEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(directSimpleChatEnvConfig, env)
 
 export const loadDirectSimpleChatEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): DirectSimpleChatEnvConfig => Effect.runSync(loadDirectSimpleChatEnvConfigEffect(env))
+  env?: Readonly<Record<string, string | undefined>>
+): DirectSimpleChatEnvConfig => parseServerEnvConfigSync(directSimpleChatEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // MCP Credential Vault Env Config (#14544)
@@ -494,15 +499,13 @@ export const mcpCredentialVaultEnvConfig: Config.Config<McpCredentialVaultEnvCon
 )
 
 export const loadMcpCredentialVaultEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<McpCredentialVaultEnvConfig> =>
-  mcpCredentialVaultEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(mcpCredentialVaultEnvConfig, env)
 
 export const loadMcpCredentialVaultEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): McpCredentialVaultEnvConfig => Effect.runSync(loadMcpCredentialVaultEnvConfigEffect(env))
+  env?: Readonly<Record<string, string | undefined>>
+): McpCredentialVaultEnvConfig => parseServerEnvConfigSync(mcpCredentialVaultEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Substrate Scheduler Daemon Env Config (#14557)
@@ -538,6 +541,11 @@ export const substrateSchedulerEnvConfig: Config.Config<SubstrateSchedulerEnvCon
   fleetProbeEnabled: boolWithDefault("OA_SUBSTRATE_SCHEDULER_FLEET_PROBE_ENABLED", true),
   slackSupportBridgeEnabled: boolWithDefault("OA_SUBSTRATE_SCHEDULER_SLACK_BRIDGE_ENABLED", true)
 })
+
+export const loadSubstrateSchedulerEnvConfigEffect = (
+  env?: Readonly<Record<string, string | undefined>>
+): Effect.Effect<SubstrateSchedulerEnvConfig> =>
+  parseServerEnvConfigEffect(substrateSchedulerEnvConfig, env)
 
 // ---------------------------------------------------------------------------
 // Workspace Browser Live CDP Env Config (#14558)
@@ -603,8 +611,4 @@ export const operatorServerEnvConfig: Config.Config<OperatorServerEnvConfig> = C
 export const loadOperatorServerEnvConfigEffect = (
   env?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<OperatorServerEnvConfig> =>
-  operatorServerEnvConfig
-    .parse(
-      env !== undefined ? ConfigProvider.fromEnv({ env: toEnvRecord(env) }) : ConfigProvider.fromEnv()
-    )
-    .pipe(Effect.orDie)
+  parseServerEnvConfigEffect(operatorServerEnvConfig, env)

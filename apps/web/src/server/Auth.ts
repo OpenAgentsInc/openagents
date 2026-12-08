@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { Cache, Clock, Context, Data, Duration, Effect, Layer, Ref } from "effect"
+import { Cache, Clock, Context, Data, Duration, Effect, Layer } from "effect"
 import {
   pubkeyHexToNpub,
   verifyNostrEvent,
@@ -477,15 +477,14 @@ export interface Nip98VerifiedEvent extends Nip98ParsedEvent {
  * duplicate event IDs within TTL (#14510).
  */
 export class Nip98ReplayCache {
-  private readonly seenRef: Ref.Ref<Map<string, number>>
+  private readonly seen: Map<string, number>
   private readonly maxEntries: number
   private readonly ttlMs: number
 
   constructor(
-    opts?: { readonly maxEntries?: number | undefined; readonly ttlMs?: number | undefined },
-    seenRef?: Ref.Ref<Map<string, number>>
+    opts?: { readonly maxEntries?: number | undefined; readonly ttlMs?: number | undefined }
   ) {
-    this.seenRef = seenRef ?? Ref.makeUnsafe<Map<string, number>>(new Map())
+    this.seen = new Map<string, number>()
     this.maxEntries = Math.max(16, opts?.maxEntries ?? 4_096)
     this.ttlMs = Math.max(10_000, opts?.ttlMs ?? 180_000)
   }
@@ -494,11 +493,11 @@ export class Nip98ReplayCache {
     readonly maxEntries?: number | undefined
     readonly ttlMs?: number | undefined
   }): Effect.Effect<Nip98ReplayCache> {
-    return Effect.map(Ref.make<Map<string, number>>(new Map()), (seenRef) => new Nip98ReplayCache(opts, seenRef))
+    return Effect.sync(() => new Nip98ReplayCache(opts))
   }
 
   private evictExpired(nowMs: number): void {
-    const seen = Ref.getUnsafe(this.seenRef)
+    const seen = this.seen
     for (const [id, expiresAt] of seen) {
       if (expiresAt <= nowMs) {
         seen.delete(id)
@@ -512,7 +511,7 @@ export class Nip98ReplayCache {
   checkAndRecord(eventId: string, nowMs = Date.now()): boolean {
     const clean = eventId.trim().toLowerCase()
     if (clean.length === 0) return false
-    const seen = Ref.getUnsafe(this.seenRef)
+    const seen = this.seen
     const existing = seen.get(clean)
     if (existing !== undefined && existing > nowMs) {
       return false
@@ -537,7 +536,7 @@ export class Nip98ReplayCache {
   )
 
   get size(): number {
-    return Ref.getUnsafe(this.seenRef).size
+    return this.seen.size
   }
 }
 

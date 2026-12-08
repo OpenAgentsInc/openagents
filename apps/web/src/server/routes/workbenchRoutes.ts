@@ -644,30 +644,31 @@ export const WorkbenchRoutes = HttpRouter.addAll(
           if (wantsSse) {
             const encoder = new TextEncoder()
             const sseStream = Stream.callback<Uint8Array>((queue) =>
-              Effect.sync(() => {
-                const pushEvent = (event: string, payload: unknown) => {
-                  Queue.offerUnsafe(
+              Effect.gen(function*() {
+                const ctxServices = yield* Effect.context<never>()
+                const runFork = Effect.runForkWith(ctxServices)
+                const pushEventEffect = (event: string, payload: unknown) =>
+                  Queue.offer(
                     queue,
                     encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`)
                   )
-                }
-                void Effect.runPromise(
-                  executeAction((line) => pushEvent("line", line)).pipe(
-                    Effect.tap((res) => Effect.sync(() => pushEvent("result", res))),
-                    Effect.catch((err) =>
-                      Effect.sync(() => {
-                        const msg = err instanceof WorkspaceError ? err.message : String(err)
-                        const code = err instanceof WorkspaceError ? err.code : "git_error"
-                        pushEvent("result", {
-                          ok: false,
-                          action: actionReq.action,
-                          outputLines: [],
-                          error: msg,
-                          code
-                        })
+                yield* Effect.forkScoped(
+                  executeAction((line) => {
+                    runFork(pushEventEffect("line", line))
+                  }).pipe(
+                    Effect.tap((res) => pushEventEffect("result", res)),
+                    Effect.catch((err) => {
+                      const msg = err instanceof WorkspaceError ? err.message : String(err)
+                      const code = err instanceof WorkspaceError ? err.code : "git_error"
+                      return pushEventEffect("result", {
+                        ok: false,
+                        action: actionReq.action,
+                        outputLines: [],
+                        error: msg,
+                        code
                       })
-                    ),
-                    Effect.ensuring(Effect.sync(() => Queue.endUnsafe(queue)))
+                    }),
+                    Effect.ensuring(Queue.end(queue))
                   )
                 )
               })

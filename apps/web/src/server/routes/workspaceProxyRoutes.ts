@@ -146,11 +146,8 @@ export const WorkspaceProxyRoutes = HttpRouter.addAll(
         })
       )
 
-    const resolveAuthorizedTarget = (
-      req: HttpServerRequest.HttpServerRequest,
-      rawSessionId: string
-    ) =>
-      Effect.gen(function*() {
+    const resolveAuthorizedTarget = Effect.fn("WorkspaceProxyRoutes.resolveAuthorizedTarget")(
+      function*(req: HttpServerRequest.HttpServerRequest, rawSessionId: string) {
         const principal = yield* authenticate(req)
         const explicitSpikeCwd = (process.env["OA_SPIKE_CWD"] ?? "").trim()
         const isVercelProd = process.env["VERCEL"] === "1" && explicitSpikeCwd.length === 0
@@ -309,11 +306,15 @@ export const WorkspaceProxyRoutes = HttpRouter.addAll(
             "workspace_unattached"
           )
         )
-      })
+      }
+    )
 
     return [
-      declareRoute(ROUTE_TREE, (req) =>
-        Effect.gen(function*() {
+      declareRoute(
+        ROUTE_TREE,
+        Effect.fn("WorkspaceProxyRoutes.tree")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<HttpServerResponse.HttpServerResponse, unknown> {
           const url = new URL(req.url, "http://localhost")
           const rawSessionId = (url.searchParams.get("sessionId") ?? "").trim()
           const rawDir = url.searchParams.get("dir") ?? ""
@@ -350,11 +351,14 @@ export const WorkspaceProxyRoutes = HttpRouter.addAll(
           }
           const tree = yield* workspace.listTree(validatedDir.path)
           return jsonOk(tree)
-        }).pipe(Effect.catch(mapProxyError))
+        }, Effect.catch(mapProxyError))
       ),
 
-      declareRoute(ROUTE_FILE, (req) =>
-        Effect.gen(function*() {
+      declareRoute(
+        ROUTE_FILE,
+        Effect.fn("WorkspaceProxyRoutes.file")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<HttpServerResponse.HttpServerResponse, unknown> {
           const url = new URL(req.url, "http://localhost")
           const rawSessionId = (url.searchParams.get("sessionId") ?? "").trim()
           const rawPath = url.searchParams.get("path") ?? ""
@@ -382,11 +386,14 @@ export const WorkspaceProxyRoutes = HttpRouter.addAll(
           }
           const file = yield* workspace.readFile(validatedPath.path)
           return jsonOk(file)
-        }).pipe(Effect.catch(mapProxyError))
+        }, Effect.catch(mapProxyError))
       ),
 
-      declareRoute(ROUTE_DIFF, (req) =>
-        Effect.gen(function*() {
+      declareRoute(
+        ROUTE_DIFF,
+        Effect.fn("WorkspaceProxyRoutes.diff")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<HttpServerResponse.HttpServerResponse, unknown> {
           const url = new URL(req.url, "http://localhost")
           const rawSessionId = (url.searchParams.get("sessionId") ?? "").trim()
           const target = yield* resolveAuthorizedTarget(req, rawSessionId)
@@ -469,7 +476,7 @@ export const WorkspaceProxyRoutes = HttpRouter.addAll(
           }
 
           return jsonOk(diff)
-        }).pipe(Effect.catch(mapProxyError))
+        }, Effect.catch(mapProxyError))
       )
     ]
   })

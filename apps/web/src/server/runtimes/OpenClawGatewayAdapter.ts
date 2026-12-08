@@ -661,124 +661,137 @@ export const makeOpenClawGatewayClient = (
             }
 
         const liveStream = Stream.callback<StreamItem>((queue) =>
-          Effect.acquireRelease(
-            Effect.sync(() => {
-              let settled = false
-              const finishQueue = (err?: RemoteRuntimeError) => {
-                if (settled) return
-                settled = true
-                clearTimeout(turnTimer)
-                eventListeners.delete(onEvent)
-                if (input.signal) {
-                  input.signal.removeEventListener("abort", onAbort)
-                }
-                if (err) {
-                  Queue.offerUnsafe(queue, { _tag: "error", error: err })
-                }
-                Queue.endUnsafe(queue)
-              }
-
-              const onAbort = () => {
-                terminalStatus = "cancelled"
-                finishQueue()
-              }
-
-              const turnTimer = setTimeout(() => {
-                finishQueue(
-                  new RemoteRuntimeError(
-                    `OpenClaw turn stream timed out after ${timeoutMs}ms.`,
-                    504,
-                    "timeout"
-                  )
-                )
-              }, timeoutMs)
-
-              const onEvent = (eventName: string, payload: Record<string, unknown>) => {
-                const evSessionKey =
-                  typeof payload["sessionKey"] === "string" ? payload["sessionKey"] : ""
-                if (evSessionKey.length > 0 && evSessionKey !== sessionKey) return
-
-                Queue.offerUnsafe(queue, { _tag: "event", eventName, payload })
-
-                const evKind = String(payload["kind"] ?? payload["type"] ?? eventName)
-                  .trim()
-                  .toLowerCase()
-                if (
-                  evKind === "done" ||
-                  evKind === "completed" ||
-                  evKind === "final" ||
-                  eventName === "chat.done"
-                ) {
-                  const finalText = typeof payload["text"] === "string" ? payload["text"] : ""
-                  if (finalText.length > 0 && accumulatedText.length === 0) {
-                    accumulatedText = finalText
-                  }
-                  terminalStatus = "completed"
-                  finishQueue()
-                } else if (evKind === "error" || evKind === "failed" || eventName === "chat.error") {
-                  terminalStatus = "failed"
-                  terminalErrorText = String(
-                    payload["error"] ?? payload["message"] ?? "OpenClaw turn failed."
-                  )
-                  finishQueue()
-                } else if (evKind === "cancelled" || evKind === "aborted") {
-                  terminalStatus = "cancelled"
-                  finishQueue()
-                }
-              }
-
-              if (input.signal) {
-                if (input.signal.aborted) {
-                  terminalStatus = "cancelled"
-                  finishQueue()
-                  return () => {}
-                }
-                input.signal.addEventListener("abort", onAbort, { once: true })
-              }
-
-              eventListeners.add(onEvent)
-
-              sendRpcRaw<unknown>(ws, "chat.send", {
-                sessionKey,
-                message: input.message,
-                ...(input.agentId ? { agentId: input.agentId } : {}),
-                ...(input.turnId ? { idempotencyKey: input.turnId } : {})
-              })
-                .then((res) => {
-                  const rec = asJsonRecord(res)
-                  if (rec && rec["completed"] === true) {
-                    if (typeof rec["text"] === "string" && rec["text"].length > 0) {
-                      Queue.offerUnsafe(queue, {
-                        _tag: "event",
-                        eventName: "chat.event",
-                        payload: { kind: "delta", text: rec["text"] }
-                      })
-                    }
-                    terminalStatus = "completed"
-                    finishQueue()
-                  }
-                })
-                .catch((err) => {
-                  finishQueue(
-                    err instanceof RemoteRuntimeError
-                      ? err
-                      : new RemoteRuntimeError(String(err), 502, "upstream_error")
-                  )
-                })
-
-              return () => {
-                if (!settled) {
+          Effect.gen(function*() {
+            const ctxServices = yield* Effect.context<never>()
+            const runFork = Effect.runForkWith(ctxServices)
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                let settled = false
+                const finishQueue = (err?: RemoteRuntimeError, finalItem?: StreamItem) => {
+                  if (settled) return
                   settled = true
                   clearTimeout(turnTimer)
                   eventListeners.delete(onEvent)
                   if (input.signal) {
                     input.signal.removeEventListener("abort", onAbort)
                   }
+                  const offerFinal =
+                    finalItem !== undefined
+                      ? Queue.offer(queue, finalItem).pipe(Effect.asVoid)
+                      : Effect.void
+                  const offerErr =
+                    err !== undefined
+                      ? Queue.offer(queue, { _tag: "error", error: err }).pipe(Effect.asVoid)
+                      : Effect.void
+                  runFork(
+                    offerFinal.pipe(Effect.andThen(offerErr), Effect.andThen(Queue.end(queue)))
+                  )
                 }
-              }
-            }),
-            (cleanup) => Effect.sync(cleanup)
-          )
+
+                const onAbort = () => {
+                  terminalStatus = "cancelled"
+                  finishQueue()
+                }
+
+                const turnTimer = setTimeout(() => {
+                  finishQueue(
+                    new RemoteRuntimeError(
+                      `OpenClaw turn stream timed out after ${timeoutMs}ms.`,
+                      504,
+                      "timeout"
+                    )
+                  )
+                }, timeoutMs)
+
+                const onEvent = (eventName: string, payload: Record<string, unknown>) => {
+                  const evSessionKey =
+                    typeof payload["sessionKey"] === "string" ? payload["sessionKey"] : ""
+                  if (evSessionKey.length > 0 && evSessionKey !== sessionKey) return
+
+                  const item: StreamItem = { _tag: "event", eventName, payload }
+                  const evKind = String(payload["kind"] ?? payload["type"] ?? eventName)
+                    .trim()
+                    .toLowerCase()
+                  if (
+                    evKind === "done" ||
+                    evKind === "completed" ||
+                    evKind === "final" ||
+                    eventName === "chat.done"
+                  ) {
+                    const finalText = typeof payload["text"] === "string" ? payload["text"] : ""
+                    if (finalText.length > 0 && accumulatedText.length === 0) {
+                      accumulatedText = finalText
+                    }
+                    terminalStatus = "completed"
+                    finishQueue(undefined, item)
+                  } else if (evKind === "error" || evKind === "failed" || eventName === "chat.error") {
+                    terminalStatus = "failed"
+                    terminalErrorText = String(
+                      payload["error"] ?? payload["message"] ?? "OpenClaw turn failed."
+                    )
+                    finishQueue(undefined, item)
+                  } else if (evKind === "cancelled" || evKind === "aborted") {
+                    terminalStatus = "cancelled"
+                    finishQueue(undefined, item)
+                  } else {
+                    runFork(Queue.offer(queue, item))
+                  }
+                }
+
+                if (input.signal) {
+                  if (input.signal.aborted) {
+                    terminalStatus = "cancelled"
+                    finishQueue()
+                    return () => {}
+                  }
+                  input.signal.addEventListener("abort", onAbort, { once: true })
+                }
+
+                eventListeners.add(onEvent)
+
+                sendRpcRaw<unknown>(ws, "chat.send", {
+                  sessionKey,
+                  message: input.message,
+                  ...(input.agentId ? { agentId: input.agentId } : {}),
+                  ...(input.turnId ? { idempotencyKey: input.turnId } : {})
+                })
+                  .then((res) => {
+                    const rec = asJsonRecord(res)
+                    if (rec && rec["completed"] === true) {
+                      const finalItem: StreamItem | undefined =
+                        typeof rec["text"] === "string" && rec["text"].length > 0
+                          ? {
+                              _tag: "event",
+                              eventName: "chat.event",
+                              payload: { kind: "delta", text: rec["text"] }
+                            }
+                          : undefined
+                      terminalStatus = "completed"
+                      finishQueue(undefined, finalItem)
+                    }
+                  })
+                  .catch((err) => {
+                    finishQueue(
+                      err instanceof RemoteRuntimeError
+                        ? err
+                        : new RemoteRuntimeError(String(err), 502, "upstream_error")
+                    )
+                  })
+
+                return () => {
+                  if (!settled) {
+                    settled = true
+                    clearTimeout(turnTimer)
+                    eventListeners.delete(onEvent)
+                    if (input.signal) {
+                      input.signal.removeEventListener("abort", onAbort)
+                    }
+                  }
+                }
+              }),
+              (cleanup) => Effect.sync(cleanup)
+            )
+          })
         )
 
         let streamError: RemoteRuntimeError | null = null

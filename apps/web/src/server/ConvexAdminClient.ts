@@ -6,6 +6,7 @@ import {
   SyncTokenService,
   type SyncTokenServiceApi
 } from "./SyncTokenService.ts"
+import { serverFetchCompat } from "./http/effectHttp.ts"
 
 const DEFAULT_CONVEX_HTTP_TIMEOUT_MS = 15_000
 const STATUS_CODE_UDF_FAILED = 560
@@ -175,7 +176,7 @@ const isTerminalExecStatus = (
   status === "timeout"
 
 const sleepMs = (ms: number): Effect.Effect<void> =>
-  Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+  Effect.sleep(Duration.millis(Math.max(0, ms)))
 
 export const makeSyncTokenMinter = (
   syncTokens: Pick<SyncTokenServiceApi, "mintSyncToken" | "ephemeral">
@@ -210,7 +211,7 @@ export class ConvexAdminClient extends Context.Service<
     const baseUrl = config.convexUrl.trim().replace(/\/+$/, "")
     const deployKey = config.deployKey.trim()
     const issuer = config.issuer
-    const fetchFn = config.fetchImpl ?? globalThis.fetch
+    const fetchFn = config.fetchImpl ?? serverFetchCompat
     const requestTimeoutMs =
       config.timeoutMs !== undefined &&
       Number.isFinite(config.timeoutMs) &&
@@ -225,66 +226,60 @@ export class ConvexAdminClient extends Context.Service<
       options?: ConvexInvokeOptions
     ): Effect.Effect<T, ConvexAdminError> =>
       Effect.tryPromise({
-        try: async () => {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), requestTimeoutMs)
-          try {
-            const cleanedArgs = stripUndefined(args ?? {}) as Record<string, unknown>
-            const authorization = buildConvexAdminAuthorizationHeader(
-              deployKey,
-              options?.actingAsAccountId,
-              issuer
-            )
-            const res = await fetchFn(`${baseUrl}/api/${endpoint}`, {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                accept: "application/json",
-                authorization
-              },
-              body: JSON.stringify({
-                path,
-                args: cleanedArgs,
-                format: "json"
-              }),
-              signal: controller.signal
-            })
+        try: async (signal) => {
+          const cleanedArgs = stripUndefined(args ?? {}) as Record<string, unknown>
+          const authorization = buildConvexAdminAuthorizationHeader(
+            deployKey,
+            options?.actingAsAccountId,
+            issuer
+          )
+          const res = await fetchFn(`${baseUrl}/api/${endpoint}`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json",
+              authorization
+            },
+            body: JSON.stringify({
+              path,
+              args: cleanedArgs,
+              format: "json"
+            }),
+            signal
+          })
 
-            if (!res.ok && res.status !== STATUS_CODE_UDF_FAILED) {
-              const text = await res.text().catch(() => "")
-              throw new ConvexAdminError(
-                `Convex ${endpoint} ${path} failed (${res.status}): ${text.slice(0, 300)}`,
-                res.status >= 400 ? res.status : 502
-              )
-            }
-
-            const payload = (await res.json()) as {
-              readonly status?: string
-              readonly value?: unknown
-              readonly errorMessage?: string
-              readonly errorData?: unknown
-            }
-
-            if (payload.status === "success") {
-              return payload.value as T
-            }
-
-            if (payload.status === "error") {
-              throw new ConvexAdminError(
-                payload.errorMessage || `Convex ${endpoint} ${path} failed`,
-                500,
-                payload.errorData
-              )
-            }
-
+          if (!res.ok && res.status !== STATUS_CODE_UDF_FAILED) {
+            const text = await res.text().catch(() => "")
             throw new ConvexAdminError(
-              `Unexpected Convex ${endpoint} ${path} response`,
-              502,
-              payload
+              `Convex ${endpoint} ${path} failed (${res.status}): ${text.slice(0, 300)}`,
+              res.status >= 400 ? res.status : 502
             )
-          } finally {
-            clearTimeout(timer)
           }
+
+          const payload = (await res.json()) as {
+            readonly status?: string
+            readonly value?: unknown
+            readonly errorMessage?: string
+            readonly errorData?: unknown
+          }
+
+          if (payload.status === "success") {
+            return payload.value as T
+          }
+
+          if (payload.status === "error") {
+            throw new ConvexAdminError(
+              payload.errorMessage || `Convex ${endpoint} ${path} failed`,
+              500,
+              payload.errorData
+            )
+          }
+
+          throw new ConvexAdminError(
+            `Unexpected Convex ${endpoint} ${path} response`,
+            502,
+            payload
+          )
         },
         catch: (err) =>
           err instanceof ConvexAdminError
@@ -293,7 +288,19 @@ export class ConvexAdminClient extends Context.Service<
               `Convex ${endpoint} ${path} transport error: ${err instanceof Error ? err.message : String(err)}`,
               502
             )
-      })
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(requestTimeoutMs)),
+        Effect.flatMap((opt) =>
+          Option.isSome(opt)
+            ? Effect.succeed(opt.value)
+            : Effect.fail(
+                new ConvexAdminError(
+                  `Convex ${endpoint} ${path} transport error: request timed out after ${requestTimeoutMs}ms`,
+                  502
+                )
+              )
+        )
+      )
 
     const query: ConvexAdminClientApi["query"] = (path, args, options) =>
       invoke("query", path, args, options)
@@ -411,32 +418,30 @@ export class ConvexAdminClient extends Context.Service<
               ? url
               : `${baseUrl}${url.startsWith("/") ? "" : "/"}${url}`
           return Effect.tryPromise({
-            try: async () => {
-              const controller = new AbortController()
-              const timer = setTimeout(() => controller.abort(), Math.max(requestTimeoutMs, 15_000))
+            try: async (signal) => {
+              const res = await fetchFn(resolvedUrl, { method: "GET", signal })
+              if (!res.ok) return doc
+              const decoded = await res.text()
               try {
-                const res = await fetchFn(resolvedUrl, { method: "GET", signal: controller.signal })
-                if (!res.ok) return doc
-                const decoded = await res.text()
-                try {
-                  const parsed = JSON.parse(decoded) as { stdout?: unknown; stderr?: unknown }
-                  if (typeof parsed.stdout === "string" || typeof parsed.stderr === "string") {
-                    return {
-                      ...doc,
-                      stdout: typeof parsed.stdout === "string" ? parsed.stdout : doc.stdout,
-                      stderr: typeof parsed.stderr === "string" ? parsed.stderr : doc.stderr
-                    }
+                const parsed = JSON.parse(decoded) as { stdout?: unknown; stderr?: unknown }
+                if (typeof parsed.stdout === "string" || typeof parsed.stderr === "string") {
+                  return {
+                    ...doc,
+                    stdout: typeof parsed.stdout === "string" ? parsed.stdout : doc.stdout,
+                    stderr: typeof parsed.stderr === "string" ? parsed.stderr : doc.stderr
                   }
-                } catch {
-                  // plain text stdout blob
                 }
-                return { ...doc, stdout: decoded }
-              } finally {
-                clearTimeout(timer)
+              } catch {
+                // plain text stdout blob
               }
+              return { ...doc, stdout: decoded }
             },
             catch: () => doc
-          }).pipe(Effect.catch(() => Effect.succeed(doc)))
+          }).pipe(
+            Effect.timeoutOption(Duration.millis(Math.max(requestTimeoutMs, 15_000))),
+            Effect.map(Option.getOrElse(() => doc)),
+            Effect.catch(() => Effect.succeed(doc))
+          )
         }),
         Effect.catch(() => Effect.succeed(doc))
       )

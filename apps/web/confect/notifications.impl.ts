@@ -21,6 +21,7 @@ import notificationsSpec, {
   type MobilePushDevicePublic,
   type MobilePushSettingsResult,
 } from "./notifications.spec";
+import { confectPostJson } from "./shared/effectHttp";
 import {
   type ApsEnvironment,
   buildApnsLiveActivityPayload,
@@ -708,12 +709,15 @@ const sendApnsRequest = async (input: {
         ? { "apns-collapse-id": input.collapseId.slice(0, 64) }
         : {}),
     };
-    const res = await fetch(`${host}/3/device/${encodeURIComponent(input.token)}`, {
-      method: "POST",
+    const res = await confectPostJson({
+      url: `${host}/3/device/${encodeURIComponent(input.token)}`,
       headers,
-      body: JSON.stringify(input.payload),
+      body: input.payload,
     });
-    const text = await res.text().catch(() => "");
+    if (!res.transported) {
+      return { transport: "apns", ok: false, status: null, reason: res.message, tokenInvalidated: false };
+    }
+    const text = res.text;
     let reason: string | null = null;
     if (text.trim().length > 0) {
       try {
@@ -723,20 +727,14 @@ const sendApnsRequest = async (input: {
         reason = text.slice(0, 200);
       }
     }
-    const ok = res.status >= 200 && res.status < 300;
+    const ok = res.ok;
     const tokenInvalidated =
       !ok &&
       (res.status === 410 ||
         (res.status === 400 &&
           reason !== null &&
           PERMANENT_APNS_TOKEN_REASONS.has(reason)));
-    return {
-      transport: "apns",
-      ok,
-      status: res.status,
-      reason,
-      tokenInvalidated,
-    };
+    return { transport: "apns", ok, status: res.status, reason, tokenInvalidated };
   } catch (err) {
     return {
       transport: "apns",
@@ -768,31 +766,25 @@ const sendFcmRequest = async (input: {
     };
   }
   try {
-    const res = await fetch(
-      `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(input.cfg.projectId)}/messages:send`,
-      {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${input.cfg.accessToken}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(input.payload),
+    const res = await confectPostJson({
+      url: `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(input.cfg.projectId)}/messages:send`,
+      headers: {
+        authorization: `Bearer ${input.cfg.accessToken}`,
+        "content-type": "application/json",
       },
-    );
-    const text = await res.text().catch(() => "");
-    const ok = res.status >= 200 && res.status < 300;
+      body: input.payload,
+    });
+    if (!res.transported) {
+      return { transport: "fcm", ok: false, status: null, reason: res.message, tokenInvalidated: false };
+    }
+    const text = res.text;
+    const ok = res.ok;
     const tokenInvalidated =
       !ok &&
       (res.status === 404 ||
         text.includes("UNREGISTERED") ||
         text.includes("INVALID_ARGUMENT"));
-    return {
-      transport: "fcm",
-      ok,
-      status: res.status,
-      reason: ok ? null : text.slice(0, 200) || `HTTP ${res.status}`,
-      tokenInvalidated,
-    };
+    return { transport: "fcm", ok, status: res.status, reason: ok ? null : text.slice(0, 200) || `HTTP ${res.status}`, tokenInvalidated };
   } catch (err) {
     return {
       transport: "fcm",

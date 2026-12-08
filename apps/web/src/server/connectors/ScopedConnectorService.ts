@@ -1,5 +1,6 @@
 import { createSign, randomBytes } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
+import { serverFetchCompat } from "../http/effectHttp.ts"
 import {
   defaultAccessModeForVisibility,
   defaultScopesForProvider,
@@ -301,7 +302,7 @@ export const makeScopedConnectorService = (
 ): ScopedConnectorServiceApi => {
   const backend = opts?.backend ?? makeMemoryScopedConnectorBackend()
   const keyRing = opts?.keyRing ?? buildProviderVaultKeyRingFromEnv(process.env)
-  const fetchFn: GoogleDriveFetchFn = opts?.fetchFn ?? ((input, init) => fetch(input, init))
+  const fetchFn: GoogleDriveFetchFn = opts?.fetchFn ?? ((input, init) => serverFetchCompat(input, init))
   const driveAdapter = opts?.driveAdapter ?? makeGoogleDriveAdapter(fetchFn)
   const dropboxAdapter = makeDropboxAdapter(fetchFn)
   const mapDropboxErr = (err: DropboxError): ScopedConnectorError =>
@@ -498,13 +499,11 @@ export const makeScopedConnectorService = (
             const message =
               `OAuth token refresh failed for ${desc.shortLabel} (HTTP ${res.status}${detailPart}). ` +
               `Reconnect ${desc.shortLabel} in Settings → Connectors.`
-            console.error(
-              `[scoped-connectors] OAuth token refresh failed connection=${latestConn.connectionId} provider=${latestConn.provider} status=${res.status}${parsedErr.detail ? ` detail=${parsedErr.detail}` : ""}`
-            )
             return {
               ok: false as const,
               httpStatus: res.status,
               oauthError: parsedErr.oauthError,
+              detail: parsedErr.detail,
               message
             }
           }
@@ -520,6 +519,9 @@ export const makeScopedConnectorService = (
       })
 
       if (!refreshAttempt.ok) {
+        yield* Effect.logError(
+          `[scoped-connectors] OAuth token refresh failed connection=${latestConn.connectionId} provider=${latestConn.provider} status=${refreshAttempt.httpStatus}${refreshAttempt.detail ? ` detail=${refreshAttempt.detail}` : ""}`
+        )
         const isPermanentAuthRejection =
           refreshAttempt.httpStatus === 400 ||
           refreshAttempt.httpStatus === 401 ||

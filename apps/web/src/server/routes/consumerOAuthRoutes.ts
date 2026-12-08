@@ -99,26 +99,24 @@ const readJsonBody = <S extends Schema.Top & { readonly DecodingServices: never 
     ),
     Effect.flatMap((text) => {
       const trimmed = text.trim()
-      let raw: unknown
-      if (trimmed.length === 0 && allowEmptyObject) {
-        raw = {}
-      } else {
-        try {
-          raw = JSON.parse(trimmed) as unknown
-        } catch {
-          return Effect.fail(
-            new ConsumerOAuthError("Invalid JSON request body.", 400, "invalid_input")
-          )
-        }
-      }
-      return Schema.decodeUnknownEffect(schema)(raw).pipe(
-        Effect.mapError(
-          (err) =>
-            new ConsumerOAuthError(
-              `Invalid consumer OAuth payload: ${String(err)}`,
-              400,
-              "invalid_input"
+      const decodedRaw =
+        trimmed.length === 0 && allowEmptyObject
+          ? Effect.succeed<unknown>({})
+          : Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(trimmed).pipe(
+              Effect.mapError(
+                () => new ConsumerOAuthError("Invalid JSON request body.", 400, "invalid_input")
+              )
             )
+      return Effect.flatMap(decodedRaw, (raw) =>
+        Schema.decodeUnknownEffect(schema)(raw).pipe(
+          Effect.mapError(
+            (err) =>
+              new ConsumerOAuthError(
+                `Invalid consumer OAuth payload: ${String(err)}`,
+                400,
+                "invalid_input"
+              )
+          )
         )
       )
     })

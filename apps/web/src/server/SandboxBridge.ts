@@ -7,6 +7,7 @@ import {
   loadWorkerBackendEnvConfig,
   loadWorkerBackendEnvConfigEffect
 } from "./ServerEnvConfig.ts"
+import { serverFetchCompat } from "./http/effectHttp.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
   ApproveRequest,
@@ -448,7 +449,7 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 Option.map(loadWorkerBackendEnvConfig().sandboxBridgeToken, Redacted.value),
                 () => ""
               )
-              const upRes = await fetch(`${cpOrigin}/api/internal/mcp/gateway/${op}`, {
+              const upRes = await serverFetchCompat(`${cpOrigin}/api/internal/mcp/gateway/${op}`, {
                 method: "POST",
                 headers: {
                   "content-type": "application/json",

@@ -26,7 +26,6 @@ import {
   Effect,
   Layer,
   Option,
-  Ref,
   Result,
   Schedule,
   Schema,
@@ -124,31 +123,29 @@ interface PoolState {
 }
 
 export class ConcurrencyPoolManager {
-  private readonly poolsRef: Ref.Ref<Map<string, PoolState>>
+  private readonly pools: Map<string, PoolState>
   private readonly mutex: Semaphore.Semaphore
 
-  constructor(state?: {
-    readonly poolsRef: Ref.Ref<Map<string, PoolState>>
+  private constructor(state: {
+    readonly pools: Map<string, PoolState>
     readonly mutex: Semaphore.Semaphore
   }) {
-    this.poolsRef = state?.poolsRef ?? Ref.makeUnsafe<Map<string, PoolState>>(new Map())
-    this.mutex = state?.mutex ?? Semaphore.makeUnsafe(1)
+    this.pools = state.pools
+    this.mutex = state.mutex
   }
 
   static readonly make: Effect.Effect<ConcurrencyPoolManager> = Effect.gen(function*() {
-    const poolsRef = yield* Ref.make<Map<string, PoolState>>(new Map())
     const mutex = yield* Semaphore.make(1)
-    return new ConcurrencyPoolManager({ poolsRef, mutex })
+    return new ConcurrencyPoolManager({ pools: new Map(), mutex })
   })
 
   private getPoolEffect(name: string): Effect.Effect<PoolState> {
     const self = this
-    return Effect.gen(function*() {
-      const pools = yield* Ref.get(self.poolsRef)
-      let state = pools.get(name)
+    return Effect.sync(() => {
+      let state = self.pools.get(name)
       if (!state) {
         state = { holders: new Map(), queue: [] }
-        pools.set(name, state)
+        self.pools.set(name, state)
       }
       return state
     })
@@ -166,8 +163,7 @@ export class ConcurrencyPoolManager {
   private drainPoolUnlocked(poolName: string): Effect.Effect<void> {
     const self = this
     return Effect.gen(function*() {
-      const pools = yield* Ref.get(self.poolsRef)
-      const state = pools.get(poolName)
+      const state = self.pools.get(poolName)
       if (!state) return
       const granted: Array<PoolWaiter> = []
       while (state.queue.length > 0) {
@@ -251,7 +247,7 @@ export class ConcurrencyPoolManager {
         Effect.onInterrupt(() =>
           self.mutex.withPermits(1)(
             Effect.gen(function*() {
-              const state = (yield* Ref.get(self.poolsRef)).get(input.pool)
+              const state = self.pools.get(input.pool)
               if (state) {
                 const idx = state.queue.indexOf(outcome.waiter)
                 if (idx >= 0) state.queue.splice(idx, 1)
@@ -305,7 +301,7 @@ export class ConcurrencyPoolManager {
     const self = this
     return this.mutex.withPermits(1)(
       Effect.gen(function*() {
-        const state = (yield* Ref.get(self.poolsRef)).get(pool)
+        const state = self.pools.get(pool)
         if (!state) return
         state.holders.delete(holderId)
         yield* self.drainPoolUnlocked(pool)
@@ -318,7 +314,7 @@ export class ConcurrencyPoolManager {
     return this.mutex.withPermits(1)(
       Effect.gen(function*() {
         const affected: Array<string> = []
-        for (const [poolName, state] of (yield* Ref.get(self.poolsRef)).entries()) {
+        for (const [poolName, state] of self.pools.entries()) {
           let changed = false
           for (const [holderId, holder] of state.holders.entries()) {
             if (holder.runId === runId) {
@@ -342,18 +338,12 @@ export class ConcurrencyPoolManager {
   readonly snapshotPoolEffect = (
     pool: string
   ): Effect.Effect<{ readonly active: number; readonly queued: number }> =>
-    Effect.map(Ref.get(this.poolsRef), (pools) => {
-      const state = pools.get(pool)
-      return {
-        active: state?.holders.size ?? 0,
-        queued: state?.queue.length ?? 0
-      }
-    })
+    Effect.sync(() => this.snapshotPool(pool))
 
   readonly snapshotPool = (
     pool: string
   ): { readonly active: number; readonly queued: number } => {
-    const state = Ref.getUnsafe(this.poolsRef).get(pool)
+    const state = this.pools.get(pool)
     return {
       active: state?.holders.size ?? 0,
       queued: state?.queue.length ?? 0

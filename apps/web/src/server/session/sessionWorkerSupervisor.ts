@@ -69,15 +69,14 @@ export const createSessionWorkerSupervisor = (
         })
     )
 
-  const attachWorker = (
+  const attachWorker = Effect.fn("SessionWorkerSupervisor.attachWorker")(function*(
     accountId: string,
     accountKind: "person" | "dev",
     sessionId: string,
     requestedCwd?: string,
     callbackUrl?: string,
     opts?: { readonly readOnlyAttach?: boolean | undefined }
-  ): Effect.Effect<ManagedSession, SessionHubError> =>
-    Effect.gen(function*() {
+  ): Effect.fn.Return<ManagedSession, SessionHubError> {
       const managed = yield* stateMgr.ensureManaged(accountId, sessionId, requestedCwd)
       managed.accountKind = accountKind
       if (callbackUrl && callbackUrl.length > 0) {
@@ -694,24 +693,24 @@ export const createSessionWorkerSupervisor = (
       )
     })
 
-  const ensureAttachedOrDirect = (
-    accountId: string,
-    accountKind: "person" | "dev",
-    sessionId: string,
-    cwd?: string,
-    opts?: {
-      readonly callbackUrl?: string | undefined
-      readonly preferDirectIfIdle?: boolean | undefined
-    }
-  ): Effect.Effect<
-    {
-      readonly managed: ManagedSession
-      readonly worker: AttachedWorkerSession | null
-      readonly useDirect: boolean
-    },
-    SessionHubError
-  > =>
-    Effect.gen(function*() {
+  const ensureAttachedOrDirect = Effect.fn("SessionWorkerSupervisor.ensureAttachedOrDirect")(
+    function*(
+      accountId: string,
+      accountKind: "person" | "dev",
+      sessionId: string,
+      cwd?: string,
+      opts?: {
+        readonly callbackUrl?: string | undefined
+        readonly preferDirectIfIdle?: boolean | undefined
+      }
+    ): Effect.fn.Return<
+      {
+        readonly managed: ManagedSession
+        readonly worker: AttachedWorkerSession | null
+        readonly useDirect: boolean
+      },
+      SessionHubError
+    > {
       const managed = yield* stateMgr.ensureManaged(accountId, sessionId, cwd, {
         createIfMissing: true
       })
@@ -742,10 +741,9 @@ export const createSessionWorkerSupervisor = (
               err.status === 503 ||
               err.status === 504)
           ) {
-            console.warn(
+            return Effect.logWarning(
               `[session-hub] attachWorker falling back to direct dispatch session=${sessionId} status=${err.status}: ${err.message}`
-            )
-            return Effect.succeed(managed)
+            ).pipe(Effect.as(managed))
           }
           return Effect.fail(err)
         })
@@ -757,7 +755,8 @@ export const createSessionWorkerSupervisor = (
         return { managed: attached, worker: null, useDirect: true }
       }
       return yield* Effect.fail(new SessionHubError("Worker session is not attached", 503))
-    })
+    }
+  )
 
   return {
     attachWorker,

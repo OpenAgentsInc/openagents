@@ -23,6 +23,7 @@ import {
 } from "./_generated/services";
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
+import { confectPostJsonEffect } from "./shared/effectHttp";
 import projectWorkspaceSpec, {
   type ClaimedDueRoutine,
   InvalidWorkspaceActionError,
@@ -2921,116 +2922,108 @@ const executeRoutineRunInternal = FunctionImpl.make(
       ).replace(/\/+$/, "");
       const endpoint = `${baseUrl}/api/internal/projects/routines/tick`;
 
-      const fetchResult = yield* Effect.promise(async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(
-          () => controller.abort(),
-          ROUTINE_DISPATCH_TIMEOUT_MS,
-        );
-        try {
-          const response = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "x-oa-convex-secret": secret,
-              "x-idempotency-key": args.idempotencyKey,
+      const response = yield* confectPostJsonEffect({
+        url: endpoint,
+        headers: {
+          "content-type": "application/json",
+          "x-oa-convex-secret": secret,
+          "x-idempotency-key": args.idempotencyKey,
+        },
+        body: {
+          routines: [
+            {
+              runId: args.runId,
+              idempotencyKey: args.idempotencyKey,
+              scheduledSlotUtc: args.scheduledSlotUtc,
+              attempt: begin.attempt,
+              routineId: args.routineId,
+              projectId: args.projectId,
+              accountId: args.accountId,
+              name: args.name,
+              prompt: args.prompt,
+              cronExpression: args.cronExpression,
+              timezone: args.timezone,
+              nextRunMs: args.nextRunMs,
             },
-            body: JSON.stringify({
-              routines: [
-                {
-                  runId: args.runId,
-                  idempotencyKey: args.idempotencyKey,
-                  scheduledSlotUtc: args.scheduledSlotUtc,
-                  attempt: begin.attempt,
-                  routineId: args.routineId,
-                  projectId: args.projectId,
-                  accountId: args.accountId,
-                  name: args.name,
-                  prompt: args.prompt,
-                  cronExpression: args.cronExpression,
-                  timezone: args.timezone,
-                  nextRunMs: args.nextRunMs,
-                },
-              ],
-            }),
-            signal: controller.signal,
-          });
+          ],
+        },
+        timeoutMs: ROUTINE_DISPATCH_TIMEOUT_MS,
+      });
 
-          if (!response.ok) {
-            const retryable =
-              response.status === 408 ||
-              response.status === 429 ||
-              response.status >= 500;
-            return {
-              ok: false as const,
-              retryable,
-              error: `tick_http_${response.status}`,
-              httpStatus: response.status,
-            };
-          }
-
-          const payload = (await response.json().catch(() => null)) as Record<
-            string,
-            unknown
-          > | null;
-          const failedList =
-            payload !== null && Array.isArray(payload["failed"])
-              ? (payload["failed"] as Array<Record<string, unknown>>)
-              : [];
-          const dispatchedCount =
-            payload !== null &&
-            typeof payload["dispatched"] === "number" &&
-            Number.isFinite(payload["dispatched"])
-              ? payload["dispatched"]
-              : 1;
-
-          if (dispatchedCount <= 0 || failedList.length > 0) {
-            const rawErr =
-              failedList.length > 0 &&
-              typeof failedList[0]?.["error"] === "string" &&
-              failedList[0]["error"].trim().length > 0
-                ? failedList[0]["error"].trim()
-                : "tick_dispatch_failed";
-            return {
-              ok: false as const,
-              retryable: true,
-              error: scrubSecretFromMessage(rawErr, secret).slice(0, 240),
-              httpStatus: response.status,
-            };
-          }
-
-          const resultsList =
-            payload !== null && Array.isArray(payload["results"])
-              ? (payload["results"] as Array<Record<string, unknown>>)
-              : [];
-          const conversationId =
-            resultsList.length > 0 &&
-            typeof resultsList[0]?.["conversationId"] === "string" &&
-            resultsList[0]["conversationId"].trim().length > 0
-              ? resultsList[0]["conversationId"].trim()
-              : payload !== null &&
-                  typeof payload["conversationId"] === "string" &&
-                  payload["conversationId"].trim().length > 0
-                ? payload["conversationId"].trim()
-                : undefined;
-
-          return {
-            ok: true as const,
-            httpStatus: response.status,
-            ...(conversationId !== undefined ? { conversationId } : {}),
-          };
-        } catch (err) {
-          const isTimeout =
-            err instanceof Error && err.name === "AbortError";
+      const fetchResult = (() => {
+        if (!response.transported) {
           return {
             ok: false as const,
             retryable: true,
-            error: isTimeout ? "tick_timeout" : "tick_network_error",
+            error: response.timedOut ? "tick_timeout" : "tick_network_error",
           };
-        } finally {
-          clearTimeout(timer);
         }
-      });
+        if (!response.ok) {
+          const retryable =
+            response.status === 408 ||
+            response.status === 429 ||
+            response.status >= 500;
+          return {
+            ok: false as const,
+            retryable,
+            error: `tick_http_${response.status}`,
+            httpStatus: response.status,
+          };
+        }
+
+        let payload: Record<string, unknown> | null = null;
+        try {
+          payload = JSON.parse(response.text) as Record<string, unknown>;
+        } catch {
+          payload = null;
+        }
+        const failedList =
+          payload !== null && Array.isArray(payload["failed"])
+            ? (payload["failed"] as Array<Record<string, unknown>>)
+            : [];
+        const dispatchedCount =
+          payload !== null &&
+          typeof payload["dispatched"] === "number" &&
+          Number.isFinite(payload["dispatched"])
+            ? payload["dispatched"]
+            : 1;
+
+        if (dispatchedCount <= 0 || failedList.length > 0) {
+          const rawErr =
+            failedList.length > 0 &&
+            typeof failedList[0]?.["error"] === "string" &&
+            failedList[0]["error"].trim().length > 0
+              ? failedList[0]["error"].trim()
+              : "tick_dispatch_failed";
+          return {
+            ok: false as const,
+            retryable: true,
+            error: scrubSecretFromMessage(rawErr, secret).slice(0, 240),
+            httpStatus: response.status,
+          };
+        }
+
+        const resultsList =
+          payload !== null && Array.isArray(payload["results"])
+            ? (payload["results"] as Array<Record<string, unknown>>)
+            : [];
+        const conversationId =
+          resultsList.length > 0 &&
+          typeof resultsList[0]?.["conversationId"] === "string" &&
+          resultsList[0]["conversationId"].trim().length > 0
+            ? resultsList[0]["conversationId"].trim()
+            : payload !== null &&
+                typeof payload["conversationId"] === "string" &&
+                payload["conversationId"].trim().length > 0
+              ? payload["conversationId"].trim()
+              : undefined;
+
+        return {
+          ok: true as const,
+          httpStatus: response.status,
+          ...(conversationId !== undefined ? { conversationId } : {}),
+        };
+      })();
 
       if (!fetchResult.ok) {
         yield* runMutation(
@@ -3422,69 +3415,64 @@ const dispatchMergeQueueTickInternal = FunctionImpl.make(
       ).replace(/\/+$/, "");
       const endpoint = `${baseUrl}/api/internal/projects/merge-queue/tick`;
 
-      const fetchResult = yield* Effect.promise(async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(
-          () => controller.abort(),
-          MERGE_QUEUE_TICK_TIMEOUT_MS,
-        );
-        try {
-          const response = await fetch(endpoint, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "x-oa-convex-secret": secret,
-            },
-            body: JSON.stringify({
-              projects: projects.map((p) => ({
-                projectId: p.projectId,
-                accountId: p.accountId,
-              })),
-            }),
-            signal: controller.signal,
-          });
-          if (!response.ok) {
-            return {
-              ok: false as const,
-              mergedCount: 0,
-              dispatchedProjects: 0,
-              reason: `merge_queue_tick_http_${response.status}`,
-            };
-          }
-          const payload = (await response.json().catch(() => null)) as Record<
-            string,
-            unknown
-          > | null;
-          const mergedCount =
-            payload !== null &&
-            typeof payload["mergedCount"] === "number" &&
-            Number.isFinite(payload["mergedCount"])
-              ? payload["mergedCount"]
-              : 0;
-          const processedCount =
-            payload !== null &&
-            typeof payload["processedProjects"] === "number" &&
-            Number.isFinite(payload["processedProjects"])
-              ? payload["processedProjects"]
-              : projects.length;
-          return {
-            ok: true as const,
-            mergedCount,
-            dispatchedProjects: processedCount,
-          };
-        } catch (err) {
-          const isTimeout =
-            err instanceof Error && err.name === "AbortError";
+      const response = yield* confectPostJsonEffect({
+        url: endpoint,
+        headers: {
+          "content-type": "application/json",
+          "x-oa-convex-secret": secret,
+        },
+        body: {
+          projects: projects.map((p) => ({
+            projectId: p.projectId,
+            accountId: p.accountId,
+          })),
+        },
+        timeoutMs: MERGE_QUEUE_TICK_TIMEOUT_MS,
+      });
+
+      const fetchResult = (() => {
+        if (!response.transported) {
           return {
             ok: false as const,
             mergedCount: 0,
             dispatchedProjects: 0,
-            reason: isTimeout ? "merge_queue_tick_timeout" : "merge_queue_tick_network_error",
+            reason: response.timedOut
+              ? "merge_queue_tick_timeout"
+              : "merge_queue_tick_network_error",
           };
-        } finally {
-          clearTimeout(timer);
         }
-      });
+        if (!response.ok) {
+          return {
+            ok: false as const,
+            mergedCount: 0,
+            dispatchedProjects: 0,
+            reason: `merge_queue_tick_http_${response.status}`,
+          };
+        }
+        let payload: Record<string, unknown> | null = null;
+        try {
+          payload = JSON.parse(response.text) as Record<string, unknown>;
+        } catch {
+          payload = null;
+        }
+        const mergedCount =
+          payload !== null &&
+          typeof payload["mergedCount"] === "number" &&
+          Number.isFinite(payload["mergedCount"])
+            ? payload["mergedCount"]
+            : 0;
+        const processedCount =
+          payload !== null &&
+          typeof payload["processedProjects"] === "number" &&
+          Number.isFinite(payload["processedProjects"])
+            ? payload["processedProjects"]
+            : projects.length;
+        return {
+          ok: true as const,
+          mergedCount,
+          dispatchedProjects: processedCount,
+        };
+      })();
 
       if (!fetchResult.ok) {
         return {

@@ -1,5 +1,5 @@
 // Firm reason: 6 (Short-lived 6-digit / QR pairing store backed by Effect Ref + Clock + Context.Service #14351 #14510).
-import { Clock, Context, Effect, Layer, Ref } from "effect"
+import { Clock, Context, Effect, Layer } from "effect"
 import crypto from "node:crypto"
 
 export const PAIRING_TTL_MS = 5 * 60 * 1_000
@@ -86,38 +86,18 @@ export const buildPairingQrPayload = (opts: {
   return `openagents://pair?${params.toString()}`
 }
 
-interface PairingStoreState {
-  readonly byCode: Map<string, DesktopPairingRecord>
-  readonly byPollToken: Map<string, DesktopPairingRecord>
-}
-
 export class DesktopPairingStore {
-  private readonly stateRef: Ref.Ref<PairingStoreState>
+  private readonly byCode: Map<string, DesktopPairingRecord>
+  private readonly byPollToken: Map<string, DesktopPairingRecord>
 
-  constructor(stateRef?: Ref.Ref<PairingStoreState>) {
-    this.stateRef =
-      stateRef ??
-      Ref.makeUnsafe<PairingStoreState>({
-        byCode: new Map(),
-        byPollToken: new Map()
-      })
+  constructor() {
+    this.byCode = new Map()
+    this.byPollToken = new Map()
   }
 
-  static readonly make: Effect.Effect<DesktopPairingStore> = Effect.map(
-    Ref.make<PairingStoreState>({
-      byCode: new Map(),
-      byPollToken: new Map()
-    }),
-    (stateRef) => new DesktopPairingStore(stateRef)
+  static readonly make: Effect.Effect<DesktopPairingStore> = Effect.sync(
+    () => new DesktopPairingStore()
   )
-
-  private get byCode(): Map<string, DesktopPairingRecord> {
-    return Ref.getUnsafe(this.stateRef).byCode
-  }
-
-  private get byPollToken(): Map<string, DesktopPairingRecord> {
-    return Ref.getUnsafe(this.stateRef).byPollToken
-  }
 
   private pruneExpired(nowMs: number): void {
     for (const [code, rec] of this.byCode) {

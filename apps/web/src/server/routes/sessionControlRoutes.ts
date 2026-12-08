@@ -2,7 +2,7 @@
  * Session Execution Control (`/api/sessions/:id/*`) and Fleet Session Control (`/api/v1/control/sessions*`) HTTP routes.
  */
 import { Duration, Effect, Layer, Schedule, Stream } from "effect"
-import { HttpRouter, HttpServerResponse } from "effect/http"
+import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   ApproveRequest,
   StartTurnRequest,
@@ -520,8 +520,13 @@ export const SessionControlRoutes = HttpRouter.addAll(
 
       declareRoute(
         ROUTE_SESSION_TURN,
-        (req) =>
-          Effect.gen(function*() {
+        Effect.fn("SessionControlRoutes.startTurn")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<
+          HttpServerResponse.HttpServerResponse,
+          unknown,
+          HttpRouter.RouteContext
+        > {
             const principal = yield* authenticate(req)
             const id = yield* readSessionId
             const idemKey = readIdempotencyKey(req)
@@ -685,13 +690,18 @@ export const SessionControlRoutes = HttpRouter.addAll(
             })
             if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, snap)
             return yield* jsonResponse(snap, 202)
-          }).pipe(Effect.catch(mapAnyError))
+          }, Effect.catch(mapAnyError))
       ),
 
       declareRoute(
         ROUTE_SESSION_APPROVE,
-        (req) =>
-          Effect.gen(function*() {
+        Effect.fn("SessionControlRoutes.approve")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<
+          HttpServerResponse.HttpServerResponse,
+          unknown,
+          HttpRouter.RouteContext
+        > {
             const principal = yield* authenticate(req)
             const id = yield* readSessionId
             const idemKey = readIdempotencyKey(req)
@@ -711,13 +721,18 @@ export const SessionControlRoutes = HttpRouter.addAll(
             })
             if (cacheKey) storeCachedIdempotentResponse(cacheKey, 200, snap)
             return yield* jsonResponse(snap)
-          }).pipe(Effect.catch(mapAnyError))
+          }, Effect.catch(mapAnyError))
       ),
 
       declareRoute(
         ROUTE_SESSION_STEER,
-        (req) =>
-          Effect.gen(function*() {
+        Effect.fn("SessionControlRoutes.steer")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<
+          HttpServerResponse.HttpServerResponse,
+          unknown,
+          HttpRouter.RouteContext
+        > {
             const principal = yield* authenticate(req)
             const id = yield* readSessionId
             const idemKey = readIdempotencyKey(req)
@@ -739,13 +754,18 @@ export const SessionControlRoutes = HttpRouter.addAll(
             })
             if (cacheKey) storeCachedIdempotentResponse(cacheKey, 200, snap)
             return yield* jsonResponse(snap)
-          }).pipe(Effect.catch(mapAnyError))
+          }, Effect.catch(mapAnyError))
       ),
 
       declareRoute(
         ROUTE_SESSION_STOP,
-        (req) =>
-          Effect.gen(function*() {
+        Effect.fn("SessionControlRoutes.stop")(function*(
+          req: HttpServerRequest.HttpServerRequest
+        ): Effect.fn.Return<
+          HttpServerResponse.HttpServerResponse,
+          unknown,
+          HttpRouter.RouteContext
+        > {
             const principal = yield* authenticate(req)
             const id = yield* readSessionId
             const payload = yield* decodeJsonBody(StopRequest, req).pipe(
@@ -756,7 +776,7 @@ export const SessionControlRoutes = HttpRouter.addAll(
               accountKind: principal.kind
             })
             return yield* jsonResponse(snap)
-          }).pipe(Effect.catch(mapAnyError))
+          }, Effect.catch(mapAnyError))
       )
     ]
   })

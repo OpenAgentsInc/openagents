@@ -1,8 +1,9 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Context, Data, Effect, Layer, Option, Redacted } from "effect"
+import { Context, Data, Deferred, Duration, Effect, Fiber, Layer, Option, Redacted } from "effect"
 import { buildChildProcessEnv, loadGoalVerifierEnvConfig } from "./ServerEnvConfig.ts"
+import { serverFetchCompat } from "./http/effectHttp.ts"
 import {
   buildFreshVerifierInput,
   clampMaxIterations,
@@ -113,86 +114,93 @@ const spawnCaptured = (
     readonly env?: NodeJS.ProcessEnv | undefined
   }
 ): Effect.Effect<CommandExecutionResult> =>
-  Effect.promise(
-    () =>
-      new Promise<CommandExecutionResult>((resolve) => {
-        const startedAt = Date.now()
-        let stdout = ""
-        let stderr = ""
-        let timedOut = false
-        let settled = false
+  Effect.gen(function*() {
+    const startedAt = Date.now()
+    const timeoutMs = Math.max(250, opts.timeoutMs)
+    let stdout = ""
+    let stderr = ""
+    let timedOut = false
 
-        let child: ReturnType<typeof spawn>
-        try {
-          child = spawn(bin, [...args], {
-            cwd: opts.cwd,
-            stdio: ["ignore", "pipe", "pipe"],
-            ...(opts.env !== undefined ? { env: opts.env } : {})
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(bin, [...args], {
+        cwd: opts.cwd,
+        stdio: ["ignore", "pipe", "pipe"],
+        ...(opts.env !== undefined ? { env: opts.env } : {})
+      })
+    } catch (err) {
+      return {
+        exitCode: 127,
+        timedOut: false,
+        stdout: "",
+        stderr: err instanceof Error ? err.message : String(err),
+        durationMs: Date.now() - startedAt
+      }
+    }
+
+    const appendCapped = (cur: string, chunk: Buffer): string => {
+      const text = chunk.toString("utf8")
+      const combined = cur + text
+      if (combined.length <= MAX_CAPTURED_PROCESS_BYTES) return combined
+      return combined.slice(combined.length - MAX_CAPTURED_PROCESS_BYTES)
+    }
+
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout = appendCapped(stdout, chunk)
+    })
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr = appendCapped(stderr, chunk)
+    })
+
+    const exitDeferred = yield* Deferred.make<number | null>()
+    const ctxServices = yield* Effect.context<never>()
+    const runFork = Effect.runForkWith(ctxServices)
+
+    child.once("error", (err) => {
+      stderr = stderr ? `${stderr}\n${err.message}` : err.message
+      runFork(Deferred.succeed(exitDeferred, 127))
+    })
+    child.once("close", (code) => {
+      runFork(Deferred.succeed(exitDeferred, code))
+    })
+
+    const killWatcher = yield* Effect.forkChild(
+      Effect.sleep(Duration.millis(timeoutMs)).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            timedOut = true
+            try {
+              child.kill("SIGTERM")
+            } catch {
+              // ignore
+            }
           })
-        } catch (err) {
-          resolve({
-            exitCode: 127,
-            timedOut: false,
-            stdout: "",
-            stderr: err instanceof Error ? err.message : String(err),
-            durationMs: Date.now() - startedAt
-          })
-          return
-        }
-
-        const appendCapped = (cur: string, chunk: Buffer): string => {
-          const text = chunk.toString("utf8")
-          const combined = cur + text
-          if (combined.length <= MAX_CAPTURED_PROCESS_BYTES) return combined
-          return combined.slice(combined.length - MAX_CAPTURED_PROCESS_BYTES)
-        }
-
-        child.stdout?.on("data", (chunk: Buffer) => {
-          stdout = appendCapped(stdout, chunk)
-        })
-        child.stderr?.on("data", (chunk: Buffer) => {
-          stderr = appendCapped(stderr, chunk)
-        })
-
-        const finish = (exitCode: number | null) => {
-          if (settled) return
-          settled = true
-          clearTimeout(timer)
-          resolve({
-            exitCode,
-            timedOut,
-            stdout,
-            stderr,
-            durationMs: Math.max(0, Date.now() - startedAt)
-          })
-        }
-
-        const timer = setTimeout(() => {
-          timedOut = true
-          try {
-            child.kill("SIGTERM")
-          } catch {
-            // ignore
-          }
-          setTimeout(() => {
+        ),
+        Effect.andThen(Effect.sleep(Duration.millis(1_500))),
+        Effect.andThen(
+          Effect.sync(() => {
             try {
               child.kill("SIGKILL")
             } catch {
               // ignore
             }
-          }, 1500).unref?.()
-        }, Math.max(250, opts.timeoutMs))
-        timer.unref?.()
+          })
+        )
+      )
+    )
 
-        child.once("error", (err) => {
-          stderr = stderr ? `${stderr}\n${err.message}` : err.message
-          finish(127)
-        })
-        child.once("close", (code) => {
-          finish(code)
-        })
-      })
-  )
+    const exitCode = yield* Deferred.await(exitDeferred).pipe(
+      Effect.ensuring(Fiber.interrupt(killWatcher))
+    )
+
+    return {
+      exitCode,
+      timedOut,
+      stdout,
+      stderr,
+      durationMs: Math.max(0, Date.now() - startedAt)
+    }
+  })
 
 export const defaultCommandRunner: CommandRunner = (opts) =>
   spawnCaptured("/bin/sh", ["-c", opts.command], {
@@ -245,71 +253,72 @@ export const makeLiveStageBRunner = (
     .trim()
     .replace(/\/+$/, "")
   const timeoutMs = config?.timeoutMs ?? DEFAULT_VERIFIER_TIMEOUT_MS
-  const fetchFn = config?.fetchImpl ?? fetch
+  const fetchFn = config?.fetchImpl ?? serverFetchCompat
 
   return ({ freshInput }) =>
     Effect.tryPromise({
-      try: async (): Promise<StageBVerifierRunnerOutput> => {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), timeoutMs)
-        try {
-          const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`
-          // Strictly read-only: ZERO tool declarations are provided to the verifier model,
-          // and ONLY freshInput.systemPrompt + freshInput.userPrompt (zero worker CoT/history)
-          // are transmitted.
-          const res = await fetchFn(url, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              "x-goog-api-key": apiKey
+      try: async (signal): Promise<StageBVerifierRunnerOutput> => {
+        const url = `${baseUrl}/models/${encodeURIComponent(model)}:generateContent`
+        // Strictly read-only: ZERO tool declarations are provided to the verifier model,
+        // and ONLY freshInput.systemPrompt + freshInput.userPrompt (zero worker CoT/history)
+        // are transmitted.
+        const res = await fetchFn(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-goog-api-key": apiKey
+          },
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: freshInput.systemPrompt }]
             },
-            body: JSON.stringify({
-              systemInstruction: {
-                parts: [{ text: freshInput.systemPrompt }]
-              },
-              contents: [
-                {
-                  role: "user",
-                  parts: [{ text: freshInput.userPrompt }]
-                }
-              ],
-              generationConfig: {
-                temperature: 0,
-                responseMimeType: "application/json"
+            contents: [
+              {
+                role: "user",
+                parts: [{ text: freshInput.userPrompt }]
               }
-            }),
-            signal: controller.signal
-          })
-          if (!res.ok) {
-            const body = await res.text().catch(() => "")
-            throw new Error(`Stage B verifier HTTP ${res.status}: ${body.slice(0, 240)}`)
-          }
-          const payload = (await res.json()) as {
-            readonly candidates?: ReadonlyArray<{
-              readonly content?: {
-                readonly parts?: ReadonlyArray<{ readonly text?: string | undefined }> | undefined
-              } | undefined
-            }> | undefined
-          }
-          const text =
-            payload.candidates?.[0]?.content?.parts
-              ?.map((p) => p.text ?? "")
-              .join("")
-              .trim() ?? ""
-          return {
-            rawText: text,
-            model,
-            readOnlyEnforced: true
-          }
-        } finally {
-          clearTimeout(timer)
+            ],
+            generationConfig: {
+              temperature: 0,
+              responseMimeType: "application/json"
+            }
+          }),
+          signal
+        })
+        if (!res.ok) {
+          const body = await res.text().catch(() => "")
+          throw new Error(`Stage B verifier HTTP ${res.status}: ${body.slice(0, 240)}`)
+        }
+        const payload = (await res.json()) as {
+          readonly candidates?: ReadonlyArray<{
+            readonly content?: {
+              readonly parts?: ReadonlyArray<{ readonly text?: string | undefined }> | undefined
+            } | undefined
+          }> | undefined
+        }
+        const text =
+          payload.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text ?? "")
+            .join("")
+            .trim() ?? ""
+        return {
+          rawText: text,
+          model,
+          readOnlyEnforced: true
         }
       },
       catch: (err) =>
         err instanceof GoalVerifierRunnerError
           ? err
           : new GoalVerifierRunnerError(err instanceof Error ? err.message : String(err))
-    })
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(timeoutMs)),
+      Effect.flatMap((opt) =>
+        Option.isSome(opt)
+          ? Effect.succeed(opt.value)
+          : Effect.fail(new GoalVerifierRunnerError(`Stage B verifier timed out after ${timeoutMs}ms`))
+      )
+    )
 }
 
 // ---- Stage A deterministic oracle implementations ----
