@@ -15,6 +15,7 @@ sync_usage :: () {
   print("%\n", "  sync environments [--timeout MS]                          subscribe to environments:list over WebSocket sync");
   print("%\n", "  sync query UDF_PATH [--args JSON] [--timeout MS]          one-shot reactive Convex query over WebSocket sync");
   print("%\n", "  sync watch UDF_PATH [--args JSON] [--count N] [--timeout MS]  stream live Transitions with reconnect replay");
+  print("%\n", "  sync skills [--dir .agents/skills] [--direction both|push|pull] [--dry-run]  three-way workspace skill sync");
   print("%\n", "");
 }
 
@@ -246,9 +247,10 @@ scli_run_query :: (a: [] Args, r: [] Rep, profile: string, allow_insecure: bool,
 }
 
 sync_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
+  if verb == "skills" { return arch_sync_skills_run(a, r, profile); }
   vk := scli_verb(verb);
   if vk == SCLI_VERB_NONE {
-    return fail(r, EXIT_USAGE, "sync token|status|conversations|environments|query|watch");
+    return fail(r, EXIT_USAGE, "sync token|status|conversations|environments|query|watch|skills");
   }
   allow_insecure := args_has(a, "--allow-insecure");
   timeout_ms := scli_timeout_ms(args_value(a, "--timeout", ""));

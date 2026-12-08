@@ -26,6 +26,7 @@ import {
   selectSdkCatalogSource
 } from "@openagentsinc/shared/sdk-codegen.ts"
 import { asOptionalString, asString, isRecord, parseEnvFile, parseJsonSafe } from "./env-utils.ts"
+import { runArchDescribeCommand, runSyncSkillsCommand } from "./oa-pro-arch-skills.ts"
 
 const DEFAULT_ORIGIN = "https://openagents.com"
 
@@ -458,6 +459,8 @@ const printUsage = (write: (s: string) => void) => {
       "  rpc            Invoke any registered openagents.<domain>.<verb> action uniformly (--input, --get, --preview)",
       "  docs           Read or search the OpenAgents Programmable Workspace catalog",
       "  sdk            Generate deterministic TypeScript or Python workspace clients (--lang ts|py --out <dir> [--check])",
+      "  sync           Bidirectional three-way skill sync (oa-pro sync skills [--dir .agents/skills] [--direction both|push|pull])",
+      "  arch           Introspect live tagged workspace systems & render orthogonal schematic SVGs (oa-pro arch describe [--tag <t>] [--svg <out.svg>])",
       ""
     ].join("\n")
   )
@@ -520,6 +523,36 @@ export const runCli = async (
       )
     }
     return 0
+  }
+
+  if (subcommand === "sync") {
+    return runSyncSkillsCommand({
+      parsed,
+      opts,
+      defaultCwd,
+      defaultOrigin: DEFAULT_ORIGIN,
+      httpTimeoutMs: HTTP_TIMEOUT_MS,
+      fetchImpl,
+      stdout,
+      stderr,
+      resolveProAuth,
+      mapRpcExitCode
+    })
+  }
+
+  if (subcommand === "arch") {
+    return runArchDescribeCommand({
+      parsed,
+      opts,
+      defaultCwd,
+      defaultOrigin: DEFAULT_ORIGIN,
+      httpTimeoutMs: HTTP_TIMEOUT_MS,
+      fetchImpl,
+      stdout,
+      stderr,
+      resolveProAuth,
+      mapRpcExitCode
+    })
   }
 
   if (subcommand === "sdk") {

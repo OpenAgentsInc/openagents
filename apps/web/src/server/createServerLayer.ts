@@ -184,6 +184,7 @@ import { WorkflowService } from "./workflows/WorkflowService.ts"
 import { WorkflowPersistence } from "./workflows/WorkflowStore.ts"
 import { WorkOSService } from "./WorkOSContract.ts"
 import { WorkloadGovernanceService } from "./WorkloadGovernanceService.ts"
+import { WorkspaceArchAndSkillsService } from "./WorkspaceArchAndSkillsService.ts"
 import { WorkspaceDatabaseService } from "./WorkspaceDatabaseService.ts"
 import { WorkspaceFunctionService } from "./WorkspaceFunctionService.ts"
 import { WorkspaceKnowledgeAndTelemetryService } from "./WorkspaceKnowledgeAndTelemetryService.ts"
@@ -390,6 +391,16 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceMcpConnectionService.layerFromEnv.pipe(
       Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane))
     )
+  const WorkspaceArchAndSkillsServiceLive =
+    WorkspaceArchAndSkillsService.layerFromEnv.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          ActionInvokeServiceLive,
+          WorkspaceKnowledgeAndTelemetryServiceLive,
+          WorkspaceWebsiteServiceLive
+        )
+      )
+    )
   const DogfoodSystemsServiceLive = DogfoodSystemsService.layerFromEnv.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -422,6 +433,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceKnowledgeAndTelemetryServiceLive,
     WorkspaceSessionServiceLive,
     WorkspaceMcpConnectionServiceLive,
+    WorkspaceArchAndSkillsServiceLive,
     DogfoodSystemsServiceLive,
     ActionCatalogBridgeLayer,
     SlackAgentService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),

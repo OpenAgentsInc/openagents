@@ -1,0 +1,188 @@
+// #authority Bidirectional Workspace Skill Sync, Live Architecture Introspection & Schematic Blueprint Atlas (#14530).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-arch-and-skills-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-arch-and-skills-policy.coax --changed origin/main
+#authority;
+
+SKILL_FORCE_NONE :: 0;
+SKILL_FORCE_LOCAL :: 1;
+SKILL_FORCE_REMOTE :: 2;
+
+SKILL_SYNC_NOOP :: 0;
+SKILL_SYNC_IN_SYNC :: 1;
+SKILL_SYNC_PUSH_LOCAL :: 2;
+SKILL_SYNC_PULL_REMOTE :: 3;
+SKILL_SYNC_CONFLICT :: 4;
+SKILL_SYNC_REMOTE_DELETED :: 5;
+SKILL_SYNC_LOCAL_DELETED :: 6;
+
+SKILL_MAX_FILES :: 64;
+SKILL_MAX_BYTES :: 2097152;
+
+SKILL_BUNDLE_OK :: 0;
+SKILL_BUNDLE_BAD_COUNT :: 1;
+SKILL_BUNDLE_BAD_BYTES :: 2;
+SKILL_BUNDLE_MISSING_MD :: 3;
+SKILL_BUNDLE_PATH_ESCAPE :: 4;
+SKILL_BUNDLE_SECRET_LEAK :: 5;
+
+ARCH_MAX_NODES :: 128;
+ARCH_MIN_GUTTER_PX :: 16;
+
+ARCH_ADMIT_OK :: 0;
+ARCH_ERR_BAD_NODE_COUNT :: 1;
+ARCH_ERR_PROTECTED_LEAK :: 2;
+ARCH_ERR_SECRET_LEAK :: 3;
+
+skill_slug_ok :: (slug: string) -> bool #effects(all) {
+  if slug.count < 2 || slug.count > 63 { return false; }
+  if slug[0] == '-' || slug[slug.count - 1] == '-' { return false; }
+  for i: 0..<slug.count {
+    c := slug[i];
+    ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-';
+    if !ok { return false; }
+  }
+  return true;
+}
+
+skill_sync_three_way :: (
+  has_base: bool,
+  has_local: bool,
+  has_remote: bool,
+  local_eq_remote: bool,
+  local_eq_base: bool,
+  remote_eq_base: bool,
+  force_mode: int
+) -> int #effects(all) {
+  if !has_local && !has_remote { return SKILL_SYNC_NOOP; }
+  if has_local && has_remote && local_eq_remote { return SKILL_SYNC_IN_SYNC; }
+  if force_mode == SKILL_FORCE_LOCAL && has_local { return SKILL_SYNC_PUSH_LOCAL; }
+  if force_mode == SKILL_FORCE_REMOTE && has_remote { return SKILL_SYNC_PULL_REMOTE; }
+  if has_local && !has_remote {
+    if has_base && local_eq_base { return SKILL_SYNC_REMOTE_DELETED; }
+    return SKILL_SYNC_PUSH_LOCAL;
+  }
+  if !has_local && has_remote {
+    if has_base && remote_eq_base { return SKILL_SYNC_LOCAL_DELETED; }
+    return SKILL_SYNC_PULL_REMOTE;
+  }
+  if has_base && local_eq_base && !remote_eq_base { return SKILL_SYNC_PULL_REMOTE; }
+  if has_base && !local_eq_base && remote_eq_base { return SKILL_SYNC_PUSH_LOCAL; }
+  return SKILL_SYNC_CONFLICT;
+}
+
+skill_bundle_admit :: (
+  file_count: int,
+  total_bytes: int,
+  has_skill_md: bool,
+  has_path_escape: bool,
+  has_secret_leak: bool
+) -> int #effects(all) {
+  if file_count < 1 || file_count > SKILL_MAX_FILES { return SKILL_BUNDLE_BAD_COUNT; }
+  if total_bytes < 1 || total_bytes > SKILL_MAX_BYTES { return SKILL_BUNDLE_BAD_BYTES; }
+  if !has_skill_md { return SKILL_BUNDLE_MISSING_MD; }
+  if has_path_escape { return SKILL_BUNDLE_PATH_ESCAPE; }
+  if has_secret_leak { return SKILL_BUNDLE_SECRET_LEAK; }
+  return SKILL_BUNDLE_OK;
+}
+
+arch_export_admit :: (node_count: int, has_protected_leak: bool, has_secret_leak: bool) -> int #effects(all) {
+  if node_count < 1 || node_count > ARCH_MAX_NODES { return ARCH_ERR_BAD_NODE_COUNT; }
+  if has_protected_leak { return ARCH_ERR_PROTECTED_LEAK; }
+  if has_secret_leak { return ARCH_ERR_SECRET_LEAK; }
+  return ARCH_ADMIT_OK;
+}
+
+arch_boxes_overlap :: (
+  ax: int,
+  ay: int,
+  aw: int,
+  ah: int,
+  bx: int,
+  by: int,
+  bw: int,
+  bh: int
+) -> bool #effects(all) {
+  sep_x := ax + aw + ARCH_MIN_GUTTER_PX <= bx || bx + bw + ARCH_MIN_GUTTER_PX <= ax;
+  sep_y := ay + ah + ARCH_MIN_GUTTER_PX <= by || by + bh + ARCH_MIN_GUTTER_PX <= ay;
+  return !(sep_x || sep_y);
+}
+
+#test "skill slug, three-way SHA-256 sync classification, and bundle secret/path admission" {
+  #assert skill_slug_ok("ab");
+  #assert skill_slug_ok("agent-q-9");
+  s63: [63] u8;
+  for i: 0..<63 { s63[i] = 'a'; }
+  #assert skill_slug_ok(cast(string) s63[..]);
+  s64: [64] u8;
+  for i: 0..<64 { s64[i] = 'a'; }
+  #assert !skill_slug_ok(cast(string) s64[..]);
+  #assert !skill_slug_ok("a");
+  #assert !skill_slug_ok("-ab");
+  #assert !skill_slug_ok("ab-");
+  #assert !skill_slug_ok("0-");
+  #assert !skill_slug_ok("-9");
+  #assert !skill_slug_ok("a/b");
+  #assert !skill_slug_ok("a_b");
+  #assert !skill_slug_ok("a`b");
+  #assert !skill_slug_ok("a{b");
+  #assert skill_slug_ok("0z");
+  #assert skill_slug_ok("z0");
+  #assert skill_slug_ok("9a");
+  #assert !skill_slug_ok("a:b");
+  #assert !skill_slug_ok("/a");
+  #assert !skill_slug_ok(":a");
+  #assert !skill_slug_ok("a/");
+  #assert !skill_slug_ok("a:");
+  #assert !skill_slug_ok("`a");
+  #assert !skill_slug_ok("{a");
+  #assert !skill_slug_ok("a`");
+  #assert !skill_slug_ok("a{");
+
+  #assert skill_sync_three_way(false, false, false, false, false, false, SKILL_FORCE_NONE) == SKILL_SYNC_NOOP;
+  #assert skill_sync_three_way(true, true, true, true, true, true, SKILL_FORCE_NONE) == SKILL_SYNC_IN_SYNC;
+  #assert skill_sync_three_way(false, true, false, true, false, false, SKILL_FORCE_NONE) == SKILL_SYNC_PUSH_LOCAL;
+  #assert skill_sync_three_way(false, false, true, true, false, false, SKILL_FORCE_NONE) == SKILL_SYNC_PULL_REMOTE;
+  #assert skill_sync_three_way(true, true, true, false, false, false, SKILL_FORCE_LOCAL) == SKILL_SYNC_PUSH_LOCAL;
+  #assert skill_sync_three_way(true, false, true, false, false, false, SKILL_FORCE_LOCAL) == SKILL_SYNC_PULL_REMOTE;
+  #assert skill_sync_three_way(true, true, true, false, false, false, SKILL_FORCE_REMOTE) == SKILL_SYNC_PULL_REMOTE;
+  #assert skill_sync_three_way(true, true, false, false, false, false, SKILL_FORCE_REMOTE) == SKILL_SYNC_PUSH_LOCAL;
+  #assert skill_sync_three_way(false, true, false, false, false, false, SKILL_FORCE_NONE) == SKILL_SYNC_PUSH_LOCAL;
+  #assert skill_sync_three_way(true, true, false, false, true, false, SKILL_FORCE_NONE) == SKILL_SYNC_REMOTE_DELETED;
+  #assert skill_sync_three_way(true, true, false, false, false, false, SKILL_FORCE_NONE) == SKILL_SYNC_PUSH_LOCAL;
+  #assert skill_sync_three_way(false, false, true, false, false, false, SKILL_FORCE_NONE) == SKILL_SYNC_PULL_REMOTE;
+  #assert skill_sync_three_way(true, false, true, false, false, true, SKILL_FORCE_NONE) == SKILL_SYNC_LOCAL_DELETED;
+  #assert skill_sync_three_way(true, false, true, false, false, false, SKILL_FORCE_NONE) == SKILL_SYNC_PULL_REMOTE;
+  #assert skill_sync_three_way(true, true, true, false, true, false, SKILL_FORCE_NONE) == SKILL_SYNC_PULL_REMOTE;
+  #assert skill_sync_three_way(true, true, true, false, false, true, SKILL_FORCE_NONE) == SKILL_SYNC_PUSH_LOCAL;
+  #assert skill_sync_three_way(true, true, true, false, false, false, SKILL_FORCE_NONE) == SKILL_SYNC_CONFLICT;
+  #assert skill_sync_three_way(false, true, true, false, true, false, SKILL_FORCE_NONE) == SKILL_SYNC_CONFLICT;
+  #assert skill_sync_three_way(false, true, true, false, false, true, SKILL_FORCE_NONE) == SKILL_SYNC_CONFLICT;
+
+  #assert skill_bundle_admit(1, 1, true, false, false) == SKILL_BUNDLE_OK;
+  #assert skill_bundle_admit(64, 2097152, true, false, false) == SKILL_BUNDLE_OK;
+  #assert skill_bundle_admit(0, 10, true, false, false) == SKILL_BUNDLE_BAD_COUNT;
+  #assert skill_bundle_admit(65, 10, true, false, false) == SKILL_BUNDLE_BAD_COUNT;
+  #assert skill_bundle_admit(1, 0, true, false, false) == SKILL_BUNDLE_BAD_BYTES;
+  #assert skill_bundle_admit(1, 2097153, true, false, false) == SKILL_BUNDLE_BAD_BYTES;
+  #assert skill_bundle_admit(1, 10, false, false, false) == SKILL_BUNDLE_MISSING_MD;
+  #assert skill_bundle_admit(1, 10, true, true, false) == SKILL_BUNDLE_PATH_ESCAPE;
+  #assert skill_bundle_admit(1, 10, true, false, true) == SKILL_BUNDLE_SECRET_LEAK;
+}
+
+#test "architecture export sanitization and 16px gutter orthogonal box non-overlap" {
+  #assert arch_export_admit(1, false, false) == ARCH_ADMIT_OK;
+  #assert arch_export_admit(128, false, false) == ARCH_ADMIT_OK;
+  #assert arch_export_admit(0, false, false) == ARCH_ERR_BAD_NODE_COUNT;
+  #assert arch_export_admit(129, false, false) == ARCH_ERR_BAD_NODE_COUNT;
+  #assert arch_export_admit(5, true, false) == ARCH_ERR_PROTECTED_LEAK;
+  #assert arch_export_admit(5, false, true) == ARCH_ERR_SECRET_LEAK;
+
+  #assert !arch_boxes_overlap(0, 0, 100, 60, 116, 0, 100, 60);
+  #assert arch_boxes_overlap(0, 0, 100, 60, 115, 0, 100, 60);
+  #assert !arch_boxes_overlap(116, 0, 100, 60, 0, 0, 100, 60);
+  #assert arch_boxes_overlap(115, 0, 100, 60, 0, 0, 100, 60);
+  #assert !arch_boxes_overlap(0, 0, 100, 60, 0, 76, 100, 60);
+  #assert arch_boxes_overlap(0, 0, 100, 60, 0, 75, 100, 60);
+  #assert !arch_boxes_overlap(0, 76, 100, 60, 0, 0, 100, 60);
+  #assert arch_boxes_overlap(0, 75, 100, 60, 0, 0, 100, 60);
+}

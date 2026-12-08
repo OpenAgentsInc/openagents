@@ -9780,6 +9780,344 @@ var parseEnvFile = (filePath) => {
 	} catch {}
 	return out;
 };
+var SKILL_MAX_BYTES = 2097152;
+var SECRET_TOKEN_RE = /(?:\bsk-[A-Za-z0-9_-]{16,}\b|\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bxox[baprs]-[A-Za-z0-9-]{12,}\b|\boa_collab1\.[A-Za-z0-9._-]+\b|-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|\bAKIA[0-9A-Z]{16}\b)/;
+var HOST_ABS_PATH_RE = /(?:\/Users\/[A-Za-z0-9._-]+\/|\/home\/[A-Za-z0-9._-]+\/)/;
+var isValidSkillSlug = (slug) => slug.length >= 2 && slug.length <= 63 && /^[a-z0-9][a-z0-9-]*[a-z0-9]$/.test(slug);
+var classifySkillSyncThreeWay = (params) => {
+	const base = params.baseSha256?.trim() || null;
+	const local = params.localSha256?.trim() || null;
+	const remote = params.remoteSha256?.trim() || null;
+	const force = params.forceMode ?? "none";
+	const hasBase = base !== null;
+	const hasLocal = local !== null;
+	const hasRemote = remote !== null;
+	const localEqRemote = hasLocal && hasRemote && local === remote;
+	const localEqBase = hasBase && hasLocal && local === base;
+	const remoteEqBase = hasBase && hasRemote && remote === base;
+	if (!hasLocal && !hasRemote) return "noop";
+	if (hasLocal && hasRemote && localEqRemote) return "in_sync";
+	if (force === "force_local" && hasLocal) return "push_local";
+	if (force === "force_remote" && hasRemote) return "pull_remote";
+	if (hasLocal && !hasRemote) {
+		if (hasBase && localEqBase) return "remote_deleted";
+		return "push_local";
+	}
+	if (!hasLocal && hasRemote) {
+		if (hasBase && remoteEqBase) return "local_deleted";
+		return "pull_remote";
+	}
+	if (hasBase && localEqBase && !remoteEqBase) return "pull_remote";
+	if (hasBase && !localEqBase && remoteEqBase) return "push_local";
+	return "conflict_diverged";
+};
+var computeSkillBundleSha256 = (files) => {
+	return sha256Hex(canonicalJsonStringify([...files].map((f) => ({
+		path: f.path.trim().replace(/\\/g, "/"),
+		content: f.content.replace(/\r\n/g, "\n")
+	})).sort((a, b) => a.path.localeCompare(b.path))));
+};
+var hasPathEscape = (relPath) => {
+	if (relPath.length === 0 || relPath.length > 240) return true;
+	if (relPath.startsWith("/") || relPath.startsWith("\\")) return true;
+	for (let i = 0; i < relPath.length; i += 1) {
+		const code = relPath.charCodeAt(i);
+		if (code < 32 || code === 127) return true;
+	}
+	return relPath.split(/[\\/]/).some((s) => s.length === 0 || s === "." || s === "..");
+};
+var admitSkillBundle = (files) => {
+	if (files.length < 1 || files.length > 64) return {
+		ok: false,
+		status: 400,
+		code: "invalid_bundle_count",
+		message: `Skill bundle must contain between 1 and 64 files.`
+	};
+	const encoder = new TextEncoder();
+	let totalBytes = 0;
+	let hasSkillMd = false;
+	let pathEscape = false;
+	let secretLeak = false;
+	const seenPaths = /* @__PURE__ */ new Set();
+	const normalizedFiles = [];
+	for (const raw of files) {
+		const rel = raw.path.trim().replace(/\\/g, "/");
+		if (hasPathEscape(rel) || seenPaths.has(rel)) {
+			pathEscape = true;
+			break;
+		}
+		seenPaths.add(rel);
+		if (rel === "SKILL.md") hasSkillMd = true;
+		const cleanContent = raw.content.replace(/\r\n/g, "\n");
+		totalBytes += encoder.encode(cleanContent).byteLength;
+		if (SECRET_TOKEN_RE.test(cleanContent) || HOST_ABS_PATH_RE.test(cleanContent)) secretLeak = true;
+		normalizedFiles.push({
+			path: rel,
+			content: cleanContent
+		});
+	}
+	if (pathEscape) return {
+		ok: false,
+		status: 422,
+		code: "skill_path_escape",
+		message: "Skill bundle contains disallowed relative/duplicate path segments."
+	};
+	if (totalBytes < 1 || totalBytes > 2097152) return {
+		ok: false,
+		status: 400,
+		code: "invalid_bundle_size",
+		message: `Skill bundle total size must be between 1 and ${SKILL_MAX_BYTES} bytes.`
+	};
+	if (!hasSkillMd) return {
+		ok: false,
+		status: 400,
+		code: "missing_skill_md",
+		message: "Skill bundle must include a root SKILL.md file."
+	};
+	if (secretLeak) return {
+		ok: false,
+		status: 422,
+		code: "skill_secret_detected",
+		message: "Skill bundle contains secret credentials or host-local user directory paths."
+	};
+	normalizedFiles.sort((a, b) => a.path.localeCompare(b.path));
+	return {
+		ok: true,
+		normalizedFiles,
+		bundleSha256: computeSkillBundleSha256(normalizedFiles),
+		totalBytes
+	};
+};
+// src/standalone/oa-pro-arch-skills.ts
+var buildHeadersAndOrigin = (deps) => {
+	const { parsed, opts, defaultOrigin, resolveProAuth } = deps;
+	const origin = (parsed.getOne("origin") || opts.env?.["OA_CONTROL_PLANE_ORIGIN"] || process.env["OA_CONTROL_PLANE_ORIGIN"] || defaultOrigin).trim().replace(/\/+$/, "");
+	const explicitToken = (parsed.getOne("token") ?? "").trim();
+	const headers = {
+		accept: "application/json",
+		"content-type": "application/json"
+	};
+	if (explicitToken) headers["authorization"] = `Bearer ${explicitToken}`;
+	else try {
+		Object.assign(headers, resolveProAuth(origin, opts).headers);
+	} catch {}
+	return {
+		origin,
+		headers
+	};
+};
+var runSyncSkillsCommand = async (deps) => {
+	const { parsed, defaultCwd, httpTimeoutMs, fetchImpl, stdout, stderr, mapRpcExitCode } = deps;
+	if ((parsed.positional[0] ?? "").trim() !== "skills") {
+		stderr("Usage: oa-pro sync skills [--dir .agents/skills] [--direction both|push|pull] [--dry-run] [--force-local|--force-remote]\n");
+		return 2;
+	}
+	const skillsDir = node_path.default.resolve(defaultCwd, parsed.getOne("dir") ?? ".agents/skills");
+	const direction = (parsed.getOne("direction") ?? "both").trim().toLowerCase();
+	if (direction !== "both" && direction !== "push" && direction !== "pull") {
+		stderr("oa-pro sync skills: --direction must be \"both\", \"push\", or \"pull\".\n");
+		return 2;
+	}
+	const forceMode = parsed.bools.has("force-local") ? "force_local" : parsed.bools.has("force-remote") ? "force_remote" : "none";
+	const dryRun = parsed.bools.has("dry-run");
+	const scope = parsed.getOne("scope") ?? "account";
+	const scopeId = parsed.getOne("scope-id") ?? "self";
+	const { origin, headers } = buildHeadersAndOrigin(deps);
+	const callAction = async (action, input) => {
+		const res = await fetchImpl(`${origin}/api/v1/invoke`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				action,
+				scope,
+				scope_id: scopeId,
+				input,
+				options: { version: 1 }
+			}),
+			signal: AbortSignal.timeout(httpTimeoutMs)
+		});
+		const json = await res.json();
+		return {
+			status: res.status,
+			ok: res.ok,
+			body: json
+		};
+	};
+	const manifestPath = node_path.default.join(skillsDir, ".sync-manifest.json");
+	const baseShas = {};
+	if (node_fs.default.existsSync(manifestPath)) {
+		const decoded = parseJsonSafe(node_fs.default.readFileSync(manifestPath, "utf8"));
+		if (decoded.ok && isRecord(decoded.value) && isRecord(decoded.value["skills"])) {
+			for (const [k, v] of Object.entries(decoded.value["skills"])) if (typeof v === "string") baseShas[k] = v;
+		}
+	}
+	const localBundles = /* @__PURE__ */ new Map();
+	if (node_fs.default.existsSync(skillsDir)) for (const entry of node_fs.default.readdirSync(skillsDir, { withFileTypes: true })) {
+		if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
+		const slug = entry.name;
+		if (!isValidSkillSlug(slug)) continue;
+		const slugRoot = node_path.default.join(skillsDir, slug);
+		const files = [];
+		let foundSymlink = false;
+		const walkRel = (relDir) => {
+			const absDir = relDir ? node_path.default.join(slugRoot, relDir) : slugRoot;
+			for (const sub of node_fs.default.readdirSync(absDir, { withFileTypes: true })) {
+				if (sub.name.startsWith(".")) continue;
+				if (sub.isSymbolicLink()) {
+					foundSymlink = true;
+					return;
+				}
+				const relFile = relDir ? `${relDir}/${sub.name}` : sub.name;
+				if (sub.isDirectory()) walkRel(relFile);
+				else if (sub.isFile()) files.push({
+					path: relFile,
+					content: node_fs.default.readFileSync(node_path.default.join(slugRoot, relFile), "utf8")
+				});
+			}
+		};
+		walkRel("");
+		if (foundSymlink) {
+			stderr(`oa-pro sync skills (${slug}) [skill_path_escape]: symlinks forbidden in skill bundle.\n`);
+			return 2;
+		}
+		if (files.length === 0) continue;
+		const admitted = admitSkillBundle(files);
+		if (!admitted.ok) {
+			stderr(`oa-pro sync skills (${slug}) [${admitted.code}]: ${admitted.message}\n`);
+			return 2;
+		}
+		localBundles.set(slug, {
+			sha256: admitted.bundleSha256,
+			files: admitted.normalizedFiles
+		});
+	}
+	const remResp = await callAction("openagents.skill.list_manifest", {});
+	if (!remResp.ok) {
+		stderr(`oa-pro sync skills: failed to list remote skills (${remResp.status}).\n`);
+		return mapRpcExitCode(remResp.status);
+	}
+	const remoteMap = /* @__PURE__ */ new Map();
+	const remResult = isRecord(remResp.body["result"]) ? remResp.body["result"] : {};
+	const remSkills = Array.isArray(remResult["skills"]) ? remResult["skills"] : [];
+	for (const s of remSkills) if (isRecord(s) && typeof s["slug"] === "string" && typeof s["bundle_sha256"] === "string") remoteMap.set(s["slug"], s["bundle_sha256"]);
+	const allSlugs = Array.from(/* @__PURE__ */ new Set([...localBundles.keys(), ...remoteMap.keys()])).sort();
+	const pushed = [];
+	const pulled = [];
+	const inSync = [];
+	const conflicts = [];
+	for (const slug of allSlugs) {
+		const local = localBundles.get(slug);
+		const remoteSha = remoteMap.get(slug) ?? null;
+		const decision = classifySkillSyncThreeWay({
+			baseSha256: baseShas[slug] ?? null,
+			localSha256: local?.sha256 ?? null,
+			remoteSha256: remoteSha,
+			forceMode
+		});
+		if (decision === "in_sync" || decision === "noop") {
+			if (local) baseShas[slug] = local.sha256;
+			inSync.push(slug);
+			continue;
+		}
+		if (decision === "conflict_diverged") {
+			conflicts.push(slug);
+			continue;
+		}
+		if (decision === "push_local" && local && (direction === "both" || direction === "push")) {
+			if (!dryRun) {
+				const putRes = await callAction("openagents.skill.put_bundle", {
+					slug,
+					files: local.files,
+					...remoteSha ? { expected_sha256: remoteSha } : {}
+				});
+				if (!putRes.ok) {
+					stderr(`oa-pro sync skills: push '${slug}' failed (${putRes.status}).\n`);
+					return mapRpcExitCode(putRes.status);
+				}
+				baseShas[slug] = local.sha256;
+			}
+			pushed.push(slug);
+		} else if (decision === "pull_remote" && remoteSha && (direction === "both" || direction === "pull")) {
+			if (!dryRun) {
+				const getRes = await callAction("openagents.skill.get_bundle", { slug });
+				if (!getRes.ok) {
+					stderr(`oa-pro sync skills: pull '${slug}' failed (${getRes.status}).\n`);
+					return mapRpcExitCode(getRes.status);
+				}
+				const getResult = isRecord(getRes.body["result"]) ? getRes.body["result"] : {};
+				const fetchedFiles = Array.isArray(getResult["files"]) ? getResult["files"] : [];
+				const targetDir = node_path.default.join(skillsDir, slug);
+				node_fs.default.mkdirSync(targetDir, { recursive: true });
+				for (const f of fetchedFiles) if (isRecord(f) && typeof f["path"] === "string" && typeof f["content"] === "string") {
+					const dest = node_path.default.join(targetDir, f["path"]);
+					node_fs.default.mkdirSync(node_path.default.dirname(dest), { recursive: true });
+					node_fs.default.writeFileSync(dest, f["content"], "utf8");
+				}
+				baseShas[slug] = typeof getResult["bundle_sha256"] === "string" ? getResult["bundle_sha256"] : remoteSha;
+			}
+			pulled.push(slug);
+		}
+	}
+	if (!dryRun && (pushed.length > 0 || pulled.length > 0 || inSync.length > 0)) {
+		node_fs.default.mkdirSync(skillsDir, { recursive: true });
+		node_fs.default.writeFileSync(manifestPath, JSON.stringify({
+			version: 1,
+			skills: baseShas
+		}, null, 2), "utf8");
+	}
+	const summary = {
+		ok: conflicts.length === 0,
+		dryRun,
+		pushed,
+		pulled,
+		inSync,
+		conflicts
+	};
+	stdout(`${JSON.stringify(summary, null, 2)}\n`);
+	if (conflicts.length > 0) {
+		stderr(`Three-way skill sync halted on divergent edits: ${conflicts.join(", ")}. Pass --force-local or --force-remote to resolve.\n`);
+		return 5;
+	}
+	return 0;
+};
+var runArchDescribeCommand = async (deps) => {
+	const { parsed, defaultCwd, httpTimeoutMs, fetchImpl, stdout, stderr, mapRpcExitCode } = deps;
+	if ((parsed.positional[0] ?? "").trim() !== "describe") {
+		stderr("Usage: oa-pro arch describe [--tag <tag>] [--svg <out.svg>] [--scope <s>] [--scope-id <id>]\n");
+		return 2;
+	}
+	const tag = parsed.getOne("tag");
+	const svgOut = parsed.getOne("svg");
+	const scope = parsed.getOne("scope") ?? "account";
+	const scopeId = parsed.getOne("scope-id") ?? "self";
+	const { origin, headers } = buildHeadersAndOrigin(deps);
+	const action = svgOut ? "openagents.arch.render_svg" : "openagents.arch.describe";
+	const res = await fetchImpl(`${origin}/api/v1/invoke`, {
+		method: "POST",
+		headers,
+		body: JSON.stringify({
+			action,
+			scope,
+			scope_id: scopeId,
+			input: { ...tag ? { tag } : {} },
+			options: { version: 1 }
+		}),
+		signal: AbortSignal.timeout(httpTimeoutMs)
+	});
+	const json = await res.json();
+	if (!res.ok) {
+		stderr(`oa-pro arch describe failed (${res.status}).\n`);
+		return mapRpcExitCode(res.status);
+	}
+	const resultObj = isRecord(json["result"]) ? json["result"] : {};
+	if (svgOut && typeof resultObj["svg"] === "string") {
+		const targetSvg = node_path.default.resolve(defaultCwd, svgOut);
+		node_fs.default.mkdirSync(node_path.default.dirname(targetSvg), { recursive: true });
+		node_fs.default.writeFileSync(targetSvg, resultObj["svg"], "utf8");
+	}
+	stdout(`${JSON.stringify(resultObj, null, 2)}\n`);
+	return 0;
+};
 // src/standalone/oa-pro.ts
 /**
 * OpenAgents Pro Coding-Agent CLI, Plugin Installer & Session Auto-Resume Bridge (`oa-pro`, #14383).
@@ -10106,6 +10444,8 @@ var printUsage = (write) => {
 		"  rpc            Invoke any registered openagents.<domain>.<verb> action uniformly (--input, --get, --preview)",
 		"  docs           Read or search the OpenAgents Programmable Workspace catalog",
 		"  sdk            Generate deterministic TypeScript or Python workspace clients (--lang ts|py --out <dir> [--check])",
+		"  sync           Bidirectional three-way skill sync (oa-pro sync skills [--dir .agents/skills] [--direction both|push|pull])",
+		"  arch           Introspect live tagged workspace systems & render orthogonal schematic SVGs (oa-pro arch describe [--tag <t>] [--svg <out.svg>])",
 		""
 	].join("\n"));
 };
@@ -10143,6 +10483,30 @@ var runCli = async (argv, opts = {}) => {
 		else stdout(`Installed OpenAgents Pro plugin (${rawTarget}) in ${res.targetDir} (${res.writtenFiles.length} files):\n` + res.writtenFiles.map((f) => `  - ${f}`).join("\n") + "\n");
 		return 0;
 	}
+	if (subcommand === "sync") return runSyncSkillsCommand({
+		parsed,
+		opts,
+		defaultCwd,
+		defaultOrigin: DEFAULT_ORIGIN,
+		httpTimeoutMs: HTTP_TIMEOUT_MS,
+		fetchImpl,
+		stdout,
+		stderr,
+		resolveProAuth,
+		mapRpcExitCode
+	});
+	if (subcommand === "arch") return runArchDescribeCommand({
+		parsed,
+		opts,
+		defaultCwd,
+		defaultOrigin: DEFAULT_ORIGIN,
+		httpTimeoutMs: HTTP_TIMEOUT_MS,
+		fetchImpl,
+		stdout,
+		stderr,
+		resolveProAuth,
+		mapRpcExitCode
+	});
 	if (subcommand === "sdk") {
 		if ((parsed.positional[0] ?? "").trim() !== "generate") {
 			stderr("Usage: oa-pro sdk generate --lang ts|py [--catalog <path> | --origin <url>] --out <dir> [--check]\n");

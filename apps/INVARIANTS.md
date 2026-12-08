@@ -314,6 +314,14 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   disambiguation (`--catalog` vs `--origin`), `--confine-cwd` output path traversal rejection, and
   deterministic SHA-256 + byte-equality `--check` drift exit codes (`0` fresh, `1` drift, `2` usage)
   over zero-dependency TypeScript and Python `3.11+` clients synthesized from `/api/v1/catalog/export`.
+- **Live Architecture Schematics, Blueprint Publishing & Three-Way Skill Sync (`openagents.arch.*`, `openagents.skill.*`, `openagents sync skills`, `openagents arch describe`, `#14530`).**
+  `#authority` `workspace-arch-and-skills-policy.coax` enforces content-addressed three-way skill
+  sync resolution (`in_sync | push_local | pull_remote | conflict_diverged` halting safely with exit
+  `5` until `--force-local` / `--force-remote`), bundle hygiene & secret/host-path rejection (`422`
+  `skill_secret_detected` / `skill_path_escape`), automatic `/workspace/skills/<slug>/SKILL.md`
+  indexing into `openagents.kb.search`, byte-deterministic Darklit orthogonal schematic SVGs with
+  `>= 16px` node box gutters, and leak-gated `/sites/<atlas>/ext/<system>` blueprint publishing with
+  `"Copy prompt for OpenAgents"` starter specs (`422 protected_leak_detected` / `public_leak_detected`).
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/sdk-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
@@ -321,5 +329,5 @@ Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/
 `runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax`,
 `runtime/cloud/workspace-website-policy.coax`, `runtime/cloud/workspace-knowledge-telemetry-policy.coax`,
 `runtime/cloud/dogfood-refinery-policy.coax`, `runtime/cloud/workspace-session-policy.coax`,
-`runtime/cloud/workspace-mcp-proxy-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts`.
+`runtime/cloud/workspace-mcp-proxy-policy.coax`, `runtime/cloud/workspace-arch-and-skills-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts src/tests/WorkspaceArchAndSkillsFoundation.test.ts`.

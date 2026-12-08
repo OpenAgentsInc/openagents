@@ -1,0 +1,96 @@
+// openagents arch & sync skills: Live workspace architecture introspection,
+// deterministic Darklit schematic SVG export, and three-way skill sync (#14530).
+
+arch_usage :: () {
+  print("%\n", "Architecture Atlas (live tagged system introspection & schematic SVG):");
+  print("%\n", "  arch describe [--tag TAG] [--svg OUT.svg] [--scope S] [--scope-id ID] [--origin URL] [--token T]");
+  print("%\n", "");
+}
+
+arch_sync_skills_run :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  oapro_buf: [1400] u8;
+  oapro_path := sdk_find_oa_pro(oapro_buf[..]);
+  ob: [512] u8;
+  origin := rpc_resolve_origin(a, profile, ob[..]);
+  if origin.count == 0 {
+    return fail(r, RPC_EXIT_USAGE, "missing --origin or OA_CONTROL_PLANE_ORIGIN");
+  }
+  if oapro_path.count > 0 {
+    argv: [20] string;
+    an := 0;
+    argv[an] = "node"; an += 1;
+    argv[an] = oapro_path; an += 1;
+    argv[an] = "sync"; an += 1;
+    argv[an] = "skills"; an += 1;
+    argv[an] = "--origin"; an += 1;
+    argv[an] = origin; an += 1;
+    dir_v := args_value(a, "--dir", "");
+    if dir_v.count > 0 { argv[an] = "--dir"; an += 1; argv[an] = dir_v; an += 1; }
+    dir_mode := args_value(a, "--direction", "");
+    if dir_mode.count > 0 { argv[an] = "--direction"; an += 1; argv[an] = dir_mode; an += 1; }
+    sc := args_value(a, "--scope", "");
+    if sc.count > 0 { argv[an] = "--scope"; an += 1; argv[an] = sc; an += 1; }
+    sid := args_value(a, "--scope-id", "");
+    if sid.count > 0 { argv[an] = "--scope-id"; an += 1; argv[an] = sid; an += 1; }
+    tb: [512] u8;
+    bearer := rpc_resolve_bearer(a, profile, tb[..]);
+    if bearer.count > 0 { argv[an] = "--token"; an += 1; argv[an] = bearer; an += 1; }
+    if args_has(a, "--dry-run") { argv[an] = "--dry-run"; an += 1; }
+    if args_has(a, "--force-local") { argv[an] = "--force-local"; an += 1; }
+    if args_has(a, "--force-remote") { argv[an] = "--force-remote"; an += 1; }
+
+    pout: [32768] u8; perr: [8192] u8;
+    got := proc_run(argv[0..<an], 60000, pout[..], perr[..]);
+    if got.out_n > 0 { print("%", cast(string) pout[0..<got.out_n]); }
+    if got.err_n > 0 { tool_err(cast(string) perr[0..<got.err_n]); }
+    if got.started != 0 || got.timed_out { return fail(r, EXIT_FAIL, "sync skills failed"); }
+    return got.status;
+  }
+  return rpc_exec_call(a, r, profile, "openagents.skill.list_manifest", "{}", false);
+}
+
+arch_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
+  if verb != "describe" {
+    return fail(r, RPC_EXIT_USAGE, "arch describe [--tag TAG] [--svg OUT.svg]");
+  }
+  tag := args_value(a, "--tag", "");
+  svg_out := args_value(a, "--svg", "");
+
+  oapro_buf: [1400] u8;
+  oapro_path := sdk_find_oa_pro(oapro_buf[..]);
+  ob: [512] u8;
+  origin := rpc_resolve_origin(a, profile, ob[..]);
+  if oapro_path.count > 0 && origin.count > 0 {
+    argv: [18] string;
+    an := 0;
+    argv[an] = "node"; an += 1;
+    argv[an] = oapro_path; an += 1;
+    argv[an] = "arch"; an += 1;
+    argv[an] = "describe"; an += 1;
+    argv[an] = "--origin"; an += 1;
+    argv[an] = origin; an += 1;
+    if tag.count > 0 { argv[an] = "--tag"; an += 1; argv[an] = tag; an += 1; }
+    if svg_out.count > 0 { argv[an] = "--svg"; an += 1; argv[an] = svg_out; an += 1; }
+    sc := args_value(a, "--scope", "");
+    if sc.count > 0 { argv[an] = "--scope"; an += 1; argv[an] = sc; an += 1; }
+    sid := args_value(a, "--scope-id", "");
+    if sid.count > 0 { argv[an] = "--scope-id"; an += 1; argv[an] = sid; an += 1; }
+    tb: [512] u8;
+    bearer := rpc_resolve_bearer(a, profile, tb[..]);
+    if bearer.count > 0 { argv[an] = "--token"; an += 1; argv[an] = bearer; an += 1; }
+
+    pout: [65536] u8; perr: [8192] u8;
+    got := proc_run(argv[0..<an], 60000, pout[..], perr[..]);
+    if got.out_n > 0 { print("%", cast(string) pout[0..<got.out_n]); }
+    if got.err_n > 0 { tool_err(cast(string) perr[0..<got.err_n]); }
+    if got.started != 0 || got.timed_out { return fail(r, EXIT_FAIL, "arch describe failed"); }
+    return got.status;
+  }
+
+  ib: [1024] u8; o: [1] Jo; jo_start(o[..], ib[..]);
+  jo_obj(o[..]);
+  if tag.count > 0 { jo_key(o[..], "tag"); jo_str(o[..], tag); }
+  jo_end(o[..]);
+  action := ifx svg_out.count > 0 then "openagents.arch.render_svg" else "openagents.arch.describe";
+  return rpc_exec_call(a, r, profile, action, jo_text(o[..]), false);
+}
