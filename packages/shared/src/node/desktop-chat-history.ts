@@ -1,7 +1,52 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { ByteSize, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect"
 import { recordNonFatalError } from "../error-format.ts"
+import { NodePersistenceLayer } from "./effect-filesystem.ts"
+
+const toSyncFsError = (method: string, pathOrDescriptor: string, cause: unknown): PlatformError.PlatformError =>
+  PlatformError.systemError({
+    _tag: (cause as { readonly code?: string } | null)?.code === "ENOENT" ? "NotFound" : "Unknown",
+    module: "FileSystem",
+    method,
+    pathOrDescriptor,
+    description: cause instanceof Error ? cause.message : String(cause),
+    cause
+  })
+
+const syncStatOrNull = (p: string): fs.Stats | null => {
+  try { return fs.statSync(p) } catch { return null }
+}
+const syncReadBytes = (p: string): Buffer => fs.readFileSync(p)
+
+const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
+  exists: (p) => Effect.sync(() => syncStatOrNull(p) !== null),
+  realPath: (p) => Effect.try({ try: () => fs.realpathSync(p), catch: (c) => toSyncFsError("realPath", p, c) }),
+  stat: (p) =>
+    Effect.suspend(() => {
+      const st = syncStatOrNull(p)
+      if (!st) return Effect.fail(toSyncFsError("stat", p, new Error(`ENOENT: ${p}`)))
+      const type: FileSystem.File.Type = st.isDirectory() ? "Directory" : st.isSymbolicLink() ? "SymbolicLink" : "File"
+      return Effect.succeed({
+        type, mtime: Option.some(new Date(st.mtimeMs)), atime: Option.some(new Date(st.atimeMs)),
+        birthtime: Option.some(new Date(st.birthtimeMs)), dev: 0n, ino: Option.none(), mode: st.mode,
+        nlink: Option.some(BigInt(st.nlink)), uid: Option.none(), gid: Option.none(), rdev: Option.none(),
+        size: ByteSize.bytes(st.size), blksize: Option.none(), blocks: Option.none()
+      })
+    }),
+  readDirectory: (p) => Effect.try({ try: () => fs.readdirSync(p), catch: (c) => toSyncFsError("readDirectory", p, c) }),
+  readFile: (p) => Effect.try({ try: () => new Uint8Array(syncReadBytes(p)), catch: (c) => toSyncFsError("readFile", p, c) }),
+  readFileString: (p) => Effect.try({ try: () => syncReadBytes(p).toString("utf8"), catch: (c) => toSyncFsError("readFileString", p, c) })
+})
+
+const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
+  Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
+  Path.layer
+)
+
+const infoMtimeMs = (info: FileSystem.File.Info): number =>
+  Option.isSome(info.mtime) ? info.mtime.value.getTime() : 0
 
 /**
  * Safe, opt-in, read-only local Desktop Chat History reader for OpenAgents
@@ -258,42 +303,44 @@ const parseTimestampMs = (raw: unknown): number | undefined => {
   return undefined
 }
 
-const resolveContainedPath = (baseDir: string, ...segments: ReadonlyArray<string>): string | null => {
-  try {
-    const baseReal = fs.realpathSync(path.resolve(baseDir))
-    const candidate = path.resolve(baseReal, ...segments)
-    if (candidate !== baseReal && !candidate.startsWith(`${baseReal}${path.sep}`)) {
+const resolveContainedPathEffect = (
+  baseDir: string,
+  ...segments: ReadonlyArray<string>
+): Effect.Effect<string | null, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const baseRealOpt = yield* fileSys.realPath(pathSvc.resolve(baseDir)).pipe(Effect.option)
+    if (Option.isNone(baseRealOpt)) return null
+    const baseReal = baseRealOpt.value
+    const candidate = pathSvc.resolve(baseReal, ...segments)
+    if (candidate !== baseReal && !candidate.startsWith(`${baseReal}${pathSvc.sep}`)) {
       return null
     }
-    const targetReal = fs.realpathSync(candidate)
-    if (targetReal !== baseReal && !targetReal.startsWith(`${baseReal}${path.sep}`)) {
+    const targetRealOpt = yield* fileSys.realPath(candidate).pipe(Effect.option)
+    if (Option.isNone(targetRealOpt)) return null
+    const targetReal = targetRealOpt.value
+    if (targetReal !== baseReal && !targetReal.startsWith(`${baseReal}${pathSvc.sep}`)) {
       return null
     }
     return targetReal
-  } catch {
-    return null
-  }
-}
+  })
 
-const readBoundedBuffer = (filePath: string, maxBytes: number): Buffer | null => {
-  try {
-    const stat = fs.statSync(filePath)
-    if (!stat.isFile() || stat.size <= 0) return null
-    if (stat.size <= maxBytes) {
-      return fs.readFileSync(filePath)
-    }
-    const fd = fs.openSync(filePath, "r")
-    try {
-      const buf = Buffer.allocUnsafe(maxBytes)
-      const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0)
-      return buf.subarray(0, bytesRead)
-    } finally {
-      fs.closeSync(fd)
-    }
-  } catch {
-    return null
-  }
-}
+const readBoundedBufferEffect = (
+  filePath: string,
+  maxBytes: number
+): Effect.Effect<Buffer | null, never, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const statOpt = yield* fileSys.stat(filePath).pipe(Effect.option)
+    if (Option.isNone(statOpt)) return null
+    const stat = statOpt.value
+    if (stat.type !== "File" || Number(stat.size) <= 0) return null
+    const bytesOpt = yield* fileSys.readFile(filePath).pipe(Effect.option)
+    if (Option.isNone(bytesOpt)) return null
+    const bytes = bytesOpt.value
+    return Buffer.from(bytes.byteLength <= maxBytes ? bytes : bytes.subarray(0, maxBytes))
+  })
 
 const extractTextFromContentField = (raw: unknown): string => {
   if (typeof raw === "string") return raw.trim()
@@ -379,27 +426,31 @@ export const parseAntigravityTranscriptJsonl = (raw: string): ReadonlyArray<Desk
   return messages
 }
 
-const readAntigravityArtifacts = (brainDirReal: string): ReadonlyArray<DesktopChatArtifactSummary> => {
-  const artifacts: Array<DesktopChatArtifactSummary> = []
-  let entries: Array<fs.Dirent>
-  try {
-    entries = fs.readdirSync(brainDirReal, { withFileTypes: true })
-  } catch {
-    return artifacts
-  }
+const readAntigravityArtifactsEffect = (
+  brainDirReal: string
+): Effect.Effect<ReadonlyArray<DesktopChatArtifactSummary>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const artifacts: Array<DesktopChatArtifactSummary> = []
+    const namesOpt = yield* fileSys.readDirectory(brainDirReal).pipe(Effect.option)
+    if (Option.isNone(namesOpt)) return artifacts
 
-  for (const entry of entries) {
-    if (!entry.isFile() || entry.name.startsWith(".") || !entry.name.endsWith(".md")) continue
-    const realFile = resolveContainedPath(brainDirReal, entry.name)
-    if (!realFile) continue
-    try {
-      const stat = fs.statSync(realFile)
-      if (!stat.isFile() || stat.size <= 0) continue
-      const buf = readBoundedBuffer(realFile, 16 * 1024)
+    for (const name of namesOpt.value) {
+      if (name.startsWith(".") || !name.endsWith(".md")) continue
+      const realFile = yield* resolveContainedPathEffect(brainDirReal, name)
+      if (!realFile) continue
+      const statOpt = yield* fileSys.stat(realFile).pipe(
+        Effect.tapError((err) => Effect.sync(() => recordNonFatalError("desktop-chat-history", err))),
+        Effect.option
+      )
+      if (Option.isNone(statOpt)) continue
+      const stat = statOpt.value
+      if (stat.type !== "File" || Number(stat.size) <= 0) continue
+      const buf = yield* readBoundedBufferEffect(realFile, 16 * 1024)
       if (!buf) continue
       const rawText = buf.toString("utf8")
       const headingMatch = rawText.match(/^\s*#\s+(.+)$/m)
-      const fallbackTitle = entry.name.replace(/\.md$/i, "")
+      const fallbackTitle = name.replace(/\.md$/i, "")
       const title = collapseLine(scrubChatSecrets(headingMatch?.[1] ?? fallbackTitle), MAX_TITLE_CHARS)
       const bodyLines = rawText
         .split("\n")
@@ -410,18 +461,90 @@ const readAntigravityArtifacts = (brainDirReal: string): ReadonlyArray<DesktopCh
         MAX_ARTIFACT_EXCERPT_CHARS
       )
       artifacts.push({
-        filename: entry.name,
+        filename: name,
         title: title || fallbackTitle,
         excerpt,
-        updatedAtMs: Math.floor(stat.mtimeMs)
+        updatedAtMs: Math.floor(infoMtimeMs(stat))
       })
-    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
-    if (artifacts.length >= 16) break
-  }
+      if (artifacts.length >= 16) break
+    }
 
-  artifacts.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-  return artifacts
-}
+    artifacts.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+    return artifacts
+  })
+
+/**
+ * Effect-native reader for a single Antigravity chat directory (`<baseDir>/<chatId>/`).
+ */
+export const readAntigravityChatEffect = (
+  baseDir: string,
+  chatId: string,
+  opts?: { readonly maxBytes?: number | undefined }
+): Effect.Effect<ParsedLocalChat | null, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    if (!isValidAntigravityChatId(chatId)) return null
+    const brainDirReal = yield* resolveContainedPathEffect(baseDir, chatId)
+    if (!brainDirReal) return null
+
+    const dirStatOpt = yield* fileSys.stat(brainDirReal).pipe(Effect.option)
+    if (Option.isNone(dirStatOpt) || dirStatOpt.value.type !== "Directory") return null
+
+    let updatedAtMs = Math.floor(infoMtimeMs(dirStatOpt.value))
+    let messages: ReadonlyArray<DesktopChatMessage> = []
+    const transcriptReal = yield* resolveContainedPathEffect(
+      brainDirReal,
+      ".system_generated",
+      "logs",
+      "transcript.jsonl"
+    )
+    if (transcriptReal) {
+      const tStatOpt = yield* fileSys.stat(transcriptReal).pipe(
+        Effect.tapError((err) => Effect.sync(() => recordNonFatalError("desktop-chat-history", err))),
+        Effect.option
+      )
+      if (Option.isSome(tStatOpt)) {
+        const tMtime = infoMtimeMs(tStatOpt.value)
+        if (tMtime > updatedAtMs) updatedAtMs = Math.floor(tMtime)
+        const buf = yield* readBoundedBufferEffect(transcriptReal, opts?.maxBytes ?? MAX_READ_BYTES)
+        if (buf) {
+          messages = parseAntigravityTranscriptJsonl(buf.toString("utf8"))
+        }
+      }
+    }
+
+    const artifacts = yield* readAntigravityArtifactsEffect(brainDirReal)
+    for (const art of artifacts) {
+      if (art.updatedAtMs > updatedAtMs) updatedAtMs = art.updatedAtMs
+    }
+    for (const msg of messages) {
+      if (msg.timestampMs !== undefined && msg.timestampMs > updatedAtMs) {
+        updatedAtMs = msg.timestampMs
+      }
+    }
+
+    if (messages.length === 0 && artifacts.length === 0) return null
+
+    const firstUser = messages.find((m) => m.role === "user")
+    const lastMsg = messages[messages.length - 1]
+    const title =
+      (firstUser ? collapseLine(firstUser.text, MAX_TITLE_CHARS) : "") ||
+      (artifacts[0]?.title ?? "") ||
+      `Antigravity ${chatId.slice(0, 8)}`
+    const preview =
+      (lastMsg ? collapseLine(lastMsg.text, MAX_PREVIEW_CHARS) : "") ||
+      (artifacts[0]?.excerpt ? collapseLine(artifacts[0].excerpt, MAX_PREVIEW_CHARS) : "")
+
+    return {
+      chatId,
+      source: "antigravity" as const,
+      title,
+      preview,
+      updatedAtMs,
+      artifacts,
+      messages
+    }
+  })
 
 /**
  * Reads a single Antigravity chat directory (`<baseDir>/<chatId>/`).
@@ -430,65 +553,12 @@ export const readAntigravityChat = (
   baseDir: string,
   chatId: string,
   opts?: { readonly maxBytes?: number | undefined }
-): ParsedLocalChat | null => {
-  if (!isValidAntigravityChatId(chatId)) return null
-  const brainDirReal = resolveContainedPath(baseDir, chatId)
-  if (!brainDirReal) return null
-
-  let dirStat: fs.Stats
-  try {
-    dirStat = fs.statSync(brainDirReal)
-    if (!dirStat.isDirectory()) return null
-  } catch {
-    return null
-  }
-
-  let updatedAtMs = Math.floor(dirStat.mtimeMs)
-  let messages: ReadonlyArray<DesktopChatMessage> = []
-  const transcriptReal = resolveContainedPath(brainDirReal, ".system_generated", "logs", "transcript.jsonl")
-  if (transcriptReal) {
-    try {
-      const tStat = fs.statSync(transcriptReal)
-      if (tStat.mtimeMs > updatedAtMs) updatedAtMs = Math.floor(tStat.mtimeMs)
-      const buf = readBoundedBuffer(transcriptReal, opts?.maxBytes ?? MAX_READ_BYTES)
-      if (buf) {
-        messages = parseAntigravityTranscriptJsonl(buf.toString("utf8"))
-      }
-    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
-  }
-
-  const artifacts = readAntigravityArtifacts(brainDirReal)
-  for (const art of artifacts) {
-    if (art.updatedAtMs > updatedAtMs) updatedAtMs = art.updatedAtMs
-  }
-  for (const msg of messages) {
-    if (msg.timestampMs !== undefined && msg.timestampMs > updatedAtMs) {
-      updatedAtMs = msg.timestampMs
-    }
-  }
-
-  if (messages.length === 0 && artifacts.length === 0) return null
-
-  const firstUser = messages.find((m) => m.role === "user")
-  const lastMsg = messages[messages.length - 1]
-  const title =
-    (firstUser ? collapseLine(firstUser.text, MAX_TITLE_CHARS) : "") ||
-    (artifacts[0]?.title ?? "") ||
-    `Antigravity ${chatId.slice(0, 8)}`
-  const preview =
-    (lastMsg ? collapseLine(lastMsg.text, MAX_PREVIEW_CHARS) : "") ||
-    (artifacts[0]?.excerpt ? collapseLine(artifacts[0].excerpt, MAX_PREVIEW_CHARS) : "")
-
-  return {
-    chatId,
-    source: "antigravity",
-    title,
-    preview,
-    updatedAtMs,
-    artifacts,
-    messages
-  }
-}
+): ParsedLocalChat | null =>
+  Effect.runSync(
+    readAntigravityChatEffect(baseDir, chatId, opts).pipe(
+      Effect.provide(SyncCompatPersistenceLayer)
+    )
+  )
 
 const isBinaryBuffer = (buf: Buffer): boolean => {
   const sampleLen = Math.min(buf.length, 512)
@@ -738,6 +808,53 @@ export const parseOpenAgentsAjrBuffer = (
   }
 }
 
+export const readOpenAgentsChatEffect = (
+  baseDir: string,
+  chatIdRaw: string,
+  opts?: { readonly maxBytes?: number | undefined }
+): Effect.Effect<ParsedLocalChat | null, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const filename = normalizeOpenAgentsSessionFilename(chatIdRaw)
+    if (!filename) return null
+    const fileReal = yield* resolveContainedPathEffect(baseDir, filename)
+    if (!fileReal) return null
+    const statOpt = yield* fileSys.stat(fileReal).pipe(Effect.option)
+    if (Option.isNone(statOpt) || statOpt.value.type !== "File" || Number(statOpt.value.size) <= 0) {
+      return null
+    }
+    const buf = yield* readBoundedBufferEffect(fileReal, opts?.maxBytes ?? MAX_READ_BYTES)
+    if (!buf) return null
+    const parsed = parseOpenAgentsAjrBuffer(buf)
+    if (!parsed || parsed.messages.length === 0) return null
+
+    let updatedAtMs = Math.floor(infoMtimeMs(statOpt.value))
+    for (const m of parsed.messages) {
+      if (m.timestampMs !== undefined && m.timestampMs > updatedAtMs) updatedAtMs = m.timestampMs
+    }
+    const stem = filename.replace(/\.ajr$/, "")
+    const firstUser = parsed.messages.find((m) => m.role === "user")
+    const lastMsg = parsed.messages[parsed.messages.length - 1]
+    const title =
+      parsed.title ||
+      (firstUser ? collapseLine(firstUser.text, MAX_TITLE_CHARS) : "") ||
+      parsed.sessionName ||
+      stem
+    const preview = lastMsg ? collapseLine(lastMsg.text, MAX_PREVIEW_CHARS) : ""
+
+    return {
+      chatId: stem,
+      source: "openagents" as const,
+      title,
+      preview,
+      updatedAtMs,
+      ...(parsed.sessionName ? { sessionName: parsed.sessionName } : {}),
+      ...(parsed.cwd ? { cwd: parsed.cwd } : {}),
+      artifacts: [],
+      messages: parsed.messages
+    }
+  })
+
 /**
  * Reads a single OpenAgents `.ajr` session file (`<baseDir>/<chatId>.ajr`).
  */
@@ -745,55 +862,12 @@ export const readOpenAgentsChat = (
   baseDir: string,
   chatIdRaw: string,
   opts?: { readonly maxBytes?: number | undefined }
-): ParsedLocalChat | null => {
-  const filename = normalizeOpenAgentsSessionFilename(chatIdRaw)
-  if (!filename) return null
-
-  const fileReal = resolveContainedPath(baseDir, filename)
-  if (!fileReal) return null
-
-  let stat: fs.Stats
-  try {
-    stat = fs.statSync(fileReal)
-    if (!stat.isFile() || stat.size <= 0) return null
-  } catch {
-    return null
-  }
-
-  const buf = readBoundedBuffer(fileReal, opts?.maxBytes ?? MAX_READ_BYTES)
-  if (!buf) return null
-  const parsed = parseOpenAgentsAjrBuffer(buf)
-  if (!parsed || parsed.messages.length === 0) return null
-
-  let updatedAtMs = Math.floor(stat.mtimeMs)
-  for (const m of parsed.messages) {
-    if (m.timestampMs !== undefined && m.timestampMs > updatedAtMs) {
-      updatedAtMs = m.timestampMs
-    }
-  }
-
-  const stem = filename.replace(/\.ajr$/, "")
-  const firstUser = parsed.messages.find((m) => m.role === "user")
-  const lastMsg = parsed.messages[parsed.messages.length - 1]
-  const title =
-    parsed.title ||
-    (firstUser ? collapseLine(firstUser.text, MAX_TITLE_CHARS) : "") ||
-    parsed.sessionName ||
-    stem
-  const preview = lastMsg ? collapseLine(lastMsg.text, MAX_PREVIEW_CHARS) : ""
-
-  return {
-    chatId: stem,
-    source: "openagents",
-    title,
-    preview,
-    updatedAtMs,
-    ...(parsed.sessionName ? { sessionName: parsed.sessionName } : {}),
-    ...(parsed.cwd ? { cwd: parsed.cwd } : {}),
-    artifacts: [],
-    messages: parsed.messages
-  }
-}
+): ParsedLocalChat | null =>
+  Effect.runSync(
+    readOpenAgentsChatEffect(baseDir, chatIdRaw, opts).pipe(
+      Effect.provide(SyncCompatPersistenceLayer)
+    )
+  )
 
 const toSummary = (chat: ParsedLocalChat): DesktopChatSummary => ({
   chatId: chat.chatId,
@@ -807,51 +881,62 @@ const toSummary = (chat: ParsedLocalChat): DesktopChatSummary => ({
   ...(chat.cwd ? { cwd: chat.cwd } : {})
 })
 
-const listAntigravityCandidates = (baseDir: string, maxScan: number): ReadonlyArray<{ id: string; mtimeMs: number }> => {
-  let entries: Array<fs.Dirent>
-  try {
-    entries = fs.readdirSync(baseDir, { withFileTypes: true })
-  } catch {
-    return []
-  }
-  const candidates: Array<{ id: string; mtimeMs: number }> = []
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !isValidAntigravityChatId(entry.name)) continue
-    try {
-      const dirPath = path.join(baseDir, entry.name)
-      let mtimeMs = fs.statSync(dirPath).mtimeMs
-      const transcriptPath = path.join(dirPath, ".system_generated", "logs", "transcript.jsonl")
-      try {
-        const tStat = fs.statSync(transcriptPath)
-        if (tStat.mtimeMs > mtimeMs) mtimeMs = tStat.mtimeMs
-      } catch (err) { recordNonFatalError("desktop-chat-history", err) }
-      candidates.push({ id: entry.name, mtimeMs })
-    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
-  }
-  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return candidates.slice(0, maxScan)
-}
+const listAntigravityCandidatesEffect = (
+  baseDir: string,
+  maxScan: number
+): Effect.Effect<ReadonlyArray<{ id: string; mtimeMs: number }>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const namesOpt = yield* fileSys.readDirectory(baseDir).pipe(Effect.option)
+    if (Option.isNone(namesOpt)) return []
+    const candidates: Array<{ id: string; mtimeMs: number }> = []
+    for (const name of namesOpt.value) {
+      if (!isValidAntigravityChatId(name)) continue
+      const dirPath = pathSvc.join(baseDir, name)
+      const stOpt = yield* fileSys.stat(dirPath).pipe(
+        Effect.tapError((err) => Effect.sync(() => recordNonFatalError("desktop-chat-history", err))),
+        Effect.option
+      )
+      if (Option.isNone(stOpt) || stOpt.value.type !== "Directory") continue
+      let mtimeMs = infoMtimeMs(stOpt.value)
+      const transcriptPath = pathSvc.join(dirPath, ".system_generated", "logs", "transcript.jsonl")
+      const tStatOpt = yield* fileSys.stat(transcriptPath).pipe(
+        Effect.tapError((err) => Effect.sync(() => recordNonFatalError("desktop-chat-history", err))),
+        Effect.option
+      )
+      if (Option.isSome(tStatOpt)) {
+        const tMtime = infoMtimeMs(tStatOpt.value)
+        if (tMtime > mtimeMs) mtimeMs = tMtime
+      }
+      candidates.push({ id: name, mtimeMs })
+    }
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    return candidates.slice(0, maxScan)
+  })
 
-const listOpenAgentsCandidates = (baseDir: string, maxScan: number): ReadonlyArray<{ filename: string; mtimeMs: number }> => {
-  let entries: Array<fs.Dirent>
-  try {
-    entries = fs.readdirSync(baseDir, { withFileTypes: true })
-  } catch {
-    return []
-  }
-  const candidates: Array<{ filename: string; mtimeMs: number }> = []
-  for (const entry of entries) {
-    if (!entry.isFile() || !entry.name.endsWith(".ajr")) continue
-    if (!normalizeOpenAgentsSessionFilename(entry.name)) continue
-    try {
-      const stat = fs.statSync(path.join(baseDir, entry.name))
-      if (stat.size <= 0) continue
-      candidates.push({ filename: entry.name, mtimeMs: stat.mtimeMs })
-    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
-  }
-  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return candidates.slice(0, maxScan)
-}
+const listOpenAgentsCandidatesEffect = (
+  baseDir: string,
+  maxScan: number
+): Effect.Effect<ReadonlyArray<{ filename: string; mtimeMs: number }>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const namesOpt = yield* fileSys.readDirectory(baseDir).pipe(Effect.option)
+    if (Option.isNone(namesOpt)) return []
+    const candidates: Array<{ filename: string; mtimeMs: number }> = []
+    for (const name of namesOpt.value) {
+      if (!name.endsWith(".ajr") || !normalizeOpenAgentsSessionFilename(name)) continue
+      const stOpt = yield* fileSys.stat(pathSvc.join(baseDir, name)).pipe(
+        Effect.tapError((err) => Effect.sync(() => recordNonFatalError("desktop-chat-history", err))),
+        Effect.option
+      )
+      if (Option.isNone(stOpt) || stOpt.value.type !== "File" || Number(stOpt.value.size) <= 0) continue
+      candidates.push({ filename: name, mtimeMs: infoMtimeMs(stOpt.value) })
+    }
+    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    return candidates.slice(0, maxScan)
+  })
 
 const buildMatchSnippet = (text: string, lowerQuery: string): string => {
   const lower = text.toLowerCase()
@@ -961,64 +1046,77 @@ const extractClaudeContentText = (content: unknown): string => {
   return parts.join("\n").trim()
 }
 
-const listClaudeCandidates = (
+const listClaudeCandidatesEffect = (
   claudeDir: string,
   maxFiles: number
-): ReadonlyArray<{ readonly chatId: string; readonly fullPath: string; readonly mtimeMs: number }> => {
-  if (!claudeDir || !fs.existsSync(claudeDir)) return []
-  let rootReal = ""
-  try {
-    rootReal = fs.realpathSync(claudeDir)
-  } catch {
-    return []
-  }
-  const found: Array<{ readonly chatId: string; readonly fullPath: string; readonly mtimeMs: number }> = []
-  const scanDir = (dir: string, depth: number): void => {
-    if (depth > 2 || found.length >= maxFiles * 3) return
-    let entries: Array<fs.Dirent> = []
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const ent of entries) {
-      if (ent.name.startsWith(".")) continue
-      const full = path.join(dir, ent.name)
-      try {
-        const real = fs.realpathSync(full)
-        if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) continue
-        if (ent.isDirectory()) {
-          scanDir(real, depth + 1)
-        } else if (ent.isFile() && ent.name.endsWith(".jsonl")) {
-          const base = ent.name.slice(0, -".jsonl".length)
-          if (!CLAUDE_ID_RE.test(base)) continue
-          const st = fs.statSync(real)
-          found.push({ chatId: base, fullPath: real, mtimeMs: st.mtimeMs })
+): Effect.Effect<
+  ReadonlyArray<{ readonly chatId: string; readonly fullPath: string; readonly mtimeMs: number }>,
+  never,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    if (!claudeDir || !(yield* fileSys.exists(claudeDir).pipe(Effect.orElseSucceed(() => false)))) return []
+    const rootRealOpt = yield* fileSys.realPath(claudeDir).pipe(Effect.option)
+    if (Option.isNone(rootRealOpt)) return []
+    const rootReal = rootRealOpt.value
+    const found: Array<{ readonly chatId: string; readonly fullPath: string; readonly mtimeMs: number }> = []
+    const scanDir = (dir: string, depth: number): Effect.Effect<void, never> =>
+      Effect.gen(function*() {
+        if (depth > 2 || found.length >= maxFiles * 3) return
+        const namesOpt = yield* fileSys.readDirectory(dir).pipe(Effect.option)
+        if (Option.isNone(namesOpt)) return
+        for (const name of namesOpt.value) {
+          if (name.startsWith(".")) continue
+          const full = pathSvc.join(dir, name)
+          const realOpt = yield* fileSys.realPath(full).pipe(
+            Effect.tapError((err) => Effect.sync(() => recordNonFatalError("desktop-chat-history", err))),
+            Effect.option
+          )
+          if (Option.isNone(realOpt)) continue
+          const real = realOpt.value
+          if (real !== rootReal && !real.startsWith(`${rootReal}${pathSvc.sep}`)) continue
+          const stOpt = yield* fileSys.stat(real).pipe(
+            Effect.tapError((err) => Effect.sync(() => recordNonFatalError("desktop-chat-history", err))),
+            Effect.option
+          )
+          if (Option.isNone(stOpt)) continue
+          if (stOpt.value.type === "Directory") {
+            yield* scanDir(real, depth + 1)
+          } else if (stOpt.value.type === "File" && name.endsWith(".jsonl")) {
+            const base = name.slice(0, -".jsonl".length)
+            if (!CLAUDE_ID_RE.test(base)) continue
+            found.push({ chatId: base, fullPath: real, mtimeMs: infoMtimeMs(stOpt.value) })
+          }
         }
-      } catch (err) { recordNonFatalError("desktop-chat-history", err) }
-    }
-  }
-  scanDir(rootReal, 0)
-  found.sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return found.slice(0, maxFiles)
-}
+      })
+    yield* scanDir(rootReal, 0)
+    found.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    return found.slice(0, maxFiles)
+  })
 
-const readClaudeChat = (
+const readClaudeChatEffect = (
   claudeDir: string,
   fullPath: string,
   chatId: string,
   opts?: { readonly maxBytes?: number | undefined }
-): ParsedLocalChat | null => {
-  try {
-    const rootReal = fs.realpathSync(claudeDir)
-    const fileReal = fs.realpathSync(fullPath)
-    if (!fileReal.startsWith(`${rootReal}${path.sep}`)) return null
-    const st = fs.statSync(fileReal)
+): Effect.Effect<ParsedLocalChat | null, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const rootRealOpt = yield* fileSys.realPath(claudeDir).pipe(Effect.option)
+    const fileRealOpt = yield* fileSys.realPath(fullPath).pipe(Effect.option)
+    if (Option.isNone(rootRealOpt) || Option.isNone(fileRealOpt)) return null
+    const rootReal = rootRealOpt.value
+    const fileReal = fileRealOpt.value
+    if (!fileReal.startsWith(`${rootReal}${pathSvc.sep}`)) return null
+    const stOpt = yield* fileSys.stat(fileReal).pipe(Effect.option)
+    if (Option.isNone(stOpt)) return null
     const maxBytes = opts?.maxBytes ?? MAX_READ_BYTES
-    const raw =
-      st.size > maxBytes
-        ? fs.readFileSync(fileReal, "utf8").slice(-maxBytes)
-        : fs.readFileSync(fileReal, "utf8")
+    const rawOpt = yield* fileSys.readFileString(fileReal).pipe(Effect.option)
+    if (Option.isNone(rawOpt)) return null
+    const raw = Number(stOpt.value.size) > maxBytes ? rawOpt.value.slice(-maxBytes) : rawOpt.value
     const messages: Array<DesktopChatMessage> = []
     let cwd: string | undefined
     for (const line of raw.split(/\r?\n/)) {
@@ -1061,18 +1159,15 @@ const readClaudeChat = (
     const lastMsg = messages[messages.length - 1]!
     return {
       chatId,
-      source: "claude",
+      source: "claude" as const,
       title,
       preview: lastMsg.text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_CHARS),
-      updatedAtMs: Math.round(st.mtimeMs),
+      updatedAtMs: Math.round(infoMtimeMs(stOpt.value)),
       messages,
       artifacts: [],
       ...(cwd ? { cwd } : {})
     }
-  } catch {
-    return null
-  }
-}
+  })
 
 /**
  * Parses an `__oa_chats__ <json>` command string into a validated request object.
@@ -1150,233 +1245,202 @@ export const parseDesktopChatsCommand = (
  * Executes a read-only local chat history request (`list`, `search`, or `read`)
  * across Antigravity and OpenAgents Desktop local transcript stores.
  */
+export const handleDesktopChatsRequestEffect = (
+  req: DesktopChatsRequest,
+  opts?: DesktopChatsOptions
+): Effect.Effect<DesktopChatsResponse, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const { antigravityDir, claudeDir, openagentsDir, maxScanFiles } = resolveBaseDirs(opts)
+
+    if (!req || typeof req !== "object") {
+      return { ok: false as const, code: "invalid_request" as const, error: "Desktop chats request must be an object." }
+    }
+
+    if (req.action === "list") {
+      const source = normalizeSource(req.source)
+      const limit = clampLimit(req.limit)
+      const summaries: Array<DesktopChatSummary> = []
+
+      if (source === "all" || source === "antigravity") {
+        let added = 0
+        for (const c of yield* listAntigravityCandidatesEffect(antigravityDir, Math.max(limit * 3, 40))) {
+          const chat = yield* readAntigravityChatEffect(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES })
+          if (!chat) continue
+          summaries.push(toSummary(chat))
+          if (++added >= limit) break
+        }
+      }
+      if (source === "all" || source === "openagents") {
+        let added = 0
+        for (const c of yield* listOpenAgentsCandidatesEffect(openagentsDir, Math.max(limit * 3, 40))) {
+          const chat = yield* readOpenAgentsChatEffect(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES })
+          if (!chat) continue
+          summaries.push(toSummary(chat))
+          if (++added >= limit) break
+        }
+      }
+      if (source === "all" || source === "claude") {
+        let added = 0
+        for (const c of yield* listClaudeCandidatesEffect(claudeDir, Math.max(limit * 3, 40))) {
+          const chat = yield* readClaudeChatEffect(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES })
+          if (!chat) continue
+          summaries.push(toSummary(chat))
+          if (++added >= limit) break
+        }
+      }
+
+      summaries.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      return { ok: true as const, action: "list" as const, source, chats: summaries.slice(0, limit) }
+    }
+
+    if (req.action === "search") {
+      const query = typeof req.query === "string" ? req.query.trim().slice(0, 200) : ""
+      if (!query) {
+        return { ok: false as const, code: "invalid_request" as const, error: "Search query must be non-empty." }
+      }
+      const lowerQuery = query.toLowerCase()
+      const source = normalizeSource(req.source)
+      const limit = clampLimit(req.limit)
+      const hits: Array<DesktopChatSearchHit> = []
+
+      const collectHit = (chat: ParsedLocalChat | null): void => {
+        if (!chat) return
+        const found = searchChatForQuery(chat, lowerQuery)
+        if (found) hits.push({ ...toSummary(chat), matchSnippet: found.matchSnippet, matchCount: found.matchCount })
+      }
+
+      if (source === "all" || source === "antigravity") {
+        for (const c of yield* listAntigravityCandidatesEffect(antigravityDir, maxScanFiles)) {
+          collectHit(yield* readAntigravityChatEffect(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES }))
+        }
+      }
+      if (source === "all" || source === "openagents") {
+        for (const c of yield* listOpenAgentsCandidatesEffect(openagentsDir, maxScanFiles)) {
+          collectHit(yield* readOpenAgentsChatEffect(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES }))
+        }
+      }
+      if (source === "all" || source === "claude") {
+        for (const c of yield* listClaudeCandidatesEffect(claudeDir, maxScanFiles)) {
+          collectHit(yield* readClaudeChatEffect(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES }))
+        }
+      }
+
+      hits.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+      return { ok: true as const, action: "search" as const, source, query, hits: hits.slice(0, limit) }
+    }
+
+    if (req.action === "read") {
+      const rawChatId = typeof req.chatId === "string" ? req.chatId.trim() : ""
+      const requestedSource =
+        req.source === "antigravity" || req.source === "openagents" || req.source === "claude"
+          ? req.source
+          : undefined
+
+      const validAg = isValidAntigravityChatId(rawChatId)
+      const validOa = isValidOpenAgentsChatId(rawChatId)
+      const validClaude = CLAUDE_ID_RE.test(rawChatId)
+      if (
+        (requestedSource === "antigravity" && !validAg) ||
+        (requestedSource === "openagents" && !validOa) ||
+        (requestedSource === "claude" && !validClaude) ||
+        (!requestedSource && !validAg && !validOa && !validClaude)
+      ) {
+        return {
+          ok: false as const,
+          code: "invalid_chat_id" as const,
+          error: `Invalid chat ID "${rawChatId}": illegal characters or path traversal rejected.`
+        }
+      }
+
+      const findAndReadClaude = (): Effect.Effect<
+        ParsedLocalChat | null,
+        never,
+        FileSystem.FileSystem | Path.Path
+      > =>
+        Effect.gen(function*() {
+          if (!validClaude) return null
+          const candidates = yield* listClaudeCandidatesEffect(claudeDir, maxScanFiles)
+          const match = candidates.find((c) => c.chatId === rawChatId)
+          return match ? yield* readClaudeChatEffect(claudeDir, match.fullPath, match.chatId) : null
+        })
+
+      let chat: ParsedLocalChat | null = null
+      if (requestedSource === "antigravity") {
+        chat = yield* readAntigravityChatEffect(antigravityDir, rawChatId)
+      } else if (requestedSource === "openagents") {
+        chat = yield* readOpenAgentsChatEffect(openagentsDir, rawChatId)
+      } else if (requestedSource === "claude") {
+        chat = yield* findAndReadClaude()
+      } else {
+        if (validAg) chat = yield* readAntigravityChatEffect(antigravityDir, rawChatId)
+        if (!chat && validOa) chat = yield* readOpenAgentsChatEffect(openagentsDir, rawChatId)
+        if (!chat && validClaude) chat = yield* findAndReadClaude()
+      }
+
+      if (!chat) {
+        return { ok: false as const, code: "not_found" as const, error: `Local chat "${rawChatId}" was not found.` }
+      }
+
+      const tail = clampTail(req.tail)
+      const maxChars = clampMaxChars(req.maxChars)
+      const totalMessages = chat.messages.length
+      const tailSlice = totalMessages > tail ? chat.messages.slice(totalMessages - tail) : [...chat.messages]
+      let truncated = totalMessages > tail
+
+      const keptReversed: Array<DesktopChatMessage> = []
+      let usedChars = 0
+      for (let i = tailSlice.length - 1; i >= 0; i--) {
+        const msg = tailSlice[i]!
+        const cost = msg.text.length + 24
+        if (usedChars + cost <= maxChars) {
+          keptReversed.push(msg)
+          usedChars += cost
+        } else {
+          const remaining = maxChars - usedChars - 24
+          if (keptReversed.length === 0 && remaining >= 64) {
+            keptReversed.push({ ...msg, text: clipText(msg.text, remaining) })
+            usedChars = maxChars
+          }
+          truncated = true
+          break
+        }
+      }
+      const messages = keptReversed.reverse()
+
+      return {
+        ok: true as const,
+        action: "read" as const,
+        chat: {
+          chatId: chat.chatId,
+          source: chat.source,
+          title: chat.title,
+          updatedAtMs: chat.updatedAtMs,
+          totalMessages,
+          returnedMessages: messages.length,
+          truncated,
+          ...(chat.sessionName ? { sessionName: chat.sessionName } : {}),
+          ...(chat.cwd ? { cwd: chat.cwd } : {}),
+          artifacts: chat.artifacts,
+          messages
+        }
+      }
+    }
+
+    return { ok: false as const, code: "invalid_request" as const, error: "Unsupported desktop chats request action." }
+  })
+
+export const handleDesktopChatsRequestAsync = (
+  req: DesktopChatsRequest,
+  opts?: DesktopChatsOptions
+): Promise<DesktopChatsResponse> =>
+  Effect.runPromise(
+    handleDesktopChatsRequestEffect(req, opts).pipe(Effect.provide(NodePersistenceLayer))
+  )
+
 export const handleDesktopChatsRequest = (
   req: DesktopChatsRequest,
   opts?: DesktopChatsOptions
-): DesktopChatsResponse => {
-  const { antigravityDir, claudeDir, openagentsDir, maxScanFiles } = resolveBaseDirs(opts)
-
-  if (!req || typeof req !== "object") {
-    return { ok: false, code: "invalid_request", error: "Desktop chats request must be an object." }
-  }
-
-  if (req.action === "list") {
-    const source = normalizeSource(req.source)
-    const limit = clampLimit(req.limit)
-    const summaries: Array<DesktopChatSummary> = []
-
-    if (source === "all" || source === "antigravity") {
-      const candidates = listAntigravityCandidates(antigravityDir, Math.max(limit * 3, 40))
-      let added = 0
-      for (const c of candidates) {
-        const chat = readAntigravityChat(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES })
-        if (!chat) continue
-        summaries.push(toSummary(chat))
-        added += 1
-        if (added >= limit) break
-      }
-    }
-
-    if (source === "all" || source === "openagents") {
-      const candidates = listOpenAgentsCandidates(openagentsDir, Math.max(limit * 3, 40))
-      let added = 0
-      for (const c of candidates) {
-        const chat = readOpenAgentsChat(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES })
-        if (!chat) continue
-        summaries.push(toSummary(chat))
-        added += 1
-        if (added >= limit) break
-      }
-    }
-
-    if (source === "all" || source === "claude") {
-      const candidates = listClaudeCandidates(claudeDir, Math.max(limit * 3, 40))
-      let added = 0
-      for (const c of candidates) {
-        const chat = readClaudeChat(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES })
-        if (!chat) continue
-        summaries.push(toSummary(chat))
-        added += 1
-        if (added >= limit) break
-      }
-    }
-
-    summaries.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-    return {
-      ok: true,
-      action: "list",
-      source,
-      chats: summaries.slice(0, limit)
-    }
-  }
-
-  if (req.action === "search") {
-    const query = typeof req.query === "string" ? req.query.trim().slice(0, 200) : ""
-    if (!query) {
-      return { ok: false, code: "invalid_request", error: "Search query must be non-empty." }
-    }
-    const lowerQuery = query.toLowerCase()
-    const source = normalizeSource(req.source)
-    const limit = clampLimit(req.limit)
-    const hits: Array<DesktopChatSearchHit> = []
-
-    if (source === "all" || source === "antigravity") {
-      const candidates = listAntigravityCandidates(antigravityDir, maxScanFiles)
-      for (const c of candidates) {
-        const chat = readAntigravityChat(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES })
-        if (!chat) continue
-        const found = searchChatForQuery(chat, lowerQuery)
-        if (!found) continue
-        hits.push({
-          ...toSummary(chat),
-          matchSnippet: found.matchSnippet,
-          matchCount: found.matchCount
-        })
-      }
-    }
-
-    if (source === "all" || source === "openagents") {
-      const candidates = listOpenAgentsCandidates(openagentsDir, maxScanFiles)
-      for (const c of candidates) {
-        const chat = readOpenAgentsChat(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES })
-        if (!chat) continue
-        const found = searchChatForQuery(chat, lowerQuery)
-        if (!found) continue
-        hits.push({
-          ...toSummary(chat),
-          matchSnippet: found.matchSnippet,
-          matchCount: found.matchCount
-        })
-      }
-    }
-
-    if (source === "all" || source === "claude") {
-      const candidates = listClaudeCandidates(claudeDir, maxScanFiles)
-      for (const c of candidates) {
-        const chat = readClaudeChat(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES })
-        if (!chat) continue
-        const found = searchChatForQuery(chat, lowerQuery)
-        if (!found) continue
-        hits.push({
-          ...toSummary(chat),
-          matchSnippet: found.matchSnippet,
-          matchCount: found.matchCount
-        })
-      }
-    }
-
-    hits.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-    return {
-      ok: true,
-      action: "search",
-      source,
-      query,
-      hits: hits.slice(0, limit)
-    }
-  }
-
-  if (req.action === "read") {
-    const rawChatId = typeof req.chatId === "string" ? req.chatId.trim() : ""
-    const requestedSource =
-      req.source === "antigravity" || req.source === "openagents" || req.source === "claude"
-        ? req.source
-        : undefined
-
-    const validAg = isValidAntigravityChatId(rawChatId)
-    const validOa = isValidOpenAgentsChatId(rawChatId)
-    const validClaude = CLAUDE_ID_RE.test(rawChatId)
-    if (
-      (requestedSource === "antigravity" && !validAg) ||
-      (requestedSource === "openagents" && !validOa) ||
-      (requestedSource === "claude" && !validClaude) ||
-      (!requestedSource && !validAg && !validOa && !validClaude)
-    ) {
-      return {
-        ok: false,
-        code: "invalid_chat_id",
-        error: `Invalid chat ID "${rawChatId}": illegal characters or path traversal rejected.`
-      }
-    }
-
-    const findAndReadClaude = (): ParsedLocalChat | null => {
-      if (!validClaude) return null
-      const match = listClaudeCandidates(claudeDir, maxScanFiles).find((c) => c.chatId === rawChatId)
-      return match ? readClaudeChat(claudeDir, match.fullPath, match.chatId) : null
-    }
-
-    let chat: ParsedLocalChat | null = null
-    if (requestedSource === "antigravity") {
-      chat = readAntigravityChat(antigravityDir, rawChatId)
-    } else if (requestedSource === "openagents") {
-      chat = readOpenAgentsChat(openagentsDir, rawChatId)
-    } else if (requestedSource === "claude") {
-      chat = findAndReadClaude()
-    } else {
-      if (validAg) chat = readAntigravityChat(antigravityDir, rawChatId)
-      if (!chat && validOa) chat = readOpenAgentsChat(openagentsDir, rawChatId)
-      if (!chat && validClaude) chat = findAndReadClaude()
-    }
-
-    if (!chat) {
-      return {
-        ok: false,
-        code: "not_found",
-        error: `Local chat "${rawChatId}" was not found.`
-      }
-    }
-
-    const tail = clampTail(req.tail)
-    const maxChars = clampMaxChars(req.maxChars)
-    const totalMessages = chat.messages.length
-    const tailSlice = totalMessages > tail ? chat.messages.slice(totalMessages - tail) : [...chat.messages]
-    let truncated = totalMessages > tail
-
-    // Fit messages into maxChars budget from newest backwards so the latest turns always survive
-    const keptReversed: Array<DesktopChatMessage> = []
-    let usedChars = 0
-    for (let i = tailSlice.length - 1; i >= 0; i--) {
-      const msg = tailSlice[i]!
-      const cost = msg.text.length + 24
-      if (usedChars + cost <= maxChars) {
-        keptReversed.push(msg)
-        usedChars += cost
-      } else {
-        const remaining = maxChars - usedChars - 24
-        if (keptReversed.length === 0 && remaining >= 64) {
-          keptReversed.push({
-            ...msg,
-            text: clipText(msg.text, remaining)
-          })
-          usedChars = maxChars
-        }
-        truncated = true
-        break
-      }
-    }
-    const messages = keptReversed.reverse()
-
-    return {
-      ok: true,
-      action: "read",
-      chat: {
-        chatId: chat.chatId,
-        source: chat.source,
-        title: chat.title,
-        updatedAtMs: chat.updatedAtMs,
-        totalMessages,
-        returnedMessages: messages.length,
-        truncated,
-        ...(chat.sessionName ? { sessionName: chat.sessionName } : {}),
-        ...(chat.cwd ? { cwd: chat.cwd } : {}),
-        artifacts: chat.artifacts,
-        messages
-      }
-    }
-  }
-
-  return {
-    ok: false,
-    code: "invalid_request",
-    error: "Unsupported desktop chats request action."
-  }
-}
+): DesktopChatsResponse =>
+  Effect.runSync(
+    handleDesktopChatsRequestEffect(req, opts).pipe(Effect.provide(SyncCompatPersistenceLayer))
+  )

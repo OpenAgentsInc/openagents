@@ -1,6 +1,25 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190)
 import fs from "node:fs"
 import path from "node:path"
+import { Effect, FileSystem, Path, PlatformError } from "effect"
+
+/**
+ * Effect-native materializer for the self-contained detached runner daemon script
+ * (`<stateRootDir>/bin/openagents-runner-daemon.cjs`).
+ */
+export function ensureDetachedRunnerDaemonScriptEffect(
+  stateRootDir: string
+): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const binDir = pathSvc.join(pathSvc.resolve(stateRootDir), "bin")
+    yield* fileSys.makeDirectory(binDir, { recursive: true, mode: 0o700 })
+    const scriptPath = pathSvc.join(binDir, "openagents-runner-daemon.cjs")
+    yield* fileSys.writeFileString(scriptPath, DETACHED_RUNNER_DAEMON_SOURCE, { mode: 0o600 })
+    return scriptPath
+  })
+}
 
 /**
  * Materializes the self-contained detached runner daemon script outside `app.asar`
@@ -18,7 +37,7 @@ export function ensureDetachedRunnerDaemonScript(stateRootDir: string): string {
 export const DETACHED_RUNNER_DAEMON_SOURCE = `"use strict";
 const { spawn } = require("node:child_process");
 const { randomUUID, timingSafeEqual } = require("node:crypto");
-const fs = require("node:fs");
+const fsp = require("node:fs/promises");
 const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
@@ -41,17 +60,26 @@ function isPidAlive(pid) {
   }
 }
 
-function writeJsonAtomic(filePath, value) {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 });
-  const tmp = filePath + ".tmp-" + process.pid + "-" + randomUUID().slice(0, 8);
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\\n", { mode: 0o600 });
-  fs.renameSync(tmp, filePath);
+async function pathExists(filePath) {
+  try {
+    await fsp.access(filePath);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-function readJsonSafe(filePath) {
+async function writeJsonAtomic(filePath, value) {
+  await fsp.mkdir(path.dirname(filePath), { recursive: true, mode: 0o700 });
+  const tmp = filePath + ".tmp-" + process.pid + "-" + randomUUID().slice(0, 8);
+  await fsp.writeFile(tmp, JSON.stringify(value, null, 2) + "\\n", { mode: 0o600 });
+  await fsp.rename(tmp, filePath);
+}
+
+async function readJsonSafe(filePath) {
   try {
-    if (!fs.existsSync(filePath)) return null;
-    return JSON.parse(fs.readFileSync(filePath, "utf8"));
+    if (!(await pathExists(filePath))) return null;
+    return JSON.parse(await fsp.readFile(filePath, "utf8"));
   } catch (err) { logDaemonIgnored("parse", err); return null; }
 }
 
@@ -84,8 +112,6 @@ class DaemonRunner {
     this.outboxRoot = path.join(this.stateRootDir, "session-event-outbox");
     this.runnerOutboxDir = path.join(this.outboxRoot, this.runnerId);
     this.handledRoot = path.join(this.stateRootDir, "handled-messages");
-    fs.mkdirSync(this.runnerOutboxDir, { recursive: true, mode: 0o700 });
-    fs.mkdirSync(this.handledRoot, { recursive: true, mode: 0o700 });
 
     this.eventsPath = path.join(this.runnerOutboxDir, "events.ndjson");
     this.ackPath = path.join(this.runnerOutboxDir, "acked.json");
@@ -97,12 +123,14 @@ class DaemonRunner {
     this.frontendSocketPath = path.join(this.socketDir, "oaf-" + shortTag + ".sock");
 
     this.nextSeq = 1;
-    this.ackedSeq = readJsonSafe(this.ackPath)?.ackedSeq ?? 0;
+    this.ackedSeq = 0;
     this.sessions = new Map();
     this.pendingRequests = new Map();
     this.handledCache = new Map();
     this.frontendSockets = new Set();
     this.runnerSockets = new Set();
+    this._ioChain = Promise.resolve();
+    this._sweeping = false;
 
     this.startedAtMs = Date.now();
     this.supersededAtMs = null;
@@ -110,8 +138,19 @@ class DaemonRunner {
     this.isShuttingDown = false;
     this.frontendServicesStopped = false;
     this.undrivenIdleSince = null;
+  }
 
-    writeJsonAtomic(this.metaPath, {
+  enqueueIo(fn) {
+    const next = this._ioChain.then(fn, fn);
+    this._ioChain = next.catch((err) => logDaemonIgnored("io", err));
+    return next;
+  }
+
+  async init() {
+    await fsp.mkdir(this.runnerOutboxDir, { recursive: true, mode: 0o700 });
+    await fsp.mkdir(this.handledRoot, { recursive: true, mode: 0o700 });
+    this.ackedSeq = (await readJsonSafe(this.ackPath))?.ackedSeq ?? 0;
+    await writeJsonAtomic(this.metaPath, {
       runnerId: this.runnerId,
       pid: process.pid,
       version: this.version,
@@ -120,9 +159,8 @@ class DaemonRunner {
       adoptedAtMs: null,
       drainedAtMs: null
     });
-
-    this.denyStaleApprovalsFromExitedRunners();
-    this.mergeAdoptedOutboxes();
+    await this.denyStaleApprovalsFromExitedRunners();
+    await this.mergeAdoptedOutboxes();
   }
 
   appendEvent(sessionId, kind, payload, explicitId, explicitTs) {
@@ -135,21 +173,25 @@ class DaemonRunner {
       kind,
       payload: payload || {}
     };
-    fs.appendFileSync(this.eventsPath, JSON.stringify(ev) + "\\n", { mode: 0o600 });
+    const line = JSON.stringify(ev) + "\\n";
+    this.enqueueIo(() => fsp.appendFile(this.eventsPath, line, { mode: 0o600 }));
     this.broadcastFrontendFrame({ type: "event", event: ev });
     return ev;
   }
 
-  ackUpToSeq(seq) {
+  async ackUpToSeq(seq) {
     if (typeof seq !== "number" || seq <= this.ackedSeq) return;
     this.ackedSeq = seq;
-    writeJsonAtomic(this.ackPath, { ackedSeq: this.ackedSeq });
+    const targetSeq = this.ackedSeq;
+    await this.enqueueIo(() => writeJsonAtomic(this.ackPath, { ackedSeq: targetSeq }));
   }
 
-  readUnackedEvents(sessionId) {
-    if (!fs.existsSync(this.eventsPath)) return [];
+  async readUnackedEvents(sessionId) {
+    await this._ioChain;
+    if (!(await pathExists(this.eventsPath))) return [];
     const out = [];
-    for (const line of fs.readFileSync(this.eventsPath, "utf8").split("\\n")) {
+    const raw = await fsp.readFile(this.eventsPath, "utf8");
+    for (const line of raw.split("\\n")) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       try {
@@ -163,18 +205,21 @@ class DaemonRunner {
   }
 
   persistPendingRequests() {
-    writeJsonAtomic(this.pendingPath, Array.from(this.pendingRequests.values()));
+    const snapshot = Array.from(this.pendingRequests.values());
+    return this.enqueueIo(() => writeJsonAtomic(this.pendingPath, snapshot));
   }
 
-  denyStaleApprovalsFromExitedRunners() {
-    if (!fs.existsSync(this.outboxRoot)) return;
-    for (const entry of fs.readdirSync(this.outboxRoot, { withFileTypes: true })) {
+  async denyStaleApprovalsFromExitedRunners() {
+    if (!(await pathExists(this.outboxRoot))) return;
+    let entries = [];
+    try { entries = await fsp.readdir(this.outboxRoot, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
       if (!entry.isDirectory() || entry.name === this.runnerId) continue;
       const dir = path.join(this.outboxRoot, entry.name);
-      const meta = readJsonSafe(path.join(dir, "meta.json"));
+      const meta = await readJsonSafe(path.join(dir, "meta.json"));
       if (!meta || isPidAlive(meta.pid)) continue;
       const pFile = path.join(dir, "pending-requests.json");
-      const pending = readJsonSafe(pFile);
+      const pending = await readJsonSafe(pFile);
       if (!Array.isArray(pending) || pending.length === 0) continue;
       for (const req of pending) {
         this.appendEvent(req.sessionId, "stale_request_denied", {
@@ -184,25 +229,28 @@ class DaemonRunner {
           reason: "runner_exited_before_response"
         });
       }
-      writeJsonAtomic(pFile, []);
+      await writeJsonAtomic(pFile, []);
     }
   }
 
-  mergeAdoptedOutboxes() {
-    if (!fs.existsSync(this.outboxRoot) || this.supersededAtMs !== null) return 0;
+  async mergeAdoptedOutboxes() {
+    if (!(await pathExists(this.outboxRoot)) || this.supersededAtMs !== null) return 0;
+    let entries = [];
+    try { entries = await fsp.readdir(this.outboxRoot, { withFileTypes: true }); } catch { return 0; }
     const candidates = [];
-    for (const entry of fs.readdirSync(this.outboxRoot, { withFileTypes: true })) {
+    for (const entry of entries) {
       if (!entry.isDirectory() || entry.name === this.runnerId) continue;
       const dir = path.join(this.outboxRoot, entry.name);
       const mPath = path.join(dir, "meta.json");
-      const meta = readJsonSafe(mPath);
+      const meta = await readJsonSafe(mPath);
       if (!meta || meta.adoptedByRunnerId) continue;
       if (isPidAlive(meta.pid) && !meta.drainedAtMs) continue;
-      const ack = readJsonSafe(path.join(dir, "acked.json"))?.ackedSeq ?? 0;
+      const ack = (await readJsonSafe(path.join(dir, "acked.json")))?.ackedSeq ?? 0;
       const evPath = path.join(dir, "events.ndjson");
       const unacked = [];
-      if (fs.existsSync(evPath)) {
-        for (const line of fs.readFileSync(evPath, "utf8").split("\\n")) {
+      if (await pathExists(evPath)) {
+        const raw = await fsp.readFile(evPath, "utf8");
+        for (const line of raw.split("\\n")) {
           const trimmed = line.trim();
           if (!trimmed) continue;
           try {
@@ -220,33 +268,34 @@ class DaemonRunner {
         this.appendEvent(ev.sessionId, ev.kind, ev.payload, ev.eventId, ev.timestampMs);
         count += 1;
       }
-      writeJsonAtomic(item.mPath, {
+      await writeJsonAtomic(item.mPath, {
         ...item.meta,
         adoptedByRunnerId: this.runnerId,
         adoptedAtMs: Date.now()
       });
     }
+    await this._ioChain;
     return count;
   }
 
-  handledIdsFor(sessionId) {
+  async handledIdsFor(sessionId) {
     let list = this.handledCache.get(sessionId);
     if (list) return list;
     const f = path.join(this.handledRoot, Buffer.from(sessionId, "utf8").toString("base64url") + ".json");
-    const disk = readJsonSafe(f);
+    const disk = await readJsonSafe(f);
     list = Array.isArray(disk) ? disk.filter((x) => typeof x === "string") : [];
     this.handledCache.set(sessionId, list);
     return list;
   }
 
-  recordHandledMessage(sessionId, messageId) {
+  async recordHandledMessage(sessionId, messageId) {
     if (!messageId) return true;
-    const list = this.handledIdsFor(sessionId);
+    const list = await this.handledIdsFor(sessionId);
     if (list.includes(messageId)) return false;
     list.push(messageId);
     if (list.length > MAX_HANDLED_IDS) list.splice(0, list.length - MAX_HANDLED_IDS);
     const f = path.join(this.handledRoot, Buffer.from(sessionId, "utf8").toString("base64url") + ".json");
-    writeJsonAtomic(f, list);
+    await this.enqueueIo(() => writeJsonAtomic(f, [...list]));
     return true;
   }
 
@@ -284,10 +333,11 @@ class DaemonRunner {
     };
   }
 
-  getSessionLiveStates() {
+  async getSessionLiveStates() {
     const out = [];
     for (const s of this.sessions.values()) {
       const reqs = Array.from(this.pendingRequests.values()).filter((r) => r.sessionId === s.sessionId);
+      const handled = await this.handledIdsFor(s.sessionId);
       out.push({
         sessionId: s.sessionId,
         runtime: s.runtime,
@@ -296,7 +346,7 @@ class DaemonRunner {
         pid: s.child?.pid ?? null,
         startedAtMs: s.startedAtMs,
         updatedAtMs: s.updatedAtMs,
-        acceptedMessageIds: [...this.handledIdsFor(s.sessionId)],
+        acceptedMessageIds: [...handled],
         pendingRequestIds: reqs.map((r) => r.requestId),
         pendingRequests: reqs
       });
@@ -304,12 +354,12 @@ class DaemonRunner {
     return out;
   }
 
-  spawnSession(req) {
+  async spawnSession(req) {
     if (this.supersededAtMs !== null || this.isShuttingDown) {
       throw new Error("Runner is superseded or shutting down and does not accept new sessions.");
     }
     const { sessionId, runtime, command, args = [], cwd, env = {}, messageId, initialStdin, keepWarmOnExit } = req;
-    if (messageId && !this.recordHandledMessage(sessionId, messageId)) {
+    if (messageId && !(await this.recordHandledMessage(sessionId, messageId))) {
       const existing = this.sessions.get(sessionId);
       return { deduplicated: true, pid: existing?.child?.pid ?? null };
     }
@@ -363,9 +413,9 @@ class DaemonRunner {
           this.pendingRequests.delete(rid);
         }
       }
-      this.persistPendingRequests();
+      void this.persistPendingRequests();
       this.appendEvent(sessionId, "session_exited", { exitCode: code, signal: signal || null, status: entry.status });
-      this.checkSupersededDrain();
+      void this.checkSupersededDrain();
     });
 
     if (typeof initialStdin === "string" && initialStdin.length > 0) {
@@ -374,12 +424,12 @@ class DaemonRunner {
     return { deduplicated: false, pid: child.pid ?? null };
   }
 
-  sendSessionInput({ sessionId, data, messageId, markIdle }) {
+  async sendSessionInput({ sessionId, data, messageId, markIdle }) {
     const entry = this.sessions.get(sessionId);
     if (!entry || !entry.child || entry.child.exitCode !== null) {
       throw new Error("Session process is not running: " + sessionId);
     }
-    if (messageId && !this.recordHandledMessage(sessionId, messageId)) {
+    if (messageId && !(await this.recordHandledMessage(sessionId, messageId))) {
       return { deduplicated: true };
     }
     entry.updatedAtMs = Date.now();
@@ -394,7 +444,7 @@ class DaemonRunner {
     return { deduplicated: false };
   }
 
-  registerPendingRequest({ requestId, sessionId, kind, payload }) {
+  async registerPendingRequest({ requestId, sessionId, kind, payload }) {
     const entry = this.sessions.get(sessionId);
     if (entry) {
       entry.status = kind === "question" ? "waiting_question" : "waiting_approval";
@@ -408,16 +458,16 @@ class DaemonRunner {
       createdAtMs: Date.now()
     };
     this.pendingRequests.set(req.requestId, req);
-    this.persistPendingRequests();
+    await this.persistPendingRequests();
     this.appendEvent(sessionId, "pending_request", req);
     return req;
   }
 
-  resolvePendingRequest({ requestId, decision, responsePayload, stdinReply }) {
+  async resolvePendingRequest({ requestId, decision, responsePayload, stdinReply }) {
     const req = this.pendingRequests.get(requestId);
     if (!req) return { resolved: false };
     this.pendingRequests.delete(requestId);
-    this.persistPendingRequests();
+    await this.persistPendingRequests();
     const entry = this.sessions.get(req.sessionId);
     if (entry && (entry.status === "waiting_approval" || entry.status === "waiting_question")) {
       entry.status = "running";
@@ -434,7 +484,7 @@ class DaemonRunner {
     return { resolved: true, sessionId: req.sessionId };
   }
 
-  cancelSession({ sessionId }) {
+  async cancelSession({ sessionId }) {
     const entry = this.sessions.get(sessionId);
     if (!entry) return { cancelled: false };
     entry.status = "stopped";
@@ -442,7 +492,7 @@ class DaemonRunner {
     for (const [rid, req] of this.pendingRequests.entries()) {
       if (req.sessionId === sessionId) this.pendingRequests.delete(rid);
     }
-    this.persistPendingRequests();
+    await this.persistPendingRequests();
     if (entry.child && entry.child.exitCode === null) {
       try { entry.child.kill("SIGTERM"); } catch (err) { logDaemonIgnored("cleanup", err); }
       setTimeout(() => {
@@ -452,7 +502,7 @@ class DaemonRunner {
       }, 500).unref();
     }
     this.appendEvent(sessionId, "session_cancelled", {});
-    this.checkSupersededDrain();
+    await this.checkSupersededDrain();
     return { cancelled: true };
   }
 
@@ -463,7 +513,7 @@ class DaemonRunner {
     }
   }
 
-  stopFrontendServices() {
+  async stopFrontendServices() {
     if (this.frontendServicesStopped) return;
     this.frontendServicesStopped = true;
     for (const sock of this.frontendSockets) {
@@ -471,58 +521,64 @@ class DaemonRunner {
     }
     this.frontendSockets.clear();
     try { this.frontendServer?.close(); } catch (err) { logDaemonIgnored("cleanup", err); }
-    try { fs.rmSync(this.frontendSocketPath, { force: true }); } catch (err) { logDaemonIgnored("cleanup", err); }
+    await fsp.rm(this.frontendSocketPath, { force: true }).catch((err) => logDaemonIgnored("cleanup", err));
   }
 
-  markSuperseded() {
+  async markSuperseded() {
     if (this.supersededAtMs === null) {
       this.supersededAtMs = Date.now();
-      this.stopFrontendServices();
+      await this.stopFrontendServices();
     }
-    this.checkSupersededDrain();
+    await this.checkSupersededDrain();
   }
 
-  checkSupersededDrain() {
+  async checkSupersededDrain() {
     if (this.supersededAtMs === null || this.isShuttingDown) return;
     if (this.activeSessionCount() === 0) {
-      const meta = readJsonSafe(this.metaPath);
+      const meta = await readJsonSafe(this.metaPath);
       if (meta) {
-        writeJsonAtomic(this.metaPath, { ...meta, drainedAtMs: Date.now() });
+        await this.enqueueIo(() => writeJsonAtomic(this.metaPath, { ...meta, drainedAtMs: Date.now() }));
       }
-      this.shutdownFullAndExit();
+      await this.shutdownFullAndExit();
     }
   }
 
-  sweep() {
-    this.mergeAdoptedOutboxes();
-    this.checkSupersededDrain();
-    if (this.isShuttingDown) return;
+  async sweep() {
+    if (this._sweeping || this.isShuttingDown) return;
+    this._sweeping = true;
+    try {
+      await this.mergeAdoptedOutboxes();
+      await this.checkSupersededDrain();
+      if (this.isShuttingDown) return;
 
-    const now = Date.now();
-    const warmEntries = [];
-    for (const s of this.sessions.values()) {
-      if (s.status === "idle" && s.child && s.child.exitCode === null) {
-        warmEntries.push(s);
+      const now = Date.now();
+      const warmEntries = [];
+      for (const s of this.sessions.values()) {
+        if (s.status === "idle" && s.child && s.child.exitCode === null) {
+          warmEntries.push(s);
+        }
       }
-    }
-    warmEntries.sort((a, b) => (a.idleSinceMs || a.updatedAtMs) - (b.idleSinceMs || b.updatedAtMs));
-    for (let i = 0; i < warmEntries.length; i++) {
-      const s = warmEntries[i];
-      const idleAge = now - (s.idleSinceMs || s.updatedAtMs);
-      if (idleAge >= this.warmIdleTimeoutMs || warmEntries.length - i > this.maxWarmProcesses) {
-        try { s.child.kill("SIGTERM"); } catch (err) { logDaemonIgnored("cleanup", err); }
-        s.status = "completed";
+      warmEntries.sort((a, b) => (a.idleSinceMs || a.updatedAtMs) - (b.idleSinceMs || b.updatedAtMs));
+      for (let i = 0; i < warmEntries.length; i++) {
+        const s = warmEntries[i];
+        const idleAge = now - (s.idleSinceMs || s.updatedAtMs);
+        if (idleAge >= this.warmIdleTimeoutMs || warmEntries.length - i > this.maxWarmProcesses) {
+          try { s.child.kill("SIGTERM"); } catch (err) { logDaemonIgnored("cleanup", err); }
+          s.status = "completed";
+        }
       }
-    }
 
-    const hasClients = this.frontendSockets.size > 0 || this.runnerSockets.size > 0;
-    if (!hasClients && this.activeSessionCount() === 0) {
-      if (this.undrivenIdleSince === null) this.undrivenIdleSince = now;
-      if (now - this.undrivenIdleSince >= this.undrivenIdleTimeoutMs) {
-        this.shutdownFullAndExit();
+      const hasClients = this.frontendSockets.size > 0 || this.runnerSockets.size > 0;
+      if (!hasClients && this.activeSessionCount() === 0) {
+        if (this.undrivenIdleSince === null) this.undrivenIdleSince = now;
+        if (now - this.undrivenIdleSince >= this.undrivenIdleTimeoutMs) {
+          await this.shutdownFullAndExit();
+        }
+      } else {
+        this.undrivenIdleSince = null;
       }
-    } else {
-      this.undrivenIdleSince = null;
+    } finally {
+      this._sweeping = false;
     }
   }
 
@@ -537,7 +593,7 @@ class DaemonRunner {
     this.runnerSockets.clear();
   }
 
-  shutdownFullAndExit() {
+  async shutdownFullAndExit() {
     if (this.isShuttingDown) return;
     this.isShuttingDown = true;
     this.stoppingAtMs = Date.now();
@@ -547,43 +603,44 @@ class DaemonRunner {
         try { s.child.kill("SIGTERM"); } catch (err) { logDaemonIgnored("cleanup", err); }
       }
     }
-    this.stopFrontendServices();
+    await this.stopFrontendServices();
     for (const sock of this.runnerSockets) {
       try { sock.destroy(); } catch (err) { logDaemonIgnored("cleanup", err); }
     }
     try { this.runnerServer?.close(); } catch (err) { logDaemonIgnored("cleanup", err); }
     try { this.httpServer?.close(); } catch (err) { logDaemonIgnored("cleanup", err); }
-    try { fs.rmSync(this.runnerSocketPath, { force: true }); } catch (err) { logDaemonIgnored("cleanup", err); }
-    const meta = readJsonSafe(this.metaPath);
+    await fsp.rm(this.runnerSocketPath, { force: true }).catch((err) => logDaemonIgnored("cleanup", err));
+    await this._ioChain;
+    const meta = await readJsonSafe(this.metaPath);
     if (meta && !meta.drainedAtMs) {
-      writeJsonAtomic(this.metaPath, { ...meta, drainedAtMs: Date.now() });
+      await writeJsonAtomic(this.metaPath, { ...meta, drainedAtMs: Date.now() }).catch((err) => logDaemonIgnored("cleanup", err));
     }
     setTimeout(() => process.exit(0), 30).unref();
   }
 
-  handleRpcCommand(cmd, params) {
+  async handleRpcCommand(cmd, params) {
     switch (cmd) {
       case "health":
         return this.getHealth();
       case "getSessionLiveStates":
-        return { sessions: this.getSessionLiveStates() };
+        return { sessions: await this.getSessionLiveStates() };
       case "spawnSession":
-        return this.spawnSession(params || {});
+        return await this.spawnSession(params || {});
       case "sendSessionInput":
-        return this.sendSessionInput(params || {});
+        return await this.sendSessionInput(params || {});
       case "registerPendingRequest":
-        return this.registerPendingRequest(params || {});
+        return await this.registerPendingRequest(params || {});
       case "resolvePendingRequest":
-        return this.resolvePendingRequest(params || {});
+        return await this.resolvePendingRequest(params || {});
       case "cancelSession":
-        return this.cancelSession(params || {});
+        return await this.cancelSession(params || {});
       case "getUnackedEvents":
-        return { events: this.readUnackedEvents(params?.sessionId) };
+        return { events: await this.readUnackedEvents(params?.sessionId) };
       case "ackEvents":
-        this.ackUpToSeq(params?.seq ?? 0);
+        await this.ackUpToSeq(params?.seq ?? 0);
         return { ok: true, ackedSeq: this.ackedSeq };
       case "mergeAdoptedOutboxes":
-        return { mergedCount: this.mergeAdoptedOutboxes(), events: this.readUnackedEvents() };
+        return { mergedCount: await this.mergeAdoptedOutboxes(), events: await this.readUnackedEvents() };
       default:
         throw new Error("Unknown runner command: " + cmd);
     }
@@ -607,7 +664,7 @@ class DaemonRunner {
               authed = true;
               socketSet.add(sock);
               sock.write(JSON.stringify({ type: "auth_ok", runnerId: this.runnerId, version: this.version }) + "\\n");
-              onAuthenticatedLine?.(sock, null);
+              Promise.resolve(onAuthenticatedLine?.(sock, null)).catch((err) => logDaemonIgnored("auth", err));
             } else {
               sock.write(JSON.stringify({ type: "auth_error" }) + "\\n");
               sock.destroy();
@@ -615,7 +672,7 @@ class DaemonRunner {
             }
             continue;
           }
-          onAuthenticatedLine?.(sock, msg);
+          Promise.resolve(onAuthenticatedLine?.(sock, msg)).catch((err) => logDaemonIgnored("msg", err));
         }
       });
       sock.on("close", () => socketSet.delete(sock));
@@ -624,14 +681,15 @@ class DaemonRunner {
   }
 
   async start() {
-    try { fs.rmSync(this.runnerSocketPath, { force: true }); } catch (err) { logDaemonIgnored("cleanup", err); }
-    try { fs.rmSync(this.frontendSocketPath, { force: true }); } catch (err) { logDaemonIgnored("cleanup", err); }
+    await this.init();
+    await fsp.rm(this.runnerSocketPath, { force: true }).catch((err) => logDaemonIgnored("cleanup", err));
+    await fsp.rm(this.frontendSocketPath, { force: true }).catch((err) => logDaemonIgnored("cleanup", err));
 
-    this.runnerServer = this.attachSocketServer(this.runnerSockets, (sock, msg) => {
+    this.runnerServer = this.attachSocketServer(this.runnerSockets, async (sock, msg) => {
       if (!msg) return;
       if (msg.type === "invoke") {
         try {
-          const result = this.handleRpcCommand(msg.cmd, msg.args);
+          const result = await this.handleRpcCommand(msg.cmd, msg.args);
           sock.write(JSON.stringify({ type: "reply", id: msg.id, ok: true, result }) + "\\n");
         } catch (err) {
           sock.write(JSON.stringify({ type: "reply", id: msg.id, ok: false, error: err instanceof Error ? err.message : String(err) }) + "\\n");
@@ -639,32 +697,30 @@ class DaemonRunner {
       }
     });
 
-    this.frontendServer = this.attachSocketServer(this.frontendSockets, (sock, msg) => {
+    this.frontendServer = this.attachSocketServer(this.frontendSockets, async (sock, msg) => {
       if (!msg) {
-        const replay = this.readUnackedEvents();
+        const replay = await this.readUnackedEvents();
         for (const ev of replay) {
           sock.write(JSON.stringify({ type: "event", event: ev }) + "\\n");
         }
         return;
       }
       if (msg.type === "ack" && typeof msg.seq === "number") {
-        this.ackUpToSeq(msg.seq);
+        await this.ackUpToSeq(msg.seq);
       }
     });
 
     await new Promise((resolve, reject) => {
       this.runnerServer.once("error", reject);
       this.runnerServer.listen(this.runnerSocketPath, () => {
-        try { fs.chmodSync(this.runnerSocketPath, 0o600); } catch (err) { logDaemonIgnored("cleanup", err); }
-        resolve();
+        fsp.chmod(this.runnerSocketPath, 0o600).catch((err) => logDaemonIgnored("cleanup", err)).finally(resolve);
       });
     });
 
     await new Promise((resolve, reject) => {
       this.frontendServer.once("error", reject);
       this.frontendServer.listen(this.frontendSocketPath, () => {
-        try { fs.chmodSync(this.frontendSocketPath, 0o600); } catch (err) { logDaemonIgnored("cleanup", err); }
-        resolve();
+        fsp.chmod(this.frontendSocketPath, 0o600).catch((err) => logDaemonIgnored("cleanup", err)).finally(resolve);
       });
     });
 
@@ -683,24 +739,26 @@ class DaemonRunner {
         let body = "";
         req.on("data", (c) => { body += c.toString("utf8"); });
         req.on("end", () => {
-          let parsed = {};
-          try { parsed = body ? JSON.parse(body) : {}; } catch (err) { logDaemonIgnored("cleanup", err); }
-          if (req.url === "/v1/supersede") {
-            this.markSuperseded();
+          void (async () => {
+            let parsed = {};
+            try { parsed = body ? JSON.parse(body) : {}; } catch (err) { logDaemonIgnored("cleanup", err); }
+            if (req.url === "/v1/supersede") {
+              await this.markSuperseded();
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(JSON.stringify({ ok: true, supersededAtMs: this.supersededAtMs, activeSessions: this.activeSessionCount() }));
+              return;
+            }
+            const scope = parsed.scope === "restart" ? "restart" : "quit";
+            if (scope === "restart") {
+              this.detachClientConnectionsForRestart();
+              res.writeHead(200, { "content-type": "application/json" });
+              res.end(JSON.stringify({ ok: true, scope: "restart", detached: true, activeSessions: this.activeSessionCount() }));
+              return;
+            }
             res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ ok: true, supersededAtMs: this.supersededAtMs, activeSessions: this.activeSessionCount() }));
-            return;
-          }
-          const scope = parsed.scope === "restart" ? "restart" : "quit";
-          if (scope === "restart") {
-            this.detachClientConnectionsForRestart();
-            res.writeHead(200, { "content-type": "application/json" });
-            res.end(JSON.stringify({ ok: true, scope: "restart", detached: true, activeSessions: this.activeSessionCount() }));
-            return;
-          }
-          res.writeHead(200, { "content-type": "application/json" });
-          res.end(JSON.stringify({ ok: true, scope: "quit", detached: false }));
-          this.shutdownFullAndExit();
+            res.end(JSON.stringify({ ok: true, scope: "quit", detached: false }));
+            await this.shutdownFullAndExit();
+          })();
         });
         return;
       }
@@ -716,10 +774,10 @@ class DaemonRunner {
       });
     });
 
-    this.sweepTimer = setInterval(() => this.sweep(), SWEEP_INTERVAL_MS);
+    this.sweepTimer = setInterval(() => { void this.sweep(); }, SWEEP_INTERVAL_MS);
 
-    process.on("SIGTERM", () => this.shutdownFullAndExit());
-    process.on("SIGINT", () => this.shutdownFullAndExit());
+    process.on("SIGTERM", () => { void this.shutdownFullAndExit(); });
+    process.on("SIGINT", () => { void this.shutdownFullAndExit(); });
 
     const descriptor = {
       runnerId: this.runnerId,

@@ -2,10 +2,12 @@
 import { spawn } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Duration, Effect, Fiber } from "effect"
+import { ByteSize, Duration, Effect, Fiber, FileSystem, Layer, Option, Path, PlatformError } from "effect"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { resolveExecutableOnSystem, resolveOpenAgentsHomeDir } from "./tbenchCatalog.ts"
 import type {
   TBenchActiveContainerSession,
@@ -15,6 +17,71 @@ import type {
   TBenchTestCriterionResult,
   TBenchVerificationResult
 } from "./tbenchTypes.ts"
+
+const toSyncFsError = (method: string, pathOrDescriptor: string, cause: unknown): PlatformError.PlatformError =>
+  PlatformError.systemError({
+    _tag: (cause as { readonly code?: string } | null)?.code === "ENOENT" ? "NotFound" : "Unknown",
+    module: "FileSystem",
+    method,
+    pathOrDescriptor,
+    description: cause instanceof Error ? cause.message : String(cause),
+    cause
+  })
+
+const syncStatOrNull = (p: string): fs.Stats | null => {
+  try {
+    return fs.statSync(p)
+  } catch {
+    return null
+  }
+}
+
+const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
+  exists: (p) => Effect.sync(() => syncStatOrNull(p) !== null),
+  stat: (p) =>
+    Effect.suspend(() => {
+      const st = syncStatOrNull(p)
+      if (!st) return Effect.fail(toSyncFsError("stat", p, new Error(`ENOENT: ${p}`)))
+      const type: FileSystem.File.Type = st.isDirectory()
+        ? "Directory"
+        : st.isSymbolicLink()
+          ? "SymbolicLink"
+          : "File"
+      return Effect.succeed({
+        type,
+        mtime: Option.some(new Date(st.mtimeMs)),
+        atime: Option.some(new Date(st.atimeMs)),
+        birthtime: Option.some(new Date(st.birthtimeMs)),
+        dev: 0n,
+        ino: Option.none(),
+        mode: st.mode,
+        nlink: Option.some(BigInt(st.nlink)),
+        uid: Option.none(),
+        gid: Option.none(),
+        rdev: Option.none(),
+        size: ByteSize.bytes(st.size),
+        blksize: Option.none(),
+        blocks: Option.none()
+      })
+    }),
+  readDirectory: (p) =>
+    Effect.try({
+      try: () => fs.readdirSync(p),
+      catch: (cause) => toSyncFsError("readDirectory", p, cause)
+    })
+})
+
+const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
+  Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
+  Path.layer
+)
+
+const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
+  fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
+
+const runWithNodeFs = <A, E>(
+  effect: Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>
+): Promise<A> => Effect.runPromise(effect.pipe(Effect.provide(NodePersistenceLayer)))
 
 export interface SpawnCommandResult {
   readonly exitCode: number
@@ -232,99 +299,129 @@ export interface DockerSocketCandidate {
  * - Any Lima instance under `~/.lima/<instance>/sock/docker.sock`
  * - Default `docker` CLI context (`host: null`)
  */
+const listVisibleSubdirsEffect = (
+  dir: string,
+  errorLabel: string
+): Effect.Effect<Array<string>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const stOpt = yield* fileSys.stat(dir).pipe(Effect.option)
+    if (Option.isNone(stOpt) || stOpt.value.type !== "Directory") return []
+    const namesOpt = yield* fileSys.readDirectory(dir).pipe(
+      Effect.tapError((err) => Effect.sync(() => recordNonFatalError(errorLabel, err, dir))),
+      Effect.option
+    )
+    if (Option.isNone(namesOpt)) return []
+    const out: Array<string> = []
+    for (const name of namesOpt.value) {
+      if (name.startsWith(".") || name.startsWith("_")) continue
+      const childSt = yield* fileSys.stat(pathSvc.join(dir, name)).pipe(Effect.option)
+      if (Option.isSome(childSt) && childSt.value.type === "Directory") {
+        out.push(name)
+      }
+    }
+    return out
+  })
+
+export const discoverDockerSocketCandidatesEffect = (
+  homeDir = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env
+): Effect.Effect<ReadonlyArray<DockerSocketCandidate>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const pathSvc = yield* Path.Path
+    const candidates: Array<DockerSocketCandidate> = []
+    const seenHosts = new Set<string>()
+
+    const pushHost = (host: string | null, label: string): void => {
+      const key = host ?? "__default_context__"
+      if (seenHosts.has(key)) return
+      seenHosts.add(key)
+      candidates.push({ host, label })
+    }
+
+    const explicitHost = env["DOCKER_HOST"]?.trim()
+    if (explicitHost) {
+      pushHost(explicitHost, `env DOCKER_HOST (${explicitHost})`)
+    }
+
+    pushHost(`unix://${pathSvc.join(homeDir, ".docker", "run", "docker.sock")}`, "Docker Desktop")
+    pushHost(`unix://${pathSvc.join(homeDir, ".orbstack", "run", "docker.sock")}`, "OrbStack")
+    pushHost(`unix://${pathSvc.join(homeDir, ".rd", "docker.sock")}`, "Rancher Desktop")
+
+    const xdgRuntime = env["XDG_RUNTIME_DIR"]?.trim()
+    if (xdgRuntime) {
+      pushHost(`unix://${pathSvc.join(xdgRuntime, "docker.sock")}`, "Rootless Docker")
+      pushHost(`unix://${pathSvc.join(xdgRuntime, "podman", "podman.sock")}`, "Podman")
+    }
+    pushHost("unix:///var/run/docker.sock", "System Docker (/var/run/docker.sock)")
+
+    const colimaRoot = pathSvc.join(homeDir, ".colima")
+    const colimaEntries = yield* listVisibleSubdirsEffect(
+      colimaRoot,
+      "tbenchRuntime.discoverColimaSockets"
+    )
+    const rankProfile = (name: string): number =>
+      name === "default" ? 0 : name === "openagents" ? 1 : 2
+    colimaEntries.sort((a, b) => rankProfile(a) - rankProfile(b) || a.localeCompare(b))
+    for (const profile of colimaEntries) {
+      pushHost(`unix://${pathSvc.join(colimaRoot, profile, "docker.sock")}`, `Colima (${profile})`)
+    }
+
+    const limaRoot = pathSvc.join(homeDir, ".lima")
+    const limaEntries = (yield* listVisibleSubdirsEffect(
+      limaRoot,
+      "tbenchRuntime.discoverLimaSockets"
+    )).sort((a, b) => a.localeCompare(b))
+    for (const inst of limaEntries) {
+      pushHost(`unix://${pathSvc.join(limaRoot, inst, "sock", "docker.sock")}`, `Lima (${inst})`)
+    }
+
+    pushHost(null, "default docker context")
+    return candidates
+  })
+
 export const discoverDockerSocketCandidates = (
   homeDir = os.homedir(),
   env: NodeJS.ProcessEnv = process.env
-): ReadonlyArray<DockerSocketCandidate> => {
-  const candidates: Array<DockerSocketCandidate> = []
-  const seenHosts = new Set<string>()
+): ReadonlyArray<DockerSocketCandidate> =>
+  Effect.runSync(
+    discoverDockerSocketCandidatesEffect(homeDir, env).pipe(
+      Effect.provide(SyncCompatPersistenceLayer)
+    )
+  )
 
-  const pushHost = (host: string | null, label: string): void => {
-    const key = host ?? "__default_context__"
-    if (seenHosts.has(key)) return
-    seenHosts.add(key)
-    candidates.push({ host, label })
-  }
-
-  const explicitHost = env["DOCKER_HOST"]?.trim()
-  if (explicitHost) {
-    pushHost(explicitHost, `env DOCKER_HOST (${explicitHost})`)
-  }
-
-  pushHost(`unix://${path.join(homeDir, ".docker", "run", "docker.sock")}`, "Docker Desktop")
-  pushHost(`unix://${path.join(homeDir, ".orbstack", "run", "docker.sock")}`, "OrbStack")
-  pushHost(`unix://${path.join(homeDir, ".rd", "docker.sock")}`, "Rancher Desktop")
-
-  const xdgRuntime = env["XDG_RUNTIME_DIR"]?.trim()
-  if (xdgRuntime) {
-    pushHost(`unix://${path.join(xdgRuntime, "docker.sock")}`, "Rootless Docker")
-    pushHost(`unix://${path.join(xdgRuntime, "podman", "podman.sock")}`, "Podman")
-  }
-  pushHost("unix:///var/run/docker.sock", "System Docker (/var/run/docker.sock)")
-
-  const colimaRoot = path.join(homeDir, ".colima")
-  try {
-    if (fs.existsSync(colimaRoot) && fs.statSync(colimaRoot).isDirectory()) {
-      const entries = fs
-        .readdirSync(colimaRoot, { withFileTypes: true })
-        .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"))
-        .map((e) => e.name)
-      const rankProfile = (name: string): number =>
-        name === "default" ? 0 : name === "openagents" ? 1 : 2
-      entries.sort((a, b) => rankProfile(a) - rankProfile(b) || a.localeCompare(b))
-      for (const profile of entries) {
-        const sockPath = path.join(colimaRoot, profile, "docker.sock")
-        pushHost(`unix://${sockPath}`, `Colima (${profile})`)
+export const discoverColimaBootProfileEffect = (
+  homeDir = os.homedir()
+): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const colimaRoot = pathSvc.join(homeDir, ".colima")
+    const dirs = yield* listVisibleSubdirsEffect(
+      colimaRoot,
+      "tbenchRuntime.discoverColimaBootProfile"
+    )
+    const profiles: Array<string> = []
+    for (const name of dirs) {
+      if (
+        (yield* fsExists(fileSys, pathSvc.join(colimaRoot, name, "colima.yaml"))) ||
+        (yield* fsExists(fileSys, pathSvc.join(colimaRoot, name, "docker.sock")))
+      ) {
+        profiles.push(name)
       }
     }
-  } catch (err) {
-    recordNonFatalError("tbenchRuntime.discoverColimaSockets", err, colimaRoot)
-  }
+    if (profiles.includes("default")) return "default"
+    if (profiles.includes("openagents")) return "openagents"
+    profiles.sort((a, b) => a.localeCompare(b))
+    if (profiles.length > 0) return profiles[0]!
+    return "default"
+  })
 
-  const limaRoot = path.join(homeDir, ".lima")
-  try {
-    if (fs.existsSync(limaRoot) && fs.statSync(limaRoot).isDirectory()) {
-      const entries = fs
-        .readdirSync(limaRoot, { withFileTypes: true })
-        .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"))
-        .map((e) => e.name)
-        .sort((a, b) => a.localeCompare(b))
-      for (const inst of entries) {
-        const sockPath = path.join(limaRoot, inst, "sock", "docker.sock")
-        pushHost(`unix://${sockPath}`, `Lima (${inst})`)
-      }
-    }
-  } catch (err) {
-    recordNonFatalError("tbenchRuntime.discoverLimaSockets", err, limaRoot)
-  }
-
-  pushHost(null, "default docker context")
-  return candidates
-}
-
-export const discoverColimaBootProfile = (homeDir = os.homedir()): string => {
-  const colimaRoot = path.join(homeDir, ".colima")
-  try {
-    if (fs.existsSync(colimaRoot) && fs.statSync(colimaRoot).isDirectory()) {
-      const profiles = fs
-        .readdirSync(colimaRoot, { withFileTypes: true })
-        .filter((e) => e.isDirectory() && !e.name.startsWith(".") && !e.name.startsWith("_"))
-        .map((e) => e.name)
-        .filter(
-          (name) =>
-            fs.existsSync(path.join(colimaRoot, name, "colima.yaml")) ||
-            fs.existsSync(path.join(colimaRoot, name, "docker.sock"))
-        )
-      if (profiles.includes("default")) return "default"
-      if (profiles.includes("openagents")) return "openagents"
-      profiles.sort((a, b) => a.localeCompare(b))
-      if (profiles.length > 0) return profiles[0]!
-    }
-  } catch (err) {
-    recordNonFatalError("tbenchRuntime.discoverColimaBootProfile", err, colimaRoot)
-  }
-  return "default"
-}
+export const discoverColimaBootProfile = (homeDir = os.homedir()): string =>
+  Effect.runSync(
+    discoverColimaBootProfileEffect(homeDir).pipe(Effect.provide(SyncCompatPersistenceLayer))
+  )
 
 const probeDockerDaemon = async (
   dockerBin: string,
@@ -379,12 +476,18 @@ export const ensureTBenchContainerRuntime = async (
     throw new Error(errText)
   }
 
-  const socketCandidates = discoverDockerSocketCandidates(homeDir, env)
+  const socketCandidates = await runWithNodeFs(discoverDockerSocketCandidatesEffect(homeDir, env))
 
   for (const cand of socketCandidates) {
     if (cand.host?.startsWith("unix://")) {
       const sockPath = cand.host.slice("unix://".length)
-      if (!fs.existsSync(sockPath)) continue
+      const exists = await runWithNodeFs(
+        Effect.gen(function*() {
+          const fileSys = yield* FileSystem.FileSystem
+          return yield* fileSys.exists(sockPath)
+        })
+      )
+      if (!exists) continue
     }
     const live = await probeDockerDaemon(dockerBin, cand.host, cand.label)
     if (live) {
@@ -401,7 +504,7 @@ export const ensureTBenchContainerRuntime = async (
   // No running daemon found — check if Colima can be auto-started!
   const colimaBin = resolveColimaBinary(env)
   if (colimaBin) {
-    const chosenProfile = discoverColimaBootProfile(homeDir)
+    const chosenProfile = await runWithNodeFs(discoverColimaBootProfileEffect(homeDir))
     progress?.onStatus?.(
       `Starting Colima (${chosenProfile})…`,
       "Booting Linux container VM for Terminal-Bench"
@@ -418,7 +521,15 @@ export const ensureTBenchContainerRuntime = async (
     })
     const sockPath = path.join(homeDir, ".colima", chosenProfile, "docker.sock")
     const colimaHost = `unix://${sockPath}`
-    if (bootRes.exitCode === 0 && fs.existsSync(sockPath)) {
+    const sockExists =
+      bootRes.exitCode === 0 &&
+      (await runWithNodeFs(
+        Effect.gen(function*() {
+          const fileSys = yield* FileSystem.FileSystem
+          return yield* fileSys.exists(sockPath)
+        })
+      ))
+    if (sockExists) {
       const live = await probeDockerDaemon(dockerBin, colimaHost, `Colima (${chosenProfile})`)
       if (live) {
         const booted: TBenchRuntimeInfo = {
@@ -454,26 +565,33 @@ export const ensureTBenchContainerRuntime = async (
   throw new Error(noDaemonMsg)
 }
 
-const computeDirectoryHash12 = (dirPath: string): string => {
-  const hash = crypto.createHash("sha256")
-  const walk = (cur: string): void => {
-    const entries = fs.readdirSync(cur, { withFileTypes: true }).sort((a, b) =>
-      a.name.localeCompare(b.name)
-    )
-    for (const e of entries) {
-      const full = path.join(cur, e.name)
-      const rel = path.relative(dirPath, full)
-      hash.update(rel)
-      if (e.isDirectory()) {
-        walk(full)
-      } else if (e.isFile()) {
-        hash.update(fs.readFileSync(full))
-      }
-    }
-  }
-  walk(dirPath)
-  return hash.digest("hex").slice(0, 12)
-}
+export const computeDirectoryHash12Effect = (
+  dirPath: string
+): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const hash = crypto.createHash("sha256")
+    const walk = (
+      cur: string
+    ): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+      Effect.gen(function*() {
+        const names = [...(yield* fileSys.readDirectory(cur))].sort((a, b) => a.localeCompare(b))
+        for (const name of names) {
+          const full = pathSvc.join(cur, name)
+          const rel = pathSvc.relative(dirPath, full)
+          hash.update(rel)
+          const st = yield* fileSys.stat(full)
+          if (st.type === "Directory") {
+            yield* walk(full)
+          } else if (st.type === "File") {
+            hash.update(yield* fileSys.readFile(full))
+          }
+        }
+      })
+    yield* walk(dirPath)
+    return hash.digest("hex").slice(0, 12)
+  })
 
 const imageExistsLocally = async (
   runtime: TBenchRuntimeInfo,
@@ -498,7 +616,9 @@ export const ensureTBenchTaskImage = async (options: {
   const { task, runtime, progress } = options
   const stepId = "tbench-image"
   const envDir = path.join(task.taskDir, "environment")
-  const localHash = task.hasEnvironmentDockerfile ? computeDirectoryHash12(envDir) : "prebuilt"
+  const localHash = task.hasEnvironmentDockerfile
+    ? await runWithNodeFs(computeDirectoryHash12Effect(envDir))
+    : "prebuilt"
   const builtTag = `oa-tbench/${task.slug}:${localHash}`
 
   // 1. Check cached prebuilt image or cached local build first (unless `--rebuild` was passed).
@@ -659,8 +779,13 @@ export const startTBenchTaskContainer = async (options: {
   const trialDir = path.join(trialsRoot, `${slugShort}-${trialId}`)
   const hostMirrorDir = path.join(trialDir, "workspace")
   const launcherDir = path.join(trialDir, "bin")
-  fs.mkdirSync(hostMirrorDir, { recursive: true })
-  fs.mkdirSync(launcherDir, { recursive: true })
+  await runWithNodeFs(
+    Effect.gen(function*() {
+      const fileSys = yield* FileSystem.FileSystem
+      yield* fileSys.makeDirectory(hostMirrorDir, { recursive: true })
+      yield* fileSys.makeDirectory(launcherDir, { recursive: true })
+    })
+  )
 
   progress?.onStatus?.(`Starting container ${containerName}…`, `${task.cpus} CPU · ${task.memoryMb} MB RAM`)
   progress?.onStepStart?.(stepId, `[tbench 4/5] Start isolated container ${containerName}`)
@@ -739,16 +864,18 @@ export const startTBenchTaskContainer = async (options: {
     recordNonFatalError("tbenchRuntime.copyInitialWorkspace", err, containerName)
   })
 
-  let initialFiles: Array<string> = []
-  try {
-    initialFiles = fs
-      .readdirSync(hostMirrorDir)
-      .filter((n) => n !== "." && n !== "..")
-      .sort()
-  } catch (err) {
-    recordNonFatalError("tbenchRuntime.readHostMirrorDir", err, hostMirrorDir)
-    initialFiles = []
-  }
+  const initialFiles = await runWithNodeFs(
+    Effect.gen(function*() {
+      const fileSys = yield* FileSystem.FileSystem
+      const names = yield* fileSys.readDirectory(hostMirrorDir)
+      return names.filter((n) => n !== "." && n !== "..").sort()
+    }).pipe(
+      Effect.catch((err) => {
+        recordNonFatalError("tbenchRuntime.readHostMirrorDir", err, hostMirrorDir)
+        return Effect.succeed([] as Array<string>)
+      })
+    )
+  )
 
   const bootSummary = [
     `Container: ${containerName} (${containerId})`,
@@ -838,7 +965,13 @@ export const verifyTBenchContainerSession = async (
   const snapshotImage = `oa-tbench-snap/${sanitizeDockerToken(task.slug)}:${crypto.randomBytes(3).toString("hex")}`
   const testsDir = path.join(task.taskDir, "tests")
 
-  if (!task.hasVerifyScript || !fs.existsSync(path.join(testsDir, "test.sh"))) {
+  const hasVerifyFile = await runWithNodeFs(
+    Effect.gen(function*() {
+      const fileSys = yield* FileSystem.FileSystem
+      return yield* fileSys.exists(path.join(testsDir, "test.sh"))
+    })
+  )
+  if (!task.hasVerifyScript || !hasVerifyFile) {
     throw new Error(`Task ${task.slug} does not have a tests/test.sh verifier script.`)
   }
 
@@ -855,7 +988,7 @@ export const verifyTBenchContainerSession = async (
     let verifierWorkdir = session.containerWorkdir
 
     if (task.verifierEnvironmentMode === "separate" && task.hasSeparateVerifierDockerfile) {
-      const verHash = computeDirectoryHash12(testsDir)
+      const verHash = await runWithNodeFs(computeDirectoryHash12Effect(testsDir))
       verifierImage = `oa-tbench-verifier/${sanitizeDockerToken(task.slug)}:${verHash}`
       const cachedVer = await imageExistsLocally(runtime, verifierImage)
       if (!cachedVer) {
@@ -889,13 +1022,18 @@ export const verifyTBenchContainerSession = async (
       }
 
       // Stage declared artifacts (or `/app/.` fallback) from live container into separate verifier container.
-      stageArtifactsDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-tb-artifacts-"))
+      stageArtifactsDir = await fsp.mkdtemp(path.join(os.tmpdir(), "oa-tb-artifacts-"))
       const artifactPaths =
         task.artifacts.length > 0 ? task.artifacts : [`${session.containerWorkdir}/.`]
       for (let idx = 0; idx < artifactPaths.length; idx += 1) {
         const art = artifactPaths[idx]!
         const localSlot = path.join(stageArtifactsDir, `art-${idx}`)
-        fs.mkdirSync(localSlot, { recursive: true })
+        await runWithNodeFs(
+          Effect.gen(function*() {
+            const fileSys = yield* FileSystem.FileSystem
+            yield* fileSys.makeDirectory(localSlot, { recursive: true })
+          })
+        )
         const cpOut = await runStreamingCommand({
           bin: runtime.dockerBin,
           args: ["cp", `${session.containerName}:${art}`, localSlot],
@@ -914,7 +1052,12 @@ export const verifyTBenchContainerSession = async (
             env,
             timeoutMs: 8_000
           })
-          const copiedEntries = fs.readdirSync(localSlot)
+          const copiedEntries = await runWithNodeFs(
+            Effect.gen(function*() {
+              const fileSys = yield* FileSystem.FileSystem
+              return yield* fileSys.readDirectory(localSlot)
+            })
+          )
           for (const entryName of copiedEntries) {
             const srcEntry = path.join(localSlot, entryName)
             const dstTarget = art.endsWith("/") ? `${parentInContainer}/` : parentInContainer
@@ -1093,11 +1236,18 @@ export const verifyTBenchContainerSession = async (
       })
     }
     if (stageArtifactsDir) {
-      try {
-        fs.rmSync(stageArtifactsDir, { recursive: true, force: true })
-      } catch (err) {
-        recordNonFatalError("tbenchRuntime.cleanupStageArtifactsDir", err, stageArtifactsDir)
-      }
+      const cleanupDir = stageArtifactsDir
+      await runWithNodeFs(
+        Effect.gen(function*() {
+          const fileSys = yield* FileSystem.FileSystem
+          yield* fileSys.remove(cleanupDir, { recursive: true, force: true })
+        }).pipe(
+          Effect.catch((err) => {
+            recordNonFatalError("tbenchRuntime.cleanupStageArtifactsDir", err, cleanupDir)
+            return Effect.void
+          })
+        )
+      )
     }
   }
 }

@@ -2,12 +2,31 @@
 import { execFile, execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { Readable } from "node:stream"
 import type { ReadableStream as NodeReadableStream } from "node:stream/web"
 import { promisify } from "node:util"
 import zlib from "node:zlib"
+import { ByteSize, Data, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect"
+
+export class AntigravityInstallerError extends Data.TaggedError("AntigravityInstallerError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toInstallerError = (err: unknown): AntigravityInstallerError =>
+  err instanceof AntigravityInstallerError
+    ? err
+    : new AntigravityInstallerError({
+        message: err instanceof Error ? err.message : String(err),
+        cause: err
+      })
+
+const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
+  fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { defaultIsProcessAlive } from "../runner/sessionEventOutbox.ts"
 import {
   MIN_ANTIGRAVITY_ACP_VERSION,
@@ -20,6 +39,118 @@ import {
 } from "./shellEnv.ts"
 
 const execFileAsync = promisify(execFile)
+
+const toSyncFsError = (method: string, pathOrDescriptor: string, cause: unknown): PlatformError.PlatformError =>
+  PlatformError.systemError({
+    _tag: (cause as { readonly code?: string } | null)?.code === "ENOENT" ? "NotFound" : "Unknown",
+    module: "FileSystem",
+    method,
+    pathOrDescriptor,
+    description: cause instanceof Error ? cause.message : String(cause),
+    cause
+  })
+
+const syncStatOrNull = (p: string): fs.Stats | null => {
+  try {
+    return fs.statSync(p)
+  } catch {
+    return null
+  }
+}
+
+const syncAccessExec = (p: string): boolean => {
+  try {
+    fs.accessSync(p, fs.constants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+const syncReaddirEntries = (dirPath: string): Array<fs.Dirent> =>
+  fs.readdirSync(dirPath, { withFileTypes: true })
+
+const syncChmod = (p: string, mode: number): void => {
+  fs.chmodSync(p, mode)
+}
+
+const syncRemove = (p: string, options?: { readonly recursive?: boolean; readonly force?: boolean }): void => {
+  fs.rmSync(p, options)
+}
+
+const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
+  exists: (p) => Effect.sync(() => syncStatOrNull(p) !== null),
+  stat: (p) =>
+    Effect.suspend(() => {
+      const st = syncStatOrNull(p)
+      if (!st) return Effect.fail(toSyncFsError("stat", p, new Error(`ENOENT: ${p}`)))
+      const type: FileSystem.File.Type = st.isDirectory()
+        ? "Directory"
+        : st.isSymbolicLink()
+          ? "SymbolicLink"
+          : "File"
+      return Effect.succeed({
+        type,
+        mtime: Option.some(new Date(st.mtimeMs)),
+        atime: Option.some(new Date(st.atimeMs)),
+        birthtime: Option.some(new Date(st.birthtimeMs)),
+        dev: 0n,
+        ino: Option.none(),
+        mode: st.mode,
+        nlink: Option.some(BigInt(st.nlink)),
+        uid: Option.none(),
+        gid: Option.none(),
+        rdev: Option.none(),
+        size: ByteSize.bytes(st.size),
+        blksize: Option.none(),
+        blocks: Option.none()
+      })
+    }),
+  readFileString: (p) =>
+    Effect.try({
+      try: () => fs.readFileSync(p, "utf8"),
+      catch: (cause) => toSyncFsError("readFileString", p, cause)
+    }),
+  writeFileString: (p, data, options) =>
+    Effect.try({
+      try: () => {
+        fs.writeFileSync(p, data, {
+          encoding: "utf8",
+          ...(options?.mode !== undefined ? { mode: options.mode } : {})
+        })
+      },
+      catch: (cause) => toSyncFsError("writeFileString", p, cause)
+    }),
+  makeDirectory: (p, options) =>
+    Effect.try({
+      try: () => {
+        fs.mkdirSync(p, {
+          recursive: options?.recursive ?? false,
+          ...(options?.mode !== undefined ? { mode: options.mode } : {})
+        })
+      },
+      catch: (cause) => toSyncFsError("makeDirectory", p, cause)
+    }),
+  readDirectory: (p) =>
+    Effect.try({
+      try: () => syncReaddirEntries(p).map((e) => e.name),
+      catch: (cause) => toSyncFsError("readDirectory", p, cause)
+    }),
+  remove: (p, options) =>
+    Effect.try({
+      try: () =>
+        syncRemove(p, {
+          recursive: options?.recursive ?? false,
+          force: options?.force ?? false
+        }),
+      catch: (cause) => toSyncFsError("remove", p, cause)
+    })
+})
+
+const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
+  Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
+  Path.layer
+)
 
 export const ANTIGRAVITY_MANIFEST_BASE_URL =
   "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests" as const
@@ -74,7 +205,7 @@ export function defaultAntigravityRuntimesDir(): string {
 
 function detectLinuxMusl(): boolean {
   try {
-    if (fs.existsSync("/etc/alpine-release")) return true
+    if (syncStatOrNull("/etc/alpine-release") !== null) return true
     const out = execFileSync("ldd", ["--version"], {
       encoding: "utf8",
       timeout: 1_500,
@@ -186,6 +317,40 @@ export function normalizeAntigravityRuntimeError(err: unknown, context = "Antigr
   return err instanceof Error ? err.message : String(err)
 }
 
+export function resolveNodeExecutableOnPathEffect(
+  env: NodeJS.ProcessEnv = process.env,
+  opts?: { readonly skipPosixExecCheck?: boolean | undefined }
+): Effect.Effect<string | null, never, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const pathVal =
+      process.platform === "win32"
+        ? Object.entries(env).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? ""
+        : env["PATH"] ?? ""
+    const names = process.platform === "win32" ? ["node.exe", "node.cmd", "node"] : ["node"]
+    for (const dir of pathVal.split(path.delimiter)) {
+      const trimmed = dir.trim()
+      if (!trimmed) continue
+      for (const name of names) {
+        const candidate = pathSvc.join(trimmed, name)
+        const stOpt = yield* fileSys.stat(candidate).pipe(Effect.option)
+        if (Option.isSome(stOpt) && stOpt.value.type === "File") {
+          if (process.platform !== "win32" && opts?.skipPosixExecCheck !== true) {
+            const ok = yield* Effect.tryPromise(() => fsp.access(candidate, fs.constants.X_OK)).pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false)
+            )
+            if (!ok) continue
+          }
+          return candidate
+        }
+      }
+    }
+    return null
+  })
+}
+
 export function resolveNodeExecutableOnPath(env: NodeJS.ProcessEnv = process.env): string | null {
   const pathVal =
     process.platform === "win32"
@@ -197,15 +362,9 @@ export function resolveNodeExecutableOnPath(env: NodeJS.ProcessEnv = process.env
     if (!trimmed) continue
     for (const name of names) {
       const candidate = path.join(trimmed, name)
-      try {
-        if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
-          if (process.platform !== "win32") {
-            fs.accessSync(candidate, fs.constants.X_OK)
-          }
-          return candidate
-        }
-      } catch {
-        // continue
+      const st = syncStatOrNull(candidate)
+      if (st?.isFile() && (process.platform === "win32" || syncAccessExec(candidate))) {
+        return candidate
       }
     }
   }
@@ -297,38 +456,57 @@ export async function probeAntigravityBinaryVersion(
   }
 }
 
-export function setDirectoryReadOnlyRecursive(dirPath: string): void {
+function setDirectoryModeRecursiveSync(dirPath: string, writable: boolean): void {
   if (process.platform === "win32") return
-  const entries = fs.readdirSync(dirPath, { withFileTypes: true })
+  if (writable) {
+    if (syncStatOrNull(dirPath) === null) return
+    syncChmod(dirPath, 0o755)
+  }
+  for (const entry of syncReaddirEntries(dirPath)) {
+    const full = path.join(dirPath, entry.name)
+    if (entry.isSymbolicLink()) continue
+    if (entry.isDirectory()) {
+      setDirectoryModeRecursiveSync(full, writable)
+      if (!writable) syncChmod(full, 0o555)
+    } else if (entry.isFile()) {
+      const st = syncStatOrNull(full)
+      if (!st) continue
+      const isExec = (st.mode & 0o111) !== 0
+      syncChmod(full, writable ? (isExec ? 0o755 : 0o644) : isExec ? 0o555 : 0o444)
+    }
+  }
+  if (!writable) syncChmod(dirPath, 0o555)
+}
+
+async function setDirectoryModeRecursiveAsync(dirPath: string, writable: boolean): Promise<void> {
+  if (process.platform === "win32") return
+  if (writable) {
+    const exists = await fsp.stat(dirPath).then(() => true, () => false)
+    if (!exists) return
+    await fsp.chmod(dirPath, 0o755)
+  }
+  const entries = await fsp.readdir(dirPath, { withFileTypes: true })
   for (const entry of entries) {
     const full = path.join(dirPath, entry.name)
     if (entry.isSymbolicLink()) continue
     if (entry.isDirectory()) {
-      setDirectoryReadOnlyRecursive(full)
-      fs.chmodSync(full, 0o555)
+      await setDirectoryModeRecursiveAsync(full, writable)
+      if (!writable) await fsp.chmod(full, 0o555)
     } else if (entry.isFile()) {
-      const st = fs.statSync(full)
+      const st = await fsp.stat(full)
       const isExec = (st.mode & 0o111) !== 0
-      fs.chmodSync(full, isExec ? 0o555 : 0o444)
+      await fsp.chmod(full, writable ? (isExec ? 0o755 : 0o644) : isExec ? 0o555 : 0o444)
     }
   }
-  fs.chmodSync(dirPath, 0o555)
+  if (!writable) await fsp.chmod(dirPath, 0o555)
+}
+
+export function setDirectoryReadOnlyRecursive(dirPath: string): void {
+  setDirectoryModeRecursiveSync(dirPath, false)
 }
 
 export function setDirectoryOwnerWritableRecursive(dirPath: string): void {
-  if (process.platform === "win32" || !fs.existsSync(dirPath)) return
-  fs.chmodSync(dirPath, 0o755)
-  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
-    const full = path.join(dirPath, entry.name)
-    if (entry.isSymbolicLink()) continue
-    if (entry.isDirectory()) {
-      setDirectoryOwnerWritableRecursive(full)
-    } else if (entry.isFile()) {
-      const st = fs.statSync(full)
-      const isExec = (st.mode & 0o111) !== 0
-      fs.chmodSync(full, isExec ? 0o755 : 0o644)
-    }
-  }
+  setDirectoryModeRecursiveSync(dirPath, true)
 }
 
 const TAR_BLOCK = 512
@@ -360,8 +538,8 @@ async function streamSha512AndExtractTarGz(opts: {
   readonly expectedSha512: string
   readonly onProgress?: ((downloadedBytes: number) => void) | undefined
 }): Promise<string> {
-  fs.rmSync(opts.stagingDir, { recursive: true, force: true })
-  fs.mkdirSync(opts.stagingDir, { recursive: true, mode: 0o700 })
+  await fsp.rm(opts.stagingDir, { recursive: true, force: true })
+  await fsp.mkdir(opts.stagingDir, { recursive: true, mode: 0o700 })
 
   const hasher = createHash("sha512")
   const gunzip = zlib.createGunzip()
@@ -399,7 +577,7 @@ async function streamSha512AndExtractTarGz(opts: {
   let nextLongName: string | null = null
   let eof = false
 
-  const drain = (): void => {
+  const drain = async (): Promise<void> => {
     while (!eof) {
       if (!pending) {
         if (buffered < TAR_BLOCK) return
@@ -447,10 +625,10 @@ async function streamSha512AndExtractTarGz(opts: {
         throw new Error(`Tar entry escaped staging dir: ${cur.name}`)
       }
       if (cur.type === 0x35) {
-        fs.mkdirSync(dest, { recursive: true, mode: 0o755 })
+        await fsp.mkdir(dest, { recursive: true, mode: 0o755 })
       } else if (cur.type === 0x30 || cur.type === 0x00) {
-        fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o755 })
-        fs.writeFileSync(dest, data, { mode: cur.mode & 0o777 })
+        await fsp.mkdir(path.dirname(dest), { recursive: true, mode: 0o755 })
+        await fsp.writeFile(dest, data, { mode: cur.mode & 0o777 })
       }
     }
   }
@@ -474,7 +652,7 @@ async function streamSha512AndExtractTarGz(opts: {
         await new Promise<void>((r) => gunzip.once("drain", r))
       }
       if (gzErr) throw gzErr
-      drain()
+      await drain()
     }
     await new Promise<void>((resolve, reject) => {
       gunzip.once("end", resolve)
@@ -482,7 +660,7 @@ async function streamSha512AndExtractTarGz(opts: {
       gunzip.end()
     })
     if (gzErr) throw gzErr
-    drain()
+    await drain()
     if (pending !== null) throw new Error("Truncated Antigravity CLI archive")
 
     const actualSha512 = hasher.digest("hex").toLowerCase()
@@ -493,77 +671,339 @@ async function streamSha512AndExtractTarGz(opts: {
     }
     return actualSha512
   } catch (err) {
-    fs.rmSync(opts.stagingDir, { recursive: true, force: true })
+    await fsp.rm(opts.stagingDir, { recursive: true, force: true }).catch(() => undefined)
     throw err
   }
 }
 
-function findExtractedAntigravityBinary(dir: string): string | null {
-  const candidates =
-    process.platform === "win32"
-      ? ["antigravity.exe", "agy.exe"]
-      : ["antigravity", "agy"]
-  for (const name of candidates) {
-    const direct = path.join(dir, name)
-    if (fs.existsSync(direct) && fs.statSync(direct).isFile()) return direct
-  }
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
+export function findExtractedAntigravityBinaryEffect(
+  dir: string
+): Effect.Effect<string | null, never, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const candidates =
+      process.platform === "win32"
+        ? ["antigravity.exe", "agy.exe"]
+        : ["antigravity", "agy"]
     for (const name of candidates) {
-      const nested = path.join(dir, entry.name, name)
-      if (fs.existsSync(nested) && fs.statSync(nested).isFile()) return nested
+      const direct = pathSvc.join(dir, name)
+      const stOpt = yield* fileSys.stat(direct).pipe(Effect.option)
+      if (Option.isSome(stOpt) && stOpt.value.type === "File") return direct
     }
-  }
-  return null
+    const entriesOpt = yield* fileSys.readDirectory(dir).pipe(Effect.option)
+    if (Option.isNone(entriesOpt)) return null
+    for (const entryName of entriesOpt.value) {
+      const entryPath = pathSvc.join(dir, entryName)
+      const entryStat = yield* fileSys.stat(entryPath).pipe(Effect.option)
+      if (Option.isNone(entryStat) || entryStat.value.type !== "Directory") continue
+      for (const name of candidates) {
+        const nested = pathSvc.join(entryPath, name)
+        const nestedStat = yield* fileSys.stat(nested).pipe(Effect.option)
+        if (Option.isSome(nestedStat) && nestedStat.value.type === "File") return nested
+      }
+    }
+    return null
+  })
 }
 
-function acquireInstallLock(runtimesDir: string): () => void {
-  fs.mkdirSync(runtimesDir, { recursive: true, mode: 0o700 })
-  const lockPath = path.join(runtimesDir, ".install.lock")
-  if (fs.existsSync(lockPath)) {
-    try {
-      const existing = JSON.parse(fs.readFileSync(lockPath, "utf8")) as {
-        readonly pid?: number
-        readonly createdAtMs?: number
-      }
-      const isStale =
-        !existing.pid ||
-        !defaultIsProcessAlive(existing.pid) ||
-        Date.now() - (existing.createdAtMs ?? 0) > INSTALL_LOCK_STALE_MS
-      if (isStale) {
-        fs.rmSync(lockPath, { force: true })
+function acquireInstallLockEffect(
+  runtimesDir: string
+): Effect.Effect<
+  Effect.Effect<void>,
+  AntigravityInstallerError,
+  FileSystem.FileSystem | Path.Path
+> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    yield* fileSys.makeDirectory(runtimesDir, { recursive: true, mode: 0o700 }).pipe(
+      Effect.mapError(toInstallerError)
+    )
+    const lockPath = pathSvc.join(runtimesDir, ".install.lock")
+    if (yield* fsExists(fileSys, lockPath)) {
+      const rawOpt = yield* fileSys.readFileString(lockPath).pipe(Effect.option)
+      if (Option.isSome(rawOpt)) {
+        let existing: { readonly pid?: number; readonly createdAtMs?: number } | null = null
+        try {
+          existing = JSON.parse(rawOpt.value) as {
+            readonly pid?: number
+            readonly createdAtMs?: number
+          }
+        } catch {
+          existing = null
+        }
+        const isStale =
+          !existing ||
+          !existing.pid ||
+          !defaultIsProcessAlive(existing.pid) ||
+          Date.now() - (existing.createdAtMs ?? 0) > INSTALL_LOCK_STALE_MS
+        if (isStale) {
+          yield* fileSys.remove(lockPath, { force: true }).pipe(Effect.ignore)
+        } else {
+          return yield* Effect.fail(
+            new AntigravityInstallerError({
+              message: "Another Antigravity CLI installation is already in progress."
+            })
+          )
+        }
       } else {
-        throw new Error("Another Antigravity CLI installation is already in progress.")
+        yield* fileSys.remove(lockPath, { force: true }).pipe(Effect.ignore)
       }
-    } catch (err) {
-      if (err instanceof Error && err.message.includes("already in progress")) throw err
-      fs.rmSync(lockPath, { force: true })
     }
-  }
-  fs.writeFileSync(
-    lockPath,
-    JSON.stringify({ pid: process.pid, createdAtMs: Date.now() }),
-    { flag: "wx", mode: 0o600 }
-  )
-  return () => {
+    yield* Effect.tryPromise({
+      try: () =>
+        fsp.writeFile(
+          lockPath,
+          JSON.stringify({ pid: process.pid, createdAtMs: Date.now() }),
+          { flag: "wx", mode: 0o600 }
+        ),
+      catch: toInstallerError
+    })
+    return fileSys.remove(lockPath, { force: true }).pipe(Effect.ignore)
+  })
+}
+
+export function readManagedActiveRecordEffect(
+  runtimesDir: string = defaultAntigravityRuntimesDir()
+): Effect.Effect<ManagedAntigravityActiveRecord | null, never, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const activePath = pathSvc.join(runtimesDir, "active.json")
+    const exists = yield* fsExists(fileSys, activePath)
+    if (!exists) return null
+    const rawOpt = yield* fileSys.readFileString(activePath).pipe(Effect.option)
+    if (Option.isNone(rawOpt)) return null
     try {
-      fs.rmSync(lockPath, { force: true })
+      return JSON.parse(rawOpt.value) as ManagedAntigravityActiveRecord
     } catch {
-      // ignore
+      return null
     }
-  }
+  })
 }
 
 export function readManagedActiveRecord(
   runtimesDir: string = defaultAntigravityRuntimesDir()
 ): ManagedAntigravityActiveRecord | null {
-  const activePath = path.join(runtimesDir, "active.json")
-  try {
-    if (!fs.existsSync(activePath)) return null
-    return JSON.parse(fs.readFileSync(activePath, "utf8")) as ManagedAntigravityActiveRecord
-  } catch {
-    return null
-  }
+  return Effect.runSync(
+    readManagedActiveRecordEffect(runtimesDir).pipe(Effect.provide(SyncCompatPersistenceLayer))
+  )
+}
+
+/**
+ * Effect-native installer: downloads, SHA-512-verifies, unpacks (`antigravity` + `agy` symlink),
+ * locks read-only (`chmod -R a-w`), and activates the latest Google Antigravity CLI release.
+ */
+export function installOrUpdateAntigravityCliEffect(opts?: {
+  readonly runtimesDir?: string | undefined
+  readonly target?: AntigravityManifestTarget | undefined
+  readonly manifestBaseUrl?: string | undefined
+  readonly forceDowngrade?: boolean | undefined
+  readonly skipOriginCheckForTest?: boolean | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly onProgress?: ((progress: AntigravityInstallProgress) => void) | undefined
+}): Effect.Effect<
+  ManagedAntigravityActiveRecord,
+  AntigravityInstallerError,
+  FileSystem.FileSystem | Path.Path
+> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const runtimesDir = pathSvc.resolve(opts?.runtimesDir ?? defaultAntigravityRuntimesDir())
+    const fetchFn = opts?.fetchImpl ?? fetch
+    const releaseLock = yield* acquireInstallLockEffect(runtimesDir)
+
+    return yield* Effect.gen(function*() {
+      opts?.onProgress?.({ phase: "manifest", downloadedBytes: 0, totalBytes: null })
+      const manifest = yield* Effect.tryPromise({
+        try: () =>
+          fetchAntigravityReleaseManifest({
+            ...(opts?.target ? { target: opts.target } : {}),
+            ...(opts?.manifestBaseUrl ? { manifestBaseUrl: opts.manifestBaseUrl } : {}),
+            fetchImpl: fetchFn
+          }),
+        catch: toInstallerError
+      })
+
+      if (!opts?.skipOriginCheckForTest && !opts?.manifestBaseUrl) {
+        validateAntigravityArtifactUrl(manifest.url)
+      }
+
+      const currentActive = yield* readManagedActiveRecordEffect(runtimesDir)
+      if (
+        currentActive &&
+        !opts?.forceDowngrade &&
+        compareAntigravitySemver(manifest.version, currentActive.version) < 0
+      ) {
+        return yield* Effect.fail(
+          new AntigravityInstallerError({
+            message: `Refusing accidental Antigravity CLI downgrade (${currentActive.version} -> ${manifest.version}).`
+          })
+        )
+      }
+
+      const versionDir = pathSvc.join(runtimesDir, manifest.version)
+      if (yield* fsExists(fileSys, versionDir)) {
+        const existingBin = yield* findExtractedAntigravityBinaryEffect(versionDir)
+        if (existingBin) {
+          const verifiedVer = yield* Effect.tryPromise({
+            try: () => probeAntigravityBinaryVersion(existingBin),
+            catch: toInstallerError
+          })
+          if (verifiedVer === manifest.version) {
+            const aliasPath =
+              process.platform === "win32"
+                ? existingBin
+                : pathSvc.join(pathSvc.dirname(existingBin), "agy")
+            const aliasExists = yield* fsExists(fileSys, aliasPath)
+            const record: ManagedAntigravityActiveRecord = {
+              version: manifest.version,
+              binaryPath: existingBin,
+              agyAliasPath: aliasExists ? aliasPath : existingBin,
+              sha512: manifest.sha512,
+              installedAtMs: Date.now()
+            }
+            const activeTmp = pathSvc.join(runtimesDir, `active.json.tmp-${randomUUID().slice(0, 8)}`)
+            yield* fileSys
+              .writeFileString(activeTmp, `${JSON.stringify(record, null, 2)}\n`)
+              .pipe(Effect.mapError(toInstallerError))
+            yield* Effect.tryPromise(() => fsp.chmod(activeTmp, 0o600)).pipe(Effect.ignore)
+            yield* fileSys
+              .rename(activeTmp, pathSvc.join(runtimesDir, "active.json"))
+              .pipe(Effect.mapError(toInstallerError))
+            opts?.onProgress?.({
+              phase: "ready",
+              version: manifest.version,
+              downloadedBytes: 0,
+              totalBytes: 0
+            })
+            return record
+          }
+        }
+        yield* Effect.tryPromise(() => setDirectoryModeRecursiveAsync(versionDir, true)).pipe(
+          Effect.ignore
+        )
+        yield* fileSys
+          .remove(versionDir, { recursive: true, force: true })
+          .pipe(Effect.mapError(toInstallerError))
+      }
+
+      const resp = yield* Effect.tryPromise({
+        try: () =>
+          fetchFn(manifest.url, {
+            redirect: "error",
+            signal: AbortSignal.timeout(5 * 60 * 1000)
+          }),
+        catch: toInstallerError
+      })
+      if (!resp.ok || !resp.body) {
+        return yield* Effect.fail(
+          new AntigravityInstallerError({
+            message: `Antigravity CLI download failed (HTTP ${resp.status})`
+          })
+        )
+      }
+      const totalHeader = resp.headers.get("content-length")
+      const totalBytes = totalHeader ? Number.parseInt(totalHeader, 10) || null : null
+
+      const stagingDir = pathSvc.join(
+        runtimesDir,
+        `${manifest.version}.staging-${randomUUID().slice(0, 8)}`
+      )
+      const stream = Readable.fromWeb(resp.body as unknown as NodeReadableStream<Uint8Array>)
+
+      yield* Effect.tryPromise({
+        try: () =>
+          streamSha512AndExtractTarGz({
+            body: stream,
+            stagingDir,
+            expectedSha512: manifest.sha512,
+            onProgress: (downloadedBytes) => {
+              opts?.onProgress?.({
+                phase: "downloading",
+                version: manifest.version,
+                downloadedBytes,
+                totalBytes
+              })
+            }
+          }),
+        catch: toInstallerError
+      })
+
+      opts?.onProgress?.({
+        phase: "verifying",
+        version: manifest.version,
+        downloadedBytes: totalBytes ?? 0,
+        totalBytes
+      })
+
+      const stagedBin = yield* findExtractedAntigravityBinaryEffect(stagingDir)
+      if (!stagedBin) {
+        yield* fileSys.remove(stagingDir, { recursive: true, force: true }).pipe(Effect.ignore)
+        return yield* Effect.fail(
+          new AntigravityInstallerError({
+            message: "Unpacked Antigravity archive did not contain an 'antigravity' executable."
+          })
+        )
+      }
+
+      if (process.platform !== "win32") {
+        yield* Effect.tryPromise({
+          try: () => fsp.chmod(stagedBin, 0o755),
+          catch: toInstallerError
+        })
+        const siblingAgy = pathSvc.join(pathSvc.dirname(stagedBin), "agy")
+        if (!(yield* fsExists(fileSys, siblingAgy))) {
+          yield* Effect.tryPromise({
+            try: () => fsp.symlink(pathSvc.basename(stagedBin), siblingAgy),
+            catch: toInstallerError
+          })
+        }
+      }
+
+      yield* fileSys.rename(stagingDir, versionDir).pipe(Effect.mapError(toInstallerError))
+      const finalBin = pathSvc.join(versionDir, pathSvc.relative(stagingDir, stagedBin))
+      const finalAlias =
+        process.platform === "win32" ? finalBin : pathSvc.join(pathSvc.dirname(finalBin), "agy")
+
+      // Lock the managed version directory read-only (`chmod -R a-w`) so `agy`'s internal
+      // self-updater can never overwrite or mutate the verified binary.
+      yield* Effect.tryPromise({
+        try: () => setDirectoryModeRecursiveAsync(versionDir, false),
+        catch: toInstallerError
+      })
+
+      const finalAliasExists = yield* fsExists(fileSys, finalAlias)
+      const record: ManagedAntigravityActiveRecord = {
+        version: manifest.version,
+        binaryPath: finalBin,
+        agyAliasPath: finalAliasExists ? finalAlias : finalBin,
+        sha512: manifest.sha512,
+        installedAtMs: Date.now()
+      }
+
+      const activeTmp = pathSvc.join(runtimesDir, `active.json.tmp-${randomUUID().slice(0, 8)}`)
+      yield* fileSys
+        .writeFileString(activeTmp, `${JSON.stringify(record, null, 2)}\n`)
+        .pipe(Effect.mapError(toInstallerError))
+      yield* Effect.tryPromise(() => fsp.chmod(activeTmp, 0o600)).pipe(Effect.ignore)
+      yield* fileSys
+        .rename(activeTmp, pathSvc.join(runtimesDir, "active.json"))
+        .pipe(Effect.mapError(toInstallerError))
+
+      yield* pruneUnusedAntigravityVersionsEffect({ runtimesDir })
+
+      opts?.onProgress?.({
+        phase: "ready",
+        version: manifest.version,
+        downloadedBytes: totalBytes ?? 0,
+        totalBytes
+      })
+      return record
+    }).pipe(Effect.ensuring(releaseLock))
+  })
 }
 
 /**
@@ -579,147 +1019,30 @@ export async function installOrUpdateAntigravityCli(opts?: {
   readonly fetchImpl?: typeof fetch | undefined
   readonly onProgress?: ((progress: AntigravityInstallProgress) => void) | undefined
 }): Promise<ManagedAntigravityActiveRecord> {
-  const runtimesDir = path.resolve(opts?.runtimesDir ?? defaultAntigravityRuntimesDir())
-  const fetchFn = opts?.fetchImpl ?? fetch
-  const releaseLock = acquireInstallLock(runtimesDir)
+  return Effect.runPromise(
+    installOrUpdateAntigravityCliEffect(opts).pipe(Effect.provide(NodePersistenceLayer))
+  )
+}
 
-  try {
-    opts?.onProgress?.({ phase: "manifest", downloadedBytes: 0, totalBytes: null })
-    const manifest = await fetchAntigravityReleaseManifest({
-      ...(opts?.target ? { target: opts.target } : {}),
-      ...(opts?.manifestBaseUrl ? { manifestBaseUrl: opts.manifestBaseUrl } : {}),
-      fetchImpl: fetchFn
-    })
-
-    if (!opts?.skipOriginCheckForTest && !opts?.manifestBaseUrl) {
-      validateAntigravityArtifactUrl(manifest.url)
-    }
-
-    const currentActive = readManagedActiveRecord(runtimesDir)
-    if (
-      currentActive &&
-      !opts?.forceDowngrade &&
-      compareAntigravitySemver(manifest.version, currentActive.version) < 0
-    ) {
-      throw new Error(
-        `Refusing accidental Antigravity CLI downgrade (${currentActive.version} -> ${manifest.version}).`
-      )
-    }
-
-    const versionDir = path.join(runtimesDir, manifest.version)
-    if (fs.existsSync(versionDir)) {
-      const existingBin = findExtractedAntigravityBinary(versionDir)
-      if (existingBin) {
-        const verifiedVer = await probeAntigravityBinaryVersion(existingBin)
-        if (verifiedVer === manifest.version) {
-          const aliasPath =
-            process.platform === "win32"
-              ? existingBin
-              : path.join(path.dirname(existingBin), "agy")
-          const record: ManagedAntigravityActiveRecord = {
-            version: manifest.version,
-            binaryPath: existingBin,
-            agyAliasPath: fs.existsSync(aliasPath) ? aliasPath : existingBin,
-            sha512: manifest.sha512,
-            installedAtMs: Date.now()
-          }
-          const activeTmp = path.join(runtimesDir, `active.json.tmp-${randomUUID().slice(0, 8)}`)
-          fs.writeFileSync(activeTmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
-          fs.renameSync(activeTmp, path.join(runtimesDir, "active.json"))
-          opts?.onProgress?.({
-            phase: "ready",
-            version: manifest.version,
-            downloadedBytes: 0,
-            totalBytes: 0
-          })
-          return record
-        }
-      }
-      setDirectoryOwnerWritableRecursive(versionDir)
-      fs.rmSync(versionDir, { recursive: true, force: true })
-    }
-
-    const resp = await fetchFn(manifest.url, {
-      redirect: "error",
-      signal: AbortSignal.timeout(5 * 60 * 1000)
-    })
-    if (!resp.ok || !resp.body) {
-      throw new Error(`Antigravity CLI download failed (HTTP ${resp.status})`)
-    }
-    const totalHeader = resp.headers.get("content-length")
-    const totalBytes = totalHeader ? Number.parseInt(totalHeader, 10) || null : null
-
-    const stagingDir = path.join(runtimesDir, `${manifest.version}.staging-${randomUUID().slice(0, 8)}`)
-    const stream = Readable.fromWeb(resp.body as unknown as NodeReadableStream<Uint8Array>)
-
-    await streamSha512AndExtractTarGz({
-      body: stream,
-      stagingDir,
-      expectedSha512: manifest.sha512,
-      onProgress: (downloadedBytes) => {
-        opts?.onProgress?.({
-          phase: "downloading",
-          version: manifest.version,
-          downloadedBytes,
-          totalBytes
-        })
-      }
-    })
-
-    opts?.onProgress?.({
-      phase: "verifying",
-      version: manifest.version,
-      downloadedBytes: totalBytes ?? 0,
-      totalBytes
-    })
-
-    const stagedBin = findExtractedAntigravityBinary(stagingDir)
-    if (!stagedBin) {
-      fs.rmSync(stagingDir, { recursive: true, force: true })
-      throw new Error("Unpacked Antigravity archive did not contain an 'antigravity' executable.")
-    }
-
-    if (process.platform !== "win32") {
-      fs.chmodSync(stagedBin, 0o755)
-      const siblingAgy = path.join(path.dirname(stagedBin), "agy")
-      if (!fs.existsSync(siblingAgy)) {
-        fs.symlinkSync(path.basename(stagedBin), siblingAgy)
-      }
-    }
-
-    fs.renameSync(stagingDir, versionDir)
-    const finalBin = path.join(versionDir, path.relative(stagingDir, stagedBin))
-    const finalAlias =
-      process.platform === "win32" ? finalBin : path.join(path.dirname(finalBin), "agy")
-
-    // Lock the managed version directory read-only (`chmod -R a-w`) so `agy`'s internal
-    // self-updater can never overwrite or mutate the verified binary.
-    setDirectoryReadOnlyRecursive(versionDir)
-
-    const record: ManagedAntigravityActiveRecord = {
-      version: manifest.version,
-      binaryPath: finalBin,
-      agyAliasPath: fs.existsSync(finalAlias) ? finalAlias : finalBin,
-      sha512: manifest.sha512,
-      installedAtMs: Date.now()
-    }
-
-    const activeTmp = path.join(runtimesDir, `active.json.tmp-${randomUUID().slice(0, 8)}`)
-    fs.writeFileSync(activeTmp, `${JSON.stringify(record, null, 2)}\n`, { mode: 0o600 })
-    fs.renameSync(activeTmp, path.join(runtimesDir, "active.json"))
-
-    pruneUnusedAntigravityVersions({ runtimesDir })
-
-    opts?.onProgress?.({
-      phase: "ready",
-      version: manifest.version,
-      downloadedBytes: totalBytes ?? 0,
-      totalBytes
-    })
-    return record
-  } finally {
-    releaseLock()
-  }
+export function acquireAntigravityRuntimeLeaseEffect(opts: {
+  readonly pid: number
+  readonly version: string
+  readonly runtimesDir?: string | undefined
+}): Effect.Effect<string, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const runtimesDir = pathSvc.resolve(opts.runtimesDir ?? defaultAntigravityRuntimesDir())
+    const leasesDir = pathSvc.join(runtimesDir, "leases")
+    yield* fileSys.makeDirectory(leasesDir, { recursive: true, mode: 0o700 })
+    const leasePath = pathSvc.join(leasesDir, `${opts.pid}.json`)
+    yield* fileSys.writeFileString(
+      leasePath,
+      `${JSON.stringify({ pid: opts.pid, version: opts.version, startedAtMs: Date.now() })}\n`,
+      { mode: 0o600 }
+    )
+    return leasePath
+  })
 }
 
 export function acquireAntigravityRuntimeLease(opts: {
@@ -727,86 +1050,131 @@ export function acquireAntigravityRuntimeLease(opts: {
   readonly version: string
   readonly runtimesDir?: string | undefined
 }): string {
-  const runtimesDir = path.resolve(opts.runtimesDir ?? defaultAntigravityRuntimesDir())
-  const leasesDir = path.join(runtimesDir, "leases")
-  fs.mkdirSync(leasesDir, { recursive: true, mode: 0o700 })
-  const leasePath = path.join(leasesDir, `${opts.pid}.json`)
-  fs.writeFileSync(
-    leasePath,
-    `${JSON.stringify({ pid: opts.pid, version: opts.version, startedAtMs: Date.now() })}\n`,
-    { mode: 0o600 }
+  return Effect.runSync(
+    acquireAntigravityRuntimeLeaseEffect(opts).pipe(Effect.provide(SyncCompatPersistenceLayer))
   )
-  return leasePath
+}
+
+export function releaseAntigravityRuntimeLeaseEffect(
+  leasePath: string | null | undefined
+): Effect.Effect<void, never, FileSystem.FileSystem> {
+  if (!leasePath) return Effect.void
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    yield* fileSys.remove(leasePath, { force: true }).pipe(Effect.ignore)
+  })
 }
 
 export function releaseAntigravityRuntimeLease(leasePath: string | null | undefined): void {
   if (!leasePath) return
   try {
-    fs.rmSync(leasePath, { force: true })
+    syncRemove(leasePath, { force: true })
   } catch {
     // ignore
   }
+}
+
+export function pruneUnusedAntigravityVersionsEffect(opts?: {
+  readonly runtimesDir?: string | undefined
+  readonly isPidAlive?: ((pid: number) => boolean) | undefined
+  readonly unlockDir?: ((dirPath: string) => Effect.Effect<void>) | undefined
+}): Effect.Effect<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const runtimesDir = pathSvc.resolve(opts?.runtimesDir ?? defaultAntigravityRuntimesDir())
+    if (!(yield* fsExists(fileSys, runtimesDir))) return []
+    const isAlive = opts?.isPidAlive ?? defaultIsProcessAlive
+    const active = yield* readManagedActiveRecordEffect(runtimesDir)
+
+    const leasedVersions = new Set<string>()
+    const leasesDir = pathSvc.join(runtimesDir, "leases")
+    if (yield* fsExists(fileSys, leasesDir)) {
+      const leaseEntries = yield* fileSys.readDirectory(leasesDir).pipe(
+        Effect.orElseSucceed(() => [] as ReadonlyArray<string>)
+      )
+      for (const f of leaseEntries) {
+        if (!f.endsWith(".json")) continue
+        const full = pathSvc.join(leasesDir, f)
+        const rawOpt = yield* fileSys.readFileString(full).pipe(Effect.option)
+        if (Option.isNone(rawOpt)) {
+          yield* fileSys.remove(full, { force: true }).pipe(Effect.ignore)
+          continue
+        }
+        try {
+          const parsed = JSON.parse(rawOpt.value) as {
+            readonly pid?: number
+            readonly version?: string
+          }
+          if (parsed.pid && isAlive(parsed.pid) && parsed.version) {
+            leasedVersions.add(parsed.version)
+          } else {
+            yield* fileSys.remove(full, { force: true }).pipe(Effect.ignore)
+          }
+        } catch {
+          yield* fileSys.remove(full, { force: true }).pipe(Effect.ignore)
+        }
+      }
+    }
+
+    const rootEntries = yield* fileSys.readDirectory(runtimesDir).pipe(
+      Effect.orElseSucceed(() => [] as ReadonlyArray<string>)
+    )
+    const versionDirs: Array<string> = []
+    for (const name of rootEntries) {
+      if (parseAntigravitySemver(name) === null) continue
+      const stOpt = yield* fileSys.stat(pathSvc.join(runtimesDir, name)).pipe(Effect.option)
+      if (Option.isSome(stOpt) && stOpt.value.type === "Directory") {
+        versionDirs.push(name)
+      }
+    }
+    versionDirs.sort((a, b) => compareAntigravitySemver(b, a))
+
+    // Keep active version + 1 most recent rollback version + any version with a live PID lease
+    const keep = new Set<string>(leasedVersions)
+    if (active?.version) keep.add(active.version)
+    for (const v of versionDirs) {
+      if (keep.size < (active?.version ? 2 : 1) + leasedVersions.size) {
+        keep.add(v)
+      }
+    }
+
+    const unlockDir =
+      opts?.unlockDir ??
+      ((dirPath: string) =>
+        Effect.tryPromise(() => setDirectoryModeRecursiveAsync(dirPath, true)).pipe(Effect.ignore))
+
+    const removed: Array<string> = []
+    for (const v of versionDirs) {
+      if (keep.has(v)) continue
+      const dir = pathSvc.join(runtimesDir, v)
+      yield* unlockDir(dir)
+      const rmRes = yield* fileSys.remove(dir, { recursive: true, force: true }).pipe(Effect.option)
+      if (Option.isSome(rmRes)) {
+        removed.push(v)
+      }
+    }
+    return removed
+  })
 }
 
 export function pruneUnusedAntigravityVersions(opts?: {
   readonly runtimesDir?: string | undefined
   readonly isPidAlive?: ((pid: number) => boolean) | undefined
 }): ReadonlyArray<string> {
-  const runtimesDir = path.resolve(opts?.runtimesDir ?? defaultAntigravityRuntimesDir())
-  if (!fs.existsSync(runtimesDir)) return []
-  const isAlive = opts?.isPidAlive ?? defaultIsProcessAlive
-  const active = readManagedActiveRecord(runtimesDir)
-
-  const leasedVersions = new Set<string>()
-  const leasesDir = path.join(runtimesDir, "leases")
-  if (fs.existsSync(leasesDir)) {
-    for (const f of fs.readdirSync(leasesDir)) {
-      if (!f.endsWith(".json")) continue
-      const full = path.join(leasesDir, f)
-      try {
-        const parsed = JSON.parse(fs.readFileSync(full, "utf8")) as {
-          readonly pid?: number
-          readonly version?: string
-        }
-        if (parsed.pid && isAlive(parsed.pid) && parsed.version) {
-          leasedVersions.add(parsed.version)
-        } else {
-          fs.rmSync(full, { force: true })
-        }
-      } catch {
-        fs.rmSync(full, { force: true })
-      }
-    }
-  }
-
-  const versionDirs = fs
-    .readdirSync(runtimesDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && parseAntigravitySemver(d.name) !== null)
-    .map((d) => d.name)
-    .sort((a, b) => compareAntigravitySemver(b, a))
-
-  // Keep active version + 1 most recent rollback version + any version with a live PID lease
-  const keep = new Set<string>(leasedVersions)
-  if (active?.version) keep.add(active.version)
-  for (const v of versionDirs) {
-    if (keep.size < (active?.version ? 2 : 1) + leasedVersions.size) {
-      keep.add(v)
-    }
-  }
-
-  const removed: Array<string> = []
-  for (const v of versionDirs) {
-    if (keep.has(v)) continue
-    const dir = path.join(runtimesDir, v)
-    try {
-      setDirectoryOwnerWritableRecursive(dir)
-      fs.rmSync(dir, { recursive: true, force: true })
-      removed.push(v)
-    } catch {
-      // ignore
-    }
-  }
-  return removed
+  return Effect.runSync(
+    pruneUnusedAntigravityVersionsEffect({
+      ...opts,
+      unlockDir: (dirPath) =>
+        Effect.sync(() => {
+          try {
+            setDirectoryModeRecursiveSync(dirPath, true)
+          } catch {
+            // ignore
+          }
+        })
+    }).pipe(Effect.provide(SyncCompatPersistenceLayer))
+  )
 }
 
 function expandHomePath(raw: string): string {
@@ -816,18 +1184,271 @@ function expandHomePath(raw: string): string {
   return trimmed
 }
 
-function isExecutableFile(candidate: string): boolean {
-  try {
-    if (!fs.existsSync(candidate)) return false
-    const st = fs.statSync(candidate)
-    if (!st.isFile()) return false
-    if (process.platform !== "win32") {
-      fs.accessSync(candidate, fs.constants.X_OK)
+function isExecutableFileEffect(
+  candidate: string,
+  skipPosixExecCheck = false
+): Effect.Effect<boolean, never, FileSystem.FileSystem> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    if (!(yield* fsExists(fileSys, candidate))) return false
+    const stOpt = yield* fileSys.stat(candidate).pipe(Effect.option)
+    if (Option.isNone(stOpt) || stOpt.value.type !== "File") return false
+    if (process.platform !== "win32" && !skipPosixExecCheck) {
+      return yield* Effect.tryPromise(() => fsp.access(candidate, fs.constants.X_OK)).pipe(
+        Effect.as(true),
+        Effect.orElseSucceed(() => false)
+      )
     }
     return true
-  } catch {
-    return false
-  }
+  })
+}
+
+export function resolveAntigravityBinaryPathEffect(opts?: {
+  readonly customBinaryPath?: string | undefined
+  readonly runtimesDir?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly preferManaged?: boolean | undefined
+  readonly probeVersionImpl?:
+    | ((binaryPath: string, envOverride?: NodeJS.ProcessEnv) => Promise<string | null>)
+    | undefined
+  readonly skipPosixExecCheck?: boolean | undefined
+}): Effect.Effect<ResolvedAntigravityBinary, never, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const runtimesDir = pathSvc.resolve(opts?.runtimesDir ?? defaultAntigravityRuntimesDir())
+    const explicitEnv = opts?.env
+    const probeFn = opts?.probeVersionImpl ?? probeAntigravityBinaryVersion
+    const skipExecCheck = opts?.skipPosixExecCheck === true
+
+    const safeCanonical = (p: string): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
+      fileSys.realPath(p).pipe(Effect.orElseSucceed(() => pathSvc.resolve(p)))
+
+    const canonRuntimesDir = yield* safeCanonical(runtimesDir)
+    const isInsideManagedDir = (
+      candidate: string
+    ): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+      safeCanonical(candidate).pipe(
+        Effect.map(
+          (canon) => canon === canonRuntimesDir || canon.startsWith(`${canonRuntimesDir}${pathSvc.sep}`)
+        )
+      )
+
+    // 1. Explicit custom binary path (fail closed if configured)
+    const custom = opts?.customBinaryPath?.trim() ?? ""
+    if (custom.length > 0) {
+      const resolvedCustom = pathSvc.resolve(expandHomePath(custom))
+      if (!(yield* isExecutableFileEffect(resolvedCustom, skipExecCheck))) {
+        return {
+          binaryPath: resolvedCustom,
+          source: "custom" as const,
+          detectedVersion: null,
+          minVersionMet: false,
+          error: `Configured Antigravity binary is missing or not executable: ${resolvedCustom}`
+        }
+      }
+      const probeRes = yield* Effect.tryPromise({
+        try: () => probeFn(resolvedCustom, explicitEnv),
+        catch: toInstallerError
+      }).pipe(
+        Effect.match({
+          onFailure: (err) => ({ ok: false as const, err: err.cause ?? err }),
+          onSuccess: (ver) => ({ ok: true as const, ver })
+        })
+      )
+      if (!probeRes.ok) {
+        return {
+          binaryPath: resolvedCustom,
+          source: "custom" as const,
+          detectedVersion: null,
+          minVersionMet: false,
+          error: normalizeAntigravityRuntimeError(probeRes.err, "Antigravity CLI")
+        }
+      }
+      const ver = probeRes.ver
+      const supported = isAntigravityVersionSupported(ver)
+      return {
+        binaryPath: resolvedCustom,
+        source: "custom" as const,
+        detectedVersion: ver,
+        minVersionMet: supported,
+        error: supported
+          ? null
+          : `Antigravity CLI ${ver ?? "unknown"} is incompatible (requires >= ${MIN_ANTIGRAVITY_ACP_VERSION} < 2.0.0; >= ${RECOMMENDED_ANTIGRAVITY_ACP_VERSION} recommended).`
+      }
+    }
+
+    const resolveManagedCandidate = (): Effect.Effect<
+      ResolvedAntigravityBinary | null,
+      never,
+      FileSystem.FileSystem | Path.Path
+    > =>
+      Effect.gen(function*() {
+        const active = yield* readManagedActiveRecordEffect(runtimesDir)
+        if (!active || !(yield* isExecutableFileEffect(active.binaryPath, skipExecCheck))) return null
+        const probeRes = yield* Effect.tryPromise({
+          try: () => probeFn(active.binaryPath, explicitEnv),
+          catch: toInstallerError
+        }).pipe(
+          Effect.match({
+            onFailure: (err) => ({ ok: false as const, err: err.cause ?? err }),
+            onSuccess: (ver) => ({ ok: true as const, ver })
+          })
+        )
+        if (!probeRes.ok) {
+          return {
+            binaryPath: active.binaryPath,
+            source: "managed" as const,
+            detectedVersion: null,
+            minVersionMet: false,
+            error: normalizeAntigravityRuntimeError(probeRes.err, "Antigravity CLI")
+          }
+        }
+        const ver = probeRes.ver
+        if (ver === active.version && isAntigravityVersionSupported(ver)) {
+          return {
+            binaryPath: active.binaryPath,
+            source: "managed" as const,
+            detectedVersion: ver,
+            minVersionMet: true,
+            error: null
+          }
+        }
+        // Managed binary drifted or was corrupted -> unlock & remove so next install is clean
+        const verDir = pathSvc.join(runtimesDir, active.version)
+        if (verDir.startsWith(`${runtimesDir}${pathSvc.sep}`)) {
+          yield* Effect.tryPromise(() => setDirectoryModeRecursiveAsync(verDir, true)).pipe(
+            Effect.ignore
+          )
+          yield* fileSys.remove(verDir, { recursive: true, force: true }).pipe(Effect.ignore)
+        }
+        return null
+      })
+
+    if (opts?.preferManaged === true) {
+      const managedFirst = yield* resolveManagedCandidate()
+      if (managedFirst) return managedFirst
+    }
+
+    // 2. PATH-first resolution (#47244): prefer a healthy `>= 1.5.1 < 2` `agy` on PATH,
+    // falling back automatically to OpenAgents' SHA-512 managed runtime if PATH is missing or incompatible.
+    const systemCandidates: Array<string> = []
+    if (explicitEnv !== undefined) {
+      const rawPath =
+        process.platform === "win32"
+          ? Object.entries(explicitEnv).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? ""
+          : explicitEnv["PATH"] ?? ""
+      for (const dir of rawPath.split(path.delimiter)) {
+        const cleanDir = dir.trim()
+        if (!cleanDir) continue
+        if (process.platform === "win32") {
+          systemCandidates.push(
+            pathSvc.join(cleanDir, "agy.exe"),
+            pathSvc.join(cleanDir, "agy.cmd"),
+            pathSvc.join(cleanDir, "antigravity.exe")
+          )
+        } else {
+          systemCandidates.push(
+            pathSvc.join(cleanDir, "agy"),
+            pathSvc.join(cleanDir, "antigravity")
+          )
+        }
+      }
+    } else {
+      const shellEnv = yield* Effect.tryPromise(() =>
+        resolveLoginShellEnv().catch(() => getFastFallbackShellEnv())
+      ).pipe(Effect.orElseSucceed(() => getFastFallbackShellEnv()))
+      const augmentedPath = buildAugmentedDeveloperPath(shellEnv["PATH"])
+      const home = os.homedir()
+      for (const dir of augmentedPath.split(path.delimiter)) {
+        if (!dir) continue
+        if (process.platform === "win32") {
+          systemCandidates.push(
+            pathSvc.join(dir, "agy.exe"),
+            pathSvc.join(dir, "antigravity.exe")
+          )
+        } else {
+          systemCandidates.push(pathSvc.join(dir, "agy"), pathSvc.join(dir, "antigravity"))
+        }
+      }
+      if (process.platform === "win32") {
+        systemCandidates.push(
+          pathSvc.join(process.env["LOCALAPPDATA"] ?? "", "agy", "bin", "agy.exe"),
+          pathSvc.join(home, ".gemini", "bin", "agy.exe")
+        )
+      } else {
+        systemCandidates.push(
+          pathSvc.join(home, ".local", "bin", "agy"),
+          pathSvc.join(home, ".gemini", "bin", "agy"),
+          "/opt/homebrew/bin/agy",
+          "/usr/local/bin/agy"
+        )
+      }
+    }
+
+    let incompatibleSystem: ResolvedAntigravityBinary | null = null
+    const seen = new Set<string>()
+    for (const candidate of systemCandidates) {
+      if (!candidate || seen.has(candidate)) continue
+      seen.add(candidate)
+      if (!(yield* isExecutableFileEffect(candidate, skipExecCheck))) continue
+      if (yield* isInsideManagedDir(candidate)) continue
+      const probeRes = yield* Effect.tryPromise({
+        try: () => probeFn(candidate, explicitEnv),
+        catch: toInstallerError
+      }).pipe(
+        Effect.match({
+          onFailure: (err) => ({ ok: false as const, err: err.cause ?? err }),
+          onSuccess: (ver) => ({ ok: true as const, ver })
+        })
+      )
+      if (!probeRes.ok) {
+        incompatibleSystem ??= {
+          binaryPath: candidate,
+          source: "system",
+          detectedVersion: null,
+          minVersionMet: false,
+          error: normalizeAntigravityRuntimeError(probeRes.err, "Antigravity CLI")
+        }
+        continue
+      }
+      const ver = probeRes.ver
+      if (isAntigravityVersionSupported(ver)) {
+        return {
+          binaryPath: candidate,
+          source: "system" as const,
+          detectedVersion: ver,
+          minVersionMet: true,
+          error: null
+        }
+      }
+      incompatibleSystem ??= {
+        binaryPath: candidate,
+        source: "system",
+        detectedVersion: ver,
+        minVersionMet: false,
+        error: `Detected system Antigravity CLI (${ver ?? "unknown"}) is incompatible (requires >= ${MIN_ANTIGRAVITY_ACP_VERSION} < 2.0.0; >= ${RECOMMENDED_ANTIGRAVITY_ACP_VERSION} recommended). Click Install/Update CLI in Settings.`
+      }
+    }
+
+    // 3. Fallback to OpenAgents' SHA-512 managed active binary (#47244)
+    if (opts?.preferManaged !== true) {
+      const managedFallback = yield* resolveManagedCandidate()
+      if (managedFallback) return managedFallback
+    }
+
+    if (incompatibleSystem) {
+      return incompatibleSystem
+    }
+
+    return {
+      binaryPath: null,
+      source: null,
+      detectedVersion: null,
+      minVersionMet: false,
+      error: null
+    }
+  })
 }
 
 export async function resolveAntigravityBinaryPath(opts?: {
@@ -836,198 +1457,7 @@ export async function resolveAntigravityBinaryPath(opts?: {
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly preferManaged?: boolean | undefined
 }): Promise<ResolvedAntigravityBinary> {
-  const runtimesDir = path.resolve(opts?.runtimesDir ?? defaultAntigravityRuntimesDir())
-  const explicitEnv = opts?.env
-
-  const safeCanonical = (p: string): string => {
-    try {
-      return fs.realpathSync(p)
-    } catch {
-      return path.resolve(p)
-    }
-  }
-  const canonRuntimesDir = safeCanonical(runtimesDir)
-  const isInsideManagedDir = (candidate: string): boolean => {
-    const canon = safeCanonical(candidate)
-    return canon === canonRuntimesDir || canon.startsWith(`${canonRuntimesDir}${path.sep}`)
-  }
-
-  // 1. Explicit custom binary path (fail closed if configured)
-  const custom = opts?.customBinaryPath?.trim() ?? ""
-  if (custom.length > 0) {
-    const resolvedCustom = path.resolve(expandHomePath(custom))
-    if (!isExecutableFile(resolvedCustom)) {
-      return {
-        binaryPath: resolvedCustom,
-        source: "custom",
-        detectedVersion: null,
-        minVersionMet: false,
-        error: `Configured Antigravity binary is missing or not executable: ${resolvedCustom}`
-      }
-    }
-    let ver: string | null = null
-    try {
-      ver = await probeAntigravityBinaryVersion(resolvedCustom, explicitEnv)
-    } catch (err) {
-      return {
-        binaryPath: resolvedCustom,
-        source: "custom",
-        detectedVersion: null,
-        minVersionMet: false,
-        error: normalizeAntigravityRuntimeError(err, "Antigravity CLI")
-      }
-    }
-    const supported = isAntigravityVersionSupported(ver)
-    return {
-      binaryPath: resolvedCustom,
-      source: "custom",
-      detectedVersion: ver,
-      minVersionMet: supported,
-      error: supported
-        ? null
-        : `Antigravity CLI ${ver ?? "unknown"} is incompatible (requires >= ${MIN_ANTIGRAVITY_ACP_VERSION} < 2.0.0; >= ${RECOMMENDED_ANTIGRAVITY_ACP_VERSION} recommended).`
-    }
-  }
-
-  const resolveManagedCandidate = async (): Promise<ResolvedAntigravityBinary | null> => {
-    const active = readManagedActiveRecord(runtimesDir)
-    if (!active || !isExecutableFile(active.binaryPath)) return null
-    let ver: string | null = null
-    try {
-      ver = await probeAntigravityBinaryVersion(active.binaryPath, explicitEnv)
-    } catch (err) {
-      return {
-        binaryPath: active.binaryPath,
-        source: "managed",
-        detectedVersion: null,
-        minVersionMet: false,
-        error: normalizeAntigravityRuntimeError(err, "Antigravity CLI")
-      }
-    }
-    if (ver === active.version && isAntigravityVersionSupported(ver)) {
-      return {
-        binaryPath: active.binaryPath,
-        source: "managed",
-        detectedVersion: ver,
-        minVersionMet: true,
-        error: null
-      }
-    }
-    // Managed binary drifted or was corrupted -> unlock & remove so next install is clean
-    const verDir = path.join(runtimesDir, active.version)
-    if (verDir.startsWith(`${runtimesDir}${path.sep}`)) {
-      setDirectoryOwnerWritableRecursive(verDir)
-      fs.rmSync(verDir, { recursive: true, force: true })
-    }
-    return null
-  }
-
-  if (opts?.preferManaged === true) {
-    const managedFirst = await resolveManagedCandidate()
-    if (managedFirst) return managedFirst
-  }
-
-  // 2. PATH-first resolution (#47244): prefer a healthy `>= 1.5.1 < 2` `agy` on PATH,
-  // falling back automatically to OpenAgents' SHA-512 managed runtime if PATH is missing or incompatible.
-  const systemCandidates: Array<string> = []
-  if (explicitEnv !== undefined) {
-    const rawPath =
-      process.platform === "win32"
-        ? Object.entries(explicitEnv).find(([k]) => k.toUpperCase() === "PATH")?.[1] ?? ""
-        : explicitEnv["PATH"] ?? ""
-    for (const dir of rawPath.split(path.delimiter)) {
-      const cleanDir = dir.trim()
-      if (!cleanDir) continue
-      if (process.platform === "win32") {
-        systemCandidates.push(
-          path.join(cleanDir, "agy.exe"),
-          path.join(cleanDir, "agy.cmd"),
-          path.join(cleanDir, "antigravity.exe")
-        )
-      } else {
-        systemCandidates.push(path.join(cleanDir, "agy"), path.join(cleanDir, "antigravity"))
-      }
-    }
-  } else {
-    const shellEnv = await resolveLoginShellEnv().catch(() => getFastFallbackShellEnv())
-    const augmentedPath = buildAugmentedDeveloperPath(shellEnv["PATH"])
-    const home = os.homedir()
-    for (const dir of augmentedPath.split(path.delimiter)) {
-      if (!dir) continue
-      if (process.platform === "win32") {
-        systemCandidates.push(path.join(dir, "agy.exe"), path.join(dir, "antigravity.exe"))
-      } else {
-        systemCandidates.push(path.join(dir, "agy"), path.join(dir, "antigravity"))
-      }
-    }
-    if (process.platform === "win32") {
-      systemCandidates.push(
-        path.join(process.env["LOCALAPPDATA"] ?? "", "agy", "bin", "agy.exe"),
-        path.join(home, ".gemini", "bin", "agy.exe")
-      )
-    } else {
-      systemCandidates.push(
-        path.join(home, ".local", "bin", "agy"),
-        path.join(home, ".gemini", "bin", "agy"),
-        "/opt/homebrew/bin/agy",
-        "/usr/local/bin/agy"
-      )
-    }
-  }
-
-  let incompatibleSystem: ResolvedAntigravityBinary | null = null
-  const seen = new Set<string>()
-  for (const candidate of systemCandidates) {
-    if (!candidate || seen.has(candidate)) continue
-    seen.add(candidate)
-    if (!isExecutableFile(candidate)) continue
-    if (isInsideManagedDir(candidate)) continue
-    let ver: string | null = null
-    try {
-      ver = await probeAntigravityBinaryVersion(candidate, explicitEnv)
-    } catch (err) {
-      incompatibleSystem ??= {
-        binaryPath: candidate,
-        source: "system",
-        detectedVersion: null,
-        minVersionMet: false,
-        error: normalizeAntigravityRuntimeError(err, "Antigravity CLI")
-      }
-      continue
-    }
-    if (isAntigravityVersionSupported(ver)) {
-      return {
-        binaryPath: candidate,
-        source: "system",
-        detectedVersion: ver,
-        minVersionMet: true,
-        error: null
-      }
-    }
-    incompatibleSystem ??= {
-      binaryPath: candidate,
-      source: "system",
-      detectedVersion: ver,
-      minVersionMet: false,
-      error: `Detected system Antigravity CLI (${ver ?? "unknown"}) is incompatible (requires >= ${MIN_ANTIGRAVITY_ACP_VERSION} < 2.0.0; >= ${RECOMMENDED_ANTIGRAVITY_ACP_VERSION} recommended). Click Install/Update CLI in Settings.`
-    }
-  }
-
-  // 3. Fallback to OpenAgents' SHA-512 managed active binary (#47244)
-  if (opts?.preferManaged !== true) {
-    const managedFallback = await resolveManagedCandidate()
-    if (managedFallback) return managedFallback
-  }
-
-  if (incompatibleSystem) {
-    return incompatibleSystem
-  }
-
-  return {
-    binaryPath: null,
-    source: null,
-    detectedVersion: null,
-    minVersionMet: false,
-    error: null
-  }
+  return Effect.runPromise(
+    resolveAntigravityBinaryPathEffect(opts).pipe(Effect.provide(NodePersistenceLayer))
+  )
 }

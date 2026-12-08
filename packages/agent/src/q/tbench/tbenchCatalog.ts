@@ -4,6 +4,15 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { ByteSize, Data, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect"
+
+export class TBenchCatalogError extends Data.TaggedError("TBenchCatalogError")<{
+  readonly message: string
+}> {}
+
+const fsExists = (fileSys: FileSystem.FileSystem, p: string): Effect.Effect<boolean> =>
+  fileSys.exists(p).pipe(Effect.orElseSucceed(() => false))
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import type {
   ResolveTBenchTaskInput,
   TBenchCatalogOptions,
@@ -11,6 +20,69 @@ import type {
   TBenchSuiteId,
   TBenchTaskDescriptor
 } from "./tbenchTypes.ts"
+
+const toSyncFsError = (method: string, pathOrDescriptor: string, cause: unknown): PlatformError.PlatformError =>
+  PlatformError.systemError({
+    _tag: (cause as { readonly code?: string } | null)?.code === "ENOENT" ? "NotFound" : "Unknown",
+    module: "FileSystem",
+    method,
+    pathOrDescriptor,
+    description: cause instanceof Error ? cause.message : String(cause),
+    cause
+  })
+
+const syncStatOrNull = (p: string): fs.Stats | null => {
+  try {
+    return fs.statSync(p)
+  } catch {
+    return null
+  }
+}
+
+const syncNodeFileSystem: FileSystem.FileSystem = FileSystem.makeNoop({
+  exists: (p) => Effect.sync(() => syncStatOrNull(p) !== null),
+  stat: (p) =>
+    Effect.suspend(() => {
+      const st = syncStatOrNull(p)
+      if (!st) return Effect.fail(toSyncFsError("stat", p, new Error(`ENOENT: ${p}`)))
+      const type: FileSystem.File.Type = st.isDirectory()
+        ? "Directory"
+        : st.isSymbolicLink()
+          ? "SymbolicLink"
+          : "File"
+      return Effect.succeed({
+        type,
+        mtime: Option.some(new Date(st.mtimeMs)),
+        atime: Option.some(new Date(st.atimeMs)),
+        birthtime: Option.some(new Date(st.birthtimeMs)),
+        dev: 0n,
+        ino: Option.none(),
+        mode: st.mode,
+        nlink: Option.some(BigInt(st.nlink)),
+        uid: Option.none(),
+        gid: Option.none(),
+        rdev: Option.none(),
+        size: ByteSize.bytes(st.size),
+        blksize: Option.none(),
+        blocks: Option.none()
+      })
+    }),
+  readDirectory: (p) =>
+    Effect.try({
+      try: () => fs.readdirSync(p),
+      catch: (cause) => toSyncFsError("readDirectory", p, cause)
+    }),
+  readFileString: (p) =>
+    Effect.try({
+      try: () => fs.readFileSync(p, "utf8"),
+      catch: (cause) => toSyncFsError("readFileString", p, cause)
+    })
+})
+
+const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path> = Layer.mergeAll(
+  Layer.succeed(FileSystem.FileSystem, syncNodeFileSystem),
+  Path.layer
+)
 
 export const DEFAULT_TBENCH_UPSTREAM_REPO_URL =
   "https://github.com/harbor-framework/terminal-bench.git"
@@ -54,7 +126,8 @@ export const resolveExecutableOnSystem = (
     seen.add(dir)
     const candidate = path.join(dir, binaryName)
     try {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      const st = syncStatOrNull(candidate)
+      if (st?.isFile()) {
         fs.accessSync(candidate, fs.constants.X_OK)
         return candidate
       }
@@ -181,76 +254,89 @@ export const parseHarborTaskToml = (
   return result
 }
 
+export const resolveTBenchSuiteRootsEffect = (
+  opts?: TBenchCatalogOptions
+): Effect.Effect<ReadonlyArray<TBenchSuiteRoot>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const env = opts?.env ?? process.env
+    const candidates: Array<TBenchSuiteRoot> = []
+    const seen = new Set<string>()
+
+    const pushCandidate = (
+      suite: TBenchSuiteId,
+      suiteLabel: string,
+      rawDir: string | undefined
+    ): Effect.Effect<void, never> =>
+      Effect.gen(function*() {
+        if (!rawDir || rawDir.trim().length === 0) return
+        const resolved = pathSvc.resolve(rawDir.trim())
+        if (seen.has(resolved)) return
+        const stOpt = yield* fileSys.stat(resolved).pipe(Effect.option)
+        if (Option.isSome(stOpt) && stOpt.value.type === "Directory") {
+          seen.add(resolved)
+          candidates.push({ suite, suiteLabel, dir: resolved })
+        }
+      })
+
+    for (const extra of opts?.extraRoots ?? []) {
+      yield* pushCandidate(extra.suite, extra.suiteLabel, extra.dir)
+    }
+
+    const explicitRoot = env["TBENCH_DIR"]?.trim()
+    if (explicitRoot && explicitRoot.length > 0) {
+      const resolvedRoot = pathSvc.resolve(explicitRoot)
+      const tasksSub = pathSvc.join(resolvedRoot, "tasks")
+      const legacySub = pathSvc.join(resolvedRoot, "legacy")
+      const hadStandardSubdirs =
+        (yield* fsExists(fileSys, tasksSub)) || (yield* fsExists(fileSys, legacySub))
+      if (hadStandardSubdirs) {
+        yield* pushCandidate("tb4", "TB 4.1", tasksSub)
+        yield* pushCandidate("tb2", "TB 2.0", legacySub)
+      } else {
+        yield* pushCandidate("custom", "TB Custom", resolvedRoot)
+      }
+    }
+
+    yield* pushCandidate("tb4", "TB 4.1", env["TB41_TASKS_DIR"])
+    yield* pushCandidate("tb4", "TB 4.1", env["TB_TASKS_DIR"])
+    yield* pushCandidate("tb2", "TB 2.0", env["TB2_TASKS_DIR"])
+
+    const managedRepoDir = resolveManagedTBenchRepoDir(opts)
+    yield* pushCandidate("tb4", "TB 4.1", pathSvc.join(managedRepoDir, "tasks"))
+    yield* pushCandidate("tb2", "TB 2.0", pathSvc.join(managedRepoDir, "legacy"))
+    yield* pushCandidate(
+      "custom",
+      "Local TB",
+      pathSvc.join(resolveOpenAgentsHomeDir(opts), "tbench", "tasks")
+    )
+
+    return candidates
+  })
+
 export const resolveTBenchSuiteRoots = (
   opts?: TBenchCatalogOptions
-): ReadonlyArray<TBenchSuiteRoot> => {
-  const env = opts?.env ?? process.env
-  const candidates: Array<TBenchSuiteRoot> = []
-  const seen = new Set<string>()
+): ReadonlyArray<TBenchSuiteRoot> =>
+  Effect.runSync(resolveTBenchSuiteRootsEffect(opts).pipe(Effect.provide(SyncCompatPersistenceLayer)))
 
-  const pushCandidate = (suite: TBenchSuiteId, suiteLabel: string, rawDir: string | undefined): void => {
-    if (!rawDir || rawDir.trim().length === 0) return
-    const resolved = path.resolve(rawDir.trim())
-    if (seen.has(resolved)) return
-    try {
-      if (fs.existsSync(resolved) && fs.statSync(resolved).isDirectory()) {
-        seen.add(resolved)
-        candidates.push({ suite, suiteLabel, dir: resolved })
-      }
-    } catch {
-      // ignore inaccessible candidate path
-    }
-  }
-
-  for (const extra of opts?.extraRoots ?? []) {
-    pushCandidate(extra.suite, extra.suiteLabel, extra.dir)
-  }
-
-  const explicitRoot = env["TBENCH_DIR"]?.trim()
-  if (explicitRoot && explicitRoot.length > 0) {
-    const resolvedRoot = path.resolve(explicitRoot)
-    const tasksSub = path.join(resolvedRoot, "tasks")
-    const legacySub = path.join(resolvedRoot, "legacy")
-    const hadStandardSubdirs = fs.existsSync(tasksSub) || fs.existsSync(legacySub)
-    if (hadStandardSubdirs) {
-      pushCandidate("tb4", "TB 4.1", tasksSub)
-      pushCandidate("tb2", "TB 2.0", legacySub)
-    } else {
-      pushCandidate("custom", "TB Custom", resolvedRoot)
-    }
-  }
-
-  pushCandidate("tb4", "TB 4.1", env["TB41_TASKS_DIR"])
-  pushCandidate("tb4", "TB 4.1", env["TB_TASKS_DIR"])
-  pushCandidate("tb2", "TB 2.0", env["TB2_TASKS_DIR"])
-
-  const managedRepoDir = resolveManagedTBenchRepoDir(opts)
-  pushCandidate("tb4", "TB 4.1", path.join(managedRepoDir, "tasks"))
-  pushCandidate("tb2", "TB 2.0", path.join(managedRepoDir, "legacy"))
-  pushCandidate(
-    "custom",
-    "Local TB",
-    path.join(resolveOpenAgentsHomeDir(opts), "tbench", "tasks")
-  )
-
-  return candidates
-}
-
-export const loadTBenchTaskFromDirectory = (
+export const loadTBenchTaskFromDirectoryEffect = (
   taskDir: string,
   suite: TBenchSuiteId = "custom",
   suiteLabel = "Custom TB"
-): TBenchTaskDescriptor | null => {
-  const resolvedDir = path.resolve(taskDir)
-  const taskTomlPath = path.join(resolvedDir, "task.toml")
-  const instructionPath = path.join(resolvedDir, "instruction.md")
-  try {
-    if (!fs.existsSync(taskTomlPath) || !fs.existsSync(instructionPath)) {
-      return null
-    }
-    const rawToml = fs.readFileSync(taskTomlPath, "utf8")
-    const rawInstruction = fs.readFileSync(instructionPath, "utf8")
-    const parsed = parseHarborTaskToml(rawToml)
+): Effect.Effect<TBenchTaskDescriptor | null, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const resolvedDir = pathSvc.resolve(taskDir)
+    const taskTomlPath = pathSvc.join(resolvedDir, "task.toml")
+    const instructionPath = pathSvc.join(resolvedDir, "instruction.md")
+    const rawTomlOpt = yield* fileSys.readFileString(taskTomlPath).pipe(Effect.option)
+    if (Option.isNone(rawTomlOpt)) return null
+    const rawInstructionOpt = yield* fileSys.readFileString(instructionPath).pipe(Effect.option)
+    if (Option.isNone(rawInstructionOpt)) return null
+
+    const parsed = parseHarborTaskToml(rawTomlOpt.value)
     const rootSec = parsed["root"] ?? {}
     const taskSec = parsed["task"] ?? {}
     const metaSec = parsed["metadata"] ?? {}
@@ -258,7 +344,7 @@ export const loadTBenchTaskFromDirectory = (
     const agentSec = parsed["agent"] ?? {}
     const verSec = parsed["verifier"] ?? {}
 
-    const slug = path.basename(resolvedDir)
+    const slug = pathSvc.basename(resolvedDir)
     const str = (v: unknown, fallback = ""): string =>
       typeof v === "string" && v.trim().length > 0 ? v.trim() : fallback
     const num = (v: unknown, fallback: number): number =>
@@ -275,16 +361,22 @@ export const loadTBenchTaskFromDirectory = (
     const tags = arr(metaSec["tags"]).length > 0 ? arr(metaSec["tags"]) : arr(taskSec["keywords"])
     const artifacts = arr(rootSec["artifacts"])
     const dockerImageRaw = str(envSec["docker_image"], "")
-    const hasEnvironmentDockerfile = fs.existsSync(path.join(resolvedDir, "environment", "Dockerfile"))
-    const hasSeparateVerifierDockerfile = fs.existsSync(path.join(resolvedDir, "tests", "Dockerfile"))
-    const hasVerifyScript = fs.existsSync(path.join(resolvedDir, "tests", "test.sh"))
+    const hasEnvironmentDockerfile = yield* fsExists(
+      fileSys,
+      pathSvc.join(resolvedDir, "environment", "Dockerfile")
+    )
+    const hasSeparateVerifierDockerfile = yield* fsExists(
+      fileSys,
+      pathSvc.join(resolvedDir, "tests", "Dockerfile")
+    )
+    const hasVerifyScript = yield* fsExists(fileSys, pathSvc.join(resolvedDir, "tests", "test.sh"))
     const verifierEnvironmentMode =
       str(verSec["environment_mode"], "same").toLowerCase() === "separate" &&
       hasSeparateVerifierDockerfile
         ? ("separate" as const)
         : ("same" as const)
 
-    const instruction = stripTBenchCanaryComments(rawInstruction)
+    const instruction = stripTBenchCanaryComments(rawInstructionOpt.value)
     if (instruction.length === 0) return null
 
     return {
@@ -313,39 +405,57 @@ export const loadTBenchTaskFromDirectory = (
       verifierTimeoutSec: Math.max(60, Math.round(num(verSec["timeout_sec"], 600))),
       instruction
     }
-  } catch {
-    return null
-  }
-}
+  })
+
+export const loadTBenchTaskFromDirectory = (
+  taskDir: string,
+  suite: TBenchSuiteId = "custom",
+  suiteLabel = "Custom TB"
+): TBenchTaskDescriptor | null =>
+  Effect.runSync(
+    loadTBenchTaskFromDirectoryEffect(taskDir, suite, suiteLabel).pipe(
+      Effect.provide(SyncCompatPersistenceLayer)
+    )
+  )
+
+export const discoverTBenchCatalogEffect = (
+  opts?: TBenchCatalogOptions
+): Effect.Effect<ReadonlyArray<TBenchTaskDescriptor>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const roots = yield* resolveTBenchSuiteRootsEffect(opts)
+    const tasks: Array<TBenchTaskDescriptor> = []
+    const seenDirs = new Set<string>()
+
+    for (const root of roots) {
+      const namesOpt = yield* fileSys.readDirectory(root.dir).pipe(Effect.option)
+      if (Option.isNone(namesOpt)) continue
+      const names = [...namesOpt.value].sort((a, b) => a.localeCompare(b))
+      for (const name of names) {
+        if (name.startsWith(".")) continue
+        const taskDir = pathSvc.join(root.dir, name)
+        if (seenDirs.has(taskDir)) continue
+        const stOpt = yield* fileSys.stat(taskDir).pipe(Effect.option)
+        if (Option.isNone(stOpt) || stOpt.value.type !== "Directory") continue
+        const loaded = yield* loadTBenchTaskFromDirectoryEffect(
+          taskDir,
+          root.suite,
+          root.suiteLabel
+        )
+        if (loaded) {
+          seenDirs.add(taskDir)
+          tasks.push(loaded)
+        }
+      }
+    }
+    return tasks
+  })
 
 export const discoverTBenchCatalog = (
   opts?: TBenchCatalogOptions
-): ReadonlyArray<TBenchTaskDescriptor> => {
-  const roots = resolveTBenchSuiteRoots(opts)
-  const tasks: Array<TBenchTaskDescriptor> = []
-  const seenDirs = new Set<string>()
-
-  for (const root of roots) {
-    let entries: Array<fs.Dirent> = []
-    try {
-      entries = fs.readdirSync(root.dir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    entries.sort((a, b) => a.name.localeCompare(b.name))
-    for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith(".")) continue
-      const taskDir = path.join(root.dir, entry.name)
-      if (seenDirs.has(taskDir)) continue
-      const loaded = loadTBenchTaskFromDirectory(taskDir, root.suite, root.suiteLabel)
-      if (loaded) {
-        seenDirs.add(taskDir)
-        tasks.push(loaded)
-      }
-    }
-  }
-  return tasks
-}
+): ReadonlyArray<TBenchTaskDescriptor> =>
+  Effect.runSync(discoverTBenchCatalogEffect(opts).pipe(Effect.provide(SyncCompatPersistenceLayer)))
 
 export const filterTBenchTasks = (
   catalog: ReadonlyArray<TBenchTaskDescriptor>,
@@ -381,102 +491,106 @@ export const filterTBenchTasks = (
   })
 }
 
+export const resolveTBenchTaskEffect = (
+  input: ResolveTBenchTaskInput
+): Effect.Effect<
+  {
+    readonly task: TBenchTaskDescriptor | null
+    readonly candidates: ReadonlyArray<TBenchTaskDescriptor>
+    readonly error?: string | undefined
+  },
+  never,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function*() {
+    const pathSvc = yield* Path.Path
+    const rawQuery = input.query.trim()
+
+    if (!input.random && (rawQuery.includes(pathSvc.sep) || rawQuery.startsWith("."))) {
+      const directCandidate = pathSvc.resolve(rawQuery)
+      const directLoaded = yield* loadTBenchTaskFromDirectoryEffect(
+        directCandidate,
+        "custom",
+        "Custom TB"
+      )
+      if (directLoaded) {
+        return { task: directLoaded, candidates: [directLoaded] }
+      }
+    }
+
+    const catalog = yield* discoverTBenchCatalogEffect(input.catalogOptions)
+    if (catalog.length === 0) {
+      return {
+        task: null,
+        candidates: [],
+        error:
+          "No Terminal-Bench tasks found in `~/.openagents/tbench/`. Run `/tbench sync` (or check internet connectivity for initial Harbor catalog download) or place custom tasks in `~/.openagents/tbench/tasks`."
+      }
+    }
+
+    if (input.random) {
+      const matching = filterTBenchTasks(catalog, {
+        suite: input.suite,
+        filter: rawQuery
+      })
+      if (matching.length === 0) {
+        return {
+          task: null,
+          candidates: [],
+          error: `No Terminal-Bench tasks matched filter "${rawQuery || input.suite || "all"}".`
+        }
+      }
+      const idx = Math.floor(Math.random() * matching.length)
+      return { task: matching[idx]!, candidates: matching }
+    }
+
+    let effectiveSuite = input.suite ?? "auto"
+    let cleanSlug = rawQuery.replace(/^terminal-bench\//i, "").trim()
+    if (/^(?:tb4|tasks)\//i.test(cleanSlug)) {
+      effectiveSuite = "tb4"
+      cleanSlug = cleanSlug.replace(/^(?:tb4|tasks)\//i, "")
+    } else if (/^(?:tb2|legacy)\//i.test(cleanSlug)) {
+      effectiveSuite = "tb2"
+      cleanSlug = cleanSlug.replace(/^(?:tb2|legacy)\//i, "")
+    }
+    const lowerSlug = cleanSlug.toLowerCase()
+
+    const scoped =
+      effectiveSuite === "auto" ? catalog : catalog.filter((t) => t.suite === effectiveSuite)
+
+    const exact = scoped.find(
+      (t) =>
+        t.slug.toLowerCase() === lowerSlug ||
+        t.id.toLowerCase() === rawQuery.toLowerCase() ||
+        t.name.toLowerCase() === rawQuery.toLowerCase()
+    )
+    if (exact) return { task: exact, candidates: [exact] }
+
+    const prefixMatches = scoped.filter((t) => t.slug.toLowerCase().startsWith(lowerSlug))
+    if (prefixMatches.length === 1) return { task: prefixMatches[0]!, candidates: prefixMatches }
+
+    const substringMatches = filterTBenchTasks(catalog, {
+      suite: effectiveSuite,
+      filter: cleanSlug
+    })
+    if (substringMatches.length >= 1) {
+      return { task: substringMatches[0]!, candidates: substringMatches }
+    }
+
+    return {
+      task: null,
+      candidates: [],
+      error: `Unknown Terminal-Bench task "${rawQuery}". Run \`/tbench list\` or \`/tbench list ${cleanSlug}\` to browse ${catalog.length} available tasks.`
+    }
+  })
+
 export const resolveTBenchTask = (
   input: ResolveTBenchTaskInput
 ): {
   readonly task: TBenchTaskDescriptor | null
   readonly candidates: ReadonlyArray<TBenchTaskDescriptor>
   readonly error?: string | undefined
-} => {
-  const rawQuery = input.query.trim()
-
-  // Allow passing an explicit local task directory path (`/tbench /path/to/my-task`).
-  if (!input.random && (rawQuery.includes(path.sep) || rawQuery.startsWith("."))) {
-    const directCandidate = path.resolve(rawQuery)
-    const directLoaded = loadTBenchTaskFromDirectory(directCandidate, "custom", "Custom TB")
-    if (directLoaded) {
-      return { task: directLoaded, candidates: [directLoaded] }
-    }
-  }
-
-  const catalog = discoverTBenchCatalog(input.catalogOptions)
-  if (catalog.length === 0) {
-    return {
-      task: null,
-      candidates: [],
-      error:
-        "No Terminal-Bench tasks found in `~/.openagents/tbench/`. Run `/tbench sync` (or check internet connectivity for initial Harbor catalog download) or place custom tasks in `~/.openagents/tbench/tasks`."
-    }
-  }
-
-  if (input.random) {
-    const matching = filterTBenchTasks(catalog, {
-      suite: input.suite,
-      filter: rawQuery
-    })
-    if (matching.length === 0) {
-      return {
-        task: null,
-        candidates: [],
-        error: `No Terminal-Bench tasks matched filter "${rawQuery || input.suite || "all"}".`
-      }
-    }
-    // Prefer tasks with cached prebuilt images or lightweight Dockerfiles first when unfiltered,
-    // while still sampling uniformly across the filtered pool.
-    const idx = Math.floor(Math.random() * matching.length)
-    return { task: matching[idx]!, candidates: matching }
-  }
-
-  let effectiveSuite = input.suite ?? "auto"
-  let cleanSlug = rawQuery.replace(/^terminal-bench\//i, "").trim()
-  if (/^(?:tb4|tasks)\//i.test(cleanSlug)) {
-    effectiveSuite = "tb4"
-    cleanSlug = cleanSlug.replace(/^(?:tb4|tasks)\//i, "")
-  } else if (/^(?:tb2|legacy)\//i.test(cleanSlug)) {
-    effectiveSuite = "tb2"
-    cleanSlug = cleanSlug.replace(/^(?:tb2|legacy)\//i, "")
-  }
-  const lowerSlug = cleanSlug.toLowerCase()
-
-  const scoped =
-    effectiveSuite === "auto" ? catalog : catalog.filter((t) => t.suite === effectiveSuite)
-
-  const exact = scoped.find(
-    (t) =>
-      t.slug.toLowerCase() === lowerSlug ||
-      t.id.toLowerCase() === rawQuery.toLowerCase() ||
-      t.name.toLowerCase() === rawQuery.toLowerCase()
-  )
-  if (exact) {
-    return { task: exact, candidates: [exact] }
-  }
-
-  const prefixMatches = scoped.filter((t) => t.slug.toLowerCase().startsWith(lowerSlug))
-  if (prefixMatches.length === 1) {
-    return { task: prefixMatches[0]!, candidates: prefixMatches }
-  }
-
-  const substringMatches = filterTBenchTasks(catalog, {
-    suite: effectiveSuite,
-    filter: cleanSlug
-  })
-  if (substringMatches.length === 1) {
-    return { task: substringMatches[0]!, candidates: substringMatches }
-  }
-
-  if (substringMatches.length > 1) {
-    return {
-      task: substringMatches[0]!,
-      candidates: substringMatches
-    }
-  }
-
-  return {
-    task: null,
-    candidates: [],
-    error: `Unknown Terminal-Bench task "${rawQuery}". Run \`/tbench list\` or \`/tbench list ${cleanSlug}\` to browse ${catalog.length} available tasks.`
-  }
-}
+} => Effect.runSync(resolveTBenchTaskEffect(input).pipe(Effect.provide(SyncCompatPersistenceLayer)))
 
 export interface TBenchCatalogSyncResult {
   readonly ok: boolean
@@ -562,84 +676,83 @@ const runGitSubprocess = (options: {
     child.on("close", (code) => finish(typeof code === "number" ? code : timedOut ? 124 : 1))
   })
 
-/**
- * Ensures the Terminal-Bench task catalog (`TB 4.1` + `TB 2.0`) is present under
- * `~/.openagents/tbench/terminal-bench` by performing an atomic shallow clone from
- * `https://github.com/harbor-framework/terminal-bench.git` (or updating when `forceUpdate` is set).
- */
-export const ensureTBenchCatalogSynced = async (options?: {
+export const ensureTBenchCatalogSyncedEffect = (options?: {
   readonly catalogOptions?: TBenchCatalogOptions | undefined
   readonly forceUpdate?: boolean | undefined
   readonly progress?: TBenchProgressCallbacks | undefined
-}): Promise<TBenchCatalogSyncResult> => {
-  const catalogOpts = options?.catalogOptions
-  const env = catalogOpts?.env ?? process.env
-  const repoDir = resolveManagedTBenchRepoDir(catalogOpts)
+}): Effect.Effect<TBenchCatalogSyncResult, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fileSys = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const catalogOpts = options?.catalogOptions
+    const env = catalogOpts?.env ?? process.env
+    const repoDir = resolveManagedTBenchRepoDir(catalogOpts)
 
-  if (!options?.forceUpdate) {
-    const existing = discoverTBenchCatalog(catalogOpts)
-    if (existing.length > 0) {
-      return {
-        ok: true,
-        action: "already_present",
-        repoDir,
-        tasks: existing
+    if (!options?.forceUpdate) {
+      const existing = yield* discoverTBenchCatalogEffect(catalogOpts)
+      if (existing.length > 0) {
+        return {
+          ok: true,
+          action: "already_present" as const,
+          repoDir,
+          tasks: existing
+        }
+      }
+      if (env["TBENCH_NO_AUTO_SYNC"] === "1") {
+        return {
+          ok: false,
+          action: "disabled" as const,
+          repoDir,
+          tasks: [],
+          error: "TBENCH_NO_AUTO_SYNC=1 disabled automatic Terminal-Bench catalog sync."
+        }
       }
     }
-    if (env["TBENCH_NO_AUTO_SYNC"] === "1") {
-      return {
-        ok: false,
-        action: "disabled",
-        repoDir,
-        tasks: [],
-        error: "TBENCH_NO_AUTO_SYNC=1 disabled automatic Terminal-Bench catalog sync."
-      }
-    }
-  }
 
-  const active = inFlightSyncByDir.get(repoDir)
-  if (active) return active
-
-  const promise = (async (): Promise<TBenchCatalogSyncResult> => {
     const gitBin = resolveExecutableOnSystem("git", env)
     if (!gitBin) {
-      const existing = discoverTBenchCatalog(catalogOpts)
+      const existing = yield* discoverTBenchCatalogEffect(catalogOpts)
       return {
         ok: existing.length > 0,
-        action: "disabled",
+        action: "disabled" as const,
         repoDir,
         tasks: existing,
-        error: "git CLI not found on PATH; cannot sync Terminal-Bench catalog into ~/.openagents/tbench."
+        error:
+          "git CLI not found on PATH; cannot sync Terminal-Bench catalog into ~/.openagents/tbench."
       }
     }
 
     const repoUrl = env["TBENCH_REPO_URL"]?.trim() || DEFAULT_TBENCH_UPSTREAM_REPO_URL
     const repoRef = env["TBENCH_REPO_REF"]?.trim() || DEFAULT_TBENCH_UPSTREAM_REF
-    const parentDir = path.dirname(repoDir)
-    fs.mkdirSync(parentDir, { recursive: true })
+    const parentDir = pathSvc.dirname(repoDir)
+    yield* fileSys.makeDirectory(parentDir, { recursive: true }).pipe(Effect.ignore)
 
     const stepId = "tbench-catalog-sync"
-    const hasGitCheckout = fs.existsSync(path.join(repoDir, ".git"))
+    const hasGitCheckout = yield* fsExists(fileSys, pathSvc.join(repoDir, ".git"))
 
     if (hasGitCheckout && options?.forceUpdate) {
       const label = `[tbench sync] Update Terminal-Bench catalog (${repoRef})`
       options?.progress?.onStatus?.("Updating Terminal-Bench catalog…", repoDir)
       options?.progress?.onStepStart?.(stepId, label)
-      const fetchRes = await runGitSubprocess({
-        gitBin,
-        args: ["-C", repoDir, "fetch", "--depth", "1", "origin", repoRef],
-        env,
-        timeoutMs: 120_000,
-        onLine: (line) => options?.progress?.onStepOutput?.(stepId, line)
-      })
-      if (fetchRes.exitCode === 0) {
-        const resetRes = await runGitSubprocess({
+      const fetchRes = yield* Effect.promise(() =>
+        runGitSubprocess({
           gitBin,
-          args: ["-C", repoDir, "reset", "--hard", "FETCH_HEAD"],
+          args: ["-C", repoDir, "fetch", "--depth", "1", "origin", repoRef],
           env,
-          timeoutMs: 30_000
+          timeoutMs: 120_000,
+          onLine: (line) => options?.progress?.onStepOutput?.(stepId, line)
         })
-        const updatedTasks = discoverTBenchCatalog(catalogOpts)
+      )
+      if (fetchRes.exitCode === 0) {
+        const resetRes = yield* Effect.promise(() =>
+          runGitSubprocess({
+            gitBin,
+            args: ["-C", repoDir, "reset", "--hard", "FETCH_HEAD"],
+            env,
+            timeoutMs: 30_000
+          })
+        )
+        const updatedTasks = yield* discoverTBenchCatalogEffect(catalogOpts)
         options?.progress?.onStepFinish?.(stepId, {
           commandLabel: label,
           exitCode: resetRes.exitCode,
@@ -648,7 +761,7 @@ export const ensureTBenchCatalogSynced = async (options?: {
         if (resetRes.exitCode === 0) {
           return {
             ok: true,
-            action: "updated",
+            action: "updated" as const,
             repoDir,
             tasks: updatedTasks
           }
@@ -664,8 +777,8 @@ export const ensureTBenchCatalogSynced = async (options?: {
     )
     options?.progress?.onStepStart?.(stepId, cloneLabel)
 
-    try {
-      const cloneRes = await runGitSubprocess({
+    const cloneRes = yield* Effect.promise(() =>
+      runGitSubprocess({
         gitBin,
         args: [
           "clone",
@@ -685,68 +798,96 @@ export const ensureTBenchCatalogSynced = async (options?: {
           options?.progress?.onStatus?.("Downloading Terminal-Bench tasks…", line.slice(0, 100))
         }
       })
+    )
 
-      if (cloneRes.exitCode !== 0) {
-        fs.rmSync(stageDir, { recursive: true, force: true })
-        options?.progress?.onStepFinish?.(stepId, {
-          commandLabel: cloneLabel,
-          exitCode: cloneRes.exitCode || 1,
-          timedOut: cloneRes.timedOut,
-          output: cloneRes.output
-        })
-        const fallback = discoverTBenchCatalog(catalogOpts)
-        return {
-          ok: fallback.length > 0,
-          action: "cloned",
-          repoDir,
-          tasks: fallback,
-          error: `Failed to clone ${repoUrl} (exit ${cloneRes.exitCode}): ${cloneRes.output.slice(-600)}`
-        }
-      }
-
-      if (fs.existsSync(repoDir)) {
-        const backupDir = `${repoDir}.bak-${Date.now()}`
-        fs.renameSync(repoDir, backupDir)
-        try {
-          fs.renameSync(stageDir, repoDir)
-          fs.rmSync(backupDir, { recursive: true, force: true })
-        } catch (err) {
-          fs.renameSync(backupDir, repoDir)
-          throw err
-        }
-      } else {
-        fs.renameSync(stageDir, repoDir)
-      }
-
-      const syncedTasks = discoverTBenchCatalog(catalogOpts)
+    if (cloneRes.exitCode !== 0) {
+      yield* fileSys.remove(stageDir, { recursive: true, force: true }).pipe(Effect.ignore)
       options?.progress?.onStepFinish?.(stepId, {
         commandLabel: cloneLabel,
-        exitCode: 0,
-        output: `Synced ${syncedTasks.length} Terminal-Bench tasks into ${repoDir}`
+        exitCode: cloneRes.exitCode || 1,
+        timedOut: cloneRes.timedOut,
+        output: cloneRes.output
       })
+      const fallback = yield* discoverTBenchCatalogEffect(catalogOpts)
       return {
-        ok: syncedTasks.length > 0,
-        action: "cloned",
+        ok: fallback.length > 0,
+        action: "cloned" as const,
         repoDir,
-        tasks: syncedTasks
+        tasks: fallback,
+        error: `Failed to clone ${repoUrl} (exit ${cloneRes.exitCode}): ${cloneRes.output.slice(-600)}`
       }
-    } catch (err) {
-      fs.rmSync(stageDir, { recursive: true, force: true })
-      const msg = err instanceof Error ? err.message : String(err)
+    }
+
+    const swapRes = yield* Effect.gen(function*() {
+      if (yield* fsExists(fileSys, repoDir)) {
+        const backupDir = `${repoDir}.bak-${Date.now()}`
+        yield* fileSys.rename(repoDir, backupDir)
+        const moveStage = yield* fileSys.rename(stageDir, repoDir).pipe(Effect.option)
+        if (Option.isNone(moveStage)) {
+          yield* fileSys.rename(backupDir, repoDir).pipe(Effect.ignore)
+          return yield* Effect.fail(
+            new TBenchCatalogError({ message: `Failed to activate staged catalog at ${repoDir}` })
+          )
+        }
+        yield* fileSys.remove(backupDir, { recursive: true, force: true }).pipe(Effect.ignore)
+      } else {
+        yield* fileSys.rename(stageDir, repoDir)
+      }
+      return undefined
+    }).pipe(
+      Effect.match({
+        onFailure: (err) => ({ ok: false as const, message: err.message }),
+        onSuccess: () => ({ ok: true as const })
+      })
+    )
+
+    if (!swapRes.ok) {
+      yield* fileSys.remove(stageDir, { recursive: true, force: true }).pipe(Effect.ignore)
       options?.progress?.onStepFinish?.(stepId, {
         commandLabel: cloneLabel,
         exitCode: 1,
-        output: msg
+        output: swapRes.message
       })
       return {
         ok: false,
-        action: "cloned",
+        action: "cloned" as const,
         repoDir,
-        tasks: discoverTBenchCatalog(catalogOpts),
-        error: msg
+        tasks: yield* discoverTBenchCatalogEffect(catalogOpts),
+        error: swapRes.message
       }
     }
-  })()
+
+    const syncedTasks = yield* discoverTBenchCatalogEffect(catalogOpts)
+    options?.progress?.onStepFinish?.(stepId, {
+      commandLabel: cloneLabel,
+      exitCode: 0,
+      output: `Synced ${syncedTasks.length} Terminal-Bench tasks into ${repoDir}`
+    })
+    return {
+      ok: syncedTasks.length > 0,
+      action: "cloned" as const,
+      repoDir,
+      tasks: syncedTasks
+    }
+  })
+
+/**
+ * Ensures the Terminal-Bench task catalog (`TB 4.1` + `TB 2.0`) is present under
+ * `~/.openagents/tbench/terminal-bench` by performing an atomic shallow clone from
+ * `https://github.com/harbor-framework/terminal-bench.git` (or updating when `forceUpdate` is set).
+ */
+export const ensureTBenchCatalogSynced = async (options?: {
+  readonly catalogOptions?: TBenchCatalogOptions | undefined
+  readonly forceUpdate?: boolean | undefined
+  readonly progress?: TBenchProgressCallbacks | undefined
+}): Promise<TBenchCatalogSyncResult> => {
+  const repoDir = resolveManagedTBenchRepoDir(options?.catalogOptions)
+  const active = inFlightSyncByDir.get(repoDir)
+  if (active) return active
+
+  const promise = Effect.runPromise(
+    ensureTBenchCatalogSyncedEffect(options).pipe(Effect.provide(NodePersistenceLayer))
+  )
 
   inFlightSyncByDir.set(repoDir, promise)
   try {
