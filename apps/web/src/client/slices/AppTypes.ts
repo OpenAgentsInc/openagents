@@ -743,7 +743,8 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     previewMiniPlayerOpen: false,
     previewSession: null,
     paletteOpen: false,
-    projectOverviewOpen: true,
+    // Closed until asked for: the project page is its chat.
+    projectOverviewOpen: false,
     projectSettingsOpen: false,
     activeEnvId: null,
     unsavedDraftSessionId: null,

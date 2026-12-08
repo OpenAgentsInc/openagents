@@ -800,7 +800,6 @@ export const App = AppSpec.make({
       if (parsed.kind === "project_thread") {
         return $.evolve({
           activeProjectId: parsed.projectId,
-          projectOverviewOpen: true,
           projectSettingsOpen: false,
           pendingDeepLinkThreadId: parsed.conversationId,
           paletteOpen: false,

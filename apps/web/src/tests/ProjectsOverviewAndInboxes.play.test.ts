@@ -229,9 +229,14 @@ describe("P0 Projects Overview Hub Overflow Fix & P2 Cross-Project PR/Issues Inb
           expect(classOf(tabsRoot)).toContain("min-w-0")
           const tabList = findByClassToken(tabsRoot, "oa-tabs-list")
           expect(tabList).not.toBeNull()
-          expect(classOf(tabList!)).toContain("overflow-x-auto")
-          expect(classOf(tabList!)).toContain("min-w-0")
-          expect(classOf(tabList!)).toContain("max-w-full")
+          // One tab needs no strip; with more, the strip scrolls on its own.
+          if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
+            expect(classOf(tabList!)).toContain("overflow-x-auto")
+            expect(classOf(tabList!)).toContain("min-w-0")
+            expect(classOf(tabList!)).toContain("max-w-full")
+          } else {
+            expect(classOf(tabList!)).toContain("hidden")
+          }
 
           const tabOrder = ENABLE_WEB_EXTENDED_WORKSPACE_UI
             ? (["threads", "prs", "issues", "library", "routines", "connectors"] as const)

@@ -18,7 +18,7 @@ import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { MoreMenu, PanelHeader, RingGlyph } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Tabs, Textarea } from "@openagentsinc/ui/primitives"
-import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, ProjectTriage, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
+import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
 import {
   AddPrCommentCommand, CommentIssueCommand, CreateIssueCommand, GeneratePrReviewGuideCommand,
   LinkIssueThreadCommand, ReplyPrReviewThreadCommand, ResolvePrReviewThreadCommand, SubmitPrReviewCommand,
@@ -76,7 +76,6 @@ import { ProjectSurfaceCanvasHost } from "../components/ProjectSurfaceCanvasHost
 import { ProjectWorkGraphHost } from "../components/ProjectWorkGraphHost.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
-import { graphFitWidth } from "../components/graphPage.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
 import { applyOutboxTriageOverlay, getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 
@@ -1674,11 +1673,6 @@ export const ProjectWorkspacePage = Html.component({
     const coordOutboxItems = model.outboxItems.filter(
       (item) => item.sessionId === coordSessionId
     )
-    const pendingSyncThreadIds = new Set(
-      projectOutboxItems
-        .map((item) => item.threadId)
-        .filter((id): id is string => id !== null && id.length > 0)
-    )
     const effectiveThreads =
       model.outboxItems.length > 0
         ? applyOutboxTriageOverlay(
@@ -1723,35 +1717,6 @@ export const ProjectWorkspacePage = Html.component({
     const mcpLoadingTools = AsyncResult.isInitial(mcpRes)
 
     const suggestions = buildFirstRunSuggestions(workspace)
-
-    const triage = ProjectTriage(h, {
-      key: `project-triage-${project.id}`,
-      props: {
-        projectName: project.name,
-        threads: effectiveThreads,
-        answeringThreadId: model.answeringThreadId,
-        pendingSyncThreadIds: [...pendingSyncThreadIds],
-        compact: props.isMobile === true,
-        fitWidth: props.isMobile === true ? graphFitWidth(32) : undefined
-      },
-      onEmit: {
-        SelectedThread: ({ conversationId }) =>
-          ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
-        SubmittedQuickAnswer: ({ conversationId, answer }) =>
-          ProjectWorkspacePageMessage.SubmittedQuickThreadAnswer({
-            conversationId,
-            answer
-          }),
-        ClickedMergePr: ({ prId }) =>
-          ProjectWorkspacePageMessage.ClickedMergePr({ prId }),
-        RequestedSettleThread: ({ conversationId }) =>
-          ProjectWorkspacePageMessage.ClickedSettleThread({ conversationId }),
-        RequestedSnoozeThread: ({ conversationId, durationMs }) =>
-          ProjectWorkspacePageMessage.ClickedSnoozeThread({ conversationId, durationMs }),
-        RequestedUnsnoozeThread: ({ conversationId }) =>
-          ProjectWorkspacePageMessage.ClickedUnsnoozeThread({ conversationId })
-      }
-    })
 
     const connectorsPanel = () =>
         h.div.class("flex flex-col gap-4").children(
@@ -2604,15 +2569,14 @@ export const ProjectWorkspacePage = Html.component({
                   testId: "project-overview-header"
                 }),
                 h.div.class("flex shrink-0 items-center gap-1").children(
-                  MoreMenu(h, {
+                  // Project settings is in the page header's menu, so this one shows only when it has more.
+                  !isWebExtendedWorkspaceUiEnabled() ? null : MoreMenu(h, {
                     key: "overview-more",
                     label: "More",
                     align: "end",
                     testId: "overview-more",
                     items: [
-                      ...(isWebExtendedWorkspaceUiEnabled()
-                        ? [{ value: "connectors", label: "Connectors", testId: "tab-connectors" }]
-                        : []),
+                      { value: "connectors", label: "Connectors", testId: "tab-connectors" },
                       { value: "settings", label: "Settings", testId: "overview-settings-btn" }
                     ],
                     onPick: (action) =>
@@ -2680,7 +2644,8 @@ export const ProjectWorkspacePage = Html.component({
                     size: "xs",
                     testId: "project-overview-tabs",
                     className: "flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden",
-                    listClassName: "min-w-0 max-w-full overflow-x-auto",
+                    // One tab needs no tab strip.
+                    listClassName: isWebExtendedWorkspaceUiEnabled() ? "min-w-0 max-w-full overflow-x-auto" : "hidden",
                     panelClassName: "flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-y-auto overflow-x-hidden pb-4 pt-3",
                     onSelect: (tab) =>
                       ProjectWorkspacePageMessage.SelectedOverviewTab({ tab: toOverviewTab(tab) }),
@@ -2703,16 +2668,6 @@ export const ProjectWorkspacePage = Html.component({
                                   ProjectWorkspacePageMessage.ClickedDiscardOutboxItem({ id })
                               })
                               : null,
-                            h.div.class("flex items-center justify-end gap-2").children(
-                              Button(h, {
-                                color: "secondary",
-                                variant: "outline",
-                                size: "2xs",
-                                attrs: { "data-testid": "overview-new-thread-btn" },
-                                onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                                children: [Icon(h, { name: "plus", size: 14 }), h.span("New")]
-                              })
-                            ),
                             ProjectInteractionsHost(h, {
                               key: `project-interactions-host-${project.id}`,
                               props: {
@@ -2756,10 +2711,9 @@ export const ProjectWorkspacePage = Html.component({
                                   ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
                               }
                             }),
-                            workspace.threads.length === 0 && openWorkflowQuestions.length === 0
-                              ? EmptyMessage(h, { title: "No threads" })
-                              : h.div.class("flex flex-col gap-4").children(
-                                renderWaitingWorkflowQuestionsSection(h, {
+                            // The threads themselves are in the sidebar. Only what waits on a person is here.
+                            openWorkflowQuestions.length > 0
+                              ? renderWaitingWorkflowQuestionsSection(h, {
                                   questions: openWorkflowQuestions,
                                   busyQuestionKey: model.busyWorkflowQuestionKey,
                                   onInspectTab: ProjectWorkspacePageMessage.ClickedViewWorkflowsTab(),
@@ -2769,9 +2723,8 @@ export const ProjectWorkspacePage = Html.component({
                                       stepName,
                                       choice
                                     })
-                                }),
-                                workspace.threads.length > 0 ? triage : null
-                              )
+                                })
+                              : null
                           )
                       },
                       ...(isWebExtendedWorkspaceUiEnabled()

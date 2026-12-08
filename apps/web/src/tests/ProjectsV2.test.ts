@@ -1023,6 +1023,11 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           // 1. Split-pane workspace renders Coordinator (standard OAComposer) + Overview + project header
           yield* play.expect(Locator.testId("project-workspace-page")).toExist()
           yield* play.expect(Locator.testId("project-coordinator-pane")).toExist()
+          // The Overview is closed until asked for, from the header's menu.
+          yield* play.expect(Locator.testId("project-overview-pane")).toBeAbsent()
+          yield* play.click(Locator.testId("workspace-header-menu"))
+          yield* play.click(Locator.testId("toggle-project-overview-btn"))
+          yield* TestClock.adjust("30 millis")
           yield* play.expect(Locator.testId("project-overview-pane")).toExist()
           yield* play.expect(Locator.testId("prompt-input-group")).toExist()
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("SPLICEBOTS")
@@ -1036,27 +1041,9 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           yield* play.expect(Locator.text("[OpenAgents Project Coordinator")).toBeAbsent()
           yield* play.expect(Locator.text("Coordinator · low")).toBeAbsent()
 
-          // 3. Triage buckets show Waiting on you + Ready for review + Resolved threads
-          yield* play.expect(Locator.testId("overview-thread-card-thr_waiting_q")).toExist()
-          yield* play.expect(Locator.testId("overview-thread-card-thr_auth_fix")).toExist()
-
-          // 4. Drill into thread detail, open CI monitoring popover, toggle auto-merge, merge PR, go back
-          yield* play.click(Locator.testId("triage-more-thr_auth_fix"))
-          yield* play.click(Locator.testId("open-thread-btn-thr_auth_fix"))
-          yield* TestClock.adjust("30 millis")
-          yield* play.expect(Locator.testId("project-thread-detail-thr_auth_fix")).toExist()
-          yield* play.expect(Locator.testId("thread-pr-footer")).toExist()
-          yield* play.click(Locator.testId("thread-ci-monitoring-btn"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("ci-autofix-switch")).toExist()
-          yield* play.click(Locator.testId("ci-automerge-switch"))
-          yield* TestClock.adjust("20 millis")
-          expect(patchedPrs.some((p) => p.prId === "pr_openagents_42" && p.autoMerge === true)).toBe(true)
-          yield* play.click(Locator.testId("thread-merge-pr-btn"))
-          yield* TestClock.adjust("20 millis")
-          expect(mergedPrs).toContain("pr_openagents_42")
-          yield* play.click(Locator.testId("thread-detail-back-btn"))
-          yield* TestClock.adjust("20 millis")
+          // 3. The Overview does not repeat the thread list: the sidebar has it.
+          yield* play.expect(Locator.testId("overview-thread-card-thr_auth_fix")).toBeAbsent()
+          yield* play.expect(Locator.testId("overview-new-thread-btn")).toBeAbsent()
 
           // 5. Switch Overview tabs: Pull requests (verify Sync PRs) -> Library (verify Upload + Artifact Viewer) -> Routines -> Connectors
           yield* play.click(Locator.testId("tab-prs"))
