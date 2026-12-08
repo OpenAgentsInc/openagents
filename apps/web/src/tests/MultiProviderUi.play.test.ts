@@ -18,10 +18,6 @@ import { ProjectSettingsModal } from "../client/components/ProjectSettingsModal.
 import { ProviderAccountsQuery } from "../client/queries/ProviderAccountQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
-import type {
-  ProposedPlanTask,
-  ProposedProjectPlan
-} from "@openagentsinc/shared/coordinator-planning.ts"
 import {
   defaultModelsForProvider,
   makeManagedProviderAccount,
@@ -31,10 +27,7 @@ import {
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import {
-  CoordinatorPlanCard,
-  type PlanDesktopHostOption
-} from "@openagentsinc/ui/workbench"
+import { type PlanDesktopHostOption } from "@openagentsinc/ui/workbench"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 
 const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
@@ -240,139 +233,6 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           expect(submissions[0]?.prompt).toBe("Write the architecture spec")
           expect(submissions[0]?.model).toBe("agent-q/agent-q")
           expect(submissions[0]?.effort).toBe("max")
-        }).pipe(Effect.provide(TestHost.layer()))
-      })
-  )
-
-  it.effect(
-    "CoordinatorPlanCard provides inline per-task Model/Account and Cloud/Local Host pickers and auto-enforces Desktop for local_only accounts",
-    () =>
-      Effect.gen(function*() {
-        const accounts = sampleProviderAccounts()
-        const hosts = sampleDesktopHosts()
-        const approvedPlans: Array<ReadonlyArray<ProposedPlanTask>> = []
-
-        const plan: ProposedProjectPlan = {
-          id: "plan_mp29",
-          summary: "Ready to launch 3 multi-provider threads.",
-          rawIntentCount: 3,
-          coalescedTaskCount: 3,
-          createdAtMs: 1_750_000_000_000,
-          tasks: [
-            {
-              id: "task-1",
-              title: "Refactor backend",
-              prompt: "Refactor backend routes",
-              branchName: "oa/refactor-backend",
-              executionTarget: "cloud",
-              providerAccountId: "pa_openai_plus",
-              model: "gpt-5.3-codex",
-              harness: "codex-app-server",
-              selected: true
-            },
-            {
-              id: "task-2",
-              title: "Audit UI locally",
-              prompt: "Audit UI components on Mac Studio",
-              branchName: "oa/audit-ui",
-              executionTarget: "desktop",
-              desktopHostId: "host_mac_studio",
-              providerAccountId: "pa_google_pro",
-              model: "gemini-2.5-pro",
-              harness: "gemini-acp",
-              selected: true
-            },
-            {
-              id: "task-3",
-              title: "Write architecture spec",
-              prompt: "Write architecture spec",
-              branchName: "oa/write-spec",
-              executionTarget: "desktop",
-              desktopHostId: "host_mac_studio",
-              providerAccountId: "pa_claude_mac_cli",
-              model: "claude-opus-5-5",
-              harness: "claude-code",
-              selected: true
-            }
-          ],
-          clarifyingQuestions: []
-        }
-
-        const PlanCardHostMessage = UiSchema.TaggedEnum({
-          Approved: { count: Schema.Number }
-        })
-
-        const Host = Html.component({
-          name: "PlanCardHost",
-          props: Schema.Struct({}),
-          model: Schema.Struct({ approvedCount: Schema.Number }),
-          message: PlanCardHostMessage
-        }).make({
-          init: () => ({ approvedCount: 0 }),
-          update: {
-            Approved: ($, { count }) => $.evolve({ approvedCount: count })
-          },
-          view: (h) =>
-            CoordinatorPlanCard(h, {
-              key: "plan-card-under-test",
-              props: {
-                plan,
-                providerAccounts: accounts,
-                desktopHosts: hosts,
-                defaultProviderAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-                defaultModel: "google/gemini-4-neon"
-              },
-              onEmit: (ev) => {
-                if (ev._tag === "ApprovedPlan") {
-                  approvedPlans.push(ev.tasks)
-                  return PlanCardHostMessage.Approved({ count: ev.tasks.length })
-                }
-                return undefined
-              }
-            })
-        })
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(Host, {})
-          yield* TestClock.adjust("20 millis")
-
-          // Verify all 3 inline per-task Model & Target selectors render
-          yield* play.expect(Locator.testId("coordinator-plan-model-task-1")).toExist()
-          yield* play.expect(Locator.testId("coordinator-plan-target-task-1")).toExist()
-          yield* play.expect(Locator.testId("coordinator-plan-model-task-2")).toExist()
-          yield* play.expect(Locator.testId("coordinator-plan-target-task-2")).toExist()
-          yield* play.expect(Locator.testId("coordinator-plan-model-task-3")).toExist()
-          yield* play.expect(Locator.testId("coordinator-plan-target-task-3")).toExist()
-
-          // Switch task-1 from Cloud Codex to local_only Claude CLI -> auto-switches target to Desktop (Mac Studio)!
-          yield* pickUiSelect(
-            play,
-            "coordinator-plan-model-task-1",
-            "Claude · Claude Opus 5.5 · Local"
-          )
-
-          // Switch task-2 from Mac Studio Desktop to Cloud
-          yield* pickUiSelect(play, "coordinator-plan-target-task-2", "Cloud")
-
-          // Approve & launch all 3 threads
-          yield* play.click(Locator.testId("coordinator-plan-approve-btn"))
-          yield* TestClock.adjust("20 millis")
-
-          expect(approvedPlans).toHaveLength(1)
-          const launched = approvedPlans[0]!
-          expect(launched).toHaveLength(3)
-
-          expect(launched[0]?.providerAccountId).toBe("pa_claude_mac_cli")
-          expect(launched[0]?.harness).toBe("claude-code")
-          expect(launched[0]?.executionTarget).toBe("desktop")
-          expect(launched[0]?.desktopHostId).toBe("host_mac_studio")
-
-          expect(launched[1]?.providerAccountId).toBe("pa_google_pro")
-          expect(launched[1]?.executionTarget).toBe("cloud")
-          expect(launched[1]?.desktopHostId).toBeUndefined()
-
-          expect(launched[2]?.providerAccountId).toBe("pa_claude_mac_cli")
-          expect(launched[2]?.executionTarget).toBe("desktop")
         }).pipe(Effect.provide(TestHost.layer()))
       })
   )

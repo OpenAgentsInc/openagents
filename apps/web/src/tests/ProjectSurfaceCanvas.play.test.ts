@@ -9,7 +9,6 @@ import {
   MAX_MCP_APP_BRIDGE_BYTES,
   parseMcpAppBridgeMessage
 } from "@openagentsinc/shared/mcp-apps.ts"
-import { ProjectSurfaceCanvasPanel } from "@openagentsinc/ui/workbench"
 import { ProjectArtifactSurfaceModal } from "../client/components/ProjectArtifactSurfaceModal.ts"
 import {
   ExecuteProjectSurfaceBridgeCommand,
@@ -246,84 +245,6 @@ describe("MCP Apps Live Surface Canvas Host & artv_ Revision Bridge (#14385)", (
       await h.dispose()
     }
   })
-
-  it.effect(
-    "renders ProjectSurfaceCanvasPanel, emits revision switch (r2 <-> r1), and emits publish events",
-    () =>
-      Effect.gen(function*() {
-        const rev2 = {
-          revisionId: "artv_rev_2",
-          itemId: "surf_1",
-          projectId: "proj_surf",
-          revision: 2,
-          title: "Q1 Scope Canvas",
-          mimeType: "text/html;profile=mcp-app",
-          content: "<!doctype html><html><body><h2>Rev 2 Canvas</h2></body></html>",
-          summary: "Set Billing Webhook -> keep_reduced",
-          bridgeActionSummary: "Set Billing Webhook -> keep_reduced",
-          sha256: "b".repeat(64),
-          byteLength: 62,
-          actorAccountId: "acct_lead",
-          createdMs: 2_000
-        }
-        const rev1 = {
-          revisionId: "artv_rev_1",
-          itemId: "surf_1",
-          projectId: "proj_surf",
-          revision: 1,
-          title: "Q1 Scope Canvas",
-          mimeType: "text/html;profile=mcp-app",
-          content: "<!doctype html><html><body><h2>Rev 1 Canvas</h2></body></html>",
-          summary: "Keep Full | Reduce | Defer",
-          sha256: "a".repeat(64),
-          byteLength: 62,
-          actorAccountId: "acct_lead",
-          createdMs: 1_000
-        }
-
-        const surfaces = [
-          {
-            id: "surf_1",
-            projectId: "proj_surf",
-            kind: "artifact" as const,
-            title: "Q1 Scope Canvas",
-            mimeType: "text/html;profile=mcp-app",
-            content: rev2.content,
-            summary: rev2.summary,
-            folder: "",
-            pinned: false,
-            createdByAccountId: "acct_lead",
-            sourceConversationId: "conv_1",
-            byteLength: 62,
-            comments: [],
-            createdAtMs: 1_000,
-            updatedAtMs: 2_000
-          }
-        ]
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(ProjectSurfaceCanvasPanel, {
-            surfaces,
-            revisions: [rev2, rev1],
-            selectedItemId: "surf_1",
-            selectedRevisionNumber: null
-          })
-
-          // Latest revision r2 is selected initially
-          yield* play.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r2")
-          yield* play.expect(Locator.testId("surface-active-rev-id")).toHaveText("artv_rev_2")
-
-          // Historical revision pill exists and can be clicked
-          yield* play.click(Locator.testId("surface-rev-pill-1"))
-          yield* play.click(Locator.testId("surface-rev-pill-2"))
-
-          // Open inline composer and publish a new surface
-          yield* play.click(Locator.testId("new-surface-toggle-btn"))
-          yield* play.type(Locator.testId("surface-title-input"), "Launch Readiness")
-          yield* play.click(Locator.testId("surface-publish-btn"))
-        }).pipe(Effect.provide(TestHost.layer()))
-      })
-  )
 
   it.effect(
     "renders ProjectArtifactSurfaceModal with live McpAppFrame, revision switcher, Copy link, and Lavish Send-to-agent feedback loop (#14489)",

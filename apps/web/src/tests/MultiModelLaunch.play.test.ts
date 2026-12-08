@@ -21,10 +21,6 @@ import {
   DesktopHostsQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
-import type {
-  ProposedPlanTask,
-  ProposedProjectPlan
-} from "@openagentsinc/shared/coordinator-planning.ts"
 import {
   defaultModelsForProvider,
   makeManagedProviderAccount,
@@ -33,10 +29,6 @@ import {
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import {
-  CoordinatorPlanCard,
-  type PlanDesktopHostOption
-} from "@openagentsinc/ui/workbench"
 import { type OASelectedModelTarget } from "@openagentsinc/ui/composer"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 
@@ -84,10 +76,6 @@ const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
     status: "connected",
     updatedMs: 1_750_000_000_300
   }
-]
-
-const sampleDesktopHosts = (): Array<PlanDesktopHostOption> => [
-  { id: "host_mac_studio", label: "Mac Studio", platform: "darwin", online: true }
 ]
 
 describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", () => {
@@ -172,110 +160,6 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           yield* play.expect(Locator.testId("oa-model-option-2")).toHaveAttribute("disabled", "")
           yield* play.expect(Locator.testId("oa-multi-model-strip")).toBeAbsent()
           expect(multiSubmissions).toHaveLength(0)
-        }).pipe(Effect.provide(TestHost.layer()))
-      })
-  )
-
-  it.effect(
-    "CoordinatorPlanCard 'Compare models' fans out checked tasks across selected models on unique isolated branches with truthful local/cloud targets",
-    () =>
-      Effect.gen(function*() {
-        const accounts = sampleProviderAccounts()
-        const hosts = sampleDesktopHosts()
-        const approvedBatches: Array<ReadonlyArray<ProposedPlanTask>> = []
-
-        const plan: ProposedProjectPlan = {
-          id: "plan-compare-1",
-          summary: "Refactor API retry policy",
-          rawIntentCount: 1,
-          coalescedTaskCount: 1,
-          clarifyingQuestions: [],
-          createdAtMs: 1_750_000_000_000,
-          tasks: [
-            {
-              id: "task-retry",
-              title: "Refactor API retry policy",
-              prompt: "Refactor API retry policy with jitter",
-              branchName: "oa/refactor-retry",
-              executionTarget: "cloud",
-              model: "google/gemini-4-neon",
-              providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-              effort: "high",
-              selected: true
-            }
-          ]
-        }
-
-        const HostMsg = UiSchema.TaggedEnum({
-          Approved: { tasks: Schema.Array(Schema.Unknown) }
-        })
-
-        const Host = Html.component({
-          name: "ComparePlanCardHost",
-          props: Schema.Struct({}),
-          model: Schema.Struct({}),
-          message: HostMsg
-        }).make({
-          init: () => ({}),
-          update: {
-            Approved: ($, { tasks }) => {
-              approvedBatches.push(tasks as ReadonlyArray<ProposedPlanTask>)
-              return $.model
-            }
-          },
-          view: (h) =>
-            CoordinatorPlanCard(h, {
-              key: "compare-plan-card",
-              props: {
-                plan,
-                providerAccounts: accounts,
-                desktopHosts: hosts,
-                defaultProviderAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-                defaultModel: "google/gemini-4-neon"
-              },
-              onEmit: (ev) =>
-                ev._tag === "ApprovedPlan"
-                  ? HostMsg.Approved({ tasks: [...ev.tasks] })
-                  : undefined
-            })
-        })
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(Host, {})
-          yield* TestClock.adjust("20 millis")
-
-          // 1. Open monochrome "Compare models" panel
-          yield* play.click(Locator.testId("coordinator-plan-compare-btn"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("coordinator-plan-compare-panel")).toExist()
-
-          // 2. Also toggle the local-only Claude CLI model into the comparison set
-          yield* play.click(
-            HtmlLocator.role("button", { name: "Claude · Claude Opus 5.5 · Local" })
-          )
-          yield* TestClock.adjust("20 millis")
-
-          // 3. Launch parallel threads
-          yield* play.click(Locator.testId("coordinator-plan-launch-compare-btn"))
-          yield* TestClock.adjust("20 millis")
-
-          expect(approvedBatches).toHaveLength(1)
-          const spawned = approvedBatches[0]!
-          expect(spawned.length).toBeGreaterThanOrEqual(3)
-
-          const branches = new Set(spawned.map((t) => t.branchName))
-          expect(branches.size).toBe(spawned.length)
-          for (const b of branches) {
-            expect(b.startsWith("oa/refactor-retry-")).toBe(true)
-          }
-
-          // Local-only Claude CLI task MUST truthfully target desktop + online Mac Studio host
-          const localClaudeTask = spawned.find(
-            (t) => t.providerAccountId === "pa_claude_mac_cli"
-          )
-          expect(localClaudeTask).toBeDefined()
-          expect(localClaudeTask!.executionTarget).toBe("desktop")
-          expect(localClaudeTask!.desktopHostId).toBe("host_mac_studio")
         }).pipe(Effect.provide(TestHost.layer()))
       })
   )

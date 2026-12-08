@@ -17,9 +17,6 @@ const repoRoot = path.resolve(here, "../../../..")
  * before turning on.
  */
 const FLAG_OFF_SURFACES = [
-  "packages/ui/src/IssuesInboxPane.ts",
-  "packages/ui/src/PullRequestReviewPane.ts",
-  "packages/ui/src/WorkflowRunsPanel.ts",
   "apps/web/src/client/pages/ProjectWorkspacePage.ts"
 ] as const
 

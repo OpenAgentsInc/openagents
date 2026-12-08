@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
-import { UiSchema } from "effect/ui"
-import { Html, HtmlServer } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { afterEach, beforeEach } from "vitest"
 import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
-import { Effect, Layer, Schema, Stream } from "effect"
+import { Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import {
   AnswerWorkflowQuestionCommand,
@@ -28,7 +26,6 @@ import { builtInEnvironments } from "@openagentsinc/shared/environments.ts"
 import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type { ProjectWorkflowsSnapshot } from "@openagentsinc/shared/workflows.ts"
-import { WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
 
 const sampleWorkflowsSnapshot = (projectId = "prj_wf_ui"): ProjectWorkflowsSnapshot => ({
   projectId,
@@ -376,166 +373,11 @@ const sampleWorkspaceBundle = (projectId = "prj_wf_ui"): ProjectWorkspaceBundle 
   }
 })
 
-describe("WorkflowRunsPanel & Projects v2 Durable Workflows UI (Play + SSR)", () => {
+describe("Projects v2 Durable Workflows & Scheduled Routines UI (Play)", () => {
   beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
   afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
-    "drives multi-provider step timeline, Needs you requireReason validation, Pause resume, Cancel, and Triggers/Webhooks inspector",
-    () =>
-      Effect.gen(function*() {
-        const snapshot = sampleWorkflowsSnapshot()
-        const events: Array<unknown> = []
-
-        const HarnessMsg = UiSchema.TaggedEnum({
-          Answered: {
-            runId: Schema.String,
-            stepName: Schema.String,
-            choice: Schema.String,
-            reason: Schema.optional(Schema.String)
-          },
-          Resumed: { runId: Schema.String },
-          Cancelled: { runId: Schema.String },
-          Started: { workflowId: Schema.String },
-          OpenedThread: { threadId: Schema.String }
-        })
-
-        const Harness = Html.component({
-          name: "WorkflowRunsPanelHarness",
-          model: Schema.Struct({ count: Schema.Number }),
-          message: HarnessMsg,
-          restore: false
-        }).make({
-          init: () => ({ count: 0 }),
-          update: {
-            Answered: ($, { runId, stepName, choice, reason }) => {
-              events.push({
-                _tag: "AnsweredQuestion",
-                runId,
-                stepName,
-                choice,
-                ...(reason !== undefined ? { reason } : {})
-              })
-              return $.evolve({ count: (n) => n + 1 })
-            },
-            Resumed: ($, { runId }) => {
-              events.push({ _tag: "RequestedResumeRun", runId })
-              return $.evolve({ count: (n) => n + 1 })
-            },
-            Cancelled: ($, { runId }) => {
-              events.push({ _tag: "RequestedCancelRun", runId })
-              return $.evolve({ count: (n) => n + 1 })
-            },
-            Started: ($, { workflowId }) => {
-              events.push({ _tag: "RequestedStartRun", workflowId })
-              return $.evolve({ count: (n) => n + 1 })
-            },
-            OpenedThread: ($, { threadId }) => {
-              events.push({ _tag: "RequestedOpenThread", threadId })
-              return $.evolve({ count: (n) => n + 1 })
-            }
-          },
-          view: (h) =>
-            WorkflowRunsPanel(h, {
-              key: "harness-wf-panel",
-              props: { snapshot, nowMs: 1_700_000_060_000 },
-              onEmit: {
-                AnsweredQuestion: (p) => HarnessMsg.Answered(p),
-                RequestedResumeRun: ({ runId }) => HarnessMsg.Resumed({ runId }),
-                RequestedCancelRun: ({ runId }) => HarnessMsg.Cancelled({ runId }),
-                RequestedStartRun: ({ workflowId }) => HarnessMsg.Started({ workflowId }),
-                RequestedOpenThread: ({ threadId }) => HarnessMsg.OpenedThread({ threadId })
-              }
-            })
-        })
-
-        const play = yield* HtmlPlay.make(Harness, {})
-        yield* TestClock.adjust("20 millis")
-
-        // 1. Defaults to Needs you tab with run feed and open approval card
-        yield* play.expect(Locator.testId("workflow-runs-panel")).toExist()
-        yield* play.expect(Locator.testId("workflow-run-feed-wfr_multi_1")).toExist()
-        yield* play.expect(Locator.testId("workflow-question-card-wfr_multi_1-ship_gate")).toExist()
-
-        // 2. Step timeline displays heterogeneous Gemini -> Codex -> Claude steps
-        yield* play.click(Locator.testId("workflow-step-row-triage"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("workflow-step-detail-triage")).toExist()
-        yield* play.expect(Locator.text("Gemini")).toExist()
-        yield* play.expect(Locator.text("google/gemini-4-neon")).toExist()
-
-        yield* play.click(Locator.testId("workflow-step-row-implement"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("workflow-step-detail-implement")).toExist()
-        yield* play.expect(Locator.text("OpenAI / Codex")).toExist()
-        yield* play.expect(Locator.text("oa/wf-fix-42")).toExist()
-
-        yield* play.click(Locator.testId("workflow-step-row-review"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("workflow-step-detail-review")).toExist()
-        yield* play.expect(Locator.text("Claude")).toExist()
-        yield* play.expect(Locator.text("Desktop")).toExist()
-
-        // 3. Clicking a requireReason=true choice ("Hold") without a reason opens inline validation & does NOT emit
-        yield* play.click(Locator.testId("workflow-choice-btn-ship_gate-Hold"))
-        yield* TestClock.adjust("20 millis")
-        expect(events).toHaveLength(0)
-        yield* play.expect(Locator.testId("workflow-reason-input-ship_gate")).toExist()
-        yield* play.expect(Locator.testId("workflow-reason-required-ship_gate")).toExist()
-        yield* play.expect(
-          Locator.text('"Hold" requires a reason before submitting.')
-        ).toExist()
-
-        // 4. Typing a reason and clicking "Hold" emits AnsweredQuestion with exact reason
-        yield* play.type(Locator.testId("workflow-reason-input-ship_gate"), "Wait for canary soak")
-        yield* TestClock.adjust("10 millis")
-        yield* play.click(Locator.testId("workflow-choice-btn-ship_gate-Hold"))
-        yield* TestClock.adjust("20 millis")
-        expect(events).toContainEqual({
-          _tag: "AnsweredQuestion",
-          runId: "wfr_multi_1",
-          stepName: "ship_gate",
-          choice: "Hold",
-          reason: "Wait for canary soak"
-        })
-
-        // 5. Clicking Stop on active run emits RequestedCancelRun
-        yield* play.click(Locator.testId("workflow-cancel-btn-wfr_multi_1"))
-        yield* TestClock.adjust("20 millis")
-        expect(events).toContainEqual({
-          _tag: "RequestedCancelRun",
-          runId: "wfr_multi_1"
-        })
-
-        // 6. Select paused run -> shows Pause card -> Resume emits RequestedResumeRun
-        yield* play.click(Locator.testId("workflow-run-item-wfr_paused_2"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("workflow-pause-card-wfr_paused_2")).toExist()
-        yield* play.click(Locator.testId("workflow-resume-btn-wfr_paused_2"))
-        yield* TestClock.adjust("20 millis")
-        expect(events).toContainEqual({
-          _tag: "RequestedResumeRun",
-          runId: "wfr_paused_2"
-        })
-
-        // 7. Switch to Triggers inspector -> shows cron, GitHub PR trigger, HMAC webhook endpoint, and deliveries
-        yield* play.click(Locator.text("Triggers"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("workflow-triggers-inspector")).toExist()
-        yield* play.expect(Locator.testId("workflow-def-card-wf_pr_pipeline_v1")).toExist()
-        yield* play.expect(Locator.testId("workflow-delivery-x-github-delivery:del_ok_1")).toExist()
-        yield* play.expect(Locator.testId("workflow-delivery-x-github-delivery:del_bad_sig")).toExist()
-
-        yield* play.click(Locator.testId("workflow-start-btn-wf_pr_pipeline_v1"))
-        yield* TestClock.adjust("20 millis")
-        expect(events).toContainEqual({
-          _tag: "RequestedStartRun",
-          workflowId: "wf_pr_pipeline_v1"
-        })
-      }).pipe(Effect.provide(TestHost.layer()))
-  )
-
-  it.effect(
-    "surfaces workflow ask() approval gates in Projects v2 Waiting on you and renders WorkflowRunsPanel alongside Routines",
+    "renders simplified ProjectWorkspacePage Context | Scheduled tabs with Scheduled Routines",
     () =>
       Effect.gen(function*() {
         const answeredCalls: Array<{ runId: string; stepName: string; choice: string }> = []
@@ -615,17 +457,5 @@ describe("WorkflowRunsPanel & Projects v2 Durable Workflows UI (Play + SSR)", ()
           expect(resumedCalls).toEqual([])
         }).pipe(Effect.provide(testLayer))
       })
-  )
-
-  it.effect("renders WorkflowRunsPanel cleanly under SSR without throwing", () =>
-    Effect.gen(function*() {
-      const rendered = yield* HtmlServer.renderToHtml(WorkflowRunsPanel, {
-        snapshot: sampleWorkflowsSnapshot(),
-        nowMs: 1_700_000_060_000
-      })
-      expect(rendered.html).toContain("workflow-runs-panel")
-      expect(rendered.html).toContain("PR #42")
-      expect(rendered.html).toContain("Ship PR #42 to production?")
-    })
   )
 })

@@ -910,7 +910,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "packages/ui/src/PreviewPane.ts": 1945,
   "apps/web/src/sandbox/provider-drivers.ts": 1913,
   "apps/web/src/server/routes/sourceControlRoutes.ts": 1816,
-  "packages/ui/src/PullRequestReviewPane.ts": 1810,
   "apps/web/src/server/workflows/WorkflowService.ts": 1794,
   "packages/effect-3d/src/prefabs/hud-widgets.ts": 1742,
   "apps/web/src/mcp/CredentialVault.ts": 1737,

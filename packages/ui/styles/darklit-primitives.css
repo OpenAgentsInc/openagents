@@ -2371,10 +2371,6 @@
       width: 100%;
       flex: 1 1 auto;
     }
-    /* Inside a list that already has side margins, the card lines up with the rows. */
-    .oa-project-triage .oa-spline-graph-inspector {
-      margin-inline: 0;
-    }
   }
   @media (pointer: coarse) {
     .oa-spline-graph-node::before {

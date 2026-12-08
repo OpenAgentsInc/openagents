@@ -43,7 +43,6 @@
   "InputGroup",
   "InputGroupAddon",
   "InputGroupTextarea",
-  "IssuesInboxPane",
   "ItemDescription",
   "LiveVoiceTranscript",
   "McpAppFrame",
@@ -57,7 +56,6 @@
   "OfflineOutboxIndicator",
   "PreviewMiniPlayer",
   "PreviewPane",
-  "PullRequestReviewPane",
   "PushHooksApprovalDetails",
   "QuantumExposureScorecardView",
   "QueuedRunsBar",
@@ -101,7 +99,6 @@
   "VoiceActionRail",
   "VoiceControlDock",
   "VoiceStageOrb",
-  "WorkflowRunsPanel",
   "WorkingDirPicker",
   "WorkingRow"
 ]

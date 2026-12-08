@@ -16,7 +16,6 @@ import {
   UpdateNotificationPreferencesCommand
 } from "../client/commands/MobilePushCommands.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { ProjectTriage } from "@openagentsinc/ui/workbench"
 import { MobilePushSettingsQuery } from "../client/queries/MobilePushQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { AuthStatusQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
@@ -36,7 +35,6 @@ import {
   type MobilePushSettingsResult
 } from "@openagentsinc/shared/mobile-notifications.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import type { ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
 import { OfflineOutboxIndicator } from "@openagentsinc/ui/ai"
 
 /**
@@ -603,7 +601,7 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
   })
 
   it.effect(
-    "renders quiet monochrome OfflineOutboxIndicator (null when online+empty) and ProjectTriage pending-sync + Settle/Snooze controls",
+    "renders quiet monochrome OfflineOutboxIndicator (null when online+empty)",
     () =>
       Effect.gen(function*() {
         const events: Array<string> = []
@@ -614,32 +612,8 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
         })
         const HarnessMsg = UiSchema.TaggedEnum({
           ClickedSync: {},
-          Settled: { id: Schema.String },
-          Snoozed: { id: Schema.String },
           GoOnlineEmpty: {}
         })
-
-        const thread: ProjectThreadSummary = {
-          conversationId: "thr_ui_1",
-          projectId: "proj_ui",
-          teamId: null,
-          title: "Fix mobile push delivery",
-          branchName: "feat/push",
-          triageState: "ready_for_review",
-          triageSummary: "All checks green",
-          blockedQuestion: null,
-          unread: true,
-          progressDone: 3,
-          progressTotal: 3,
-          model: "google/gemini-4-neon",
-          effort: "low",
-          executionTarget: "cloud",
-          desktopHostId: null,
-          prs: [],
-          artifactCount: 0,
-          createdAtMs: 900,
-          updatedAtMs: 1000
-        }
 
         const Harness = Html.component({
           name: "OutboxUiHarness",
@@ -652,14 +626,6 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
             ClickedSync: ($) => {
               events.push("sync")
               return $.evolve({ online: true, pendingCount: 0 })
-            },
-            Settled: ($, { id }) => {
-              events.push(`settle:${id}`)
-              return $.model
-            },
-            Snoozed: ($, { id }) => {
-              events.push(`snooze:${id}`)
-              return $.model
             },
             GoOnlineEmpty: ($) => $.evolve({ online: true, pendingCount: 0 })
           },
@@ -683,43 +649,17 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
                     : [],
                 onSyncNow: HarnessMsg.ClickedSync()
               }),
-              h.div.attrs({ "data-testid": "harness-online-trigger" }).on("click", () => HarnessMsg.GoOnlineEmpty()),
-              ProjectTriage(h, {
-                key: "card-1",
-                props: {
-                  projectName: "Outbox",
-                  threads: [thread],
-                  pendingSyncThreadIds: model.pendingCount > 0 ? [thread.conversationId] : []
-                },
-                onEmit: {
-                  SelectedThread: () => undefined,
-                  SubmittedQuickAnswer: () => undefined,
-                  ClickedMergePr: () => undefined,
-                  RequestedSettleThread: ({ conversationId }) =>
-                    HarnessMsg.Settled({ id: conversationId }),
-                  RequestedSnoozeThread: ({ conversationId }) =>
-                    HarnessMsg.Snoozed({ id: conversationId }),
-                  RequestedUnsnoozeThread: () => undefined
-                }
-              })
+              h.div.attrs({ "data-testid": "harness-online-trigger" }).on("click", () => HarnessMsg.GoOnlineEmpty())
             )
         })
 
         const play = yield* HtmlPlay.make(Harness, {})
         yield* play.expect(Locator.testId("offline-outbox-indicator")).toExist()
-        yield* play.expect(Locator.testId("triage-pending-sync-thr_ui_1")).toExist()
 
-        // Snooze and Settle are behind the row's menu.
-        yield* play.click(Locator.testId("triage-more-thr_ui_1"))
-        yield* play.click(Locator.testId("triage-snooze-btn-thr_ui_1"))
-        yield* play.click(Locator.testId("triage-more-thr_ui_1"))
-        yield* play.click(Locator.testId("triage-settle-btn-thr_ui_1"))
-        expect(events).toEqual(["snooze:thr_ui_1", "settle:thr_ui_1"])
-
-        // When back online with zero queued items, OfflineOutboxIndicator and Pending sync badge disappear completely (zero unsolicited chrome)
+        // When back online with zero queued items, OfflineOutboxIndicator disappears completely (zero unsolicited chrome)
         yield* play.click(Locator.testId("harness-online-trigger"))
         yield* play.expect(Locator.testId("offline-outbox-indicator")).toBeAbsent()
-        yield* play.expect(Locator.testId("triage-pending-sync-thr_ui_1")).toBeAbsent()
+        expect(events).toEqual([])
       }).pipe(Effect.provide(TestHost.layer()))
   )
 
