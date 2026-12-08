@@ -1,0 +1,22 @@
+{
+  "name": "@openagentsinc/workspace-sdk",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "Canonical zero-dependency TypeScript and Python 3.11+ OpenAgents Workspace Action Bus SDKs generated from /api/v1/catalog/export.",
+  "exports": {
+    ".": "./Generated/ts/workspace-client.ts",
+    "./ts": "./Generated/ts/workspace-client.ts",
+    "./catalog.json": "./Generated/catalog.json"
+  },
+  "files": [
+    "Generated/ts/workspace-client.ts",
+    "Generated/py/workspace_client.py",
+    "Generated/catalog.json",
+    "README.md"
+  ],
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json && python3 -m py_compile Generated/py/workspace_client.py"
+  }
+}

@@ -34,6 +34,7 @@ import {
   type ActionInvokeServiceApi,
   type RegisteredActionHandlerSpec
 } from "./ActionInvokeService.ts"
+import { getWorkspaceFunctionStarterTemplate } from "./workspaceFunctionTemplates.ts"
 import {
   AutonomousSubstrateService,
   type AutonomousSubstrateServiceApi
@@ -151,6 +152,7 @@ const result = await fn(input, {
   runId: env.OA_FUNCTION_RUN_ID,
   scope: env.OA_SCOPE,
   scopeId: env.OA_SCOPE_ID,
+  apiOrigin: env.OA_API_ORIGIN || env.OA_CONTROL_PLANE_ORIGIN,
   controlPlaneOrigin: env.OA_CONTROL_PLANE_ORIGIN,
   workloadToken: env.OA_WORKLOAD_TOKEN,
   egressProxyUrl: env.OA_EGRESS_PROXY_URL
@@ -177,6 +179,7 @@ ctx = {
     "runId": os.environ.get("OA_FUNCTION_RUN_ID"),
     "scope": os.environ.get("OA_SCOPE"),
     "scopeId": os.environ.get("OA_SCOPE_ID"),
+    "apiOrigin": os.environ.get("OA_API_ORIGIN") or os.environ.get("OA_CONTROL_PLANE_ORIGIN"),
     "controlPlaneOrigin": os.environ.get("OA_CONTROL_PLANE_ORIGIN"),
     "workloadToken": os.environ.get("OA_WORKLOAD_TOKEN"),
     "egressProxyUrl": os.environ.get("OA_EGRESS_PROXY_URL"),
@@ -217,6 +220,7 @@ const buildSanitizedFunctionEnv = (params: {
   OA_FUNCTION_RUN_ID: params.runId,
   OA_SCOPE: params.scope,
   OA_SCOPE_ID: params.scopeId,
+  OA_API_ORIGIN: params.origin,
   OA_CONTROL_PLANE_ORIGIN: params.origin,
   OA_EGRESS_PROXY_URL: `${params.origin}/api/v1/egress-proxy`,
   OA_WORKLOAD_TOKEN: params.workloadToken
@@ -655,8 +659,27 @@ export const makeWorkspaceFunctionServiceImpl = (deps: {
             updatedAtMs: nowMs
           }
           functions.set(doc.functionId, doc)
-          return { function: toPublicFunction(doc) }
+          return {
+            function: toPublicFunction(doc),
+            starter_template: getWorkspaceFunctionStarterTemplate(runtime)
+          }
         })
+    },
+    {
+      name: "openagents.function.starter_template",
+      version: 1,
+      description:
+        "Return the canonical nodejs24 or python3 starter template dogfooding the generated OpenAgents Workspace SDK with OA_WORKLOAD_TOKEN and OA_API_ORIGIN.",
+      effect: "view",
+      idempotency: "no_side_effects",
+      inputSchema: objSchema(),
+      invoke: Effect.fn("WorkspaceFunctionService.starterTemplate")(function*({
+        input
+      }: Parameters<RegisteredActionHandlerSpec["invoke"]>[0]) {
+        const runtime: WorkspaceFunctionRuntime =
+          input["runtime"] === "python3" ? "python3" : "nodejs24"
+        return { template: getWorkspaceFunctionStarterTemplate(runtime) }
+      })
     },
     {
       name: "openagents.function.list",
