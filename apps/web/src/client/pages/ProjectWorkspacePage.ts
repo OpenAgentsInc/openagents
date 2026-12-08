@@ -17,7 +17,6 @@ import {
   Alert,
   Button,
   EmptyMessage,
-  Input,
   LoadingIndicator,
   MarkdownView,
   Textarea
@@ -61,7 +60,6 @@ import {
 } from "../components/ProjectScheduledTab.ts"
 import { ProjectScopeTrackerModal } from "../components/ProjectScopeTrackerModal.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
-import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
 import { applyOutboxTriageOverlay, getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 import {
   buildFirstRunSuggestions,
@@ -178,7 +176,7 @@ export const ProjectWorkspacePage = Html.component({
   subscriptions: () => [projectOutboxSubscription],
   init: ($) => ({
     refreshNonce: 0,
-    overviewTab: "threads" as const,
+    overviewTab: "context" as const,
     overviewExpanded: false,
     selectedThreadId: $.props.initialSelectedThreadId ?? null,
     selectedArtifactId:
@@ -408,7 +406,7 @@ export const ProjectWorkspacePage = Html.component({
     SelectedOverviewTab: ($, { tab }) =>
       $.evolve({
         overviewTab: tab,
-        selectedThreadId: tab === "threads" ? $.model.selectedThreadId : null
+        selectedThreadId: null
       }),
 
     ToggledOverviewExpanded: ($) =>
@@ -424,24 +422,19 @@ export const ProjectWorkspacePage = Html.component({
 
     UpdatedThreadSearch: ($, { value }) => $.evolve({ threadSearchQuery: value }),
 
-    SelectedThread: ($, { conversationId }) => {
-      const next = $.evolve({
-        overviewTab: "threads" as const,
-        selectedThreadId: conversationId
-      }).run(
-        Command.map(
-          PatchProjectThreadCommand.make({
-            projectId: $.props.projectId,
-            threadId: conversationId,
-            unread: false
-          }),
-          (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
+    SelectedThread: ($, { conversationId }) =>
+      $.evolve({ selectedThreadId: conversationId })
+        .run(
+          Command.map(
+            PatchProjectThreadCommand.make({
+              projectId: $.props.projectId,
+              threadId: conversationId,
+              unread: false
+            }),
+            (result) => ProjectWorkspacePageMessage.SettledMutation({ result })
+          )
         )
-      )
-      return !$.props.overviewOpen
-        ? next.emit(ProjectWorkspacePageEmit.RequestedOpenOverview())
-        : next
-    },
+        .emit(ProjectWorkspacePageEmit.RequestedOpenSession({ conversationId })),
 
     ClearedSelectedThread: ($) => $.evolve({ selectedThreadId: null }),
 
@@ -497,7 +490,7 @@ export const ProjectWorkspacePage = Html.component({
       result._tag === "Failed"
         ? $.evolve({ error: result.message })
         : $.evolve({
-            overviewTab: "threads" as const,
+            overviewTab: "context" as const,
             selectedThreadId: result.thread.conversationId,
             refreshNonce: $.model.refreshNonce + 1,
             error: null
@@ -779,17 +772,6 @@ export const ProjectWorkspacePage = Html.component({
       Array.isArray(h.queries.providerAccounts.value?.accounts)
         ? h.queries.providerAccounts.value.accounts
         : [])
-    const resolvedDesktopHosts =
-      props.desktopHosts ??
-      (AsyncResult.isSuccess(h.queries.desktopHosts) &&
-      Array.isArray(h.queries.desktopHosts.value?.hosts)
-        ? h.queries.desktopHosts.value.hosts.map((dh) => ({
-            id: dh.id,
-            label: dh.label || dh.hostname || dh.id.slice(0, 12),
-            ...(dh.platform !== undefined ? { platform: dh.platform } : {}),
-            online: dh.online
-          }))
-        : [])
 
     const effectiveCoordProviderAccountId =
       model.coordinatorProviderAccountId ?? project.coordinatorProviderAccountId ?? null
@@ -828,28 +810,21 @@ export const ProjectWorkspacePage = Html.component({
     const coordOutboxItems = model.outboxItems.filter(
       (item) => item.sessionId === coordSessionId
     )
-    const projectInteractions = AsyncResult.isSuccess(h.queries.interactions)
-      ? h.queries.interactions.value.interactions
-      : []
-    const activeAskCount = projectInteractions.filter(
+    const activeProjectAsks = (
+      AsyncResult.isSuccess(h.queries.interactions)
+        ? h.queries.interactions.value.interactions
+        : []
+    ).filter(
       (ixn) =>
         ixn.state === "open" ||
         ixn.state === "viewed" ||
         ixn.state === "draft" ||
         ixn.hasPendingExternalReply
-    ).length
-    const waitingCount =
-      effectiveThreads.filter(
-        (t) => t.triageState === "waiting_on_user" || t.triageState === "ready_for_review"
-      ).length + activeAskCount
-    const selectedThread = model.selectedThreadId
-      ? (effectiveThreads.find((t) => t.conversationId === model.selectedThreadId) ?? null)
-      : null
+    )
     const selectedArtifact: ProjectLibraryItem | null = model.selectedArtifactId
       ? (workspace.libraryItems.find((i) => i.id === model.selectedArtifactId) ?? null)
       : null
     const hasRepos = project.repos.length > 0 || project.githubRepo.trim().length > 0
-    const defaultRepoSlug = project.repos[0]?.slug ?? project.githubRepo ?? ""
     const suggestions = buildFirstRunSuggestions(workspace)
     const isMobile = props.isMobile === true
     const showChatPane = !props.overviewOpen || (!model.overviewExpanded && !isMobile)
@@ -907,7 +882,7 @@ export const ProjectWorkspacePage = Html.component({
                           color: "warning",
                           variant: "soft",
                           title: "Project paused",
-                          description: "Scheduled tasks are paused. Resume in Project Settings."
+                          description: "Schedules paused. Resume in Settings."
                         })
                       )
                   : null,
@@ -1179,7 +1154,7 @@ export const ProjectWorkspacePage = Html.component({
               )
           : null,
 
-        // RIGHT PANE: Darklit 3-Tab Panel (`Threads [N]` | `Context` | `Scheduled`)
+        // RIGHT PANE: Darklit 2-Tab Panel (`Context` | `Scheduled`)
         props.overviewOpen
           ? h.aside
               .attrs({ "data-testid": "project-overview-pane" })
@@ -1191,115 +1166,65 @@ export const ProjectWorkspacePage = Html.component({
               .children(
                 ProjectPaneHeader(h, {
                   activeTab: model.overviewTab,
-                  waitingCount,
-                  searchOpen: model.threadSearchOpen,
                   expanded: model.overviewExpanded,
                   isMobile,
                   onSelectTab: (tab) => ProjectWorkspacePageMessage.SelectedOverviewTab({ tab }),
-                  onNewThread: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                  onToggleSearch: ProjectWorkspacePageMessage.ToggledThreadSearch(),
                   onToggleExpand: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
                   onClose: ProjectWorkspacePageMessage.ClickedCloseOverview()
                 }),
 
-                selectedThread !== null && model.overviewTab === "threads"
-                  ? ProjectThreadDetail(h, {
-                      key: `thread-detail-${selectedThread.conversationId}`,
-                      props: {
-                        projectId: project.id,
-                        defaultRepoSlug,
-                        hasRepos,
-                        thread: selectedThread,
-                        model: project.threadModel ?? project.defaultModel ?? props.defaultModel,
-                        effort: project.threadEffort ?? props.defaultEffort,
-                        providerAccounts: [...resolvedProviderAccounts],
-                        desktopHosts: [...resolvedDesktopHosts]
-                      },
-                      onEmit: {
-                        RequestedBack: () => ProjectWorkspacePageMessage.ClearedSelectedThread(),
-                        RequestedOpenSession: ({ conversationId }) =>
-                          ProjectWorkspacePageMessage.RequestedOpenSession({ conversationId }),
-                        ChangedWorkspace: () => ProjectWorkspacePageMessage.RefreshedWorkspace()
-                      }
-                    })
-                  : model.overviewTab === "threads"
-                    ? h.div.class("oa-proj-pane-body").children(
-                        model.threadSearchOpen
-                          ? Input(h, {
-                              value: model.threadSearchQuery,
-                              placeholder: "Search threads…",
-                              size: "xs",
-                              variant: "outline",
-                              clearable: true,
-                              startAdornment: Icon(h, { name: "search", size: 14 }),
-                              ariaLabel: "Search threads",
-                              testId: "project-threads-search-input",
-                              onInput: (value) =>
-                                ProjectWorkspacePageMessage.UpdatedThreadSearch({ value }),
-                              onClear: ProjectWorkspacePageMessage.UpdatedThreadSearch({
-                                value: ""
-                              })
+                model.overviewTab === "context"
+                  ? h.div
+                      .attrs({ "data-testid": "project-context-tab" })
+                          .class("oa-proj-pane-body px-3.5")
+                          .children(
+                        activeProjectAsks.length > 0
+                          ? ProjectThreadsPanel(h, {
+                              key: `project-asks-${project.id}`,
+                              props: {
+                                threads: [],
+                                interactions: [...activeProjectAsks]
+                              },
+                              onEmit: {
+                                SelectedThread: ({ conversationId }) =>
+                                  ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
+                                SelectedArtifact: ({ itemId }) =>
+                                  ProjectWorkspacePageMessage.OpenedArtifact({ itemId }),
+                                RequestedFeedInteractionReply: ({ interactionId }) =>
+                                  ProjectWorkspacePageMessage.ClickedFeedInteractionReply({
+                                    interactionId
+                                  }),
+                                RequestedResolveInteractionChoice: ({ choiceId, interactionId }) =>
+                                  ProjectWorkspacePageMessage.ClickedResolveInteractionChoice({
+                                    interactionId,
+                                    choiceId
+                                  })
+                              }
                             })
                           : null,
 
-                        ProjectThreadsPanel(h, {
-                          key: `project-threads-${project.id}`,
-                          props: {
-                            threads: [...effectiveThreads],
-                            interactions: [...projectInteractions],
-                            libraryItems: [...workspace.libraryItems],
-                            selectedThreadId: model.selectedThreadId,
-                            searchQuery: model.threadSearchQuery
-                          },
-                          onEmit: {
-                            SelectedThread: ({ conversationId }) =>
-                              ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
-                            SelectedArtifact: ({ itemId }) =>
-                              ProjectWorkspacePageMessage.OpenedArtifact({ itemId }),
-                            RequestedFeedInteractionReply: ({ interactionId }) =>
-                              ProjectWorkspacePageMessage.ClickedFeedInteractionReply({
-                                interactionId
-                              }),
-                            RequestedResolveInteractionChoice: ({ choiceId, interactionId }) =>
-                              ProjectWorkspacePageMessage.ClickedResolveInteractionChoice({
-                                interactionId,
-                                choiceId
-                              })
-                          }
-                        })
-                      )
-                    : model.overviewTab === "context"
-                      ? h.div
-                          .attrs({ "data-testid": "project-context-tab" })
-                          .class("oa-proj-pane-body px-3.5")
-                          .children(
-                            // Semantic search across Personal + Project + Team/Org context (#14492)
-                            ProjectKnowledgeSearchHost(h, {
-                              key: `project-knowledge-search-${project.id}`,
-                              props: { projectId: project.id }
-                            }),
+                        // Semantic search across Personal + Project + Team/Org context (#14492)
+                        ProjectKnowledgeSearchHost(h, {
+                          key: `project-knowledge-search-${project.id}`,
+                          props: { projectId: project.id }
+                        }),
 
-                            // Opt-in Scope & Capacity Tracker entry point (#14493)
-                            h.div.class("flex items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-tertiary px-3 py-2").children(
-                              h.div.class("flex min-w-0 flex-col").children(
-                                h.span
-                                  .class("text-xs font-medium text-primary")
-                                  .children("Scope & Capacity"),
-                                h.span
-                                  .class("text-xs text-tertiary")
-                                  .children("Keep, reduce, defer, or cut workstreams against engineer-days.")
-                              ),
-                              Button(h, {
-                                color: "secondary",
-                                variant: "outline",
-                                size: "xs",
-                                attrs: { "data-testid": "open-scope-tracker-btn" },
-                                onClick: ProjectWorkspacePageMessage.ToggledScopeTracker({ open: true }),
-                                children: "Open tracker"
-                              })
-                            ),
+                        // Opt-in Capacity Tracker entry point (#14493)
+                        h.div.class("flex items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-tertiary px-3 py-2").children(
+                          h.span
+                            .class("text-xs font-medium text-primary")
+                            .children("Capacity"),
+                          Button(h, {
+                            color: "secondary",
+                            variant: "outline",
+                            size: "2xs",
+                            attrs: { "data-testid": "open-scope-tracker-btn" },
+                            onClick: ProjectWorkspacePageMessage.ToggledScopeTracker({ open: true }),
+                            children: "Open"
+                          })
+                        ),
 
-                            // Instructions & Memory
+                        // Instructions & Memory
                             h.div.class("flex flex-col gap-2").children(
                               h.div.class("flex items-center justify-between gap-2").children(
                                 h.span

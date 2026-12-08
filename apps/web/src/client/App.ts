@@ -1183,17 +1183,13 @@ export const App = AppSpec.make({
       if (desktopCloudSignedOut || queryFailure?.kind === "unauthenticated") {
         return {
           state: "unauthenticated",
-          error:
-            queryFailure?.message ??
-            "Log in to your OpenAgents account to sync cloud workspaces."
+          error: queryFailure?.message ?? "Log in to sync workspaces."
         }
       }
       if (desktopCloudOffline || queryFailure?.kind === "offline") {
         return {
           state: "offline",
-          error:
-            queryFailure?.message ??
-            "Unable to reach OpenAgents Cloud. Check your connection and try again."
+          error: queryFailure?.message ?? "Cloud offline. Try again."
         }
       }
       return { state: "ready", error: null }
@@ -1793,46 +1789,20 @@ export const App = AppSpec.make({
           h.div.attrs({ "data-slot": "workspace-frame" }).children(
             ...(() => {
               const headerCtx: WorkspaceHeaderViewContext = {
-              extendedUi,
-              teamsProjectsUi,
-              teamContextReady:
-                isBrowserHydrated(model.invalidations) &&
-                ((AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed !== false) ||
-                  AsyncResult.isFailure(teamsResult)) &&
-                !AsyncResult.isWaiting(teamsResult) &&
-                ((AsyncResult.isSuccess(projectsResult) &&
-                  projectsResult.value.confirmed !== false) ||
-                  AsyncResult.isFailure(projectsResult)) &&
-                !AsyncResult.isWaiting(projectsResult) &&
-                (!onChatScreen ||
-                  model.unsavedDraftSessionId === model.sessionId ||
-                  AsyncResult.isSuccess(queryResult) ||
-                  AsyncResult.isFailure(queryResult)),
-              activeTeamId: effectiveTeamId,
-              teams: [...teams],
-              projects: [...projects],
-              onChatScreen,
-              onProjectsScreen,
-      onInboxScreen,
-              onProjectWorkspaceScreen,
-              onTeamsScreen,
-              teamDocs,
-              onEnvironmentsScreen,
-              onSettingsScreen,
-              settingsSection,
-              workspaceProject,
-              headerProject,
-              sessionTitle,
-              teamDocTitle: model.teamDocTitle,
-              status,
-              isEmptyChat,
-              isLoadingConversation,
-              isDesktop,
-              authStatus,
-              fullChatCopyText,
-              effectiveCreditsMicros,
-              usageSummary,
-              sessionContextPct
+                extendedUi, teamsProjectsUi, activeTeamId: effectiveTeamId,
+                teamContextReady:
+                  isBrowserHydrated(model.invalidations) &&
+                  ((AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed !== false) || AsyncResult.isFailure(teamsResult)) &&
+                  !AsyncResult.isWaiting(teamsResult) &&
+                  ((AsyncResult.isSuccess(projectsResult) && projectsResult.value.confirmed !== false) || AsyncResult.isFailure(projectsResult)) &&
+                  !AsyncResult.isWaiting(projectsResult) &&
+                  (!onChatScreen || model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
+                teams: [...teams], projects: [...projects],
+                onChatScreen, onProjectsScreen, onInboxScreen, onProjectWorkspaceScreen,
+                onTeamsScreen, teamDocs, onEnvironmentsScreen, onSettingsScreen, settingsSection,
+                workspaceProject, headerProject, sessionTitle, teamDocTitle: model.teamDocTitle,
+                status, isEmptyChat, isLoadingConversation, isDesktop, authStatus, fullChatCopyText,
+                effectiveCreditsMicros, usageSummary, sessionContextPct
               }
               return [
                 renderWorkspaceHeader(h, model, headerCtx),

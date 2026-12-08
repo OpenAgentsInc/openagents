@@ -365,7 +365,7 @@ export function renderStreamInterruptedFailoverBanner<Msg>(
             .class("text-xs text-secondary")
             .children(
               props.detail ??
-                "Local files are untouched. Retry remotely or switch to local."
+                "Local files safe. Retry or run locally."
             )
         ),
       h.div

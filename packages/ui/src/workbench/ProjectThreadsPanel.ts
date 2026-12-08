@@ -11,31 +11,28 @@ import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 import { Button } from "../primitives/index.ts"
 import { RingGlyph, type RingGlyphOptions } from "../RingGlyph.ts"
 
-export type ProjectRightTab = "threads" | "context" | "scheduled"
+export type ProjectRightTab = "context" | "scheduled"
 
 export interface ProjectPaneHeaderOptions<Msg> {
   readonly activeTab: ProjectRightTab
-  readonly waitingCount: number
-  readonly searchOpen: boolean
   readonly expanded: boolean
   readonly isMobile?: boolean | undefined
   readonly onSelectTab: (tab: ProjectRightTab) => Msg
-  readonly onNewThread: Msg
-  readonly onToggleSearch: Msg
   readonly onToggleExpand: Msg
   readonly onClose: Msg
 }
 
 /**
  * Single 44px Darklit top bar for the right Project workspace pane:
- * `Threads [N]` | `Context` | `Scheduled` on the left, `+` `🔍` `⤢` on the right. The page header holds the switch that hides the pane.
+ * `Context` | `Scheduled` on the left, `⤢` on the right. Threads live once in the
+ * left sidebar, and the page header holds the switch that hides the pane.
  */
 export const ProjectPaneHeader = <Msg>(
   h: Html.H<Msg>,
   opts: ProjectPaneHeaderOptions<Msg>
 ) => {
   const iconBtn = (
-    icon: "plus" | "search" | "maximize-2" | "minimize-2" | "x",
+    icon: "maximize-2" | "minimize-2" | "x",
     label: string,
     testId: string,
     onClick: Msg,
@@ -62,25 +59,6 @@ export const ProjectPaneHeader = <Msg>(
           .attrs({
             type: "button",
             role: "tab",
-            "aria-selected": opts.activeTab === "threads" ? "true" : "false",
-            "data-active": opts.activeTab === "threads" ? "true" : undefined,
-            "data-testid": "project-tab-threads"
-          })
-          .class("oa-proj-tab")
-          .on("click", opts.onSelectTab("threads"))
-          .children(
-            h.span("Threads"),
-            opts.waitingCount > 0
-              ? h.span
-                  .attrs({ "data-testid": "project-tab-threads-count" })
-                  .class("oa-proj-tab-count")
-                  .children(String(opts.waitingCount))
-              : null
-          ),
-        primitiveButton(h)
-          .attrs({
-            type: "button",
-            role: "tab",
             "aria-selected": opts.activeTab === "context" ? "true" : "false",
             "data-active": opts.activeTab === "context" ? "true" : undefined,
             "data-testid": "project-tab-context"
@@ -101,16 +79,6 @@ export const ProjectPaneHeader = <Msg>(
           .children(h.span("Scheduled"))
       ),
       h.div.class("oa-proj-pane-actions").children(
-        iconBtn("plus", "New thread", "overview-new-thread-btn", opts.onNewThread),
-        opts.activeTab === "threads"
-          ? iconBtn(
-              "search",
-              "Search threads",
-              "project-threads-search-toggle",
-              opts.onToggleSearch,
-              opts.searchOpen
-            )
-          : null,
         opts.isMobile === true
           ? iconBtn("x", "Close", "overview-close-mobile-btn", opts.onClose)
           : iconBtn(

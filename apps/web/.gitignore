@@ -6,3 +6,4 @@ dist/
 *.log
 .env
 .env.local
+.shots/

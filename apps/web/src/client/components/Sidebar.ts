@@ -1045,7 +1045,7 @@ export const Sidebar = Html.component({
         onSelect: SidebarMessage.ClickedSelect({ id: conv.id }),
         menu: MoreMenu(h, {
           key: `sidebar-row-menu-${conv.id}`,
-          label: "Thread actions",
+          label: `Actions for ${title}`,
           align: "end",
           testId: `sidebar-row-menu-${conv.id}`,
           items: [
@@ -1132,7 +1132,7 @@ export const Sidebar = Html.component({
               onSelect: SidebarMessage.ClickedSelect({ id: item.id, archived: true }),
               menu: MoreMenu(h, {
                 key: `sidebar-row-menu-${item.id}`,
-                label: "Thread actions",
+                label: `Actions for ${title}`,
                 align: "end",
                 testId: `sidebar-row-menu-${item.id}`,
                 items: [
@@ -1168,7 +1168,9 @@ export const Sidebar = Html.component({
     const showProjectsNav = teamsProjectsUi && h.props.showProjects !== false
     const showDocsNav = teamsProjectsUi && teamResolved && activeTeamId !== null
     const displayName = h.props.userLabel || h.props.userEmail || "Account"
-    const authReady = h.props.workosEnabled === true && h.props.authChecked === true
+    const authReady =
+      h.props.authChecked === true &&
+      (h.props.workosEnabled === true || h.props.signedIn === true)
 
     return KitSidebar(h, {
       label: "Threads",
@@ -1372,13 +1374,6 @@ export const Sidebar = Html.component({
                 appVersion: h.props.appVersion ?? null,
                 showTeams: teamsProjectsUi,
                 ...(h.props.envCount !== undefined ? { envCount: h.props.envCount } : {}),
-                ...(teamsProjectsUi
-                  ? {
-                      workspaces: teams
-                        .filter((t) => t.status !== "archived")
-                        .map((t) => ({ id: t.id, label: t.name }))
-                    }
-                  : {}),
                 activeWorkspaceId: activeTeamId,
                 testId: "sidebar-account-menu-trigger"
               },

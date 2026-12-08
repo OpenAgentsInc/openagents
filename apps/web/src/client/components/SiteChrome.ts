@@ -18,25 +18,39 @@ import { OpenAgentsMark, strokeForPx } from "@openagentsinc/ui/icons"
  * `styles/site-chrome.css`, a checked copy of `SITE_CHROME_CSS`.
  */
 
-const siteLink = <Msg>(h: Html.H<Msg>, link: SiteLink, path: string) =>
-  h.a
+const siteLink = <Msg>(h: Html.H<Msg>, link: SiteLink, path: string) => {
+  const current = isCurrentSiteLink(link.href, path)
+  const testId = `site-link-${link.label.toLowerCase().replace(/\s+/g, "-")}`
+  if (current && link.href === "/login") {
+    return h.span
+      .class("oa-site-link")
+      .attrs({ "aria-current": "page", "data-testid": testId })
+      .children(link.label)
+  }
+  return h.a
     .class("oa-site-link")
     .attrs({
       href: link.href,
       target: link.external ? "_blank" : undefined,
       rel: link.external ? "noopener noreferrer" : undefined,
-      "aria-current": isCurrentSiteLink(link.href, path) ? "page" : undefined,
+      "aria-current": current ? "page" : undefined,
       "data-native-nav": link.external || link.client ? undefined : "true",
-      "data-testid": `site-link-${link.label.toLowerCase().replace(/\s+/g, "-")}`
+      "data-testid": testId
     })
     .children(link.label)
+}
 
 /** `path` is the page's own path, which marks its navigation item as current. */
 export const SiteHeader = <Msg>(h: Html.H<Msg>, path: string) =>
   h.header.class("oa-site-header").children(
     h.a
       .class("oa-site-brand")
-      .attrs({ href: "/", "aria-label": `${SITE_NAME} home`, "data-native-nav": "true" })
+      .attrs({
+        href: "/",
+        "aria-label": `${SITE_NAME} home`,
+        "data-native-nav": "true",
+        "data-testid": "site-brand-home"
+      })
       .children(
         OpenAgentsMark(h, {
           variant: "glyph",

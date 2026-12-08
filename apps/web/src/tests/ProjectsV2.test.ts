@@ -998,12 +998,12 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("60 millis")
 
-          // 1. Split-pane workspace renders Coordinator (standard OAComposer) + right Darklit 3-tab pane open by default on desktop
+          // 1. Split-pane workspace renders Coordinator (standard OAComposer) + right Darklit 2-tab pane (Context | Scheduled) open by default on desktop
           yield* play.expect(Locator.testId("project-workspace-page")).toExist()
           yield* play.expect(Locator.testId("project-coordinator-pane")).toExist()
           yield* play.expect(Locator.testId("project-overview-pane")).toExist()
           yield* play.expect(Locator.testId("project-pane-header")).toExist()
-          yield* play.expect(Locator.testId("project-tab-threads")).toExist()
+          yield* play.expect(Locator.testId("project-tab-threads")).toBeAbsent()
           yield* play.expect(Locator.testId("project-tab-context")).toExist()
           yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
           yield* play.expect(Locator.testId("prompt-input-group")).toExist()
@@ -1018,18 +1018,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           yield* play.expect(Locator.text("[OpenAgents Project Coordinator")).toBeAbsent()
           yield* play.expect(Locator.text("Coordinator · low")).toBeAbsent()
 
-          // 3. Status-grouped Threads list in right pane with 1-click thread opening into ProjectThreadDetail
-          yield* play.expect(Locator.testId("project-threads-panel")).toExist()
-          yield* play.expect(Locator.testId("project-threads-group-waiting")).toExist()
-          yield* play.click(Locator.testId("project-thread-row-thr_auth_fix"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("thread-detail-back-btn")).toExist()
-          yield* play.click(Locator.testId("thread-detail-back-btn"))
-          yield* TestClock.adjust("20 millis")
-
-          // 4. Context tab: inline Instructions & Memory edit + Artifact Viewer with comments
-          yield* play.click(Locator.testId("project-tab-context"))
-          yield* TestClock.adjust("20 millis")
+          // 3. Context tab (active by default): inline Instructions & Memory edit + Artifact Viewer with comments
           yield* play.expect(Locator.testId("project-context-tab")).toExist()
           yield* play.click(Locator.testId("context-edit-memory-btn"))
           yield* TestClock.adjust("20 millis")

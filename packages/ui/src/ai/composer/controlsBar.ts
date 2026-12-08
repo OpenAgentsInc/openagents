@@ -554,8 +554,8 @@ export const renderComposerActions = <Msg>(
       .class("oa-composer-more-btn")
       .attrs({
         type: "button",
-        "aria-label": "More",
-        title: "More",
+        "aria-label": "Composer options",
+        title: "Composer options",
         "aria-expanded": opts.moreOpen ? "true" : "false",
         "aria-controls": COMPOSER_MORE_ID,
         "data-testid": "oa-composer-more-btn"

@@ -757,6 +757,7 @@ export const renderDomainWorkspaceScreen = (
         autoSettleInactiveDays: model.autoSettleInactiveDays,
         announcerLevel: model.announcerLevel,
         keybindingOverrides: [...model.keybindingOverrides],
+        sidebarOpen: model.sidebarOpen && !model.isMobile,
         isDesktop: ctx.isDesktop,
         authChecked: ctx.authChecked
       },

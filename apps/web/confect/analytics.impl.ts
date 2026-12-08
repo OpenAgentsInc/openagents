@@ -34,6 +34,10 @@ const terminalTurnStatus = (state: number): ExportedTurnStatus | null => {
   return null;
 };
 
+const isSeededTestAccountId = (accountId: string | undefined): boolean =>
+  typeof accountId === "string" &&
+  (accountId === "npub_277f24739bc9acea" || accountId.startsWith("acct_ui_shots_"));
+
 const clampUtf8 = (
   value: string,
   maxBytes: number,
@@ -77,6 +81,7 @@ const exportCompletedTurnsInternal = FunctionImpl.make(
       }> = [];
 
       for (const doc of candidates) {
+        if (isSeededTestAccountId(doc.accountId)) continue;
         const status = terminalTurnStatus(doc.state);
         if (status !== null) {
           terminalDocs.push({ doc, status });
@@ -224,8 +229,9 @@ const exportDesktopAuditInternal = FunctionImpl.make(
         .take(maxRows + 1)
         .pipe(Effect.orDie);
 
-      const hasMore = docs.length > maxRows;
-      const page = hasMore ? docs.slice(0, maxRows) : docs;
+      const filteredDocs = docs.filter((doc) => !isSeededTestAccountId(doc.accountId));
+      const hasMore = filteredDocs.length > maxRows;
+      const page = hasMore ? filteredDocs.slice(0, maxRows) : filteredDocs;
 
       const rows = page.map((doc) => ({
         id: String(doc._id),

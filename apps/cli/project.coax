@@ -31,7 +31,7 @@ project_usage :: () {
   print("%\n", "Projects (the queue at openagents.com/projects/SLUG; --project SLUG, default coax):");
   print("%\n", "  project list                     the queue: ready, then waiting, then done");
   print("%\n", "  project show SLUG                a task's body, checks, claim, plan and notes");
-  print("%\n", "  project claim SLUG --by NAME     take a task (one at a time)");
+  print("%\n", "  project claim SLUG --by NAME [--screen SCREEN]  take a task (one at a time)");
   print("%\n", "  project plan SLUG [set|add \"step\"... | start N | check N... | uncheck N... | drop N... | file PATH|-]");
   print("%\n", "  project note SLUG \"text\" [--by NAME]");
   print("%\n", "  project done SLUG --commit HASH  a full hash already on origin/main");
@@ -525,6 +525,7 @@ pj_item_slug :: (p: [] Proj, r: int) -> string { return str(p[0].s[..], p[0].f[0
 pj_title :: (p: [] Proj, r: int) -> string { return str(p[0].s[..], p[0].f[0].subject[r]); }
 pj_rank :: (p: [] Proj, r: int) -> string { rk := p[0].f[0].rank[r]; return ifx rk.len > 0 then str(p[0].s[..], rk) else ""; }
 pj_claimed :: (p: [] Proj, r: int) -> string { return str(p[0].s[..], p[0].f[0].claimed[r]); }
+pj_claimed_screen :: (p: [] Proj, r: int) -> string { return str(p[0].s[..], p[0].f[0].claimed_screen[r]); }
 pj_commit :: (p: [] Proj, r: int) -> string { return str(p[0].s[..], p[0].f[0].commit[r]); }
 pj_id :: (p: [] Proj, r: int) -> string { return stored_id(p[0].s[..], p[0].f[0].root[r]); }
 pq_body :: (p: [] Proj, r: int) -> string { return content_of(p[0].s[..], p[0].f[0].fields[r]); }
@@ -571,6 +572,7 @@ project_list :: (p: [] Proj, r: [] Rep) -> int {
       jo_key(o[..], "rank"); jo_str(o[..], pj_rank(p, i)); jo_key(o[..], "state"); jo_str(o[..], ln_text(state[..]));
       jo_key(o[..], "status"); jo_str(o[..], pj_status(p, i)); jo_key(o[..], "kind"); jo_str(o[..], KIND_NAMES[f[0].kind[i]]);
       jo_key(o[..], "title"); jo_str(o[..], pj_title(p, i)); jo_key(o[..], "claimed_by"); jo_str(o[..], pj_claimed(p, i));
+      jo_key(o[..], "claimed_screen"); jo_str(o[..], pj_claimed_screen(p, i));
       jo_key(o[..], "commit"); jo_str(o[..], commit); jo_key(o[..], "id"); jo_str(o[..], pj_id(p, i));
       jo_end(o[..]);
       if k > 0 { print("%", ","); }
@@ -631,7 +633,7 @@ project_show :: (p: [] Proj, r: [] Rep, what: string) -> int {
     rep_str(r, "alias", pj_alias(p, i)); rep_str(r, "slug", pj_item_slug(p, i)); rep_str(r, "id", pj_id(p, i));
     rep_str(r, "kind", KIND_NAMES[f[0].kind[i]]); rep_str(r, "state", ifx st < 3 then PJ_WORD[st] else pj_status(p, i));
     rep_str(r, "status", pj_status(p, i)); rep_str(r, "title", pj_title(p, i)); rep_str(r, "rank", pj_rank(p, i));
-    rep_str(r, "claimed_by", pj_claimed(p, i)); rep_str(r, "commit", pj_commit(p, i)); rep_str(r, "body", trimmed(pq_body(p, i)));
+    rep_str(r, "claimed_by", pj_claimed(p, i)); rep_str(r, "claimed_screen", pj_claimed_screen(p, i)); rep_str(r, "commit", pj_commit(p, i)); rep_str(r, "body", trimmed(pq_body(p, i)));
     if f[0].plan[i] >= 0 { rep_str(r, "plan", content_of(s, f[0].plan[i])); }
     return rep_done(r, EXIT_OK);
   }
@@ -661,7 +663,11 @@ project_show :: (p: [] Proj, r: [] Rep, what: string) -> int {
     ln_s(l[..], ifx p[0].outside[i] then " (not done yet)" else " (all done)");
     ln_out(l[..]);
   }
-  if pj_claimed(p, i).count > 0 { ln_s(l[..], "claimed by "); ln_s(l[..], pj_claimed(p, i)); ln_s(l[..], " at "); ln_time(l[..], f[0].claimed_at[i]); }
+  if pj_claimed(p, i).count > 0 {
+    ln_s(l[..], "claimed by "); ln_s(l[..], pj_claimed(p, i));
+    if pj_claimed_screen(p, i).count > 0 { ln_s(l[..], " (screen: "); ln_s(l[..], pj_claimed_screen(p, i)); ln_c(l[..], ')'); }
+    ln_s(l[..], " at "); ln_time(l[..], f[0].claimed_at[i]);
+  }
   else { ln_s(l[..], "not claimed"); }
   ln_out(l[..]);
   if pj_commit(p, i).count > 0 { ln_s(l[..], "done in "); ln_s(l[..], pj_commit(p, i)); ln_out(l[..]); }

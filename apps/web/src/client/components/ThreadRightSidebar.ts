@@ -560,7 +560,7 @@ export const ThreadRightSidebar = Html.component({
               )
             ),
 
-            // Repo row: icon + slug | + button
+            // Repo row: icon + slug
             h.div.class("oa-thread-rail-row").children(
               h.div.class("oa-thread-rail-row-main").children(
                 Icon(h, { name: "folder", size: 14, className: "oa-thread-rail-icon" }),
@@ -568,20 +568,7 @@ export const ThreadRightSidebar = Html.component({
                   .class(props.repoSlug ? "oa-thread-rail-label" : "oa-thread-rail-muted truncate")
                   .attrs({ title: props.repoSlug ?? "No repository linked" })
                   .children(props.repoSlug ?? "No repository")
-              ),
-              Button(h, {
-                color: "secondary",
-                variant: "ghost",
-                size: "2xs",
-                uniform: true,
-                attrs: {
-                  "aria-label": "Add or switch repository",
-                  title: "Add or switch repository",
-                  "data-testid": "right-sidebar-add-repo-btn"
-                },
-                onClick: ThreadRightSidebarMessage.ClickedOpenEnvironments(),
-                children: Icon(h, { name: "plus", size: 14 })
-              })
+              )
             ),
 
             // Branch row (shown whenever branch is known)
@@ -674,7 +661,7 @@ export const ThreadRightSidebar = Html.component({
                 h.span.class("text-xs font-medium").children("Connectors"),
                 Icon(h, {
                   name: model.connectorsOpen ? "chevron-down" : "chevron-right",
-                  size: 12
+                  size: 14
                 })
               ]
             }),
@@ -776,28 +763,25 @@ export const ThreadRightSidebar = Html.component({
           .children(
             h.div.class("oa-thread-rail-heading").children(h.span("Changes")),
             h.div.class("oa-thread-rail-row").children(
-              Button(h, {
-                color: "secondary",
-                variant: "ghost",
-                size: "xs",
-                className: "min-w-0 justify-start px-1.5 -mx-1.5",
-                attrs: { "data-testid": "right-sidebar-changes-summary" },
-                onClick: ThreadRightSidebarMessage.ClickedOpenChanges(),
-                children: hasChanges
-                  ? [
-                      Icon(h, { name: "diff", size: 14, className: "oa-thread-rail-icon" }),
-                      h.span
-                        .class("oa-thread-rail-diff-add")
-                        .children(`+${model.additions.toLocaleString()}`),
-                      h.span
-                        .class("oa-thread-rail-diff-del")
-                        .children(`-${model.deletions.toLocaleString()}`)
-                    ]
-                  : [
-                      Icon(h, { name: "diff", size: 14, className: "oa-thread-rail-icon" }),
-                      h.span.class("oa-thread-rail-muted").children("No changes")
-                    ]
-              }),
+              h.div
+                .class("oa-thread-rail-row-main min-w-0")
+                .attrs({ "data-testid": "right-sidebar-changes-summary" })
+                .children(
+                  ...(hasChanges
+                    ? [
+                        Icon(h, { name: "diff", size: 14, className: "oa-thread-rail-icon" }),
+                        h.span
+                          .class("oa-thread-rail-diff-add")
+                          .children(`+${model.additions.toLocaleString()}`),
+                        h.span
+                          .class("oa-thread-rail-diff-del")
+                          .children(`-${model.deletions.toLocaleString()}`)
+                      ]
+                    : [
+                        Icon(h, { name: "diff", size: 14, className: "oa-thread-rail-icon" }),
+                        h.span.class("oa-thread-rail-muted").children("No changes")
+                      ])
+                ),
               model.prUrl
                 ? Button(h, {
                     color: "secondary",
@@ -807,18 +791,19 @@ export const ThreadRightSidebar = Html.component({
                     onClick: ThreadRightSidebarMessage.ClickedOpenPrUrl({ url: model.prUrl }),
                     children: model.prNumber !== null ? `PR #${model.prNumber}` : "View PR"
                   })
-                : Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "2xs",
-                    disabled: props.isEmptyChat && !hasChanges,
-                    attrs: { "data-testid": "right-sidebar-create-pr-btn" },
-                    onClick: ThreadRightSidebarMessage.ClickedOpenChanges(),
-                    children: [
-                      h.span("Create PR"),
-                      Icon(h, { name: "chevron-down", size: 12 })
-                    ]
-                  })
+                : hasChanges
+                  ? Button(h, {
+                      color: "secondary",
+                      variant: "outline",
+                      size: "2xs",
+                      attrs: { "data-testid": "right-sidebar-create-pr-btn" },
+                      onClick: ThreadRightSidebarMessage.ClickedOpenChanges(),
+                      children: [
+                        h.span("Create PR"),
+                        Icon(h, { name: "chevron-down", size: 14 })
+                      ]
+                    })
+                  : null
             )
           )
       )

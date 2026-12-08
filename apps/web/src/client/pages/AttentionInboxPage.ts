@@ -8,7 +8,6 @@ import { RingGlyph } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
-  Badge,
   Button,
   EmptyMessage,
   Input,
@@ -217,31 +216,19 @@ export const AttentionInboxPage = Html.component({
               h.div.class("flex items-center gap-2").children(
                 h.h1.class("text-lg font-semibold text-primary").children("Inbox"),
                 inboxData && inboxData.openCount > 0
-                  ? Badge(h, {
-                      color: "secondary",
-                      variant: "soft",
-                      size: "sm",
-                      pill: true,
-                      attrs: { "data-testid": "inbox-open-count" },
-                      children: `${inboxData.openCount} open`
-                    })
+                  ? h.span
+                      .attrs({ "data-testid": "inbox-open-count" })
+                      .class("oa-inline-pair-muted tabular-nums")
+                      .children(`${inboxData.openCount} open`)
                   : null,
                 inboxData && inboxData.replyReadyCount > 0
-                  ? Badge(h, {
-                      color: "info",
-                      variant: "soft",
-                      size: "sm",
-                      pill: true,
-                      attrs: { "data-testid": "inbox-reply-ready-count" },
-                      children: `${inboxData.replyReadyCount} reply ready`
-                    })
+                  ? h.span
+                      .attrs({ "data-testid": "inbox-reply-ready-count" })
+                      .class("oa-inline-pair-muted tabular-nums")
+                      .children(`${inboxData.replyReadyCount} ready`)
                   : null
               ),
-              h.p
-                .class("text-xs text-secondary")
-                .children(
-                  "Open asks, incoming teammate replies, and consult approvals across projects."
-                )
+              h.p.class("text-xs text-secondary").children("Open questions.")
             ),
             Button(h, {
               color: "secondary",
@@ -263,9 +250,7 @@ export const AttentionInboxPage = Html.component({
           // Active asks list
           items.length === 0
             ? EmptyMessage(h, {
-                title: "Inbox is clear",
-                description:
-                  "Outgoing /email or /slack asks, incoming replies, and teammate consult approvals appear here."
+                title: "Inbox is clear"
               })
             : h.div.class("flex flex-col gap-3").children(
                 ...items.map((ixn) => {
@@ -294,19 +279,9 @@ export const AttentionInboxPage = Html.component({
                               h.span
                                 .class("text-sm font-medium text-primary")
                                 .children(ixn.title),
-                              Badge(h, {
-                                color: "secondary",
-                                variant: "outline",
-                                size: "sm",
-                                children: projName
-                              }),
+                              h.span.class("oa-inline-pair-muted").children(projName),
                               ixn.kind === "disclosure_signoff"
-                                ? Badge(h, {
-                                    color: "warning",
-                                    variant: "soft",
-                                    size: "sm",
-                                    children: "Consult approval"
-                                  })
+                                ? h.span.class("oa-inline-pair-muted").children("Approval")
                                 : null
                             ),
                             h.p.class("mt-1 text-xs text-secondary").children(ixn.prompt),
@@ -338,7 +313,7 @@ export const AttentionInboxPage = Html.component({
                                 projectId: projId,
                                 interactionId: ixn.interactionId
                               }),
-                              children: "Feed into session"
+                              children: "Use reply"
                             })
                           : null,
                         !ixn.hasPendingExternalReply && projId.length > 0
@@ -371,7 +346,7 @@ export const AttentionInboxPage = Html.component({
                             defaultProjectId: projId || h.props.projects[0]?.id || "",
                             defaultSender: sender
                           }),
-                          children: isRouting ? "Cancel route" : "Route to session"
+                          children: isRouting ? "Cancel" : "Route"
                         }),
                         projId.length > 0
                           ? Button(h, {
@@ -416,7 +391,7 @@ export const AttentionInboxPage = Html.component({
                                   })
                                 : Input(h, {
                                     value: model.targetProjectId,
-                                    placeholder: "Target project ID",
+                                    placeholder: "Project ID",
                                     size: "sm",
                                     ariaLabel: "Target project ID",
                                     testId: `inbox-route-project-input-${ixn.interactionId}`,
@@ -427,7 +402,7 @@ export const AttentionInboxPage = Html.component({
                                   }),
                               Input(h, {
                                 value: model.targetConversationId,
-                                placeholder: "Target session ID (optional — defaults to project chat)",
+                                placeholder: "Thread ID",
                                 size: "sm",
                                 ariaLabel: "Target session ID",
                                 testId: `inbox-route-session-${ixn.interactionId}`,
@@ -437,7 +412,7 @@ export const AttentionInboxPage = Html.component({
                               h.div.class("flex items-center justify-between gap-2").children(
                                 Switch(h, {
                                   checked: model.saveAsRule,
-                                  label: "Always route matching asks here",
+                                  label: "Save rule",
                                   testId: `inbox-route-save-rule-${ixn.interactionId}`,
                                   onCheckedChange: (checked) =>
                                     AttentionInboxPageMessage.ToggledSaveAsRule({ checked })
@@ -446,7 +421,7 @@ export const AttentionInboxPage = Html.component({
                               model.saveAsRule
                                 ? Input(h, {
                                     value: model.senderPattern,
-                                    placeholder: "Sender pattern (e.g. evan@arenahall.com)",
+                                    placeholder: "Sender",
                                     size: "sm",
                                     ariaLabel: "Sender pattern",
                                     testId: `inbox-route-sender-${ixn.interactionId}`,
@@ -466,7 +441,7 @@ export const AttentionInboxPage = Html.component({
                                     interactionId: ixn.interactionId,
                                     ...(projId ? { sourceProjectId: projId } : {})
                                   }),
-                                  children: model.saveAsRule ? "Route & save rule" : "Route"
+                                  children: model.saveAsRule ? "Save & route" : "Route"
                                 })
                               )
                             )

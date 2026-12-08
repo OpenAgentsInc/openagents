@@ -63,22 +63,6 @@
     background: var(--oa-surface-2);
   }
 
-  .oa-proj-tab-count {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: var(--oa-radius-full);
-    background: color-mix(in srgb, var(--oa-sem-info) 20%, transparent);
-    color: var(--oa-sem-info);
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-  }
-
   .oa-proj-pane-actions {
     display: flex;
     align-items: center;

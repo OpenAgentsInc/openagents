@@ -160,17 +160,26 @@ project_write :: (p: [] Proj, a: [] Args, r: [] Rep, verb: string, what: string)
 
 pj_claim :: (p: [] Proj, a: [] Args, r: [] Rep, i: int) -> int {
   by := args_value(a, "--by", "");
-  if !pr_name_ok(by) { return fail(r, EXIT_USAGE, "project claim SLUG --by NAME (1 to 64 printable characters)"); }
+  if !pr_name_ok(by) { return fail(r, EXIT_USAGE, "project claim SLUG --by NAME [--screen SCREEN] (1 to 64 printable characters)"); }
+  screen := args_value(a, "--screen", "");
+  if screen.count > 0 && !pr_screen_ok(screen) { return fail(r, EXIT_USAGE, "project claim SLUG --by NAME [--screen SCREEN[,SCREEN...]] (lowercase screen slugs)"); }
   slug := pj_item_slug(p, i); l: [1] Ln;
   c := pr_claim(pj_task(p, i), pj_status(p, i), pj_claimed(p, i), by);
   if c == PR_CLAIM_NOT_TASK { return fail(r, EXIT_USAGE, pj_join(l[..], slug, " is not a task; only tasks are claimed", "")); }
   if c == PR_CLAIM_FINISHED { return fail(r, EXIT_CONFLICT, pj_join(l[..], slug, " is already ", pj_status(p, i))); }
   if c == PR_CLAIM_TAKEN { return fail(r, EXIT_CONFLICT, pj_join(l[..], slug, " is claimed by ", pj_claimed(p, i))); }
-  if c == PR_CLAIM_MINE { print("% is already yours\n", slug); return pj_ok(p, r, i); }
-  for o: 0..<p[0].f[0].n { if o != i && pj_claimed(p, o) == by { print("warning: % also holds %; one task at a time\n", by, pj_item_slug(p, o)); } }
+  if c == PR_CLAIM_MINE && equal(pj_claimed_screen(p, i), screen) { print("% is already yours\n", slug); return pj_ok(p, r, i); }
+  for o: 0..<p[0].f[0].n {
+    if o == i { continue; }
+    if pj_claimed(p, o) == by { print("warning: % also holds %; one task at a time\n", by, pj_item_slug(p, o)); }
+    if screen.count > 0 && pj_claimed(p, o).count > 0 && pr_screens_overlap(pj_claimed_screen(p, o), screen) {
+      print("warning: % (claimed by %) also names screen %\n", pj_item_slug(p, o), pj_claimed(p, o), pj_claimed_screen(p, o));
+    }
+  }
   if pj_standing(p, i) == PR_WAITING { print("warning: % still waits on an open blocker\n", slug); }
   t: [1] TagList; pj_comment_head(p, t[..], i);
   tl_2(t[..], "claim", by);
+  if screen.count > 0 { tl_2(t[..], "screen", screen); }
   ct: [1] Ln; al: [1] Ln; wh: [1] Ln;
   al[0].n = 0; ln_s(al[..], by); ln_s(al[..], " claimed a task: "); ln_s(al[..], pj_title(p, i));
   if !pj_comment(p, t[..], i, pj_join(ct[..], by, " is working on this.", ""), ln_text(al[..]), pj_join(wh[..], slug, " claimed by ", by)) { return pj_fail(p, r); }

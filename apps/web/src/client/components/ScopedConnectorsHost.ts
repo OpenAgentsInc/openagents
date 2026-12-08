@@ -203,7 +203,7 @@ const StartScopedOAuthCmd = Command.make(
         if (!res.ok) {
           return ScopedConnectorsHostMessage.SettledMutation({
             result: MutationResult.Failed({
-              message: await extractError(res, "Could not start Google Drive OAuth")
+              message: await extractError(res, "OAuth start failed.")
             })
           })
         }
@@ -214,19 +214,18 @@ const StartScopedOAuthCmd = Command.make(
         if (data.clientConfigured === false) {
           return ScopedConnectorsHostMessage.SettledMutation({
             result: MutationResult.Failed({
-              message:
-                "Google OAuth client ID is not configured on this server (set OA_OAUTH_GOOGLE_CLIENT_ID and OA_OAUTH_GOOGLE_CLIENT_SECRET)."
+              message: "Google OAuth not configured."
             })
           })
         }
         if (typeof data.authorizeUrl === "string" && data.authorizeUrl.startsWith("https://")) {
           openAuthorizeUrl(data.authorizeUrl)
           return ScopedConnectorsHostMessage.SettledMutation({
-            result: MutationResult.Ok({ notice: "Opening Google Drive login…" })
+            result: MutationResult.Ok({ notice: "Opening Google Drive…" })
           })
         }
         return ScopedConnectorsHostMessage.SettledMutation({
-          result: MutationResult.Failed({ message: "Server did not return a valid authorizeUrl." })
+          result: MutationResult.Failed({ message: "Missing OAuth URL." })
         })
       } catch (err) {
         return ScopedConnectorsHostMessage.SettledMutation({
@@ -288,7 +287,7 @@ const BrowseOAuthResourcesCmd = Command.make(
         if (!res.ok) {
           return ScopedConnectorsHostMessage.SettledBrowse({
             result: BrowseResult.Failed({
-              message: await extractError(res, "Could not browse Google Drive folders")
+              message: await extractError(res, "Browse failed.")
             })
           })
         }
@@ -434,15 +433,13 @@ const ToggleProjectOverrideCmd = Command.make(
       if (!res.ok) {
         return ScopedConnectorsHostMessage.SettledMutation({
           result: MutationResult.Failed({
-            message: await extractError(res, "Could not update team mount override")
+            message: await extractError(res, "Override failed.")
           })
         })
       }
       return ScopedConnectorsHostMessage.SettledMutation({
         result: MutationResult.Ok({
-          notice: enabled
-            ? "Folder on for this project."
-            : "Folder off for this project."
+          notice: enabled ? "Folder enabled." : "Folder disabled."
         })
       })
     })
@@ -473,12 +470,12 @@ const UpdateMountAllowlistCmd = Command.make(
       if (!res.ok) {
         return ScopedConnectorsHostMessage.SettledMutation({
           result: MutationResult.Failed({
-            message: await extractError(res, "Could not update role tool allowlist")
+            message: await extractError(res, "Allowlist update failed.")
           })
         })
       }
       return ScopedConnectorsHostMessage.SettledMutation({
-        result: MutationResult.Ok({ notice: "Role tool allowlist updated." })
+        result: MutationResult.Ok({ notice: "Saved." })
       })
     })
 )

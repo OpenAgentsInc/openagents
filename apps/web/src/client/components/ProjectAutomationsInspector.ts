@@ -370,7 +370,7 @@ export const ProjectAutomationsInspector = Html.component({
       .class("mt-3 flex flex-col gap-2.5 border-t border-subtle pt-3")
       .children(
         h.div.class("flex items-center justify-between gap-2").children(
-          h.span.class("text-xs font-medium text-secondary").children("Workspace substrate"),
+          h.span.class("text-xs font-medium text-secondary").children("Resources"),
           Button(h, {
             color: "secondary",
             variant: "ghost",
@@ -394,7 +394,7 @@ export const ProjectAutomationsInspector = Html.component({
             h.div
               .class("flex flex-col rounded-lg border border-subtle bg-surface-tertiary px-2.5 py-2 text-xs")
               .children(
-                h.span.class("text-tertiary").children("Monthly spend"),
+                h.span.class("text-tertiary").children("Spend"),
                 h.span
                   .attrs({ "data-testid": "substrate-usd-spend" })
                   .class("font-medium text-primary")
@@ -403,7 +403,7 @@ export const ProjectAutomationsInspector = Html.component({
             h.div
               .class("flex flex-col rounded-lg border border-subtle bg-surface-tertiary px-2.5 py-2 text-xs")
               .children(
-                h.span.class("text-tertiary").children("Latency P95"),
+                h.span.class("text-tertiary").children("P95"),
                 h.span
                   .attrs({ "data-testid": "substrate-p95-latency" })
                   .class("font-medium text-primary")
@@ -414,7 +414,7 @@ export const ProjectAutomationsInspector = Html.component({
         // RRULE Schedules with 1-click Pause / Resume / Run
         snap.schedules.length > 0
           ? h.div.class("flex flex-col gap-1.5").children(
-              h.span.class("text-xs font-medium text-secondary").children("RRULE schedules"),
+              h.span.class("text-xs font-medium text-secondary").children("Schedules"),
               ...snap.schedules.map((sc) =>
                 h.div
                   .key(sc.schedule_id)
@@ -474,7 +474,7 @@ export const ProjectAutomationsInspector = Html.component({
               .children(
                 snap.waitingWorkflows > 0
                   ? h.div.class("flex justify-between text-secondary").children(
-                      h.span("Waiting workflows"),
+                      h.span("Waiting"),
                       h.span.class("font-medium text-primary").children(String(snap.waitingWorkflows))
                     )
                   : null,

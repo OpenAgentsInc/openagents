@@ -323,6 +323,7 @@ Fold :: struct {
   status_ev: [FOLD_ISSUES] int;
   kind: [FOLD_ISSUES] int;               // FK_INITIATIVE, FK_MILESTONE, FK_TASK
   claimed: [FOLD_ISSUES] Ref;            // the worker on it now (len 0: nobody)
+  claimed_screen: [FOLD_ISSUES] Ref;     // the screen(s) named on the active claim, or empty
   claimed_at: [FOLD_ISSUES] int;
   commit: [FOLD_ISSUES] Ref;
   plan: [FOLD_ISSUES] int;               // the latest plan event, or -1
@@ -556,7 +557,7 @@ fold_one :: (s: [] Store, f: [] Fold, r: int) {
   f[0].status[r] = ifx status >= 0 then s[0].kind[status] - 1630 else ST_OPEN;
   f[0].status_at[r] = ifx status >= 0 then s[0].at[status] else s[0].at[root];
   f[0].status_ev[r] = status;
-  f[0].claimed[r] = Ref.{}; f[0].claimed_at[r] = 0; f[0].commit[r] = Ref.{};
+  f[0].claimed[r] = Ref.{}; f[0].claimed_screen[r] = Ref.{}; f[0].claimed_at[r] = 0; f[0].commit[r] = Ref.{};
   f[0].plan[r] = -1; f[0].plan_by[r] = Ref.{}; f[0].note[r] = -1;
   f[0].note_from[r] = f[0].notes_n; f[0].note_cnt[r] = 0;
   f[0].rank[r] = Ref.{from = 0, len = -1};
@@ -591,10 +592,12 @@ fold_one :: (s: [] Store, f: [] Fold, r: int) {
     claim := (m & C_CLAIM) != 0; release := (m & C_RELEASE) != 0;
     if claim {
       f[0].claimed[r] = f[0].c_claim[e]; f[0].claimed_at[r] = s[0].at[e];
+      sc := nt_tag(store_nt(s, e), "screen", 0);
+      f[0].claimed_screen[r] = ifx sc.n > 0 && sc.values > 0 then span_val(s, e, sc.v[0]) else Ref.{};
       log_push(f, s[0].at[e], LOG_CLAIM, r, e, f[0].claimed[r]);
     } else if release {
       log_push(f, s[0].at[e], LOG_RELEASE, r, e, f[0].claimed[r]);
-      f[0].claimed[r] = Ref.{}; f[0].claimed_at[r] = 0;
+      f[0].claimed[r] = Ref.{}; f[0].claimed_screen[r] = Ref.{}; f[0].claimed_at[r] = 0;
     } else if (m & C_COMMIT) != 0 {
       f[0].commit[r] = f[0].c_commit[e];
       log_push(f, s[0].at[e], LOG_DONE, r, e, by);
@@ -606,7 +609,7 @@ fold_one :: (s: [] Store, f: [] Fold, r: int) {
       f[0].notes_ev[f[0].notes_n] = e; f[0].notes_by[f[0].notes_n] = by; f[0].notes_n += 1; f[0].note_cnt[r] += 1;
     }
   }
-  if f[0].status[r] == ST_RESOLVED || f[0].status[r] == ST_CLOSED { f[0].claimed[r] = Ref.{}; }
+  if f[0].status[r] == ST_RESOLVED || f[0].status[r] == ST_CLOSED { f[0].claimed[r] = Ref.{}; f[0].claimed_screen[r] = Ref.{}; }
   // the plan's steps: how many, how many done
   f[0].steps[r] = 0; f[0].steps_done[r] = 0;
   if f[0].plan[r] >= 0 {

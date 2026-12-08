@@ -103,13 +103,9 @@ export default defineStories({
   render: (h, _args, ctx) =>
     h.div.class("oa-proj-pane").style({ width: "100%", maxWidth: "420px" }).children(
       ProjectPaneHeader(h, {
-        activeTab: "threads",
-        waitingCount: 2,
-        searchOpen: false,
+        activeTab: "context",
         expanded: false,
         onSelectTab: (tab) => ctx.action("Tab", tab),
-        onNewThread: ctx.action("NewThread", ""),
-        onToggleSearch: ctx.action("ToggleSearch", ""),
         onToggleExpand: ctx.action("ToggleExpand", ""),
         onClose: ctx.action("Close", "")
       }),

@@ -63,7 +63,7 @@ export const renderProjectScheduledTab = <Msg>(
               }),
               Textarea(h, {
                 value: props.newRoutinePrompt,
-                placeholder: "What should run on this schedule?",
+                placeholder: "Scheduled prompt",
                 rows: 3,
                 size: "sm",
                 attrs: { "aria-label": "Scheduled prompt" },
@@ -84,7 +84,7 @@ export const renderProjectScheduledTab = <Msg>(
       props.routines.length === 0
         ? h.p
             .class("py-6 text-center text-xs text-tertiary")
-            .children("No scheduled tasks yet.")
+            .children("None yet.")
         : h.div.class("flex flex-col gap-2").children(
             ...props.routines.map((r) =>
               h.div
@@ -104,6 +104,7 @@ export const renderProjectScheduledTab = <Msg>(
                     Switch(h, {
                       checked: r.enabled,
                       label: r.enabled ? "On" : "Off",
+                      testId: `routine-toggle-${r.id}`,
                       onCheckedChange: (enabled) => props.onToggleRoutine(r.id, enabled)
                     })
                   ),
@@ -120,6 +121,7 @@ export const renderProjectScheduledTab = <Msg>(
                       color: "danger",
                       variant: "ghost",
                       size: "2xs",
+                      attrs: { "data-testid": `routine-delete-btn-${r.id}` },
                       onClick: props.onDeleteRoutine(r.id),
                       children: "Delete"
                     })

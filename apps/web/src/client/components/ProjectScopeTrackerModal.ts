@@ -178,10 +178,10 @@ export const ProjectScopeTrackerModal = Html.component({
       const days = Number.parseFloat($.model.availableDaysDraft)
       const buffer = Number.parseFloat($.model.riskBufferDraft)
       if (!Number.isFinite(days) || days < 0) {
-        return $.evolve({ error: "Available engineer-days must be 0 or greater." })
+        return $.evolve({ error: "Days must be 0 or more." })
       }
       if (!Number.isFinite(buffer) || buffer < 0 || buffer > 90) {
-        return $.evolve({ error: "Risk buffer must be between 0% and 90%." })
+        return $.evolve({ error: "Buffer must be 0–90%." })
       }
       const launchTarget = $.model.launchTargetDraft.trim()
       const parsedTargetMs =
@@ -262,9 +262,8 @@ export const ProjectScopeTrackerModal = Html.component({
     return Dialog(h, {
       open: props.open,
       size: "lg",
-      title: `Scope & Capacity · ${props.projectName}`,
-      description:
-        "Keep, reduce, defer, or cut workstreams against a risk-buffered engineer-day budget.",
+      title: `Capacity · ${props.projectName}`,
+      description: "Plan work against engineer-days.",
       testId: "project-scope-tracker-dialog",
       onClose: ProjectScopeTrackerModalMessage.Closed(),
       children: h.div.class("flex flex-col gap-3").children(
@@ -314,7 +313,7 @@ export const ProjectScopeTrackerModal = Html.component({
                       riskBufferPercent: cap.riskBufferPct,
                       launchTarget: targetIso
                     }),
-                    children: "Edit budget"
+                    children: "Edit"
                   })
                 : null
             ),
@@ -325,7 +324,7 @@ export const ProjectScopeTrackerModal = Html.component({
                       value: model.availableDaysDraft,
                       placeholder: "Days",
                       size: "xs",
-                      ariaLabel: "Available engineer days",
+                      ariaLabel: "Engineer days",
                       testId: "scope-tracker-days-input",
                       onInput: (value) =>
                         ProjectScopeTrackerModalMessage.UpdatedAvailableDaysDraft({ value })
@@ -336,7 +335,7 @@ export const ProjectScopeTrackerModal = Html.component({
                       value: model.riskBufferDraft,
                       placeholder: "Buffer %",
                       size: "xs",
-                      ariaLabel: "Risk buffer percent",
+                      ariaLabel: "Buffer percent",
                       testId: "scope-tracker-buffer-input",
                       onInput: (value) =>
                         ProjectScopeTrackerModalMessage.UpdatedRiskBufferDraft({ value })
@@ -345,9 +344,9 @@ export const ProjectScopeTrackerModal = Html.component({
                   h.div.class("min-w-0 flex-1").children(
                     Input(h, {
                       value: model.launchTargetDraft,
-                      placeholder: "Launch date (e.g. 2026-06-15)",
+                      placeholder: "Target date",
                       size: "xs",
-                      ariaLabel: "Launch target date",
+                      ariaLabel: "Target date",
                       testId: "scope-tracker-target-input",
                       onInput: (value) =>
                         ProjectScopeTrackerModalMessage.UpdatedLaunchTargetDraft({ value })
@@ -367,7 +366,7 @@ export const ProjectScopeTrackerModal = Html.component({
                     loading: model.savingBudget,
                     attrs: { "data-testid": "scope-tracker-save-budget-btn" },
                     onClick: ProjectScopeTrackerModalMessage.SubmittedBudget(),
-                    children: "Save budget"
+                    children: "Save"
                   })
                 )
               : null

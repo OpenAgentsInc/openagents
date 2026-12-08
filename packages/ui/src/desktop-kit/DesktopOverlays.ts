@@ -52,8 +52,8 @@ export const DesktopQuickEntry = <Msg>(
           type: "text",
           placeholder:
             options.mode === "code"
-              ? "Describe a code task in the active repo..."
-              : "Ask anything across your desktop workspace...",
+              ? "Code task…"
+              : "Ask anything…",
           "aria-label": "Quick entry prompt",
           "data-testid": "dk-quick-input"
         })
@@ -142,7 +142,7 @@ export const DesktopCommandPalette = <Msg>(
           .class("dk-input-bare text-sm")
           .attrs({
             type: "text",
-            placeholder: "Search commands, threads, or conversation outline...",
+            placeholder: "Search commands or threads…",
             "aria-label": "Command palette search",
             "data-testid": "dk-palette-input"
           })

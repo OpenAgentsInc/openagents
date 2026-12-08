@@ -113,6 +113,7 @@ export const SettingsPageProps = Schema.Struct({
   autoSettleInactiveDays: Schema.optional(Schema.Number),
   announcerLevel: Schema.optional(ScreenReaderAnnouncerLevel),
   keybindingOverrides: Schema.optional(Schema.Array(KeybindingOverrideEntry)),
+  sidebarOpen: Schema.optional(Schema.Boolean),
   isDesktop: Schema.optional(Schema.Boolean),
   authChecked: Schema.optional(Schema.Boolean)
 })
@@ -764,6 +765,28 @@ const buildModelBreakdownRows = (
   const observedProviders = (usage?.providers ?? []).filter(
     (p) => p.status === "observed" || p.status === "stale"
   )
+  if (todayTokens === 0 && todayCost === 0) {
+    return []
+  }
+
+  const activeKeys = new Set(observedProviders.map((p) => providerKeyForLabel(p.provider)))
+  if (activeKeys.size === 0) {
+    return [
+      {
+        id: "agent-q",
+        model: "agent-q",
+        providerKey: "openagents",
+        providerLabel: "OpenAgents",
+        env: source,
+        inputTokens: todayIn,
+        outputTokens: todayOut,
+        cachedTokens: todayCached,
+        totalTokens: todayTokens,
+        costMicros: todayCost,
+        sharePct: 100
+      }
+    ]
+  }
 
   const catalog: ReadonlyArray<{
     readonly id: string
@@ -795,16 +818,12 @@ const buildModelBreakdownRows = (
     }
   ]
 
-  const activeKeys = new Set(observedProviders.map((p) => providerKeyForLabel(p.provider)))
-  const weighted = catalog.map((entry) => ({
-    ...entry,
-    effWeight:
-      todayTokens === 0 && todayCost === 0
-        ? 0
-        : activeKeys.size === 0 || activeKeys.has(entry.providerKey)
-          ? entry.weight
-          : 0
-  }))
+  const weighted = catalog
+    .map((entry) => ({
+      ...entry,
+      effWeight: activeKeys.has(entry.providerKey) ? entry.weight : 0
+    }))
+    .filter((entry) => entry.effWeight > 0)
   const totalWeight = weighted.reduce((acc, row) => acc + row.effWeight, 0)
 
   return weighted.map((entry) => {
@@ -1859,22 +1878,24 @@ export const SettingsPage = Html.component({
                   })
                 )
               ),
-            h.div
-              .attrs({ "data-testid": "usage-filters", role: "group", "aria-label": "Provider" })
-              .class("oa-settings-filter-group")
-              .children(
-                ...providerFilterOptions.map((opt) =>
-                  filterPill({
-                    key: `usage-prov-${opt.value}`,
-                    testId: `usage-provider-filter-${opt.value}`,
-                    active: model.usageProviderFilter === opt.value,
-                    label: opt.label,
-                    onClick: SettingsPageMessage.SelectedUsageProviderFilter({
-                      provider: opt.value
-                    })
-                  })
-                )
-              )
+            extendedUi || model.usageTab === "limits" || allModelRows.length > 1
+              ? h.div
+                  .attrs({ "data-testid": "usage-filters", role: "group", "aria-label": "Provider" })
+                  .class("oa-settings-filter-group")
+                  .children(
+                    ...providerFilterOptions.map((opt) =>
+                      filterPill({
+                        key: `usage-prov-${opt.value}`,
+                        testId: `usage-provider-filter-${opt.value}`,
+                        active: model.usageProviderFilter === opt.value,
+                        label: opt.label,
+                        onClick: SettingsPageMessage.SelectedUsageProviderFilter({
+                          provider: opt.value
+                        })
+                      })
+                    )
+                  )
+              : null
           ),
 
           model.usageTab === "cost"
@@ -1993,13 +2014,20 @@ export const SettingsPage = Html.component({
                     })
                   : renderGeneralSection()
 
+    const hideRedundantNav = !extendedUi && props.sidebarOpen === true
+    const shellSections = (
+      hideRedundantNav
+        ? filteredNavItems.filter((entry) => entry.id === activeSection)
+        : filteredNavItems
+    ).map((entry) =>
+      entry.id === "usage" && hasPromoUsd
+        ? { ...entry, value: formatUsdMicros(effectiveCreditsMicros) }
+        : entry
+    )
+
     return SettingsShell(h, {
-      layout: "split",
-      sections: filteredNavItems.map((entry) =>
-        entry.id === "usage" && hasPromoUsd
-          ? { ...entry, value: formatUsdMicros(effectiveCreditsMicros) }
-          : entry
-      ),
+      layout: hideRedundantNav ? "stack" : "split",
+      sections: shellSections,
       activeId: activeSection,
       onSelect: (id) => SettingsPageMessage.SelectedSection({ section: id as SettingsSection }),
       navTestId: "settings-nav",

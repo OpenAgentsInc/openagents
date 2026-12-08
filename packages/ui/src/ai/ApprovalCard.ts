@@ -107,13 +107,14 @@ export const ApprovalCardView = <Msg>(
         ItemActions(
           h,
           permitOptions.length > 0 && permit.question && options.onSelectOption !== undefined
-            ? permitOptions.map((opt) =>
+            ? permitOptions.map((opt, idx) =>
                 Button(h, {
                   key: opt,
                   color: "primary",
                   variant: "solid",
                   size: "xs",
                   disabled: busy,
+                  attrs: { "data-testid": `approve-option-${idx}` },
                   onClick: options.onSelectOption!(opt),
                   children: opt
                 })

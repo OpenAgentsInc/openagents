@@ -319,8 +319,8 @@ export const ExternalSessionView = Html.component({
                   value: model.prompt,
                   rows: 2,
                   placeholder: isTmux
-                    ? "Send command or keys to this tmux pane…"
-                    : `Message ${s.title} directly…`,
+                    ? "Send command…"
+                    : `Message ${s.title}…`,
                   attrs: {
                     "data-testid": "external-session-input",
                     "aria-label": "Session command input"

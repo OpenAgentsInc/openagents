@@ -22,6 +22,7 @@
   },
   "scripts": {
     "dev": "vp dev",
+    "shots": "node --experimental-strip-types scripts/shots.mjs",
     "devtools": "effect-ui-devtools --dispatch",
     "mcp:stdio": "node --experimental-strip-types scripts/run-mcp-stdio.mjs",
     "oa:project": "node scripts/oa-project.mjs",
@@ -32,7 +33,7 @@
     "confect:codegen": "confect codegen",
     "check": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json",
     "check:standalone": "node scripts/build-standalone-clis.mjs --check",
-    "check:ui": "node scripts/check-ui-only.mjs",
+    "check:ui": "node scripts/check-ui-only.mjs && vitest run src/tests/DuplicateActionCheck.play.test.ts src/tests/ScreenControlInventory.play.test.ts --maxWorkers=2",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
     "check:native-bridges": "node scripts/check-native-bridges.mjs",

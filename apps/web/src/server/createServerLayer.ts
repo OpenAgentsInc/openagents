@@ -173,6 +173,7 @@ import { TeamEmailService } from "./TeamEmailService.ts"
 import { TeamDocStore } from "./TeamDocStore.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
 import { TestTimeCapabilityService } from "./TestTimeCapabilityService.ts"
+import { DevSeedFixtureLayer } from "./devSeedFixtureHelpers.ts"
 import { TraceArchiveStore } from "./TraceArchiveStore.ts"
 import { UrlReaderService } from "./UrlReaderService.ts"
 import { WorkflowService } from "./workflows/WorkflowService.ts"
@@ -617,6 +618,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   )
 
   return Layer.mergeAll(
+    DevSeedFixtureLayer,
     AgentReadyRoutes,
     ChatAuthGuard,
     ApiRoutes,

@@ -38,6 +38,7 @@ import {
   type WebSearchResponse,
   type WebSearchResultItem
 } from "@openagentsinc/shared/web-reader.ts"
+import { isSeededTestAccountId } from "@openagentsinc/shared/dev-seed-fixture.ts"
 import { DocumentText, type DocumentTextServiceApi } from "./DocumentText.ts"
 
 export type UrlReaderErrorCode =
@@ -1107,8 +1108,8 @@ export class UrlReaderService extends Context.Service<UrlReaderService, UrlReade
 
     const getUsageLog: UrlReaderServiceApi["getUsageLog"] = (accountId) =>
       accountId !== undefined
-        ? usageLog.filter((entry) => entry.accountId === accountId)
-        : [...usageLog]
+        ? usageLog.filter((entry) => entry.accountId === accountId && !isSeededTestAccountId(entry.accountId))
+        : usageLog.filter((entry) => !isSeededTestAccountId(entry.accountId))
 
     const getUsageSummary: UrlReaderServiceApi["getUsageSummary"] = (accountId) => {
       const items = getUsageLog(accountId)

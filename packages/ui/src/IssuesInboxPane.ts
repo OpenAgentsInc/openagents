@@ -503,9 +503,7 @@ export const IssuesInboxPane = Html.component({
                 : null
             ),
             selectedIssue.linkedThreads.length === 0
-              ? h.p.class("text-xs text-tertiary").children(
-                  'No threads linked. Click "Work on issue" to start one.'
-                )
+              ? h.p.class("text-xs text-tertiary").children("No linked threads.")
               : h.div.class("flex flex-wrap gap-1.5").children(
                   ...selectedIssue.linkedThreads.map((lt) =>
                     h.div

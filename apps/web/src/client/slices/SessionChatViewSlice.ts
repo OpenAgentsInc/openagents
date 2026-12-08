@@ -689,7 +689,7 @@ export const renderActiveSessionChatMain = (
         },
         onEmit: {
           RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
-          RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+          RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "accounts" }),
           RequestedOpenProject: ({ projectId }) =>
             AppMessage.OpenedProjectWorkspace({ projectId }),
           RequestedOpenFiles: () => AppMessage.SelectedThreadView({ view: "files" }),

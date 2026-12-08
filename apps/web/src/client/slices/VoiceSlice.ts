@@ -297,7 +297,10 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
     }
   ) => {
     const isCurrent = sessionId === $.model.sessionId
-    let nextModel = $.model
+    let nextModel =
+      isCurrent && hasExistingThread === true && $.model.verifiedExistingSessionId !== sessionId
+        ? { ...$.model, verifiedExistingSessionId: sessionId }
+        : $.model
     let persistTeamCmd: ReturnType<typeof PersistWorkspaceContextCommand.make> | null = null
 
     // Lock active team context to the requested chat's owning team so navigating directly

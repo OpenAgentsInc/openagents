@@ -599,9 +599,10 @@ describe("WorkflowRunsPanel & Projects v2 Durable Workflows UI (Play + SSR)", ()
           })
           yield* TestClock.adjust("40 millis")
 
-          // 1. Simplified ProjectWorkspacePage renders Threads | Context | Scheduled right pane cleanly
+          // 1. Simplified ProjectWorkspacePage renders Context | Scheduled right pane cleanly
           yield* play.expect(Locator.testId("project-pane-header")).toExist()
-          yield* play.expect(Locator.testId("project-tab-threads")).toExist()
+          yield* play.expect(Locator.testId("project-tab-threads")).toBeAbsent()
+          yield* play.expect(Locator.testId("project-tab-context")).toExist()
           yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
 
           // 2. Switch to Scheduled tab -> Scheduled Routines render cleanly with Run now

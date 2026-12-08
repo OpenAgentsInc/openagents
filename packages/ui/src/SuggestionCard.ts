@@ -53,12 +53,19 @@ export const SuggestionCard = <Msg>(h: Html.H<Msg>, options: SuggestionCardOptio
   return card.children(
     h.button
       .class("oa-suggestion-card-dismiss")
-      .attrs({ type: "button", "aria-label": options.dismissLabel ?? "Dismiss" })
+      .attrs({
+        type: "button",
+        "aria-label": options.dismissLabel ?? "Dismiss",
+        "data-testid": options.testId ? `${options.testId}-dismiss` : undefined
+      })
       .on("click", options.onDismiss)
       .children(Icon(h, { name: "x", size: 14 })),
     h.button
       .class("oa-suggestion-card-main")
-      .attr("type", "button")
+      .attrs({
+        type: "button",
+        "data-testid": options.testId ? `${options.testId}-open` : undefined
+      })
       .on("click", options.onOpen)
       .children(
         h.span.class("oa-suggestion-card-title").children(options.title),
@@ -105,7 +112,13 @@ export const SuggestionStack = <Msg>(h: Html.H<Msg>, options: SuggestionStackOpt
             .key(id)
             .class("oa-suggestions-item")
             .attrs({ "data-leaving": card.leaving ? "true" : undefined })
-            .children(SuggestionCard(h, card))
+            .children(
+              SuggestionCard(h, {
+                ...card,
+                dismissLabel: card.dismissLabel ?? `Dismiss ${card.title}`,
+                testId: card.testId ?? `suggestion-card-${id}`
+              })
+            )
         )
       )
     )

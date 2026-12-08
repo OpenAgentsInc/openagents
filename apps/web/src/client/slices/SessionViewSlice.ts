@@ -698,8 +698,9 @@ export const buildWorkspaceHeaderMenu = (
   // Thread tools that need room. A phone doesn't show them.
   const hasThread =
     ctx.onChatScreen && !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
+  const sidebarVisible = model.sidebarOpen && !model.isMobile
   return [
-    ...(ctx.onChatScreen
+    ...(ctx.onChatScreen && !sidebarVisible
       ? [{ value: "new", label: "New chat", icon: "square-pen" as const, testId: "header-new-chat-btn" }]
       : []),
     ...(ctx.teamsProjectsUi
@@ -713,7 +714,7 @@ export const buildWorkspaceHeaderMenu = (
           }
         ]
       : []),
-    ...(ctx.teamsProjectsUi && ctx.activeTeamId !== null && ctx.teamDocs?.docId !== null
+    ...(ctx.teamsProjectsUi && !sidebarVisible && ctx.activeTeamId !== null && ctx.teamDocs?.docId !== null
       ? [{ value: "docs", label: "Docs", icon: "file-text" as const, testId: "header-team-docs" }]
       : []),
     ...(ctx.onChatScreen && ctx.headerProject !== null
@@ -971,7 +972,7 @@ export const renderWorkspaceHeader = (
             panelToggle: {
               open: model.threadRightSidebarOpen,
               onToggle: AppMessage.ToggledThreadRightSidebar(),
-              label: "sidebar",
+              label: "details",
               testId: "toggle-thread-right-sidebar-btn"
             }
           }

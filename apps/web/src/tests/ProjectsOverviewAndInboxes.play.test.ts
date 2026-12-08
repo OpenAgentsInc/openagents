@@ -207,27 +207,25 @@ describe("P0 Projects Overview Hub Overflow Fix & P2 Cross-Project PR/Issues Inb
             authChecked: true
           })
 
-          // Verify outer right pane prevents horizontal clipping and renders the 3-tab Darklit header
+          // Verify outer right pane prevents horizontal clipping and renders the 2-tab Darklit header (Context | Scheduled)
           yield* play.expect(Locator.testId("project-overview-pane")).toExist()
           const aside = play.root.get(Locator.testId("project-overview-pane"))
           expect(classOf(aside)).toContain("min-w-0")
           expect(classOf(aside)).toContain("overflow-x-hidden")
 
           yield* play.expect(Locator.testId("project-pane-header")).toExist()
-          yield* play.expect(Locator.testId("project-tab-threads")).toExist()
+          yield* play.expect(Locator.testId("project-tab-threads")).toBeAbsent()
           yield* play.expect(Locator.testId("project-tab-context")).toExist()
           yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
-
-          // Switch across all 3 tabs cleanly
-          yield* play.click(Locator.testId("project-tab-context"))
           yield* play.expect(Locator.testId("project-context-tab")).toExist()
 
+          // Switch across both tabs cleanly
           yield* play.click(Locator.testId("project-tab-scheduled"))
           yield* play.expect(Locator.testId("project-scheduled-tab")).toExist()
           yield* play.expect(Locator.text("Nightly Multi-Provider Architecture Audit")).toExist()
 
-          yield* play.click(Locator.testId("project-tab-threads"))
-          yield* play.expect(Locator.testId("project-threads-empty")).toExist()
+          yield* play.click(Locator.testId("project-tab-context"))
+          yield* play.expect(Locator.testId("project-context-tab")).toExist()
 
           // Mobile layout: chat pane alone when right panel is closed, no cluttered thread-pill strip
           const mobileBundleWithThreads: ProjectWorkspaceBundle = {

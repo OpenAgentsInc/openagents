@@ -536,7 +536,6 @@ export const LoginPage = Html.component({
           AuthCardHead(h, {
             line: subtitle,
             lineTestId: "login-subtitle",
-            homeHref: isDesktop ? undefined : "/",
             brandTestId: "login-brand"
           }),
 
@@ -830,7 +829,8 @@ export const LoginPage = Html.component({
             .attrs({
               href: isDesktop ? "https://openagents.com/terms" : "/terms",
               target: isDesktop ? "_blank" : undefined,
-              rel: isDesktop ? "noopener noreferrer" : undefined
+              rel: isDesktop ? "noopener noreferrer" : undefined,
+              "data-testid": "login-terms-link"
             })
             .children("Terms of Service"),
           h.span(" and "),
@@ -838,7 +838,8 @@ export const LoginPage = Html.component({
             .attrs({
               href: isDesktop ? "https://openagents.com/privacy" : "/privacy",
               target: isDesktop ? "_blank" : undefined,
-              rel: isDesktop ? "noopener noreferrer" : undefined
+              rel: isDesktop ? "noopener noreferrer" : undefined,
+              "data-testid": "login-privacy-link"
             })
             .children("Privacy Policy"),
           h.span(".")

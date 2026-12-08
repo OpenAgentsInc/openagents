@@ -692,7 +692,7 @@ export const ScopedConnectorsSection = Html.component({
       : null
 
     return SettingsSection(h, {
-      title: "Google Drive",
+      title: "Drive folders",
       testId: `scoped-connectors-section-${props.scope}`,
       attrs: { "data-scope": props.scope, "data-scope-id": props.scopeId },
       rows: [
@@ -722,13 +722,13 @@ export const ScopedConnectorsSection = Html.component({
             .class("oa-settings-fields")
             .children(
               SettingsNote(h, {
-                text: "Member allowed tools (comma-separated patterns, e.g. sales_*, read_*, !delete_*). Owners and admins keep full access."
+                text: "Member tool patterns (sales_*, !delete_*)."
               }),
               Input(h, {
                 value: model.allowlistMemberDraft,
-                placeholder: "e.g. sales_*, lookup_account, !delete_*",
+                placeholder: "sales_*, !delete_*",
                 size: "sm",
-                ariaLabel: "Member allowed MCP tools",
+                ariaLabel: "Member tools",
                 attrs: { "data-testid": "scoped-mount-allowlist-input" },
                 onInput: (value) => ScopedConnectorsSectionMessage.UpdatedAllowlistDraft({ value })
               }),
@@ -746,7 +746,7 @@ export const ScopedConnectorsSection = Html.component({
                   size: "xs",
                   attrs: { "data-testid": "scoped-mount-allowlist-save-btn" },
                   onClick: ScopedConnectorsSectionMessage.SubmittedAllowlist(),
-                  children: "Save allowlist"
+                  children: "Save"
                 })
               )
             )

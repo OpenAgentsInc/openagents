@@ -173,6 +173,53 @@ pr_name_ok :: (s: string) -> bool #effects(all) {
   return true;
 }
 
+// A claim's --screen value: one or more screen slugs separated by commas ("chat" or "chat,header").
+#test "screen names on claims and overlap" {
+  #assert pr_screen_ok("a") && pr_screen_ok("chat") && pr_screen_ok("projects-list") && pr_screen_ok("chat,header") && pr_screen_ok("a,b,c");
+  #assert !pr_screen_ok("") && !pr_screen_ok(",") && !pr_screen_ok("chat,") && !pr_screen_ok(",chat") && !pr_screen_ok("chat,,header");
+  #assert !pr_screen_ok("Chat") && !pr_screen_ok("chat, header") && !pr_screen_ok("-a");
+  #assert pr_screens_overlap("a", "a") && pr_screens_overlap("chat", "chat") && pr_screens_overlap("chat,header", "header");
+  #assert pr_screens_overlap("sidebar", "chat,sidebar,project") && pr_screens_overlap("a,b", "b,c") && pr_screens_overlap("x,y", "a,x");
+  #assert !pr_screens_overlap("", "a") && !pr_screens_overlap("a", "") && !pr_screens_overlap("", "");
+  #assert !pr_screens_overlap(",a", ",b") && pr_screens_overlap(",a", "a") && pr_screens_overlap("a", ",a");
+  #assert !pr_screens_overlap("chat", "chat-empty") && !pr_screens_overlap("chat-empty", "chat") && !pr_screens_overlap("login", "home");
+  #assert !pr_screens_overlap("a,b", "c,d");
+}
+pr_screen_ok :: (s: string) -> bool #effects(all) {
+  from := 0; i := 0;
+  for c: s {
+    if c == ',' {
+      if !pr_slug_ok(s[from..<i]) { return false; }
+      from = i + 1;
+    }
+    i += 1;
+  }
+  return pr_slug_ok(s[from..<s.count]);
+}
+pr_screen_has :: (list: string, item: string) -> bool #effects(all) {
+  from := 0; i := 0;
+  for c: list {
+    if c == ',' {
+      if list[from..<i] == item { return true; }
+      from = i + 1;
+    }
+    i += 1;
+  }
+  return list[from..<list.count] == item;
+}
+pr_screens_overlap :: (a: string, b: string) -> bool #effects(all) {
+  from := 0; i := 0;
+  for c: a {
+    if c == ',' {
+      part := a[from..<i]; from = i + 1;
+      if part.count > 0 && pr_screen_has(b, part) { return true; }
+    }
+    i += 1;
+  }
+  last := a[from..<a.count];
+  return last.count > 0 && pr_screen_has(b, last);
+}
+
 // ---- signing times -------------------------------------------------------------
 
 // Events are signed with strictly increasing created_at, never at or before

@@ -158,7 +158,7 @@ export const ProjectWorkGraphPanel = Html.component({
     const treeNodes: Array<SplineGraphNode> = [
       {
         id: "scope",
-        label: "Scope",
+        label: "Capacity",
         ring: cap.overCapacity ? "alert" : "ok",
         stateLabel: `${cap.committedDays}d of ${cap.effectiveCapacityDays}d`
       },
@@ -189,7 +189,7 @@ export const ProjectWorkGraphPanel = Html.component({
               decorative: true
             }),
             InlinePair(h, {
-              primary: "Scope",
+              primary: "Capacity",
               muted: items.length > 0 ? `${cap.committedDays}d / ${cap.effectiveCapacityDays}d` : "Empty",
               testId: "project-work-capacity-badge"
             })
@@ -227,7 +227,7 @@ export const ProjectWorkGraphPanel = Html.component({
 
         items.length > 0
           ? SplineGraph(h, {
-              label: "Scope and capacity",
+              label: "Capacity",
               layout: "tree",
               rootId: "scope",
               nodes: treeNodes,

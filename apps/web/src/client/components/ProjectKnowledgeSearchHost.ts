@@ -3,7 +3,7 @@ import { Command, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Badge, Button, Input } from "@openagentsinc/ui/primitives"
+import { Alert, Button, Input } from "@openagentsinc/ui/primitives"
 
 const ContextHitItem = Schema.Struct({
   id: Schema.String,
@@ -125,14 +125,14 @@ export const ProjectKnowledgeSearchHost = Html.component({
       .attrs({ "data-testid": "project-knowledge-search" })
       .class("flex flex-col gap-2")
       .children(
-        h.span.class("text-xs font-medium text-secondary").children("Search Knowledge"),
+        h.span.class("text-xs font-medium text-secondary").children("Knowledge"),
         h.div.class("flex items-center gap-1.5").children(
           h.div.class("min-w-0 flex-1").children(
             Input(h, {
               value: model.query,
-              placeholder: "Search personal, project & team context…",
+              placeholder: "Search…",
               size: "xs",
-              ariaLabel: "Search project and team knowledge",
+              ariaLabel: "Search knowledge",
               testId: "knowledge-search-input",
               onInput: (value) => ProjectKnowledgeSearchMessage.UpdatedQuery({ value })
             })
@@ -143,7 +143,10 @@ export const ProjectKnowledgeSearchHost = Html.component({
             size: "xs",
             loading: model.searching,
             disabled: model.searching || model.query.trim().length === 0,
-            attrs: { "data-testid": "knowledge-search-btn" },
+            attrs: {
+              "aria-label": "Search",
+              "data-testid": "knowledge-search-btn"
+            },
             onClick: ProjectKnowledgeSearchMessage.SubmittedSearch(),
             children: Icon(h, { name: "search", size: 14 })
           })
@@ -159,19 +162,14 @@ export const ProjectKnowledgeSearchHost = Html.component({
                   .children(
                     h.div.class("flex items-center justify-between gap-2").children(
                       h.span.class("truncate font-medium text-primary").children(hit.sourceLabel),
-                      Badge(h, {
-                        color: "secondary",
-                        variant: "soft",
-                        size: "sm",
-                        children: hit.scope
-                      })
+                      h.span.class("text-tertiary").children(hit.scope)
                     ),
                     h.p.class("line-clamp-2 text-secondary").children(hit.snippet)
                   )
               )
             )
           : model.searched && !model.searching
-            ? h.p.class("text-xs text-tertiary").children("No matching context chunks.")
+            ? h.p.class("text-xs text-tertiary").children("No matches.")
             : null
       )
 })

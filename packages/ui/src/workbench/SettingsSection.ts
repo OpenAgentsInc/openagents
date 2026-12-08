@@ -203,9 +203,12 @@ export const SettingsShell = <Msg, R = never>(
       ...options.attrs
     })
   if (options.layout === "stack") {
+    const singleTitle =
+      options.sections.length === 1 ? options.sections[0]!.label : "Settings"
     return root.children(
       h.div.class("oa-settings-shell-body").children(
-        options.titled === false ? null : h.h1.class("oa-settings-shell-title").children("Settings"),
+        options.titled === false ? null : h.h1.class("oa-settings-shell-title").children(singleTitle),
+        ...(options.notices ?? []),
         ...options.sections.map((section) => {
           const body = options.body(section)
           return body === null

@@ -293,7 +293,8 @@ export const AppModel = Schema.Struct({
   btwQuestion: Schema.String,
   btwAnswer: Schema.String,
   btwError: Schema.String,
-  btwLoading: Schema.Boolean
+  btwLoading: Schema.Boolean,
+  verifiedExistingSessionId: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type AppModel = typeof AppModel.Type
 
@@ -925,11 +926,12 @@ export const AppSpec = Html.component({
     mentionWorkspaceTree: {
       query: WorkspaceTreeQuery,
       args: ({ model }) =>
-        isChatRoute(model.route) &&
+        model.route._tag === "Conversation" &&
         isBrowserHydrated(model.invalidations) &&
         model.sessionId.length > 0 &&
         model.sessionId !== "demo" &&
-        model.sessionId !== model.unsavedDraftSessionId
+        model.sessionId !== model.unsavedDraftSessionId &&
+        model.verifiedExistingSessionId === model.sessionId
           ? { sessionId: model.sessionId, dir: "", refresh: 0 }
           : undefined
     },

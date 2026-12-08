@@ -695,9 +695,9 @@ describe("Monochrome @effect/ui PullRequestReviewPane & IssuesInboxPane (Play + 
             authChecked: true
           })
 
-          // ProjectWorkspacePage renders the simplified 3-tab Darklit right pane (Threads | Context | Scheduled)
+          // ProjectWorkspacePage renders the simplified 2-tab Darklit right pane (Context | Scheduled)
           yield* play.expect(Locator.testId("project-pane-header")).toExist()
-          yield* play.expect(Locator.testId("project-tab-threads")).toExist()
+          yield* play.expect(Locator.testId("project-tab-threads")).toBeAbsent()
           yield* play.expect(Locator.testId("project-tab-context")).toExist()
           yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
           yield* play.expect(Locator.testId("tab-prs")).toBeAbsent()

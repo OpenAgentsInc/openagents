@@ -3,7 +3,7 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Badge, Button, Input, Switch } from "@openagentsinc/ui/primitives"
+import { Alert, Button, Input, Switch } from "@openagentsinc/ui/primitives"
 
 const PersonalFactItem = Schema.Struct({
   id: Schema.String,
@@ -104,7 +104,7 @@ const loadPersonalAndPolicy = async (): Promise<{
     return {
       facts: [],
       policy: null,
-      error: err instanceof Error ? err.message : "Failed to load memory settings."
+      error: err instanceof Error ? err.message : "Load failed."
     }
   }
 }
@@ -155,13 +155,13 @@ const MutatePersonalMemoryCommand = Command.make(
         }
         return PersonalMemoryAndConsultMessage.SettledMutation({
           ok: true,
-          message: op === "forget" ? "Memory forgotten." : "Saved to personal memory.",
+          message: op === "forget" ? "Forgotten." : "Saved.",
           reload: true
         })
       } catch (err) {
         return PersonalMemoryAndConsultMessage.SettledMutation({
           ok: false,
-          message: err instanceof Error ? err.message : "Memory update failed.",
+          message: err instanceof Error ? err.message : "Update failed.",
           reload: false
         })
       }
@@ -200,7 +200,7 @@ const SaveDisclosurePolicyCommand = Command.make(
         }
         return PersonalMemoryAndConsultMessage.SettledMutation({
           ok: true,
-          message: "Saved teammate consult policy.",
+          message: "Saved.",
           reload: false
         })
       } catch (err) {
@@ -325,29 +325,19 @@ export const PersonalMemoryAndConsultHost = Html.component({
           .attrs({ "data-testid": "personal-memory-section" })
           .class("flex flex-col gap-3")
           .children(
-            h.div.class("flex items-center justify-between gap-2").children(
-              h.div.class("flex flex-col gap-0.5").children(
-                h.h3.class("text-sm font-medium text-primary").children("Personal Memory"),
-                h.p
-                  .class("text-xs text-secondary")
-                  .children(
-                    "Remembered across every project and auto-hydrated into Claude Code, Codex, and Desktop sessions."
-                  )
-              ),
-              Badge(h, {
-                color: "secondary",
-                variant: "soft",
-                size: "sm",
-                children: `${model.facts.length}`
-              })
+            h.div.class("flex flex-col gap-0.5").children(
+              h.h3.class("text-sm font-medium text-primary").children("Personal Memory"),
+              h.p
+                .class("text-xs text-secondary")
+                .children("Shared across projects and sessions.")
             ),
             h.div.class("flex items-center gap-2").children(
               h.div.class("min-w-0 flex-1").children(
                 Input(h, {
                   value: model.memoryDraft,
-                  placeholder: "Remember something across all projects…",
+                  placeholder: "Add memory…",
                   size: "sm",
-                  ariaLabel: "Personal memory note",
+                  ariaLabel: "Memory note",
                   testId: "personal-memory-input",
                   onInput: (value) =>
                     PersonalMemoryAndConsultMessage.UpdatedMemoryDraft({ value })
@@ -388,7 +378,7 @@ export const PersonalMemoryAndConsultHost = Html.component({
                 )
               : h.p
                   .class("text-xs text-tertiary")
-                  .children(model.loading ? "Loading personal memory…" : "No personal memories yet.")
+                  .children(model.loading ? "Loading…" : "None yet.")
           ),
 
         // 2. Teammate Consult & Disclosure Policy
@@ -397,16 +387,14 @@ export const PersonalMemoryAndConsultHost = Html.component({
           .class("flex flex-col gap-3 border-t border-subtle pt-5")
           .children(
             h.div.class("flex flex-col gap-0.5").children(
-              h.h3.class("text-sm font-medium text-primary").children("Teammate Consult & Redaction"),
+              h.h3.class("text-sm font-medium text-primary").children("Consult Policy"),
               h.p
                 .class("text-xs text-secondary")
-                .children(
-                  "Controls what teammates' agents (/consult @you) can read from your context and local Claude Code / OpenAgents sessions."
-                )
+                .children("What teammates can read via /consult.")
             ),
             Switch(h, {
               checked: model.requireSignoff,
-              label: "Require 1-click Inbox approval before sharing context",
+              label: "Require approval before sharing",
               testId: "disclosure-require-signoff-toggle",
               onCheckedChange: (checked) =>
                 PersonalMemoryAndConsultMessage.ToggledRequireSignoff({ checked })
@@ -415,7 +403,7 @@ export const PersonalMemoryAndConsultHost = Html.component({
               h.div.class("sm:col-span-2").children(
                 Input(h, {
                   value: model.redactedFieldsText,
-                  placeholder: "Redacted fields (e.g. ssn, payroll, partnerFee)",
+                  placeholder: "Redacted fields",
                   size: "sm",
                   ariaLabel: "Redacted fields",
                   testId: "disclosure-redacted-fields-input",
@@ -427,7 +415,7 @@ export const PersonalMemoryAndConsultHost = Html.component({
                 value: model.maxRowsText,
                 placeholder: "Max citations",
                 size: "sm",
-                ariaLabel: "Max citations per consult",
+                ariaLabel: "Max citations",
                 testId: "disclosure-max-rows-input",
                 onInput: (value) => PersonalMemoryAndConsultMessage.UpdatedMaxRows({ value })
               })
@@ -440,7 +428,7 @@ export const PersonalMemoryAndConsultHost = Html.component({
                 loading: model.savingPolicy,
                 attrs: { "data-testid": "disclosure-save-btn" },
                 onClick: PersonalMemoryAndConsultMessage.ClickedSavePolicy(),
-                children: [Icon(h, { name: "shield", size: 14 }), h.span("Save policy")]
+                children: [Icon(h, { name: "shield", size: 14 }), h.span("Save")]
               })
             )
           )

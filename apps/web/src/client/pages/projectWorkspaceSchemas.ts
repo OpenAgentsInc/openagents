@@ -24,20 +24,16 @@ import {
   OutboxEntrySummary
 } from "../services/OfflineOutbox.ts"
 
-export const OverviewTab = Schema.Literals(["threads", "context", "scheduled"])
+export const OverviewTab = Schema.Literals(["context", "scheduled"])
 export type OverviewTab = typeof OverviewTab.Type
 
 export const toOverviewTab = (raw: string): ProjectRightTab => {
   switch (raw) {
-    case "context":
-    case "connectors":
-    case "library":
-      return "context"
     case "scheduled":
     case "routines":
       return "scheduled"
     default:
-      return "threads"
+      return "context"
   }
 }
 
