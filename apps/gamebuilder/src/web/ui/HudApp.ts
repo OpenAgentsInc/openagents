@@ -34,6 +34,7 @@ import {
 } from "../client-session.ts"
 import type { UnifiedControls } from "../controls.ts"
 import { renderBackupsSection } from "./BackupsSection.ts"
+import { shareInviteViaHost } from "../native-bridge.ts"
 import { renderScheduleSection } from "./ScheduleSection.ts"
 import {
   ChildParentContactField,
@@ -362,6 +363,20 @@ export const mountGameBuilderHud = (
           return $.model
         },
         CopyText: ({ text, label }) => {
+          if (label === "link" && text) {
+            void shareInviteViaHost({
+              title: session.state.world.manifest.name,
+              text: `Join ${session.state.world.manifest.name}`,
+              url: text
+            }).then((res) => {
+              if (res.method === "native" || res.method === "web-share") {
+                if (!res.cancelled) session.notify("Shared link")
+              } else if (res.ok) {
+                session.notify(`Copied ${label}`)
+              }
+            })
+            return $.model
+          }
           if (navigator.clipboard) {
             void navigator.clipboard.writeText(text).catch(() => undefined)
           }
@@ -369,6 +384,7 @@ export const mountGameBuilderHud = (
           return $.model
         },
         SelectSlot: ({ slot }) => {
+          controls.setSelectedSlot(slot)
           session.selectSlot(slot)
           return $.model
         },

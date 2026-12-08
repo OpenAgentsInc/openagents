@@ -88,7 +88,12 @@ async function serveAsset(request: Request, rendererRoot: string): Promise<Respo
   }
 
   const rawPath = decodeURIComponent(url.pathname)
-  const effectivePath = rawPath === "/" || rawPath.length === 0 ? "/index.html" : rawPath
+  const effectivePath =
+    rawPath === "/" || rawPath.length === 0
+      ? "/index.html"
+      : rawPath === "/gamebuilder" || rawPath === "/gamebuilder/"
+        ? "/gamebuilder/index.html"
+        : rawPath
   const filePath = path.resolve(rendererRoot, `.${effectivePath}`)
   const rel = path.relative(rendererRoot, filePath)
   if (rel.startsWith("..") || path.isAbsolute(rel)) {

@@ -29,6 +29,17 @@ if [[ ! -f "$gen/WebUI/index.html" || ! -f "$gen/WebUI/manifest.json" ]]; then
   exit 1
 fi
 
+# Optionally stage built GameBuilder web bundle inside WebUI/gamebuilder/ (zero .wasm, keeps check.sh green).
+if [[ "${OA_STAGE_GAMEBUILDER:-0}" == "1" ]]; then
+  GAMEBUILDER_BASE=/gamebuilder/ pnpm --dir "$repo" build:gamebuilder
+fi
+if [[ -f "$repo/apps/gamebuilder/dist/web/index.html" ]]; then
+  rm -rf "$gen/WebUI/gamebuilder"
+  mkdir -p "$gen/WebUI/gamebuilder"
+  cp -R "$repo/apps/gamebuilder/dist/web/." "$gen/WebUI/gamebuilder/"
+  find "$gen/WebUI/gamebuilder" -name '*.wasm' -delete 2>/dev/null || true
+fi
+
 coax="${COAX:-$repo/vendor/coax/coax/bin/coax}"
 if [[ -x "$coax" ]]; then
   "$coax" c apps/ios/ios-app.coax --library --header "$gen/gallery.h" > "$gen/gallery.c"

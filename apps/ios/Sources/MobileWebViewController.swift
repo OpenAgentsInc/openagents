@@ -44,6 +44,10 @@ final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
         let resolvedFile: URL
         if FileManager.default.fileExists(atPath: candidate.path), !isDirectory(candidate) {
             resolvedFile = candidate
+        } else if (relPath == "gamebuilder" || relPath.hasPrefix("gamebuilder/")),
+                  FileManager.default.fileExists(atPath: rootURL.appendingPathComponent("gamebuilder/index.html").path) {
+            // SPA fallback for embedded GameBuilder routes
+            resolvedFile = rootURL.appendingPathComponent("gamebuilder/index.html")
         } else {
             // SPA fallback for client routes
             resolvedFile = rootURL.appendingPathComponent("index.html")
@@ -101,6 +105,12 @@ final class MobileWebSchemeHandler: NSObject, WKURLSchemeHandler {
         case "woff": return "font/woff"
         case "ttf": return "font/ttf"
         case "ico": return "image/x-icon"
+        case "glb": return "model/gltf-binary"
+        case "gltf": return "model/gltf+json"
+        case "zip": return "application/zip"
+        case "wav": return "audio/wav"
+        case "mp3": return "audio/mpeg"
+        case "ogg": return "audio/ogg"
         default: return "application/octet-stream"
         }
     }
@@ -124,6 +134,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
     private let account: MobileAccountController
     private let shell: MobileShellState
     private let bridge: MobileBridgeHost
+    private let gameBuilderBridge = GameBuilderBridge()
 
     private var webView: WKWebView?
     private var cancellables: Set<AnyCancellable> = []
@@ -183,7 +194,9 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         let weakHandler = bridge.makeWeakHandler()
         contentController.add(weakHandler, name: MobileBridgeHost.handlerName)
         contentController.add(weakHandler, name: MobileBridgeHost.bareHandlerName)
+        contentController.add(gameBuilderBridge.makeWeakHandler(), name: GameBuilderBridge.handlerName)
         contentController.addUserScript(makeBootstrapScript())
+        contentController.addUserScript(gameBuilderBridge.makeUserScript())
         config.userContentController = contentController
 
         let wv = WKWebView(frame: view.bounds, configuration: config)
@@ -216,6 +229,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
 
         self.webView = wv
         bridge.attach(to: wv)
+        gameBuilderBridge.attach(to: wv, presenter: self)
 
         NotificationCenter.default.addObserver(
             self,
@@ -333,6 +347,12 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
             if let prompt = comps?.queryItems?.first(where: { $0.name == "prompt" || $0.name == "q" })?.value,
                !prompt.isEmpty {
                 bridge.pushEvent(topic: "mobile.prefillPrompt", payload: ["text": prompt])
+            }
+            return
+        }
+        if host == "gamebuilder" {
+            if let gbUrl = URL(string: "openagents://app/gamebuilder/index.html") {
+                webView?.load(URLRequest(url: gbUrl))
             }
             return
         }

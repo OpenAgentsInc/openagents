@@ -75,6 +75,15 @@ if [[ ! -f "$ASSETS_DIR/index.html" || ! -f "$ASSETS_DIR/manifest.json" ]]; then
   echo "ERROR: staged WebUI bundle missing index.html or manifest.json" >&2
   exit 1
 fi
+if [[ "${OA_STAGE_GAMEBUILDER:-0}" == "1" ]]; then
+  GAMEBUILDER_BASE=/gamebuilder/ pnpm --dir "$REPO_ROOT" build:gamebuilder
+fi
+if [[ -f "$REPO_ROOT/apps/gamebuilder/dist/web/index.html" ]]; then
+  rm -rf "$ASSETS_DIR/gamebuilder"
+  mkdir -p "$ASSETS_DIR/gamebuilder"
+  cp -R "$REPO_ROOT/apps/gamebuilder/dist/web/." "$ASSETS_DIR/gamebuilder/"
+  find "$ASSETS_DIR/gamebuilder" -name "*.wasm" -delete 2>/dev/null || true
+fi
 if find "$ASSETS_DIR" -name "*.wasm" | grep -q .; then
   echo "ERROR: .wasm assets are forbidden inside mobile WebUI bundle" >&2
   exit 1

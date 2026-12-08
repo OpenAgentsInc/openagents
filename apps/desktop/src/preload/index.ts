@@ -10,6 +10,7 @@ import {
   type DesktopNavigationSnapshot,
   type OpenAgentsDesktopBridge
 } from "@openagentsinc/shared/electron-bridge.ts"
+import { CURRENT_PROTOCOL_VERSION } from "@openagentsinc/worlds"
 import { contextBridge, ipcRenderer, webUtils } from "electron"
 import {
   OA_IPC,
@@ -48,15 +49,40 @@ const fallbackBootstrapState: DesktopBootstrapState = {
   systemLocale: "en-US"
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ""
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, Math.min(i + chunkSize, bytes.length))
+    binary += String.fromCharCode(...slice)
+  }
+  return btoa(binary)
+}
+
+function base64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i)
+  }
+  return out
+}
+
 function resolveTrustedBootstrapState(): DesktopBootstrapState | null {
   if (!process.isMainFrame) return null
   const parsed = parseDesktopBootstrapArg(process.argv)
   const href = typeof window !== "undefined" ? window.location.href : ""
-  const isTrusted = isTrustedAppUrl(href, {
-    isPackaged: parsed ? !parsed.isDevBuild : true,
-    channel: parsed?.channel ?? "prod",
-    devOrigin: parsed && parsed.isDevBuild ? parsed.origin : undefined
-  })
+  const isLocalGameBuilderFile =
+    Boolean(parsed?.isDevBuild) &&
+    href.startsWith("file://") &&
+    href.includes("/gamebuilder/dist/web/index.html")
+  const isTrusted =
+    isLocalGameBuilderFile ||
+    isTrustedAppUrl(href, {
+      isPackaged: parsed ? !parsed.isDevBuild : true,
+      channel: parsed?.channel ?? "prod",
+      devOrigin: parsed && parsed.isDevBuild ? parsed.origin : undefined
+    })
   if (!isTrusted) return null
   if (parsed) {
     // Allow fallback to openagents://app even if initial target origin was live https://
@@ -190,6 +216,50 @@ if (trustedBootstrap) {
     getPathForFile: openAgentsDesktop.native.getPathForFile
   }
 
+  const gameBuilderHost = {
+    platform: "desktop" as const,
+    protocolVersion: CURRENT_PROTOCOL_VERSION,
+    openWindow: (options?: { url?: string; worldId?: string; inviteCode?: string }) =>
+      ipcRenderer.invoke(OA_IPC.GAMEBUILDER_OPEN, options),
+    shareInvite: (payload: { title: string; text: string; url: string }) =>
+      ipcRenderer.invoke(OA_IPC.GAMEBUILDER_SHARE_INVITE, payload),
+    exportWorldZip: (filename: string, bytes: Uint8Array) =>
+      ipcRenderer.invoke(OA_IPC.GAMEBUILDER_EXPORT_ZIP, {
+        filename,
+        bytesBase64: bytesToBase64(bytes)
+      }),
+    importWorldZip: async () => {
+      const res = (await ipcRenderer.invoke(OA_IPC.GAMEBUILDER_IMPORT_ZIP)) as {
+        ok?: boolean
+        cancelled?: boolean
+        filename?: string
+        bytesBase64?: string
+      } | null
+      if (!res || !res.ok || !res.bytesBase64) return null
+      return {
+        filename: res.filename || "world.e3dworld.zip",
+        bytes: base64ToBytes(res.bytesBase64)
+      }
+    },
+    storage: {
+      readWorld: (worldId: string) =>
+        ipcRenderer.invoke(OA_IPC.GAMEBUILDER_STORAGE_READ, worldId) as Promise<string | null>,
+      writeWorld: async (worldId: string, json: string) => {
+        await ipcRenderer.invoke(OA_IPC.GAMEBUILDER_STORAGE_WRITE, { worldId, json })
+      },
+      listWorldIds: () =>
+        ipcRenderer.invoke(OA_IPC.GAMEBUILDER_STORAGE_LIST) as Promise<ReadonlyArray<string>>,
+      deleteWorld: (worldId: string) =>
+        ipcRenderer.invoke(OA_IPC.GAMEBUILDER_STORAGE_DELETE, worldId) as Promise<boolean>,
+      readMeta: (key: string) =>
+        ipcRenderer.invoke(OA_IPC.GAMEBUILDER_STORAGE_READ_META, key) as Promise<string | null>,
+      writeMeta: async (key: string, value: string) => {
+        await ipcRenderer.invoke(OA_IPC.GAMEBUILDER_STORAGE_WRITE_META, { key, value })
+      }
+    }
+  }
+
   contextBridge.exposeInMainWorld("OpenAgentsDesktop", openAgentsDesktop)
   contextBridge.exposeInMainWorld("electron", legacyDesktopApi)
+  contextBridge.exposeInMainWorld("__OPENAGENTS_GAMEBUILDER_HOST__", gameBuilderHost)
 }

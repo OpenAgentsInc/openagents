@@ -93,6 +93,15 @@ try {
   // optional
 }
 
+// Copy built GameBuilder web bundle into out/renderer/gamebuilder/ when present.
+const gameBuilderDistDir = path.join(repoRoot, "apps", "gamebuilder", "dist", "web")
+if (existsSync(path.join(gameBuilderDistDir, "index.html"))) {
+  const outGameBuilderDir = path.join(outRendererDir, "gamebuilder")
+  await rm(outGameBuilderDir, { recursive: true, force: true })
+  await mkdir(outGameBuilderDir, { recursive: true })
+  await cp(gameBuilderDistDir, outGameBuilderDir, { recursive: true })
+}
+
 for (const rel of ["out/main/index.js", "out/preload/index.cjs", "out/renderer/index.html"]) {
   const full = path.join(dir, rel)
   const info = await stat(full)

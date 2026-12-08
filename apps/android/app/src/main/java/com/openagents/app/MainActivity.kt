@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
     private lateinit var sessionBridge: MobileCloudSessionBridge
     private lateinit var voiceController: MobileVoiceController
     private lateinit var bridgeHost: MobileBridgeHost
+    private lateinit var gameBuilderBridge: GameBuilderBridge
 
     private var launchingOAuthTab = false
     private var pendingMicrophoneResult: ((Boolean) -> Unit)? = null
@@ -91,6 +92,26 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                 callback?.invoke(null, err.isNullOrEmpty(), err)
             }
         }
+    private var pendingZipImportResult: ((Pair<String, String>?) -> Unit)? = null
+    private val zipImportDocumentLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            val callback = pendingZipImportResult
+            pendingZipImportResult = null
+            if (uri == null) {
+                callback?.invoke(null)
+                return@registerForActivityResult
+            }
+            val payload = runCatching {
+                val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                if (bytes == null || bytes.isEmpty()) null
+                else {
+                    val name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "world.e3dworld.zip" }
+                        ?: "world.e3dworld.zip"
+                    Pair(name, android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+                }
+            }.getOrNull()
+            callback?.invoke(payload)
+        }
     private val bridgeAuthToken: String = ByteArray(32).let { bytes ->
         java.security.SecureRandom().nextBytes(bytes)
         PkceHelper.base64UrlEncode(bytes)
@@ -117,6 +138,29 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
             voice = voiceController,
             scope = lifecycleScope,
             hostActions = this,
+        )
+        gameBuilderBridge = GameBuilderBridge(
+            context = this,
+            bridgeAuthToken = bridgeAuthToken,
+            currentUrlProvider = { webView.url },
+            isDestroyedProvider = { isDestroyed },
+            runOnUi = { task -> runOnUiThread(task) },
+            evalJs = { script -> evaluateJavaScript(script) },
+            pickZipDocument = { onResult ->
+                runOnUiThread {
+                    if (pendingZipImportResult != null) {
+                        onResult(null)
+                        return@runOnUiThread
+                    }
+                    pendingZipImportResult = onResult
+                    runCatching {
+                        zipImportDocumentLauncher.launch(arrayOf("application/zip", "application/octet-stream"))
+                    }.onFailure {
+                        pendingZipImportResult = null
+                        onResult(null)
+                    }
+                }
+            },
         )
 
         applyDebugIntentExtras(intent)
@@ -154,6 +198,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                 setSupportZoom(false)
             }
             addJavascriptInterface(AndroidBridgeJsInterface(), NATIVE_BRIDGE_GLOBAL)
+            addJavascriptInterface(gameBuilderBridge.jsInterface, GameBuilderBridge.NATIVE_BRIDGE_GLOBAL)
             webViewClient = createWebViewClient()
             webChromeClient = object : WebChromeClient() {
                 override fun onConsoleMessage(consoleMessage: ConsoleMessage): Boolean {
@@ -248,6 +293,10 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
             bridgeHost.notifyCreditsRefresh()
             return
         }
+        if (data.host.equals("gamebuilder", ignoreCase = true)) {
+            webView.loadUrl("${ApiSecurity.TRUSTED_WEBUI_ORIGIN}/gamebuilder/index.html")
+            return
+        }
         bridgeHost.pushEvent("mobile.openDeepLink", JSONObject().put("url", rawUrl))
     }
 
@@ -310,7 +359,9 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                     ByteArrayInputStream(jsBytes),
                 )
             }
-            return openBundledAsset(relPath) ?: openBundledAsset("index.html")
+            return openBundledAsset(relPath)
+                ?: (if (relPath == "gamebuilder" || relPath.startsWith("gamebuilder/")) openBundledAsset("gamebuilder/index.html") else null)
+                ?: openBundledAsset("index.html")
         }
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -332,7 +383,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         return try {
             val stream = assets.open(assetPath)
             val mime = mimeTypeForPath(relPath)
-            val data = if (relPath == "index.html") {
+            val data = if (relPath == "index.html" || relPath == "gamebuilder/index.html") {
                 val html = stream.use { it.readBytes().toString(StandardCharsets.UTF_8) }
                 val injected = injectBootstrapIntoHtml(html)
                 ByteArrayInputStream(injected.toByteArray(StandardCharsets.UTF_8))
@@ -641,6 +692,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                 } catch (_) {}
               };
             })();
+            ${GameBuilderBridge.buildInjectionScript(bridgeToken)}
         """.trimIndent()
         }
 
@@ -659,6 +711,12 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
                 "woff" -> "font/woff"
                 "ttf" -> "font/ttf"
                 "ico" -> "image/x-icon"
+                "glb" -> "model/gltf-binary"
+                "gltf" -> "model/gltf+json"
+                "zip" -> "application/zip"
+                "wav" -> "audio/wav"
+                "mp3" -> "audio/mpeg"
+                "ogg" -> "audio/ogg"
                 else -> "application/octet-stream"
             }
         }

@@ -6,6 +6,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 
 export default defineConfig({
   root: here,
+  base: process.env.GAMEBUILDER_BASE || "/",
   resolve: {
     conditions: ["development"]
   },

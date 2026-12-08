@@ -140,7 +140,18 @@ export const OA_IPC = {
   REVEAL_IN_FILE_MANAGER: "oa:desktop:reveal-in-file-manager",
   PERFORM_HAPTIC: "oa:desktop:perform-haptic",
   SYSTEM_SUSPEND: "oa:desktop:system-suspend",
-  SYSTEM_RESUME: "oa:desktop:system-resume"
+  SYSTEM_RESUME: "oa:desktop:system-resume",
+  GAMEBUILDER_OPEN: "gamebuilder:open",
+  GAMEBUILDER_INFO: "gamebuilder:info",
+  GAMEBUILDER_SHARE_INVITE: "gamebuilder:share-invite",
+  GAMEBUILDER_EXPORT_ZIP: "gamebuilder:export-zip",
+  GAMEBUILDER_IMPORT_ZIP: "gamebuilder:import-zip",
+  GAMEBUILDER_STORAGE_READ: "gamebuilder:storage-read",
+  GAMEBUILDER_STORAGE_WRITE: "gamebuilder:storage-write",
+  GAMEBUILDER_STORAGE_LIST: "gamebuilder:storage-list",
+  GAMEBUILDER_STORAGE_DELETE: "gamebuilder:storage-delete",
+  GAMEBUILDER_STORAGE_READ_META: "gamebuilder:storage-read-meta",
+  GAMEBUILDER_STORAGE_WRITE_META: "gamebuilder:storage-write-meta"
 } as const
 
 export interface DesktopInitialState {

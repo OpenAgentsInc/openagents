@@ -25,6 +25,7 @@ import {
   validateTrafficLightPositionPayload
 } from "../../shared/ipc.ts"
 import { registerArtifactProtocol } from "../artifacts/artifactProtocol.ts"
+import { registerGameBuilderIpcHandlers } from "../gamebuilderBridge.ts"
 import { registerMcpAppProtocol } from "../mcp/mcpAppProtocol.ts"
 import { attachNativeContextMenu, revealInFileManager } from "../native.ts"
 import { defaultDesktopHaptics } from "../native/haptics.ts"
@@ -312,6 +313,8 @@ function registerShellIpcHandlers(): void {
     if (!isTrustedIpcSender(event)) return
     defaultDesktopHaptics.perform(type)
   })
+
+  registerGameBuilderIpcHandlers()
 
   registerGlobalCommandPaletteShortcut()
   try {

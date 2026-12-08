@@ -46,7 +46,14 @@ export default defineConfig(({ command }) => {
           }
         },
         externalizeDeps: {
-          exclude: ["@openagentsinc/agent", "@openagentsinc/shared", "@openagentsinc/ui", "@openagentsinc/voice"]
+          exclude: [
+            "@openagentsinc/agent",
+            "@openagentsinc/effect-3d",
+            "@openagentsinc/shared",
+            "@openagentsinc/ui",
+            "@openagentsinc/voice",
+            "@openagentsinc/worlds"
+          ]
         }
       },
       plugins: [
@@ -65,7 +72,7 @@ export default defineConfig(({ command }) => {
       build: {
         minify: command === "build",
         externalizeDeps: {
-          exclude: ["@openagentsinc/shared", "effect"]
+          exclude: ["@openagentsinc/effect-3d", "@openagentsinc/shared", "@openagentsinc/worlds", "effect"]
         },
         rolldownOptions: {
           input: { index: path.resolve(desktopRoot, "src/preload/index.ts") },

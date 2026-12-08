@@ -6,6 +6,7 @@ import "@openagentsinc/ui/styles/darklit-primitives.css"
 import "./styles.css"
 import { Effect, Scope } from "effect"
 import { UnifiedControls } from "./controls.ts"
+import { getRawNativeHostBridge, importWorldZipViaHost } from "./native-bridge.ts"
 import { GameBuilderViewportRenderer } from "./renderer.ts"
 import { GameBuilderClientSession, fetchRuntimeContentPack } from "./client-session.ts"
 import { uploadCustomGlbAssetApi } from "./ui/CustomModsSection.ts"
@@ -28,7 +29,10 @@ const boot = async () => {
     onBreak: () => session.breakTargetedPiece(),
     onOpenChest: () => session.openNearestChest(),
     onInspect: () => void session.inspectTarget(session.state.targetedPieceId),
-    onSelectSlot: (idx) => session.selectSlot(idx)
+    onSelectSlot: (idx) => {
+      controls.setSelectedSlot(idx)
+      session.selectSlot(idx)
+    }
   })
 
   const fileInput = document.createElement("input")
@@ -79,13 +83,30 @@ const boot = async () => {
     if (file) void session.importZipFile(file)
   })
 
+  const triggerImportZip = () => {
+    const nativeHost = getRawNativeHostBridge()
+    if (nativeHost && typeof nativeHost.importWorldZip === "function") {
+      void importWorldZipViaHost().then((imported) => {
+        if (!imported) return
+        const buf = imported.bytes.buffer.slice(
+          imported.bytes.byteOffset,
+          imported.bytes.byteOffset + imported.bytes.byteLength
+        ) as ArrayBuffer
+        const file = new File([buf], imported.filename, { type: "application/zip" })
+        void session.importZipFile(file)
+      })
+      return
+    }
+    fileInput.click()
+  }
+
   const hudScope = Effect.runSync(Scope.make())
   const hud = await Effect.runPromise(
     mountGameBuilderHud(
       hudRoot,
       session,
       controls,
-      () => fileInput.click(),
+      triggerImportZip,
       hudScope,
       () => glbInput.click()
     )
@@ -155,6 +176,7 @@ const boot = async () => {
     const dtSec = Math.min(0.1, Math.max(0.001, (now - lastTime) / 1000))
     lastTime = now
 
+    controls.pollGamepad(dtSec)
     session.stepInput(
       dtSec,
       controls.state.moveX,

@@ -252,6 +252,9 @@ importers:
       '@openagentsinc/web':
         specifier: workspace:*
         version: link:../web
+      '@openagentsinc/worlds':
+        specifier: workspace:*
+        version: link:../../packages/worlds
       '@opencode/client':
         specifier: 2.4.3
         version: 2.4.3(effect@4.2.0)

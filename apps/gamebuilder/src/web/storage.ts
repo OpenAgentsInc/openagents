@@ -11,6 +11,11 @@ import {
   type WorldSnapshot
 } from "@openagentsinc/worlds"
 import { getNativeWorldStorageBridge } from "./backup-storage.ts"
+import {
+  exportWorldZipViaHost,
+  getNativeHostStorage,
+  type HostBridgeEnvironment
+} from "./native-bridge.ts"
 
 const DB_NAME = "openagents_gamebuilder_worlds_v1"
 const STORE_WORLDS = "worlds"
@@ -161,16 +166,32 @@ export interface StoredLocalWorld {
   readonly snapshot: WorldSnapshot
 }
 
-export const saveWorldLocal = async (snapshot: WorldSnapshot): Promise<void> => {
+export const saveWorldLocal = async (
+  snapshot: WorldSnapshot,
+  env?: HostBridgeEnvironment
+): Promise<void> => {
   const record: StoredLocalWorld = {
     worldId: snapshot.manifest.worldId,
     updatedAtMs: Date.now(),
     snapshot
   }
+  const nativeStorage = getNativeHostStorage(env)
+  if (nativeStorage) {
+    try {
+      await nativeStorage.writeWorld(snapshot.manifest.worldId, JSON.stringify(record))
+      if (nativeStorage.writeMeta) {
+        await nativeStorage.writeMeta("last_world_id", snapshot.manifest.worldId)
+      }
+      return
+    } catch {
+      // Fall back to backup bridge or IndexedDB/localStorage if native bridge write fails
+    }
+  }
   const native = getNativeWorldStorageBridge()
   if (native) {
     await native.saveWorld(record)
     await native.setMeta("last_world_id", record.worldId)
+    return
   }
   await idbPut(STORE_WORLDS, record as unknown as Record<string, unknown>, snapshot.manifest.worldId)
   await idbPut(
@@ -180,7 +201,23 @@ export const saveWorldLocal = async (snapshot: WorldSnapshot): Promise<void> => 
   )
 }
 
-export const loadWorldLocal = async (worldId: string): Promise<WorldSnapshot | null> => {
+export const loadWorldLocal = async (
+  worldId: string,
+  env?: HostBridgeEnvironment
+): Promise<WorldSnapshot | null> => {
+  const nativeStorage = getNativeHostStorage(env)
+  if (nativeStorage) {
+    try {
+      const raw = await nativeStorage.readWorld(worldId)
+      if (raw) {
+        const parsed = JSON.parse(raw) as StoredLocalWorld | WorldSnapshot
+        return "snapshot" in parsed ? parsed.snapshot : parsed
+      }
+      return null
+    } catch {
+      // Fall back to backup bridge or IndexedDB/localStorage
+    }
+  }
   const native = getNativeWorldStorageBridge()
   if (native) {
     const found = await native.loadWorld(worldId)
@@ -190,23 +227,69 @@ export const loadWorldLocal = async (worldId: string): Promise<WorldSnapshot | n
   return rec?.snapshot ?? null
 }
 
-export const loadLastLocalWorld = async (): Promise<WorldSnapshot | null> => {
+export const loadLastLocalWorld = async (
+  env?: HostBridgeEnvironment
+): Promise<WorldSnapshot | null> => {
+  const nativeStorage = getNativeHostStorage(env)
+  if (nativeStorage) {
+    try {
+      const lastId = nativeStorage.readMeta ? await nativeStorage.readMeta("last_world_id") : null
+      if (lastId) {
+        const found = await loadWorldLocal(lastId, env)
+        if (found) return found
+      }
+      const all = await listLocalWorlds(env)
+      return all[0]?.snapshot ?? null
+    } catch {
+      // Fall back to backup bridge or IndexedDB/localStorage
+    }
+  }
   const native = getNativeWorldStorageBridge()
   const nativeLastId = native ? await native.getMeta<string>("last_world_id") : null
   if (nativeLastId) {
-    const found = await loadWorldLocal(nativeLastId)
+    const found = await loadWorldLocal(nativeLastId, env)
     if (found) return found
   }
   const meta = await idbGet<{ key: string; value: string }>(STORE_META, "last_world_id")
   if (meta?.value) {
-    const found = await loadWorldLocal(meta.value)
+    const found = await loadWorldLocal(meta.value, env)
     if (found) return found
   }
-  const all = await listLocalWorlds()
+  const all = await listLocalWorlds(env)
   return all[0]?.snapshot ?? null
 }
 
-export const listLocalWorlds = async (): Promise<ReadonlyArray<StoredLocalWorld>> => {
+export const listLocalWorlds = async (
+  env?: HostBridgeEnvironment
+): Promise<ReadonlyArray<StoredLocalWorld>> => {
+  const nativeStorage = getNativeHostStorage(env)
+  if (nativeStorage) {
+    try {
+      const ids = await nativeStorage.listWorldIds()
+      const rows: Array<StoredLocalWorld> = []
+      for (const id of ids) {
+        const raw = await nativeStorage.readWorld(id)
+        if (!raw) continue
+        try {
+          const parsed = JSON.parse(raw) as StoredLocalWorld | WorldSnapshot
+          if ("snapshot" in parsed) {
+            rows.push(parsed)
+          } else {
+            rows.push({
+              worldId: parsed.manifest.worldId,
+              updatedAtMs: Date.now(),
+              snapshot: parsed
+            })
+          }
+        } catch {
+          // Skip malformed stored snapshot entries
+        }
+      }
+      return rows.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+    } catch {
+      // Fall back to backup bridge or IndexedDB/localStorage
+    }
+  }
   const native = getNativeWorldStorageBridge()
   if (native) {
     return native.listWorlds()
@@ -215,28 +298,65 @@ export const listLocalWorlds = async (): Promise<ReadonlyArray<StoredLocalWorld>
   return [...rows].sort((a, b) => b.updatedAtMs - a.updatedAtMs)
 }
 
-export const downloadE3dWorldZip = (snapshot: WorldSnapshot): void => {
-  const bytes = encodeE3dWorldZip(snapshot)
-  const blob = new Blob(
-    [bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer],
-    { type: "application/zip" }
-  )
-  const url = URL.createObjectURL(blob)
-  const a = document.createElement("a")
+export const deleteWorldLocal = async (
+  worldId: string,
+  env?: HostBridgeEnvironment
+): Promise<boolean> => {
+  const nativeStorage = getNativeHostStorage(env)
+  if (nativeStorage) {
+    try {
+      return await nativeStorage.deleteWorld(worldId)
+    } catch {
+      return false
+    }
+  }
+  try {
+    const db = await openDb()
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_WORLDS, "readwrite")
+      tx.objectStore(STORE_WORLDS).delete(worldId)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(tx.error)
+    })
+    return true
+  } catch {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(`gb:${STORE_WORLDS}:${worldId}`)
+      return true
+    }
+    return false
+  }
+}
+
+export const buildE3dWorldZipFilename = (snapshot: WorldSnapshot): string => {
   const safeName =
     snapshot.manifest.name.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) ||
     snapshot.manifest.seed
-  a.href = url
-  a.download = `${safeName}.e3dworld.zip`
-  document.body.appendChild(a)
-  a.click()
-  a.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 4000)
+  return `${safeName}.e3dworld.zip`
 }
 
-export const importE3dWorldZipFile = async (file: File): Promise<WorldSnapshot> => {
-  const buf = new Uint8Array(await file.arrayBuffer())
-  const snap = decodeE3dWorldZip(buf)
-  await saveWorldLocal(snap)
+export const downloadE3dWorldZip = (
+  snapshot: WorldSnapshot,
+  env?: HostBridgeEnvironment
+): void => {
+  const bytes = encodeE3dWorldZip(snapshot)
+  const filename = buildE3dWorldZipFilename(snapshot)
+  void exportWorldZipViaHost(filename, bytes, env)
+}
+
+export const importE3dWorldZipBytes = async (
+  bytes: Uint8Array,
+  env?: HostBridgeEnvironment
+): Promise<WorldSnapshot> => {
+  const snap = decodeE3dWorldZip(bytes)
+  await saveWorldLocal(snap, env)
   return snap
+}
+
+export const importE3dWorldZipFile = async (
+  file: File,
+  env?: HostBridgeEnvironment
+): Promise<WorldSnapshot> => {
+  const buf = new Uint8Array(await file.arrayBuffer())
+  return importE3dWorldZipBytes(buf, env)
 }
