@@ -4,6 +4,7 @@
  * command delta queueing and reconnect reconciliation.
  */
 
+import { Context, Layer } from "effect"
 import type {
   OfflineDeltaQueueEntry,
   ReconciliationConflict,
@@ -770,3 +771,13 @@ export class OutageSyncController {
     )
   }
 }
+
+export class OutageSyncControllerService extends Context.Service<
+  OutageSyncControllerService,
+  OutageSyncController
+>()("@openagentsinc/gamebuilder/OutageSyncControllerService") {}
+
+export const makeOutageSyncControllerLayer = (
+  controller?: OutageSyncController
+): Layer.Layer<OutageSyncControllerService> =>
+  Layer.succeed(OutageSyncControllerService, controller ?? new OutageSyncController())

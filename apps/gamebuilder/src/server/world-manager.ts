@@ -5,7 +5,7 @@
  */
 
 import crypto from "node:crypto"
-import { Effect, Exit, Scope } from "effect"
+import { Context, Duration, Effect, Exit, FiberMap, Layer, PubSub, Schedule, Scope, Stream } from "effect"
 import type WebSocket from "ws"
 import type { InputFrame } from "@openagentsinc/effect-3d/sim"
 import {
@@ -78,7 +78,6 @@ interface PlayerSession {
 
 interface ActiveWorldRuntime {
   readonly worldId: string
-  readonly scope: Scope.Closeable
   state: WorldSimState
   dirty: boolean
   lastActivityMs: number
@@ -87,12 +86,22 @@ interface ActiveWorldRuntime {
   readonly sessions: Map<string, PlayerSession>
   readonly pendingInputs: Map<string, Array<InputFrame>>
   readonly lastProcessedSeqByActor: Map<string, number>
-  readonly tickTimer: ReturnType<typeof setInterval>
-  readonly idleTimer: ReturnType<typeof setInterval>
-  readonly scheduleTimer: ReturnType<typeof setInterval>
 }
 
 export type SseEventListener = (eventName: string, data: unknown) => void
+
+export interface WorldSseEvent {
+  readonly channelKey: string
+  readonly eventName: string
+  readonly payload: unknown
+}
+
+const logWorldDebug = (op: string, err: unknown): void => {
+  if (process.env["OA_GAMEBUILDER_DEBUG"] === "1") {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.debug(`[gamebuilder] ${op}: ${msg}`)
+  }
+}
 
 export class WorldManager {
   readonly db: WorldsDb
@@ -109,6 +118,9 @@ export class WorldManager {
 
   private readonly activeWorlds = new Map<string, ActiveWorldRuntime>()
   private readonly sseListeners = new Map<string, Set<SseEventListener>>()
+  private readonly ssePubSub: PubSub.PubSub<WorldSseEvent>
+  private readonly managerScope: Scope.Closeable
+  private readonly worldLoops: FiberMap.FiberMap<string, unknown, never>
   private parentAccessCheck:
     | ((input: {
         readonly worldId: string
@@ -139,6 +151,17 @@ export class WorldManager {
       policy: options.backupPolicy,
       now: this.now
     })
+    this.ssePubSub = Effect.runSync(PubSub.sliding<WorldSseEvent>(256))
+    this.managerScope = Effect.runSync(Scope.make())
+    this.worldLoops = Effect.runSync(
+      FiberMap.make<string, unknown, never>().pipe(Scope.provide(this.managerScope))
+    )
+  }
+
+  /** Reactive Effect `PubSub` stream of SSE events (optionally filtered by channelKey) (#14509). */
+  sseStream(channelKey?: string): Stream.Stream<WorldSseEvent> {
+    const base = Stream.fromPubSub(this.ssePubSub)
+    return channelKey === undefined ? base : Stream.filter(base, (ev) => ev.channelKey === channelKey)
   }
 
   isDraining(): boolean {
@@ -177,13 +200,14 @@ export class WorldManager {
   }
 
   emitSse(channelKey: string, eventName: string, payload: unknown): void {
+    PubSub.publishUnsafe(this.ssePubSub, { channelKey, eventName, payload })
     const set = this.sseListeners.get(channelKey)
     if (!set) return
     for (const listener of set) {
       try {
         listener(eventName, payload)
-      } catch {
-        // ignore closed streams
+      } catch (err) {
+        logWorldDebug(`emitSse:${channelKey}`, err)
       }
     }
   }
@@ -264,8 +288,8 @@ export class WorldManager {
     try {
       const fromGcs = await this.blobs.loadLatestSnapshot(worldId)
       if (fromGcs) return fromGcs
-    } catch {
-      // Fallback to Postgres JSONB snapshot
+    } catch (err) {
+      logWorldDebug(`loadLatestSnapshot:${worldId}`, err)
     }
     return rec.fallbackSnapshot
   }
@@ -346,11 +370,9 @@ export class WorldManager {
         .catch(() => undefined)
     }
     const state = fromWorldSnapshot(migrated.snapshot)
-    const scope = Effect.runSync(Scope.make())
 
     const runtime: ActiveWorldRuntime = {
       worldId,
-      scope,
       state,
       dirty: migrated.report.migrated,
       lastActivityMs: Date.now(),
@@ -358,25 +380,48 @@ export class WorldManager {
       scheduleWarningSent: false,
       sessions: new Map(),
       pendingInputs: new Map(),
-      lastProcessedSeqByActor: new Map(),
-      tickTimer: setInterval(() => this.stepActiveWorld(worldId), Math.round(1000 / this.tickHz)),
-      idleTimer: setInterval(() => void this.checkIdleAndHolds(worldId), 5000),
-      scheduleTimer: setInterval(() => void this.checkWorldSchedule(worldId), this.scheduleCheckIntervalMs)
+      lastProcessedSeqByActor: new Map()
     }
 
-    Effect.runSync(
-      Scope.addFinalizer(
-        scope,
-        Effect.sync(() => {
-          clearInterval(runtime.tickTimer)
-          clearInterval(runtime.idleTimer)
-          clearInterval(runtime.scheduleTimer)
-          this.twitch.disconnect(worldId)
-        })
-      )
+    this.activeWorlds.set(worldId, runtime)
+
+    const tickIntervalMs = Math.max(10, Math.round(1000 / this.tickHz))
+    const tickLoop = Effect.sync(() => this.stepActiveWorld(worldId)).pipe(
+      Effect.repeat(Schedule.fixed(Duration.millis(tickIntervalMs)))
+    )
+    const idleLoop = Effect.tryPromise({
+      try: () => this.checkIdleAndHolds(worldId),
+      catch: (err) => (err instanceof Error ? err.message : String(err))
+    }).pipe(
+      Effect.catch((reason) => {
+        logWorldDebug(`idleLoop:${worldId}`, reason)
+        return Effect.void
+      }),
+      Effect.repeat(Schedule.fixed(Duration.millis(5000)))
+    )
+    const scheduleLoop = Effect.tryPromise({
+      try: () => this.checkWorldSchedule(worldId),
+      catch: (err) => (err instanceof Error ? err.message : String(err))
+    }).pipe(
+      Effect.catch((reason) => {
+        logWorldDebug(`scheduleLoop:${worldId}`, reason)
+        return Effect.void
+      }),
+      Effect.repeat(Schedule.fixed(Duration.millis(Math.max(50, this.scheduleCheckIntervalMs))))
     )
 
-    this.activeWorlds.set(worldId, runtime)
+    const combinedWorldLoops = Effect.all([tickLoop, idleLoop, scheduleLoop], {
+      concurrency: "unbounded"
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          this.twitch.disconnect(worldId)
+        })
+      ),
+      Effect.asVoid
+    )
+
+    Effect.runSync(FiberMap.run(this.worldLoops, worldId, combinedWorldLoops))
     return runtime
   }
 
@@ -486,8 +531,8 @@ export class WorldManager {
         if (existing.ws && existing.ws !== ws) {
           try {
             existing.ws.close(4001, "superseded")
-          } catch {
-            // ignore
+          } catch (err) {
+            logWorldDebug("closeWs:superseded", err)
           }
         }
         existing.ws = ws
@@ -570,8 +615,8 @@ export class WorldManager {
     if (prevSess?.ws && prevSess.ws !== ws) {
       try {
         prevSess.ws.close(4001, "reconnected")
-      } catch {
-        // ignore
+      } catch (err) {
+        logWorldDebug("closeWs:reconnected", err)
       }
     }
 
@@ -731,8 +776,8 @@ export class WorldManager {
             })
             try {
               sess.ws.close(4003, "world locked")
-            } catch {
-              // ignore
+            } catch (err) {
+              logWorldDebug("closeWs:worldLocked", err)
             }
             sess.ws = null
           }
@@ -752,8 +797,8 @@ export class WorldManager {
             })
             try {
               sess.ws.close(4003, cmd.kind === "SetAccessGate" ? "access revoked" : "banned")
-            } catch {
-              // ignore
+            } catch (err) {
+              logWorldDebug("closeWs:accessRevoked", err)
             }
             sess.ws = null
           }
@@ -974,8 +1019,8 @@ export class WorldManager {
         this.sendWs(sess.ws, { type: "Kicked", reason })
         try {
           sess.ws.close(4003, "parent permission revoked")
-        } catch {
-          // ignore
+        } catch (err) {
+          logWorldDebug("closeWs:parentRevoked", err)
         }
         sess.ws = null
       }
@@ -1111,8 +1156,8 @@ export class WorldManager {
         this.sendWs(sess.ws, { type: "Kicked", reason })
         try {
           sess.ws.close(4003, "scheduled close")
-        } catch {
-          // ignore
+        } catch (err) {
+          logWorldDebug("closeWs:scheduledClose", err)
         }
         sess.ws = null
       }
@@ -1371,7 +1416,7 @@ export class WorldManager {
     if (!runtime) return
     await this.flushWorld(runtime)
     this.activeWorlds.delete(worldId)
-    await Effect.runPromise(Scope.close(runtime.scope, Exit.void))
+    await Effect.runPromise(FiberMap.remove(this.worldLoops, worldId))
   }
 
   async drainAll(): Promise<{ readonly flushedWorlds: number }> {
@@ -1389,13 +1434,18 @@ export class WorldManager {
           })
           try {
             sess.ws.close(1012, "draining")
-          } catch {
-            // ignore
+          } catch (err) {
+            logWorldDebug("closeWs:draining", err)
           }
         }
       }
       await this.hibernateWorld(worldId)
     }
+    await Effect.runPromise(
+      FiberMap.clear(this.worldLoops).pipe(
+        Effect.andThen(Scope.close(this.managerScope, Exit.void))
+      )
+    )
     this.twitch.disconnectAll()
     return { flushedWorlds: ids.length }
   }
@@ -1406,8 +1456,8 @@ export class WorldManager {
       if (sess.ws && sess.ws.readyState === 1) {
         try {
           sess.ws.send(raw)
-        } catch {
-          // ignore
+        } catch (err) {
+          logWorldDebug(`broadcast:${runtime.worldId}`, err)
         }
       }
     }
@@ -1417,8 +1467,8 @@ export class WorldManager {
     if (ws.readyState !== 1) return
     try {
       ws.send(JSON.stringify(msg))
-    } catch {
-      // ignore
+    } catch (err) {
+      logWorldDebug("sendWs", err)
     }
   }
 
@@ -1432,3 +1482,28 @@ export class WorldManager {
     return code
   }
 }
+
+export class WorldManagerService extends Context.Service<
+  WorldManagerService,
+  WorldManager
+>()("@openagentsinc/gamebuilder/WorldManagerService") {}
+
+/**
+ * Scoped Effect `Layer` providing `WorldManagerService` with guaranteed
+ * `drainAll()` cleanup (flushing worlds and interrupting all `FiberMap` loops)
+ * on `Scope` close (#14509).
+ */
+export const makeWorldManagerLayer = (
+  options: WorldManagerOptions
+): Layer.Layer<WorldManagerService> =>
+  Layer.effect(
+    WorldManagerService,
+    Effect.acquireRelease(
+      Effect.sync(() => new WorldManager(options)),
+      (manager) =>
+        Effect.tryPromise({
+          try: () => manager.drainAll(),
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(Effect.catch(() => Effect.void))
+    )
+  )

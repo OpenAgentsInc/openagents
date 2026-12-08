@@ -6,8 +6,9 @@
  */
 
 import crypto from "node:crypto"
-import { Schema } from "effect"
+import { Context, Duration, Effect, Layer, Schedule, Schema } from "effect"
 import type { Pool } from "pg"
+import { NotificationDeliveryError } from "./effectErrors.ts"
 import {
   DEFAULT_PARENT_REQUEST_TTL_MS,
   ParentPermissionScopeSchema,
@@ -1095,3 +1096,140 @@ export class ParentPermissionsService {
     return { events, grants }
   }
 }
+
+export class ParentNotificationAdapterService extends Context.Service<
+  ParentNotificationAdapterService,
+  ReadonlyArray<ParentNotificationAdapter>
+>()("@openagentsinc/gamebuilder/ParentNotificationAdapterService") {}
+
+const retryTransientNotification = <A>(
+  channel: string,
+  recipient: string,
+  sendOnce: () => Promise<A>,
+  retries = 2
+): Effect.Effect<A, NotificationDeliveryError> =>
+  Effect.tryPromise({
+    try: sendOnce,
+    catch: (err) =>
+      new NotificationDeliveryError({
+        channel,
+        recipient,
+        message: err instanceof Error ? err.message : String(err)
+      })
+  }).pipe(
+    Effect.retry({
+      schedule: Schedule.exponential(Duration.millis(50), 2),
+      times: retries
+    })
+  )
+
+const wrapAdapterWithRetry = (
+  adapter: ParentNotificationAdapter,
+  retries = 2
+): ParentNotificationAdapter => ({
+  channel: adapter.channel,
+  name: adapter.name,
+  send: (payload) =>
+    Effect.runPromise(
+      retryTransientNotification(
+        adapter.channel,
+        payload.recipient,
+        async () => {
+          const receipt = await adapter.send(payload)
+          if (!receipt.delivered && receipt.error && /5\d\d|network|timeout/i.test(receipt.error)) {
+            throw new Error(receipt.error)
+          }
+          return receipt
+        },
+        retries
+      ).pipe(
+        Effect.catch((err) =>
+          Effect.succeed<ParentNotificationReceipt>({
+            delivered: false,
+            channel: adapter.channel,
+            recipient: payload.recipient,
+            sentAtMs: Date.now(),
+            error: err.message
+          })
+        )
+      )
+    )
+})
+
+export const InMemoryNotificationLive = (options?: {
+  readonly channel?: NotificationChannel | undefined
+  readonly name?: string | undefined
+  readonly fail?: boolean | undefined
+}): Layer.Layer<ParentNotificationAdapterService> =>
+  Layer.succeed(ParentNotificationAdapterService, [new InMemoryNotificationAdapter(options)])
+
+export const WebhookPushLive = (options: {
+  readonly webhookUrl: string
+  readonly authToken?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly retries?: number | undefined
+}): Layer.Layer<ParentNotificationAdapterService> =>
+  Layer.succeed(ParentNotificationAdapterService, [
+    wrapAdapterWithRetry(new WebhookPushAdapter(options), options.retries ?? 2)
+  ])
+
+export const EmailApiLive = (options: {
+  readonly apiUrl: string
+  readonly apiKey: string
+  readonly fromEmail: string
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly retries?: number | undefined
+}): Layer.Layer<ParentNotificationAdapterService> =>
+  Layer.succeed(ParentNotificationAdapterService, [
+    wrapAdapterWithRetry(new EmailApiAdapter(options), options.retries ?? 2)
+  ])
+
+export const SmsApiLive = (options: {
+  readonly apiUrl: string
+  readonly apiKey: string
+  readonly fromNumber: string
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly retries?: number | undefined
+}): Layer.Layer<ParentNotificationAdapterService> =>
+  Layer.succeed(ParentNotificationAdapterService, [
+    wrapAdapterWithRetry(new SmsApiAdapter(options), options.retries ?? 2)
+  ])
+
+export class ParentPermissionsEffectService extends Context.Service<
+  ParentPermissionsEffectService,
+  ParentPermissionsService
+>()("@openagentsinc/gamebuilder/ParentPermissionsEffectService") {}
+
+/**
+ * Composes `ParentPermissionsService` from `ParentNotificationAdapterService`
+ * and initializes its underlying SQL/in-memory store (#14509).
+ */
+export const makeParentPermissionsLayer = (
+  options: Omit<ParentPermissionsServiceOptions, "adapters"> & {
+    readonly adapters?: ReadonlyArray<ParentNotificationAdapter> | undefined
+  }
+): Layer.Layer<
+  ParentPermissionsEffectService,
+  NotificationDeliveryError,
+  ParentNotificationAdapterService
+> =>
+  Layer.effect(
+    ParentPermissionsEffectService,
+    Effect.gen(function* () {
+      const injectedAdapters = yield* ParentNotificationAdapterService
+      const service = new ParentPermissionsService({
+        ...options,
+        adapters: options.adapters ?? injectedAdapters
+      })
+      yield* Effect.tryPromise({
+        try: () => service.init(),
+        catch: (err) =>
+          new NotificationDeliveryError({
+            channel: "init",
+            recipient: "store",
+            message: err instanceof Error ? err.message : String(err)
+          })
+      })
+      return service
+    })
+  )
