@@ -1,5 +1,5 @@
 // Firm reason: 1 (Effect v4 Dropbox folder browsing, jailed file listing, and content download adapter for ScopedConnectorService, #14491).
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import type {
   BrowsableResourceItem,
   DropboxResourceFilter
@@ -16,20 +16,13 @@ export type DropboxErrorCode =
   | "file_too_large"
   | "upstream_error"
 
-export class DropboxError {
-  readonly _tag = "DropboxError"
+export class DropboxError extends Data.TaggedError("DropboxError")<{
   readonly status: number
   readonly code: DropboxErrorCode
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 500,
-    code: DropboxErrorCode = "upstream_error"
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 500, code: DropboxErrorCode = "upstream_error") {
+    super({ message, status, code })
   }
 }
 

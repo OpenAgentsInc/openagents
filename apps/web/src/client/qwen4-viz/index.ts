@@ -15,6 +15,7 @@ import {
   stepAndRender,
   stepCameraRig,
   type CameraRigService,
+  type Effect3dError,
   type GpuBackendKind,
   type GpuBackendService,
   type PickEvent,
@@ -218,7 +219,7 @@ const buildQwen4SceneEffect = (
   baseDpr: number,
   disableRenderLoop: boolean,
   hooks: InternalHooks
-): Effect.Effect<InternalSceneRuntime, unknown> =>
+): Effect.Effect<InternalSceneRuntime, Effect3dError> =>
   Effect.gen(function* () {
     const appLayer = Layer.mergeAll(
       World.layer({ clearColor: [0.014, 0.018, 0.026, 1] }),

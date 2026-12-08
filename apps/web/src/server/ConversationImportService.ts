@@ -6,7 +6,7 @@
  * hydrate into `SessionSnapshot` via `SessionHub`, and continue seamlessly in
  * OpenAgents Cloud with full `buildRecallHistory` context.
  */
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import {
   convertConversationImport,
   type DetectedImportFormat,
@@ -17,18 +17,14 @@ import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import type { SessionEventStoreApi } from "./SessionEventStore.ts"
 import type { TraceArchiveStoreApi } from "./TraceArchiveStore.ts"
 
-export class ConversationImportError {
-  readonly _tag = "ConversationImportError"
+export class ConversationImportError extends Data.TaggedError("ConversationImportError")<{
   readonly message: string
   readonly status: number
   readonly code: string
   readonly rule?: string | undefined
-
+}> {
   constructor(message: string, status = 400, code = "import_failed", rule?: string) {
-    this.message = message
-    this.status = status
-    this.code = code
-    if (rule !== undefined) this.rule = rule
+    super({ message, status, code, ...(rule !== undefined ? { rule } : {}) })
   }
 }
 

@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   IssueThreadLinkKey,
   type IssueDetail,
@@ -34,15 +34,14 @@ const statusForReason = (reason: IssueTrackerErrorReason): number => {
   }
 }
 
-export class IssueTrackerError {
-  readonly _tag = "IssueTrackerError" as const
+export class IssueTrackerError extends Data.TaggedError("IssueTrackerError")<{
   readonly tracker: IssueTrackerKind
   readonly operation: string
   readonly reason: IssueTrackerErrorReason
   readonly status: number
   readonly message: string
   readonly retryAtMs?: number | undefined
-
+}> {
   constructor(
     tracker: IssueTrackerKind,
     operation: string,
@@ -50,14 +49,14 @@ export class IssueTrackerError {
     message: string,
     opts?: { readonly status?: number | undefined; readonly retryAtMs?: number | undefined }
   ) {
-    this.tracker = tracker
-    this.operation = operation
-    this.reason = reason
-    this.message = message
-    this.status = opts?.status ?? statusForReason(reason)
-    if (opts?.retryAtMs !== undefined) {
-      this.retryAtMs = opts.retryAtMs
-    }
+    super({
+      tracker,
+      operation,
+      reason,
+      message,
+      status: opts?.status ?? statusForReason(reason),
+      ...(opts?.retryAtMs !== undefined ? { retryAtMs: opts.retryAtMs } : {})
+    })
   }
 }
 

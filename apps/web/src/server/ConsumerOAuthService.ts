@@ -6,7 +6,7 @@ import {
   randomBytes,
   timingSafeEqual
 } from "node:crypto"
-import { Context, Effect, Layer, Option } from "effect"
+import { Data, Context, Effect, Layer, Option } from "effect"
 import {
   classifyEmailForTriage,
   CONSUMER_OAUTH_PROVIDERS,
@@ -69,20 +69,13 @@ export type ConsumerOAuthErrorCode =
   | "decrypt_failed"
   | "upstream_error"
 
-export class ConsumerOAuthError {
-  readonly _tag = "ConsumerOAuthError"
+export class ConsumerOAuthError extends Data.TaggedError("ConsumerOAuthError")<{
   readonly status: number
   readonly code: ConsumerOAuthErrorCode
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 500,
-    code: ConsumerOAuthErrorCode = "upstream_error"
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 500, code: ConsumerOAuthErrorCode = "upstream_error") {
+    super({ message, status, code })
   }
 }
 

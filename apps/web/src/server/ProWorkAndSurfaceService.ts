@@ -1,6 +1,6 @@
 // Firm reason: 1 (Effect v4 control-plane service for Wave 4 Project Work Graph, capacity rollup, conditional artv_ library revisions, /surface MCP Apps, and host bridge).
 import { randomBytes } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import { memorySha256Hex } from "@openagentsinc/shared/memory-ledger.ts"
@@ -40,15 +40,13 @@ import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStor
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 
-export class ProWorkAndSurfaceError {
-  readonly _tag = "ProWorkAndSurfaceError"
+export class ProWorkAndSurfaceError extends Data.TaggedError("ProWorkAndSurfaceError")<{
   readonly status: number
   readonly code: string
   readonly message: string
+}> {
   constructor(message: string, status = 500, code = "work_surface_error") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

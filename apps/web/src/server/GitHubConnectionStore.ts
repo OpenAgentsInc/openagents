@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
-import { Context, Effect, Layer, Redacted } from "effect"
+import { Data, Context, Effect, Layer, Redacted } from "effect"
 import { isProductionEnvironment } from "./Auth.ts"
 import {
   ConvexAdminClient,
@@ -16,13 +16,12 @@ import {
   type ProviderVaultKeyRing
 } from "./ProviderVaultCrypto.ts"
 
-export class GitHubConnectionError {
-  readonly _tag = "GitHubConnectionError"
+export class GitHubConnectionError extends Data.TaggedError("GitHubConnectionError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

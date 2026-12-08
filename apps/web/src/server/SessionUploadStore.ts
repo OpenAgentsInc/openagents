@@ -15,7 +15,7 @@ import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   classifyAttachmentFile,
   extractExtension,
@@ -33,17 +33,14 @@ import { DocumentText, DocumentTextError } from "./DocumentText.ts"
 
 const MAX_STORED_UPLOADS_PER_SESSION = 64
 
-export class SessionUploadError {
-  readonly _tag = "SessionUploadError"
+export class SessionUploadError extends Data.TaggedError("SessionUploadError")<{
   readonly status: number
   readonly code: string
   readonly message: string
   readonly cause?: unknown
+}> {
   constructor(message: string, status = 400, code = "upload_failed", cause?: unknown) {
-    this.message = message
-    this.status = status
-    this.code = code
-    if (cause !== undefined) this.cause = cause
+    super({ message, status, code, ...(cause !== undefined ? { cause } : {}) })
   }
 }
 

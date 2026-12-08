@@ -258,8 +258,11 @@ const watchStream = <A>(register: (emit: (value: A) => void) => () => void): Str
     )
   )
 
-const attempt = <A>(run: () => Promise<A>): Effect.Effect<A, unknown> =>
-  Effect.tryPromise({ try: run, catch: (cause) => cause })
+const attempt = <A>(run: () => Promise<A>): Effect.Effect<A, TeamDocsQueryError> =>
+  Effect.tryPromise({
+    try: run,
+    catch: (cause) => queryError(cause instanceof Error ? cause.message : String(cause))
+  })
 
 /**
  * Every Docs query and command, on the `TeamDocsApi` that `resolve` returns
@@ -342,7 +345,7 @@ export const teamDocsLayersFromApi = (resolve: (teamId: string) => TeamDocsApi |
         Effect.flatMap((found) =>
           file instanceof Blob
             ? attempt(() => found.uploadImage({ docId, file }))
-            : Effect.fail(new Error("That file could not be read."))
+            : Effect.fail(queryError("That file could not be read."))
         ),
         Effect.map((image) => UploadTeamDocImageAck.Uploaded({ uploadId, ...image })),
         Effect.catch((cause) =>

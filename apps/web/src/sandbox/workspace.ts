@@ -1,3 +1,4 @@
+import { Data } from "effect"
 /**
  * Modular, zero-`effect` workspace inspection handlers for Cloud Run Sandbox Bridge
  * (`src/sandbox/bridge-server.ts`) and local `WorkspaceService` (`src/server/WorkspaceService.ts`).
@@ -77,15 +78,13 @@ import {
   type WorkspaceWriteFileResultCore
 } from "@openagentsinc/shared/workspace-core.ts"
 
-export class SandboxWorkspaceError extends Error {
+export class SandboxWorkspaceError extends Data.TaggedError("SandboxWorkspaceError")<{
+  readonly message: string
   readonly status: number
   readonly code: WorkspaceErrorCode
-
+}> {
   constructor(message: string, status: number, code: WorkspaceErrorCode) {
-    super(message)
-    this.name = "SandboxWorkspaceError"
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

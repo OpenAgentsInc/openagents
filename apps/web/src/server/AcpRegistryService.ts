@@ -6,7 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { inflateRawSync } from "node:zlib"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Data, Context, Effect, Layer, Schema } from "effect"
 import {
   ACP_REGISTRY_PLATFORM_TARGETS,
   AcpRegistryCatalog,
@@ -51,40 +51,37 @@ export type AcpRegistryErrorCode =
   | "unsafe_archive_path"
   | "invalid_local_command"
 
-export class AcpRegistryError {
-  readonly _tag = "AcpRegistryError"
+export class AcpRegistryError extends Data.TaggedError("AcpRegistryError")<{
   readonly code: AcpRegistryErrorCode
   readonly status: number
   readonly message: string
-
+}> {
   constructor(message: string, code: AcpRegistryErrorCode = "fetch_failed", status = 500) {
-    this.message = message
-    this.code = code
-    this.status = status
+    super({ message, code, status })
   }
 }
 
-export class AcpRegistryChecksumError {
-  readonly _tag = "AcpRegistryChecksumError"
-  readonly code = "checksum_mismatch" as const
-  readonly status = 422 as const
+export class AcpRegistryChecksumError extends Data.TaggedError("AcpRegistryChecksumError")<{
+  readonly code: "checksum_mismatch"
+  readonly status: 422
   readonly agentId: string
   readonly archiveUrl: string
   readonly expectedSha256: string
   readonly actualSha256: string
   readonly message: string
-
+}> {
   constructor(opts: {
     readonly agentId: string
     readonly archiveUrl: string
     readonly expectedSha256: string
     readonly actualSha256: string
   }) {
-    this.agentId = opts.agentId
-    this.archiveUrl = opts.archiveUrl
-    this.expectedSha256 = opts.expectedSha256
-    this.actualSha256 = opts.actualSha256
-    this.message = `SHA-256 checksum mismatch for ACP agent "${opts.agentId}": expected ${opts.expectedSha256}, got ${opts.actualSha256}.`
+    super({
+      ...opts,
+      code: "checksum_mismatch",
+      status: 422,
+      message: `SHA-256 checksum mismatch for ACP agent "${opts.agentId}": expected ${opts.expectedSha256}, got ${opts.actualSha256}.`
+    })
   }
 }
 

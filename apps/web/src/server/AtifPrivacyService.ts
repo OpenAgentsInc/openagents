@@ -6,7 +6,7 @@ import {
   randomBytes,
   scryptSync
 } from "node:crypto"
-import { Context, Effect, Layer, Option } from "effect"
+import { Data, Context, Effect, Layer, Option } from "effect"
 import {
   computeSha256Hex,
   redactAtifContent,
@@ -52,20 +52,13 @@ export type AtifPrivacyErrorCode =
   | "not_found"
   | "crypto_error"
 
-export class AtifPrivacyError {
-  readonly _tag = "AtifPrivacyError"
+export class AtifPrivacyError extends Data.TaggedError("AtifPrivacyError")<{
   readonly status: number
   readonly code: AtifPrivacyErrorCode
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 400,
-    code: AtifPrivacyErrorCode = "invalid_input"
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 400, code: AtifPrivacyErrorCode = "invalid_input") {
+    super({ message, status, code })
   }
 }
 

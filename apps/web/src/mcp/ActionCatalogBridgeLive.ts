@@ -84,11 +84,11 @@ export const makeProgressiveGatewayActionBridge = (
         )
         .pipe(
           Effect.mapError(
-            (msg) =>
+            (err) =>
               new ActionInvokeError({
                 status: 500,
                 code: "gateway_error",
-                message: msg,
+                message: err.message,
                 outcome: "unknown"
               })
           ),

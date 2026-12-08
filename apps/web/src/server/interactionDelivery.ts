@@ -1,6 +1,6 @@
 // Firm reason: 1 (Focused outbound [ASK] email/Slack delivery & wire projection helpers extracted from InteractionService.ts).
 import { randomBytes } from "node:crypto"
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import {
   buildInteractionConstraintRule,
   formatInteractionResumePrompt,
@@ -60,17 +60,13 @@ export const validateInteractionReplyPolicy = (input: {
   return HS_REPLY_ALLOW
 }
 
-export class InteractionServiceError {
-  readonly _tag = "InteractionServiceError"
+export class InteractionServiceError extends Data.TaggedError("InteractionServiceError")<{
   readonly status: number
   readonly message: string
   readonly code?: string | undefined
+}> {
   constructor(message: string, status = 500, code?: string | undefined) {
-    this.message = message
-    this.status = status
-    if (code !== undefined) {
-      this.code = code
-    }
+    super({ message, status, ...(code !== undefined ? { code } : {}) })
   }
 }
 

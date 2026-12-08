@@ -21,7 +21,7 @@ import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { Effect } from "effect";
+import { Data, Effect } from "effect";
 import {
   extractQwen4ToolParamTypes,
   parsePsionicQwen4XmlToolCalls,
@@ -1324,10 +1324,22 @@ export async function qualifyLocalModel(
   };
 }
 
+export class ModelQualificationError extends Data.TaggedError("ModelQualificationError")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {
+  constructor(message: string, cause?: unknown) {
+    super({ message, ...(cause !== undefined ? { cause } : {}) });
+  }
+}
+
 export const qualifyLocalModelEffect = (
   opts: QualifyModelOptions,
-): Effect.Effect<ModelQualificationReceipt, Error> =>
+): Effect.Effect<ModelQualificationReceipt, ModelQualificationError> =>
   Effect.tryPromise({
     try: () => qualifyLocalModel(opts),
-    catch: (err) => (err instanceof Error ? err : new Error(String(err))),
+    catch: (err) =>
+      err instanceof ModelQualificationError
+        ? err
+        : new ModelQualificationError(err instanceof Error ? err.message : String(err), err),
   });

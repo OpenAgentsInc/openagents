@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import type {
   BrowsableResourceItem,
   DriveFileSummary,
@@ -19,20 +19,13 @@ export type GoogleDriveErrorCode =
   | "sync_conflict"
   | "upstream_error"
 
-export class GoogleDriveError {
-  readonly _tag = "GoogleDriveError"
+export class GoogleDriveError extends Data.TaggedError("GoogleDriveError")<{
   readonly status: number
   readonly code: GoogleDriveErrorCode
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 500,
-    code: GoogleDriveErrorCode = "upstream_error"
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 500, code: GoogleDriveErrorCode = "upstream_error") {
+    super({ message, status, code })
   }
 }
 

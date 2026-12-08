@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   pubkeyHexToNpub,
   verifyNostrEvent,
@@ -33,13 +33,12 @@ export const resolvePrincipalSessionId = (
   return deriveFallbackSessionId(`${principal.authMethod}:${principal.accountId}`)
 }
 
-export class AuthError {
-  readonly _tag = "AuthError"
+export class AuthError extends Data.TaggedError("AuthError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 401) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

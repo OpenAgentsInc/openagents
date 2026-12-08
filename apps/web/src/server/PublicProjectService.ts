@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   buildPublicProjectGraph,
   CANONICAL_ERGO_PROJECT_SLUG,
@@ -26,13 +26,12 @@ import {
   TeamProjectStore
 } from "./TeamProjectStore.ts"
 
-export class PublicProjectError {
-  readonly _tag = "PublicProjectError"
+export class PublicProjectError extends Data.TaggedError("PublicProjectError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 
@@ -417,10 +416,10 @@ export class PublicProjectService extends Context.Service<
   PublicProjectServiceApi
 >()("openagents/PublicProjectService") {
   static readonly make = (store: {
-    readonly listPublicTeams: () => Effect.Effect<ReadonlyArray<PublicTeamProjection>, unknown>
+    readonly listPublicTeams: () => Effect.Effect<ReadonlyArray<PublicTeamProjection>, PublicProjectError | { readonly _tag: string }>
     readonly listPublicProjects: (
       teamSlug?: string | undefined
-    ) => Effect.Effect<ReadonlyArray<PublicProjectProjection>, unknown>
+    ) => Effect.Effect<ReadonlyArray<PublicProjectProjection>, PublicProjectError | { readonly _tag: string }>
   }): PublicProjectServiceApi => {
     const githubCache = new Map<string, GitHubSyncSnapshot>()
 

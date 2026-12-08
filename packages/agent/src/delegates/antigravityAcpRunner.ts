@@ -7,9 +7,11 @@ import * as Scope from "effect/Scope"
 import {
   makeAcpClient,
   type AcpClient,
+  type AcpError,
   type AcpInitializeResult,
   type AcpSessionUpdateEnvelope
 } from "@openagentsinc/effect-acp"
+import { ExternalDelegateError } from "../engine/agentRuntimeErrors.ts"
 import { makeAcpStdioTransport } from "@openagentsinc/effect-acp/transports"
 import {
   AntigravityConfigOptionsCache,
@@ -719,11 +721,15 @@ export class AcpAgentRunner {
     }
   }
 
-  private ensureSessionReadyEffect(turnInput: AcpRunnerTurnInput): Effect.Effect<AcpClient, unknown> {
+  private ensureSessionReadyEffect(
+    turnInput: AcpRunnerTurnInput
+  ): Effect.Effect<AcpClient, AcpError | ExternalDelegateError> {
     const self = this
     return Effect.gen(function* () {
       if (self.closed) {
-        return yield* Effect.fail(new Error("AcpAgentRunner is closed."))
+        return yield* Effect.fail(
+          new ExternalDelegateError({ delegate: "antigravity", message: "AcpAgentRunner is closed." })
+        )
       }
       const controlTimeoutMs = self.opts.controlTimeoutMs ?? DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS
       const args = self.resolveArgs()
@@ -951,10 +957,12 @@ export class AcpAgentRunner {
             releaseAntigravityRuntimeLease(self.runtimeLeasePath)
             self.runtimeLeasePath = null
             const normalizedMsg = normalizeAntigravityRuntimeError(err, "Antigravity ACP")
-            if (normalizedMsg !== (err instanceof Error ? err.message : String(err))) {
-              return yield* Effect.fail(new Error(normalizedMsg, { cause: err }))
+            if (err instanceof ExternalDelegateError) {
+              return yield* Effect.fail(err)
             }
-            return yield* Effect.fail(err)
+            return yield* Effect.fail(
+              new ExternalDelegateError({ delegate: "antigravity", message: normalizedMsg })
+            )
           })
         )
       )
@@ -965,7 +973,7 @@ export class AcpAgentRunner {
     client: AcpClient,
     sessionId: string,
     turnInput: AcpRunnerTurnInput
-  ): Effect.Effect<void, unknown> {
+  ): Effect.Effect<void, AcpError | ExternalDelegateError> {
     const self = this
     return Effect.gen(function* () {
       const controlTimeoutMs = self.opts.controlTimeoutMs ?? DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS
@@ -1037,7 +1045,7 @@ export class AcpAgentRunner {
   private runEffectWithActivityIdleWatchdog<T, E>(
     work: Effect.Effect<T, E>,
     onTimeout: Effect.Effect<void>
-  ): Effect.Effect<T, E | Error> {
+  ): Effect.Effect<T, E | ExternalDelegateError> {
     const idleTimeoutMs = this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS
     let lastActivityAt = Date.now()
     const onBump = () => { lastActivityAt = Date.now() }
@@ -1055,7 +1063,10 @@ export class AcpAgentRunner {
           if (Date.now() - lastActivityAt >= idleTimeoutMs) {
             yield* onTimeout.pipe(Effect.ignore)
             return yield* Effect.fail(
-              new Error(`Antigravity ACP prompt timed out after ${idleTimeoutMs}ms of inactivity.`)
+              new ExternalDelegateError({
+                delegate: "antigravity",
+                message: `Antigravity ACP prompt timed out after ${idleTimeoutMs}ms of inactivity.`
+              })
             )
           }
         }
@@ -1070,7 +1081,7 @@ export class AcpAgentRunner {
     turnInput: AcpRunnerTurnInput
   ): Effect.Effect<
     { readonly client: AcpClient; readonly sessionId: string; readonly createdFresh: boolean },
-    unknown
+    AcpError | ExternalDelegateError
   > {
     const self = this
     return Effect.gen(function* () {
@@ -1093,7 +1104,7 @@ export class AcpAgentRunner {
 
   readonly runTurnEffect = (
     turnInput: AcpRunnerTurnInput
-  ): Effect.Effect<AcpRunnerTurnResult, unknown> => {
+  ): Effect.Effect<AcpRunnerTurnResult, AcpError | ExternalDelegateError> => {
     const self = this
     return Effect.gen(function* () {
       self.clearContinuationTimer()
@@ -1254,10 +1265,12 @@ export class AcpAgentRunner {
             normalizeAntigravityRuntimeError(err, "Antigravity ACP")
           )
           const normalizedMsg = normalizeAntigravityRuntimeError(err, "Antigravity ACP")
-          if (normalizedMsg !== (err instanceof Error ? err.message : String(err))) {
-            return Effect.fail(new Error(normalizedMsg, { cause: err }))
+          if (err instanceof ExternalDelegateError) {
+            return Effect.fail(err)
           }
-          return Effect.fail(err)
+          return Effect.fail(
+            new ExternalDelegateError({ delegate: "antigravity", message: normalizedMsg })
+          )
         }),
         Effect.ensuring(
           Effect.sync(() => {
@@ -1276,12 +1289,17 @@ export class AcpAgentRunner {
     return await Effect.runPromise(this.runTurnEffect(turnInput))
   }
 
-  readonly steerEffect = (steerText: string): Effect.Effect<void, unknown> => {
+  readonly steerEffect = (
+    steerText: string
+  ): Effect.Effect<void, AcpError | ExternalDelegateError> => {
     const self = this
     return Effect.gen(function* () {
       if (!self.activeClient || !self.activeSessionId || self.promptsInFlight <= 0) {
         return yield* Effect.fail(
-          new Error("Cannot steer when no Antigravity ACP prompt is in flight.")
+          new ExternalDelegateError({
+            delegate: "antigravity",
+            message: "Cannot steer when no Antigravity ACP prompt is in flight."
+          })
         )
       }
       self.promptsInFlight += 1

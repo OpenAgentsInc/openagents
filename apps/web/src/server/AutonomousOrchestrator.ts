@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   buildIndependentVerifierPrompt,
   DEFAULT_CONSECUTIVE_BREAKS_PAUSE_THRESHOLD,
@@ -28,14 +28,8 @@ export const DEFAULT_POST_DEPLOY_PROBE_TIMEOUT_MS = 10_000
 export const POST_DEPLOY_HEALTH_PATHS = ["/api/health", "/", "/projects"] as const
 export type PostDeployHealthPath = (typeof POST_DEPLOY_HEALTH_PATHS)[number]
 
-export class AutonomousOrchestratorError {
-  readonly _tag = "AutonomousOrchestratorError" as const
-  readonly status: number
-  readonly message: string
-  constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
-  }
+export class AutonomousOrchestratorError extends Data.TaggedError("AutonomousOrchestratorError")<{ readonly status: number; readonly message: string }> {
+  constructor(message: string, status = 500) { super({ message, status }) }
 }
 
 export interface SpawnVerifierThreadParams {
@@ -106,15 +100,17 @@ export interface SpawnIndependentVerifierResult {
   readonly budgetDecision: ThreadAndProjectBudgetDecision | null
 }
 
+export type OrchestratorDepError = AutonomousOrchestratorError | Error | { readonly _tag: string }
+
 export interface IndependentVerifierDeps {
   readonly spawnVerifierThread: (
     params: SpawnVerifierThreadParams
-  ) => Effect.Effect<SpawnVerifierThreadResult, unknown>
+  ) => Effect.Effect<SpawnVerifierThreadResult, OrchestratorDepError>
   readonly pauseProject?: (params: {
     readonly accountId: string
     readonly projectId: string
     readonly reason: string
-  }) => Effect.Effect<void, unknown>
+  }) => Effect.Effect<void, OrchestratorDepError>
   readonly publishCommitStatus?: (params: {
     readonly accountId?: string | undefined
     readonly repoSlug: string
@@ -122,7 +118,7 @@ export interface IndependentVerifierDeps {
     readonly state: "pending" | "success" | "failure" | "error"
     readonly context: string
     readonly description: string
-  }) => Effect.Effect<void, unknown>
+  }) => Effect.Effect<void, OrchestratorDepError>
   readonly now?: (() => number) | undefined
 }
 
@@ -184,35 +180,35 @@ export interface MergeQueueEscalationNotification {
 export interface MergeQueueDeps {
   readonly checkPathPolicy?: (
     pr: MergeQueuePrItem
-  ) => Effect.Effect<PathPolicyCheckResult, unknown>
+  ) => Effect.Effect<PathPolicyCheckResult, OrchestratorDepError>
   readonly rebasePullRequest: (
     pr: MergeQueuePrItem
-  ) => Effect.Effect<RebasePrResult, unknown>
+  ) => Effect.Effect<RebasePrResult, OrchestratorDepError>
   readonly verifyRebasedPullRequest?: (
     pr: MergeQueuePrItem,
     rebasedSha: string | null
-  ) => Effect.Effect<{ readonly passed: boolean; readonly summary?: string | undefined }, unknown>
+  ) => Effect.Effect<{ readonly passed: boolean; readonly summary?: string | undefined }, OrchestratorDepError>
   readonly mergePullRequest: (
     pr: MergeQueuePrItem
-  ) => Effect.Effect<MergePrResult, unknown>
+  ) => Effect.Effect<MergePrResult, OrchestratorDepError>
   readonly notifySiblingToRebase?: (
     notification: SiblingRebaseNotification
-  ) => Effect.Effect<void, unknown>
+  ) => Effect.Effect<void, OrchestratorDepError>
   readonly escalateToUser?: (
     escalation: MergeQueueEscalationNotification
-  ) => Effect.Effect<void, unknown>
+  ) => Effect.Effect<void, OrchestratorDepError>
   readonly pauseProject?: (params: {
     readonly accountId: string
     readonly projectId: string
     readonly reason: string
-  }) => Effect.Effect<void, unknown>
+  }) => Effect.Effect<void, OrchestratorDepError>
   readonly onCoordinatorRollup?: (params: {
     readonly accountId: string
     readonly projectId: string
     readonly summary: string
     readonly prNumber?: number | undefined
     readonly repoSlug?: string | undefined
-  }) => Effect.Effect<void, unknown>
+  }) => Effect.Effect<void, OrchestratorDepError>
 }
 
 export interface ProcessMergeQueueInput {
@@ -300,12 +296,12 @@ export interface PostDeployEscalationDeps {
     readonly mergeSha?: string | null | undefined
     readonly report: PostDeployHealthReport
     readonly rollbackAction: string
-  }) => Effect.Effect<void, unknown>
+  }) => Effect.Effect<void, OrchestratorDepError>
   readonly pauseProject?: (params: {
     readonly accountId: string
     readonly projectId: string
     readonly reason: string
-  }) => Effect.Effect<void, unknown>
+  }) => Effect.Effect<void, OrchestratorDepError>
 }
 
 export interface AutonomousOrchestratorDeps {

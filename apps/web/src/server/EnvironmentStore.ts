@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   builtInEnvironments,
   DEFAULT_ENV_ID,
@@ -22,13 +22,12 @@ import {
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 
-export class EnvironmentStoreError {
-  readonly _tag = "EnvironmentStoreError"
+export class EnvironmentStoreError extends Data.TaggedError("EnvironmentStoreError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

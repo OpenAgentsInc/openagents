@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Redacted } from "effect"
+import { Data, Context, Effect, Layer, Redacted } from "effect"
 import {
   evaluatePathScopePolicy,
   hasActivePathScopePolicy,
@@ -48,15 +48,13 @@ const defaultStatusForCode = (code: GitHubPrErrorCode): number => {
   }
 }
 
-export class GitHubPrError {
-  readonly _tag = "GitHubPrError" as const
+export class GitHubPrError extends Data.TaggedError("GitHubPrError")<{
   readonly status: number
   readonly code: GitHubPrErrorCode
   readonly message: string
+}> {
   constructor(code: GitHubPrErrorCode, message: string, status?: number) {
-    this.code = code
-    this.message = message
-    this.status = status ?? defaultStatusForCode(code)
+    super({ code, message, status: status ?? defaultStatusForCode(code) })
   }
 }
 

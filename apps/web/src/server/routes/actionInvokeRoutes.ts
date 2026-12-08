@@ -12,7 +12,7 @@ import {
   callerFromAuthPrincipal,
   makeActionRequestId
 } from "../ActionInvokeService.ts"
-import { Auth } from "../Auth.ts"
+import { Auth, type AuthError } from "../Auth.ts"
 import { decodeJsonBody, jsonResponse, mapAnyError } from "../http/apiRouteHelpers.ts"
 import { normalizeV1AuthHeaders } from "./proContextRoutes.ts"
 import { ACTION_INVOKE_ROUTE_AUTH_SPECS, declareRoute } from "./routeAuth.ts"
@@ -34,7 +34,7 @@ export const resolveActionCallerFromRequest = (
   req: HttpServerRequest.HttpServerRequest,
   auth: Context.Service.Shape<typeof Auth>,
   actionInvoke: Context.Service.Shape<typeof ActionInvokeService>
-): Effect.Effect<ActionCallerContext, unknown> =>
+): Effect.Effect<ActionCallerContext, ActionInvokeError | AuthError> =>
   Effect.gen(function*() {
     const normalizedHeaders = normalizeV1AuthHeaders(req.headers)
     const origin = resolveRequestOriginSimple(req)

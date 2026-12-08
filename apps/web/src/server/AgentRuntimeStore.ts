@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { Context, Effect, Layer, Option } from "effect"
+import { Data, Context, Effect, Layer, Option } from "effect"
 import {
   capabilitiesFromProviderHarness,
   defaultCapabilitiesForRuntimeKind,
@@ -70,20 +70,13 @@ export type AgentRuntimeErrorCode =
   | "conflict"
   | "persistence_error"
 
-export class AgentRuntimeError {
-  readonly _tag = "AgentRuntimeError"
+export class AgentRuntimeError extends Data.TaggedError("AgentRuntimeError")<{
   readonly status: number
   readonly code: AgentRuntimeErrorCode
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 500,
-    code: AgentRuntimeErrorCode = "persistence_error"
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 500, code: AgentRuntimeErrorCode = "persistence_error") {
+    super({ message, status, code })
   }
 }
 

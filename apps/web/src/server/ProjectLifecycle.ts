@@ -144,6 +144,7 @@ export interface PublishGoalVerificationCommitStatusParams {
   readonly workspace?: ProjectWorkspaceBundle | null | undefined
 }
 
+export type ProjectLifecycleHookError = Error | { readonly _tag: string }
 export interface ProjectLifecycleDeps {
   readonly workspaceStore: ProjectWorkspaceStoreApi
   readonly eventStore?: SessionEventStoreApi | undefined
@@ -151,19 +152,16 @@ export interface ProjectLifecycleDeps {
   readonly gitHubPrService?: GitHubPrServiceApi | undefined
   readonly controlPlaneBaseUrl?: string | undefined
   readonly onDrainThread?:
-    | ((
-        thread: ProjectThreadSummary,
-        context: { readonly accountId: string; readonly projectId: string }
-      ) => Effect.Effect<void, unknown> | Promise<void> | void)
+    | ((thread: ProjectThreadSummary, context: { readonly accountId: string; readonly projectId: string }) => Effect.Effect<void, ProjectLifecycleHookError> | Promise<void> | void)
     | undefined
   readonly onPrUrlDetected?:
-    | ((detected: DetectedPrEvent) => Effect.Effect<void, unknown> | Promise<void> | void)
+    | ((detected: DetectedPrEvent) => Effect.Effect<void, ProjectLifecycleHookError> | Promise<void> | void)
     | undefined
   readonly onScheduleAutoContinue?:
-    | ((params: AutoContinueScheduleEvent) => Effect.Effect<void, unknown> | Promise<void> | void)
+    | ((params: AutoContinueScheduleEvent) => Effect.Effect<void, ProjectLifecycleHookError> | Promise<void> | void)
     | undefined
   readonly onGoalReopen?:
-    | ((params: GoalReopenEvent) => Effect.Effect<void, unknown> | Promise<void> | void)
+    | ((params: GoalReopenEvent) => Effect.Effect<void, ProjectLifecycleHookError> | Promise<void> | void)
     | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly apiKey?: string | undefined
@@ -507,8 +505,8 @@ export const selectQueuedThreadsToDrain = (
     .slice(0, availableSlots)
 }
 
-const runOptionalCallback = (
-  fn: () => Effect.Effect<void, unknown> | Promise<void> | void
+const runOptionalCallback = <E>(
+  fn: () => Effect.Effect<void, E> | Promise<void> | void
 ): Effect.Effect<void> =>
   Effect.suspend(() => {
     try {

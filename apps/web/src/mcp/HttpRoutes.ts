@@ -60,6 +60,7 @@ import {
   GatewaySearchInputSchema,
   GatewaySkillsInputSchema,
   makeProgressiveGatewayRegistrations,
+  McpGatewayError,
   OPENAGENTS_PROGRESSIVE_MCP_META,
   ProgressiveGateway
 } from "./ProgressiveGateway.ts"
@@ -895,39 +896,39 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
           }
           const account = acctRes.success
 
-          const runOp = (): Effect.Effect<unknown, string> => {
+          const runOp = (): Effect.Effect<unknown, McpGatewayError> => {
             if (op === "skills") {
               return Schema.decodeUnknownEffect(GatewaySkillsInputSchema)(bodyRec).pipe(
-                Effect.mapError((e) => `Validation error: ${String(e)}`),
+                Effect.mapError((e) => new McpGatewayError(`Validation error: ${String(e)}`)),
                 Effect.flatMap((p) => progressiveGatewayService.skills(account, p))
               )
             }
             if (op === "search") {
               return Schema.decodeUnknownEffect(GatewaySearchInputSchema)(bodyRec).pipe(
-                Effect.mapError((e) => `Validation error: ${String(e)}`),
+                Effect.mapError((e) => new McpGatewayError(`Validation error: ${String(e)}`)),
                 Effect.flatMap((p) => progressiveGatewayService.search(account, p))
               )
             }
             if (op === "describe") {
               return Schema.decodeUnknownEffect(GatewayDescribeInputSchema)(bodyRec).pipe(
-                Effect.mapError((e) => `Validation error: ${String(e)}`),
+                Effect.mapError((e) => new McpGatewayError(`Validation error: ${String(e)}`)),
                 Effect.flatMap((p) => progressiveGatewayService.describe(account, p))
               )
             }
             if (op === "call") {
               return Schema.decodeUnknownEffect(GatewayCallInputSchema)(bodyRec).pipe(
-                Effect.mapError((e) => `Validation error: ${String(e)}`),
+                Effect.mapError((e) => new McpGatewayError(`Validation error: ${String(e)}`)),
                 Effect.flatMap((p) => progressiveGatewayService.call(account, p))
               )
             }
             if (op === "execute") {
               return Schema.decodeUnknownEffect(GatewayExecuteInputSchema)(bodyRec).pipe(
-                Effect.mapError((e) => `Validation error: ${String(e)}`),
+                Effect.mapError((e) => new McpGatewayError(`Validation error: ${String(e)}`)),
                 Effect.flatMap((p) => progressiveGatewayService.execute(account, p))
               )
             }
             return Schema.decodeUnknownEffect(GatewayResourceBodySchema)(bodyRec).pipe(
-              Effect.mapError((e) => `Validation error: ${String(e)}`),
+              Effect.mapError((e) => new McpGatewayError(`Validation error: ${String(e)}`)),
               Effect.flatMap((p) =>
                 progressiveGatewayService.readResource(
                   account,
@@ -940,7 +941,7 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
 
           const res = yield* runOp().pipe(Effect.result)
           if (res._tag === "Failure") {
-            return yield* makeJsonResp({ error: res.failure }, 400, { "cache-control": "no-store" })
+            return yield* makeJsonResp({ error: res.failure.message }, 400, { "cache-control": "no-store" })
           }
           return yield* makeJsonResp(res.success, 200, { "cache-control": "no-store" })
         })

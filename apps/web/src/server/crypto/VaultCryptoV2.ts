@@ -1,3 +1,4 @@
+import { Data } from "effect"
 import {
   createCipheriv,
   createDecipheriv,
@@ -37,16 +38,17 @@ export type VaultCryptoErrorReason =
   | "cmk_unavailable"
   | "kms_unconfigured"
 
-export class VaultCryptoError extends Error {
-  readonly _tag = "VaultCryptoError"
+export class VaultCryptoError extends Data.TaggedError("VaultCryptoError")<{
   readonly reason: VaultCryptoErrorReason
+  readonly message: string
   readonly status: number
-
+}> {
   constructor(reason: VaultCryptoErrorReason, message: string, status?: number) {
-    super(message)
-    this.name = "VaultCryptoError"
-    this.reason = reason
-    this.status = status ?? (reason === "cmk_unavailable" ? 423 : reason === "kms_unconfigured" ? 503 : 400)
+    super({
+      reason,
+      message,
+      status: status ?? (reason === "cmk_unavailable" ? 423 : reason === "kms_unconfigured" ? 503 : 400)
+    })
   }
 }
 

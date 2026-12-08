@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
-import { Context, Effect, Layer, Schema } from "effect"
+import { Data, Context, Effect, Layer, Schema } from "effect"
 import {
   isBrowserOriginAllowedByManagedPolicy
 } from "@openagentsinc/shared/browser-policy.ts"
@@ -26,19 +26,14 @@ import {
  * error fails startup or loading with `ManagedPolicyError` rather than silently
  * downgrading to unmanaged mode.
  */
-export class ManagedPolicyError {
-  readonly _tag = "ManagedPolicyError"
+export class ManagedPolicyError extends Data.TaggedError("ManagedPolicyError")<{
   readonly source: string
   readonly reason: string
-  readonly status = 403
-
+  readonly status: 403
+  readonly message: string
+}> {
   constructor(source: string, reason: string) {
-    this.source = source
-    this.reason = reason
-  }
-
-  get message(): string {
-    return `Managed policy error (${this.source}): ${this.reason}`
+    super({ source, reason, status: 403, message: `Managed policy error (${source}): ${reason}` })
   }
 }
 

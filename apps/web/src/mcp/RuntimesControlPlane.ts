@@ -510,12 +510,12 @@ export type RuntimeSessionImporterHook = (input: {
   readonly cwd?: string | undefined
   readonly limit?: number | undefined
   readonly dryRun?: boolean | undefined
-}) => Effect.Effect<typeof RuntimeSessionImportResult.Type, string>
+}) => Effect.Effect<typeof RuntimeSessionImportResult.Type, AgentRuntimeError | string>
 
 export type RuntimeInstallDistributionHook = (
   agent: AcpRegistryAgent,
   opts?: ResolveDistributionOptions
-) => Effect.Effect<InstalledAcpLaunchSpec, string>
+) => Effect.Effect<InstalledAcpLaunchSpec, AgentRuntimeError | string>
 
 export interface RuntimesToolkitDeps {
   readonly runtimeStore: AgentRuntimeStoreApi
@@ -764,7 +764,7 @@ export const makeRuntimesToolkitHandlers = (deps: RuntimesToolkitDeps) => {
           desktopHub: deps.desktopHub,
           pathProbeOpts: deps.pathProbeOpts,
           probeHostHook: deps.probeHostHook
-        })
+        }).pipe(Effect.mapError((err) => err.message))
       }).pipe(withMcpSpan({ method: "tools/call", target: "runtimes_probe_host" })),
 
     runtimes_register: (params) =>
@@ -1007,7 +1007,7 @@ export const makeRuntimesToolkitHandlers = (deps: RuntimesToolkitDeps) => {
         let fromCache = false
 
         if (deps.installDistributionHook) {
-          const installed = yield* deps.installDistributionHook(manifest, resolveOpts)
+          const installed = yield* deps.installDistributionHook(manifest, resolveOpts).pipe(Effect.mapError((e) => (typeof e === "string" ? e : e.message)))
           installedPath = installed.installedPath
           verifiedSha256 = installed.verifiedSha256
           fromCache = installed.fromCache
@@ -1331,13 +1331,15 @@ export const makeRuntimesToolkitHandlers = (deps: RuntimesToolkitDeps) => {
         }
         const syncEndpoint = `/api/runtimes/${encodeURIComponent(runtime.runtimeId)}/sync-sessions`
         if (deps.sessionImporter) {
-          return yield* deps.sessionImporter({
-            accountId: account.accountId,
-            runtime,
-            ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
-            ...(params.limit !== undefined ? { limit: params.limit } : {}),
-            ...(params.dry_run !== undefined ? { dryRun: params.dry_run } : {})
-          })
+          return yield* deps
+            .sessionImporter({
+              accountId: account.accountId,
+              runtime,
+              ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
+              ...(params.limit !== undefined ? { limit: params.limit } : {}),
+              ...(params.dry_run !== undefined ? { dryRun: params.dry_run } : {})
+            })
+            .pipe(Effect.mapError((e) => (typeof e === "string" ? e : e.message)))
         }
         if (!runtime.capabilities.supportsSessionList) {
           return {

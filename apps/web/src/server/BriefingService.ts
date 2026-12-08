@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { Context, Effect, Layer, Option } from "effect"
+import { Data, Context, Effect, Layer, Option } from "effect"
 import {
   BRIEFING_DEFAULT_MIN_SIGNAL_SCORE,
   BRIEFING_DEFAULT_NOTIFY_SCORE,
@@ -45,16 +45,13 @@ const SEEN_KEY_PREFIX = "briefing:seen:"
 const MUTED_KEY_PREFIX = "briefing:muted:"
 const INTEREST_KEY_PREFIX = "briefing:interest:"
 
-export class BriefingServiceError {
-  readonly _tag = "BriefingServiceError"
+export class BriefingServiceError extends Data.TaggedError("BriefingServiceError")<{
   readonly status: number
   readonly code: string
   readonly message: string
-
+}> {
   constructor(message: string, status = 500, code = "briefing_error") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

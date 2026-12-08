@@ -13,7 +13,7 @@
  *   (via isolated `DocumentText` worker), normalizes arXiv `/abs/` metadata, and
  *   tags ALL external text with explicit untrusted-content attribution.
  */
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   buildFivePerspectivesOutline,
   clampExaMaxCharacters,
@@ -52,15 +52,13 @@ export type UrlReaderErrorCode =
   | "upstream_failed"
   | "extraction_failed"
 
-export class UrlReaderError {
-  readonly _tag = "UrlReaderError"
+export class UrlReaderError extends Data.TaggedError("UrlReaderError")<{
   readonly code: UrlReaderErrorCode
   readonly message: string
   readonly status: number
+}> {
   constructor(message: string, code: UrlReaderErrorCode = "invalid_input", status = 400) {
-    this.message = message
-    this.code = code
-    this.status = status
+    super({ message, code, status })
   }
 }
 

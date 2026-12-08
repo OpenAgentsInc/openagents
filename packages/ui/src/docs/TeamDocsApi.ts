@@ -1,3 +1,4 @@
+import { Data } from "effect"
 /**
  * The client's view of team docs (docs/team-docs/README.md).
  *
@@ -49,8 +50,12 @@ export type TeamDocsUnwatch = () => void
  * The server refused a change and sending it again would not help: the doc
  * was archived, the person lost write access, or the change is not valid.
  */
-export class TeamDocRejectedError extends Error {
-  override readonly name = "TeamDocRejectedError"
+export class TeamDocRejectedError extends Data.TaggedError("TeamDocRejectedError")<{
+  readonly message: string
+}> {
+  constructor(message = "") {
+    super({ message })
+  }
 }
 
 /** Who a doc can be shared with, and whether this person may write in the team. */

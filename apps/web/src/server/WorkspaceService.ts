@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   captureGitCheckpointAtRoot,
   generateGitTextAtRoot,
@@ -54,15 +54,13 @@ const defaultWorkspaceErrorCodeForStatus = (status: number): WorkspaceErrorCode 
   }
 }
 
-export class WorkspaceError {
-  readonly _tag = "WorkspaceError"
+export class WorkspaceError extends Data.TaggedError("WorkspaceError")<{
   readonly status: number
   readonly code: WorkspaceErrorCode
   readonly message: string
+}> {
   constructor(message: string, status = 400, code?: WorkspaceErrorCode | undefined) {
-    this.message = message
-    this.status = status
-    this.code = code ?? defaultWorkspaceErrorCodeForStatus(status)
+    super({ message, status, code: code ?? defaultWorkspaceErrorCodeForStatus(status) })
   }
 }
 

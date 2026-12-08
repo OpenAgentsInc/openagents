@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Redacted, Schema } from "effect"
+import { Data, Context, Effect, Layer, Redacted, Schema } from "effect"
 import {
   indexDiffFilesForReviewGuide,
   normalizeReviewGuide,
@@ -26,30 +26,27 @@ export type PullRequestReviewGuideErrorCode =
   | "invalid_output"
   | "upstream_error"
 
-export class PullRequestReviewGuideError {
-  readonly _tag = "PullRequestReviewGuideError" as const
+export class PullRequestReviewGuideError extends Data.TaggedError("PullRequestReviewGuideError")<{
   readonly code: PullRequestReviewGuideErrorCode
   readonly status: number
   readonly message: string
-
-  constructor(
-    code: PullRequestReviewGuideErrorCode,
-    message: string,
-    status?: number
-  ) {
-    this.code = code
-    this.message = message
-    this.status =
-      status ??
-      (code === "no_provider"
-        ? 412
-        : code === "unauthenticated"
-          ? 401
-          : code === "rate_limited"
-            ? 429
-            : code === "invalid_output"
-              ? 422
-              : 502)
+}> {
+  constructor(code: PullRequestReviewGuideErrorCode, message: string, status?: number) {
+    super({
+      code,
+      message,
+      status:
+        status ??
+        (code === "no_provider"
+          ? 412
+          : code === "unauthenticated"
+            ? 401
+            : code === "rate_limited"
+              ? 429
+              : code === "invalid_output"
+                ? 422
+                : 502)
+    })
   }
 }
 

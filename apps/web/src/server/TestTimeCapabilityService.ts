@@ -79,14 +79,13 @@ export class TestTimeCapabilityError extends Data.TaggedError("TestTimeCapabilit
   readonly effect?: CapabilityEffectKind | undefined
 }> {}
 
-class SandboxAuthorizationThrownError extends Error {
+class SandboxAuthorizationThrownError extends Data.TaggedError("SandboxAuthorizationThrownError")<{
   readonly code: CapabilityAuthDenialCode
   readonly effect: CapabilityEffectKind
+  readonly message: string
+}> {
   constructor(code: CapabilityAuthDenialCode, effect: CapabilityEffectKind, message: string) {
-    super(message)
-    this.name = "SandboxAuthorizationThrownError"
-    this.code = code
-    this.effect = effect
+    super({ code, effect, message })
   }
 }
 

@@ -1,5 +1,5 @@
 import { WebSocketClient } from "@confect/js"
-import { Context, Duration, Effect, Layer, Option, Stream } from "effect"
+import { Data, Context, Duration, Effect, Layer, Option, Stream } from "effect"
 import refs from "../../confect/_generated/refs.ts"
 import {
   DEFAULT_SYNC_JWT_ISSUER,
@@ -38,15 +38,13 @@ export const buildConvexAdminAuthorizationHeader = (
   return `Convex ${cleanKey}:${encoded}`
 }
 
-export class ConvexAdminError {
-  readonly _tag = "ConvexAdminError"
+export class ConvexAdminError extends Data.TaggedError("ConvexAdminError")<{
   readonly status: number
   readonly message: string
   readonly errorData: unknown
+}> {
   constructor(message: string, status = 500, errorData?: unknown) {
-    this.message = message
-    this.status = status
-    this.errorData = errorData
+    super({ message, status, errorData })
   }
 }
 

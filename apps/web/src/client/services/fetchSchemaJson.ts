@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect"
+import { Data, Effect, Option, Schema } from "effect"
 
 /**
  * Schema for standard OpenAgents JSON error envelopes (`{ error?, message?, code? }`).
@@ -23,15 +23,13 @@ export interface HttpErrorDetail {
  * helpers (`isUnauthorized`, `isForbidden`, `isServerError`) so `401`, `403`, and `5xx`
  * failures are never silently masked as empty data.
  */
-export class HttpJsonError extends Error {
-  override readonly name = "HttpJsonError"
+export class HttpJsonError extends Data.TaggedError("HttpJsonError")<{
+  readonly message: string
   readonly status: number
   readonly code: string | undefined
-
+}> {
   constructor(detail: HttpErrorDetail) {
-    super(detail.message)
-    this.status = detail.status
-    this.code = detail.code
+    super({ message: detail.message, status: detail.status, code: detail.code })
   }
 
   get isUnauthorized(): boolean {

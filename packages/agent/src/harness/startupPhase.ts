@@ -1,3 +1,4 @@
+import { Data } from "effect"
 export const PROVIDER_STARTUP_PHASES = [
   "launching",
   "initializing",
@@ -67,10 +68,11 @@ interface ThreadPhaseEntry {
   lastSignalMethod?: string | undefined
 }
 
-export class SyntheticStartupPhaseError extends Error {
+export class SyntheticStartupPhaseError extends Data.TaggedError("SyntheticStartupPhaseError")<{
+  readonly message: string
+}> {
   constructor(message: string) {
-    super(message)
-    this.name = "SyntheticStartupPhaseError"
+    super({ message })
   }
 }
 

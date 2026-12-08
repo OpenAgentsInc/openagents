@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   computeMemoryContentDigest,
   computeMemoryEventDigest,
@@ -44,27 +44,28 @@ import {
   type VaultTenantScope
 } from "./crypto/VaultCryptoV2.ts"
 
-export class MemoryLedgerStoreError {
-  readonly _tag = "MemoryLedgerStoreError"
+export class MemoryLedgerStoreError extends Data.TaggedError("MemoryLedgerStoreError")<{
   readonly status: number
   readonly code: string
   readonly message: string
   readonly rule?: string | undefined
   readonly field?: string | undefined
   readonly cause?: unknown
-
+}> {
   constructor(
     message: string,
     status = 500,
     code = "memory_error",
     opts?: { readonly rule?: string | undefined; readonly field?: string | undefined; readonly cause?: unknown }
   ) {
-    this.message = message
-    this.status = status
-    this.code = code
-    if (opts?.rule !== undefined) this.rule = opts.rule
-    if (opts?.field !== undefined) this.field = opts.field
-    if (opts?.cause !== undefined) this.cause = opts.cause
+    super({
+      message,
+      status,
+      code,
+      ...(opts?.rule !== undefined ? { rule: opts.rule } : {}),
+      ...(opts?.field !== undefined ? { field: opts.field } : {}),
+      ...(opts?.cause !== undefined ? { cause: opts.cause } : {})
+    })
   }
 }
 

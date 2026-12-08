@@ -1,3 +1,4 @@
+import { Data } from "effect"
 /**
  * Cloud Sandbox & Local Dev Live App Preview Manager (zero-`effect`, Node 24 ESM).
  *
@@ -75,14 +76,13 @@ import {
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import { hasGitMetadataPathSegment, isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
 
-export class SandboxPreviewError extends Error {
+export class SandboxPreviewError extends Data.TaggedError("SandboxPreviewError")<{
+  readonly message: string
   readonly status: number
   readonly code: PreviewErrorCode
+}> {
   constructor(message: string, status: number, code: PreviewErrorCode) {
-    super(message)
-    this.name = "SandboxPreviewError"
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

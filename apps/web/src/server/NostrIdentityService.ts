@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { Context, Effect, Layer, Option } from "effect"
+import { Data, Context, Effect, Layer, Option } from "effect"
 import { canonicalizeAtifJson, computeSha256Hex, redactAtifContent, scanAtifForSecrets } from "@openagentsinc/shared/atif-traces.ts"
 import { detectManifestSensitiveLeaks, scrubManifestText } from "@openagentsinc/shared/capability-grants.ts"
 import {
@@ -49,20 +49,13 @@ export type NostrIdentityErrorCode =
   | "unredacted_secret"
   | "not_found"
 
-export class NostrIdentityError {
-  readonly _tag = "NostrIdentityError"
+export class NostrIdentityError extends Data.TaggedError("NostrIdentityError")<{
   readonly status: number
   readonly code: NostrIdentityErrorCode
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 400,
-    code: NostrIdentityErrorCode = "invalid_input"
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 400, code: NostrIdentityErrorCode = "invalid_input") {
+    super({ message, status, code })
   }
 }
 

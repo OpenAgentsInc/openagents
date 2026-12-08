@@ -51,10 +51,10 @@ export const createSessionWorkerSupervisor = (
     Effect.runFork(eff.pipe(Effect.ignore, Effect.forkIn(managed.scope)))
   }
 
-  const enqueueInSession = (
+  const enqueueInSession = <A, E>(
     managed: ManagedSession,
     chain: Promise<void>,
-    eff: Effect.Effect<unknown, unknown>
+    eff: Effect.Effect<A, E>
   ): Promise<void> =>
     chain.then(
       () =>

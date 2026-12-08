@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import { isRepoSlugValid } from "@openagentsinc/shared/cloud-wire.ts"
 import type { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
 import {
@@ -49,13 +49,12 @@ const clampUsd = (v: number): number =>
 
 const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
-export class TeamProjectStoreError {
-  readonly _tag = "TeamProjectStoreError"
+export class TeamProjectStoreError extends Data.TaggedError("TeamProjectStoreError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   DEFAULT_MAX_FIX_ITERATIONS_PER_PR,
   evaluateFixIterationBudget
@@ -581,13 +581,12 @@ export const resetDefaultPrFixIterationTracker = (): void => {
   defaultPrFixIterationTracker.clear()
 }
 
-export class GitHubWebhookStateError {
-  readonly _tag = "GitHubWebhookStateError"
+export class GitHubWebhookStateError extends Data.TaggedError("GitHubWebhookStateError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 503) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

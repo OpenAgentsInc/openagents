@@ -1,5 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
-import { Duration, Effect, Scope } from "effect"
+import { Data, Duration, Effect, Scope } from "effect"
 import type { WorkerAuthStatus } from "@openagentsinc/shared/api.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import {
@@ -22,11 +22,11 @@ export const resolveWorkerBin = (): string =>
     ? process.env["OA_WORKER_BIN"]
     : DEFAULT_OA_WORKER_BIN
 
-export class WorkerProcessError {
-  readonly _tag = "WorkerProcessError"
+export class WorkerProcessError extends Data.TaggedError("WorkerProcessError")<{
   readonly message: string
+}> {
   constructor(message: string) {
-    this.message = message
+    super({ message })
   }
 }
 

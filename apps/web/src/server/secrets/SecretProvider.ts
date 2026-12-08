@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto"
-import { Context, Effect, Layer, Redacted } from "effect"
+import { Data, Context, Effect, Layer, Redacted } from "effect"
 import {
   parseOnePasswordReference,
   type SecretProviderKind,
@@ -22,16 +22,13 @@ export type SecretProviderErrorCode =
   | "ref_expired"
   | "unauthorized"
 
-export class SecretProviderError {
-  readonly _tag = "SecretProviderError"
+export class SecretProviderError extends Data.TaggedError("SecretProviderError")<{
   readonly code: SecretProviderErrorCode
   readonly message: string
   readonly status: number
-
+}> {
   constructor(code: SecretProviderErrorCode, message: string, status = 400) {
-    this.code = code
-    this.message = message
-    this.status = status
+    super({ code, message, status })
   }
 }
 

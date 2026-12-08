@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   aggregateAtifTraceStats,
   computeSha256Hex,
@@ -31,25 +31,26 @@ import {
 } from "./crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope, type VaultCryptoError } from "./crypto/VaultCryptoV2.ts"
 
-export class TraceArchiveStoreError {
-  readonly _tag = "TraceArchiveStoreError"
+export class TraceArchiveStoreError extends Data.TaggedError("TraceArchiveStoreError")<{
   readonly status: number
   readonly code: string
   readonly message: string
   readonly rule?: string | undefined
   readonly cause?: unknown
-
+}> {
   constructor(
     message: string,
     status = 500,
     code = "trace_archive_error",
     opts?: { readonly rule?: string | undefined; readonly cause?: unknown }
   ) {
-    this.message = message
-    this.status = status
-    this.code = code
-    if (opts?.rule !== undefined) this.rule = opts.rule
-    if (opts?.cause !== undefined) this.cause = opts.cause
+    super({
+      message,
+      status,
+      code,
+      ...(opts?.rule !== undefined ? { rule: opts.rule } : {}),
+      ...(opts?.cause !== undefined ? { cause: opts.cause } : {})
+    })
   }
 }
 

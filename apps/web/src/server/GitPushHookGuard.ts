@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import * as fs from "node:fs/promises"
 import * as os from "node:os"
 import * as path from "node:path"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   formatPushHooksElicitationCommand,
   HUSKY_V9_SHIM_CONTENT,
@@ -22,20 +22,13 @@ export type GitPushHookErrorCode =
   | "digest_mismatch"
   | "launcher_prepare_failed"
 
-export class GitPushHookError {
-  readonly _tag = "GitPushHookError"
+export class GitPushHookError extends Data.TaggedError("GitPushHookError")<{
   readonly code: GitPushHookErrorCode
   readonly message: string
   readonly pushHooks?: PushHooksApprovalDetailsData | undefined
-
-  constructor(
-    code: GitPushHookErrorCode,
-    message: string,
-    pushHooks?: PushHooksApprovalDetailsData | undefined
-  ) {
-    this.code = code
-    this.message = message
-    if (pushHooks !== undefined) this.pushHooks = pushHooks
+}> {
+  constructor(code: GitPushHookErrorCode, message: string, pushHooks?: PushHooksApprovalDetailsData | undefined) {
+    super({ code, message, ...(pushHooks !== undefined ? { pushHooks } : {}) })
   }
 }
 

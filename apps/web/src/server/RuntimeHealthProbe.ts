@@ -1,7 +1,7 @@
 import fsSync from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import {
   isProjectedNativeRuntimeId,
   type AgentRuntimeRecord,
@@ -132,12 +132,20 @@ const buildRequestedCliList = (
   return specs
 }
 
+export class RuntimeHealthProbeError extends Data.TaggedError("RuntimeHealthProbeError")<{
+  readonly message: string
+}> {
+  constructor(message: string) {
+    super({ message })
+  }
+}
+
 export type HostProbeHook = (input: {
   readonly accountId: string
   readonly hostScope: "cloud" | "desktop"
   readonly desktopHostId?: string | undefined
   readonly commands?: ReadonlyArray<string> | undefined
-}) => Effect.Effect<RuntimeHostProbeResult, string>
+}) => Effect.Effect<RuntimeHostProbeResult, RuntimeHealthProbeError | string>
 
 export const probeHostForRuntimes = (input: {
   readonly accountId: string
@@ -147,7 +155,7 @@ export const probeHostForRuntimes = (input: {
   readonly desktopHub?: DesktopHostHubApi | undefined
   readonly pathProbeOpts?: PathProbeOptions | undefined
   readonly probeHostHook?: HostProbeHook | undefined
-}): Effect.Effect<RuntimeHostProbeResult, string> =>
+}): Effect.Effect<RuntimeHostProbeResult, RuntimeHealthProbeError> =>
   Effect.gen(function*() {
     if (input.probeHostHook) {
       return yield* input.probeHostHook({
@@ -155,7 +163,11 @@ export const probeHostForRuntimes = (input: {
         hostScope: input.hostScope,
         ...(input.desktopHostId !== undefined ? { desktopHostId: input.desktopHostId } : {}),
         ...(input.commands !== undefined ? { commands: input.commands } : {})
-      })
+      }).pipe(
+        Effect.mapError((err) =>
+          err instanceof RuntimeHealthProbeError ? err : new RuntimeHealthProbeError(err)
+        )
+      )
     }
 
     const specs = buildRequestedCliList(input.commands)

@@ -9,7 +9,7 @@ import {
   verify,
   type KeyObject
 } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import { type AuthPrincipal, isProductionEnvironment, resolvePrincipalSessionId } from "./Auth.ts"
 
 export const DEFAULT_SYNC_JWT_ISSUER = "https://openagents.com"
@@ -47,15 +47,13 @@ export type SyncTokenErrorCode =
   | "invalid_audience"
   | "invalid_claims"
 
-export class SyncTokenError {
-  readonly _tag = "SyncTokenError"
+export class SyncTokenError extends Data.TaggedError("SyncTokenError")<{
   readonly status: number
   readonly code: SyncTokenErrorCode
   readonly message: string
+}> {
   constructor(message: string, status = 401, code: SyncTokenErrorCode = "invalid_claims") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

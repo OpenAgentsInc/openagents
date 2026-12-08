@@ -1,3 +1,4 @@
+import { Data } from "effect"
 // Firm reason: 6 (Effect/TypeScript PirateFace BEP 52 swarm discovery REST client for OpenAgents Desktop & Agent runtime #14362)
 
 export const DEFAULT_PIRATEFACE_API_URL = "https://pirateface.co";
@@ -24,21 +25,29 @@ export type PirateFaceRepoLookupStatus =
   | "LICENSE_REQUIRED"
   | "UNUSABLE";
 
-export class PirateFaceUnreachableError extends Error {
-  override readonly name = "PirateFaceUnreachableError";
-  readonly statusCode: number | undefined;
-
+export class PirateFaceUnreachableError extends Data.TaggedError("PirateFaceUnreachableError")<{
+  readonly message: string
+  readonly statusCode?: number | undefined
+  readonly cause?: unknown
+}> {
   constructor(message: string, options?: { cause?: unknown; statusCode?: number }) {
-    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
-    this.statusCode = options?.statusCode;
+    super({
+      message,
+      ...(options?.statusCode !== undefined ? { statusCode: options.statusCode } : {}),
+      ...(options?.cause !== undefined ? { cause: options.cause } : {})
+    });
   }
 }
 
-export class PirateFaceUnreadableError extends Error {
-  override readonly name = "PirateFaceUnreadableError";
-
+export class PirateFaceUnreadableError extends Data.TaggedError("PirateFaceUnreadableError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {
   constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options?.cause !== undefined ? { cause: options.cause } : undefined);
+    super({
+      message,
+      ...(options?.cause !== undefined ? { cause: options.cause } : {})
+    });
   }
 }
 

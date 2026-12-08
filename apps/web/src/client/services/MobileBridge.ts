@@ -1,4 +1,4 @@
-import { Effect, Queue, Stream } from "effect"
+import { Data, Effect, Queue, Stream } from "effect"
 import {
   parseOpenAgentsDeepLink,
   type ApsEnvironment,
@@ -211,14 +211,26 @@ export const invokeMobileRpc = <T = unknown>(
   })
 }
 
+export class MobileBridgeError extends Data.TaggedError("MobileBridgeError")<{
+  readonly method: string
+  readonly message: string
+}> {
+  constructor(method: string, message: string) {
+    super({ method, message })
+  }
+}
+
 export const invokeMobileRpcEffect = <T = unknown>(
   method: string,
   params: Record<string, unknown> = {},
   timeoutMs = 30_000
-): Effect.Effect<T, Error> =>
+): Effect.Effect<T, MobileBridgeError> =>
   Effect.tryPromise({
     try: () => invokeMobileRpc<T>(method, params, timeoutMs),
-    catch: (err) => (err instanceof Error ? err : new Error(String(err)))
+    catch: (err) =>
+      err instanceof MobileBridgeError
+        ? err
+        : new MobileBridgeError(method, err instanceof Error ? err.message : String(err))
   })
 
 export const subscribeMobileEvents = (

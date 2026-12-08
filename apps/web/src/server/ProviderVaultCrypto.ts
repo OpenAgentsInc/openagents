@@ -1,3 +1,4 @@
+import { Data } from "effect"
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
 import { isProductionEnvironment } from "./Auth.ts"
 
@@ -19,14 +20,12 @@ export type ProviderVaultCryptoErrorReason =
   | "encrypt_failed"
   | "decrypt_failed"
 
-export class ProviderVaultCryptoError extends Error {
-  readonly _tag = "ProviderVaultCryptoError"
+export class ProviderVaultCryptoError extends Data.TaggedError("ProviderVaultCryptoError")<{
   readonly reason: ProviderVaultCryptoErrorReason
-
+  readonly message: string
+}> {
   constructor(reason: ProviderVaultCryptoErrorReason, message: string) {
-    super(message)
-    this.name = "ProviderVaultCryptoError"
-    this.reason = reason
+    super({ reason, message })
   }
 }
 

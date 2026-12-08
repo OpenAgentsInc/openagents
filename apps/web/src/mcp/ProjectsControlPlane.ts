@@ -1,4 +1,4 @@
-import { Effect, Layer, Schema } from "effect"
+import { Data, Effect, Layer, Schema } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
 import { GitHubPrError, GitHubPrService } from "../server/GitHubPrService.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
@@ -837,11 +837,11 @@ export const ProjectsMcpToolkit = Toolkit.make(
   CallProjectConnectorTool
 )
 
-const requireId = (raw: string, fieldName: string): Effect.Effect<string, string> => {
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return Effect.fail(`${fieldName} is required`)
-  return Effect.succeed(trimmed)
-}
+class ProjectsControlPlaneError extends Data.TaggedError("ProjectsControlPlaneError")<{ readonly message: string }> {}
+const requireId = (raw: string, fieldName: string) =>
+  raw.trim().length === 0
+    ? Effect.fail(new ProjectsControlPlaneError({ message: `${fieldName} is required` })).pipe(Effect.mapError((e) => e.message))
+    : Effect.succeed(raw.trim())
 
 const resolveLedgerOwnerKey = (
   scope: "session" | "user" | "project" | "team" | undefined,
@@ -904,13 +904,10 @@ export const makeProjectsToolkitHandlers = (deps: ProjectsToolkitDeps) => {
     mcpVaultOpt
   } = deps
 
-  const requireService = <A>(
-    opt: { readonly _tag: "Some"; readonly value: A } | { readonly _tag: "None" },
-    name: string
-  ): Effect.Effect<A, string> =>
+  const requireService = <A>(opt: { readonly _tag: "Some"; readonly value: A } | { readonly _tag: "None" }, name: string) =>
     opt._tag === "Some"
       ? Effect.succeed(opt.value)
-      : Effect.fail(`${name} is not configured on this MCP server instance`)
+      : Effect.fail(new ProjectsControlPlaneError({ message: `${name} is not configured on this MCP server instance` })).pipe(Effect.mapError((e) => e.message))
 
   return ProjectsMcpToolkit.toLayer({
         list_projects: (params) =>

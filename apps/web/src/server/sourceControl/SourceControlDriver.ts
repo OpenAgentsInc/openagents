@@ -1,4 +1,4 @@
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   detectSourceControlProvider,
   type InlineReviewCommentInput,
@@ -46,23 +46,14 @@ const defaultStatusForErrorCode = (code: SourceControlErrorCode): number => {
   }
 }
 
-export class SourceControlError {
-  readonly _tag = "SourceControlError" as const
+export class SourceControlError extends Data.TaggedError("SourceControlError")<{
   readonly provider: SourceControlProviderKind
   readonly code: SourceControlErrorCode
   readonly status: number
   readonly message: string
-
-  constructor(
-    provider: SourceControlProviderKind,
-    code: SourceControlErrorCode,
-    message: string,
-    status?: number
-  ) {
-    this.provider = provider
-    this.code = code
-    this.message = message
-    this.status = status ?? defaultStatusForErrorCode(code)
+}> {
+  constructor(provider: SourceControlProviderKind, code: SourceControlErrorCode, message: string, status?: number) {
+    super({ provider, code, message, status: status ?? defaultStatusForErrorCode(code) })
   }
 }
 

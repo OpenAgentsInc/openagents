@@ -17,6 +17,7 @@ import {
   ActionInvokeService,
   type ActionInvokeServiceApi
 } from "../server/ActionInvokeService.ts"
+import type { ActionInvokeError } from "../server/actionInvokeTypes.ts"
 import {
   ACTION_BUS_MCP_WRITE_TOOLS,
   McpCurrentAccount,
@@ -170,54 +171,50 @@ export const ActionBusMcpToolkit = Toolkit.make(
   InvokeWorkspaceActionTool
 )
 
+const formatActionBusError = (err: ActionInvokeError): string =>
+  err.reference ? `${err.code} (${err.reference}): ${err.message}` : `${err.code}: ${err.message}`
+
 const callBus = <T>(
   actionInvoke: ActionInvokeServiceApi,
   action: string,
   input: Readonly<Record<string, unknown>>,
   target: string
-): Effect.Effect<T, string, McpCurrentAccount> =>
+): Effect.Effect<T, ActionInvokeError, McpCurrentAccount> =>
   Effect.gen(function*() {
     const account = yield* McpCurrentAccount
-    const env = yield* actionInvoke
-      .invoke({
-        caller: mcpAccountToCaller(account),
-        request: { action, input, options: { version: 1 } }
-      })
-      .pipe(
-        Effect.mapError((err) =>
-          err.reference
-            ? `${err.code} (${err.reference}): ${err.message}`
-            : `${err.code}: ${err.message}`
-        )
-      )
+    const env = yield* actionInvoke.invoke({
+      caller: mcpAccountToCaller(account),
+      request: { action, input, options: { version: 1 } }
+    })
     return env.result as T
   }).pipe(withMcpSpan({ method: "tools/call", target }))
+
+const callBusTool = <T>(
+  actionInvoke: ActionInvokeServiceApi,
+  action: string,
+  input: Readonly<Record<string, unknown>>,
+  target: string
+) => callBus<T>(actionInvoke, action, input, target).pipe(Effect.mapError(formatActionBusError))
 
 export const makeActionBusToolkitHandlers = (deps: {
   readonly actionInvoke: ActionInvokeServiceApi
 }) =>
   ActionBusMcpToolkit.toLayer({
-    tag_assign: (a) => callBus(deps.actionInvoke, "openagents.tag.assign", a as Record<string, unknown>, "tag_assign"),
-    tag_unassign: (a) => callBus(deps.actionInvoke, "openagents.tag.unassign", a as Record<string, unknown>, "tag_unassign"),
-    tag_items: (a) => callBus(deps.actionInvoke, "openagents.tag.items", a as Record<string, unknown>, "tag_items"),
-    tag_of: (a) => callBus(deps.actionInvoke, "openagents.tag.of", a as Record<string, unknown>, "tag_of"),
-    tag_list: (a) => callBus(deps.actionInvoke, "openagents.tag.list", a as Record<string, unknown>, "tag_list"),
-    tag_rename: (a) => callBus(deps.actionInvoke, "openagents.tag.rename", a as Record<string, unknown>, "tag_rename"),
-    tag_delete: (a) => callBus(deps.actionInvoke, "openagents.tag.delete", a as Record<string, unknown>, "tag_delete"),
+    tag_assign: (a) => callBusTool(deps.actionInvoke, "openagents.tag.assign", a as Record<string, unknown>, "tag_assign"),
+    tag_unassign: (a) => callBusTool(deps.actionInvoke, "openagents.tag.unassign", a as Record<string, unknown>, "tag_unassign"),
+    tag_items: (a) => callBusTool(deps.actionInvoke, "openagents.tag.items", a as Record<string, unknown>, "tag_items"),
+    tag_of: (a) => callBusTool(deps.actionInvoke, "openagents.tag.of", a as Record<string, unknown>, "tag_of"),
+    tag_list: (a) => callBusTool(deps.actionInvoke, "openagents.tag.list", a as Record<string, unknown>, "tag_list"),
+    tag_rename: (a) => callBusTool(deps.actionInvoke, "openagents.tag.rename", a as Record<string, unknown>, "tag_rename"),
+    tag_delete: (a) => callBusTool(deps.actionInvoke, "openagents.tag.delete", a as Record<string, unknown>, "tag_delete"),
     read_openagents_docs: (a) =>
-      callBus(deps.actionInvoke, "openagents.docs.catalog_read", a as Record<string, unknown>, "read_openagents_docs"),
+      callBusTool(deps.actionInvoke, "openagents.docs.catalog_read", a as Record<string, unknown>, "read_openagents_docs"),
     invoke_workspace_action: (req) =>
       Effect.gen(function*() {
         const account = yield* McpCurrentAccount
         return yield* deps.actionInvoke
           .invoke({ caller: mcpAccountToCaller(account), request: req })
-          .pipe(
-            Effect.mapError((err) =>
-              err.reference
-                ? `${err.code} (${err.reference}): ${err.message}`
-                : `${err.code}: ${err.message}`
-            )
-          )
+          .pipe(Effect.mapError(formatActionBusError))
       }).pipe(withMcpSpan({ method: "tools/call", target: "invoke_workspace_action" }))
   })
 

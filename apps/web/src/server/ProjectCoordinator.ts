@@ -1,4 +1,4 @@
-import { Context, Duration, Effect, Layer } from "effect"
+import { Data, Context, Duration, Effect, Layer } from "effect"
 import type { AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts"
 import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import type { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
@@ -65,13 +65,12 @@ import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStor
 import { type SessionContext, SessionHub } from "./SessionHub.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 
-export class ProjectCoordinatorError {
-  readonly _tag = "ProjectCoordinatorError"
+export class ProjectCoordinatorError extends Data.TaggedError("ProjectCoordinatorError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

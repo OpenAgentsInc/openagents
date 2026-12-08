@@ -7,7 +7,7 @@
  * (e.g. Gemini triage -> Codex implement -> Claude review).
  */
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import type {
   WorkflowEffortLevel,
@@ -20,13 +20,12 @@ import type { ProjectWorkspaceStoreApi } from "../ProjectWorkspaceStore.ts"
 import type { RemoteRuntimeAdapterApi } from "../runtimes/RemoteRuntimeAdapter.ts"
 import type { SessionHub } from "../SessionHub.ts"
 
-export class WorkflowAgentError {
-  readonly _tag = "WorkflowAgentError"
+export class WorkflowAgentError extends Data.TaggedError("WorkflowAgentError")<{
   readonly message: string
   readonly retryable: boolean
+}> {
   constructor(message: string, retryable = false) {
-    this.message = message
-    this.retryable = retryable
+    super({ message, retryable })
   }
 }
 

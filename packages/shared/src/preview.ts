@@ -1,3 +1,4 @@
+import { Data } from "effect"
 /**
  * Zero-dependency Live App Preview, Port Scanner, Loopback/SSRF Guard,
  * Desktop Preview Tunnel (`__oa_preview__`), and Inline `html_render` Protocol.
@@ -41,15 +42,13 @@ const PREVIEW_ERROR_CODE_SET: ReadonlySet<string> = new Set(PREVIEW_ERROR_CODES)
 export const isPreviewErrorCode = (value: unknown): value is PreviewErrorCode =>
   typeof value === "string" && PREVIEW_ERROR_CODE_SET.has(value)
 
-export class PreviewError extends Error {
-  readonly _tag = "PreviewError" as const
+export class PreviewError extends Data.TaggedError("PreviewError")<{
   readonly status: number
   readonly code: PreviewErrorCode
+  readonly message: string
+}> {
   constructor(message: string, status = 500, code: PreviewErrorCode = "upstream_error") {
-    super(message)
-    this.name = "PreviewError"
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

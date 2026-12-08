@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import { findConnectorCatalogEntry } from "@openagentsinc/shared/project-connectors.ts"
 import {
@@ -56,13 +56,12 @@ import {
   type SessionEventStoreOptions
 } from "./sessionEventCrypto.ts"
 
-export class ProjectWorkspaceStoreError {
-  readonly _tag = "ProjectWorkspaceStoreError"
+export class ProjectWorkspaceStoreError extends Data.TaggedError("ProjectWorkspaceStoreError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

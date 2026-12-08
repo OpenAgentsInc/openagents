@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto"
 import { accessSync, constants as fsConstants } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
-import { Context, Effect, Exit, Layer, Scope } from "effect"
+import { Data, Context, Effect, Exit, Layer, Scope } from "effect"
 import type {
   ApproveRequest,
   StartTurnRequest,
@@ -96,13 +96,12 @@ import { WorkspaceError } from "./WorkspaceService.ts"
 
 export type WorkerBackendMode = "remote_sandbox" | "local_worker" | "unattached"
 
-export class SandboxBridgeError {
-  readonly _tag = "SandboxBridgeError"
+export class SandboxBridgeError extends Data.TaggedError("SandboxBridgeError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 502) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

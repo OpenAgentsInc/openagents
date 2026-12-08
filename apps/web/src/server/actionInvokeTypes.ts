@@ -1,3 +1,4 @@
+import { Data } from "effect"
 import { createHash, randomBytes } from "node:crypto"
 import type { Effect } from "effect"
 import {
@@ -37,8 +38,7 @@ export const computeContractDigest = (spec: {
 export const makeActionRequestId = (): string =>
   `req_${randomBytes(10).toString("hex")}`
 
-export class ActionInvokeError {
-  readonly _tag = "ActionInvokeError" as const
+export class ActionInvokeError extends Data.TaggedError("ActionInvokeError")<{
   readonly status: number
   readonly code: string
   readonly message: string
@@ -48,7 +48,7 @@ export class ActionInvokeError {
   readonly reference?: string | undefined
   readonly currentRevision?: number | undefined
   readonly availableVersions?: ReadonlyArray<number> | undefined
-
+}> {
   constructor(params: {
     readonly status: number
     readonly code: string
@@ -60,15 +60,10 @@ export class ActionInvokeError {
     readonly currentRevision?: number | undefined
     readonly availableVersions?: ReadonlyArray<number> | undefined
   }) {
-    this.status = params.status
-    this.code = params.code
-    this.message = params.message
-    this.outcome = params.outcome ?? "not_started"
-    this.reason = params.reason
-    this.policyIds = params.policyIds
-    this.reference = params.reference
-    this.currentRevision = params.currentRevision
-    this.availableVersions = params.availableVersions
+    super({
+      ...params,
+      outcome: params.outcome ?? "not_started"
+    })
   }
 
   toEnvelope(requestId = makeActionRequestId()): ActionInvokeErrorEnvelope {

@@ -216,7 +216,7 @@ export const makeSlackAgentServiceImpl = (deps: {
   })
 
   const inFlightTasks = new Set<Promise<void>>()
-  const trackBgEffect = (eff: Effect.Effect<void, unknown>): Promise<void> => {
+  const trackBgEffect = <E>(eff: Effect.Effect<void, E>): Promise<void> => {
     let resolveDone!: () => void
     const done = new Promise<void>((resolve) => {
       resolveDone = resolve

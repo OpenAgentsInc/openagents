@@ -1,4 +1,4 @@
-import { Effect, Queue, Stream } from "effect"
+import { Data, Effect, Queue, Stream } from "effect"
 import type { DesktopHostState, DesktopOS } from "@openagentsinc/shared/desktop-bridge.ts"
 import type { OpenAgentsDesktopBridge } from "@openagentsinc/shared/electron-bridge.ts"
 
@@ -315,14 +315,26 @@ export const invokeDesktopRpc = <T = unknown>(
   return Promise.reject(new Error(`DesktopBridge unsupported method: ${method}`))
 }
 
+export class DesktopBridgeError extends Data.TaggedError("DesktopBridgeError")<{
+  readonly method: string
+  readonly message: string
+}> {
+  constructor(method: string, message: string) {
+    super({ method, message })
+  }
+}
+
 export const invokeDesktopRpcEffect = <T = unknown>(
   method: string,
   params: Record<string, unknown> = {},
   timeoutMs = 30_000
-): Effect.Effect<T, Error> =>
+): Effect.Effect<T, DesktopBridgeError> =>
   Effect.tryPromise({
     try: () => invokeDesktopRpc<T>(method, params, timeoutMs),
-    catch: (err) => (err instanceof Error ? err : new Error(String(err)))
+    catch: (err) =>
+      err instanceof DesktopBridgeError
+        ? err
+        : new DesktopBridgeError(method, err instanceof Error ? err.message : String(err))
   })
 
 export const subscribeDesktopEvents = (

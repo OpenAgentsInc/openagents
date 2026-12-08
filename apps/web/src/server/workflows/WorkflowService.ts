@@ -8,18 +8,7 @@
  * event triggers.
  */
 import { createHash, randomUUID } from "node:crypto"
-import {
-  Cause,
-  Clock,
-  Context,
-  Duration,
-  Effect,
-  Exit,
-  Layer,
-  Option,
-  Schema,
-  Scope
-} from "effect"
+import { Data, Cause, Clock, Context, Duration, Effect, Exit, Layer, Option, Schema, Scope } from "effect"
 import { WorkflowEngine } from "effect/workflow"
 import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
@@ -106,15 +95,13 @@ import {
   type WorkflowPersistenceApi
 } from "./WorkflowStore.ts"
 
-export class WorkflowServiceError {
-  readonly _tag = "WorkflowServiceError"
+export class WorkflowServiceError extends Data.TaggedError("WorkflowServiceError")<{
   readonly message: string
   readonly status: number
   readonly code: string
+}> {
   constructor(message: string, status = 400, code = "workflow_error") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

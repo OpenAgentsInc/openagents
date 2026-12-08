@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
@@ -99,15 +99,13 @@ import {
 
 const CONTROL_LOGS_MAX_BYTES = 64 * 1024
 
-export class DesktopHostError {
-  readonly _tag = "DesktopHostError"
+export class DesktopHostError extends Data.TaggedError("DesktopHostError")<{
   readonly code: DesktopRefusalCode
   readonly status: number
   readonly message: string
+}> {
   constructor(code: DesktopRefusalCode, message: string, status = 403) {
-    this.code = code
-    this.message = message
-    this.status = status
+    super({ code, message, status })
   }
 }
 

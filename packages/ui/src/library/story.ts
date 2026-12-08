@@ -210,7 +210,9 @@ export interface StoryPlayTools {
   readonly HtmlLocator: typeof HtmlLocator
 }
 
-export type StoryPlay = (tools: StoryPlayTools) => Effect.Effect<unknown, unknown, never>
+export type StoryPlayFailure = Error | { readonly _tag: string }
+
+export type StoryPlay = (tools: StoryPlayTools) => Effect.Effect<unknown, StoryPlayFailure, never>
 
 export type StoryRender<Args> = (h: StoryH, args: Args, ctx: StoryContext<Args>) => StoryNode
 

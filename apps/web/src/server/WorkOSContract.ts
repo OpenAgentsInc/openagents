@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, type Redacted } from "effect"
+import { Data, Context, Effect, Layer, type Redacted } from "effect"
 
 /**
  * Pure, dependency-free contract for optional WorkOS AuthKit & Pipes integration.
@@ -11,15 +11,13 @@ import { Context, Effect, Layer, type Redacted } from "effect"
  * from `WorkOSService.ts` at the server composition root.
  */
 
-export class WorkOSError {
-  readonly _tag = "WorkOSError"
+export class WorkOSError extends Data.TaggedError("WorkOSError")<{
   readonly status: number
   readonly code: string
   readonly message: string
+}> {
   constructor(message: string, status = 502, code = "workos_error") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

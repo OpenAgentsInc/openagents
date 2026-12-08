@@ -1,3 +1,4 @@
+import { Data } from "effect"
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190)
 /**
  * Unprivileged macOS arm64 Cowork Linux Micro-VM Manager (`apps/desktop/src/main/vm/coworkVmManager.ts`, #14270).
@@ -46,17 +47,17 @@ export interface CoworkVmHostReadiness {
   readonly missingArtifacts: ReadonlyArray<string>
 }
 
-export class CoworkVmImageMissingError extends Error {
+export class CoworkVmImageMissingError extends Data.TaggedError("CoworkVmImageMissingError")<{
   readonly vmRootDir: string
   readonly missingArtifacts: ReadonlyArray<string>
-
+  readonly message: string
+}> {
   constructor(readiness: CoworkVmHostReadiness) {
-    super(
-      `Cowork Linux micro-VM cannot boot: missing guest artifacts in "${readiness.vmRootDir}" (${readiness.missingArtifacts.join(", ")}). Provision an arm64 Linux kernel (vmlinuz) and rootfs image (rootfs.img.zst or rootfs.img) under ~/.openagents/vm/.`
-    )
-    this.name = "CoworkVmImageMissingError"
-    this.vmRootDir = readiness.vmRootDir
-    this.missingArtifacts = readiness.missingArtifacts
+    super({
+      vmRootDir: readiness.vmRootDir,
+      missingArtifacts: readiness.missingArtifacts,
+      message: `Cowork Linux micro-VM cannot boot: missing guest artifacts in "${readiness.vmRootDir}" (${readiness.missingArtifacts.join(", ")}). Provision an arm64 Linux kernel (vmlinuz) and rootfs image (rootfs.img.zst or rootfs.img) under ~/.openagents/vm/.`
+    })
   }
 }
 

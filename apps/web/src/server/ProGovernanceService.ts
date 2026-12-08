@@ -1,6 +1,6 @@
 // Firm reason: 1 (Effect v4 control-plane service for Wave 3 Capabilities, Grants, DisclosurePolicy PII redaction, AES-256-GCM /v1/vaults, and cross-teammate ACP consultation).
 import { randomBytes } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import type { ProResourceOwnerScope } from "@openagentsinc/shared/pro-context.ts"
@@ -45,15 +45,13 @@ import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStor
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 
-export class ProGovernanceError {
-  readonly _tag = "ProGovernanceError"
+export class ProGovernanceError extends Data.TaggedError("ProGovernanceError")<{
   readonly status: number
   readonly code: string
   readonly message: string
+}> {
   constructor(message: string, status = 500, code = "governance_error") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

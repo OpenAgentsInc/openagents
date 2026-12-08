@@ -14,7 +14,7 @@ import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import { extractExtension, MAX_DOCUMENT_UPLOAD_BYTES } from "@openagentsinc/shared/composer.ts"
 
 export const DEFAULT_EXTRACTION_TIMEOUT_MS = 15_000
@@ -33,15 +33,13 @@ export type DocumentTextErrorCode =
   | "invalid_json"
   | "extraction_failed"
 
-export class DocumentTextError {
-  readonly _tag = "DocumentTextError"
+export class DocumentTextError extends Data.TaggedError("DocumentTextError")<{
   readonly code: DocumentTextErrorCode
   readonly message: string
   readonly status: number
+}> {
   constructor(message: string, code: DocumentTextErrorCode = "extraction_failed", status = 422) {
-    this.message = message
-    this.code = code
-    this.status = status
+    super({ message, code, status })
   }
 }
 

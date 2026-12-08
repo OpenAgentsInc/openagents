@@ -6,7 +6,7 @@ import {
   verify as cryptoVerify,
   type JsonWebKey
 } from "node:crypto"
-import { Clock, Context, Effect, Layer, Redacted } from "effect"
+import { Data, Clock, Context, Effect, Layer, Redacted } from "effect"
 import {
   defaultModelsForProvider,
   deriveExecutionScope,
@@ -61,25 +61,14 @@ export type ProviderAccountErrorCode =
   | "crypto_error"
   | "persistence_error"
 
-export class ProviderAccountError {
-  readonly _tag = "ProviderAccountError"
+export class ProviderAccountError extends Data.TaggedError("ProviderAccountError")<{
   readonly status: number
   readonly code: ProviderAccountErrorCode
   readonly message: string
   readonly resetAtMs?: number | undefined
-
-  constructor(
-    message: string,
-    status = 500,
-    code: ProviderAccountErrorCode = "upstream_error",
-    resetAtMs?: number | undefined
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
-    if (resetAtMs !== undefined) {
-      this.resetAtMs = resetAtMs
-    }
+}> {
+  constructor(message: string, status = 500, code: ProviderAccountErrorCode = "upstream_error", resetAtMs?: number | undefined) {
+    super({ message, status, code, ...(resetAtMs !== undefined ? { resetAtMs } : {}) })
   }
 }
 

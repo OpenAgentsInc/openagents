@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto"
-import { Context, Effect, Layer, Option } from "effect"
+import { Data, Context, Effect, Layer, Option } from "effect"
 import { isProductionEnvironment } from "./Auth.ts"
 import {
   classifyBrowserActionRisk,
@@ -68,20 +68,13 @@ export type BrowserSessionVaultErrorCode =
   | "decrypt_failed"
   | "persistence_error"
 
-export class BrowserSessionVaultError {
-  readonly _tag = "BrowserSessionVaultError"
+export class BrowserSessionVaultError extends Data.TaggedError("BrowserSessionVaultError")<{
   readonly status: number
   readonly code: BrowserSessionVaultErrorCode
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 500,
-    code: BrowserSessionVaultErrorCode = "persistence_error"
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 500, code: BrowserSessionVaultErrorCode = "persistence_error") {
+    super({ message, status, code })
   }
 }
 

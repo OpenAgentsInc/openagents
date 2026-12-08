@@ -7,6 +7,7 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 import {
   formatHtmlRenderBlock,
+  PreviewError,
   type PreviewActionRequest
 } from "@openagentsinc/shared/preview.ts"
 import {
@@ -268,10 +269,10 @@ export const makePreviewToolkitHandlers = (deps: {
   readonly backend?: WorkerBackend["Service"] | undefined
   readonly defaultAllowedRootDir?: string | undefined
 }) => {
-  const resolveCtx = (
+  const resolveRoutingCtx = (
     accountId: string,
     rawSessionId: string | undefined
-  ): Effect.Effect<PreviewRoutingContext, string> =>
+  ): Effect.Effect<PreviewRoutingContext, PreviewError> =>
     Effect.gen(function*() {
       const sid = (rawSessionId ?? "").trim() || "default"
       let convWorkspace: string | undefined
@@ -280,7 +281,9 @@ export const makePreviewToolkitHandlers = (deps: {
           .getConversation(accountId, sid)
           .pipe(Effect.orElseSucceed(() => null))
         if (conv && conv.account !== accountId) {
-          return yield* Effect.fail(`Session '${sid}' is not accessible by this account.`)
+          return yield* Effect.fail(
+            new PreviewError(`Session '${sid}' is not accessible by this account.`, 403, "forbidden")
+          )
         }
         if (conv?.workspace && conv.workspace.trim().length > 0) {
           convWorkspace = conv.workspace.trim()
@@ -308,6 +311,9 @@ export const makePreviewToolkitHandlers = (deps: {
         ...(allowedRoot ? { allowedRootDir: allowedRoot } : {})
       }
     })
+
+  const resolveCtx = (accountId: string, rawSessionId: string | undefined) =>
+    resolveRoutingCtx(accountId, rawSessionId).pipe(Effect.mapError((err) => err.message))
 
   return PreviewMcpToolkit.toLayer({
     preview_discover_servers: (params) =>

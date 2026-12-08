@@ -1,6 +1,6 @@
 // Firm reason: 1 (Effect v4 control-plane service for Wave 5 /v1 Messages, Responses, Models, Async Batches, Files, Skills, User Profiles, Webhook Endpoints, and Workspaces).
 import { randomBytes } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import { memorySha256Hex } from "@openagentsinc/shared/memory-ledger.ts"
 import {
   estimatePayloadTokens,
@@ -34,15 +34,13 @@ import {
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 import { hydrateWorkspaceFilesFromConvex } from "./proConvexReadThrough.ts"
 
-export class PlatformV1Error {
-  readonly _tag = "PlatformV1Error"
+export class PlatformV1Error extends Data.TaggedError("PlatformV1Error")<{
   readonly status: number
   readonly code: string
   readonly message: string
+}> {
   constructor(message: string, status = 500, code = "api_error") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

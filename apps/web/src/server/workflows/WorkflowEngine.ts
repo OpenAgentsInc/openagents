@@ -71,6 +71,8 @@ export const deserializeExitFromJournal = (
   return Exit.succeed(raw ?? null)
 }
 
+type UpstreamWorkflowError = unknown
+
 interface RegisteredWorkflowEntry {
   readonly workflow: Workflow.Any
   readonly execute: (
@@ -78,7 +80,7 @@ interface RegisteredWorkflowEntry {
     executionId: string
   ) => Effect.Effect<
     unknown,
-    unknown,
+    UpstreamWorkflowError,
     WorkflowEngine.WorkflowInstance | WorkflowEngine.WorkflowEngine
   >
   readonly scope: Scope.Scope

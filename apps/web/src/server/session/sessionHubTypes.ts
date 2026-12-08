@@ -1,3 +1,4 @@
+import { Data } from "effect"
 import type { Context, Deferred, Effect, Option, PubSub, Scope } from "effect"
 import type {
   ApproveRequest,
@@ -53,13 +54,12 @@ import type { TeamProjectStore } from "../TeamProjectStore.ts"
 import type { WorkOSService } from "../WorkOSContract.ts"
 import type { WorkspaceService } from "../WorkspaceService.ts"
 
-export class SessionHubError {
-  readonly _tag = "SessionHubError"
+export class SessionHubError extends Data.TaggedError("SessionHubError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

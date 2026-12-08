@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Context, Data, Effect, Layer } from "effect"
 import {
   ConvexAdminClient,
   resolveConvexAdminEnv,
@@ -15,6 +15,10 @@ import {
  * for WorkOS Magic Auth) quota accounting, live `RateLimit-Remaining` countdowns,
  * `RateLimit-Reset` window expiry, and HTTP `429 Too Many Requests` enforcement.
  */
+
+class RateLimitBackendError extends Data.TaggedError("RateLimitBackendError")<{
+  readonly message: string
+}> {}
 
 export interface RateLimitPolicy {
   readonly name: string
@@ -472,7 +476,7 @@ export class AuthRateLimitStore extends Context.Service<
     const postConvexHttp = <T>(
       pathname: string,
       body: Record<string, unknown>
-    ): Effect.Effect<T, Error> =>
+    ): Effect.Effect<T, RateLimitBackendError> =>
       Effect.tryPromise({
         try: async () => {
           const controller = new AbortController()
@@ -497,7 +501,10 @@ export class AuthRateLimitStore extends Context.Service<
             clearTimeout(timer)
           }
         },
-        catch: (err) => (err instanceof Error ? err : new Error(String(err)))
+        catch: (err) =>
+          new RateLimitBackendError({
+            message: err instanceof Error ? err.message : String(err)
+          })
       })
 
     const hasHttp = convexHttpUrl.length > 0 && convexInternalSecret.length > 0
@@ -507,14 +514,14 @@ export class AuthRateLimitStore extends Context.Service<
       fnPath: string,
       httpPath: string,
       args: Record<string, unknown>
-    ): Effect.Effect<T, Error> => {
+    ): Effect.Effect<T, RateLimitBackendError> => {
       if (client !== undefined) {
         const eff =
           kind === "query"
             ? client.query<T>(fnPath, args)
             : client.mutation<T>(fnPath, args)
         return eff.pipe(
-          Effect.mapError((err) => new Error(err.message)),
+          Effect.mapError((err) => new RateLimitBackendError({ message: err.message })),
           Effect.catch((primaryErr) =>
             hasHttp ? postConvexHttp<T>(httpPath, args) : Effect.fail(primaryErr)
           )
@@ -523,7 +530,9 @@ export class AuthRateLimitStore extends Context.Service<
       if (hasHttp) {
         return postConvexHttp<T>(httpPath, args)
       }
-      return Effect.fail(new Error("Convex authRateLimits backend not configured"))
+      return Effect.fail(
+        new RateLimitBackendError({ message: "Convex authRateLimits backend not configured" })
+      )
     }
 
     const withNowArg = (args: Record<string, unknown>): Record<string, unknown> =>

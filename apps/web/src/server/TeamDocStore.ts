@@ -6,7 +6,7 @@
  * with `teamDocPermission` and apply steps with `applyTeamDocSteps`.
  */
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import {
   normalizeTeamDocMembers,
   normalizeTeamDocTitle,
@@ -44,13 +44,12 @@ import {
 } from "./ConvexAdminClient.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 
-export class TeamDocStoreError {
-  readonly _tag = "TeamDocStoreError"
+export class TeamDocStoreError extends Data.TaggedError("TeamDocStoreError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

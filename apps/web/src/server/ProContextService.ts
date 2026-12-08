@@ -1,6 +1,6 @@
 // Firm reason: 1 (Effect v4 control-plane service for Wave 2 Scoped Memory, /remember intake, /v1/memory_stores parity, and ACL-before-rank hybrid RAG + EvidenceGraph).
 import { randomBytes } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import {
@@ -61,15 +61,13 @@ import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStor
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 
-export class ProContextError {
-  readonly _tag = "ProContextError"
+export class ProContextError extends Data.TaggedError("ProContextError")<{
   readonly status: number
   readonly code: string
   readonly message: string
+}> {
   constructor(message: string, status = 500, code = "context_error") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

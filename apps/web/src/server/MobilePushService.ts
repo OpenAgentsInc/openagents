@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer } from "effect"
 import type { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   buildNotificationDeepLink,
@@ -28,15 +28,13 @@ import {
 
 export { shouldDeliverUserPushNotification, type WorkingHoursSchedule }
 
-export class MobilePushError {
-  readonly _tag = "MobilePushError"
+export class MobilePushError extends Data.TaggedError("MobilePushError")<{
   readonly message: string
   readonly status: number
   readonly code: string
+}> {
   constructor(message: string, status = 500, code = "mobile_push_error") {
-    this.message = message
-    this.status = status
-    this.code = code
+    super({ message, status, code })
   }
 }
 

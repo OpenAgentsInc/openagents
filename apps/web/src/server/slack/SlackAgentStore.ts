@@ -1,6 +1,6 @@
 // Firm reason: 1 (Encrypted Convex + in-memory persistence, OAuth HMAC state, and v0 webhook verification store for OpenAgents Pro Slack Agent).
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import { verifySlackRequestSignature } from "@openagentsinc/shared/node/slack-signature.ts"
 import {
   DEFAULT_AMBIENT_WINDOW_MESSAGES,
@@ -22,13 +22,12 @@ import {
 import type { TeamProjectStoreApi } from "../TeamProjectStore.ts"
 import type { SlackWebApiClient } from "./SlackWebApiClient.ts"
 
-export class SlackAgentServiceError {
-  readonly _tag = "SlackAgentServiceError"
+export class SlackAgentServiceError extends Data.TaggedError("SlackAgentServiceError")<{
   readonly status: number
   readonly message: string
+}> {
   constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
+    super({ message, status })
   }
 }
 

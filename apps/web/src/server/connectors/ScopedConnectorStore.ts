@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import type {
   ConnectorAccessMode,
   ConnectorResourceFilter,
@@ -31,20 +31,13 @@ export type ScopedConnectorErrorCode =
   | "decrypt_failed"
   | "upstream_error"
 
-export class ScopedConnectorError {
-  readonly _tag = "ScopedConnectorError"
+export class ScopedConnectorError extends Data.TaggedError("ScopedConnectorError")<{
   readonly status: number
   readonly code: ScopedConnectorErrorCode
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 500,
-    code: ScopedConnectorErrorCode = "upstream_error"
-  ) {
-    this.message = message
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 500, code: ScopedConnectorErrorCode = "upstream_error") {
+    super({ message, status, code })
   }
 }
 

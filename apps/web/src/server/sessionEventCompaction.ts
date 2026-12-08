@@ -1,5 +1,5 @@
 // Firm reason: 1 (Focused SessionEventStore types, media stripping, and cold-open snapshot compaction helpers extracted to stay under 2,690-line ceiling #14418).
-import { Effect, type Stream } from "effect"
+import { Data, Effect, type Stream } from "effect"
 import {
   CC_EVENT_SCHEMA,
   foldCloudEventsToSnapshot,
@@ -34,22 +34,19 @@ import {
 } from "@openagentsinc/shared/turn-recovery.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
-export class EventStoreError {
-  readonly _tag = "EventStoreError"
+export class EventStoreError extends Data.TaggedError("EventStoreError")<{
   readonly status: number
   readonly message: string
   readonly code?: string | undefined
   readonly cause?: unknown
-
-  constructor(
-    message: string,
-    status = 500,
-    opts?: { readonly code?: string | undefined; readonly cause?: unknown }
-  ) {
-    this.message = message
-    this.status = status
-    if (opts?.code !== undefined) this.code = opts.code
-    if (opts?.cause !== undefined) this.cause = opts.cause
+}> {
+  constructor(message: string, status = 500, opts?: { readonly code?: string | undefined; readonly cause?: unknown }) {
+    super({
+      message,
+      status,
+      ...(opts?.code !== undefined ? { code: opts.code } : {}),
+      ...(opts?.cause !== undefined ? { cause: opts.cause } : {})
+    })
   }
 }
 

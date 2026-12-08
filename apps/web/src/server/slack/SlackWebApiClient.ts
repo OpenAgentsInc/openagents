@@ -1,21 +1,18 @@
+import { Data } from "effect"
 // Firm reason: 1 (Typed Slack Web API, OAuth v2, Assistant Split-View, and Socket Mode connection client with bounded HTTP timeouts for @openagentsinc/web).
 import type { SlackChannelVisibility } from "@openagentsinc/shared/slack-agent.ts"
 
 const DEFAULT_SLACK_API_BASE = "https://slack.com/api"
 const SLACK_HTTP_TIMEOUT_MS = 10_000
 
-export class SlackApiError extends Error {
-  readonly _tag = "SlackApiError"
+export class SlackApiError extends Data.TaggedError("SlackApiError")<{
   readonly method: string
   readonly slackError: string
   readonly status: number
-
+  readonly message: string
+}> {
   constructor(method: string, slackError: string, status = 502) {
-    super(`Slack API ${method} failed: ${slackError}`)
-    this.name = "SlackApiError"
-    this.method = method
-    this.slackError = slackError
-    this.status = status
+    super({ method, slackError, status, message: `Slack API ${method} failed: ${slackError}` })
   }
 }
 

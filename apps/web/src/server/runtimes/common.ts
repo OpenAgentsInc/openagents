@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { Effect, Redacted } from "effect"
+import { Data, Effect, Redacted } from "effect"
 import type { AgentRuntimeRecord } from "@openagentsinc/shared/agent-runtimes.ts"
 import type { CloudSyncEventInput } from "@openagentsinc/shared/cloud-wire.ts"
 import type { NotificationTriggerKind } from "@openagentsinc/shared/mobile-notifications.ts"
@@ -29,20 +29,13 @@ export type RemoteRuntimeErrorCode =
   | "not_found"
   | "webhook_unconfigured"
 
-export class RemoteRuntimeError {
-  readonly _tag = "RemoteRuntimeError"
+export class RemoteRuntimeError extends Data.TaggedError("RemoteRuntimeError")<{
   readonly code: RemoteRuntimeErrorCode
   readonly status: number
   readonly message: string
-
-  constructor(
-    message: string,
-    status = 502,
-    code: RemoteRuntimeErrorCode = "upstream_error"
-  ) {
-    this.message = sanitizeProviderShortText(message, 512) || "Remote runtime error."
-    this.status = status
-    this.code = code
+}> {
+  constructor(message: string, status = 502, code: RemoteRuntimeErrorCode = "upstream_error") {
+    super({ message: sanitizeProviderShortText(message, 512) || "Remote runtime error.", status, code })
   }
 }
 

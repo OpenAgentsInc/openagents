@@ -1,3 +1,4 @@
+import { Data } from "effect"
 /**
  * Lean Node 24 Convex client for the OpenAgents Linux Sandbox Bridge and desktop relays.
  *
@@ -68,12 +69,13 @@ export const splitUtf8ByCap = (value: string, capBytes: number): ReadonlyArray<s
   return chunks
 }
 
-export class ConvexBridgeError extends Error {
+export class ConvexBridgeError extends Data.TaggedError("ConvexBridgeError")<{
+  readonly message: string
   readonly status: number
   readonly path: string
   readonly errorData?: unknown
   readonly retryable: boolean
-
+}> {
   constructor(
     message: string,
     opts: {
@@ -83,14 +85,7 @@ export class ConvexBridgeError extends Error {
       readonly retryable: boolean
     }
   ) {
-    super(message)
-    this.name = "ConvexBridgeError"
-    this.status = opts.status
-    this.path = opts.path
-    if (opts.errorData !== undefined) {
-      this.errorData = opts.errorData
-    }
-    this.retryable = opts.retryable
+    super({ message, status: opts.status, path: opts.path, retryable: opts.retryable, ...(opts.errorData !== undefined ? { errorData: opts.errorData } : {}) })
   }
 }
 

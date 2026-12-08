@@ -1,3 +1,4 @@
+import { Data } from "effect"
 /**
  * Zero-Secret Loopback Provider Proxy & Single-Session Access-Token Broker (#28).
  *
@@ -248,11 +249,8 @@ const sendProxyJson = (
   res.end(payload)
 }
 
-class BodyTooLargeError extends Error {
-  constructor(limitBytes: number) {
-    super(`Request body exceeded ${limitBytes} bytes limit`)
-    this.name = "BodyTooLargeError"
-  }
+class BodyTooLargeError extends Data.TaggedError("BodyTooLargeError")<{ readonly message: string; readonly limitBytes: number }> {
+  constructor(limitBytes: number) { super({ limitBytes, message: `Request body exceeded ${limitBytes} bytes limit` }) }
 }
 
 const readBoundedBody = (req: http.IncomingMessage, maxBytes: number): Promise<Buffer> =>

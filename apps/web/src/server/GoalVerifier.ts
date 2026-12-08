@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Context, Effect, Layer } from "effect"
+import { Context, Data, Effect, Layer } from "effect"
 import {
   buildFreshVerifierInput,
   clampMaxIterations,
@@ -70,9 +70,17 @@ export interface StageBVerifierRunnerOutput {
   readonly readOnlyEnforced: boolean
 }
 
+export class GoalVerifierRunnerError extends Data.TaggedError("GoalVerifierRunnerError")<{
+  readonly message: string
+}> {
+  constructor(message: string) {
+    super({ message })
+  }
+}
+
 export type StageBVerifierRunner = (
   input: StageBVerifierRunnerInput
-) => Effect.Effect<StageBVerifierRunnerOutput, Error>
+) => Effect.Effect<StageBVerifierRunnerOutput, GoalVerifierRunnerError | Error>
 
 export interface VerifyGoalParams {
   readonly spec: GoalSpec
@@ -297,7 +305,10 @@ export const makeLiveStageBRunner = (
           clearTimeout(timer)
         }
       },
-      catch: (err) => (err instanceof Error ? err : new Error(String(err)))
+      catch: (err) =>
+        err instanceof GoalVerifierRunnerError
+          ? err
+          : new GoalVerifierRunnerError(err instanceof Error ? err.message : String(err))
     })
 }
 

@@ -1,3 +1,4 @@
+import { Data } from "effect"
 // Firm reason: 6 (Unified pdfjs-dist + Poppler PDF reader module for @openagentsinc/agent, #14336).
 /**
  * First-class PDF inspection, layout-aware text extraction, search, page
@@ -33,12 +34,12 @@ const MAX_CLI_STDOUT_BYTES = 16 * 1024 * 1024
 
 export type PdfReadErrorCode = "invalid_pdf" | "encrypted" | "oversized" | "not_found" | "extraction_failed"
 
-export class PdfReadError extends Error {
+export class PdfReadError extends Data.TaggedError("PdfReadError")<{
   readonly code: PdfReadErrorCode
+  readonly message: string
+}> {
   constructor(message: string, code: PdfReadErrorCode = "extraction_failed") {
-    super(message)
-    this.name = "PdfReadError"
-    this.code = code
+    super({ message, code })
   }
 }
 

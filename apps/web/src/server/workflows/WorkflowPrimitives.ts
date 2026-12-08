@@ -1812,7 +1812,7 @@ export interface DefineWorkflowOptions<
   readonly onEnd?: (
     payload: PayloadSchema["Type"],
     end: WorkflowEndInfo
-  ) => Effect.Effect<void, unknown, StepContext>
+  ) => Effect.Effect<void, StepFailed | WorkflowStop | { readonly _tag: string } | Error, StepContext>
 }
 
 const WorkflowBodyError = Schema.Union([StepFailed, WorkflowStop])
@@ -1838,7 +1838,7 @@ export interface RegisteredWorkflowHandle<P = any, R = any> {
     run: { readonly id: string }
   ) => Effect.Effect<R, StepFailed | WorkflowStop, InWorkflowBody>
   readonly onEnd?:
-    | ((payload: P, end: WorkflowEndInfo) => Effect.Effect<void, unknown, StepContext>)
+    | ((payload: P, end: WorkflowEndInfo) => Effect.Effect<void, StepFailed | WorkflowStop | { readonly _tag: string } | Error, StepContext>)
     | undefined
 }
 

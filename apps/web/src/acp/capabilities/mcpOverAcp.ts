@@ -919,7 +919,7 @@ export const makeProgressiveGatewayMcpBridge = (
         if (readRes._tag === "Failure") {
           return {
             kind: "error" as const,
-            error: { code: -32002, message: readRes.failure }
+            error: { code: -32002, message: readRes.failure.message }
           }
         }
         return {
@@ -942,35 +942,35 @@ export const makeProgressiveGatewayMcpBridge = (
           const out = yield* gateway.skills(account, withProjectId as never).pipe(Effect.result)
           return {
             kind: "result" as const,
-            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure)
+            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure.message)
           }
         }
         if (toolName === "search") {
           const out = yield* gateway.search(account, withProjectId as never).pipe(Effect.result)
           return {
             kind: "result" as const,
-            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure)
+            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure.message)
           }
         }
         if (toolName === "describe") {
           const out = yield* gateway.describe(account, withProjectId as never).pipe(Effect.result)
           return {
             kind: "result" as const,
-            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure)
+            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure.message)
           }
         }
         if (toolName === "call") {
           const out = yield* gateway.call(account, withProjectId as never).pipe(Effect.result)
           return {
             kind: "result" as const,
-            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure)
+            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure.message)
           }
         }
         if (toolName === "execute") {
           const out = yield* gateway.execute(account, withProjectId as never).pipe(Effect.result)
           return {
             kind: "result" as const,
-            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure)
+            result: out._tag === "Success" ? makeToolSuccess(out.success) : makeToolError(out.failure.message)
           }
         }
 

@@ -1,4 +1,4 @@
-import { Effect } from "effect"
+import { Data, Effect } from "effect"
 import {
   checkSideEffectDuplicate,
   computeSideEffectArgsHash,
@@ -14,9 +14,8 @@ import {
 } from "@openagentsinc/shared/side-effect-outbox.ts"
 import { loadAllConversationEvents, type SessionEventStoreApi } from "./SessionEventStore.ts"
 
-export class SideEffectBlockedError {
-  readonly _tag = "SideEffectBlockedError" as const
-  readonly status = 409 as const
+export class SideEffectBlockedError extends Data.TaggedError("SideEffectBlockedError")<{
+  readonly status: 409
   readonly code: "side_effect_already_committed" | "side_effect_unknown_in_flight"
   readonly state: "committed" | "unknown_in_flight"
   readonly idempotencyKey: string
@@ -24,7 +23,7 @@ export class SideEffectBlockedError {
   readonly argsHash: string
   readonly message: string
   readonly receipt?: SideEffectReceiptEvent | undefined
-
+}> {
   constructor(opts: {
     readonly code: "side_effect_already_committed" | "side_effect_unknown_in_flight"
     readonly state: "committed" | "unknown_in_flight"
@@ -34,15 +33,7 @@ export class SideEffectBlockedError {
     readonly message: string
     readonly receipt?: SideEffectReceiptEvent | undefined
   }) {
-    this.code = opts.code
-    this.state = opts.state
-    this.idempotencyKey = opts.idempotencyKey
-    this.toolName = opts.toolName
-    this.argsHash = opts.argsHash
-    this.message = opts.message
-    if (opts.receipt !== undefined) {
-      this.receipt = opts.receipt
-    }
+    super({ ...opts, status: 409 })
   }
 }
 

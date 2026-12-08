@@ -1,5 +1,5 @@
 import vm from "node:vm"
-import { Context, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Context, Data, Effect, Layer, Option, Schema, Stream } from "effect"
 import { McpServer, Tool, Toolkit } from "effect/ai"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
@@ -805,32 +805,16 @@ const connectorDescriptorToIndexed = (desc: GatewayToolDescriptor): IndexedGatew
 
 // ---- Progressive Gateway Service API ----
 
+export class McpGatewayError extends Data.TaggedError("McpGatewayError")<{ readonly message: string }> {
+  constructor(message: string) { super({ message }) }
+}
 export interface ProgressiveGatewayApi {
-  readonly skills: (
-    account: McpAccountContext,
-    input: GatewaySkillsInput
-  ) => Effect.Effect<GatewaySkillsResult, string>
-  readonly search: (
-    account: McpAccountContext,
-    input: GatewaySearchInput
-  ) => Effect.Effect<GatewaySearchResult, string>
-  readonly describe: (
-    account: McpAccountContext,
-    input: GatewayDescribeInput
-  ) => Effect.Effect<GatewayDescribeResult, string>
-  readonly call: (
-    account: McpAccountContext,
-    input: GatewayCallInput
-  ) => Effect.Effect<GatewayCallResult, string>
-  readonly execute: (
-    account: McpAccountContext,
-    input: GatewayExecuteInput
-  ) => Effect.Effect<GatewayExecuteResult, string>
-  readonly readResource: (
-    account: McpAccountContext,
-    uri: string,
-    projectId?: string | undefined
-  ) => Effect.Effect<{ readonly uri: string; readonly mimeType: string; readonly text: string }, string>
+  readonly skills: (account: McpAccountContext, input: GatewaySkillsInput) => Effect.Effect<GatewaySkillsResult, McpGatewayError>
+  readonly search: (account: McpAccountContext, input: GatewaySearchInput) => Effect.Effect<GatewaySearchResult, McpGatewayError>
+  readonly describe: (account: McpAccountContext, input: GatewayDescribeInput) => Effect.Effect<GatewayDescribeResult, McpGatewayError>
+  readonly call: (account: McpAccountContext, input: GatewayCallInput) => Effect.Effect<GatewayCallResult, McpGatewayError>
+  readonly execute: (account: McpAccountContext, input: GatewayExecuteInput) => Effect.Effect<GatewayExecuteResult, McpGatewayError>
+  readonly readResource: (account: McpAccountContext, uri: string, projectId?: string | undefined) => Effect.Effect<{ readonly uri: string; readonly mimeType: string; readonly text: string }, McpGatewayError>
 }
 
 export class ProgressiveGateway extends Context.Service<
@@ -1050,7 +1034,7 @@ export class ProgressiveGateway extends Context.Service<
       type ToolkitHandleFn = (
         n: string,
         a: unknown
-      ) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>
+      ) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, McpGatewayError | Error | string, McpCurrentAccount>
       const toolkitDispatchers: ReadonlyArray<
         readonly [Record<string, unknown>, { readonly handle: unknown }]
       > = [
@@ -1342,7 +1326,7 @@ export class ProgressiveGateway extends Context.Service<
           }
         })
 
-      const skillsImpl: ProgressiveGatewayApi["skills"] = (account, input) =>
+      const skillsImpl = (account: McpAccountContext, input: GatewaySkillsInput) =>
         Effect.gen(function*() {
           const ns = (input.namespace ?? "").trim()
           const skillName = (input.name ?? "").trim()
@@ -1483,7 +1467,7 @@ export class ProgressiveGateway extends Context.Service<
           return { skills: skillsList, unavailable }
         }).pipe(withMcpSpan({ method: "gateway/skills" }))
 
-      const searchImpl: ProgressiveGatewayApi["search"] = (account, input) =>
+      const searchImpl = (account: McpAccountContext, input: GatewaySearchInput) =>
         Effect.gen(function*() {
           const { tools, unavailable } = yield* loadDynamicCatalog(account, input.project_id)
           const nsFilter = (input.namespace ?? "").trim().toLowerCase()
@@ -1579,7 +1563,7 @@ export class ProgressiveGateway extends Context.Service<
           }
         }).pipe(withMcpSpan({ method: "gateway/search" }))
 
-      const describeImpl: ProgressiveGatewayApi["describe"] = (account, input) =>
+      const describeImpl = (account: McpAccountContext, input: GatewayDescribeInput) =>
         Effect.gen(function*() {
           if (input.paths.length === 0) {
             return yield* Effect.fail("paths must contain at least one tool path")
@@ -1623,7 +1607,7 @@ export class ProgressiveGateway extends Context.Service<
           return { items, missing, unavailable: [...unavailable] }
         }).pipe(withMcpSpan({ method: "gateway/describe" }))
 
-      const callImpl: ProgressiveGatewayApi["call"] = (account, input) =>
+      const callImpl = (account: McpAccountContext, input: GatewayCallInput) =>
         Effect.gen(function*() {
           const callsList = Array.isArray(input.calls) ? input.calls : [input.calls]
           if (callsList.length === 0) {
@@ -1643,7 +1627,7 @@ export class ProgressiveGateway extends Context.Service<
           return { results }
         }).pipe(withMcpSpan({ method: "gateway/call" }))
 
-      const executeImpl: ProgressiveGatewayApi["execute"] = (account, input) =>
+      const executeImpl = (account: McpAccountContext, input: GatewayExecuteInput) =>
         Effect.gen(function*() {
           const code = input.code ?? ""
           if (code.trim().length === 0) {
@@ -1839,10 +1823,10 @@ export class ProgressiveGateway extends Context.Service<
           }
         }).pipe(withMcpSpan({ method: "gateway/execute" }))
 
-      const readResourceImpl: ProgressiveGatewayApi["readResource"] = (
-        account,
-        rawUri,
-        projectId
+      const readResourceImpl = (
+        account: McpAccountContext,
+        rawUri: string,
+        projectId?: string | undefined
       ) =>
         Effect.gen(function*() {
           const uri = rawUri.trim()
@@ -2062,13 +2046,14 @@ export class ProgressiveGateway extends Context.Service<
           return yield* Effect.fail(`Resource not found: ${uri}`)
         }).pipe(withMcpSpan({ method: "gateway/resource" }))
 
+      const toGwErr = (e: unknown): McpGatewayError => e instanceof McpGatewayError ? e : new McpGatewayError(e instanceof Error ? e.message : String(e))
       return ProgressiveGateway.of({
-        skills: skillsImpl,
-        search: searchImpl,
-        describe: describeImpl,
-        call: callImpl,
-        execute: executeImpl,
-        readResource: readResourceImpl
+        skills: (a, i) => skillsImpl(a, i).pipe(Effect.mapError(toGwErr)),
+        search: (a, i) => searchImpl(a, i).pipe(Effect.mapError(toGwErr)),
+        describe: (a, i) => describeImpl(a, i).pipe(Effect.mapError(toGwErr)),
+        call: (a, i) => callImpl(a, i).pipe(Effect.mapError(toGwErr)),
+        execute: (a, i) => executeImpl(a, i).pipe(Effect.mapError(toGwErr)),
+        readResource: (a, u, p) => readResourceImpl(a, u, p).pipe(Effect.mapError(toGwErr))
       })
     })
   )
@@ -2177,31 +2162,11 @@ export const makeProgressiveGatewayRegistrations = (options?: {
       })
 
       const handlers = ProgressiveGatewayToolkit.toLayer({
-        skills: (params) =>
-          Effect.gen(function*() {
-            const account = yield* McpCurrentAccount
-            return yield* gateway.skills(account, params)
-          }),
-        search: (params) =>
-          Effect.gen(function*() {
-            const account = yield* McpCurrentAccount
-            return yield* gateway.search(account, params)
-          }),
-        describe: (params) =>
-          Effect.gen(function*() {
-            const account = yield* McpCurrentAccount
-            return yield* gateway.describe(account, params)
-          }),
-        call: (params) =>
-          Effect.gen(function*() {
-            const account = yield* McpCurrentAccount
-            return yield* gateway.call(account, params)
-          }),
-        execute: (params) =>
-          Effect.gen(function*() {
-            const account = yield* McpCurrentAccount
-            return yield* gateway.execute(account, params)
-          })
+        skills: (params) => Effect.gen(function*() { return yield* gateway.skills(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message)),
+        search: (params) => Effect.gen(function*() { return yield* gateway.search(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message)),
+        describe: (params) => Effect.gen(function*() { return yield* gateway.describe(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message)),
+        call: (params) => Effect.gen(function*() { return yield* gateway.call(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message)),
+        execute: (params) => Effect.gen(function*() { return yield* gateway.execute(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message))
       })
 
       return Layer.mergeAll(
