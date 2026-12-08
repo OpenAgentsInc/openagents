@@ -172,7 +172,7 @@ export class GameBuilderViewportRenderer {
         if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
         return new Uint8Array(await resp.arrayBuffer())
       },
-      catch: (err) => err
+      catch: (err) => (err instanceof Error ? err.message : String(err))
     }).pipe(Effect.catch(() => Effect.sync(() => buildUtilityBotGlbBytes())))
 
     const parsedBot = yield* parseGlbToGeometryData(glbBytes, botGlbPath)

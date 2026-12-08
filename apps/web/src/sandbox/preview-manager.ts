@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Data } from "effect"
 /**
  * Cloud Sandbox & Local Dev Live App Preview Manager (zero-`effect`, Node 24 ESM).
  *
@@ -93,14 +93,13 @@ export {
   type RunningChromium
 }
 
-export class SandboxPreviewError extends Schema.TaggedError<SandboxPreviewError>()(
-  "SandboxPreviewError",
-  { message: Schema.String, status: Schema.Number, code: Schema.String }
-) {
-  override readonly code: PreviewErrorCode
+export class SandboxPreviewError extends Data.TaggedError("SandboxPreviewError")<{
+  readonly message: string
+  readonly status: number
+  readonly code: PreviewErrorCode
+}> {
   constructor(message: string, status: number, code: PreviewErrorCode) {
     super({ message, status, code })
-    this.code = code
   }
 }
 

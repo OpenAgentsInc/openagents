@@ -1,7 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Effect, Fiber, Stream } from "effect"
+import { Effect, Fiber, Layer, Stream } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   HttpSidecarSupervisor,
@@ -222,11 +222,11 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         return true
       }).pipe(
         Effect.provide(
-          makePsionicModelStoreLayer({ rootDir: dir }).pipe(
-            (storeLayer) => storeLayer
+          Layer.mergeAll(
+            makePsionicModelStoreLayer({ rootDir: dir }),
+            makePsionicLocalModelManagerLayer({ store: { rootDir: dir } })
           )
-        ),
-        Effect.provide(makePsionicLocalModelManagerLayer({ store: { rootDir: dir } }))
+        )
       )
     )
 

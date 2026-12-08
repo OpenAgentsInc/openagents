@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Data, Schema } from "effect"
 import {
   createCipheriv,
   createDecipheriv,
@@ -41,11 +41,11 @@ export const VaultCryptoErrorReasonSchema = Schema.Literals([
 
 export type VaultCryptoErrorReason = typeof VaultCryptoErrorReasonSchema.Type
 
-export class VaultCryptoError extends Schema.TaggedError<VaultCryptoError>()("VaultCryptoError", {
-  reason: VaultCryptoErrorReasonSchema,
-  message: Schema.String,
-  status: Schema.Number
-}) {
+export class VaultCryptoError extends Data.TaggedError("VaultCryptoError")<{
+  readonly reason: VaultCryptoErrorReason
+  readonly message: string
+  readonly status: number
+}> {
   constructor(reason: VaultCryptoErrorReason, message: string, status?: number) {
     super({
       reason,

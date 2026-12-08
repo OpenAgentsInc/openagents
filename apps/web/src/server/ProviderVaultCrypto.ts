@@ -1,4 +1,4 @@
-import { Schema } from "effect"
+import { Data, Schema } from "effect"
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
 import { isProductionEnvironment } from "./Auth.ts"
 
@@ -23,13 +23,10 @@ export const ProviderVaultCryptoErrorReasonSchema = Schema.Literals([
 
 export type ProviderVaultCryptoErrorReason = typeof ProviderVaultCryptoErrorReasonSchema.Type
 
-export class ProviderVaultCryptoError extends Schema.TaggedError<ProviderVaultCryptoError>()(
-  "ProviderVaultCryptoError",
-  {
-    reason: ProviderVaultCryptoErrorReasonSchema,
-    message: Schema.String
-  }
-) {
+export class ProviderVaultCryptoError extends Data.TaggedError("ProviderVaultCryptoError")<{
+  readonly reason: ProviderVaultCryptoErrorReason
+  readonly message: string
+}> {
   constructor(reason: ProviderVaultCryptoErrorReason, message: string) {
     super({ reason, message })
   }

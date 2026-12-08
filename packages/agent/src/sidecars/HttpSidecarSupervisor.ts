@@ -198,12 +198,12 @@ export const readLogTailEffect = Effect.fn("HttpSidecarSupervisor.readLogTail")(
           .filter((line) => line.length > 0)
         return lines.slice(-maxLines)
       },
-      catch: (err) => err
+      catch: (err) => (err instanceof Error ? err.message : String(err))
     }).pipe(
-      Effect.catch((err) =>
+      Effect.catch((reason) =>
         Effect.logDebug("HttpSidecarSupervisor.readLogTail skipped unreadable log", {
           logPath,
-          reason: err instanceof Error ? err.message : String(err)
+          reason
         }).pipe(Effect.as<Array<string>>([]))
       )
     )
@@ -233,7 +233,7 @@ export const probeSidecarHealthEffect = Effect.fn("HttpSidecarSupervisor.probeSi
         const body: unknown = await res.json()
         return opts.parseHealth(body)
       },
-      catch: (err) => err
+      catch: (err) => (err instanceof Error ? err.message : String(err))
     }).pipe(
       Effect.timeoutOption(Duration.millis(timeoutMs)),
       Effect.catch(() => Effect.succeed(Option.none<THealth | null>()))
@@ -326,40 +326,38 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
     stopping: false
   })
 
-  const cleanupRunFilesEffect = Effect.fn("HttpSidecarSupervisor.cleanupRunFiles")(
-    function* () {
-      if (pidFilePath) {
-        yield* Effect.tryPromise({
-          try: () => fsp.rm(pidFilePath, { force: true }),
-          catch: (err) => err
-        }).pipe(
-          Effect.catch((err) =>
-            Effect.logDebug("HttpSidecarSupervisor failed removing pidFile", {
-              name,
-              pidFilePath,
-              reason: err instanceof Error ? err.message : String(err)
-            })
-          )
+  const cleanupRunFilesEffect = Effect.gen(function* () {
+    if (pidFilePath) {
+      yield* Effect.tryPromise({
+        try: () => fsp.rm(pidFilePath, { force: true }),
+        catch: (err) => (err instanceof Error ? err.message : String(err))
+      }).pipe(
+        Effect.catch((reason) =>
+          Effect.logDebug("HttpSidecarSupervisor failed removing pidFile", {
+            name,
+            pidFilePath,
+            reason
+          })
         )
-      }
-      if (portFilePath) {
-        yield* Effect.tryPromise({
-          try: () => fsp.rm(portFilePath, { force: true }),
-          catch: (err) => err
-        }).pipe(
-          Effect.catch((err) =>
-            Effect.logDebug("HttpSidecarSupervisor failed removing portFile", {
-              name,
-              portFilePath,
-              reason: err instanceof Error ? err.message : String(err)
-            })
-          )
-        )
-      }
+      )
     }
-  )()
+    if (portFilePath) {
+      yield* Effect.tryPromise({
+        try: () => fsp.rm(portFilePath, { force: true }),
+        catch: (err) => (err instanceof Error ? err.message : String(err))
+      }).pipe(
+        Effect.catch((reason) =>
+          Effect.logDebug("HttpSidecarSupervisor failed removing portFile", {
+            name,
+            portFilePath,
+            reason
+          })
+        )
+      )
+    }
+  }).pipe(Effect.withSpan("HttpSidecarSupervisor.cleanupRunFiles"))
 
-  const readSavedPidEffect = Effect.fn("HttpSidecarSupervisor.readSavedPid")(function* () {
+  const readSavedPidEffect = Effect.gen(function* () {
     const state = yield* Ref.get(stateRef)
     if (state.child?.pid) {
       return state.child.pid
@@ -373,15 +371,15 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       },
       catch: () => null
     }).pipe(Effect.catch(() => Effect.succeed<number | null>(null)))
-  })()
+  }).pipe(Effect.withSpan("HttpSidecarSupervisor.readSavedPid"))
 
-  const readSavedPortEffect = Effect.fn("HttpSidecarSupervisor.readSavedPort")(function* () {
+  const readSavedPortEffect = Effect.gen(function* () {
     if (!portFilePath) return null
     return yield* Effect.try({
       try: () => parseValidPort(fs.readFileSync(portFilePath, "utf8")),
       catch: () => null
     }).pipe(Effect.catch(() => Effect.succeed<number | null>(null)))
-  })()
+  }).pipe(Effect.withSpan("HttpSidecarSupervisor.readSavedPort"))
 
   const probeHealthEffect = Effect.fn("HttpSidecarSupervisor.probeHealth")(
     function* (portOrUrl: number | string, timeoutMs = 1500) {
@@ -435,13 +433,13 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
                   process.kill(pid, "SIGTERM")
                 }
               },
-              catch: (err) => err
+              catch: (err) => (err instanceof Error ? err.message : String(err))
             }).pipe(
-              Effect.catch((err) =>
+              Effect.catch((reason) =>
                 Effect.logDebug("HttpSidecarSupervisor SIGTERM skipped (already exited)", {
                   name,
                   pid,
-                  reason: err instanceof Error ? err.message : String(err)
+                  reason
                 })
               )
             )
@@ -462,13 +460,13 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
                 try: () => {
                   process.kill(pid, "SIGKILL")
                 },
-                catch: (err) => err
+                catch: (err) => (err instanceof Error ? err.message : String(err))
               }).pipe(
-                Effect.catch((err) =>
+                Effect.catch((reason) =>
                   Effect.logDebug("HttpSidecarSupervisor SIGKILL skipped (already exited)", {
                     name,
                     pid,
-                    reason: err instanceof Error ? err.message : String(err)
+                    reason
                   })
                 )
               )
@@ -638,13 +636,13 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       if (pidFilePath) {
         yield* Effect.tryPromise({
           try: () => fsp.writeFile(pidFilePath, `${pid}\n`, "utf8"),
-          catch: (err) => err
+          catch: (err) => (err instanceof Error ? err.message : String(err))
         }).pipe(
-          Effect.catch((err) =>
+          Effect.catch((reason) =>
             Effect.logDebug("HttpSidecarSupervisor failed writing pidFile", {
               name,
               pidFilePath,
-              reason: err instanceof Error ? err.message : String(err)
+              reason
             })
           )
         )
@@ -652,13 +650,13 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       if (portFilePath) {
         yield* Effect.tryPromise({
           try: () => fsp.writeFile(portFilePath, `${spec.port}\n`, "utf8"),
-          catch: (err) => err
+          catch: (err) => (err instanceof Error ? err.message : String(err))
         }).pipe(
-          Effect.catch((err) =>
+          Effect.catch((reason) =>
             Effect.logDebug("HttpSidecarSupervisor failed writing portFile", {
               name,
               portFilePath,
-              reason: err instanceof Error ? err.message : String(err)
+              reason
             })
           )
         )

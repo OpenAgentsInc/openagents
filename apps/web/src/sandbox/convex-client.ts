@@ -1,12 +1,12 @@
 import {
   Context,
+  Data,
   Duration,
   Effect,
   Fiber,
   Layer,
   ManagedRuntime,
   Schedule,
-  Schema,
   Semaphore
 } from "effect"
 /**
@@ -79,16 +79,13 @@ export const splitUtf8ByCap = (value: string, capBytes: number): ReadonlyArray<s
   return chunks
 }
 
-export class ConvexBridgeError extends Schema.TaggedError<ConvexBridgeError>()(
-  "ConvexBridgeError",
-  {
-    message: Schema.String,
-    status: Schema.Number,
-    path: Schema.String,
-    errorData: Schema.optional(Schema.Unknown),
-    retryable: Schema.Boolean
-  }
-) {
+export class ConvexBridgeError extends Data.TaggedError("ConvexBridgeError")<{
+  readonly message: string
+  readonly status: number
+  readonly path: string
+  readonly errorData?: unknown
+  readonly retryable: boolean
+}> {
   constructor(
     message: string,
     opts: {

@@ -906,7 +906,7 @@ export class AcpAgentRunner {
               authenticate: (methodId) =>
                 Effect.runPromise(client.authenticate({ methodId }, { timeoutMs: controlTimeoutMs }))
             }),
-          catch: (err) => err
+          catch: (err) => new ExternalDelegateError({ delegate: "antigravity", message: err instanceof Error ? err.message : String(err), cause: err })
         })
 
         self.activeScope = scope
@@ -933,7 +933,7 @@ export class AcpAgentRunner {
               configCache: self.configCache,
               controlTimeoutMs
             }),
-          catch: (err) => err
+          catch: (err) => new ExternalDelegateError({ delegate: "antigravity", message: err instanceof Error ? err.message : String(err), cause: err })
         })
         self.currentConfig = parsedCfg
         if (parsedCfg.currentModel) {
@@ -1128,7 +1128,7 @@ export class AcpAgentRunner {
         Effect.gen(function* () {
           const promptBlocks = yield* Effect.tryPromise({
             try: () => buildAcpPromptBlocks(promptText, turnInput.attachments, self.activeInit),
-            catch: (err) => err
+            catch: (err) => new ExternalDelegateError({ delegate: "antigravity", message: err instanceof Error ? err.message : String(err), cause: err })
           })
           return yield* self.runEffectWithActivityIdleWatchdog(
             activeClient.session.prompt(

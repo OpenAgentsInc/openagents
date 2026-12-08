@@ -1,4 +1,4 @@
-import { Context, Effect, Layer, Option, Schema } from "effect"
+import { Context, Data, Effect, Layer, Option, Schema } from "effect"
 /**
  * Per-session OS-level multi-tenant isolation for Cloud Run Sandbox Bridge
  * (`src/sandbox/bridge-server.ts`).
@@ -62,14 +62,11 @@ export interface SessionAccountCheckResult {
   readonly ownerAccountId: string
 }
 
-export class SessionTenantConflictError extends Schema.TaggedError<SessionTenantConflictError>()(
-  "SessionTenantConflictError",
-  {
-    message: Schema.String,
-    status: Schema.Literal(403),
-    code: Schema.Literal("tenant_mismatch")
-  }
-) {
+export class SessionTenantConflictError extends Data.TaggedError("SessionTenantConflictError")<{
+  readonly message: string
+  readonly status: 403
+  readonly code: "tenant_mismatch"
+}> {
   constructor(message = "Session belongs to a different account") {
     super({ message, status: 403, code: "tenant_mismatch" })
   }

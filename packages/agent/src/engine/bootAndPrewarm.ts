@@ -520,7 +520,14 @@ export function bootEffect(
     })
 
     const services = yield* Layer.buildWithScope(layer, scope).pipe(
-      Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err))))
+      Effect.mapError((err) =>
+        err instanceof AgentEngineBootError
+          ? err
+          : new AgentEngineBootError({
+              message: err instanceof Error ? err.message : String(err),
+              cause: err
+            })
+      )
     )
     const oc = Context.get(services, OpenCode.Service)
 
@@ -555,14 +562,6 @@ export function bootEffect(
         ctx.hostScope = null
         return scope ? Scope.close(scope, Exit.void).pipe(Effect.ignore) : Effect.void
       })
-    ),
-    Effect.mapError((err) =>
-      err instanceof AgentEngineBootError
-        ? err
-        : new AgentEngineBootError({
-            message: err instanceof Error ? err.message : String(err),
-            cause: err
-          })
     )
   )
 }

@@ -20,7 +20,11 @@
  */
 import { Plugin } from "@opencode/plugin/effect"
 import { WebSearch } from "@opencode/schema"
-import { Duration, Effect } from "effect"
+import { Data, Duration, Effect } from "effect"
+
+export class WebSearchError extends Data.TaggedError("WebSearchError")<{
+  readonly message: string
+}> {}
 
 export const OPENAGENTS_WEBSEARCH_PLUGIN_ID = "openagents.websearch"
 export const OPENAGENTS_WEBSEARCH_PROVIDER_ID = "openagents"
@@ -261,7 +265,9 @@ export const createWebSearchPlugin = (
                   preferredOrder
                 )
                 if (ordered.length === 0) {
-                  return yield* Effect.fail(new Error("No web search providers are available."))
+                  return yield* Effect.fail(
+                    new WebSearchError({ message: "No web search providers are available." })
+                  )
                 }
 
                 const startMs = getNow()
@@ -289,7 +295,9 @@ export const createWebSearchPlugin = (
                 ].slice(0, maxAttempts)
 
                 const deadlineMs = startMs + totalBudgetMs
-                let lastFailure: unknown = new Error(`Web search failed for "${input.query}".`)
+                let lastFailure: unknown = new WebSearchError({
+                  message: `Web search failed for "${input.query}".`
+                })
                 const attemptErrors: Array<string> = []
 
                 for (const candidateId of candidates) {
@@ -306,9 +314,9 @@ export const createWebSearchPlugin = (
                         duration: Duration.millis(timeoutMs),
                         orElse: () =>
                           Effect.fail(
-                            new Error(
-                              `Web search provider "${candidateId}" timed out after ${timeoutMs}ms`
-                            )
+                            new WebSearchError({
+                              message: `Web search provider "${candidateId}" timed out after ${timeoutMs}ms`
+                            })
                           )
                       }),
                       Effect.result
@@ -334,9 +342,9 @@ export const createWebSearchPlugin = (
 
                 if (attemptErrors.length > 1) {
                   return yield* Effect.fail(
-                    new Error(
-                      `Web search failed across ${attemptErrors.length} providers (${attemptErrors.join("; ")})`
-                    )
+                    new WebSearchError({
+                      message: `Web search failed across ${attemptErrors.length} providers (${attemptErrors.join("; ")})`
+                    })
                   )
                 }
                 return yield* Effect.fail(lastFailure)

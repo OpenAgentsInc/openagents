@@ -21,12 +21,9 @@
       {
         "name": "@effect/language-service",
         "namespaceImportPackages": ["effect", "@effect/*"],
-        "diagnosticSeverity": {
-          "globalErrorInEffectFailure": "off"
-        },
         "includeSuggestionsInTsc": false,
         "ignoreEffectWarningsInTscExitCode": true,
-        "ignoreEffectErrorsInTscExitCode": true
+        "ignoreEffectErrorsInTscExitCode": false
       }
     ]
   }

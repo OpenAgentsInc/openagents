@@ -522,11 +522,11 @@ export class PsionicProcessSupervisor extends EventEmitter {
   ) {
     yield* Effect.tryPromise({
       try: () => this.stop(),
-      catch: (err) => err,
+      catch: (err) => (err instanceof Error ? err.message : String(err)),
     }).pipe(
-      Effect.catch((err) =>
+      Effect.catch((reason) =>
         Effect.logDebug("PsionicProcessSupervisor.stop ignored teardown error", {
-          reason: err instanceof Error ? err.message : String(err),
+          reason,
         }),
       ),
     );

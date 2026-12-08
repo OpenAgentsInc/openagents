@@ -18,7 +18,7 @@
     "build:gamebuilder": "pnpm --dir packages/effect-3d build && pnpm --dir apps/gamebuilder build",
     "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check && pnpm --dir packages/worlds check && pnpm --dir packages/voice check",
     "check:gamebuilder": "pnpm --dir apps/gamebuilder check",
-    "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:gamebuilder",
+    "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:gamebuilder && pnpm effect:diagnostics",
     "test:packages": "pnpm --dir packages/shared test && pnpm --dir packages/ui test && pnpm --dir packages/agent test && pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm --dir packages/worlds test && pnpm --dir packages/voice test && pnpm test:scripts",
     "test:gamebuilder": "pnpm --dir apps/gamebuilder test",
     "fmt": "vp fmt --check",
@@ -26,13 +26,16 @@
     "lint": "vp lint",
     "lint:fix": "vp lint --fix",
     "doctest": "vitest run --config vitest.docs.ts",
-    "effect:diagnostics": "effect-language-service diagnostics",
+    "effect:diagnostics:packages": "for p in packages/shared packages/ui packages/agent packages/effect-acp packages/effect-3d packages/worlds packages/voice; do pnpm exec effect-language-service diagnostics --project \"$p/tsconfig.json\" --severity warning,error || exit 1; done",
+    "effect:diagnostics:web": "for cfg in apps/web/tsconfig.sandbox.json apps/web/tsconfig.server.json apps/web/tsconfig.client.json; do NODE_OPTIONS=--max-old-space-size=6144 pnpm exec effect-language-service diagnostics --project \"$cfg\" --severity error || exit 1; done",
+    "effect:diagnostics:gamebuilder": "pnpm exec effect-language-service diagnostics --project apps/gamebuilder/tsconfig.json --severity warning,error",
+    "effect:diagnostics": "pnpm effect:diagnostics:packages && pnpm effect:diagnostics:gamebuilder && pnpm effect:diagnostics:web",
     "audit:wordiness": "node scripts/wordiness-audit.mjs",
     "audit:wordiness:check": "node scripts/wordiness-audit.mjs --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words 8686 --max-bloat 150 --top 5",
     "design:lint": "node scripts/design-lint.mjs",
     "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check",
     "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs",
-    "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
+    "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm check:packages && pnpm effect:diagnostics && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {
     "@effect/doctest": "catalog:effect",

@@ -14,6 +14,7 @@ import {
 } from "./OpenAgentsEngine.ts"
 import {
   AgentEngineBootError,
+  AgentTurnError,
   DaemonRunnerError,
   ExternalDelegateError,
   LspWorkspaceError,
@@ -75,11 +76,11 @@ export const makeOpenAgentsEngineLayer = (
       (engine) =>
         Effect.tryPromise({
           try: () => engine.close(),
-          catch: (err) => err
+          catch: (err) => new AgentTurnError({ message: err instanceof Error ? err.message : String(err), cause: err })
         }).pipe(
           Effect.catch((err) =>
             Effect.logDebug("OpenAgentsEngineService.close ignored teardown error", {
-              reason: err instanceof Error ? err.message : String(err)
+              reason: err.message
             })
           )
         )
@@ -119,11 +120,11 @@ export const makeSessionMcpHostLayer = (
       (host) =>
         Effect.tryPromise({
           try: () => host.close(),
-          catch: (err) => err
+          catch: (err) => new SessionMcpHostError({ message: err instanceof Error ? err.message : String(err), cause: err })
         }).pipe(
           Effect.catch((err) =>
             Effect.logDebug("SessionMcpHostService.close ignored teardown error", {
-              reason: err instanceof Error ? err.message : String(err)
+              reason: err.message
             })
           )
         )
@@ -145,11 +146,11 @@ export const makeClaudeDelegateManagerLayer = (
       (manager) =>
         Effect.tryPromise({
           try: () => manager.close(),
-          catch: (err) => err
+          catch: (err) => new ExternalDelegateError({ delegate: "claude", message: err instanceof Error ? err.message : String(err), cause: err })
         }).pipe(
           Effect.catch((err) =>
             Effect.logDebug("ClaudeDelegateManagerService.close ignored teardown error", {
-              reason: err instanceof Error ? err.message : String(err)
+              reason: err.message
             })
           )
         )
@@ -171,11 +172,11 @@ export const makeAntigravityDelegateManagerLayer = (
       (manager) =>
         Effect.tryPromise({
           try: () => manager.close(),
-          catch: (err) => err
+          catch: (err) => new ExternalDelegateError({ delegate: "antigravity", message: err instanceof Error ? err.message : String(err), cause: err })
         }).pipe(
           Effect.catch((err) =>
             Effect.logDebug("AntigravityDelegateManagerService.close ignored teardown error", {
-              reason: err instanceof Error ? err.message : String(err)
+              reason: err.message
             })
           )
         )

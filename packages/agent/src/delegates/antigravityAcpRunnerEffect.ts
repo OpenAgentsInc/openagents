@@ -2,6 +2,7 @@
 import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
 import * as Layer from "effect/Layer"
+import { ExternalDelegateError } from "../engine/agentRuntimeErrors.ts"
 import { AcpAgentRunner, type AcpAgentRunnerOptions } from "./antigravityAcpRunner.ts"
 
 export const runEffectWithIdleWatchdog = <T, E>(
@@ -13,7 +14,7 @@ export const runEffectWithIdleWatchdog = <T, E>(
     readonly onTimeout: Effect.Effect<void>
     readonly timeoutMessage: string
   }
-): Effect.Effect<T, E | Error> =>
+): Effect.Effect<T, E | ExternalDelegateError> =>
   Effect.gen(function* () {
     let lastActivityAt = Date.now()
     const onBump = () => {
@@ -30,7 +31,12 @@ export const runEffectWithIdleWatchdog = <T, E>(
         }
         if (Date.now() - lastActivityAt >= opts.idleTimeoutMs) {
           yield* opts.onTimeout.pipe(Effect.ignore)
-          return yield* Effect.fail(new Error(opts.timeoutMessage))
+          return yield* Effect.fail(
+            new ExternalDelegateError({
+              delegate: "antigravity",
+              message: opts.timeoutMessage
+            })
+          )
         }
       }
     })
