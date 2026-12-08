@@ -15,7 +15,7 @@
 import crypto from "node:crypto"
 import net from "node:net"
 import path from "node:path"
-import { Clock, Data, Deferred, Duration, Effect, Exit, Option } from "effect"
+import { Clock, Data, Deferred, Duration, Effect, Exit, Layer, ManagedRuntime, Option } from "effect"
 import {
   DEFAULT_HOST_TAILNET_RPC_PORT,
   HOST_WORKSPACE_TOOL_SCHEMA_ID,
@@ -24,6 +24,8 @@ import {
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { QExecutionWorldApi, QSubprocessResult } from "./seams.ts"
+
+const worldRuntime = ManagedRuntime.make(Layer.empty)
 
 const HT_DIRECT_SCHEMA = "openagents.history-observer-direct.v1"
 const HT_GRANT_REQUEST_SCHEMA = "openagents.host-tailnet-grant-request.v1"
@@ -238,7 +240,7 @@ export class RemoteHostTailnetRpcClient {
     this.lineBuf = ""
     for (const [id, deferred] of this.pending.entries()) {
       this.pending.delete(id)
-      Deferred.doneUnsafe(deferred, Exit.fail(reason))
+      worldRuntime.runSync(Deferred.done(deferred, Exit.fail(reason)))
     }
   }
 
@@ -297,7 +299,7 @@ export class RemoteHostTailnetRpcClient {
   }
 
   async ensureGrant(force = false): Promise<RemoteHostGrant> {
-    return Effect.runPromise(this.ensureGrantEffect(force))
+    return worldRuntime.runPromise(this.ensureGrantEffect(force))
   }
 
   private oneShotLineEffect(line: string): Effect.Effect<string, RemoteExecutionWorldError> {
@@ -392,7 +394,7 @@ export class RemoteHostTailnetRpcClient {
             const pend = self.pending.get(reqId)
             if (pend) {
               self.pending.delete(reqId)
-              Deferred.doneUnsafe(pend, Exit.succeed(parsed))
+              worldRuntime.runSync(Deferred.done(pend, Exit.succeed(parsed)))
             }
           } catch (err) {
             recordNonFatalError("remoteExecutionWorld.parsePostHandshakeLine", err)
@@ -532,7 +534,7 @@ export class RemoteHostTailnetRpcClient {
           })
         )
       )
-      Deferred.doneUnsafe(gate, connectExit)
+      yield* Deferred.done(gate, connectExit)
       if (connectExit._tag === "Failure") {
         return yield* Effect.failCause(connectExit.cause)
       }
@@ -643,7 +645,7 @@ export class RemoteHostTailnetRpcClient {
     params: Readonly<Record<string, unknown>>,
     opts?: { readonly cwd?: string | undefined; readonly timeoutMs?: number | undefined }
   ): Promise<Record<string, unknown>> {
-    return Effect.runPromise(this.invokeEffect(op, params, opts))
+    return worldRuntime.runPromise(this.invokeEffect(op, params, opts))
   }
 
   async fsRead(
@@ -830,7 +832,7 @@ export class RemoteHostTailnetRpcClient {
       readonly handle?: string | undefined
     }
   ): Promise<{ readonly handle: string; readonly cwd: string }> {
-    return Effect.runPromise(this.execStartEffect(command, opts))
+    return worldRuntime.runPromise(this.execStartEffect(command, opts))
   }
 
   execPollEffect(
@@ -888,7 +890,7 @@ export class RemoteHostTailnetRpcClient {
       readonly maxBytes?: number | undefined
     }
   ): Promise<RemoteExecPollResult> {
-    return Effect.runPromise(this.execPollEffect(handle, opts))
+    return worldRuntime.runPromise(this.execPollEffect(handle, opts))
   }
 
   execKillEffect(
@@ -901,7 +903,7 @@ export class RemoteHostTailnetRpcClient {
   }
 
   async execKill(handle: string, cwd?: string | undefined): Promise<boolean> {
-    return Effect.runPromise(this.execKillEffect(handle, cwd))
+    return worldRuntime.runPromise(this.execKillEffect(handle, cwd))
   }
 
   /**
@@ -945,7 +947,7 @@ export class RemoteHostTailnetRpcClient {
       const onAbort = (): void => {
         if (killRequested) return
         killRequested = true
-        Effect.runFork(
+        worldRuntime.runFork(
           self.execKillEffect(handle, opts?.cwd).pipe(
             Effect.catch((err) =>
               Effect.sync(() => recordNonFatalError("remoteExecutionWorld.abortExecKill", err, handle))
@@ -1048,7 +1050,7 @@ export class RemoteHostTailnetRpcClient {
       readonly onStderr?: ((chunk: string) => void) | undefined
     }
   ): Promise<QSubprocessResult & { readonly handle: string; readonly reconnectCount: number }> {
-    return Effect.runPromise(this.execStreamingEffect(command, opts))
+    return worldRuntime.runPromise(this.execStreamingEffect(command, opts))
   }
 }
 

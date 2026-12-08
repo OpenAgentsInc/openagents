@@ -12,23 +12,25 @@
  * aware LRU eviction of old unpinned session caches.
  */
 import crypto from "node:crypto"
-import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, FileSystem, Option, Path, PlatformError, Schema } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   readJsonFileEffect,
   writeJsonAtomicEffect
 } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { DatabaseSync } from "node:sqlite"
+import { readAgentEnvString } from "./agentEnvConfig.ts"
 import { sanitizeArtifactSegment } from "./sessionArtifacts.ts"
+import { syncPersistenceRuntime } from "./syncPersistenceLayer.ts"
 import { detectSecretInMemoryText } from "./verifiedMemory.ts"
 
 export const DEFAULT_AGENT_STORE_QUOTA_BYTES = 100 * 1024 * 1024 // 100 MiB
 export const DEFAULT_STORE_PIN_TTL_MS = 6 * 60 * 60 * 1000 // 6 hours
 
 export const resolveOpenAgentsStoresRoot = (overrideDir?: string): string => {
-  const explicit = overrideDir?.trim() || process.env["OA_STORES_DIR"]?.trim()
+  const explicit = overrideDir?.trim() || readAgentEnvString("OA_STORES_DIR")
   if (explicit && explicit.length > 0) {
     return path.resolve(explicit)
   }
@@ -137,8 +139,13 @@ export class PersistentAgentFileStore {
     this.indexDbPath = path.join(this.syncDir, "index.sqlite")
     this.quotaBytes = Math.max(1024, opts.quotaBytes ?? DEFAULT_AGENT_STORE_QUOTA_BYTES)
 
-    fs.mkdirSync(this.filesDir, { recursive: true, mode: 0o700 })
-    fs.mkdirSync(this.syncDir, { recursive: true, mode: 0o700 })
+    syncPersistenceRuntime.runSync(
+      Effect.gen({ self: this }, function* () {
+        const fileSys = yield* FileSystem.FileSystem
+        yield* fileSys.makeDirectory(this.filesDir, { recursive: true, mode: 0o700 })
+        yield* fileSys.makeDirectory(this.syncDir, { recursive: true, mode: 0o700 })
+      })
+    )
 
     this.db = new DatabaseSync(this.indexDbPath)
     this.initSchema()
@@ -363,8 +370,8 @@ export class PersistentAgentFileStore {
     } catch (err) {
       try {
         this.db.exec("ROLLBACK")
-      } catch {
-        // ignore rollback if already aborted
+      } catch (rollbackErr) {
+        recordNonFatalError("agentStores", rollbackErr, "write-rollback")
       }
       const msg = err instanceof Error ? err.message : String(err)
       if (msg.includes("STORE_QUOTA_EXCEEDED")) {
@@ -379,10 +386,16 @@ export class PersistentAgentFileStore {
       throw err
     }
 
-    fs.mkdirSync(path.dirname(absPath), { recursive: true, mode: 0o700 })
-    const tmpPath = `${absPath}.tmp.${process.pid}.${now}`
-    fs.writeFileSync(tmpPath, buf, { mode: 0o600 })
-    fs.renameSync(tmpPath, absPath)
+    syncPersistenceRuntime.runSync(
+      Effect.gen(function* () {
+        const fileSys = yield* FileSystem.FileSystem
+        const p = yield* Path.Path
+        yield* fileSys.makeDirectory(p.dirname(absPath), { recursive: true, mode: 0o700 })
+        const tmpPath = `${absPath}.tmp.${process.pid}.${now}`
+        yield* fileSys.writeFile(tmpPath, buf, { mode: 0o600 })
+        yield* fileSys.rename(tmpPath, absPath)
+      })
+    )
 
     return {
       ok: true,
@@ -414,7 +427,12 @@ export class PersistentAgentFileStore {
     }
 
     const absPath = path.join(this.filesDir, relPath)
-    if (!fs.existsSync(absPath)) {
+    const existsOnDisk = syncPersistenceRuntime.runSync(
+      Effect.flatMap(FileSystem.FileSystem, (fileSys) =>
+        fileSys.exists(absPath).pipe(Effect.orElseSucceed(() => false))
+      )
+    )
+    if (!existsOnDisk) {
       this.deleteFile(relPath)
       return {
         ok: true,
@@ -427,7 +445,10 @@ export class PersistentAgentFileStore {
       }
     }
 
-    const buf = fs.readFileSync(absPath)
+    const bytes = syncPersistenceRuntime.runSync(
+      Effect.flatMap(FileSystem.FileSystem, (fileSys) => fileSys.readFile(absPath))
+    )
+    const buf = Buffer.from(bytes)
     const sizeBytes = buf.byteLength
     const sha256 = crypto.createHash("sha256").update(buf).digest("hex")
     const etag = computeStoreFileEtag(sha256, sizeBytes)
@@ -464,17 +485,22 @@ export class PersistentAgentFileStore {
     } catch (err) {
       try {
         this.db.exec("ROLLBACK")
-      } catch {
-        // ignore
+      } catch (rollbackErr) {
+        recordNonFatalError("agentStores", rollbackErr, "reconcile-rollback")
       }
       const msg = err instanceof Error ? err.message : String(err)
       if (msg.includes("STORE_QUOTA_EXCEEDED")) {
         if (!existing) {
-          try {
-            fs.rmSync(absPath, { force: true })
-          } catch {
-            // ignore
-          }
+          syncPersistenceRuntime.runSync(
+            Effect.flatMap(FileSystem.FileSystem, (fileSys) =>
+              fileSys.remove(absPath, { force: true })
+            ).pipe(
+              Effect.catch((rmErr) => {
+                recordNonFatalError("agentStores", rmErr, "reconcile-quota-remove")
+                return Effect.void
+              })
+            )
+          )
         }
         return {
           ok: false,
@@ -492,11 +518,16 @@ export class PersistentAgentFileStore {
     const relPath = normalizeStoreRelPath(rawRelPath)
     const absPath = path.join(this.filesDir, relPath)
     const res = this.db.prepare("DELETE FROM store_files WHERE rel_path = ?").run(relPath)
-    try {
-      fs.rmSync(absPath, { force: true })
-    } catch {
-      // ignore
-    }
+    syncPersistenceRuntime.runSync(
+      Effect.flatMap(FileSystem.FileSystem, (fileSys) =>
+        fileSys.remove(absPath, { force: true })
+      ).pipe(
+        Effect.catch((rmErr) => {
+          recordNonFatalError("agentStores", rmErr, "delete-file-remove")
+          return Effect.void
+        })
+      )
+    )
     return Number(res.changes) > 0
   }
 
@@ -526,11 +557,27 @@ export class PersistentAgentFileStore {
     for (const row of rows) {
       const absPath = path.join(this.filesDir, row.rel_path)
       let liveSecret = row.sync_blocked_secret
-      if (!liveSecret && fs.existsSync(absPath)) {
-        try {
-          liveSecret = detectSecretInMemoryText(fs.readFileSync(absPath, "utf8"))
-        } catch {
-          liveSecret = "unreadable_file"
+      if (!liveSecret) {
+        const fileCheck = syncPersistenceRuntime.runSync(
+          Effect.gen(function* () {
+            const fileSys = yield* FileSystem.FileSystem
+            const exists = yield* fileSys.exists(absPath).pipe(Effect.orElseSucceed(() => false))
+            if (!exists) return { exists: false as const, text: null as string | null }
+            const text = yield* fileSys.readFileString(absPath, "utf8").pipe(
+              Effect.map((s) => ({ exists: true as const, text: s as string | null })),
+              Effect.catch((readErr) => {
+                recordNonFatalError("agentStores", readErr, "prepare-cloud-sync-read")
+                return Effect.succeed({ exists: true as const, text: null as string | null })
+              })
+            )
+            return text
+          })
+        )
+        if (fileCheck.exists) {
+          liveSecret =
+            fileCheck.text !== null
+              ? detectSecretInMemoryText(fileCheck.text)
+              : "unreadable_file"
         }
       }
       if (liveSecret) {
@@ -574,6 +621,60 @@ export class PersistentAgentFileStore {
 }
 
 /**
+ * Effectful `FileSystem` + `Path` LRU eviction of unpinned session stores (#14580).
+ */
+export const evictUnpinnedSessionStoresEffect = (opts: {
+  readonly storesRoot?: string | undefined
+  readonly maxUnpinnedStores: number
+  readonly nowMs?: number | undefined
+}): Effect.Effect<ReadonlyArray<string>, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fileSys = yield* FileSystem.FileSystem
+    const p = yield* Path.Path
+    const root = resolveOpenAgentsStoresRoot(opts.storesRoot)
+    const sessionsDir = p.join(root, "sessions")
+    if (!(yield* fileSys.exists(sessionsDir).pipe(Effect.orElseSucceed(() => false)))) {
+      return []
+    }
+    const now = opts.nowMs ?? Date.now()
+
+    const candidates: Array<{ readonly sessionDir: string; readonly mtimeMs: number }> = []
+    const entries = yield* fileSys.readDirectory(sessionsDir)
+    for (const name of entries) {
+      const sessionDir = p.join(sessionsDir, name)
+      const dirInfo = yield* fileSys.stat(sessionDir).pipe(Effect.orElseSucceed(() => null))
+      if (!dirInfo || dirInfo.type !== "Directory") continue
+      const dbPath = p.join(sessionDir, ".sync", "index.sqlite")
+      let pinned = false
+      let updatedAt = 0
+      if (yield* fileSys.exists(dbPath).pipe(Effect.orElseSucceed(() => false))) {
+        const store = new PersistentAgentFileStore({ storeRoot: sessionDir })
+        try {
+          pinned = store.hasActivePin(now)
+          const dbInfo = yield* fileSys.stat(dbPath)
+          updatedAt = Option.isSome(dbInfo.mtime) ? dbInfo.mtime.value.getTime() : 0
+        } finally {
+          store.close()
+        }
+      } else {
+        updatedAt = Option.isSome(dirInfo.mtime) ? dirInfo.mtime.value.getTime() : 0
+      }
+      if (!pinned) {
+        candidates.push({ sessionDir, mtimeMs: updatedAt })
+      }
+    }
+
+    candidates.sort((a, b) => a.mtimeMs - b.mtimeMs)
+    const evicted: Array<string> = []
+    while (candidates.length > Math.max(0, opts.maxUnpinnedStores)) {
+      const oldest = candidates.shift()!
+      yield* fileSys.remove(oldest.sessionDir, { recursive: true, force: true })
+      evicted.push(oldest.sessionDir)
+    }
+    return evicted
+  })
+
+/**
  * LRU-evicts unpinned session stores under `<storesRoot>/sessions/` while keeping all
  * actively pinned sessions untouched.
  */
@@ -581,44 +682,8 @@ export const evictUnpinnedSessionStores = (opts: {
   readonly storesRoot?: string | undefined
   readonly maxUnpinnedStores: number
   readonly nowMs?: number | undefined
-}): ReadonlyArray<string> => {
-  const root = resolveOpenAgentsStoresRoot(opts.storesRoot)
-  const sessionsDir = path.join(root, "sessions")
-  if (!fs.existsSync(sessionsDir)) return []
-  const now = opts.nowMs ?? Date.now()
-
-  const candidates: Array<{ readonly sessionDir: string; readonly mtimeMs: number }> = []
-  for (const entry of fs.readdirSync(sessionsDir, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const sessionDir = path.join(sessionsDir, entry.name)
-    const dbPath = path.join(sessionDir, ".sync", "index.sqlite")
-    let pinned = false
-    let updatedAt = 0
-    if (fs.existsSync(dbPath)) {
-      const store = new PersistentAgentFileStore({ storeRoot: sessionDir })
-      try {
-        pinned = store.hasActivePin(now)
-        updatedAt = fs.statSync(dbPath).mtimeMs
-      } finally {
-        store.close()
-      }
-    } else {
-      updatedAt = fs.statSync(sessionDir).mtimeMs
-    }
-    if (!pinned) {
-      candidates.push({ sessionDir, mtimeMs: updatedAt })
-    }
-  }
-
-  candidates.sort((a, b) => a.mtimeMs - b.mtimeMs)
-  const evicted: Array<string> = []
-  while (candidates.length > Math.max(0, opts.maxUnpinnedStores)) {
-    const oldest = candidates.shift()!
-    fs.rmSync(oldest.sessionDir, { recursive: true, force: true })
-    evicted.push(oldest.sessionDir)
-  }
-  return evicted
-}
+}): ReadonlyArray<string> =>
+  syncPersistenceRuntime.runSync(evictUnpinnedSessionStoresEffect(opts))
 
 export const AgentStoreManifestSchema = Schema.Struct({
   storeRoot: Schema.String,

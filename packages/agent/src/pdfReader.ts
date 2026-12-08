@@ -1,4 +1,5 @@
 import { Data } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 // Firm reason: 6 (Unified pdfjs-dist + Poppler PDF reader module for @openagentsinc/agent, #14336).
 /**
  * First-class PDF inspection, layout-aware text extraction, search, page
@@ -495,8 +496,8 @@ async function extractOutline(doc: PdfJsDocumentProxy): Promise<ReadonlyArray<Pd
               const idx = await doc.getPageIndex(dest[0])
               if (Number.isFinite(idx) && idx >= 0) page = idx + 1
             }
-          } catch {
-            // best-effort destination resolution
+          } catch (err) {
+            recordNonFatalError("pdfReader", err, "outline-dest-resolution")
           }
           items.push({ title, depth, ...(page !== undefined ? { page } : {}) })
         }
@@ -564,8 +565,8 @@ async function inspectWithPdfJs(
         if (producer) cleaned.producer = producer
         if (Object.keys(cleaned).length > 0) metadata = cleaned
       }
-    } catch {
-      // optional metadata
+    } catch (err) {
+      recordNonFatalError("pdfReader", err, "read-pdf-metadata")
     }
 
     const outline = opts.includeOutline ? await extractOutline(doc) : undefined
@@ -596,8 +597,8 @@ async function inspectWithPdfJs(
             for (const fnId of opList.fnArray ?? []) {
               if (imageOps.has(fnId)) imageCount += 1
             }
-          } catch {
-            // optional operator inspection
+          } catch (err) {
+            recordNonFatalError("pdfReader", err, "inspect-page-operators")
           }
         }
         totalImages += imageCount
@@ -611,8 +612,8 @@ async function inspectWithPdfJs(
         if (typeof page.cleanup === "function") {
           try {
             page.cleanup()
-          } catch {
-            // ignore cleanup errors
+          } catch (err) {
+            recordNonFatalError("pdfReader", err, "page-cleanup")
           }
         }
       }
@@ -644,8 +645,8 @@ async function inspectWithPdfJs(
   } finally {
     try {
       await loadingTask.destroy()
-    } catch {
-      // ignore destroy errors
+    } catch (err) {
+      recordNonFatalError("pdfReader", err, "loading-task-destroy")
     }
   }
 }
@@ -868,7 +869,9 @@ export async function inspectPdfBuffer(
       return inspectWithMinimalFallback(bytes, opts.maxChars ?? MAX_PDF_DEFAULT_CHARS)
     }
   } finally {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined)
+    await fs.rm(tmpPath, { force: true }).catch((err) => {
+      recordNonFatalError("pdfReader", err, "cleanup-tmp-pdf")
+    })
   }
 }
 
@@ -1055,7 +1058,9 @@ export async function renderPdfPagesToPng(
       pages: rendered
     }
   } finally {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined)
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch((err) => {
+      recordNonFatalError("pdfReader", err, "cleanup-render-tmpdir")
+    })
   }
 }
 
@@ -1087,7 +1092,9 @@ export async function slicePdfPages(
       reason: `qpdf failed: ${err instanceof Error ? err.message : String(err)}`
     }
   } finally {
-    await fs.rm(outPath, { force: true }).catch(() => undefined)
+    await fs.rm(outPath, { force: true }).catch((err) => {
+      recordNonFatalError("pdfReader", err, "cleanup-slice-outpath")
+    })
   }
 }
 

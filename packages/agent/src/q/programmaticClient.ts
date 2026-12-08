@@ -7,7 +7,7 @@
  * ```ts
  * const q = AgentQClient.connectDesktop()
  * const turn = await q.runTurn({ prompt: "Fix bug.ts and verify tests", syncUi: true })
- * console.log(turn.reply, turn.ledger?.verifiedFacts)
+ * // inspect turn.reply and turn.ledger?.verifiedFacts
  * ```
  *
  * Usage standalone in Node / CI / Docker without Electron:
@@ -22,6 +22,8 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   AGENT_Q_MODEL_OPTION_ID,
   type AgentQBackendMode
@@ -113,7 +115,9 @@ async function* parseSseStream(body: ReadableStream<Uint8Array>): AsyncGenerator
       }
     }
   } finally {
-    await reader.cancel().catch(() => undefined)
+    await reader.cancel().catch((err) => {
+      recordNonFatalError("programmaticClient", err, "cancel-sse-reader")
+    })
   }
 }
 
@@ -562,7 +566,11 @@ export interface ProgrammaticAgentQHandle {
 async function probeLocalQwen4Endpoint(candidateUrl: string): Promise<boolean> {
   try {
     const clean = candidateUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "")
-    const resp = await fetch(`${clean}/health`, { signal: AbortSignal.timeout(1_500) })
+    const resp = await defaultApiHttpBoundary.request({
+      method: "GET",
+      url: `${clean}/health`,
+      timeoutMs: 1_500
+    })
     return resp.ok
   } catch {
     return false
@@ -762,8 +770,14 @@ export async function createProgrammaticAgentQ(
 
     if (delOpts.autoDiscover) {
       const [agyProbe, claudeProbe] = await Promise.all([
-        antigravityDelegate.probe().catch(() => null),
-        claudeDelegate.probe().catch(() => null)
+        antigravityDelegate.probe().catch((err) => {
+          recordNonFatalError("programmaticClient", err, "probe-antigravity-delegate")
+          return null
+        }),
+        claudeDelegate.probe().catch((err) => {
+          recordNonFatalError("programmaticClient", err, "probe-claude-delegate")
+          return null
+        })
       ])
       if (delOpts.antigravity?.enabled === undefined && !agyProbe?.ready) {
         ;(agyCfg as { enabled: boolean }).enabled = false

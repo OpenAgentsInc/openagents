@@ -4,7 +4,16 @@ import { spawn, type ChildProcessByStdio } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { Data, Duration, Effect, Layer, ManagedRuntime } from "effect";
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts";
 import { EffectPubSubEmitter } from "./effectEventBus.ts";
+
+class SwarmFetchError extends Data.TaggedError("SwarmFetchError")<{
+  readonly message: string;
+  readonly cause?: unknown;
+}> {}
+
+const swarmSeedRuntime = ManagedRuntime.make(Layer.empty);
 import type {
   LocalModelDownloadSource,
   LocalModelSwarmSeedingSnapshot,
@@ -67,8 +76,8 @@ export function resolveSwarmBinaryPath(opts: ResolveSwarmBinaryOptions = {}): st
       if (st.isFile() && st.size > 0) {
         return candidate;
       }
-    } catch {
-      // Check next candidate.
+    } catch (err) {
+      recordNonFatalError("swarmSeedManager", err, `stat-candidate:${candidate}`);
     }
   }
   return null;
@@ -170,8 +179,9 @@ export async function runSwarmFetch(
     childEnv["HF_TOKEN"] = opts.hfToken;
   }
 
-  return await new Promise<{ readonly lastEvent: SwarmFetchProgressEvent | null }>(
-    (resolve, reject) => {
+  return await swarmSeedRuntime.runPromise(
+    Effect.callback<{ readonly lastEvent: SwarmFetchProgressEvent | null }, SwarmFetchError>(
+      (resume) => {
       const child = spawn(opts.binaryPath, args, {
         env: childEnv,
         stdio: ["ignore", "pipe", "pipe"],
@@ -185,8 +195,8 @@ export async function runSwarmFetch(
       const onAbort = (): void => {
         try {
           child.kill("SIGTERM");
-        } catch {
-          // Ignore kill error.
+        } catch (err) {
+          recordNonFatalError("swarmSeedManager", err, "abort-swarm-fetch-kill");
         }
       };
       opts.signal.addEventListener("abort", onAbort, { once: true });
@@ -228,8 +238,8 @@ export async function runSwarmFetch(
             };
             lastEvent = ev;
             opts.onProgress(ev);
-          } catch {
-            // Ignore malformed stdout line.
+          } catch (err) {
+            recordNonFatalError("swarmSeedManager", err, "parse-fetch-stdout-line");
           }
         }
       });
@@ -245,7 +255,7 @@ export async function runSwarmFetch(
         if (settled) return;
         settled = true;
         cleanup();
-        reject(err);
+        resume(Effect.fail(new SwarmFetchError({ message: err.message, cause: err })));
       });
 
       child.on("close", (code) => {
@@ -253,19 +263,31 @@ export async function runSwarmFetch(
         settled = true;
         cleanup();
         if (opts.signal.aborted) {
-          reject(new Error("Download aborted."));
+          resume(Effect.fail(new SwarmFetchError({ message: "Download aborted." })));
           return;
         }
         if (code === 0) {
-          resolve({ lastEvent });
+          resume(Effect.succeed({ lastEvent }));
         } else {
           const detail =
             sanitizeSwarmSecretText(stderrBuf.trim()) ||
             `openagents-swarm fetch exited with code ${String(code)}`;
-          reject(new Error(detail));
+          resume(Effect.fail(new SwarmFetchError({ message: detail })));
         }
       });
-    },
+
+      return Effect.sync(() => {
+        if (!settled) {
+          settled = true;
+          cleanup();
+          try {
+            child.kill("SIGTERM");
+          } catch (err) {
+            recordNonFatalError("swarmSeedManager", err, "interrupt-swarm-fetch-kill");
+          }
+        }
+      });
+    }),
   );
 }
 
@@ -437,8 +459,8 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
     if (!this.proc || this.proc.killed || !this.proc.stdin.writable) return;
     try {
       this.proc.stdin.write(`${line}\n`);
-    } catch {
-      // Ignore broken pipe during teardown.
+    } catch (err) {
+      recordNonFatalError("swarmSeedManager", err, "send-line-broken-pipe");
     }
   }
 
@@ -597,8 +619,8 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
         this.sendLine("STATUS");
         this.emit("change", this.getSnapshot());
       }
-    } catch {
-      // Ignore malformed line.
+    } catch (err) {
+      recordNonFatalError("swarmSeedManager", err, "parse-seed-stdout-line");
     }
   }
 
@@ -610,8 +632,8 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
         if (fs.statSync(p).isFile()) {
           normalized.add(p);
         }
-      } catch {
-        // Skip missing file.
+      } catch (err) {
+        recordNonFatalError("swarmSeedManager", err, `sync-stat:${p}`);
       }
     }
 
@@ -647,31 +669,32 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
   }
 
   async detachPaths(paths: readonly string[]): Promise<void> {
-    const waits: Array<Promise<void>> = [];
+    const waitEffects: Array<Effect.Effect<void>> = [];
     for (const p of paths) {
       this.desiredPaths.delete(p);
       if (this.proc && this.activePaths.has(p)) {
         this.activePaths.delete(p);
-        waits.push(
-          new Promise<void>((resolve) => {
+        waitEffects.push(
+          Effect.callback<void>((resume) => {
             const list = this.pendingDetachWaiters.get(p) ?? [];
             let done = false;
             const finish = (): void => {
               if (done) return;
               done = true;
-              clearTimeout(timer);
-              resolve();
+              resume(Effect.void);
             };
-            const timer = setTimeout(finish, 1500);
             list.push(finish);
             this.pendingDetachWaiters.set(p, list);
             this.sendLine(`DETACH ${p}`);
-          }),
+            return Effect.sync(() => {
+              done = true;
+            });
+          }).pipe(Effect.timeoutOption(Duration.millis(1500)), Effect.asVoid),
         );
       }
     }
-    if (waits.length > 0) {
-      await Promise.all(waits);
+    if (waitEffects.length > 0) {
+      await swarmSeedRuntime.runPromise(Effect.all(waitEffects, { concurrency: "unbounded" }));
     }
   }
 
@@ -816,30 +839,39 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
     this.torrents = [];
     this.peers = [];
     this.trackers = [];
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
+    await swarmSeedRuntime.runPromise(
+      Effect.callback<void>((resume) => {
+        let closed = false;
+        const onClose = () => {
+          if (closed) return;
+          closed = true;
+          resume(Effect.void);
+        };
+        proc.once("close", onClose);
         try {
-          proc.kill("SIGKILL");
-        } catch {
-          // Ignore.
+          proc.stdin.write("QUIT\n");
+          proc.stdin.end();
+        } catch (err) {
+          recordNonFatalError("swarmSeedManager", err, "stop-quit-stdin");
+          try {
+            proc.kill("SIGTERM");
+          } catch (killErr) {
+            recordNonFatalError("swarmSeedManager", killErr, "stop-sigterm");
+          }
         }
-        resolve();
-      }, 1500);
-      proc.once("close", () => {
-        clearTimeout(timer);
-        resolve();
-      });
-      try {
-        proc.stdin.write("QUIT\n");
-        proc.stdin.end();
-      } catch {
-        try {
-          proc.kill("SIGTERM");
-        } catch {
-          // Ignore.
-        }
-      }
-    });
+        return Effect.sync(() => {
+          proc.off("close", onClose);
+          if (!closed) {
+            closed = true;
+            try {
+              proc.kill("SIGKILL");
+            } catch (killErr) {
+              recordNonFatalError("swarmSeedManager", killErr, "stop-sigkill");
+            }
+          }
+        });
+      }).pipe(Effect.timeoutOption(Duration.millis(1500)), Effect.asVoid),
+    );
   }
 
   async stop(): Promise<void> {

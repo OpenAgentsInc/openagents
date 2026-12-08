@@ -6,6 +6,9 @@
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { readAgentEnvString } from "../agentEnvConfig.ts"
 import type {
   DesktopModelOption,
   ErgoEndpointStatus,
@@ -96,8 +99,8 @@ function defaultResolveRepoRoot(): string {
       if (parent === cur) break
       cur = parent
     }
-  } catch {
-    // Fall back to process.cwd().
+  } catch (err) {
+    recordNonFatalError("byokDesktopHelpers", err, "resolve-repo-root")
   }
   return process.cwd()
 }
@@ -274,13 +277,14 @@ export async function probeFireworksEndpoint(opts?: {
   }
   const t0 = performance.now()
   try {
-    const resp = await fetch(modelsUrl, {
+    const resp = await defaultApiHttpBoundary.request({
       method: "GET",
+      url: modelsUrl,
       headers: {
         accept: "application/json",
         authorization: key.toLowerCase().startsWith("bearer ") ? key : `Bearer ${key}`
       },
-      signal: AbortSignal.timeout(4000)
+      timeoutMs: 4000
     })
     const latencyMs = Math.max(1, Math.round(performance.now() - t0))
     if (!resp.ok) {
@@ -303,24 +307,20 @@ export async function probeFireworksEndpoint(opts?: {
       }
     }
     let maxCtx = DEFAULT_FIREWORKS_CONTEXT_TOKENS
-    try {
-      const parsed = (await resp.json()) as { readonly data?: unknown }
-      if (Array.isArray(parsed?.data)) {
-        for (const entry of parsed.data) {
-          if (typeof entry !== "object" || entry === null) continue
-          const rec = entry as Record<string, unknown>
-          const id = String(rec["id"] ?? "").toLowerCase()
-          if (id.includes("deepseek-v4p1-flash")) {
-            const ctx = Number(rec["context_length"])
-            if (Number.isFinite(ctx) && ctx >= 4096) {
-              maxCtx = Math.floor(ctx)
-              break
-            }
+    const parsed = resp.json<{ readonly data?: unknown }>()
+    if (Array.isArray(parsed?.data)) {
+      for (const entry of parsed.data) {
+        if (typeof entry !== "object" || entry === null) continue
+        const rec = entry as Record<string, unknown>
+        const id = String(rec["id"] ?? "").toLowerCase()
+        if (id.includes("deepseek-v4p1-flash")) {
+          const ctx = Number(rec["context_length"])
+          if (Number.isFinite(ctx) && ctx >= 4096) {
+            maxCtx = Math.floor(ctx)
+            break
           }
         }
       }
-    } catch {
-      // Non-JSON or unexpected payload still means the key authenticated cleanly.
     }
     return {
       baseUrl,
@@ -374,7 +374,7 @@ export function shouldEnterOfflineLocalOnlyMode(input: {
 export function resolveEffectiveErgoEndpointUrl(prefs: {
   readonly ergoEndpointUrl: string
 }): string {
-  return prefs.ergoEndpointUrl.trim() || process.env["OA_PSIONIC_ERGO_URL"]?.trim() || ""
+  return prefs.ergoEndpointUrl.trim() || readAgentEnvString("OA_PSIONIC_ERGO_URL") || ""
 }
 
 export function makeDefaultErgoEndpointStatus(
@@ -434,10 +434,11 @@ export async function probeErgoEndpoint(
     if (key.length > 0) {
       headers["authorization"] = key.toLowerCase().startsWith("bearer ") ? key : `Bearer ${key}`
     }
-    const resp = await fetch(healthUrl, {
+    const resp = await defaultApiHttpBoundary.request({
       method: "GET",
+      url: healthUrl,
       headers,
-      signal: AbortSignal.timeout(2500)
+      timeoutMs: 2500
     })
     const latencyMs = Math.max(1, Math.round(performance.now() - t0))
     if (!resp.ok) {
@@ -457,13 +458,9 @@ export async function probeErgoEndpoint(
       }
     }
     let body: Record<string, unknown> = {}
-    try {
-      const parsed = (await resp.json()) as unknown
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        body = parsed as Record<string, unknown>
-      }
-    } catch {
-      // Allow non-JSON 200 OK health responses.
+    const parsed = resp.json<unknown>()
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      body = parsed as Record<string, unknown>
     }
     const numOrNull = (v: unknown): number | null =>
       typeof v === "number" && Number.isFinite(v) ? v : null
@@ -521,7 +518,7 @@ export async function probeSubqEndpoint(
   rawApiKey: string | null | undefined,
   rawBaseUrl?: string | null | undefined
 ): Promise<SubqEndpointStatus> {
-  const baseUrl = resolveSubqBaseUrl(rawBaseUrl ?? process.env["SUBQ_BASE_URL"])
+  const baseUrl = resolveSubqBaseUrl(rawBaseUrl ?? readAgentEnvString("SUBQ_BASE_URL"))
   const key = rawApiKey?.trim() ?? ""
   const checkedAtMs = Date.now()
   if (key.length === 0) {
@@ -538,13 +535,14 @@ export async function probeSubqEndpoint(
   const modelsUrl = resolveSubqModelsUrl(baseUrl)
   const t0 = performance.now()
   try {
-    const resp = await fetch(modelsUrl, {
+    const resp = await defaultApiHttpBoundary.request({
       method: "GET",
+      url: modelsUrl,
       headers: {
         accept: "application/json",
         authorization: key.toLowerCase().startsWith("bearer ") ? key : `Bearer ${key}`
       },
-      signal: AbortSignal.timeout(4000)
+      timeoutMs: 4000
     })
     const latencyMs = Math.max(1, Math.round(performance.now() - t0))
     if (!resp.ok) {
@@ -562,30 +560,26 @@ export async function probeSubqEndpoint(
       }
     }
     let resolvedModel = DEFAULT_SUBQ_MODEL_ID
-    try {
-      const parsed = (await resp.json()) as unknown
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        const data = (parsed as Record<string, unknown>)["data"]
-        if (Array.isArray(data)) {
-          const ids = data
-            .map((item) =>
-              typeof item === "object" &&
-              item !== null &&
-              typeof (item as Record<string, unknown>)["id"] === "string"
-                ? String((item as Record<string, unknown>)["id"])
-                : ""
-            )
-            .filter(Boolean)
-          if (ids.includes(DEFAULT_SUBQ_MODEL_ID)) {
-            resolvedModel = DEFAULT_SUBQ_MODEL_ID
-          } else {
-            const firstSavant = ids.find((id) => id.startsWith("subq-savant"))
-            if (firstSavant) resolvedModel = firstSavant
-          }
+    const parsed = resp.json<unknown>()
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      const data = (parsed as Record<string, unknown>)["data"]
+      if (Array.isArray(data)) {
+        const ids = data
+          .map((item) =>
+            typeof item === "object" &&
+            item !== null &&
+            typeof (item as Record<string, unknown>)["id"] === "string"
+              ? String((item as Record<string, unknown>)["id"])
+              : ""
+          )
+          .filter(Boolean)
+        if (ids.includes(DEFAULT_SUBQ_MODEL_ID)) {
+          resolvedModel = DEFAULT_SUBQ_MODEL_ID
+        } else {
+          const firstSavant = ids.find((id) => id.startsWith("subq-savant"))
+          if (firstSavant) resolvedModel = firstSavant
         }
       }
-    } catch {
-      // Allow non-JSON 200 OK models responses.
     }
     return {
       baseUrl,

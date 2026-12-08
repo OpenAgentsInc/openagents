@@ -17,13 +17,15 @@ import os from "node:os"
 import path from "node:path"
 import { performance } from "node:perf_hooks"
 import { DatabaseSync } from "node:sqlite"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { readAgentEnvString } from "./agentEnvConfig.ts"
 import { isLocalEncryptedField, openLocalField, sealLocalField } from "./localFieldCipher.ts"
 import { sanitizeArtifactSegment } from "./sessionArtifacts.ts"
 
 export const SEARCH_CONVERSATIONS_TOOL_NAME = "search_conversations"
 
 export const resolveOpenAgentsSearchDbPath = (overridePath?: string): string => {
-  const explicit = overridePath?.trim() || process.env["OA_SEARCH_DB_PATH"]?.trim()
+  const explicit = overridePath?.trim() || readAgentEnvString("OA_SEARCH_DB_PATH")
   if (explicit && explicit.length > 0) {
     return path.resolve(explicit)
   }
@@ -31,7 +33,7 @@ export const resolveOpenAgentsSearchDbPath = (overridePath?: string): string => 
 }
 
 export const resolveOpenAgentsProjectsRoot = (overrideDir?: string): string => {
-  const explicit = overrideDir?.trim() || process.env["OA_PROJECTS_DIR"]?.trim()
+  const explicit = overrideDir?.trim() || readAgentEnvString("OA_PROJECTS_DIR")
   if (explicit && explicit.length > 0) {
     return path.resolve(explicit)
   }
@@ -42,8 +44,8 @@ export const computeWorkspaceProjectSlug = (workspaceRoot: string): string => {
   let resolved = path.resolve(workspaceRoot || ".")
   try {
     resolved = fs.realpathSync(resolved)
-  } catch {
-    // directory may be synthetic or not yet created in unit tests
+  } catch (err) {
+    recordNonFatalError("conversationSearch", err, "realpath-workspace-root")
   }
   const base = sanitizeArtifactSegment(path.basename(resolved) || "workspace", "workspace")
   const shortHash = crypto.createHash("sha256").update(resolved).digest("hex").slice(0, 10)
@@ -296,8 +298,8 @@ const writeFileAtomically0600 = (targetPath: string, content: string): void => {
   if (process.platform !== "win32") {
     try {
       fs.chmodSync(dir, 0o700)
-    } catch {
-      // ignore
+    } catch (err) {
+      recordNonFatalError("conversationSearch", err, "chmod-mirror-dir")
     }
   }
   mirrorTmpSeq = (mirrorTmpSeq + 1) % 1_000_000
@@ -306,8 +308,8 @@ const writeFileAtomically0600 = (targetPath: string, content: string): void => {
   if (process.platform !== "win32") {
     try {
       fs.chmodSync(tmpPath, 0o600)
-    } catch {
-      // ignore
+    } catch (err) {
+      recordNonFatalError("conversationSearch", err, "chmod-mirror-tmp")
     }
   }
   fs.renameSync(tmpPath, targetPath)
@@ -558,16 +560,16 @@ export class ConversationSearchIndex {
     if (this.dbPath === ":memory:" || process.platform === "win32") return
     try {
       fs.chmodSync(path.dirname(this.dbPath), 0o700)
-    } catch {
-      // best-effort
+    } catch (err) {
+      recordNonFatalError("conversationSearch", err, "chmod-db-dir")
     }
     for (const candidate of [this.dbPath, `${this.dbPath}-wal`, `${this.dbPath}-shm`]) {
       try {
         if (fs.existsSync(candidate)) {
           fs.chmodSync(candidate, 0o600)
         }
-      } catch {
-        // best-effort
+      } catch (err) {
+        recordNonFatalError("conversationSearch", err, "chmod-db-file")
       }
     }
   }
@@ -760,8 +762,8 @@ export class ConversationSearchIndex {
     } catch (err) {
       try {
         this.db.exec("ROLLBACK")
-      } catch {
-        // ignore
+      } catch (rollbackErr) {
+        recordNonFatalError("conversationSearch", rollbackErr, "db-rollback")
       }
       throw err
     }
@@ -873,8 +875,8 @@ export class ConversationSearchIndex {
     } catch (err) {
       try {
         this.db.exec("ROLLBACK")
-      } catch {
-        // ignore
+      } catch (rollbackErr) {
+        recordNonFatalError("conversationSearch", rollbackErr, "db-rollback")
       }
       throw err
     }

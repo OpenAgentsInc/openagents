@@ -15,6 +15,7 @@ import os from "node:os"
 import path from "node:path"
 import type { PeerCertificate } from "node:tls"
 import tls from "node:tls"
+import { Data, Effect, Layer, ManagedRuntime } from "effect"
 import type {
   QCloudAttestationKind,
   QSecretEgressPolicy,
@@ -28,6 +29,21 @@ import {
   type RemoteTunnelP2pResult
 } from "./remoteTunnelTransport.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+
+class RemoteQwen4ClientError extends Data.TaggedError("RemoteQwen4ClientError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toRemoteQwen4Error = (err: unknown): RemoteQwen4ClientError =>
+  err instanceof RemoteQwen4ClientError
+    ? err
+    : new RemoteQwen4ClientError({
+        message: err instanceof Error ? err.message : String(err),
+        cause: err
+      })
+
+const remoteQwen4Runtime = ManagedRuntime.make(Layer.empty)
 
 export interface CachedRemoteInferGrant {
   readonly hostId: string
@@ -181,118 +197,153 @@ export const createSpkiPinnedHttpsFetch = (
 
     // Connect TLS and verify SPKI SHA-256 pin BEFORE transmitting any HTTP headers or tokens
     // (works identically under both strict CA verification and self-signed test certificates).
-    const verifiedSocket = await new Promise<tls.TLSSocket>((resolve, reject) => {
-      const sock = tls.connect({
-        host: parsedUrl.hostname,
-        port,
-        ...(servername ? { servername } : {}),
-        rejectUnauthorized: opts?.rejectUnauthorized ?? true
-      })
-      const onError = (err: Error) => {
-        sock.destroy()
-        reject(err)
-      }
-      sock.once("error", onError)
-      sock.once("secureConnect", () => {
-        sock.removeListener("error", onError)
-        try {
-          const peerCert = sock.getPeerCertificate(true)
-          const actualPinHex = computeCertificateSpkiSha256(peerCert)
-          if (
-            actualPinHex.length !== expectedPinHex.length ||
-            !crypto.timingSafeEqual(
-              Buffer.from(actualPinHex, "hex"),
-              Buffer.from(expectedPinHex, "hex")
-            )
-          ) {
-            const mismatchErr = new Error(
-              `TLS SPKI pin mismatch for ${parsedUrl.hostname}: expected ${expectedPinHex.slice(0, 16)}..., got ${actualPinHex.slice(0, 16)}...`
-            )
-            sock.destroy()
-            reject(mismatchErr)
-            return
-          }
-          resolve(sock)
-        } catch (err) {
-          sock.destroy()
-          reject(err instanceof Error ? err : new Error(String(err)))
-        }
-      })
-      if (signal) {
-        if (signal.aborted) {
-          sock.destroy()
-          reject(new Error("Request aborted."))
-          return
-        }
-        signal.addEventListener(
-          "abort",
-          () => {
-            sock.destroy()
-            reject(new Error("Request aborted."))
-          },
-          { once: true }
-        )
-      }
-    })
-
-    return await new Promise<Response>((resolve, reject) => {
-      const singleSocketAgent = new http.Agent({ keepAlive: false })
-      ;(singleSocketAgent as unknown as { createConnection: () => tls.TLSSocket }).createConnection =
-        () => verifiedSocket
-      const hreq = http.request(
-        {
+    const verifiedSocket = await remoteQwen4Runtime.runPromise(
+      Effect.callback<tls.TLSSocket, RemoteQwen4ClientError>((resume) => {
+        const sock = tls.connect({
           host: parsedUrl.hostname,
           port,
-          path: `${parsedUrl.pathname}${parsedUrl.search}`,
-          method,
-          headers: { ...hdrs, host: parsedUrl.host, connection: "close" },
-          agent: singleSocketAgent
-        },
-        (res) => {
-          const outHeaders = new Headers()
-          for (const [k, v] of Object.entries(res.headers)) {
-            if (typeof v === "string") outHeaders.set(k, v)
-            else if (Array.isArray(v)) outHeaders.set(k, v.join(", "))
-          }
-          const stream = new ReadableStream<Uint8Array>({
-            start(controller) {
-              res.on("data", (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)))
-              res.on("end", () => controller.close())
-              res.on("error", (err) => controller.error(err))
-            },
-            cancel() {
-              res.destroy()
-              hreq.destroy()
+          ...(servername ? { servername } : {}),
+          rejectUnauthorized: opts?.rejectUnauthorized ?? true
+        })
+        let settled = false
+        const onError = (err: Error) => {
+          if (settled) return
+          settled = true
+          sock.destroy()
+          resume(Effect.fail(toRemoteQwen4Error(err)))
+        }
+        const onAbort = () => {
+          if (settled) return
+          settled = true
+          sock.destroy()
+          resume(Effect.fail(new RemoteQwen4ClientError({ message: "Request aborted." })))
+        }
+        const onSecureConnect = () => {
+          if (settled) return
+          settled = true
+          sock.removeListener("error", onError)
+          signal?.removeEventListener("abort", onAbort)
+          try {
+            const peerCert = sock.getPeerCertificate(true)
+            const actualPinHex = computeCertificateSpkiSha256(peerCert)
+            if (
+              actualPinHex.length !== expectedPinHex.length ||
+              !crypto.timingSafeEqual(
+                Buffer.from(actualPinHex, "hex"),
+                Buffer.from(expectedPinHex, "hex")
+              )
+            ) {
+              const mismatchErr = new RemoteQwen4ClientError({
+                message: `TLS SPKI pin mismatch for ${parsedUrl.hostname}: expected ${expectedPinHex.slice(0, 16)}..., got ${actualPinHex.slice(0, 16)}...`
+              })
+              sock.destroy()
+              resume(Effect.fail(mismatchErr))
+              return
             }
-          })
-          resolve(
-            new Response(stream, {
-              status: res.statusCode ?? 502,
-              statusText: res.statusMessage ?? "",
-              headers: outHeaders
-            })
-          )
+            resume(Effect.succeed(sock))
+          } catch (err) {
+            sock.destroy()
+            resume(Effect.fail(toRemoteQwen4Error(err)))
+          }
         }
-      )
-      hreq.on("error", (err) => reject(err))
-      if (signal) {
-        if (signal.aborted) {
-          hreq.destroy(new Error("aborted"))
-          reject(new Error("Request aborted."))
-          return
+        sock.once("error", onError)
+        sock.once("secureConnect", onSecureConnect)
+        if (signal) {
+          if (signal.aborted) {
+            onAbort()
+            return
+          }
+          signal.addEventListener("abort", onAbort, { once: true })
         }
-        signal.addEventListener(
-          "abort",
-          () => {
-            hreq.destroy(new Error("aborted"))
-            reject(new Error("Request aborted."))
+        return Effect.sync(() => {
+          if (!settled) {
+            settled = true
+            sock.removeListener("error", onError)
+            sock.removeListener("secureConnect", onSecureConnect)
+            signal?.removeEventListener("abort", onAbort)
+            sock.destroy()
+          }
+        })
+      })
+    )
+
+    return await remoteQwen4Runtime.runPromise(
+      Effect.callback<Response, RemoteQwen4ClientError>((resume) => {
+        const singleSocketAgent = new http.Agent({ keepAlive: false })
+        ;(singleSocketAgent as unknown as { createConnection: () => tls.TLSSocket }).createConnection =
+          () => verifiedSocket
+        let settled = false
+        const hreq = http.request(
+          {
+            host: parsedUrl.hostname,
+            port,
+            path: `${parsedUrl.pathname}${parsedUrl.search}`,
+            method,
+            headers: { ...hdrs, host: parsedUrl.host, connection: "close" },
+            agent: singleSocketAgent
           },
-          { once: true }
+          (res) => {
+            if (settled) return
+            settled = true
+            signal?.removeEventListener("abort", onAbort)
+            const outHeaders = new Headers()
+            for (const [k, v] of Object.entries(res.headers)) {
+              if (typeof v === "string") outHeaders.set(k, v)
+              else if (Array.isArray(v)) outHeaders.set(k, v.join(", "))
+            }
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                res.on("data", (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)))
+                res.on("end", () => controller.close())
+                res.on("error", (err) => controller.error(err))
+              },
+              cancel() {
+                res.destroy()
+                hreq.destroy()
+              }
+            })
+            resume(
+              Effect.succeed(
+                new Response(stream, {
+                  status: res.statusCode ?? 502,
+                  statusText: res.statusMessage ?? "",
+                  headers: outHeaders
+                })
+              )
+            )
+          }
         )
-      }
-      if (bodyBuf && bodyBuf.byteLength > 0) hreq.write(bodyBuf)
-      hreq.end()
-    })
+        const onError = (err: Error) => {
+          if (settled) return
+          settled = true
+          signal?.removeEventListener("abort", onAbort)
+          resume(Effect.fail(toRemoteQwen4Error(err)))
+        }
+        const onAbort = () => {
+          if (settled) return
+          settled = true
+          hreq.destroy(new Error("aborted"))
+          resume(Effect.fail(new RemoteQwen4ClientError({ message: "Request aborted." })))
+        }
+        hreq.on("error", onError)
+        if (signal) {
+          if (signal.aborted) {
+            onAbort()
+            return
+          }
+          signal.addEventListener("abort", onAbort, { once: true })
+        }
+        if (bodyBuf && bodyBuf.byteLength > 0) hreq.write(bodyBuf)
+        hreq.end()
+        return Effect.sync(() => {
+          if (!settled) {
+            settled = true
+            signal?.removeEventListener("abort", onAbort)
+            hreq.destroy(new Error("interrupted"))
+          }
+        })
+      })
+    )
   }) as typeof fetch
 }
 
@@ -1003,10 +1054,30 @@ export class RemoteQwen4Client {
           })
       })
     })
-    await new Promise<void>((resolve, reject) => {
-      bridgeServer.once("error", reject)
-      bridgeServer.listen(0, "127.0.0.1", () => resolve())
-    })
+    await remoteQwen4Runtime.runPromise(
+      Effect.callback<void, RemoteQwen4ClientError>((resume) => {
+        let settled = false
+        const onError = (err: Error) => {
+          if (settled) return
+          settled = true
+          resume(Effect.fail(toRemoteQwen4Error(err)))
+        }
+        bridgeServer.once("error", onError)
+        bridgeServer.listen(0, "127.0.0.1", () => {
+          if (settled) return
+          settled = true
+          bridgeServer.removeListener("error", onError)
+          resume(Effect.void)
+        })
+        return Effect.sync(() => {
+          if (!settled) {
+            settled = true
+            bridgeServer.removeListener("error", onError)
+            bridgeServer.close()
+          }
+        })
+      })
+    )
     bridgeServer.unref()
     const bridgeAddr = bridgeServer.address() as AddressInfo
     const bridgeBaseUrl = `http://127.0.0.1:${bridgeAddr.port}`

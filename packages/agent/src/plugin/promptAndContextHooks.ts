@@ -1,5 +1,6 @@
+import { recordNonFatalError, recordNonFatalErrorEffect } from "@openagentsinc/shared/error-format.ts"
 import { Model, Plugin } from "@opencode/plugin/effect"
-import { Effect } from "effect"
+import { Duration, Effect, Option } from "effect"
 import {
   SEARCH_CONVERSATIONS_TOOL_NAME
 } from "../conversationSearch.ts"
@@ -345,15 +346,22 @@ export const registerHarnessPromptAndContextHooks = (
                     preSt.latestUserTurnText ||
                     (event.messages.length > 0 ? extractMessagePrimaryText(event.messages[0]) : "")
                   if (firstPromptText.trim().length > 0) {
-                    const judgmentReceipt = yield* Effect.promise(() =>
-                      Promise.race([
+                    const judgmentReceiptOpt = yield* Effect.tryPromise({
+                      try: () =>
                         executeOlmicroStepZeroJudgment({
                           rootCwd: preSt.cwd,
                           prompt: firstPromptText
                         }),
-                        new Promise<null>((resolve) => setTimeout(() => resolve(null), 500))
-                      ]).catch(() => null)
+                      catch: (err) => (err instanceof Error ? err.message : String(err))
+                    }).pipe(
+                      Effect.timeoutOption(Duration.millis(500)),
+                      Effect.catch((err) =>
+                        recordNonFatalErrorEffect("promptAndContextHooks", err, "step-zero-judgment").pipe(
+                          Effect.as(Option.none())
+                        )
+                      )
                     )
+                    const judgmentReceipt = Option.getOrNull(judgmentReceiptOpt)
                     if (judgmentReceipt) {
                       preSt.qSymbolic.stepZeroBriefing =
                         judgmentReceipt.briefing.renderedEpochZeroBriefing
@@ -381,6 +389,7 @@ export const registerHarnessPromptAndContextHooks = (
                       .context({ sessionID: event.sessionID })
                       .pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<unknown>)))
                   : []
+              let overshootWarning: string | null = null
               yield* Effect.sync(() => {
               const st = getSessionState(event.sessionID)
               const active = resolveSessionProviderAndContext(
@@ -531,8 +540,8 @@ export const registerHarnessPromptAndContextHooks = (
                       namespaces: projectedNs,
                       sessionsRoot: resolveOpenAgentsSessionsRoot(options.sessionsDir)
                     })
-                  } catch {
-                    // Disk MCP projection must never disrupt context assembly.
+                  } catch (err) {
+                    recordNonFatalError("promptAndContextHooks", err, "project-mcp-catalog")
                   }
                 }
               }
@@ -1382,12 +1391,13 @@ export const registerHarnessPromptAndContextHooks = (
                 )
                 if (isPsionic && active.contextTokens <= 32_768 && estimatedPromptTokens > postTarget) {
                   diag.compactionOvershootWarnings += 1
-                  console.warn(
-                    `[oa-harness] post-compaction prompt overshoot on ${active.providerID} (${estimatedPromptTokens} est. tok > target ${postTarget} / ${active.contextTokens} ctx)`
-                  )
+                  overshootWarning = `[oa-harness] post-compaction prompt overshoot on ${active.providerID} (${estimatedPromptTokens} est. tok > target ${postTarget} / ${active.contextTokens} ctx)`
                 }
               }
               })
+              if (overshootWarning) {
+                yield* Effect.logWarning(overshootWarning)
+              }
             }),
           providerHookFilter
         )

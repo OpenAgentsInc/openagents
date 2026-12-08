@@ -9,7 +9,8 @@
 import { promisify } from "node:util"
 import zlib from "node:zlib"
 import { Model, Plugin, Provider } from "@opencode/plugin/effect"
-import { Effect } from "effect"
+import { Effect, Option, Stream } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http"
 import { recordNonFatalError, recordNonFatalErrorEffect } from "@openagentsinc/shared/error-format.ts"
 import {
   isUpstreamMalformedMediaError,
@@ -53,6 +54,47 @@ export interface EncodedInferencePayload {
   readonly wireBytes: number
   readonly compressMs: number
 }
+
+const executeStreamingHttpRetry = (
+  url: string,
+  method: string,
+  headers: Headers,
+  body?: BodyInit | undefined
+): Effect.Effect<Response> =>
+  Effect.gen(function* () {
+    const http = yield* HttpClient.HttpClient
+    let req = HttpClientRequest.make(
+      method.toUpperCase() as "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS"
+    )(url)
+    headers.forEach((value, key) => {
+      req = HttpClientRequest.setHeader(req, key, value)
+    })
+    if (body !== undefined) {
+      if (typeof body === "string") {
+        const ct = headers.get("content-type") ?? "application/json"
+        req = HttpClientRequest.bodyText(req, body, ct)
+      } else if (body instanceof Uint8Array) {
+        const ct = headers.get("content-type") ?? "application/octet-stream"
+        req = HttpClientRequest.bodyUint8Array(req, body, ct)
+      } else if (body instanceof ArrayBuffer) {
+        const ct = headers.get("content-type") ?? "application/octet-stream"
+        req = HttpClientRequest.bodyUint8Array(req, new Uint8Array(body), ct)
+      }
+    }
+    const res = yield* http
+      .execute(req)
+      .pipe(Effect.provideService(HttpClient.TracerPropagationEnabled, false))
+    const webOpt = HttpClientResponse.toWeb(res)
+    if (Option.isSome(webOpt)) {
+      return webOpt.value
+    }
+    const webHeaders = new Headers()
+    for (const [k, v] of Object.entries(res.headers)) {
+      if (typeof v === "string") webHeaders.set(k, v)
+    }
+    const readable = Stream.toReadableStream(res.stream)
+    return new Response(readable, { status: res.status, headers: webHeaders })
+  }).pipe(Effect.provide(FetchHttpClient.layer), Effect.orDie)
 
 const zstdCompressAsync =
   typeof zlib.zstdCompress === "function" ? promisify(zlib.zstdCompress) : null
@@ -665,12 +707,11 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                       recordNonFatalErrorEffect("agent/neon-provider", err, "cancel-401-retry-body")
                     )
                   )
-                  const retried = yield* Effect.promise(() =>
-                    fetch(event.request.url, {
-                      method: event.request.method,
-                      headers: retryHeaders,
-                      ...(retryBodyInit !== undefined ? { body: retryBodyInit } : {})
-                    })
+                  const retried = yield* executeStreamingHttpRetry(
+                    event.request.url,
+                    event.request.method,
+                    retryHeaders,
+                    retryBodyInit
                   )
                   event.response = retried
                 }
@@ -744,12 +785,11 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                         recordNonFatalErrorEffect("agent/neon-provider", err, "cancel-compression-retry-body")
                       )
                     )
-                    const retried = yield* Effect.promise(() =>
-                      fetch(event.request.url, {
-                        method: event.request.method,
-                        headers: retryHeaders,
-                        body: origBodyText
-                      })
+                    const retried = yield* executeStreamingHttpRetry(
+                      event.request.url,
+                      event.request.method,
+                      retryHeaders,
+                      origBodyText
                     )
                     timingMeta.requestEncoding = "identity"
                     timingMeta.requestWireBytes = Buffer.byteLength(origBodyText, "utf8")
@@ -800,12 +840,11 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                             ...bodyObj,
                             messages: stripped.messages
                           })
-                          const retried = yield* Effect.promise(() =>
-                            fetch(event.request.url, {
-                              method: event.request.method,
-                              headers: retryHeaders,
-                              body: strippedJson
-                            })
+                          const retried = yield* executeStreamingHttpRetry(
+                            event.request.url,
+                            event.request.method,
+                            retryHeaders,
+                            strippedJson
                           )
                           event.response = retried
                         }

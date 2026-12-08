@@ -14,6 +14,7 @@ import {
   BrowserAudioInput,
   BrowserAudioOutput,
   encodePcm16ChunksToWavBase64,
+  recordVoiceNonFatalError,
   type AudioInputAdapter,
   type AudioOutputAdapter
 } from "./audio.ts"
@@ -495,8 +496,8 @@ export class GeminiLiveVoiceSession {
         void this.stopMic()
         try {
           ws.close(1011, "websocket_error")
-        } catch {
-          // ignore
+        } catch (err) {
+          recordVoiceNonFatalError("voice/client", "close-on-error", err)
         }
         this.update({
           status: "error",
@@ -614,8 +615,8 @@ export class GeminiLiveVoiceSession {
               void this.stopMic()
               try {
                 ws.close(1000, "connect_interrupted")
-              } catch {
-                // ignore
+              } catch (err) {
+                recordVoiceNonFatalError("voice/client", "close-on-interrupt", err)
               }
             }
           })
@@ -639,8 +640,8 @@ export class GeminiLiveVoiceSession {
         void this.stopMic()
         try {
           ws.close(1000, "connect_timeout")
-        } catch {
-          // ignore
+        } catch (err) {
+          recordVoiceNonFatalError("voice/client", "close-on-timeout", err)
         }
         this.update({
           status: "error",
@@ -663,8 +664,8 @@ export class GeminiLiveVoiceSession {
     for (const ctrl of this.runningToolAborts.values()) {
       try {
         ctrl.abort()
-      } catch {
-        // ignore
+      } catch (err) {
+        recordVoiceNonFatalError("voice/client", "abort-running-tool", err)
       }
     }
     this.runningToolAborts.clear()
@@ -995,8 +996,8 @@ export class GeminiLiveVoiceSession {
     if (!this.audioInput) return
     try {
       await this.audioInput.stop()
-    } catch {
-      // ignore stop errors
+    } catch (err) {
+      recordVoiceNonFatalError("voice/client", "stop-mic", err)
     }
   }
 
@@ -1007,8 +1008,8 @@ export class GeminiLiveVoiceSession {
         if (this.activeTransport === "gemini_direct") {
           this.ws.send(JSON.stringify(buildAudioStreamEndMessage()))
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        recordVoiceNonFatalError("voice/client", "send-audio-stream-end", err)
       }
     }
     this.update({ muted, inputLevel: muted ? 0 : this.snapshot.inputLevel })
@@ -1058,8 +1059,8 @@ export class GeminiLiveVoiceSession {
     if (this.activeTransport === "ai_gateway" && this.ws && this.ws.readyState === WS_OPEN) {
       try {
         this.ws.send(JSON.stringify(buildAiGatewayResponseCancelMessage()))
-      } catch {
-        // ignore
+      } catch (err) {
+        recordVoiceNonFatalError("voice/client", "send-response-cancel", err)
       }
     }
     this.finalizeTranscript("assistant")
@@ -1091,8 +1092,8 @@ export class GeminiLiveVoiceSession {
       this.ws = null
       try {
         socket.close(1000, "client_disconnect")
-      } catch {
-        // ignore
+      } catch (err) {
+        recordVoiceNonFatalError("voice/client", "close-on-disconnect", err)
       }
     }
     this.abortRunningTools()

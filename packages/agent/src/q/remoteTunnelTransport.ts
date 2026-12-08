@@ -5,10 +5,14 @@ import {
   Effect as TunnelEffect,
   Exit,
   Fiber,
+  Layer,
+  ManagedRuntime,
   Option,
   Schedule,
   Scope
 } from "effect"
+
+const tunnelRuntime = ManagedRuntime.make(Layer.empty)
 // Firm reason: 6 (Approved packages/agent TypeScript Effect v4 module — client E2EE cloud GPU tunnel transport #14412 Wave C2)
 /**
  * Client-Side 2-Phase Claim-and-Pin E2EE Inference Tunnel Transport (`remoteTunnelTransport.ts`).
@@ -496,7 +500,7 @@ export class RemoteTunnelTransport {
     oat1Invite: string,
     opts: ConnectRemoteTunnelOptions = {}
   ): Promise<RemoteTunnelTransport> {
-    return TunnelEffect.runPromise(RemoteTunnelTransport.connectEffect(oat1Invite, opts))
+    return tunnelRuntime.runPromise(RemoteTunnelTransport.connectEffect(oat1Invite, opts))
   }
 
   getTelemetry(): RemoteTunnelHostTelemetry {
@@ -674,7 +678,7 @@ export class RemoteTunnelTransport {
               msg[3] === 0x31 &&
               crypto.timingSafeEqual(msg.subarray(4, 36), expectedHostMac)
             ) {
-              Deferred.doneUnsafe(matched, Exit.void)
+              tunnelRuntime.runSync(Deferred.done(matched, Exit.void))
             }
           }
           sock.on("message", onProbeMsg)
@@ -731,7 +735,7 @@ export class RemoteTunnelTransport {
             self.handleEncryptedWireFrame(wireFrame, self.invite, 1)
           },
           onConnected: () => {
-            Deferred.doneUnsafe(utpReadyDeferred, Exit.succeed(true))
+            tunnelRuntime.runSync(Deferred.done(utpReadyDeferred, Exit.succeed(true)))
           }
         })
 
@@ -838,7 +842,7 @@ export class RemoteTunnelTransport {
     readonly timeoutMs?: number | undefined
     readonly probeTargetPortOverride?: number | undefined
   }): Promise<RemoteTunnelP2pResult> {
-    return TunnelEffect.runPromise(this.attemptP2pDirectUdpUpgradeEffect(opts))
+    return tunnelRuntime.runPromise(this.attemptP2pDirectUdpUpgradeEffect(opts))
   }
 
   /**
@@ -869,7 +873,7 @@ export class RemoteTunnelTransport {
     if (this.p2pTickFiber) {
       const f = this.p2pTickFiber
       this.p2pTickFiber = null
-      TunnelEffect.runFork(Fiber.interrupt(f))
+      tunnelRuntime.runFork(Fiber.interrupt(f))
     }
     this.p2pUtp = null
     if (this.p2pSock) {
@@ -1106,10 +1110,10 @@ export class RemoteTunnelTransport {
         this.p2pAnswerDeferred = null
         try {
           const parsed = JSON.parse(payload.toString("utf8")) as Record<string, unknown>
-          Deferred.doneUnsafe(waiter, Exit.succeed(parsed))
+          tunnelRuntime.runSync(Deferred.done(waiter, Exit.succeed(parsed)))
         } catch (err) {
           logTunnelIgnored("p2pAnswerJson", err)
-          Deferred.doneUnsafe(waiter, Exit.succeed({ ok: false, code: "bad_p2p_answer_json" }))
+          tunnelRuntime.runSync(Deferred.done(waiter, Exit.succeed({ ok: false, code: "bad_p2p_answer_json" })))
         }
       }
       return
@@ -1174,7 +1178,7 @@ export class RemoteTunnelTransport {
         st.ended = true
         this.cleanupStreamMap(streamId, st)
       }
-      Deferred.doneUnsafe(st.headDeferred, Exit.succeed(new Response(bodyStream, { status, headers })))
+      tunnelRuntime.runSync(Deferred.done(st.headDeferred, Exit.succeed(new Response(bodyStream, { status, headers }))))
       return
     }
 
@@ -1235,7 +1239,7 @@ export class RemoteTunnelTransport {
     const abortErr = new RemoteTunnelTransportError({ message: "stream_cancelled" })
     if (!st.headResolved) {
       st.headResolved = true
-      Deferred.doneUnsafe(st.headDeferred, Exit.fail(abortErr))
+      tunnelRuntime.runSync(Deferred.done(st.headDeferred, Exit.fail(abortErr)))
     } else if (st.controller && !st.ended) {
       st.ended = true
       try {
@@ -1372,7 +1376,7 @@ export class RemoteTunnelTransport {
       } catch (err) {
         self.cleanupStreamMap(streamId, state)
         const sendErr = toTunnelError(err)
-        Deferred.doneUnsafe(headDeferred, Exit.fail(sendErr))
+        yield* Deferred.done(headDeferred, Exit.fail(sendErr))
         return yield* TunnelEffect.fail(sendErr)
       }
 
@@ -1390,7 +1394,7 @@ export class RemoteTunnelTransport {
    * Multiplexed HTTP/SSE `fetch` implementation tunneling every request through ChaCha20-Poly1305.
    */
   readonly fetchImpl: typeof fetch = (input, init) =>
-    TunnelEffect.runPromise(this.fetchEffect(input, init))
+    tunnelRuntime.runPromise(this.fetchEffect(input, init))
 
   /**
    * Starts a local loopback-only (`127.0.0.1:0`) authenticated HTTP/SSE bridge forwarding
@@ -1425,11 +1429,11 @@ export class RemoteTunnelTransport {
     if (this.p2pAnswerDeferred) {
       const waiter = this.p2pAnswerDeferred
       this.p2pAnswerDeferred = null
-      Deferred.doneUnsafe(waiter, Exit.succeed({ ok: false, reason }))
+      tunnelRuntime.runSync(Deferred.done(waiter, Exit.succeed({ ok: false, reason })))
     }
     this.teardownDirectUdp()
     this.p2pRttMs = undefined
-    TunnelEffect.runFork(Scope.close(this.transportScope, Exit.void).pipe(TunnelEffect.ignore))
+    tunnelRuntime.runFork(Scope.close(this.transportScope, Exit.void).pipe(TunnelEffect.ignore))
     this.c2hKey.fill(0)
     this.h2cKey.fill(0)
     this.pendingNextH2cKey?.fill(0)
@@ -1442,7 +1446,7 @@ export class RemoteTunnelTransport {
       st.cleanupAbort = undefined
       if (!st.headResolved) {
         st.headResolved = true
-        Deferred.doneUnsafe(st.headDeferred, Exit.fail(err))
+        tunnelRuntime.runSync(Deferred.done(st.headDeferred, Exit.fail(err)))
       } else if (st.controller && !st.ended) {
         st.ended = true
         try {

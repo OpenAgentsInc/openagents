@@ -17,7 +17,8 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { Brand, ByteSize, Data, Effect, FileSystem, Layer, Option, Path, PlatformError, Schema } from "effect"
+import { Brand, ByteSize, Data, Duration, Effect, FileSystem, Layer, ManagedRuntime, Option, Path, PlatformError, Schema } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export class LspNamespaceError extends Data.TaggedError("LspNamespaceError")<{
   readonly message: string
@@ -120,6 +121,9 @@ const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path>
   Path.layer
 )
 
+const lspSyncRuntime = ManagedRuntime.make(SyncCompatPersistenceLayer)
+const lspNodeRuntime = ManagedRuntime.make(NodePersistenceLayer)
+
 const canonicalizeWithExistingAncestorEffect = (
   absPath: string
 ): Effect.Effect<string, never, FileSystem.FileSystem | Path.Path> =>
@@ -145,9 +149,7 @@ const canonicalizeWithExistingAncestorEffect = (
   })
 
 const canonicalizeWithExistingAncestor = (absPath: string): string =>
-  Effect.runSync(
-    canonicalizeWithExistingAncestorEffect(absPath).pipe(Effect.provide(SyncCompatPersistenceLayer))
-  )
+  lspSyncRuntime.runSync(canonicalizeWithExistingAncestorEffect(absPath))
 
 export const normalizeToCanonicalAbsPathEffect = (
   rawPathOrUri: string,
@@ -178,11 +180,7 @@ export const normalizeToCanonicalAbsPath = (
   rawPathOrUri: string,
   cwd: string
 ): CanonicalAbsPath =>
-  Effect.runSync(
-    normalizeToCanonicalAbsPathEffect(rawPathOrUri, cwd).pipe(
-      Effect.provide(SyncCompatPersistenceLayer)
-    )
-  )
+  lspSyncRuntime.runSync(normalizeToCanonicalAbsPathEffect(rawPathOrUri, cwd))
 
 export const toCanonicalFileUri = (absPath: CanonicalAbsPath): FileUri =>
   FileUri(pathToFileURL(absPath).href)
@@ -506,8 +504,8 @@ export class LspWorkspaceManager {
     for (const proj of this.tsProjects.values()) {
       try {
         proj.languageService.dispose()
-      } catch {
-        // ignore dispose errors
+      } catch (err) {
+        recordNonFatalError("lspNamespace", err, "dispose-language-service")
       }
       proj.fileCache.clear()
       proj.rootFileNames.clear()
@@ -516,8 +514,8 @@ export class LspWorkspaceManager {
     for (const proc of this.activeProcesses) {
       try {
         proc.kill("SIGKILL")
-      } catch {
-        // ignore kill errors
+      } catch (err) {
+        recordNonFatalError("lspNamespace", err, "kill-active-process")
       }
     }
     this.activeProcesses.clear()
@@ -684,53 +682,43 @@ export class LspWorkspaceManager {
       if (coaxBin && coaxFiles.length > 0) {
         const uniqueTargets = Array.from(new Set(coaxFiles)).slice(0, 8)
         for (const target of uniqueTargets) {
-          const res = yield* Effect.promise(
-            () =>
-              new Promise<{ readonly stdout: string; readonly stderr: string }>((resolve) => {
-                let stdout = ""
-                let stderr = ""
-                let settled = false
-                const proc = spawn(coaxBin, ["check", target], {
-                  cwd: workspaceRoot,
-                  stdio: ["ignore", "pipe", "pipe"]
-                })
-                self.activeProcesses.add(proc)
-                const timer = setTimeout(() => {
-                  if (!settled) {
-                    settled = true
-                    self.activeProcesses.delete(proc)
-                    try {
-                      proc.kill("SIGKILL")
-                    } catch {
-                      // ignore
-                    }
-                    resolve({ stdout, stderr })
-                  }
-                }, 10_000)
-                proc.stdout?.on("data", (d: Buffer) => {
-                  if (stdout.length < 65_536) stdout += d.toString("utf8")
-                })
-                proc.stderr?.on("data", (d: Buffer) => {
-                  if (stderr.length < 65_536) stderr += d.toString("utf8")
-                })
-                proc.on("close", () => {
-                  clearTimeout(timer)
-                  self.activeProcesses.delete(proc)
-                  if (!settled) {
-                    settled = true
-                    resolve({ stdout, stderr })
-                  }
-                })
-                proc.on("error", () => {
-                  clearTimeout(timer)
-                  self.activeProcesses.delete(proc)
-                  if (!settled) {
-                    settled = true
-                    resolve({ stdout, stderr })
-                  }
-                })
-              })
-          )
+          let stdout = ""
+          let stderr = ""
+          const resOpt = yield* Effect.callback<{ readonly stdout: string; readonly stderr: string }>((resume) => {
+            let settled = false
+            const proc = spawn(coaxBin, ["check", target], {
+              cwd: workspaceRoot,
+              stdio: ["ignore", "pipe", "pipe"]
+            })
+            self.activeProcesses.add(proc)
+            proc.stdout?.on("data", (d: Buffer) => {
+              if (stdout.length < 65_536) stdout += d.toString("utf8")
+            })
+            proc.stderr?.on("data", (d: Buffer) => {
+              if (stderr.length < 65_536) stderr += d.toString("utf8")
+            })
+            const finish = () => {
+              self.activeProcesses.delete(proc)
+              if (!settled) {
+                settled = true
+                resume(Effect.succeed({ stdout, stderr }))
+              }
+            }
+            proc.on("close", finish)
+            proc.on("error", finish)
+            return Effect.sync(() => {
+              self.activeProcesses.delete(proc)
+              if (!settled) {
+                settled = true
+                try {
+                  proc.kill("SIGKILL")
+                } catch (err) {
+                  recordNonFatalError("lspNamespace", err, "coax-check-timeout-kill")
+                }
+              }
+            })
+          }).pipe(Effect.timeoutOption(Duration.millis(10_000)))
+          const res = Option.getOrElse(resOpt, () => ({ stdout, stderr }))
           const combined = `${res.stdout}\n${res.stderr}`
           const diagLineRe =
             /^([^\s:][^:]*\.coax):(\d+):(\d+):\s*(error|warning)(?:\[([A-Z0-9_]+)\])?:\s*(.+)$/gm
@@ -941,9 +929,7 @@ export class LspWorkspaceManager {
     readonly totalCount: number
     readonly truncated: boolean
   }> {
-    return Effect.runPromise(
-      this.diagnosticsEffect(cwd, input).pipe(Effect.provide(NodePersistenceLayer))
-    )
+    return lspNodeRuntime.runPromise(this.diagnosticsEffect(cwd, input))
   }
 
   definitionEffect(
@@ -1046,9 +1032,7 @@ export class LspWorkspaceManager {
       readonly symbol?: string | undefined
     }
   ): { readonly definitions: ReadonlyArray<LspDefinitionItem> } {
-    return Effect.runSync(
-      this.definitionEffect(cwd, input).pipe(Effect.provide(SyncCompatPersistenceLayer))
-    )
+    return lspSyncRuntime.runSync(this.definitionEffect(cwd, input))
   }
 
   referencesEffect(
@@ -1184,9 +1168,7 @@ export class LspWorkspaceManager {
     readonly totalCount: number
     readonly truncated: boolean
   } {
-    return Effect.runSync(
-      this.referencesEffect(cwd, input).pipe(Effect.provide(SyncCompatPersistenceLayer))
-    )
+    return lspSyncRuntime.runSync(this.referencesEffect(cwd, input))
   }
 
   symbolsEffect(
@@ -1317,9 +1299,7 @@ export class LspWorkspaceManager {
       readonly filePath?: string | undefined
     }
   ): { readonly symbols: ReadonlyArray<LspSymbolItem> } {
-    return Effect.runSync(
-      this.symbolsEffect(cwd, input).pipe(Effect.provide(SyncCompatPersistenceLayer))
-    )
+    return lspSyncRuntime.runSync(this.symbolsEffect(cwd, input))
   }
 }
 
@@ -1382,15 +1362,13 @@ export const buildLspDynamicNamespaceRegistration = (
         additionalProperties: false
       },
       execute: async (args, ctx) => {
-        const res = await Effect.runPromise(
-          manager
-            .definitionEffect(ctx.cwd, {
-              filePath: String(args["filePath"] ?? ""),
-              line: Number(args["line"] ?? 1),
-              character: typeof args["character"] === "number" ? args["character"] : undefined,
-              symbol: typeof args["symbol"] === "string" ? args["symbol"] : undefined
-            })
-            .pipe(Effect.provide(NodePersistenceLayer))
+        const res = await lspNodeRuntime.runPromise(
+          manager.definitionEffect(ctx.cwd, {
+            filePath: String(args["filePath"] ?? ""),
+            line: Number(args["line"] ?? 1),
+            character: typeof args["character"] === "number" ? args["character"] : undefined,
+            symbol: typeof args["symbol"] === "string" ? args["symbol"] : undefined
+          })
         )
         return JSON.stringify(res, null, 2)
       }
@@ -1417,20 +1395,18 @@ export const buildLspDynamicNamespaceRegistration = (
         additionalProperties: false
       },
       execute: async (args, ctx) => {
-        const res = await Effect.runPromise(
-          manager
-            .referencesEffect(ctx.cwd, {
-              filePath: String(args["filePath"] ?? ""),
-              line: Number(args["line"] ?? 1),
-              character: typeof args["character"] === "number" ? args["character"] : undefined,
-              symbol: typeof args["symbol"] === "string" ? args["symbol"] : undefined,
-              includeDeclaration:
-                typeof args["includeDeclaration"] === "boolean"
-                  ? args["includeDeclaration"]
-                  : undefined,
-              maxResults: typeof args["maxResults"] === "number" ? args["maxResults"] : undefined
-            })
-            .pipe(Effect.provide(NodePersistenceLayer))
+        const res = await lspNodeRuntime.runPromise(
+          manager.referencesEffect(ctx.cwd, {
+            filePath: String(args["filePath"] ?? ""),
+            line: Number(args["line"] ?? 1),
+            character: typeof args["character"] === "number" ? args["character"] : undefined,
+            symbol: typeof args["symbol"] === "string" ? args["symbol"] : undefined,
+            includeDeclaration:
+              typeof args["includeDeclaration"] === "boolean"
+                ? args["includeDeclaration"]
+                : undefined,
+            maxResults: typeof args["maxResults"] === "number" ? args["maxResults"] : undefined
+          })
         )
         return JSON.stringify(res, null, 2)
       }
@@ -1449,13 +1425,11 @@ export const buildLspDynamicNamespaceRegistration = (
         additionalProperties: false
       },
       execute: async (args, ctx) => {
-        const res = await Effect.runPromise(
-          manager
-            .symbolsEffect(ctx.cwd, {
-              filePath: typeof args["filePath"] === "string" ? args["filePath"] : undefined,
-              query: typeof args["query"] === "string" ? args["query"] : undefined
-            })
-            .pipe(Effect.provide(NodePersistenceLayer))
+        const res = await lspNodeRuntime.runPromise(
+          manager.symbolsEffect(ctx.cwd, {
+            filePath: typeof args["filePath"] === "string" ? args["filePath"] : undefined,
+            query: typeof args["query"] === "string" ? args["query"] : undefined
+          })
         )
         return JSON.stringify(res, null, 2)
       }

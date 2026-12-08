@@ -1,6 +1,7 @@
 import type { OpenCode } from "@opencode/sdk/effect"
 import { Shell } from "@opencode/schema"
 import { Effect, Exit, Scope } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   resolveOpenAgentsSessionsRoot,
   writeTerminalMirror
@@ -316,8 +317,8 @@ export function syncBackgroundShellTerminalMirror(
       scrollback,
       sessionsRoot: resolveOpenAgentsSessionsRoot(ctx.effectiveSessionsDir)
     })
-  } catch {
-    // Terminal mirror I/O must never disrupt background job tracking.
+  } catch (err) {
+    recordNonFatalError("backgroundJobTracker", err, "write-terminal-mirror")
   }
 }
 
@@ -458,7 +459,10 @@ export async function hydrateJobsForConversation(
   conversationId?: string
 ): Promise<ReadonlyArray<EngineBackgroundJobSnapshot>> {
   const targetConvId = conversationId?.trim() || ctx.activeConversationId
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => {
+    recordNonFatalError("backgroundJobTracker", err, "list-jobs-start-engine")
+    return null
+  })
   if (!oc) {
     const cached = [...ctx.backgroundJobs.values()]
       .filter((j) =>
@@ -530,7 +534,9 @@ export async function hydrateJobsForConversation(
     const job = ctx.backgroundJobs.get(id)
     if (!job) continue
     if (job.kind === "shell" && (job.status === "running" || job.outputPreview.length === 0)) {
-      await fetchShellMetaAndTail(ctx, oc, job).catch(() => undefined)
+      await fetchShellMetaAndTail(ctx, oc, job).catch((err) => {
+        recordNonFatalError("backgroundJobTracker", err, "list-jobs-fetch-shell-tail")
+      })
     }
     jobs.push(job)
   }
@@ -562,7 +568,10 @@ export async function getJobDetail(
 ): Promise<EngineBackgroundJobDetail | null> {
   const cleanId = jobId.trim()
   if (cleanId.length === 0) return null
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => {
+    recordNonFatalError("backgroundJobTracker", err, "get-job-detail-start-engine")
+    return null
+  })
   let job = ctx.backgroundJobs.get(cleanId) ?? null
   if (!job && oc) {
     const allJobs = await ctx.runPromise(
@@ -579,7 +588,9 @@ export async function getJobDetail(
   }
   if (!job) return null
   if (oc) {
-    await fetchShellMetaAndTail(ctx, oc, job).catch(() => undefined)
+    await fetchShellMetaAndTail(ctx, oc, job).catch((err) => {
+      recordNonFatalError("backgroundJobTracker", err, "get-job-detail-fetch-shell-tail")
+    })
   } else if (job.kind === "shell" && job.outputPath.length > 0) {
     const fromFile = readBoundedTailFromFile(job.outputPath, MAX_JOB_OUTPUT_BYTES)
     if (fromFile !== null) {
@@ -601,7 +612,10 @@ export async function stopJob(
   if (cleanId.length === 0) {
     return { ok: false, error: "Background job ID is required." }
   }
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => {
+    recordNonFatalError("backgroundJobTracker", err, "stop-job-start-engine")
+    return null
+  })
   if (!oc) return { ok: false, error: "Engine not started." }
   try {
     await ctx.runPromise(
@@ -611,7 +625,9 @@ export async function stopJob(
     if (existing) {
       existing.status = "stopped"
       existing.endedAtMs = Date.now()
-      await fetchShellMetaAndTail(ctx, oc, existing).catch(() => undefined)
+      await fetchShellMetaAndTail(ctx, oc, existing).catch((err) => {
+        recordNonFatalError("backgroundJobTracker", err, "stop-job-fetch-shell-tail")
+      })
       emitBackgroundJobUpdate(ctx, existing)
     }
     return { ok: true }

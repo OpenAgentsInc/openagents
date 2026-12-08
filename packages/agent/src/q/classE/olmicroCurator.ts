@@ -15,6 +15,8 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   inspectOlmicroCheckpointOnDisk,
   type OlmicroCheckpointInspection
@@ -165,8 +167,8 @@ const loadOlmicroSubwordVocabCache = (checkpointDir: string): ReadonlySet<string
     if (fd !== null) {
       try {
         fs.closeSync(fd)
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("olmicroCurator", err, "close-tokenizer-fd")
       }
     }
   }
@@ -229,17 +231,18 @@ export const executeOlmicroStepZeroJudgment = async (options: {
     options.judgmentEndpointUrl
   ) {
     try {
-      const resp = await fetch(options.judgmentEndpointUrl, {
+      const resp = await defaultApiHttpBoundary.request({
         method: "POST",
+        url: options.judgmentEndpointUrl,
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ role: "step_zero_judgment", prompt: options.prompt.slice(0, 1_000) }),
-        signal: AbortSignal.timeout(45)
+        jsonBody: { role: "step_zero_judgment", prompt: options.prompt.slice(0, 1_000) },
+        timeoutMs: 45
       })
       if (resp.ok) {
-        const parsed = (await resp.json()) as {
+        const parsed = resp.json<{
           readonly scores?: Record<string, QProbeFidelityLevel>
-        }
-        if (parsed.scores && typeof parsed.scores === "object") {
+        }>()
+        if (parsed?.scores && typeof parsed.scores === "object") {
           remoteScores = parsed.scores
           usedLiveSidecarEndpoint = true
         }

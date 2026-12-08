@@ -123,7 +123,7 @@ describe("Phase Q6.4 (#14379) — Live In-Stream <exec_call> Class-E Exact Cores
         onClassEExecReceipt: (r) => receipts.push(r)
       },
       onEvent: (ev) => {
-        if (ev.kind === "reply") finalReply = ev.text
+        if (ev.kind === "reply") finalReply += ev.text
       }
     })
 

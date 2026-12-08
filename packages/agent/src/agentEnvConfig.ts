@@ -1,5 +1,7 @@
 // Firm reason: 6 (Typed Effect v4 Config & Config.Redacted parser for @openagentsinc/agent runtime environment #14544).
-import { Config, ConfigProvider, Effect, Option, Redacted } from "effect"
+import { Config, ConfigProvider, Effect, Layer, ManagedRuntime, Option, Redacted } from "effect"
+
+const agentEnvRuntime = ManagedRuntime.make(Layer.empty)
 
 const optString = (name: string): Config.Config<Option.Option<string>> =>
   Config.option(Config.String(name)).pipe(
@@ -92,6 +94,11 @@ export const loadTBenchRuntimeEnvConfigEffect = (
 export const loadTBenchRuntimeEnvConfig = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): TBenchRuntimeEnvConfig => Effect.runSync(loadTBenchRuntimeEnvConfigEffect(env))
+
+export const readAgentEnvString = (name: string): string | undefined =>
+  Option.getOrUndefined(
+    agentEnvRuntime.runSync(optString(name).parse(ConfigProvider.fromEnv()).pipe(Effect.orDie))
+  )
 
 export const getAgentProcessEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => env
 

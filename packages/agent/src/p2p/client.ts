@@ -1,8 +1,15 @@
 // Firm reason: 6 (Approved packages/agent TypeScript module — Effect v4 P2P client for unified openagents-host p2p serve ALPN Router, #14445 Wave P5)
 import { spawn, type ChildProcess } from "node:child_process"
-import fs from "node:fs"
-import { Effect } from "effect"
+import { Data, Deferred, Duration, Effect, FileSystem, ManagedRuntime, Option } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import type { P2pEndpointAddr } from "@openagentsinc/shared/p2p-endpoint.ts"
+
+class P2pClientError extends Data.TaggedError("P2pClientError")<{
+  readonly message: string
+}> {}
+
+const p2pClientRuntime = ManagedRuntime.make(NodePersistenceLayer)
 
 export const PYLON_ROUTE_ALPN = "/openagents/pylon-route/1" as const
 
@@ -121,18 +128,42 @@ export interface P2pServeHandle {
   readonly kill: () => void
 }
 
-const waitForJsonFile = async <T>(filePath: string, timeoutMs = 8_000): Promise<T> => {
-  const dl = Date.now() + timeoutMs
-  while (Date.now() < dl) {
-    try {
-      const raw = fs.readFileSync(filePath, "utf8").trim()
-      if (raw.startsWith("{") && raw.endsWith("}")) return JSON.parse(raw) as T
-    } catch {
-      // retry
+const waitForJsonFileEffect = <T>(
+  filePath: string,
+  timeoutMs = 8_000
+): Effect.Effect<T, P2pClientError, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fileSys = yield* FileSystem.FileSystem
+    const poll = Effect.gen(function* () {
+      while (true) {
+        const rawOpt = yield* fileSys.readFileString(filePath, "utf8").pipe(Effect.option)
+        if (Option.isSome(rawOpt)) {
+          const raw = rawOpt.value.trim()
+          if (raw.startsWith("{") && raw.endsWith("}")) {
+            try {
+              return JSON.parse(raw) as T
+            } catch (err) {
+              recordNonFatalError("p2p/client", err, `parse-addr-retry:${filePath}`)
+            }
+          }
+        }
+        yield* Effect.sleep(Duration.millis(25))
+      }
+    })
+    const result = yield* poll.pipe(Effect.timeoutOption(Duration.millis(timeoutMs)))
+    if (Option.isNone(result)) {
+      return yield* Effect.fail(new P2pClientError({ message: `Timed out waiting for ${filePath}` }))
     }
-    await new Promise((r) => setTimeout(r, 25))
+    return result.value
+  })
+
+const terminateChildSafely = (proc: ChildProcess): void => {
+  if (proc.exitCode !== null || proc.killed) return
+  try {
+    proc.kill("SIGKILL")
+  } catch (err) {
+    recordNonFatalError("p2p/client", err, "terminate-child")
   }
-  throw new Error(`Timed out waiting for ${filePath}`)
 }
 
 export const startP2pAlpnServer = async (opts: {
@@ -168,94 +199,24 @@ export const startP2pAlpnServer = async (opts: {
   proc.stderr.on("data", (d: Buffer) => {
     stderr += d.toString("utf8")
   })
-  const exitPromise = new Promise<{ readonly exitCode: number | null; readonly stderr: string }>((resolve) => {
-    proc.once("exit", (code) => resolve({ exitCode: code, stderr }))
+  const exitDeferred = p2pClientRuntime.runSync(
+    Deferred.make<{ readonly exitCode: number | null; readonly stderr: string }>()
+  )
+  proc.once("exit", (code) => {
+    p2pClientRuntime.runSync(Deferred.succeed(exitDeferred, { exitCode: code, stderr }))
   })
-  const addr = await waitForJsonFile<P2pEndpointAddr & { readonly rpkSpkiBytes?: number }>(opts.addrFile)
+  const addr = await p2pClientRuntime.runPromise(
+    waitForJsonFileEffect<P2pEndpointAddr & { readonly rpkSpkiBytes?: number }>(opts.addrFile)
+  )
   return {
     proc,
     addr,
-    waitDone: () => exitPromise,
+    waitDone: () => p2pClientRuntime.runPromise(Deferred.await(exitDeferred)),
     kill: () => {
-      try {
-        proc.kill("SIGKILL")
-      } catch {
-        // ignore
-      }
+      terminateChildSafely(proc)
     }
   }
 }
-
-const terminateChildSafely = (proc: ChildProcess): void => {
-  if (proc.exitCode !== null || proc.killed) return
-  try {
-    proc.kill("SIGKILL")
-  } catch (err) {
-    if (err instanceof Error && err.message.length === 0) return
-  }
-}
-
-const callP2pAlpnPromise = <T>(opts: {
-  readonly hostBin: string
-  readonly cwd: string
-  readonly peerAddrFile: string
-  readonly alpn: string
-  readonly keySeedHex: string
-  readonly body?: string | undefined
-  readonly outFile?: string | undefined
-  readonly timeoutMs?: number | undefined
-}): Promise<{
-  readonly exitCode: number | null
-  readonly json: T | null
-  readonly stdout: string
-  readonly stderr: string
-}> =>
-  new Promise((resolve) => {
-    const args = [
-      "p2p",
-      "call",
-      "--peer-addr",
-      opts.peerAddrFile,
-      "--alpn",
-      opts.alpn,
-      "--key-seed-hex",
-      opts.keySeedHex,
-      "--body",
-      opts.body ?? "bao"
-    ]
-    if (opts.outFile) args.push("--out", opts.outFile)
-    const proc = spawn(opts.hostBin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] })
-    let stdout = ""
-    let stderr = ""
-    let settled = false
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      terminateChildSafely(proc)
-      resolve({ exitCode: 124, json: null, stdout, stderr: `${stderr}\np2p call timed out` })
-    }, opts.timeoutMs ?? 15_000)
-    proc.stdout.on("data", (d: Buffer) => {
-      stdout += d.toString("utf8")
-    })
-    proc.stderr.on("data", (d: Buffer) => {
-      stderr += d.toString("utf8")
-    })
-    proc.once("exit", (code) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      let json: T | null = null
-      const trimmed = stdout.trim()
-      if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-        try {
-          json = JSON.parse(trimmed) as T
-        } catch {
-          json = null
-        }
-      }
-      resolve({ exitCode: code, json, stdout, stderr })
-    })
-  })
 
 /**
  * Effect v4 P2P client calling any registered ALPN on `openagents-host p2p serve`
@@ -274,7 +235,69 @@ export const callP2pAlpnEffect = <T>(opts: {
 }): Effect.Effect<
   { readonly exitCode: number | null; readonly json: T | null; readonly stdout: string; readonly stderr: string },
   never
-> => Effect.promise(() => callP2pAlpnPromise<T>(opts))
+> =>
+  Effect.suspend(() => {
+    let stdout = ""
+    let stderr = ""
+    return Effect.callback<{
+      readonly exitCode: number | null
+      readonly json: T | null
+      readonly stdout: string
+      readonly stderr: string
+    }>((resume) => {
+      const args = [
+        "p2p",
+        "call",
+        "--peer-addr",
+        opts.peerAddrFile,
+        "--alpn",
+        opts.alpn,
+        "--key-seed-hex",
+        opts.keySeedHex,
+        "--body",
+        opts.body ?? "bao"
+      ]
+      if (opts.outFile) args.push("--out", opts.outFile)
+      const proc = spawn(opts.hostBin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] })
+      let settled = false
+      proc.stdout.on("data", (d: Buffer) => {
+        stdout += d.toString("utf8")
+      })
+      proc.stderr.on("data", (d: Buffer) => {
+        stderr += d.toString("utf8")
+      })
+      proc.once("exit", (code) => {
+        if (settled) return
+        settled = true
+        let json: T | null = null
+        const trimmed = stdout.trim()
+        if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+          try {
+            json = JSON.parse(trimmed) as T
+          } catch {
+            json = null
+          }
+        }
+        resume(Effect.succeed({ exitCode: code, json, stdout, stderr }))
+      })
+      return Effect.sync(() => {
+        if (!settled) {
+          settled = true
+          terminateChildSafely(proc)
+        }
+      })
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(opts.timeoutMs ?? 15_000)),
+      Effect.map((opt) =>
+        Option.getOrElse(opt, () => ({
+          exitCode: 124,
+          json: null,
+          stdout,
+          stderr: `${stderr}\np2p call timed out`
+        }))
+      )
+    )
+  })
 
 export interface FetchPylonRouteTableOptions {
   readonly hostBin: string
@@ -331,16 +354,7 @@ export const fetchPylonRouteTable = (
   readonly json: PylonRouteTableResponse | null
   readonly stdout: string
   readonly stderr: string
-}> =>
-  callP2pAlpnPromise<PylonRouteTableResponse>({
-    hostBin: opts.hostBin,
-    cwd: opts.cwd,
-    peerAddrFile: opts.peerAddrFile,
-    alpn: PYLON_ROUTE_ALPN,
-    keySeedHex: opts.keySeedHex,
-    body: buildPylonRouteQueryBody(opts),
-    timeoutMs: opts.timeoutMs ?? 15_000
-  })
+}> => p2pClientRuntime.runPromise(fetchPylonRouteTableEffect(opts))
 
 export const signPylonGossipRecord = (opts: {
   readonly hostBin: string
@@ -360,8 +374,9 @@ export const signPylonGossipRecord = (opts: {
   readonly saltHex?: string | undefined
   readonly prefixHashHex?: string | undefined
   readonly timeoutMs?: number | undefined
-}): Promise<SignedPylonGossipEnvelope> =>
-  new Promise((resolve, reject) => {
+}): Promise<SignedPylonGossipEnvelope> => {
+  let stderr = ""
+  const effect = Effect.callback<SignedPylonGossipEnvelope, P2pClientError>((resume) => {
     const args = [
       "p2p",
       "sign-record",
@@ -390,14 +405,7 @@ export const signPylonGossipRecord = (opts: {
 
     const proc = spawn(opts.hostBin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] })
     let stdout = ""
-    let stderr = ""
     let settled = false
-    const timer = setTimeout(() => {
-      if (settled) return
-      settled = true
-      terminateChildSafely(proc)
-      reject(new Error(`sign-record timed out: ${stderr}`))
-    }, opts.timeoutMs ?? 15_000)
     proc.stdout.on("data", (d: Buffer) => {
       stdout += d.toString("utf8")
     })
@@ -407,15 +415,29 @@ export const signPylonGossipRecord = (opts: {
     proc.once("exit", (code) => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
       if (code !== 0) {
-        reject(new Error(`sign-record exited ${String(code)}: ${stderr}`))
+        resume(Effect.fail(new P2pClientError({ message: `sign-record exited ${String(code)}: ${stderr}` })))
         return
       }
       try {
-        resolve(JSON.parse(stdout.trim()) as SignedPylonGossipEnvelope)
+        resume(Effect.succeed(JSON.parse(stdout.trim()) as SignedPylonGossipEnvelope))
       } catch (err) {
-        reject(new Error(`sign-record invalid JSON (${String(err)}): ${stdout}`))
+        resume(Effect.fail(new P2pClientError({ message: `sign-record invalid JSON (${String(err)}): ${stdout}` })))
       }
     })
-  })
+    return Effect.sync(() => {
+      if (!settled) {
+        settled = true
+        terminateChildSafely(proc)
+      }
+    })
+  }).pipe(
+    Effect.timeoutOption(Duration.millis(opts.timeoutMs ?? 15_000)),
+    Effect.flatMap((opt) =>
+      Option.isSome(opt)
+        ? Effect.succeed(opt.value)
+        : Effect.fail(new P2pClientError({ message: `sign-record timed out: ${stderr}` }))
+    )
+  )
+  return p2pClientRuntime.runPromise(effect)
+}

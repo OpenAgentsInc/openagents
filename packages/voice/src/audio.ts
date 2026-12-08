@@ -1,9 +1,16 @@
-import { Context, Effect, Layer, PubSub, Stream } from "effect"
+import { Context, Effect, Layer, Logger, ManagedRuntime, PubSub, References, Stream } from "effect"
 import { VoiceError } from "./contracts.ts"
 import {
   GEMINI_LIVE_INPUT_SAMPLE_RATE,
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE
 } from "./protocol.ts"
+
+const voiceAudioRuntime = ManagedRuntime.make(
+  Layer.mergeAll(
+    Logger.layer([Logger.withLeveledConsole(Logger.formatSimple)]),
+    Layer.succeed(References.MinimumLogLevel, "Debug")
+  )
+)
 
 const isVoiceAudioDebugEnabled = (): boolean => {
   try {
@@ -20,10 +27,14 @@ const isVoiceAudioDebugEnabled = (): boolean => {
   return false
 }
 
-const recordVoiceAudioNonFatalError = (detail: string, error: unknown): void => {
+export const recordVoiceNonFatalError = (scope: string, detail: string, error: unknown): void => {
   if (!isVoiceAudioDebugEnabled()) return
   const message = error instanceof Error ? error.message : String(error)
-  console.debug(`[voice/audio] non-fatal error (${detail}): ${message}`)
+  voiceAudioRuntime.runSync(Effect.logDebug(`[${scope}] non-fatal error (${detail}): ${message}`))
+}
+
+const recordVoiceAudioNonFatalError = (detail: string, error: unknown): void => {
+  recordVoiceNonFatalError("voice/audio", detail, error)
 }
 
 /**
@@ -176,7 +187,7 @@ export class BrowserAudioInput implements AudioInputAdapter {
     this.targetSampleRate = options?.targetSampleRate ?? GEMINI_LIVE_INPUT_SAMPLE_RATE
     const chunkMs = options?.chunkMs ?? 100
     this.chunkSamples = Math.max(320, Math.round((this.targetSampleRate * chunkMs) / 1000))
-    this.chunkPubSub = Effect.runSync(PubSub.sliding<AudioPcmChunkEvent>(128))
+    this.chunkPubSub = voiceAudioRuntime.runSync(PubSub.sliding<AudioPcmChunkEvent>(128))
   }
 
   /** Effect Stream of captured 16 kHz PCM16 chunks & RMS levels (#14508). */
@@ -259,7 +270,7 @@ export class BrowserAudioInput implements AudioInputAdapter {
         this.pending = []
         this.pendingCount = 0
         const encoded = encodePcm16Base64(merged)
-        PubSub.publishUnsafe(this.chunkPubSub, { pcm16Base64: encoded, rmsLevel: level })
+        voiceAudioRuntime.runSync(PubSub.publish(this.chunkPubSub, { pcm16Base64: encoded, rmsLevel: level }))
         handlers.onChunk(encoded, level)
       }
     }

@@ -1,11 +1,13 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190)
 import { spawn } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
-import fs from "node:fs"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import readline from "node:readline"
+import { Data, Deferred, Duration, Effect, FileSystem, Layer, ManagedRuntime, Option, Path } from "effect"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import { syncPersistenceRuntime } from "../syncPersistenceLayer.ts"
 import { ensureDetachedRunnerDaemonScript } from "./detachedRunnerDaemon.ts"
 import type {
   QuitScope,
@@ -20,8 +22,22 @@ import type {
 import { defaultIsProcessAlive } from "./sessionEventOutbox.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
+class DetachedRunnerClientError extends Data.TaggedError("DetachedRunnerClientError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toRunnerClientError = (err: unknown): DetachedRunnerClientError =>
+  err instanceof DetachedRunnerClientError
+    ? err
+    : new DetachedRunnerClientError({
+        message: err instanceof Error ? err.message : String(err),
+        cause: err
+      })
+
 const STARTUP_TIMEOUT_MS = 10_000
 const RPC_TIMEOUT_MS = 10_000
+const runnerClientRuntime = ManagedRuntime.make(Layer.empty)
 
 interface StoredActiveRunnerRecord {
   readonly descriptor: RunnerDescriptor
@@ -57,28 +73,52 @@ function resolveRunnerNodeExecutable(): string {
       : ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
   for (const dir of [...pathDirs, ...extraDirs]) {
     const candidate = path.join(dir, exeName)
-    try {
-      const st = fs.statSync(candidate)
-      if (st.isFile() && st.size > 0) return candidate
-    } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
+    const st = syncPersistenceRuntime.runSync(
+      Effect.flatMap(FileSystem.FileSystem, (fileSys) => fileSys.stat(candidate)).pipe(
+        Effect.catch((err) => {
+          recordNonFatalError("detachedRunnerClient", err)
+          return Effect.succeed(null)
+        })
+      )
+    )
+    if (st && st.type === "File" && Number(st.size) > 0) return candidate
   }
   return process.execPath
 }
 
 function writeJsonSecure(filePath: string, data: unknown): void {
-  fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
-  const tmp = `${filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`
-  fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 })
-  fs.renameSync(tmp, filePath)
+  syncPersistenceRuntime.runSync(
+    Effect.gen(function* () {
+      const fileSys = yield* FileSystem.FileSystem
+      const p = yield* Path.Path
+      yield* fileSys.makeDirectory(p.dirname(filePath), { recursive: true, mode: 0o700 })
+      const tmp = `${filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`
+      yield* fileSys.writeFileString(tmp, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 })
+      yield* fileSys.rename(tmp, filePath)
+    })
+  )
 }
 
 function readJsonSecure<T>(filePath: string): T | null {
-  try {
-    if (!fs.existsSync(filePath)) return null
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T
-  } catch {
-    return null
-  }
+  return syncPersistenceRuntime.runSync(
+    Effect.gen(function* () {
+      const fileSys = yield* FileSystem.FileSystem
+      if (!(yield* fileSys.exists(filePath).pipe(Effect.orElseSucceed(() => false)))) return null
+      const raw = yield* fileSys.readFileString(filePath, "utf8").pipe(
+        Effect.catch((err) => {
+          recordNonFatalError("detachedRunnerClient", err, "read-json-secure")
+          return Effect.succeed<string | null>(null)
+        })
+      )
+      if (raw === null) return null
+      try {
+        return JSON.parse(raw) as T
+      } catch (err) {
+        recordNonFatalError("detachedRunnerClient", err, "parse-json-secure")
+        return null
+      }
+    })
+  )
 }
 
 export class DetachedAgentRunnerClient {
@@ -92,11 +132,7 @@ export class DetachedAgentRunnerClient {
   private nextInvokeId = 1
   private readonly pendingInvokes = new Map<
     number,
-    {
-      readonly resolve: (value: unknown) => void
-      readonly reject: (err: Error) => void
-      readonly timer: ReturnType<typeof setTimeout>
-    }
+    Deferred.Deferred<unknown, DetachedRunnerClientError>
   >()
 
   constructor(opts: DetachedAgentRunnerClientOptions) {
@@ -104,7 +140,11 @@ export class DetachedAgentRunnerClient {
     this.stateRootDir = path.resolve(
       opts.stateRootDir ?? path.join(os.homedir(), ".openagents", "runner")
     )
-    fs.mkdirSync(this.stateRootDir, { recursive: true, mode: 0o700 })
+    syncPersistenceRuntime.runSync(
+      Effect.flatMap(FileSystem.FileSystem, (fileSys) =>
+        fileSys.makeDirectory(this.stateRootDir, { recursive: true, mode: 0o700 })
+      )
+    )
     this.activeRecordPath = path.join(this.stateRootDir, "active-runner.json")
   }
 
@@ -121,12 +161,14 @@ export class DetachedAgentRunnerClient {
   private async probeHealth(record: StoredActiveRunnerRecord): Promise<RunnerHealthSnapshot | null> {
     if (!defaultIsProcessAlive(record.descriptor.pid)) return null
     try {
-      const resp = await fetch(`http://127.0.0.1:${record.descriptor.httpPort}/v1/health`, {
+      const resp = await defaultApiHttpBoundary.request({
+        method: "GET",
+        url: `http://127.0.0.1:${record.descriptor.httpPort}/v1/health`,
         headers: { Authorization: `Bearer ${record.bearerToken}` },
-        signal: AbortSignal.timeout(2_500)
+        timeoutMs: 2_500
       })
       if (!resp.ok) return null
-      return (await resp.json()) as RunnerHealthSnapshot
+      return resp.json<RunnerHealthSnapshot>()
     } catch {
       return null
     }
@@ -134,14 +176,15 @@ export class DetachedAgentRunnerClient {
 
   private async supersedeRunner(record: StoredActiveRunnerRecord): Promise<void> {
     try {
-      await fetch(`http://127.0.0.1:${record.descriptor.httpPort}/v1/supersede`, {
+      await defaultApiHttpBoundary.request({
         method: "POST",
+        url: `http://127.0.0.1:${record.descriptor.httpPort}/v1/supersede`,
         headers: {
           Authorization: `Bearer ${record.bearerToken}`,
           "Content-Type": "application/json"
         },
-        body: "{}",
-        signal: AbortSignal.timeout(2_500)
+        textBody: "{}",
+        timeoutMs: 2_500
       })
     } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
   }
@@ -205,57 +248,91 @@ export class DetachedAgentRunnerClient {
 
     child.stdin.end(`${JSON.stringify(handshake)}\n`)
 
-    const descriptor = await new Promise<RunnerDescriptor>((resolve, reject) => {
-      let stderrBuf = ""
-      const timer = setTimeout(() => {
-        try {
-          child.kill("SIGKILL")
-        } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
-        reject(new Error(`Detached runner failed to report readiness within ${STARTUP_TIMEOUT_MS}ms: ${stderrBuf}`))
-      }, STARTUP_TIMEOUT_MS)
-
+    let stderrBuf = ""
+    const descriptorEffect = Effect.callback<RunnerDescriptor, DetachedRunnerClientError>((resume) => {
+      let settled = false
       const outRl = readline.createInterface({ input: child.stdout, crlfDelay: Infinity })
-      outRl.on("line", (line) => {
-        if (line.startsWith("RUNNER_READY=")) {
-          clearTimeout(timer)
+      const onLine = (line: string) => {
+        if (settled || !line.startsWith("RUNNER_READY=")) return
+        settled = true
+        outRl.close()
+        child.stdout.destroy()
+        child.stderr.destroy()
+        child.unref()
+        try {
+          resume(Effect.succeed(JSON.parse(line.slice("RUNNER_READY=".length)) as RunnerDescriptor))
+        } catch (err) {
+          resume(Effect.fail(toRunnerClientError(err)))
+        }
+      }
+      const onStderr = (chunk: Buffer) => {
+        stderrBuf += chunk.toString("utf8")
+      }
+      const onError = (err: Error) => {
+        if (settled) return
+        settled = true
+        outRl.close()
+        resume(Effect.fail(toRunnerClientError(err)))
+      }
+      const onExit = (code: number | null, sig: NodeJS.Signals | null) => {
+        if (settled) return
+        settled = true
+        outRl.close()
+        resume(
+          Effect.fail(
+            new DetachedRunnerClientError({
+              message: `Detached runner exited during startup (code=${code}, signal=${sig}): ${stderrBuf}`
+            })
+          )
+        )
+      }
+      outRl.on("line", onLine)
+      child.stderr.on("data", onStderr)
+      child.once("error", onError)
+      child.once("exit", onExit)
+
+      return Effect.sync(() => {
+        if (!settled) {
+          settled = true
           outRl.close()
-          child.stdout.destroy()
-          child.stderr.destroy()
-          child.unref()
+          child.stderr.off("data", onStderr)
+          child.off("error", onError)
+          child.off("exit", onExit)
           try {
-            resolve(JSON.parse(line.slice("RUNNER_READY=".length)) as RunnerDescriptor)
+            child.kill("SIGKILL")
           } catch (err) {
-            reject(err instanceof Error ? err : new Error(String(err)))
+            recordNonFatalError("detachedRunnerClient", err)
           }
         }
       })
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(STARTUP_TIMEOUT_MS)),
+      Effect.flatMap((opt) =>
+        Option.isSome(opt)
+          ? Effect.succeed(opt.value)
+          : Effect.fail(
+              new DetachedRunnerClientError({
+                message: `Detached runner failed to report readiness within ${STARTUP_TIMEOUT_MS}ms: ${stderrBuf}`
+              })
+            )
+      )
+    )
 
-      child.stderr.on("data", (chunk: Buffer) => {
-        stderrBuf += chunk.toString("utf8")
-      })
-
-      child.once("error", (err) => {
-        clearTimeout(timer)
-        reject(err)
-      })
-
-      child.once("exit", (code, sig) => {
-        clearTimeout(timer)
-        reject(new Error(`Detached runner exited during startup (code=${code}, signal=${sig}): ${stderrBuf}`))
-      })
-    })
+    const descriptor = await runnerClientRuntime.runPromise(descriptorEffect)
 
     return { descriptor, bearerToken }
   }
 
-  private async authenticateSocket(socketPath: string, bearerToken: string): Promise<net.Socket> {
-    return new Promise<net.Socket>((resolve, reject) => {
+  private async authenticateSocket(
+    socketPath: string,
+    bearerToken: string
+  ): Promise<{ readonly sock: net.Socket; readonly trailing: string }> {
+    const authEffect = Effect.callback<
+      { readonly sock: net.Socket; readonly trailing: string },
+      DetachedRunnerClientError
+    >((resume) => {
       const sock = net.createConnection(socketPath)
-      const timer = setTimeout(() => {
-        sock.destroy()
-        reject(new Error(`Timed out authenticating runner socket ${socketPath}`))
-      }, 4_000)
-
+      let settled = false
       let authed = false
       let buf = ""
 
@@ -263,52 +340,100 @@ export class DetachedAgentRunnerClient {
         buf += chunk.toString("utf8")
         const lines = buf.split("\n")
         buf = lines.pop() ?? ""
-        for (const raw of lines) {
-          const trimmed = raw.trim()
+        for (let i = 0; i < lines.length; i += 1) {
+          const trimmed = lines[i]!.trim()
           if (!trimmed) continue
-          const msg = JSON.parse(trimmed) as { readonly type?: string }
+          let msg: { readonly type?: string }
+          try {
+            msg = JSON.parse(trimmed) as { readonly type?: string }
+          } catch (err) {
+            if (!settled) {
+              settled = true
+              sock.destroy()
+              resume(Effect.fail(toRunnerClientError(err)))
+            }
+            return
+          }
           if (!authed) {
             if (msg.type === "auth_ok") {
               authed = true
-              clearTimeout(timer)
+              settled = true
+              const remainingLines = lines.slice(i + 1)
+              const trailing =
+                remainingLines.length > 0
+                  ? `${remainingLines.join("\n")}\n${buf}`
+                  : buf
               sock.off("data", onData)
-              resolve(sock)
-              if (buf.length > 0) {
-                sock.unshift(Buffer.from(`${buf}\n`, "utf8"))
-              }
+              sock.off("error", onError)
+              resume(Effect.succeed({ sock, trailing }))
               return
             }
-            clearTimeout(timer)
-            sock.destroy()
-            reject(new Error("Runner socket rejected bearer token"))
+            if (!settled) {
+              settled = true
+              sock.destroy()
+              resume(
+                Effect.fail(
+                  new DetachedRunnerClientError({ message: "Runner socket rejected bearer token" })
+                )
+              )
+            }
             return
           }
         }
       }
 
-      sock.on("data", onData)
-      sock.once("error", (err) => {
-        clearTimeout(timer)
-        reject(err)
-      })
-      sock.once("connect", () => {
+      const onError = (err: Error) => {
+        if (settled) return
+        settled = true
+        resume(Effect.fail(toRunnerClientError(err)))
+      }
+
+      const onConnect = () => {
         sock.write(`${JSON.stringify({ type: "auth", bearerToken })}\n`)
+      }
+
+      sock.on("data", onData)
+      sock.once("error", onError)
+      sock.once("connect", onConnect)
+
+      return Effect.sync(() => {
+        if (!settled) {
+          settled = true
+          sock.off("data", onData)
+          sock.off("error", onError)
+          sock.off("connect", onConnect)
+          sock.destroy()
+        }
       })
-    })
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(4_000)),
+      Effect.flatMap((opt) =>
+        Option.isSome(opt)
+          ? Effect.succeed(opt.value)
+          : Effect.fail(
+              new DetachedRunnerClientError({
+                message: `Timed out authenticating runner socket ${socketPath}`
+              })
+            )
+      )
+    )
+
+    return runnerClientRuntime.runPromise(authEffect)
   }
 
   private async openSockets(record: StoredActiveRunnerRecord): Promise<void> {
     this.closeLocalSockets()
-    const [rSock, fSock] = await Promise.all([
+    const [rAuth, fAuth] = await Promise.all([
       this.authenticateSocket(record.descriptor.runnerSocketPath, record.bearerToken),
       this.authenticateSocket(record.descriptor.frontendSocketPath, record.bearerToken)
     ])
+    const rSock = rAuth.sock
+    const fSock = fAuth.sock
     this.runnerSocket = rSock
     this.frontendSocket = fSock
 
-    let rBuf = ""
-    rSock.on("data", (chunk: Buffer) => {
-      rBuf += chunk.toString("utf8")
+    let rBuf = rAuth.trailing
+    const drainRunnerBuf = () => {
       const lines = rBuf.split("\n")
       rBuf = lines.pop() ?? ""
       for (const line of lines) {
@@ -326,27 +451,39 @@ export class DetachedAgentRunnerClient {
             const pending = this.pendingInvokes.get(msg.id)
             if (pending) {
               this.pendingInvokes.delete(msg.id)
-              clearTimeout(pending.timer)
-              if (msg.ok) pending.resolve(msg.result)
-              else pending.reject(new Error(msg.error ?? "Runner RPC failed"))
+              if (msg.ok) {
+                runnerClientRuntime.runSync(Deferred.succeed(pending, msg.result))
+              } else {
+                runnerClientRuntime.runSync(
+                  Deferred.fail(
+                    pending,
+                    new DetachedRunnerClientError({ message: msg.error ?? "Runner RPC failed" })
+                  )
+                )
+              }
             }
           }
         } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
       }
+    }
+    rSock.on("data", (chunk: Buffer) => {
+      rBuf += chunk.toString("utf8")
+      drainRunnerBuf()
     })
+    if (rBuf.length > 0) drainRunnerBuf()
 
     rSock.on("close", () => {
       for (const [, p] of this.pendingInvokes) {
-        clearTimeout(p.timer)
-        p.reject(new Error("Runner socket closed"))
+        runnerClientRuntime.runSync(
+          Deferred.fail(p, new DetachedRunnerClientError({ message: "Runner socket closed" }))
+        )
       }
       this.pendingInvokes.clear()
       if (this.runnerSocket === rSock) this.runnerSocket = null
     })
 
-    let fBuf = ""
-    fSock.on("data", (chunk: Buffer) => {
-      fBuf += chunk.toString("utf8")
+    let fBuf = fAuth.trailing
+    const drainFrontendBuf = () => {
       const lines = fBuf.split("\n")
       fBuf = lines.pop() ?? ""
       for (const line of lines) {
@@ -365,7 +502,12 @@ export class DetachedAgentRunnerClient {
           }
         } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
       }
+    }
+    fSock.on("data", (chunk: Buffer) => {
+      fBuf += chunk.toString("utf8")
+      drainFrontendBuf()
     })
+    if (fBuf.length > 0) drainFrontendBuf()
 
     fSock.on("close", () => {
       if (this.frontendSocket === fSock) this.frontendSocket = null
@@ -390,18 +532,28 @@ export class DetachedAgentRunnerClient {
       throw new Error("Runner socket is not connected")
     }
     const id = this.nextInvokeId++
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pendingInvokes.delete(id)
-        reject(new Error(`Runner command ${cmd} timed out after ${RPC_TIMEOUT_MS}ms`))
-      }, RPC_TIMEOUT_MS)
-      this.pendingInvokes.set(id, {
-        resolve: (val) => resolve(val as T),
-        reject,
-        timer
-      })
+    const invokeEffect = Effect.gen({ self: this }, function* () {
+      const deferred = yield* Deferred.make<unknown, DetachedRunnerClientError>()
+      this.pendingInvokes.set(id, deferred)
       sock.write(`${JSON.stringify({ type: "invoke", id, cmd, args })}\n`)
+      const awaited = yield* Deferred.await(deferred).pipe(
+        Effect.timeoutOption(Duration.millis(RPC_TIMEOUT_MS)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            this.pendingInvokes.delete(id)
+          })
+        )
+      )
+      if (Option.isNone(awaited)) {
+        return yield* Effect.fail(
+          new DetachedRunnerClientError({
+            message: `Runner command ${cmd} timed out after ${RPC_TIMEOUT_MS}ms`
+          })
+        )
+      }
+      return awaited.value as T
     })
+    return runnerClientRuntime.runPromise(invokeEffect)
   }
 
   async getHealth(): Promise<RunnerHealthSnapshot> {
@@ -470,14 +622,15 @@ export class DetachedAgentRunnerClient {
     this.closeLocalSockets()
     if (!record) return
     try {
-      await fetch(`http://127.0.0.1:${record.descriptor.httpPort}/v1/shutdown`, {
+      await defaultApiHttpBoundary.request({
         method: "POST",
+        url: `http://127.0.0.1:${record.descriptor.httpPort}/v1/shutdown`,
         headers: {
           Authorization: `Bearer ${record.bearerToken}`,
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({ scope: opts.scope }),
-        signal: AbortSignal.timeout(3_000)
+        jsonBody: { scope: opts.scope },
+        timeoutMs: 3_000
       })
     } catch {
       if (opts.scope === "quit" && defaultIsProcessAlive(record.descriptor.pid)) {
@@ -488,9 +641,16 @@ export class DetachedAgentRunnerClient {
     }
     if (opts.scope === "quit") {
       this.activeRecord = null
-      try {
-        fs.rmSync(this.activeRecordPath, { force: true })
-      } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
+      syncPersistenceRuntime.runSync(
+        Effect.flatMap(FileSystem.FileSystem, (fileSys) =>
+          fileSys.remove(this.activeRecordPath, { force: true })
+        ).pipe(
+          Effect.catch((err) => {
+            recordNonFatalError("detachedRunnerClient", err)
+            return Effect.void
+          })
+        )
+      )
     } else {
       this.activeRecord = null
     }

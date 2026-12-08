@@ -8,6 +8,14 @@
  * are cleanly normalized into structured OpenAI `tool_calls` with JSON-Schema-aware argument typing.
  */
 
+import { Option, Schema } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+
+const UnknownJsonSchema = Schema.fromJsonString(Schema.Unknown)
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
+const decodeUnknownJsonOption = Schema.decodeUnknownOption(UnknownJsonSchema)
+const decodeJsonRecordOption = Schema.decodeUnknownOption(JsonRecordSchema)
+
 export type Qwen4ParamPrimitiveType =
   | "string"
   | "number"
@@ -120,11 +128,8 @@ export const coerceQwen4XmlParameterValue = (
     return unframed
   }
   if (expectedType === "object" || expectedType === "array") {
-    try {
-      return JSON.parse(trimmed) as unknown
-    } catch {
-      return unframed
-    }
+    const parsed = decodeUnknownJsonOption(trimmed)
+    return Option.isSome(parsed) ? parsed.value : unframed
   }
 
   // Schema-free fallback coercion:
@@ -141,11 +146,8 @@ export const coerceQwen4XmlParameterValue = (
     (trimmed.startsWith("{") && trimmed.endsWith("}")) ||
     (trimmed.startsWith("[") && trimmed.endsWith("]"))
   ) {
-    try {
-      return JSON.parse(trimmed) as unknown
-    } catch {
-      return unframed
-    }
+    const parsed = decodeUnknownJsonOption(trimmed)
+    return Option.isSome(parsed) ? parsed.value : unframed
   }
   return unframed
 }
@@ -181,24 +183,20 @@ const parseSingleToolCallInner = (
 
   const trimmed = inner.trim()
   if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-    try {
-      const parsed = JSON.parse(trimmed) as unknown
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        const rec = parsed as Record<string, unknown>
-        const fnName = typeof rec["name"] === "string" ? rec["name"].trim() : ""
-        if (fnName.length > 0) {
-          const rawArgs = rec["arguments"] ?? rec["parameters"] ?? {}
-          const argumentsJson =
-            typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {})
-          return {
-            id,
-            name: fnName,
-            argumentsJson
-          }
+    const parsedOpt = decodeJsonRecordOption(trimmed)
+    if (Option.isSome(parsedOpt)) {
+      const rec = parsedOpt.value
+      const fnName = typeof rec["name"] === "string" ? rec["name"].trim() : ""
+      if (fnName.length > 0) {
+        const rawArgs = rec["arguments"] ?? rec["parameters"] ?? {}
+        const argumentsJson =
+          typeof rawArgs === "string" ? rawArgs : JSON.stringify(rawArgs ?? {})
+        return {
+          id,
+          name: fnName,
+          argumentsJson
         }
       }
-    } catch {
-      // Not valid JSON tool_call payload.
     }
   }
 
@@ -361,35 +359,32 @@ export const parsePsionicQwen4SseStatusLine = (line: string): PsionicQwen4SseSta
   if (!line.startsWith(OA_STATUS_COMMENT_PREFIX)) return null
   const jsonPart = line.slice(OA_STATUS_COMMENT_PREFIX.length).trim()
   if (!jsonPart.startsWith("{")) return null
-  try {
-    const raw = JSON.parse(jsonPart) as unknown
-    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-    const rec = raw as Record<string, unknown>
-    const phase = typeof rec["phase"] === "string" ? rec["phase"].trim() : ""
-    if (phase.length === 0) return null
-    const detail = typeof rec["detail"] === "string" && rec["detail"].trim().length > 0
+  const parsedOpt = decodeJsonRecordOption(jsonPart)
+  if (Option.isNone(parsedOpt)) return null
+  const rec = parsedOpt.value
+  const phase = typeof rec["phase"] === "string" ? rec["phase"].trim() : ""
+  if (phase.length === 0) return null
+  const detail =
+    typeof rec["detail"] === "string" && rec["detail"].trim().length > 0
       ? rec["detail"].trim()
       : undefined
-    const asPosNum = (key: string): number | undefined => {
-      const v = rec[key]
-      return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined
-    }
-    const promptTokens = asPosNum("prompt_tokens")
-    const cachedTokens = asPosNum("cached_tokens")
-    const prefillDone = asPosNum("prefill_done")
-    const prefillTotal = asPosNum("prefill_total")
-    const prefillTps = asPosNum("prefill_tps")
-    return {
-      phase,
-      ...(detail !== undefined ? { detail } : {}),
-      ...(promptTokens !== undefined ? { promptTokens } : {}),
-      ...(cachedTokens !== undefined ? { cachedTokens } : {}),
-      ...(prefillDone !== undefined ? { prefillDone } : {}),
-      ...(prefillTotal !== undefined ? { prefillTotal } : {}),
-      ...(prefillTps !== undefined ? { prefillTps } : {})
-    }
-  } catch {
-    return null
+  const asPosNum = (key: string): number | undefined => {
+    const v = rec[key]
+    return typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined
+  }
+  const promptTokens = asPosNum("prompt_tokens")
+  const cachedTokens = asPosNum("cached_tokens")
+  const prefillDone = asPosNum("prefill_done")
+  const prefillTotal = asPosNum("prefill_total")
+  const prefillTps = asPosNum("prefill_tps")
+  return {
+    phase,
+    ...(detail !== undefined ? { detail } : {}),
+    ...(promptTokens !== undefined ? { promptTokens } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(prefillDone !== undefined ? { prefillDone } : {}),
+    ...(prefillTotal !== undefined ? { prefillTotal } : {}),
+    ...(prefillTps !== undefined ? { prefillTps } : {})
   }
 }
 
@@ -429,19 +424,15 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
           jsonBuf += decoder.decode()
           if (jsonBuf.length > 0) {
             let outText = jsonBuf
-            try {
-              const parsed = JSON.parse(jsonBuf) as unknown
-              if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-                const normalized = normalizePsionicQwen4ChatCompletionPayload(
-                  parsed as Record<string, unknown>,
-                  toolParamTypes
-                )
-                if (normalized.mutated) {
-                  outText = JSON.stringify(normalized.payload)
-                }
+            const parsedOpt = decodeJsonRecordOption(jsonBuf)
+            if (Option.isSome(parsedOpt)) {
+              const normalized = normalizePsionicQwen4ChatCompletionPayload(
+                parsedOpt.value,
+                toolParamTypes
+              )
+              if (normalized.mutated) {
+                outText = JSON.stringify(normalized.payload)
               }
-            } catch {
-              // Forward non-JSON body unchanged.
             }
             controller.enqueue(encoder.encode(outText))
           }
@@ -565,8 +556,8 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
         if (parsedStatus !== null && opts?.onStatus) {
           try {
             opts.onStatus(parsedStatus)
-          } catch {
-            // Never let UI status callback interrupt SSE stream parsing.
+          } catch (err) {
+            recordNonFatalError("qwen4XmlToolCalls", err, "onStatus-callback")
           }
         }
         continue
@@ -651,16 +642,11 @@ export const wrapPsionicQwen4ResponseForToolCalls = (
       return `${prefixOut}data: [DONE]\n\n`
     }
 
-    let parsed: Record<string, unknown>
-    try {
-      const rawJson = JSON.parse(dataPayload) as unknown
-      if (typeof rawJson !== "object" || rawJson === null || Array.isArray(rawJson)) {
-        return `${rawBlock}\n\n`
-      }
-      parsed = rawJson as Record<string, unknown>
-    } catch {
+    const parsedOpt = decodeJsonRecordOption(dataPayload)
+    if (Option.isNone(parsedOpt)) {
       return `${rawBlock}\n\n`
     }
+    const parsed: Record<string, unknown> = parsedOpt.value
 
     if (typeof parsed["id"] === "string" && parsed["id"].length > 0) {
       lastChunkId = parsed["id"]

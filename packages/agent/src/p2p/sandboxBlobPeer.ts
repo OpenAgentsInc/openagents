@@ -1,7 +1,15 @@
 // Firm reason: 6 (Approved packages/agent TypeScript module — compiled Coax sandbox P2P blob peer driver, #14443 Wave P3)
 import { spawn, type ChildProcess } from "node:child_process"
-import fs from "node:fs"
+import { Data, Deferred, Duration, Effect, FileSystem, ManagedRuntime, Option } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import type { P2pEndpointAddr } from "@openagentsinc/shared/p2p-endpoint.ts"
+
+class SandboxBlobPeerError extends Data.TaggedError("SandboxBlobPeerError")<{
+  readonly message: string
+}> {}
+
+const blobPeerRuntime = ManagedRuntime.make(NodePersistenceLayer)
 
 export interface SandboxBlobReceipt {
   readonly ok: boolean
@@ -23,21 +31,36 @@ export interface RunningReceiverHandle {
   readonly kill: () => void
 }
 
-const waitForJsonFile = async <T>(filePath: string, timeoutMs = 10_000): Promise<T> => {
-  const dl = Date.now() + timeoutMs
-  while (Date.now() < dl) {
-    try {
-      const raw = fs.readFileSync(filePath, "utf8").trim()
-      if (raw.startsWith("{") && raw.endsWith("}")) {
-        return JSON.parse(raw) as T
+const waitForJsonFileEffect = <T>(
+  filePath: string,
+  timeoutMs = 10_000
+): Effect.Effect<T, SandboxBlobPeerError, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fileSys = yield* FileSystem.FileSystem
+    const poll = Effect.gen(function* () {
+      while (true) {
+        const rawOpt = yield* fileSys.readFileString(filePath, "utf8").pipe(Effect.option)
+        if (Option.isSome(rawOpt)) {
+          const raw = rawOpt.value.trim()
+          if (raw.startsWith("{") && raw.endsWith("}")) {
+            try {
+              return JSON.parse(raw) as T
+            } catch (err) {
+              recordNonFatalError("p2p/sandboxBlobPeer", err, `parse-addr-retry:${filePath}`)
+            }
+          }
+        }
+        yield* Effect.sleep(Duration.millis(30))
       }
-    } catch {
-      // retry
+    })
+    const result = yield* poll.pipe(Effect.timeoutOption(Duration.millis(timeoutMs)))
+    if (Option.isNone(result)) {
+      return yield* Effect.fail(
+        new SandboxBlobPeerError({ message: `Timed out waiting for EndpointAddr JSON file ${filePath}` })
+      )
     }
-    await new Promise((r) => setTimeout(r, 30))
-  }
-  throw new Error(`Timed out waiting for EndpointAddr JSON file ${filePath}`)
-}
+    return result.value
+  })
 
 const parseReceipt = (stdout: string): SandboxBlobReceipt | null => {
   const lines = stdout
@@ -96,27 +119,37 @@ export const startSandboxBlobReceiver = async (opts: {
   proc.stderr.on("data", (d: Buffer) => {
     stderr += d.toString("utf8")
   })
-  const exitPromise = new Promise<{
-    readonly exitCode: number | null
-    readonly stdout: string
-    readonly stderr: string
-    readonly receipt: SandboxBlobReceipt | null
-  }>((resolve) => {
-    proc.once("exit", (code) => {
-      resolve({ exitCode: code, stdout, stderr, receipt: parseReceipt(stdout) })
-    })
+  const exitDeferred = blobPeerRuntime.runSync(
+    Deferred.make<{
+      readonly exitCode: number | null
+      readonly stdout: string
+      readonly stderr: string
+      readonly receipt: SandboxBlobReceipt | null
+    }>()
+  )
+  proc.once("exit", (code) => {
+    blobPeerRuntime.runSync(
+      Deferred.succeed(exitDeferred, {
+        exitCode: code,
+        stdout,
+        stderr,
+        receipt: parseReceipt(stdout)
+      })
+    )
   })
 
-  const addr = await waitForJsonFile<P2pEndpointAddr>(opts.addrFile, 8_000)
+  const addr = await blobPeerRuntime.runPromise(
+    waitForJsonFileEffect<P2pEndpointAddr>(opts.addrFile, 8_000)
+  )
   return {
     proc,
     addr,
-    waitDone: () => exitPromise,
+    waitDone: () => blobPeerRuntime.runPromise(Deferred.await(exitDeferred)),
     kill: () => {
       try {
         proc.kill("SIGKILL")
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("p2p/sandboxBlobPeer", err, "kill-receiver")
       }
     }
   }
@@ -170,18 +203,38 @@ export const runSandboxBlobSender = async (opts: {
   }
   if (opts.testBypassSenderGate) args.push("--test-bypass-sender-gate")
 
-  return await new Promise((resolve) => {
-    const proc = spawn(opts.hostBin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] })
-    let stdout = ""
-    let stderr = ""
-    proc.stdout.on("data", (d: Buffer) => {
-      stdout += d.toString("utf8")
+  return blobPeerRuntime.runPromise(
+    Effect.callback<{
+      readonly exitCode: number | null
+      readonly stdout: string
+      readonly stderr: string
+      readonly receipt: SandboxBlobReceipt | null
+    }>((resume) => {
+      const proc = spawn(opts.hostBin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] })
+      let stdout = ""
+      let stderr = ""
+      let settled = false
+      proc.stdout.on("data", (d: Buffer) => {
+        stdout += d.toString("utf8")
+      })
+      proc.stderr.on("data", (d: Buffer) => {
+        stderr += d.toString("utf8")
+      })
+      proc.once("exit", (code) => {
+        if (settled) return
+        settled = true
+        resume(Effect.succeed({ exitCode: code, stdout, stderr, receipt: parseReceipt(stdout) }))
+      })
+      return Effect.sync(() => {
+        if (!settled) {
+          settled = true
+          try {
+            proc.kill("SIGKILL")
+          } catch (err) {
+            recordNonFatalError("p2p/sandboxBlobPeer", err, "interrupt-sender")
+          }
+        }
+      })
     })
-    proc.stderr.on("data", (d: Buffer) => {
-      stderr += d.toString("utf8")
-    })
-    proc.once("exit", (code) => {
-      resolve({ exitCode: code, stdout, stderr, receipt: parseReceipt(stdout) })
-    })
-  })
+  )
 }

@@ -1,3 +1,4 @@
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { evaluateGoalContinuation } from "@openagentsinc/shared/goal-verification.ts"
 import { Plugin } from "@opencode/plugin/effect"
 import { Effect } from "effect"
@@ -58,7 +59,7 @@ export const registerHarnessCompactionAndIdleHooks = (
         yield* ctx.session.hook(
           "compaction",
           (event) =>
-            Effect.sync(() => {
+            Effect.gen(function* () {
               if (!cfg.compactPreserve && !cfg.memTrace && !cfg.postCompactRestore) return
               const st = getSessionState(event.sessionID)
               const active = resolveSessionProviderAndContext(
@@ -84,7 +85,7 @@ export const registerHarnessCompactionAndIdleHooks = (
                 })
               if (cooldownGuarded) {
                 diag.compactionCooldownGuards += 1
-                console.warn(
+                yield* Effect.logWarning(
                   `[oa-harness] rapid re-compaction cooldown guard (${turnsSinceLast} turns since previous compaction, est=${st.lastEstimatedPromptTokens}/${active.contextTokens} tok); dropping retained tail and shrinking summary`
                 )
               }
@@ -198,8 +199,8 @@ export const registerHarnessCompactionAndIdleHooks = (
               }
               try {
                 options.onCompactionCompleted?.(event.sessionID)
-              } catch {
-                // Ignore listener errors.
+              } catch (err) {
+                recordNonFatalError("compactionAndIdleHooks", err, "onCompactionCompleted")
               }
             }),
           providerHookFilter
@@ -404,8 +405,8 @@ export const registerHarnessCompactionAndIdleHooks = (
                     }
                   }
                 }
-              } catch {
-                // Transcript mirror / FTS5 indexing errors must never disrupt session idle completion.
+              } catch (err) {
+                recordNonFatalError("compactionAndIdleHooks", err, "idle-transcript-mirror-index")
               }
             }
           })

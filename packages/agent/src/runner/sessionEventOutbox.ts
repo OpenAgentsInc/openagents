@@ -1,7 +1,9 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190)
 import { randomUUID } from "node:crypto"
-import fs from "node:fs"
 import path from "node:path"
+import { Effect, FileSystem, Path, PlatformError } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { syncPersistenceRuntime } from "../syncPersistenceLayer.ts"
 import type { RunnerOutboxEvent, RunnerPendingRequest } from "./runnerTypes.ts"
 
 const MAX_HANDLED_IDS_PER_SESSION = 512
@@ -33,21 +35,48 @@ interface OutboxAckFile {
   ackedSeq: number
 }
 
+const writeJsonAtomicOutboxEffect = (
+  filePath: string,
+  value: unknown
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fileSys = yield* FileSystem.FileSystem
+    const p = yield* Path.Path
+    const dir = p.dirname(filePath)
+    yield* fileSys.makeDirectory(dir, { recursive: true, mode: 0o700 })
+    const tmp = `${filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`
+    yield* fileSys.writeFileString(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
+    yield* fileSys.rename(tmp, filePath)
+  })
+
+const readJsonSafeOutboxEffect = <T>(
+  filePath: string
+): Effect.Effect<T | null, never, FileSystem.FileSystem> =>
+  Effect.gen(function* () {
+    const fileSys = yield* FileSystem.FileSystem
+    const exists = yield* fileSys.exists(filePath).pipe(Effect.orElseSucceed(() => false))
+    if (!exists) return null
+    const raw = yield* fileSys.readFileString(filePath, "utf8").pipe(
+      Effect.catch((err) => {
+        recordNonFatalError("sessionEventOutbox", err, `read:${filePath}`)
+        return Effect.succeed<string | null>(null)
+      })
+    )
+    if (raw === null) return null
+    try {
+      return JSON.parse(raw) as T
+    } catch (err) {
+      recordNonFatalError("sessionEventOutbox", err, `parse:${filePath}`)
+      return null
+    }
+  })
+
 function writeJsonAtomic(filePath: string, value: unknown): void {
-  const dir = path.dirname(filePath)
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const tmp = `${filePath}.tmp-${process.pid}-${randomUUID().slice(0, 8)}`
-  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 })
-  fs.renameSync(tmp, filePath)
+  syncPersistenceRuntime.runSync(writeJsonAtomicOutboxEffect(filePath, value))
 }
 
 function readJsonSafe<T>(filePath: string): T | null {
-  try {
-    if (!fs.existsSync(filePath)) return null
-    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T
-  } catch {
-    return null
-  }
+  return syncPersistenceRuntime.runSync(readJsonSafeOutboxEffect<T>(filePath))
 }
 
 export class SessionEventOutbox {
@@ -71,7 +100,11 @@ export class SessionEventOutbox {
     this.outboxRoot = path.resolve(opts.outboxRoot)
     this.runnerId = opts.runnerId
     this.runnerDir = path.join(this.outboxRoot, opts.runnerId)
-    fs.mkdirSync(this.runnerDir, { recursive: true, mode: 0o700 })
+    syncPersistenceRuntime.runSync(
+      Effect.flatMap(FileSystem.FileSystem, (fileSys) =>
+        fileSys.makeDirectory(this.runnerDir, { recursive: true, mode: 0o700 })
+      )
+    )
     this.eventsPath = path.join(this.runnerDir, "events.ndjson")
     this.ackPath = path.join(this.runnerDir, "acked.json")
     this.metaPath = path.join(this.runnerDir, "meta.json")
@@ -108,20 +141,59 @@ export class SessionEventOutbox {
     } satisfies OutboxMetaFile)
   }
 
-  private readAllEventsFromDisk(): Array<RunnerOutboxEvent> {
-    if (!fs.existsSync(this.eventsPath)) return []
-    const raw = fs.readFileSync(this.eventsPath, "utf8")
-    const out: Array<RunnerOutboxEvent> = []
-    for (const line of raw.split("\n")) {
-      const trimmed = line.trim()
-      if (!trimmed) continue
-      try {
-        out.push(JSON.parse(trimmed) as RunnerOutboxEvent)
-      } catch {
-        // skip truncated trailing line if crashed mid-write
+  readAllEventsFromDiskEffect(): Effect.Effect<
+    Array<RunnerOutboxEvent>,
+    PlatformError.PlatformError,
+    FileSystem.FileSystem
+  > {
+    return Effect.gen({ self: this }, function* () {
+      const fileSys = yield* FileSystem.FileSystem
+      const exists = yield* fileSys.exists(this.eventsPath).pipe(Effect.orElseSucceed(() => false))
+      if (!exists) return []
+      const raw = yield* fileSys.readFileString(this.eventsPath, "utf8")
+      const out: Array<RunnerOutboxEvent> = []
+      for (const line of raw.split("\n")) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        try {
+          out.push(JSON.parse(trimmed) as RunnerOutboxEvent)
+        } catch (err) {
+          // skip truncated trailing line if crashed mid-write
+          recordNonFatalError("sessionEventOutbox", err, "parse-event-line")
+        }
       }
-    }
-    return out
+      return out
+    })
+  }
+
+  private readAllEventsFromDisk(): Array<RunnerOutboxEvent> {
+    return syncPersistenceRuntime.runSync(this.readAllEventsFromDiskEffect())
+  }
+
+  appendEventEffect(input: {
+    readonly sessionId: string
+    readonly kind: string
+    readonly payload: Readonly<Record<string, unknown>>
+    readonly eventId?: string | undefined
+    readonly timestampMs?: number | undefined
+  }): Effect.Effect<RunnerOutboxEvent, PlatformError.PlatformError, FileSystem.FileSystem> {
+    return Effect.gen({ self: this }, function* () {
+      const fileSys = yield* FileSystem.FileSystem
+      const ev: RunnerOutboxEvent = {
+        seq: this.nextSeq++,
+        eventId: input.eventId ?? randomUUID(),
+        runnerId: this.runnerId,
+        sessionId: input.sessionId,
+        timestampMs: input.timestampMs ?? Date.now(),
+        kind: input.kind,
+        payload: input.payload
+      }
+      yield* fileSys.writeFileString(this.eventsPath, `${JSON.stringify(ev)}\n`, {
+        flag: "a",
+        mode: 0o600
+      })
+      return ev
+    })
   }
 
   appendEvent(input: {
@@ -131,17 +203,7 @@ export class SessionEventOutbox {
     readonly eventId?: string | undefined
     readonly timestampMs?: number | undefined
   }): RunnerOutboxEvent {
-    const ev: RunnerOutboxEvent = {
-      seq: this.nextSeq++,
-      eventId: input.eventId ?? randomUUID(),
-      runnerId: this.runnerId,
-      sessionId: input.sessionId,
-      timestampMs: input.timestampMs ?? Date.now(),
-      kind: input.kind,
-      payload: input.payload
-    }
-    fs.appendFileSync(this.eventsPath, `${JSON.stringify(ev)}\n`, { mode: 0o600 })
-    return ev
+    return syncPersistenceRuntime.runSync(this.appendEventEffect(input))
   }
 
   ackUpToSeq(seq: number): void {
@@ -193,6 +255,53 @@ export class SessionEventOutbox {
 }
 
 /**
+ * Effectful `FileSystem` + `Path` version of `denyStaleToolApprovalsOnRecovery` (#14580).
+ */
+export function denyStaleToolApprovalsOnRecoveryEffect(opts: {
+  readonly outboxRoot: string
+  readonly ownRunnerId: string
+  readonly targetOutbox: SessionEventOutbox
+  readonly isPidAlive?: ((pid: number) => boolean) | undefined
+}): Effect.Effect<number, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function* () {
+    const fileSys = yield* FileSystem.FileSystem
+    const p = yield* Path.Path
+    const isAlive = opts.isPidAlive ?? defaultIsProcessAlive
+    if (!(yield* fileSys.exists(opts.outboxRoot).pipe(Effect.orElseSucceed(() => false)))) {
+      return 0
+    }
+    const entries = yield* fileSys.readDirectory(opts.outboxRoot)
+    let deniedCount = 0
+    for (const name of entries) {
+      if (name === opts.ownRunnerId) continue
+      const dir = p.join(opts.outboxRoot, name)
+      const info = yield* fileSys.stat(dir).pipe(Effect.orElseSucceed(() => null))
+      if (!info || info.type !== "Directory") continue
+      const meta = yield* readJsonSafeOutboxEffect<OutboxMetaFile>(p.join(dir, "meta.json"))
+      if (!meta || isAlive(meta.pid)) continue
+      const pendingPath = p.join(dir, "pending-requests.json")
+      const pending = yield* readJsonSafeOutboxEffect<ReadonlyArray<RunnerPendingRequest>>(pendingPath)
+      if (!Array.isArray(pending) || pending.length === 0) continue
+      for (const req of pending) {
+        yield* opts.targetOutbox.appendEventEffect({
+          sessionId: req.sessionId,
+          kind: "stale_request_denied",
+          payload: {
+            requestId: req.requestId,
+            requestKind: req.kind,
+            decision: "deny",
+            reason: "runner_exited_before_response"
+          }
+        })
+        deniedCount += 1
+      }
+      yield* writeJsonAtomicOutboxEffect(pendingPath, [])
+    }
+    return deniedCount
+  })
+}
+
+/**
  * Auto-denies any pending pre-crash tool approvals or questions left behind by exited
  * runners so reconnecting UI sessions never block on orphaned prompts.
  */
@@ -202,33 +311,84 @@ export function denyStaleToolApprovalsOnRecovery(opts: {
   readonly targetOutbox: SessionEventOutbox
   readonly isPidAlive?: ((pid: number) => boolean) | undefined
 }): number {
-  const isAlive = opts.isPidAlive ?? defaultIsProcessAlive
-  if (!fs.existsSync(opts.outboxRoot)) return 0
-  let deniedCount = 0
-  for (const entry of fs.readdirSync(opts.outboxRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name === opts.ownRunnerId) continue
-    const dir = path.join(opts.outboxRoot, entry.name)
-    const meta = readJsonSafe<OutboxMetaFile>(path.join(dir, "meta.json"))
-    if (!meta || isAlive(meta.pid)) continue
-    const pendingPath = path.join(dir, "pending-requests.json")
-    const pending = readJsonSafe<ReadonlyArray<RunnerPendingRequest>>(pendingPath)
-    if (!Array.isArray(pending) || pending.length === 0) continue
-    for (const req of pending) {
-      opts.targetOutbox.appendEvent({
-        sessionId: req.sessionId,
-        kind: "stale_request_denied",
-        payload: {
-          requestId: req.requestId,
-          requestKind: req.kind,
-          decision: "deny",
-          reason: "runner_exited_before_response"
-        }
-      })
-      deniedCount += 1
+  return syncPersistenceRuntime.runSync(denyStaleToolApprovalsOnRecoveryEffect(opts))
+}
+
+/**
+ * Effectful `FileSystem` + `Path` version of `mergeAdoptedOutboxes` (#14580).
+ */
+export function mergeAdoptedOutboxesEffect(opts: {
+  readonly outboxRoot: string
+  readonly ownRunnerId: string
+  readonly targetOutbox: SessionEventOutbox
+  readonly isPidAlive?: ((pid: number) => boolean) | undefined
+}): Effect.Effect<Array<RunnerOutboxEvent>, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+  return Effect.gen(function* () {
+    const fileSys = yield* FileSystem.FileSystem
+    const p = yield* Path.Path
+    const isAlive = opts.isPidAlive ?? defaultIsProcessAlive
+    if (!(yield* fileSys.exists(opts.outboxRoot).pipe(Effect.orElseSucceed(() => false)))) {
+      return []
     }
-    writeJsonAtomic(pendingPath, [])
-  }
-  return deniedCount
+    const candidates: Array<{
+      readonly dir: string
+      readonly metaPath: string
+      readonly meta: OutboxMetaFile
+      readonly events: Array<RunnerOutboxEvent>
+    }> = []
+
+    const entries = yield* fileSys.readDirectory(opts.outboxRoot)
+    for (const name of entries) {
+      if (name === opts.ownRunnerId) continue
+      const dir = p.join(opts.outboxRoot, name)
+      const info = yield* fileSys.stat(dir).pipe(Effect.orElseSucceed(() => null))
+      if (!info || info.type !== "Directory") continue
+      const metaPath = p.join(dir, "meta.json")
+      const meta = yield* readJsonSafeOutboxEffect<OutboxMetaFile>(metaPath)
+      if (!meta || meta.adoptedByRunnerId) continue
+      if (isAlive(meta.pid) && !meta.drainedAtMs) continue
+
+      const ack =
+        (yield* readJsonSafeOutboxEffect<OutboxAckFile>(p.join(dir, "acked.json")))?.ackedSeq ?? 0
+      const eventsPath = p.join(dir, "events.ndjson")
+      const unacked: Array<RunnerOutboxEvent> = []
+      if (yield* fileSys.exists(eventsPath).pipe(Effect.orElseSucceed(() => false))) {
+        const raw = yield* fileSys.readFileString(eventsPath, "utf8")
+        for (const line of raw.split("\n")) {
+          const trimmed = line.trim()
+          if (!trimmed) continue
+          try {
+            const parsed = JSON.parse(trimmed) as RunnerOutboxEvent
+            if (parsed.seq > ack) unacked.push(parsed)
+          } catch (err) {
+            recordNonFatalError("sessionEventOutbox", err, "parse-adopted-event-line")
+          }
+        }
+      }
+      candidates.push({ dir, metaPath, meta, events: unacked })
+    }
+
+    candidates.sort((a, b) => a.meta.createdAtMs - b.meta.createdAtMs)
+    const adopted: Array<RunnerOutboxEvent> = []
+    for (const item of candidates) {
+      for (const ev of item.events) {
+        const appended = yield* opts.targetOutbox.appendEventEffect({
+          sessionId: ev.sessionId,
+          kind: ev.kind,
+          payload: ev.payload,
+          eventId: ev.eventId,
+          timestampMs: ev.timestampMs
+        })
+        adopted.push(appended)
+      }
+      yield* writeJsonAtomicOutboxEffect(item.metaPath, {
+        ...item.meta,
+        adoptedByRunnerId: opts.ownRunnerId,
+        adoptedAtMs: Date.now()
+      })
+    }
+    return adopted
+  })
 }
 
 /**
@@ -241,61 +401,7 @@ export function mergeAdoptedOutboxes(opts: {
   readonly targetOutbox: SessionEventOutbox
   readonly isPidAlive?: ((pid: number) => boolean) | undefined
 }): Array<RunnerOutboxEvent> {
-  const isAlive = opts.isPidAlive ?? defaultIsProcessAlive
-  if (!fs.existsSync(opts.outboxRoot)) return []
-  const candidates: Array<{
-    readonly dir: string
-    readonly metaPath: string
-    readonly meta: OutboxMetaFile
-    readonly events: Array<RunnerOutboxEvent>
-  }> = []
-
-  for (const entry of fs.readdirSync(opts.outboxRoot, { withFileTypes: true })) {
-    if (!entry.isDirectory() || entry.name === opts.ownRunnerId) continue
-    const dir = path.join(opts.outboxRoot, entry.name)
-    const metaPath = path.join(dir, "meta.json")
-    const meta = readJsonSafe<OutboxMetaFile>(metaPath)
-    if (!meta || meta.adoptedByRunnerId) continue
-    if (isAlive(meta.pid) && !meta.drainedAtMs) continue
-
-    const ack = readJsonSafe<OutboxAckFile>(path.join(dir, "acked.json"))?.ackedSeq ?? 0
-    const eventsPath = path.join(dir, "events.ndjson")
-    const unacked: Array<RunnerOutboxEvent> = []
-    if (fs.existsSync(eventsPath)) {
-      for (const line of fs.readFileSync(eventsPath, "utf8").split("\n")) {
-        const trimmed = line.trim()
-        if (!trimmed) continue
-        try {
-          const parsed = JSON.parse(trimmed) as RunnerOutboxEvent
-          if (parsed.seq > ack) unacked.push(parsed)
-        } catch {
-          // ignore malformed trailing line
-        }
-      }
-    }
-    candidates.push({ dir, metaPath, meta, events: unacked })
-  }
-
-  candidates.sort((a, b) => a.meta.createdAtMs - b.meta.createdAtMs)
-  const adopted: Array<RunnerOutboxEvent> = []
-  for (const item of candidates) {
-    for (const ev of item.events) {
-      const appended = opts.targetOutbox.appendEvent({
-        sessionId: ev.sessionId,
-        kind: ev.kind,
-        payload: ev.payload,
-        eventId: ev.eventId,
-        timestampMs: ev.timestampMs
-      })
-      adopted.push(appended)
-    }
-    writeJsonAtomic(item.metaPath, {
-      ...item.meta,
-      adoptedByRunnerId: opts.ownRunnerId,
-      adoptedAtMs: Date.now()
-    })
-  }
-  return adopted
+  return syncPersistenceRuntime.runSync(mergeAdoptedOutboxesEffect(opts))
 }
 
 export class HandledMessagesLedger {
@@ -304,7 +410,11 @@ export class HandledMessagesLedger {
 
   constructor(rootDir: string) {
     this.rootDir = path.resolve(rootDir)
-    fs.mkdirSync(this.rootDir, { recursive: true, mode: 0o700 })
+    syncPersistenceRuntime.runSync(
+      Effect.flatMap(FileSystem.FileSystem, (fileSys) =>
+        fileSys.makeDirectory(this.rootDir, { recursive: true, mode: 0o700 })
+      )
+    )
   }
 
   private filePathFor(sessionId: string): string {

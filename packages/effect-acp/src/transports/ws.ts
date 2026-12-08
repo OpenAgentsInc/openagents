@@ -9,7 +9,10 @@
  *   - Clean close and explicit / automatic reconnect support
  */
 import * as Cause from "effect/Cause"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
+import * as Option from "effect/Option"
 import * as Queue from "effect/Queue"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
@@ -102,48 +105,62 @@ export const makeAcpWebSocketTransport = (
     const maxReconnectAttempts = options.maxReconnectAttempts ?? 3
     const reconnectDelayMs = options.reconnectDelayMs ?? 20
 
+    const ctx = yield* Effect.context<never>()
+    const runFork = Effect.runForkWith(ctx)
     const incomingQueue = yield* Queue.unbounded<JsonRpcMessage, AcpTransportError | Cause.Done>()
 
     let socket: AcpWebSocketLike | null = null
-    let keepaliveTimer: ReturnType<typeof setInterval> | null = null
+    let keepaliveFiber: Fiber.Fiber<void, never> | null = null
     let closed = false
     let queueTerminated = false
     let reconnectAttempts = 0
-    let reconnectingPromise: Promise<void> | null = null
+    let reconnectFiber: Fiber.Fiber<void, never> | null = null
+
+    const logNonFatal = (detail: string, err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err)
+      runFork(Effect.logDebug(`[effect-acp/ws] non-fatal error (${detail}): ${msg}`))
+    }
 
     const clearKeepalive = () => {
-      if (keepaliveTimer !== null) {
-        clearInterval(keepaliveTimer)
-        keepaliveTimer = null
+      const fiber = keepaliveFiber
+      keepaliveFiber = null
+      if (fiber !== null) {
+        runFork(Fiber.interrupt(fiber))
       }
     }
 
     const startKeepalive = (ws: AcpWebSocketLike) => {
       clearKeepalive()
-      if (!options.keepaliveIntervalMs || options.keepaliveIntervalMs <= 0) return
-      keepaliveTimer = setInterval(() => {
-        if (closed || ws.readyState !== WS_OPEN) return
-        if (options.onKeepalive) {
-          try {
-            options.onKeepalive(ws)
-          } catch {
-            // ignore keepalive callback errors
+      const intervalMs = options.keepaliveIntervalMs
+      if (!intervalMs || intervalMs <= 0) return
+      const loop = Effect.gen(function* () {
+        while (!closed && socket === ws) {
+          yield* Effect.sleep(Duration.millis(intervalMs))
+          if (closed || socket !== ws) break
+          if (ws.readyState === WS_OPEN && options.onKeepalive) {
+            try {
+              options.onKeepalive(ws)
+            } catch (err) {
+              yield* Effect.logDebug(
+                `[effect-acp/ws] keepalive callback failed: ${err instanceof Error ? err.message : String(err)}`
+              )
+            }
           }
         }
-      }, options.keepaliveIntervalMs)
-      if (typeof keepaliveTimer.unref === "function") keepaliveTimer.unref()
+      })
+      keepaliveFiber = runFork(loop)
     }
 
     const endQueue = () => {
       if (queueTerminated) return
       queueTerminated = true
-      Queue.endUnsafe(incomingQueue)
+      runFork(Queue.end(incomingQueue))
     }
 
     const failQueue = (err: AcpTransportError) => {
       if (queueTerminated) return
       queueTerminated = true
-      Queue.failCauseUnsafe(incomingQueue, Cause.fail(err))
+      runFork(Queue.failCause(incomingQueue, Cause.fail(err)))
     }
 
     const buildHandshakeHeaders = (): Record<string, string> => {
@@ -157,77 +174,98 @@ export const makeAcpWebSocketTransport = (
       return headers
     }
 
-    const connectSocket = (): Promise<AcpWebSocketLike> =>
-      new Promise((resolve, reject) => {
-        let ws: AcpWebSocketLike
-        try {
-          ws = factory(wsUrl, {
-            protocols: options.protocols,
-            headers: buildHandshakeHeaders()
-          })
-        } catch (cause) {
-          reject(
-            new AcpTransportError({
-              transport: "ws",
-              operation: "connect",
-              detail: `Failed to create WebSocket for ${wsUrl}`,
-              cause
-            })
-          )
-          return
-        }
-
-        let settled = false
-        const timer = setTimeout(() => {
-          if (settled) return
-          settled = true
+    const connectSocketEffect: Effect.Effect<AcpWebSocketLike, AcpTransportError> =
+      Effect.suspend(() => {
+        let createdWs: AcpWebSocketLike | null = null
+        return Effect.callback<AcpWebSocketLike, AcpTransportError>((resume) => {
+          let ws: AcpWebSocketLike
           try {
-            ws.close(1000, "connect timeout")
-          } catch {
-            // ignore
+            ws = factory(wsUrl, {
+              protocols: options.protocols,
+              headers: buildHandshakeHeaders()
+            })
+          } catch (cause) {
+            resume(
+              Effect.fail(
+                new AcpTransportError({
+                  transport: "ws",
+                  operation: "connect",
+                  detail: `Failed to create WebSocket for ${wsUrl}`,
+                  cause
+                })
+              )
+            )
+            return
           }
-          reject(
-            new AcpTransportError({
-              transport: "ws",
-              operation: "connect",
-              detail: `WebSocket handshake to ${wsUrl} timed out after ${connectTimeoutMs}ms`
-            })
-          )
-        }, connectTimeoutMs)
-        if (typeof timer.unref === "function") timer.unref()
+          createdWs = ws
 
-        const onOpen = () => {
-          if (settled) return
-          settled = true
-          clearTimeout(timer)
-          ws.removeEventListener("open", onOpen)
-          ws.removeEventListener("error", onOpenError)
-          attachLiveHandlers(ws)
-          resolve(ws)
-        }
+          let settled = false
 
-        const onOpenError = (ev: unknown) => {
-          if (settled) return
-          settled = true
-          clearTimeout(timer)
-          ws.removeEventListener("open", onOpen)
-          ws.removeEventListener("error", onOpenError)
-          const msg =
-            typeof ev === "object" && ev !== null && "message" in ev
-              ? String((ev as { message?: unknown }).message)
-              : "WebSocket connection error"
-          reject(
-            new AcpTransportError({
-              transport: "ws",
-              operation: "connect",
-              detail: `Failed to connect WebSocket ${wsUrl}: ${msg}`,
-              cause: ev
-            })
-          )
-        }
+          const onOpen = () => {
+            if (settled) return
+            settled = true
+            ws.removeEventListener("open", onOpen)
+            ws.removeEventListener("error", onOpenError)
+            attachLiveHandlers(ws)
+            resume(Effect.succeed(ws))
+          }
 
-        ws.addEventListener("open", onOpen)
-        ws.addEventListener("error", onOpenError)
+          const onOpenError = (ev: unknown) => {
+            if (settled) return
+            settled = true
+            ws.removeEventListener("open", onOpen)
+            ws.removeEventListener("error", onOpenError)
+            const msg =
+              typeof ev === "object" && ev !== null && "message" in ev
+                ? String((ev as { message?: unknown }).message)
+                : "WebSocket connection error"
+            resume(
+              Effect.fail(
+                new AcpTransportError({
+                  transport: "ws",
+                  operation: "connect",
+                  detail: `Failed to connect WebSocket ${wsUrl}: ${msg}`,
+                  cause: ev
+                })
+              )
+            )
+          }
+
+          ws.addEventListener("open", onOpen)
+          ws.addEventListener("error", onOpenError)
+
+          return Effect.sync(() => {
+            if (!settled) {
+              settled = true
+              ws.removeEventListener("open", onOpen)
+              ws.removeEventListener("error", onOpenError)
+              try {
+                ws.close(1000, "connect aborted")
+              } catch (err) {
+                logNonFatal("connect-abort-close", err)
+              }
+            }
+          })
+        }).pipe(
+          Effect.timeoutOption(Duration.millis(connectTimeoutMs)),
+          Effect.flatMap((opt) => {
+            if (Option.isSome(opt)) return Effect.succeed(opt.value)
+            if (createdWs) {
+              try {
+                createdWs.close(1000, "connect timeout")
+              } catch (err) {
+                logNonFatal("connect-timeout-close", err)
+              }
+            }
+            return Effect.fail(
+              new AcpTransportError({
+                transport: "ws",
+                operation: "connect",
+                detail: `WebSocket handshake to ${wsUrl} timed out after ${connectTimeoutMs}ms`
+              })
+            )
+          })
+        )
       })
 
     const attachLiveHandlers = (ws: AcpWebSocketLike) => {
@@ -248,15 +286,15 @@ export const makeAcpWebSocketTransport = (
 
         const parsed = parseJsonRpcText(data)
         if (parsed.kind === "message") {
-          Queue.offerUnsafe(incomingQueue, parsed.message)
+          runFork(Queue.offer(incomingQueue, parsed.message))
           return
         }
         if (parsed.kind === "batch") {
           if (ws.readyState === WS_OPEN) {
             try {
               ws.send(JSON.stringify(makeBatchRejectedErrorResponse()))
-            } catch {
-              // ignore
+            } catch (err) {
+              logNonFatal("send-batch-rejected", err)
             }
           }
           return
@@ -293,7 +331,7 @@ export const makeAcpWebSocketTransport = (
             : ""
 
         if (autoReconnect && reconnectAttempts < maxReconnectAttempts) {
-          void scheduleReconnect()
+          scheduleReconnect()
           return
         }
 
@@ -332,133 +370,120 @@ export const makeAcpWebSocketTransport = (
       ws.addEventListener("error", onError)
     }
 
-    const scheduleReconnect = async (): Promise<void> => {
-      if (reconnectingPromise) return reconnectingPromise
-      reconnectingPromise = (async () => {
+    const scheduleReconnect = (): void => {
+      if (reconnectFiber !== null) return
+      const reconnectLoop = Effect.gen(function* () {
         while (!closed && reconnectAttempts < maxReconnectAttempts) {
           reconnectAttempts += 1
           if (reconnectDelayMs > 0) {
-            await new Promise<void>((r) => {
-              const t = setTimeout(r, reconnectDelayMs)
-              if (typeof t.unref === "function") t.unref()
-            })
+            yield* Effect.sleep(Duration.millis(reconnectDelayMs))
           }
           if (closed) return
-          try {
-            await connectSocket()
+          const res = yield* Effect.result(connectSocketEffect)
+          if (res._tag === "Success") {
             return
-          } catch (err) {
-            if (reconnectAttempts >= maxReconnectAttempts && !closed) {
-              failQueue(
-                err instanceof AcpTransportError
-                  ? err
-                  : new AcpTransportError({
-                      transport: "ws",
-                      operation: "reconnect",
-                      detail: err instanceof Error ? err.message : String(err),
-                      cause: err
-                    })
-              )
-            }
+          }
+          if (reconnectAttempts >= maxReconnectAttempts && !closed) {
+            failQueue(res.failure)
           }
         }
-      })().finally(() => {
-        reconnectingPromise = null
-      })
-      return reconnectingPromise
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            reconnectFiber = null
+          })
+        )
+      )
+      reconnectFiber = runFork(reconnectLoop)
     }
 
     // Establish initial WebSocket connection
-    yield* Effect.tryPromise({
-      try: () => connectSocket(),
-      catch: (err) =>
-        err instanceof AcpTransportError
-          ? err
-          : new AcpTransportError({
-              transport: "ws",
-              operation: "connect",
-              detail: err instanceof Error ? err.message : String(err),
-              cause: err
-            })
-    })
+    yield* connectSocketEffect
 
-    const reconnect: Effect.Effect<void, AcpTransportError> = Effect.tryPromise({
-      try: async () => {
-        if (closed) {
-          throw new AcpTransportError({
+    const reconnect: Effect.Effect<void, AcpTransportError> = Effect.gen(function* () {
+      if (closed) {
+        return yield* Effect.fail(
+          new AcpTransportError({
             transport: "ws",
             operation: "reconnect",
             detail: "Cannot reconnect closed WebSocket transport"
           })
+        )
+      }
+      const prev = socket
+      socket = null
+      clearKeepalive()
+      if (prev) {
+        try {
+          prev.close(1000, "client reconnect")
+        } catch (err) {
+          logNonFatal("reconnect-prev-close", err)
         }
-        const prev = socket
-        socket = null
-        clearKeepalive()
-        if (prev) {
-          try {
-            prev.close(1000, "client reconnect")
-          } catch {
-            // ignore
-          }
-        }
-        await connectSocket()
-      },
-      catch: (err) =>
-        err instanceof AcpTransportError
-          ? err
-          : new AcpTransportError({
-              transport: "ws",
-              operation: "reconnect",
-              detail: err instanceof Error ? err.message : String(err),
-              cause: err
-            })
+      }
+      yield* connectSocketEffect
     })
 
     const send = (message: JsonRpcMessage): Effect.Effect<void, AcpTransportError> =>
-      Effect.tryPromise({
-        try: async () => {
-          if (closed) {
-            throw new AcpTransportError({
+      Effect.gen(function* () {
+        if (closed) {
+          return yield* Effect.fail(
+            new AcpTransportError({
               transport: "ws",
               operation: "send",
               detail: "Cannot send over closed ACP WebSocket"
             })
-          }
-          if (reconnectingPromise) {
-            await reconnectingPromise
-          }
-          const ws = socket
-          if (!ws || ws.readyState !== WS_OPEN) {
-            throw new AcpTransportError({
+          )
+        }
+        const pendingReconnect = reconnectFiber
+        if (pendingReconnect !== null) {
+          yield* Fiber.await(pendingReconnect)
+        }
+        const ws = socket
+        if (!ws || ws.readyState !== WS_OPEN) {
+          return yield* Effect.fail(
+            new AcpTransportError({
               transport: "ws",
               operation: "send",
               detail: "ACP WebSocket is not open"
             })
-          }
-          ws.send(JSON.stringify(message))
-        },
-        catch: (err) =>
-          err instanceof AcpTransportError
-            ? err
-            : new AcpTransportError({
-                transport: "ws",
-                operation: "send",
-                detail: err instanceof Error ? err.message : String(err),
-                cause: err
-              })
+          )
+        }
+        yield* Effect.try({
+          try: () => {
+            ws.send(JSON.stringify(message))
+          },
+          catch: (err) =>
+            err instanceof AcpTransportError
+              ? err
+              : new AcpTransportError({
+                  transport: "ws",
+                  operation: "send",
+                  detail: err instanceof Error ? err.message : String(err),
+                  cause: err
+                })
+        })
       })
 
-    const close: Effect.Effect<void> = Effect.sync(() => {
+    const close: Effect.Effect<void> = Effect.gen(function* () {
       if (closed) return
       closed = true
-      clearKeepalive()
+      const ka = keepaliveFiber
+      keepaliveFiber = null
+      if (ka !== null) {
+        yield* Fiber.interrupt(ka)
+      }
+      const rf = reconnectFiber
+      reconnectFiber = null
+      if (rf !== null) {
+        yield* Fiber.interrupt(rf)
+      }
       const ws = socket
       socket = null
       if (ws) {
         try {
           ws.close(1000, "client close")
-        } catch {
-          // ignore
+        } catch (err) {
+          logNonFatal("client-close", err)
         }
       }
       cookieJar.clear()
