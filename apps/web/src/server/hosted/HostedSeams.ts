@@ -758,6 +758,30 @@ export class WorkspaceDatabaseProvisionerService extends Context.Service<
   )
 }
 
+// ---- 7. WorkspaceFunctionProvisionerService (#14472) ----
+
+export type WorkspaceFunctionBackendKind = "local_isolated_process" | "gcp_cloud_run_private"
+
+export interface WorkspaceFunctionProvisionerServiceApi {
+  readonly kind: WorkspaceFunctionBackendKind
+  readonly maxFunctionsPerScope: number
+}
+
+export class WorkspaceFunctionProvisionerService extends Context.Service<
+  WorkspaceFunctionProvisionerService,
+  WorkspaceFunctionProvisionerServiceApi
+>()("openagents/WorkspaceFunctionProvisionerService") {
+  static readonly makeSelfHost = (): WorkspaceFunctionProvisionerServiceApi =>
+    WorkspaceFunctionProvisionerService.of({
+      kind: "local_isolated_process",
+      maxFunctionsPerScope: 128
+    })
+
+  static readonly layerSelfHost = Layer.sync(WorkspaceFunctionProvisionerService, () =>
+    WorkspaceFunctionProvisionerService.makeSelfHost()
+  )
+}
+
 export const SelfHostControlPlaneSeamsLive = Layer.mergeAll(
   WorkOSService.layerDisabled,
   AuthProviderService.layerOpenSelfHost,
@@ -765,5 +789,6 @@ export const SelfHostControlPlaneSeamsLive = Layer.mergeAll(
   HostedQuotaAndAbusePolicy.layerSelfHost,
   HostedCatalogOverlay.layerSelfHost,
   SarahHostedBroker.layerSelfHost,
-  WorkspaceDatabaseProvisionerService.layerSelfHost
+  WorkspaceDatabaseProvisionerService.layerSelfHost,
+  WorkspaceFunctionProvisionerService.layerSelfHost
 )

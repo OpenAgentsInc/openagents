@@ -1,0 +1,115 @@
+// #authority Serverless Function Lifecycle, Schedule Cadence & Calibrated Decide Policy (#14472).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-function-schedule-policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-function-schedule-policy.coax --changed origin/main
+#authority;
+
+FN_STATE_CREATED :: 0;
+FN_STATE_SOURCE_UPLOADED :: 1;
+FN_STATE_BUILT :: 2;
+FN_STATE_DEPLOYED :: 3;
+FN_STATE_ACTIVE :: 4;
+
+FN_MAX_SOURCE_BYTES :: 1048576;
+FN_MAX_SYNC_TIMEOUT_SEC :: 60;
+FN_MAX_BG_TIMEOUT_SEC :: 1740;
+FN_MAX_WORKLOAD_TTL_SEC :: 300;
+
+FN_INVOKE_OK :: 0;
+FN_INVOKE_CUTOFF :: 1;
+FN_INVOKE_NOT_ACTIVE :: 2;
+FN_INVOKE_BAD_BOUNDS :: 3;
+
+SCHED_CUTOFF_NONE :: 0;
+SCHED_CUTOFF_WARN_70 :: 1;
+SCHED_CUTOFF_CONSERVE_85 :: 2;
+SCHED_CUTOFF_HARD :: 3;
+
+DECIDE_MAX_QUESTIONS :: 25;
+DECIDE_MAX_CONTEXT_BYTES :: 262144;
+
+fn_can_build :: (state: int, source_bytes: int) -> bool #effects(all) {
+  return state >= FN_STATE_SOURCE_UPLOADED && state <= FN_STATE_ACTIVE &&
+         source_bytes >= 1 && source_bytes <= FN_MAX_SOURCE_BYTES;
+}
+
+fn_admit_invoke :: (is_active: bool, is_sync: bool, timeout_sec: int, workload_ttl_sec: int, cutoff_hard_tripped: bool) -> int #effects(all) {
+  if cutoff_hard_tripped { return FN_INVOKE_CUTOFF; }
+  if !is_active { return FN_INVOKE_NOT_ACTIVE; }
+  if workload_ttl_sec < 1 || workload_ttl_sec > FN_MAX_WORKLOAD_TTL_SEC {
+    return FN_INVOKE_BAD_BOUNDS;
+  }
+  if is_sync {
+    if timeout_sec < 1 || timeout_sec > FN_MAX_SYNC_TIMEOUT_SEC {
+      return FN_INVOKE_BAD_BOUNDS;
+    }
+  } else {
+    if timeout_sec < 1 || timeout_sec > FN_MAX_BG_TIMEOUT_SEC {
+      return FN_INVOKE_BAD_BOUNDS;
+    }
+  }
+  return FN_INVOKE_OK;
+}
+
+sched_rrule_admit :: (freq_kind: int, interval: int) -> bool #effects(all) {
+  return freq_kind >= 1 && freq_kind <= 4 && interval >= 1 && interval <= 1000;
+}
+
+sched_effective_interval_sec :: (base_interval_sec: int, paused: bool, cutoff_tier: int) -> int #effects(all) {
+  if paused || cutoff_tier == SCHED_CUTOFF_HARD || base_interval_sec < 60 {
+    return 0;
+  }
+  if cutoff_tier == SCHED_CUTOFF_CONSERVE_85 {
+    return base_interval_sec * 2;
+  }
+  return base_interval_sec;
+}
+
+decide_batch_admit :: (question_count: int, context_bytes: int) -> bool #effects(all) {
+  return question_count >= 1 && question_count <= DECIDE_MAX_QUESTIONS &&
+         context_bytes >= 1 && context_bytes <= DECIDE_MAX_CONTEXT_BYTES;
+}
+
+#test "function build bounds, sync<=60s / background<=1740s timeouts, and <=300s workload token TTL" {
+  #assert fn_can_build(FN_STATE_SOURCE_UPLOADED, 1);
+  #assert fn_can_build(FN_STATE_ACTIVE, 1048576);
+  #assert !fn_can_build(FN_STATE_CREATED, 100);
+  #assert !fn_can_build(5, 100);
+  #assert !fn_can_build(FN_STATE_SOURCE_UPLOADED, 0);
+  #assert !fn_can_build(FN_STATE_SOURCE_UPLOADED, 1048577);
+
+  #assert fn_admit_invoke(true, true, 1, 1, false) == FN_INVOKE_OK;
+  #assert fn_admit_invoke(true, true, 60, 300, false) == FN_INVOKE_OK;
+  #assert fn_admit_invoke(true, false, 1, 1, false) == FN_INVOKE_OK;
+  #assert fn_admit_invoke(true, false, 1740, 300, false) == FN_INVOKE_OK;
+  #assert fn_admit_invoke(true, true, 30, 60, true) == FN_INVOKE_CUTOFF;
+  #assert fn_admit_invoke(false, true, 30, 60, false) == FN_INVOKE_NOT_ACTIVE;
+  #assert fn_admit_invoke(true, true, 0, 60, false) == FN_INVOKE_BAD_BOUNDS;
+  #assert fn_admit_invoke(true, true, 61, 60, false) == FN_INVOKE_BAD_BOUNDS;
+  #assert fn_admit_invoke(true, false, 0, 60, false) == FN_INVOKE_BAD_BOUNDS;
+  #assert fn_admit_invoke(true, false, 1741, 60, false) == FN_INVOKE_BAD_BOUNDS;
+  #assert fn_admit_invoke(true, true, 30, 0, false) == FN_INVOKE_BAD_BOUNDS;
+  #assert fn_admit_invoke(true, true, 30, 301, false) == FN_INVOKE_BAD_BOUNDS;
+}
+
+#test "RRULE schedule admission, 85% conserve-tier slowdown, and model.decide batch bounds" {
+  #assert sched_rrule_admit(1, 1);
+  #assert sched_rrule_admit(4, 1000);
+  #assert !sched_rrule_admit(0, 1);
+  #assert !sched_rrule_admit(5, 1);
+  #assert !sched_rrule_admit(1, 0);
+  #assert !sched_rrule_admit(1, 1001);
+
+  #assert sched_effective_interval_sec(60, false, SCHED_CUTOFF_NONE) == 60;
+  #assert sched_effective_interval_sec(300, false, SCHED_CUTOFF_WARN_70) == 300;
+  #assert sched_effective_interval_sec(300, false, SCHED_CUTOFF_CONSERVE_85) == 600;
+  #assert sched_effective_interval_sec(300, false, SCHED_CUTOFF_HARD) == 0;
+  #assert sched_effective_interval_sec(300, true, SCHED_CUTOFF_NONE) == 0;
+  #assert sched_effective_interval_sec(59, false, SCHED_CUTOFF_NONE) == 0;
+
+  #assert decide_batch_admit(1, 1);
+  #assert decide_batch_admit(25, 262144);
+  #assert !decide_batch_admit(0, 100);
+  #assert !decide_batch_admit(26, 100);
+  #assert !decide_batch_admit(1, 0);
+  #assert !decide_batch_admit(1, 262145);
+}

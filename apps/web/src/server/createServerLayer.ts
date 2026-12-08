@@ -181,6 +181,7 @@ import { WorkflowPersistence } from "./workflows/WorkflowStore.ts"
 import { WorkOSService } from "./WorkOSContract.ts"
 import { WorkloadGovernanceService } from "./WorkloadGovernanceService.ts"
 import { WorkspaceDatabaseService } from "./WorkspaceDatabaseService.ts"
+import { WorkspaceFunctionService } from "./WorkspaceFunctionService.ts"
 import { WorkspaceService } from "./WorkspaceService.ts"
 
 export interface OpenAgentsServerOverrides {
@@ -337,6 +338,15 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const WorkspaceDatabaseServiceLive = WorkspaceDatabaseService.layerFromEnv.pipe(
     Layer.provideMerge(ActionInvokeServiceLive)
   )
+  const WorkspaceFunctionServiceLive = WorkspaceFunctionService.layerFromEnv.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ActionInvokeServiceLive,
+        WorkloadGovernanceServiceLive,
+        AutonomousSubstrateServiceLive
+      )
+    )
+  )
   const ActionCatalogBridgeLayer = ActionCatalogBridgeLive.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
   )
@@ -354,6 +364,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkloadGovernanceServiceLive,
     AutonomousSubstrateServiceLive,
     WorkspaceDatabaseServiceLive,
+    WorkspaceFunctionServiceLive,
     ActionCatalogBridgeLayer,
     SlackAgentService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
     WorkflowService.layerFromControlPlane.pipe(

@@ -203,14 +203,16 @@ Checks: `pnpm --dir apps/web exec vitest run src/tests/AgentDocsContract.test.ts
 `pnpm --dir packages/shared test`, `pnpm --dir packages/ui test`,
 `pnpm --dir apps/web check:standalone`, and `pnpm audit:wordiness`.
 
-## Uniform Workspace Action Bus, Non-Transitive Workload Boundaries & Zero-Secret Sandbox Egress (`#14467`–`#14469`)
+## Uniform Workspace Action Bus, Non-Transitive Workload Boundaries & Zero-Secret Autonomous Execution (`#14467`–`#14472`)
 
-OpenAgents Web (`apps/web/src/server/`, `apps/web/src/mcp/`, `apps/web/src/sandbox/`),
-`@openagentsinc/shared` (`action-catalog.ts`, `workload-governance.ts`, `autonomous-substrate.ts`),
-and `#authority` cloud policies (`runtime/cloud/workspace-action-policy.coax`,
-`runtime/cloud/workload-boundary-policy.coax`, `runtime/cloud/workflow-cutoff-policy.coax`,
-`runtime/cloud/agent-proxy-policy.coax`) enforce uniform action admission, non-transitive
-workload authority, and zero-secret autonomous execution:
+OpenAgents Web (`apps/web/src/server/`, `apps/web/src/mcp/`, `apps/web/src/sandbox/`,
+`apps/web/src/standalone/`), `openagents` CLI (`apps/cli/rpc.coax`, `apps/cli/rpc-rules.coax`),
+`@openagentsinc/shared` (`action-catalog.ts`, `workload-governance.ts`, `autonomous-substrate.ts`,
+`workspace-database.ts`, `workspace-functions.ts`), and `#authority` policies
+(`runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
+`runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
+`runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/agent-proxy-policy.coax`)
+enforce uniform action admission, non-transitive workload authority, and zero-secret execution:
 
 - **Single versioned action bus, `view` vs `read` secret redaction, & CAS/idempotency (`#14467`).**
   `POST /api/v1/invoke`, `GET /api/v1/invoke` (`no_side_effects` only, `<= 8,192` UTF-8 bytes),
@@ -256,9 +258,17 @@ workload authority, and zero-secret autonomous execution:
   transaction), and `migrate` (`manage`, CAS `expected_schema_version` recorded in
   `_oa_migrations`), refusing `ATTACH`, `PRAGMA`, `LOAD_EXTENSION`, and exposing zero filesystem
   paths or connection strings.
+- **Sanitized serverless functions, conserve-aware `RRULE` schedules, & calibrated `model.decide` (`#14472`).**
+  `#authority` `workspace-function-schedule-policy.coax` governs immutable content-addressed
+  `nodejs24` / `python3` revisions, sync (`<= 60s`) and background (`<= 1,740s`) deadlines, and
+  `<= 300s` run-scoped `OA_WORKLOAD_TOKEN`s with zero inherited caller privileges and all host
+  `process.env` secrets stripped. `openagents.schedule.*` emits `schedule.due` events (doubling
+  intervals automatically under `soft_tier_85_conserve` and halting under hard cutoffs), and
+  `openagents.model.decide` evaluates `1..25` structured `boolean | choice | score | box`
+  questions with explicit per-question `refusal`.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
-`runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`
-(`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts`.
+`runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
+`runtime/cloud/workspace-function-schedule-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts`.
