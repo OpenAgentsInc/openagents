@@ -777,6 +777,26 @@ export {
   type LocalModelPrefsSlice
 } from "./sidecars/localModelController.ts"
 export {
+  EffectPubSubEmitter,
+  type EffectPubSubEventEnvelope
+} from "./sidecars/effectEventBus.ts"
+export {
+  ChatTemplateOverrideIndexService,
+  LocalModelControllerService,
+  LocalSidecarRouterService,
+  makeChatTemplateOverrideIndexLayer,
+  makeLocalModelControllerLayer,
+  makeLocalSidecarRouterLayer,
+  makeModelProfileStoreLayer,
+  makeOlmicroShadowSidecarLayer,
+  makeSwarmSeedManagerLayer,
+  makeSwarmTransferSupervisorLayer,
+  ModelProfileStoreService,
+  OlmicroShadowSidecarService,
+  SwarmSeedManagerService,
+  SwarmTransferSupervisorService
+} from "./sidecars/sidecarEffectServices.ts"
+export {
   createPirateFaceClient,
   DEFAULT_PIRATEFACE_API_URL,
   DEFAULT_PIRATEFACE_TRACKERS,

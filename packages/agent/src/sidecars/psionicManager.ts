@@ -1,7 +1,7 @@
 // Firm reason: 6 (Canonical Psionic Inkling 2 Mini & Qwen4-35B-A3B runtime facade with Effect v4 Service & Layer #14337 #14499)
 
-import { EventEmitter } from "node:events";
 import { Context, Effect, Layer } from "effect";
+import { EffectPubSubEmitter } from "./effectEventBus.ts";
 import {
   DSPARK_MTP_COMPANION,
   PSIONIC_MODEL_CATALOG,
@@ -76,7 +76,7 @@ export interface PsionicHardwareProbeResult {
  * Unified canonical facade wiring catalog, PLE-aware hardware policy, verified store,
  * and process supervisor across `@openagentsinc/agent` and `apps/desktop` (#14499).
  */
-export class PsionicLocalModelManager extends EventEmitter {
+export class PsionicLocalModelManager extends EffectPubSubEmitter {
   readonly store: PsionicModelStore;
   readonly supervisor: PsionicProcessSupervisor;
   private readonly hardwareOpts: ProbeHardwareOptions;

@@ -1,10 +1,10 @@
 // Firm reason: 6 (Electron desktop main-process lifecycle adapter supervising native Coax openagents-swarm seed & fetch child processes #14369).
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
+import { EffectPubSubEmitter } from "./effectEventBus.ts";
 import type {
   LocalModelDownloadSource,
   LocalModelSwarmSeedingSnapshot,
@@ -298,7 +298,7 @@ export interface SeededFileMetadata {
   readonly bytes: number;
 }
 
-export class SwarmSeedManager extends EventEmitter {
+export class SwarmSeedManager extends EffectPubSubEmitter {
   private readonly opts: SwarmSeedManagerOptions;
   private extraTransfersProvider: SwarmSeedManagerOptions["getExtraTransfers"] = undefined;
   private proc: ChildProcessByStdio<Writable, Readable, Readable> | null = null;

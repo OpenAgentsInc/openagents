@@ -1,10 +1,10 @@
 // Firm reason: 6 (Electron desktop main-process Psionic model store, multi-shard Range downloader, Qwen4 companions, and SHA-256 verifier in Node.js #14337)
 
-import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { EffectPubSubEmitter } from "./effectEventBus.ts";
 import { Effect, PubSub, Stream } from "effect";
 import {
   preflightHuggingFaceGguf,
@@ -87,7 +87,7 @@ const DEFAULT_RETRY_DELAY_MS = 1000;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_VERIFY_CHUNK_BYTES = 4 * 1024 * 1024;
 
-export class PsionicModelStore extends EventEmitter {
+export class PsionicModelStore extends EffectPubSubEmitter {
   readonly rootDir: string;
   readonly catalog: readonly PsionicModelVariant[];
   readonly companion: PsionicCompanionFile;

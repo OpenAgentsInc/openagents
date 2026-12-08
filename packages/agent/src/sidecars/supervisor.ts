@@ -3,10 +3,10 @@
  * Psionic Inkling 2 Mini HTTP Sidecar Supervisor (`psionic-inkling-serve`), backed by
  * `HttpSidecarSupervisor` (#14325).
  */
-import { EventEmitter } from "node:events";
 import os from "node:os";
 import path from "node:path";
 import { Context, Effect, Layer, PubSub, Stream } from "effect";
+import { EffectPubSubEmitter } from "./effectEventBus.ts";
 import {
   HttpSidecarSupervisor,
   isPortAvailable,
@@ -112,7 +112,7 @@ function parsePsionicHealthPayload(raw: unknown): PsionicHealthResponse | null {
   };
 }
 
-export class PsionicProcessSupervisor extends EventEmitter {
+export class PsionicProcessSupervisor extends EffectPubSubEmitter {
   readonly runDir: string;
   readonly pidFilePath: string;
   readonly portFilePath: string;

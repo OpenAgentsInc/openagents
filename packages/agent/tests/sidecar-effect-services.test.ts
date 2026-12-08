@@ -4,13 +4,24 @@ import path from "node:path"
 import { Effect, Fiber, Layer, Stream } from "effect"
 import { afterEach, describe, expect, it } from "vitest"
 import {
+  ChatTemplateOverrideIndexService,
+  EffectPubSubEmitter,
   HttpSidecarSupervisor,
+  LocalSidecarRouterService,
+  makeChatTemplateOverrideIndexLayer,
+  makeLocalSidecarRouterLayer,
+  makeModelProfileStoreLayer,
+  makeOlmicroShadowSidecarLayer,
+  makeSwarmTransferSupervisorLayer,
   ModelManifestError,
+  ModelProfileStoreService,
+  OlmicroShadowSidecarService,
   PsionicLocalModelManagerService,
   PsionicModelStore,
   PsionicModelStoreService,
   SidecarEarlyExitError,
   SidecarPortUnavailableError,
+  SwarmTransferSupervisorService,
   findFreeLocalPortEffect,
   getVariantStatusEffect,
   isProcessAlive,
@@ -231,5 +242,46 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     )
 
     expect(result).toBe(true)
+  })
+
+  it("replaces EventEmitter with EffectPubSubEmitter and composes remaining sidecar Effect services (#14517)", async () => {
+    const dir = makeTempDir("oa-sidecar-wave2-")
+    const store = new PsionicModelStore({ rootDir: dir })
+    expect(store).toBeInstanceOf(EffectPubSubEmitter)
+
+    const layer = Layer.mergeAll(
+      makeOlmicroShadowSidecarLayer({ databasePath: ":memory:" }),
+      makeLocalSidecarRouterLayer(),
+      makeChatTemplateOverrideIndexLayer(),
+      makeModelProfileStoreLayer({ filePath: path.join(dir, "profiles.json") }),
+      makeSwarmTransferSupervisorLayer({
+        binaryPath: null,
+        getModelsRootDir: () => dir,
+        getMaxDownloadBps: () => 0,
+        getHfFirst: () => true,
+        getHfToken: async () => null,
+        onChange: () => {},
+        onCompletedFile: () => {}
+      })
+    )
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        yield* OlmicroShadowSidecarService
+        yield* LocalSidecarRouterService
+        yield* ChatTemplateOverrideIndexService
+        yield* ModelProfileStoreService
+        const swarm = yield* SwarmTransferSupervisorService
+        expect(swarm.getActiveSnapshots().rows).toEqual([])
+
+        const f = yield* store
+          .eventStream<{ readonly ok: boolean }>("custom-check")
+          .pipe(Stream.take(1), Stream.runCollect, Effect.forkChild)
+        yield* Effect.yieldNow
+        store.emit("custom-check", { ok: true })
+        const collected = yield* Fiber.join(f)
+        expect(collected).toEqual([{ ok: true }])
+      }).pipe(Effect.provide(layer))
+    )
   })
 })

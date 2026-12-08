@@ -14,7 +14,7 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
-import { Context, Deferred, Duration, Effect, Exit, Layer, Option, Ref, type Scope } from "effect"
+import { Context, Deferred, Duration, Effect, Exit, Layer, ManagedRuntime, Option, Ref, type Scope } from "effect"
 import {
   SidecarEarlyExitError,
   SidecarHealthTimeoutError,
@@ -674,21 +674,30 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       exitedEarly = true
     })
 
+    const childExitDeferred = yield* Deferred.make<{
+      readonly code: number | null
+      readonly signal: NodeJS.Signals | null
+    }>()
+    yield* Effect.forkDetach(
+      Effect.gen(function* () {
+        const { code, signal } = yield* Deferred.await(childExitDeferred)
+        const state = yield* Ref.get(stateRef)
+        if (state.child === child) {
+          yield* Ref.set(stateRef, { ...state, child: null })
+        }
+        if (state.stopping) return
+        if (becameHealthy) {
+          yield* cleanupRunFilesEffect
+          spec.onExitAfterReady?.(code, signal)
+        }
+      })
+    )
+
     child.once("exit", (code, sig) => {
       exitedEarly = true
       exitCode = code
       exitSignal = sig
-      const state = Effect.runSync(Ref.get(stateRef))
-      if (state.child === child) {
-        Effect.runSync(Ref.set(stateRef, { ...state, child: null }))
-      }
-      if (state.stopping) {
-        return
-      }
-      if (becameHealthy) {
-        Effect.runFork(cleanupRunFilesEffect)
-        spec.onExitAfterReady?.(code, sig)
-      }
+      Deferred.doneUnsafe(childExitDeferred, Exit.succeed({ code, signal: sig }))
     })
 
     const tailCount = spec.logTailLines ?? 5
@@ -793,35 +802,36 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
   readonly pidFilePath: string | null
   readonly portFilePath: string | null
   readonly api: HttpSidecarSupervisorApi<THealth>
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
 
   private inFlightBoot: Promise<unknown> | null = null
   private inFlightKey: string | null = null
 
   constructor(opts: HttpSidecarSupervisorOptions<THealth>) {
-    this.api = Effect.runSync(makeHttpSidecarSupervisorEffect(opts))
+    this.api = this.runtime.runSync(makeHttpSidecarSupervisorEffect(opts))
     this.name = this.api.name
     this.pidFilePath = this.api.pidFilePath
     this.portFilePath = this.api.portFilePath
   }
 
   get childProcess(): ChildProcess | null {
-    return Effect.runSync(this.api.getChildProcess)
+    return this.runtime.runSync(this.api.getChildProcess)
   }
 
   get childPid(): number | null {
-    return Effect.runSync(this.api.getChildPid)
+    return this.runtime.runSync(this.api.getChildPid)
   }
 
   get isStopping(): boolean {
-    return Effect.runSync(this.api.getIsStopping)
+    return this.runtime.runSync(this.api.getIsStopping)
   }
 
   readSavedPid(): number | null {
-    return Effect.runSync(this.api.readSavedPidEffect)
+    return this.runtime.runSync(this.api.readSavedPidEffect)
   }
 
   readSavedPort(): number | null {
-    return Effect.runSync(this.api.readSavedPortEffect)
+    return this.runtime.runSync(this.api.readSavedPortEffect)
   }
 
   probeHealthEffect(portOrUrl: number | string, timeoutMs = 1500): Effect.Effect<THealth | null> {
@@ -829,7 +839,7 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
   }
 
   async probeHealth(portOrUrl: number | string, timeoutMs = 1500): Promise<THealth | null> {
-    return await Effect.runPromise(this.api.probeHealthEffect(portOrUrl, timeoutMs))
+    return await this.runtime.runPromise(this.api.probeHealthEffect(portOrUrl, timeoutMs))
   }
 
   findFreePortEffect(
@@ -839,7 +849,7 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
   }
 
   async findFreePort(preferredPort?: number | null): Promise<number> {
-    return await Effect.runPromise(this.api.findFreePortEffect(preferredPort))
+    return await this.runtime.runPromise(this.api.findFreePortEffect(preferredPort))
   }
 
   /**
@@ -886,7 +896,7 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
   async spawnAndWaitForHealth(
     spec: HttpSidecarSpawnSpec
   ): Promise<HttpSidecarBootResult<THealth>> {
-    return await Effect.runPromise(this.api.spawnAndWaitForHealthEffect(spec))
+    return await this.runtime.runPromise(this.api.spawnAndWaitForHealthEffect(spec))
   }
 
   stopProcessEffect(opts?: {
@@ -896,7 +906,7 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
   }
 
   async stopProcess(opts?: { readonly externalPid?: number | null | undefined }): Promise<void> {
-    return await Effect.runPromise(this.api.stopProcessEffect(opts))
+    return await this.runtime.runPromise(this.api.stopProcessEffect(opts))
   }
 
   cleanupRunFilesEffect(): Effect.Effect<void> {
@@ -904,6 +914,6 @@ export class HttpSidecarSupervisor<THealth = Record<string, unknown>> {
   }
 
   async cleanupRunFiles(): Promise<void> {
-    return await Effect.runPromise(this.api.cleanupRunFilesEffect)
+    return await this.runtime.runPromise(this.api.cleanupRunFilesEffect)
   }
 }
