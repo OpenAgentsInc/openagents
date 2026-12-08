@@ -15,14 +15,18 @@ import {
   type RingGlyphOptions
 } from "@openagentsinc/ui"
 import {
+  DEFAULT_ACCESS_GATE_POLICY,
   DEFAULT_WARNING_LEAD_MINUTES,
   ParentPermissionScopeSchema,
   evaluateWorldSchedule,
   getModPack,
   isAdminRole,
   isValidIanaTimeZone,
-  parseTimeToMinute
+  parseTimeToMinute,
+  type AccessGateMode,
+  type CommunityProvider
 } from "@openagentsinc/worlds"
+import { renderCommunityGateSection } from "./CommunityGateSection.ts"
 import {
   BUILD_HOTBAR,
   type GameBuilderClientSession,
@@ -42,7 +46,11 @@ const HudModelSchema = Schema.Struct({
   worldNameInput: Schema.String,
   guestNameInput: Schema.String,
   inviteCodeInput: Schema.String,
+  classCodeInput: Schema.String,
   claimLabelInput: Schema.String,
+  gateTargetInput: Schema.String,
+  gateTierInput: Schema.String,
+  gateHandlesInput: Schema.String,
   twitchInput: Schema.String,
   chatSenderInput: Schema.String,
   chatInput: Schema.String,
@@ -64,7 +72,16 @@ const HudMsg = UiSchema.TaggedEnum({
   SetWorldNameInput: { value: Schema.String },
   SetGuestNameInput: { value: Schema.String },
   SetInviteCodeInput: { value: Schema.String },
+  SetClassCodeInput: { value: Schema.String },
   SetClaimLabelInput: { value: Schema.String },
+  SetGateTargetInput: { value: Schema.String },
+  SetGateTierInput: { value: Schema.String },
+  SetGateHandlesInput: { value: Schema.String },
+  SetGateMode: { mode: Schema.String },
+  SetGateProvider: { provider: Schema.String },
+  SaveGatePolicy: {},
+  RotateClassCode: {},
+  EndClassSession: {},
   SetTwitchInput: { value: Schema.String },
   SetChatSenderInput: { value: Schema.String },
   SetChatInput: { value: Schema.String },
@@ -158,7 +175,11 @@ export const mountGameBuilderHud = (
       worldNameInput: session.state?.contentPack.defaultWorldName || "My Frontier Outpost",
       guestNameInput: session.state?.identity.displayName || "Explorer",
       inviteCodeInput: "",
+      classCodeInput: "",
       claimLabelInput: "Safe Build Zone",
+      gateTargetInput: "",
+      gateTierInput: "",
+      gateHandlesInput: "",
       twitchInput: "",
       chatSenderInput: "MarsViewer99",
       chatInput: "!drop supply crate!",
@@ -181,7 +202,53 @@ export const mountGameBuilderHud = (
         SetWorldNameInput: ({ value }) => $.set({ ...$.model, worldNameInput: value }),
         SetGuestNameInput: ({ value }) => $.set({ ...$.model, guestNameInput: value }),
         SetInviteCodeInput: ({ value }) => $.set({ ...$.model, inviteCodeInput: value }),
+        SetClassCodeInput: ({ value }) => $.set({ ...$.model, classCodeInput: value }),
         SetClaimLabelInput: ({ value }) => $.set({ ...$.model, claimLabelInput: value }),
+        SetGateTargetInput: ({ value }) => $.set({ ...$.model, gateTargetInput: value }),
+        SetGateTierInput: ({ value }) => $.set({ ...$.model, gateTierInput: value }),
+        SetGateHandlesInput: ({ value }) => $.set({ ...$.model, gateHandlesInput: value }),
+        SetGateMode: ({ mode }) => {
+          const cur = session.state.world.manifest.accessGate ?? DEFAULT_ACCESS_GATE_POLICY
+          const nextMode = mode as AccessGateMode
+          session.setAccessGate({
+            ...cur,
+            mode: nextMode,
+            provider:
+              nextMode === "classroom_roster"
+                ? (cur.provider ?? "google_classroom")
+                : nextMode === "community_role"
+                  ? (cur.provider ?? "twitch")
+                  : cur.provider
+          })
+          return $.model
+        },
+        SetGateProvider: ({ provider }) => {
+          const cur = session.state.world.manifest.accessGate ?? DEFAULT_ACCESS_GATE_POLICY
+          session.setAccessGate({ ...cur, provider: provider as CommunityProvider })
+          return $.model
+        },
+        SaveGatePolicy: () => {
+          const cur = session.state.world.manifest.accessGate ?? DEFAULT_ACCESS_GATE_POLICY
+          const handles = $.model.gateHandlesInput
+            .split(/[\s,]+/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+          session.setAccessGate({
+            ...cur,
+            ...( $.model.gateTargetInput.trim() ? { channelOrCourseId: $.model.gateTargetInput.trim() } : {}),
+            ...( $.model.gateTierInput.trim() ? { requiredTier: $.model.gateTierInput.trim() } : {}),
+            allowedHandles: handles.length > 0 ? handles : [...cur.allowedHandles]
+          })
+          return $.model
+        },
+        RotateClassCode: () => {
+          void session.rotateClassJoinCode()
+          return $.model
+        },
+        EndClassSession: () => {
+          void session.endClassroomSession()
+          return $.model
+        },
         SetTwitchInput: ({ value }) => $.set({ ...$.model, twitchInput: value }),
         SetChatSenderInput: ({ value }) => $.set({ ...$.model, chatSenderInput: value }),
         SetChatInput: ({ value }) => $.set({ ...$.model, chatInput: value }),
@@ -248,7 +315,8 @@ export const mountGameBuilderHud = (
           void session.submitGuestJoin(
             $.model.guestNameInput,
             $.model.childChecked,
-            $.model.parentContactInput
+            $.model.parentContactInput,
+            $.model.classCodeInput
           )
           return $.model
         },
@@ -547,6 +615,11 @@ export const mountGameBuilderHud = (
                     .attrs({ placeholder: "Your name", "aria-label": "Your name" })
                     .value(model.guestNameInput)
                     .on("input", ({ value }) => HudMsg.SetGuestNameInput({ value })),
+                  h.input
+                    .class("gb-input")
+                    .attrs({ placeholder: "Class code", "aria-label": "Class code" })
+                    .value(model.classCodeInput)
+                    .on("input", ({ value }) => HudMsg.SetClassCodeInput({ value })),
                   h.button
                     .class("gb-btn")
                     .attrs({
@@ -713,6 +786,23 @@ export const mountGameBuilderHud = (
               })
             )
           ),
+          amAdmin
+            ? renderCommunityGateSection(h, {
+                policy: m.accessGate ?? DEFAULT_ACCESS_GATE_POLICY,
+                targetInput: model.gateTargetInput || m.accessGate?.channelOrCourseId || "",
+                tierInput: model.gateTierInput || m.accessGate?.requiredTier || "",
+                handlesInput: model.gateHandlesInput || (m.accessGate?.allowedHandles.join(", ") ?? ""),
+                onSelectMode: (mode) => HudMsg.SetGateMode({ mode }),
+                onSelectProvider: (provider) => HudMsg.SetGateProvider({ provider }),
+                onTargetInput: (value) => HudMsg.SetGateTargetInput({ value }),
+                onTierInput: (value) => HudMsg.SetGateTierInput({ value }),
+                onHandlesInput: (value) => HudMsg.SetGateHandlesInput({ value }),
+                onSaveGate: () => HudMsg.SaveGatePolicy(),
+                onRotateClassCode: () => HudMsg.RotateClassCode(),
+                onEndClass: () => HudMsg.EndClassSession(),
+                onCopyClassCode: (code) => HudMsg.CopyText({ text: code, label: "code" })
+              })
+            : null,
           amAdmin
             ? section(
                 "Protect",

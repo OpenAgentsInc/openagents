@@ -38,6 +38,7 @@ import {
   sampleTerrainHeight
 } from "./generator.ts"
 import { applySetWorldScheduleCommand, formatScheduleClosedReason, isWorldOpenAt } from "./schedule.ts"
+import { applySetAccessGateTransition } from "./access-gate.ts"
 import {
   BanActorCommandSchema,
   BreakPieceCommandSchema,
@@ -46,6 +47,7 @@ import {
   ChestToggleLockCommandSchema,
   CreateClaimCommandSchema,
   PlacePieceCommandSchema,
+  SetAccessGateCommandSchema,
   SetAccessStateCommandSchema,
   SetModPackCommandSchema,
   SetRoleCommandSchema,
@@ -65,6 +67,7 @@ export {
   ChestToggleLockCommandSchema,
   CreateClaimCommandSchema,
   PlacePieceCommandSchema,
+  SetAccessGateCommandSchema,
   SetAccessStateCommandSchema,
   SetModPackCommandSchema,
   SetRoleCommandSchema,
@@ -1215,6 +1218,13 @@ export const applyWorldCommand = (
 
     case "SetWorldSchedule":
       return applySetWorldScheduleCommand(state, role, cmd)
+
+    case "SetAccessGate": {
+      if (!isAdminRole(role)) return { state, ok: false, reason: "Only Owner or Co-Owner can update world access gate.", audioCue: "protected_buzz" }
+      const { kicked, nextPlayers } = applySetAccessGateTransition(state, cmd.accessGate, cmd.kickIneligible ?? true)
+      const audit = appendAudit(state, "SetAccessGate", cmd.actorId, cmd.actorName, cmd.wallTimeMs, state.manifest.worldId, 0, 0, 0, `${cmd.actorName} set access gate to ${cmd.accessGate.mode}`, { accessGate: state.manifest.accessGate }, { accessGate: cmd.accessGate, kicked })
+      return { ok: true, audioCue: cmd.accessGate.mode === "open" ? "unlock_chime" : "lock_alarm", auditEntry: audit.entry, kickedActors: kicked, state: { ...state, manifest: { ...state.manifest, accessGate: cmd.accessGate, worldRev: state.manifest.worldRev + 1, updatedAtMs: cmd.wallTimeMs }, players: nextPlayers, auditLog: audit.auditLog, nextAuditSeq: audit.nextAuditSeq } }
+    }
 
     case "SetModPack": {
       if (!isAdminRole(role)) {

@@ -13,6 +13,7 @@ import {
 } from "@openagentsinc/effect-3d"
 import {
   CURRENT_PROTOCOL_VERSION,
+  DEFAULT_ACCESS_GATE_POLICY,
   DEFAULT_CONTENT_PACK,
   PROTOCOL_CAPABILITIES,
   applyWorldCommand,
@@ -25,8 +26,8 @@ import {
   renderQrSvg,
   stepWorldTick,
   toWorldSnapshot,
+  type AccessGatePolicy,
   type AccessState,
-  type AuditEntry,
   type ParentApprovalRequest,
   type ParentPermissionScope,
   type PlayerState,
@@ -36,8 +37,7 @@ import {
   type WorldCommand,
   type WorldContentPack,
   type WorldSchedule,
-  type WorldSimState,
-  type WorldSnapshot
+  type WorldSimState
 } from "@openagentsinc/worlds"
 import {
   downloadE3dWorldZip,
@@ -71,13 +71,17 @@ import {
 
 import {
   BUILD_HOTBAR,
+  fetchAuditApi,
+  fetchInviteApi,
   fetchParentRequestApi,
+  postClassCodeActionApi,
   postConnectTwitchApi,
   postDemoStreamChatApi,
+  postJoinWorldApi,
+  publishWorldApi,
   randomId,
   type ClientUiViewState,
-  type HudPanelId,
-  type PendingInviteInfo
+  type HudPanelId
 } from "./session-types.ts"
 
 export {
@@ -101,6 +105,7 @@ export class GameBuilderClientSession {
   private ws: WebSocket | null = null
   private sse: EventSource | null = null
   private resumeToken: string | null = null
+  private seatTicket: string | null = null
   private sessionGen = 0
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
   private toastTimer: ReturnType<typeof setTimeout> | null = null
@@ -407,36 +412,17 @@ export class GameBuilderClientSession {
 
   async shareWorldToCloud(): Promise<void> {
     try {
-      const snap = toWorldSnapshot(this.state.world)
-      const res = await fetch("/api/worlds", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          snapshot: snap,
-          ownerActorId: this.state.identity.actorId,
-          ownerName: this.state.identity.displayName,
-          ownerPubKey: this.state.identity.pubKey
-        }),
-        signal: AbortSignal.timeout(8000)
+      const data = await publishWorldApi({
+        snapshot: toWorldSnapshot(this.state.world),
+        ownerActorId: this.state.identity.actorId,
+        ownerName: this.state.identity.displayName,
+        ownerPubKey: this.state.identity.pubKey
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      const data = (await res.json()) as {
-        worldId: string
-        inviteCode: string
-        inviteUrl: string
-        snapshot: WorldSnapshot
-      }
-
       const inviteUrl = `${window.location.origin}/j/${data.inviteCode}`
       const inviteQrSvg = renderQrSvg(inviteUrl, 176)
       const nextWorld = fromWorldSnapshot(data.snapshot)
       await saveWorldLocal(data.snapshot)
-      this.patch({
-        world: nextWorld,
-        inviteUrl,
-        inviteQrSvg,
-        openPanel: "share"
-      })
+      this.patch({ world: nextWorld, inviteUrl, inviteQrSvg, openPanel: "share" })
       await this.connectCloudWorld(data.worldId)
       this.notify("World is live. Copy the link to invite friends.")
     } catch {
@@ -447,71 +433,49 @@ export class GameBuilderClientSession {
 
   async loadInviteCode(code: string): Promise<void> {
     try {
-      const res = await fetch(`/api/invites/${encodeURIComponent(code)}`, {
-        signal: AbortSignal.timeout(6000)
-      })
-      if (!res.ok) {
+      const world = await fetchInviteApi(code)
+      if (!world) {
         this.notify("Invite not found", "error")
         return
       }
-      const data = (await res.json()) as { world: PendingInviteInfo }
-      this.patch({
-        pendingInvite: { ...data.world, code },
-        kickedReason: null
-      })
+      this.patch({ pendingInvite: { ...world, code }, kickedReason: null })
     } catch {
       this.notify("Can't reach the server. You're still offline.", "warn")
     }
   }
 
-  async submitGuestJoin(displayName: string, childMode: boolean, parentContact?: string): Promise<void> {
+  async submitGuestJoin(
+    displayName: string,
+    childMode: boolean,
+    parentContact?: string,
+    classCode?: string
+  ): Promise<void> {
     const invite = this.state.pendingInvite
     if (!invite) return
     const identity = await updateGuestDisplayName(displayName.trim() || "Guest")
     this.patch({ identity, childAccountMode: childMode })
 
     try {
-      const res = await fetch(`/api/worlds/${encodeURIComponent(invite.worldId)}/join`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          actorId: identity.actorId,
-          displayName: identity.displayName,
-          pubKey: identity.pubKey,
-          childMode,
-          ...(parentContact?.trim() ? { parentContact: parentContact.trim() } : {})
-        }),
-        signal: AbortSignal.timeout(8000)
+      const { status, ok, body } = await postJoinWorldApi(invite.worldId, {
+        actorId: identity.actorId,
+        displayName: identity.displayName,
+        pubKey: identity.pubKey,
+        childMode,
+        inviteCode: invite.code,
+        ...(parentContact?.trim() ? { parentContact: parentContact.trim() } : {}),
+        ...(classCode?.trim() ? { classCode: classCode.trim() } : {})
       })
-
-      const body = (await res.json()) as {
-        error?: string
-        requiresParentApproval?: boolean
-        request?: ParentApprovalRequest
-        parentApprovalUrl?: string
-      }
-
-      if (res.status === 202 && body.requiresParentApproval && body.request && body.parentApprovalUrl) {
-        this.patch({
-          waitingParentRequest: {
-            request: body.request,
-            parentApprovalUrl: body.parentApprovalUrl
-          }
-        })
+      if (status === 202 && body.requiresParentApproval && body.request && body.parentApprovalUrl) {
+        this.patch({ waitingParentRequest: { request: body.request, parentApprovalUrl: body.parentApprovalUrl } })
         this.listenForParentApproval(body.request)
         return
       }
-
-      if (!res.ok) {
+      if (!ok) {
         this.notify(body.error ?? "Unable to join world", "error")
         return
       }
-
-      this.patch({
-        pendingInvite: null,
-        waitingParentRequest: null,
-        kickedReason: null
-      })
+      if (body.seatTicket) this.seatTicket = body.seatTicket
+      this.patch({ pendingInvite: null, waitingParentRequest: null, kickedReason: null })
       window.history.replaceState({}, "", "/")
       await this.connectCloudWorld(invite.worldId)
       const inviteUrl = `${window.location.origin}/j/${invite.code}`
@@ -766,7 +730,8 @@ export class GameBuilderClientSession {
               displayName: this.state.identity.displayName,
               pubKey: this.state.identity.pubKey,
               protocolVersion: CURRENT_PROTOCOL_VERSION,
-              capabilities: [...PROTOCOL_CAPABILITIES]
+              capabilities: [...PROTOCOL_CAPABILITIES],
+              ...(this.seatTicket ? { seatTicket: this.seatTicket } : {})
             })
           )
         }
@@ -1271,20 +1236,10 @@ export class GameBuilderClientSession {
     this.patch({ openPanel: "inspect", inspectedTargetId: id ?? null })
 
     if (this.state.mode === "online") {
-      try {
-        const qs = id ? `?targetId=${encodeURIComponent(id)}` : ""
-        const apiOrigin = this.activeHttpOrigin ?? ""
-        const res = await fetch(
-          `${apiOrigin}/api/worlds/${encodeURIComponent(this.state.world.manifest.worldId)}/audit${qs}`,
-          { signal: AbortSignal.timeout(4000) }
-        )
-        if (res.ok) {
-          const data = (await res.json()) as { entries: ReadonlyArray<AuditEntry> }
-          this.patch({ inspectEntries: data.entries })
-          return
-        }
-      } catch {
-        // fallback to local snapshot log
+      const entries = await fetchAuditApi(this.activeHttpOrigin ?? "", this.state.world.manifest.worldId, id)
+      if (entries) {
+        this.patch({ inspectEntries: entries })
+        return
       }
     }
     const localEntries = queryAuditLog(this.state.world, { targetId: id, limit: 50 })
@@ -1362,17 +1317,48 @@ export class GameBuilderClientSession {
   }
 
   setWorldSchedule(schedule: WorldSchedule, activateScheduledAccess = true): void {
-    this.dispatchCommand({
-      kind: "SetWorldSchedule",
-      ...this.cmdMeta(),
-      schedule,
-      activateScheduledAccess
-    })
+    this.dispatchCommand({ kind: "SetWorldSchedule", ...this.cmdMeta(), schedule, activateScheduledAccess })
   }
 
   getScheduleEvaluation(nowMs = Date.now()): ScheduleEvaluation | null {
     const schedule = this.state.world.manifest.schedule
     return schedule ? evaluateWorldSchedule(schedule, nowMs) : null
+  }
+
+  setAccessGate(accessGate: AccessGatePolicy): void {
+    this.dispatchCommand({ kind: "SetAccessGate", ...this.cmdMeta(), accessGate, kickIneligible: true })
+  }
+
+  async rotateClassJoinCode(): Promise<void> {
+    const { world, identity, mode } = this.state
+    if (mode === "online") {
+      if (await postClassCodeActionApi(world.manifest.worldId, "rotate", identity.actorId, identity.displayName)) {
+        this.notify("New class code ready")
+      }
+      return
+    }
+    const base = world.manifest.accessGate ?? DEFAULT_ACCESS_GATE_POLICY
+    const classCode = Math.random().toString(36).slice(2, 8).toUpperCase()
+    this.setAccessGate({ ...base, mode: "classroom_roster", provider: "google_classroom", classCode, classCodeExpiresAtMs: Date.now() + 3600_000, allowGuestSeats: true })
+  }
+
+  async endClassroomSession(): Promise<void> {
+    const { world, identity, mode } = this.state
+    if (mode === "online") {
+      if (await postClassCodeActionApi(world.manifest.worldId, "end", identity.actorId, identity.displayName)) {
+        this.notify("Class ended")
+      }
+      return
+    }
+    const base = world.manifest.accessGate ?? DEFAULT_ACCESS_GATE_POLICY
+    this.setAccessGate({
+      mode: "classroom_roster",
+      ...(base.provider ? { provider: base.provider } : {}),
+      ...(base.channelOrCourseId ? { channelOrCourseId: base.channelOrCourseId } : {}),
+      allowedHandles: [...base.allowedHandles],
+      allowGuestSeats: false,
+      revokedActorIds: [...base.revokedActorIds]
+    })
   }
 
   toggleModPack(): void {

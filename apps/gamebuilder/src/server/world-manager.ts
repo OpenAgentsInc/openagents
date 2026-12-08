@@ -38,12 +38,14 @@ import {
 import type { WorldsDb } from "./db.ts"
 import type { WorldBlobStore } from "./gcs.ts"
 import type { ActiveWorldSessionInfo, KickedChildWorldInfo } from "./parent-permissions.ts"
+import { CommunityGateService } from "./community-gate.ts"
 import { TwitchBridgeManager, detectStreamTrigger } from "./stream-bridge.ts"
 
 export interface WorldManagerOptions {
   readonly db: WorldsDb
   readonly blobs: WorldBlobStore
   readonly contentPack?: WorldContentPack | undefined
+  readonly communityGate?: CommunityGateService | undefined
   readonly idleFlushMs?: number | undefined
   readonly reconnectHoldMs?: number | undefined
   readonly tickHz?: number | undefined
@@ -85,6 +87,7 @@ export class WorldManager {
   readonly db: WorldsDb
   readonly blobs: WorldBlobStore
   readonly contentPack: WorldContentPack
+  readonly communityGate: CommunityGateService
   readonly twitch = new TwitchBridgeManager()
   readonly idleFlushMs: number
   readonly reconnectHoldMs: number
@@ -111,6 +114,8 @@ export class WorldManager {
     this.db = options.db
     this.blobs = options.blobs
     this.contentPack = options.contentPack ?? DEFAULT_CONTENT_PACK
+    this.communityGate =
+      options.communityGate ?? new CommunityGateService({ ticketSecret: "gamebuilder-dev-secret" })
     this.idleFlushMs = options.idleFlushMs ?? 60_000
     this.reconnectHoldMs = options.reconnectHoldMs ?? 60_000
     this.tickHz = options.tickHz ?? 30
@@ -322,6 +327,7 @@ export class WorldManager {
       readonly actorId: string
       readonly displayName?: string | undefined
       readonly pubKey?: string | undefined
+      readonly seatTicket?: string | undefined
       readonly resumeToken?: string | undefined
       readonly sessionGen?: number | undefined
       readonly protocolVersion?: number | undefined
@@ -409,6 +415,13 @@ export class WorldManager {
           runtime.sessions.delete(msg.actorId)
           return
         }
+        const gateCheck = this.communityGate.validateWsSeat(runtime.state, msg.actorId, msg.seatTicket, true)
+        if (!gateCheck.allowed) {
+          runtime.sessions.delete(msg.actorId)
+          this.sendWs(ws, { type: "Kicked", reason: gateCheck.reason ?? "Access denied" })
+          ws.close(4003, "gate denied")
+          return
+        }
         if (existing.ws && existing.ws !== ws) {
           try {
             existing.ws.close(4001, "superseded")
@@ -456,6 +469,12 @@ export class WorldManager {
         reason: negotiation.rejectReason ?? "Unsupported protocol version."
       })
       ws.close(4002, "unsupported protocol")
+      return
+    }
+    const gateCheck = this.communityGate.validateWsSeat(runtime.state, msg.actorId, msg.seatTicket, false)
+    if (!gateCheck.allowed) {
+      this.sendWs(ws, { type: "Kicked", reason: gateCheck.reason ?? "Access denied" })
+      ws.close(4003, "gate denied")
       return
     }
 
@@ -575,7 +594,7 @@ export class WorldManager {
     worldId: string,
     ws: WebSocket | null,
     cmd: WorldCommand
-  ): Promise<{ readonly ok: boolean; readonly reason?: string | undefined }> {
+  ): Promise<{ readonly ok: boolean; readonly reason?: string | undefined; readonly kickedActors?: ReadonlyArray<string> | undefined }> {
     const runtime = await this.ensureWorldLoaded(worldId)
     if (!runtime) return { ok: false, reason: "World not found" }
 
@@ -622,8 +641,22 @@ export class WorldManager {
         await this.db.syncAuditUndoneFlags(worldId, runtime.state.auditLog).catch(() => undefined)
       }
 
-      if (cmd.kind === "SetAccessState" && cmd.accessState === "locked" && outcome.kickedActors?.length) {
-        for (const targetId of outcome.kickedActors) {
+      let kickedList = Array.from(outcome.kickedActors ?? [])
+      if (cmd.kind === "SetAccessGate") {
+        const extraKicks = this.communityGate.findIneligibleActiveSeats(
+          worldId,
+          runtime.state,
+          runtime.sessions.keys()
+        )
+        kickedList = Array.from(new Set([...kickedList, ...extraKicks]))
+        for (const pid of extraKicks) {
+          runtime.state = markPlayerConnectionState(runtime.state, pid, false, false)
+        }
+        this.communityGate.revokeTrackedSeats(worldId, kickedList)
+      }
+
+      if (cmd.kind === "SetAccessState" && cmd.accessState === "locked" && kickedList.length) {
+        for (const targetId of kickedList) {
           const sess = runtime.sessions.get(targetId)
           if (sess?.ws) {
             this.sendWs(sess.ws, {
@@ -644,16 +677,20 @@ export class WorldManager {
           }
           runtime.sessions.delete(targetId)
         }
-      } else if (outcome.kickedActors?.length) {
-        for (const targetId of outcome.kickedActors) {
+      } else if (kickedList.length) {
+        const kickReason =
+          cmd.kind === "SetAccessGate"
+            ? `Access revoked or class ended by ${cmd.actorName}`
+            : `Banned by ${cmd.actorName}`
+        for (const targetId of kickedList) {
           const sess = runtime.sessions.get(targetId)
           if (sess?.ws) {
             this.sendWs(sess.ws, {
               type: "Kicked",
-              reason: `Banned by ${cmd.actorName}`
+              reason: kickReason
             })
             try {
-              sess.ws.close(4003, "banned")
+              sess.ws.close(4003, cmd.kind === "SetAccessGate" ? "access revoked" : "banned")
             } catch {
               // ignore
             }
@@ -675,6 +712,7 @@ export class WorldManager {
         ...(outcome.auditEntry?.summary !== undefined ? { notice: outcome.auditEntry.summary } : {})
       })
       void this.flushWorld(runtime)
+      return { ok: outcome.ok, reason: outcome.reason, kickedActors: kickedList }
     }
 
     return { ok: outcome.ok, reason: outcome.reason }

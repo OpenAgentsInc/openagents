@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { WorldScheduleSchema } from "./schedule.ts"
 import { ParentPermissionScopeSchema } from "./family-permissions.ts"
+import { AccessGatePolicySchema } from "./access-gate.ts"
 
 export const MIN_SUPPORTED_SCHEMA_VERSION = 1
 export const CURRENT_SCHEMA_VERSION = 2
@@ -111,6 +112,7 @@ export const AuditActionSchema = Schema.Literals([
   "UndoActorActions",
   "SetAccessState",
   "SetWorldSchedule",
+  "SetAccessGate",
   "SetModPack",
   "TriggerStreamEvent"
 ])
@@ -191,6 +193,7 @@ export const WorldManifestSchema = Schema.Struct({
   modPackId: Schema.String,
   accessState: AccessStateSchema,
   schedule: Schema.optional(WorldScheduleSchema),
+  accessGate: Schema.optional(AccessGatePolicySchema),
   nightMode: Schema.Boolean,
   autoOwnership: Schema.Boolean,
   triggersPaused: Schema.Boolean,

@@ -8,7 +8,8 @@ import {
   type ParentPermissionGrant,
   type PieceKind,
   type WorldContentPack,
-  type WorldSimState
+  type WorldSimState,
+  type WorldSnapshot
 } from "@openagentsinc/worlds"
 import type { GuestDeviceIdentity, StoredLocalWorld } from "./storage.ts"
 import type { RendererStatus } from "./renderer.ts"
@@ -174,4 +175,96 @@ export const postParentDecisionApi = async (
   if (!res.ok) return null
   const data = (await res.json()) as { request: ParentApprovalRequest }
   return data.request
+}
+
+export const postClassCodeActionApi = async (
+  worldId: string,
+  action: "rotate" | "end",
+  actorId: string,
+  actorName: string
+): Promise<boolean> => {
+  const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}/gate/class-code`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action, actorId, actorName })
+  })
+  return res.ok
+}
+
+export const publishWorldApi = async (payload: {
+  snapshot: WorldSnapshot
+  ownerActorId: string
+  ownerName: string
+  ownerPubKey: string
+}): Promise<{ worldId: string; inviteCode: string; inviteUrl: string; snapshot: WorldSnapshot }> => {
+  const res = await fetch("/api/worlds", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(8000)
+  })
+  if (!res.ok) throw new Error(`HTTP ${res.status}`)
+  return (await res.json()) as {
+    worldId: string
+    inviteCode: string
+    inviteUrl: string
+    snapshot: WorldSnapshot
+  }
+}
+
+export const fetchInviteApi = async (code: string): Promise<PendingInviteInfo | null> => {
+  const res = await fetch(`/api/invites/${encodeURIComponent(code)}`, {
+    signal: AbortSignal.timeout(6000)
+  })
+  if (!res.ok) return null
+  const data = (await res.json()) as { world: PendingInviteInfo }
+  return data.world
+}
+
+export const postJoinWorldApi = async (
+  worldId: string,
+  body: Record<string, unknown>
+): Promise<{
+  status: number
+  ok: boolean
+  body: {
+    error?: string
+    seatTicket?: string
+    requiresParentApproval?: boolean
+    request?: ParentApprovalRequest
+    parentApprovalUrl?: string
+  }
+}> => {
+  const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(8000)
+  })
+  const parsed = (await res.json()) as {
+    error?: string
+    seatTicket?: string
+    requiresParentApproval?: boolean
+    request?: ParentApprovalRequest
+    parentApprovalUrl?: string
+  }
+  return { status: res.status, ok: res.ok, body: parsed }
+}
+
+export const fetchAuditApi = async (
+  apiOrigin: string,
+  worldId: string,
+  targetId?: string
+): Promise<ReadonlyArray<AuditEntry> | null> => {
+  try {
+    const qs = targetId ? `?targetId=${encodeURIComponent(targetId)}` : ""
+    const res = await fetch(`${apiOrigin}/api/worlds/${encodeURIComponent(worldId)}/audit${qs}`, {
+      signal: AbortSignal.timeout(4000)
+    })
+    if (!res.ok) return null
+    const data = (await res.json()) as { entries: ReadonlyArray<AuditEntry> }
+    return data.entries
+  } catch {
+    return null
+  }
 }

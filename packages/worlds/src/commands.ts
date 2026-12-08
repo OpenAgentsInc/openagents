@@ -7,6 +7,7 @@ import {
   StreamTriggerSchema
 } from "./schema.ts"
 import { WorldScheduleSchema } from "./schedule.ts"
+import { AccessGatePolicySchema } from "./access-gate.ts"
 
 export const PlacePieceCommandSchema = Schema.Struct({
   kind: Schema.Literal("PlacePiece"),
@@ -137,6 +138,16 @@ export const SetWorldScheduleCommandSchema = Schema.Struct({
   activateScheduledAccess: Schema.optional(Schema.Boolean)
 })
 
+export const SetAccessGateCommandSchema = Schema.Struct({
+  kind: Schema.Literal("SetAccessGate"),
+  commandId: Schema.String,
+  actorId: Schema.String,
+  actorName: Schema.String,
+  wallTimeMs: Schema.Number,
+  accessGate: AccessGatePolicySchema,
+  kickIneligible: Schema.optional(Schema.Boolean)
+})
+
 export const SetModPackCommandSchema = Schema.Struct({
   kind: Schema.Literal("SetModPack"),
   commandId: Schema.String,
@@ -181,6 +192,7 @@ export const WorldCommandSchema = Schema.Union([
   UndoActorActionsCommandSchema,
   SetAccessStateCommandSchema,
   SetWorldScheduleCommandSchema,
+  SetAccessGateCommandSchema,
   SetModPackCommandSchema,
   TriggerStreamEventCommandSchema,
   SetTriggersPausedCommandSchema

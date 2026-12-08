@@ -47,6 +47,11 @@ import {
   ParentPermissionsService,
   type ParentNotificationAdapter
 } from "./parent-permissions.ts"
+import {
+  CommunityGateService,
+  handleCommunityGateHttpRoute,
+  type CommunityEntitlementVerifier
+} from "./community-gate.ts"
 import { WorldManager } from "./world-manager.ts"
 
 export interface GameBuilderServerOptions {
@@ -57,6 +62,8 @@ export interface GameBuilderServerOptions {
   readonly gcsLocalDir?: string | undefined
   readonly staticDir?: string | undefined
   readonly ticketSecret?: string | undefined
+  readonly ticketTtlMs?: number | undefined
+  readonly communityVerifier?: CommunityEntitlementVerifier | undefined
   readonly idleFlushMs?: number | undefined
   readonly scheduleCheckIntervalMs?: number | undefined
   readonly now?: (() => number) | undefined
@@ -72,6 +79,7 @@ export interface GameBuilderServerHandle {
   readonly wss: WebSocketServer
   readonly manager: WorldManager
   readonly parentPermissions: ParentPermissionsService
+  readonly communityGate: CommunityGateService
   readonly db: WorldsDb
   readonly blobs: WorldBlobStore
   readonly contentPack: WorldContentPack
@@ -142,15 +150,6 @@ const sendJson = (res: http.ServerResponse, status: number, body: unknown): void
   res.end(payload)
 }
 
-const signSeatTicket = (
-  secret: string,
-  payload: { worldId: string; actorId: string; displayName: string; pubKey: string; expMs: number }
-): string => {
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
-  const sig = crypto.createHmac("sha256", secret).update(encoded).digest("base64url")
-  return `${encoded}.${sig}`
-}
-
 export const createGameBuilderServer = async (
   options: GameBuilderServerOptions = {}
 ): Promise<GameBuilderServerHandle> => {
@@ -165,10 +164,18 @@ export const createGameBuilderServer = async (
     ? createGcsBlobStore(options.gcsBucket)
     : createDiskBlobStore(options.gcsLocalDir ?? path.resolve(process.cwd(), ".local-gcs"))
 
+  const ticketSecret = options.ticketSecret ?? process.env.TICKET_SECRET ?? "gamebuilder-dev-secret"
+  const communityGate = new CommunityGateService({
+    ticketSecret,
+    verifier: options.communityVerifier,
+    ticketTtlMs: options.ticketTtlMs
+  })
+
   const manager = new WorldManager({
     db,
     blobs,
     contentPack,
+    communityGate,
     idleFlushMs: options.idleFlushMs ?? 60_000,
     scheduleCheckIntervalMs: options.scheduleCheckIntervalMs,
     now: options.now
@@ -195,8 +202,6 @@ export const createGameBuilderServer = async (
   })
   await parentPermissions.init()
   manager.setParentAccessCheck((input) => parentPermissions.checkWebSocketAccess(input))
-
-  const ticketSecret = options.ticketSecret ?? process.env.TICKET_SECRET ?? "gamebuilder-dev-secret"
   const botGlbPathOverride = options.botGlbFile ?? process.env.BOT_GLB_FILE
   const botGlbBytes =
     botGlbPathOverride && fs.existsSync(botGlbPathOverride)
@@ -474,6 +479,17 @@ export const createGameBuilderServer = async (
         return
       }
 
+      // ---- Community & Classroom Access Gate Endpoints (/api/worlds/:id/gate/:action) ----
+      const gateSubMatch = /^\/api\/worlds\/([^/]+)\/gate\/([^/]+)$/.exec(pathname)
+      if (gateSubMatch) {
+        const worldId = decodeURIComponent(gateSubMatch[1]!)
+        const action = decodeURIComponent(gateSubMatch[2]!)
+        const body = method === "POST" ? await readJsonBody(req) : {}
+        const result = await handleCommunityGateHttpRoute(manager, worldId, action, method, body)
+        sendJson(res, result.status, result.body)
+        return
+      }
+
       // ---- World Details, Join, Download .e3dworld.zip, Audit, Stream Chat, Twitch ----
       const worldSubMatch = /^\/api\/worlds\/([^/]+)(?:\/([^/]+))?$/.exec(pathname)
       if (worldSubMatch) {
@@ -595,19 +611,35 @@ export const createGameBuilderServer = async (
             }
           }
 
-          await manager.ensureWorldLoaded(worldId)
-          const ticket = signSeatTicket(ticketSecret, {
-            worldId,
+          const verified = await communityGate.verifyAndIssueSeat(simState, {
             actorId,
             displayName,
             pubKey,
-            expMs: Date.now() + 60 * 60 * 1000
+            handle: typeof body.handle === "string" ? body.handle : undefined,
+            provider: typeof body.provider === "string" ? (body.provider as "twitch" | "youtube" | "patreon" | "google_classroom") : undefined,
+            accessToken: typeof body.accessToken === "string" ? body.accessToken : undefined,
+            userId: typeof body.userId === "string" ? body.userId : undefined,
+            classCode: typeof body.classCode === "string" ? body.classCode : undefined,
+            inviteCode: typeof body.inviteCode === "string" ? body.inviteCode : undefined,
+            seatTicket: typeof body.seatTicket === "string" ? body.seatTicket : undefined
           })
+          if (!verified.ok) {
+            sendJson(res, verified.status, {
+              error: verified.error,
+              code: verified.code,
+              ...(verified.instructions !== undefined ? { instructions: verified.instructions } : {})
+            })
+            return
+          }
+
+          await manager.ensureWorldLoaded(worldId)
           sendJson(res, 200, {
             worldId,
-            actorId,
-            role,
-            seatTicket: ticket,
+            actorId: verified.actorId,
+            role: verified.role,
+            seatKind: verified.seatKind,
+            seatTicket: verified.seatTicket,
+            expiresAtMs: verified.expiresAtMs,
             wsPath: `/ws/${encodeURIComponent(worldId)}`
           })
           return
@@ -838,6 +870,7 @@ export const createGameBuilderServer = async (
     wss,
     manager,
     parentPermissions,
+    communityGate,
     db,
     blobs,
     contentPack,
