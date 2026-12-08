@@ -3732,51 +3732,134 @@ oa_fetch_close :: (s: [] SwarmFetchSession) #effects(all) {
   if s[0].part_fd >= 0 { _ = file_close(s[0].part_fd); s[0].part_fd = -1; }
 }
 
-oa_probe_remote_size :: (w: [] HttpWork, url: string, hf_token: string) -> int #effects(all) {
-  body: [4] u8;
+oa_starts_ci :: (s: string, prefix_lower: string) -> bool {
+  if prefix_lower.count > s.count { return false; }
+  for i: 0..<prefix_lower.count {
+    c := s[i];
+    if c >= 'A' && c <= 'Z' { c = cast(u8) (c + 32); }
+    if c != prefix_lower[i] { return false; }
+  }
+  return true;
+}
+
+oa_parse_decimal_size :: (s: string) -> int {
+  if s.count == 0 { return -1; }
+  i := 0;
+  while i < s.count && (s[i] == ' ' || s[i] == '\t') { i += 1; }
+  if i >= s.count || s[i] < '0' || s[i] > '9' { return -1; }
+  sz := 0;
+  while i < s.count {
+    c := s[i];
+    if c < '0' || c > '9' { break; }
+    if sz > 922337203685477580 { return -1; }
+    sz = sz * 10 + cast(int) (c - '0');
+    i += 1;
+  }
+  return ifx sz > 0 then sz else -1;
+}
+
+// Rewrites browser Hugging Face file-page URLs (`https://huggingface.co/<...>/blob/<rev>/<file>`)
+// to direct download URLs (`https://huggingface.co/<...>/resolve/<rev>/<file>`).
+oa_normalize_hf_blob_url :: (url: string, out: [] u8) -> string {
+  pfx := "https://huggingface.co/";
+  if oa_pol_starts(url, pfx) {
+    path_end := url.count;
+    for i: pfx.count..<url.count {
+      if url[i] == '?' || url[i] == '#' { path_end = i; break; }
+    }
+    segs_before := 0;
+    seg_start := pfx.count;
+    i := pfx.count;
+    while i < path_end {
+      if url[i] == '/' {
+        if i > seg_start { segs_before += 1; }
+        // Match `/blob/` after at least `<owner>/<repo>` (2+ segments) and with `<rev>/<file>` after it.
+        if segs_before >= 2 && i + 6 < path_end && cast(string) url[i..<i + 6] == "/blob/" {
+          has_after_slash := false;
+          for j: i + 6..<path_end {
+            if url[j] == '/' && j > i + 6 && j + 1 < path_end {
+              has_after_slash = true;
+              break;
+            }
+          }
+          if has_after_slash {
+            new_len := url.count + 3; // "/resolve/" (9) - "/blob/" (6) = +3
+            if new_len <= out.count {
+              at := 0;
+              for k: 0..<i { out[at] = url[k]; at += 1; }
+              rep := "/resolve/";
+              for k: 0..<rep.count { out[at] = rep[k]; at += 1; }
+              for k: i + 6..<url.count { out[at] = url[k]; at += 1; }
+              return cast(string) out[0..<at];
+            }
+          }
+        }
+        seg_start = i + 1;
+      }
+      i += 1;
+    }
+  }
+  if url.count > out.count { return ""; }
+  for k: 0..<url.count { out[k] = url[k]; }
+  return cast(string) out[0..<url.count];
+}
+
+oa_probe_remote_size :: (w: [] HttpWork, url: string, hf_token: string, body_scratch: [] u8) -> int #effects(all) {
   cur_a: [HTTP_URL_MAX] u8;
   cur_b: [HTTP_URL_MAX] u8;
   if url.count < 8 || url.count > HTTP_URL_MAX { return -1; }
   for i: 0..<url.count { cur_a[i] = url[i]; }
   cur := cast(string) cur_a[0..<url.count];
   auth_buf: [512] u8;
+  linked_sz := -1;
   for hop: 0..<CO_IO_MAX_REDIRECTS + 1 {
     r: HttpResult;
     if co_should_send_hf_token(cur, hf_token) {
       auth_hdr := co_io_cat2("Authorization: Bearer ", hf_token, auth_buf[..]);
+      if auth_hdr.count == 0 { return -1; }
       hdrs := [3] string.[CO_IO_USER_AGENT, "Range: bytes=0-0", auth_hdr];
-      r = http_do(w, "GET", cur, hdrs[..], "", 15000, 0, body[..]);
+      r = http_do(w, "GET", cur, hdrs[..], "", 15000, 0, body_scratch);
     } else {
       hdrs := [2] string.[CO_IO_USER_AGENT, "Range: bytes=0-0"];
-      r = http_do(w, "GET", cur, hdrs[..], "", 15000, 0, body[..]);
+      r = http_do(w, "GET", cur, hdrs[..], "", 15000, 0, body_scratch);
     }
-    if r.error != HTTP_OK { return -1; }
+    if r.error != HTTP_OK && r.error != HTTP_E_TOO_BIG {
+      return ifx linked_sz > 0 then linked_sz else -1;
+    }
+    head_s := cast(string) w[0].head[0..<w[0].head_n];
     if r.code == 206 {
-      cr := http_header(cast(string) w[0].head[0..<w[0].head_n], "content-range");
+      cr := http_header(head_s, "content-range");
       slash := -1;
       for i: 0..<cr.count { if cr[i] == '/' { slash = i; } }
       if slash >= 0 && slash + 1 < cr.count {
-        sz := 0;
-        for i: slash + 1..<cr.count {
-          c := cr[i];
-          if c < '0' || c > '9' { break; }
-          sz = sz * 10 + cast(int) (c - '0');
-        }
+        sz := oa_parse_decimal_size(cast(string) cr[slash + 1..<cr.count]);
         if sz > 0 { return sz; }
+      }
+      return ifx linked_sz > 0 then linked_sz else -1;
+    }
+    if r.code == 200 {
+      ct := http_header(head_s, "content-type");
+      if !oa_starts_ci(ct, "text/html") {
+        cl := oa_parse_decimal_size(http_header(head_s, "content-length"));
+        if cl > 0 { return cl; }
+        if r.error == HTTP_OK && r.n > 0 { return r.n; }
       }
       return -1;
     }
     if r.code == 301 || r.code == 302 || r.code == 303 || r.code == 307 || r.code == 308 {
-      loc := http_header(cast(string) w[0].head[0..<w[0].head_n], "location");
+      xls := oa_parse_decimal_size(http_header(head_s, "x-linked-size"));
+      if xls > 0 { linked_sz = xls; }
+      if hop == CO_IO_MAX_REDIRECTS { return ifx linked_sz > 0 then linked_sz else -1; }
+      loc := http_header(head_s, "location");
       dst := ifx (hop & 1) == 0 then cur_b[..] else cur_a[..];
       nn := http_follow(cur, loc, dst);
-      if nn <= 0 { return -1; }
+      if nn <= 0 { return ifx linked_sz > 0 then linked_sz else -1; }
       cur = cast(string) dst[0..<nn];
     } else {
       return -1;
     }
   }
-  return -1;
+  return ifx linked_sz > 0 then linked_sz else -1;
 }
 
 oa_extract_pf_repo_from_webseed :: (ws: string, base_url: string, out_repo: [] u8) -> string {
@@ -3813,8 +3896,8 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
   eff_pf_base := ifx pf_base.count > 0 then pf_base else PF_API_DEFAULT;
 
   if opts.url.count > 0 && opts.url.count <= HTTP_URL_MAX {
-    for i: 0..<opts.url.count { s[0].effective_url_buf[i] = opts.url[i]; }
-    s[0].effective_url_len = opts.url.count;
+    norm_u := oa_normalize_hf_blob_url(opts.url, s[0].effective_url_buf[..]);
+    s[0].effective_url_len = norm_u.count;
   }
 
   mag_repo_buf: [256] u8;
@@ -4004,19 +4087,7 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
           s[0].piece_layer_len = llen;
           s[0].has_torrent_layers = true;
         }
-        // If multi-file PirateFace directory WebSeed is active, append selected relative path:
-        if s[0].effective_url_len > 0 && mag_repo.count > 0 && meta.file_count >= 1 {
-          rel_sel := cast(string) arena[fe.path_off..<fe.path_off + fe.path_len];
-          cur_u := cast(string) s[0].effective_url_buf[0..<s[0].effective_url_len];
-          if !oa_pol_ends(cur_u, rel_sel) && s[0].effective_url_len + 1 + rel_sel.count <= HTTP_URL_MAX {
-            at_u := s[0].effective_url_len;
-            s[0].effective_url_buf[at_u] = '/';
-            at_u += 1;
-            for k: 0..<rel_sel.count { s[0].effective_url_buf[at_u + k] = rel_sel[k]; }
-            s[0].effective_url_len = at_u + rel_sel.count;
-          }
-        }
-        // Also extract BEP 19 webseed from `.torrent` if still no HTTP fallback URL:
+        // Extract BEP 19 webseed from `.torrent` if still no HTTP fallback URL:
         if s[0].effective_url_len == 0 && meta.webseed_count > 0 {
           ws0 := meta.webseeds[0];
           cand_ws := cast(string) s[0].torrent_raw[ws0.start..<ws0.end];
@@ -4025,6 +4096,34 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
             s[0].effective_url_len = cand_ws.count;
           }
         }
+        // If multi-file PirateFace directory WebSeed is active, append selected relative path:
+        if s[0].effective_url_len > 0 && meta.file_count >= 1 {
+          rel_sel := cast(string) arena[fe.path_off..<fe.path_off + fe.path_len];
+          cur_u := cast(string) s[0].effective_url_buf[0..<s[0].effective_url_len];
+          if pf_webseed_ok(cur_u, eff_pf_base) && rel_sel.count > 0 && !oa_pol_ends(cur_u, rel_sel) {
+            at_u := s[0].effective_url_len;
+            while at_u > 0 && s[0].effective_url_buf[at_u - 1] == '/' { at_u -= 1; }
+            if at_u + 1 + rel_sel.count <= HTTP_URL_MAX {
+              s[0].effective_url_buf[at_u] = '/';
+              at_u += 1;
+              for k: 0..<rel_sel.count { s[0].effective_url_buf[at_u + k] = rel_sel[k]; }
+              s[0].effective_url_len = at_u + rel_sel.count;
+            }
+          }
+        }
+      }
+    }
+  } else if s[0].effective_url_len > 0 && opts.path_in_repo.count > 0 {
+    // Magnet-only PirateFace directory WebSeed with explicit `--path-in-repo`: append file path.
+    cur_u := cast(string) s[0].effective_url_buf[0..<s[0].effective_url_len];
+    if pf_webseed_ok(cur_u, eff_pf_base) && !oa_pol_ends(cur_u, opts.path_in_repo) {
+      at_u := s[0].effective_url_len;
+      while at_u > 0 && s[0].effective_url_buf[at_u - 1] == '/' { at_u -= 1; }
+      if at_u + 1 + opts.path_in_repo.count <= HTTP_URL_MAX {
+        s[0].effective_url_buf[at_u] = '/';
+        at_u += 1;
+        for k: 0..<opts.path_in_repo.count { s[0].effective_url_buf[at_u + k] = opts.path_in_repo[k]; }
+        s[0].effective_url_len = at_u + opts.path_in_repo.count;
       }
     }
   }
@@ -4228,7 +4327,7 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
 
   // Determine exact upstream/target byte count if not passed via --expected-bytes:
   if s[0].upstream_bytes <= 0 && eff_url.count > 0 {
-    probed := oa_probe_remote_size(s[0].http_work[..], eff_url, hf_token);
+    probed := oa_probe_remote_size(s[0].http_work[..], eff_url, hf_token, s[0].head_scratch[..]);
     if probed > 0 { s[0].upstream_bytes = probed; }
   }
   if s[0].upstream_bytes <= 0 {

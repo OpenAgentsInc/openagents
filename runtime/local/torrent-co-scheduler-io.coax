@@ -125,18 +125,21 @@ co_io_http_range_get :: (
       hdrs := [2] string.[CO_IO_USER_AGENT, range_hdr];
       r = http_do(w, "GET", cur_url, hdrs[..], "", timeout_ms, 0, out_body);
     }
-    if r.error != HTTP_OK { return -1; }
-    if r.code == 206 || r.code == 200 {
-      want_len := end_inclusive - start_byte + 1;
-      return ifx r.n == want_len then r.n else -1;
-    }
     if r.code == 301 || r.code == 302 || r.code == 303 || r.code == 307 || r.code == 308 {
+      // Redirect responses (e.g. Hugging Face's ~1.15 KiB 302 body) may exceed small tail-piece buffers;
+      // `http_do` still populates `w[0].head` and closes the socket cleanly on `HTTP_E_TOO_BIG`.
+      if r.error != HTTP_OK && r.error != HTTP_E_TOO_BIG { return -1; }
       if hop == CO_IO_MAX_REDIRECTS { return -1; }
       loc := http_header(cast(string) w[0].head[0..<w[0].head_n], "location");
       dst_buf := ifx (hop & 1) == 0 then cur_buf_b[..] else cur_buf_a[..];
       next_n := http_follow(cur_url, loc, dst_buf);
       if next_n <= 0 { return -1; }
       cur_url = cast(string) dst_buf[0..<next_n];
+    } else if r.error != HTTP_OK {
+      return -1;
+    } else if r.code == 206 || r.code == 200 {
+      want_len := end_inclusive - start_byte + 1;
+      return ifx r.n == want_len then r.n else -1;
     } else {
       return -1;
     }

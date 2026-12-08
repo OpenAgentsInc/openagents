@@ -1,5 +1,6 @@
 // Firm reason: 6 (Desktop Vitest E2E suite verifying rich BEP 52 Swarm telemetry, :6970 tracker passkey redaction, per-torrent IPC actions, PirateFace search/submit, and custom magnet/.torrent downloads #14371).
-import { execFileSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
+import { promisify } from "node:util"
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
@@ -20,6 +21,7 @@ import { DEFAULT_DESKTOP_PREFS, type DesktopPrefs } from "../storage.ts"
 import {
   PsionicLocalModelManager,
   SwarmSeedManager,
+  normalizeSwarmFallbackUrl,
   redactTrackerUrlTs,
   resolveSwarmBinaryPath,
   sanitizeSwarmSecretText
@@ -96,6 +98,117 @@ describe("Desktop BEP 52 Swarm Client Rich Telemetry, Redaction & Control IPC (#
     expect(scrubbed).toContain("http://tracker.pirateface.co:6970/<redacted>/announce")
     expect(scrubbed).toContain("pfct_<redacted>")
   })
+
+  it("normalizes Hugging Face /blob/ URLs to /resolve/ download URLs", () => {
+    expect(
+      normalizeSwarmFallbackUrl(
+        "https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en.bin"
+      )
+    ).toBe("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin")
+    expect(
+      normalizeSwarmFallbackUrl(
+        "https://huggingface.co/ggerganov/whisper.cpp/blob/main/ggml-tiny.en.bin?download=true"
+      )
+    ).toBe(
+      "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin?download=true"
+    )
+    expect(
+      normalizeSwarmFallbackUrl(
+        "https://huggingface.co/datasets/org/repo/blob/v2/dir/weights.gguf"
+      )
+    ).toBe("https://huggingface.co/datasets/org/repo/resolve/v2/dir/weights.gguf")
+    expect(
+      normalizeSwarmFallbackUrl(
+        "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin"
+      )
+    ).toBe("https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin")
+    expect(
+      normalizeSwarmFallbackUrl("https://example.com/org/repo/blob/main/file.bin")
+    ).toBe("https://example.com/org/repo/blob/main/file.bin")
+  })
+
+  it(
+    "probes byte length and fetches small tail pieces across >1 KiB 302 redirect bodies",
+    async () => {
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-swarm-302-probe-"))
+      // 16 KiB + 317 B tail piece (smaller than the 1500 B 302 redirect body, mirroring HF Xet redirects)
+      const payload = Buffer.alloc(16 * 1024 + 317)
+      for (let i = 0; i < payload.length; i += 1) {
+        payload[i] = (i * 31 + 17) & 0xff
+      }
+      const expectedSha = sha256Hex(payload)
+      const redirectBody = `Found. Redirecting to ${"x".repeat(1480)}`
+
+      const srv = http.createServer((req, res) => {
+        const url = req.url ?? "/"
+        if (url === "/resolve/main/ggml-tiny.en.bin") {
+          const addr = srv.address() as { port: number }
+          res.writeHead(302, {
+            "Content-Type": "text/plain; charset=utf-8",
+            "Content-Length": String(Buffer.byteLength(redirectBody)),
+            "X-Linked-Size": String(payload.length),
+            Location: `http://127.0.0.1:${addr.port}/cdn/ggml-tiny.en.bin`
+          })
+          res.end(redirectBody)
+          return
+        }
+        if (url === "/cdn/ggml-tiny.en.bin") {
+          const rangeHdr = String(req.headers["range"] ?? "")
+          const m = /^bytes=(\d+)-(\d+)$/.exec(rangeHdr)
+          if (m) {
+            const start = Number(m[1])
+            const end = Math.min(Number(m[2]), payload.length - 1)
+            const chunk = payload.subarray(start, end + 1)
+            res.writeHead(206, {
+              "Content-Type": "application/octet-stream",
+              "Accept-Ranges": "bytes",
+              "Content-Length": String(chunk.length),
+              "Content-Range": `bytes ${start}-${end}/${payload.length}`
+            })
+            res.end(chunk)
+            return
+          }
+          res.writeHead(200, {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": String(payload.length)
+          })
+          res.end(payload)
+          return
+        }
+        res.writeHead(404)
+        res.end("not found")
+      })
+      await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()))
+      const port = (srv.address() as { port: number }).port
+
+      try {
+        const outPath = path.join(tmp, "ggml-tiny.en.bin")
+        await promisify(execFile)(
+          swarmBin,
+          [
+            "fetch",
+            "--url",
+            `http://127.0.0.1:${port}/resolve/main/ggml-tiny.en.bin`,
+            "--out",
+            outPath,
+            "--final",
+            "--sha256",
+            expectedSha,
+            "--hf-first"
+          ],
+          { cwd: REPO_ROOT, encoding: "utf8", timeout: 20_000 }
+        )
+        expect(fs.existsSync(outPath)).toBe(true)
+        const got = fs.readFileSync(outPath)
+        expect(got.length).toBe(payload.length)
+        expect(sha256Hex(got)).toBe(expectedSha)
+      } finally {
+        await new Promise<void>((resolve) => srv.close(() => resolve()))
+        fs.rmSync(tmp, { recursive: true, force: true })
+      }
+    },
+    30_000
+  )
 
   it(
     "emits rich torrent/tracker/discovery telemetry, executes pause/resume/verify/reannounce/detach/reveal IPCs, searches PirateFace, previews submit, and routes desktopMessageRouter RPCs",

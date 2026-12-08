@@ -692,6 +692,42 @@ export async function runSwarmSubmitCli(opts: {
   };
 }
 
+/**
+ * Rewrites browser Hugging Face file-page URLs (`https://huggingface.co/.../blob/<rev>/<file>`)
+ * to direct download URLs (`https://huggingface.co/.../resolve/<rev>/<file>`).
+ */
+export function normalizeSwarmFallbackUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" && parsed.hostname === "huggingface.co") {
+      const parts = parsed.pathname.split("/");
+      // e.g. ["", "owner", "repo", "blob", "main", "file.bin"] or ["", "datasets", "owner", "repo", "blob", "main", "file.bin"]
+      const blobIdx = parts.indexOf("blob");
+      if (blobIdx >= 3 && blobIdx + 2 < parts.length) {
+        parts[blobIdx] = "resolve";
+        parsed.pathname = parts.join("/");
+        return parsed.toString();
+      }
+    }
+  } catch {
+    return trimmed;
+  }
+  return trimmed;
+}
+
+function isPirateFaceDirectoryWebseed(url: string, pathInRepo: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (!parsed.pathname.startsWith("/api/ws/")) return false;
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    return !cleanPath.endsWith(`/${pathInRepo}`);
+  } catch {
+    return false;
+  }
+}
+
 function sanitizeSafeSegment(raw: string, fallback: string): string {
   const cleaned = raw
     .trim()
@@ -934,7 +970,7 @@ export class SwarmTransferSupervisor {
     }
 
     let magnet = input.magnet;
-    let webseedUrl = input.webseedUrl;
+    let webseedUrl = input.webseedUrl ? normalizeSwarmFallbackUrl(input.webseedUrl) : undefined;
     let pathInRepo = input.pathInRepo;
     let sha256 = input.sha256;
     let expectedBytes = input.expectedBytes ?? 0;
@@ -957,6 +993,13 @@ export class SwarmTransferSupervisor {
           files[0]!;
         pathInRepo = bestWeight.path;
         if (expectedBytes <= 0 && bestWeight.bytes > 0) expectedBytes = bestWeight.bytes;
+      } else if (pathInRepo && expectedBytes <= 0) {
+        const matched = files.find((f) => f.path === pathInRepo);
+        if (matched && matched.bytes > 0) {
+          expectedBytes = matched.bytes;
+        } else if (inspected.totalBytes) {
+          expectedBytes = inspected.totalBytes;
+        }
       } else if (expectedBytes <= 0 && inspected.totalBytes) {
         expectedBytes = inspected.totalBytes;
       }
@@ -965,8 +1008,8 @@ export class SwarmTransferSupervisor {
       }
     }
 
-    // If user supplied a PirateFace repoId without a chosen file, resolve repo files via `search --repo`:
-    if (input.repoId && (!magnet || !pathInRepo)) {
+    // If user supplied a PirateFace repoId without a full locator/fallback, resolve repo files via `search --repo`:
+    if (input.repoId && (!magnet || !pathInRepo || !webseedUrl)) {
       const repoInfo = await runSwarmRepoInfoCli({
         binaryPath: this.binaryPath,
         repoId: input.repoId,
@@ -990,6 +1033,10 @@ export class SwarmTransferSupervisor {
           webseedUrl = `https://huggingface.co/${repoInfo.repoId}/resolve/${encodeURIComponent(rev)}/${pathInRepo}`;
         }
       }
+    }
+
+    if (webseedUrl && pathInRepo && isPirateFaceDirectoryWebseed(webseedUrl, pathInRepo)) {
+      webseedUrl = `${webseedUrl.replace(/\/+$/, "")}/${pathInRepo}`;
     }
 
     const rawLabel =
