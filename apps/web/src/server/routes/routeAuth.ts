@@ -886,6 +886,20 @@ export const SWARM_XP_ROUTE_AUTH_SPECS = {
     authScope: "authenticated",
     summary:
       "Admin-gated referee route: publish an irreversible kind 3194 NIP-XP revocation for a swarm-seed award and claw back unspent Pro USD credits"
+  },
+  pylonAward: {
+    method: "POST",
+    path: "/api/xp/pylon/award",
+    authScope: "authenticated",
+    summary:
+      "Verify buyer-signed kind 3201 receipts and independent kind 30211 IR7 audit verdicts to mint idempotent Pylon XP (pylon-serve, pylon-split-stage, pylon-check) and optional buyer-funded USD settlements"
+  },
+  pylonRevoke: {
+    method: "POST",
+    path: "/api/xp/pylon/revoke",
+    authScope: "authenticated",
+    summary:
+      "Verify a signed PA_VERDICT_STRIKE kind 30211 audit verdict and publish an atomic kind 3194 NIP-XP revocation deducting revoked XP and halting promo claims"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

@@ -3,6 +3,7 @@
 // and lists the network's Pylons from their NIP-PYLON beacons.
 #load "@coax/nostr/xp_keys.coax";
 #load "@psionic/pylon/beacon.coax";
+#load "../../runtime/local/pylon-route-policy.coax";
 #load "pylon-executor.coax";
 #load "pylon-settle.coax";
 #load "pylon-onboard.coax";
@@ -15,6 +16,8 @@ pylon_usage :: () {
   print("%\n", "              [--relay wss://HOST] [--self-test] [--official] [--wait SECONDS]");
   print("%\n", "              [--trainer NPUB | --no-link]   links it to your npub by default");
   print("%\n", "  pylon status [--model M]");
+  print("%\n", "  pylon routes [--selector MODEL@private|@tier:T] [--min-tier TIER] [--private-nodes CSV] [--product-id ID] [--json]  verified P2P route snapshot & pooled product IDs");
+  print("%\n", "  pylon earn-status [--model M] [--tier TIER] [--json]  Earn Mode Pylon status, tier XP multiplier & pooled products");
   print("%\n", "  pylon stop [--model M] [--wait SECONDS]");
   print("%\n", "  pylon logs [--model M] [--lines N] [--engine | --join]");
   print("%\n", "  pylon claim [--key NPUB] [--relay URL]     your profile (13193) lists the Pylon's key");
@@ -221,10 +224,12 @@ pylon_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb == "claim" { return pylon_claim(a, r, profile, true); }
   if verb == "unclaim" { return pylon_claim(a, r, profile, false); }
   if verb == "list" { return pylon_list(a, r, profile); }
+  if verb == "routes" { return pylon_routes(a, r); }
+  if verb == "earn-status" { return pylon_earn_status(a, r); }
   if verb == "status" || verb == "" { return pylon_status(a, r); }
   if verb == "stop" { return pylon_stop(a, r); }
   if verb == "logs" { return pylon_logs(a, r); }
-  return fail(r, EXIT_USAGE, "pylon: onboard, verify-relay, start, status, stop, logs, claim, unclaim, list, executor, validate, settle or pool-feed (openagents help)");
+  return fail(r, EXIT_USAGE, "pylon: onboard, verify-relay, start, status, routes, earn-status, stop, logs, claim, unclaim, list, executor, validate, settle or pool-feed (openagents help)");
 }
 
 // ---- links, claims and the network's Pylons ----------------------------------
@@ -509,7 +514,136 @@ pylon_list :: (a: [] Args, r: [] Rep, profile: string) -> int {
       print("%  %  %  %/%  %s  %  %\n", slug, model, pb_status_name(w.status), free, total, age, npub, label);
     }
   }
-  if r[0].json { print("],\"count\":%,\"ok\":true}\n", int_text(m, t[..])); return EXIT_OK; }
+  if r[0].json {
+    print("],\"count\":%,\"pooled_products\":[\"%\",\"%\",\"%\",\"%\"],\"ok\":true}\n",
+      int_text(m, t[..]),
+      PYLON_PROD_REMOTE_WHOLE_REQUEST,
+      PYLON_PROD_REPLICATED,
+      PYLON_PROD_DENSE_SPLIT,
+      PYLON_PROD_SPARSE_EXPERT);
+    return EXIT_OK;
+  }
   tool_err("openagents: "); tool_err(int_text(m, t[..])); tool_errln(ifx m == 1 then " Pylon, verified and fresh" else " Pylons, verified and fresh");
   return EXIT_OK;
+}
+
+// ---- P2P route snapshot & Earn Mode Pylon projection (#14555) ----------------
+
+pylon_routes :: (a: [] Args, r: [] Rep) -> int {
+  selector := args_value(a, "--selector", "");
+  min_tier_s := args_value(a, "--min-tier", "");
+  node_tier_s := args_value(a, "--node-tier", "open");
+  private_csv := args_value(a, "--private-nodes", "");
+  product_id := args_value(a, "--product-id", "");
+  local_ep := args_value(a, "--endpoint-id", "0000000000000000000000000000000000000000000000000000000000000000");
+
+  sel_ok := true;
+  model_name := "qwen4-35b";
+  is_private := private_csv.count > 0;
+  min_tier := PYLON_TIER_OPEN;
+
+  if selector.count > 0 {
+    ps := pylon_parse_model_selector(selector);
+    if !ps.ok {
+      sel_ok = false;
+    } else {
+      model_name = cast(string) selector[0..<ps.model_end];
+      if ps.is_private { is_private = true; }
+      if ps.min_tier > min_tier { min_tier = ps.min_tier; }
+    }
+  }
+  if min_tier_s.count > 0 {
+    et := pylon_tier_parse(min_tier_s);
+    if et == PYLON_TIER_INVALID { sel_ok = false; }
+    else if et > min_tier { min_tier = et; }
+  }
+  node_tier := pylon_tier_parse(node_tier_s);
+  if node_tier == PYLON_TIER_INVALID { node_tier = PYLON_TIER_OPEN; }
+
+  req_prod_mask := cast(u32) 0;
+  bad_prod := false;
+  if product_id.count > 0 {
+    req_prod_mask = pylon_product_mask_of(product_id);
+    if req_prod_mask == 0 { bad_prod = true; }
+  }
+
+  in_private := false;
+  if private_csv.count > 0 && pylon_is_hex64(local_ep) {
+    pos := 0;
+    while pos < private_csv.count {
+      while pos < private_csv.count && (private_csv[pos] == ',' || private_csv[pos] == ' ') { pos += 1; }
+      start := pos;
+      while pos < private_csv.count && private_csv[pos] != ',' && private_csv[pos] != ' ' { pos += 1; }
+      if pos > start {
+        tok := cast(string) private_csv[start..<pos];
+        if pylon_is_hex64(tok) && tok == local_ep { in_private = true; }
+      }
+    }
+  }
+
+  sv := [1] bool.[true];
+  sa := [1] bool.[in_private];
+  st := [1] int.[node_tier];
+  sp := [1] u32.[PYLON_PROD_MASK_ALL];
+  dec := ifx bad_prod then PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH
+         else pylon_admit_split_route(sel_ok, is_private, min_tier, req_prod_mask, 1, sv[..], sa[..], st[..], sp[..]);
+  refusal := pylon_route_refusal_name(dec);
+
+  if r[0].json {
+    print("{\"ok\":%,\"alpn\":\"%\",\"passivePull\":true,\"selector\":\"%\",\"model\":\"%\",\"isPrivate\":%,\"minTier\":\"%\",\"nodeTier\":\"%\",\"refusalCode\":\"%\",\"pooledProducts\":[\"%\",\"%\",\"%\",\"%\"]}\n",
+      ifx dec == PYLON_ROUTE_OK then "true" else "false",
+      P2P_ALPN_STR_PYLON_ROUTE,
+      selector,
+      model_name,
+      ifx is_private then "true" else "false",
+      pylon_tier_name(min_tier),
+      pylon_tier_name(node_tier),
+      refusal,
+      PYLON_PROD_REMOTE_WHOLE_REQUEST,
+      PYLON_PROD_REPLICATED,
+      PYLON_PROD_DENSE_SPLIT,
+      PYLON_PROD_SPARSE_EXPERT);
+    return ifx dec == PYLON_ROUTE_OK then EXIT_OK else EXIT_FAIL;
+  }
+  print("alpn: % (passive pull)\n", P2P_ALPN_STR_PYLON_ROUTE);
+  print("model: %  tier: % (min: %)  private: %  decision: %\n",
+    model_name, pylon_tier_name(node_tier), pylon_tier_name(min_tier),
+    ifx is_private then "yes" else "no", refusal);
+  print("pooled products:\n  %\n  %\n  %\n  %\n",
+    PYLON_PROD_REMOTE_WHOLE_REQUEST,
+    PYLON_PROD_REPLICATED,
+    PYLON_PROD_DENSE_SPLIT,
+    PYLON_PROD_SPARSE_EXPERT);
+  return ifx dec == PYLON_ROUTE_OK then EXIT_OK else EXIT_FAIL;
+}
+
+pylon_earn_status :: (a: [] Args, r: [] Rep) -> int {
+  model := args_value(a, "--model", "psionic-toy");
+  if !model_ok(model) { return fail(r, EXIT_USAGE, "--model is psionic-toy or elephant-1"); }
+  tier_s := args_value(a, "--tier", "open");
+  tier := pylon_tier_parse(tier_s);
+  if tier == PYLON_TIER_INVALID { return fail(r, EXIT_USAGE, "--tier is open, hardened-os, measured-bare-metal, or tee-gpu"); }
+  pid := join_pid(model);
+  mult_pct := pylon_tier_xp_multiplier_pct(tier);
+  t1: [24] u8;
+  if r[0].json {
+    print("{\"ok\":true,\"xpClass\":\"pylon\",\"rules\":[\"pylon-serve\",\"pylon-split-stage\",\"pylon-check\"],\"model\":\"%\",\"running\":%,\"atLevel\":\"%\",\"xpMultiplierPct\":%,\"routeAlpn\":\"%\",\"pooledProducts\":[\"%\",\"%\",\"%\",\"%\"]}\n",
+      model,
+      ifx pid > 0 then "true" else "false",
+      pylon_tier_name(tier),
+      int_text(mult_pct, t1[..]),
+      P2P_ALPN_STR_PYLON_ROUTE,
+      PYLON_PROD_REMOTE_WHOLE_REQUEST,
+      PYLON_PROD_REPLICATED,
+      PYLON_PROD_DENSE_SPLIT,
+      PYLON_PROD_SPARSE_EXPERT);
+    return EXIT_OK;
+  }
+  rep_str(r, "xp_class", "pylon");
+  rep_str(r, "model", model);
+  rep_bool(r, "running", pid > 0);
+  rep_str(r, "at_level", pylon_tier_name(tier));
+  rep_int(r, "xp_multiplier_pct", mult_pct);
+  rep_str(r, "route_alpn", P2P_ALPN_STR_PYLON_ROUTE);
+  return rep_done(r, EXIT_OK);
 }

@@ -38,6 +38,21 @@ import {
 } from "@openagentsinc/shared/swarm-xp.ts"
 import type { SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import {
+  createPylonXpHandlers,
+  type ConvexIdentityLinkDoc,
+  type ConvexRewardEpochDoc,
+  type ConvexVerifiedAwardDoc,
+  type PylonStrikeRevokeInput,
+  type PylonStrikeRevokeResult,
+  type PylonXpAwardInput,
+  type PylonXpAwardResult,
+  type RecordVerifiedAwardConvexResult,
+  type ReserveEpochBudgetConvexResult,
+  type RevokeVerifiedAwardConvexResult,
+  type StoredPylonAwardRecord,
+  type UpsertIdentityLinkConvexResult
+} from "./PylonXpRewardsHelper.ts"
+import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
   resolveConvexAdminEnv
@@ -59,6 +74,11 @@ export type SwarmXpErrorCode =
   | "monthly_cap_reached"
   | "award_not_found"
   | "credits_unavailable"
+  | "self_report_forbidden"
+  | "strike_verdict_rejected"
+  | "promo_claims_halted"
+  | "insufficient_buyer_balance"
+  | "uncorroborated_verdict"
 
 export class SwarmXpError extends Data.TaggedError("SwarmXpError")<{
   readonly status: number
@@ -120,6 +140,13 @@ export interface SwarmXpRevokeResult {
   readonly ok: boolean
   readonly revocationEvent: SignedNostrEvent
   readonly clawedBackMicros: number
+}
+
+export type {
+  PylonStrikeRevokeInput,
+  PylonStrikeRevokeResult,
+  PylonXpAwardInput,
+  PylonXpAwardResult
 }
 
 interface LinkedSeederRecord {
@@ -214,67 +241,6 @@ const sampleDistinctBlockIndices = (totalBlocks: number, count: number): Readonl
   return Array.from(chosen).sort((a, b) => a - b)
 }
 
-interface ConvexIdentityLinkDoc {
-  readonly accountId: string
-  readonly seederPubkey: string
-  readonly githubUserId?: string | undefined
-  readonly linkEventId: string
-  readonly linkEventJson: string
-  readonly linkedAtMs: number
-}
-
-interface ConvexVerifiedAwardDoc {
-  readonly awardEventId: string
-  readonly refereePubkey: string
-  readonly questId: string
-  readonly questCoordinate: string
-  readonly uniquenessKey: string
-  readonly seederPubkey: string
-  readonly accountId: string
-  readonly btmh: string
-  readonly epoch: string
-  readonly xp: number
-  readonly acceptedAtSec: number
-  readonly awardEventJson: string
-  readonly createdAtMs: number
-  readonly revokedAtMs?: number | undefined
-  readonly revocationEventId?: string | undefined
-  readonly revocationReason?: string | undefined
-}
-
-interface ConvexRewardEpochDoc {
-  readonly monthKey: string
-  readonly budgetMicros: number
-  readonly disbursedMicros: number
-  readonly grantCount: number
-  readonly status: "open" | "paused" | "closed"
-  readonly updatedMs: number
-}
-
-interface UpsertIdentityLinkConvexResult {
-  readonly ok: boolean
-  readonly code?: string | undefined
-  readonly alreadyLinked: boolean
-}
-
-interface RecordVerifiedAwardConvexResult {
-  readonly ok: boolean
-  readonly alreadyRecorded: boolean
-}
-
-interface RevokeVerifiedAwardConvexResult {
-  readonly ok: boolean
-  readonly accountId?: string | undefined
-}
-
-interface ReserveEpochBudgetConvexResult {
-  readonly ok: boolean
-  readonly code?: string | undefined
-  readonly budgetMicros: number
-  readonly disbursedMicros: number
-  readonly remainingMicros: number
-}
-
 export interface SwarmXpRewardsServiceApi {
   readonly persistenceMode: "convex" | "memory"
   readonly refereePubkey: string
@@ -314,6 +280,12 @@ export interface SwarmXpRewardsServiceApi {
     readonly reason: string
     readonly nowMs?: number | undefined
   }) => Effect.Effect<SwarmXpRevokeResult, SwarmXpError>
+  readonly recordPylonAward: (
+    input: PylonXpAwardInput
+  ) => Effect.Effect<PylonXpAwardResult, SwarmXpError>
+  readonly revokePylonStrike: (
+    input: PylonStrikeRevokeInput
+  ) => Effect.Effect<PylonStrikeRevokeResult, SwarmXpError>
   readonly getAccountStatus: (
     accountId: string,
     nowMs?: number
@@ -380,6 +352,14 @@ export class SwarmXpRewardsService extends Context.Service<
     const checks: Array<SignedNostrEvent> = []
     const awards: Array<SignedNostrEvent> = []
     const revocations: Array<SignedNostrEvent> = []
+    const pylonAwardsById = new Map<string, StoredPylonAwardRecord>()
+    const pylonAwardsByUniquenessKey = new Map<string, StoredPylonAwardRecord>()
+    const revokedPylonAwardIds = new Set<string>()
+    const promoHaltedAccounts = new Set<string>()
+    const buyerFundedPayoutsByGrantId = new Map<
+      string,
+      { readonly accountId: string; readonly amountMicros: number; readonly receiptId: string }
+    >()
     const pendingChallenges = new Map<string, PendingChallengeRecord>()
     const grantsById = new Map<string, StoredGrantRecord>()
 
@@ -451,7 +431,20 @@ export class SwarmXpRewardsService extends Context.Service<
           .pipe(Effect.mapError(mapConvexErr("getRewardEpochInternal")))
         const ledgerPage = yield* creditLedger.listLedgerEntries(accountId, { limit: 100 })
         for (const entry of ledgerPage.entries) {
-          if (entry.kind !== "grant" || !entry.grantId || !entry.grantId.startsWith("swarm_xp:")) {
+          if (entry.kind !== "grant" || !entry.grantId) {
+            continue
+          }
+          if (entry.grantId.startsWith("pylon_buyer_payout:")) {
+            if (!buyerFundedPayoutsByGrantId.has(entry.grantId)) {
+              buyerFundedPayoutsByGrantId.set(entry.grantId, {
+                accountId,
+                amountMicros: entry.amountMicros,
+                receiptId: entry.grantId.split(":")[1] ?? ""
+              })
+            }
+            continue
+          }
+          if (!entry.grantId.startsWith("swarm_xp:")) {
             continue
           }
           if (!grantsById.has(entry.grantId)) {
@@ -571,10 +564,18 @@ export class SwarmXpRewardsService extends Context.Service<
       const keys = Array.from(pubkeysByAccount.get(accountId) ?? [])
       const keySet = new Set(keys)
 
-      const revokedIdSet = new Set<string>(ledger.revokedAwardIds)
+      const revokedIdSet = new Set<string>([
+        ...ledger.revokedAwardIds,
+        ...revokedPylonAwardIds
+      ])
+      let strikeRevokedOnAccount = promoHaltedAccounts.has(accountId)
       for (const row of hydrated.persistedAwards) {
         if (row.revokedAtMs !== undefined) {
           revokedIdSet.add(row.awardEventId)
+          if (row.revocationReason?.startsWith("PA_VERDICT_STRIKE")) {
+            strikeRevokedOnAccount = true
+            promoHaltedAccounts.add(accountId)
+          }
         }
       }
 
@@ -586,6 +587,7 @@ export class SwarmXpRewardsService extends Context.Service<
         readonly btmh: string
         readonly epoch: string
         readonly xp: number
+        readonly xpClass: "pirate" | "pylon"
       }
 
       const accountAwardsById = new Map<string, CountedAccountAward>()
@@ -601,7 +603,23 @@ export class SwarmXpRewardsService extends Context.Service<
           seederPubkey: a.seederPubkey,
           btmh: a.btmh,
           epoch: a.epoch,
-          xp: a.xp
+          xp: a.xp,
+          xpClass: "pirate"
+        })
+      }
+      for (const pa of pylonAwardsById.values()) {
+        if (pa.accountId !== accountId || revokedIdSet.has(pa.awardEventId)) continue
+        if (accountAwardsById.has(pa.awardEventId) || seenUniqueness.has(pa.uniquenessKey)) continue
+        seenUniqueness.add(pa.uniquenessKey)
+        accountAwardsById.set(pa.awardEventId, {
+          awardEventId: pa.awardEventId,
+          questId: pa.rule,
+          uniquenessKey: pa.uniquenessKey,
+          seederPubkey: pa.awardeePubkey,
+          btmh: pa.receiptId,
+          epoch: pa.epoch,
+          xp: pa.xp,
+          xpClass: "pylon"
         })
       }
       for (const row of hydrated.persistedAwards) {
@@ -615,17 +633,34 @@ export class SwarmXpRewardsService extends Context.Service<
           seederPubkey: row.seederPubkey,
           btmh: row.btmh,
           epoch: row.epoch,
-          xp: row.xp
+          xp: row.xp,
+          xpClass: row.xpClass === "pylon" ? "pylon" : "pirate"
         })
       }
 
       const accountAwards = Array.from(accountAwardsById.values())
       let totalXp = 0
       let weeklyXp = 0
+      let pirateXp = 0
+      let pylonXp = 0
+      let pylonAwardsCount = 0
       for (const a of accountAwards) {
         totalXp += a.xp
+        if (a.xpClass === "pylon") {
+          pylonXp += a.xp
+          pylonAwardsCount += 1
+        } else {
+          pirateXp += a.xp
+        }
         if (a.epoch === epoch) {
           weeklyXp += a.xp
+        }
+      }
+
+      let buyerFundedPayoutMicros = 0
+      for (const bp of buyerFundedPayoutsByGrantId.values()) {
+        if (bp.accountId === accountId) {
+          buyerFundedPayoutMicros += bp.amountMicros
         }
       }
 
@@ -685,13 +720,15 @@ export class SwarmXpRewardsService extends Context.Service<
 
       let claimableRewardMicros = 0
       const boundedCandidates: typeof candidates = []
-      for (const c of candidates) {
-        const allowed = Math.min(c.amountMicros, remainingAccountCap, remainingGlobalPool)
-        if (allowed > 0) {
-          boundedCandidates.push({ ...c, amountMicros: allowed })
-          claimableRewardMicros += allowed
-          remainingAccountCap -= allowed
-          remainingGlobalPool -= allowed
+      if (!strikeRevokedOnAccount) {
+        for (const c of candidates) {
+          const allowed = Math.min(c.amountMicros, remainingAccountCap, remainingGlobalPool)
+          if (allowed > 0) {
+            boundedCandidates.push({ ...c, amountMicros: allowed })
+            claimableRewardMicros += allowed
+            remainingAccountCap -= allowed
+            remainingGlobalPool -= allowed
+          }
         }
       }
 
@@ -702,6 +739,11 @@ export class SwarmXpRewardsService extends Context.Service<
         keys,
         totalXp,
         weeklyXp,
+        pirateXp,
+        pylonXp,
+        pylonAwardsCount,
+        promoClaimsHalted: strikeRevokedOnAccount,
+        buyerFundedPayoutMicros,
         accountAwards,
         revokedAwardsCount: revokedIdSet.size,
         accountMonthlyEarned,
@@ -797,7 +839,12 @@ export class SwarmXpRewardsService extends Context.Service<
           monthlyCapMicros: monthlyAccountCapMicros,
           globalPoolRemainingMicros: state.globalPoolRemainingMicros,
           creditBalanceUsdMicros: balanceSummary.balanceUsdMicros,
-          grants
+          grants,
+          pirateXp: state.pirateXp,
+          pylonXp: state.pylonXp,
+          pylonAwardsCount: state.pylonAwardsCount,
+          promoClaimsHalted: state.promoClaimsHalted,
+          buyerFundedPayoutMicros: state.buyerFundedPayoutMicros
         }
       })
 
@@ -1201,6 +1248,15 @@ export class SwarmXpRewardsService extends Context.Service<
 
         const hydrated = yield* hydrateAccountFromConvex(input.accountId, formatUtcMonthKey(nowMs))
         const state = computeEligibleUnclaimedGrants(input.accountId, nowMs, hydrated)
+        if (state.promoClaimsHalted) {
+          return yield* Effect.fail(
+            new SwarmXpError(
+              "Promotional credit claims are halted due to a confirmed PA_VERDICT_STRIKE revocation.",
+              403,
+              "promo_claims_halted"
+            )
+          )
+        }
         const newGrants: Array<SwarmXpGrantRecord> = []
         const skippedReasons: Array<string> = []
         let grantedMicros = 0
@@ -1344,6 +1400,27 @@ export class SwarmXpRewardsService extends Context.Service<
         }
       })
 
+    const { recordPylonAward, revokePylonStrike } = createPylonXpHandlers<SwarmXpError>({
+      refPriv,
+      refereePubkey,
+      checkerPubkey,
+      nowFn,
+      creditLedger,
+      convexAdmin,
+      linksByPubkey,
+      pylonAwardsById,
+      pylonAwardsByUniquenessKey,
+      revokedPylonAwardIds,
+      revocations,
+      promoHaltedAccounts,
+      buyerFundedPayoutsByGrantId,
+      grantsById,
+      hydrateIdentityLinksFromConvex,
+      buildStatusSnapshot,
+      mapConvexErr,
+      makeError: (message, status, code) => new SwarmXpError(message, status, code as SwarmXpErrorCode)
+    })
+
     const getAccountStatus: SwarmXpRewardsServiceApi["getAccountStatus"] = (accountId, nowMsInput) =>
       buildStatusSnapshot(accountId, nowMsInput ?? nowFn())
 
@@ -1357,6 +1434,8 @@ export class SwarmXpRewardsService extends Context.Service<
       submitChallengeProof,
       claimRewards,
       revokeAward,
+      recordPylonAward,
+      revokePylonStrike,
       getAccountStatus
     }
   }

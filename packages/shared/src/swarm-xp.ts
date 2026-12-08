@@ -1243,6 +1243,11 @@ export const SwarmXpStatusSnapshotSchema = Schema.Struct({
   monthlyCapMicros: Schema.Number,
   globalPoolRemainingMicros: Schema.Number,
   creditBalanceUsdMicros: Schema.Number,
-  grants: Schema.Array(SwarmXpGrantRecordSchema)
+  grants: Schema.Array(SwarmXpGrantRecordSchema),
+  pirateXp: Schema.optional(Schema.Number),
+  pylonXp: Schema.optional(Schema.Number),
+  pylonAwardsCount: Schema.optional(Schema.Number),
+  promoClaimsHalted: Schema.optional(Schema.Boolean),
+  buyerFundedPayoutMicros: Schema.optional(Schema.Number)
 })
 export type SwarmXpStatusSnapshot = typeof SwarmXpStatusSnapshotSchema.Type

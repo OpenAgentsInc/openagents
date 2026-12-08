@@ -147,6 +147,12 @@ const recordVerifiedAwardInternal = FunctionImpl.make(
           xp: args.xp,
           acceptedAtSec: args.acceptedAtSec,
           awardEventJson: args.awardEventJson,
+          ...(args.xpClass !== undefined ? { xpClass: args.xpClass } : {}),
+          ...(args.rule !== undefined ? { rule: args.rule } : {}),
+          ...(args.atLevel !== undefined ? { atLevel: args.atLevel } : {}),
+          ...(args.receiptId !== undefined ? { receiptId: args.receiptId } : {}),
+          ...(args.verdictId !== undefined ? { verdictId: args.verdictId } : {}),
+          ...(args.productId !== undefined ? { productId: args.productId } : {}),
           createdAtMs: args.createdAtMs,
         })
         .pipe(Effect.orDie);
@@ -199,6 +205,50 @@ const revokeVerifiedAwardInternal = FunctionImpl.make(
         .pipe(Effect.orDie);
 
       return { ok: true, accountId: found.value.accountId };
+    }),
+);
+
+const revokeVerifiedAwardsByReceiptInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "revokeVerifiedAwardsByReceiptInternal",
+  ({ receiptId, revocationEventId, revocationReason, revokedAtMs }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+
+      const matching = yield* reader
+        .table("xpVerifiedAwards")
+        .index("by_receiptId", (q) => q.eq("receiptId", receiptId))
+        .collect()
+        .pipe(Effect.orDie);
+
+      if (matching.length === 0) {
+        return { ok: false, revokedAwardIds: [] };
+      }
+
+      const revokedAwardIds: Array<string> = [];
+      let accountId: string | undefined;
+      for (const row of matching) {
+        accountId ??= row.accountId;
+        if (row.revokedAtMs === undefined) {
+          yield* writer
+            .table("xpVerifiedAwards")
+            .patch(row._id, {
+              revokedAtMs,
+              revocationEventId,
+              revocationReason,
+            })
+            .pipe(Effect.orDie);
+        }
+        revokedAwardIds.push(row.awardEventId);
+      }
+
+      return {
+        ok: true,
+        revokedAwardIds,
+        ...(accountId !== undefined ? { accountId } : {}),
+      };
     }),
 );
 
@@ -313,6 +363,7 @@ export default GroupImpl.make(schema, swarmXpSpec).pipe(
       recordVerifiedAwardInternal,
       listVerifiedAwardsByAccountInternal,
       revokeVerifiedAwardInternal,
+      revokeVerifiedAwardsByReceiptInternal,
       getRewardEpochInternal,
       reserveEpochBudgetInternal,
     ),

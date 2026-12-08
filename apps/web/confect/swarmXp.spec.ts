@@ -67,6 +67,14 @@ export default GroupSpec.make()
         xp: Schema.Number,
         acceptedAtSec: Schema.Number,
         awardEventJson: Schema.String,
+        xpClass: Schema.optional(
+          Schema.Literals(["pirate", "pylon", "wizard", "rogue", "builder"]),
+        ),
+        rule: Schema.optional(Schema.String),
+        atLevel: Schema.optional(Schema.String),
+        receiptId: Schema.optional(Schema.String),
+        verdictId: Schema.optional(Schema.String),
+        productId: Schema.optional(Schema.String),
         createdAtMs: Schema.Number,
       }),
       returns: () => RecordVerifiedAwardResultSchema,
@@ -89,6 +97,23 @@ export default GroupSpec.make()
         revokedAtMs: Schema.Number,
       }),
       returns: () => RevokeVerifiedAwardResultSchema,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "revokeVerifiedAwardsByReceiptInternal",
+      args: () => ({
+        receiptId: Schema.String,
+        revocationEventId: Schema.String,
+        revocationReason: Schema.String,
+        revokedAtMs: Schema.Number,
+      }),
+      returns: () =>
+        Schema.Struct({
+          ok: Schema.Boolean,
+          revokedAwardIds: Schema.Array(Schema.String),
+          accountId: Schema.optional(Schema.String),
+        }),
     }),
   )
   .addFunction(

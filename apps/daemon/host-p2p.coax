@@ -26,6 +26,7 @@
 #load "@coax/p2p/quic_frame.coax";
 #load "@psionic/peer/link-p2p.coax";
 #load "../../runtime/cloud/sandbox-p2p-policy.coax";
+#load "../../runtime/local/pylon-route-policy.coax";
 
 HP2P_MSG_HELLO  :: cast(u8) 0x01;
 HP2P_MSG_ACCEPT :: cast(u8) 0x02;
@@ -1496,6 +1497,7 @@ hp2p_cmd_serve :: (args: [] Args) -> int #effects(all) {
   allow_peer_hex := args_value(args, "--allow-peer", "");
   blob_file := args_value(args, "--blob-file", "");
   git_bundle_file := args_value(args, "--git-bundle", "");
+  gossip_file := args_value(args, "--gossip-file", "");
   timeout_s := hs_atoi(args_value(args, "--timeout-s", "30"));
   if timeout_s < 2 { timeout_s = 30; }
   max_reqs := hs_atoi(args_value(args, "--max-reqs", "0"));
@@ -1528,6 +1530,18 @@ hp2p_cmd_serve :: (args: [] Args) -> int #effects(all) {
   _ = p2p_router_register(rt[..], P2P_ALPN_PYLON_DILOCO, false, false, true);
   _ = p2p_router_register(rt[..], P2P_ALPN_GIT_SYNC,     false, false, true);
   _ = p2p_router_register(rt[..], P2P_ALPN_HOST_CTL,     false, false, true);
+  // Register passive client route-table pull ALPN (`/openagents/pylon-route/1`, slot 9)
+  rt[0].registered_mask |= cast(u32) 1 << cast(u32) P2P_ALPN_PYLON_ROUTE;
+
+  // Load & cryptographically verify optional origin-signed gossip snapshot
+  route_tbl: [1] Hp2pRouteTable;
+  if gossip_file.count > 0 {
+    gbuf: [32768] u8;
+    gn := fs_read(gossip_file, gbuf[..]);
+    if gn > 0 {
+      _ = hp2p_ingest_gossip_json(cast(string) gbuf[0..<gn], cxproc_wall_us() / 1000, route_tbl[..]);
+    }
+  }
 
   // Preload optional blob & git-bundle files (bounded <= 64 KiB for Bao streaming serve)
   blob_data: [65536] u8; nblob := 0;
@@ -1628,6 +1642,36 @@ hp2p_cmd_serve :: (args: [] Args) -> int #effects(all) {
     sig_ok := smn > 0 && ed25519_verify(cli_sig, smsg[0..<smn], cli_id);
     in_allow := !has_allow || cb_ct_equal(cli_id, allow_id32[..]) == CB_MAX64;
 
+    if alpn_s == P2P_ALPN_STR_PYLON_ROUTE {
+      handled_reqs += 1;
+      // Passive route pull: client authenticates Ed25519 identity without joining gossip (0 gossip frames sent)
+      passive_ok := pylon_alpn_admit_passive_route(alpn_s, rt[0].registered_mask, sig_ok, false, false, in_allow);
+      if !passive_ok {
+        rt[0].rejected[P2P_ALPN_PYLON_ROUTE] += 1;
+        den: [64] u8;
+        dn := hp2p_encode_deny("authority_hook_reject", den[..]);
+        _ = hp2p_send_msg(false, rc_dummy[..], cli_id, udp_fd, peer_ep, carrier[..], utp_tx_ring[..], den[0..<dn]);
+        continue;
+      }
+      rt[0].accepted[P2P_ALPN_PYLON_ROUTE] += 1;
+      // Refresh gossip file if updated on disk, then evaluate fail-closed selector/tier/private policy
+      if gossip_file.count > 0 {
+        gbuf2: [32768] u8;
+        gn2 := fs_read(gossip_file, gbuf2[..]);
+        if gn2 > 0 {
+          route_tbl[0] = Hp2pRouteTable.{};
+          _ = hp2p_ingest_gossip_json(cast(string) gbuf2[0..<gn2], cxproc_wall_us() / 1000, route_tbl[..]);
+        }
+      }
+      rresp: [16384] u8;
+      rresp[0] = 'R'; rresp[1] = '1';
+      rn := hp2p_eval_route_query_json(route_tbl[..], body_s, rresp[2..<rresp.count]);
+      if rn > 0 {
+        _ = hp2p_send_msg(false, rc_dummy[..], cli_id, udp_fd, peer_ep, carrier[..], utp_tx_ring[..], rresp[0..<2 + rn]);
+      }
+      continue;
+    }
+
     rdec := p2p_router_admit_inbound(rt[..], alpn_s, sig_ok, false, true, true, in_allow);
     handled_reqs += 1;
 
@@ -1658,6 +1702,7 @@ hp2p_cmd_serve :: (args: [] Args) -> int #effects(all) {
       jo_str(jo[..], P2P_ALPN_STR_GIT_SYNC);
       jo_str(jo[..], P2P_ALPN_STR_HOST_CTL);
       jo_end(jo[..]);
+      jo_key(jo[..], "passiveRouteAlpn"); jo_str(jo[..], P2P_ALPN_STR_PYLON_ROUTE);
       jo_end(jo[..]);
       resp: [1100] u8;
       resp[0] = 'R'; resp[1] = '1';
@@ -1777,7 +1822,7 @@ hp2p_cmd_call :: (args: [] Args) -> int #effects(all) {
   smn := hp2p_srv_sig_msg(alpn_s, pk32[..], srv_id32[..], nonce16[..], smsg[..]);
   sig64: [64] u8;
   if smn <= 0 || !bt_keep_sign_expanded(sk64[..], pk32[..], smsg[0..<smn], sig64[..]) { return 1; }
-  req: [512] u8;
+  req: [4096] u8;
   pos := 0;
   req[pos] = 'S'; pos += 1; req[pos] = '1'; pos += 1;
   req[pos] = cast,trunc(u8) alpn_s.count; pos += 1;
@@ -1785,6 +1830,7 @@ hp2p_cmd_call :: (args: [] Args) -> int #effects(all) {
   for i: 0..<32 { req[pos + i] = pk32[i]; } pos += 32;
   for i: 0..<16 { req[pos + i] = nonce16[i]; } pos += 16;
   for i: 0..<64 { req[pos + i] = sig64[i]; } pos += 64;
+  if pos + 2 + body_s.count > req.count { return 2; }
   req[pos] = cast,trunc(u8) (body_s.count >> 8);
   req[pos + 1] = cast,trunc(u8) body_s.count;
   pos += 2;
@@ -1795,7 +1841,7 @@ hp2p_cmd_call :: (args: [] Args) -> int #effects(all) {
   }
 
   // Receive response: either DENY, R1 JSON, or BAO_HEAD + verified 1 KiB Bao chunks!
-  resp_buf: [4096] u8;
+  resp_buf: [16384] u8;
   bao_root: [32] u8;
   bao_total_chunks := 0;
   bao_got_chunks := 0;
@@ -1865,6 +1911,703 @@ hp2p_cmd_call :: (args: [] Args) -> int #effects(all) {
   return 7;
 }
 
+HP2P_MAX_ROUTES        :: 32;
+HP2P_MAX_AFFINITIES    :: 32;
+HP2P_MAX_PRIVATE_ALLOW :: 32;
+HP2P_MAX_SPLIT_STAGES  :: 8;
+
+Hp2pNodeRoute :: struct {
+  valid: bool;
+  endpoint_id_hex: [64] u8;
+  endpoint_id: [32] u8;
+  seq: int;
+  issued_at_ms: int;
+  ttl_ms: int;
+  hop_rtt_ms: int; // Unsigned hop-local RTT (excluded from origin signature)
+  model: [64] u8; nmodel: int;
+  tier: int;
+  product_mask: u32;
+  pipeline_id: [64] u8; npipeline_id: int;
+  stage_index: int;
+  stage_count: int;
+}
+
+Hp2pCacheAffinity :: struct {
+  valid: bool;
+  endpoint_id_hex: [64] u8;
+  endpoint_id: [32] u8;
+  seq: int;
+  issued_at_ms: int;
+  ttl_ms: int;
+  hop_rtt_ms: int;
+  model: [64] u8; nmodel: int;
+  salt_hex: [32] u8; nsalt: int;
+  prefix_hash_hex: [64] u8; nprefix: int;
+}
+
+Hp2pRouteTable :: struct {
+  routes: [HP2P_MAX_ROUTES] Hp2pNodeRoute;
+  nroutes: int;
+  affinities: [HP2P_MAX_AFFINITIES] Hp2pCacheAffinity;
+  naffinities: int;
+  rejected_gossip: int;
+}
+
+hp2p_hex_decode_var :: (hex: string, out: [] u8) -> int #effects(all) {
+  if hex.count <= 0 || (hex.count & 1) != 0 { return -1; }
+  nbytes := hex.count / 2;
+  if nbytes > out.count { return -1; }
+  for i: 0..<nbytes {
+    hi := p2p_hex_nibble(hex[i * 2]);
+    lo := p2p_hex_nibble(hex[i * 2 + 1]);
+    if hi < 0 || lo < 0 { return -1; }
+    out[i] = cast,trunc(u8) ((hi << 4) | lo);
+  }
+  return nbytes;
+}
+
+// Canonical origin-signed gossip preimage:
+//   domain || "\0" || endpoint_id[32] || seq[8 BE] || issued_at_ms[8 BE] || record_bytes
+// Hop-local RTT is deliberately excluded so relays can observe RTT without invalidating origin signatures.
+hp2p_gossip_signing_msg :: (
+  domain: string,
+  endpoint_id32: [] u8,
+  seq: int,
+  issued_at_ms: int,
+  record_bytes: [] u8,
+  out: [] u8
+) -> int #effects(all) {
+  need := domain.count + 1 + 32 + 8 + 8 + record_bytes.count;
+  if endpoint_id32.count != 32 || seq < 0 || issued_at_ms < 0 || out.count < need { return -1; }
+  pos := 0;
+  for i: 0..<domain.count { out[pos + i] = domain[i]; } pos += domain.count;
+  out[pos] = 0; pos += 1;
+  for i: 0..<32 { out[pos + i] = endpoint_id32[i]; } pos += 32;
+  htun_put_be64(out, pos, cast(u64) seq); pos += 8;
+  htun_put_be64(out, pos, cast(u64) issued_at_ms); pos += 8;
+  for i: 0..<record_bytes.count { out[pos + i] = record_bytes[i]; } pos += record_bytes.count;
+  return pos;
+}
+
+hp2p_sign_gossip_bytes :: (
+  domain: string,
+  sk64: [] u8,
+  pk32: [] u8,
+  seq: int,
+  issued_at_ms: int,
+  record_bytes: [] u8,
+  out_sig64: [] u8
+) -> bool #effects(all) {
+  msg: [1536] u8;
+  mn := hp2p_gossip_signing_msg(domain, pk32, seq, issued_at_ms, record_bytes, msg[..]);
+  if mn <= 0 || out_sig64.count < 64 { return false; }
+  return bt_keep_sign_expanded(sk64, pk32, msg[0..<mn], out_sig64);
+}
+
+hp2p_verify_gossip_sig :: (
+  domain: string,
+  endpoint_id32: [] u8,
+  seq: int,
+  issued_at_ms: int,
+  record_bytes: [] u8,
+  sig64: [] u8
+) -> bool #effects(all) {
+  if sig64.count != 64 { return false; }
+  msg: [1536] u8;
+  mn := hp2p_gossip_signing_msg(domain, endpoint_id32, seq, issued_at_ms, record_bytes, msg[..]);
+  if mn <= 0 { return false; }
+  return ed25519_verify(sig64, msg[0..<mn], endpoint_id32);
+}
+
+hp2p_parse_products_csv :: (csv: string) -> u32 #effects(all) {
+  mask := cast(u32) 0;
+  pos := 0;
+  while pos < csv.count {
+    while pos < csv.count && (csv[pos] == ',' || csv[pos] == ' ') { pos += 1; }
+    start := pos;
+    while pos < csv.count && csv[pos] != ',' && csv[pos] != ' ' { pos += 1; }
+    if pos > start {
+      mask |= pylon_product_mask_of(cast(string) csv[start..<pos]);
+    }
+  }
+  return mask;
+}
+
+hp2p_emit_products_json :: (jo: [] Jo, mask: u32) #effects(all) {
+  jo_arr(jo);
+  if (mask & PYLON_PROD_MASK_REMOTE_WHOLE)  != 0 { jo_str(jo, PYLON_PROD_REMOTE_WHOLE_REQUEST); }
+  if (mask & PYLON_PROD_MASK_REPLICATED)    != 0 { jo_str(jo, PYLON_PROD_REPLICATED); }
+  if (mask & PYLON_PROD_MASK_DENSE_SPLIT)   != 0 { jo_str(jo, PYLON_PROD_DENSE_SPLIT); }
+  if (mask & PYLON_PROD_MASK_SPARSE_EXPERT) != 0 { jo_str(jo, PYLON_PROD_SPARSE_EXPERT); }
+  jo_end(jo);
+}
+
+// Verifies and ingests origin-signed NodeRecord & CacheAffinity gossip envelopes fail-closed.
+hp2p_ingest_gossip_json :: (raw: string, now_ms: int, tbl: [] Hp2pRouteTable) -> bool #effects(all) {
+  if tbl.count < 1 || raw.count < 2 { return false; }
+  nodes: [1536] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], raw, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT { return false; }
+  d := dv[0];
+
+  // 1. Ingest origin-signed NodeRecords
+  nr_arr := jv_get(d, 0, "nodeRecords");
+  if nr_arr >= 0 && jv_kind(d, nr_arr) == JV_ARRAY {
+    nlen := jv_len(d, nr_arr);
+    for idx: 0..<nlen {
+      item := jv_at(d, nr_arr, idx);
+      if item < 0 || jv_kind(d, item) != JV_OBJECT { tbl[0].rejected_gossip += 1; continue; }
+      ep_hex: [64] u8; ep32: [32] u8;
+      sig_hex: [128] u8; sig64: [64] u8;
+      rec_hex: [2048] u8; rec_bytes: [1024] u8;
+      epn := hs_jstr(d, item, "endpointIdHex", ep_hex[..]);
+      sign := hs_jstr(d, item, "sigHex", sig_hex[..]);
+      rh_node := jv_get(d, item, "recordBytesHex");
+      rhn := ifx rh_node >= 0 then jv_str(d, rh_node, rec_hex[..]) else -1;
+      seq := hs_jint(d, item, "seq");
+      issued := hs_jint(d, item, "issuedAtMs");
+      ttl := hs_jint(d, item, "ttlMs");
+      hop_rtt := hs_jint(d, item, "hopRttMs");
+      if hop_rtt < 0 { hop_rtt = 0; }
+
+      if epn != 64 || sign != 128 || rhn <= 0 ||
+         !pylon_is_hex64(cast(string) ep_hex[..]) ||
+         !hp2p_hex_decode_exact(cast(string) ep_hex[..], ep32[..], 32) ||
+         !hp2p_hex_decode_exact(cast(string) sig_hex[..], sig64[..], 64) {
+        tbl[0].rejected_gossip += 1;
+        continue;
+      }
+      rblen := hp2p_hex_decode_var(cast(string) rec_hex[0..<rhn], rec_bytes[..]);
+      if rblen <= 0 { tbl[0].rejected_gossip += 1; continue; }
+
+      sig_ok := hp2p_verify_gossip_sig(PYLON_NODE_RECORD_DOMAIN, ep32[..], seq, issued, rec_bytes[0..<rblen], sig64[..]);
+
+      // Locate previous sequence for this origin EndpointId to enforce strict monotonic seq
+      prev_idx := -1;
+      prev_seq := 0;
+      for k: 0..<tbl[0].nroutes {
+        if cb_ct_equal(tbl[0].routes[k].endpoint_id[..], ep32[..]) == CB_MAX64 {
+          prev_idx = k;
+          prev_seq = tbl[0].routes[k].seq;
+          break;
+        }
+      }
+      gdec := pylon_admit_signed_gossip(sig_ok, seq, prev_idx >= 0, prev_seq, issued, ttl, now_ms, rblen);
+      if gdec != PYLON_GOSSIP_OK {
+        tbl[0].rejected_gossip += 1;
+        continue;
+      }
+
+      // Parse verified signed recordBytes JSON payload
+      rnodes: [64] JvNode; rdv: [1] Jv;
+      if !jv_parse(rdv[..], cast(string) rec_bytes[0..<rblen], rnodes[..]) || jv_kind(rdv[0], 0) != JV_OBJECT {
+        tbl[0].rejected_gossip += 1;
+        continue;
+      }
+      rd := rdv[0];
+      mod_b: [64] u8; mod_n := hs_jstr(rd, 0, "model", mod_b[..]);
+      tier_b: [32] u8; tier_n := hs_jstr(rd, 0, "tier", tier_b[..]);
+      tier := pylon_tier_parse(cast(string) tier_b[0..<tier_n]);
+      pip_b: [64] u8; pip_n := hs_jstr(rd, 0, "pipelineId", pip_b[..]);
+      st_idx := hs_jint(rd, 0, "stageIndex");
+      st_cnt := hs_jint(rd, 0, "stageCount");
+      if st_cnt <= 0 { st_cnt = 1; }
+      if st_idx < 0 { st_idx = 0; }
+
+      pmask := cast(u32) 0;
+      parr := jv_get(rd, 0, "products");
+      if parr >= 0 && jv_kind(rd, parr) == JV_ARRAY {
+        plen := jv_len(rd, parr);
+        for pi: 0..<plen {
+          pb: [96] u8;
+          pn := jv_str(rd, jv_at(rd, parr, pi), pb[..]);
+          if pn > 0 { pmask |= pylon_product_mask_of(cast(string) pb[0..<pn]); }
+        }
+      }
+      if mod_n <= 0 || tier == PYLON_TIER_INVALID || pmask == 0 || st_idx >= st_cnt {
+        tbl[0].rejected_gossip += 1;
+        continue;
+      }
+
+      slot := prev_idx;
+      if slot < 0 {
+        if tbl[0].nroutes >= HP2P_MAX_ROUTES { tbl[0].rejected_gossip += 1; continue; }
+        slot = tbl[0].nroutes;
+        tbl[0].nroutes += 1;
+      }
+      r := Hp2pNodeRoute.{
+        valid = true,
+        seq = seq,
+        issued_at_ms = issued,
+        ttl_ms = ttl,
+        hop_rtt_ms = hop_rtt,
+        tier = tier,
+        product_mask = pmask,
+        stage_index = st_idx,
+        stage_count = st_cnt
+      };
+      r.nmodel = hs_set(r.model[..], cast(string) mod_b[0..<mod_n]);
+      r.npipeline_id = hs_set(r.pipeline_id[..], cast(string) pip_b[0..<pip_n]);
+      for i: 0..<64 { r.endpoint_id_hex[i] = ep_hex[i]; }
+      for i: 0..<32 { r.endpoint_id[i] = ep32[i]; }
+      tbl[0].routes[slot] = r;
+    }
+  }
+
+  // 2. Ingest origin-signed CacheAffinity hints
+  ca_arr := jv_get(d, 0, "cacheAffinities");
+  if ca_arr >= 0 && jv_kind(d, ca_arr) == JV_ARRAY {
+    clen := jv_len(d, ca_arr);
+    for idx: 0..<clen {
+      item := jv_at(d, ca_arr, idx);
+      if item < 0 || jv_kind(d, item) != JV_OBJECT { tbl[0].rejected_gossip += 1; continue; }
+      ep_hex: [64] u8; ep32: [32] u8;
+      sig_hex: [128] u8; sig64: [64] u8;
+      rec_hex: [2048] u8; rec_bytes: [1024] u8;
+      epn := hs_jstr(d, item, "endpointIdHex", ep_hex[..]);
+      sign := hs_jstr(d, item, "sigHex", sig_hex[..]);
+      rh_node := jv_get(d, item, "recordBytesHex");
+      rhn := ifx rh_node >= 0 then jv_str(d, rh_node, rec_hex[..]) else -1;
+      seq := hs_jint(d, item, "seq");
+      issued := hs_jint(d, item, "issuedAtMs");
+      ttl := hs_jint(d, item, "ttlMs");
+      hop_rtt := hs_jint(d, item, "hopRttMs");
+      if hop_rtt < 0 { hop_rtt = 0; }
+
+      if epn != 64 || sign != 128 || rhn <= 0 ||
+         !pylon_is_hex64(cast(string) ep_hex[..]) ||
+         !hp2p_hex_decode_exact(cast(string) ep_hex[..], ep32[..], 32) ||
+         !hp2p_hex_decode_exact(cast(string) sig_hex[..], sig64[..], 64) {
+        tbl[0].rejected_gossip += 1;
+        continue;
+      }
+      rblen := hp2p_hex_decode_var(cast(string) rec_hex[0..<rhn], rec_bytes[..]);
+      if rblen <= 0 { tbl[0].rejected_gossip += 1; continue; }
+
+      sig_ok := hp2p_verify_gossip_sig(PYLON_CACHE_AFFINITY_DOMAIN, ep32[..], seq, issued, rec_bytes[0..<rblen], sig64[..]);
+      prev_idx := -1;
+      prev_seq := 0;
+      for k: 0..<tbl[0].naffinities {
+        if cb_ct_equal(tbl[0].affinities[k].endpoint_id[..], ep32[..]) == CB_MAX64 {
+          prev_idx = k;
+          prev_seq = tbl[0].affinities[k].seq;
+          break;
+        }
+      }
+      gdec := pylon_admit_signed_gossip(sig_ok, seq, prev_idx >= 0, prev_seq, issued, ttl, now_ms, rblen);
+      if gdec != PYLON_GOSSIP_OK {
+        tbl[0].rejected_gossip += 1;
+        continue;
+      }
+
+      rnodes: [32] JvNode; rdv: [1] Jv;
+      if !jv_parse(rdv[..], cast(string) rec_bytes[0..<rblen], rnodes[..]) || jv_kind(rdv[0], 0) != JV_OBJECT {
+        tbl[0].rejected_gossip += 1;
+        continue;
+      }
+      rd := rdv[0];
+      mod_b: [64] u8; mod_n := hs_jstr(rd, 0, "model", mod_b[..]);
+      salt_b: [32] u8; salt_n := hs_jstr(rd, 0, "saltHex", salt_b[..]);
+      pref_b: [64] u8; pref_n := hs_jstr(rd, 0, "prefixHashHex", pref_b[..]);
+      if mod_n <= 0 || salt_n <= 0 || pref_n <= 0 {
+        tbl[0].rejected_gossip += 1;
+        continue;
+      }
+
+      slot := prev_idx;
+      if slot < 0 {
+        if tbl[0].naffinities >= HP2P_MAX_AFFINITIES { tbl[0].rejected_gossip += 1; continue; }
+        slot = tbl[0].naffinities;
+        tbl[0].naffinities += 1;
+      }
+      ca := Hp2pCacheAffinity.{
+        valid = true,
+        seq = seq,
+        issued_at_ms = issued,
+        ttl_ms = ttl,
+        hop_rtt_ms = hop_rtt
+      };
+      ca.nmodel = hs_set(ca.model[..], cast(string) mod_b[0..<mod_n]);
+      ca.nsalt = hs_set(ca.salt_hex[..], cast(string) salt_b[0..<salt_n]);
+      ca.nprefix = hs_set(ca.prefix_hash_hex[..], cast(string) pref_b[0..<pref_n]);
+      for i: 0..<64 { ca.endpoint_id_hex[i] = ep_hex[i]; }
+      for i: 0..<32 { ca.endpoint_id[i] = ep32[i]; }
+      tbl[0].affinities[slot] = ca;
+    }
+  }
+  return true;
+}
+
+hp2p_in_private_allowlist :: (ep_hex64: string, allow: [][64] u8, nallow: int) -> bool #effects(all) {
+  if !pylon_is_hex64(ep_hex64) { return false; }
+  for i: 0..<nallow {
+    if cast(string) allow[i][..] == ep_hex64 { return true; }
+  }
+  return false;
+}
+
+// Evaluates a passive `/openagents/pylon-route/1` query against the verified route table,
+// enforcing #authority `@private`/`@incognito`, `@tier:<level>`, non-transitive `[private]` allowlist,
+// and uniform `AtLevel >= min_tier` across EVERY stage `0..k` of split routes!
+hp2p_eval_route_query_json :: (tbl: [] Hp2pRouteTable, req_json: string, out_json: [] u8) -> int #effects(all) {
+  if tbl.count < 1 { return -1; }
+  sel_b: [128] u8; nsel := 0;
+  min_tier_b: [32] u8; nmin_tier := 0;
+  prod_b: [96] u8; nprod := 0;
+  priv_allow: [HP2P_MAX_PRIVATE_ALLOW][64] u8;
+  npriv := 0;
+  has_priv_param := false;
+  explicit_priv := false;
+
+  if req_json.count >= 2 && req_json[0] == '{' {
+    qnodes: [128] JvNode; qdv: [1] Jv;
+    if jv_parse(qdv[..], req_json, qnodes[..]) && jv_kind(qdv[0], 0) == JV_OBJECT {
+      qd := qdv[0];
+      nsel = hs_jstr(qd, 0, "selector", sel_b[..]);
+      nmin_tier = hs_jstr(qd, 0, "minTier", min_tier_b[..]);
+      nprod = hs_jstr(qd, 0, "productId", prod_b[..]);
+      ip_n := jv_get(qd, 0, "isPrivate");
+      if ip_n >= 0 && jv_bool(qd, ip_n) { explicit_priv = true; }
+      pn_arr := jv_get(qd, 0, "privateNodes");
+      if pn_arr >= 0 && jv_kind(qd, pn_arr) == JV_ARRAY {
+        has_priv_param = true;
+        plen := jv_len(qd, pn_arr);
+        for i: 0..<plen {
+          if npriv >= HP2P_MAX_PRIVATE_ALLOW { break; }
+          id_b: [64] u8;
+          id_n := jv_str(qd, jv_at(qd, pn_arr, i), id_b[..]);
+          if id_n == 64 && pylon_is_hex64(cast(string) id_b[..]) {
+            for c: 0..<64 { priv_allow[npriv][c] = id_b[c]; }
+            npriv += 1;
+          }
+        }
+      }
+    }
+  }
+
+  sel_ok := true;
+  model_filter := "";
+  is_private := explicit_priv || has_priv_param;
+  min_tier := PYLON_TIER_OPEN;
+
+  if nsel > 0 {
+    sel_str := cast(string) sel_b[0..<nsel];
+    ps := pylon_parse_model_selector(sel_str);
+    if !ps.ok {
+      sel_ok = false;
+    } else {
+      model_filter = cast(string) sel_b[0..<ps.model_end];
+      if ps.is_private { is_private = true; }
+      if ps.min_tier > min_tier { min_tier = ps.min_tier; }
+    }
+  }
+  if nmin_tier > 0 {
+    et := pylon_tier_parse(cast(string) min_tier_b[0..<nmin_tier]);
+    if et == PYLON_TIER_INVALID { sel_ok = false; }
+    else if et > min_tier { min_tier = et; }
+  }
+  req_prod_mask := cast(u32) 0;
+  bad_prod := false;
+  if nprod > 0 {
+    req_prod_mask = pylon_product_mask_of(cast(string) prod_b[0..<nprod]);
+    if req_prod_mask == 0 { bad_prod = true; }
+  }
+
+  // Evaluate each whole-request peer and each grouped split pipeline through #authority pylon_admit_split_route
+  admitted_route: [HP2P_MAX_ROUTES] bool;
+  refused_code: [HP2P_MAX_ROUTES] int;
+  pipeline_done: [HP2P_MAX_ROUTES] bool;
+  admitted_count := 0;
+  primary_refusal := PYLON_ROUTE_REFUSE_EMPTY_ROUTE;
+  if !sel_ok { primary_refusal = PYLON_ROUTE_REFUSE_INVALID_SELECTOR; }
+  else if bad_prod { primary_refusal = PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH; }
+
+  for i: 0..<tbl[0].nroutes {
+    if pipeline_done[i] { continue; }
+    r := tbl[0].routes[i];
+    if !r.valid { continue; }
+    rmodel := cast(string) r.model[0..<r.nmodel];
+    if model_filter.count > 0 && rmodel != model_filter { continue; }
+
+    if bad_prod {
+      refused_code[i] = PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH;
+      continue;
+    }
+
+    if r.stage_count <= 1 || r.npipeline_id == 0 {
+      sv := [1] bool.[true];
+      sa := [1] bool.[hp2p_in_private_allowlist(cast(string) r.endpoint_id_hex[..], priv_allow[..], npriv)];
+      st := [1] int.[r.tier];
+      sp := [1] u32.[r.product_mask];
+      dec := pylon_admit_split_route(sel_ok, is_private, min_tier, req_prod_mask, 1, sv[..], sa[..], st[..], sp[..]);
+      if dec == PYLON_ROUTE_OK {
+        admitted_route[i] = true;
+        admitted_count += 1;
+      } else {
+        refused_code[i] = dec;
+        if primary_refusal == PYLON_ROUTE_REFUSE_EMPTY_ROUTE { primary_refusal = dec; }
+      }
+    } else {
+      // Multi-stage split pipeline: gather all stages 0..<stage_count sharing pipeline_id!
+      sc := r.stage_count;
+      if sc > HP2P_MAX_SPLIT_STAGES { sc = HP2P_MAX_SPLIT_STAGES; }
+      sv: [HP2P_MAX_SPLIT_STAGES] bool;
+      sa: [HP2P_MAX_SPLIT_STAGES] bool;
+      st: [HP2P_MAX_SPLIT_STAGES] int;
+      sp: [HP2P_MAX_SPLIT_STAGES] u32;
+      stage_route_idx: [HP2P_MAX_SPLIT_STAGES] int;
+      for s: 0..<sc { stage_route_idx[s] = -1; }
+      pid_s := cast(string) r.pipeline_id[0..<r.npipeline_id];
+
+      for j: i..<tbl[0].nroutes {
+        rj := tbl[0].routes[j];
+        if !rj.valid || rj.npipeline_id != r.npipeline_id { continue; }
+        if cast(string) rj.pipeline_id[0..<rj.npipeline_id] != pid_s { continue; }
+        pipeline_done[j] = true;
+        if rj.stage_index >= 0 && rj.stage_index < sc {
+          stage_route_idx[rj.stage_index] = j;
+          sv[rj.stage_index] = true;
+          sa[rj.stage_index] = hp2p_in_private_allowlist(cast(string) rj.endpoint_id_hex[..], priv_allow[..], npriv);
+          st[rj.stage_index] = rj.tier;
+          sp[rj.stage_index] = rj.product_mask;
+        }
+      }
+      dec := pylon_admit_split_route(sel_ok, is_private, min_tier, req_prod_mask, sc, sv[0..<sc], sa[0..<sc], st[0..<sc], sp[0..<sc]);
+      for s: 0..<sc {
+        idx_s := stage_route_idx[s];
+        if idx_s < 0 { continue; }
+        if dec == PYLON_ROUTE_OK {
+          admitted_route[idx_s] = true;
+          admitted_count += 1;
+        } else {
+          refused_code[idx_s] = dec;
+          if primary_refusal == PYLON_ROUTE_REFUSE_EMPTY_ROUTE { primary_refusal = dec; }
+        }
+      }
+    }
+  }
+
+  top_code := ifx sel_ok && !bad_prod && admitted_count > 0 then PYLON_ROUTE_OK else primary_refusal;
+
+  jo: [1] Jo; jo_start(jo[..], out_json);
+  jo_obj(jo[..]);
+  jo_key(jo[..], "ok"); jo_bool(jo[..], top_code == PYLON_ROUTE_OK);
+  jo_key(jo[..], "alpn"); jo_str(jo[..], P2P_ALPN_STR_PYLON_ROUTE);
+  jo_key(jo[..], "passivePull"); jo_bool(jo[..], true);
+  jo_key(jo[..], "gossipFramesSentByClient"); jo_int(jo[..], 0);
+  jo_key(jo[..], "selector"); jo_str(jo[..], cast(string) sel_b[0..<nsel]);
+  jo_key(jo[..], "model"); jo_str(jo[..], model_filter);
+  jo_key(jo[..], "isPrivate"); jo_bool(jo[..], is_private);
+  jo_key(jo[..], "minTier"); jo_str(jo[..], pylon_tier_name(min_tier));
+  jo_key(jo[..], "productId"); jo_str(jo[..], cast(string) prod_b[0..<nprod]);
+  jo_key(jo[..], "refusalCode"); jo_str(jo[..], pylon_route_refusal_name(top_code));
+  jo_key(jo[..], "rejectedGossipCount"); jo_int(jo[..], tbl[0].rejected_gossip);
+  jo_key(jo[..], "verifiedAffinitiesCount"); jo_int(jo[..], tbl[0].naffinities);
+
+  jo_key(jo[..], "canonicalProductIds");
+  hp2p_emit_products_json(jo[..], PYLON_PROD_MASK_ALL);
+
+  jo_key(jo[..], "verifiedPeers"); jo_arr(jo[..]);
+  for i: 0..<tbl[0].nroutes {
+    if !admitted_route[i] { continue; }
+    r := tbl[0].routes[i];
+    jo_obj(jo[..]);
+    jo_key(jo[..], "endpointIdHex"); jo_str(jo[..], cast(string) r.endpoint_id_hex[..]);
+    jo_key(jo[..], "seq"); jo_int(jo[..], r.seq);
+    jo_key(jo[..], "issuedAtMs"); jo_int(jo[..], r.issued_at_ms);
+    jo_key(jo[..], "hopRttMs"); jo_int(jo[..], r.hop_rtt_ms);
+    jo_key(jo[..], "model"); jo_str(jo[..], cast(string) r.model[0..<r.nmodel]);
+    jo_key(jo[..], "tier"); jo_str(jo[..], pylon_tier_name(r.tier));
+    jo_key(jo[..], "productIds"); hp2p_emit_products_json(jo[..], r.product_mask);
+    jo_key(jo[..], "pipelineId"); jo_str(jo[..], cast(string) r.pipeline_id[0..<r.npipeline_id]);
+    jo_key(jo[..], "stageIndex"); jo_int(jo[..], r.stage_index);
+    jo_key(jo[..], "stageCount"); jo_int(jo[..], r.stage_count);
+    jo_key(jo[..], "cacheAffinities"); jo_arr(jo[..]);
+    for c: 0..<tbl[0].naffinities {
+      ca := tbl[0].affinities[c];
+      if !ca.valid { continue; }
+      if cb_ct_equal(ca.endpoint_id[..], r.endpoint_id[..]) != CB_MAX64 { continue; }
+      jo_obj(jo[..]);
+      jo_key(jo[..], "seq"); jo_int(jo[..], ca.seq);
+      jo_key(jo[..], "model"); jo_str(jo[..], cast(string) ca.model[0..<ca.nmodel]);
+      jo_key(jo[..], "saltHex"); jo_str(jo[..], cast(string) ca.salt_hex[0..<ca.nsalt]);
+      jo_key(jo[..], "prefixHashHex"); jo_str(jo[..], cast(string) ca.prefix_hash_hex[0..<ca.nprefix]);
+      jo_key(jo[..], "hopRttMs"); jo_int(jo[..], ca.hop_rtt_ms);
+      jo_end(jo[..]);
+    }
+    jo_end(jo[..]);
+    jo_end(jo[..]);
+  }
+  jo_end(jo[..]);
+
+  jo_key(jo[..], "refusedPeers"); jo_arr(jo[..]);
+  for i: 0..<tbl[0].nroutes {
+    if refused_code[i] == PYLON_ROUTE_OK { continue; }
+    r := tbl[0].routes[i];
+    jo_obj(jo[..]);
+    jo_key(jo[..], "endpointIdHex"); jo_str(jo[..], cast(string) r.endpoint_id_hex[..]);
+    jo_key(jo[..], "model"); jo_str(jo[..], cast(string) r.model[0..<r.nmodel]);
+    jo_key(jo[..], "tier"); jo_str(jo[..], pylon_tier_name(r.tier));
+    jo_key(jo[..], "pipelineId"); jo_str(jo[..], cast(string) r.pipeline_id[0..<r.npipeline_id]);
+    jo_key(jo[..], "stageIndex"); jo_int(jo[..], r.stage_index);
+    jo_key(jo[..], "stageCount"); jo_int(jo[..], r.stage_count);
+    jo_key(jo[..], "refusalCode"); jo_str(jo[..], pylon_route_refusal_name(refused_code[i]));
+    jo_end(jo[..]);
+  }
+  jo_end(jo[..]);
+  jo_end(jo[..]);
+  return ifx jo[0].bad then -1 else jo[0].n;
+}
+
+// Signs an origin-signed NodeRecord or CacheAffinity JSON envelope using Ed25519:
+//   openagents-host p2p sign-record --kind node-record|cache-affinity --key-seed-hex HEX ...
+hp2p_cmd_sign_record :: (args: [] Args) -> int #effects(all) {
+  kind := args_value(args, "--kind", "node-record");
+  seed_hex := args_value(args, "--key-seed-hex", "");
+  seq := hs_atoi(args_value(args, "--seq", "1"));
+  issued := hs_atoi(args_value(args, "--issued-at-ms", ""));
+  if issued <= 0 { issued = cxproc_wall_us() / 1000; }
+  ttl := hs_atoi(args_value(args, "--ttl-ms", "60000"));
+  if ttl <= 0 { ttl = 60000; }
+  hop_rtt := hs_atoi(args_value(args, "--hop-rtt-ms", "12"));
+  if hop_rtt < 0 { hop_rtt = 0; }
+  model := args_value(args, "--model", "qwen4-35b");
+  tier_s := args_value(args, "--tier", "open");
+  products_csv := args_value(args, "--products", PYLON_PROD_REMOTE_WHOLE_REQUEST);
+  pipeline_id := args_value(args, "--pipeline-id", "");
+  stage_index := hs_atoi(args_value(args, "--stage-index", "0"));
+  if stage_index < 0 { stage_index = 0; }
+  stage_count := hs_atoi(args_value(args, "--stage-count", "1"));
+  if stage_count <= 0 { stage_count = 1; }
+  salt_hex := args_value(args, "--salt-hex", "0102030405060708");
+  prefix_hex := args_value(args, "--prefix-hash-hex", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+  out_file := args_value(args, "--out", "");
+
+  sk64: [64] u8; pk32: [32] u8; pk_hex: [64] u8;
+  defer { secure_zero(sk64[..]); }
+  if !hp2p_load_or_gen_ed25519(seed_hex, sk64[..], pk32[..], pk_hex[..]) { return 1; }
+
+  rec_b: [1024] u8; rjo: [1] Jo; jo_start(rjo[..], rec_b[..]);
+  domain := PYLON_NODE_RECORD_DOMAIN;
+  if kind == "cache-affinity" {
+    domain = PYLON_CACHE_AFFINITY_DOMAIN;
+    jo_obj(rjo[..]);
+    jo_key(rjo[..], "model"); jo_str(rjo[..], model);
+    jo_key(rjo[..], "saltHex"); jo_str(rjo[..], salt_hex);
+    jo_key(rjo[..], "prefixHashHex"); jo_str(rjo[..], prefix_hex);
+    jo_end(rjo[..]);
+  } else {
+    tier := pylon_tier_parse(tier_s);
+    pmask := hp2p_parse_products_csv(products_csv);
+    if tier == PYLON_TIER_INVALID || pmask == 0 {
+      tool_errln("p2p sign-record: invalid --tier or --products");
+      return 2;
+    }
+    jo_obj(rjo[..]);
+    jo_key(rjo[..], "model"); jo_str(rjo[..], model);
+    jo_key(rjo[..], "tier"); jo_str(rjo[..], pylon_tier_name(tier));
+    jo_key(rjo[..], "products"); hp2p_emit_products_json(rjo[..], pmask);
+    jo_key(rjo[..], "pipelineId"); jo_str(rjo[..], pipeline_id);
+    jo_key(rjo[..], "stageIndex"); jo_int(rjo[..], stage_index);
+    jo_key(rjo[..], "stageCount"); jo_int(rjo[..], stage_count);
+    jo_end(rjo[..]);
+  }
+  if rjo[0].bad || rjo[0].n <= 0 { return 1; }
+
+  sig64: [64] u8;
+  if !hp2p_sign_gossip_bytes(domain, sk64[..], pk32[..], seq, issued, rec_b[0..<rjo[0].n], sig64[..]) { return 1; }
+  sig_hex: [128] u8;
+  rec_hex: [2048] u8;
+  if p2p_hex_encode(sig64[..], sig_hex[..]) != 128 { return 1; }
+  rhn := p2p_hex_encode(rec_b[0..<rjo[0].n], rec_hex[..]);
+  if rhn != rjo[0].n * 2 { return 1; }
+
+  ob: [4096] u8; ojo: [1] Jo; jo_start(ojo[..], ob[..]);
+  jo_obj(ojo[..]);
+  jo_key(ojo[..], "kind"); jo_str(ojo[..], kind);
+  jo_key(ojo[..], "domain"); jo_str(ojo[..], domain);
+  jo_key(ojo[..], "endpointIdHex"); jo_str(ojo[..], cast(string) pk_hex[..]);
+  jo_key(ojo[..], "seq"); jo_int(ojo[..], seq);
+  jo_key(ojo[..], "issuedAtMs"); jo_int(ojo[..], issued);
+  jo_key(ojo[..], "ttlMs"); jo_int(ojo[..], ttl);
+  jo_key(ojo[..], "hopRttMs"); jo_int(ojo[..], hop_rtt);
+  jo_key(ojo[..], "recordBytesHex"); jo_str(ojo[..], cast(string) rec_hex[0..<rhn]);
+  jo_key(ojo[..], "sigHex"); jo_str(ojo[..], cast(string) sig_hex[..]);
+  jo_end(ojo[..]);
+  if ojo[0].bad { return 1; }
+  out_s := cast(string) ob[0..<ojo[0].n];
+  if out_file.count > 0 {
+    if !fs_write(out_file, out_s) { return 1; }
+  } else {
+    hs_outln(out_s);
+  }
+  return 0;
+}
+
+// Route table inspector & passive client pull CLI:
+//   openagents-host p2p routes [--json] [--gossip-file FILE] [--selector SEL] [--min-tier TIER] [--private-nodes CSV] [--product-id ID]
+hp2p_cmd_routes :: (args: [] Args) -> int #effects(all) {
+  gossip_file := args_value(args, "--gossip-file", "");
+  selector := args_value(args, "--selector", "");
+  min_tier := args_value(args, "--min-tier", "");
+  private_csv := args_value(args, "--private-nodes", "");
+  product_id := args_value(args, "--product-id", "");
+  now_ms := cxproc_wall_us() / 1000;
+
+  tbl: [1] Hp2pRouteTable;
+  if gossip_file.count > 0 {
+    gbuf: [32768] u8;
+    gn := fs_read(gossip_file, gbuf[..]);
+    if gn <= 0 { tool_errln("p2p routes: failed to read --gossip-file"); return 2; }
+    _ = hp2p_ingest_gossip_json(cast(string) gbuf[0..<gn], now_ms, tbl[..]);
+  } else {
+    // Emit default local self-signed route advertising all 4 canonical pooled compute product IDs
+    sk64: [64] u8; pk32: [32] u8; pk_hex: [64] u8;
+    defer { secure_zero(sk64[..]); }
+    seed_hex := args_value(args, "--key-seed-hex", "");
+    if !hp2p_load_or_gen_ed25519(seed_hex, sk64[..], pk32[..], pk_hex[..]) { return 1; }
+    r := Hp2pNodeRoute.{
+      valid = true,
+      seq = 1,
+      issued_at_ms = now_ms,
+      ttl_ms = 60000,
+      hop_rtt_ms = 0,
+      tier = PYLON_TIER_OPEN,
+      product_mask = PYLON_PROD_MASK_ALL,
+      stage_index = 0,
+      stage_count = 1
+    };
+    r.nmodel = hs_set(r.model[..], "qwen4-35b");
+    for i: 0..<64 { r.endpoint_id_hex[i] = pk_hex[i]; }
+    for i: 0..<32 { r.endpoint_id[i] = pk32[i]; }
+    tbl[0].routes[0] = r;
+    tbl[0].nroutes = 1;
+  }
+
+  qb: [2048] u8; qjo: [1] Jo; jo_start(qjo[..], qb[..]);
+  jo_obj(qjo[..]);
+  if selector.count > 0 { jo_key(qjo[..], "selector"); jo_str(qjo[..], selector); }
+  if min_tier.count > 0 { jo_key(qjo[..], "minTier"); jo_str(qjo[..], min_tier); }
+  if product_id.count > 0 { jo_key(qjo[..], "productId"); jo_str(qjo[..], product_id); }
+  if private_csv.count > 0 {
+    jo_key(qjo[..], "privateNodes"); jo_arr(qjo[..]);
+    pos := 0;
+    while pos < private_csv.count {
+      while pos < private_csv.count && (private_csv[pos] == ',' || private_csv[pos] == ' ') { pos += 1; }
+      start := pos;
+      while pos < private_csv.count && private_csv[pos] != ',' && private_csv[pos] != ' ' { pos += 1; }
+      if pos > start { jo_str(qjo[..], cast(string) private_csv[start..<pos]); }
+    }
+    jo_end(qjo[..]);
+  }
+  jo_end(qjo[..]);
+
+  out_b: [16384] u8;
+  on := hp2p_eval_route_query_json(tbl[..], cast(string) qb[0..<qjo[0].n], out_b[..]);
+  if on <= 0 { return 1; }
+  hs_outln(cast(string) out_b[0..<on]);
+  return 0;
+}
+
 hp2p_cmd_p2p :: (args: [] Args, sub: string) -> int #effects(all) {
   if sub == "recv-blob"    { return hp2p_cmd_recv_blob(args); }
   if sub == "send-blob"    { return hp2p_cmd_send_blob(args); }
@@ -1872,7 +2615,9 @@ hp2p_cmd_p2p :: (args: [] Args, sub: string) -> int #effects(all) {
   if sub == "psionic-mesh" { return hp2p_cmd_psionic_mesh(args); }
   if sub == "serve"        { return hp2p_cmd_serve(args); }
   if sub == "call"         { return hp2p_cmd_call(args); }
-  tool_errln("usage: openagents-host p2p recv-blob|send-blob|sync-refs|psionic-mesh|serve|call ...");
+  if sub == "sign-record"  { return hp2p_cmd_sign_record(args); }
+  if sub == "routes"       { return hp2p_cmd_routes(args); }
+  tool_errln("usage: openagents-host p2p recv-blob|send-blob|sync-refs|psionic-mesh|serve|call|sign-record|routes ...");
   return 2;
 }
 
@@ -1910,4 +2655,14 @@ hp2p_cmd_p2p :: (args: [] Args, sub: string) -> int #effects(all) {
   #assert wn == 9 + 12 + 16;
   #assert hp2p_open_chunk_msg(key[..], 0, wire[0..<wn], out[..], seq_o[..]) == 12 && seq_o[0] == 1;
   #assert hp2p_open_chunk_msg(key[..], 1, wire[0..<wn], out[..], seq_o[..]) == -1;
+
+  // Origin-signed NodeRecord & CacheAffinity verification + tamper rejection
+  rec_b: [256] u8;
+  rec_n := hs_set(rec_b[..], "{\"model\":\"qwen4-35b\",\"tier\":\"measured-bare-metal\",\"products\":[\"psionic.cluster.inference.pooled.remote_whole_request\"]}");
+  nsig: [64] u8;
+  #assert hp2p_sign_gossip_bytes(PYLON_NODE_RECORD_DOMAIN, brain_sk[..], brain_pk[..], 7, 100000, rec_b[0..<rec_n], nsig[..]);
+  #assert hp2p_verify_gossip_sig(PYLON_NODE_RECORD_DOMAIN, brain_pk[..], 7, 100000, rec_b[0..<rec_n], nsig[..]);
+  // Cross-domain replay (NodeRecord sig replayed as CacheAffinity) and seq tamper fail closed
+  #assert !hp2p_verify_gossip_sig(PYLON_CACHE_AFFINITY_DOMAIN, brain_pk[..], 7, 100000, rec_b[0..<rec_n], nsig[..]);
+  #assert !hp2p_verify_gossip_sig(PYLON_NODE_RECORD_DOMAIN, brain_pk[..], 8, 100000, rec_b[0..<rec_n], nsig[..]);
 }

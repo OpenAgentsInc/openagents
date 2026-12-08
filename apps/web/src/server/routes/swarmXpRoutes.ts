@@ -11,6 +11,7 @@ import { Effect, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import type { SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
+import { PylonXpRuleSchema } from "@openagentsinc/shared/pylon-xp.ts"
 import { Auth } from "../Auth.ts"
 import { decodeJsonBody, jsonResponse, mapAnyError } from "../http/apiRouteHelpers.ts"
 import { SwarmXpError, SwarmXpRewardsService } from "../SwarmXpRewardsService.ts"
@@ -61,6 +62,19 @@ const ClaimRewardsBodySchema = Schema.Struct({
 const RevokeAwardBodySchema = Schema.Struct({
   awardEventId: Schema.String,
   reason: Schema.String
+})
+
+const PylonAwardBodySchema = Schema.Struct({
+  rule: PylonXpRuleSchema,
+  receiptEvent: Schema.optional(SignedNostrEventSchema),
+  verdictEvent: SignedNostrEventSchema,
+  corroboratorEvent: Schema.optional(SignedNostrEventSchema)
+})
+
+const PylonRevokeBodySchema = Schema.Struct({
+  strikeVerdictEvent: SignedNostrEventSchema,
+  awardEventId: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String)
 })
 
 const mapSwarmXpError = (err: unknown) => {
@@ -179,6 +193,42 @@ export const SwarmXpRoutes = HttpRouter.addAll(
             const result = yield* swarmXp.revokeAward({
               awardEventId: body.awardEventId,
               reason: body.reason
+            })
+            return yield* jsonResponse(result, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch((err) => mapSwarmXpError(err)))
+      ),
+
+      declareRoute(
+        SWARM_XP_ROUTE_AUTH_SPECS.pylonAward,
+        (req) =>
+          Effect.gen(function*() {
+            const session = yield* authenticate(req)
+            const body = yield* decodeJsonBody(PylonAwardBodySchema, req)
+            const result = yield* swarmXp.recordPylonAward({
+              accountId: session.accountId,
+              rule: body.rule,
+              ...(body.receiptEvent !== undefined
+                ? { receiptEvent: body.receiptEvent as unknown as SignedNostrEvent }
+                : {}),
+              verdictEvent: body.verdictEvent as unknown as SignedNostrEvent,
+              ...(body.corroboratorEvent !== undefined
+                ? { corroboratorEvent: body.corroboratorEvent as unknown as SignedNostrEvent }
+                : {})
+            })
+            return yield* jsonResponse(result, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch((err) => mapSwarmXpError(err)))
+      ),
+
+      declareRoute(
+        SWARM_XP_ROUTE_AUTH_SPECS.pylonRevoke,
+        (req) =>
+          Effect.gen(function*() {
+            yield* authenticate(req)
+            const body = yield* decodeJsonBody(PylonRevokeBodySchema, req)
+            const result = yield* swarmXp.revokePylonStrike({
+              strikeVerdictEvent: body.strikeVerdictEvent as unknown as SignedNostrEvent,
+              ...(body.awardEventId !== undefined ? { awardEventId: body.awardEventId } : {}),
+              ...(body.reason !== undefined ? { reason: body.reason } : {})
             })
             return yield* jsonResponse(result, 200, { "cache-control": "no-store" })
           }).pipe(Effect.catch((err) => mapSwarmXpError(err)))

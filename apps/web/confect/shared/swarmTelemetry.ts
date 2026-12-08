@@ -51,6 +51,35 @@ export const DesktopHostSwarmTorrentRowSchema = Schema.Struct({
 export type DesktopHostSwarmTorrentRow =
   typeof DesktopHostSwarmTorrentRowSchema.Type;
 
+export const PylonPooledProductIdSchema = Schema.Literals([
+  "psionic.cluster.inference.pooled.remote_whole_request",
+  "psionic.cluster.inference.pooled.replicated",
+  "psionic.cluster.inference.pooled.dense_split",
+  "psionic.cluster.inference.pooled.sparse_expert",
+]);
+export type PylonPooledProductId = typeof PylonPooledProductIdSchema.Type;
+
+export const PylonAtLevelTelemetrySchema = Schema.Literals([
+  "open",
+  "hardened-os",
+  "measured-bare-metal",
+  "tee-gpu",
+  "tee-cloud",
+]);
+export type PylonAtLevelTelemetry = typeof PylonAtLevelTelemetrySchema.Type;
+
+export const DesktopHostPylonSummarySchema = Schema.Struct({
+  enabled: Schema.Boolean,
+  atLevel: PylonAtLevelTelemetrySchema,
+  verifiedPeers: Schema.Number,
+  rejectedGossipCount: Schema.Number,
+  passiveRouteAlpn: Schema.String,
+  pooledProducts: Schema.Array(PylonPooledProductIdSchema),
+  verifiedPylonXp: Schema.optional(Schema.Number),
+  buyerFundedUsdMicros: Schema.optional(Schema.Number),
+});
+export type DesktopHostPylonSummary = typeof DesktopHostPylonSummarySchema.Type;
+
 export const DesktopHostSwarmSummarySchema = Schema.Struct({
   enabled: Schema.Boolean,
   pausedOnBattery: Schema.Boolean,
@@ -71,6 +100,7 @@ export const DesktopHostSwarmSummarySchema = Schema.Struct({
   trackersTotal: Schema.Number,
   updatedAtMs: Schema.Number,
   torrents: Schema.Array(DesktopHostSwarmTorrentRowSchema),
+  pylon: Schema.optional(DesktopHostPylonSummarySchema),
 });
 export type DesktopHostSwarmSummary = typeof DesktopHostSwarmSummarySchema.Type;
 
@@ -225,6 +255,60 @@ export const sanitizeDesktopHostSwarmSummary = (
       ? clampSwarmNonNegInt(input.nipPylonPeerHits)
       : undefined;
 
+  const allowedPooledProducts = new Set<PylonPooledProductId>([
+    "psionic.cluster.inference.pooled.remote_whole_request",
+    "psionic.cluster.inference.pooled.replicated",
+    "psionic.cluster.inference.pooled.dense_split",
+    "psionic.cluster.inference.pooled.sparse_expert",
+  ]);
+  const allowedTiers = new Set<PylonAtLevelTelemetry>([
+    "open",
+    "hardened-os",
+    "measured-bare-metal",
+    "tee-gpu",
+    "tee-cloud",
+  ]);
+  const sanitizedPylon: DesktopHostPylonSummary | undefined =
+    input.pylon && typeof input.pylon === "object"
+      ? {
+          enabled: Boolean(input.pylon.enabled),
+          atLevel: allowedTiers.has(input.pylon.atLevel)
+            ? input.pylon.atLevel
+            : "open",
+          verifiedPeers: clampSwarmNonNegInt(input.pylon.verifiedPeers),
+          rejectedGossipCount: clampSwarmNonNegInt(
+            input.pylon.rejectedGossipCount,
+          ),
+          passiveRouteAlpn:
+            input.pylon.passiveRouteAlpn === "/openagents/pylon-route/1"
+              ? "/openagents/pylon-route/1"
+              : "/openagents/pylon-route/1",
+          pooledProducts: Array.isArray(input.pylon.pooledProducts)
+            ? Array.from(
+                new Set(
+                  input.pylon.pooledProducts.filter((p): p is PylonPooledProductId =>
+                    allowedPooledProducts.has(p),
+                  ),
+                ),
+              )
+            : [],
+          ...(input.pylon.verifiedPylonXp !== undefined
+            ? {
+                verifiedPylonXp: clampSwarmNonNegInt(
+                  input.pylon.verifiedPylonXp,
+                ),
+              }
+            : {}),
+          ...(input.pylon.buyerFundedUsdMicros !== undefined
+            ? {
+                buyerFundedUsdMicros: clampSwarmNonNegInt(
+                  input.pylon.buyerFundedUsdMicros,
+                ),
+              }
+            : {}),
+        }
+      : undefined;
+
   return {
     enabled: Boolean(input.enabled),
     pausedOnBattery: Boolean(input.pausedOnBattery),
@@ -245,5 +329,6 @@ export const sanitizeDesktopHostSwarmSummary = (
     trackersTotal: clampSwarmNonNegInt(input.trackersTotal),
     updatedAtMs: clampSwarmNonNegInt(input.updatedAtMs),
     torrents: cleanedRows.slice(0, MAX_DESKTOP_HOST_SWARM_TORRENTS),
+    ...(sanitizedPylon !== undefined ? { pylon: sanitizedPylon } : {}),
   };
 };

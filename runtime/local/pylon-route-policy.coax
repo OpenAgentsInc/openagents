@@ -1,0 +1,436 @@
+// #authority Pylon Origin-Signed Gossip, Passive Route Pull, @private/@tier & Uniform Split-Stage Policy
+// (Slice 2, #14555 — Mesh-LLM Spec Waves M2-M3 & RFC-002 §2.1).
+//
+// Enforces:
+//   - Origin-signed NodeRecord & CacheAffinity gossip admission (rejecting forged,
+//     expired, future-skewed, malformed, or sequence-regressed relayed records fail-closed).
+//   - Passive client route-table pull ALPN (`/openagents/pylon-route/1`, slot 9) admission.
+//   - Fail-closed `@private`, `@incognito`, and `@tier:{open|hardened-os|measured-bare-metal|tee-gpu}`
+//     model selector parsing.
+//   - Non-transitive 64-hex Ed25519 `[private]` allowlist AND uniform `AtLevel >= min_tier`
+//     across every stage `0..k` of a split pipeline (`REFUSE_PRIVATE_SCOPE`, `REFUSE_TIER_MISMATCH`).
+//   - Revived 4 canonical pooled compute product IDs (`psionic.cluster.inference.pooled.*`).
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/local/pylon-route-policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/local/pylon-route-policy.coax --changed origin/main
+#authority;
+
+PYLON_NODE_RECORD_DOMAIN    :: "openagents-node-record-v1";
+PYLON_CACHE_AFFINITY_DOMAIN :: "openagents-cache-affinity-v1";
+
+// Passive route-table pull ALPN slot on P2pAlpnRouter (slot 9 inside [10] int counters)
+P2P_ALPN_PYLON_ROUTE     :: 9;
+P2P_ALPN_STR_PYLON_ROUTE :: "/openagents/pylon-route/1";
+
+// 4 Canonical Pooled Compute Product IDs (revived from Rust era 66138cb492)
+PYLON_PROD_REMOTE_WHOLE_REQUEST :: "psionic.cluster.inference.pooled.remote_whole_request";
+PYLON_PROD_REPLICATED           :: "psionic.cluster.inference.pooled.replicated";
+PYLON_PROD_DENSE_SPLIT          :: "psionic.cluster.inference.pooled.dense_split";
+PYLON_PROD_SPARSE_EXPERT        :: "psionic.cluster.inference.pooled.sparse_expert";
+
+PYLON_PROD_MASK_REMOTE_WHOLE  :: cast(u32) 1;
+PYLON_PROD_MASK_REPLICATED    :: cast(u32) 2;
+PYLON_PROD_MASK_DENSE_SPLIT   :: cast(u32) 4;
+PYLON_PROD_MASK_SPARSE_EXPERT :: cast(u32) 8;
+PYLON_PROD_MASK_ALL           :: cast(u32) 15;
+
+// RFC-002 Confidential Inference AtLevel tiers
+PYLON_TIER_INVALID             :: -1;
+PYLON_TIER_OPEN                :: 1;
+PYLON_TIER_HARDENED_OS         :: 2;
+PYLON_TIER_MEASURED_BARE_METAL :: 3;
+PYLON_TIER_TEE_GPU             :: 4;
+
+// Origin-signed gossip admission verdicts
+PYLON_GOSSIP_OK            :: 0;
+PYLON_GOSSIP_BAD_SIG       :: 1;
+PYLON_GOSSIP_SEQ_REGRESSED :: 2;
+PYLON_GOSSIP_FUTURE_TS     :: 3;
+PYLON_GOSSIP_EXPIRED       :: 4;
+PYLON_GOSSIP_MALFORMED     :: 5;
+
+PYLON_GOSSIP_MAX_TTL_MS  :: 300000;
+PYLON_GOSSIP_MAX_SKEW_MS :: 30000;
+
+// Route admission refusal codes (fail-closed)
+PYLON_ROUTE_OK                      :: 0;
+PYLON_ROUTE_REFUSE_PRIVATE_SCOPE    :: 1;
+PYLON_ROUTE_REFUSE_TIER_MISMATCH    :: 2;
+PYLON_ROUTE_REFUSE_INVALID_SELECTOR :: 3;
+PYLON_ROUTE_REFUSE_EMPTY_ROUTE      :: 4;
+PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH :: 5;
+PYLON_ROUTE_REFUSE_UNVERIFIED_PEER  :: 6;
+
+PylonSelector :: struct {
+  ok: bool;
+  model_end: int;
+  is_private: bool;
+  min_tier: int;
+}
+
+pylon_product_mask_of :: (id: string) -> u32 #effects(all) {
+  if id == PYLON_PROD_REMOTE_WHOLE_REQUEST { return PYLON_PROD_MASK_REMOTE_WHOLE; }
+  if id == PYLON_PROD_REPLICATED           { return PYLON_PROD_MASK_REPLICATED; }
+  if id == PYLON_PROD_DENSE_SPLIT          { return PYLON_PROD_MASK_DENSE_SPLIT; }
+  if id == PYLON_PROD_SPARSE_EXPERT        { return PYLON_PROD_MASK_SPARSE_EXPERT; }
+  return cast(u32) 0;
+}
+
+pylon_product_name_of :: (mask: u32) -> string #effects() {
+  if mask == PYLON_PROD_MASK_REMOTE_WHOLE  { return PYLON_PROD_REMOTE_WHOLE_REQUEST; }
+  if mask == PYLON_PROD_MASK_REPLICATED    { return PYLON_PROD_REPLICATED; }
+  if mask == PYLON_PROD_MASK_DENSE_SPLIT   { return PYLON_PROD_DENSE_SPLIT; }
+  if mask == PYLON_PROD_MASK_SPARSE_EXPERT { return PYLON_PROD_SPARSE_EXPERT; }
+  return "";
+}
+
+pylon_tier_parse :: (s: string) -> int #effects(all) {
+  if s == "open"                { return PYLON_TIER_OPEN; }
+  if s == "hardened-os"         { return PYLON_TIER_HARDENED_OS; }
+  if s == "measured-bare-metal" { return PYLON_TIER_MEASURED_BARE_METAL; }
+  if s == "tee-gpu" || s == "tee-cloud" || s == "tee" { return PYLON_TIER_TEE_GPU; }
+  return PYLON_TIER_INVALID;
+}
+
+pylon_tier_name :: (tier: int) -> string #effects() {
+  if tier == PYLON_TIER_OPEN                { return "open"; }
+  if tier == PYLON_TIER_HARDENED_OS         { return "hardened-os"; }
+  if tier == PYLON_TIER_MEASURED_BARE_METAL { return "measured-bare-metal"; }
+  if tier == PYLON_TIER_TEE_GPU             { return "tee-gpu"; }
+  return "invalid";
+}
+
+// RFC-002 Pylon XP multiplier in percent (100 = 1.0x, 150 = 1.5x, 225 = 2.25x, 300 = 3.0x).
+pylon_tier_xp_multiplier_pct :: (tier: int) -> int #effects() {
+  if tier == PYLON_TIER_OPEN                { return 100; }
+  if tier == PYLON_TIER_HARDENED_OS         { return 150; }
+  if tier == PYLON_TIER_MEASURED_BARE_METAL { return 225; }
+  if tier == PYLON_TIER_TEE_GPU             { return 300; }
+  return 0;
+}
+
+pylon_route_refusal_name :: (code: int) -> string #effects() {
+  if code == PYLON_ROUTE_OK                      { return "ALLOW"; }
+  if code == PYLON_ROUTE_REFUSE_PRIVATE_SCOPE    { return "REFUSE_PRIVATE_SCOPE"; }
+  if code == PYLON_ROUTE_REFUSE_TIER_MISMATCH    { return "REFUSE_TIER_MISMATCH"; }
+  if code == PYLON_ROUTE_REFUSE_INVALID_SELECTOR { return "REFUSE_INVALID_SELECTOR"; }
+  if code == PYLON_ROUTE_REFUSE_EMPTY_ROUTE      { return "REFUSE_EMPTY_ROUTE"; }
+  if code == PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH { return "REFUSE_PRODUCT_MISMATCH"; }
+  if code == PYLON_ROUTE_REFUSE_UNVERIFIED_PEER  { return "REFUSE_UNVERIFIED_PEER"; }
+  return "REFUSE_UNKNOWN";
+}
+
+// Strict 64-character lowercase hexadecimal Ed25519 EndpointId check.
+pylon_is_hex64 :: (s: string) -> bool #effects(all) {
+  if s.count != 64 { return false; }
+  for i: 0..<64 {
+    c := s[i];
+    is_digit := c >= '0' && c <= '9';
+    is_hex   := c >= 'a' && c <= 'f';
+    if !is_digit && !is_hex { return false; }
+  }
+  return true;
+}
+
+// Passive client route-table pull ALPN (`/openagents/pylon-route/1`) admission gate.
+// Fails closed if ALPN mismatches, route ALPN is unregistered on P2pAlpnRouter,
+// client Ed25519 identity is unverified, peer is blocklisted, or allowlist is required and missed.
+pylon_alpn_admit_passive_route :: (
+  alpn: string,
+  router_registered_mask: u32,
+  remote_id_verified: bool,
+  peer_blocklisted: bool,
+  require_allowlist: bool,
+  peer_in_allowlist: bool
+) -> bool #effects(all) {
+  if alpn != P2P_ALPN_STR_PYLON_ROUTE { return false; }
+  bit := cast(u32) 1 << cast(u32) P2P_ALPN_PYLON_ROUTE;
+  if (router_registered_mask & bit) == 0 { return false; }
+  if !remote_id_verified || peer_blocklisted { return false; }
+  if require_allowlist && !peer_in_allowlist { return false; }
+  return true;
+}
+
+// Origin-signed NodeRecord & CacheAffinity gossip admission rule.
+// Hop-local RTT is excluded from signature verification so relays can annotate RTT
+// without forging origin capability or cache-affinity bytes.
+pylon_admit_signed_gossip :: (
+  sig_valid: bool,
+  seq: int,
+  has_prev_seq: bool,
+  prev_seq: int,
+  issued_at_ms: int,
+  ttl_ms: int,
+  now_ms: int,
+  record_len: int
+) -> int #effects(all) {
+  if !sig_valid { return PYLON_GOSSIP_BAD_SIG; }
+  if record_len <= 0 || issued_at_ms <= 0 || ttl_ms <= 0 || ttl_ms > PYLON_GOSSIP_MAX_TTL_MS {
+    return PYLON_GOSSIP_MALFORMED;
+  }
+  if seq <= 0 || (has_prev_seq && seq <= prev_seq) {
+    return PYLON_GOSSIP_SEQ_REGRESSED;
+  }
+  if issued_at_ms > now_ms + PYLON_GOSSIP_MAX_SKEW_MS {
+    return PYLON_GOSSIP_FUTURE_TS;
+  }
+  if now_ms > issued_at_ms + ttl_ms {
+    return PYLON_GOSSIP_EXPIRED;
+  }
+  return PYLON_GOSSIP_OK;
+}
+
+// Parses `model`, `model@private`, `model@incognito`, `model@tier:<level>`,
+// or combined suffixes like `model@private@tier:measured-bare-metal`.
+// Fails closed (`ok = false`) on empty model, empty suffix, or unrecognized suffix/tier.
+pylon_parse_model_selector :: (raw: string) -> PylonSelector #effects(all) {
+  res := PylonSelector.{ ok = false, model_end = 0, is_private = false, min_tier = PYLON_TIER_OPEN };
+  if raw.count <= 0 { return res; }
+  first_at := -1;
+  for i: 0..<raw.count {
+    if raw[i] == '@' {
+      first_at = i;
+      break;
+    }
+  }
+  if first_at < 0 {
+    res.ok = true;
+    res.model_end = raw.count;
+    return res;
+  }
+  if first_at == 0 { return res; }
+  res.model_end = first_at;
+  pos := first_at + 1;
+  while pos <= raw.count {
+    next_at := raw.count;
+    for j: pos..<raw.count {
+      if raw[j] == '@' {
+        next_at = j;
+        break;
+      }
+    }
+    tok := cast(string) raw[pos..<next_at];
+    if tok == "private" || tok == "incognito" {
+      res.is_private = true;
+    } else if tok.count >= 8 && cast(string) tok[0..<5] == "tier:" {
+      t := pylon_tier_parse(cast(string) tok[5..<tok.count]);
+      if t == PYLON_TIER_INVALID { return PylonSelector.{ ok = false }; }
+      if t > res.min_tier { res.min_tier = t; } // mutant: equivalent (writing equal min_tier is a no-op)
+    } else {
+      return PylonSelector.{ ok = false };
+    }
+    if next_at == raw.count { break; }
+    pos = next_at + 1;
+  }
+  res.ok = true;
+  return res;
+}
+
+// Uniform Split-Stage & Private/Tier Route Admission Gate (RFC-002 §2.1):
+// Evaluates whole-request (`stage_count == 1`) and split-pipeline (`stage_count >= 2`)
+// routes across EVERY stage `0..<stage_count`:
+//   - Non-transitive `[private]` allowlist: every stage must be allowlisted (`REFUSE_PRIVATE_SCOPE`).
+//   - Uniform `AtLevel >= min_tier`: every stage must satisfy `min_tier` (`REFUSE_TIER_MISMATCH`).
+//   - Product filter: when `required_product_mask != 0`, every stage must advertise it.
+//   - Never falls back to public or under-tiered peers.
+pylon_admit_split_route :: (
+  selector_ok: bool,
+  is_private: bool,
+  min_tier: int,
+  required_product_mask: u32,
+  stage_count: int,
+  stage_verified: [] bool,
+  stage_in_private_allowlist: [] bool,
+  stage_tier: [] int,
+  stage_product_mask: [] u32
+) -> int #effects(all) {
+  if !selector_ok || min_tier < PYLON_TIER_OPEN || min_tier > PYLON_TIER_TEE_GPU {
+    return PYLON_ROUTE_REFUSE_INVALID_SELECTOR;
+  }
+  if stage_count <= 0 ||
+     stage_verified.count < stage_count ||
+     stage_in_private_allowlist.count < stage_count ||
+     stage_tier.count < stage_count ||
+     stage_product_mask.count < stage_count {
+    return PYLON_ROUTE_REFUSE_EMPTY_ROUTE;
+  }
+  for i: 0..<stage_count {
+    if !stage_verified[i] {
+      return PYLON_ROUTE_REFUSE_UNVERIFIED_PEER;
+    }
+    if is_private && !stage_in_private_allowlist[i] {
+      return PYLON_ROUTE_REFUSE_PRIVATE_SCOPE;
+    }
+    if stage_tier[i] < min_tier || stage_tier[i] > PYLON_TIER_TEE_GPU {
+      return PYLON_ROUTE_REFUSE_TIER_MISMATCH;
+    }
+    if required_product_mask != 0 && (stage_product_mask[i] & required_product_mask) == 0 {
+      return PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH;
+    }
+  }
+  return PYLON_ROUTE_OK;
+}
+
+#test "pylon-route-policy: product IDs, tiers, multipliers, hex64, and refusal names" {
+  #assert pylon_product_mask_of(PYLON_PROD_REMOTE_WHOLE_REQUEST) == PYLON_PROD_MASK_REMOTE_WHOLE;
+  #assert pylon_product_mask_of(PYLON_PROD_REPLICATED) == PYLON_PROD_MASK_REPLICATED;
+  #assert pylon_product_mask_of(PYLON_PROD_DENSE_SPLIT) == PYLON_PROD_MASK_DENSE_SPLIT;
+  #assert pylon_product_mask_of(PYLON_PROD_SPARSE_EXPERT) == PYLON_PROD_MASK_SPARSE_EXPERT;
+  #assert pylon_product_mask_of("unknown") == 0;
+
+  #assert pylon_product_name_of(PYLON_PROD_MASK_REMOTE_WHOLE) == PYLON_PROD_REMOTE_WHOLE_REQUEST;
+  #assert pylon_product_name_of(PYLON_PROD_MASK_REPLICATED) == PYLON_PROD_REPLICATED;
+  #assert pylon_product_name_of(PYLON_PROD_MASK_DENSE_SPLIT) == PYLON_PROD_DENSE_SPLIT;
+  #assert pylon_product_name_of(PYLON_PROD_MASK_SPARSE_EXPERT) == PYLON_PROD_SPARSE_EXPERT;
+  #assert pylon_product_name_of(cast(u32) 0) == "";
+
+  #assert pylon_tier_parse("open") == PYLON_TIER_OPEN;
+  #assert pylon_tier_parse("hardened-os") == PYLON_TIER_HARDENED_OS;
+  #assert pylon_tier_parse("measured-bare-metal") == PYLON_TIER_MEASURED_BARE_METAL;
+  #assert pylon_tier_parse("tee-gpu") == PYLON_TIER_TEE_GPU;
+  #assert pylon_tier_parse("tee-cloud") == PYLON_TIER_TEE_GPU;
+  #assert pylon_tier_parse("tee") == PYLON_TIER_TEE_GPU;
+  #assert pylon_tier_parse("bogus") == PYLON_TIER_INVALID;
+
+  #assert pylon_tier_name(PYLON_TIER_OPEN) == "open";
+  #assert pylon_tier_name(PYLON_TIER_HARDENED_OS) == "hardened-os";
+  #assert pylon_tier_name(PYLON_TIER_MEASURED_BARE_METAL) == "measured-bare-metal";
+  #assert pylon_tier_name(PYLON_TIER_TEE_GPU) == "tee-gpu";
+  #assert pylon_tier_name(99) == "invalid";
+
+  #assert pylon_tier_xp_multiplier_pct(PYLON_TIER_OPEN) == 100;
+  #assert pylon_tier_xp_multiplier_pct(PYLON_TIER_HARDENED_OS) == 150;
+  #assert pylon_tier_xp_multiplier_pct(PYLON_TIER_MEASURED_BARE_METAL) == 225;
+  #assert pylon_tier_xp_multiplier_pct(PYLON_TIER_TEE_GPU) == 300;
+  #assert pylon_tier_xp_multiplier_pct(0) == 0;
+
+  #assert pylon_route_refusal_name(PYLON_ROUTE_OK) == "ALLOW";
+  #assert pylon_route_refusal_name(PYLON_ROUTE_REFUSE_PRIVATE_SCOPE) == "REFUSE_PRIVATE_SCOPE";
+  #assert pylon_route_refusal_name(PYLON_ROUTE_REFUSE_TIER_MISMATCH) == "REFUSE_TIER_MISMATCH";
+  #assert pylon_route_refusal_name(PYLON_ROUTE_REFUSE_INVALID_SELECTOR) == "REFUSE_INVALID_SELECTOR";
+  #assert pylon_route_refusal_name(PYLON_ROUTE_REFUSE_EMPTY_ROUTE) == "REFUSE_EMPTY_ROUTE";
+  #assert pylon_route_refusal_name(PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH) == "REFUSE_PRODUCT_MISMATCH";
+  #assert pylon_route_refusal_name(PYLON_ROUTE_REFUSE_UNVERIFIED_PEER) == "REFUSE_UNVERIFIED_PEER";
+  #assert pylon_route_refusal_name(99) == "REFUSE_UNKNOWN";
+
+  #assert pylon_is_hex64("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !pylon_is_hex64("0123456789abcdef");
+  #assert !pylon_is_hex64("0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !pylon_is_hex64("0123456789abcdeg0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !pylon_is_hex64("/123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !pylon_is_hex64(":123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !pylon_is_hex64("`123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+}
+
+#test "pylon-route-policy: passive route ALPN admission and origin-signed gossip gates" {
+  mask := cast(u32) 1 << cast(u32) P2P_ALPN_PYLON_ROUTE;
+  #assert pylon_alpn_admit_passive_route(P2P_ALPN_STR_PYLON_ROUTE, mask, true, false, false, false);
+  #assert pylon_alpn_admit_passive_route(P2P_ALPN_STR_PYLON_ROUTE, mask, true, false, true, true);
+  #assert !pylon_alpn_admit_passive_route("/openagents/other/1", mask, true, false, false, false);
+  #assert !pylon_alpn_admit_passive_route(P2P_ALPN_STR_PYLON_ROUTE, cast(u32) 0, true, false, false, false);
+  #assert !pylon_alpn_admit_passive_route(P2P_ALPN_STR_PYLON_ROUTE, mask, false, false, false, false);
+  #assert !pylon_alpn_admit_passive_route(P2P_ALPN_STR_PYLON_ROUTE, mask, true, true, false, false);
+  #assert !pylon_alpn_admit_passive_route(P2P_ALPN_STR_PYLON_ROUTE, mask, true, false, true, false);
+
+  // Origin-signed gossip exact boundaries
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 1, 60000, 1, 32) == PYLON_GOSSIP_OK;
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 100000, 60000, 100000, 32) == PYLON_GOSSIP_OK;
+  #assert pylon_admit_signed_gossip(true, 2, true, 1, 100000, PYLON_GOSSIP_MAX_TTL_MS, 100000 + PYLON_GOSSIP_MAX_TTL_MS, 1) == PYLON_GOSSIP_OK;
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 100000 + PYLON_GOSSIP_MAX_SKEW_MS, 1, 100000, 1) == PYLON_GOSSIP_OK;
+
+  // Forged signature, malformed, seq regression, future skew, expiry
+  #assert pylon_admit_signed_gossip(false, 1, false, 0, 100000, 60000, 100000, 32) == PYLON_GOSSIP_BAD_SIG;
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 100000, 60000, 100000, 0) == PYLON_GOSSIP_MALFORMED;
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 0, 60000, 100000, 32) == PYLON_GOSSIP_MALFORMED;
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 100000, 0, 100000, 32) == PYLON_GOSSIP_MALFORMED;
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 100000, PYLON_GOSSIP_MAX_TTL_MS + 1, 100000, 32) == PYLON_GOSSIP_MALFORMED;
+  #assert pylon_admit_signed_gossip(true, 0, false, 0, 100000, 60000, 100000, 32) == PYLON_GOSSIP_SEQ_REGRESSED;
+  #assert pylon_admit_signed_gossip(true, 5, true, 5, 100000, 60000, 100000, 32) == PYLON_GOSSIP_SEQ_REGRESSED;
+  #assert pylon_admit_signed_gossip(true, 4, true, 5, 100000, 60000, 100000, 32) == PYLON_GOSSIP_SEQ_REGRESSED;
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 100000 + PYLON_GOSSIP_MAX_SKEW_MS + 1, 60000, 100000, 32) == PYLON_GOSSIP_FUTURE_TS;
+  #assert pylon_admit_signed_gossip(true, 1, false, 0, 100000, 60000, 160001, 32) == PYLON_GOSSIP_EXPIRED;
+}
+
+#test "pylon-route-policy: @private/@incognito/@tier selector parsing and uniform split-stage policy" {
+  s_plain := pylon_parse_model_selector("qwen4-35b");
+  #assert s_plain.ok && s_plain.model_end == 9 && !s_plain.is_private && s_plain.min_tier == PYLON_TIER_OPEN;
+  s_one := pylon_parse_model_selector("x");
+  #assert s_one.ok && s_one.model_end == 1 && !s_one.is_private && s_one.min_tier == PYLON_TIER_OPEN;
+  s_a_priv := pylon_parse_model_selector("a@private");
+  #assert s_a_priv.ok && s_a_priv.model_end == 1 && s_a_priv.is_private;
+  s_tee := pylon_parse_model_selector("m@tier:tee");
+  #assert s_tee.ok && s_tee.model_end == 1 && s_tee.min_tier == PYLON_TIER_TEE_GPU;
+
+  s_priv := pylon_parse_model_selector("qwen4-35b@private");
+  #assert s_priv.ok && s_priv.model_end == 9 && s_priv.is_private && s_priv.min_tier == PYLON_TIER_OPEN;
+
+  s_inc := pylon_parse_model_selector("qwen4-35b@incognito");
+  #assert s_inc.ok && s_inc.model_end == 9 && s_inc.is_private && s_inc.min_tier == PYLON_TIER_OPEN;
+
+  s_tier := pylon_parse_model_selector("qwen4-35b@tier:measured-bare-metal");
+  #assert s_tier.ok && s_tier.model_end == 9 && !s_tier.is_private && s_tier.min_tier == PYLON_TIER_MEASURED_BARE_METAL;
+
+  s_both := pylon_parse_model_selector("qwen4-35b@tier:hardened-os@private@tier:tee-gpu");
+  #assert s_both.ok && s_both.model_end == 9 && s_both.is_private && s_both.min_tier == PYLON_TIER_TEE_GPU;
+
+  // Downgrading tier suffix never lowers an already higher min_tier
+  s_no_down := pylon_parse_model_selector("qwen4-35b@tier:tee-gpu@tier:open");
+  #assert s_no_down.ok && s_no_down.min_tier == PYLON_TIER_TEE_GPU;
+
+  // Malformed selectors fail closed
+  s_empty := pylon_parse_model_selector("");
+  #assert !s_empty.ok && s_empty.model_end == 0;
+  #assert !pylon_parse_model_selector("@private").ok;
+  #assert !pylon_parse_model_selector("qwen4-35b@").ok;
+  #assert !pylon_parse_model_selector("qwen4-35b@x").ok;
+  #assert !pylon_parse_model_selector("qwen4-35b@tier:").ok;
+  #assert !pylon_parse_model_selector("qwen4-35b@tier:op").ok;
+  #assert !pylon_parse_model_selector("qwen4-35b@tier:bogus").ok;
+  #assert !pylon_parse_model_selector("qwen4-35b@public").ok;
+  #assert !pylon_parse_model_selector("qwen4-35b@private@").ok;
+
+  // Uniform split-stage policy across 2 stages
+  v_ok := [2] bool.[true, true];
+  a_ok := [2] bool.[true, true];
+  t_bm := [2] int.[PYLON_TIER_MEASURED_BARE_METAL, PYLON_TIER_TEE_GPU];
+  t_tee := [2] int.[PYLON_TIER_TEE_GPU, PYLON_TIER_TEE_GPU];
+  p_ds := [2] u32.[PYLON_PROD_MASK_DENSE_SPLIT, PYLON_PROD_MASK_DENSE_SPLIT | PYLON_PROD_MASK_REPLICATED];
+  #assert pylon_admit_split_route(true, true, PYLON_TIER_MEASURED_BARE_METAL, PYLON_PROD_MASK_DENSE_SPLIT, 2, v_ok[..], a_ok[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_OK;
+  #assert pylon_admit_split_route(true, true, PYLON_TIER_TEE_GPU, PYLON_PROD_MASK_DENSE_SPLIT, 2, v_ok[..], a_ok[..], t_tee[..], p_ds[..]) == PYLON_ROUTE_OK;
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 1, v_ok[0..<1], a_ok[0..<1], t_bm[0..<1], p_ds[0..<1]) == PYLON_ROUTE_OK;
+
+  // Invalid selector / tier bounds / empty route / short slices
+  #assert pylon_admit_split_route(false, false, PYLON_TIER_OPEN, cast(u32) 0, 1, v_ok[..], a_ok[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_INVALID_SELECTOR;
+  #assert pylon_admit_split_route(true, false, 0, cast(u32) 0, 1, v_ok[..], a_ok[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_INVALID_SELECTOR;
+  #assert pylon_admit_split_route(true, false, 5, cast(u32) 0, 1, v_ok[..], a_ok[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_INVALID_SELECTOR;
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 0, v_ok[..], a_ok[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_EMPTY_ROUTE;
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 2, v_ok[0..<1], a_ok[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_EMPTY_ROUTE;
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 2, v_ok[..], a_ok[0..<1], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_EMPTY_ROUTE;
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 2, v_ok[..], a_ok[..], t_bm[0..<1], p_ds[..]) == PYLON_ROUTE_REFUSE_EMPTY_ROUTE;
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 2, v_ok[..], a_ok[..], t_bm[..], p_ds[0..<1]) == PYLON_ROUTE_REFUSE_EMPTY_ROUTE;
+
+  // Unverified stage 0 or stage 1 fails closed
+  v_bad0 := [2] bool.[false, true];
+  v_bad := [2] bool.[true, false];
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 2, v_bad0[..], a_ok[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_UNVERIFIED_PEER;
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 2, v_bad[..], a_ok[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_UNVERIFIED_PEER;
+
+  // Non-transitive private allowlist: stage 0 allowed, stage 1 unlisted -> REFUSE_PRIVATE_SCOPE
+  a_leak := [2] bool.[true, false];
+  #assert pylon_admit_split_route(true, true, PYLON_TIER_OPEN, cast(u32) 0, 2, v_ok[..], a_leak[..], t_bm[..], p_ds[..]) == PYLON_ROUTE_REFUSE_PRIVATE_SCOPE;
+
+  // Uniform split-stage tier policy: stage 0 is tee-gpu, stage 1 is hardened-os < measured-bare-metal -> REFUSE_TIER_MISMATCH
+  t_mix := [2] int.[PYLON_TIER_TEE_GPU, PYLON_TIER_HARDENED_OS];
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_MEASURED_BARE_METAL, cast(u32) 0, 2, v_ok[..], a_ok[..], t_mix[..], p_ds[..]) == PYLON_ROUTE_REFUSE_TIER_MISMATCH;
+  t_hi := [2] int.[PYLON_TIER_TEE_GPU, 5];
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, cast(u32) 0, 2, v_ok[..], a_ok[..], t_hi[..], p_ds[..]) == PYLON_ROUTE_REFUSE_TIER_MISMATCH;
+
+  // Product mismatch on stage 1
+  p_mis := [2] u32.[PYLON_PROD_MASK_DENSE_SPLIT, PYLON_PROD_MASK_REMOTE_WHOLE];
+  #assert pylon_admit_split_route(true, false, PYLON_TIER_OPEN, PYLON_PROD_MASK_DENSE_SPLIT, 2, v_ok[..], a_ok[..], t_bm[..], p_mis[..]) == PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH;
+}
+
+#forall "pylon-route-policy: forged gossip is never admitted for any tier or sequence" seq: 1..<5 {
+  #assert pylon_admit_signed_gossip(false, seq, false, 0, 100000, 60000, 100000, 64) == PYLON_GOSSIP_BAD_SIG;
+}

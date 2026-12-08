@@ -12,6 +12,7 @@ export default {
 ["recordVerifiedAwardInternal"]: RegisteredConvexFunction.register({ ...definitions["recordVerifiedAwardInternal"], handler: forward(definitions["recordVerifiedAwardInternal"].handler) }),
 ["listVerifiedAwardsByAccountInternal"]: RegisteredConvexFunction.register({ ...definitions["listVerifiedAwardsByAccountInternal"], handler: forward(definitions["listVerifiedAwardsByAccountInternal"].handler) }),
 ["revokeVerifiedAwardInternal"]: RegisteredConvexFunction.register({ ...definitions["revokeVerifiedAwardInternal"], handler: forward(definitions["revokeVerifiedAwardInternal"].handler) }),
+["revokeVerifiedAwardsByReceiptInternal"]: RegisteredConvexFunction.register({ ...definitions["revokeVerifiedAwardsByReceiptInternal"], handler: forward(definitions["revokeVerifiedAwardsByReceiptInternal"].handler) }),
 ["getRewardEpochInternal"]: RegisteredConvexFunction.register({ ...definitions["getRewardEpochInternal"], handler: forward(definitions["getRewardEpochInternal"].handler) }),
 ["reserveEpochBudgetInternal"]: RegisteredConvexFunction.register({ ...definitions["reserveEpochBudgetInternal"], handler: forward(definitions["reserveEpochBudgetInternal"].handler) }),
 } as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../swarmXp.spec")["default"]>;

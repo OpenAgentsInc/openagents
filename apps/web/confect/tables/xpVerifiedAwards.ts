@@ -24,11 +24,21 @@ export default Table.make(() =>
     revokedAtMs: Schema.optional(Schema.Number),
     revocationEventId: Schema.optional(Schema.String),
     revocationReason: Schema.optional(Schema.String),
+    xpClass: Schema.optional(
+      Schema.Literals(["pirate", "pylon", "wizard", "rogue", "builder"]),
+    ),
+    rule: Schema.optional(Schema.String),
+    atLevel: Schema.optional(Schema.String),
+    receiptId: Schema.optional(Schema.String),
+    verdictId: Schema.optional(Schema.String),
+    productId: Schema.optional(Schema.String),
     createdAtMs: Schema.Number,
   }),
 )
   .index("by_awardEventId", ["awardEventId"])
   .index("by_uniquenessKey", ["uniquenessKey"])
   .index("by_accountId", ["accountId"])
+  .index("by_accountId_xpClass", ["accountId", "xpClass"])
+  .index("by_receiptId", ["receiptId"])
   .index("by_seederPubkey", ["seederPubkey"])
   .index("by_epoch", ["epoch"]);

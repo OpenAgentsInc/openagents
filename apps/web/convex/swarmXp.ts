@@ -6,4 +6,5 @@ export const listVerifiedAwardsByAccountInternal = registeredFunctions.listVerif
 export const recordVerifiedAwardInternal = registeredFunctions.recordVerifiedAwardInternal;
 export const reserveEpochBudgetInternal = registeredFunctions.reserveEpochBudgetInternal;
 export const revokeVerifiedAwardInternal = registeredFunctions.revokeVerifiedAwardInternal;
+export const revokeVerifiedAwardsByReceiptInternal = registeredFunctions.revokeVerifiedAwardsByReceiptInternal;
 export const upsertIdentityLinkInternal = registeredFunctions.upsertIdentityLinkInternal;
