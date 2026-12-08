@@ -1,6 +1,6 @@
 # 01 · Cryptographic Assurance Levels & Post-Quantum Architecture
 
-This specification defines OpenAgents' **4-Level Cryptographic Assurance Model (`L0` → `L3`)**, the post-quantum algorithm profiles built on `vendor/coax/coax/lib/crypto/`, and the **`openagents.e2ee.v3` (`OA3E`)** envelope wire format designed for at-rest storage, large files, and multi-device sync.
+This specification defines OpenAgents' **4-Level Cryptographic Assurance Model (`L0` → `L3`)**, the post-quantum algorithm profiles built on `vendor/coax/coax/lib/crypto/`, and the **`openagents.e2ee.v3` (`OA3E`)** envelope wire format designed for at-rest storage, large files, and multi-device sync. For live production status and exact source links, see **[05 · Current Encryption Implementation & Source Reference](./05-implementation-reference.md)**.
 
 ---
 

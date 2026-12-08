@@ -1,6 +1,6 @@
 # 02 · Cloud KMS Envelope Encryption & Enterprise BYOK/CMEK Specification
 
-This specification defines OpenAgents' server-side **Cloud KMS Envelope Encryption** architecture (`VaultCryptoV2` + GCP Cloud KMS) for all server-managed credentials, Pro Cloud workspaces, and Enterprise Customer-Managed Encryption Keys (**CMEK / BYOK**).
+This specification defines OpenAgents' server-side **Cloud KMS Envelope Encryption** architecture (`VaultCryptoV2` + GCP Cloud KMS) for all server-managed credentials, Pro Cloud workspaces, and Enterprise Customer-Managed Encryption Keys (**CMEK / BYOK**). For live production status and clickable links to all `oa_v2:` stores and routes, see **[05 · Current Encryption Implementation & Source Reference](./05-implementation-reference.md)**.
 
 ---
 
@@ -8,7 +8,7 @@ This specification defines OpenAgents' server-side **Cloud KMS Envelope Encrypti
 
 Server-side application encryption using static environment variables creates operational and security ceilings: rotating keys requires coordinated redeploys across Cloud Run and Vercel, a leaked runtime environment exposes raw master key bytes, and Enterprise customers cannot independently revoke access to their data.
 
-**GCP Cloud KMS** (in OpenAgents' existing `openagentsgemini` GCP project) solves all three with **zero user-facing UX friction**:
+**GCP Cloud KMS** (`OA_KMS_KEY_RESOURCE` in OpenAgents' dedicated production KMS key ring) solves all three with **zero user-facing UX friction**:
 
 - **Non-exportable hardware-backed KEKs:** Master Key Encryption Keys (`KEK`) live inside GCP Cloud KMS HSMs and never enter application server memory, env vars, or logs.
 - **Database dump immunity:** A compromised Convex snapshot or backup contains only AEAD ciphertexts and KMS-wrapped DEKs — unreadable without live GCP IAM credentials to call `kms.decrypt`.

@@ -1,6 +1,6 @@
 # 03 · Encryption at Rest & How It Works With Synced and Offline/Desynced Devices
 
-This specification defines how OpenAgents encrypts user data **at rest on every device and in the cloud**, while preserving fast offline-first UX, seamless multi-device sync, and automatic recovery for **offline / desynced devices** under the Two-Track Local (`\$0.00`) vs. Pro architecture.
+This specification defines how OpenAgents encrypts user data **at rest on every device and in the cloud**, while preserving fast offline-first UX, seamless multi-device sync, and automatic recovery for **offline / desynced devices** under the Two-Track Local (`\$0.00`) vs. Pro architecture. For live implementation status and clickable source links across Desktop, Web, iOS, Android, CLI, and Convex, see **[05 · Current Encryption Implementation & Source Reference](./05-implementation-reference.md)**.
 
 ---
 

@@ -2,7 +2,7 @@
 
 OpenAgents builds open coding agents, apps, and protocols that people can own, inspect, self-host, and extend across macOS, Linux, Windows, Web, iOS, Android, and the CLI.
 
-[openagents.com](https://openagents.com/) · [iOS TestFlight](https://testflight.apple.com/join/dvQdns5B) · [Coax](https://github.com/OpenAgentsInc/coax) · [Psionic](https://github.com/OpenAgentsInc/psionic) · [Books](docs/books/README.md) · [Contributing](CONTRIBUTING.md)
+[openagents.com](https://openagents.com/) · [iOS TestFlight](https://testflight.apple.com/join/dvQdns5B) · [Encryption & PQC](docs/encryption/README.md) · [Coax](https://github.com/OpenAgentsInc/coax) · [Psionic](https://github.com/OpenAgentsInc/psionic) · [Books](docs/books/README.md) · [Contributing](CONTRIBUTING.md)
 
 ## Architecture & Repository Layout
 
@@ -14,7 +14,7 @@ This repository is organized into 8 top-level directories combining a unified Ap
 | `packages/` | Shared Apache-2.0 Effect v4 workspace packages under `@openagentsinc/*` |
 | `runtime/` | OpenAgents product Coax libraries (`agent/`, `dictation/`, `inky/`, `microcoder/`, `workos/`, `cloud/`, `local/`, `project/`, `repo/`, `boat/`, `access/`, `convex-sync/`, `gateway/`, and `#authority` money/policy rules in [`runtime/pay/`](runtime/pay/INVARIANTS.md)) |
 | `protocols/` | [Bitcoin](protocols/bitcoin/README.md), [Nostr](protocols/nostr/README.md) (pinned NIPs, relay, examples, harnesses), and [Protocol schemas & wire registry](protocols/proto/README.md) |
-| `docs/` | Architecture ([bounded contexts](docs/architecture/contexts.md)), [OpenAgents Protocol Spec](docs/protocol/openagents-protocol-spec.md), [cross-cutting invariants](docs/INVARIANTS-CROSS-CUTTING.md), [repository map & command reference](docs/REPO-MAP.md), and [repository books](docs/books/README.md) |
+| `docs/` | Architecture ([bounded contexts](docs/architecture/contexts.md)), [Encryption & Post-Quantum Spec](docs/encryption/README.md) ([current implementation](docs/encryption/05-implementation-reference.md)), [OpenAgents Protocol Spec](docs/protocol/openagents-protocol-spec.md), [cross-cutting invariants](docs/INVARIANTS-CROSS-CUTTING.md), [repository map & command reference](docs/REPO-MAP.md), and [repository books](docs/books/README.md) |
 | `evals/` | Automated evaluation suites (`session-history/` ATIF-v1.8 friction pipeline, `terminal-bench/`, `subagent-bench/`, `paper-lab/`) |
 | `scripts/` | Repo entrypoints (`check.sh`, `check-books.sh`, `proto.sh`, `bump-vendor.sh`, `join-pylon.sh`, NIP sync) |
 | `vendor/` | Pinned open-source git submodules resolved via [`coax.toml`](coax.toml) (`@coax` → [`OpenAgentsInc/coax`](https://github.com/OpenAgentsInc/coax), `@psionic` → [`OpenAgentsInc/psionic`](https://github.com/OpenAgentsInc/psionic)) |
@@ -98,6 +98,13 @@ scripts/check.sh                       # outside-contributor local check suite
 ```
 
 See [docs/REPO-MAP.md](docs/REPO-MAP.md) for the full command reference, bounded-context architecture ([contexts.txt](contexts.txt)), and Coax test/mutation workflows.
+
+## Security & Post-Quantum Encryption
+
+OpenAgents ships hybrid post-quantum transport (`TLS 1.3 X25519MLKEM768`, `Ed25519 + ML-DSA-65` release signing), hardware-backed local disk encryption (`oa_loc1:` / `oa_wloc1:`), GCP Cloud KMS + Enterprise BYOK/CMEK envelope encryption (`oa_v2:`), and zero-knowledge multi-device post-quantum sync (`OA3E` / `X25519 + ML-KEM-768` with Passkey PRF, 256-bit Recovery Kits, and 6-digit SAS pairing):
+
+- [**Current Encryption Implementation & Source Reference**](docs/encryption/05-implementation-reference.md) — live production status matrix, envelope formats, and clickable links to every cryptographic, KMS, Convex, mobile, and UI module + test suite.
+- [**RFC-001 · Securing OpenAgents**](docs/encryption/RFC-001-openagents-encryption-and-pqc.md) ([index](docs/encryption/README.md)) — threat model, assurance levels (`L0`–`L3`), honest trust-boundary tiers (`e2ee_pq`, `pro_cloud_cmek`, `pro_tee`), and public review guide.
 
 ## Books
 

@@ -1,7 +1,7 @@
 # OpenAgents Encryption Architecture, Post-Quantum Strategy & Multi-Device Sync Spec
 
 > [!NOTE]
-> **Public Request for Comment Open:** Start with **[RFC-001 · Securing OpenAgents](./RFC-001-openagents-encryption-and-pqc.md)** for a newcomer-friendly overview of our mission to build the most secure AI system for local and cloud workflows, a complete codebase map for human and AI agent reviewers, open cryptographic design questions, and how to submit feedback.
+> **Live Implementation & Public RFC:** For an up-to-date map of what is live in production today and clickable links to every cryptographic, KMS, Convex, and UI module, see **[05 · Current Encryption Implementation & Source Reference](./05-implementation-reference.md)**. For architectural rationale, threat models, and open design questions, start with **[RFC-001 · Securing OpenAgents](./RFC-001-openagents-encryption-and-pqc.md)**.
 
 This directory defines OpenAgents' target encryption architecture across all platforms (**Desktop, Web, iOS, Android, CLI, Daemon, and Pro Cloud / Convex**), unifying:
 
@@ -35,3 +35,4 @@ This directory defines OpenAgents' target encryption architecture across all pla
 | [02-cloud-kms-and-cmek-spec.md](./02-cloud-kms-and-cmek-spec.md) | GCP Cloud KMS Envelope Encryption (`VaultCryptoV2`), DEK/KEK hierarchy, 5-minute zeroized RAM cache, 90-day auto-rotation, Enterprise BYOK/CMEK (`cmkKeyId`) cryptographic kill-switch, HSM-backed PQ release signing, and Confect schema additions. |
 | [03-at-rest-encryption-and-synced-devices.md](./03-at-rest-encryption-and-synced-devices.md) | Platform-by-platform Layer 1 local at-rest storage design (Desktop SQLite encryption VFS / AEAD, iOS, Android, Web, CLI/Daemon), Layer 2 hybrid PQ multi-device key hierarchy, Passkey PRF / SAS device onboarding, all 5 offline/desynced device protocols, and Local vs. Pro compatibility matrix. |
 | [04-implementation-plan.md](./04-implementation-plan.md) | Phased engineering rollout plan (Waves E0–E5), target files & `#authority` Coax modules, Confect schema migrations, cost/latency budgets, and mandatory E2E verification drills. |
+| [05-implementation-reference.md](./05-implementation-reference.md) | **Current Implementation & Source Reference:** Live production status matrix, end-to-end architecture diagram, wire/envelope prefix reference (`oa_loc1:`, `oa_wloc1:`, `oa_v2:`, `OA3E`), clickable links to every source & test file, and local verification commands. |
