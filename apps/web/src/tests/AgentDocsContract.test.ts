@@ -203,7 +203,7 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
                 ok: true,
                 selectedModel: "agent-q/agent-q",
                 activeCwd: "/tmp/demo-repo",
-                appVersion: "1.0.0-rc12",
+                appVersion: "1.0.0-rc13",
                 sidecar: { ready: true, max_slots: 4, mtp_ready: true }
               }),
               { status: 200, headers: { "content-type": "application/json" } }
