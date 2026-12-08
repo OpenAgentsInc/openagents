@@ -1,5 +1,9 @@
 import { Schema } from "effect"
 import {
+  defaultGameBuilderHttpBoundary,
+  type GameBuilderHttpBoundary
+} from "./http-client.ts"
+import {
   DEFAULT_CONTENT_PACK,
   WorldContentPackSchema,
   type AuditEntry,
@@ -101,9 +105,15 @@ export const randomId = (prefix: string): string => {
   return `${prefix}_${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`
 }
 
+let activeHttpBoundary: GameBuilderHttpBoundary = defaultGameBuilderHttpBoundary
+
+export const setGameBuilderHttpBoundary = (boundary: GameBuilderHttpBoundary): void => {
+  activeHttpBoundary = boundary
+}
+
 export const fetchRuntimeContentPack = async (): Promise<WorldContentPack> => {
   try {
-    const res = await fetch("/api/content-pack", { signal: AbortSignal.timeout(2500) })
+    const res = await activeHttpBoundary.fetch("/api/content-pack", { timeoutMs: 2500 })
     if (!res.ok) return DEFAULT_CONTENT_PACK
     const data = (await res.json()) as { contentPack?: unknown }
     if (!data.contentPack) return DEFAULT_CONTENT_PACK
@@ -120,7 +130,7 @@ export const postDemoStreamChatApi = async (
   text: string
 ): Promise<{ ok: boolean; reason?: string | undefined } | null> => {
   try {
-    const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}/stream-chat`, {
+    const res = await activeHttpBoundary.fetch(`/api/worlds/${encodeURIComponent(worldId)}/stream-chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -142,7 +152,7 @@ export const postConnectTwitchApi = async (
   worldId: string,
   channel: string
 ): Promise<{ connected: boolean; channel: string | null } | null> => {
-  const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}/twitch`, {
+  const res = await activeHttpBoundary.fetch(`/api/worlds/${encodeURIComponent(worldId)}/twitch`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ channel })
@@ -155,8 +165,8 @@ export const fetchParentRequestApi = async (
   requestId: string
 ): Promise<{ ok: true; request: ParentApprovalRequest } | { ok: false; kind: "not_found" | "network" }> => {
   try {
-    const res = await fetch(`/api/parent/requests/${encodeURIComponent(requestId)}`, {
-      signal: AbortSignal.timeout(6000)
+    const res = await activeHttpBoundary.fetch(`/api/parent/requests/${encodeURIComponent(requestId)}`, {
+      timeoutMs: 6000
     })
     if (!res.ok) return { ok: false, kind: "not_found" }
     const data = (await res.json()) as { request: ParentApprovalRequest }
@@ -170,7 +180,7 @@ export const postParentDecisionApi = async (
   requestId: string,
   decision: "approved" | "denied"
 ): Promise<ParentApprovalRequest | null> => {
-  const res = await fetch("/api/parent/approve", {
+  const res = await activeHttpBoundary.fetch("/api/parent/approve", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ requestId, decision })
@@ -186,7 +196,7 @@ export const postClassCodeActionApi = async (
   actorId: string,
   actorName: string
 ): Promise<boolean> => {
-  const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}/gate/class-code`, {
+  const res = await activeHttpBoundary.fetch(`/api/worlds/${encodeURIComponent(worldId)}/gate/class-code`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ action, actorId, actorName })
@@ -200,11 +210,11 @@ export const publishWorldApi = async (payload: {
   ownerName: string
   ownerPubKey: string
 }): Promise<{ worldId: string; inviteCode: string; inviteUrl: string; snapshot: WorldSnapshot }> => {
-  const res = await fetch("/api/worlds", {
+  const res = await activeHttpBoundary.fetch("/api/worlds", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
-    signal: AbortSignal.timeout(8000)
+    timeoutMs: 8000
   })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
   return (await res.json()) as {
@@ -216,8 +226,8 @@ export const publishWorldApi = async (payload: {
 }
 
 export const fetchInviteApi = async (code: string): Promise<PendingInviteInfo | null> => {
-  const res = await fetch(`/api/invites/${encodeURIComponent(code)}`, {
-    signal: AbortSignal.timeout(6000)
+  const res = await activeHttpBoundary.fetch(`/api/invites/${encodeURIComponent(code)}`, {
+    timeoutMs: 6000
   })
   if (!res.ok) return null
   const data = (await res.json()) as { world: PendingInviteInfo }
@@ -238,11 +248,11 @@ export const postJoinWorldApi = async (
     parentApprovalUrl?: string
   }
 }> => {
-  const res = await fetch(`/api/worlds/${encodeURIComponent(worldId)}/join`, {
+  const res = await activeHttpBoundary.fetch(`/api/worlds/${encodeURIComponent(worldId)}/join`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(8000)
+    timeoutMs: 8000
   })
   const parsed = (await res.json()) as {
     error?: string
@@ -261,8 +271,8 @@ export const fetchAuditApi = async (
 ): Promise<ReadonlyArray<AuditEntry> | null> => {
   try {
     const qs = targetId ? `?targetId=${encodeURIComponent(targetId)}` : ""
-    const res = await fetch(`${apiOrigin}/api/worlds/${encodeURIComponent(worldId)}/audit${qs}`, {
-      signal: AbortSignal.timeout(4000)
+    const res = await activeHttpBoundary.fetch(`${apiOrigin}/api/worlds/${encodeURIComponent(worldId)}/audit${qs}`, {
+      timeoutMs: 4000
     })
     if (!res.ok) return null
     const data = (await res.json()) as { entries: ReadonlyArray<AuditEntry> }

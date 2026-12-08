@@ -81,6 +81,7 @@ import {
 } from "./SourceControlCommands.ts"
 import { dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
 import { TeamDocsNoop } from "../queries/TeamDocsQueries.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 
 export const FocusComposerCommand = Command.make(
   "openagents/FocusComposer",
@@ -162,7 +163,7 @@ const sendJson = (
 ): Effect.Effect<CommandAck> =>
   Effect.promise(async (): Promise<CommandAck> => {
     try {
-      const res = await fetch(url, {
+      const res = await defaultApiHttpBoundary.fetch(url, {
         method,
         ...(body !== undefined
           ? {
@@ -308,7 +309,7 @@ export class StartTurnCommand extends Command.Service<StartTurnCommand>()(
       }
       const url = `/api/sessions/${encodeURIComponent(sessionId)}/turn`
       try {
-        const res = await fetch(url, {
+        const res = await defaultApiHttpBoundary.fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -568,7 +569,7 @@ export class ApproveCommand extends Command.Service<ApproveCommand>()(
       }
       const url = `/api/sessions/${encodeURIComponent(sessionId)}/approve`
       try {
-        const res = await fetch(url, {
+        const res = await defaultApiHttpBoundary.fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -643,7 +644,7 @@ export class SteerCommand extends Command.Service<SteerCommand>()(
       }
       const url = `/api/sessions/${encodeURIComponent(sessionId)}/steer`
       try {
-        const res = await fetch(url, {
+        const res = await defaultApiHttpBoundary.fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ steer, turn })
@@ -729,7 +730,7 @@ export class CreateConversationCommand extends Command.Service<CreateConversatio
   }): Effect.Effect<CreateConversationAck> =>
     Effect.promise(async (): Promise<CreateConversationAck> => {
       try {
-        const res = await fetch("/api/v1/conversations", {
+        const res = await defaultApiHttpBoundary.fetch("/api/v1/conversations", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -869,7 +870,7 @@ export class SaveEnvironmentCommand extends Command.Service<SaveEnvironmentComma
     ({ id, teamId, name, description, image, repos, setupCommand, isDefault }) =>
       Effect.promise(async (): Promise<SaveEnvironmentAck> => {
         try {
-          const res = await fetch("/api/environments", {
+          const res = await defaultApiHttpBoundary.fetch("/api/environments", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
@@ -912,7 +913,7 @@ export class DeleteEnvironmentCommand extends Command.Service<DeleteEnvironmentC
   static readonly layerBrowser = this.toLayer(({ id }) =>
     Effect.promise(async (): Promise<CommandAck> => {
       try {
-        const res = await fetch(`/api/environments/${encodeURIComponent(id)}`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/environments/${encodeURIComponent(id)}`, {
           method: "DELETE"
         })
         if (!res.ok) {
@@ -972,7 +973,7 @@ export class StartMagicAuthCommand extends Command.Service<StartMagicAuthCommand
   static readonly layerBrowser = this.toLayer(({ email }) =>
     Effect.promise(async (): Promise<CommandAck> => {
       try {
-        const res = await fetch("/api/auth/workos/magic/start", {
+        const res = await defaultApiHttpBoundary.fetch("/api/auth/workos/magic/start", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ email })
@@ -1018,7 +1019,7 @@ export class VerifyMagicAuthCommand extends Command.Service<VerifyMagicAuthComma
   }): Effect.Effect<MagicVerifyAck> =>
     Effect.promise(async (): Promise<MagicVerifyAck> => {
       try {
-        const res = await fetch("/api/auth/workos/magic/verify", {
+        const res = await defaultApiHttpBoundary.fetch("/api/auth/workos/magic/verify", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ email, code, ...(next ? { next } : {}) })
@@ -1069,7 +1070,7 @@ export class MintDesktopTokenCommand extends Command.Service<MintDesktopTokenCom
   static readonly layerBrowser = this.toLayer(() =>
     Effect.promise(async (): Promise<MintDesktopTokenAck> => {
       try {
-        const res = await fetch("/api/desktop/token", {
+        const res = await defaultApiHttpBoundary.fetch("/api/desktop/token", {
           method: "POST",
           headers: { "content-type": "application/json" }
         })
@@ -1333,7 +1334,7 @@ export class CreateTeamCommand extends Command.Service<CreateTeamCommand>()(
   static readonly layerBrowser = this.toLayer(({ name, description, plan, visibility }) =>
     Effect.promise(async (): Promise<SaveTeamAck> => {
       try {
-        const res = await fetch("/api/teams", {
+        const res = await defaultApiHttpBoundary.fetch("/api/teams", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -1391,7 +1392,7 @@ export class UpdateTeamCommand extends Command.Service<UpdateTeamCommand>()(
                 ...(defaultEnvironmentId !== undefined ? { defaultEnvironmentId } : {})
               }
               : undefined
-          const res = await fetch(`/api/teams/${encodeURIComponent(teamId)}`, {
+          const res = await defaultApiHttpBoundary.fetch(`/api/teams/${encodeURIComponent(teamId)}`, {
             method: "PATCH",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
@@ -1440,7 +1441,7 @@ export class InviteTeamMemberCommand extends Command.Service<InviteTeamMemberCom
   static readonly layerBrowser = this.toLayer(({ teamId, email, role }) =>
     Effect.promise(async (): Promise<InviteTeamMemberAck> => {
       try {
-        const res = await fetch(`/api/teams/${encodeURIComponent(teamId)}/members`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/teams/${encodeURIComponent(teamId)}/members`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ email, role })
@@ -1505,7 +1506,7 @@ export class RemoveTeamMemberCommand extends Command.Service<RemoveTeamMemberCom
   static readonly layerBrowser = this.toLayer(({ teamId, memberAccountId }) =>
     Effect.promise(async (): Promise<CommandAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(memberAccountId)}`,
           { method: "DELETE" }
         )
@@ -1536,7 +1537,7 @@ export class AcceptTeamInvitationCommand extends Command.Service<AcceptTeamInvit
   static readonly layerBrowser = this.toLayer(({ inviteId }) =>
     Effect.promise(async (): Promise<SaveTeamAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/teams/invitations/${encodeURIComponent(inviteId)}/accept`,
           { method: "POST" }
         )
@@ -1571,7 +1572,7 @@ export class RevokeTeamInvitationCommand extends Command.Service<RevokeTeamInvit
   static readonly layerBrowser = this.toLayer(({ inviteId }) =>
     Effect.promise(async (): Promise<CommandAck> => {
       try {
-        const res = await fetch(`/api/teams/invitations/${encodeURIComponent(inviteId)}`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/teams/invitations/${encodeURIComponent(inviteId)}`, {
           method: "DELETE"
         })
         if (!res.ok) {
@@ -1630,7 +1631,7 @@ export class SaveProjectCommand extends Command.Service<SaveProjectCommand>()(
   static readonly layerBrowser = this.toLayer((args) =>
     Effect.promise(async (): Promise<SaveProjectAck> => {
       try {
-        const res = await fetch("/api/projects", {
+        const res = await defaultApiHttpBoundary.fetch("/api/projects", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -1718,7 +1719,7 @@ export class ArchiveProjectCommand extends Command.Service<ArchiveProjectCommand
   static readonly layerBrowser = this.toLayer(({ id, archived }) =>
     Effect.promise(async (): Promise<SaveProjectAck> => {
       try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(id)}`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/projects/${encodeURIComponent(id)}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ archived })
@@ -1754,7 +1755,7 @@ export class DeleteProjectCommand extends Command.Service<DeleteProjectCommand>(
   static readonly layerBrowser = this.toLayer(({ id }) =>
     Effect.promise(async (): Promise<CommandAck> => {
       try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(id)}`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/projects/${encodeURIComponent(id)}`, {
           method: "DELETE"
         })
         if (!res.ok) {
@@ -1814,7 +1815,7 @@ const sendMethodJson = (
 ): Effect.Effect<CommandAck> =>
   Effect.promise(async (): Promise<CommandAck> => {
     try {
-      const res = await fetch(url, {
+      const res = await defaultApiHttpBoundary.fetch(url, {
         method,
         ...(body !== undefined
           ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
@@ -1883,7 +1884,7 @@ export class SendCoordinatorMessageCommand extends Command.Service<SendCoordinat
   }): Effect.Effect<CoordinatorMessageAck> =>
     Effect.promise(async (): Promise<CoordinatorMessageAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projects/${encodeURIComponent(projectId)}/coordinator/message`,
           {
             method: "POST",
@@ -1959,7 +1960,7 @@ export class LaunchCoordinatorPlanCommand extends Command.Service<LaunchCoordina
   }): Effect.Effect<CoordinatorMessageAck> =>
     Effect.promise(async (): Promise<CoordinatorMessageAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projects/${encodeURIComponent(projectId)}/coordinator/launch-plan`,
           {
             method: "POST",
@@ -2027,7 +2028,7 @@ export class AnswerProjectThreadCommand extends Command.Service<AnswerProjectThr
       }
       const url = `/api/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}/answer`
       try {
-        const res = await fetch(url, {
+        const res = await defaultApiHttpBoundary.fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ answer })
@@ -2148,7 +2149,7 @@ export class StartProjectMcpOAuthCommand extends Command.Service<StartProjectMcp
   static readonly layerBrowser = this.toLayer(({ projectId, connectorId, scopes }) =>
     Effect.promise(async (): Promise<CommandAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projects/${encodeURIComponent(projectId)}/mcp/connectors/${encodeURIComponent(connectorId)}/oauth/start`,
           {
             method: "POST",
@@ -2233,7 +2234,7 @@ export class SpawnProjectThreadCommand extends Command.Service<SpawnProjectThrea
   }): Effect.Effect<SpawnProjectThreadAck> =>
     Effect.promise(async (): Promise<SpawnProjectThreadAck> => {
       try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/threads`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/projects/${encodeURIComponent(projectId)}/threads`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -2336,7 +2337,7 @@ export class PatchProjectThreadCommand extends Command.Service<PatchProjectThrea
         }
         const url = `/api/projects/${encodeURIComponent(projectId)}/threads/${encodeURIComponent(threadId)}`
         try {
-          const res = await fetch(url, {
+          const res = await defaultApiHttpBoundary.fetch(url, {
             method: "PATCH",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
@@ -2532,7 +2533,7 @@ export class UploadLibraryFileCommand extends Command.Service<UploadLibraryFileC
         }
         const buf = new Uint8Array(await file.arrayBuffer())
         const dataBase64 = bytesToBase64Browser(buf)
-        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/library/upload`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/projects/${encodeURIComponent(projectId)}/library/upload`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
@@ -2673,7 +2674,7 @@ export class RunRoutineNowCommand extends Command.Service<RunRoutineNowCommand>(
   }): Effect.Effect<SpawnProjectThreadAck> =>
     Effect.promise(async (): Promise<SpawnProjectThreadAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/run`,
           { method: "POST" }
         )
@@ -2763,7 +2764,7 @@ export class UpdateProjectMemoryCommand extends Command.Service<UpdateProjectMem
   static readonly layerBrowser = this.toLayer(({ projectId, mode, text }) =>
     Effect.promise(async (): Promise<SaveProjectAck> => {
       try {
-        const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}/memory`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/projects/${encodeURIComponent(projectId)}/memory`, {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ mode, text })
@@ -2861,7 +2862,7 @@ export class RespondMcpElicitationCommand extends Command.Service<RespondMcpElic
               ? parsedContent["callbackUrl"].trim()
               : ""
           if (callbackUrl.length > 0) {
-            const res = await fetch("/api/mcp/oauth/complete-url", {
+            const res = await defaultApiHttpBoundary.fetch("/api/mcp/oauth/complete-url", {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ callbackUrl })
@@ -2883,7 +2884,7 @@ export class RespondMcpElicitationCommand extends Command.Service<RespondMcpElic
                   task: note,
                   ...(args.projectId ? { projectId: args.projectId } : {})
                 }
-            await fetch(endpoint, {
+            await defaultApiHttpBoundary.fetch(endpoint, {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify(body)
@@ -2910,7 +2911,7 @@ export class RespondMcpElicitationCommand extends Command.Service<RespondMcpElic
               // keep empty toolArgs
             }
           }
-          const callRes = await fetch(
+          const callRes = await defaultApiHttpBoundary.fetch(
             `/api/projects/${encodeURIComponent(args.projectId)}/mcp/call`,
             {
               method: "POST",
@@ -2953,7 +2954,7 @@ export class RespondMcpElicitationCommand extends Command.Service<RespondMcpElic
                 task: summary,
                 ...(args.projectId ? { projectId: args.projectId } : {})
               }
-          await fetch(endpoint, {
+          await defaultApiHttpBoundary.fetch(endpoint, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(body)
@@ -3012,7 +3013,7 @@ export class CallMcpAppToolCommand extends Command.Service<CallMcpAppToolCommand
         }
 
         if (args.projectId && args.connectorId) {
-          const res = await fetch(
+          const res = await defaultApiHttpBoundary.fetch(
             `/api/projects/${encodeURIComponent(args.projectId)}/mcp/call`,
             {
               method: "POST",
@@ -3044,7 +3045,7 @@ export class CallMcpAppToolCommand extends Command.Service<CallMcpAppToolCommand
                 task: prompt,
                 ...(args.projectId ? { projectId: args.projectId } : {})
               }
-          const res = await fetch(endpoint, {
+          const res = await defaultApiHttpBoundary.fetch(endpoint, {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify(body)
@@ -3437,7 +3438,7 @@ export class LaunchMultiModelCommand extends Command.Service<LaunchMultiModelCom
     Effect.promise(async (): Promise<MultiModelLaunchAck> => {
       const url = "/api/sessions/multi-model-launch"
       try {
-        const res = await fetch(url, {
+        const res = await defaultApiHttpBoundary.fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(args)

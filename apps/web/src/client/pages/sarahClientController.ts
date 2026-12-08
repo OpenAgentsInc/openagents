@@ -26,6 +26,7 @@ import type {
   SarahUiRepoAudit,
   SarahUiWorkspaceMessage
 } from "@openagentsinc/ui/voice"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 
 export interface ServerSessionSnapshotPayload {
   readonly sessionToken?: string
@@ -190,7 +191,7 @@ export class SarahFunnelClientController {
     await Promise.all([
       (async () => {
         try {
-          const res = await fetch("/api/public/sarah/session", {
+          const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/session", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -215,7 +216,7 @@ export class SarahFunnelClientController {
   async refreshAccountAndGitHub(): Promise<void> {
     if (typeof window === "undefined") return
     try {
-      const meRes = await fetch("/api/auth/me", { credentials: "same-origin" })
+      const meRes = await defaultApiHttpBoundary.fetch("/api/auth/me", { credentials: "same-origin" })
       if (!meRes.ok) {
         this.emit({ accountChecked: true, accountSignedIn: false })
         return
@@ -242,7 +243,7 @@ export class SarahFunnelClientController {
           : {})
       })
       if (signedIn) {
-        const ghRes = await fetch("/api/public/sarah/github/repos", {
+        const ghRes = await defaultApiHttpBoundary.fetch("/api/public/sarah/github/repos", {
           credentials: "same-origin"
         })
         if (ghRes.ok) {
@@ -276,7 +277,7 @@ export class SarahFunnelClientController {
     }
     this.emit({ authBusy: true, authError: null })
     try {
-      const res = await fetch("/api/auth/workos/magic/start", {
+      const res = await defaultApiHttpBoundary.fetch("/api/auth/workos/magic/start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
@@ -319,7 +320,7 @@ export class SarahFunnelClientController {
     }
     this.emit({ authBusy: true, authError: null })
     try {
-      const res = await fetch("/api/auth/workos/magic/verify", {
+      const res = await defaultApiHttpBoundary.fetch("/api/auth/workos/magic/verify", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
@@ -374,7 +375,7 @@ export class SarahFunnelClientController {
   async connectGitHub(): Promise<void> {
     if (typeof window === "undefined") return
     try {
-      const res = await fetch("/api/auth/github/connect", {
+      const res = await defaultApiHttpBoundary.fetch("/api/auth/github/connect", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
@@ -414,7 +415,7 @@ export class SarahFunnelClientController {
     if (!slug) return
     this.emit({ repoScanBusy: true, repoError: null })
     try {
-      const res = await fetch("/api/public/sarah/repo-analyze", {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/repo-analyze", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
@@ -468,7 +469,7 @@ export class SarahFunnelClientController {
     if (!trimmed) return
     this.emit({ workspaceChatBusy: true, repoError: null })
     try {
-      const res = await fetch("/api/public/sarah/repo-chat", {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/repo-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
@@ -535,7 +536,7 @@ export class SarahFunnelClientController {
 
   private async persistCompletedVoiceTurn(turn: CompletedVoiceTurn): Promise<void> {
     try {
-      const res = await fetch("/api/public/sarah/voice-turn", {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/voice-turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -568,7 +569,7 @@ export class SarahFunnelClientController {
       this.emit({ kbQuery: query })
     }
     try {
-      const res = await fetch("/api/public/sarah/tool-call", {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/tool-call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -630,7 +631,7 @@ export class SarahFunnelClientController {
     this.emit({ voiceStatus: "connecting", voiceError: null })
 
     try {
-      const res = await fetch("/api/public/sarah/voice-token", {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/voice-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -743,7 +744,7 @@ export class SarahFunnelClientController {
     const seq = ++this.textTurnSeq
     this.emit({ textBusy: true, actionError: null })
     try {
-      const res = await fetch("/api/public/sarah/turn", {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/turn", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -779,7 +780,7 @@ export class SarahFunnelClientController {
     if (!trimmed) return
     this.emit({ probeBusy: true, actionError: null })
     try {
-      const res = await fetch("/api/public/sarah/tls-probe", {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/tls-probe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -819,7 +820,7 @@ export class SarahFunnelClientController {
   ): Promise<void> {
     this.emit({ actionBusy: true, actionError: null, briefSentMessage: null })
     try {
-      const res = await fetch("/api/public/sarah/tool-call", {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/tool-call", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

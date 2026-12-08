@@ -7,6 +7,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { describe, expect, it } from "vitest"
+import {
+  createGameBuilderHttpBoundary,
+  defaultGameBuilderHttpBoundary,
+  makeTestGameBuilderHttpClientLayer
+} from "../src/web/http-client.ts"
 import { createMemoryDb } from "../src/server/db.ts"
 import {
   CommunityGateEffectService,
@@ -36,6 +41,11 @@ import {
   makeOutageSyncControllerLayer,
   OutageSyncControllerService
 } from "../src/web/resumable-client.ts"
+import {
+  fetchInviteApi,
+  postClassCodeActionApi,
+  setGameBuilderHttpBoundary
+} from "../src/web/session-types.ts"
 
 describe("@openagentsinc/gamebuilder — Effect v4 Services & Layers (#14509)", () => {
   it("composes ParentPermissionsEffectService with all 4 notification adapter Layers and retries transient failures", async () => {
@@ -215,5 +225,41 @@ describe("@openagentsinc/gamebuilder — Effect v4 Services & Layers (#14509)", 
       message: "503"
     })
     expect(notifErr).toBeInstanceOf(NotificationDeliveryError)
+  })
+
+  it("drives session-types HTTP calls through an injected Effect HttpClient test layer (#14522)", async () => {
+    const seen: Array<string> = []
+    const testBoundary = createGameBuilderHttpBoundary(
+      makeTestGameBuilderHttpClientLayer((req) => {
+        seen.push(`${req.method} ${req.url.pathname}`)
+        if (req.url.pathname === "/api/invites/MARS99") {
+          return {
+            status: 200,
+            body: {
+              world: {
+                code: "MARS99",
+                worldId: "w_mars",
+                name: "Mars Base",
+                seed: "seed-1",
+                ownerName: "Ada",
+                accessState: "open"
+              }
+            }
+          }
+        }
+        return { status: 200, body: { ok: true } }
+      })
+    )
+    setGameBuilderHttpBoundary(testBoundary)
+    try {
+      const invite = await fetchInviteApi("MARS99")
+      expect(invite?.worldId).toBe("w_mars")
+      const rotated = await postClassCodeActionApi("w_mars", "rotate", "a1", "Ada")
+      expect(rotated).toBe(true)
+      expect(seen).toEqual(["GET /api/invites/MARS99", "POST /api/worlds/w_mars/gate/class-code"])
+    } finally {
+      setGameBuilderHttpBoundary(defaultGameBuilderHttpBoundary)
+      await testBoundary.dispose()
+    }
   })
 })

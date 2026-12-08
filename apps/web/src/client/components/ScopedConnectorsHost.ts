@@ -14,6 +14,7 @@ import {
 import { ScopedConnectorsSection } from "@openagentsinc/ui/workbench"
 import { isDesktopHost, openDesktopExternalUrl } from "../services/DesktopBridge.ts"
 import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 
 export const ScopedConnectorsHostProps = Schema.Struct({
   scope: ConnectorScope,
@@ -115,7 +116,7 @@ const loadScopeData = async (
   scopeId: string
 ): Promise<LoadResult> => {
   try {
-    const connPromise = fetch("/api/oauth-connections", {
+    const connPromise = defaultApiHttpBoundary.fetch("/api/oauth-connections", {
       credentials: "same-origin",
       cache: "no-store"
     })
@@ -123,7 +124,7 @@ const loadScopeData = async (
       scope === "project"
         ? `/api/projects/${encodeURIComponent(scopeId)}/effective-connectors`
         : `/api/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/connectors`
-    const mountsPromise = fetch(mountsUrl, {
+    const mountsPromise = defaultApiHttpBoundary.fetch(mountsUrl, {
       credentials: "same-origin",
       cache: "no-store"
     })
@@ -194,7 +195,7 @@ const StartScopedOAuthCmd = Command.make(
   ({ provider, accessMode, returnTo }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch(`/api/oauth-connections/${encodeURIComponent(provider)}/start`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/oauth-connections/${encodeURIComponent(provider)}/start`, {
           method: "POST",
           headers: { "content-type": "application/json" },
           credentials: "same-origin",
@@ -242,7 +243,7 @@ const RevokeOAuthConnectionCmd = Command.make(
   { args: { connectionId: Schema.String }, mode: "switch" },
   ({ connectionId }) =>
     Effect.promise(async () => {
-      const res = await fetch(`/api/oauth-connections/${encodeURIComponent(connectionId)}`, {
+      const res = await defaultApiHttpBoundary.fetch(`/api/oauth-connections/${encodeURIComponent(connectionId)}`, {
         method: "DELETE",
         credentials: "same-origin"
       })
@@ -280,7 +281,7 @@ const BrowseOAuthResourcesCmd = Command.make(
         if (driveId) qs.set("driveId", driveId)
         if (query) qs.set("q", query)
         const qStr = qs.toString() ? `?${qs.toString()}` : ""
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/oauth-connections/${encodeURIComponent(connectionId)}/browse${qStr}`,
           { credentials: "same-origin", cache: "no-store" }
         )
@@ -329,7 +330,7 @@ const MountFolderCmd = Command.make(
   },
   (args) =>
     Effect.promise(async () => {
-      const res = await fetch(
+      const res = await defaultApiHttpBoundary.fetch(
         `/api/scopes/${encodeURIComponent(args.scope)}/${encodeURIComponent(args.scopeId)}/connectors`,
         {
           method: "POST",
@@ -372,7 +373,7 @@ const SyncMountCmd = Command.make(
   { args: { mountId: Schema.String }, mode: "switch" },
   ({ mountId }) =>
     Effect.promise(async () => {
-      const res = await fetch(`/api/connector-mounts/${encodeURIComponent(mountId)}/sync`, {
+      const res = await defaultApiHttpBoundary.fetch(`/api/connector-mounts/${encodeURIComponent(mountId)}/sync`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         credentials: "same-origin",
@@ -399,7 +400,7 @@ const UnmountConnectorCmd = Command.make(
   { args: { scope: ConnectorScope, scopeId: Schema.String, mountId: Schema.String }, mode: "switch" },
   ({ scope, scopeId, mountId }) =>
     Effect.promise(async () => {
-      const res = await fetch(
+      const res = await defaultApiHttpBoundary.fetch(
         `/api/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/connectors/${encodeURIComponent(mountId)}`,
         { method: "DELETE", credentials: "same-origin" }
       )
@@ -421,7 +422,7 @@ const ToggleProjectOverrideCmd = Command.make(
   { args: { projectId: Schema.String, teamMountId: Schema.String, enabled: Schema.Boolean }, mode: "switch" },
   ({ projectId, teamMountId, enabled }) =>
     Effect.promise(async () => {
-      const res = await fetch(
+      const res = await defaultApiHttpBoundary.fetch(
         `/api/projects/${encodeURIComponent(projectId)}/connector-overrides/${encodeURIComponent(teamMountId)}`,
         {
           method: "PUT",
@@ -458,7 +459,7 @@ const UpdateMountAllowlistCmd = Command.make(
   },
   ({ scope, scopeId, mountId, resourceFilter }) =>
     Effect.promise(async () => {
-      const res = await fetch(
+      const res = await defaultApiHttpBoundary.fetch(
         `/api/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/connectors/${encodeURIComponent(mountId)}`,
         {
           method: "PATCH",
