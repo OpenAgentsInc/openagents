@@ -10,6 +10,7 @@ import {
   encodeE3dWorldZip,
   type WorldSnapshot
 } from "@openagentsinc/worlds"
+import { getNativeWorldStorageBridge } from "./backup-storage.ts"
 
 const DB_NAME = "openagents_gamebuilder_worlds_v1"
 const STORE_WORLDS = "worlds"
@@ -52,6 +53,7 @@ const idbGet = async <T>(storeName: string, key: string): Promise<T | null> => {
       req.onerror = () => reject(req.error)
     })
   } catch {
+    if (typeof localStorage === "undefined") return null
     const ls = localStorage.getItem(`gb:${storeName}:${key}`)
     return ls ? (JSON.parse(ls) as T) : null
   }
@@ -67,7 +69,9 @@ const idbPut = async (storeName: string, value: Record<string, unknown>, fallbac
       tx.onerror = () => reject(tx.error)
     })
   } catch {
-    localStorage.setItem(`gb:${storeName}:${fallbackKey}`, JSON.stringify(value))
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(`gb:${storeName}:${fallbackKey}`, JSON.stringify(value))
+    }
   }
 }
 
@@ -81,6 +85,7 @@ const idbGetAll = async <T>(storeName: string): Promise<ReadonlyArray<T>> => {
       req.onerror = () => reject(req.error)
     })
   } catch {
+    if (typeof localStorage === "undefined") return []
     const out: Array<T> = []
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i)
@@ -101,13 +106,18 @@ const toHex = (buf: ArrayBuffer | Uint8Array): string => {
 export const getOrCreateGuestIdentity = async (
   preferredName?: string
 ): Promise<GuestDeviceIdentity> => {
-  const existing = await idbGet<{ key: string; value: GuestDeviceIdentity }>(STORE_META, "guest_identity")
+  const native = getNativeWorldStorageBridge()
+  const nativeExisting = native ? await native.getMeta<GuestDeviceIdentity>("guest_identity") : null
+  const existing = nativeExisting
+    ? { key: "guest_identity", value: nativeExisting }
+    : await idbGet<{ key: string; value: GuestDeviceIdentity }>(STORE_META, "guest_identity")
   if (existing?.value) {
     if (preferredName && preferredName.trim() && preferredName.trim() !== existing.value.displayName) {
       const updated: GuestDeviceIdentity = {
         ...existing.value,
         displayName: preferredName.trim().slice(0, 28)
       }
+      if (native) await native.setMeta("guest_identity", updated)
       await idbPut(STORE_META, { key: "guest_identity", value: updated }, "guest_identity")
       return updated
     }
@@ -137,6 +147,7 @@ export const getOrCreateGuestIdentity = async (
     displayName: preferredName?.trim() || "Explorer",
     createdAtMs: Date.now()
   }
+  if (native) await native.setMeta("guest_identity", identity)
   await idbPut(STORE_META, { key: "guest_identity", value: identity }, "guest_identity")
   return identity
 }
@@ -156,6 +167,11 @@ export const saveWorldLocal = async (snapshot: WorldSnapshot): Promise<void> => 
     updatedAtMs: Date.now(),
     snapshot
   }
+  const native = getNativeWorldStorageBridge()
+  if (native) {
+    await native.saveWorld(record)
+    await native.setMeta("last_world_id", record.worldId)
+  }
   await idbPut(STORE_WORLDS, record as unknown as Record<string, unknown>, snapshot.manifest.worldId)
   await idbPut(
     STORE_META,
@@ -165,11 +181,22 @@ export const saveWorldLocal = async (snapshot: WorldSnapshot): Promise<void> => 
 }
 
 export const loadWorldLocal = async (worldId: string): Promise<WorldSnapshot | null> => {
+  const native = getNativeWorldStorageBridge()
+  if (native) {
+    const found = await native.loadWorld(worldId)
+    if (found) return found
+  }
   const rec = await idbGet<StoredLocalWorld>(STORE_WORLDS, worldId)
   return rec?.snapshot ?? null
 }
 
 export const loadLastLocalWorld = async (): Promise<WorldSnapshot | null> => {
+  const native = getNativeWorldStorageBridge()
+  const nativeLastId = native ? await native.getMeta<string>("last_world_id") : null
+  if (nativeLastId) {
+    const found = await loadWorldLocal(nativeLastId)
+    if (found) return found
+  }
   const meta = await idbGet<{ key: string; value: string }>(STORE_META, "last_world_id")
   if (meta?.value) {
     const found = await loadWorldLocal(meta.value)
@@ -180,6 +207,10 @@ export const loadLastLocalWorld = async (): Promise<WorldSnapshot | null> => {
 }
 
 export const listLocalWorlds = async (): Promise<ReadonlyArray<StoredLocalWorld>> => {
+  const native = getNativeWorldStorageBridge()
+  if (native) {
+    return native.listWorlds()
+  }
   const rows = await idbGetAll<StoredLocalWorld>(STORE_WORLDS)
   return [...rows].sort((a, b) => b.updatedAtMs - a.updatedAtMs)
 }

@@ -16,6 +16,11 @@ export interface WorldBlobStore {
   ) => Promise<{ readonly snapshotKey: string; readonly chunkSha256: string }>
   readonly loadLatestSnapshot: (worldId: string) => Promise<WorldSnapshot | null>
   readonly loadObjectJson: <T>(key: string) => Promise<T | null>
+  readonly saveObjectJson: (
+    key: string,
+    value: unknown
+  ) => Promise<{ readonly key: string; readonly sizeBytes: number; readonly sha256: string }>
+  readonly deleteObject: (key: string) => Promise<void>
 }
 
 const sha256Hex = (data: string): string =>
@@ -56,6 +61,19 @@ export const createDiskBlobStore = (baseDir: string): WorldBlobStore => {
       const full = path.join(baseDir, key)
       if (!fs.existsSync(full)) return null
       return JSON.parse(fs.readFileSync(full, "utf8")) as T
+    },
+    saveObjectJson: async (key: string, value: unknown) => {
+      const text = JSON.stringify(value)
+      writeFileSafe(key, text)
+      return {
+        key,
+        sizeBytes: Buffer.byteLength(text, "utf8"),
+        sha256: sha256Hex(text)
+      }
+    },
+    deleteObject: async (key: string) => {
+      const full = path.join(baseDir, key)
+      fs.rmSync(full, { force: true })
     }
   }
 }
@@ -144,6 +162,29 @@ export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
     },
     loadLatestSnapshot: async (worldId) =>
       downloadJson<WorldSnapshot>(`worlds/${worldId}/latest.json`),
-    loadObjectJson: async <T>(key: string) => downloadJson<T>(key)
+    loadObjectJson: async <T>(key: string) => downloadJson<T>(key),
+    saveObjectJson: async (key: string, value: unknown) => {
+      const text = JSON.stringify(value)
+      await uploadJson(key, text)
+      return {
+        key,
+        sizeBytes: Buffer.byteLength(text, "utf8"),
+        sha256: sha256Hex(text)
+      }
+    },
+    deleteObject: async (key: string) => {
+      const token = await getAccessToken()
+      const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(
+        bucket
+      )}/o/${encodeURIComponent(key)}`
+      const res = await fetch(url, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10_000)
+      })
+      if (!res.ok && res.status !== 404) {
+        throw new Error(`GCS delete failed (${res.status}) for ${key}`)
+      }
+    }
   }
 }

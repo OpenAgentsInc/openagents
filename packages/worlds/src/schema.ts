@@ -114,7 +114,8 @@ export const AuditActionSchema = Schema.Literals([
   "SetWorldSchedule",
   "SetAccessGate",
   "SetModPack",
-  "TriggerStreamEvent"
+  "TriggerStreamEvent",
+  "RestoreBackup"
 ])
 export type AuditAction = typeof AuditActionSchema.Type
 

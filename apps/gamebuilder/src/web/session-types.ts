@@ -14,6 +14,7 @@ import {
 import type { GuestDeviceIdentity, StoredLocalWorld } from "./storage.ts"
 import type { RendererStatus } from "./renderer.ts"
 import type { LanDiscoveredWorld, LanHostStartResponse } from "./lan-discovery.ts"
+import type { WorldBackupSummary } from "./backup-storage.ts"
 
 export type HudPanelId =
   | "none"
@@ -81,6 +82,8 @@ export interface ClientUiViewState {
   readonly serverProtocolVersion: number | null
   readonly negotiatedCapabilities: ReadonlyArray<string>
   readonly compatNotice: string | null
+  readonly storagePersisted: boolean
+  readonly worldBackups: ReadonlyArray<WorldBackupSummary>
 }
 
 export const BUILD_HOTBAR: ReadonlyArray<{ readonly kind: PieceKind; readonly label: string }> = [

@@ -39,6 +39,15 @@ import type { WorldsDb } from "./db.ts"
 import type { WorldBlobStore } from "./gcs.ts"
 import type { ActiveWorldSessionInfo, KickedChildWorldInfo } from "./parent-permissions.ts"
 import { CommunityGateService } from "./community-gate.ts"
+import {
+  WorldBackupService,
+  buildClonedWorldFromBackup,
+  buildRestoredWorldState,
+  toBackupSummary,
+  type BackupReason,
+  type BackupRetentionPolicy,
+  type BackupSummary
+} from "./backups.ts"
 import { TwitchBridgeManager, detectStreamTrigger } from "./stream-bridge.ts"
 
 export interface WorldManagerOptions {
@@ -50,6 +59,7 @@ export interface WorldManagerOptions {
   readonly reconnectHoldMs?: number | undefined
   readonly tickHz?: number | undefined
   readonly scheduleCheckIntervalMs?: number | undefined
+  readonly backupPolicy?: Partial<BackupRetentionPolicy> | undefined
   readonly now?: (() => number) | undefined
 }
 
@@ -86,6 +96,7 @@ export type SseEventListener = (eventName: string, data: unknown) => void
 export class WorldManager {
   readonly db: WorldsDb
   readonly blobs: WorldBlobStore
+  readonly backups: WorldBackupService
   readonly contentPack: WorldContentPack
   readonly communityGate: CommunityGateService
   readonly twitch = new TwitchBridgeManager()
@@ -121,6 +132,12 @@ export class WorldManager {
     this.tickHz = options.tickHz ?? 30
     this.scheduleCheckIntervalMs = options.scheduleCheckIntervalMs ?? 5_000
     this.now = options.now ?? (() => Date.now())
+    this.backups = new WorldBackupService({
+      db: this.db,
+      blobs: this.blobs,
+      policy: options.backupPolicy,
+      now: this.now
+    })
   }
 
   isDraining(): boolean {
@@ -180,8 +197,12 @@ export class WorldManager {
     readonly starterTemplateId?: string | undefined
   }): Promise<WorldSnapshot> {
     let state: WorldSimState
+    let preMigrationBackup: { readonly migrated: WorldSnapshot; readonly raw: unknown } | null = null
     if (input.snapshot) {
       const migrated = migrateWorldSnapshot(input.snapshot)
+      if (migrated.report.migrated) {
+        preMigrationBackup = { migrated: migrated.snapshot, raw: input.snapshot }
+      }
       state = fromWorldSnapshot(migrated.snapshot)
       const existingCodeOwner = state.manifest.inviteCode
         ? await this.db.getWorldByInviteCode(state.manifest.inviteCode)
@@ -220,6 +241,12 @@ export class WorldManager {
     const snap = toWorldSnapshot(state)
     const saved = await this.blobs.saveSnapshot(snap)
     await this.db.upsertWorld(snap, saved.snapshotKey)
+    if (preMigrationBackup) {
+      await this.backups
+        .createBackup(preMigrationBackup.migrated, "pre_migration", this.now(), preMigrationBackup.raw)
+        .catch(() => undefined)
+    }
+    await this.backups.maybeCreateRollingBackups(snap, this.now()).catch(() => undefined)
 
     const existing = this.activeWorlds.get(snap.manifest.worldId)
     if (existing) {
@@ -284,6 +311,11 @@ export class WorldManager {
     if (!raw) return null
 
     const migrated = migrateWorldSnapshot(raw)
+    if (migrated.report.migrated) {
+      await this.backups
+        .createBackup(migrated.snapshot, "pre_migration", this.now(), raw)
+        .catch(() => undefined)
+    }
     const state = fromWorldSnapshot(migrated.snapshot)
     const scope = Effect.runSync(Scope.make())
 
@@ -1012,10 +1044,212 @@ export class WorldManager {
       const snap = toWorldSnapshot(runtime.state)
       const saved = await this.blobs.saveSnapshot(snap)
       await this.db.upsertWorld(snap, saved.snapshotKey)
+      await this.backups.maybeCreateRollingBackups(snap, this.now())
       runtime.dirty = false
       runtime.lastFlushMs = Date.now()
     } catch (err) {
       console.error(`[gamebuilder] flush failed for ${runtime.worldId}:`, err)
+    }
+  }
+
+  async listWorldBackups(
+    worldId: string,
+    limit = 100
+  ): Promise<ReadonlyArray<BackupSummary> | null> {
+    const snap = await this.getWorldSnapshot(worldId)
+    if (!snap) return null
+    return this.backups.listBackups(worldId, limit)
+  }
+
+  async createWorldBackup(
+    worldId: string,
+    input: {
+      readonly reason?: BackupReason | undefined
+      readonly actorId?: string | undefined
+      readonly actorName?: string | undefined
+      readonly snapshot?: WorldSnapshot | Record<string, unknown> | undefined
+    } = {}
+  ): Promise<
+    | { readonly ok: true; readonly status: 200; readonly backup: BackupSummary }
+    | { readonly ok: false; readonly status: 403 | 404; readonly error: string }
+  > {
+    const reason: BackupReason = input.reason ?? "manual"
+    let snap = await this.getWorldSnapshot(worldId)
+
+    if (!snap) {
+      if (reason === "offline_sync" && input.snapshot) {
+        const migrated = migrateWorldSnapshot(input.snapshot).snapshot
+        const syncedSnap: WorldSnapshot = {
+          ...migrated,
+          manifest: {
+            ...migrated.manifest,
+            worldId
+          }
+        }
+        snap = await this.publishOrCreateWorld({
+          snapshot: syncedSnap,
+          ownerActorId: input.actorId || syncedSnap.manifest.ownerActorId,
+          ownerName: input.actorName || syncedSnap.manifest.ownerName
+        })
+      } else {
+        return { ok: false, status: 404, error: "World not found" }
+      }
+    } else if (input.actorId) {
+      const role = getActorRole(fromWorldSnapshot(snap), input.actorId)
+      if (!isAdminRole(role)) {
+        return { ok: false, status: 403, error: "Only owners and co-owners can create backups." }
+      }
+    }
+
+    if (reason === "offline_sync" && input.snapshot) {
+      const migrated = migrateWorldSnapshot(input.snapshot).snapshot
+      snap = {
+        ...migrated,
+        manifest: {
+          ...migrated.manifest,
+          worldId
+        }
+      }
+    }
+
+    const record = await this.backups.createBackup(snap, reason, this.now())
+    return { ok: true, status: 200, backup: toBackupSummary(record) }
+  }
+
+  async restoreWorldBackup(
+    worldId: string,
+    input: {
+      readonly backupId: string
+      readonly actorId: string
+      readonly actorName?: string | undefined
+      readonly cloneAsNewWorld?: boolean | undefined
+      readonly cloneName?: string | undefined
+    }
+  ): Promise<
+    | {
+        readonly ok: true
+        readonly status: 200
+        readonly cloned: boolean
+        readonly worldId: string
+        readonly inviteCode: string
+        readonly safetyBackup: BackupSummary
+        readonly restoredBackup: BackupSummary
+        readonly snapshot: WorldSnapshot
+      }
+    | { readonly ok: false; readonly status: 400 | 403 | 404; readonly error: string }
+  > {
+    if (!input.backupId.trim()) {
+      return { ok: false, status: 400, error: "backupId is required." }
+    }
+    const active = this.activeWorlds.get(worldId)
+    const currentSnap = active ? toWorldSnapshot(active.state) : await this.getWorldSnapshot(worldId)
+    if (!currentSnap) {
+      return { ok: false, status: 404, error: "World not found" }
+    }
+    const currentState = active ? active.state : fromWorldSnapshot(currentSnap)
+    const role = getActorRole(currentState, input.actorId)
+    if (!input.actorId || !isAdminRole(role)) {
+      return { ok: false, status: 403, error: "Only owners and co-owners can restore backups." }
+    }
+
+    const loaded = await this.backups.loadBackupSnapshot(worldId, input.backupId)
+    if (!loaded) {
+      return { ok: false, status: 404, error: "Backup not found" }
+    }
+
+    const nowMs = this.now()
+    const actorName =
+      input.actorName?.trim() ||
+      currentState.members[input.actorId]?.displayName ||
+      currentState.manifest.ownerName ||
+      "Owner"
+    const safetyRecord = await this.backups.createBackup(currentSnap, "pre_restore", nowMs)
+
+    if (input.cloneAsNewWorld) {
+      const newWorldId = `w_${crypto.randomBytes(6).toString("hex")}`
+      const newInviteCode = this.generateInviteCode()
+      const cloned = buildClonedWorldFromBackup({
+        sourceState: currentState,
+        targetSnapshot: loaded.snapshot,
+        backupRecord: loaded.record,
+        safetyBackupId: safetyRecord.backupId,
+        actorId: input.actorId,
+        actorName,
+        newWorldId,
+        newInviteCode,
+        cloneName: input.cloneName,
+        nowMs
+      })
+      const savedClone = await this.blobs.saveSnapshot(cloned.clonedSnapshot)
+      await this.db.upsertWorld(cloned.clonedSnapshot, savedClone.snapshotKey)
+      await this.db.appendAuditEntry(newWorldId, cloned.cloneAuditEntry).catch(() => undefined)
+      await this.backups.createBackup(cloned.clonedSnapshot, "manual", nowMs)
+
+      await this.db.appendAuditEntry(worldId, cloned.sourceAuditEntry).catch(() => undefined)
+      const updatedSourceSnap = toWorldSnapshot(cloned.sourceStateUpdated)
+      await this.db.upsertWorld(updatedSourceSnap)
+      if (active) {
+        active.state = cloned.sourceStateUpdated
+        this.broadcast(active, {
+          type: "SnapshotSync",
+          snapshot: updatedSourceSnap,
+          notice: cloned.sourceAuditEntry.summary
+        })
+      }
+
+      return {
+        ok: true,
+        status: 200,
+        cloned: true,
+        worldId: newWorldId,
+        inviteCode: newInviteCode,
+        safetyBackup: toBackupSummary(safetyRecord),
+        restoredBackup: toBackupSummary(loaded.record),
+        snapshot: cloned.clonedSnapshot
+      }
+    }
+
+    const activeActorIds = new Set<string>()
+    if (active) {
+      for (const [id, sess] of active.sessions.entries()) {
+        if (sess.ws) activeActorIds.add(id)
+      }
+    }
+    const restored = buildRestoredWorldState({
+      currentState,
+      targetSnapshot: loaded.snapshot,
+      backupRecord: loaded.record,
+      safetyBackupId: safetyRecord.backupId,
+      actorId: input.actorId,
+      actorName,
+      nowMs,
+      activeSessionActorIds: activeActorIds
+    })
+
+    const saved = await this.blobs.saveSnapshot(restored.snapshot)
+    await this.db.upsertWorld(restored.snapshot, saved.snapshotKey)
+    await this.db.appendAuditEntry(worldId, restored.auditEntry).catch(() => undefined)
+
+    if (active) {
+      active.state = restored.state
+      active.dirty = false
+      active.lastFlushMs = nowMs
+      this.broadcast(active, {
+        type: "SnapshotSync",
+        snapshot: restored.snapshot,
+        notice: restored.auditEntry.summary
+      })
+    }
+
+    return {
+      ok: true,
+      status: 200,
+      cloned: false,
+      worldId,
+      inviteCode: restored.snapshot.manifest.inviteCode,
+      safetyBackup: toBackupSummary(safetyRecord),
+      restoredBackup: toBackupSummary(loaded.record),
+      snapshot: restored.snapshot
     }
   }
 

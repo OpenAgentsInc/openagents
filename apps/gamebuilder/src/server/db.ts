@@ -14,6 +14,28 @@ import type {
   WorldSnapshot
 } from "@openagentsinc/worlds"
 
+export type BackupReason =
+  | "auto"
+  | "hourly"
+  | "daily"
+  | "pre_migration"
+  | "pre_restore"
+  | "manual"
+  | "offline_sync"
+
+export interface WorldBackupRecord {
+  readonly worldId: string
+  readonly backupId: string
+  readonly worldRev: number
+  readonly reason: BackupReason
+  readonly createdAtMs: number
+  readonly pieceCount: number
+  readonly chestCount: number
+  readonly sizeBytes: number
+  readonly checksum: string
+  readonly blobKey: string
+}
+
 export interface WorldRecordSummary {
   readonly worldId: string
   readonly inviteCode: string
@@ -55,6 +77,19 @@ export interface WorldsDb {
     resolvedAtMs: number,
     meta?: { readonly scope?: ParentPermissionScope | undefined; readonly grantId?: string | undefined }
   ) => Promise<ParentApprovalRequest | null>
+  readonly upsertWorldBackup: (record: WorldBackupRecord) => Promise<void>
+  readonly listWorldBackups: (
+    worldId: string,
+    limit?: number
+  ) => Promise<ReadonlyArray<WorldBackupRecord>>
+  readonly getWorldBackup: (
+    worldId: string,
+    backupId: string
+  ) => Promise<WorldBackupRecord | null>
+  readonly deleteWorldBackups: (
+    worldId: string,
+    backupIds: ReadonlyArray<string>
+  ) => Promise<void>
 }
 
 const MIGRATION_SQL = `
@@ -149,6 +184,21 @@ ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT;
 ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS scope TEXT;
 ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS grant_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_sw_parent_child ON sw_parent_approvals (world_id, child_actor_id, status);
+
+CREATE TABLE IF NOT EXISTS sw_world_backups (
+  world_id TEXT NOT NULL REFERENCES sw_worlds(world_id) ON DELETE CASCADE,
+  backup_id TEXT NOT NULL,
+  world_rev INT NOT NULL,
+  reason TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL,
+  piece_count INT NOT NULL,
+  chest_count INT NOT NULL,
+  size_bytes INT NOT NULL,
+  checksum TEXT NOT NULL,
+  blob_key TEXT NOT NULL,
+  PRIMARY KEY (world_id, backup_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sw_backups_world_created ON sw_world_backups (world_id, created_at_ms DESC);
 `
 
 export const createPostgresDb = (connectionString: string): WorldsDb => {
@@ -562,6 +612,111 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
         ...(r.scope ? { scope: r.scope } : {}),
         ...(r.grant_id ? { grantId: r.grant_id } : {})
       }
+    },
+    upsertWorldBackup: async (record) => {
+      await pool.query(
+        `INSERT INTO sw_world_backups (
+           world_id, backup_id, world_rev, reason, created_at_ms,
+           piece_count, chest_count, size_bytes, checksum, blob_key
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+         ON CONFLICT (world_id, backup_id) DO UPDATE SET
+           world_rev = EXCLUDED.world_rev,
+           reason = EXCLUDED.reason,
+           created_at_ms = EXCLUDED.created_at_ms,
+           piece_count = EXCLUDED.piece_count,
+           chest_count = EXCLUDED.chest_count,
+           size_bytes = EXCLUDED.size_bytes,
+           checksum = EXCLUDED.checksum,
+           blob_key = EXCLUDED.blob_key`,
+        [
+          record.worldId,
+          record.backupId,
+          record.worldRev,
+          record.reason,
+          record.createdAtMs,
+          record.pieceCount,
+          record.chestCount,
+          record.sizeBytes,
+          record.checksum,
+          record.blobKey
+        ]
+      )
+    },
+    listWorldBackups: async (worldId, limit = 100) => {
+      const safeLimit = Math.max(1, Math.min(1000, limit))
+      const res = await pool.query<{
+        world_id: string
+        backup_id: string
+        world_rev: number
+        reason: BackupReason
+        created_at_ms: string
+        piece_count: number
+        chest_count: number
+        size_bytes: number
+        checksum: string
+        blob_key: string
+      }>(
+        `SELECT world_id, backup_id, world_rev, reason, created_at_ms,
+                piece_count, chest_count, size_bytes, checksum, blob_key
+         FROM sw_world_backups
+         WHERE world_id = $1
+         ORDER BY created_at_ms DESC, backup_id DESC
+         LIMIT $2`,
+        [worldId, safeLimit]
+      )
+      return res.rows.map((r) => ({
+        worldId: r.world_id,
+        backupId: r.backup_id,
+        worldRev: r.world_rev,
+        reason: r.reason,
+        createdAtMs: Number(r.created_at_ms),
+        pieceCount: r.piece_count,
+        chestCount: r.chest_count,
+        sizeBytes: r.size_bytes,
+        checksum: r.checksum,
+        blobKey: r.blob_key
+      }))
+    },
+    getWorldBackup: async (worldId, backupId) => {
+      const res = await pool.query<{
+        world_id: string
+        backup_id: string
+        world_rev: number
+        reason: BackupReason
+        created_at_ms: string
+        piece_count: number
+        chest_count: number
+        size_bytes: number
+        checksum: string
+        blob_key: string
+      }>(
+        `SELECT world_id, backup_id, world_rev, reason, created_at_ms,
+                piece_count, chest_count, size_bytes, checksum, blob_key
+         FROM sw_world_backups
+         WHERE world_id = $1 AND backup_id = $2`,
+        [worldId, backupId]
+      )
+      const r = res.rows[0]
+      if (!r) return null
+      return {
+        worldId: r.world_id,
+        backupId: r.backup_id,
+        worldRev: r.world_rev,
+        reason: r.reason,
+        createdAtMs: Number(r.created_at_ms),
+        pieceCount: r.piece_count,
+        chestCount: r.chest_count,
+        sizeBytes: r.size_bytes,
+        checksum: r.checksum,
+        blobKey: r.blob_key
+      }
+    },
+    deleteWorldBackups: async (worldId, backupIds) => {
+      if (backupIds.length === 0) return
+      await pool.query(
+        "DELETE FROM sw_world_backups WHERE world_id = $1 AND backup_id = ANY($2::text[])",
+        [worldId, [...backupIds]]
+      )
     }
   }
 }
@@ -573,6 +728,7 @@ export const createMemoryDb = (): WorldsDb => {
   >()
   const audits = new Map<string, Array<AuditEntry>>()
   const approvals = new Map<string, ParentApprovalRequest>()
+  const backups = new Map<string, Map<string, WorldBackupRecord>>()
 
   return {
     kind: "memory",
@@ -687,6 +843,33 @@ export const createMemoryDb = (): WorldsDb => {
       }
       approvals.set(requestId, updated)
       return updated
+    },
+    upsertWorldBackup: async (record) => {
+      let worldMap = backups.get(record.worldId)
+      if (!worldMap) {
+        worldMap = new Map()
+        backups.set(record.worldId, worldMap)
+      }
+      worldMap.set(record.backupId, { ...record })
+    },
+    listWorldBackups: async (worldId, limit = 100) => {
+      const worldMap = backups.get(worldId)
+      if (!worldMap) return []
+      return Array.from(worldMap.values())
+        .sort((a, b) => b.createdAtMs - a.createdAtMs || b.backupId.localeCompare(a.backupId))
+        .slice(0, Math.max(1, Math.min(1000, limit)))
+        .map((r) => ({ ...r }))
+    },
+    getWorldBackup: async (worldId, backupId) => {
+      const rec = backups.get(worldId)?.get(backupId)
+      return rec ? { ...rec } : null
+    },
+    deleteWorldBackups: async (worldId, backupIds) => {
+      const worldMap = backups.get(worldId)
+      if (!worldMap) return
+      for (const id of backupIds) {
+        worldMap.delete(id)
+      }
     }
   }
 }

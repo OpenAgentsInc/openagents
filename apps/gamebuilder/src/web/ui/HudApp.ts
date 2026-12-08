@@ -33,6 +33,7 @@ import {
   type HudPanelId
 } from "../client-session.ts"
 import type { UnifiedControls } from "../controls.ts"
+import { renderBackupsSection } from "./BackupsSection.ts"
 import { renderScheduleSection } from "./ScheduleSection.ts"
 import {
   ChildParentContactField,
@@ -140,6 +141,9 @@ const HudMsg = UiSchema.TaggedEnum({
   ToggleStreamerSafe: {},
   TestUnverifiedAudio: {},
   SimulateDrop: {},
+  SaveBackup: {},
+  RestoreBackup: { backupId: Schema.String },
+  CloneBackup: { backupId: Schema.String },
   DismissKicked: {},
   JumpPulse: {}
 })
@@ -468,6 +472,18 @@ export const mountGameBuilderHud = (
         },
         SimulateDrop: () => {
           session.simulateDropAndRejoin()
+          return $.model
+        },
+        SaveBackup: () => {
+          void session.createManualBackup()
+          return $.model
+        },
+        RestoreBackup: ({ backupId }) => {
+          void session.restoreBackup(backupId, false)
+          return $.model
+        },
+        CloneBackup: ({ backupId }) => {
+          void session.restoreBackup(backupId, true)
           return $.model
         },
         DismissKicked: () => {
@@ -875,6 +891,16 @@ export const mountGameBuilderHud = (
                   )
                 )
               )
+          ,
+          renderBackupsSection(h, {
+            backups: s.worldBackups,
+            storagePersisted: s.storagePersisted,
+            amAdmin,
+            isOnline: s.mode === "online",
+            onSaveBackup: HudMsg.SaveBackup(),
+            onRestore: (backupId) => HudMsg.RestoreBackup({ backupId }),
+            onClone: (backupId) => HudMsg.CloneBackup({ backupId })
+          })
         )
       } else if (s.openPanel === "chest") {
         const chest = s.activeChestId ? s.world.chests[s.activeChestId] : undefined

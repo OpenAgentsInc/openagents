@@ -52,6 +52,7 @@ import {
   handleCommunityGateHttpRoute,
   type CommunityEntitlementVerifier
 } from "./community-gate.ts"
+import type { BackupReason, BackupRetentionPolicy } from "./backups.ts"
 import { WorldManager } from "./world-manager.ts"
 
 export interface GameBuilderServerOptions {
@@ -66,6 +67,7 @@ export interface GameBuilderServerOptions {
   readonly communityVerifier?: CommunityEntitlementVerifier | undefined
   readonly idleFlushMs?: number | undefined
   readonly scheduleCheckIntervalMs?: number | undefined
+  readonly backupPolicy?: Partial<BackupRetentionPolicy> | undefined
   readonly now?: (() => number) | undefined
   readonly contentPack?: WorldContentPack | undefined
   readonly botGlbFile?: string | undefined
@@ -178,6 +180,7 @@ export const createGameBuilderServer = async (
     communityGate,
     idleFlushMs: options.idleFlushMs ?? 60_000,
     scheduleCheckIntervalMs: options.scheduleCheckIntervalMs,
+    backupPolicy: options.backupPolicy,
     now: options.now
   })
 
@@ -436,21 +439,25 @@ export const createGameBuilderServer = async (
 
       if (method === "POST" && pathname === "/api/worlds") {
         const body = await readJsonBody(req)
-        const snapshot = body.snapshot
-          ? migrateWorldSnapshot(body.snapshot).snapshot
+        const rawSnapshot =
+          body.snapshot && typeof body.snapshot === "object"
+            ? (body.snapshot as Record<string, unknown>)
+            : undefined
+        const migratedPreview = rawSnapshot
+          ? migrateWorldSnapshot(rawSnapshot).snapshot
           : undefined
         const created = await manager.publishOrCreateWorld({
-          snapshot,
+          snapshot: rawSnapshot,
           name: typeof body.name === "string" ? body.name : undefined,
           seed: typeof body.seed === "string" ? body.seed : undefined,
           ownerActorId:
             typeof body.ownerActorId === "string" && body.ownerActorId
               ? body.ownerActorId
-              : snapshot?.manifest.ownerActorId ?? `owner_${crypto.randomBytes(4).toString("hex")}`,
+              : migratedPreview?.manifest.ownerActorId ?? `owner_${crypto.randomBytes(4).toString("hex")}`,
           ownerName:
             typeof body.ownerName === "string" && body.ownerName
               ? body.ownerName
-              : snapshot?.manifest.ownerName ?? "Host",
+              : migratedPreview?.manifest.ownerName ?? "Host",
           ownerPubKey: typeof body.ownerPubKey === "string" ? body.ownerPubKey : undefined,
           starterTemplateId:
             typeof body.starterTemplateId === "string" ? body.starterTemplateId : undefined
@@ -533,6 +540,77 @@ export const createGameBuilderServer = async (
           const limit = Number(urlObj.searchParams.get("limit") ?? 50)
           const entries = await db.queryAuditLog(worldId, { targetId, actorId, limit })
           sendJson(res, 200, { entries })
+          return
+        }
+
+        if (method === "GET" && sub === "backups") {
+          const limit = Number(urlObj.searchParams.get("limit") ?? 100)
+          const backups = await manager.listWorldBackups(worldId, Number.isFinite(limit) ? limit : 100)
+          if (!backups) {
+            sendJson(res, 404, { error: "World not found" })
+            return
+          }
+          sendJson(res, 200, { worldId, backups })
+          return
+        }
+
+        if (method === "POST" && sub === "backups") {
+          const body = await readJsonBody(req)
+          const validReasons = new Set<BackupReason>([
+            "auto",
+            "hourly",
+            "daily",
+            "pre_migration",
+            "pre_restore",
+            "manual",
+            "offline_sync"
+          ])
+          const reason =
+            typeof body.reason === "string" && validReasons.has(body.reason as BackupReason)
+              ? (body.reason as BackupReason)
+              : "manual"
+          const created = await manager.createWorldBackup(worldId, {
+            reason,
+            actorId: typeof body.actorId === "string" ? body.actorId : undefined,
+            actorName: typeof body.actorName === "string" ? body.actorName : undefined,
+            snapshot:
+              body.snapshot && typeof body.snapshot === "object"
+                ? (body.snapshot as Record<string, unknown>)
+                : undefined
+          })
+          if (!created.ok) {
+            sendJson(res, created.status, { error: created.error })
+            return
+          }
+          sendJson(res, 200, { ok: true, worldId, backup: created.backup })
+          return
+        }
+
+        if (method === "POST" && sub === "restore") {
+          const body = await readJsonBody(req)
+          const result = await manager.restoreWorldBackup(worldId, {
+            backupId: typeof body.backupId === "string" ? body.backupId : "",
+            actorId: typeof body.actorId === "string" ? body.actorId : "",
+            actorName: typeof body.actorName === "string" ? body.actorName : undefined,
+            cloneAsNewWorld: Boolean(body.cloneAsNewWorld),
+            cloneName: typeof body.cloneName === "string" ? body.cloneName : undefined
+          })
+          if (!result.ok) {
+            sendJson(res, result.status, { error: result.error })
+            return
+          }
+          const proto = req.headers["x-forwarded-proto"] ?? "http"
+          const origin = `${proto}://${req.headers.host ?? "localhost"}`
+          sendJson(res, 200, {
+            ok: true,
+            cloned: result.cloned,
+            worldId: result.worldId,
+            inviteCode: result.inviteCode,
+            inviteUrl: `${origin}/j/${result.inviteCode}`,
+            safetyBackup: result.safetyBackup,
+            restoredBackup: result.restoredBackup,
+            snapshot: result.snapshot
+          })
           return
         }
 

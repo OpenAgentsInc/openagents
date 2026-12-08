@@ -212,6 +212,15 @@ export const createMemoryBlobStore = (): WorldBlobStore => {
     loadObjectJson: async <T>(key: string): Promise<T | null> => {
       const raw = objects.get(key)
       return raw ? (JSON.parse(raw) as T) : null
+    },
+    saveObjectJson: async (key: string, value: unknown) => {
+      const text = JSON.stringify(value)
+      objects.set(key, text)
+      const sha256 = crypto.createHash("sha256").update(text, "utf8").digest("hex")
+      return { key, sizeBytes: Buffer.byteLength(text, "utf8"), sha256 }
+    },
+    deleteObject: async (key: string) => {
+      objects.delete(key)
     }
   }
 }

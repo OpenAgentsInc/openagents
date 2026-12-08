@@ -68,6 +68,12 @@ import {
   postParentDecision,
   postRevokeParentGrant
 } from "./ui/FamilySection.ts"
+import {
+  fetchWorldBackups,
+  requestPersistentStorage,
+  restoreWorldBackup,
+  saveOrSyncWorldBackup
+} from "./backup-storage.ts"
 
 import {
   BUILD_HOTBAR,
@@ -238,8 +244,11 @@ export class GameBuilderClientSession {
       negotiatedProtocolVersion: null,
       serverProtocolVersion: null,
       negotiatedCapabilities: [],
-      compatNotice: null
+      compatNotice: null,
+      storagePersisted: false,
+      worldBackups: []
     }
+    void requestPersistentStorage().then((st) => this.patch({ storagePersisted: st.persisted }))
 
     const pathname = window.location.pathname
     const parentMatch = /^\/parent\/([^/]+)$/.exec(pathname)
@@ -1449,11 +1458,27 @@ export class GameBuilderClientSession {
     this.patch({ openPanel: next })
     if (next === "inspect") {
       void this.inspectTarget(this.state.targetedPieceId)
+      void this.refreshBackups()
     } else if (next === "worlds") {
       void this.refreshLanWorlds()
     } else if (next === "share") {
       void this.refreshFamilyPermissions()
     }
+  }
+
+  async refreshBackups(): Promise<void> {
+    this.patch({ worldBackups: await fetchWorldBackups(this.state.world.manifest.worldId) })
+  }
+  async createManualBackup(): Promise<void> {
+    const res = await saveOrSyncWorldBackup({ mode: this.state.mode, snapshot: toWorldSnapshot(this.state.world), actorId: this.state.identity.actorId, actorName: this.state.identity.displayName })
+    this.notify(res.message, res.ok ? "info" : "warn")
+    if (res.ok) await this.refreshBackups()
+  }
+  async restoreBackup(backupId: string, cloneAsNewWorld = false): Promise<void> {
+    const res = await restoreWorldBackup(this.state.world.manifest.worldId, { backupId, actorId: this.state.identity.actorId, actorName: this.state.identity.displayName, cloneAsNewWorld })
+    if (!res.ok) return this.notify(res.error ?? "Restore failed", "error")
+    if (res.snapshot) { await saveWorldLocal(res.snapshot); this.patch({ localWorlds: await listLocalWorlds() }) }
+    this.notify(cloneAsNewWorld ? "Cloned backup to new world" : "Backup restored"); await this.refreshBackups()
   }
 
   dismissKicked(): void {
