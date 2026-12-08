@@ -1,9 +1,13 @@
 // Firm reason: 6 (Electron main Antigravity delegate, centralized MCP registry/OAuth PKCE, and diff-comment IPC handlers #14345).
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import { safeStorage, shell } from "electron"
 import {
   ANTIGRAVITY_DELEGATE_API_KEY_SECRET_NAME,
   buildMcpOAuthAuthorizeUrl,
   createMcpOAuthPkceBinding,
+  discoverAndRegisterMcpOAuth,
+  normalizeLegacyMcpServerUrl,
   RECOMMENDED_LOCAL_MCP_CATALOG,
   syncExternalAgentDelegatesNamespace,
   verifyMcpOAuthCallbackBinding,
@@ -11,7 +15,10 @@ import {
   type ManagedMcpTransportKind,
   type McpPkceStateBinding
 } from "@openagentsinc/agent"
-import { exchangeMcpOAuthAuthorizationCode } from "@openagentsinc/agent/mcp/sessionMcpHost.ts"
+import {
+  DEFAULT_MCP_OAUTH_CLIENT_ID,
+  exchangeMcpOAuthAuthorizationCode
+} from "@openagentsinc/agent/mcp/sessionMcpHost.ts"
 import type { ImportDiscoveredMcpServerItem, McpSecretCipher } from "../mcp/desktopMcpStore.ts"
 import { verifyArtifactFrameProcessIsolation } from "../security/artifactFrameAndTls.ts"
 import type { DesktopPrefs } from "../storage.ts"
@@ -151,6 +158,266 @@ export function importDiscoveredMcpServers(
 }
 
 const pendingMcpOAuthByState = new Map<string, McpPkceStateBinding>()
+const DEFAULT_MCP_OAUTH_CALLBACK_PORT = 45891
+const DEFAULT_MCP_OAUTH_CALLBACK_PATH = "/oauth/callback"
+
+interface ActiveMcpOAuthCallbackServer {
+  readonly server: http.Server
+  readonly port: number
+  readonly redirectUri: string
+  readonly timer: ReturnType<typeof setTimeout>
+  readonly close: () => void
+}
+
+let activeMcpOAuthCallbackServer: ActiveMcpOAuthCallbackServer | null = null
+
+const closeActiveMcpOAuthCallbackServer = () => {
+  if (!activeMcpOAuthCallbackServer) return
+  const current = activeMcpOAuthCallbackServer
+  activeMcpOAuthCallbackServer = null
+  clearTimeout(current.timer)
+  try {
+    current.server.closeAllConnections?.()
+    current.server.close()
+  } catch {
+    // Ignore close errors on already-closed servers.
+  }
+}
+
+const escapeHtml = (raw: string): string =>
+  raw
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+
+const renderMcpOAuthResultHtml = (title: string, detail: string, ok: boolean): string =>
+  `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0a0a;color:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,sans-serif}main{max-width:420px;padding:28px 32px;border:1px solid #262626;border-radius:16px;background:#141414}h1{margin:0 0 8px;font-size:16px;font-weight:600;color:${ok ? "#f5f5f5" : "#f87171"}}p{margin:0;font-size:13px;line-height:1.5;color:#a3a3a3}</style></head><body><main><h1>${escapeHtml(title)}</h1><p>${escapeHtml(detail)}</p></main></body></html>`
+
+const completeMcpOAuthBinding = async (
+  ctx: IdeInvokeContext,
+  opts: {
+    readonly state: string
+    readonly code?: string | undefined
+    readonly accessToken?: string | undefined
+    readonly tokenEndpoint?: string | undefined
+    readonly clientId?: string | undefined
+    readonly expectedOrganizationId?: string | null | undefined
+  }
+): Promise<Record<string, unknown>> => {
+  const rt = ctx.ensureRuntime()
+  const returnedState = opts.state.trim()
+  let accessToken = (opts.accessToken ?? "").trim()
+  const code = (opts.code ?? "").trim()
+  const binding = pendingMcpOAuthByState.get(returnedState)
+  if (!binding) {
+    return { ok: false, error: "Unknown or expired MCP OAuth state." }
+  }
+  try {
+    const expectedUserId =
+      rt.authManager.currentSession?.workosUserId ??
+      rt.authManager.currentSession?.accountId ??
+      null
+    const existing = rt.mcpStore.getServer(binding.serverId)
+    const cipher = getAvailableSafeCipher()
+    let refreshToken: string | undefined
+    let expiresAtMs: number | undefined
+    let grantedScopes: ReadonlyArray<string> | undefined
+
+    if (!accessToken && code) {
+      const storedClientSecret =
+        rt.mcpStore.getServerSecret({
+          serverId: binding.serverId,
+          kind: "oauth_client_secret",
+          key: "client_secret",
+          cipher
+        }) ?? undefined
+      const exchanged = await exchangeMcpOAuthAuthorizationCode({
+        server: existing ?? undefined,
+        binding,
+        code,
+        returnedState,
+        ...(opts.tokenEndpoint ? { tokenEndpoint: opts.tokenEndpoint } : {}),
+        ...(opts.clientId ? { clientId: opts.clientId } : {}),
+        ...(storedClientSecret ? { clientSecret: storedClientSecret } : {}),
+        ...(opts.expectedOrganizationId !== undefined
+          ? { expectedOrganizationId: opts.expectedOrganizationId }
+          : {}),
+        expectedUserId
+      })
+      accessToken = exchanged.accessToken
+      refreshToken = exchanged.refreshToken
+      expiresAtMs = exchanged.expiresAtMs
+      grantedScopes = exchanged.scopes
+    } else {
+      verifyMcpOAuthCallbackBinding({
+        binding,
+        returnedState,
+        ...(opts.expectedOrganizationId !== undefined
+          ? { expectedOrganizationId: opts.expectedOrganizationId }
+          : {}),
+        expectedUserId
+      })
+    }
+
+    pendingMcpOAuthByState.delete(returnedState)
+    if (accessToken.length > 0) {
+      rt.store.setSecret(mcpTokenSecretKey(binding.serverId), accessToken, cipher)
+      rt.mcpStore.setServerSecret({
+        serverId: binding.serverId,
+        kind: "token",
+        key: "access_token",
+        value: accessToken,
+        cipher
+      })
+      if (refreshToken) {
+        rt.mcpStore.setServerSecret({
+          serverId: binding.serverId,
+          kind: "token",
+          key: "refresh_token",
+          value: refreshToken,
+          cipher
+        })
+      }
+      if (existing) {
+        rt.mcpStore.upsertServer({
+          id: existing.id,
+          name: existing.name,
+          transport: existing.transport,
+          hasAccessToken: true,
+          oauth: {
+            ...existing.oauth,
+            ...(grantedScopes && grantedScopes.length > 0 ? { scopes: grantedScopes } : {}),
+            connectedAtMs: Date.now(),
+            ...(expiresAtMs !== undefined ? { expiresAtMs } : {})
+          },
+          cipher
+        })
+      }
+      rt.sessionMcpHost?.clearSignInRequired?.(binding.serverId)
+      rt.sessionMcpHost?.revokeServerRelays?.(binding.serverId)
+    }
+    const mcpState = buildMcpStateSnapshot(ctx)
+    ctx.pushIdeEventToWeb({ kind: "mcp_state", mcpState })
+    return { ok: true, serverId: binding.serverId, mcpState }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+const listenLoopbackServer = (server: http.Server, port: number): Promise<number> =>
+  new Promise<number>((resolve, reject) => {
+    const onError = (err: Error) => {
+      server.removeListener("listening", onListening)
+      reject(err)
+    }
+    const onListening = () => {
+      server.removeListener("error", onError)
+      const addr = server.address() as AddressInfo | null
+      resolve(addr?.port ?? port)
+    }
+    server.once("error", onError)
+    server.once("listening", onListening)
+    server.listen(port, "127.0.0.1")
+  })
+
+const startMcpOAuthCallbackServer = async (
+  ctx: IdeInvokeContext,
+  displayName: string
+): Promise<ActiveMcpOAuthCallbackServer> => {
+  closeActiveMcpOAuthCallbackServer()
+
+  let boundPort = 0
+  const server = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url ?? "/", `http://127.0.0.1:${boundPort || DEFAULT_MCP_OAUTH_CALLBACK_PORT}`)
+    if (reqUrl.pathname === "/favicon.ico") {
+      res.writeHead(204, { "cache-control": "no-store" })
+      res.end()
+      return
+    }
+    const isGet = !req.method || req.method.toUpperCase() === "GET"
+    if (!isGet || reqUrl.pathname !== DEFAULT_MCP_OAUTH_CALLBACK_PATH) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" })
+      res.end("Not found.")
+      return
+    }
+
+    const oauthError = reqUrl.searchParams.get("error")?.trim()
+    const oauthErrorDesc = reqUrl.searchParams.get("error_description")?.trim()
+    const state = reqUrl.searchParams.get("state")?.trim() ?? ""
+    const code = reqUrl.searchParams.get("code")?.trim() ?? ""
+
+    if (oauthError) {
+      if (state) pendingMcpOAuthByState.delete(state)
+      res.writeHead(400, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+      res.end(
+        renderMcpOAuthResultHtml(
+          `Could not connect ${displayName}`,
+          oauthErrorDesc || `Authorization failed (${oauthError}). You can close this tab and try again in OpenAgents.`,
+          false
+        )
+      )
+      closeActiveMcpOAuthCallbackServer()
+      return
+    }
+
+    if (!state || !code) {
+      res.writeHead(400, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+      res.end(
+        renderMcpOAuthResultHtml(
+          "Missing OAuth callback parameters",
+          "The authorization callback did not include a code and state parameter.",
+          false
+        )
+      )
+      return
+    }
+
+    void completeMcpOAuthBinding(ctx, { state, code }).then((result) => {
+      if (result["ok"] === true) {
+        res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+        res.end(
+          renderMcpOAuthResultHtml(
+            `${displayName} connected`,
+            "You can close this tab and return to OpenAgents.",
+            true
+          )
+        )
+      } else {
+        const msg =
+          typeof result["error"] === "string" && result["error"].trim()
+            ? result["error"].trim()
+            : "OAuth token exchange failed."
+        res.writeHead(400, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" })
+        res.end(renderMcpOAuthResultHtml(`Could not connect ${displayName}`, msg, false))
+      }
+      closeActiveMcpOAuthCallbackServer()
+    })
+  })
+
+  try {
+    boundPort = await listenLoopbackServer(server, DEFAULT_MCP_OAUTH_CALLBACK_PORT)
+  } catch {
+    boundPort = await listenLoopbackServer(server, 0)
+  }
+
+  const redirectUri = `http://127.0.0.1:${boundPort}${DEFAULT_MCP_OAUTH_CALLBACK_PATH}`
+  const timer = setTimeout(() => {
+    closeActiveMcpOAuthCallbackServer()
+  }, 10 * 60_000)
+  timer.unref?.()
+
+  const handle: ActiveMcpOAuthCallbackServer = {
+    server,
+    port: boundPort,
+    redirectUri,
+    timer,
+    close: closeActiveMcpOAuthCallbackServer
+  }
+  activeMcpOAuthCallbackServer = handle
+  return handle
+}
 
 export const mcpTokenSecretKey = (serverId: string): string => `mcp.oauth.${serverId.trim()}`
 
@@ -505,27 +772,48 @@ export async function handleMcpOrReviewSessionInvoke(
 
     case "mcpStartOAuth": {
       const serverId = typeof params["serverId"] === "string" ? params["serverId"].trim() : ""
-      const srv = rt.mcpStore.getServer(serverId)
+      let srv = rt.mcpStore.getServer(serverId)
       if (!srv) return { ok: false, error: "MCP server not found." }
-      const authorizationEndpoint =
+
+      const normalized = normalizeLegacyMcpServerUrl(srv.url, srv.transport)
+      if (normalized.upgraded && normalized.url) {
+        rt.mcpStore.upsertServer({
+          id: srv.id,
+          name: srv.name,
+          displayName: srv.displayName,
+          transport: normalized.transport,
+          url: normalized.url,
+          enabled: srv.enabled,
+          catalogId: srv.catalogId
+        })
+        srv = rt.mcpStore.getServer(srv.id) ?? srv
+      }
+
+      const explicitAuthEndpoint =
         typeof params["authorizationEndpoint"] === "string" && params["authorizationEndpoint"].trim()
           ? params["authorizationEndpoint"].trim()
-          : srv.oauth?.authorizationEndpoint
-      const tokenEndpoint =
+          : undefined
+      const explicitTokenEndpoint =
         typeof params["tokenEndpoint"] === "string" && params["tokenEndpoint"].trim()
           ? params["tokenEndpoint"].trim()
-          : srv.oauth?.tokenEndpoint
-      const clientId =
+          : undefined
+      const explicitClientId =
         typeof params["clientId"] === "string" && params["clientId"].trim()
           ? params["clientId"].trim()
-          : srv.oauth?.clientId ?? "openagents-desktop"
-      const scopes = Array.isArray(params["scopes"])
+          : undefined
+      let authorizationEndpoint = explicitAuthEndpoint ?? srv.oauth?.authorizationEndpoint
+      let tokenEndpoint = explicitTokenEndpoint ?? srv.oauth?.tokenEndpoint
+      let issuer = srv.oauth?.issuer
+      let registrationEndpoint = srv.oauth?.registrationEndpoint
+      let resourceUri = srv.oauth?.resourceUri
+      let clientId = explicitClientId ?? srv.oauth?.clientId ?? DEFAULT_MCP_OAUTH_CLIENT_ID
+      let scopes = Array.isArray(params["scopes"])
         ? params["scopes"].filter((s): s is string => typeof s === "string" && s.trim().length > 0)
         : srv.oauth?.scopes
-      const redirectUri =
+      const explicitRedirectUri =
         typeof params["redirectUri"] === "string" && params["redirectUri"].trim()
           ? params["redirectUri"].trim()
-          : "http://127.0.0.1:45891/oauth/callback"
+          : undefined
       const organizationId =
         typeof params["organizationId"] === "string" && params["organizationId"].trim()
           ? params["organizationId"].trim()
@@ -535,14 +823,69 @@ export async function handleMcpOrReviewSessionInvoke(
         rt.authManager.currentSession?.accountId ??
         null
 
-      if (!authorizationEndpoint) {
-        return {
-          ok: false,
-          error: "Configure an HTTPS OAuth authorization endpoint or paste a personal token."
-        }
-      }
+      const shouldStartCallbackServer =
+        params["startCallbackServer"] === true ||
+        (explicitRedirectUri === undefined && params["openBrowser"] !== false)
+
+      let callbackServer: ActiveMcpOAuthCallbackServer | null = null
+      let redirectUri =
+        explicitRedirectUri ?? `http://127.0.0.1:${DEFAULT_MCP_OAUTH_CALLBACK_PORT}${DEFAULT_MCP_OAUTH_CALLBACK_PATH}`
+
       try {
+        if (shouldStartCallbackServer) {
+          callbackServer = await startMcpOAuthCallbackServer(ctx, srv.displayName || srv.name)
+          redirectUri = callbackServer.redirectUri
+        }
+
+        const needsDiscovery =
+          Boolean(srv.url) &&
+          (!authorizationEndpoint ||
+            !tokenEndpoint ||
+            (clientId === DEFAULT_MCP_OAUTH_CLIENT_ID && !explicitClientId) ||
+            (srv.oauth?.redirectUri !== undefined &&
+              srv.oauth.redirectUri !== redirectUri &&
+              !explicitClientId))
+
+        let discoveredClientSecret: string | undefined
+        if (needsDiscovery && srv.url) {
+          const discovered = await discoverAndRegisterMcpOAuth({
+            resourceUrl: srv.url,
+            redirectUri,
+            existingOAuth: srv.oauth,
+            clientId: explicitClientId,
+            scopes
+          })
+          issuer = discovered.issuer
+          authorizationEndpoint = discovered.authorizationEndpoint
+          tokenEndpoint = discovered.tokenEndpoint
+          registrationEndpoint = discovered.registrationEndpoint
+          resourceUri = discovered.resourceUri
+          clientId = discovered.clientId
+          discoveredClientSecret = discovered.clientSecret
+          scopes = discovered.scopes
+        }
+
+        if (!authorizationEndpoint) {
+          callbackServer?.close()
+          return {
+            ok: false,
+            error: "Configure an HTTPS OAuth authorization endpoint or paste a personal token."
+          }
+        }
+
+        const cipher = getAvailableSafeCipher()
+        if (discoveredClientSecret) {
+          rt.mcpStore.setServerSecret({
+            serverId: srv.id,
+            kind: "oauth_client_secret",
+            key: "client_secret",
+            value: discoveredClientSecret,
+            cipher
+          })
+        }
+
         if (
+          needsDiscovery ||
           typeof params["clientId"] === "string" ||
           typeof params["authorizationEndpoint"] === "string" ||
           typeof params["tokenEndpoint"] === "string" ||
@@ -554,113 +897,73 @@ export async function handleMcpOrReviewSessionInvoke(
             transport: srv.transport,
             oauth: {
               ...srv.oauth,
+              ...(issuer ? { issuer } : {}),
               authorizationEndpoint,
               ...(tokenEndpoint ? { tokenEndpoint } : {}),
+              ...(registrationEndpoint ? { registrationEndpoint } : {}),
+              redirectUri,
+              ...(resourceUri ? { resourceUri } : {}),
               clientId,
+              ...(discoveredClientSecret ? { hasClientSecret: true } : {}),
               ...(scopes ? { scopes } : {})
-            }
+            },
+            cipher
           })
         }
         const binding = createMcpOAuthPkceBinding({
           serverId: srv.id,
           organizationId,
           userId,
-          redirectUri
+          redirectUri,
+          resource: resourceUri
         })
         const authorizeUrl = buildMcpOAuthAuthorizeUrl({
           server: rt.mcpStore.getServer(srv.id) ?? srv,
           authorizationEndpoint,
           clientId,
           scopes,
+          resource: resourceUri,
           binding
         })
         pendingMcpOAuthByState.set(binding.state, binding)
         if (params["openBrowser"] !== false && process.env["SSH_CONNECTION"] !== "1") {
           await shell.openExternal(authorizeUrl)
         }
+        const mcpState = broadcastMcpState()
         return {
           ok: true,
           state: binding.state,
           clientId,
           authorizeUrl,
-          codeChallenge: binding.codeChallenge
+          redirectUri,
+          codeChallenge: binding.codeChallenge,
+          mcpState
         }
       } catch (err) {
+        callbackServer?.close()
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }
     }
 
     case "mcpCompleteOAuth": {
       const returnedState = typeof params["state"] === "string" ? params["state"].trim() : ""
-      let accessToken =
-        typeof params["accessToken"] === "string" ? params["accessToken"].trim() : ""
-      const code = typeof params["code"] === "string" ? params["code"].trim() : ""
+      const accessToken =
+        typeof params["accessToken"] === "string" ? params["accessToken"].trim() : undefined
+      const code = typeof params["code"] === "string" ? params["code"].trim() : undefined
       const expectedOrgId =
         typeof params["expectedOrganizationId"] === "string"
           ? params["expectedOrganizationId"].trim() || null
           : undefined
-      const binding = pendingMcpOAuthByState.get(returnedState)
-      if (!binding) {
-        return { ok: false, error: "Unknown or expired MCP OAuth state." }
-      }
-      try {
-        const expectedUserId =
-          rt.authManager.currentSession?.workosUserId ??
-          rt.authManager.currentSession?.accountId ??
-          null
-        const existing = rt.mcpStore.getServer(binding.serverId)
-
-        if (!accessToken && code) {
-          const exchanged = await exchangeMcpOAuthAuthorizationCode({
-            server: existing ?? undefined,
-            binding,
-            code,
-            returnedState,
-            ...(typeof params["tokenEndpoint"] === "string"
-              ? { tokenEndpoint: params["tokenEndpoint"] }
-              : {}),
-            ...(typeof params["clientId"] === "string" ? { clientId: params["clientId"] } : {}),
-            ...(expectedOrgId !== undefined ? { expectedOrganizationId: expectedOrgId } : {}),
-            expectedUserId
-          })
-          accessToken = exchanged.accessToken
-        } else {
-          verifyMcpOAuthCallbackBinding({
-            binding,
-            returnedState,
-            ...(expectedOrgId !== undefined ? { expectedOrganizationId: expectedOrgId } : {}),
-            expectedUserId
-          })
-        }
-
-        pendingMcpOAuthByState.delete(returnedState)
-        const cipher = getAvailableSafeCipher()
-        if (accessToken.length > 0) {
-          rt.store.setSecret(mcpTokenSecretKey(binding.serverId), accessToken, cipher)
-          rt.mcpStore.setServerSecret({
-            serverId: binding.serverId,
-            kind: "token",
-            key: "access_token",
-            value: accessToken,
-            cipher
-          })
-          if (existing) {
-            rt.mcpStore.upsertServer({
-              id: existing.id,
-              name: existing.name,
-              transport: existing.transport,
-              hasAccessToken: true,
-              cipher
-            })
-          }
-          rt.sessionMcpHost?.clearSignInRequired?.(binding.serverId)
-          rt.sessionMcpHost?.revokeServerRelays?.(binding.serverId)
-        }
-        const mcpState = broadcastMcpState()
-        return { ok: true, serverId: binding.serverId, mcpState }
-      } catch (err) {
-        return { ok: false, error: err instanceof Error ? err.message : String(err) }
-      }
+      return completeMcpOAuthBinding(ctx, {
+        state: returnedState,
+        code,
+        accessToken,
+        ...(typeof params["tokenEndpoint"] === "string"
+          ? { tokenEndpoint: params["tokenEndpoint"] }
+          : {}),
+        ...(typeof params["clientId"] === "string" ? { clientId: params["clientId"] } : {}),
+        ...(expectedOrgId !== undefined ? { expectedOrganizationId: expectedOrgId } : {})
+      })
     }
 
     case "diffCommentsList": {

@@ -1,15 +1,19 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 unit tests for SessionMcpHost, PKCE OAuth, harness collision dedup, skills, and HostControlMcpTools #14345).
 import assert from "node:assert/strict"
 import fs from "node:fs"
+import http from "node:http"
+import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { describe, it } from "vitest"
 import {
   buildMcpOAuthAuthorizeUrl,
   createMcpOAuthPkceBinding,
+  discoverAndRegisterMcpOAuth,
   discoverUnifiedWorkspaceSkills,
   filterEffectiveMcpServersForHarness,
   HOST_CONTROL_MCP_TOOLS,
+  normalizeLegacyMcpServerUrl,
   readNativeHarnessMcpNames,
   RECOMMENDED_LOCAL_MCP_CATALOG,
   RUN_LOCAL_COMMAND_SPILL_CHAR_LIMIT,
@@ -387,6 +391,99 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
     } finally {
       await host.close()
       fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    }
+  })
+
+  it("uses Linear Streamable HTTP /mcp catalog endpoint and upgrades legacy /sse URL", () => {
+    const linear = RECOMMENDED_LOCAL_MCP_CATALOG.find((c) => c.catalogId === "linear")
+    assert.ok(linear)
+    assert.equal(linear.transport, "http")
+    assert.equal(linear.url, "https://mcp.linear.app/mcp")
+
+    const upgraded = normalizeLegacyMcpServerUrl("https://mcp.linear.app/sse", "sse")
+    assert.equal(upgraded.upgraded, true)
+    assert.equal(upgraded.transport, "http")
+    assert.equal(upgraded.url, "https://mcp.linear.app/mcp")
+  })
+
+  it("discovers RFC 9728 + RFC 8414 metadata and registers a dynamic OAuth client (public & client_secret_post)", async () => {
+    let requireClientSecretPost = false
+    const seenDcrMethods: Array<string> = []
+    const srv = http.createServer(async (req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1")
+      const origin = `http://${req.headers.host}`
+      if (url.pathname === "/.well-known/oauth-protected-resource/mcp") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            resource: `${origin}/mcp`,
+            authorization_servers: [origin],
+            scopes_supported: ["read", "write"]
+          })
+        )
+        return
+      }
+      if (url.pathname === "/.well-known/oauth-authorization-server") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            issuer: origin,
+            authorization_endpoint: `${origin}/authorize`,
+            token_endpoint: `${origin}/token`,
+            registration_endpoint: `${origin}/register`,
+            token_endpoint_auth_methods_supported: requireClientSecretPost
+              ? ["client_secret_post"]
+              : ["none", "client_secret_post"],
+            code_challenge_methods_supported: ["S256"]
+          })
+        )
+        return
+      }
+      if (url.pathname === "/register" && req.method === "POST") {
+        const chunks: Array<Buffer> = []
+        for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c))
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        const method = String(body["token_endpoint_auth_method"] ?? "")
+        seenDcrMethods.push(method)
+        res.writeHead(201, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            client_id: method === "client_secret_post" ? "dcr_conf_123" : "dcr_pub_123",
+            ...(method === "client_secret_post" ? { client_secret: "dcr_sec_456" } : {})
+          })
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", () => resolve()))
+    const port = (srv.address() as AddressInfo).port
+    const origin = `http://127.0.0.1:${port}`
+
+    try {
+      const pub = await discoverAndRegisterMcpOAuth({
+        resourceUrl: `${origin}/mcp`,
+        redirectUri: "http://127.0.0.1:45891/oauth/callback"
+      })
+      assert.equal(pub.authorizationEndpoint, `${origin}/authorize`)
+      assert.equal(pub.tokenEndpoint, `${origin}/token`)
+      assert.equal(pub.clientId, "dcr_pub_123")
+      assert.equal(pub.clientSecret, undefined)
+      assert.equal(pub.resourceUri, `${origin}/mcp`)
+      assert.deepEqual(pub.scopes, ["read", "write"])
+
+      requireClientSecretPost = true
+      const conf = await discoverAndRegisterMcpOAuth({
+        resourceUrl: `${origin}/mcp`,
+        redirectUri: "http://127.0.0.1:45891/oauth/callback"
+      })
+      assert.equal(conf.clientId, "dcr_conf_123")
+      assert.equal(conf.clientSecret, "dcr_sec_456")
+      assert.deepEqual(seenDcrMethods, ["none", "client_secret_post"])
+    } finally {
+      srv.closeAllConnections?.()
+      await new Promise<void>((resolve) => srv.close(() => resolve()))
     }
   })
 })

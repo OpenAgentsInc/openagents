@@ -457,4 +457,156 @@ env = { PGHOST = "\${PGHOST}", PGPASSWORD = "${OLD_VENDOR_SECRET}" }
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it("auto-discovers OAuth metadata + DCR and completes browser loopback callback end-to-end", async () => {
+    process.env["SSH_CONNECTION"] = "1"
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desk-oauth-auto-"))
+    let seenDcrRedirect = ""
+    let seenTokenCode = ""
+    let seenTokenClientId = ""
+    let seenTokenResource = ""
+    const pushedEvents: Array<unknown> = []
+
+    const mockProvider = http.createServer(async (req, res) => {
+      const u = new URL(req.url ?? "/", "http://127.0.0.1")
+      const origin = `http://${req.headers.host}`
+      if (u.pathname === "/.well-known/oauth-protected-resource/mcp") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            resource: `${origin}/mcp`,
+            authorization_servers: [origin],
+            scopes_supported: ["read", "write"]
+          })
+        )
+        return
+      }
+      if (u.pathname === "/.well-known/oauth-authorization-server") {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            issuer: origin,
+            authorization_endpoint: `${origin}/authorize`,
+            token_endpoint: `${origin}/token`,
+            registration_endpoint: `${origin}/register`,
+            token_endpoint_auth_methods_supported: ["none"],
+            code_challenge_methods_supported: ["S256"]
+          })
+        )
+        return
+      }
+      if (u.pathname === "/register" && req.method === "POST") {
+        const chunks: Array<Buffer> = []
+        for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c))
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { redirect_uris?: Array<string> }
+        seenDcrRedirect = body.redirect_uris?.[0] ?? ""
+        res.writeHead(201, { "content-type": "application/json" })
+        res.end(JSON.stringify({ client_id: "linear_dcr_auto_client" }))
+        return
+      }
+      if (u.pathname === "/token" && req.method === "POST") {
+        const chunks: Array<Buffer> = []
+        for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c))
+        const form = new URLSearchParams(Buffer.concat(chunks).toString("utf8"))
+        seenTokenCode = form.get("code") ?? ""
+        seenTokenClientId = form.get("client_id") ?? ""
+        seenTokenResource = form.get("resource") ?? ""
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            access_token: "at_linear_loopback_999",
+            refresh_token: "rt_linear_loopback_999",
+            token_type: "Bearer",
+            expires_in: 3600
+          })
+        )
+        return
+      }
+      res.writeHead(404)
+      res.end()
+    })
+    await new Promise<void>((resolve) => mockProvider.listen(0, "127.0.0.1", () => resolve()))
+    const providerPort = (mockProvider.address() as AddressInfo).port
+    const providerOrigin = `http://127.0.0.1:${providerPort}`
+
+    const mcpStore = new DesktopMcpStore({ dbPath: ":memory:", homeDir: tmp, cipher: testCipher })
+    const externalSecrets = new Map<string, string>()
+    const sessionMcpHost = new SessionMcpHost({
+      hostBackend: makeStubHostBackend(tmp),
+      getWorkspaceDir: () => tmp,
+      getManagedServers: () => mcpStore.listServers(),
+      getExcludedServerIdsForRepo: () => new Set(),
+      homeDir: tmp
+    })
+
+    const ctx: IdeInvokeContext = {
+      ensureRuntime: () =>
+        ({
+          activeCwd: tmp,
+          mcpStore,
+          sessionMcpHost,
+          store: {
+            setSecret: (k: string, v: string) => externalSecrets.set(k, v),
+            deleteSecret: (k: string) => externalSecrets.delete(k)
+          },
+          authManager: {
+            currentSession: { workosUserId: "usr_1", accountId: "acc_1", email: "u@oa.com" }
+          }
+        }) as unknown as DesktopRuntime,
+      pushIdeEventToWeb: (ev) => pushedEvents.push(ev),
+      refreshGitStatusAndPush: async () => ({}) as never,
+      applyWorkingDirectory: () => true,
+      pickWorkingDirectory: async () => {},
+      handleExportDiagnostics: async () => ({}),
+      attachWindowListeners: () => {}
+    }
+
+    try {
+      // Zero preconfigured OAuth endpoints — just the MCP server URL (exact catalog user flow)
+      const upserted = await handleMcpOrReviewSessionInvoke(ctx, "mcpUpsertServer", {
+        name: "linear-mock",
+        displayName: "Linear",
+        transport: "http",
+        url: `${providerOrigin}/mcp`
+      })
+      expect(upserted["ok"]).toBe(true)
+      const srv = upserted["server"] as { id: string }
+
+      const startRes = await handleMcpOrReviewSessionInvoke(ctx, "mcpStartOAuth", {
+        serverId: srv.id,
+        openBrowser: false,
+        startCallbackServer: true
+      })
+      expect(startRes["ok"]).toBe(true)
+      expect(startRes["clientId"]).toBe("linear_dcr_auto_client")
+      const redirectUri = String(startRes["redirectUri"])
+      expect(redirectUri).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/oauth\/callback$/)
+      expect(seenDcrRedirect).toBe(redirectUri)
+      expect(String(startRes["authorizeUrl"])).toContain(`${providerOrigin}/authorize?`)
+      expect(String(startRes["authorizeUrl"])).toContain("client_id=linear_dcr_auto_client")
+      expect(String(startRes["authorizeUrl"])).toContain("code_challenge_method=S256")
+
+      // Simulate real browser redirect from Linear back to Desktop's loopback callback server
+      const cbRes = await fetch(
+        `${redirectUri}?code=code_from_linear_browser&state=${encodeURIComponent(String(startRes["state"]))}`
+      )
+      expect(cbRes.status).toBe(200)
+      const cbHtml = await cbRes.text()
+      expect(cbHtml).toContain("Linear connected")
+
+      expect(seenTokenCode).toBe("code_from_linear_browser")
+      expect(seenTokenClientId).toBe("linear_dcr_auto_client")
+      expect(seenTokenResource).toBe(`${providerOrigin}/mcp`)
+      expect(externalSecrets.get(mcpTokenSecretKey(srv.id))).toBe("at_linear_loopback_999")
+      expect(mcpStore.getAccessTokenForServer(srv.id, testCipher)).toBe("at_linear_loopback_999")
+      expect(mcpStore.getServer(srv.id)?.hasAccessToken).toBe(true)
+      expect(pushedEvents.length).toBeGreaterThanOrEqual(2)
+    } finally {
+      await sessionMcpHost.close()
+      mcpStore.close()
+      mockProvider.closeAllConnections?.()
+      await new Promise<void>((resolve) => mockProvider.close(() => resolve()))
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

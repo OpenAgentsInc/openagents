@@ -37,6 +37,7 @@ export const providerAction = (
     readonly onClick: AppMsg
     readonly testId: string
     readonly disabled?: boolean | undefined
+    readonly loading?: boolean | undefined
     readonly selected?: boolean | undefined
   }
 ) =>
@@ -45,6 +46,7 @@ export const providerAction = (
     variant: options.selected === true ? "outline" : "ghost",
     size: "xs",
     ...(options.disabled !== undefined ? { disabled: options.disabled } : {}),
+    ...(options.loading !== undefined ? { loading: options.loading } : {}),
     attrs: {
       "data-testid": options.testId,
       ...(options.selected !== undefined

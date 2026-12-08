@@ -455,7 +455,8 @@ export const renderCentralizedMcpSettingsCard = (h: Html.H<AppMsg>, model: AppMo
                         label: "Log in",
                         onClick: AppMsg.McpClickedStartOAuth({ serverId: srv.id }),
                         testId: `app-mcp-oauth-btn-${srv.name}`,
-                        disabled: mcp.busy
+                        disabled: mcp.busy,
+                        loading: mcp.busy
                       })
                     : null,
                   Switch(h, {
@@ -517,6 +518,7 @@ export const renderCentralizedMcpSettingsCard = (h: Html.H<AppMsg>, model: AppMo
           variant: "outline",
           size: "sm",
           disabled: mcp.busy,
+          loading: mcp.busy,
           attrs: { "data-testid": "app-mcp-custom-add-btn" },
           onClick: AppMsg.McpClickedAddCustom(),
           children: "Add server"

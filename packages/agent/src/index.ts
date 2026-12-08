@@ -1106,8 +1106,12 @@ export {
 export {
   buildMcpOAuthAuthorizeUrl,
   createMcpOAuthPkceBinding,
+  discoverAndRegisterMcpOAuth,
+  normalizeLegacyMcpServerUrl,
   SessionMcpHost,
   verifyMcpOAuthCallbackBinding,
+  type DiscoveredMcpOAuthConfig,
+  type DiscoverAndRegisterMcpOAuthOptions,
   type SessionMcpHostOptions
 } from "./mcp/sessionMcpHost.ts"
 export {

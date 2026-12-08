@@ -41,8 +41,8 @@ export const RECOMMENDED_LOCAL_MCP_CATALOG: ReadonlyArray<RecommendedMcpCatalogE
     name: "linear",
     displayName: "Linear",
     description: "Issues, cycles, projects, and engineering triage.",
-    transport: "sse",
-    url: "https://mcp.linear.app/sse",
+    transport: "http",
+    url: "https://mcp.linear.app/mcp",
     supportsOAuth: true,
     oauthScopes: ["read", "write"]
   },
@@ -99,6 +99,9 @@ export interface ManagedMcpOAuthMetadata {
   readonly issuer?: string | undefined
   readonly authorizationEndpoint?: string | undefined
   readonly tokenEndpoint?: string | undefined
+  readonly registrationEndpoint?: string | undefined
+  readonly redirectUri?: string | undefined
+  readonly resourceUri?: string | undefined
   readonly clientId?: string | undefined
   readonly hasClientSecret?: boolean | undefined
   readonly scopes?: ReadonlyArray<string> | undefined
@@ -195,6 +198,7 @@ export interface McpPkceStateBinding {
   readonly codeVerifier: string
   readonly codeChallenge: string
   readonly redirectUri: string
+  readonly resource?: string | undefined
   readonly createdAtMs: number
   readonly expiresAtMs: number
 }

@@ -348,53 +348,71 @@ export class McpOAuthClient extends Context.Service<McpOAuthClient, McpOAuthClie
               appType = "web"
             }
 
-            const dcrBody = {
-              client_name: "OpenAgents",
-              client_uri: publicOrigin.trim().replace(/\/+$/, ""),
-              redirect_uris: [redirectUri],
-              grant_types: ["authorization_code", "refresh_token"],
-              response_types: ["code"],
-              token_endpoint_auth_method: "none",
-              application_type: appType
+            const supportedMethods = asMetadata.token_endpoint_auth_methods_supported ?? []
+            const preferredAuthMethods: ReadonlyArray<"none" | "client_secret_post"> =
+              supportedMethods.length > 0 &&
+              !supportedMethods.includes("none") &&
+              supportedMethods.includes("client_secret_post")
+                ? ["client_secret_post"]
+                : ["none", "client_secret_post"]
+
+            let parsed: Record<string, unknown> | null = null
+            let lastStatus = 500
+            for (const authMethod of preferredAuthMethods) {
+              const dcrBody = {
+                client_name: "OpenAgents",
+                client_uri: publicOrigin.trim().replace(/\/+$/, ""),
+                redirect_uris: [redirectUri],
+                grant_types: ["authorization_code", "refresh_token"],
+                response_types: ["code"],
+                token_endpoint_auth_method: authMethod,
+                application_type: appType
+              }
+
+              const req = yield* HttpClientRequest.post(asMetadata.registration_endpoint).pipe(
+                HttpClientRequest.setHeader("accept", "application/json"),
+                HttpClientRequest.bodyJson(dcrBody),
+                Effect.mapError(
+                  (err) =>
+                    new OAuthDiscoveryError({
+                      stage: "dcr",
+                      message: `Failed to encode DCR payload: ${String(err)}`
+                    })
+                )
+              )
+              const res = yield* http.execute(req).pipe(
+                Effect.mapError(
+                  (err) =>
+                    new OAuthDiscoveryError({
+                      stage: "dcr",
+                      message: `DCR request failed: ${String(err)}`
+                    })
+                )
+              )
+              lastStatus = res.status
+              if (res.status >= 200 && res.status < 300) {
+                parsed = (yield* res.json.pipe(
+                  Effect.mapError(
+                    (err) =>
+                      new OAuthDiscoveryError({
+                        stage: "dcr",
+                        message: `Invalid DCR JSON response: ${String(err)}`
+                      })
+                  )
+                )) as Record<string, unknown>
+                break
+              }
+              if (res.status !== 400) break
             }
 
-            const req = yield* HttpClientRequest.post(asMetadata.registration_endpoint).pipe(
-              HttpClientRequest.setHeader("accept", "application/json"),
-              HttpClientRequest.bodyJson(dcrBody),
-              Effect.mapError(
-                (err) =>
-                  new OAuthDiscoveryError({
-                    stage: "dcr",
-                    message: `Failed to encode DCR payload: ${String(err)}`
-                  })
-              )
-            )
-            const res = yield* http.execute(req).pipe(
-              Effect.mapError(
-                (err) =>
-                  new OAuthDiscoveryError({
-                    stage: "dcr",
-                    message: `DCR request failed: ${String(err)}`
-                  })
-              )
-            )
-            if (res.status < 200 || res.status >= 300) {
+            if (!parsed) {
               return yield* Effect.fail(
                 new OAuthDiscoveryError({
                   stage: "dcr",
-                  message: `DCR endpoint returned HTTP ${res.status}`
+                  message: `DCR endpoint returned HTTP ${lastStatus}`
                 })
               )
             }
-            const parsed = (yield* res.json.pipe(
-              Effect.mapError(
-                (err) =>
-                  new OAuthDiscoveryError({
-                    stage: "dcr",
-                    message: `Invalid DCR JSON response: ${String(err)}`
-                  })
-              )
-            )) as Record<string, unknown>
 
             const clientId = typeof parsed["client_id"] === "string" ? parsed["client_id"].trim() : ""
             if (clientId.length === 0) {

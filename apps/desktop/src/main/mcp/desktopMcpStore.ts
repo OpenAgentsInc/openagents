@@ -502,6 +502,9 @@ export class DesktopMcpAndReviewStore {
         pr_number INTEGER,
         created_at_ms INTEGER NOT NULL
       );
+      UPDATE mcp_servers
+      SET transport = 'http', url = 'https://mcp.linear.app/mcp'
+      WHERE LOWER(RTRIM(COALESCE(url, ''), '/')) = 'https://mcp.linear.app/sse';
     `)
   }
 
@@ -784,7 +787,22 @@ export class DesktopMcpAndReviewStore {
       .prepare(`SELECT * FROM mcp_servers WHERE name = ?`)
       .get(entry.name) as Record<string, unknown> | undefined
     if (existing) {
-      return { server: this.mapServerRow(existing), revision: this.getRevision() }
+      const mapped = this.mapServerRow(existing)
+      if (
+        entry.url &&
+        mapped.url?.trim().toLowerCase().replace(/\/+$/, "") === "https://mcp.linear.app/sse"
+      ) {
+        return this.upsertServer({
+          id: mapped.id,
+          name: mapped.name,
+          displayName: mapped.displayName,
+          transport: entry.transport,
+          url: entry.url,
+          enabled: mapped.enabled,
+          catalogId: mapped.catalogId ?? entry.catalogId
+        })
+      }
+      return { server: mapped, revision: this.getRevision() }
     }
     return this.upsertServer({
       name: entry.name,

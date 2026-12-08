@@ -3,7 +3,9 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
 import net from "node:net"
 import { filterEffectiveMcpServersForHarness } from "./harnessCollisionAndSkills.ts"
 import type {
+  ManagedMcpOAuthMetadata,
   ManagedMcpServerRecord,
+  ManagedMcpTransportKind,
   McpPkceStateBinding,
   SessionMcpToolOverrides
 } from "./mcpTypes.ts"
@@ -111,6 +113,7 @@ export function createMcpOAuthPkceBinding(opts: {
   readonly organizationId?: string | null | undefined
   readonly userId?: string | null | undefined
   readonly redirectUri: string
+  readonly resource?: string | undefined
   readonly nowMs?: number | undefined
   readonly ttlMs?: number | undefined
 }): McpPkceStateBinding {
@@ -124,6 +127,7 @@ export function createMcpOAuthPkceBinding(opts: {
   const statePayload = base64Url(
     Buffer.from(JSON.stringify({ n: nonce, o: orgPart, u: userPart, s: opts.serverId }), "utf8")
   )
+  const resource = opts.resource?.trim() || undefined
   return {
     state: statePayload,
     serverId: opts.serverId,
@@ -132,6 +136,7 @@ export function createMcpOAuthPkceBinding(opts: {
     codeVerifier: verifier,
     codeChallenge: challenge,
     redirectUri: opts.redirectUri,
+    ...(resource !== undefined ? { resource } : {}),
     createdAtMs: nowMs,
     expiresAtMs: nowMs + ttlMs
   }
@@ -142,6 +147,7 @@ export function buildMcpOAuthAuthorizeUrl(opts: {
   readonly server?: Pick<ManagedMcpServerRecord, "oauth"> | undefined
   readonly clientId?: string | undefined
   readonly scopes?: ReadonlyArray<string> | undefined
+  readonly resource?: string | undefined
   readonly binding: McpPkceStateBinding
 }): string {
   const endpoint =
@@ -166,6 +172,11 @@ export function buildMcpOAuthAuthorizeUrl(opts: {
   parsed.searchParams.set("state", opts.binding.state)
   if (scopes.length > 0) {
     parsed.searchParams.set("scope", scopes.join(" "))
+  }
+  const resource =
+    opts.resource?.trim() || opts.binding.resource?.trim() || opts.server?.oauth?.resourceUri?.trim()
+  if (resource) {
+    parsed.searchParams.set("resource", resource)
   }
   if (opts.binding.organizationId) {
     parsed.searchParams.set("organization_id", opts.binding.organizationId)
@@ -284,6 +295,10 @@ export async function exchangeMcpOAuthAuthorizationCode(
   form.set("client_id", clientId)
   if (scopes.length > 0) {
     form.set("scope", scopes.join(" "))
+  }
+  const resource = opts.binding.resource?.trim() || opts.server?.oauth?.resourceUri?.trim()
+  if (resource) {
+    form.set("resource", resource)
   }
   if (opts.clientSecret && opts.clientSecret.trim().length > 0) {
     form.set("client_secret", opts.clientSecret.trim())
@@ -408,4 +423,344 @@ export function resolveEffectiveMcpServersForSession(opts: {
     excludedServerIdsForRepo: adjustedExcluded,
     nativeHarnessMcpNames: opts.nativeHarnessMcpNames
   })
+}
+
+/**
+ * Normalizes retired catalog MCP server endpoints to their active Streamable HTTP
+ * endpoint (for example Linear retired `https://mcp.linear.app/sse` in favor of
+ * `https://mcp.linear.app/mcp`).
+ */
+export function normalizeLegacyMcpServerUrl(
+  rawUrl: string | undefined,
+  transport: ManagedMcpTransportKind
+): { readonly url: string | undefined; readonly transport: ManagedMcpTransportKind; readonly upgraded: boolean } {
+  const trimmed = rawUrl?.trim()
+  if (!trimmed) return { url: rawUrl, transport, upgraded: false }
+  if (trimmed.toLowerCase().replace(/\/+$/, "") === "https://mcp.linear.app/sse") {
+    return {
+      url: "https://mcp.linear.app/mcp",
+      transport: "http",
+      upgraded: true
+    }
+  }
+  return { url: trimmed, transport, upgraded: false }
+}
+
+const parseBearerChallengeHeader = (
+  header: string | null
+): { readonly resourceMetadata?: string | undefined; readonly scope?: string | undefined } => {
+  if (!header) return {}
+  const resourceMetadataMatch = header.match(/resource_metadata\s*=\s*"([^"]+)"/i)
+  const scopeMatch = header.match(/scope\s*=\s*"([^"]+)"/i)
+  return {
+    ...(resourceMetadataMatch?.[1]?.trim() ? { resourceMetadata: resourceMetadataMatch[1].trim() } : {}),
+    ...(scopeMatch?.[1]?.trim() ? { scope: scopeMatch[1].trim() } : {})
+  }
+}
+
+const fetchSafeJson = async (
+  url: string,
+  doFetch: typeof fetch
+): Promise<Record<string, unknown> | null> => {
+  const safe = parseSafeMcpUpstreamUrl(url)
+  if (!safe) return null
+  try {
+    const resp = await doFetch(safe.toString(), {
+      method: "GET",
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(10_000)
+    })
+    if (!resp.ok) return null
+    const raw = new Uint8Array(await resp.arrayBuffer())
+    if (raw.byteLength > MAX_OAUTH_TOKEN_RESPONSE_BYTES) return null
+    const parsed = JSON.parse(Buffer.from(raw).toString("utf8")) as unknown
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+export interface DiscoverAndRegisterMcpOAuthOptions {
+  readonly resourceUrl: string
+  readonly redirectUri: string
+  readonly existingOAuth?: ManagedMcpOAuthMetadata | undefined
+  readonly clientId?: string | undefined
+  readonly scopes?: ReadonlyArray<string> | undefined
+  readonly clientName?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
+export interface DiscoveredMcpOAuthConfig {
+  readonly issuer: string
+  readonly authorizationEndpoint: string
+  readonly tokenEndpoint: string
+  readonly registrationEndpoint?: string | undefined
+  readonly clientId: string
+  readonly clientSecret?: string | undefined
+  readonly scopes: ReadonlyArray<string>
+  readonly resourceUri: string
+  readonly redirectUri: string
+}
+
+/**
+ * Performs standard MCP OAuth 2.1 discovery (RFC 9728 Protected Resource Metadata ->
+ * RFC 8414 / OIDC Authorization Server Metadata -> RFC 7591 Dynamic Client Registration)
+ * so catalog and custom HTTPS MCP servers (Linear, Sentry, Notion, Figma, etc.) work
+ * with one-click login without manually entering endpoints or client IDs.
+ */
+export async function discoverAndRegisterMcpOAuth(
+  opts: DiscoverAndRegisterMcpOAuthOptions
+): Promise<DiscoveredMcpOAuthConfig> {
+  const parsedResource = parseSafeMcpUpstreamUrl(opts.resourceUrl)
+  if (!parsedResource) {
+    throw new Error("MCP server URL must use HTTPS (or loopback HTTP) for OAuth login.")
+  }
+  const doFetch = opts.fetchImpl ?? fetch
+  const resourceOrigin = parsedResource.origin
+  const resourcePath = parsedResource.pathname.replace(/\/+$/, "")
+  const canonicalResourceUri =
+    resourcePath && resourcePath !== "/" ? `${resourceOrigin}${resourcePath}` : resourceOrigin
+
+  // 1. Discover RFC 9728 Protected Resource Metadata (direct well-known + 401 WWW-Authenticate probe)
+  const prmCandidates: Array<string> = []
+  if (resourcePath && resourcePath !== "/") {
+    prmCandidates.push(`${resourceOrigin}/.well-known/oauth-protected-resource${resourcePath}`)
+  }
+  prmCandidates.push(`${resourceOrigin}/.well-known/oauth-protected-resource`)
+
+  let prm: Record<string, unknown> | null = null
+  let challengeScopes: Array<string> = []
+
+  for (const candidate of prmCandidates) {
+    const doc = await fetchSafeJson(candidate, doFetch)
+    if (doc && Array.isArray(doc["authorization_servers"]) && doc["authorization_servers"].length > 0) {
+      prm = doc
+      break
+    }
+  }
+
+  if (!prm) {
+    try {
+      const probe = await doFetch(parsedResource.toString(), {
+        method: "GET",
+        headers: { accept: "application/json, text/event-stream" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(10_000)
+      })
+      const challenge = parseBearerChallengeHeader(probe.headers.get("www-authenticate"))
+      if (challenge.scope) {
+        challengeScopes = challenge.scope
+          .split(/\s+/)
+          .map((s) => s.trim())
+          .filter(Boolean)
+      }
+      if (challenge.resourceMetadata) {
+        const doc = await fetchSafeJson(challenge.resourceMetadata, doFetch)
+        if (doc && Array.isArray(doc["authorization_servers"]) && doc["authorization_servers"].length > 0) {
+          prm = doc
+        }
+      }
+    } catch {
+      // Best-effort probe; fall through to Authorization Server discovery on resource origin.
+    }
+  }
+
+  const prmServers = Array.isArray(prm?.["authorization_servers"])
+    ? (prm["authorization_servers"] as ReadonlyArray<unknown>).filter(
+        (v): v is string => typeof v === "string" && parseSafeMcpUpstreamUrl(v) !== null
+      )
+    : []
+  const prmScopes = Array.isArray(prm?.["scopes_supported"])
+    ? (prm["scopes_supported"] as ReadonlyArray<unknown>).filter(
+        (v): v is string => typeof v === "string" && v.trim().length > 0
+      )
+    : []
+  const prmResource =
+    typeof prm?.["resource"] === "string" && parseSafeMcpUpstreamUrl(prm["resource"])
+      ? prm["resource"].trim().replace(/\/+$/, "")
+      : canonicalResourceUri
+
+  const asOriginCandidate = prmServers[0] ?? resourceOrigin
+  const parsedAsBase = parseSafeMcpUpstreamUrl(asOriginCandidate)
+  if (!parsedAsBase) {
+    throw new Error("Discovered OAuth authorization server URL is invalid.")
+  }
+
+  // 2. Discover RFC 8414 / OIDC Authorization Server Metadata
+  const asPath = parsedAsBase.pathname.replace(/\/+$/, "")
+  const asCandidates: Array<string> = []
+  if (asPath && asPath !== "/") {
+    asCandidates.push(`${parsedAsBase.origin}/.well-known/oauth-authorization-server${asPath}`)
+    asCandidates.push(`${parsedAsBase.origin}/.well-known/openid-configuration${asPath}`)
+    asCandidates.push(`${parsedAsBase.origin}${asPath}/.well-known/openid-configuration`)
+  }
+  asCandidates.push(`${parsedAsBase.origin}/.well-known/oauth-authorization-server`)
+  asCandidates.push(`${parsedAsBase.origin}/.well-known/openid-configuration`)
+
+  let asMeta: Record<string, unknown> | null = null
+  for (const candidate of asCandidates) {
+    const doc = await fetchSafeJson(candidate, doFetch)
+    if (
+      doc &&
+      typeof doc["authorization_endpoint"] === "string" &&
+      typeof doc["token_endpoint"] === "string"
+    ) {
+      asMeta = doc
+      break
+    }
+  }
+
+  const authorizationEndpoint =
+    (typeof asMeta?.["authorization_endpoint"] === "string"
+      ? asMeta["authorization_endpoint"].trim()
+      : undefined) || opts.existingOAuth?.authorizationEndpoint?.trim()
+  const tokenEndpoint =
+    (typeof asMeta?.["token_endpoint"] === "string" ? asMeta["token_endpoint"].trim() : undefined) ||
+    opts.existingOAuth?.tokenEndpoint?.trim()
+
+  if (
+    !authorizationEndpoint ||
+    !parseSafeMcpUpstreamUrl(authorizationEndpoint) ||
+    !tokenEndpoint ||
+    !parseSafeMcpUpstreamUrl(tokenEndpoint)
+  ) {
+    throw new Error(
+      `Could not discover HTTPS OAuth endpoints for ${parsedResource.hostname}. Paste a personal access token instead.`
+    )
+  }
+
+  const issuer =
+    (typeof asMeta?.["issuer"] === "string" && asMeta["issuer"].trim()) ||
+    opts.existingOAuth?.issuer?.trim() ||
+    parsedAsBase.origin
+  const registrationEndpoint =
+    typeof asMeta?.["registration_endpoint"] === "string" &&
+    parseSafeMcpUpstreamUrl(asMeta["registration_endpoint"].trim())
+      ? asMeta["registration_endpoint"].trim()
+      : undefined
+
+  // 3. Resolve client_id (explicit -> cached for same redirectUri -> RFC 7591 DCR)
+  const explicitClient = opts.clientId?.trim()
+  const cachedClient =
+    opts.existingOAuth?.clientId?.trim() &&
+    opts.existingOAuth.clientId.trim() !== DEFAULT_MCP_OAUTH_CLIENT_ID &&
+    opts.existingOAuth.redirectUri === opts.redirectUri
+      ? opts.existingOAuth.clientId.trim()
+      : undefined
+
+  let clientId = explicitClient && explicitClient !== DEFAULT_MCP_OAUTH_CLIENT_ID
+    ? explicitClient
+    : cachedClient
+  let clientSecret: string | undefined
+
+  if (!clientId) {
+    if (!registrationEndpoint) {
+      throw new Error(
+        `${parsedResource.hostname} does not support automatic OAuth registration. Connect it in Connected Accounts or paste a personal access token.`
+      )
+    }
+
+    const parsedRedir = new URL(opts.redirectUri)
+    const appType =
+      parsedRedir.protocol === "http:" && isLoopbackHostname(parsedRedir.hostname)
+        ? "native"
+        : "web"
+    const supportedAuthMethods = Array.isArray(asMeta?.["token_endpoint_auth_methods_supported"])
+      ? (asMeta["token_endpoint_auth_methods_supported"] as ReadonlyArray<unknown>).filter(
+          (v): v is string => typeof v === "string"
+        )
+      : []
+
+    const authMethodsToTry: Array<"none" | "client_secret_post"> =
+      supportedAuthMethods.length > 0 &&
+      !supportedAuthMethods.includes("none") &&
+      supportedAuthMethods.includes("client_secret_post")
+        ? ["client_secret_post"]
+        : ["none", "client_secret_post"]
+
+    let lastDcrError = "Dynamic client registration failed."
+    for (const authMethod of authMethodsToTry) {
+      const regResp = await doFetch(registrationEndpoint, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          client_name: opts.clientName?.trim() || "OpenAgents Desktop",
+          redirect_uris: [opts.redirectUri],
+          grant_types: ["authorization_code", "refresh_token"],
+          response_types: ["code"],
+          token_endpoint_auth_method: authMethod,
+          application_type: appType
+        }),
+        redirect: "manual",
+        signal: AbortSignal.timeout(12_000)
+      })
+      const raw = new Uint8Array(await regResp.arrayBuffer())
+      if (raw.byteLength > MAX_OAUTH_TOKEN_RESPONSE_BYTES) {
+        lastDcrError = "OAuth client registration response exceeded size limit."
+        continue
+      }
+      let regBody: Record<string, unknown> | null = null
+      try {
+        const parsed = JSON.parse(Buffer.from(raw).toString("utf8")) as unknown
+        if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+          regBody = parsed as Record<string, unknown>
+        }
+      } catch {
+        regBody = null
+      }
+      if (regResp.ok && regBody && typeof regBody["client_id"] === "string" && regBody["client_id"].trim()) {
+        clientId = regBody["client_id"].trim()
+        if (typeof regBody["client_secret"] === "string" && regBody["client_secret"].trim().length > 0) {
+          clientSecret = regBody["client_secret"].trim()
+        }
+        break
+      }
+      const errDesc =
+        typeof regBody?.["error_description"] === "string"
+          ? regBody["error_description"].trim()
+          : typeof regBody?.["error"] === "string"
+            ? regBody["error"].trim()
+            : `HTTP ${regResp.status}`
+      lastDcrError = `OAuth client registration with ${parsedResource.hostname} failed (${errDesc}).`
+      if (regResp.status !== 400) break
+    }
+
+    if (!clientId) {
+      throw new Error(lastDcrError)
+    }
+  }
+
+  const asScopes = Array.isArray(asMeta?.["scopes_supported"])
+    ? (asMeta["scopes_supported"] as ReadonlyArray<unknown>).filter(
+        (v): v is string => typeof v === "string" && v.trim().length > 0
+      )
+    : []
+  const scopes =
+    opts.scopes && opts.scopes.length > 0
+      ? opts.scopes
+      : opts.existingOAuth?.scopes && opts.existingOAuth.scopes.length > 0
+        ? opts.existingOAuth.scopes
+        : challengeScopes.length > 0
+          ? challengeScopes
+          : prmScopes.length > 0
+            ? prmScopes
+            : asScopes
+
+  return {
+    issuer,
+    authorizationEndpoint,
+    tokenEndpoint,
+    ...(registrationEndpoint ? { registrationEndpoint } : {}),
+    clientId,
+    ...(clientSecret ? { clientSecret } : {}),
+    scopes,
+    resourceUri: prmResource,
+    redirectUri: opts.redirectUri
+  }
 }
