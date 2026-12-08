@@ -84,6 +84,7 @@ import {
 } from "./hosted/HostedSeams.ts"
 import { HybridOffloadRouter } from "./HybridOffloadRouter.ts"
 import { AttentionRoutingService } from "./AttentionRoutingService.ts"
+import { ImplicitFeedbackHarvesterService } from "./ImplicitFeedbackHarvester.ts"
 import { InteractionService } from "./InteractionService.ts"
 import { PlatformV1CoreService } from "./PlatformV1CoreService.ts"
 import { PlatformV1ManagedService } from "./PlatformV1ManagedService.ts"
@@ -459,11 +460,15 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const SubstrateSchedulerDaemonFiberLive = SubstrateSchedulerDaemon.daemonFiberLayer.pipe(
     Layer.provide(SubstrateSchedulerDaemonLive)
   )
+  const AttentionRoutingServiceLive = AttentionRoutingService.layerFromEnv.pipe(
+    Layer.provideMerge(InteractionServiceLive)
+  )
 
   const ControlPlaneServices = Layer.mergeAll(
     ProjectCoordinator.layer.pipe(Layer.provideMerge(AutonomousControlPlane)),
     InteractionServiceLive,
-    AttentionRoutingService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
+    AttentionRoutingServiceLive,
+    ImplicitFeedbackHarvesterService.Live.pipe(Layer.provideMerge(AttentionRoutingServiceLive)),
     ProContextServiceLive,
     ProGovernanceServiceLive,
     ProWorkAndSurfaceServiceLive,

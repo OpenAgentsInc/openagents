@@ -16,6 +16,10 @@ export const MEMORY_MAX_TEXT_LEN = 16_000
 export const MEMORY_MAX_SOURCE_REF_LEN = 512
 export const MEMORY_DEFAULT_SEARCH_LIMIT = 50
 export const MEMORY_MAX_SEARCH_LIMIT = 200
+export const MEMORY_PREDICATE_CONFIDENCE_THRESHOLD = 0.7
+export const MEMORY_MAX_PREDICATE_ITEMS = 32
+export const MEMORY_MAX_PREDICATE_TOKEN_LEN = 128
+export const MEMORY_MAX_INFERRED_WHY_LEN = 512
 
 // ---- Pure Synchronous FIPS 180-4 SHA-256 ----
 
@@ -173,6 +177,49 @@ export const MemoryScopeTargetSchema = Schema.Struct({
 })
 export type MemoryScopeTarget = typeof MemoryScopeTargetSchema.Type
 
+export const MemoryGeneralizationScope = Schema.Literals([
+  "narrow_instance",
+  "predicate_scoped",
+  "role_wide",
+  "team_wide"
+])
+export type MemoryGeneralizationScope = typeof MemoryGeneralizationScope.Type
+export const MemoryGeneralizationScopeSchema = MemoryGeneralizationScope
+
+export const MemoryFeedbackKind = Schema.Literals([
+  "explicit_correction",
+  "implicit_draft_diff",
+  "implicit_action_rejection",
+  "implicit_human_takeover",
+  "implicit_ambient_silence"
+])
+export type MemoryFeedbackKind = typeof MemoryFeedbackKind.Type
+export const MemoryFeedbackKindSchema = MemoryFeedbackKind
+
+export const MemoryApplicabilityPredicate = Schema.Struct({
+  audiences: Schema.Array(Schema.String),
+  surfaces: Schema.Array(Schema.String),
+  taskKinds: Schema.Array(Schema.String),
+  channelIds: Schema.Array(Schema.String),
+  inferredWhy: Schema.String,
+  generalizationScope: MemoryGeneralizationScope,
+  confidence: Schema.Number,
+  evidenceEventIds: Schema.Array(Schema.String),
+  feedbackKind: MemoryFeedbackKind
+})
+export type MemoryApplicabilityPredicate = typeof MemoryApplicabilityPredicate.Type
+export const MemoryApplicabilityPredicateSchema = MemoryApplicabilityPredicate
+
+export const MemoryTurnContextDescriptor = Schema.Struct({
+  audienceTags: Schema.Array(Schema.String),
+  surface: Schema.optional(Schema.String),
+  taskKind: Schema.optional(Schema.String),
+  channelId: Schema.optional(Schema.String),
+  operatorId: Schema.optional(Schema.String)
+})
+export type MemoryTurnContextDescriptor = typeof MemoryTurnContextDescriptor.Type
+export const MemoryTurnContextDescriptorSchema = MemoryTurnContextDescriptor
+
 export const MemoryEventRecordSchema = Schema.Struct({
   accountId: Schema.String,
   sequence: Schema.Number,
@@ -188,6 +235,7 @@ export const MemoryEventRecordSchema = Schema.Struct({
   sourceConversationId: Schema.optional(Schema.String),
   sourceTurnId: Schema.optional(Schema.String),
   citationRef: Schema.optional(Schema.String),
+  predicate: Schema.optional(MemoryApplicabilityPredicate),
   validFromMs: Schema.Number,
   validUntilMs: Schema.Number,
   contentDigest: Schema.String,
@@ -209,11 +257,13 @@ export const MemoryFactRecordSchema = Schema.Struct({
   reason: MemoryReasonSchema,
   eventSeq: Schema.Number,
   supersededBySeq: Schema.optional(Schema.Number),
+  supersededByMemoryId: Schema.optional(Schema.String),
   sourceKind: MemorySourceKindSchema,
   sourceRef: Schema.String,
   sourceConversationId: Schema.optional(Schema.String),
   sourceTurnId: Schema.optional(Schema.String),
   citationRef: Schema.optional(Schema.String),
+  predicate: Schema.optional(MemoryApplicabilityPredicate),
   validFromMs: Schema.Number,
   validUntilMs: Schema.Number,
   createdMs: Schema.Number,
@@ -303,6 +353,7 @@ export const RememberMemoryFactRequest = Schema.Struct({
   sourceConversationId: Schema.optional(Schema.String),
   sourceTurnId: Schema.optional(Schema.String),
   citationRef: Schema.optional(Schema.String),
+  predicate: Schema.optional(MemoryApplicabilityPredicate),
   validFromMs: Schema.optional(Schema.Number),
   validUntilMs: Schema.optional(Schema.Number),
   ttlMs: Schema.optional(Schema.Number),
@@ -321,6 +372,7 @@ export const ReviseMemoryFactRequest = Schema.Struct({
   sourceConversationId: Schema.optional(Schema.String),
   sourceTurnId: Schema.optional(Schema.String),
   citationRef: Schema.optional(Schema.String),
+  predicate: Schema.optional(MemoryApplicabilityPredicate),
   validFromMs: Schema.optional(Schema.Number),
   validUntilMs: Schema.optional(Schema.Number),
   ttlMs: Schema.optional(Schema.Number),
@@ -430,13 +482,32 @@ export const scanMemoryWriteForSecrets = (fields: {
   readonly text?: string | undefined
   readonly sourceRef?: string | undefined
   readonly citationRef?: string | undefined
+  readonly predicate?: MemoryApplicabilityPredicate | undefined
 }): MemoryWriteSecretCheck => {
-  const checks: ReadonlyArray<readonly [string, string | undefined]> = [
+  const checks: Array<readonly [string, string | undefined]> = [
     ["key", fields.key],
     ["text", fields.text],
     ["sourceRef", fields.sourceRef],
     ["citationRef", fields.citationRef]
   ]
+  if (fields.predicate !== undefined) {
+    checks.push(["predicate.inferredWhy", fields.predicate.inferredWhy])
+    for (const v of fields.predicate.audiences) {
+      checks.push(["predicate.audiences", v])
+    }
+    for (const v of fields.predicate.surfaces) {
+      checks.push(["predicate.surfaces", v])
+    }
+    for (const v of fields.predicate.taskKinds) {
+      checks.push(["predicate.taskKinds", v])
+    }
+    for (const v of fields.predicate.channelIds) {
+      checks.push(["predicate.channelIds", v])
+    }
+    for (const v of fields.predicate.evidenceEventIds) {
+      checks.push(["predicate.evidenceEventIds", v])
+    }
+  }
   for (const [field, value] of checks) {
     if (value === undefined || value.length === 0) continue
     const scanned = scanMemorySecret(value)
@@ -450,6 +521,260 @@ export const scanMemoryWriteForSecrets = (fields: {
     }
   }
   return { ok: true }
+}
+
+// ---- Predicate-Scoped Applicability Helpers (Phase O3) ----
+
+const normalizePredicateAxisValues = (
+  values: ReadonlyArray<string>
+): ReadonlyArray<string> => {
+  const seen = new Set<string>()
+  const out: Array<string> = []
+  for (const raw of values) {
+    const trimmed = raw.trim()
+    if (trimmed.length === 0) continue
+    const lowered = trimmed.toLowerCase()
+    if (!seen.has(lowered)) {
+      seen.add(lowered)
+      out.push(trimmed)
+    }
+  }
+  return out
+}
+
+const isAxisWildcard = (values: ReadonlyArray<string>): boolean => {
+  if (values.length === 0) return true
+  return values.some((v) => v.trim() === "*")
+}
+
+const hasAnyConcretePredicateAxis = (
+  predicate: Pick<
+    MemoryApplicabilityPredicate,
+    "audiences" | "surfaces" | "taskKinds" | "channelIds"
+  >
+): boolean =>
+  !isAxisWildcard(predicate.audiences) ||
+  !isAxisWildcard(predicate.surfaces) ||
+  !isAxisWildcard(predicate.taskKinds) ||
+  !isAxisWildcard(predicate.channelIds)
+
+/**
+ * Clamps confidence into `[0, 1]` and fails closed against over-generalization:
+ * whenever `confidence < 0.70`, `generalizationScope` is NEVER allowed to be
+ * `team_wide` or `role_wide`, falling back to `predicate_scoped` (when concrete
+ * axes exist) or `narrow_instance` (when no specific axis is bound).
+ */
+export const clampConfidenceGeneralizationScope = (
+  predicate: MemoryApplicabilityPredicate
+): MemoryApplicabilityPredicate => {
+  const rawConfidence = Number.isFinite(predicate.confidence)
+    ? predicate.confidence
+    : 0
+  const confidence = Math.max(0, Math.min(1, Math.round(rawConfidence * 10_000) / 10_000))
+  const audiences = normalizePredicateAxisValues(predicate.audiences)
+  const surfaces = normalizePredicateAxisValues(predicate.surfaces)
+  const taskKinds = normalizePredicateAxisValues(predicate.taskKinds)
+  const channelIds = normalizePredicateAxisValues(predicate.channelIds)
+  const evidenceEventIds = normalizePredicateAxisValues(predicate.evidenceEventIds)
+  const inferredWhy = predicate.inferredWhy.trim()
+
+  const normalizedAxes = { audiences, surfaces, taskKinds, channelIds }
+  let generalizationScope: MemoryGeneralizationScope = predicate.generalizationScope
+  if (confidence < MEMORY_PREDICATE_CONFIDENCE_THRESHOLD) {
+    if (generalizationScope === "narrow_instance") {
+      generalizationScope = "narrow_instance"
+    } else if (hasAnyConcretePredicateAxis(normalizedAxes)) {
+      generalizationScope = "predicate_scoped"
+    } else {
+      generalizationScope = "narrow_instance"
+    }
+  }
+
+  return {
+    audiences,
+    surfaces,
+    taskKinds,
+    channelIds,
+    inferredWhy,
+    generalizationScope,
+    confidence,
+    evidenceEventIds,
+    feedbackKind: predicate.feedbackKind
+  }
+}
+
+export const validateMemoryPredicate = (
+  rawPredicate: MemoryApplicabilityPredicate
+):
+  | { readonly ok: true; readonly predicate: MemoryApplicabilityPredicate }
+  | { readonly ok: false; readonly reason: string } => {
+  const predicate = clampConfidenceGeneralizationScope(rawPredicate)
+  if (predicate.inferredWhy.length > MEMORY_MAX_INFERRED_WHY_LEN) {
+    return {
+      ok: false,
+      reason: `Memory predicate inferredWhy must be at most ${MEMORY_MAX_INFERRED_WHY_LEN} characters.`
+    }
+  }
+  if (predicate.inferredWhy.includes("\0")) {
+    return {
+      ok: false,
+      reason: "Memory predicate inferredWhy must not contain NUL bytes."
+    }
+  }
+  const arrays: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+    ["audiences", predicate.audiences],
+    ["surfaces", predicate.surfaces],
+    ["taskKinds", predicate.taskKinds],
+    ["channelIds", predicate.channelIds],
+    ["evidenceEventIds", predicate.evidenceEventIds]
+  ]
+  for (const [name, list] of arrays) {
+    if (list.length > MEMORY_MAX_PREDICATE_ITEMS) {
+      return {
+        ok: false,
+        reason: `Memory predicate ${name} may contain at most ${MEMORY_MAX_PREDICATE_ITEMS} entries.`
+      }
+    }
+    for (const item of list) {
+      if (item.length > MEMORY_MAX_PREDICATE_TOKEN_LEN || /[\0\r\n]/.test(item)) {
+        return {
+          ok: false,
+          reason: `Memory predicate ${name} contains an invalid token.`
+        }
+      }
+    }
+  }
+  return { ok: true, predicate }
+}
+
+const matchesPredicateAxis = (
+  required: ReadonlyArray<string>,
+  actualValues: ReadonlyArray<string>
+): boolean => {
+  const normRequired = required
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => v.length > 0)
+  if (normRequired.length === 0 || normRequired.includes("*")) {
+    return true
+  }
+  const normActual = actualValues
+    .map((v) => v.trim().toLowerCase())
+    .filter((v) => v.length > 0)
+  if (normActual.length === 0) {
+    return false
+  }
+  return normRequired.some((req) => normActual.includes(req))
+}
+
+/**
+ * Pure deterministic predicate-gated applicability match.
+ * - Unscoped facts (`predicate === undefined`) always match for 100% backward compatibility.
+ * - Every non-wildcard axis (`audiences`, `surfaces`, `taskKinds`, `channelIds`) must match
+ *   the active `turnContext` (logical AND across axes; logical OR within an axis).
+ * - Fails closed when a non-wildcard axis is specified and `turnContext` lacks that axis.
+ */
+export const matchesMemoryApplicabilityPredicate = (
+  predicate: MemoryApplicabilityPredicate | undefined,
+  turnContext: MemoryTurnContextDescriptor | undefined
+): boolean => {
+  if (predicate === undefined) return true
+  const clamped = clampConfidenceGeneralizationScope(predicate)
+  if (
+    clamped.generalizationScope === "narrow_instance" &&
+    !hasAnyConcretePredicateAxis(clamped)
+  ) {
+    return false
+  }
+  const actualAudiences = turnContext?.audienceTags ?? []
+  const actualSurfaces =
+    turnContext?.surface !== undefined && turnContext.surface.trim().length > 0
+      ? [turnContext.surface]
+      : []
+  const actualTaskKinds =
+    turnContext?.taskKind !== undefined && turnContext.taskKind.trim().length > 0
+      ? [turnContext.taskKind]
+      : []
+  const actualChannelIds =
+    turnContext?.channelId !== undefined && turnContext.channelId.trim().length > 0
+      ? [turnContext.channelId]
+      : []
+
+  return (
+    matchesPredicateAxis(clamped.audiences, actualAudiences) &&
+    matchesPredicateAxis(clamped.surfaces, actualSurfaces) &&
+    matchesPredicateAxis(clamped.taskKinds, actualTaskKinds) &&
+    matchesPredicateAxis(clamped.channelIds, actualChannelIds)
+  )
+}
+
+/**
+ * Deterministically filters out facts whose applicability predicate does not
+ * match the active turn context — designed to run strictly BEFORE BM25 or
+ * vector similarity ranking.
+ */
+export const filterMemoryFactsByPredicate = <
+  T extends { readonly predicate?: MemoryApplicabilityPredicate | undefined }
+>(
+  facts: ReadonlyArray<T>,
+  turnContext: MemoryTurnContextDescriptor | undefined
+): ReadonlyArray<T> =>
+  facts.filter((fact) => matchesMemoryApplicabilityPredicate(fact.predicate, turnContext))
+
+const formatAxisBadgeToken = (raw: string): string => {
+  const trimmed = raw.trim()
+  if (trimmed === "*" || trimmed.length === 0) return ""
+  const withoutPrefix = trimmed.includes(":")
+    ? trimmed.slice(trimmed.indexOf(":") + 1)
+    : trimmed
+  const lower = withoutPrefix.toLowerCase()
+  const known: Record<string, string> = {
+    ceo: "CEO",
+    cto: "CTO",
+    cfo: "CFO",
+    vp: "VP",
+    email_outbound: "Outbound Email",
+    email_inbound: "Inbound Email",
+    slack_public: "Slack Public",
+    slack_dm: "Slack DM",
+    slack_action_card: "Action Card",
+    pr_comment: "PR Comment",
+    status_update: "Status Update",
+    rfc_review: "RFC Review",
+    incident_triage: "Incident Triage"
+  }
+  if (known[lower] !== undefined) return known[lower]!
+  return withoutPrefix
+    .split(/[_-]+/)
+    .filter((p) => p.length > 0)
+    .map((p) => p.slice(0, 1).toUpperCase() + p.slice(1))
+    .join(" ")
+}
+
+/**
+ * Formats a `MemoryApplicabilityPredicate` into concise display badges
+ * (e.g. `["CEO", "Outbound Email", "Status Update"]`).
+ */
+export const formatPredicateScopeBadges = (
+  predicate: MemoryApplicabilityPredicate
+): ReadonlyArray<string> => {
+  const rawTokens = [
+    ...predicate.audiences,
+    ...predicate.surfaces,
+    ...predicate.taskKinds,
+    ...predicate.channelIds.map((ch) => (ch.startsWith("#") ? ch : `#${ch}`))
+  ]
+  const seen = new Set<string>()
+  const badges: Array<string> = []
+  for (const token of rawTokens) {
+    const label = formatAxisBadgeToken(token)
+    if (label.length === 0) continue
+    const key = label.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      badges.push(label)
+    }
+  }
+  return badges
 }
 
 // ---- Validation Helpers ----
@@ -655,19 +980,42 @@ export interface MemoryChainEventLike extends MemoryEventDigestInput {
   readonly text: string
   readonly redacted: boolean
   readonly digest: string
+  readonly predicate?: MemoryApplicabilityPredicate | undefined
+}
+
+export const computeMemoryPredicateDigest = (
+  predicate: MemoryApplicabilityPredicate
+): string => {
+  const canonical = clampConfidenceGeneralizationScope(predicate)
+  const payload = [
+    "oa-mem-pred-v1",
+    canonical.audiences.join(","),
+    canonical.surfaces.join(","),
+    canonical.taskKinds.join(","),
+    canonical.channelIds.join(","),
+    canonical.inferredWhy,
+    canonical.generalizationScope,
+    String(canonical.confidence),
+    canonical.evidenceEventIds.join(","),
+    canonical.feedbackKind
+  ].join("\0")
+  return memorySha256Hex(payload)
 }
 
 export const computeMemoryContentDigest = (params: {
   readonly key: string
   readonly text: string
   readonly sourceRef: string
+  readonly predicate?: MemoryApplicabilityPredicate | undefined
 }): string => {
   const keyBytes = utf8ByteLength(params.key)
   const textBytes = utf8ByteLength(params.text)
   const refBytes = utf8ByteLength(params.sourceRef)
-  return memorySha256Hex(
-    `oa-mem-content-v1\0${keyBytes}:${textBytes}:${refBytes}\0${params.key}\0${params.text}\0${params.sourceRef}`
-  )
+  const base = `oa-mem-content-v1\0${keyBytes}:${textBytes}:${refBytes}\0${params.key}\0${params.text}\0${params.sourceRef}`
+  if (params.predicate === undefined) {
+    return memorySha256Hex(base)
+  }
+  return memorySha256Hex(`${base}\0pred:${computeMemoryPredicateDigest(params.predicate)}`)
 }
 
 export const computeMemoryEventDigest = (
@@ -801,7 +1149,7 @@ export const verifyMemoryEventChain = (
     }
 
     if (forgottenLater) {
-      if (e.text !== "") {
+      if (e.text !== "" || e.predicate !== undefined) {
         return {
           ok: false,
           status: "exposed",
@@ -811,7 +1159,7 @@ export const verifyMemoryEventChain = (
           headDigest: previousDigest,
           scope,
           ownerKey,
-          reason: `Forgotten memory event at sequence ${i} still contains readable text.`
+          reason: `Forgotten memory event at sequence ${i} still contains readable text or predicate metadata.`
         }
       }
       redactedCount += 1
@@ -819,7 +1167,8 @@ export const verifyMemoryEventChain = (
       const expectedContent = computeMemoryContentDigest({
         key: e.key,
         text: e.text,
-        sourceRef: e.sourceRef
+        sourceRef: e.sourceRef,
+        ...(e.predicate !== undefined ? { predicate: e.predicate } : {})
       })
       if (e.contentDigest !== expectedContent) {
         return {

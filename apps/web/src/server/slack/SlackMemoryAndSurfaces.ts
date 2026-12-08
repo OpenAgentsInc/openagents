@@ -1,4 +1,11 @@
 import { createHash, randomUUID } from "node:crypto"
+import {
+  clampConfidenceGeneralizationScope,
+  matchesMemoryApplicabilityPredicate,
+  scanMemoryWriteForSecrets,
+  type MemoryApplicabilityPredicate,
+  type MemoryTurnContextDescriptor
+} from "@openagentsinc/shared/memory-ledger.ts"
 
 export const DEFAULT_MEMORY_COSINE_DISTANCE_MAX = 0.45
 export const DEFAULT_MEMORY_RERANK_SCORE_MIN = 0.55
@@ -14,6 +21,7 @@ export interface SlackScopedMemoryRecord {
   readonly text: string
   readonly learnedMode: "explicit" | "passive"
   readonly sourceConversationKey: string
+  readonly predicate?: MemoryApplicabilityPredicate | undefined
   readonly archived: boolean
   readonly archivedAtMs?: number | undefined
   readonly archivedReason?: string | undefined
@@ -237,6 +245,7 @@ export interface SlackMemoryLifecycleService {
     readonly text: string
     readonly learnedMode: "explicit" | "passive"
     readonly sourceConversationKey: string
+    readonly predicate?: MemoryApplicabilityPredicate | undefined
     readonly contradictAndRetireExistingSubject?: boolean | undefined
     readonly archiveReason?: string | undefined
     readonly embeddingModelId?: string | undefined
@@ -255,11 +264,33 @@ export interface SlackMemoryLifecycleService {
     readonly turnKind: "human_request" | "automation_request" | "parent_task" | "event" | "timer" | "child_result"
     readonly channelId?: string | undefined
     readonly actorAccountId?: string | undefined
+    readonly turnContext?: MemoryTurnContextDescriptor | undefined
     readonly alreadyRecalledIdsSinceCompaction?: ReadonlySet<string> | undefined
     readonly capturedInThisConversationSinceCompaction?: ReadonlySet<string> | undefined
     readonly activeEmbeddingModelId?: string | undefined
     readonly reranker?: ((query: string, candidateText: string) => Promise<number>) | undefined
   }) => Promise<ReadonlyArray<SlackScopedMemoryRecord>>
+  readonly searchScoped: (
+    query: string,
+    turnContext: MemoryTurnContextDescriptor,
+    opts: {
+      readonly teamId: string
+      readonly turnKind?:
+        | "human_request"
+        | "automation_request"
+        | "parent_task"
+        | "event"
+        | "timer"
+        | "child_result"
+        | undefined
+      readonly channelId?: string | undefined
+      readonly actorAccountId?: string | undefined
+      readonly alreadyRecalledIdsSinceCompaction?: ReadonlySet<string> | undefined
+      readonly capturedInThisConversationSinceCompaction?: ReadonlySet<string> | undefined
+      readonly activeEmbeddingModelId?: string | undefined
+      readonly reranker?: ((query: string, candidateText: string) => Promise<number>) | undefined
+    }
+  ) => Promise<ReadonlyArray<SlackScopedMemoryRecord>>
   readonly forgetMemory: (memoryId: string, reason?: string) => SlackScopedMemoryRecord | undefined
   readonly restoreArchivedMemory: (memoryId: string) => SlackScopedMemoryRecord | undefined
   readonly listMemories: (opts: {
@@ -317,6 +348,23 @@ export const makeSlackMemoryLifecycleService = (): SlackMemoryLifecycleService =
       }
     }
 
+    const clampedPredicate =
+      opts.predicate !== undefined
+        ? clampConfidenceGeneralizationScope(opts.predicate)
+        : undefined
+    const secretCheck = scanMemoryWriteForSecrets({
+      key: opts.subjectKey,
+      text: opts.text,
+      ...(clampedPredicate !== undefined ? { predicate: clampedPredicate } : {})
+    })
+    if (!secretCheck.ok) {
+      return {
+        allowed: false,
+        error: secretCheck.reason,
+        archivedRecords: []
+      }
+    }
+
     const now = Date.now()
     const normSubject = opts.subjectKey.trim().toLowerCase()
     const modelId = opts.embeddingModelId ?? "openai/text-embedding-3-small"
@@ -359,6 +407,7 @@ export const makeSlackMemoryLifecycleService = (): SlackMemoryLifecycleService =
       text: opts.text.trim(),
       learnedMode: opts.learnedMode,
       sourceConversationKey: opts.sourceConversationKey,
+      ...(clampedPredicate !== undefined ? { predicate: clampedPredicate } : {}),
       archived: false,
       createdAtMs: now,
       updatedAtMs: now
@@ -424,11 +473,22 @@ export const makeSlackMemoryLifecycleService = (): SlackMemoryLifecycleService =
       .filter((w) => w.length >= 2)
     const queryVec1024 = deterministicEmbedding(q, 1024)
 
-    // Step 1: ACL-Before-Rank + Compaction Deduplication
+    // Step 1: ACL-Before-Rank + Predicate Gate + Compaction Deduplication
+    const effectiveTurnContext: MemoryTurnContextDescriptor | undefined =
+      opts.turnContext ??
+      (opts.channelId !== undefined
+        ? { audienceTags: [], channelId: opts.channelId }
+        : undefined)
     const candidates: Array<{ rec: SlackScopedMemoryRecord; baseScore: number }> = []
     for (const m of memories.values()) {
       if (m.archived) continue
       if (!canAccessMemory(m, opts.teamId, opts.channelId, opts.actorAccountId)) continue
+      if (
+        m.predicate !== undefined &&
+        !matchesMemoryApplicabilityPredicate(m.predicate, effectiveTurnContext)
+      ) {
+        continue
+      }
       if (opts.alreadyRecalledIdsSinceCompaction?.has(m.memoryId)) continue
       if (opts.capturedInThisConversationSinceCompaction?.has(m.memoryId)) continue
 
@@ -475,6 +535,19 @@ export const makeSlackMemoryLifecycleService = (): SlackMemoryLifecycleService =
 
     return candidates.sort((a, b) => b.baseScore - a.baseScore).map((c) => c.rec)
   }
+
+  const searchScoped: SlackMemoryLifecycleService["searchScoped"] = (
+    query,
+    turnContext,
+    opts
+  ) =>
+    recallMemoriesForTurn({
+      ...opts,
+      query,
+      turnKind: opts.turnKind ?? "human_request",
+      channelId: opts.channelId ?? turnContext.channelId,
+      turnContext
+    })
 
   const forgetMemory: SlackMemoryLifecycleService["forgetMemory"] = (
     memoryId,
@@ -569,6 +642,7 @@ export const makeSlackMemoryLifecycleService = (): SlackMemoryLifecycleService =
   return {
     storeOrConsolidateMemory,
     recallMemoriesForTurn,
+    searchScoped,
     forgetMemory,
     restoreArchivedMemory,
     listMemories,

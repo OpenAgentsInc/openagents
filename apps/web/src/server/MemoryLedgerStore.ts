@@ -1,8 +1,9 @@
-import { Data, Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer } from "effect"
 import {
   computeMemoryContentDigest,
   computeMemoryEventDigest,
   deriveMemorySourceRef,
+  filterMemoryFactsByPredicate,
   groupMemoryConflicts,
   isFactActiveAt,
   makeMemoryFactId,
@@ -12,9 +13,9 @@ import {
   scanMemoryWriteForSecrets,
   validateMemoryKey,
   validateMemoryText,
-  validateMemoryValidityWindow,
   verifyMemoryEventChain,
   type ForgetMemoryFactRequest,
+  type MemoryApplicabilityPredicate,
   type MemoryChainVerification,
   type MemoryEventRecord,
   type MemoryFactRecord,
@@ -23,6 +24,7 @@ import {
   type MemoryScopeTarget,
   type MemorySearchResult,
   type MemorySourceKind,
+  type MemoryTurnContextDescriptor,
   type MemoryWriteReceipt,
   type RememberMemoryFactRequest,
   type ReviseMemoryFactRequest
@@ -31,139 +33,34 @@ import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
   type ConvexAdminClientConfig,
-  type ConvexAdminError,
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
+import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
+import { isVaultCryptoV2Envelope } from "./crypto/VaultCryptoV2.ts"
 import {
-  EncryptionKeyService,
-  type EncryptionKeyServiceApi
-} from "./crypto/EncryptionKeyService.ts"
-import {
-  isVaultCryptoV2Envelope,
-  type VaultCryptoError,
-  type VaultTenantScope
-} from "./crypto/VaultCryptoV2.ts"
+  decryptMemoryText,
+  encryptMemoryText,
+  makeMemoryEventRecordId,
+  mapConvexMemoryError,
+  MemoryLedgerStoreError,
+  pickOptionalProvenance,
+  resolveNowMs,
+  stripEventDoc,
+  stripFactDoc,
+  validateMemoryWriteInput,
+  type ConvexMemoryEventDoc,
+  type ConvexMemoryFactDoc,
+  type MemoryLedgerStoreOptions
+} from "./memoryLedgerHelpers.ts"
 
-export class MemoryLedgerStoreError extends Data.TaggedError("MemoryLedgerStoreError")<{
-  readonly status: number
-  readonly code: string
-  readonly message: string
-  readonly rule?: string | undefined
-  readonly field?: string | undefined
-  readonly cause?: unknown
-}> {
-  constructor(
-    message: string,
-    status = 500,
-    code = "memory_error",
-    opts?: { readonly rule?: string | undefined; readonly field?: string | undefined; readonly cause?: unknown }
-  ) {
-    super({
-      message,
-      status,
-      code,
-      ...(opts?.rule !== undefined ? { rule: opts.rule } : {}),
-      ...(opts?.field !== undefined ? { field: opts.field } : {}),
-      ...(opts?.cause !== undefined ? { cause: opts.cause } : {})
-    })
-  }
-}
-
-export interface MemoryLedgerStoreOptions {
-  readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
-  readonly encryptAtRest?: boolean | undefined
-}
-
-const mapMemoryCryptoError = (err: VaultCryptoError): MemoryLedgerStoreError =>
-  new MemoryLedgerStoreError(err.message, err.status, err.reason, { cause: err })
-
-const makeMemoryEventRecordId = (scope: MemoryScope, ownerKey: string, sequence: number): string =>
-  `ev_${scope}_${ownerKey}_${sequence}`
-
-const resolveMemoryTenant = (
-  accountId: string,
-  scope: MemoryScope,
-  ownerKey: string
-): { readonly tenantScope: VaultTenantScope; readonly tenantId: string; readonly teamId?: string | undefined } =>
-  scope === "team"
-    ? { tenantScope: "team", tenantId: ownerKey, teamId: ownerKey }
-    : { tenantScope: "account", tenantId: accountId }
-
-const encryptMemoryText = (
-  encryptionService: EncryptionKeyServiceApi | null | undefined,
-  encryptAtRest: boolean | undefined,
-  params: {
-    readonly accountId: string
-    readonly scope: MemoryScope
-    readonly ownerKey: string
-    readonly recordId: string
-    readonly plaintext: string
-    readonly subPurpose: string
-  }
-): Effect.Effect<{ readonly encrypted: boolean; readonly value: string }, MemoryLedgerStoreError> => {
-  if (!encryptionService || params.plaintext.length === 0) {
-    return Effect.succeed({ encrypted: false, value: params.plaintext })
-  }
-  const tenant = resolveMemoryTenant(params.accountId, params.scope, params.ownerKey)
-  return encryptionService
-    .encryptRecordString({
-      tableName: "memoryLedger",
-      tenantScope: tenant.tenantScope,
-      tenantId: tenant.tenantId,
-      recordId: params.recordId,
-      plaintext: params.plaintext,
-      subPurpose: params.subPurpose,
-      ...(tenant.teamId ? { teamId: tenant.teamId } : {}),
-      ...(encryptAtRest !== undefined ? { forceEncrypt: encryptAtRest } : {})
-    })
-    .pipe(
-      Effect.map((res) => ({ encrypted: res.encrypted, value: res.value })),
-      Effect.mapError(mapMemoryCryptoError)
-    )
-}
-
-const decryptMemoryText = (
-  encryptionService: EncryptionKeyServiceApi | null | undefined,
-  params: {
-    readonly accountId: string
-    readonly scope: MemoryScope
-    readonly ownerKey: string
-    readonly recordId: string
-    readonly stored: string
-    readonly subPurpose: string
-  }
-): Effect.Effect<string, MemoryLedgerStoreError> => {
-  if (!isVaultCryptoV2Envelope(params.stored)) {
-    return Effect.succeed(params.stored)
-  }
-  if (!encryptionService) {
-    return Effect.fail(
-      new MemoryLedgerStoreError(
-        "Encrypted memory ledger record requires EncryptionKeyService.",
-        503,
-        "kms_unconfigured"
-      )
-    )
-  }
-  const tenant = resolveMemoryTenant(params.accountId, params.scope, params.ownerKey)
-  return encryptionService
-    .decryptRecordString({
-      tableName: "memoryLedger",
-      tenantScope: tenant.tenantScope,
-      tenantId: tenant.tenantId,
-      recordId: params.recordId,
-      stored: params.stored,
-      subPurpose: params.subPurpose,
-      ...(tenant.teamId ? { teamId: tenant.teamId } : {})
-    })
-    .pipe(Effect.mapError(mapMemoryCryptoError))
-}
+export { MemoryLedgerStoreError, type MemoryLedgerStoreOptions }
 
 export interface SearchMemoryFactsInput {
   readonly scope?: MemoryScope | undefined
   readonly ownerKey?: string | undefined
   readonly scopes?: ReadonlyArray<MemoryScopeTarget> | undefined
   readonly query?: string | undefined
+  readonly turnContext?: MemoryTurnContextDescriptor | undefined
   readonly nowMs?: number | undefined
   readonly limit?: number | undefined
 }
@@ -191,6 +88,12 @@ export interface MemoryLedgerStoreApi {
     accountId: string,
     input?: SearchMemoryFactsInput
   ) => Effect.Effect<MemorySearchResult, MemoryLedgerStoreError>
+  readonly searchScoped: (
+    accountId: string,
+    query: string | undefined,
+    turnContext: MemoryTurnContextDescriptor,
+    options?: Omit<SearchMemoryFactsInput, "query" | "turnContext"> | undefined
+  ) => Effect.Effect<MemorySearchResult, MemoryLedgerStoreError>
   readonly verifyChain: (
     accountId: string,
     input: VerifyMemoryChainInput
@@ -203,208 +106,6 @@ export interface MemoryLedgerStoreApi {
     readonly facts: ReadonlyArray<MemoryFactRecord>
   }>
 }
-
-interface ValidatedMemoryWrite {
-  readonly key: string
-  readonly ownerKey: string
-  readonly text: string
-  readonly nowMs: number
-  readonly validFromMs: number
-  readonly validUntilMs: number
-  readonly sourceKind: MemorySourceKind
-  readonly sourceRef: string
-}
-
-const validateMemoryWriteInput = (
-  accountId: string,
-  input: RememberMemoryFactRequest | ReviseMemoryFactRequest
-): Effect.Effect<ValidatedMemoryWrite, MemoryLedgerStoreError> => {
-  const keyRes = validateMemoryKey(input.scope, input.key)
-  if (!keyRes.ok) return Effect.fail(new MemoryLedgerStoreError(keyRes.reason, 400, "invalid_key"))
-  const ownerRes = resolveMemoryOwnerKey(accountId, input.scope, input.ownerKey)
-  if (!ownerRes.ok) {
-    return Effect.fail(new MemoryLedgerStoreError(ownerRes.reason, 400, "invalid_owner_key"))
-  }
-  const textRes = validateMemoryText(input.text)
-  if (!textRes.ok) {
-    return Effect.fail(new MemoryLedgerStoreError(textRes.reason, 400, "invalid_text"))
-  }
-  const nowMs = resolveNowMs(input.nowMs)
-  const windowRes = validateMemoryValidityWindow({
-    validFromMs: input.validFromMs,
-    validUntilMs: input.validUntilMs,
-    ttlMs: input.ttlMs,
-    nowMs
-  })
-  if (!windowRes.ok) {
-    return Effect.fail(new MemoryLedgerStoreError(windowRes.reason, 400, "invalid_window"))
-  }
-  const sourceKind: MemorySourceKind = input.sourceKind ?? "event"
-  const sourceRes = deriveMemorySourceRef({
-    sourceKind,
-    sourceRef: input.sourceRef,
-    sourceConversationId: input.sourceConversationId,
-    sourceTurnId: input.sourceTurnId,
-    citationRef: input.citationRef
-  })
-  if (!sourceRes.ok) {
-    return Effect.fail(new MemoryLedgerStoreError(sourceRes.reason, 400, "invalid_source"))
-  }
-  const secretCheck = scanMemoryWriteForSecrets({
-    key: keyRes.key,
-    text: textRes.text,
-    sourceRef: sourceRes.sourceRef,
-    citationRef: input.citationRef
-  })
-  if (!secretCheck.ok) {
-    return Effect.fail(
-      new MemoryLedgerStoreError(secretCheck.reason, 400, "secret_detected", {
-        rule: secretCheck.rule,
-        field: secretCheck.field
-      })
-    )
-  }
-  return Effect.succeed({
-    key: keyRes.key,
-    ownerKey: ownerRes.ownerKey,
-    text: textRes.text,
-    nowMs,
-    validFromMs: windowRes.validFromMs,
-    validUntilMs: windowRes.validUntilMs,
-    sourceKind,
-    sourceRef: sourceRes.sourceRef
-  })
-}
-
-const resolveNowMs = (nowMs?: number | undefined): number =>
-  nowMs !== undefined && Number.isFinite(nowMs) && nowMs >= 0
-    ? Math.floor(nowMs)
-    : Date.now()
-
-const pickOptionalProvenance = (input: {
-  readonly sourceConversationId?: string | undefined
-  readonly sourceTurnId?: string | undefined
-  readonly citationRef?: string | undefined
-}): {
-  readonly sourceConversationId?: string
-  readonly sourceTurnId?: string
-  readonly citationRef?: string
-} => ({
-  ...(input.sourceConversationId !== undefined && input.sourceConversationId.trim().length > 0
-    ? { sourceConversationId: input.sourceConversationId.trim() }
-    : {}),
-  ...(input.sourceTurnId !== undefined && input.sourceTurnId.trim().length > 0
-    ? { sourceTurnId: input.sourceTurnId.trim() }
-    : {}),
-  ...(input.citationRef !== undefined && input.citationRef.trim().length > 0
-    ? { citationRef: input.citationRef.trim() }
-    : {})
-})
-
-const mapConvexMemoryError = (err: ConvexAdminError): MemoryLedgerStoreError => {
-  const data = err.errorData
-  if (data !== null && typeof data === "object") {
-    const rec = data as Record<string, unknown>
-    const tag = typeof rec["_tag"] === "string" ? rec["_tag"] : ""
-    const reason = typeof rec["reason"] === "string" ? rec["reason"] : err.message
-    if (tag === "MemorySecretDetectedError") {
-      const rule = typeof rec["rule"] === "string" ? rec["rule"] : undefined
-      const field = typeof rec["field"] === "string" ? rec["field"] : undefined
-      return new MemoryLedgerStoreError(reason, 400, "secret_detected", { rule, field })
-    }
-    if (tag === "InvalidMemoryInputError") {
-      const code = typeof rec["code"] === "string" ? rec["code"] : "invalid_input"
-      const status = code === "same" || code === "conflict_requires_resolve" ? 409 : 400
-      return new MemoryLedgerStoreError(reason, status, code)
-    }
-    if (tag === "MemoryFactNotFoundError") {
-      const key = typeof rec["key"] === "string" ? rec["key"] : ""
-      return new MemoryLedgerStoreError(
-        key.length > 0 ? `Live memory fact "${key}" not found.` : "Live memory fact not found.",
-        404,
-        "not_found"
-      )
-    }
-    if (tag === "MemoryIntegrityError") {
-      return new MemoryLedgerStoreError(reason, 409, "log_integrity")
-    }
-  }
-
-  const msg = err.message
-  if (msg.includes("MemorySecretDetectedError")) {
-    return new MemoryLedgerStoreError(msg, 400, "secret_detected")
-  }
-  if (msg.includes("MemoryFactNotFoundError")) {
-    return new MemoryLedgerStoreError(msg, 404, "not_found")
-  }
-  if (msg.includes("MemoryIntegrityError")) {
-    return new MemoryLedgerStoreError(msg, 409, "log_integrity")
-  }
-  if (msg.includes("InvalidMemoryInputError")) {
-    return new MemoryLedgerStoreError(msg, 400, "invalid_input")
-  }
-  return new MemoryLedgerStoreError(msg, err.status, "convex_error")
-}
-
-interface ConvexMemoryEventDoc extends MemoryEventRecord {
-  readonly _id?: string
-  readonly _creationTime?: number
-}
-
-interface ConvexMemoryFactDoc extends MemoryFactRecord {
-  readonly _id?: string
-  readonly _creationTime?: number
-}
-
-const stripEventDoc = (doc: ConvexMemoryEventDoc): MemoryEventRecord => ({
-  accountId: doc.accountId,
-  sequence: doc.sequence,
-  op: doc.op,
-  scope: doc.scope,
-  ownerKey: doc.ownerKey,
-  key: doc.key,
-  text: doc.text,
-  redacted: doc.redacted,
-  reason: doc.reason,
-  sourceKind: doc.sourceKind,
-  sourceRef: doc.sourceRef,
-  ...(doc.sourceConversationId !== undefined
-    ? { sourceConversationId: doc.sourceConversationId }
-    : {}),
-  ...(doc.sourceTurnId !== undefined ? { sourceTurnId: doc.sourceTurnId } : {}),
-  ...(doc.citationRef !== undefined ? { citationRef: doc.citationRef } : {}),
-  validFromMs: doc.validFromMs,
-  validUntilMs: doc.validUntilMs,
-  contentDigest: doc.contentDigest,
-  previousDigest: doc.previousDigest,
-  digest: doc.digest,
-  createdMs: doc.createdMs
-})
-
-const stripFactDoc = (doc: ConvexMemoryFactDoc): MemoryFactRecord => ({
-  factId: doc.factId,
-  accountId: doc.accountId,
-  scope: doc.scope,
-  ownerKey: doc.ownerKey,
-  key: doc.key,
-  version: doc.version,
-  text: doc.text,
-  state: doc.state,
-  reason: doc.reason,
-  eventSeq: doc.eventSeq,
-  ...(doc.supersededBySeq !== undefined ? { supersededBySeq: doc.supersededBySeq } : {}),
-  sourceKind: doc.sourceKind,
-  sourceRef: doc.sourceRef,
-  ...(doc.sourceConversationId !== undefined
-    ? { sourceConversationId: doc.sourceConversationId }
-    : {}),
-  ...(doc.sourceTurnId !== undefined ? { sourceTurnId: doc.sourceTurnId } : {}),
-  ...(doc.citationRef !== undefined ? { citationRef: doc.citationRef } : {}),
-  validFromMs: doc.validFromMs,
-  validUntilMs: doc.validUntilMs,
-  createdMs: doc.createdMs,
-  updatedMs: doc.updatedMs
-})
 
 interface MutableMemoryEvent {
   accountId: string
@@ -421,6 +122,7 @@ interface MutableMemoryEvent {
   sourceConversationId?: string | undefined
   sourceTurnId?: string | undefined
   citationRef?: string | undefined
+  predicate?: MemoryApplicabilityPredicate | undefined
   validFromMs: number
   validUntilMs: number
   contentDigest: string
@@ -441,11 +143,13 @@ interface MutableMemoryFact {
   reason: MemoryFactRecord["reason"]
   eventSeq: number
   supersededBySeq?: number | undefined
+  supersededByMemoryId?: string | undefined
   sourceKind: MemorySourceKind
   sourceRef: string
   sourceConversationId?: string | undefined
   sourceTurnId?: string | undefined
   citationRef?: string | undefined
+  predicate?: MemoryApplicabilityPredicate | undefined
   validFromMs: number
   validUntilMs: number
   createdMs: number
@@ -524,6 +228,57 @@ export class MemoryLedgerStore extends Context.Service<
       }).pipe(Effect.map((plainText) => ({ ...cloneFact(f), text: plainText })))
     }
 
+    const searchMemoryFactsImpl: MemoryLedgerStoreApi["searchFacts"] = (accountId, input) =>
+      Effect.gen(function*() {
+        const nowMs = resolveNowMs(input?.nowMs)
+        const accountFacts = getFacts(accountId)
+
+        let filtered: Array<MutableMemoryFact>
+        if (input?.scopes !== undefined && input.scopes.length > 0) {
+          const targetSet = new Set(
+            input.scopes
+              .map((s) => ({ scope: s.scope, ownerKey: s.ownerKey.trim() }))
+              .filter((s) => s.ownerKey.length > 0)
+              .map((s) => `${s.scope}\0${s.ownerKey}`)
+          )
+          filtered = accountFacts.filter(
+            (f) =>
+              (f.state === "current" || f.state === "conflict") &&
+              targetSet.has(`${f.scope}\0${f.ownerKey}`)
+          )
+        } else {
+          const cleanOwner = (input?.ownerKey ?? "").trim()
+          const effectiveOwner =
+            cleanOwner.length > 0
+              ? cleanOwner
+              : input?.scope === "user"
+                ? accountId
+                : ""
+          filtered = accountFacts.filter((f) => {
+            if (f.state !== "current" && f.state !== "conflict") return false
+            if (input?.scope !== undefined && f.scope !== input.scope) return false
+            if (effectiveOwner.length > 0 && f.ownerKey !== effectiveOwner) return false
+            return true
+          })
+        }
+
+        const decryptedFiltered = yield* Effect.forEach(filtered, (f) => decryptFact(accountId, f))
+        const activeFacts = decryptedFiltered.filter((f) => isFactActiveAt(f, nowMs))
+        const scopedActiveFacts =
+          input?.turnContext !== undefined
+            ? filterMemoryFactsByPredicate(activeFacts, input.turnContext)
+            : activeFacts
+        const { conflicts, conflictKeys } = groupMemoryConflicts(decryptedFiltered)
+        const ranked = rankMemoryFacts(scopedActiveFacts, input?.query, input?.limit)
+
+        return {
+          facts: ranked.map((r) => ({ fact: r.fact, score: r.score })),
+          conflicts: [...conflicts],
+          conflictKeys: [...conflictKeys],
+          totalActive: scopedActiveFacts.length
+        }
+      })
+
     return MemoryLedgerStore.of({
       mode: "memory",
 
@@ -583,7 +338,8 @@ export class MemoryLedgerStore extends Context.Service<
           const contentDigest = computeMemoryContentDigest({
             key: keyRes.key,
             text: textRes.text,
-            sourceRef: sourceRes.sourceRef
+            sourceRef: sourceRes.sourceRef,
+            ...(w.predicate !== undefined ? { predicate: w.predicate } : {})
           })
           const digest = computeMemoryEventDigest({
             accountId,
@@ -642,6 +398,7 @@ export class MemoryLedgerStore extends Context.Service<
             sourceKind,
             sourceRef: sourceRes.sourceRef,
             ...pickOptionalProvenance(input),
+            ...(w.predicate !== undefined ? { predicate: w.predicate } : {}),
             validFromMs: windowRes.validFromMs,
             validUntilMs: windowRes.validUntilMs,
             contentDigest,
@@ -675,6 +432,7 @@ export class MemoryLedgerStore extends Context.Service<
             sourceKind,
             sourceRef: sourceRes.sourceRef,
             ...pickOptionalProvenance(input),
+            ...(w.predicate !== undefined ? { predicate: w.predicate } : {}),
             validFromMs: windowRes.validFromMs,
             validUntilMs: windowRes.validUntilMs,
             createdMs: nowMs,
@@ -760,7 +518,10 @@ export class MemoryLedgerStore extends Context.Service<
             for (const lf of liveFacts) {
               if (lf.state === "current") {
                 const plain = yield* decryptFact(accountId, lf)
-                if (plain.text === textRes.text) {
+                const predicateChanged =
+                  (w.predicate !== undefined || plain.predicate !== undefined) &&
+                  JSON.stringify(w.predicate ?? null) !== JSON.stringify(plain.predicate ?? null)
+                if (plain.text === textRes.text && !predicateChanged) {
                   return yield* Effect.fail(
                     new MemoryLedgerStoreError(
                       "Revised text matches the current live memory fact.",
@@ -779,7 +540,8 @@ export class MemoryLedgerStore extends Context.Service<
           const contentDigest = computeMemoryContentDigest({
             key: keyRes.key,
             text: textRes.text,
-            sourceRef: sourceRes.sourceRef
+            sourceRef: sourceRes.sourceRef,
+            ...(w.predicate !== undefined ? { predicate: w.predicate } : {})
           })
           const digest = computeMemoryEventDigest({
             accountId,
@@ -838,6 +600,7 @@ export class MemoryLedgerStore extends Context.Service<
             sourceKind,
             sourceRef: sourceRes.sourceRef,
             ...pickOptionalProvenance(input),
+            ...(w.predicate !== undefined ? { predicate: w.predicate } : {}),
             validFromMs: windowRes.validFromMs,
             validUntilMs: windowRes.validUntilMs,
             contentDigest,
@@ -851,6 +614,7 @@ export class MemoryLedgerStore extends Context.Service<
           for (const lf of liveFacts) {
             lf.state = "superseded"
             lf.supersededBySeq = sequence
+            lf.supersededByMemoryId = factId
             lf.updatedMs = nowMs
             supersededFactIds.push(lf.factId)
           }
@@ -869,6 +633,7 @@ export class MemoryLedgerStore extends Context.Service<
             sourceKind,
             sourceRef: sourceRes.sourceRef,
             ...pickOptionalProvenance(input),
+            ...(w.predicate !== undefined ? { predicate: w.predicate } : {}),
             validFromMs: windowRes.validFromMs,
             validUntilMs: windowRes.validUntilMs,
             createdMs: nowMs,
@@ -1005,6 +770,7 @@ export class MemoryLedgerStore extends Context.Service<
           for (const prev of events) {
             if (prev.op !== "forget" && prev.key === keyRes.key) {
               prev.text = ""
+              prev.predicate = undefined
               prev.redacted = true
               redactedEventCount += 1
             }
@@ -1016,6 +782,7 @@ export class MemoryLedgerStore extends Context.Service<
               f.supersededBySeq = sequence
             }
             f.text = ""
+            f.predicate = undefined
             f.state = "forgotten"
             f.updatedMs = nowMs
           }
@@ -1046,52 +813,10 @@ export class MemoryLedgerStore extends Context.Service<
           }
         }),
 
-      searchFacts: (accountId, input) =>
-        Effect.gen(function*() {
-          const nowMs = resolveNowMs(input?.nowMs)
-          const accountFacts = getFacts(accountId)
+      searchFacts: searchMemoryFactsImpl,
 
-          let filtered: Array<MutableMemoryFact>
-          if (input?.scopes !== undefined && input.scopes.length > 0) {
-            const targetSet = new Set(
-              input.scopes
-                .map((s) => ({ scope: s.scope, ownerKey: s.ownerKey.trim() }))
-                .filter((s) => s.ownerKey.length > 0)
-                .map((s) => `${s.scope}\0${s.ownerKey}`)
-            )
-            filtered = accountFacts.filter(
-              (f) =>
-                (f.state === "current" || f.state === "conflict") &&
-                targetSet.has(`${f.scope}\0${f.ownerKey}`)
-            )
-          } else {
-            const cleanOwner = (input?.ownerKey ?? "").trim()
-            const effectiveOwner =
-              cleanOwner.length > 0
-                ? cleanOwner
-                : input?.scope === "user"
-                  ? accountId
-                  : ""
-            filtered = accountFacts.filter((f) => {
-              if (f.state !== "current" && f.state !== "conflict") return false
-              if (input?.scope !== undefined && f.scope !== input.scope) return false
-              if (effectiveOwner.length > 0 && f.ownerKey !== effectiveOwner) return false
-              return true
-            })
-          }
-
-          const decryptedFiltered = yield* Effect.forEach(filtered, (f) => decryptFact(accountId, f))
-          const activeFacts = decryptedFiltered.filter((f) => isFactActiveAt(f, nowMs))
-          const { conflicts, conflictKeys } = groupMemoryConflicts(decryptedFiltered)
-          const ranked = rankMemoryFacts(activeFacts, input?.query, input?.limit)
-
-          return {
-            facts: ranked.map((r) => ({ fact: r.fact, score: r.score })),
-            conflicts: [...conflicts],
-            conflictKeys: [...conflictKeys],
-            totalActive: activeFacts.length
-          }
-        }),
+      searchScoped: (accountId, query, turnContext, options) =>
+        searchMemoryFactsImpl(accountId, { ...options, query, turnContext }),
 
       verifyChain: (accountId, input) =>
         Effect.gen(function*() {
@@ -1236,9 +961,21 @@ export class MemoryLedgerStore extends Context.Service<
         readonly text: string
         readonly sourceRef?: string | undefined
         readonly citationRef?: string | undefined
+        readonly predicate?: MemoryApplicabilityPredicate | undefined
       }
     ): Effect.Effect<string, MemoryLedgerStoreError> =>
       Effect.gen(function*() {
+        if (input.predicate !== undefined) {
+          const predCheck = scanMemoryWriteForSecrets({ predicate: input.predicate })
+          if (!predCheck.ok) {
+            return yield* Effect.fail(
+              new MemoryLedgerStoreError(predCheck.reason, 400, "secret_detected", {
+                rule: predCheck.rule,
+                field: predCheck.field
+              })
+            )
+          }
+        }
         if (!encryptionService) return input.text
         const keyRes = validateMemoryKey(input.scope, input.key)
         const ownerRes = resolveMemoryOwnerKey(accountId, input.scope, input.ownerKey)
@@ -1250,7 +987,8 @@ export class MemoryLedgerStore extends Context.Service<
           key: keyRes.key,
           text: textRes.text,
           sourceRef: input.sourceRef,
-          citationRef: input.citationRef
+          citationRef: input.citationRef,
+          ...(input.predicate !== undefined ? { predicate: input.predicate } : {})
         })
         if (!secretCheck.ok) {
           return yield* Effect.fail(
@@ -1269,6 +1007,65 @@ export class MemoryLedgerStore extends Context.Service<
           subPurpose: "convex_text"
         })
         return enc.value
+      })
+
+    const searchConvexFactsImpl: MemoryLedgerStoreApi["searchFacts"] = (accountId, input) =>
+      Effect.gen(function*() {
+        const deferRankingLocally =
+          Boolean(encryptionService && input?.query && input.query.trim().length > 0) ||
+          input?.turnContext !== undefined
+        const res = yield* client
+          .query<ConvexSearchResultDoc>("memory:searchFactsInternal", {
+            accountId,
+            ...(input?.scope !== undefined ? { scope: input.scope } : {}),
+            ...(input?.ownerKey !== undefined ? { ownerKey: input.ownerKey } : {}),
+            ...(input?.scopes !== undefined ? { scopes: input.scopes } : {}),
+            ...(!deferRankingLocally && input?.query !== undefined ? { query: input.query } : {}),
+            ...(input?.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
+            ...(!deferRankingLocally && input?.limit !== undefined ? { limit: input.limit } : {})
+          })
+          .pipe(Effect.mapError(mapConvexMemoryError))
+
+        const decryptedFacts = yield* Effect.forEach(res.facts, (r) =>
+          decryptConvexFact(accountId, r.fact).pipe(Effect.map((fact) => ({ fact, score: r.score })))
+        )
+        const decryptedConflicts = yield* Effect.forEach(res.conflicts, (c) =>
+          Effect.forEach(c.versions, (v) =>
+            decryptMemoryText(encryptionService, {
+              accountId,
+              scope: c.scope,
+              ownerKey: c.ownerKey,
+              recordId: convexSlotRecordId(c.scope, c.ownerKey, c.key),
+              stored: v.text,
+              subPurpose: "convex_text"
+            }).pipe(Effect.map((plain) => ({ ...v, text: plain })))
+          ).pipe(Effect.map((versions) => ({ ...c, versions })))
+        )
+
+        if (deferRankingLocally) {
+          const candidateFacts =
+            input?.turnContext !== undefined
+              ? filterMemoryFactsByPredicate(
+                  decryptedFacts.map((r) => r.fact),
+                  input.turnContext
+                )
+              : decryptedFacts.map((r) => r.fact)
+          const reranked = rankMemoryFacts(candidateFacts, input?.query, input?.limit)
+          return {
+            facts: reranked.map((r) => ({ fact: r.fact, score: r.score })),
+            conflicts: decryptedConflicts,
+            conflictKeys: [...res.conflictKeys],
+            totalActive:
+              input?.turnContext !== undefined ? candidateFacts.length : res.totalActive
+          }
+        }
+
+        return {
+          facts: decryptedFacts,
+          conflicts: decryptedConflicts,
+          conflictKeys: [...res.conflictKeys],
+          totalActive: res.totalActive
+        }
       })
 
     return MemoryLedgerStore.of({
@@ -1379,58 +1176,10 @@ export class MemoryLedgerStore extends Context.Service<
             Effect.mapError(mapConvexMemoryError)
           ),
 
-      searchFacts: (accountId, input) =>
-        Effect.gen(function*() {
-          const deferRankingLocally = Boolean(encryptionService && input?.query && input.query.trim().length > 0)
-          const res = yield* client
-            .query<ConvexSearchResultDoc>("memory:searchFactsInternal", {
-              accountId,
-              ...(input?.scope !== undefined ? { scope: input.scope } : {}),
-              ...(input?.ownerKey !== undefined ? { ownerKey: input.ownerKey } : {}),
-              ...(input?.scopes !== undefined ? { scopes: input.scopes } : {}),
-              ...(!deferRankingLocally && input?.query !== undefined ? { query: input.query } : {}),
-              ...(input?.nowMs !== undefined ? { nowMs: input.nowMs } : {}),
-              ...(!deferRankingLocally && input?.limit !== undefined ? { limit: input.limit } : {})
-            })
-            .pipe(Effect.mapError(mapConvexMemoryError))
+      searchFacts: searchConvexFactsImpl,
 
-          const decryptedFacts = yield* Effect.forEach(res.facts, (r) =>
-            decryptConvexFact(accountId, r.fact).pipe(Effect.map((fact) => ({ fact, score: r.score })))
-          )
-          const decryptedConflicts = yield* Effect.forEach(res.conflicts, (c) =>
-            Effect.forEach(c.versions, (v) =>
-              decryptMemoryText(encryptionService, {
-                accountId,
-                scope: c.scope,
-                ownerKey: c.ownerKey,
-                recordId: convexSlotRecordId(c.scope, c.ownerKey, c.key),
-                stored: v.text,
-                subPurpose: "convex_text"
-              }).pipe(Effect.map((plain) => ({ ...v, text: plain })))
-            ).pipe(Effect.map((versions) => ({ ...c, versions })))
-          )
-
-          if (deferRankingLocally) {
-            const reranked = rankMemoryFacts(
-              decryptedFacts.map((r) => r.fact),
-              input?.query,
-              input?.limit
-            )
-            return {
-              facts: reranked.map((r) => ({ fact: r.fact, score: r.score })),
-              conflicts: decryptedConflicts,
-              conflictKeys: [...res.conflictKeys],
-              totalActive: res.totalActive
-            }
-          }
-
-          return {
-            facts: decryptedFacts,
-            conflicts: decryptedConflicts,
-            conflictKeys: [...res.conflictKeys],
-            totalActive: res.totalActive
-          }
-        }),
+      searchScoped: (accountId, query, turnContext, options) =>
+        searchConvexFactsImpl(accountId, { ...options, query, turnContext }),
 
       verifyChain: (accountId, input) =>
         client
