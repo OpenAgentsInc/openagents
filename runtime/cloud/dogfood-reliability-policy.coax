@@ -1,0 +1,156 @@
+// #authority Fleet, Pylon & Daily ATIF-v1.8 Reliability Triage Policy (#14531).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/dogfood-reliability-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/dogfood-reliability-policy.coax --changed origin/main
+#authority;
+
+NODE_HEALTHY :: 0;
+NODE_DEGRADED :: 1;
+NODE_QUARANTINE :: 2;
+NODE_ESCALATE_INCIDENT :: 3;
+
+INCIDENT_SUPPRESS :: 0;
+INCIDENT_ESCALATE :: 1;
+
+ATIF_BREACH_REWORK :: 1;
+ATIF_BREACH_TOOL_FAIL :: 2;
+ATIF_BREACH_EMPTY_REPLY :: 4;
+ATIF_BREACH_POLLING :: 8;
+ATIF_BREACH_COST :: 16;
+
+ATIF_VERDICT_PASS :: 0;
+ATIF_VERDICT_WARN :: 1;
+ATIF_VERDICT_REGRESSION_ALERT :: 2;
+
+reliability_classify_node :: (heartbeat_age_s: int, consecutive_failures: int, disk_free_mib: int, error_rate_bps: int) -> int #effects(all) {
+  if heartbeat_age_s >= 1800 || consecutive_failures >= 5 || disk_free_mib < 512 || error_rate_bps >= 2500 {
+    return NODE_ESCALATE_INCIDENT;
+  }
+  if heartbeat_age_s >= 900 || consecutive_failures >= 3 || disk_free_mib < 2048 || error_rate_bps >= 1000 {
+    return NODE_QUARANTINE;
+  }
+  if heartbeat_age_s >= 300 || consecutive_failures >= 1 || disk_free_mib < 4096 || error_rate_bps >= 250 {
+    return NODE_DEGRADED;
+  }
+  return NODE_HEALTHY;
+}
+
+reliability_incident_should_page :: (has_prior_incident: bool, last_incident_epoch_s: int, now_epoch_s: int, cooldown_seconds: int, severity_upgraded: bool) -> int #effects(all) {
+  if !has_prior_incident || severity_upgraded || cooldown_seconds <= 0 {
+    return INCIDENT_ESCALATE;
+  }
+  if now_epoch_s - last_incident_epoch_s >= cooldown_seconds {
+    return INCIDENT_ESCALATE;
+  }
+  return INCIDENT_SUPPRESS;
+}
+
+reliability_atif_breach_mask :: (
+  rework_rate_bps: int,
+  baseline_rework_bps: int,
+  tool_failure_rate_bps: int,
+  baseline_tool_failure_bps: int,
+  empty_reply_count: int,
+  polling_loop_count: int,
+  median_usd_micros: int,
+  baseline_usd_micros: int
+) -> int #effects(all) {
+  mask := 0;
+  if rework_rate_bps >= 2500 || (baseline_rework_bps > 0 && rework_rate_bps > baseline_rework_bps + 500) {
+    mask = mask | ATIF_BREACH_REWORK;
+  }
+  if tool_failure_rate_bps >= 1500 || (baseline_tool_failure_bps > 0 && tool_failure_rate_bps > baseline_tool_failure_bps + 400) {
+    mask = mask | ATIF_BREACH_TOOL_FAIL;
+  }
+  if empty_reply_count > 0 {
+    mask = mask | ATIF_BREACH_EMPTY_REPLY;
+  }
+  if polling_loop_count > 0 {
+    mask = mask | ATIF_BREACH_POLLING;
+  }
+  if baseline_usd_micros > 0 && median_usd_micros > baseline_usd_micros * 2 {
+    mask = mask | ATIF_BREACH_COST;
+  }
+  return mask;
+}
+
+reliability_atif_verdict :: (breach_mask: int) -> int #effects(all) {
+  if breach_mask == 0 {
+    return ATIF_VERDICT_PASS;
+  }
+  if (breach_mask & (ATIF_BREACH_EMPTY_REPLY | ATIF_BREACH_POLLING)) != 0 {
+    return ATIF_VERDICT_REGRESSION_ALERT;
+  }
+  if (breach_mask & ATIF_BREACH_REWORK) != 0 && (breach_mask & ATIF_BREACH_TOOL_FAIL) != 0 {
+    return ATIF_VERDICT_REGRESSION_ALERT;
+  }
+  return ATIF_VERDICT_WARN;
+}
+
+#test "Fleet & Pylon node heartbeat health classification boundaries" {
+  #assert reliability_classify_node(299, 0, 4096, 249) == NODE_HEALTHY;
+  #assert reliability_classify_node(0, 0, 10000, 0) == NODE_HEALTHY;
+
+  #assert reliability_classify_node(300, 0, 4096, 0) == NODE_DEGRADED;
+  #assert reliability_classify_node(899, 0, 4096, 0) == NODE_DEGRADED;
+  #assert reliability_classify_node(0, 1, 4096, 0) == NODE_DEGRADED;
+  #assert reliability_classify_node(0, 2, 4096, 0) == NODE_DEGRADED;
+  #assert reliability_classify_node(0, 0, 4095, 0) == NODE_DEGRADED;
+  #assert reliability_classify_node(0, 0, 2048, 0) == NODE_DEGRADED;
+  #assert reliability_classify_node(0, 0, 4096, 250) == NODE_DEGRADED;
+  #assert reliability_classify_node(0, 0, 4096, 999) == NODE_DEGRADED;
+
+  #assert reliability_classify_node(900, 0, 4096, 0) == NODE_QUARANTINE;
+  #assert reliability_classify_node(1799, 0, 4096, 0) == NODE_QUARANTINE;
+  #assert reliability_classify_node(0, 3, 4096, 0) == NODE_QUARANTINE;
+  #assert reliability_classify_node(0, 4, 4096, 0) == NODE_QUARANTINE;
+  #assert reliability_classify_node(0, 0, 2047, 0) == NODE_QUARANTINE;
+  #assert reliability_classify_node(0, 0, 512, 0) == NODE_QUARANTINE;
+  #assert reliability_classify_node(0, 0, 4096, 1000) == NODE_QUARANTINE;
+  #assert reliability_classify_node(0, 0, 4096, 2499) == NODE_QUARANTINE;
+
+  #assert reliability_classify_node(1800, 0, 4096, 0) == NODE_ESCALATE_INCIDENT;
+  #assert reliability_classify_node(0, 5, 4096, 0) == NODE_ESCALATE_INCIDENT;
+  #assert reliability_classify_node(0, 0, 511, 0) == NODE_ESCALATE_INCIDENT;
+  #assert reliability_classify_node(0, 0, 4096, 2500) == NODE_ESCALATE_INCIDENT;
+}
+
+#test "Incident cooldown deduplication and ATIF-v1.8 daily friction regression gate" {
+  #assert reliability_incident_should_page(false, 1000, 1005, 900, false) == INCIDENT_ESCALATE;
+  #assert reliability_incident_should_page(true, 1000, 1005, 900, true) == INCIDENT_ESCALATE;
+  #assert reliability_incident_should_page(true, 1000, 990, 0, false) == INCIDENT_ESCALATE;
+  #assert reliability_incident_should_page(true, 1000, 990, -1, false) == INCIDENT_ESCALATE;
+  #assert reliability_incident_should_page(true, 1000, 1000, 1, false) == INCIDENT_SUPPRESS;
+  #assert reliability_incident_should_page(true, 1000, 1899, 900, false) == INCIDENT_SUPPRESS;
+  #assert reliability_incident_should_page(true, 1000, 1900, 900, false) == INCIDENT_ESCALATE;
+
+  // Clean baseline boundaries
+  #assert reliability_atif_breach_mask(2499, 0, 1499, 0, 0, 0, 999999, 0) == 0;
+  #assert reliability_atif_breach_mask(2499, -1, 1499, -1, -1, -1, 999999, -1) == 0;
+  #assert reliability_atif_breach_mask(1500, 1000, 900, 500, 0, 0, 2000, 1000) == 0;
+
+  // Individual breach bitflags
+  #assert reliability_atif_breach_mask(2500, 0, 0, 0, 0, 0, 0, 0) == ATIF_BREACH_REWORK;
+  #assert reliability_atif_breach_mask(1501, 1000, 0, 0, 0, 0, 0, 0) == ATIF_BREACH_REWORK;
+  #assert reliability_atif_breach_mask(502, 1, 0, 0, 0, 0, 0, 0) == ATIF_BREACH_REWORK;
+  #assert reliability_atif_breach_mask(0, 0, 1500, 0, 0, 0, 0, 0) == ATIF_BREACH_TOOL_FAIL;
+  #assert reliability_atif_breach_mask(0, 0, 901, 500, 0, 0, 0, 0) == ATIF_BREACH_TOOL_FAIL;
+  #assert reliability_atif_breach_mask(0, 0, 402, 1, 0, 0, 0, 0) == ATIF_BREACH_TOOL_FAIL;
+  #assert reliability_atif_breach_mask(0, 0, 0, 0, 1, 0, 0, 0) == ATIF_BREACH_EMPTY_REPLY;
+  #assert reliability_atif_breach_mask(0, 0, 0, 0, 0, 1, 0, 0) == ATIF_BREACH_POLLING;
+  #assert reliability_atif_breach_mask(0, 0, 0, 0, 0, 0, 2001, 1000) == ATIF_BREACH_COST;
+  #assert reliability_atif_breach_mask(0, 0, 0, 0, 0, 0, 3, 1) == ATIF_BREACH_COST;
+  #assert reliability_atif_breach_mask(0, 0, 0, 0, 0, 0, 2, 1) == 0;
+
+  // Combined bitflags (OR vs XOR/ADD check)
+  #assert reliability_atif_breach_mask(2500, 0, 1500, 0, 1, 1, 2001, 1000) == 31;
+
+  // Verdict mapping
+  #assert reliability_atif_verdict(0) == ATIF_VERDICT_PASS;
+  #assert reliability_atif_verdict(ATIF_BREACH_REWORK) == ATIF_VERDICT_WARN;
+  #assert reliability_atif_verdict(ATIF_BREACH_TOOL_FAIL) == ATIF_BREACH_TOOL_FAIL - 1;
+  #assert reliability_atif_verdict(ATIF_BREACH_COST) == ATIF_VERDICT_WARN;
+  #assert reliability_atif_verdict(ATIF_BREACH_REWORK | ATIF_BREACH_COST) == ATIF_VERDICT_WARN;
+  #assert reliability_atif_verdict(ATIF_BREACH_EMPTY_REPLY) == ATIF_VERDICT_REGRESSION_ALERT;
+  #assert reliability_atif_verdict(ATIF_BREACH_POLLING) == ATIF_VERDICT_REGRESSION_ALERT;
+  #assert reliability_atif_verdict(ATIF_BREACH_REWORK | ATIF_BREACH_TOOL_FAIL) == ATIF_VERDICT_REGRESSION_ALERT;
+}

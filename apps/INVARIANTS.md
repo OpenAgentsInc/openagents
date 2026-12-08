@@ -322,6 +322,13 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   indexing into `openagents.kb.search`, byte-deterministic Darklit orthogonal schematic SVGs with
   `>= 16px` node box gutters, and leak-gated `/sites/<atlas>/ext/<system>` blueprint publishing with
   `"Copy prompt for OpenAgents"` starter specs (`422 protected_leak_detected` / `public_leak_detected`).
+- **Autonomous Fleet, Pylon & Daily `ATIF-v1.8` Reliability Triage (`openagents.dogfood.reliability_*`, `#14531`).**
+  `#authority` `dogfood-reliability-policy.coax` governs fleet/machine/Pylon heartbeat health
+  classification (`healthy | degraded | quarantine_node | escalate_incident`), cooldown-deduplicated
+  `InteractionService` paging (suppressing duplicate alerts unless severity upgrades), and USD-only
+  `ATIF-v1.8` daily friction regression gates (`pass | warn | regression_alert` over 7-day rolling SQL
+  baselines) published to leak-gated `/sites/reliability-<scope>/scorecard` routes under
+  `system:fleet-reliability`.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/sdk-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
@@ -329,5 +336,6 @@ Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/
 `runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax`,
 `runtime/cloud/workspace-website-policy.coax`, `runtime/cloud/workspace-knowledge-telemetry-policy.coax`,
 `runtime/cloud/dogfood-refinery-policy.coax`, `runtime/cloud/workspace-session-policy.coax`,
-`runtime/cloud/workspace-mcp-proxy-policy.coax`, `runtime/cloud/workspace-arch-and-skills-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts src/tests/WorkspaceArchAndSkillsFoundation.test.ts`.
+`runtime/cloud/workspace-mcp-proxy-policy.coax`, `runtime/cloud/workspace-arch-and-skills-policy.coax`,
+`runtime/cloud/dogfood-reliability-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts src/tests/WorkspaceArchAndSkillsFoundation.test.ts src/tests/DogfoodReliabilityFoundation.test.ts`.

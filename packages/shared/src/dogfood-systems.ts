@@ -72,3 +72,135 @@ export const evaluateDocsMaintainerPreflight = (params: {
   }
   return "auto_propose_patch"
 }
+
+/**
+ * Mirrors `#authority` `runtime/cloud/dogfood-reliability-policy.coax` (#14531).
+ */
+export type FleetNodeHealthClassification =
+  | "healthy"
+  | "degraded"
+  | "quarantine_node"
+  | "escalate_incident"
+
+export type IncidentPageDecision = "suppress" | "escalate"
+
+export type AtifFrictionVerdict = "pass" | "warn" | "regression_alert"
+
+export const ATIF_BREACH_REWORK = 1
+export const ATIF_BREACH_TOOL_FAIL = 2
+export const ATIF_BREACH_EMPTY_REPLY = 4
+export const ATIF_BREACH_POLLING = 8
+export const ATIF_BREACH_COST = 16
+
+export const classifyFleetNodeHealth = (params: {
+  readonly heartbeatAgeSeconds: number
+  readonly consecutiveProbeFailures: number
+  readonly diskFreeMib: number
+  readonly errorRateBps: number
+}): FleetNodeHealthClassification => {
+  if (
+    params.heartbeatAgeSeconds >= 1_800 ||
+    params.consecutiveProbeFailures >= 5 ||
+    params.diskFreeMib < 512 ||
+    params.errorRateBps >= 2_500
+  ) {
+    return "escalate_incident"
+  }
+  if (
+    params.heartbeatAgeSeconds >= 900 ||
+    params.consecutiveProbeFailures >= 3 ||
+    params.diskFreeMib < 2_048 ||
+    params.errorRateBps >= 1_000
+  ) {
+    return "quarantine_node"
+  }
+  if (
+    params.heartbeatAgeSeconds >= 300 ||
+    params.consecutiveProbeFailures >= 1 ||
+    params.diskFreeMib < 4_096 ||
+    params.errorRateBps >= 250
+  ) {
+    return "degraded"
+  }
+  return "healthy"
+}
+
+export const shouldPageReliabilityIncident = (params: {
+  readonly hasPriorIncident: boolean
+  readonly lastIncidentEpochSeconds: number
+  readonly nowEpochSeconds: number
+  readonly cooldownSeconds: number
+  readonly severityUpgraded: boolean
+}): IncidentPageDecision => {
+  if (
+    !params.hasPriorIncident ||
+    params.severityUpgraded ||
+    params.cooldownSeconds <= 0
+  ) {
+    return "escalate"
+  }
+  if (params.nowEpochSeconds - params.lastIncidentEpochSeconds >= params.cooldownSeconds) {
+    return "escalate"
+  }
+  return "suppress"
+}
+
+export const computeAtifBreachMask = (params: {
+  readonly reworkRateBps: number
+  readonly baselineReworkBps: number
+  readonly toolFailureRateBps: number
+  readonly baselineToolFailureBps: number
+  readonly emptyReplyCount: number
+  readonly pollingLoopCount: number
+  readonly medianUsdMicros: number
+  readonly baselineUsdMicros: number
+}): number => {
+  let mask = 0
+  if (
+    params.reworkRateBps >= 2_500 ||
+    (params.baselineReworkBps > 0 && params.reworkRateBps > params.baselineReworkBps + 500)
+  ) {
+    mask |= ATIF_BREACH_REWORK
+  }
+  if (
+    params.toolFailureRateBps >= 1_500 ||
+    (params.baselineToolFailureBps > 0 &&
+      params.toolFailureRateBps > params.baselineToolFailureBps + 400)
+  ) {
+    mask |= ATIF_BREACH_TOOL_FAIL
+  }
+  if (params.emptyReplyCount > 0) {
+    mask |= ATIF_BREACH_EMPTY_REPLY
+  }
+  if (params.pollingLoopCount > 0) {
+    mask |= ATIF_BREACH_POLLING
+  }
+  if (params.baselineUsdMicros > 0 && params.medianUsdMicros > params.baselineUsdMicros * 2) {
+    mask |= ATIF_BREACH_COST
+  }
+  return mask
+}
+
+export const evaluateAtifFrictionVerdict = (breachMask: number): AtifFrictionVerdict => {
+  if (breachMask === 0) return "pass"
+  if ((breachMask & (ATIF_BREACH_EMPTY_REPLY | ATIF_BREACH_POLLING)) !== 0) {
+    return "regression_alert"
+  }
+  if (
+    (breachMask & ATIF_BREACH_REWORK) !== 0 &&
+    (breachMask & ATIF_BREACH_TOOL_FAIL) !== 0
+  ) {
+    return "regression_alert"
+  }
+  return "warn"
+}
+
+export const decodeAtifBreachReasons = (breachMask: number): ReadonlyArray<string> => {
+  const reasons: Array<string> = []
+  if ((breachMask & ATIF_BREACH_REWORK) !== 0) reasons.push("rework_rate_exceeded")
+  if ((breachMask & ATIF_BREACH_TOOL_FAIL) !== 0) reasons.push("tool_failure_rate_exceeded")
+  if ((breachMask & ATIF_BREACH_EMPTY_REPLY) !== 0) reasons.push("empty_reply_detected")
+  if ((breachMask & ATIF_BREACH_POLLING) !== 0) reasons.push("polling_loop_detected")
+  if ((breachMask & ATIF_BREACH_COST) !== 0) reasons.push("median_usd_cost_doubled")
+  return reasons
+}
