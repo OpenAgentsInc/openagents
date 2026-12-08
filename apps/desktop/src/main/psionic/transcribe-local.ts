@@ -1,12 +1,16 @@
 // Firm reason: 6 (Electron desktop main-process Psionic Cohere Transcribe 2 model catalog, downloader, and HTTP sidecar supervisor #14454).
 
 import crypto from "node:crypto"
-import { spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
 import http from "node:http"
-import net from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { Context, Effect, Layer } from "effect"
+import {
+  HttpSidecarSupervisor,
+  SidecarSpawnError,
+  findFreeLocalPort
+} from "@openagentsinc/agent"
 import type { PsionicBackend } from "./hardware.ts"
 
 export type CohereTranscribeModelId = "cohere-transcribe-2-nano" | "cohere-transcribe-2-2b"
@@ -245,19 +249,7 @@ function isExecutable(filePath: string): boolean {
 }
 
 function allocateLoopbackPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer()
-    srv.unref()
-    srv.on("error", reject)
-    srv.listen(0, "127.0.0.1", () => {
-      const addr = srv.address()
-      const port = typeof addr === "object" && addr ? addr.port : 0
-      srv.close(() => {
-        if (port > 0) resolve(port)
-        else reject(new Error("Failed to allocate loopback port"))
-      })
-    })
-  })
+  return findFreeLocalPort({ allowEphemeralFallback: true, label: "psionic-transcribe-serve" })
 }
 
 async function fetchFileWithProgress(
@@ -324,11 +316,10 @@ export class TranscribeLocalSupervisor {
   private readonly opts: TranscribeLocalSupervisorOptions
   private readonly modelsRootDir: string
   private readonly authToken: string
-  private child: ChildProcess | null = null
+  private readonly httpSupervisor: HttpSidecarSupervisor<{ readonly ok: true }>
   private activePort: number | null = null
   private activeModelId: CohereTranscribeModelId | null = null
   private activeQuant: CohereTranscribeQuant | null = null
-  private startPromise: Promise<string> | null = null
   private downloadInFlight: Map<CohereTranscribeModelId, Promise<void>> = new Map()
   private downloadAbort: Map<CohereTranscribeModelId, AbortController> = new Map()
   private lastDownloadProgress: TranscribeLocalDownloadProgress | null = null
@@ -338,6 +329,24 @@ export class TranscribeLocalSupervisor {
     this.modelsRootDir =
       opts.modelsRootDir ?? path.join(os.homedir(), ".openagents", "models", "cohere-transcribe-2")
     this.authToken = crypto.randomBytes(24).toString("hex")
+    this.httpSupervisor = new HttpSidecarSupervisor<{ readonly ok: true }>({
+      name: "psionic-transcribe-serve",
+      allowEphemeralPortFallback: true,
+      healthPollMs: 100,
+      bootTimeoutMs: 30_000,
+      stopTimeoutMs: 2_000,
+      fetchFn: async (input, init) => {
+        const headers = new Headers(init?.headers)
+        headers.set("Authorization", `Bearer ${this.authToken}`)
+        return await fetch(input, { ...init, headers })
+      },
+      parseHealth: (body) => {
+        if (body && typeof body === "object" && (body as Record<string, unknown>)["ok"] === true) {
+          return { ok: true }
+        }
+        return null
+      }
+    })
   }
 
   resolvePaths(): TranscribeLocalResolvedPaths {
@@ -503,8 +512,8 @@ export class TranscribeLocalSupervisor {
     quant: CohereTranscribeQuant = "bf16"
   ): Promise<string> {
     if (
-      this.child &&
-      this.child.exitCode === null &&
+      this.httpSupervisor.childProcess &&
+      this.httpSupervisor.childProcess.exitCode === null &&
       this.activePort !== null &&
       this.activeModelId === modelId &&
       this.activeQuant === quant
@@ -512,90 +521,60 @@ export class TranscribeLocalSupervisor {
       return `http://127.0.0.1:${this.activePort}`
     }
 
-    if (this.startPromise) {
-      return this.startPromise
-    }
-
-    this.startPromise = (async () => {
-      try {
-        await this.stopServer()
-        const paths = this.resolvePaths()
-        if (!paths.supported || !paths.binaryPath || !paths.kernelPath) {
-          throw new Error(
-            "psionic-transcribe-serve binary or kernels not found. Build with psionic/platform/transcribe-build.sh or stage Psionic resources."
-          )
-        }
-        if (!this.isModelInstalled(modelId)) {
-          throw new Error(`Model ${modelId} is not installed yet`)
-        }
-        const modelDir = this.getModelDir(modelId)
-        const port = await allocateLoopbackPort()
-        const idleUnload = this.opts.idleUnloadSeconds ?? 120
-        const args = [
-          "--model-dir",
-          modelDir,
-          "--kernel",
-          paths.kernelPath,
-          "--host",
-          "127.0.0.1",
-          "--port",
-          String(port),
-          "--quant",
-          quant,
-          "--idle-unload",
-          String(idleUnload),
-          "--token",
-          this.authToken
-        ]
-        this.opts.logInfo?.(`Starting psionic-transcribe-serve (${modelId}, ${quant}) on 127.0.0.1:${port}`)
-        const proc = spawn(paths.binaryPath, args, {
-          stdio: ["ignore", "pipe", "pipe"]
-        })
-        this.child = proc
-        this.activePort = port
-        this.activeModelId = modelId
-        this.activeQuant = quant
-
-        let stderrTail = ""
-        proc.stderr?.on("data", (chunk: Buffer) => {
-          stderrTail = (stderrTail + chunk.toString("utf8")).slice(-2000)
-        })
-        proc.on("exit", (code, sig) => {
-          if (this.child === proc) {
-            this.child = null
-            this.activePort = null
-            this.activeModelId = null
-            this.activeQuant = null
-          }
-          if (code !== 0 && sig !== "SIGTERM" && sig !== "SIGINT") {
-            this.opts.logWarn?.(`psionic-transcribe-serve exited (code=${code}, sig=${sig}): ${stderrTail.trim()}`)
-          }
-        })
-
-        const baseUrl = `http://127.0.0.1:${port}`
-        const deadline = Date.now() + 30_000
-        while (Date.now() < deadline) {
-          if (proc.exitCode !== null) {
-            throw new Error(`psionic-transcribe-serve exited early (${proc.exitCode}): ${stderrTail.trim()}`)
-          }
-          try {
-            const h = await this.httpJson("GET", `${baseUrl}/health`)
-            if (h && h["ok"] === true) {
-              return baseUrl
-            }
-          } catch {
-            // retry until ready
-          }
-          await new Promise((r) => setTimeout(r, 100))
-        }
-        await this.stopServer()
-        throw new Error(`Timed out waiting for psionic-transcribe-serve health: ${stderrTail.trim()}`)
-      } finally {
-        this.startPromise = null
+    return await this.httpSupervisor.runSingleFlight(`${modelId}:${quant}`, async () => {
+      await this.stopServer()
+      const paths = this.resolvePaths()
+      if (!paths.supported || !paths.binaryPath || !paths.kernelPath) {
+        throw new Error(
+          "psionic-transcribe-serve binary or kernels not found. Build with psionic/platform/transcribe-build.sh or stage Psionic resources."
+        )
       }
-    })()
+      if (!this.isModelInstalled(modelId)) {
+        throw new Error(`Model ${modelId} is not installed yet`)
+      }
+      const modelDir = this.getModelDir(modelId)
+      const port = await allocateLoopbackPort()
+      const idleUnload = this.opts.idleUnloadSeconds ?? 120
+      const logFilePath = path.join(os.homedir(), ".openagents", "logs", "psionic-transcribe-serve.log")
+      const args = [
+        "--model-dir",
+        modelDir,
+        "--kernel",
+        paths.kernelPath,
+        "--host",
+        "127.0.0.1",
+        "--port",
+        String(port),
+        "--quant",
+        quant,
+        "--idle-unload",
+        String(idleUnload),
+        "--token",
+        this.authToken
+      ]
+      this.opts.logInfo?.(`Starting psionic-transcribe-serve (${modelId}, ${quant}) on 127.0.0.1:${port}`)
 
-    return this.startPromise
+      const booted = await this.httpSupervisor.spawnAndWaitForHealth({
+        command: paths.binaryPath,
+        args,
+        port,
+        logFilePath,
+        logTailLines: 5,
+        onExitAfterReady: (code, sig) => {
+          this.activePort = null
+          this.activeModelId = null
+          this.activeQuant = null
+          if (code !== 0 && sig !== "SIGTERM" && sig !== "SIGINT") {
+            this.opts.logWarn?.(`psionic-transcribe-serve exited (code=${code}, sig=${sig})`)
+          }
+        }
+      })
+
+      this.activePort = booted.port
+      this.activeModelId = modelId
+      this.activeQuant = quant
+      return `http://127.0.0.1:${booted.port}`
+    })
   }
 
   async transcribeAudio(opts: {
@@ -626,47 +605,64 @@ export class TranscribeLocalSupervisor {
   }
 
   async unload(): Promise<void> {
-    if (!this.child || this.child.exitCode !== null || this.activePort === null) return
+    const child = this.httpSupervisor.childProcess
+    if (!child || child.exitCode !== null || this.activePort === null) return
     try {
       await this.httpJson("POST", `http://127.0.0.1:${this.activePort}/v1/unload`)
-    } catch {
-      // ignore if already shutting down
+    } catch (err) {
+      Effect.runFork(
+        Effect.logDebug("TranscribeLocalSupervisor.unload skipped", {
+          reason: err instanceof Error ? err.message : String(err)
+        })
+      )
     }
   }
 
   async stopServer(): Promise<void> {
-    const proc = this.child
-    this.child = null
     this.activePort = null
     this.activeModelId = null
     this.activeQuant = null
-    if (!proc || proc.exitCode !== null) return
-    await new Promise<void>((resolve) => {
-      const timer = setTimeout(() => {
-        try {
-          proc.kill("SIGKILL")
-        } catch {
-          // ignore
-        }
-        resolve()
-      }, 2000)
-      proc.once("exit", () => {
-        clearTimeout(timer)
-        resolve()
-      })
-      try {
-        proc.kill("SIGTERM")
-      } catch {
-        clearTimeout(timer)
-        resolve()
-      }
-    })
+    await this.httpSupervisor.stopProcess()
   }
 
   async dispose(): Promise<void> {
     for (const ac of this.downloadAbort.values()) ac.abort()
     await this.stopServer()
   }
+
+  readonly ensureServerBaseUrlEffect = Effect.fn("TranscribeLocalSupervisor.ensureServerBaseUrl")(
+    function* (
+      this: TranscribeLocalSupervisor,
+      modelId: CohereTranscribeModelId = "cohere-transcribe-2-nano",
+      quant: CohereTranscribeQuant = "bf16"
+    ) {
+      return yield* Effect.tryPromise({
+        try: () => this.ensureServerBaseUrl(modelId, quant),
+        catch: (err) =>
+          new SidecarSpawnError({
+            sidecarName: "psionic-transcribe-serve",
+            command: "psionic-transcribe-serve",
+            message: err instanceof Error ? err.message : String(err),
+            cause: err
+          })
+      })
+    }
+  )
+
+  readonly disposeEffect = Effect.fn("TranscribeLocalSupervisor.dispose")(function* (
+    this: TranscribeLocalSupervisor
+  ) {
+    yield* Effect.tryPromise({
+      try: () => this.dispose(),
+      catch: (err) => err
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.logDebug("TranscribeLocalSupervisor.dispose ignored teardown error", {
+          reason: err instanceof Error ? err.message : String(err)
+        })
+      )
+    )
+  })
 
   private httpJson(method: string, urlStr: string): Promise<Record<string, unknown>> {
     return new Promise((resolve, reject) => {
@@ -752,3 +748,23 @@ export class TranscribeLocalSupervisor {
     })
   }
 }
+
+export class TranscribeLocalSupervisorService extends Context.Service<
+  TranscribeLocalSupervisorService,
+  TranscribeLocalSupervisor
+>()("@openagentsinc/desktop/TranscribeLocalSupervisorService") {}
+
+/**
+ * Builds a scoped Effect `Layer` providing `TranscribeLocalSupervisorService`,
+ * automatically stopping `psionic-transcribe-serve` when the enclosing `Scope` closes (#14499).
+ */
+export const makeTranscribeLocalSupervisorLayer = (
+  opts: TranscribeLocalSupervisorOptions = {}
+): Layer.Layer<TranscribeLocalSupervisorService> =>
+  Layer.effect(
+    TranscribeLocalSupervisorService,
+    Effect.acquireRelease(
+      Effect.sync(() => new TranscribeLocalSupervisor(opts)),
+      (supervisor) => supervisor.disposeEffect()
+    )
+  )

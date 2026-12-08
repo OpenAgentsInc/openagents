@@ -6,6 +6,7 @@
 import { EventEmitter } from "node:events";
 import os from "node:os";
 import path from "node:path";
+import { Context, Effect, Layer, PubSub, Stream } from "effect";
 import {
   HttpSidecarSupervisor,
   isPortAvailable,
@@ -13,6 +14,7 @@ import {
   parseValidPort,
   readLogTail,
 } from "./HttpSidecarSupervisor.ts";
+import { SidecarSpawnError } from "./sidecarErrors.ts";
 import { resolvePsionicBinary, resolvePsionicKernelsPath } from "./hardware.ts";
 
 export { isPortAvailable, readLogTail };
@@ -499,4 +501,75 @@ export class PsionicProcessSupervisor extends EventEmitter {
       error: null,
     });
   }
+
+  readonly ensureReadyEffect = Effect.fn("PsionicProcessSupervisor.ensureReady")(
+    function* (this: PsionicProcessSupervisor, request: PsionicLaunchRequest) {
+      return yield* Effect.tryPromise({
+        try: () => this.ensureReady(request),
+        catch: (err) =>
+          new SidecarSpawnError({
+            sidecarName: "psionic-inkling-serve",
+            command: "psionic-inkling-serve",
+            message: err instanceof Error ? err.message : String(err),
+            cause: err,
+          }),
+      });
+    },
+  );
+
+  readonly stopEffect = Effect.fn("PsionicProcessSupervisor.stop")(function* (
+    this: PsionicProcessSupervisor,
+  ) {
+    yield* Effect.tryPromise({
+      try: () => this.stop(),
+      catch: (err) => err,
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.logDebug("PsionicProcessSupervisor.stop ignored teardown error", {
+          reason: err instanceof Error ? err.message : String(err),
+        }),
+      ),
+    );
+  });
 }
+
+export class PsionicProcessSupervisorService extends Context.Service<
+  PsionicProcessSupervisorService,
+  PsionicProcessSupervisor
+>()("@openagentsinc/agent/PsionicProcessSupervisorService") {}
+
+/**
+ * Builds a scoped Effect `Layer` providing `PsionicProcessSupervisorService`,
+ * automatically stopping `psionic-inkling-serve` when the enclosing `Scope` closes.
+ */
+export const makePsionicProcessSupervisorLayer = (
+  opts: PsionicSupervisorOptions = {},
+): Layer.Layer<PsionicProcessSupervisorService> =>
+  Layer.effect(
+    PsionicProcessSupervisorService,
+    Effect.acquireRelease(
+      Effect.sync(() => new PsionicProcessSupervisor(opts)),
+      (supervisor) => supervisor.stopEffect(),
+    ),
+  );
+
+export const makePsionicSupervisorStateStream = (
+  supervisor: PsionicProcessSupervisor,
+): Stream.Stream<PsionicSupervisorSnapshot> =>
+  Stream.unwrap(
+    Effect.acquireRelease(
+      Effect.gen(function* () {
+        const pubsub = yield* PubSub.sliding<PsionicSupervisorSnapshot>(32);
+        const listener = (snapshot: PsionicSupervisorSnapshot) => {
+          PubSub.publishUnsafe(pubsub, snapshot);
+        };
+        supervisor.on("state", listener);
+        return { pubsub, listener };
+      }),
+      ({ pubsub, listener }) =>
+        Effect.gen(function* () {
+          supervisor.off("state", listener);
+          yield* PubSub.shutdown(pubsub);
+        }),
+    ).pipe(Effect.map(({ pubsub }) => Stream.fromPubSub(pubsub))),
+  );

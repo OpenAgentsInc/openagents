@@ -1,142 +1,100 @@
-// Firm reason: 6 (Electron desktop main-process Psionic model store, Range downloader, and SHA-256 verifier in Node.js)
+// Firm reason: 6 (Electron desktop main-process Psionic model store, multi-shard Range downloader, Qwen4 companions, and SHA-256 verifier in Node.js #14337)
 
-import crypto from "node:crypto";
 import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { Effect, PubSub, Stream } from "effect";
+import {
+  preflightHuggingFaceGguf,
+  type HfGgufPreflightOptions,
+  type HfGgufPreflightResult,
+} from "./ggufInspector.ts";
+import {
+  validateHFToken,
+  writeAtomicFile,
+} from "./storeHelpers.ts";
 import {
   DSPARK_MTP_COMPANION,
   INKLING_2_MINI_CUSTOM,
   INKLING_DEFAULT_LOOPS,
+  PSIONIC_COMPANION_CATALOG,
   PSIONIC_MODEL_CATALOG,
+  QWEN4_35B_A3B_CUSTOM,
+  QWEN4_MMPROJ_BF16_COMPANION,
+  QWEN4_MTP_Q4KM_COMPANION,
   getBaseVariant,
+  getCompanionById,
   getVariantById,
   isOverlayVariant,
+  resolveVariantModelFamily,
   type PsionicCompanionFile,
+  type PsionicModelShard,
   type PsionicModelVariant,
+  type SwarmLocator,
 } from "./catalog.ts";
 import { getFreeDiskBytes } from "./hardware.ts";
+import { runSwarmFetch } from "./swarmSeedManager.ts";
 import {
-  isRetryableStatus,
-  sleep,
+  downloadUrlToPartFileWithSwarm,
+  expectedArchitectureForVariant,
+  findQwen4RepackCacheFilesOnDisk,
+  inspectManifestGgufMetaOnDisk,
+  readVerifiedCompanionManifestFromDisk,
+  readVerifiedVariantManifestFromDisk,
+  resolveCustomModelVariantTarget,
+  validateGGUFHeader,
+  verifyAndPromoteShardsOnDisk,
+  verifyExistingShardsOnDisk,
+  verifyFileSha256OnDisk,
+  type DeleteVariantOptions,
+  type ExpectedGgufArchitecture,
+  type PsionicCompanionStatus,
+  type PsionicDownloadProgress,
+  type PsionicManifest,
+  type PsionicManifestGgufMeta,
+  type PsionicManifestShard,
+  type PsionicSecretStorage,
+  type PsionicStoreOptions,
+  type PsionicVariantInstallState,
+  type PsionicVariantStatus,
+  type VerifyFileResult,
+} from "./storeIo.ts";
+
+export {
+  expectedArchitectureForVariant,
   validateGGUFHeader,
   validateHFToken,
-  writeAtomicFile,
-} from "./storeHelpers.ts";
-
-export { validateGGUFHeader, validateHFToken };
-
-/** Exact legacy manifest.json schema shared with Swift/Coax stores. */
-export interface PsionicManifest {
-  model_id: string;
-  weights: string;
-  bytes: number;
-  sha256: string;
-  mtime: number;
-  verified: boolean;
-  loops: number;
-  verified_at: number;
-}
-
-export type PsionicVariantInstallState =
-  | "not_installed"
-  | "downloading"
-  | "paused"
-  | "verifying"
-  | "ready"
-  | "error";
-
-export interface PsionicDownloadProgress {
-  variantId: string;
-  phase: "downloading" | "verifying";
-  downloadedBytes: number;
-  totalBytes: number;
-  bytesPerSec: number;
-  etaSeconds: number | null;
-  verifyPct: number;
-}
-
-export interface PsionicVariantStatus {
-  variantId: string;
-  state: PsionicVariantInstallState;
-  installed: boolean;
-  weightsPath: string;
-  partPath: string;
-  manifestPath: string;
-  manifest: PsionicManifest | null;
-  downloadedBytes: number;
-  totalBytes: number;
-  verifyPct: number;
-  error: string | null;
-}
-
-export interface PsionicCompanionStatus {
-  id: string;
-  fileName: string;
-  state: PsionicVariantInstallState;
-  installed: boolean;
-  verified: boolean;
-  path: string;
-  partPath: string;
-  bytes: number;
-  expectedBytes: number;
-  downloadedBytes: number;
-  verifyPct: number;
-  sha256: string;
-  description: string;
-  error: string | null;
-}
-
-/**
- * Pluggable encrypted token storage callback (e.g., backed by Electron safeStorage).
- */
-export interface PsionicSecretStorage {
-  save(token: string): Promise<void>;
-  load(): Promise<string | null>;
-  clear(): Promise<void>;
-}
-
-export interface PsionicStoreOptions {
-  rootDir?: string;
-  homeDir?: string;
-  catalog?: readonly PsionicModelVariant[];
-  companion?: PsionicCompanionFile;
-  fetchFn?: typeof fetch;
-  secretStorage?: PsionicSecretStorage;
-  env?: NodeJS.ProcessEnv;
-  progressIntervalMs?: number;
-  retryDelayMs?: number;
-  maxRetries?: number;
-  verifyChunkBytes?: number;
-  freeDiskBytesFn?: (targetPath: string) => number;
-}
-
-export interface DeleteVariantOptions {
-  isTurnActive?: () => boolean;
-  stopServer?: () => Promise<void>;
-}
-
-export interface VerifyFileResult {
-  ok: boolean;
-  bytes: number;
-  sha256: string;
-  error: string | null;
-}
+  type DeleteVariantOptions,
+  type ExpectedGgufArchitecture,
+  type HfGgufPreflightOptions,
+  type HfGgufPreflightResult,
+  type PsionicCompanionStatus,
+  type PsionicDownloadProgress,
+  type PsionicManifest,
+  type PsionicManifestGgufMeta,
+  type PsionicManifestShard,
+  type PsionicSecretStorage,
+  type PsionicStoreOptions,
+  type PsionicVariantInstallState,
+  type PsionicVariantStatus,
+  type VerifyFileResult,
+};
 
 const DEFAULT_PROGRESS_INTERVAL_MS = 250;
 const DEFAULT_RETRY_DELAY_MS = 1000;
 const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_VERIFY_CHUNK_BYTES = 4 * 1024 * 1024;
-const EMA_ALPHA = 0.25;
 
 export class PsionicModelStore extends EventEmitter {
   readonly rootDir: string;
   readonly catalog: readonly PsionicModelVariant[];
   readonly companion: PsionicCompanionFile;
+  readonly companions: readonly PsionicCompanionFile[];
   private readonly homeDir: string;
   private readonly fetchFn: typeof fetch;
+  private readonly hasCustomFetchFn: boolean;
   private readonly secretStorage: PsionicSecretStorage | undefined;
   private readonly env: NodeJS.ProcessEnv;
   private readonly progressIntervalMs: number;
@@ -144,11 +102,20 @@ export class PsionicModelStore extends EventEmitter {
   private readonly maxRetries: number;
   private readonly verifyChunkBytes: number;
   private readonly freeDiskBytesFn: (targetPath: string) => number;
+  private readonly swarmBinaryPath: string | null;
+  private readonly explicitSwarmBinary: boolean;
+  private readonly getHfFirst: (() => boolean) | undefined;
+  private readonly swarmExtraPeers: readonly string[] | undefined;
+  private readonly swarmDisableLsd: boolean | undefined;
+  private readonly swarmDisableDht: boolean | undefined;
+  private readonly swarmGraceMs: number | undefined;
+  private readonly onBeforeUnlinkPaths: ((paths: readonly string[]) => Promise<void>) | undefined;
 
   private activeDownload: {
     variantId: string;
-    partPath: string;
+    partPaths: readonly string[];
     isCompanion: boolean;
+    companionSpec?: PsionicCompanionFile;
     controller: AbortController;
     mode: "running" | "pausing" | "canceling";
     promise: Promise<void>;
@@ -159,13 +126,31 @@ export class PsionicModelStore extends EventEmitter {
   private readonly variantErrors = new Map<string, string>();
   private readonly lastVerifyPct = new Map<string, number>();
 
+  /** Effect v4 PubSub streams mirroring download progress and variant status changes (#14499). */
+  readonly progressPubSub: PubSub.PubSub<PsionicDownloadProgress>;
+  readonly statusPubSub: PubSub.PubSub<PsionicVariantStatus>;
+  readonly progressStream: Stream.Stream<PsionicDownloadProgress>;
+  readonly statusStream: Stream.Stream<PsionicVariantStatus>;
+
   constructor(opts: PsionicStoreOptions = {}) {
     super();
+    this.progressPubSub = Effect.runSync(PubSub.sliding<PsionicDownloadProgress>(64));
+    this.statusPubSub = Effect.runSync(PubSub.sliding<PsionicVariantStatus>(64));
+    this.progressStream = Stream.fromPubSub(this.progressPubSub);
+    this.statusStream = Stream.fromPubSub(this.statusPubSub);
+    this.on("progress", (progress: PsionicDownloadProgress) => {
+      PubSub.publishUnsafe(this.progressPubSub, progress);
+    });
+    this.on("status-change", (status: PsionicVariantStatus) => {
+      PubSub.publishUnsafe(this.statusPubSub, status);
+    });
     this.homeDir = opts.homeDir ?? os.homedir();
     this.rootDir = opts.rootDir ?? path.join(this.homeDir, ".openagents", "models");
     this.catalog = opts.catalog ?? PSIONIC_MODEL_CATALOG;
     this.companion = opts.companion ?? DSPARK_MTP_COMPANION;
+    this.companions = opts.companions ?? PSIONIC_COMPANION_CATALOG;
     this.fetchFn = opts.fetchFn ?? fetch;
+    this.hasCustomFetchFn = opts.fetchFn !== undefined;
     this.secretStorage = opts.secretStorage;
     this.env = opts.env ?? process.env;
     this.progressIntervalMs = opts.progressIntervalMs ?? DEFAULT_PROGRESS_INTERVAL_MS;
@@ -173,6 +158,14 @@ export class PsionicModelStore extends EventEmitter {
     this.maxRetries = opts.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.verifyChunkBytes = opts.verifyChunkBytes ?? DEFAULT_VERIFY_CHUNK_BYTES;
     this.freeDiskBytesFn = opts.freeDiskBytesFn ?? ((p) => getFreeDiskBytes(p));
+    this.swarmBinaryPath = opts.swarmBinaryPath ?? null;
+    this.explicitSwarmBinary = opts.swarmBinaryPath !== undefined && opts.swarmBinaryPath !== null;
+    this.getHfFirst = opts.getHfFirst;
+    this.swarmExtraPeers = opts.swarmExtraPeers;
+    this.swarmDisableLsd = opts.swarmDisableLsd;
+    this.swarmDisableDht = opts.swarmDisableDht;
+    this.swarmGraceMs = opts.swarmGraceMs;
+    this.onBeforeUnlinkPaths = opts.onBeforeUnlinkPaths;
   }
 
   getVariant(variantId: string): PsionicModelVariant {
@@ -183,9 +176,21 @@ export class PsionicModelStore extends EventEmitter {
     return found;
   }
 
+  getCompanion(companionOrId?: PsionicCompanionFile | string): PsionicCompanionFile {
+    if (!companionOrId) return this.companion;
+    if (typeof companionOrId !== "string") return companionOrId;
+    if (companionOrId === this.companion.id) return this.companion;
+    const found = getCompanionById(companionOrId, this.companions);
+    if (!found) {
+      throw new Error(`Unknown Psionic companion file: "${companionOrId}"`);
+    }
+    return found;
+  }
+
   variantDir(variant: PsionicModelVariant | string): string {
-    const id = typeof variant === "string" ? variant : variant.id;
-    return path.join(this.rootDir, id);
+    const resolved = typeof variant === "string" ? getVariantById(variant, this.catalog) : variant;
+    const dirName = resolved?.installDirName ?? (typeof variant === "string" ? variant : variant.id);
+    return path.join(this.rootDir, dirName);
   }
 
   weightsPath(variant: PsionicModelVariant | string): string {
@@ -193,16 +198,72 @@ export class PsionicModelStore extends EventEmitter {
     return path.join(this.variantDir(v), v.fileName);
   }
 
+  shardWeightsPath(variant: PsionicModelVariant | string, shard: PsionicModelShard): string {
+    return path.join(this.variantDir(variant), shard.fileName);
+  }
+
+  shardPartPath(variant: PsionicModelVariant | string, shard: PsionicModelShard): string {
+    return `${this.shardWeightsPath(variant, shard)}.part`;
+  }
+
+  allWeightsPaths(variant: PsionicModelVariant | string): string[] {
+    const v = typeof variant === "string" ? this.getVariant(variant) : variant;
+    if (v.shards && v.shards.length > 0) {
+      return v.shards.map((s) => this.shardWeightsPath(v, s));
+    }
+    return [this.weightsPath(v)];
+  }
+
+  allPartPaths(variant: PsionicModelVariant | string): string[] {
+    const v = typeof variant === "string" ? this.getVariant(variant) : variant;
+    if (v.shards && v.shards.length > 0) {
+      return v.shards.map((s) => this.shardPartPath(v, s));
+    }
+    return [this.partPath(v)];
+  }
+
   partPath(variant: PsionicModelVariant | string): string {
     return `${this.weightsPath(variant)}.part`;
   }
 
   manifestPath(variant: PsionicModelVariant | string): string {
+    const v = typeof variant === "string" ? getVariantById(variant, this.catalog) : variant;
+    if (v?.installDirName) {
+      return path.join(this.variantDir(v), `${v.id}.manifest.json`);
+    }
     return path.join(this.variantDir(variant), "manifest.json");
   }
 
+  psionicCacheDir(): string {
+    const explicit =
+      this.env["QWEN4_REPACK_CACHE_DIR"]?.trim() ||
+      this.env["QWEN4_PREFIX_CACHE_DIR"]?.trim() ||
+      this.env["QWEN4_CACHE_DIR"]?.trim();
+    return explicit || path.join(this.homeDir, ".openagents", "cache", "psionic");
+  }
+
+  findQwen4RepackCacheFiles(variant: PsionicModelVariant | string): string[] {
+    const v = typeof variant === "string" ? this.getVariant(variant) : variant;
+    return findQwen4RepackCacheFilesOnDisk(
+      v,
+      this.psionicCacheDir(),
+      this.readVerifiedManifest(v)?.sha256,
+    );
+  }
+
+  hasQwen4RepackCache(variant: PsionicModelVariant | string): boolean {
+    return this.findQwen4RepackCacheFiles(variant).length > 0;
+  }
+
+  private companionDir(companion: PsionicCompanionFile): string {
+    if (companion.installDirName) {
+      return path.join(this.rootDir, companion.installDirName);
+    }
+    return this.variantDir(companion.baseVariantId);
+  }
+
   companionPath(companion: PsionicCompanionFile = this.companion): string {
-    return path.join(this.variantDir(companion.baseVariantId), companion.fileName);
+    return path.join(this.companionDir(companion), companion.fileName);
   }
 
   companionPartPath(companion: PsionicCompanionFile = this.companion): string {
@@ -210,7 +271,7 @@ export class PsionicModelStore extends EventEmitter {
   }
 
   companionManifestPath(companion: PsionicCompanionFile = this.companion): string {
-    return path.join(this.variantDir(companion.baseVariantId), `${companion.id}.manifest.json`);
+    return path.join(this.companionDir(companion), `${companion.id}.manifest.json`);
   }
 
   hasCompanionFile(companion: PsionicCompanionFile = this.companion): boolean {
@@ -222,58 +283,56 @@ export class PsionicModelStore extends EventEmitter {
     }
   }
 
+  private isPreexistingCompanionRecognized(companion: PsionicCompanionFile): boolean {
+    if (!companion.installDirName && companion.modelFamily !== "qwen4-35b-a3b") {
+      return false;
+    }
+    if (companion.expectedBytes <= 0) {
+      return false;
+    }
+    if (fs.existsSync(this.companionManifestPath(companion))) {
+      return false;
+    }
+    try {
+      const st = fs.statSync(this.companionPath(companion));
+      return st.isFile() && st.size === companion.expectedBytes;
+    } catch {
+      return false;
+    }
+  }
+
+  private isPreexistingVariantRecognized(variant: PsionicModelVariant): boolean {
+    if (!variant.installDirName && resolveVariantModelFamily(variant) !== "qwen4-35b-a3b") {
+      return false;
+    }
+    if (variant.isCustom || fs.existsSync(this.manifestPath(variant))) {
+      return false;
+    }
+    try {
+      if (variant.shards && variant.shards.length > 0) {
+        return variant.shards.every((shard) => {
+          if (shard.expectedBytes <= 0) return false;
+          const st = fs.statSync(this.shardWeightsPath(variant, shard));
+          return st.isFile() && st.size === shard.expectedBytes;
+        });
+      }
+      if (variant.expectedBytes <= 0) return false;
+      const st = fs.statSync(this.weightsPath(variant));
+      return st.isFile() && st.size === variant.expectedBytes;
+    } catch {
+      return false;
+    }
+  }
+
   readVerifiedCompanionManifest(
     companion: PsionicCompanionFile = this.companion,
   ): PsionicManifest | null {
-    const mPath = this.companionManifestPath(companion);
-    const cPath = this.companionPath(companion);
-    let raw: string;
-    let stat: fs.Stats;
-    try {
-      raw = fs.readFileSync(mPath, "utf8");
-      stat = fs.statSync(cPath);
-    } catch {
-      return null;
-    }
-
-    let parsed: Partial<PsionicManifest>;
-    try {
-      parsed = JSON.parse(raw) as Partial<PsionicManifest>;
-    } catch {
-      return null;
-    }
-
-    if (
-      parsed.verified !== true ||
-      parsed.model_id !== companion.id ||
-      parsed.weights !== companion.fileName ||
-      typeof parsed.bytes !== "number" ||
-      typeof parsed.mtime !== "number" ||
-      typeof parsed.sha256 !== "string" ||
-      parsed.sha256.length === 0
-    ) {
-      return null;
-    }
-
-    if (companion.sha256 && parsed.sha256.toLowerCase() !== companion.sha256.toLowerCase()) {
-      return null;
-    }
-
-    const diskMtimeSec = Math.floor(stat.mtimeMs / 1000);
-    if (stat.size !== parsed.bytes || diskMtimeSec !== parsed.mtime) {
-      return null;
-    }
-
-    return {
-      model_id: parsed.model_id,
-      weights: parsed.weights,
-      bytes: parsed.bytes,
-      sha256: parsed.sha256.toLowerCase(),
-      mtime: parsed.mtime,
-      verified: true,
-      loops: typeof parsed.loops === "number" ? parsed.loops : INKLING_DEFAULT_LOOPS,
-      verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : diskMtimeSec,
-    };
+    return readVerifiedCompanionManifestFromDisk({
+      companion,
+      manifestPath: this.companionManifestPath(companion),
+      companionPath: this.companionPath(companion),
+      defaultLoops: INKLING_DEFAULT_LOOPS,
+    });
   }
 
   private async writeVerifiedCompanionManifest(
@@ -282,6 +341,7 @@ export class PsionicModelStore extends EventEmitter {
   ): Promise<PsionicManifest> {
     const cPath = this.companionPath(companion);
     const stat = await fsp.stat(cPath);
+    const loops = companion.modelFamily === "qwen4-35b-a3b" ? 1 : INKLING_DEFAULT_LOOPS;
     const manifest: PsionicManifest = {
       model_id: companion.id,
       weights: companion.fileName,
@@ -289,7 +349,7 @@ export class PsionicModelStore extends EventEmitter {
       sha256: sha256.toLowerCase(),
       mtime: Math.floor(stat.mtimeMs / 1000),
       verified: true,
-      loops: INKLING_DEFAULT_LOOPS,
+      loops,
       verified_at: Math.floor(Date.now() / 1000),
     };
     const sortedJson = `${JSON.stringify({
@@ -310,6 +370,7 @@ export class PsionicModelStore extends EventEmitter {
     const cPath = this.companionPath(companion);
     const pPath = this.companionPartPath(companion);
     const manifest = this.readVerifiedCompanionManifest(companion);
+    const preexistingRecognized = manifest === null && this.isPreexistingCompanionRecognized(companion);
 
     let diskBytes = 0;
     let installed = false;
@@ -353,7 +414,7 @@ export class PsionicModelStore extends EventEmitter {
       fileName: companion.fileName,
       state,
       installed,
-      verified: manifest !== null,
+      verified: manifest !== null || preexistingRecognized,
       path: cPath,
       partPath: pPath,
       bytes: diskBytes,
@@ -366,72 +427,96 @@ export class PsionicModelStore extends EventEmitter {
     };
   }
 
+  getQwen4MtpStatus(): PsionicCompanionStatus {
+    return this.getCompanionStatus(
+      this.getCompanion(QWEN4_MTP_Q4KM_COMPANION.id),
+    );
+  }
+
+  getQwen4MmprojStatus(): PsionicCompanionStatus {
+    return this.getCompanionStatus(
+      this.getCompanion(QWEN4_MMPROJ_BF16_COMPANION.id),
+    );
+  }
+
   /**
-   * Validates an existing `manifest.json` against on-disk weights size and mtime (seconds precision).
+   * Validates an existing manifest against on-disk weights size(s) and mtime(s) (seconds precision).
    */
   readVerifiedManifest(variant: PsionicModelVariant | string): PsionicManifest | null {
     const v = typeof variant === "string" ? this.getVariant(variant) : variant;
-    const mPath = this.manifestPath(v);
-    const wPath = this.weightsPath(v);
-
-    let raw: string;
-    let weightsStat: fs.Stats;
-    try {
-      raw = fs.readFileSync(mPath, "utf8");
-      weightsStat = fs.statSync(wPath);
-    } catch {
-      return null;
+    const candidateManifestPaths = [this.manifestPath(v)];
+    if (v.installDirName) {
+      candidateManifestPaths.push(path.join(this.variantDir(v), "manifest.json"));
     }
+    const defaultLoops =
+      resolveVariantModelFamily(v) === "qwen4-35b-a3b" ? 1 : INKLING_DEFAULT_LOOPS;
+    return readVerifiedVariantManifestFromDisk({
+      variant: v,
+      candidateManifestPaths,
+      weightsPath: this.weightsPath(v),
+      shardWeightsPath: (shard) => this.shardWeightsPath(v, shard),
+      defaultLoops,
+    });
+  }
 
-    let parsed: Partial<PsionicManifest>;
-    try {
-      parsed = JSON.parse(raw) as Partial<PsionicManifest>;
-    } catch {
-      return null;
+  listVerifiedFilePaths(): string[] {
+    const seen = new Set<string>();
+    for (const v of this.catalog) {
+      if (this.readVerifiedManifest(v) !== null || this.isPreexistingVariantRecognized(v)) {
+        for (const p of this.allWeightsPaths(v)) {
+          if (fs.existsSync(p)) seen.add(p);
+        }
+      }
     }
-
-    if (
-      parsed.verified !== true ||
-      parsed.model_id !== v.id ||
-      parsed.weights !== v.fileName ||
-      typeof parsed.bytes !== "number" ||
-      typeof parsed.mtime !== "number" ||
-      typeof parsed.sha256 !== "string" ||
-      parsed.sha256.length === 0
-    ) {
-      return null;
+    for (const c of this.companions) {
+      if (this.readVerifiedCompanionManifest(c) !== null || this.isPreexistingCompanionRecognized(c)) {
+        const cp = this.companionPath(c);
+        if (fs.existsSync(cp)) seen.add(cp);
+      }
     }
-
-    if (v.sha256 && parsed.sha256.toLowerCase() !== v.sha256.toLowerCase()) {
-      return null;
-    }
-
-    const diskMtimeSec = Math.floor(weightsStat.mtimeMs / 1000);
-    if (weightsStat.size !== parsed.bytes || diskMtimeSec !== parsed.mtime) {
-      return null;
-    }
-
-    return {
-      model_id: parsed.model_id,
-      weights: parsed.weights,
-      bytes: parsed.bytes,
-      sha256: parsed.sha256.toLowerCase(),
-      mtime: parsed.mtime,
-      verified: true,
-      loops: typeof parsed.loops === "number" ? parsed.loops : INKLING_DEFAULT_LOOPS,
-      verified_at: typeof parsed.verified_at === "number" ? parsed.verified_at : diskMtimeSec,
-    };
+    return [...seen];
   }
 
   isInstalled(variantId: string): boolean {
     const v = this.getVariant(variantId);
-    const selfReady = this.readVerifiedManifest(v) !== null;
+    const selfReady =
+      this.readVerifiedManifest(v) !== null || this.isPreexistingVariantRecognized(v);
     if (!selfReady) return false;
     if (isOverlayVariant(v)) {
       const base = getBaseVariant(v, this.catalog);
-      return this.readVerifiedManifest(base) !== null;
+      return (
+        this.readVerifiedManifest(base) !== null || this.isPreexistingVariantRecognized(base)
+      );
     }
     return true;
+  }
+
+  private computePartialDownloadedBytes(variant: PsionicModelVariant): number {
+    if (variant.shards && variant.shards.length > 0) {
+      let sum = 0;
+      for (const shard of variant.shards) {
+        try {
+          const finalSt = fs.statSync(this.shardWeightsPath(variant, shard));
+          if (finalSt.isFile() && finalSt.size === shard.expectedBytes) {
+            sum += finalSt.size;
+            continue;
+          }
+        } catch {
+          // Check .part next.
+        }
+        try {
+          sum += fs.statSync(this.shardPartPath(variant, shard)).size;
+        } catch {
+          // Missing shard.
+        }
+      }
+      return sum;
+    }
+    try {
+      return fs.statSync(this.partPath(variant)).size;
+    } catch {
+      return 0;
+    }
   }
 
   getStatus(variantId: string): PsionicVariantStatus {
@@ -440,16 +525,16 @@ export class PsionicModelStore extends EventEmitter {
     const pPath = this.partPath(v);
     const mPath = this.manifestPath(v);
     const manifest = this.readVerifiedManifest(v);
+    const preexistingReady = manifest === null && this.isPreexistingVariantRecognized(v);
+    const installed = this.isInstalled(v.id);
 
     let downloadedBytes = 0;
     if (manifest) {
       downloadedBytes = manifest.bytes;
+    } else if (preexistingReady) {
+      downloadedBytes = v.expectedBytes;
     } else {
-      try {
-        downloadedBytes = fs.statSync(pPath).size;
-      } catch {
-        downloadedBytes = 0;
-      }
+      downloadedBytes = this.computePartialDownloadedBytes(v);
     }
 
     const totalBytes = manifest?.bytes ?? v.expectedBytes;
@@ -462,7 +547,7 @@ export class PsionicModelStore extends EventEmitter {
       state = "downloading";
     } else if (this.pausedVariants.has(v.id)) {
       state = "paused";
-    } else if (this.isInstalled(v.id)) {
+    } else if (installed) {
       state = "ready";
     } else if (error) {
       state = "error";
@@ -473,24 +558,92 @@ export class PsionicModelStore extends EventEmitter {
     return {
       variantId: v.id,
       state,
-      installed: this.isInstalled(v.id),
+      installed,
       weightsPath: wPath,
       partPath: pPath,
       manifestPath: mPath,
       manifest,
       downloadedBytes,
       totalBytes,
-      verifyPct: this.lastVerifyPct.get(v.id) ?? (manifest ? 100 : 0),
+      verifyPct: this.lastVerifyPct.get(v.id) ?? (installed ? 100 : 0),
       error,
     };
+  }
+
+  async preflightHuggingFaceUrl(
+    url: string,
+    opts?: Omit<HfGgufPreflightOptions, "hfToken" | "fetchFn" | "freeDiskBytes"> & {
+      readonly freeDiskBytes?: number | undefined;
+    },
+  ): Promise<HfGgufPreflightResult> {
+    const hfToken = await this.resolveHFToken();
+    const freeDiskBytes = opts?.freeDiskBytes ?? this.freeDiskBytesFn(this.rootDir);
+    return preflightHuggingFaceGguf(url, {
+      ...opts,
+      hfToken,
+      fetchFn: this.fetchFn,
+      freeDiskBytes,
+    });
   }
 
   async writeVerifiedManifest(
     variant: PsionicModelVariant,
     sha256: string,
+    shardDigests?: readonly { readonly fileName: string; readonly sha256: string }[],
   ): Promise<PsionicManifest> {
+    const loops = resolveVariantModelFamily(variant) === "qwen4-35b-a3b" ? 1 : INKLING_DEFAULT_LOOPS;
+    const verifiedAt = Math.floor(Date.now() / 1000);
+
+    if (variant.shards && variant.shards.length > 0) {
+      let totalBytes = 0;
+      const manifestShards: PsionicManifestShard[] = [];
+      for (let i = 0; i < variant.shards.length; i += 1) {
+        const shard = variant.shards[i]!;
+        const sStat = await fsp.stat(this.shardWeightsPath(variant, shard));
+        totalBytes += sStat.size;
+        const digestEntry = shardDigests?.find((d) => d.fileName === shard.fileName);
+        manifestShards.push({
+          fileName: shard.fileName,
+          bytes: sStat.size,
+          sha256: (digestEntry?.sha256 ?? shard.sha256).toLowerCase(),
+          mtime: Math.floor(sStat.mtimeMs / 1000),
+        });
+      }
+      const firstShardPath = this.shardWeightsPath(variant, variant.shards[0]!);
+      const ggufMeta = await inspectManifestGgufMetaOnDisk(firstShardPath);
+      const primaryMtime = manifestShards[0]?.mtime ?? verifiedAt;
+      const primarySha = (manifestShards[0]?.sha256 ?? sha256).toLowerCase();
+      const manifest: PsionicManifest = {
+        model_id: variant.id,
+        weights: variant.fileName,
+        bytes: totalBytes,
+        sha256: primarySha,
+        mtime: primaryMtime,
+        verified: true,
+        loops,
+        verified_at: verifiedAt,
+        shards: manifestShards,
+        ...(ggufMeta !== undefined ? { gguf_meta: ggufMeta } : {}),
+      };
+      const sortedJson = `${JSON.stringify({
+        bytes: manifest.bytes,
+        ...(manifest.gguf_meta !== undefined ? { gguf_meta: manifest.gguf_meta } : {}),
+        loops: manifest.loops,
+        model_id: manifest.model_id,
+        mtime: manifest.mtime,
+        sha256: manifest.sha256,
+        shards: manifest.shards,
+        verified: manifest.verified,
+        verified_at: manifest.verified_at,
+        weights: manifest.weights,
+      })}\n`;
+      await writeAtomicFile(this.manifestPath(variant), sortedJson);
+      return manifest;
+    }
+
     const wPath = this.weightsPath(variant);
     const stat = await fsp.stat(wPath);
+    const ggufMeta = await inspectManifestGgufMetaOnDisk(wPath);
     const manifest: PsionicManifest = {
       model_id: variant.id,
       weights: variant.fileName,
@@ -498,90 +651,46 @@ export class PsionicModelStore extends EventEmitter {
       sha256: sha256.toLowerCase(),
       mtime: Math.floor(stat.mtimeMs / 1000),
       verified: true,
-      loops: INKLING_DEFAULT_LOOPS,
-      verified_at: Math.floor(Date.now() / 1000),
+      loops,
+      verified_at: verifiedAt,
+      ...(ggufMeta !== undefined ? { gguf_meta: ggufMeta } : {}),
     };
-    const sortedJson = `${JSON.stringify(
-      {
-        bytes: manifest.bytes,
-        loops: manifest.loops,
-        model_id: manifest.model_id,
-        mtime: manifest.mtime,
-        sha256: manifest.sha256,
-        verified: manifest.verified,
-        verified_at: manifest.verified_at,
-        weights: manifest.weights,
-      },
-    )}\n`;
+    const sortedJson = `${JSON.stringify({
+      bytes: manifest.bytes,
+      ...(manifest.gguf_meta !== undefined ? { gguf_meta: manifest.gguf_meta } : {}),
+      loops: manifest.loops,
+      model_id: manifest.model_id,
+      mtime: manifest.mtime,
+      sha256: manifest.sha256,
+      verified: manifest.verified,
+      verified_at: manifest.verified_at,
+      weights: manifest.weights,
+    })}\n`;
     await writeAtomicFile(this.manifestPath(variant), sortedJson);
     return manifest;
   }
 
   /**
-   * Streams a file in 4 MiB chunks to compute SHA-256 and emit `verifyPct` 0..100.
+   * Streams a file in chunks to compute SHA-256 and emit `verifyPct` 0..100.
    */
   async verifyFileSha256(
     filePath: string,
     expectedSha256: string,
     variantId: string,
+    aggregate?: { readonly offsetBytes: number; readonly grandTotalBytes: number },
   ): Promise<VerifyFileResult> {
-    const stat = await fsp.stat(filePath);
-    const total = stat.size;
-    const hash = crypto.createHash("sha256");
-    let processed = 0;
-    let lastEmitAt = 0;
-
-    const emitVerify = (force: boolean) => {
-      const now = Date.now();
-      if (!force && now - lastEmitAt < this.progressIntervalMs) {
-        return;
-      }
-      lastEmitAt = now;
-      const pct = total > 0 ? Math.min(100, Math.round((processed / total) * 100)) : 100;
-      this.lastVerifyPct.set(variantId, pct);
-      this.emit("progress", {
-        variantId,
-        phase: "verifying",
-        downloadedBytes: processed,
-        totalBytes: total,
-        bytesPerSec: 0,
-        etaSeconds: null,
-        verifyPct: pct,
-      } satisfies PsionicDownloadProgress);
-    };
-
-    emitVerify(true);
-
-    let fh: fsp.FileHandle | null = null;
-    try {
-      fh = await fsp.open(filePath, "r");
-      const buf = Buffer.allocUnsafe(this.verifyChunkBytes);
-      while (processed < total) {
-        const { bytesRead } = await fh.read(buf, 0, buf.length, processed);
-        if (bytesRead <= 0) break;
-        hash.update(buf.subarray(0, bytesRead));
-        processed += bytesRead;
-        emitVerify(false);
-      }
-    } finally {
-      if (fh) {
-        await fh.close().catch(() => {});
-      }
-    }
-
-    const digest = hash.digest("hex").toLowerCase();
-    emitVerify(true);
-
-    if (expectedSha256 && digest !== expectedSha256.toLowerCase()) {
-      return {
-        ok: false,
-        bytes: processed,
-        sha256: digest,
-        error: `SHA-256 mismatch for ${path.basename(filePath)} (expected ${expectedSha256.toLowerCase()}, got ${digest}).`,
-      };
-    }
-
-    return { ok: true, bytes: processed, sha256: digest, error: null };
+    return verifyFileSha256OnDisk({
+      filePath,
+      expectedSha256,
+      variantId,
+      verifyChunkBytes: this.verifyChunkBytes,
+      progressIntervalMs: this.progressIntervalMs,
+      ...(aggregate !== undefined ? { aggregate } : {}),
+      onProgress: (pct, progress) => {
+        this.lastVerifyPct.set(variantId, pct);
+        this.emit("progress", progress);
+      },
+    });
   }
 
   // ---- Hugging Face token management ----
@@ -636,7 +745,7 @@ export class PsionicModelStore extends EventEmitter {
     return null;
   }
 
-  // ---- Download lifecycle (Range resume, retries, auto-chain base, pause/resume/cancel) ----
+  // ---- Download lifecycle (Range resume, multi-shard, retries, auto-chain base, pause/resume/cancel) ----
 
   isBusy(variantId?: string): boolean {
     if (!variantId) {
@@ -648,7 +757,6 @@ export class PsionicModelStore extends EventEmitter {
     ) {
       return true;
     }
-    // Also treat base variant as busy if an overlay depending on it is downloading.
     if (this.activeDownload) {
       const active = getVariantById(this.activeDownload.variantId, this.catalog);
       if (active?.baseVariantId === variantId) {
@@ -660,7 +768,9 @@ export class PsionicModelStore extends EventEmitter {
 
   async download(variantId: string): Promise<PsionicManifest> {
     const target = this.getVariant(variantId);
-    if (target.isCustom || !target.downloadURL) {
+    const hasDownloadSource =
+      Boolean(target.downloadURL) || Boolean(target.shards && target.shards.length > 0);
+    if (target.isCustom || !hasDownloadSource) {
       throw new Error(`Variant "${variantId}" is not downloadable; import a local GGUF file instead.`);
     }
     if (this.activeDownload) {
@@ -672,10 +782,9 @@ export class PsionicModelStore extends EventEmitter {
     this.pausedVariants.delete(target.id);
     this.variantErrors.delete(target.id);
 
-    // Auto-chain base checkpoint download for LoRA / Maple overlays.
     if (isOverlayVariant(target)) {
       const base = getBaseVariant(target, this.catalog);
-      if (this.readVerifiedManifest(base) === null) {
+      if (!this.isInstalled(base.id)) {
         await this.downloadSingleVariant(base);
       }
     }
@@ -697,15 +806,19 @@ export class PsionicModelStore extends EventEmitter {
 
   async cancel(): Promise<void> {
     if (!this.activeDownload) return;
-    const { variantId, partPath, isCompanion, controller, promise } = this.activeDownload;
+    const { variantId, partPaths, isCompanion, companionSpec, controller, promise } =
+      this.activeDownload;
     this.activeDownload.mode = "canceling";
     this.pausedVariants.delete(variantId);
     controller.abort();
     await promise.catch(() => {});
-    await fsp.rm(partPath, { force: true }).catch(() => {});
+    for (const pPath of partPaths) {
+      await fsp.rm(pPath, { force: true }).catch(() => {});
+      await fsp.rm(`${pPath}.state.json`, { force: true }).catch(() => {});
+    }
     this.variantErrors.delete(variantId);
     if (isCompanion) {
-      this.emit("companion-change", this.getCompanionStatus());
+      this.emit("companion-change", this.getCompanionStatus(companionSpec ?? this.companion));
     } else {
       this.emit("status-change", this.getStatus(variantId));
     }
@@ -725,7 +838,7 @@ export class PsionicModelStore extends EventEmitter {
 
     this.activeDownload = {
       variantId: variant.id,
-      partPath: this.partPath(variant),
+      partPaths: this.allPartPaths(variant),
       isCompanion: false,
       controller,
       mode: "running",
@@ -734,7 +847,10 @@ export class PsionicModelStore extends EventEmitter {
     this.emit("status-change", this.getStatus(variant.id));
 
     try {
-      const manifest = await this.runRangeDownloadAndVerify(variant, controller.signal);
+      const manifest =
+        variant.shards && variant.shards.length > 0
+          ? await this.runMultiShardDownloadAndVerify(variant, variant.shards, controller.signal)
+          : await this.runRangeDownloadAndVerify(variant, controller.signal);
       return manifest;
     } catch (err) {
       const mode = this.activeDownload?.mode;
@@ -761,12 +877,13 @@ export class PsionicModelStore extends EventEmitter {
   }
 
   /**
-   * Downloads and SHA-256-verifies the optional DSpark companion (`mtp.safetensors`)
-   * into `~/.openagents/models/inkling-2-mini/mtp.safetensors` with resumable Range requests.
+   * Downloads and SHA-256-verifies a companion artifact (`mtp.safetensors`, `mtp-Qwen4-*.gguf`,
+   * or `mmproj-Qwen4-*.gguf`) with resumable Range requests.
    */
   async downloadCompanion(
-    companion: PsionicCompanionFile = this.companion,
+    companionOrId: PsionicCompanionFile | string = this.companion,
   ): Promise<PsionicManifest> {
+    const companion = this.getCompanion(companionOrId);
     const existingManifest = this.readVerifiedCompanionManifest(companion);
     if (existingManifest) {
       return existingManifest;
@@ -777,7 +894,6 @@ export class PsionicModelStore extends EventEmitter {
       );
     }
 
-    // If mtp.safetensors already exists on disk without a manifest, verify it in place first.
     if (this.hasCompanionFile(companion)) {
       try {
         return await this.verifyCompanion(companion);
@@ -800,8 +916,9 @@ export class PsionicModelStore extends EventEmitter {
 
     this.activeDownload = {
       variantId: companion.id,
-      partPath: pPath,
+      partPaths: [pPath],
       isCompanion: true,
+      companionSpec: companion,
       controller,
       mode: "running",
       promise: donePromise,
@@ -815,6 +932,13 @@ export class PsionicModelStore extends EventEmitter {
         fileName: companion.fileName,
         downloadURL: companion.downloadURL,
         expectedBytes: companion.expectedBytes,
+        sha256: companion.sha256,
+        swarm: companion.swarm,
+        gateTarget: companion.fileName.toLowerCase().endsWith(".safetensors")
+          ? "safetensors"
+          : companion.id.includes("mmproj")
+            ? "mmproj"
+            : "raw",
         diskHeadroomBytes: companion.diskHeadroomBytes,
         requiresHFToken: false,
         httpRangeEnd: null,
@@ -868,25 +992,25 @@ export class PsionicModelStore extends EventEmitter {
     }
   }
 
-  /**
-   * Verifies an existing DSpark companion file (`mtp.safetensors`) on disk against its pinned SHA-256.
-   */
   async verifyCompanion(
-    companion: PsionicCompanionFile = this.companion,
+    companionOrId: PsionicCompanionFile | string = this.companion,
   ): Promise<PsionicManifest> {
+    const companion = this.getCompanion(companionOrId);
     if (this.isBusy()) {
-      throw new Error("Cannot verify DSpark while another download or verification is active.");
+      throw new Error(
+        `Cannot verify ${companion.name} while another download or verification is active.`,
+      );
     }
     const cPath = this.companionPath(companion);
     try {
       const st = await fsp.stat(cPath);
       if (!st.isFile() || st.size <= 0) {
-        throw new Error(`DSpark companion file "${companion.fileName}" is missing or empty.`);
+        throw new Error(`Companion file "${companion.fileName}" is missing or empty.`);
       }
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code === "ENOENT") {
-        throw new Error(`DSpark companion file "${companion.fileName}" is not downloaded yet.`);
+        throw new Error(`Companion file "${companion.fileName}" is not downloaded yet.`);
       }
       throw err;
     }
@@ -919,15 +1043,13 @@ export class PsionicModelStore extends EventEmitter {
     }
   }
 
-  /**
-   * Deletes `mtp.safetensors` (+ partial/manifest) without removing base model weights.
-   */
   async deleteCompanion(
-    companion: PsionicCompanionFile = this.companion,
+    companionOrId: PsionicCompanionFile | string = this.companion,
     opts: DeleteVariantOptions = {},
   ): Promise<void> {
+    const companion = this.getCompanion(companionOrId);
     if (opts.isTurnActive?.()) {
-      throw new Error("Cannot remove DSpark while an inference turn is active.");
+      throw new Error(`Cannot remove ${companion.name} while an inference turn is active.`);
     }
     if (this.isBusy(companion.id)) {
       throw new Error(
@@ -937,8 +1059,13 @@ export class PsionicModelStore extends EventEmitter {
     if (opts.stopServer) {
       await opts.stopServer();
     }
-    await fsp.rm(this.companionPath(companion), { force: true });
+    const cPath = this.companionPath(companion);
+    if (this.onBeforeUnlinkPaths) {
+      await this.onBeforeUnlinkPaths([cPath]);
+    }
+    await fsp.rm(cPath, { force: true });
     await fsp.rm(this.companionPartPath(companion), { force: true });
+    await fsp.rm(`${this.companionPartPath(companion)}.state.json`, { force: true });
     await fsp.rm(this.companionManifestPath(companion), { force: true });
 
     this.pausedVariants.delete(companion.id);
@@ -953,243 +1080,39 @@ export class PsionicModelStore extends EventEmitter {
     readonly fileName: string;
     readonly downloadURL: string;
     readonly expectedBytes: number;
+    readonly sha256?: string | undefined;
+    readonly swarm?: SwarmLocator | undefined;
+    readonly gateTarget?: string | undefined;
     readonly diskHeadroomBytes: number;
     readonly requiresHFToken: boolean;
     readonly httpRangeEnd: number | null;
     readonly dir: string;
     readonly partPath: string;
     readonly signal: AbortSignal;
+    readonly aggregateOffsetBytes?: number;
+    readonly aggregateTotalBytes?: number;
   }): Promise<void> {
-    const { dir, partPath: pPath, signal } = target;
-    await fsp.mkdir(dir, { recursive: true });
-
-    let curBytes = 0;
-    try {
-      curBytes = (await fsp.stat(pPath)).size;
-    } catch {
-      curBytes = 0;
-    }
-
-    if (target.expectedBytes > 0 && curBytes > target.expectedBytes) {
-      await fsp.rm(pPath, { force: true });
-      curBytes = 0;
-    }
-
-    const remainingBytes = Math.max(0, target.expectedBytes - curBytes);
-    const requiredFree = remainingBytes + target.diskHeadroomBytes;
-    const freeBytes = this.freeDiskBytesFn(dir);
-    if (freeBytes > 0 && freeBytes < requiredFree) {
-      throw new Error(
-        `Insufficient free disk space for ${target.name}: need ${requiredFree} bytes, only ${freeBytes} bytes available.`,
-      );
-    }
-
-    const headers: Record<string, string> = {};
     const hfToken = await this.resolveHFToken();
-    if (hfToken) {
-      headers.Authorization = `Bearer ${hfToken}`;
-    } else if (target.requiresHFToken) {
-      throw new Error(
-        `${target.name} requires a Hugging Face token. Configure a token before downloading.`,
-      );
-    }
-
-    // Download loop with up to maxRetries transient/5xx retries.
-    let attempt = 0;
-    let emaBytesPerSec = 0;
-
-    while (target.expectedBytes === 0 || curBytes < target.expectedBytes) {
-      if (signal.aborted) {
-        throw new Error("Aborted");
-      }
-
-      const reqHeaders: Record<string, string> = { ...headers };
-      if (curBytes > 0 || target.httpRangeEnd !== null) {
-        const rangeEnd = target.httpRangeEnd !== null ? String(target.httpRangeEnd) : "";
-        reqHeaders.Range = `bytes=${curBytes}-${rangeEnd}`;
-      }
-
-      let response: Response;
-      try {
-        response = await this.fetchFn(target.downloadURL, {
-          method: "GET",
-          headers: reqHeaders,
-          redirect: "follow",
-          signal,
-        });
-      } catch (err) {
-        if (signal.aborted) throw err;
-        attempt += 1;
-        if (attempt > this.maxRetries) {
-          const msg = err instanceof Error ? err.message : String(err);
-          throw new Error(`Network error downloading ${target.fileName}: ${msg}`);
-        }
-        await sleep(this.retryDelayMs * attempt, signal);
-        continue;
-      }
-
-      if (response.status === 401 || response.status === 403) {
-        throw new Error(
-          `Access denied (HTTP ${response.status}) for ${target.fileName}. Check your Hugging Face token.`,
-        );
-      }
-
-      if (response.status === 416) {
-        if (target.expectedBytes > 0 && curBytes === target.expectedBytes) {
-          break;
-        }
-        // Offset invalid on server: restart cleanly from byte 0.
-        await fsp.rm(pPath, { force: true });
-        curBytes = 0;
-        attempt += 1;
-        if (attempt > this.maxRetries) {
-          throw new Error(`HTTP 416 Range Not Satisfiable for ${target.fileName}.`);
-        }
-        continue;
-      }
-
-      if (isRetryableStatus(response.status)) {
-        attempt += 1;
-        if (attempt > this.maxRetries) {
-          throw new Error(
-            `Download failed for ${target.fileName} after ${this.maxRetries} retries (HTTP ${response.status}).`,
-          );
-        }
-        await sleep(this.retryDelayMs * attempt, signal);
-        continue;
-      }
-
-      if (response.status !== 200 && response.status !== 206) {
-        throw new Error(
-          `Unexpected HTTP ${response.status} while downloading ${target.fileName}.`,
-        );
-      }
-
-      // Enforce 206 when resuming from curBytes > 0; if server sent 200, restart cleanly from 0.
-      let append = curBytes > 0 && response.status === 206;
-      if (curBytes > 0 && response.status === 200) {
-        curBytes = 0;
-        append = false;
-      }
-
-      const contentLengthHeader = response.headers.get("content-length");
-      const contentLength = contentLengthHeader ? Number(contentLengthHeader) : 0;
-      const totalBytes =
-        target.expectedBytes > 0
-          ? target.expectedBytes
-          : contentLength > 0
-            ? curBytes + contentLength
-            : 0;
-
-      if (!response.body) {
-        throw new Error(`Empty response body while downloading ${target.fileName}.`);
-      }
-
-      const writer = fs.createWriteStream(pPath, { flags: append ? "a" : "w" });
-      const reader = response.body.getReader();
-
-      let lastTickAt = Date.now();
-      let lastTickBytes = curBytes;
-      let streamFailed = false;
-
-      const emitDownloadProgress = (force: boolean) => {
-        const now = Date.now();
-        const elapsedMs = now - lastTickAt;
-        if (!force && elapsedMs < this.progressIntervalMs) {
-          return;
-        }
-        if (elapsedMs > 0) {
-          const instRate = ((curBytes - lastTickBytes) * 1000) / elapsedMs;
-          emaBytesPerSec =
-            emaBytesPerSec === 0
-              ? instRate
-              : EMA_ALPHA * instRate + (1 - EMA_ALPHA) * emaBytesPerSec;
-          lastTickAt = now;
-          lastTickBytes = curBytes;
-        }
-        const rem = totalBytes > 0 ? Math.max(0, totalBytes - curBytes) : 0;
-        const etaSeconds =
-          totalBytes > 0 && emaBytesPerSec > 0 ? Math.ceil(rem / emaBytesPerSec) : null;
-        this.emit("progress", {
-          variantId: target.id,
-          phase: "downloading",
-          downloadedBytes: curBytes,
-          totalBytes,
-          bytesPerSec: Math.round(emaBytesPerSec),
-          etaSeconds,
-          verifyPct: 0,
-        } satisfies PsionicDownloadProgress);
-      };
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (value && value.byteLength > 0) {
-            if (!writer.write(value)) {
-              await new Promise<void>((resolve, reject) => {
-                const onDrain = () => {
-                  writer.off("error", onError);
-                  resolve();
-                };
-                const onError = (err: Error) => {
-                  writer.off("drain", onDrain);
-                  reject(err);
-                };
-                writer.once("drain", onDrain);
-                writer.once("error", onError);
-              });
-            }
-            curBytes += value.byteLength;
-            emitDownloadProgress(false);
-          }
-        }
-        await new Promise<void>((resolve, reject) => {
-          const onFinish = () => {
-            writer.off("error", onError);
-            resolve();
-          };
-          const onError = (err: Error) => {
-            writer.off("finish", onFinish);
-            reject(err);
-          };
-          writer.once("finish", onFinish);
-          writer.once("error", onError);
-          writer.end();
-        });
-        emitDownloadProgress(true);
-      } catch (err) {
-        writer.destroy();
-        await reader.cancel().catch(() => {});
-        if (signal.aborted) {
-          throw err;
-        }
-        streamFailed = true;
-        attempt += 1;
-        if (attempt > this.maxRetries) {
-          const msg = err instanceof Error ? err.message : String(err);
-          throw new Error(`Stream interrupted downloading ${target.fileName}: ${msg}`);
-        }
-        await sleep(this.retryDelayMs * attempt, signal);
-      }
-
-      if (!streamFailed) {
-        if (target.expectedBytes === 0) {
-          break;
-        }
-        if (curBytes >= target.expectedBytes) {
-          break;
-        }
-        // Premature EOF before expectedBytes: retry Range from new curBytes.
-        attempt += 1;
-        if (attempt > this.maxRetries) {
-          throw new Error(
-            `Download truncated for ${target.fileName}: received ${curBytes} of ${target.expectedBytes} bytes.`,
-          );
-        }
-        await sleep(this.retryDelayMs * attempt, signal);
-      }
-    }
+    await downloadUrlToPartFileWithSwarm({
+      ...target,
+      hfToken,
+      swarmBinaryPath: this.swarmBinaryPath,
+      hasCustomFetchFn: this.hasCustomFetchFn,
+      explicitSwarmBinary: this.explicitSwarmBinary,
+      env: this.env,
+      getHfFirst: this.getHfFirst,
+      swarmExtraPeers: this.swarmExtraPeers,
+      swarmDisableLsd: this.swarmDisableLsd,
+      swarmDisableDht: this.swarmDisableDht,
+      swarmGraceMs: this.swarmGraceMs,
+      fetchFn: this.fetchFn,
+      freeDiskBytesFn: this.freeDiskBytesFn,
+      maxRetries: this.maxRetries,
+      retryDelayMs: this.retryDelayMs,
+      progressIntervalMs: this.progressIntervalMs,
+      runSwarmFetchFn: runSwarmFetch,
+      onProgress: (progress) => this.emit("progress", progress),
+    });
   }
 
   private async runRangeDownloadAndVerify(
@@ -1200,12 +1123,24 @@ export class PsionicModelStore extends EventEmitter {
     const pPath = this.partPath(variant);
     const wPath = this.weightsPath(variant);
 
+    const gateTarget =
+      variant.overlayKind === "maple"
+        ? "maple"
+        : variant.overlayKind === "lora"
+          ? "lora"
+          : expectedArchitectureForVariant(variant) === "qwen4exp"
+            ? "qwen4"
+            : "inkling2";
+
     await this.downloadUrlToPartFile({
       id: variant.id,
       name: variant.name,
       fileName: variant.fileName,
       downloadURL: variant.downloadURL,
       expectedBytes: variant.expectedBytes,
+      sha256: variant.sha256,
+      swarm: variant.swarm,
+      gateTarget,
       diskHeadroomBytes: variant.diskHeadroomBytes,
       requiresHFToken: variant.requiresHFToken,
       httpRangeEnd: variant.httpRangeEnd,
@@ -1214,12 +1149,16 @@ export class PsionicModelStore extends EventEmitter {
       signal,
     });
 
-    // Verification phase (streaming SHA-256 + GGUF/overlay header check when unpinned).
     this.activeVerifyVariantId = variant.id;
     this.emit("status-change", this.getStatus(variant.id));
 
-    if (!variant.sha256) {
-      const headerError = await validateGGUFHeader(pPath, isOverlayVariant(variant));
+    const expectedArch = expectedArchitectureForVariant(variant);
+    if (!variant.sha256 || expectedArch === "qwen4exp") {
+      const headerError = await validateGGUFHeader(
+        pPath,
+        isOverlayVariant(variant),
+        expectedArch,
+      );
       if (headerError) {
         await fsp.rm(pPath, { force: true }).catch(() => {});
         throw new Error(headerError);
@@ -1232,7 +1171,6 @@ export class PsionicModelStore extends EventEmitter {
       throw new Error(verified.error ?? `Verification failed for ${variant.fileName}.`);
     }
 
-    // Atomic promotion: .part -> final weights path, then atomic manifest.json.
     await fsp.rename(pPath, wPath);
     const manifest = await this.writeVerifiedManifest(variant, verified.sha256);
     this.activeVerifyVariantId = null;
@@ -1241,10 +1179,107 @@ export class PsionicModelStore extends EventEmitter {
     return manifest;
   }
 
-  /**
-   * Verifies an existing downloaded weights file on disk via streaming SHA-256
-   * (and GGUF/overlay header validation when SHA-256 is unpinned) and refreshes `manifest.json`.
-   */
+  private async runMultiShardDownloadAndVerify(
+    variant: PsionicModelVariant,
+    shards: readonly PsionicModelShard[],
+    signal: AbortSignal,
+  ): Promise<PsionicManifest> {
+    const dir = this.variantDir(variant);
+    await fsp.mkdir(dir, { recursive: true });
+
+    const grandTotalBytes = shards.reduce((acc, s) => acc + s.expectedBytes, 0);
+
+    // Pre-check total remaining disk space across all shards before downloading.
+    let totalRemaining = 0;
+    for (const shard of shards) {
+      const finalPath = this.shardWeightsPath(variant, shard);
+      const partPath = this.shardPartPath(variant, shard);
+      let existingBytes = 0;
+      try {
+        const st = await fsp.stat(finalPath);
+        if (st.isFile() && st.size === shard.expectedBytes) {
+          existingBytes = st.size;
+        }
+      } catch {
+        // Check .part next.
+      }
+      if (existingBytes === 0) {
+        try {
+          existingBytes = Math.min(shard.expectedBytes, (await fsp.stat(partPath)).size);
+        } catch {
+          existingBytes = 0;
+        }
+      }
+      totalRemaining += Math.max(0, shard.expectedBytes - existingBytes);
+    }
+
+    const freeBytes = this.freeDiskBytesFn(dir);
+    const requiredFree = totalRemaining + variant.diskHeadroomBytes;
+    if (freeBytes > 0 && freeBytes < requiredFree) {
+      throw new Error(
+        `Insufficient free disk space for ${variant.name}: need ${requiredFree} bytes, only ${freeBytes} bytes available.`,
+      );
+    }
+
+    let completedOffsetBytes = 0;
+    for (const shard of shards) {
+      const finalPath = this.shardWeightsPath(variant, shard);
+      const partPath = this.shardPartPath(variant, shard);
+      let finalMatchesSize = false;
+      try {
+        const st = await fsp.stat(finalPath);
+        finalMatchesSize = st.isFile() && st.size === shard.expectedBytes;
+      } catch {
+        finalMatchesSize = false;
+      }
+
+      if (!finalMatchesSize) {
+        await this.downloadUrlToPartFile({
+          id: variant.id,
+          name: `${variant.name} (${shard.fileName})`,
+          fileName: shard.fileName,
+          downloadURL: shard.downloadURL,
+          expectedBytes: shard.expectedBytes,
+          sha256: shard.sha256,
+          swarm: shard.swarm,
+          gateTarget: completedOffsetBytes === 0 ? "qwen4" : "raw",
+          diskHeadroomBytes: 0,
+          requiresHFToken: variant.requiresHFToken,
+          httpRangeEnd: null,
+          dir,
+          partPath,
+          signal,
+          aggregateOffsetBytes: completedOffsetBytes,
+          aggregateTotalBytes: grandTotalBytes,
+        });
+      }
+      completedOffsetBytes += shard.expectedBytes;
+    }
+
+    this.activeVerifyVariantId = variant.id;
+    this.emit("status-change", this.getStatus(variant.id));
+
+    const shardDigests = await verifyAndPromoteShardsOnDisk({
+      variant,
+      shards,
+      grandTotalBytes,
+      shardPartPath: (shard) => this.shardPartPath(variant, shard),
+      shardWeightsPath: (shard) => this.shardWeightsPath(variant, shard),
+      verifyFileSha256Fn: (fp, expected, vid, agg) =>
+        this.verifyFileSha256(fp, expected, vid, agg),
+    });
+
+    const manifest = await this.writeVerifiedManifest(
+      variant,
+      shardDigests[0]?.sha256 ?? variant.sha256,
+      shardDigests,
+    );
+    this.activeVerifyVariantId = null;
+    this.variantErrors.delete(variant.id);
+    this.emit("status-change", this.getStatus(variant.id));
+    return manifest;
+  }
+
   async verifyVariant(variantId: string): Promise<PsionicManifest> {
     if (this.isBusy()) {
       throw new Error("Cannot verify local model while another download or verification is active.");
@@ -1266,6 +1301,56 @@ export class PsionicModelStore extends EventEmitter {
   }
 
   private async verifySingleVariantOnDisk(variant: PsionicModelVariant): Promise<PsionicManifest> {
+    if (variant.shards && variant.shards.length > 0) {
+      let grandTotal = 0;
+      for (const shard of variant.shards) {
+        const sPath = this.shardWeightsPath(variant, shard);
+        try {
+          const st = await fsp.stat(sPath);
+          if (!st.isFile() || st.size <= 0) {
+            throw new Error(`Model shard "${shard.fileName}" is missing or empty.`);
+          }
+          grandTotal += st.size;
+        } catch (err) {
+          const code = (err as NodeJS.ErrnoException).code;
+          if (code === "ENOENT") {
+            throw new Error(`Model shard "${shard.fileName}" is not downloaded yet.`);
+          }
+          throw err;
+        }
+      }
+
+      this.activeVerifyVariantId = variant.id;
+      this.variantErrors.delete(variant.id);
+      this.emit("status-change", this.getStatus(variant.id));
+
+      try {
+        const shardDigests = await verifyExistingShardsOnDisk({
+          variant,
+          shards: variant.shards,
+          grandTotalBytes: grandTotal,
+          shardWeightsPath: (shard) => this.shardWeightsPath(variant, shard),
+          verifyFileSha256Fn: (fp, expected, vid, agg) =>
+            this.verifyFileSha256(fp, expected, vid, agg),
+        });
+        const manifest = await this.writeVerifiedManifest(
+          variant,
+          shardDigests[0]?.sha256 ?? variant.sha256,
+          shardDigests,
+        );
+        this.activeVerifyVariantId = null;
+        this.variantErrors.delete(variant.id);
+        this.emit("status-change", this.getStatus(variant.id));
+        return manifest;
+      } catch (err) {
+        this.activeVerifyVariantId = null;
+        const msg = err instanceof Error ? err.message : String(err);
+        this.variantErrors.set(variant.id, msg);
+        this.emit("status-change", this.getStatus(variant.id));
+        throw err;
+      }
+    }
+
     const wPath = this.weightsPath(variant);
     try {
       const st = await fsp.stat(wPath);
@@ -1285,8 +1370,13 @@ export class PsionicModelStore extends EventEmitter {
     this.emit("status-change", this.getStatus(variant.id));
 
     try {
-      if (!variant.sha256) {
-        const headerErr = await validateGGUFHeader(wPath, isOverlayVariant(variant));
+      const expectedArch = expectedArchitectureForVariant(variant);
+      if (!variant.sha256 || expectedArch === "qwen4exp") {
+        const headerErr = await validateGGUFHeader(
+          wPath,
+          isOverlayVariant(variant),
+          expectedArch,
+        );
         if (headerErr) {
           throw new Error(headerErr);
         }
@@ -1311,52 +1401,56 @@ export class PsionicModelStore extends EventEmitter {
 
   /**
    * Imports a user-supplied custom `.gguf` checkpoint after validating GGUF v3 magic,
-   * version 3, and `inkling2_loop` architecture metadata.
+   * version 3, and architecture metadata (`inkling2_loop` for `inkling-2-mini-custom`,
+   * `qwen4exp` for `qwen4-35b-a3b-custom`).
    */
-  async importCustomModel(sourcePath: string): Promise<PsionicManifest> {
+  async importCustomModel(
+    sourcePath: string,
+    customVariantId?: string,
+  ): Promise<PsionicManifest> {
     if (this.isBusy()) {
       throw new Error("Cannot import a custom model while another download or verification is active.");
     }
-    const headerErr = await validateGGUFHeader(sourcePath, false);
-    if (headerErr) {
-      throw new Error(headerErr);
-    }
 
-    const variant = getVariantById(INKLING_2_MINI_CUSTOM.id, this.catalog) ?? INKLING_2_MINI_CUSTOM;
-    const dir = this.variantDir(variant);
-    const pPath = this.partPath(variant);
-    const wPath = this.weightsPath(variant);
+    const targetCustom = await resolveCustomModelVariantTarget({
+      sourcePath,
+      customVariantId,
+      catalog: this.catalog,
+      fallbackQwen4Custom: QWEN4_35B_A3B_CUSTOM,
+      fallbackInklingCustom: INKLING_2_MINI_CUSTOM,
+      getVariantByIdFn: getVariantById,
+    });
+
+    const dir = this.variantDir(targetCustom);
+    const pPath = this.partPath(targetCustom);
+    const wPath = this.weightsPath(targetCustom);
     await fsp.mkdir(dir, { recursive: true });
 
-    this.activeVerifyVariantId = variant.id;
-    this.variantErrors.delete(variant.id);
-    this.emit("status-change", this.getStatus(variant.id));
+    this.activeVerifyVariantId = targetCustom.id;
+    this.variantErrors.delete(targetCustom.id);
+    this.emit("status-change", this.getStatus(targetCustom.id));
 
     try {
       await fsp.copyFile(sourcePath, pPath);
-      const verified = await this.verifyFileSha256(pPath, "", variant.id);
+      const verified = await this.verifyFileSha256(pPath, "", targetCustom.id);
       if (!verified.ok) {
         await fsp.rm(pPath, { force: true }).catch(() => {});
         throw new Error(verified.error ?? "Custom model verification failed.");
       }
       await fsp.rename(pPath, wPath);
-      const manifest = await this.writeVerifiedManifest(variant, verified.sha256);
+      const manifest = await this.writeVerifiedManifest(targetCustom, verified.sha256);
       this.activeVerifyVariantId = null;
-      this.emit("status-change", this.getStatus(variant.id));
+      this.emit("status-change", this.getStatus(targetCustom.id));
       return manifest;
     } catch (err) {
       this.activeVerifyVariantId = null;
       const msg = err instanceof Error ? err.message : String(err);
-      this.variantErrors.set(variant.id, msg);
-      this.emit("status-change", this.getStatus(variant.id));
+      this.variantErrors.set(targetCustom.id, msg);
+      this.emit("status-change", this.getStatus(targetCustom.id));
       throw err;
     }
   }
 
-  /**
-   * Safely deletes a model variant. Refuses while a turn, download, or verification is active,
-   * and stops the local inference server before removing files on disk.
-   */
   async deleteVariant(
     variantId: string,
     opts: DeleteVariantOptions = {},
@@ -1375,9 +1469,21 @@ export class PsionicModelStore extends EventEmitter {
       await opts.stopServer();
     }
 
-    await fsp.rm(this.weightsPath(v), { force: true });
-    await fsp.rm(this.partPath(v), { force: true });
-    await fsp.rm(this.manifestPath(v), { force: true });
+    const weightsPaths = this.allWeightsPaths(v);
+    if (this.onBeforeUnlinkPaths) {
+      await this.onBeforeUnlinkPaths(weightsPaths);
+    }
+
+    const repackCacheFiles = this.findQwen4RepackCacheFiles(v);
+    for (const targetPath of [
+      ...weightsPaths,
+      ...this.allPartPaths(v),
+      ...this.allPartPaths(v).map((p) => `${p}.state.json`),
+      ...repackCacheFiles,
+      this.manifestPath(v),
+    ]) {
+      await fsp.rm(targetPath, { force: true }).catch(() => {});
+    }
     await fsp.rmdir(this.variantDir(v)).catch(() => {});
 
     this.pausedVariants.delete(v.id);

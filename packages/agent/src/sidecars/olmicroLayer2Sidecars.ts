@@ -14,6 +14,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { Context, Effect, Layer } from "effect"
 
 export const OLMICRO_MAX_STEP_LATENCY_MS = 80
 export const OLMICRO_MAX_RESCUE_BRIEF_TOKENS = 2_000
@@ -1398,3 +1399,26 @@ export const buildForensicInklingLoopBenchmarkTrace = (): {
     steps
   }
 }
+
+export class OlmicroSidecarCoordinatorService extends Context.Service<
+  OlmicroSidecarCoordinatorService,
+  OlmicroShadowSidecarCoordinator
+>()("@openagentsinc/agent/OlmicroSidecarCoordinatorService") {}
+
+/**
+ * Builds a scoped Effect `Layer` providing `OlmicroSidecarCoordinatorService`,
+ * closing its SQLite shadow telemetry database automatically on `Scope` close (#14499).
+ */
+export const makeOlmicroSidecarCoordinatorLayer = (
+  options?: ConstructorParameters<typeof OlmicroShadowSidecarCoordinator>[0]
+): Layer.Layer<OlmicroSidecarCoordinatorService> =>
+  Layer.effect(
+    OlmicroSidecarCoordinatorService,
+    Effect.acquireRelease(
+      Effect.sync(() => new OlmicroShadowSidecarCoordinator(options)),
+      (coordinator) =>
+        Effect.sync(() => {
+          coordinator.close()
+        })
+    )
+  )

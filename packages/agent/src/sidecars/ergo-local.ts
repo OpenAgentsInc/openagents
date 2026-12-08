@@ -6,7 +6,9 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Context, Effect, Layer } from "effect"
 import { HttpSidecarSupervisor } from "./HttpSidecarSupervisor.ts"
+import { SidecarSpawnError } from "./sidecarErrors.ts"
 
 export interface ErgoLocalResolvedPaths {
   readonly supported: boolean
@@ -249,4 +251,53 @@ export class ErgoLocalSupervisor {
     this.activeBaseUrl = null
     await this.httpSupervisor.stopProcess()
   }
+
+  readonly ensureServerBaseUrlEffect = Effect.fn("ErgoLocalSupervisor.ensureServerBaseUrl")(
+    function* (this: ErgoLocalSupervisor) {
+      return yield* Effect.tryPromise({
+        try: () => this.ensureServerBaseUrl(),
+      catch: (err) =>
+        new SidecarSpawnError({
+          sidecarName: "psionic-ergo-metal",
+          command: "psionic-ergo-metal",
+          message: err instanceof Error ? err.message : String(err),
+          cause: err
+        })
+    })
+  })
+
+  readonly disposeEffect = Effect.fn("ErgoLocalSupervisor.dispose")(function* (
+    this: ErgoLocalSupervisor
+  ) {
+    yield* Effect.tryPromise({
+      try: () => this.dispose(),
+      catch: (err) => err
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.logDebug("ErgoLocalSupervisor.dispose ignored teardown error", {
+          reason: err instanceof Error ? err.message : String(err)
+        })
+      )
+    )
+  })
 }
+
+export class ErgoLocalSupervisorService extends Context.Service<
+  ErgoLocalSupervisorService,
+  ErgoLocalSupervisor
+>()("@openagentsinc/agent/ErgoLocalSupervisorService") {}
+
+/**
+ * Builds a scoped Effect `Layer` providing `ErgoLocalSupervisorService`,
+ * automatically stopping `psionic-ergo-metal` when the enclosing `Scope` closes.
+ */
+export const makeErgoLocalSupervisorLayer = (
+  opts: ErgoLocalSupervisorOptions = {}
+): Layer.Layer<ErgoLocalSupervisorService> =>
+  Layer.effect(
+    ErgoLocalSupervisorService,
+    Effect.acquireRelease(
+      Effect.sync(() => new ErgoLocalSupervisor(opts)),
+      (supervisor) => supervisor.disposeEffect()
+    )
+  )

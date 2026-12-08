@@ -1,12 +1,16 @@
-// Firm reason: 6 (Electron desktop main-process Psionic Inkling 2 Mini runtime facade in Node.js)
+// Firm reason: 6 (Canonical Psionic Inkling 2 Mini & Qwen4-35B-A3B runtime facade with Effect v4 Service & Layer #14337 #14499)
 
 import { EventEmitter } from "node:events";
+import { Context, Effect, Layer } from "effect";
 import {
   DSPARK_MTP_COMPANION,
   PSIONIC_MODEL_CATALOG,
+  QWEN4_MMPROJ_BF16_COMPANION,
+  QWEN4_MTP_Q4KM_COMPANION,
   getBaseVariant,
   getVariantById,
   isOverlayVariant,
+  resolveVariantModelFamily,
   selectDefaultVariant,
   type PsionicCompanionFile,
   type PsionicModelVariant,
@@ -17,7 +21,12 @@ import {
   type ProbeHardwareOptions,
   type PsionicHardwarePolicy,
   type PsionicHardwareReport,
-} from "./hardware.ts";
+} from "./hardwarePolicy.ts";
+import {
+  ModelDownloadError,
+  SidecarSpawnError,
+  type PsionicStoreError,
+} from "./sidecarErrors.ts";
 import {
   PsionicModelStore,
   type DeleteVariantOptions,
@@ -28,15 +37,25 @@ import {
   type PsionicVariantStatus,
 } from "./store.ts";
 import {
+  cancelStoreDownloadEffect,
+  classifyPsionicStoreError,
+  downloadVariantEffect,
+  verifyVariantEffect,
+} from "./storeEffect.ts";
+import {
   PsionicProcessSupervisor,
   type PsionicSupervisorOptions,
   type PsionicSupervisorSnapshot,
 } from "./supervisor.ts";
 
 export * from "./catalog.ts";
-export * from "./hardware.ts";
+export * from "./hardwarePolicy.ts";
 export * from "./store.ts";
+export * from "./storeEffect.ts";
 export * from "./supervisor.ts";
+export * from "./swarmOperations.ts";
+export * from "./swarmSeedManager.ts";
+export * from "./sidecarErrors.ts";
 
 export interface PsionicManagerOptions {
   store?: PsionicStoreOptions;
@@ -54,8 +73,8 @@ export interface PsionicHardwareProbeResult {
 }
 
 /**
- * Unified main-process facade wiring catalog, hardware policy, verified store,
- * and process supervisor for `apps/desktop/src/main/desktop.ts`.
+ * Unified canonical facade wiring catalog, PLE-aware hardware policy, verified store,
+ * and process supervisor across `@openagentsinc/agent` and `apps/desktop` (#14499).
  */
 export class PsionicLocalModelManager extends EventEmitter {
   readonly store: PsionicModelStore;
@@ -73,7 +92,7 @@ export class PsionicLocalModelManager extends EventEmitter {
     this.hardwareOpts = opts.hardware ?? {};
     this.getContextOverride = opts.getContextOverride;
     this.getDsparkEnabled = opts.getDsparkEnabled;
-    this.activeVariantId = opts.defaultVariantId ?? PSIONIC_MODEL_CATALOG[0].id;
+    this.activeVariantId = opts.defaultVariantId ?? PSIONIC_MODEL_CATALOG[0]!.id;
 
     this.store.on("progress", (progress: PsionicDownloadProgress) => {
       this.emit("download-progress", progress);
@@ -101,6 +120,14 @@ export class PsionicLocalModelManager extends EventEmitter {
     return this.store.getCompanionStatus();
   }
 
+  getQwen4MtpStatus(): PsionicCompanionStatus {
+    return this.store.getCompanionStatus(QWEN4_MTP_Q4KM_COMPANION);
+  }
+
+  getQwen4MmprojStatus(): PsionicCompanionStatus {
+    return this.store.getCompanionStatus(QWEN4_MMPROJ_BF16_COMPANION);
+  }
+
   async downloadDspark(): Promise<PsionicManifest> {
     return await this.store.downloadCompanion();
   }
@@ -121,6 +148,21 @@ export class PsionicLocalModelManager extends EventEmitter {
         }
       },
     });
+  }
+
+  async downloadCompanion(companionId: string): Promise<PsionicManifest> {
+    return await this.store.downloadCompanion(companionId);
+  }
+
+  async verifyCompanion(companionId: string): Promise<PsionicManifest> {
+    return await this.store.verifyCompanion(companionId);
+  }
+
+  async deleteCompanion(
+    companionId: string,
+    opts: DeleteVariantOptions = {},
+  ): Promise<void> {
+    await this.store.deleteCompanion(companionId, opts);
   }
 
   getActiveVariantId(): string {
@@ -154,16 +196,17 @@ export class PsionicLocalModelManager extends EventEmitter {
   }
 
   getActiveContextTokens(variantId: string = this.activeVariantId): number {
+    const variant = getVariantById(variantId, this.store.catalog);
+    const maxClamp = resolveVariantModelFamily(variant) === "qwen4-35b-a3b" ? 1_048_576 : 65536;
     const override = this.getContextOverride?.() ?? 0;
     if (Number.isFinite(override) && override > 0) {
-      return Math.max(4096, Math.min(65536, Math.round(override)));
+      return Math.max(4096, Math.min(maxClamp, Math.round(override)));
     }
     const hw = this.lastHardwareReport;
     if (hw) {
-      const variant = getVariantById(variantId, this.store.catalog);
       return evaluateHardwarePolicy(hw, variant).recommendedCtx;
     }
-    return 32768;
+    return resolveVariantModelFamily(variant) === "qwen4-35b-a3b" ? 262_144 : 32768;
   }
 
   async probeHardware(variantId?: string): Promise<PsionicHardwareProbeResult> {
@@ -198,8 +241,8 @@ export class PsionicLocalModelManager extends EventEmitter {
     await this.store.cancel();
   }
 
-  async importCustomModel(sourcePath: string): Promise<PsionicManifest> {
-    return await this.store.importCustomModel(sourcePath);
+  async importCustomModel(sourcePath: string, customVariantId?: string): Promise<PsionicManifest> {
+    return await this.store.importCustomModel(sourcePath, customVariantId);
   }
 
   async deleteVariant(
@@ -233,7 +276,7 @@ export class PsionicLocalModelManager extends EventEmitter {
     const variant = this.store.getVariant(variantId);
     if (!this.store.isInstalled(variant.id)) {
       throw new Error(
-        `${variant.name} isn't downloaded yet. Click Download below to install it locally.`
+        `${variant.name} isn't downloaded yet. Click Download below to install it locally.`,
       );
     }
 
@@ -247,10 +290,11 @@ export class PsionicLocalModelManager extends EventEmitter {
       ? getBaseVariant(variant, this.store.catalog)
       : variant;
 
+    const maxClamp = resolveVariantModelFamily(variant) === "qwen4-35b-a3b" ? 1_048_576 : 65536;
     const override = this.getContextOverride?.() ?? 0;
     const ctxTokens =
       Number.isFinite(override) && override > 0
-        ? Math.max(4096, Math.min(65536, Math.round(override)))
+        ? Math.max(4096, Math.min(maxClamp, Math.round(override)))
         : policy.recommendedCtx;
 
     const dsparkEnabled = this.getDsparkEnabled?.() ?? true;
@@ -277,8 +321,13 @@ export class PsionicLocalModelManager extends EventEmitter {
     try {
       const req = await this.buildLaunchRequest(variantId);
       this.supervisor.prewarm(req);
-    } catch {
-      // Prewarm is best-effort.
+    } catch (err) {
+      Effect.runFork(
+        Effect.logDebug("PsionicLocalModelManager.prewarm skipped", {
+          variantId,
+          reason: err instanceof Error ? err.message : String(err),
+        }),
+      );
     }
   }
 
@@ -293,8 +342,101 @@ export class PsionicLocalModelManager extends EventEmitter {
   }
 
   async dispose(): Promise<void> {
-    await this.store.cancel().catch(() => {});
-    await this.supervisor.stop().catch(() => {});
-    this.removeAllListeners();
+    await Effect.runPromise(this.disposeEffect());
   }
+
+  /** Effect v4 traced methods (#14499). */
+  readonly downloadEffect = Effect.fn("PsionicLocalModelManager.download")(
+    function* (
+      this: PsionicLocalModelManager,
+      variantId: string = this.activeVariantId,
+    ): Effect.fn.Return<PsionicManifest, PsionicStoreError> {
+      return yield* downloadVariantEffect(this.store, variantId);
+    },
+  );
+
+  readonly verifyEffect = Effect.fn("PsionicLocalModelManager.verify")(
+    function* (
+      this: PsionicLocalModelManager,
+      variantId: string = this.activeVariantId,
+    ): Effect.fn.Return<PsionicManifest, PsionicStoreError> {
+      return yield* verifyVariantEffect(this.store, variantId);
+    },
+  );
+
+  readonly ensureServerReadyEffect = Effect.fn("PsionicLocalModelManager.ensureServerReady")(
+    function* (
+      this: PsionicLocalModelManager,
+      variantId: string = this.activeVariantId,
+    ): Effect.fn.Return<PsionicSupervisorSnapshot, SidecarSpawnError> {
+      return yield* Effect.tryPromise({
+        try: () => this.ensureServerReady(variantId),
+        catch: (err) =>
+          new SidecarSpawnError({
+            sidecarName: "psionic-inkling-serve",
+            command: "psionic-inkling-serve",
+            message: err instanceof Error ? err.message : String(err),
+            cause: err,
+          }),
+      });
+    },
+  );
+
+  readonly deleteVariantEffect = Effect.fn("PsionicLocalModelManager.deleteVariant")(
+    function* (
+      this: PsionicLocalModelManager,
+      variantId: string = this.activeVariantId,
+      opts: Pick<DeleteVariantOptions, "isTurnActive"> = {},
+    ): Effect.fn.Return<void, PsionicStoreError> {
+      return yield* Effect.tryPromise({
+        try: () => this.deleteVariant(variantId, opts),
+        catch: (err) => classifyPsionicStoreError(variantId, err),
+      });
+    },
+  );
+
+  readonly probeHardwareEffect = Effect.fn("PsionicLocalModelManager.probeHardware")(
+    function* (
+      this: PsionicLocalModelManager,
+      variantId?: string,
+    ): Effect.fn.Return<PsionicHardwareProbeResult, ModelDownloadError> {
+      return yield* Effect.tryPromise({
+        try: () => this.probeHardware(variantId),
+        catch: (err) =>
+          new ModelDownloadError({
+            variantId: variantId ?? this.activeVariantId,
+            message: err instanceof Error ? err.message : String(err),
+            cause: err,
+          }),
+      });
+    },
+  );
+
+  readonly disposeEffect = Effect.fn("PsionicLocalModelManager.dispose")(function* (
+    this: PsionicLocalModelManager,
+  ) {
+    yield* cancelStoreDownloadEffect(this.store);
+    yield* this.supervisor.stopEffect();
+    this.removeAllListeners();
+  });
 }
+
+export class PsionicLocalModelManagerService extends Context.Service<
+  PsionicLocalModelManagerService,
+  PsionicLocalModelManager
+>()("@openagentsinc/agent/PsionicLocalModelManagerService") {}
+
+/**
+ * Builds a scoped Effect `Layer` providing `PsionicLocalModelManagerService`.
+ * Automatically cancels downloads and terminates the owned supervisor on `Scope` close.
+ */
+export const makePsionicLocalModelManagerLayer = (
+  opts: PsionicManagerOptions = {},
+): Layer.Layer<PsionicLocalModelManagerService> =>
+  Layer.effect(
+    PsionicLocalModelManagerService,
+    Effect.acquireRelease(
+      Effect.sync(() => new PsionicLocalModelManager(opts)),
+      (manager) => manager.disposeEffect(),
+    ),
+  );

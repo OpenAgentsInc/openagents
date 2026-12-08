@@ -3,10 +3,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Context, Effect, Layer } from "effect";
 import {
   HttpSidecarSupervisor,
   PSIONIC_PROVIDER_ID,
   PSIONIC_QWEN4_MODEL_ID,
+  SidecarSpawnError,
   buildCompactLocalCodingSystemPrompt,
   isProcessAlive,
   resolveHarnessModelIdentity,
@@ -1433,4 +1435,56 @@ export class Qwen4LocalSupervisor {
     this.runtimeLoraOverride = undefined;
     await this.httpSupervisor.stopProcess();
   }
+
+  readonly ensureServerBaseUrlEffect = Effect.fn("Qwen4LocalSupervisor.ensureServerBaseUrl")(
+    function* (
+      this: Qwen4LocalSupervisor,
+      opts?: Parameters<Qwen4LocalSupervisor["ensureServerBaseUrl"]>[0],
+    ) {
+      return yield* Effect.tryPromise({
+        try: () => this.ensureServerBaseUrl(opts),
+      catch: (err) =>
+        new SidecarSpawnError({
+          sidecarName: "psionic-qwen4-serve",
+          command: "psionic-qwen4-serve",
+          message: err instanceof Error ? err.message : String(err),
+          cause: err,
+        }),
+    });
+  });
+
+  readonly disposeEffect = Effect.fn("Qwen4LocalSupervisor.dispose")(function* (
+    this: Qwen4LocalSupervisor,
+  ) {
+    yield* Effect.tryPromise({
+      try: () => this.dispose(),
+      catch: (err) => err,
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.logDebug("Qwen4LocalSupervisor.dispose ignored teardown error", {
+          reason: err instanceof Error ? err.message : String(err),
+        }),
+      ),
+    );
+  });
 }
+
+export class Qwen4LocalSupervisorService extends Context.Service<
+  Qwen4LocalSupervisorService,
+  Qwen4LocalSupervisor
+>()("@openagentsinc/desktop/Qwen4LocalSupervisorService") {}
+
+/**
+ * Builds a scoped Effect `Layer` providing `Qwen4LocalSupervisorService`,
+ * automatically terminating `psionic-qwen4-serve` when the enclosing `Scope` closes (#14499).
+ */
+export const makeQwen4LocalSupervisorLayer = (
+  opts: Qwen4LocalSupervisorOptions = {},
+): Layer.Layer<Qwen4LocalSupervisorService> =>
+  Layer.effect(
+    Qwen4LocalSupervisorService,
+    Effect.acquireRelease(
+      Effect.sync(() => new Qwen4LocalSupervisor(opts)),
+      (supervisor) => supervisor.disposeEffect(),
+    ),
+  );

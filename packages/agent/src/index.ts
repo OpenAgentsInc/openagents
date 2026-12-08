@@ -737,13 +737,23 @@ export {
 } from "./OpenAgentsEngine.ts"
 export {
   findFreeLocalPort,
+  findFreeLocalPortEffect,
   HttpSidecarSupervisor,
+  HttpSidecarSupervisorService,
+  isPortAvailable,
+  isPortAvailableEffect,
   isProcessAlive,
+  makeHttpSidecarSupervisorEffect,
+  makeHttpSidecarSupervisorLayer,
   parseValidPort,
   probeSidecarHealth,
+  probeSidecarHealthEffect,
+  readLogTail,
+  readLogTailEffect,
   type FindFreePortOptions,
   type HttpSidecarBootResult,
   type HttpSidecarSpawnSpec,
+  type HttpSidecarSupervisorApi,
   type HttpSidecarSupervisorOptions,
   type ProbeSidecarHealthOptions
 } from "./sidecars/HttpSidecarSupervisor.ts"
@@ -751,6 +761,8 @@ export * from "./sidecars/psionicManager.ts"
 export {
   DEFAULT_ERGO_LOCAL_PORT,
   ErgoLocalSupervisor,
+  ErgoLocalSupervisorService,
+  makeErgoLocalSupervisorLayer,
   resolveErgoLocalPaths,
   type ErgoLocalPathOptions,
   type ErgoLocalResolvedPaths,
