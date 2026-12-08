@@ -218,6 +218,41 @@ describe("Wave E0: VaultCryptoV2 primitive", () => {
       assert.strictEqual((factoryErr as VaultCryptoError).reason, "kms_unconfigured")
     }
   })
+
+  it("defers missing production OA_KMS_KEY_RESOURCE in makeEncryptionKeyService so non-KMS routes boot while KMS calls fail closed", async () => {
+    const svc = makeEncryptionKeyService({
+      env: { VERCEL_ENV: "production", NODE_ENV: "production" }
+    })
+    const status = await Effect.runPromise(svc.getStatus({ accountId: "acct_prod" }))
+    assert.strictEqual(status.kmsProvider, "gcp_kms")
+    assert.strictEqual(status.cloudKmsConfigured, false)
+
+    const cmkExit = await Effect.runPromiseExit(
+      svc.registerTeamCmk({
+        teamId: "team_prod",
+        kmsProvider: "gcp_kms",
+        kmsKeyResource: "projects/p/locations/us/keyRings/r/cryptoKeys/k"
+      })
+    )
+    assert.isTrue(cmkExit._tag === "Failure")
+    assert.include(String(cmkExit), "OA_KMS_KEY_RESOURCE is required in production environments.")
+
+    let directErr: unknown = null
+    try {
+      await svc.manager.encryptString({
+        tableName: "providerSecrets",
+        tenantScope: "account",
+        tenantId: "acct_prod",
+        recordId: "sec_1",
+        plaintext: "secret"
+      })
+    } catch (err) {
+      directErr = err
+    }
+    assert.instanceOf(directErr, VaultCryptoError)
+    assert.strictEqual((directErr as VaultCryptoError).reason, "kms_unconfigured")
+    assert.strictEqual((directErr as VaultCryptoError).status, 503)
+  })
 })
 
 describe("Wave E0: CloudKmsProvider & TenantDekManager lifecycle", () => {

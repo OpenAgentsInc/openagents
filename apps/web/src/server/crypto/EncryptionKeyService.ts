@@ -267,6 +267,33 @@ const resolveWorkspaceFileTenant = (params: {
   return { tenantScope: "account", tenantId: params.ownerId }
 }
 
+/**
+ * Fail-closed KMS adapter used when the HTTP server boots in production before
+ * `OA_KMS_KEY_RESOURCE` is provisioned. Keeps non-KMS routes booting cleanly
+ * while strictly refusing every wrap/unwrap/verify operation with HTTP 503
+ * (`kms_unconfigured`) and zero fallback to local dev keys.
+ */
+class UnconfiguredProductionKmsAdapter implements KmsProvider {
+  readonly providerKind: KmsProviderKind = "gcp_kms"
+  readonly #message: string
+
+  constructor(message: string) {
+    this.#message = message
+  }
+
+  async wrapDek(_keyResource: string, _dek32: Buffer): Promise<never> {
+    throw new VaultCryptoError("kms_unconfigured", this.#message, 503)
+  }
+
+  async unwrapDek(_keyResource: string, _wrappedDekB64: string): Promise<never> {
+    throw new VaultCryptoError("kms_unconfigured", this.#message, 503)
+  }
+
+  async verifyKeyAccess(_keyResource: string): Promise<never> {
+    throw new VaultCryptoError("kms_unconfigured", this.#message, 503)
+  }
+}
+
 export const makeEncryptionKeyService = (opts?: {
   readonly kmsProvider?: KmsProvider | undefined
   readonly defaultKeyResource?: string | undefined
@@ -276,10 +303,25 @@ export const makeEncryptionKeyService = (opts?: {
   readonly nowMs?: (() => number) | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }): EncryptionKeyServiceApi => {
-  const resolved =
-    opts?.kmsProvider && opts?.defaultKeyResource
-      ? { kmsProvider: opts.kmsProvider, defaultKeyResource: opts.defaultKeyResource }
-      : createKmsProviderFromEnv(opts?.env)
+  let kmsConfigured = true
+  let resolved: { readonly kmsProvider: KmsProvider; readonly defaultKeyResource: string }
+  if (opts?.kmsProvider && opts?.defaultKeyResource) {
+    resolved = { kmsProvider: opts.kmsProvider, defaultKeyResource: opts.defaultKeyResource }
+  } else {
+    try {
+      resolved = createKmsProviderFromEnv(opts?.env)
+    } catch (err) {
+      if (err instanceof VaultCryptoError && err.reason === "kms_unconfigured") {
+        kmsConfigured = false
+        resolved = {
+          kmsProvider: new UnconfiguredProductionKmsAdapter(err.message),
+          defaultKeyResource: "unconfigured://OA_KMS_KEY_RESOURCE"
+        }
+      } else {
+        throw err
+      }
+    }
+  }
 
   const manager = new TenantDekManager({
     kmsProvider: opts?.kmsProvider ?? resolved.kmsProvider,
@@ -291,7 +333,7 @@ export const makeEncryptionKeyService = (opts?: {
   })
 
   const kmsProviderKind = manager.kmsProvider.providerKind
-  const cloudKmsConfigured = kmsProviderKind !== "local_dev"
+  const cloudKmsConfigured = kmsConfigured && kmsProviderKind !== "local_dev"
 
   return {
     manager,
