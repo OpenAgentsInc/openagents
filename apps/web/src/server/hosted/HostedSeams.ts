@@ -782,6 +782,33 @@ export class WorkspaceFunctionProvisionerService extends Context.Service<
   )
 }
 
+// ---- 8. WorkspaceMachineProvisionerService (#14494) ----
+
+export type WorkspaceMachineBackendProviderKind =
+  | "local_confined_sandbox"
+  | "gcp_cloud_run_jobs"
+  | "pylon_gpu_mesh"
+
+export interface WorkspaceMachineProvisionerServiceApi {
+  readonly kind: WorkspaceMachineBackendProviderKind
+  readonly maxMachinesPerScope: number
+}
+
+export class WorkspaceMachineProvisionerService extends Context.Service<
+  WorkspaceMachineProvisionerService,
+  WorkspaceMachineProvisionerServiceApi
+>()("openagents/WorkspaceMachineProvisionerService") {
+  static readonly makeSelfHost = (): WorkspaceMachineProvisionerServiceApi =>
+    WorkspaceMachineProvisionerService.of({
+      kind: "local_confined_sandbox",
+      maxMachinesPerScope: 64
+    })
+
+  static readonly layerSelfHost = Layer.sync(WorkspaceMachineProvisionerService, () =>
+    WorkspaceMachineProvisionerService.makeSelfHost()
+  )
+}
+
 export const SelfHostControlPlaneSeamsLive = Layer.mergeAll(
   WorkOSService.layerDisabled,
   AuthProviderService.layerOpenSelfHost,
@@ -790,5 +817,6 @@ export const SelfHostControlPlaneSeamsLive = Layer.mergeAll(
   HostedCatalogOverlay.layerSelfHost,
   SarahHostedBroker.layerSelfHost,
   WorkspaceDatabaseProvisionerService.layerSelfHost,
-  WorkspaceFunctionProvisionerService.layerSelfHost
+  WorkspaceFunctionProvisionerService.layerSelfHost,
+  WorkspaceMachineProvisionerService.layerSelfHost
 )

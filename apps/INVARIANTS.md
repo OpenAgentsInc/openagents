@@ -266,9 +266,15 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   intervals automatically under `soft_tier_85_conserve` and halting under hard cutoffs), and
   `openagents.model.decide` evaluates `1..25` structured `boolean | choice | score | box`
   questions with explicit per-question `refusal`.
+- **Unified hybrid machines, `45s` slice heartbeats, Shutdown Dance, & timeout disk salvage (`openagents.machine.*`, `#14494`).**
+  `#authority` `workspace-machine-policy.coax` governs `cloud_sandbox | byo_host | gpu_worker`
+  profiles, `sha256:` image digests, `<= 120s` sanitized `exec` (zero host secrets), atomic
+  `apply_patch` rollback, `45s` `run.pid` Shutdown Dance (`409 machine_busy` unless `force: true`),
+  and automatic `<= 16 MiB` workspace disk salvage (`openagents.machine.get_salvage`) on command
+  timeout.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
 `runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
-`runtime/cloud/workspace-function-schedule-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts`.
+`runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts`.

@@ -180,6 +180,7 @@ import { WorkOSService } from "./WorkOSContract.ts"
 import { WorkloadGovernanceService } from "./WorkloadGovernanceService.ts"
 import { WorkspaceDatabaseService } from "./WorkspaceDatabaseService.ts"
 import { WorkspaceFunctionService } from "./WorkspaceFunctionService.ts"
+import { WorkspaceMachineService } from "./WorkspaceMachineService.ts"
 import { WorkspaceService } from "./WorkspaceService.ts"
 
 export interface OpenAgentsServerOverrides {
@@ -346,6 +347,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       )
     )
   )
+  const WorkspaceMachineServiceLive = WorkspaceMachineService.layerFromEnv.pipe(
+    Layer.provideMerge(ActionInvokeServiceLive)
+  )
   const ActionCatalogBridgeLayer = ActionCatalogBridgeLive.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
   )
@@ -364,6 +368,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     AutonomousSubstrateServiceLive,
     WorkspaceDatabaseServiceLive,
     WorkspaceFunctionServiceLive,
+    WorkspaceMachineServiceLive,
     ActionCatalogBridgeLayer,
     SlackAgentService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
     WorkflowService.layerFromControlPlane.pipe(

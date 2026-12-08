@@ -1,0 +1,177 @@
+// #authority Hybrid Machine Lifecycle, 45s Slice Heartbeats, Shutdown Dance & Disk Salvage Policy (#14494).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-machine-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-machine-policy.coax --changed origin/main
+#authority;
+
+MACHINE_BACKEND_CLOUD_SANDBOX :: 1;
+MACHINE_BACKEND_BYO_HOST :: 2;
+MACHINE_BACKEND_GPU_WORKER :: 3;
+
+MACHINE_IO_EXEC :: 1;
+MACHINE_IO_FILE_RW :: 2;
+MACHINE_IO_APPLY_PATCH :: 3;
+
+MACHINE_MAX_EXEC_CMD_BYTES :: 65536;
+MACHINE_MAX_EXEC_TIMEOUT_SEC :: 120;
+MACHINE_MAX_INLINE_FILE_BYTES :: 1048576;
+MACHINE_MAX_PATCH_BYTES :: 524288;
+
+MACHINE_SLICE_HEARTBEAT_SEC :: 45;
+MACHINE_MAX_SALVAGE_FILES :: 256;
+MACHINE_MAX_SALVAGE_BYTES :: 16777216;
+
+MACHINE_DANCE_KEEP_RUNNING :: 0;
+MACHINE_DANCE_FORCE_STOP :: 1;
+MACHINE_DANCE_REFUSE_BUSY_PID :: 2;
+MACHINE_DANCE_MAX_RUN_CUTOFF :: 3;
+MACHINE_DANCE_IDLE_STOP :: 4;
+
+machine_slug_valid :: (slug: string) -> bool #effects(all) {
+  if slug.count < 2 || slug.count > 48 { return false; }
+  c0 := slug[0];
+  if c0 < 'a' || c0 > 'z' { return false; }
+  for i: 1..<slug.count {
+    c := slug[i];
+    ok := (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-';
+    if !ok { return false; }
+  }
+  return true;
+}
+
+machine_image_digest_valid :: (digest: string) -> bool #effects(all) {
+  if digest.count != 71 { return false; }
+  if digest[0] != 's' || digest[1] != 'h' || digest[2] != 'a' ||
+     digest[3] != '2' || digest[4] != '5' || digest[5] != '6' ||
+     digest[6] != ':' {
+    return false;
+  }
+  for i: 7..<71 {
+    c := digest[i];
+    ok := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    if !ok { return false; }
+  }
+  return true;
+}
+
+machine_profile_admit :: (backend_kind: int, vcpu: int, memory_mib: int, idle_timeout_sec: int, max_run_sec: int) -> bool #effects(all) {
+  return backend_kind >= MACHINE_BACKEND_CLOUD_SANDBOX &&
+         backend_kind <= MACHINE_BACKEND_GPU_WORKER &&
+         vcpu >= 1 && vcpu <= 64 &&
+         memory_mib >= 512 && memory_mib <= 262144 &&
+         idle_timeout_sec >= 60 && idle_timeout_sec <= 86400 &&
+         max_run_sec >= idle_timeout_sec && max_run_sec <= 604800;
+}
+
+machine_io_admit :: (op_kind: int, payload_bytes: int, timeout_sec: int) -> bool #effects(all) {
+  if op_kind == MACHINE_IO_EXEC {
+    return payload_bytes >= 1 && payload_bytes <= MACHINE_MAX_EXEC_CMD_BYTES &&
+           timeout_sec >= 1 && timeout_sec <= MACHINE_MAX_EXEC_TIMEOUT_SEC;
+  }
+  if op_kind == MACHINE_IO_FILE_RW {
+    return payload_bytes >= 0 && payload_bytes <= MACHINE_MAX_INLINE_FILE_BYTES &&
+           timeout_sec == 0;
+  }
+  if op_kind == MACHINE_IO_APPLY_PATCH {
+    return payload_bytes >= 1 && payload_bytes <= MACHINE_MAX_PATCH_BYTES &&
+           timeout_sec == 0;
+  }
+  return false;
+}
+
+machine_shutdown_dance_decide :: (force: bool, active_pid_alive: bool, in_flight_exec_count: int, idle_stop_enabled: bool, idle_elapsed_sec: int, idle_timeout_sec: int, run_elapsed_sec: int, max_run_sec: int) -> int #effects(all) {
+  if force { return MACHINE_DANCE_FORCE_STOP; }
+  if run_elapsed_sec >= max_run_sec { return MACHINE_DANCE_MAX_RUN_CUTOFF; }
+  if active_pid_alive || in_flight_exec_count > 0 { return MACHINE_DANCE_REFUSE_BUSY_PID; }
+  if idle_stop_enabled && idle_elapsed_sec >= idle_timeout_sec { return MACHINE_DANCE_IDLE_STOP; }
+  return MACHINE_DANCE_KEEP_RUNNING;
+}
+
+machine_salvage_admit :: (timed_out: bool, dirty_file_count: int, total_salvage_bytes: int) -> bool #effects(all) {
+  return timed_out &&
+         dirty_file_count >= 1 && dirty_file_count <= MACHINE_MAX_SALVAGE_FILES &&
+         total_salvage_bytes >= 1 && total_salvage_bytes <= MACHINE_MAX_SALVAGE_BYTES;
+}
+
+#test "machine slug, sha256 image digest, and resource profile admission bounds" {
+  #assert machine_slug_valid("ab");
+  #assert machine_slug_valid("aaz");
+  #assert machine_slug_valid("z9_worker-01");
+  #assert machine_slug_valid("a23456789012345678901234567890123456789012345678");
+  #assert !machine_slug_valid("a");
+  #assert !machine_slug_valid("a234567890123456789012345678901234567890123456789");
+  #assert !machine_slug_valid("`b");
+  #assert !machine_slug_valid("{b");
+  #assert !machine_slug_valid("a`");
+  #assert !machine_slug_valid("a{");
+  #assert !machine_slug_valid("a/");
+  #assert !machine_slug_valid("a:");
+  #assert !machine_slug_valid("a.");
+
+  #assert machine_image_digest_valid("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde");
+  #assert !machine_image_digest_valid("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
+  #assert !machine_image_digest_valid("Xha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sXa256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("shX256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("shaX56:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha2X6:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha25X:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha256-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha256:/123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha256::123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha256:`123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha256:g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !machine_image_digest_valid("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg");
+
+  #assert machine_profile_admit(MACHINE_BACKEND_CLOUD_SANDBOX, 1, 512, 60, 60);
+  #assert machine_profile_admit(MACHINE_BACKEND_GPU_WORKER, 64, 262144, 86400, 604800);
+  #assert !machine_profile_admit(0, 2, 1024, 300, 3600);
+  #assert !machine_profile_admit(4, 2, 1024, 300, 3600);
+  #assert !machine_profile_admit(1, 0, 1024, 300, 3600);
+  #assert !machine_profile_admit(1, 65, 1024, 300, 3600);
+  #assert !machine_profile_admit(1, 2, 511, 300, 3600);
+  #assert !machine_profile_admit(1, 2, 262145, 300, 3600);
+  #assert !machine_profile_admit(1, 2, 1024, 59, 3600);
+  #assert !machine_profile_admit(1, 2, 1024, 86401, 86401);
+  #assert !machine_profile_admit(1, 2, 1024, 300, 299);
+  #assert !machine_profile_admit(1, 2, 1024, 300, 604801);
+}
+
+#test "machine IO bounds, Shutdown Dance PID/idle/max_run rules, and timeout disk salvage" {
+  #assert machine_io_admit(MACHINE_IO_EXEC, 1, 1);
+  #assert machine_io_admit(MACHINE_IO_EXEC, 65536, 120);
+  #assert !machine_io_admit(MACHINE_IO_EXEC, 0, 10);
+  #assert !machine_io_admit(MACHINE_IO_EXEC, 65537, 10);
+  #assert !machine_io_admit(MACHINE_IO_EXEC, 10, 0);
+  #assert !machine_io_admit(MACHINE_IO_EXEC, 10, 121);
+
+  #assert machine_io_admit(MACHINE_IO_FILE_RW, 0, 0);
+  #assert machine_io_admit(MACHINE_IO_FILE_RW, 1048576, 0);
+  #assert !machine_io_admit(MACHINE_IO_FILE_RW, -1, 0);
+  #assert !machine_io_admit(MACHINE_IO_FILE_RW, 1048577, 0);
+  #assert !machine_io_admit(MACHINE_IO_FILE_RW, 10, 1);
+
+  #assert machine_io_admit(MACHINE_IO_APPLY_PATCH, 1, 0);
+  #assert machine_io_admit(MACHINE_IO_APPLY_PATCH, 524288, 0);
+  #assert !machine_io_admit(MACHINE_IO_APPLY_PATCH, 0, 0);
+  #assert !machine_io_admit(MACHINE_IO_APPLY_PATCH, 524289, 0);
+  #assert !machine_io_admit(MACHINE_IO_APPLY_PATCH, 10, 1);
+  #assert !machine_io_admit(0, 10, 0);
+  #assert !machine_io_admit(4, 10, 0);
+
+  #assert machine_shutdown_dance_decide(true, true, 2, true, 999, 60, 999, 100) == MACHINE_DANCE_FORCE_STOP;
+  #assert machine_shutdown_dance_decide(false, true, 1, true, 0, 60, 100, 100) == MACHINE_DANCE_MAX_RUN_CUTOFF;
+  #assert machine_shutdown_dance_decide(false, true, 0, true, 500, 60, 99, 100) == MACHINE_DANCE_REFUSE_BUSY_PID;
+  #assert machine_shutdown_dance_decide(false, false, 1, true, 500, 60, 99, 100) == MACHINE_DANCE_REFUSE_BUSY_PID;
+  #assert machine_shutdown_dance_decide(false, false, 0, true, 60, 60, 50, 100) == MACHINE_DANCE_IDLE_STOP;
+  #assert machine_shutdown_dance_decide(false, false, 0, true, 59, 60, 50, 100) == MACHINE_DANCE_KEEP_RUNNING;
+  #assert machine_shutdown_dance_decide(false, false, 0, false, 600, 60, 50, 100) == MACHINE_DANCE_KEEP_RUNNING;
+
+  #assert machine_salvage_admit(true, 1, 1);
+  #assert machine_salvage_admit(true, 256, 16777216);
+  #assert !machine_salvage_admit(false, 1, 100);
+  #assert !machine_salvage_admit(true, 0, 100);
+  #assert !machine_salvage_admit(true, 257, 100);
+  #assert !machine_salvage_admit(true, 1, 0);
+  #assert !machine_salvage_admit(true, 1, 16777217);
+}
