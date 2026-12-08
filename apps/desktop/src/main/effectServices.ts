@@ -255,3 +255,5 @@ export const makeSqliteEncryptedOutboxStorageLayer = (
   )
 
 export * from "./desktopExtendedServices.ts"
+export * from "./wallet/desktopWalletCustody.ts"
+export * from "./wallet/desktopWalletRpcServer.ts"

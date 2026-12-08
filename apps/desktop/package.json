@@ -30,6 +30,7 @@
     "@openagentsinc/shared": "workspace:*",
     "@openagentsinc/ui": "workspace:*",
     "@openagentsinc/voice": "workspace:*",
+    "@openagentsinc/wallet": "workspace:*",
     "@openagentsinc/web": "workspace:*",
     "@openagentsinc/worlds": "workspace:*",
     "@opencode/client": "2.4.3",
