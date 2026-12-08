@@ -2,6 +2,7 @@ import type { Document } from "@confect/server";
 import type schemaDefinition from "./schema";
 
 export type AccountBalancesDoc = Document.Document<typeof schemaDefinition, "accountBalances">;
+export type AccountKeyEpochsDoc = Document.Document<typeof schemaDefinition, "accountKeyEpochs">;
 export type AccountsDoc = Document.Document<typeof schemaDefinition, "accounts">;
 export type AgentRuntimesDoc = Document.Document<typeof schemaDefinition, "agentRuntimes">;
 export type AgentVersionsDoc = Document.Document<typeof schemaDefinition, "agentVersions">;
@@ -32,6 +33,7 @@ export type DesktopExecOpsDoc = Document.Document<typeof schemaDefinition, "desk
 export type DesktopExecsDoc = Document.Document<typeof schemaDefinition, "desktopExecs">;
 export type DesktopGrantsDoc = Document.Document<typeof schemaDefinition, "desktopGrants">;
 export type DesktopHostsDoc = Document.Document<typeof schemaDefinition, "desktopHosts">;
+export type DeviceKeyBundlesDoc = Document.Document<typeof schemaDefinition, "deviceKeyBundles">;
 export type DevicesDoc = Document.Document<typeof schemaDefinition, "devices">;
 export type DisclosurePoliciesDoc = Document.Document<typeof schemaDefinition, "disclosurePolicies">;
 export type EnvironmentsDoc = Document.Document<typeof schemaDefinition, "environments">;
@@ -99,6 +101,7 @@ export type WorkspaceFilesDoc = Document.Document<typeof schemaDefinition, "work
 
 export interface Docs {
   accountBalances: AccountBalancesDoc;
+  accountKeyEpochs: AccountKeyEpochsDoc;
   accounts: AccountsDoc;
   agentRuntimes: AgentRuntimesDoc;
   agentVersions: AgentVersionsDoc;
@@ -129,6 +132,7 @@ export interface Docs {
   desktopExecs: DesktopExecsDoc;
   desktopGrants: DesktopGrantsDoc;
   desktopHosts: DesktopHostsDoc;
+  deviceKeyBundles: DeviceKeyBundlesDoc;
   devices: DevicesDoc;
   disclosurePolicies: DisclosurePoliciesDoc;
   environments: EnvironmentsDoc;

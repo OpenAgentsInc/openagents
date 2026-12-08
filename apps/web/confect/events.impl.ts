@@ -571,16 +571,28 @@ const appendStreamDelta = FunctionImpl.make(
   schema,
   eventsSpec,
   "appendStreamDelta",
-  ({ conversationId, deltaSeq, kind, text, turnId }) =>
+  ({
+    ciphertextEnvelope,
+    conversationId,
+    deltaSeq,
+    deviceId,
+    deviceOpSeq,
+    encryptionTier,
+    keyEpoch,
+    kind,
+    text,
+    turnId,
+  }) =>
     Effect.gen(function* () {
       const account = yield* CurrentAccount;
       const reader = yield* DatabaseReader;
       const writer = yield* DatabaseWriter;
 
-      const byteLength = utf8ByteLength(text);
+      const byteLength =
+        utf8ByteLength(text) + utf8ByteLength(ciphertextEnvelope ?? "");
       if (byteLength > INLINE_PAYLOAD_CAP_BYTES) {
         return yield* PayloadTooLargeError.make({
-          field: "text",
+          field: ciphertextEnvelope !== undefined ? "ciphertextEnvelope" : "text",
           byteLength,
           maxBytes: INLINE_PAYLOAD_CAP_BYTES,
         });
@@ -633,7 +645,12 @@ const appendStreamDelta = FunctionImpl.make(
           turnId,
           deltaSeq: resolvedSeq,
           kind,
-          text,
+          text: ciphertextEnvelope !== undefined ? "" : text,
+          ...(encryptionTier !== undefined ? { encryptionTier } : {}),
+          ...(keyEpoch !== undefined ? { keyEpoch } : {}),
+          ...(ciphertextEnvelope !== undefined ? { ciphertextEnvelope } : {}),
+          ...(deviceId !== undefined ? { deviceId } : {}),
+          ...(deviceOpSeq !== undefined ? { deviceOpSeq } : {}),
           createdMs: Date.now(),
         })
         .pipe(Effect.orDie);
@@ -713,20 +730,47 @@ const compactStreamDeltas = FunctionImpl.make(
         };
       }
 
-      // Coalesce contiguous runs of the same delta kind (`thinking_delta` / `text_delta`)
+      // Coalesce contiguous plaintext runs only; NEVER concatenate AEAD ciphertext envelopes!
       const runs: Array<{
         readonly kind: "text_delta" | "thinking_delta";
         text: string;
+        readonly encryptionTier?: "e2ee_pq" | "pro_cloud_cmek" | "pro_tee";
+        readonly keyEpoch?: number;
+        readonly ciphertextEnvelope?: string;
+        readonly deviceId?: string;
+        readonly deviceOpSeq?: number;
         readonly createdMs: number;
       }> = [];
       for (const delta of deltas) {
+        const isEncryptedDelta =
+          delta.ciphertextEnvelope !== undefined ||
+          delta.encryptionTier === "e2ee_pq" ||
+          conv.encryptionTier === "e2ee_pq";
         const tail = runs[runs.length - 1];
-        if (tail && tail.kind === delta.kind) {
+        if (
+          !isEncryptedDelta &&
+          tail &&
+          tail.ciphertextEnvelope === undefined &&
+          tail.kind === delta.kind
+        ) {
           tail.text += delta.text;
         } else {
           runs.push({
             kind: delta.kind,
-            text: delta.text,
+            text: delta.ciphertextEnvelope !== undefined ? "" : delta.text,
+            ...(delta.encryptionTier !== undefined
+              ? { encryptionTier: delta.encryptionTier }
+              : conv.encryptionTier !== undefined
+                ? { encryptionTier: conv.encryptionTier }
+                : {}),
+            ...(delta.keyEpoch !== undefined ? { keyEpoch: delta.keyEpoch } : {}),
+            ...(delta.ciphertextEnvelope !== undefined
+              ? { ciphertextEnvelope: delta.ciphertextEnvelope }
+              : {}),
+            ...(delta.deviceId !== undefined ? { deviceId: delta.deviceId } : {}),
+            ...(delta.deviceOpSeq !== undefined
+              ? { deviceOpSeq: delta.deviceOpSeq }
+              : {}),
             createdMs: delta.createdMs,
           });
         }
@@ -737,6 +781,46 @@ const compactStreamDeltas = FunctionImpl.make(
       let createdEvents = 0;
 
       for (const run of runs) {
+        if (run.ciphertextEnvelope !== undefined) {
+          // Discrete framed OA3E ciphertext — never split or concatenate
+          seq += 1;
+          createdEvents += 1;
+          yield* writer
+            .table("turnEvents")
+            .insert({
+              accountId: ownerAccountId,
+              conversationId,
+              turnId,
+              sequence: seq,
+              kind: run.kind,
+              text: "",
+              toolId: "",
+              toolName: "",
+              toolArgs: "",
+              diff: "",
+              failed: false,
+              approvalStatus: "",
+              compute: compute ?? "local",
+              model: model ?? "",
+              costMsat: 0,
+              sourceDevice: sourceDevice ?? conv.sourceDevice,
+              workspace: workspace ?? conv.workspace,
+              usage: null,
+              stopReason: "",
+              ...(run.encryptionTier !== undefined
+                ? { encryptionTier: run.encryptionTier }
+                : {}),
+              ...(run.keyEpoch !== undefined ? { keyEpoch: run.keyEpoch } : {}),
+              ciphertextEnvelope: run.ciphertextEnvelope,
+              ...(run.deviceId !== undefined ? { deviceId: run.deviceId } : {}),
+              ...(run.deviceOpSeq !== undefined
+                ? { deviceOpSeq: run.deviceOpSeq }
+                : {}),
+              createdMs: run.createdMs,
+            })
+            .pipe(Effect.orDie);
+          continue;
+        }
         const chunks = splitUtf8ByCap(run.text, INLINE_PAYLOAD_CAP_BYTES);
         for (const chunk of chunks) {
           seq += 1;

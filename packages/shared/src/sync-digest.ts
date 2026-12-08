@@ -112,6 +112,10 @@ const sha256Hex = (input: string): string => {
     .join("")
 }
 
+export const SYNC_DIGEST_V2_SCHEMA = "sync-digest.v2" as const
+
+export const syncDigestSha256Hex = sha256Hex
+
 export interface CanonicalSyncDigestInput {
   readonly operation: string
   readonly conversation: string
@@ -152,3 +156,69 @@ export const canonicalSyncDigest = (args: CanonicalSyncDigestInput): string =>
       events: args.events ?? []
     })
   )
+
+export interface CanonicalEncryptedSyncDigestInput {
+  readonly operation: string
+  readonly conversation: string
+  readonly turn?: string | undefined
+  readonly keyEpoch: number
+  readonly ciphertextSha256: string
+  readonly aadSha256: string
+  readonly compute?: string | undefined
+  readonly deviceId?: string | undefined
+  readonly deviceOpSeq?: number | undefined
+}
+
+/**
+ * `sync-digest.v2`: Deterministic ciphertext-envelope idempotency digest
+ * (`docs/encryption/03-at-rest-encryption-and-synced-devices.md` §5 Scenario 1).
+ *
+ * Hashes immutable OA3E ciphertext + AAD hashes alongside routing headers so
+ * offline retries with cached ciphertext produce identical digests with zero
+ * plaintext exposure to the sync relay.
+ */
+export const canonicalEncryptedSyncDigest = (
+  args: CanonicalEncryptedSyncDigestInput
+): string =>
+  sha256Hex(
+    JSON.stringify({
+      schema: SYNC_DIGEST_V2_SCHEMA,
+      operation: args.operation,
+      conversation: args.conversation,
+      turn: args.turn ?? null,
+      keyEpoch: args.keyEpoch,
+      ciphertextSha256: args.ciphertextSha256,
+      aadSha256: args.aadSha256,
+      compute: args.compute ?? "local",
+      ...(args.deviceId !== undefined ? { deviceId: args.deviceId } : {}),
+      ...(args.deviceOpSeq !== undefined ? { deviceOpSeq: args.deviceOpSeq } : {})
+    })
+  )
+
+/**
+ * Computes `sync-digest.v2` directly from a base64/string OA3E `ciphertextEnvelope`
+ * and optional AAD string (used by Confect `applySync` / `applySyncInternal` when
+ * a sync operation carries an E2EE envelope).
+ */
+export const canonicalEncryptedEnvelopeDigest = (args: {
+  readonly operation: string
+  readonly conversation: string
+  readonly turn?: string | undefined
+  readonly keyEpoch: number
+  readonly ciphertextEnvelope: string
+  readonly aad?: string | undefined
+  readonly compute?: string | undefined
+  readonly deviceId?: string | undefined
+  readonly deviceOpSeq?: number | undefined
+}): string =>
+  canonicalEncryptedSyncDigest({
+    operation: args.operation,
+    conversation: args.conversation,
+    turn: args.turn,
+    keyEpoch: args.keyEpoch,
+    ciphertextSha256: sha256Hex(args.ciphertextEnvelope),
+    aadSha256: sha256Hex(args.aad ?? `${args.conversation}:${args.turn ?? ""}:${args.keyEpoch}`),
+    compute: args.compute,
+    deviceId: args.deviceId,
+    deviceOpSeq: args.deviceOpSeq
+  })

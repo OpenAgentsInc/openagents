@@ -4,6 +4,7 @@ import { Id } from "../_generated/id";
 import {
   ComputeKind,
   DurableTurnRequestSchema,
+  EncryptionTierSchema,
   TurnCheckpointSnapshotSchema,
 } from "../shared/schemas";
 
@@ -27,6 +28,11 @@ export default Table.make(() =>
     workspace: Schema.String,
     stopReason: Schema.String,
     error: Schema.String,
+    encryptionTier: Schema.optional(EncryptionTierSchema),
+    keyEpoch: Schema.optional(Schema.Number),
+    ciphertextEnvelope: Schema.optional(Schema.String),
+    deviceId: Schema.optional(Schema.String),
+    deviceOpSeq: Schema.optional(Schema.Number),
     createdMs: Schema.Number,
     updatedMs: Schema.Number,
   }),

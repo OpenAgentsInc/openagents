@@ -2,6 +2,7 @@ import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 import {
   EffortLevelSchema,
+  EncryptionTierSchema,
   ProviderCapabilitiesSchema,
   ProviderHarnessSchema,
   ThreadExecutionTargetSchema,
@@ -52,6 +53,10 @@ export default Table.make(() =>
     openInteractionCount: Schema.optional(Schema.Number),
     activeInteractionIds: Schema.optional(Schema.Array(Schema.String)),
     deleting: Schema.optional(Schema.Boolean),
+    encryptionTier: Schema.optional(EncryptionTierSchema),
+    keyEpoch: Schema.optional(Schema.Number),
+    ciphertextEnvelope: Schema.optional(Schema.String),
+    deviceId: Schema.optional(Schema.String),
     createdMs: Schema.Number,
     updatedMs: Schema.Number,
   }),

@@ -21,10 +21,10 @@ import notificationsSpec, {
 } from "./notifications.spec";
 import {
   type ApsEnvironment,
-  buildApnsAlertPayload,
   buildApnsLiveActivityPayload,
-  buildFcmMessagePayload,
   buildLiveActivityAggregate,
+  buildResolvedApnsAlertPayload,
+  buildResolvedFcmMessagePayload,
   DEFAULT_IOS_BUNDLE_ID,
   DEFAULT_NOTIFICATION_PREFERENCES,
   isAlertableTrigger,
@@ -666,7 +666,7 @@ const sendApnsRequest = async (input: {
   readonly token: string;
   readonly bundleId: string | null;
   readonly apsEnvironment: ApsEnvironment | null;
-  readonly pushType: "alert" | "liveactivity";
+  readonly pushType: "alert" | "liveactivity" | "background";
   readonly priority: "5" | "10";
   readonly collapseId?: string | undefined;
   readonly payload: Record<string, unknown>;
@@ -970,6 +970,8 @@ const loadDispatchContextInternal = FunctionImpl.make(
         deepLink: d.deepLink,
         title: d.title,
         body: d.body,
+        deliveryMode: d.deliveryMode ?? "standard",
+        eventSeq: d.eventSeq ?? null,
         status: d.status,
         workId: d.workId ?? null,
         devices: devices.map((dev) => ({
@@ -1087,8 +1089,10 @@ const dispatchNotificationActionInternal = FunctionImpl.make(
         if (dev.platform === "ios") {
           let alertDeliveredViaLiveActivity = false;
 
-          // 1. Live Activity update / start / end
-          if (!prefs.liveActivitiesEnabled) {
+          // 1. Live Activity update / start / end (skipped for E2EE opaque wake)
+          if (ctx.deliveryMode === "opaque_wake") {
+            // Zero plaintext Live Activities for E2EE opaque wake
+          } else if (!prefs.liveActivitiesEnabled) {
             if (dev.liveActivityUpdateToken) {
               const built = buildApnsLiveActivityPayload({
                 event: "end",
@@ -1304,7 +1308,9 @@ const dispatchNotificationActionInternal = FunctionImpl.make(
             shouldAlertDevice &&
             !alertDeliveredViaLiveActivity
           ) {
-            const payload = buildApnsAlertPayload({
+            const resolved = buildResolvedApnsAlertPayload({
+              deliveryMode: ctx.deliveryMode,
+              eventSeq: ctx.eventSeq,
               title: ctx.title,
               body: ctx.body,
               conversationId: ctx.conversationId,
@@ -1321,10 +1327,10 @@ const dispatchNotificationActionInternal = FunctionImpl.make(
                 token: dev.pushToken!,
                 bundleId: dev.bundleId,
                 apsEnvironment: dev.apsEnvironment,
-                pushType: "alert",
-                priority: "10",
+                pushType: resolved.pushType,
+                priority: resolved.priority,
                 collapseId: ctx.conversationId,
-                payload,
+                payload: resolved.payload,
                 nowEpochSeconds,
               }),
             );
@@ -1337,7 +1343,7 @@ const dispatchNotificationActionInternal = FunctionImpl.make(
               status: res.status,
               reason: res.reason,
               tokenInvalidated: res.tokenInvalidated,
-              payloadJson: JSON.stringify(payload),
+              payloadJson: JSON.stringify(resolved.payload),
             });
             if (res.ok) {
               alertCount += 1;
@@ -1353,7 +1359,9 @@ const dispatchNotificationActionInternal = FunctionImpl.make(
             prefs.liveActivitiesEnabled &&
             (aggregate !== null || dev.lastAggregateJson !== null);
           if (shouldAlertDevice || shouldSendOngoing) {
-            const payload = buildFcmMessagePayload({
+            const payload = buildResolvedFcmMessagePayload({
+              deliveryMode: ctx.deliveryMode,
+              eventSeq: ctx.eventSeq,
               token: dev.pushToken,
               title: ctx.title,
               body: ctx.body,

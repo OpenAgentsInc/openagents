@@ -9,6 +9,7 @@ import {
   CloudEventKind,
   CloudUsageSchema,
   ComputeKind,
+  EncryptionTierSchema,
   StreamDeltaKind,
 } from "./shared/schemas";
 
@@ -114,6 +115,11 @@ export default GroupSpec.make()
         kind: StreamDeltaKind,
         text: Schema.String,
         deltaSeq: Schema.optional(Schema.Number),
+        encryptionTier: Schema.optional(EncryptionTierSchema),
+        keyEpoch: Schema.optional(Schema.Number),
+        ciphertextEnvelope: Schema.optional(Schema.String),
+        deviceId: Schema.optional(Schema.String),
+        deviceOpSeq: Schema.optional(Schema.Number),
       }),
       returns: () => streamDeltasTable.Doc,
       error: () => PayloadTooLargeError,

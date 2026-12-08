@@ -804,6 +804,124 @@ export const buildFcmMessagePayload = (input: {
   },
 });
 
+export interface OpaqueWakePushPayload {
+  readonly mode: "opaque_wake";
+  readonly conversationId: string;
+  readonly eventSeq: number;
+  readonly triggerKind: NotificationTriggerKind;
+}
+
+/**
+ * Builds the strictly zero-plaintext opaque wake payload for `e2ee_pq` conversations
+ * and `ciphertextEnvelope` events. Never includes `threadTitle`, `ev.text`, or `ev.toolName`.
+ */
+export const buildOpaqueWakePayload = (input: {
+  readonly conversationId: string;
+  readonly eventSeq: number;
+  readonly triggerKind: NotificationTriggerKind;
+}): OpaqueWakePushPayload => ({
+  mode: "opaque_wake",
+  conversationId: input.conversationId,
+  eventSeq: input.eventSeq,
+  triggerKind: input.triggerKind,
+});
+
+export const buildApnsOpaqueWakePayload = (input: {
+  readonly conversationId: string;
+  readonly eventSeq: number;
+  readonly triggerKind: NotificationTriggerKind;
+}): Record<string, unknown> => ({
+  aps: {
+    "content-available": 1,
+    "mutable-content": 1,
+    "thread-id": input.conversationId,
+  },
+  openagents: buildOpaqueWakePayload(input),
+});
+
+export const buildFcmOpaqueWakePayload = (input: {
+  readonly token: string;
+  readonly conversationId: string;
+  readonly eventSeq: number;
+  readonly triggerKind: NotificationTriggerKind;
+}): Record<string, unknown> => ({
+  message: {
+    token: input.token,
+    android: {
+      priority: "HIGH",
+      collapse_key: `oa_${input.conversationId.slice(0, 48)}`,
+    },
+    data: {
+      mode: "opaque_wake",
+      conversationId: input.conversationId,
+      eventSeq: String(input.eventSeq),
+      triggerKind: input.triggerKind,
+    },
+  },
+});
+
+export const buildResolvedApnsAlertPayload = (input: {
+  readonly deliveryMode?: "standard" | "opaque_wake" | undefined;
+  readonly eventSeq?: number | null | undefined;
+  readonly title: string;
+  readonly body: string;
+  readonly conversationId: string;
+  readonly projectId: string | null;
+  readonly turnId: string | null;
+  readonly triggerKind: NotificationTriggerKind;
+  readonly phase: NotificationActivityPhase;
+  readonly deepLink: string;
+  readonly ticket?: number | undefined;
+}): {
+  readonly pushType: "alert" | "background";
+  readonly priority: "5" | "10";
+  readonly payload: Record<string, unknown>;
+} => {
+  if (input.deliveryMode === "opaque_wake") {
+    return {
+      pushType: "background",
+      priority: "5",
+      payload: buildApnsOpaqueWakePayload({
+        conversationId: input.conversationId,
+        eventSeq: input.eventSeq ?? 0,
+        triggerKind: input.triggerKind,
+      }),
+    };
+  }
+  return {
+    pushType: "alert",
+    priority: "10",
+    payload: buildApnsAlertPayload(input),
+  };
+};
+
+export const buildResolvedFcmMessagePayload = (input: {
+  readonly deliveryMode?: "standard" | "opaque_wake" | undefined;
+  readonly eventSeq?: number | null | undefined;
+  readonly token: string;
+  readonly title: string;
+  readonly body: string;
+  readonly conversationId: string;
+  readonly projectId: string | null;
+  readonly turnId: string | null;
+  readonly triggerKind: NotificationTriggerKind;
+  readonly phase: NotificationActivityPhase;
+  readonly deepLink: string;
+  readonly alert: boolean;
+  readonly aggregate: LiveActivityAggregateState | null;
+  readonly nowMs: number;
+}): Record<string, unknown> => {
+  if (input.deliveryMode === "opaque_wake") {
+    return buildFcmOpaqueWakePayload({
+      token: input.token,
+      conversationId: input.conversationId,
+      eventSeq: input.eventSeq ?? 0,
+      triggerKind: input.triggerKind,
+    });
+  }
+  return buildFcmMessagePayload(input);
+};
+
 export const maskTokenSuffix = (token: string | undefined): string | null => {
   if (!token) return null;
   const trimmed = token.trim();

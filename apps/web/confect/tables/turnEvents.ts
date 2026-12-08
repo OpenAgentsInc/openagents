@@ -6,6 +6,7 @@ import {
   CloudEventKind,
   CloudUsageSchema,
   ComputeKind,
+  EncryptionTierSchema,
 } from "../shared/schemas";
 
 export default Table.make(() =>
@@ -34,6 +35,11 @@ export default Table.make(() =>
     workspace: Schema.String,
     usage: Schema.NullOr(CloudUsageSchema),
     stopReason: Schema.String,
+    encryptionTier: Schema.optional(EncryptionTierSchema),
+    keyEpoch: Schema.optional(Schema.Number),
+    ciphertextEnvelope: Schema.optional(Schema.String),
+    deviceId: Schema.optional(Schema.String),
+    deviceOpSeq: Schema.optional(Schema.Number),
     createdMs: Schema.Number,
   }),
 )

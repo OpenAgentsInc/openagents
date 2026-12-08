@@ -1,6 +1,7 @@
 import { DatabaseSchema as $DatabaseSchema } from "@confect/server";
 
 import accountBalances from "./tables/accountBalances";
+import accountKeyEpochs from "./tables/accountKeyEpochs";
 import accounts from "./tables/accounts";
 import agentRuntimes from "./tables/agentRuntimes";
 import agentVersions from "./tables/agentVersions";
@@ -31,6 +32,7 @@ import desktopExecOps from "./tables/desktopExecOps";
 import desktopExecs from "./tables/desktopExecs";
 import desktopGrants from "./tables/desktopGrants";
 import desktopHosts from "./tables/desktopHosts";
+import deviceKeyBundles from "./tables/deviceKeyBundles";
 import devices from "./tables/devices";
 import disclosurePolicies from "./tables/disclosurePolicies";
 import environments from "./tables/environments";
@@ -98,6 +100,7 @@ import workspaceFiles from "./tables/workspaceFiles";
 
 const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly accountBalances: typeof accountBalances;
+  readonly accountKeyEpochs: typeof accountKeyEpochs;
   readonly accounts: typeof accounts;
   readonly agentRuntimes: typeof agentRuntimes;
   readonly agentVersions: typeof agentVersions;
@@ -128,6 +131,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly desktopExecs: typeof desktopExecs;
   readonly desktopGrants: typeof desktopGrants;
   readonly desktopHosts: typeof desktopHosts;
+  readonly deviceKeyBundles: typeof deviceKeyBundles;
   readonly devices: typeof devices;
   readonly disclosurePolicies: typeof disclosurePolicies;
   readonly environments: typeof environments;
@@ -194,6 +198,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly workspaceFiles: typeof workspaceFiles;
 }> = $DatabaseSchema.make({
   accountBalances,
+  accountKeyEpochs,
   accounts,
   agentRuntimes,
   agentVersions,
@@ -224,6 +229,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   desktopExecs,
   desktopGrants,
   desktopHosts,
+  deviceKeyBundles,
   devices,
   disclosurePolicies,
   environments,

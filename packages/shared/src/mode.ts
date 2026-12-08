@@ -118,6 +118,31 @@ export const SyncPromotionVerdictSchema = Schema.Literals([
 ])
 export type SyncPromotionVerdict = typeof SyncPromotionVerdictSchema.Type
 
+export const EncryptionTierSchema = Schema.Literals([
+  "e2ee_pq",
+  "pro_cloud_cmek",
+  "pro_tee"
+])
+export type EncryptionTier = typeof EncryptionTierSchema.Type
+
+export const EncryptionTierTransitionVerdictSchema = Schema.Literals([
+  "allow",
+  "deny_invalid_tier",
+  "deny_downgrade_consent",
+  "deny_tee_unattested"
+])
+export type EncryptionTierTransitionVerdict = typeof EncryptionTierTransitionVerdictSchema.Type
+
+export const E2eeWriteVerdictSchema = Schema.Literals([
+  "allow",
+  "deny_invalid_tier",
+  "deny_device_revoked",
+  "deny_epoch_stale",
+  "deny_plaintext_on_e2ee",
+  "deny_secret"
+])
+export type E2eeWriteVerdict = typeof E2eeWriteVerdictSchema.Type
+
 export const AudioModelTierSchema = Schema.Literals([
   "cohere-transcribe-2-nano",
   "cohere-transcribe-2-2b",
@@ -425,6 +450,89 @@ export function admitSyncPromotion(input: {
   if (!input.explicitUserConsent) return "deny_consent"
   if (input.itemMarkedLocalOnly) return "deny_local_only"
   if (!input.secretScanClean) return "deny_secret"
+  return "allow"
+}
+
+const VALID_ENCRYPTION_TIERS = new Set<string>(["e2ee_pq", "pro_cloud_cmek", "pro_tee"])
+
+export function normalizeEncryptionTier(raw: unknown): EncryptionTier {
+  if (raw === "e2ee_pq") return "e2ee_pq"
+  if (raw === "pro_tee") return "pro_tee"
+  return "pro_cloud_cmek"
+}
+
+/**
+ * Exact TS parity with `#authority runtime/convex-sync/sync-egress-gate.coax`:
+ * admits transitions between encryption tiers (`e2ee_pq`, `pro_cloud_cmek`, `pro_tee`).
+ *
+ * - Downgrading from zero-knowledge (`e2ee_pq` or `pro_tee`) to `pro_cloud_cmek`
+ *   strictly requires `explicitUserConsent === true`.
+ * - Transitioning into `pro_tee` strictly requires `teeAttestationVerified === true`.
+ */
+export function admitEncryptionTierTransition(input: {
+  readonly fromTier: EncryptionTier | string
+  readonly toTier: EncryptionTier | string
+  readonly explicitUserConsent: boolean
+  readonly teeAttestationVerified?: boolean | undefined
+}): EncryptionTierTransitionVerdict {
+  if (!VALID_ENCRYPTION_TIERS.has(input.fromTier) || !VALID_ENCRYPTION_TIERS.has(input.toTier)) {
+    return "deny_invalid_tier"
+  }
+  if (input.fromTier === input.toTier) {
+    if (input.toTier === "pro_tee" && input.teeAttestationVerified === false) {
+      return "deny_tee_unattested"
+    }
+    return "allow"
+  }
+  if (input.toTier === "pro_tee" && input.teeAttestationVerified !== true) {
+    return "deny_tee_unattested"
+  }
+  if (
+    (input.fromTier === "e2ee_pq" || input.fromTier === "pro_tee") &&
+    input.toTier === "pro_cloud_cmek" &&
+    !input.explicitUserConsent
+  ) {
+    return "deny_downgrade_consent"
+  }
+  return "allow"
+}
+
+/**
+ * Exact TS parity with `#authority runtime/convex-sync/sync-egress-gate.coax`:
+ * enforces zero-plaintext, non-revoked device, epoch freshness, and secret-scan
+ * invariants before admitting a synced write under an encryption tier.
+ */
+export function admitE2eeWrite(input: {
+  readonly encryptionTier: EncryptionTier | string
+  readonly deviceRevoked: boolean
+  readonly hasCiphertextEnvelope: boolean
+  readonly hasPlaintextFields: boolean
+  readonly keyEpoch: number
+  readonly minWriteEpoch: number
+  readonly secretScanClean?: boolean | undefined
+}): E2eeWriteVerdict {
+  if (!VALID_ENCRYPTION_TIERS.has(input.encryptionTier)) {
+    return "deny_invalid_tier"
+  }
+  if (input.deviceRevoked) {
+    return "deny_device_revoked"
+  }
+  if (input.secretScanClean === false) {
+    return "deny_secret"
+  }
+  if (input.encryptionTier === "e2ee_pq" || input.encryptionTier === "pro_tee") {
+    if (!input.hasCiphertextEnvelope || input.hasPlaintextFields) {
+      return "deny_plaintext_on_e2ee"
+    }
+    if (
+      !Number.isInteger(input.keyEpoch) ||
+      input.keyEpoch < 1 ||
+      !Number.isInteger(input.minWriteEpoch) ||
+      input.keyEpoch < input.minWriteEpoch
+    ) {
+      return "deny_epoch_stale"
+    }
+  }
   return "allow"
 }
 

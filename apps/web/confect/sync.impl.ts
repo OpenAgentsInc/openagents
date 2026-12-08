@@ -1,4 +1,3 @@
-import { canonicalSyncDigest } from "@openagentsinc/shared/sync-digest";
 import { FunctionImpl, GroupImpl } from "@confect/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -21,8 +20,14 @@ import {
   resolveConversationBillingTeamIdInTx,
   usdMicrosToCostMsat,
 } from "./shared/credits";
+import {
+  checkE2eeSyncPreconditionsInTx,
+  computeSyncOperationDigest,
+  recordCommittedDeviceOpSeqInTx,
+} from "./shared/e2eeSync";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
+  type EncryptionTier,
   INLINE_PAYLOAD_CAP_BYTES,
   isComputeCostValid,
   resolveCompletedTurnState,
@@ -36,6 +41,8 @@ import {
 import snapshotsSpec, { InternalSyncReplySchema } from "./snapshots.spec";
 import syncSpec, {
   CloudSyncReplySchema,
+  DeviceRevokedError,
+  EpochStaleError,
   InvalidSyncRequestError,
   SyncConflictError,
 } from "./sync.spec";
@@ -56,7 +63,55 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
       });
     }
 
-    const digest = canonicalSyncDigest(args);
+    const digest = computeSyncOperationDigest(args);
+    const hasCiphertextEnvelope =
+      (args.ciphertextEnvelope !== undefined &&
+        args.ciphertextEnvelope.length > 0) ||
+      (args.events ?? []).some(
+        (ev) =>
+          ev.ciphertextEnvelope !== undefined &&
+          ev.ciphertextEnvelope.length > 0,
+      );
+
+    // 0. E2EE device revocation, permanent deviceOpSeq deduplication, and epoch freshness gate
+    const e2eeCheck = yield* checkE2eeSyncPreconditionsInTx({
+      accountId: account.accountId,
+      deviceId: args.deviceId,
+      deviceOpSeq: args.deviceOpSeq,
+      keyEpoch: args.keyEpoch,
+      encryptionTier: args.encryptionTier,
+      hasCiphertextEnvelope,
+    });
+    if (e2eeCheck.kind === "device_revoked") {
+      return yield* DeviceRevokedError.make({
+        code: "DEVICE_REVOKED",
+        deviceId: e2eeCheck.deviceId,
+        reason: `Device ${e2eeCheck.deviceId} has been revoked`,
+      });
+    }
+    if (e2eeCheck.kind === "epoch_stale") {
+      return yield* EpochStaleError.make({
+        code: "EPOCH_STALE",
+        providedEpoch: e2eeCheck.providedEpoch,
+        minWriteEpoch: e2eeCheck.minWriteEpoch,
+        currentEpoch: e2eeCheck.currentEpoch,
+      });
+    }
+    if (e2eeCheck.kind === "replayed_op_seq") {
+      const replayConv = yield* findAccessibleConversationDoc(
+        account.accountId,
+        conversationId,
+        false,
+      );
+      return {
+        schema: CC_SYNC_REPLY_SCHEMA,
+        conversation: conversationId,
+        turn: args.turn?.trim() ?? "",
+        revision: replayConv?.revision ?? 0,
+        lastEventSeq: replayConv?.lastEventSeq ?? 0,
+        replayed: true,
+      };
+    }
 
     // 1. Check idempotency receipt in `syncOperations`
     const existingOp = yield* reader
@@ -98,12 +153,22 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
     const rawEvents = args.events ?? [];
     for (const ev of rawEvents) {
       const bytes =
-        utf8ByteLength(ev.text ?? "") + utf8ByteLength(ev.diff ?? "");
+        utf8ByteLength(ev.text ?? "") +
+        utf8ByteLength(ev.diff ?? "") +
+        utf8ByteLength(ev.ciphertextEnvelope ?? "");
       if (bytes > INLINE_PAYLOAD_CAP_BYTES) {
         return yield* InvalidSyncRequestError.make({
           reason: `event payload (${bytes} bytes) exceeds ${INLINE_PAYLOAD_CAP_BYTES} byte inline cap; offload to blobStorageId`,
         });
       }
+    }
+    if (
+      args.ciphertextEnvelope !== undefined &&
+      utf8ByteLength(args.ciphertextEnvelope) > INLINE_PAYLOAD_CAP_BYTES
+    ) {
+      return yield* InvalidSyncRequestError.make({
+        reason: `ciphertextEnvelope exceeds ${INLINE_PAYLOAD_CAP_BYTES} byte inline cap`,
+      });
     }
 
     if (
@@ -161,6 +226,14 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
           sourceDevice,
           workspace,
           lastEventSeq: 0,
+          ...(args.encryptionTier !== undefined
+            ? { encryptionTier: args.encryptionTier }
+            : {}),
+          ...(args.keyEpoch !== undefined ? { keyEpoch: args.keyEpoch } : {}),
+          ...(args.ciphertextEnvelope !== undefined
+            ? { ciphertextEnvelope: args.ciphertextEnvelope }
+            : {}),
+          ...(args.deviceId !== undefined ? { deviceId: args.deviceId } : {}),
           createdMs: now,
           updatedMs: now,
         })
@@ -201,14 +274,23 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
       readonly options?: ReadonlyArray<string>;
       readonly usage: typeof turnEventsTable.Fields.Type.usage;
       readonly stopReason: string;
+      readonly encryptionTier?: EncryptionTier;
+      readonly keyEpoch?: number;
+      readonly ciphertextEnvelope?: string;
+      readonly deviceId?: string;
+      readonly deviceOpSeq?: number;
       readonly createdMs: number;
     }> = [];
 
     if (rawEvents.length > 0) {
       for (const ev of rawEvents) {
+        const evTier = ev.encryptionTier ?? args.encryptionTier;
+        const evEpoch = ev.keyEpoch ?? args.keyEpoch;
+        const evDeviceId = ev.deviceId ?? args.deviceId;
+        const evDeviceOpSeq = ev.deviceOpSeq ?? args.deviceOpSeq;
         syntheticEvents.push({
           kind: ev.kind,
-          text: ev.text ?? "",
+          text: ev.ciphertextEnvelope !== undefined ? "" : (ev.text ?? ""),
           ...(ev.blobStorageId !== undefined
             ? { blobStorageId: ev.blobStorageId }
             : {}),
@@ -216,9 +298,9 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
             ? { blobByteLength: ev.blobByteLength }
             : {}),
           toolId: ev.toolId ?? "",
-          toolName: ev.toolName ?? "",
-          toolArgs: ev.toolArgs ?? "",
-          diff: ev.diff ?? "",
+          toolName: ev.ciphertextEnvelope !== undefined ? "" : (ev.toolName ?? ""),
+          toolArgs: ev.ciphertextEnvelope !== undefined ? "" : (ev.toolArgs ?? ""),
+          diff: ev.ciphertextEnvelope !== undefined ? "" : (ev.diff ?? ""),
           failed: ev.failed ?? false,
           approvalStatus: ev.approvalStatus ?? "",
           ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
@@ -226,6 +308,13 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
           ...(ev.options !== undefined ? { options: ev.options } : {}),
           usage: ev.usage ?? null,
           stopReason: ev.stopReason ?? "",
+          ...(evTier !== undefined ? { encryptionTier: evTier } : {}),
+          ...(evEpoch !== undefined ? { keyEpoch: evEpoch } : {}),
+          ...(ev.ciphertextEnvelope !== undefined
+            ? { ciphertextEnvelope: ev.ciphertextEnvelope }
+            : {}),
+          ...(evDeviceId !== undefined ? { deviceId: evDeviceId } : {}),
+          ...(evDeviceOpSeq !== undefined ? { deviceOpSeq: evDeviceOpSeq } : {}),
           createdMs: ev.createdMs ?? now,
         });
       }
@@ -323,6 +412,17 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
           workspace,
           usage: ev.usage,
           stopReason: ev.stopReason,
+          ...(ev.encryptionTier !== undefined
+            ? { encryptionTier: ev.encryptionTier }
+            : {}),
+          ...(ev.keyEpoch !== undefined ? { keyEpoch: ev.keyEpoch } : {}),
+          ...(ev.ciphertextEnvelope !== undefined
+            ? { ciphertextEnvelope: ev.ciphertextEnvelope }
+            : {}),
+          ...(ev.deviceId !== undefined ? { deviceId: ev.deviceId } : {}),
+          ...(ev.deviceOpSeq !== undefined
+            ? { deviceOpSeq: ev.deviceOpSeq }
+            : {}),
           createdMs: ev.createdMs,
         })
         .pipe(Effect.orDie);
@@ -399,6 +499,17 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
             workspace,
             stopReason: args.stopReason ?? "",
             error: args.error ?? derivedError ?? "",
+            ...(args.encryptionTier !== undefined
+              ? { encryptionTier: args.encryptionTier }
+              : {}),
+            ...(args.keyEpoch !== undefined ? { keyEpoch: args.keyEpoch } : {}),
+            ...(args.ciphertextEnvelope !== undefined
+              ? { ciphertextEnvelope: args.ciphertextEnvelope }
+              : {}),
+            ...(args.deviceId !== undefined ? { deviceId: args.deviceId } : {}),
+            ...(args.deviceOpSeq !== undefined
+              ? { deviceOpSeq: args.deviceOpSeq }
+              : {}),
             createdMs: now,
             updatedMs: now,
           })
@@ -426,6 +537,14 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
         ...(args.title !== undefined ? { title: args.title } : {}),
         ...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
         ...(args.archived !== undefined ? { archived: args.archived } : {}),
+        ...(args.encryptionTier !== undefined
+          ? { encryptionTier: args.encryptionTier }
+          : {}),
+        ...(args.keyEpoch !== undefined ? { keyEpoch: args.keyEpoch } : {}),
+        ...(args.ciphertextEnvelope !== undefined
+          ? { ciphertextEnvelope: args.ciphertextEnvelope }
+          : {}),
+        ...(args.deviceId !== undefined ? { deviceId: args.deviceId } : {}),
         sourceDevice,
         workspace,
         revision,
@@ -433,6 +552,13 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
         updatedMs: now,
       })
       .pipe(Effect.orDie);
+
+    yield* recordCommittedDeviceOpSeqInTx({
+      accountId: account.accountId,
+      deviceId: args.deviceId,
+      deviceOpSeq: args.deviceOpSeq,
+      nowMs: now,
+    });
 
     const reply = {
       schema: CC_SYNC_REPLY_SCHEMA,
@@ -521,7 +647,68 @@ const applySyncInternal = FunctionImpl.make(
         };
       }
 
-      const digest = canonicalSyncDigest(args);
+      const digest = computeSyncOperationDigest(args);
+      const hasCiphertextEnvelope =
+        (args.ciphertextEnvelope !== undefined &&
+          args.ciphertextEnvelope.length > 0) ||
+        (args.events ?? []).some(
+          (ev) =>
+            ev.ciphertextEnvelope !== undefined &&
+            ev.ciphertextEnvelope.length > 0,
+        );
+
+      const e2eeCheck = yield* checkE2eeSyncPreconditionsInTx({
+        accountId: args.accountId,
+        deviceId: args.deviceId,
+        deviceOpSeq: args.deviceOpSeq,
+        keyEpoch: args.keyEpoch,
+        encryptionTier: args.encryptionTier,
+        hasCiphertextEnvelope,
+      });
+      if (e2eeCheck.kind === "device_revoked") {
+        return {
+          ok: false,
+          status: 401,
+          code: "DEVICE_REVOKED" as const,
+          message: `Device ${e2eeCheck.deviceId} has been revoked`,
+          reply: null,
+          events: [],
+        };
+      }
+      if (e2eeCheck.kind === "epoch_stale") {
+        return {
+          ok: false,
+          status: 409,
+          code: "EPOCH_STALE" as const,
+          minWriteEpoch: e2eeCheck.minWriteEpoch,
+          currentEpoch: e2eeCheck.currentEpoch,
+          message: `Key epoch ${e2eeCheck.providedEpoch} is stale (minWriteEpoch=${e2eeCheck.minWriteEpoch}, currentEpoch=${e2eeCheck.currentEpoch})`,
+          reply: null,
+          events: [],
+        };
+      }
+      if (e2eeCheck.kind === "replayed_op_seq") {
+        const replayConv = yield* findAccessibleConversationDoc(
+          args.accountId,
+          conversationId,
+          false,
+        );
+        return {
+          ok: true,
+          status: 200,
+          message: "",
+          reply: {
+            schema: CC_SYNC_REPLY_SCHEMA,
+            conversation: replayConv?.externalId ?? conversationId,
+            turn: args.turn?.trim() ?? "",
+            revision: replayConv?.revision ?? 0,
+            lastEventSeq: replayConv?.lastEventSeq ?? 0,
+            replayed: true,
+          },
+          events: [],
+        };
+      }
+
       const existingOp = yield* reader
         .table("syncOperations")
         .index("by_account_op", (q) =>
@@ -589,8 +776,14 @@ const applySyncInternal = FunctionImpl.make(
         usage: typeof turnEventsTable.Fields.Type.usage;
         costMsat: number;
         readonly stopReason: string;
+        readonly encryptionTier?: EncryptionTier;
+        readonly keyEpoch?: number;
+        readonly ciphertextEnvelope?: string;
+        readonly deviceId?: string;
+        readonly deviceOpSeq?: number;
         readonly createdMs: number;
       }> = [];
+      const effectiveEncryptionTier = args.encryptionTier ?? conv.encryptionTier;
 
       if (args.userText && args.userText.length > 0) {
         items.push({
@@ -621,10 +814,16 @@ const applySyncInternal = FunctionImpl.make(
                 ev.costMsat >= 0
               ? ev.costMsat
               : costMsat;
+        const isEncryptedEvent =
+          ev.ciphertextEnvelope !== undefined ||
+          ev.encryptionTier === "e2ee_pq" ||
+          effectiveEncryptionTier === "e2ee_pq";
         const prevItem = items[items.length - 1];
         if (
+          !isEncryptedEvent &&
           (ev.kind === "text_delta" || ev.kind === "thinking_delta") &&
           prevItem !== undefined &&
+          prevItem.ciphertextEnvelope === undefined &&
           prevItem.kind === ev.kind &&
           prevItem.costMsat === evCostMsat &&
           d.length === 0 &&
@@ -634,13 +833,17 @@ const applySyncInternal = FunctionImpl.make(
           prevItem.text = `${prevItem.text}${t}`;
           continue;
         }
+        const evTier = ev.encryptionTier ?? effectiveEncryptionTier;
+        const evEpoch = ev.keyEpoch ?? args.keyEpoch;
+        const evDeviceId = ev.deviceId ?? args.deviceId;
+        const evDeviceOpSeq = ev.deviceOpSeq ?? args.deviceOpSeq;
         items.push({
           kind: ev.kind,
-          text: t,
+          text: ev.ciphertextEnvelope !== undefined ? "" : t,
           toolId: ev.toolId ?? "",
-          toolName: ev.toolName ?? "",
-          toolArgs: ev.toolArgs ?? "",
-          diff: d,
+          toolName: ev.ciphertextEnvelope !== undefined ? "" : (ev.toolName ?? ""),
+          toolArgs: ev.ciphertextEnvelope !== undefined ? "" : (ev.toolArgs ?? ""),
+          diff: ev.ciphertextEnvelope !== undefined ? "" : d,
           failed: ev.failed ?? false,
           approvalStatus: ev.approvalStatus ?? "",
           ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
@@ -649,6 +852,13 @@ const applySyncInternal = FunctionImpl.make(
           usage: ev.usage ?? null,
           costMsat: evCostMsat,
           stopReason: ev.stopReason ?? "",
+          ...(evTier !== undefined ? { encryptionTier: evTier } : {}),
+          ...(evEpoch !== undefined ? { keyEpoch: evEpoch } : {}),
+          ...(ev.ciphertextEnvelope !== undefined
+            ? { ciphertextEnvelope: ev.ciphertextEnvelope }
+            : {}),
+          ...(evDeviceId !== undefined ? { deviceId: evDeviceId } : {}),
+          ...(evDeviceOpSeq !== undefined ? { deviceOpSeq: evDeviceOpSeq } : {}),
           createdMs: ev.createdMs ?? now,
         });
       }
@@ -870,6 +1080,17 @@ const applySyncInternal = FunctionImpl.make(
             workspace,
             usage: ev.usage,
             stopReason: ev.stopReason,
+            ...(ev.encryptionTier !== undefined
+              ? { encryptionTier: ev.encryptionTier }
+              : {}),
+            ...(ev.keyEpoch !== undefined ? { keyEpoch: ev.keyEpoch } : {}),
+            ...(ev.ciphertextEnvelope !== undefined
+              ? { ciphertextEnvelope: ev.ciphertextEnvelope }
+              : {}),
+            ...(ev.deviceId !== undefined ? { deviceId: ev.deviceId } : {}),
+            ...(ev.deviceOpSeq !== undefined
+              ? { deviceOpSeq: ev.deviceOpSeq }
+              : {}),
             createdMs: ev.createdMs,
           })
           .pipe(Effect.orDie);
@@ -928,6 +1149,14 @@ const applySyncInternal = FunctionImpl.make(
           ...(args.title !== undefined ? { title: args.title } : {}),
           ...(args.pinned !== undefined ? { pinned: args.pinned } : {}),
           ...(args.archived !== undefined ? { archived: args.archived } : {}),
+          ...(args.encryptionTier !== undefined
+            ? { encryptionTier: args.encryptionTier }
+            : {}),
+          ...(args.keyEpoch !== undefined ? { keyEpoch: args.keyEpoch } : {}),
+          ...(args.ciphertextEnvelope !== undefined
+            ? { ciphertextEnvelope: args.ciphertextEnvelope }
+            : {}),
+          ...(args.deviceId !== undefined ? { deviceId: args.deviceId } : {}),
           sourceDevice,
           workspace,
           revision: nextRevision,
@@ -936,6 +1165,13 @@ const applySyncInternal = FunctionImpl.make(
           updatedMs: Math.max(latestTs, now),
         })
         .pipe(Effect.orDie);
+
+      yield* recordCommittedDeviceOpSeqInTx({
+        accountId: args.accountId,
+        deviceId: args.deviceId,
+        deviceOpSeq: args.deviceOpSeq,
+        nowMs: now,
+      });
 
       const reply = {
         schema: CC_SYNC_REPLY_SCHEMA,
@@ -958,7 +1194,14 @@ const applySyncInternal = FunctionImpl.make(
         .pipe(Effect.orDie);
 
       const threadTitle = args.title ?? conv.title ?? "OpenAgents";
-      for (const ev of items) {
+      for (let i = 0; i < items.length; i++) {
+        const ev = items[i]!;
+        const evSeq = insertedEvents[i]?.sequence ?? lastEventSeq;
+        const isOpaqueWake =
+          effectiveEncryptionTier === "e2ee_pq" ||
+          hasCiphertextEnvelope ||
+          ev.ciphertextEnvelope !== undefined;
+
         if (ev.kind === "approval" && ev.approvalStatus === "requested") {
           yield* scheduleNotificationTransition({
             accountId: ownerAccountId,
@@ -968,15 +1211,19 @@ const applySyncInternal = FunctionImpl.make(
               : {}),
             ...(turnId.length > 0 ? { turnId } : {}),
             ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
-            threadTitle,
+            threadTitle: isOpaqueWake ? "" : threadTitle,
             triggerKind: "approval_pending",
-            detail:
-              ev.text ||
-              (ev.toolName.trim().length > 0
-                ? `Approve ${ev.toolName.trim()}`
-                : ev.question === true
-                  ? "Agent has a question"
-                  : "Approval required"),
+            ...(isOpaqueWake
+              ? { opaqueWake: true, eventSeq: evSeq }
+              : {
+                  detail:
+                    ev.text ||
+                    (ev.toolName.trim().length > 0
+                      ? `Approve ${ev.toolName.trim()}`
+                      : ev.question === true
+                        ? "Agent has a question"
+                        : "Approval required"),
+                }),
             ...(conv.snoozedUntilMs !== undefined
               ? { snoozedUntilMs: conv.snoozedUntilMs }
               : {}),
@@ -990,9 +1237,11 @@ const applySyncInternal = FunctionImpl.make(
               ? { projectId: conv.projectId }
               : {}),
             ...(turnId.length > 0 ? { turnId } : {}),
-            threadTitle,
+            threadTitle: isOpaqueWake ? "" : threadTitle,
             triggerKind: "turn_completed",
-            detail: ev.text || undefined,
+            ...(isOpaqueWake
+              ? { opaqueWake: true, eventSeq: evSeq }
+              : { detail: ev.text || undefined }),
             ...(conv.snoozedUntilMs !== undefined
               ? { snoozedUntilMs: conv.snoozedUntilMs }
               : {}),
@@ -1006,9 +1255,11 @@ const applySyncInternal = FunctionImpl.make(
               ? { projectId: conv.projectId }
               : {}),
             ...(turnId.length > 0 ? { turnId } : {}),
-            threadTitle,
+            threadTitle: isOpaqueWake ? "" : threadTitle,
             triggerKind: "turn_failed",
-            detail: ev.text || ev.stopReason || "failed",
+            ...(isOpaqueWake
+              ? { opaqueWake: true, eventSeq: evSeq }
+              : { detail: ev.text || ev.stopReason || "failed" }),
             ...(conv.snoozedUntilMs !== undefined
               ? { snoozedUntilMs: conv.snoozedUntilMs }
               : {}),
@@ -1022,8 +1273,9 @@ const applySyncInternal = FunctionImpl.make(
               ? { projectId: conv.projectId }
               : {}),
             ...(turnId.length > 0 ? { turnId } : {}),
-            threadTitle,
+            threadTitle: isOpaqueWake ? "" : threadTitle,
             triggerKind: "turn_cancelled",
+            ...(isOpaqueWake ? { opaqueWake: true, eventSeq: evSeq } : {}),
             nowMs: ev.createdMs,
           });
         }

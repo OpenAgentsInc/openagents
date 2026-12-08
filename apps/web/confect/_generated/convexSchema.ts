@@ -2,6 +2,7 @@ import { defineSchema as $defineSchema } from "convex/server";
 import { Table as $Table } from "@confect/server";
 
 import accountBalances from "./tables/accountBalances";
+import accountKeyEpochs from "./tables/accountKeyEpochs";
 import accounts from "./tables/accounts";
 import agentRuntimes from "./tables/agentRuntimes";
 import agentVersions from "./tables/agentVersions";
@@ -32,6 +33,7 @@ import desktopExecOps from "./tables/desktopExecOps";
 import desktopExecs from "./tables/desktopExecs";
 import desktopGrants from "./tables/desktopGrants";
 import desktopHosts from "./tables/desktopHosts";
+import deviceKeyBundles from "./tables/deviceKeyBundles";
 import devices from "./tables/devices";
 import disclosurePolicies from "./tables/disclosurePolicies";
 import environments from "./tables/environments";
@@ -99,6 +101,7 @@ import workspaceFiles from "./tables/workspaceFiles";
 
 export default $defineSchema({
   accountBalances: $Table.tableDefinition(accountBalances),
+  accountKeyEpochs: $Table.tableDefinition(accountKeyEpochs),
   accounts: $Table.tableDefinition(accounts),
   agentRuntimes: $Table.tableDefinition(agentRuntimes),
   agentVersions: $Table.tableDefinition(agentVersions),
@@ -129,6 +132,7 @@ export default $defineSchema({
   desktopExecs: $Table.tableDefinition(desktopExecs),
   desktopGrants: $Table.tableDefinition(desktopGrants),
   desktopHosts: $Table.tableDefinition(desktopHosts),
+  deviceKeyBundles: $Table.tableDefinition(deviceKeyBundles),
   devices: $Table.tableDefinition(devices),
   disclosurePolicies: $Table.tableDefinition(disclosurePolicies),
   environments: $Table.tableDefinition(environments),

@@ -8,6 +8,7 @@ import {
   CloudEventKind,
   CloudUsageSchema,
   ComputeKind,
+  EncryptionTierSchema,
 } from "./shared/schemas";
 
 export class SyncConflictError extends Schema.TaggedError<
@@ -26,6 +27,25 @@ export class InvalidSyncRequestError extends Schema.TaggedError<
   reason: Schema.String,
 }) {}
 
+export class DeviceRevokedError extends Schema.TaggedError<
+  DeviceRevokedError,
+  { readonly brand: unique symbol }
+>()("DeviceRevokedError", {
+  code: Schema.Literal("DEVICE_REVOKED"),
+  deviceId: Schema.String,
+  reason: Schema.String,
+}) {}
+
+export class EpochStaleError extends Schema.TaggedError<
+  EpochStaleError,
+  { readonly brand: unique symbol }
+>()("EpochStaleError", {
+  code: Schema.Literal("EPOCH_STALE"),
+  providedEpoch: Schema.Number,
+  minWriteEpoch: Schema.Number,
+  currentEpoch: Schema.Number,
+}) {}
+
 export const SyncEventInputSchema = Schema.Struct({
   kind: CloudEventKind,
   text: Schema.optional(Schema.String),
@@ -42,6 +62,11 @@ export const SyncEventInputSchema = Schema.Struct({
   options: Schema.optional(Schema.Array(Schema.String)),
   usage: Schema.optional(Schema.NullOr(CloudUsageSchema)),
   stopReason: Schema.optional(Schema.String),
+  encryptionTier: Schema.optional(EncryptionTierSchema),
+  keyEpoch: Schema.optional(Schema.Number),
+  ciphertextEnvelope: Schema.optional(Schema.String),
+  deviceId: Schema.optional(Schema.String),
+  deviceOpSeq: Schema.optional(Schema.Number),
   createdMs: Schema.optional(Schema.Number),
 });
 
@@ -75,11 +100,21 @@ export default GroupSpec.make()
         output: Schema.optional(Schema.String),
         stopReason: Schema.optional(Schema.String),
         error: Schema.optional(Schema.String),
+        encryptionTier: Schema.optional(EncryptionTierSchema),
+        keyEpoch: Schema.optional(Schema.Number),
+        ciphertextEnvelope: Schema.optional(Schema.String),
+        deviceId: Schema.optional(Schema.String),
+        deviceOpSeq: Schema.optional(Schema.Number),
         events: Schema.optional(Schema.Array(SyncEventInputSchema)),
       }),
       returns: () => CloudSyncReplySchema,
       error: () =>
-        Schema.Union([SyncConflictError, InvalidSyncRequestError]),
+        Schema.Union([
+          SyncConflictError,
+          InvalidSyncRequestError,
+          DeviceRevokedError,
+          EpochStaleError,
+        ]),
     }),
   )
   .addFunction(

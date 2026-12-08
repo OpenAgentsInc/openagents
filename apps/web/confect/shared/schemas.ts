@@ -118,6 +118,27 @@ export const ROUTINE_RETRY_INITIAL_BACKOFF_MS = 2_000; // 2s -> 4s -> 8s
 // ---- Shared Domain Schemas (1:1 parity with src/shared/*) ----
 
 export const ComputeKind = Schema.Literals(["cloud", "local", "sandbox"]);
+
+export const EncryptionTierSchema = Schema.Literals([
+  "e2ee_pq",
+  "pro_cloud_cmek",
+  "pro_tee",
+]);
+export type EncryptionTier = typeof EncryptionTierSchema.Type;
+
+export const E2eeDeviceStatusSchema = Schema.Literals([
+  "pending",
+  "active",
+  "revoked",
+]);
+export type E2eeDeviceStatus = typeof E2eeDeviceStatusSchema.Type;
+
+export const E2eeBundleTargetKindSchema = Schema.Literals([
+  "device",
+  "passkey_prf",
+  "recovery_kit",
+]);
+export type E2eeBundleTargetKind = typeof E2eeBundleTargetKindSchema.Type;
 export type ComputeKind = typeof ComputeKind.Type;
 
 export const CloudEventKind = Schema.Literals([

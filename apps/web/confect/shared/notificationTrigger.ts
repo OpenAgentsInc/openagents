@@ -16,6 +16,7 @@ import type {
 } from "../notifications.spec";
 import {
   buildDeepLink,
+  buildOpaqueWakePayload,
   formatNotificationCopy,
   NOTIFICATION_COALESCE_WINDOW_MS,
   NOTIFICATION_DEDUPE_WINDOW_MS,
@@ -76,6 +77,9 @@ export interface NotificationTransitionInput {
   readonly snoozedUntilMs?: number | undefined;
   readonly nowMs?: number | undefined;
   readonly coalesceWindowMs?: number | undefined;
+  /** When true (e2ee_pq conversation or ciphertextEnvelope event), strip all plaintext copy and emit opaque wake only. */
+  readonly opaqueWake?: boolean | undefined;
+  readonly eventSeq?: number | undefined;
 }
 
 export interface NotificationTransitionResult {
@@ -196,12 +200,21 @@ export const scheduleNotificationTransition = (
       projectId: cleanProjectId,
     });
 
-    // Resolve projectTitle lazily if projectId was provided without title
+    // Resolve projectTitle lazily if projectId was provided without title (skipped for opaque wake)
+    const isOpaqueWake = input.opaqueWake === true;
+    const resolvedEventSeq =
+      input.eventSeq !== undefined && Number.isFinite(input.eventSeq)
+        ? Math.max(0, Math.floor(input.eventSeq))
+        : 0;
     let resolvedProjectTitle =
-      input.projectTitle && input.projectTitle.trim().length > 0
+      !isOpaqueWake && input.projectTitle && input.projectTitle.trim().length > 0
         ? input.projectTitle.trim()
         : undefined;
-    if (resolvedProjectTitle === undefined && cleanProjectId !== undefined) {
+    if (
+      !isOpaqueWake &&
+      resolvedProjectTitle === undefined &&
+      cleanProjectId !== undefined
+    ) {
       const projOpt = yield* reader
         .table("projects")
         .index("by_projectId", (q) => q.eq("projectId", cleanProjectId))
@@ -233,13 +246,15 @@ export const scheduleNotificationTransition = (
       return { action: "no_devices", dispatchId: null, coalescedCount: 0 };
     }
 
-    // 2. Upsert thread activity snapshot for Live Activities aggregation
-    const cleanThreadTitle =
-      input.threadTitle.trim().length > 0
+    // 2. Upsert thread activity snapshot for Live Activities aggregation (zero plaintext when opaqueWake=true)
+    const cleanThreadTitle = isOpaqueWake
+      ? ""
+      : input.threadTitle.trim().length > 0
         ? input.threadTitle.trim().slice(0, 160)
         : "OpenAgents";
-    const cleanDetail =
-      input.detail !== undefined && input.detail.trim().length > 0
+    const cleanDetail = isOpaqueWake
+      ? undefined
+      : input.detail !== undefined && input.detail.trim().length > 0
         ? input.detail.trim().slice(0, 240)
         : undefined;
     const cleanTurnId =
@@ -333,12 +348,24 @@ export const scheduleNotificationTransition = (
       };
     }
 
-    const copy = formatNotificationCopy({
-      triggerKind: input.triggerKind,
-      threadTitle: cleanThreadTitle,
-      projectTitle: resolvedProjectTitle,
-      detail: cleanDetail,
-    });
+    const opaquePayloadJson = isOpaqueWake
+      ? JSON.stringify(
+          buildOpaqueWakePayload({
+            conversationId: cleanConv,
+            eventSeq: resolvedEventSeq,
+            triggerKind: input.triggerKind,
+          }),
+        )
+      : undefined;
+
+    const copy = isOpaqueWake
+      ? { title: "", body: "" }
+      : formatNotificationCopy({
+          triggerKind: input.triggerKind,
+          threadTitle: cleanThreadTitle,
+          projectTitle: resolvedProjectTitle,
+          detail: cleanDetail,
+        });
 
     // 5. Coalesce into an already-pending dispatch for the same thread before Workpool executes it
     const latestThreadDispatch = yield* reader
@@ -375,6 +402,15 @@ export const scheduleNotificationTransition = (
                 deepLink,
                 title: copy.title,
                 body: copy.body,
+                ...(isOpaqueWake
+                  ? {
+                      deliveryMode: "opaque_wake" as const,
+                      eventSeq: resolvedEventSeq,
+                      ...(opaquePayloadJson !== undefined
+                        ? { opaquePayloadJson }
+                        : {}),
+                    }
+                  : {}),
                 threadTitle: cleanThreadTitle,
                 ...(cleanProjectId !== undefined
                   ? { projectId: cleanProjectId }
@@ -424,6 +460,13 @@ export const scheduleNotificationTransition = (
         deepLink,
         title: copy.title,
         body: copy.body,
+        ...(isOpaqueWake
+          ? {
+              deliveryMode: "opaque_wake" as const,
+              eventSeq: resolvedEventSeq,
+              ...(opaquePayloadJson !== undefined ? { opaquePayloadJson } : {}),
+            }
+          : { deliveryMode: "standard" as const }),
         status: coalesceDelayMs > 0 ? "coalescing" : "queued",
         coalescedCount: 1,
         alertCount: 0,
