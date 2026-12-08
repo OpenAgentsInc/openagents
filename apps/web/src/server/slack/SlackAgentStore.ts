@@ -189,12 +189,14 @@ export const makeSlackAgentStore = (deps: {
                 ? { signingSecretEnc: rotated.secretEnc }
                 : {}
         if (Object.keys(patch).length > 0) {
-          void saveWorkspace({
-            ...ws,
-            ...patch,
-            keyVersion: rotated.keyVersion,
-            updatedMs: Date.now()
-          }).catch(() => undefined)
+          Effect.runFork(
+            saveWorkspace({
+              ...ws,
+              ...patch,
+              keyVersion: rotated.keyVersion,
+              updatedMs: Date.now()
+            }).pipe(Effect.ignore)
+          )
         }
       }
       return typeof out?.secret === "string" && out.secret.trim().length > 0
@@ -210,177 +212,160 @@ export const makeSlackAgentStore = (deps: {
     memTeamBySlackTeam.set(doc.slackTeamId, doc.teamId)
   }
 
-  const loadWorkspaceByTeam = async (teamId: string): Promise<StoredWorkspaceDoc | null> => {
+  const loadWorkspaceByTeam = Effect.fn("SlackAgentStore.loadWorkspaceByTeam")(function*(
+    teamId: string
+  ) {
     const cached = memWorkspacesByTeam.get(teamId)
     if (cached) return cached
     if (!convex) return null
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-    const doc = await Effect.runPromise(
-      convex
-        .query<StoredWorkspaceDoc | null>("slackAgent:getSlackWorkspaceByTeamInternal", { teamId })
-        .pipe(Effect.orElseSucceed(() => null))
-    )
+    const doc = yield* convex
+      .query<StoredWorkspaceDoc | null>("slackAgent:getSlackWorkspaceByTeamInternal", { teamId })
+      .pipe(Effect.orElseSucceed(() => null))
     if (doc) cacheWorkspace(doc)
     return doc
-  }
+  })
 
-  const loadWorkspaceBySlackTeam = async (
+  const loadWorkspaceBySlackTeam = Effect.fn("SlackAgentStore.loadWorkspaceBySlackTeam")(function*(
     slackTeamId: string
-  ): Promise<StoredWorkspaceDoc | null> => {
+  ) {
     const mappedTeam = memTeamBySlackTeam.get(slackTeamId)
     if (mappedTeam) {
       const cached = memWorkspacesByTeam.get(mappedTeam)
       if (cached) return cached
     }
     if (!convex) return null
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-    const doc = await Effect.runPromise(
-      convex
-        .query<StoredWorkspaceDoc | null>("slackAgent:getSlackWorkspaceBySlackTeamInternal", {
-          slackTeamId
-        })
-        .pipe(Effect.orElseSucceed(() => null))
-    )
+    const doc = yield* convex
+      .query<StoredWorkspaceDoc | null>("slackAgent:getSlackWorkspaceBySlackTeamInternal", {
+        slackTeamId
+      })
+      .pipe(Effect.orElseSucceed(() => null))
     if (doc) cacheWorkspace(doc)
     return doc
-  }
+  })
 
-  const saveWorkspace = async (doc: StoredWorkspaceDoc): Promise<StoredWorkspaceDoc> => {
+  const saveWorkspace = Effect.fn("SlackAgentStore.saveWorkspace")(function*(
+    doc: StoredWorkspaceDoc
+  ) {
     cacheWorkspace(doc)
     if (convex) {
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-      const saved = await Effect.runPromise(
-        convex
-          .mutation<StoredWorkspaceDoc>("slackAgent:upsertSlackWorkspaceInternal", {
-            connectionId: doc.connectionId,
-            teamId: doc.teamId,
-            slackTeamId: doc.slackTeamId,
-            slackTeamName: doc.slackTeamName,
-            botUserId: doc.botUserId,
-            botUserName: doc.botUserName,
-            ...(doc.botAppId !== undefined ? { botAppId: doc.botAppId } : {}),
-            transportMode: doc.transportMode,
-            ...(doc.botTokenEnc !== undefined ? { botTokenEnc: doc.botTokenEnc } : {}),
-            ...(doc.appTokenEnc !== undefined ? { appTokenEnc: doc.appTokenEnc } : {}),
-            ...(doc.signingSecretEnc !== undefined
-              ? { signingSecretEnc: doc.signingSecretEnc }
-              : {}),
-            keyVersion: doc.keyVersion,
-            dmPolicy: doc.dmPolicy,
-            defaultExecutionTarget: doc.defaultExecutionTarget,
-            defaultModel: doc.defaultModel,
-            ...(doc.defaultEnvironmentId !== undefined
-              ? { defaultEnvironmentId: doc.defaultEnvironmentId }
-              : {}),
-            teamMonthlyBudgetUsdMicros: doc.teamMonthlyBudgetUsdMicros,
-            teamSpentMonthUsdMicros: doc.teamSpentMonthUsdMicros,
-            spentMonthKey: doc.spentMonthKey,
-            defaultChannelBudgetUsdMicros: doc.defaultChannelBudgetUsdMicros,
-            updatedByAccountId: doc.updatedByAccountId,
-            nowMs: doc.updatedMs
-          })
-          .pipe(Effect.orElseSucceed(() => doc))
-      )
+      const saved = yield* convex
+        .mutation<StoredWorkspaceDoc>("slackAgent:upsertSlackWorkspaceInternal", {
+          connectionId: doc.connectionId,
+          teamId: doc.teamId,
+          slackTeamId: doc.slackTeamId,
+          slackTeamName: doc.slackTeamName,
+          botUserId: doc.botUserId,
+          botUserName: doc.botUserName,
+          ...(doc.botAppId !== undefined ? { botAppId: doc.botAppId } : {}),
+          transportMode: doc.transportMode,
+          ...(doc.botTokenEnc !== undefined ? { botTokenEnc: doc.botTokenEnc } : {}),
+          ...(doc.appTokenEnc !== undefined ? { appTokenEnc: doc.appTokenEnc } : {}),
+          ...(doc.signingSecretEnc !== undefined
+            ? { signingSecretEnc: doc.signingSecretEnc }
+            : {}),
+          keyVersion: doc.keyVersion,
+          dmPolicy: doc.dmPolicy,
+          defaultExecutionTarget: doc.defaultExecutionTarget,
+          defaultModel: doc.defaultModel,
+          ...(doc.defaultEnvironmentId !== undefined
+            ? { defaultEnvironmentId: doc.defaultEnvironmentId }
+            : {}),
+          teamMonthlyBudgetUsdMicros: doc.teamMonthlyBudgetUsdMicros,
+          teamSpentMonthUsdMicros: doc.teamSpentMonthUsdMicros,
+          spentMonthKey: doc.spentMonthKey,
+          defaultChannelBudgetUsdMicros: doc.defaultChannelBudgetUsdMicros,
+          updatedByAccountId: doc.updatedByAccountId,
+          nowMs: doc.updatedMs
+        })
+        .pipe(Effect.orElseSucceed(() => doc))
       cacheWorkspace(saved)
       return saved
     }
     return doc
-  }
+  })
 
-  const removeWorkspace = async (teamId: string): Promise<void> => {
-    const existing = await loadWorkspaceByTeam(teamId)
+  const removeWorkspace = Effect.fn("SlackAgentStore.removeWorkspace")(function*(teamId: string) {
+    const existing = yield* loadWorkspaceByTeam(teamId)
     if (existing) {
       memWorkspacesByTeam.delete(teamId)
       memTeamBySlackTeam.delete(existing.slackTeamId)
     }
     if (convex) {
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: disconnect mutation
-      await Effect.runPromise(
-        convex
-          .mutation("slackAgent:deleteSlackWorkspaceByTeamInternal", { teamId })
-          .pipe(Effect.ignore)
-      )
+      yield* convex
+        .mutation("slackAgent:deleteSlackWorkspaceByTeamInternal", { teamId })
+        .pipe(Effect.ignore)
     }
-  }
+  })
 
-  const loadChannel = async (
+  const loadChannel = Effect.fn("SlackAgentStore.loadChannel")(function*(
     slackTeamId: string,
     slackChannelId: string
-  ): Promise<StoredChannelDoc | null> => {
+  ) {
     const key = `${slackTeamId}:${slackChannelId}`
     const cached = memChannels.get(key)
     if (cached) return cached
     if (!convex) return null
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-    const doc = await Effect.runPromise(
-      convex
-        .query<StoredChannelDoc | null>("slackAgent:getSlackChannelBindingInternal", {
-          slackTeamId,
-          slackChannelId
-        })
-        .pipe(Effect.orElseSucceed(() => null))
-    )
+    const doc = yield* convex
+      .query<StoredChannelDoc | null>("slackAgent:getSlackChannelBindingInternal", {
+        slackTeamId,
+        slackChannelId
+      })
+      .pipe(Effect.orElseSucceed(() => null))
     if (doc) memChannels.set(key, doc)
     return doc
-  }
+  })
 
-  const saveChannel = async (doc: StoredChannelDoc): Promise<StoredChannelDoc> => {
+  const saveChannel = Effect.fn("SlackAgentStore.saveChannel")(function*(doc: StoredChannelDoc) {
     const key = `${doc.slackTeamId}:${doc.slackChannelId}`
     memChannels.set(key, doc)
     if (convex) {
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-      const saved = await Effect.runPromise(
-        convex
-          .mutation<StoredChannelDoc>("slackAgent:upsertSlackChannelBindingInternal", {
-            bindingId: doc.bindingId,
-            teamId: doc.teamId,
-            slackTeamId: doc.slackTeamId,
-            slackChannelId: doc.slackChannelId,
-            slackChannelName: doc.slackChannelName,
-            channelVisibility: doc.channelVisibility,
-            botJoined: doc.botJoined,
-            projectId: doc.projectId,
-            agentPersonaName: doc.agentPersonaName,
-            executionTarget: doc.executionTarget,
-            model: doc.model,
-            ...(doc.environmentId !== undefined ? { environmentId: doc.environmentId } : {}),
-            ambientMode: doc.ambientMode,
-            ambientWindowMessages: doc.ambientWindowMessages,
-            unmentionedCount: doc.unmentionedCount,
-            allowSlackConnectReplies: doc.allowSlackConnectReplies,
-            allowGuestInvocations: doc.allowGuestInvocations,
-            allowPersonalConnectors: doc.allowPersonalConnectors,
-            invocationPolicy: doc.invocationPolicy,
-            monthlyBudgetUsdMicros: doc.monthlyBudgetUsdMicros,
-            spentMonthUsdMicros: doc.spentMonthUsdMicros,
-            spentMonthKey: doc.spentMonthKey,
-            ...(doc.alert75SentMonth !== undefined
-              ? { alert75SentMonth: doc.alert75SentMonth }
-              : {}),
-            ...(doc.alert95SentMonth !== undefined
-              ? { alert95SentMonth: doc.alert95SentMonth }
-              : {}),
-            updatedByAccountId: doc.updatedByAccountId,
-            nowMs: doc.updatedMs
-          })
-          .pipe(Effect.orElseSucceed(() => doc))
-      )
+      const saved = yield* convex
+        .mutation<StoredChannelDoc>("slackAgent:upsertSlackChannelBindingInternal", {
+          bindingId: doc.bindingId,
+          teamId: doc.teamId,
+          slackTeamId: doc.slackTeamId,
+          slackChannelId: doc.slackChannelId,
+          slackChannelName: doc.slackChannelName,
+          channelVisibility: doc.channelVisibility,
+          botJoined: doc.botJoined,
+          projectId: doc.projectId,
+          agentPersonaName: doc.agentPersonaName,
+          executionTarget: doc.executionTarget,
+          model: doc.model,
+          ...(doc.environmentId !== undefined ? { environmentId: doc.environmentId } : {}),
+          ambientMode: doc.ambientMode,
+          ambientWindowMessages: doc.ambientWindowMessages,
+          unmentionedCount: doc.unmentionedCount,
+          allowSlackConnectReplies: doc.allowSlackConnectReplies,
+          allowGuestInvocations: doc.allowGuestInvocations,
+          allowPersonalConnectors: doc.allowPersonalConnectors,
+          invocationPolicy: doc.invocationPolicy,
+          monthlyBudgetUsdMicros: doc.monthlyBudgetUsdMicros,
+          spentMonthUsdMicros: doc.spentMonthUsdMicros,
+          spentMonthKey: doc.spentMonthKey,
+          ...(doc.alert75SentMonth !== undefined
+            ? { alert75SentMonth: doc.alert75SentMonth }
+            : {}),
+          ...(doc.alert95SentMonth !== undefined
+            ? { alert95SentMonth: doc.alert95SentMonth }
+            : {}),
+          updatedByAccountId: doc.updatedByAccountId,
+          nowMs: doc.updatedMs
+        })
+        .pipe(Effect.orElseSucceed(() => doc))
       memChannels.set(key, saved)
       return saved
     }
     return doc
-  }
+  })
 
-  const listTeamChannels = async (teamId: string): Promise<ReadonlyArray<StoredChannelDoc>> => {
+  const listTeamChannels = Effect.fn("SlackAgentStore.listTeamChannels")(function*(teamId: string) {
     if (convex) {
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-      const list = await Effect.runPromise(
-        convex
-          .query<ReadonlyArray<StoredChannelDoc>>("slackAgent:listSlackChannelsByTeamInternal", {
-            teamId
-          })
-          .pipe(Effect.orElseSucceed(() => []))
-      )
+      const list = yield* convex
+        .query<ReadonlyArray<StoredChannelDoc>>("slackAgent:listSlackChannelsByTeamInternal", {
+          teamId
+        })
+        .pipe(Effect.orElseSucceed(() => []))
       for (const c of list) {
         memChannels.set(`${c.slackTeamId}:${c.slackChannelId}`, c)
       }
@@ -389,111 +374,111 @@ export const makeSlackAgentStore = (deps: {
     return [...memChannels.values()]
       .filter((c) => c.teamId === teamId)
       .sort((a, b) => b.updatedMs - a.updatedMs)
-  }
+  })
 
-  const ensureOrLoadChannelBinding = async (
-    ws: StoredWorkspaceDoc,
-    botToken: string,
-    channelId: string,
-    hintVisibility?: SlackChannelVisibility | undefined
-  ): Promise<StoredChannelDoc> => {
-    const existing = await loadChannel(ws.slackTeamId, channelId)
-    if (existing) return existing
+  const ensureOrLoadChannelBinding = Effect.fn("SlackAgentStore.ensureOrLoadChannelBinding")(
+    function*(
+      ws: StoredWorkspaceDoc,
+      botToken: string,
+      channelId: string,
+      hintVisibility?: SlackChannelVisibility | undefined
+    ) {
+      const existing = yield* loadChannel(ws.slackTeamId, channelId)
+      if (existing) return existing
 
-    const remote = await slackApi.getConversationInfo(botToken, channelId)
-    const visibility: SlackChannelVisibility =
-      hintVisibility ??
-      remote?.visibility ??
-      (channelId.startsWith("D") ? "dm" : channelId.startsWith("G") ? "private" : "public")
-    const name = remote?.name ?? (visibility === "dm" ? "direct-message" : channelId)
+      const remote = yield* Effect.tryPromise({
+        try: () => slackApi.getConversationInfo(botToken, channelId),
+        catch: () => null
+      }).pipe(Effect.orElseSucceed(() => null))
+      const visibility: SlackChannelVisibility =
+        hintVisibility ??
+        remote?.visibility ??
+        (channelId.startsWith("D") ? "dm" : channelId.startsWith("G") ? "private" : "public")
+      const name = remote?.name ?? (visibility === "dm" ? "direct-message" : channelId)
 
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: async channel bootstrap
-    const projects = await Effect.runPromise(
-      teamStore
+      const projects = yield* teamStore
         .listProjects(ws.updatedByAccountId, { teamId: ws.teamId })
         .pipe(Effect.orElseSucceed(() => []))
-    )
-    const defaultProjectId = projects[0]?.id ?? ""
-    const now = Date.now()
-    return saveChannel({
-      bindingId: `slkb_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
-      teamId: ws.teamId,
-      slackTeamId: ws.slackTeamId,
-      slackChannelId: channelId,
-      slackChannelName: name,
-      channelVisibility: visibility,
-      botJoined: remote?.isMember ?? true,
-      projectId: defaultProjectId,
-      agentPersonaName: ws.botUserName || "OpenAgents",
-      executionTarget: ws.defaultExecutionTarget,
-      model: ws.defaultModel,
-      ...(ws.defaultEnvironmentId !== undefined ? { environmentId: ws.defaultEnvironmentId } : {}),
-      ambientMode: "active",
-      ambientWindowMessages: DEFAULT_AMBIENT_WINDOW_MESSAGES,
-      unmentionedCount: 0,
-      allowSlackConnectReplies: false,
-      allowGuestInvocations: false,
-      allowPersonalConnectors: true,
-      invocationPolicy: "workspace_members",
-      monthlyBudgetUsdMicros: ws.defaultChannelBudgetUsdMicros,
-      spentMonthUsdMicros: 0,
-      spentMonthKey: currentUtcMonthKey(now),
-      revision: 1,
-      updatedByAccountId: ws.updatedByAccountId,
-      createdMs: now,
-      updatedMs: now
-    })
-  }
+      const defaultProjectId = projects[0]?.id ?? ""
+      const now = Date.now()
+      return yield* saveChannel({
+        bindingId: `slkb_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
+        teamId: ws.teamId,
+        slackTeamId: ws.slackTeamId,
+        slackChannelId: channelId,
+        slackChannelName: name,
+        channelVisibility: visibility,
+        botJoined: remote?.isMember ?? true,
+        projectId: defaultProjectId,
+        agentPersonaName: ws.botUserName || "OpenAgents",
+        executionTarget: ws.defaultExecutionTarget,
+        model: ws.defaultModel,
+        ...(ws.defaultEnvironmentId !== undefined ? { environmentId: ws.defaultEnvironmentId } : {}),
+        ambientMode: "active",
+        ambientWindowMessages: DEFAULT_AMBIENT_WINDOW_MESSAGES,
+        unmentionedCount: 0,
+        allowSlackConnectReplies: false,
+        allowGuestInvocations: false,
+        allowPersonalConnectors: true,
+        invocationPolicy: "workspace_members",
+        monthlyBudgetUsdMicros: ws.defaultChannelBudgetUsdMicros,
+        spentMonthUsdMicros: 0,
+        spentMonthKey: currentUtcMonthKey(now),
+        revision: 1,
+        updatedByAccountId: ws.updatedByAccountId,
+        createdMs: now,
+        updatedMs: now
+      })
+    }
+  )
 
-  const loadThread = async (threadKey: string): Promise<StoredThreadSessionDoc | null> => {
+  const loadThread = Effect.fn("SlackAgentStore.loadThread")(function*(threadKey: string) {
     const cached = memThreads.get(threadKey)
     if (cached) return cached
     if (!convex) return null
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-    const doc = await Effect.runPromise(
-      convex
-        .query<StoredThreadSessionDoc | null>("slackAgent:getSlackThreadSessionInternal", {
-          threadKey
-        })
-        .pipe(Effect.orElseSucceed(() => null))
-    )
+    const doc = yield* convex
+      .query<StoredThreadSessionDoc | null>("slackAgent:getSlackThreadSessionInternal", {
+        threadKey
+      })
+      .pipe(Effect.orElseSucceed(() => null))
     if (doc) memThreads.set(threadKey, doc)
     return doc
-  }
+  })
 
-  const saveThread = async (doc: StoredThreadSessionDoc): Promise<StoredThreadSessionDoc> => {
+  const saveThread = Effect.fn("SlackAgentStore.saveThread")(function*(
+    doc: StoredThreadSessionDoc
+  ) {
     memThreads.set(doc.threadKey, doc)
     if (convex) {
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-      const saved = await Effect.runPromise(
-        convex
-          .mutation<StoredThreadSessionDoc>("slackAgent:upsertSlackThreadSessionInternal", {
-            threadKey: doc.threadKey,
-            teamId: doc.teamId,
-            slackTeamId: doc.slackTeamId,
-            slackChannelId: doc.slackChannelId,
-            threadTs: doc.threadTs,
-            sessionId: doc.sessionId,
-            projectId: doc.projectId,
-            personaName: doc.personaName,
-            executionTarget: doc.executionTarget,
-            model: doc.model,
-            ...(doc.statusMessageTs !== undefined
-              ? { statusMessageTs: doc.statusMessageTs }
-              : {}),
-            tainted: doc.tainted,
-            archived: doc.archived,
-            nowMs: doc.updatedMs
-          })
-          .pipe(Effect.orElseSucceed(() => doc))
-      )
+      const saved = yield* convex
+        .mutation<StoredThreadSessionDoc>("slackAgent:upsertSlackThreadSessionInternal", {
+          threadKey: doc.threadKey,
+          teamId: doc.teamId,
+          slackTeamId: doc.slackTeamId,
+          slackChannelId: doc.slackChannelId,
+          threadTs: doc.threadTs,
+          sessionId: doc.sessionId,
+          projectId: doc.projectId,
+          personaName: doc.personaName,
+          executionTarget: doc.executionTarget,
+          model: doc.model,
+          ...(doc.statusMessageTs !== undefined
+            ? { statusMessageTs: doc.statusMessageTs }
+            : {}),
+          tainted: doc.tainted,
+          archived: doc.archived,
+          nowMs: doc.updatedMs
+        })
+        .pipe(Effect.orElseSucceed(() => doc))
       memThreads.set(doc.threadKey, saved)
       return saved
     }
     return doc
-  }
+  })
 
-  const recordActivity = async (entry: SlackActivityLogEntry): Promise<void> => {
+  const recordActivity = Effect.fn("SlackAgentStore.recordActivity")(function*(
+    entry: SlackActivityLogEntry
+  ) {
     const arr = memActivities.get(entry.teamId) ?? []
     const idx = arr.findIndex((a) => a.activityId === entry.activityId)
     if (idx >= 0) {
@@ -504,50 +489,44 @@ export const makeSlackAgentStore = (deps: {
     }
     memActivities.set(entry.teamId, arr)
     if (convex) {
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-      await Effect.runPromise(
-        convex
-          .mutation("slackAgent:upsertSlackActivityInternal", {
-            activityId: entry.activityId,
-            teamId: entry.teamId,
-            slackChannelId: entry.slackChannelId,
-            slackChannelName: entry.slackChannelName,
-            threadTs: entry.threadTs,
-            sessionId: entry.sessionId,
-            surface: entry.surface,
-            actorSlackUserId: entry.actorSlackUserId,
-            actorLabel: entry.actorLabel,
-            executionTarget: entry.executionTarget,
-            model: entry.model,
-            tainted: entry.tainted,
-            status: entry.status,
-            costUsdMicros: entry.costUsdMicros,
-            summary: entry.summary,
-            nowMs: entry.updatedMs
-          })
-          .pipe(Effect.ignore)
-      )
+      yield* convex
+        .mutation("slackAgent:upsertSlackActivityInternal", {
+          activityId: entry.activityId,
+          teamId: entry.teamId,
+          slackChannelId: entry.slackChannelId,
+          slackChannelName: entry.slackChannelName,
+          threadTs: entry.threadTs,
+          sessionId: entry.sessionId,
+          surface: entry.surface,
+          actorSlackUserId: entry.actorSlackUserId,
+          actorLabel: entry.actorLabel,
+          executionTarget: entry.executionTarget,
+          model: entry.model,
+          tainted: entry.tainted,
+          status: entry.status,
+          costUsdMicros: entry.costUsdMicros,
+          summary: entry.summary,
+          nowMs: entry.updatedMs
+        })
+        .pipe(Effect.ignore)
     }
-  }
+  })
 
-  const listActivities = async (
+  const listActivities = Effect.fn("SlackAgentStore.listActivities")(function*(
     teamId: string,
     limit = 50
-  ): Promise<ReadonlyArray<SlackActivityLogEntry>> => {
+  ) {
     if (convex) {
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: internal async Convex bridge
-      const rows = await Effect.runPromise(
-        convex
-          .query<ReadonlyArray<SlackActivityLogEntry>>("slackAgent:listSlackActivityByTeamInternal", {
-            teamId,
-            limit
-          })
-          .pipe(Effect.orElseSucceed(() => []))
-      )
+      const rows = yield* convex
+        .query<ReadonlyArray<SlackActivityLogEntry>>("slackAgent:listSlackActivityByTeamInternal", {
+          teamId,
+          limit
+        })
+        .pipe(Effect.orElseSucceed(() => []))
       if (rows.length > 0) return rows
     }
     return (memActivities.get(teamId) ?? []).slice(0, limit)
-  }
+  })
 
   const claimEventOnce = (dedupKey: string): boolean => {
     const now = Date.now()

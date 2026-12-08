@@ -1,4 +1,4 @@
-import { Effect, Scope } from "effect"
+import { Deferred, Effect, Scope } from "effect"
 import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import {
@@ -44,6 +44,31 @@ export const createSessionWorkerSupervisor = (
     pendingAttach
   } = deps
 
+  const forkInSession = <A, E>(
+    managed: ManagedSession,
+    eff: Effect.Effect<A, E>
+  ): void => {
+    Effect.runFork(eff.pipe(Effect.ignore, Effect.forkIn(managed.scope)))
+  }
+
+  const enqueueInSession = (
+    managed: ManagedSession,
+    chain: Promise<void>,
+    eff: Effect.Effect<unknown, unknown>
+  ): Promise<void> =>
+    chain.then(
+      () =>
+        new Promise<void>((resolve) => {
+          Effect.runFork(
+            eff.pipe(
+              Effect.ignore,
+              Effect.ensuring(Effect.sync(resolve)),
+              Effect.forkIn(managed.scope)
+            )
+          )
+        })
+    )
+
   const attachWorker = (
     accountId: string,
     accountKind: "person" | "dev",
@@ -82,20 +107,15 @@ export const createSessionWorkerSupervisor = (
       const key = sessionKey(managed.accountId, sessionId)
       const inflight = pendingAttach.get(key)
       if (inflight) {
-        return yield* Effect.tryPromise({
-          try: () => inflight,
-          catch: (e) =>
-            e instanceof SessionHubError
-              ? e
-              : new SessionHubError(`Session attach failed: ${String(e)}`)
-        })
+        return yield* Deferred.await(inflight)
       }
 
       yield* stateMgr.evictIdleRemoteSessions(managed.accountId, key)
 
-      // arch-allow-effect-run: single-flight attachPromise shared across concurrent attach callers
-      const attachPromise = Effect.runPromise(
-        backend
+      const attachDeferred = yield* Deferred.make<ManagedSession, SessionHubError>()
+      pendingAttach.set(key, attachDeferred)
+
+      const attachEffect: Effect.Effect<ManagedSession, SessionHubError> = backend
           .attach({
             accountId: managed.accountId,
             accountKind,
@@ -125,38 +145,41 @@ export const createSessionWorkerSupervisor = (
                 const sid = managed.snapshot.sessionId
                 const tid = prevTurnId
                 const cwd = managed.snapshot.cwd
-                void captureGitCheckpointAtRoot(cwd, {
-                  threadId: sid,
-                  turnId: tid,
-                  source: "local"
-                })
-                  .then((cap) => {
-                    if (cap.status !== "ready" || cap.repos.length === 0) return
-                    return Effect.runPromise(
-                      store
-                        .saveTurnGitCheckpoint(acct, tid, cap.ref, {
-                          ref: cap.ref,
-                          ...(cap.baselineRef !== undefined
-                            ? { baselineRef: cap.baselineRef }
-                            : {}),
-                          capturedAtMs: cap.capturedAtMs,
-                          status: "ready",
-                          source: "local",
-                          repos: cap.repos.map((r) => ({
-                            dir: r.dir,
-                            ref: r.ref,
-                            commitSha: r.commitSha,
-                            headSha: r.headSha,
-                            branch: r.branch,
-                            ...(r.fileCount !== undefined ? { fileCount: r.fileCount } : {}),
-                            ...(r.additions !== undefined ? { additions: r.additions } : {}),
-                            ...(r.deletions !== undefined ? { deletions: r.deletions } : {})
-                          }))
-                        })
-                        .pipe(Effect.ignore)
-                    )
-                  })
-                  .catch(() => undefined)
+                forkInSession(
+                  managed,
+                  Effect.tryPromise({
+                    try: () =>
+                      captureGitCheckpointAtRoot(cwd, {
+                        threadId: sid,
+                        turnId: tid,
+                        source: "local"
+                      }),
+                    catch: (err) => err
+                  }).pipe(
+                    Effect.flatMap((cap) => {
+                      if (cap.status !== "ready" || cap.repos.length === 0) return Effect.void
+                      return store.saveTurnGitCheckpoint(acct, tid, cap.ref, {
+                        ref: cap.ref,
+                        ...(cap.baselineRef !== undefined
+                          ? { baselineRef: cap.baselineRef }
+                          : {}),
+                        capturedAtMs: cap.capturedAtMs,
+                        status: "ready",
+                        source: "local",
+                        repos: cap.repos.map((r) => ({
+                          dir: r.dir,
+                          ref: r.ref,
+                          commitSha: r.commitSha,
+                          headSha: r.headSha,
+                          branch: r.branch,
+                          ...(r.fileCount !== undefined ? { fileCount: r.fileCount } : {}),
+                          ...(r.additions !== undefined ? { additions: r.additions } : {}),
+                          ...(r.deletions !== undefined ? { deletions: r.deletions } : {})
+                        }))
+                      })
+                    })
+                  )
+                )
               }
               if (
                 ev.kind === "ended" &&
@@ -171,18 +194,16 @@ export const createSessionWorkerSupervisor = (
                     ? lastAssistant.text
                     : ev.text) ?? ""
                 const turnNum = lastAssistant?.turn ?? next.activeTurn
-                managed.goalAuditChain = managed.goalAuditChain.then(() =>
-                  Effect.runPromise(
-                    recoveryAndGoals
-                      .executeGoalAuditForManaged(managed, {
-                        finishedTurnId: prevTurnId,
-                        finishedTurnNum: turnNum,
-                        assistantReply: replyText,
-                        endedEvent: ev,
-                        autoReopen: true
-                      })
-                      .pipe(Effect.ignore)
-                  )
+                managed.goalAuditChain = enqueueInSession(
+                  managed,
+                  managed.goalAuditChain,
+                  recoveryAndGoals.executeGoalAuditForManaged(managed, {
+                    finishedTurnId: prevTurnId,
+                    finishedTurnNum: turnNum,
+                    assistantReply: replyText,
+                    endedEvent: ev,
+                    autoReopen: true
+                  })
                 )
               } else {
                 turnCtx.syncProjectThreadEvent(managed, ev)
@@ -203,7 +224,8 @@ export const createSessionWorkerSupervisor = (
                     : {})
                 }
                 if (ev.kind === "permit") {
-                  void Effect.runPromise(
+                  forkInSession(
+                    managed,
                     notifyRuntimeSupervisionEvent(
                       mobilePushOpt.value,
                       ev.question
@@ -220,7 +242,7 @@ export const createSessionWorkerSupervisor = (
                             title: ev.title || "Approval required",
                             ...(ev.command ? { command: ev.command } : {})
                           }
-                    ).pipe(Effect.ignore)
+                    )
                   )
                 } else if (ev.kind === "ended") {
                   const endedFailed =
@@ -230,7 +252,8 @@ export const createSessionWorkerSupervisor = (
                     ev.ending === "usage_limit"
                   const endedCancelled =
                     ev.ending === "cancelled" || ev.ending === "stopped"
-                  void Effect.runPromise(
+                  forkInSession(
+                    managed,
                     notifyRuntimeSupervisionEvent(
                       mobilePushOpt.value,
                       endedFailed
@@ -250,7 +273,7 @@ export const createSessionWorkerSupervisor = (
                               kind: "completed",
                               summary: ev.text || "Turn completed"
                             }
-                    ).pipe(Effect.ignore)
+                    )
                   )
                 }
               }
@@ -289,24 +312,23 @@ export const createSessionWorkerSupervisor = (
                       managed.snapshot.teamId && managed.snapshot.teamId.trim().length > 0
                         ? managed.snapshot.teamId.trim()
                         : undefined
-                    void Effect.runPromise(
-                      creditLedgerOpt.value
-                        .deduct({
-                          accountId: resolveBillingAccountId(managed.accountId, billingTeamId),
-                          ...(billingTeamId
-                            ? { teamId: billingTeamId, actorAccountId: managed.accountId }
-                            : {}),
-                          amountMicros: costMicros,
-                          reason: `cloud_turn:${managed.sessionId}`,
-                          model: effModel,
-                          conversationId: managed.sessionId,
-                          ...(managed.currentTurnId ? { turnId: managed.currentTurnId } : {}),
-                          stopReason: ev.ending,
-                          inputTokens: estInputTok,
-                          outputTokens: effOut,
-                          cachedTokens: 0
-                        })
-                        .pipe(Effect.ignore)
+                    forkInSession(
+                      managed,
+                      creditLedgerOpt.value.deduct({
+                        accountId: resolveBillingAccountId(managed.accountId, billingTeamId),
+                        ...(billingTeamId
+                          ? { teamId: billingTeamId, actorAccountId: managed.accountId }
+                          : {}),
+                        amountMicros: costMicros,
+                        reason: `cloud_turn:${managed.sessionId}`,
+                        model: effModel,
+                        conversationId: managed.sessionId,
+                        ...(managed.currentTurnId ? { turnId: managed.currentTurnId } : {}),
+                        stopReason: ev.ending,
+                        inputTokens: estInputTok,
+                        outputTokens: effOut,
+                        cachedTokens: 0
+                      })
                     )
                   }
                 }
@@ -334,25 +356,31 @@ export const createSessionWorkerSupervisor = (
                 if (ev.ending === "usage_limit" || limit !== null) {
                   managed.activeProviderRateLimited = true
                   const resetAtMs = limit?.resetAtMs ?? ev.resetAtMs
-                  void Effect.runPromise(
-                    providerAccountServiceOpt.value
-                      .markAccountStatus(managed.accountId, managed.activeProviderAccountId, {
+                  forkInSession(
+                    managed,
+                    providerAccountServiceOpt.value.markAccountStatus(
+                      managed.accountId,
+                      managed.activeProviderAccountId,
+                      {
                         status: "rate_limited",
                         statusDetail: ev.text || limit?.message || "Rate limit exceeded",
                         ...(resetAtMs !== undefined ? { resetAtMs } : {})
-                      })
-                      .pipe(Effect.ignore)
+                      }
+                    )
                   )
                 } else if (ev.ending === "finished" && managed.activeProviderRateLimited) {
                   managed.activeProviderRateLimited = false
-                  void Effect.runPromise(
-                    providerAccountServiceOpt.value
-                      .markAccountStatus(managed.accountId, managed.activeProviderAccountId, {
+                  forkInSession(
+                    managed,
+                    providerAccountServiceOpt.value.markAccountStatus(
+                      managed.accountId,
+                      managed.activeProviderAccountId,
+                      {
                         status: "connected",
                         clearStatusDetail: true,
                         clearResetAt: true
-                      })
-                      .pipe(Effect.ignore)
+                      }
+                    )
                   )
                 }
               }
@@ -363,8 +391,10 @@ export const createSessionWorkerSupervisor = (
                 managed.queuedTurns.length > 0 &&
                 !managed.drainingQueue
               ) {
-                managed.persistChain = managed.persistChain.then(() =>
-                  Effect.runPromise(stateMgr.drainNextQueuedTurn(managed).pipe(Effect.ignore))
+                managed.persistChain = enqueueInSession(
+                  managed,
+                  managed.persistChain,
+                  stateMgr.drainNextQueuedTurn(managed)
                 )
               }
               if (
@@ -372,10 +402,9 @@ export const createSessionWorkerSupervisor = (
                 ev.title.length > 0 &&
                 managed.worker?.bridgePersists !== true
               ) {
-                void Effect.runPromise(
-                  store
-                    .updateConversationMeta(managed.accountId, sessionId, { title: ev.title })
-                    .pipe(Effect.ignore)
+                forkInSession(
+                  managed,
+                  store.updateConversationMeta(managed.accountId, sessionId, { title: ev.title })
                 )
               }
             },
@@ -406,7 +435,8 @@ export const createSessionWorkerSupervisor = (
                     managed.reconnectTimer = setTimeout(() => {
                       managed.reconnectTimer = null
                       if (managed.subscribers === 0 || sessions.get(key) !== managed) return
-                      void Effect.runPromise(
+                      forkInSession(
+                        managed,
                         attachWorker(
                           managed.accountId,
                           managed.accountKind,
@@ -649,20 +679,17 @@ export const createSessionWorkerSupervisor = (
               return new SessionHubError(err.message, err.status)
             })
           )
-      )
 
-      pendingAttach.set(key, attachPromise)
-      try {
-        return yield* Effect.tryPromise({
-          try: () => attachPromise,
-          catch: (e) =>
-            e instanceof SessionHubError
-              ? e
-              : new SessionHubError(`Session attach failed: ${String(e)}`)
+      return yield* Effect.ensuring(
+        Effect.gen(function*() {
+          const exit = yield* Effect.exit(attachEffect)
+          yield* Deferred.done(attachDeferred, exit)
+          return yield* exit
+        }),
+        Effect.sync(() => {
+          pendingAttach.delete(key)
         })
-      } finally {
-        pendingAttach.delete(key)
-      }
+      )
     })
 
   const ensureAttachedOrDirect = (

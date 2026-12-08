@@ -288,9 +288,7 @@ export class AcpAgentRunner {
       const client = this.activeClient
       for (const connectionId of [...this.pendingMcpInitConnections]) {
         this.pendingMcpInitConnections.delete(connectionId)
-        void Effect.runPromise(
-          client.notify("mcp/disconnect", { connectionId }).pipe(Effect.ignore)
-        )
+        Effect.runFork(client.notify("mcp/disconnect", { connectionId }).pipe(Effect.ignore))
       }
     } else {
       this.pendingMcpInitConnections.clear()
@@ -721,57 +719,57 @@ export class AcpAgentRunner {
     }
   }
 
-  private async ensureSessionReady(turnInput: AcpRunnerTurnInput): Promise<AcpClient> {
-    if (this.closed) {
-      throw new Error("AcpAgentRunner is closed.")
-    }
-    const controlTimeoutMs = this.opts.controlTimeoutMs ?? DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS
-    const args = this.resolveArgs()
-    const mergedEnv: Record<string, string | undefined> = {
-      ...this.opts.env,
-      ...(turnInput.env ?? {})
-    }
-    const additionalDirs = [
-      ...new Set(
-        [...(this.opts.additionalDirectories ?? []), ...(turnInput.additionalDirectories ?? [])]
-          .map((d) => d.trim())
-          .filter(Boolean)
-      )
-    ]
-    const requestedMcp = turnInput.mcpServers ?? this.opts.mcpServers ?? []
-    const nextFingerprint = computeAcpLaunchFingerprint({
-      command: this.opts.binaryPath,
-      args,
-      cwd: this.opts.cwd,
-      additionalDirectories: additionalDirs,
-      env: mergedEnv,
-      unsetEnvKeys: this.opts.unsetEnvKeys,
-      mcpServers: requestedMcp.map((s) => ({
-        name: s.name,
-        ...(s.type === "http" || s.type === "sse"
-          ? { url: s.url }
-          : "command" in s
-            ? { command: s.command }
-            : {})
-      }))
-    })
-
-    const previousSessionId = turnInput.resumeSessionId ?? this.activeSessionId ?? undefined
-
-    if (this.activeClient && this.activeSessionId && this.activeFingerprint === nextFingerprint) {
-      return this.activeClient
-    }
-
-    if (this.activeClient && this.promptsInFlight === 0) {
-      await this.disposeProcessOnly()
-    }
-
-    const roots = [this.opts.cwd, ...additionalDirs]
-    const scope = await Effect.runPromise(Scope.make())
+  private ensureSessionReadyEffect(turnInput: AcpRunnerTurnInput): Effect.Effect<AcpClient, unknown> {
     const self = this
-    try {
-      const { transport, client } = await Effect.runPromise(
-        Effect.gen(function* () {
+    return Effect.gen(function* () {
+      if (self.closed) {
+        return yield* Effect.fail(new Error("AcpAgentRunner is closed."))
+      }
+      const controlTimeoutMs = self.opts.controlTimeoutMs ?? DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS
+      const args = self.resolveArgs()
+      const mergedEnv: Record<string, string | undefined> = {
+        ...self.opts.env,
+        ...(turnInput.env ?? {})
+      }
+      const additionalDirs = [
+        ...new Set(
+          [...(self.opts.additionalDirectories ?? []), ...(turnInput.additionalDirectories ?? [])]
+            .map((d) => d.trim())
+            .filter(Boolean)
+        )
+      ]
+      const requestedMcp = turnInput.mcpServers ?? self.opts.mcpServers ?? []
+      const nextFingerprint = computeAcpLaunchFingerprint({
+        command: self.opts.binaryPath,
+        args,
+        cwd: self.opts.cwd,
+        additionalDirectories: additionalDirs,
+        env: mergedEnv,
+        unsetEnvKeys: self.opts.unsetEnvKeys,
+        mcpServers: requestedMcp.map((s) => ({
+          name: s.name,
+          ...(s.type === "http" || s.type === "sse"
+            ? { url: s.url }
+            : "command" in s
+              ? { command: s.command }
+              : {})
+        }))
+      })
+
+      const previousSessionId = turnInput.resumeSessionId ?? self.activeSessionId ?? undefined
+
+      if (self.activeClient && self.activeSessionId && self.activeFingerprint === nextFingerprint) {
+        return self.activeClient
+      }
+
+      if (self.activeClient && self.promptsInFlight === 0) {
+        yield* self.disposeProcessOnlyEffect()
+      }
+
+      const roots = [self.opts.cwd, ...additionalDirs]
+      const scope = yield* Scope.make()
+      return yield* Effect.gen(function* () {
+        const { transport, client } = yield* Effect.gen(function* () {
           const stdio = yield* makeAcpStdioTransport({
             command: self.opts.binaryPath,
             args,
@@ -806,19 +804,17 @@ export class AcpAgentRunner {
 
           return { transport: stdio, client: acp }
         }).pipe(Scope.provide(scope))
-      )
 
-      const activeRec = readManagedActiveRecord(this.opts.runtimeRootDir)
-      if (transport.pid && activeRec?.version) {
-        this.runtimeLeasePath = acquireAntigravityRuntimeLease({
-          pid: transport.pid,
-          version: activeRec.version,
-          runtimesDir: this.opts.runtimeRootDir
-        })
-      }
+        const activeRec = readManagedActiveRecord(self.opts.runtimeRootDir)
+        if (transport.pid && activeRec?.version) {
+          self.runtimeLeasePath = acquireAntigravityRuntimeLease({
+            pid: transport.pid,
+            version: activeRec.version,
+            runtimesDir: self.opts.runtimeRootDir
+          })
+        }
 
-      const initRes = await Effect.runPromise(
-        client.initialize(
+        const initRes = yield* client.initialize(
           {
             clientInfo: { name: "openagents", version: "1.0.0" },
             clientCapabilities: {
@@ -829,196 +825,201 @@ export class AcpAgentRunner {
           },
           { mode: "negotiate", timeoutMs: controlTimeoutMs }
         )
-      )
 
-      const rawCaps = asObj(initRes.raw["agentCapabilities"]) ?? initRes.agentCapabilities.raw
-      const meta = asObj(rawCaps["_meta"])
-      const ag = asObj(meta?.["antigravity"])
-      const sp = asObj(ag?.["systemPrompt"])
-      this.supportsSystemAppend = sp?.["append"] === true
+        const rawCaps = asObj(initRes.raw["agentCapabilities"]) ?? initRes.agentCapabilities.raw
+        const meta = asObj(rawCaps["_meta"])
+        const ag = asObj(meta?.["antigravity"])
+        const sp = asObj(ag?.["systemPrompt"])
+        self.supportsSystemAppend = sp?.["append"] === true
 
-      const isAntigravityAgent =
-        /antigravity|agy/i.test(initRes.agentInfo?.name ?? "") ||
-        /antigravity|agy/i.test(path.basename(this.opts.binaryPath))
-      const processPerSessionActive = args.includes("--process-per-session")
-      const httpMcpOverride =
-        this.opts.capabilityOverrides?.httpMcp !== undefined
-          ? this.opts.capabilityOverrides.httpMcp
-          : isAntigravityAgent
-      this.httpMcpSupported =
-        initRes.agentCapabilities.mcp.http ||
-        httpMcpOverride === true ||
-        processPerSessionActive
+        const isAntigravityAgent =
+          /antigravity|agy/i.test(initRes.agentInfo?.name ?? "") ||
+          /antigravity|agy/i.test(path.basename(self.opts.binaryPath))
+        const processPerSessionActive = args.includes("--process-per-session")
+        const httpMcpOverride =
+          self.opts.capabilityOverrides?.httpMcp !== undefined
+            ? self.opts.capabilityOverrides.httpMcp
+            : isAntigravityAgent
+        self.httpMcpSupported =
+          initRes.agentCapabilities.mcp.http ||
+          httpMcpOverride === true ||
+          processPerSessionActive
 
-      const filteredMcp = requestedMcp.filter((srv) => {
-        if (srv.type === "http" || srv.type === "sse") return this.httpMcpSupported
-        return true
-      })
+        const filteredMcp = requestedMcp.filter((srv) => {
+          if (srv.type === "http" || srv.type === "sse") return self.httpMcpSupported
+          return true
+        })
 
-      const systemAppend = (turnInput.systemPromptAppend ?? this.opts.systemPromptAppend ?? "").trim()
-      const sessionMeta =
-        this.supportsSystemAppend && systemAppend.length > 0
-          ? { antigravity: { systemPrompt: { append: systemAppend } } }
-          : undefined
+        const systemAppend = (
+          turnInput.systemPromptAppend ??
+          self.opts.systemPromptAppend ??
+          ""
+        ).trim()
+        const sessionMeta =
+          self.supportsSystemAppend && systemAppend.length > 0
+            ? { antigravity: { systemPrompt: { append: systemAppend } } }
+            : undefined
 
-      const openWaterfall = async () => {
-        const extraDirs =
-          additionalDirs.length > 0 && initRes.agentCapabilities.session.additionalDirectories
-            ? { additionalDirectories: additionalDirs }
-            : {}
-        const metaSpread = sessionMeta ? { _meta: sessionMeta } : {}
-        if (previousSessionId) {
-          if (initRes.agentCapabilities.session.resume) {
-            try {
-              const r = await Effect.runPromise(
-                client.session.resume(
-                  { sessionId: previousSessionId, cwd: this.opts.cwd, mcpServers: filteredMcp, ...extraDirs, ...metaSpread },
-                  { timeoutMs: controlTimeoutMs }
+        const openWaterfallEffect = Effect.gen(function* () {
+          const extraDirs =
+            additionalDirs.length > 0 && initRes.agentCapabilities.session.additionalDirectories
+              ? { additionalDirectories: additionalDirs }
+              : {}
+          const metaSpread = sessionMeta ? { _meta: sessionMeta } : {}
+          const commonParams = { cwd: self.opts.cwd, mcpServers: filteredMcp, ...extraDirs, ...metaSpread }
+          if (previousSessionId) {
+            if (initRes.agentCapabilities.session.resume) {
+              const resumed = yield* client.session
+                .resume({ sessionId: previousSessionId, ...commonParams }, { timeoutMs: controlTimeoutMs })
+                .pipe(
+                  Effect.map((r) => ({ sessionId: previousSessionId, mode: "resumed" as const, configOptions: r.configOptions, modes: r.modes, availableCommands: r.availableCommands, raw: r.raw })),
+                  Effect.orElseSucceed(() => null)
                 )
-              )
-              return { sessionId: previousSessionId, mode: "resumed" as const, configOptions: r.configOptions, modes: r.modes, availableCommands: r.availableCommands, raw: r.raw }
-            } catch {
-              // Fall through to session/load -> session/new
+              if (resumed) return resumed
+            }
+            if (initRes.agentCapabilities.loadSession) {
+              const loaded = yield* client.session
+                .load({ sessionId: previousSessionId, ...commonParams }, { timeoutMs: controlTimeoutMs })
+                .pipe(
+                  Effect.map((l) => ({ sessionId: previousSessionId, mode: "loaded" as const, configOptions: l.configOptions, modes: l.modes, availableCommands: l.availableCommands, raw: l.raw })),
+                  Effect.orElseSucceed(() => null)
+                )
+              if (loaded) return loaded
             }
           }
-          if (initRes.agentCapabilities.loadSession) {
-            try {
-              const l = await Effect.runPromise(
-                client.session.load(
-                  { sessionId: previousSessionId, cwd: this.opts.cwd, mcpServers: filteredMcp, ...extraDirs, ...metaSpread },
-                  { timeoutMs: controlTimeoutMs }
-                )
-              )
-              return { sessionId: previousSessionId, mode: "loaded" as const, configOptions: l.configOptions, modes: l.modes, availableCommands: l.availableCommands, raw: l.raw }
-            } catch {
-              // Fall through to session/new
-            }
-          }
+          const created = yield* client.session.new(commonParams, { timeoutMs: controlTimeoutMs })
+          return { sessionId: created.sessionId, mode: "created" as const, configOptions: created.configOptions, modes: created.modes, availableCommands: created.availableCommands, raw: created.raw }
+        })
+
+        const opened = yield* Effect.tryPromise({
+          try: () =>
+            openAntigravitySessionWithLazyAuth({
+              authMode: self.opts.authMode ?? "oauth_personal",
+              env: mergedEnv,
+              openSession: () => Effect.runPromise(openWaterfallEffect),
+              authenticate: (methodId) =>
+                Effect.runPromise(client.authenticate({ methodId }, { timeoutMs: controlTimeoutMs }))
+            }),
+          catch: (err) => err
+        })
+
+        self.activeScope = scope
+        self.activeClient = client
+        self.activeInit = initRes
+        self.activeSessionId = opened.sessionId
+        self.activeFingerprint = nextFingerprint
+
+        const tier =
+          extractValidatedAntigravityTier(opened.raw["_meta"] ?? opened.raw) ??
+          extractValidatedAntigravityTier(initRes.raw["_meta"] ?? initRes.raw)
+        if (tier) {
+          self.currentTier = tier
+          self.opts.onEvent?.({ kind: "tier", tier })
         }
-        const created = await Effect.runPromise(
-          client.session.new(
-            { cwd: this.opts.cwd, mcpServers: filteredMcp, ...extraDirs, ...metaSpread },
-            { timeoutMs: controlTimeoutMs }
-          )
+
+        const parsedCfg = yield* Effect.tryPromise({
+          try: () =>
+            discoverEffortsWhenDefaultHasNone({
+              client,
+              sessionId: opened.sessionId,
+              parsedCfg: parseAntigravityConfigOptions(opened.configOptions, opened.modes),
+              modesRaw: opened.modes,
+              configCache: self.configCache,
+              controlTimeoutMs
+            }),
+          catch: (err) => err
+        })
+        self.currentConfig = parsedCfg
+        if (parsedCfg.currentModel) {
+          self.configCache.set(parsedCfg.currentModel, parsedCfg)
+        }
+        self.opts.onEvent?.({
+          kind: "session_opened",
+          sessionId: opened.sessionId,
+          mode: opened.mode
+        })
+        self.opts.onEvent?.({ kind: "config_synced", config: parsedCfg })
+        if (opened.availableCommands && opened.availableCommands.length > 0) {
+          self.opts.onEvent?.({ kind: "available_commands", commands: opened.availableCommands })
+        }
+
+        return client
+      }).pipe(
+        Effect.catch((err) =>
+          Effect.gen(function* () {
+            yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
+            releaseAntigravityRuntimeLease(self.runtimeLeasePath)
+            self.runtimeLeasePath = null
+            const normalizedMsg = normalizeAntigravityRuntimeError(err, "Antigravity ACP")
+            if (normalizedMsg !== (err instanceof Error ? err.message : String(err))) {
+              return yield* Effect.fail(new Error(normalizedMsg, { cause: err }))
+            }
+            return yield* Effect.fail(err)
+          })
         )
-        return { sessionId: created.sessionId, mode: "created" as const, configOptions: created.configOptions, modes: created.modes, availableCommands: created.availableCommands, raw: created.raw }
-      }
-
-      const opened = await openAntigravitySessionWithLazyAuth({
-        authMode: this.opts.authMode ?? "oauth_personal",
-        env: mergedEnv,
-        openSession: openWaterfall,
-        authenticate: (methodId) =>
-          Effect.runPromise(client.authenticate({ methodId }, { timeoutMs: controlTimeoutMs }))
-      })
-
-      this.activeScope = scope
-      this.activeClient = client
-      this.activeInit = initRes
-      this.activeSessionId = opened.sessionId
-      this.activeFingerprint = nextFingerprint
-
-      const tier =
-        extractValidatedAntigravityTier(opened.raw["_meta"] ?? opened.raw) ??
-        extractValidatedAntigravityTier(initRes.raw["_meta"] ?? initRes.raw)
-      if (tier) {
-        this.currentTier = tier
-        this.opts.onEvent?.({ kind: "tier", tier })
-      }
-
-      const parsedCfg = await discoverEffortsWhenDefaultHasNone({
-        client,
-        sessionId: opened.sessionId,
-        parsedCfg: parseAntigravityConfigOptions(opened.configOptions, opened.modes),
-        modesRaw: opened.modes,
-        configCache: this.configCache,
-        controlTimeoutMs
-      })
-      this.currentConfig = parsedCfg
-      if (parsedCfg.currentModel) {
-        this.configCache.set(parsedCfg.currentModel, parsedCfg)
-      }
-      this.opts.onEvent?.({ kind: "session_opened", sessionId: opened.sessionId, mode: opened.mode })
-      this.opts.onEvent?.({ kind: "config_synced", config: parsedCfg })
-      if (opened.availableCommands && opened.availableCommands.length > 0) {
-        this.opts.onEvent?.({ kind: "available_commands", commands: opened.availableCommands })
-      }
-
-      return client
-    } catch (err) {
-      await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
-      releaseAntigravityRuntimeLease(this.runtimeLeasePath)
-      this.runtimeLeasePath = null
-      const normalizedMsg = normalizeAntigravityRuntimeError(err, "Antigravity ACP")
-      if (normalizedMsg !== (err instanceof Error ? err.message : String(err))) {
-        throw new Error(normalizedMsg, { cause: err })
-      }
-      throw err
-    }
+      )
+    })
   }
 
-  private async syncModelEffortAndMode(
+  private syncModelEffortAndModeEffect(
     client: AcpClient,
     sessionId: string,
     turnInput: AcpRunnerTurnInput
-  ): Promise<void> {
-    const controlTimeoutMs = this.opts.controlTimeoutMs ?? DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS
-    const desiredModel = normalizeAcpModelSelection(turnInput.model)
-    if (desiredModel && desiredModel !== this.currentConfig?.currentModel) {
-      const cached = this.configCache.get(desiredModel)
-      const setRes = await Effect.runPromise(
-        client.session.setConfigOption(
+  ): Effect.Effect<void, unknown> {
+    const self = this
+    return Effect.gen(function* () {
+      const controlTimeoutMs = self.opts.controlTimeoutMs ?? DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS
+      const desiredModel = normalizeAcpModelSelection(turnInput.model)
+      if (desiredModel && desiredModel !== self.currentConfig?.currentModel) {
+        const cached = self.configCache.get(desiredModel)
+        const setRes = yield* client.session.setConfigOption(
           { sessionId, configId: "model", value: desiredModel },
           { timeoutMs: controlTimeoutMs }
         )
-      )
-      const nextCfg =
-        setRes.configOptions.length > 0
-          ? parseAntigravityConfigOptions(
-              setRes.configOptions,
-              this.currentConfig
-                ? {
-                    availableModes: this.currentConfig.modes.map((id) => ({ id })),
-                    currentModeId: this.currentConfig.currentMode
-                  }
-                : undefined
-            )
-          : (cached ?? this.currentConfig)
-      if (nextCfg) {
-        this.currentConfig = nextCfg
-        this.configCache.set(desiredModel, nextCfg)
-        this.opts.onEvent?.({ kind: "config_synced", config: nextCfg })
+        const nextCfg =
+          setRes.configOptions.length > 0
+            ? parseAntigravityConfigOptions(
+                setRes.configOptions,
+                self.currentConfig
+                  ? {
+                      availableModes: self.currentConfig.modes.map((id) => ({ id })),
+                      currentModeId: self.currentConfig.currentMode
+                    }
+                  : undefined
+              )
+            : (cached ?? self.currentConfig)
+        if (nextCfg) {
+          self.currentConfig = nextCfg
+          self.configCache.set(desiredModel, nextCfg)
+          self.opts.onEvent?.({ kind: "config_synced", config: nextCfg })
+        }
       }
-    }
 
-    if (turnInput.effort) {
-      const activeModelId = desiredModel || this.currentConfig?.currentModel || ""
-      const modelMeta = this.currentConfig?.models.find((m) => m.id === activeModelId)
-      const allowedEfforts =
-        modelMeta !== undefined
-          ? modelMeta.supportedEfforts
-          : (this.currentConfig?.supportedEfforts ?? [])
-      const clamped = clampAntigravityThoughtLevel(turnInput.effort, allowedEfforts)
-      if (clamped && clamped !== this.currentConfig?.currentEffort) {
-        const effRes = await Effect.runPromise(
-          client.session.setConfigOption(
+      if (turnInput.effort) {
+        const activeModelId = desiredModel || self.currentConfig?.currentModel || ""
+        const modelMeta = self.currentConfig?.models.find((m) => m.id === activeModelId)
+        const allowedEfforts =
+          modelMeta !== undefined
+            ? modelMeta.supportedEfforts
+            : (self.currentConfig?.supportedEfforts ?? [])
+        const clamped = clampAntigravityThoughtLevel(turnInput.effort, allowedEfforts)
+        if (clamped && clamped !== self.currentConfig?.currentEffort) {
+          const effRes = yield* client.session.setConfigOption(
             { sessionId, configId: "thought_level", value: clamped },
             { timeoutMs: controlTimeoutMs }
           )
-        )
-        if (effRes.configOptions.length > 0) {
-          const nextCfg = parseAntigravityConfigOptions(effRes.configOptions)
-          this.currentConfig = nextCfg
-          if (nextCfg.currentModel) this.configCache.set(nextCfg.currentModel, nextCfg)
+          if (effRes.configOptions.length > 0) {
+            const nextCfg = parseAntigravityConfigOptions(effRes.configOptions)
+            self.currentConfig = nextCfg
+            if (nextCfg.currentModel) self.configCache.set(nextCfg.currentModel, nextCfg)
+          }
         }
       }
-    }
 
-    if (turnInput.executionMode) {
-      const targetMode = mapPermissionModeToAntigravityMode(turnInput.executionMode)
-      if (targetMode !== this.currentConfig?.currentMode) {
-        await Effect.runPromise(
-          client.session
+      if (turnInput.executionMode) {
+        const targetMode = mapPermissionModeToAntigravityMode(turnInput.executionMode)
+        if (targetMode !== self.currentConfig?.currentMode) {
+          yield* client.session
             .setMode({ sessionId, modeId: targetMode }, { timeoutMs: controlTimeoutMs })
             .pipe(
               Effect.catch(() =>
@@ -1028,283 +1029,320 @@ export class AcpAgentRunner {
                 )
               )
             )
-        )
+        }
       }
-    }
+    })
   }
 
-  private runWithActivityIdleWatchdog<T>(
-    work: () => Promise<T>,
-    onTimeout: () => Promise<void>
-  ): Promise<T> {
+  private runEffectWithActivityIdleWatchdog<T, E>(
+    work: Effect.Effect<T, E>,
+    onTimeout: Effect.Effect<void>
+  ): Effect.Effect<T, E | Error> {
     const idleTimeoutMs = this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS
-    return new Promise<T>((resolve, reject) => {
-      let settled = false
-      let lastActivityAt = Date.now()
-      const onBump = () => {
-        lastActivityAt = Date.now()
-      }
-      this.activityBumpListeners.add(onBump)
-
-      const intervalMs = Math.min(1_000, Math.max(50, Math.floor(idleTimeoutMs / 4)))
-      const timer = setInterval(() => {
-        if (settled) return
-        if (this.pendingUserInteractionCount() > 0) {
-          lastActivityAt = Date.now()
-          return
+    let lastActivityAt = Date.now()
+    const onBump = () => { lastActivityAt = Date.now() }
+    const intervalMs = Math.min(1_000, Math.max(50, Math.floor(idleTimeoutMs / 4)))
+    const self = this
+    return Effect.suspend(() => {
+      self.activityBumpListeners.add(onBump)
+      const watchdog = Effect.gen(function* () {
+        while (true) {
+          yield* Effect.sleep(intervalMs)
+          if (self.pendingUserInteractionCount() > 0) {
+            lastActivityAt = Date.now()
+            continue
+          }
+          if (Date.now() - lastActivityAt >= idleTimeoutMs) {
+            yield* onTimeout.pipe(Effect.ignore)
+            return yield* Effect.fail(
+              new Error(`Antigravity ACP prompt timed out after ${idleTimeoutMs}ms of inactivity.`)
+            )
+          }
         }
-        if (Date.now() - lastActivityAt >= idleTimeoutMs) {
-          settled = true
-          clearInterval(timer)
-          this.activityBumpListeners.delete(onBump)
-          void onTimeout().finally(() => {
-            reject(new Error(`Antigravity ACP prompt timed out after ${idleTimeoutMs}ms of inactivity.`))
-          })
-        }
-      }, intervalMs)
-      if (typeof timer.unref === "function") timer.unref()
-
-      work().then(
-        (val) => {
-          if (settled) return
-          settled = true
-          clearInterval(timer)
-          this.activityBumpListeners.delete(onBump)
-          resolve(val)
-        },
-        (err) => {
-          if (settled) return
-          settled = true
-          clearInterval(timer)
-          this.activityBumpListeners.delete(onBump)
-          reject(err)
-        }
+      })
+      return Effect.raceFirst(work, watchdog).pipe(
+        Effect.ensuring(Effect.sync(() => { self.activityBumpListeners.delete(onBump) }))
       )
     })
   }
 
-  private async recoverSessionFromTransient404(
+  private recoverSessionFromTransient404Effect(
     turnInput: AcpRunnerTurnInput
-  ): Promise<{ readonly client: AcpClient; readonly sessionId: string; readonly createdFresh: boolean }> {
-    const previousSessionId = this.activeSessionId ?? turnInput.resumeSessionId
-    await this.disposeProcessOnly()
-    this.activeFingerprint = ""
-    if (previousSessionId) {
-      this.activeSessionId = previousSessionId
-    }
-    const client = await this.ensureSessionReady({
-      ...turnInput,
-      resumeSessionId: previousSessionId
+  ): Effect.Effect<
+    { readonly client: AcpClient; readonly sessionId: string; readonly createdFresh: boolean },
+    unknown
+  > {
+    const self = this
+    return Effect.gen(function* () {
+      const previousSessionId = self.activeSessionId ?? turnInput.resumeSessionId
+      yield* self.disposeProcessOnlyEffect()
+      self.activeFingerprint = ""
+      if (previousSessionId) {
+        self.activeSessionId = previousSessionId
+      }
+      const client = yield* self.ensureSessionReadyEffect({
+        ...turnInput,
+        resumeSessionId: previousSessionId
+      })
+      const recoveredId = self.activeSessionId!
+      const createdFresh = Boolean(previousSessionId && recoveredId !== previousSessionId)
+      yield* self.syncModelEffortAndModeEffect(client, recoveredId, turnInput)
+      return { client, sessionId: recoveredId, createdFresh }
     })
-    const recoveredId = this.activeSessionId!
-    const createdFresh = Boolean(previousSessionId && recoveredId !== previousSessionId)
-    await this.syncModelEffortAndMode(client, recoveredId, turnInput)
-    return { client, sessionId: recoveredId, createdFresh }
+  }
+
+  readonly runTurnEffect = (
+    turnInput: AcpRunnerTurnInput
+  ): Effect.Effect<AcpRunnerTurnResult, unknown> => {
+    const self = this
+    return Effect.gen(function* () {
+      self.clearContinuationTimer()
+      self.continuationActive = false
+      self.wasCancelled = false
+      let client = yield* self.ensureSessionReadyEffect(turnInput)
+      let sessionId = self.activeSessionId!
+      yield* self.syncModelEffortAndModeEffect(client, sessionId, turnInput)
+
+      const isPrimaryOuterTurn = self.promptsInFlight === 0
+      const myTurnSeq = isPrimaryOuterTurn ? (self.turnSeq += 1) : self.turnSeq
+      if (isPrimaryOuterTurn) {
+        self.turnReplyBuffer = ""
+        self.turnThoughtBuffer = ""
+        self.pendingSteerSegmentBreak = false
+        self.insertBreakBeforeNextMessageChunk = false
+      }
+      self.promptsInFlight += 1
+
+      const executePromptOnce = (activeClient: AcpClient, activeSid: string, promptText: string) =>
+        Effect.gen(function* () {
+          const promptBlocks = yield* Effect.tryPromise({
+            try: () => buildAcpPromptBlocks(promptText, turnInput.attachments, self.activeInit),
+            catch: (err) => err
+          })
+          return yield* self.runEffectWithActivityIdleWatchdog(
+            activeClient.session.prompt(
+              { sessionId: activeSid, prompt: promptBlocks },
+              {
+                timeoutMs: (self.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS) * 4
+              }
+            ),
+            activeClient.session.cancel({ sessionId: activeSid }).pipe(Effect.ignore)
+          )
+        })
+
+      let resolvePrimaryDone: (() => void) | null = null
+      if (isPrimaryOuterTurn) {
+        self.primaryPromptDone = new Promise<void>((resolve) => {
+          resolvePrimaryDone = resolve
+        })
+      }
+
+      return yield* Effect.gen(function* () {
+        const res = yield* executePromptOnce(client, sessionId, turnInput.prompt).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              resolvePrimaryDone?.()
+            })
+          ),
+          Effect.catch((err) => {
+            if (!self.wasCancelled && !self.closed && isTransientAntigravity404SessionError(err)) {
+              return Effect.gen(function* () {
+                const priorReply = self.turnReplyBuffer.trim()
+                const recovered = yield* self.recoverSessionFromTransient404Effect(turnInput)
+                client = recovered.client
+                sessionId = recovered.sessionId
+                const recoveryPrompt =
+                  recovered.createdFresh && priorReply.length > 0
+                    ? `<prior_turn_context>\n${priorReply.slice(-4000)}\n</prior_turn_context>\n\nContinue from where you left off. Original request: ${turnInput.prompt}`
+                    : priorReply.length > 0
+                      ? "Continue from where you left off."
+                      : turnInput.prompt
+                return yield* executePromptOnce(client, sessionId, recoveryPrompt)
+              })
+            }
+            return Effect.fail(err)
+          })
+        )
+
+        self.flushReplyBoundaryWaiters()
+        while (self.promptsInFlight > 1 && !self.wasCancelled && !self.closed) {
+          yield* Effect.sleep(15)
+        }
+
+        const rawUsage = asObj(res.usage)
+        if (rawUsage) {
+          self.usage = {
+            inputTokens:
+              asNum(rawUsage["inputTokens"] ?? rawUsage["input_tokens"]) || self.usage.inputTokens,
+            outputTokens:
+              asNum(rawUsage["outputTokens"] ?? rawUsage["output_tokens"]) ||
+              self.usage.outputTokens,
+            thoughtTokens:
+              asNum(rawUsage["thoughtTokens"] ?? rawUsage["reasoning_tokens"]) ||
+              self.usage.thoughtTokens,
+            cachedReadTokens:
+              asNum(rawUsage["cachedReadTokens"] ?? rawUsage["cache_read_tokens"]) ||
+              self.usage.cachedReadTokens,
+            cachedWriteTokens:
+              asNum(rawUsage["cachedWriteTokens"] ?? rawUsage["cache_write_tokens"]) ||
+              self.usage.cachedWriteTokens,
+            contextUsedTokens:
+              asNum(rawUsage["used"] ?? rawUsage["totalTokens"]) || self.usage.contextUsedTokens,
+            contextWindowSize:
+              asNum(rawUsage["size"] ?? rawUsage["contextWindow"]) || self.usage.contextWindowSize
+          }
+        }
+
+        const stopReason = res.stopReason ?? "end_turn"
+        const reply = self.turnReplyBuffer.trim()
+        const usageLimit = classifyProviderUsageLimit({
+          provider: "google",
+          ending: stopReason,
+          body: res.error ?? res.raw,
+          text: reply
+        })
+
+        if (isPrimaryOuterTurn) {
+          const endStatus: "cancelled" | "failed" =
+            stopReason === "cancelled" || self.wasCancelled ? "cancelled" : "failed"
+          for (const [toolCallId, known] of [...self.knownTools.entries()]) {
+            if (known.ownerTurn === myTurnSeq && !self.openBackgroundToolIds.has(toolCallId)) {
+              self.knownTools.delete(toolCallId)
+              const prevOut = self.toolOutputByCallId.get(toolCallId) ?? ""
+              self.toolOutputByCallId.delete(toolCallId)
+              if (!known.isUpdateSteps) {
+                self.opts.onEvent?.({
+                  kind: "tool",
+                  continuation: false,
+                  tool: {
+                    toolCallId,
+                    toolName: known.toolName,
+                    title: known.title,
+                    argsText: known.argsText,
+                    status: endStatus,
+                    outputText: capTerminalOutputHeadTail(prevOut),
+                    diffText: "",
+                    isSubagentTask: known.isSubagentTask,
+                    ...(known.mcpServer ? { mcpServer: known.mcpServer } : {}),
+                    ...(known.childSessionId ? { childSessionId: known.childSessionId } : {}),
+                    ...(known.executedModel ? { executedModel: known.executedModel } : {})
+                  }
+                })
+              }
+            }
+          }
+          if (self.wasCancelled) {
+            self.settleOpenToolsAndHolds("cancelled")
+          }
+        }
+
+        return {
+          sessionId,
+          stopReason,
+          reply,
+          thought: self.turnThoughtBuffer.trim(),
+          usage: self.usage,
+          usageLimit,
+          tier: self.currentTier,
+          config: self.currentConfig
+        }
+      }).pipe(
+        Effect.catch((err) => {
+          self.flushReplyBoundaryWaiters()
+          self.settleOpenToolsAndHolds(
+            self.wasCancelled ? "cancelled" : "failed",
+            normalizeAntigravityRuntimeError(err, "Antigravity ACP")
+          )
+          const normalizedMsg = normalizeAntigravityRuntimeError(err, "Antigravity ACP")
+          if (normalizedMsg !== (err instanceof Error ? err.message : String(err))) {
+            return Effect.fail(new Error(normalizedMsg, { cause: err }))
+          }
+          return Effect.fail(err)
+        }),
+        Effect.ensuring(
+          Effect.sync(() => {
+            resolvePrimaryDone?.()
+            if (isPrimaryOuterTurn) {
+              self.primaryPromptDone = null
+            }
+            self.promptsInFlight = Math.max(0, self.promptsInFlight - 1)
+          })
+        )
+      )
+    })
   }
 
   async runTurn(turnInput: AcpRunnerTurnInput): Promise<AcpRunnerTurnResult> {
-    this.clearContinuationTimer()
-    this.continuationActive = false
-    this.wasCancelled = false
-    let client = await this.ensureSessionReady(turnInput)
-    let sessionId = this.activeSessionId!
-    await this.syncModelEffortAndMode(client, sessionId, turnInput)
+    return await Effect.runPromise(this.runTurnEffect(turnInput))
+  }
 
-    const isPrimaryOuterTurn = this.promptsInFlight === 0
-    const myTurnSeq = isPrimaryOuterTurn ? (this.turnSeq += 1) : this.turnSeq
-    if (isPrimaryOuterTurn) {
-      this.turnReplyBuffer = ""
-      this.turnThoughtBuffer = ""
-      this.pendingSteerSegmentBreak = false
-      this.insertBreakBeforeNextMessageChunk = false
-    }
-    this.promptsInFlight += 1
+  readonly steerEffect = (steerText: string): Effect.Effect<void, unknown> => {
+    const self = this
+    return Effect.gen(function* () {
+      if (!self.activeClient || !self.activeSessionId || self.promptsInFlight <= 0) {
+        return yield* Effect.fail(
+          new Error("Cannot steer when no Antigravity ACP prompt is in flight.")
+        )
+      }
+      self.promptsInFlight += 1
+      if (self.turnReplyBuffer.length > 0) {
+        self.pendingSteerSegmentBreak = true
+      }
+      yield* Effect.gen(function* () {
+        const client = self.activeClient
+        const sessionId = self.activeSessionId
+        if (!client || !sessionId || self.wasCancelled || self.closed) return
 
-    const executePromptOnce = async (activeClient: AcpClient, activeSid: string, promptText: string) => {
-      const promptBlocks = await buildAcpPromptBlocks(promptText, turnInput.attachments, this.activeInit)
-      return await this.runWithActivityIdleWatchdog(
-        () =>
-          Effect.runPromise(
-            activeClient.session.prompt(
-              { sessionId: activeSid, prompt: promptBlocks },
-              { timeoutMs: (this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS) * 4 }
-            )
-          ),
-        async () => {
-          await Effect.runPromise(activeClient.session.cancel({ sessionId: activeSid }).pipe(Effect.ignore))
-        }
-      )
-    }
-
-    try {
-      let res: Awaited<ReturnType<typeof executePromptOnce>>
-      try {
-        const p = executePromptOnce(client, sessionId, turnInput.prompt)
-        if (isPrimaryOuterTurn) {
-          this.primaryPromptDone = p.then(
-            () => undefined,
-            () => undefined
+        yield* client.session
+          .prompt(
+            { sessionId, prompt: [{ type: "text", text: steerText }] },
+            { timeoutMs: self.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS }
           )
-        }
-        res = await p
-      } catch (err) {
-        if (!this.wasCancelled && !this.closed && isTransientAntigravity404SessionError(err)) {
-          const priorReply = this.turnReplyBuffer.trim()
-          const recovered = await this.recoverSessionFromTransient404(turnInput)
-          client = recovered.client
-          sessionId = recovered.sessionId
-          const recoveryPrompt =
-            recovered.createdFresh && priorReply.length > 0
-              ? `<prior_turn_context>\n${priorReply.slice(-4000)}\n</prior_turn_context>\n\nContinue from where you left off. Original request: ${turnInput.prompt}`
-              : priorReply.length > 0
-                ? "Continue from where you left off."
-                : turnInput.prompt
-          res = await executePromptOnce(client, sessionId, recoveryPrompt)
-        } else {
-          throw err
-        }
-      }
-
-      this.flushReplyBoundaryWaiters()
-      while (this.promptsInFlight > 1 && !this.wasCancelled && !this.closed) {
-        await new Promise<void>((r) => setTimeout(r, 15))
-      }
-
-      const rawUsage = asObj(res.usage)
-      if (rawUsage) {
-        this.usage = {
-          inputTokens: asNum(rawUsage["inputTokens"] ?? rawUsage["input_tokens"]) || this.usage.inputTokens,
-          outputTokens: asNum(rawUsage["outputTokens"] ?? rawUsage["output_tokens"]) || this.usage.outputTokens,
-          thoughtTokens: asNum(rawUsage["thoughtTokens"] ?? rawUsage["reasoning_tokens"]) || this.usage.thoughtTokens,
-          cachedReadTokens: asNum(rawUsage["cachedReadTokens"] ?? rawUsage["cache_read_tokens"]) || this.usage.cachedReadTokens,
-          cachedWriteTokens: asNum(rawUsage["cachedWriteTokens"] ?? rawUsage["cache_write_tokens"]) || this.usage.cachedWriteTokens,
-          contextUsedTokens: asNum(rawUsage["used"] ?? rawUsage["totalTokens"]) || this.usage.contextUsedTokens,
-          contextWindowSize: asNum(rawUsage["size"] ?? rawUsage["contextWindow"]) || this.usage.contextWindowSize
-        }
-      }
-
-      const stopReason = res.stopReason ?? "end_turn"
-      const reply = this.turnReplyBuffer.trim()
-      const usageLimit = classifyProviderUsageLimit({
-        provider: "google",
-        ending: stopReason,
-        body: res.error ?? res.raw,
-        text: reply
-      })
-
-      if (isPrimaryOuterTurn) {
-        const endStatus: "cancelled" | "failed" =
-          stopReason === "cancelled" || this.wasCancelled ? "cancelled" : "failed"
-        for (const [toolCallId, known] of [...this.knownTools.entries()]) {
-          if (known.ownerTurn === myTurnSeq && !this.openBackgroundToolIds.has(toolCallId)) {
-            this.knownTools.delete(toolCallId)
-            const prevOut = this.toolOutputByCallId.get(toolCallId) ?? ""
-            this.toolOutputByCallId.delete(toolCallId)
-            if (!known.isUpdateSteps) {
-              this.opts.onEvent?.({
-                kind: "tool",
-                continuation: false,
-                tool: {
-                  toolCallId,
-                  toolName: known.toolName,
-                  title: known.title,
-                  argsText: known.argsText,
-                  status: endStatus,
-                  outputText: capTerminalOutputHeadTail(prevOut),
-                  diffText: "",
-                  isSubagentTask: known.isSubagentTask,
-                  ...(known.mcpServer ? { mcpServer: known.mcpServer } : {}),
-                  ...(known.childSessionId ? { childSessionId: known.childSessionId } : {}),
-                  ...(known.executedModel ? { executedModel: known.executedModel } : {})
-                }
-              })
-            }
-          }
-        }
-        if (this.wasCancelled) {
-          this.settleOpenToolsAndHolds("cancelled")
-        }
-      }
-
-      return {
-        sessionId,
-        stopReason,
-        reply,
-        thought: this.turnThoughtBuffer.trim(),
-        usage: this.usage,
-        usageLimit,
-        tier: this.currentTier,
-        config: this.currentConfig
-      }
-    } catch (err) {
-      this.flushReplyBoundaryWaiters()
-      this.settleOpenToolsAndHolds(
-        this.wasCancelled ? "cancelled" : "failed",
-        normalizeAntigravityRuntimeError(err, "Antigravity ACP")
+          .pipe(
+            Effect.catch((err) => {
+              if (!self.wasCancelled && !self.closed && isTransientAntigravity404SessionError(err)) {
+                return Effect.gen(function* () {
+                  if (self.primaryPromptDone) {
+                    yield* Effect.promise(() => self.primaryPromptDone!)
+                  }
+                  if (self.wasCancelled || self.closed) return
+                  const priorReply = self.turnReplyBuffer.trim()
+                  self.insertBreakBeforeNextMessageChunk = priorReply.length > 0
+                  const recovered = yield* self.recoverSessionFromTransient404Effect({
+                    prompt: steerText,
+                    resumeSessionId: sessionId
+                  })
+                  const recoveryText =
+                    recovered.createdFresh && priorReply.length > 0
+                      ? `<prior_turn_context>\n${priorReply.slice(-4000)}\n</prior_turn_context>\n\n${steerText}`
+                      : steerText
+                  yield* recovered.client.session.prompt(
+                    {
+                      sessionId: recovered.sessionId,
+                      prompt: [{ type: "text", text: recoveryText }]
+                    },
+                    {
+                      timeoutMs:
+                        self.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS
+                    }
+                  )
+                })
+              }
+              return Effect.fail(err)
+            })
+          )
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            self.promptsInFlight = Math.max(0, self.promptsInFlight - 1)
+          })
+        )
       )
-      const normalizedMsg = normalizeAntigravityRuntimeError(err, "Antigravity ACP")
-      if (normalizedMsg !== (err instanceof Error ? err.message : String(err))) {
-        throw new Error(normalizedMsg, { cause: err })
-      }
-      throw err
-    } finally {
-      if (isPrimaryOuterTurn) {
-        this.primaryPromptDone = null
-      }
-      this.promptsInFlight = Math.max(0, this.promptsInFlight - 1)
-    }
+    })
   }
 
   async steer(steerText: string): Promise<void> {
-    if (!this.activeClient || !this.activeSessionId || this.promptsInFlight <= 0) {
-      throw new Error("Cannot steer when no Antigravity ACP prompt is in flight.")
-    }
-    this.promptsInFlight += 1
-    if (this.turnReplyBuffer.length > 0) {
-      this.pendingSteerSegmentBreak = true
-    }
-    try {
-      const client = this.activeClient
-      const sessionId = this.activeSessionId
-      if (!client || !sessionId || this.wasCancelled || this.closed) return
-
-      try {
-        await Effect.runPromise(
-          client.session.prompt(
-            { sessionId, prompt: [{ type: "text", text: steerText }] },
-            { timeoutMs: this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS }
-          )
-        )
-      } catch (err) {
-        if (!this.wasCancelled && !this.closed && isTransientAntigravity404SessionError(err)) {
-          // Wait for any in-flight primary prompt on the previous client to settle before disposing (#46283)
-          if (this.primaryPromptDone) {
-            await this.primaryPromptDone
-          }
-          if (this.wasCancelled || this.closed) return
-          const priorReply = this.turnReplyBuffer.trim()
-          this.insertBreakBeforeNextMessageChunk = priorReply.length > 0
-          const recovered = await this.recoverSessionFromTransient404({
-            prompt: steerText,
-            resumeSessionId: sessionId
-          })
-          const recoveryText =
-            recovered.createdFresh && priorReply.length > 0
-              ? `<prior_turn_context>\n${priorReply.slice(-4000)}\n</prior_turn_context>\n\n${steerText}`
-              : steerText
-          await Effect.runPromise(
-            recovered.client.session.prompt(
-              { sessionId: recovered.sessionId, prompt: [{ type: "text", text: recoveryText }] },
-              { timeoutMs: this.opts.promptIdleTimeoutMs ?? DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS }
-            )
-          )
-        } else {
-          throw err
-        }
-      }
-    } finally {
-      this.promptsInFlight = Math.max(0, this.promptsInFlight - 1)
-    }
+    await Effect.runPromise(this.steerEffect(steerText))
   }
 
   replyPermission(
@@ -1383,34 +1421,51 @@ export class AcpAgentRunner {
     return false
   }
 
-  async cancel(): Promise<void> {
-    this.wasCancelled = true
-    this.settleOpenToolsAndHolds("cancelled")
-    if (this.activeClient && this.activeSessionId) {
-      await Effect.runPromise(
-        this.activeClient.session.cancel({ sessionId: this.activeSessionId }).pipe(Effect.ignore)
-      )
-    }
+  readonly cancelEffect = (): Effect.Effect<void> => {
+    const self = this
+    return Effect.gen(function* () {
+      self.wasCancelled = true
+      self.settleOpenToolsAndHolds("cancelled")
+      if (self.activeClient && self.activeSessionId) {
+        yield* self.activeClient.session
+          .cancel({ sessionId: self.activeSessionId })
+          .pipe(Effect.ignore)
+      }
+    })
   }
 
-  private async disposeProcessOnly(): Promise<void> {
-    this.settleOpenToolsAndHolds(this.wasCancelled ? "cancelled" : "failed")
-    const scope = this.activeScope
-    this.activeScope = null
-    this.activeClient = null
-    this.activeInit = null
-    if (scope) {
-      await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
-    }
-    releaseAntigravityRuntimeLease(this.runtimeLeasePath)
-    this.runtimeLeasePath = null
+  async cancel(): Promise<void> {
+    await Effect.runPromise(this.cancelEffect())
+  }
+
+  private disposeProcessOnlyEffect(): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function* () {
+      self.settleOpenToolsAndHolds(self.wasCancelled ? "cancelled" : "failed")
+      const scope = self.activeScope
+      self.activeScope = null
+      self.activeClient = null
+      self.activeInit = null
+      if (scope) {
+        yield* Scope.close(scope, Exit.void).pipe(Effect.ignore)
+      }
+      releaseAntigravityRuntimeLease(self.runtimeLeasePath)
+      self.runtimeLeasePath = null
+    })
+  }
+
+  readonly closeEffect = (): Effect.Effect<void> => {
+    const self = this
+    return Effect.gen(function* () {
+      self.closed = true
+      self.activeSessionId = null
+      self.activeFingerprint = ""
+      yield* self.disposeProcessOnlyEffect()
+      self.opts.onNonJsonStdout && void redactProviderSecrets
+    })
   }
 
   async close(): Promise<void> {
-    this.closed = true
-    this.activeSessionId = null
-    this.activeFingerprint = ""
-    await this.disposeProcessOnly()
-    this.opts.onNonJsonStdout && void redactProviderSecrets
+    await Effect.runPromise(this.closeEffect())
   }
 }

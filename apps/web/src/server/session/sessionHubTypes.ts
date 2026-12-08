@@ -1,4 +1,4 @@
-import type { Context, Effect, Option, PubSub, Scope } from "effect"
+import type { Context, Deferred, Effect, Option, PubSub, Scope } from "effect"
 import type {
   ApproveRequest,
   HealthResponse,
@@ -254,7 +254,7 @@ export interface SessionHubDeps {
   readonly uploadStoreOpt: Option.Option<Context.Service.Shape<typeof SessionUploadStore>>
   readonly goalVerifier: Context.Service.Shape<typeof GoalVerifier>
   readonly sessions: Map<string, ManagedSession>
-  readonly pendingAttach: Map<string, Promise<ManagedSession>>
+  readonly pendingAttach: Map<string, Deferred.Deferred<ManagedSession, SessionHubError>>
   readonly callbacks: SessionHubCallbacks
 }
 

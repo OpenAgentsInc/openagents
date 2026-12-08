@@ -714,141 +714,140 @@ const makeIndexedDbBackend = (
 
   return LocalCache.of({
     backend: "indexeddb",
-    getConversations: (accountId) =>
-      Effect.promise(async () => {
-        const res = await readRecord<ReadonlyArray<ConversationSummary>>(accountId, "conversations")
-        if (res.idbAvailable) return res.value
-        return await Effect.runPromise(memoryFallback.getConversations(accountId))
-      }),
-    setConversations: (accountId, conversations) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.setConversations(accountId, conversations))
-        await writeRecord(accountId, "conversations", [...conversations])
-      }),
-    getSnapshot: (accountId, sessionId) =>
-      Effect.promise(async () => {
-        const res = await readRecord<SessionSnapshot>(accountId, "snapshot", sessionId)
-        if (res.idbAvailable) return res.value
-        return await Effect.runPromise(memoryFallback.getSnapshot(accountId, sessionId))
-      }),
-    setSnapshot: (accountId, sessionId, snapshot) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.setSnapshot(accountId, sessionId, snapshot))
-        await writeRecord(accountId, "snapshot", snapshot, sessionId)
-      }),
-    getEnvironments: (accountId) =>
-      Effect.promise(async () => {
-        const res = await readRecord<ReadonlyArray<SandboxEnvironment>>(accountId, "environments")
-        if (res.idbAvailable) return res.value
-        return await Effect.runPromise(memoryFallback.getEnvironments(accountId))
-      }),
-    setEnvironments: (accountId, environments) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.setEnvironments(accountId, environments))
-        await writeRecord(accountId, "environments", [...environments])
-      }),
-    getDesktopHosts: (accountId) =>
-      Effect.promise(async () => {
-        const res = await readRecord<DesktopHostsResponse>(accountId, "desktopHosts")
-        if (res.idbAvailable) return res.value
-        return await Effect.runPromise(memoryFallback.getDesktopHosts(accountId))
-      }),
-    setDesktopHosts: (accountId, data) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.setDesktopHosts(accountId, data))
-        await writeRecord(accountId, "desktopHosts", data)
-      }),
-    listOutboxItems: (accountId) =>
-      Effect.promise(async () => {
-        const fromIdb = await listRecordsByKind<PersistedOutboxRecord>(accountId, "outbox")
-        if (fromIdb !== null) {
-          return [...fromIdb].sort((a, b) =>
-            a.sequence !== b.sequence
-              ? a.sequence - b.sequence
-              : a.createdAtMs - b.createdAtMs
-          )
-        }
-        return await Effect.runPromise(memoryFallback.listOutboxItems(accountId))
-      }),
-    putOutboxItem: (accountId, item) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.putOutboxItem(accountId, item))
-        await writeRecord(accountId, "outbox", item, item.id)
-      }),
-    deleteOutboxItem: (accountId, itemId) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.deleteOutboxItem(accountId, itemId))
-        await deleteRecord(accountId, "outbox", itemId)
-      }),
-    clearOutbox: (accountId) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.clearOutbox(accountId))
-        await clearAccountKindRecords(accountId, "outbox")
-      }),
-    getDraft: (accountId, sessionId) =>
-      Effect.promise(async () => {
-        const res = await readRecord<PersistedDraftRecord>(accountId, "draft", sessionId)
-        if (res.idbAvailable) return res.value
-        return await Effect.runPromise(memoryFallback.getDraft(accountId, sessionId))
-      }),
-    setDraft: (accountId, sessionId, draft) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.setDraft(accountId, sessionId, draft))
-        await writeRecord(accountId, "draft", draft, sessionId)
-      }),
-    deleteDraft: (accountId, sessionId) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.deleteDraft(accountId, sessionId))
-        await deleteRecord(accountId, "draft", sessionId)
-      }),
-    getPromptStash: (accountId) =>
-      Effect.promise(async () => {
-        const res = await readRecord<ReadonlyArray<PromptStashEntry>>(accountId, "promptStash")
-        if (res.idbAvailable) return res.value
-        return await Effect.runPromise(memoryFallback.getPromptStash(accountId))
-      }),
-    setPromptStash: (accountId, entries) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.setPromptStash(accountId, entries))
-        await writeRecord(accountId, "promptStash", [...entries])
-      }),
-    getComposerDispatchMode: (accountId) =>
-      Effect.promise(async () => {
-        const res = await readRecord<ComposerDispatchMode>(accountId, "composerDispatchMode")
-        if (res.idbAvailable) return res.value
-        return await Effect.runPromise(memoryFallback.getComposerDispatchMode(accountId))
-      }),
-    setComposerDispatchMode: (accountId, mode) =>
-      Effect.promise(async () => {
-        await Effect.runPromise(memoryFallback.setComposerDispatchMode(accountId, mode))
-        await writeRecord(accountId, "composerDispatchMode", mode)
-      }),
-    getLastAccountId: () =>
-      Effect.gen(function*() {
-        const hint = readStorageHint()
-        if (hint !== null) return hint
-        return yield* memoryFallback.getLastAccountId()
-      }),
-    setLastAccountId: (accountId) =>
-      Effect.gen(function*() {
-        writeStorageHint(accountId)
-        yield* memoryFallback.setLastAccountId(accountId)
-      }),
-    clearAccount: (accountId) =>
-      Effect.promise(async () => {
-        if (readStorageHint() === accountId.trim()) {
-          writeStorageHint(null)
-        }
-        await Effect.runPromise(memoryFallback.clearAccount(accountId))
-        await clearAccountRecords(accountId)
-      }),
-    clearAll: () =>
-      Effect.promise(async () => {
+    getConversations: Effect.fn("LocalCache.getConversations")(function*(accountId) {
+      const res = yield* Effect.promise(() =>
+        readRecord<ReadonlyArray<ConversationSummary>>(accountId, "conversations")
+      )
+      if (res.idbAvailable) return res.value
+      return yield* memoryFallback.getConversations(accountId)
+    }),
+    setConversations: Effect.fn("LocalCache.setConversations")(function*(
+      accountId,
+      conversations
+    ) {
+      yield* memoryFallback.setConversations(accountId, conversations)
+      yield* Effect.promise(() => writeRecord(accountId, "conversations", [...conversations]))
+    }),
+    getSnapshot: Effect.fn("LocalCache.getSnapshot")(function*(accountId, sessionId) {
+      const res = yield* Effect.promise(() =>
+        readRecord<SessionSnapshot>(accountId, "snapshot", sessionId)
+      )
+      if (res.idbAvailable) return res.value
+      return yield* memoryFallback.getSnapshot(accountId, sessionId)
+    }),
+    setSnapshot: Effect.fn("LocalCache.setSnapshot")(function*(accountId, sessionId, snapshot) {
+      yield* memoryFallback.setSnapshot(accountId, sessionId, snapshot)
+      yield* Effect.promise(() => writeRecord(accountId, "snapshot", snapshot, sessionId))
+    }),
+    getEnvironments: Effect.fn("LocalCache.getEnvironments")(function*(accountId) {
+      const res = yield* Effect.promise(() =>
+        readRecord<ReadonlyArray<SandboxEnvironment>>(accountId, "environments")
+      )
+      if (res.idbAvailable) return res.value
+      return yield* memoryFallback.getEnvironments(accountId)
+    }),
+    setEnvironments: Effect.fn("LocalCache.setEnvironments")(function*(accountId, environments) {
+      yield* memoryFallback.setEnvironments(accountId, environments)
+      yield* Effect.promise(() => writeRecord(accountId, "environments", [...environments]))
+    }),
+    getDesktopHosts: Effect.fn("LocalCache.getDesktopHosts")(function*(accountId) {
+      const res = yield* Effect.promise(() =>
+        readRecord<DesktopHostsResponse>(accountId, "desktopHosts")
+      )
+      if (res.idbAvailable) return res.value
+      return yield* memoryFallback.getDesktopHosts(accountId)
+    }),
+    setDesktopHosts: Effect.fn("LocalCache.setDesktopHosts")(function*(accountId, data) {
+      yield* memoryFallback.setDesktopHosts(accountId, data)
+      yield* Effect.promise(() => writeRecord(accountId, "desktopHosts", data))
+    }),
+    listOutboxItems: Effect.fn("LocalCache.listOutboxItems")(function*(accountId) {
+      const fromIdb = yield* Effect.promise(() =>
+        listRecordsByKind<PersistedOutboxRecord>(accountId, "outbox")
+      )
+      if (fromIdb !== null) {
+        return [...fromIdb].sort((a, b) =>
+          a.sequence !== b.sequence ? a.sequence - b.sequence : a.createdAtMs - b.createdAtMs
+        )
+      }
+      return yield* memoryFallback.listOutboxItems(accountId)
+    }),
+    putOutboxItem: Effect.fn("LocalCache.putOutboxItem")(function*(accountId, item) {
+      yield* memoryFallback.putOutboxItem(accountId, item)
+      yield* Effect.promise(() => writeRecord(accountId, "outbox", item, item.id))
+    }),
+    deleteOutboxItem: Effect.fn("LocalCache.deleteOutboxItem")(function*(accountId, itemId) {
+      yield* memoryFallback.deleteOutboxItem(accountId, itemId)
+      yield* Effect.promise(() => deleteRecord(accountId, "outbox", itemId))
+    }),
+    clearOutbox: Effect.fn("LocalCache.clearOutbox")(function*(accountId) {
+      yield* memoryFallback.clearOutbox(accountId)
+      yield* Effect.promise(() => clearAccountKindRecords(accountId, "outbox"))
+    }),
+    getDraft: Effect.fn("LocalCache.getDraft")(function*(accountId, sessionId) {
+      const res = yield* Effect.promise(() =>
+        readRecord<PersistedDraftRecord>(accountId, "draft", sessionId)
+      )
+      if (res.idbAvailable) return res.value
+      return yield* memoryFallback.getDraft(accountId, sessionId)
+    }),
+    setDraft: Effect.fn("LocalCache.setDraft")(function*(accountId, sessionId, draft) {
+      yield* memoryFallback.setDraft(accountId, sessionId, draft)
+      yield* Effect.promise(() => writeRecord(accountId, "draft", draft, sessionId))
+    }),
+    deleteDraft: Effect.fn("LocalCache.deleteDraft")(function*(accountId, sessionId) {
+      yield* memoryFallback.deleteDraft(accountId, sessionId)
+      yield* Effect.promise(() => deleteRecord(accountId, "draft", sessionId))
+    }),
+    getPromptStash: Effect.fn("LocalCache.getPromptStash")(function*(accountId) {
+      const res = yield* Effect.promise(() =>
+        readRecord<ReadonlyArray<PromptStashEntry>>(accountId, "promptStash")
+      )
+      if (res.idbAvailable) return res.value
+      return yield* memoryFallback.getPromptStash(accountId)
+    }),
+    setPromptStash: Effect.fn("LocalCache.setPromptStash")(function*(accountId, entries) {
+      yield* memoryFallback.setPromptStash(accountId, entries)
+      yield* Effect.promise(() => writeRecord(accountId, "promptStash", [...entries]))
+    }),
+    getComposerDispatchMode: Effect.fn("LocalCache.getComposerDispatchMode")(function*(
+      accountId
+    ) {
+      const res = yield* Effect.promise(() =>
+        readRecord<ComposerDispatchMode>(accountId, "composerDispatchMode")
+      )
+      if (res.idbAvailable) return res.value
+      return yield* memoryFallback.getComposerDispatchMode(accountId)
+    }),
+    setComposerDispatchMode: Effect.fn("LocalCache.setComposerDispatchMode")(function*(
+      accountId,
+      mode
+    ) {
+      yield* memoryFallback.setComposerDispatchMode(accountId, mode)
+      yield* Effect.promise(() => writeRecord(accountId, "composerDispatchMode", mode))
+    }),
+    getLastAccountId: Effect.fn("LocalCache.getLastAccountId")(function*() {
+      const hint = readStorageHint()
+      if (hint !== null) return hint
+      return yield* memoryFallback.getLastAccountId()
+    }),
+    setLastAccountId: Effect.fn("LocalCache.setLastAccountId")(function*(accountId) {
+      writeStorageHint(accountId)
+      yield* memoryFallback.setLastAccountId(accountId)
+    }),
+    clearAccount: Effect.fn("LocalCache.clearAccount")(function*(accountId) {
+      if (readStorageHint() === accountId.trim()) {
         writeStorageHint(null)
-        cryptoCtrl.clearKey()
-        await Effect.runPromise(memoryFallback.clearAll())
-        await clearAllRecords()
-      })
+      }
+      yield* memoryFallback.clearAccount(accountId)
+      yield* Effect.promise(() => clearAccountRecords(accountId))
+    }),
+    clearAll: Effect.fn("LocalCache.clearAll")(function*() {
+      writeStorageHint(null)
+      cryptoCtrl.clearKey()
+      yield* memoryFallback.clearAll()
+      yield* Effect.promise(() => clearAllRecords())
+    })
   })
 }
 

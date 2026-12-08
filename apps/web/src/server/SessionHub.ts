@@ -1,4 +1,4 @@
-import { Context, Duration, Effect, Exit, Layer, Schedule, Scope, Stream } from "effect"
+import { Context, type Deferred, Duration, Effect, Exit, Layer, Schedule, Scope, Stream } from "effect"
 import type {
   ApproveRequest,
   EditQueuedTurnRequest,
@@ -288,7 +288,7 @@ export class SessionHub extends Context.Service<
         goalVerifierOpt._tag === "Some" ? goalVerifierOpt.value : GoalVerifier.makeFromEnv()
 
       const sessions = new Map<string, ManagedSession>()
-      const pendingAttach = new Map<string, Promise<ManagedSession>>()
+      const pendingAttach = new Map<string, Deferred.Deferred<ManagedSession, SessionHubError>>()
       const callbacks: SessionHubCallbacks = {
         startTurn: null,
         steer: null,

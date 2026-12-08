@@ -192,34 +192,36 @@ export const createAcpSandboxDriver = (
     }
   }
 
-  const teardownActiveRuntime = async (preserveSessionId = false): Promise<void> => {
-    const scopeToClose = activeScope
-    const dirToRemove = tempAgyHomeDir
-    tempAgyHomeDir = null
-    activeInstanceId += 1
-    activeScope = null
-    activeTransport = null
-    activeClient = null
-    activeAttachedCaps = null
-    activeInitResult = null
-    initialized = false
-    if (!preserveSessionId) {
-      acpSessionId = ""
-      sentInitialContext = false
-    }
-    supportsAntigravitySystemAppend = false
-    cancelAllPendingPermissions()
-    if (scopeToClose) {
-      await Effect.runPromise(Scope.close(scopeToClose, Exit.void).pipe(Effect.ignore))
-    }
-    if (dirToRemove) {
-      try {
-        fs.rmSync(dirToRemove, { recursive: true, force: true })
-      } catch {
-        // best-effort temp GEMINI_HOME cleanup
+  const teardownActiveRuntimeEffect = Effect.fn("AcpSandboxDriver.teardownActiveRuntime")(
+    function*(preserveSessionId = false) {
+      const scopeToClose = activeScope
+      const dirToRemove = tempAgyHomeDir
+      tempAgyHomeDir = null
+      activeInstanceId += 1
+      activeScope = null
+      activeTransport = null
+      activeClient = null
+      activeAttachedCaps = null
+      activeInitResult = null
+      initialized = false
+      if (!preserveSessionId) {
+        acpSessionId = ""
+        sentInitialContext = false
+      }
+      supportsAntigravitySystemAppend = false
+      cancelAllPendingPermissions()
+      if (scopeToClose) {
+        yield* Scope.close(scopeToClose, Exit.void).pipe(Effect.ignore)
+      }
+      if (dirToRemove) {
+        try {
+          fs.rmSync(dirToRemove, { recursive: true, force: true })
+        } catch {
+          // best-effort temp GEMINI_HOME cleanup
+        }
       }
     }
-  }
+  )
 
   const resolveLaunchConfig = (
     input?: SandboxDriverStartTurnInput
@@ -350,7 +352,8 @@ export const createAcpSandboxDriver = (
     return out
   }
 
-  const ensureInitializedProcess = async (input: SandboxDriverStartTurnInput): Promise<void> => {
+  const ensureInitializedProcessEffect = Effect.fn("AcpSandboxDriver.ensureInitializedProcess")(
+    function*(input: SandboxDriverStartTurnInput) {
     const resolved = resolveLaunchConfig(input)
     const cwd = canonicalizeCwd(resolved.cwdOverride ?? input.cwd)
     const additionalDirs = [...(input.additionalDirectories ?? [])].map((d) => d.trim()).filter(Boolean)
@@ -379,7 +382,7 @@ export const createAcpSandboxDriver = (
     // Preserve `acpSessionId` when reopening an idle `antigravity-acp` session after fingerprint change
     const shouldPreserveForResume =
       harness === "antigravity-acp" && promptsInFlight === 0 && Boolean(acpSessionId)
-    await teardownActiveRuntime(shouldPreserveForResume)
+    yield* teardownActiveRuntimeEffect(shouldPreserveForResume)
     if (userStopped) return
 
     const { binary, args } = resolved
@@ -452,11 +455,10 @@ export const createAcpSandboxDriver = (
       opts.onExit?.(code, signal, errText)
     }
 
-    const scope = await Effect.runPromise(Scope.make())
-    try {
-      const { transport, client, attachedCaps } = await Effect.runPromise(
-        Effect.gen(function* () {
-          const stdioTransport = yield* makeAcpStdioTransport({
+    const scope = yield* Scope.make()
+    yield* Effect.gen(function*() {
+      const { transport, client, attachedCaps } = yield* Effect.gen(function* () {
+        const stdioTransport = yield* makeAcpStdioTransport({
             command: binary,
             args: [...args],
             cwd,
@@ -678,7 +680,6 @@ export const createAcpSandboxDriver = (
 
           return { transport: stdioTransport, client: acpClient, attachedCaps: caps }
         }).pipe(Scope.provide(scope))
-      )
 
       activeScope = scope
       activeTransport = transport
@@ -694,14 +695,12 @@ export const createAcpSandboxDriver = (
             }
           : attachedCaps.clientCapabilities
 
-      const initRes = await Effect.runPromise(
-        client.initialize(
-          {
-            clientInfo: { name: "openagents", version: "1.0.0" },
-            clientCapabilities: mergedClientCaps
-          },
-          { mode: "negotiate", timeoutMs: rpcTimeoutMs }
-        )
+      const initRes = yield* client.initialize(
+        {
+          clientInfo: { name: "openagents", version: "1.0.0" },
+          clientCapabilities: mergedClientCaps
+        },
+        { mode: "negotiate", timeoutMs: rpcTimeoutMs }
       )
 
       if (harness === "antigravity-acp") {
@@ -721,67 +720,55 @@ export const createAcpSandboxDriver = (
         activeInitResult = initRes
         initialized = true
       }
-    } catch (err) {
-      if (activeInstanceId === instanceId) {
-        await teardownActiveRuntime()
-      } else {
-        await Effect.runPromise(Scope.close(scope, Exit.void).pipe(Effect.ignore))
-      }
-      throw err
-    }
-  }
+    }).pipe(
+      Effect.onError(() =>
+        activeInstanceId === instanceId
+          ? teardownActiveRuntimeEffect()
+          : Scope.close(scope, Exit.void).pipe(Effect.ignore)
+      )
+    )
+  })
 
-  const runWithIdleWatchdog = <T>(
-    work: () => Promise<T>,
-    onIdleTimeout: () => Promise<void>
-  ): Promise<T> => {
-    const idleTimeoutMs =
-      opts.rpcTimeoutMs !== undefined ? opts.rpcTimeoutMs : DEFAULT_PROMPT_IDLE_TIMEOUT_MS
-    return new Promise<T>((resolve, reject) => {
-      let done = false
+  const runEffectWithIdleWatchdog = <T, E>(
+    work: Effect.Effect<T, E>,
+    onIdleTimeout: Effect.Effect<void>
+  ): Effect.Effect<T, E | Error> =>
+    Effect.gen(function*() {
+      const idleTimeoutMs =
+        opts.rpcTimeoutMs !== undefined ? opts.rpcTimeoutMs : DEFAULT_PROMPT_IDLE_TIMEOUT_MS
       let lastBump = Date.now()
       const onBump = () => {
         lastBump = Date.now()
       }
       activityBumpListeners.add(onBump)
       const interval = Math.min(1_000, Math.max(50, Math.floor(idleTimeoutMs / 4)))
-      const timer = setInterval(() => {
-        if (done) return
-        if (pendingPermissions.size > 0) {
-          lastBump = Date.now()
-          return
+      const watchdog = Effect.gen(function*() {
+        while (true) {
+          yield* Effect.sleep(interval)
+          if (pendingPermissions.size > 0) {
+            lastBump = Date.now()
+            continue
+          }
+          if (Date.now() - lastBump >= idleTimeoutMs) {
+            yield* onIdleTimeout.pipe(Effect.ignore)
+            return yield* Effect.fail(
+              new Error(`ACP prompt timed out after ${idleTimeoutMs}ms of inactivity`)
+            )
+          }
         }
-        if (Date.now() - lastBump >= idleTimeoutMs) {
-          done = true
-          clearInterval(timer)
-          activityBumpListeners.delete(onBump)
-          void onIdleTimeout().finally(() => {
-            reject(new Error(`ACP prompt timed out after ${idleTimeoutMs}ms of inactivity`))
+      })
+      return yield* Effect.raceFirst(work, watchdog).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            activityBumpListeners.delete(onBump)
           })
-        }
-      }, interval)
-      if (typeof timer.unref === "function") timer.unref()
-
-      work().then(
-        (v) => {
-          if (done) return
-          done = true
-          clearInterval(timer)
-          activityBumpListeners.delete(onBump)
-          resolve(v)
-        },
-        (e) => {
-          if (done) return
-          done = true
-          clearInterval(timer)
-          activityBumpListeners.delete(onBump)
-          reject(e)
-        }
+        )
       )
     })
-  }
 
-  const sendTurn: SandboxDriverHandle["sendTurn"] = async (input) => {
+  const sendTurnEffect = Effect.fn("AcpSandboxDriver.sendTurn")(function*(
+    input: SandboxDriverStartTurnInput
+  ) {
     userStopped = false
     turnReplyText = ""
     const turnSettler = createTurnLifecycleSettler()
@@ -792,11 +779,11 @@ export const createAcpSandboxDriver = (
       now: opts.now
     })
 
-    try {
-      await ensureInitializedProcess(input)
+    yield* Effect.gen(function*() {
+      yield* ensureInitializedProcessEffect(input)
       if (userStopped) return
       const client = activeClient
-      if (!client) throw new Error("ACP client unavailable")
+      if (!client) return yield* Effect.fail(new Error("ACP client unavailable"))
 
       const cwd = canonicalizeCwd(input.runtimeLaunch?.cwd ?? opts.runtimeLaunch?.cwd ?? input.cwd)
       const additionalDirs = [...(input.additionalDirectories ?? [])].map((d) => d.trim()).filter(Boolean)
@@ -847,93 +834,93 @@ export const createAcpSandboxDriver = (
             ? { additionalDirectories: additionalDirs }
             : {}
 
-        const openSessionWaterfall = async (): Promise<{
-          readonly sessionId: string
-          readonly configOptions: ReadonlyArray<unknown>
-          readonly modes?: unknown
-        }> => {
+        const openSessionWaterfall = Effect.gen(function*() {
           if (targetResumeId && harness === "antigravity-acp") {
             if (activeInitResult?.agentCapabilities.session.resume) {
-              try {
-                const r = await Effect.runPromise(
-                  client.session.resume(
-                    {
-                      sessionId: targetResumeId,
-                      cwd,
-                      mcpServers,
-                      ...extraDirProp,
-                      ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
-                    },
-                    { timeoutMs: rpcTimeoutMs }
-                  )
+              const resumed = yield* client.session
+                .resume(
+                  {
+                    sessionId: targetResumeId,
+                    cwd,
+                    mcpServers,
+                    ...extraDirProp,
+                    ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
+                  },
+                  { timeoutMs: rpcTimeoutMs }
                 )
-                return { sessionId: targetResumeId, configOptions: r.configOptions, modes: r.modes }
-              } catch {
-                // fall through to session/load -> session/new
-              }
+                .pipe(
+                  Effect.map((r) => ({
+                    sessionId: targetResumeId,
+                    configOptions: r.configOptions,
+                    modes: r.modes
+                  })),
+                  Effect.orElseSucceed(() => null)
+                )
+              if (resumed) return resumed
             }
             if (activeInitResult?.agentCapabilities.loadSession) {
-              try {
-                const l = await Effect.runPromise(
-                  client.session.load(
-                    {
-                      sessionId: targetResumeId,
-                      cwd,
-                      mcpServers,
-                      ...extraDirProp,
-                      ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
-                    },
-                    { timeoutMs: rpcTimeoutMs }
-                  )
+              const loaded = yield* client.session
+                .load(
+                  {
+                    sessionId: targetResumeId,
+                    cwd,
+                    mcpServers,
+                    ...extraDirProp,
+                    ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
+                  },
+                  { timeoutMs: rpcTimeoutMs }
                 )
-                return { sessionId: targetResumeId, configOptions: l.configOptions, modes: l.modes }
-              } catch {
-                // fall through to session/new
-              }
+                .pipe(
+                  Effect.map((l) => ({
+                    sessionId: targetResumeId,
+                    configOptions: l.configOptions,
+                    modes: l.modes
+                  })),
+                  Effect.orElseSucceed(() => null)
+                )
+              if (loaded) return loaded
             }
           }
 
-          const created = await Effect.runPromise(
-            client.session.new(
-              {
-                cwd,
-                mcpServers,
-                ...extraDirProp,
-                ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
-              },
-              { timeoutMs: rpcTimeoutMs }
-            )
+          const created = yield* client.session.new(
+            {
+              cwd,
+              mcpServers,
+              ...extraDirProp,
+              ...(antigravityMeta !== undefined ? { _meta: antigravityMeta } : {})
+            },
+            { timeoutMs: rpcTimeoutMs }
           )
           return {
             sessionId: created.sessionId || input.sessionId,
             configOptions: created.configOptions,
             modes: created.modes
           }
-        }
+        })
 
-        let opened: Awaited<ReturnType<typeof openSessionWaterfall>>
-        try {
-          opened = await openSessionWaterfall()
-        } catch (openErr) {
-          const errMsg = openErr instanceof Error ? openErr.message : String(openErr)
-          const isAuthRequired =
-            (openErr && typeof openErr === "object" && "code" in openErr && (openErr as { code?: unknown }).code === -32000) ||
-            /-32000\b/.test(errMsg) ||
-            /authentication required/i.test(errMsg)
-          if (
-            harness === "antigravity-acp" &&
-            isAuthRequired &&
-            !(input.localConfigDir && input.localConfigDir.trim().length > 0) &&
-            Boolean(input.providerProxySecret.trim())
-          ) {
-            await Effect.runPromise(
-              client.authenticate({ methodId: "gemini-api-key" }, { timeoutMs: rpcTimeoutMs })
-            )
-            opened = await openSessionWaterfall()
-          } else {
-            throw openErr
-          }
-        }
+        const opened = yield* openSessionWaterfall.pipe(
+          Effect.catch((openErr) => {
+            const errMsg = openErr instanceof Error ? openErr.message : String(openErr)
+            const isAuthRequired =
+              (openErr &&
+                typeof openErr === "object" &&
+                "code" in openErr &&
+                (openErr as { code?: unknown }).code === -32000) ||
+              /-32000\b/.test(errMsg) ||
+              /authentication required/i.test(errMsg)
+            if (
+              harness === "antigravity-acp" &&
+              isAuthRequired &&
+              !(input.localConfigDir && input.localConfigDir.trim().length > 0) &&
+              Boolean(input.providerProxySecret.trim())
+            ) {
+              return client
+                .authenticate({ methodId: "gemini-api-key" }, { timeoutMs: rpcTimeoutMs })
+                .pipe(Effect.flatMap(() => openSessionWaterfall))
+            }
+            return Effect.fail(openErr)
+          })
+        )
 
         acpSessionId = opened.sessionId
         if (harness === "antigravity-acp") {
@@ -956,11 +943,9 @@ export const createAcpSandboxDriver = (
           cleanModel !== currentConfig.currentModel
         ) {
           const cached = configCache.get(cleanModel)
-          const setRes = await Effect.runPromise(
-            client.session.setConfigOption(
-              { sessionId: acpSessionId, configId: "model", value: cleanModel },
-              { timeoutMs: rpcTimeoutMs }
-            )
+          const setRes = yield* client.session.setConfigOption(
+            { sessionId: acpSessionId, configId: "model", value: cleanModel },
+            { timeoutMs: rpcTimeoutMs }
           )
           currentConfig =
             setRes.configOptions.length > 0
@@ -969,24 +954,28 @@ export const createAcpSandboxDriver = (
           configCache.set(cleanModel, currentConfig)
         }
         if (input.effort) {
-          const activeModelMeta = currentConfig.models.find((m) => m.id === (cleanModel || currentConfig?.currentModel))
-          const allowed = activeModelMeta ? activeModelMeta.supportedEfforts : currentConfig.supportedEfforts
+          const activeModelMeta = currentConfig.models.find(
+            (m) => m.id === (cleanModel || currentConfig?.currentModel)
+          )
+          const allowed = activeModelMeta
+            ? activeModelMeta.supportedEfforts
+            : currentConfig.supportedEfforts
           const clamped = clampAntigravityThoughtLevel(input.effort, allowed)
           if (clamped && clamped !== currentConfig.currentEffort) {
-            await Effect.runPromise(
-              client.session.setConfigOption(
+            yield* client.session
+              .setConfigOption(
                 { sessionId: acpSessionId, configId: "thought_level", value: clamped },
                 { timeoutMs: rpcTimeoutMs }
               )
-            ).catch(() => undefined)
+              .pipe(Effect.ignore)
           }
         }
         if (input.permissionMode && currentConfig.modes.length > 0) {
           const targetMode = mapPermissionModeToAntigravityMode(input.permissionMode)
           if (currentConfig.modes.includes(targetMode) && targetMode !== currentConfig.currentMode) {
-            await Effect.runPromise(
-              client.session.setMode({ sessionId: acpSessionId, modeId: targetMode }, { timeoutMs: rpcTimeoutMs })
-            ).catch(() => undefined)
+            yield* client.session
+              .setMode({ sessionId: acpSessionId, modeId: targetMode }, { timeoutMs: rpcTimeoutMs })
+              .pipe(Effect.ignore)
           }
         }
       }
@@ -1021,26 +1010,22 @@ export const createAcpSandboxDriver = (
       promptBlocks.push({ type: "text", text: promptText })
 
       promptsInFlight += 1
-      let promptRes: AcpPromptResult
-      try {
-        promptRes = await runWithIdleWatchdog(
-          () =>
-            Effect.runPromise(
-              client.session.promptUntilIdle(
-                {
-                  sessionId: acpSessionId,
-                  prompt: promptBlocks
-                },
-                { timeoutMs: Math.max(rpcTimeoutMs, DEFAULT_PROMPT_IDLE_TIMEOUT_MS) }
-              )
-            ),
-          async () => {
-            await Effect.runPromise(client.session.cancel({ sessionId: acpSessionId }).pipe(Effect.ignore))
-          }
+      const promptRes: AcpPromptResult = yield* runEffectWithIdleWatchdog(
+        client.session.promptUntilIdle(
+          {
+            sessionId: acpSessionId,
+            prompt: promptBlocks
+          },
+          { timeoutMs: Math.max(rpcTimeoutMs, DEFAULT_PROMPT_IDLE_TIMEOUT_MS) }
+        ),
+        client.session.cancel({ sessionId: acpSessionId }).pipe(Effect.ignore)
+      ).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            promptsInFlight = Math.max(0, promptsInFlight - 1)
+          })
         )
-      } finally {
-        promptsInFlight = Math.max(0, promptsInFlight - 1)
-      }
+      )
 
       // Check Antigravity single-line soft quota exhaustion on `end_turn`
       if (harness === "antigravity-acp") {
@@ -1064,18 +1049,25 @@ export const createAcpSandboxDriver = (
 
       const canonical = normalizer.normalizePromptResult(promptRes.raw)
       emitThroughSettler(turnSettler, canonical, opts.onEvent)
-    } catch (err) {
-      const msg = redactProviderSecrets(err instanceof Error ? err.message : String(err))
-      if (!turnSettler.isSettled()) {
-        const settled = turnSettler.settleOnAbort({
-          reason: userStopped ? "stopped" : "failed",
-          message: userStopped ? "" : msg,
-          nowMs: opts.now?.()
+    }).pipe(
+      Effect.catch((err) =>
+        Effect.sync(() => {
+          const msg = redactProviderSecrets(err instanceof Error ? err.message : String(err))
+          if (!turnSettler.isSettled()) {
+            const settled = turnSettler.settleOnAbort({
+              reason: userStopped ? "stopped" : "failed",
+              message: userStopped ? "" : msg,
+              nowMs: opts.now?.()
+            })
+            for (const ev of settled) opts.onEvent(ev)
+          }
         })
-        for (const ev of settled) opts.onEvent(ev)
-      }
-    }
-  }
+      )
+    )
+  })
+
+  const sendTurn: SandboxDriverHandle["sendTurn"] = (input) =>
+    Effect.runPromise(sendTurnEffect(input))
 
   const approve: SandboxDriverHandle["approve"] = async (req) => {
     const pending = pendingPermissions.get(req.ticket)
@@ -1186,11 +1178,14 @@ export const createAcpSandboxDriver = (
     approve,
     steer,
     stop,
-    dispose: async () => {
-      userStopped = true
-      activeLaunchKey = ""
-      await teardownActiveRuntime()
-    }
+    dispose: () =>
+      Effect.runPromise(
+        Effect.gen(function*() {
+          userStopped = true
+          activeLaunchKey = ""
+          yield* teardownActiveRuntimeEffect()
+        })
+      )
   }
 }
 

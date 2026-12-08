@@ -107,9 +107,28 @@ export const makeSlackEventProcessor = (deps: {
 }) => {
   const { store, slackApi, turnBridge, teamStore, workspaceStore, interactionService, getSocketStatus } = deps
   const fetchFn = deps.fetchImpl ?? fetch
+  type EffectSlackApi = {
+    readonly [K in keyof SlackWebApiClient]: (
+      ...args: Parameters<SlackWebApiClient[K]>
+    ) => Effect.Effect<Awaited<ReturnType<SlackWebApiClient[K]>>>
+  }
+  const slackFx = new Proxy({} as EffectSlackApi, {
+    get: (_t, prop: string) => (...args: ReadonlyArray<unknown>) =>
+      Effect.tryPromise({
+        try: () => (slackApi[prop as keyof SlackWebApiClient] as (...a: ReadonlyArray<unknown>) => Promise<unknown>)(...args),
+        catch: (err) => err
+      }).pipe(Effect.orDie)
+  })
+  const slackFxIgnore = new Proxy({} as EffectSlackApi, {
+    get: (_t, prop: string) => (...args: ReadonlyArray<unknown>) =>
+      Effect.tryPromise({
+        try: () => (slackApi[prop as keyof SlackWebApiClient] as (...a: ReadonlyArray<unknown>) => Promise<unknown>)(...args),
+        catch: (err) => err
+      }).pipe(Effect.ignore)
+  })
   const assistantContextByThread = new Map<string, string>()
 
-  const dispatchSlackTurnAsync = async (opts: {
+  const dispatchSlackTurnAsync = Effect.fn("SlackEventProcessor.dispatchSlackTurn")(function*(opts: {
     readonly ws: StoredWorkspaceDoc
     readonly botToken: string
     readonly channel: StoredChannelDoc
@@ -117,9 +136,9 @@ export const makeSlackEventProcessor = (deps: {
     readonly rawText: string
     readonly actorUserId: string
     readonly surface: SlackSurfaceKind
-  }): Promise<void> => {
+  }) {
     const { ws, botToken, channel, threadTs, rawText, actorUserId, surface } = opts
-    const userInfo = await slackApi.getUserInfo(botToken, actorUserId)
+    const userInfo = yield* slackFx.getUserInfo(botToken, actorUserId)
     const domainAdmit = evaluateAllowedDomainAndBotAdmission({
       isBot: Boolean(userInfo?.isBot),
       slackUserId: actorUserId,
@@ -130,8 +149,7 @@ export const makeSlackEventProcessor = (deps: {
     if (!domainAdmit.allowed) return
 
     const actorLabel = userInfo?.displayName ?? actorUserId
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: async team membership check
-    const teamDetails = await Effect.runPromise(
+    const teamDetails = yield* (
       teamStore.getTeam(ws.updatedByAccountId, ws.teamId).pipe(Effect.orElseSucceed(() => null))
     )
     const matchedMember =
@@ -151,13 +169,13 @@ export const makeSlackEventProcessor = (deps: {
     })
 
     if (!admit.allowed) {
-      await slackApi.postEphemeral(botToken, {
+      yield* slackFx.postEphemeral(botToken, {
         channel: channel.slackChannelId,
         user: actorUserId,
         threadTs,
         text: admit.reason
       })
-      await store.recordActivity({
+      yield* store.recordActivity({
         activityId: `slka_${randomUUID().slice(0, 16)}`,
         teamId: ws.teamId,
         slackChannelId: channel.slackChannelId,
@@ -180,7 +198,7 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     const threadKey = `${ws.slackTeamId}:${channel.slackChannelId}:${threadTs}`
-    let threadDoc = await store.loadThread(threadKey)
+    let threadDoc = yield* store.loadThread(threadKey)
     const cleanInput = stripBotMention(rawText, ws.botUserId)
 
     // Record multiplayer teammate hold / lift phrases on active threads
@@ -210,9 +228,9 @@ export const makeSlackEventProcessor = (deps: {
 
     if (/^!restart\b/i.test(cleanInput)) {
       if (threadDoc && !threadDoc.archived) {
-        await store.saveThread({ ...threadDoc, archived: true, updatedMs: Date.now() })
+        yield* store.saveThread({ ...threadDoc, archived: true, updatedMs: Date.now() })
       }
-      await slackApi.postMessage(botToken, {
+      yield* slackFxIgnore.postMessage(botToken, {
         channel: channel.slackChannelId,
         threadTs,
         text: "Thread reset, so your next message starts fresh."
@@ -243,7 +261,7 @@ export const makeSlackEventProcessor = (deps: {
         teamSpentMicros: ws.spentMonthKey === month ? ws.teamSpentMonthUsdMicros : 0,
         teamCapMicros: ws.teamMonthlyBudgetUsdMicros
       })
-      await slackApi.postMessage(botToken, {
+      yield* slackFx.postMessage(botToken, {
         channel: channel.slackChannelId,
         threadTs,
         text: card.text,
@@ -254,7 +272,7 @@ export const makeSlackEventProcessor = (deps: {
 
     const parsed = parseInlineSlackFlags(cleanInput, channel.model, channel.executionTarget)
     if (parsed.prompt.length === 0) {
-      await slackApi.postMessage(botToken, {
+      yield* slackFx.postMessage(botToken, {
         channel: channel.slackChannelId,
         threadTs,
         text: `Tag \`@${channel.agentPersonaName}\` with a task to start.`
@@ -286,13 +304,13 @@ export const makeSlackEventProcessor = (deps: {
           scope === "team" ? ws.teamMonthlyBudgetUsdMicros : channel.monthlyBudgetUsdMicros,
         teamId: ws.teamId
       })
-      await slackApi.postMessage(botToken, {
+      yield* slackFx.postMessage(botToken, {
         channel: channel.slackChannelId,
         threadTs,
         text: card.text,
         blocks: card.blocks
       })
-      await store.recordActivity({
+      yield* store.recordActivity({
         activityId: `slka_${randomUUID().slice(0, 16)}`,
         teamId: ws.teamId,
         slackChannelId: channel.slackChannelId,
@@ -325,7 +343,7 @@ export const makeSlackEventProcessor = (deps: {
     if (!threadDoc || threadDoc.archived) {
       const cleanTs = threadTs.replace(/[^0-9]/g, "").slice(0, 16)
       const sessionId = `conv_slack_${channel.slackChannelId}_${cleanTs}_${randomUUID().slice(0, 6)}`
-      threadDoc = await store.saveThread({
+      threadDoc = yield* store.saveThread({
         threadKey,
         teamId: ws.teamId,
         slackTeamId: ws.slackTeamId,
@@ -344,7 +362,7 @@ export const makeSlackEventProcessor = (deps: {
         updatedMs: now
       })
     } else if (threadDoc.tainted !== tainted || threadDoc.model !== parsed.model) {
-      threadDoc = await store.saveThread({
+      threadDoc = yield* store.saveThread({
         ...threadDoc,
         tainted,
         model: parsed.model,
@@ -354,7 +372,7 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     if (surface === "assistant") {
-      await slackApi.setAssistantThreadStatus(botToken, {
+      yield* slackFx.setAssistantThreadStatus(botToken, {
         channelId: channel.slackChannelId,
         threadTs,
         status: "is working on your request…"
@@ -374,21 +392,21 @@ export const makeSlackEventProcessor = (deps: {
       threadTs
     })
 
-    const posted = await slackApi.postMessage(botToken, {
+    const posted = yield* slackFx.postMessage(botToken, {
       channel: channel.slackChannelId,
       threadTs,
       text: initialCard.text,
       blocks: initialCard.blocks
     })
 
-    threadDoc = await store.saveThread({
+    threadDoc = yield* store.saveThread({
       ...threadDoc,
       statusMessageTs: posted.ts,
       updatedMs: Date.now()
     })
 
     const activityId = `slka_${randomUUID().slice(0, 16)}`
-    await store.recordActivity({
+    yield* store.recordActivity({
       activityId,
       teamId: ws.teamId,
       slackChannelId: channel.slackChannelId,
@@ -426,7 +444,7 @@ export const makeSlackEventProcessor = (deps: {
         ? matchedMember.accountId
         : ws.updatedByAccountId
 
-    const outcome = await turnBridge.runOrSteerTurn({
+    const outcome = yield* turnBridge.runOrSteerTurn({
       botToken,
       ownerAccountId,
       projectId: channel.projectId,
@@ -445,7 +463,7 @@ export const makeSlackEventProcessor = (deps: {
     })
 
     if (surface === "assistant") {
-      await slackApi.setAssistantThreadStatus(botToken, {
+      yield* slackFx.setAssistantThreadStatus(botToken, {
         channelId: channel.slackChannelId,
         threadTs,
         status: ""
@@ -465,25 +483,21 @@ export const makeSlackEventProcessor = (deps: {
       let alert95 = channel.alert95SentMonth
       if (chAlert === 95 && alert95 !== curMonth) {
         alert95 = curMonth
-        await slackApi
-          .postMessage(botToken, {
-            channel: channel.slackChannelId,
-            threadTs,
-            text: `#${channel.slackChannelName} has used ${formatUsdFromMicros(nextChSpent)} of its ${formatUsdFromMicros(channel.monthlyBudgetUsdMicros)} monthly limit.`
-          })
-          .catch(() => undefined)
+        yield* slackFxIgnore.postMessage(botToken, {
+          channel: channel.slackChannelId,
+          threadTs,
+          text: `#${channel.slackChannelName} has used ${formatUsdFromMicros(nextChSpent)} of its ${formatUsdFromMicros(channel.monthlyBudgetUsdMicros)} monthly limit.`
+        })
       } else if (chAlert === 75 && alert75 !== curMonth) {
         alert75 = curMonth
-        await slackApi
-          .postMessage(botToken, {
+        yield* slackFxIgnore.postMessage(botToken, {
             channel: channel.slackChannelId,
             threadTs,
             text: `#${channel.slackChannelName} has used ${formatUsdFromMicros(nextChSpent)} of its ${formatUsdFromMicros(channel.monthlyBudgetUsdMicros)} monthly limit.`
           })
-          .catch(() => undefined)
       }
 
-      await store.saveChannel({
+      yield* store.saveChannel({
         ...channel,
         spentMonthUsdMicros: nextChSpent,
         spentMonthKey: curMonth,
@@ -492,21 +506,21 @@ export const makeSlackEventProcessor = (deps: {
         ...(alert95 ? { alert95SentMonth: alert95 } : {}),
         updatedMs: Date.now()
       })
-      await store.saveWorkspace({
+      yield* store.saveWorkspace({
         ...ws,
         teamSpentMonthUsdMicros: nextTeamSpent,
         spentMonthKey: curMonth,
         updatedMs: Date.now()
       })
     } else if (channel.unmentionedCount !== 0) {
-      await store.saveChannel({
+      yield* store.saveChannel({
         ...channel,
         unmentionedCount: 0,
         updatedMs: Date.now()
       })
     }
 
-    await store.recordActivity({
+    yield* store.recordActivity({
       activityId,
       teamId: ws.teamId,
       slackChannelId: channel.slackChannelId,
@@ -525,12 +539,12 @@ export const makeSlackEventProcessor = (deps: {
       createdMs: now,
       updatedMs: Date.now()
     })
-  }
+  })
 
-  const processEventsPayload = async (
+  const processEventsPayload = Effect.fn("SlackEventProcessor.processEventsPayload")(function*(
     ws: StoredWorkspaceDoc,
     payload: Record<string, unknown>
-  ): Promise<void> => {
+  ) {
     const botToken = store.decryptToken(ws, ws.botTokenEnc)
     if (!botToken) return
 
@@ -555,7 +569,7 @@ export const makeSlackEventProcessor = (deps: {
           deps.watchesAndAutomations
             ?.listAutomations(ws.teamId)
             .filter((a) => a.status === "active").length ?? 0
-        await slackApi.publishAppHomeView(botToken, {
+        yield* slackFx.publishAppHomeView(botToken, {
           userId: homeUser,
           view: renderSlackAppHomeView({
             teamName: ws.slackTeamName,
@@ -574,9 +588,9 @@ export const makeSlackEventProcessor = (deps: {
       const threadTs = String(ev["thread_ts"] ?? "")
       if (channelId && threadTs) {
         const threadKey = `${ws.slackTeamId}:${channelId}:${threadTs}`
-        const tDoc = await store.loadThread(threadKey)
+        const tDoc = yield* store.loadThread(threadKey)
         if (tDoc) {
-          await turnBridge.stopSession({
+          yield* turnBridge.stopSession({
             ownerAccountId: ws.updatedByAccountId,
             sessionId: tDoc.sessionId
           })
@@ -592,7 +606,7 @@ export const makeSlackEventProcessor = (deps: {
         const chObj = (ev["channel"] ?? {}) as Record<string, unknown>
         const newChannelId = String(chObj["id"] ?? "")
         if (newChannelId) {
-          await slackApi.joinPublicChannel(botToken, newChannelId)
+          yield* slackFx.joinPublicChannel(botToken, newChannelId)
         }
       }
       return
@@ -603,7 +617,7 @@ export const makeSlackEventProcessor = (deps: {
       const messageTs = String(ev["message_ts"] ?? ev["ts"] ?? "")
       const links = Array.isArray(ev["links"]) ? (ev["links"] as Array<Record<string, unknown>>) : []
       if (channelId && messageTs && links.length > 0) {
-        const ch = await store.ensureOrLoadChannelBinding(ws, botToken, channelId)
+        const ch = yield* store.ensureOrLoadChannelBinding(ws, botToken, channelId)
         const unfurls: Record<string, unknown> = {}
         for (const l of links) {
           const urlStr = String(l["url"] ?? "")
@@ -621,7 +635,7 @@ export const makeSlackEventProcessor = (deps: {
           }
         }
         if (Object.keys(unfurls).length > 0) {
-          await slackApi.unfurlSharedLinks(botToken, {
+          yield* slackFx.unfurlSharedLinks(botToken, {
             channel: channelId,
             ts: messageTs,
             unfurls
@@ -661,14 +675,12 @@ export const makeSlackEventProcessor = (deps: {
       const joinedUser = String(ev["user"] ?? "")
       const channelId = String(ev["channel"] ?? "")
       if (joinedUser === ws.botUserId && channelId) {
-        const ch = await store.ensureOrLoadChannelBinding(ws, botToken, channelId)
-        await store.saveChannel({ ...ch, botJoined: true, updatedMs: Date.now() })
-        await slackApi
-          .postMessage(botToken, {
+        const ch = yield* store.ensureOrLoadChannelBinding(ws, botToken, channelId)
+        yield* store.saveChannel({ ...ch, botJoined: true, updatedMs: Date.now() })
+        yield* slackFxIgnore.postMessage(botToken, {
             channel: channelId,
             text: `Tag \`@${ch.agentPersonaName}\` with a task to start.`
           })
-          .catch(() => undefined)
       }
       return
     }
@@ -684,7 +696,7 @@ export const makeSlackEventProcessor = (deps: {
         if (viewedChannel) {
           assistantContextByThread.set(`${channelId}:${threadTs}`, viewedChannel)
         }
-        await slackApi.setAssistantSuggestedPrompts(botToken, {
+        yield* slackFx.setAssistantSuggestedPrompts(botToken, {
           channelId,
           threadTs,
           title: "How can OpenAgents help?",
@@ -728,7 +740,7 @@ export const makeSlackEventProcessor = (deps: {
     const channelType = typeof ev["channel_type"] === "string" ? ev["channel_type"] : ""
     const hintVis: SlackChannelVisibility | undefined =
       channelType === "im" ? "dm" : channelType === "group" ? "private" : undefined
-    const channel = await store.ensureOrLoadChannelBinding(ws, botToken, channelId, hintVis)
+    const channel = yield* store.ensureOrLoadChannelBinding(ws, botToken, channelId, hintVis)
 
     const isExplicitMention =
       evType === "app_mention" || rawText.includes(`<@${ws.botUserId}>`)
@@ -742,7 +754,7 @@ export const makeSlackEventProcessor = (deps: {
       const isAssistantSplit = Boolean(
         parentThreadTs && assistantContextByThread.has(`${channelId}:${parentThreadTs}`)
       )
-      await dispatchSlackTurnAsync({
+      yield* dispatchSlackTurnAsync({
         ws,
         botToken,
         channel,
@@ -755,7 +767,7 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     if (isExplicitMention) {
-      await dispatchSlackTurnAsync({
+      yield* dispatchSlackTurnAsync({
         ws,
         botToken,
         channel,
@@ -768,11 +780,11 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     if (parentThreadTs) {
-      const existingThread = await store.loadThread(
+      const existingThread = yield* store.loadThread(
         `${ws.slackTeamId}:${channelId}:${parentThreadTs}`
       )
       if (existingThread && !existingThread.archived) {
-        await dispatchSlackTurnAsync({
+        yield* dispatchSlackTurnAsync({
           ws,
           botToken,
           channel,
@@ -793,14 +805,14 @@ export const makeSlackEventProcessor = (deps: {
       isThreadReply: false
     })
 
-    await store.saveChannel({
+    yield* store.saveChannel({
       ...channel,
       unmentionedCount: channel.unmentionedCount + 1,
       updatedMs: Date.now()
     })
 
     if (ambientDecision.kind === "answer_concise") {
-      await dispatchSlackTurnAsync({
+      yield* dispatchSlackTurnAsync({
         ws,
         botToken,
         channel,
@@ -810,12 +822,12 @@ export const makeSlackEventProcessor = (deps: {
         surface: "ambient"
       })
     }
-  }
+  })
 
-  const processInteractivePayload = async (
+  const processInteractivePayload = Effect.fn("SlackEventProcessor.processInteractivePayload")(function*(
     ws: StoredWorkspaceDoc,
     payload: Record<string, unknown>
-  ): Promise<void> => {
+  ) {
     const botToken = store.decryptToken(ws, ws.botTokenEnc)
     if (!botToken) return
 
@@ -834,14 +846,14 @@ export const makeSlackEventProcessor = (deps: {
         return
       }
       if (!meta.sessionId || !meta.channelId || !meta.threadTs) return
-      await turnBridge.stopSession({
+      yield* turnBridge.stopSession({
         ownerAccountId: ws.updatedByAccountId,
         sessionId: meta.sessionId
       })
       const msgObj = (payload["message"] ?? {}) as Record<string, unknown>
       const msgTs = String(msgObj["ts"] ?? "")
       if (msgTs) {
-        const ch = await store.ensureOrLoadChannelBinding(ws, botToken, meta.channelId)
+        const ch = yield* store.ensureOrLoadChannelBinding(ws, botToken, meta.channelId)
         const stoppedCard = renderSlackThreadStatusBlocks({
           personaName: ch.agentPersonaName,
           status: "stopped",
@@ -854,7 +866,7 @@ export const makeSlackEventProcessor = (deps: {
           channelId: meta.channelId,
           threadTs: meta.threadTs
         })
-        await slackApi.updateMessage(botToken, {
+        yield* slackFx.updateMessage(botToken, {
           channel: meta.channelId,
           ts: msgTs,
           text: stoppedCard.text,
@@ -873,11 +885,11 @@ export const makeSlackEventProcessor = (deps: {
       }
       if (!meta.channelId || !meta.threadTs) return
       const threadKey = `${ws.slackTeamId}:${meta.channelId}:${meta.threadTs}`
-      const existing = await store.loadThread(threadKey)
+      const existing = yield* store.loadThread(threadKey)
       if (existing) {
-        await store.saveThread({ ...existing, archived: true, updatedMs: Date.now() })
+        yield* store.saveThread({ ...existing, archived: true, updatedMs: Date.now() })
       }
-      await slackApi.postMessage(botToken, {
+      yield* slackFx.postMessage(botToken, {
         channel: meta.channelId,
         threadTs: meta.threadTs,
         text: `*${actorLabel}* reset this thread.`
@@ -897,14 +909,13 @@ export const makeSlackEventProcessor = (deps: {
       const chName = meta.channelName ?? chId
       const curCap = Number(meta.capMicros ?? ws.defaultChannelBudgetUsdMicros)
       const proposedCap = curCap * 2
-      const channels = await store.listTeamChannels(ws.teamId)
+      const channels = yield* store.listTeamChannels(ws.teamId)
       const projectId =
         channels.find((c) => c.slackChannelId === chId)?.projectId ??
         channels[0]?.projectId ??
         ""
       if (projectId) {
-        // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: async Interaction creation from Slack button
-        await Effect.runPromise(
+        yield* (
           interactionService
             .createInteraction(ws.updatedByAccountId, projectId, {
               kind: "approval",
@@ -929,7 +940,7 @@ export const makeSlackEventProcessor = (deps: {
         )
       }
       if (chId) {
-        await slackApi.postMessage(botToken, {
+        yield* slackFx.postMessage(botToken, {
           channel: chId,
           text: "We asked your team owners to raise the limit."
         })
@@ -945,20 +956,24 @@ export const makeSlackEventProcessor = (deps: {
       } catch {
         return
       }
-      if (!meta.checkpointId) return
+      const reviewer = deps.actionReviewer
+      const checkpointId = meta.checkpointId
+      if (!reviewer || !checkpointId) return
       const responderSlackId = String(userObj["id"] ?? "")
-      const resolved = await deps.actionReviewer.resolveCheckpoint({
-        checkpointId: meta.checkpointId,
-        responderSlackUserId: responderSlackId,
-        approve: actionId === "oa_slack_action_approve"
-      })
+      const resolved = yield* Effect.promise(() =>
+        reviewer.resolveCheckpoint({
+          checkpointId,
+          responderSlackUserId: responderSlackId,
+          approve: actionId === "oa_slack_action_approve"
+        })
+      )
       const chObj = (payload["channel"] ?? {}) as Record<string, unknown>
       const chId = String(chObj["id"] ?? "")
       const msgObj = (payload["message"] ?? {}) as Record<string, unknown>
       const msgTs = String(msgObj["ts"] ?? "")
       if (!resolved.ok) {
         if (chId && responderSlackId) {
-          await slackApi.postEphemeral(botToken, {
+          yield* slackFx.postEphemeral(botToken, {
             channel: chId,
             user: responderSlackId,
             text: resolved.error ?? "Unable to resolve action review."
@@ -967,7 +982,7 @@ export const makeSlackEventProcessor = (deps: {
         return
       }
       if (chId && msgTs && resolved.checkpoint) {
-        await slackApi.updateMessage(botToken, {
+        yield* slackFx.updateMessage(botToken, {
           channel: chId,
           ts: msgTs,
           text: `<@${responderSlackId}> ${resolved.checkpoint.status} \`${resolved.checkpoint.toolName}\`.`
@@ -986,7 +1001,7 @@ export const makeSlackEventProcessor = (deps: {
       }
       if (responderSlackId && meta.pluginName && deps.credentialProxy) {
         deps.credentialProxy.unlinkActorOAuthToken(ws.teamId, responderSlackId, meta.pluginName)
-        await slackApi.publishAppHomeView(botToken, {
+        yield* slackFx.publishAppHomeView(botToken, {
           userId: responderSlackId,
           view: renderSlackAppHomeView({
             teamName: ws.slackTeamName,
@@ -1013,9 +1028,9 @@ export const makeSlackEventProcessor = (deps: {
       const msgObj = (payload["message"] ?? {}) as Record<string, unknown>
       const threadTs = String(msgObj["thread_ts"] ?? msgObj["ts"] ?? "")
       if (meta.sessionId && chId && threadTs) {
-        const ch = await store.ensureOrLoadChannelBinding(ws, botToken, chId)
+        const ch = yield* store.ensureOrLoadChannelBinding(ws, botToken, chId)
         const now = Date.now()
-        await store.saveThread({
+        yield* store.saveThread({
           threadKey: `${ws.slackTeamId}:${chId}:${threadTs}`,
           teamId: ws.teamId,
           slackTeamId: ws.slackTeamId,
@@ -1033,7 +1048,7 @@ export const makeSlackEventProcessor = (deps: {
           createdMs: now,
           updatedMs: now
         })
-        await slackApi.postMessage(botToken, {
+        yield* slackFx.postMessage(botToken, {
           channel: chId,
           threadTs,
           text: `*${actorLabel}* continued the session in this thread.`
@@ -1046,8 +1061,7 @@ export const makeSlackEventProcessor = (deps: {
       try {
         const parsedVal = JSON.parse(rawVal) as Record<string, unknown>
         if (typeof parsedVal["replyToken"] === "string") {
-          // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: async Interaction webhook correlation
-          await Effect.runPromise(
+          yield* (
             interactionService
               .ingestExternalReply({
                 replyToken: parsedVal["replyToken"],
@@ -1064,19 +1078,19 @@ export const makeSlackEventProcessor = (deps: {
         // ignore non-interaction JSON button payloads
       }
     }
-  }
+  })
 
-  const processSlashCommand = async (
+  const processSlashCommand = Effect.fn("SlackEventProcessor.processSlashCommand")(function*(
     ws: StoredWorkspaceDoc,
     params: URLSearchParams
-  ): Promise<Record<string, unknown>> => {
+  ) {
     const botToken = store.decryptToken(ws, ws.botTokenEnc)
     const channelId = (params.get("channel_id") ?? "").trim()
     const rawArg = (params.get("text") ?? "").trim()
     const sub = rawArg.split(/\s+/)[0]?.toLowerCase() ?? "help"
 
     if (sub === "access" && botToken && channelId) {
-      const ch = await store.ensureOrLoadChannelBinding(ws, botToken, channelId)
+      const ch = yield* store.ensureOrLoadChannelBinding(ws, botToken, channelId)
       const month = currentUtcMonthKey()
       const card = renderSlackAccessReportBlocks({
         channelName: ch.slackChannelName,
@@ -1100,7 +1114,7 @@ export const makeSlackEventProcessor = (deps: {
 
     if (sub === "status") {
       const sock = getSocketStatus(ws.teamId)
-      const sidecar = await probeAgentQSidecarStatus(fetchFn)
+      const sidecar = yield* Effect.promise(() => probeAgentQSidecarStatus(fetchFn))
       const month = currentUtcMonthKey()
       const spent = ws.spentMonthKey === month ? ws.teamSpentMonthUsdMicros : 0
       return {
@@ -1114,7 +1128,7 @@ export const makeSlackEventProcessor = (deps: {
     }
 
     if (sub === "memory" && botToken && channelId) {
-      const ch = await store.ensureOrLoadChannelBinding(ws, botToken, channelId)
+      const ch = yield* store.ensureOrLoadChannelBinding(ws, botToken, channelId)
       const note = rawArg.slice("memory".length).trim()
       if (!ch.projectId) {
         return {
@@ -1123,8 +1137,7 @@ export const makeSlackEventProcessor = (deps: {
         }
       }
       if (note.length > 0) {
-        // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: slash command project memory update
-        const bundle = await Effect.runPromise(
+        const bundle = yield* (
           workspaceStore
             .getWorkspace(ws.updatedByAccountId, ch.projectId)
             .pipe(Effect.orElseSucceed(() => null))
@@ -1133,8 +1146,7 @@ export const makeSlackEventProcessor = (deps: {
         const updated = prev
           ? `${prev}\n- [Slack #${ch.slackChannelName}] ${note}`
           : `- [Slack #${ch.slackChannelName}] ${note}`
-        // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: slash command project memory write
-        await Effect.runPromise(
+        yield* (
           teamStore
             .patchProject(ws.updatedByAccountId, ch.projectId, { memoryDoc: updated })
             .pipe(Effect.ignore)
@@ -1144,8 +1156,7 @@ export const makeSlackEventProcessor = (deps: {
           text: `Note saved.\n> ${note}`
         }
       }
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: slash command project memory read
-      const bundle = await Effect.runPromise(
+      const bundle = yield* (
         workspaceStore
           .getWorkspace(ws.updatedByAccountId, ch.projectId)
           .pipe(Effect.orElseSucceed(() => null))
@@ -1168,7 +1179,7 @@ export const makeSlackEventProcessor = (deps: {
         "• `!restart` (in thread) — Reset the current thread session while preserving channel memory"
       ].join("\n")
     }
-  }
+  })
 
   return {
     processEventsPayload,

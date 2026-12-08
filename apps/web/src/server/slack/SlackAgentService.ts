@@ -216,11 +216,24 @@ export const makeSlackAgentServiceImpl = (deps: {
   })
 
   const inFlightTasks = new Set<Promise<void>>()
-  const trackBg = (p: Promise<void>): void => {
-    const tracked = p.catch(() => undefined).finally(() => {
-      inFlightTasks.delete(tracked)
+  const trackBgEffect = (eff: Effect.Effect<void, unknown>): Promise<void> => {
+    let resolveDone!: () => void
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve
     })
-    inFlightTasks.add(tracked)
+    inFlightTasks.add(done)
+    Effect.runFork(
+      eff.pipe(
+        Effect.ignore,
+        Effect.ensuring(
+          Effect.sync(() => {
+            inFlightTasks.delete(done)
+            resolveDone()
+          })
+        )
+      )
+    )
+    return done
   }
 
   const actionReviewer = makeSlackActionReviewer()
@@ -272,25 +285,30 @@ export const makeSlackAgentServiceImpl = (deps: {
     autoReconnect: options?.autoReconnectSocket ?? true,
     handlers: {
       onEventsApi: async (teamId, payload) => {
-        const task = (async () => {
-          const ws = await store.loadWorkspaceByTeam(teamId)
-          if (ws) await processor.processEventsPayload(ws, payload)
-        })()
-        trackBg(task)
-        await task
+        await trackBgEffect(
+          Effect.gen(function*() {
+            const ws = yield* store.loadWorkspaceByTeam(teamId)
+            if (ws) yield* processor.processEventsPayload(ws, payload)
+          })
+        )
       },
       onInteractive: async (teamId, payload) => {
-        const task = (async () => {
-          const ws = await store.loadWorkspaceByTeam(teamId)
-          if (ws) await processor.processInteractivePayload(ws, payload)
-        })()
-        trackBg(task)
-        await task
+        await trackBgEffect(
+          Effect.gen(function*() {
+            const ws = yield* store.loadWorkspaceByTeam(teamId)
+            if (ws) yield* processor.processInteractivePayload(ws, payload)
+          })
+        )
       },
       onSlashCommand: async (teamId, params) => {
-        const ws = await store.loadWorkspaceByTeam(teamId)
-        if (!ws) return null
-        return processor.processSlashCommand(ws, params)
+        // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: external Slack Socket Mode WebSocket handler boundary
+        return await Effect.runPromise(
+          Effect.gen(function*() {
+            const ws = yield* store.loadWorkspaceByTeam(teamId)
+            if (!ws) return null
+            return yield* processor.processSlashCommand(ws, params)
+          })
+        )
       }
     }
   })
@@ -344,17 +362,20 @@ export const makeSlackAgentServiceImpl = (deps: {
       })
     )
 
-  const buildOverviewAsync = async (
+  const buildOverviewEffect = Effect.fn("SlackAgentService.buildOverview")(function*(
     teamId: string,
     requestOrigin?: string | undefined
-  ): Promise<TeamSlackOverviewResponse> => {
+  ) {
     const origin = resolveCleanOrigin(requestOrigin, options?.publicOrigin)
-    const ws = await store.loadWorkspaceByTeam(teamId)
-    const [channels, recentActivity, agentQSidecar] = await Promise.all([
-      store.listTeamChannels(teamId),
-      store.listActivities(teamId, 40),
-      probeAgentQSidecarStatus(fetchFn)
-    ])
+    const ws = yield* store.loadWorkspaceByTeam(teamId)
+    const [channels, recentActivity, agentQSidecar] = yield* Effect.all(
+      [
+        store.listTeamChannels(teamId),
+        store.listActivities(teamId, 40),
+        Effect.promise(() => probeAgentQSidecarStatus(fetchFn))
+      ],
+      { concurrency: "unbounded" }
+    )
     return {
       teamId,
       publicOrigin: origin,
@@ -367,23 +388,21 @@ export const makeSlackAgentServiceImpl = (deps: {
       channels: channels.map(toPublicChannel),
       recentActivity: [...recentActivity],
       agentQSidecar
-    }
-  }
+    } satisfies TeamSlackOverviewResponse
+  })
 
   const mapCaught = (err: unknown): SlackAgentServiceError =>
     err instanceof SlackAgentServiceError
       ? err
       : new SlackAgentServiceError(err instanceof Error ? err.message : String(err), 400)
 
+  const runBoundaryPromise = <A>(fn: () => Promise<A>): Effect.Effect<A, SlackAgentServiceError> =>
+    Effect.tryPromise({ try: fn, catch: mapCaught })
+
   return {
     getTeamOverview: (accountId, teamId, requestOrigin) =>
       ensureTeamAccess(accountId, teamId, false).pipe(
-        Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: () => buildOverviewAsync(teamId, requestOrigin),
-            catch: mapCaught
-          })
-        )
+        Effect.flatMap(() => buildOverviewEffect(teamId, requestOrigin))
       ),
 
     getAppManifest: (accountId, teamId, requestOrigin) =>
@@ -401,110 +420,109 @@ export const makeSlackAgentServiceImpl = (deps: {
     connectWorkspace: (accountId, teamId, req, requestOrigin) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: async () => {
-              const existing = await store.loadWorkspaceByTeam(teamId)
-              const rawBotToken =
-                req.botToken?.trim() ||
-                (existing ? (store.decryptToken(existing, existing.botTokenEnc) ?? "") : "") ||
-                (process.env["OA_SLACK_BOT_TOKEN"] ?? process.env["SLACK_BOT_TOKEN"] ?? "").trim()
+          Effect.gen(function*() {
+            const existing = yield* store.loadWorkspaceByTeam(teamId)
+            const rawBotToken =
+              req.botToken?.trim() ||
+              (existing ? (store.decryptToken(existing, existing.botTokenEnc) ?? "") : "") ||
+              (process.env["OA_SLACK_BOT_TOKEN"] ?? process.env["SLACK_BOT_TOKEN"] ?? "").trim()
 
-              if (!rawBotToken) {
-                throw new SlackAgentServiceError(
+            if (!rawBotToken) {
+              return yield* Effect.fail(
+                new SlackAgentServiceError(
                   "Provide a Slack Bot User OAuth Token (xoxb-...) to pair this workspace.",
                   400
                 )
-              }
+              )
+            }
 
-              const identity = await slackApi.authTest(rawBotToken)
-              const now = Date.now()
-              const connectionId =
-                existing?.connectionId ?? `slkw_${randomUUID().replace(/-/g, "").slice(0, 20)}`
+            const identity = yield* runBoundaryPromise(() => slackApi.authTest(rawBotToken))
+            const now = Date.now()
+            const connectionId =
+              existing?.connectionId ?? `slkw_${randomUUID().replace(/-/g, "").slice(0, 20)}`
 
-              const rawAppToken =
-                req.appToken !== undefined
-                  ? req.appToken.trim()
-                  : (existing ? (store.decryptToken(existing, existing.appTokenEnc) ?? "") : "") ||
-                    (process.env["OA_SLACK_APP_TOKEN"] ?? process.env["SLACK_APP_TOKEN"] ?? "").trim()
+            const rawAppToken =
+              req.appToken !== undefined
+                ? req.appToken.trim()
+                : (existing ? (store.decryptToken(existing, existing.appTokenEnc) ?? "") : "") ||
+                  (process.env["OA_SLACK_APP_TOKEN"] ?? process.env["SLACK_APP_TOKEN"] ?? "").trim()
 
-              const rawSigningSecret =
-                req.signingSecret !== undefined
-                  ? req.signingSecret.trim()
-                  : (existing
-                      ? (store.decryptToken(existing, existing.signingSecretEnc) ?? "")
-                      : "") ||
-                    (
-                      process.env["OA_SLACK_SIGNING_SECRET"] ??
-                      process.env["SLACK_SIGNING_SECRET"] ??
-                      ""
-                    ).trim()
+            const rawSigningSecret =
+              req.signingSecret !== undefined
+                ? req.signingSecret.trim()
+                : (existing
+                    ? (store.decryptToken(existing, existing.signingSecretEnc) ?? "")
+                    : "") ||
+                  (
+                    process.env["OA_SLACK_SIGNING_SECRET"] ??
+                    process.env["SLACK_SIGNING_SECRET"] ??
+                    ""
+                  ).trim()
 
-              const botTokenEnc = store.encryptToken(teamId, connectionId, rawBotToken)
-              const appTokenEnc = store.encryptToken(teamId, connectionId, rawAppToken)
-              const signingSecretEnc = store.encryptToken(teamId, connectionId, rawSigningSecret)
+            const botTokenEnc = store.encryptToken(teamId, connectionId, rawBotToken)
+            const appTokenEnc = store.encryptToken(teamId, connectionId, rawAppToken)
+            const signingSecretEnc = store.encryptToken(teamId, connectionId, rawSigningSecret)
 
-              const sidecar = await probeAgentQSidecarStatus(fetchFn)
-              const defaultTarget: SlackExecutionTarget =
-                req.defaultExecutionTarget ??
-                existing?.defaultExecutionTarget ??
-                (sidecar.available ? "self_hosted_agent_q" : "cloud")
-              const defaultModel =
-                req.defaultModel?.trim() ||
-                existing?.defaultModel ||
-                (defaultTarget === "self_hosted_agent_q"
-                  ? "agent-q/agent-q"
-                  : "google/gemini-4-neon")
-              const transportMode: SlackTransportMode =
-                req.transportMode ??
-                existing?.transportMode ??
-                (rawAppToken ? "socket_and_http" : "http_only")
+            const sidecar = yield* Effect.promise(() => probeAgentQSidecarStatus(fetchFn))
+            const defaultTarget: SlackExecutionTarget =
+              req.defaultExecutionTarget ??
+              existing?.defaultExecutionTarget ??
+              (sidecar.available ? "self_hosted_agent_q" : "cloud")
+            const defaultModel =
+              req.defaultModel?.trim() ||
+              existing?.defaultModel ||
+              (defaultTarget === "self_hosted_agent_q"
+                ? "agent-q/agent-q"
+                : "google/gemini-4-neon")
+            const transportMode: SlackTransportMode =
+              req.transportMode ??
+              existing?.transportMode ??
+              (rawAppToken ? "socket_and_http" : "http_only")
 
-              const saved = await store.saveWorkspace({
-                connectionId,
-                teamId,
-                slackTeamId: identity.slackTeamId,
-                slackTeamName: identity.slackTeamName,
-                botUserId: identity.botUserId,
-                botUserName: identity.botUserName,
-                ...(identity.botAppId ? { botAppId: identity.botAppId } : {}),
-                transportMode,
-                ...(botTokenEnc ? { botTokenEnc } : {}),
-                ...(appTokenEnc ? { appTokenEnc } : {}),
-                ...(signingSecretEnc ? { signingSecretEnc } : {}),
-                keyVersion: store.keyRing.activeVersion,
-                dmPolicy: req.dmPolicy ?? existing?.dmPolicy ?? "enabled",
-                defaultExecutionTarget: defaultTarget,
-                defaultModel,
-                ...(req.defaultEnvironmentId !== undefined
-                  ? req.defaultEnvironmentId.trim()
-                    ? { defaultEnvironmentId: req.defaultEnvironmentId.trim() }
-                    : {}
-                  : existing?.defaultEnvironmentId
-                    ? { defaultEnvironmentId: existing.defaultEnvironmentId }
-                    : {}),
-                teamMonthlyBudgetUsdMicros:
-                  req.teamMonthlyBudgetUsdMicros ??
-                  existing?.teamMonthlyBudgetUsdMicros ??
-                  DEFAULT_TEAM_MONTHLY_BUDGET_USD_MICROS,
-                teamSpentMonthUsdMicros: existing?.teamSpentMonthUsdMicros ?? 0,
-                spentMonthKey: existing?.spentMonthKey ?? currentUtcMonthKey(now),
-                defaultChannelBudgetUsdMicros:
-                  req.defaultChannelBudgetUsdMicros ??
-                  existing?.defaultChannelBudgetUsdMicros ??
-                  DEFAULT_CHANNEL_MONTHLY_BUDGET_USD_MICROS,
-                updatedByAccountId: accountId,
-                createdMs: existing?.createdMs ?? now,
-                updatedMs: now
-              })
+            const saved = yield* store.saveWorkspace({
+              connectionId,
+              teamId,
+              slackTeamId: identity.slackTeamId,
+              slackTeamName: identity.slackTeamName,
+              botUserId: identity.botUserId,
+              botUserName: identity.botUserName,
+              ...(identity.botAppId ? { botAppId: identity.botAppId } : {}),
+              transportMode,
+              ...(botTokenEnc ? { botTokenEnc } : {}),
+              ...(appTokenEnc ? { appTokenEnc } : {}),
+              ...(signingSecretEnc ? { signingSecretEnc } : {}),
+              keyVersion: store.keyRing.activeVersion,
+              dmPolicy: req.dmPolicy ?? existing?.dmPolicy ?? "enabled",
+              defaultExecutionTarget: defaultTarget,
+              defaultModel,
+              ...(req.defaultEnvironmentId !== undefined
+                ? req.defaultEnvironmentId.trim()
+                  ? { defaultEnvironmentId: req.defaultEnvironmentId.trim() }
+                  : {}
+                : existing?.defaultEnvironmentId
+                  ? { defaultEnvironmentId: existing.defaultEnvironmentId }
+                  : {}),
+              teamMonthlyBudgetUsdMicros:
+                req.teamMonthlyBudgetUsdMicros ??
+                existing?.teamMonthlyBudgetUsdMicros ??
+                DEFAULT_TEAM_MONTHLY_BUDGET_USD_MICROS,
+              teamSpentMonthUsdMicros: existing?.teamSpentMonthUsdMicros ?? 0,
+              spentMonthKey: existing?.spentMonthKey ?? currentUtcMonthKey(now),
+              defaultChannelBudgetUsdMicros:
+                req.defaultChannelBudgetUsdMicros ??
+                existing?.defaultChannelBudgetUsdMicros ??
+                DEFAULT_CHANNEL_MONTHLY_BUDGET_USD_MICROS,
+              updatedByAccountId: accountId,
+              createdMs: existing?.createdMs ?? now,
+              updatedMs: now
+            })
 
-              if (rawAppToken && transportMode !== "http_only" && req.startSocketMode !== false) {
-                await socketManager.startForTeam(saved.teamId, rawAppToken)
-              } else if (transportMode === "http_only") {
-                socketManager.stopForTeam(saved.teamId)
-              }
-              return buildOverviewAsync(teamId, requestOrigin)
-            },
-            catch: mapCaught
+            if (rawAppToken && transportMode !== "http_only" && req.startSocketMode !== false) {
+              yield* runBoundaryPromise(() => socketManager.startForTeam(saved.teamId, rawAppToken))
+            } else if (transportMode === "http_only") {
+              socketManager.stopForTeam(saved.teamId)
+            }
+            return yield* buildOverviewEffect(teamId, requestOrigin)
           })
         )
       ),
@@ -512,25 +530,28 @@ export const makeSlackAgentServiceImpl = (deps: {
     controlSocketMode: (accountId, teamId, req, requestOrigin) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: async () => {
-              const ws = await store.loadWorkspaceByTeam(teamId)
-              if (!ws) throw new SlackAgentServiceError("Connect a Slack workspace first", 404)
-              if (req.action === "stop") {
-                socketManager.stopForTeam(teamId)
-              } else {
-                const appToken = store.decryptToken(ws, ws.appTokenEnc)
-                if (!appToken) {
-                  throw new SlackAgentServiceError(
+          Effect.gen(function*() {
+            const ws = yield* store.loadWorkspaceByTeam(teamId)
+            if (!ws) {
+              return yield* Effect.fail(
+                new SlackAgentServiceError("Connect a Slack workspace first", 404)
+              )
+            }
+            if (req.action === "stop") {
+              socketManager.stopForTeam(teamId)
+            } else {
+              const appToken = store.decryptToken(ws, ws.appTokenEnc)
+              if (!appToken) {
+                return yield* Effect.fail(
+                  new SlackAgentServiceError(
                     "Save a Slack App-Level Token (xapp-...) to enable Socket Mode",
                     400
                   )
-                }
-                await socketManager.startForTeam(teamId, appToken)
+                )
               }
-              return buildOverviewAsync(teamId, requestOrigin)
-            },
-            catch: mapCaught
+              yield* runBoundaryPromise(() => socketManager.startForTeam(teamId, appToken))
+            }
+            return yield* buildOverviewEffect(teamId, requestOrigin)
           })
         )
       ),
@@ -538,13 +559,10 @@ export const makeSlackAgentServiceImpl = (deps: {
     disconnectWorkspace: (accountId, teamId) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: async () => {
-              socketManager.stopForTeam(teamId)
-              await store.removeWorkspace(teamId)
-              return { disconnected: true }
-            },
-            catch: mapCaught
+          Effect.gen(function*() {
+            socketManager.stopForTeam(teamId)
+            yield* store.removeWorkspace(teamId)
+            return { disconnected: true }
           })
         )
       ),
@@ -552,67 +570,69 @@ export const makeSlackAgentServiceImpl = (deps: {
     syncChannels: (accountId, teamId, requestOrigin) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: async () => {
-              const ws = await store.loadWorkspaceByTeam(teamId)
-              if (!ws) throw new SlackAgentServiceError("Slack workspace is not connected", 404)
-              const botToken = store.decryptToken(ws, ws.botTokenEnc)
-              if (!botToken) throw new SlackAgentServiceError("Missing Slack bot token", 400)
-              const remoteChannels = await slackApi.listConversations(botToken)
-              // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: list projects during channel sync
-              const projects = await Effect.runPromise(
-                teamStore
-                  .listProjects(accountId, { teamId })
-                  .pipe(Effect.orElseSucceed(() => []))
+          Effect.gen(function*() {
+            const ws = yield* store.loadWorkspaceByTeam(teamId)
+            if (!ws) {
+              return yield* Effect.fail(
+                new SlackAgentServiceError("Slack workspace is not connected", 404)
               )
-              const defaultProjectId = projects[0]?.id ?? ""
-              const now = Date.now()
-              for (const rc of remoteChannels) {
-                const existing = await store.loadChannel(ws.slackTeamId, rc.channelId)
-                if (existing) {
-                  await store.saveChannel({
-                    ...existing,
-                    slackChannelName: rc.name,
-                    channelVisibility: rc.visibility,
-                    botJoined: rc.isMember,
-                    updatedMs: now
-                  })
-                } else {
-                  await store.saveChannel({
-                    bindingId: `slkb_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
-                    teamId,
-                    slackTeamId: ws.slackTeamId,
-                    slackChannelId: rc.channelId,
-                    slackChannelName: rc.name,
-                    channelVisibility: rc.visibility,
-                    botJoined: rc.isMember,
-                    projectId: defaultProjectId,
-                    agentPersonaName: ws.botUserName || "OpenAgents",
-                    executionTarget: ws.defaultExecutionTarget,
-                    model: ws.defaultModel,
-                    ...(ws.defaultEnvironmentId
-                      ? { environmentId: ws.defaultEnvironmentId }
-                      : {}),
-                    ambientMode: "active",
-                    ambientWindowMessages: DEFAULT_AMBIENT_WINDOW_MESSAGES,
-                    unmentionedCount: 0,
-                    allowSlackConnectReplies: false,
-                    allowGuestInvocations: false,
-                    allowPersonalConnectors: true,
-                    invocationPolicy: "workspace_members",
-                    monthlyBudgetUsdMicros: ws.defaultChannelBudgetUsdMicros,
-                    spentMonthUsdMicros: 0,
-                    spentMonthKey: currentUtcMonthKey(now),
-                    revision: 1,
-                    updatedByAccountId: accountId,
-                    createdMs: now,
-                    updatedMs: now
-                  })
-                }
+            }
+            const botToken = store.decryptToken(ws, ws.botTokenEnc)
+            if (!botToken) {
+              return yield* Effect.fail(new SlackAgentServiceError("Missing Slack bot token", 400))
+            }
+            const remoteChannels = yield* runBoundaryPromise(() =>
+              slackApi.listConversations(botToken)
+            )
+            const projects = yield* teamStore
+              .listProjects(accountId, { teamId })
+              .pipe(Effect.orElseSucceed(() => []))
+            const defaultProjectId = projects[0]?.id ?? ""
+            const now = Date.now()
+            for (const rc of remoteChannels) {
+              const existing = yield* store.loadChannel(ws.slackTeamId, rc.channelId)
+              if (existing) {
+                yield* store.saveChannel({
+                  ...existing,
+                  slackChannelName: rc.name,
+                  channelVisibility: rc.visibility,
+                  botJoined: rc.isMember,
+                  updatedMs: now
+                })
+              } else {
+                yield* store.saveChannel({
+                  bindingId: `slkb_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
+                  teamId,
+                  slackTeamId: ws.slackTeamId,
+                  slackChannelId: rc.channelId,
+                  slackChannelName: rc.name,
+                  channelVisibility: rc.visibility,
+                  botJoined: rc.isMember,
+                  projectId: defaultProjectId,
+                  agentPersonaName: ws.botUserName || "OpenAgents",
+                  executionTarget: ws.defaultExecutionTarget,
+                  model: ws.defaultModel,
+                  ...(ws.defaultEnvironmentId
+                    ? { environmentId: ws.defaultEnvironmentId }
+                    : {}),
+                  ambientMode: "active",
+                  ambientWindowMessages: DEFAULT_AMBIENT_WINDOW_MESSAGES,
+                  unmentionedCount: 0,
+                  allowSlackConnectReplies: false,
+                  allowGuestInvocations: false,
+                  allowPersonalConnectors: true,
+                  invocationPolicy: "workspace_members",
+                  monthlyBudgetUsdMicros: ws.defaultChannelBudgetUsdMicros,
+                  spentMonthUsdMicros: 0,
+                  spentMonthKey: currentUtcMonthKey(now),
+                  revision: 1,
+                  updatedByAccountId: accountId,
+                  createdMs: now,
+                  updatedMs: now
+                })
               }
-              return buildOverviewAsync(teamId, requestOrigin)
-            },
-            catch: mapCaught
+            }
+            return yield* buildOverviewEffect(teamId, requestOrigin)
           })
         )
       ),
@@ -620,78 +640,81 @@ export const makeSlackAgentServiceImpl = (deps: {
     upsertChannelBinding: (accountId, teamId, slackChannelId, req) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: async () => {
-              const ws = await store.loadWorkspaceByTeam(teamId)
-              if (!ws) throw new SlackAgentServiceError("Slack workspace is not connected", 404)
-              const cleanChId = slackChannelId.trim()
-              if (!cleanChId) throw new SlackAgentServiceError("Channel ID is required", 400)
-              const existing = await store.loadChannel(ws.slackTeamId, cleanChId)
-              const now = Date.now()
-              const saved = await store.saveChannel({
-                bindingId:
-                  existing?.bindingId ?? `slkb_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
-                teamId,
-                slackTeamId: ws.slackTeamId,
-                slackChannelId: cleanChId,
-                slackChannelName:
-                  req.slackChannelName?.trim().replace(/^#/, "") ||
-                  existing?.slackChannelName ||
-                  cleanChId,
-                channelVisibility:
-                  req.channelVisibility ?? existing?.channelVisibility ?? "public",
-                botJoined: req.botJoined ?? existing?.botJoined ?? false,
-                projectId:
-                  req.projectId !== undefined ? req.projectId.trim() : (existing?.projectId ?? ""),
-                agentPersonaName:
-                  req.agentPersonaName?.trim().replace(/^@/, "") ||
-                  existing?.agentPersonaName ||
-                  ws.botUserName ||
-                  "OpenAgents",
-                executionTarget:
-                  req.executionTarget ?? existing?.executionTarget ?? ws.defaultExecutionTarget,
-                model: req.model?.trim() || existing?.model || ws.defaultModel,
-                ...(req.environmentId !== undefined
-                  ? req.environmentId.trim()
-                    ? { environmentId: req.environmentId.trim() }
-                    : {}
-                  : existing?.environmentId
-                    ? { environmentId: existing.environmentId }
-                    : {}),
-                ambientMode: req.ambientMode ?? existing?.ambientMode ?? "active",
-                ambientWindowMessages:
-                  req.ambientWindowMessages ??
-                  existing?.ambientWindowMessages ??
-                  DEFAULT_AMBIENT_WINDOW_MESSAGES,
-                unmentionedCount: existing?.unmentionedCount ?? 0,
-                allowSlackConnectReplies:
-                  req.allowSlackConnectReplies ?? existing?.allowSlackConnectReplies ?? false,
-                allowGuestInvocations:
-                  req.allowGuestInvocations ?? existing?.allowGuestInvocations ?? false,
-                allowPersonalConnectors:
-                  req.allowPersonalConnectors ?? existing?.allowPersonalConnectors ?? true,
-                invocationPolicy:
-                  req.invocationPolicy ?? existing?.invocationPolicy ?? "workspace_members",
-                monthlyBudgetUsdMicros:
-                  req.monthlyBudgetUsdMicros ??
-                  existing?.monthlyBudgetUsdMicros ??
-                  ws.defaultChannelBudgetUsdMicros,
-                spentMonthUsdMicros: existing?.spentMonthUsdMicros ?? 0,
-                spentMonthKey: existing?.spentMonthKey ?? currentUtcMonthKey(now),
-                ...(existing?.alert75SentMonth
-                  ? { alert75SentMonth: existing.alert75SentMonth }
+          Effect.gen(function*() {
+            const ws = yield* store.loadWorkspaceByTeam(teamId)
+            if (!ws) {
+              return yield* Effect.fail(
+                new SlackAgentServiceError("Slack workspace is not connected", 404)
+              )
+            }
+            const cleanChId = slackChannelId.trim()
+            if (!cleanChId) {
+              return yield* Effect.fail(new SlackAgentServiceError("Channel ID is required", 400))
+            }
+            const existing = yield* store.loadChannel(ws.slackTeamId, cleanChId)
+            const now = Date.now()
+            const saved = yield* store.saveChannel({
+              bindingId:
+                existing?.bindingId ?? `slkb_${randomUUID().replace(/-/g, "").slice(0, 20)}`,
+              teamId,
+              slackTeamId: ws.slackTeamId,
+              slackChannelId: cleanChId,
+              slackChannelName:
+                req.slackChannelName?.trim().replace(/^#/, "") ||
+                existing?.slackChannelName ||
+                cleanChId,
+              channelVisibility:
+                req.channelVisibility ?? existing?.channelVisibility ?? "public",
+              botJoined: req.botJoined ?? existing?.botJoined ?? false,
+              projectId:
+                req.projectId !== undefined ? req.projectId.trim() : (existing?.projectId ?? ""),
+              agentPersonaName:
+                req.agentPersonaName?.trim().replace(/^@/, "") ||
+                existing?.agentPersonaName ||
+                ws.botUserName ||
+                "OpenAgents",
+              executionTarget:
+                req.executionTarget ?? existing?.executionTarget ?? ws.defaultExecutionTarget,
+              model: req.model?.trim() || existing?.model || ws.defaultModel,
+              ...(req.environmentId !== undefined
+                ? req.environmentId.trim()
+                  ? { environmentId: req.environmentId.trim() }
+                  : {}
+                : existing?.environmentId
+                  ? { environmentId: existing.environmentId }
                   : {}),
-                ...(existing?.alert95SentMonth
-                  ? { alert95SentMonth: existing.alert95SentMonth }
-                  : {}),
-                revision: (existing?.revision ?? 0) + 1,
-                updatedByAccountId: accountId,
-                createdMs: existing?.createdMs ?? now,
-                updatedMs: now
-              })
-              return toPublicChannel(saved)
-            },
-            catch: mapCaught
+              ambientMode: req.ambientMode ?? existing?.ambientMode ?? "active",
+              ambientWindowMessages:
+                req.ambientWindowMessages ??
+                existing?.ambientWindowMessages ??
+                DEFAULT_AMBIENT_WINDOW_MESSAGES,
+              unmentionedCount: existing?.unmentionedCount ?? 0,
+              allowSlackConnectReplies:
+                req.allowSlackConnectReplies ?? existing?.allowSlackConnectReplies ?? false,
+              allowGuestInvocations:
+                req.allowGuestInvocations ?? existing?.allowGuestInvocations ?? false,
+              allowPersonalConnectors:
+                req.allowPersonalConnectors ?? existing?.allowPersonalConnectors ?? true,
+              invocationPolicy:
+                req.invocationPolicy ?? existing?.invocationPolicy ?? "workspace_members",
+              monthlyBudgetUsdMicros:
+                req.monthlyBudgetUsdMicros ??
+                existing?.monthlyBudgetUsdMicros ??
+                ws.defaultChannelBudgetUsdMicros,
+              spentMonthUsdMicros: existing?.spentMonthUsdMicros ?? 0,
+              spentMonthKey: existing?.spentMonthKey ?? currentUtcMonthKey(now),
+              ...(existing?.alert75SentMonth
+                ? { alert75SentMonth: existing.alert75SentMonth }
+                : {}),
+              ...(existing?.alert95SentMonth
+                ? { alert95SentMonth: existing.alert95SentMonth }
+                : {}),
+              revision: (existing?.revision ?? 0) + 1,
+              updatedByAccountId: accountId,
+              createdMs: existing?.createdMs ?? now,
+              updatedMs: now
+            })
+            return toPublicChannel(saved)
           })
         )
       ),
@@ -699,43 +722,50 @@ export const makeSlackAgentServiceImpl = (deps: {
     sendTestMessage: (accountId, teamId, req) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: async () => {
-              const ws = await store.loadWorkspaceByTeam(teamId)
-              if (!ws) throw new SlackAgentServiceError("Slack workspace is not connected", 404)
-              const botToken = store.decryptToken(ws, ws.botTokenEnc)
-              if (!botToken) throw new SlackAgentServiceError("Missing Slack bot token", 400)
-              let targetChannel = req.channel.trim()
-              if (targetChannel.startsWith("#")) {
-                const name = targetChannel.slice(1).toLowerCase()
-                const known = (await store.listTeamChannels(teamId)).find(
-                  (c) => c.slackChannelName.toLowerCase() === name
-                )
-                if (known) {
-                  targetChannel = known.slackChannelId
-                } else {
-                  const remote = (await slackApi.listConversations(botToken)).find(
-                    (c) => c.name.toLowerCase() === name
-                  )
-                  if (remote) targetChannel = remote.channelId
-                }
+          Effect.gen(function*() {
+            const ws = yield* store.loadWorkspaceByTeam(teamId)
+            if (!ws) {
+              return yield* Effect.fail(
+                new SlackAgentServiceError("Slack workspace is not connected", 404)
+              )
+            }
+            const botToken = store.decryptToken(ws, ws.botTokenEnc)
+            if (!botToken) {
+              return yield* Effect.fail(new SlackAgentServiceError("Missing Slack bot token", 400))
+            }
+            let targetChannel = req.channel.trim()
+            if (targetChannel.startsWith("#")) {
+              const name = targetChannel.slice(1).toLowerCase()
+              const known = (yield* store.listTeamChannels(teamId)).find(
+                (c) => c.slackChannelName.toLowerCase() === name
+              )
+              if (known) {
+                targetChannel = known.slackChannelId
+              } else {
+                const remote = (
+                  yield* runBoundaryPromise(() => slackApi.listConversations(botToken))
+                ).find((c) => c.name.toLowerCase() === name)
+                if (remote) targetChannel = remote.channelId
               }
-              if (!targetChannel) {
-                throw new SlackAgentServiceError(
+            }
+            if (!targetChannel) {
+              return yield* Effect.fail(
+                new SlackAgentServiceError(
                   "Enter a Slack channel ID (C...) or #channel-name",
                   400
                 )
-              }
-              const text =
-                req.message?.trim() ||
-                `OpenAgents is connected: tag \`@${ws.botUserName}\` with a task to start.`
-              const posted = await slackApi.postMessage(botToken, {
+              )
+            }
+            const text =
+              req.message?.trim() ||
+              `OpenAgents is connected: tag \`@${ws.botUserName}\` with a task to start.`
+            const posted = yield* runBoundaryPromise(() =>
+              slackApi.postMessage(botToken, {
                 channel: targetChannel,
                 text
               })
-              return { ok: true, channel: posted.channel, ts: posted.ts }
-            },
-            catch: mapCaught
+            )
+            return { ok: true, channel: posted.channel, ts: posted.ts }
           })
         )
       ),
@@ -743,21 +773,18 @@ export const makeSlackAgentServiceImpl = (deps: {
     exportComplianceJsonl: (accountId, teamId) =>
       ensureTeamAccess(accountId, teamId, true).pipe(
         Effect.flatMap(() =>
-          Effect.tryPromise({
-            try: async () => {
-              const activities = await store.listActivities(teamId, 200)
-              return (
-                activities
-                  .map((a) =>
-                    JSON.stringify({
-                      schema: "openagents.pro.slack_compliance.v1",
-                      ...a
-                    })
-                  )
-                  .join("\n") + (activities.length > 0 ? "\n" : "")
-              )
-            },
-            catch: mapCaught
+          Effect.gen(function*() {
+            const activities = yield* store.listActivities(teamId, 200)
+            return (
+              activities
+                .map((a) =>
+                  JSON.stringify({
+                    schema: "openagents.pro.slack_compliance.v1",
+                    ...a
+                  })
+                )
+                .join("\n") + (activities.length > 0 ? "\n" : "")
+            )
           })
         )
       ),
@@ -810,170 +837,183 @@ export const makeSlackAgentServiceImpl = (deps: {
       ),
 
     handleOAuthCallback: (code, state, requestOrigin) =>
-      Effect.tryPromise({
-        try: async () => {
-          const verified = store.verifyOAuthState(state)
-          if (!verified) {
-            throw new SlackAgentServiceError("Invalid or expired Slack OAuth state", 400)
-          }
-          const clientId = (
-            options?.oauthClientId ??
-            process.env["OA_SLACK_CLIENT_ID"] ??
-            process.env["SLACK_CLIENT_ID"] ??
-            ""
-          ).trim()
-          const clientSecret = (
-            options?.oauthClientSecret ??
-            process.env["OA_SLACK_CLIENT_SECRET"] ??
-            process.env["SLACK_CLIENT_SECRET"] ??
-            ""
-          ).trim()
-          if (!clientId || !clientSecret) {
-            throw new SlackAgentServiceError("Slack OAuth credentials are not configured", 500)
-          }
-          const origin = resolveCleanOrigin(requestOrigin, options?.publicOrigin)
-          const exchanged = await slackApi.exchangeOAuthV2Code({
+      Effect.gen(function*() {
+        const verified = store.verifyOAuthState(state)
+        if (!verified) {
+          return yield* Effect.fail(
+            new SlackAgentServiceError("Invalid or expired Slack OAuth state", 400)
+          )
+        }
+        const clientId = (
+          options?.oauthClientId ??
+          process.env["OA_SLACK_CLIENT_ID"] ??
+          process.env["SLACK_CLIENT_ID"] ??
+          ""
+        ).trim()
+        const clientSecret = (
+          options?.oauthClientSecret ??
+          process.env["OA_SLACK_CLIENT_SECRET"] ??
+          process.env["SLACK_CLIENT_SECRET"] ??
+          ""
+        ).trim()
+        if (!clientId || !clientSecret) {
+          return yield* Effect.fail(
+            new SlackAgentServiceError("Slack OAuth credentials are not configured", 500)
+          )
+        }
+        const origin = resolveCleanOrigin(requestOrigin, options?.publicOrigin)
+        const exchanged = yield* runBoundaryPromise(() =>
+          slackApi.exchangeOAuthV2Code({
             clientId,
             clientSecret,
             code,
             redirectUri: `${origin}/api/oauth/slack/callback`
           })
-          const identity = await slackApi.authTest(exchanged.botToken).catch(() => ({
+        )
+        const identity = yield* Effect.tryPromise({
+          try: () => slackApi.authTest(exchanged.botToken),
+          catch: () => null
+        }).pipe(
+          Effect.orElseSucceed(() => ({
             slackTeamId: exchanged.slackTeamId,
             slackTeamName: exchanged.slackTeamName,
             botUserId: exchanged.botUserId,
             botUserName: "OpenAgents",
             ...(exchanged.appId ? { botAppId: exchanged.appId } : {})
           }))
-          const existing = await store.loadWorkspaceByTeam(verified.teamId)
-          const now = Date.now()
-          const connectionId =
-            existing?.connectionId ?? `slkw_${randomUUID().replace(/-/g, "").slice(0, 20)}`
-          const botTokenEnc = store.encryptToken(
-            verified.teamId,
-            connectionId,
-            exchanged.botToken
-          )
-          await store.saveWorkspace({
-            connectionId,
-            teamId: verified.teamId,
-            slackTeamId: identity.slackTeamId,
-            slackTeamName: identity.slackTeamName,
-            botUserId: identity.botUserId,
-            botUserName: identity.botUserName,
-            ...(identity.botAppId ? { botAppId: identity.botAppId } : {}),
-            transportMode: existing?.transportMode ?? "http_only",
-            ...(botTokenEnc ? { botTokenEnc } : {}),
-            ...(existing?.appTokenEnc ? { appTokenEnc: existing.appTokenEnc } : {}),
-            ...(existing?.signingSecretEnc
-              ? { signingSecretEnc: existing.signingSecretEnc }
-              : {}),
-            keyVersion: store.keyRing.activeVersion,
-            dmPolicy: existing?.dmPolicy ?? "enabled",
-            defaultExecutionTarget: existing?.defaultExecutionTarget ?? "cloud",
-            defaultModel: existing?.defaultModel ?? "google/gemini-4-neon",
-            ...(existing?.defaultEnvironmentId
-              ? { defaultEnvironmentId: existing.defaultEnvironmentId }
-              : {}),
-            teamMonthlyBudgetUsdMicros:
-              existing?.teamMonthlyBudgetUsdMicros ?? DEFAULT_TEAM_MONTHLY_BUDGET_USD_MICROS,
-            teamSpentMonthUsdMicros: existing?.teamSpentMonthUsdMicros ?? 0,
-            spentMonthKey: existing?.spentMonthKey ?? currentUtcMonthKey(now),
-            defaultChannelBudgetUsdMicros:
-              existing?.defaultChannelBudgetUsdMicros ??
-              DEFAULT_CHANNEL_MONTHLY_BUDGET_USD_MICROS,
-            updatedByAccountId: verified.accountId,
-            createdMs: existing?.createdMs ?? now,
-            updatedMs: now
-          })
-          return { teamId: verified.teamId, slackTeamName: identity.slackTeamName }
-        },
-        catch: mapCaught
+        )
+        const existing = yield* store.loadWorkspaceByTeam(verified.teamId)
+        const now = Date.now()
+        const connectionId =
+          existing?.connectionId ?? `slkw_${randomUUID().replace(/-/g, "").slice(0, 20)}`
+        const botTokenEnc = store.encryptToken(verified.teamId, connectionId, exchanged.botToken)
+        yield* store.saveWorkspace({
+          connectionId,
+          teamId: verified.teamId,
+          slackTeamId: identity.slackTeamId,
+          slackTeamName: identity.slackTeamName,
+          botUserId: identity.botUserId,
+          botUserName: identity.botUserName,
+          ...(identity.botAppId ? { botAppId: identity.botAppId } : {}),
+          transportMode: existing?.transportMode ?? "http_only",
+          ...(botTokenEnc ? { botTokenEnc } : {}),
+          ...(existing?.appTokenEnc ? { appTokenEnc: existing.appTokenEnc } : {}),
+          ...(existing?.signingSecretEnc
+            ? { signingSecretEnc: existing.signingSecretEnc }
+            : {}),
+          keyVersion: store.keyRing.activeVersion,
+          dmPolicy: existing?.dmPolicy ?? "enabled",
+          defaultExecutionTarget: existing?.defaultExecutionTarget ?? "cloud",
+          defaultModel: existing?.defaultModel ?? "google/gemini-4-neon",
+          ...(existing?.defaultEnvironmentId
+            ? { defaultEnvironmentId: existing.defaultEnvironmentId }
+            : {}),
+          teamMonthlyBudgetUsdMicros:
+            existing?.teamMonthlyBudgetUsdMicros ?? DEFAULT_TEAM_MONTHLY_BUDGET_USD_MICROS,
+          teamSpentMonthUsdMicros: existing?.teamSpentMonthUsdMicros ?? 0,
+          spentMonthKey: existing?.spentMonthKey ?? currentUtcMonthKey(now),
+          defaultChannelBudgetUsdMicros:
+            existing?.defaultChannelBudgetUsdMicros ??
+            DEFAULT_CHANNEL_MONTHLY_BUDGET_USD_MICROS,
+          updatedByAccountId: verified.accountId,
+          createdMs: existing?.createdMs ?? now,
+          updatedMs: now
+        })
+        return { teamId: verified.teamId, slackTeamName: identity.slackTeamName }
       }),
 
     handleSignedEventsWebhook: (opts) =>
-      Effect.tryPromise({
-        try: async () => {
-          let parsed: Record<string, unknown>
-          try {
-            parsed = JSON.parse(opts.rawBody) as Record<string, unknown>
-          } catch {
-            throw new SlackAgentServiceError("Invalid JSON body", 400)
-          }
+      Effect.gen(function*() {
+        const parsed = yield* Effect.try({
+          try: () => JSON.parse(opts.rawBody) as Record<string, unknown>,
+          catch: () => new SlackAgentServiceError("Invalid JSON body", 400)
+        })
 
-          if (parsed["type"] === "url_verification") {
-            const envSecret = (
-              process.env["OA_SLACK_SIGNING_SECRET"] ??
-              process.env["SLACK_SIGNING_SECRET"] ??
-              ""
-            ).trim()
-            if (envSecret && opts.signatureHeader) {
-              const check = verifySlackRequestSignature({
-                signingSecret: envSecret,
-                timestampHeader: opts.timestampHeader,
-                signatureHeader: opts.signatureHeader,
-                rawBody: opts.rawBody,
-                ...(opts.nowSeconds !== undefined ? { nowSeconds: opts.nowSeconds } : {})
-              })
-              if (!check.ok) {
-                throw new SlackAgentServiceError(`Invalid Slack signature (${check.code})`, 401)
-              }
+        if (parsed["type"] === "url_verification") {
+          const envSecret = (
+            process.env["OA_SLACK_SIGNING_SECRET"] ??
+            process.env["SLACK_SIGNING_SECRET"] ??
+            ""
+          ).trim()
+          if (envSecret && opts.signatureHeader) {
+            const check = verifySlackRequestSignature({
+              signingSecret: envSecret,
+              timestampHeader: opts.timestampHeader,
+              signatureHeader: opts.signatureHeader,
+              rawBody: opts.rawBody,
+              ...(opts.nowSeconds !== undefined ? { nowSeconds: opts.nowSeconds } : {})
+            })
+            if (!check.ok) {
+              return yield* Effect.fail(
+                new SlackAgentServiceError(`Invalid Slack signature (${check.code})`, 401)
+              )
             }
-            return { challenge: String(parsed["challenge"] ?? "") }
           }
+          return { challenge: String(parsed["challenge"] ?? "") }
+        }
 
-          const slackTeamId = String(parsed["team_id"] ?? "").trim()
-          if (!slackTeamId) {
-            throw new SlackAgentServiceError("Missing team_id in Slack event payload", 400)
-          }
-          const ws = await store.loadWorkspaceBySlackTeam(slackTeamId)
-          if (!ws) {
-            throw new SlackAgentServiceError("Slack workspace is not registered", 404)
-          }
-          store.verifyWebhookForWorkspace(ws, opts)
-          trackBg(processor.processEventsPayload(ws, parsed))
-          return { ok: true }
-        },
-        catch: mapCaught
+        const slackTeamId = String(parsed["team_id"] ?? "").trim()
+        if (!slackTeamId) {
+          return yield* Effect.fail(
+            new SlackAgentServiceError("Missing team_id in Slack event payload", 400)
+          )
+        }
+        const ws = yield* store.loadWorkspaceBySlackTeam(slackTeamId)
+        if (!ws) {
+          return yield* Effect.fail(
+            new SlackAgentServiceError("Slack workspace is not registered", 404)
+          )
+        }
+        yield* Effect.try({
+          try: () => store.verifyWebhookForWorkspace(ws, opts),
+          catch: mapCaught
+        })
+        trackBgEffect(processor.processEventsPayload(ws, parsed))
+        return { ok: true }
       }),
 
     handleSignedInteractiveWebhook: (opts) =>
-      Effect.tryPromise({
-        try: async () => {
-          const teamObj = (opts.payload["team"] ?? {}) as Record<string, unknown>
-          const slackTeamId = String(teamObj["id"] ?? "").trim()
-          if (!slackTeamId) {
-            throw new SlackAgentServiceError(
-              "Missing team.id in Slack interactive payload",
-              400
-            )
-          }
-          const ws = await store.loadWorkspaceBySlackTeam(slackTeamId)
-          if (!ws) {
-            throw new SlackAgentServiceError("Slack workspace is not registered", 404)
-          }
-          store.verifyWebhookForWorkspace(ws, opts)
-          trackBg(processor.processInteractivePayload(ws, opts.payload))
-          return { ok: true }
-        },
-        catch: mapCaught
+      Effect.gen(function*() {
+        const teamObj = (opts.payload["team"] ?? {}) as Record<string, unknown>
+        const slackTeamId = String(teamObj["id"] ?? "").trim()
+        if (!slackTeamId) {
+          return yield* Effect.fail(
+            new SlackAgentServiceError("Missing team.id in Slack interactive payload", 400)
+          )
+        }
+        const ws = yield* store.loadWorkspaceBySlackTeam(slackTeamId)
+        if (!ws) {
+          return yield* Effect.fail(
+            new SlackAgentServiceError("Slack workspace is not registered", 404)
+          )
+        }
+        yield* Effect.try({
+          try: () => store.verifyWebhookForWorkspace(ws, opts),
+          catch: mapCaught
+        })
+        trackBgEffect(processor.processInteractivePayload(ws, opts.payload))
+        return { ok: true }
       }),
 
     handleSignedSlashCommandWebhook: (opts) =>
-      Effect.tryPromise({
-        try: async () => {
-          const slackTeamId = (opts.params.get("team_id") ?? "").trim()
-          if (!slackTeamId) {
-            throw new SlackAgentServiceError("Missing team_id in Slack command", 400)
-          }
-          const ws = await store.loadWorkspaceBySlackTeam(slackTeamId)
-          if (!ws) {
-            throw new SlackAgentServiceError("Slack workspace is not registered", 404)
-          }
-          store.verifyWebhookForWorkspace(ws, opts)
-          return processor.processSlashCommand(ws, opts.params)
-        },
-        catch: mapCaught
+      Effect.gen(function*() {
+        const slackTeamId = (opts.params.get("team_id") ?? "").trim()
+        if (!slackTeamId) {
+          return yield* Effect.fail(
+            new SlackAgentServiceError("Missing team_id in Slack command", 400)
+          )
+        }
+        const ws = yield* store.loadWorkspaceBySlackTeam(slackTeamId)
+        if (!ws) {
+          return yield* Effect.fail(
+            new SlackAgentServiceError("Slack workspace is not registered", 404)
+          )
+        }
+        yield* Effect.try({
+          try: () => store.verifyWebhookForWorkspace(ws, opts),
+          catch: mapCaught
+        })
+        return yield* processor.processSlashCommand(ws, opts.params)
       }),
 
     flushPendingEvents: async () => {

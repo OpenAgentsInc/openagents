@@ -146,11 +146,13 @@ const extractLatestAssistantSummary = (snap: SessionSnapshot): {
 }
 
 export interface SlackTurnBridge {
-  readonly runOrSteerTurn: (input: SlackTurnExecutionInput) => Promise<SlackTurnExecutionOutcome>
+  readonly runOrSteerTurn: (
+    input: SlackTurnExecutionInput
+  ) => Effect.Effect<SlackTurnExecutionOutcome>
   readonly stopSession: (opts: {
     readonly ownerAccountId: string
     readonly sessionId: string
-  }) => Promise<boolean>
+  }) => Effect.Effect<boolean>
 }
 
 export const makeSlackTurnBridge = (deps: {
@@ -164,7 +166,7 @@ export const makeSlackTurnBridge = (deps: {
   const fetchFn = deps.fetchImpl ?? fetch
   const inFlightAgentQSessions = new Map<string, string>()
 
-  const pushCardUpdate = async (
+  const pushCardUpdate = Effect.fn("SlackTurnBridge.pushCardUpdate")(function*(
     input: SlackTurnExecutionInput,
     state: {
       readonly status: "running" | "completed" | "stopped" | "error"
@@ -174,7 +176,7 @@ export const makeSlackTurnBridge = (deps: {
       readonly costUsdMicros: number
       readonly effectiveTarget: SlackExecutionTarget
     }
-  ): Promise<void> => {
+  ) {
     const card = renderSlackThreadStatusBlocks({
       personaName: input.personaName,
       status: state.status,
@@ -189,121 +191,144 @@ export const makeSlackTurnBridge = (deps: {
       channelId: input.channelId,
       threadTs: input.threadTs
     })
-    await slackApi
-      .updateMessage(input.botToken, {
-        channel: input.channelId,
-        ts: input.statusMessageTs,
-        text: card.text,
-        blocks: card.blocks
-      })
-      .catch(() => undefined)
-  }
+    yield* Effect.tryPromise({
+      try: () =>
+        slackApi.updateMessage(input.botToken, {
+          channel: input.channelId,
+          ts: input.statusMessageTs,
+          text: card.text,
+          blocks: card.blocks
+        }),
+      catch: (err) => err
+    }).pipe(Effect.ignore)
+  })
 
-  const tryExecuteOnAgentQSidecar = async (
-    manifest: DesktopControlManifest,
-    input: SlackTurnExecutionInput
-  ): Promise<SlackTurnExecutionOutcome | null> => {
-    const existingQId = inFlightAgentQSessions.get(input.sessionId)
-    if (existingQId) {
-      const steerRes = await fetchFn(
-        `${manifest.baseUrl}/v1/agent-q/sessions/${encodeURIComponent(existingQId)}/steer`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${manifest.bearerToken}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            prompt: `[Slack ${input.actorLabel}]: ${input.prompt}`
-          }),
-          signal: AbortSignal.timeout(5_000)
-        }
-      ).catch(() => null)
-      if (steerRes && steerRes.ok) {
-        return {
-          status: "steered",
-          replyText: `Steered active Agent Q session with ${input.actorLabel}'s update.`,
-          costUsdMicros: 0,
-          effectiveTarget: "self_hosted_agent_q"
+  const tryExecuteOnAgentQSidecar = Effect.fn("SlackTurnBridge.tryExecuteOnAgentQSidecar")(
+    function*(manifest: DesktopControlManifest, input: SlackTurnExecutionInput) {
+      const existingQId = inFlightAgentQSessions.get(input.sessionId)
+      if (existingQId) {
+        const steerRes = yield* Effect.tryPromise({
+          try: () =>
+            fetchFn(
+              `${manifest.baseUrl}/v1/agent-q/sessions/${encodeURIComponent(existingQId)}/steer`,
+              {
+                method: "POST",
+                headers: {
+                  Authorization: `Bearer ${manifest.bearerToken}`,
+                  "Content-Type": "application/json"
+                },
+                body: JSON.stringify({
+                  prompt: `[Slack ${input.actorLabel}]: ${input.prompt}`
+                }),
+                signal: AbortSignal.timeout(5_000)
+              }
+            ),
+          catch: () => null
+        }).pipe(Effect.orElseSucceed(() => null))
+        if (steerRes && steerRes.ok) {
+          return {
+            status: "steered" as const,
+            replyText: `Steered active Agent Q session with ${input.actorLabel}'s update.`,
+            costUsdMicros: 0,
+            effectiveTarget: "self_hosted_agent_q" as const
+          }
         }
       }
-    }
 
-    const createRes = await fetchFn(`${manifest.baseUrl}/v1/agent-q/sessions`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${manifest.bearerToken}`,
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        sessionId: input.sessionId,
-        ...(manifest.activeCwd ? { cwd: manifest.activeCwd } : {}),
-        syncUi: false
-      }),
-      signal: AbortSignal.timeout(5_000)
-    }).catch(() => null)
-    if (!createRes || !createRes.ok) return null
-
-    const createdJson = (await createRes.json().catch(() => ({}))) as Record<string, unknown>
-    const qSessionId = String(createdJson["sessionId"] ?? input.sessionId)
-    inFlightAgentQSessions.set(input.sessionId, qSessionId)
-
-    try {
-      const turnRes = await fetchFn(
-        `${manifest.baseUrl}/v1/agent-q/sessions/${encodeURIComponent(qSessionId)}/turns`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${manifest.bearerToken}`,
-            "Content-Type": "application/json"
-          },
-          body: JSON.stringify({
-            prompt: `[Slack ${input.actorLabel}]: ${input.prompt}`,
-            stream: false,
-            syncUi: false
+      const createRes = yield* Effect.tryPromise({
+        try: () =>
+          fetchFn(`${manifest.baseUrl}/v1/agent-q/sessions`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${manifest.bearerToken}`,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              sessionId: input.sessionId,
+              ...(manifest.activeCwd ? { cwd: manifest.activeCwd } : {}),
+              syncUi: false
+            }),
+            signal: AbortSignal.timeout(5_000)
           }),
-          signal: AbortSignal.timeout(TURN_WALL_TIMEOUT_MS)
-        }
+        catch: () => null
+      }).pipe(Effect.orElseSucceed(() => null))
+      if (!createRes || !createRes.ok) return null
+
+      const createdJson = yield* Effect.tryPromise({
+        try: () => createRes.json() as Promise<Record<string, unknown>>,
+        catch: () => ({} as Record<string, unknown>)
+      }).pipe(Effect.orElseSucceed(() => ({} as Record<string, unknown>)))
+      const qSessionId = String(createdJson["sessionId"] ?? input.sessionId)
+      inFlightAgentQSessions.set(input.sessionId, qSessionId)
+
+      return yield* Effect.ensuring(
+        Effect.gen(function*() {
+          const turnRes = yield* Effect.tryPromise({
+            try: () =>
+              fetchFn(
+                `${manifest.baseUrl}/v1/agent-q/sessions/${encodeURIComponent(qSessionId)}/turns`,
+                {
+                  method: "POST",
+                  headers: {
+                    Authorization: `Bearer ${manifest.bearerToken}`,
+                    "Content-Type": "application/json"
+                  },
+                  body: JSON.stringify({
+                    prompt: `[Slack ${input.actorLabel}]: ${input.prompt}`,
+                    stream: false,
+                    syncUi: false
+                  }),
+                  signal: AbortSignal.timeout(TURN_WALL_TIMEOUT_MS)
+                }
+              ),
+            catch: () => null
+          }).pipe(Effect.orElseSucceed(() => null))
+          if (!turnRes || !turnRes.ok) return null
+          const turnJson = yield* Effect.tryPromise({
+            try: () => turnRes.json() as Promise<Record<string, unknown>>,
+            catch: () => ({} as Record<string, unknown>)
+          }).pipe(Effect.orElseSucceed(() => ({} as Record<string, unknown>)))
+          const replyText =
+            String(turnJson["reply"] ?? turnJson["text"] ?? "").trim() ||
+            "_Completed with no text output._"
+          const ledger = (turnJson["ledger"] ?? {}) as Record<string, unknown>
+          const rawSubgoals = Array.isArray(ledger["subgoals"]) ? ledger["subgoals"] : []
+          const subgoals: Array<SlackSubgoalItem> = rawSubgoals
+            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
+            .map((s) => ({
+              title: String(s["title"] ?? "Step"),
+              status:
+                s["status"] === "verified_locked"
+                  ? "verified_locked"
+                  : s["status"] === "in_progress"
+                    ? "in_progress"
+                    : "pending"
+            }))
+
+          yield* pushCardUpdate(input, {
+            status: "completed",
+            replyText,
+            ...(subgoals.length > 0 ? { subgoals } : {}),
+            costUsdMicros: 0,
+            effectiveTarget: "self_hosted_agent_q"
+          })
+          return {
+            status: "completed" as const,
+            replyText,
+            costUsdMicros: 0,
+            effectiveTarget: "self_hosted_agent_q" as const
+          }
+        }),
+        Effect.sync(() => {
+          inFlightAgentQSessions.delete(input.sessionId)
+        })
       )
-      if (!turnRes.ok) return null
-      const turnJson = (await turnRes.json().catch(() => ({}))) as Record<string, unknown>
-      const replyText =
-        String(turnJson["reply"] ?? turnJson["text"] ?? "").trim() || "_Completed with no text output._"
-      const ledger = (turnJson["ledger"] ?? {}) as Record<string, unknown>
-      const rawSubgoals = Array.isArray(ledger["subgoals"]) ? ledger["subgoals"] : []
-      const subgoals: Array<SlackSubgoalItem> = rawSubgoals
-        .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === "object"))
-        .map((s) => ({
-          title: String(s["title"] ?? "Step"),
-          status:
-            s["status"] === "verified_locked"
-              ? "verified_locked"
-              : s["status"] === "in_progress"
-                ? "in_progress"
-                : "pending"
-        }))
-
-      await pushCardUpdate(input, {
-        status: "completed",
-        replyText,
-        ...(subgoals.length > 0 ? { subgoals } : {}),
-        costUsdMicros: 0,
-        effectiveTarget: "self_hosted_agent_q"
-      })
-      return {
-        status: "completed",
-        replyText,
-        costUsdMicros: 0,
-        effectiveTarget: "self_hosted_agent_q"
-      }
-    } finally {
-      inFlightAgentQSessions.delete(input.sessionId)
     }
-  }
+  )
 
-  const executeOnSessionHub = async (
+  const executeOnSessionHub = Effect.fn("SlackTurnBridge.executeOnSessionHub")(function*(
     input: SlackTurnExecutionInput
-  ): Promise<SlackTurnExecutionOutcome> => {
+  ) {
     const ctx: SessionContext = {
       accountId: input.ownerAccountId,
       accountKind: "person",
@@ -311,38 +336,31 @@ export const makeSlackTurnBridge = (deps: {
     }
     const speakerPrompt = `[Slack ${input.actorLabel}]: ${input.prompt}`
 
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: Slack async background fiber boundary bridging Promise WebSocket/Webhook handler to Effect SessionHub
-    const currentSnap = await Effect.runPromise(
-      hub.getSnapshot(input.sessionId, ctx).pipe(Effect.orElseSucceed(() => null))
-    )
+    const currentSnap = yield* hub
+      .getSnapshot(input.sessionId, ctx)
+      .pipe(Effect.orElseSucceed(() => null))
 
     if (currentSnap && currentSnap.status === "running") {
       // Zero-mention multiplayer steer (< 5 ms stream preemption)
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: Slack async steer boundary
-      const steered = await Effect.runPromise(
-        hub
-          .steer(input.sessionId, { steer: speakerPrompt }, ctx)
-          .pipe(Effect.as(true), Effect.orElseSucceed(() => false))
-      )
+      const steered = yield* hub
+        .steer(input.sessionId, { steer: speakerPrompt }, ctx)
+        .pipe(Effect.as(true), Effect.orElseSucceed(() => false))
       if (steered) {
         return {
-          status: "steered",
+          status: "steered" as const,
           replyText: `Steered active turn with ${input.actorLabel}'s reply.`,
           costUsdMicros: 0,
-          effectiveTarget: "cloud"
+          effectiveTarget: "cloud" as const
         }
       }
     }
 
     // Ensure conversation record exists with project binding
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: Slack async session setup boundary
-    await Effect.runPromise(
-      eventStore
-        .ensureConversation(input.ownerAccountId, input.sessionId, {
-          ...(input.projectId ? { projectId: input.projectId } : {})
-        })
-        .pipe(Effect.ignore)
-    )
+    yield* eventStore
+      .ensureConversation(input.ownerAccountId, input.sessionId, {
+        ...(input.projectId ? { projectId: input.projectId } : {})
+      })
+      .pipe(Effect.ignore)
 
     const effectiveModel =
       input.model === "agent-q/agent-q" ? "google/gemini-4-neon" : input.model
@@ -351,7 +369,7 @@ export const makeSlackTurnBridge = (deps: {
     let lastUpdateMs = 0
     let settledSnap: SessionSnapshot | null = null
 
-    const watchEffect = Effect.gen(function*() {
+    const watchFailed = yield* Effect.gen(function*() {
       const stream = yield* hub.subscribe(input.sessionId, ctx)
       const started = yield* hub.startTurn(
         input.sessionId,
@@ -375,14 +393,14 @@ export const makeSlackTurnBridge = (deps: {
           return snap.status !== "running"
         }),
         Stream.runForEach((snap) =>
-          Effect.promise(async () => {
+          Effect.gen(function*() {
             const now = Date.now()
             if (snap.status === "running" && now - lastUpdateMs < STREAM_UPDATE_INTERVAL_MS) {
               return
             }
             lastUpdateMs = now
             const { replyText, activeToolSummary } = extractLatestAssistantSummary(snap)
-            await pushCardUpdate(input, {
+            yield* pushCardUpdate(input, {
               status: snap.status === "running" ? "running" : "completed",
               replyText,
               ...(activeToolSummary ? { activeToolSummary } : {}),
@@ -392,34 +410,31 @@ export const makeSlackTurnBridge = (deps: {
           })
         )
       )
-    }).pipe(Effect.timeoutOption(TURN_WALL_TIMEOUT_MS))
+    }).pipe(
+      Effect.timeoutOption(TURN_WALL_TIMEOUT_MS),
+      Effect.as<string | null>(null),
+      Effect.catch((err) => Effect.succeed(err instanceof Error ? err.message : String(err)))
+    )
 
-    try {
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: Slack async turn execution boundary
-      await Effect.runPromise(watchEffect)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      const errReply = `Unable to run turn: ${msg}`
-      await pushCardUpdate(input, {
+    if (watchFailed !== null) {
+      const errReply = `Unable to run turn: ${watchFailed}`
+      yield* pushCardUpdate(input, {
         status: "error",
         replyText: errReply,
         costUsdMicros: 0,
         effectiveTarget: "cloud"
       })
       return {
-        status: "error",
+        status: "error" as const,
         replyText: errReply,
         costUsdMicros: 0,
-        effectiveTarget: "cloud"
+        effectiveTarget: "cloud" as const
       }
     }
 
-    // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: Slack final snapshot read
     const finalSnap =
       settledSnap ??
-      (await Effect.runPromise(
-        hub.getSnapshot(input.sessionId, ctx).pipe(Effect.orElseSucceed(() => null))
-      ))
+      (yield* hub.getSnapshot(input.sessionId, ctx).pipe(Effect.orElseSucceed(() => null)))
 
     const { replyText } = finalSnap
       ? extractLatestAssistantSummary(finalSnap)
@@ -431,9 +446,9 @@ export const makeSlackTurnBridge = (deps: {
           ? `Turn stopped: ${finalSnap.lastError}`
           : "_Turn settled._"
     const estimatedMicros = Math.max(2_000, Math.min(250_000, cleanReply.length * 12))
-    const terminalStatus = finalSnap?.lastError ? "error" : "completed"
+    const terminalStatus = finalSnap?.lastError ? ("error" as const) : ("completed" as const)
 
-    await pushCardUpdate(input, {
+    yield* pushCardUpdate(input, {
       status: terminalStatus,
       replyText: cleanReply,
       costUsdMicros: terminalStatus === "completed" ? estimatedMicros : 0,
@@ -444,15 +459,27 @@ export const makeSlackTurnBridge = (deps: {
       status: terminalStatus,
       replyText: cleanReply,
       costUsdMicros: terminalStatus === "completed" ? estimatedMicros : 0,
-      effectiveTarget: "cloud"
+      effectiveTarget: "cloud" as const
     }
-  }
+  })
 
   return {
-    runOrSteerTurn: async (input) => {
+    runOrSteerTurn: Effect.fn("SlackTurnBridge.runOrSteerTurn")(function*(input) {
       if (deps.customTurnRunner) {
-        const out = await deps.customTurnRunner(input)
-        await pushCardUpdate(input, {
+        const out = yield* Effect.tryPromise({
+          try: () => deps.customTurnRunner!(input),
+          catch: (err) => err
+        }).pipe(
+          Effect.catch((err) =>
+            Effect.succeed<SlackTurnExecutionOutcome>({
+              status: "error",
+              replyText: `Unable to run turn: ${err instanceof Error ? err.message : String(err)}`,
+              costUsdMicros: 0,
+              effectiveTarget: input.executionTarget
+            })
+          )
+        )
+        yield* pushCardUpdate(input, {
           status: out.status === "steered" ? "running" : out.status,
           replyText: out.replyText,
           costUsdMicros: out.costUsdMicros,
@@ -464,38 +491,42 @@ export const makeSlackTurnBridge = (deps: {
       if (input.executionTarget === "self_hosted_agent_q" || input.model === "agent-q/agent-q") {
         const manifest = readDesktopAgentQManifest()
         if (manifest) {
-          const qOutcome = await tryExecuteOnAgentQSidecar(manifest, input)
+          const qOutcome = yield* tryExecuteOnAgentQSidecar(manifest, input)
           if (qOutcome) return qOutcome
         }
       }
 
-      return executeOnSessionHub(input)
-    },
+      return yield* executeOnSessionHub(input)
+    }),
 
-    stopSession: async ({ ownerAccountId, sessionId }) => {
+    stopSession: Effect.fn("SlackTurnBridge.stopSession")(function*({
+      ownerAccountId,
+      sessionId
+    }) {
       const manifest = readDesktopAgentQManifest()
       const qId = inFlightAgentQSessions.get(sessionId)
       if (manifest && qId) {
-        await fetchFn(
-          `${manifest.baseUrl}/v1/agent-q/sessions/${encodeURIComponent(qId)}/interrupt`,
-          {
-            method: "POST",
-            headers: { Authorization: `Bearer ${manifest.bearerToken}` },
-            signal: AbortSignal.timeout(3_000)
-          }
-        ).catch(() => undefined)
+        yield* Effect.tryPromise({
+          try: () =>
+            fetchFn(
+              `${manifest.baseUrl}/v1/agent-q/sessions/${encodeURIComponent(qId)}/interrupt`,
+              {
+                method: "POST",
+                headers: { Authorization: `Bearer ${manifest.bearerToken}` },
+                signal: AbortSignal.timeout(3_000)
+              }
+            ),
+          catch: (err) => err
+        }).pipe(Effect.ignore)
         inFlightAgentQSessions.delete(sessionId)
       }
-      // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: Slack stop button boundary
-      return Effect.runPromise(
-        hub
-          .stop(
-            sessionId,
-            { interrupt: true },
-            { accountId: ownerAccountId, accountKind: "person" }
-          )
-          .pipe(Effect.as(true), Effect.orElseSucceed(() => true))
-      )
-    }
+      return yield* hub
+        .stop(
+          sessionId,
+          { interrupt: true },
+          { accountId: ownerAccountId, accountKind: "person" }
+        )
+        .pipe(Effect.as(true), Effect.orElseSucceed(() => true))
+    })
   }
 }
