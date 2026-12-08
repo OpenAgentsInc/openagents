@@ -442,8 +442,8 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
 
       // Release vs dev display version formatting for the bottom-left account popover.
       const desktopRoot = path.resolve(import.meta.dirname, "../..")
-      expect(resolveDesktopVersion(desktopRoot, {})).toBe("1.0.0-rc12")
-      expect(resolveDesktopVersion(desktopRoot, { OA_VERSION: "v1.0.0-rc12" })).toBe("1.0.0-rc12")
+      expect(resolveDesktopVersion(desktopRoot, {})).toBe("1.0.0-rc13")
+      expect(resolveDesktopVersion(desktopRoot, { OA_VERSION: "v1.0.0-rc13" })).toBe("1.0.0-rc13")
 
       expect(
         resolveIsDevBuild({
@@ -1361,6 +1361,52 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         "inkling-kernels-cuda.cu"
       ])
       expect(warnings.length).toBe(1)
+
+      // Cross-packaged Linux targets stage & ELF-validate prebuilt openagents-swarm even when OA_SKIP_PSIONIC=1
+      const swarmPreDir = path.join(tmp, "swarm-prebuilt")
+      fs.mkdirSync(path.join(swarmPreDir, "linux-x64"), { recursive: true })
+      fs.mkdirSync(path.join(swarmPreDir, "linux-arm64"), { recursive: true })
+      fs.writeFileSync(path.join(swarmPreDir, "linux-x64", "openagents-swarm"), makeElf(62))
+      fs.writeFileSync(path.join(swarmPreDir, "linux-arm64", "openagents-swarm"), makeElf(183))
+      const linuxX64Res = stagePsionic({
+        desktopDir,
+        target: DESKTOP_TARGETS.find((t) => t.target === "linux-x64")!,
+        channel: "prod",
+        hostPlatform: "darwin",
+        hostArch: "arm64",
+        env: { OA_SKIP_PSIONIC: "1", OA_SWARM_PREBUILT_DIR: swarmPreDir },
+        log: () => {}
+      })
+      expect(linuxX64Res.stagedFiles).toEqual(["openagents-swarm"])
+      expect(fs.existsSync(path.join(linuxX64Res.stagingDir, "openagents-swarm"))).toBe(true)
+
+      const linuxArm64Res = stagePsionic({
+        desktopDir,
+        target: DESKTOP_TARGETS.find((t) => t.target === "linux-arm64")!,
+        channel: "prod",
+        hostPlatform: "darwin",
+        hostArch: "arm64",
+        env: { OA_SKIP_PSIONIC: "1", OA_SWARM_PREBUILT_DIR: swarmPreDir },
+        log: () => {}
+      })
+      expect(linuxArm64Res.stagedFiles).toEqual(["openagents-swarm"])
+      expect(fs.existsSync(path.join(linuxArm64Res.stagingDir, "openagents-swarm"))).toBe(true)
+
+      // Mismatched ELF arch in OA_SWARM_HELPER_BIN must fail validation
+      expect(() =>
+        stagePsionic({
+          desktopDir,
+          target: DESKTOP_TARGETS.find((t) => t.target === "linux-x64")!,
+          channel: "prod",
+          hostPlatform: "darwin",
+          hostArch: "arm64",
+          env: {
+            OA_SKIP_PSIONIC: "1",
+            OA_SWARM_HELPER_BIN: path.join(swarmPreDir, "linux-arm64", "openagents-swarm")
+          },
+          log: () => {}
+        })
+      ).toThrow(/ELF|arch|machine|format/i)
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }

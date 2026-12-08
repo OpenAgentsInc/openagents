@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Firm reason: 5 (thin build wrapper compiling runtime/local/torrent-swarm-agent.coax to native openagents-swarm binary)
+# Firm reason: 5 (thin build wrapper compiling runtime/local/torrent-swarm-agent.coax to native or cross-compiled Linux openagents-swarm binary)
 # Usage:
 #   runtime/local/swarm-build.sh [OUT_DIR]
+#   OA_SWARM_TARGET=linux-x64|linux-arm64 runtime/local/swarm-build.sh [OUT_DIR]
 # Produces:
 #   <OUT_DIR>/openagents-swarm (defaults to runtime/local/build/openagents-swarm)
 set -euo pipefail
@@ -11,21 +12,56 @@ repo="$(cd "$here/../.." && pwd)"
 p="$repo/vendor/coax/coax/platform"
 out_dir="${1:-$here/build}"
 coax="${COAX:-$repo/vendor/coax/coax/bin/coax}"
+target="${OA_SWARM_TARGET:-}"
+cache="${COAX_TOOL_CACHE:-$HOME/.cache/coax-tools}"
 
 [[ -x "$coax" ]] || {
   COAX_MUTATION=0 "$repo/vendor/coax/coax/build.sh"
 }
 
-if [[ "$(uname -s)" == Darwin ]]; then
+if [[ "$target" == "linux-x64" || "$target" == "linux-arm64" ]]; then
+  command -v zig >/dev/null 2>&1 || {
+    echo "swarm-build.sh: zig is required to cross-compile OA_SWARM_TARGET=$target" >&2
+    exit 1
+  }
+  if [[ "$target" == "linux-x64" ]]; then
+    zig_triple="x86_64-linux-gnu.2.35"
+    deb_arch="amd64"
+    multi="x86_64-linux-gnu"
+  else
+    zig_triple="aarch64-linux-gnu.2.35"
+    deb_arch="arm64"
+    multi="aarch64-linux-gnu"
+  fi
+  sroot="${OA_LINUX_OPENSSL_SYSROOT:-$cache/openssl3-sysroot-$deb_arch}"
+  if [[ ! -f "$sroot/usr/include/openssl/ssl.h" || ! -e "$sroot/usr/lib/$multi/libssl.so.3" ]]; then
+    mkdir -p "$sroot"
+    dl_tmp="$(mktemp -d)"
+    base_url="https://deb.debian.org/debian/pool/main/o/openssl"
+    idx="$(curl -fsSL "$base_url/")"
+    ssl3="$(printf '%s\n' "$idx" | grep -oE "libssl3_3\.0\.[0-9]+-[0-9a-zA-Z.~+-]+_${deb_arch}\.deb" | sort -Vu | tail -n 1)"
+    dev="$(printf '%s\n' "$idx" | grep -oE "libssl-dev_3\.0\.[0-9]+-[0-9a-zA-Z.~+-]+_${deb_arch}\.deb" | sort -Vu | tail -n 1)"
+    for deb in "$ssl3" "$dev"; do
+      curl -fsSL "$base_url/$deb" -o "$dl_tmp/$deb"
+      (cd "$sroot" && ar x "$dl_tmp/$deb" && tar -xf data.tar.* && rm -f debian-binary control.tar.* data.tar.*)
+    done
+    rm -rf "$dl_tmp"
+  fi
+  cc=(zig cc -target "$zig_triple" -s -D_DEFAULT_SOURCE)
+  libs=(-lpthread)
+  CXTLS_CFLAGS="-I$sroot/usr/include -I$sroot/usr/include/$multi"
+  CXTLS_LIBS="-L$sroot/usr/lib/$multi -lssl -lcrypto"
+elif [[ "$(uname -s)" == Darwin ]]; then
   cc=(/usr/bin/clang -D_DARWIN_C_SOURCE)
   libs=(-framework Security -framework CoreFoundation)
+  # shellcheck source=/dev/null
+  . "$p/tls-env.sh"
 else
   cc=("${CC:-gcc}" -D_DEFAULT_SOURCE)
   libs=(-lpthread)
+  # shellcheck source=/dev/null
+  . "$p/tls-env.sh"
 fi
-
-# shellcheck source=/dev/null
-. "$p/tls-env.sh"
 
 units=(
   "$here/swarm-native.c"
@@ -44,13 +80,13 @@ units=(
 
 mkdir -p "$out_dir"
 bin_out="$out_dir/openagents-swarm"
-cache="${COAX_TOOL_CACHE:-$HOME/.cache/coax-tools}"
 key=""
 
 if [[ "$cache" != 0 ]] && loads="$(cd "$repo" && COAX="$coax" vendor/coax/coax/web/tool.sh wasm-size sources runtime/local/torrent-swarm-agent.coax 2>/dev/null)" && [[ -n "$loads" ]]; then
   # shellcheck disable=SC2086
   key="$({
-    echo openagents-swarm-1
+    echo openagents-swarm-2
+    echo "target=${target:-native}"
     shasum -a 256 < "$coax"
     (cd "$repo" && shasum -a 256 $loads) || echo unreadable "$RANDOM$RANDOM"
     shasum -a 256 "$here/swarm-native.c" "$here/swarm-native.h" "$p"/*.c "$p"/*.h "$p"/*.inc "$p/tls-env.sh" | sed "s|  $repo/|  |"
