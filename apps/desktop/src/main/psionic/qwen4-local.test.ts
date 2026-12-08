@@ -658,6 +658,11 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
           String(new URL(qwenUrl1).port),
           "--ctx-size",
           "262144",
+          "--max-slots",
+          "1",
+          "--prefix-slots",
+          "4",
+          "--auto-prefix-cache",
           "--mtp",
           qwenMtpPath,
           "--mmproj",
@@ -1233,6 +1238,127 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
           await new Promise((r) => setTimeout(r, 20))
         }
         expect(fs.existsSync(abortedFlagPath)).toBe(true)
+      } finally {
+        await qwenSup.dispose()
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("detects embedded NextN MTP blocks in GGUF v3 headers upfront and boots in 1 pass without companion --mtp (#14485)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-gguf-header-mtp-"))
+    try {
+      // Build a spec-valid GGUF v3 header containing general.architecture="qwen4exp" and qwen4exp.nextn_predict_layers=1
+      const buildGgufWithNextN = (nextnLayers: number): Buffer => {
+        const parts: Buffer[] = []
+        const head = Buffer.alloc(24)
+        head.write("GGUF", 0, 4, "ascii")
+        head.writeUInt32LE(3, 4) // version 3
+        head.writeBigUInt64LE(0n, 8) // tensor_count = 0
+        head.writeBigUInt64LE(2n, 16) // metadata_kv_count = 2
+        parts.push(head)
+
+        const writeKvStr = (key: string, val: string) => {
+          const kb = Buffer.from(key, "utf8")
+          const vb = Buffer.from(val, "utf8")
+          const b = Buffer.alloc(8 + kb.length + 4 + 8 + vb.length)
+          b.writeBigUInt64LE(BigInt(kb.length), 0)
+          kb.copy(b, 8)
+          b.writeUInt32LE(8, 8 + kb.length) // GGUF_TYPE_STRING
+          b.writeBigUInt64LE(BigInt(vb.length), 12 + kb.length)
+          vb.copy(b, 20 + kb.length)
+          parts.push(b)
+        }
+        const writeKvU32 = (key: string, val: number) => {
+          const kb = Buffer.from(key, "utf8")
+          const b = Buffer.alloc(8 + kb.length + 4 + 4)
+          b.writeBigUInt64LE(BigInt(kb.length), 0)
+          kb.copy(b, 8)
+          b.writeUInt32LE(4, 8 + kb.length) // GGUF_TYPE_UINT32
+          b.writeUInt32LE(val, 12 + kb.length)
+          parts.push(b)
+        }
+
+        writeKvStr("general.architecture", "qwen4exp")
+        writeKvU32("qwen4exp.nextn_predict_layers", nextnLayers)
+        return Buffer.concat(parts)
+      }
+
+      const homeDir = path.join(tmp, "home")
+      const qwenModelDir = path.join(homeDir, ".openagents", "models", "qwen4-35b-a3b")
+      fs.mkdirSync(qwenModelDir, { recursive: true })
+      const shard1 = path.join(qwenModelDir, "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf")
+      const shard2 = path.join(qwenModelDir, "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf")
+      fs.writeFileSync(shard1, buildGgufWithNextN(1))
+      fs.writeFileSync(shard2, "GGUF")
+      fs.writeFileSync(path.join(qwenModelDir, "mtp-Qwen4-35B-A3B-Q4_0.gguf"), buildGgufWithNextN(0))
+
+      const qwenKernelsPath = path.join(tmp, "qwen4-kernels-cuda.ptxb")
+      const qwenBinPath = path.join(tmp, "psionic-qwen4-serve")
+      fs.writeFileSync(qwenKernelsPath, makePtxb())
+      fs.writeFileSync(qwenBinPath, "#!/bin/sh\nexit 0\n")
+
+      const argLog = path.join(tmp, "spawn-args.log")
+      const mockSidecar = path.join(tmp, "mock-upfront-mtp.mjs")
+      fs.writeFileSync(
+        mockSidecar,
+        [
+          'import fs from "node:fs";',
+          'import http from "node:http";',
+          "const args = process.argv.slice(2);",
+          `fs.appendFileSync(${JSON.stringify(argLog)}, JSON.stringify(args) + "\\n");`,
+          'if (args.includes("--mtp")) { process.exit(1); }',
+          'const port = Number(args[args.indexOf("--port") + 1]);',
+          "const server = http.createServer((req, res) => {",
+          '  if (req.url === "/health") {',
+          '    res.writeHead(200, { "content-type": "application/json" });',
+          '    res.end(JSON.stringify({ status: "ok", backend: "psionic-cuda", max_ctx: 32768, model: "qwen4-35b-a3b", mtp_ready: true }));',
+          "    return;",
+          "  }",
+          "  res.writeHead(404); res.end();",
+          "});",
+          'server.listen(port, "127.0.0.1");',
+          'process.on("SIGTERM", () => { server.close(() => process.exit(0)); });'
+        ].join("\n"),
+        "utf8"
+      )
+
+      const infos: string[] = []
+      const qwenSup = new Qwen4LocalSupervisor({
+        homeDir,
+        repoRoot: null,
+        platform: "linux",
+        arch: "x64",
+        defaultPort: await findFreeLocalPort(),
+        healthPollMs: 25,
+        bootTimeoutMs: 4_000,
+        stopTimeoutMs: 1_500,
+        env: {
+          ...process.env,
+          OA_PSIONIC_QWEN4_BIN: qwenBinPath,
+          OA_PSIONIC_QWEN4_KERNELS: qwenKernelsPath
+        },
+        logInfo: (msg) => infos.push(msg),
+        spawnCommand: { command: process.execPath, prefixArgs: [mockSidecar] }
+      })
+      try {
+        await qwenSup.ensureServerBaseUrl()
+        const spawns = fs
+          .readFileSync(argLog, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as string[])
+        // Single pass boot — zero failed --mtp retry!
+        expect(spawns).toHaveLength(1)
+        expect(spawns[0]).not.toContain("--mtp")
+        expect(spawns[0]).toContain("--max-slots")
+        expect(spawns[0]![spawns[0]!.indexOf("--max-slots") + 1]).toBe("1")
+        expect(spawns[0]).toContain("--prefix-slots")
+        expect(spawns[0]![spawns[0]!.indexOf("--prefix-slots") + 1]).toBe("4")
+        expect(spawns[0]).toContain("--auto-prefix-cache")
+        expect(qwenSup.isMtpActive()).toBe(true)
+        expect(infos.some((m) => m.includes("already embeds a NextN MTP block"))).toBe(true)
       } finally {
         await qwenSup.dispose()
       }

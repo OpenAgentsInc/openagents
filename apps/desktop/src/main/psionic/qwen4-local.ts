@@ -41,8 +41,14 @@ import {
   type Qwen4SetLoraInput,
   type Qwen4SetLoraResult,
 } from "./qwen4-local-rpc.ts";
+import {
+  buildQwen4LocalServerSpawnArgs,
+  describeCompanionSkipLog,
+  doesGgufEmbedNextNMtpBlock,
+} from "./qwen4-server-args.ts";
 
 export {
+  doesGgufEmbedNextNMtpBlock,
   formatQwen4StartupFailure,
   type Qwen4LoraAdapterInfo,
   type Qwen4QualifyOptions,
@@ -91,6 +97,8 @@ export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly stopTimeoutMs?: number | undefined;
   readonly ctxTokens?: number | undefined;
   readonly draftK?: number | undefined;
+  readonly maxSlots?: number | undefined;
+  readonly prefixSlots?: number | undefined;
   readonly getContextOverride?: (() => number) | undefined;
   readonly getPreferredVariantId?: (() => string | null | undefined) | undefined;
   readonly getMtpEnabled?: (() => boolean) | undefined;
@@ -1241,8 +1249,15 @@ export class Qwen4LocalSupervisor {
     const ctxSize = this.getEffectiveContextTokens();
     const mtpEnabled = this.opts.getMtpEnabled?.() ?? true;
     const mmprojEnabled = this.opts.getMmprojEnabled?.() ?? true;
-    const modelEmbedsMtp =
+    let modelEmbedsMtp =
       resolved.modelPath !== null && this.embeddedMtpModelPaths.has(resolved.modelPath);
+    if (!modelEmbedsMtp && mtpEnabled && resolved.mtpPresent && resolved.modelPath) {
+      if (doesGgufEmbedNextNMtpBlock(resolved.modelPath)) {
+        modelEmbedsMtp = true;
+        this.embeddedMtpModelPaths.add(resolved.modelPath);
+        this.opts.logInfo?.(describeCompanionSkipLog(resolved.modelPath, resolved.mtpPath));
+      }
+    }
     const useMtp =
       mtpEnabled && resolved.mtpPresent && Boolean(resolved.mtpPath) && !modelEmbedsMtp;
     const useMmproj = mmprojEnabled && resolved.mmprojPresent && Boolean(resolved.mmprojPath);
@@ -1253,45 +1268,6 @@ export class Qwen4LocalSupervisor {
       fs.mkdirSync(prefixCacheDir, { recursive: true });
     } catch {
       // Best-effort cache directory creation; never block sidecar spawn on read-only test roots.
-    }
-    const spawnEnv: NodeJS.ProcessEnv = {
-      ...env,
-      QWEN4_PREFIX_CACHE_DIR: prefixCacheDir,
-      ...(env["QWEN4_CACHE_DIR"]?.trim() ? {} : { QWEN4_CACHE_DIR: prefixCacheDir }),
-      ...(env["QWEN4_REPACK_CACHE_DIR"]?.trim() ? {} : { QWEN4_REPACK_CACHE_DIR: prefixCacheDir }),
-    };
-    const rawDraftK =
-      this.opts.draftK ??
-      (env["OA_PSIONIC_QWEN4_DRAFT_K"]?.trim()
-        ? Number.parseInt(env["OA_PSIONIC_QWEN4_DRAFT_K"]!.trim(), 10)
-        : undefined);
-    const explicitDraftK =
-      typeof rawDraftK === "number" && Number.isFinite(rawDraftK) && rawDraftK >= 0
-        ? Math.min(4, Math.max(0, Math.round(rawDraftK)))
-        : undefined;
-
-    const serverArgs: string[] = [
-      "--model",
-      resolved.modelPath ?? "",
-      "--kernels",
-      resolved.kernelsPath ?? "",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--ctx-size",
-      String(ctxSize),
-    ];
-    if (useMtp && resolved.mtpPath) {
-      serverArgs.push("--mtp", resolved.mtpPath);
-    } else if (!mtpEnabled) {
-      serverArgs.push("--no-mtp");
-    }
-    if (explicitDraftK !== undefined && mtpEnabled) {
-      serverArgs.push("--draft-k", String(explicitDraftK));
-    }
-    if (useMmproj && resolved.mmprojPath) {
-      serverArgs.push("--mmproj", resolved.mmprojPath);
     }
 
     const rawChatTemplateFile =
@@ -1307,7 +1283,6 @@ export class Qwen4LocalSupervisor {
     if (candidateChatTemplateFile) {
       if (this.opts.spawnCommand || isNonEmptyFile(candidateChatTemplateFile)) {
         effectiveChatTemplateFile = candidateChatTemplateFile;
-        serverArgs.push("--chat-template-file", effectiveChatTemplateFile);
       } else {
         this.opts.logWarn?.(
           `Skipping missing Qwen4 chat template override file: ${candidateChatTemplateFile}`,
@@ -1330,11 +1305,35 @@ export class Qwen4LocalSupervisor {
     if (candidateLoraPath) {
       if (this.opts.spawnCommand || isNonEmptyFile(candidateLoraPath)) {
         effectiveLoraPath = candidateLoraPath;
-        serverArgs.push("--lora", effectiveLoraPath);
       } else {
         this.opts.logWarn?.(`Skipping missing Qwen4 LoRA adapter file: ${candidateLoraPath}`);
       }
     }
+
+    const { serverArgs, maxSlots } = buildQwen4LocalServerSpawnArgs({
+      modelPath: resolved.modelPath ?? "",
+      kernelsPath: resolved.kernelsPath ?? "",
+      port,
+      ctxSize,
+      mtpEnabled,
+      useMtpCompanion: useMtp,
+      mtpPath: resolved.mtpPath,
+      useMmproj,
+      mmprojPath: resolved.mmprojPath,
+      draftK: this.opts.draftK,
+      maxSlots: this.opts.maxSlots,
+      prefixSlots: this.opts.prefixSlots,
+      chatTemplateFile: effectiveChatTemplateFile,
+      loraPath: effectiveLoraPath,
+      env,
+    });
+    const spawnEnv: NodeJS.ProcessEnv = {
+      ...env,
+      QWEN4_PREFIX_CACHE_DIR: prefixCacheDir,
+      ...(env["QWEN4_CACHE_DIR"]?.trim() ? {} : { QWEN4_CACHE_DIR: prefixCacheDir }),
+      ...(env["QWEN4_REPACK_CACHE_DIR"]?.trim() ? {} : { QWEN4_REPACK_CACHE_DIR: prefixCacheDir }),
+      ...(env["PSIONIC_MAX_SLOTS"]?.trim() ? {} : { PSIONIC_MAX_SLOTS: String(maxSlots) }),
+    };
 
     this.starting = true;
     this.lastError = null;
@@ -1375,7 +1374,7 @@ export class Qwen4LocalSupervisor {
 
       this.lastHealth = boot.health;
       this.lastSpawnedModelFile = resolved.modelPath ? path.basename(resolved.modelPath) : null;
-      this.lastSpawnedWithMtp = useMtp;
+      this.lastSpawnedWithMtp = useMtp || (mtpEnabled && modelEmbedsMtp);
       this.lastSpawnedWithMmproj = useMmproj;
       this.lastSpawnedChatTemplateFile = effectiveChatTemplateFile;
       this.lastSpawnedLoraPath = effectiveLoraPath;
