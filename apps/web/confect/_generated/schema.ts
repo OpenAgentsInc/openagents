@@ -16,6 +16,7 @@ import briefingSubscriptions from "./tables/briefingSubscriptions";
 import browserSessions from "./tables/browserSessions";
 import capabilities from "./tables/capabilities";
 import capabilityGrants from "./tables/capabilityGrants";
+import cmkConfigurations from "./tables/cmkConfigurations";
 import connectorMounts from "./tables/connectorMounts";
 import connectorSyncedFiles from "./tables/connectorSyncedFiles";
 import contextChunks from "./tables/contextChunks";
@@ -81,6 +82,7 @@ import teamDocs from "./tables/teamDocs";
 import teamInvitations from "./tables/teamInvitations";
 import teamMembers from "./tables/teamMembers";
 import teams from "./tables/teams";
+import tenantEncryptionKeys from "./tables/tenantEncryptionKeys";
 import turnEvents from "./tables/turnEvents";
 import turns from "./tables/turns";
 import userProfiles from "./tables/userProfiles";
@@ -111,6 +113,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly browserSessions: typeof browserSessions;
   readonly capabilities: typeof capabilities;
   readonly capabilityGrants: typeof capabilityGrants;
+  readonly cmkConfigurations: typeof cmkConfigurations;
   readonly connectorMounts: typeof connectorMounts;
   readonly connectorSyncedFiles: typeof connectorSyncedFiles;
   readonly contextChunks: typeof contextChunks;
@@ -176,6 +179,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly teamInvitations: typeof teamInvitations;
   readonly teamMembers: typeof teamMembers;
   readonly teams: typeof teams;
+  readonly tenantEncryptionKeys: typeof tenantEncryptionKeys;
   readonly turnEvents: typeof turnEvents;
   readonly turns: typeof turns;
   readonly userProfiles: typeof userProfiles;
@@ -205,6 +209,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   browserSessions,
   capabilities,
   capabilityGrants,
+  cmkConfigurations,
   connectorMounts,
   connectorSyncedFiles,
   contextChunks,
@@ -270,6 +275,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   teamInvitations,
   teamMembers,
   teams,
+  tenantEncryptionKeys,
   turnEvents,
   turns,
   userProfiles,

@@ -61,6 +61,7 @@ import { ChatAuthGuard } from "./chatAuthGuard.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
 import { ScopedConnectorService } from "./connectors/ScopedConnectorService.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
+import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { DocumentText } from "./DocumentText.ts"
 import { EnvironmentStore } from "./EnvironmentStore.ts"
@@ -115,6 +116,7 @@ import { ScopedConnectorsRoutes } from "./routes/scopedConnectorsRoutes.ts"
 import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
+import { EncryptionRoutes } from "./routes/encryptionRoutes.ts"
 import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import { HandoffRoutes } from "./routes/handoffRoutes.ts"
 import { InferenceRoutes } from "./routes/inferenceRoutes.ts"
@@ -221,6 +223,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     EnvironmentStore.layerFromEnv,
     GitHubConnectionStore.layerFromEnv,
     CreditLedgerService.layerFromEnv,
+    EncryptionKeyService.layerFromEnv,
     AuthRateLimitStore.layerFromEnv,
     GitHubWebhookStateStore.layerFromEnv,
     MobilePushService.layerFromEnv,
@@ -620,6 +623,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkflowRoutes,
     SecretRoutes,
     DiagnosticsRoutes,
+    EncryptionRoutes,
     CapabilityRoutes,
     WebReaderRoutes,
     InferenceRoutes,

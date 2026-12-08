@@ -17,6 +17,7 @@ import briefingSubscriptions from "./tables/briefingSubscriptions";
 import browserSessions from "./tables/browserSessions";
 import capabilities from "./tables/capabilities";
 import capabilityGrants from "./tables/capabilityGrants";
+import cmkConfigurations from "./tables/cmkConfigurations";
 import connectorMounts from "./tables/connectorMounts";
 import connectorSyncedFiles from "./tables/connectorSyncedFiles";
 import contextChunks from "./tables/contextChunks";
@@ -82,6 +83,7 @@ import teamDocs from "./tables/teamDocs";
 import teamInvitations from "./tables/teamInvitations";
 import teamMembers from "./tables/teamMembers";
 import teams from "./tables/teams";
+import tenantEncryptionKeys from "./tables/tenantEncryptionKeys";
 import turnEvents from "./tables/turnEvents";
 import turns from "./tables/turns";
 import userProfiles from "./tables/userProfiles";
@@ -112,6 +114,7 @@ export default $defineSchema({
   browserSessions: $Table.tableDefinition(browserSessions),
   capabilities: $Table.tableDefinition(capabilities),
   capabilityGrants: $Table.tableDefinition(capabilityGrants),
+  cmkConfigurations: $Table.tableDefinition(cmkConfigurations),
   connectorMounts: $Table.tableDefinition(connectorMounts),
   connectorSyncedFiles: $Table.tableDefinition(connectorSyncedFiles),
   contextChunks: $Table.tableDefinition(contextChunks),
@@ -177,6 +180,7 @@ export default $defineSchema({
   teamInvitations: $Table.tableDefinition(teamInvitations),
   teamMembers: $Table.tableDefinition(teamMembers),
   teams: $Table.tableDefinition(teams),
+  tenantEncryptionKeys: $Table.tableDefinition(tenantEncryptionKeys),
   turnEvents: $Table.tableDefinition(turnEvents),
   turns: $Table.tableDefinition(turns),
   userProfiles: $Table.tableDefinition(userProfiles),

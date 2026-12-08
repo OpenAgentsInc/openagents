@@ -17,6 +17,7 @@ export type BriefingSubscriptionsDoc = Document.Document<typeof schemaDefinition
 export type BrowserSessionsDoc = Document.Document<typeof schemaDefinition, "browserSessions">;
 export type CapabilitiesDoc = Document.Document<typeof schemaDefinition, "capabilities">;
 export type CapabilityGrantsDoc = Document.Document<typeof schemaDefinition, "capabilityGrants">;
+export type CmkConfigurationsDoc = Document.Document<typeof schemaDefinition, "cmkConfigurations">;
 export type ConnectorMountsDoc = Document.Document<typeof schemaDefinition, "connectorMounts">;
 export type ConnectorSyncedFilesDoc = Document.Document<typeof schemaDefinition, "connectorSyncedFiles">;
 export type ContextChunksDoc = Document.Document<typeof schemaDefinition, "contextChunks">;
@@ -82,6 +83,7 @@ export type TeamDocsDoc = Document.Document<typeof schemaDefinition, "teamDocs">
 export type TeamInvitationsDoc = Document.Document<typeof schemaDefinition, "teamInvitations">;
 export type TeamMembersDoc = Document.Document<typeof schemaDefinition, "teamMembers">;
 export type TeamsDoc = Document.Document<typeof schemaDefinition, "teams">;
+export type TenantEncryptionKeysDoc = Document.Document<typeof schemaDefinition, "tenantEncryptionKeys">;
 export type TurnEventsDoc = Document.Document<typeof schemaDefinition, "turnEvents">;
 export type TurnsDoc = Document.Document<typeof schemaDefinition, "turns">;
 export type UserProfilesDoc = Document.Document<typeof schemaDefinition, "userProfiles">;
@@ -112,6 +114,7 @@ export interface Docs {
   browserSessions: BrowserSessionsDoc;
   capabilities: CapabilitiesDoc;
   capabilityGrants: CapabilityGrantsDoc;
+  cmkConfigurations: CmkConfigurationsDoc;
   connectorMounts: ConnectorMountsDoc;
   connectorSyncedFiles: ConnectorSyncedFilesDoc;
   contextChunks: ContextChunksDoc;
@@ -177,6 +180,7 @@ export interface Docs {
   teamInvitations: TeamInvitationsDoc;
   teamMembers: TeamMembersDoc;
   teams: TeamsDoc;
+  tenantEncryptionKeys: TenantEncryptionKeysDoc;
   turnEvents: TurnEventsDoc;
   turns: TurnsDoc;
   userProfiles: UserProfilesDoc;

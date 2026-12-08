@@ -15,7 +15,7 @@ import {
 } from "@openagentsinc/shared/slack-agent.ts"
 import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import {
-  decryptProviderSecret,
+  decryptAndLazyRotateProviderSecret,
   encryptProviderSecret,
   type ProviderVaultKeyRing
 } from "../ProviderVaultCrypto.ts"
@@ -174,11 +174,29 @@ export const makeSlackAgentStore = (deps: {
   const decryptToken = (ws: StoredWorkspaceDoc, enc: string | undefined): string | null => {
     if (!enc) return null
     try {
-      const out = decryptProviderSecret<{ readonly secret?: string }>(
+      const { value: out, rotated } = decryptAndLazyRotateProviderSecret<{ readonly secret?: string }>(
         keyRing,
         { accountId: ws.teamId, providerAccountId: ws.connectionId },
         enc
       )
+      if (rotated) {
+        const patch: Partial<StoredWorkspaceDoc> =
+          enc === ws.botTokenEnc
+            ? { botTokenEnc: rotated.secretEnc }
+            : enc === ws.appTokenEnc
+              ? { appTokenEnc: rotated.secretEnc }
+              : enc === ws.signingSecretEnc
+                ? { signingSecretEnc: rotated.secretEnc }
+                : {}
+        if (Object.keys(patch).length > 0) {
+          void saveWorkspace({
+            ...ws,
+            ...patch,
+            keyVersion: rotated.keyVersion,
+            updatedMs: Date.now()
+          }).catch(() => undefined)
+        }
+      }
       return typeof out?.secret === "string" && out.secret.trim().length > 0
         ? out.secret.trim()
         : null

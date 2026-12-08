@@ -38,7 +38,7 @@ import { executeDesktopAwarePeerConsult } from "./proDesktopConsultBridge.ts"
 import { ProjectWorkspaceStore, type ProjectWorkspaceStoreApi } from "./ProjectWorkspaceStore.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
-  decryptProviderSecret,
+  decryptAndLazyRotateProviderSecret,
   encryptProviderSecret
 } from "./ProviderVaultCrypto.ts"
 import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStore.ts"
@@ -632,12 +632,42 @@ export const makeProGovernanceServiceImpl = (deps: MakeProGovernanceDeps): ProGo
           )
           if (cred && cred.injectHeader) {
             try {
-              const decrypted = decryptProviderSecret<{ readonly secret: string }>(
+              const { value: decrypted, rotated } = decryptAndLazyRotateProviderSecret<{ readonly secret: string }>(
                 keyRing,
                 { accountId: cred.ownerId, providerAccountId: cred.credentialId },
                 cred.secretEnc
               )
               headers["authorization"] = `Bearer ${decrypted.secret}`
+              if (rotated) {
+                const nowMs = Date.now()
+                const updatedCred: StoredVaultCredentialDoc = {
+                  ...cred,
+                  secretEnc: rotated.secretEnc,
+                  keyVersion: rotated.keyVersion,
+                  updatedMs: nowMs
+                }
+                vaultCredentials.set(cred.credentialId, updatedCred)
+                if (convexClient) {
+                  yield* convexClient
+                    .mutation("capabilitiesAndVaults:upsertVaultCredentialInternal", {
+                      credentialId: updatedCred.credentialId,
+                      vaultId: updatedCred.vaultId,
+                      displayName: updatedCred.displayName,
+                      authType: updatedCred.authType,
+                      ...(updatedCred.mcpServerUrl ? { mcpServerUrl: updatedCred.mcpServerUrl } : {}),
+                      ...(updatedCred.secretName ? { secretName: updatedCred.secretName } : {}),
+                      networkingType: updatedCred.networkingType,
+                      allowedHosts: [...updatedCred.allowedHosts],
+                      injectHeader: updatedCred.injectHeader,
+                      injectBody: updatedCred.injectBody,
+                      secretEnc: updatedCred.secretEnc,
+                      keyVersion: updatedCred.keyVersion,
+                      ...(updatedCred.expiresAtMs !== undefined ? { expiresAtMs: updatedCred.expiresAtMs } : {}),
+                      nowMs
+                    })
+                    .pipe(Effect.catch(() => Effect.void))
+                }
+              }
             } catch {
               // fail closed without leaking
             }

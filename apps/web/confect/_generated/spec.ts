@@ -9,6 +9,7 @@ import capabilitiesAndVaults from "../capabilitiesAndVaults.spec";
 import contextStores from "../contextStores.spec";
 import conversations from "../conversations.spec";
 import desktop from "../desktop.spec";
+import encryptionKeys from "../encryptionKeys.spec";
 import environments from "../environments.spec";
 import events from "../events.spec";
 import github from "../github.spec";
@@ -44,6 +45,7 @@ const spec: Spec.Spec<{
   readonly contextStores: GroupSpec.NamedAt<typeof contextStores, "contextStores">;
   readonly conversations: GroupSpec.NamedAt<typeof conversations, "conversations">;
   readonly desktop: GroupSpec.NamedAt<typeof desktop, "desktop">;
+  readonly encryptionKeys: GroupSpec.NamedAt<typeof encryptionKeys, "encryptionKeys">;
   readonly environments: GroupSpec.NamedAt<typeof environments, "environments">;
   readonly events: GroupSpec.NamedAt<typeof events, "events">;
   readonly github: GroupSpec.NamedAt<typeof github, "github">;
@@ -78,6 +80,7 @@ const spec: Spec.Spec<{
   ["contextStores"]: contextStores,
   ["conversations"]: conversations,
   ["desktop"]: desktop,
+  ["encryptionKeys"]: encryptionKeys,
   ["environments"]: environments,
   ["events"]: events,
   ["github"]: github,

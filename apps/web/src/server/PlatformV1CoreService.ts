@@ -22,6 +22,12 @@ import {
 } from "./ConvexAdminClient.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 import {
+  EncryptionKeyService,
+  type EncryptionKeyServiceApi,
+  makeEncryptionKeyService
+} from "./crypto/EncryptionKeyService.ts"
+import { isVaultCryptoV2Envelope, VaultCryptoError } from "./crypto/VaultCryptoV2.ts"
+import {
   buildProviderVaultKeyRingFromEnv,
   encryptProviderSecret
 } from "./ProviderVaultCrypto.ts"
@@ -56,6 +62,9 @@ interface StoredFileDoc {
   readonly filename: string
   readonly mimeType: string
   readonly bytes: Buffer
+  readonly encryptedBytesEnvelope?: string | undefined
+  readonly extractedText?: string | undefined
+  readonly cmkKeyId?: string | undefined
   readonly sizeBytes: number
   readonly sha256: string
   readonly createdMs: number
@@ -248,6 +257,9 @@ export interface PlatformV1CoreServiceApi {
     accountId: string,
     fileId: string
   ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
+  readonly getRawStoredFileForInspection?: (
+    fileId: string
+  ) => Effect.Effect<{ readonly extractedText?: string | undefined; readonly cmkKeyId?: string | undefined; readonly encryptedBytesEnvelope?: string | undefined; readonly plaintextBytesLength: number } | null>
   readonly createSkill: (
     accountId: string,
     req: V1UpsertSkillRequest
@@ -361,9 +373,13 @@ const makePlatformV1CoreServiceImpl = (deps: {
   readonly teamProjectStore: TeamProjectStoreApi
   readonly creditLedger: CreditLedgerServiceApi
   readonly convexClient?: ConvexAdminClientApi | null | undefined
+  readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
 }): PlatformV1CoreServiceApi => {
   const { teamProjectStore, creditLedger, convexClient } = deps
+  const encryptionService = deps.encryptionService ?? makeEncryptionKeyService()
   const keyRing = buildProviderVaultKeyRingFromEnv()
+  const mapCryptoToV1Error = (err: VaultCryptoError): PlatformV1Error =>
+    new PlatformV1Error(err.message, err.status, err.reason)
 
   const files = new Map<string, StoredFileDoc>()
   const skills = new Map<string, StoredSkillDoc>()
@@ -421,6 +437,8 @@ const makePlatformV1CoreServiceImpl = (deps: {
     sha256: f.sha256,
     kind: f.kind,
     scope_id: f.scopeSessionId ?? null,
+    ...(f.cmkKeyId ? { cmk_key_id: f.cmkKeyId } : {}),
+    encrypted: Boolean(f.cmkKeyId || f.encryptedBytesEnvelope || isVaultCryptoV2Envelope(f.extractedText)),
     downloadable: true,
     created_at: toIso(f.createdMs)
   })
@@ -699,17 +717,37 @@ const makePlatformV1CoreServiceImpl = (deps: {
         const prefix = req.kind === "generated_output" ? "genf" : "file"
         const fileId = makePrefixedId(prefix)
         const nowMs = Date.now()
+        const ownerScope: ProResourceOwnerScope = req.project_id ? "project" : req.team_id ? "team" : "account"
+        const ownerId = req.project_id ?? req.team_id ?? accountId
+        const mimeType = (req.mime_type ?? "application/octet-stream").trim()
+        const plainExtractedText =
+          req.encoding !== "base64" || mimeType.startsWith("text/") || mimeType === "application/json"
+            ? bytes.toString("utf8")
+            : undefined
+        const encResult = yield* encryptionService
+          .encryptWorkspaceFile({
+            fileId,
+            ownerScope,
+            ownerId,
+            ...(req.team_id ? { teamId: req.team_id } : {}),
+            bytes,
+            ...(plainExtractedText !== undefined ? { extractedText: plainExtractedText } : {})
+          })
+          .pipe(Effect.mapError(mapCryptoToV1Error))
         const doc: StoredFileDoc = {
           fileId,
-          ownerScope: req.project_id ? "project" : req.team_id ? "team" : "account",
-          ownerId: req.project_id ?? req.team_id ?? accountId,
+          ownerScope,
+          ownerId,
           ...(req.project_id ? { projectId: req.project_id } : {}),
           ...(req.team_id ? { teamId: req.team_id } : {}),
           ...(req.scope_id ? { scopeSessionId: req.scope_id } : {}),
           kind: req.kind ?? "upload",
           filename,
-          mimeType: (req.mime_type ?? "application/octet-stream").trim(),
-          bytes,
+          mimeType,
+          bytes: encResult.encrypted ? Buffer.alloc(0) : bytes,
+          ...(encResult.bytesEnvelope ? { encryptedBytesEnvelope: encResult.bytesEnvelope } : {}),
+          ...(encResult.extractedText !== undefined ? { extractedText: encResult.extractedText } : {}),
+          ...(encResult.cmkKeyId ? { cmkKeyId: encResult.cmkKeyId } : {}),
           sizeBytes: bytes.byteLength,
           sha256,
           createdMs: nowMs
@@ -729,6 +767,8 @@ const makePlatformV1CoreServiceImpl = (deps: {
               mimeType: doc.mimeType,
               sizeBytes: doc.sizeBytes,
               sha256: doc.sha256,
+              ...(doc.extractedText !== undefined ? { extractedText: doc.extractedText } : {}),
+              ...(doc.cmkKeyId ? { cmkKeyId: doc.cmkKeyId } : {}),
               actorAccountId: accountId,
               nowMs
             })
@@ -748,11 +788,14 @@ const makePlatformV1CoreServiceImpl = (deps: {
                 fileId: fid,
                 ownerScope: (r["ownerScope"] as ProResourceOwnerScope) ?? "account",
                 ownerId: String(r["ownerId"] ?? accountId),
+                ...(typeof r["teamId"] === "string" ? { teamId: r["teamId"] } : {}),
                 ...(typeof r["scopeSessionId"] === "string" ? { scopeSessionId: r["scopeSessionId"] } : {}),
                 kind: (r["kind"] as StoredFileDoc["kind"]) ?? "upload",
                 filename: String(r["filename"] ?? ""),
                 mimeType: String(r["mimeType"] ?? "application/octet-stream"),
                 bytes: Buffer.alloc(0),
+                ...(typeof r["extractedText"] === "string" ? { extractedText: r["extractedText"] } : {}),
+                ...(typeof r["cmkKeyId"] === "string" ? { cmkKeyId: r["cmkKeyId"] } : {}),
                 sizeBytes: Number(r["sizeBytes"] ?? 0),
                 sha256: String(r["sha256"] ?? ""),
                 createdMs: Number(r["createdMs"] ?? 0),
@@ -778,6 +821,23 @@ const makePlatformV1CoreServiceImpl = (deps: {
         if (!f || f.deletedMs !== undefined || (f.ownerScope === "account" && f.ownerId !== accountId)) {
           return yield* Effect.fail(new PlatformV1Error(`File "${fileId}" not found.`, 404, "not_found_error"))
         }
+        if (f.cmkKeyId || f.encryptedBytesEnvelope || isVaultCryptoV2Envelope(f.extractedText)) {
+          const dec = yield* encryptionService
+            .decryptWorkspaceFile({
+              fileId: f.fileId,
+              ownerScope: f.ownerScope,
+              ownerId: f.ownerId,
+              ...(f.teamId ? { teamId: f.teamId } : {}),
+              ...(f.cmkKeyId ? { cmkKeyId: f.cmkKeyId } : {}),
+              ...(f.extractedText !== undefined ? { extractedText: f.extractedText } : {}),
+              ...(f.encryptedBytesEnvelope ? { bytesEnvelope: f.encryptedBytesEnvelope } : {})
+            })
+            .pipe(Effect.mapError(mapCryptoToV1Error))
+          return {
+            ...toFileWire(f),
+            ...(dec.extractedText !== undefined ? { extracted_text: dec.extractedText } : {})
+          }
+        }
         return toFileWire(f)
       }),
 
@@ -787,7 +847,37 @@ const makePlatformV1CoreServiceImpl = (deps: {
         if (!f || f.deletedMs !== undefined || (f.ownerScope === "account" && f.ownerId !== accountId)) {
           return yield* Effect.fail(new PlatformV1Error(`File "${fileId}" not found.`, 404, "not_found_error"))
         }
+        if (f.encryptedBytesEnvelope || f.cmkKeyId || isVaultCryptoV2Envelope(f.extractedText)) {
+          const dec = yield* encryptionService
+            .decryptWorkspaceFile({
+              fileId: f.fileId,
+              ownerScope: f.ownerScope,
+              ownerId: f.ownerId,
+              ...(f.teamId ? { teamId: f.teamId } : {}),
+              ...(f.cmkKeyId ? { cmkKeyId: f.cmkKeyId } : {}),
+              ...(f.extractedText !== undefined ? { extractedText: f.extractedText } : {}),
+              ...(f.encryptedBytesEnvelope ? { bytesEnvelope: f.encryptedBytesEnvelope } : {})
+            })
+            .pipe(Effect.mapError(mapCryptoToV1Error))
+          return {
+            bytes: new Uint8Array(dec.bytes ?? Buffer.alloc(0)),
+            mimeType: f.mimeType,
+            filename: f.filename
+          }
+        }
         return { bytes: new Uint8Array(f.bytes), mimeType: f.mimeType, filename: f.filename }
+      }),
+
+    getRawStoredFileForInspection: (fileId) =>
+      Effect.sync(() => {
+        const f = files.get(fileId.trim())
+        if (!f) return null
+        return {
+          extractedText: f.extractedText,
+          cmkKeyId: f.cmkKeyId,
+          encryptedBytesEnvelope: f.encryptedBytesEnvelope,
+          plaintextBytesLength: f.bytes.byteLength
+        }
       }),
 
     deleteFile: (accountId, fileId) =>
@@ -1328,6 +1418,7 @@ export class PlatformV1CoreService extends Context.Service<
 >()("openagents/PlatformV1CoreService") {
   static readonly layerMemory = (opts?: {
     readonly convexClient?: ConvexAdminClientApi | null | undefined
+    readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
   }): Layer.Layer<
     PlatformV1CoreService,
     never,
@@ -1338,11 +1429,15 @@ export class PlatformV1CoreService extends Context.Service<
       Effect.gen(function*() {
         const teamProjectStore = yield* TeamProjectStore
         const creditLedger = yield* CreditLedgerService
+        const ctxEncryption = yield* Effect.serviceOption(EncryptionKeyService)
+        const encryptionService =
+          opts?.encryptionService ?? (ctxEncryption._tag === "Some" ? ctxEncryption.value : null)
         return PlatformV1CoreService.of(
           makePlatformV1CoreServiceImpl({
             teamProjectStore,
             creditLedger,
-            convexClient: opts?.convexClient ?? null
+            convexClient: opts?.convexClient ?? null,
+            encryptionService
           })
         )
       })
@@ -1360,11 +1455,13 @@ export class PlatformV1CoreService extends Context.Service<
           const convexClient = yield* ConvexAdminClient
           const teamProjectStore = yield* TeamProjectStore
           const creditLedger = yield* CreditLedgerService
+          const ctxEncryption = yield* Effect.serviceOption(EncryptionKeyService)
           return PlatformV1CoreService.of(
             makePlatformV1CoreServiceImpl({
               teamProjectStore,
               creditLedger,
-              convexClient
+              convexClient,
+              encryptionService: ctxEncryption._tag === "Some" ? ctxEncryption.value : null
             })
           )
         })

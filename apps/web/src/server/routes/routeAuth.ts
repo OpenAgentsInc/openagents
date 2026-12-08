@@ -781,6 +781,38 @@ export const AUTONOMOUS_SUBSTRATE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> 
 )
 
 /**
+ * Registered static authorization policy for Cloud KMS & Enterprise BYOK/CMEK
+ * encryption routes (`src/server/routes/encryptionRoutes.ts`, Wave E0).
+ */
+export const ENCRYPTION_ROUTE_AUTH_SPECS = {
+  encryptionStatus: {
+    method: "GET",
+    path: "/api/encryption/status",
+    authScope: "authenticated",
+    summary:
+      "Inspect active Cloud KMS provider mode, active tenant keyEpoch, and team CMEK status"
+  },
+  registerTeamCmk: {
+    method: "POST",
+    path: "/api/teams/:teamId/cmk",
+    authScope: "team_member",
+    summary:
+      "Verify customer KMS key round-trip access, register cmkConfigurations, and provision a CMEK-wrapped tenant DEK"
+  },
+  evictTeamCmk: {
+    method: "POST",
+    path: "/api/teams/:teamId/cmk/evict",
+    authScope: "team_member",
+    summary:
+      "Immediately evict and zeroize all cached RAM DEKs for a team (instant CMEK kill-switch)"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const ENCRYPTION_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  ENCRYPTION_ROUTE_AUTH_SPECS
+)
+
+/**
  * Static route authorization policy registry for `src/mcp/GatewayRoutes.ts`.
  */
 export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
@@ -866,7 +898,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "proAudioRoutes",
   "syncPromoteRoutes",
   "actionInvokeRoutes",
-  "autonomousSubstrateRoutes"
+  "autonomousSubstrateRoutes",
+  "encryptionRoutes"
 ]
 
 /**

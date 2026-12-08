@@ -1,0 +1,13 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/encryptionKeys";
+
+export const getActiveTenantKeyInternal = registeredFunctions.getActiveTenantKeyInternal;
+export const getCmkConfigByIdInternal = registeredFunctions.getCmkConfigByIdInternal;
+export const getTeamCmkConfigInternal = registeredFunctions.getTeamCmkConfigInternal;
+export const getTenantKeyByEpochInternal = registeredFunctions.getTenantKeyByEpochInternal;
+export const listKeysNeedingRekeyInternal = registeredFunctions.listKeysNeedingRekeyInternal;
+export const listTenantKeysInternal = registeredFunctions.listTenantKeysInternal;
+export const rekeyWrappedDekInternal = registeredFunctions.rekeyWrappedDekInternal;
+export const rotateTenantKeyInternal = registeredFunctions.rotateTenantKeyInternal;
+export const updateCmkConfigStatusInternal = registeredFunctions.updateCmkConfigStatusInternal;
+export const upsertCmkConfigInternal = registeredFunctions.upsertCmkConfigInternal;
+export const upsertTenantKeyInternal = registeredFunctions.upsertTenantKeyInternal;

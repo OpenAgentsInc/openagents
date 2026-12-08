@@ -39,6 +39,7 @@ import {
 } from "./ConvexAdminClient.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
+  decryptAndLazyRotateProviderSecret,
   decryptProviderSecret,
   encryptProviderSecret,
   ProviderVaultCryptoError,
@@ -3273,18 +3274,14 @@ const buildService = (
       const secretRow = yield* backend.getSecret(accountId, providerAccountId)
       let availableModels = existing.availableModels
       if (secretRow) {
-        const decrypted = yield* Effect.try({
-          try: () =>
-            decryptProviderSecret<StoredProviderSecret>(
-              keyRing,
-              {
-                accountId: secretRow.secret.accountId,
-                providerAccountId
-              },
-              secretRow.secret.secretEnc
-            ),
+        const decRes = yield* Effect.try({
+          try: () => decryptAndLazyRotateProviderSecret<StoredProviderSecret>(keyRing, { accountId: secretRow.secret.accountId, providerAccountId }, secretRow.secret.secretEnc),
           catch: mapCryptoError
         })
+        if (decRes.rotated) {
+          yield* backend.completeRefresh({ accountId, providerAccountId, secretEnc: decRes.rotated.secretEnc, keyVersion: decRes.rotated.keyVersion, ...(secretRow.secret.expiresAtMs !== undefined ? { expiresAtMs: secretRow.secret.expiresAtMs } : {}), status: secretRow.account.status, nowMs }).pipe(Effect.ignore)
+        }
+        const decrypted = decRes.value
         if (decrypted.kind === "api_key" && decrypted.provider === "openai") {
           availableModels = yield* fetchOpenAiModelsBestEffort(
             decrypted.apiKey,
@@ -3419,18 +3416,14 @@ const buildService = (
         )
       }
 
-      let decrypted = yield* Effect.try({
-        try: () =>
-          decryptProviderSecret<StoredProviderSecret>(
-            keyRing,
-            {
-              accountId: secretRow.secret.accountId,
-              providerAccountId
-            },
-            secretRow.secret.secretEnc
-          ),
+      const decRes = yield* Effect.try({
+        try: () => decryptAndLazyRotateProviderSecret<StoredProviderSecret>(keyRing, { accountId: secretRow.secret.accountId, providerAccountId }, secretRow.secret.secretEnc),
         catch: mapCryptoError
       })
+      if (decRes.rotated) {
+        yield* backend.completeRefresh({ accountId, providerAccountId, secretEnc: decRes.rotated.secretEnc, keyVersion: decRes.rotated.keyVersion, ...(secretRow.secret.expiresAtMs !== undefined ? { expiresAtMs: secretRow.secret.expiresAtMs } : {}), status: secretRow.account.status, nowMs }).pipe(Effect.ignore)
+      }
+      let decrypted = decRes.value
       let account = secretRow.account
       let expiresAtMs = secretRow.secret.expiresAtMs
 
