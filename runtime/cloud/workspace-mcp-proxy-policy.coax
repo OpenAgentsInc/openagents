@@ -1,0 +1,104 @@
+// #authority Sealed Remote MCP Connection Proxy on Action Bus with Pre-Send Input Schema Validation (#14528).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-mcp-proxy-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-mcp-proxy-policy.coax --changed origin/main
+#authority;
+
+MCP_EFFECT_READ :: 1;
+MCP_EFFECT_USE :: 2;
+MCP_EFFECT_MANAGE :: 3;
+
+MCP_ARGS_MAX_BYTES :: 262144;
+MCP_RESP_MAX_BYTES :: 1048576;
+
+MCP_ADMIT_OK :: 0;
+MCP_ERR_INSECURE_SCHEME :: 1;
+MCP_ERR_SSRF_BLOCKED :: 2;
+MCP_ERR_URL_CREDENTIALS :: 3;
+MCP_ERR_ARGS_TOO_LARGE :: 4;
+MCP_ERR_RESP_TOO_LARGE :: 5;
+MCP_ERR_TOOL_FORBIDDEN :: 6;
+MCP_ERR_CONNECTION_DISABLED :: 7;
+
+mcp_endpoint_admit :: (
+  is_https: bool,
+  is_http_loopback: bool,
+  allow_loopback_dev: bool,
+  is_private_or_metadata_ip: bool,
+  has_embedded_credentials: bool
+) -> int #effects(all) {
+  if has_embedded_credentials { return MCP_ERR_URL_CREDENTIALS; }
+  if is_private_or_metadata_ip && !is_http_loopback { return MCP_ERR_SSRF_BLOCKED; }
+  if is_https {
+    if is_private_or_metadata_ip { return MCP_ERR_SSRF_BLOCKED; }
+    return MCP_ADMIT_OK;
+  }
+  if is_http_loopback && allow_loopback_dev {
+    return MCP_ADMIT_OK;
+  }
+  return MCP_ERR_INSECURE_SCHEME;
+}
+
+mcp_tool_required_effect :: (
+  read_only_hint: bool,
+  destructive_hint: bool,
+  require_manage_for_destructive: bool
+) -> int #effects(all) {
+  if destructive_hint && require_manage_for_destructive {
+    return MCP_EFFECT_MANAGE;
+  }
+  if read_only_hint && !destructive_hint {
+    return MCP_EFFECT_READ;
+  }
+  return MCP_EFFECT_USE;
+}
+
+mcp_call_admit :: (
+  connection_enabled: bool,
+  tool_in_allowlist: bool,
+  tool_in_denylist: bool,
+  args_bytes: int
+) -> int #effects(all) {
+  if !connection_enabled { return MCP_ERR_CONNECTION_DISABLED; }
+  if tool_in_denylist || !tool_in_allowlist { return MCP_ERR_TOOL_FORBIDDEN; }
+  if args_bytes < 0 || args_bytes > MCP_ARGS_MAX_BYTES { return MCP_ERR_ARGS_TOO_LARGE; }
+  return MCP_ADMIT_OK;
+}
+
+mcp_response_size_admit :: (resp_bytes: int) -> int #effects(all) {
+  if resp_bytes < 0 || resp_bytes > MCP_RESP_MAX_BYTES {
+    return MCP_ERR_RESP_TOO_LARGE;
+  }
+  return MCP_ADMIT_OK;
+}
+
+#test "HTTPS / SSRF endpoint admission, tool effect mapping, and payload size bounds" {
+  #assert mcp_endpoint_admit(true, false, false, false, false) == MCP_ADMIT_OK;
+  #assert mcp_endpoint_admit(true, false, false, false, true) == MCP_ERR_URL_CREDENTIALS;
+  #assert mcp_endpoint_admit(true, false, false, true, false) == MCP_ERR_SSRF_BLOCKED;
+  #assert mcp_endpoint_admit(true, true, true, true, false) == MCP_ERR_SSRF_BLOCKED;
+  #assert mcp_endpoint_admit(false, true, true, true, false) == MCP_ADMIT_OK;
+  #assert mcp_endpoint_admit(false, true, false, true, false) == MCP_ERR_INSECURE_SCHEME;
+  #assert mcp_endpoint_admit(false, false, true, false, false) == MCP_ERR_INSECURE_SCHEME;
+  #assert mcp_endpoint_admit(false, false, true, true, false) == MCP_ERR_SSRF_BLOCKED;
+
+  #assert mcp_tool_required_effect(true, false, false) == MCP_EFFECT_READ;
+  #assert mcp_tool_required_effect(true, false, true) == MCP_EFFECT_READ;
+  #assert mcp_tool_required_effect(true, true, false) == MCP_EFFECT_USE;
+  #assert mcp_tool_required_effect(false, false, true) == MCP_EFFECT_USE;
+  #assert mcp_tool_required_effect(false, true, false) == MCP_EFFECT_USE;
+  #assert mcp_tool_required_effect(false, true, true) == MCP_EFFECT_MANAGE;
+  #assert mcp_tool_required_effect(true, true, true) == MCP_EFFECT_MANAGE;
+
+  #assert mcp_call_admit(true, true, false, 0) == MCP_ADMIT_OK;
+  #assert mcp_call_admit(true, true, false, 262144) == MCP_ADMIT_OK;
+  #assert mcp_call_admit(false, true, false, 10) == MCP_ERR_CONNECTION_DISABLED;
+  #assert mcp_call_admit(true, false, false, 10) == MCP_ERR_TOOL_FORBIDDEN;
+  #assert mcp_call_admit(true, true, true, 10) == MCP_ERR_TOOL_FORBIDDEN;
+  #assert mcp_call_admit(true, true, false, -1) == MCP_ERR_ARGS_TOO_LARGE;
+  #assert mcp_call_admit(true, true, false, 262145) == MCP_ERR_ARGS_TOO_LARGE;
+
+  #assert mcp_response_size_admit(0) == MCP_ADMIT_OK;
+  #assert mcp_response_size_admit(1048576) == MCP_ADMIT_OK;
+  #assert mcp_response_size_admit(-1) == MCP_ERR_RESP_TOO_LARGE;
+  #assert mcp_response_size_admit(1048577) == MCP_ERR_RESP_TOO_LARGE;
+}

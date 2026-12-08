@@ -370,3 +370,18 @@ export const validateOutputAgainstSchema = (
   validateNode(structuredContent, outputSchema, outputSchema, "$", errors, new Set())
   return errors
 }
+
+/**
+ * Validates outbound tool `arguments` against a tool's declared JSON Schema `inputSchema`
+ * BEFORE any remote MCP network request is sent (#14528).
+ */
+export const validateInputAgainstSchema = (
+  argumentsPayload: unknown,
+  inputSchema: unknown
+): ReadonlyArray<string> => {
+  if (inputSchema === undefined || inputSchema === null) return []
+  const normalizedArgs = argumentsPayload === undefined ? {} : argumentsPayload
+  const errors: Array<string> = []
+  validateNode(normalizedArgs, inputSchema, inputSchema, "$", errors, new Set())
+  return errors
+}

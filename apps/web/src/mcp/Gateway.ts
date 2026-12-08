@@ -10,7 +10,10 @@ import {
 } from "./CredentialVault.ts"
 import { McpOAuthClient, type McpOAuthClientError } from "./OAuthClient.ts"
 import { parseWwwAuthenticateBearer } from "./OAuthPolicy.ts"
-import { validateOutputAgainstSchema } from "./OutputSchemaValidator.ts"
+import {
+  validateInputAgainstSchema,
+  validateOutputAgainstSchema
+} from "./OutputSchemaValidator.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 
 /**
@@ -1099,6 +1102,25 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
               }
               const tool = resolved.tool
               const readOnly = isToolReadOnly(tool)
+
+              // Pre-send JSON Schema validation on outbound tool arguments (#14528).
+              if (input.requestState === undefined) {
+                const inputDiags = validateInputAgainstSchema(
+                  input.arguments,
+                  tool.inputSchema
+                )
+                if (inputDiags.length > 0) {
+                  return yield* Effect.fail(
+                    new McpGatewayError({
+                      connectorId: connector.id,
+                      status: 422,
+                      code: "invalid_tool_arguments",
+                      message: `Tool '${input.toolName}' arguments failed inputSchema validation: ${inputDiags.join("; ")}`,
+                      diagnostics: inputDiags
+                    })
+                  )
+                }
+              }
 
               // Step 2: Execute the tool call; ONLY retry if the tool explicitly declares `readOnlyHint === true`.
               const cleanIdempotencyKey =

@@ -303,11 +303,18 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   `<= 64`) without mutating parent turns, `<= 768 KiB` (`786,432` bytes) history pages with exact
   `omitted_updates` accounting, `protected` holdout `404` invisibility, and USD spend-cutoff
   preflight on `agent_session.send`.
+- **Sealed Remote MCP Connection Proxy (`openagents.connection.mcp.*`, `#14528`).**
+  `#authority` `workspace-mcp-proxy-policy.coax` enforces HTTPS/SSRF endpoint admission, tool
+  allowlist/denylist boundaries, dynamic `readOnlyHint`/`destructiveHint` effect mapping (`read` vs
+  `use` vs `manage`), pre-send `inputSchema` JSON Schema validation (`422 invalid_tool_arguments`
+  with `0` upstream network calls on schema mismatch), and host-sealed `McpCredentialVault` token
+  injection with zero plaintext/ciphertext credential exposure to guest callers.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
 `runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
 `runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax`,
 `runtime/cloud/workspace-website-policy.coax`, `runtime/cloud/workspace-knowledge-telemetry-policy.coax`,
-`runtime/cloud/dogfood-refinery-policy.coax`, `runtime/cloud/workspace-session-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts`.
+`runtime/cloud/dogfood-refinery-policy.coax`, `runtime/cloud/workspace-session-policy.coax`,
+`runtime/cloud/workspace-mcp-proxy-policy.coax` (`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts`.
