@@ -15,12 +15,14 @@
 import crypto from "node:crypto"
 import net from "node:net"
 import path from "node:path"
+import { Clock, Data, Deferred, Duration, Effect, Exit, Option } from "effect"
 import {
   DEFAULT_HOST_TAILNET_RPC_PORT,
   HOST_WORKSPACE_TOOL_SCHEMA_ID,
   isTailscaleIpv4,
   isTailscaleIpv6
 } from "@openagentsinc/shared/agent-q-routing.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { QExecutionWorldApi, QSubprocessResult } from "./seams.ts"
 
 const HT_DIRECT_SCHEMA = "openagents.history-observer-direct.v1"
@@ -134,11 +136,40 @@ const assertSafeRemoteRpcHost = (ip: string, allowLoopback: boolean): string => 
   )
 }
 
-interface PendingRpc {
-  readonly resolve: (val: Record<string, unknown>) => void
-  readonly reject: (err: Error) => void
-  readonly timer: ReturnType<typeof setTimeout>
-}
+export class RemoteExecutionWorldError extends Data.TaggedError("RemoteExecutionWorldError")<{
+  readonly message: string
+  readonly code?: string | undefined
+  readonly cause?: unknown
+}> {}
+
+const toRemoteWorldError = (err: unknown, code?: string): RemoteExecutionWorldError =>
+  err instanceof RemoteExecutionWorldError
+    ? err
+    : new RemoteExecutionWorldError({
+        message: err instanceof Error ? err.message : String(err),
+        ...(code !== undefined ? { code } : {}),
+        cause: err
+      })
+
+const writeSocketLineEffect = (
+  sock: net.Socket,
+  data: string
+): Effect.Effect<void, RemoteExecutionWorldError> =>
+  Effect.callback<void, RemoteExecutionWorldError>((resume) => {
+    let settled = false
+    sock.write(data, "utf8", (err) => {
+      if (settled) return
+      settled = true
+      if (err) {
+        resume(Effect.fail(toRemoteWorldError(err)))
+      } else {
+        resume(Effect.void)
+      }
+    })
+    return Effect.sync(() => {
+      settled = true
+    })
+  })
 
 export class RemoteHostTailnetRpcClient {
   readonly hostIp: string
@@ -153,8 +184,11 @@ export class RemoteHostTailnetRpcClient {
   private hostLabel: string
   private socket: net.Socket | null = null
   private lineBuf = ""
-  private connecting: Promise<void> | null = null
-  private readonly pending = new Map<string, PendingRpc>()
+  private connectingDeferred: Deferred.Deferred<void, RemoteExecutionWorldError> | null = null
+  private readonly pending = new Map<
+    string,
+    Deferred.Deferred<Record<string, unknown>, RemoteExecutionWorldError>
+  >()
   private closed = false
 
   constructor(options: RemoteHostTailnetRpcClientOptions) {
@@ -180,163 +214,208 @@ export class RemoteHostTailnetRpcClient {
 
   /** Tears down the current TCP socket (useful for testing mid-exec disconnect & cursor resume). */
   dropSocketForReconnect(): void {
-    this.destroySocket(new Error("Tailscale direct TCP socket dropped"))
+    this.destroySocket(
+      new RemoteExecutionWorldError({ message: "Tailscale direct TCP socket dropped" })
+    )
   }
 
   close(): void {
     this.closed = true
-    this.destroySocket(new Error("RemoteHostTailnetRpcClient closed"))
+    this.destroySocket(
+      new RemoteExecutionWorldError({ message: "RemoteHostTailnetRpcClient closed" })
+    )
   }
 
-  private destroySocket(reason: Error): void {
+  private destroySocket(reason: RemoteExecutionWorldError): void {
     if (this.socket) {
       try {
         this.socket.destroy()
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("remoteExecutionWorld.destroySocket", err)
       }
       this.socket = null
     }
     this.lineBuf = ""
-    for (const [id, p] of this.pending.entries()) {
-      clearTimeout(p.timer)
-      p.reject(reason)
+    for (const [id, deferred] of this.pending.entries()) {
       this.pending.delete(id)
+      Deferred.doneUnsafe(deferred, Exit.fail(reason))
     }
+  }
+
+  ensureGrantEffect(force = false): Effect.Effect<RemoteHostGrant, RemoteExecutionWorldError> {
+    const self = this
+    return Effect.gen(function* () {
+      const nowSec = Math.floor((yield* Clock.currentTimeMillis) / 1000)
+      if (!force && self.grant && self.grant.expiresSec > nowSec + 60) {
+        return self.grant
+      }
+      const reqLine =
+        JSON.stringify({
+          v: HT_GRANT_REQUEST_SCHEMA,
+          requires: [],
+          device: self.devicePubkey,
+          label: self.deviceLabel
+        }) + "\n"
+      const replyLine = yield* self.oneShotLineEffect(reqLine)
+      const parsed = yield* Effect.try({
+        try: () => JSON.parse(replyLine) as Record<string, unknown>,
+        catch: (err) => toRemoteWorldError(err)
+      })
+      if (typeof parsed["refused"] === "string" && parsed["refused"].length > 0) {
+        return yield* Effect.fail(
+          new RemoteExecutionWorldError({
+            message: `Tailnet direct grant refused by ${self.hostIp}: ${parsed["refused"]}`
+          })
+        )
+      }
+      if (
+        typeof parsed["host"] !== "string" ||
+        typeof parsed["grant"] !== "string" ||
+        typeof parsed["epoch"] !== "number"
+      ) {
+        return yield* Effect.fail(
+          new RemoteExecutionWorldError({
+            message: `Malformed tailnet grant response from ${self.hostIp}`
+          })
+        )
+      }
+      const grant: RemoteHostGrant = {
+        hostId: parsed["host"],
+        hostLabel:
+          typeof parsed["label"] === "string" && parsed["label"].trim().length > 0
+            ? parsed["label"].trim()
+            : self.hostLabel,
+        grantId: parsed["grant"],
+        epoch: parsed["epoch"],
+        expiresSec:
+          typeof parsed["expires"] === "number" ? parsed["expires"] : nowSec + 86_400
+      }
+      self.grant = grant
+      self.hostLabel = grant.hostLabel
+      return grant
+    })
   }
 
   async ensureGrant(force = false): Promise<RemoteHostGrant> {
-    if (!force && this.grant && this.grant.expiresSec > Math.floor(Date.now() / 1000) + 60) {
-      return this.grant
-    }
-    const reqLine =
-      JSON.stringify({
-        v: HT_GRANT_REQUEST_SCHEMA,
-        requires: [],
-        device: this.devicePubkey,
-        label: this.deviceLabel
-      }) + "\n"
-    const replyLine = await this.oneShotLine(reqLine)
-    const parsed = JSON.parse(replyLine) as Record<string, unknown>
-    if (typeof parsed["refused"] === "string" && parsed["refused"].length > 0) {
-      throw new Error(`Tailnet direct grant refused by ${this.hostIp}: ${parsed["refused"]}`)
-    }
-    if (
-      typeof parsed["host"] !== "string" ||
-      typeof parsed["grant"] !== "string" ||
-      typeof parsed["epoch"] !== "number"
-    ) {
-      throw new Error(`Malformed tailnet grant response from ${this.hostIp}`)
-    }
-    const grant: RemoteHostGrant = {
-      hostId: parsed["host"],
-      hostLabel:
-        typeof parsed["label"] === "string" && parsed["label"].trim().length > 0
-          ? parsed["label"].trim()
-          : this.hostLabel,
-      grantId: parsed["grant"],
-      epoch: parsed["epoch"],
-      expiresSec:
-        typeof parsed["expires"] === "number"
-          ? parsed["expires"]
-          : Math.floor(Date.now() / 1000) + 86_400
-    }
-    this.grant = grant
-    this.hostLabel = grant.hostLabel
-    return grant
+    return Effect.runPromise(this.ensureGrantEffect(force))
   }
 
-  private oneShotLine(line: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-      const sock = net.createConnection({ host: this.hostIp, port: this.port })
+  private oneShotLineEffect(line: string): Effect.Effect<string, RemoteExecutionWorldError> {
+    const self = this
+    const readLine = Effect.callback<string, RemoteExecutionWorldError>((resume) => {
+      const sock = net.createConnection({ host: self.hostIp, port: self.port })
       let buf = ""
       let settled = false
-      const done = (err: Error | null, res?: string) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
+      const cleanup = (): void => {
+        sock.off("error", onError)
+        sock.off("connect", onConnect)
+        sock.off("data", onData)
+        sock.off("close", onClose)
         try {
           sock.destroy()
-        } catch {
-          // ignore
+        } catch (err) {
+          recordNonFatalError("remoteExecutionWorld.oneShotDestroy", err)
         }
-        if (err) reject(err)
-        else resolve(res ?? "")
       }
-      const timer = setTimeout(
-        () => done(new Error(`Tailnet RPC connect timeout to ${this.hostIp}:${this.port}`)),
-        this.connectTimeoutMs
-      )
-      sock.once("error", (err) => done(err instanceof Error ? err : new Error(String(err))))
-      sock.once("connect", () => {
+      const done = (err: RemoteExecutionWorldError | null, res?: string): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        if (err) resume(Effect.fail(err))
+        else resume(Effect.succeed(res ?? ""))
+      }
+      const onError = (err: Error): void => {
+        done(toRemoteWorldError(err))
+      }
+      const onConnect = (): void => {
         sock.write(line, "utf8")
-      })
-      sock.on("data", (chunk: Buffer) => {
+      }
+      const onData = (chunk: Buffer): void => {
         buf += chunk.toString("utf8")
         const nl = buf.indexOf("\n")
         if (nl >= 0) {
           done(null, buf.slice(0, nl).trim())
         }
-      })
-      sock.once("close", () => {
-        if (!settled) done(new Error(`Tailnet RPC socket closed before reply from ${this.hostIp}`))
+      }
+      const onClose = (): void => {
+        if (!settled) {
+          done(
+            new RemoteExecutionWorldError({
+              message: `Tailnet RPC socket closed before reply from ${self.hostIp}`
+            })
+          )
+        }
+      }
+      sock.once("error", onError)
+      sock.once("connect", onConnect)
+      sock.on("data", onData)
+      sock.once("close", onClose)
+      return Effect.sync(() => {
+        settled = true
+        cleanup()
       })
     })
+
+    return readLine.pipe(
+      Effect.timeoutOption(Duration.millis(self.connectTimeoutMs)),
+      Effect.flatMap((opt) =>
+        Option.isSome(opt)
+          ? Effect.succeed(opt.value)
+          : Effect.fail(
+              new RemoteExecutionWorldError({
+                message: `Tailnet RPC connect timeout to ${self.hostIp}:${self.port}`
+              })
+            )
+      )
+    )
   }
 
-  private async ensureDirectSocket(): Promise<net.Socket> {
-    if (this.closed) throw new Error("RemoteHostTailnetRpcClient is closed")
-    if (this.socket && !this.socket.destroyed) return this.socket
-    if (this.connecting) {
-      await this.connecting
-      if (this.socket && !this.socket.destroyed) return this.socket
-    }
-    this.connecting = new Promise<void>((resolve, reject) => {
-      const sock = net.createConnection({ host: this.hostIp, port: this.port })
+  private openDirectSocketHandshakeEffect(): Effect.Effect<void, RemoteExecutionWorldError> {
+    const self = this
+    const connect = Effect.callback<void, RemoteExecutionWorldError>((resume) => {
+      const sock = net.createConnection({ host: self.hostIp, port: self.port })
       let handshakeBuf = ""
       let handshaked = false
       let settled = false
-      const fail = (err: Error) => {
-        if (!settled) {
-          settled = true
-          clearTimeout(timer)
-          try {
-            sock.destroy()
-          } catch {
-            // ignore
-          }
-          reject(err)
-        }
-      }
-      const timer = setTimeout(
-        () => fail(new Error(`Tailnet direct handshake timeout to ${this.hostIp}:${this.port}`)),
-        this.connectTimeoutMs
-      )
 
-      const handlePostHandshakeData = (text: string) => {
-        this.lineBuf += text
+      const handlePostHandshakeData = (text: string): void => {
+        self.lineBuf += text
         while (true) {
-          const nl = this.lineBuf.indexOf("\n")
+          const nl = self.lineBuf.indexOf("\n")
           if (nl < 0) break
-          const rawLine = this.lineBuf.slice(0, nl).trim()
-          this.lineBuf = this.lineBuf.slice(nl + 1)
+          const rawLine = self.lineBuf.slice(0, nl).trim()
+          self.lineBuf = self.lineBuf.slice(nl + 1)
           if (!rawLine) continue
           try {
             const parsed = JSON.parse(rawLine) as Record<string, unknown>
             const reqId = typeof parsed["requestId"] === "string" ? parsed["requestId"] : ""
-            const pend = this.pending.get(reqId)
+            const pend = self.pending.get(reqId)
             if (pend) {
-              clearTimeout(pend.timer)
-              this.pending.delete(reqId)
-              pend.resolve(parsed)
+              self.pending.delete(reqId)
+              Deferred.doneUnsafe(pend, Exit.succeed(parsed))
             }
-          } catch {
-            // Ignore non-JSON or unrelated push lines
+          } catch (err) {
+            recordNonFatalError("remoteExecutionWorld.parsePostHandshakeLine", err)
           }
         }
       }
 
-      sock.on("data", (chunk: Buffer) => {
+      const fail = (err: RemoteExecutionWorldError): void => {
+        if (settled) return
+        settled = true
+        sock.off("data", onData)
+        sock.off("error", onError)
+        sock.off("close", onClose)
+        sock.off("connect", onConnect)
+        try {
+          sock.destroy()
+        } catch (destroyErr) {
+          recordNonFatalError("remoteExecutionWorld.handshakeDestroy", destroyErr)
+        }
+        resume(Effect.fail(err))
+      }
+
+      const onData = (chunk: Buffer): void => {
         const text = chunk.toString("utf8")
         if (!handshaked) {
           handshakeBuf += text
@@ -347,46 +426,216 @@ export class RemoteHostTailnetRpcClient {
           try {
             const ack = JSON.parse(ackRaw) as Record<string, unknown>
             if (typeof ack["refused"] === "string" && ack["refused"].length > 0) {
-              fail(new Error(`Tailnet direct session refused by ${this.hostIp}: ${ack["refused"]}`))
+              fail(
+                new RemoteExecutionWorldError({
+                  message: `Tailnet direct session refused by ${self.hostIp}: ${ack["refused"]}`
+                })
+              )
               return
             }
             handshaked = true
             settled = true
-            clearTimeout(timer)
-            this.socket = sock
-            this.lineBuf = ""
+            self.socket = sock
+            self.lineBuf = ""
             if (remainder.length > 0) handlePostHandshakeData(remainder)
-            resolve()
+            resume(Effect.void)
           } catch (err) {
-            fail(err instanceof Error ? err : new Error(String(err)))
+            fail(toRemoteWorldError(err))
           }
           return
         }
         handlePostHandshakeData(text)
-      })
+      }
 
-      sock.once("error", (err) => {
-        const e = err instanceof Error ? err : new Error(String(err))
+      const onError = (err: Error): void => {
+        const e = toRemoteWorldError(err)
         if (!handshaked) fail(e)
-        else this.destroySocket(e)
-      })
-      sock.once("close", () => {
-        if (!handshaked) fail(new Error(`Direct socket closed during handshake with ${this.hostIp}`))
-        else this.destroySocket(new Error(`Direct socket closed by ${this.hostIp}`))
-      })
-      sock.once("connect", () => {
+        else self.destroySocket(e)
+      }
+
+      const onClose = (): void => {
+        if (!handshaked) {
+          fail(
+            new RemoteExecutionWorldError({
+              message: `Direct socket closed during handshake with ${self.hostIp}`
+            })
+          )
+        } else {
+          self.destroySocket(
+            new RemoteExecutionWorldError({
+              message: `Direct socket closed by ${self.hostIp}`
+            })
+          )
+        }
+      }
+
+      const onConnect = (): void => {
         sock.write(`${JSON.stringify({ v: HT_DIRECT_SCHEMA, requires: [] })}\n`, "utf8")
+      }
+
+      sock.on("data", onData)
+      sock.once("error", onError)
+      sock.once("close", onClose)
+      sock.once("connect", onConnect)
+
+      return Effect.sync(() => {
+        if (!handshaked) {
+          settled = true
+          sock.off("data", onData)
+          sock.off("error", onError)
+          sock.off("close", onClose)
+          sock.off("connect", onConnect)
+          try {
+            sock.destroy()
+          } catch (err) {
+            recordNonFatalError("remoteExecutionWorld.handshakeInterruptDestroy", err)
+          }
+        }
       })
     })
-    try {
-      await this.connecting
-    } finally {
-      this.connecting = null
-    }
-    if (!this.socket || this.socket.destroyed) {
-      throw new Error(`Failed to open direct Tailscale socket to ${this.hostIp}:${this.port}`)
-    }
-    return this.socket
+
+    return connect.pipe(
+      Effect.timeoutOption(Duration.millis(self.connectTimeoutMs)),
+      Effect.flatMap((opt) =>
+        Option.isSome(opt)
+          ? Effect.void
+          : Effect.fail(
+              new RemoteExecutionWorldError({
+                message: `Tailnet direct handshake timeout to ${self.hostIp}:${self.port}`
+              })
+            )
+      )
+    )
+  }
+
+  private ensureDirectSocketEffect(): Effect.Effect<net.Socket, RemoteExecutionWorldError> {
+    const self = this
+    return Effect.gen(function* () {
+      if (self.closed) {
+        return yield* Effect.fail(
+          new RemoteExecutionWorldError({ message: "RemoteHostTailnetRpcClient is closed" })
+        )
+      }
+      if (self.socket && !self.socket.destroyed) return self.socket
+      if (self.connectingDeferred) {
+        yield* Deferred.await(self.connectingDeferred)
+        if (self.socket && !self.socket.destroyed) return self.socket
+      }
+      const gate = yield* Deferred.make<void, RemoteExecutionWorldError>()
+      self.connectingDeferred = gate
+      const connectExit = yield* Effect.exit(self.openDirectSocketHandshakeEffect()).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            if (self.connectingDeferred === gate) {
+              self.connectingDeferred = null
+            }
+          })
+        )
+      )
+      Deferred.doneUnsafe(gate, connectExit)
+      if (connectExit._tag === "Failure") {
+        return yield* Effect.failCause(connectExit.cause)
+      }
+      if (!self.socket || self.socket.destroyed) {
+        return yield* Effect.fail(
+          new RemoteExecutionWorldError({
+            message: `Failed to open direct Tailscale socket to ${self.hostIp}:${self.port}`
+          })
+        )
+      }
+      return self.socket
+    })
+  }
+
+  invokeEffect(
+    op: string,
+    params: Readonly<Record<string, unknown>>,
+    opts?: { readonly cwd?: string | undefined; readonly timeoutMs?: number | undefined }
+  ): Effect.Effect<Record<string, unknown>, RemoteExecutionWorldError> {
+    const self = this
+    return Effect.gen(function* () {
+      const requestId = `wt_${crypto.randomBytes(8).toString("hex")}`
+      const cwd = opts?.cwd?.trim() || self.rootCwd
+
+      const sendDirect = Effect.gen(function* () {
+        const grant = yield* self.ensureGrantEffect()
+        const sock = yield* self.ensureDirectSocketEffect()
+        const payload: Record<string, unknown> = {
+          schema: HOST_WORKSPACE_TOOL_SCHEMA_ID,
+          requestId,
+          hostId: grant.hostId,
+          grantId: grant.grantId,
+          epoch: grant.epoch,
+          op,
+          cwd,
+          ...params
+        }
+        const deferred = yield* Deferred.make<
+          Record<string, unknown>,
+          RemoteExecutionWorldError
+        >()
+        self.pending.set(requestId, deferred)
+        return yield* Effect.gen(function* () {
+          yield* writeSocketLineEffect(sock, `${JSON.stringify(payload)}\n`)
+          const timed = yield* Deferred.await(deferred).pipe(
+            Effect.timeoutOption(Duration.millis(opts?.timeoutMs ?? self.rpcTimeoutMs))
+          )
+          if (Option.isNone(timed)) {
+            return yield* Effect.fail(
+              new RemoteExecutionWorldError({
+                message: `Remote workspace RPC ${op} timed out on ${self.hostLabel}`
+              })
+            )
+          }
+          return timed.value
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              self.pending.delete(requestId)
+            })
+          )
+        )
+      })
+
+      const directResult = yield* Effect.result(sendDirect)
+      let reply: Record<string, unknown>
+      if (directResult._tag === "Success") {
+        reply = directResult.success
+      } else {
+        if (!self.hubFallback) {
+          return yield* Effect.fail(directResult.failure)
+        }
+        const hubFallback = self.hubFallback
+        const grant = self.grant
+        const fallbackReply = yield* Effect.tryPromise({
+          try: () =>
+            hubFallback.invokeWorkspaceTool({
+              schema: HOST_WORKSPACE_TOOL_SCHEMA_ID,
+              requestId,
+              hostId: grant?.hostId ?? self.hostIp,
+              grantId: grant?.grantId ?? "",
+              epoch: grant?.epoch ?? 0,
+              op,
+              cwd,
+              ...params
+            }),
+          catch: (err) => toRemoteWorldError(err)
+        })
+        reply = { ...fallbackReply }
+      }
+
+      if (reply["ok"] !== true) {
+        const code = typeof reply["code"] === "string" ? reply["code"] : "rpc_failed"
+        const message = typeof reply["error"] === "string" ? reply["error"] : `${op} failed`
+        return yield* Effect.fail(
+          new RemoteExecutionWorldError({
+            message: `[${self.hostLabel}] ${op} refused (${code}): ${message}`,
+            code
+          })
+        )
+      }
+      return reply
+    })
   }
 
   async invoke(
@@ -394,68 +643,7 @@ export class RemoteHostTailnetRpcClient {
     params: Readonly<Record<string, unknown>>,
     opts?: { readonly cwd?: string | undefined; readonly timeoutMs?: number | undefined }
   ): Promise<Record<string, unknown>> {
-    const requestId = `wt_${crypto.randomBytes(8).toString("hex")}`
-    const cwd = opts?.cwd?.trim() || this.rootCwd
-
-    const sendDirect = async (): Promise<Record<string, unknown>> => {
-      const grant = await this.ensureGrant()
-      const sock = await this.ensureDirectSocket()
-      const payload: Record<string, unknown> = {
-        schema: HOST_WORKSPACE_TOOL_SCHEMA_ID,
-        requestId,
-        hostId: grant.hostId,
-        grantId: grant.grantId,
-        epoch: grant.epoch,
-        op,
-        cwd,
-        ...params
-      }
-      return await new Promise<Record<string, unknown>>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          this.pending.delete(requestId)
-          reject(new Error(`Remote workspace RPC ${op} timed out on ${this.hostLabel}`))
-        }, opts?.timeoutMs ?? this.rpcTimeoutMs)
-        this.pending.set(requestId, { resolve, reject, timer })
-        sock.write(`${JSON.stringify(payload)}\n`, "utf8", (err) => {
-          if (err) {
-            clearTimeout(timer)
-            this.pending.delete(requestId)
-            reject(err)
-          }
-        })
-      })
-    }
-
-    let reply: Record<string, unknown>
-    try {
-      reply = await sendDirect()
-    } catch (directErr) {
-      if (!this.hubFallback) {
-        throw directErr
-      }
-      const grant = this.grant
-      reply = {
-        ...(await this.hubFallback.invokeWorkspaceTool({
-          schema: HOST_WORKSPACE_TOOL_SCHEMA_ID,
-          requestId,
-          hostId: grant?.hostId ?? this.hostIp,
-          grantId: grant?.grantId ?? "",
-          epoch: grant?.epoch ?? 0,
-          op,
-          cwd,
-          ...params
-        }))
-      }
-    }
-
-    if (reply["ok"] !== true) {
-      const code = typeof reply["code"] === "string" ? reply["code"] : "rpc_failed"
-      const message = typeof reply["error"] === "string" ? reply["error"] : `${op} failed`
-      const err = new Error(`[${this.hostLabel}] ${op} refused (${code}): ${message}`)
-      ;(err as Error & { code?: string }).code = code
-      throw err
-    }
-    return reply
+    return Effect.runPromise(this.invokeEffect(op, params, opts))
   }
 
   async fsRead(
@@ -607,6 +795,33 @@ export class RemoteHostTailnetRpcClient {
     }
   }
 
+  execStartEffect(
+    command: string,
+    opts?: {
+      readonly cwd?: string | undefined
+      readonly timeoutMs?: number | undefined
+      readonly handle?: string | undefined
+    }
+  ): Effect.Effect<{ readonly handle: string; readonly cwd: string }, RemoteExecutionWorldError> {
+    const self = this
+    return self
+      .invokeEffect(
+        "ExecStart",
+        {
+          command,
+          ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+          ...(opts?.handle ? { handle: opts.handle } : {})
+        },
+        { cwd: opts?.cwd }
+      )
+      .pipe(
+        Effect.map((res) => ({
+          handle: String(res["handle"] ?? ""),
+          cwd: String(res["cwd"] ?? opts?.cwd ?? self.rootCwd)
+        }))
+      )
+  }
+
   async execStart(
     command: string,
     opts?: {
@@ -615,19 +830,53 @@ export class RemoteHostTailnetRpcClient {
       readonly handle?: string | undefined
     }
   ): Promise<{ readonly handle: string; readonly cwd: string }> {
-    const res = await this.invoke(
-      "ExecStart",
+    return Effect.runPromise(this.execStartEffect(command, opts))
+  }
+
+  execPollEffect(
+    handle: string,
+    opts?: {
+      readonly cwd?: string | undefined
+      readonly cursor?: number | undefined
+      readonly stderrCursor?: number | undefined
+      readonly maxBytes?: number | undefined
+    }
+  ): Effect.Effect<RemoteExecPollResult, RemoteExecutionWorldError> {
+    return this.invokeEffect(
+      "ExecPoll",
       {
-        command,
-        ...(opts?.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
-        ...(opts?.handle ? { handle: opts.handle } : {})
+        handle,
+        cursor: opts?.cursor ?? 0,
+        stderrCursor: opts?.stderrCursor ?? 0,
+        ...(opts?.maxBytes !== undefined ? { maxBytes: opts.maxBytes } : {})
       },
       { cwd: opts?.cwd }
+    ).pipe(
+      Effect.map((res) => {
+        const st = String(res["status"] ?? "running")
+        const status: RemoteExecPollResult["status"] =
+          st === "completed" || st === "killed" || st === "timeout" || st === "failed"
+            ? st
+            : "running"
+        return {
+          handle: String(res["handle"] ?? handle),
+          status,
+          running: res["running"] === true,
+          exitCode: typeof res["exitCode"] === "number" ? res["exitCode"] : null,
+          stdout: String(res["stdout"] ?? ""),
+          stderr: String(res["stderr"] ?? ""),
+          cursor: typeof res["cursor"] === "number" ? res["cursor"] : (opts?.cursor ?? 0),
+          stderrCursor:
+            typeof res["stderrCursor"] === "number"
+              ? res["stderrCursor"]
+              : (opts?.stderrCursor ?? 0),
+          hasMore: res["hasMore"] === true,
+          errHasMore: res["errHasMore"] === true,
+          eof: res["eof"] === true,
+          reset: res["reset"] === true
+        }
+      })
     )
-    return {
-      handle: String(res["handle"] ?? ""),
-      cwd: String(res["cwd"] ?? opts?.cwd ?? this.rootCwd)
-    }
   }
 
   async execPoll(
@@ -639,39 +888,148 @@ export class RemoteHostTailnetRpcClient {
       readonly maxBytes?: number | undefined
     }
   ): Promise<RemoteExecPollResult> {
-    const res = await this.invoke(
-      "ExecPoll",
-      {
-        handle,
-        cursor: opts?.cursor ?? 0,
-        stderrCursor: opts?.stderrCursor ?? 0,
-        ...(opts?.maxBytes !== undefined ? { maxBytes: opts.maxBytes } : {})
-      },
-      { cwd: opts?.cwd }
+    return Effect.runPromise(this.execPollEffect(handle, opts))
+  }
+
+  execKillEffect(
+    handle: string,
+    cwd?: string | undefined
+  ): Effect.Effect<boolean, RemoteExecutionWorldError> {
+    return this.invokeEffect("ExecKill", { handle }, { cwd }).pipe(
+      Effect.map((res) => res["killed"] === true)
     )
-    const st = String(res["status"] ?? "running")
-    const status: RemoteExecPollResult["status"] =
-      st === "completed" || st === "killed" || st === "timeout" || st === "failed" ? st : "running"
-    return {
-      handle: String(res["handle"] ?? handle),
-      status,
-      running: res["running"] === true,
-      exitCode: typeof res["exitCode"] === "number" ? res["exitCode"] : null,
-      stdout: String(res["stdout"] ?? ""),
-      stderr: String(res["stderr"] ?? ""),
-      cursor: typeof res["cursor"] === "number" ? res["cursor"] : (opts?.cursor ?? 0),
-      stderrCursor:
-        typeof res["stderrCursor"] === "number" ? res["stderrCursor"] : (opts?.stderrCursor ?? 0),
-      hasMore: res["hasMore"] === true,
-      errHasMore: res["errHasMore"] === true,
-      eof: res["eof"] === true,
-      reset: res["reset"] === true
-    }
   }
 
   async execKill(handle: string, cwd?: string | undefined): Promise<boolean> {
-    const res = await this.invoke("ExecKill", { handle }, { cwd })
-    return res["killed"] === true
+    return Effect.runPromise(this.execKillEffect(handle, cwd))
+  }
+
+  /**
+   * Fiber-native detached resumable shell execution (`host-exec.coax`) with lossless byte-cursor
+   * streaming, `Clock`-driven deadline/backoff/poll scheduling, and automatic reconnect across
+   * transient Tailscale TCP drops.
+   */
+  execStreamingEffect(
+    command: string,
+    opts?: {
+      readonly cwd?: string | undefined
+      readonly timeoutMs?: number | undefined
+      readonly pollIntervalMs?: number | undefined
+      readonly signal?: AbortSignal | undefined
+      readonly onHandle?: ((handle: string) => void) | undefined
+      readonly onStdout?: ((chunk: string) => void) | undefined
+      readonly onStderr?: ((chunk: string) => void) | undefined
+    }
+  ): Effect.Effect<
+    QSubprocessResult & { readonly handle: string; readonly reconnectCount: number },
+    RemoteExecutionWorldError
+  > {
+    const self = this
+    return Effect.gen(function* () {
+      const startedAt = yield* Clock.currentTimeMillis
+      const timeoutMs = opts?.timeoutMs ?? 120_000
+      const pollIntervalMs = Math.max(20, Math.min(500, opts?.pollIntervalMs ?? 50))
+      const { handle } = yield* self.execStartEffect(command, {
+        cwd: opts?.cwd,
+        timeoutMs
+      })
+      opts?.onHandle?.(handle)
+
+      let cursor = 0
+      let stderrCursor = 0
+      let stdout = ""
+      let stderr = ""
+      let reconnectCount = 0
+      let killRequested = false
+
+      const onAbort = (): void => {
+        if (killRequested) return
+        killRequested = true
+        Effect.runFork(
+          self.execKillEffect(handle, opts?.cwd).pipe(
+            Effect.catch((err) =>
+              Effect.sync(() => recordNonFatalError("remoteExecutionWorld.abortExecKill", err, handle))
+            )
+          )
+        )
+      }
+      if (opts?.signal) {
+        if (opts.signal.aborted) onAbort()
+        else opts.signal.addEventListener("abort", onAbort, { once: true })
+      }
+
+      const hardDeadline = timeoutMs > 0 ? startedAt + timeoutMs + 15_000 : Number.POSITIVE_INFINITY
+      return yield* Effect.gen(function* () {
+        while ((yield* Clock.currentTimeMillis) < hardDeadline) {
+          const pollResult = yield* Effect.result(
+            self.execPollEffect(handle, {
+              cwd: opts?.cwd,
+              cursor,
+              stderrCursor,
+              maxBytes: 32_768
+            })
+          )
+          if (pollResult._tag === "Failure") {
+            // Transient Tailscale / TCP drop: reset socket and resume from exact byte cursors.
+            reconnectCount += 1
+            if (reconnectCount > 12 || self.closed) {
+              return yield* Effect.fail(pollResult.failure)
+            }
+            yield* Effect.sleep(Duration.millis(Math.min(500, 80 * reconnectCount)))
+            continue
+          }
+
+          const poll = pollResult.success
+          if (poll.stdout.length > 0) {
+            stdout += poll.stdout
+            opts?.onStdout?.(poll.stdout)
+          }
+          if (poll.stderr.length > 0) {
+            stderr += poll.stderr
+            opts?.onStderr?.(poll.stderr)
+          }
+          cursor = poll.cursor
+          stderrCursor = poll.stderrCursor
+
+          if (poll.eof) {
+            const now = yield* Clock.currentTimeMillis
+            return {
+              handle,
+              reconnectCount,
+              exitCode: poll.exitCode ?? (poll.status === "killed" ? 137 : 0),
+              stdout,
+              stderr,
+              durationMs: Math.max(0, now - startedAt),
+              timedOut: poll.status === "timeout"
+            }
+          }
+          if (!poll.hasMore && !poll.errHasMore) {
+            yield* Effect.sleep(Duration.millis(pollIntervalMs))
+          }
+        }
+        yield* self.execKillEffect(handle, opts?.cwd).pipe(
+          Effect.catch((err) =>
+            Effect.sync(() => recordNonFatalError("remoteExecutionWorld.timeoutExecKill", err, handle))
+          )
+        )
+        const now = yield* Clock.currentTimeMillis
+        return {
+          handle,
+          reconnectCount,
+          exitCode: 124,
+          stdout,
+          stderr,
+          durationMs: Math.max(0, now - startedAt),
+          timedOut: true
+        }
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            opts?.signal?.removeEventListener("abort", onAbort)
+          })
+        )
+      )
+    })
   }
 
   /**
@@ -690,92 +1048,7 @@ export class RemoteHostTailnetRpcClient {
       readonly onStderr?: ((chunk: string) => void) | undefined
     }
   ): Promise<QSubprocessResult & { readonly handle: string; readonly reconnectCount: number }> {
-    const startedAt = Date.now()
-    const timeoutMs = opts?.timeoutMs ?? 120_000
-    const pollIntervalMs = Math.max(20, Math.min(500, opts?.pollIntervalMs ?? 50))
-    const { handle } = await this.execStart(command, {
-      cwd: opts?.cwd,
-      timeoutMs
-    })
-    opts?.onHandle?.(handle)
-
-    let cursor = 0
-    let stderrCursor = 0
-    let stdout = ""
-    let stderr = ""
-    let reconnectCount = 0
-    let killRequested = false
-
-    const onAbort = () => {
-      if (killRequested) return
-      killRequested = true
-      void this.execKill(handle, opts?.cwd).catch(() => undefined)
-    }
-    if (opts?.signal) {
-      if (opts.signal.aborted) onAbort()
-      else opts.signal.addEventListener("abort", onAbort, { once: true })
-    }
-
-    const hardDeadline = timeoutMs > 0 ? startedAt + timeoutMs + 15_000 : Number.POSITIVE_INFINITY
-    try {
-      while (Date.now() < hardDeadline) {
-        let poll: RemoteExecPollResult
-        try {
-          poll = await this.execPoll(handle, {
-            cwd: opts?.cwd,
-            cursor,
-            stderrCursor,
-            maxBytes: 32_768
-          })
-        } catch (err) {
-          // Transient Tailscale / TCP drop: reset socket and resume from exact byte cursors.
-          reconnectCount += 1
-          if (reconnectCount > 12 || this.closed) {
-            throw err
-          }
-          await new Promise((r) => setTimeout(r, Math.min(500, 80 * reconnectCount)))
-          continue
-        }
-
-        if (poll.stdout.length > 0) {
-          stdout += poll.stdout
-          opts?.onStdout?.(poll.stdout)
-        }
-        if (poll.stderr.length > 0) {
-          stderr += poll.stderr
-          opts?.onStderr?.(poll.stderr)
-        }
-        cursor = poll.cursor
-        stderrCursor = poll.stderrCursor
-
-        if (poll.eof) {
-          return {
-            handle,
-            reconnectCount,
-            exitCode: poll.exitCode ?? (poll.status === "killed" ? 137 : 0),
-            stdout,
-            stderr,
-            durationMs: Date.now() - startedAt,
-            timedOut: poll.status === "timeout"
-          }
-        }
-        if (!poll.hasMore && !poll.errHasMore) {
-          await new Promise((r) => setTimeout(r, pollIntervalMs))
-        }
-      }
-      await this.execKill(handle, opts?.cwd).catch(() => undefined)
-      return {
-        handle,
-        reconnectCount,
-        exitCode: 124,
-        stdout,
-        stderr,
-        durationMs: Date.now() - startedAt,
-        timedOut: true
-      }
-    } finally {
-      opts?.signal?.removeEventListener("abort", onAbort)
-    }
+    return Effect.runPromise(this.execStreamingEffect(command, opts))
   }
 }
 

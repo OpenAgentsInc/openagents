@@ -5,6 +5,8 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { Data, Duration, Effect, Fiber } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { QDelegationExecutionMode } from "../liveSymbolicHarness.ts"
 import { redactSecretsForAtif } from "../lora/rank8LoraAndQuarantine.ts"
 import type { QClassEExecutorApi } from "../seams.ts"
@@ -156,248 +158,421 @@ const HOP_BY_HOP_HEADERS = new Set([
   "x-goog-api-key"
 ])
 
-export const createLoopbackProviderProxy = async (
-  options: LoopbackProviderProxyOptions
-): Promise<LoopbackProviderProxyHandle> => {
-  const activeTokens = new Map<string, number>()
-  const inFlightByToken = new Map<string, Set<AbortController>>()
-  const fetchFn = options.fetchImpl ?? fetch
-  const idleTimeoutMs = Math.max(1_000, options.idleTimeoutMs ?? 90_000)
-  let forwardedCount = 0
+export class LoopbackProxyError extends Data.TaggedError("LoopbackProxyError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
 
-  const trackController = (token: string, ctrl: AbortController): (() => void) => {
-    let set = inFlightByToken.get(token)
-    if (!set) {
-      set = new Set()
-      inFlightByToken.set(token, set)
-    }
-    set.add(ctrl)
-    return () => {
-      set?.delete(ctrl)
-      if (set && set.size === 0) {
-        inFlightByToken.delete(token)
-      }
-    }
-  }
-
-  const server = http.createServer(async (req, res) => {
-    req.socket.setNoDelay(true)
-    res.socket?.setNoDelay(true)
-
-    const { candidate, cleanedPathAndQuery } = extractProxyEphemeralCandidate(req)
-    const now = Date.now()
-    let matchedToken: string | null = null
-
-    for (const [tok, expiresAt] of activeTokens.entries()) {
-      if (expiresAt <= now) {
-        activeTokens.delete(tok)
-        continue
-      }
-      if (candidate.length > 0 && safeConstantTimeEquals(tok, candidate)) {
-        matchedToken = tok
-        break
-      }
-    }
-
-    if (!matchedToken) {
-      res.writeHead(401, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: "invalid_or_expired_ephemeral_proxy_token" }))
-      return
-    }
-
+const readIncomingBodyEffect = (
+  req: http.IncomingMessage
+): Effect.Effect<Buffer<ArrayBuffer>, LoopbackProxyError> =>
+  Effect.callback<Buffer<ArrayBuffer>, LoopbackProxyError>((resume) => {
     const chunks: Array<Buffer> = []
-    req.on("data", (c: Buffer) => chunks.push(c))
-    await new Promise<void>((resolve) => req.on("end", () => resolve()))
-    const bodyBuf = Buffer.concat(chunks)
+    let settled = false
+    const cleanup = (): void => {
+      req.off("data", onData)
+      req.off("end", onEnd)
+      req.off("error", onError)
+      req.off("aborted", onAborted)
+    }
+    const onData = (c: Buffer): void => {
+      chunks.push(c)
+    }
+    const onEnd = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.succeed(Buffer.concat(chunks)))
+    }
+    const onError = (err: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new LoopbackProxyError({ message: err.message, cause: err })))
+    }
+    const onAborted = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new LoopbackProxyError({ message: "downstream_request_aborted" })))
+    }
+    req.on("data", onData)
+    req.once("end", onEnd)
+    req.once("error", onError)
+    req.once("aborted", onAborted)
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+    })
+  })
 
-    let routeKind: "anthropic" | "gemini" | "default" = "default"
-    let subPath = cleanedPathAndQuery
-    if (cleanedPathAndQuery === "/anthropic" || cleanedPathAndQuery.startsWith("/anthropic/")) {
-      routeKind = "anthropic"
-      subPath = cleanedPathAndQuery.slice("/anthropic".length) || "/"
-    } else if (cleanedPathAndQuery === "/gemini" || cleanedPathAndQuery.startsWith("/gemini/")) {
-      routeKind = "gemini"
-      subPath = cleanedPathAndQuery.slice("/gemini".length) || "/"
+const waitForResponseDrainEffect = (res: http.ServerResponse): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    let settled = false
+    const cleanup = (): void => {
+      res.off("drain", onDone)
+      res.off("close", onDone)
+      res.off("error", onDone)
     }
+    const onDone = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.void)
+    }
+    res.once("drain", onDone)
+    res.once("close", onDone)
+    res.once("error", onDone)
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+    })
+  })
 
-    const baseUpstream =
-      routeKind === "anthropic"
-        ? (options.anthropicUpstreamUrl ?? options.upstreamUrl ?? "https://api.anthropic.com")
-        : routeKind === "gemini"
-          ? (options.geminiUpstreamUrl ??
-            options.upstreamUrl ??
-            "https://generativelanguage.googleapis.com")
-          : (options.upstreamUrl ?? "")
-
-    if (!baseUpstream) {
-      res.writeHead(502, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: "missing_upstream_provider_url" }))
-      return
+const listenLoopbackServerEffect = (
+  server: http.Server
+): Effect.Effect<void, LoopbackProxyError> =>
+  Effect.callback<void, LoopbackProxyError>((resume) => {
+    let settled = false
+    const cleanup = (): void => {
+      server.off("error", onError)
+      server.off("listening", onListening)
     }
-
-    const realSecret =
-      routeKind === "anthropic"
-        ? (options.resolveAnthropicSecret?.() ?? options.resolveRealBearerSecret?.() ?? "")
-        : routeKind === "gemini"
-          ? (options.resolveGeminiSecret?.() ?? options.resolveRealBearerSecret?.() ?? "")
-          : (options.resolveRealBearerSecret?.() ?? "")
-
-    if (!realSecret) {
-      res.writeHead(502, { "content-type": "application/json" })
-      res.end(JSON.stringify({ error: "missing_upstream_provider_secret" }))
-      return
+    const onError = (err: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.fail(new LoopbackProxyError({ message: err.message, cause: err })))
     }
-
-    const forwardHeaders: Record<string, string> = {}
-    for (const [hdrKey, hdrVal] of Object.entries(req.headers)) {
-      const lower = hdrKey.toLowerCase()
-      if (HOP_BY_HOP_HEADERS.has(lower)) continue
-      if (typeof hdrVal === "string") {
-        forwardHeaders[lower] = hdrVal
-      } else if (Array.isArray(hdrVal) && hdrVal.length > 0) {
-        forwardHeaders[lower] = hdrVal.join(", ")
-      }
+    const onListening = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(Effect.void)
     }
-    if (!forwardHeaders["content-type"]) {
-      forwardHeaders["content-type"] = "application/json"
-    }
-    if (routeKind === "anthropic") {
-      forwardHeaders["x-api-key"] = realSecret
-    } else if (routeKind === "gemini") {
-      forwardHeaders["x-goog-api-key"] = realSecret
-    } else {
-      forwardHeaders["authorization"] = `Bearer ${realSecret}`
-    }
-
-    const streamAbort = new AbortController()
-    const untrack = trackController(matchedToken, streamAbort)
-    let idleTimer: ReturnType<typeof setTimeout> | null = null
-    const resetIdleTimer = (): void => {
-      if (idleTimer !== null) clearTimeout(idleTimer)
-      idleTimer = setTimeout(() => {
-        streamAbort.abort(new Error("loopback_proxy_stream_idle_timeout"))
-      }, idleTimeoutMs)
-    }
-    const clearIdleTimer = (): void => {
-      if (idleTimer !== null) {
-        clearTimeout(idleTimer)
-        idleTimer = null
-      }
-    }
-    res.on("close", () => {
-      if (!res.writableEnded) {
-        streamAbort.abort(new Error("downstream_client_closed"))
+    server.once("error", onError)
+    server.once("listening", onListening)
+    server.listen(0, "127.0.0.1")
+    return Effect.sync(() => {
+      settled = true
+      cleanup()
+      try {
+        server.close()
+      } catch (err) {
+        recordNonFatalError("sovereignProxyAndDiff.listenInterruptClose", err)
       }
     })
+  })
 
-    resetIdleTimer()
-    try {
-      const targetUrl = `${baseUpstream.replace(/\/+$/, "")}${subPath}`
-      const method = (req.method ?? "POST").toUpperCase()
-      const allowBody = method !== "GET" && method !== "HEAD" && bodyBuf.length > 0
-      const upstreamRes = await fetchFn(targetUrl, {
-        method,
-        headers: forwardHeaders,
-        ...(allowBody ? { body: bodyBuf } : {}),
-        signal: streamAbort.signal
-      })
-      resetIdleTimer()
-      forwardedCount += 1
+const closeLoopbackServerEffect = (server: http.Server): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      resume(Effect.void)
+    }
+    server.close(done)
+    return Effect.sync(() => {
+      settled = true
+    })
+  })
 
-      const respHeaders: Record<string, string> = {
-        "content-type": upstreamRes.headers.get("content-type") ?? "application/json",
-        "cache-control": upstreamRes.headers.get("cache-control") ?? "no-cache"
+export const createLoopbackProviderProxyEffect = (
+  options: LoopbackProviderProxyOptions
+): Effect.Effect<LoopbackProviderProxyHandle, LoopbackProxyError> =>
+  Effect.gen(function* () {
+    const activeTokens = new Map<string, number>()
+    const inFlightByToken = new Map<string, Set<AbortController>>()
+    const fetchFn = options.fetchImpl ?? fetch
+    const idleTimeoutMs = Math.max(1_000, options.idleTimeoutMs ?? 90_000)
+    let forwardedCount = 0
+
+    const trackController = (token: string, ctrl: AbortController): (() => void) => {
+      let set = inFlightByToken.get(token)
+      if (!set) {
+        set = new Set()
+        inFlightByToken.set(token, set)
       }
-      const reqId =
-        upstreamRes.headers.get("request-id") ?? upstreamRes.headers.get("x-request-id")
-      if (reqId) {
-        respHeaders["x-request-id"] = reqId
+      set.add(ctrl)
+      return () => {
+        set?.delete(ctrl)
+        if (set && set.size === 0) {
+          inFlightByToken.delete(token)
+        }
       }
-      res.writeHead(upstreamRes.status, respHeaders)
-      res.flushHeaders()
+    }
 
-      if (!upstreamRes.body) {
-        res.end()
-        return
-      }
+    const handleRequestEffect = (req: http.IncomingMessage, res: http.ServerResponse): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        req.socket.setNoDelay(true)
+        res.socket?.setNoDelay(true)
 
-      const reader = upstreamRes.body.getReader()
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-          resetIdleTimer()
-          if (value && value.byteLength > 0) {
-            const ok = res.write(Buffer.from(value))
-            if (!ok) {
-              await new Promise<void>((resolve) => res.once("drain", () => resolve()))
-            }
+        const { candidate, cleanedPathAndQuery } = extractProxyEphemeralCandidate(req)
+        const now = Date.now()
+        let matchedToken: string | null = null
+
+        for (const [tok, expiresAt] of activeTokens.entries()) {
+          if (expiresAt <= now) {
+            activeTokens.delete(tok)
+            continue
+          }
+          if (candidate.length > 0 && safeConstantTimeEquals(tok, candidate)) {
+            matchedToken = tok
+            break
           }
         }
-        res.end()
-      } finally {
-        reader.releaseLock()
-      }
-    } catch (err) {
-      if (!res.headersSent) {
-        const isRevoked = !activeTokens.has(matchedToken)
-        res.writeHead(isRevoked ? 401 : 502, { "content-type": "application/json" })
-        res.end(
-          JSON.stringify({
-            error: isRevoked
-              ? "ephemeral_proxy_token_revoked"
-              : err instanceof Error
-                ? err.message
-                : "upstream_proxy_failed"
+
+        if (!matchedToken) {
+          res.writeHead(401, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: "invalid_or_expired_ephemeral_proxy_token" }))
+          return
+        }
+
+        const bodyResult = yield* Effect.result(readIncomingBodyEffect(req))
+        if (bodyResult._tag === "Failure") {
+          if (!res.headersSent) {
+            res.writeHead(400, { "content-type": "application/json" })
+            res.end(JSON.stringify({ error: bodyResult.failure.message }))
+          }
+          return
+        }
+        const bodyBuf = bodyResult.success
+
+        let routeKind: "anthropic" | "gemini" | "default" = "default"
+        let subPath = cleanedPathAndQuery
+        if (cleanedPathAndQuery === "/anthropic" || cleanedPathAndQuery.startsWith("/anthropic/")) {
+          routeKind = "anthropic"
+          subPath = cleanedPathAndQuery.slice("/anthropic".length) || "/"
+        } else if (cleanedPathAndQuery === "/gemini" || cleanedPathAndQuery.startsWith("/gemini/")) {
+          routeKind = "gemini"
+          subPath = cleanedPathAndQuery.slice("/gemini".length) || "/"
+        }
+
+        const baseUpstream =
+          routeKind === "anthropic"
+            ? (options.anthropicUpstreamUrl ?? options.upstreamUrl ?? "https://api.anthropic.com")
+            : routeKind === "gemini"
+              ? (options.geminiUpstreamUrl ??
+                options.upstreamUrl ??
+                "https://generativelanguage.googleapis.com")
+              : (options.upstreamUrl ?? "")
+
+        if (!baseUpstream) {
+          res.writeHead(502, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: "missing_upstream_provider_url" }))
+          return
+        }
+
+        const realSecret =
+          routeKind === "anthropic"
+            ? (options.resolveAnthropicSecret?.() ?? options.resolveRealBearerSecret?.() ?? "")
+            : routeKind === "gemini"
+              ? (options.resolveGeminiSecret?.() ?? options.resolveRealBearerSecret?.() ?? "")
+              : (options.resolveRealBearerSecret?.() ?? "")
+
+        if (!realSecret) {
+          res.writeHead(502, { "content-type": "application/json" })
+          res.end(JSON.stringify({ error: "missing_upstream_provider_secret" }))
+          return
+        }
+
+        const forwardHeaders: Record<string, string> = {}
+        for (const [hdrKey, hdrVal] of Object.entries(req.headers)) {
+          const lower = hdrKey.toLowerCase()
+          if (HOP_BY_HOP_HEADERS.has(lower)) continue
+          if (typeof hdrVal === "string") {
+            forwardHeaders[lower] = hdrVal
+          } else if (Array.isArray(hdrVal) && hdrVal.length > 0) {
+            forwardHeaders[lower] = hdrVal.join(", ")
+          }
+        }
+        if (!forwardHeaders["content-type"]) {
+          forwardHeaders["content-type"] = "application/json"
+        }
+        if (routeKind === "anthropic") {
+          forwardHeaders["x-api-key"] = realSecret
+        } else if (routeKind === "gemini") {
+          forwardHeaders["x-goog-api-key"] = realSecret
+        } else {
+          forwardHeaders["authorization"] = `Bearer ${realSecret}`
+        }
+
+        const streamAbort = new AbortController()
+        const untrack = trackController(matchedToken, streamAbort)
+        let idleFiber: Fiber.Fiber<void, never> | null = null
+        const cancelIdleFiber = (): Effect.Effect<void> =>
+          Effect.gen(function* () {
+            if (idleFiber !== null) {
+              const prev = idleFiber
+              idleFiber = null
+              yield* Fiber.interrupt(prev)
+            }
           })
+        const resetIdleTimer = (): Effect.Effect<void> =>
+          Effect.gen(function* () {
+            yield* cancelIdleFiber()
+            idleFiber = yield* Effect.forkChild(
+              Effect.sleep(Duration.millis(idleTimeoutMs)).pipe(
+                Effect.andThen(
+                  Effect.sync(() => {
+                    streamAbort.abort(new Error("loopback_proxy_stream_idle_timeout"))
+                  })
+                )
+              )
+            )
+          })
+
+        const onResClose = (): void => {
+          if (!res.writableEnded) {
+            streamAbort.abort(new Error("downstream_client_closed"))
+          }
+        }
+        res.on("close", onResClose)
+
+        const proxyWork = Effect.gen(function* () {
+          yield* resetIdleTimer()
+          const targetUrl = `${baseUpstream.replace(/\/+$/, "")}${subPath}`
+          const method = (req.method ?? "POST").toUpperCase()
+          const allowBody = method !== "GET" && method !== "HEAD" && bodyBuf.length > 0
+          const upstreamRes = yield* Effect.tryPromise({
+            try: () =>
+              fetchFn(targetUrl, {
+                method,
+                headers: forwardHeaders,
+                ...(allowBody ? { body: bodyBuf } : {}),
+                signal: streamAbort.signal
+              }),
+            catch: (err) =>
+              new LoopbackProxyError({
+                message: err instanceof Error ? err.message : "upstream_proxy_failed",
+                cause: err
+              })
+          })
+          yield* resetIdleTimer()
+          forwardedCount += 1
+
+          const respHeaders: Record<string, string> = {
+            "content-type": upstreamRes.headers.get("content-type") ?? "application/json",
+            "cache-control": upstreamRes.headers.get("cache-control") ?? "no-cache"
+          }
+          const reqId =
+            upstreamRes.headers.get("request-id") ?? upstreamRes.headers.get("x-request-id")
+          if (reqId) {
+            respHeaders["x-request-id"] = reqId
+          }
+          res.writeHead(upstreamRes.status, respHeaders)
+          res.flushHeaders()
+
+          if (!upstreamRes.body) {
+            res.end()
+            return
+          }
+
+          const reader = upstreamRes.body.getReader()
+          yield* Effect.gen(function* () {
+            while (true) {
+              const chunk = yield* Effect.tryPromise({
+                try: () => reader.read(),
+                catch: (err) =>
+                  new LoopbackProxyError({
+                    message: err instanceof Error ? err.message : "upstream_stream_read_failed",
+                    cause: err
+                  })
+              })
+              if (chunk.done) break
+              yield* resetIdleTimer()
+              if (chunk.value && chunk.value.byteLength > 0) {
+                const ok = res.write(Buffer.from(chunk.value))
+                if (!ok) {
+                  yield* waitForResponseDrainEffect(res)
+                }
+              }
+            }
+            res.end()
+          }).pipe(
+            Effect.ensuring(
+              Effect.sync(() => {
+                reader.releaseLock()
+              })
+            )
+          )
+        }).pipe(
+          Effect.catch((err) =>
+            Effect.sync(() => {
+              if (!res.headersSent) {
+                const isRevoked = !activeTokens.has(matchedToken)
+                res.writeHead(isRevoked ? 401 : 502, { "content-type": "application/json" })
+                res.end(
+                  JSON.stringify({
+                    error: isRevoked ? "ephemeral_proxy_token_revoked" : err.message
+                  })
+                )
+              } else if (!res.writableEnded) {
+                res.destroy()
+              }
+            })
+          ),
+          Effect.ensuring(
+            cancelIdleFiber().pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  res.off("close", onResClose)
+                  untrack()
+                })
+              )
+            )
+          )
         )
-      } else if (!res.writableEnded) {
-        res.destroy()
-      }
-    } finally {
-      clearIdleTimer()
-      untrack()
+
+        yield* proxyWork
+      })
+
+    const server = http.createServer((req, res) => {
+      Effect.runFork(handleRequestEffect(req, res))
+    })
+
+    yield* listenLoopbackServerEffect(server)
+
+    const addr = server.address() as AddressInfo
+    return {
+      proxyBaseUrl: `http://127.0.0.1:${addr.port}`,
+      mintEphemeralToken: (ttlMs = 300_000) => {
+        const tok = `oa_lbp_${crypto.randomBytes(18).toString("hex")}`
+        activeTokens.set(tok, Date.now() + Math.max(1_000, ttlMs))
+        return tok
+      },
+      revokeToken: (token) => {
+        activeTokens.delete(token)
+        const active = inFlightByToken.get(token)
+        if (active) {
+          for (const ctrl of active) {
+            ctrl.abort(new Error("ephemeral_proxy_token_revoked"))
+          }
+          inFlightByToken.delete(token)
+        }
+      },
+      getForwardedCount: () => forwardedCount,
+      close: () =>
+        Effect.runPromise(
+          Effect.sync(() => {
+            for (const tok of Array.from(activeTokens.keys())) {
+              const active = inFlightByToken.get(tok)
+              if (active) {
+                for (const ctrl of active) ctrl.abort(new Error("proxy_closed"))
+              }
+            }
+            activeTokens.clear()
+            inFlightByToken.clear()
+          }).pipe(Effect.andThen(closeLoopbackServerEffect(server)))
+        )
     }
   })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject)
-    server.listen(0, "127.0.0.1", () => resolve())
-  })
-
-  const addr = server.address() as AddressInfo
-  return {
-    proxyBaseUrl: `http://127.0.0.1:${addr.port}`,
-    mintEphemeralToken: (ttlMs = 300_000) => {
-      const tok = `oa_lbp_${crypto.randomBytes(18).toString("hex")}`
-      activeTokens.set(tok, Date.now() + Math.max(1_000, ttlMs))
-      return tok
-    },
-    revokeToken: (token) => {
-      activeTokens.delete(token)
-      const active = inFlightByToken.get(token)
-      if (active) {
-        for (const ctrl of active) {
-          ctrl.abort(new Error("ephemeral_proxy_token_revoked"))
-        }
-        inFlightByToken.delete(token)
-      }
-    },
-    getForwardedCount: () => forwardedCount,
-    close: () =>
-      new Promise<void>((resolve) => {
-        for (const tok of Array.from(activeTokens.keys())) {
-          const active = inFlightByToken.get(tok)
-          if (active) {
-            for (const ctrl of active) ctrl.abort(new Error("proxy_closed"))
-          }
-        }
-        activeTokens.clear()
-        inFlightByToken.clear()
-        server.close(() => resolve())
-      })
-  }
-}
+export const createLoopbackProviderProxy = (
+  options: LoopbackProviderProxyOptions
+): Promise<LoopbackProviderProxyHandle> =>
+  Effect.runPromise(createLoopbackProviderProxyEffect(options))
 
 export const prepareIsolatedAntigravityHome = async (
   parentTempDir?: string
@@ -420,7 +595,9 @@ export const prepareIsolatedAntigravityHome = async (
     geminiHomeDir,
     settingsPath,
     cleanup: async () => {
-      await fs.rm(geminiHomeDir, { recursive: true, force: true }).catch(() => undefined)
+      await fs.rm(geminiHomeDir, { recursive: true, force: true }).catch((err) => {
+        recordNonFatalError("sovereignProxyAndDiff.cleanupIsolatedAntigravityHome", err)
+      })
     }
   }
 }

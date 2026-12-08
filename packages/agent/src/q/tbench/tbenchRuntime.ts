@@ -4,6 +4,8 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Duration, Effect, Fiber } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { resolveExecutableOnSystem, resolveOpenAgentsHomeDir } from "./tbenchCatalog.ts"
 import type {
   TBenchActiveContainerSession,
@@ -47,7 +49,7 @@ const buildDockerEnv = (
   return base
 }
 
-export const runStreamingCommand = (options: {
+export const runStreamingCommandEffect = (options: {
   readonly bin: string
   readonly args: ReadonlyArray<string>
   readonly cwd?: string | undefined
@@ -56,15 +58,14 @@ export const runStreamingCommand = (options: {
   readonly timeoutMs: number
   readonly maxOutputChars?: number | undefined
   readonly onLine?: ((line: string) => void) | undefined
-}): Promise<SpawnCommandResult> =>
-  new Promise((resolve) => {
+}): Effect.Effect<SpawnCommandResult> =>
+  Effect.gen(function* () {
     const maxChars = options.maxOutputChars ?? 32_000
     let stdout = ""
     let stderr = ""
     let combined = ""
     let lineBuf = ""
     let timedOut = false
-    let settled = false
 
     const appendBounded = (prev: string, chunk: string): string => {
       const next = prev + chunk
@@ -91,76 +92,118 @@ export const runStreamingCommand = (options: {
       })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      resolve({
+      return {
         exitCode: 127,
         timedOut: false,
         stdout: "",
         stderr: msg,
         combined: msg
-      })
-      return
+      }
     }
 
-    const timer = setTimeout(() => {
-      timedOut = true
-      try {
-        child.kill("SIGTERM")
-      } catch {
-        // ignore
+    const timeoutFiber = yield* Effect.forkChild(
+      Effect.sleep(Duration.millis(Math.max(1_000, options.timeoutMs))).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            timedOut = true
+            try {
+              child.kill("SIGTERM")
+            } catch (err) {
+              recordNonFatalError("tbenchRuntime.killSigterm", err)
+            }
+          })
+        ),
+        Effect.andThen(Effect.sleep(Duration.millis(1_500))),
+        Effect.andThen(
+          Effect.sync(() => {
+            try {
+              child.kill("SIGKILL")
+            } catch (err) {
+              recordNonFatalError("tbenchRuntime.killSigkill", err)
+            }
+          })
+        )
+      )
+    )
+
+    return yield* Effect.callback<SpawnCommandResult>((resume) => {
+      let settled = false
+      const cleanup = (): void => {
+        child.stdout?.off("data", onStdout)
+        child.stderr?.off("data", onStderr)
+        child.off("error", onError)
+        child.off("close", onClose)
       }
-      setTimeout(() => {
-        try {
-          child.kill("SIGKILL")
-        } catch {
-          // ignore
+      const onStdout = (buf: Buffer): void => {
+        const text = buf.toString("utf8")
+        stdout = appendBounded(stdout, text)
+        combined = appendBounded(combined, text)
+        flushLines(text)
+      }
+      const onStderr = (buf: Buffer): void => {
+        const text = buf.toString("utf8")
+        stderr = appendBounded(stderr, text)
+        combined = appendBounded(combined, text)
+        flushLines(text)
+      }
+      const finish = (code: number): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        if (lineBuf.trim().length > 0) {
+          options.onLine?.(lineBuf.trim())
         }
-      }, 1_500).unref()
-    }, Math.max(1_000, options.timeoutMs))
-    timer.unref?.()
-
-    child.stdout?.on("data", (buf: Buffer) => {
-      const text = buf.toString("utf8")
-      stdout = appendBounded(stdout, text)
-      combined = appendBounded(combined, text)
-      flushLines(text)
-    })
-    child.stderr?.on("data", (buf: Buffer) => {
-      const text = buf.toString("utf8")
-      stderr = appendBounded(stderr, text)
-      combined = appendBounded(combined, text)
-      flushLines(text)
-    })
-
-    if (options.stdinText !== undefined) {
-      child.stdin?.write(options.stdinText)
-    }
-    child.stdin?.end()
-
-    const finish = (code: number): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (lineBuf.trim().length > 0) {
-        options.onLine?.(lineBuf.trim())
+        resume(
+          Effect.succeed({
+            exitCode: code,
+            timedOut,
+            stdout,
+            stderr,
+            combined
+          })
+        )
       }
-      resolve({
-        exitCode: code,
-        timedOut,
-        stdout,
-        stderr,
-        combined
-      })
-    }
+      const onError = (err: Error): void => {
+        stderr = appendBounded(stderr, `\n${err.message}`)
+        combined = appendBounded(combined, `\n${err.message}`)
+        finish(127)
+      }
+      const onClose = (code: number | null): void => {
+        finish(typeof code === "number" ? code : timedOut ? 124 : 1)
+      }
 
-    child.on("error", (err) => {
-      stderr = appendBounded(stderr, `\n${err.message}`)
-      combined = appendBounded(combined, `\n${err.message}`)
-      finish(127)
-    })
-    child.on("close", (code) => {
-      finish(typeof code === "number" ? code : timedOut ? 124 : 1)
-    })
+      child.stdout?.on("data", onStdout)
+      child.stderr?.on("data", onStderr)
+      child.on("error", onError)
+      child.on("close", onClose)
+
+      if (options.stdinText !== undefined) {
+        child.stdin?.write(options.stdinText)
+      }
+      child.stdin?.end()
+
+      return Effect.sync(() => {
+        settled = true
+        cleanup()
+        try {
+          child.kill("SIGTERM")
+        } catch (err) {
+          recordNonFatalError("tbenchRuntime.interruptKill", err)
+        }
+      })
+    }).pipe(Effect.ensuring(Fiber.interrupt(timeoutFiber)))
   })
+
+export const runStreamingCommand = (options: {
+  readonly bin: string
+  readonly args: ReadonlyArray<string>
+  readonly cwd?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly stdinText?: string | undefined
+  readonly timeoutMs: number
+  readonly maxOutputChars?: number | undefined
+  readonly onLine?: ((line: string) => void) | undefined
+}): Promise<SpawnCommandResult> => Effect.runPromise(runStreamingCommandEffect(options))
 
 export const resolveDockerBinary = (env: NodeJS.ProcessEnv = process.env): string | null =>
   resolveExecutableOnSystem("docker", env, [
@@ -234,8 +277,8 @@ export const discoverDockerSocketCandidates = (
         pushHost(`unix://${sockPath}`, `Colima (${profile})`)
       }
     }
-  } catch {
-    // ignore unreadable ~/.colima
+  } catch (err) {
+    recordNonFatalError("tbenchRuntime.discoverColimaSockets", err, colimaRoot)
   }
 
   const limaRoot = path.join(homeDir, ".lima")
@@ -251,8 +294,8 @@ export const discoverDockerSocketCandidates = (
         pushHost(`unix://${sockPath}`, `Lima (${inst})`)
       }
     }
-  } catch {
-    // ignore unreadable ~/.lima
+  } catch (err) {
+    recordNonFatalError("tbenchRuntime.discoverLimaSockets", err, limaRoot)
   }
 
   pushHost(null, "default docker context")
@@ -277,8 +320,8 @@ export const discoverColimaBootProfile = (homeDir = os.homedir()): string => {
       profiles.sort((a, b) => a.localeCompare(b))
       if (profiles.length > 0) return profiles[0]!
     }
-  } catch {
-    // ignore
+  } catch (err) {
+    recordNonFatalError("tbenchRuntime.discoverColimaBootProfile", err, colimaRoot)
   }
   return "default"
 }
@@ -589,7 +632,9 @@ export const stopTBenchContainerSession = async (
     args: ["rm", "-f", session.containerName],
     env: buildDockerEnv(session.runtime.dockerHost),
     timeoutMs: 12_000
-  }).catch(() => undefined)
+  }).catch((err) => {
+    recordNonFatalError("tbenchRuntime.stopContainerSession", err, session.containerName)
+  })
 }
 
 export const startTBenchTaskContainer = async (options: {
@@ -690,7 +735,9 @@ export const startTBenchTaskContainer = async (options: {
     args: ["cp", `${containerName}:${containerWorkdir}/.`, hostMirrorDir],
     env: buildDockerEnv(runtime.dockerHost),
     timeoutMs: 15_000
-  }).catch(() => undefined)
+  }).catch((err) => {
+    recordNonFatalError("tbenchRuntime.copyInitialWorkspace", err, containerName)
+  })
 
   let initialFiles: Array<string> = []
   try {
@@ -698,7 +745,8 @@ export const startTBenchTaskContainer = async (options: {
       .readdirSync(hostMirrorDir)
       .filter((n) => n !== "." && n !== "..")
       .sort()
-  } catch {
+  } catch (err) {
+    recordNonFatalError("tbenchRuntime.readHostMirrorDir", err, hostMirrorDir)
     initialFiles = []
   }
 
@@ -768,7 +816,8 @@ const parseCtrfCriteria = (rawJson: string): {
       total: criteria.length,
       criteria
     }
-  } catch {
+  } catch (err) {
+    recordNonFatalError("tbenchRuntime.parseCtrfCriteria", err)
     return { passed: 0, total: 0, criteria: [] }
   }
 }
@@ -980,7 +1029,8 @@ export const verifyTBenchContainerSession = async (
         if (typeof rj["reward"] === "number" && Number.isFinite(rj["reward"])) {
           reward = rj["reward"]
         }
-      } catch {
+      } catch (err) {
+        recordNonFatalError("tbenchRuntime.parseRewardJson", err)
         reward = 0
       }
     } else if (rawReward.length > 0) {
@@ -1029,20 +1079,24 @@ export const verifyTBenchContainerSession = async (
       args: ["rm", "-f", verifyTag],
       env,
       timeoutMs: 12_000
-    }).catch(() => undefined)
+    }).catch((err) => {
+      recordNonFatalError("tbenchRuntime.cleanupVerifyContainer", err, verifyTag)
+    })
     if (createdSnapshotImage) {
       await runStreamingCommand({
         bin: runtime.dockerBin,
         args: ["rmi", "-f", snapshotImage],
         env,
         timeoutMs: 12_000
-      }).catch(() => undefined)
+      }).catch((err) => {
+        recordNonFatalError("tbenchRuntime.cleanupSnapshotImage", err, snapshotImage)
+      })
     }
     if (stageArtifactsDir) {
       try {
         fs.rmSync(stageArtifactsDir, { recursive: true, force: true })
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("tbenchRuntime.cleanupStageArtifactsDir", err, stageArtifactsDir)
       }
     }
   }

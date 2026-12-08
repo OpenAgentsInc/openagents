@@ -1,4 +1,15 @@
-import { Effect as TunnelEffect } from "effect"
+import {
+  Clock,
+  Data,
+  Deferred,
+  Duration,
+  Effect as TunnelEffect,
+  Exit,
+  Fiber,
+  Option,
+  Schedule,
+  Scope
+} from "effect"
 // Firm reason: 6 (Approved packages/agent TypeScript Effect v4 module — client E2EE cloud GPU tunnel transport #14412 Wave C2)
 /**
  * Client-Side 2-Phase Claim-and-Pin E2EE Inference Tunnel Transport (`remoteTunnelTransport.ts`).
@@ -115,19 +126,64 @@ export interface ConnectRemoteTunnelOptions {
   readonly requireHardwareAttestation?: boolean | undefined
   readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
   readonly onClose?: ((reason: string) => void) | undefined
+  /** Optional WebSocket factory for deterministic in-memory testing. */
+  readonly webSocketFactory?: ((url: string) => WebSocket) | undefined
 }
+
+export class RemoteTunnelTransportError extends Data.TaggedError("RemoteTunnelTransportError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const toTunnelError = (err: unknown): RemoteTunnelTransportError =>
+  err instanceof RemoteTunnelTransportError
+    ? err
+    : new RemoteTunnelTransportError({
+        message: err instanceof Error ? err.message : String(err),
+        cause: err
+      })
 
 interface ActiveStreamState {
   readonly streamId: number
   readonly requestId?: string | undefined
-  resolveHead: (resp: Response) => void
-  rejectHead: (err: Error) => void
+  readonly headDeferred: Deferred.Deferred<Response, RemoteTunnelTransportError>
   headResolved: boolean
   controller: ReadableStreamDefaultController<Uint8Array> | null
   bufferedChunks: Array<Uint8Array>
   ended: boolean
   errored: Error | null
+  cleanupAbort?: (() => void) | undefined
 }
+
+const bindUdpSocketEffect = (
+  sock: dgram.Socket
+): TunnelEffect.Effect<void, RemoteTunnelTransportError> =>
+  TunnelEffect.callback<void, RemoteTunnelTransportError>((resume) => {
+    let settled = false
+    const cleanup = (): void => {
+      sock.off("error", onError)
+      sock.off("listening", onListening)
+    }
+    const onError = (err: Error): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(TunnelEffect.fail(toTunnelError(err)))
+    }
+    const onListening = (): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(TunnelEffect.void)
+    }
+    sock.once("error", onError)
+    sock.once("listening", onListening)
+    sock.bind(0, "0.0.0.0")
+    return TunnelEffect.sync(() => {
+      settled = true
+      cleanup()
+    })
+  })
 
 const logTunnelIgnored = (context: string, err: unknown): void => {
   TunnelEffect.runFork(
@@ -146,6 +202,8 @@ export class RemoteTunnelTransport {
   private readonly invite: QCloudTunnelInvite
   private readonly kexMode: RemoteTunnelKexMode
   private readonly ws: WebSocket
+  private readonly clock: Clock.Clock
+  private readonly transportScope: Scope.Closeable
   private c2hKey: Buffer
   private h2cKey: Buffer
   private rekeyEpoch = 0
@@ -154,10 +212,9 @@ export class RemoteTunnelTransport {
   private pendingRekeyEpoch = 0
   private pendingNextH2cKey: Buffer | null = null
   private rekeyBytes = 0
-  private rekeyStartedAtMs = Date.now()
+  private rekeyStartedAtMs: number
   private readonly rekeyMaxBytes: number
   private readonly rekeyMaxMs: number
-  private rekeyCheckTimer: ReturnType<typeof setInterval> | null = null
   private readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
   private readonly onClose?: ((reason: string) => void) | undefined
   private readonly verifyAttestationQuote?: ConnectRemoteTunnelOptions["verifyAttestationQuote"]
@@ -175,18 +232,17 @@ export class RemoteTunnelTransport {
   private p2pRttMs: number | undefined = undefined
   private p2pSock: dgram.Socket | null = null
   private p2pUtp: UtpFramedPeer | null = null
-  private p2pTickTimer: ReturnType<typeof setInterval> | null = null
+  private p2pTickFiber: Fiber.Fiber<unknown, never> | null = null
   private p2pUpgradedAtMs: number | null = null
   private relayTxFrames = 0
   private relayRxFrames = 0
   private directUdpTxFrames = 0
   private directUdpRxFrames = 0
   private relayDataFramesAfterUpgrade = 0
-  private p2pAnswerWaiter: ((answer: Record<string, unknown>) => void) | null = null
+  private p2pAnswerDeferred: Deferred.Deferred<Record<string, unknown>> | null = null
   private readonly streams = new Map<number, ActiveStreamState>()
   private readonly streamIdByRequestId = new Map<string, number>()
-  private keepaliveTimer: ReturnType<typeof setInterval> | null = null
-  private lastPongAtMs = Date.now()
+  private lastPongAtMs: number
   private bridgeServer: http.Server | null = null
   private bridgeBaseUrl: string | null = null
   private bridgeToken: string | null = null
@@ -196,10 +252,11 @@ export class RemoteTunnelTransport {
     readonly kexMode: RemoteTunnelKexMode
     readonly devicePubkeyHex: string
     readonly ws: WebSocket
+    readonly clock: Clock.Clock
+    readonly transportScope: Scope.Closeable
     readonly c2hKey: Buffer
     readonly h2cKey: Buffer
     readonly telemetry: RemoteTunnelHostTelemetry
-    readonly keepaliveMs: number
     readonly rekeyMaxBytes: number
     readonly rekeyMaxMs: number
     readonly verifyAttestationQuote?: ConnectRemoteTunnelOptions["verifyAttestationQuote"]
@@ -216,11 +273,15 @@ export class RemoteTunnelTransport {
     this.hostPubkeyHex = init.invite.h
     this.devicePubkeyHex = init.devicePubkeyHex
     this.ws = init.ws
+    this.clock = init.clock
+    this.transportScope = init.transportScope
     this.c2hKey = init.c2hKey
     this.h2cKey = init.h2cKey
     this.rekeyMaxBytes = init.rekeyMaxBytes
     this.rekeyMaxMs = init.rekeyMaxMs
-    this.rekeyStartedAtMs = Date.now()
+    const nowMs = init.clock.currentTimeMillisUnsafe()
+    this.rekeyStartedAtMs = nowMs
+    this.lastPongAtMs = nowMs
     this.telemetry = init.telemetry
     this.verifyAttestationQuote = init.verifyAttestationQuote
     this.teeVerificationOptions = init.teeVerificationOptions
@@ -238,266 +299,397 @@ export class RemoteTunnelTransport {
     this.ws.addEventListener("error", () => {
       this.handleTransportClosed("tunnel_error")
     })
+  }
 
-    if (init.keepaliveMs > 0) {
-      this.keepaliveTimer = setInterval(() => {
-        if (this.closed) return
-        try {
-          const ts = Buffer.alloc(8)
-          ts.writeBigUInt64BE(BigInt(Date.now()), 0)
-          this.sendEncryptedFrame(0, HTUN_FT_PING, 0, ts)
-        } catch {
-          this.handleTransportClosed("keepalive_send_failed")
+  private startBackgroundFibersEffect(keepaliveMs: number): TunnelEffect.Effect<void> {
+    const self = this
+    return TunnelEffect.gen(function* () {
+      if (keepaliveMs > 0) {
+        const pingOnce = TunnelEffect.sync(() => {
+          if (self.closed) return
+          try {
+            const ts = Buffer.alloc(8)
+            ts.writeBigUInt64BE(BigInt(self.clock.currentTimeMillisUnsafe()), 0)
+            self.sendEncryptedFrame(0, HTUN_FT_PING, 0, ts)
+          } catch (err) {
+            logTunnelIgnored("keepaliveSend", err)
+            self.handleTransportClosed("keepalive_send_failed")
+          }
+        })
+        yield* TunnelEffect.sleep(Duration.millis(keepaliveMs)).pipe(
+          TunnelEffect.andThen(
+            pingOnce.pipe(TunnelEffect.repeat(Schedule.spaced(Duration.millis(keepaliveMs))))
+          ),
+          TunnelEffect.ignore,
+          TunnelEffect.forkIn(self.transportScope)
+        )
+      }
+
+      const rekeyPollMs = Math.max(25, Math.min(30_000, Math.floor(self.rekeyMaxMs / 2)))
+      const rekeyOnce = TunnelEffect.sync(() => {
+        if (self.closed) return
+        if (self.shouldInitiateRekey()) {
+          try {
+            self.initiateRekey()
+          } catch (err) {
+            logTunnelIgnored("rekeyTimer", err)
+            self.handleTransportClosed("rekey_timer_failed")
+          }
         }
-      }, init.keepaliveMs)
-      this.keepaliveTimer.unref?.()
-    }
+      })
+      yield* TunnelEffect.sleep(Duration.millis(rekeyPollMs)).pipe(
+        TunnelEffect.andThen(
+          rekeyOnce.pipe(TunnelEffect.repeat(Schedule.spaced(Duration.millis(rekeyPollMs))))
+        ),
+        TunnelEffect.ignore,
+        TunnelEffect.forkIn(self.transportScope)
+      )
+    })
+  }
 
-    const rekeyPollMs = Math.max(25, Math.min(30_000, Math.floor(this.rekeyMaxMs / 2)))
-    this.rekeyCheckTimer = setInterval(() => {
-      if (this.closed) return
-      if (this.shouldInitiateRekey()) {
-        try {
-          this.initiateRekey()
-        } catch {
-          this.handleTransportClosed("rekey_timer_failed")
+  static connectEffect(
+    oat1Invite: string,
+    opts: ConnectRemoteTunnelOptions = {}
+  ): TunnelEffect.Effect<RemoteTunnelTransport, RemoteTunnelTransportError> {
+    return TunnelEffect.gen(function* () {
+      const clock = yield* Clock.clockWith((c) => TunnelEffect.succeed(c))
+      const invite = yield* TunnelEffect.try({
+        try: () =>
+          decodeCloudTunnelInvite(oat1Invite, {
+            allowLoopbackRelay: opts.allowLoopbackRelay
+          }),
+        catch: (err) => toTunnelError(err)
+      })
+      if (invite.exp <= clock.currentTimeMillisUnsafe()) {
+        return yield* TunnelEffect.fail(
+          new RemoteTunnelTransportError({ message: "Cloud GPU tunnel invite has expired." })
+        )
+      }
+      const requirePqc = opts.requirePqc !== false || invite.pqRequired === true
+      const hasPqInviteKey = typeof invite.pq === "string" && invite.pq.trim().length > 0
+      if (requirePqc && !hasPqInviteKey) {
+        return yield* TunnelEffect.fail(
+          new RemoteTunnelTransportError({
+            message:
+              "PQC_REQUIRED_DOWNGRADE_REFUSED: Cloud GPU tunnel invite is missing required ML-KEM-768 encapsulation key (pq)."
+          })
+        )
+      }
+      let decodedPqEk: Buffer | null = null
+      if (hasPqInviteKey) {
+        const ekRaw = Buffer.from(invite.pq!.trim(), "base64url")
+        if (ekRaw.length !== MLKEM768_EK_BYTES) {
+          const prefix = requirePqc ? "PQC_REQUIRED_DOWNGRADE_REFUSED: " : ""
+          return yield* TunnelEffect.fail(
+            new RemoteTunnelTransportError({
+              message: `${prefix}Invalid ML-KEM-768 encapsulation key length in invite (${ekRaw.length}).`
+            })
+          )
+        }
+        decodedPqEk = ekRaw
+      }
+      const devicePubkeyHex =
+        opts.devicePubkeyHex && /^[0-9a-f]{64}$/i.test(opts.devicePubkeyHex)
+          ? opts.devicePubkeyHex.toLowerCase()
+          : crypto.randomBytes(32).toString("hex")
+
+      const wsUrl = toRelayWsUrl(invite.r, invite.s)
+      const timeoutMs = Math.max(1_000, opts.handshakeTimeoutMs ?? 10_000)
+
+      const ws = opts.webSocketFactory ? opts.webSocketFactory(wsUrl) : new WebSocket(wsUrl)
+      ws.binaryType = "arraybuffer"
+
+      const pendingMessages: Array<Buffer> = []
+      let nextWaiter: Deferred.Deferred<Buffer, RemoteTunnelTransportError> | null = null
+
+      const onHandshakeMessage = (ev: MessageEvent) => {
+        const buf = Buffer.from(ev.data as ArrayBuffer)
+        if (nextWaiter) {
+          const w = nextWaiter
+          nextWaiter = null
+          Deferred.doneUnsafe(w, Exit.succeed(buf))
+        } else {
+          pendingMessages.push(buf)
         }
       }
-    }, rekeyPollMs)
-    this.rekeyCheckTimer.unref?.()
+      const onHandshakeClose = () => {
+        if (nextWaiter) {
+          const w = nextWaiter
+          nextWaiter = null
+          Deferred.doneUnsafe(
+            w,
+            Exit.fail(
+              new RemoteTunnelTransportError({
+                message:
+                  "Cloud GPU tunnel closed during Phase-1 Claim-and-Pin handshake (invite may already be claimed)."
+              })
+            )
+          )
+        }
+      }
+      ws.addEventListener("message", onHandshakeMessage)
+      ws.addEventListener("close", onHandshakeClose)
+
+      const waitNextMessageEffect = (
+        ms: number
+      ): TunnelEffect.Effect<Buffer, RemoteTunnelTransportError> =>
+        TunnelEffect.gen(function* () {
+          if (pendingMessages.length > 0) {
+            return pendingMessages.shift()!
+          }
+          const deferred = yield* Deferred.make<Buffer, RemoteTunnelTransportError>()
+          nextWaiter = deferred
+          const timed = yield* Deferred.await(deferred).pipe(
+            TunnelEffect.timeoutOption(Duration.millis(ms)),
+            TunnelEffect.ensuring(
+              TunnelEffect.sync(() => {
+                if (nextWaiter === deferred) {
+                  nextWaiter = null
+                }
+              })
+            )
+          )
+          if (Option.isNone(timed)) {
+            return yield* TunnelEffect.fail(
+              new RemoteTunnelTransportError({
+                message: "Timed out waiting for Cloud GPU tunnel handshake reply."
+              })
+            )
+          }
+          return timed.value
+        })
+
+      const claimSecret = Buffer.from(invite.k, "hex")
+      let handshakeSucceeded = false
+
+      return yield* TunnelEffect.gen(function* () {
+        const openOpt = yield* TunnelEffect.callback<void, RemoteTunnelTransportError>((resume) => {
+          let settled = false
+          const cleanup = (): void => {
+            ws.removeEventListener("open", onOpen)
+            ws.removeEventListener("error", onError)
+          }
+          const onOpen = (): void => {
+            if (settled) return
+            settled = true
+            cleanup()
+            resume(TunnelEffect.void)
+          }
+          const onError = (): void => {
+            if (settled) return
+            settled = true
+            cleanup()
+            resume(
+              TunnelEffect.fail(
+                new RemoteTunnelTransportError({
+                  message: `Failed to connect to tunnel relay ${invite.r} (already claimed or unreachable).`
+                })
+              )
+            )
+          }
+          ws.addEventListener("open", onOpen, { once: true })
+          ws.addEventListener("error", onError, { once: true })
+          if (ws.readyState === WebSocket.OPEN) {
+            onOpen()
+          }
+          return TunnelEffect.sync(() => {
+            settled = true
+            cleanup()
+          })
+        }).pipe(TunnelEffect.timeoutOption(Duration.millis(timeoutMs)))
+
+        if (Option.isNone(openOpt)) {
+          return yield* TunnelEffect.fail(
+            new RemoteTunnelTransportError({
+              message: `Timed out connecting to tunnel relay ${invite.r}.`
+            })
+          )
+        }
+
+        const sidBytes = Buffer.from(invite.s, "ascii")
+        const hostPk = Buffer.from(invite.h, "hex")
+        const clientDevicePk = Buffer.from(devicePubkeyHex, "hex")
+        const ephPair = crypto.generateKeyPairSync("x25519")
+        const clientEphPk = ephPair.publicKey.export({ format: "der", type: "spki" }).subarray(12)
+
+        const { kexMode, mlkemShared, wireFrame } = yield* TunnelEffect.try({
+          try: () =>
+            buildPhase1ClaimRequest({
+              claimSecret,
+              sidBytes,
+              hostPk,
+              clientDevicePk,
+              clientEphPk,
+              decodedPqEk
+            }),
+          catch: (err) => toTunnelError(err)
+        })
+        ws.send(wireFrame)
+
+        const claimReply = yield* waitNextMessageEffect(timeoutMs).pipe(
+          TunnelEffect.tapError(() =>
+            TunnelEffect.sync(() => {
+              mlkemShared?.fill(0)
+            })
+          )
+        )
+        if (claimReply.length >= 1 && claimReply[0] === HTUN_MSG_CLAIM_ERR) {
+          mlkemShared?.fill(0)
+          return yield* TunnelEffect.fail(
+            new RemoteTunnelTransportError({
+              message:
+                "Cloud GPU host rejected Phase-1 claim (invalid, downgraded, or expired invite)."
+            })
+          )
+        }
+        if (claimReply.length !== 33 || claimReply[0] !== HTUN_MSG_CLAIM_OK) {
+          mlkemShared?.fill(0)
+          return yield* TunnelEffect.fail(
+            new RemoteTunnelTransportError({
+              message: `Malformed Phase-1 CLAIM_OK frame (${claimReply.length} bytes).`
+            })
+          )
+        }
+
+        const { c2hKey, h2cKey } = yield* TunnelEffect.try({
+          try: () =>
+            derivePhase1TunnelKeysAndVerifyConfirm({
+              kexMode,
+              claimSecret,
+              sidBytes,
+              hostPk,
+              clientDevicePk,
+              clientEphPk,
+              ephPrivateKey: ephPair.privateKey,
+              mlkemShared,
+              claimReply
+            }),
+          catch: (err) => toTunnelError(err)
+        })
+
+        // Immediately zeroize one-time claim secret from memory!
+        claimSecret.fill(0)
+
+        // Wait briefly for initial encrypted HOST_TELEMETRY (0x08) frame
+        let initialTelemetry: RemoteTunnelHostTelemetry | null = null
+        let initialRxSeq = 0n
+        let attestationError: RemoteTunnelTransportError | null = null
+        const firstDataRes = yield* TunnelEffect.result(
+          waitNextMessageEffect(Math.min(3_000, timeoutMs))
+        )
+        if (firstDataRes._tag === "Success") {
+          try {
+            const firstData = firstDataRes.success
+            if (firstData.length >= 35 && firstData[0] === HTUN_MSG_DATA) {
+              const seq = firstData.readBigUInt64BE(1)
+              const inner = openTunnelWireFrame(h2cKey, 0, seq, firstData)
+              initialRxSeq = seq
+              const ft = inner[4]
+              const plen = inner.readUInt32BE(6)
+              if (ft === HTUN_FT_HOST_TELEMETRY && plen === inner.length - 10) {
+                const parsed = JSON.parse(
+                  inner.subarray(10).toString("utf8")
+                ) as Record<string, unknown>
+                try {
+                  initialTelemetry = parseHostTelemetry(
+                    parsed,
+                    invite,
+                    opts.verifyAttestationQuote,
+                    opts.requireHardwareAttestation,
+                    opts.teeVerificationOptions
+                  )
+                } catch (attErr) {
+                  attestationError = toTunnelError(attErr)
+                }
+              }
+            }
+          } catch (err) {
+            logTunnelIgnored("nonFatal", err)
+          }
+        } else {
+          logTunnelIgnored("initialTelemetryTimeout", firstDataRes.failure)
+        }
+        if (attestationError) {
+          return yield* TunnelEffect.fail(attestationError)
+        }
+        if (initialTelemetry === null) {
+          initialTelemetry = yield* TunnelEffect.try({
+            try: () =>
+              parseHostTelemetry(
+                {},
+                invite,
+                opts.verifyAttestationQuote,
+                opts.requireHardwareAttestation,
+                opts.teeVerificationOptions
+              ),
+            catch: (err) => toTunnelError(err)
+          })
+        }
+
+        ws.removeEventListener("message", onHandshakeMessage)
+        ws.removeEventListener("close", onHandshakeClose)
+
+        const transportScope = yield* Scope.make()
+        const transport = new RemoteTunnelTransport({
+          invite,
+          kexMode,
+          devicePubkeyHex,
+          ws,
+          clock,
+          transportScope,
+          c2hKey,
+          h2cKey,
+          telemetry: initialTelemetry,
+          rekeyMaxBytes:
+            typeof opts.rekeyMaxBytes === "number" &&
+            Number.isFinite(opts.rekeyMaxBytes) &&
+            opts.rekeyMaxBytes >= 256
+              ? Math.floor(opts.rekeyMaxBytes)
+              : DEFAULT_TUNNEL_REKEY_MAX_BYTES,
+          rekeyMaxMs:
+            typeof opts.rekeyMaxMs === "number" &&
+            Number.isFinite(opts.rekeyMaxMs) &&
+            opts.rekeyMaxMs >= 50
+              ? Math.floor(opts.rekeyMaxMs)
+              : DEFAULT_TUNNEL_REKEY_MAX_MS,
+          verifyAttestationQuote: opts.verifyAttestationQuote,
+          teeVerificationOptions: opts.teeVerificationOptions,
+          requireHardwareAttestation: opts.requireHardwareAttestation,
+          onTelemetry: opts.onTelemetry,
+          onClose: opts.onClose
+        })
+        transport.lastRxSeq = initialRxSeq
+        yield* transport.startBackgroundFibersEffect(opts.keepaliveMs ?? HTUN_KEEPALIVE_MS)
+        // Replay any extra buffered frames arrived during handshake
+        while (pendingMessages.length > 0) {
+          transport.handleEncryptedWireFrame(pendingMessages.shift()!, invite, 0)
+        }
+        handshakeSucceeded = true
+        return transport
+      }).pipe(
+        TunnelEffect.ensuring(
+          TunnelEffect.sync(() => {
+            if (!handshakeSucceeded) {
+              claimSecret.fill(0)
+              ws.removeEventListener("message", onHandshakeMessage)
+              ws.removeEventListener("close", onHandshakeClose)
+              try {
+                ws.close()
+              } catch (err) {
+                logTunnelIgnored("nonFatal", err)
+              }
+            }
+          })
+        )
+      )
+    })
   }
 
   static async connect(
     oat1Invite: string,
     opts: ConnectRemoteTunnelOptions = {}
   ): Promise<RemoteTunnelTransport> {
-    const invite = decodeCloudTunnelInvite(oat1Invite, {
-      allowLoopbackRelay: opts.allowLoopbackRelay
-    })
-    if (invite.exp <= Date.now()) {
-      throw new Error("Cloud GPU tunnel invite has expired.")
-    }
-    const requirePqc = opts.requirePqc !== false || invite.pqRequired === true
-    const hasPqInviteKey = typeof invite.pq === "string" && invite.pq.trim().length > 0
-    if (requirePqc && !hasPqInviteKey) {
-      throw new Error(
-        "PQC_REQUIRED_DOWNGRADE_REFUSED: Cloud GPU tunnel invite is missing required ML-KEM-768 encapsulation key (pq)."
-      )
-    }
-    let decodedPqEk: Buffer | null = null
-    if (hasPqInviteKey) {
-      const ekRaw = Buffer.from(invite.pq!.trim(), "base64url")
-      if (ekRaw.length !== MLKEM768_EK_BYTES) {
-        const prefix = requirePqc ? "PQC_REQUIRED_DOWNGRADE_REFUSED: " : ""
-        throw new Error(
-          `${prefix}Invalid ML-KEM-768 encapsulation key length in invite (${ekRaw.length}).`
-        )
-      }
-      decodedPqEk = ekRaw
-    }
-    const devicePubkeyHex =
-      opts.devicePubkeyHex && /^[0-9a-f]{64}$/i.test(opts.devicePubkeyHex)
-        ? opts.devicePubkeyHex.toLowerCase()
-        : crypto.randomBytes(32).toString("hex")
-
-    const wsUrl = toRelayWsUrl(invite.r, invite.s)
-    const timeoutMs = Math.max(1_000, opts.handshakeTimeoutMs ?? 10_000)
-
-    const ws = new WebSocket(wsUrl)
-    ws.binaryType = "arraybuffer"
-
-    const pendingMessages: Array<Buffer> = []
-    let nextWaiter: ((buf: Buffer) => void) | null = null
-    let nextRejecter: ((err: Error) => void) | null = null
-
-    const onHandshakeMessage = (ev: MessageEvent) => {
-      const buf = Buffer.from(ev.data as ArrayBuffer)
-      if (nextWaiter) {
-        const w = nextWaiter
-        nextWaiter = null
-        nextRejecter = null
-        w(buf)
-      } else {
-        pendingMessages.push(buf)
-      }
-    }
-    const onHandshakeClose = () => {
-      if (nextRejecter) {
-        const r = nextRejecter
-        nextWaiter = null
-        nextRejecter = null
-        r(new Error("Cloud GPU tunnel closed during Phase-1 Claim-and-Pin handshake (invite may already be claimed)."))
-      }
-    }
-    ws.addEventListener("message", onHandshakeMessage)
-    ws.addEventListener("close", onHandshakeClose)
-
-    const waitNextMessage = (ms: number): Promise<Buffer> =>
-      new Promise<Buffer>((resolve, reject) => {
-        if (pendingMessages.length > 0) {
-          resolve(pendingMessages.shift()!)
-          return
-        }
-        const timer = setTimeout(() => {
-          nextWaiter = null
-          nextRejecter = null
-          reject(new Error("Timed out waiting for Cloud GPU tunnel handshake reply."))
-        }, ms)
-        nextWaiter = (buf) => {
-          clearTimeout(timer)
-          resolve(buf)
-        }
-        nextRejecter = (err) => {
-          clearTimeout(timer)
-          reject(err)
-        }
-      })
-
-    const claimSecret = Buffer.from(invite.k, "hex")
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          reject(new Error(`Timed out connecting to tunnel relay ${invite.r}.`))
-        }, timeoutMs)
-        ws.addEventListener(
-          "open",
-          () => {
-            clearTimeout(timer)
-            resolve()
-          },
-          { once: true }
-        )
-        ws.addEventListener(
-          "error",
-          () => {
-            clearTimeout(timer)
-            reject(new Error(`Failed to connect to tunnel relay ${invite.r} (already claimed or unreachable).`))
-          },
-          { once: true }
-        )
-      })
-
-      const sidBytes = Buffer.from(invite.s, "ascii")
-      const hostPk = Buffer.from(invite.h, "hex")
-      const clientDevicePk = Buffer.from(devicePubkeyHex, "hex")
-      const ephPair = crypto.generateKeyPairSync("x25519")
-      const clientEphPk = ephPair.publicKey.export({ format: "der", type: "spki" }).subarray(12)
-
-      const { kexMode, mlkemShared, wireFrame } = buildPhase1ClaimRequest({
-        claimSecret,
-        sidBytes,
-        hostPk,
-        clientDevicePk,
-        clientEphPk,
-        decodedPqEk
-      })
-      ws.send(wireFrame)
-
-      const claimReply = await waitNextMessage(timeoutMs)
-      if (claimReply.length >= 1 && claimReply[0] === HTUN_MSG_CLAIM_ERR) {
-        mlkemShared?.fill(0)
-        throw new Error("Cloud GPU host rejected Phase-1 claim (invalid, downgraded, or expired invite).")
-      }
-      if (claimReply.length !== 33 || claimReply[0] !== HTUN_MSG_CLAIM_OK) {
-        mlkemShared?.fill(0)
-        throw new Error(`Malformed Phase-1 CLAIM_OK frame (${claimReply.length} bytes).`)
-      }
-
-      const { c2hKey, h2cKey } = derivePhase1TunnelKeysAndVerifyConfirm({
-        kexMode,
-        claimSecret,
-        sidBytes,
-        hostPk,
-        clientDevicePk,
-        clientEphPk,
-        ephPrivateKey: ephPair.privateKey,
-        mlkemShared,
-        claimReply
-      })
-
-      // Immediately zeroize one-time claim secret from memory!
-      claimSecret.fill(0)
-
-      // Wait briefly for initial encrypted HOST_TELEMETRY (0x08) frame
-      let initialTelemetry: RemoteTunnelHostTelemetry | null = null
-      let initialRxSeq = 0n
-      let attestationError: Error | null = null
-      try {
-        const firstData = await waitNextMessage(Math.min(3_000, timeoutMs))
-        if (firstData.length >= 35 && firstData[0] === HTUN_MSG_DATA) {
-          const seq = firstData.readBigUInt64BE(1)
-          const inner = openTunnelWireFrame(h2cKey, 0, seq, firstData)
-          initialRxSeq = seq
-          const ft = inner[4]
-          const plen = inner.readUInt32BE(6)
-          if (ft === HTUN_FT_HOST_TELEMETRY && plen === inner.length - 10) {
-            const parsed = JSON.parse(inner.subarray(10).toString("utf8")) as Record<string, unknown>
-            try {
-              initialTelemetry = parseHostTelemetry(
-                parsed,
-                invite,
-                opts.verifyAttestationQuote,
-                opts.requireHardwareAttestation,
-                opts.teeVerificationOptions
-              )
-            } catch (attErr) {
-              attestationError = attErr instanceof Error ? attErr : new Error(String(attErr))
-            }
-          }
-        }
-      } catch (err) { logTunnelIgnored("nonFatal", err) }
-      if (attestationError) {
-        throw attestationError
-      }
-      if (initialTelemetry === null) {
-        initialTelemetry = parseHostTelemetry(
-          {},
-          invite,
-          opts.verifyAttestationQuote,
-          opts.requireHardwareAttestation,
-          opts.teeVerificationOptions
-        )
-      }
-
-      ws.removeEventListener("message", onHandshakeMessage)
-      ws.removeEventListener("close", onHandshakeClose)
-
-      const transport = new RemoteTunnelTransport({
-        invite,
-        kexMode,
-        devicePubkeyHex,
-        ws,
-        c2hKey,
-        h2cKey,
-        telemetry: initialTelemetry,
-        keepaliveMs: opts.keepaliveMs ?? HTUN_KEEPALIVE_MS,
-        rekeyMaxBytes:
-          typeof opts.rekeyMaxBytes === "number" && Number.isFinite(opts.rekeyMaxBytes) && opts.rekeyMaxBytes >= 256
-            ? Math.floor(opts.rekeyMaxBytes)
-            : DEFAULT_TUNNEL_REKEY_MAX_BYTES,
-        rekeyMaxMs:
-          typeof opts.rekeyMaxMs === "number" && Number.isFinite(opts.rekeyMaxMs) && opts.rekeyMaxMs >= 50
-            ? Math.floor(opts.rekeyMaxMs)
-            : DEFAULT_TUNNEL_REKEY_MAX_MS,
-        verifyAttestationQuote: opts.verifyAttestationQuote,
-        teeVerificationOptions: opts.teeVerificationOptions,
-        requireHardwareAttestation: opts.requireHardwareAttestation,
-        onTelemetry: opts.onTelemetry,
-        onClose: opts.onClose
-      })
-      transport.lastRxSeq = initialRxSeq
-      // Replay any extra buffered frames arrived during handshake
-      while (pendingMessages.length > 0) {
-        transport.handleEncryptedWireFrame(pendingMessages.shift()!, invite, 0)
-      }
-      return transport
-    } catch (err) {
-      claimSecret.fill(0)
-      try {
-        ws.close()
-      } catch (err) { logTunnelIgnored("nonFatal", err) }
-      throw err
-    }
+    return TunnelEffect.runPromise(RemoteTunnelTransport.connectEffect(oat1Invite, opts))
   }
 
   getTelemetry(): RemoteTunnelHostTelemetry {
@@ -547,7 +739,7 @@ export class RemoteTunnelTransport {
     }
   }
 
-  private shouldInitiateRekey(nowMs = Date.now()): boolean {
+  private shouldInitiateRekey(nowMs = this.clock.currentTimeMillisUnsafe()): boolean {
     if (this.closed || this.rekeyInFlight || this.rekeyEpoch >= 0xffff_ffff) return false
     return (
       this.rekeyBytes >= this.rekeyMaxBytes ||
@@ -570,8 +762,259 @@ export class RemoteTunnelTransport {
     this.rekeyInFlight = true
     this.pendingRekeyEpoch = nextEpoch
     this.rekeyBytes = 0
-    this.rekeyStartedAtMs = Date.now()
+    this.rekeyStartedAtMs = this.clock.currentTimeMillisUnsafe()
     return true
+  }
+
+  /**
+   * Fiber-native Accountless P2P Direct-UDP upgrade & real BEP 29 uTP data migration (#14442 Wave P2).
+   */
+  attemptP2pDirectUdpUpgradeEffect(opts?: {
+    readonly advertiseIp?: string | undefined
+    readonly udpProbeAddr?: { readonly ip: string; readonly port: number } | undefined
+    readonly timeoutMs?: number | undefined
+    readonly probeTargetPortOverride?: number | undefined
+  }): TunnelEffect.Effect<RemoteTunnelP2pResult> {
+    const self = this
+    return TunnelEffect.gen(function* () {
+      if (self.closed) {
+        return { upgraded: false, status: "relay" as const, reason: "tunnel_closed" }
+      }
+      self.teardownDirectUdp()
+      const timeoutMs = Math.max(150, Math.min(5_000, opts?.timeoutMs ?? 1_500))
+      const clientNonceHex = crypto.randomBytes(16).toString("hex")
+      const sock = dgram.createSocket("udp4")
+      let keepSocketOpen = false
+
+      return yield* TunnelEffect.gen(function* () {
+        yield* bindUdpSocketEffect(sock)
+        const localAddr = sock.address()
+        let advIp = opts?.advertiseIp?.trim() || "127.0.0.1"
+        let advPort = localAddr.port
+        if (opts?.udpProbeAddr) {
+          const probeAddr = opts.udpProbeAddr
+          const reflexive = yield* TunnelEffect.tryPromise({
+            try: () =>
+              probeReflexiveUdpAddress(sock, probeAddr.ip, probeAddr.port, Math.min(600, timeoutMs)),
+            catch: (err) => toTunnelError(err)
+          })
+          if (reflexive) {
+            advIp = reflexive.ip
+            advPort = reflexive.port
+          }
+        }
+        const offerPayload = Buffer.from(
+          JSON.stringify({
+            ip: advIp,
+            port: advPort,
+            nonceHex: clientNonceHex
+          }),
+          "utf8"
+        )
+
+        const answerDeferred = yield* Deferred.make<Record<string, unknown>>()
+        self.p2pAnswerDeferred = answerDeferred
+        self.sendEncryptedFrameOnPath(0, HTUN_FT_P2P_OFFER, 0, offerPayload, 0)
+        const answerOpt = yield* Deferred.await(answerDeferred).pipe(
+          TunnelEffect.timeoutOption(Duration.millis(timeoutMs)),
+          TunnelEffect.ensuring(
+            TunnelEffect.sync(() => {
+              if (self.p2pAnswerDeferred === answerDeferred) {
+                self.p2pAnswerDeferred = null
+              }
+            })
+          )
+        )
+        if (Option.isNone(answerOpt)) {
+          return yield* TunnelEffect.fail(
+            new RemoteTunnelTransportError({ message: "p2p_answer_timeout" })
+          )
+        }
+        const answer = answerOpt.value
+        if (
+          answer["ok"] !== true ||
+          typeof answer["ip"] !== "string" ||
+          typeof answer["port"] !== "number" ||
+          typeof answer["nonceHex"] !== "string" ||
+          !/^[0-9a-f]{32}$/i.test(answer["nonceHex"])
+        ) {
+          self.p2pStatus = "relay"
+          return { upgraded: false, status: "relay" as const, reason: "host_declined_p2p" }
+        }
+
+        const hostIp = answer["ip"]
+        const hostPort = opts?.probeTargetPortOverride ?? Math.floor(answer["port"])
+        const hostNonceHex = answer["nonceHex"].toLowerCase()
+        const probeMsg = Buffer.concat([
+          Buffer.from("oa-infer-p2p-probe:", "ascii"),
+          Buffer.from(self.sessionId, "ascii"),
+          Buffer.from(clientNonceHex, "ascii"),
+          Buffer.from(hostNonceHex, "ascii")
+        ])
+        const clientMac = crypto.createHmac("sha256", self.c2hKey).update(probeMsg).digest()
+        const expectedHostMac = crypto.createHmac("sha256", self.h2cKey).update(probeMsg).digest()
+        const probePkt = Buffer.concat([Buffer.from("P2P1", "ascii"), clientMac])
+
+        const t0 = self.clock.currentTimeMillisUnsafe()
+        const verified = yield* TunnelEffect.gen(function* () {
+          const matched = yield* Deferred.make<void>()
+          const onProbeMsg = (msg: Buffer): void => {
+            if (
+              msg.length === 36 &&
+              msg[0] === 0x50 &&
+              msg[1] === 0x32 &&
+              msg[2] === 0x50 &&
+              msg[3] === 0x31 &&
+              crypto.timingSafeEqual(msg.subarray(4, 36), expectedHostMac)
+            ) {
+              Deferred.doneUnsafe(matched, Exit.void)
+            }
+          }
+          sock.on("message", onProbeMsg)
+          const sendProbe = TunnelEffect.sync(() => {
+            try {
+              sock.send(probePkt, hostPort, hostIp)
+            } catch (err) {
+              logTunnelIgnored("nonFatal", err)
+            }
+          })
+          const retryFiber = yield* TunnelEffect.forkChild(
+            sendProbe.pipe(TunnelEffect.repeat(Schedule.spaced(Duration.millis(80))))
+          )
+          return yield* Deferred.await(matched).pipe(
+            TunnelEffect.timeoutOption(Duration.millis(timeoutMs)),
+            TunnelEffect.map((opt) => ({
+              ok: Option.isSome(opt),
+              rttMs: Math.max(0, self.clock.currentTimeMillisUnsafe() - t0)
+            })),
+            TunnelEffect.ensuring(
+              Fiber.interrupt(retryFiber).pipe(
+                TunnelEffect.andThen(
+                  TunnelEffect.sync(() => {
+                    sock.off("message", onProbeMsg)
+                  })
+                )
+              )
+            )
+          )
+        })
+
+        if (!verified.ok) {
+          self.p2pStatus = "relay"
+          self.p2pPeer = null
+          return {
+            upgraded: false,
+            status: "relay" as const,
+            reason: "udp_unreachable_fallback_relay"
+          }
+        }
+
+        // Establish live BEP 29 uTP stream over the verified direct UDP socket!
+        const utpReadyDeferred = yield* Deferred.make<boolean>()
+        const utpPeer = new UtpFramedPeer({
+          sendPacket: (pkt) => {
+            if (self.closed || self.p2pSock !== sock) return
+            try {
+              sock.send(pkt, hostPort, hostIp)
+            } catch (err) {
+              logTunnelIgnored("nonFatal", err)
+            }
+          },
+          onFrame: (wireFrame) => {
+            self.handleEncryptedWireFrame(wireFrame, self.invite, 1)
+          },
+          onConnected: () => {
+            Deferred.doneUnsafe(utpReadyDeferred, Exit.succeed(true))
+          }
+        })
+
+        self.p2pSock = sock
+        self.p2pUtp = utpPeer
+        sock.on("message", (msg) => {
+          if (self.closed || self.p2pUtp !== utpPeer) return
+          // Ignore stale P2P1 echoes; pass BEP 29 uTP datagrams to UtpFramedPeer
+          if (
+            msg.length === 36 &&
+            msg[0] === 0x50 &&
+            msg[1] === 0x32 &&
+            msg[2] === 0x50 &&
+            msg[3] === 0x31
+          ) {
+            return
+          }
+          utpPeer.onUdpPacket(msg)
+        })
+        sock.on("error", () => {
+          if (self.p2pStatus === "direct_udp") {
+            self.fallbackToRelay("udp_socket_error")
+          }
+        })
+
+        const tickLoop = TunnelEffect.sleep(Duration.millis(25)).pipe(
+          TunnelEffect.andThen(
+            TunnelEffect.sync(() => {
+              if (self.closed || self.p2pUtp !== utpPeer) return
+              utpPeer.tick()
+            }).pipe(TunnelEffect.repeat(Schedule.spaced(Duration.millis(25))))
+          ),
+          TunnelEffect.ignore
+        )
+        self.p2pTickFiber = yield* TunnelEffect.forkIn(tickLoop, self.transportScope)
+        utpPeer.startConnect()
+
+        const utpOpt = yield* Deferred.await(utpReadyDeferred).pipe(
+          TunnelEffect.timeoutOption(Duration.millis(timeoutMs))
+        )
+        const utpConnected = Option.isSome(utpOpt) && utpOpt.value
+        if (!utpConnected) {
+          self.teardownDirectUdp()
+          self.p2pStatus = "relay"
+          self.p2pPeer = null
+          return {
+            upgraded: false,
+            status: "relay" as const,
+            reason: "utp_handshake_timeout_fallback_relay"
+          }
+        }
+
+        keepSocketOpen = true
+        self.p2pStatus = "direct_udp"
+        self.p2pPeer = { ip: hostIp, port: hostPort }
+        self.p2pRttMs = verified.rttMs
+        self.p2pUpgradedAtMs = self.clock.currentTimeMillisUnsafe()
+        return {
+          upgraded: true,
+          status: "direct_udp" as const,
+          rttMs: verified.rttMs,
+          peer: self.p2pPeer
+        }
+      }).pipe(
+        TunnelEffect.catch((err) =>
+          TunnelEffect.sync((): RemoteTunnelP2pResult => {
+            self.teardownDirectUdp()
+            self.p2pStatus = "relay"
+            self.p2pPeer = null
+            self.p2pRttMs = undefined
+            return {
+              upgraded: false,
+              status: "relay",
+              reason: err instanceof Error ? err.message : String(err)
+            }
+          })
+        ),
+        TunnelEffect.ensuring(
+          TunnelEffect.sync(() => {
+            if (!keepSocketOpen) {
+              try {
+                sock.close()
+              } catch (err) {
+                logTunnelIgnored("nonFatal", err)
+              }
+            }
+          })
+        )
+      )
+    })
   }
 
   /**
@@ -588,214 +1031,7 @@ export class RemoteTunnelTransport {
     readonly timeoutMs?: number | undefined
     readonly probeTargetPortOverride?: number | undefined
   }): Promise<RemoteTunnelP2pResult> {
-    if (this.closed) {
-      return { upgraded: false, status: "relay", reason: "tunnel_closed" }
-    }
-    this.teardownDirectUdp()
-    const timeoutMs = Math.max(150, Math.min(5_000, opts?.timeoutMs ?? 1_500))
-    const clientNonceHex = crypto.randomBytes(16).toString("hex")
-    const sock = dgram.createSocket("udp4")
-    let keepSocketOpen = false
-    try {
-      await new Promise<void>((resolve, reject) => {
-        sock.once("error", reject)
-        sock.bind(0, "0.0.0.0", () => resolve())
-      })
-      const localAddr = sock.address()
-      let advIp = opts?.advertiseIp?.trim() || "127.0.0.1"
-      let advPort = localAddr.port
-      if (opts?.udpProbeAddr) {
-        const reflexive = await probeReflexiveUdpAddress(
-          sock,
-          opts.udpProbeAddr.ip,
-          opts.udpProbeAddr.port,
-          Math.min(600, timeoutMs)
-        )
-        if (reflexive) {
-          advIp = reflexive.ip
-          advPort = reflexive.port
-        }
-      }
-      const offerPayload = Buffer.from(
-        JSON.stringify({
-          ip: advIp,
-          port: advPort,
-          nonceHex: clientNonceHex
-        }),
-        "utf8"
-      )
-      const answerPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
-        const t = setTimeout(() => {
-          this.p2pAnswerWaiter = null
-          reject(new Error("p2p_answer_timeout"))
-        }, timeoutMs)
-        this.p2pAnswerWaiter = (ans) => {
-          clearTimeout(t)
-          this.p2pAnswerWaiter = null
-          resolve(ans)
-        }
-      })
-      this.sendEncryptedFrameOnPath(0, HTUN_FT_P2P_OFFER, 0, offerPayload, 0)
-      const answer = await answerPromise
-      if (
-        answer["ok"] !== true ||
-        typeof answer["ip"] !== "string" ||
-        typeof answer["port"] !== "number" ||
-        typeof answer["nonceHex"] !== "string" ||
-        !/^[0-9a-f]{32}$/i.test(answer["nonceHex"])
-      ) {
-        this.p2pStatus = "relay"
-        return { upgraded: false, status: "relay", reason: "host_declined_p2p" }
-      }
-      const hostIp = answer["ip"]
-      const hostPort = opts?.probeTargetPortOverride ?? Math.floor(answer["port"])
-      const hostNonceHex = answer["nonceHex"].toLowerCase()
-      const probeMsg = Buffer.concat([
-        Buffer.from("oa-infer-p2p-probe:", "ascii"),
-        Buffer.from(this.sessionId, "ascii"),
-        Buffer.from(clientNonceHex, "ascii"),
-        Buffer.from(hostNonceHex, "ascii")
-      ])
-      const clientMac = crypto.createHmac("sha256", this.c2hKey).update(probeMsg).digest()
-      const expectedHostMac = crypto.createHmac("sha256", this.h2cKey).update(probeMsg).digest()
-      const probePkt = Buffer.concat([Buffer.from("P2P1", "ascii"), clientMac])
-
-      const t0 = Date.now()
-      const verified = await new Promise<{ readonly ok: boolean; readonly rttMs: number }>((resolve) => {
-        let done = false
-        let retryTimer: ReturnType<typeof setInterval> | null = null
-        const onProbeMsg = (msg: Buffer) => {
-          if (
-            msg.length === 36 &&
-            msg[0] === 0x50 &&
-            msg[1] === 0x32 &&
-            msg[2] === 0x50 &&
-            msg[3] === 0x31 &&
-            crypto.timingSafeEqual(msg.subarray(4, 36), expectedHostMac)
-          ) {
-            finish(true)
-          }
-        }
-        const finish = (ok: boolean) => {
-          if (done) return
-          done = true
-          if (retryTimer) clearInterval(retryTimer)
-          clearTimeout(deadlineTimer)
-          sock.off("message", onProbeMsg)
-          resolve({ ok, rttMs: Math.max(0, Date.now() - t0) })
-        }
-        const deadlineTimer = setTimeout(() => finish(false), timeoutMs)
-        sock.on("message", onProbeMsg)
-        const sendProbe = () => {
-          try {
-            sock.send(probePkt, hostPort, hostIp)
-          } catch (err) { logTunnelIgnored("nonFatal", err) }
-        }
-        sendProbe()
-        retryTimer = setInterval(sendProbe, 80)
-      })
-      if (!verified.ok) {
-        this.p2pStatus = "relay"
-        this.p2pPeer = null
-        return {
-          upgraded: false,
-          status: "relay",
-          reason: "udp_unreachable_fallback_relay"
-        }
-      }
-
-      // Establish live BEP 29 uTP stream over the verified direct UDP socket!
-      let utpConnectedResolve: ((ok: boolean) => void) | null = null
-      const utpReadyPromise = new Promise<boolean>((resolve) => {
-        const t = setTimeout(() => {
-          utpConnectedResolve = null
-          resolve(false)
-        }, timeoutMs)
-        utpConnectedResolve = (ok) => {
-          clearTimeout(t)
-          utpConnectedResolve = null
-          resolve(ok)
-        }
-      })
-
-      const utpPeer = new UtpFramedPeer({
-        sendPacket: (pkt) => {
-          if (this.closed || this.p2pSock !== sock) return
-          try {
-            sock.send(pkt, hostPort, hostIp)
-          } catch (err) { logTunnelIgnored("nonFatal", err) }
-        },
-        onFrame: (wireFrame) => {
-          this.handleEncryptedWireFrame(wireFrame, this.invite, 1)
-        },
-        onConnected: () => {
-          utpConnectedResolve?.(true)
-        }
-      })
-
-      this.p2pSock = sock
-      this.p2pUtp = utpPeer
-      sock.on("message", (msg) => {
-        if (this.closed || this.p2pUtp !== utpPeer) return
-        // Ignore stale P2P1 echoes; pass BEP 29 uTP datagrams to UtpFramedPeer
-        if (msg.length === 36 && msg[0] === 0x50 && msg[1] === 0x32 && msg[2] === 0x50 && msg[3] === 0x31) {
-          return
-        }
-        utpPeer.onUdpPacket(msg)
-      })
-      sock.on("error", () => {
-        if (this.p2pStatus === "direct_udp") {
-          this.fallbackToRelay("udp_socket_error")
-        }
-      })
-
-      this.p2pTickTimer = setInterval(() => {
-        if (this.closed || this.p2pUtp !== utpPeer) return
-        utpPeer.tick()
-      }, 25)
-      this.p2pTickTimer.unref?.()
-      utpPeer.startConnect()
-
-      const utpConnected = await utpReadyPromise
-      if (!utpConnected) {
-        this.teardownDirectUdp()
-        this.p2pStatus = "relay"
-        this.p2pPeer = null
-        return {
-          upgraded: false,
-          status: "relay",
-          reason: "utp_handshake_timeout_fallback_relay"
-        }
-      }
-
-      keepSocketOpen = true
-      this.p2pStatus = "direct_udp"
-      this.p2pPeer = { ip: hostIp, port: hostPort }
-      this.p2pRttMs = verified.rttMs
-      this.p2pUpgradedAtMs = Date.now()
-      return {
-        upgraded: true,
-        status: "direct_udp",
-        rttMs: verified.rttMs,
-        peer: this.p2pPeer
-      }
-    } catch (err) {
-      this.teardownDirectUdp()
-      this.p2pStatus = "relay"
-      this.p2pPeer = null
-      this.p2pRttMs = undefined
-      return {
-        upgraded: false,
-        status: "relay",
-        reason: err instanceof Error ? err.message : String(err)
-      }
-    } finally {
-      if (!keepSocketOpen) {
-        try {
-          sock.close()
-        } catch (err) { logTunnelIgnored("nonFatal", err) }
-      }
-    }
+    return TunnelEffect.runPromise(this.attemptP2pDirectUdpUpgradeEffect(opts))
   }
 
   /**
@@ -823,9 +1059,10 @@ export class RemoteTunnelTransport {
   }
 
   private teardownDirectUdp(): void {
-    if (this.p2pTickTimer) {
-      clearInterval(this.p2pTickTimer)
-      this.p2pTickTimer = null
+    if (this.p2pTickFiber) {
+      const f = this.p2pTickFiber
+      this.p2pTickFiber = null
+      TunnelEffect.runFork(Fiber.interrupt(f))
     }
     this.p2pUtp = null
     if (this.p2pSock) {
@@ -1015,7 +1252,7 @@ export class RemoteTunnelTransport {
       this.rekeyEpoch = reqEpoch
       this.rekeyCount += 1
       this.rekeyBytes = 0
-      this.rekeyStartedAtMs = Date.now()
+      this.rekeyStartedAtMs = this.clock.currentTimeMillisUnsafe()
       return
     }
     if (frameType === HTUN_FT_REKEY_ACK) {
@@ -1044,7 +1281,7 @@ export class RemoteTunnelTransport {
     this.rekeyBytes += wire.byteLength
 
     if (frameType === HTUN_FT_PONG) {
-      this.lastPongAtMs = Date.now()
+      this.lastPongAtMs = this.clock.currentTimeMillisUnsafe()
       if (this.shouldInitiateRekey()) {
         this.initiateRekey()
       }
@@ -1057,11 +1294,16 @@ export class RemoteTunnelTransport {
       return
     }
     if (frameType === HTUN_FT_P2P_ANSWER) {
-      try {
-        const parsed = JSON.parse(payload.toString("utf8")) as Record<string, unknown>
-        this.p2pAnswerWaiter?.(parsed)
-      } catch {
-        this.p2pAnswerWaiter?.({ ok: false, code: "bad_p2p_answer_json" })
+      const waiter = this.p2pAnswerDeferred
+      if (waiter) {
+        this.p2pAnswerDeferred = null
+        try {
+          const parsed = JSON.parse(payload.toString("utf8")) as Record<string, unknown>
+          Deferred.doneUnsafe(waiter, Exit.succeed(parsed))
+        } catch (err) {
+          logTunnelIgnored("p2pAnswerJson", err)
+          Deferred.doneUnsafe(waiter, Exit.succeed({ ok: false, code: "bad_p2p_answer_json" }))
+        }
       }
       return
     }
@@ -1125,7 +1367,7 @@ export class RemoteTunnelTransport {
         st.ended = true
         this.cleanupStreamMap(streamId, st)
       }
-      st.resolveHead(new Response(bodyStream, { status, headers }))
+      Deferred.doneUnsafe(st.headDeferred, Exit.succeed(new Response(bodyStream, { status, headers })))
       return
     }
 
@@ -1164,6 +1406,8 @@ export class RemoteTunnelTransport {
     if (st.requestId && this.streamIdByRequestId.get(st.requestId) === streamId) {
       this.streamIdByRequestId.delete(st.requestId)
     }
+    st.cleanupAbort?.()
+    st.cleanupAbort = undefined
   }
 
   cancelStream(streamId: number): boolean {
@@ -1181,10 +1425,10 @@ export class RemoteTunnelTransport {
         this.sendEncryptedFrameOnPath(streamId, HTUN_FT_CANCEL_STREAM, 0, Buffer.alloc(0), 0)
       } catch (err) { logTunnelIgnored("nonFatal", err) }
     }
-    const abortErr = new Error("stream_cancelled")
+    const abortErr = new RemoteTunnelTransportError({ message: "stream_cancelled" })
     if (!st.headResolved) {
       st.headResolved = true
-      st.rejectHead(abortErr)
+      Deferred.doneUnsafe(st.headDeferred, Exit.fail(abortErr))
     } else if (st.controller && !st.ended) {
       st.ended = true
       try {
@@ -1203,84 +1447,102 @@ export class RemoteTunnelTransport {
   }
 
   /**
-   * Multiplexed HTTP/SSE `fetch` implementation tunneling every request through ChaCha20-Poly1305.
+   * Fiber-native multiplexed HTTP/SSE `fetch` tunneling every request through ChaCha20-Poly1305.
    */
-  readonly fetchImpl: typeof fetch = async (input, init) => {
-    if (this.closed) {
-      throw new Error("Cloud GPU E2EE tunnel is closed.")
-    }
-    const req = input instanceof Request ? input : new Request(input, init)
-    const parsedUrl = new URL(req.url)
-    const method = (init?.method ?? req.method ?? "GET").toUpperCase()
-    const headersObj: Record<string, string> = {}
-    const mergedHeaders = new Headers(req.headers)
-    if (init?.headers) {
-      new Headers(init.headers).forEach((v, k) => mergedHeaders.set(k, v))
-    }
-    mergedHeaders.forEach((v, k) => {
-      headersObj[k.toLowerCase()] = v
-    })
-    const requestId = headersObj["x-oa-request-id"]
-
-    let bodyBytes: Uint8Array = new Uint8Array(0)
-    if (method !== "GET" && method !== "HEAD") {
-      if (init?.body !== undefined && init.body !== null) {
-        if (typeof init.body === "string") {
-          bodyBytes = Buffer.from(init.body, "utf8")
-        } else if (init.body instanceof Uint8Array) {
-          bodyBytes = init.body
-        } else if (init.body instanceof ArrayBuffer) {
-          bodyBytes = new Uint8Array(init.body)
-        } else {
-          bodyBytes = new Uint8Array(await new Response(init.body).arrayBuffer())
-        }
-      } else if (input instanceof Request) {
-        bodyBytes = new Uint8Array(await input.clone().arrayBuffer())
+  fetchEffect(
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1]
+  ): TunnelEffect.Effect<Response, RemoteTunnelTransportError> {
+    const self = this
+    return TunnelEffect.gen(function* () {
+      if (self.closed) {
+        return yield* TunnelEffect.fail(
+          new RemoteTunnelTransportError({ message: "Cloud GPU E2EE tunnel is closed." })
+        )
       }
-    }
+      const req = input instanceof Request ? input : new Request(input, init)
+      const parsedUrl = new URL(req.url)
+      const method = (init?.method ?? req.method ?? "GET").toUpperCase()
+      const headersObj: Record<string, string> = {}
+      const mergedHeaders = new Headers(req.headers)
+      if (init?.headers) {
+        new Headers(init.headers).forEach((v, k) => mergedHeaders.set(k, v))
+      }
+      mergedHeaders.forEach((v, k) => {
+        headersObj[k.toLowerCase()] = v
+      })
+      const requestId = headersObj["x-oa-request-id"]
 
-    const streamId = this.nextStreamId
-    this.nextStreamId = this.nextStreamId >= 0x7fff_ffff ? 1 : this.nextStreamId + 1
+      let bodyBytes: Uint8Array = new Uint8Array(0)
+      if (method !== "GET" && method !== "HEAD") {
+        if (init?.body !== undefined && init.body !== null) {
+          if (typeof init.body === "string") {
+            bodyBytes = Buffer.from(init.body, "utf8")
+          } else if (init.body instanceof Uint8Array) {
+            bodyBytes = init.body
+          } else if (init.body instanceof ArrayBuffer) {
+            bodyBytes = new Uint8Array(init.body)
+          } else {
+            const rawBody = init.body
+            bodyBytes = yield* TunnelEffect.tryPromise({
+              try: async () => new Uint8Array(await new Response(rawBody).arrayBuffer()),
+              catch: (err) => toTunnelError(err)
+            })
+          }
+        } else if (input instanceof Request) {
+          const reqInput = input
+          bodyBytes = yield* TunnelEffect.tryPromise({
+            try: async () => new Uint8Array(await reqInput.clone().arrayBuffer()),
+            catch: (err) => toTunnelError(err)
+          })
+        }
+      }
 
-    const signal = init?.signal ?? req.signal
-    if (signal?.aborted) {
-      throw new Error("Request aborted before entering Cloud GPU E2EE tunnel.")
-    }
+      const streamId = self.nextStreamId
+      self.nextStreamId = self.nextStreamId >= 0x7fff_ffff ? 1 : self.nextStreamId + 1
 
-    const headPayload = Buffer.from(
-      JSON.stringify({
-        method,
-        path: parsedUrl.pathname,
-        headers: headersObj
-      }),
-      "utf8"
-    )
+      const signal = init?.signal ?? req.signal
+      if (signal?.aborted) {
+        return yield* TunnelEffect.fail(
+          new RemoteTunnelTransportError({
+            message: "Request aborted before entering Cloud GPU E2EE tunnel."
+          })
+        )
+      }
 
-    return await new Promise<Response>((resolveHead, rejectHead) => {
+      const headPayload = Buffer.from(
+        JSON.stringify({
+          method,
+          path: parsedUrl.pathname,
+          headers: headersObj
+        }),
+        "utf8"
+      )
+
+      const headDeferred = yield* Deferred.make<Response, RemoteTunnelTransportError>()
+      const onAbort = (): void => {
+        self.cancelStream(streamId)
+      }
       const state: ActiveStreamState = {
         streamId,
         requestId,
-        resolveHead,
-        rejectHead,
+        headDeferred,
         headResolved: false,
         controller: null,
         bufferedChunks: [],
         ended: false,
-        errored: null
+        errored: null,
+        cleanupAbort: signal ? () => signal.removeEventListener("abort", onAbort) : undefined
       }
-      this.streams.set(streamId, state)
+      self.streams.set(streamId, state)
       if (requestId) {
-        this.streamIdByRequestId.set(requestId, streamId)
-      }
-
-      const onAbort = () => {
-        this.cancelStream(streamId)
+        self.streamIdByRequestId.set(requestId, streamId)
       }
       signal?.addEventListener("abort", onAbort, { once: true })
 
       try {
         const hasBody = bodyBytes.byteLength > 0
-        this.sendEncryptedFrame(
+        self.sendEncryptedFrame(
           streamId,
           HTUN_FT_REQ_HEAD,
           hasBody ? 0 : HTUN_FLAG_END_STREAM,
@@ -1291,7 +1553,7 @@ export class RemoteTunnelTransport {
           while (off < bodyBytes.byteLength) {
             const end = Math.min(bodyBytes.byteLength, off + HTUN_REQ_CHUNK_BYTES)
             const isLast = end >= bodyBytes.byteLength
-            this.sendEncryptedFrame(
+            self.sendEncryptedFrame(
               streamId,
               HTUN_FT_REQ_BODY,
               isLast ? HTUN_FLAG_END_STREAM : 0,
@@ -1301,12 +1563,27 @@ export class RemoteTunnelTransport {
           }
         }
       } catch (err) {
-        signal?.removeEventListener("abort", onAbort)
-        this.cleanupStreamMap(streamId, state)
-        rejectHead(err instanceof Error ? err : new Error(String(err)))
+        self.cleanupStreamMap(streamId, state)
+        const sendErr = toTunnelError(err)
+        Deferred.doneUnsafe(headDeferred, Exit.fail(sendErr))
+        return yield* TunnelEffect.fail(sendErr)
       }
+
+      return yield* Deferred.await(headDeferred).pipe(
+        TunnelEffect.onInterrupt(() =>
+          TunnelEffect.sync(() => {
+            self.cancelStream(streamId)
+          })
+        )
+      )
     })
   }
+
+  /**
+   * Multiplexed HTTP/SSE `fetch` implementation tunneling every request through ChaCha20-Poly1305.
+   */
+  readonly fetchImpl: typeof fetch = (input, init) =>
+    TunnelEffect.runPromise(this.fetchEffect(input, init))
 
   /**
    * Starts a local loopback-only (`127.0.0.1:0`) authenticated HTTP/SSE bridge forwarding
@@ -1338,30 +1615,27 @@ export class RemoteTunnelTransport {
   private handleTransportClosed(reason: string): void {
     if (this.closed) return
     this.closed = true
-    if (this.p2pAnswerWaiter) {
-      const waiter = this.p2pAnswerWaiter
-      this.p2pAnswerWaiter = null
-      waiter({ ok: false, reason })
+    if (this.p2pAnswerDeferred) {
+      const waiter = this.p2pAnswerDeferred
+      this.p2pAnswerDeferred = null
+      Deferred.doneUnsafe(waiter, Exit.succeed({ ok: false, reason }))
     }
     this.teardownDirectUdp()
     this.p2pRttMs = undefined
-    if (this.keepaliveTimer) {
-      clearInterval(this.keepaliveTimer)
-      this.keepaliveTimer = null
-    }
-    if (this.rekeyCheckTimer) {
-      clearInterval(this.rekeyCheckTimer)
-      this.rekeyCheckTimer = null
-    }
+    TunnelEffect.runFork(Scope.close(this.transportScope, Exit.void).pipe(TunnelEffect.ignore))
     this.c2hKey.fill(0)
     this.h2cKey.fill(0)
     this.pendingNextH2cKey?.fill(0)
     this.pendingNextH2cKey = null
-    const err = new Error(`Cloud GPU E2EE tunnel closed (${reason}).`)
+    const err = new RemoteTunnelTransportError({
+      message: `Cloud GPU E2EE tunnel closed (${reason}).`
+    })
     for (const [, st] of this.streams) {
+      st.cleanupAbort?.()
+      st.cleanupAbort = undefined
       if (!st.headResolved) {
         st.headResolved = true
-        st.rejectHead(err)
+        Deferred.doneUnsafe(st.headDeferred, Exit.fail(err))
       } else if (st.controller && !st.ended) {
         st.ended = true
         try {
@@ -1382,6 +1656,14 @@ export class RemoteTunnelTransport {
     this.onClose?.(reason)
   }
 
+  closeEffect(): TunnelEffect.Effect<void> {
+    const self = this
+    return TunnelEffect.gen(function* () {
+      self.close()
+      yield* Scope.close(self.transportScope, Exit.void).pipe(TunnelEffect.ignore)
+    })
+  }
+
   close(): void {
     if (!this.closed) {
       try {
@@ -1391,6 +1673,12 @@ export class RemoteTunnelTransport {
     }
   }
 }
+
+export const connectRemoteTunnelInviteEffect = (
+  oat1Invite: string,
+  opts?: ConnectRemoteTunnelOptions
+): TunnelEffect.Effect<RemoteTunnelTransport, RemoteTunnelTransportError> =>
+  RemoteTunnelTransport.connectEffect(oat1Invite, opts)
 
 export const connectRemoteTunnelInvite = (
   oat1Invite: string,
