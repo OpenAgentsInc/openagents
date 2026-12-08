@@ -1,4 +1,5 @@
 import path from "node:path"
+import { Context, Deferred, Effect, Layer, ManagedRuntime, Schema, Semaphore } from "effect"
 import {
   estimateTextTokens
 } from "./systemPrompt.ts"
@@ -7,17 +8,36 @@ import {
 // 13. Per-Path FIFO FileOperationLockManager
 // ============================================================================
 
+export class FileOperationLockAbortedError extends Schema.TaggedError<FileOperationLockAbortedError>()(
+  "FileOperationLockAbortedError",
+  {
+    pathKey: Schema.String,
+    message: Schema.String
+  }
+) {}
+
 interface QueuedLockWaiter {
   readonly kind: "file" | "exclusive"
   readonly pathKey: string
-  readonly grant: () => void
+  readonly deferred: Deferred.Deferred<void>
 }
 
 export class FileOperationLockManager {
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private readonly mutex: Semaphore.Semaphore
   private readonly lockedFiles = new Set<string>()
   private exclusiveActive = false
   private readonly waitQueue: Array<QueuedLockWaiter> = []
   private contentionCount = 0
+
+  constructor(mutex?: Semaphore.Semaphore) {
+    this.mutex = mutex ?? this.runtime.runSync(Semaphore.make(1))
+  }
+
+  static readonly make: Effect.Effect<FileOperationLockManager> = Effect.map(
+    Semaphore.make(1),
+    (mutex) => new FileOperationLockManager(mutex)
+  )
 
   get activeFileCount(): number {
     return this.lockedFiles.size
@@ -35,84 +55,181 @@ export class FileOperationLockManager {
     return this.waitQueue.some((w) => w.kind === "exclusive")
   }
 
-  private drainQueue(): void {
-    while (this.waitQueue.length > 0) {
-      const head = this.waitQueue[0]!
-      if (head.kind === "exclusive") {
-        if (this.exclusiveActive || this.lockedFiles.size > 0) break
-        this.waitQueue.shift()
-        this.exclusiveActive = true
-        head.grant()
-        break
-      } else {
-        if (this.exclusiveActive) break
-        // Grant any non-conflicting file waiters up to the first exclusive barrier
-        let grantedAny = false
-        for (let i = 0; i < this.waitQueue.length; ) {
-          const item = this.waitQueue[i]!
-          if (item.kind === "exclusive") break
-          if (!this.lockedFiles.has(item.pathKey)) {
-            this.waitQueue.splice(i, 1)
-            this.lockedFiles.add(item.pathKey)
-            item.grant()
-            grantedAny = true
-          } else {
-            i += 1
+  private drainQueueEffect(): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function*() {
+      const granted: Array<QueuedLockWaiter> = []
+      while (self.waitQueue.length > 0) {
+        const head = self.waitQueue[0]!
+        if (head.kind === "exclusive") {
+          if (self.exclusiveActive || self.lockedFiles.size > 0) break
+          self.waitQueue.shift()
+          self.exclusiveActive = true
+          granted.push(head)
+          break
+        } else {
+          if (self.exclusiveActive) break
+          // Grant any non-conflicting file waiters up to the first exclusive barrier
+          let grantedAny = false
+          for (let i = 0; i < self.waitQueue.length; ) {
+            const item = self.waitQueue[i]!
+            if (item.kind === "exclusive") break
+            if (!self.lockedFiles.has(item.pathKey)) {
+              self.waitQueue.splice(i, 1)
+              self.lockedFiles.add(item.pathKey)
+              granted.push(item)
+              grantedAny = true
+            } else {
+              i += 1
+            }
           }
+          if (!grantedAny) break
         }
-        if (!grantedAny) break
       }
-    }
+      if (granted.length === 0) return
+      yield* Effect.forEach(
+        granted,
+        (w) => Deferred.succeed(w.deferred, void 0).pipe(Effect.asVoid),
+        { discard: true }
+      )
+    })
   }
 
-  async acquireFileLock(targetPath: string, signal?: AbortSignal): Promise<() => void> {
-    if (signal?.aborted) {
-      throw new Error("File operation lock acquisition aborted.")
-    }
-    const key = this.normalizePathKey(targetPath)
-    const mustWait =
-      this.exclusiveActive || this.lockedFiles.has(key) || this.hasExclusiveWaiterAhead()
-    if (!mustWait) {
-      this.lockedFiles.add(key)
+  private releaseFileEffect(key: string): Effect.Effect<void> {
+    const self = this
+    return this.mutex.withPermits(1)(
+      Effect.gen(function*() {
+        self.lockedFiles.delete(key)
+        yield* self.drainQueueEffect()
+      })
+    )
+  }
+
+  private releaseExclusiveEffect(): Effect.Effect<void> {
+    const self = this
+    return this.mutex.withPermits(1)(
+      Effect.gen(function*() {
+        self.exclusiveActive = false
+        yield* self.drainQueueEffect()
+      })
+    )
+  }
+
+  private awaitWaiterWithSignal(
+    waiter: QueuedLockWaiter,
+    abortMessage: string,
+    signal?: AbortSignal
+  ): Effect.Effect<void, FileOperationLockAbortedError> {
+    const self = this
+    return Effect.gen(function*() {
+      if (!signal) {
+        yield* Deferred.await(waiter.deferred).pipe(
+          Effect.onInterrupt(() =>
+            self.mutex.withPermits(1)(
+              Effect.sync(() => {
+                const idx = self.waitQueue.indexOf(waiter)
+                if (idx >= 0) self.waitQueue.splice(idx, 1)
+              })
+            )
+          )
+        )
+        return
+      }
+      const abortEffect = Effect.callback<never, FileOperationLockAbortedError>((resume) => {
+        const onAbort = () => {
+          resume(
+            Effect.fail(
+              new FileOperationLockAbortedError({
+                pathKey: waiter.pathKey,
+                message: abortMessage
+              })
+            )
+          )
+        }
+        if (signal.aborted) {
+          onAbort()
+          return
+        }
+        signal.addEventListener("abort", onAbort, { once: true })
+        return Effect.sync(() => {
+          signal.removeEventListener("abort", onAbort)
+        })
+      })
+      yield* Effect.raceFirst(Deferred.await(waiter.deferred), abortEffect).pipe(
+        Effect.onError(() =>
+          self.mutex.withPermits(1)(
+            Effect.sync(() => {
+              const idx = self.waitQueue.indexOf(waiter)
+              if (idx >= 0) self.waitQueue.splice(idx, 1)
+            })
+          )
+        )
+      )
+    })
+  }
+
+  readonly acquireFileLockEffect = (
+    targetPath: string,
+    signal?: AbortSignal
+  ): Effect.Effect<() => void, FileOperationLockAbortedError> => {
+    const self = this
+    return Effect.gen(function*() {
+      const key = self.normalizePathKey(targetPath)
+      if (signal?.aborted) {
+        return yield* Effect.fail(
+          new FileOperationLockAbortedError({
+            pathKey: key,
+            message: "File operation lock acquisition aborted."
+          })
+        )
+      }
+      const waiter = yield* self.mutex.withPermits(1)(
+        Effect.gen(function*() {
+          const mustWait =
+            self.exclusiveActive || self.lockedFiles.has(key) || self.hasExclusiveWaiterAhead()
+          if (!mustWait) {
+            self.lockedFiles.add(key)
+            return null
+          }
+          self.contentionCount += 1
+          const deferred = yield* Deferred.make<void>()
+          const item: QueuedLockWaiter = { kind: "file", pathKey: key, deferred }
+          self.waitQueue.push(item)
+          return item
+        })
+      )
+      if (waiter !== null) {
+        yield* self.awaitWaiterWithSignal(
+          waiter,
+          `File operation lock aborted while waiting for ${key}.`,
+          signal
+        )
+      }
       let released = false
       return () => {
         if (released) return
         released = true
-        this.lockedFiles.delete(key)
-        this.drainQueue()
+        self.runtime.runFork(self.releaseFileEffect(key))
       }
-    }
-
-    this.contentionCount += 1
-    await new Promise<void>((resolve, reject) => {
-      let granted = false
-      const waiter: QueuedLockWaiter = {
-        kind: "file",
-        pathKey: key,
-        grant: () => {
-          granted = true
-          if (signal) signal.removeEventListener("abort", onAbort)
-          resolve()
-        }
-      }
-      const onAbort = () => {
-        if (granted) return
-        const idx = this.waitQueue.indexOf(waiter)
-        if (idx >= 0) this.waitQueue.splice(idx, 1)
-        reject(new Error(`File operation lock aborted while waiting for ${key}.`))
-      }
-      if (signal) {
-        signal.addEventListener("abort", onAbort, { once: true })
-      }
-      this.waitQueue.push(waiter)
     })
+  }
 
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      this.lockedFiles.delete(key)
-      this.drainQueue()
+  readonly withFileLockEffect = <A, E, R>(
+    targetPath: string,
+    effect: Effect.Effect<A, E, R>,
+    signal?: AbortSignal
+  ): Effect.Effect<A, E | FileOperationLockAbortedError, R> =>
+    Effect.acquireUseRelease(
+      this.acquireFileLockEffect(targetPath, signal),
+      () => effect,
+      (release) => Effect.sync(release)
+    )
+
+  async acquireFileLock(targetPath: string, signal?: AbortSignal): Promise<() => void> {
+    try {
+      return await this.runtime.runPromise(this.acquireFileLockEffect(targetPath, signal))
+    } catch (err) {
+      throw new Error(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -129,53 +246,75 @@ export class FileOperationLockManager {
     }
   }
 
-  async acquireExclusiveLock(signal?: AbortSignal): Promise<() => void> {
-    if (signal?.aborted) {
-      throw new Error("Exclusive lock acquisition aborted.")
-    }
-    if (!this.exclusiveActive && this.lockedFiles.size === 0 && this.waitQueue.length === 0) {
-      this.exclusiveActive = true
+  readonly acquireExclusiveLockEffect = (
+    signal?: AbortSignal
+  ): Effect.Effect<() => void, FileOperationLockAbortedError> => {
+    const self = this
+    return Effect.gen(function*() {
+      if (signal?.aborted) {
+        return yield* Effect.fail(
+          new FileOperationLockAbortedError({
+            pathKey: "*",
+            message: "Exclusive lock acquisition aborted."
+          })
+        )
+      }
+      const waiter = yield* self.mutex.withPermits(1)(
+        Effect.gen(function*() {
+          if (!self.exclusiveActive && self.lockedFiles.size === 0 && self.waitQueue.length === 0) {
+            self.exclusiveActive = true
+            return null
+          }
+          self.contentionCount += 1
+          const deferred = yield* Deferred.make<void>()
+          const item: QueuedLockWaiter = { kind: "exclusive", pathKey: "*", deferred }
+          self.waitQueue.push(item)
+          return item
+        })
+      )
+      if (waiter !== null) {
+        yield* self.awaitWaiterWithSignal(
+          waiter,
+          "Exclusive file lock aborted while waiting.",
+          signal
+        )
+      }
       let released = false
       return () => {
         if (released) return
         released = true
-        this.exclusiveActive = false
-        this.drainQueue()
+        self.runtime.runFork(self.releaseExclusiveEffect())
       }
-    }
-
-    this.contentionCount += 1
-    await new Promise<void>((resolve, reject) => {
-      let granted = false
-      const waiter: QueuedLockWaiter = {
-        kind: "exclusive",
-        pathKey: "*",
-        grant: () => {
-          granted = true
-          if (signal) signal.removeEventListener("abort", onAbort)
-          resolve()
-        }
-      }
-      const onAbort = () => {
-        if (granted) return
-        const idx = this.waitQueue.indexOf(waiter)
-        if (idx >= 0) this.waitQueue.splice(idx, 1)
-        reject(new Error("Exclusive file lock aborted while waiting."))
-      }
-      if (signal) {
-        signal.addEventListener("abort", onAbort, { once: true })
-      }
-      this.waitQueue.push(waiter)
     })
+  }
 
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      this.exclusiveActive = false
-      this.drainQueue()
+  readonly withExclusiveLockEffect = <A, E, R>(
+    effect: Effect.Effect<A, E, R>,
+    signal?: AbortSignal
+  ): Effect.Effect<A, E | FileOperationLockAbortedError, R> =>
+    Effect.acquireUseRelease(
+      this.acquireExclusiveLockEffect(signal),
+      () => effect,
+      (release) => Effect.sync(release)
+    )
+
+  async acquireExclusiveLock(signal?: AbortSignal): Promise<() => void> {
+    try {
+      return await this.runtime.runPromise(this.acquireExclusiveLockEffect(signal))
+    } catch (err) {
+      throw new Error(err instanceof Error ? err.message : String(err))
     }
   }
+}
+
+export class FileOperationLockManagerService extends Context.Service<
+  FileOperationLockManagerService,
+  FileOperationLockManager
+>()("@openagentsinc/agent/FileOperationLockManagerService") {
+  static readonly layer: Layer.Layer<FileOperationLockManagerService> = Layer.effect(
+    FileOperationLockManagerService,
+    FileOperationLockManager.make
+  )
 }
 
 // ============================================================================

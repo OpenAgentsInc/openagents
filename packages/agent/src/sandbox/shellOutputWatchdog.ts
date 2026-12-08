@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Context, Duration, Effect, Fiber, Layer, ManagedRuntime, Schedule } from "effect"
 import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "./hostShellSandbox.ts"
 
 export interface ShellOutputWatchdogOptions {
@@ -71,7 +72,8 @@ export class ShellOutputWatchdog {
   private readonly pidFiles = new Set<string>()
   private readonly handledFiles = new Set<string>()
   private readonly onCapExceeded: ShellOutputWatchdogOptions["onCapExceeded"]
-  private timer: ReturnType<typeof setInterval> | null = null
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private pollFiber: Fiber.Fiber<unknown, never> | null = null
   private disposed = false
 
   constructor(opts?: ShellOutputWatchdogOptions) {
@@ -109,13 +111,14 @@ export class ShellOutputWatchdog {
   }
 
   private ensureStarted(): void {
-    if (this.disposed || this.timer !== null) return
-    this.timer = setInterval(() => {
+    if (this.disposed || this.pollFiber !== null) return
+    const pollLoop = Effect.sync(() => {
       this.scanOnce()
-    }, this.pollIntervalMs)
-    if (typeof this.timer.unref === "function") {
-      this.timer.unref()
-    }
+    }).pipe(
+      Effect.repeat(Schedule.spaced(Duration.millis(this.pollIntervalMs))),
+      Effect.ignore
+    )
+    this.pollFiber = this.runtime.runFork(pollLoop)
   }
 
   private collectActiveSandboxPids(): ReadonlyArray<number> {
@@ -221,12 +224,31 @@ export class ShellOutputWatchdog {
   }
 
   dispose(): void {
+    if (this.disposed) return
     this.disposed = true
-    if (this.timer !== null) {
-      clearInterval(this.timer)
-      this.timer = null
+    const fiber = this.pollFiber
+    this.pollFiber = null
+    if (fiber !== null) {
+      this.runtime.runFork(Fiber.interrupt(fiber))
     }
+    void this.runtime.dispose().catch(() => {})
     this.trackedOutputs.clear()
     this.pidFiles.clear()
   }
 }
+
+export class ShellOutputWatchdogService extends Context.Service<
+  ShellOutputWatchdogService,
+  ShellOutputWatchdog
+>()("@openagentsinc/agent/ShellOutputWatchdogService") {}
+
+export const makeShellOutputWatchdogLayer = (
+  opts?: ShellOutputWatchdogOptions
+): Layer.Layer<ShellOutputWatchdogService> =>
+  Layer.effect(
+    ShellOutputWatchdogService,
+    Effect.acquireRelease(
+      Effect.sync(() => new ShellOutputWatchdog(opts)),
+      (watchdog) => Effect.sync(() => watchdog.dispose())
+    )
+  )

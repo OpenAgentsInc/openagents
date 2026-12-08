@@ -1193,3 +1193,22 @@ export * from "./p2p/transferCoordinator.ts"
 export {
   type SessionContainerBinding
 } from "./sandbox/containerToolRouter.ts"
+export {
+  FileOperationLockAbortedError,
+  FileOperationLockManagerService
+} from "./harness/locksAndBudget.ts"
+export {
+  QEventBusService,
+  type QTopicEnvelope
+} from "./q/events.ts"
+export {
+  AntigravityQuotaCacheService,
+  AutoResumeSchedulerService,
+  makeAntigravityQuotaCacheLayer,
+  type AntigravityQuotaCacheApi
+} from "./delegates/antigravityAuth.ts"
+export {
+  ShellOutputWatchdogService,
+  makeShellOutputWatchdogLayer
+} from "./sandbox/shellOutputWatchdog.ts"
+export * from "./agentSubsystemServices.ts"

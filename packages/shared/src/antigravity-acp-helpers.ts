@@ -1,4 +1,5 @@
-// Firm reason: 6 (Approved packages/shared zero-dep TypeScript leaf module for Antigravity ACP protocol normalization, config discovery cache, diff synthesis, and question/elicitation helpers #14344).
+// Firm reason: 6 (Approved packages/shared TypeScript Effect v4 leaf module for Antigravity ACP protocol normalization, config discovery cache, diff synthesis, and question/elicitation helpers #14344).
+import { Cache, Clock, Context, Duration, Effect, Layer, Option } from "effect"
 
 export type AntigravityThoughtLevel = "low" | "medium" | "high" | "xhigh" | "max"
 
@@ -541,7 +542,69 @@ export class AntigravityConfigOptionsCache {
   clear(): void {
     this.entries.clear()
   }
+
+  /** Effectful TTL lookup honoring Effect `Clock` / `TestClock` (#14519). */
+  readonly getEffect = Effect.fn("AntigravityConfigOptionsCache.get")(function*(
+    this: AntigravityConfigOptionsCache,
+    key: string
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis
+    return this.get(key, nowMs)
+  })
+
+  /** Effectful TTL write honoring Effect `Clock` / `TestClock` (#14519). */
+  readonly setEffect = Effect.fn("AntigravityConfigOptionsCache.set")(function*(
+    this: AntigravityConfigOptionsCache,
+    key: string,
+    parsed: ParsedAntigravitySessionConfig
+  ) {
+    const nowMs = yield* Clock.currentTimeMillis
+    this.set(key, parsed, nowMs)
+  })
+
+  readonly clearEffect: Effect.Effect<void> = Effect.sync(() => {
+    this.clear()
+  })
 }
+
+export interface AntigravityConfigOptionsCacheApi {
+  readonly get: (key: string) => Effect.Effect<Option.Option<ParsedAntigravitySessionConfig>>
+  readonly set: (key: string, parsed: ParsedAntigravitySessionConfig) => Effect.Effect<void>
+  readonly clear: Effect.Effect<void>
+}
+
+export class AntigravityConfigOptionsCacheService extends Context.Service<
+  AntigravityConfigOptionsCacheService,
+  AntigravityConfigOptionsCacheApi
+>()("@openagentsinc/shared/AntigravityConfigOptionsCacheService") {}
+
+/**
+ * Effect `Cache.make`-backed config options cache honoring Effect `Clock` / `TestClock` (#14519).
+ */
+export const makeAntigravityConfigOptionsCacheLayer = (opts?: {
+  readonly ttlMs?: number | undefined
+  readonly capacity?: number | undefined
+}): Layer.Layer<AntigravityConfigOptionsCacheService> =>
+  Layer.effect(
+    AntigravityConfigOptionsCacheService,
+    Effect.gen(function*() {
+      const ttlMs = Math.max(1_000, opts?.ttlMs ?? 60_000)
+      const capacity = Math.max(16, opts?.capacity ?? 256)
+      const cache = yield* Cache.make<string, Option.Option<ParsedAntigravitySessionConfig>>({
+        capacity,
+        timeToLive: Duration.millis(ttlMs),
+        lookup: () => Effect.succeed(Option.none<ParsedAntigravitySessionConfig>())
+      })
+      return {
+        get: (key) =>
+          Effect.map(Cache.getOption(cache, key), (outer) =>
+            Option.isSome(outer) ? outer.value : Option.none<ParsedAntigravitySessionConfig>()
+          ),
+        set: (key, parsed) => Cache.set(cache, key, Option.some(parsed)),
+        clear: Cache.invalidateAll(cache)
+      }
+    })
+  )
 
 /**
  * Maps OpenAgents `ProviderPermissionMode` / delegate mode onto Antigravity ACP `modeId`.

@@ -7,6 +7,20 @@ import path from "node:path"
 import readline from "node:readline"
 import { promisify } from "node:util"
 import {
+  Cache,
+  Clock,
+  Context,
+  Duration,
+  Effect,
+  FiberMap,
+  Layer,
+  ManagedRuntime,
+  Option,
+  Ref,
+  Scope,
+  Semaphore
+} from "effect"
+import {
   ANTIGRAVITY_AUTO_RESUME_PROMPT,
   RECOMMENDED_ANTIGRAVITY_ACP_VERSION,
   type AntigravityAuthMode,
@@ -611,10 +625,149 @@ export class AntigravityQuotaCache {
     this.inFlight = { generation: gen, promise }
     return promise
   }
+
+  /** Effectful quota refresh using Effect `Clock.currentTimeMillis` (#14519). */
+  getOrRefreshEffect(
+    reader: Effect.Effect<ReadonlyArray<AntigravityQuotaBucket>>,
+    force = false
+  ): Effect.Effect<ReadonlyArray<AntigravityQuotaBucket>> {
+    const self = this
+    return Effect.gen(function*() {
+      const now = yield* Clock.currentTimeMillis
+      const expiredWindow = self.hasExpiredResetWindow(now)
+      if (!force && !expiredWindow && self.cachedAtMs !== null && now - self.cachedAtMs < self.ttlMs) {
+        return self.latestBuckets
+      }
+      self.generation += 1
+      const gen = self.generation
+      const buckets = yield* reader
+      if (gen === self.generation) {
+        if (buckets.length > 0) {
+          self.latestBuckets = buckets
+          self.cachedAtMs = yield* Clock.currentTimeMillis
+        } else {
+          self.cachedAtMs = null
+        }
+      }
+      return buckets.length > 0 ? buckets : self.latestBuckets
+    })
+  }
 }
 
+export interface AntigravityQuotaCacheApi {
+  readonly getOrRefresh: (
+    reader: Effect.Effect<ReadonlyArray<AntigravityQuotaBucket>>,
+    force?: boolean
+  ) => Effect.Effect<ReadonlyArray<AntigravityQuotaBucket>>
+  readonly latest: Effect.Effect<ReadonlyArray<AntigravityQuotaBucket>>
+  readonly invalidate: Effect.Effect<void>
+  readonly clear: Effect.Effect<void>
+}
+
+export class AntigravityQuotaCacheService extends Context.Service<
+  AntigravityQuotaCacheService,
+  AntigravityQuotaCacheApi
+>()("@openagentsinc/agent/AntigravityQuotaCacheService") {}
+
+/**
+ * Effect `Cache.make` + `Semaphore`-backed quota cache honoring Effect `Clock` / `TestClock` (#14519).
+ */
+export const makeAntigravityQuotaCacheLayer = (opts?: {
+  readonly ttlMs?: number | undefined
+}): Layer.Layer<AntigravityQuotaCacheService> =>
+  Layer.effect(
+    AntigravityQuotaCacheService,
+    Effect.gen(function*() {
+      const ttlMs = Math.max(1_000, opts?.ttlMs ?? ANTIGRAVITY_QUOTA_TTL_MS)
+      const latestRef = yield* Ref.make<ReadonlyArray<AntigravityQuotaBucket>>([])
+      const mutex = yield* Semaphore.make(1)
+      const cache = yield* Cache.make<string, ReadonlyArray<AntigravityQuotaBucket>>({
+        capacity: 1,
+        timeToLive: Duration.millis(ttlMs),
+        lookup: () => Effect.succeed([] as ReadonlyArray<AntigravityQuotaBucket>)
+      })
+      const CACHE_KEY = "quota"
+
+      const hasExpiredResetWindow = (
+        buckets: ReadonlyArray<AntigravityQuotaBucket>,
+        nowMs: number
+      ): boolean =>
+        buckets.some(
+          (b) => b.resetsAtMs !== null && Number.isFinite(b.resetsAtMs) && b.resetsAtMs <= nowMs
+        )
+
+      return {
+        latest: Ref.get(latestRef),
+        invalidate: Cache.invalidate(cache, CACHE_KEY),
+        clear: Effect.all([Cache.invalidateAll(cache), Ref.set(latestRef, [])], { discard: true }),
+        getOrRefresh: (reader, force = false) =>
+          mutex.withPermits(1)(
+            Effect.gen(function*() {
+              const nowMs = yield* Clock.currentTimeMillis
+              const latest = yield* Ref.get(latestRef)
+              const expiredWindow = hasExpiredResetWindow(latest, nowMs)
+              if (!force && !expiredWindow) {
+                const hit = yield* Cache.getOption(cache, CACHE_KEY)
+                if (Option.isSome(hit) && hit.value.length > 0) {
+                  return hit.value
+                }
+              }
+              const fresh = yield* reader
+              if (fresh.length > 0) {
+                yield* Ref.set(latestRef, fresh)
+                yield* Cache.set(cache, CACHE_KEY, fresh)
+                return fresh
+              }
+              yield* Cache.invalidate(cache, CACHE_KEY)
+              return latest
+            })
+          )
+      }
+    })
+  )
+
 export class AutoResumeAfterUsageLimitScheduler {
-  private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private readonly scope: Scope.Closeable
+  private readonly fibers: FiberMap.FiberMap<string, void, never>
+  private readonly scheduledKeys = new Set<string>()
+
+  constructor() {
+    this.scope = this.runtime.runSync(Scope.make())
+    this.fibers = this.runtime.runSync(
+      FiberMap.make<string, void, never>().pipe(Scope.provide(this.scope))
+    )
+  }
+
+  /** Effectful fiber-backed schedule honoring Effect `Clock` / `TestClock` (#14519). */
+  scheduleEffect(opts: {
+    readonly sessionKey: string
+    readonly resetsAtMs: number
+    readonly nowMs?: number | undefined
+    readonly onResume: (prompt: string) => Effect.Effect<void>
+  }): Effect.Effect<boolean, never, Scope.Scope> {
+    const self = this
+    return Effect.gen(function*() {
+      yield* self.cancelEffect(opts.sessionKey)
+      const now = opts.nowMs ?? (yield* Clock.currentTimeMillis)
+      const delayMs = Math.max(50, opts.resetsAtMs - now)
+      if (!Number.isFinite(delayMs) || delayMs > 8 * 24 * 60 * 60 * 1000) {
+        return false
+      }
+      self.scheduledKeys.add(opts.sessionKey)
+      const task = Effect.sleep(Duration.millis(delayMs)).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            self.scheduledKeys.delete(opts.sessionKey)
+          })
+        ),
+        Effect.andThen(opts.onResume(ANTIGRAVITY_AUTO_RESUME_PROMPT)),
+        Effect.ignore
+      )
+      yield* FiberMap.run(self.fibers, opts.sessionKey, task)
+      return true
+    })
+  }
 
   schedule(opts: {
     readonly sessionKey: string
@@ -628,31 +781,61 @@ export class AutoResumeAfterUsageLimitScheduler {
     if (!Number.isFinite(delayMs) || delayMs > 8 * 24 * 60 * 60 * 1000) {
       return false
     }
-    const timer = setTimeout(() => {
-      this.timers.delete(opts.sessionKey)
-      void Promise.resolve(opts.onResume(ANTIGRAVITY_AUTO_RESUME_PROMPT)).catch(() => undefined)
-    }, delayMs)
-    timer.unref?.()
-    this.timers.set(opts.sessionKey, timer)
+    this.scheduledKeys.add(opts.sessionKey)
+    const task = Effect.sleep(Duration.millis(delayMs)).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          this.scheduledKeys.delete(opts.sessionKey)
+        })
+      ),
+      Effect.andThen(
+        Effect.promise(() =>
+          Promise.resolve(opts.onResume(ANTIGRAVITY_AUTO_RESUME_PROMPT)).catch(() => undefined)
+        )
+      ),
+      Effect.ignore
+    )
+    this.runtime.runSync(FiberMap.run(this.fibers, opts.sessionKey, task))
     return true
   }
 
   hasScheduled(sessionKey: string): boolean {
-    return this.timers.has(sessionKey)
+    return this.scheduledKeys.has(sessionKey)
+  }
+
+  cancelEffect(sessionKey: string): Effect.Effect<void> {
+    this.scheduledKeys.delete(sessionKey)
+    return FiberMap.remove(this.fibers, sessionKey)
   }
 
   cancel(sessionKey: string): void {
-    const existing = this.timers.get(sessionKey)
-    if (existing) {
-      clearTimeout(existing)
-      this.timers.delete(sessionKey)
-    }
+    this.scheduledKeys.delete(sessionKey)
+    this.runtime.runFork(FiberMap.remove(this.fibers, sessionKey))
+  }
+
+  disposeAllEffect(): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function*() {
+      self.scheduledKeys.clear()
+      yield* FiberMap.clear(self.fibers)
+    })
   }
 
   disposeAll(): void {
-    for (const timer of this.timers.values()) {
-      clearTimeout(timer)
-    }
-    this.timers.clear()
+    this.scheduledKeys.clear()
+    this.runtime.runFork(FiberMap.clear(this.fibers))
   }
+}
+
+export class AutoResumeSchedulerService extends Context.Service<
+  AutoResumeSchedulerService,
+  AutoResumeAfterUsageLimitScheduler
+>()("@openagentsinc/agent/AutoResumeSchedulerService") {
+  static readonly layer: Layer.Layer<AutoResumeSchedulerService> = Layer.effect(
+    AutoResumeSchedulerService,
+    Effect.acquireRelease(
+      Effect.sync(() => new AutoResumeAfterUsageLimitScheduler()),
+      (scheduler) => scheduler.disposeAllEffect()
+    )
+  )
 }

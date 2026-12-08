@@ -1,4 +1,5 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception — Agent Q Phase Q2 event domains, pure projections & isolated EventBus)
+import { Context, Effect, Layer, ManagedRuntime, PubSub, Stream } from "effect"
 /**
  * Agent Q Event-Sourced Session Log, Pure Projections & Isolated Event Bus
  * (`packages/agent/src/q/events.ts`, `MASTER_SPEC.md` §4.4).
@@ -243,10 +244,32 @@ export type QWaterfallMiddleware<P> = (payload: P, next: (updated: P) => Promise
 export type QSerialListener<P> = (payload: P) => Promise<void> | void
 export type QEmitObserver<P> = (snapshot: Readonly<P>) => void
 
+export interface QTopicEnvelope<P = unknown> {
+  readonly topic: string
+  readonly payload: Readonly<P>
+}
+
 export class QEventBus {
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private readonly pubsub: PubSub.PubSub<QTopicEnvelope>
   private readonly emitObservers = new Map<string, Set<QEmitObserver<unknown>>>()
   private readonly waterfalls = new Map<string, Array<QWaterfallMiddleware<unknown>>>()
   private readonly serials = new Map<string, Array<QSerialListener<unknown>>>()
+
+  constructor(pubsub?: PubSub.PubSub<QTopicEnvelope>) {
+    this.pubsub = pubsub ?? this.runtime.runSync(PubSub.sliding<QTopicEnvelope>(256))
+  }
+
+  static readonly make: Effect.Effect<QEventBus> = Effect.map(
+    PubSub.sliding<QTopicEnvelope>(256),
+    (pubsub) => new QEventBus(pubsub)
+  )
+
+  /** Reactive Effect `Stream` of cloned topic payloads backed by `PubSub` (#14519). */
+  eventStream<P = unknown>(topic?: string): Stream.Stream<QTopicEnvelope<P>> {
+    const base = Stream.fromPubSub(this.pubsub) as Stream.Stream<QTopicEnvelope<P>>
+    return topic === undefined ? base : Stream.filter(base, (ev) => ev.topic === topic)
+  }
 
   onEmit<P>(topic: string, observer: QEmitObserver<P>): () => void {
     let set = this.emitObservers.get(topic)
@@ -269,6 +292,14 @@ export class QEventBus {
     topic: string,
     payload: P
   ): void {
+    try {
+      PubSub.publishUnsafe(this.pubsub, {
+        topic,
+        payload: structuredClone(payload) as Readonly<unknown>
+      })
+    } catch {
+      // ignore uncloneable payloads on pubsub mirror
+    }
     const set = this.emitObservers.get(topic)
     if (!set || set.size === 0) return
     for (const obs of set) {
@@ -279,6 +310,26 @@ export class QEventBus {
         // Observer fault isolated by contract (`MASTER_SPEC.md` §4.1).
       }
     }
+  }
+
+  /** Effectful emit publishing to `PubSub` and notifying isolated sync observers (#14519). */
+  emitEffect<
+    P extends Record<string, unknown> | ReadonlyArray<unknown> | string | number | boolean | null
+  >(topic: string, payload: P): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function*() {
+      const cloned = structuredClone(payload) as Readonly<unknown>
+      yield* PubSub.publish(self.pubsub, { topic, payload: cloned })
+      const set = self.emitObservers.get(topic)
+      if (!set || set.size === 0) return
+      for (const obs of set) {
+        try {
+          obs(structuredClone(payload) as Readonly<unknown>)
+        } catch {
+          // Observer fault isolated by contract (`MASTER_SPEC.md` §4.1).
+        }
+      }
+    })
   }
 
   onWaterfall<P>(topic: string, mw: QWaterfallMiddleware<P>): () => void {
@@ -305,6 +356,10 @@ export class QEventBus {
     return dispatch(0, initialPayload)
   }
 
+  runWaterfallEffect<P>(topic: string, initialPayload: P): Effect.Effect<P> {
+    return Effect.promise(() => this.runWaterfall(topic, initialPayload))
+  }
+
   onSerial<P>(topic: string, listener: QSerialListener<P>): () => void {
     let arr = this.serials.get(topic)
     if (!arr) {
@@ -325,4 +380,18 @@ export class QEventBus {
       await fn(payload)
     }
   }
+
+  runSerialEffect<P>(topic: string, payload: P): Effect.Effect<void> {
+    return Effect.promise(() => this.runSerial(topic, payload))
+  }
+}
+
+export class QEventBusService extends Context.Service<
+  QEventBusService,
+  QEventBus
+>()("@openagentsinc/agent/QEventBusService") {
+  static readonly layer: Layer.Layer<QEventBusService> = Layer.effect(
+    QEventBusService,
+    QEventBus.make
+  )
 }
