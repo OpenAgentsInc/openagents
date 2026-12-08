@@ -1,27 +1,32 @@
-// Post-quantum CLI vault wire codec (`openagents.sealed-file.v2`):
-// Seals and opens file headers and chunks with `pqc_envelope`
-// (`hybrid-x25519-mlkem768-xchacha20poly1305`), binding every envelope via
-// AEAD associated data (`openagents.sealed-file.v2:<id>:<role>`), deriving the
-// 64-hex PQ bucket identifier `SHA256("openagents.vault.pq-id.v2:" || pq_pub1216)`
-// (zero `secp256k1` public key on the wire), and refusing classical
+// Post-quantum CLI vault wire codec (`openagents.sealed-file.v2` & `openagents.sealed-file.v3`):
+//   - v2: per-chunk `pqc_envelope` (`hybrid-x25519-mlkem768-xchacha20poly1305`)
+//   - v3: streaming `OA3E` (`pqc_envelope_v3.coax`) — wraps ONE 32-byte File DEK via
+//     `oa3e_wrap_dek_768` (suite `0x0201`, NIST L3) or `oa3e_wrap_dek_1024` (suite `0x0202`,
+//     CNSA 2.0 L5) in the header prelude, commits it via BLAKE3-Keyed `commit_tag`, and
+//     streams file chunks via `oa3e_seal_chunk` (16 B AEAD tag/chunk instead of 1,171 B KEM/chunk)
+//     preserving monotonic chunk-index AAD and final-chunk truncation protection.
+// Derives the 64-hex PQ bucket identifier `SHA256("openagents.vault.pq-id.v2:" || pq_pub1216)`
+// (zero `secp256k1` public key on the wire), and refuses classical
 // `openagents.sealed-file.v1` NIP-44 objects unless `allow_v1` is explicitly set.
 //
 //   vendor/coax/coax/bin/coax test runtime/local/vault-wire.coax --library
 #load "@coax/crypto/pqc_envelope.coax";
+#load "../crypto/pqc_envelope_v3.coax";
 #load "@coax/crypto/hkdf.coax";
 #load "@coax/nostr/base64.coax";
 
 VT_FORMAT_V1 :: "openagents.sealed-file.v1";
 VT_FORMAT :: "openagents.sealed-file.v2";
+VT_FORMAT_V3 :: "openagents.sealed-file.v3";
 VT_ALG_PQ :: "hybrid-x25519-mlkem768-xchacha20poly1305";
 VT_KID_PQ :: 1;
 VT_PQ_SEED_BYTES :: 96;
 VT_PQ_KEY_TAG :: "vault-pq-seed-v1 ";
 VT_PQ_KEY_TEXT :: 210;      // 17-byte tag + 192 hex + '\n'
-VT_CHUNK :: XCP_MAX_TEXT;   // v2 pqc_envelope max chunk plaintext bytes (4,096 B)
+VT_CHUNK :: XCP_MAX_TEXT;   // v2/v3 max chunk plaintext bytes (4,096 B)
 VT_CHUNK_V1 :: 65535;       // legacy v1 NIP-44 max chunk plaintext bytes
 VT_BIN_MAX :: VT_CHUNK + PQC_SEAL768_OVERHEAD;
-VT_LINE :: 92160;           // fits both v2 capsule base64 (~7,024 B) and legacy v1 (88,944 B)
+VT_LINE :: 92160;           // fits v3/v2 capsule base64 and legacy v1 (88,944 B)
 VT_WORK :: 135168;          // binary capsule / legacy NIP-44 scratch buffer
 VT_HEADER :: 1024;
 VT_NAME_MAX :: 255;
@@ -29,8 +34,10 @@ VT_NAME_MAX :: 255;
 VT_WIRE_REJECT :: 0;
 VT_WIRE_V2_PQ :: 1;
 VT_WIRE_V1_LEGACY :: 2;
+VT_WIRE_V3_OA3E :: 3;
 
 VtHead :: struct { ok: bool; id: string; bytes: int; sha: string; chunks: int; name: string; }
+VtV3Ctx :: struct { suite_id: u16; dek: [OA3E_DEK_BYTES] u8; hdr_hash: [32] u8; }
 
 vt_hex_encode :: (raw: [] u8, out: [] u8) -> bool {
   if out.count < raw.count * 2 { return false; }
@@ -166,7 +173,23 @@ vt_format_line_write :: (pq_id: string, out: [] u8) -> int {
   return n;
 }
 
+vt_format_line_write_v3 :: (pq_id: string, out: [] u8) -> int {
+  need := VT_FORMAT_V3.count + 1 + pq_id.count + 1;
+  if pq_id.count != 64 || out.count < need { return -1; }
+  n := 0;
+  for i: 0..<VT_FORMAT_V3.count { out[n] = VT_FORMAT_V3[i]; n += 1; }
+  out[n] = ' '; n += 1;
+  for i: 0..<pq_id.count { out[n] = pq_id[i]; n += 1; }
+  out[n] = 10; n += 1;
+  return n;
+}
+
 vt_format_line_classify :: (line: string, pq_id: string, v1_pub: string, has_v1: bool, allow_v1: bool) -> int {
+  if pq_id.count == 64 && line.count == VT_FORMAT_V3.count + 1 + 64 &&
+     line[0..<VT_FORMAT_V3.count] == VT_FORMAT_V3 && line[VT_FORMAT_V3.count] == ' ' &&
+     line[VT_FORMAT_V3.count + 1 ..< line.count] == pq_id {
+    return VT_WIRE_V3_OA3E;
+  }
   if pq_id.count == 64 && line.count == VT_FORMAT.count + 1 + 64 &&
      line[0..<VT_FORMAT.count] == VT_FORMAT && line[VT_FORMAT.count] == ' ' &&
      line[VT_FORMAT.count + 1 ..< line.count] == pq_id {
@@ -243,6 +266,213 @@ vt_head_read_chunk :: (text: string, chunk_max: int) -> VtHead {
 
 vt_head_read :: (text: string) -> VtHead {
   return vt_head_read_chunk(text, VT_CHUNK);
+}
+
+// ---- v3 Streaming OA3E (`openagents.sealed-file.v3`) -------------------------------
+
+// Derives a domain-separated 96-byte CNSA 2.0 ML-KEM-1024 seed from the independent 96-byte PQ seed.
+vt_derive_cnsa1024_seed :: (pq_seed96: [] u8, out96: [] u8) -> bool {
+  if pq_seed96.count != VT_PQ_SEED_BYTES || out96.count != VT_PQ_SEED_BYTES || !vt_bytes_nonzero(pq_seed96) {
+    return false;
+  }
+  salt_s := "openagents.vault.cnsa1024.s1";
+  info_s := "openagents.vault.cnsa1024.v3";
+  salt: [28] u8; info: [28] u8; prk: [32] u8;
+  defer { secure_zero(prk[..]); } // mutant: equivalent // erases dead stack PRK before return
+  for i: 0..<28 { salt[i] = salt_s[i]; info[i] = info_s[i]; }
+  _ = hkdf_extract_checked(salt[..], pq_seed96, prk[..], false);
+  return hkdf_expand_checked(prk[..], info[..], out96, VT_PQ_SEED_BYTES, false) == SHA_OK;
+}
+
+vt_v3_entry_bytes :: (suite_id: u16) -> int {
+  if suite_id == OA3E_SUITE_MLKEM768_XCP { return OA3E_RECIPIENT_768_BYTES; }
+  if suite_id == OA3E_SUITE_MLKEM1024_XCP { return OA3E_RECIPIENT_1024_BYTES; }
+  return -1;
+}
+
+vt_v3_aad_hash :: (id: string, role: string, out32: [] u8) -> bool {
+  if !vt_id_ok(id) || role.count < 1 || role.count > 32 || out32.count < 32 { return false; }
+  buf: [128] u8;
+  n := 0;
+  for i: 0..<VT_FORMAT_V3.count { buf[n] = VT_FORMAT_V3[i]; n += 1; }
+  buf[n] = ':'; n += 1;
+  for i: 0..<id.count { buf[n] = id[i]; n += 1; }
+  buf[n] = ':'; n += 1;
+  for i: 0..<role.count { buf[n] = role[i]; n += 1; }
+  return blake3_hash(buf[0..<n], out32);
+}
+
+// Seals the v3 OA3E prelude + metadata header line:
+//   base64(hdr39 || recipient_wrap(768 or 1024) || commit_tag32 || sealed_meta_chunk)
+// Outputs the 32-byte `hdr_hash` for subsequent streaming chunks.
+vt_v3_seal_prelude_det :: (
+  suite_id: u16,
+  rx_pub: [] u8,
+  id: string,
+  dek32: [] u8,
+  eph64: [] u8,
+  meta_plain: [] u8,
+  work: [] u8,
+  out_b64: [] u8,
+  out_hdr_hash32: [] u8
+) -> int {
+  entry_len := vt_v3_entry_bytes(suite_id);
+  if entry_len == -1 || !vt_id_ok(id) || dek32.count != OA3E_DEK_BYTES ||
+     eph64.count != OA3E_KEM_EPH_SEED_BYTES || meta_plain.count > VT_HEADER ||
+     out_hdr_hash32.count < 32 {
+    return -1;
+  }
+  entry_end := OA3E_HEADER_BYTES + entry_len;
+  commit_end := entry_end + OA3E_COMMIT_TAG_BYTES;
+  bin_len := commit_end + meta_plain.count + OA3E_AEAD_TAG_BYTES;
+  if work.count < bin_len { return -1; }
+  defer { for i: 0..<bin_len { work[i] = 0; } }
+
+  h: Oa3eHeader;
+  h.suite_id = suite_id;
+  h.chunk_size = VT_CHUNK;
+  h.n_recipients = 1;
+  _ = vt_hex_decode(id, h.object_id[..]);
+  _ = oa3e_encode_header(h, work);
+
+  wrapped := ifx suite_id == OA3E_SUITE_MLKEM768_XCP
+    then oa3e_wrap_dek_768(work[0..<OA3E_HEADER_BYTES], rx_pub, dek32, eph64, work[OA3E_HEADER_BYTES..<entry_end])
+    else oa3e_wrap_dek_1024(work[0..<OA3E_HEADER_BYTES], rx_pub, dek32, eph64, work[OA3E_HEADER_BYTES..<entry_end]);
+  if !wrapped { return -1; }
+  _ = oa3e_header_hash(work[0..<OA3E_HEADER_BYTES], work[OA3E_HEADER_BYTES..<entry_end], out_hdr_hash32);
+  _ = oa3e_commit_tag(dek32, out_hdr_hash32[0..<32], work[entry_end..<commit_end]);
+
+  meta_aad: [32] u8;
+  _ = vt_v3_aad_hash(id, "head", meta_aad[..]);
+  _ = oa3e_seal_chunk(suite_id, dek32, out_hdr_hash32[0..<32], meta_aad[..], 0, true, meta_plain, work[commit_end..<bin_len]);
+
+  enc := base64_encode_checked(cast(string) work[0..<bin_len], out_b64, false);
+  return ifx enc.error == NC_OK then enc.written else -1;
+}
+
+// Opens the v3 OA3E prelude + metadata header line; verifies object_id, KEM unwrap, and
+// BLAKE3 key commitment tag BEFORE decrypting metadata or publishing the DEK in `ctx[0]`.
+vt_v3_open_prelude_seed :: (
+  pq_seed96: [] u8,
+  id: string,
+  payload_b64: string,
+  work: [] u8,
+  meta_out: [] u8,
+  ctx: [] VtV3Ctx
+) -> int {
+  if pq_seed96.count != VT_PQ_SEED_BYTES || !vt_bytes_nonzero(pq_seed96) || !vt_id_ok(id) || ctx.count < 1 { return -1; }
+  ctx[0] = VtV3Ctx.{};
+
+  dec := base64_decode_checked(payload_b64, work, false);
+  wipe_n := ifx dec.error == NC_OK then dec.written else work.count;
+  defer { for i: 0..<wipe_n { work[i] = 0; } }
+  if dec.error != NC_OK { return -1; }
+
+  hdr := oa3e_decode_header(work[0..<dec.written]);
+  entry_len := vt_v3_entry_bytes(hdr.suite_id);
+  exp_oid: [16] u8;
+  _ = vt_hex_decode(id, exp_oid[..]);
+  if entry_len == -1 || hdr.epoch_id != 0 || hdr.flags != 0 || hdr.n_recipients != 1 ||
+     cb_ct_equal(hdr.object_id[..], exp_oid[..]) != CB_MAX64 {
+    return -1;
+  }
+  entry_end := OA3E_HEADER_BYTES + entry_len;
+  commit_end := entry_end + OA3E_COMMIT_TAG_BYTES;
+  if dec.written < commit_end + OA3E_AEAD_TAG_BYTES { return -1; }
+  meta_len := dec.written - commit_end - OA3E_AEAD_TAG_BYTES;
+  if meta_len > meta_out.count { return -1; }
+
+  dek: [OA3E_DEK_BYTES] u8;
+  hdr_hash: [32] u8;
+  defer { secure_zero(dek[..]); } // mutant: equivalent // erases dead stack DEK before return
+
+  unwrapped: bool;
+  if hdr.suite_id == OA3E_SUITE_MLKEM768_XCP {
+    pub768: [OA3E_KEM768_PUB_BYTES] u8;
+    dk768: [OA3E_KEM768_DK_BYTES] u8;
+    defer { secure_zero(dk768[..]); } // mutant: equivalent // erases dead stack dk before return
+    _ = oa3e_kem768_keygen(pq_seed96, pub768[..], dk768[..]);
+    unwrapped = oa3e_unwrap_dek_768(work[0..<OA3E_HEADER_BYTES], dk768[..], work[OA3E_HEADER_BYTES..<entry_end], dek[..]);
+  } else {
+    seed1024: [VT_PQ_SEED_BYTES] u8;
+    pub1024: [OA3E_KEM1024_PUB_BYTES] u8;
+    dk1024: [OA3E_KEM1024_DK_BYTES] u8;
+    defer {
+      secure_zero(seed1024[..]); // mutant: equivalent // erases dead stack seed before return
+      secure_zero(dk1024[..]); // mutant: equivalent // erases dead stack dk before return
+    }
+    _ = vt_derive_cnsa1024_seed(pq_seed96, seed1024[..]);
+    _ = oa3e_kem1024_keygen(seed1024[..], pub1024[..], dk1024[..]);
+    unwrapped = oa3e_unwrap_dek_1024(work[0..<OA3E_HEADER_BYTES], dk1024[..], work[OA3E_HEADER_BYTES..<entry_end], dek[..]);
+  }
+  if !unwrapped { return -1; }
+
+  _ = oa3e_header_hash(work[0..<OA3E_HEADER_BYTES], work[OA3E_HEADER_BYTES..<entry_end], hdr_hash[..]);
+  if !oa3e_verify_commit_tag(dek[..], hdr_hash[..], work[entry_end..<commit_end]) { return -1; }
+
+  meta_aad: [32] u8;
+  _ = vt_v3_aad_hash(id, "head", meta_aad[..]);
+  if !oa3e_open_chunk(hdr.suite_id, dek[..], hdr_hash[..], meta_aad[..], 0, true, work[commit_end..<dec.written], meta_out[0..<meta_len]) {
+    for i: 0..<meta_len { meta_out[i] = 0; }
+    return -1;
+  }
+  ctx[0].suite_id = hdr.suite_id;
+  for i: 0..<OA3E_DEK_BYTES { ctx[0].dek[i] = dek[i]; }
+  for i: 0..<32 { ctx[0].hdr_hash[i] = hdr_hash[i]; }
+  return meta_len;
+}
+
+// Seals one streaming OA3E chunk (16 B Poly1305 tag overhead, zero per-chunk ML-KEM).
+vt_v3_seal_chunk :: (
+  suite_id: u16,
+  dek32: [] u8,
+  hdr_hash32: [] u8,
+  id: string,
+  chunk_idx: u64,
+  is_final: bool,
+  plain: [] u8,
+  work: [] u8,
+  out_b64: [] u8
+) -> int {
+  if vt_v3_entry_bytes(suite_id) == -1 { return -1; }
+  ct_len := plain.count + OA3E_AEAD_TAG_BYTES;
+  if work.count < ct_len { return -1; }
+  defer { for i: 0..<ct_len { work[i] = 0; } }
+  aad_h: [32] u8;
+  if !vt_v3_aad_hash(id, "stream", aad_h[..]) { return -1; }
+  if !oa3e_seal_chunk(suite_id, dek32, hdr_hash32, aad_h[..], chunk_idx, is_final, plain, work[0..<ct_len]) {
+    return -1;
+  }
+  enc := base64_encode_checked(cast(string) work[0..<ct_len], out_b64, false);
+  return ifx enc.error == NC_OK then enc.written else -1;
+}
+
+// Opens one streaming OA3E chunk, enforcing monotonic chunk_idx, is_final, and file ID AAD.
+vt_v3_open_chunk :: (
+  suite_id: u16,
+  dek32: [] u8,
+  hdr_hash32: [] u8,
+  id: string,
+  chunk_idx: u64,
+  is_final: bool,
+  payload_b64: string,
+  work: [] u8,
+  plain_out: [] u8
+) -> int {
+  if vt_v3_entry_bytes(suite_id) == -1 { return -1; }
+  aad_h: [32] u8;
+  if !vt_v3_aad_hash(id, "stream", aad_h[..]) { return -1; }
+  dec := base64_decode_checked(payload_b64, work, false);
+  wipe_n := ifx dec.error == NC_OK then dec.written else work.count;
+  defer { for i: 0..<wipe_n { work[i] = 0; } }
+  if dec.error != NC_OK || dec.written < OA3E_AEAD_TAG_BYTES { return -1; }
+  pt_n := dec.written - OA3E_AEAD_TAG_BYTES;
+  if pt_n > plain_out.count { return -1; }
+  if !oa3e_open_chunk(suite_id, dek32, hdr_hash32, aad_h[..], chunk_idx, is_final, work[0..<dec.written], plain_out[0..<pt_n]) {
+    for i: 0..<pt_n { plain_out[i] = 0; }
+    return -1;
+  }
+  return pt_n;
 }
 
 #test "vault-wire independent 96-byte PQ seed codec round-trips and refuses malformed or all-zero seeds" {
@@ -323,4 +553,243 @@ vt_head_read :: (text: string) -> VtHead {
   #assert cast(string) rt[0..<5] == "hello";
   #assert vt_open_box_seed(seed96[..], id, "chunk:1", cast(string) b64[0..<n], work[..], rt[..]) == -1;
   #assert vt_open_box_seed(seed96[..], "fedcba9876543210fedcba9876543210", "chunk:0", cast(string) b64[0..<n], work[..], rt[..]) == -1;
+}
+
+#test "vault-wire v3 format line, suite bounds, CNSA seed & AAD hash" {
+  seed96: [VT_PQ_SEED_BYTES] u8;
+  for i: 0..<VT_PQ_SEED_BYTES { seed96[i] = cast,trunc(u8) (i * 17 + 11); }
+  zero96: [VT_PQ_SEED_BYTES] u8;
+  seed1024: [VT_PQ_SEED_BYTES] u8;
+  #assert !vt_derive_cnsa1024_seed(seed96[0..<95], seed1024[..]);
+  #assert !vt_derive_cnsa1024_seed(seed96[..], seed1024[0..<95]);
+  #assert !vt_derive_cnsa1024_seed(zero96[..], seed1024[..]);
+  #assert vt_derive_cnsa1024_seed(seed96[..], seed1024[..]);
+  // Verify exact HKDF-SHA256 formula (kills salt/info/loop mutations)
+  salt_s := "openagents.vault.cnsa1024.s1"; info_s := "openagents.vault.cnsa1024.v3";
+  salt: [28] u8; info: [28] u8; prk: [32] u8; ref1024: [VT_PQ_SEED_BYTES] u8;
+  for i: 0..<28 { salt[i] = salt_s[i]; info[i] = info_s[i]; }
+  #assert hkdf_extract_checked(salt[..], seed96[..], prk[..], false) == SHA_OK;
+  #assert hkdf_expand_checked(prk[..], info[..], ref1024[..], VT_PQ_SEED_BYTES, false) == SHA_OK;
+  #assert cb_ct_equal(seed1024[..], ref1024[..]) == CB_MAX64;
+
+  pq_id := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+  v1_pub := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+  fl: [128] u8;
+  #assert vt_format_line_write_v3("short", fl[..]) == -1;
+  #assert vt_format_line_write_v3(pq_id, fl[0..<VT_FORMAT_V3.count + 65]) == -1;
+  fl_n := vt_format_line_write_v3(pq_id, fl[0..<VT_FORMAT_V3.count + 66]);
+  #assert fl_n == VT_FORMAT_V3.count + 66 && fl[fl_n - 1] == 10 && cast(string) fl[0..<VT_FORMAT_V3.count] == VT_FORMAT_V3;
+  #assert fl[VT_FORMAT_V3.count] == ' ' && cast(string) fl[VT_FORMAT_V3.count + 1 ..< fl_n - 1] == pq_id;
+  #assert vt_format_line_classify(cast(string) fl[0..<fl_n - 1], pq_id, v1_pub, true, false) == VT_WIRE_V3_OA3E;
+  bad_fl := fl; bad_fl[0] = 'x';
+  #assert vt_format_line_classify(cast(string) bad_fl[0..<fl_n - 1], pq_id, v1_pub, true, false) == VT_WIRE_REJECT;
+  bad_fl = fl; bad_fl[VT_FORMAT_V3.count] = '_';
+  #assert vt_format_line_classify(cast(string) bad_fl[0..<fl_n - 1], pq_id, v1_pub, true, false) == VT_WIRE_REJECT;
+  bad_fl = fl; bad_fl[VT_FORMAT_V3.count + 1] ^= 1;
+  #assert vt_format_line_classify(cast(string) bad_fl[0..<fl_n - 1], pq_id, v1_pub, true, false) == VT_WIRE_REJECT;
+  #assert vt_format_line_classify(cast(string) fl[0..<fl_n - 2], pq_id, v1_pub, true, false) == VT_WIRE_REJECT;
+  #assert vt_format_line_classify(cast(string) fl[0..<fl_n - 1], "short", v1_pub, true, false) == VT_WIRE_REJECT;
+  #assert vt_format_line_classify("a", pq_id, v1_pub, true, false) == VT_WIRE_REJECT;
+
+  #assert vt_v3_entry_bytes(OA3E_SUITE_MLKEM768_XCP) == OA3E_RECIPIENT_768_BYTES;
+  #assert vt_v3_entry_bytes(OA3E_SUITE_MLKEM1024_XCP) == OA3E_RECIPIENT_1024_BYTES;
+  #assert vt_v3_entry_bytes(OA3E_SUITE_MLKEM768_AESGCM) == -1;
+  id := "0123456789abcdef0123456789abcdef";
+  aad32: [32] u8; aad32_b: [32] u8; aad_ref: [32] u8;
+  #assert !vt_v3_aad_hash("bad", "head", aad32[..]);
+  #assert !vt_v3_aad_hash(id, "", aad32[..]);
+  #assert !vt_v3_aad_hash(id, "123456789012345678901234567890123", aad32[..]);
+  #assert !vt_v3_aad_hash(id, "head", aad32[0..<31]);
+  #assert vt_v3_aad_hash(id, "a", aad32[..]);
+  #assert vt_v3_aad_hash(id, "12345678901234567890123456789012", aad32[..]);
+  #assert vt_v3_aad_hash(id, "head", aad32[..]) && vt_v3_aad_hash(id, "stream", aad32_b[..]);
+  exp_aad_s := "openagents.sealed-file.v3:0123456789abcdef0123456789abcdef:head";
+  exp_aad_b: [63] u8; for i: 0..<63 { exp_aad_b[i] = exp_aad_s[i]; }
+  #assert blake3_hash(exp_aad_b[..], aad_ref[..]) && cb_ct_equal(aad32[..], aad_ref[..]) == CB_MAX64;
+  #assert cb_ct_equal(aad32[..], aad32_b[..]) == 0;
+}
+
+#test "vault-wire v3 streaming chunk seal/open, truncation & reorder rejection" #steps 50000000 {
+  id := "0123456789abcdef0123456789abcdef";
+  other_id := "fedcba9876543210fedcba9876543210";
+  dek: [32] u8; hdr_hash: [32] u8;
+  for i: 0..<32 { dek[i] = cast,trunc(u8) (0x40 + i); hdr_hash[i] = cast,trunc(u8) (0x80 + i); }
+  c0_pt := [5] u8.['h', 'e', 'l', 'l', 'o'];
+  c1_pt := [5] u8.['w', 'o', 'r', 'l', 'd'];
+  work: [4200] u8; c0_b64: [256] u8; c1_b64: [256] u8; rt: [64] u8;
+
+  #assert vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], id, 0, false, c0_pt[..], work[..], c0_b64[..]) == -1;
+  #assert vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, work[0..<VT_CHUNK + 1], work[..], c0_b64[..]) == -1;
+  #assert vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, c0_pt[..], work[0..<20], c0_b64[..]) == -1;
+  #assert vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], "bad", 0, false, c0_pt[..], work[..], c0_b64[..]) == -1;
+  #assert vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[0..<31], hdr_hash[..], id, 0, false, c0_pt[..], work[..], c0_b64[..]) == -1;
+  #assert vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, c0_pt[..], work[..], c0_b64[0..<4]) == -1;
+
+  c0_n := vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, c0_pt[..], work[0..<21], c0_b64[..]);
+  #assert c0_n == 28 && work[0] == 0 && work[20] == 0;
+  c1_n := vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 1, true, c1_pt[..], work[..], c1_b64[..]);
+  #assert c1_n == 28;
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, cast(string) c0_b64[0..<c0_n], work[..], rt[0..<5]) == 5;
+  #assert cast(string) rt[0..<5] == "hello" && work[0] == 0 && work[20] == 0;
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 1, true, cast(string) c1_b64[0..<c1_n], work[..], rt[..]) == 5;
+  #assert cast(string) rt[0..<5] == "world";
+  // Exact 0-byte chunk boundary (16 B tag -> 24 B base64)
+  z_n := vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 2, true, c0_pt[0..<0], work[..], c1_b64[..]);
+  #assert z_n == 24 && vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 2, true, cast(string) c1_b64[0..<z_n], work[..], rt[0..<0]) == 0;
+
+  // Truncation (is_final mismatch), reordering (chunk_idx mismatch), wrong ID, wrong suite, short output, bad base64 all fail!
+  for i: 0..<5 { rt[i] = 0x55; }
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, true, cast(string) c0_b64[0..<c0_n], work[..], rt[..]) == -1 && rt[0] == 0 && rt[4] == 0;
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 1, false, cast(string) c0_b64[0..<c0_n], work[..], rt[..]) == -1;
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], other_id, 0, false, cast(string) c0_b64[0..<c0_n], work[..], rt[..]) == -1;
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], id, 0, false, cast(string) c0_b64[0..<c0_n], work[..], rt[..]) == -1;
+  // Valid AES-GCM ciphertext MUST still be refused by vt_v3_open_chunk (only XCP suites 0x0201/0x0202 admitted)
+  gcm_aad: [32] u8; gcm_ct: [21] u8; gcm_b64: [64] u8;
+  #assert vt_v3_aad_hash(id, "stream", gcm_aad[..]);
+  #assert oa3e_seal_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], gcm_aad[..], 0, false, c0_pt[..], gcm_ct[..]);
+  ge := base64_encode_checked(cast(string) gcm_ct[..], gcm_b64[..], false);
+  #assert ge.error == NC_OK && vt_v3_open_chunk(OA3E_SUITE_MLKEM768_AESGCM, dek[..], hdr_hash[..], id, 0, false, cast(string) gcm_b64[0..<ge.written], work[..], rt[..]) == -1;
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], "bad", 0, false, cast(string) c0_b64[0..<c0_n], work[..], rt[..]) == -1;
+  for i: 0..<32 { work[i] = 0x77; }
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, "!!!", work[0..<32], rt[..]) == -1 && work[0] == 0 && work[31] == 0;
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, "AAAA", work[..], rt[..]) == -1;
+  #assert vt_v3_open_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, cast(string) c0_b64[0..<c0_n], work[..], rt[0..<4]) == -1;
+}
+
+#test "vault-wire v3 prelude fast bounds & header rejection" {
+  seed96: [VT_PQ_SEED_BYTES] u8; zero96: [VT_PQ_SEED_BYTES] u8;
+  for i: 0..<VT_PQ_SEED_BYTES { seed96[i] = cast,trunc(u8) (i * 17 + 11); }
+  pub768: [OA3E_KEM768_PUB_BYTES] u8;
+  dek: [32] u8; eph64: [64] u8; hdr_hash: [32] u8;
+  id := "0123456789abcdef0123456789abcdef";
+  meta_b: [VT_HEADER + 1] u8; work: [3000] u8; b64: [4096] u8; out_meta: [2048] u8;
+  ctx: [1] VtV3Ctx;
+
+  need_bin := OA3E_HEADER_BYTES + OA3E_RECIPIENT_768_BYTES + OA3E_COMMIT_TAG_BYTES + 16 + OA3E_AEAD_TAG_BYTES;
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_AESGCM, pub768[..], id, dek[..], eph64[..], meta_b[0..<16], work[..], b64[..], hdr_hash[..]) == -1;
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[..], "bad", dek[..], eph64[..], meta_b[0..<16], work[..], b64[..], hdr_hash[..]) == -1;
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[..], id, dek[0..<31], eph64[..], meta_b[0..<16], work[..], b64[..], hdr_hash[..]) == -1;
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[..], id, dek[..], eph64[0..<63], meta_b[0..<16], work[..], b64[..], hdr_hash[..]) == -1;
+  // Exact VT_HEADER (1024) boundary: 1025 rejects before touching work[0]; 1024 passes guard and defer wipes work[0]
+  work[0] = 0x55;
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[0..<100], id, dek[..], eph64[..], meta_b[0..<VT_HEADER + 1], work[..], b64[..], hdr_hash[..]) == -1 && work[0] == 0x55;
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[0..<100], id, dek[..], eph64[..], meta_b[0..<VT_HEADER], work[..], b64[..], hdr_hash[..]) == -1 && work[0] == 0;
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[..], id, dek[..], eph64[..], meta_b[0..<16], work[..], b64[..], hdr_hash[0..<31]) == -1;
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[..], id, dek[..], eph64[..], meta_b[0..<16], work[0..<need_bin - 1], b64[..], hdr_hash[..]) == -1;
+  for i: 0..<need_bin { work[i] = 0x55; }
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[0..<100], id, dek[..], eph64[..], meta_b[0..<16], work[0..<need_bin], b64[..], hdr_hash[..]) == -1;
+  #assert work[0] == 0 && work[need_bin - 1] == 0;
+
+  // Verify preflight checks return BEFORE zeroing ctx[0] (kills || -> && mutations)
+  ctx[0].dek[0] = 0xAA;
+  #assert vt_v3_open_prelude_seed(seed96[0..<95], id, "AAAA", work[..], out_meta[..], ctx[..]) == -1 && ctx[0].dek[0] == 0xAA;
+  #assert vt_v3_open_prelude_seed(zero96[..], id, "AAAA", work[..], out_meta[..], ctx[..]) == -1 && ctx[0].dek[0] == 0xAA;
+  #assert vt_v3_open_prelude_seed(seed96[..], "bad", "AAAA", work[..], out_meta[..], ctx[..]) == -1 && ctx[0].dek[0] == 0xAA;
+  #assert vt_v3_open_prelude_seed(seed96[..], id, "AAAA", work[..], out_meta[..], ctx[0..<0]) == -1;
+  for i: 0..<64 { work[i] = 0x66; }
+  #assert vt_v3_open_prelude_seed(seed96[..], id, "!!!", work[0..<64], out_meta[..], ctx[..]) == -1 && ctx[0].dek[0] == 0 && work[0] == 0 && work[63] == 0;
+  #assert vt_v3_open_prelude_seed(seed96[..], id, "AAAA", work[..], out_meta[..], ctx[..]) == -1;
+
+  // Header decode failure / wrong suite / epoch_id / flags / n_recipients / object_id / short payload (zero KEM executed!)
+  h: Oa3eHeader;
+  h.suite_id = OA3E_SUITE_MLKEM768_XCP; h.epoch_id = 0; h.chunk_size = VT_CHUNK; h.flags = 0; h.n_recipients = 1;
+  #assert vt_hex_decode(id, h.object_id[..]);
+  raw: [OA3E_HEADER_BYTES + OA3E_RECIPIENT_768_BYTES + OA3E_COMMIT_TAG_BYTES + 20] u8;
+  #assert oa3e_encode_header(h, raw[0..<OA3E_HEADER_BYTES]);
+  // 1) Truncated prelude (missing meta tag)
+  e := base64_encode_checked(cast(string) raw[0..<OA3E_HEADER_BYTES + OA3E_RECIPIENT_768_BYTES + OA3E_COMMIT_TAG_BYTES + 15], b64[..], false);
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<e.written], work[..], out_meta[..], ctx[..]) == -1;
+  // 2) Short meta_out buffer
+  e = base64_encode_checked(cast(string) raw[..], b64[..], false);
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<e.written], work[..], out_meta[0..<3], ctx[..]) == -1;
+  // 3) Object ID mismatch
+  #assert vt_v3_open_prelude_seed(seed96[..], "fedcba9876543210fedcba9876543210", cast(string) b64[0..<e.written], work[..], out_meta[..], ctx[..]) == -1;
+  // 4) Non-zero epoch_id
+  raw[14] = 1; e = base64_encode_checked(cast(string) raw[..], b64[..], false);
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<e.written], work[..], out_meta[..], ctx[..]) == -1;
+  raw[14] = 0;
+  // 5) Bad flags (PQ_SENDER_SIG)
+  raw[36] = 1; e = base64_encode_checked(cast(string) raw[..], b64[..], false);
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<e.written], work[..], out_meta[..], ctx[..]) == -1;
+  raw[36] = 0;
+  // 6) Bad n_recipients (2)
+  raw[38] = 2; e = base64_encode_checked(cast(string) raw[..], b64[..], false);
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<e.written], work[..], out_meta[..], ctx[..]) == -1;
+  raw[38] = 1;
+  // 7) Bad suite (0x0203 AES-GCM)
+  raw[6] = 3; e = base64_encode_checked(cast(string) raw[..], b64[..], false);
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<e.written], work[..], out_meta[..], ctx[..]) == -1;
+  raw[6] = 1;
+  // 8) Bad magic
+  raw[0] = 0; e = base64_encode_checked(cast(string) raw[..], b64[..], false);
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<e.written], work[..], out_meta[..], ctx[..]) == -1;
+}
+
+#test "vault-wire v3 ML-KEM-768 prelude wrap/unwrap & commit-tag tamper" #steps 500000000 {
+  seed96: [VT_PQ_SEED_BYTES] u8;
+  for i: 0..<VT_PQ_SEED_BYTES { seed96[i] = cast,trunc(u8) (i * 17 + 11); }
+  pub768: [OA3E_KEM768_PUB_BYTES] u8; dk768: [OA3E_KEM768_DK_BYTES] u8;
+  #assert oa3e_kem768_keygen(seed96[..], pub768[..], dk768[..]);
+
+  id := "0123456789abcdef0123456789abcdef";
+  dek: [32] u8; eph64: [64] u8;
+  for i: 0..<32 { dek[i] = cast,trunc(u8) (0x40 + i); }
+  for i: 0..<64 { eph64[i] = cast,trunc(u8) (i * 23 + 5); }
+  meta := "id 0123456789abcdef0123456789abcdef\nbytes 10\nsha256 aa00000000000000000000000000000000000000000000000000000000000000\nchunks 2\nname doc.bin";
+  meta_b: [160] u8;
+  for i: 0..<meta.count { meta_b[i] = meta[i]; }
+  work: [4096] u8; b64: [4096] u8; out_meta: [256] u8; hdr_hash: [32] u8;
+  ctx: [1] VtV3Ctx;
+
+  #assert vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[..], id, dek[..], eph64[..], meta_b[0..<meta.count], work[..], b64[0..<10], hdr_hash[..]) == -1;
+  bin_len := OA3E_HEADER_BYTES + OA3E_RECIPIENT_768_BYTES + OA3E_COMMIT_TAG_BYTES + meta.count + OA3E_AEAD_TAG_BYTES;
+  p768_n := vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[..], id, dek[..], eph64[..], meta_b[0..<meta.count], work[..], b64[..], hdr_hash[..]);
+  #assert p768_n > 0 && work[0] == 0 && work[bin_len - 1] == 0;
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<p768_n], work[..], out_meta[0..<meta.count], ctx[..]) == meta.count;
+  #assert work[0] == 0 && work[bin_len - 1] == 0;
+  #assert cast(string) out_meta[0..<meta.count] == meta && ctx[0].suite_id == OA3E_SUITE_MLKEM768_XCP;
+  #assert cb_ct_equal(ctx[0].dek[..], dek[..]) == CB_MAX64 && cb_ct_equal(ctx[0].hdr_hash[..], hdr_hash[..]) == CB_MAX64;
+
+  // Tamper commit_tag, metadata ciphertext, and wrong seed
+  raw_p: [4096] u8; tampered_b64: [4096] u8;
+  dec_p := base64_decode_checked(cast(string) b64[0..<p768_n], raw_p[..], false);
+  #assert dec_p.error == NC_OK;
+  raw_p[OA3E_HEADER_BYTES + OA3E_RECIPIENT_768_BYTES] ^= 1;
+  te := base64_encode_checked(cast(string) raw_p[0..<dec_p.written], tampered_b64[..], false);
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) tampered_b64[0..<te.written], work[..], out_meta[..], ctx[..]) == -1 && ctx[0].dek[0] == 0;
+  raw_p[OA3E_HEADER_BYTES + OA3E_RECIPIENT_768_BYTES] ^= 1;
+
+  raw_p[dec_p.written - 1] ^= 1;
+  te = base64_encode_checked(cast(string) raw_p[0..<dec_p.written], tampered_b64[..], false);
+  for i: 0..<meta.count { out_meta[i] = 0x55; }
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) tampered_b64[0..<te.written], work[..], out_meta[..], ctx[..]) == -1 && out_meta[0] == 0 && out_meta[meta.count - 1] == 0;
+  raw_p[dec_p.written - 1] ^= 1;
+
+  wrong_seed := seed96; wrong_seed[10] ^= 1;
+  #assert vt_v3_open_prelude_seed(wrong_seed[..], id, cast(string) b64[0..<p768_n], work[..], out_meta[..], ctx[..]) == -1;
+
+  // Exact 0-byte metadata boundary (dec.written == commit_end + OA3E_AEAD_TAG_BYTES)
+  z_p_n := vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, pub768[..], id, dek[..], eph64[..], meta_b[0..<0], work[..], b64[..], hdr_hash[..]);
+  #assert z_p_n > 0 && vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<z_p_n], work[..], out_meta[0..<0], ctx[..]) == 0;
+}
+
+#test "vault-wire v3 CNSA 2.0 ML-KEM-1024 prelude wrap/unwrap" #steps 500000000 {
+  seed96: [VT_PQ_SEED_BYTES] u8; seed1024: [VT_PQ_SEED_BYTES] u8;
+  for i: 0..<VT_PQ_SEED_BYTES { seed96[i] = cast,trunc(u8) (i * 17 + 11); }
+  #assert vt_derive_cnsa1024_seed(seed96[..], seed1024[..]);
+  pub1024: [OA3E_KEM1024_PUB_BYTES] u8; dk1024: [OA3E_KEM1024_DK_BYTES] u8;
+  #assert oa3e_kem1024_keygen(seed1024[..], pub1024[..], dk1024[..]);
+
+  id := "0123456789abcdef0123456789abcdef";
+  dek: [32] u8; eph64: [64] u8;
+  for i: 0..<32 { dek[i] = cast,trunc(u8) (0x40 + i); }
+  for i: 0..<64 { eph64[i] = cast,trunc(u8) (i * 23 + 5); }
+  meta_b := [5] u8.['h', 'e', 'l', 'l', 'o'];
+  work: [4096] u8; b64: [4096] u8; out_meta: [64] u8; hdr_hash: [32] u8;
+  ctx: [1] VtV3Ctx;
+
+  p1024_n := vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM1024_XCP, pub1024[..], id, dek[..], eph64[..], meta_b[..], work[..], b64[..], hdr_hash[..]);
+  #assert p1024_n > 2000;
+  #assert vt_v3_open_prelude_seed(seed96[..], id, cast(string) b64[0..<p1024_n], work[..], out_meta[..], ctx[..]) == 5;
+  #assert ctx[0].suite_id == OA3E_SUITE_MLKEM1024_XCP && cb_ct_equal(ctx[0].dek[..], dek[..]) == CB_MAX64 && cast(string) out_meta[0..<5] == "hello";
 }

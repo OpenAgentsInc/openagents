@@ -7,21 +7,29 @@ import {
   blake3DeriveKey,
   blake3Hash,
   blake3Keyed,
+  buildOa3eChunkAad,
   bytesToBase64,
   chacha20Poly1305Open,
   chacha20Poly1305Seal,
+  computeOa3eCommitTag,
+  computeOa3eHeaderHash,
   deriveConversationDek,
+  deriveOa3eChunkKey,
+  encodeOa3eHeader,
   inspectOa3eHeader,
   OA3E_AEAD_TAG_BYTES,
   OA3E_COMMIT_TAG_BYTES,
   OA3E_DEFAULT_CHUNK_SIZE,
+  OA3E_FLAG_EPOCH_DERIVED_DEK,
   OA3E_HEADER_BYTES,
   OA3E_SUITE_MLKEM1024_XCHACHA20,
   OA3E_SUITE_MLKEM768_AES256GCM,
   OA3E_SUITE_MLKEM768_XCHACHA20,
   openOa3e,
+  openOa3eChunk,
   randomBytes,
   sealOa3e,
+  sealOa3eChunk,
   sha3_256
 } from "../src/e2ee-v3.ts"
 import { E2eeCollabDoc } from "../src/e2ee-collab-doc.ts"
@@ -134,6 +142,155 @@ describe("OA3E pure-TS cryptographic primitives KAT parity", () => {
       const aesActual = aes256GcmSeal(key, nonce12, aad, pt)
       expect(Buffer.from(aesActual).equals(aesExpected)).toBe(true)
       expect(Buffer.from(aes256GcmOpen(key, nonce12, aad, aesActual)).equals(Buffer.from(pt))).toBe(true)
+    }
+  })
+  it("Coax #authority OA3E cross-host KAT byte-for-byte parity", () => {
+    // Canonical Coax `#authority` `runtime/crypto/pqc_envelope_v3.coax` KAT vector (`5cba285ac1`):
+    //   suite=0x0201, epoch=7, object_id=0x10..0x1f, chunk_size=4096,
+    //   flags=0x0002 (epoch_derived_dek), n_recipients=0, dek=0x20..0x3f,
+    //   caller_aad="openagents.e2ee.v3.kat", pt="hello openagents e2ee v3!" (25 B)
+    const COAX_KAT = {
+      hdr39: "4f4133450302010000000000000007101112131415161718191a1b1c1d1e1f0000100000020000",
+      header_hash: "cccc9fa72a69f0e098f2f9a98a93db022ad8dde1c08b84bcb2c456483d344730",
+      commit_tag: "31de9c1401d39d73ba2494737623dc38c641e715b703750cb5f878915b11ed4d",
+      chunk_key_0_final: "cbe239ed3a01d1fed8648159fa1e5d75944c2e221884b48daf50e27980f8b796",
+      caller_aad_hash: "9728c6138a36e9ccf9db45b19abb154b6a6e80b5093ec09e404a5c07cdfdf3dc",
+      chunk0_xcp_ct:
+        "a005f28051fd5cb583082c69b9a38a1b0e8585bc940621b29e3ecb9400547b96cf00eae2c4918e3d83",
+      chunk0_gcm_ct:
+        "1f7b9202655ef868413780194928ce3831ec7fc0270d9c938ad9f26c0e0fd48eb9c6f58342298c0523"
+    } as const
+
+    const objectId = Uint8Array.from({ length: 16 }, (_, i) => 0x10 + i)
+    const dek = Uint8Array.from({ length: 32 }, (_, i) => 0x20 + i)
+    const callerAad = "openagents.e2ee.v3.kat"
+    const pt = utf8Encode("hello openagents e2ee v3!")
+
+    // 1. Assert all 7 Coax #authority KAT hex vectors byte-for-byte
+    const hdr39 = encodeOa3eHeader({
+      suiteId: OA3E_SUITE_MLKEM768_XCHACHA20,
+      epochId: 7n,
+      objectId,
+      chunkSize: 4096,
+      flags: OA3E_FLAG_EPOCH_DERIVED_DEK,
+      recipientCount: 0
+    })
+    expect(bytesToHex(hdr39)).toBe(COAX_KAT.hdr39)
+
+    const headerHash = computeOa3eHeaderHash(hdr39)
+    expect(bytesToHex(headerHash)).toBe(COAX_KAT.header_hash)
+
+    const commitTag = computeOa3eCommitTag(dek, headerHash)
+    expect(bytesToHex(commitTag)).toBe(COAX_KAT.commit_tag)
+
+    const chunkKey0Final = deriveOa3eChunkKey(dek, headerHash, 0n, true)
+    expect(bytesToHex(chunkKey0Final)).toBe(COAX_KAT.chunk_key_0_final)
+
+    const callerAadHash = blake3Hash(utf8Encode(callerAad), 32)
+    expect(bytesToHex(callerAadHash)).toBe(COAX_KAT.caller_aad_hash)
+
+    const aad73 = buildOa3eChunkAad(headerHash, 0n, true, callerAadHash)
+    expect(aad73).toHaveLength(73)
+
+    const chunk0XcpCt = sealOa3eChunk({
+      suiteId: OA3E_SUITE_MLKEM768_XCHACHA20,
+      dek32: dek,
+      headerHash,
+      callerAadHash,
+      chunkIndex: 0n,
+      isFinal: true,
+      plaintext: pt
+    })
+    expect(bytesToHex(chunk0XcpCt)).toBe(COAX_KAT.chunk0_xcp_ct)
+    expect(
+      Buffer.from(
+        openOa3eChunk({
+          suiteId: OA3E_SUITE_MLKEM768_XCHACHA20,
+          dek32: dek,
+          headerHash,
+          callerAadHash,
+          chunkIndex: 0n,
+          isFinal: true,
+          ciphertextWithTag: chunk0XcpCt
+        })
+      ).equals(Buffer.from(pt))
+    ).toBe(true)
+
+    const chunk0GcmCt = sealOa3eChunk({
+      suiteId: OA3E_SUITE_MLKEM768_AES256GCM,
+      dek32: dek,
+      headerHash,
+      callerAadHash,
+      chunkIndex: 0n,
+      isFinal: true,
+      plaintext: pt
+    })
+    expect(bytesToHex(chunk0GcmCt)).toBe(COAX_KAT.chunk0_gcm_ct)
+    expect(
+      Buffer.from(
+        openOa3eChunk({
+          suiteId: OA3E_SUITE_MLKEM768_AES256GCM,
+          dek32: dek,
+          headerHash,
+          callerAadHash,
+          chunkIndex: 0n,
+          isFinal: true,
+          ciphertextWithTag: chunk0GcmCt
+        })
+      ).equals(Buffer.from(pt))
+    ).toBe(true)
+
+    // 2. Full `sealOa3e` / `openOa3e` wire interoperability against exact Coax-built 112-byte envelope (0x0201)
+    const coaxWireHex = `${COAX_KAT.hdr39}${COAX_KAT.commit_tag}${COAX_KAT.chunk0_xcp_ct}`
+    const coaxWireBytes = new Uint8Array(Buffer.from(coaxWireHex, "hex"))
+    expect(coaxWireBytes).toHaveLength(OA3E_HEADER_BYTES + OA3E_COMMIT_TAG_BYTES + pt.length + OA3E_AEAD_TAG_BYTES)
+
+    const tsSealed = sealOa3e(pt, {
+      suiteId: OA3E_SUITE_MLKEM768_XCHACHA20,
+      epochId: 7n,
+      objectId,
+      chunkSize: 4096,
+      directDek: dek,
+      aad: callerAad
+    })
+    expect(bytesToHex(tsSealed)).toBe(coaxWireHex)
+
+    const openedFromCoax = openOa3e(coaxWireBytes, { directDek: dek, aad: callerAad })
+    expect(new TextDecoder().decode(openedFromCoax.plaintext)).toBe("hello openagents e2ee v3!")
+    expect(openedFromCoax.header.suiteId).toBe(OA3E_SUITE_MLKEM768_XCHACHA20)
+    expect(openedFromCoax.header.epochId).toBe(7n)
+    expect(openedFromCoax.header.chunkSize).toBe(4096)
+    expect(openedFromCoax.header.isEpochDerivedDek).toBe(true)
+    expect(openedFromCoax.chunkCount).toBe(1)
+
+    // 3. Full `sealOa3e` / `openOa3e` round-trip for suite 0x0203 (AES-256-GCM) with directDek
+    const gcmEnv = sealOa3e(pt, {
+      suiteId: OA3E_SUITE_MLKEM768_AES256GCM,
+      epochId: 7n,
+      objectId,
+      chunkSize: 4096,
+      directDek: dek,
+      aad: callerAad
+    })
+    const openedGcm = openOa3e(gcmEnv, { directDek: dek, aad: callerAad })
+    expect(new TextDecoder().decode(openedGcm.plaintext)).toBe("hello openagents e2ee v3!")
+    expect(openedGcm.header.suiteId).toBe(OA3E_SUITE_MLKEM768_AES256GCM)
+    expect(openedGcm.chunkCount).toBe(1)
+
+    // 4. Multi-chunk streaming (12 KiB = 3 chunks at 4096 B) round-trip across 0x0201 & 0x0203
+    const pt12k = Uint8Array.from({ length: 12_288 }, (_, i) => (i * 37 + 11) & 0xff)
+    for (const suiteId of [OA3E_SUITE_MLKEM768_XCHACHA20, OA3E_SUITE_MLKEM768_AES256GCM]) {
+      const env12k = sealOa3e(pt12k, {
+        suiteId,
+        epochId: 7n,
+        objectId,
+        chunkSize: 4096,
+        directDek: dek,
+        aad: callerAad
+      })
+      const out12k = openOa3e(env12k, { directDek: dek, aad: callerAad })
+      expect(out12k.chunkCount).toBe(3)
+      expect(Buffer.from(out12k.plaintext).equals(Buffer.from(pt12k))).toBe(true)
     }
   })
 })

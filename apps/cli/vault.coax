@@ -1,21 +1,21 @@
 // The vault domain: files encrypted on this computer using post-quantum
-// `pqc_envelope` (`hybrid-x25519-mlkem768-xchacha20poly1305`), bound to each
+// `pqc_envelope` v2 (`hybrid-x25519-mlkem768-xchacha20poly1305`) or streaming
+// `OA3E` v3 (`--v3` ML-KEM-768 / `--cnsa` CNSA 2.0 ML-KEM-1024), bound to each
 // file's ID and chunk index via AEAD associated data, and stored as ciphertext
 // in a private Google Cloud Storage bucket under `/v2/<pq_id>/ID` (where `pq_id`
 // is `SHA256("openagents.vault.pq-id.v2:" || pq_pub1216)` — zero `secp256k1`
 // public key appears in the bucket path or file header).
 //
-//   vault put FILE... [--name NAME]                 encrypt (pqc_envelope v2) and upload
-//   vault list [--allow-v1-legacy]                  your files: id, size, name
-//   vault get ID [--out PATH] [--force] [--allow-v1-legacy]   download and decrypt (mode 0600)
-//   vault rm ID --yes                               delete the stored ciphertext
+//   vault put FILE... [--name NAME] [--v3] [--cnsa] [--local] encrypt and store/upload
+//   vault list [--local] [--allow-v1-legacy]                  your files: id, size, name
+//   vault get ID [--out PATH] [--force] [--local] [--allow-v1-legacy]   decrypt (mode 0600)
+//   vault rm ID --yes [--local]                               delete the stored ciphertext
 //
-// The stored object, gs://BUCKET/v2/PQ_ID/ID, is text, one item a line:
-//   openagents.sealed-file.v2 PQ_ID
-//   base64(pqc_envelope_seal(aad="openagents.sealed-file.v2:ID:head", header))
-//   base64(pqc_envelope_seal(aad="openagents.sealed-file.v2:ID:chunk:0", chunk 0)) ...
-// and gs://BUCKET/v2/PQ_ID/ID.head holds its first two lines, so `list` is
-// one download however big the files are.
+// Stored v3 object (`openagents.sealed-file.v3 PQ_ID`):
+//   Line 1: openagents.sealed-file.v3 PQ_ID
+//   Line 2: base64(hdr39 || recipient_wrap(768|1024) || commit_tag32 || sealed_meta)
+//   Lines 3..: base64(oa3e_seal_chunk(k, is_final, chunk_k)) — 16 B tag/chunk, 0 per-chunk KEM
+// Stored v2 object (`openagents.sealed-file.v2 PQ_ID`) remains 100% readable.
 // Classical `openagents.sealed-file.v1` NIP-44 objects are refused by default
 // against downgrade attacks unless `--allow-v1-legacy` is explicitly passed.
 #load "../../runtime/local/vault-wire.coax";
@@ -26,7 +26,7 @@ VT_BUCKET :: "openagentsgemini-openagents-vault";
 
 vault_usage :: () {
   print("%\n", "Vault (files encrypted on this computer with an independent PQ seed, then stored):");
-  print("%\n", "  vault put FILE... [--name NAME] [--local] encrypt here (v2 PQ), store locally or upload; prints each id");
+  print("%\n", "  vault put FILE... [--name NAME] [--v3] [--cnsa] [--local] encrypt (v2 PQ, --v3 OA3E ML-KEM-768, or --cnsa ML-KEM-1024)");
   print("%\n", "  vault list [--local] [--allow-legacy-nostr-seed] [--allow-v1-legacy]  your files: id, size, name");
   print("%\n", "  vault get ID [--out PATH] [--force] [--local] [--allow-legacy-nostr-seed] [--allow-v1-legacy]");
   print("%\n", "  vault rm ID --yes [--local] [--allow-legacy-nostr-seed]               delete a stored file");
@@ -208,6 +208,7 @@ vault_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
 VtMe :: struct {
   ck: [VT_PQ_SEED_BYTES] u8;
   pq_pub: [PQC_KEM768_PUB_BYTES] u8;
+  pq_pub1024: [OA3E_KEM1024_PUB_BYTES] u8;
   pq_id: [64] u8;
   ck_v1: [32] u8;
   pub_v1: [64] u8;
@@ -224,6 +225,13 @@ vt_me_from_pq_seed :: (pq_seed96: [] u8, me: [] VtMe) -> bool {
   dk: [PQC_KEM768_DK_BYTES] u8;
   if !pqc_kem768_keygen(pq_seed96, me[0].pq_pub[..], dk[..]) { wipe(dk[..]); return false; }
   wipe(dk[..]);
+  seed1024: [VT_PQ_SEED_BYTES] u8;
+  dk1024: [OA3E_KEM1024_DK_BYTES] u8;
+  ok1024 := vt_derive_cnsa1024_seed(pq_seed96, seed1024[..]) &&
+            oa3e_kem1024_keygen(seed1024[..], me[0].pq_pub1024[..], dk1024[..]);
+  wipe(seed1024[..]);
+  wipe(dk1024[..]);
+  if !ok1024 { return false; }
   for i: 0..<VT_PQ_SEED_BYTES { me[0].ck[i] = pq_seed96[i]; }
   return vt_pq_id_from_pub(me[0].pq_pub[..], me[0].pq_id[..]);
 }
@@ -307,6 +315,33 @@ vt_open_v1 :: (ck: [] u8, payload: string, work: [] u8, out: [] u8) -> int {
   return ifx s.error == NIP44_OK then s.written else -1;
 }
 
+vt_seal_v3_prelude :: (
+  me: [] VtMe,
+  suite_id: u16,
+  id: string,
+  meta_plain: [] u8,
+  work: [] u8,
+  out_b64: [] u8,
+  out_dek32: [] u8,
+  out_hdr_hash32: [] u8
+) -> int {
+  if out_dek32.count != OA3E_DEK_BYTES || out_hdr_hash32.count < 32 { return -1; }
+  eph64: [OA3E_KEM_EPH_SEED_BYTES] u8;
+  if cxrand_draw(out_dek32, OA3E_DEK_BYTES) != 0 ||
+     cxrand_draw(eph64[0..<32], 32) != 0 ||
+     cxrand_draw(eph64[32..<64], 32) != 0 {
+    wipe(out_dek32);
+    wipe(eph64[..]);
+    return -1;
+  }
+  n := ifx suite_id == OA3E_SUITE_MLKEM1024_XCP
+    then vt_v3_seal_prelude_det(suite_id, me[0].pq_pub1024[..], id, out_dek32, eph64[..], meta_plain, work, out_b64, out_hdr_hash32)
+    else vt_v3_seal_prelude_det(suite_id, me[0].pq_pub[..], id, out_dek32, eph64[..], meta_plain, work, out_b64, out_hdr_hash32);
+  wipe(eph64[..]);
+  if n < 0 { wipe(out_dek32); }
+  return n;
+}
+
 // ---- the header ------------------------------------------------------------------
 
 vt_head_text :: (id: string, bytes: int, sha: string, chunks: int, name: string, l: [] Ln) {
@@ -366,8 +401,11 @@ vt_gcloud :: (args: [] string, out: [] u8, n: [] int, quiet: bool) -> int {
 
 vault_put :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   first := positional(a, 2);
-  if first == "" { return fail(r, EXIT_USAGE, "vault put FILE... [--name NAME]"); }
+  if first == "" { return fail(r, EXIT_USAGE, "vault put FILE... [--name NAME] [--v3] [--cnsa] [--local]"); }
   if args_has(a, "--name") && positional(a, 3) != "" { return fail(r, EXIT_USAGE, "--name is for one file"); }
+  use_cnsa := args_has(a, "--cnsa");
+  use_v3 := use_cnsa || args_has(a, "--v3");
+  v3_suite := ifx use_cnsa then OA3E_SUITE_MLKEM1024_XCP else OA3E_SUITE_MLKEM768_XCP;
   local_mode := vt_is_local(a);
   tb: [2048] u8;
   dir := ifx local_mode then vt_local_dir(me, tb[..]) else fs_temp("openagents-vault", tb[..]);
@@ -378,7 +416,7 @@ vault_put :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
     path := positional(a, i);
     name := ifx args_has(a, "--name") then args_value(a, "--name", "") else fs_base(path);
     idl: [1] Ln;
-    code = vt_put_one(r, me, path, name, dir, idl[..]);
+    code = vt_put_one_mode(r, me, path, name, dir, use_v3, v3_suite, idl[..]);
     if code != EXIT_OK { break; }
     if count > 0 { ln_s(list[..], ","); }
     ln_s(list[..], "{\"id\":\""); ln_s(list[..], ln_text(idl[..])); ln_s(list[..], "\",\"name\":"); vt_quote(list[..], name);
@@ -422,6 +460,10 @@ vt_clear :: (dir: string) {
 VtBuf :: struct { plain: [VT_CHUNK_V1] u8; work: [VT_WORK] u8; line: [VT_LINE + 1] u8; }
 
 vt_put_one :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, idl: [] Ln) -> int {
+  return vt_put_one_mode(r, me, path, name, dir, false, OA3E_SUITE_MLKEM768_XCP, idl);
+}
+
+vt_put_one_mode :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, use_v3: bool, v3_suite: u16, idl: [] Ln) -> int {
   if fs_kind(path) != FS_FILE { return fail(r, EXIT_USAGE, "vault put: not a file"); }
   if !vt_name_ok(name) { return fail(r, EXIT_USAGE, "vault put: a name is 1 to 255 bytes, with no slash or control character"); }
   size := fs_size(path);
@@ -449,11 +491,16 @@ vt_put_one :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, 
   // Pass 2: the sealed object.
   tp: [2100] u8; sealed := fs_join(dir, id, tp[..]);
   fl: [128] u8;
-  fl_n := vt_format_line_write(vt_pub(me), fl[..]);
+  fl_n := ifx use_v3 then vt_format_line_write_v3(vt_pub(me), fl[..]) else vt_format_line_write(vt_pub(me), fl[..]);
   if fl_n < 0 { return fail(r, EXIT_FAIL, "vault put: encryption failed"); }
   top: [1] Ln; ln_s(top[..], cast(string) fl[0..<fl_n]);
   hl: [1] Ln; vt_head_text(id, size, cast(string) sha[..], chunks, name, hl[..]);
-  n := vt_seal_pq(me, id, "head", hl[0].b[0..<hl[0].n], b[0].work[..], b[0].line[..]);
+  v3_dek: [OA3E_DEK_BYTES] u8;
+  v3_hdr_hash: [32] u8;
+  defer wipe(v3_dek[..]);
+  n := ifx use_v3
+    then vt_seal_v3_prelude(me, v3_suite, id, hl[0].b[0..<hl[0].n], b[0].work[..], b[0].line[..], v3_dek[..], v3_hdr_hash[..])
+    else vt_seal_pq(me, id, "head", hl[0].b[0..<hl[0].n], b[0].work[..], b[0].line[..]);
   if n < 0 { return fail(r, EXIT_FAIL, "vault put: encryption failed"); }
   b[0].line[n] = 10;
   ln_s(top[..], cast(string) b[0].line[0..<n + 1]);
@@ -465,7 +512,10 @@ vt_put_one :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, 
     got := fs_read_at(path, off, b[0].plain[0..<want]);
     if got != want { wipe(b[0].plain[..]); return fail(r, EXIT_FAIL, "vault put: the file changed while it was read"); }
     rl: [1] Ln;
-    n = vt_seal_pq(me, id, vt_chunk_role(c, rl[..]), b[0].plain[0..<got], b[0].work[..], b[0].line[..]);
+    is_final := c == chunks - 1;
+    n = ifx use_v3
+      then vt_v3_seal_chunk(v3_suite, v3_dek[..], v3_hdr_hash[..], id, cast(u64) c, is_final, b[0].plain[0..<got], b[0].work[..], b[0].line[..])
+      else vt_seal_pq(me, id, vt_chunk_role(c, rl[..]), b[0].plain[0..<got], b[0].work[..], b[0].line[..]);
     wipe(b[0].plain[..]); wipe(b[0].work[..]);
     if n < 0 { return fail(r, EXIT_FAIL, "vault put: encryption failed"); }
     b[0].line[n] = 10;
@@ -505,6 +555,7 @@ vault_list :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
     h: [1] VtHeadBuf; pb: [2400] u8;
     got := fs_read(fs_join(dir, file, pb[..]), h[0].top[..]);
     head := ifx got > 0 then vt_head_lines(me, id, cast(string) h[0].top[0..<got], h[..], allow_v1) else VtHead.{};
+    wipe(h[0].v3[0].dek[..]);
     if count > 0 { ln_s(j[..], ","); }
     ln_s(j[..], "{\"id\":\""); ln_s(j[..], id); ln_s(j[..], "\"");
     ln_s(shown[..], id); ln_s(shown[..], " ");
@@ -522,19 +573,25 @@ vault_list :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   return rep_done(r, EXIT_OK);
 }
 
-VtHeadBuf :: struct { top: [8192] u8; work: [8192] u8; plain: [VT_HEADER] u8; is_v1: bool; }
+VtHeadBuf :: struct { top: [8192] u8; work: [8192] u8; plain: [VT_HEADER] u8; wire_kind: int; is_v1: bool; v3: [1] VtV3Ctx; }
 
 // The first two lines of a stored object: the format line, and the header for this key.
+// Supports v3 OA3E streaming (ML-KEM-768 / CNSA 2.0 ML-KEM-1024) and v2 PQ side-by-side.
 // Refuses classical `openagents.sealed-file.v1` unless `allow_v1` is explicitly true.
 vt_head_lines :: (me: [] VtMe, id: string, text: string, h: [] VtHeadBuf, allow_v1: bool) -> VtHead {
   h[0].is_v1 = false;
+  h[0].wire_kind = VT_WIRE_REJECT;
+  h[0].v3[0] = VtV3Ctx.{};
   e := 0; while e < text.count && text[e] != 10 { e += 1; }
   s := e + 1; f := s; while f < text.count && text[f] != 10 { f += 1; }
   if f >= text.count { return VtHead.{}; }
 
   kind := vt_format_line_classify(text[0..<e], vt_pub(me), vt_pub_v1(me), me[0].has_v1, allow_v1);
+  h[0].wire_kind = kind;
   n := -1;
-  if kind == VT_WIRE_V2_PQ {
+  if kind == VT_WIRE_V3_OA3E {
+    n = vt_v3_open_prelude_seed(me[0].ck[..], id, text[s..<f], h[0].work[..], h[0].plain[..], h[0].v3[..]);
+  } else if kind == VT_WIRE_V2_PQ {
     n = vt_open_pq(me, id, "head", text[s..<f], h[0].work[..], h[0].plain[..]);
   } else if kind == VT_WIRE_V1_LEGACY {
     h[0].is_v1 = true;
@@ -542,10 +599,10 @@ vt_head_lines :: (me: [] VtMe, id: string, text: string, h: [] VtHeadBuf, allow_
   } else {
     return VtHead.{};
   }
-  if n < 0 { return VtHead.{}; }
+  if n < 0 { wipe(h[0].v3[0].dek[..]); return VtHead.{}; }
   chunk_max := ifx h[0].is_v1 then VT_CHUNK_V1 else VT_CHUNK;
   head := vt_head_read_chunk(cast(string) h[0].plain[0..<n], chunk_max);
-  if !head.ok || head.id != id { return VtHead.{}; }
+  if !head.ok || head.id != id { wipe(h[0].v3[0].dek[..]); return VtHead.{}; }
   return head;
 }
 // ---- get ---------------------------------------------------------------------------------
@@ -580,6 +637,7 @@ vt_get_from :: (a: [] Args, r: [] Rep, me: [] VtMe, id: string, sealed: string) 
 }
 vt_open_sealed_file :: (a: [] Args, r: [] Rep, me: [] VtMe, id: string, sealed: string, allow_v1: bool) -> int {
   b: [1] VtBuf; h: [1] VtHeadBuf;
+  defer wipe(h[0].v3[0].dek[..]);
   got := fs_read_at(sealed, 0, h[0].top[..]);
   if got <= 0 { return fail(r, EXIT_FAIL, "vault get: the download is empty"); }
   head := vt_head_lines(me, id, cast(string) h[0].top[0..<got], h[..], allow_v1);
@@ -605,9 +663,15 @@ vt_open_sealed_file :: (a: [] Args, r: [] Rep, me: [] VtMe, id: string, sealed: 
     if n <= 0 || e >= n { ok = false; break; }
     rl: [1] Ln;
     chunk_max := ifx h[0].is_v1 then VT_CHUNK_V1 else VT_CHUNK;
-    m := ifx h[0].is_v1
-      then vt_open_v1(me[0].ck_v1[..], cast(string) b[0].line[0..<e], b[0].work[..], b[0].plain[..])
-      else vt_open_pq(me, id, vt_chunk_role(c, rl[..]), cast(string) b[0].line[0..<e], b[0].work[..], b[0].plain[..]);
+    m := -1;
+    if h[0].wire_kind == VT_WIRE_V3_OA3E {
+      is_final := c == head.chunks - 1;
+      m = vt_v3_open_chunk(h[0].v3[0].suite_id, h[0].v3[0].dek[..], h[0].v3[0].hdr_hash[..], id, cast(u64) c, is_final, cast(string) b[0].line[0..<e], b[0].work[..], b[0].plain[..]);
+    } else if h[0].is_v1 {
+      m = vt_open_v1(me[0].ck_v1[..], cast(string) b[0].line[0..<e], b[0].work[..], b[0].plain[..]);
+    } else {
+      m = vt_open_pq(me, id, vt_chunk_role(c, rl[..]), cast(string) b[0].line[0..<e], b[0].work[..], b[0].plain[..]);
+    }
     if m <= 0 || (c < head.chunks - 1 && m != chunk_max) { ok = false; break; }
     ok = sha256_update_checked(st[..], b[0].plain[0..<m], false) == 0 && fs_append(partial, cast(string) b[0].plain[0..<m]);
     wipe(b[0].plain[..]);
@@ -712,5 +776,66 @@ vault_rm :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   #assert !vt_head_lines(me[..], id, ln_text(v1_top[..]), hbuf[..], false).ok;
   #assert vt_head_lines(me[..], id, ln_text(v1_top[..]), hbuf[..], true).ok && hbuf[0].is_v1;
   vt_wipe_me(me_ind[..]);
+  vt_wipe_me(me[..]);
+}
+
+#test "vault v3 OA3E streaming (ML-KEM-768 & CNSA 2.0 ML-KEM-1024) round-trips, rejects truncation/reorder, and cuts per-chunk overhead" #steps 800000000 {
+  ind_seed: [VT_PQ_SEED_BYTES] u8;
+  for i: 0..<VT_PQ_SEED_BYTES { ind_seed[i] = cast,trunc(u8) (i * 29 + 7); }
+  me: [1] VtMe;
+  #assert vt_me_from_pq_seed(ind_seed[..], me[..]);
+
+  id := "0123456789abcdef0123456789abcdef";
+  hl: [1] Ln;
+  vt_head_text(id, 4101, "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824", 2, "stream.bin", hl[..]);
+
+  dek: [OA3E_DEK_BYTES] u8; eph64: [OA3E_KEM_EPH_SEED_BYTES] u8; hdr_hash: [32] u8;
+  for i: 0..<OA3E_DEK_BYTES { dek[i] = cast,trunc(u8) (0x30 + i); }
+  for i: 0..<OA3E_KEM_EPH_SEED_BYTES { eph64[i] = cast,trunc(u8) (i * 13 + 3); }
+
+  work: [8192] u8; line_head: [8192] u8; c0_b64: [8192] u8; c1_b64: [256] u8; v2_c0_b64: [8192] u8;
+  c0_pt: [VT_CHUNK] u8; c1_pt := [5] u8.['f', 'i', 'n', 'a', 'l']; rt: [VT_CHUNK] u8;
+  for i: 0..<VT_CHUNK { c0_pt[i] = cast,trunc(u8) (i * 7 + 1); }
+
+  // 1) ML-KEM-768 (0x0201) v3 header + 2-chunk stream
+  hn := vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM768_XCP, me[0].pq_pub[..], id, dek[..], eph64[..], hl[0].b[0..<hl[0].n], work[..], line_head[..], hdr_hash[..]);
+  #assert hn > 0;
+  top: [1] Ln;
+  ln_s(top[..], VT_FORMAT_V3); ln_s(top[..], " "); ln_s(top[..], vt_pub(me[..])); ln_s(top[..], "\n");
+  ln_s(top[..], cast(string) line_head[0..<hn]); ln_s(top[..], "\n");
+  hbuf: [1] VtHeadBuf;
+  parsed := vt_head_lines(me[..], id, ln_text(top[..]), hbuf[..], false);
+  #assert parsed.ok && hbuf[0].wire_kind == VT_WIRE_V3_OA3E && !hbuf[0].is_v1 && hbuf[0].v3[0].suite_id == OA3E_SUITE_MLKEM768_XCP;
+  #assert parsed.name == "stream.bin" && parsed.bytes == 4101 && parsed.chunks == 2;
+
+  c0_n := vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 0, false, c0_pt[..], work[..], c0_b64[..]);
+  c1_n := vt_v3_seal_chunk(OA3E_SUITE_MLKEM768_XCP, dek[..], hdr_hash[..], id, 1, true, c1_pt[..], work[..], c1_b64[..]);
+  // Compare chunk 0 base64 size vs v2 per-chunk ML-KEM box (>1,500 B saved per 4 KiB chunk!)
+  rand88: [PQC_SEAL768_RAND_BYTES] u8;
+  for i: 0..<PQC_SEAL768_RAND_BYTES { rand88[i] = cast,trunc(u8) (i * 5 + 1); }
+  v2_c0_n := vt_seal_pq_det(me[..], id, "chunk:0", c0_pt[..], rand88[..], work[..], v2_c0_b64[..]);
+  #assert c0_n > 0 && v2_c0_n > c0_n + 1500;
+
+  #assert vt_v3_open_chunk(hbuf[0].v3[0].suite_id, hbuf[0].v3[0].dek[..], hbuf[0].v3[0].hdr_hash[..], id, 0, false, cast(string) c0_b64[0..<c0_n], work[..], rt[..]) == VT_CHUNK;
+  #assert cb_ct_equal(rt[..], c0_pt[..]) == CB_MAX64;
+  #assert vt_v3_open_chunk(hbuf[0].v3[0].suite_id, hbuf[0].v3[0].dek[..], hbuf[0].v3[0].hdr_hash[..], id, 1, true, cast(string) c1_b64[0..<c1_n], work[..], rt[..]) == 5;
+  #assert cast(string) rt[0..<5] == "final";
+  // Truncation (opening chunk 0 as is_final=true) and reordering (chunk 1 at idx 0) MUST fail!
+  #assert vt_v3_open_chunk(hbuf[0].v3[0].suite_id, hbuf[0].v3[0].dek[..], hbuf[0].v3[0].hdr_hash[..], id, 0, true, cast(string) c0_b64[0..<c0_n], work[..], rt[..]) == -1;
+  #assert vt_v3_open_chunk(hbuf[0].v3[0].suite_id, hbuf[0].v3[0].dek[..], hbuf[0].v3[0].hdr_hash[..], id, 0, true, cast(string) c1_b64[0..<c1_n], work[..], rt[..]) == -1;
+
+  // 2) CNSA 2.0 ML-KEM-1024 (0x0202) v3 header + chunk round-trip via same VtMe seed
+  hn1024 := vt_v3_seal_prelude_det(OA3E_SUITE_MLKEM1024_XCP, me[0].pq_pub1024[..], id, dek[..], eph64[..], hl[0].b[0..<hl[0].n], work[..], line_head[..], hdr_hash[..]);
+  #assert hn1024 > hn;
+  top1024: [1] Ln;
+  ln_s(top1024[..], VT_FORMAT_V3); ln_s(top1024[..], " "); ln_s(top1024[..], vt_pub(me[..])); ln_s(top1024[..], "\n");
+  ln_s(top1024[..], cast(string) line_head[0..<hn1024]); ln_s(top1024[..], "\n");
+  parsed1024 := vt_head_lines(me[..], id, ln_text(top1024[..]), hbuf[..], false);
+  #assert parsed1024.ok && hbuf[0].wire_kind == VT_WIRE_V3_OA3E && hbuf[0].v3[0].suite_id == OA3E_SUITE_MLKEM1024_XCP;
+  c1_1024 := vt_v3_seal_chunk(OA3E_SUITE_MLKEM1024_XCP, dek[..], hdr_hash[..], id, 0, true, c1_pt[..], work[..], c1_b64[..]);
+  #assert vt_v3_open_chunk(hbuf[0].v3[0].suite_id, hbuf[0].v3[0].dek[..], hbuf[0].v3[0].hdr_hash[..], id, 0, true, cast(string) c1_b64[0..<c1_1024], work[..], rt[..]) == 5;
+  #assert cast(string) rt[0..<5] == "final";
+
+  wipe(hbuf[0].v3[0].dek[..]);
   vt_wipe_me(me[..]);
 }

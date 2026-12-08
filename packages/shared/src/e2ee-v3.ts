@@ -315,6 +315,8 @@ export interface SealOa3eOptions {
   readonly aad?: Uint8Array | string | undefined
   /** Epoch-derived DEK mode (`flags.bit1 = 1`): 32-byte base key (ASK_epoch or CDEK). */
   readonly epochBaseKey?: Uint8Array | undefined
+  /** Direct 32-byte DEK mode (`flags.bit1 = 1`, `n_recipients = 0`): pre-derived DEK for cross-host OA3E interop. */
+  readonly directDek?: Uint8Array | undefined
   /** Multi-recipient inline KEM mode (`flags.bit1 = 0`): recipient hybrid KEM public keys. */
   readonly recipientPublicKeys?: ReadonlyArray<Uint8Array> | undefined
   /** Optional sender hybrid signing key pair (`flags.bit0 = 1`). */
@@ -324,8 +326,10 @@ export interface SealOa3eOptions {
 
 export interface OpenOa3eOptions {
   readonly aad?: Uint8Array | string | undefined
-  /** Required when `flags.bit1 = 1` (epoch-derived DEK mode). */
+  /** Required when `flags.bit1 = 1` (epoch-derived DEK mode), unless `directDek` is supplied. */
   readonly epochBaseKey?: Uint8Array | undefined
+  /** Pre-derived 32-byte DEK when opening a `flags.bit1 = 1`, `n_recipients = 0` envelope directly. */
+  readonly directDek?: Uint8Array | undefined
   /** Required when `flags.bit1 = 0` (multi-recipient KEM wrap mode). */
   readonly recipientKeyPair?: HybridKemKeyPair | undefined
   /** Optional sender public key to verify `flags.bit0 = 1` signature (required if `requireSenderSignature` is true). */
@@ -351,17 +355,53 @@ const normalizeAad = (aad: Uint8Array | string | undefined): Uint8Array => {
   return typeof aad === "string" ? utf8Encode(aad) : aad
 }
 
-const computeHeaderHash = (headerBytes: Uint8Array, recipientsBytes: Uint8Array): Uint8Array =>
+export const encodeOa3eHeader = (input: {
+  readonly suiteId: Oa3eSuiteId
+  readonly epochId: bigint | number
+  readonly objectId: Uint8Array
+  readonly chunkSize: number
+  readonly flags: number
+  readonly recipientCount: number
+}): Uint8Array => {
+  getOa3eSuiteSpec(input.suiteId)
+  if (input.objectId.length !== 16) {
+    throw new RangeError(`OA3E objectId must be 16 bytes (got ${input.objectId.length})`)
+  }
+  if (
+    !Number.isInteger(input.chunkSize) ||
+    input.chunkSize < OA3E_MIN_CHUNK_SIZE ||
+    input.chunkSize > OA3E_MAX_CHUNK_SIZE
+  ) {
+    throw new RangeError(
+      `OA3E chunkSize must be an integer in ${OA3E_MIN_CHUNK_SIZE}..${OA3E_MAX_CHUNK_SIZE}`
+    )
+  }
+  return concatBytes(
+    OA3E_MAGIC,
+    new Uint8Array([OA3E_VERSION]),
+    writeU16Be(input.suiteId),
+    writeU64Be(input.epochId),
+    input.objectId,
+    writeU32Be(input.chunkSize),
+    writeU16Be(input.flags),
+    writeU16Be(input.recipientCount)
+  )
+}
+
+export const computeOa3eHeaderHash = (
+  headerBytes: Uint8Array,
+  recipientsBytes: Uint8Array = new Uint8Array(0)
+): Uint8Array =>
   blake3Hash(concatBytes(utf8Encode("oa.e2ee.v3.hdr"), headerBytes, recipientsBytes), 32)
 
-const computeCommitTag = (dek32: Uint8Array, headerHash: Uint8Array): Uint8Array =>
+export const computeOa3eCommitTag = (dek32: Uint8Array, headerHash: Uint8Array): Uint8Array =>
   blake3Keyed(dek32, concatBytes(utf8Encode("oa.e2ee.v3.commit"), headerHash), 32)
 
-const deriveChunkKey = (
+export const deriveOa3eChunkKey = (
   dek32: Uint8Array,
   headerHash: Uint8Array,
-  chunkIndex: bigint,
-  isFinal: number
+  chunkIndex: bigint | number,
+  isFinal: number | boolean
 ): Uint8Array =>
   blake3Keyed(
     dek32,
@@ -369,18 +409,28 @@ const deriveChunkKey = (
       utf8Encode("oa.e2ee.v3.chunk"),
       headerHash,
       writeU64Be(chunkIndex),
-      new Uint8Array([isFinal])
+      new Uint8Array([isFinal ? 1 : 0])
     ),
     32
   )
 
-const buildChunkAad = (
+export const buildOa3eChunkAad = (
   headerHash: Uint8Array,
-  chunkIndex: bigint,
-  isFinal: number,
+  chunkIndex: bigint | number,
+  isFinal: number | boolean,
   callerAadHash: Uint8Array
 ): Uint8Array =>
-  concatBytes(headerHash, writeU64Be(chunkIndex), new Uint8Array([isFinal]), callerAadHash)
+  concatBytes(
+    headerHash,
+    writeU64Be(chunkIndex),
+    new Uint8Array([isFinal ? 1 : 0]),
+    callerAadHash
+  )
+
+const computeHeaderHash = computeOa3eHeaderHash
+const computeCommitTag = computeOa3eCommitTag
+const deriveChunkKey = deriveOa3eChunkKey
+const buildChunkAad = buildOa3eChunkAad
 
 const computeTagMerkleRoot = (tags: ReadonlyArray<Uint8Array>): Uint8Array => {
   if (tags.length === 0) {
@@ -441,6 +491,48 @@ const openChunkAead = (
   }
   const nonce24 = concatBytes(new Uint8Array(16), writeU64Be(chunkIndex))
   return xchacha20Poly1305Open(chunkKey32, nonce24, aad, ciphertextWithTag)
+}
+
+export const sealOa3eChunk = (input: {
+  readonly suiteId: Oa3eSuiteId
+  readonly dek32: Uint8Array
+  readonly headerHash: Uint8Array
+  readonly callerAadHash: Uint8Array
+  readonly chunkIndex: bigint | number
+  readonly isFinal: boolean | number
+  readonly plaintext: Uint8Array
+}): Uint8Array => {
+  const suite = getOa3eSuiteSpec(input.suiteId)
+  const chunkIndex = BigInt(input.chunkIndex)
+  const isFinal = input.isFinal ? 1 : 0
+  const chunkKey = deriveChunkKey(input.dek32, input.headerHash, chunkIndex, isFinal)
+  const chunkAad = buildChunkAad(input.headerHash, chunkIndex, isFinal, input.callerAadHash)
+  try {
+    return sealChunkAead(suite.aead, chunkKey, chunkIndex, chunkAad, input.plaintext)
+  } finally {
+    zeroizeBytes(chunkKey)
+  }
+}
+
+export const openOa3eChunk = (input: {
+  readonly suiteId: Oa3eSuiteId
+  readonly dek32: Uint8Array
+  readonly headerHash: Uint8Array
+  readonly callerAadHash: Uint8Array
+  readonly chunkIndex: bigint | number
+  readonly isFinal: boolean | number
+  readonly ciphertextWithTag: Uint8Array
+}): Uint8Array => {
+  const suite = getOa3eSuiteSpec(input.suiteId)
+  const chunkIndex = BigInt(input.chunkIndex)
+  const isFinal = input.isFinal ? 1 : 0
+  const chunkKey = deriveChunkKey(input.dek32, input.headerHash, chunkIndex, isFinal)
+  const chunkAad = buildChunkAad(input.headerHash, chunkIndex, isFinal, input.callerAadHash)
+  try {
+    return openChunkAead(suite.aead, chunkKey, chunkIndex, chunkAad, input.ciphertextWithTag)
+  } finally {
+    zeroizeBytes(chunkKey)
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -554,13 +646,23 @@ export const sealOa3e = (plaintext: Uint8Array, options: SealOa3eOptions): Uint8
     )
   }
 
-  const isEpochDerived = options.epochBaseKey !== undefined
+  const hasEpochBase = options.epochBaseKey !== undefined
+  const hasDirectDek = options.directDek !== undefined
+  const isEpochDerived = hasEpochBase || hasDirectDek
   const recipientKeys = options.recipientPublicKeys ?? []
+  if (hasEpochBase && hasDirectDek) {
+    throw new Error("Specify either epochBaseKey or directDek, not both")
+  }
   if (isEpochDerived && recipientKeys.length > 0) {
-    throw new Error("Specify either epochBaseKey or recipientPublicKeys, not both")
+    throw new Error("Specify either epochBaseKey/directDek or recipientPublicKeys, not both")
   }
   if (!isEpochDerived && recipientKeys.length === 0) {
-    throw new Error("sealOa3e requires either epochBaseKey or at least one recipientPublicKey")
+    throw new Error(
+      "sealOa3e requires epochBaseKey, directDek, or at least one recipientPublicKey"
+    )
+  }
+  if (hasDirectDek && options.directDek!.length !== 32) {
+    throw new RangeError(`OA3E directDek must be 32 bytes (got ${options.directDek!.length})`)
   }
   if (recipientKeys.length > OA3E_MAX_RECIPIENTS) {
     throw new RangeError(`Too many OA3E recipients: ${recipientKeys.length} > ${OA3E_MAX_RECIPIENTS}`)
@@ -577,20 +679,20 @@ export const sealOa3e = (plaintext: Uint8Array, options: SealOa3eOptions): Uint8
     (hasSig ? OA3E_FLAG_PQ_SENDER_SIG : 0) | (isEpochDerived ? OA3E_FLAG_EPOCH_DERIVED_DEK : 0)
   const nRecipients = isEpochDerived ? 0 : recipientKeys.length
 
-  const headerBytes = concatBytes(
-    OA3E_MAGIC,
-    new Uint8Array([OA3E_VERSION]),
-    writeU16Be(suiteId),
-    writeU64Be(epochId),
+  const headerBytes = encodeOa3eHeader({
+    suiteId,
+    epochId,
     objectId,
-    writeU32Be(chunkSize),
-    writeU16Be(flags),
-    writeU16Be(nRecipients)
-  )
+    chunkSize,
+    flags,
+    recipientCount: nRecipients
+  })
 
-  const dek32 = isEpochDerived
-    ? deriveEpochObjectDek(options.epochBaseKey!, epochId, objectId)
-    : randomBytes(32)
+  const dek32 = hasDirectDek
+    ? new Uint8Array(options.directDek!)
+    : hasEpochBase
+      ? deriveEpochObjectDek(options.epochBaseKey!, epochId, objectId)
+      : randomBytes(32)
 
   try {
     const recipientParts: Array<Uint8Array> = []
@@ -677,10 +779,21 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
 
   let dek32: Uint8Array
   if (header.isEpochDerivedDek) {
-    if (!options.epochBaseKey) {
-      throw new Error("OA3E envelope uses epoch_derived_dek; epochBaseKey is required to open")
+    if (options.directDek !== undefined && options.epochBaseKey !== undefined) {
+      throw new Error("Specify either epochBaseKey or directDek, not both")
     }
-    dek32 = deriveEpochObjectDek(options.epochBaseKey, header.epochId, header.objectId)
+    if (options.directDek !== undefined) {
+      if (options.directDek.length !== 32) {
+        throw new RangeError(`OA3E directDek must be 32 bytes (got ${options.directDek.length})`)
+      }
+      dek32 = new Uint8Array(options.directDek)
+    } else if (options.epochBaseKey !== undefined) {
+      dek32 = deriveEpochObjectDek(options.epochBaseKey, header.epochId, header.objectId)
+    } else {
+      throw new Error(
+        "OA3E envelope uses epoch_derived_dek; epochBaseKey or directDek is required to open"
+      )
+    }
   } else {
     if (!options.recipientKeyPair) {
       throw new Error("OA3E envelope uses KEM wraps; recipientKeyPair is required to open")
