@@ -550,6 +550,16 @@ export const makeProWorkAndSurfaceServiceImpl = (
               event: { kind: "user_message", text }
             })
             .pipe(Effect.ignore)
+          yield* hub
+            .startTurn(
+              targetConv,
+              {
+                task: text,
+                extraPinnedContext: `Feedback from live decision surface "${existingItem.title}" (itemId=${existingItem.id}). If decisions changed, publish an updated revision via pro_surface_publish with item_id="${existingItem.id}".`
+              },
+              { accountId }
+            )
+            .pipe(Effect.ignore)
           submittedConversationId = targetConv
         }
       }
@@ -561,8 +571,12 @@ export const makeProWorkAndSurfaceServiceImpl = (
         `Bridge action: ${req.action}`
 
       let nextContent = req.nextContent ?? existingItem.content
+      const isStaticSurfaceTemplate =
+        existingItem.content.includes('class="opt-btn"') ||
+        existingItem.content.includes("Select an option or scope disposition")
       if (
         !req.nextContent &&
+        isStaticSurfaceTemplate &&
         existingItem.mimeType.includes("profile=mcp-app") &&
         bridgeSummary.length > 0
       ) {

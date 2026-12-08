@@ -51,6 +51,7 @@ import {
 } from "../queries/WorkspaceQueries.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
+import { ProjectArtifactSurfaceModal } from "../components/ProjectArtifactSurfaceModal.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
 import { applyOutboxTriageOverlay, getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
@@ -165,7 +166,17 @@ export const ProjectWorkspacePage = Html.component({
     overviewTab: "threads" as const,
     overviewExpanded: false,
     selectedThreadId: $.props.initialSelectedThreadId ?? null,
-    selectedArtifactId: null,
+    selectedArtifactId:
+      $.props.initialArtifactId ??
+      (() => {
+        if (typeof window === "undefined" || !window.location?.search) return null
+        try {
+          const raw = new URLSearchParams(window.location.search).get("artifact")?.trim() ?? ""
+          return raw.length > 0 ? raw : null
+        } catch {
+          return null
+        }
+      })(),
     threadSearchOpen: false,
     threadSearchQuery: "",
     executionTarget: "cloud" as const,
@@ -833,18 +844,21 @@ export const ProjectWorkspacePage = Html.component({
           )
         }),
 
-        // Artifact preview dialog
+        // Artifact / live MCP App decision surface dialog
         selectedArtifact !== null
-          ? Dialog(h, {
-              key: `artifact-dialog-${selectedArtifact.id}`,
-              open: true,
-              title: selectedArtifact.title,
-              size: "lg",
-              testId: "project-artifact-dialog",
-              onClose: ProjectWorkspacePageMessage.ClosedArtifact(),
-              children: h.div.class("max-h-[70vh] overflow-y-auto p-4").children(
-                MarkdownView(h, { content: selectedArtifact.content })
-              )
+          ? ProjectArtifactSurfaceModal(h, {
+              key: `artifact-surface-modal-${selectedArtifact.id}`,
+              props: {
+                projectId: project.id,
+                artifact: selectedArtifact,
+                ...(workspace.coordinatorConversationId
+                  ? { coordinatorConversationId: workspace.coordinatorConversationId }
+                  : {})
+              },
+              onEmit: {
+                Closed: () => ProjectWorkspacePageMessage.ClosedArtifact(),
+                MutatedSurface: () => ProjectWorkspacePageMessage.RefreshedWorkspace()
+              }
             })
           : null,
 

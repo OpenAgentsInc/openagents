@@ -87,6 +87,7 @@ export const ProjectWorkspacePageProps = Schema.Struct({
   settingsOpen: Schema.Boolean,
   isMobile: Schema.optional(Schema.Boolean),
   initialSelectedThreadId: Schema.optional(Schema.NullOr(Schema.String)),
+  initialArtifactId: Schema.optional(Schema.NullOr(Schema.String)),
   signedIn: Schema.optional(Schema.Boolean),
   authChecked: Schema.optional(Schema.Boolean),
   isDesktop: Schema.optional(Schema.Boolean),

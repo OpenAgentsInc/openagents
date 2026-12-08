@@ -138,14 +138,15 @@ const ProWorkUpsertTool = Tool.make("pro_work_upsert", {
 
 const ProSurfacePublishTool = Tool.make("pro_surface_publish", {
   description:
-    "Publish or update an interactive MCP App live decision surface (text/html;profile=mcp-app) in the Project Library with immutable artv_ revision tracking.",
+    "Publish or update an interactive MCP App live decision surface (text/html;profile=mcp-app) in the Project Library with immutable artv_ revision tracking. Pass optional `html` for custom agent-authored Darklit HTML/SVG/interactive UIs, or omit `html` to synthesize a quick decision card from `options`.",
   parameters: Schema.Struct({
     project_id: Schema.String,
     item_id: Schema.optional(Schema.String),
     expected_revision: Schema.optional(Schema.Number),
     title: Schema.String,
     prompt: Schema.String,
-    options: Schema.Array(Schema.String)
+    options: Schema.optional(Schema.Array(Schema.String)),
+    html: Schema.optional(Schema.String)
   }),
   success: Schema.Struct({
     itemId: Schema.String,
@@ -257,12 +258,19 @@ export const makeProPrimitivesToolkitHandlers = (deps: {
     pro_surface_publish: (params) =>
       Effect.gen(function*() {
         const account = yield* McpCurrentAccount
-        const rendered = renderInteractiveDecisionSurfaceHtml({
-          title: params.title,
-          prompt: params.prompt,
-          options: params.options,
-          revision: (params.expected_revision ?? 0) + 1
-        })
+        const customHtml = (params.html ?? "").trim()
+        if (customHtml.length > 200_000) {
+          return yield* Effect.fail("Surface HTML exceeds 200 KB limit.")
+        }
+        const content =
+          customHtml.length > 0
+            ? customHtml
+            : renderInteractiveDecisionSurfaceHtml({
+                title: params.title,
+                prompt: params.prompt,
+                options: params.options ?? [],
+                revision: (params.expected_revision ?? 0) + 1
+              }).html
         const out = yield* deps.proWorkAndSurface
           .replaceLibraryDocument(
             account.accountId,
@@ -273,8 +281,8 @@ export const makeProPrimitivesToolkitHandlers = (deps: {
                 ? { expectedRevision: params.expected_revision }
                 : {}),
               title: params.title,
-              mimeType: rendered.mimeType,
-              content: rendered.html,
+              mimeType: "text/html;profile=mcp-app",
+              content,
               summary: params.prompt,
               kind: "artifact"
             }
