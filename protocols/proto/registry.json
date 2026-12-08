@@ -3234,6 +3234,54 @@
         "evals/fastpath-bench/stats.mjs"
       ],
       "note": "Atomic GPU mutex lock record compatible with tb41_runner.mjs written by evals/fastpath-bench/stats.mjs."
+    },
+    {
+      "id": "company-agent-bench.replay.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/consent-memory-ledgers-v1.json",
+      "codec": "runtime/agent/q_fastpath.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
+      "step": "new",
+      "tests": [
+        "evals/company-agent-bench/schema/replay-question.schema.json",
+        "evals/company-agent-bench/tools/mine-replay.ts",
+        "evals/company-agent-bench/tools/types.ts",
+        "evals/company-agent-bench/tests/company-agent-bench.test.ts"
+      ],
+      "note": "Company Agent Bench Suite A replay-question schema written by evals/company-agent-bench/tools/mine-replay.ts (#14566)."
+    },
+    {
+      "id": "company-agent-bench.context-bank.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/consent-memory-ledgers-v1.json",
+      "codec": "runtime/agent/q_fastpath.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
+      "step": "new",
+      "tests": [
+        "evals/company-agent-bench/schema/context-bank.schema.json",
+        "evals/company-agent-bench/tools/mine-context-bank.ts",
+        "evals/company-agent-bench/tools/types.ts",
+        "evals/company-agent-bench/tests/company-agent-bench.test.ts"
+      ],
+      "note": "Company Agent Bench Suite B context-bank schema written by evals/company-agent-bench/tools/mine-context-bank.ts (#14566)."
+    },
+    {
+      "id": "company-agent-bench.scorecard.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/consent-memory-ledgers-v1.json",
+      "codec": "runtime/agent/q_fastpath.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library",
+      "step": "new",
+      "tests": [
+        "evals/company-agent-bench/schema/scorecard.schema.json",
+        "evals/company-agent-bench/tools/cli.ts",
+        "evals/company-agent-bench/tools/types.ts",
+        "evals/company-agent-bench/tests/company-agent-bench.test.ts"
+      ],
+      "note": "Company Agent Bench evaluation scorecard schema written by evals/company-agent-bench/tools/cli.ts (#14566)."
     }
   ]
 }
