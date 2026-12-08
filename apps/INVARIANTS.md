@@ -284,10 +284,15 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   `version_lease` holds (`409 lease_held`) and immutable `{ function_id, run_id }` provenance,
   performs ACL-before-rank `openagents.kb.search`, and folds cross-hop execution spans (`2xx/3xx` vs
   `4xx` vs `5xx`) into 5-minute 24-bin log2 histograms for `< 5 ms` `P50`/`P90`/`P95` rollups.
+- **Darklit Project Automations & Resources inspector (`#14497`).**
+  `GET /api/projects/:projectId/substrate-overview` and `ProjectAutomationsInspector.ts` surface
+  project-scoped `RRULE` schedules (with 1-click CAS `Pause` / `Resume` / `Run`), serverless
+  functions, parked `wait` workflows, SQL databases, machines, `/sites/:slug` websites, 24-bin
+  `P95` / `5xx` telemetry, and USD tag-cutoff spend (`$X.XX` USD credits only) inside Darklit.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
 `runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
 `runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax`,
 `runtime/cloud/workspace-website-policy.coax`, `runtime/cloud/workspace-knowledge-telemetry-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts`.
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts`.

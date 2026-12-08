@@ -787,6 +787,13 @@ export const AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS = {
     authScope: "public",
     summary:
       "Serve longest-prefix subpath route of a multi-route workspace website enforcing #authority authenticated/access_code/public split access and public leak gating"
+  },
+  projectSubstrateOverview: {
+    method: "GET",
+    path: "/api/projects/:projectId/substrate-overview",
+    authScope: "authenticated",
+    summary:
+      "Aggregate project-scoped programmable substrate state (schedules, functions, workflows, SQL DBs, machines, websites, tags, USD spend, and 24-bin telemetry)"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

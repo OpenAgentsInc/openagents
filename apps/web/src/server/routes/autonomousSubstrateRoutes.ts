@@ -142,7 +142,100 @@ export const AutonomousSubstrateRoutes = HttpRouter.addAll(
       ),
 
       declareRoute(AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS.serveWorkspaceWebsiteRoot, handleWebsiteGet),
-      declareRoute(AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS.serveWorkspaceWebsiteSubpath, handleWebsiteGet)
+      declareRoute(AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS.serveWorkspaceWebsiteSubpath, handleWebsiteGet),
+
+      declareRoute(AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS.projectSubstrateOverview, (req) =>
+        Effect.gen(function*() {
+          const caller = yield* resolveActionCallerFromRequest(req, auth, actionInvoke)
+          const params = yield* HttpRouter.params
+          const projectId = (params["projectId"] ?? "").trim()
+          if (projectId.length === 0) {
+            return yield* jsonResponse({ error: "projectId is required" }, 400, {
+              "cache-control": "no-store"
+            })
+          }
+
+          const callSafe = (action: string, input: Record<string, unknown> = {}) =>
+            actionInvoke
+              .invoke({
+                caller,
+                request: {
+                  action,
+                  scope: "project",
+                  scope_id: projectId,
+                  input,
+                  options: { version: 1 }
+                }
+              })
+              .pipe(
+                Effect.map((env) => (env.result ?? {}) as Record<string, any>),
+                Effect.catch((err) =>
+                  err.status === 401 || err.status === 403
+                    ? Effect.fail(err)
+                    : Effect.succeed({} as Record<string, any>)
+                )
+              )
+
+          const [
+            schedRes,
+            fnRes,
+            wfRes,
+            dbRes,
+            machRes,
+            siteRes,
+            tagRes,
+            billRes,
+            telemRes
+          ] = yield* Effect.all([
+            callSafe("openagents.schedule.list"),
+            callSafe("openagents.function.list"),
+            callSafe("openagents.workflow.list_runs"),
+            callSafe("openagents.database.list"),
+            callSafe("openagents.machine.list"),
+            callSafe("openagents.website.list"),
+            callSafe("openagents.tag.list"),
+            callSafe("openagents.billing.summarize_tag_usage"),
+            callSafe("openagents.telemetry.query_aggregate")
+          ])
+
+          const tagSpends = Array.isArray(billRes["tags"]) ? billRes["tags"] : []
+          const totalSpendUsdMicros =
+            typeof billRes["total_month_spend_usd_micros"] === "number"
+              ? billRes["total_month_spend_usd_micros"]
+              : tagSpends.reduce(
+                  (acc: number, row: any) =>
+                    acc + (typeof row?.month_spend_usd_micros === "number" ? row.month_spend_usd_micros : 0),
+                  0
+                )
+
+          return yield* jsonResponse(
+            {
+              project_id: projectId,
+              schedules: Array.isArray(schedRes["schedules"]) ? schedRes["schedules"] : [],
+              functions: Array.isArray(fnRes["functions"]) ? fnRes["functions"] : [],
+              workflow_runs: Array.isArray(wfRes["runs"]) ? wfRes["runs"] : [],
+              databases: Array.isArray(dbRes["databases"]) ? dbRes["databases"] : [],
+              machines: Array.isArray(machRes["machines"]) ? machRes["machines"] : [],
+              websites: Array.isArray(siteRes["websites"]) ? siteRes["websites"] : [],
+              tags: Array.isArray(tagRes["tags"]) ? tagRes["tags"] : [],
+              billing: {
+                total_month_spend_usd_micros: totalSpendUsdMicros,
+                tags: tagSpends
+              },
+              telemetry: {
+                total_count:
+                  typeof telemRes["total_count"] === "number" ? telemRes["total_count"] : 0,
+                p50_ms: typeof telemRes["p50_ms"] === "number" ? telemRes["p50_ms"] : 0,
+                p95_ms: typeof telemRes["p95_ms"] === "number" ? telemRes["p95_ms"] : 0,
+                rate_5xx_bps:
+                  typeof telemRes["rate_5xx_bps"] === "number" ? telemRes["rate_5xx_bps"] : 0
+              }
+            },
+            200,
+            { "cache-control": "no-store" }
+          )
+        }).pipe(Effect.catch(sendEgressError))
+      )
     ]
   })
 )

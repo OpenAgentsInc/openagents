@@ -1417,6 +1417,7 @@ export const ProjectWorkspacePage = Html.component({
                           )
                       : // Scheduled tab
                         renderProjectScheduledTab(h, {
+                          projectId: project.id,
                           routines: workspace.routines,
                           newRoutineOpen: model.newRoutineOpen,
                           newRoutineName: model.newRoutineName,

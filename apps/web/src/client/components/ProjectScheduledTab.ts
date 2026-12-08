@@ -2,8 +2,10 @@
 import type { Html } from "effect/ui/html"
 import type { ProjectRoutine } from "@openagentsinc/shared/teams-projects.ts"
 import { Button, Dialog, Input, Switch, Textarea } from "@openagentsinc/ui/primitives"
+import { ProjectAutomationsInspector } from "./ProjectAutomationsInspector.ts"
 
 export interface ProjectScheduledTabProps<Msg> {
+  readonly projectId: string
   readonly routines: ReadonlyArray<ProjectRoutine>
   readonly newRoutineOpen: boolean
   readonly newRoutineName: string
@@ -124,7 +126,12 @@ export const renderProjectScheduledTab = <Msg>(
                   )
                 )
             )
-          )
+          ),
+
+      ProjectAutomationsInspector(h, {
+        key: `project-automations-${props.projectId}`,
+        props: { projectId: props.projectId }
+      })
     )
 
 export const renderNewThreadDialog = <Msg>(

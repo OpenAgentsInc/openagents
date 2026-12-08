@@ -109,14 +109,13 @@ export const buildBillingAndCutoffActionSpecs = (deps: {
     {
       name: "openagents.billing.summarize_tag_usage",
       version: 1,
-      description: "Summarize USD credit balance and period USD spend for a workspace tag.",
+      description: "Summarize USD credit balance and period USD spend for one or all tags in a workspace scope.",
       effect: "read",
       idempotency: "no_side_effects",
-      inputSchema: objSchema(["tag"]),
+      inputSchema: objSchema(),
       invoke: ({ caller, input, scope, scopeId }) =>
         Effect.gen(function*() {
           const tag = typeof input["tag"] === "string" ? input["tag"].trim() : ""
-          const spendMicros = st.tagSpendMicros.get(`${scope}:${scopeId}:${tag}`) ?? 0
           const summary = creditLedger
             ? yield* creditLedger.getAccountSummary(caller.accountId)
             : null
@@ -124,6 +123,42 @@ export const buildBillingAndCutoffActionSpecs = (deps: {
             typeof input["override_balance_usd_micros"] === "number"
               ? Math.trunc(input["override_balance_usd_micros"])
               : (summary?.balanceUsdMicros ?? 20_000_000)
+
+          if (tag.length === 0) {
+            const prefix = `${scope}:${scopeId}:`
+            const tagNames = new Set<string>()
+            for (const k of st.tagSpendMicros.keys()) {
+              if (k.startsWith(prefix)) tagNames.add(k.slice(prefix.length))
+            }
+            for (const k of st.cutoffConfigs.keys()) {
+              if (k.startsWith(prefix)) tagNames.add(k.slice(prefix.length))
+            }
+            let totalMicros = 0
+            const rows = Array.from(tagNames)
+              .sort()
+              .map((t) => {
+                const spend = st.tagSpendMicros.get(`${prefix}${t}`) ?? 0
+                totalMicros += spend
+                const cfg = st.cutoffConfigs.get(`${prefix}${t}`)
+                return {
+                  tag: t,
+                  month_spend_usd_micros: spend,
+                  period_spend_usd: formatUsdMicrosDecimal(spend),
+                  tag_monthly_cap_usd_micros: cfg ? cfg.tagMonthlyCapMicros : null,
+                  cutoff_decision: cfg?.trippedReason ?? "ok"
+                }
+              })
+            return {
+              currency: "USD",
+              balance_usd_micros: balanceMicros,
+              balance_usd: formatUsdMicrosDecimal(balanceMicros),
+              total_month_spend_usd_micros: totalMicros,
+              total_month_spend_usd: formatUsdMicrosDecimal(totalMicros),
+              tags: rows
+            }
+          }
+
+          const spendMicros = st.tagSpendMicros.get(`${scope}:${scopeId}:${tag}`) ?? 0
           return {
             tag,
             currency: "USD",
