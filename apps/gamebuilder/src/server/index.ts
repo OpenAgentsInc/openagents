@@ -59,6 +59,7 @@ import {
   handleWorldDownloadWithRange,
   handleWorldReconcileRoute
 } from "./resumable-transfer.ts"
+import { handleCustomContentHttp, type CustomContentLimits } from "./custom-content.ts"
 
 export interface GameBuilderServerOptions {
   readonly port?: number | undefined
@@ -79,6 +80,7 @@ export interface GameBuilderServerOptions {
   readonly lanDiscovery?: boolean | LanDiscoveryOptions | undefined
   readonly parentNotificationAdapters?: ReadonlyArray<ParentNotificationAdapter> | undefined
   readonly parentRequestTtlMs?: number | undefined
+  readonly customContentLimits?: CustomContentLimits | undefined
 }
 
 export interface GameBuilderServerHandle {
@@ -151,7 +153,7 @@ const sendJson = (res: http.ServerResponse, status: number, body: unknown): void
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Chunk-Sha256, Range, If-Range",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Actor-Id, X-Chunk-Sha256, Range, If-Range",
     "Access-Control-Allow-Methods": "GET, POST, PUT, HEAD, OPTIONS",
     "Access-Control-Expose-Headers": "ETag, Content-Range, Accept-Ranges, Content-Length, X-Content-Sha256"
   })
@@ -244,7 +246,7 @@ export const createGameBuilderServer = async (
       if (method === "OPTIONS") {
         res.writeHead(204, {
           "Access-Control-Allow-Origin": "*",
-          "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Chunk-Sha256, Range, If-Range",
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Actor-Id, X-Chunk-Sha256, Range, If-Range",
           "Access-Control-Allow-Methods": "GET, POST, PUT, HEAD, OPTIONS",
           "Access-Control-Expose-Headers": "ETag, Content-Range, Accept-Ranges, Content-Length, X-Content-Sha256"
         })
@@ -515,6 +517,26 @@ export const createGameBuilderServer = async (
         const body = method === "POST" ? await readJsonBody(req) : {}
         const result = await handleCommunityGateHttpRoute(manager, worldId, action, method, body)
         sendJson(res, result.status, result.body)
+        return
+      }
+
+      // ---- Custom Assets & Sandboxed Mods (/api/worlds/:id/content/...) ----
+      if (
+        await handleCustomContentHttp(
+          req,
+          res,
+          urlObj,
+          method,
+          {
+            blobs,
+            now: manager.now,
+            getWorldState: (worldId) => manager.getWorldState(worldId),
+            commitWorldState: (worldId, nextState, opts) =>
+              manager.commitWorldState(worldId, nextState, opts)
+          },
+          options.customContentLimits
+        )
+      ) {
         return
       }
 

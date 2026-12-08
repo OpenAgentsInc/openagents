@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { WorldScheduleSchema } from "./schedule.ts"
 import { ParentPermissionScopeSchema } from "./family-permissions.ts"
 import { AccessGatePolicySchema } from "./access-gate.ts"
+import { CustomAssetRefSchema, ModScriptManifestSchema } from "./mod-runtime.ts"
 
 export const MIN_SUPPORTED_SCHEMA_VERSION = 1
 export const CURRENT_SCHEMA_VERSION = 2
@@ -202,6 +203,9 @@ export const WorldManifestSchema = Schema.Struct({
   ownerActorId: Schema.String,
   ownerName: Schema.String,
   inviteCode: Schema.String,
+  customAssets: Schema.optional(Schema.Array(CustomAssetRefSchema)),
+  customModPacks: Schema.optional(Schema.Array(ModPackSchema)),
+  modScripts: Schema.optional(Schema.Array(ModScriptManifestSchema)),
   createdAtMs: Schema.Number,
   updatedAtMs: Schema.Number
 })
@@ -390,8 +394,15 @@ export const DEFAULT_CONTENT_PACK: WorldContentPack = {
   starterTemplates: STARTER_TEMPLATES
 }
 
-export const getModPack = (id: string, pack: WorldContentPack = DEFAULT_CONTENT_PACK): ModPack =>
-  pack.modPacks.find((m) => m.id === id) ?? MOD_PACKS[id] ?? MOD_PACKS["vanilla-mars"]!
+export const getModPack = (
+  id: string,
+  pack: WorldContentPack = DEFAULT_CONTENT_PACK,
+  customModPacks?: ReadonlyArray<ModPack> | undefined
+): ModPack =>
+  customModPacks?.find((m) => m.id === id) ??
+  pack.modPacks.find((m) => m.id === id) ??
+  MOD_PACKS[id] ??
+  MOD_PACKS["vanilla-mars"]!
 
 export const getStarterTemplate = (
   id: string,

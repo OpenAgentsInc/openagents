@@ -1457,7 +1457,20 @@ export class GameBuilderClientSession {
     })
   }
 
+  selectModPack(modPackId: string): void {
+    this.dispatchCommand({ kind: "SetModPack", ...this.cmdMeta(), modPackId })
+  }
+
+  applyCustomContentSnapshot(snapshot: WorldSnapshot, notice?: string): void {
+    this.patch({ world: fromWorldSnapshot(snapshot) })
+    if (notice) this.notify(notice)
+  }
+
   getActiveMod() {
-    return getModPack(this.state.world.manifest.modPackId, this.state.contentPack)
+    return getModPack(
+      this.state.world.manifest.modPackId,
+      this.state.contentPack,
+      this.state.world.manifest.customModPacks
+    )
   }
 }

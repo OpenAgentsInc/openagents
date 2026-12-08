@@ -8,6 +8,7 @@ import { Effect, Scope } from "effect"
 import { UnifiedControls } from "./controls.ts"
 import { GameBuilderViewportRenderer } from "./renderer.ts"
 import { GameBuilderClientSession, fetchRuntimeContentPack } from "./client-session.ts"
+import { uploadCustomGlbAssetApi } from "./ui/CustomModsSection.ts"
 import { mountGameBuilderHud } from "./ui/HudApp.ts"
 
 const boot = async () => {
@@ -41,6 +42,29 @@ const boot = async () => {
     fileInput.value = ""
   })
 
+  const glbInput = document.createElement("input")
+  glbInput.type = "file"
+  glbInput.accept = ".glb"
+  glbInput.style.display = "none"
+  document.body.appendChild(glbInput)
+  glbInput.addEventListener("change", () => {
+    const file = glbInput.files?.[0]
+    if (file && session.state.mode === "online") {
+      void uploadCustomGlbAssetApi(
+        session.state.world.manifest.worldId,
+        session.state.identity.actorId,
+        file
+      ).then((res) => {
+        if (res.ok && res.snapshot) {
+          session.applyCustomContentSnapshot(res.snapshot, res.notice)
+        } else if (res.error) {
+          session.notify(res.error, "warn")
+        }
+      })
+    }
+    glbInput.value = ""
+  })
+
   window.addEventListener("dragover", (e) => {
     e.preventDefault()
     session.setDragActive(true)
@@ -57,7 +81,14 @@ const boot = async () => {
 
   const hudScope = Effect.runSync(Scope.make())
   const hud = await Effect.runPromise(
-    mountGameBuilderHud(hudRoot, session, controls, () => fileInput.click(), hudScope)
+    mountGameBuilderHud(
+      hudRoot,
+      session,
+      controls,
+      () => fileInput.click(),
+      hudScope,
+      () => glbInput.click()
+    )
   )
 
   session.subscribe(() => {

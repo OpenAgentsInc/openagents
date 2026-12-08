@@ -329,7 +329,7 @@ export class GameBuilderViewportRenderer {
     if (!this.world || !this.gpu || !this.shader || !this.cameraEntity) return
     this.animTime += dtSec
 
-    const mod = getModPack(sim.manifest.modPackId, contentPack)
+    const mod = getModPack(sim.manifest.modPackId, contentPack, sim.manifest.customModPacks)
     const clearColor: RgbaTuple = sim.manifest.nightMode ? [0.02, 0.03, 0.08, 1.0] : mod.skyTint
     Effect.runSync(this.world.setClearColor(clearColor))
     Effect.runSync(this.world.setAmbientLight(sim.manifest.nightMode ? 0.22 : 0.44))

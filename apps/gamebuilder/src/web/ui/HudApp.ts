@@ -40,6 +40,13 @@ import {
   FamilyPermissionsSection,
   ParentApprovalModal
 } from "./FamilySection.ts"
+import {
+  DEFAULT_CUSTOM_MOD_SCRIPT,
+  renderCustomModsSection,
+  triggerCustomModScriptApi,
+  uploadCustomModPackApi,
+  uploadCustomModScriptApi
+} from "./CustomModsSection.ts"
 
 const HudModelSchema = Schema.Struct({
   rev: Schema.Number,
@@ -64,7 +71,11 @@ const HudModelSchema = Schema.Struct({
   scheduleStartInput: Schema.String,
   scheduleEndInput: Schema.String,
   scheduleTzInput: Schema.String,
-  scheduleLeadInput: Schema.String
+  scheduleLeadInput: Schema.String,
+  customPackNameInput: Schema.String,
+  customPackGravityInput: Schema.String,
+  customScriptNameInput: Schema.String,
+  customScriptSourceInput: Schema.String
 })
 
 const HudMsg = UiSchema.TaggedEnum({
@@ -133,6 +144,15 @@ const HudMsg = UiSchema.TaggedEnum({
   SaveSchedule: {},
   ClearScheduleMode: {},
   ToggleModPack: {},
+  SelectModPack: { modPackId: Schema.String },
+  SetCustomPackName: { value: Schema.String },
+  SetCustomPackGravity: { value: Schema.String },
+  SetCustomScriptName: { value: Schema.String },
+  SetCustomScriptSource: { value: Schema.String },
+  TriggerPickGlb: {},
+  UploadCustomPack: {},
+  UploadCustomScript: {},
+  RunCustomScript: { modId: Schema.String },
   ToggleTriggersPaused: {},
   ConnectTwitch: {},
   SendStreamChat: {},
@@ -162,7 +182,8 @@ export const mountGameBuilderHud = (
   session: GameBuilderClientSession,
   controls: UnifiedControls,
   onTriggerZipPicker: () => void,
-  scope: Scope.Scope
+  scope: Scope.Scope,
+  onTriggerGlbPicker?: () => void
 ) => {
   const isCompactDefault =
     typeof window !== "undefined" &&
@@ -197,7 +218,11 @@ export const mountGameBuilderHud = (
       scheduleEndInput: "18:00",
       scheduleTzInput:
         typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" : "UTC",
-      scheduleLeadInput: String(DEFAULT_WARNING_LEAD_MINUTES)
+      scheduleLeadInput: String(DEFAULT_WARNING_LEAD_MINUTES),
+      customPackNameInput: "Lunar Drift",
+      customPackGravityInput: "-8",
+      customScriptNameInput: "Beacon Drop",
+      customScriptSourceInput: DEFAULT_CUSTOM_MOD_SCRIPT
     }),
     update: ($, msg) =>
       HudMsg.match(msg, {
@@ -442,6 +467,58 @@ export const mountGameBuilderHud = (
           session.toggleModPack()
           return $.model
         },
+        SelectModPack: ({ modPackId }) => {
+          session.selectModPack(modPackId)
+          return $.model
+        },
+        SetCustomPackName: ({ value }) => $.set({ ...$.model, customPackNameInput: value }),
+        SetCustomPackGravity: ({ value }) => $.set({ ...$.model, customPackGravityInput: value }),
+        SetCustomScriptName: ({ value }) => $.set({ ...$.model, customScriptNameInput: value }),
+        SetCustomScriptSource: ({ value }) => $.set({ ...$.model, customScriptSourceInput: value }),
+        TriggerPickGlb: () => {
+          onTriggerGlbPicker?.()
+          return $.model
+        },
+        UploadCustomPack: () => {
+          const s = session.state
+          void uploadCustomModPackApi(
+            s.world.manifest.worldId,
+            s.identity.actorId,
+            $.model.customPackNameInput,
+            Number($.model.customPackGravityInput)
+          ).then((res) => {
+            if (res.ok && res.snapshot) session.applyCustomContentSnapshot(res.snapshot, res.notice)
+            else if (res.error) session.notify(res.error, "warn")
+          })
+          return $.model
+        },
+        UploadCustomScript: () => {
+          const s = session.state
+          void uploadCustomModScriptApi(
+            s.world.manifest.worldId,
+            s.identity.actorId,
+            $.model.customScriptNameInput,
+            $.model.customScriptSourceInput
+          ).then((res) => {
+            if (res.ok && res.snapshot) session.applyCustomContentSnapshot(res.snapshot, res.notice)
+            else if (res.error) session.notify(res.error, "warn")
+          })
+          return $.model
+        },
+        RunCustomScript: ({ modId }) => {
+          const s = session.state
+          void triggerCustomModScriptApi(
+            s.world.manifest.worldId,
+            modId,
+            s.streamerSafeMode,
+            s.identity.actorId,
+            s.identity.displayName
+          ).then((res) => {
+            if (res.ok && res.snapshot) session.applyCustomContentSnapshot(res.snapshot, res.notice)
+            else if (res.error) session.notify(res.error, "warn")
+          })
+          return $.model
+        },
         ToggleTriggersPaused: () => {
           session.toggleTriggersPaused()
           return $.model
@@ -504,7 +581,7 @@ export const mountGameBuilderHud = (
 
       const pack = s.contentPack
       const m = s.world.manifest
-      const mod = getModPack(m.modPackId, pack)
+      const mod = getModPack(m.modPackId, pack, m.customModPacks)
       const me = s.world.players[s.identity.actorId]
       const myRole = me?.role ?? (m.ownerActorId === s.identity.actorId ? "owner" : "builder")
       const amAdmin = isAdminRole(myRole)
@@ -964,6 +1041,27 @@ export const mountGameBuilderHud = (
             h.span.class("gb-row-label").children(mod.name),
             button("Switch mod", HudMsg.ToggleModPack())
           ),
+          renderCustomModsSection(h, {
+            isOnline: s.mode === "online",
+            amAdmin,
+            activeModPackId: m.modPackId,
+            customAssets: m.customAssets ?? [],
+            customModPacks: m.customModPacks ?? [],
+            modScripts: m.modScripts ?? [],
+            packNameInput: model.customPackNameInput,
+            packGravityInput: model.customPackGravityInput,
+            scriptNameInput: model.customScriptNameInput,
+            scriptSourceInput: model.customScriptSourceInput,
+            onPackName: (value) => HudMsg.SetCustomPackName({ value }),
+            onPackGravity: (value) => HudMsg.SetCustomPackGravity({ value }),
+            onScriptName: (value) => HudMsg.SetCustomScriptName({ value }),
+            onScriptSource: (value) => HudMsg.SetCustomScriptSource({ value }),
+            onPickGlb: HudMsg.TriggerPickGlb(),
+            onUploadPack: HudMsg.UploadCustomPack(),
+            onUploadScript: HudMsg.UploadCustomScript(),
+            onSelectPack: (modPackId) => HudMsg.SelectModPack({ modPackId }),
+            onRunScript: (modId) => HudMsg.RunCustomScript({ modId })
+          }),
           section(
             "Audio",
             h.div.class("gb-fields").children(

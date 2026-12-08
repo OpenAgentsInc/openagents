@@ -49,6 +49,7 @@ import {
   type BackupSummary
 } from "./backups.ts"
 import { TwitchBridgeManager, detectStreamTrigger } from "./stream-bridge.ts"
+import { runEnabledModHooksOnState } from "./custom-content.ts"
 
 export interface WorldManagerOptions {
   readonly db: WorldsDb
@@ -267,6 +268,34 @@ export class WorldManager {
       // Fallback to Postgres JSONB snapshot
     }
     return rec.fallbackSnapshot
+  }
+
+  async getWorldState(worldId: string): Promise<WorldSimState | null> {
+    const runtime = await this.ensureWorldLoaded(worldId)
+    return runtime ? runtime.state : null
+  }
+
+  async commitWorldState(
+    worldId: string,
+    nextState: WorldSimState,
+    opts?: { readonly notice?: string | undefined; readonly audioCue?: string | undefined }
+  ): Promise<WorldSnapshot> {
+    const runtime = await this.ensureWorldLoaded(worldId)
+    if (!runtime) {
+      throw new Error(`World ${worldId} not found`)
+    }
+    runtime.state = nextState
+    runtime.dirty = true
+    runtime.lastActivityMs = Date.now()
+    const snap = toWorldSnapshot(runtime.state)
+    this.broadcast(runtime, {
+      type: "SnapshotSync",
+      snapshot: snap,
+      ...(opts?.audioCue !== undefined ? { audioCue: opts.audioCue } : {}),
+      ...(opts?.notice !== undefined ? { notice: opts.notice } : {})
+    })
+    await this.flushWorld(runtime)
+    return snap
   }
 
   async getWorldSnapshot(worldId: string): Promise<WorldSnapshot | null> {
@@ -736,12 +765,34 @@ export class WorldManager {
         runtime.scheduleWarningSent = false
       }
 
+      let syncNotice = outcome.auditEntry?.summary
+      let syncAudioCue = outcome.audioCue
+      if (cmd.kind === "PlacePiece") {
+        const modHook = runEnabledModHooksOnState(
+          runtime.state,
+          "onPiecePlaced",
+          {
+            actorId: cmd.actorId,
+            actorName: cmd.actorName,
+            pieceId: outcome.auditEntry?.targetId,
+            pieceKind: cmd.pieceKind,
+            x: cmd.x,
+            y: cmd.y,
+            z: cmd.z
+          },
+          { nowMs: this.now() }
+        )
+        runtime.state = modHook.state
+        if (modHook.notices[0]) syncNotice = modHook.notices[0]
+        if (modHook.audioCues[0]) syncAudioCue = modHook.audioCues[0].cue
+      }
+
       const snap = toWorldSnapshot(runtime.state)
       this.broadcast(runtime, {
         type: "SnapshotSync",
         snapshot: snap,
-        ...(outcome.audioCue !== undefined ? { audioCue: outcome.audioCue } : {}),
-        ...(outcome.auditEntry?.summary !== undefined ? { notice: outcome.auditEntry.summary } : {})
+        ...(syncAudioCue !== undefined ? { audioCue: syncAudioCue } : {}),
+        ...(syncNotice !== undefined ? { notice: syncNotice } : {})
       })
       void this.flushWorld(runtime)
       return { ok: outcome.ok, reason: outcome.reason, kickedActors: kickedList }
@@ -816,6 +867,9 @@ export class WorldManager {
         text: msg.text,
         trigger
       })
+      if (res.ok && !runtime.state.manifest.triggersPaused) {
+        this.applyChatModHooks(runtime, msg, trigger)
+      }
       return { ok: res.ok, triggered: res.ok ? trigger : undefined, reason: res.reason }
     }
 
@@ -833,7 +887,44 @@ export class WorldManager {
       streamChat: [...runtime.state.streamChat.slice(-49), chatEntry]
     }
     this.broadcast(runtime, { type: "StreamChat", message: chatEntry })
+
+    if (!runtime.state.manifest.triggersPaused) {
+      this.applyChatModHooks(runtime, msg)
+    }
     return { ok: true }
+  }
+
+  private applyChatModHooks(
+    runtime: ActiveWorldRuntime,
+    msg: { readonly sender: string; readonly text: string },
+    trigger?: string
+  ): void {
+    const modHook = runEnabledModHooksOnState(
+      runtime.state,
+      "onChatTrigger",
+      {
+        actorId: `stream:${msg.sender}`,
+        actorName: msg.sender,
+        text: msg.text,
+        ...(trigger !== undefined ? { trigger } : {})
+      },
+      { nowMs: this.now() }
+    )
+    if (
+      modHook.spawnedPieces.length > 0 ||
+      modHook.notices.length > 0 ||
+      modHook.audioCues.length > 0
+    ) {
+      runtime.state = modHook.state
+      runtime.dirty = true
+      this.broadcast(runtime, {
+        type: "SnapshotSync",
+        snapshot: toWorldSnapshot(runtime.state),
+        ...(modHook.audioCues[0] ? { audioCue: modHook.audioCues[0].cue } : {}),
+        ...(modHook.notices[0] ? { notice: modHook.notices[0] } : {})
+      })
+      void this.flushWorld(runtime)
+    }
   }
 
   connectTwitchChannel(worldId: string, channel: string): { readonly channel: string } {

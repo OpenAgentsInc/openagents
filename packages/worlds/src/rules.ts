@@ -378,7 +378,7 @@ export const stepPlayerMovement = (
   contentPack: WorldContentPack = DEFAULT_CONTENT_PACK,
   precomputedColliders?: ReadonlyArray<Aabb3>
 ): PlayerState => {
-  const mod = getModPack(state.manifest.modPackId, contentPack)
+  const mod = getModPack(state.manifest.modPackId, contentPack, state.manifest.customModPacks)
   const colliders = precomputedColliders ?? Object.values(state.pieces).map(pieceToAabb)
   const sampleH = (x: number, z: number) =>
     sampleTerrainHeight(state.manifest.seed, x, z, state.manifest.generatorVersion)
@@ -1230,7 +1230,7 @@ export const applyWorldCommand = (
       if (!isAdminRole(role)) {
         return { state, ok: false, reason: "Only Owner or Co-Owner can toggle data-pack mods.", audioCue: "protected_buzz" }
       }
-      const mod = getModPack(cmd.modPackId, contentPack)
+      const mod = getModPack(cmd.modPackId, contentPack, state.manifest.customModPacks)
       const nextPlayers: Record<string, PlayerState> = {}
       for (const [pid, p] of Object.entries(state.players)) {
         let inv = p.inventory

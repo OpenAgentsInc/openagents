@@ -21,14 +21,25 @@ export interface WorldBlobStore {
     value: unknown
   ) => Promise<{ readonly key: string; readonly sizeBytes: number; readonly sha256: string }>
   readonly deleteObject: (key: string) => Promise<void>
+  readonly saveBinaryBlob: (key: string, bytes: Uint8Array, contentType: string) => Promise<void>
+  readonly loadBinaryBlob: (key: string) => Promise<Uint8Array | null>
 }
 
 const sha256Hex = (data: string): string =>
   crypto.createHash("sha256").update(data, "utf8").digest("hex")
 
 export const createDiskBlobStore = (baseDir: string): WorldBlobStore => {
+  const resolveSafe = (relKey: string): string => {
+    const resolvedBase = path.resolve(baseDir)
+    const full = path.resolve(resolvedBase, relKey)
+    if (!full.startsWith(resolvedBase + path.sep) && full !== resolvedBase) {
+      throw new Error(`Invalid blob key: ${relKey}`)
+    }
+    return full
+  }
+
   const writeFileSafe = (relKey: string, text: string) => {
-    const full = path.join(baseDir, relKey)
+    const full = resolveSafe(relKey)
     fs.mkdirSync(path.dirname(full), { recursive: true })
     fs.writeFileSync(full, text, "utf8")
   }
@@ -58,7 +69,7 @@ export const createDiskBlobStore = (baseDir: string): WorldBlobStore => {
       return JSON.parse(fs.readFileSync(full, "utf8")) as WorldSnapshot
     },
     loadObjectJson: async <T>(key: string): Promise<T | null> => {
-      const full = path.join(baseDir, key)
+      const full = resolveSafe(key)
       if (!fs.existsSync(full)) return null
       return JSON.parse(fs.readFileSync(full, "utf8")) as T
     },
@@ -72,8 +83,19 @@ export const createDiskBlobStore = (baseDir: string): WorldBlobStore => {
       }
     },
     deleteObject: async (key: string) => {
-      const full = path.join(baseDir, key)
+      const full = resolveSafe(key)
       fs.rmSync(full, { force: true })
+    },
+    saveBinaryBlob: async (key: string, bytes: Uint8Array) => {
+      const full = resolveSafe(key)
+      fs.mkdirSync(path.dirname(full), { recursive: true })
+      fs.writeFileSync(full, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength))
+    },
+    loadBinaryBlob: async (key: string): Promise<Uint8Array | null> => {
+      const full = resolveSafe(key)
+      if (!fs.existsSync(full)) return null
+      const buf = fs.readFileSync(full)
+      return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
     }
   }
 }
@@ -185,6 +207,40 @@ export const createGcsBlobStore = (bucket: string): WorldBlobStore => {
       if (!res.ok && res.status !== 404) {
         throw new Error(`GCS delete failed (${res.status}) for ${key}`)
       }
+    },
+    saveBinaryBlob: async (key: string, bytes: Uint8Array, contentType: string) => {
+      const token = await getAccessToken()
+      const url = `https://storage.googleapis.com/upload/storage/v1/b/${encodeURIComponent(
+        bucket
+      )}/o?uploadType=media&name=${encodeURIComponent(key)}`
+      const res = await fetch(url, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": contentType
+        },
+        body: new Uint8Array(bytes),
+        signal: AbortSignal.timeout(15_000)
+      })
+      if (!res.ok) {
+        const txt = await res.text().catch(() => "")
+        throw new Error(`GCS binary upload failed (${res.status}) for ${key}: ${txt.slice(0, 160)}`)
+      }
+    },
+    loadBinaryBlob: async (key: string): Promise<Uint8Array | null> => {
+      const token = await getAccessToken()
+      const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(
+        bucket
+      )}/o/${encodeURIComponent(key)}?alt=media`
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(15_000)
+      })
+      if (res.status === 404) return null
+      if (!res.ok) {
+        throw new Error(`GCS binary download failed (${res.status}) for ${key}`)
+      }
+      return new Uint8Array(await res.arrayBuffer())
     }
   }
 }

@@ -187,6 +187,7 @@ export const resolveLocalLanIp = (preferredHost?: string): string => {
 export const createMemoryBlobStore = (): WorldBlobStore => {
   const snapshots = new Map<string, WorldSnapshot>()
   const objects = new Map<string, string>()
+  const binaries = new Map<string, Uint8Array>()
 
   return {
     kind: "disk",
@@ -221,6 +222,13 @@ export const createMemoryBlobStore = (): WorldBlobStore => {
     },
     deleteObject: async (key: string) => {
       objects.delete(key)
+    },
+    saveBinaryBlob: async (key: string, bytes: Uint8Array) => {
+      binaries.set(key, new Uint8Array(bytes))
+    },
+    loadBinaryBlob: async (key: string): Promise<Uint8Array | null> => {
+      const raw = binaries.get(key)
+      return raw ? new Uint8Array(raw) : null
     }
   }
 }
