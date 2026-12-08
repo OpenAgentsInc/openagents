@@ -750,30 +750,13 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          yield* play.expect(Locator.testId("settings-nav-notifications")).toExist()
-          yield* play.expect(Locator.testId("account-notifications-panel")).toExist()
-          yield* play.expect(Locator.testId("notif-device-ios_play_1")).toExist()
-          yield* play.expect(Locator.text("Chris iPhone")).toExist()
-          // Push and Live Activity state are the device row's hint, not badges.
-          yield* play
-            .expect(
-              Locator.inside(Locator.testId("notif-device-ios_play_1"), Locator.text("Live Activity active"))
-            )
-            .toExist()
-          yield* play.expect(Locator.text("APNs")).toBeAbsent()
-
-          // Enable quiet hours -> reveals start/end Select controls
-          yield* play.expect(Locator.testId("notif-quiet-hours-controls")).toBeAbsent()
-          yield* play.click(Locator.testId("notif-quiet-hours-switch"))
-          yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("notif-quiet-hours-controls")).toExist()
-          expect(prefUpdates.some((p) => p["quietHoursEnabled"] === true)).toBe(true)
-
-          // Remove registered mobile device
-          yield* play.click(Locator.testId("notif-remove-device-ios_play_1"))
-          yield* TestClock.adjust("50 millis")
-          expect(removedDevices).toEqual(["ios_play_1"])
-          yield* play.expect(Locator.testId("notif-device-ios_play_1")).toBeAbsent()
+          // Legacy /settings/notifications redirects smoothly into chat with /settings prefilled (standalone Settings retired in #14575)
+          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("not-found")).toBeAbsent()
+          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+          yield* play.expect(Locator.testId("composer-input")).toHaveValue("/settings")
+          expect(prefUpdates).toEqual([])
+          expect(removedDevices).toEqual([])
         }).pipe(Effect.provide(testLayer))
       })
   )

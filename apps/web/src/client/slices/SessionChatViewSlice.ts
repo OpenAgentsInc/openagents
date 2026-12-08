@@ -415,7 +415,7 @@ export const renderActiveSessionChatMain = (
               })(),
 
               showZeroCreditsBanner
-                ? h.div.class("mx-auto mb-2 w-full max-w-3xl px-3").children(
+                ? h.div.key("zero-credits-banner-wrap").class("mx-auto mb-2 w-full max-w-3xl px-3").children(
                     ComposerStatusBanner(h, {
                       key: "zero-credits-banner",
                       testId: "zero-credits-banner",
@@ -455,7 +455,7 @@ export const renderActiveSessionChatMain = (
                       substrateProjectId.length > 0
                         ? substrateProjectId
                         : (ctx.accountId ?? "").trim() || "acct_local_dev"
-                    return h.div.class("mx-auto w-full max-w-3xl px-3").children(
+                    return h.div.key("chat-waiting-queue-wrap").class("mx-auto w-full max-w-3xl px-3").children(
                       h.div.class("mb-1.5 flex items-center justify-end").children(
                         Button(h, {
                           variant: model.approvalsDrawerOpen ? "soft" : "ghost",

@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { MoreMenu } from "../src/Menu.ts"
 import { ShellHeader } from "../src/ShellHeader.ts"
-import { Sidebar, SidebarProfileRow, sidebarThreadRing } from "../src/Sidebar.ts"
+import { Sidebar, SidebarAccountMenu, SidebarProfileRow, sidebarThreadRing } from "../src/Sidebar.ts"
 import { cssRule, renderView, visibleText } from "./darklit-helpers.ts"
 
 afterEach(() => {
@@ -283,5 +283,41 @@ describe("darklit-shell-nav.css follows the system (#14431)", () => {
     }
     expect(css).not.toMatch(/text-transform:\s*uppercase|font-family:(?! var\(--font-sans\))/)
     expect([...css.matchAll(/font-weight:\s*(\d+)/g)].every(([, weight]) => Number(weight) <= 500)).toBe(true)
+  })
+})
+
+describe("SidebarAccountMenu escape-hatch popover (#14575)", () => {
+  it("renders compact USD trigger and 5 escape-hatch items (Open Settings in chat, Account & Billing, Recovery Key / Privacy, Version / Update, Sign out)", async () => {
+    const html = await renderView((h) =>
+      SidebarAccountMenu(h, {
+        key: "account-menu-test",
+        props: {
+          userLabel: "Christopher David",
+          userEmail: "chris@openagents.com",
+          initials: "CD",
+          creditsBadge: "$18.50",
+          creditsTestId: "sidebar-credits-amount",
+          appVersion: "v1.0.0-rc13",
+          testId: "sidebar-account-menu-trigger"
+        },
+        onEmit: {
+          Picked: () => noop,
+          PickedWorkspace: () => noop
+        }
+      })
+    )
+    expect(html).toContain('data-testid="sidebar-account-menu-trigger"')
+    expect(html).toContain("$18.50")
+    expect(html).toContain('data-testid="account-menu-item-settings"')
+    expect(html).toContain("Open Settings in chat")
+    expect(html).toContain('data-testid="account-menu-item-billing"')
+    expect(html).toContain("Account &amp; Billing")
+    expect(html).toContain('data-testid="account-menu-item-privacy"')
+    expect(html).toContain("Recovery Key / Privacy")
+    expect(html).toContain('data-testid="account-menu-item-version"')
+    expect(html).toContain("Version / Update")
+    expect(html).toContain('data-testid="account-menu-item-sign-out"')
+    expect(html.toLowerCase()).not.toContain("sats")
+    expect(html.toLowerCase()).not.toContain("bitcoin")
   })
 })

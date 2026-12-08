@@ -36,9 +36,9 @@ const sampleSnapshot = (sessionId: string): SessionSnapshot => ({
   workerPid: null
 })
 
-describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => {
+describe("Sidebar Account Escape-Hatch Popover & /settings* Chat Redirect (@effect/ui Play + SSR)", () => {
   it.effect(
-    "opens upward account menu from sidebar footer instead of logging out, navigates across /settings/* pages without any modal overlay, and logs out only when Log out is picked",
+    "opens compact account popover (Open Settings in chat, Account & Billing USD credits, Recovery Key modal, Version/Update, Sign out), redirects /settings* routes smoothly into chat without 404s, and logs out only when Sign out is picked",
     () =>
       Effect.gen(function*() {
         let logoutCalls = 0
@@ -63,6 +63,7 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
               isAdmin: false,
               authRequired: true,
               workosEnabled: true,
+              accountId: "wos_user_1",
               label: "Christopher David",
               email: "chris@openagents.com",
               githubConnected: true,
@@ -105,12 +106,13 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
             "false"
           )
 
-          // 1. Clicking compact footer opens minimal 4-item Account escape-hatch popover WITHOUT logging out
+          // 1. Clicking compact footer opens minimal 5-item Account escape-hatch popover WITHOUT logging out
           yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
           yield* TestClock.adjust("30 millis")
           expect(logoutCalls).toBe(0)
 
           yield* play.expect(Locator.testId("sidebar-account-menu-popup")).toExist()
+          yield* play.expect(Locator.testId("account-menu-item-settings")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-billing")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-privacy")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-version")).toExist()
@@ -118,54 +120,50 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("account-menu-item-toggle-theme")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc13")
 
-          // No legacy rail or command palette chrome
-          yield* play.expect(Locator.testId("rail-teams-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("header-environments-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("rail-pull-requests-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("rail-issues-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-filter-active")).toBeAbsent()
-          yield* play.expect(Locator.testId("composer-mic-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("composer-live-voice-btn")).toBeAbsent()
-
-          // 2. Picking Account & Billing navigates to /settings/usage with real USD balance
-          yield* play.click(Locator.testId("account-menu-item-billing"))
+          // 2. Picking "Open Settings in chat" stays in chat (no standalone settings-page) and prefills /settings
+          yield* play.click(Locator.testId("account-menu-item-settings"))
           yield* TestClock.adjust("40 millis")
           expect(logoutCalls).toBe(0)
-          yield* play.expect(Locator.testId("account-settings-modal")).toBeAbsent()
-          yield* play.expect(Locator.testId("settings-page")).toExist()
-          yield* play.expect(Locator.testId("settings-nav")).toBeAbsent()
-          yield* play.expect(Locator.testId("account-credits-panel")).toExist()
-          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$12.50")
+          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("composer-input")).toHaveValue("/settings")
 
-          // 3. Picking Recovery Key / Privacy navigates to Settings
+          // 3. Picking "Account & Billing" stays in chat with /settings prefilled (no standalone settings page)
+          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          yield* TestClock.adjust("30 millis")
+          yield* play.click(Locator.testId("account-menu-item-billing"))
+          yield* TestClock.adjust("40 millis")
+          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("composer-input")).toHaveValue("/settings")
+
+          // 4. Picking "Recovery Key / Privacy" opens the masked Recovery Key escape-hatch modal
           yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
           yield* TestClock.adjust("30 millis")
           yield* play.click(Locator.testId("account-menu-item-privacy"))
           yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.testId("account-settings-panel")).toExist()
-          yield* play.expect(Locator.testId("account-theme-control")).toBeAbsent()
-          yield* play.expect(Locator.testId("account-mode-control")).toExist()
-          yield* play.expect(Locator.testId("settings-nav-voice")).toBeAbsent()
-          yield* play.expect(Locator.testId("settings-nav-keybindings")).toBeAbsent()
-
-          yield* play.expect(Locator.testId("settings-nav-automation")).toBeAbsent()
-          yield* play.expect(Locator.testId("header-full-auto-pill")).toBeAbsent()
-
-          // Clicking + New chat returns directly to chat
-          yield* play.expect(Locator.testId("back-to-chat-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-palette-btn")).toBeAbsent()
-          yield* play.click(Locator.testId("sidebar-new-chat"))
-          yield* TestClock.adjust("40 millis")
+          yield* play.expect(Locator.testId("account-recovery-modal")).toExist()
+          yield* play.expect(Locator.testId("account-recovery-key-value")).toHaveText(
+            "••••-••••-••••-••••-••••-••••"
+          )
           yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
 
-          // 4. Open account menu again and pick Sign out -> triggers LogoutCommand once
+          // Close Recovery modal via Dialog close button
+          yield* play.click(
+            Locator.inside(
+              Locator.testId("account-recovery-modal"),
+              Locator.testId("oa-dialog-close-btn")
+            )
+          )
+          yield* TestClock.adjust("30 millis")
+          yield* play.expect(Locator.testId("account-recovery-modal")).toBeAbsent()
+
+          // 5. Open account menu again and pick Sign out -> triggers LogoutCommand once
           yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
           yield* TestClock.adjust("30 millis")
           yield* play.click(Locator.testId("account-menu-item-sign-out"))
           yield* TestClock.adjust("50 millis")
           expect(logoutCalls).toBe(1)
 
-          // 5. SSR renders cleanly without any direct logout link in sidebar footer
+          // 6. SSR renders cleanly without any direct logout link or Bitcoin/sats copy
           const { html } = yield* ssr(App, Router.props(AppRoute))
           expect(html).toContain("sidebar-account-menu-trigger")
           expect(html).not.toContain("/api/auth/logout")
@@ -173,13 +171,15 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           expect(html.toLowerCase()).not.toContain("bitcoin")
         }).pipe(Effect.provide(testLayer))
 
-        // 6. Direct SSR of /settings/* pages renders without modal overlays;
-        // parked sub-routes gracefully fall back to the General panel.
-        for (const [path, expectedPanel] of [
-          ["/settings", "account-settings-panel"],
-          ["/settings/accounts", "account-settings-panel"],
-          ["/settings/voice", "account-settings-panel"],
-          ["/settings/usage", "account-credits-panel"]
+        // 7. Direct SSR of legacy /settings and /settings/* routes renders chat smoothly (zero 404s, zero settings-page)
+        for (const path of [
+          "/settings",
+          "/settings/accounts",
+          "/settings/voice",
+          "/settings/usage",
+          "/settings/keybindings",
+          "/settings/diagnostics",
+          "/settings/legacy-unknown"
         ] as const) {
           const ssrRes = yield* ssr(App, Router.props(AppRoute)).pipe(
             Effect.provide(
@@ -192,9 +192,9 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
               )
             )
           )
-          expect(ssrRes.html).toContain("settings-page")
-          expect(ssrRes.html).toContain(expectedPanel)
-          expect(ssrRes.html).not.toContain("account-settings-modal")
+          expect(ssrRes.html).not.toContain('data-testid="not-found"')
+          expect(ssrRes.html).not.toContain('data-testid="settings-page"')
+          expect(ssrRes.html).toContain("workspace-sidebar")
         }
       })
   )

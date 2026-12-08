@@ -15,12 +15,6 @@ import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { ApprovalCard } from "../client/components/ApprovalCard.ts"
-import { DiagnosticsSettingsPanel } from "../client/components/DiagnosticsSettingsPanel.ts"
-import {
-  DiagnosticsOtlpMutationAck,
-  DiagnosticsQuery,
-  UpdateOtlpConfigCommand
-} from "../client/queries/DiagnosticsQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
 import { Auth } from "../server/Auth.ts"
@@ -288,90 +282,9 @@ describe("Diagnostics UI, SecretRequestCard & PushHooksApprovalDetails (@effect/
   beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
   afterEach(() => setWebExtendedWorkspaceUiForTests(null))
   it.effect(
-    "renders DiagnosticsSettingsPanel under /settings/diagnostics with live health, pressure warning, policy, trace copy, OTLP save, and locale switching",
+    "redirects /settings/diagnostics smoothly into chat without rendering standalone settings page",
     () =>
       Effect.gen(function*() {
-        setActiveLocale("en")
-        const savedOtlpCalls: Array<{ enabled: boolean; endpoint: string; protocol: string }> = []
-
-        const testLayer = Layer.mergeAll(
-          TestHost.layer(),
-          DiagnosticsQuery.toLayer(() => Effect.succeed(sampleDiagnostics)),
-          UpdateOtlpConfigCommand.toLayer(({ enabled, endpoint, protocol, sampleRate }) =>
-            Effect.sync(() => {
-              savedOtlpCalls.push({ enabled, endpoint, protocol })
-              return DiagnosticsOtlpMutationAck.Saved({
-                otlp: {
-                  enabled,
-                  endpoint,
-                  protocol,
-                  serviceName: "openagents-control-plane",
-                  sampleRate: sampleRate ?? 1,
-                  hasAuthHeaders: true,
-                  lockedByPolicy: false
-                }
-              })
-            })
-          )
-        )
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(DiagnosticsSettingsPanel, {
-            signedIn: true,
-            workosEnabled: true
-          })
-          yield* TestClock.adjust("50 millis")
-
-          yield* play.expect(Locator.testId("account-diagnostics-panel")).toExist()
-          yield* play.expect(Locator.testId("diagnostics-conn-convex")).toHaveAttribute("data-status", "healthy")
-          yield* play.expect(Locator.testId("diagnostics-conn-sandbox")).toHaveAttribute("data-status", "healthy")
-          yield* play.expect(Locator.testId("diagnostics-conn-desktop")).toHaveAttribute("data-status", "healthy")
-          yield* play.expect(Locator.testId("diagnostics-resources-section")).toHaveAttribute(
-            "data-pressure",
-            "elevated"
-          )
-          yield* play.expect(Locator.testId("diagnostics-policy-section")).toHaveAttribute(
-            "data-managed",
-            "true"
-          )
-          yield* play.expect(
-            Locator.testId("diagnostics-trace-trc_01JXYZ9876543210ABCDEF1234")
-          ).toExist()
-
-          // Copy trace ID
-          yield* play.click(
-            Locator.testId("diagnostics-copy-trace-trc_01JXYZ9876543210ABCDEF1234")
-          )
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(
-            Locator.testId("diagnostics-copy-trace-trc_01JXYZ9876543210ABCDEF1234")
-          ).toHaveText("Copied")
-
-          // Save OTLP config
-          yield* play.click(Locator.className("oa-advanced-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.type(
-            Locator.testId("diagnostics-otlp-endpoint-input"),
-            "https://collector.acme.dev/v1/traces"
-          )
-          yield* play.click(Locator.testId("diagnostics-otlp-save-btn"))
-          yield* TestClock.adjust("40 millis")
-          expect(savedOtlpCalls.length).toBe(1)
-          expect(savedOtlpCalls[0]?.endpoint).toBe("https://collector.acme.dev/v1/traces")
-
-          // Switch display language via i18n locale switcher -> panel data-locale updates
-          yield* play.click(Locator.testId("diagnostics-locale-control"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.text("Español"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("account-diagnostics-panel")).toHaveAttribute(
-            "data-locale",
-            "es"
-          )
-          setActiveLocale("en")
-        }).pipe(Effect.provide(testLayer))
-
-        // SSR of App at /settings/diagnostics renders Diagnostics tab & panel cleanly
         const ssrRes = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -383,9 +296,9 @@ describe("Diagnostics UI, SecretRequestCard & PushHooksApprovalDetails (@effect/
             )
           )
         )
-        expect(ssrRes.html).toContain("settings-page")
-        expect(ssrRes.html).toContain("settings-nav-diagnostics")
-        expect(ssrRes.html).toContain("account-diagnostics-panel")
+        expect(ssrRes.html).not.toContain('data-testid="not-found"')
+        expect(ssrRes.html).not.toContain('data-testid="settings-page"')
+        expect(ssrRes.html).toContain("workspace-sidebar")
       })
   )
 

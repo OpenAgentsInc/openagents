@@ -24,8 +24,7 @@ import {
   writeLocalAdvancedProjectView,
   writeLocalAnnouncerLevel
 } from "@openagentsinc/shared/thread-hygiene.ts"
-import type { KeybindingOverrideEntry } from "@openagentsinc/ui/workbench"
-import { CreateConversationCommand, FocusComposerCommand } from "../commands/SessionCommands.ts"
+import { CreateConversationCommand, FocusComposerCommand, PrefillComposerCommand } from "../commands/SessionCommands.ts"
 import { PlatformCapabilities } from "../services/PlatformCapabilities.ts"
 import {
   compactWebConversation,
@@ -40,6 +39,7 @@ import {
   defineAppUpdateHandlers,
   invalidateQueryDomains,
   isChatWorkspaceRoute,
+  type KeybindingOverrideEntry,
   mintFreshSessionId
 } from "./AppTypes.ts"
 import { ToggleDictationCommand, ToggleLiveVoiceCommand } from "./VoiceSlice.ts"
@@ -855,11 +855,21 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
           Command.map(Router.push(AppRoute, AppRoute.Environments()), () => Component.noop)
         )
       case "navigation.settings":
-        return $.run(Command.map(Router.push(AppRoute, AppRoute.Settings()), () => Component.noop))
-      case "navigation.keybindings":
-        return $.run(
-          Command.map(Router.push(AppRoute, AppRoute.SettingsKeybindings()), () => Component.noop)
+      case "navigation.keybindings": {
+        const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+        const targetSessionId = minted ? mintFreshSessionId() : $.model.sessionId
+        return $.evolve({
+          sessionId: targetSessionId,
+          ...(minted ? { unsavedDraftSessionId: targetSessionId } : {}),
+          ...($.model.isMobile ? { sidebarOpen: false } : {})
+        }).run(
+          Command.map(
+            Router.push(AppRoute, AppRoute.Conversation({ params: { id: targetSessionId } })),
+            () => Component.noop
+          ),
+          PrefillComposerCommand.make({ text: "/settings" })
         )
+      }
       case "voice.toggleDictation":
         return $.run(ToggleDictationCommand.make())
       case "voice.toggleLive":

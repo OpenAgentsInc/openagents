@@ -8,8 +8,6 @@
 | `project.md` | Project workspace (`Coordinator` + `Context` / `Scheduled` pane) |
 | `projects-list.md` | Projects directory (`/projects`) |
 | `docs.md` | Team docs list and open doc (`/teams/:teamId/docs`) |
-| `settings.md` | Settings General (`/settings`) |
-| `credits.md` | Credits & Usage (`/settings/usage`) |
 | `profile.md` | Sidebar Account popover |
 | `home.md` | Logged-out Home (`/`) |
 | `login.md` | Log in (`/login`) |

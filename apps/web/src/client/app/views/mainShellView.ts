@@ -53,7 +53,7 @@ import {
   renderLocalOnlyHomeWidget,
   renderLoginGate
 } from "./authAndHomeViews.ts"
-import { renderAppSettingsPane } from "./settingsPaneView.ts"
+import { AccountRecoveryModal } from "../../components/AccountRecoveryModal.ts"
 import {
   renderPendingQuestionsStrip,
   selectActivePendingQuestions
@@ -72,8 +72,6 @@ import {
   renderComposerProviderSetupBanner,
   renderLocalAgentQReadinessBanner
 } from "./composerProviderBannersView.ts"
-import { renderSwarmClientPane } from "./swarmClientView.ts"
-import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
 import { renderAppDocsPane } from "./docsView.ts"
 
 const renderInlineVoiceBar = (h: Html.H<AppMsg>, model: AppModel) => {
@@ -292,14 +290,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
               accountInitials
             }),
         h.div.class("oa-app-main").children(
-          model.activeView === "settings"
-            ? renderAppSettingsPane(h, model, {
-                accountLabel,
-                accountEmail,
-                accountInitials
-              })
-            : model.activeView === "environments"
-              ? renderAppEnvironmentsPane(h, model.env, {
+          model.activeView === "environments"
+            ? renderAppEnvironmentsPane(h, model.env, {
                   activeTeamId: model.tp.activeTeamId,
                   teams: model.tp.teams,
                   handlers: {
@@ -337,7 +329,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     onClearLocalPair: () => AppMsg.EnvClearedLocalPair(),
                     onScanPairQr: () => AppMsg.EnvRequestedScanPairQr(),
                     onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId }),
-                    onOpenHostSwarm: (hostId) => AppMsg.SwarmOpenedView({ hostId }),
                     onManageHost: (hostId) => AppMsg.EnvOpenedManageHost({ hostId }),
                     onCloseManageHost: () => AppMsg.EnvClosedManageHost(),
                     onSelectDesktopCwd: (hostId, cwd) => AppMsg.EnvSelectedDesktopCwd({ hostId, cwd }),
@@ -457,11 +448,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         AppMsg.TpToggledArchiveProject({ projectId, archived }),
                       onDeleteProject: (projectId) => AppMsg.TpDeletedProject({ projectId })
                     })
-                  : model.activeView === "swarm"
-                    ? isElectronLocalModelHost()
-                      ? renderSwarmClientPane(h, model)
-                      : renderSwarmReadOnlyPane(h, model)
-                    : (() => {
+                  : (() => {
                       const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
                       const activeSubstrateScope: "account" | "team" | "project" =
                         activeProjectId.length > 0 ? "project" : "account"
@@ -1110,6 +1097,20 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
           )
               })()
         )
-        )
+        ),
+        model.recoveryModalOpen
+          ? AccountRecoveryModal(h, {
+              key: "app-account-recovery-modal",
+              props: {
+                open: true,
+                accountId: model.authAccountId.trim() || null,
+                signedIn: model.authState === "signed_in",
+                isDesktop: isElectronLocalModelHost()
+              },
+              onEmit: {
+                RequestedClose: () => AppMsg.ClosedRecoveryModal()
+              }
+            })
+          : null
       )
 }

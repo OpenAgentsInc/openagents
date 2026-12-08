@@ -1229,44 +1229,11 @@ describe("ADE-2 Minimal Monochrome UI: BrowserSignInCard & /settings/accounts Ro
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // Zero extra settings tabs! Strictly the exact same 7 sections.
-          for (const section of [
-            "general",
-            "keybindings",
-            "accounts",
-            "notifications",
-            "voice",
-            "usage",
-            "diagnostics"
-          ]) {
-            yield* play.expect(Locator.testId(`settings-nav-${section}`)).toExist()
-          }
-          yield* play.expect(Locator.testId("settings-nav-browser")).toBeAbsent()
-          yield* play.expect(Locator.testId("settings-nav-browser-sessions")).toBeAbsent()
-
-          // Zero password or text inputs anywhere inside ConnectedBrowserSessionsSection
-          yield* play.expect(Locator.testId("connected-browser-sessions-section")).toExist()
-          yield* play
-            .expect(
-              Locator.inside(
-                Locator.testId("connected-browser-sessions-section"),
-                Locator.tag("input")
-              )
-            )
-            .toBeAbsent()
-
-          // Renders single-line monochrome row with origin, status, cookies, and Wipe session
-          yield* play.expect(Locator.testId("browser-session-row-bsess_settings_notion")).toExist()
-          yield* play.expect(Locator.text("notion.so")).toExist()
-          yield* play.expect(Locator.text("3 cookies")).toExist()
-
-          // Click "Wipe session" -> calls DELETE command, removes row, shows notice & empty state
-          yield* play.click(Locator.testId("browser-session-wipe-btn-bsess_settings_notion"))
-          yield* TestClock.adjust("50 millis")
-
-          expect(wipedIds).toEqual(["bsess_settings_notion"])
-          yield* play.expect(Locator.testId("connected-browser-sessions-notice")).toExist()
-          yield* play.expect(Locator.testId("connected-browser-sessions-empty")).toExist()
+          // Legacy /settings/accounts redirects smoothly into chat (standalone settings retired in #14575)
+          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("not-found")).toBeAbsent()
+          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+          expect(wipedIds).toEqual([])
         }).pipe(Effect.provide(testLayer))
       })
   )

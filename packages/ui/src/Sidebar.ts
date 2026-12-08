@@ -936,6 +936,11 @@ export const SidebarAccountMenu = Html.component({
       readonly danger?: boolean | undefined
     }> = [
       {
+        value: "settings",
+        label: "Open Settings in chat",
+        icon: "sliders"
+      },
+      {
         value: "billing",
         label: "Account & Billing",
         icon: "credit-card",

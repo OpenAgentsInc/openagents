@@ -54,12 +54,6 @@
   color: var(--color-text-secondary);
 }
 
-.oa-voice-key-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
 .oa-voice-banner {
   flex: 0 0 auto;
   margin: 10px 20px 0;

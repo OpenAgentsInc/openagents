@@ -43,9 +43,6 @@ import {
   ThreadFindBar
 } from "@openagentsinc/ui/ai"
 import { UndoToast } from "@openagentsinc/ui/primitives"
-import {
-  KeybindingsEditor
-} from "@openagentsinc/ui/workbench"
 
 const sampleSnapshot: SessionSnapshot = {
   sessionId: "sess_ergo_34",
@@ -172,7 +169,7 @@ const makeAppLayer = (url = "/chat/sess_ergo_34") =>
   )
 
 describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
-  it.effect("renders ThreadFindBar, UndoToast, KeybindingsEditor, and ThreadActivityAnnouncer cleanly", () =>
+  it.effect("renders ThreadFindBar, UndoToast, and ThreadActivityAnnouncer cleanly", () =>
     Effect.gen(function*() {
       const findPlay = yield* HtmlPlay.make(ThreadFindBar, {
         open: true,
@@ -197,20 +194,6 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       })
       yield* toastPlay.expect(Locator.testId("thread-undo-toast")).toExist()
       yield* toastPlay.expect(Locator.testId("thread-undo-btn")).toExist()
-
-      const kbPlay = yield* HtmlPlay.make(KeybindingsEditor, {
-        overrides: [{ command: "commandPalette.toggle", key: "mod+shift+p" }]
-      })
-      yield* kbPlay.expect(Locator.testId("keybindings-editor")).toExist()
-      yield* kbPlay.expect(Locator.testId("keybinding-row-commandPalette.toggle")).toExist()
-      // The command id is not shown, only kept on the row.
-      yield* kbPlay
-        .expect(Locator.testId("keybinding-row-commandPalette.toggle"))
-        .toHaveAttribute("data-command", "commandPalette.toggle")
-      // Reset for one command sits in the row's edit state.
-      yield* kbPlay.expect(Locator.testId("keybinding-reset-commandPalette.toggle")).toBeAbsent()
-      yield* kbPlay.click(Locator.testId("keybinding-edit-commandPalette.toggle"))
-      yield* kbPlay.expect(Locator.testId("keybinding-reset-commandPalette.toggle")).toExist()
 
       const srPlay = yield* HtmlPlay.make(ThreadActivityAnnouncer, {
         politeText: "Thread settled.",
@@ -297,19 +280,17 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
     }).pipe(Effect.provide(makeAppLayer()))
   )
 
-  it.effect("renders /settings/keybindings route with KeybindingsEditor", () =>
+  it.effect("redirects /settings/keybindings smoothly into chat without standalone KeybindingsEditor", () =>
     Effect.gen(function*() {
       window.localStorage.clear()
       const play = yield* HtmlPlay.make(App, {
         route: AppRoute.SettingsKeybindings({})
       })
       yield* TestClock.adjust("80 millis")
-      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-        yield* play.expect(Locator.testId("settings-keybindings-editor")).toExist()
-        yield* play.expect(Locator.testId("keybinding-row-workspace.focusNext")).toExist()
-      } else {
-        yield* play.expect(Locator.testId("settings-keybindings-editor")).toBeAbsent()
-      }
+      yield* play.expect(Locator.testId("settings-keybindings-editor")).toBeAbsent()
+      yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+      yield* play.expect(Locator.testId("not-found")).toBeAbsent()
+      yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
     }).pipe(Effect.provide(makeAppLayer("/settings/keybindings")))
   )
 })

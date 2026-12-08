@@ -196,7 +196,12 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                 })
               }
 
-              if (url.pathname === "/claim" || url.pathname === "/claim/") {
+              if (
+                url.pathname === "/claim" ||
+                url.pathname === "/claim/" ||
+                url.pathname === "/settings" ||
+                url.pathname.startsWith("/settings/")
+              ) {
                 const targetId = yield* resolveCanonicalUuid(false)
                 return HttpServerResponse.empty({
                   status: 302,
@@ -241,6 +246,17 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                   })
                 }
               }
+            } else if (
+              url.pathname === "/settings" ||
+              url.pathname.startsWith("/settings/")
+            ) {
+              return HttpServerResponse.empty({
+                status: 302,
+                headers: {
+                  location: "/chat",
+                  "cache-control": "no-store"
+                }
+              })
             }
           }
         }

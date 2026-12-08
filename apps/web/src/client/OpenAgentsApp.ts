@@ -273,6 +273,7 @@ export const OpenAgentsApp = Html.component({
       recentCollapsed: false,
       olderConversationsRevealed: 0,
       settingsOpen: false,
+      recoveryModalOpen: false,
       activeView: "chat" as const,
       tp: INITIAL_APP_TEAMS_PROJECTS_STATE,
       docs: INITIAL_APP_DOCS_STATE,

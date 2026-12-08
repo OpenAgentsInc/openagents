@@ -242,16 +242,6 @@ describe("DuplicateActionCheck: one action gets one control per screen", () => {
       name: "docs",
       url: "/teams/team_northstar/docs",
       route: AppRoute.TeamDocs({ params: { teamId: "team_northstar" } })
-    },
-    {
-      name: "settings",
-      url: "/settings",
-      route: AppRoute.Settings()
-    },
-    {
-      name: "credits",
-      url: "/settings/usage",
-      route: AppRoute.SettingsUsage()
     }
   ]
 

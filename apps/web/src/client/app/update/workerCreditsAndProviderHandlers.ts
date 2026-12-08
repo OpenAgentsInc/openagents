@@ -374,6 +374,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
 
     RequestedOpenSettings: ($) => {
       const closeAfter = isNarrowViewport()
+      queueMicrotask(() => focusAppInput(true))
       const cmds = [
         ...($.model.authState === "signed_in"
           ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
@@ -381,32 +382,27 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
       const tr = $.evolve({
-        settingsOpen: true,
-        activeView: "settings" as const,
+        settingsOpen: false,
+        activeView: "chat" as const,
+        draft: "/settings",
         modelPickerOpen: false,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
     },
 
-    // Credits in the sidebar opens Settings at its Usage section.
+    // Credits in the sidebar opens chat with /settings prefilled so ChatControlToolService surfaces USD credits & controls inline.
     RequestedOpenCredits: ($) => {
       const closeAfter = isNarrowViewport()
-      if (typeof window !== "undefined" && typeof document !== "undefined") {
-        window.setTimeout(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-usage"]')
-          if (el && typeof el.scrollIntoView === "function") {
-            el.scrollIntoView({ behavior: "auto", block: "start" })
-          }
-        }, 60)
-      }
+      queueMicrotask(() => focusAppInput(true))
       const cmds = [
         ...($.model.authState === "signed_in" ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })] : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
       const tr = $.evolve({
-        settingsOpen: true,
-        activeView: "settings" as const,
+        settingsOpen: false,
+        activeView: "chat" as const,
+        draft: "/settings",
         modelPickerOpen: false,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
@@ -415,19 +411,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
 
     RequestedOpenLocalModelsSettings: ($) => {
       const closeAfter = isNarrowViewport()
-      const lm = $.model.localModel
-      const activeVariant = lm
-        ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
-        : null
-      const shouldHighlight = lm !== null && (!activeVariant || !activeVariant.installed)
-      if (typeof document !== "undefined") {
-        queueMicrotask(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-local-models"]')
-          if (el && typeof el.scrollIntoView === "function") {
-            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
-          }
-        })
-      }
+      queueMicrotask(() => focusAppInput(true))
       const cmds = [
         ...($.model.authState === "signed_in"
           ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
@@ -435,31 +419,43 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
       const tr = $.evolve({
-        settingsOpen: true,
-        activeView: "settings" as const,
+        settingsOpen: false,
+        activeView: "chat" as const,
+        draft: "/settings",
         modelPickerOpen: false,
-        localModelHighlight: shouldHighlight,
+        localModelHighlight: false,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
     },
 
-    ToggledSettings: ($) => {
-      const nextOpen = $.model.activeView !== "settings"
-      const closeAfter = nextOpen && isNarrowViewport()
-      const tr = $.evolve({
-        settingsOpen: nextOpen,
-        activeView: nextOpen ? ("settings" as const) : ("chat" as const),
-        ...(nextOpen ? { modelPickerOpen: false } : {}),
+    OpenedRecoveryModal: ($) => {
+      const closeAfter = isNarrowViewport()
+      return $.evolve({
+        recoveryModalOpen: true,
+        modelPickerOpen: false,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
-      if (!nextOpen) return tr
+    },
+
+    ClosedRecoveryModal: ($) => $.evolve({ recoveryModalOpen: false }),
+
+    ToggledSettings: ($) => {
+      const closeAfter = isNarrowViewport()
+      queueMicrotask(() => focusAppInput(true))
       const cmds = [
         ...($.model.authState === "signed_in"
           ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
+      const tr = $.evolve({
+        settingsOpen: false,
+        activeView: "chat" as const,
+        draft: "/settings",
+        modelPickerOpen: false,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      })
       return cmds.length > 0 ? tr.run(...cmds) : tr
     },
 
@@ -494,13 +490,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
           ? [fetchLocalModelStateCmd.make()]
           : []
       const tr = $.evolve({
-        modelPickerOpen: true,
-        ...($.model.activeView === "settings"
-          ? {
-              settingsOpen: false,
-              activeView: "chat" as const
-            }
-          : {})
+        modelPickerOpen: true
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
     },

@@ -284,28 +284,19 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
         "https://openagents.com/bridge"
       )
 
-      // 4. Open Settings directly via bridge dispatcher (used by mobile.openSettings)
+      // 4. Dispatching settings via bridge dispatcher (used by mobile.openSettings) routes to chat with /settings prefilled (standalone Settings retired in #14575)
       dispatchAppOpenSettings()
       await flushUi(8)
 
-      const settingsView = rootEl.querySelector('[data-testid="app-settings-view"]')
-      assert.ok(settingsView, "Expected Settings view to render")
+      assert.strictEqual(
+        rootEl.querySelector('[data-testid="app-settings-view"]'),
+        null,
+        "Standalone Settings view is retired in favor of chat-first /settings"
+      )
       assert.strictEqual(
         rootEl.querySelector('[data-testid="app-settings-appearance"]'),
         null,
-        "Darklit is the only theme: Settings has no Appearance picker"
-      )
-      assert.ok(
-        rootEl.querySelector('[data-testid="app-settings-environments-btn"]'),
-        "Expected Environments & Machines card in Settings"
-      )
-      assert.ok(
-        rootEl.querySelector('[data-testid="app-settings-github"]'),
-        "Expected GitHub connection card in Settings"
-      )
-      assert.ok(
-        rootEl.querySelector('[data-testid="app-settings-about"]'),
-        "Expected About OpenAgents card in Settings"
+        "Darklit is the only theme: no Appearance picker"
       )
 
       // 5. Darklit is applied on boot and there is no theme card to pick

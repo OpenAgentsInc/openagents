@@ -657,8 +657,9 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       }
       if (view === "settings") {
         return $.evolve({
-          settingsOpen: true,
-          activeView: "settings" as const
+          settingsOpen: false,
+          activeView: "chat" as const,
+          draft: "/settings"
         })
       }
       if (view === "voice") {

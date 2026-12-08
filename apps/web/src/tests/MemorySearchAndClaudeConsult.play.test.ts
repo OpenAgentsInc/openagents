@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
 import { TestClock } from "effect/testing"
 import { handleDesktopChatsRequest } from "@openagentsinc/shared/node/desktop-chat-history.ts"
-import { PersonalMemoryAndConsultHost } from "../client/components/PersonalMemoryAndConsultHost.ts"
 import { ProjectKnowledgeSearchHost } from "../client/components/ProjectKnowledgeSearchHost.ts"
 
 const tmpDirs: Array<string> = []
@@ -88,56 +87,15 @@ describe("Personal Memory, Org Semantic Search, Disclosure Policy UI & Claude Co
   })
 
   it.effect(
-    "drives PersonalMemoryAndConsultHost (remember/forget personal memory + save DisclosurePolicy) and ProjectKnowledgeSearchHost via HtmlPlay",
+    "drives ProjectKnowledgeSearchHost via HtmlPlay",
     () =>
       Effect.gen(function*() {
-        const calls: Array<{ url: string; method: string; body?: unknown }> = []
         const prevFetch = globalThis.fetch
         globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
           const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
           const parsedUrl = new URL(rawUrl, "http://localhost")
           const url = `${parsedUrl.pathname}${parsedUrl.search}`
           const method = (init?.method ?? "GET").toUpperCase()
-          const rawBody =
-            typeof init?.body === "string"
-              ? init.body
-              : init?.body instanceof Uint8Array
-                ? new TextDecoder().decode(init.body)
-                : undefined
-          const body = rawBody !== undefined && rawBody.length > 0 ? JSON.parse(rawBody) : undefined
-          calls.push({ url, method, ...(body !== undefined ? { body } : {}) })
-          if (url === "/api/scopes/user/me/memory" && method === "GET") {
-            return new Response(
-              JSON.stringify({
-                facts: [{ id: "f1", key: "pref.tests", value: "Always run pnpm verify" }]
-              }),
-              { status: 200, headers: { "content-type": "application/json" } }
-            )
-          }
-          if (url === "/api/scopes/user/me/memory" && method === "POST") {
-            return new Response(JSON.stringify({ ok: true }), {
-              status: 200,
-              headers: { "content-type": "application/json" }
-            })
-          }
-          if (url === "/api/scopes/account/me/disclosure-policy" && method === "GET") {
-            return new Response(
-              JSON.stringify({
-                policy: {
-                  requireSignoffForExternal: true,
-                  redactedFields: ["ssn", "payroll"],
-                  maxRows: 8
-                }
-              }),
-              { status: 200, headers: { "content-type": "application/json" } }
-            )
-          }
-          if (url === "/api/scopes/account/me/disclosure-policy" && method === "PUT") {
-            return new Response(JSON.stringify({ ok: true }), {
-              status: 200,
-              headers: { "content-type": "application/json" }
-            })
-          }
           if (url.endsWith("/context/select") && method === "POST") {
             return new Response(
               JSON.stringify({
@@ -157,39 +115,7 @@ describe("Personal Memory, Org Semantic Search, Disclosure Policy UI & Claude Co
         }) as typeof fetch
 
         try {
-          // 1. Personal Memory + Disclosure Policy UI
-          yield* Effect.gen(function*() {
-            const play = yield* HtmlPlay.make(PersonalMemoryAndConsultHost, { signedIn: true })
-            yield* TestClock.adjust("30 millis")
-            yield* play.expect(Locator.testId("personal-memory-row-pref.tests")).toExist()
-
-            yield* play.type(
-              Locator.testId("personal-memory-input"),
-              "Use Effect v4 Schema everywhere"
-            )
-            yield* play.click(Locator.testId("personal-memory-add-btn"))
-            yield* TestClock.adjust("20 millis")
-
-            yield* play.click(Locator.testId("disclosure-save-btn"))
-            yield* TestClock.adjust("20 millis")
-
-            expect(
-              calls.some(
-                (c) =>
-                  c.url === "/api/scopes/user/me/memory" &&
-                  c.method === "POST" &&
-                  (c.body as Record<string, unknown>)["op"] === "upsert"
-              )
-            ).toBe(true)
-            expect(
-              calls.some(
-                (c) =>
-                  c.url === "/api/scopes/account/me/disclosure-policy" && c.method === "PUT"
-              )
-            ).toBe(true)
-          }).pipe(Effect.provide(TestHost.layer()))
-
-          // 2. Project & Org Knowledge Search UI
+          // Project & Org Knowledge Search UI
           yield* Effect.gen(function*() {
             const play = yield* HtmlPlay.make(ProjectKnowledgeSearchHost, {
               projectId: "prj_arena_1"

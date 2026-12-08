@@ -6,9 +6,9 @@ import { Button } from "../Button.ts"
 import { Input } from "../Input.ts"
 import { PanelHeader } from "../PanelHeader.ts"
 import { Row, RowList } from "../Row.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import { Select } from "../Select.ts"
 import { Switch } from "../Switch.ts"
-import { SwarmEmpty } from "./SwarmTelemetryPrimitives.ts"
 
 export interface PirateFaceCatalogFile {
   readonly path: string
@@ -79,7 +79,13 @@ export const PirateFaceSearchSheet = <Msg>(
         ),
         options.error ? Alert(h, { color: "danger", description: options.error }) : null,
         options.results.length === 0
-          ? SwarmEmpty(h, { words: "No results", testId: "pf-search-empty" })
+          ? h.div
+              .class("oa-swarm-empty")
+              .attrs({ "data-testid": "pf-search-empty" })
+              .children(
+                RingGlyph(h, { decorative: true, size: 14 }),
+                h.span.class("oa-swarm-empty-words").children("No results")
+              )
           : RowList(h, {
               label: "Catalog results",
               children: options.results.flatMap((entry) => [

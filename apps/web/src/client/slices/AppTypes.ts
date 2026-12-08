@@ -31,13 +31,11 @@ import {
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { OAVoiceState } from "@openagentsinc/ui/composer"
 import { UiThemeMode } from "@openagentsinc/ui/contracts"
-import { KeybindingOverrideEntry } from "@openagentsinc/ui/workbench"
 import {
   CommandAck,
   CreateConversationAck,
   MultiModelLaunchedSessionSchema
 } from "../commands/SessionCommands.ts"
-import { SettingsSection } from "../pages/SettingsPage.ts"
 import {
   DesktopCommandAck,
   DesktopHostStateQuery,
@@ -81,6 +79,23 @@ export const findLastAssistantMessage = (
 
 export const ExecutionMode = Schema.Literals(["ask", "plan", "auto"])
 export type ExecutionMode = typeof ExecutionMode.Type
+
+export const KeybindingOverrideEntry = Schema.Struct({
+  command: Schema.String,
+  key: Schema.String
+})
+export type KeybindingOverrideEntry = typeof KeybindingOverrideEntry.Type
+
+export const SettingsSection = Schema.Literals([
+  "general",
+  "accounts",
+  "notifications",
+  "voice",
+  "usage",
+  "keybindings",
+  "diagnostics"
+])
+export type SettingsSection = typeof SettingsSection.Type
 
 export const PendingUserPrompt = Schema.Struct({
   sessionId: Schema.String,
@@ -262,6 +277,7 @@ export const AppModel = Schema.Struct({
   announcerPolite: Schema.String,
   announcerAssertive: Schema.String,
   keybindingOverrides: Schema.Array(KeybindingOverrideEntry),
+  recoveryModalOpen: Schema.Boolean,
   focusedLandmark: Schema.NullOr(Schema.String),
   mruThreadIds: Schema.Array(Schema.String),
   verifiedExistingSessionId: Schema.optional(Schema.NullOr(Schema.String))
@@ -337,7 +353,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedProjectOverview: {},
   OpenedProjectSettings: {},
   ClosedProjectSettings: {},
-  OpenedSettings: { section: SettingsSection },
+  OpenedRecoveryModal: {},
+  ClosedRecoveryModal: {},
+  OpenedSettings: { section: Schema.optional(SettingsSection) },
   RefreshedBalance: {},
   SyncedBalanceClock: {},
   RefreshedIntrospect: {},
@@ -520,54 +538,26 @@ export const isChatRoute = (route: AppRoute): boolean =>
   route._tag === "Conversation" ||
   route._tag === "LegacyConversation"
 
-export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
-  isChatRoute(route) ||
-  route._tag === "Projects" ||
-  route._tag === "ProjectWorkspace" ||
-  route._tag === "Inbox" ||
-  route._tag === "Teams" ||
-  route._tag === "TeamDocs" ||
-  route._tag === "TeamDoc" ||
-  route._tag === "Environments" ||
+export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "Settings" ||
   route._tag === "SettingsKeybindings" ||
   route._tag === "SettingsAccounts" ||
   route._tag === "SettingsNotifications" ||
   route._tag === "SettingsVoice" ||
   route._tag === "SettingsUsage" ||
-  route._tag === "SettingsDiagnostics"
+  route._tag === "SettingsDiagnostics" ||
+  route._tag === "SettingsCatchAll"
 
-export const settingsSectionFromRoute = (route: AppRoute): SettingsSection | null =>
-  route._tag === "Settings"
-    ? "general"
-    : route._tag === "SettingsKeybindings"
-      ? "keybindings"
-      : route._tag === "SettingsAccounts"
-        ? "accounts"
-        : route._tag === "SettingsNotifications"
-          ? "notifications"
-          : route._tag === "SettingsVoice"
-            ? "voice"
-            : route._tag === "SettingsUsage"
-              ? "usage"
-              : route._tag === "SettingsDiagnostics"
-                ? "diagnostics"
-                : null
-
-export const routeForSettingsSection = (section: SettingsSection): AppRoute =>
-  section === "keybindings"
-    ? AppRoute.SettingsKeybindings()
-    : section === "accounts"
-      ? AppRoute.SettingsAccounts()
-      : section === "notifications"
-        ? AppRoute.SettingsNotifications()
-        : section === "voice"
-          ? AppRoute.SettingsVoice()
-          : section === "usage"
-            ? AppRoute.SettingsUsage()
-            : section === "diagnostics"
-              ? AppRoute.SettingsDiagnostics()
-              : AppRoute.Settings()
+export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
+  isChatRoute(route) ||
+  isSettingsRoute(route) ||
+  route._tag === "Projects" ||
+  route._tag === "ProjectWorkspace" ||
+  route._tag === "Inbox" ||
+  route._tag === "Teams" ||
+  route._tag === "TeamDocs" ||
+  route._tag === "TeamDoc" ||
+  route._tag === "Environments"
 
 export const isUiShowcaseRoute = (route: AppRoute): boolean =>
   route._tag === "Ui" ||
@@ -737,6 +727,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     announcerPolite: "",
     announcerAssertive: "",
     keybindingOverrides: [],
+    recoveryModalOpen: false,
     focusedLandmark: null,
     mruThreadIds: initialSessionId && initialSessionId !== "demo" ? [initialSessionId] : []
   }
@@ -752,7 +743,9 @@ export const AppSpec = Html.component({
       query: SessionStream,
       dropPrevious: true,
       args: ({ model }) =>
-        isChatRoute(model.route) ? { sessionId: model.sessionId } : undefined,
+        isChatRoute(model.route) || isSettingsRoute(model.route)
+          ? { sessionId: model.sessionId }
+          : undefined,
       onChange: (result) => {
         if (!AsyncResult.isSuccess(result)) return undefined
         const snap = result.value

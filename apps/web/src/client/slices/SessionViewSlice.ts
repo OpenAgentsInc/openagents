@@ -8,7 +8,6 @@ import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { type MenuActionItem, MoreMenu } from "@openagentsinc/ui/primitives"
 import { ShellHeader } from "@openagentsinc/ui/workbench"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
-import type { SettingsSection } from "../pages/SettingsPage.ts"
 import { copyTextToClipboard } from "../services/WebIdeBridge.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
 import { triggerMobileHaptic } from "../services/MobileBridge.ts"
@@ -649,8 +648,6 @@ export interface WorkspaceHeaderViewContext {
   /** The team whose docs are open, and the open doc, or null. */
   readonly teamDocs: { readonly teamId: string; readonly docId: string | null } | null
   readonly onEnvironmentsScreen: boolean
-  readonly onSettingsScreen: boolean
-  readonly settingsSection: SettingsSection | null
   readonly workspaceProject: ProjectRecord | null
   readonly headerProject: ProjectRecord | null
   readonly sessionTitle: string
@@ -685,9 +682,7 @@ const workspaceHeaderTitle = (ctx: WorkspaceHeaderViewContext): string =>
           : "Untitled"
         : ctx.onEnvironmentsScreen
           ? "Environments"
-          : ctx.onSettingsScreen
-            ? "Settings"
-            : ctx.isEmptyChat && ctx.headerProject !== null
+          : ctx.isEmptyChat && ctx.headerProject !== null
               ? ctx.headerProject.name
               : ctx.sessionTitle.length > 0
                 ? ctx.sessionTitle

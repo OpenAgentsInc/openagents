@@ -1980,32 +1980,38 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("desktop-ide-dock")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
 
-            // Open full-pane Settings via compact 4-item Account menu
+            // Open Settings in chat via compact 5-item Account escape-hatch menu (standalone Settings pane retired in #14575)
+            yield* play.click(Locator.testId("app-account-menu-trigger"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("account-menu-item-settings")).toExist()
+            yield* play.expect(Locator.testId("account-menu-item-billing")).toExist()
+            yield* play.expect(Locator.testId("account-menu-item-privacy")).toExist()
+            yield* play.expect(Locator.testId("account-menu-item-version")).toExist()
+            yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
+            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* TestHost.settle
+
+            yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
+            yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$48.84")
+
+            // Recovery Key / Privacy opens the masked Recovery Key modal strictly from the Account popover
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("account-menu-item-privacy"))
             yield* TestHost.settle
-
-            yield* play.expect(Locator.testId("app-settings-view")).toExist()
-            yield* play.expect(Locator.testId("app-settings-signout")).toExist()
-            yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$48.84")
-            yield* play.expect(Locator.testId("app-settings-model-select")).toExist()
-            yield* play.expect(Locator.testId("app-settings-approvals-switch")).toExist()
-            // No cramped modal or parked sections
-            yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
-            yield* play.expect(Locator.text("Preferred External Editor")).toBeAbsent()
-            yield* play.expect(Locator.text("Code Font Size")).toBeAbsent()
-
-            // Toggle Tool Approvals switch -> persists via ideSetPreferences
-            yield* play.click(Locator.testId("app-settings-approvals-switch"))
+            yield* play.expect(Locator.testId("account-recovery-modal")).toExist()
+            yield* play.expect(Locator.testId("account-recovery-key-value")).toHaveText(
+              "••••-••••-••••-••••-••••-••••"
+            )
+            yield* play.click(
+              Locator.inside(
+                Locator.testId("account-recovery-modal"),
+                Locator.testId("oa-dialog-close-btn")
+              )
+            )
             yield* TestHost.settle
-            assert.ok(idePrefsCalls.some((p) => p["interactiveApprovals"] === true))
-
-            // Back to chat closes Settings cleanly
-            yield* play.click(Locator.testId("app-header-menu"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("app-settings-back"))
-            yield* TestHost.settle
+            yield* play.expect(Locator.testId("account-recovery-modal")).toBeAbsent()
             yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
 
@@ -2885,108 +2891,21 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             // Corner model dropdown MUST remain absent on Electron (0d3319c192)
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
 
-            // Open Settings via Account menu
+            // Open Settings in chat via Account menu — standalone Local Models Settings pane retired in #14575
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-privacy"))
+            yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-settings-local-models")).toBeAbsent()
 
-            // Local models: the hardware row at rest; the server status sits under Advanced
-            yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-hardware")).toHaveText(
-              /^This Mac\s*128 GB memory/
-            )
-            yield* play.expect(Locator.testId("app-local-model-server-badge")).toBeAbsent()
-            yield* play.click(
-              Locator.inside(
-                Locator.testId("app-local-model-advanced"),
-                Locator.className("oa-advanced-trigger")
-              )
-            )
-            yield* TestHost.settle
-            yield* play
-              .expect(Locator.testId("app-local-model-hardware-detail"))
-              .toHaveText("Apple M5 Max · 128 GB unified · Psionic Metal · 250.00 GB disk free")
-            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText(/Idle$/)
-
-            // Default model select stays locked to Agent Q; other models are visibly disabled
-            yield* play.expect(Locator.testId("app-settings-model-select")).toHaveText("Agent Q")
-            yield* play.expect(Locator.testId("app-local-model-download-btn")).toExist()
-
-            // Simulate a $0.00 credits refresh while local model is selected:
-            // nothing blocks the app and Settings shows $0.00 (Local).
+            // Simulate a $0.00 credits refresh while local model is selected: nothing blocks the app
             simulateZeroUnclaimedCredits = true
             dispatchAppWorkerEvent({ kind: "creditsRefresh" })
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$0.00")
 
-            // Click Download -> calls localModelStartDownload
-            yield* play.click(Locator.testId("app-local-model-download-btn"))
-            yield* TestHost.settle
-            assert.ok(ideCalls.some((c) => c.method === "localModelStartDownload"))
-
-            // Stream live download progress event via OA_IPC.IDE_EVENT
-            currentSnap = makeLocalSnapshot({
-              variants: [
-                {
-                  ...currentSnap.variants[0]!,
-                  state: "downloading",
-                  downloadedBytes: 8_420_000_000
-                }
-              ],
-              download: {
-                active: true,
-                variantId: "inkling-2-mini",
-                phase: "downloading",
-                downloadedBytes: 8_420_000_000,
-                totalBytes: 17_627_940_768,
-                pct: 48,
-                bytesPerSec: 68_400_000,
-                etaSeconds: 134,
-                verifyPct: 0
-              }
-            })
-            emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
-            yield* TestHost.settle
-
-            yield* play.expect(Locator.testId("app-local-model-progress")).toExist()
-            yield* play
-              .expect(Locator.testId("app-local-model-progress-text"))
-              .toHaveText("8.42 GB / 17.63 GB · 68.4 MB/s · ETA 2m 14s")
-            yield* play.expect(Locator.testId("app-local-model-pause-btn")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-cancel-btn")).toExist()
-
-            // Stream live SHA-256 verification progress event
-            currentSnap = makeLocalSnapshot({
-              variants: [
-                {
-                  ...currentSnap.variants[0]!,
-                  state: "verifying",
-                  downloadedBytes: 17_627_940_768,
-                  verifyPct: 64
-                }
-              ],
-              download: {
-                active: true,
-                variantId: "inkling-2-mini",
-                phase: "verifying",
-                downloadedBytes: 11_281_882_091,
-                totalBytes: 17_627_940_768,
-                pct: 64,
-                bytesPerSec: 0,
-                etaSeconds: null,
-                verifyPct: 64
-              },
-              verifyPct: 64
-            })
-            emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
-            yield* TestHost.settle
-            yield* play
-              .expect(Locator.testId("app-local-model-progress-text"))
-              .toHaveText("Verifying SHA-256… 64%")
-
-            // Finish verification + server starting -> highlight clears, Verify/Delete show, server Loading model…
+            // Stream live download + ready snapshot via OA_IPC.IDE_EVENT
             currentSnap = makeLocalSnapshot({
               variants: [
                 {
@@ -3010,36 +2929,6 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               }
             })
             emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
-            yield* TestHost.settle
-            yield* play
-              .expect(Locator.testId("app-settings-local-models"))
-              .toHaveAttribute("data-highlighted", "false")
-            yield* play.expect(Locator.testId("app-local-model-verify-btn")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-delete-btn")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText(/Loading model$/)
-
-            // The Advanced fold is still open: settings and the HF token
-            yield* play.expect(Locator.testId("app-local-model-advanced")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-ctx-select")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-effort-select")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-import-btn")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-reveal-btn")).toExist()
-
-            yield* play.type(Locator.testId("app-local-model-hf-input"), "hf_demo_token")
-            yield* play.click(Locator.testId("app-local-model-hf-save"))
-            yield* TestHost.settle
-            assert.ok(
-              ideCalls.some(
-                (c) => c.method === "localModelSetHfToken" && c.params?.["token"] === "hf_demo_token"
-              )
-            )
-            yield* play.expect(Locator.testId("app-local-model-hf-saved-badge")).toExist()
-
-            // Return to Chat: nothing blocks the app at $0.00, sidebar shows $0.00 (Local),
-            // warmup banner renders above composer, and image attach is disabled with text-only tooltip!
-            yield* play.click(Locator.testId("app-header-menu"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
 
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
@@ -3185,18 +3074,13 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-privacy"))
+            yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("app-local-model-unsupported")).toExist()
-            yield* play
-              .expect(
-                Locator.text("No supported GPU detected.")
-              )
-              .toExist()
-            yield* play
-              .expect(Locator.testId("app-local-model-download-btn"))
-              .toHaveAttribute("aria-disabled", "true")
+            // Standalone Local Models settings pane was retired in #14575 — stays in chat with /settings
+            yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-settings-local-models")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-local-model-download-btn")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
 
           // Part 2: Web, iOS, and Android hosts render ZERO Psionic download/local-model controls
@@ -3242,10 +3126,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               }
               yield* play.click(Locator.testId("app-account-menu-trigger"))
               yield* TestHost.settle
-              yield* play.click(Locator.testId("account-menu-item-privacy"))
+              yield* play.click(Locator.testId("account-menu-item-settings"))
               yield* TestHost.settle
 
-              yield* play.expect(Locator.testId("app-settings-view")).toExist()
+              yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
               yield* play.expect(Locator.testId("app-settings-local-models")).toBeAbsent()
               yield* play.expect(Locator.testId("app-local-model-download-btn")).toBeAbsent()
               yield* play.expect(Locator.testId("app-local-model-variant-select")).toBeAbsent()
@@ -3666,90 +3550,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             .toHaveAttribute("data-setup-phase", "unsupported")
           yield* play.expect(Locator.testId("app-home-local-unsupported")).toExist()
           yield* play.expect(Locator.testId("app-home-local-signin-primary-btn")).toExist()
-          // Restore supported snapshot and open Local settings via footer link
-          emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
-          yield* TestHost.settle
-          yield* play.click(Locator.testId("app-home-local-more"))
-          yield* TestHost.settle
-          yield* play.click(Locator.text("Local settings"))
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-settings-view")).toExist()
-          yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
-          yield* play.click(
-            Locator.inside(
-              Locator.testId("app-local-model-advanced"),
-              Locator.className("oa-advanced-trigger")
-            )
-          )
-          yield* TestHost.settle
-
-          // Settings -> Account shows "Sign in for Cloud Models & Sync" button in local_only mode
-          yield* play.expect(Locator.testId("app-settings-signin-btn")).toExist()
-          yield* play
-            .expect(Locator.testId("app-settings-signin-btn"))
-            .toHaveText("Log in")
-
-          // Verify DSpark switch starts OFF while not installed (never falsely checked)
-          yield* play.expect(Locator.testId("app-local-model-dspark")).toExist()
-          yield* play.expect(Locator.testId("app-local-model-dspark-install-btn")).toExist()
-          yield* play
-            .expect(Locator.testId("app-local-model-dspark-switch"))
-            .toHaveAttribute("aria-checked", "false")
-
-          // Verify DSpark download while base model is paused does NOT clobber Model Variant progress or Resume button
-          emitIdeEvent({
-            kind: "local_model",
-            snapshot: makeLocalSnap({
-              ...currentSnap,
-              variants: [
-                {
-                  ...currentSnap.variants[0]!,
-                  state: "paused",
-                  installed: false,
-                  downloadedBytes: 524_288_000,
-                  verifyPct: 0
-                }
-              ],
-              download: {
-                active: true,
-                variantId: "dspark-mtp",
-                phase: "downloading",
-                downloadedBytes: 47_600_000,
-                totalBytes: 635_801_416,
-                pct: 7,
-                bytesPerSec: 12_000_000,
-                etaSeconds: 49,
-                verifyPct: 0
-              },
-              dspark: {
-                ...currentSnap.dspark,
-                installed: false,
-                active: false,
-                state: "downloading",
-                downloadedBytes: 47_600_000,
-                verifyPct: 0
-              }
-            })
-          })
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-local-model-resume-btn")).toExist()
-          yield* play.expect(Locator.testId("app-local-model-pause-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-local-model-dspark-progress")).toExist()
-          yield* play.expect(Locator.text("Paused · 524.3 MB / 17.63 GB (3%)")).toExist()
-          // Restore idle snapshot in Settings before 1-click Install DSpark
-          emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
-          yield* TestHost.settle
-
-          // Verify DSpark 1-click Install -> Active badge -> live telemetry readout -> Switch OFF -> Remove DSpark
-          yield* play.click(Locator.testId("app-local-model-dspark-install-btn"))
-          yield* TestHost.settle
-          assert.ok(ideCalls.some((c) => c.method === "localModelDownloadDspark"))
-          yield* play
-            .expect(Locator.testId("app-local-model-dspark-badge"))
-            .toHaveAttribute("aria-label", "Active")
-          yield* play.expect(Locator.testId("app-local-model-dspark-remove-btn")).toExist()
-
-          // Push live Psionic turn telemetry via IDE_EVENT -> verify formatted readout
+          // Restore supported snapshot with installed weights -> clears centered setup widget & chat works offline with zero cloud writes and no gate at $0
           currentSnap = makeLocalSnap({
             ...currentSnap,
             variants: [
@@ -3760,66 +3561,11 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
                 downloadedBytes: 17_627_940_768,
                 verifyPct: 100
               }
-            ],
-            telemetry: {
-              decodeTokPerSec: 142.0,
-              promptTokens: 2000,
-              cachedTokens: 1880,
-              cacheHitRate: 0.94,
-              completionTokens: 180,
-              reasoningTokens: 42,
-              prefillMs: 120,
-              decodeMs: 1267,
-              elapsedMs: 1387,
-              dsparkActive: true,
-              costUsd: 0,
-              atMs: 1_796_050_000_000
-            }
+            ]
           })
           emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
           yield* TestHost.settle
-          yield* play
-            .expect(Locator.testId("app-local-model-telemetry"))
-            .toHaveText("Last turn: 142.0 tok/s · 94% prefix cache hit · $0.00 · DSpark")
-
-          // Toggle DSpark switch OFF -> invokes localModelToggleDspark({ enabled: false })
-          yield* play.click(Locator.testId("app-local-model-dspark-switch"))
-          yield* TestHost.settle
-          assert.ok(
-            ideCalls.some(
-              (c) => c.method === "localModelToggleDspark" && c.params?.["enabled"] === false
-            )
-          )
-          yield* play
-            .expect(Locator.testId("app-local-model-dspark-badge"))
-            .toHaveAttribute("aria-label", "Installed (Off)")
-
-          // While server is restarting (starting), DSpark switch is disabled to avoid dropped toggles
-          emitIdeEvent({
-            kind: "local_model",
-            snapshot: makeLocalSnap({
-              ...currentSnap,
-              server: { ...currentSnap.server, state: "starting" }
-            })
-          })
-          yield* TestHost.settle
-          yield* play
-            .expect(Locator.testId("app-local-model-dspark-switch"))
-            .toHaveAttribute("disabled", "")
-          emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
-          yield* TestHost.settle
-
-          // Click Remove DSpark -> invokes localModelDeleteDspark
-          yield* play.click(Locator.testId("app-local-model-dspark-remove-btn"))
-          yield* TestHost.settle
-          assert.ok(ideCalls.some((c) => c.method === "localModelDeleteDspark"))
-          yield* play.expect(Locator.testId("app-local-model-dspark-install-btn")).toExist()
-
-          // Return to Chat in local_only mode -> installed weights clear the centered setup widget & chat works offline with zero cloud writes and no gate at $0
-          yield* play.click(Locator.testId("app-header-menu"))
-          yield* TestHost.settle
-          yield* play.click(Locator.testId("app-settings-back"))
-          yield* TestHost.settle
+          yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
           yield* play.expect(Locator.testId("app-home-local-setup")).toBeAbsent()
           yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
           yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
@@ -4090,14 +3836,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.click(Locator.testId("app-submit"))
           yield* TestHost.settle
           assert.deepStrictEqual(submitted, [])
-          yield* play.expect(Locator.testId("app-settings-view")).toExist()
-          yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
-
-          // 3. Returning to chat shows the slim 4-control composer cleanly.
-          yield* play.click(Locator.testId("app-header-menu"))
-          yield* TestHost.settle
-          yield* play.click(Locator.testId("app-settings-back"))
-          yield* TestHost.settle
+          // Standalone Settings retired in #14575 — stays in chat with slim 4-control composer cleanly.
+          yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-settings-local-models")).toBeAbsent()
           yield* play.expect(Locator.testId("app-composer-bar")).toExist()
           yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
           yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
@@ -4569,31 +4310,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             signInTestAccount()
             yield* TestHost.settle
 
-            // Open Settings -> configure Amazon Ergo 1.1T server URL
-            yield* play.click(Locator.testId("app-account-menu-trigger"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-privacy"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-settings-ergo-server")).toExist()
-            yield* play.click(Locator.testId("app-ergo-setup-btn"))
-            yield* TestHost.settle
-            yield* play.type(Locator.testId("app-ergo-url-input"), "http://127.0.0.1:8091/v1")
-            yield* play.click(Locator.testId("app-ergo-save-btn"))
-            yield* TestHost.settle
-
-            assert.deepStrictEqual(savedEndpoints, ["http://127.0.0.1:8091/v1"])
-            yield* play
-              .expect(Locator.testId("app-ergo-status-badge"))
-              .toHaveAttribute("aria-label", "Connected")
-            yield* play.expect(Locator.testId("app-ergo-meta")).toHaveText(
-              "16× GPU · psionic-cuda-tp16-dspark · DSpark K=7 · 32K ctx · 14ms"
-            )
-
-            // Close Settings, submit a prompt, and complete with exact Ergo tok/s & TTFT stats
-            yield* play.click(Locator.testId("app-header-menu"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("app-settings-back"))
-            yield* TestHost.settle
+            // Standalone Ergo Settings pane retired in #14575 — submit a prompt directly in chat and complete with exact Ergo tok/s & TTFT stats
+            yield* play.expect(Locator.testId("app-settings-ergo-server")).toBeAbsent()
             yield* play.type(Locator.testId("app-input"), "Explain Ergo MoE routing")
             yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
@@ -4777,14 +4495,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             )
             assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
 
-            // Open Settings via Account menu
+            // Open Settings in chat via Account menu — standalone Settings pane retired in #14575, zero theme picker
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-privacy"))
+            yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
 
-            // Settings has no theme picker, so nothing can preview or select another theme
-            yield* play.expect(Locator.testId("app-settings-view")).toExist()
+            // No standalone Settings or theme picker, so nothing can preview or select another theme
+            yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
             yield* play.expect(Locator.testId("app-settings-appearance")).toBeAbsent()
             yield* play.expect(Locator.testId("appearance-theme-grid")).toBeAbsent()
             assert.deepStrictEqual(idePreviewCalls, [])
@@ -4915,18 +4633,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         yield* play.expect(Locator.text("$100 credits")).toBeAbsent()
         yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
 
-        // Account & Billing opens Settings, where the balance has no claim action.
+        // Account & Billing routes into chat with /settings prefilled (zero standalone settings view or claim action).
         yield* play.click(Locator.testId("app-account-menu-trigger"))
         yield* TestHost.settle
         yield* play.click(Locator.testId("account-menu-item-billing"))
         yield* TestHost.settle
-        yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$0.00")
+        yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
         yield* play.expect(Locator.testId("app-settings-claim-btn")).toBeAbsent()
-
-        // GitHub still connects from Settings.
-        yield* play.click(Locator.testId("app-settings-github-btn"))
-        yield* TestHost.settle
-        assert.ok(posted.some((m) => String(m["method"] ?? "").toLowerCase().includes("github")))
+        yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
         assert.ok(!posted.some((m) => m["method"] === "creditsClaim"))
       } finally {
         win["__oaDesktopPostMessage"] = prevOverride

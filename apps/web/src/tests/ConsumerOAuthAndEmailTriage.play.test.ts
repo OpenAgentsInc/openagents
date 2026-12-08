@@ -1411,45 +1411,11 @@ describe("ADE-3 Minimal Monochrome UI: DraftApprovalCard & /settings/accounts Ro
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // Zero extra settings tabs! Strictly the exact same 7 sections.
-          for (const section of [
-            "general",
-            "keybindings",
-            "accounts",
-            "notifications",
-            "voice",
-            "usage",
-            "diagnostics"
-          ]) {
-            yield* play.expect(Locator.testId(`settings-nav-${section}`)).toExist()
-          }
-          yield* play.expect(Locator.testId("settings-nav-apps")).toBeAbsent()
-          yield* play.expect(Locator.testId("settings-nav-connectors")).toBeAbsent()
-          yield* play.expect(Locator.testId("settings-nav-email")).toBeAbsent()
-
-          // Zero OAuth JSON forms or raw inputs inside ConnectedConsumerAppsSection
-          const section = Locator.testId("connected-consumer-apps-section")
-          yield* play.expect(section).toExist()
-          yield* play.expect(Locator.inside(section, Locator.tag("input"))).toBeAbsent()
-          yield* play.expect(Locator.inside(section, Locator.tag("textarea"))).toBeAbsent()
-
-          // Renders single-line monochrome rows for Google Workspace, Slack, and Notion
-          yield* play.expect(Locator.testId("consumer-app-row-google_workspace")).toExist()
-          yield* play
-            .expect(Locator.text("Google Workspace (Gmail · Calendar · Drive)"))
-            .toExist()
-          yield* play.expect(Locator.testId("consumer-app-row-slack")).toExist()
-          yield* play.expect(Locator.testId("consumer-app-row-notion")).toExist()
-
-          // Click "Disconnect" on Google Workspace -> removes row cleanly and shows notice
-          yield* play.click(Locator.testId("consumer-app-disconnect-btn-google_workspace"))
-          yield* TestClock.adjust("50 millis")
-
-          expect(disconnectedProviders).toEqual(["google_workspace"])
-          yield* play.expect(Locator.testId("connected-consumer-apps-notice")).toExist()
-          yield* play.expect(Locator.testId("consumer-app-row-google_workspace")).toBeAbsent()
-          yield* play.expect(Locator.testId("consumer-app-row-slack")).toExist()
-          yield* play.expect(Locator.testId("consumer-app-row-notion")).toExist()
+          // Legacy /settings/accounts redirects smoothly into chat (standalone settings retired in #14575)
+          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("not-found")).toBeAbsent()
+          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+          expect(disconnectedProviders).toEqual([])
         }).pipe(Effect.provide(testLayer))
       })
   )

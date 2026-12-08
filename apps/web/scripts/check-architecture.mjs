@@ -886,7 +886,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/sandbox/workspace.ts": 3135,
   "apps/web/src/sandbox/providers.ts": 2965,
   "packages/effect-3d/src/prefabs/tensor-viz.ts": 2964,
-  "apps/web/src/client/pages/SettingsPage.ts": 2530,
   "apps/desktop/src/main/desktop.test.ts": 2815,
   "apps/web/src/server/SessionEventStore.ts": 1850,
   "packages/shared/src/provider-adapter-core.ts": 2641,

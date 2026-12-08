@@ -111,29 +111,35 @@ export const PrefillComposerCommand = Command.make(
   },
   ({ text, append }) =>
     Effect.sync(() => {
-      const handled = dispatchComposerPrefill(text, Boolean(append))
-      if (typeof document !== "undefined") {
-        const applyNow = () => {
-          const el = document.querySelector<HTMLTextAreaElement>(
-            "[data-testid=\"composer-input\"], [data-testid=\"coordinator-composer-input\"]"
-          )
-          if (!el) return
-          el.focus()
-          if (!handled) {
-            const nextValue =
-              append && el.value.trim().length > 0
-                ? `${el.value.replace(/\s+$/, "")} ${text.trim()}`
-                : text
-            el.value = nextValue
-            el.dispatchEvent(new Event("input", { bubbles: true }))
-            el.setSelectionRange(nextValue.length, nextValue.length)
-          } else {
-            el.setSelectionRange(el.value.length, el.value.length)
-          }
+      const applyNow = (isRetry: boolean) => {
+        // When !append, re-dispatch on the next tick/frame as well so a newly-mounted
+        // Composer (e.g. after switching sessionId during a /settings -> /chat/:id redirect)
+        // receives the prefill even if the outgoing Composer consumed the synchronous call.
+        const handled =
+          !isRetry || !append ? dispatchComposerPrefill(text, Boolean(append)) : false
+        if (typeof document === "undefined") return
+        const el = document.querySelector<HTMLTextAreaElement>(
+          "[data-testid=\"composer-input\"], [data-testid=\"coordinator-composer-input\"]"
+        )
+        if (!el) return
+        el.focus()
+        if (!handled) {
+          const nextValue =
+            append && el.value.trim().length > 0
+              ? `${el.value.replace(/\s+$/, "")} ${text.trim()}`
+              : text
+          el.value = nextValue
+          el.dispatchEvent(new Event("input", { bubbles: true }))
+          el.setSelectionRange(nextValue.length, nextValue.length)
+        } else {
+          el.setSelectionRange(el.value.length, el.value.length)
         }
-        applyNow()
+      }
+      applyNow(false)
+      if (typeof document !== "undefined") {
+        queueMicrotask(() => applyNow(true))
         if (typeof requestAnimationFrame === "function") {
-          requestAnimationFrame(applyNow)
+          requestAnimationFrame(() => applyNow(true))
         }
       }
       return Component.noop

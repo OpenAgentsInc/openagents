@@ -715,39 +715,6 @@
   background-color: var(--oa-sidebar-bg);
 }
 
-[data-slot="sidebar-footer-row"] {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
-  min-width: 0;
-  padding: 5px 8px;
-  border-radius: var(--oa-radius-control);
-  border: 0;
-  background: transparent;
-  color: var(--oa-sb-text-primary);
-  text-decoration: none;
-  text-align: left;
-  cursor: pointer;
-  outline: none;
-  transition: background-color 100ms ease;
-}
-
-@media (any-hover: hover) {
-  [data-slot="sidebar-footer-row"][data-interactive="true"]:hover {
-    background-color: var(--oa-tint-secondary);
-  }
-}
-
-[data-slot="sidebar-footer-row"][aria-expanded="true"] {
-  background-color: var(--oa-tint-secondary);
-}
-
-[data-slot="sidebar-footer-row"]:focus-visible {
-  outline: 1px solid var(--color-ring);
-}
-
 /* ---- Condensed Usage Strip pinned above account row ---- */
 .oa-usage-strip {
   display: flex;

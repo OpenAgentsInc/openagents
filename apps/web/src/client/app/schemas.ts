@@ -1391,6 +1391,7 @@ export const AppModel = Schema.Struct({
   recentCollapsed: Schema.Boolean,
   olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,
+  recoveryModalOpen: Schema.Boolean,
   activeView: AppWorkspaceView,
   tp: AppTeamsProjectsState,
   docs: AppDocsState,

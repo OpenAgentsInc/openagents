@@ -29,9 +29,7 @@ import {
 } from "@openagentsinc/ui/showcase"
 import { LibraryShell } from "@openagentsinc/ui/library"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
-import {
-  getAccountInitials
-} from "@openagentsinc/ui/workbench"
+import { AccountRecoveryModal } from "../components/AccountRecoveryModal.ts"
 import { AttentionInboxPage } from "../pages/AttentionInboxPage.ts"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
 import { EnvironmentsPage } from "../pages/EnvironmentsPage.ts"
@@ -40,9 +38,9 @@ import { LoginPage } from "../pages/LoginPage.ts"
 import { ProjectsPage } from "../pages/ProjectsPage.ts"
 import { ProjectWorkspacePage } from "../pages/ProjectWorkspacePage.ts"
 import { renderPublicRouteIfMatched } from "../app/views/publicRouteViews.ts"
-import { SettingsPage, type SettingsSection } from "../pages/SettingsPage.ts"
 import { TeamDocsPage } from "../pages/TeamDocsPage.ts"
 import { TeamsPage } from "../pages/TeamsPage.ts"
+import { PrefillComposerCommand } from "../commands/SessionCommands.ts"
 import type {
   AccountBalanceSummary,
   AuthStatusResult,
@@ -62,7 +60,7 @@ import {
   isLibraryRoute,
   isUiShowcaseRoute,
   libraryPropsFromRoute,
-  routeForSettingsSection
+  mintFreshSessionId
 } from "./AppTypes.ts"
 
 export const webUpdateWatcherSubscription = Subscription.make(
@@ -109,16 +107,27 @@ export const RedirectToLogin = Html.component({
 })
 
 export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
-  OpenedSettings: ($, { section }) =>
-    $.evolve({
+  OpenedSettings: ($) => {
+    const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+    const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
+    const target = AppRoute.Conversation({ params: { id: nextSessionId } })
+    return $.evolve({
+      sessionId: nextSessionId,
+      ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
       invalidations: invalidateQueryDomains($.model.invalidations, ["balance"]),
+      activeExternalSession: null,
       ...($.model.isMobile ? { sidebarOpen: false } : {})
     }).run(
-      Command.map(
-        Router.push(AppRoute, routeForSettingsSection(section)),
-        () => Component.noop
-      )
-    ),
+      Command.map(Router.push(AppRoute, target), () => Component.noop),
+      PrefillComposerCommand.make({ text: "/settings" })
+    )
+  },
+  OpenedRecoveryModal: ($) =>
+    $.evolve({
+      recoveryModalOpen: true,
+      ...($.model.isMobile ? { sidebarOpen: false } : {})
+    }),
+  ClosedRecoveryModal: ($) => $.evolve({ recoveryModalOpen: false }),
   RefreshedBalance: ($) =>
     $.evolve({
       invalidations: invalidateQueryDomains($.model.invalidations, ["balance"]),
@@ -418,8 +427,6 @@ export interface DomainWorkspaceScreenContext {
   readonly onInboxScreen: boolean
   readonly onProjectWorkspaceScreen: boolean
   readonly onEnvironmentsScreen: boolean
-  readonly onSettingsScreen: boolean
-  readonly settingsSection: SettingsSection | null
   readonly workspaceProjectId: string | null
   readonly effectiveTeamId: string | null
   readonly activeTeam: TeamSummary | null
@@ -619,65 +626,6 @@ export const renderDomainWorkspaceScreen = (
     })
   }
 
-  if (ctx.onSettingsScreen && ctx.settingsSection !== null) {
-    return SettingsPage(h, {
-      key: "settings-page",
-      props: {
-        section: ctx.settingsSection,
-        executionMode: model.executionMode,
-        sessionId: model.sessionId,
-        userLabel: ctx.authStatus?.label ?? "",
-        userEmail: ctx.authStatus?.email ?? null,
-        initials: getAccountInitials(
-          ctx.authStatus?.label || ctx.authStatus?.email || "Account"
-        ),
-        signedIn: ctx.authSignedIn,
-        workosEnabled: ctx.authStatus?.workosEnabled ?? false,
-        githubConnected: ctx.authStatus?.githubConnected ?? false,
-        githubNeedsReauth: ctx.authStatus?.githubNeedsReauth ?? false,
-        githubLogin: ctx.authStatus?.githubLogin ?? null,
-        githubScopes: ctx.authStatus?.githubScopes ?? [],
-        balance: ctx.accountBalance,
-        usageSummary: ctx.usageSummary,
-        activeTeamName: ctx.activeTeam?.name ?? null,
-        activeTeamId: ctx.effectiveTeamId ?? ctx.activeTeam?.id ?? null,
-        nowMs: model.nowMs,
-        sessionContextPct: ctx.sessionContextPct,
-        voiceAutoSpeak: model.voiceAutoSpeak,
-        voiceSpeechRate: model.voiceSpeechRate,
-        voiceVadSilenceMs: model.voiceVadSilenceMs,
-        voiceMicrophoneDeviceId: model.voiceMicrophoneDeviceId,
-        voiceSilenceFiltering: model.voiceSilenceFiltering,
-        voiceRemoveFillerWords: model.voiceRemoveFillerWords,
-        voiceCustomDictionary: [...model.voiceCustomDictionary],
-        advancedProjectView: model.advancedProjectView,
-        keybindingOverrides: [...model.keybindingOverrides],
-        sidebarOpen: model.sidebarOpen && !model.isMobile,
-        isDesktop: ctx.isDesktop,
-        authChecked: ctx.authChecked
-      },
-      onEmit: {
-        SelectedSection: ({ section }) => AppMessage.OpenedSettings({ section }),
-        SelectedMode: ({ mode }) => AppMessage.SelectedMode({ mode }),
-        ChangedAdvancedProjectView: ({ enabled }) =>
-          AppMessage.ChangedAdvancedProjectView({ enabled }),
-        UpdatedKeybindingOverride: ({ command, key }) =>
-          AppMessage.UpdatedKeybindingOverride({ command, key }),
-        ResetKeybindingCommand: ({ command }) =>
-          AppMessage.ResetKeybindingCommand({ command }),
-        ResetAllKeybindings: () => AppMessage.ResetAllKeybindings(),
-        ChangedVoiceSettings: (patch) => AppMessage.UpdatedVoiceSettings(patch),
-        RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
-        RequestedOpenTeams: () => AppMessage.OpenedTeams(),
-        ChangedAuth: () => AppMessage.RefreshedAuth(),
-        RequestedRefreshBalance: () => AppMessage.RefreshedBalance(),
-        RequestedSignIn: () => AppMessage.RequestedDesktopSignIn(),
-        RequestedSignOut: () => AppMessage.RequestedSignOut(),
-        RequestedConnectRuntime: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt })
-      }
-    })
-  }
-
   return null
 }
 
@@ -688,9 +636,27 @@ export const renderWorkspaceOverlays = (
     readonly onChatScreen: boolean
     readonly running: boolean
     readonly snapshot: SessionSnapshot | null
+    readonly accountId: string | null
+    readonly signedIn: boolean
+    readonly isDesktop: boolean
   }
 ) => {
   return [
+    model.recoveryModalOpen
+      ? AccountRecoveryModal(h, {
+          key: "account-recovery-modal",
+          props: {
+            open: true,
+            accountId: opts.accountId,
+            signedIn: opts.signedIn,
+            isDesktop: opts.isDesktop
+          },
+          onEmit: {
+            RequestedClose: () => AppMessage.ClosedRecoveryModal()
+          }
+        })
+      : null,
+
     UndoToast(h, {
       key: "thread-undo-toast",
       props: {

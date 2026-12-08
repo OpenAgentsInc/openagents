@@ -49,6 +49,7 @@ export const AppRoute = Route.union({
   SettingsUsage: Route.make("/settings/usage"),
   SettingsKeybindings: Route.make("/settings/keybindings"),
   SettingsDiagnostics: Route.make("/settings/diagnostics"),
+  SettingsCatchAll: Route.make("/settings/*"),
   Ui: Route.make("/ui"),
   UiSidebar: Route.make("/ui/sidebar"),
   UiComposer: Route.make("/ui/composer"),

@@ -461,13 +461,6 @@
   .oa-settings-note[data-tone="alert"] {
     color: var(--_sem-alert);
   }
-  .oa-settings-value {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-    font-variant-numeric: tabular-nums;
-  }
   .oa-settings-advanced {
     display: flex;
     flex-direction: column;
@@ -475,12 +468,10 @@
   }
   /* One right edge: a text action's label and a menu's dots end where a
      switch ends, not one padding short of it. */
-  .oa-settings-section .oa-row-control > .oa-btn[data-variant="ghost"]:last-child,
-  .oa-settings-section .oa-row-control > .oa-settings-value > .oa-btn[data-variant="ghost"]:last-child {
+  .oa-settings-section .oa-row-control > .oa-btn[data-variant="ghost"]:last-child {
     margin-right: calc(var(--button-gutter, 8px) * -1);
   }
-  .oa-settings-section .oa-row-control > .inline-block:last-child:has(> .oa-btn[data-uniform]),
-  .oa-settings-section .oa-row-control > .oa-settings-value > .inline-block:last-child:has(> .oa-btn[data-uniform]) {
+  .oa-settings-section .oa-row-control > .inline-block:last-child:has(> .oa-btn[data-uniform]) {
     margin-right: -5px;
   }
   /* The fold a row opens sits under the row, in line with its label. */
@@ -496,67 +487,6 @@
   .oa-row-list + * > .oa-settings-foldrow {
     border-top: 1px solid var(--_hairline-subtle);
   }
-
-  /* --- Settings toolbar and keybindings (set-keys-voice, issue 14432) --- */
-  /* A search field and its filters above a settings list. */
-  .oa-settings-toolbar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    padding: 0 8px 8px;
-  }
-  .oa-settings-toolbar-grow {
-    flex: 1 1 120px;
-    min-width: 0;
-  }
-  .oa-keybindings {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  .oa-keybinding-record {
-    width: 128px;
-  }
-  /* A level meter that shows only while a microphone test records. */
-  .oa-voice-meter {
-    width: 64px;
-    height: 4px;
-    overflow: hidden;
-    border-radius: var(--_radius-full);
-    background: var(--_surface-3);
-  }
-  .oa-voice-meter > span {
-    display: block;
-    height: 100%;
-    background: var(--_ink-body);
-  }
-  /* Dictionary words, each with its own remove button. */
-  .oa-voice-terms {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
-    padding: 0 8px;
-  }
-  .oa-row-control .oa-voice-terms {
-    padding: 0;
-  }
-  .oa-voice-term {
-    display: inline-flex;
-    align-items: center;
-    gap: 2px;
-    padding-left: 8px;
-    border: 1px solid var(--_hairline);
-    border-radius: var(--_radius-control);
-    color: var(--_ink-primary);
-  }
-  /* A pair of values that read as one, such as a time range. */
-  .oa-settings-value[data-tight] {
-    gap: 0;
-  }
-  /* --- end set-keys-voice --- */
 
   /* The settings shell: one section list, two layouts. Only this container
      scrolls. The page never does. */
@@ -602,18 +532,6 @@
     max-width: 640px;
     min-width: 0;
     padding-bottom: 48px;
-  }
-  .oa-settings-filters {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 8px 16px;
-  }
-  .oa-settings-filter-group {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px;
   }
   .oa-settings-shell-section {
     display: flex;

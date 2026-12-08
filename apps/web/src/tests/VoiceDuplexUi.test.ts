@@ -16,6 +16,7 @@ import { DesktopHostStateQuery } from "../client/queries/DesktopQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import {
   AccountBalancesQuery,
+  AuthStatusQuery,
   WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
 import {
@@ -437,12 +438,28 @@ describe("Voice & Bi-Directional Duplex UI + Bridge flows", () => {
       Effect.gen(function* () {
         const makeBalanceLayer = (promoNearestExpiryMs: number) =>
           Layer.mergeAll(
-            Router.memory({ routes: AppRoute, url: "/settings/usage" }),
+            Router.memory({ routes: AppRoute, url: "/chat" }),
             TestHost.layer(),
             WorkspaceQueriesSsr,
             SessionCommandsNoop,
             SessionStream.toLayer(() => Stream.succeed(sampleSnapshot)),
             DesktopHostStateQuery.toLayer(() => Effect.succeed(null)),
+            AuthStatusQuery.toLayer(() =>
+              Effect.succeed({
+                checked: true,
+                authenticated: true,
+                signedIn: true,
+                isAdmin: false,
+                authRequired: true,
+                workosEnabled: true,
+                label: "Voice User",
+                email: "voice@openagents.com",
+                githubConnected: true,
+                githubNeedsReauth: false,
+                githubLogin: "voice-user",
+                githubScopes: ["repo"]
+              })
+            ),
             AccountBalancesQuery.toLayer(() =>
               Stream.succeed({
                 balance: {
@@ -461,14 +478,14 @@ describe("Voice & Bi-Directional Duplex UI + Bridge flows", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$0.00")
+          yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$0.00")
         }).pipe(Effect.provide(makeBalanceLayer(Date.now() - 60_000)))
 
         // Unexpired promo (expiry > hydrated model.nowMs) evaluates to $15.00
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$15.00")
+          yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$15.00")
         }).pipe(Effect.provide(makeBalanceLayer(Date.now() + 86_400_000)))
       })
   )

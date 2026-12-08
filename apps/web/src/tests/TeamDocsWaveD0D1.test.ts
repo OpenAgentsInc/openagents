@@ -364,8 +364,6 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
             onTeamsScreen: false,
             teamDocs: { teamId: "team_1", docId: "doc_1" },
             onEnvironmentsScreen: false,
-            onSettingsScreen: false,
-            settingsSection: null,
             workspaceProject: null,
             headerProject: null,
             sessionTitle: "",

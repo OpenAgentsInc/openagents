@@ -195,7 +195,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           yield* play.expect(Locator.testId("header-usage-pill")).toBeAbsent()
         }).pipe(Effect.provide(layer))
 
-        // 2b. /settings/usage page breakdown shows USD credits and multi-provider quotas without Bitcoin/Lightning/sats
+        // 2b. /settings/usage redirects smoothly into chat with USD credits in sidebar footer and zero Bitcoin/Lightning/sats
         const settingsUsageLayer = Layer.mergeAll(
           Router.memory({ routes: AppRoute, url: "/settings/usage" }),
           TestHost.layer(),
@@ -203,17 +203,30 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           SessionCommandsNoop,
           SessionStream.toLayer(() => Stream.succeed(sampleSnapshot)),
           DesktopHostStateQuery.toLayer(() => Effect.succeed(null)),
+          AuthStatusQuery.toLayer(() =>
+            Effect.succeed({
+              checked: true,
+              authenticated: true,
+              signedIn: true,
+              isAdmin: false,
+              authRequired: true,
+              workosEnabled: true,
+              label: "Christopher David",
+              email: "chris@openagents.com",
+              githubConnected: true,
+              githubNeedsReauth: false,
+              githubLogin: "christopherdavid",
+              githubScopes: ["repo"]
+            })
+          ),
           UsageSummaryQuery.toLayer(() => Effect.succeed(sampleUsage))
         )
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
-          yield* play.expect(Locator.testId("settings-page")).toExist()
-          yield* play.expect(Locator.testId("account-credits-panel")).toExist()
-          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$25.00")
-          yield* play.expect(Locator.testId("account-usage-providers")).toExist()
-          yield* play.expect(Locator.text("Claude")).toExist()
-          yield* play.expect(Locator.text("Codex")).toExist()
+          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("not-found")).toBeAbsent()
+          yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$25.00")
 
           // Strict v1.0 USD-only invariant: zero Bitcoin / Lightning / sats strings anywhere in DOM
           const fullText = document.body?.textContent ?? ""
@@ -334,10 +347,9 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
           yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$100.00")
-          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$100.00")
         }).pipe(Effect.provide(multiGrantLayer))
 
-        // 5. Live AccountBalancesQuery ($48.84) must win over stale higher UsageSummaryQuery ($48.99) in both Sidebar and Settings
+        // 5. Live AccountBalancesQuery ($48.84) must win over stale higher UsageSummaryQuery ($48.99) in Sidebar
         const liveDeductedLayer = Layer.mergeAll(
           Router.memory({ routes: AppRoute, url: "/settings/usage" }),
           TestHost.layer(),
@@ -345,6 +357,22 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           SessionCommandsNoop,
           SessionStream.toLayer(() => Stream.succeed(sampleSnapshot)),
           DesktopHostStateQuery.toLayer(() => Effect.succeed(null)),
+          AuthStatusQuery.toLayer(() =>
+            Effect.succeed({
+              checked: true,
+              authenticated: true,
+              signedIn: true,
+              isAdmin: false,
+              authRequired: true,
+              workosEnabled: true,
+              label: "Christopher David",
+              email: "chris@openagents.com",
+              githubConnected: true,
+              githubNeedsReauth: false,
+              githubLogin: "christopherdavid",
+              githubScopes: ["repo"]
+            })
+          ),
           AccountBalancesQuery.toLayer(() =>
             Stream.succeed({
               balance: {
@@ -367,7 +395,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
-          yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$48.84")
+          yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$48.84")
         }).pipe(Effect.provide(liveDeductedLayer))
       })
   )

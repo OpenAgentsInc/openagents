@@ -63,10 +63,6 @@ import {
   CloudAccessState,
   DesktopHostsQuery
 } from "../queries/WorkspaceQueries.ts"
-import {
-  renderSwarmReadOnlyMonitor,
-  selectSwarmMonitorHosts
-} from "../app/views/swarmReadOnlyView.ts"
 import { APP_PERSONAL_TEAM_VALUE, type AppTeamItem } from "../app/teamsProjectsState.ts"
 import { count, graphFitWidth, mapPage, narrowViewport } from "../components/graphPage.ts"
 
@@ -152,9 +148,8 @@ interface MachineItemOptions<Msg> {
   readonly busy: boolean
   readonly onUse?: Msg | undefined
   readonly onManage?: Msg | undefined
-  readonly onSwarm?: Msg | undefined
   readonly onRevoke: Msg
-  readonly testIds: { readonly use: string; readonly manage?: string; readonly swarm: string; readonly revoke: string }
+  readonly testIds: { readonly use: string; readonly manage?: string; readonly revoke: string }
 }
 
 const machineItem = <Msg>(options: MachineItemOptions<Msg>): TopologyItem<Msg> => ({
@@ -178,9 +173,6 @@ const machineItem = <Msg>(options: MachineItemOptions<Msg>): TopologyItem<Msg> =
   menu: [
     ...(options.onManage !== undefined
       ? [{ value: "manage", label: "Manage", testId: options.testIds.manage ?? `${options.id}-manage`, onPick: options.onManage }]
-      : []),
-    ...(options.onSwarm !== undefined
-      ? [{ value: "swarm", label: "Swarm", testId: options.testIds.swarm, onPick: options.onSwarm }]
       : []),
     {
       value: "revoke",
@@ -573,14 +565,10 @@ export const renderAppEnvironmentsPane = <Msg>(
         busy,
         onUse: handlers.onSelectDesktopHost(host.id),
         onManage: handlers.onManageHost?.(host.id),
-        onSwarm: host.swarmSummary !== undefined && handlers.onOpenHostSwarm
-          ? handlers.onOpenHostSwarm(host.id)
-          : undefined,
         onRevoke: handlers.onRevokeHost(host.id),
         testIds: {
           use: `app-host-select-${host.id}`,
           manage: `app-host-manage-${host.id}`,
-          swarm: `app-host-swarm-${host.id}`,
           revoke: `app-host-revoke-${host.id}`
         }
       })
@@ -763,10 +751,7 @@ export const EnvironmentsPageModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
   savedNotice: Schema.NullOr(Schema.String),
   desktopRefresh: Schema.Number,
-  desktopConnectCommand: Schema.NullOr(Schema.String),
-  swarmOpen: Schema.Boolean,
-  selectedSwarmHostId: Schema.NullOr(Schema.String),
-  expandedSwarmIds: Schema.Array(Schema.String)
+  desktopConnectCommand: Schema.NullOr(Schema.String)
 })
 export type EnvironmentsPageModel = typeof EnvironmentsPageModel.Type
 
@@ -794,9 +779,6 @@ export const EnvironmentsPageMessage = UiSchema.TaggedEnum({
   ClickedRevokeDesktop: { hostId: Schema.String },
   SettledRevokeDesktop: { result: CommandAck },
   ClickedRefreshDesktops: {},
-  SelectedSwarmHost: { hostId: Schema.String },
-  ClosedSwarm: {},
-  ToggledSwarmRow: { torrentId: Schema.String },
   ClickedSignIn: {},
   ClickedRetryCloud: {}
 })
@@ -839,10 +821,7 @@ export const EnvironmentsPage = Html.component({
     error: null,
     savedNotice: null,
     desktopRefresh: 0,
-    desktopConnectCommand: null,
-    swarmOpen: false,
-    selectedSwarmHostId: null,
-    expandedSwarmIds: []
+    desktopConnectCommand: null
   }),
   update: {
     ChangedMap: ($, { map }) => $.evolve({ map }),
@@ -1085,20 +1064,6 @@ export const EnvironmentsPage = Html.component({
 
     DismissedConnectCommand: ($) => $.evolve({ desktopConnectCommand: null }),
 
-    SelectedSwarmHost: ($, { hostId }) =>
-      $.evolve({ selectedSwarmHostId: hostId, swarmOpen: true }),
-
-    ClosedSwarm: ($) => $.evolve({ swarmOpen: false }),
-
-    ToggledSwarmRow: ($, { torrentId }) => {
-      const exists = $.model.expandedSwarmIds.includes(torrentId)
-      return $.evolve({
-        expandedSwarmIds: exists
-          ? $.model.expandedSwarmIds.filter((id) => id !== torrentId)
-          : [...$.model.expandedSwarmIds, torrentId]
-      })
-    },
-
     ClickedSignIn: ($) => $.emit(EnvironmentsPageEmit.RequestedSignIn()),
 
     ClickedRetryCloud: ($) =>
@@ -1126,7 +1091,6 @@ export const EnvironmentsPage = Html.component({
       props.cloudState === "unauthenticated" ||
       desktopHostsFailure?.kind === "unauthenticated"
     const offline = !needsLogin && (props.cloudState === "offline" || desktopHostsFailure?.kind === "offline")
-    const swarmHosts = selectSwarmMonitorHosts(desktopData.hosts)
     const scopeName = (env: SandboxEnvironment): string | null => {
       if (teams.length === 0) return null
       const teamId = env.builtIn ? null : (effectiveEnvironmentTeamId(env, teams) ?? null)
@@ -1169,13 +1133,9 @@ export const EnvironmentsPage = Html.component({
               : [])
           ],
           busy: model.saving,
-          onSwarm: swarmHosts.some((swarmHost) => swarmHost.id === host.id)
-            ? EnvironmentsPageMessage.SelectedSwarmHost({ hostId: host.id })
-            : undefined,
           onRevoke: EnvironmentsPageMessage.ClickedRevokeDesktop({ hostId: host.id }),
           testIds: {
             use: `desktop-use-${host.id}`,
-            swarm: `desktop-swarm-${host.id}`,
             revoke: `desktop-revoke-${host.id}`
           }
         })
@@ -1335,22 +1295,6 @@ export const EnvironmentsPage = Html.component({
           command: model.desktopConnectCommand,
           onClose: EnvironmentsPageMessage.DismissedConnectCommand(),
           testId: "desktop-connect-command"
-        }),
-        Dialog(h, {
-          key: "environments-swarm",
-          open: model.swarmOpen && swarmHosts.length > 0,
-          onClose: EnvironmentsPageMessage.ClosedSwarm(),
-          title: "Swarm",
-          size: "lg",
-          testId: "connected-desktops-swarm-monitor",
-          children: renderSwarmReadOnlyMonitor(h, {
-            hosts: swarmHosts,
-            selectedHostId: model.selectedSwarmHostId,
-            expandedIds: model.expandedSwarmIds,
-            onSelectHost: (hostId) => EnvironmentsPageMessage.SelectedSwarmHost({ hostId }),
-            onToggleRow: (torrentId) => EnvironmentsPageMessage.ToggledSwarmRow({ torrentId }),
-            onRefresh: () => EnvironmentsPageMessage.ClickedRefreshDesktops()
-          })
         })
       ]
     })

@@ -36,7 +36,7 @@ import {
   readLocalAdvancedProjectView,
   readLocalAnnouncerLevel
 } from "@openagentsinc/shared/thread-hygiene.ts"
-import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
+import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { estimateSessionContextPct } from "@openagentsinc/shared/usage.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import {
@@ -62,7 +62,6 @@ import {
 } from "./commands/SessionCommands.ts"
 import { Sidebar } from "./components/Sidebar.ts"
 import { HOME_RELEASE_VERSION } from "./pages/HomePage.ts"
-import { formatUsdMicros, type SettingsSection } from "./pages/SettingsPage.ts"
 import { PickLocalFolderCommand } from "./queries/DesktopQueries.ts"
 import {
   classifyWorkspaceQueryFailure,
@@ -96,15 +95,14 @@ import {
   isBrowserHydrated,
   isChatRoute,
   isChatWorkspaceRoute,
+  isSettingsRoute,
   isTeamContextResolved,
   makeInitialAppModel,
   mintFreshSessionId,
   QueryInvalidations,
   resolveDesiredTeamId,
-  routeForSettingsSection,
   routeTeamIdOf,
-  sessionIdFromRoute,
-  settingsSectionFromRoute
+  sessionIdFromRoute
 } from "./slices/AppTypes.ts"
 import {
   FocusSidebarSearchCmd,
@@ -400,6 +398,22 @@ export const App = AppSpec.make({
     ...settingsAndOverlaysUpdateHandlers,
 
     ChangedRoute: ($, { route }) => {
+      if (isSettingsRoute(route)) {
+        const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+        const targetSessionId = minted ? mintFreshSessionId() : $.model.sessionId
+        const chatTarget = AppRoute.Conversation({ params: { id: targetSessionId } })
+        return $.evolve({
+          route: chatTarget,
+          sessionId: targetSessionId,
+          ...(minted ? { unsavedDraftSessionId: targetSessionId } : {}),
+          mruThreadIds: recordMruThread($.model.mruThreadIds, targetSessionId),
+          activeExternalSession: null,
+          ...($.model.isMobile ? { sidebarOpen: false } : {})
+        }).run(
+          Command.map(Router.replace(AppRoute, chatTarget), () => Component.noop),
+          PrefillComposerCommand.make({ text: "/settings" })
+        )
+      }
       const nextSessionId = sessionIdFromRoute(route, $.model.sessionId)
       const nextProjectId =
         route._tag === "ProjectWorkspace" ? route.params.id : $.model.activeProjectId
@@ -446,8 +460,9 @@ export const App = AppSpec.make({
       const savedCtx = readWorkspaceContextHint()
       const routeProjectId =
         $.model.route._tag === "ProjectWorkspace" ? $.model.route.params.id : null
+      const redirectedFromSettings = isSettingsRoute($.model.route)
       const needsFreshChatId =
-        $.model.route._tag === "ChatIndex" &&
+        ($.model.route._tag === "ChatIndex" || redirectedFromSettings) &&
         (!$.model.sessionId || $.model.sessionId === "demo")
       const nextSessionId = needsFreshChatId ? mintFreshSessionId() : $.model.sessionId
       const savedTheme = readStoredThemeMode()
@@ -456,6 +471,9 @@ export const App = AppSpec.make({
           ? recordMruThread($.model.mruThreadIds, nextSessionId)
           : $.model.mruThreadIds
       const evolved = $.evolve({
+        ...(redirectedFromSettings
+          ? { route: AppRoute.Conversation({ params: { id: nextSessionId } }) }
+          : {}),
         ...(needsFreshChatId
           ? { sessionId: nextSessionId, unsavedDraftSessionId: nextSessionId }
           : {}),
@@ -485,6 +503,15 @@ export const App = AppSpec.make({
         savedTheme !== null
           ? evolved.run(ApplyThemeCommand.make({ theme: savedTheme }))
           : evolved
+      if (redirectedFromSettings) {
+        return withTheme.run(
+          Command.map(
+            Router.replace(AppRoute, AppRoute.Conversation({ params: { id: nextSessionId } })),
+            () => Component.noop
+          ),
+          PrefillComposerCommand.make({ text: "/settings" })
+        )
+      }
       return needsFreshChatId
         ? withTheme.run(
             Command.map(
@@ -815,17 +842,18 @@ export const App = AppSpec.make({
         )
       }
       if (parsed.kind === "settings") {
-        const sec: SettingsSection =
-          parsed.section === "accounts" ||
-          parsed.section === "notifications" ||
-          parsed.section === "voice" ||
-          parsed.section === "usage"
-            ? parsed.section
-            : "general"
+        const minted = !($.model.sessionId && $.model.sessionId !== "demo")
+        const targetSessionId = minted ? mintFreshSessionId() : $.model.sessionId
         return $.evolve({
+          sessionId: targetSessionId,
+          ...(minted ? { unsavedDraftSessionId: targetSessionId } : {}),
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(
-          Command.map(Router.push(AppRoute, routeForSettingsSection(sec)), () => Component.noop)
+          Command.map(
+            Router.push(AppRoute, AppRoute.Conversation({ params: { id: targetSessionId } })),
+            () => Component.noop
+          ),
+          PrefillComposerCommand.make({ text: "/settings" })
         )
       }
       if (parsed.kind === "environments" || parsed.kind === "machine" || parsed.kind === "pair") {
@@ -1313,7 +1341,7 @@ export const App = AppSpec.make({
       effectiveCreditsMicros <= 0 &&
       paidMsat <= 0
     const creditsBadge =
-      effectiveCreditsMicros > 0 ? formatUsdMicros(effectiveCreditsMicros) : null
+      effectiveCreditsMicros > 0 ? formatUsdCredits(effectiveCreditsMicros) : null
 
     const baseMessages = snapshot?.messages ?? []
     const showOptimistic =
@@ -1493,22 +1521,13 @@ export const App = AppSpec.make({
       ? { teamId: model.route.params.teamId, docId: model.route.params.docId }
       : null
     const onEnvironmentsScreen = model.route._tag === "Environments"
-    const rawSettingsSection = settingsSectionFromRoute(model.route)
-    const settingsSection =
-      rawSettingsSection === null
-        ? null
-        : extendedUi || rawSettingsSection === "general" || rawSettingsSection === "usage"
-          ? rawSettingsSection
-          : ("general" as const)
-    const onSettingsScreen = settingsSection !== null
     const onChatScreen =
       !onProjectsScreen &&
       !onProjectWorkspaceScreen &&
       !onInboxScreen &&
       !onTeamsScreen &&
       teamDocs === null &&
-      !onEnvironmentsScreen &&
-      !onSettingsScreen
+      !onEnvironmentsScreen
     const workspaceProjectId =
       model.route._tag === "ProjectWorkspace" ? model.route.params.id : null
     const workspaceProject =
@@ -1594,8 +1613,6 @@ export const App = AppSpec.make({
       onInboxScreen,
       onProjectWorkspaceScreen,
       onEnvironmentsScreen,
-      onSettingsScreen,
-      settingsSection,
       workspaceProjectId,
       effectiveTeamId,
       activeTeam,
@@ -1700,7 +1717,7 @@ export const App = AppSpec.make({
                   ToggledSearch: ({ open }) => AppMessage.ToggledSidebarSearch({ open }),
                   RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
                   RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
-                  RequestedOpenPrivacy: () => AppMessage.OpenedSettings({ section: "accounts" }),
+                  RequestedOpenPrivacy: () => AppMessage.OpenedRecoveryModal(),
                   RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
                   RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
                   RequestedSignOut: () => AppMessage.RequestedSignOut()
@@ -1735,7 +1752,7 @@ export const App = AppSpec.make({
                   (!onChatScreen || model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
                 teams: [...teams], projects: [...projects],
                 onChatScreen, onProjectsScreen, onInboxScreen, onProjectWorkspaceScreen,
-                onTeamsScreen, teamDocs, onEnvironmentsScreen, onSettingsScreen, settingsSection,
+                onTeamsScreen, teamDocs, onEnvironmentsScreen,
                 workspaceProject, headerProject, sessionTitle, teamDocTitle: model.teamDocTitle,
                 status, isEmptyChat, isLoadingConversation, isDesktop, authStatus, fullChatCopyText,
                 effectiveCreditsMicros, usageSummary, sessionContextPct
@@ -1751,7 +1768,10 @@ export const App = AppSpec.make({
       ...renderWorkspaceOverlays(h, model, {
         onChatScreen,
         running,
-        snapshot
+        snapshot,
+        accountId: authStatus?.accountId ?? accountBalance?.accountId ?? null,
+        signedIn: authSignedIn,
+        isDesktop
       })
     )
   }

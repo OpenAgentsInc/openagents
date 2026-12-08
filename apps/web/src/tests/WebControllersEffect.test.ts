@@ -15,10 +15,6 @@ import {
   makeSarahFunnelClientControllerLayer,
   SarahFunnelClientControllerService
 } from "../client/pages/sarahClientController.ts"
-import {
-  LocalMicLoopbackService,
-  makeLocalMicLoopbackLayer
-} from "../client/pages/SettingsPage.ts"
 import { LocalCache } from "../client/services/LocalCache.ts"
 
 describe("apps/web Wave 2 controllers, timers, LocalCache & substrate services (#14525)", () => {
@@ -76,17 +72,15 @@ describe("apps/web Wave 2 controllers, timers, LocalCache & substrate services (
         const got = yield* map.get("k1")
 
         const sarah = yield* SarahFunnelClientControllerService
-        const mic = yield* LocalMicLoopbackService
         const cache = yield* LocalCache
         yield* cache.setLastAccountId("acct_1")
         const acct = yield* cache.getLastAccountId()
-        return { got, hasSarah: Boolean(sarah), micPhase: mic.discard().phase, acct }
+        return { got, hasSarah: Boolean(sarah), acct }
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
             makeSubstratePersistenceLayer({ dbPath: ":memory:" }),
             makeSarahFunnelClientControllerLayer(),
-            makeLocalMicLoopbackLayer(),
             LocalCache.layerMemory
           )
         )
@@ -95,7 +89,6 @@ describe("apps/web Wave 2 controllers, timers, LocalCache & substrate services (
 
     expect(Option.getOrUndefined(res.got)).toEqual({ name: "Alpha" })
     expect(res.hasSarah).toBe(true)
-    expect(res.micPhase).toBe("idle")
     expect(res.acct).toBe("acct_1")
   })
 })

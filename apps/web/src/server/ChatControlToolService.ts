@@ -1233,7 +1233,7 @@ export const makeChatControlToolServiceImpl = (
               title: "Add credits",
               detail: "Manage USD credits and usage limits.",
               actionLabel: "Add credits",
-              href: "/settings/usage"
+              href: "/pricing"
             }
           ]
         })

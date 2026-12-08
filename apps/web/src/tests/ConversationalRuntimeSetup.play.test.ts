@@ -1098,55 +1098,14 @@ describe("ACP-4 Settings → Connected Accounts: whisper-quiet runtime rows & co
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. ZERO new settings tabs added (strictly the 7 existing sections)
-          for (const section of [
-            "general",
-            "keybindings",
-            "accounts",
-            "notifications",
-            "voice",
-            "usage",
-            "diagnostics"
-          ]) {
-            yield* play.expect(Locator.testId(`settings-nav-${section}`)).toExist()
-          }
-          yield* play.expect(Locator.testId("settings-nav-runtimes")).toBeAbsent()
-
-          // 2. Quiet monochrome Connected Runtimes section renders custom ACP/remote rows (omitting projected native)
-          yield* play.expect(Locator.testId("connected-runtimes-section")).toExist()
-          yield* play.expect(Locator.testId("runtime-row-rt_grok_build")).toExist()
-          yield* play.expect(Locator.testId("runtime-row-rt_hermes_research")).toExist()
-          yield* play
-            .expect(Locator.testId(`runtime-row-${NATIVE_OPENAGENTS_RUNTIME_ID}`))
-            .toBeAbsent()
-
-          // 3. Test button runs TestRuntimeCommand and shows quiet notice
-          yield* play.click(Locator.testId("runtime-menu-rt_grok_build"))
-          yield* TestClock.adjust("10 millis")
-          yield* play.click(Locator.testId("runtime-test-btn-rt_grok_build"))
-          yield* TestClock.adjust("30 millis")
-          expect(testedRuntimeIds).toEqual(["rt_grok_build"])
-          yield* play.expect(Locator.testId("connected-runtimes-notice")).toExist()
-
-          // 4. Disconnect button runs DisconnectRuntimeCommand and removes row cleanly
-          yield* play.click(Locator.testId("runtime-menu-rt_hermes_research"))
-          yield* TestClock.adjust("10 millis")
-          yield* play.click(Locator.testId("runtime-disconnect-btn-rt_hermes_research"))
-          yield* TestClock.adjust("30 millis")
-          expect(disconnectedRuntimeIds).toEqual(["rt_hermes_research"])
-          yield* play.expect(Locator.testId("runtime-row-rt_hermes_research")).toBeAbsent()
-
-          // 5. Clicking "Ask agent to connect a runtime →" navigates to chat with prefilled conversational prompt!
-          const ctaLocator = Locator.testId("ask-agent-connect-runtime-btn")
-          yield* play.expect(ctaLocator).toExist()
-          yield* play.click(ctaLocator)
-          yield* TestClock.adjust("50 millis")
-
-          // We have left /settings/accounts and landed on /chat with composer input pre-filled!
+          // Legacy /settings/accounts redirects smoothly into chat with /settings prefilled (standalone Settings retired in #14575)
           yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("not-found")).toBeAbsent()
           const composerInput = Locator.testId("composer-input")
           yield* play.expect(composerInput).toExist()
-          yield* play.expect(composerInput).toHaveValue(DEFAULT_CONNECT_RUNTIME_PROMPT)
+          yield* play.expect(composerInput).toHaveValue("/settings")
+          expect(testedRuntimeIds).toEqual([])
+          expect(disconnectedRuntimeIds).toEqual([])
         }).pipe(Effect.provide(testLayer))
       })
   )

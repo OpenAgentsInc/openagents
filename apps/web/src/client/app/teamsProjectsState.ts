@@ -52,12 +52,10 @@ export type AppTeamDetails = typeof AppTeamDetails.Type
 
 export const AppWorkspaceView = Schema.Literals([
   "chat",
-  "settings",
   "environments",
   "teams",
   "projects",
   "project",
-  "swarm",
   "docs"
 ])
 export type AppWorkspaceView = typeof AppWorkspaceView.Type

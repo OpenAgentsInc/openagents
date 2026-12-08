@@ -1,7 +1,7 @@
 import { Html } from "effect/ui/html"
 import { MoreMenu, type MenuActionItem } from "@openagentsinc/ui/primitives"
 import { ShellHeader } from "@openagentsinc/ui/workbench"
-import { formatAppConversationTitle, isNarrowViewport } from "../helpers.ts"
+import { formatAppConversationTitle } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { type AppModel } from "../schemas.ts"
 import {
@@ -18,8 +18,6 @@ export const appHeaderTitle = (model: AppModel): string => {
       const conv = model.conversations.find((item) => item.id === model.conversationId)
       return conv !== undefined ? formatAppConversationTitle(conv) : "New chat"
     }
-    case "settings":
-      return "Settings"
     case "environments":
       return "Environments"
     case "teams":
@@ -33,8 +31,6 @@ export const appHeaderTitle = (model: AppModel): string => {
         model.tp.projects.find((project) => project.id === model.tp.activeProjectId)?.name ??
         "Project"
       )
-    case "swarm":
-      return "Swarm"
   }
 }
 
@@ -84,12 +80,12 @@ export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionIte
   ]
 }
 
-const appHeaderMenuTarget = (model: AppModel, value: string): AppMsg | undefined => {
+const appHeaderMenuTarget = (value: string): AppMsg | undefined => {
   switch (value) {
     case "projects":
       return AppMsg.TpOpenedProjects()
     case "back":
-      return model.activeView === "settings" ? AppMsg.ClosedSettings() : AppMsg.TpBackToChat()
+      return AppMsg.TpBackToChat()
     case "voice":
       return AppMsg.ToggledVoiceView()
     case "voice-mute":
@@ -154,7 +150,7 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
       align: "end",
       testId: "app-header-menu",
       items: buildAppHeaderMenu(model),
-      onPick: (value) => appHeaderMenuTarget(model, value)
+      onPick: (value) => appHeaderMenuTarget(value)
     })
   })
 }

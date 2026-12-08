@@ -40,7 +40,7 @@ const mountHydratedApp = (route: AppRoute, signedIn = true) =>
   })
 
 describe("ScreenControlInventory: every control on screen is in docs/design/screens/*.md", () => {
-  it("parses all 11 screen inventory files with non-empty entries and ignores Findings sections", () => {
+  it("parses all 9 screen inventory files with non-empty entries and ignores Findings sections", () => {
     const names = [
       "header",
       "sidebar",
@@ -48,8 +48,6 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       "project",
       "projects-list",
       "docs",
-      "settings",
-      "credits",
       "profile",
       "home",
       "login"
@@ -220,22 +218,6 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
     }).pipe(
       Effect.provide(makeScreenTestLayer({ url: "/teams/team_northstar/docs" }))
     )
-  )
-
-  it.effect("matches inventory on screen: settings", () =>
-    verifyMountedScreenInventory({
-      screen: "settings",
-      inventories: ["sidebar", "header", "settings"],
-      mount: () => mountHydratedApp(AppRoute.Settings())
-    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/settings" })))
-  )
-
-  it.effect("matches inventory on screen: credits", () =>
-    verifyMountedScreenInventory({
-      screen: "credits",
-      inventories: ["sidebar", "header", "credits"],
-      mount: () => mountHydratedApp(AppRoute.SettingsUsage())
-    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/settings/usage" })))
   )
 
   it.effect("matches inventory on opened profile menu popover", () =>

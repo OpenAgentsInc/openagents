@@ -36,7 +36,8 @@ export const swarmHandlers = defineAppUpdateHandlers({
     const nextHostId =
       hostId && hostId.trim().length > 0 ? hostId.trim() : $.model.swarm.readOnlyHostId
     return $.evolve({
-      activeView: "swarm" as const,
+      activeView: "chat" as const,
+      draft: "/settings",
       settingsOpen: false,
       ...(closeAfter ? { sidebarOpen: false } : {}),
       swarm: {

@@ -297,7 +297,8 @@ export const renderAppSidebar = (
           if (action === "sign-out") return AppMsg.RequestedLogout()
           if (action === "sign-in") return AppMsg.RequestedSignInFromLocalOnly()
           if (action === "billing" || action === "credits") return AppMsg.RequestedOpenCredits()
-          if (action === "privacy" || action === "settings") return AppMsg.RequestedOpenSettings()
+          if (action === "privacy") return AppMsg.OpenedRecoveryModal()
+          if (action === "settings") return AppMsg.RequestedOpenSettings()
           if (action === "version") {
             return model.updateState?.status === "available"
               ? AppMsg.RequestedApplyUpdate()

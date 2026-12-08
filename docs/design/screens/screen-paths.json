@@ -6,10 +6,7 @@
     "project",
     "projects-list",
     "docs",
-    "settings",
-    "credits",
     "profile",
-    "command-palette",
     "model-picker",
     "home",
     "login"
@@ -38,7 +35,6 @@
     { "pattern": "packages/ui/src/ai/**", "screens": ["chat"] },
     { "pattern": "packages/ui/styles/darklit-thread.css", "screens": ["chat", "model-picker"] },
     { "pattern": "packages/ui/styles/oa-composer.css", "screens": ["chat", "model-picker"] },
-    { "pattern": "apps/web/src/client/components/CommandPalette.ts", "screens": ["command-palette"] },
     { "pattern": "apps/web/src/client/pages/ProjectWorkspacePage.ts", "screens": ["project"] },
     { "pattern": "apps/web/src/client/pages/projectWorkspaceSchemas.ts", "screens": ["project"] },
     { "pattern": "apps/web/src/client/components/ProjectAutomationsInspector.ts", "screens": ["project"] },
@@ -53,11 +49,8 @@
     { "pattern": "packages/ui/styles/darklit-project-workspace.css", "screens": ["project"] },
     { "pattern": "apps/web/src/client/pages/ProjectsPage.ts", "screens": ["projects-list"] },
     { "pattern": "apps/web/src/client/pages/TeamDocsPage.ts", "screens": ["docs"] },
-    { "pattern": "apps/web/src/client/pages/SettingsPage.ts", "screens": ["settings", "credits"] },
-    { "pattern": "apps/web/src/client/components/PersonalMemoryAndConsultHost.ts", "screens": ["settings"] },
-    { "pattern": "apps/web/src/client/components/Encryption*", "screens": ["settings"] },
-    { "pattern": "packages/ui/src/workbench/SettingsSection.ts", "screens": ["settings", "credits"] },
-    { "pattern": "apps/web/src/client/App.ts", "screens": ["chat", "project", "settings", "credits"] },
-    { "pattern": "apps/web/src/client/slices/SettingsAndOverlaysSlice.ts", "screens": ["project", "settings", "credits"] }
+    { "pattern": "apps/web/src/client/components/AccountRecoveryModal.ts", "screens": ["profile"] },
+    { "pattern": "apps/web/src/client/App.ts", "screens": ["chat", "project", "profile"] },
+    { "pattern": "apps/web/src/client/slices/SettingsAndOverlaysSlice.ts", "screens": ["project", "profile"] }
   ]
 }

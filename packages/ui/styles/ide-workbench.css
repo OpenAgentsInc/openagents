@@ -81,13 +81,6 @@
   overflow: hidden;
 }
 
-.oa-ide-git-file-row {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 0;
-}
-
 .oa-ide-diff-line {
   display: flex;
   align-items: flex-start;
@@ -121,16 +114,6 @@
   padding: 0 6px;
   height: 18px;
   color: var(--color-text-tertiary);
-}
-
-.oa-ide-term-input-row {
-  flex: 0 0 auto;
-  padding: 8px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  border-top: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface-secondary);
 }
 
 .oa-ide-approval-card {
