@@ -367,8 +367,10 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
 
     let terminalState: number = TURN_STATE_RUNNING;
     let derivedError: string | undefined = undefined;
+    const insertedEventSeqs: Array<number> = [];
     for (const ev of syntheticEvents) {
       lastEventSeq += 1;
+      insertedEventSeqs.push(lastEventSeq);
       if (ev.kind === "completed") {
         terminalState = resolveCompletedTurnState(ev.stopReason);
         if (terminalState === TURN_STATE_FAILED) {
@@ -579,6 +581,50 @@ const applySync = FunctionImpl.make(schema, syncSpec, "applySync", (args) =>
         createdMs: now,
       })
       .pipe(Effect.orDie);
+
+    const isOpaqueWakeSync =
+      args.encryptionTier === "e2ee_pq" || hasCiphertextEnvelope;
+    if (isOpaqueWakeSync) {
+      for (let i = 0; i < syntheticEvents.length; i++) {
+        const ev = syntheticEvents[i]!;
+        const evSeq = insertedEventSeqs[i] ?? lastEventSeq;
+        if (ev.kind === "approval" && ev.approvalStatus === "requested") {
+          yield* scheduleNotificationTransition({
+            accountId: ownerAccountId,
+            conversationId,
+            ...(turnId.length > 0 ? { turnId } : {}),
+            ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
+            threadTitle: "",
+            triggerKind: "approval_pending",
+            opaqueWake: true,
+            eventSeq: evSeq,
+            nowMs: ev.createdMs,
+          });
+        } else if (ev.kind === "completed") {
+          yield* scheduleNotificationTransition({
+            accountId: ownerAccountId,
+            conversationId,
+            ...(turnId.length > 0 ? { turnId } : {}),
+            threadTitle: "",
+            triggerKind: "turn_completed",
+            opaqueWake: true,
+            eventSeq: evSeq,
+            nowMs: ev.createdMs,
+          });
+        } else if (ev.kind === "failed") {
+          yield* scheduleNotificationTransition({
+            accountId: ownerAccountId,
+            conversationId,
+            ...(turnId.length > 0 ? { turnId } : {}),
+            threadTitle: "",
+            triggerKind: "turn_failed",
+            opaqueWake: true,
+            eventSeq: evSeq,
+            nowMs: ev.createdMs,
+          });
+        }
+      }
+    }
 
     return reply;
   }),

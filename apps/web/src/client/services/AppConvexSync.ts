@@ -9,6 +9,14 @@ import {
   type ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
 import {
+  E2eeDeviceManager,
+  type E2eeApplySyncInput,
+  type E2eeDeviceDoc,
+  type E2eeEpochDoc,
+  type E2eeKeyBundleDoc,
+  type E2eeRpcTransport
+} from "./E2eeDeviceManager.ts"
+import {
   type AppConversationSnapshot,
   type AppConversationSummary,
   type AppLiveAccountProfile,
@@ -39,6 +47,12 @@ import {
 } from "./SharedSyncNormalizer.ts"
 
 export {
+  E2eeDeviceManager,
+  type E2eeApplySyncInput,
+  type E2eeDeviceDoc,
+  type E2eeEpochDoc,
+  type E2eeKeyBundleDoc,
+  type E2eeRpcTransport,
   type AppConversationSnapshot,
   type AppConversationSummary,
   type AppLiveAccountProfile,
@@ -195,6 +209,7 @@ const isTransientHttpStatus = (status: number): boolean =>
 
 export class AppConvexSyncClient {
   private cachedToken: AppConvexSyncToken | null = null
+  private e2eeManager: E2eeDeviceManager | null = null
   private readonly getSyncToken: SyncTokenFetcher
   private readonly fetchImpl: typeof fetch
   private readonly retryDelaysMs: ReadonlyArray<number>
@@ -208,10 +223,89 @@ export class AppConvexSyncClient {
     readonly getSyncToken: SyncTokenFetcher
     readonly fetchImpl?: typeof fetch | undefined
     readonly retryDelaysMs?: ReadonlyArray<number> | undefined
+    readonly e2eeManager?: E2eeDeviceManager | undefined
   }) {
     this.getSyncToken = opts.getSyncToken
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis)
     this.retryDelaysMs = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
+    this.e2eeManager = opts.e2eeManager ?? null
+  }
+
+  setE2eeManager(manager: E2eeDeviceManager | null): void {
+    this.e2eeManager = manager
+  }
+
+  getE2eeManager(): E2eeDeviceManager | null {
+    return this.e2eeManager
+  }
+
+  async flushE2eeOutbox() {
+    if (!this.e2eeManager) return null
+    return this.e2eeManager.flushOutbox()
+  }
+
+  createE2eeRpcTransport(): E2eeRpcTransport {
+    const requireOk = async <T>(
+      endpoint: "query" | "mutation",
+      path: string,
+      args: Record<string, unknown>
+    ): Promise<T> => {
+      const res = await this.callConvexDetailed<T>(endpoint, path, args)
+      if (res.ok) return res.value
+      const tag = typeof res.errorData?.["_tag"] === "string" ? res.errorData["_tag"] : "ConvexError"
+      const reason =
+        typeof res.errorData?.["reason"] === "string"
+          ? res.errorData["reason"]
+          : res.errorMessage ?? `${path} failed (${res.status})`
+      throw new Error(`${tag}: ${reason}`)
+    }
+
+    return {
+      registerE2eeDevice: (args) =>
+        requireOk<E2eeDeviceDoc>("mutation", "e2eeDevices:registerE2eeDevice", args),
+      approveE2eeDevice: (args) =>
+        requireOk<E2eeDeviceDoc>("mutation", "e2eeDevices:approveE2eeDevice", args),
+      revokeE2eeDevice: (args) =>
+        requireOk("mutation", "e2eeDevices:revokeE2eeDevice", args),
+      listE2eeDevices: (args) =>
+        requireOk<ReadonlyArray<E2eeDeviceDoc>>("query", "e2eeDevices:listE2eeDevices", args ?? {}),
+      getEpochChain: (args) =>
+        requireOk<ReadonlyArray<E2eeEpochDoc>>("query", "e2eeDevices:getEpochChain", args ?? {}),
+      getDeviceKeyBundle: (args) =>
+        requireOk<E2eeKeyBundleDoc | null>("query", "e2eeDevices:getDeviceKeyBundle", args),
+      uploadDeviceKeyBundle: (args) =>
+        requireOk<E2eeKeyBundleDoc>("mutation", "e2eeDevices:uploadDeviceKeyBundle", args),
+      applyEncryptedSync: async (args: E2eeApplySyncInput) => {
+        const res = await this.callConvexDetailed<Record<string, unknown>>(
+          "mutation",
+          "sync:applySync",
+          args as unknown as Record<string, unknown>,
+          { retryTransient: false }
+        )
+        if (res.ok) {
+          this.recordCommittedSeq(args.conversation, res.value)
+          return { kind: "ok", replayed: Boolean(res.value?.["replayed"]) }
+        }
+        const err = res.errorData
+        if (err?.["code"] === "EPOCH_STALE" || err?.["_tag"] === "EpochStaleError") {
+          return {
+            kind: "epoch_stale",
+            minWriteEpoch: Number(err["minWriteEpoch"] ?? 1),
+            currentEpoch: Number(err["currentEpoch"] ?? err["minWriteEpoch"] ?? 1)
+          }
+        }
+        if (err?.["code"] === "DEVICE_REVOKED" || err?.["_tag"] === "DeviceRevokedError") {
+          return {
+            kind: "device_revoked",
+            reason: typeof err["reason"] === "string" ? err["reason"] : "DEVICE_REVOKED"
+          }
+        }
+        return {
+          kind: "retryable_error",
+          message: res.errorMessage ?? `sync:applySync failed (${res.status})`
+        }
+      }
+    }
   }
 
   clearToken(): void {
@@ -313,12 +407,20 @@ export class AppConvexSyncClient {
     }
   }
 
-  private async callConvex<T>(
+  private async callConvexDetailed<T>(
     endpoint: "query" | "mutation",
     path: string,
     args: Record<string, unknown>,
     opts?: { readonly retryTransient?: boolean | undefined }
-  ): Promise<T | null> {
+  ): Promise<
+    | { readonly ok: true; readonly value: T }
+    | {
+        readonly ok: false
+        readonly status: number
+        readonly errorData: Record<string, unknown> | undefined
+        readonly errorMessage: string | undefined
+      }
+  > {
     const retryTransient = opts?.retryTransient !== false
     const maxTransientAttempts = retryTransient ? this.retryDelaysMs.length + 1 : 1
     let authRetried = false
@@ -326,7 +428,9 @@ export class AppConvexSyncClient {
 
     while (transientAttempt < maxTransientAttempts) {
       const grant = await this.resolveToken(authRetried && transientAttempt === 0)
-      if (!grant) return null
+      if (!grant) {
+        return { ok: false, status: 401, errorData: undefined, errorMessage: "No sync token" }
+      }
       const base = (grant.convexUrl || DEFAULT_CONVEX_URL).replace(/\/+$/, "")
       try {
         const res = await this.fetchImpl(`${base}/api/${endpoint}`, {
@@ -350,39 +454,67 @@ export class AppConvexSyncClient {
         }
 
         if (res.ok && parsed?.["status"] === "success") {
-          return (parsed["value"] as T) ?? null
+          return { ok: true, value: (parsed["value"] as T) ?? (null as T) }
         }
 
         const errData = parsed?.["errorData"] as Record<string, unknown> | undefined
+        const isDeviceRevoked =
+          errData?.["code"] === "DEVICE_REVOKED" || errData?.["_tag"] === "DeviceRevokedError"
         const isAuthErr =
-          res.status === 401 ||
-          res.status === 403 ||
-          errData?.["_tag"] === "UnauthenticatedError"
+          !isDeviceRevoked &&
+          (res.status === 401 ||
+            res.status === 403 ||
+            errData?.["_tag"] === "UnauthenticatedError")
         if (isAuthErr && !authRetried) {
           authRetried = true
           this.cachedToken = null
           continue
         }
 
-        if (retryTransient && isTransientHttpStatus(res.status) && transientAttempt + 1 < maxTransientAttempts) {
+        if (
+          retryTransient &&
+          isTransientHttpStatus(res.status) &&
+          transientAttempt + 1 < maxTransientAttempts
+        ) {
           const delay = this.retryDelaysMs[transientAttempt] ?? 0
           transientAttempt += 1
           await sleepMs(delay)
           continue
         }
 
-        return null
-      } catch {
+        return {
+          ok: false,
+          status: res.status,
+          errorData: errData,
+          errorMessage:
+            typeof parsed?.["errorMessage"] === "string" ? parsed["errorMessage"] : undefined
+        }
+      } catch (err) {
         if (retryTransient && transientAttempt + 1 < maxTransientAttempts) {
           const delay = this.retryDelaysMs[transientAttempt] ?? 0
           transientAttempt += 1
           await sleepMs(delay)
           continue
         }
-        return null
+        return {
+          ok: false,
+          status: 0,
+          errorData: undefined,
+          errorMessage: err instanceof Error ? err.message : String(err)
+        }
       }
     }
-    return null
+    return { ok: false, status: 0, errorData: undefined, errorMessage: "Retry budget exhausted" }
+  }
+
+  private async callConvex<T>(
+    endpoint: "query" | "mutation",
+    path: string,
+    args: Record<string, unknown>,
+    opts?: { readonly retryTransient?: boolean | undefined }
+  ): Promise<T | null> {
+    const res = await this.callConvexDetailed<T>(endpoint, path, args, opts)
+    return res.ok ? res.value : null
   }
 
   async saveUserMessage(params: {

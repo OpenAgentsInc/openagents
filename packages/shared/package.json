@@ -5,6 +5,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    ".": "./src/index.ts",
     "./node/*.ts": "./src/node/*.ts",
     "./node/*": "./src/node/*.ts",
     "./*.ts": "./src/*.ts",
