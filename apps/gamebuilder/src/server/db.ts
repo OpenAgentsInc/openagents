@@ -166,6 +166,7 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
           ON CONFLICT (world_id) DO UPDATE SET
             invite_code = EXCLUDED.invite_code,
             name = EXCLUDED.name,
+            schema_version = EXCLUDED.schema_version,
             world_rev = EXCLUDED.world_rev,
             mod_pack_id = EXCLUDED.mod_pack_id,
             access_state = EXCLUDED.access_state,

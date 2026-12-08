@@ -3,8 +3,12 @@
  * portable `.e3dworld.zip` backups and offline drag-and-drop imports.
  */
 
-import { Schema } from "effect"
-import { WorldSnapshotSchema, type WorldSnapshot } from "./schema.ts"
+import { type WorldSnapshot } from "./schema.ts"
+import {
+  migrateWorldSnapshot,
+  reassembleLegacyZipSnapshot,
+  type MigratedWorldSnapshot
+} from "./migrations.ts"
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256)
@@ -168,7 +172,7 @@ export const readZipArchive = (bytes: Uint8Array): ReadonlyMap<string, Uint8Arra
 }
 
 export const encodeE3dWorldZip = (snapshot: WorldSnapshot): Uint8Array => {
-  const validated = Schema.decodeUnknownSync(WorldSnapshotSchema)(snapshot)
+  const validated = migrateWorldSnapshot(snapshot).snapshot
   const enc = new TextEncoder()
   const json = (obj: unknown) => enc.encode(JSON.stringify(obj, null, 2) + "\n")
 
@@ -183,18 +187,24 @@ export const encodeE3dWorldZip = (snapshot: WorldSnapshot): Uint8Array => {
     {
       name: "README.txt",
       data: enc.encode(
-        `OpenAgents GameBuilder Portable World Backup (effect3d.world.v1)\nWorld: ${validated.manifest.name}\nSeed: ${validated.manifest.seed}\nPieces: ${validated.pieces.length}\nAudit Entries: ${validated.auditLog.length}\nDrop this .e3dworld.zip into any Effect-3D GameBuilder client to play offline immediately.\n`
+        `OpenAgents GameBuilder Portable World Backup (effect3d.world.v${validated.manifest.schemaVersion})\nWorld: ${validated.manifest.name}\nSeed: ${validated.manifest.seed}\nSchema: v${validated.manifest.schemaVersion}\nGenerator: v${validated.manifest.generatorVersion}\nPieces: ${validated.pieces.length}\nAudit Entries: ${validated.auditLog.length}\nDrop this .e3dworld.zip into any Effect-3D GameBuilder client to play offline immediately.\n`
       )
     }
   ])
 }
 
-export const decodeE3dWorldZip = (bytes: Uint8Array): WorldSnapshot => {
+/**
+ * Decodes a `.e3dworld.zip` archive and runs the ordered snapshot migration chain
+ * automatically, returning both the upcasted snapshot and migration report.
+ */
+export const importWorldZip = (bytes: Uint8Array): MigratedWorldSnapshot => {
   const files = readZipArchive(bytes)
   const raw = files.get("snapshot.json")
-  if (!raw) {
-    throw new Error("Missing snapshot.json inside .e3dworld.zip")
-  }
-  const parsed = JSON.parse(new TextDecoder().decode(raw)) as unknown
-  return Schema.decodeUnknownSync(WorldSnapshotSchema)(parsed)
+  const parsed: unknown = raw
+    ? (JSON.parse(new TextDecoder().decode(raw)) as unknown)
+    : reassembleLegacyZipSnapshot(files)
+  return migrateWorldSnapshot(parsed)
 }
+
+export const decodeE3dWorldZip = (bytes: Uint8Array): WorldSnapshot =>
+  importWorldZip(bytes).snapshot

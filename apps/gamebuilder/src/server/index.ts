@@ -15,16 +15,19 @@ import { fileURLToPath } from "node:url"
 import { Schema } from "effect"
 import { WebSocketServer, type WebSocket } from "ws"
 import {
+  CURRENT_PROTOCOL_VERSION,
+  CURRENT_SCHEMA_VERSION,
   ClientWireMessageSchema,
   DEFAULT_CONTENT_PACK,
+  MIN_SUPPORTED_PROTOCOL_VERSION,
   WorldContentPackSchema,
-  WorldSnapshotSchema,
   buildUtilityBotGlbBytes,
   encodeE3dWorldZip,
   fromWorldSnapshot,
   getActorRole,
   isActorBanned,
   isAdminRole,
+  migrateWorldSnapshot,
   type WorldContentPack
 } from "@openagentsinc/worlds"
 import { createMemoryDb, createPostgresDb, type WorldsDb } from "./db.ts"
@@ -182,6 +185,9 @@ export const createGameBuilderServer = async (
           ok: true,
           service: "openagents-gamebuilder",
           contentPack: contentPack.id,
+          protocolVersion: CURRENT_PROTOCOL_VERSION,
+          minProtocolVersion: MIN_SUPPORTED_PROTOCOL_VERSION,
+          schemaVersion: CURRENT_SCHEMA_VERSION,
           db: db.kind,
           blobs: blobs.kind,
           activeWorlds: manager.activeWorldCount(),
@@ -269,7 +275,7 @@ export const createGameBuilderServer = async (
       if (method === "POST" && pathname === "/api/worlds") {
         const body = await readJsonBody(req)
         const snapshot = body.snapshot
-          ? Schema.decodeUnknownSync(WorldSnapshotSchema)(body.snapshot)
+          ? migrateWorldSnapshot(body.snapshot).snapshot
           : undefined
         const created = await manager.publishOrCreateWorld({
           snapshot,

@@ -12,7 +12,9 @@ import {
   type InputFrame
 } from "@openagentsinc/effect-3d"
 import {
+  CURRENT_PROTOCOL_VERSION,
   DEFAULT_CONTENT_PACK,
+  PROTOCOL_CAPABILITIES,
   WorldContentPackSchema,
   applyWorldCommand,
   computeTerrainDigest,
@@ -109,6 +111,10 @@ export interface ClientUiViewState {
   readonly parentReviewRequest: ParentApprovalRequest | null
   readonly parentReviewDone: string | null
   readonly kickedReason: string | null
+  readonly negotiatedProtocolVersion: number | null
+  readonly serverProtocolVersion: number | null
+  readonly negotiatedCapabilities: ReadonlyArray<string>
+  readonly compatNotice: string | null
 }
 
 export const BUILD_HOTBAR: ReadonlyArray<{ readonly kind: PieceKind; readonly label: string }> = [
@@ -268,7 +274,11 @@ export class GameBuilderClientSession {
       waitingParentRequest: null,
       parentReviewRequest: null,
       parentReviewDone: null,
-      kickedReason: null
+      kickedReason: null,
+      negotiatedProtocolVersion: null,
+      serverProtocolVersion: null,
+      negotiatedCapabilities: [],
+      compatNotice: null
     }
 
     const pathname = window.location.pathname
@@ -372,7 +382,11 @@ export class GameBuilderClientSession {
       inviteQrSvg: null,
       openPanel: "none",
       kickedReason: null,
-      lockBanner: null
+      lockBanner: null,
+      negotiatedProtocolVersion: null,
+      serverProtocolVersion: null,
+      negotiatedCapabilities: [],
+      compatNotice: null
     })
     this.playCue("unlock_chime")
     this.notify(
@@ -395,7 +409,11 @@ export class GameBuilderClientSession {
       openPanel: "none",
       inviteUrl: null,
       inviteQrSvg: null,
-      kickedReason: null
+      kickedReason: null,
+      negotiatedProtocolVersion: null,
+      serverProtocolVersion: null,
+      negotiatedCapabilities: [],
+      compatNotice: null
     })
     this.notify(`Opened ${world.manifest.name}`)
   }
@@ -636,7 +654,9 @@ export class GameBuilderClientSession {
               worldId,
               actorId: this.state.identity.actorId,
               resumeToken: this.resumeToken,
-              sessionGen: this.sessionGen
+              sessionGen: this.sessionGen,
+              protocolVersion: CURRENT_PROTOCOL_VERSION,
+              capabilities: [...PROTOCOL_CAPABILITIES]
             })
           )
         } else {
@@ -646,7 +666,9 @@ export class GameBuilderClientSession {
               worldId,
               actorId: this.state.identity.actorId,
               displayName: this.state.identity.displayName,
-              pubKey: this.state.identity.pubKey
+              pubKey: this.state.identity.pubKey,
+              protocolVersion: CURRENT_PROTOCOL_VERSION,
+              capabilities: [...PROTOCOL_CAPABILITIES]
             })
           )
         }
@@ -790,16 +812,26 @@ export class GameBuilderClientSession {
           selfId
         )
         const inviteUrl = `${window.location.origin}/j/${nextWorld.manifest.inviteCode}`
-        void saveWorldLocal(msg.snapshot)
+        const negotiatedProtocolVersion = msg.protocolVersion ?? 1
+        const serverProtocolVersion = msg.serverProtocolVersion ?? negotiatedProtocolVersion
+        const negotiatedCapabilities = msg.capabilities ?? []
+        const compatNotice = msg.compatNotice ?? null
+        void saveWorldLocal(toWorldSnapshot(nextWorld))
         this.patch({
           mode: "online",
           world: nextWorld,
           terrainDigest: computeTerrainDigest(nextWorld.manifest.seed, nextWorld.manifest.generatorVersion),
           inviteUrl,
           inviteQrSvg: renderQrSvg(inviteUrl, 176),
-          lockBanner: null
+          lockBanner: null,
+          negotiatedProtocolVersion,
+          serverProtocolVersion,
+          negotiatedCapabilities,
+          compatNotice
         })
-        if (msg.resumed) {
+        if (compatNotice) {
+          this.notify(compatNotice, "warn")
+        } else if (msg.resumed) {
           this.notify("Rejoined", "info")
         }
         break
@@ -833,7 +865,7 @@ export class GameBuilderClientSession {
           selfId
         )
         this.remoteInterpolation.pruneMissing(new Set(Object.keys(authWorld.players)))
-        void saveWorldLocal(msg.snapshot)
+        void saveWorldLocal(toWorldSnapshot(authWorld))
         this.patch({
           world: projected,
           terrainDigest: computeTerrainDigest(authWorld.manifest.seed, authWorld.manifest.generatorVersion),

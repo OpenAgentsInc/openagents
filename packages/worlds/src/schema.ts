@@ -1,5 +1,8 @@
 import { Schema } from "effect"
 
+export const MIN_SUPPORTED_SCHEMA_VERSION = 1
+export const CURRENT_SCHEMA_VERSION = 2
+
 export const PIECE_KINDS = [
   "hab_wall",
   "solar_panel",
@@ -179,6 +182,8 @@ export const WorldManifestSchema = Schema.Struct({
   seed: Schema.String,
   generatorVersion: Schema.Number,
   schemaVersion: Schema.Number,
+  terrainDigest: Schema.optional(Schema.String),
+  migratedFromSchemaVersion: Schema.optional(Schema.Number),
   worldRev: Schema.Number,
   modPackId: Schema.String,
   accessState: AccessStateSchema,

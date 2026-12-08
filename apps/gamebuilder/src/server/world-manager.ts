@@ -15,6 +15,8 @@ import {
   fromWorldSnapshot,
   joinOrResumePlayer,
   markPlayerConnectionState,
+  migrateWorldSnapshot,
+  negotiateProtocol,
   queryAuditLog,
   stepWorldTick,
   toWorldSnapshot,
@@ -45,6 +47,8 @@ interface PlayerSession {
   pubKey: string
   resumeToken: string
   sessionGen: number
+  protocolVersion: number
+  capabilities: ReadonlyArray<string>
   ws: WebSocket | null
   disconnectedAtMs: number | null
 }
@@ -121,7 +125,7 @@ export class WorldManager {
   }
 
   async publishOrCreateWorld(input: {
-    readonly snapshot?: WorldSnapshot | undefined
+    readonly snapshot?: WorldSnapshot | Record<string, unknown> | undefined
     readonly name?: string | undefined
     readonly seed?: string | undefined
     readonly ownerActorId: string
@@ -131,7 +135,8 @@ export class WorldManager {
   }): Promise<WorldSnapshot> {
     let state: WorldSimState
     if (input.snapshot) {
-      state = fromWorldSnapshot(input.snapshot)
+      const migrated = migrateWorldSnapshot(input.snapshot)
+      state = fromWorldSnapshot(migrated.snapshot)
       const existingCodeOwner = state.manifest.inviteCode
         ? await this.db.getWorldByInviteCode(state.manifest.inviteCode)
         : null
@@ -179,10 +184,7 @@ export class WorldManager {
     return snap
   }
 
-  async getWorldSnapshot(worldId: string): Promise<WorldSnapshot | null> {
-    const active = this.activeWorlds.get(worldId)
-    if (active) return toWorldSnapshot(active.state)
-
+  private async loadRawWorldSnapshot(worldId: string): Promise<unknown | null> {
     const rec = await this.db.getWorldById(worldId)
     if (!rec) return null
     try {
@@ -194,6 +196,37 @@ export class WorldManager {
     return rec.fallbackSnapshot
   }
 
+  async getWorldSnapshot(worldId: string): Promise<WorldSnapshot | null> {
+    const active = this.activeWorlds.get(worldId)
+    if (active) return toWorldSnapshot(active.state)
+
+    const raw = await this.loadRawWorldSnapshot(worldId)
+    if (!raw) return null
+    return migrateWorldSnapshot(raw).snapshot
+  }
+
+  async loadOrCreateWorld(input: {
+    readonly worldId?: string | undefined
+    readonly snapshot?: WorldSnapshot | Record<string, unknown> | undefined
+    readonly name?: string | undefined
+    readonly seed?: string | undefined
+    readonly ownerActorId: string
+    readonly ownerName: string
+    readonly ownerPubKey?: string | undefined
+    readonly starterTemplateId?: string | undefined
+  }): Promise<WorldSnapshot> {
+    if (input.worldId) {
+      const existing = await this.ensureWorldLoaded(input.worldId)
+      if (existing) {
+        if (existing.dirty) {
+          await this.flushWorld(existing)
+        }
+        return toWorldSnapshot(existing.state)
+      }
+    }
+    return this.publishOrCreateWorld(input)
+  }
+
   async ensureWorldLoaded(worldId: string): Promise<ActiveWorldRuntime | null> {
     const existing = this.activeWorlds.get(worldId)
     if (existing) {
@@ -201,17 +234,18 @@ export class WorldManager {
       return existing
     }
 
-    const snap = await this.getWorldSnapshot(worldId)
-    if (!snap) return null
+    const raw = await this.loadRawWorldSnapshot(worldId)
+    if (!raw) return null
 
-    const state = fromWorldSnapshot(snap)
+    const migrated = migrateWorldSnapshot(raw)
+    const state = fromWorldSnapshot(migrated.snapshot)
     const scope = Effect.runSync(Scope.make())
 
     const runtime: ActiveWorldRuntime = {
       worldId,
       scope,
       state,
-      dirty: false,
+      dirty: migrated.report.migrated,
       lastActivityMs: Date.now(),
       lastFlushMs: Date.now(),
       sessions: new Map(),
@@ -246,6 +280,8 @@ export class WorldManager {
       readonly pubKey?: string | undefined
       readonly resumeToken?: string | undefined
       readonly sessionGen?: number | undefined
+      readonly protocolVersion?: number | undefined
+      readonly capabilities?: ReadonlyArray<string> | undefined
     }
   ): Promise<void> {
     if (this.draining) {
@@ -266,6 +302,18 @@ export class WorldManager {
     if (msg.type === "Resume") {
       const existing = runtime.sessions.get(msg.actorId)
       if (existing && msg.resumeToken && existing.resumeToken === msg.resumeToken) {
+        const negotiation = negotiateProtocol({
+          protocolVersion: msg.protocolVersion ?? existing.protocolVersion,
+          capabilities: msg.capabilities ?? existing.capabilities
+        })
+        if (!negotiation.ok) {
+          this.sendWs(ws, {
+            type: "Kicked",
+            reason: negotiation.rejectReason ?? "Unsupported protocol version."
+          })
+          ws.close(4002, "unsupported protocol")
+          return
+        }
         if (existing.ws && existing.ws !== ws) {
           try {
             existing.ws.close(4001, "superseded")
@@ -276,6 +324,8 @@ export class WorldManager {
         existing.ws = ws
         existing.disconnectedAtMs = null
         existing.sessionGen += 1
+        existing.protocolVersion = negotiation.negotiatedProtocolVersion
+        existing.capabilities = negotiation.capabilities
         runtime.state = markPlayerConnectionState(runtime.state, msg.actorId, true, false)
 
         const snap = toWorldSnapshot(runtime.state)
@@ -286,7 +336,11 @@ export class WorldManager {
           resumeToken: existing.resumeToken,
           sessionGen: existing.sessionGen,
           resumed: true,
-          snapshot: snap
+          snapshot: snap,
+          protocolVersion: negotiation.negotiatedProtocolVersion,
+          serverProtocolVersion: negotiation.serverProtocolVersion,
+          capabilities: negotiation.capabilities,
+          ...(negotiation.compatNotice !== undefined ? { compatNotice: negotiation.compatNotice } : {})
         })
         this.broadcast(runtime, {
           type: "SnapshotSync",
@@ -295,6 +349,19 @@ export class WorldManager {
         })
         return
       }
+    }
+
+    const negotiation = negotiateProtocol({
+      protocolVersion: msg.protocolVersion,
+      capabilities: msg.capabilities
+    })
+    if (!negotiation.ok) {
+      this.sendWs(ws, {
+        type: "Kicked",
+        reason: negotiation.rejectReason ?? "Unsupported protocol version."
+      })
+      ws.close(4002, "unsupported protocol")
+      return
     }
 
     const displayName = (msg.displayName ?? "Explorer").trim().slice(0, 28) || "Explorer"
@@ -341,6 +408,8 @@ export class WorldManager {
       pubKey,
       resumeToken,
       sessionGen,
+      protocolVersion: negotiation.negotiatedProtocolVersion,
+      capabilities: negotiation.capabilities,
       ws,
       disconnectedAtMs: null
     })
@@ -353,7 +422,11 @@ export class WorldManager {
       resumeToken,
       sessionGen,
       resumed: false,
-      snapshot: snap
+      snapshot: snap,
+      protocolVersion: negotiation.negotiatedProtocolVersion,
+      serverProtocolVersion: negotiation.serverProtocolVersion,
+      capabilities: negotiation.capabilities,
+      ...(negotiation.compatNotice !== undefined ? { compatNotice: negotiation.compatNotice } : {})
     })
     this.broadcast(runtime, {
       type: "SnapshotSync",

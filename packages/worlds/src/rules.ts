@@ -14,8 +14,8 @@ import {
   type InputFrame
 } from "@openagentsinc/effect-3d/sim"
 import {
+  CURRENT_SCHEMA_VERSION,
   DEFAULT_CONTENT_PACK,
-  WorldSnapshotSchema,
   getModPack,
   getStarterTemplate,
   type AuditAction,
@@ -34,7 +34,12 @@ import {
   type WorldMember,
   type WorldSnapshot
 } from "./schema.ts"
-import { sampleTerrainHeight } from "./generator.ts"
+import {
+  DEFAULT_GENERATOR_VERSION,
+  computeTerrainDigest,
+  sampleTerrainHeight
+} from "./generator.ts"
+import { migrateWorldSnapshot } from "./migrations.ts"
 import {
   BanActorCommandSchema,
   BreakPieceCommandSchema,
@@ -160,6 +165,7 @@ export interface CreateWorldOptions {
   readonly inviteCode: string
   readonly starterTemplateId?: string | undefined
   readonly contentPack?: WorldContentPack | undefined
+  readonly generatorVersion?: number | undefined
   readonly nowMs?: number | undefined
 }
 
@@ -168,13 +174,15 @@ export const createWorldState = (options: CreateWorldOptions): WorldSimState => 
   const pack = options.contentPack ?? DEFAULT_CONTENT_PACK
   const template = options.starterTemplateId ? getStarterTemplate(options.starterTemplateId, pack) : undefined
   const seed = template ? template.seed : options.seed.trim() || pack.defaultSeed
+  const generatorVersion = options.generatorVersion ?? DEFAULT_GENERATOR_VERSION
 
   const manifest: WorldManifest = {
     worldId: options.worldId,
     name: options.name.trim() || (template ? template.name : `Mars Outpost (${seed})`),
     seed,
-    generatorVersion: 1,
-    schemaVersion: 1,
+    generatorVersion,
+    schemaVersion: CURRENT_SCHEMA_VERSION,
+    terrainDigest: computeTerrainDigest(seed, generatorVersion),
     worldRev: 1,
     modPackId: template?.modPackId ?? pack.defaultModPackId,
     accessState: "open",
@@ -1421,7 +1429,7 @@ export const toWorldSnapshot = (state: WorldSimState): WorldSnapshot => ({
 })
 
 export const fromWorldSnapshot = (raw: unknown): WorldSimState => {
-  const snap = Schema.decodeUnknownSync(WorldSnapshotSchema)(raw)
+  const snap = migrateWorldSnapshot(raw).snapshot
   const pieces: Record<string, PlacedPiece> = {}
   for (const p of snap.pieces) pieces[p.id] = p
   const chests: Record<string, ChestState> = {}

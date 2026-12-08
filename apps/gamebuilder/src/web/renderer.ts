@@ -216,9 +216,9 @@ export class GameBuilderViewportRenderer {
     return this.status
   }
 
-  private async syncTerrain(seed: string, nightMode: boolean): Promise<void> {
+  private async syncTerrain(seed: string, nightMode: boolean, generatorVersion: number): Promise<void> {
     if (!this.world || !this.gpu || !this.shader) return
-    const key = `${seed}:${nightMode ? "night" : "day"}`
+    const key = `${seed}:v${generatorVersion}:${nightMode ? "night" : "day"}`
     if (this.terrainKey === key) return
     this.terrainKey = key
 
@@ -234,7 +234,7 @@ export class GameBuilderViewportRenderer {
 
     const terrainGeo = await Effect.runPromise(
       Scope.provide(tScope)(
-        this.gpu.uploadGeometry(buildTerrainGeometry(seed, 32, 2, nightMode))
+        this.gpu.uploadGeometry(buildTerrainGeometry(seed, 32, 2, nightMode, generatorVersion))
       )
     )
     await Effect.runPromise(
@@ -250,7 +250,7 @@ export class GameBuilderViewportRenderer {
       )
     )
 
-    const gen = generateWorldLayout(seed, 1)
+    const gen = generateWorldLayout(seed, generatorVersion)
     for (const lm of gen.landmarks) {
       const geo =
         lm.kind === "boulder"
@@ -334,7 +334,7 @@ export class GameBuilderViewportRenderer {
     Effect.runSync(this.world.setClearColor(clearColor))
     Effect.runSync(this.world.setAmbientLight(sim.manifest.nightMode ? 0.22 : 0.44))
 
-    await this.syncTerrain(sim.manifest.seed, sim.manifest.nightMode)
+    await this.syncTerrain(sim.manifest.seed, sim.manifest.nightMode, sim.manifest.generatorVersion)
 
     if (this.botEntity) {
       const p = this.botEntity.getPosition()

@@ -35,29 +35,34 @@ export interface GeneratedWorldLayout {
   readonly landmarks: ReadonlyArray<GeneratedLandmark>
 }
 
+export const DEFAULT_GENERATOR_VERSION = 1
+export const LATEST_GENERATOR_VERSION = 2
+export const SUPPORTED_GENERATOR_VERSIONS = [1, 2] as const
+
+export interface TerrainGenerator {
+  readonly version: number
+  readonly sampleHeight: (seed: string, x: number, z: number) => number
+  readonly generateLayout: (seed: string) => GeneratedWorldLayout
+}
+
 const quantize3 = (v: number): number => Math.round(v * 1000) / 1000
 
-/**
- * Deterministic terrain heightfield (in metres) for any `(seed, x, z)`.
- */
-export const sampleTerrainHeight = (
-  seed: string,
-  x: number,
-  z: number,
-  generatorVersion = 1
-): number => {
-  const s = deriveSeed(seed, "mars-terrain", generatorVersion)
+const computePlateauBlend = (x: number, z: number): number => {
   const distFromCenter = Math.hypot(x, z)
+  if (distFromCenter <= 7.5) return 0
+  if (distFromCenter >= 16) return 1
+  const t = (distFromCenter - 7.5) / 8.5
+  return t * t * (3 - 2 * t)
+}
 
-  const plateauBlend =
-    distFromCenter <= 7.5
-      ? 0
-      : distFromCenter >= 16
-        ? 1
-        : (() => {
-            const t = (distFromCenter - 7.5) / 8.5
-            return t * t * (3 - 2 * t)
-          })()
+/**
+ * Frozen v1 terrain heightfield. Never modify this formula — existing worlds
+ * with `generatorVersion: 1` depend on bit-identical heights so placed builds
+ * never float or sink across engine upgrades.
+ */
+const sampleTerrainHeightV1 = (seed: string, x: number, z: number): number => {
+  const s = deriveSeed(seed, "mars-terrain", 1)
+  const plateauBlend = computePlateauBlend(x, z)
 
   const ridge = fbm2D(s, x * 0.035, z * 0.035, 4, 2.0, 0.5) * 3.4
   const dunes = fbm2D(deriveSeed(s, "dunes"), x * 0.09, z * 0.09, 2, 2.1, 0.45) * 0.65
@@ -82,22 +87,41 @@ export const sampleTerrainHeight = (
 }
 
 /**
- * Computes a compact 8-char hex fingerprint of the generated terrain so any two
- * devices entering the same seed verify bit-identical generation immediately.
+ * v2 terrain heightfield with terraced mesa strata outside the flat central
+ * build plateau. Routed explicitly when `generatorVersion >= 2`.
  */
-export const computeTerrainDigest = (seed: string, generatorVersion = 1): string => {
-  const samples: Array<number> = []
-  for (let gx = -20; gx <= 20; gx += 5) {
-    for (let gz = -20; gz <= 20; gz += 5) {
-      samples.push(sampleTerrainHeight(seed, gx, gz, generatorVersion))
+const sampleTerrainHeightV2 = (seed: string, x: number, z: number, versionSeed = 2): number => {
+  const s = deriveSeed(seed, "mars-terrain", versionSeed)
+  const plateauBlend = computePlateauBlend(x, z)
+
+  const ridge = fbm2D(s, x * 0.032, z * 0.032, 4, 2.05, 0.52) * 3.8
+  const terrace = Math.round(ridge * 2) / 2
+  const blendedRidge = ridge * 0.65 + terrace * 0.35
+  const dunes = fbm2D(deriveSeed(s, "dunes"), x * 0.085, z * 0.085, 2, 2.1, 0.45) * 0.55
+
+  const craterRng = new SeededRng(deriveSeed(s, "crater"))
+  const cx = craterRng.range(-26, 26)
+  const cz = craterRng.range(-26, 26)
+  const craterDist = Math.hypot(x - cx, z - cz)
+  const craterR = 11.5
+  let craterDelta = 0
+  if (craterDist < craterR * 1.35) {
+    const u = craterDist / craterR
+    if (u < 1) {
+      craterDelta = -1.75 * (1 - u * u)
+    } else {
+      const rim = 1 - (u - 1) / 0.35
+      craterDelta = 0.78 * rim * rim
     }
   }
-  return fnv1a64Hex(`${seed}:v${generatorVersion}:${samples.join(",")}`).slice(0, 8).toUpperCase()
+
+  return quantize3((blendedRidge + dunes + craterDelta) * plateauBlend)
 }
 
-export const generateWorldLayout = (
+const generateWorldLayoutWithSampler = (
   seed: string,
-  generatorVersion = 1
+  generatorVersion: number,
+  sampleHeight: (seed: string, x: number, z: number) => number
 ): GeneratedWorldLayout => {
   const rng = new SeededRng(deriveSeed(seed, "mars-landmarks", generatorVersion))
   const landmarks: Array<GeneratedLandmark> = []
@@ -107,7 +131,7 @@ export const generateWorldLayout = (
     const radius = rng.range(11, 34)
     const x = quantize3(Math.cos(angle) * radius)
     const z = quantize3(Math.sin(angle) * radius)
-    const y = sampleTerrainHeight(seed, x, z, generatorVersion)
+    const y = sampleHeight(seed, x, z)
     const shade = rng.range(0.45, 0.72)
     landmarks.push({
       id: `rock-${i}`,
@@ -126,7 +150,7 @@ export const generateWorldLayout = (
     const radius = rng.range(12, 28)
     const x = quantize3(Math.cos(angle) * radius)
     const z = quantize3(Math.sin(angle) * radius)
-    const y = sampleTerrainHeight(seed, x, z, generatorVersion)
+    const y = sampleHeight(seed, x, z)
     landmarks.push({
       id: `crystal-${i}`,
       kind: "crystal",
@@ -143,7 +167,7 @@ export const generateWorldLayout = (
   for (let row = 0; row < 3; row++) {
     const x = quantize3(solarAnchorX)
     const z = quantize3(-8 + row * 3.2)
-    const y = sampleTerrainHeight(seed, x, z, generatorVersion)
+    const y = sampleHeight(seed, x, z)
     landmarks.push({
       id: `gen-solar-${row}`,
       kind: "solar_row",
@@ -165,16 +189,16 @@ export const generateWorldLayout = (
     seed,
     generatorVersion,
     terrainDigest: computeTerrainDigest(seed, generatorVersion),
-    spawnPoint: [0, sampleTerrainHeight(seed, 0, 0, generatorVersion), 3.2],
+    spawnPoint: [0, sampleHeight(seed, 0, 0), 3.2],
     roverPose: {
       x: roverX,
-      y: sampleTerrainHeight(seed, roverX, roverZ, generatorVersion),
+      y: sampleHeight(seed, roverX, roverZ),
       z: roverZ,
       rotY: quantize3(rng.range(-0.6, 0.6))
     },
     botPose: {
       x: botX,
-      y: sampleTerrainHeight(seed, botX, botZ, generatorVersion),
+      y: sampleHeight(seed, botX, botZ),
       z: botZ,
       rotY: quantize3(rng.range(-0.5, 0.8))
     },
@@ -182,11 +206,80 @@ export const generateWorldLayout = (
   }
 }
 
+const TERRAIN_GENERATOR_V1: TerrainGenerator = {
+  version: 1,
+  sampleHeight: sampleTerrainHeightV1,
+  generateLayout: (seed) => generateWorldLayoutWithSampler(seed, 1, sampleTerrainHeightV1)
+}
+
+const TERRAIN_GENERATOR_V2: TerrainGenerator = {
+  version: 2,
+  sampleHeight: (seed, x, z) => sampleTerrainHeightV2(seed, x, z, 2),
+  generateLayout: (seed) =>
+    generateWorldLayoutWithSampler(seed, 2, (s, x, z) => sampleTerrainHeightV2(s, x, z, 2))
+}
+
+/**
+ * Resolves the deterministic terrain generator pinned to `generatorVersion`.
+ * Explicit routing guarantees v1 terrain never shifts when v2+ is introduced.
+ */
+export const getTerrainGenerator = (
+  generatorVersion = DEFAULT_GENERATOR_VERSION
+): TerrainGenerator => {
+  if (!Number.isFinite(generatorVersion) || generatorVersion <= 1) {
+    return TERRAIN_GENERATOR_V1
+  }
+  const version = Math.trunc(generatorVersion)
+  if (version === 1) return TERRAIN_GENERATOR_V1
+  if (version === 2) return TERRAIN_GENERATOR_V2
+  return {
+    version,
+    sampleHeight: (seed, x, z) => sampleTerrainHeightV2(seed, x, z, version),
+    generateLayout: (seed) =>
+      generateWorldLayoutWithSampler(seed, version, (s, x, z) =>
+        sampleTerrainHeightV2(s, x, z, version)
+      )
+  }
+}
+
+/**
+ * Deterministic terrain heightfield (in metres) for any `(seed, x, z)`.
+ */
+export const sampleTerrainHeight = (
+  seed: string,
+  x: number,
+  z: number,
+  generatorVersion = DEFAULT_GENERATOR_VERSION
+): number => getTerrainGenerator(generatorVersion).sampleHeight(seed, x, z)
+
+/**
+ * Computes a compact 8-char hex fingerprint of the generated terrain so any two
+ * devices entering the same seed verify bit-identical generation immediately.
+ */
+export const computeTerrainDigest = (
+  seed: string,
+  generatorVersion = DEFAULT_GENERATOR_VERSION
+): string => {
+  const samples: Array<number> = []
+  for (let gx = -20; gx <= 20; gx += 5) {
+    for (let gz = -20; gz <= 20; gz += 5) {
+      samples.push(sampleTerrainHeight(seed, gx, gz, generatorVersion))
+    }
+  }
+  return fnv1a64Hex(`${seed}:v${generatorVersion}:${samples.join(",")}`).slice(0, 8).toUpperCase()
+}
+
+export const generateWorldLayout = (
+  seed: string,
+  generatorVersion = DEFAULT_GENERATOR_VERSION
+): GeneratedWorldLayout => getTerrainGenerator(generatorVersion).generateLayout(seed)
+
 export const buildTerrainGeometry = (
   seed: string,
   halfExtent = 32,
   step = 2,
-  nightMode = false
+  nightMode = false,
+  generatorVersion = DEFAULT_GENERATOR_VERSION
 ): GeometryData => {
   const cols = Math.floor((halfExtent * 2) / step)
   const vertsPerRow = cols + 1
@@ -199,7 +292,7 @@ export const buildTerrainGeometry = (
     const z = -halfExtent + iz * step
     for (let ix = 0; ix <= cols; ix++) {
       const x = -halfExtent + ix * step
-      heights[iz * vertsPerRow + ix] = sampleTerrainHeight(seed, x, z)
+      heights[iz * vertsPerRow + ix] = sampleTerrainHeight(seed, x, z, generatorVersion)
     }
   }
 

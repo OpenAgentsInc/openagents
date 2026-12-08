@@ -1,5 +1,6 @@
 export * from "./src/schema.ts"
 export * from "./src/generator.ts"
+export * from "./src/migrations.ts"
 export * from "./src/rules.ts"
 export * from "./src/protocol.ts"
 export * from "./src/zip.ts"
