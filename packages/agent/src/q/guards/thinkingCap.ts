@@ -31,7 +31,7 @@ export const DEFAULT_Q_THINKING_CAP_POLICY: QThinkingCapPolicy = {
   stepBudgets: [512, 256, 128],
   effortLevels: ["low", "low", "off"],
   charsPerTokenEstimate: 3.8,
-  maxCarryForwardChars: 1_200
+  maxCarryForwardChars: 2_400
 }
 
 export interface QThinkingBudgetResolution {
@@ -87,8 +87,13 @@ export const buildThinkingCapCarryForwardCue = (
   maxChars = DEFAULT_Q_THINKING_CAP_POLICY.maxCarryForwardChars
 ): string => {
   const clean = truncatedDraft.trim()
-  const clipped =
-    clean.length <= maxChars ? clean : `${clean.slice(0, Math.max(64, maxChars - 1))}…`
+  let clipped = clean
+  if (clean.length > maxChars) {
+    const safeMax = Math.max(64, maxChars)
+    const headLen = Math.floor(safeMax * 0.35)
+    const tailLen = Math.max(16, safeMax - headLen - 5)
+    clipped = `${clean.slice(0, headLen)} … ${clean.slice(clean.length - tailLen)}`
+  }
   const budgetNote =
     nextBudgetTokens <= 0
       ? "Thinking is disabled for this immediate recovery step (`reasoning_effort=off`): emit your concrete tool call or answer directly."
@@ -110,12 +115,100 @@ export interface WrapResponseWithThinkingCapOptions {
   readonly charsPerTokenEstimate?: number | undefined
   readonly maxCarryForwardChars?: number | undefined
   readonly onBudgetHit?: ((receipt: QThinkingCapHitReceipt) => void) | undefined
+  /** Invoked when the stream completes normally without hitting `maxThinkingTokens`. */
+  readonly onCleanFinish?: (() => void) | undefined
+  /**
+   * Optional seamless in-stream continuation callback (#14486).
+   * When provided and `reasoningTokens >= maxThinkingTokens` before any `content` or `tool_calls`,
+   * cancels the runaway `<think>` reader and pipes the returned `reasoning_effort="off"` SSE
+   * `Response` directly into the active stream instead of terminating the turn with a stop notice.
+   */
+  readonly continueAfterCap?: ((receipt: QThinkingCapHitReceipt) => Promise<Response | null>) | undefined
+}
+
+const transformContinuationEvent = (
+  rawEvent: string,
+  cappedReasoningTokens: number
+): string | null => {
+  const lines = rawEvent.split("\n")
+  const outLines: string[] = []
+  let hasAnyData = false
+
+  for (const line of lines) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith("data:")) {
+      outLines.push(line)
+      continue
+    }
+    const payload = trimmed.slice(5).trim()
+    if (!payload || payload === "[DONE]") {
+      hasAnyData = true
+      outLines.push(line)
+      continue
+    }
+    try {
+      const parsed = JSON.parse(payload) as Record<string, unknown>
+      const choices = parsed["choices"]
+      if (Array.isArray(choices) && choices.length > 0) {
+        const c0 = choices[0] as Record<string, unknown> | undefined
+        const finishReason = c0?.["finish_reason"]
+        const delta =
+          c0 && typeof c0["delta"] === "object" && c0["delta"] !== null
+            ? (c0["delta"] as Record<string, unknown>)
+            : null
+        if (delta && (finishReason === null || finishReason === undefined)) {
+          const hasContent = typeof delta["content"] === "string" && delta["content"].length > 0
+          const hasReasoning =
+            typeof delta["reasoning_content"] === "string" && delta["reasoning_content"].length > 0
+          const hasTools = Array.isArray(delta["tool_calls"]) && delta["tool_calls"].length > 0
+          if (!hasContent && !hasReasoning && !hasTools && "role" in delta && !parsed["usage"]) {
+            // Strip redundant initial role-only frame already emitted on chunk 0.
+            continue
+          }
+          if ("role" in delta && (hasContent || hasReasoning || hasTools)) {
+            const { role: _omitRole, ...restDelta } = delta
+            choices[0] = { ...c0, delta: restDelta }
+          }
+        }
+      }
+      if (
+        cappedReasoningTokens > 0 &&
+        typeof parsed["usage"] === "object" &&
+        parsed["usage"] !== null
+      ) {
+        const usage = { ...(parsed["usage"] as Record<string, unknown>) }
+        const prevComp = typeof usage["completion_tokens"] === "number" ? usage["completion_tokens"] : 0
+        const prevTotal = typeof usage["total_tokens"] === "number" ? usage["total_tokens"] : 0
+        const prevDetails =
+          typeof usage["completion_tokens_details"] === "object" &&
+          usage["completion_tokens_details"] !== null
+            ? { ...(usage["completion_tokens_details"] as Record<string, unknown>) }
+            : {}
+        const prevReasoning =
+          typeof prevDetails["reasoning_tokens"] === "number" ? prevDetails["reasoning_tokens"] : 0
+        prevDetails["reasoning_tokens"] = prevReasoning + cappedReasoningTokens
+        usage["completion_tokens"] = prevComp + cappedReasoningTokens
+        usage["total_tokens"] = prevTotal + cappedReasoningTokens
+        usage["completion_tokens_details"] = prevDetails
+        parsed["usage"] = usage
+      }
+      hasAnyData = true
+      outLines.push(`data: ${JSON.stringify(parsed)}`)
+    } catch {
+      hasAnyData = true
+      outLines.push(line)
+    }
+  }
+
+  if (!hasAnyData) return null
+  return outLines.join("\n")
 }
 
 /**
  * Wraps an OpenAI-compatible JSON or SSE response so runaway `reasoning_content` / `<think>`
  * streams that exceed `maxThinkingTokens` before emitting any `content` or `tool_calls`
- * terminate deterministically with a clean carry-forward prompt cue instead of hanging.
+ * seamlessly transition into concrete `reasoning_effort="off"` output via `continueAfterCap`
+ * (or terminate deterministically with a fallback notice when no continuation hook is supplied).
  */
 export const wrapResponseWithThinkingCap = (
   response: Response,
@@ -138,28 +231,104 @@ export const wrapResponseWithThinkingCap = (
   }
 
   const upstreamReader = response.body.getReader()
+  let continuationReader: ReadableStreamDefaultReader<Uint8Array> | null = null
+  const contDecoder = new TextDecoder()
   const decoder = new TextDecoder()
   const encoder = new TextEncoder()
 
   let buffer = ""
+  let contBuffer = ""
   let accumulatedReasoning = ""
+  let cappedReasoningTokens = 0
   let sawContentOrTool = false
   let capped = false
+  let cancelled = false
   let lastCompletionId = `chatcmpl-q-cap-${Date.now()}`
   let lastModel = "qwen4-35b-a3b"
   let lastCreated = Math.floor(Date.now() / 1000)
 
+  const emitFallbackStopNotice = (
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    estTokens: number
+  ) => {
+    const stopNotice = {
+      id: lastCompletionId,
+      object: "chat.completion.chunk",
+      created: lastCreated,
+      model: lastModel,
+      choices: [
+        {
+          index: 0,
+          delta: {
+            content: "\n[Agent Q thinking budget reached; proceeding directly to concrete action.]"
+          },
+          finish_reason: "stop"
+        }
+      ],
+      usage: {
+        prompt_tokens: 0,
+        completion_tokens: estTokens,
+        total_tokens: estTokens,
+        completion_tokens_details: { reasoning_tokens: estTokens }
+      }
+    }
+    controller.enqueue(encoder.encode(`data: ${JSON.stringify(stopNotice)}\n\n`))
+    controller.enqueue(encoder.encode("data: [DONE]\n\n"))
+    controller.close()
+  }
+
   const guarded = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      if (cancelled) {
+        controller.close()
+        return
+      }
+      if (continuationReader !== null) {
+        while (true) {
+          const { done, value } = await continuationReader.read()
+          if (done) {
+            if (contBuffer.trim().length > 0) {
+              const transformed = transformContinuationEvent(contBuffer, cappedReasoningTokens)
+              contBuffer = ""
+              if (transformed !== null) {
+                controller.enqueue(encoder.encode(`${transformed}\n\n`))
+              }
+            }
+            continuationReader = null
+            controller.close()
+            return
+          }
+          contBuffer += contDecoder.decode(value, { stream: true })
+          const contEvents = contBuffer.split("\n\n")
+          contBuffer = contEvents.pop() ?? ""
+          let emittedChunk = false
+          for (const rawEv of contEvents) {
+            if (!rawEv.trim()) continue
+            const transformed = transformContinuationEvent(rawEv, cappedReasoningTokens)
+            if (transformed !== null) {
+              controller.enqueue(encoder.encode(`${transformed}\n\n`))
+              emittedChunk = true
+            }
+          }
+          if (emittedChunk) return
+        }
+      }
+
       if (capped) {
         controller.close()
         return
       }
+
       const { done, value } = await upstreamReader.read()
       if (done) {
         if (buffer.length > 0) {
           controller.enqueue(encoder.encode(buffer))
           buffer = ""
+        }
+        try {
+          options.onCleanFinish?.()
+        } catch {
+          // Ignore callback errors.
         }
         controller.close()
         return
@@ -219,53 +388,57 @@ export const wrapResponseWithThinkingCap = (
           const estTokens = estimateReasoningTokens(accumulatedReasoning, charsPerTok)
           if (estTokens >= cap) {
             capped = true
-            const truncatedDraft = accumulatedReasoning.slice(0, maxCarryChars)
+            cappedReasoningTokens = estTokens
+            const truncatedDraft =
+              accumulatedReasoning.length <= maxCarryChars
+                ? accumulatedReasoning
+                : `${accumulatedReasoning.slice(0, Math.floor(maxCarryChars * 0.35))} … ${accumulatedReasoning.slice(accumulatedReasoning.length - Math.max(64, maxCarryChars - Math.floor(maxCarryChars * 0.35) - 3))}`
+            const receipt: QThinkingCapHitReceipt = {
+              ...(options.sessionId ? { sessionId: options.sessionId } : {}),
+              attemptIndex,
+              maxThinkingTokens: cap,
+              estimatedReasoningTokens: estTokens,
+              truncatedDraft,
+              timestampMs: Date.now()
+            }
             try {
-              options.onBudgetHit?.({
-                ...(options.sessionId ? { sessionId: options.sessionId } : {}),
-                attemptIndex,
-                maxThinkingTokens: cap,
-                estimatedReasoningTokens: estTokens,
-                truncatedDraft,
-                timestampMs: Date.now()
-              })
+              options.onBudgetHit?.(receipt)
             } catch {
               // Never fail stream on telemetry callback errors.
             }
             void upstreamReader.cancel().catch(() => undefined)
-            const stopNotice = {
-              id: lastCompletionId,
-              object: "chat.completion.chunk",
-              created: lastCreated,
-              model: lastModel,
-              choices: [
-                {
-                  index: 0,
-                  delta: {
-                    content:
-                      "\n[Agent Q thinking budget reached; proceeding directly to concrete action.]"
-                  },
-                  finish_reason: "stop"
+
+            if (options.continueAfterCap) {
+              try {
+                const contRes = await options.continueAfterCap(receipt)
+                if (cancelled) {
+                  void contRes?.body?.cancel().catch(() => undefined)
+                  controller.close()
+                  return
                 }
-              ],
-              usage: {
-                prompt_tokens: 0,
-                completion_tokens: estTokens,
-                total_tokens: estTokens,
-                completion_tokens_details: { reasoning_tokens: estTokens }
+                if (contRes && contRes.ok && contRes.body) {
+                  continuationReader = contRes.body.getReader()
+                  return
+                }
+              } catch (err) {
+                if (cancelled) {
+                  controller.error(err)
+                  return
+                }
               }
             }
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(stopNotice)}\n\n`))
-            controller.enqueue(encoder.encode("data: [DONE]\n\n"))
-            controller.close()
+
+            emitFallbackStopNotice(controller, estTokens)
             return
           }
         }
       }
     },
     cancel() {
+      cancelled = true
       capped = true
       void upstreamReader.cancel().catch(() => undefined)
+      void continuationReader?.cancel().catch(() => undefined)
     }
   })
 

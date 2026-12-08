@@ -269,4 +269,146 @@ describe("Phase Q1 — Qwen4 Engine Controls, Thinking Cap, XML DFA & Determinis
     expect(lines).toHaveLength(1)
     fs.rmSync(tmpLedger, { force: true })
   }, 25_000)
+
+  it("seamlessly continues in-stream with reasoning_effort=off when thinking budget is reached (#14486)", async () => {
+    const encoder = new TextEncoder()
+    let hitReceipt: QThinkingCapHitReceipt | null = null
+    let cleanFinishCalled = false
+    let continuationCueReceived = ""
+
+    const runawayThinkingSse = new ReadableStream<Uint8Array>({
+      start(ctrl) {
+        for (let i = 0; i < 10; i += 1) {
+          ctrl.enqueue(
+            encoder.encode(
+              `data: ${JSON.stringify({
+                id: "chatcmpl-runaway-1",
+                object: "chat.completion.chunk",
+                created: 1796702143,
+                model: "qwen4-35b-a3b",
+                choices: [
+                  {
+                    index: 0,
+                    delta: {
+                      ...(i === 0 ? { role: "assistant" } : {}),
+                      reasoning_content:
+                        "Key findings: 1. Header drawing is in windowChrome.ts and app-shell.css (#000000 surface). "
+                    },
+                    finish_reason: null
+                  }
+                ]
+              })}\n\n`
+            )
+          )
+        }
+        ctrl.close()
+      }
+    })
+
+    const rawRes = new Response(runawayThinkingSse, {
+      status: 200,
+      headers: { "content-type": "text/event-stream; charset=utf-8" }
+    })
+
+    const wrapped = wrapResponseWithThinkingCap(rawRes, {
+      maxThinkingTokens: 48,
+      attemptIndex: 0,
+      sessionId: "ses_14486_cont",
+      onBudgetHit: (r) => {
+        hitReceipt = r
+      },
+      onCleanFinish: () => {
+        cleanFinishCalled = true
+      },
+      continueAfterCap: async (receipt) => {
+        continuationCueReceived = buildThinkingCapCarryForwardCue(receipt.truncatedDraft, 0)
+        const contSse = new ReadableStream<Uint8Array>({
+          start(ctrl) {
+            // Initial role-only frame (should be stripped so downstream sees 1 clean stream)
+            ctrl.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({
+                  id: "chatcmpl-cont-2",
+                  object: "chat.completion.chunk",
+                  created: 1796702144,
+                  model: "qwen4-35b-a3b",
+                  choices: [{ index: 0, delta: { role: "assistant" }, finish_reason: null }]
+                })}\n\n`
+              )
+            )
+            ctrl.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({
+                  id: "chatcmpl-cont-2",
+                  object: "chat.completion.chunk",
+                  created: 1796702144,
+                  model: "qwen4-35b-a3b",
+                  choices: [
+                    {
+                      index: 0,
+                      delta: {
+                        content:
+                          "The Linux desktop header is configured in `windowChrome.ts` and styled in `app-shell.css`."
+                      },
+                      finish_reason: null
+                    }
+                  ]
+                })}\n\n`
+              )
+            )
+            ctrl.enqueue(
+              encoder.encode(
+                `data: ${JSON.stringify({
+                  id: "chatcmpl-cont-2",
+                  object: "chat.completion.chunk",
+                  created: 1796702144,
+                  model: "qwen4-35b-a3b",
+                  choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+                  usage: {
+                    prompt_tokens: 1200,
+                    completion_tokens: 18,
+                    total_tokens: 1218,
+                    completion_tokens_details: { reasoning_tokens: 0 }
+                  }
+                })}\n\n`
+              )
+            )
+            ctrl.enqueue(encoder.encode("data: [DONE]\n\n"))
+            ctrl.close()
+          }
+        })
+        return new Response(contSse, {
+          status: 200,
+          headers: { "content-type": "text/event-stream; charset=utf-8" }
+        })
+      }
+    })
+
+    const fullSse = await wrapped.text()
+    expect(hitReceipt).not.toBeNull()
+    expect(cleanFinishCalled).toBe(false)
+    expect(continuationCueReceived).toContain("reasoning_effort=off")
+    expect(continuationCueReceived).toContain("windowChrome.ts")
+    // Zero placeholder pollution in visible content!
+    expect(fullSse).not.toContain("Agent Q thinking budget reached")
+    // Real continuation answer streamed cleanly in the same turn!
+    expect(fullSse).toContain(
+      "The Linux desktop header is configured in `windowChrome.ts` and styled in `app-shell.css`."
+    )
+    expect(fullSse).toContain('"finish_reason":"stop"')
+    expect(fullSse).toContain("data: [DONE]")
+
+    // Verify usage merged capped reasoning tokens + continuation completion tokens
+    const usageChunks = fullSse
+      .split("\n\n")
+      .map((ev) => ev.trim())
+      .filter((ev) => ev.startsWith("data:") && ev !== "data: [DONE]")
+      .map((ev) => JSON.parse(ev.slice(5).trim()) as Record<string, unknown>)
+      .filter((obj) => obj["usage"] !== undefined)
+    expect(usageChunks).toHaveLength(1)
+    const usage = usageChunks[0]!["usage"] as Record<string, unknown>
+    const details = usage["completion_tokens_details"] as Record<string, unknown>
+    expect(details["reasoning_tokens"]).toBe(hitReceipt!.estimatedReasoningTokens)
+    expect(usage["completion_tokens"]).toBe(18 + hitReceipt!.estimatedReasoningTokens)
+  })
 })

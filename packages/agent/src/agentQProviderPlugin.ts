@@ -55,6 +55,7 @@ import {
 import { Qwen4XmlToolDfa } from "./q/grammar/qwen4ToolDfa.ts"
 import type { QClassEExecReceipt } from "./q/seams.ts"
 import {
+  buildThinkingCapCarryForwardCue,
   DEFAULT_Q_THINKING_CAP_POLICY,
   resolveThinkingBudgetForAttempt,
   wrapResponseWithThinkingCap,
@@ -451,6 +452,8 @@ interface AgentQRequestMeta {
   readonly toolDfa?: Qwen4XmlToolDfa | undefined
   readonly maxThinkingTokens: number
   readonly attemptIndex: number
+  readonly maxCarryForwardChars?: number | undefined
+  readonly continueAfterCap?: ((receipt: QThinkingCapHitReceipt) => Promise<Response | null>) | undefined
 }
 
 export const shouldUseAgentQQwen4Backend = (
@@ -672,6 +675,7 @@ export const createAgentQProviderPlugin = (
               let toolParamTypes: Qwen4ToolParamSchemaMap | undefined
               let toolDfa: Qwen4XmlToolDfa | undefined
               let scrubbedSecretsCount = 0
+              let capturedEffectiveBody: Record<string, unknown> | null = null
               if (parsedBody !== null) {
                 toolParamTypes = extractQwen4ToolParamTypes(parsedBody["tools"])
                 toolDfa = new Qwen4XmlToolDfa(parsedBody["tools"])
@@ -689,6 +693,7 @@ export const createAgentQProviderPlugin = (
                     effectiveParsedBody = { ...parsedBody, messages: scrubRes.messages }
                   }
                 }
+                capturedEffectiveBody = effectiveParsedBody
 
                 if (
                   options.enablePrefixPrewarm !== false &&
@@ -832,6 +837,71 @@ export const createAgentQProviderPlugin = (
                 )
               }
 
+              const continueAfterCap =
+                !isAuxiliary &&
+                capturedEffectiveBody !== null &&
+                Array.isArray(capturedEffectiveBody["messages"])
+                  ? async (receipt: QThinkingCapHitReceipt): Promise<Response | null> => {
+                      if (mergedSignal.aborted) return null
+                      const carryCue = buildThinkingCapCarryForwardCue(
+                        receipt.truncatedDraft,
+                        0,
+                        policy?.maxCarryForwardChars
+                      )
+                      const contMessages = [
+                        ...(capturedEffectiveBody["messages"] as ReadonlyArray<unknown>),
+                        { role: "user", content: carryCue }
+                      ]
+                      const contBody = JSON.stringify(
+                        normalizeAgentQQwen4RequestBody(
+                          { ...capturedEffectiveBody, messages: contMessages },
+                          { reasoningEffort: "off" }
+                        )
+                      )
+                      const contHeaders = new Headers(headers)
+                      if (isRemoteRoute && resolvedRoute?.signRequest) {
+                        const signedCont = resolvedRoute.signRequest({
+                          method: "POST",
+                          path: "/v1/chat/completions",
+                          body: contBody
+                        })
+                        for (const [k, v] of Object.entries(signedCont.headers)) {
+                          contHeaders.set(k, v)
+                        }
+                      } else if (isRemoteRoute) {
+                        contHeaders.set(
+                          "x-oa-request-id",
+                          `oa-cap-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+                        )
+                      }
+                      if (sid && options.registerActiveStreamCanceller) {
+                        options.registerActiveStreamCanceller(sid, () => {
+                          triggerRemoteCancel()
+                          reqAbort.abort(new Error("steer_preempted_idle_sample"))
+                        })
+                      }
+                      const contFetch = resolvedRoute?.fetchImpl ?? options.fetchImpl ?? fetch
+                      const rawCont = await contFetch(targetUrl, {
+                        method: "POST",
+                        headers: contHeaders,
+                        body: contBody,
+                        signal: mergedSignal
+                      })
+                      if (!rawCont.ok || !rawCont.body) return null
+                      return wrapPsionicQwen4ResponseForToolCalls(rawCont, {
+                        toolParamTypes,
+                        onStatus: options.onTurnStatus
+                          ? (status) => {
+                              options.onTurnStatus?.({
+                                ...(sid ? { sessionId: sid } : {}),
+                                ...status
+                              })
+                            }
+                          : undefined
+                      })
+                    }
+                  : undefined
+
               const meta: AgentQRequestMeta = {
                 isQwen4Backend: true,
                 isRemoteRoute,
@@ -848,7 +918,11 @@ export const createAgentQProviderPlugin = (
                 ...(toolParamTypes ? { toolParamTypes } : {}),
                 ...(toolDfa ? { toolDfa } : {}),
                 maxThinkingTokens: options.thinkingCap === false ? 0 : budgetRes.maxThinkingTokens,
-                attemptIndex
+                attemptIndex,
+                ...(policy?.maxCarryForwardChars !== undefined
+                  ? { maxCarryForwardChars: policy.maxCarryForwardChars }
+                  : {}),
+                ...(continueAfterCap ? { continueAfterCap } : {})
               }
 
               const trackedReq = telemetryTracker.buildTrackedRequest({
@@ -975,26 +1049,34 @@ export const createAgentQProviderPlugin = (
                       }
               })
 
-              let hitCapThisStep = false
               const capWrapped =
                 meta.maxThinkingTokens > 0 && !suppressAuxiliary
                   ? wrapResponseWithThinkingCap(xmlNormalized, {
                       maxThinkingTokens: meta.maxThinkingTokens,
                       attemptIndex: meta.attemptIndex,
+                      ...(meta.maxCarryForwardChars !== undefined
+                        ? { maxCarryForwardChars: meta.maxCarryForwardChars }
+                        : {}),
                       ...(sid ? { sessionId: sid } : {}),
+                      ...(meta.continueAfterCap ? { continueAfterCap: meta.continueAfterCap } : {}),
                       onBudgetHit: (receipt) => {
-                        hitCapThisStep = true
                         if (sid) {
                           cappedAttemptBySession.set(sid, meta.attemptIndex + 1)
                         }
                         options.onThinkingCapHit?.(receipt)
+                      },
+                      onCleanFinish: () => {
+                        if (sid) {
+                          cappedAttemptBySession.delete(sid)
+                        }
                       }
                     })
-                  : xmlNormalized
-
-              if (sid && !hitCapThisStep && !suppressAuxiliary) {
-                cappedAttemptBySession.delete(sid)
-              }
+                  : (() => {
+                      if (sid && !suppressAuxiliary) {
+                        cappedAttemptBySession.delete(sid)
+                      }
+                      return xmlNormalized
+                    })()
 
               const remoteInlineClassE = rawResponse.headers.get("x-oa-classe-inline") === "1"
               const classEWrapped =
