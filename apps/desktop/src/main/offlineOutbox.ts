@@ -3,6 +3,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   EncryptedOfflineOutboxCore,
   type EncryptedOutboxEntry,
@@ -25,17 +26,13 @@ function hardenSqlitePermissions(dbPath: string): void {
   if (dbPath === ":memory:") return
   try {
     fs.chmodSync(path.dirname(dbPath), 0o700)
-  } catch {
-    // best-effort on filesystems without POSIX chmod
-  }
+  } catch (err) { recordNonFatalError("desktop/offline-outbox", err, "chmod-db-dir") }
   for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     try {
       if (fs.existsSync(candidate)) {
         fs.chmodSync(candidate, 0o600)
       }
-    } catch {
-      // best-effort on filesystems without POSIX chmod
-    }
+    } catch (err) { recordNonFatalError("desktop/offline-outbox", err, "chmod-db-file") }
   }
 }
 
@@ -232,9 +229,7 @@ export class SqliteEncryptedOutboxStorage implements EncryptedOutboxStorage {
     } catch (err) {
       try {
         this.db.exec("ROLLBACK")
-      } catch {
-        // ignore rollback failure
-      }
+      } catch (rollbackErr) { recordNonFatalError("desktop/offline-outbox", rollbackErr, "rollback-tx") }
       throw err
     }
     hardenSqlitePermissions(this.dbPath)
@@ -256,9 +251,7 @@ export class SqliteEncryptedOutboxStorage implements EncryptedOutboxStorage {
     this.closed = true
     try {
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
-    } catch {
-      // best-effort checkpoint
-    }
+    } catch (err) { recordNonFatalError("desktop/offline-outbox", err, "wal-checkpoint") }
     this.db.close()
     this.localKey.fill(0)
   }

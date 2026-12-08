@@ -1,6 +1,7 @@
 import { ConvexClient } from "convex/browser"
 import { makeFunctionReference } from "convex/server"
 import { Context, Duration, Effect, Fiber, Layer, ManagedRuntime, Schedule } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   type AppConversationSnapshot,
   type AppConversationSummary,
@@ -290,9 +291,7 @@ export class AppConvexLiveConnection {
     if (this.unsubSnapshot !== null) {
       try {
         this.unsubSnapshot()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-snapshot") }
       this.unsubSnapshot = null
     }
     if (this.client !== null && this.accountId.length > 0 && next.length > 0) {
@@ -315,9 +314,7 @@ export class AppConvexLiveConnection {
     if (this.unsubCredits !== null) {
       try {
         this.unsubCredits()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-credits") }
       this.unsubCredits = null
     }
     const cleanTeamId = teamId && teamId.trim().length > 0 ? teamId.trim() : undefined
@@ -345,9 +342,7 @@ export class AppConvexLiveConnection {
     if (this.unsubProjects !== null) {
       try {
         this.unsubProjects()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-projects") }
       this.unsubProjects = null
     }
     if (this.client !== null && this.accountId.length > 0 && this.onProjects) {
@@ -365,9 +360,7 @@ export class AppConvexLiveConnection {
     if (this.unsubTeamDetails !== null) {
       try {
         this.unsubTeamDetails()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-team-details") }
       this.unsubTeamDetails = null
     }
     if (this.client !== null && this.accountId.length > 0 && next.length > 0 && this.onTeamDetails) {
@@ -388,9 +381,7 @@ export class AppConvexLiveConnection {
     if (this.unsubProjectWorkspace !== null) {
       try {
         this.unsubProjectWorkspace()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-project-workspace") }
       this.unsubProjectWorkspace = null
     }
     if (
@@ -535,9 +526,7 @@ export class AppConvexLiveConnection {
       if (unsub !== null) {
         try {
           unsub()
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("web/convex-live", err, "unsub-teardown") }
       }
     }
     if (this.unsubWriteSettled !== null) {
@@ -547,7 +536,7 @@ export class AppConvexLiveConnection {
     if (this.client !== null) {
       const closing = this.client
       this.client = null
-      void closing.close().catch(() => undefined)
+      void closing.close().catch((err) => { recordNonFatalError("web/convex-live", err, "close-previous-client") })
     }
   }
 
@@ -575,7 +564,7 @@ export class AppConvexLiveConnection {
       return
     }
     if (gen !== this.startGen || this.accountId !== accountId) {
-      void client.close().catch(() => undefined)
+      void client.close().catch((err) => { recordNonFatalError("web/convex-live", err, "close-stale-client") })
       return
     }
 
@@ -603,9 +592,7 @@ export class AppConvexLiveConnection {
           }
         }
       })
-    } catch {
-      // ignore if internal subscription unavailable
-    }
+    } catch (err) { recordNonFatalError("web/convex-live", err, "connection-state-sub") }
 
     this.unsubConversations = client.onUpdate(
       LIST_CONVERSATIONS_QUERY,

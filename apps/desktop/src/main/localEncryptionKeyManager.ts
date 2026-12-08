@@ -3,6 +3,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   isLocalEncryptedField,
   OA_LOCAL_ENVELOPE_PREFIX,
@@ -53,26 +54,20 @@ function writeFileAtomically0600(filePath: string, data: Buffer): void {
   if (process.platform !== "win32") {
     try {
       fs.chmodSync(dir, 0o700)
-    } catch {
-      // best-effort on filesystems without POSIX chmod
-    }
+    } catch (err) { recordNonFatalError("desktop/local-key-manager", err, "chmod-key-dir") }
   }
   const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString("hex")}.tmp`
   fs.writeFileSync(tmpPath, data, { mode: 0o600 })
   if (process.platform !== "win32") {
     try {
       fs.chmodSync(tmpPath, 0o600)
-    } catch {
-      // best-effort
-    }
+    } catch (err) { recordNonFatalError("desktop/local-key-manager", err, "chmod-tmp-key-file") }
   }
   fs.renameSync(tmpPath, filePath)
   if (process.platform !== "win32") {
     try {
       fs.chmodSync(filePath, 0o600)
-    } catch {
-      // best-effort
-    }
+    } catch (err) { recordNonFatalError("desktop/local-key-manager", err, "chmod-key-file") }
   }
 }
 
@@ -166,9 +161,7 @@ export class DesktopLocalKeyManager {
         try {
           fs.chmodSync(path.dirname(this.keyFilePath), 0o700)
           fs.chmodSync(this.keyFilePath, 0o600)
-        } catch {
-          // best-effort
-        }
+        } catch (err) { recordNonFatalError("desktop/local-key-manager", err, "chmod-existing-key-file") }
       }
       return decoded
     }

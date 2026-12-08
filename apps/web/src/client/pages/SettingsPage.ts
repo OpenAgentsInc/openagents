@@ -2,6 +2,7 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Context, Effect, Layer, Queue, Schema, Stream } from "effect"
 import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { ModeStateSchema } from "@openagentsinc/shared/mode.ts"
 import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReaderAnnouncerLevel } from "@openagentsinc/shared/thread-hygiene.ts"
 import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type ProviderQuotaSnapshot, quotaToneForPct, UsageSummary } from "@openagentsinc/shared/usage.ts"
@@ -271,9 +272,7 @@ export class LocalMicLoopbackController {
     for (const fn of this.listeners) {
       try {
         fn(this.snap)
-      } catch {
-        // isolate subscriber failures
-      }
+      } catch (err) { recordNonFatalError("web/settings-page", err, "mic-test-subscriber") }
     }
   }
 
@@ -295,24 +294,20 @@ export class LocalMicLoopbackController {
     }
     this.analyser = null
     if (this.audioCtx) {
-      void this.audioCtx.close().catch(() => undefined)
+      void this.audioCtx.close().catch((err) => { recordNonFatalError("web/settings-page", err, "mic-test-audio-ctx-close") })
       this.audioCtx = null
     }
     if (this.recorder && this.recorder.state !== "inactive") {
       try {
         this.recorder.stop()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("web/settings-page", err, "mic-test-recorder-stop") }
     }
     this.recorder = null
     if (this.stream) {
       for (const track of this.stream.getTracks()) {
         try {
           track.stop()
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("web/settings-page", err, "mic-test-track-stop") }
       }
       this.stream = null
     }
@@ -322,17 +317,13 @@ export class LocalMicLoopbackController {
     if (this.audioEl) {
       try {
         this.audioEl.pause()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("web/settings-page", err, "mic-test-audio-pause") }
       this.audioEl = null
     }
     if (this.objectUrl && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
       try {
         URL.revokeObjectURL(this.objectUrl)
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("web/settings-page", err, "mic-test-revoke-url") }
       this.objectUrl = null
     }
   }
@@ -388,9 +379,7 @@ export class LocalMicLoopbackController {
           source.connect(analyser)
           this.audioCtx = ctx
           this.analyser = analyser
-        } catch {
-          // level metering best-effort
-        }
+        } catch (err) { recordNonFatalError("web/settings-page", err, "mic-test-level-meter") }
       }
 
       const chunks: Array<Blob> = []
@@ -501,9 +490,7 @@ export class LocalMicLoopbackController {
       try {
         this.recorder.stop()
         return this.snap
-      } catch {
-        // fall through
-      }
+      } catch (err) { recordNonFatalError("web/settings-page", err, "mic-test-stop-recording") }
     }
     const elapsed =
       this.startedAt > 0
@@ -608,9 +595,7 @@ const enumerateBrowserMicrophones = async (): Promise<Array<MicDeviceItem>> => {
       const label = device.label?.trim() || `Microphone ${++unnamedIndex}`
       out.push({ value: id, label })
     }
-  } catch {
-    // gracefully retain System default fallback
-  }
+  } catch (err) { recordNonFatalError("web/settings-page", err, "enumerate-audio-inputs") }
   return out
 }
 

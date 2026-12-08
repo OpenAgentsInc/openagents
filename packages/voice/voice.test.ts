@@ -1,7 +1,8 @@
 import { Effect, Layer, Schema, SubscriptionRef } from "effect"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import {
   BrowserAudioInputService,
+  BrowserAudioOutput,
   BrowserAudioOutputService,
   computeRmsLevel,
   decodePcm16Base64,
@@ -922,5 +923,61 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     })
     expect(decodedErr).toBeInstanceOf(VoiceError)
     expect(decodedErr.code).toBe("connection_timeout")
+  })
+
+  it("structured-logs non-fatal WebAudio cleanup errors instead of swallowing them silently (#14542)", async () => {
+    const prevDebug = process.env["OA_DEBUG_ERRORS"]
+    const prevAudioCtx = (globalThis as Record<string, unknown>)["AudioContext"]
+    const debugSpy = vi.spyOn(console, "debug").mockImplementation(() => {})
+    process.env["OA_DEBUG_ERRORS"] = "1"
+    try {
+      class FailingAudioContext {
+        state = "suspended"
+        currentTime = 0
+        destination = {}
+        resume() {
+          return Promise.reject(new Error("resume-blocked"))
+        }
+        createBuffer(_ch: number, len: number, _rate: number) {
+          return {
+            duration: len / 24_000,
+            copyToChannel() {}
+          }
+        }
+        createBufferSource() {
+          return {
+            buffer: null,
+            onended: null,
+            connect() {},
+            start() {},
+            stop() {
+              throw new Error("source-already-stopped")
+            },
+            disconnect() {}
+          }
+        }
+        close() {
+          return Promise.reject(new Error("context-close-failed"))
+        }
+      }
+      ;(globalThis as Record<string, unknown>)["AudioContext"] = FailingAudioContext
+
+      const output = new BrowserAudioOutput()
+      const pcm = encodePcm16Base64(new Int16Array([500, -500, 250, -250]))
+      output.enqueuePcm16Base64(pcm)
+      await output.close()
+      await Promise.resolve()
+
+      const messages = debugSpy.mock.calls.map((args) => String(args[0] ?? ""))
+      expect(messages.some((m) => m.includes("[voice/audio] non-fatal error (stop-playback-source): source-already-stopped"))).toBe(true)
+      expect(messages.some((m) => m.includes("[voice/audio] non-fatal error (close-playback-context): context-close-failed"))).toBe(true)
+      expect(messages.some((m) => m.includes("[voice/audio] non-fatal error (resume-playback-context): resume-blocked"))).toBe(true)
+    } finally {
+      debugSpy.mockRestore()
+      if (prevDebug === undefined) delete process.env["OA_DEBUG_ERRORS"]
+      else process.env["OA_DEBUG_ERRORS"] = prevDebug
+      if (prevAudioCtx === undefined) delete (globalThis as Record<string, unknown>)["AudioContext"]
+      else (globalThis as Record<string, unknown>)["AudioContext"] = prevAudioCtx
+    }
   })
 })

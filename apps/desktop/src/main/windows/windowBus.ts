@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main multi-window renderer broadcast bus, sender-scoped RPC/ACK replies, and single-flight Git review status publisher #14325).
 import type { BrowserWindow } from "electron"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { OA_IPC } from "../../shared/ipc.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import { getGitReviewSnapshot, type GitReviewSnapshot } from "../ide/git.ts"
@@ -109,7 +110,9 @@ export function createDesktopWindowBus(deps: DesktopWindowBusDeps): DesktopWindo
       !rt.localOnlyMode &&
       !isSmokeExitEnabled()
     ) {
-      void rt.engine.prewarmInferenceConnection().catch(() => undefined)
+      void rt.engine.prewarmInferenceConnection().catch((err) => {
+        recordNonFatalError("desktop/window-bus", err, "prewarm-inference-connection")
+      })
     }
   }
 
@@ -171,10 +174,14 @@ export function createDesktopWindowBus(deps: DesktopWindowBusDeps): DesktopWindo
     attachedWindows.add(win)
     win.on("focus", () => {
       focusWebInput()
-      void refreshGitStatusAndPush({ minIntervalMs: 3_000 }).catch(() => undefined)
+      void refreshGitStatusAndPush({ minIntervalMs: 3_000 }).catch((err) => {
+        recordNonFatalError("desktop/window-bus", err, "focus-git-refresh")
+      })
       const rt = deps.getRuntime()
       if (rt) {
-        void rt.authCoordinator.verifyAuthStateOnRecovery("focus").catch(() => undefined)
+        void rt.authCoordinator.verifyAuthStateOnRecovery("focus").catch((err) => {
+          recordNonFatalError("desktop/window-bus", err, "focus-auth-recovery")
+        })
       }
     })
     win.webContents.on("did-finish-load", () => {

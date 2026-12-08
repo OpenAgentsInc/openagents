@@ -8,6 +8,7 @@ import {
 import { DEFAULT_COLOR_THEME_ID, UI_COLOR_THEMES } from "@openagentsinc/ui/tokens"
 import type { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import type { DesktopOsName } from "../../shared/ipc.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 /**
  * Darklit native window colours (docs/design/DESIGN-BIBLE.md §3.1, Part 8).
@@ -110,20 +111,14 @@ export function applyColorThemeToBrowserWindow(
 
   try {
     nativeTheme.themeSource = "dark"
-  } catch {
-    // ignore in headless test stubs without nativeTheme setter
-  }
+  } catch (err) { recordNonFatalError("desktop/window-defaults", err, "native-theme-source") }
   try {
     win.setBackgroundColor(base.backgroundColor)
-  } catch {
-    // ignore
-  }
+  } catch (err) { recordNonFatalError("desktop/window-defaults", err, "set-background-color") }
   if (process.platform === "win32" && typeof win.setTitleBarOverlay === "function") {
     try {
       win.setTitleBarOverlay(titlebarOverlay(base.id))
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("desktop/window-defaults", err, "set-titlebar-overlay") }
   }
 }
 
@@ -134,14 +129,10 @@ export function applyColorThemeToAllWindows(
   const base = resolveDesktopThemeWindowColors(colorTheme)
   try {
     nativeTheme.themeSource = "dark"
-  } catch {
-    // ignore
-  }
+  } catch (err) { recordNonFatalError("desktop/window-defaults", err, "apply-all-native-theme") }
   try {
     for (const win of BrowserWindow.getAllWindows()) {
       applyColorThemeToBrowserWindow(win, base.id)
     }
-  } catch {
-    // ignore in unit tests when BrowserWindow is mocked
-  }
+  } catch (err) { recordNonFatalError("desktop/window-defaults", err, "apply-all-browser-windows") }
 }

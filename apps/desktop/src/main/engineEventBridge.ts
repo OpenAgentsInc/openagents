@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main OpenAgentsEngine event-to-renderer projection, notifications, and badge synchronization #14325).
 import type { OpenAgentsEngine, OpenAgentsEngineEvent } from "@openagentsinc/agent"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import type { getDesktopLogger } from "./logging.ts"
 import { showBackgroundNotification } from "./native.ts"
@@ -117,7 +118,9 @@ export function createDesktopEngineEventHandler(
         `Engine reported unrecoverable auth failure (${event.status}: ${event.reason})`
       )
       if (!curRt.localOnlyMode) {
-        void curRt.authCoordinator.verifyAuthStateAsync().catch(() => undefined)
+        void curRt.authCoordinator.verifyAuthStateAsync().catch((err) => {
+          recordNonFatalError("desktop/engine-event-bridge", err, "auth-required-verify")
+        })
       }
       return
     }
@@ -140,10 +143,14 @@ export function createDesktopEngineEventHandler(
         )
       }
       if (event.ending === "auth_required" && !curRt.localOnlyMode) {
-        void curRt.authCoordinator.verifyAuthStateAsync().catch(() => undefined)
+        void curRt.authCoordinator.verifyAuthStateAsync().catch((err) => {
+          recordNonFatalError("desktop/engine-event-bridge", err, "turn-ended-auth-verify")
+        })
       }
       logger.info("engine", `Turn ended (${event.ending})`)
-      void windowBus.refreshGitStatusAndPush().catch(() => undefined)
+      void windowBus.refreshGitStatusAndPush().catch((err) => {
+        recordNonFatalError("desktop/engine-event-bridge", err, "turn-ended-git-refresh")
+      })
       if (engine) {
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }

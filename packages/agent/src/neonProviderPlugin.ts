@@ -10,6 +10,7 @@ import { promisify } from "node:util"
 import zlib from "node:zlib"
 import { Model, Plugin, Provider } from "@opencode/plugin/effect"
 import { Effect } from "effect"
+import { recordNonFatalError, recordNonFatalErrorEffect } from "@openagentsinc/shared/error-format.ts"
 import {
   isUpstreamMalformedMediaError,
   sanitizeMultimodalMessages
@@ -384,9 +385,14 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               let attemptedRefresh = false
               if (options.refreshAuthHeader) {
                 attemptedRefresh = true
-                const refreshed = yield* Effect.promise(() =>
-                  Promise.resolve(options.refreshAuthHeader!({ force: false })).catch(() => null)
+                const refreshed = yield* Effect.tryPromise(() =>
+                  Promise.resolve(options.refreshAuthHeader!({ force: false }))
                 ).pipe(
+                  Effect.catch((err) =>
+                    recordNonFatalErrorEffect("agent/neon-provider", err, "auth-refresh-soft").pipe(
+                      Effect.as(null)
+                    )
+                  ),
                   Effect.onInterrupt(() =>
                     Effect.sync(() => {
                       if (requireAuth && !(options.getAuthHeader()?.trim() ?? "")) {
@@ -510,9 +516,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                       bodyText = JSON.stringify(bodyObj)
                     }
                   }
-                } catch {
-                  // leave non-JSON bodies untouched
-                }
+                } catch (err) { recordNonFatalError("agent/neon-provider", err, "parse-outgoing-json-body") }
               }
 
               let requestBodyInit: BodyInit | undefined = bodyText
@@ -607,9 +611,14 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               if (event.response.status === 401 && options.refreshAuthHeader) {
                 const freshHeader =
                   (
-                    yield* Effect.promise(() =>
-                      Promise.resolve(options.refreshAuthHeader!({ force: true })).catch(() => null)
+                    yield* Effect.tryPromise(() =>
+                      Promise.resolve(options.refreshAuthHeader!({ force: true }))
                     ).pipe(
+                      Effect.catch((err) =>
+                        recordNonFatalErrorEffect("agent/neon-provider", err, "auth-refresh-forced").pipe(
+                          Effect.as(null)
+                        )
+                      ),
                       Effect.onInterrupt(() =>
                         Effect.sync(() => {
                           if (!(options.getAuthHeader()?.trim() ?? "")) {
@@ -649,8 +658,12 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                       retryBodyInit = reencoded.body as BodyInit
                     }
                   }
-                  yield* Effect.promise(() =>
-                    Promise.resolve(event.response.body?.cancel().catch(() => undefined))
+                  yield* Effect.tryPromise(() =>
+                    Promise.resolve(event.response.body?.cancel())
+                  ).pipe(
+                    Effect.catch((err) =>
+                      recordNonFatalErrorEffect("agent/neon-provider", err, "cancel-401-retry-body")
+                    )
                   )
                   const retried = yield* Effect.promise(() =>
                     fetch(event.request.url, {
@@ -667,8 +680,12 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               // Desktop can re-verify / return to sign-in, and surface a friendly session-expired
               // error instead of raw server text ("Authentication required").
               if (event.response.status === 401) {
-                yield* Effect.promise(() =>
-                  Promise.resolve(event.response.body?.cancel().catch(() => undefined))
+                yield* Effect.tryPromise(() =>
+                  Promise.resolve(event.response.body?.cancel())
+                ).pipe(
+                  Effect.catch((err) =>
+                    recordNonFatalErrorEffect("agent/neon-provider", err, "cancel-401-body")
+                  )
                 )
                 options.onAuthLost?.({
                   sessionId: timingMeta?.sessionId,
@@ -704,8 +721,14 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               ) {
                 const origBodyText = outgoingJsonBodies.get(event.request)
                 if (origBodyText !== undefined) {
-                  const errText = yield* Effect.promise(() =>
-                    event.response.clone().text().catch(() => "")
+                  const errText = yield* Effect.tryPromise(() =>
+                    event.response.clone().text()
+                  ).pipe(
+                    Effect.catch((err) =>
+                      recordNonFatalErrorEffect("agent/neon-provider", err, "read-compression-error-body").pipe(
+                        Effect.as("")
+                      )
+                    )
                   )
                   if (isUnsupportedRequestCompressionError(event.response.status, errText)) {
                     unsupportedCompressionTargets.add(event.request.url)
@@ -714,8 +737,12 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     retryHeaders.delete("content-encoding")
                     retryHeaders.delete("x-decoded-content-length")
                     retryHeaders.set("content-type", "application/json")
-                    yield* Effect.promise(() =>
-                      Promise.resolve(event.response.body?.cancel().catch(() => undefined))
+                    yield* Effect.tryPromise(() =>
+                      Promise.resolve(event.response.body?.cancel())
+                    ).pipe(
+                      Effect.catch((err) =>
+                        recordNonFatalErrorEffect("agent/neon-provider", err, "cancel-compression-retry-body")
+                      )
                     )
                     const retried = yield* Effect.promise(() =>
                       fetch(event.request.url, {
@@ -737,8 +764,14 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
               if (event.response.status === 400) {
                 const origBodyText = outgoingJsonBodies.get(event.request)
                 if (origBodyText !== undefined) {
-                  const errText = yield* Effect.promise(() =>
-                    event.response.clone().text().catch(() => "")
+                  const errText = yield* Effect.tryPromise(() =>
+                    event.response.clone().text()
+                  ).pipe(
+                    Effect.catch((err) =>
+                      recordNonFatalErrorEffect("agent/neon-provider", err, "read-malformed-media-error-body").pipe(
+                        Effect.as("")
+                      )
+                    )
                   )
                   if (isUpstreamMalformedMediaError(400, errText)) {
                     try {
@@ -777,9 +810,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                           event.response = retried
                         }
                       }
-                    } catch {
-                      // leave original error response if retry parsing fails
-                    }
+                    } catch (err) { recordNonFatalError("agent/neon-provider", err, "malformed-media-retry-parse") }
                   }
                 }
               }
@@ -845,15 +876,15 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   sourceClosed = true
                   try {
                     sourceController?.close()
-                  } catch {
-                    // ignore already-closed controller
-                  }
+                  } catch (err) { recordNonFatalError("agent/neon-provider", err, "close-stream-controller") }
                 }
                 const cancelUpstream = () => {
                   resolveEarlyClose?.()
                   if (cancelledUpstream) return
                   cancelledUpstream = true
-                  void upstreamReader.cancel().catch(() => undefined)
+                  void upstreamReader.cancel().catch((err) => {
+                    recordNonFatalError("agent/neon-provider", err, "cancel-upstream-reader")
+                  })
                 }
                 if (timingMeta?.sessionId) {
                   options.registerActiveStreamCanceller?.(timingMeta.sessionId, () => {

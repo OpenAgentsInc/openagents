@@ -5,6 +5,27 @@ import {
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE
 } from "./protocol.ts"
 
+const isVoiceAudioDebugEnabled = (): boolean => {
+  try {
+    if (typeof process !== "undefined" && process.env) {
+      const flag = process.env["OA_DEBUG_ERRORS"] ?? process.env["DEBUG"]
+      return flag === "1" || flag === "true" || Boolean(flag && flag.includes("openagents"))
+    }
+    if (typeof globalThis !== "undefined") {
+      return Boolean((globalThis as Record<string, unknown>)["__OA_DEBUG_ERRORS__"])
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+const recordVoiceAudioNonFatalError = (detail: string, error: unknown): void => {
+  if (!isVoiceAudioDebugEnabled()) return
+  const message = error instanceof Error ? error.message : String(error)
+  console.debug(`[voice/audio] non-fatal error (${detail}): ${message}`)
+}
+
 /**
  * Linearly resamples mono Float32 PCM samples from `fromRate` to `toRate`.
  */
@@ -291,43 +312,31 @@ export class BrowserAudioInput implements AudioInputAdapter {
     this.pendingCount = 0
     try {
       this.processorNode?.disconnect()
-    } catch {
-      // ignore disconnect races
-    }
+    } catch (err) { recordVoiceAudioNonFatalError("disconnect-processor", err) }
     try {
       this.sourceNode?.disconnect()
-    } catch {
-      // ignore disconnect races
-    }
+    } catch (err) { recordVoiceAudioNonFatalError("disconnect-source", err) }
     try {
       this.silentGain?.disconnect()
-    } catch {
-      // ignore disconnect races
-    }
+    } catch (err) { recordVoiceAudioNonFatalError("disconnect-silent-gain", err) }
     if (this.stream) {
       for (const track of this.stream.getTracks()) {
         try {
           track.stop()
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordVoiceAudioNonFatalError("stop-media-track", err) }
       }
       this.stream = null
     }
     if (this.workletUrl) {
       try {
         URL.revokeObjectURL(this.workletUrl)
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordVoiceAudioNonFatalError("revoke-worklet-url", err) }
       this.workletUrl = null
     }
     if (this.context) {
       try {
         await this.context.close()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordVoiceAudioNonFatalError("close-capture-context", err) }
       this.context = null
     }
     this.processorNode = null
@@ -399,7 +408,9 @@ export class BrowserAudioOutput implements AudioOutputAdapter {
     const ctx = this.ensureContext()
     if (!ctx) return
     if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {})
+      void ctx.resume().catch((err) => {
+        recordVoiceAudioNonFatalError("resume-playback-context", err)
+      })
     }
     const pcm = decodePcm16Base64(base64)
     if (pcm.length === 0) return
@@ -441,9 +452,7 @@ export class BrowserAudioOutput implements AudioOutputAdapter {
       try {
         source.stop()
         source.disconnect()
-      } catch {
-        // already ended
-      }
+      } catch (err) { recordVoiceAudioNonFatalError("stop-playback-source", err) }
     }
     this.activeSources.clear()
     this.nextStartTime = this.context?.currentTime ?? 0
@@ -455,9 +464,7 @@ export class BrowserAudioOutput implements AudioOutputAdapter {
     if (this.context) {
       try {
         await this.context.close()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordVoiceAudioNonFatalError("close-playback-context", err) }
       this.context = null
     }
   }

@@ -4,6 +4,7 @@ import electronUpdater from "electron-updater"
 import os from "node:os"
 import path from "node:path"
 import type { QuitScope } from "@openagentsinc/agent"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import {
   bundlePathFromExecutable,
@@ -129,9 +130,7 @@ async function checkDevMainManifest(manual: boolean): Promise<boolean> {
         detail: ""
       })
     }
-  } catch {
-    // Background dev-manifest check is best-effort; electron-updater still runs.
-  }
+  } catch (err) { recordNonFatalError("desktop/updater", err, "dev-manifest-check") }
   return false
 }
 
@@ -242,7 +241,9 @@ export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => 
         void checkDevMainManifest(false)
       }, DEV_POLL_INTERVAL_MS).unref()
     }
-    void autoUpdater.checkForUpdates().catch(() => undefined)
+    void autoUpdater.checkForUpdates().catch((err) => {
+      recordNonFatalError("desktop/updater", err, "auto-updater-check")
+    })
   }, 15_000)
 }
 

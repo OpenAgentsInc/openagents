@@ -12,6 +12,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Context, Duration, Effect, Fiber, Layer, ManagedRuntime, Schedule } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "./hostShellSandbox.ts"
 
 export interface ShellOutputWatchdogOptions {
@@ -44,22 +45,16 @@ const killProcessGroupAndPid = (pid: number): boolean => {
         timeout: 1_000
       })
       signaled = true
-    } catch {
-      // no direct child processes or pkill unavailable
-    }
+    } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "pkill-children") }
     try {
       process.kill(-pid, "SIGKILL")
       signaled = true
-    } catch {
-      // process may not be group leader or already exited
-    }
+    } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "kill-process-group") }
   }
   try {
     process.kill(pid, "SIGKILL")
     signaled = true
-  } catch {
-    // already exited
-  }
+  } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "kill-pid") }
   return signaled
 }
 
@@ -136,14 +131,10 @@ export class ShellOutputWatchdog {
             this.pidFiles.delete(pf)
             try {
               fs.rmSync(pf, { force: true })
-            } catch {
-              // ignore
-            }
+            } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "rm-pid-file") }
           }
         }
-      } catch {
-        // ignore transient read race
-      }
+      } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "read-pid-file") }
     }
     return pids
   }
@@ -174,9 +165,7 @@ export class ShellOutputWatchdog {
             }
           }
         }
-      } catch {
-        // ignore directory scan race
-      }
+      } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "scan-shell-output-dir") }
     }
 
     for (const [filePath, knownPid] of candidateFiles.entries()) {
@@ -207,9 +196,7 @@ export class ShellOutputWatchdog {
       try {
         fs.truncateSync(filePath, keepBytes)
         fs.appendFileSync(filePath, notice, "utf8")
-      } catch {
-        // ignore truncate race if file removed
-      }
+      } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "truncate-output-file") }
 
       try {
         this.onCapExceeded?.({
@@ -217,9 +204,7 @@ export class ShellOutputWatchdog {
           bytesObserved: size,
           killedPids
         })
-      } catch {
-        // never crash timer loop
-      }
+      } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "on-cap-exceeded-callback") }
     }
   }
 
@@ -231,7 +216,9 @@ export class ShellOutputWatchdog {
     if (fiber !== null) {
       this.runtime.runFork(Fiber.interrupt(fiber))
     }
-    void this.runtime.dispose().catch(() => {})
+    void this.runtime.dispose().catch((err) => {
+      recordNonFatalError("agent/shell-watchdog", err, "runtime-dispose")
+    })
     this.trackedOutputs.clear()
     this.pidFiles.clear()
   }

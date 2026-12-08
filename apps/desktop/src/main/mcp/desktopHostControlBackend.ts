@@ -5,6 +5,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   AGENT_Q_MODEL_OPTION_ID,
   OpenAgentsOsVmmClient,
@@ -190,7 +191,9 @@ export function createDesktopHostControlBackend(
           timeout: 30_000,
           maxBuffer: 4 * 1024 * 1024,
           env: { ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_CONNECTION: "1" }
-        }).catch(() => undefined)
+        }).catch((err) => {
+          recordNonFatalError("desktop/host-control", err, "git-worktree-prune")
+        })
       }
       const meta = getOrInitWsMeta(wsPath)
       meta.archived = false
@@ -545,16 +548,24 @@ export function createDesktopHostControlBackend(
         if (!tracked) continue
         if (tracked.subagentId) {
           if (tracked.harness === "antigravity") {
-            await deps.antigravityDelegate.stop(tracked.subagentId).catch(() => undefined)
+            await deps.antigravityDelegate.stop(tracked.subagentId).catch((err) => {
+              recordNonFatalError("desktop/host-control", err, "stop-antigravity-delegate")
+            })
           } else if (tracked.harness === "claude") {
-            await deps.claudeDelegate.stop(tracked.subagentId).catch(() => undefined)
+            await deps.claudeDelegate.stop(tracked.subagentId).catch((err) => {
+              recordNonFatalError("desktop/host-control", err, "stop-claude-delegate")
+            })
           }
         } else if (tracked.harness === "agent-q" || tracked.harness === "openagents") {
           const qCtrl = deps.getAgentQControl?.() ?? null
           if (qCtrl) {
-            await qCtrl.interrupt(tracked.id).catch(() => undefined)
+            await qCtrl.interrupt(tracked.id).catch((err) => {
+              recordNonFatalError("desktop/host-control", err, "interrupt-agent-q")
+            })
           } else {
-            await deps.getEngine()?.interrupt(tracked.id).catch(() => undefined)
+            await deps.getEngine()?.interrupt(tracked.id).catch((err) => {
+              recordNonFatalError("desktop/host-control", err, "interrupt-engine")
+            })
           }
         }
         tracked.status = "stopped"

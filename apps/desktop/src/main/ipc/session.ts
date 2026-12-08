@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main IDE state, preferences, session lifecycle, MCP, artifacts, and diagnostics IPC domain handlers #14325).
 import { clipboard, safeStorage, shell } from "electron"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
   DesktopSessionIdeMethod,
   LocalModelReasoningEffort
@@ -134,8 +135,14 @@ export async function handleSessionIdeInvoke(
               keySource: fwKey.source
             })
           : Promise.resolve(makeDefaultFireworksEndpointStatus(false, "none")),
-        rt.claudeDelegate.probeStatus().catch(() => null),
-        rt.antigravityDelegate.probe().catch(() => null)
+        rt.claudeDelegate.probeStatus().catch((err) => {
+          recordNonFatalError("desktop/ipc-session", err, "probe-claude-delegate")
+          return null
+        }),
+        rt.antigravityDelegate.probe().catch((err) => {
+          recordNonFatalError("desktop/ipc-session", err, "probe-antigravity-delegate")
+          return null
+        })
       ])
       rt.ergoStatus = ergoStatus
       rt.subqStatus = subqStatus
@@ -144,7 +151,9 @@ export async function handleSessionIdeInvoke(
       rt.antigravityDelegateStatus = antigravityDelegateStatus
       const initialTBenchTasks = rt.agentQControl?.tbench.listAutocompleteTasks() ?? []
       if (initialTBenchTasks.length === 0 && rt.agentQControl?.tbench) {
-        void rt.agentQControl.tbench.ensureCatalogReady().catch(() => undefined)
+        void rt.agentQControl.tbench.ensureCatalogReady().catch((err) => {
+          recordNonFatalError("desktop/ipc-session", err, "tbench-catalog-warmup")
+        })
       }
       return {
         platform: "electron",
@@ -294,7 +303,9 @@ export async function handleSessionIdeInvoke(
       const includeFiles = params["files"] !== false
       const res = await rt.engine.revertLastTurn(includeFiles)
       if (res.ok) {
-        void ctx.refreshGitStatusAndPush().catch(() => undefined)
+        void ctx.refreshGitStatusAndPush().catch((err) => {
+          recordNonFatalError("desktop/ipc-session", err, "revert-refresh-git")
+        })
       }
       return res
     }
@@ -394,7 +405,9 @@ export async function handleSessionIdeInvoke(
       const forceRefresh = params["forceRefresh"] === true
       let tbenchTasks = rt.agentQControl?.tbench.listAutocompleteTasks(forceRefresh) ?? []
       if (tbenchTasks.length === 0 && rt.agentQControl?.tbench) {
-        await rt.agentQControl.tbench.ensureCatalogReady().catch(() => undefined)
+        await rt.agentQControl.tbench.ensureCatalogReady().catch((err) => {
+          recordNonFatalError("desktop/ipc-session", err, "tbench-catalog-ensure")
+        })
         tbenchTasks = rt.agentQControl.tbench.listAutocompleteTasks(true)
       }
       return {

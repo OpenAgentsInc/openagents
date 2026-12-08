@@ -10,6 +10,7 @@ import {
   type LocalFileMerkleIndex
 } from "@openagentsinc/agent"
 import type { LocalModelSnapshot } from "@openagentsinc/shared/electron-bridge.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   validateLocalModelSwarmConfigParams,
   validateSwarmAddTransferParams,
@@ -84,7 +85,9 @@ export function createSwarmControllerBridge(deps: SwarmControllerBridgeDeps) {
     .then((k) => {
       cachedPfKey = k
     })
-    .catch(() => undefined)
+    .catch((err) => {
+      recordNonFatalError("desktop/swarm-controller", err, "pirateface-key-preload")
+    })
 
   const transferSupervisor = new SwarmTransferSupervisor({
     binaryPath: effectiveBinaryPath,
@@ -108,7 +111,11 @@ export function createSwarmControllerBridge(deps: SwarmControllerBridgeDeps) {
   swarmSeedManager?.setExtraTransfersProvider(() => transferSupervisor.getActiveSnapshots())
 
   const refreshCachedPiratefaceKey = async (): Promise<string | null> => {
-    cachedPfKey = (await deps.piratefaceSecretStorage?.load().catch(() => null)) ?? null
+    cachedPfKey =
+      (await deps.piratefaceSecretStorage?.load().catch((err) => {
+        recordNonFatalError("desktop/swarm-controller", err, "pirateface-key-load")
+        return null
+      })) ?? null
     return cachedPfKey
   }
 
@@ -119,7 +126,10 @@ export function createSwarmControllerBridge(deps: SwarmControllerBridgeDeps) {
     if (cachedSeederPrivKey && /^[0-9a-f]{64}$/.test(cachedSeederPrivKey)) {
       return cachedSeederPrivKey
     }
-    const stored = await deps.swarmXpSecretStorage?.load().catch(() => null)
+    const stored = await deps.swarmXpSecretStorage?.load().catch((err) => {
+      recordNonFatalError("desktop/swarm-controller", err, "swarm-xp-key-load")
+      return null
+    })
     if (stored && /^[0-9a-f]{64}$/.test(stored.trim())) {
       cachedSeederPrivKey = stored.trim()
       return cachedSeederPrivKey
@@ -127,7 +137,9 @@ export function createSwarmControllerBridge(deps: SwarmControllerBridgeDeps) {
     const created = createNewSeederIdentity()
     cachedSeederPrivKey = created.privateKeyHex
     if (deps.swarmXpSecretStorage) {
-      await deps.swarmXpSecretStorage.save(created.privateKeyHex).catch(() => undefined)
+      await deps.swarmXpSecretStorage.save(created.privateKeyHex).catch((err) => {
+        recordNonFatalError("desktop/swarm-controller", err, "swarm-xp-key-save")
+      })
     }
     return cachedSeederPrivKey
   }

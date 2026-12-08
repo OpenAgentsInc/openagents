@@ -2,6 +2,7 @@
 import { app, BrowserWindow } from "electron"
 import fs from "node:fs"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
   DesktopInitialState,
   LocalModelHardwareSnapshot,
@@ -1074,22 +1075,22 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         clientReady
       })}`
     )
-    await rt.localModels.dispose().catch(() => undefined)
-    await rt.ergoLocal.dispose().catch(() => undefined)
-    await rt.qwen4Local.dispose().catch(() => undefined)
-    await rt.dictation?.dispose().catch(() => undefined)
-    await rt.sessionMcpHost.close().catch(() => undefined)
+    await rt.localModels.dispose().catch((err) => { recordNonFatalError("desktop/smoke-runner", err, "dispose-local-models") })
+    await rt.ergoLocal.dispose().catch((err) => { recordNonFatalError("desktop/smoke-runner", err, "dispose-ergo-local") })
+    await rt.qwen4Local.dispose().catch((err) => { recordNonFatalError("desktop/smoke-runner", err, "dispose-qwen4-local") })
+    await rt.dictation?.dispose().catch((err) => { recordNonFatalError("desktop/smoke-runner", err, "dispose-dictation") })
+    await rt.sessionMcpHost.close().catch((err) => { recordNonFatalError("desktop/smoke-runner", err, "close-session-mcp") })
     await rt.engine.close()
     rt.store.close()
     app.exit(ok ? 0 : 1)
   } catch (err) {
     console.error("OA_SMOKE_ERROR", err instanceof Error ? err.stack ?? err.message : String(err))
-    await rt.localModels.dispose().catch(() => undefined)
-    await rt.ergoLocal.dispose().catch(() => undefined)
-    await rt.qwen4Local.dispose().catch(() => undefined)
-    await rt.dictation?.dispose().catch(() => undefined)
-    await rt.sessionMcpHost.close().catch(() => undefined)
-    await rt.engine.close().catch(() => undefined)
+    await rt.localModels.dispose().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-dispose-local-models") })
+    await rt.ergoLocal.dispose().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-dispose-ergo-local") })
+    await rt.qwen4Local.dispose().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-dispose-qwen4-local") })
+    await rt.dictation?.dispose().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-dispose-dictation") })
+    await rt.sessionMcpHost.close().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-close-session-mcp") })
+    await rt.engine.close().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-close-engine") })
     rt.store.close()
     app.exit(1)
   }

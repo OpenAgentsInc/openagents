@@ -18,6 +18,7 @@ import {
   systemPreferences
 } from "electron"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { fileURLToPath } from "node:url"
 import {
   OA_IPC,
@@ -110,9 +111,7 @@ function safeOpenExternal(rawUrl: string): void {
     if (parsed.protocol === "https:" || parsed.protocol === "http:" || parsed.protocol === "mailto:") {
       void shell.openExternal(parsed.toString())
     }
-  } catch {
-    // ignore malformed URLs
-  }
+  } catch (err) { recordNonFatalError("desktop/early-window", err, "open-external-url") }
 }
 
 function readNativeThemeSnapshot(): DesktopNativeThemeSnapshot {
@@ -188,9 +187,7 @@ function broadcastToTrustedWindows(channel: string, payload?: unknown): void {
         win.webContents.send(channel, payload)
       }
     }
-  } catch {
-    // ignore in unit tests
-  }
+  } catch (err) { recordNonFatalError("desktop/early-window", err, "broadcast-trusted-windows") }
 }
 
 function attachWindowChromeEvents(win: BrowserWindow): void {
@@ -321,17 +318,13 @@ function registerShellIpcHandlers(): void {
     app.on("will-quit", () => {
       unregisterGlobalCommandPaletteShortcut()
     })
-  } catch {
-    // ignore in headless stubs
-  }
+  } catch (err) { recordNonFatalError("desktop/early-window", err, "will-quit-shortcut-hook") }
 
   try {
     nativeTheme.on("updated", () => {
       broadcastToTrustedWindows(OA_IPC.NATIVE_THEME_CHANGE, readNativeThemeSnapshot())
     })
-  } catch {
-    // ignore in headless stubs
-  }
+  } catch (err) { recordNonFatalError("desktop/early-window", err, "native-theme-updated-hook") }
 
   try {
     powerMonitor.on("suspend", () => {
@@ -340,9 +333,7 @@ function registerShellIpcHandlers(): void {
     powerMonitor.on("resume", () => {
       broadcastToTrustedWindows(OA_IPC.SYSTEM_RESUME)
     })
-  } catch {
-    // ignore in headless stubs
-  }
+  } catch (err) { recordNonFatalError("desktop/early-window", err, "power-monitor-resume-hook") }
 }
 
 /**

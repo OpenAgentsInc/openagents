@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main auth & local_only mode coordinator unifying cloud verification, offline fallback, session-lost recovery, and logout #14325 #14332).
 import type { DesktopAuthManager, DesktopAuthSession } from "./auth.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import {
   AGENT_Q_MODEL_OPTION_ID,
@@ -109,7 +110,9 @@ export function createAuthModeCoordinator(
     }
     rt.authVerified = false
     rt.engine.setAccessToken(null)
-    void Promise.resolve(rt.engine.interruptAll()).catch(() => undefined)
+    void Promise.resolve(rt.engine.interruptAll()).catch((err) => {
+      recordNonFatalError("desktop/auth-coordinator", err, "logout-interrupt-all")
+    })
     rt.replyPreviewByConv.clear()
     pushAuthStateToWeb(null)
     rt.logger.warn("auth", "Session lost (refresh rejected)")
@@ -174,7 +177,9 @@ export function createAuthModeCoordinator(
           )
         })
     } else {
-      void rt.engine.start().catch(() => undefined)
+      void rt.engine.start().catch((err) => {
+        recordNonFatalError("desktop/auth-coordinator", err, "activate-session-engine-start")
+      })
     }
     if (
       !isSmokeExitEnabled() &&
@@ -182,7 +187,9 @@ export function createAuthModeCoordinator(
         isLocalModelSelection(rt.prefs.selectedModel) ||
         rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
     ) {
-      void rt.localModels?.probeAndPrewarmIfConfigured?.().catch(() => undefined)
+      void rt.localModels?.probeAndPrewarmIfConfigured?.().catch((err) => {
+        recordNonFatalError("desktop/auth-coordinator", err, "local-model-prewarm")
+      })
     }
   }
 
@@ -202,7 +209,9 @@ export function createAuthModeCoordinator(
         isLocalModelSelection(rt.prefs.selectedModel) ||
         rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
     ) {
-      void rt.localModels?.probeAndPrewarmIfConfigured?.().catch(() => undefined)
+      void rt.localModels?.probeAndPrewarmIfConfigured?.().catch((err) => {
+        recordNonFatalError("desktop/auth-coordinator", err, "local-model-prewarm")
+      })
     }
     pushAuthLocalOnlyToWeb()
     return rt.prefs
@@ -254,13 +263,18 @@ export function createAuthModeCoordinator(
               `Local-only warm start failed: ${err instanceof Error ? err.message : String(err)}`
             )
           })
-        void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+        void rt.localModels.probeAndPrewarmIfConfigured().catch((err) => {
+          recordNonFatalError("desktop/auth-coordinator", err, "verify-local-model-prewarm")
+        })
       } else if (offline) {
         if (background && wasAlreadyVerified) {
           rt.logger.info("auth", "Background auth check skipped while offline — keeping session")
           return
         }
-        await rt.localModels.ensureProbed().catch(() => null)
+        await rt.localModels.ensureProbed().catch((err) => {
+          recordNonFatalError("desktop/auth-coordinator", err, "offline-local-model-probe")
+          return null
+        })
         const ergoLocalInstalled = rt.ergoLocal.resolvePaths().installed
         const qwen4LocalInstalled = rt.qwen4Local?.resolvePaths().installed ?? false
         const useLocalOffline = shouldEnterOfflineLocalOnlyMode({
@@ -293,7 +307,9 @@ export function createAuthModeCoordinator(
         rt.authVerified = false
         rt.engine.setAccessToken(null)
         if (wasAlreadyVerified) {
-          void Promise.resolve(rt.engine.interruptAll()).catch(() => undefined)
+          void Promise.resolve(rt.engine.interruptAll()).catch((err) => {
+            recordNonFatalError("desktop/auth-coordinator", err, "session-lost-interrupt-all")
+          })
           rt.replyPreviewByConv.clear()
           pushAuthStateToWeb(null)
         } else {
@@ -301,7 +317,9 @@ export function createAuthModeCoordinator(
           rt.localOnlyMode = true
           ensureLocalFallbackModelSelected({ persistLocalOnlyFlag: true })
           pushAuthLocalOnlyToWeb()
-          void rt.engine.start().catch(() => undefined)
+          void rt.engine.start().catch((err) => {
+            recordNonFatalError("desktop/auth-coordinator", err, "local-only-engine-start")
+          })
         }
       }
       if (!background) {

@@ -25,6 +25,7 @@ import {
   writeDesktopControlManifest
 } from "@openagentsinc/agent"
 import type { LocalPsionicEndpointInfo } from "@openagentsinc/shared/hybrid-offload.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   OA_IPC,
   validateIdeInvokePayload,
@@ -413,7 +414,9 @@ function ensureRuntime(): DesktopRuntime {
       if (c.getCurrentPrefs().agentQFastPathBackgroundPrewarm === false) return
       // Non-blocking background warmup while user types Turn 2: wake local Qwen4 only if local inference is active
       if (!agentQSplitRouter.isRemoteInferenceActive()) {
-        await sidecarMutex.ensureQwen4ServerBaseUrl().catch(() => undefined)
+        await sidecarMutex.ensureQwen4ServerBaseUrl().catch((err) => {
+          recordNonFatalError("desktop/main", err, "qwen4-prewarm")
+        })
       }
     },
     onEvent: createDesktopEngineEventHandler({
@@ -488,7 +491,10 @@ function ensureRuntime(): DesktopRuntime {
         })
       },
       listModels: async () => {
-        const localSnap = await localModels.getSnapshotAsync().catch(() => null)
+        const localSnap = await localModels.getSnapshotAsync().catch((err) => {
+          recordNonFatalError("desktop/main", err, "local-models-snapshot")
+          return null
+        })
         return buildDesktopModelsList(
           localSnap,
           rt?.ergoStatus ?? null,
@@ -627,7 +633,9 @@ function ensureRuntime(): DesktopRuntime {
   void syncExternalAgentDelegatesNamespace(engine, {
     claude: claudeDelegate,
     antigravity: antigravityDelegate
-  }).catch(() => undefined)
+  }).catch((err) => {
+    recordNonFatalError("desktop/main", err, "sync-external-delegates")
+  })
   void c.sessionMcpHost
     .start()
     .then(({ baseUrl }) => {
@@ -657,7 +665,9 @@ function ensureRuntime(): DesktopRuntime {
         }
       )
     })
-    .catch(() => undefined)
+    .catch((err) => {
+      recordNonFatalError("desktop/main", err, "session-mcp-start")
+    })
   runtime = rt
   return rt
 }
@@ -675,7 +685,9 @@ function applyWorkingDirectory(rawPath: string): boolean {
   rt.recentCwds = savePersistedCwdState(canonical, updated)
   rt.logger.info("workspace", `Switched cwd to ${canonical}`)
   rt.windowBus.pushCwdStateToWeb()
-  void rt.windowBus.refreshGitStatusAndPush().catch(() => undefined)
+  void rt.windowBus.refreshGitStatusAndPush().catch((err) => {
+    recordNonFatalError("desktop/main", err, "cwd-refresh-git")
+  })
   rt.windowBus.focusWebInput()
   return true
 }
@@ -785,8 +797,12 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
         yield* Effect.logInfo(`OpenAgents Desktop ${appVersionLabel} ManagedRuntime initialized`)
       })
     )
-    .catch(() => undefined)
-  void resolveLoginShellEnv().catch(() => undefined)
+    .catch((err) => {
+      recordNonFatalError("desktop/main", err, "main-runtime-init")
+    })
+  void resolveLoginShellEnv().catch((err) => {
+    recordNonFatalError("desktop/main", err, "login-shell-env")
+  })
 
   const ipcHandlers = createTrustedIpcHandlers({
     getInitialState: () => ({
@@ -852,10 +868,12 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     resumeAuthListenerAttached = true
     try {
       powerMonitor.on("resume", () => {
-        void rt.authCoordinator.verifyAuthStateOnRecovery("resume").catch(() => undefined)
+        void rt.authCoordinator.verifyAuthStateOnRecovery("resume").catch((err) => {
+          recordNonFatalError("desktop/main", err, "power-monitor-resume-auth")
+        })
       })
-    } catch {
-      // ignore in headless stubs
+    } catch (err) {
+      recordNonFatalError("desktop/main", err, "power-monitor-hook")
     }
   }
 
@@ -872,8 +890,12 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
 
   if (!isSmokeExitEnabled()) {
     setTimeout(() => {
-      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
-      void rt.detachedRunner.ensureConnected().catch(() => undefined)
+      void rt.localModels.probeAndPrewarmIfConfigured().catch((err) => {
+        recordNonFatalError("desktop/main", err, "startup-local-model-prewarm")
+      })
+      void rt.detachedRunner.ensureConnected().catch((err) => {
+        recordNonFatalError("desktop/main", err, "startup-detached-runner-connect")
+      })
     }, 0)
   }
 
@@ -882,7 +904,10 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     try {
       if (isSmokeExitEnabled()) return
       if (!powerSaveBlocker || typeof powerSaveBlocker.start !== "function") return
-      const runnerHealth = await rt.detachedRunner.getHealth().catch(() => null)
+      const runnerHealth = await rt.detachedRunner.getHealth().catch((err) => {
+        recordNonFatalError("desktop/main", err, "sleep-blocker-runner-health")
+        return null
+      })
       const hasActiveWork =
         rt.engine.isTurnActive() ||
         rt.claudeDelegate.getActiveRunCount() > 0 ||
@@ -896,8 +921,8 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
         }
         sleepBlockerId = null
       }
-    } catch {
-      // ignore in headless stubs
+    } catch (err) {
+      recordNonFatalError("desktop/main", err, "power-save-blocker-sync")
     }
   }
   const sleepBlockerTimer = setInterval(() => {
@@ -909,8 +934,8 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     if (sleepBlockerId !== null && powerSaveBlocker && typeof powerSaveBlocker.stop === "function") {
       try {
         if (powerSaveBlocker.isStarted(sleepBlockerId)) powerSaveBlocker.stop(sleepBlockerId)
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("desktop/main", err, "power-save-blocker-stop")
       }
       sleepBlockerId = null
     }

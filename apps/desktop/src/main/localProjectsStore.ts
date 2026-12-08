@@ -4,6 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   isLocalEncryptedField,
   openLocalField,
@@ -140,17 +141,13 @@ function hardenSqlitePermissions(dbPath: string): void {
   if (dbPath === ":memory:") return
   try {
     fs.chmodSync(path.dirname(dbPath), 0o700)
-  } catch {
-    // best-effort on platforms without POSIX chmod
-  }
+  } catch (err) { recordNonFatalError("desktop/local-projects", err, "chmod-db-dir") }
   for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     try {
       if (fs.existsSync(candidate)) {
         fs.chmodSync(candidate, 0o600)
       }
-    } catch {
-      // best-effort on platforms without POSIX chmod
-    }
+    } catch (err) { recordNonFatalError("desktop/local-projects", err, "chmod-db-file") }
   }
 }
 
@@ -634,9 +631,7 @@ export function createLocalProjectsStore(
     close: () => {
       try {
         db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
-      } catch {
-        // best-effort checkpoint
-      }
+      } catch (err) { recordNonFatalError("desktop/local-projects", err, "wal-checkpoint") }
       db.close()
     }
   }

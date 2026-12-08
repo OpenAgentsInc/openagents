@@ -18,6 +18,7 @@ import {
   type OpenAgentsEngine
 } from "@openagentsinc/agent"
 import { ChatTemplateOverrideIndex } from "@openagentsinc/agent/sidecars/chatTemplateOverrides.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { DesktopAuthManager } from "./auth.ts"
 import { createAuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
@@ -136,14 +137,16 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       swarmSeedManager.setBatteryPower(powerMonitor.isOnBatteryPower())
       powerMonitor.on("on-battery", () => swarmSeedManager.setBatteryPower(true))
       powerMonitor.on("on-ac", () => swarmSeedManager.setBatteryPower(false))
-    } catch {
-      // Ignore powerMonitor errors in headless test hosts.
+    } catch (err) {
+      recordNonFatalError("desktop/runtime-factory", err, "power-monitor-hook")
     }
   }
   if (app.isReady()) {
     wirePowerMonitor()
   } else {
-    void app.whenReady().then(wirePowerMonitor).catch(() => undefined)
+    void app.whenReady().then(wirePowerMonitor).catch((err) => {
+      recordNonFatalError("desktop/runtime-factory", err, "power-monitor-ready")
+    })
   }
 
   const psionic = new PsionicLocalModelManager({
@@ -188,7 +191,9 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
 
   const templateOverrideIndex = new ChatTemplateOverrideIndex()
   let resolvedChatTemplateOverridePath: string | null = null
-  void templateOverrideIndex.loadIndex().catch(() => undefined)
+  void templateOverrideIndex.loadIndex().catch((err) => {
+    recordNonFatalError("desktop/runtime-factory", err, "template-override-load")
+  })
 
   const qwen4Local = new Qwen4LocalSupervisor({
     resourcesPath: process.resourcesPath,
@@ -226,9 +231,13 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     resolvedChatTemplateOverridePath =
       override.status === "applied" ? override.templatePath : null
   }
-  void refreshQwen4TemplateOverride().catch(() => undefined)
+  void refreshQwen4TemplateOverride().catch((err) => {
+    recordNonFatalError("desktop/runtime-factory", err, "qwen4-template-override-init")
+  })
   psionic.on("status-change", () => {
-    void refreshQwen4TemplateOverride().catch(() => undefined)
+    void refreshQwen4TemplateOverride().catch((err) => {
+      recordNonFatalError("desktop/runtime-factory", err, "qwen4-template-override-refresh")
+    })
   })
 
   let qwen4PopoutRef: ReturnType<typeof createQwen4InferencePopoutController> | null = null
@@ -374,7 +383,9 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       if (req.direct === true && eng) {
         const convId = req.conversationId?.trim() || eng.getActiveConversationId()
         eng.queueConversationContextNote(convId, formatClaudeDelegateHandoffNote(outcome, req))
-        void windowBus.refreshGitStatusAndPush().catch(() => undefined)
+        void windowBus.refreshGitStatusAndPush().catch((err) => {
+          recordNonFatalError("desktop/runtime-factory", err, "claude-delegate-git-refresh")
+        })
       }
     },
     log: (level, message) => {
@@ -471,7 +482,9 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       if (req.direct === true && eng) {
         const convId = req.conversationId?.trim() || eng.getActiveConversationId()
         eng.queueConversationContextNote(convId, formatAntigravityDelegateHandoffNote(outcome, req))
-        void windowBus.refreshGitStatusAndPush().catch(() => undefined)
+        void windowBus.refreshGitStatusAndPush().catch((err) => {
+          recordNonFatalError("desktop/runtime-factory", err, "antigravity-delegate-git-refresh")
+        })
       }
     },
     log: (level, message) => {
@@ -579,11 +592,17 @@ export async function exportDesktopRuntimeDiagnostics(
   const [git, psionicDiag, openAgentsOs] = await Promise.all([
     rt.lastGitSnapshot
       ? Promise.resolve(rt.lastGitSnapshot)
-      : getGitReviewSnapshot(rt.activeCwd).catch(() => null),
+      : getGitReviewSnapshot(rt.activeCwd).catch((err) => {
+          recordNonFatalError("desktop/runtime-factory", err, "diagnostics-git-snapshot")
+          return null
+        }),
     rt.localModels.getDiagnostics().catch((err: unknown) => ({
       error: err instanceof Error ? err.message : String(err)
     })),
-    detectOpenAgentsOs().catch(() => null)
+    detectOpenAgentsOs().catch((err) => {
+      recordNonFatalError("desktop/runtime-factory", err, "diagnostics-detect-os")
+      return null
+    })
   ])
   const outputPath =
     typeof params?.["outputPath"] === "string" && params["outputPath"].trim().length > 0

@@ -5,6 +5,7 @@ import fs from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { openagentsConfigDir } from "./state.ts"
 import {
   createDesktopStore,
@@ -25,8 +26,8 @@ function resolveScopedAuthStore(authFilePath: string): DesktopStore {
     if (existing) {
       try {
         existing.close()
-      } catch {
-        // ignore stale handle
+      } catch (err) {
+        recordNonFatalError("desktop/auth", err, "close-stale-auth-store")
       }
     }
     existing = createDesktopStore(dbPath)
@@ -155,8 +156,8 @@ export class DesktopAuthManager {
     for (const listener of this.sessionListeners) {
       try {
         listener(session)
-      } catch {
-        // Isolate auth session listener failures from token persistence.
+      } catch (err) {
+        recordNonFatalError("desktop/auth", err, "session-listener")
       }
     }
   }
@@ -205,8 +206,8 @@ export class DesktopAuthManager {
     } catch {
       try {
         fs.writeFileSync(filePath, metadataPayload, { encoding: "utf8", mode: 0o600 })
-      } catch {
-        // ignore write errors
+      } catch (err) {
+        recordNonFatalError("desktop/auth", err, "write-auth-metadata")
       }
     }
   }
@@ -310,8 +311,8 @@ export class DesktopAuthManager {
     this.store.deleteSecret(WORKOS_REFRESH_TOKEN_SECRET_NAME)
     try {
       fs.rmSync(this.authFilePath(), { force: true })
-    } catch {
-      // ignore missing file
+    } catch (err) {
+      recordNonFatalError("desktop/auth", err, "remove-auth-file")
     }
     this.notifySessionListeners(null)
   }
@@ -614,8 +615,8 @@ export class DesktopAuthManager {
       if (parsed.protocol === "openagents:" && parsed.host === "github") {
         this.onGitHubCallback?.()
       }
-    } catch {
-      // ignore invalid deep link
+    } catch (err) {
+      recordNonFatalError("desktop/auth", err, "parse-deep-link")
     }
   }
 
@@ -629,8 +630,8 @@ export class DesktopAuthManager {
     if (this.activeOAuthServer) {
       try {
         this.activeOAuthServer.close()
-      } catch {
-        // ignore close error
+      } catch (err) {
+        recordNonFatalError("desktop/auth", err, "close-active-oauth-server")
       }
       this.activeOAuthServer = null
     }
@@ -751,8 +752,8 @@ export class DesktopAuthManager {
 
     try {
       server.close()
-    } catch {
-      // ignore
+    } catch (err) {
+      recordNonFatalError("desktop/auth", err, "close-oauth-server")
     }
     if (this.activeOAuthServer === server) {
       this.activeOAuthServer = null
@@ -925,7 +926,9 @@ export class DesktopAuthManager {
           ? res.json["url"]
           : ""
     if (res.status >= 200 && res.status < 300 && url.startsWith("https://")) {
-      void shell.openExternal(url).catch(() => undefined)
+      void shell.openExternal(url).catch((err) => {
+        recordNonFatalError("desktop/auth", err, "open-external-authorize-url")
+      })
       return { ok: true, authorizeUrl: url }
     }
     return {

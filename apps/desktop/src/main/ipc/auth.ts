@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main auth, cloud RPC, tool permission approval, MCP panel isolation, and Computer Use safety IPC handlers #14325).
 import type { DesktopAuthIdeMethod } from "@openagentsinc/shared/electron-bridge.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { validateComputerUseEvaluateParams } from "../../shared/ipc.ts"
 import type { DesktopAuthSession } from "../auth.ts"
 import { evaluateComputerUseSafety } from "../computer-use/computerUseGate.ts"
@@ -169,7 +170,9 @@ function activateSessionFallback(
   }
   rt.engine.setAccessToken(session.accessToken)
   ctx.pushAuthStateToWeb(session)
-  void rt.engine.start().catch(() => undefined)
+  void rt.engine.start().catch((err) => {
+    recordNonFatalError("desktop/ipc-auth", err, "engine-start-after-login")
+  })
 }
 
 /**
@@ -189,10 +192,14 @@ export function handleDesktopAuthMessage(
     case "getAuth":
       if (rt.authVerified && rt.authManager.currentSession) {
         ctx.pushAuthStateToWeb(rt.authManager.currentSession)
-        void rt.engine.hydrateJobsForConversation().catch(() => undefined)
+        void rt.engine.hydrateJobsForConversation().catch((err) => {
+          recordNonFatalError("desktop/ipc-auth", err, "hydrate-jobs-verified")
+        })
       } else if (rt.localOnlyMode) {
         ctx.pushAuthLocalOnlyToWeb()
-        void rt.engine.hydrateJobsForConversation().catch(() => undefined)
+        void rt.engine.hydrateJobsForConversation().catch((err) => {
+          recordNonFatalError("desktop/ipc-auth", err, "hydrate-jobs-local-only")
+        })
       } else {
         void ctx.verifyAuthStateAsync()
       }
@@ -200,7 +207,9 @@ export function handleDesktopAuthMessage(
 
     case "networkOnline":
       if (rt.authCoordinator) {
-        void rt.authCoordinator.verifyAuthStateOnRecovery("online").catch(() => undefined)
+        void rt.authCoordinator.verifyAuthStateOnRecovery("online").catch((err) => {
+          recordNonFatalError("desktop/ipc-auth", err, "network-online-verify-auth")
+        })
       } else {
         void ctx.verifyAuthStateAsync()
       }
@@ -238,7 +247,9 @@ export function handleDesktopAuthMessage(
           isLocalModelSelection(rt.prefs.selectedModel) ||
           rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
       ) {
-        void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+        void rt.localModels.probeAndPrewarmIfConfigured().catch((err) => {
+          recordNonFatalError("desktop/ipc-auth", err, "local-model-prewarm")
+        })
       }
       ctx.pushAuthLocalOnlyToWeb()
       if (id) replyRpc(id, { ok: true, selectedModel: rt.prefs.selectedModel })

@@ -1,5 +1,6 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14167/#14190)
 import { randomUUID } from "node:crypto"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
   CanUseTool,
   Options as ClaudeSdkOptions,
@@ -1138,9 +1139,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
         } finally {
           try {
             run.activeQuery?.close()
-          } catch {
-            // ignore
-          }
+          } catch (err) { recordNonFatalError("agent/claude-delegate", err, "close-active-query-after-turn") }
           run.activeQuery = null
         }
 
@@ -1247,9 +1246,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       this.rejectPendingPermissionsForRun(run.id, "Delegated Claude run ended.")
       try {
         run.activeQuery?.close()
-      } catch {
-        // Ignore close errors
-      }
+      } catch (err) { recordNonFatalError("agent/claude-delegate", err, "close-active-query-cleanup") }
       run.activeQuery = null
       run.abortController = null
       this.resolveIdleWaiters(run.id)
@@ -1328,20 +1325,14 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     run.waitingPermission = false
     this.rejectPendingPermissionsForRun(run.id, "Stopped by user.")
     try {
-      await run.activeQuery?.interrupt().catch(() => undefined)
-    } catch {
-      // Ignore interrupt errors
-    }
+      await run.activeQuery?.interrupt().catch((err) => { recordNonFatalError("agent/claude-delegate", err, "stop-query-interrupt-async") })
+    } catch (err) { recordNonFatalError("agent/claude-delegate", err, "stop-query-interrupt") }
     try {
       run.abortController?.abort()
-    } catch {
-      // Ignore abort errors
-    }
+    } catch (err) { recordNonFatalError("agent/claude-delegate", err, "stop-abort-controller") }
     try {
       run.activeQuery?.close()
-    } catch {
-      // Ignore close errors
-    }
+    } catch (err) { recordNonFatalError("agent/claude-delegate", err, "stop-query-close") }
     if (preservedSessionId && !run.claudeSessionId) {
       run.claudeSessionId = preservedSessionId
     }
@@ -1372,15 +1363,11 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     run.queuedPostCompactionFollowUps.push(cleanText)
     run.steeredInterruptPending = true
     try {
-      await run.activeQuery?.interrupt().catch(() => undefined)
-    } catch {
-      // ignore
-    }
+      await run.activeQuery?.interrupt().catch((err) => { recordNonFatalError("agent/claude-delegate", err, "steer-query-interrupt-async") })
+    } catch (err) { recordNonFatalError("agent/claude-delegate", err, "steer-query-interrupt") }
     try {
       run.abortController?.abort()
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("agent/claude-delegate", err, "steer-abort-controller") }
     return true
   }
 

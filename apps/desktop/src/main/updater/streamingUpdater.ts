@@ -6,6 +6,7 @@ import os from "node:os"
 import path from "node:path"
 import { Readable } from "node:stream"
 import type { ReadableStream as NodeReadableStream } from "node:stream/web"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   resolveOriginalFsPromises,
   streamVerifyAndUnpackTarGz,
@@ -222,9 +223,7 @@ process.stdout.write("DONE=" + JSON.stringify({ extractedAppDir: dest, ...res })
           if (line.startsWith("PROGRESS=")) {
             try {
               req.onProgress?.(JSON.parse(line.slice("PROGRESS=".length)))
-            } catch {
-              // ignore
-            }
+            } catch (err) { recordNonFatalError("desktop/streaming-updater", err, "parse-progress-line") }
           } else if (line.startsWith("DONE=")) {
             doneResult = JSON.parse(line.slice("DONE=".length)) as StreamingUpdateDownloadResult
           }
@@ -296,10 +295,14 @@ export async function installExtractedAppBundle(opts: {
     }
 
     const now = new Date()
-    await fsImpl.utimes(opts.targetAppPath, now, now).catch(() => undefined)
+    await fsImpl.utimes(opts.targetAppPath, now, now).catch((err) => {
+      recordNonFatalError("desktop/streaming-updater", err, "touch-target-app")
+    })
   } finally {
     if (!keepBackup) {
-      await fsImpl.rm(backupRoot, { recursive: true, force: true }).catch(() => undefined)
+      await fsImpl.rm(backupRoot, { recursive: true, force: true }).catch((err) => {
+        recordNonFatalError("desktop/streaming-updater", err, "remove-backup-root")
+      })
     }
   }
 }

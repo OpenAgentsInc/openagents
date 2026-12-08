@@ -17,6 +17,7 @@ import {
   type ModelQualificationReceipt
 } from "@openagentsinc/agent/sidecars/modelQualification.ts"
 import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
   LocalModelBootstrapPhase,
   LocalModelBootstrapSnapshot,
@@ -96,7 +97,9 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
         indexReceiptInCache(r)
       }
     })
-    .catch(() => undefined)
+    .catch((err) => {
+      recordNonFatalError("desktop/local-model", err, "profile-store-list")
+    })
 
   let lastProgress: PsionicDownloadProgress | null = null
   let bootstrapPhase: LocalModelBootstrapPhase = "idle"
@@ -311,7 +314,9 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
           void Promise.resolve()
             .then(async () => {
               if (psionic.getSupervisorSnapshot().state !== "idle") {
-                await psionic.stopServer().catch(() => undefined)
+                await psionic.stopServer().catch((err) => {
+                  recordNonFatalError("desktop/local-model", err, "stop-server-before-qwen4")
+                })
               }
               await qwen4Local.prewarm()
             })
@@ -396,17 +401,21 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     if (!isRestoredQwen4) {
       try {
         psionic.setActiveVariantId(restoredId)
-      } catch {
-        // Ignore unknown variant fallback.
+      } catch (err) {
+        recordNonFatalError("desktop/local-model", err, "restore-active-variant")
       }
     }
     const nextPrefs = deps.savePrefs(patch)
     deps.broadcastPrefs?.(nextPrefs)
 
     if (isRestoredQwen4 && qwen4Local && psionic.store.isInstalled(restoredId)) {
-      await qwen4Local.restartServerBaseUrl().catch(() => undefined)
+      await qwen4Local.restartServerBaseUrl().catch((err) => {
+        recordNonFatalError("desktop/local-model", err, "restore-qwen4-restart")
+      })
     } else if (!isRestoredQwen4 && psionic.store.isInstalled(restoredId)) {
-      await psionic.ensureServerReady(restoredId).catch(() => undefined)
+      await psionic.ensureServerReady(restoredId).catch((err) => {
+        recordNonFatalError("desktop/local-model", err, "restore-psionic-ready")
+      })
     }
 
     const notice: LocalModelRollbackNotice = {
@@ -519,7 +528,9 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
 
       if (starterId && psionic.store.isInstalled(starterId)) {
         psionic.setActiveVariantId(starterId)
-        await psionic.ensureServerReady(starterId).catch(() => undefined)
+        await psionic.ensureServerReady(starterId).catch((err) => {
+          recordNonFatalError("desktop/local-model", err, "bootstrap-starter-ready")
+        })
         bootstrapPhase = "serving_starter_downloading_target"
         bootstrapStatusText = "Ready now (Starter) · Upgrading to Qwen4 35B-A3B…"
         inner.broadcastNow()
@@ -546,7 +557,9 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       inner.broadcastNow()
 
       if (psionic.getSupervisorSnapshot().state !== "idle") {
-        await psionic.stopServer().catch(() => undefined)
+        await psionic.stopServer().catch((err) => {
+          recordNonFatalError("desktop/local-model", err, "stop-server-before-bootstrap")
+        })
       }
       const nextPrefs = deps.savePrefs({
         localModelQwen4VariantId: targetId,
@@ -639,10 +652,14 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
           isPsionicQwen4ModelId(deps.getPrefs().selectedModel))
       ) {
         const activeQ4 = resolveActiveQwen4VariantId() ?? undefined
-        await psionic.probeHardware(activeQ4).catch(() => undefined)
+        await psionic.probeHardware(activeQ4).catch((err) => {
+          recordNonFatalError("desktop/local-model", err, "probe-hardware-qwen4")
+        })
         try {
           if (psionic.getSupervisorSnapshot().state !== "idle") {
-            await psionic.stopServer().catch(() => undefined)
+            await psionic.stopServer().catch((err) => {
+              recordNonFatalError("desktop/local-model", err, "stop-server-before-qwen4-start")
+            })
           }
           const baseUrl =
             method === "localModelServerRestart"
@@ -936,7 +953,9 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
                 }
               }
             } else {
-              await qwen4Local.dispose().catch(() => undefined)
+              await qwen4Local.dispose().catch((err) => {
+                recordNonFatalError("desktop/local-model", err, "qwen4-dispose")
+              })
             }
           }
           const snapshot = buildEnrichedSnapshot()

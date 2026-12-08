@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main floating macOS Command Palette shortcut window & openCommandMenu controller).
 import { BrowserWindow, globalShortcut, screen } from "electron"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { OA_IPC } from "../../shared/ipc.ts"
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import { isRendererUrl } from "./scheme.ts"
@@ -20,9 +21,7 @@ export function findPrimaryAppWindow(): BrowserWindow | null {
         return win
       }
     }
-  } catch {
-    // ignore in headless tests
-  }
+  } catch (err) { recordNonFatalError("desktop/command-palette", err, "find-primary-window") }
   return null
 }
 
@@ -60,9 +59,7 @@ function centerWindowOnActiveDisplay(win: BrowserWindow): void {
     const nextX = Math.round(x + (width - winW) / 2)
     const nextY = Math.round(y + Math.max(48, (height - winH) * 0.22))
     win.setPosition(nextX, nextY, false)
-  } catch {
-    // ignore in headless tests
-  }
+  } catch (err) { recordNonFatalError("desktop/command-palette", err, "position-palette-window") }
 }
 
 export function registerGlobalCommandPaletteShortcut(
@@ -88,8 +85,6 @@ export function unregisterGlobalCommandPaletteShortcut(): void {
   if (!registeredAccelerator) return
   try {
     globalShortcut.unregister(registeredAccelerator)
-  } catch {
-    // ignore
-  }
+  } catch (err) { recordNonFatalError("desktop/command-palette", err, "unregister-shortcut") }
   registeredAccelerator = null
 }

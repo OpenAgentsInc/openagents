@@ -2,6 +2,7 @@
 import { execFile } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 const GIT_TIMEOUT_MS = 8_000
 const MAX_DIFF_CHARS = 180_000
@@ -166,9 +167,7 @@ export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapsh
               files[index] = { ...cur, additions }
             }
           }
-        } catch {
-          // ignore unreadable untracked files
-        }
+        } catch (err) { recordNonFatalError("desktop/git", err, "read-untracked-file") }
       })
     )
   }
@@ -237,9 +236,7 @@ export async function getGitFileDiff(
             }
           }
         }
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("desktop/git", err, "read-untracked-diff") }
     }
   }
 
@@ -360,9 +357,7 @@ export async function listGitWorktreesAndBranches(cwd: string): Promise<{
       let resolved = curPath
       try {
         resolved = fs.realpathSync(curPath)
-      } catch {
-        // keep original path
-      }
+      } catch (err) { recordNonFatalError("desktop/git", err, "realpath-worktree") }
       worktrees.push({
         path: resolved,
         branch: curBranch || "(detached)",

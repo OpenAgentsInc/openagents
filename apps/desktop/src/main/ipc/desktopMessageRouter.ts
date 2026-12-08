@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main web-to-desktop postMessage/IPC dispatcher for submit, RPC, auth, workspace, and local model commands #14325).
 import { compileSovereignDelegationBrief, inspectPdfBuffer } from "@openagentsinc/agent"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   buildTaskWithComposerContext,
   parseExecSlashCommand,
@@ -122,14 +123,20 @@ export function handleDesktopMessageWithContext(
             isAgentQModelSelection(rt.prefs.selectedModel) ||
             isQwen4LocalModelSelection(rt.prefs.selectedModel))
         ) {
-          void rt.engine.prewarmInferenceConnection().catch(() => undefined)
+          void rt.engine.prewarmInferenceConnection().catch((err) => {
+            recordNonFatalError("desktop/ipc-router", err, "prewarm-on-conv-switch")
+          })
         }
         if (conversationId.trim().length > 0 || (knownChildIds && knownChildIds.length > 0)) {
           void rt.engine
             .hydrateSubagentsForConversation(conversationId, knownChildIds)
-            .catch(() => undefined)
+            .catch((err) => {
+              recordNonFatalError("desktop/ipc-router", err, "hydrate-subagents")
+            })
         }
-        void rt.engine.hydrateJobsForConversation(conversationId || undefined).catch(() => undefined)
+        void rt.engine.hydrateJobsForConversation(conversationId || undefined).catch((err) => {
+          recordNonFatalError("desktop/ipc-router", err, "hydrate-jobs")
+        })
       }
       return
 
@@ -140,7 +147,9 @@ export function handleDesktopMessageWithContext(
           isAgentQModelSelection(rt.prefs.selectedModel) ||
           isQwen4LocalModelSelection(rt.prefs.selectedModel))
       ) {
-        void rt.engine.prewarmInferenceConnection().catch(() => undefined)
+        void rt.engine.prewarmInferenceConnection().catch((err) => {
+          recordNonFatalError("desktop/ipc-router", err, "prewarm-on-composer-focus")
+        })
       }
       return
 
@@ -523,9 +532,7 @@ export function handleDesktopMessageWithContext(
                   status: "ready"
                 })
                 continue
-              } catch {
-                // Fall through if encrypted/damaged PDF; native PDF attachment still passed when multimodal.
-              }
+              } catch (err) { recordNonFatalError("desktop/ipc-router", err, "inspect-pdf-attachment") }
             }
           }
           if (existingText) {
