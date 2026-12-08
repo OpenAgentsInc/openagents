@@ -108,6 +108,9 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".glb": "model/gltf-binary",
+  ".ogg": "audio/ogg",
+  ".woff2": "font/woff2",
+  ".md": "text/markdown; charset=utf-8",
   ".wasm": "application/wasm",
   ".zip": "application/zip"
 }
