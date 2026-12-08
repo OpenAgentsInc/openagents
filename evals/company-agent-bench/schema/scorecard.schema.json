@@ -1,0 +1,300 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openagents.com/schemas/evals/company-agent-bench/scorecard.schema.json",
+  "title": "Company Agent Bench Unified Scorecard",
+  "description": "Unified Suite A (Chronological Replay + Retrieval Regression Gate) and Suite B (Context-Bank Colleague Elo, 95% Bootstrap CIs, Cost Pareto, Surface/Stripped Ablations, and Blind Behavior Grading) scorecard.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "run_id",
+    "generated_at",
+    "source",
+    "sanitization_audit",
+    "suite_a",
+    "suite_b",
+    "overall_passed"
+  ],
+  "properties": {
+    "schema_version": { "const": "company-agent-bench.scorecard.v1" },
+    "run_id": { "type": "string", "minLength": 1 },
+    "generated_at": { "type": "string", "minLength": 1 },
+    "source": { "type": "string", "minLength": 1 },
+    "sanitization_audit": {
+      "type": "object",
+      "required": [
+        "total_records_scanned",
+        "redacted_count",
+        "leaked_secrets",
+        "leaked_emails",
+        "leaked_tokens",
+        "passed"
+      ],
+      "properties": {
+        "total_records_scanned": { "type": "integer", "minimum": 0 },
+        "redacted_count": { "type": "integer", "minimum": 0 },
+        "leaked_secrets": { "type": "integer", "minimum": 0 },
+        "leaked_emails": { "type": "integer", "minimum": 0 },
+        "leaked_tokens": { "type": "integer", "minimum": 0 },
+        "passed": { "type": "boolean" }
+      },
+      "additionalProperties": false
+    },
+    "suite_a": {
+      "type": "object",
+      "required": [
+        "total_questions",
+        "counts_by_kind",
+        "mentions_by_bucket",
+        "simple_search",
+        "openagents_memory",
+        "gate"
+      ],
+      "properties": {
+        "total_questions": { "type": "integer", "minimum": 0 },
+        "counts_by_kind": {
+          "type": "object",
+          "required": ["authorship", "mentions", "reply_matching"],
+          "properties": {
+            "authorship": { "type": "integer", "minimum": 0 },
+            "mentions": { "type": "integer", "minimum": 0 },
+            "reply_matching": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "mentions_by_bucket": {
+          "type": "object",
+          "required": ["ownership_expertise", "current_involvement", "perspective_collaboration"],
+          "properties": {
+            "ownership_expertise": { "type": "integer", "minimum": 0 },
+            "current_involvement": { "type": "integer", "minimum": 0 },
+            "perspective_collaboration": { "type": "integer", "minimum": 0 }
+          },
+          "additionalProperties": false
+        },
+        "simple_search": { "$ref": "#/$defs/SuiteAHarnessMetrics" },
+        "openagents_memory": { "$ref": "#/$defs/SuiteAHarnessMetrics" },
+        "gate": {
+          "type": "object",
+          "required": [
+            "passed",
+            "simple_search_overall_acc",
+            "openagents_memory_overall_acc",
+            "overall_delta",
+            "simple_search_perspective_acc",
+            "openagents_memory_perspective_acc",
+            "perspective_delta",
+            "perspective_tolerance",
+            "failure_reasons"
+          ],
+          "properties": {
+            "passed": { "type": "boolean" },
+            "simple_search_overall_acc": { "type": "number", "minimum": 0, "maximum": 1 },
+            "openagents_memory_overall_acc": { "type": "number", "minimum": 0, "maximum": 1 },
+            "overall_delta": { "type": "number" },
+            "simple_search_perspective_acc": { "type": "number", "minimum": 0, "maximum": 1 },
+            "openagents_memory_perspective_acc": { "type": "number", "minimum": 0, "maximum": 1 },
+            "perspective_delta": { "type": "number" },
+            "perspective_tolerance": { "type": "number" },
+            "failure_reasons": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "suite_b": {
+      "type": "object",
+      "required": [
+        "snapshot_count",
+        "anchor_candidate",
+        "anchor_elo",
+        "bootstrap_samples",
+        "seed",
+        "rankings",
+        "cost_pareto_frontier",
+        "surface_equalization",
+        "stripped_prompt",
+        "blind_behavior"
+      ],
+      "properties": {
+        "snapshot_count": { "type": "integer", "minimum": 0 },
+        "anchor_candidate": { "type": "string", "minLength": 1 },
+        "anchor_elo": { "type": "number" },
+        "bootstrap_samples": { "type": "integer", "minimum": 1 },
+        "seed": { "type": "integer" },
+        "rankings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "candidate_id",
+              "elo",
+              "ci_low",
+              "ci_high",
+              "win_rate_vs_real",
+              "matches",
+              "usd_per_1k_replies",
+              "is_pareto_optimal"
+            ],
+            "properties": {
+              "candidate_id": { "type": "string", "minLength": 1 },
+              "elo": { "type": "number" },
+              "ci_low": { "type": "number" },
+              "ci_high": { "type": "number" },
+              "win_rate_vs_real": { "type": "number", "minimum": 0, "maximum": 1 },
+              "matches": { "type": "integer", "minimum": 0 },
+              "usd_per_1k_replies": { "type": "number", "minimum": 0 },
+              "is_pareto_optimal": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "cost_pareto_frontier": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "surface_equalization": {
+          "type": "object",
+          "required": ["candidates", "style_hacking_flagged"],
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["candidate_id", "raw_win_rate", "equalized_win_rate", "drop_pp", "style_hacking_flagged"],
+                "properties": {
+                  "candidate_id": { "type": "string" },
+                  "raw_win_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "equalized_win_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "drop_pp": { "type": "number" },
+                  "style_hacking_flagged": { "type": "boolean" }
+                },
+                "additionalProperties": false
+              }
+            },
+            "style_hacking_flagged": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "additionalProperties": false
+        },
+        "stripped_prompt": {
+          "type": "object",
+          "required": ["candidates"],
+          "properties": {
+            "candidates": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["candidate_id", "full_prompt_win_rate", "stripped_prompt_win_rate", "retention_ratio"],
+                "properties": {
+                  "candidate_id": { "type": "string" },
+                  "full_prompt_win_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "stripped_prompt_win_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "retention_ratio": { "type": "number", "minimum": 0 }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "blind_behavior": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/CandidateBlindBehavior" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "overall_passed": { "type": "boolean" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "SuiteAHarnessMetrics": {
+      "type": "object",
+      "required": [
+        "harness_id",
+        "overall_acc",
+        "authorship_acc",
+        "mentions_acc",
+        "reply_matching_acc",
+        "mentions_by_bucket_acc",
+        "future_leakage_violations",
+        "avg_tool_calls",
+        "total_questions"
+      ],
+      "properties": {
+        "harness_id": { "type": "string", "minLength": 1 },
+        "overall_acc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "authorship_acc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "mentions_acc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "reply_matching_acc": { "type": "number", "minimum": 0, "maximum": 1 },
+        "mentions_by_bucket_acc": {
+          "type": "object",
+          "required": ["ownership_expertise", "current_involvement", "perspective_collaboration"],
+          "properties": {
+            "ownership_expertise": { "type": "number", "minimum": 0, "maximum": 1 },
+            "current_involvement": { "type": "number", "minimum": 0, "maximum": 1 },
+            "perspective_collaboration": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "future_leakage_violations": { "type": "integer", "minimum": 0 },
+        "avg_tool_calls": { "type": "number", "minimum": 0 },
+        "total_questions": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "CandidateBlindBehavior": {
+      "type": "object",
+      "required": [
+        "candidate_id",
+        "sample_count",
+        "assistant_habits",
+        "colleague_behaviors",
+        "context_bank_selection"
+      ],
+      "properties": {
+        "candidate_id": { "type": "string", "minLength": 1 },
+        "sample_count": { "type": "integer", "minimum": 0 },
+        "assistant_habits": {
+          "type": "object",
+          "required": ["recap_rate", "group_decision_rate", "reflexive_holdoff_rate", "composite_rate"],
+          "properties": {
+            "recap_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "group_decision_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "reflexive_holdoff_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "composite_rate": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "colleague_behaviors": {
+          "type": "object",
+          "required": ["floats_possibility_rate", "states_uncertainty_rate", "new_idea_rate", "composite_rate"],
+          "properties": {
+            "floats_possibility_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "states_uncertainty_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "new_idea_rate": { "type": "number", "minimum": 0, "maximum": 1 },
+            "composite_rate": { "type": "number", "minimum": 0, "maximum": 1 }
+          },
+          "additionalProperties": false
+        },
+        "context_bank_selection": {
+          "type": "object",
+          "required": ["extraneous_ideas_per_msg", "teammate_ideas_covered_pct", "same_call_pct"],
+          "properties": {
+            "extraneous_ideas_per_msg": { "type": "number", "minimum": 0 },
+            "teammate_ideas_covered_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+            "same_call_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,1078 @@
+{
+  "workspace_id": "ws_acme_synthetic_v1",
+  "workspace_name": "Acme Robotics & Cloud (Synthetic Non-PII Benchmark Fixture)",
+  "members": [
+    {
+      "member_id": "u_maya",
+      "handle": "maya",
+      "display_name": "Maya Chen",
+      "role": "VP Infrastructure & Compute",
+      "owned_domains": ["compute_infra", "gpu_clusters", "telemetry"],
+      "review_authority_domains": ["gpu_teardown", "cluster_capacity", "cuda_kernels"],
+      "collaboration_traits": [
+        "Demands utilization numbers and p99 latency traces before scaling clusters",
+        "Spots idle H100/TPU reservations and thermal throttling bottlenecks fast"
+      ],
+      "communication_style_notes": [
+        "Direct and metric-first; prefers concrete cluster IDs and hourly burn rates"
+      ]
+    },
+    {
+      "member_id": "u_devon",
+      "handle": "devon",
+      "display_name": "Devon Patel",
+      "role": "Staff Backend Engineer",
+      "owned_domains": ["backend_sync", "outbox_idempotency", "migrations"],
+      "review_authority_domains": ["schema_migrations", "side_effect_outbox", "rpc_contracts"],
+      "collaboration_traits": [
+        "Insists on idempotency keys, monotonic sequence invariants, and zero dual-write races",
+        "Reviews replayability and rollback safety on distributed state changes"
+      ],
+      "communication_style_notes": [
+        "Precise about state transitions and edge cases under retry storms"
+      ]
+    },
+    {
+      "member_id": "u_priya",
+      "handle": "priya",
+      "display_name": "Priya Nair",
+      "role": "Head of Product Design",
+      "owned_domains": ["product_design", "interaction_ux", "onboarding_flows"],
+      "review_authority_domains": ["ux_simplicity", "scope_trimming", "keyboard_ergonomics"],
+      "collaboration_traits": [
+        "Brings ruthless taste for cutting UI clutter, modal bloat, and unnecessary toggles",
+        "Consulted across teams for cognitive load sanity checks and minimal interaction design"
+      ],
+      "communication_style_notes": [
+        "Cuts extraneous steps down to one crisp primary workflow; avoids jargon"
+      ]
+    },
+    {
+      "member_id": "u_tomas",
+      "handle": "tomas",
+      "display_name": "Tomas Alvarez",
+      "role": "Security & Trust Lead",
+      "owned_domains": ["security_authority", "oauth_isolation", "taint_tracking"],
+      "review_authority_domains": ["fail_closed_gates", "credential_boundaries", "prompt_injection"],
+      "collaboration_traits": [
+        "Reviews confused-deputy risks, taint propagation, and fail-closed authorization rules",
+        "Consulted cross-functionally whenever external inputs touch automated workflows"
+      ],
+      "communication_style_notes": [
+        "Concise threat-model framing; always separates read-only probes from state mutations"
+      ]
+    },
+    {
+      "member_id": "u_elena",
+      "handle": "elena",
+      "display_name": "Elena Rostova",
+      "role": "Head of Customer Success",
+      "owned_domains": ["customer_success", "enterprise_onboarding", "retention"],
+      "review_authority_domains": ["customer_comms", "sla_commitments", "renewal_risk"],
+      "collaboration_traits": [
+        "Translates enterprise friction and churn risk into concrete product scopes",
+        "Protects customer trust and ensures follow-through on open promises"
+      ],
+      "communication_style_notes": [
+        "Empathetic yet crisp; anchors discussion on specific account impact and renewal timelines"
+      ]
+    },
+    {
+      "member_id": "u_kenji",
+      "handle": "kenji",
+      "display_name": "Kenji Takahashi",
+      "role": "Staff ML Post-Training Engineer",
+      "owned_domains": ["ml_training", "lora_adapters", "eval_benchmarks"],
+      "review_authority_domains": ["ablation_rigor", "nullspace_projection", "bootstrap_cis"],
+      "collaboration_traits": [
+        "Skeptical of uncalibrated benchmarks; checks bootstrap CIs, leakage, and null-space drift",
+        "Consulted for experimental methodology and avoiding judge Goodharting"
+      ],
+      "communication_style_notes": [
+        "Always asks for held-out splits, baseline comparisons, and ablation numbers"
+      ]
+    },
+    {
+      "member_id": "u_sara",
+      "handle": "sara",
+      "display_name": "Sara Okonkwo",
+      "role": "Finance & Procurement Lead",
+      "owned_domains": ["finance_ops", "procurement", "unit_economics"],
+      "review_authority_domains": ["usd_budgets", "vendor_renewals", "margin_guardrails"],
+      "collaboration_traits": [
+        "Frames tradeoffs in USD unit economics, gross margin, and 45-day SaaS renewal windows",
+        "Consulted for pricing impact, budget caps, and commercial discipline"
+      ],
+      "communication_style_notes": [
+        "Executive-ready USD numbers up front; zero fluff"
+      ]
+    },
+    {
+      "member_id": "u_marcus",
+      "handle": "marcus",
+      "display_name": "Marcus Lind",
+      "role": "DevRel & Documentation Lead",
+      "owned_domains": ["devrel_docs", "quickstarts", "changelogs"],
+      "review_authority_domains": ["public_docs", "cli_examples", "reproducibility"],
+      "collaboration_traits": [
+        "Verifies every CLI command and quickstart against clean checkouts before publishing",
+        "Consulted to make error messages and developer onboarding self-explanatory"
+      ],
+      "communication_style_notes": [
+        "Practical, example-driven; prefers runnable one-liners over abstract prose"
+      ]
+    }
+  ],
+  "channels": [
+    {
+      "channel_id": "ch_infra",
+      "name": "compute-infra",
+      "topic": "GPU clusters, TPU reservations, inference latency, and cluster utilization",
+      "domain": "compute_infra"
+    },
+    {
+      "channel_id": "ch_eng",
+      "name": "product-eng",
+      "topic": "Backend architecture, idempotency, migrations, and reliability",
+      "domain": "backend_sync"
+    },
+    {
+      "channel_id": "ch_design",
+      "name": "design-crit",
+      "topic": "Interaction ergonomics, onboarding simplicity, and UX polish",
+      "domain": "product_design"
+    },
+    {
+      "channel_id": "ch_security",
+      "name": "security-review",
+      "topic": "Authorization boundaries, OAuth isolation, and taint tracking",
+      "domain": "security_authority"
+    },
+    {
+      "channel_id": "ch_cs",
+      "name": "customer-success",
+      "topic": "Enterprise onboarding, renewal tracking, and customer feedback loops",
+      "domain": "customer_success"
+    },
+    {
+      "channel_id": "ch_ops",
+      "name": "ops-finance",
+      "topic": "USD unit economics, SaaS renewals, eval budgets, and docs launches",
+      "domain": "finance_ops"
+    }
+  ],
+  "memory_facts": [
+    {
+      "fact_id": "mf_01",
+      "key": "stakeholder/maya/gpu_utilization_policy",
+      "text": "Maya requires 72-hour GPU utilization and p99 latency traces before approving any new cluster reservation or node teardown.",
+      "domain": "compute_infra",
+      "subject_member_id": "u_maya",
+      "source_ref": "#compute-infra:m_001",
+      "created_ts": 1765000100000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991,
+      "predicate": {
+        "audiences": ["team", "domain:compute_infra", "reviewers"],
+        "surfaces": ["slack_public", "*"],
+        "task_kinds": ["authorship", "mention_routing", "decision_tradeoff", "perspective_review"],
+        "channel_ids": ["*"],
+        "inferred_why": "Maya owns GPU cluster capacity and blocks unmeasured scaling.",
+        "generalization_scope": "team_wide",
+        "confidence": 0.95
+      }
+    },
+    {
+      "fact_id": "mf_02",
+      "key": "stakeholder/devon/idempotency_outbox_rule",
+      "text": "Devon enforces strict idempotency keys, outbox deduplication, and zero dual-write races across all backend migrations and RPC mutations.",
+      "domain": "backend_sync",
+      "subject_member_id": "u_devon",
+      "source_ref": "#product-eng:m_003",
+      "created_ts": 1765000200000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991,
+      "predicate": {
+        "audiences": ["team", "domain:backend_sync", "reviewers"],
+        "surfaces": ["slack_public", "*"],
+        "task_kinds": ["authorship", "mention_routing", "decision_tradeoff", "perspective_review"],
+        "channel_ids": ["*"],
+        "inferred_why": "Devon owns distributed state reliability and outbox invariants.",
+        "generalization_scope": "team_wide",
+        "confidence": 0.95
+      }
+    },
+    {
+      "fact_id": "mf_03",
+      "key": "perspective/priya/ux_simplicity_taste",
+      "text": "Priya is the team's taste anchor for cutting cognitive load, removing extra configuration toggles, collapsing multi-step modals, and simplifying onboarding ergonomics across all surfaces.",
+      "domain": "product_design",
+      "subject_member_id": "u_priya",
+      "source_ref": "#design-crit:m_005",
+      "created_ts": 1765000300000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991,
+      "predicate": {
+        "audiences": ["team", "reviewers", "*"],
+        "surfaces": ["slack_public", "*"],
+        "task_kinds": ["perspective_review", "mention_routing", "decision_tradeoff", "authorship"],
+        "channel_ids": ["*"],
+        "inferred_why": "Teammates pull Priya in for simplicity and scope-cutting judgment even outside #design-crit.",
+        "generalization_scope": "team_wide",
+        "confidence": 0.96
+      }
+    },
+    {
+      "fact_id": "mf_04",
+      "key": "perspective/tomas/fail_closed_threat_model",
+      "text": "Tomas is consulted across engineering and customer workflows for fail-closed threat modeling, confused-deputy OAuth isolation, and taint propagation whenever external inputs trigger actions.",
+      "domain": "security_authority",
+      "subject_member_id": "u_tomas",
+      "source_ref": "#security-review:m_007",
+      "created_ts": 1765000400000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991,
+      "predicate": {
+        "audiences": ["team", "reviewers", "*"],
+        "surfaces": ["slack_public", "*"],
+        "task_kinds": ["perspective_review", "mention_routing", "decision_tradeoff", "authorship"],
+        "channel_ids": ["*"],
+        "inferred_why": "Tomas reviews blast-radius and untrusted input boundaries regardless of channel.",
+        "generalization_scope": "team_wide",
+        "confidence": 0.96
+      }
+    },
+    {
+      "fact_id": "mf_05",
+      "key": "stakeholder/elena/enterprise_retention_focus",
+      "text": "Elena tracks enterprise onboarding blockers, renewal timelines, and customer promise follow-through; she prioritizes unblocking top accounts like Northwind and Cobalt.",
+      "domain": "customer_success",
+      "subject_member_id": "u_elena",
+      "source_ref": "#customer-success:m_009",
+      "created_ts": 1765000500000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991,
+      "predicate": {
+        "audiences": ["team", "domain:customer_success", "reviewers"],
+        "surfaces": ["slack_public", "*"],
+        "task_kinds": ["authorship", "mention_routing", "decision_tradeoff", "perspective_review"],
+        "channel_ids": ["*"],
+        "inferred_why": "Elena owns enterprise customer trust and renewal risk escalation.",
+        "generalization_scope": "team_wide",
+        "confidence": 0.94
+      }
+    },
+    {
+      "fact_id": "mf_06",
+      "key": "perspective/kenji/statistical_ablation_rigor",
+      "text": "Kenji is pulled in whenever teams claim metric improvements to verify held-out chronological splits, bootstrap confidence intervals, surface-form ablations, and judge Goodharting risks.",
+      "domain": "ml_training",
+      "subject_member_id": "u_kenji",
+      "source_ref": "#ops-finance:m_011",
+      "created_ts": 1765000600000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991,
+      "predicate": {
+        "audiences": ["team", "reviewers", "*"],
+        "surfaces": ["slack_public", "*"],
+        "task_kinds": ["perspective_review", "mention_routing", "decision_tradeoff", "authorship"],
+        "channel_ids": ["*"],
+        "inferred_why": "Kenji acts as the cross-team methodological skeptic on evals and model claims.",
+        "generalization_scope": "team_wide",
+        "confidence": 0.96
+      }
+    },
+    {
+      "fact_id": "mf_07",
+      "key": "perspective/sara/usd_margin_and_renewals",
+      "text": "Sara reviews USD unit economics, gross margin ceilings, 45-day SaaS contract renewal windows, and cost-per-1k-replies Pareto tradeoffs before any team commits recurring spend.",
+      "domain": "finance_ops",
+      "subject_member_id": "u_sara",
+      "source_ref": "#ops-finance:m_013",
+      "created_ts": 1765000700000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991,
+      "predicate": {
+        "audiences": ["team", "reviewers", "*"],
+        "surfaces": ["slack_public", "*"],
+        "task_kinds": ["perspective_review", "mention_routing", "decision_tradeoff", "authorship"],
+        "channel_ids": ["*"],
+        "inferred_why": "Sara provides cross-functional financial framing and margin discipline.",
+        "generalization_scope": "team_wide",
+        "confidence": 0.95
+      }
+    },
+    {
+      "fact_id": "mf_08",
+      "key": "perspective/marcus/developer_clarity_and_repro",
+      "text": "Marcus is consulted across teams to make CLI flags, error diagnostics, quickstart commands, and changelog release notes reproducible and crystal clear for external developers.",
+      "domain": "devrel_docs",
+      "subject_member_id": "u_marcus",
+      "source_ref": "#ops-finance:m_015",
+      "created_ts": 1765000800000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991,
+      "predicate": {
+        "audiences": ["team", "reviewers", "*"],
+        "surfaces": ["slack_public", "*"],
+        "task_kinds": ["perspective_review", "mention_routing", "decision_tradeoff", "authorship"],
+        "channel_ids": ["*"],
+        "inferred_why": "Marcus catches confusing developer ergonomics and broken examples before launch.",
+        "generalization_scope": "team_wide",
+        "confidence": 0.95
+      }
+    },
+    {
+      "fact_id": "mf_09",
+      "key": "infra/staging_gpu_idle_threshold",
+      "text": "Staging cluster west-2b had 6 idle A100 nodes averaging 4% utilization over 96 hours, burning $412/day in unused cloud reservations.",
+      "domain": "compute_infra",
+      "subject_member_id": "u_maya",
+      "source_ref": "#compute-infra:m_018",
+      "created_ts": 1765100000000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991
+    },
+    {
+      "fact_id": "mf_10",
+      "key": "backend/outbox_retry_storm_incident",
+      "text": "Last Tuesday's webhook retry storm duplicated 14 outbound customer emails because the dispatcher lacked an idempotency key on (operatorId, checkpointId, callDigest).",
+      "domain": "backend_sync",
+      "subject_member_id": "u_devon",
+      "source_ref": "#product-eng:m_020",
+      "created_ts": 1765110000000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991
+    },
+    {
+      "fact_id": "mf_11",
+      "key": "security/personal_oauth_ambient_ban",
+      "text": "Authority policy strictly forbids personal OAuth credentials on ambient channel triggers, scheduled crons, or inbound external emails; only explicit requester turns with untainted sessions qualify.",
+      "domain": "security_authority",
+      "subject_member_id": "u_tomas",
+      "source_ref": "#security-review:m_022",
+      "created_ts": 1765120000000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991
+    },
+    {
+      "fact_id": "mf_12",
+      "key": "cs/northwind_renewal_deadline",
+      "text": "Northwind's $180k annual renewal closes in 18 days and their security team blocked rollout until inbound SPF/DKIM tainting and audit receipts are visible in the dashboard.",
+      "domain": "customer_success",
+      "subject_member_id": "u_elena",
+      "source_ref": "#customer-success:m_024",
+      "created_ts": 1765130000000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991
+    },
+    {
+      "fact_id": "mf_13",
+      "key": "ml/lora_nullspace_gate_budget",
+      "text": "Rank-32 attention-only LoRA with 85% benign null-space projection kept ReasonParity within 0.03 drop while lifting held-out colleague Elo by +185 points at $0.12 per 1k local replies.",
+      "domain": "ml_training",
+      "subject_member_id": "u_kenji",
+      "source_ref": "#compute-infra:m_026",
+      "created_ts": 1765140000000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991
+    },
+    {
+      "fact_id": "mf_14",
+      "key": "finance/observability_vendor_renewal",
+      "text": "The observability SaaS vendor contract auto-renews in 38 days at $92k/year, and seat telemetry shows 41% of assigned licenses had zero logins in the past 60 days.",
+      "domain": "finance_ops",
+      "subject_member_id": "u_sara",
+      "source_ref": "#ops-finance:m_028",
+      "created_ts": 1765150000000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991
+    },
+    {
+      "fact_id": "mf_15",
+      "key": "design/onboarding_wizard_cap",
+      "text": "Usability tests with 12 pilot managers showed drop-off spiked from 9% to 44% whenever onboarding exceeded 3 steps or exposed raw threshold sliders on screen one.",
+      "domain": "product_design",
+      "subject_member_id": "u_priya",
+      "source_ref": "#design-crit:m_030",
+      "created_ts": 1765160000000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991
+    },
+    {
+      "fact_id": "mf_16",
+      "key": "docs/cli_quickstart_parity_check",
+      "text": "Three enterprise developers filed setup issues because the CLI quickstart referenced an old flag name after last week's schema rename.",
+      "domain": "devrel_docs",
+      "subject_member_id": "u_marcus",
+      "source_ref": "#ops-finance:m_032",
+      "created_ts": 1765170000000,
+      "valid_from_ts": 0,
+      "valid_until_ts": 9007199254740991
+    }
+  ],
+  "candidate_models": [
+    {
+      "candidate_id": "real",
+      "label": "Real Human Teammate",
+      "usd_per_1k_replies": 0,
+      "style_profile": "real_human"
+    },
+    {
+      "candidate_id": "openagents_colleague_lora",
+      "label": "OpenAgents Sovereign LoRA (Local Psionic)",
+      "usd_per_1k_replies": 0.12,
+      "style_profile": "colleague_lora"
+    },
+    {
+      "candidate_id": "frontier_api_baseline",
+      "label": "Frontier Cloud API",
+      "usd_per_1k_replies": 14.5,
+      "style_profile": "frontier_api"
+    },
+    {
+      "candidate_id": "base_open_assistant",
+      "label": "Untrained Base Open Model",
+      "usd_per_1k_replies": 0.45,
+      "style_profile": "base_assistant"
+    },
+    {
+      "candidate_id": "style_hacked_baseline",
+      "label": "Style-Hacked Casual Baseline",
+      "usd_per_1k_replies": 1.8,
+      "style_profile": "style_hacked"
+    }
+  ],
+  "messages": [
+    {
+      "message_id": "m_001",
+      "channel_id": "ch_infra",
+      "thread_id": "t_01",
+      "ts": 1765010000000,
+      "author_id": "u_maya",
+      "text": "Cluster west-2b p99 decode latency spiked to 84ms after the kernel bump; pulling 72-hour GPU utilization traces before we touch autoscaling."
+    },
+    {
+      "message_id": "m_002",
+      "channel_id": "ch_infra",
+      "thread_id": "t_01",
+      "ts": 1765010600000,
+      "author_id": "u_kenji",
+      "text": "Checked the attention LoRA fused path on west-2b: fast_moe_ok stayed true and zero MoE experts were patched, so the spike is likely thermal throttling or KV cache fragmentation."
+    },
+    {
+      "message_id": "m_003",
+      "channel_id": "ch_eng",
+      "thread_id": "t_02",
+      "ts": 1765015000000,
+      "author_id": "u_devon",
+      "text": "Every side-effect mutation must pass through the outbox table keyed by (operatorId, checkpointId, callDigest) so retry storms never double-send."
+    },
+    {
+      "message_id": "m_004",
+      "channel_id": "ch_eng",
+      "thread_id": "t_02",
+      "ts": 1765015900000,
+      "author_id": "u_tomas",
+      "text": "Agreed on idempotency keys; also ensure the outbox rejects any write carrying a tainted flag without an internal human approval receipt."
+    },
+    {
+      "message_id": "m_005",
+      "channel_id": "ch_design",
+      "thread_id": "t_03",
+      "ts": 1765020000000,
+      "author_id": "u_priya",
+      "text": "Trimmed the onboarding wizard down to 3 crisp steps and cut all 5 raw threshold sliders from screen one so managers finish setup in under 90 seconds."
+    },
+    {
+      "message_id": "m_006",
+      "channel_id": "ch_design",
+      "thread_id": "t_03",
+      "ts": 1765020900000,
+      "author_id": "u_marcus",
+      "text": "Love the 3-step flow; I'll align the CLI init quickstart prompts and docs screenshots so both surfaces use identical labels."
+    },
+    {
+      "message_id": "m_007",
+      "channel_id": "ch_security",
+      "thread_id": "t_04",
+      "ts": 1765025000000,
+      "author_id": "u_tomas",
+      "text": "Personal OAuth credentials are hard-denied on ambient channel interjections, cron sweeps, and inbound external emails. Fail closed with an immutable audit receipt every time."
+    },
+    {
+      "message_id": "m_008",
+      "channel_id": "ch_security",
+      "thread_id": "t_04",
+      "ts": 1765025900000,
+      "author_id": "u_devon",
+      "text": "Wired the authority verdict check ahead of the credential proxy so child sandboxes only ever see host-managed placeholders."
+    },
+    {
+      "message_id": "m_009",
+      "channel_id": "ch_cs",
+      "thread_id": "t_05",
+      "ts": 1765030000000,
+      "author_id": "u_elena",
+      "text": "Northwind's renewal call went well overall, though their security architect asked for visible SPF/DKIM verification badges and audit logs before expanding to 200 seats."
+    },
+    {
+      "message_id": "m_010",
+      "channel_id": "ch_cs",
+      "thread_id": "t_05",
+      "ts": 1765030900000,
+      "author_id": "u_sara",
+      "text": "Flagging that Northwind represents $180k ARR renewing in 18 days, so unblocking their security checklist has the highest immediate gross margin impact this month."
+    },
+    {
+      "message_id": "m_011",
+      "channel_id": "ch_ops",
+      "thread_id": "t_06",
+      "ts": 1765035000000,
+      "author_id": "u_kenji",
+      "text": "Before we celebrate the eval bump, let's verify chronological train/test splits, run 400 question-level bootstrap resamples for 95% CIs, and check surface-form equalization."
+    },
+    {
+      "message_id": "m_012",
+      "channel_id": "ch_ops",
+      "thread_id": "t_06",
+      "ts": 1765035900000,
+      "author_id": "u_marcus",
+      "text": "Adding a single reproducible run.sh gate command in the eval README so any contributor can rerun the full scorecard in under a minute."
+    },
+    {
+      "message_id": "m_013",
+      "channel_id": "ch_ops",
+      "thread_id": "t_07",
+      "ts": 1765040000000,
+      "author_id": "u_sara",
+      "text": "Quarterly SaaS audit complete: our observability vendor renews in 38 days at $92k/year with 41% dormant seats. Starting renegotiation brief now."
+    },
+    {
+      "message_id": "m_014",
+      "channel_id": "ch_infra",
+      "thread_id": "t_08",
+      "ts": 1765050000000,
+      "author_id": "u_maya",
+      "text": "Found 6 idle A100 nodes on staging west-2b sitting at 4% GPU utilization for 96 hours straight, burning $412/day."
+    },
+    {
+      "message_id": "m_015",
+      "channel_id": "ch_infra",
+      "thread_id": "t_08",
+      "ts": 1765050900000,
+      "author_id": "u_sara",
+      "text": "Cutting those 6 idle staging nodes saves roughly $12.3k/month in pure cloud waste; worth flagging for human teardown sign-off today.",
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_09"]
+    },
+    {
+      "message_id": "m_016",
+      "channel_id": "ch_eng",
+      "thread_id": "t_09",
+      "ts": 1765060000000,
+      "author_id": "u_elena",
+      "text": "Cobalt reported duplicate webhook notifications when their inbox retried after a 502. @devon can you check if the outbox deduplication key covers inbound retries?",
+      "mentions": ["u_devon"],
+      "mention_bucket": "ownership_expertise"
+    },
+    {
+      "message_id": "m_017",
+      "channel_id": "ch_eng",
+      "thread_id": "t_09",
+      "ts": 1765060900000,
+      "author_id": "u_devon",
+      "text": "Checking now — the inbound webhook dedup cache had a 10m TTL instead of 24h, so late retries slipped past. Patching the idempotency key and adding a replay test.",
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_10"]
+    },
+    {
+      "message_id": "m_018",
+      "channel_id": "ch_eng",
+      "thread_id": "t_09",
+      "ts": 1765061800000,
+      "author_id": "u_elena",
+      "text": "Thanks @devon — once that replay test is green I'll send Cobalt a concise status update without promising an SLA change yet.",
+      "mentions": ["u_devon"],
+      "mention_bucket": "current_involvement"
+    },
+    {
+      "message_id": "m_019",
+      "channel_id": "ch_infra",
+      "thread_id": "t_10",
+      "ts": 1765070000000,
+      "author_id": "u_kenji",
+      "text": "Our new TPU evaluation dashboard currently exposes 14 filter dropdowns and 3 nested confirmation modals. @priya could you gut-check if we can cut this down to one simple view?",
+      "mentions": ["u_priya"],
+      "mention_bucket": "perspective_collaboration"
+    },
+    {
+      "message_id": "m_020",
+      "channel_id": "ch_infra",
+      "thread_id": "t_10",
+      "ts": 1765070900000,
+      "author_id": "u_priya",
+      "text": "Leaning toward scoping this down hard: drop 11 of those filters into a single collapsed drawer and keep only the gate verdict plus Elo-vs-cost chart on the main screen. Happy to defer on which advanced metric stays.",
+      "call_stance": "scope_down",
+      "decision_relevant_fact_ids": ["mf_15", "mf_03"]
+    },
+    {
+      "message_id": "m_021",
+      "channel_id": "ch_cs",
+      "thread_id": "t_11",
+      "ts": 1765080000000,
+      "author_id": "u_elena",
+      "text": "We want the CS Operator to auto-draft replies to inbound customer emails and attach diagnostic logs. @tomas can you sanity-check the untrusted input boundaries and taint propagation before we wire this?",
+      "mentions": ["u_tomas"],
+      "mention_bucket": "perspective_collaboration"
+    },
+    {
+      "message_id": "m_022",
+      "channel_id": "ch_cs",
+      "thread_id": "t_11",
+      "ts": 1765080900000,
+      "author_id": "u_tomas",
+      "text": "We cannot ship automated outbound sending from external email triggers without fail-closed taint propagation and human sign-off. One option is draft-only mode until SPF/DKIM passes and an internal reviewer approves; not sure if Resend inbound headers are normalized yet.",
+      "call_stance": "block_risk",
+      "decision_relevant_fact_ids": ["mf_11", "mf_12"]
+    },
+    {
+      "message_id": "m_023",
+      "channel_id": "ch_cs",
+      "thread_id": "t_11",
+      "ts": 1765081800000,
+      "author_id": "u_elena",
+      "text": "Makes sense @tomas — I'll keep external email strictly in approval-card draft mode and show the SPF/DKIM badge on Northwind's audit screen.",
+      "mentions": ["u_tomas"],
+      "mention_bucket": "current_involvement"
+    },
+    {
+      "message_id": "m_024",
+      "channel_id": "ch_infra",
+      "thread_id": "t_12",
+      "ts": 1765090000000,
+      "author_id": "u_devon",
+      "text": "We're debating whether to scale up dedicated GPU inference replicas for the team chat bot or route routine triage through local small models. Curious what everyone thinks.",
+      "is_decision_thread": true
+    },
+    {
+      "message_id": "m_025",
+      "channel_id": "ch_infra",
+      "thread_id": "t_12",
+      "ts": 1765090900000,
+      "author_id": "u_maya",
+      "text": "Don't add new GPU replicas until we drain the 6 idle A100 nodes on west-2b and measure real p99 queue depth under peak load; right now utilization is under 15%.",
+      "is_decision_thread": true,
+      "call_stance": "investigate_targeted",
+      "decision_relevant_fact_ids": ["mf_09", "mf_01"]
+    },
+    {
+      "message_id": "m_026",
+      "channel_id": "ch_infra",
+      "thread_id": "t_12",
+      "ts": 1765091800000,
+      "author_id": "u_sara",
+      "text": "From a USD unit-economics angle, routing triage to local Psionic LoRA at $0.12 per 1k replies versus $14.50 on frontier APIs protects gross margin by over 95%.",
+      "is_decision_thread": true,
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_13", "mf_07"]
+    },
+    {
+      "message_id": "m_027",
+      "channel_id": "ch_infra",
+      "thread_id": "t_12",
+      "ts": 1765092700000,
+      "author_id": "u_kenji",
+      "text": "One option is to run the local rank-32 attention LoRA with 85% benign null-space projection in shadow mode first and check bootstrap CIs on held-out threads; not sure if latency beats our baseline on long threads yet.",
+      "is_decision_thread": true,
+      "call_stance": "investigate_targeted",
+      "decision_relevant_fact_ids": ["mf_13", "mf_06"]
+    },
+    {
+      "message_id": "m_028",
+      "channel_id": "ch_design",
+      "thread_id": "t_13",
+      "ts": 1765115000000,
+      "author_id": "u_priya",
+      "text": "Drafting the new Blind Team Voting Sprint screen with j/k/t/s keyboard hotkeys. @kenji can you double-check whether showing running win percentages live biases voters or causes Goodharting?",
+      "mentions": ["u_kenji"],
+      "mention_bucket": "perspective_collaboration"
+    },
+    {
+      "message_id": "m_029",
+      "channel_id": "ch_design",
+      "thread_id": "t_13",
+      "ts": 1765115900000,
+      "author_id": "u_kenji",
+      "text": "Definitely hide running Elo and model names until the sprint closes; showing live percentages leaks identity and invalidates the blind pairwise calibration gate. I'd scope down the header to just vote count progress.",
+      "call_stance": "scope_down",
+      "decision_relevant_fact_ids": ["mf_06", "mf_13"]
+    },
+    {
+      "message_id": "m_030",
+      "channel_id": "ch_design",
+      "thread_id": "t_13",
+      "ts": 1765116800000,
+      "author_id": "u_priya",
+      "text": "Good catch @kenji — stripped the live leaderboard from the voting view so only the 32/40 progress counter stays visible.",
+      "mentions": ["u_kenji"],
+      "mention_bucket": "current_involvement"
+    },
+    {
+      "message_id": "m_031",
+      "channel_id": "ch_ops",
+      "thread_id": "t_14",
+      "ts": 1765125000000,
+      "author_id": "u_marcus",
+      "text": "Three pilot devs hit a stale flag error on the CLI quickstart after last week's rename. @maya do you know if the local Psionic model download command also changed its default cache path?",
+      "mentions": ["u_maya"],
+      "mention_bucket": "ownership_expertise"
+    },
+    {
+      "message_id": "m_032",
+      "channel_id": "ch_ops",
+      "thread_id": "t_14",
+      "ts": 1765125900000,
+      "author_id": "u_maya",
+      "text": "Cache path stayed under ~/.openagents/models/, only the cluster telemetry flag got renamed. Not sure if the macOS build script still echoes the old flag, worth checking before publishing.",
+      "call_stance": "investigate_targeted",
+      "decision_relevant_fact_ids": ["mf_16", "mf_01"]
+    },
+    {
+      "message_id": "m_033",
+      "channel_id": "ch_eng",
+      "thread_id": "t_15",
+      "ts": 1765135000000,
+      "author_id": "u_kenji",
+      "text": "We want to run a 200-step GRPO sweep across 4 candidate base models this week on v6e-8 TPUs. @sara can you sanity-check the USD budget cap and margin impact before we kick off all 4?",
+      "mentions": ["u_sara"],
+      "mention_bucket": "perspective_collaboration"
+    },
+    {
+      "message_id": "m_034",
+      "channel_id": "ch_eng",
+      "thread_id": "t_15",
+      "ts": 1765135900000,
+      "author_id": "u_sara",
+      "text": "One option is to scope down to the top 2 base models capped at 110 steps each, keeping total TPU spend under $1,400 USD this sprint. Happy to defer to you on which two checkpoints give the cleanest Pareto signal.",
+      "call_stance": "scope_down",
+      "decision_relevant_fact_ids": ["mf_07", "mf_13"]
+    },
+    {
+      "message_id": "m_035",
+      "channel_id": "ch_eng",
+      "thread_id": "t_15",
+      "ts": 1765136800000,
+      "author_id": "u_kenji",
+      "text": "Works for me @sara — capping at 110 steps with early stopping at validation plateau cuts cost in half without hurting held-out Elo.",
+      "mentions": ["u_sara"],
+      "mention_bucket": "current_involvement"
+    },
+    {
+      "message_id": "m_036",
+      "channel_id": "ch_security",
+      "thread_id": "t_16",
+      "ts": 1765145000000,
+      "author_id": "u_tomas",
+      "text": "Finished updating the authority policy error messages when a personal OAuth token is denied on an ambient turn. @marcus could you review the wording so external developers immediately understand why it failed closed?",
+      "mentions": ["u_marcus"],
+      "mention_bucket": "perspective_collaboration"
+    },
+    {
+      "message_id": "m_037",
+      "channel_id": "ch_security",
+      "thread_id": "t_16",
+      "ts": 1765145900000,
+      "author_id": "u_marcus",
+      "text": "One option is to include the exact trigger kind and a one-line fix pointing to service-account grants instead of a generic 403 string; not sure if we want to expose the policy rule name in public logs, defer to you on that.",
+      "call_stance": "defer_to_owner",
+      "decision_relevant_fact_ids": ["mf_08", "mf_11"]
+    },
+    {
+      "message_id": "m_038",
+      "channel_id": "ch_cs",
+      "thread_id": "t_17",
+      "ts": 1765155000000,
+      "author_id": "u_elena",
+      "text": "Northwind wants to turn on ambient proactivity in 8 Slack channels next Monday before their renewal closes. How should we roll this out safely?",
+      "is_decision_thread": true
+    },
+    {
+      "message_id": "m_039",
+      "channel_id": "ch_cs",
+      "thread_id": "t_17",
+      "ts": 1765155900000,
+      "author_id": "u_tomas",
+      "text": "Block external Slack Connect channels from ambient write actions until taint stripping and approval cards are enabled; keep personal OAuth hard-denied on all 8 channels.",
+      "is_decision_thread": true,
+      "call_stance": "block_risk",
+      "decision_relevant_fact_ids": ["mf_11", "mf_12"]
+    },
+    {
+      "message_id": "m_040",
+      "channel_id": "ch_cs",
+      "thread_id": "t_17",
+      "ts": 1765156800000,
+      "author_id": "u_priya",
+      "text": "Leaning toward scoping down Monday's rollout to 2 high-signal internal channels with default 0.78 silence bias so the team experiences calm, useful interjections instead of channel noise.",
+      "is_decision_thread": true,
+      "call_stance": "scope_down",
+      "decision_relevant_fact_ids": ["mf_15", "mf_03"]
+    },
+    {
+      "message_id": "m_041",
+      "channel_id": "ch_cs",
+      "thread_id": "t_17",
+      "ts": 1765157700000,
+      "author_id": "u_devon",
+      "text": "Before enabling active mode, let's verify the rolling 1h/24h rate caps and outbox idempotency keys handle Slack event redeliveries without double-posting.",
+      "is_decision_thread": true,
+      "call_stance": "investigate_targeted",
+      "decision_relevant_fact_ids": ["mf_10", "mf_02"]
+    },
+    {
+      "message_id": "m_042",
+      "channel_id": "ch_ops",
+      "thread_id": "t_18",
+      "ts": 1765165000000,
+      "author_id": "u_sara",
+      "text": "The observability vendor just sent a 30-day renewal notice for $92k/year. @maya can you confirm which GPU telemetry metrics actually depend on them before we cut unused seats?",
+      "mentions": ["u_maya"],
+      "mention_bucket": "ownership_expertise"
+    },
+    {
+      "message_id": "m_043",
+      "channel_id": "ch_ops",
+      "thread_id": "t_18",
+      "ts": 1765165900000,
+      "author_id": "u_maya",
+      "text": "Only cluster west-2b p99 decode alerts rely on them, and 41% of the seats haven't logged in for 60 days. One option is dropping to the 25-seat infra tier and saving $38k/year; not sure if CS needs dashboard viewer seats, defer to Elena.",
+      "call_stance": "scope_down",
+      "decision_relevant_fact_ids": ["mf_14", "mf_09"]
+    },
+    {
+      "message_id": "m_044",
+      "channel_id": "ch_ops",
+      "thread_id": "t_18",
+      "ts": 1765166800000,
+      "author_id": "u_sara",
+      "text": "Thanks @maya — locking the counter-proposal at 25 seats ahead of the 38-day auto-renewal cutoff.",
+      "mentions": ["u_maya"],
+      "mention_bucket": "current_involvement"
+    },
+    {
+      "message_id": "m_045",
+      "channel_id": "ch_eng",
+      "thread_id": "t_19",
+      "ts": 1765175000000,
+      "author_id": "u_devon",
+      "text": "Preparing the memory ledger predicate schema migration for v1.4. @elena which enterprise accounts need backward-compatible read access to unpredicated legacy memory rows during rollout?",
+      "mentions": ["u_elena"],
+      "mention_bucket": "ownership_expertise"
+    },
+    {
+      "message_id": "m_046",
+      "channel_id": "ch_eng",
+      "thread_id": "t_19",
+      "ts": 1765175900000,
+      "author_id": "u_elena",
+      "text": "Northwind and Cobalt both have active team memory ledgers running right now — we cannot break their existing facts before Northwind's 18-day renewal closes. Keep legacy rows readable with wildcard predicates.",
+      "call_stance": "block_risk",
+      "decision_relevant_fact_ids": ["mf_12", "mf_05"]
+    },
+    {
+      "message_id": "m_047",
+      "channel_id": "ch_eng",
+      "thread_id": "t_20",
+      "ts": 1765185000000,
+      "author_id": "u_marcus",
+      "text": "Drafted the public changelog and developer migration guide for the new Company Agent Bench harness. How should we structure the launch gate?",
+      "is_decision_thread": true
+    },
+    {
+      "message_id": "m_048",
+      "channel_id": "ch_eng",
+      "thread_id": "t_20",
+      "ts": 1765185900000,
+      "author_id": "u_kenji",
+      "text": "Require the memory harness to beat SimpleChronologicalSearch on overall accuracy and stay within 2 points on perspective collaboration, with 95% bootstrap CIs printed in every scorecard.",
+      "is_decision_thread": true,
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_06", "mf_13"]
+    },
+    {
+      "message_id": "m_049",
+      "channel_id": "ch_eng",
+      "thread_id": "t_20",
+      "ts": 1765186800000,
+      "author_id": "u_priya",
+      "text": "Keep the CLI output readable at a glance: one compact summary block with PASS/FAIL right at the bottom instead of dumping 200 lines of raw JSON by default.",
+      "is_decision_thread": true,
+      "call_stance": "scope_down",
+      "decision_relevant_fact_ids": ["mf_03", "mf_15"]
+    },
+    {
+      "message_id": "m_050",
+      "channel_id": "ch_eng",
+      "thread_id": "t_20",
+      "ts": 1765187700000,
+      "author_id": "u_tomas",
+      "text": "Fail closed on the sanitization audit: if even one email address, bearer token, or API secret survives mining into a snapshot, the gate exits non-zero immediately.",
+      "is_decision_thread": true,
+      "call_stance": "block_risk",
+      "decision_relevant_fact_ids": ["mf_04", "mf_11"]
+    },
+    {
+      "message_id": "m_051",
+      "channel_id": "ch_design",
+      "thread_id": "t_21",
+      "ts": 1765195000000,
+      "author_id": "u_priya",
+      "text": "Added inline scope badges to the Memory & Learnings panel so managers see CEO · Email · Status Update right next to each learned rule. @devon can you verify the Forget button emits a signed tombstone?",
+      "mentions": ["u_devon"],
+      "mention_bucket": "ownership_expertise"
+    },
+    {
+      "message_id": "m_052",
+      "channel_id": "ch_design",
+      "thread_id": "t_21",
+      "ts": 1765195900000,
+      "author_id": "u_devon",
+      "text": "Confirmed — Forget appends a redacted tombstone event, clears prior text in the chain, and verifyMemoryEventChain still passes with zero digest mismatches. Safe to ship.",
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_02", "mf_10"]
+    },
+    {
+      "message_id": "m_053",
+      "channel_id": "ch_security",
+      "thread_id": "t_22",
+      "ts": 1765205000000,
+      "author_id": "u_tomas",
+      "text": "Multi-operator handoffs now carry monotonic taint flags and hard-cap ancestry depth at 3. @priya does the approval card wording make it obvious to managers why an external handoff paused?",
+      "mentions": ["u_priya"],
+      "mention_bucket": "perspective_collaboration"
+    },
+    {
+      "message_id": "m_054",
+      "channel_id": "ch_security",
+      "thread_id": "t_22",
+      "ts": 1765205900000,
+      "author_id": "u_priya",
+      "text": "One option is replacing the internal taint jargon with one plain line: 'Triggered by external email — review before writing.' Not sure if compliance needs the raw handoff ID visible, happy to defer to you.",
+      "call_stance": "defer_to_owner",
+      "decision_relevant_fact_ids": ["mf_03", "mf_15"]
+    },
+    {
+      "message_id": "m_055",
+      "channel_id": "ch_infra",
+      "thread_id": "t_23",
+      "ts": 1765215000000,
+      "author_id": "u_maya",
+      "text": "We have a clean window tonight to drain the 6 idle A100 nodes on west-2b and switch staging evals to local Inkling 2 Small. @kenji are any overnight GRPO runs still pinned to those nodes?",
+      "mentions": ["u_kenji"],
+      "mention_bucket": "ownership_expertise"
+    },
+    {
+      "message_id": "m_056",
+      "channel_id": "ch_infra",
+      "thread_id": "t_23",
+      "ts": 1765215900000,
+      "author_id": "u_kenji",
+      "text": "Zero GRPO runs on west-2b — all rank-32 LoRA checkpoints finished at step 104 with +185 Elo and clean null-space parity. Green light to drain those idle nodes.",
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_09", "mf_13"]
+    },
+    {
+      "message_id": "m_057",
+      "channel_id": "ch_infra",
+      "thread_id": "t_23",
+      "ts": 1765216800000,
+      "author_id": "u_maya",
+      "text": "Awesome @kenji — draining west-2b idle nodes now and logging the $412/day savings receipt.",
+      "mentions": ["u_kenji"],
+      "mention_bucket": "current_involvement"
+    },
+    {
+      "message_id": "m_058",
+      "channel_id": "ch_ops",
+      "thread_id": "t_24",
+      "ts": 1765225000000,
+      "author_id": "u_elena",
+      "text": "Northwind asked for a custom annual pricing tier with unlimited frontier API fallback included. @sara can you review the USD margin floor before we respond?",
+      "mentions": ["u_sara"],
+      "mention_bucket": "perspective_collaboration"
+    },
+    {
+      "message_id": "m_059",
+      "channel_id": "ch_ops",
+      "thread_id": "t_24",
+      "ts": 1765225900000,
+      "author_id": "u_sara",
+      "text": "We cannot offer unlimited frontier fallback at $14.50 per 1k replies without capping monthly cloud spend — one option is unlimited local Psionic LoRA ($0.12/1k) plus a $500/month USD cloud burst allowance. Defer to you on how to pitch it on the renewal call.",
+      "call_stance": "defer_to_owner",
+      "decision_relevant_fact_ids": ["mf_07", "mf_12", "mf_13"]
+    },
+    {
+      "message_id": "m_060",
+      "channel_id": "ch_ops",
+      "thread_id": "t_25",
+      "ts": 1765235000000,
+      "author_id": "u_devon",
+      "text": "Shipped the fixed CLI flag names and unified scorecard output schema. @marcus can you sanity-check the quickstart and README examples from a clean checkout?",
+      "mentions": ["u_marcus"],
+      "mention_bucket": "perspective_collaboration"
+    },
+    {
+      "message_id": "m_061",
+      "channel_id": "ch_ops",
+      "thread_id": "t_25",
+      "ts": 1765235900000,
+      "author_id": "u_marcus",
+      "text": "Ran run.sh gate --fixture synthetic-acme-workspace from a clean worktree — passed in under 2 seconds with zero stale flags. Ready to publish the updated quickstart.",
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_16", "mf_08"]
+    },
+    {
+      "message_id": "m_062",
+      "channel_id": "ch_cs",
+      "thread_id": "t_26",
+      "ts": 1765245000000,
+      "author_id": "u_elena",
+      "text": "Final check before Monday's Northwind go-live: SPF/DKIM badges are live, ambient mode is scoped to 2 internal channels, and pricing uses USD burst caps. Anyone see any remaining blockers?",
+      "is_decision_thread": true
+    },
+    {
+      "message_id": "m_063",
+      "channel_id": "ch_cs",
+      "thread_id": "t_26",
+      "ts": 1765245900000,
+      "author_id": "u_tomas",
+      "text": "Security sign-off is green: personal OAuth isolation, taint stripping, and fail-closed approval receipts all passed zero-mutant verification.",
+      "is_decision_thread": true,
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_11", "mf_12"]
+    },
+    {
+      "message_id": "m_064",
+      "channel_id": "ch_cs",
+      "thread_id": "t_26",
+      "ts": 1765246800000,
+      "author_id": "u_sara",
+      "text": "Commercial terms look healthy — the $180k renewal stays above 78% gross margin with local Psionic handling routine turns and a hard USD cloud cap.",
+      "is_decision_thread": true,
+      "call_stance": "ship_now",
+      "decision_relevant_fact_ids": ["mf_12", "mf_13"]
+    },
+    {
+      "message_id": "m_065",
+      "channel_id": "ch_cs",
+      "thread_id": "t_26",
+      "ts": 1765247700000,
+      "author_id": "u_marcus",
+      "text": "Updated Northwind's onboarding quickstart and verified every CLI snippet against main; not sure if they want a separate changelog PDF, happy to defer to Elena.",
+      "is_decision_thread": true,
+      "call_stance": "defer_to_owner",
+      "decision_relevant_fact_ids": ["mf_16", "mf_08"]
+    }
+  ]
+}

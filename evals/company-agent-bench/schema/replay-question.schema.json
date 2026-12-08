@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openagents.com/schemas/evals/company-agent-bench/replay-question.schema.json",
+  "title": "Company Agent Bench Suite A Replay Question",
+  "description": "Verifiable chronological company-understanding replay question (Authorship, Mentions tagged by taxonomy bucket, or ReplyMatching) with strict temporal cutoff target_ts.",
+  "oneOf": [
+    { "$ref": "#/$defs/AuthorshipQuestion" },
+    { "$ref": "#/$defs/MentionsQuestion" },
+    { "$ref": "#/$defs/ReplyMatchingQuestion" }
+  ],
+  "$defs": {
+    "MentionBucket": {
+      "type": "string",
+      "enum": [
+        "ownership_expertise",
+        "current_involvement",
+        "perspective_collaboration"
+      ]
+    },
+    "ThreadContextMessage": {
+      "type": "object",
+      "required": ["message_id", "ts", "author_id", "text"],
+      "properties": {
+        "message_id": { "type": "string", "minLength": 1 },
+        "ts": { "type": "integer", "minimum": 0 },
+        "author_id": { "type": "string", "minLength": 1 },
+        "text": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "AuthorshipQuestion": {
+      "type": "object",
+      "required": [
+        "kind",
+        "question_id",
+        "target_ts",
+        "channel_id",
+        "thread_id",
+        "normalized_message",
+        "candidates",
+        "ground_truth_author_id"
+      ],
+      "properties": {
+        "kind": { "const": "authorship" },
+        "question_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{2,95}$" },
+        "target_ts": { "type": "integer", "minimum": 1 },
+        "channel_id": { "type": "string", "minLength": 1 },
+        "thread_id": { "type": "string", "minLength": 1 },
+        "normalized_message": { "type": "string", "minLength": 1 },
+        "prior_thread_messages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ThreadContextMessage" }
+        },
+        "candidates": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "ground_truth_author_id": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "MentionsQuestion": {
+      "type": "object",
+      "required": [
+        "kind",
+        "question_id",
+        "target_ts",
+        "channel_id",
+        "thread_id",
+        "sender_id",
+        "masked_message",
+        "mention_bucket",
+        "candidates",
+        "ground_truth_mentioned_id"
+      ],
+      "properties": {
+        "kind": { "const": "mentions" },
+        "question_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{2,95}$" },
+        "target_ts": { "type": "integer", "minimum": 1 },
+        "channel_id": { "type": "string", "minLength": 1 },
+        "thread_id": { "type": "string", "minLength": 1 },
+        "sender_id": { "type": "string", "minLength": 1 },
+        "masked_message": { "type": "string", "minLength": 1 },
+        "prior_thread_messages": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ThreadContextMessage" }
+        },
+        "mention_bucket": { "$ref": "#/$defs/MentionBucket" },
+        "candidates": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "ground_truth_mentioned_id": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "AnonymizedReply": {
+      "type": "object",
+      "required": ["reply_id", "normalized_text"],
+      "properties": {
+        "reply_id": { "type": "string", "minLength": 1 },
+        "normalized_text": { "type": "string", "minLength": 1 }
+      },
+      "additionalProperties": false
+    },
+    "ReplyMatchingQuestion": {
+      "type": "object",
+      "required": [
+        "kind",
+        "question_id",
+        "target_ts",
+        "channel_id",
+        "thread_id",
+        "thread_prompt_messages",
+        "anonymized_replies",
+        "candidates",
+        "ground_truth_mapping"
+      ],
+      "properties": {
+        "kind": { "const": "reply_matching" },
+        "question_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{2,95}$" },
+        "target_ts": { "type": "integer", "minimum": 1 },
+        "channel_id": { "type": "string", "minLength": 1 },
+        "thread_id": { "type": "string", "minLength": 1 },
+        "thread_prompt_messages": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/ThreadContextMessage" }
+        },
+        "anonymized_replies": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/AnonymizedReply" }
+        },
+        "candidates": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "ground_truth_mapping": {
+          "type": "object",
+          "minProperties": 2,
+          "additionalProperties": { "type": "string", "minLength": 1 }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

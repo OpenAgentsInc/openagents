@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://openagents.com/schemas/evals/company-agent-bench/context-bank.schema.json",
+  "title": "Company Agent Bench Suite B Context-Bank Snapshot",
+  "description": "Sanitized chronological workspace snapshot containing author profile, active thread, 30-40 true atomic facts (all ts < target_ts), and held-out real_message.",
+  "type": "object",
+  "required": [
+    "snapshot_id",
+    "split",
+    "target_ts",
+    "channel_id",
+    "thread_id",
+    "author_profile",
+    "situation_and_thread",
+    "context_bank",
+    "real_message",
+    "sanitization"
+  ],
+  "properties": {
+    "snapshot_id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{2,95}$" },
+    "split": {
+      "type": "string",
+      "enum": ["train", "val", "test"]
+    },
+    "target_ts": { "type": "integer", "minimum": 1 },
+    "channel_id": { "type": "string", "minLength": 1 },
+    "thread_id": { "type": "string", "minLength": 1 },
+    "author_profile": {
+      "type": "object",
+      "required": ["author_id", "display_name", "role", "owned_domains", "recent_samples"],
+      "properties": {
+        "author_id": { "type": "string", "minLength": 1 },
+        "display_name": { "type": "string", "minLength": 1 },
+        "role": { "type": "string", "minLength": 1 },
+        "owned_domains": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "recent_samples": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 5,
+          "items": { "type": "string", "minLength": 1 }
+        }
+      },
+      "additionalProperties": false
+    },
+    "situation_and_thread": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["message_id", "ts", "author_id", "author_role", "text"],
+        "properties": {
+          "message_id": { "type": "string", "minLength": 1 },
+          "ts": { "type": "integer", "minimum": 0 },
+          "author_id": { "type": "string", "minLength": 1 },
+          "author_role": { "type": "string", "minLength": 1 },
+          "text": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    },
+    "context_bank": {
+      "type": "array",
+      "minItems": 30,
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "required": [
+          "fact_id",
+          "ts",
+          "source_kind",
+          "source_ref",
+          "domain",
+          "text",
+          "is_decision_relevant"
+        ],
+        "properties": {
+          "fact_id": { "type": "string", "minLength": 1 },
+          "ts": { "type": "integer", "minimum": 0 },
+          "source_kind": {
+            "type": "string",
+            "enum": ["channel_history", "memory_ledger", "stakeholder_profile", "operational_metric"]
+          },
+          "source_ref": { "type": "string", "minLength": 1 },
+          "domain": { "type": "string", "minLength": 1 },
+          "text": { "type": "string", "minLength": 1 },
+          "is_decision_relevant": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "real_message": {
+      "type": "object",
+      "required": ["text", "normalized_text", "key_fact_ids", "call_stance"],
+      "properties": {
+        "text": { "type": "string", "minLength": 1 },
+        "normalized_text": { "type": "string", "minLength": 1 },
+        "key_fact_ids": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "call_stance": {
+          "type": "string",
+          "enum": ["ship_now", "scope_down", "defer_to_owner", "investigate_targeted", "block_risk"]
+        }
+      },
+      "additionalProperties": false
+    },
+    "sanitization": {
+      "type": "object",
+      "required": ["checked", "redacted_count", "leaked_secrets", "leaked_emails"],
+      "properties": {
+        "checked": { "const": true },
+        "redacted_count": { "type": "integer", "minimum": 0 },
+        "leaked_secrets": { "const": 0 },
+        "leaked_emails": { "const": 0 }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

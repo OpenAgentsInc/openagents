@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "paths": {
+      "@effect/vitest": [
+        "../../packages/wallet/node_modules/@effect/vitest/dist/index.d.ts"
+      ]
+    }
+  },
+  "include": ["tools/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
+}
