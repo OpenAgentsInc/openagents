@@ -757,6 +757,8 @@ export {
   type HttpSidecarSupervisorOptions,
   type ProbeSidecarHealthOptions
 } from "./sidecars/HttpSidecarSupervisor.ts"
+export * from "./engine/agentRuntimeErrors.ts"
+export * from "./runtimeServices.ts"
 export * from "./sidecars/psionicManager.ts"
 export {
   DEFAULT_ERGO_LOCAL_PORT,

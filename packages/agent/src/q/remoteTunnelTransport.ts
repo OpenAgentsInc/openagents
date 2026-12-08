@@ -1,3 +1,4 @@
+import { Effect as TunnelEffect } from "effect"
 // Firm reason: 6 (Approved packages/agent TypeScript Effect v4 module — client E2EE cloud GPU tunnel transport #14412 Wave C2)
 /**
  * Client-Side 2-Phase Claim-and-Pin E2EE Inference Tunnel Transport (`remoteTunnelTransport.ts`).
@@ -126,6 +127,14 @@ interface ActiveStreamState {
   bufferedChunks: Array<Uint8Array>
   ended: boolean
   errored: Error | null
+}
+
+const logTunnelIgnored = (context: string, err: unknown): void => {
+  TunnelEffect.runFork(
+    TunnelEffect.logDebug(`RemoteTunnelTransport.${context}`, {
+      reason: err instanceof Error ? err.message : String(err)
+    })
+  )
 }
 
 export class RemoteTunnelTransport {
@@ -436,9 +445,7 @@ export class RemoteTunnelTransport {
             }
           }
         }
-      } catch {
-        // Initial telemetry wait timeout is best-effort unless attestation is strictly required
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
       if (attestationError) {
         throw attestationError
       }
@@ -488,9 +495,7 @@ export class RemoteTunnelTransport {
       claimSecret.fill(0)
       try {
         ws.close()
-      } catch {
-        // ignore
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
       throw err
     }
   }
@@ -684,9 +689,7 @@ export class RemoteTunnelTransport {
         const sendProbe = () => {
           try {
             sock.send(probePkt, hostPort, hostIp)
-          } catch {
-            // ignore transient send error
-          }
+          } catch (err) { logTunnelIgnored("nonFatal", err) }
         }
         sendProbe()
         retryTimer = setInterval(sendProbe, 80)
@@ -720,9 +723,7 @@ export class RemoteTunnelTransport {
           if (this.closed || this.p2pSock !== sock) return
           try {
             sock.send(pkt, hostPort, hostIp)
-          } catch {
-            // ignore send errors during teardown
-          }
+          } catch (err) { logTunnelIgnored("nonFatal", err) }
         },
         onFrame: (wireFrame) => {
           this.handleEncryptedWireFrame(wireFrame, this.invite, 1)
@@ -792,9 +793,7 @@ export class RemoteTunnelTransport {
       if (!keepSocketOpen) {
         try {
           sock.close()
-        } catch {
-          // ignore
-        }
+        } catch (err) { logTunnelIgnored("nonFatal", err) }
       }
     }
   }
@@ -819,9 +818,7 @@ export class RemoteTunnelTransport {
           "utf8"
         )
         this.sendEncryptedFrameOnPath(0, HTUN_FT_P2P_FALLBACK, 0, payload, 0)
-      } catch {
-        // ignore if ws already closing
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
     }
   }
 
@@ -834,9 +831,7 @@ export class RemoteTunnelTransport {
     if (this.p2pSock) {
       try {
         this.p2pSock.close()
-      } catch {
-        // ignore
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
       this.p2pSock = null
     }
   }
@@ -1058,9 +1053,7 @@ export class RemoteTunnelTransport {
     if (frameType === HTUN_FT_PING) {
       try {
         this.sendEncryptedFrame(0, HTUN_FT_PONG, 0, payload)
-      } catch {
-        // ignore
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
       return
     }
     if (frameType === HTUN_FT_P2P_ANSWER) {
@@ -1108,9 +1101,7 @@ export class RemoteTunnelTransport {
             if (typeof v === "string") headers.set(k, v)
           }
         }
-      } catch {
-        // default 200
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
       const endNow = (flags & HTUN_FLAG_END_STREAM) !== 0
       const bodyStream = new ReadableStream<Uint8Array>({
         start: (controller) => {
@@ -1146,9 +1137,7 @@ export class RemoteTunnelTransport {
         if (st.controller) {
           try {
             st.controller.enqueue(copy)
-          } catch {
-            // stream closed
-          }
+          } catch (err) { logTunnelIgnored("nonFatal", err) }
         } else {
           st.bufferedChunks.push(copy)
         }
@@ -1158,9 +1147,7 @@ export class RemoteTunnelTransport {
         if (st.controller) {
           try {
             st.controller.close()
-          } catch {
-            // already closed
-          }
+          } catch (err) { logTunnelIgnored("nonFatal", err) }
         }
         this.cleanupStreamMap(streamId, st)
       }
@@ -1168,9 +1155,7 @@ export class RemoteTunnelTransport {
     if (this.shouldInitiateRekey()) {
       try {
         this.initiateRekey()
-      } catch {
-        // ignore if transport closing
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
     }
   }
 
@@ -1190,15 +1175,11 @@ export class RemoteTunnelTransport {
       if (this.p2pStatus === "direct_udp" && this.p2pUtp?.isConnected()) {
         try {
           this.sendEncryptedFrameOnPath(streamId, HTUN_FT_CANCEL_STREAM, 0, Buffer.alloc(0), 1)
-        } catch {
-          // ignore
-        }
+        } catch (err) { logTunnelIgnored("nonFatal", err) }
       }
       try {
         this.sendEncryptedFrameOnPath(streamId, HTUN_FT_CANCEL_STREAM, 0, Buffer.alloc(0), 0)
-      } catch {
-        // ignore
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
     }
     const abortErr = new Error("stream_cancelled")
     if (!st.headResolved) {
@@ -1208,9 +1189,7 @@ export class RemoteTunnelTransport {
       st.ended = true
       try {
         st.controller.error(abortErr)
-      } catch {
-        // ignore
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
     }
     return true
   }
@@ -1387,9 +1366,7 @@ export class RemoteTunnelTransport {
         st.ended = true
         try {
           st.controller.error(err)
-        } catch {
-          // ignore
-        }
+        } catch (err) { logTunnelIgnored("nonFatal", err) }
       }
     }
     this.streams.clear()
@@ -1397,9 +1374,7 @@ export class RemoteTunnelTransport {
     if (this.bridgeServer) {
       try {
         this.bridgeServer.close()
-      } catch {
-        // ignore
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
       this.bridgeServer = null
       this.bridgeBaseUrl = null
       this.bridgeToken = null
@@ -1411,9 +1386,7 @@ export class RemoteTunnelTransport {
     if (!this.closed) {
       try {
         this.ws.close(1000, "client_disconnect")
-      } catch {
-        // ignore
-      }
+      } catch (err) { logTunnelIgnored("nonFatal", err) }
       this.handleTransportClosed("client_disconnect")
     }
   }

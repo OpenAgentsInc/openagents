@@ -52,9 +52,7 @@ function readJsonSafe(filePath) {
   try {
     if (!fs.existsSync(filePath)) return null;
     return JSON.parse(fs.readFileSync(filePath, "utf8"));
-  } catch (_) {
-    return null;
-  }
+  } catch (err) { logDaemonIgnored("parse", err); return null; }
 }
 
 function safeTokenCompare(expected, headerVal) {
@@ -65,6 +63,12 @@ function safeTokenCompare(expected, headerVal) {
   if (a.length !== b.length) return false;
   return timingSafeEqual(a, b);
 }
+
+const logDaemonIgnored = (context, err) => {
+  if (process.env.OA_RUNNER_DEBUG === "1") {
+    process.stderr.write("[detached-runner:" + context + "] " + (err instanceof Error ? err.message : String(err)) + "\\n");
+  }
+};
 
 class DaemonRunner {
   constructor(boot) {
@@ -153,7 +157,7 @@ class DaemonRunner {
         if (parsed.seq > this.ackedSeq && (!sessionId || parsed.sessionId === sessionId)) {
           out.push(parsed);
         }
-      } catch (_) {}
+      } catch (err) { logDaemonIgnored("cleanup", err); }
     }
     return out;
   }
@@ -204,7 +208,7 @@ class DaemonRunner {
           try {
             const parsed = JSON.parse(trimmed);
             if (parsed.seq > ack) unacked.push(parsed);
-          } catch (_) {}
+          } catch (err) { logDaemonIgnored("cleanup", err); }
         }
       }
       candidates.push({ mPath, meta, events: unacked });
@@ -312,7 +316,7 @@ class DaemonRunner {
 
     const existing = this.sessions.get(sessionId);
     if (existing && existing.child && existing.child.exitCode === null) {
-      try { existing.child.kill("SIGTERM"); } catch (_) {}
+      try { existing.child.kill("SIGTERM"); } catch (err) { logDaemonIgnored("cleanup", err); }
     }
 
     const child = spawn(command, args, {
@@ -440,10 +444,10 @@ class DaemonRunner {
     }
     this.persistPendingRequests();
     if (entry.child && entry.child.exitCode === null) {
-      try { entry.child.kill("SIGTERM"); } catch (_) {}
+      try { entry.child.kill("SIGTERM"); } catch (err) { logDaemonIgnored("cleanup", err); }
       setTimeout(() => {
         if (entry.child && entry.child.exitCode === null) {
-          try { entry.child.kill("SIGKILL"); } catch (_) {}
+          try { entry.child.kill("SIGKILL"); } catch (err) { logDaemonIgnored("cleanup", err); }
         }
       }, 500).unref();
     }
@@ -455,7 +459,7 @@ class DaemonRunner {
   broadcastFrontendFrame(frame) {
     const serialized = JSON.stringify(frame) + "\\n";
     for (const sock of this.frontendSockets) {
-      try { sock.write(serialized); } catch (_) {}
+      try { sock.write(serialized); } catch (err) { logDaemonIgnored("cleanup", err); }
     }
   }
 
@@ -463,11 +467,11 @@ class DaemonRunner {
     if (this.frontendServicesStopped) return;
     this.frontendServicesStopped = true;
     for (const sock of this.frontendSockets) {
-      try { sock.destroy(); } catch (_) {}
+      try { sock.destroy(); } catch (err) { logDaemonIgnored("cleanup", err); }
     }
     this.frontendSockets.clear();
-    try { this.frontendServer?.close(); } catch (_) {}
-    try { fs.rmSync(this.frontendSocketPath, { force: true }); } catch (_) {}
+    try { this.frontendServer?.close(); } catch (err) { logDaemonIgnored("cleanup", err); }
+    try { fs.rmSync(this.frontendSocketPath, { force: true }); } catch (err) { logDaemonIgnored("cleanup", err); }
   }
 
   markSuperseded() {
@@ -506,7 +510,7 @@ class DaemonRunner {
       const s = warmEntries[i];
       const idleAge = now - (s.idleSinceMs || s.updatedAtMs);
       if (idleAge >= this.warmIdleTimeoutMs || warmEntries.length - i > this.maxWarmProcesses) {
-        try { s.child.kill("SIGTERM"); } catch (_) {}
+        try { s.child.kill("SIGTERM"); } catch (err) { logDaemonIgnored("cleanup", err); }
         s.status = "completed";
       }
     }
@@ -524,11 +528,11 @@ class DaemonRunner {
 
   detachClientConnectionsForRestart() {
     for (const sock of this.frontendSockets) {
-      try { sock.end(); } catch (_) {}
+      try { sock.end(); } catch (err) { logDaemonIgnored("cleanup", err); }
     }
     this.frontendSockets.clear();
     for (const sock of this.runnerSockets) {
-      try { sock.end(); } catch (_) {}
+      try { sock.end(); } catch (err) { logDaemonIgnored("cleanup", err); }
     }
     this.runnerSockets.clear();
   }
@@ -540,16 +544,16 @@ class DaemonRunner {
     clearInterval(this.sweepTimer);
     for (const s of this.sessions.values()) {
       if (s.child && s.child.exitCode === null) {
-        try { s.child.kill("SIGTERM"); } catch (_) {}
+        try { s.child.kill("SIGTERM"); } catch (err) { logDaemonIgnored("cleanup", err); }
       }
     }
     this.stopFrontendServices();
     for (const sock of this.runnerSockets) {
-      try { sock.destroy(); } catch (_) {}
+      try { sock.destroy(); } catch (err) { logDaemonIgnored("cleanup", err); }
     }
-    try { this.runnerServer?.close(); } catch (_) {}
-    try { this.httpServer?.close(); } catch (_) {}
-    try { fs.rmSync(this.runnerSocketPath, { force: true }); } catch (_) {}
+    try { this.runnerServer?.close(); } catch (err) { logDaemonIgnored("cleanup", err); }
+    try { this.httpServer?.close(); } catch (err) { logDaemonIgnored("cleanup", err); }
+    try { fs.rmSync(this.runnerSocketPath, { force: true }); } catch (err) { logDaemonIgnored("cleanup", err); }
     const meta = readJsonSafe(this.metaPath);
     if (meta && !meta.drainedAtMs) {
       writeJsonAtomic(this.metaPath, { ...meta, drainedAtMs: Date.now() });
@@ -597,7 +601,7 @@ class DaemonRunner {
           const line = rawLine.trim();
           if (!line) continue;
           let msg;
-          try { msg = JSON.parse(line); } catch (_) { continue; }
+          try { msg = JSON.parse(line); } catch (err) { logDaemonIgnored("parse", err); continue; }
           if (!authed) {
             if (msg.type === "auth" && safeTokenCompare(this.bearerToken, "Bearer " + String(msg.bearerToken || ""))) {
               authed = true;
@@ -620,8 +624,8 @@ class DaemonRunner {
   }
 
   async start() {
-    try { fs.rmSync(this.runnerSocketPath, { force: true }); } catch (_) {}
-    try { fs.rmSync(this.frontendSocketPath, { force: true }); } catch (_) {}
+    try { fs.rmSync(this.runnerSocketPath, { force: true }); } catch (err) { logDaemonIgnored("cleanup", err); }
+    try { fs.rmSync(this.frontendSocketPath, { force: true }); } catch (err) { logDaemonIgnored("cleanup", err); }
 
     this.runnerServer = this.attachSocketServer(this.runnerSockets, (sock, msg) => {
       if (!msg) return;
@@ -651,7 +655,7 @@ class DaemonRunner {
     await new Promise((resolve, reject) => {
       this.runnerServer.once("error", reject);
       this.runnerServer.listen(this.runnerSocketPath, () => {
-        try { fs.chmodSync(this.runnerSocketPath, 0o600); } catch (_) {}
+        try { fs.chmodSync(this.runnerSocketPath, 0o600); } catch (err) { logDaemonIgnored("cleanup", err); }
         resolve();
       });
     });
@@ -659,7 +663,7 @@ class DaemonRunner {
     await new Promise((resolve, reject) => {
       this.frontendServer.once("error", reject);
       this.frontendServer.listen(this.frontendSocketPath, () => {
-        try { fs.chmodSync(this.frontendSocketPath, 0o600); } catch (_) {}
+        try { fs.chmodSync(this.frontendSocketPath, 0o600); } catch (err) { logDaemonIgnored("cleanup", err); }
         resolve();
       });
     });
@@ -680,7 +684,7 @@ class DaemonRunner {
         req.on("data", (c) => { body += c.toString("utf8"); });
         req.on("end", () => {
           let parsed = {};
-          try { parsed = body ? JSON.parse(body) : {}; } catch (_) {}
+          try { parsed = body ? JSON.parse(body) : {}; } catch (err) { logDaemonIgnored("cleanup", err); }
           if (req.url === "/v1/supersede") {
             this.markSuperseded();
             res.writeHead(200, { "content-type": "application/json" });

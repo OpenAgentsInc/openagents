@@ -9,6 +9,7 @@ import {
   SessionMessage
 } from "@opencode/schema"
 import { Duration, Effect } from "effect"
+import { AgentTurnError } from "./agentRuntimeErrors.ts"
 import {
   ConversationSearchIndex,
   parseOpenCodeContextToMirrorEntries,
@@ -568,7 +569,7 @@ export function persistSessionTranscriptMirrorEffect(
 export function waitForIdleEffect(
   ctx: OpenAgentsEngineContext,
   conversationId?: string
-): Effect.Effect<void, unknown> {
+): Effect.Effect<void, AgentTurnError> {
   return Effect.gen(function* () {
     if (!ctx.opencode) return
     const oc = ctx.opencode
@@ -585,7 +586,16 @@ export function waitForIdleEffect(
       }
     }
     for (const sid of targets) {
-      yield* oc.sessions.wait({ sessionID: sid })
+      yield* oc.sessions.wait({ sessionID: sid }).pipe(
+        Effect.mapError(
+          (err) =>
+            new AgentTurnError({
+              sessionId: String(sid),
+              message: err instanceof Error ? err.message : String(err),
+              cause: err
+            })
+        )
+      )
       const pending = ctx.activeTurnDoneBySession.get(sid)?.promise
       if (pending) {
         yield* Effect.promise(() => pending).pipe(

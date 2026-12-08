@@ -1,5 +1,6 @@
 import { OpenCode } from "@opencode/sdk/effect"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
+import { AgentEngineBootError } from "./agentRuntimeErrors.ts"
 import {
   AGENT_Q_MODEL_ID,
   AGENT_Q_PROVIDER_ID
@@ -340,7 +341,9 @@ export async function prewarmInferenceConnection(
   return run
 }
 
-export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode.Interface, Error> {
+export function bootEffect(
+  ctx: OpenAgentsEngineContext
+): Effect.Effect<OpenCode.Interface, AgentEngineBootError> {
   return Effect.gen(function* () {
     const scope = yield* Scope.make()
     ctx.hostScope = scope
@@ -552,6 +555,14 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
         ctx.hostScope = null
         return scope ? Scope.close(scope, Exit.void).pipe(Effect.ignore) : Effect.void
       })
+    ),
+    Effect.mapError((err) =>
+      err instanceof AgentEngineBootError
+        ? err
+        : new AgentEngineBootError({
+            message: err instanceof Error ? err.message : String(err),
+            cause: err
+          })
     )
   )
 }

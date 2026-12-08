@@ -4,6 +4,7 @@ import http from "node:http"
 import type { AddressInfo } from "node:net"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Exit from "effect/Exit"
 import * as Fiber from "effect/Fiber"
 import type { AcpMcpServer } from "@openagentsinc/effect-acp"
 import { readNativeHarnessMcpNames } from "./harnessCollisionAndSkills.ts"
@@ -154,7 +155,7 @@ export class SessionMcpHost {
   private readonly sessionOverrides = new Map<string, SessionMcpToolOverrides>()
   private readonly globalSignInRequired = new Set<string>()
   private readonly activeRelays = new Set<ActiveGatewayRelay>()
-  private policyEpochDeferred: Deferred.Deferred<void> = Effect.runSync(Deferred.make<void>())
+  private policyEpochDeferred: Deferred.Deferred<void> = Deferred.makeUnsafe<void>()
   private readonly serverEpochDeferreds = new Map<string, Deferred.Deferred<void>>()
   private defaultWorkspaceBindingByKey = new Map<string, ScopedMcpGatewayBinding>()
 
@@ -237,7 +238,7 @@ export class SessionMcpHost {
       overrides,
       createdAtMs,
       revoked: false,
-      revokedDeferred: Effect.runSync(Deferred.make<void>()),
+      revokedDeferred: Deferred.makeUnsafe<void>(),
       ownedSessionsByServer: new Map(),
       signInRequiredServers: new Set()
     }
@@ -348,7 +349,7 @@ export class SessionMcpHost {
       binding.revoked = true
       binding.ownedSessionsByServer.clear()
       this.bindingsByCredentialId.delete(binding.credentialId)
-      Effect.runSync(Deferred.succeed(binding.revokedDeferred, undefined))
+      Deferred.doneUnsafe(binding.revokedDeferred, Exit.void)
       for (const relay of relaysForBinding) {
         this.terminateRelay(relay)
       }
@@ -381,9 +382,9 @@ export class SessionMcpHost {
       (r) => r.serverId === target || r.serverName === target
     )
     const prevDeferred = this.serverEpochDeferreds.get(target)
-    this.serverEpochDeferreds.set(target, Effect.runSync(Deferred.make<void>()))
+    this.serverEpochDeferreds.set(target, Deferred.makeUnsafe<void>())
     if (prevDeferred) {
-      Effect.runSync(Deferred.succeed(prevDeferred, undefined))
+      Deferred.doneUnsafe(prevDeferred, Exit.void)
     }
     for (const binding of this.bindingsByCredentialId.values()) {
       binding.ownedSessionsByServer.delete(target)
@@ -401,8 +402,8 @@ export class SessionMcpHost {
   revokeAllOnPolicyChange(): number {
     const allRelays = [...this.activeRelays]
     const prevEpoch = this.policyEpochDeferred
-    this.policyEpochDeferred = Effect.runSync(Deferred.make<void>())
-    Effect.runSync(Deferred.succeed(prevEpoch, undefined))
+    this.policyEpochDeferred = Deferred.makeUnsafe<void>()
+    Deferred.doneUnsafe(prevEpoch, Exit.void)
     for (const relay of allRelays) {
       this.terminateRelay(relay)
     }
@@ -827,7 +828,7 @@ export class SessionMcpHost {
 
     const routeAllowedByBinding =
       !binding.revoked &&
-      !Effect.runSync(Deferred.isDone(binding.revokedDeferred)) &&
+      !Deferred.isDoneUnsafe(binding.revokedDeferred) &&
       (binding.allowedServerIds === null ||
         binding.allowedServerIds.has(srv.id) ||
         binding.allowedServerIds.has(srv.name))
@@ -944,7 +945,7 @@ export class SessionMcpHost {
 
     let serverEpoch = this.serverEpochDeferreds.get(srv.id)
     if (!serverEpoch) {
-      serverEpoch = Effect.runSync(Deferred.make<void>())
+      serverEpoch = Deferred.makeUnsafe<void>()
       this.serverEpochDeferreds.set(srv.id, serverEpoch)
     }
     const capturedPolicyEpoch = this.policyEpochDeferred

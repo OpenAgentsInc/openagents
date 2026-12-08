@@ -12,6 +12,7 @@ import {
   Duration,
   Effect
 } from "effect"
+import { AgentEngineBootError, AgentTurnError, toAgentTurnError } from "./engine/agentRuntimeErrors.ts"
 import {
   type DynamicNamespaceRegistration,
   type DynamicToolRegistry
@@ -146,7 +147,7 @@ export class OpenAgentsEngine {
   private readonly fastPathTurnCountByConv = new Map<string, number>()
 
   /** Effect-native start using `@opencode/sdk/effect` `OpenCode.create` inside an owned `Scope`. */
-  readonly startEffect: Effect.Effect<OpenCode.Interface, Error>
+  readonly startEffect: Effect.Effect<OpenCode.Interface, AgentEngineBootError>
 
   constructor(options: OpenAgentsEngineOptions) {
     this.fastPath =
@@ -183,7 +184,13 @@ export class OpenAgentsEngine {
 
     this.startEffect = Effect.tryPromise({
       try: () => this.start(),
-      catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
+      catch: (cause) =>
+        cause instanceof AgentEngineBootError
+          ? cause
+          : new AgentEngineBootError({
+              message: cause instanceof Error ? cause.message : String(cause),
+              cause
+            })
     })
 
     if (options.externalSubagentAdapters) {
@@ -952,7 +959,7 @@ export class OpenAgentsEngine {
       readonly cwd?: string | undefined
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
     }
-  ): Effect.Effect<Session.ID, unknown> {
+  ): Effect.Effect<Session.ID, AgentTurnError> {
     const ctx = this.ctx
     return Effect.gen(function* () {
       const explicitConvId = opts?.conversationId?.trim() ?? ""
@@ -1059,7 +1066,7 @@ export class OpenAgentsEngine {
       }
 
       return sessionId
-    })
+    }).pipe(Effect.mapError(toAgentTurnError))
   }
 
   sendPromptEffect(
@@ -1235,7 +1242,7 @@ export class OpenAgentsEngine {
       readonly conversationId?: string | undefined
       readonly model?: string | undefined
     }
-  ): Effect.Effect<void, unknown> {
+  ): Effect.Effect<void, AgentTurnError> {
     const self = this
     const ctx = this.ctx
     const targetConvId = opts?.conversationId?.trim() ?? ""
@@ -1278,7 +1285,7 @@ export class OpenAgentsEngine {
         text,
         delivery: "steer"
       })
-    })
+    }).pipe(Effect.mapError(toAgentTurnError))
   }
 
   async steer(
@@ -1409,7 +1416,7 @@ export class OpenAgentsEngine {
     return askSideQuestionFn(this.ctx, question)
   }
 
-  waitForIdleEffect(conversationId?: string): Effect.Effect<void, unknown> {
+  waitForIdleEffect(conversationId?: string): Effect.Effect<void, AgentTurnError> {
     return waitForIdleEffectFn(this.ctx, conversationId)
   }
 

@@ -1,6 +1,7 @@
 import type { OpenCode } from "@opencode/sdk/effect"
 import type { Session } from "@opencode/schema"
 import { Effect } from "effect"
+import { AgentTurnError } from "./agentRuntimeErrors.ts"
 import { AGENT_Q_PROVIDER_ID } from "../agentQProviderPlugin.ts"
 import { DEFAULT_NEON_MODEL_ID, OPENAGENTS_PROVIDER_ID } from "../neonProviderPlugin.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
@@ -23,7 +24,7 @@ export function resolveAgentQTurnRouteOrFailEffect(input: {
   readonly targetConvId: string
   readonly convField: { readonly conversationId?: string }
   readonly emit: (ev: OpenAgentsEngineEvent) => void
-}): Effect.Effect<void, Error> {
+}): Effect.Effect<void, AgentTurnError> {
   const { ctx, oc, sessionID, targetProviderID, targetConvId, convField, emit } = input
   if (targetProviderID !== AGENT_Q_PROVIDER_ID) {
     return Effect.void
@@ -86,7 +87,16 @@ export function resolveAgentQTurnRouteOrFailEffect(input: {
           sessionID,
           model: fallbackRef
         })
-        .pipe(Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err)))))
+        .pipe(
+          Effect.mapError(
+            (err) =>
+              new AgentTurnError({
+                sessionId: String(sessionID),
+                message: err instanceof Error ? err.message : String(err),
+                cause: err
+              })
+          )
+        )
       ctx.sessionModel.set(sessionID, fallback.fallbackModelId)
       emit({
         kind: "turn_status",
@@ -109,6 +119,11 @@ export function resolveAgentQTurnRouteOrFailEffect(input: {
       return
     }
 
-    return yield* Effect.fail(new Error(localProbe.error))
+    return yield* Effect.fail(
+      new AgentTurnError({
+        sessionId: String(sessionID),
+        message: localProbe.error
+      })
+    )
   })
 }
