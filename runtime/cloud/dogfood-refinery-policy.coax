@@ -1,0 +1,89 @@
+// #authority Two-Hop Change & Release Refinery & Zero-LLM Docs Maintainer Policy (#14498).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/dogfood-refinery-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/dogfood-refinery-policy.coax --changed origin/main
+#authority;
+
+REFINERY_MERGE_ADMIT :: 0;
+REFINERY_REFUSE_CUTOFF :: 1;
+REFINERY_REFUSE_SPEC_DRIFT :: 2;
+REFINERY_REFUSE_HOP1_PRIVILEGED :: 3;
+REFINERY_REFUSE_UNVERIFIED :: 4;
+REFINERY_REFUSE_SELF_REVIEW :: 5;
+
+PROBE_VERDICT_HEALTHY :: 0;
+PROBE_VERDICT_DEGRADED_WARN :: 1;
+PROBE_VERDICT_ROLLBACK_REQUIRED :: 2;
+
+DOCS_DECISION_NOOP_ZERO_TOKENS :: 0;
+DOCS_DECISION_AUTO_PATCH :: 1;
+DOCS_DECISION_ASK_MAINTAINER :: 2;
+
+refinery_admit_merge_hop :: (cutoff_tripped: bool, spec_hashes_match: bool, hop1_had_push_secret: bool, hop1_verify_passed: bool, independent_review_passed: bool, reviewer_same_as_author: bool) -> int #effects(all) {
+  if cutoff_tripped { return REFINERY_REFUSE_CUTOFF; }
+  if !spec_hashes_match { return REFINERY_REFUSE_SPEC_DRIFT; }
+  if hop1_had_push_secret { return REFINERY_REFUSE_HOP1_PRIVILEGED; }
+  if !hop1_verify_passed { return REFINERY_REFUSE_UNVERIFIED; }
+  if !independent_review_passed || reviewer_same_as_author {
+    return REFINERY_REFUSE_SELF_REVIEW;
+  }
+  return REFINERY_MERGE_ADMIT;
+}
+
+refinery_post_deploy_verdict :: (p95_ms: int, baseline_p95_ms: int, rate_5xx_bps: int) -> int #effects(all) {
+  if rate_5xx_bps >= 500 || (baseline_p95_ms > 0 && p95_ms > baseline_p95_ms * 3) {
+    return PROBE_VERDICT_ROLLBACK_REQUIRED;
+  }
+  if rate_5xx_bps >= 100 || (baseline_p95_ms > 0 && p95_ms > baseline_p95_ms * 2) {
+    return PROBE_VERDICT_DEGRADED_WARN;
+  }
+  return PROBE_VERDICT_HEALTHY;
+}
+
+docs_maintainer_preflight :: (tree_hashes_equal: bool, touched_watched_files: int, book_check_failed: bool, ambiguity_bps: int) -> int #effects(all) {
+  if !book_check_failed && (tree_hashes_equal || touched_watched_files <= 0) {
+    return DOCS_DECISION_NOOP_ZERO_TOKENS;
+  }
+  if book_check_failed || ambiguity_bps >= 5000 {
+    return DOCS_DECISION_ASK_MAINTAINER;
+  }
+  return DOCS_DECISION_AUTO_PATCH;
+}
+
+#test "Two-Hop Refinery spec-pinning, unprivileged Hop-1 isolation, independent review, and post-deploy probe" {
+  #assert refinery_admit_merge_hop(false, true, false, true, true, false) == REFINERY_MERGE_ADMIT;
+  #assert refinery_admit_merge_hop(true, true, false, true, true, false) == REFINERY_REFUSE_CUTOFF;
+  #assert refinery_admit_merge_hop(false, false, false, true, true, false) == REFINERY_REFUSE_SPEC_DRIFT;
+  #assert refinery_admit_merge_hop(false, true, true, true, true, false) == REFINERY_REFUSE_HOP1_PRIVILEGED;
+  #assert refinery_admit_merge_hop(false, true, false, false, true, false) == REFINERY_REFUSE_UNVERIFIED;
+  #assert refinery_admit_merge_hop(false, true, false, true, false, false) == REFINERY_REFUSE_SELF_REVIEW;
+  #assert refinery_admit_merge_hop(false, true, false, true, true, true) == REFINERY_REFUSE_SELF_REVIEW;
+
+  #assert refinery_post_deploy_verdict(100, 100, 99) == PROBE_VERDICT_HEALTHY;
+  #assert refinery_post_deploy_verdict(200, 100, 99) == PROBE_VERDICT_HEALTHY;
+  #assert refinery_post_deploy_verdict(999, 0, 0) == PROBE_VERDICT_HEALTHY;
+  #assert refinery_post_deploy_verdict(999, -1, 0) == PROBE_VERDICT_HEALTHY;
+
+  #assert refinery_post_deploy_verdict(201, 100, 0) == PROBE_VERDICT_DEGRADED_WARN;
+  #assert refinery_post_deploy_verdict(300, 100, 0) == PROBE_VERDICT_DEGRADED_WARN;
+  #assert refinery_post_deploy_verdict(50, 100, 100) == PROBE_VERDICT_DEGRADED_WARN;
+  #assert refinery_post_deploy_verdict(50, 100, 499) == PROBE_VERDICT_DEGRADED_WARN;
+
+  #assert refinery_post_deploy_verdict(301, 100, 0) == PROBE_VERDICT_ROLLBACK_REQUIRED;
+  #assert refinery_post_deploy_verdict(4, 1, 0) == PROBE_VERDICT_ROLLBACK_REQUIRED;
+  #assert refinery_post_deploy_verdict(3, 1, 0) == PROBE_VERDICT_DEGRADED_WARN;
+  #assert refinery_post_deploy_verdict(50, 100, 500) == PROBE_VERDICT_ROLLBACK_REQUIRED;
+  #assert refinery_post_deploy_verdict(999, 0, 500) == PROBE_VERDICT_ROLLBACK_REQUIRED;
+  #assert refinery_post_deploy_verdict(999, 0, 100) == PROBE_VERDICT_DEGRADED_WARN;
+}
+
+#test "Docs Maintainer zero-LLM preflight, auto-patch, and maintainer escalation boundaries" {
+  #assert docs_maintainer_preflight(true, 5, false, 9000) == DOCS_DECISION_NOOP_ZERO_TOKENS;
+  #assert docs_maintainer_preflight(false, 0, false, 9000) == DOCS_DECISION_NOOP_ZERO_TOKENS;
+  #assert docs_maintainer_preflight(false, -1, false, 0) == DOCS_DECISION_NOOP_ZERO_TOKENS;
+
+  #assert docs_maintainer_preflight(false, 1, false, 0) == DOCS_DECISION_AUTO_PATCH;
+  #assert docs_maintainer_preflight(false, 1, false, 4999) == DOCS_DECISION_AUTO_PATCH;
+
+  #assert docs_maintainer_preflight(false, 1, false, 5000) == DOCS_DECISION_ASK_MAINTAINER;
+  #assert docs_maintainer_preflight(true, 0, true, 0) == DOCS_DECISION_ASK_MAINTAINER;
+}

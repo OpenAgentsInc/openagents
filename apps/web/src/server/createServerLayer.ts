@@ -64,6 +64,7 @@ import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
 import { DocumentText } from "./DocumentText.ts"
+import { DogfoodSystemsService } from "./DogfoodSystemsService.ts"
 import { EnvironmentStore } from "./EnvironmentStore.ts"
 import { GitHubConnectionStore } from "./GitHubConnectionStore.ts"
 import { GitHubPrService } from "./GitHubPrService.ts"
@@ -359,6 +360,15 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceKnowledgeAndTelemetryService.layerFromEnv.pipe(
       Layer.provideMerge(ActionInvokeServiceLive)
     )
+  const DogfoodSystemsServiceLive = DogfoodSystemsService.layerFromEnv.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ActionInvokeServiceLive,
+        AutonomousSubstrateServiceLive,
+        InteractionServiceLive
+      )
+    )
+  )
   const ActionCatalogBridgeLayer = ActionCatalogBridgeLive.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
   )
@@ -380,6 +390,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceMachineServiceLive,
     WorkspaceWebsiteServiceLive,
     WorkspaceKnowledgeAndTelemetryServiceLive,
+    DogfoodSystemsServiceLive,
     ActionCatalogBridgeLayer,
     SlackAgentService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
     WorkflowService.layerFromControlPlane.pipe(
