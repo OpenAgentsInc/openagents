@@ -16,6 +16,7 @@ import {
 } from "@openagentsinc/ui"
 import {
   DEFAULT_WARNING_LEAD_MINUTES,
+  ParentPermissionScopeSchema,
   evaluateWorldSchedule,
   getModPack,
   isAdminRole,
@@ -29,6 +30,11 @@ import {
 } from "../client-session.ts"
 import type { UnifiedControls } from "../controls.ts"
 import { renderScheduleSection } from "./ScheduleSection.ts"
+import {
+  ChildParentContactField,
+  FamilyPermissionsSection,
+  ParentApprovalModal
+} from "./FamilySection.ts"
 
 const HudModelSchema = Schema.Struct({
   rev: Schema.Number,
@@ -40,6 +46,8 @@ const HudModelSchema = Schema.Struct({
   twitchInput: Schema.String,
   chatSenderInput: Schema.String,
   chatInput: Schema.String,
+  parentContactInput: Schema.String,
+  parentScope: ParentPermissionScopeSchema,
   childChecked: Schema.Boolean,
   showTouchControls: Schema.Boolean,
   advancedOpen: Schema.Boolean,
@@ -60,6 +68,8 @@ const HudMsg = UiSchema.TaggedEnum({
   SetTwitchInput: { value: Schema.String },
   SetChatSenderInput: { value: Schema.String },
   SetChatInput: { value: Schema.String },
+  SetParentContactInput: { value: Schema.String },
+  SetParentScope: { scope: ParentPermissionScopeSchema },
   ToggleChildChecked: {},
   ToggleTouchControls: {},
   SetAdvanced: { open: Schema.Boolean },
@@ -82,6 +92,8 @@ const HudMsg = UiSchema.TaggedEnum({
   JoinInviteCode: {},
   SubmitGuestJoin: {},
   ParentDecision: { decision: Schema.Literals(["approved", "denied"]) },
+  RevokeParentGrant: { grantId: Schema.String },
+  RefreshFamily: {},
   CopyText: { text: Schema.String, label: Schema.String },
   SelectSlot: { slot: Schema.Number },
   PlacePiece: {},
@@ -150,6 +162,8 @@ export const mountGameBuilderHud = (
       twitchInput: "",
       chatSenderInput: "MarsViewer99",
       chatInput: "!drop supply crate!",
+      parentContactInput: "",
+      parentScope: "one_time_world" as const,
       childChecked: false,
       showTouchControls: isCompactDefault,
       advancedOpen: false,
@@ -171,6 +185,8 @@ export const mountGameBuilderHud = (
         SetTwitchInput: ({ value }) => $.set({ ...$.model, twitchInput: value }),
         SetChatSenderInput: ({ value }) => $.set({ ...$.model, chatSenderInput: value }),
         SetChatInput: ({ value }) => $.set({ ...$.model, chatInput: value }),
+        SetParentContactInput: ({ value }) => $.set({ ...$.model, parentContactInput: value }),
+        SetParentScope: ({ scope }) => $.set({ ...$.model, parentScope: scope }),
         ToggleChildChecked: () => $.set({ ...$.model, childChecked: !$.model.childChecked }),
         ToggleTouchControls: () => $.set({ ...$.model, showTouchControls: !$.model.showTouchControls }),
         SetAdvanced: ({ open }) => $.set({ ...$.model, advancedOpen: open }),
@@ -229,11 +245,23 @@ export const mountGameBuilderHud = (
           return $.model
         },
         SubmitGuestJoin: () => {
-          void session.submitGuestJoin($.model.guestNameInput, $.model.childChecked)
+          void session.submitGuestJoin(
+            $.model.guestNameInput,
+            $.model.childChecked,
+            $.model.parentContactInput
+          )
           return $.model
         },
         ParentDecision: ({ decision }) => {
-          void session.submitParentDecision(decision)
+          void session.submitParentDecision(decision, $.model.parentScope)
+          return $.model
+        },
+        RevokeParentGrant: ({ grantId }) => {
+          void session.revokeParentGrant(grantId)
+          return $.model
+        },
+        RefreshFamily: () => {
+          void session.refreshFamilyPermissions()
           return $.model
         },
         CopyText: ({ text, label }) => {
@@ -479,19 +507,15 @@ export const mountGameBuilderHud = (
         })
 
       if (s.parentReviewRequest) {
-        const req = s.parentReviewRequest
-        return h.div.class("gb-modal-backdrop gb-auto").children(
-          h.div.class("gb-modal").attrs({ role: "dialog", "aria-modal": "true" }).children(
-            h.h2.class("gb-modal-title").children(`Allow ${req.childName}?`),
-            h.p.class("gb-text").children(`${req.childName} wants to join ${req.worldName}.`),
-            s.parentReviewDone
-              ? h.div.class("gb-empty").children(RingGlyph(h, { decorative: true, state: "semantic", tone: "ok" }), h.span(s.parentReviewDone))
-              : h.div.class("gb-fields").children(
-                  button("Allow", HudMsg.ParentDecision({ decision: "approved" }), { primary: true }),
-                  button("Decline", HudMsg.ParentDecision({ decision: "denied" }))
-                )
-          )
-        )
+        return ParentApprovalModal(h, {
+          request: s.parentReviewRequest,
+          selectedScope: model.parentScope,
+          doneMessage: s.parentReviewDone,
+          activeGrant: s.parentReviewGrant,
+          onSelectScope: (scope) => HudMsg.SetParentScope({ scope }),
+          onDecision: (decision) => HudMsg.ParentDecision({ decision }),
+          onRevoke: (grantId) => HudMsg.RevokeParentGrant({ grantId })
+        })
       }
 
       if (s.pendingInvite) {
@@ -536,6 +560,12 @@ export const mountGameBuilderHud = (
                       RingGlyph(h, { decorative: true, state: model.childChecked ? "active" : "idle" }),
                       "Child account"
                     ),
+                  model.childChecked
+                    ? ChildParentContactField(h, {
+                        value: model.parentContactInput,
+                        onInput: (value) => HudMsg.SetParentContactInput({ value })
+                      })
+                    : null,
                   button("Join", HudMsg.SubmitGuestJoin(), { primary: true })
                 )
           )
@@ -715,6 +745,12 @@ export const mountGameBuilderHud = (
             onLeadMinutes: (value) => HudMsg.SetScheduleLead({ value }),
             onSave: HudMsg.SaveSchedule(),
             onAlwaysOpen: HudMsg.ClearScheduleMode()
+          }),
+          FamilyPermissionsSection(h, {
+            grants: s.familyGrants,
+            auditEvents: s.familyAudit,
+            onRefresh: () => HudMsg.RefreshFamily(),
+            onRevoke: (grantId) => HudMsg.RevokeParentGrant({ grantId })
           })
         )
       } else if (s.openPanel === "inspect") {

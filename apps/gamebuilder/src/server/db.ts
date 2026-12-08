@@ -9,6 +9,7 @@ import { Pool } from "pg"
 import type {
   AuditEntry,
   ParentApprovalRequest,
+  ParentPermissionScope,
   WorldManifest,
   WorldSnapshot
 } from "@openagentsinc/worlds"
@@ -28,6 +29,7 @@ export interface WorldRecordSummary {
 
 export interface WorldsDb {
   readonly kind: "postgres" | "memory"
+  readonly pool?: Pool | undefined
   readonly init: () => Promise<void>
   readonly close: () => Promise<void>
   readonly upsertWorld: (snapshot: WorldSnapshot, latestGcsKey?: string) => Promise<void>
@@ -50,7 +52,8 @@ export interface WorldsDb {
   readonly resolveParentApproval: (
     requestId: string,
     status: "approved" | "denied",
-    resolvedAtMs: number
+    resolvedAtMs: number,
+    meta?: { readonly scope?: ParentPermissionScope | undefined; readonly grantId?: string | undefined }
   ) => Promise<ParentApprovalRequest | null>
 }
 
@@ -131,8 +134,20 @@ CREATE TABLE IF NOT EXISTS sw_parent_approvals (
   child_name TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending',
   created_at_ms BIGINT NOT NULL,
-  resolved_at_ms BIGINT
+  resolved_at_ms BIGINT,
+  host_actor_id TEXT,
+  host_name TEXT,
+  parent_contact TEXT,
+  expires_at_ms BIGINT,
+  scope TEXT,
+  grant_id TEXT
 );
+ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS host_actor_id TEXT;
+ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS host_name TEXT;
+ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS parent_contact TEXT;
+ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS expires_at_ms BIGINT;
+ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS scope TEXT;
+ALTER TABLE sw_parent_approvals ADD COLUMN IF NOT EXISTS grant_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_sw_parent_child ON sw_parent_approvals (world_id, child_actor_id, status);
 `
 
@@ -146,6 +161,7 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
 
   return {
     kind: "postgres",
+    pool,
     init: async () => {
       await pool.query(MIGRATION_SQL)
     },
@@ -433,8 +449,9 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
       await pool.query(
         `INSERT INTO sw_parent_approvals (
            request_id, world_id, world_name, invite_code,
-           child_actor_id, child_name, status, created_at_ms
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           child_actor_id, child_name, status, created_at_ms,
+           host_actor_id, host_name, parent_contact, expires_at_ms, scope, grant_id
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
          ON CONFLICT (request_id) DO NOTHING`,
         [
           req.requestId,
@@ -444,7 +461,13 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
           req.childActorId,
           req.childName,
           req.status,
-          req.createdAtMs
+          req.createdAtMs,
+          req.hostActorId ?? null,
+          req.hostName ?? null,
+          req.parentContact ?? null,
+          req.expiresAtMs ?? null,
+          req.scope ?? null,
+          req.grantId ?? null
         ]
       )
     },
@@ -459,6 +482,12 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
         status: "pending" | "approved" | "denied"
         created_at_ms: string
         resolved_at_ms: string | null
+        host_actor_id: string | null
+        host_name: string | null
+        parent_contact: string | null
+        expires_at_ms: string | null
+        scope: ParentPermissionScope | null
+        grant_id: string | null
       }>("SELECT * FROM sw_parent_approvals WHERE request_id = $1", [requestId])
       const r = res.rows[0]
       if (!r) return null
@@ -471,7 +500,13 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
         childName: r.child_name,
         status: r.status,
         createdAtMs: Number(r.created_at_ms),
-        ...(r.resolved_at_ms ? { resolvedAtMs: Number(r.resolved_at_ms) } : {})
+        ...(r.resolved_at_ms ? { resolvedAtMs: Number(r.resolved_at_ms) } : {}),
+        ...(r.host_actor_id ? { hostActorId: r.host_actor_id } : {}),
+        ...(r.host_name ? { hostName: r.host_name } : {}),
+        ...(r.parent_contact ? { parentContact: r.parent_contact } : {}),
+        ...(r.expires_at_ms ? { expiresAtMs: Number(r.expires_at_ms) } : {}),
+        ...(r.scope ? { scope: r.scope } : {}),
+        ...(r.grant_id ? { grantId: r.grant_id } : {})
       }
     },
     findApprovedForChild: async (worldId, childActorId) => {
@@ -481,7 +516,7 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
       )
       return res.rowCount !== null && res.rowCount > 0
     },
-    resolveParentApproval: async (requestId, status, resolvedAtMs) => {
+    resolveParentApproval: async (requestId, status, resolvedAtMs, meta) => {
       const res = await pool.query<{
         request_id: string
         world_id: string
@@ -492,12 +527,21 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
         status: "pending" | "approved" | "denied"
         created_at_ms: string
         resolved_at_ms: string | null
+        host_actor_id: string | null
+        host_name: string | null
+        parent_contact: string | null
+        expires_at_ms: string | null
+        scope: ParentPermissionScope | null
+        grant_id: string | null
       }>(
         `UPDATE sw_parent_approvals
-         SET status = $2, resolved_at_ms = $3
+         SET status = $2,
+             resolved_at_ms = $3,
+             scope = COALESCE($4, scope),
+             grant_id = COALESCE($5, grant_id)
          WHERE request_id = $1
          RETURNING *`,
-        [requestId, status, resolvedAtMs]
+        [requestId, status, resolvedAtMs, meta?.scope ?? null, meta?.grantId ?? null]
       )
       const r = res.rows[0]
       if (!r) return null
@@ -510,7 +554,13 @@ export const createPostgresDb = (connectionString: string): WorldsDb => {
         childName: r.child_name,
         status: r.status,
         createdAtMs: Number(r.created_at_ms),
-        ...(r.resolved_at_ms ? { resolvedAtMs: Number(r.resolved_at_ms) } : {})
+        ...(r.resolved_at_ms ? { resolvedAtMs: Number(r.resolved_at_ms) } : {}),
+        ...(r.host_actor_id ? { hostActorId: r.host_actor_id } : {}),
+        ...(r.host_name ? { hostName: r.host_name } : {}),
+        ...(r.parent_contact ? { parentContact: r.parent_contact } : {}),
+        ...(r.expires_at_ms ? { expiresAtMs: Number(r.expires_at_ms) } : {}),
+        ...(r.scope ? { scope: r.scope } : {}),
+        ...(r.grant_id ? { grantId: r.grant_id } : {})
       }
     }
   }
@@ -625,10 +675,16 @@ export const createMemoryDb = (): WorldsDb => {
       }
       return false
     },
-    resolveParentApproval: async (requestId, status, resolvedAtMs) => {
+    resolveParentApproval: async (requestId, status, resolvedAtMs, meta) => {
       const rec = approvals.get(requestId)
       if (!rec) return null
-      const updated: ParentApprovalRequest = { ...rec, status, resolvedAtMs }
+      const updated: ParentApprovalRequest = {
+        ...rec,
+        status,
+        resolvedAtMs,
+        ...(meta?.scope !== undefined ? { scope: meta.scope } : {}),
+        ...(meta?.grantId !== undefined ? { grantId: meta.grantId } : {})
+      }
       approvals.set(requestId, updated)
       return updated
     }

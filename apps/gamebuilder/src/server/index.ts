@@ -31,6 +31,7 @@ import {
   isAdminRole,
   isWorldOpenAt,
   migrateWorldSnapshot,
+  type NotificationChannel,
   type WorldContentPack
 } from "@openagentsinc/worlds"
 import { createMemoryDb, createPostgresDb, type WorldsDb } from "./db.ts"
@@ -42,6 +43,10 @@ import {
   type LanWorldBeacon,
   type LanWorldHostHandle
 } from "./lan-host.ts"
+import {
+  ParentPermissionsService,
+  type ParentNotificationAdapter
+} from "./parent-permissions.ts"
 import { WorldManager } from "./world-manager.ts"
 
 export interface GameBuilderServerOptions {
@@ -58,12 +63,15 @@ export interface GameBuilderServerOptions {
   readonly contentPack?: WorldContentPack | undefined
   readonly botGlbFile?: string | undefined
   readonly lanDiscovery?: boolean | LanDiscoveryOptions | undefined
+  readonly parentNotificationAdapters?: ReadonlyArray<ParentNotificationAdapter> | undefined
+  readonly parentRequestTtlMs?: number | undefined
 }
 
 export interface GameBuilderServerHandle {
   readonly server: http.Server
   readonly wss: WebSocketServer
   readonly manager: WorldManager
+  readonly parentPermissions: ParentPermissionsService
   readonly db: WorldsDb
   readonly blobs: WorldBlobStore
   readonly contentPack: WorldContentPack
@@ -165,6 +173,28 @@ export const createGameBuilderServer = async (
     scheduleCheckIntervalMs: options.scheduleCheckIntervalMs,
     now: options.now
   })
+
+  const parentPermissions = new ParentPermissionsService({
+    db,
+    adapters: options.parentNotificationAdapters,
+    requestTtlMs: options.parentRequestTtlMs,
+    now: options.now,
+    emitSse: (channelKey, eventName, payload) => manager.emitSse(channelKey, eventName, payload),
+    kickActorFromWorlds: (actorId, shouldKick, reason) =>
+      manager.kickActorFromWorlds(actorId, shouldKick, reason),
+    resolveWorldInfo: async (worldId) => {
+      const snap = await manager.getWorldSnapshot(worldId)
+      if (!snap) return null
+      return {
+        worldId: snap.manifest.worldId,
+        worldName: snap.manifest.name,
+        hostActorId: snap.manifest.ownerActorId,
+        hostName: snap.manifest.ownerName
+      }
+    }
+  })
+  await parentPermissions.init()
+  manager.setParentAccessCheck((input) => parentPermissions.checkWebSocketAccess(input))
 
   const ticketSecret = options.ticketSecret ?? process.env.TICKET_SECRET ?? "gamebuilder-dev-secret"
   const botGlbPathOverride = options.botGlbFile ?? process.env.BOT_GLB_FILE
@@ -532,21 +562,34 @@ export const createGameBuilderServer = async (
             return
           }
           if (childMode && !isAdminRole(role)) {
-            const approved = await db.findApprovedForChild(worldId, actorId)
-            if (!approved) {
-              const par = await manager.createParentRequest({
-                worldId,
-                worldName: snap.manifest.name,
-                inviteCode: snap.manifest.inviteCode,
-                childActorId: actorId,
-                childName: displayName
-              })
-              const proto = req.headers["x-forwarded-proto"] ?? "http"
-              const origin = `${proto}://${req.headers.host ?? "localhost"}`
+            const proto = req.headers["x-forwarded-proto"] ?? "http"
+            const origin = `${proto}://${req.headers.host ?? "localhost"}`
+            const channelRaw = body.notificationChannel
+            const notificationChannel: NotificationChannel | undefined =
+              channelRaw === "push" ||
+              channelRaw === "email" ||
+              channelRaw === "sms" ||
+              channelRaw === "magic_link"
+                ? channelRaw
+                : undefined
+            const authz = await parentPermissions.authorizeOrRequestChildJoin({
+              worldId,
+              worldName: snap.manifest.name,
+              inviteCode: snap.manifest.inviteCode,
+              hostActorId: snap.manifest.ownerActorId,
+              hostName: snap.manifest.ownerName,
+              childActorId: actorId,
+              childName: displayName,
+              parentContact: typeof body.parentContact === "string" ? body.parentContact : undefined,
+              notificationChannel,
+              origin
+            })
+            if (!authz.allowed) {
               sendJson(res, 202, {
                 requiresParentApproval: true,
-                request: par,
-                parentApprovalUrl: `${origin}/parent/${par.requestId}`
+                request: authz.request,
+                parentApprovalUrl: authz.parentApprovalUrl,
+                notifications: authz.notifications
               })
               return
             }
@@ -597,16 +640,18 @@ export const createGameBuilderServer = async (
         }
       }
 
-      // ---- Parent 1-Tap Approval Endpoints ----
+      // ---- Parent 1-Tap Approval, Revocation & Audit Endpoints ----
       const parentGetMatch = /^\/api\/parent\/requests\/([^/]+)$/.exec(pathname)
       if (method === "GET" && parentGetMatch) {
         const requestId = decodeURIComponent(parentGetMatch[1]!)
-        const par = await db.getParentApproval(requestId)
-        if (!par) {
-          sendJson(res, 404, { error: "Approval request not found." })
-          return
-        }
-        sendJson(res, 200, { request: par })
+        const result = await parentPermissions.getApprovalRequest(requestId)
+        sendJson(
+          res,
+          result.status,
+          result.ok
+            ? { request: result.request }
+            : { error: result.error, code: result.code, ...(result.request ? { request: result.request } : {}) }
+        )
         return
       }
 
@@ -614,12 +659,58 @@ export const createGameBuilderServer = async (
         const body = await readJsonBody(req)
         const requestId = String(body.requestId ?? "")
         const decision = body.decision === "denied" ? "denied" : "approved"
-        const resolved = await manager.resolveParentRequest(requestId, decision)
-        if (!resolved) {
-          sendJson(res, 404, { error: "Approval request not found." })
-          return
-        }
-        sendJson(res, 200, { ok: true, request: resolved })
+        const result = await parentPermissions.resolveApprovalRequest({
+          requestId,
+          decision,
+          scope: body.scope,
+          expiresInMs: body.expiresInMs,
+          parentContact: typeof body.parentContact === "string" ? body.parentContact : undefined
+        })
+        sendJson(
+          res,
+          result.status,
+          result.ok
+            ? { ok: true, request: result.request, ...(result.grant ? { grant: result.grant } : {}) }
+            : { error: result.error, code: result.code, ...(result.request ? { request: result.request } : {}) }
+        )
+        return
+      }
+
+      if (method === "POST" && pathname === "/api/parent/revoke") {
+        const body = await readJsonBody(req)
+        const result = await parentPermissions.revokeGrants({
+          grantId: typeof body.grantId === "string" ? body.grantId : undefined,
+          childActorId: typeof body.childActorId === "string" ? body.childActorId : undefined,
+          worldId: typeof body.worldId === "string" ? body.worldId : undefined,
+          hostActorId: typeof body.hostActorId === "string" ? body.hostActorId : undefined,
+          reason: typeof body.reason === "string" ? body.reason : undefined
+        })
+        sendJson(res, result.status, result)
+        return
+      }
+
+      if (method === "GET" && pathname === "/api/parent/audit") {
+        const childActorId = urlObj.searchParams.get("childActorId") ?? undefined
+        const limitRaw = urlObj.searchParams.get("limit")
+        const limit = limitRaw ? Number(limitRaw) : undefined
+        const includeRevoked = urlObj.searchParams.get("includeRevoked") !== "false"
+        const data = await parentPermissions.queryAuditAndGrants({
+          childActorId,
+          limit,
+          includeRevoked
+        })
+        sendJson(res, 200, data)
+        return
+      }
+
+      if (method === "GET" && pathname === "/api/parent/grants") {
+        const childActorId = urlObj.searchParams.get("childActorId") ?? undefined
+        const includeRevoked = urlObj.searchParams.get("includeRevoked") === "true"
+        const data = await parentPermissions.queryAuditAndGrants({
+          childActorId,
+          includeRevoked
+        })
+        sendJson(res, 200, { grants: data.grants })
         return
       }
 
@@ -746,6 +837,7 @@ export const createGameBuilderServer = async (
     server,
     wss,
     manager,
+    parentPermissions,
     db,
     blobs,
     contentPack,

@@ -37,6 +37,7 @@ import {
 } from "@openagentsinc/worlds"
 import type { WorldsDb } from "./db.ts"
 import type { WorldBlobStore } from "./gcs.ts"
+import type { ActiveWorldSessionInfo, KickedChildWorldInfo } from "./parent-permissions.ts"
 import { TwitchBridgeManager, detectStreamTrigger } from "./stream-bridge.ts"
 
 export interface WorldManagerOptions {
@@ -93,6 +94,17 @@ export class WorldManager {
 
   private readonly activeWorlds = new Map<string, ActiveWorldRuntime>()
   private readonly sseListeners = new Map<string, Set<SseEventListener>>()
+  private parentAccessCheck:
+    | ((input: {
+        readonly worldId: string
+        readonly worldName: string
+        readonly hostActorId: string
+        readonly hostName: string
+        readonly actorId: string
+        readonly displayName: string
+        readonly isAdmin: boolean
+      }) => Promise<{ readonly allowed: boolean; readonly reason?: string | undefined }>)
+    | null = null
   private draining = false
 
   constructor(options: WorldManagerOptions) {
@@ -112,6 +124,20 @@ export class WorldManager {
 
   activeWorldCount(): number {
     return this.activeWorlds.size
+  }
+
+  setParentAccessCheck(
+    check: (input: {
+      readonly worldId: string
+      readonly worldName: string
+      readonly hostActorId: string
+      readonly hostName: string
+      readonly actorId: string
+      readonly displayName: string
+      readonly isAdmin: boolean
+    }) => Promise<{ readonly allowed: boolean; readonly reason?: string | undefined }>
+  ): void {
+    this.parentAccessCheck = check
   }
 
   subscribeSse(channelKey: string, listener: SseEventListener): () => void {
@@ -316,6 +342,30 @@ export class WorldManager {
     }
 
     runtime.lastActivityMs = Date.now()
+
+    if (this.parentAccessCheck) {
+      const role = getActorRole(runtime.state, msg.actorId)
+      const access = await this.parentAccessCheck({
+        worldId,
+        worldName: runtime.state.manifest.name,
+        hostActorId: runtime.state.manifest.ownerActorId,
+        hostName: runtime.state.manifest.ownerName,
+        actorId: msg.actorId,
+        displayName:
+          (msg.displayName ?? runtime.sessions.get(msg.actorId)?.displayName ?? "Explorer")
+            .trim()
+            .slice(0, 28) || "Explorer",
+        isAdmin: isAdminRole(role)
+      })
+      if (!access.allowed) {
+        this.sendWs(ws, {
+          type: "Kicked",
+          reason: access.reason ?? "Parent permission required."
+        })
+        ws.close(4003, "parent permission required")
+        return
+      }
+    }
 
     if (msg.type === "Resume") {
       const existing = runtime.sessions.get(msg.actorId)
@@ -719,6 +769,43 @@ export class WorldManager {
     }
     await this.db.createParentApproval(req)
     return req
+  }
+
+  kickActorFromWorlds(
+    actorId: string,
+    shouldKick: (info: ActiveWorldSessionInfo) => boolean,
+    reason: string
+  ): ReadonlyArray<KickedChildWorldInfo> {
+    const kicked: Array<KickedChildWorldInfo> = []
+    for (const [worldId, runtime] of this.activeWorlds.entries()) {
+      const sess = runtime.sessions.get(actorId)
+      if (!sess) continue
+      const info: ActiveWorldSessionInfo = {
+        worldId,
+        worldName: runtime.state.manifest.name,
+        hostActorId: runtime.state.manifest.ownerActorId,
+        hostName: runtime.state.manifest.ownerName
+      }
+      if (!shouldKick(info)) continue
+      if (sess.ws) {
+        this.sendWs(sess.ws, { type: "Kicked", reason })
+        try {
+          sess.ws.close(4003, "parent permission revoked")
+        } catch {
+          // ignore
+        }
+        sess.ws = null
+      }
+      runtime.sessions.delete(actorId)
+      runtime.state = markPlayerConnectionState(runtime.state, actorId, false, false)
+      this.broadcast(runtime, {
+        type: "PlayerStates",
+        tick: runtime.state.tick,
+        players: Object.values(runtime.state.players)
+      })
+      kicked.push({ ...info, displayName: sess.displayName })
+    }
+    return kicked
   }
 
   async resolveParentRequest(

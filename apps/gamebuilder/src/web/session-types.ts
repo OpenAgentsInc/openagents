@@ -4,6 +4,8 @@ import {
   WorldContentPackSchema,
   type AuditEntry,
   type ParentApprovalRequest,
+  type ParentAuditEvent,
+  type ParentPermissionGrant,
   type PieceKind,
   type WorldContentPack,
   type WorldSimState
@@ -69,7 +71,10 @@ export interface ClientUiViewState {
     readonly parentApprovalUrl: string
   } | null
   readonly parentReviewRequest: ParentApprovalRequest | null
+  readonly parentReviewGrant: ParentPermissionGrant | null
   readonly parentReviewDone: string | null
+  readonly familyGrants: ReadonlyArray<ParentPermissionGrant>
+  readonly familyAudit: ReadonlyArray<ParentAuditEvent>
   readonly kickedReason: string | null
   readonly negotiatedProtocolVersion: number | null
   readonly serverProtocolVersion: number | null

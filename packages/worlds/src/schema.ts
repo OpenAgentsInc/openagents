@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { WorldScheduleSchema } from "./schedule.ts"
+import { ParentPermissionScopeSchema } from "./family-permissions.ts"
 
 export const MIN_SUPPORTED_SCHEMA_VERSION = 1
 export const CURRENT_SCHEMA_VERSION = 2
@@ -226,7 +227,13 @@ export const ParentApprovalRequestSchema = Schema.Struct({
   childName: Schema.String,
   status: Schema.Literals(["pending", "approved", "denied"]),
   createdAtMs: Schema.Number,
-  resolvedAtMs: Schema.optional(Schema.Number)
+  resolvedAtMs: Schema.optional(Schema.Number),
+  hostActorId: Schema.optional(Schema.String),
+  hostName: Schema.optional(Schema.String),
+  parentContact: Schema.optional(Schema.String),
+  expiresAtMs: Schema.optional(Schema.Number),
+  scope: Schema.optional(ParentPermissionScopeSchema),
+  grantId: Schema.optional(Schema.String)
 })
 export type ParentApprovalRequest = typeof ParentApprovalRequestSchema.Type
 

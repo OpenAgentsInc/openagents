@@ -28,6 +28,7 @@ import {
   type AccessState,
   type AuditEntry,
   type ParentApprovalRequest,
+  type ParentPermissionScope,
   type PlayerState,
   type Role,
   type ScheduleEvaluation,
@@ -62,13 +63,17 @@ import {
   startLocalLanHost,
   stopLocalLanHost
 } from "./lan-discovery.ts"
+import {
+  fetchParentAudit,
+  postParentDecision,
+  postRevokeParentGrant
+} from "./ui/FamilySection.ts"
 
 import {
   BUILD_HOTBAR,
   fetchParentRequestApi,
   postConnectTwitchApi,
   postDemoStreamChatApi,
-  postParentDecisionApi,
   randomId,
   type ClientUiViewState,
   type HudPanelId,
@@ -220,7 +225,10 @@ export class GameBuilderClientSession {
       childAccountMode: false,
       waitingParentRequest: null,
       parentReviewRequest: null,
+      parentReviewGrant: null,
       parentReviewDone: null,
+      familyGrants: [],
+      familyAudit: [],
       kickedReason: null,
       negotiatedProtocolVersion: null,
       serverProtocolVersion: null,
@@ -456,7 +464,7 @@ export class GameBuilderClientSession {
     }
   }
 
-  async submitGuestJoin(displayName: string, childMode: boolean): Promise<void> {
+  async submitGuestJoin(displayName: string, childMode: boolean, parentContact?: string): Promise<void> {
     const invite = this.state.pendingInvite
     if (!invite) return
     const identity = await updateGuestDisplayName(displayName.trim() || "Guest")
@@ -470,7 +478,8 @@ export class GameBuilderClientSession {
           actorId: identity.actorId,
           displayName: identity.displayName,
           pubKey: identity.pubKey,
-          childMode
+          childMode,
+          ...(parentContact?.trim() ? { parentContact: parentContact.trim() } : {})
         }),
         signal: AbortSignal.timeout(8000)
       })
@@ -558,19 +567,42 @@ export class GameBuilderClientSession {
     this.patch({ parentReviewRequest: res.request })
   }
 
-  async submitParentDecision(decision: "approved" | "denied"): Promise<void> {
+  async submitParentDecision(
+    decision: "approved" | "denied",
+    scope: ParentPermissionScope = "one_time_world"
+  ): Promise<void> {
     const req = this.state.parentReviewRequest
     if (!req) return
-    const updated = await postParentDecisionApi(req.requestId, decision)
-    if (updated) {
+    const data = await postParentDecision(req.requestId, decision, scope)
+    if (data.ok && data.request) {
       this.patch({
-        parentReviewRequest: updated,
+        parentReviewRequest: data.request,
+        parentReviewGrant: data.grant ?? null,
         parentReviewDone:
           decision === "approved"
             ? `Approved. ${req.childName} can join now.`
             : `Declined ${req.childName}'s request.`
       })
+    } else {
+      this.notify(data.error ?? "Unable to submit parent decision", "error")
     }
+  }
+
+  async revokeParentGrant(grantId: string): Promise<void> {
+    if (!(await postRevokeParentGrant(grantId))) return
+    const cur = this.state.parentReviewGrant
+    const matched = cur?.grantId === grantId
+    this.patch({
+      parentReviewGrant: matched && cur ? { ...cur, revokedAtMs: Date.now() } : cur,
+      parentReviewDone: matched ? "Access revoked." : this.state.parentReviewDone
+    })
+    this.notify("Access revoked", "warn")
+    void this.refreshFamilyPermissions()
+  }
+
+  async refreshFamilyPermissions(childActorId?: string): Promise<void> {
+    const data = await fetchParentAudit(childActorId)
+    if (data) this.patch({ familyAudit: data.events, familyGrants: data.grants })
   }
 
   async refreshLanWorlds(): Promise<void> {
@@ -1259,64 +1291,35 @@ export class GameBuilderClientSession {
     this.patch({ inspectEntries: localEntries })
   }
 
-  chestPut(pieceId: string, itemId: string, itemName: string, qty = 1): void {
-    this.dispatchCommand({
-      kind: "ChestPut",
+  private cmdMeta() {
+    return {
       commandId: randomId("cmd"),
       actorId: this.state.identity.actorId,
       actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
-      pieceId,
-      itemId,
-      itemName,
-      qty
-    })
+      wallTimeMs: Date.now()
+    }
+  }
+
+  chestPut(pieceId: string, itemId: string, itemName: string, qty = 1): void {
+    this.dispatchCommand({ kind: "ChestPut", ...this.cmdMeta(), pieceId, itemId, itemName, qty })
   }
 
   chestTake(pieceId: string, itemId: string, qty = 1): void {
-    this.dispatchCommand({
-      kind: "ChestTake",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
-      pieceId,
-      itemId,
-      qty
-    })
+    this.dispatchCommand({ kind: "ChestTake", ...this.cmdMeta(), pieceId, itemId, qty })
   }
 
   chestToggleLock(pieceId: string, locked: boolean): void {
-    this.dispatchCommand({
-      kind: "ChestToggleLock",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
-      pieceId,
-      locked
-    })
+    this.dispatchCommand({ kind: "ChestToggleLock", ...this.cmdMeta(), pieceId, locked })
   }
 
   setMemberRole(targetActorId: string, role: Role): void {
-    this.dispatchCommand({
-      kind: "SetRole",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
-      targetActorId,
-      role
-    })
+    this.dispatchCommand({ kind: "SetRole", ...this.cmdMeta(), targetActorId, role })
   }
 
   banAndUndoActor(targetActorId: string, windowMinutes = 10): void {
     this.dispatchCommand({
       kind: "BanActor",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
+      ...this.cmdMeta(),
       targetActorId,
       reason: "Banned by world moderator",
       undoWindowMs: windowMinutes * 60 * 1000
@@ -1329,10 +1332,7 @@ export class GameBuilderClientSession {
     const cz = me?.z ?? 0
     this.dispatchCommand({
       kind: "CreateClaim",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
+      ...this.cmdMeta(),
       claimId: randomId("claim"),
       label: label.trim() || `${this.state.identity.displayName}'s Safe Zone`,
       x0: cx - 5,
@@ -1349,17 +1349,13 @@ export class GameBuilderClientSession {
   }
 
   toggleWorldLock(): void {
-    const next = this.state.world.manifest.accessState === "locked" ? "open" : "locked"
-    this.setAccessState(next)
+    this.setAccessState(this.state.world.manifest.accessState === "locked" ? "open" : "locked")
   }
 
   setAccessState(accessState: AccessState): void {
     this.dispatchCommand({
       kind: "SetAccessState",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
+      ...this.cmdMeta(),
       accessState,
       kickNonOwners: accessState === "locked"
     })
@@ -1368,10 +1364,7 @@ export class GameBuilderClientSession {
   setWorldSchedule(schedule: WorldSchedule, activateScheduledAccess = true): void {
     this.dispatchCommand({
       kind: "SetWorldSchedule",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
+      ...this.cmdMeta(),
       schedule,
       activateScheduledAccess
     })
@@ -1384,27 +1377,17 @@ export class GameBuilderClientSession {
 
   toggleModPack(): void {
     const pack = this.state.contentPack
-    const nextId =
+    const modPackId =
       this.state.world.manifest.modPackId === pack.alternateModPackId
         ? pack.defaultModPackId
         : pack.alternateModPackId
-    this.dispatchCommand({
-      kind: "SetModPack",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
-      modPackId: nextId
-    })
+    this.dispatchCommand({ kind: "SetModPack", ...this.cmdMeta(), modPackId })
   }
 
   toggleTriggersPaused(): void {
     this.dispatchCommand({
       kind: "SetTriggersPaused",
-      commandId: randomId("cmd"),
-      actorId: this.state.identity.actorId,
-      actorName: this.state.identity.displayName,
-      wallTimeMs: Date.now(),
+      ...this.cmdMeta(),
       paused: !this.state.world.manifest.triggersPaused
     })
   }
@@ -1482,6 +1465,8 @@ export class GameBuilderClientSession {
       void this.inspectTarget(this.state.targetedPieceId)
     } else if (next === "worlds") {
       void this.refreshLanWorlds()
+    } else if (next === "share") {
+      void this.refreshFamilyPermissions()
     }
   }
 
