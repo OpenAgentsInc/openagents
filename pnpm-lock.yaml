@@ -740,6 +740,9 @@ importers:
 
   packages/voice:
     devDependencies:
+      '@effect/vitest':
+        specifier: catalog:effect
+        version: 4.2.0(effect@4.2.0)(vitest@5.1.0)
       '@types/node':
         specifier: 'catalog:'
         version: 24.19.4

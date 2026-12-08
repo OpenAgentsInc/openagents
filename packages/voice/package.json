@@ -60,6 +60,11 @@
       "types": "./dist/types/src/client.d.ts",
       "import": "./dist/client.js"
     },
+    "./ambient": {
+      "development": "./src/ambientController.ts",
+      "types": "./dist/types/src/ambientController.d.ts",
+      "import": "./dist/ambientController.js"
+    },
     "./tokens": {
       "development": "./src/tokens.ts",
       "types": "./dist/types/src/tokens.d.ts",
@@ -81,6 +86,7 @@
     "pack:check": "pnpm run build && npm pack --dry-run"
   },
   "devDependencies": {
+    "@effect/vitest": "catalog:effect",
     "@types/node": "catalog:",
     "effect": "catalog:effect",
     "typescript": "catalog:",

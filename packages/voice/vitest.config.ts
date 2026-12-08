@@ -12,6 +12,7 @@ export default defineConfig({
       "@openagentsinc/voice/protocol": path.resolve(here, "src/protocol.ts"),
       "@openagentsinc/voice/audio": path.resolve(here, "src/audio.ts"),
       "@openagentsinc/voice/client": path.resolve(here, "src/client.ts"),
+      "@openagentsinc/voice/ambient": path.resolve(here, "src/ambientController.ts"),
       "@openagentsinc/voice/tokens": path.resolve(here, "src/tokens.ts"),
       "@openagentsinc/voice": path.resolve(here, "index.ts")
     }

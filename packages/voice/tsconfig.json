@@ -8,6 +8,7 @@
       "@openagentsinc/voice/protocol": ["./src/protocol.ts"],
       "@openagentsinc/voice/audio": ["./src/audio.ts"],
       "@openagentsinc/voice/client": ["./src/client.ts"],
+      "@openagentsinc/voice/ambient": ["./src/ambientController.ts"],
       "@openagentsinc/voice/tokens": ["./src/tokens.ts"]
     }
   },
@@ -16,6 +17,6 @@
     "./src/**/*.ts",
     "./vite.config.ts",
     "./vitest.config.ts",
-    "./voice.test.ts"
+    "./*.test.ts"
   ]
 }

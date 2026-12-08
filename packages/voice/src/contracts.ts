@@ -293,3 +293,105 @@ export class LocalDictationError extends Schema.TaggedError<LocalDictationError>
     message: Schema.String
   }
 ) {}
+
+// ---------------------------------------------------------------------------
+// Two-Tier Ambient Room Voice (Operators Phase O6 — #14568)
+// ---------------------------------------------------------------------------
+
+export const AMBIENT_RING_BUFFER_MAX_TTL_MS = 30 * 60 * 1000
+export const AMBIENT_DUPLEX_IDLE_TIMEOUT_MS = 20 * 1000
+export const AMBIENT_ACTIONABLE_THRESHOLD = 0.85
+export const AMBIENT_COMPACT_SUMMARY_MAX_TOKENS = 2_000
+export const AMBIENT_VERBAL_ACK_TARGET_MS = 2_000
+
+export const AmbientVoiceMode = Schema.Literals([
+  "off",
+  "push_to_talk",
+  "ambient_local_buffer",
+  "duplex_active"
+])
+export type AmbientVoiceMode = typeof AmbientVoiceMode.Type
+
+export const AmbientVoiceLifecycleState = Schema.Literals([
+  "dormant",
+  "ambient_local_buffer",
+  "duplex_active",
+  "async_tool_handoff"
+])
+export type AmbientVoiceLifecycleState = typeof AmbientVoiceLifecycleState.Type
+
+export const AmbientVoiceTriggerReason = Schema.Literals([
+  "wake_word",
+  "explicit_address",
+  "high_confidence_score",
+  "manual_escalate"
+])
+export type AmbientVoiceTriggerReason = typeof AmbientVoiceTriggerReason.Type
+
+export const AmbientTranscriptWindowChunk = Schema.Struct({
+  chunkId: Schema.String,
+  speakerClusterTag: Schema.String,
+  text: Schema.String,
+  startedAtMs: Schema.Number,
+  endedAtMs: Schema.Number,
+  expiresAtMs: Schema.Number,
+  actionableScore: Schema.Number
+})
+export type AmbientTranscriptWindowChunk = typeof AmbientTranscriptWindowChunk.Type
+
+export const AmbientToolReceipt = Schema.Struct({
+  actionId: Schema.String,
+  toolName: Schema.String,
+  title: Schema.String,
+  summary: Schema.String,
+  status: VoiceActionStatus,
+  deliveredAtMs: Schema.Number
+})
+export type AmbientToolReceipt = typeof AmbientToolReceipt.Type
+
+export const AmbientVoiceSnapshot = Schema.Struct({
+  state: AmbientVoiceLifecycleState,
+  mode: AmbientVoiceMode,
+  roomConsentGranted: Schema.Boolean,
+  ringBufferChunkCount: Schema.Number,
+  cloudAudioBytesSentInTier1: Schema.Number,
+  activeDuplexSinceMs: Schema.NullOr(Schema.Number),
+  pendingToolActions: Schema.Array(VoiceActionRecord),
+  lastVerbalAckText: Schema.NullOr(Schema.String),
+  lastVerbalAckLatencyMs: Schema.NullOr(Schema.Number),
+  lastTriggerReason: Schema.NullOr(AmbientVoiceTriggerReason),
+  deliveredReceipts: Schema.Array(AmbientToolReceipt)
+})
+export type AmbientVoiceSnapshot = typeof AmbientVoiceSnapshot.Type
+
+export const INITIAL_AMBIENT_VOICE_SNAPSHOT: AmbientVoiceSnapshot = {
+  state: "dormant",
+  mode: "off",
+  roomConsentGranted: false,
+  ringBufferChunkCount: 0,
+  cloudAudioBytesSentInTier1: 0,
+  activeDuplexSinceMs: null,
+  pendingToolActions: [],
+  lastVerbalAckText: null,
+  lastVerbalAckLatencyMs: null,
+  lastTriggerReason: null,
+  deliveredReceipts: []
+}
+
+export const AmbientVoiceErrorCodeSchema = Schema.Literals([
+  "room_consent_required",
+  "local_asr_unavailable",
+  "duplex_connect_timeout",
+  "audio_device_lost",
+  "invalid_transition"
+])
+export type AmbientVoiceErrorCode = typeof AmbientVoiceErrorCodeSchema.Type
+
+export class AmbientVoiceError extends Schema.TaggedError<AmbientVoiceError>()(
+  "AmbientVoiceError",
+  {
+    code: AmbientVoiceErrorCodeSchema,
+    message: Schema.String,
+    cause: Schema.optional(Schema.Unknown)
+  }
+) {}
