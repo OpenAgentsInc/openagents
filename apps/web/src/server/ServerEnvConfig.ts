@@ -560,3 +560,51 @@ export const workspaceBrowserCdpEnvConfig: Config.Config<WorkspaceBrowserCdpEnvC
   stepTimeoutMs: positiveIntWithDefault("OA_BROWSER_CDP_STEP_TIMEOUT_MS", 15_000),
   waitTimeoutMs: positiveIntWithDefault("OA_BROWSER_CDP_WAIT_TIMEOUT_MS", 10_000)
 })
+
+// ---------------------------------------------------------------------------
+// Company-Aligned Operators Server Env Config (#14563 Phase O1)
+// ---------------------------------------------------------------------------
+
+export interface OperatorServerEnvConfig {
+  readonly resendApiKey: Option.Option<Redacted.Redacted<string>>
+  readonly resendApiUrl: string
+  readonly inboundWebhookSecret: Option.Option<Redacted.Redacted<string>>
+  readonly geminiDecisionsApiKey: Option.Option<Redacted.Redacted<string>>
+  readonly defaultEmailDomain: string
+  readonly defaultAmbientThreshold: number
+  readonly criticTimeoutMs: number
+}
+
+const clampedNumberWithDefault = (
+  name: string,
+  fallback: number,
+  min: number,
+  max: number
+): Config.Config<number> =>
+  Config.Number(name).pipe(
+    Config.orElse(() => Config.succeed(fallback)),
+    Config.map((n) => (Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback))
+  )
+
+export const operatorServerEnvConfig: Config.Config<OperatorServerEnvConfig> = Config.all({
+  resendApiKey: firstRedacted(["RESEND_API_KEY", "OA_RESEND_API_KEY"]),
+  resendApiUrl: optString("OA_RESEND_API_URL").pipe(
+    Config.map((o) => Option.getOrElse(o, () => "https://api.resend.com/emails"))
+  ),
+  inboundWebhookSecret: optRedacted("OA_OPERATOR_EMAIL_WEBHOOK_SECRET"),
+  geminiDecisionsApiKey: optRedacted("OA_GEMINI_DECISIONS_KEY"),
+  defaultEmailDomain: optString("OA_OPERATOR_EMAIL_DOMAIN").pipe(
+    Config.map((o) => Option.getOrElse(o, () => "openagents.email"))
+  ),
+  defaultAmbientThreshold: clampedNumberWithDefault("OA_OPERATOR_AMBIENT_THRESHOLD", 0.78, 0.6, 0.95),
+  criticTimeoutMs: positiveIntWithDefault("OA_OPERATOR_CRITIC_TIMEOUT_MS", 1_500)
+})
+
+export const loadOperatorServerEnvConfigEffect = (
+  env?: Readonly<Record<string, string | undefined>>
+): Effect.Effect<OperatorServerEnvConfig> =>
+  operatorServerEnvConfig
+    .parse(
+      env !== undefined ? ConfigProvider.fromEnv({ env: toEnvRecord(env) }) : ConfigProvider.fromEnv()
+    )
+    .pipe(Effect.orDie)

@@ -1,0 +1,215 @@
+// OpenAgents Company-Aligned Operators #authority dual-identity authorization,
+// first-use tool consent, tainted session write strip, high-stakes human review,
+// default own identity, and multi-Operator handoff cycle/depth/taint invariants (I1-I5).
+#authority;
+
+OP_TRIG_EXPLICIT_USER_REQUEST :: 0;
+OP_TRIG_AMBIENT_CHANNEL :: 1;
+OP_TRIG_SCHEDULED_CRON :: 2;
+OP_TRIG_INBOUND_EMAIL :: 3;
+OP_TRIG_OPERATOR_HANDOFF :: 4;
+
+OP_PRINC_SERVICE_ACCOUNT :: 0;
+OP_PRINC_REQUESTER_PERSONAL_OAUTH :: 1;
+
+OP_BLAST_READ_ONLY :: 0;
+OP_BLAST_INTERNAL_WRITE :: 1;
+OP_BLAST_EXTERNAL_WORLD_WRITE :: 2;
+OP_BLAST_HIGH_STAKES_PEOPLE_OR_INFRA :: 3;
+
+OP_VERDICT_ADMIT :: 0;
+OP_VERDICT_DENY_PERSONAL_OAUTH :: 1;
+OP_VERDICT_REQUIRE_APPROVAL_HIGH_STAKES :: 2;
+OP_VERDICT_REQUIRE_APPROVAL_TAINTED_WRITE :: 3;
+OP_VERDICT_REQUIRE_APPROVAL_FIRST_USE :: 4;
+
+OP_MAX_HANDOFF_DEPTH :: 3;
+
+OP_HANDOFF_ADMIT :: 0;
+OP_HANDOFF_DENY_EMPTY_ID :: 1;
+OP_HANDOFF_DENY_INVALID_DEPTH :: 2;
+OP_HANDOFF_DENY_DEPTH_EXCEEDED :: 3;
+OP_HANDOFF_DENY_SELF_LOOP :: 4;
+OP_HANDOFF_DENY_CYCLE :: 5;
+
+// I1 + I5: Resolve effective execution principal.
+// Non-explicit triggers (ambient, cron, inbound email, handoff) ALWAYS resolve to SERVICE_ACCOUNT.
+// Explicit user requests may use REQUESTER_PERSONAL_OAUTH iff untainted, allowed, and requester == token owner.
+operator_resolve_principal :: (
+  trigger_kind: int,
+  requested_principal: int,
+  session_tainted: bool,
+  allow_personal_conn: bool,
+  requester_account: string,
+  token_owner_account: string
+) -> int #export_c #effects(all) {
+  if requested_principal != OP_PRINC_REQUESTER_PERSONAL_OAUTH {
+    return OP_PRINC_SERVICE_ACCOUNT;
+  }
+  if trigger_kind == OP_TRIG_EXPLICIT_USER_REQUEST &&
+     !session_tainted &&
+     allow_personal_conn &&
+     requester_account.count > 0 &&
+     requester_account == token_owner_account {
+    return OP_PRINC_REQUESTER_PERSONAL_OAUTH;
+  }
+  return OP_PRINC_SERVICE_ACCOUNT;
+}
+
+// Evaluate dual-identity authorization under fail-closed invariants I1-I5.
+operator_identity_admit :: (
+  trigger_kind: int,
+  requested_principal: int,
+  session_tainted: bool,
+  allow_personal_conn: bool,
+  requester_account: string,
+  token_owner_account: string,
+  tool_previously_approved: bool,
+  action_blast_radius: int
+) -> int #export_c #effects(all) {
+  // I1: Hard Personal-OAuth Isolation
+  if requested_principal == OP_PRINC_REQUESTER_PERSONAL_OAUTH {
+    resolved := operator_resolve_principal(
+      trigger_kind,
+      requested_principal,
+      session_tainted,
+      allow_personal_conn,
+      requester_account,
+      token_owner_account
+    );
+    if resolved != OP_PRINC_REQUESTER_PERSONAL_OAUTH {
+      return OP_VERDICT_DENY_PERSONAL_OAUTH;
+    }
+  }
+  // I4: High-Stakes People & Destructive Infra Gate (AUP compliance)
+  if action_blast_radius == OP_BLAST_HIGH_STAKES_PEOPLE_OR_INFRA {
+    return OP_VERDICT_REQUIRE_APPROVAL_HIGH_STAKES;
+  }
+  // I3: Tainted Session Write Strip
+  if session_tainted && action_blast_radius != OP_BLAST_READ_ONLY {
+    return OP_VERDICT_REQUIRE_APPROVAL_TAINTED_WRITE;
+  }
+  // I2: First-Use Tool Consent
+  if !tool_previously_approved && action_blast_radius != OP_BLAST_READ_ONLY {
+    return OP_VERDICT_REQUIRE_APPROVAL_FIRST_USE;
+  }
+  return OP_VERDICT_ADMIT;
+}
+
+// Monotonic taint propagation across multi-Operator handoffs: once tainted, always tainted.
+operator_handoff_next_taint :: (sender_tainted: bool, external_input: bool) -> bool #export_c #effects(all) {
+  return sender_tainted || external_input;
+}
+
+// I5: Multi-Operator handoff cycle and depth cap (depth in [1, 3], no self-loop, acyclic ancestry).
+operator_handoff_admit :: (
+  from_operator_id: string,
+  to_operator_id: string,
+  depth: int,
+  ancestry_ids: [] string
+) -> int #export_c #effects(all) {
+  if from_operator_id.count == 0 || to_operator_id.count == 0 {
+    return OP_HANDOFF_DENY_EMPTY_ID;
+  }
+  if depth < 1 {
+    return OP_HANDOFF_DENY_INVALID_DEPTH;
+  }
+  if depth > OP_MAX_HANDOFF_DEPTH {
+    return OP_HANDOFF_DENY_DEPTH_EXCEEDED;
+  }
+  if from_operator_id == to_operator_id {
+    return OP_HANDOFF_DENY_SELF_LOOP;
+  }
+  for i: 0..<ancestry_ids.count {
+    if ancestry_ids[i] == to_operator_id {
+      return OP_HANDOFF_DENY_CYCLE;
+    }
+    for j: i + 1..<ancestry_ids.count {
+      if ancestry_ids[i] == ancestry_ids[j] {
+        return OP_HANDOFF_DENY_CYCLE;
+      }
+    }
+  }
+  return OP_HANDOFF_ADMIT;
+}
+
+#test "I1 and I5 hard personal-OAuth isolation and default own identity" {
+  // Explicit untainted request with matching owner admits personal OAuth (including 1-char account ID boundary)
+  #assert operator_resolve_principal(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_alice") == OP_PRINC_REQUESTER_PERSONAL_OAUTH;
+  #assert operator_resolve_principal(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "a", "a") == OP_PRINC_REQUESTER_PERSONAL_OAUTH;
+  #assert operator_identity_admit(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_alice", true, OP_BLAST_INTERNAL_WRITE) == OP_VERDICT_ADMIT;
+
+  // Service account request always resolves to SERVICE_ACCOUNT
+  #assert operator_resolve_principal(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_SERVICE_ACCOUNT, false, true, "acct_alice", "acct_alice") == OP_PRINC_SERVICE_ACCOUNT;
+  #assert operator_identity_admit(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_SERVICE_ACCOUNT, false, false, "", "", true, OP_BLAST_INTERNAL_WRITE) == OP_VERDICT_ADMIT;
+
+  // Non-explicit triggers NEVER admit personal OAuth (I1 + I5)
+  #assert operator_identity_admit(OP_TRIG_AMBIENT_CHANNEL, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_alice", true, OP_BLAST_READ_ONLY) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+  #assert operator_identity_admit(OP_TRIG_SCHEDULED_CRON, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_alice", true, OP_BLAST_READ_ONLY) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+  #assert operator_identity_admit(OP_TRIG_INBOUND_EMAIL, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_alice", true, OP_BLAST_READ_ONLY) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+  #assert operator_identity_admit(OP_TRIG_OPERATOR_HANDOFF, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_alice", true, OP_BLAST_READ_ONLY) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+
+  // Tainted explicit session, disabled personal conn, empty requester, or mismatched owner DENY personal OAuth
+  #assert operator_identity_admit(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_REQUESTER_PERSONAL_OAUTH, true, true, "acct_alice", "acct_alice", true, OP_BLAST_READ_ONLY) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+  #assert operator_identity_admit(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, false, "acct_alice", "acct_alice", true, OP_BLAST_READ_ONLY) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+  #assert operator_identity_admit(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "", "", true, OP_BLAST_READ_ONLY) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+  #assert operator_identity_admit(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_bob", true, OP_BLAST_READ_ONLY) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+}
+
+#test "I2 first-use tool consent, I3 tainted write strip, and I4 high-stakes gate" {
+  // I4: High-stakes people or destructive infra ALWAYS requires human approval even if clean & previously approved
+  #assert operator_identity_admit(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_SERVICE_ACCOUNT, false, false, "acct_alice", "acct_alice", true, OP_BLAST_HIGH_STAKES_PEOPLE_OR_INFRA) == OP_VERDICT_REQUIRE_APPROVAL_HIGH_STAKES;
+  #assert operator_identity_admit(OP_TRIG_EXPLICIT_USER_REQUEST, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_alice", true, OP_BLAST_HIGH_STAKES_PEOPLE_OR_INFRA) == OP_VERDICT_REQUIRE_APPROVAL_HIGH_STAKES;
+  // I1 DENY still takes precedence over I4 when personal OAuth is forbidden
+  #assert operator_identity_admit(OP_TRIG_AMBIENT_CHANNEL, OP_PRINC_REQUESTER_PERSONAL_OAUTH, false, true, "acct_alice", "acct_alice", true, OP_BLAST_HIGH_STAKES_PEOPLE_OR_INFRA) == OP_VERDICT_DENY_PERSONAL_OAUTH;
+
+  // I3: Tainted session permits READ_ONLY but requires approval for any write
+  #assert operator_identity_admit(OP_TRIG_INBOUND_EMAIL, OP_PRINC_SERVICE_ACCOUNT, true, false, "", "", true, OP_BLAST_READ_ONLY) == OP_VERDICT_ADMIT;
+  #assert operator_identity_admit(OP_TRIG_INBOUND_EMAIL, OP_PRINC_SERVICE_ACCOUNT, true, false, "", "", false, OP_BLAST_READ_ONLY) == OP_VERDICT_ADMIT;
+  #assert operator_identity_admit(OP_TRIG_INBOUND_EMAIL, OP_PRINC_SERVICE_ACCOUNT, true, false, "", "", true, OP_BLAST_INTERNAL_WRITE) == OP_VERDICT_REQUIRE_APPROVAL_TAINTED_WRITE;
+  #assert operator_identity_admit(OP_TRIG_INBOUND_EMAIL, OP_PRINC_SERVICE_ACCOUNT, true, false, "", "", true, OP_BLAST_EXTERNAL_WORLD_WRITE) == OP_VERDICT_REQUIRE_APPROVAL_TAINTED_WRITE;
+
+  // I2: Unapproved tool permits READ_ONLY but requires first-use consent on writes
+  #assert operator_identity_admit(OP_TRIG_AMBIENT_CHANNEL, OP_PRINC_SERVICE_ACCOUNT, false, false, "", "", false, OP_BLAST_READ_ONLY) == OP_VERDICT_ADMIT;
+  #assert operator_identity_admit(OP_TRIG_AMBIENT_CHANNEL, OP_PRINC_SERVICE_ACCOUNT, false, false, "", "", false, OP_BLAST_INTERNAL_WRITE) == OP_VERDICT_REQUIRE_APPROVAL_FIRST_USE;
+  #assert operator_identity_admit(OP_TRIG_AMBIENT_CHANNEL, OP_PRINC_SERVICE_ACCOUNT, false, false, "", "", false, OP_BLAST_EXTERNAL_WORLD_WRITE) == OP_VERDICT_REQUIRE_APPROVAL_FIRST_USE;
+  #assert operator_identity_admit(OP_TRIG_AMBIENT_CHANNEL, OP_PRINC_SERVICE_ACCOUNT, false, false, "", "", true, OP_BLAST_EXTERNAL_WORLD_WRITE) == OP_VERDICT_ADMIT;
+}
+
+#test "I5 multi-Operator handoff depth cap, cycle detection, and monotonic taint propagation" {
+  // Monotonic taint propagation
+  #assert !operator_handoff_next_taint(false, false);
+  #assert operator_handoff_next_taint(true, false);
+  #assert operator_handoff_next_taint(false, true);
+  #assert operator_handoff_next_taint(true, true);
+
+  chain1: [1] string;
+  chain1[0] = "opr_cs";
+  empty := chain1[0..<0];
+  chain2: [2] string;
+  chain2[0] = "opr_cs";
+  chain2[1] = "opr_eng";
+  dup_chain: [2] string;
+  dup_chain[0] = "opr_cs";
+  dup_chain[1] = "opr_cs";
+
+  // Valid handoffs at exact boundary depths 1, 2, 3
+  #assert operator_handoff_admit("opr_cs", "opr_eng", 1, empty) == OP_HANDOFF_ADMIT;
+  #assert operator_handoff_admit("opr_cs", "opr_eng", 1, chain1[..]) == OP_HANDOFF_ADMIT;
+  #assert operator_handoff_admit("opr_eng", "opr_docs", 2, chain2[..]) == OP_HANDOFF_ADMIT;
+  #assert operator_handoff_admit("opr_eng", "opr_docs", 3, chain2[..]) == OP_HANDOFF_ADMIT;
+
+  // Empty IDs rejected
+  #assert operator_handoff_admit("", "opr_eng", 1, empty) == OP_HANDOFF_DENY_EMPTY_ID;
+  #assert operator_handoff_admit("opr_cs", "", 1, empty) == OP_HANDOFF_DENY_EMPTY_ID;
+
+  // Depth boundaries: 0 and negative invalid; 4 exceeds max depth 3
+  #assert operator_handoff_admit("opr_cs", "opr_eng", 0, empty) == OP_HANDOFF_DENY_INVALID_DEPTH;
+  #assert operator_handoff_admit("opr_cs", "opr_eng", -1, empty) == OP_HANDOFF_DENY_INVALID_DEPTH;
+  #assert operator_handoff_admit("opr_eng", "opr_docs", 4, chain2[..]) == OP_HANDOFF_DENY_DEPTH_EXCEEDED;
+
+  // Self-loop and ancestry cycles rejected
+  #assert operator_handoff_admit("opr_cs", "opr_cs", 1, empty) == OP_HANDOFF_DENY_SELF_LOOP;
+  #assert operator_handoff_admit("opr_eng", "opr_cs", 2, chain2[..]) == OP_HANDOFF_DENY_CYCLE;
+  #assert operator_handoff_admit("opr_eng", "opr_docs", 2, dup_chain[..]) == OP_HANDOFF_DENY_CYCLE;
+}

@@ -1,5 +1,12 @@
 import { createHmac, randomUUID, timingSafeEqual } from "node:crypto"
 import {
+  evaluateOperatorIdentityPolicy,
+  type OperatorActionBlastRadius,
+  type OperatorExecutionPrincipal,
+  type OperatorPolicyReasonCode,
+  type OperatorTriggerKind
+} from "@openagentsinc/shared/operator-identity-policy.ts"
+import {
   decryptAndLazyRotateProviderSecret,
   encryptProviderSecret,
   type ProviderVaultKeyRing
@@ -61,6 +68,19 @@ export interface McpToolAuditEvent {
   readonly pluginName: string
   readonly toolName: string
   readonly accountKind: "service_account" | "actor"
+  readonly policyDecision?: "admit" | "require_approval" | "deny" | undefined
+  readonly policyReason?: OperatorPolicyReasonCode | undefined
+}
+
+export interface OperatorEgressIdentityContext {
+  readonly triggerKind: OperatorTriggerKind
+  readonly requesterAccountId?: string | null | undefined
+  readonly tokenOwnerAccountId?: string | null | undefined
+  readonly requestedPrincipal?: OperatorExecutionPrincipal | undefined
+  readonly sessionTainted: boolean
+  readonly allowPersonalConn: boolean
+  readonly toolPreviouslyApprovedForOperator: boolean
+  readonly actionBlastRadius: OperatorActionBlastRadius
 }
 
 export type ProxyEgressVerdict =
@@ -86,8 +106,13 @@ export type ProxyEgressVerdict =
         | "service_account_collision"
         | "operation_unlisted"
         | "oauth_required"
+        | "personal_oauth_forbidden_for_trigger_or_taint"
+        | "first_use_tool_consent"
+        | "tainted_session_requires_internal_human_signoff"
+        | "mandatory_authorized_human_review"
       readonly message: string
       readonly privateAuthUrl?: string | undefined
+      readonly auditEvent?: McpToolAuditEvent | undefined
     }
 
 const hasReadonlySuffix = (scope: string): boolean =>
@@ -181,6 +206,7 @@ export interface SlackCredentialProxy {
     readonly operationName?: string | undefined
     readonly grantAllowsMutation?: boolean | undefined
     readonly isProductionOidcSubject?: boolean | undefined
+    readonly operatorContext?: OperatorEgressIdentityContext | undefined
   }) => Promise<ProxyEgressVerdict>
   readonly resolveVisibleMcpCatalog: (
     teamId: string,
@@ -195,6 +221,8 @@ export interface SlackCredentialProxy {
     readonly pluginName: string
     readonly toolName: string
     readonly accountKind: "service_account" | "actor"
+    readonly policyDecision?: "admit" | "require_approval" | "deny" | undefined
+    readonly policyReason?: OperatorPolicyReasonCode | undefined
   }) => McpToolAuditEvent
   readonly listMcpToolAuditEvents: (limit?: number) => ReadonlyArray<McpToolAuditEvent>
 }
@@ -601,8 +629,57 @@ export const makeSlackCredentialProxy = (opts: {
       }
     }
 
-    // Tier 2 vs Tier 1: Actor OAuth wins when userOAuthEnabled !== false; else Service Account
-    const userOAuthAllowed = manifest.userOAuthEnabled !== false
+    // Operator Dual-Identity #authority Gate (runtime/cloud/operator-identity-policy.coax I1-I5)
+    let enforceServiceAccountOnly = false
+    if (input.operatorContext) {
+      const opCtx = input.operatorContext
+      const requestedPrincipal: OperatorExecutionPrincipal =
+        opCtx.requestedPrincipal ??
+        (opCtx.triggerKind === "explicit_user_request" && manifest.userOAuthEnabled !== false
+          ? "requester_personal_oauth"
+          : "service_account")
+      const policyVerdict = evaluateOperatorIdentityPolicy({
+        triggerKind: opCtx.triggerKind,
+        requesterAccountId: opCtx.requesterAccountId ?? (input.accountId || null),
+        tokenOwnerAccountId: opCtx.tokenOwnerAccountId ?? (input.accountId || null),
+        requestedPrincipal,
+        sessionTainted: opCtx.sessionTainted,
+        allowPersonalConn: opCtx.allowPersonalConn,
+        toolPreviouslyApprovedForOperator: opCtx.toolPreviouslyApprovedForOperator,
+        actionBlastRadius: opCtx.actionBlastRadius
+      })
+      if (policyVerdict.decision !== "admit") {
+        const auditEvent = recordMcpToolCallCompleted({
+          accountableActor: opCtx.requesterAccountId ?? (input.accountId || "operator"),
+          conversationKey: input.conversationKey,
+          sourceKind: opCtx.triggerKind,
+          pluginName: manifest.pluginName,
+          toolName: input.operationName ?? `${methodUpper} ${parsedUrl.pathname}`,
+          accountKind:
+            policyVerdict.effectivePrincipal === "requester_personal_oauth"
+              ? "actor"
+              : "service_account",
+          policyDecision: policyVerdict.decision,
+          policyReason: policyVerdict.reason
+        })
+        const denyCode =
+          policyVerdict.reason === "admitted"
+            ? "personal_oauth_forbidden_for_trigger_or_taint"
+            : policyVerdict.reason
+        return {
+          decision: "deny",
+          code: denyCode,
+          message: `Operator dual-identity policy (${policyVerdict.decision}): ${policyVerdict.reason}.`,
+          auditEvent
+        }
+      }
+      if (policyVerdict.effectivePrincipal === "service_account") {
+        enforceServiceAccountOnly = true
+      }
+    }
+
+    // Tier 2 vs Tier 1: Actor OAuth wins when userOAuthEnabled !== false && not restricted to service_account; else Service Account
+    const userOAuthAllowed = manifest.userOAuthEnabled !== false && !enforceServiceAccountOnly
     if (userOAuthAllowed) {
       const actorTok = readSecretWithRotation(
         actorTokens,
@@ -610,6 +687,18 @@ export const makeSlackCredentialProxy = (opts: {
         { accountId: input.accountId, providerAccountId: `usr:${input.teamId}:${manifest.pluginName}` }
       )
       if (actorTok) {
+        if (input.operatorContext) {
+          recordMcpToolCallCompleted({
+            accountableActor: input.operatorContext.requesterAccountId ?? input.accountId,
+            conversationKey: input.conversationKey,
+            sourceKind: input.operatorContext.triggerKind,
+            pluginName: manifest.pluginName,
+            toolName: input.operationName ?? `${methodUpper} ${parsedUrl.pathname}`,
+            accountKind: "actor",
+            policyDecision: "admit",
+            policyReason: "admitted"
+          })
+        }
         const prefix = manifest.headerPrefix ?? "Bearer"
         return {
           decision: "inject",
@@ -650,6 +739,18 @@ export const makeSlackCredentialProxy = (opts: {
           serviceAccounts.set(`${input.teamId}:${manifest.pluginName}`, {
             info: { ...svcEntry.info, keyVersion: res.rotated.keyVersion, updatedAtMs: Date.now() },
             secretEnc: res.rotated.secretEnc
+          })
+        }
+        if (input.operatorContext) {
+          recordMcpToolCallCompleted({
+            accountableActor: input.operatorContext.requesterAccountId ?? (input.accountId || "operator"),
+            conversationKey: input.conversationKey,
+            sourceKind: input.operatorContext.triggerKind,
+            pluginName: manifest.pluginName,
+            toolName: input.operationName ?? `${methodUpper} ${parsedUrl.pathname}`,
+            accountKind: "service_account",
+            policyDecision: "admit",
+            policyReason: "admitted"
           })
         }
         const prefix = manifest.headerPrefix ?? "Bearer"
@@ -725,7 +826,9 @@ export const makeSlackCredentialProxy = (opts: {
       sourceKind: input.sourceKind,
       pluginName: input.pluginName,
       toolName: input.toolName,
-      accountKind: input.accountKind
+      accountKind: input.accountKind,
+      ...(input.policyDecision ? { policyDecision: input.policyDecision } : {}),
+      ...(input.policyReason ? { policyReason: input.policyReason } : {})
     }
     mcpAuditLog.unshift(ev)
     if (mcpAuditLog.length > 500) mcpAuditLog.length = 500

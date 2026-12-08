@@ -45,9 +45,7 @@ import {
   sheetSelect,
   statusAlert
 } from "../components/graphPage.ts"
-import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
-import { TeamChatImportHost } from "../components/TeamChatImportHost.ts"
-import { TeamSlackAgentHost } from "../components/TeamSlackAgentHost.ts"
+import { renderTeamPanelDialog } from "../components/TeamPanelDialog.ts"
 import {
   AcceptTeamInvitationCommand,
   CommandAck,
@@ -717,7 +715,7 @@ export const TeamsPageProps = Schema.Struct({
 })
 export type TeamsPageProps = typeof TeamsPageProps.Type
 
-const TeamsPagePanel = Schema.Literals(["none", "slack", "connectors", "import"])
+const TeamsPagePanel = Schema.Literals(["none", "slack", "connectors", "import", "operators"])
 
 export const TeamsPageModel = Schema.Struct({
   map: TeamsMapState,
@@ -839,7 +837,15 @@ const teamsLocationQuerySubscription = Subscription.make(
       const rawTab = (params.get("tab") ?? "").trim()
       const teamId = (params.get("team") ?? "").trim()
       const panel: typeof TeamsPagePanel.Type =
-        rawTab === "slack" ? "slack" : rawTab === "connectors" ? "connectors" : rawTab === "import" ? "import" : "none"
+        rawTab === "slack"
+          ? "slack"
+          : rawTab === "connectors"
+            ? "connectors"
+            : rawTab === "import"
+              ? "import"
+              : rawTab === "operators"
+                ? "operators"
+                : "none"
       const returnPath = `/teams${search}`
       Queue.offerUnsafe(
         queue,
@@ -1305,6 +1311,12 @@ export const TeamsPage = Html.component({
             : undefined,
           more: [
             {
+              value: "operators",
+              label: "Operators",
+              testId: `team-operators-${team.id}`,
+              onPick: TeamsPageMessage.OpenedPanel({ panel: "operators", teamId: team.id })
+            },
+            {
               value: "import",
               label: "Import Chats",
               testId: `team-import-${team.id}`,
@@ -1442,53 +1454,12 @@ export const TeamsPage = Html.component({
             send: "team-invite-submit-btn"
           }
         }),
-        Dialog(h, {
-          key: "team-panel",
-          open: model.panel !== "none" && openTeam !== null,
-          onClose: TeamsPageMessage.ClosedPanel(),
-          title:
-            model.panel === "slack"
-              ? "Slack"
-              : model.panel === "import"
-                ? "Import Chats"
-                : "Connectors",
-          size: "lg",
-          testId: "team-panel",
-          children: openTeam === null
-            ? h.div
-            : model.panel === "import"
-            ? TeamChatImportHost(h, {
-              key: `team-chat-import-${openTeam.id}`,
-              props: {
-                teamId: openTeam.id,
-                teamName: openTeam.name,
-                members: (details?.members ?? []).map((m) => ({
-                  accountId: m.accountId,
-                  name: m.displayName || m.email || "Member",
-                  email: m.email
-                }))
-              }
-            })
-            : model.panel === "slack"
-            ? TeamSlackAgentHost(h, {
-              key: `team-slack-agent-${openTeam.id}`,
-              props: {
-                teamId: openTeam.id,
-                teamName: openTeam.name,
-                canManage: openTeamRole !== null && canManageTeamRole(toRole(openTeamRole))
-              }
-            })
-            : model.panel === "connectors"
-            ? ScopedConnectorsHost(h, {
-              key: `team-scoped-connectors-${openTeam.id}`,
-              props: {
-                scope: "team",
-                scopeId: openTeam.id,
-                scopeLabel: openTeam.name,
-                returnTo: "/teams"
-              }
-            })
-            : h.div
+        renderTeamPanelDialog(h, {
+          panel: model.panel,
+          team: openTeam,
+          canManage: openTeamRole !== null && canManageTeamRole(toRole(openTeamRole)),
+          members: details?.members ?? [],
+          onClose: TeamsPageMessage.ClosedPanel()
         })
       ]
     })

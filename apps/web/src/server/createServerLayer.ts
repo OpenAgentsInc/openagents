@@ -45,6 +45,7 @@ import { ActionCatalogBridgeLive } from "../mcp/ActionCatalogBridgeLive.ts"
 import { McpGatewayRoutes, McpGatewayServicesLive } from "../mcp/GatewayRoutes.ts"
 import { McpHttpRoutes } from "../mcp/HttpRoutes.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { ApiHttpClientFetchLayer } from "@openagentsinc/shared/effect-http-client.ts"
 import { AcpRegistryService } from "./AcpRegistryService.ts"
 import { ActionInvokeService } from "./ActionInvokeService.ts"
 import { AgentDeviceAuthService } from "./AgentDeviceAuthService.ts"
@@ -101,7 +102,10 @@ import { ManagedPolicy } from "./ManagedPolicy.ts"
 import { MemoryLedgerStore } from "./MemoryLedgerStore.ts"
 import { MobilePushService } from "./MobilePushService.ts"
 import { NostrIdentityService } from "./NostrIdentityService.ts"
+import { OperatorInboxService } from "./OperatorInboxService.ts"
+import { OperatorRoleService } from "./OperatorRoleService.ts"
 import { PreviewService } from "./PreviewService.ts"
+import { PromiseLedgerService } from "./PromiseLedgerService.ts"
 import { ProjectCoordinator } from "./ProjectCoordinator.ts"
 import { ProjectWorkspaceStore } from "./ProjectWorkspaceStore.ts"
 import { PublicProjectService } from "./PublicProjectService.ts"
@@ -140,6 +144,8 @@ import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { ProAudioRoutes } from "./routes/proAudioRoutes.ts"
 import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
+import { OperatorInboxRoutes } from "./routes/operatorInboxRoutes.ts"
+import { OperatorRolesRoutes } from "./routes/operatorRolesRoutes.ts"
 import { ProjectAutomationRoutes } from "./routes/projectAutomationRoutes.ts"
 import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
 import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
@@ -476,6 +482,17 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SlackAgentServiceLive,
     SubstrateSchedulerDaemonLive,
     SubstrateSchedulerDaemonFiberLive,
+    (() => {
+      const promiseLedgerLayer = PromiseLedgerService.Live.pipe(
+        Layer.provideMerge(Layer.mergeAll(BaseStores, InteractionServiceLive))
+      )
+      const operatorRoleLayer = OperatorRoleService.Live.pipe(
+        Layer.provideMerge(promiseLedgerLayer)
+      )
+      return OperatorInboxService.Live.pipe(
+        Layer.provideMerge(Layer.mergeAll(operatorRoleLayer, ApiHttpClientFetchLayer))
+      )
+    })(),
     WorkflowService.layerFromControlPlane.pipe(
       Layer.provideMerge(WorkflowPersistence.layerFromEnv),
       Layer.provideMerge(CoreControlPlane),
@@ -722,6 +739,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     AutonomousSubstrateRoutes,
     SlackAgentRoutes,
     SlackAgentWavesRoutes,
+    OperatorRolesRoutes,
+    OperatorInboxRoutes,
     ProjectAutomationRoutes,
     DesktopHostRoutes,
     MemoryChatInternalRoutes,

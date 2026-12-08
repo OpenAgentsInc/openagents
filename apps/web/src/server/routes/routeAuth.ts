@@ -1066,7 +1066,9 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "autonomousSubstrateRoutes",
   "encryptionRoutes",
   "swarmXpRoutes",
-  "agentDeviceAuthRoutes"
+  "agentDeviceAuthRoutes",
+  "operatorRolesRoutes",
+  "operatorInboxRoutes"
 ]
 
 /**
