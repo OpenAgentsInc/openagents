@@ -440,6 +440,8 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "POST /api/auth/revoke": "public",
   "GET /api/v1/conversations": "authenticated",
   "POST /api/v1/conversations": "authenticated",
+  "POST /api/v1/conversations/import": "authenticated",
+  "POST /api/v1/conversations/import/batch": "authenticated",
   "POST /api/internal/sandbox/events": "internal_secret",
   "POST /api/internal/sandbox/checkpoint": "internal_secret",
   "POST /api/internal/sandbox/recover": "internal_secret",
@@ -579,6 +581,7 @@ export const AGENT_READY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthSco
   "GET /api/llms.txt": "public",
   "GET /index.md": "public",
   "GET /auth.md": "public",
+  "GET /import.md": "public",
   "GET /.well-known/ard.json": "public",
   "GET /.well-known/ai-catalog.json": "public",
   "GET /.well-known/api-catalog": "public",
@@ -834,6 +837,77 @@ export const ENCRYPTION_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRouteSpec> =
 )
 
 /**
+ * Registered static authorization policy for RFC 8628-compatible Agent Device Auth &
+ * scoped `oa_mcp1.*` token management routes (`src/server/routes/agentDeviceAuthRoutes.ts`, #14514).
+ */
+export const AGENT_DEVICE_AUTH_ROUTE_AUTH_SPECS = {
+  startOptions: {
+    method: "OPTIONS",
+    path: "/api/auth/device/start",
+    authScope: "public",
+    summary: "CORS preflight for zero-install agent device authorization start"
+  },
+  start: {
+    method: "POST",
+    path: "/api/auth/device/start",
+    authScope: "public",
+    summary: "Start an RFC 8628-compatible browser-approved agent device authorization flow"
+  },
+  pollOptions: {
+    method: "OPTIONS",
+    path: "/api/auth/device/poll",
+    authScope: "public",
+    summary: "CORS preflight for agent device authorization polling"
+  },
+  poll: {
+    method: "POST",
+    path: "/api/auth/device/poll",
+    authScope: "public",
+    summary: "Single-consume poll for an approved scoped oa_mcp1.* agent token"
+  },
+  lookup: {
+    method: "GET",
+    path: "/api/auth/device/lookup",
+    authScope: "authenticated",
+    summary: "Inspect a pending user_code and list the signed-in user's teams & projects for /activate"
+  },
+  approve: {
+    method: "POST",
+    path: "/api/auth/device/approve",
+    authScope: "authenticated",
+    summary: "Approve a pending agent user_code and bind a scoped oa_mcp1.* token to the chosen team/visibility"
+  },
+  deny: {
+    method: "POST",
+    path: "/api/auth/device/deny",
+    authScope: "authenticated",
+    summary: "Deny a pending agent user_code"
+  },
+  listTokens: {
+    method: "GET",
+    path: "/api/auth/agent/tokens",
+    authScope: "authenticated",
+    summary: "List active and historical scoped agent tokens issued by the signed-in user"
+  },
+  issueToken: {
+    method: "POST",
+    path: "/api/auth/agent/tokens",
+    authScope: "authenticated",
+    summary: "Directly mint a scoped, revocable oa_mcp1.* agent token bound to a team/project/visibility"
+  },
+  revokeToken: {
+    method: "DELETE",
+    path: "/api/auth/agent/tokens/:sessionId",
+    authScope: "authenticated",
+    summary: "Immediately revoke a scoped agent token across both MCP and REST /api/v1 endpoints"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const AGENT_DEVICE_AUTH_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  AGENT_DEVICE_AUTH_ROUTE_AUTH_SPECS
+)
+
+/**
  * Static route authorization policy registry for `src/mcp/GatewayRoutes.ts`.
  */
 export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
@@ -919,7 +993,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "syncPromoteRoutes",
   "actionInvokeRoutes",
   "autonomousSubstrateRoutes",
-  "encryptionRoutes"
+  "encryptionRoutes",
+  "agentDeviceAuthRoutes"
 ]
 
 /**

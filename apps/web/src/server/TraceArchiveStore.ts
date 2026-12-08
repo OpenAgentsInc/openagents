@@ -1,12 +1,9 @@
 import { randomUUID } from "node:crypto"
-import { Data, Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer } from "effect"
 import {
   aggregateAtifTraceStats,
-  computeSha256Hex,
   INLINE_ATIF_MAX_BYTES,
   MAX_ATIF_CHUNK_BYTES,
-  MAX_ATIF_CHUNKS,
-  MAX_ATIF_TRACE_BYTES,
   normalizeAtifSource,
   parseAndValidateAtif,
   scoreAndExtractTraceMatches,
@@ -18,111 +15,32 @@ import {
   type AtifTraceStepSummary,
   type AtifTraceSummary
 } from "@openagentsinc/shared/atif-traces.ts"
+import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
   type ConvexAdminClientConfig,
-  type ConvexAdminError,
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
+import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
+import { isVaultCryptoV2Envelope } from "./crypto/VaultCryptoV2.ts"
 import {
-  EncryptionKeyService,
-  type EncryptionKeyServiceApi
-} from "./crypto/EncryptionKeyService.ts"
-import { isVaultCryptoV2Envelope, type VaultCryptoError } from "./crypto/VaultCryptoV2.ts"
+  canListMemoryTrace,
+  checkMemoryTracePermission,
+  decryptTraceField,
+  decryptTraceSummaryFields,
+  encryptTraceField,
+  mapTraceConvexError as mapConvexError,
+  matchesTraceListFilter as matchesListFilter,
+  normalizeTraceAcl,
+  parseRawAtifToSteps as parseRawToSteps,
+  TraceArchiveStoreError,
+  type TraceArchiveStoreOptions,
+  validatePutTraceChunk as validatePutChunk,
+  validateStartChunkedTraceUpload as validateStartChunked
+} from "./traceArchiveCrypto.ts"
 
-export class TraceArchiveStoreError extends Data.TaggedError("TraceArchiveStoreError")<{
-  readonly status: number
-  readonly code: string
-  readonly message: string
-  readonly rule?: string | undefined
-  readonly cause?: unknown
-}> {
-  constructor(
-    message: string,
-    status = 500,
-    code = "trace_archive_error",
-    opts?: { readonly rule?: string | undefined; readonly cause?: unknown }
-  ) {
-    super({
-      message,
-      status,
-      code,
-      ...(opts?.rule !== undefined ? { rule: opts.rule } : {}),
-      ...(opts?.cause !== undefined ? { cause: opts.cause } : {})
-    })
-  }
-}
-
-export interface TraceArchiveStoreOptions {
-  readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
-  readonly encryptAtRest?: boolean | undefined
-}
-
-const mapTraceCryptoError = (err: VaultCryptoError): TraceArchiveStoreError =>
-  new TraceArchiveStoreError(err.message, err.status, err.reason, { cause: err })
-
-const encryptTraceRawAtif = (
-  encryptionService: EncryptionKeyServiceApi | null | undefined,
-  encryptAtRest: boolean | undefined,
-  accountId: string,
-  traceId: string,
-  rawAtif: string,
-  teamId?: string | undefined
-): Effect.Effect<{ readonly encrypted: boolean; readonly value: string }, TraceArchiveStoreError> => {
-  if (!encryptionService) {
-    return Effect.succeed({ encrypted: false, value: rawAtif })
-  }
-  const cleanTeam = teamId?.trim() || undefined
-  return encryptionService
-    .encryptRecordString({
-      tableName: "atifTraces",
-      tenantScope: cleanTeam ? "team" : "account",
-      tenantId: cleanTeam ?? accountId,
-      recordId: traceId,
-      plaintext: rawAtif,
-      subPurpose: "raw_atif",
-      ...(cleanTeam ? { teamId: cleanTeam } : {}),
-      ...(encryptAtRest !== undefined ? { forceEncrypt: encryptAtRest } : {})
-    })
-    .pipe(
-      Effect.map((res) => ({ encrypted: res.encrypted, value: res.value })),
-      Effect.mapError(mapTraceCryptoError)
-    )
-}
-
-const decryptTraceRawAtif = (
-  encryptionService: EncryptionKeyServiceApi | null | undefined,
-  accountId: string,
-  traceId: string,
-  storedRawAtif: string,
-  teamId?: string | undefined
-): Effect.Effect<string, TraceArchiveStoreError> => {
-  if (!isVaultCryptoV2Envelope(storedRawAtif)) {
-    return Effect.succeed(storedRawAtif)
-  }
-  if (!encryptionService) {
-    return Effect.fail(
-      new TraceArchiveStoreError(
-        "Encrypted ATIF trace payload requires EncryptionKeyService.",
-        503,
-        "kms_unconfigured"
-      )
-    )
-  }
-  const cleanTeam = teamId?.trim() || undefined
-  return encryptionService
-    .decryptRecordString({
-      tableName: "atifTraces",
-      tenantScope: cleanTeam ? "team" : "account",
-      tenantId: cleanTeam ?? accountId,
-      recordId: traceId,
-      stored: storedRawAtif,
-      subPurpose: "raw_atif",
-      ...(cleanTeam ? { teamId: cleanTeam } : {})
-    })
-    .pipe(Effect.mapError(mapTraceCryptoError))
-}
+export { TraceArchiveStoreError, type TraceArchiveStoreOptions }
 
 export interface IngestTraceInput {
   readonly rawAtif: string
@@ -132,6 +50,8 @@ export interface IngestTraceInput {
   readonly title?: string | undefined
   readonly tags?: ReadonlyArray<string> | undefined
   readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
   readonly expectedStepsDigest?: string | undefined
   readonly expectedArtifactSha256?: string | undefined
   readonly nowMs?: number | undefined
@@ -152,6 +72,8 @@ export interface StartChunkedTraceUploadInput {
   readonly title?: string | undefined
   readonly tags?: ReadonlyArray<string> | undefined
   readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
   readonly nowMs?: number | undefined
 }
 
@@ -164,6 +86,7 @@ export interface StartChunkedTraceUploadReceipt {
 export interface ListTracesFilter {
   readonly source?: AtifTraceSource | undefined
   readonly project?: string | undefined
+  readonly teamId?: string | undefined
   readonly model?: string | undefined
   readonly tool?: string | undefined
   readonly tag?: string | undefined
@@ -177,6 +100,7 @@ export interface SearchTracesInput {
   readonly query: string
   readonly source?: AtifTraceSource | undefined
   readonly project?: string | undefined
+  readonly teamId?: string | undefined
   readonly model?: string | undefined
   readonly tool?: string | undefined
   readonly tag?: string | undefined
@@ -250,7 +174,11 @@ export interface TraceArchiveStoreApi {
   ) => Effect.Effect<TraceStepsPage | null, TraceArchiveStoreError>
   readonly getTraceStats: (
     accountId: string,
-    filter?: { readonly source?: AtifTraceSource | undefined; readonly project?: string | undefined }
+    filter?: {
+      readonly source?: AtifTraceSource | undefined
+      readonly project?: string | undefined
+      readonly teamId?: string | undefined
+    }
   ) => Effect.Effect<AtifTraceStats, TraceArchiveStoreError>
   readonly deleteTrace: (
     accountId: string,
@@ -261,15 +189,22 @@ export interface TraceArchiveStoreApi {
     traceId: string
   ) => Effect.Effect<{
     readonly rawAtif: string
+    readonly title: string
+    readonly cwd?: string | undefined
     readonly searchText: string
     readonly encrypted: boolean
     readonly teamId?: string | undefined
+    readonly access?: ConversationAccess | undefined
+    readonly memberAccountIds?: ReadonlyArray<string> | undefined
   } | null>
 }
 
 interface ConvexAtifTraceDoc {
   readonly traceId: string
   readonly accountId: string
+  readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
   readonly schemaVersion: string
   readonly trajectoryId: string
   readonly externalSessionId: string
@@ -306,6 +241,9 @@ interface ConvexAtifTraceDoc {
 interface ConvexChunkUploadDoc {
   readonly uploadId: string
   readonly accountId: string
+  readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
   readonly sourceHarness?: AtifTraceSource | undefined
   readonly externalSessionId?: string | undefined
   readonly project?: string | undefined
@@ -320,6 +258,8 @@ interface ConvexChunkUploadDoc {
 
 interface StoredMemoryTrace {
   readonly summary: AtifTraceSummary
+  readonly storedTitle: string
+  readonly storedCwd?: string | undefined
   readonly searchText: string
   readonly rawAtif: string
   readonly steps?: ReadonlyArray<AtifTraceStepSummary> | undefined
@@ -336,6 +276,8 @@ interface MemoryChunkUpload {
   readonly title?: string | undefined
   readonly tags: ReadonlyArray<string>
   readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
   readonly totalChunks: number
   readonly totalBytes: number
   readonly expectedSha256: string
@@ -343,9 +285,14 @@ interface MemoryChunkUpload {
   readonly createdMs: number
 }
 
-const mapDocToSummary = (doc: ConvexAtifTraceDoc): AtifTraceSummary => ({
+const mapDocToSummaryRaw = (doc: ConvexAtifTraceDoc): AtifTraceSummary => ({
   id: doc.traceId,
   accountId: doc.accountId,
+  ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
+  ...(doc.access !== undefined ? { access: doc.access } : {}),
+  ...(doc.memberAccountIds !== undefined
+    ? { memberAccountIds: [...doc.memberAccountIds] }
+    : {}),
   schemaVersion: doc.schemaVersion,
   trajectoryId: doc.trajectoryId,
   externalSessionId: doc.externalSessionId,
@@ -376,124 +323,8 @@ const mapDocToSummary = (doc: ConvexAtifTraceDoc): AtifTraceSummary => ({
   updatedMs: doc.updatedMs
 })
 
-const matchesListFilter = (trace: AtifTraceSummary, filter?: ListTracesFilter): boolean => {
-  if (!filter) return true
-  if (filter.source && trace.sourceHarness !== filter.source) return false
-  if (filter.project && filter.project.trim().length > 0) {
-    const p = filter.project.trim().toLowerCase()
-    if (!trace.project.toLowerCase().includes(p)) return false
-  }
-  if (filter.model && filter.model.trim().length > 0) {
-    const m = filter.model.trim().toLowerCase()
-    if (!trace.modelNames.some((x) => x.toLowerCase().includes(m))) return false
-  }
-  if (filter.tool && filter.tool.trim().length > 0) {
-    const t = filter.tool.trim().toLowerCase()
-    if (!trace.toolNames.some((x) => x.toLowerCase().includes(t))) return false
-  }
-  if (filter.tag && filter.tag.trim().length > 0) {
-    const tg = filter.tag.trim().toLowerCase()
-    if (!trace.tags.includes(tg)) return false
-  }
-  if (filter.hasErrors === true && trace.failedToolCallCount === 0) return false
-  if (filter.hasErrors === false && trace.failedToolCallCount > 0) return false
-  if (filter.sinceMs !== undefined && trace.uploadedMs < filter.sinceMs) return false
-  if (filter.untilMs !== undefined && trace.uploadedMs > filter.untilMs) return false
-  return true
-}
-
-const mapConvexError = (err: ConvexAdminError): TraceArchiveStoreError => {
-  const data = err.errorData
-  if (data !== null && typeof data === "object") {
-    const rec = data as Record<string, unknown>
-    const tag = typeof rec["_tag"] === "string" ? rec["_tag"] : ""
-    if (tag === "TraceNotFoundError" || tag === "TraceUploadNotFoundError") {
-      return new TraceArchiveStoreError(err.message, 404, "not_found")
-    }
-    if (tag === "InvalidTraceInputError") {
-      const code = typeof rec["code"] === "string" ? rec["code"] : "invalid_input"
-      const reason = typeof rec["reason"] === "string" ? rec["reason"] : err.message
-      return new TraceArchiveStoreError(reason, 400, code)
-    }
-  }
-  return new TraceArchiveStoreError(
-    err.message,
-    err.status >= 400 && err.status < 600 ? err.status : 500,
-    "convex_error"
-  )
-}
-
 const makeTraceId = (): string => `trc_${randomUUID().replace(/-/g, "")}`
 const makeUploadId = (): string => `upl_${randomUUID().replace(/-/g, "")}`
-
-const validateStartChunked = (
-  input: StartChunkedTraceUploadInput
-): TraceArchiveStoreError | null => {
-  if (!Number.isInteger(input.totalChunks) || input.totalChunks < 1 || input.totalChunks > MAX_ATIF_CHUNKS) {
-    return new TraceArchiveStoreError(
-      `totalChunks must be an integer between 1 and ${MAX_ATIF_CHUNKS}.`,
-      400,
-      "invalid_total_chunks"
-    )
-  }
-  if (!Number.isFinite(input.totalBytes) || input.totalBytes <= 0 || input.totalBytes > MAX_ATIF_TRACE_BYTES) {
-    return new TraceArchiveStoreError(
-      `totalBytes must be between 1 and ${MAX_ATIF_TRACE_BYTES}.`,
-      input.totalBytes > MAX_ATIF_TRACE_BYTES ? 413 : 400,
-      "invalid_total_bytes"
-    )
-  }
-  const sha = input.sha256.trim().toLowerCase()
-  if (!/^[0-9a-f]{64}$/.test(sha)) {
-    return new TraceArchiveStoreError(
-      "sha256 must be a 64-character lowercase hex SHA-256 digest.",
-      400,
-      "invalid_sha256"
-    )
-  }
-  return null
-}
-
-const validatePutChunk = (
-  chunkIndex: number,
-  data: string,
-  expectedChunkSha256?: string | undefined
-): { readonly ok: true; readonly sha256: string; readonly byteLength: number } | { readonly ok: false; readonly err: TraceArchiveStoreError } => {
-  if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= MAX_ATIF_CHUNKS) {
-    return {
-      ok: false,
-      err: new TraceArchiveStoreError("chunkIndex out of range.", 400, "invalid_chunk_index")
-    }
-  }
-  const byteLength = Buffer.byteLength(data, "utf8")
-  if (byteLength === 0 || byteLength > MAX_ATIF_CHUNK_BYTES) {
-    return {
-      ok: false,
-      err: new TraceArchiveStoreError(
-        `Chunk size must be between 1 and ${MAX_ATIF_CHUNK_BYTES} bytes.`,
-        byteLength > MAX_ATIF_CHUNK_BYTES ? 413 : 400,
-        "invalid_chunk_size"
-      )
-    }
-  }
-  const sha256 = computeSha256Hex(data)
-  if (expectedChunkSha256 && expectedChunkSha256.trim().toLowerCase() !== sha256) {
-    return {
-      ok: false,
-      err: new TraceArchiveStoreError(
-        "Chunk SHA-256 does not match x-chunk-sha256.",
-        400,
-        "chunk_digest_mismatch"
-      )
-    }
-  }
-  return { ok: true, sha256, byteLength }
-}
-
-const parseRawToSteps = (rawAtif: string): ReadonlyArray<AtifTraceStepSummary> => {
-  const res = parseAndValidateAtif(rawAtif, { skipSecretScan: true })
-  return res.ok ? res.parsed.steps : []
-}
 
 export class TraceArchiveStore extends Context.Service<
   TraceArchiveStore,
@@ -502,42 +333,66 @@ export class TraceArchiveStore extends Context.Service<
   static readonly makeMemory = (options?: TraceArchiveStoreOptions): TraceArchiveStoreApi => {
     const encryptionService = options?.encryptionService ?? null
     const encryptAtRest = options?.encryptAtRest
-    const byAccount = new Map<string, Map<string, StoredMemoryTrace>>()
-    const digestIndex = new Map<string, Map<string, string>>()
+    const tracesById = new Map<string, StoredMemoryTrace>()
+    const digestIndex = new Map<string, string>()
     const uploads = new Map<string, MemoryChunkUpload>()
 
-    const accountMap = (accountId: string) => {
-      let m = byAccount.get(accountId)
-      if (!m) {
-        m = new Map()
-        byAccount.set(accountId, m)
-      }
-      return m
-    }
+    const digestKey = (accountId: string, teamId: string | undefined, sha: string) =>
+      `${accountId}\0${teamId ?? ""}\0${sha}`
 
-    const accountDigests = (accountId: string) => {
-      let m = digestIndex.get(accountId)
-      if (!m) {
-        m = new Map()
-        digestIndex.set(accountId, m)
-      }
-      return m
-    }
+    const hydrateEntrySummary = (
+      entry: StoredMemoryTrace
+    ): Effect.Effect<AtifTraceSummary, TraceArchiveStoreError> =>
+      decryptTraceSummaryFields(encryptionService, {
+        ...entry.summary,
+        title: entry.storedTitle,
+        ...(entry.storedCwd !== undefined ? { cwd: entry.storedCwd } : {})
+      })
 
     const resolveEntrySteps = (
-      accountId: string,
       entry: StoredMemoryTrace
     ): Effect.Effect<ReadonlyArray<AtifTraceStepSummary>, TraceArchiveStoreError> => {
       if (entry.steps !== undefined && !isVaultCryptoV2Envelope(entry.rawAtif)) {
         return Effect.succeed(entry.steps)
       }
-      return decryptTraceRawAtif(
+      return decryptTraceField(
         encryptionService,
-        accountId,
+        entry.summary.accountId,
         entry.summary.id,
+        "raw_atif",
         entry.rawAtif,
         entry.teamId
       ).pipe(Effect.map(parseRawToSteps))
+    }
+
+    const findAccessibleEntry = (
+      accountId: string,
+      traceId: string,
+      requireWrite = false
+    ): StoredMemoryTrace | null => {
+      const entry = tracesById.get(traceId)
+      if (!entry) return null
+      return checkMemoryTracePermission(entry.summary, accountId, requireWrite, options)
+        ? entry
+        : null
+    }
+
+    const listAccessibleEntries = (
+      accountId: string,
+      targetTeamId?: string | undefined
+    ): ReadonlyArray<StoredMemoryTrace> => {
+      const cleanTeam = (targetTeamId ?? "").trim()
+      const out: Array<StoredMemoryTrace> = []
+      for (const entry of tracesById.values()) {
+        if (cleanTeam.length > 0) {
+          if (entry.summary.teamId !== cleanTeam) continue
+          if (!canListMemoryTrace(entry.summary, accountId, options)) continue
+        } else {
+          if (entry.summary.accountId !== accountId) continue
+        }
+        out.push(entry)
+      }
+      return out
     }
 
     const ingestTrace = (
@@ -545,6 +400,19 @@ export class TraceArchiveStore extends Context.Service<
       input: IngestTraceInput
     ): Effect.Effect<IngestTraceReceipt, TraceArchiveStoreError> =>
       Effect.gen(function*() {
+        const cleanTeam = input.teamId?.trim() || undefined
+        if (cleanTeam !== undefined && options?.resolveTeamRole) {
+          const role = options.resolveTeamRole(accountId, cleanTeam)
+          if (role === null || role === "viewer") {
+            return yield* Effect.fail(
+              new TraceArchiveStoreError(
+                "Not authorized to upload traces to target team.",
+                403,
+                "forbidden"
+              )
+            )
+          }
+        }
         const parsedRes = parseAndValidateAtif(input.rawAtif, {
           source: input.source,
           externalSessionId: input.externalSessionId,
@@ -562,29 +430,61 @@ export class TraceArchiveStore extends Context.Service<
           )
         }
         const p = parsedRes.parsed
-        const traces = accountMap(accountId)
-        const digests = accountDigests(accountId)
-        const existingId = digests.get(p.artifactSha256)
+        const dKey = digestKey(accountId, cleanTeam, p.artifactSha256)
+        const existingId = digestIndex.get(dKey)
         if (existingId) {
-          const existing = traces.get(existingId)
+          const existing = tracesById.get(existingId)
           if (existing) {
-            return { created: false, trace: existing.summary }
+            return { created: false, trace: yield* hydrateEntrySummary(existing) }
           }
         }
         const now = input.nowMs ?? Date.now()
         const id = makeTraceId()
-        const cleanTeam = input.teamId?.trim() || undefined
-        const enc = yield* encryptTraceRawAtif(
-          encryptionService,
-          encryptAtRest,
-          accountId,
-          id,
-          p.canonicalAtifJsonl,
-          cleanTeam
-        )
+        const acl = normalizeTraceAcl({
+          teamId: cleanTeam,
+          access: input.access,
+          memberAccountIds: input.memberAccountIds,
+          ownerAccountId: accountId
+        })
+        const [encRaw, encTitle, encCwd] = yield* Effect.all([
+          encryptTraceField(
+            encryptionService,
+            encryptAtRest,
+            accountId,
+            id,
+            "raw_atif",
+            p.canonicalAtifJsonl,
+            cleanTeam
+          ),
+          encryptTraceField(
+            encryptionService,
+            encryptAtRest,
+            accountId,
+            id,
+            "title",
+            p.title,
+            cleanTeam
+          ),
+          p.cwd !== undefined
+            ? encryptTraceField(
+                encryptionService,
+                encryptAtRest,
+                accountId,
+                id,
+                "cwd",
+                p.cwd,
+                cleanTeam
+              )
+            : Effect.succeed({ encrypted: false, value: "" })
+        ])
         const summary: AtifTraceSummary = {
           id,
           accountId,
+          ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+          ...(acl.access !== undefined ? { access: acl.access } : {}),
+          ...(acl.memberAccountIds !== undefined
+            ? { memberAccountIds: [...acl.memberAccountIds] }
+            : {}),
           schemaVersion: p.schemaVersion,
           trajectoryId: p.trajectoryId,
           externalSessionId: p.externalSessionId,
@@ -614,15 +514,17 @@ export class TraceArchiveStore extends Context.Service<
           uploadedMs: now,
           updatedMs: now
         }
-        traces.set(id, {
+        tracesById.set(id, {
           summary,
-          searchText: enc.encrypted ? "" : p.searchText,
-          rawAtif: enc.value,
-          ...(enc.encrypted ? {} : { steps: p.steps }),
-          encrypted: enc.encrypted,
+          storedTitle: encTitle.value,
+          ...(p.cwd !== undefined ? { storedCwd: encCwd.value } : {}),
+          searchText: encRaw.encrypted ? "" : p.searchText,
+          rawAtif: encRaw.value,
+          ...(encRaw.encrypted ? {} : { steps: p.steps }),
+          encrypted: encRaw.encrypted,
           ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {})
         })
-        digests.set(p.artifactSha256, id)
+        digestIndex.set(dKey, id)
         return { created: true, trace: summary }
       })
 
@@ -632,11 +534,10 @@ export class TraceArchiveStore extends Context.Service<
 
       checkDigests: (accountId, digests) =>
         Effect.sync(() => {
-          const dmap = accountDigests(accountId)
           const existing: Record<string, string> = {}
           for (const d of digests.slice(0, 200)) {
             const clean = d.trim().toLowerCase()
-            const id = dmap.get(clean)
+            const id = digestIndex.get(digestKey(accountId, undefined, clean))
             if (id) existing[clean] = id
           }
           return existing
@@ -661,6 +562,10 @@ export class TraceArchiveStore extends Context.Service<
             tags: input.tags ? [...input.tags] : [],
             ...(input.teamId !== undefined && input.teamId.trim().length > 0
               ? { teamId: input.teamId.trim() }
+              : {}),
+            ...(input.access !== undefined ? { access: input.access } : {}),
+            ...(input.memberAccountIds !== undefined
+              ? { memberAccountIds: [...input.memberAccountIds] }
               : {}),
             totalChunks: input.totalChunks,
             totalBytes: input.totalBytes,
@@ -733,6 +638,10 @@ export class TraceArchiveStore extends Context.Service<
             ...(session.title !== undefined ? { title: session.title } : {}),
             tags: session.tags,
             ...(session.teamId !== undefined ? { teamId: session.teamId } : {}),
+            ...(session.access !== undefined ? { access: session.access } : {}),
+            ...(session.memberAccountIds !== undefined
+              ? { memberAccountIds: session.memberAccountIds }
+              : {}),
             expectedArtifactSha256: session.expectedSha256,
             ...(opts?.expectedStepsDigest !== undefined
               ? { expectedStepsDigest: opts.expectedStepsDigest }
@@ -743,33 +652,45 @@ export class TraceArchiveStore extends Context.Service<
         }),
 
       listTraces: (accountId, filter) =>
-        Effect.sync(() => {
+        Effect.gen(function*() {
           const limit = Math.min(200, Math.max(1, Math.floor(filter?.limit ?? 50)))
-          const all = Array.from(accountMap(accountId).values())
-            .map((e) => e.summary)
-            .filter((t) => matchesListFilter(t, filter))
-            .sort((a, b) => b.uploadedMs - a.uploadedMs || b.id.localeCompare(a.id))
-          return all.slice(0, limit)
+          const entries = listAccessibleEntries(accountId, filter?.teamId)
+          const summaries: Array<AtifTraceSummary> = []
+          for (const entry of entries) {
+            const hydrated = yield* hydrateEntrySummary(entry)
+            if (matchesListFilter(hydrated, filter)) {
+              summaries.push(hydrated)
+            }
+          }
+          summaries.sort((a, b) => b.uploadedMs - a.uploadedMs || b.id.localeCompare(a.id))
+          return summaries.slice(0, limit)
         }),
 
       searchTraces: (accountId, input) =>
         Effect.gen(function*() {
           const q = input.query.trim()
           const limit = Math.min(100, Math.max(1, Math.floor(input.limit ?? 20)))
-          const candidates = Array.from(accountMap(accountId).values()).filter((e) =>
-            matchesListFilter(e.summary, {
-              source: input.source,
-              project: input.project,
-              model: input.model,
-              tool: input.tool,
-              tag: input.tag,
-              ...(input.errorsOnly ? { hasErrors: true } : {})
-            })
-          )
+          const entries = listAccessibleEntries(accountId, input.teamId)
           const hits: Array<AtifTraceSearchHit> = []
-          for (const entry of candidates) {
-            const steps = yield* resolveEntrySteps(accountId, entry)
-            const hit = scoreAndExtractTraceMatches(entry.summary, steps, q, {
+          let scanned = 0
+          for (const entry of entries) {
+            const hydrated = yield* hydrateEntrySummary(entry)
+            if (
+              !matchesListFilter(hydrated, {
+                source: input.source,
+                project: input.project,
+                teamId: input.teamId,
+                model: input.model,
+                tool: input.tool,
+                tag: input.tag,
+                ...(input.errorsOnly ? { hasErrors: true } : {})
+              })
+            ) {
+              continue
+            }
+            scanned += 1
+            const steps = yield* resolveEntrySteps(entry)
+            const hit = scoreAndExtractTraceMatches(hydrated, steps, q, {
               maxMatches: input.maxMatchesPerTrace ?? 5,
               errorsOnly: input.errorsOnly
             })
@@ -783,76 +704,98 @@ export class TraceArchiveStore extends Context.Service<
           )
           return {
             query: q,
-            scanned: candidates.length,
+            scanned,
             hits: hits.slice(0, limit)
           }
         }),
 
       getTrace: (accountId, traceId) =>
-        Effect.sync(() => accountMap(accountId).get(traceId)?.summary ?? null),
+        Effect.gen(function*() {
+          const entry = findAccessibleEntry(accountId, traceId, false)
+          return entry ? yield* hydrateEntrySummary(entry) : null
+        }),
 
       getTraceRaw: (accountId, traceId) =>
         Effect.gen(function*() {
-          const entry = accountMap(accountId).get(traceId)
+          const entry = findAccessibleEntry(accountId, traceId, false)
           if (!entry) return null
-          const rawAtif = yield* decryptTraceRawAtif(
+          const trace = yield* hydrateEntrySummary(entry)
+          const rawAtif = yield* decryptTraceField(
             encryptionService,
-            accountId,
+            entry.summary.accountId,
             traceId,
+            "raw_atif",
             entry.rawAtif,
             entry.teamId
           )
-          return { trace: entry.summary, rawAtif }
+          return { trace, rawAtif }
         }),
 
       getTraceSteps: (accountId, traceId, opts) =>
         Effect.gen(function*() {
-          const entry = accountMap(accountId).get(traceId)
+          const entry = findAccessibleEntry(accountId, traceId, false)
           if (!entry) return null
-          const steps = yield* resolveEntrySteps(accountId, entry)
+          const trace = yield* hydrateEntrySummary(entry)
+          const steps = yield* resolveEntrySteps(entry)
           const sliced = sliceAtifSteps(steps, opts)
           return {
-            trace: entry.summary,
+            trace,
             ...sliced
           }
         }),
 
       getTraceStats: (accountId, filter) =>
-        Effect.sync(() => {
-          const entries = Array.from(accountMap(accountId).values()).filter((e) =>
-            matchesListFilter(e.summary, {
-              source: filter?.source,
-              project: filter?.project
-            })
-          )
-          return aggregateAtifTraceStats(
-            entries.map((e) => e.summary),
-            entries.map((e) => e.steps ?? [])
-          )
+        Effect.gen(function*() {
+          const entries = listAccessibleEntries(accountId, filter?.teamId)
+          const matchedSummaries: Array<AtifTraceSummary> = []
+          const matchedSteps: Array<ReadonlyArray<AtifTraceStepSummary>> = []
+          for (const entry of entries) {
+            const hydrated = yield* hydrateEntrySummary(entry)
+            if (
+              matchesListFilter(hydrated, {
+                source: filter?.source,
+                project: filter?.project,
+                teamId: filter?.teamId
+              })
+            ) {
+              matchedSummaries.push(hydrated)
+              matchedSteps.push(entry.steps ?? [])
+            }
+          }
+          return aggregateAtifTraceStats(matchedSummaries, matchedSteps)
         }),
 
       deleteTrace: (accountId, traceId) =>
         Effect.sync(() => {
-          const traces = accountMap(accountId)
-          const existing = traces.get(traceId)
-          if (!existing) return { deleted: false }
-          traces.delete(traceId)
-          const dmap = accountDigests(accountId)
-          if (dmap.get(existing.summary.artifactSha256) === traceId) {
-            dmap.delete(existing.summary.artifactSha256)
+          const existing = findAccessibleEntry(accountId, traceId, true)
+          if (!existing || existing.summary.accountId !== accountId) return { deleted: false }
+          tracesById.delete(traceId)
+          const dKey = digestKey(accountId, existing.teamId, existing.summary.artifactSha256)
+          if (digestIndex.get(dKey) === traceId) {
+            digestIndex.delete(dKey)
           }
           return { deleted: true }
         }),
 
       getRawStoredTraceForInspection: (accountId, traceId) =>
         Effect.sync(() => {
-          const entry = accountMap(accountId).get(traceId)
-          if (!entry) return null
+          const entry = tracesById.get(traceId)
+          if (!entry || entry.summary.accountId !== accountId) return null
           return {
             rawAtif: entry.rawAtif,
+            title: entry.storedTitle,
+            ...(entry.storedCwd !== undefined ? { cwd: entry.storedCwd } : {}),
             searchText: entry.searchText,
-            encrypted: Boolean(entry.encrypted || isVaultCryptoV2Envelope(entry.rawAtif)),
-            ...(entry.teamId !== undefined ? { teamId: entry.teamId } : {})
+            encrypted: Boolean(
+              entry.encrypted ||
+                isVaultCryptoV2Envelope(entry.rawAtif) ||
+                isVaultCryptoV2Envelope(entry.storedTitle)
+            ),
+            ...(entry.teamId !== undefined ? { teamId: entry.teamId } : {}),
+            ...(entry.summary.access !== undefined ? { access: entry.summary.access } : {}),
+            ...(entry.summary.memberAccountIds !== undefined
+              ? { memberAccountIds: entry.summary.memberAccountIds }
+              : {})
           }
         })
     })
@@ -864,16 +807,26 @@ export class TraceArchiveStore extends Context.Service<
   ): TraceArchiveStoreApi => {
     const encryptionService = options?.encryptionService ?? null
     const encryptAtRest = options?.encryptAtRest
-    const traceTeamById = new Map<string, string>()
-    const uploadTeamById = new Map<string, string>()
+
+    const hydrateDocSummary = (
+      doc: ConvexAtifTraceDoc
+    ): Effect.Effect<AtifTraceSummary, TraceArchiveStoreError> =>
+      decryptTraceSummaryFields(encryptionService, mapDocToSummaryRaw(doc))
 
     const fetchRawFromDoc = (
-      accountId: string,
+      callerAccountId: string,
       doc: ConvexAtifTraceDoc
     ): Effect.Effect<string, TraceArchiveStoreError> => {
-      const teamId = traceTeamById.get(doc.traceId)
+      const teamId = doc.teamId?.trim() || undefined
       if (doc.rawAtif !== undefined) {
-        return decryptTraceRawAtif(encryptionService, accountId, doc.traceId, doc.rawAtif, teamId)
+        return decryptTraceField(
+          encryptionService,
+          doc.accountId,
+          doc.traceId,
+          "raw_atif",
+          doc.rawAtif,
+          teamId
+        )
       }
       if (!doc.blobStorageId) {
         return Effect.fail(
@@ -883,7 +836,7 @@ export class TraceArchiveStore extends Context.Service<
       return Effect.gen(function*() {
         const url = yield* client
           .query<string | null>("traces:getTraceBlobUrlInternal", {
-            accountId,
+            accountId: callerAccountId,
             storageId: doc.blobStorageId
           })
           .pipe(Effect.mapError(mapConvexError))
@@ -909,10 +862,11 @@ export class TraceArchiveStore extends Context.Service<
               ? err
               : new TraceArchiveStoreError(`Failed to fetch ATIF blob: ${String(err)}`, 502, "blob_fetch_failed")
         })
-        return yield* decryptTraceRawAtif(
+        return yield* decryptTraceField(
           encryptionService,
-          accountId,
+          doc.accountId,
           doc.traceId,
+          "raw_atif",
           storedText,
           teamId
         )
@@ -960,6 +914,30 @@ export class TraceArchiveStore extends Context.Service<
       input: IngestTraceInput
     ): Effect.Effect<IngestTraceReceipt, TraceArchiveStoreError> =>
       Effect.gen(function*() {
+        const cleanTeam = input.teamId?.trim() || undefined
+        if (cleanTeam) {
+          const authCheck = yield* client
+            .query<{
+              readonly authorized: boolean
+              readonly effectiveTeamId: string | null
+              readonly reason?: string | undefined
+            } | null>("snapshots:resolveConversationTenantInternal", {
+              accountId,
+              teamId: cleanTeam,
+              requireWrite: true
+            })
+            .pipe(Effect.catch(() => Effect.succeed(null)))
+          if (authCheck && authCheck.authorized === false) {
+            return yield* Effect.fail(
+              new TraceArchiveStoreError(
+                authCheck.reason ?? "Not authorized to upload traces to target team.",
+                403,
+                "forbidden"
+              )
+            )
+          }
+        }
+
         const parsedRes = parseAndValidateAtif(input.rawAtif, {
           source: input.source,
           externalSessionId: input.externalSessionId,
@@ -978,7 +956,6 @@ export class TraceArchiveStore extends Context.Service<
         }
         const p = parsedRes.parsed
 
-        // Fast idempotency check before uploading large blobs to _storage.
         const existingMatches = yield* client
           .query<ReadonlyArray<{ readonly artifactSha256: string; readonly traceId: string }>>(
             "traces:checkDigestsInternal",
@@ -992,31 +969,56 @@ export class TraceArchiveStore extends Context.Service<
               traceId: existingMatches[0]!.traceId
             })
             .pipe(Effect.mapError(mapConvexError))
-          if (existingDoc) {
-            return { created: false, trace: mapDocToSummary(existingDoc) }
+          if (existingDoc && (existingDoc.teamId ?? undefined) === cleanTeam) {
+            return { created: false, trace: yield* hydrateDocSummary(existingDoc) }
           }
         }
 
         const traceId = makeTraceId()
-        const cleanTeam = input.teamId?.trim() || undefined
-        const enc = yield* encryptTraceRawAtif(
-          encryptionService,
-          encryptAtRest,
-          accountId,
-          traceId,
-          p.canonicalAtifJsonl,
-          cleanTeam
-        )
-        if (cleanTeam) {
-          traceTeamById.set(traceId, cleanTeam)
-        }
+        const acl = normalizeTraceAcl({
+          teamId: cleanTeam,
+          access: input.access,
+          memberAccountIds: input.memberAccountIds,
+          ownerAccountId: accountId
+        })
+        const [encRaw, encTitle, encCwd] = yield* Effect.all([
+          encryptTraceField(
+            encryptionService,
+            encryptAtRest,
+            accountId,
+            traceId,
+            "raw_atif",
+            p.canonicalAtifJsonl,
+            cleanTeam
+          ),
+          encryptTraceField(
+            encryptionService,
+            encryptAtRest,
+            accountId,
+            traceId,
+            "title",
+            p.title,
+            cleanTeam
+          ),
+          p.cwd !== undefined
+            ? encryptTraceField(
+                encryptionService,
+                encryptAtRest,
+                accountId,
+                traceId,
+                "cwd",
+                p.cwd,
+                cleanTeam
+              )
+            : Effect.succeed({ encrypted: false, value: "" })
+        ])
 
         let rawAtifInline: string | undefined
         let blobStorageId: string | undefined
-        if (Buffer.byteLength(enc.value, "utf8") <= INLINE_ATIF_MAX_BYTES) {
-          rawAtifInline = enc.value
+        if (Buffer.byteLength(encRaw.value, "utf8") <= INLINE_ATIF_MAX_BYTES) {
+          rawAtifInline = encRaw.value
         } else {
-          blobStorageId = yield* uploadBlobToStorage(accountId, enc.value)
+          blobStorageId = yield* uploadBlobToStorage(accountId, encRaw.value)
         }
 
         const res = yield* client
@@ -1025,13 +1027,18 @@ export class TraceArchiveStore extends Context.Service<
             {
               accountId,
               traceId,
+              ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+              ...(acl.access !== undefined ? { access: acl.access } : {}),
+              ...(acl.memberAccountIds !== undefined
+                ? { memberAccountIds: [...acl.memberAccountIds] }
+                : {}),
               schemaVersion: p.schemaVersion,
               trajectoryId: p.trajectoryId,
               externalSessionId: p.externalSessionId,
               sourceHarness: p.sourceHarness,
-              title: p.title,
+              title: encTitle.value,
               project: p.project,
-              ...(p.cwd !== undefined ? { cwd: p.cwd } : {}),
+              ...(p.cwd !== undefined ? { cwd: encCwd.value } : {}),
               ...(p.gitBranch !== undefined ? { gitBranch: p.gitBranch } : {}),
               agentName: p.agentName,
               modelNames: [...p.modelNames],
@@ -1051,7 +1058,7 @@ export class TraceArchiveStore extends Context.Service<
               stepsDigest: p.stepsDigest,
               ...(p.startedAt !== undefined ? { startedAt: p.startedAt } : {}),
               ...(p.endedAt !== undefined ? { endedAt: p.endedAt } : {}),
-              searchText: enc.encrypted ? "" : p.searchText,
+              searchText: encRaw.encrypted ? "" : p.searchText,
               ...(rawAtifInline !== undefined ? { rawAtif: rawAtifInline } : {}),
               ...(blobStorageId !== undefined ? { blobStorageId } : {}),
               ...(input.nowMs !== undefined ? { nowMs: input.nowMs } : {})
@@ -1061,7 +1068,7 @@ export class TraceArchiveStore extends Context.Service<
 
         return {
           created: res.created,
-          trace: mapDocToSummary(res.doc)
+          trace: yield* hydrateDocSummary(res.doc)
         }
       })
 
@@ -1089,15 +1096,18 @@ export class TraceArchiveStore extends Context.Service<
           const err = validateStartChunked(input)
           if (err) return yield* Effect.fail(err)
           const uploadId = makeUploadId()
-          if (input.teamId && input.teamId.trim().length > 0) {
-            uploadTeamById.set(uploadId, input.teamId.trim())
-          }
+          const cleanTeam = input.teamId?.trim() || undefined
           const sourceHarness =
             input.source !== undefined ? normalizeAtifSource(input.source) : undefined
           yield* client
             .mutation<ConvexChunkUploadDoc>("traces:startChunkUploadInternal", {
               accountId,
               uploadId,
+              ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+              ...(input.access !== undefined ? { access: input.access } : {}),
+              ...(input.memberAccountIds !== undefined
+                ? { memberAccountIds: [...input.memberAccountIds] }
+                : {}),
               ...(sourceHarness !== undefined ? { sourceHarness } : {}),
               ...(input.externalSessionId !== undefined
                 ? { externalSessionId: input.externalSessionId }
@@ -1169,7 +1179,6 @@ export class TraceArchiveStore extends Context.Service<
             parts.push(c.data)
           }
           const assembled = parts.join("")
-          const uploadTeamId = uploadTeamById.get(uploadId)
           const receipt = yield* ingestTrace(accountId, {
             rawAtif: assembled,
             ...(collected.upload.sourceHarness !== undefined
@@ -1183,13 +1192,20 @@ export class TraceArchiveStore extends Context.Service<
               : {}),
             ...(collected.upload.title !== undefined ? { title: collected.upload.title } : {}),
             tags: collected.upload.tags,
-            ...(uploadTeamId !== undefined ? { teamId: uploadTeamId } : {}),
+            ...(collected.upload.teamId !== undefined
+              ? { teamId: collected.upload.teamId }
+              : {}),
+            ...(collected.upload.access !== undefined
+              ? { access: collected.upload.access }
+              : {}),
+            ...(collected.upload.memberAccountIds !== undefined
+              ? { memberAccountIds: collected.upload.memberAccountIds }
+              : {}),
             expectedArtifactSha256: collected.upload.expectedSha256,
             ...(opts?.expectedStepsDigest !== undefined
               ? { expectedStepsDigest: opts.expectedStepsDigest }
               : {})
           })
-          uploadTeamById.delete(uploadId)
           yield* client
             .mutation("traces:cleanupChunkUploadInternal", { accountId, uploadId })
             .pipe(Effect.ignore)
@@ -1197,22 +1213,21 @@ export class TraceArchiveStore extends Context.Service<
         }),
 
       listTraces: (accountId, filter) =>
-        client
-          .query<ReadonlyArray<ConvexAtifTraceDoc>>("traces:listTracesInternal", {
-            accountId,
-            ...(filter?.source !== undefined ? { sourceHarness: filter.source } : {}),
-            limit: 500
-          })
-          .pipe(
-            Effect.map((docs) => {
-              const limit = Math.min(200, Math.max(1, Math.floor(filter?.limit ?? 50)))
-              return docs
-                .map(mapDocToSummary)
-                .filter((t) => matchesListFilter(t, filter))
-                .slice(0, limit)
-            }),
-            Effect.mapError(mapConvexError)
-          ),
+        Effect.gen(function*() {
+          const docs = yield* client
+            .query<ReadonlyArray<ConvexAtifTraceDoc>>("traces:listTracesInternal", {
+              accountId,
+              ...(filter?.source !== undefined ? { sourceHarness: filter.source } : {}),
+              ...(filter?.teamId !== undefined && filter.teamId.trim().length > 0
+                ? { teamId: filter.teamId.trim() }
+                : {}),
+              limit: 500
+            })
+            .pipe(Effect.mapError(mapConvexError))
+          const limit = Math.min(200, Math.max(1, Math.floor(filter?.limit ?? 50)))
+          const summaries = yield* Effect.forEach(docs, hydrateDocSummary, { concurrency: 16 })
+          return summaries.filter((t) => matchesListFilter(t, filter)).slice(0, limit)
+        }),
 
       searchTraces: (accountId, input) =>
         Effect.gen(function*() {
@@ -1222,6 +1237,9 @@ export class TraceArchiveStore extends Context.Service<
             .query<ReadonlyArray<ConvexAtifTraceDoc>>("traces:listTracesInternal", {
               accountId,
               ...(input.source !== undefined ? { sourceHarness: input.source } : {}),
+              ...(input.teamId !== undefined && input.teamId.trim().length > 0
+                ? { teamId: input.teamId.trim() }
+                : {}),
               limit: 500
             })
             .pipe(Effect.mapError(mapConvexError))
@@ -1231,40 +1249,43 @@ export class TraceArchiveStore extends Context.Service<
             .split(/\s+/)
             .filter((t) => t.length > 0)
 
-          const matchingDocs = docs.filter((doc) => {
-            const summary = mapDocToSummary(doc)
+          const matchingDocs: Array<{ readonly doc: ConvexAtifTraceDoc; readonly summary: AtifTraceSummary }> = []
+          for (const doc of docs) {
+            const summary = yield* hydrateDocSummary(doc)
             if (
               !matchesListFilter(summary, {
                 source: input.source,
                 project: input.project,
+                teamId: input.teamId,
                 model: input.model,
                 tool: input.tool,
                 tag: input.tag,
                 ...(input.errorsOnly ? { hasErrors: true } : {})
               })
             ) {
-              return false
+              continue
             }
-            if (tokens.length === 0) return false
-            // Encrypted traces store oa_v2: ciphertext and empty searchText, so include them
-            // for authenticated decryption before scoring.
-            if (isVaultCryptoV2Envelope(doc.rawAtif) || (doc.searchText.length === 0 && Boolean(doc.blobStorageId))) {
-              return true
+            if (tokens.length === 0) continue
+            if (
+              isVaultCryptoV2Envelope(doc.rawAtif) ||
+              (doc.searchText.length === 0 && Boolean(doc.blobStorageId))
+            ) {
+              matchingDocs.push({ doc, summary })
+              continue
             }
-            // Pre-filter against searchText + inline rawAtif if available; for blob-backed
-            // docs check searchText first (avoiding unnecessary blob downloads).
-            const hay = `${doc.searchText}\n${doc.rawAtif ?? ""}`.toLowerCase()
-            return tokens.some((tok) => hay.includes(tok))
-          })
+            const hay = `${summary.title}\n${doc.searchText}\n${doc.rawAtif ?? ""}`.toLowerCase()
+            if (tokens.some((tok) => hay.includes(tok))) {
+              matchingDocs.push({ doc, summary })
+            }
+          }
 
-          // Hydrate top candidate docs (up to 60) to extract exact step matches & snippets.
           const toHydrate = matchingDocs.slice(0, 60)
           const scored = yield* Effect.forEach(
             toHydrate,
-            (doc) =>
+            ({ doc, summary }) =>
               fetchRawFromDoc(accountId, doc).pipe(
                 Effect.map((raw) =>
-                  scoreAndExtractTraceMatches(mapDocToSummary(doc), parseRawToSteps(raw), q, {
+                  scoreAndExtractTraceMatches(summary, parseRawToSteps(raw), q, {
                     maxMatches: input.maxMatchesPerTrace ?? 5,
                     errorsOnly: input.errorsOnly
                   })
@@ -1295,12 +1316,12 @@ export class TraceArchiveStore extends Context.Service<
         }),
 
       getTrace: (accountId, traceId) =>
-        client
-          .query<ConvexAtifTraceDoc | null>("traces:getTraceInternal", { accountId, traceId })
-          .pipe(
-            Effect.map((doc) => (doc ? mapDocToSummary(doc) : null)),
-            Effect.mapError(mapConvexError)
-          ),
+        Effect.gen(function*() {
+          const doc = yield* client
+            .query<ConvexAtifTraceDoc | null>("traces:getTraceInternal", { accountId, traceId })
+            .pipe(Effect.mapError(mapConvexError))
+          return doc ? yield* hydrateDocSummary(doc) : null
+        }),
 
       getTraceRaw: (accountId, traceId) =>
         Effect.gen(function*() {
@@ -1309,7 +1330,14 @@ export class TraceArchiveStore extends Context.Service<
             .pipe(Effect.mapError(mapConvexError))
           if (!doc) return null
           const rawAtif = yield* fetchRawFromDoc(accountId, doc)
-          return { trace: mapDocToSummary(doc), rawAtif }
+          const trace = yield* hydrateDocSummary(doc).pipe(
+            Effect.catch((err) =>
+              !isVaultCryptoV2Envelope(doc.rawAtif ?? "") && err.status !== 423
+                ? Effect.succeed(mapDocToSummaryRaw(doc))
+                : Effect.fail(err)
+            )
+          )
+          return { trace, rawAtif }
         }),
 
       getTraceSteps: (accountId, traceId, opts) =>
@@ -1318,36 +1346,40 @@ export class TraceArchiveStore extends Context.Service<
             .query<ConvexAtifTraceDoc | null>("traces:getTraceInternal", { accountId, traceId })
             .pipe(Effect.mapError(mapConvexError))
           if (!doc) return null
-          const rawAtif = yield* fetchRawFromDoc(accountId, doc)
+          const [trace, rawAtif] = yield* Effect.all([
+            hydrateDocSummary(doc),
+            fetchRawFromDoc(accountId, doc)
+          ])
           const steps = parseRawToSteps(rawAtif)
           const sliced = sliceAtifSteps(steps, opts)
           return {
-            trace: mapDocToSummary(doc),
+            trace,
             ...sliced
           }
         }),
 
       getTraceStats: (accountId, filter) =>
-        client
-          .query<ReadonlyArray<ConvexAtifTraceDoc>>("traces:listTracesInternal", {
-            accountId,
-            ...(filter?.source !== undefined ? { sourceHarness: filter.source } : {}),
-            limit: 500
-          })
-          .pipe(
-            Effect.map((docs) => {
-              const filtered = docs
-                .map(mapDocToSummary)
-                .filter((t) =>
-                  matchesListFilter(t, {
-                    source: filter?.source,
-                    project: filter?.project
-                  })
-                )
-              return aggregateAtifTraceStats(filtered)
-            }),
-            Effect.mapError(mapConvexError)
-          ),
+        Effect.gen(function*() {
+          const docs = yield* client
+            .query<ReadonlyArray<ConvexAtifTraceDoc>>("traces:listTracesInternal", {
+              accountId,
+              ...(filter?.source !== undefined ? { sourceHarness: filter.source } : {}),
+              ...(filter?.teamId !== undefined && filter.teamId.trim().length > 0
+                ? { teamId: filter.teamId.trim() }
+                : {}),
+              limit: 500
+            })
+            .pipe(Effect.mapError(mapConvexError))
+          const summaries = yield* Effect.forEach(docs, hydrateDocSummary, { concurrency: 16 })
+          const filtered = summaries.filter((t) =>
+            matchesListFilter(t, {
+              source: filter?.source,
+              project: filter?.project,
+              teamId: filter?.teamId
+            })
+          )
+          return aggregateAtifTraceStats(filtered)
+        }),
 
       deleteTrace: (accountId, traceId) =>
         client
@@ -1355,7 +1387,33 @@ export class TraceArchiveStore extends Context.Service<
             accountId,
             traceId
           })
-          .pipe(Effect.mapError(mapConvexError))
+          .pipe(Effect.mapError(mapConvexError)),
+
+      getRawStoredTraceForInspection: (accountId, traceId) =>
+        client
+          .query<ConvexAtifTraceDoc | null>("traces:getTraceInternal", { accountId, traceId })
+          .pipe(
+            Effect.map((doc) =>
+              doc
+                ? {
+                    rawAtif: doc.rawAtif ?? "",
+                    title: doc.title,
+                    ...(doc.cwd !== undefined ? { cwd: doc.cwd } : {}),
+                    searchText: doc.searchText,
+                    encrypted: Boolean(
+                      isVaultCryptoV2Envelope(doc.rawAtif) ||
+                        isVaultCryptoV2Envelope(doc.title)
+                    ),
+                    ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
+                    ...(doc.access !== undefined ? { access: doc.access } : {}),
+                    ...(doc.memberAccountIds !== undefined
+                      ? { memberAccountIds: [...doc.memberAccountIds] }
+                      : {})
+                  }
+                : null
+            ),
+            Effect.orElseSucceed(() => null)
+          )
     })
   }
 

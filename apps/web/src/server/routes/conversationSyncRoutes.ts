@@ -30,8 +30,14 @@ import {
   type ImportConversationFormat
 } from "@openagentsinc/shared/atif-conversation-import.ts"
 import {
+  ConversationAccessSchema,
+  type ConversationAccess
+} from "@openagentsinc/shared/conversation-access.ts"
+import {
   ConversationImportError,
-  importConversationFromRaw
+  importConversationFromRaw,
+  importConversationsBatch,
+  previewConversationImportOnServer
 } from "../ConversationImportService.ts"
 import { loadAllConversationEvents } from "../SessionEventStore.ts"
 import {
@@ -72,6 +78,13 @@ const ROUTE_IMPORT_CONVERSATION: DeclaredRouteSpec = {
   path: "/api/v1/conversations/import",
   authScope: "authenticated",
   summary: "Import an ATIF-v1.8 or multi-harness conversation into Convex for OpenAgents Cloud continuation"
+}
+
+const ROUTE_IMPORT_CONVERSATIONS_BATCH: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/conversations/import/batch",
+  authScope: "authenticated",
+  summary: "Batch-import or dry-run preview multiple local coding conversations with KMS/CMEK encryption and team ACLs"
 }
 
 const ROUTE_SANDBOX_EVENTS: DeclaredRouteSpec = {
@@ -155,6 +168,7 @@ export const CONVERSATION_SYNC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_LIST_CONVERSATIONS,
   ROUTE_CREATE_CONVERSATION,
   ROUTE_IMPORT_CONVERSATION,
+  ROUTE_IMPORT_CONVERSATIONS_BATCH,
   ROUTE_SANDBOX_EVENTS,
   ROUTE_SANDBOX_CHECKPOINT,
   ROUTE_SANDBOX_RECOVER,
@@ -194,10 +208,26 @@ const ImportConversationEnvelopeRequest = Schema.Struct({
   title: Schema.optional(Schema.String),
   projectId: Schema.optional(Schema.String),
   teamId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
+  tags: Schema.optional(Schema.Array(Schema.String)),
   workspace: Schema.optional(Schema.String),
   model: Schema.optional(Schema.String),
   redact: Schema.optional(Schema.Boolean),
-  archiveTrace: Schema.optional(Schema.Boolean)
+  archiveTrace: Schema.optional(Schema.Boolean),
+  dryRun: Schema.optional(Schema.Boolean)
+})
+
+const ImportConversationsBatchEnvelopeRequest = Schema.Struct({
+  items: Schema.Array(ImportConversationEnvelopeRequest),
+  teamId: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
+  tags: Schema.optional(Schema.Array(Schema.String)),
+  redact: Schema.optional(Schema.Boolean),
+  archiveTrace: Schema.optional(Schema.Boolean),
+  dryRun: Schema.optional(Schema.Boolean)
 })
 
 const SandboxRecoverRequest = Schema.Struct({
@@ -234,8 +264,14 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
             const limitRaw = Number(url.searchParams.get("limit") ?? "100")
             const limit =
               Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 500) : 100
-            const teamId = (url.searchParams.get("teamId") ?? "").trim() || undefined
-            const projectId = (url.searchParams.get("projectId") ?? "").trim() || undefined
+            const teamId =
+              (url.searchParams.get("teamId") ?? "").trim() ||
+              principal.defaultTeamId ||
+              undefined
+            const projectId =
+              (url.searchParams.get("projectId") ?? "").trim() ||
+              (url.searchParams.has("teamId") ? undefined : principal.defaultProjectId) ||
+              undefined
             if (teamId !== undefined && store.mode === "memory") {
               const team = yield* teamProjectStore.getTeam(principal.accountId, teamId)
               if (team === null) {
@@ -273,7 +309,21 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
             const payload = yield* decodeJsonBody(CreateConversationRequest, req).pipe(
               Effect.orElseSucceed(() => ({}) as CreateConversationRequest)
             )
-            const conversation = yield* store.createConversation(principal.accountId, payload)
+            const mergedPayload: CreateConversationRequest = {
+              ...payload,
+              ...(payload.teamId === undefined &&
+              payload.projectId === undefined &&
+              principal.defaultTeamId !== undefined
+                ? { teamId: principal.defaultTeamId }
+                : {}),
+              ...(payload.projectId === undefined && principal.defaultProjectId !== undefined
+                ? { projectId: principal.defaultProjectId }
+                : {}),
+              ...(payload.access === undefined && principal.defaultAccess !== undefined
+                ? { access: principal.defaultAccess }
+                : {})
+            }
+            const conversation = yield* store.createConversation(principal.accountId, mergedPayload)
             return yield* jsonResponse({ schema: CC_CONV_DETAIL_SCHEMA, conversation }, 201)
           }).pipe(Effect.catch(mapAnyError))
       ),
@@ -298,6 +348,21 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
             let title = url.searchParams.get("title")?.trim() || undefined
             let projectId = url.searchParams.get("projectId")?.trim() || undefined
             let teamId = url.searchParams.get("teamId")?.trim() || undefined
+            const rawAccessParam = url.searchParams.get("access")?.trim()
+            let access: ConversationAccess | undefined =
+              rawAccessParam === "private" || rawAccessParam === "people" || rawAccessParam === "team"
+                ? rawAccessParam
+                : undefined
+            const rawMembersParam = url.searchParams.get("memberAccountIds")?.trim()
+            let memberAccountIds: ReadonlyArray<string> | undefined =
+              rawMembersParam && rawMembersParam.length > 0
+                ? rawMembersParam.split(",").map((s) => s.trim()).filter((s) => s.length > 0)
+                : undefined
+            const rawTagsParam = url.searchParams.get("tags")?.trim()
+            let tags: ReadonlyArray<string> | undefined =
+              rawTagsParam && rawTagsParam.length > 0
+                ? rawTagsParam.split(",").map((s) => s.trim()).filter((s) => s.length > 0)
+                : undefined
             let workspace = url.searchParams.get("workspace")?.trim() || undefined
             let model = url.searchParams.get("model")?.trim() || undefined
             let redact =
@@ -308,6 +373,8 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
               url.searchParams.get("archiveTrace") === "false" || url.searchParams.get("archiveTrace") === "0"
                 ? false
                 : undefined
+            let dryRun =
+              url.searchParams.get("dryRun") === "true" || url.searchParams.get("dryRun") === "1"
 
             if (ct.includes("application/json")) {
               const parsed = yield* Effect.try({
@@ -332,15 +399,51 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
                 if (env.title !== undefined) title = env.title
                 if (env.projectId !== undefined) projectId = env.projectId
                 if (env.teamId !== undefined) teamId = env.teamId
+                if (env.access !== undefined) access = env.access
+                if (env.memberAccountIds !== undefined) memberAccountIds = env.memberAccountIds
+                if (env.tags !== undefined) tags = env.tags
                 if (env.workspace !== undefined) workspace = env.workspace
                 if (env.model !== undefined) model = env.model
                 if (env.redact !== undefined) redact = env.redact
                 if (env.archiveTrace !== undefined) archiveTrace = env.archiveTrace
+                if (env.dryRun !== undefined) dryRun = env.dryRun
               }
             }
 
+            if (teamId === undefined && projectId === undefined && principal.defaultTeamId !== undefined) {
+              teamId = principal.defaultTeamId
+            }
+            if (projectId === undefined && principal.defaultProjectId !== undefined) {
+              projectId = principal.defaultProjectId
+            }
+            if (access === undefined && principal.defaultAccess !== undefined) {
+              access = principal.defaultAccess
+            }
+
+            if (dryRun) {
+              const preview = yield* previewConversationImportOnServer({
+                content,
+                ...(format !== undefined ? { format } : {}),
+                ...(redact !== undefined ? { redact } : {})
+              })
+              return yield* jsonResponse(
+                {
+                  ok: true,
+                  dryRun: true,
+                  preview,
+                  effectiveScope: {
+                    ...(teamId !== undefined ? { teamId } : {}),
+                    ...(projectId !== undefined ? { projectId } : {}),
+                    ...(access !== undefined ? { access } : {})
+                  }
+                },
+                200,
+                { "cache-control": "no-store" }
+              )
+            }
+
             const result = yield* importConversationFromRaw(
-              { store, traceStore },
+              { store, traceStore, teamProjectStore },
               principal.accountId,
               {
                 content,
@@ -349,6 +452,9 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
                 ...(title !== undefined ? { title } : {}),
                 ...(projectId !== undefined ? { projectId } : {}),
                 ...(teamId !== undefined ? { teamId } : {}),
+                ...(access !== undefined ? { access } : {}),
+                ...(memberAccountIds !== undefined ? { memberAccountIds } : {}),
+                ...(tags !== undefined ? { tags } : {}),
                 ...(workspace !== undefined ? { workspace } : {}),
                 ...(model !== undefined ? { model } : {}),
                 ...(redact !== undefined ? { redact } : {}),
@@ -358,6 +464,60 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
             return yield* jsonResponse(
               { ok: true, schema: CC_CONV_DETAIL_SCHEMA, ...result },
               201,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_IMPORT_CONVERSATIONS_BATCH,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const body = yield* decodeJsonBody(ImportConversationsBatchEnvelopeRequest, req)
+            const effectiveTeamId =
+              body.teamId?.trim() ||
+              (body.projectId ? undefined : principal.defaultTeamId) ||
+              undefined
+            const effectiveProjectId =
+              body.projectId?.trim() || principal.defaultProjectId || undefined
+            const effectiveAccess = body.access ?? principal.defaultAccess
+
+            const batchItems = body.items.map((item) => {
+              const itemProjectId = item.projectId?.trim() || effectiveProjectId
+              const itemTeamId =
+                item.teamId?.trim() || (itemProjectId ? undefined : effectiveTeamId)
+              const itemAccess = item.access ?? effectiveAccess
+              const itemMembers = item.memberAccountIds ?? body.memberAccountIds
+              const itemTags = item.tags ?? body.tags
+              const itemRedact = item.redact ?? body.redact
+              const itemArchive = item.archiveTrace ?? body.archiveTrace
+              return {
+                content: item.content,
+                ...(item.format !== undefined ? { format: item.format } : {}),
+                ...(item.source !== undefined ? { source: item.source } : {}),
+                ...(item.title !== undefined ? { title: item.title } : {}),
+                ...(itemProjectId !== undefined ? { projectId: itemProjectId } : {}),
+                ...(itemTeamId !== undefined ? { teamId: itemTeamId } : {}),
+                ...(itemAccess !== undefined ? { access: itemAccess } : {}),
+                ...(itemMembers !== undefined ? { memberAccountIds: itemMembers } : {}),
+                ...(itemTags !== undefined ? { tags: itemTags } : {}),
+                ...(item.workspace !== undefined ? { workspace: item.workspace } : {}),
+                ...(item.model !== undefined ? { model: item.model } : {}),
+                ...(itemRedact !== undefined ? { redact: itemRedact } : {}),
+                ...(itemArchive !== undefined ? { archiveTrace: itemArchive } : {})
+              }
+            })
+
+            const batchRes = yield* importConversationsBatch(
+              { store, traceStore, teamProjectStore },
+              principal.accountId,
+              batchItems,
+              { ...(body.dryRun !== undefined ? { dryRun: body.dryRun } : {}) }
+            )
+            return yield* jsonResponse(
+              { ok: true, ...batchRes },
+              body.dryRun ? 200 : 201,
               { "cache-control": "no-store" }
             )
           }).pipe(Effect.catch(mapAnyError))

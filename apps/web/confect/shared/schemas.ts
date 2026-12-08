@@ -126,6 +126,23 @@ export const EncryptionTierSchema = Schema.Literals([
 ]);
 export type EncryptionTier = typeof EncryptionTierSchema.Type;
 
+export const ConversationAccessSchema = Schema.Literals([
+  "private",
+  "people",
+  "team",
+]);
+export type ConversationAccess = typeof ConversationAccessSchema.Type;
+
+export const AgentDeviceAuthStatusSchema = Schema.Literals([
+  "pending",
+  "approved",
+  "denied",
+  "consumed",
+  "expired",
+  "revoked",
+]);
+export type AgentDeviceAuthStatus = typeof AgentDeviceAuthStatusSchema.Type;
+
 export const E2eeDeviceStatusSchema = Schema.Literals([
   "pending",
   "active",

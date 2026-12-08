@@ -64,6 +64,12 @@ import {
   TARGET_HANDOFF_STOP_REASON
 } from "./context-handoff.ts"
 import {
+  ConversationAccessSchema,
+  type ConversationAccess
+} from "./conversation-access.ts"
+
+export { ConversationAccessSchema, type ConversationAccess }
+import {
   decodeAttachmentsToolArgs,
   type ChatMessage,
   type InferenceStats,
@@ -193,6 +199,8 @@ export const ConversationSummary = Schema.Struct({
   account: Schema.String,
   teamId: Schema.optional(Schema.String),
   projectId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
   isShared: Schema.optional(Schema.Boolean),
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.String),
@@ -250,6 +258,8 @@ export const CreateConversationRequest = Schema.Struct({
   id: Schema.optional(Schema.String),
   teamId: Schema.optional(Schema.String),
   projectId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
   isShared: Schema.optional(Schema.Boolean),
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.String),
@@ -285,6 +295,8 @@ export const UpdateConversationMetaRequest = Schema.Struct({
   parentSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   teamId: Schema.optional(Schema.NullOr(Schema.String)),
   projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
   isShared: Schema.optional(Schema.Boolean),
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -339,6 +351,10 @@ export const CloudSyncRequest = Schema.Struct({
   stopReason: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
   teamId: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
+  suppressNotifications: Schema.optional(Schema.Boolean),
   encryptionTier: Schema.optional(EncryptionTierWireSchema),
   keyEpoch: Schema.optional(Schema.Number),
   ciphertextEnvelope: Schema.optional(Schema.String),

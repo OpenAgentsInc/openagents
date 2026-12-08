@@ -8,11 +8,23 @@ import {
   type CloudSyncEventInput,
   type CloudSyncReply,
   type CloudSyncRequest,
+  type ConversationAccess,
   type ConversationSummary,
   type CreateConversationRequest,
   type EncryptionTierWire,
   type UpdateConversationMetaRequest
 } from "@openagentsinc/shared/cloud-wire.ts"
+import {
+  canListConversationInScope,
+  conversationPermission,
+  normalizeConversationMembers,
+  type ConversationTeamRole
+} from "@openagentsinc/shared/conversation-access.ts"
+import {
+  buildSearchSnippet,
+  matchesParsedSearchQuery,
+  parseSearchQuery
+} from "@openagentsinc/shared/thread-hygiene.ts"
 import {
   compactThreadSnapshotBodies,
   hydrateSnapshotItemOnDemand,
@@ -430,6 +442,8 @@ export interface SessionEventStoreApi {
       readonly sourceDevice?: string | undefined
       readonly teamId?: string | undefined
       readonly projectId?: string | undefined
+      readonly access?: ConversationAccess | undefined
+      readonly memberAccountIds?: ReadonlyArray<string> | undefined
       readonly isShared?: boolean | undefined
       readonly executionTarget?: "cloud" | "desktop" | undefined
       readonly desktopHostId?: string | undefined
@@ -472,6 +486,18 @@ export interface SessionEventStoreApi {
     account: string,
     input: AppendEventInput
   ) => Effect.Effect<CloudChatEvent, EventStoreError>
+  readonly appendEventsBatch?: (
+    account: string,
+    conversationId: string,
+    inputs: ReadonlyArray<Omit<AppendEventInput, "conversation">>,
+    opts?: {
+      readonly workspace?: string | undefined
+      readonly sourceDevice?: string | undefined
+    } | undefined
+  ) => Effect.Effect<
+    { readonly appendedCount: number; readonly lastEventId: number },
+    EventStoreError
+  >
   readonly listEvents: (
     account: string,
     conversationId: string,
@@ -589,6 +615,8 @@ export interface SessionEventStoreApi {
     opts?: {
       readonly includeArchived?: boolean | undefined
       readonly limit?: number | undefined
+      readonly teamId?: string | undefined
+      readonly projectId?: string | undefined
     } | undefined
   ) => Effect.Effect<ReadonlyArray<ConversationSearchHit>, EventStoreError>
   readonly getConversationSnapshot?: (
@@ -601,3 +629,181 @@ export interface SessionEventStoreApi {
     conversationId: string
   ) => Effect.Effect<RawStoredSessionInspection>
 }
+
+export interface MemoryAccessResolvers {
+  readonly resolveTeamRole?:
+    | ((accountId: string, teamId: string) => ConversationTeamRole | null)
+    | undefined
+  readonly resolveProjectScope?:
+    | ((
+        accountId: string,
+        projectId: string
+      ) => { readonly authorized: boolean; readonly teamId?: string | undefined })
+    | undefined
+}
+
+export const checkMemoryConvAccess = (
+  conv: ConversationSummary,
+  callerAccountId: string,
+  requireWrite: boolean,
+  resolvers?: MemoryAccessResolvers | undefined
+): boolean => {
+  const cleanTeam = (conv.teamId ?? "").trim()
+  const role: ConversationTeamRole | null =
+    cleanTeam.length === 0
+      ? null
+      : resolvers?.resolveTeamRole
+        ? resolvers.resolveTeamRole(callerAccountId, cleanTeam)
+        : "member"
+  const perm = conversationPermission(
+    {
+      accountId: conv.account,
+      teamId: cleanTeam,
+      access: conv.access,
+      memberAccountIds: conv.memberAccountIds,
+      isShared: conv.isShared
+    },
+    callerAccountId,
+    role
+  )
+  return requireWrite ? perm.canWrite : perm.canRead
+}
+
+export const canListMemoryConv = (
+  conv: ConversationSummary,
+  callerAccountId: string,
+  resolvers?: MemoryAccessResolvers | undefined
+): boolean => {
+  const cleanTeam = (conv.teamId ?? "").trim()
+  const role: ConversationTeamRole | null =
+    cleanTeam.length === 0
+      ? null
+      : resolvers?.resolveTeamRole
+        ? resolvers.resolveTeamRole(callerAccountId, cleanTeam)
+        : "member"
+  return canListConversationInScope(
+    {
+      accountId: conv.account,
+      teamId: cleanTeam,
+      access: conv.access,
+      memberAccountIds: conv.memberAccountIds,
+      isShared: conv.isShared
+    },
+    callerAccountId,
+    role
+  )
+}
+
+export const normalizeMemoryConvAcl = (params: {
+  readonly teamId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
+  readonly ownerAccountId: string
+}): {
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
+} => {
+  const cleanTeam = (params.teamId ?? "").trim()
+  if (cleanTeam.length === 0) {
+    return params.access !== undefined ? { access: "private" } : {}
+  }
+  const access: ConversationAccess = params.access ?? "team"
+  return {
+    access,
+    memberAccountIds: normalizeConversationMembers(
+      access,
+      params.memberAccountIds,
+      params.ownerAccountId
+    )
+  }
+}
+
+export const scoreConversationSearchCandidates = (params: {
+  readonly query: string
+  readonly limit: number
+  readonly penalizeArchived?: boolean | undefined
+  readonly candidates: ReadonlyArray<ConversationSummary>
+  readonly loadEvents: (
+    conv: ConversationSummary
+  ) => Effect.Effect<ReadonlyArray<CloudChatEvent>, EventStoreError>
+}): Effect.Effect<ReadonlyArray<ConversationSearchHit>, EventStoreError> =>
+  Effect.gen(function*() {
+    const parsed = parseSearchQuery(params.query)
+    const hits: Array<ConversationSearchHit> = []
+    for (const conv of params.candidates) {
+      const titleHay = `${conv.title} ${conv.workspace} ${conv.branchName ?? ""}`.trim()
+      const titleMatches = !parsed.isEmpty && matchesParsedSearchQuery(titleHay, parsed)
+      let matchedMessageText = ""
+      let matchedTurnId: string | undefined = undefined
+      if (!parsed.isEmpty) {
+        const evs = yield* params.loadEvents(conv)
+        const byTurn = new Map<string, Array<string>>()
+        for (const ev of evs) {
+          if (
+            ev.kind === "user_message" ||
+            ev.kind === "text_delta" ||
+            ev.kind === "completed" ||
+            ev.kind === "failed"
+          ) {
+            if (!ev.text) continue
+            const arr = byTurn.get(ev.turn) ?? []
+            arr.push(ev.text)
+            byTurn.set(ev.turn, arr)
+          }
+        }
+        for (const [turnId, chunks] of byTurn.entries()) {
+          const joined = chunks.join("")
+          if (matchesParsedSearchQuery(joined, parsed)) {
+            matchedMessageText = joined
+            matchedTurnId = turnId
+            break
+          }
+        }
+        if (!matchedMessageText) {
+          const fullBody = Array.from(byTurn.values())
+            .map((a) => a.join(""))
+            .join("\n")
+          if (matchesParsedSearchQuery(`${titleHay}\n${fullBody}`, parsed)) {
+            matchedMessageText = fullBody
+          }
+        }
+      }
+      if (parsed.isEmpty) {
+        hits.push({
+          conversation: conv,
+          matchSource: "title",
+          snippet: conv.workspace || conv.branchName || "",
+          matchTerm: "",
+          score: 10
+        })
+        continue
+      }
+      if (!titleMatches && matchedMessageText.length === 0) continue
+      const snippetInfo =
+        matchedMessageText.length > 0
+          ? buildSearchSnippet(matchedMessageText, parsed, 140)
+          : buildSearchSnippet(titleHay, parsed, 140)
+      const matchSource: "title" | "message" | "both" =
+        titleMatches && matchedMessageText.length > 0
+          ? "both"
+          : titleMatches
+            ? "title"
+            : "message"
+      const score =
+        (matchSource === "both" ? 120 : matchSource === "title" ? 90 : 60) +
+        (conv.pinned ? 15 : 0) -
+        (params.penalizeArchived && conv.archived ? 20 : 0)
+      hits.push({
+        conversation: conv,
+        matchSource,
+        snippet: snippetInfo.snippet,
+        matchTerm: snippetInfo.matchTerm,
+        ...(matchedTurnId !== undefined ? { matchedTurnId } : {}),
+        score
+      })
+    }
+    hits.sort((a, b) =>
+      b.score !== a.score ? b.score - a.score : b.conversation.updatedAtMs - a.conversation.updatedAtMs
+    )
+    return hits.slice(0, params.limit)
+  })

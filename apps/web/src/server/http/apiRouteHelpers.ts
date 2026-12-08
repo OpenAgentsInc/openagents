@@ -54,6 +54,7 @@ import { SourceControlRegistry } from "../sourceControl/index.ts"
 import { SyncTokenError, SyncTokenService } from "../SyncTokenService.ts"
 import { TeamEmailService } from "../TeamEmailService.ts"
 import { TeamProjectStore, TeamProjectStoreError } from "../TeamProjectStore.ts"
+import { AgentDeviceAuthError } from "../AgentDeviceAuthService.ts"
 import { ConversationImportError } from "../ConversationImportService.ts"
 import { TraceArchiveStore, TraceArchiveStoreError } from "../TraceArchiveStore.ts"
 import { WorkOSError, type WorkOSOAuthProvider, WorkOSService } from "../WorkOSContract.ts"
@@ -325,6 +326,11 @@ export const mapAnyError = (err: unknown) => {
           Effect.andThen(jsonError(err.status, err.message))
         )
       : jsonError(err.status, err.message)
+  }
+  if (err instanceof AgentDeviceAuthError) {
+    return jsonResponse({ error: err.message, code: err.code }, err.status, {
+      "cache-control": "no-store"
+    })
   }
   if (err instanceof ConversationImportError) {
     const body = {
@@ -855,7 +861,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
         : AuthRateLimitStore.makeMemory()
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
-      auth.resolveHeaders(req.headers, req.method).pipe(
+      auth.resolveHeaders(req.headers, req.method, req.originalUrl || req.url).pipe(
         Effect.flatMap((principal) => {
           const sid = resolvePrincipalSessionId(principal)
           if (principal.authMethod !== "dev_local" && syncTokens.isSessionRevoked(sid)) {

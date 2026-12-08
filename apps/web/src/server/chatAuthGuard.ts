@@ -45,6 +45,8 @@ const decodeSegmentSafe = (raw: string): string => {
 export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname === "/claim" ||
   pathname.startsWith("/claim/") ||
+  pathname === "/activate" ||
+  pathname.startsWith("/activate/") ||
   pathname === "/chat" ||
   pathname.startsWith("/chat/") ||
   pathname === "/c" ||

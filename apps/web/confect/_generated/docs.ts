@@ -4,6 +4,7 @@ import type schemaDefinition from "./schema";
 export type AccountBalancesDoc = Document.Document<typeof schemaDefinition, "accountBalances">;
 export type AccountKeyEpochsDoc = Document.Document<typeof schemaDefinition, "accountKeyEpochs">;
 export type AccountsDoc = Document.Document<typeof schemaDefinition, "accounts">;
+export type AgentDeviceCodesDoc = Document.Document<typeof schemaDefinition, "agentDeviceCodes">;
 export type AgentRuntimesDoc = Document.Document<typeof schemaDefinition, "agentRuntimes">;
 export type AgentVersionsDoc = Document.Document<typeof schemaDefinition, "agentVersions">;
 export type AgentsDoc = Document.Document<typeof schemaDefinition, "agents">;
@@ -103,6 +104,7 @@ export interface Docs {
   accountBalances: AccountBalancesDoc;
   accountKeyEpochs: AccountKeyEpochsDoc;
   accounts: AccountsDoc;
+  agentDeviceCodes: AgentDeviceCodesDoc;
   agentRuntimes: AgentRuntimesDoc;
   agentVersions: AgentVersionsDoc;
   agents: AgentsDoc;

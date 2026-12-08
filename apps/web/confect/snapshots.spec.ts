@@ -18,6 +18,7 @@ import {
   CloudEventKind,
   CloudUsageSchema,
   ComputeKind,
+  ConversationAccessSchema,
   DesktopExecOpKindSchema,
   DesktopHostControlActionSchema,
   DesktopHostDrainStateSchema,
@@ -166,6 +167,45 @@ export const InternalDesktopEnqueueOutcomeSchema = Schema.Struct({
   exec: Schema.NullOr(desktopExecsTable.Doc),
 });
 
+export const ResolveConversationTenantResultSchema = Schema.Struct({
+  authorized: Schema.Boolean,
+  effectiveTeamId: Schema.NullOr(Schema.String),
+  reason: Schema.optional(Schema.String),
+});
+
+export const BatchImportEventItemSchema = Schema.Struct({
+  turnId: Schema.String,
+  kind: CloudEventKind,
+  text: Schema.optional(Schema.String),
+  toolId: Schema.optional(Schema.String),
+  toolName: Schema.optional(Schema.String),
+  toolArgs: Schema.optional(Schema.String),
+  diff: Schema.optional(Schema.String),
+  failed: Schema.optional(Schema.Boolean),
+  approvalStatus: Schema.optional(ApprovalStatusKind),
+  ticket: Schema.optional(Schema.Number),
+  question: Schema.optional(Schema.Boolean),
+  options: Schema.optional(Schema.Array(Schema.String)),
+  compute: Schema.optional(ComputeKind),
+  model: Schema.optional(Schema.String),
+  costMsat: Schema.optional(Schema.Number),
+  sourceDevice: Schema.optional(Schema.String),
+  workspace: Schema.optional(Schema.String),
+  usage: Schema.optional(Schema.NullOr(CloudUsageSchema)),
+  stopReason: Schema.optional(Schema.String),
+  encryptionTier: Schema.optional(EncryptionTierSchema),
+  keyEpoch: Schema.optional(Schema.Number),
+  ciphertextEnvelope: Schema.optional(Schema.String),
+  deviceId: Schema.optional(Schema.String),
+  deviceOpSeq: Schema.optional(Schema.Number),
+  createdMs: Schema.optional(Schema.Number),
+});
+
+export const BatchImportEventsResultSchema = Schema.Struct({
+  appendedCount: Schema.Number,
+  lastEventSeq: Schema.Number,
+});
+
 export default GroupSpec.make()
   // ---- Public reactive query for browser / mobile / desktop clients ----
   .addFunction(
@@ -196,6 +236,8 @@ export default GroupSpec.make()
         sourceDevice: Schema.optional(Schema.String),
         teamId: Schema.optional(Schema.String),
         projectId: Schema.optional(Schema.String),
+        access: Schema.optional(ConversationAccessSchema),
+        memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
         isShared: Schema.optional(Schema.Boolean),
         forkedFromConversationId: Schema.optional(Schema.String),
         forkedAtTurnId: Schema.optional(Schema.String),
@@ -247,6 +289,8 @@ export default GroupSpec.make()
         parentSessionId: Schema.optional(Schema.NullOr(Schema.String)),
         teamId: Schema.optional(Schema.NullOr(Schema.String)),
         projectId: Schema.optional(Schema.NullOr(Schema.String)),
+        access: Schema.optional(ConversationAccessSchema),
+        memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
         isShared: Schema.optional(Schema.Boolean),
         executionTarget: Schema.optional(ThreadExecutionTargetSchema),
         desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -836,5 +880,30 @@ export default GroupSpec.make()
         createdMs: Schema.optional(Schema.Number),
       }),
       returns: () => Schema.Null,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "resolveConversationTenantInternal",
+      args: () => ({
+        accountId: Schema.String,
+        teamId: Schema.optional(Schema.String),
+        projectId: Schema.optional(Schema.String),
+        requireWrite: Schema.optional(Schema.Boolean),
+      }),
+      returns: () => ResolveConversationTenantResultSchema,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "importEventsBatchInternal",
+      args: () => ({
+        accountId: Schema.String,
+        conversationId: Schema.String,
+        events: Schema.Array(BatchImportEventItemSchema),
+        workspace: Schema.optional(Schema.String),
+        sourceDevice: Schema.optional(Schema.String),
+      }),
+      returns: () => BatchImportEventsResultSchema,
     }),
   );

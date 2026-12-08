@@ -24,6 +24,12 @@ export const AppRoute = Route.union({
     }
   }),
   Claim: Route.make("/claim"),
+  Activate: Route.make("/activate", {
+    search: {
+      code: Schema.optional(Schema.String),
+      team: Schema.optional(Schema.String)
+    }
+  }),
   ChatIndex: Route.make("/chat"),
   Conversation: Route.make("/chat/:id", { params: { id: Schema.String } }),
   LegacyConversation: Route.make("/c/:id", { params: { id: Schema.String } }),

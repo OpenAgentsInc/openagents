@@ -1,9 +1,10 @@
 // Firm reason: 1 (Focused VaultCryptoV2 / Cloud KMS / Team CMEK envelope encryption helpers for SessionEventStore & ProjectWorkspaceStore).
 import { Effect } from "effect"
-import type {
-  CloudSyncEventInput,
-  CloudSyncRequest,
-  EncryptionTierWire
+import {
+  isComputeValid,
+  type CloudSyncEventInput,
+  type CloudSyncRequest,
+  type EncryptionTierWire
 } from "@openagentsinc/shared/cloud-wire.ts"
 import type {
   DurableTurnRequest,
@@ -17,9 +18,13 @@ import {
   type VaultCryptoError,
   type VaultTenantScope
 } from "./crypto/VaultCryptoV2.ts"
-import { EventStoreError } from "./sessionEventCompaction.ts"
+import {
+  EventStoreError,
+  type AppendEventInput,
+  type MemoryAccessResolvers
+} from "./sessionEventCompaction.ts"
 
-export interface SessionEventStoreOptions {
+export interface SessionEventStoreOptions extends MemoryAccessResolvers {
   readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
   readonly encryptAtRest?: boolean | undefined
 }
@@ -976,3 +981,82 @@ export const mapHydratedProjectThreadDoc = <
   createdAtMs: doc.createdMs,
   updatedAtMs: doc.updatedMs
 })
+
+export const prepareEncryptedBatchEvents = (
+  options: SessionEventStoreOptions | undefined,
+  ctx: SessionTenantContext,
+  conversationId: string,
+  slice: ReadonlyArray<Omit<AppendEventInput, "conversation">>
+) =>
+  Effect.forEach(
+    slice,
+    (item) =>
+      Effect.gen(function*() {
+        const compute = item.compute ?? "cloud"
+        const costMsat = item.costMsat ?? 0
+        if (!isComputeValid(compute, costMsat)) {
+          return yield* Effect.fail(
+            new EventStoreError(
+              `Invalid compute/cost provenance: compute=${compute}, costMsat=${costMsat}`,
+              400
+            )
+          )
+        }
+        const itemCtx: SessionTenantContext = {
+          ...ctx,
+          encryptionTier: item.event.encryptionTier ?? ctx.encryptionTier,
+          ciphertextEnvelope: item.event.ciphertextEnvelope ?? ctx.ciphertextEnvelope
+        }
+        const encEv = yield* encryptTurnEventStrings(
+          options,
+          itemCtx,
+          conversationId,
+          item.turn,
+          {
+            text: item.event.text,
+            toolArgs: item.event.toolArgs,
+            diff: item.event.diff
+          }
+        )
+        return {
+          turnId: item.turn,
+          kind: item.event.kind,
+          ...(encEv.text !== undefined ? { text: encEv.text } : {}),
+          ...(item.event.toolId !== undefined ? { toolId: item.event.toolId } : {}),
+          ...(item.event.toolName !== undefined ? { toolName: item.event.toolName } : {}),
+          ...(encEv.toolArgs !== undefined ? { toolArgs: encEv.toolArgs } : {}),
+          ...(encEv.diff !== undefined ? { diff: encEv.diff } : {}),
+          ...(item.event.failed !== undefined ? { failed: item.event.failed } : {}),
+          ...(item.event.approvalStatus !== undefined
+            ? { approvalStatus: item.event.approvalStatus }
+            : {}),
+          ...(item.event.ticket !== undefined ? { ticket: item.event.ticket } : {}),
+          ...(item.event.question !== undefined ? { question: item.event.question } : {}),
+          ...(item.event.options !== undefined ? { options: [...item.event.options] } : {}),
+          compute: compute as "cloud" | "local" | "sandbox",
+          ...(item.model !== undefined ? { model: item.model } : {}),
+          costMsat,
+          ...(item.sourceDevice !== undefined ? { sourceDevice: item.sourceDevice } : {}),
+          ...(item.workspace !== undefined ? { workspace: item.workspace } : {}),
+          ...(item.event.usage !== undefined ? { usage: item.event.usage } : {}),
+          ...(item.event.stopReason !== undefined
+            ? { stopReason: item.event.stopReason }
+            : {}),
+          ...(item.event.encryptionTier !== undefined
+            ? { encryptionTier: item.event.encryptionTier }
+            : {}),
+          ...(item.event.keyEpoch !== undefined ? { keyEpoch: item.event.keyEpoch } : {}),
+          ...(item.event.ciphertextEnvelope !== undefined
+            ? { ciphertextEnvelope: item.event.ciphertextEnvelope }
+            : {}),
+          ...(item.event.deviceId !== undefined ? { deviceId: item.event.deviceId } : {}),
+          ...(item.event.deviceOpSeq !== undefined
+            ? { deviceOpSeq: item.event.deviceOpSeq }
+            : {}),
+          ...(item.event.createdAtMs !== undefined
+            ? { createdMs: item.event.createdAtMs }
+            : {})
+        }
+      }),
+    { concurrency: 16 }
+  )

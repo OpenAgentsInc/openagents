@@ -17,6 +17,7 @@ import {
   buildAgentPlaybookMd,
   buildAgentsMd
 } from "./AgentOnboardingDocs.ts"
+import { buildImportMd } from "./agentImportSkillDoc.ts"
 import {
   API_VERSION,
   buildA2aAgentCard,
@@ -490,6 +491,9 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
     }))
     yield* registerTextRoute("/auth.md", "text/markdown; charset=utf-8", buildAuthMd, (o) => ({
       link: `<${o}/auth.md>; rel="canonical"`
+    }))
+    yield* registerTextRoute("/import.md", "text/markdown; charset=utf-8", buildImportMd, (o) => ({
+      link: `<${o}/import.md>; rel="canonical", <${o}/auth.md>; rel="related"; type="text/markdown"`
     }))
 
     // 2. ARD, AI Catalog, RFC 9727 API Catalog, OpenAPI 3.1, MCP Server Cards & Registry

@@ -1,10 +1,4 @@
 // The Teams map (docs/design/DESIGN-SYSTEM.md §5.4, roadmap 3.4 and 6.3).
-//
-// One view for the web page (`TeamsPage`) and the app pane
-// (`renderAppTeamsPane`): Personal at the centre, teams as ring nodes, the
-// people of the open team as dots. Every action is in a node's inspector: one
-// state button, the rest behind `···`. Creating a team and inviting someone
-// open from `+` as sheets.
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -52,6 +46,7 @@ import {
   statusAlert
 } from "../components/graphPage.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
+import { TeamChatImportHost } from "../components/TeamChatImportHost.ts"
 import { TeamSlackAgentHost } from "../components/TeamSlackAgentHost.ts"
 import {
   AcceptTeamInvitationCommand,
@@ -722,7 +717,7 @@ export const TeamsPageProps = Schema.Struct({
 })
 export type TeamsPageProps = typeof TeamsPageProps.Type
 
-const TeamsPagePanel = Schema.Literals(["none", "slack", "connectors"])
+const TeamsPagePanel = Schema.Literals(["none", "slack", "connectors", "import"])
 
 export const TeamsPageModel = Schema.Struct({
   map: TeamsMapState,
@@ -843,9 +838,8 @@ const teamsLocationQuerySubscription = Subscription.make(
       const params = new URLSearchParams(search)
       const rawTab = (params.get("tab") ?? "").trim()
       const teamId = (params.get("team") ?? "").trim()
-      // `?tab=slack` and `?tab=connectors` open that panel. Invitations are on the map.
       const panel: typeof TeamsPagePanel.Type =
-        rawTab === "slack" ? "slack" : rawTab === "connectors" ? "connectors" : "none"
+        rawTab === "slack" ? "slack" : rawTab === "connectors" ? "connectors" : rawTab === "import" ? "import" : "none"
       const returnPath = `/teams${search}`
       Queue.offerUnsafe(
         queue,
@@ -1311,6 +1305,12 @@ export const TeamsPage = Html.component({
             : undefined,
           more: [
             {
+              value: "import",
+              label: "Import Chats",
+              testId: `team-import-${team.id}`,
+              onPick: TeamsPageMessage.OpenedPanel({ panel: "import", teamId: team.id })
+            },
+            {
               value: "slack",
               label: "Slack",
               testId: `team-slack-${team.id}`,
@@ -1446,11 +1446,29 @@ export const TeamsPage = Html.component({
           key: "team-panel",
           open: model.panel !== "none" && openTeam !== null,
           onClose: TeamsPageMessage.ClosedPanel(),
-          title: model.panel === "slack" ? "Slack" : "Connectors",
+          title:
+            model.panel === "slack"
+              ? "Slack"
+              : model.panel === "import"
+                ? "Import Chats"
+                : "Connectors",
           size: "lg",
           testId: "team-panel",
           children: openTeam === null
             ? h.div
+            : model.panel === "import"
+            ? TeamChatImportHost(h, {
+              key: `team-chat-import-${openTeam.id}`,
+              props: {
+                teamId: openTeam.id,
+                teamName: openTeam.name,
+                members: (details?.members ?? []).map((m) => ({
+                  accountId: m.accountId,
+                  name: m.displayName || m.email || "Member",
+                  email: m.email
+                }))
+              }
+            })
             : model.panel === "slack"
             ? TeamSlackAgentHost(h, {
               key: `team-slack-agent-${openTeam.id}`,

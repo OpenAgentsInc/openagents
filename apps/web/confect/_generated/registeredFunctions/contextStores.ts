@@ -17,4 +17,5 @@ export default {
 ["listMemoryStoreVersionsInternal"]: RegisteredConvexFunction.register({ ...definitions["listMemoryStoreVersionsInternal"], handler: forward(definitions["listMemoryStoreVersionsInternal"].handler) }),
 ["upsertContextChunkInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertContextChunkInternal"], handler: forward(definitions["upsertContextChunkInternal"].handler) }),
 ["searchContextChunksInternal"]: RegisteredConvexFunction.register({ ...definitions["searchContextChunksInternal"], handler: forward(definitions["searchContextChunksInternal"].handler) }),
+["listContextChunksInternal"]: RegisteredConvexFunction.register({ ...definitions["listContextChunksInternal"], handler: forward(definitions["listContextChunksInternal"].handler) }),
 } as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../contextStores.spec")["default"]>;

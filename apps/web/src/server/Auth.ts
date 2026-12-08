@@ -5,6 +5,12 @@ import {
   verifyNostrEvent,
   type SignedNostrEvent
 } from "@openagentsinc/shared/nip-schnorr.ts"
+import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
+import {
+  MCP_TOKEN_PREFIX,
+  resolveMcpSigningSecret,
+  verifyMcpAccessToken
+} from "./crypto/McpTokenCodec.ts"
 
 export interface AuthPrincipal {
   readonly accountId: string
@@ -17,6 +23,10 @@ export interface AuthPrincipal {
   readonly organizationId?: string | undefined
   readonly npub?: string | undefined
   readonly nostrPubkey?: string | undefined
+  readonly oauthScopes?: ReadonlyArray<string> | undefined
+  readonly defaultTeamId?: string | undefined
+  readonly defaultProjectId?: string | undefined
+  readonly defaultAccess?: ConversationAccess | undefined
 }
 
 export const generateSessionId = (): string =>
@@ -694,7 +704,7 @@ export class Auth extends Context.Service<Auth, {
       sessionSecret: config.sessionSecret,
       readCookie: (headers, name) => extractCookie(headers["cookie"], name),
       resolveHeaders: (headers, method, requestUrl) =>
-        Effect.sync(() => {
+        Effect.gen(function*() {
           // 1. Signed HttpOnly session cookie
           const cookieToken = extractCookie(headers["cookie"], SESSION_COOKIE_NAME)
           if (cookieToken && config.sessionSecret.length > 0) {
@@ -706,6 +716,70 @@ export class Auth extends Context.Service<Auth, {
           const authHeader = headers["authorization"]
           if (authHeader && authHeader.startsWith("Bearer ")) {
             const rawToken = authHeader.slice(7).trim()
+            const mcpSecret = resolveMcpSigningSecret(config.sessionSecret)
+            if (mcpSecret.length > 0 && rawToken.startsWith(`${MCP_TOKEN_PREFIX}.`)) {
+              const fwdHost = headers["x-forwarded-host"]?.split(",")[0]?.trim()
+              const host = fwdHost || headers["host"]?.trim()
+              let expectedAud: ReadonlyArray<string> | undefined = undefined
+              if (host && host.length > 0) {
+                const fwdProto = headers["x-forwarded-proto"]?.split(",")[0]?.trim()
+                const isLocal =
+                  host.startsWith("127.0.0.1") ||
+                  host.startsWith("localhost") ||
+                  host.startsWith("[::1]")
+                const proto = fwdProto || (isLocal ? "http" : "https")
+                const origin = `${proto}://${host}`
+                expectedAud = [`${origin}/api/v1`, `${origin}/mcp`, `${origin}/mcp/gateway`]
+              } else if (requestUrl && /^https?:\/\//i.test(requestUrl)) {
+                try {
+                  const origin = new URL(requestUrl).origin
+                  expectedAud = [`${origin}/api/v1`, `${origin}/mcp`, `${origin}/mcp/gateway`]
+                } catch {
+                  expectedAud = undefined
+                }
+              }
+              const mcpVerified = verifyMcpAccessToken(rawToken, mcpSecret, expectedAud)
+              if (mcpVerified.status === "invalid") {
+                return yield* Effect.fail(new AuthError(mcpVerified.reason, 401))
+              }
+              if (mcpVerified.status === "ok") {
+                const upperMethod = method.trim().toUpperCase()
+                const isReadMethod =
+                  upperMethod === "GET" || upperMethod === "HEAD" || upperMethod === "OPTIONS"
+                const scopes = mcpVerified.payload.scopes
+                const hasScope = isReadMethod
+                  ? scopes.includes("mcp:read") || scopes.includes("mcp:write")
+                  : scopes.includes("mcp:write")
+                if (!hasScope) {
+                  return yield* Effect.fail(
+                    new AuthError(
+                      `Insufficient token scope for ${upperMethod} (requires ${isReadMethod ? "mcp:read" : "mcp:write"}).`,
+                      403
+                    )
+                  )
+                }
+                return {
+                  accountId: mcpVerified.payload.accountId,
+                  kind: mcpVerified.payload.kind,
+                  authMethod: "bearer" as const,
+                  label: mcpVerified.payload.label,
+                  sessionId: mcpVerified.payload.sessionId,
+                  ...(mcpVerified.payload.email !== undefined
+                    ? { email: mcpVerified.payload.email }
+                    : {}),
+                  oauthScopes: scopes,
+                  ...(mcpVerified.payload.defaultTeamId !== undefined
+                    ? { defaultTeamId: mcpVerified.payload.defaultTeamId }
+                    : {}),
+                  ...(mcpVerified.payload.defaultProjectId !== undefined
+                    ? { defaultProjectId: mcpVerified.payload.defaultProjectId }
+                    : {}),
+                  ...(mcpVerified.payload.defaultAccess !== undefined
+                    ? { defaultAccess: mcpVerified.payload.defaultAccess }
+                    : {})
+                }
+              }
+            }
             if (config.sessionSecret.length > 0) {
               const verified = verifySessionToken(rawToken, config.sessionSecret)
               if (verified !== null) {

@@ -17,8 +17,11 @@ import conversationsSpec, {
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
 import {
+  canListConversationInScope,
+  type ConversationTeamRole,
   findAccessibleConversationDoc,
   resolveEffectiveTeamId,
+  sanitizeConversationMembersForTeam,
 } from "./shared/conversationAccess";
 import {
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
@@ -65,6 +68,7 @@ const list = FunctionImpl.make(
         if (Option.isNone(membership)) {
           return [];
         }
+        const scanCap = Math.min(maxItems * 4, SIDEBAR_MAX_LIMIT);
         const rows = yield* reader
           .table("conversations")
           .index(
@@ -72,14 +76,29 @@ const list = FunctionImpl.make(
             (q) => q.eq("teamId", targetTeam).eq("archived", targetArchived),
             "desc",
           )
-          .take(maxItems)
+          .take(scanCap)
           .pipe(Effect.orDie);
 
-        return rows.filter(
-          (doc) =>
-            doc.deleting !== true &&
-            (targetProject.length === 0 || doc.projectId === targetProject),
-        );
+        const role = membership.value.role as ConversationTeamRole;
+        return rows
+          .filter(
+            (doc) =>
+              doc.deleting !== true &&
+              (targetProject.length === 0 || doc.projectId === targetProject) &&
+              canListConversationInScope(
+                {
+                  accountId: doc.accountId,
+                  teamId: targetTeam,
+                  access: doc.access,
+                  memberAccountIds: doc.memberAccountIds,
+                  isShared: doc.isShared,
+                  deleting: doc.deleting,
+                },
+                account.accountId,
+                role,
+              ),
+          )
+          .slice(0, maxItems);
       }
 
       if (targetProject.length > 0) {
@@ -94,14 +113,32 @@ const list = FunctionImpl.make(
             proj.value.teamId,
           );
           if (Option.isNone(membership)) return [];
+          const role = membership.value.role as ConversationTeamRole;
+          const scanCap = Math.min(maxItems * 4, SIDEBAR_MAX_LIMIT);
           const projRows = yield* reader
             .table("conversations")
             .index("by_project", (q) => q.eq("projectId", targetProject), "desc")
-            .take(maxItems)
+            .take(scanCap)
             .pipe(Effect.orDie);
-          return projRows.filter(
-            (doc) => doc.deleting !== true && doc.archived === targetArchived,
-          );
+          return projRows
+            .filter(
+              (doc) =>
+                doc.deleting !== true &&
+                doc.archived === targetArchived &&
+                canListConversationInScope(
+                  {
+                    accountId: doc.accountId,
+                    teamId: doc.teamId ?? proj.value.teamId,
+                    access: doc.access,
+                    memberAccountIds: doc.memberAccountIds,
+                    isShared: doc.isShared,
+                    deleting: doc.deleting,
+                  },
+                  account.accountId,
+                  role,
+                ),
+            )
+            .slice(0, maxItems);
         }
       }
 
@@ -138,12 +175,14 @@ const ensure = FunctionImpl.make(
   conversationsSpec,
   "ensure",
   ({
+    access,
     externalId,
     forkedAtTurnId,
     forkedFromConversationId,
     harness,
     isShared,
     isSideChat,
+    memberAccountIds,
     parentSessionId,
     projectId,
     providerAccountId,
@@ -178,6 +217,12 @@ const ensure = FunctionImpl.make(
         teamId,
         projectId,
       );
+      const sanitizedAcl = yield* sanitizeConversationMembersForTeam({
+        teamId: validTeamId,
+        access,
+        memberAccountIds,
+        ownerAccountId: account.accountId,
+      });
 
       const id = yield* writer
         .table("conversations")
@@ -187,6 +232,12 @@ const ensure = FunctionImpl.make(
           ...(validTeamId !== undefined ? { teamId: validTeamId } : {}),
           ...(projectId !== undefined && projectId.trim().length > 0
             ? { projectId: projectId.trim() }
+            : {}),
+          ...(sanitizedAcl.access !== undefined
+            ? { access: sanitizedAcl.access }
+            : {}),
+          ...(sanitizedAcl.memberAccountIds !== undefined
+            ? { memberAccountIds: sanitizedAcl.memberAccountIds }
             : {}),
           ...(isShared !== undefined ? { isShared } : {}),
           ...(providerAccountId !== undefined && providerAccountId.trim().length > 0
@@ -228,6 +279,7 @@ const updateMeta = FunctionImpl.make(
   conversationsSpec,
   "updateMeta",
   ({
+    access,
     archived,
     archivedAtMs,
     autoSettleOptOut,
@@ -236,6 +288,7 @@ const updateMeta = FunctionImpl.make(
     isShared,
     isSideChat,
     lastReadAtMs,
+    memberAccountIds,
     parentSessionId,
     pinned,
     projectId,
@@ -269,6 +322,16 @@ const updateMeta = FunctionImpl.make(
         teamId,
         projectId,
       );
+      const effectiveTeamForAcl = nextTeamId ?? existing.teamId;
+      const sanitizedAcl =
+        access !== undefined || memberAccountIds !== undefined
+          ? yield* sanitizeConversationMembersForTeam({
+              teamId: effectiveTeamForAcl,
+              access: access ?? existing.access,
+              memberAccountIds: memberAccountIds ?? existing.memberAccountIds,
+              ownerAccountId: existing.accountId,
+            })
+          : undefined;
 
       const now = Date.now();
       const computedArchivedAt =
@@ -311,6 +374,12 @@ const updateMeta = FunctionImpl.make(
             : {}),
           ...(nextTeamId !== undefined ? { teamId: nextTeamId } : {}),
           ...(projectId !== undefined ? { projectId } : {}),
+          ...(sanitizedAcl?.access !== undefined
+            ? { access: sanitizedAcl.access }
+            : {}),
+          ...(sanitizedAcl?.memberAccountIds !== undefined
+            ? { memberAccountIds: sanitizedAcl.memberAccountIds }
+            : {}),
           ...(isShared !== undefined ? { isShared } : {}),
           ...(workspace !== undefined ? { workspace } : {}),
           ...(sourceDevice !== undefined ? { sourceDevice } : {}),
@@ -447,6 +516,14 @@ const forkConversation = FunctionImpl.make(
           externalId: targetExternalId,
           ...(source.teamId !== undefined ? { teamId: source.teamId } : {}),
           ...(source.projectId !== undefined ? { projectId: source.projectId } : {}),
+          ...(source.access !== undefined ? { access: source.access } : {}),
+          ...(source.memberAccountIds !== undefined
+            ? {
+                memberAccountIds: Array.from(
+                  new Set([account.accountId, ...source.memberAccountIds]),
+                ),
+              }
+            : {}),
           ...(source.branchName !== undefined ? { branchName: source.branchName } : {}),
           ...(source.executionTarget !== undefined
             ? { executionTarget: source.executionTarget }

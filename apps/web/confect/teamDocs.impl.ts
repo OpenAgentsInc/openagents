@@ -137,8 +137,18 @@ const requireTeamMembers = (
   });
 
 /** The document as stored: checked against the schema and within the limit. */
-const checkedDocJson = (docJson: string) =>
+const OA_V2_CIPHERTEXT_PREFIX = "oa_v2:";
+const MAX_ENCRYPTED_DOC_BYTES = TEAM_DOC_JSON_MAX_BYTES * 2;
+const MAX_ENCRYPTED_TITLE_BYTES = 8_192;
+
+const checkedDocJson = (docJson: string, allowEncrypted = false) =>
   Effect.gen(function* () {
+    if (allowEncrypted && docJson.startsWith(OA_V2_CIPHERTEXT_PREFIX)) {
+      if (teamDocJsonByteLength(docJson) > MAX_ENCRYPTED_DOC_BYTES) {
+        return yield* invalid("The doc is too large.");
+      }
+      return docJson;
+    }
     if (teamDocJsonByteLength(docJson) > TEAM_DOC_JSON_MAX_BYTES) {
       return yield* invalid("The doc is too large.");
     }
@@ -151,6 +161,15 @@ const checkedDocJson = (docJson: string) =>
     }
     return parsed;
   });
+
+const checkedTitle = (rawTitle: string, allowEncrypted = false): string | null => {
+  if (allowEncrypted && rawTitle.startsWith(OA_V2_CIPHERTEXT_PREFIX)) {
+    return teamDocJsonByteLength(rawTitle) <= MAX_ENCRYPTED_TITLE_BYTES
+      ? rawTitle
+      : null;
+  }
+  return normalizeTeamDocTitle(rawTitle);
+};
 
 const toSummary = (
   doc: {
@@ -401,7 +420,9 @@ const createForAccount = (params: {
   readonly title: string;
   readonly access: TeamDocAccess;
   readonly memberAccountIds: ReadonlyArray<string>;
+  readonly docId?: string | undefined;
   readonly docJson?: string | undefined;
+  readonly allowEncrypted?: boolean | undefined;
 }) =>
   Effect.gen(function* () {
     const role = yield* findTeamRole(params.accountId, params.teamId);
@@ -415,7 +436,7 @@ const createForAccount = (params: {
         reason: "Viewers cannot create docs.",
       });
     }
-    const title = normalizeTeamDocTitle(params.title);
+    const title = checkedTitle(params.title, params.allowEncrypted === true);
     if (title === null) {
       return yield* invalid("A title must be 1 to 120 characters.");
     }
@@ -430,10 +451,13 @@ const createForAccount = (params: {
     const docJson =
       params.docJson === undefined
         ? EMPTY_TEAM_DOC_JSON
-        : yield* checkedDocJson(params.docJson);
+        : yield* checkedDocJson(params.docJson, params.allowEncrypted === true);
     const writer = yield* DatabaseWriter;
     const now = Date.now();
-    const docId = newId("doc");
+    const docId =
+      params.docId && params.docId.trim().length > 0
+        ? params.docId.trim()
+        : newId("doc");
     yield* writer
       .table("teamDocs")
       .insert({
@@ -460,12 +484,13 @@ const updateForAccount = (params: {
   readonly access?: TeamDocAccess | undefined;
   readonly memberAccountIds?: ReadonlyArray<string> | undefined;
   readonly archived?: boolean | undefined;
+  readonly allowEncrypted?: boolean | undefined;
 }) =>
   Effect.gen(function* () {
     const doc = yield* requireWritableDoc(params.accountId, params.docId);
     let title = doc.title;
     if (params.title !== undefined) {
-      const clean = normalizeTeamDocTitle(params.title);
+      const clean = checkedTitle(params.title, params.allowEncrypted === true);
       if (clean === null) {
         return yield* invalid("A title must be 1 to 120 characters.");
       }
@@ -502,10 +527,11 @@ const replaceContentForAccount = (
   accountId: string,
   docId: string,
   docJson: string,
+  allowEncrypted = false,
 ) =>
   Effect.gen(function* () {
     const doc = yield* requireWritableDoc(accountId, docId);
-    const checked = yield* checkedDocJson(docJson);
+    const checked = yield* checkedDocJson(docJson, allowEncrypted);
     const writer = yield* DatabaseWriter;
     const now = Date.now();
     const version = doc.version + 1;
@@ -830,19 +856,106 @@ const pushStepsInternal = FunctionImpl.make(
     }),
 );
 
+const commitEncryptedStepsForAccount = (params: {
+  readonly accountId: string;
+  readonly docId: string;
+  readonly expectedVersion: number;
+  readonly newDocJson: string;
+  readonly encryptedSteps: ReadonlyArray<string>;
+  readonly clientId: string;
+  readonly actorKind?: TeamDocActorKind | undefined;
+  readonly actorLabel?: string | undefined;
+  readonly agentRunId?: string | undefined;
+}) =>
+  Effect.gen(function* () {
+    const doc = yield* requireWritableDoc(params.accountId, params.docId);
+    if (params.encryptedSteps.length > TEAM_DOC_STEPS_PER_PUSH_MAX) {
+      return yield* invalid(
+        `Send at most ${TEAM_DOC_STEPS_PER_PUSH_MAX} steps at a time.`,
+      );
+    }
+    if (params.clientId.length > MAX_CLIENT_ID_LENGTH) {
+      return yield* invalid("The client id is too long.");
+    }
+    const actorLabel = params.actorLabel?.trim();
+    const agentRunId = params.agentRunId?.trim();
+    if (actorLabel !== undefined && actorLabel.length > MAX_ACTOR_META_LENGTH) {
+      return yield* invalid("The actor label is too long.");
+    }
+    if (agentRunId !== undefined && agentRunId.length > MAX_ACTOR_META_LENGTH) {
+      return yield* invalid("The agent run id is too long.");
+    }
+    if (params.expectedVersion !== doc.version) {
+      return { ok: false, version: doc.version };
+    }
+    if (params.encryptedSteps.length === 0) {
+      return { ok: true, version: doc.version };
+    }
+    const checked = yield* checkedDocJson(params.newDocJson, true);
+    const writer = yield* DatabaseWriter;
+    const now = Date.now();
+    let version = doc.version;
+    for (const stepJson of params.encryptedSteps) {
+      if (teamDocJsonByteLength(stepJson) > MAX_ENCRYPTED_DOC_BYTES) {
+        return yield* invalid("The doc is too large.");
+      }
+      version += 1;
+      yield* writer
+        .table("teamDocSteps")
+        .insert({
+          docId: doc.docId,
+          version,
+          stepJson,
+          clientId: params.clientId,
+          accountId: params.accountId,
+          ...(params.actorKind !== undefined
+            ? { actorKind: params.actorKind }
+            : {}),
+          ...(actorLabel !== undefined && actorLabel.length > 0
+            ? { actorLabel }
+            : {}),
+          ...(agentRunId !== undefined && agentRunId.length > 0
+            ? { agentRunId }
+            : {}),
+          createdMs: now,
+        })
+        .pipe(Effect.orDie);
+    }
+    yield* writer
+      .table("teamDocs")
+      .patch(doc._id, {
+        docJson: checked,
+        version,
+        updatedMs: now,
+        updatedByAccountId: params.accountId,
+      })
+      .pipe(Effect.orDie);
+    yield* pruneSteps(doc.docId, version);
+    return { ok: true, version };
+  });
+
 const createInternal = FunctionImpl.make(
   schema,
   teamDocsSpec,
   "createInternal",
-  ({ access, accountId, docJson, memberAccountIds, teamId, title }) =>
+  ({ access, accountId, docId, docJson, memberAccountIds, teamId, title }) =>
     createForAccount({
       accountId,
       teamId,
       title,
       access,
       memberAccountIds,
+      docId,
       docJson,
+      allowEncrypted: true,
     }),
+);
+
+const commitEncryptedStepsInternal = FunctionImpl.make(
+  schema,
+  teamDocsSpec,
+  "commitEncryptedStepsInternal",
+  (args) => commitEncryptedStepsForAccount(args),
 );
 
 const updateInternal = FunctionImpl.make(
@@ -857,6 +970,7 @@ const updateInternal = FunctionImpl.make(
       access,
       memberAccountIds,
       archived,
+      allowEncrypted: true,
     }),
 );
 
@@ -865,7 +979,7 @@ const replaceContentInternal = FunctionImpl.make(
   teamDocsSpec,
   "replaceContentInternal",
   ({ accountId, docId, docJson }) =>
-    replaceContentForAccount(accountId, docId, docJson),
+    replaceContentForAccount(accountId, docId, docJson, true),
 );
 
 const applyEditInternal = FunctionImpl.make(
@@ -932,6 +1046,7 @@ export default GroupImpl.make(schema, teamDocsSpec)
     Layer.provide(stepsSinceInternal),
     Layer.provide(pushStepsInternal),
     Layer.provide(createInternal),
+    Layer.provide(commitEncryptedStepsInternal),
     Layer.provide(updateInternal),
     Layer.provide(replaceContentInternal),
     Layer.provide(applyEditInternal),

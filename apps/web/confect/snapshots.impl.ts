@@ -11,10 +11,15 @@ import { snapshotsGitHubInternalLayer } from "./github.impl";
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
 import {
+  canListConversationInScope,
   clampUtf8,
+  type ConversationTeamRole,
   ensureConversationDoc,
   findAccessibleConversationDoc,
   resolveConversationDocForTurn,
+  resolveConversationTenantAuthorization,
+  resolveEffectiveTeamId,
+  sanitizeConversationMembersForTeam,
 } from "./shared/conversationAccess";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
 import {
@@ -130,6 +135,7 @@ const ensureConversationInternal = FunctionImpl.make(
   snapshotsSpec,
   "ensureConversationInternal",
   ({
+    access,
     accountId,
     blockedQuestion,
     ciphertextEnvelope,
@@ -141,6 +147,7 @@ const ensureConversationInternal = FunctionImpl.make(
     isShared,
     isSideChat,
     keyEpoch,
+    memberAccountIds,
     parentSessionId,
     projectId,
     sourceDevice,
@@ -163,6 +170,8 @@ const ensureConversationInternal = FunctionImpl.make(
       sourceDevice,
       teamId,
       projectId,
+      access,
+      memberAccountIds,
       isShared,
       forkedFromConversationId,
       forkedAtTurnId,
@@ -233,11 +242,24 @@ const listConversationsInternal = FunctionImpl.make(
                 .take(fetchLimit)
                 .pipe(Effect.orDie);
 
+        const role = membership.value.role as ConversationTeamRole;
         return rawDocs
           .filter(
             (doc) =>
               doc.deleting !== true &&
-              (targetProjectId.length === 0 || doc.projectId === targetProjectId),
+              (targetProjectId.length === 0 || doc.projectId === targetProjectId) &&
+              canListConversationInScope(
+                {
+                  accountId: doc.accountId,
+                  teamId: targetTeamId,
+                  access: doc.access,
+                  memberAccountIds: doc.memberAccountIds,
+                  isShared: doc.isShared,
+                  deleting: doc.deleting,
+                },
+                accountId,
+                role,
+              ),
           )
           .sort((a, b) => {
             if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -264,6 +286,7 @@ const listConversationsInternal = FunctionImpl.make(
           if (Option.isNone(membership)) {
             return [];
           }
+          const role = membership.value.role as ConversationTeamRole;
           const projRows = yield* reader
             .table("conversations")
             .index("by_project", (q) => q.eq("projectId", targetProjectId), "desc")
@@ -273,7 +296,19 @@ const listConversationsInternal = FunctionImpl.make(
             .filter(
               (doc) =>
                 doc.deleting !== true &&
-                (includeArchived === true || doc.archived === false),
+                (includeArchived === true || doc.archived === false) &&
+                canListConversationInScope(
+                  {
+                    accountId: doc.accountId,
+                    teamId: doc.teamId ?? proj.value.teamId,
+                    access: doc.access,
+                    memberAccountIds: doc.memberAccountIds,
+                    isShared: doc.isShared,
+                    deleting: doc.deleting,
+                  },
+                  accountId,
+                  role,
+                ),
             )
             .sort((a, b) => {
               if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
@@ -354,6 +389,7 @@ const updateConversationMetaInternal = FunctionImpl.make(
   snapshotsSpec,
   "updateConversationMetaInternal",
   ({
+    access,
     accountId,
     archived,
     archivedAtMs,
@@ -370,6 +406,7 @@ const updateConversationMetaInternal = FunctionImpl.make(
     isSideChat,
     keyEpoch,
     lastReadAtMs,
+    memberAccountIds,
     parentSessionId,
     pinned,
     projectId,
@@ -391,6 +428,21 @@ const updateConversationMetaInternal = FunctionImpl.make(
       if (existing === null) {
         return null;
       }
+      const nextTeamResolved =
+        teamId !== undefined
+          ? teamId === null || teamId.trim().length === 0
+            ? undefined
+            : (yield* resolveEffectiveTeamId(accountId, teamId, undefined))
+          : existing.teamId;
+      const sanitizedAcl =
+        access !== undefined || memberAccountIds !== undefined
+          ? yield* sanitizeConversationMembersForTeam({
+              teamId: nextTeamResolved,
+              access: access ?? existing.access,
+              memberAccountIds: memberAccountIds ?? existing.memberAccountIds,
+              ownerAccountId: existing.accountId,
+            })
+          : undefined;
       const now = Date.now();
       const computedArchivedAt =
         archivedAtMs !== undefined
@@ -430,9 +482,7 @@ const updateConversationMetaInternal = FunctionImpl.make(
                     : parentSessionId.trim(),
               }
             : {}),
-          ...(teamId !== undefined
-            ? { teamId: teamId === null || teamId.trim().length === 0 ? undefined : teamId.trim() }
-            : {}),
+          ...(teamId !== undefined ? { teamId: nextTeamResolved } : {}),
           ...(projectId !== undefined
             ? {
                 projectId:
@@ -440,6 +490,12 @@ const updateConversationMetaInternal = FunctionImpl.make(
                     ? undefined
                     : projectId.trim(),
               }
+            : {}),
+          ...(sanitizedAcl?.access !== undefined
+            ? { access: sanitizedAcl.access }
+            : {}),
+          ...(sanitizedAcl?.memberAccountIds !== undefined
+            ? { memberAccountIds: sanitizedAcl.memberAccountIds }
             : {}),
           ...(isShared !== undefined ? { isShared } : {}),
           ...(executionTarget !== undefined ? { executionTarget } : {}),
@@ -816,6 +872,123 @@ const listEventsInternal = FunctionImpl.make(
     }),
 );
 
+const resolveConversationTenantInternal = FunctionImpl.make(
+  schema,
+  snapshotsSpec,
+  "resolveConversationTenantInternal",
+  ({ accountId, projectId, requireWrite, teamId }) =>
+    resolveConversationTenantAuthorization({
+      accountId,
+      teamId,
+      projectId,
+      requireWrite,
+    }),
+);
+
+const importEventsBatchInternal = FunctionImpl.make(
+  schema,
+  snapshotsSpec,
+  "importEventsBatchInternal",
+  ({ accountId, conversationId, events, sourceDevice, workspace }) =>
+    Effect.gen(function* () {
+      const writer = yield* DatabaseWriter;
+      const conv = yield* findAccessibleConversationDoc(
+        accountId,
+        conversationId,
+        true,
+      );
+      if (conv === null || events.length === 0) {
+        return {
+          appendedCount: 0,
+          lastEventSeq: conv?.lastEventSeq ?? 0,
+        };
+      }
+
+      const capped = events.slice(0, 300);
+      const ownerAccountId = conv.accountId;
+      const resolvedConversationId = conv.externalId;
+      let seq = conv.lastEventSeq;
+      let maxUpdatedMs = conv.updatedMs;
+
+      for (const ev of capped) {
+        seq += 1;
+        const resolvedCompute = ev.compute ?? "cloud";
+        const resolvedCostMsat =
+          resolvedCompute === "local"
+            ? 0
+            : Math.max(0, Math.floor(ev.costMsat ?? 0));
+        const clampedText = clampUtf8(
+          ev.text ?? "",
+          INLINE_PAYLOAD_CAP_BYTES,
+        ).text;
+        const remainingCap = Math.max(
+          0,
+          INLINE_PAYLOAD_CAP_BYTES - utf8ByteLength(clampedText),
+        );
+        const clampedDiff = clampUtf8(ev.diff ?? "", remainingCap).text;
+        const evNow = ev.createdMs ?? Date.now();
+        if (evNow > maxUpdatedMs) maxUpdatedMs = evNow;
+
+        yield* writer
+          .table("turnEvents")
+          .insert({
+            accountId: ownerAccountId,
+            conversationId: resolvedConversationId,
+            turnId: ev.turnId,
+            sequence: seq,
+            kind: ev.kind,
+            text: clampedText,
+            toolId: ev.toolId ?? "",
+            toolName: ev.toolName ?? "",
+            toolArgs: ev.toolArgs ?? "",
+            diff: clampedDiff,
+            failed: ev.failed ?? false,
+            approvalStatus: ev.approvalStatus ?? "",
+            ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
+            ...(ev.question !== undefined ? { question: ev.question } : {}),
+            ...(ev.options !== undefined ? { options: ev.options } : {}),
+            compute: resolvedCompute,
+            model: ev.model ?? "",
+            costMsat: resolvedCostMsat,
+            sourceDevice:
+              ev.sourceDevice ?? sourceDevice ?? (conv.sourceDevice || "web"),
+            workspace: ev.workspace ?? workspace ?? conv.workspace,
+            usage: ev.usage ?? null,
+            stopReason: ev.stopReason ?? "",
+            ...(ev.encryptionTier !== undefined
+              ? { encryptionTier: ev.encryptionTier }
+              : {}),
+            ...(ev.keyEpoch !== undefined ? { keyEpoch: ev.keyEpoch } : {}),
+            ...(ev.ciphertextEnvelope !== undefined
+              ? { ciphertextEnvelope: ev.ciphertextEnvelope }
+              : {}),
+            ...(ev.deviceId !== undefined ? { deviceId: ev.deviceId } : {}),
+            ...(ev.deviceOpSeq !== undefined
+              ? { deviceOpSeq: ev.deviceOpSeq }
+              : {}),
+            createdMs: evNow,
+          })
+          .pipe(Effect.orDie);
+      }
+
+      yield* writer
+        .table("conversations")
+        .patch(conv._id, {
+          lastEventSeq: seq,
+          updatedMs: Math.max(maxUpdatedMs, Date.now()),
+          activeTurnId: undefined,
+          ...(sourceDevice && sourceDevice.length > 0 ? { sourceDevice } : {}),
+          ...(workspace && workspace.length > 0 ? { workspace } : {}),
+        })
+        .pipe(Effect.orDie);
+
+      return {
+        appendedCount: capped.length,
+        lastEventSeq: seq,
+      };
+    }),
+);
+
 export default GroupImpl.make(schema, snapshotsSpec).pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -826,6 +999,8 @@ export default GroupImpl.make(schema, snapshotsSpec).pipe(
       updateConversationMetaInternal,
       appendEventInternal,
       listEventsInternal,
+      resolveConversationTenantInternal,
+      importEventsBatchInternal,
       snapshotsSyncInternalLayer,
       snapshotsTurnsInternalLayer,
     ),

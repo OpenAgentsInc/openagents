@@ -2,6 +2,7 @@ import registeredFunctions from "../confect/_generated/registeredFunctions/conte
 
 export const archiveMemoryStoreInternal = registeredFunctions.archiveMemoryStoreInternal;
 export const deleteMemoryStoreEntryInternal = registeredFunctions.deleteMemoryStoreEntryInternal;
+export const listContextChunksInternal = registeredFunctions.listContextChunksInternal;
 export const listMemoryStoreEntriesInternal = registeredFunctions.listMemoryStoreEntriesInternal;
 export const listMemoryStoreVersionsInternal = registeredFunctions.listMemoryStoreVersionsInternal;
 export const listMemoryStoresByOwnerInternal = registeredFunctions.listMemoryStoresByOwnerInternal;

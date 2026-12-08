@@ -95,7 +95,8 @@ describe("Issue #14231: OAuth 2.1 Discovery, RFC 7009 Revocation & RFC 9728 Alig
       assert.isUndefined(meta["authorization_response_iss_parameter_supported"])
       assert.deepStrictEqual(meta["grant_types_supported"], [
         "refresh_token",
-        "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        "urn:ietf:params:oauth:grant-type:device_code"
       ])
 
       const oidcRes = await handler(

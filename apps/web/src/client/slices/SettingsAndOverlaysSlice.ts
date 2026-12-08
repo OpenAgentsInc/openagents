@@ -45,6 +45,7 @@ import {
 import { CommandPalette } from "../components/CommandPalette.ts"
 import { ExternalSessionView } from "../components/ExternalSessionView.ts"
 import { AttentionInboxPage } from "../pages/AttentionInboxPage.ts"
+import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
 import { EnvironmentsPage } from "../pages/EnvironmentsPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
@@ -344,6 +345,40 @@ export const renderEarlyPublicOrAuthRoute = (
       theme: "dark",
       className: "min-h-screen bg-surface"
     }).children(RedirectToLogin(h, { key: "claim-redirect", props: { nextPath: "/chat" } }))
+  }
+
+  if (model.route._tag === "Activate") {
+    const activateNextPath = AppRoute.print(model.route)
+    if (
+      opts.authStatus !== null &&
+      opts.authStatus.checked &&
+      opts.authStatus.authRequired &&
+      !opts.authStatus.authenticated
+    ) {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        RedirectToLogin(h, {
+          key: `activate-auth-redirect-${activateNextPath}`,
+          props: { nextPath: activateNextPath }
+        })
+      )
+    }
+    return ThemeProvider(h, {
+      theme: model.theme,
+      className: "min-h-screen bg-surface"
+    }).children(
+      ActivateDevicePage(h, {
+        key: `activate-device-${model.route.search.code ?? ""}`,
+        props: {
+          initialCode: model.route.search.code ?? "",
+          ...(model.route.search.team !== undefined
+            ? { initialTeamHint: model.route.search.team }
+            : {})
+        }
+      })
+    )
   }
 
   const isAdmin = Boolean(opts.authStatus?.isAdmin || isAdminEmail(opts.authStatus?.email))

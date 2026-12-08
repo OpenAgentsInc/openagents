@@ -1,6 +1,7 @@
 import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 import {
+  ConversationAccessSchema,
   EffortLevelSchema,
   EncryptionTierSchema,
   ProviderCapabilitiesSchema,
@@ -16,6 +17,8 @@ export default Table.make(() =>
     externalId: Schema.String,
     teamId: Schema.optional(Schema.String),
     projectId: Schema.optional(Schema.String),
+    access: Schema.optional(ConversationAccessSchema),
+    memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
     threadRole: Schema.optional(ThreadRoleSchema),
     parentCoordinatorId: Schema.optional(Schema.String),
     branchName: Schema.optional(Schema.String),

@@ -1,12 +1,16 @@
 import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 import { Id } from "../_generated/id";
+import { ConversationAccessSchema } from "../shared/schemas";
 import { AtifTraceSourceSchema, AtifTraceStateSchema } from "../shared/traces";
 
 export default Table.make(() =>
   Schema.Struct({
     traceId: Schema.String,
     accountId: Schema.String,
+    teamId: Schema.optional(Schema.String),
+    access: Schema.optional(ConversationAccessSchema),
+    memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
     schemaVersion: Schema.String,
     trajectoryId: Schema.String,
     externalSessionId: Schema.String,
@@ -52,4 +56,6 @@ export default Table.make(() =>
     "accountId",
     "sourceHarness",
     "externalSessionId",
-  ]);
+  ])
+  .index("by_trace_id", ["traceId"])
+  .index("by_team_uploaded", ["teamId", "uploadedMs"]);

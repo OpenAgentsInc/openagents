@@ -1,5 +1,6 @@
 import { GroupSpec, Spec } from "@confect/core";
 import accounts from "../accounts.spec";
+import agentDeviceAuth from "../agentDeviceAuth.spec";
 import agentRuntimes from "../agentRuntimes.spec";
 import analytics from "../analytics.spec";
 import authRateLimits from "../authRateLimits.spec";
@@ -37,6 +38,7 @@ import workflows from "../workflows.spec";
 
 const spec: Spec.Spec<{
   readonly accounts: GroupSpec.NamedAt<typeof accounts, "accounts">;
+  readonly agentDeviceAuth: GroupSpec.NamedAt<typeof agentDeviceAuth, "agentDeviceAuth">;
   readonly agentRuntimes: GroupSpec.NamedAt<typeof agentRuntimes, "agentRuntimes">;
   readonly analytics: GroupSpec.NamedAt<typeof analytics, "analytics">;
   readonly authRateLimits: GroupSpec.NamedAt<typeof authRateLimits, "authRateLimits">;
@@ -73,6 +75,7 @@ const spec: Spec.Spec<{
   readonly workflows: GroupSpec.NamedAt<typeof workflows, "workflows">;
 }> = Spec.fromGroups({
   ["accounts"]: accounts,
+  ["agentDeviceAuth"]: agentDeviceAuth,
   ["agentRuntimes"]: agentRuntimes,
   ["analytics"]: analytics,
   ["authRateLimits"]: authRateLimits,

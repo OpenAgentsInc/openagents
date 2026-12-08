@@ -475,6 +475,46 @@ const searchContextChunksInternal = FunctionImpl.make(
     }),
 );
 
+const listContextChunksInternal = FunctionImpl.make(
+  schema,
+  contextStoresSpec,
+  "listContextChunksInternal",
+  (args) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const cap =
+        args.limit === undefined || !Number.isFinite(args.limit)
+          ? 100
+          : Math.max(1, Math.min(300, Math.floor(args.limit)));
+      if (args.projectId !== undefined && args.projectId.length > 0) {
+        return yield* reader
+          .table("contextChunks")
+          .index("by_project", (q) => q.eq("projectId", args.projectId!), "desc")
+          .take(cap)
+          .pipe(Effect.orDie);
+      }
+      if (args.teamId !== undefined && args.teamId.length > 0) {
+        return yield* reader
+          .table("contextChunks")
+          .index("by_team", (q) => q.eq("teamId", args.teamId!), "desc")
+          .take(cap)
+          .pipe(Effect.orDie);
+      }
+      if (args.scope !== undefined && args.ownerId !== undefined) {
+        return yield* reader
+          .table("contextChunks")
+          .index(
+            "by_scope_owner",
+            (q) => q.eq("scope", args.scope!).eq("ownerId", args.ownerId!),
+            "desc",
+          )
+          .take(cap)
+          .pipe(Effect.orDie);
+      }
+      return [];
+    }),
+);
+
 export default GroupImpl.make(schema, contextStoresSpec).pipe(
   Layer.provide(upsertMemoryStoreInternal),
   Layer.provide(archiveMemoryStoreInternal),
@@ -486,5 +526,6 @@ export default GroupImpl.make(schema, contextStoresSpec).pipe(
   Layer.provide(listMemoryStoreVersionsInternal),
   Layer.provide(upsertContextChunkInternal),
   Layer.provide(searchContextChunksInternal),
+  Layer.provide(listContextChunksInternal),
   GroupImpl.finalize,
 );

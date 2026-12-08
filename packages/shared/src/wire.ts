@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { AgentRuntimeCapabilities, AgentRuntimeKind } from "./agent-runtimes.ts"
+import { ConversationAccessSchema } from "./conversation-access.ts"
 import {
   parsePushHooksApprovalDetails,
   PushHooksApprovalDetailsData
@@ -311,6 +312,8 @@ export const SessionSnapshot = Schema.Struct({
   environmentId: Schema.optional(Schema.NullOr(Schema.String)),
   teamId: Schema.optional(Schema.NullOr(Schema.String)),
   projectId: Schema.optional(Schema.NullOr(Schema.String)),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
   isShared: Schema.optional(Schema.Boolean),
   queuedTurns: Schema.optional(Schema.Array(QueuedTurnItem))
 })

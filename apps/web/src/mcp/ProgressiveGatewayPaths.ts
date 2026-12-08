@@ -13,6 +13,7 @@ export const OPENAGENTS_TOOL_PATHS: Readonly<Record<string, string>> = {
   desktop_exec: "openagents.desktop.exec",
   revoke_desktop_host: "openagents.desktop.revoke_host",
   // Projects & Workspace
+  list_teams: "openagents.projects.list_teams",
   list_projects: "openagents.projects.list",
   create_project: "openagents.projects.create",
   update_project: "openagents.projects.update",
@@ -57,6 +58,8 @@ export const OPENAGENTS_TOOL_PATHS: Readonly<Record<string, string>> = {
   trace_stats: "openagents.traces.stats",
   delete_trace: "openagents.traces.delete",
   import_trace_conversation: "openagents.traces.import_conversation",
+  import_conversations_batch: "openagents.traces.import_batch",
+  ingest_trace: "openagents.traces.ingest",
   // Live App Previews & Inline Visual Replies (#35)
   preview_discover_servers: "openagents.preview.discover_servers",
   preview_navigate: "openagents.preview.navigate",

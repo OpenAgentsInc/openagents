@@ -1,9 +1,26 @@
+import {
+  canListConversationInScope,
+  conversationPermission,
+  effectiveConversationAccess,
+  normalizeConversationMembers,
+  type ConversationAccess,
+  type ConversationTeamRole,
+} from "@openagentsinc/shared/conversation-access";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { DatabaseReader, DatabaseWriter } from "../_generated/services";
 import type conversationsTable from "../_generated/tables/conversations";
 import type turnsTable from "../_generated/tables/turns";
-import { canWriteTeamRole, type EncryptionTier, utf8ByteLength } from "./schemas";
+import { type EncryptionTier, utf8ByteLength } from "./schemas";
+
+export {
+  canListConversationInScope,
+  conversationPermission,
+  effectiveConversationAccess,
+  normalizeConversationMembers,
+  type ConversationAccess,
+  type ConversationTeamRole,
+};
 
 export const clampUtf8 = (
   value: string,
@@ -28,7 +45,33 @@ export const clampUtf8 = (
 type ConversationDoc = typeof conversationsTable.Doc.Type;
 type TurnDoc = typeof turnsTable.Doc.Type;
 
-const checkTeamMembership = (accountId: string, teamId: string) =>
+export const filterVisibleProjectConversations = (
+  docs: ReadonlyArray<ConversationDoc>,
+  callerAccountId: string,
+  callerRole: string | null | undefined,
+  fallbackTeamId?: string | undefined,
+): Array<ConversationDoc> => {
+  const role = (callerRole as ConversationTeamRole | null | undefined) ?? null;
+  return docs.filter(
+    (c) =>
+      c.deleting !== true &&
+      c.archived !== true &&
+      canListConversationInScope(
+        {
+          accountId: c.accountId,
+          teamId: c.teamId ?? fallbackTeamId,
+          access: c.access,
+          memberAccountIds: c.memberAccountIds,
+          isShared: c.isShared,
+          deleting: c.deleting,
+        },
+        callerAccountId,
+        role,
+      ),
+  );
+};
+
+export const checkTeamMembership = (accountId: string, teamId: string) =>
   Effect.gen(function* () {
     const reader = yield* DatabaseReader;
     return yield* reader
@@ -38,6 +81,147 @@ const checkTeamMembership = (accountId: string, teamId: string) =>
       )
       .first()
       .pipe(Effect.orDie);
+  });
+
+export const resolveTeamRoleForAccount = (
+  accountId: string,
+  teamId?: string | undefined,
+): Effect.Effect<ConversationTeamRole | null, never, DatabaseReader> =>
+  Effect.gen(function* () {
+    const clean = teamId?.trim() ?? "";
+    if (clean.length === 0) return null;
+    const m = yield* checkTeamMembership(accountId, clean);
+    return Option.isSome(m) ? (m.value.role as ConversationTeamRole) : null;
+  });
+
+/**
+ * Validates and normalizes `memberAccountIds` for a conversation or trace:
+ * - Empty for `"team"` or `"private"` access.
+ * - For `"people"` inside `teamId`, retains only active members of `teamId` (always
+ *   starting with `ownerAccountId`).
+ */
+export const sanitizeConversationMembersForTeam = (params: {
+  readonly teamId?: string | undefined;
+  readonly access?: ConversationAccess | undefined;
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined;
+  readonly ownerAccountId: string;
+}): Effect.Effect<
+  {
+    readonly access?: ConversationAccess | undefined;
+    readonly memberAccountIds?: Array<string> | undefined;
+  },
+  never,
+  DatabaseReader
+> =>
+  Effect.gen(function* () {
+    const cleanTeam = params.teamId?.trim() ?? "";
+    if (cleanTeam.length === 0) {
+      return {
+        ...(params.access !== undefined ? { access: "private" as const } : {}),
+      };
+    }
+    const resolvedAccess: ConversationAccess = params.access ?? "team";
+    if (resolvedAccess !== "people") {
+      return { access: resolvedAccess, memberAccountIds: [] };
+    }
+    const candidateIds = normalizeConversationMembers(
+      "people",
+      params.memberAccountIds,
+      params.ownerAccountId,
+    );
+    const verified: Array<string> = [];
+    for (const candidateId of candidateIds) {
+      if (candidateId === params.ownerAccountId) {
+        verified.push(candidateId);
+        continue;
+      }
+      const m = yield* checkTeamMembership(candidateId, cleanTeam);
+      if (Option.isSome(m)) {
+        verified.push(candidateId);
+      }
+    }
+    return { access: "people", memberAccountIds: verified };
+  });
+
+/**
+ * Authoritatively resolves `(teamId, projectId)` for `accountId`, returning whether
+ * the caller is permitted to create/import into that scope AND the exact effective
+ * `teamId` (including inheriting `project.teamId` when only `projectId` was supplied).
+ */
+export const resolveConversationTenantAuthorization = (params: {
+  readonly accountId: string;
+  readonly teamId?: string | undefined;
+  readonly projectId?: string | undefined;
+  readonly requireWrite?: boolean | undefined;
+}): Effect.Effect<
+  {
+    readonly authorized: boolean;
+    readonly effectiveTeamId: string | null;
+    readonly reason?: string;
+  },
+  never,
+  DatabaseReader
+> =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    const cleanTeam = params.teamId?.trim() ?? "";
+    const cleanProject = params.projectId?.trim() ?? "";
+    const needWrite = params.requireWrite ?? true;
+
+    let effectiveTeam = cleanTeam;
+
+    if (cleanProject.length > 0) {
+      const proj = yield* reader
+        .table("projects")
+        .index("by_projectId", (q) => q.eq("projectId", cleanProject))
+        .first()
+        .pipe(Effect.orDie);
+      if (Option.isNone(proj)) {
+        return {
+          authorized: false,
+          effectiveTeamId: null,
+          reason: `Project "${cleanProject}" not found.`,
+        };
+      }
+      const projTeam = proj.value.teamId?.trim() ?? "";
+      if (projTeam.length > 0) {
+        if (cleanTeam.length > 0 && cleanTeam !== projTeam) {
+          return {
+            authorized: false,
+            effectiveTeamId: null,
+            reason: "Project belongs to a different team.",
+          };
+        }
+        effectiveTeam = projTeam;
+      } else if (proj.value.accountId !== params.accountId) {
+        return {
+          authorized: false,
+          effectiveTeamId: null,
+          reason: "Not authorized to access this personal project.",
+        };
+      }
+    }
+
+    if (effectiveTeam.length > 0) {
+      const m = yield* checkTeamMembership(params.accountId, effectiveTeam);
+      if (Option.isNone(m)) {
+        return {
+          authorized: false,
+          effectiveTeamId: null,
+          reason: "Caller is not a member of the target team.",
+        };
+      }
+      if (needWrite && m.value.role === "viewer") {
+        return {
+          authorized: false,
+          effectiveTeamId: effectiveTeam,
+          reason: "Team viewers have read-only access.",
+        };
+      }
+      return { authorized: true, effectiveTeamId: effectiveTeam };
+    }
+
+    return { authorized: true, effectiveTeamId: null };
   });
 
 /**
@@ -67,7 +251,11 @@ export const resolveEffectiveTeamId = (
         .index("by_projectId", (q) => q.eq("projectId", cleanProject))
         .first()
         .pipe(Effect.orDie);
-      if (Option.isSome(proj) && proj.value.teamId && proj.value.teamId.length > 0) {
+      if (
+        Option.isSome(proj) &&
+        proj.value.teamId &&
+        proj.value.teamId.length > 0
+      ) {
         const m = yield* checkTeamMembership(accountId, proj.value.teamId);
         if (Option.isSome(m)) {
           return proj.value.teamId;
@@ -88,7 +276,6 @@ const checkConversationCandidateAccess = (
 
     const reader = yield* DatabaseReader;
 
-    // Resolve team scope either from doc.teamId or (fallback) doc.projectId -> project.teamId
     let effectiveTeamId =
       doc.teamId !== undefined && doc.teamId.length > 0 ? doc.teamId : "";
 
@@ -102,33 +289,34 @@ const checkConversationCandidateAccess = (
         .index("by_projectId", (q) => q.eq("projectId", doc.projectId!))
         .first()
         .pipe(Effect.orDie);
-      if (Option.isSome(proj) && proj.value.teamId && proj.value.teamId.length > 0) {
+      if (
+        Option.isSome(proj) &&
+        proj.value.teamId &&
+        proj.value.teamId.length > 0
+      ) {
         effectiveTeamId = proj.value.teamId;
       }
     }
 
-    if (doc.accountId === accountId) {
-      if (effectiveTeamId.length > 0 && requireWrite) {
-        const m = yield* checkTeamMembership(accountId, effectiveTeamId);
-        if (Option.isSome(m) && !canWriteTeamRole(m.value.role)) {
-          return false;
-        }
-      }
-      return true;
-    }
+    const role =
+      effectiveTeamId.length > 0
+        ? yield* resolveTeamRoleForAccount(accountId, effectiveTeamId)
+        : null;
 
-    if (effectiveTeamId.length > 0) {
-      const m = yield* checkTeamMembership(accountId, effectiveTeamId);
-      if (Option.isNone(m)) return false;
-      if (requireWrite && !canWriteTeamRole(m.value.role)) return false;
-      return true;
-    }
+    const perm = conversationPermission(
+      {
+        accountId: doc.accountId,
+        teamId: effectiveTeamId,
+        access: doc.access,
+        memberAccountIds: doc.memberAccountIds,
+        isShared: doc.isShared,
+        deleting: doc.deleting,
+      },
+      accountId,
+      role,
+    );
 
-    if (!requireWrite && doc.isShared === true) {
-      return true;
-    }
-
-    return false;
+    return requireWrite ? perm.canWrite : perm.canRead;
   });
 
 const rankAccessibleCandidate = (
@@ -136,12 +324,10 @@ const rankAccessibleCandidate = (
   a: ConversationDoc,
   b: ConversationDoc,
 ): number => {
-  // 1. Populated conversations (with actual messages/events) ALWAYS beat empty shadow docs
   const aHasEvents = a.lastEventSeq > 0 ? 1 : 0;
   const bHasEvents = b.lastEventSeq > 0 ? 1 : 0;
   if (aHasEvents !== bHasEvents) return bHasEvents - aHasEvents;
 
-  // 2. Team/project-scoped conversations beat unscoped empty/legacy shadow rows
   const aScoped =
     (a.teamId !== undefined && a.teamId.length > 0) ||
     (a.projectId !== undefined && a.projectId.length > 0)
@@ -154,26 +340,15 @@ const rankAccessibleCandidate = (
       : 0;
   if (aScoped !== bScoped) return bScoped - aScoped;
 
-  // 3. Higher event count beats lower event count
   if (a.lastEventSeq !== b.lastEventSeq) return b.lastEventSeq - a.lastEventSeq;
 
-  // 4. Caller-owned doc as tiebreaker
   const aOwn = a.accountId === accountId ? 1 : 0;
   const bOwn = b.accountId === accountId ? 1 : 0;
   if (aOwn !== bOwn) return bOwn - aOwn;
 
-  // 5. Most recently updated
   return b.updatedMs - a.updatedMs;
 };
 
-/**
- * Finds the canonical accessible conversation document for `(accountId, externalId)`.
- *
- * Scans ALL documents sharing `externalId` (never `.first()`), checks direct ownership,
- * team membership (`teamId`), project-team membership (`projectId -> project.teamId`),
- * and public read-only sharing (`isShared`), and ranks accessible candidates so an
- * empty personal shadow row can NEVER mask a populated shared team/project conversation.
- */
 export const findAccessibleConversationDoc = (
   accountId: string,
   externalId: string,
@@ -208,10 +383,6 @@ export const findAccessibleConversationDoc = (
     return accessible[0]!;
   });
 
-/**
- * Finds an accessible turn document by `turnId`, authorizing either the turn owner
- * or any team member with read/write access to the turn's parent conversation.
- */
 export const findAccessibleTurnDoc = (
   accountId: string,
   turnId: string,
@@ -253,7 +424,6 @@ export const findAccessibleTurnDoc = (
       return turnDoc;
     }
 
-    // Fallback: if turn belongs directly to caller and has no team restriction blocking write
     if (turnDoc.accountId === accountId && conv === null) {
       return turnDoc;
     }
@@ -275,6 +445,8 @@ export const ensureConversationDoc = (params: {
   readonly sourceDevice?: string | undefined;
   readonly teamId?: string | undefined;
   readonly projectId?: string | undefined;
+  readonly access?: ConversationAccess | undefined;
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined;
   readonly isShared?: boolean | undefined;
   readonly forkedFromConversationId?: string | undefined;
   readonly forkedAtTurnId?: string | undefined;
@@ -301,6 +473,13 @@ export const ensureConversationDoc = (params: {
       params.teamId,
       cleanProjectId.length > 0 ? cleanProjectId : undefined,
     );
+    const sanitizedAcl = yield* sanitizeConversationMembersForTeam({
+      teamId: resolvedTeamId,
+      access: params.access,
+      memberAccountIds: params.memberAccountIds,
+      ownerAccountId: params.accountId,
+    });
+
     const id = yield* writer
       .table("conversations")
       .insert({
@@ -329,6 +508,12 @@ export const ensureConversationDoc = (params: {
         ...(params.deviceId !== undefined ? { deviceId: params.deviceId } : {}),
         ...(resolvedTeamId !== undefined ? { teamId: resolvedTeamId } : {}),
         ...(cleanProjectId.length > 0 ? { projectId: cleanProjectId } : {}),
+        ...(sanitizedAcl.access !== undefined
+          ? { access: sanitizedAcl.access }
+          : {}),
+        ...(sanitizedAcl.memberAccountIds !== undefined
+          ? { memberAccountIds: sanitizedAcl.memberAccountIds }
+          : {}),
         ...(params.isShared !== undefined ? { isShared: params.isShared } : {}),
         ...(params.forkedFromConversationId !== undefined &&
         params.forkedFromConversationId.trim().length > 0
@@ -342,7 +527,9 @@ export const ensureConversationDoc = (params: {
         params.parentSessionId.trim().length > 0
           ? { parentSessionId: params.parentSessionId.trim() }
           : {}),
-        ...(params.isSideChat !== undefined ? { isSideChat: params.isSideChat } : {}),
+        ...(params.isSideChat !== undefined
+          ? { isSideChat: params.isSideChat }
+          : {}),
         createdMs: now,
         updatedMs: now,
       })
@@ -360,6 +547,8 @@ export const resolveConversationDocForTurn = (params: {
   readonly sourceDevice?: string | undefined;
   readonly teamId?: string | undefined;
   readonly projectId?: string | undefined;
+  readonly access?: ConversationAccess | undefined;
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined;
   readonly isShared?: boolean | undefined;
 }): Effect.Effect<ConversationDoc, never, DatabaseReader | DatabaseWriter> =>
   Effect.gen(function* () {
@@ -406,6 +595,8 @@ export const resolveConversationDocForTurn = (params: {
       sourceDevice: params.sourceDevice,
       teamId: params.teamId,
       projectId: params.projectId,
+      access: params.access,
+      memberAccountIds: params.memberAccountIds,
       isShared: params.isShared,
     });
   });

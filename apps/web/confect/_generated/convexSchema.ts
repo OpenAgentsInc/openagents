@@ -4,6 +4,7 @@ import { Table as $Table } from "@confect/server";
 import accountBalances from "./tables/accountBalances";
 import accountKeyEpochs from "./tables/accountKeyEpochs";
 import accounts from "./tables/accounts";
+import agentDeviceCodes from "./tables/agentDeviceCodes";
 import agentRuntimes from "./tables/agentRuntimes";
 import agentVersions from "./tables/agentVersions";
 import agents from "./tables/agents";
@@ -103,6 +104,7 @@ export default $defineSchema({
   accountBalances: $Table.tableDefinition(accountBalances),
   accountKeyEpochs: $Table.tableDefinition(accountKeyEpochs),
   accounts: $Table.tableDefinition(accounts),
+  agentDeviceCodes: $Table.tableDefinition(agentDeviceCodes),
   agentRuntimes: $Table.tableDefinition(agentRuntimes),
   agentVersions: $Table.tableDefinition(agentVersions),
   agents: $Table.tableDefinition(agents),

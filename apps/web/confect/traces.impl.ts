@@ -3,14 +3,23 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import schema from "./_generated/schema";
 import { DatabaseReader, DatabaseWriter, Storage } from "./_generated/services";
+import type atifTracesTable from "./_generated/tables/atifTraces";
 import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
+import {
+  canListConversationInScope,
+  conversationPermission,
+  resolveTeamRoleForAccount,
+  sanitizeConversationMembersForTeam,
+} from "./shared/conversationAccess";
 import tracesSpec, {
   InvalidTraceInputError,
   TraceUploadNotFoundError,
 } from "./traces.spec";
 
 const UPLOAD_TTL_MS = 60 * 60 * 1000; // 1 hour
+
+type TraceDoc = typeof atifTracesTable.Doc.Type;
 
 const resolveNowMs = (nowMs?: number | undefined): number =>
   nowMs !== undefined && Number.isFinite(nowMs) && nowMs >= 0
@@ -22,43 +31,134 @@ const clampLimit = (limit: number | undefined, max = 500, def = 100): number =>
     ? Math.min(max, Math.max(1, Math.floor(limit)))
     : def;
 
+const findAccessibleTraceDoc = (
+  accountId: string,
+  traceId: string,
+  requireWrite = false,
+): Effect.Effect<TraceDoc | null, never, DatabaseReader> =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    const byTrace = yield* reader
+      .table("atifTraces")
+      .index("by_trace_id", (q) => q.eq("traceId", traceId))
+      .take(8)
+      .pipe(Effect.orDie);
+    const candidates =
+      byTrace.length > 0
+        ? byTrace
+        : yield* reader
+            .table("atifTraces")
+            .index("by_account_trace_id", (q) =>
+              q.eq("accountId", accountId).eq("traceId", traceId),
+            )
+            .take(1)
+            .pipe(Effect.orDie);
+
+    for (const doc of candidates) {
+      const role =
+        doc.teamId !== undefined && doc.teamId.length > 0
+          ? yield* resolveTeamRoleForAccount(accountId, doc.teamId)
+          : null;
+      const perm = conversationPermission(
+        {
+          accountId: doc.accountId,
+          teamId: doc.teamId,
+          access: doc.access,
+          memberAccountIds: doc.memberAccountIds,
+        },
+        accountId,
+        role,
+      );
+      if (requireWrite ? perm.canWrite : perm.canRead) {
+        return doc;
+      }
+    }
+    return null;
+  });
+
 const listTracesForAccount = (
   accountId: string,
-  sourceHarness: "antigravity" | "claude" | "codex" | "openagents" | "opencode" | "custom" | undefined,
+  sourceHarness:
+    | "antigravity"
+    | "claude"
+    | "codex"
+    | "openagents"
+    | "opencode"
+    | "custom"
+    | undefined,
   limit: number | undefined,
+  teamId?: string | undefined,
 ) =>
   Effect.gen(function* () {
     const reader = yield* DatabaseReader;
     const cap = clampLimit(limit, 500, 100);
-    if (sourceHarness !== undefined) {
-      return yield* reader
+    const cleanTeam = teamId?.trim() ?? "";
+
+    if (cleanTeam.length > 0) {
+      const role = yield* resolveTeamRoleForAccount(accountId, cleanTeam);
+      if (role === null) return [];
+      const scanCap = Math.min(cap * 4, 500);
+      const rows = yield* reader
         .table("atifTraces")
-        .index(
-          "by_account_source_uploaded",
-          (q) => q.eq("accountId", accountId).eq("sourceHarness", sourceHarness),
-          "desc",
-        )
-        .take(cap)
+        .index("by_team_uploaded", (q) => q.eq("teamId", cleanTeam), "desc")
+        .take(scanCap)
         .pipe(Effect.orDie);
+      return rows
+        .filter(
+          (doc) =>
+            (sourceHarness === undefined ||
+              doc.sourceHarness === sourceHarness) &&
+            canListConversationInScope(
+              {
+                accountId: doc.accountId,
+                teamId: cleanTeam,
+                access: doc.access,
+                memberAccountIds: doc.memberAccountIds,
+              },
+              accountId,
+              role,
+            ),
+        )
+        .slice(0, cap);
     }
-    return yield* reader
-      .table("atifTraces")
-      .index("by_account_uploaded", (q) => q.eq("accountId", accountId), "desc")
-      .take(cap)
-      .pipe(Effect.orDie);
+
+    const rows =
+      sourceHarness !== undefined
+        ? yield* reader
+            .table("atifTraces")
+            .index(
+              "by_account_source_uploaded",
+              (q) =>
+                q.eq("accountId", accountId).eq("sourceHarness", sourceHarness),
+              "desc",
+            )
+            .take(cap)
+            .pipe(Effect.orDie)
+        : yield* reader
+            .table("atifTraces")
+            .index(
+              "by_account_uploaded",
+              (q) => q.eq("accountId", accountId),
+              "desc",
+            )
+            .take(cap)
+            .pipe(Effect.orDie);
+
+    return rows;
   });
 
 const listTraces = FunctionImpl.make(
   schema,
   tracesSpec,
   "listTraces",
-  ({ sourceHarness, limit }) =>
+  ({ sourceHarness, teamId, limit }) =>
     Effect.gen(function* () {
       const account = yield* CurrentAccount;
       return yield* listTracesForAccount(
         account.accountId,
         sourceHarness,
         limit,
+        teamId,
       );
     }),
 );
@@ -70,15 +170,7 @@ const getTrace = FunctionImpl.make(
   ({ traceId }) =>
     Effect.gen(function* () {
       const account = yield* CurrentAccount;
-      const reader = yield* DatabaseReader;
-      const rows = yield* reader
-        .table("atifTraces")
-        .index("by_account_trace_id", (q) =>
-          q.eq("accountId", account.accountId).eq("traceId", traceId),
-        )
-        .take(1)
-        .pipe(Effect.orDie);
-      return rows[0] ?? null;
+      return yield* findAccessibleTraceDoc(account.accountId, traceId, false);
     }),
 );
 
@@ -92,6 +184,7 @@ const upsertTraceInternal = FunctionImpl.make(
       const writer = yield* DatabaseWriter;
       const storage = yield* Storage;
       const now = resolveNowMs(params.nowMs);
+      const cleanTeam = params.teamId?.trim() || undefined;
 
       const existingRows = yield* reader
         .table("atifTraces")
@@ -100,12 +193,13 @@ const upsertTraceInternal = FunctionImpl.make(
             .eq("accountId", params.accountId)
             .eq("artifactSha256", params.artifactSha256),
         )
-        .take(1)
+        .take(8)
         .pipe(Effect.orDie);
 
-      const existing = existingRows[0];
+      const existing = existingRows.find(
+        (r) => (r.teamId ?? undefined) === cleanTeam,
+      );
       if (existing) {
-        // If caller uploaded a redundant duplicate blob to _storage, clean it up cleanly.
         if (
           params.blobStorageId !== undefined &&
           params.blobStorageId !== existing.blobStorageId
@@ -115,11 +209,25 @@ const upsertTraceInternal = FunctionImpl.make(
         return { created: false, doc: existing };
       }
 
+      const sanitizedAcl = yield* sanitizeConversationMembersForTeam({
+        teamId: cleanTeam,
+        access: params.access,
+        memberAccountIds: params.memberAccountIds,
+        ownerAccountId: params.accountId,
+      });
+
       const id = yield* writer
         .table("atifTraces")
         .insert({
           traceId: params.traceId,
           accountId: params.accountId,
+          ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+          ...(sanitizedAcl.access !== undefined
+            ? { access: sanitizedAcl.access }
+            : {}),
+          ...(sanitizedAcl.memberAccountIds !== undefined
+            ? { memberAccountIds: sanitizedAcl.memberAccountIds }
+            : {}),
           schemaVersion: params.schemaVersion,
           trajectoryId: params.trajectoryId,
           externalSessionId: params.externalSessionId,
@@ -209,26 +317,15 @@ const listTracesInternal = FunctionImpl.make(
   schema,
   tracesSpec,
   "listTracesInternal",
-  ({ accountId, sourceHarness, limit }) =>
-    listTracesForAccount(accountId, sourceHarness, limit),
+  ({ accountId, sourceHarness, teamId, limit }) =>
+    listTracesForAccount(accountId, sourceHarness, limit, teamId),
 );
 
 const getTraceInternal = FunctionImpl.make(
   schema,
   tracesSpec,
   "getTraceInternal",
-  ({ accountId, traceId }) =>
-    Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
-      const rows = yield* reader
-        .table("atifTraces")
-        .index("by_account_trace_id", (q) =>
-          q.eq("accountId", accountId).eq("traceId", traceId),
-        )
-        .take(1)
-        .pipe(Effect.orDie);
-      return rows[0] ?? null;
-    }),
+  ({ accountId, traceId }) => findAccessibleTraceDoc(accountId, traceId, false),
 );
 
 const deleteTraceInternal = FunctionImpl.make(
@@ -237,18 +334,10 @@ const deleteTraceInternal = FunctionImpl.make(
   "deleteTraceInternal",
   ({ accountId, traceId }) =>
     Effect.gen(function* () {
-      const reader = yield* DatabaseReader;
       const writer = yield* DatabaseWriter;
       const storage = yield* Storage;
-      const rows = yield* reader
-        .table("atifTraces")
-        .index("by_account_trace_id", (q) =>
-          q.eq("accountId", accountId).eq("traceId", traceId),
-        )
-        .take(1)
-        .pipe(Effect.orDie);
-      const found = rows[0];
-      if (!found) return { deleted: false };
+      const found = yield* findAccessibleTraceDoc(accountId, traceId, true);
+      if (!found || found.accountId !== accountId) return { deleted: false };
       if (found.blobStorageId !== undefined) {
         yield* storage.delete(found.blobStorageId).pipe(Effect.ignore);
       }
@@ -298,11 +387,25 @@ const startChunkUploadInternal = FunctionImpl.make(
           reason: "totalChunks must be between 1 and 32.",
         });
       }
+      const cleanTeam = params.teamId?.trim() || undefined;
+      const sanitizedAcl = yield* sanitizeConversationMembersForTeam({
+        teamId: cleanTeam,
+        access: params.access,
+        memberAccountIds: params.memberAccountIds,
+        ownerAccountId: params.accountId,
+      });
       const id = yield* writer
         .table("atifTraceUploads")
         .insert({
           uploadId: params.uploadId,
           accountId: params.accountId,
+          ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+          ...(sanitizedAcl.access !== undefined
+            ? { access: sanitizedAcl.access }
+            : {}),
+          ...(sanitizedAcl.memberAccountIds !== undefined
+            ? { memberAccountIds: sanitizedAcl.memberAccountIds }
+            : {}),
           ...(params.sourceHarness !== undefined
             ? { sourceHarness: params.sourceHarness }
             : {}),

@@ -538,24 +538,128 @@ var clampMaxChars = (raw) => {
 	return Math.max(256, Math.min(DESKTOP_CHATS_MAX_CHARS, Math.floor(n)));
 };
 var normalizeSource = (raw) => {
-	if (raw === "antigravity" || raw === "openagents" || raw === "all") return raw;
+	if (raw === "antigravity" || raw === "openagents" || raw === "claude" || raw === "all") return raw;
 	return "all";
 };
 var resolveBaseDirs = (opts) => {
 	const home = os.homedir();
 	const maxScanFiles = typeof opts?.maxScanFiles === "number" && Number.isFinite(opts.maxScanFiles) && opts.maxScanFiles > 0 ? Math.min(500, Math.floor(opts.maxScanFiles)) : 150;
+	const hasExplicitOtherDir = opts?.antigravityDir !== void 0 || opts?.openagentsDir !== void 0;
 	return {
 		antigravityDir: opts?.antigravityDir ?? path.join(home, ".gemini", "antigravity", "brain"),
 		openagentsDir: opts?.openagentsDir ?? path.join(home, ".openagents", "coder", "sessions"),
+		claudeDir: opts?.claudeDir ?? (hasExplicitOtherDir ? "" : path.join(home, ".claude", "projects")),
 		maxScanFiles
 	};
+};
+var CLAUDE_ID_RE = /^[a-zA-Z0-9._-]{3,160}$/;
+var extractClaudeContentText = (content) => {
+	if (typeof content === "string") return content.trim();
+	if (!Array.isArray(content)) return "";
+	const parts = [];
+	for (const item of content) if (typeof item === "string" && item.trim().length > 0) parts.push(item.trim());
+	else if (item && typeof item === "object" && item["type"] === "text" && typeof item["text"] === "string") {
+		const t = String(item["text"]).trim();
+		if (t.length > 0) parts.push(t);
+	}
+	return parts.join("\n").trim();
+};
+var listClaudeCandidates = (claudeDir, maxFiles) => {
+	if (!claudeDir || !fs.existsSync(claudeDir)) return [];
+	let rootReal = "";
+	try {
+		rootReal = fs.realpathSync(claudeDir);
+	} catch {
+		return [];
+	}
+	const found = [];
+	const scanDir = (dir, depth) => {
+		if (depth > 2 || found.length >= maxFiles * 3) return;
+		let entries = [];
+		try {
+			entries = fs.readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return;
+		}
+		for (const ent of entries) {
+			if (ent.name.startsWith(".")) continue;
+			const full = path.join(dir, ent.name);
+			try {
+				const real = fs.realpathSync(full);
+				if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) continue;
+				if (ent.isDirectory()) scanDir(real, depth + 1);
+				else if (ent.isFile() && ent.name.endsWith(".jsonl")) {
+					const base = ent.name.slice(0, -6);
+					if (!CLAUDE_ID_RE.test(base)) continue;
+					const st = fs.statSync(real);
+					found.push({
+						chatId: base,
+						fullPath: real,
+						mtimeMs: st.mtimeMs
+					});
+				}
+			} catch {}
+		}
+	};
+	scanDir(rootReal, 0);
+	found.sort((a, b) => b.mtimeMs - a.mtimeMs);
+	return found.slice(0, maxFiles);
+};
+var readClaudeChat = (claudeDir, fullPath, chatId, opts) => {
+	try {
+		const rootReal = fs.realpathSync(claudeDir);
+		const fileReal = fs.realpathSync(fullPath);
+		if (!fileReal.startsWith(`${rootReal}${path.sep}`)) return null;
+		const st = fs.statSync(fileReal);
+		const maxBytes = opts?.maxBytes ?? MAX_READ_BYTES;
+		const raw = st.size > maxBytes ? fs.readFileSync(fileReal, "utf8").slice(-maxBytes) : fs.readFileSync(fileReal, "utf8");
+		const messages = [];
+		let cwd;
+		for (const line of raw.split(/\r?\n/)) {
+			const trimmed = line.trim();
+			if (!trimmed.startsWith("{")) continue;
+			let obj;
+			try {
+				obj = JSON.parse(trimmed);
+			} catch {
+				continue;
+			}
+			if (!cwd && typeof obj["cwd"] === "string" && obj["cwd"].trim().length > 0) cwd = obj["cwd"].trim();
+			const rawType = obj["type"];
+			const msgObj = obj["message"] && typeof obj["message"] === "object" ? obj["message"] : null;
+			const role = rawType === "user" || msgObj?.["role"] === "user" ? "user" : rawType === "assistant" || msgObj?.["role"] === "assistant" ? "assistant" : null;
+			if (!role) continue;
+			const extracted = extractClaudeContentText(msgObj?.["content"] ?? obj["content"]);
+			if (extracted.length === 0) continue;
+			const tsRaw = obj["timestamp"];
+			const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : typeof tsRaw === "number" ? tsRaw : void 0;
+			messages.push({
+				role,
+				text: scrubChatSecrets(extracted).slice(0, MAX_MESSAGE_CHARS),
+				...tsMs !== void 0 && Number.isFinite(tsMs) ? { timestampMs: tsMs } : {}
+			});
+		}
+		if (messages.length === 0) return null;
+		return {
+			chatId,
+			source: "claude",
+			title: (messages.find((m) => m.role === "user") ?? messages[0]).text.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS) || chatId,
+			preview: messages[messages.length - 1].text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_CHARS),
+			updatedAtMs: Math.round(st.mtimeMs),
+			messages,
+			artifacts: [],
+			...cwd ? { cwd } : {}
+		};
+	} catch {
+		return null;
+	}
 };
 /**
 * Executes a read-only local chat history request (`list`, `search`, or `read`)
 * across Antigravity and OpenAgents Desktop local transcript stores.
 */
 var handleDesktopChatsRequest$1 = (req, opts) => {
-	const { antigravityDir, openagentsDir, maxScanFiles } = resolveBaseDirs(opts);
+	const { antigravityDir, claudeDir, openagentsDir, maxScanFiles } = resolveBaseDirs(opts);
 	if (!req || typeof req !== "object") return {
 		ok: false,
 		code: "invalid_request",
@@ -581,6 +685,17 @@ var handleDesktopChatsRequest$1 = (req, opts) => {
 			let added = 0;
 			for (const c of candidates) {
 				const chat = readOpenAgentsChat(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES });
+				if (!chat) continue;
+				summaries.push(toSummary(chat));
+				added += 1;
+				if (added >= limit) break;
+			}
+		}
+		if (source === "all" || source === "claude") {
+			const candidates = listClaudeCandidates(claudeDir, Math.max(limit * 3, 40));
+			let added = 0;
+			for (const c of candidates) {
+				const chat = readClaudeChat(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES });
 				if (!chat) continue;
 				summaries.push(toSummary(chat));
 				added += 1;
@@ -634,6 +749,20 @@ var handleDesktopChatsRequest$1 = (req, opts) => {
 				});
 			}
 		}
+		if (source === "all" || source === "claude") {
+			const candidates = listClaudeCandidates(claudeDir, maxScanFiles);
+			for (const c of candidates) {
+				const chat = readClaudeChat(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES });
+				if (!chat) continue;
+				const found = searchChatForQuery(chat, lowerQuery);
+				if (!found) continue;
+				hits.push({
+					...toSummary(chat),
+					matchSnippet: found.matchSnippet,
+					matchCount: found.matchCount
+				});
+			}
+		}
 		hits.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 		return {
 			ok: true,
@@ -645,20 +774,28 @@ var handleDesktopChatsRequest$1 = (req, opts) => {
 	}
 	if (req.action === "read") {
 		const rawChatId = typeof req.chatId === "string" ? req.chatId.trim() : "";
-		const requestedSource = req.source === "antigravity" || req.source === "openagents" ? req.source : void 0;
+		const requestedSource = req.source === "antigravity" || req.source === "openagents" || req.source === "claude" ? req.source : void 0;
 		const validAg = isValidAntigravityChatId(rawChatId);
 		const validOa = isValidOpenAgentsChatId(rawChatId);
-		if (requestedSource === "antigravity" && !validAg || requestedSource === "openagents" && !validOa || !requestedSource && !validAg && !validOa) return {
+		const validClaude = CLAUDE_ID_RE.test(rawChatId);
+		if (requestedSource === "antigravity" && !validAg || requestedSource === "openagents" && !validOa || requestedSource === "claude" && !validClaude || !requestedSource && !validAg && !validOa && !validClaude) return {
 			ok: false,
 			code: "invalid_chat_id",
 			error: `Invalid chat ID "${rawChatId}": illegal characters or path traversal rejected.`
 		};
+		const findAndReadClaude = () => {
+			if (!validClaude) return null;
+			const match = listClaudeCandidates(claudeDir, maxScanFiles).find((c) => c.chatId === rawChatId);
+			return match ? readClaudeChat(claudeDir, match.fullPath, match.chatId) : null;
+		};
 		let chat = null;
 		if (requestedSource === "antigravity") chat = readAntigravityChat(antigravityDir, rawChatId);
 		else if (requestedSource === "openagents") chat = readOpenAgentsChat(openagentsDir, rawChatId);
+		else if (requestedSource === "claude") chat = findAndReadClaude();
 		else {
 			if (validAg) chat = readAntigravityChat(antigravityDir, rawChatId);
 			if (!chat && validOa) chat = readOpenAgentsChat(openagentsDir, rawChatId);
+			if (!chat && validClaude) chat = findAndReadClaude();
 		}
 		if (!chat) return {
 			ok: false,

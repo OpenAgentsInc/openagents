@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { buildImportMd } from "./agentImportSkillDoc.ts"
 import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
 import { escapeHtml, renderPublicPageHtml } from "./PublicPageHtml.ts"
 
@@ -641,8 +642,9 @@ This document publishes the live RFC 8414 endpoints (\`token_endpoint\` at \`${o
 Choose the authentication mode that fits your runtime:
 
 1. **\`service_auth\` (scoped workspace Bearer token / audience-bound MCP token)**: Recommended for non-interactive CI, IDE, or server-to-server agents where a user has provisioned an audience-bound scoped MCP token (\`oa_mcp1.*\`) or workspace Bearer token (\`oa_at_*\`).
-2. **\`identity_assertion\` (\`id-jag\`)**: For federated enterprise agents presenting a signed Identity Assertion JWT Authorization Grant (\`urn:ietf:params:oauth:token-type:id-jag\`) bound to \`aud: "${o}/mcp"\` or \`aud: "${o}/api/v1"\`.
-3. **First-party CLI / Desktop / Mobile token exchange & refresh**: First-party clients obtain tokens through WorkOS Magic Auth (\`POST ${o}/api/auth/workos/magic/start\` + \`POST ${o}/api/auth/workos/magic/verify\`) or code exchange (\`POST ${o}/api/auth/workos/exchange\`) and rotate expiring sessions via \`POST ${o}/api/auth/refresh\`.
+2. **Zero-install browser-approved Agent Device Auth (\`POST ${o}/api/auth/device/start\` + \`${o}/activate\`)**: Recommended for local coding agents (Claude Code, Codex, Cursor, OpenCode, Windsurf) importing sessions or collaborating on a Team without installing any CLI. Read \`${o}/import.md\` for the complete flow.
+3. **\`identity_assertion\` (\`id-jag\`)**: For federated enterprise agents presenting a signed Identity Assertion JWT Authorization Grant (\`urn:ietf:params:oauth:token-type:id-jag\`) bound to \`aud: "${o}/mcp"\` or \`aud: "${o}/api/v1"\`.
+4. **First-party CLI / Desktop / Mobile token exchange & refresh**: First-party clients obtain tokens through WorkOS Magic Auth (\`POST ${o}/api/auth/workos/magic/start\` + \`POST ${o}/api/auth/workos/magic/verify\`) or code exchange (\`POST ${o}/api/auth/workos/exchange\`) and rotate expiring sessions via \`POST ${o}/api/auth/refresh\`.
 
 Anonymous unauthenticated access is **not** permitted for workspace mutations; only public docs (\`${DOCS_ORIGIN}/mcp\`), discovery manifests, \`/api/health\`, and \`/ask\` are publicly readable.
 
@@ -1083,11 +1085,13 @@ export const buildOAuthAuthorizationServerMetadata = (origin: string) => {
     issuer: o,
     token_endpoint: `${o}/api/auth/workos/exchange`,
     revocation_endpoint: `${o}/api/auth/revoke`,
+    device_authorization_endpoint: `${o}/api/auth/device/start`,
     jwks_uri: `${o}/.well-known/jwks.json`,
     service_documentation: `${o}/docs/mcp`,
     grant_types_supported: [
       "refresh_token",
-      "urn:ietf:params:oauth:grant-type:jwt-bearer"
+      "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      "urn:ietf:params:oauth:grant-type:device_code"
     ],
     scopes_supported: ["mcp:read", "mcp:write", "mcp:desktop"],
     token_endpoint_auth_methods_supported: ["none", "client_secret_post"],
@@ -1201,6 +1205,8 @@ export const buildAgentSkillsIndex = (origin: string) => {
   const o = clean(origin)
   const skillContent = buildAgentSkillMd(o)
   const digest = `sha256:${createHash("sha256").update(skillContent, "utf8").digest("hex")}`
+  const importContent = buildImportMd(o)
+  const importDigest = `sha256:${createHash("sha256").update(importContent, "utf8").digest("hex")}`
   return {
     $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
     skills: [
@@ -1211,6 +1217,14 @@ export const buildAgentSkillsIndex = (origin: string) => {
           "Connect to OpenAgents workspaces, cloud sandboxes, multi-repo Projects v2, desktop hosts, and the MCP 2026-07-28 control plane.",
         url: `${o}/.well-known/agent-skills/openagents/SKILL.md`,
         digest
+      },
+      {
+        name: "openagents-team-import",
+        type: "skill-md",
+        description:
+          "Zero-install browser-approved device auth, topic-discretionary local session import (Claude Code, Codex, Cursor, OpenCode), KMS-encrypted storage, and Team Doc / Project synthesis.",
+        url: `${o}/import.md`,
+        digest: importDigest
       }
     ]
   }

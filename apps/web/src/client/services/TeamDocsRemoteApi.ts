@@ -252,6 +252,10 @@ const watchLiveOrPoll = (
   }
 }
 
+const OA_V2_PREFIX = "oa_v2:"
+const isCipher = (v: string | null | undefined): boolean =>
+  typeof v === "string" && v.startsWith(OA_V2_PREFIX)
+
 export const createRemoteTeamDocsApi = (options: RemoteTeamDocsOptions): TeamDocsApi => {
   const { rest, teamId } = options
   const pollMs = options.pollMs ?? TEAM_DOCS_POLL_MS
@@ -272,7 +276,23 @@ export const createRemoteTeamDocsApi = (options: RemoteTeamDocsOptions): TeamDoc
     watchList: (_teamId, onDocs, onError) =>
       watchLiveOrPoll(
         options.live,
-        (found, failed) => found.watchList(teamId, (raw) => onDocs(listOf(raw)), failed),
+        (found, failed) =>
+          found.watchList(
+            teamId,
+            (raw) => {
+              const parsed = listOf(raw)
+              if (parsed.some((d) => isCipher(d.title))) {
+                void rest("GET", base)
+                  .then((res) => {
+                    if (res.status === 200) onDocs(listOf(res.data))
+                  })
+                  .catch(() => {})
+                return
+              }
+              onDocs(parsed)
+            },
+            failed
+          ),
         () =>
           poll(
             pollMs,
@@ -290,7 +310,11 @@ export const createRemoteTeamDocsApi = (options: RemoteTeamDocsOptions): TeamDoc
       const found = await live()
       if (found === null) return restGet(docId)
       try {
-        return detailOf(await found.get(docId))
+        const det = detailOf(await found.get(docId))
+        if (det === null || isCipher(det.title) || isCipher(det.docJson)) {
+          return restGet(docId)
+        }
+        return det
       } catch {
         return restGet(docId)
       }
@@ -300,10 +324,27 @@ export const createRemoteTeamDocsApi = (options: RemoteTeamDocsOptions): TeamDoc
       watchLiveOrPoll(
         options.live,
         (found, failed) =>
-          found.watchSteps(docId, version, (raw) => {
-            const batch = stepsOf(raw)
-            if (batch !== null) onSteps(batch)
-          }, failed),
+          found.watchSteps(
+            docId,
+            version,
+            (raw) => {
+              const batch = stepsOf(raw)
+              if (batch === null) return
+              if (batch.steps.some((s) => isCipher(s.stepJson))) {
+                void rest("GET", `${docPath(docId, "steps")}?since=${version}`)
+                  .then((res) => {
+                    if (res.status === 200) {
+                      const hydrated = stepsOf(res.data)
+                      if (hydrated !== null) onSteps(hydrated)
+                    }
+                  })
+                  .catch(() => {})
+                return
+              }
+              onSteps(batch)
+            },
+            failed
+          ),
         () =>
           poll(
             pollMs,
@@ -318,8 +359,6 @@ export const createRemoteTeamDocsApi = (options: RemoteTeamDocsOptions): TeamDoc
       ),
 
     pushSteps: async (args) => {
-      const found = await live()
-      if (found !== null) return pushOf(await found.pushSteps(args), args.version)
       const res = await rest("POST", docPath(args.docId, "steps"), {
         version: args.version,
         steps: [...args.steps],
@@ -331,26 +370,28 @@ export const createRemoteTeamDocsApi = (options: RemoteTeamDocsOptions): TeamDoc
     },
 
     create: async (args) => {
-      const found = await live()
-      const raw = found !== null
-        ? await found.create(args)
-        : (await rest("POST", base, {
-          title: args.title,
-          access: args.access,
-          memberAccountIds: [...args.memberAccountIds]
-        })).data
-      const docId = text(raw, "docId")
-      if (docId === null || docId.length === 0) throw new Error(errorText(raw, "Couldn't create the doc."))
+      const res = await rest("POST", base, {
+        title: args.title,
+        access: args.access,
+        memberAccountIds: [...args.memberAccountIds]
+      })
+      if (res.status !== 201 && res.status !== 200) {
+        throw new Error(errorText(res.data, "Couldn't create the doc."))
+      }
+      const docId = text(res.data, "docId")
+      if (docId === null || docId.length === 0) {
+        throw new Error(errorText(res.data, "Couldn't create the doc."))
+      }
       return { docId }
     },
 
     update: async ({ docId, ...patch }) => {
-      const found = await live()
-      if (found !== null) return { ok: field(await found.update({ docId, ...patch }), "ok") !== false }
       const res = await rest("PATCH", docPath(docId), {
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.access !== undefined ? { access: patch.access } : {}),
-        ...(patch.memberAccountIds !== undefined ? { memberAccountIds: [...patch.memberAccountIds] } : {}),
+        ...(patch.memberAccountIds !== undefined
+          ? { memberAccountIds: [...patch.memberAccountIds] }
+          : {}),
         ...(patch.archived !== undefined ? { archived: patch.archived } : {})
       })
       if (res.status !== 200) throw new Error(errorText(res.data, "Couldn't save the change."))

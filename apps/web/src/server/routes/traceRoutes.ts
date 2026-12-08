@@ -7,6 +7,11 @@ import {
   ATIF_TRACE_SOURCES,
   type AtifTraceSource
 } from "@openagentsinc/shared/atif-traces.ts"
+import {
+  ConversationAccessSchema,
+  isConversationAccess,
+  type ConversationAccess
+} from "@openagentsinc/shared/conversation-access.ts"
 import { importConversationFromTraceId } from "../ConversationImportService.ts"
 import { TraceArchiveStoreError } from "../TraceArchiveStore.ts"
 import {
@@ -202,6 +207,9 @@ export const TraceRoutes = HttpRouter.addAll(
                 source: Schema.optional(Schema.String),
                 externalSessionId: Schema.optional(Schema.String),
                 project: Schema.optional(Schema.String),
+                teamId: Schema.optional(Schema.String),
+                access: Schema.optional(ConversationAccessSchema),
+                memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
                 title: Schema.optional(Schema.String),
                 tags: Schema.optional(Schema.Array(Schema.String))
               }),
@@ -216,6 +224,11 @@ export const TraceRoutes = HttpRouter.addAll(
                 ? { externalSessionId: body.externalSessionId }
                 : {}),
               ...(body.project !== undefined ? { project: body.project } : {}),
+              ...(body.teamId !== undefined ? { teamId: body.teamId } : {}),
+              ...(body.access !== undefined ? { access: body.access } : {}),
+              ...(body.memberAccountIds !== undefined
+                ? { memberAccountIds: body.memberAccountIds }
+                : {}),
               ...(body.title !== undefined ? { title: body.title } : {}),
               ...(body.tags !== undefined ? { tags: body.tags } : {})
             })
@@ -319,6 +332,20 @@ export const TraceRoutes = HttpRouter.addAll(
               url.searchParams.get("session_id") ??
               headerStr("x-atif-session-id")
             let project = url.searchParams.get("project") ?? headerStr("x-atif-project")
+            let teamId =
+              url.searchParams.get("teamId") ??
+              url.searchParams.get("team_id") ??
+              headerStr("x-atif-team-id")
+            const rawAccessParam =
+              url.searchParams.get("access") ?? headerStr("x-atif-access")
+            let access: ConversationAccess | undefined = isConversationAccess(rawAccessParam)
+              ? rawAccessParam
+              : undefined
+            let memberAccountIds = parseTagsHeaderOrParam(
+              url.searchParams.get("memberAccountIds") ??
+                url.searchParams.get("member_account_ids") ??
+                headerStr("x-atif-members")
+            )
             let title = url.searchParams.get("title") ?? headerStr("x-atif-title")
             let tags = parseTagsHeaderOrParam(
               url.searchParams.get("tags") ?? headerStr("x-atif-tags")
@@ -349,6 +376,18 @@ export const TraceRoutes = HttpRouter.addAll(
                     externalSessionId = rec["externalSessionId"]
                   }
                   if (typeof rec["project"] === "string") project = rec["project"]
+                  if (typeof rec["teamId"] === "string") teamId = rec["teamId"]
+                  else if (typeof rec["team_id"] === "string") teamId = rec["team_id"]
+                  if (isConversationAccess(rec["access"])) access = rec["access"]
+                  if (Array.isArray(rec["memberAccountIds"])) {
+                    memberAccountIds = rec["memberAccountIds"].filter(
+                      (m): m is string => typeof m === "string"
+                    )
+                  } else if (Array.isArray(rec["member_account_ids"])) {
+                    memberAccountIds = rec["member_account_ids"].filter(
+                      (m): m is string => typeof m === "string"
+                    )
+                  }
                   if (typeof rec["title"] === "string") title = rec["title"]
                   if (Array.isArray(rec["tags"])) {
                     tags = rec["tags"].filter((t): t is string => typeof t === "string")
@@ -368,6 +407,9 @@ export const TraceRoutes = HttpRouter.addAll(
               ...(source ? { source } : {}),
               ...(externalSessionId ? { externalSessionId } : {}),
               ...(project ? { project } : {}),
+              ...(teamId ? { teamId } : {}),
+              ...(access !== undefined ? { access } : {}),
+              ...(memberAccountIds ? { memberAccountIds } : {}),
               ...(title ? { title } : {}),
               ...(tags ? { tags } : {}),
               ...(expectedStepsDigest ? { expectedStepsDigest } : {}),
@@ -396,6 +438,8 @@ export const TraceRoutes = HttpRouter.addAll(
               return yield* jsonError(400, "Invalid source filter")
             }
             const project = url.searchParams.get("project") ?? undefined
+            const teamId =
+              url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? undefined
             const model = url.searchParams.get("model") ?? undefined
             const tool = url.searchParams.get("tool") ?? undefined
             const tag = url.searchParams.get("tag") ?? undefined
@@ -408,6 +452,7 @@ export const TraceRoutes = HttpRouter.addAll(
               query: q,
               ...(source !== undefined ? { source } : {}),
               ...(project ? { project } : {}),
+              ...(teamId ? { teamId } : {}),
               ...(model ? { model } : {}),
               ...(tool ? { tool } : {}),
               ...(tag ? { tag } : {}),
@@ -457,6 +502,8 @@ export const TraceRoutes = HttpRouter.addAll(
               return yield* jsonError(400, "Invalid source filter")
             }
             const project = url.searchParams.get("project") ?? undefined
+            const teamId =
+              url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? undefined
             const model = url.searchParams.get("model") ?? undefined
             const tool = url.searchParams.get("tool") ?? undefined
             const tag = url.searchParams.get("tag") ?? undefined
@@ -469,6 +516,7 @@ export const TraceRoutes = HttpRouter.addAll(
             const traces = yield* traceStore.listTraces(principal.accountId, {
               ...(source !== undefined ? { source } : {}),
               ...(project ? { project } : {}),
+              ...(teamId ? { teamId } : {}),
               ...(model ? { model } : {}),
               ...(tool ? { tool } : {}),
               ...(tag ? { tag } : {}),
@@ -594,6 +642,8 @@ export const TraceRoutes = HttpRouter.addAll(
                 title: Schema.optional(Schema.String),
                 projectId: Schema.optional(Schema.String),
                 teamId: Schema.optional(Schema.String),
+                access: Schema.optional(ConversationAccessSchema),
+                memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
                 workspace: Schema.optional(Schema.String),
                 model: Schema.optional(Schema.String)
               }),

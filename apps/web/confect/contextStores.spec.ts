@@ -190,4 +190,17 @@ export default GroupSpec.make()
       }),
       returns: () => Schema.Array(contextChunksTable.Doc),
     }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listContextChunksInternal",
+      args: () => ({
+        scope: Schema.optional(ContextScopeSchema),
+        ownerId: Schema.optional(Schema.String),
+        projectId: Schema.optional(Schema.String),
+        teamId: Schema.optional(Schema.String),
+        limit: Schema.optional(Schema.Number),
+      }),
+      returns: () => Schema.Array(contextChunksTable.Doc),
+    }),
   );

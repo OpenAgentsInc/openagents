@@ -95,10 +95,10 @@ describe("Projects v2 MCP 2026-07-28 Surface (Issue #16)", () => {
           version: "2.0.0"
         })
 
-        // 1. Discover all 119 tools + verify read/write annotations
+        // 1. Discover all 122 tools + verify read/write annotations
         const toolsRes = yield* client.listTools()
         const byName = new Map(toolsRes.tools.map((t) => [t.name, t]))
-        assert.strictEqual(byName.size, 119)
+        assert.strictEqual(byName.size, 122)
         assert.strictEqual(byName.get("list_projects")?.annotations?.readOnlyHint, true)
         assert.strictEqual(byName.get("delete_project")?.annotations?.destructiveHint, true)
         assert.strictEqual(byName.get("verify_memory_ledger")?.annotations?.readOnlyHint, true)

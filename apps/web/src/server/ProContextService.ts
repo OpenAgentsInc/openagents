@@ -42,7 +42,16 @@ import {
   type ConvexAdminClientApi,
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
+import {
+  EncryptionKeyService,
+  type EncryptionKeyServiceApi
+} from "./crypto/EncryptionKeyService.ts"
 import { MemoryLedgerStore, type MemoryLedgerStoreApi } from "./MemoryLedgerStore.ts"
+import {
+  encryptContextChunkFields,
+  hydrateAuthorizedTeamAndSessionCandidates,
+  readThroughConvexContextChunks
+} from "./proContextCrypto.ts"
 import {
   computeContextEmbeddings,
   executeConnectorMountIngestion,
@@ -59,6 +68,7 @@ import { hydrateMemoryStoresFromConvex } from "./proConvexReadThrough.ts"
 import { ProjectWorkspaceStore, type ProjectWorkspaceStoreApi } from "./ProjectWorkspaceStore.ts"
 import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStore.ts"
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
+import { TeamDocStore, type TeamDocStoreApi } from "./TeamDocStore.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
 
 export class ProContextError extends Data.TaggedError("ProContextError")<{
@@ -201,12 +211,23 @@ interface MakeProContextDeps {
   readonly workspaceStore: ProjectWorkspaceStoreApi
   readonly eventStore: SessionEventStoreApi
   readonly hub: Context.Service.Shape<typeof SessionHub>
+  readonly teamDocStore?: TeamDocStoreApi | null | undefined
+  readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
   readonly convexClient?: ConvexAdminClientApi | null | undefined
   readonly embeddingConfig?: EmbeddingProviderConfig | undefined
 }
 
 export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextServiceApi => {
-  const { memoryLedger, teamProjectStore, workspaceStore, eventStore, hub, convexClient } = deps
+  const {
+    memoryLedger,
+    teamProjectStore,
+    workspaceStore,
+    eventStore,
+    hub,
+    teamDocStore,
+    encryptionService,
+    convexClient
+  } = deps
   const stores = new Map<string, StoredMemoryStoreDoc>()
   const entriesByStore = new Map<string, Map<string, StoredMemoryEntryDoc>>()
   const versionsByStore = new Map<string, Array<StoredMemoryVersionDoc>>()
@@ -326,8 +347,17 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
       return { teamId: ownerId }
     })
 
-  const persistChunkBestEffort = (chunk: ContextChunkRecord): Effect.Effect<void> =>
+  const persistChunkEffect = (
+    accountId: string,
+    chunk: ContextChunkRecord
+  ): Effect.Effect<void, ProContextError> =>
     Effect.gen(function*() {
+      const sealed = yield* encryptContextChunkFields(
+        encryptionService,
+        accountId,
+        chunk,
+        (err) => new ProContextError(err.message, err.status, err.reason)
+      )
       customChunks.set(chunk.chunkId, chunk)
       if (!convexClient) return
       const paddedEmbedding =
@@ -344,9 +374,9 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
           sourceId: chunk.sourceId,
           ...(chunk.sourceRevision ? { sourceRevision: chunk.sourceRevision } : {}),
           ...(chunk.mountId ? { mountId: chunk.mountId } : {}),
-          title: chunk.title,
+          title: sealed.title,
           pathOrUrl: chunk.pathOrUrl,
-          text: chunk.text,
+          text: sealed.text,
           sha256: chunk.sha256,
           tokenCount: chunk.tokenCount,
           authorityTier: chunk.authorityTier,
@@ -359,6 +389,9 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
         .pipe(Effect.catch(() => Effect.void))
     })
 
+  const persistChunkBestEffort = (chunk: ContextChunkRecord): Effect.Effect<void> =>
+    persistChunkEffect(chunk.ownerId, chunk).pipe(Effect.catch(() => Effect.void))
+
   const upsertContextChunk: ProContextServiceApi["upsertContextChunk"] = (accountId, input) =>
     Effect.gen(function*() {
       const secretCheck = assertCleanContextText(`${input.title}\n${input.text}`, input.pathOrUrl)
@@ -367,24 +400,27 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
           new ProContextError(secretCheck.reason, 400, "secret_detected")
         )
       }
-      if (input.scope !== "public") {
-        yield* assertScopeAuthorized(
-          accountId,
-          input.scope as MemoryScope,
-          input.ownerId
-        )
-      }
+      const resolvedScope =
+        input.scope !== "public"
+          ? yield* assertScopeAuthorized(accountId, input.scope as MemoryScope, input.ownerId)
+          : undefined
       const nowMs = Date.now()
       const sha256 = memorySha256Hex(input.text)
       const visibility: ResourceVisibility =
         input.visibility ??
-        (input.scope === "public" ? "public" : input.scope === "user" || input.scope === "session" ? "private" : "team")
+        (input.scope === "public"
+          ? "public"
+          : input.scope === "user" || input.scope === "session"
+            ? "private"
+            : "team")
+      const effectiveTeamId = input.teamId ?? resolvedScope?.teamId
+      const effectiveProjectId = input.projectId ?? resolvedScope?.projectId
       const chunk: ContextChunkRecord = {
         chunkId: input.chunkId?.trim() || makePrefixedId("chk"),
         scope: input.scope,
         ownerId: input.ownerId,
-        ...(input.projectId ? { projectId: input.projectId } : {}),
-        ...(input.teamId ? { teamId: input.teamId } : {}),
+        ...(effectiveProjectId ? { projectId: effectiveProjectId } : {}),
+        ...(effectiveTeamId ? { teamId: effectiveTeamId } : {}),
         visibility,
         sourceKind: input.sourceKind,
         sourceId: input.sourceId,
@@ -397,7 +433,7 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
         embedding: [...computeDeterministicTextEmbedding(`${input.title} ${input.text}`)],
         updatedMs: nowMs
       }
-      yield* persistChunkBestEffort(chunk)
+      yield* persistChunkEffect(accountId, chunk)
       return chunk
     })
 
@@ -1036,7 +1072,7 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
         { scope: "project", ownerKey: projectId },
         ...(teamId ? [{ scope: "team" as const, ownerKey: teamId }] : [])
       ]
-      const [memFactsRes, wsOpt, convs] = yield* Effect.all([
+      const [memFactsRes, wsOpt, convs, persistedChunks] = yield* Effect.all([
         memoryLedger
           .searchFacts(accountId, { scopes: memoryTargets, limit: 150 })
           .pipe(Effect.orElseSucceed(() => ({ facts: [], conflicts: [] }))),
@@ -1045,12 +1081,37 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
           .pipe(Effect.orElseSucceed(() => null)),
         eventStore
           .listConversations(accountId, { projectId })
-          .pipe(Effect.orElseSucceed(() => []))
+          .pipe(Effect.orElseSucceed(() => [])),
+        readThroughConvexContextChunks({
+          convexClient,
+          encryptionService,
+          accountId,
+          projectId,
+          teamId,
+          mapErr: (err) => new ProContextError(err.message, err.status, err.reason)
+        })
       ])
 
+      const { allAuthorizedConvs, extraChunks } =
+        yield* hydrateAuthorizedTeamAndSessionCandidates({
+          accountId,
+          projectId,
+          teamId,
+          projectConvs: convs,
+          eventStore,
+          teamDocStore
+        })
+
       const candidateMap = new Map<string, ContextChunkRecord>()
+      for (const persisted of persistedChunks) {
+        customChunks.set(persisted.chunkId, persisted)
+        candidateMap.set(persisted.chunkId, persisted)
+      }
       for (const custom of customChunks.values()) {
         candidateMap.set(custom.chunkId, custom)
+      }
+      for (const extra of extraChunks) {
+        candidateMap.set(extra.chunkId, extra)
       }
 
       for (const ranked of memFactsRes.facts) {
@@ -1135,7 +1196,7 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
         }
       }
 
-      const authorizedSessionIds = new Set(convs.map((c) => c.id))
+      const authorizedSessionIds = new Set(allAuthorizedConvs.map((c) => c.id))
       return selectContextWithEvidenceGraph({
         projectId,
         candidates: Array.from(candidateMap.values()),
@@ -1261,27 +1322,17 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
             ...(ws.project.teamId ? { teamId: ws.project.teamId } : {})
           })
           .pipe(Effect.ignore)
-        yield* eventStore
-          .appendEvent(accountId, {
-            conversation: coordId,
-            turn: turnId,
-            event: { kind: "user_message", text: rawText }
-          })
-          .pipe(Effect.ignore)
-        yield* eventStore
-          .appendEvent(accountId, {
-            conversation: coordId,
-            turn: turnId,
-            event: { kind: "text_delta", text: summary }
-          })
-          .pipe(Effect.ignore)
-        yield* eventStore
-          .appendEvent(accountId, {
-            conversation: coordId,
-            turn: turnId,
-            event: { kind: "completed", text: summary, stopReason: "end_turn" }
-          })
-          .pipe(Effect.ignore)
+      yield* Effect.forEach(
+        [
+          { kind: "user_message" as const, text: rawText },
+          { kind: "text_delta" as const, text: summary },
+          { kind: "completed" as const, text: summary, stopReason: "end_turn" }
+        ],
+        (event) =>
+          eventStore
+            .appendEvent(accountId, { conversation: coordId, turn: turnId, event })
+            .pipe(Effect.ignore)
+      )
 
         return {
           action: "replied_coordinator",
@@ -1384,6 +1435,8 @@ export class ProContextService extends Context.Service<
         const workspaceStore = yield* ProjectWorkspaceStore
         const eventStore = yield* SessionEventStore
         const hub = yield* SessionHub
+        const teamDocOpt = yield* Effect.serviceOption(TeamDocStore)
+        const encOpt = yield* Effect.serviceOption(EncryptionKeyService)
         return ProContextService.of(
           makeProContextServiceImpl({
             memoryLedger,
@@ -1391,6 +1444,8 @@ export class ProContextService extends Context.Service<
             workspaceStore,
             eventStore,
             hub,
+            teamDocStore: teamDocOpt._tag === "Some" ? teamDocOpt.value : null,
+            encryptionService: encOpt._tag === "Some" ? encOpt.value : null,
             convexClient: opts?.convexClient ?? null,
             embeddingConfig: opts?.embeddingConfig
           })
@@ -1413,6 +1468,8 @@ export class ProContextService extends Context.Service<
           const workspaceStore = yield* ProjectWorkspaceStore
           const eventStore = yield* SessionEventStore
           const hub = yield* SessionHub
+          const teamDocOpt = yield* Effect.serviceOption(TeamDocStore)
+          const encOpt = yield* Effect.serviceOption(EncryptionKeyService)
           return ProContextService.of(
             makeProContextServiceImpl({
               memoryLedger,
@@ -1420,6 +1477,8 @@ export class ProContextService extends Context.Service<
               workspaceStore,
               eventStore,
               hub,
+              teamDocStore: teamDocOpt._tag === "Some" ? teamDocOpt.value : null,
+              encryptionService: encOpt._tag === "Some" ? encOpt.value : null,
               convexClient
             })
           )

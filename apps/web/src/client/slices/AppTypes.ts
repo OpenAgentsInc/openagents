@@ -667,7 +667,9 @@ export const sessionIdFromRoute = (route: AppRoute, fallback: string): string =>
     : fallback
 
 export const authRedirectPathForRoute = (route: AppRoute): string =>
-  route._tag === "Conversation"
+  route._tag === "Activate"
+    ? AppRoute.print(route)
+    : route._tag === "Conversation"
     ? `/chat/${encodeURIComponent(route.params.id)}`
     : route._tag === "LegacyConversation"
       ? `/c/${encodeURIComponent(route.params.id)}`

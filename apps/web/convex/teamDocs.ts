@@ -4,6 +4,7 @@ export const applyEdit = registeredFunctions.applyEdit;
 export const applyEditInternal = registeredFunctions.applyEditInternal;
 export const attachImage = registeredFunctions.attachImage;
 export const attachImageInternal = registeredFunctions.attachImageInternal;
+export const commitEncryptedStepsInternal = registeredFunctions.commitEncryptedStepsInternal;
 export const create = registeredFunctions.create;
 export const createInternal = registeredFunctions.createInternal;
 export const generateImageUploadUrl = registeredFunctions.generateImageUploadUrl;

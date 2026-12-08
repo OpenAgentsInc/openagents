@@ -4,6 +4,7 @@ import { Id } from "./_generated/id";
 import atifTracesTable from "./_generated/tables/atifTraces";
 import atifTraceUploadsTable from "./_generated/tables/atifTraceUploads";
 import RequireAccount from "./middleware/RequireAccount.spec";
+import { ConversationAccessSchema } from "./shared/schemas";
 import { AtifTraceSourceSchema, AtifTraceStateSchema } from "./shared/traces";
 
 export class TraceNotFoundError extends Schema.TaggedError<
@@ -36,6 +37,9 @@ export const TraceErrorUnion = Schema.Union([
 
 const upsertTraceArgs = {
   traceId: Schema.String,
+  teamId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
   schemaVersion: Schema.String,
   trajectoryId: Schema.String,
   externalSessionId: Schema.String,
@@ -97,6 +101,7 @@ export default GroupSpec.make()
       name: "listTraces",
       args: () => ({
         sourceHarness: Schema.optional(AtifTraceSourceSchema),
+        teamId: Schema.optional(Schema.String),
         limit: Schema.optional(Schema.Number),
       }),
       returns: () => Schema.Array(atifTracesTable.Doc),
@@ -138,6 +143,7 @@ export default GroupSpec.make()
       name: "listTracesInternal",
       args: () => ({
         accountId: Schema.String,
+        teamId: Schema.optional(Schema.String),
         sourceHarness: Schema.optional(AtifTraceSourceSchema),
         limit: Schema.optional(Schema.Number),
       }),
@@ -189,6 +195,9 @@ export default GroupSpec.make()
       args: () => ({
         accountId: Schema.String,
         uploadId: Schema.String,
+        teamId: Schema.optional(Schema.String),
+        access: Schema.optional(ConversationAccessSchema),
+        memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
         sourceHarness: Schema.optional(AtifTraceSourceSchema),
         externalSessionId: Schema.optional(Schema.String),
         project: Schema.optional(Schema.String),

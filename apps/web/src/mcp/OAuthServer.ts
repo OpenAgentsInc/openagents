@@ -1,7 +1,7 @@
-import { createHmac, timingSafeEqual } from "node:crypto"
 import { Context, Data, Effect, Schema } from "effect"
 import { McpSchema, McpServer } from "effect/ai"
 import type { ActionEffectKind, ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
+import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
 import type { Auth as AuthService, AuthPrincipal } from "../server/Auth.ts"
 import {
   type ClientIdMetadataDocument,
@@ -33,6 +33,9 @@ export interface McpAccountContext {
   readonly sessionId: string
   readonly scopes: ReadonlyArray<string>
   readonly origin: string
+  readonly defaultTeamId?: string | undefined
+  readonly defaultProjectId?: string | undefined
+  readonly defaultAccess?: ConversationAccess | undefined
   readonly credentialId?: string | undefined
   readonly maxEffect?: ActionEffectKind | undefined
   readonly allowedActions?: ReadonlyArray<string> | undefined
@@ -70,148 +73,21 @@ export class McpHttpAuthFailure extends Data.TaggedError("McpHttpAuthFailure")<{
   readonly errorDescription: string
 }> {}
 
-export interface ScopedMcpTokenPayload {
-  readonly v: 1
-  readonly accountId: string
-  readonly kind: "person" | "dev"
-  readonly label: string
-  readonly email?: string | undefined
-  readonly sessionId: string
-  readonly aud: string
-  readonly scopes: ReadonlyArray<string>
-  readonly iat: number
-  readonly exp: number
-}
+import {
+  canonicalizeForAudience,
+  MCP_TOKEN_PREFIX,
+  resolveMcpSigningSecret,
+  signMcpAccessToken,
+  verifyMcpAccessToken,
+  type ScopedMcpTokenPayload
+} from "../server/crypto/McpTokenCodec.ts"
 
-const MCP_TOKEN_PREFIX = "oa_mcp1"
-
-const canonicalizeForAudience = (rawUrl: string): string => {
-  try {
-    const parsed = new URL(rawUrl)
-    const scheme = parsed.protocol.toLowerCase()
-    const host = parsed.hostname.toLowerCase()
-    const defaultPort = scheme === "https:" ? "443" : "80"
-    const port = parsed.port && parsed.port !== defaultPort ? `:${parsed.port}` : ""
-    let pathname = parsed.pathname || "/"
-    if (pathname.length > 1 && pathname.endsWith("/")) {
-      pathname = pathname.replace(/\/+$/, "")
-    }
-    const pathPart = pathname === "/" ? "" : pathname
-    return `${scheme}//${host}${port}${pathPart}`
-  } catch {
-    return rawUrl.trim().replace(/\/+$/, "")
-  }
-}
-
-/**
- * Signs an RFC 8707 audience-bound, scope-limited MCP access token (`oa_mcp1.<payload>.<sig>`).
- */
-export const signMcpAccessToken = (
-  input: {
-    readonly accountId: string
-    readonly kind?: "person" | "dev" | undefined
-    readonly label?: string | undefined
-    readonly email?: string | undefined
-    readonly sessionId?: string | undefined
-    readonly aud: string
-    readonly scopes: ReadonlyArray<string>
-    readonly ttlSeconds?: number | undefined
-  },
-  secret: string,
-  nowMs = Date.now()
-): string => {
-  const ttlSec = Math.max(10, Math.floor(input.ttlSeconds ?? 3600))
-  const payload: ScopedMcpTokenPayload = {
-    v: 1,
-    accountId: input.accountId,
-    kind: input.kind ?? "person",
-    label: input.label ?? input.accountId,
-    ...(input.email !== undefined ? { email: input.email } : {}),
-    sessionId: input.sessionId ?? `mcp_${input.accountId}`,
-    aud: canonicalizeForAudience(input.aud),
-    scopes: [...input.scopes],
-    iat: Math.floor(nowMs / 1000),
-    exp: Math.floor(nowMs / 1000) + ttlSec
-  }
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
-  const sig = createHmac("sha256", secret).update(`${MCP_TOKEN_PREFIX}.${encoded}`).digest("base64url")
-  return `${MCP_TOKEN_PREFIX}.${encoded}.${sig}`
-}
-
-/**
- * Verifies an RFC 8707 audience-bound MCP access token (`oa_mcp1.<payload>.<sig>`).
- * Returns `null` if the token is not an `oa_mcp1` token or fails signature/expiry/audience validation.
- */
-export const verifyMcpAccessToken = (
-  rawToken: string,
-  secret: string,
-  expectedAudience?: string | undefined,
-  nowMs = Date.now()
-): { readonly status: "not_mcp_token" } | { readonly status: "invalid"; readonly reason: string } | { readonly status: "ok"; readonly payload: ScopedMcpTokenPayload } => {
-  if (!rawToken.startsWith(`${MCP_TOKEN_PREFIX}.`)) {
-    return { status: "not_mcp_token" }
-  }
-  if (!secret || secret.length === 0) {
-    return { status: "invalid", reason: "Server secret not configured for MCP access tokens" }
-  }
-  const parts = rawToken.split(".")
-  if (parts.length !== 3 || parts[0] !== MCP_TOKEN_PREFIX) {
-    return { status: "invalid", reason: "Malformed MCP access token" }
-  }
-  const encoded = parts[1]!
-  const actualSig = parts[2]!
-  const expectedSig = createHmac("sha256", secret)
-    .update(`${MCP_TOKEN_PREFIX}.${encoded}`)
-    .digest("base64url")
-  const a = Buffer.from(actualSig)
-  const b = Buffer.from(expectedSig)
-  if (a.length !== b.length || !timingSafeEqual(a, b)) {
-    return { status: "invalid", reason: "Invalid MCP access token signature" }
-  }
-  try {
-    const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as Partial<ScopedMcpTokenPayload>
-    if (
-      parsed.v !== 1 ||
-      typeof parsed.accountId !== "string" ||
-      parsed.accountId.length === 0 ||
-      typeof parsed.aud !== "string" ||
-      typeof parsed.exp !== "number" ||
-      !Array.isArray(parsed.scopes)
-    ) {
-      return { status: "invalid", reason: "Invalid MCP access token claims" }
-    }
-    const nowSec = Math.floor(nowMs / 1000)
-    if (nowSec >= parsed.exp) {
-      return { status: "invalid", reason: "MCP access token has expired" }
-    }
-    if (expectedAudience !== undefined) {
-      const expectedAud = canonicalizeForAudience(expectedAudience)
-      const tokenAud = canonicalizeForAudience(parsed.aud)
-      if (tokenAud !== expectedAud) {
-        return {
-          status: "invalid",
-          reason: `Token audience '${tokenAud}' does not match MCP resource '${expectedAud}'`
-        }
-      }
-    }
-    return {
-      status: "ok",
-      payload: {
-        v: 1,
-        accountId: parsed.accountId,
-        kind: parsed.kind === "dev" ? "dev" : "person",
-        label: typeof parsed.label === "string" ? parsed.label : parsed.accountId,
-        ...(typeof parsed.email === "string" ? { email: parsed.email } : {}),
-        sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : `mcp_${parsed.accountId}`,
-        aud: parsed.aud,
-        scopes: parsed.scopes.filter((s): s is string => typeof s === "string"),
-        iat: typeof parsed.iat === "number" ? parsed.iat : 0,
-        exp: parsed.exp
-      }
-    }
-  } catch {
-    return { status: "invalid", reason: "Unparseable MCP access token payload" }
-  }
+export {
+  canonicalizeForAudience,
+  MCP_TOKEN_PREFIX,
+  signMcpAccessToken,
+  verifyMcpAccessToken,
+  type ScopedMcpTokenPayload
 }
 
 export const resolveRequestOrigin = (
@@ -398,6 +274,9 @@ export const requiredScopesForMcpCall = (
       target === "send_message" ||
       target === "steer_or_stop" ||
       target === "delete_trace" ||
+      target === "import_trace_conversation" ||
+      target === "import_conversations_batch" ||
+      target === "ingest_trace" ||
       PROJECTS_MCP_WRITE_TOOLS.has(target) ||
       RUNTIMES_MCP_WRITE_TOOLS.has(target) ||
       CAPABILITIES_MCP_WRITE_TOOLS.has(target) ||
@@ -435,7 +314,12 @@ const principalToMcpAccount = (
   ...(principal.email !== undefined ? { email: principal.email } : {}),
   sessionId: principal.sessionId ?? `mcp_${principal.accountId}`,
   scopes,
-  origin
+  origin,
+  ...(principal.defaultTeamId !== undefined ? { defaultTeamId: principal.defaultTeamId } : {}),
+  ...(principal.defaultProjectId !== undefined
+    ? { defaultProjectId: principal.defaultProjectId }
+    : {}),
+  ...(principal.defaultAccess !== undefined ? { defaultAccess: principal.defaultAccess } : {})
 })
 
 /**
@@ -508,10 +392,11 @@ export const authenticateMcpHttpRequest = (options: {
         }
         return collabAcc
       }
-      let mcpCheck = verifyMcpAccessToken(rawToken, options.auth.sessionSecret, resourceUrl)
+      const mcpSecret = resolveMcpSigningSecret(options.auth.sessionSecret)
+      let mcpCheck = verifyMcpAccessToken(rawToken, mcpSecret, resourceUrl)
       if (mcpCheck.status === "invalid" && resourcePath === "/mcp/gateway") {
         // Also accept tokens minted for parent `${origin}/mcp` on `/mcp/gateway`
-        const parentCheck = verifyMcpAccessToken(rawToken, options.auth.sessionSecret, `${cleanOrigin}/mcp`)
+        const parentCheck = verifyMcpAccessToken(rawToken, mcpSecret, `${cleanOrigin}/mcp`)
         if (parentCheck.status === "ok") mcpCheck = parentCheck
       }
       if (mcpCheck.status === "invalid") {
@@ -555,7 +440,16 @@ export const authenticateMcpHttpRequest = (options: {
           ...(mcpCheck.payload.email !== undefined ? { email: mcpCheck.payload.email } : {}),
           sessionId: mcpCheck.payload.sessionId,
           scopes: mcpCheck.payload.scopes,
-          origin: cleanOrigin
+          origin: cleanOrigin,
+          ...(mcpCheck.payload.defaultTeamId !== undefined
+            ? { defaultTeamId: mcpCheck.payload.defaultTeamId }
+            : {}),
+          ...(mcpCheck.payload.defaultProjectId !== undefined
+            ? { defaultProjectId: mcpCheck.payload.defaultProjectId }
+            : {}),
+          ...(mcpCheck.payload.defaultAccess !== undefined
+            ? { defaultAccess: mcpCheck.payload.defaultAccess }
+            : {})
         }
         if (!hasRequiredScopes(account.scopes, requiredScopes)) {
           const desc = `Required scope(s): ${requiredScopes.join(" ")}`

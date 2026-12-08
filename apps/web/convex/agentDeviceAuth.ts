@@ -1,0 +1,10 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/agentDeviceAuth";
+
+export const approveDeviceCodeInternal = registeredFunctions.approveDeviceCodeInternal;
+export const createDeviceCodeInternal = registeredFunctions.createDeviceCodeInternal;
+export const denyDeviceCodeInternal = registeredFunctions.denyDeviceCodeInternal;
+export const getDeviceCodeByUserCodeInternal = registeredFunctions.getDeviceCodeByUserCodeInternal;
+export const listAgentTokensByAccountInternal = registeredFunctions.listAgentTokensByAccountInternal;
+export const pollDeviceCodeInternal = registeredFunctions.pollDeviceCodeInternal;
+export const recordIssuedAgentTokenInternal = registeredFunctions.recordIssuedAgentTokenInternal;
+export const revokeAgentTokenInternal = registeredFunctions.revokeAgentTokenInternal;

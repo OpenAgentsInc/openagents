@@ -265,13 +265,32 @@ export default GroupSpec.make()
   .addFunction(
     FunctionSpec.internalMutation({
       name: "createInternal",
-      // `docJson` is here only: the REST create route may carry a first page.
+      // `docJson` and optional pre-generated `docId` (for KMS recordId AAD binding) live on the server twin.
       args: () => ({
         ...account,
         ...createArgs,
+        docId: Schema.optional(Schema.String),
         docJson: Schema.optional(Schema.String),
       }),
       returns: () => CreatedResult,
+      error: () => TeamDocErrorUnion,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "commitEncryptedStepsInternal",
+      args: () => ({
+        ...account,
+        docId: Schema.String,
+        expectedVersion: Schema.Number,
+        newDocJson: Schema.String,
+        encryptedSteps: Schema.Array(Schema.String),
+        clientId: Schema.String,
+        actorKind: Schema.optional(TeamDocActorKindSchema),
+        actorLabel: Schema.optional(Schema.String),
+        agentRunId: Schema.optional(Schema.String),
+      }),
+      returns: () => TeamDocPushResult,
       error: () => TeamDocErrorUnion,
     }),
   )

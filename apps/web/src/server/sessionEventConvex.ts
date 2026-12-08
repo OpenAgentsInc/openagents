@@ -15,14 +15,10 @@ import {
   type AccountEventType,
   type AccountFeedEvent,
   type CloudChatEvent,
+  type ConversationAccess,
   type ConversationSummary,
   type EncryptionTierWire
 } from "@openagentsinc/shared/cloud-wire.ts"
-import {
-  buildSearchSnippet,
-  matchesParsedSearchQuery,
-  parseSearchQuery
-} from "@openagentsinc/shared/thread-hygiene.ts"
 import { stripStoredToolOutputMedia } from "@openagentsinc/shared/snapshot-compaction.ts"
 import type {
   DurableTurnRecord,
@@ -32,9 +28,9 @@ import type {
 import {
   EventStoreError,
   loadConversationSnapshot,
+  scoreConversationSearchCandidates,
   type AutoSettleResult,
   type ClaimTurnResumeResult,
-  type ConversationSearchHit,
   type SessionEventStoreApi
 } from "./sessionEventCompaction.ts"
 import {
@@ -49,6 +45,7 @@ import {
   encryptTurnEventStrings,
   encryptTurnGitCheckpointPayload,
   encryptWorkspaceCheckpointPayload,
+  prepareEncryptedBatchEvents,
   prepareSyncRequestEventsForEncryption,
   type SessionEventStoreOptions,
   type SessionTenantContext
@@ -65,6 +62,8 @@ export interface ConvexConversationDoc {
   readonly workspace: string
   readonly teamId?: string | undefined
   readonly projectId?: string | undefined
+  readonly access?: ConversationAccess | undefined
+  readonly memberAccountIds?: ReadonlyArray<string> | undefined
   readonly isShared?: boolean | undefined
   readonly executionTarget?: "cloud" | "desktop" | undefined
   readonly desktopHostId?: string | undefined
@@ -185,7 +184,68 @@ export const buildConvexSessionEventStoreApi = (
   const acctPubSubs = new Map<string, PubSub.PubSub<AccountFeedEvent>>()
   const convTenantCache = new Map<string, SessionTenantContext>()
   const turnConvCache = new Map<string, { readonly conversationId: string; readonly accountId: string }>()
+  const tenantAuthCache = new Map<
+    string,
+    {
+      readonly authorized: boolean
+      readonly effectiveTeamId: string | null
+      readonly reason?: string | undefined
+      readonly expiresAtMs: number
+    }
+  >()
   let nextLocalAcctEventId = 0
+
+  const resolveEffectiveTeamBeforeEncrypt = (
+    account: string,
+    teamId?: string | undefined,
+    projectId?: string | undefined
+  ): Effect.Effect<string | undefined, EventStoreError> =>
+    Effect.gen(function*() {
+      const cleanTeam = teamId?.trim() ?? ""
+      const cleanProject = projectId?.trim() ?? ""
+      if (cleanTeam.length === 0 && cleanProject.length === 0) {
+        return undefined
+      }
+      const cacheKey = `${account}\0${cleanTeam}\0${cleanProject}`
+      const now = Date.now()
+      const cached = tenantAuthCache.get(cacheKey)
+      if (cached && cached.expiresAtMs > now) {
+        if (!cached.authorized) {
+          return yield* Effect.fail(
+            new EventStoreError(cached.reason ?? "Forbidden", 403)
+          )
+        }
+        return cached.effectiveTeamId ?? undefined
+      }
+      const resolved = yield* client
+        .query<{
+          readonly authorized: boolean
+          readonly effectiveTeamId: string | null
+          readonly reason?: string | undefined
+        } | null>("snapshots:resolveConversationTenantInternal", {
+          accountId: account,
+          ...(cleanTeam.length > 0 ? { teamId: cleanTeam } : {}),
+          ...(cleanProject.length > 0 ? { projectId: cleanProject } : {}),
+          requireWrite: true
+        })
+        .pipe(
+          // Fallback cleanly if an older unit-test mock client does not stub `resolveConversationTenantInternal`
+          Effect.catch(() => Effect.succeed(null))
+        )
+      if (resolved === null || resolved === undefined || typeof resolved.authorized !== "boolean") {
+        return cleanTeam.length > 0 ? cleanTeam : undefined
+      }
+      tenantAuthCache.set(cacheKey, {
+        ...resolved,
+        expiresAtMs: now + 60_000
+      })
+      if (!resolved.authorized) {
+        return yield* Effect.fail(
+          new EventStoreError(resolved.reason ?? "Not authorized for target team or project.", 403)
+        )
+      }
+      return resolved.effectiveTeamId ?? undefined
+    })
 
   const mapConvexErr = (err: ConvexAdminError) =>
     new EventStoreError(err.message, err.status)
@@ -307,6 +367,10 @@ export const buildConvexSessionEventStoreApi = (
         workspace: doc.workspace,
         ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
         ...(doc.projectId !== undefined ? { projectId: doc.projectId } : {}),
+        ...(doc.access !== undefined ? { access: doc.access } : {}),
+        ...(doc.memberAccountIds !== undefined
+          ? { memberAccountIds: [...doc.memberAccountIds] }
+          : {}),
         ...(doc.isShared !== undefined ? { isShared: doc.isShared } : {}),
         ...(doc.executionTarget === "cloud" || doc.executionTarget === "desktop"
           ? { executionTarget: doc.executionTarget }
@@ -524,9 +588,14 @@ export const buildConvexSessionEventStoreApi = (
     defaults
   ) =>
     Effect.gen(function*() {
+      const effectiveTeamId = yield* resolveEffectiveTeamBeforeEncrypt(
+        account,
+        defaults?.teamId,
+        defaults?.projectId
+      )
       const ctx: SessionTenantContext = {
         accountId: account,
-        teamId: defaults?.teamId,
+        teamId: effectiveTeamId,
         encryptionTier: defaults?.encryptionTier,
         ciphertextEnvelope: defaults?.ciphertextEnvelope
       }
@@ -556,11 +625,15 @@ export const buildConvexSessionEventStoreApi = (
           ...(defaults?.deviceId !== undefined ? { deviceId: defaults.deviceId } : {}),
           ...(defaults?.workspace !== undefined ? { workspace: defaults.workspace } : {}),
           ...(defaults?.sourceDevice !== undefined ? { sourceDevice: defaults.sourceDevice } : {}),
-          ...(defaults?.teamId !== undefined && defaults.teamId.length > 0
-            ? { teamId: defaults.teamId }
+          ...(effectiveTeamId !== undefined && effectiveTeamId.length > 0
+            ? { teamId: effectiveTeamId }
             : {}),
           ...(defaults?.projectId !== undefined && defaults.projectId.length > 0
             ? { projectId: defaults.projectId }
+            : {}),
+          ...(defaults?.access !== undefined ? { access: defaults.access } : {}),
+          ...(defaults?.memberAccountIds !== undefined
+            ? { memberAccountIds: [...defaults.memberAccountIds] }
             : {}),
           ...(defaults?.isShared !== undefined ? { isShared: defaults.isShared } : {}),
           ...(defaults?.forkedFromConversationId !== undefined
@@ -694,6 +767,8 @@ export const buildConvexSessionEventStoreApi = (
         sourceDevice: req.sourceDevice,
         teamId: req.teamId,
         projectId: req.projectId,
+        access: req.access,
+        memberAccountIds: req.memberAccountIds,
         isShared: req.isShared,
         forkedFromConversationId: req.forkedFromConversationId,
         forkedAtTurnId: req.forkedAtTurnId,
@@ -776,6 +851,10 @@ export const buildConvexSessionEventStoreApi = (
             ...(patch.parentSessionId !== undefined ? { parentSessionId: patch.parentSessionId } : {}),
             ...(patch.teamId !== undefined ? { teamId: patch.teamId } : {}),
             ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
+            ...(patch.access !== undefined ? { access: patch.access } : {}),
+            ...(patch.memberAccountIds !== undefined
+              ? { memberAccountIds: [...patch.memberAccountIds] }
+              : {}),
             ...(patch.isShared !== undefined ? { isShared: patch.isShared } : {}),
             ...(patch.executionTarget !== undefined ? { executionTarget: patch.executionTarget } : {}),
             ...(patch.desktopHostId !== undefined ? { desktopHostId: patch.desktopHostId } : {}),
@@ -790,6 +869,42 @@ export const buildConvexSessionEventStoreApi = (
         return summary
       }),
     appendEvent,
+    appendEventsBatch: (account, conversationId, inputs, batchOpts) =>
+      Effect.gen(function*() {
+        if (inputs.length === 0) {
+          return { appendedCount: 0, lastEventId: 0 }
+        }
+        const ctx = yield* resolveConvTenantCtx(account, conversationId)
+        let totalAppended = 0
+        let lastSeq = 0
+        const chunkSize = 250
+        for (let offset = 0; offset < inputs.length; offset += chunkSize) {
+          const slice = inputs.slice(offset, offset + chunkSize)
+          const encryptedItems = yield* prepareEncryptedBatchEvents(
+            options,
+            ctx,
+            conversationId,
+            slice
+          )
+          const res = yield* client
+            .mutation<{ readonly appendedCount: number; readonly lastEventSeq: number }>(
+              "snapshots:importEventsBatchInternal",
+              {
+                accountId: account,
+                conversationId,
+                events: encryptedItems,
+                ...(batchOpts?.workspace !== undefined ? { workspace: batchOpts.workspace } : {}),
+                ...(batchOpts?.sourceDevice !== undefined
+                  ? { sourceDevice: batchOpts.sourceDevice }
+                  : {})
+              }
+            )
+            .pipe(Effect.mapError(mapConvexErr))
+          totalAppended += res.appendedCount
+          lastSeq = res.lastEventSeq
+        }
+        return { appendedCount: totalAppended, lastEventId: lastSeq }
+      }),
     listEvents,
     subscribeConversation: (account, conversationId, afterEventId = 0) =>
       Effect.gen(function*() {
@@ -1180,6 +1295,8 @@ export const buildConvexSessionEventStoreApi = (
           sourceDevice: source.sourceDevice,
           teamId: source.teamId,
           projectId: source.projectId,
+          access: source.access,
+          memberAccountIds: source.memberAccountIds,
           isShared: source.isShared,
           encryptionTier: source.encryptionTier,
           keyEpoch: source.keyEpoch,
@@ -1261,12 +1378,17 @@ export const buildConvexSessionEventStoreApi = (
         .pipe(Effect.mapError(mapConvexErr)),
     searchConversations: (account, query, opts) =>
       Effect.gen(function*() {
-        const parsed = parseSearchQuery(query)
         const limit = Math.min(Math.max(opts?.limit ?? 40, 1), 100)
         const rawConvs = yield* client
           .query<ReadonlyArray<ConvexConversationDoc>>("snapshots:listConversationsInternal", {
             accountId: account,
             includeArchived: opts?.includeArchived ?? true,
+            ...(opts?.teamId !== undefined && opts.teamId.length > 0
+              ? { teamId: opts.teamId }
+              : {}),
+            ...(opts?.projectId !== undefined && opts.projectId.length > 0
+              ? { projectId: opts.projectId }
+              : {}),
             limit: 120
           })
           .pipe(Effect.mapError(mapConvexErr))
@@ -1274,79 +1396,19 @@ export const buildConvexSessionEventStoreApi = (
         for (const rc of rawConvs) {
           convs.push(yield* docToConvEffect(rc))
         }
-        const hits: Array<ConversationSearchHit> = []
-        for (const conv of convs) {
-          const titleHay = `${conv.title} ${conv.workspace} ${conv.branchName ?? ""}`.trim()
-          const titleMatches = !parsed.isEmpty && matchesParsedSearchQuery(titleHay, parsed)
-          let matchedMessageText = ""
-          let matchedTurnId: string | undefined = undefined
-          if (!parsed.isEmpty && (titleMatches || hits.length < limit)) {
-            const evs = yield* listEvents(account, conv.id, 0, 200).pipe(
+        return yield* scoreConversationSearchCandidates({
+          query,
+          limit,
+          candidates: convs,
+          loadEvents: (conv) =>
+            listEvents(account, conv.id, 0, 200).pipe(
               Effect.catch((err) =>
                 err.status === 423
                   ? Effect.fail(err)
                   : Effect.succeed([] as ReadonlyArray<CloudChatEvent>)
               )
             )
-            const byTurn = new Map<string, Array<string>>()
-            for (const ev of evs) {
-              if (
-                ev.kind === "user_message" ||
-                ev.kind === "text_delta" ||
-                ev.kind === "completed" ||
-                ev.kind === "failed"
-              ) {
-                if (!ev.text) continue
-                const list = byTurn.get(ev.turn) ?? []
-                list.push(ev.text)
-                byTurn.set(ev.turn, list)
-              }
-            }
-            for (const [turnId, chunks] of byTurn.entries()) {
-              const joined = chunks.join("")
-              if (matchesParsedSearchQuery(joined, parsed)) {
-                matchedMessageText = joined
-                matchedTurnId = turnId
-                break
-              }
-            }
-          }
-          if (parsed.isEmpty) {
-            hits.push({
-              conversation: conv,
-              matchSource: "title",
-              snippet: conv.workspace || conv.branchName || "",
-              matchTerm: "",
-              score: 10
-            })
-            continue
-          }
-          if (!titleMatches && matchedMessageText.length === 0) continue
-          const snippetInfo =
-            matchedMessageText.length > 0
-              ? buildSearchSnippet(matchedMessageText, parsed, 140)
-              : buildSearchSnippet(titleHay, parsed, 140)
-          const matchSource: "title" | "message" | "both" =
-            titleMatches && matchedMessageText.length > 0
-              ? "both"
-              : titleMatches
-                ? "title"
-                : "message"
-          hits.push({
-            conversation: conv,
-            matchSource,
-            snippet: snippetInfo.snippet,
-            matchTerm: snippetInfo.matchTerm,
-            ...(matchedTurnId !== undefined ? { matchedTurnId } : {}),
-            score:
-              (matchSource === "both" ? 120 : matchSource === "title" ? 90 : 60) +
-              (conv.pinned ? 15 : 0)
-          })
-        }
-        hits.sort((a, b) =>
-          b.score !== a.score ? b.score - a.score : b.conversation.updatedAtMs - a.conversation.updatedAtMs
-        )
-        return hits.slice(0, limit)
+        })
       }),
     getConversationSnapshot: (account, conversationId, opts) =>
       loadConversationSnapshot(

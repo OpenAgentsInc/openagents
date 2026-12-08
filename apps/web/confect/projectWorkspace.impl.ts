@@ -33,7 +33,7 @@ import {
   ProjectAccessDeniedError,
   ProjectNotFoundError,
 } from "./projects.spec";
-import { findAccessibleConversationDoc } from "./shared/conversationAccess";
+import { filterVisibleProjectConversations, findAccessibleConversationDoc } from "./shared/conversationAccess";
 import {
   computeNextCronRunMs,
   inferCronFromScheduleLabel,
@@ -261,9 +261,7 @@ const getWorkspaceForAccount = (accountId: string, projectId: string) =>
         .pipe(Effect.orDie),
     ]);
 
-    const liveConvs = allConvs.filter(
-      (c) => c.deleting !== true && c.archived !== true,
-    );
+    const liveConvs = filterVisibleProjectConversations(allConvs, accountId, found.role, project.teamId);
     const threads = liveConvs
       .filter(
         (c) =>

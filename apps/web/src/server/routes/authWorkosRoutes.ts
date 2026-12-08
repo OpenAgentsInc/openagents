@@ -5,6 +5,8 @@ import { randomBytes } from "node:crypto"
 import { Duration, Effect, Layer, Option, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { verifyMcpAccessToken } from "../../mcp/OAuthServer.ts"
+import { AgentDeviceAuthService } from "../AgentDeviceAuthService.ts"
+import { resolveMcpSigningSecret } from "../crypto/McpTokenCodec.ts"
 import {
   generateSessionId,
   OAUTH_STATE_COOKIE_NAME,
@@ -1073,6 +1075,14 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
             }
 
             let revocationTarget: { readonly accountId: string; readonly sid: string } | null = null
+            const mcpSecret = resolveMcpSigningSecret(auth.sessionSecret)
+            const tryMcpToken = () => {
+              if (mcpSecret.length === 0) return null
+              const check = verifyMcpAccessToken(cleanToken, mcpSecret)
+              return check.status === "ok"
+                ? { accountId: check.payload.accountId, sid: check.payload.sessionId }
+                : null
+            }
             if (auth.sessionSecret.length > 0) {
               const tryRefresh = () => {
                 const p = verifyRefreshToken(cleanToken, auth.sessionSecret)
@@ -1086,16 +1096,12 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
                   ? { accountId: p.accountId, sid: resolvePrincipalSessionId(p) }
                   : null
               }
-              const tryMcpToken = () => {
-                const check = verifyMcpAccessToken(cleanToken, auth.sessionSecret)
-                return check.status === "ok"
-                  ? { accountId: check.payload.accountId, sid: check.payload.sessionId }
-                  : null
-              }
               revocationTarget =
                 tokenTypeHint === "refresh_token"
                   ? tryRefresh() ?? trySessionOrAccess() ?? tryMcpToken()
                   : trySessionOrAccess() ?? tryRefresh() ?? tryMcpToken()
+            } else {
+              revocationTarget = tryMcpToken()
             }
 
             if (revocationTarget === null) {
@@ -1117,6 +1123,12 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
                   Effect.logWarning(`auth.revoke failed sid=${sid} msg=${String(err)}`)
                 )
               )
+              const deviceAuthOpt = yield* Effect.serviceOption(AgentDeviceAuthService)
+              if (deviceAuthOpt._tag === "Some") {
+                yield* deviceAuthOpt.value
+                  .revokeToken(accountId, sid)
+                  .pipe(Effect.catch(() => Effect.void))
+              }
             }
 
             return yield* jsonResponse({ ok: true }, 200, { "cache-control": "no-store" })

@@ -85,16 +85,24 @@ export interface DecryptedConversationMetaStrings {
 }
 
 export async function fetchDecryptedConversationMetaMap(
-  limit: number
+  limit: number,
+  teamId?: string | undefined
 ): Promise<ReadonlyMap<string, DecryptedConversationMetaStrings>> {
   if (typeof fetch !== "function") return new Map()
   try {
-    const res = await fetch(`/api/v1/conversations?limit=${Math.max(1, Math.min(limit, 500))}`, {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { accept: "application/json" }
-    })
+    const teamParam =
+      teamId && teamId.trim().length > 0
+        ? `&teamId=${encodeURIComponent(teamId.trim())}`
+        : ""
+    const res = await fetch(
+      `/api/v1/conversations?limit=${Math.max(1, Math.min(limit, 500))}${teamParam}`,
+      {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { accept: "application/json" }
+      }
+    )
     if (!res.ok) return new Map()
     const body = (await res.json()) as {
       readonly conversations?: ReadonlyArray<{
@@ -164,13 +172,33 @@ export async function fetchDecryptedConversationDetail(
 export async function hydrateConvexConversationsIfEncrypted<
   T extends {
     readonly externalId?: string | undefined
+    readonly teamId?: string | undefined
     readonly title?: string | undefined
     readonly triageSummary?: string | undefined
     readonly blockedQuestion?: string | undefined
   }
 >(list: ReadonlyArray<T>, limit: number): Promise<ReadonlyArray<T>> {
   if (!conversationsListHasVaultV2Ciphertext(list)) return list
-  const metaMap = await fetchDecryptedConversationMetaMap(limit)
+  const distinctTeams = new Set<string>()
+  let hasPersonal = false
+  for (const item of list) {
+    if (!conversationDocHasVaultV2Ciphertext(item)) continue
+    const tid = (item.teamId ?? "").trim()
+    if (tid.length > 0) distinctTeams.add(tid)
+    else hasPersonal = true
+  }
+  const fetches: Array<Promise<ReadonlyMap<string, DecryptedConversationMetaStrings>>> = []
+  if (hasPersonal || distinctTeams.size === 0) {
+    fetches.push(fetchDecryptedConversationMetaMap(limit))
+  }
+  for (const tid of distinctTeams) {
+    fetches.push(fetchDecryptedConversationMetaMap(limit, tid))
+  }
+  const maps = await Promise.all(fetches)
+  const metaMap = new Map<string, DecryptedConversationMetaStrings>()
+  for (const m of maps) {
+    for (const [k, v] of m.entries()) metaMap.set(k, v)
+  }
   if (metaMap.size === 0) return list
   return list.map((c) => {
     const dec = c.externalId ? metaMap.get(c.externalId) : undefined

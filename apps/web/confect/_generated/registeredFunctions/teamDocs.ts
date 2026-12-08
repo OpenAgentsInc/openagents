@@ -22,6 +22,7 @@ export default {
 ["stepsSinceInternal"]: RegisteredConvexFunction.register({ ...definitions["stepsSinceInternal"], handler: forward(definitions["stepsSinceInternal"].handler) }),
 ["pushStepsInternal"]: RegisteredConvexFunction.register({ ...definitions["pushStepsInternal"], handler: forward(definitions["pushStepsInternal"].handler) }),
 ["createInternal"]: RegisteredConvexFunction.register({ ...definitions["createInternal"], handler: forward(definitions["createInternal"].handler) }),
+["commitEncryptedStepsInternal"]: RegisteredConvexFunction.register({ ...definitions["commitEncryptedStepsInternal"], handler: forward(definitions["commitEncryptedStepsInternal"].handler) }),
 ["updateInternal"]: RegisteredConvexFunction.register({ ...definitions["updateInternal"], handler: forward(definitions["updateInternal"].handler) }),
 ["replaceContentInternal"]: RegisteredConvexFunction.register({ ...definitions["replaceContentInternal"], handler: forward(definitions["replaceContentInternal"].handler) }),
 ["applyEditInternal"]: RegisteredConvexFunction.register({ ...definitions["applyEditInternal"], handler: forward(definitions["applyEditInternal"].handler) }),

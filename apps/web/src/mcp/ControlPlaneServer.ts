@@ -6,6 +6,7 @@ import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
+import { ConversationAccessSchema } from "@openagentsinc/shared/conversation-access.ts"
 import {
   MCP_APP_MIME_TYPE,
   MCP_APPS_EXTENSION_ID,
@@ -53,6 +54,9 @@ const ConversationItemSchema = Schema.Struct({
   pinned: Schema.Boolean,
   archived: Schema.Boolean,
   workspace: Schema.String,
+  teamId: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
   lastEventId: Schema.Number,
   createdAtMs: Schema.Number,
   updatedAtMs: Schema.Number
@@ -98,10 +102,12 @@ const DesktopHostItemSchema = Schema.Struct({
 
 const ListConversationsTool = Tool.make("list_conversations", {
   description:
-    "List conversations on OpenAgents (https://openagents.com) for the authenticated account.",
+    "List conversations on OpenAgents (https://openagents.com) for the authenticated account or an authorized Team/Project.",
   parameters: Schema.Struct({
     limit: Schema.optional(Schema.Number),
-    archived: Schema.optional(Schema.Boolean)
+    archived: Schema.optional(Schema.Boolean),
+    team_id: Schema.optional(Schema.String),
+    project_id: Schema.optional(Schema.String)
   }),
   success: Schema.Struct({
     conversations: Schema.Array(ConversationItemSchema)
@@ -116,10 +122,14 @@ const ListConversationsTool = Tool.make("list_conversations", {
 
 const CreateConversationTool = Tool.make("create_conversation", {
   description:
-    "Create a new OpenAgents Cloud conversation visible in the user's web sidebar.",
+    "Create a new OpenAgents Cloud or Team conversation with optional team_id, project_id, and private/people/team visibility.",
   parameters: Schema.Struct({
     title: Schema.optional(Schema.String),
-    model: Schema.optional(Schema.String)
+    model: Schema.optional(Schema.String),
+    team_id: Schema.optional(Schema.String),
+    project_id: Schema.optional(Schema.String),
+    access: Schema.optional(ConversationAccessSchema),
+    member_account_ids: Schema.optional(Schema.Array(Schema.String))
   }),
   success: Schema.Struct({
     conversation: ConversationItemSchema,
@@ -384,6 +394,9 @@ const toConversationItem = (c: {
   readonly pinned: boolean
   readonly archived: boolean
   readonly workspace: string
+  readonly teamId?: string | undefined
+  readonly projectId?: string | undefined
+  readonly access?: typeof ConversationAccessSchema.Type | undefined
   readonly lastEventId: number
   readonly createdAtMs: number
   readonly updatedAtMs: number
@@ -393,6 +406,9 @@ const toConversationItem = (c: {
   pinned: c.pinned,
   archived: c.archived,
   workspace: c.workspace,
+  ...(c.teamId !== undefined ? { teamId: c.teamId } : {}),
+  ...(c.projectId !== undefined ? { projectId: c.projectId } : {}),
+  ...(c.access !== undefined ? { access: c.access } : {}),
   lastEventId: c.lastEventId,
   createdAtMs: c.createdAtMs,
   updatedAtMs: c.updatedAtMs
@@ -418,10 +434,17 @@ export const makeOpenAgentsToolkitHandlers = (deps: {
       Effect.gen(function*() {
         const account = yield* McpCurrentAccount
         const limit = Math.max(1, Math.min(200, Math.floor(params.limit ?? 25)))
+        const effProjectId = params.project_id?.trim() || account.defaultProjectId || undefined
+        const effTeamId =
+          params.team_id?.trim() ||
+          (effProjectId ? undefined : account.defaultTeamId) ||
+          undefined
         const list = yield* store
           .listConversations(account.accountId, {
             includeArchived: params.archived === true,
-            limit
+            limit,
+            ...(effTeamId !== undefined ? { teamId: effTeamId } : {}),
+            ...(effProjectId !== undefined ? { projectId: effProjectId } : {})
           })
           .pipe(Effect.mapError((e) => e.message))
         return { conversations: list.map(toConversationItem) }
@@ -430,9 +453,21 @@ export const makeOpenAgentsToolkitHandlers = (deps: {
     create_conversation: (params) =>
       Effect.gen(function*() {
         const account = yield* McpCurrentAccount
+        const effProjectId = params.project_id?.trim() || account.defaultProjectId || undefined
+        const effTeamId =
+          params.team_id?.trim() ||
+          (effProjectId ? undefined : account.defaultTeamId) ||
+          undefined
+        const effAccess = params.access ?? account.defaultAccess
         const conv = yield* store
           .createConversation(account.accountId, {
             ...(params.title !== undefined ? { title: params.title } : {}),
+            ...(effTeamId !== undefined ? { teamId: effTeamId } : {}),
+            ...(effProjectId !== undefined ? { projectId: effProjectId } : {}),
+            ...(effAccess !== undefined ? { access: effAccess } : {}),
+            ...(params.member_account_ids !== undefined
+              ? { memberAccountIds: params.member_account_ids }
+              : {}),
             sourceDevice: "openagents-mcp"
           })
           .pipe(Effect.mapError((e) => e.message))

@@ -1,5 +1,11 @@
 import { Schema } from "effect"
+import {
+  ConversationAccessSchema,
+  type ConversationAccess
+} from "./conversation-access.ts"
 import { redactProviderSecrets } from "./provider-security.ts"
+
+export { ConversationAccessSchema, type ConversationAccess }
 import { Sha256, sha256Hex, utf8ByteLength, utf8Compare } from "./sha256.ts"
 
 /**
@@ -75,6 +81,9 @@ export type AtifTraceStepSummary = typeof AtifTraceStepSummarySchema.Type
 export const AtifTraceSummarySchema = Schema.Struct({
   id: Schema.String,
   accountId: Schema.String,
+  teamId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
   schemaVersion: Schema.String,
   trajectoryId: Schema.String,
   externalSessionId: Schema.String,

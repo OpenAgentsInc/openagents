@@ -21,10 +21,7 @@ import {
 } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
-  buildSearchSnippet,
   evaluateAutoSettleEligibility,
-  matchesParsedSearchQuery,
-  parseSearchQuery,
   shouldAutoUnsettleThread,
   shouldAutoWakeThread
 } from "@openagentsinc/shared/thread-hygiene.ts"
@@ -44,10 +41,14 @@ import {
 } from "@openagentsinc/shared/turn-recovery.ts"
 import {
   buildCloudEvent,
+  canListMemoryConv,
+  checkMemoryConvAccess,
   EventStoreError,
   loadAllConversationEvents,
   loadConversationSnapshot,
+  normalizeMemoryConvAcl,
   parseSnapshotCompactionQuery,
+  scoreConversationSearchCandidates,
   syncTurnStateFromEvent,
   type AppendEventInput,
   type AutoSettleResult,
@@ -224,12 +225,13 @@ export class SessionEventStore extends Context.Service<
 
       const findMemoryConversation = (
         account: string,
-        conversationId: string
+        conversationId: string,
+        requireWrite = false
       ): { readonly key: string; readonly conv: ConversationSummary } | null => {
         const candidates: Array<{ readonly key: string; readonly conv: ConversationSummary }> = []
         for (const [k, c] of conversations.entries()) {
           if (c.id !== conversationId) continue
-          if (c.account === account || (c.teamId && c.teamId.length > 0) || c.isShared === true) {
+          if (checkMemoryConvAccess(c, account, requireWrite, options)) {
             candidates.push({ key: k, conv: c })
           }
         }
@@ -357,8 +359,36 @@ export class SessionEventStore extends Context.Service<
           if (found) return yield* hydrateMemoryConv(found.conv)
           const key = convKey(account, conversationId)
           const now = Date.now()
-          const cleanTeamId = defaults?.teamId?.trim() || undefined
+          let cleanTeamId = defaults?.teamId?.trim() || undefined
           const cleanProjectId = defaults?.projectId?.trim() || undefined
+          if (cleanProjectId !== undefined && options?.resolveProjectScope) {
+            const projScope = options.resolveProjectScope(account, cleanProjectId)
+            if (!projScope.authorized) {
+              return yield* Effect.fail(new EventStoreError("Project is not accessible.", 403))
+            }
+            if (projScope.teamId) {
+              if (cleanTeamId && cleanTeamId !== projScope.teamId) {
+                return yield* Effect.fail(
+                  new EventStoreError("Project belongs to a different team.", 403)
+                )
+              }
+              cleanTeamId = projScope.teamId
+            }
+          }
+          if (cleanTeamId !== undefined && options?.resolveTeamRole) {
+            const role = options.resolveTeamRole(account, cleanTeamId)
+            if (role === null || role === "viewer") {
+              return yield* Effect.fail(
+                new EventStoreError("Not authorized to write to target team.", 403)
+              )
+            }
+          }
+          const acl = normalizeMemoryConvAcl({
+            teamId: cleanTeamId,
+            access: defaults?.access,
+            memberAccountIds: defaults?.memberAccountIds,
+            ownerAccountId: account
+          })
           const cleanDesktopHostId = defaults?.desktopHostId?.trim() || undefined
           const cleanBranchName = defaults?.branchName?.trim() || undefined
           const cleanForkFrom = defaults?.forkedFromConversationId?.trim() || undefined
@@ -398,6 +428,10 @@ export class SessionEventStore extends Context.Service<
             workspace: defaults?.workspace ?? "",
             ...(cleanTeamId !== undefined ? { teamId: cleanTeamId } : {}),
             ...(cleanProjectId !== undefined ? { projectId: cleanProjectId } : {}),
+            ...(acl.access !== undefined ? { access: acl.access } : {}),
+            ...(acl.memberAccountIds !== undefined
+              ? { memberAccountIds: [...acl.memberAccountIds] }
+              : {}),
             ...(defaults?.isShared !== undefined ? { isShared: defaults.isShared } : {}),
             ...(defaults?.executionTarget !== undefined
               ? { executionTarget: defaults.executionTarget }
@@ -593,6 +627,8 @@ export class SessionEventStore extends Context.Service<
             sourceDevice: req.sourceDevice,
             teamId: req.teamId,
             projectId: req.projectId,
+            access: req.access,
+            memberAccountIds: req.memberAccountIds,
             isShared: req.isShared,
             executionTarget: req.executionTarget,
             desktopHostId: req.desktopHostId,
@@ -614,6 +650,9 @@ export class SessionEventStore extends Context.Service<
               if (!includeArchived && conv.archived) continue
               if (targetTeamId.length > 0) {
                 if (conv.teamId !== targetTeamId) continue
+                if (!canListMemoryConv(conv, account, options)) continue
+              } else if (targetProjectId.length > 0 && conv.teamId && conv.teamId.length > 0) {
+                if (!canListMemoryConv(conv, account, options)) continue
               } else {
                 if (conv.account !== account) continue
                 if (conv.teamId && conv.teamId.length > 0) continue
@@ -642,7 +681,7 @@ export class SessionEventStore extends Context.Service<
 
         updateConversationMeta: (account, conversationId, patch) =>
           Effect.gen(function*() {
-            const found = findMemoryConversation(account, conversationId)
+            const found = findMemoryConversation(account, conversationId, true)
             if (!found) {
               return yield* Effect.fail(new EventStoreError("Conversation not found", 404))
             }
@@ -704,6 +743,8 @@ export class SessionEventStore extends Context.Service<
               parentSessionId: _prevParentSessionId,
               teamId: _prevTeamId,
               projectId: _prevProjectId,
+              access: _prevAccess,
+              memberAccountIds: _prevMembers,
               executionTarget: _prevExecutionTarget,
               desktopHostId: _prevDesktopHostId,
               branchName: _prevBranchName,
@@ -778,6 +819,20 @@ export class SessionEventStore extends Context.Service<
               ...(nextParentSessionId !== undefined ? { parentSessionId: nextParentSessionId } : {}),
               ...(nextTeamId !== undefined ? { teamId: nextTeamId } : {}),
               ...(nextProjectId !== undefined ? { projectId: nextProjectId } : {}),
+              ...(() => {
+                const nextAcl = normalizeMemoryConvAcl({
+                  teamId: nextTeamId,
+                  access: patch.access ?? existing.access,
+                  memberAccountIds: patch.memberAccountIds ?? existing.memberAccountIds,
+                  ownerAccountId: existing.account
+                })
+                return {
+                  ...(nextAcl.access !== undefined ? { access: nextAcl.access } : {}),
+                  ...(nextAcl.memberAccountIds !== undefined
+                    ? { memberAccountIds: [...nextAcl.memberAccountIds] }
+                    : {})
+                }
+              })(),
               ...(patch.isShared !== undefined
                 ? { isShared: patch.isShared }
                 : existing.isShared !== undefined
@@ -801,6 +856,15 @@ export class SessionEventStore extends Context.Service<
           }),
 
         appendEvent,
+        appendEventsBatch: (account, conversationId, inputs) =>
+          Effect.gen(function*() {
+            let lastEventId = 0
+            for (const item of inputs) {
+              const appended = yield* appendEvent(account, { ...item, conversation: conversationId })
+              lastEventId = appended.eventId
+            }
+            return { appendedCount: inputs.length, lastEventId }
+          }),
 
         listEvents: (account, conversationId, afterEventId = 0, limit = 512) =>
           Effect.gen(function*() {
@@ -1614,102 +1678,39 @@ export class SessionEventStore extends Context.Service<
 
         searchConversations: (account, query, opts) =>
           Effect.gen(function*() {
-            const parsed = parseSearchQuery(query)
             const includeArchived = opts?.includeArchived ?? true
             const limit = Math.min(Math.max(opts?.limit ?? 40, 1), 100)
-            const hits: Array<ConversationSearchHit> = []
-
+            const targetTeam = opts?.teamId?.trim() || ""
+            const targetProject = opts?.projectId?.trim() || ""
+            const keyByConvId = new Map<string, { readonly key: string; readonly rawConv: ConversationSummary }>()
+            const candidates: Array<ConversationSummary> = []
             for (const [k, rawConv] of conversations.entries()) {
               if (!includeArchived && rawConv.archived) continue
-              if (
-                rawConv.account !== account &&
-                !(rawConv.teamId && rawConv.teamId.length > 0) &&
-                rawConv.isShared !== true
-              ) {
-                continue
-              }
-              const conv = yield* hydrateMemoryConv(rawConv)
-              const ctx = convTenantCtx(rawConv)
-              const titleHay = `${conv.title} ${conv.workspace} ${conv.branchName ?? ""}`.trim()
-              const titleMatches = !parsed.isEmpty && matchesParsedSearchQuery(titleHay, parsed)
-
-              const rawEvs = eventsByConv.get(k) ?? []
-              let matchedMessageText = ""
-              let matchedTurnId: string | undefined = undefined
-              if (!parsed.isEmpty) {
-                const byTurnText = new Map<string, Array<string>>()
-                for (const rawEv of rawEvs) {
-                  if (
-                    rawEv.kind === "user_message" ||
-                    rawEv.kind === "text_delta" ||
-                    rawEv.kind === "completed" ||
-                    rawEv.kind === "failed"
-                  ) {
-                    const ev = yield* hydrateMemoryEvent(rawEv, ctx)
-                    const txt = ev.text || ""
-                    if (txt.length === 0) continue
-                    const arr = byTurnText.get(ev.turn) ?? []
-                    arr.push(txt)
-                    byTurnText.set(ev.turn, arr)
-                  }
-                }
-                for (const [turnId, chunks] of byTurnText.entries()) {
-                  const joined = chunks.join("")
-                  if (matchesParsedSearchQuery(joined, parsed)) {
-                    matchedMessageText = joined
-                    matchedTurnId = turnId
-                    break
-                  }
-                }
-                if (!matchedMessageText) {
-                  const fullBody = Array.from(byTurnText.values()).map((a) => a.join("")).join("\n")
-                  if (matchesParsedSearchQuery(`${titleHay}\n${fullBody}`, parsed)) {
-                    matchedMessageText = fullBody
-                  }
-                }
-              }
-
-              if (parsed.isEmpty) {
-                hits.push({
-                  conversation: conv,
-                  matchSource: "title",
-                  snippet: conv.workspace || conv.branchName || "",
-                  matchTerm: "",
-                  score: 10
-                })
-                continue
-              }
-
-              if (!titleMatches && matchedMessageText.length === 0) continue
-              const snippetInfo =
-                matchedMessageText.length > 0
-                  ? buildSearchSnippet(matchedMessageText, parsed, 140)
-                  : buildSearchSnippet(titleHay, parsed, 140)
-              const matchSource: "title" | "message" | "both" =
-                titleMatches && matchedMessageText.length > 0
-                  ? "both"
-                  : titleMatches
-                    ? "title"
-                    : "message"
-              const score =
-                (matchSource === "both" ? 120 : matchSource === "title" ? 90 : 60) +
-                (conv.pinned ? 15 : 0) -
-                (conv.archived ? 20 : 0)
-              hits.push({
-                conversation: conv,
-                matchSource,
-                snippet: snippetInfo.snippet,
-                matchTerm: snippetInfo.matchTerm,
-                ...(matchedTurnId !== undefined ? { matchedTurnId } : {}),
-                score
-              })
+              if (targetTeam.length > 0 && rawConv.teamId !== targetTeam) continue
+              if (targetProject.length > 0 && rawConv.projectId !== targetProject) continue
+              if (!canListMemoryConv(rawConv, account, options)) continue
+              const hydrated = yield* hydrateMemoryConv(rawConv)
+              keyByConvId.set(hydrated.id, { key: k, rawConv })
+              candidates.push(hydrated)
             }
-
-            hits.sort((a, b) => {
-              if (a.score !== b.score) return b.score - a.score
-              return b.conversation.updatedAtMs - a.conversation.updatedAtMs
+            return yield* scoreConversationSearchCandidates({
+              query,
+              limit,
+              penalizeArchived: true,
+              candidates,
+              loadEvents: (conv) =>
+                Effect.gen(function*() {
+                  const meta = keyByConvId.get(conv.id)
+                  if (!meta) return []
+                  const ctx = convTenantCtx(meta.rawConv)
+                  const rawEvs = eventsByConv.get(meta.key) ?? []
+                  const out: Array<CloudChatEvent> = []
+                  for (const rawEv of rawEvs) {
+                    out.push(yield* hydrateMemoryEvent(rawEv, ctx))
+                  }
+                  return out
+                })
             })
-            return hits.slice(0, limit)
           }),
 
         getConversationSnapshot: (account, conversationId, opts) =>

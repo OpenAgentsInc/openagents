@@ -47,6 +47,7 @@ import { McpHttpRoutes } from "../mcp/HttpRoutes.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { AcpRegistryService } from "./AcpRegistryService.ts"
 import { ActionInvokeService } from "./ActionInvokeService.ts"
+import { AgentDeviceAuthService } from "./AgentDeviceAuthService.ts"
 import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
 import { ApiRoutes } from "./apiRoutes.ts"
@@ -106,6 +107,7 @@ import { PublicProjectService } from "./PublicProjectService.ts"
 import { ProviderAccountService } from "./ProviderAccountService.ts"
 import { AuthRateLimitStore } from "./RateLimitService.ts"
 import { ActionInvokeRoutes } from "./routes/actionInvokeRoutes.ts"
+import { AgentDeviceAuthRoutes } from "./routes/agentDeviceAuthRoutes.ts"
 import { AutonomousSubstrateRoutes } from "./routes/autonomousSubstrateRoutes.ts"
 import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
 import { BriefingRoutes } from "./routes/briefingRoutes.ts"
@@ -246,7 +248,17 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkerBackend.layerFromEnv,
     DesktopHostHub.layerFromEnv.pipe(Layer.provideMerge(SyncTokenService.layerFromEnv)),
     Layer.mergeAll(ProjectWorkspaceStore.layerFromEnv, TeamDocStore.layerFromEnv).pipe(
-      Layer.provideMerge(TeamProjectStore.layerFromEnv)
+      Layer.provideMerge(Layer.mergeAll(TeamProjectStore.layerFromEnv, EncryptionKeyService.layerFromEnv))
+    ),
+    AgentDeviceAuthService.layerFromEnv.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Auth.layerFromEnv,
+          SyncTokenService.layerFromEnv,
+          TeamProjectStore.layerFromEnv,
+          EncryptionKeyService.layerFromEnv
+        )
+      )
     )
   )
 
@@ -666,6 +678,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SecretRoutes,
     DiagnosticsRoutes,
     EncryptionRoutes,
+    AgentDeviceAuthRoutes,
     CapabilityRoutes,
     WebReaderRoutes,
     InferenceRoutes,

@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import conversationsTable from "./_generated/tables/conversations";
 import RequireAccount from "./middleware/RequireAccount.spec";
 import {
+  ConversationAccessSchema,
   ProviderCapabilitiesSchema,
   ProviderHarnessSchema,
 } from "./shared/schemas";
@@ -64,6 +65,8 @@ export default GroupSpec.make()
         externalId: Schema.optional(Schema.String),
         teamId: Schema.optional(Schema.String),
         projectId: Schema.optional(Schema.String),
+        access: Schema.optional(ConversationAccessSchema),
+        memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
         isShared: Schema.optional(Schema.Boolean),
         title: Schema.optional(Schema.String),
         workspace: Schema.optional(Schema.String),
@@ -97,6 +100,8 @@ export default GroupSpec.make()
         isSideChat: Schema.optional(Schema.Boolean),
         teamId: Schema.optional(Schema.String),
         projectId: Schema.optional(Schema.String),
+        access: Schema.optional(ConversationAccessSchema),
+        memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
         isShared: Schema.optional(Schema.Boolean),
         workspace: Schema.optional(Schema.String),
         sourceDevice: Schema.optional(Schema.String),
