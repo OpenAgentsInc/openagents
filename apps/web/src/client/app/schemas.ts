@@ -1324,16 +1324,27 @@ export const AppQueuedFollowUp = Schema.Struct({
 })
 export type AppQueuedFollowUp = typeof AppQueuedFollowUp.Type
 
-/** The views of one thread. The view dock switches between them. */
-export const AppThreadViewName = Schema.Literals(["thread", "structure", "changes", "files", "preview", "doc"])
-export type AppThreadViewName = typeof AppThreadViewName.Type
-
-/** The thread views this host backs. A view it cannot back has no tile. */
-export const AppThreadViewCaps = Schema.Struct({
-  changes: Schema.Boolean,
-  files: Schema.Boolean
+export const AppChatInfoDiffFile = Schema.Struct({
+  path: Schema.String,
+  additions: Schema.Number,
+  deletions: Schema.Number,
+  patch: Schema.NullOr(Schema.String)
 })
-export type AppThreadViewCaps = typeof AppThreadViewCaps.Type
+export type AppChatInfoDiffFile = typeof AppChatInfoDiffFile.Type
+
+export const AppChatInfoPreview = Schema.Struct({
+  path: Schema.String,
+  name: Schema.String,
+  mode: Schema.Literals(["diff", "file"]),
+  loading: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  additions: Schema.optional(Schema.Number),
+  deletions: Schema.optional(Schema.Number),
+  patch: Schema.NullOr(Schema.String),
+  content: Schema.NullOr(Schema.String),
+  truncated: Schema.Boolean
+})
+export type AppChatInfoPreview = typeof AppChatInfoPreview.Type
 
 import { AppLocalDictationState, INITIAL_LOCAL_DICTATION_STATE } from "./dictationSchemas.ts"
 export { AppLocalDictationState, INITIAL_LOCAL_DICTATION_STATE }
@@ -1371,10 +1382,12 @@ export const AppModel = Schema.Struct({
   /** Focus mode: both sidebars and the header actions are hidden. */
   focusMode: Schema.Boolean,
   preFocusSidebarOpen: Schema.Boolean,
-  threadView: AppThreadViewName,
-  /** The view sits beside the stream at 1440px and wider. */
-  threadViewSplit: Schema.Boolean,
-  threadViewCaps: AppThreadViewCaps,
+  chatInfoOpen: Schema.Boolean,
+  chatInfoConnectorsOpen: Schema.Boolean,
+  chatInfoFilesExpanded: Schema.Boolean,
+  chatInfoGitBranch: Schema.NullOr(Schema.String),
+  chatInfoDiffFiles: Schema.Array(AppChatInfoDiffFile),
+  chatInfoPreview: Schema.NullOr(AppChatInfoPreview),
   recentCollapsed: Schema.Boolean,
   olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,

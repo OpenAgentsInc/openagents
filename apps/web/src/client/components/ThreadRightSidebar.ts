@@ -1,18 +1,25 @@
-// Firm reason: 6 (Approved @openagentsinc/ui Darklit right inspector rail for chat sessions: Environment, Context, Connectors, Outputs, Changes).
+// Firm reason: 6 (Approved @openagentsinc/ui Darklit right inspector rail for chat sessions backed by unified ChatInfoSidebar with inline diff/file drawer).
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
-import { Icon, type IconName } from "@openagentsinc/ui/icons"
-import { Button } from "@openagentsinc/ui/primitives"
+import {
+  ChatInfoSidebar,
+  type ChatInfoConnectorItem,
+  type ChatInfoFileItem,
+  type ChatInfoInlinePreview
+} from "@openagentsinc/ui/workbench"
 
 export const ThreadRightSidebarOutputItem = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   path: Schema.String,
   kind: Schema.Literals(["image", "video", "code", "doc", "file"]),
-  source: Schema.Literals(["diff", "message"])
+  source: Schema.Literals(["diff", "message"]),
+  additions: Schema.optional(Schema.Number),
+  deletions: Schema.optional(Schema.Number),
+  patch: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type ThreadRightSidebarOutputItem = typeof ThreadRightSidebarOutputItem.Type
 
@@ -39,6 +46,9 @@ export const ThreadRightSidebarProps = Schema.Struct({
   messageCount: Schema.Number,
   projectId: Schema.NullOr(Schema.String),
   projectName: Schema.NullOr(Schema.String),
+  modelLabel: Schema.optional(Schema.NullOr(Schema.String)),
+  modeLabel: Schema.optional(Schema.NullOr(Schema.String)),
+  isMobile: Schema.optional(Schema.Boolean),
   messageOutputs: Schema.Array(ThreadRightSidebarOutputItem)
 })
 export type ThreadRightSidebarProps = typeof ThreadRightSidebarProps.Type
@@ -55,6 +65,19 @@ const RailTelemetryResult = Schema.Struct({
 })
 type RailTelemetryResult = typeof RailTelemetryResult.Type
 
+const InlinePreviewState = Schema.Struct({
+  path: Schema.String,
+  name: Schema.String,
+  mode: Schema.Literals(["diff", "file"]),
+  loading: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+  additions: Schema.optional(Schema.Number),
+  deletions: Schema.optional(Schema.Number),
+  patch: Schema.NullOr(Schema.String),
+  content: Schema.NullOr(Schema.String),
+  truncated: Schema.Boolean
+})
+
 const ThreadRightSidebarModel = Schema.Struct({
   loadedKey: Schema.String,
   connectorsOpen: Schema.Boolean,
@@ -66,7 +89,8 @@ const ThreadRightSidebarModel = Schema.Struct({
   changedFileCount: Schema.Number,
   gitBranch: Schema.NullOr(Schema.String),
   prUrl: Schema.NullOr(Schema.String),
-  prNumber: Schema.NullOr(Schema.Number)
+  prNumber: Schema.NullOr(Schema.Number),
+  preview: Schema.NullOr(InlinePreviewState)
 })
 
 const ThreadRightSidebarMessage = UiSchema.TaggedEnum({
@@ -77,9 +101,22 @@ const ThreadRightSidebarMessage = UiSchema.TaggedEnum({
   ClickedOpenEnvironments: {},
   ClickedOpenSettings: {},
   ClickedOpenProject: { projectId: Schema.String },
-  ClickedOpenFiles: {},
-  ClickedOpenChanges: {},
-  ClickedOpenPrUrl: { url: Schema.String }
+  ClickedOpenPrUrl: { url: Schema.String },
+  ClickedClose: {},
+  SelectedOutputItem: {
+    path: Schema.String,
+    name: Schema.String,
+    source: Schema.Literals(["diff", "message"])
+  },
+  SwitchedPreviewMode: { mode: Schema.Literals(["diff", "file"]) },
+  ClosedPreview: {},
+  SettledFilePreview: {
+    path: Schema.String,
+    ok: Schema.Boolean,
+    content: Schema.NullOr(Schema.String),
+    truncated: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
+  }
 })
 type ThreadRightSidebarMessage = typeof ThreadRightSidebarMessage.Type
 
@@ -87,9 +124,8 @@ export const ThreadRightSidebarEvents = UiSchema.TaggedEnum({
   RequestedOpenEnvironments: {},
   RequestedOpenSettings: {},
   RequestedOpenProject: { projectId: Schema.String },
-  RequestedOpenFiles: {},
-  RequestedOpenChanges: {},
-  RequestedOpenExternalUrl: { url: Schema.String }
+  RequestedOpenExternalUrl: { url: Schema.String },
+  RequestedClose: {}
 })
 export type ThreadRightSidebarEvents = typeof ThreadRightSidebarEvents.Type
 
@@ -110,28 +146,6 @@ export const inferOutputFileKind = (
   }
   if (/\.(md|mdx|txt|pdf|docx?|xlsx?|pptx?|csv|rtf)$/.test(lower)) return "doc"
   return "file"
-}
-
-const iconForOutputKind = (kind: ThreadRightSidebarOutputItem["kind"]): IconName => {
-  switch (kind) {
-    case "image":
-      return "image"
-    case "video":
-      return "play"
-    case "code":
-      return "file-code"
-    case "doc":
-    default:
-      return "file-text"
-  }
-}
-
-const iconForProvider = (provider: string): IconName => {
-  const p = provider.toLowerCase()
-  if (p.includes("drive") || p.includes("dropbox")) return "folder"
-  if (p.includes("github") || p.includes("git")) return "git-branch"
-  if (p.includes("slack")) return "message-square"
-  return "plug"
 }
 
 const formatProviderDisplayName = (provider: string): string => {
@@ -161,16 +175,10 @@ const formatProviderDisplayName = (provider: string): string => {
   }
 }
 
-const formatCompactCount = (n: number): string => {
-  if (!Number.isFinite(n) || n <= 0) return "0"
-  if (n >= 1000) return `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)}k`
-  return String(Math.round(n))
-}
-
 /**
  * Extracts deduplicated output files & attachments mentioned or created across
- * a thread's messages so the right sidebar Outputs section stays populated even
- * before or without a git diff.
+ * a thread's messages so the right sidebar Files & Outputs section stays
+ * populated even before or without a git diff.
  */
 export const extractMessageOutputItems = (
   messages: ReadonlyArray<ChatMessage>
@@ -342,21 +350,27 @@ const LoadRailTelemetryCmd = Command.make(
                   path?: string
                   additions?: number
                   deletions?: number
+                  patch?: string
                 }>
               }
               const files = Array.isArray(data.files) ? data.files : []
               changedFileCount = files.length
               const nextFiles: Array<ThreadRightSidebarOutputItem> = []
               for (const f of files) {
-                additions += typeof f.additions === "number" ? f.additions : 0
-                deletions += typeof f.deletions === "number" ? f.deletions : 0
+                const add = typeof f.additions === "number" ? f.additions : 0
+                const del = typeof f.deletions === "number" ? f.deletions : 0
+                additions += add
+                deletions += del
                 if (typeof f.path === "string" && f.path.trim().length > 0) {
                   nextFiles.push({
                     id: `diff-${f.path}`,
                     name: baseNameOf(f.path),
                     path: f.path,
                     kind: inferOutputFileKind(f.path),
-                    source: "diff"
+                    source: "diff",
+                    additions: add,
+                    deletions: del,
+                    ...(typeof f.patch === "string" ? { patch: f.patch } : {})
                   })
                 }
               }
@@ -409,7 +423,62 @@ const LoadRailTelemetryCmd = Command.make(
     })
 )
 
-const MAX_COLLAPSED_OUTPUTS = 5
+const LoadFilePreviewCmd = Command.make(
+  "openagents/ThreadRightSidebarFilePreview",
+  {
+    args: {
+      sessionId: Schema.String,
+      path: Schema.String
+    },
+    mode: "switch"
+  },
+  ({ sessionId, path }) =>
+    Effect.promise(async (): Promise<ThreadRightSidebarMessage> => {
+      if (sessionId.trim().length === 0 || sessionId === "demo") {
+        return ThreadRightSidebarMessage.SettledFilePreview({
+          path,
+          ok: false,
+          content: null,
+          truncated: false,
+          error: "File preview unavailable."
+        })
+      }
+      try {
+        const res = await defaultApiHttpBoundary.fetch(
+          `/api/workspace/file?sessionId=${encodeURIComponent(sessionId)}&path=${encodeURIComponent(path)}`,
+          { credentials: "same-origin", cache: "no-store", timeoutMs: 10_000 }
+        )
+        if (!res.ok) {
+          return ThreadRightSidebarMessage.SettledFilePreview({
+            path,
+            ok: false,
+            content: null,
+            truncated: false,
+            error: "Couldn't load file preview."
+          })
+        }
+        const data = (await res.json()) as {
+          content?: string
+          truncated?: boolean
+        }
+        return ThreadRightSidebarMessage.SettledFilePreview({
+          path,
+          ok: true,
+          content: typeof data.content === "string" ? data.content : "",
+          truncated: Boolean(data.truncated),
+          error: null
+        })
+      } catch {
+        return ThreadRightSidebarMessage.SettledFilePreview({
+          path,
+          ok: false,
+          content: null,
+          truncated: false,
+          error: "Couldn't load file preview."
+        })
+      }
+    })
+)
 
 export const ThreadRightSidebar = Html.component({
   name: "ThreadRightSidebar",
@@ -430,7 +499,8 @@ export const ThreadRightSidebar = Html.component({
     changedFileCount: 0,
     gitBranch: null,
     prUrl: null,
-    prNumber: null
+    prNumber: null,
+    preview: null
   }),
 
   subscriptions: ({ props, model }) => {
@@ -480,12 +550,95 @@ export const ThreadRightSidebar = Html.component({
       $.emit(ThreadRightSidebarEvents.RequestedOpenSettings()),
     ClickedOpenProject: ($, { projectId }) =>
       $.emit(ThreadRightSidebarEvents.RequestedOpenProject({ projectId })),
-    ClickedOpenFiles: ($) =>
-      $.emit(ThreadRightSidebarEvents.RequestedOpenFiles()),
-    ClickedOpenChanges: ($) =>
-      $.emit(ThreadRightSidebarEvents.RequestedOpenChanges()),
     ClickedOpenPrUrl: ($, { url }) =>
-      $.emit(ThreadRightSidebarEvents.RequestedOpenExternalUrl({ url }))
+      $.emit(ThreadRightSidebarEvents.RequestedOpenExternalUrl({ url })),
+    ClickedClose: ($) =>
+      $.emit(ThreadRightSidebarEvents.RequestedClose()),
+
+    SelectedOutputItem: ($, { path, name, source }) => {
+      if ($.model.preview !== null && $.model.preview.path === path) {
+        return $.evolve({ preview: null })
+      }
+      const diffEntry = $.model.diffFiles.find((f) => f.path === path)
+      if (source === "diff" && diffEntry !== undefined) {
+        const patch = diffEntry.patch ?? null
+        if (patch !== null && patch.length > 0) {
+          return $.evolve({
+            preview: {
+              path,
+              name,
+              mode: "diff" as const,
+              loading: false,
+              error: null,
+              ...(diffEntry.additions !== undefined ? { additions: diffEntry.additions } : {}),
+              ...(diffEntry.deletions !== undefined ? { deletions: diffEntry.deletions } : {}),
+              patch,
+              content: null,
+              truncated: false
+            }
+          })
+        }
+        return $.evolve({
+          preview: {
+            path,
+            name,
+            mode: "file" as const,
+            loading: true,
+            error: null,
+            ...(diffEntry.additions !== undefined ? { additions: diffEntry.additions } : {}),
+            ...(diffEntry.deletions !== undefined ? { deletions: diffEntry.deletions } : {}),
+            patch: null,
+            content: null,
+            truncated: false
+          }
+        }).run(LoadFilePreviewCmd.make({ sessionId: $.props.sessionId, path }))
+      }
+      return $.evolve({
+        preview: {
+          path,
+          name,
+          mode: "file" as const,
+          loading: true,
+          error: null,
+          patch: diffEntry?.patch ?? null,
+          content: null,
+          truncated: false
+        }
+      }).run(LoadFilePreviewCmd.make({ sessionId: $.props.sessionId, path }))
+    },
+
+    SwitchedPreviewMode: ($, { mode }) => {
+      const current = $.model.preview
+      if (current === null) return $.model
+      if (mode === "diff") {
+        return $.evolve({
+          preview: { ...current, mode: "diff" as const, loading: false, error: null }
+        })
+      }
+      if (current.content !== null) {
+        return $.evolve({
+          preview: { ...current, mode: "file" as const, loading: false, error: null }
+        })
+      }
+      return $.evolve({
+        preview: { ...current, mode: "file" as const, loading: true, error: null }
+      }).run(LoadFilePreviewCmd.make({ sessionId: $.props.sessionId, path: current.path }))
+    },
+
+    ClosedPreview: ($) => $.evolve({ preview: null }),
+
+    SettledFilePreview: ($, { path, ok, content, truncated, error }) => {
+      if ($.model.preview === null || $.model.preview.path !== path) return $.model
+      return $.evolve({
+        preview: {
+          ...$.model.preview,
+          loading: false,
+          content: ok ? content : null,
+          truncated,
+          error: ok ? null : error
+        }
+      })
+    }
   },
 
   view: (h, model) => {
@@ -508,306 +661,134 @@ export const ThreadRightSidebar = Html.component({
       seenOutputs.add(k)
       combinedOutputs.push(item)
     }
-    const visibleOutputs = model.outputsExpanded
-      ? combinedOutputs
-      : combinedOutputs.slice(0, MAX_COLLAPSED_OUTPUTS)
-    const hasMoreOutputs = combinedOutputs.length > MAX_COLLAPSED_OUTPUTS
+
+    const fileItems: ReadonlyArray<ChatInfoFileItem<ThreadRightSidebarMessage>> =
+      combinedOutputs.map((item) => ({
+        id: item.id,
+        name: item.name,
+        path: item.path,
+        kind: item.kind,
+        source: item.source,
+        ...(item.additions !== undefined ? { additions: item.additions } : {}),
+        ...(item.deletions !== undefined ? { deletions: item.deletions } : {}),
+        active: model.preview?.path === item.path,
+        onSelect: ThreadRightSidebarMessage.SelectedOutputItem({
+          path: item.path,
+          name: item.name,
+          source: item.source
+        })
+      }))
+
+    const connectorItems: ReadonlyArray<ChatInfoConnectorItem<ThreadRightSidebarMessage>> =
+      model.connectors.map((c) => ({
+        id: c.id,
+        name: c.name,
+        provider: c.provider,
+        connected: c.connected,
+        onSelect: ThreadRightSidebarMessage.ClickedOpenSettings()
+      }))
+
+    const firstDiff = model.diffFiles[0]
     const hasChanges = model.additions > 0 || model.deletions > 0 || model.changedFileCount > 0
-    const clampedContextPct = Math.max(0, Math.min(100, Math.round(props.contextPct)))
 
-    return h.aside
-      .class("oa-thread-rail")
-      .attrs({
-        "aria-label": "Session sidebar",
-        "data-testid": "thread-right-sidebar"
-      })
-      .children(
-        // 1. Environment
-        h.section
-          .class("oa-thread-rail-section")
-          .attrs({ "data-testid": "right-sidebar-environment" })
-          .children(
-            h.div.class("oa-thread-rail-heading").children(h.span("Environment")),
-            // Environment row: icon + name | status + gear
-            h.div.class("oa-thread-rail-row").children(
-              h.div.class("oa-thread-rail-row-main").children(
-                Icon(h, {
-                  name: props.executionTarget === "desktop" ? "terminal" : "cloud",
-                  size: 14,
-                  className: "oa-thread-rail-icon"
-                }),
-                h.span
-                  .class("oa-thread-rail-label")
-                  .attrs({ title: props.environmentName })
-                  .children(props.environmentName)
-              ),
-              h.div.class("oa-thread-rail-row-end").children(
-                h.span
-                  .class("oa-thread-rail-status")
-                  .attrs({ "data-testid": "right-sidebar-env-status" })
-                  .children(envStatusLabel),
-                Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "2xs",
-                  uniform: true,
-                  attrs: {
-                    "aria-label": "Environment settings",
-                    title: "Environment settings",
-                    "data-testid": "right-sidebar-env-settings-btn"
-                  },
-                  onClick: ThreadRightSidebarMessage.ClickedOpenEnvironments(),
-                  children: Icon(h, { name: "settings", size: 14 })
-                })
-              )
-            ),
-
-            // Repo row: icon + slug
-            h.div.class("oa-thread-rail-row").children(
-              h.div.class("oa-thread-rail-row-main").children(
-                Icon(h, { name: "folder", size: 14, className: "oa-thread-rail-icon" }),
-                h.span
-                  .class(props.repoSlug ? "oa-thread-rail-label" : "oa-thread-rail-muted truncate")
-                  .attrs({ title: props.repoSlug ?? "No repository linked" })
-                  .children(props.repoSlug ?? "No repository")
-              )
-            ),
-
-            // Branch row (shown whenever branch is known)
-            effectiveBranch
-              ? h.div
-                  .class("oa-thread-rail-row")
-                  .attrs({ "data-testid": "right-sidebar-branch-row" })
-                  .children(
-                    h.div.class("oa-thread-rail-row-main").children(
-                      Icon(h, {
-                        name: "git-branch",
-                        size: 14,
-                        className: "oa-thread-rail-icon"
-                      }),
-                      h.span
-                        .class("oa-thread-rail-label font-mono")
-                        .attrs({ title: effectiveBranch })
-                        .children(effectiveBranch)
-                    )
-                  )
-              : null
-          ),
-
-        // 2. Context
-        h.section
-          .class("oa-thread-rail-section")
-          .attrs({ "data-testid": "right-sidebar-context" })
-          .children(
-            h.div.class("oa-thread-rail-heading").children(h.span("Context")),
-            props.isEmptyChat
-              ? h.p
-                  .class("oa-thread-rail-muted")
-                  .attrs({ "data-testid": "right-sidebar-context-empty" })
-                  .children("Send a message to see context usage.")
-              : h.div.class("flex flex-col gap-1.5").children(
-                  h.div.class("flex items-center justify-between gap-2 text-xs").children(
-                    h.span
-                      .class("oa-thread-rail-muted")
-                      .attrs({ "data-testid": "right-sidebar-context-pct" })
-                      .children(`${clampedContextPct}% context used`),
-                    props.outputTokens !== null && props.outputTokens > 0
-                      ? h.span
-                          .class("oa-thread-rail-muted")
-                          .children(`${formatCompactCount(props.outputTokens)} tokens`)
-                      : null
-                  ),
-                  h.div.class("oa-thread-rail-context-track").children(
-                    h.div
-                      .class("oa-thread-rail-context-fill")
-                      .attrs({ "data-warn": clampedContextPct >= 80 ? "true" : undefined })
-                      .style({ width: `${Math.max(4, clampedContextPct)}%` })
-                  )
-                ),
-            props.projectId && props.projectName
-              ? Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  className: "w-full justify-start px-1.5 -mx-1.5",
-                  attrs: { "data-testid": "right-sidebar-project-btn" },
-                  onClick: ThreadRightSidebarMessage.ClickedOpenProject({
-                    projectId: props.projectId
-                  }),
-                  children: [
-                    Icon(h, { name: "layers", size: 14, className: "oa-thread-rail-icon" }),
-                    h.span.class("truncate").children(props.projectName)
-                  ]
-                })
-              : null
-          ),
-
-        h.div.class("oa-thread-rail-divider"),
-
-        // 3. Connectors (collapsible)
-        h.section
-          .class("oa-thread-rail-section")
-          .attrs({ "data-testid": "right-sidebar-connectors" })
-          .children(
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "2xs",
-              className: "w-full justify-start px-1.5 -mx-1.5 text-tertiary",
-              attrs: {
-                "aria-expanded": model.connectorsOpen ? "true" : "false",
-                "data-testid": "right-sidebar-connectors-toggle"
-              },
-              onClick: ThreadRightSidebarMessage.ToggledConnectors(),
-              children: [
-                h.span.class("text-xs font-medium").children("Connectors"),
-                Icon(h, {
-                  name: model.connectorsOpen ? "chevron-down" : "chevron-right",
-                  size: 14
-                })
-              ]
-            }),
-            model.connectorsOpen
-              ? model.connectors.length > 0
-                ? h.div.class("flex flex-col gap-0.5").children(
-                    ...model.connectors.map((c) =>
-                      Button(h, {
-                        key: `rail-conn-${c.id}`,
-                        color: "secondary",
-                        variant: "ghost",
-                        size: "xs",
-                        className: "w-full justify-between px-1.5 -mx-1.5",
-                        attrs: { "data-testid": `right-sidebar-connector-${c.id}` },
-                        onClick: ThreadRightSidebarMessage.ClickedOpenSettings(),
-                        children: [
-                          h.span.class("oa-thread-rail-row-main").children(
-                            Icon(h, {
-                              name: iconForProvider(c.provider),
-                              size: 14,
-                              className: "oa-thread-rail-icon"
-                            }),
-                            h.span.class("oa-thread-rail-label").children(c.name)
-                          ),
-                          c.connected ? h.span.class("oa-thread-rail-dot") : null
-                        ]
-                      })
-                    )
-                  )
-                : Button(h, {
-                    color: "secondary",
-                    variant: "ghost",
-                    size: "xs",
-                    className: "w-full justify-start px-1.5 -mx-1.5 text-tertiary",
-                    attrs: { "data-testid": "right-sidebar-connect-tools-btn" },
-                    onClick: ThreadRightSidebarMessage.ClickedOpenSettings(),
-                    children: [
-                      Icon(h, { name: "plus", size: 14, className: "oa-thread-rail-icon" }),
-                      h.span.class("truncate text-xs").children("Connect tools")
-                    ]
+    const preview: ChatInfoInlinePreview<ThreadRightSidebarMessage> | undefined =
+      model.preview !== null
+        ? {
+            path: model.preview.path,
+            name: model.preview.name,
+            mode: model.preview.mode,
+            loading: model.preview.loading,
+            error: model.preview.error,
+            ...(model.preview.additions !== undefined ? { additions: model.preview.additions } : {}),
+            ...(model.preview.deletions !== undefined ? { deletions: model.preview.deletions } : {}),
+            patch: model.preview.patch,
+            content: model.preview.content,
+            truncated: model.preview.truncated,
+            onClose: ThreadRightSidebarMessage.ClosedPreview(),
+            ...(model.preview.patch !== null && model.preview.patch.length > 0
+              ? {
+                  onSwitchMode: ThreadRightSidebarMessage.SwitchedPreviewMode({
+                    mode: model.preview.mode === "diff" ? "file" : "diff"
                   })
-              : null
-          ),
+                }
+              : {})
+          }
+        : undefined
 
-        // 4. Outputs
-        h.section
-          .class("oa-thread-rail-section")
-          .attrs({ "data-testid": "right-sidebar-outputs" })
-          .children(
-            h.div.class("oa-thread-rail-heading").children(h.span("Outputs")),
-            visibleOutputs.length === 0
-              ? h.p.class("oa-thread-rail-muted").children("No outputs yet.")
-              : h.div.class("flex flex-col gap-0.5").children(
-                  ...visibleOutputs.map((item) =>
-                    Button(h, {
-                      key: item.id,
-                      color: "secondary",
-                      variant: "ghost",
-                      size: "xs",
-                      className: "w-full justify-start px-1.5 -mx-1.5",
-                      attrs: {
-                        title: item.path,
-                        "data-testid": `right-sidebar-output-${item.name}`
-                      },
-                      onClick:
-                        item.source === "diff"
-                          ? ThreadRightSidebarMessage.ClickedOpenChanges()
-                          : ThreadRightSidebarMessage.ClickedOpenFiles(),
-                      children: [
-                        Icon(h, {
-                          name: iconForOutputKind(item.kind),
-                          size: 14,
-                          className: "oa-thread-rail-icon"
-                        }),
-                        h.span.class("oa-thread-rail-label").children(item.name)
-                      ]
-                    })
-                  ),
-                  hasMoreOutputs
-                    ? Button(h, {
-                        color: "secondary",
-                        variant: "ghost",
-                        size: "2xs",
-                        className: "self-start px-1.5 -mx-1.5 text-tertiary",
-                        attrs: { "data-testid": "right-sidebar-outputs-toggle" },
-                        onClick: ThreadRightSidebarMessage.ToggledOutputsExpanded(),
-                        children: model.outputsExpanded
-                          ? "Show less"
-                          : `Show more`
-                      })
-                    : null
-                )
-          ),
+    const showEnvironmentRow =
+      props.repoSlug !== null ||
+      effectiveBranch !== null ||
+      props.projectName !== null ||
+      props.executionTarget === "desktop" ||
+      props.workerStatus === "starting" ||
+      props.running ||
+      (props.environmentName.trim().length > 0 && props.environmentName.trim() !== "Default")
 
-        // 5. Changes
-        h.section
-          .class("oa-thread-rail-section")
-          .attrs({ "data-testid": "right-sidebar-changes" })
-          .children(
-            h.div.class("oa-thread-rail-heading").children(h.span("Changes")),
-            h.div.class("oa-thread-rail-row").children(
-              h.div
-                .class("oa-thread-rail-row-main min-w-0")
-                .attrs({ "data-testid": "right-sidebar-changes-summary" })
-                .children(
-                  ...(hasChanges
-                    ? [
-                        Icon(h, { name: "diff", size: 14, className: "oa-thread-rail-icon" }),
-                        h.span
-                          .class("oa-thread-rail-diff-add")
-                          .children(`+${model.additions.toLocaleString()}`),
-                        h.span
-                          .class("oa-thread-rail-diff-del")
-                          .children(`-${model.deletions.toLocaleString()}`)
-                      ]
-                    : [
-                        Icon(h, { name: "diff", size: 14, className: "oa-thread-rail-icon" }),
-                        h.span.class("oa-thread-rail-muted").children("No changes")
-                      ])
-                ),
-              model.prUrl
-                ? Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "2xs",
-                    attrs: { "data-testid": "right-sidebar-view-pr-btn" },
-                    onClick: ThreadRightSidebarMessage.ClickedOpenPrUrl({ url: model.prUrl }),
-                    children: model.prNumber !== null ? `PR #${model.prNumber}` : "View PR"
-                  })
-                : hasChanges
-                  ? Button(h, {
-                      color: "secondary",
-                      variant: "outline",
-                      size: "2xs",
-                      attrs: { "data-testid": "right-sidebar-create-pr-btn" },
-                      onClick: ThreadRightSidebarMessage.ClickedOpenChanges(),
-                      children: [
-                        h.span("Create PR"),
-                        Icon(h, { name: "chevron-down", size: 14 })
-                      ]
+    return ChatInfoSidebar(h, {
+      testId: "thread-right-sidebar",
+      ariaLabel: "Chat info",
+      ...(props.isMobile ? { onClose: ThreadRightSidebarMessage.ClickedClose() } : {}),
+      scope: {
+        projectId: props.projectId,
+        projectName: props.projectName,
+        ...(props.projectId
+          ? {
+              onOpenProject: ThreadRightSidebarMessage.ClickedOpenProject({
+                projectId: props.projectId
+              })
+            }
+          : {}),
+        repoSlug: props.repoSlug,
+        branchName: effectiveBranch,
+        ...(showEnvironmentRow
+          ? {
+              environmentName: props.environmentName,
+              executionTarget: props.executionTarget,
+              statusLabel: envStatusLabel,
+              onOpenEnvironmentSettings: ThreadRightSidebarMessage.ClickedOpenEnvironments()
+            }
+          : {})
+      },
+      context: {
+        isEmptyChat: props.isEmptyChat,
+        contextPct: props.contextPct,
+        outputTokens: props.outputTokens,
+        ...(props.modelLabel !== undefined ? { modelLabel: props.modelLabel } : {}),
+        ...(props.modeLabel !== undefined ? { modeLabel: props.modeLabel } : {})
+      },
+      files: fileItems,
+      filesExpanded: model.outputsExpanded,
+      onToggleFilesExpanded: ThreadRightSidebarMessage.ToggledOutputsExpanded(),
+      ...(hasChanges
+        ? {
+            changes: {
+              additions: model.additions,
+              deletions: model.deletions,
+              changedFileCount: model.changedFileCount,
+              prUrl: model.prUrl,
+              prNumber: model.prNumber,
+              ...(model.prUrl
+                ? {
+                    onOpenPrUrl: ThreadRightSidebarMessage.ClickedOpenPrUrl({ url: model.prUrl })
+                  }
+                : {}),
+              ...(firstDiff !== undefined
+                ? {
+                    onInspectChanges: ThreadRightSidebarMessage.SelectedOutputItem({
+                      path: firstDiff.path,
+                      name: firstDiff.name,
+                      source: "diff"
                     })
-                  : null
-            )
-          )
-      )
+                  }
+                : {})
+            }
+          }
+        : {}),
+      ...(preview !== undefined ? { preview } : {}),
+      connectors: connectorItems,
+      connectorsOpen: model.connectorsOpen,
+      onToggleConnectors: ThreadRightSidebarMessage.ToggledConnectors(),
+      onConnectTools: ThreadRightSidebarMessage.ClickedOpenSettings()
+    })
   }
 })

@@ -15,7 +15,6 @@ import {
   type SandboxEnvironment
 } from "@openagentsinc/shared/environments.ts"
 import { IntrospectSessionRecord } from "@openagentsinc/shared/introspect.ts"
-import { PreviewSessionSnapshotSchema } from "@openagentsinc/shared/preview-schema.ts"
 import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
@@ -187,17 +186,6 @@ export const invalidationToken = (
   domain: InvalidationDomain
 ): number => inv[domain]
 
-/** The views of one thread. The view dock switches between them. */
-export const ThreadViewName = Schema.Literals([
-  "thread",
-  "structure",
-  "changes",
-  "files",
-  "preview",
-  "doc"
-])
-export type ThreadViewName = typeof ThreadViewName.Type
-
 export const AppModel = Schema.Struct({
   route: AppRoute,
   theme: UiThemeMode,
@@ -216,13 +204,7 @@ export const AppModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   sidebarSearchOpen: Schema.Boolean,
   isWide: Schema.Boolean,
-  threadView: ThreadViewName,
-  threadViewSplit: Schema.Boolean,
-  /** Doc open inside the docked thread Doc side panel, or null for the team list. */
-  threadDocId: Schema.NullOr(Schema.String),
   lastAutoOpenedDocKey: Schema.NullOr(Schema.String),
-  previewMiniPlayerOpen: Schema.Boolean,
-  previewSession: Schema.NullOr(PreviewSessionSnapshotSchema),
   projectOverviewOpen: Schema.Boolean,
   threadRightSidebarOpen: Schema.Boolean,
   projectSettingsOpen: Schema.Boolean,
@@ -324,17 +306,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedCopyChat: { text: Schema.String },
   /** Opens a same-origin page in this tab, such as the site home or the GitHub connect flow. */
   RequestedOpenPath: { url: Schema.String },
-  SelectedThreadView: { view: ThreadViewName },
-  ToggledThreadViewSplit: {},
-  OpenedThreadDoc: { docId: Schema.NullOr(Schema.String) },
-  OpenedStructurePoint: { messageId: Schema.String, messageIndex: Schema.Number },
-  ToggledFloatingPreview: {
-    floating: Schema.Boolean,
-    session: Schema.NullOr(PreviewSessionSnapshotSchema)
-  },
-  UpdatedPreviewSession: { session: Schema.NullOr(PreviewSessionSnapshotSchema) },
-  ClosedMiniPlayer: {},
-  ToggledMiniPlayerControl: {},
   OpenedChat: {},
   OpenedChatWithPrompt: { prompt: Schema.String },
   OpenedEnvironments: {},
@@ -706,12 +677,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     sidebarOpen: true,
     sidebarSearchOpen: false,
     isWide: false,
-    threadView: "thread" as const,
-    threadViewSplit: false,
-    threadDocId: null,
     lastAutoOpenedDocKey: null,
-    previewMiniPlayerOpen: false,
-    previewSession: null,
     // Open on desktop by default: two-pane Project Chat + status-grouped Threads/Context/Scheduled.
     projectOverviewOpen: true,
     threadRightSidebarOpen: true,

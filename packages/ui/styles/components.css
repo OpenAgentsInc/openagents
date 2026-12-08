@@ -3348,20 +3348,6 @@
     flex-direction: column;
   }
 
-  .oa-thread-view-note {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    padding: 12px 0;
-    color: var(--oa-ink-muted);
-    font-size: var(--text-sm);
-    line-height: 20px;
-  }
-
-  .oa-thread-view > .oa-thread-view-note {
-    padding: 12px 24px;
-  }
-
   /* A quiet fact beside a control: `Read-only`, `Unsaved`, a count. Text, not a badge. */
   .oa-file-editor-note {
     color: var(--oa-ink-muted);

@@ -94,11 +94,20 @@ export const matchAppDocumentKeydown = (
   const resolvedBindings = resolveKeybindings(
     overridesArrayToRecord(model.keybindingOverrides)
   )
+  if (
+    (meta || ctrl) &&
+    !shift &&
+    !alt &&
+    key.toLowerCase() === "i" &&
+    isChatWorkspaceRoute(model.route)
+  ) {
+    return AppMessage.ToggledThreadRightSidebar()
+  }
   const domCtx = detectDomFocusContext()
   const ctx: KeybindingContext = {
     ...domCtx,
     threadOpen: isChatWorkspaceRoute(model.route),
-    rightPanelOpen: false,
+    rightPanelOpen: model.threadRightSidebarOpen,
     paletteOpen: false,
     modalOpen: false,
     findBarOpen: model.findOpen,
@@ -698,6 +707,8 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         }).run(FocusSidebarSearchCmd.make())
       case "sidebar.toggle":
         return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
+      case "rightPanel.toggle":
+        return $.evolve({ threadRightSidebarOpen: !$.model.threadRightSidebarOpen })
       case "chat.new": {
         const nextId = mintFreshSessionId()
         return $.evolve({

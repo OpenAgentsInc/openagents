@@ -253,13 +253,13 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             }
           })
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("app-jobs-strip")).toExist()
-          yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText(/Jobs\s*1/)
+          yield* play.expect(Locator.testId("app-jobs-strip")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-header-jobs-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("chat-info-work-job-sh_running_1")).toExist()
 
           yield* play.click(Locator.testId("app-new-chat"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("app-jobs-strip")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-header-jobs-btn")).toBeAbsent()
+          yield* play.expect(Locator.testId("chat-info-work-job-sh_running_1")).toBeAbsent()
         } finally {
         }
       })

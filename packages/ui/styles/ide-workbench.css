@@ -153,23 +153,6 @@
   gap: 4px;
 }
 
-.oa-ide-btw-answer {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface);
-  color: var(--color-text);
-  font-family: var(--font-sans);
-  font-size: 13px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 300px;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
 /* Narrow viewports (iPhone & split-screen iPad): slide-over full-screen sheet + stacked settings */
 @media (max-width: 768px) {
 

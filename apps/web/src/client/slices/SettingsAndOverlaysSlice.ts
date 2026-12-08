@@ -5,7 +5,6 @@ import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import type { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
-import type { PreviewSessionSnapshotSchema } from "@openagentsinc/shared/preview-schema.ts"
 import type { ProviderAccountPublic } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type {
@@ -31,10 +30,8 @@ import {
 import { LibraryShell } from "@openagentsinc/ui/library"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import {
-  getAccountInitials,
-  PreviewMiniPlayer,
+  getAccountInitials
 } from "@openagentsinc/ui/workbench"
-import { ExternalSessionView } from "../components/ExternalSessionView.ts"
 import { AttentionInboxPage } from "../pages/AttentionInboxPage.ts"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
 import { EnvironmentsPage } from "../pages/EnvironmentsPage.ts"
@@ -67,46 +64,6 @@ import {
   libraryPropsFromRoute,
   routeForSettingsSection
 } from "./AppTypes.ts"
-
-export const ToggleMiniPlayerControlCommand = Command.make(
-  "openagents/ToggleMiniPlayerControl",
-  {
-    args: {
-      sessionId: Schema.String,
-      previewId: Schema.String,
-      takeControl: Schema.Boolean
-    },
-    mode: "switch"
-  },
-  ({ sessionId, previewId, takeControl }) =>
-    Effect.promise(async () => {
-      try {
-        const res = await fetch(
-          `/api/preview/sessions/${encodeURIComponent(previewId)}/action`,
-          {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              sessionId,
-              action: takeControl
-                ? { type: "take_control", controllerId: "ui" }
-                : { type: "release_control", controllerId: "ui" }
-            })
-          }
-        )
-        const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
-        if (res.ok && json["session"] && typeof json["session"] === "object") {
-          return AppMessage.UpdatedPreviewSession({
-            session: json["session"] as typeof PreviewSessionSnapshotSchema.Type
-          })
-        }
-      } catch {
-        // best-effort live sync
-      }
-      return Component.noop
-    })
-)
 
 export const webUpdateWatcherSubscription = Subscription.make(
   "openagents/WebUpdateWatcher",
@@ -152,36 +109,6 @@ export const RedirectToLogin = Html.component({
 })
 
 export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
-  ToggledFloatingPreview: ($, { floating, session }) =>
-    $.evolve({
-      previewMiniPlayerOpen: floating && session !== null,
-      previewSession: session
-    }),
-  UpdatedPreviewSession: ($, { session }) =>
-    $.evolve({
-      previewSession: session,
-      ...(session === null ? { previewMiniPlayerOpen: false } : {})
-    }),
-  ClosedMiniPlayer: ($) => $.evolve({ previewMiniPlayerOpen: false }),
-  ToggledMiniPlayerControl: ($) => {
-    const current = $.model.previewSession
-    if (!current) return $.model
-    const takeControl = current.controlOwner !== "human"
-    const optimistic: typeof PreviewSessionSnapshotSchema.Type = {
-      ...current,
-      controlOwner: takeControl ? "human" : "agent",
-      controllerId: takeControl ? "ui" : null,
-      controlGeneration: current.controlGeneration + 1,
-      updatedAtMs: Date.now()
-    }
-    return $.evolve({ previewSession: optimistic }).run(
-      ToggleMiniPlayerControlCommand.make({
-        sessionId: $.model.sessionId,
-        previewId: current.id,
-        takeControl
-      })
-    )
-  },
   OpenedSettings: ($, { section }) =>
     $.evolve({
       invalidations: invalidateQueryDomains($.model.invalidations, ["balance"]),
@@ -207,11 +134,7 @@ export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
     $.evolve({
       invalidations: invalidateQueryDomains($.model.invalidations, ["auth"])
     }),
-  OpenedExternalSession: ($, { session }) =>
-    $.evolve({
-      activeExternalSession: session,
-      ...($.model.isMobile ? { sidebarOpen: false } : {})
-    }),
+  OpenedExternalSession: ($) => $.model,
   ClosedExternalSession: ($) => $.evolve({ activeExternalSession: null }),
   WebUpdateChanged: ($, { state }) => $.evolve({ webUpdate: state }),
   ReloadedForWebUpdate: ($) => {
@@ -755,17 +678,6 @@ export const renderDomainWorkspaceScreen = (
     })
   }
 
-  if (model.activeExternalSession !== null) {
-    return ExternalSessionView(h, {
-      key: `external-session-${model.activeExternalSession.id}`,
-      props: { session: model.activeExternalSession },
-      onEmit: {
-        RequestedClose: () => AppMessage.ClosedExternalSession(),
-        UpdatedSessions: () => AppMessage.RefreshedDesktopHost()
-      }
-    })
-  }
-
   return null
 }
 
@@ -779,20 +691,6 @@ export const renderWorkspaceOverlays = (
   }
 ) => {
   return [
-    opts.onChatScreen && model.previewMiniPlayerOpen && model.previewSession !== null
-      ? PreviewMiniPlayer(h, {
-          key: `preview-mini-player-${model.previewSession.id}`,
-          props: {
-            session: model.previewSession
-          },
-          onEmit: {
-            RequestedExpand: () => AppMessage.ClosedMiniPlayer(),
-            RequestedClose: () => AppMessage.ClosedMiniPlayer(),
-            RequestedToggleControl: () => AppMessage.ToggledMiniPlayerControl()
-          }
-        })
-      : null,
-
     UndoToast(h, {
       key: "thread-undo-toast",
       props: {

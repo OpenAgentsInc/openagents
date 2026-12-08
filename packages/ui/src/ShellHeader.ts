@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html"
-import { Icon } from "./Icon.ts"
+import { Icon, type IconName } from "./Icon.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
 import type { UiSlot } from "./types.ts"
 
@@ -40,6 +40,8 @@ export interface ShellHeaderOptions<Msg> {
       readonly open: boolean
       readonly onToggle: Msg
       readonly label: string
+      readonly icon?: IconName | undefined
+      readonly title?: string | undefined
       readonly testId?: string | undefined
     }
     | undefined
@@ -127,10 +129,11 @@ export const ShellHeader = <Msg>(h: Html.H<Msg>, options: ShellHeaderOptions<Msg
                     ? `Hide ${options.panelToggle.label}`
                     : `Show ${options.panelToggle.label}`,
                   "aria-pressed": options.panelToggle.open ? "true" : "false",
+                  title: options.panelToggle.title,
                   "data-testid": options.panelToggle.testId
                 })
                 .on("click", options.panelToggle.onToggle)
-                .children(Icon(h, { name: "panel-right", size: 16 }))
+                .children(Icon(h, { name: options.panelToggle.icon ?? "panel-right", size: 16 }))
               : null,
             options.menu ?? null
           )

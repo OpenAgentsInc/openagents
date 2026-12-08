@@ -292,8 +292,7 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
       sessionTeamId,
       sessionProjectId,
       detectedDocId,
-      detectedDocTeamId,
-      detectedDocFromWriteTool
+      detectedDocTeamId
     }
   ) => {
     const isCurrent = sessionId === $.model.sessionId
@@ -338,20 +337,12 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
 
     if (isCurrent && detectedDocId && detectedDocId.length > 0) {
       const autoKey = `${messageId}:${detectedDocId}`
-      const shouldBind =
-        nextModel.lastAutoOpenedDocKey !== autoKey &&
-        (nextModel.threadView === "doc" || detectedDocFromWriteTool === true)
-      if (shouldBind) {
-        const split = nextModel.isWide && !nextModel.isMobile
+      if (nextModel.lastAutoOpenedDocKey !== autoKey) {
         nextModel = {
           ...nextModel,
           lastAutoOpenedDocKey: autoKey,
-          threadDocId: detectedDocId,
           ...(detectedDocTeamId && !nextModel.activeTeamId
             ? { activeTeamId: detectedDocTeamId }
-            : {}),
-          ...(detectedDocFromWriteTool === true && nextModel.threadView !== "doc"
-            ? { threadView: "doc" as const, threadViewSplit: split }
             : {})
         }
       }

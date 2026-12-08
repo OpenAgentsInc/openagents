@@ -148,6 +148,14 @@ export const bareWorkerEventsSubscription = Subscription.make(
             Queue.offerUnsafe(queue, AppMsg.ToggledFocusMode())
           } else if (
             (ev.metaKey || ev.ctrlKey) &&
+            !ev.shiftKey &&
+            !ev.altKey &&
+            ev.key.toLowerCase() === "i"
+          ) {
+            ev.preventDefault()
+            Queue.offerUnsafe(queue, AppMsg.ToggledChatInfoSidebar())
+          } else if (
+            (ev.metaKey || ev.ctrlKey) &&
             ev.shiftKey &&
             !ev.altKey &&
             ev.key.toLowerCase() === "i" &&

@@ -408,8 +408,8 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
       return $.evolve({
         activeView: "chat" as const,
         settingsOpen: false,
+        chatInfoOpen: true,
         activeSubagentId: cleanId,
-        rightPaneMode: "subagent" as const,
         subagents: nextSubagents,
         subagentDraft: ""
       }).run(fetchAppSubagentDetailCmd.make({ subagentId: cleanId }))
@@ -525,8 +525,8 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
       return $.evolve({
         activeView: "chat" as const,
         settingsOpen: false,
+        chatInfoOpen: true,
         activeJobId: cleanId,
-        rightPaneMode: "jobs" as const,
         jobLoadingId: cleanId
       }).run(fetchAppJobDetailCmd.make({ jobId: cleanId }))
     },
@@ -621,13 +621,13 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
         jobs: nextJobs,
         jobStoppingId: $.model.jobStoppingId === id ? null : $.model.jobStoppingId
       })
-      return ok && $.model.rightPaneMode === "jobs" && $.model.activeJobId === id
+      return ok && $.model.chatInfoOpen && $.model.activeJobId === id
         ? tr.run(fetchAppJobDetailCmd.make({ jobId: id }))
         : tr
     },
 
     JobPollTick: ($, { jobId }) => {
-      if ($.model.rightPaneMode !== "jobs" || $.model.activeJobId !== jobId) return $.model
+      if (!$.model.chatInfoOpen || $.model.activeJobId !== jobId) return $.model
       const current = $.model.jobs.find((j) => j.id === jobId)
       if (!current || current.status !== "running") return $.model
       return $.run(fetchAppJobDetailCmd.make({ jobId }))

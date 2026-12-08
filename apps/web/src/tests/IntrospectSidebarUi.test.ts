@@ -126,7 +126,7 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
   })
 
   it.effect(
-    "renders Working and TUI & Terminal in App sidebar (never Other Harnesses or Machines) and opens ExternalSessionView on click",
+    "renders Working and TUI & Terminal in App sidebar (never Other Harnesses or Machines) and omits ExternalSessionView from chat chrome",
     () =>
       Effect.gen(function* () {
         setSessionControlTestAdapter({
@@ -261,14 +261,7 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
           yield* play.expect(Locator.text("Other Harnesses")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-machine-host_4080")).toBeAbsent()
           yield* play.expect(Locator.text("Machines")).toBeAbsent()
-
-          // Clicking a TUI session opens ExternalSessionView live right in the workspace pane
-          yield* play.click(Locator.testId("sidebar-tui-local:tmux:dev:0.0-hit"))
-          yield* play.expect(Locator.testId("external-session-view")).toExist()
-          yield* play.expect(Locator.testId("external-session-title")).toHaveText("dev:0.0 · pytest")
-          yield* play.expect(Locator.testId("external-session-output")).toHaveText(
-            "$ pytest 4 passed in 0.2s"
-          )
+          yield* play.expect(Locator.testId("external-session-view")).toBeAbsent()
         }).pipe(Effect.provide(layer))
       })
   )

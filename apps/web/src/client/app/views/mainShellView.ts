@@ -38,7 +38,6 @@ import {
   isAgentQModel,
   isFireworksModel,
   isLocalPsionicModel,
-  isNarrowViewport,
   isPsionicErgoLocalModel,
   isPsionicErgoModel,
   isPsionicQwen4Model,
@@ -61,11 +60,8 @@ import {
   selectActivePendingQuestions
 } from "./pendingQuestionsView.ts"
 import { renderAppSidebar } from "./sidebarView.ts"
-import {
-  renderBackgroundJobsLiveStrip,
-  renderRightSplitPane,
-  renderSubagentsLiveStrip
-} from "./subagentsAndJobsViews.ts"
+import { renderAppChatInfoSidebar } from "./chatInfoView.ts"
+import { renderQwen4DebugRightPane } from "./subagentsAndJobsViews.ts"
 import {
   isAppQwen4InferenceVizEligible,
   isQwen4PopoutWindowMode
@@ -79,11 +75,6 @@ import {
 } from "./composerProviderBannersView.ts"
 import { renderSwarmClientPane } from "./swarmClientView.ts"
 import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
-import {
-  appThreadViewIsColumn,
-  renderAppThreadViewDock,
-  renderAppThreadViewPane
-} from "./threadViewsView.ts"
 import { renderAppDocsPane } from "./docsView.ts"
 import {
   renderMobileOfflineTargetNotice,
@@ -381,45 +372,21 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           })
                       })
                     : (() => {
-                      const activeSubagent =
-                        model.activeSubagentId !== null
-                          ? (model.subagents.find((s) => s.id === model.activeSubagentId) ?? null)
-                          : null
-                      const activeJob =
-                        model.activeJobId !== null
-                          ? (model.jobs.find((j) => j.id === model.activeJobId) ?? null)
-                          : null
-                      const effectiveRightPaneMode:
-                        | "closed"
-                        | "subagent"
-                        | "jobs"
-                        | "qwen4_inference" =
-                        model.focusMode
-                          ? "closed"
-                          : showQwen4HudPill && model.rightPaneMode === "qwen4_inference"
-                          ? "qwen4_inference"
-                          : model.rightPaneMode === "jobs" && activeJob !== null
-                            ? "jobs"
-                            : model.rightPaneMode === "subagent" && activeSubagent !== null
-                              ? "subagent"
-                              : "closed"
-                      // A view replaces the stream, unless it sits beside it as a column.
-                      const threadViewColumn = appThreadViewIsColumn(
-                        model,
-                        effectiveRightPaneMode !== "closed"
-                      )
-                      const threadViewPane = renderAppThreadViewPane(h, model, threadViewColumn)
-                      const threadViewReplacesStream = threadViewPane !== null && !threadViewColumn
+                      const showQwen4DebugPane =
+                        !model.focusMode &&
+                        showQwen4HudPill &&
+                        model.rightPaneMode === "qwen4_inference"
+                      const showChatInfoSidebar =
+                        !model.focusMode && !showQwen4DebugPane && model.chatInfoOpen
                       return h.div
                         .class("oa-app-content-split")
                         .attrs({
-                          "data-right-pane-mode": effectiveRightPaneMode,
-                          "data-qwen4-viz-open":
-                            effectiveRightPaneMode === "qwen4_inference" ? "true" : "false",
-                          "data-subagent-pane-open":
-                            effectiveRightPaneMode === "subagent" ? "true" : "false",
-                          "data-job-pane-open":
-                            effectiveRightPaneMode === "jobs" ? "true" : "false"
+                          "data-right-pane-mode": showQwen4DebugPane
+                            ? "qwen4_inference"
+                            : showChatInfoSidebar
+                              ? "chat_info"
+                              : "closed",
+                          "data-qwen4-viz-open": showQwen4DebugPane ? "true" : "false"
                         })
                         .children(
                           h.main
@@ -433,8 +400,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     .class("oa-app-conv-loading")
                     .attrs({ "data-testid": "app-conv-loading" })
                     .children(LoadingIndicator(h, { size: 16, label: "Loading chat" }))
-                : threadViewReplacesStream
-                  ? threadViewPane
                 : hasMessages
                   ? h.div
                       .key("app-thread")
@@ -692,14 +657,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                   : showLocalOnlyHomeWidget
                     ? renderLocalOnlyHomeWidget(h, model)
                     : null,
-              // On a phone the dock sits above the composer. On desktop it is in the header.
-              isNarrowViewport()
-                ? h.div.key("app-thread-view-dock").children(renderAppThreadViewDock(h, model))
-                : null,
               h.div.key("app-composer").class("oa-app-composer-wrap").children(
                 h.div.class("oa-app-composer-col").children(
-                  renderBackgroundJobsLiveStrip(h, model),
-                  renderSubagentsLiveStrip(h, model),
                   renderPendingQuestionsStrip(h, model, activePendingQuestions),
                   (() => {
                     const providerBanner = renderComposerProviderSetupBanner(h, model, {
@@ -1025,7 +984,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                       prompt: `/docs ${args.trim()}`,
                                       attachments: []
                                     })
-                                  : AppMsg.SelectedThreadView({ view: "doc" })
+                                  : AppMsg.DocsOpened({ docId: null })
                               }
                               return undefined
                             },
@@ -1071,14 +1030,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                 )
               )
             ),
-            threadViewColumn ? threadViewPane : null,
-            effectiveRightPaneMode !== "closed"
-              ? renderRightSplitPane(h, model, {
-                  effectiveMode: effectiveRightPaneMode,
-                  activeSubagent,
-                  activeJob
-                })
-              : null
+            showQwen4DebugPane
+              ? renderQwen4DebugRightPane(h, model)
+              : showChatInfoSidebar
+                ? renderAppChatInfoSidebar(h, model, isBusy)
+                : null
           )
               })()
         )

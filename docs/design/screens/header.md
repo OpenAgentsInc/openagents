@@ -17,16 +17,7 @@
 
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
-| Details pane toggle | `toggle-thread-right-sidebar-btn` | Hides or shows the session details pane | Header right, before `···` |
-
-### Thread with messages
-
-| Control | data-testid | What it does | Where it sits |
-|---|---|---|---|
-| Thread view tab | `thread-view-dock-thread` | Shows conversation transcript | Header right ViewDock |
-| Structure view tab | `thread-view-dock-structure` | Shows outline of turns and steps | Header right ViewDock |
-| Changes view tab | `thread-view-dock-changes` | Shows workspace git diff | Header right ViewDock |
-| Files view tab | `thread-view-dock-files` | Shows workspace file browser | Header right ViewDock |
+| Chat info toggle | `toggle-thread-right-sidebar-btn` | Hides or shows the unified ChatInfoSidebar (`[ⓘ]` / `⌘I`) | Header right, before `···` |
 
 ### Header `···` menu open
 
@@ -36,7 +27,6 @@
 | Open project | `workspace-header-project` | Opens thread's project workspace (optional) | Header `···` popup |
 | Project settings | `open-project-settings-btn` | Opens project settings modal (optional) | Header `···` popup |
 | Copy chat | `header-copy-chat` | Copies transcript markdown (optional) | Header `···` popup |
-| Preview | `ide-toggle-preview` | Toggles live preview pane (optional) | Header `···` popup |
 | Focus | `header-focus-mode` | Enters or exits focus mode (optional) | Header `···` popup |
 
 ## Findings

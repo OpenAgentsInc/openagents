@@ -27,7 +27,6 @@ import {
   SubmitAppPrompt,
   VerifyAppMagicAuth
 } from "../client/OpenAgentsApp.ts"
-import { appThreadViews } from "../client/app/threadViews.ts"
 import {
   fetchIdeWorkspaceDiff,
   fetchIdeWorkspaceFile,
@@ -98,28 +97,26 @@ const installBridge = (methods: ReadonlyArray<string>, platform: "electron" | "w
     }
   }
   const answer = async (method: string, params: Record<string, unknown>): Promise<unknown> => {
-    {
-      calls.push(method)
-      if (!methods.includes(method)) throw new Error(`No handler for ${method}`)
-      switch (method) {
-        case "ideGitStatus":
-          return { ok: true, git }
-        case "ideGitDiff":
-          return { ok: true, path: params["path"], patch: "@@ -1 +1,2 @@\n-a\n+b\n+c" }
-        case "ideListDir":
-          return {
-            ok: true,
-            relDir: params["relDir"],
-            entries: [
-              { name: "src", relPath: "src", isDir: true, size: 0 },
-              { name: "a.ts", relPath: "a.ts", isDir: false, size: 12 }
-            ]
-          }
-        case "ideReadFile":
-          return { ok: true, relPath: params["relPath"], content: "const a = 1\n", size: 12, binary: false }
-        default:
-          return { ok: true }
-      }
+    calls.push(method)
+    if (!methods.includes(method)) throw new Error(`No handler for ${method}`)
+    switch (method) {
+      case "ideGitStatus":
+        return { ok: true, git }
+      case "ideGitDiff":
+        return { ok: true, path: params["path"], patch: "@@ -1 +1,2 @@\n-a\n+b\n+c" }
+      case "ideListDir":
+        return {
+          ok: true,
+          relDir: params["relDir"],
+          entries: [
+            { name: "src", relPath: "src", isDir: true, size: 0 },
+            { name: "a.ts", relPath: "a.ts", isDir: false, size: 12 }
+          ]
+        }
+      case "ideReadFile":
+        return { ok: true, relPath: params["relPath"], content: "const a = 1\n", size: 12, binary: false }
+      default:
+        return { ok: true }
     }
   }
   win["__oaIdeBridge"] = bridge
@@ -136,6 +133,7 @@ const installBridge = (methods: ReadonlyArray<string>, platform: "electron" | "w
 const seedThread = () => {
   const conversationId = "conv-dock-1"
   dispatchAppWorkerEvent({ kind: "auth", state: "local_only", label: "Local Mode" })
+  dispatchAppWorkerEvent({ kind: "cwd", cwd: "/work/acme" })
   dispatchAppWorkerEvent({
     kind: "programmatic_prompt",
     conversationId,
@@ -150,19 +148,7 @@ const seedThread = () => {
   dispatchAppWorkerEvent({ kind: "ended", conversationId, ending: "finished", text: "" })
 }
 
-describe("thread views in the desktop and phone shell", () => {
-  it("offers a tile only for the views the host backs", () => {
-    assert.deepStrictEqual(appThreadViews({ changes: false, files: false }), [
-      "thread",
-      "structure"
-    ])
-    assert.deepStrictEqual(appThreadViews({ changes: true, files: false }), [
-      "thread",
-      "structure",
-      "changes"
-    ])
-  })
-
+describe("unified ChatInfoSidebar & IDE workspace bridge in desktop and phone shell", () => {
   it("probes the bridge once per view", async () => {
     const all = installBridge(["ideGitStatus", "ideListDir"])
     assert.deepStrictEqual(await probeIdeThreadCapabilities(), { changes: true, files: true })
@@ -201,37 +187,39 @@ describe("thread views in the desktop and phone shell", () => {
     host.restore()
   })
 
-  it.effect("mounts the dock on a thread, swaps the stream for a view and keeps the composer", () =>
+  it.effect("renders unified ChatInfoSidebar with inline diff preview, omits ThreadViewDock, and toggles via [ⓘ]", () =>
     Effect.gen(function* () {
       resetAppNativeBridgeForTests()
       const host = installBridge(["ideGitStatus", "ideGitDiff", "ideListDir", "ideReadFile"])
       const play = yield* HtmlPlay.make(OpenAgentsApp, {})
       yield* TestClock.adjust("50 millis")
-      // An empty thread has the stream only.
-      yield* play.expect(Locator.testId("app-thread-view-dock-thread")).toBeAbsent()
 
       seedThread()
       yield* TestClock.adjust("200 millis")
       yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 20)))
       yield* TestClock.adjust("50 millis")
 
-      yield* play.expect(Locator.testId("app-thread-view-dock-thread")).toExist()
-      yield* play.expect(Locator.testId("app-thread-view-dock-structure")).toExist()
-      yield* play.expect(Locator.testId("app-thread-view-dock-changes")).toExist()
-      yield* play.expect(Locator.testId("app-thread-view-dock-files")).toExist()
-      yield* play.expect(Locator.testId("app-thread-view-dock-preview")).toBeAbsent()
+      // Competing ThreadViewDock is gone; unified ChatInfoSidebar is mounted
+      yield* play.expect(Locator.testId("app-thread-view-dock-thread")).toBeAbsent()
+      yield* play.expect(Locator.testId("app-chat-info-sidebar")).toExist()
+      yield* play.expect(Locator.testId("right-sidebar-output-a.ts")).toExist()
 
-      yield* play.click(Locator.testId("app-thread-view-dock-structure"))
-      yield* play.expect(Locator.testId("app-thread-view-pane")).toExist()
-      yield* play.expect(Locator.testId("app-thread-structure")).toExist()
-      yield* play.expect(Locator.text("pnpm test")).toExist()
-      // The view replaces the stream. The composer stays.
-      yield* play.expect(Locator.testId("act-rail")).toBeAbsent()
+      // Clicking a changed file expands the inline diff drawer inside ChatInfoSidebar
+      yield* play.click(Locator.testId("right-sidebar-output-a.ts"))
+      yield* TestClock.adjust("20 millis")
+      yield* play.expect(Locator.testId("chat-info-inline-preview")).toExist()
+      yield* play.expect(Locator.testId("chat-info-diff-lines")).toExist()
+      // Stream and composer stay intact (4-primitive layout)
+      yield* play.expect(Locator.testId("act-rail")).toExist()
       yield* play.expect(Locator.testId("app-composer-bar")).toExist()
 
-      yield* play.click(Locator.testId("app-thread-view-dock-thread"))
-      yield* play.expect(Locator.testId("app-thread-view-pane")).toBeAbsent()
-      yield* play.expect(Locator.testId("act-rail")).toExist()
+      // Header [ⓘ] toggles ChatInfoSidebar closed & back open
+      yield* play.click(Locator.testId("app-chat-info-toggle"))
+      yield* TestClock.adjust("20 millis")
+      yield* play.expect(Locator.testId("app-chat-info-sidebar")).toBeAbsent()
+      yield* play.click(Locator.testId("app-chat-info-toggle"))
+      yield* TestClock.adjust("20 millis")
+      yield* play.expect(Locator.testId("app-chat-info-sidebar")).toExist()
       host.restore()
     }).pipe(Effect.provide(makeAppPlayLayer()))
   )

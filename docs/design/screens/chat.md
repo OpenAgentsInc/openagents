@@ -13,15 +13,20 @@ Inherits `sidebar.md` and `header.md`.
 | Send message | `oa-send-btn` | Submits prompt (optional) | Composer far right |
 | Stop run | `composer-stop` | Stops active turn (optional) | Composer far right |
 | Model picker trigger | `oa-model-picker-trigger` | Opens Model & Effort popover | Below composer, bottom left |
-| Environment settings | `right-sidebar-env-settings-btn` | Opens `/environments` (optional) | Session right rail, Environment row |
-| Session project | `right-sidebar-project-btn` | Opens session's project workspace (optional) | Session right rail, Context section |
-| Connectors fold | `right-sidebar-connectors-toggle` | Expands or collapses Connectors list (optional) | Session right rail, Connectors section |
-| Connector row | `right-sidebar-connector-*` | Opens Connectors settings (optional) | Session right rail, Connectors list |
-| Connect tools | `right-sidebar-connect-tools-btn` | Opens Connectors settings when empty (optional) | Session right rail, Connectors section |
-| Output file | `right-sidebar-output-*` | Opens output file or diff (optional) | Session right rail, Outputs section |
-| More outputs | `right-sidebar-outputs-toggle` | Expands or collapses extra outputs (optional) | Session right rail, Outputs section |
-| View PR | `right-sidebar-view-pr-btn` | Opens linked pull request URL (optional) | Session right rail, Changes section |
-| Create PR | `right-sidebar-create-pr-btn` | Opens Changes review when diff exists (optional) | Session right rail, Changes section |
+| Environment settings | `right-sidebar-env-settings-btn` | Opens `/environments` (optional) | ChatInfoSidebar, Scope section |
+| Session project | `right-sidebar-project-btn` | Opens session's project workspace (optional) | ChatInfoSidebar, Scope section |
+| Active work item | `chat-info-work-open-*` | Opens sub-chat or expands job output inline (optional) | ChatInfoSidebar, Active Work section |
+| Stop active work | `chat-info-work-stop-*` | Stops running sub-chat or job (optional) | ChatInfoSidebar, Active Work section |
+| Connectors fold | `right-sidebar-connectors-toggle` | Expands or collapses Connectors list (optional) | ChatInfoSidebar, Connectors section |
+| Connector row | `right-sidebar-connector-*` | Opens Connectors settings (optional) | ChatInfoSidebar, Connectors list |
+| Connect tools | `right-sidebar-connect-tools-btn` | Opens Connectors settings when empty (optional) | ChatInfoSidebar, Connectors section |
+| Output file | `right-sidebar-output-*` | Expands inline diff or file preview inside ChatInfoSidebar (optional) | ChatInfoSidebar, Files & Outputs section |
+| More outputs | `right-sidebar-outputs-toggle` | Expands or collapses extra outputs (optional) | ChatInfoSidebar, Files & Outputs section |
+| View PR | `right-sidebar-view-pr-btn` | Opens linked pull request URL (optional) | ChatInfoSidebar, Files & Outputs section |
+| View diff | `right-sidebar-inspect-changes-btn` | Expands inline diff preview inside ChatInfoSidebar (optional) | ChatInfoSidebar, Files & Outputs section |
+| Switch preview mode | `chat-info-preview-switch-mode` | Switches inline preview between Diff and File (optional) | ChatInfoSidebar, Inline preview drawer |
+| Close preview | `chat-info-preview-close` | Closes inline diff/file preview drawer (optional) | ChatInfoSidebar, Inline preview drawer |
+| Close chat info | `chat-info-close-btn` | Closes ChatInfoSidebar drawer on mobile (optional) | ChatInfoSidebar, Mobile header |
 
 ### Empty chat
 

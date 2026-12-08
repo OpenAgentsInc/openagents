@@ -436,8 +436,8 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
               yield* TestClock.adjust("20 millis")
               yield* TestHost.settle
 
-              // 1) Agent Q is selected and backed by installed local Qwen4 -> Qwen4 3D button APPEARS!
-              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toExist()
+              // 1) Default header menu omits Qwen4 3D button; HUD is reached via explicit /viz or ⌘⇧I debug trigger
+              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toBeAbsent()
               yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toBeAbsent()
 
               // 2) Picker keeps non-Agent-Q models visibly disabled while Agent Q stays enabled
@@ -457,12 +457,12 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                 .toHaveAttribute("aria-disabled", "true")
               yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
               yield* TestHost.settle
-              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toExist()
+              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toBeAbsent()
 
-              // 5) Open Qwen4 3D Inference HUD -> mounts pane, canvas host, KPIs, and 6 math subsystems
-              yield* play.click(Locator.testId("app-header-menu"))
-              yield* TestHost.settle
-              yield* play.click(Locator.testId("app-header-qwen4-3d-btn"))
+              // 5) Open Qwen4 3D Inference HUD explicitly via debug shortcut (⌘⇧I) -> mounts pane, canvas host, KPIs, and 6 math subsystems
+              window.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "I", metaKey: true, shiftKey: true })
+              )
               yield* TestHost.settle
               yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toExist()
               yield* play.expect(Locator.testId("app-qwen4-viz-canvas-host")).toExist()
@@ -572,7 +572,7 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                 .toHaveAttribute("disabled", "")
               yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
               yield* TestHost.settle
-              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toExist()
+              yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toExist()
             }).pipe(Effect.provide(makeVizTestLayer()))
           )
         } finally {
@@ -661,12 +661,9 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                   }
                 })
 
-              yield* waitFor('[data-testid="app-header-qwen4-3d-btn"]')
-              const hudBtn = rootEl.querySelector<HTMLButtonElement>(
-                '[data-testid="app-header-qwen4-3d-btn"]'
-              )
-              assert.isNotNull(hudBtn)
-              // The item sits in the header's closed menu, so open the view with its shortcut.
+              yield* waitFor('[data-testid="app-chat-info-sidebar"]')
+              assert.isNull(rootEl.querySelector('[data-testid="app-header-qwen4-3d-btn"]'))
+              // Open the debug inference view with its shortcut.
               window.dispatchEvent(
                 new KeyboardEvent("keydown", { key: "I", metaKey: true, shiftKey: true })
               )

@@ -24,13 +24,6 @@ import {
 } from "../components/ThreadRightSidebar.ts"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
 import { AppMessage, type AppModel, type AppViewH, type DesktopHostSelectSummary } from "./AppTypes.ts"
-import {
-  activeThreadView,
-  renderThreadViewDock,
-  renderThreadViewPane,
-  threadViewIsColumn,
-  type ThreadViewContext
-} from "./ThreadViewsSlice.ts"
 
 type TurnStats = NonNullable<SessionSnapshot["stats"]>
 
@@ -134,17 +127,6 @@ export const renderActiveSessionChatMain = (
     model.findOpen && activeFindMatch !== null
       ? activeFindMatch.messageIndex
       : model.scrollToMessageIndex
-  const threadViewCtx: ThreadViewContext = {
-    available: !isEmptyChat && !isLoadingConversation && model.activityLogMode !== "zen",
-    messages: displayMessages,
-    canEdit: !model.activeConversationArchived,
-    isDesktop
-  }
-  const threadViewColumn = threadViewIsColumn(model, threadViewCtx)
-  // A view replaces the stream, unless it sits beside it as a column.
-  const threadViewPane = renderThreadViewPane(h, model, threadViewCtx)
-  const threadViewReplacesStream =
-    activeThreadView(model, threadViewCtx) !== "thread" && !threadViewColumn
   const effectiveRuntimeCaps =
     activeRuntimeRecord?.capabilities ?? snapshot?.runtimeCapabilities ?? null
   const projectExplicitlyRepoLess =
@@ -306,8 +288,6 @@ export const renderActiveSessionChatMain = (
             .children(LoadingIndicator(h, { size: 18, label: "Loading conversation" }))
         : isEmptyChat
           ? renderEmptyHero(h, { projectName: headerProject?.name ?? effectiveProject?.name })
-          : threadViewReplacesStream
-            ? threadViewPane
           : renderTranscript(h, displayMessages, {
               sessionId: model.sessionId,
               projectId: effectiveProject?.id ?? snapshot?.projectId ?? null,
@@ -342,7 +322,6 @@ export const renderActiveSessionChatMain = (
               findMatchedMessageIds,
               activeFindMessageId: activeFindMatch?.messageId ?? null,
               activeFindOccurrenceIndex,
-              detailsCardVisible: threadViewColumn,
               scrollToMessageIndex: effectiveScrollIndex,
               onForkFromMessage: ({ messageId }) => AppMessage.ForkedFromMessage({ messageId }),
               onEditPrompt: (text) => AppMessage.EditedPrompt({ text }),
@@ -393,8 +372,6 @@ export const renderActiveSessionChatMain = (
               },
               onMcpAppOpenLink: ({ url }) => AppMessage.RequestedMcpAppOpenLink({ url })
             }),
-
-      model.isMobile ? renderThreadViewDock(h, model, threadViewCtx) : null,
 
       model.activeConversationArchived
         ? null
@@ -644,9 +621,7 @@ export const renderActiveSessionChatMain = (
     )
 
   const showThreadRightSidebar =
-    !threadViewColumn &&
     model.threadRightSidebarOpen &&
-    !model.isMobile &&
     model.activityLogMode !== "zen"
   const primaryRepoSlug =
     effectiveEnvRepos[0]?.slug ??
@@ -683,6 +658,9 @@ export const renderActiveSessionChatMain = (
           messageCount: displayMessages.length,
           projectId: effectiveProject?.id ?? snapshot?.projectId ?? null,
           projectName: effectiveProject?.name ?? headerProject?.name ?? null,
+          modelLabel: modelShortLabel,
+          modeLabel: model.executionMode,
+          isMobile: model.isMobile,
           messageOutputs: [...extractMessageOutputItems(displayMessages)]
         },
         onEmit: {
@@ -690,9 +668,8 @@ export const renderActiveSessionChatMain = (
           RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "accounts" }),
           RequestedOpenProject: ({ projectId }) =>
             AppMessage.OpenedProjectWorkspace({ projectId }),
-          RequestedOpenFiles: () => AppMessage.SelectedThreadView({ view: "files" }),
-          RequestedOpenChanges: () => AppMessage.SelectedThreadView({ view: "changes" }),
-          RequestedOpenExternalUrl: ({ url }) => AppMessage.RequestedMcpAppOpenLink({ url })
+          RequestedOpenExternalUrl: ({ url }) => AppMessage.RequestedMcpAppOpenLink({ url }),
+          RequestedClose: () => AppMessage.ToggledThreadRightSidebar()
         }
       })
     : null
@@ -701,6 +678,6 @@ export const renderActiveSessionChatMain = (
     .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
     .children(
       primaryMain,
-      threadViewColumn ? threadViewPane : rightSidebarNode
+      rightSidebarNode
     )
 }

@@ -54,6 +54,7 @@ import {
   AppConversationLoadResult,
   AppConversationSyncPayload,
   AppConvexHydrateResult,
+  AppChatInfoDiffFile,
   AppCreditsSnapshot,
   AppErgoEndpointStatus,
   AppFireworksEndpointStatus,
@@ -73,8 +74,6 @@ import {
   AppSwarmModalKind,
   AppSwarmSortColumn,
   AppSwarmSubmitResult,
-  AppThreadViewCaps,
-  AppThreadViewName,
   AppWorkerEvent
 } from "./schemas.ts"
 
@@ -161,10 +160,28 @@ export const AppMsg = UiSchema.TaggedEnum({
   ArchivedConversation: { id: Schema.String },
   SidebarMetaSettled: { id: Schema.String, ok: Schema.Boolean },
   ToggledFocusMode: {},
-  SelectedThreadView: { view: AppThreadViewName },
-  ToggledThreadViewSplit: {},
-  OpenedStructurePoint: { messageId: Schema.String, messageIndex: Schema.Number },
-  ThreadViewCapsProbed: { caps: AppThreadViewCaps },
+  ToggledChatInfoSidebar: {},
+  ClosedChatInfoSidebar: {},
+  ChatInfoToggledConnectors: {},
+  ChatInfoToggledFilesExpanded: {},
+  ChatInfoDiffLoaded: {
+    branch: Schema.NullOr(Schema.String),
+    files: Schema.Array(AppChatInfoDiffFile)
+  },
+  ChatInfoSelectedFile: {
+    path: Schema.String,
+    name: Schema.String,
+    source: Schema.Literals(["diff", "message"])
+  },
+  ChatInfoSwitchedPreviewMode: { mode: Schema.Literals(["diff", "file"]) },
+  ChatInfoClosedPreview: {},
+  ChatInfoFilePreviewLoaded: {
+    path: Schema.String,
+    ok: Schema.Boolean,
+    content: Schema.NullOr(Schema.String),
+    truncated: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
+  },
   ToggledRecentGroup: {},
   ClickedLoadMoreConversations: {},
   DraftChanged: { value: Schema.String },

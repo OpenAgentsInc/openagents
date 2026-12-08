@@ -430,7 +430,7 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
     }).pipe(Effect.provide(TestHost.layer()))
   )
 
-  it.effect("switches thread views from the dock and hides the dock in Zen mode", () => {
+  it.effect("toggles unified ChatInfoSidebar via header [ⓘ] / ⌘I and omits competing ThreadViewDock", () => {
     const handoffCalls: Array<{
       readonly sessionId: string
       readonly target: "cloud" | "desktop"
@@ -445,43 +445,25 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
       })
       yield* TestClock.adjust("80 millis")
 
-      // The dock shows the views of the thread. The stream is the view at rest.
-      yield* play.expect(Locator.testId("thread-view-dock")).toExist()
+      // Competing ThreadViewDock is gone; unified ChatInfoSidebar is the sole right rail.
+      yield* play.expect(Locator.testId("thread-view-dock")).toBeAbsent()
       yield* play.expect(Locator.testId("thread-view-pane")).toBeAbsent()
-      yield* play
-        .expect(Locator.testId("thread-view-dock-thread"))
-        .toHaveAttribute("aria-selected", "true")
-      for (const view of ["structure", "changes", "files"]) {
-        yield* play.expect(Locator.testId(`thread-view-dock-${view}`)).toExist()
-      }
+      yield* play.expect(Locator.testId("thread-right-sidebar")).toExist()
 
-      // A tile replaces the stream with that view. The composer stays.
-      yield* play.click(Locator.testId("thread-view-dock-structure"))
+      // Toggle via header [ⓘ] button
+      yield* play.click(Locator.testId("toggle-thread-right-sidebar-btn"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-view-pane")).toHaveAttribute("data-view", "structure")
-      yield* play.expect(Locator.testId("thread-structure")).toExist()
-      yield* play.expect(Locator.testId("thread-view-header")).toHaveText("Structure")
+      yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
 
-      yield* play.click(Locator.testId("thread-view-dock-files"))
+      // Toggle back via ⌘I
+      yield* play.press("i", { meta: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-view-pane")).toHaveAttribute("data-view", "files")
+      yield* play.expect(Locator.testId("thread-right-sidebar")).toExist()
 
-      // Preview is behind the header's menu.
-      yield* play.click(Locator.testId("workspace-header-menu"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.click(Locator.testId("thread-view-preview"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-view-pane")).toHaveAttribute("data-view", "preview")
-
-      // The Thread tile brings the stream back.
-      yield* play.click(Locator.testId("thread-view-dock-thread"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-view-pane")).toBeAbsent()
-
-      // Zen mode hides the dock.
+      // Zen mode hides the right sidebar.
       yield* play.press("z", { meta: true, alt: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-view-dock")).toBeAbsent()
+      yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
 
       // Cmd+K opens the left sidebar search input directly (no Command Palette overlay)
       yield* play.press("z", { meta: true, alt: true })

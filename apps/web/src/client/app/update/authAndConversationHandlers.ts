@@ -1377,6 +1377,15 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       }),
 
     SubmittedRichComposer: ($, { action, attachments, chips, fileAttachments, prompt }) => {
+      if (prompt.trim() === "/viz") {
+        return $.model.rightPaneMode === "qwen4_inference"
+          ? $.evolve({ rightPaneMode: "closed" as const, rightPaneExpanded: false })
+          : $.evolve({
+              activeView: "chat" as const,
+              settingsOpen: false,
+              rightPaneMode: "qwen4_inference" as const
+            })
+      }
       if (
         attachments.length > 0 &&
         isAppModelTextOnly($.model.selectedModel, $.model.localModel)

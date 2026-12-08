@@ -120,7 +120,6 @@ import {
   sessionViewUpdateHandlers,
   type WorkspaceHeaderViewContext
 } from "./slices/SessionViewSlice.ts"
-import { threadViewsUpdateHandlers } from "./slices/ThreadViewsSlice.ts"
 import {
   renderDomainWorkspaceScreen,
   renderEarlyPublicOrAuthRoute,
@@ -398,7 +397,6 @@ export const App = AppSpec.make({
     ...voiceUpdateHandlers,
     ...keybindingAndMruUpdateHandlers,
     ...sessionViewUpdateHandlers,
-    ...threadViewsUpdateHandlers,
     ...settingsAndOverlaysUpdateHandlers,
 
     ChangedRoute: ($, { route }) => {

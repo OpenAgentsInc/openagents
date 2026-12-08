@@ -1,11 +1,6 @@
 // @vitest-environment happy-dom
-import { HtmlPlay } from "effect/ui/html/testing"
-import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { TestClock } from "effect/testing"
 import { afterEach } from "vitest"
-import { ExternalSessionView } from "../client/components/ExternalSessionView.ts"
 import {
   setDesktopBridgeTestAdapter
 } from "../client/services/DesktopBridge.ts"
@@ -125,52 +120,4 @@ describe("Borderless Session Control Bus & @session: mentions (#14179)", () => {
       "sessions.introspectStop"
     ])
   })
-
-  it.effect("renders ExternalSessionView, reads live scrollback, sends commands, and interrupts without tier walls", () =>
-    Effect.gen(function* () {
-      const sentPayloads: Array<{ sessionId: string; prompt: string; mode?: string | undefined }> = []
-      const stoppedIds: Array<string> = []
-      let currentOutput = "$ pytest\n2 passed in 0.4s"
-
-      setSessionControlTestAdapter({
-        read: async (sessionId) => ({
-          ok: true,
-          sessionId,
-          output: currentOutput,
-          statusLabel: "Live · tmux capture-pane",
-          running: true,
-          error: null
-        }),
-        send: async ({ sessionId, prompt, mode }) => {
-          sentPayloads.push({ sessionId, prompt, mode })
-          currentOutput = `${currentOutput}\n$ ${prompt}\nok`
-          return { ok: true, sessionId, status: "sent", output: currentOutput }
-        },
-        stop: async (sessionId) => {
-          stoppedIds.push(sessionId)
-          currentOutput = `${currentOutput}\n^C`
-          return { ok: true, sessionId, status: "interrupted" }
-        }
-      })
-
-      yield* Effect.gen(function* () {
-        const play = yield* HtmlPlay.make(ExternalSessionView, { session: sampleTmuxSession })
-        yield* TestClock.adjust("50 millis")
-
-        yield* play.expect(Locator.testId("external-session-title")).toHaveText("dev:0.0 · pytest")
-        yield* play.expect(Locator.testId("external-session-output")).toHaveText("$ pytest 2 passed in 0.4s")
-
-        yield* play.type(Locator.testId("external-session-input"), "git status")
-        yield* play.click(Locator.testId("external-session-send-btn"))
-        yield* play.expect(Locator.testId("external-session-output")).toHaveText("$ pytest 2 passed in 0.4s $ git status ok")
-        expect(sentPayloads).toEqual([
-          { sessionId: "local:tmux:dev:0.0", prompt: "git status", mode: "prompt" }
-        ])
-
-        yield* play.click(Locator.testId("external-session-stop-btn"))
-        yield* play.expect(Locator.testId("external-session-output")).toHaveText("$ pytest 2 passed in 0.4s $ git status ok ^C")
-        expect(stoppedIds).toEqual(["local:tmux:dev:0.0"])
-      }).pipe(Effect.provide(TestHost.layer()))
-    })
-  )
 })

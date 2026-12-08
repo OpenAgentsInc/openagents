@@ -2504,11 +2504,12 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 1200)
             yield* TestHost.settle
 
-            // Even after parent turn ended, BOTH subagents stay visible & running in ActivityGroup, header pill, and live strip!
-            yield* play.expect(Locator.testId("app-header-subagents-btn")).toHaveText(/Subagents\s*2/)
-            yield* play.expect(Locator.testId("app-subagents-strip")).toExist()
-            yield* play.expect(Locator.testId("app-subagent-card-ses_sub_alpha")).toExist()
-            yield* play.expect(Locator.testId("app-subagent-card-ses_sub_beta")).toExist()
+            // Even after parent turn ended, BOTH subagents stay visible & running in ActivityGroup and ChatInfoSidebar Active Work (no floating live strip!)
+            yield* play.expect(Locator.testId("app-header-subagents-btn")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-subagents-strip")).toBeAbsent()
+            yield* play.expect(Locator.testId("chat-info-active-work")).toExist()
+            yield* play.expect(Locator.testId("chat-info-work-subchat-ses_sub_alpha")).toExist()
+            yield* play.expect(Locator.testId("chat-info-work-subchat-ses_sub_beta")).toExist()
             // Each subagent is an ice-blue step on the turn's rail, named "Ran 2 subagents" for assistive technology.
             yield* play.expect(Locator.testId("act-rail")).toHaveAttribute("aria-label", "Ran 2 subagents")
             yield* play.expect(Locator.text("Implement #14195")).toExist()
@@ -2536,11 +2537,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             }, 2600)
             yield* TestHost.settle
 
-            // Click subagent alpha card -> opens split-view Subagent Transcript Side Pane with live thoughts & tools
-            yield* play.click(Locator.testId("app-subagent-open-ses_sub_alpha"))
+            // Click subagent alpha in ChatInfoSidebar Active Work -> expands inline detail drawer with live thoughts & tools
+            yield* play.click(Locator.testId("chat-info-work-open-ses_sub_alpha"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-subagent-pane")).toExist()
-            yield* play.expect(Locator.testId("app-subagent-tabs")).toExist()
             yield* play.expect(Locator.testId("app-subagent-prompt")).toHaveText(
               "Implement --probe-hw in psionic/platform/"
             )
@@ -2560,16 +2560,15 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               { subagentId: "ses_sub_alpha", text: "Also check CUDA fallback" }
             ])
 
-            // Switch to subagent beta tab and stop it
-            yield* play.click(Locator.testId("app-subagent-tab-ses_sub_beta"))
+            // Expand subagent beta in Active Work and stop it
+            yield* play.click(Locator.testId("chat-info-work-open-ses_sub_beta"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-subagent-prompt")).toHaveText(
               "Implement pure-Node store in apps/desktop/"
             )
-            yield* play.click(Locator.testId("app-subagent-pane-stop"))
+            yield* play.click(Locator.testId("chat-info-work-stop-ses_sub_beta"))
             yield* TestHost.settle
             assert.deepStrictEqual(stoppedIds, ["ses_sub_beta"])
-            yield* play.expect(Locator.testId("app-header-subagents-btn")).toHaveText(/Subagents\s*1/)
 
             // Complete subagent alpha, then simulate OpenCode autonomous parent wakeup (`turn_started`)
             dispatchAppWorkerEvent({
@@ -2666,8 +2665,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             assert.strictEqual(spy.savedAssistantTurns[3]!.conversationId, "conv_other_bg")
             assert.strictEqual(spy.savedAssistantTurns[3]!.turnId, "oc-wakeup-msg_bg_other")
 
-            // Close side pane cleanly
-            yield* play.click(Locator.testId("app-subagent-pane-close"))
+            // Collapse expanded subagent cleanly
+            yield* play.click(Locator.testId("chat-info-work-open-ses_sub_beta"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-subagent-pane")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
@@ -4405,14 +4404,15 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             })
             yield* TestHost.settle
 
-            // Header pill & auto-expanded live strip appear immediately.
-            yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText(/Jobs\s*1/)
-            yield* play.expect(Locator.testId("app-jobs-strip")).toExist()
-            yield* play.expect(Locator.testId("app-job-card-sh_ergo_tp16")).toExist()
-            yield* play.expect(Locator.testId("app-job-stop-sh_ergo_tp16")).toExist()
+            // Background job appears in ChatInfoSidebar Active Work (no floating live strip or header pill).
+            yield* play.expect(Locator.testId("app-header-jobs-btn")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-jobs-strip")).toBeAbsent()
+            yield* play.expect(Locator.testId("chat-info-active-work")).toExist()
+            yield* play.expect(Locator.testId("chat-info-work-job-sh_ergo_tp16")).toExist()
+            yield* play.expect(Locator.testId("chat-info-work-stop-sh_ergo_tp16")).toExist()
 
-            // Clicking the card opens the right split pane in "jobs" mode and loads live output.
-            yield* play.click(Locator.testId("app-job-open-sh_ergo_tp16"))
+            // Clicking the job expands inline live output inside ChatInfoSidebar.
+            yield* play.click(Locator.testId("chat-info-work-open-sh_ergo_tp16"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-job-pane")).toExist()
             yield* play.expect(Locator.testId("app-job-command")).toExist()
@@ -4432,7 +4432,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               Locator.inside(Locator.testId("app-job-scroll"), Locator.text("284.4 tok/s"))
             ).toExist()
 
-            // Add a second job + a subagent so both job tabs and right-pane mode tabs appear.
+            // Add a second job + a subagent so all appear together in Active Work.
             dispatchAppWorkerEvent({
               kind: "job_update",
               job: {
@@ -4478,27 +4478,21 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             })
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("app-job-tabs")).toExist()
-            yield* play.expect(Locator.testId("app-right-pane-tab-jobs")).toExist()
-            yield* play.expect(Locator.testId("app-right-pane-tab-subagent")).toExist()
+            yield* play.expect(Locator.testId("chat-info-work-job-img_hero_1")).toExist()
+            yield* play.expect(Locator.testId("chat-info-work-subchat-ses_sub_alongside")).toExist()
 
-            // Switch to Subagents mode tab and back to Jobs mode tab.
-            yield* play.click(Locator.testId("app-right-pane-tab-subagent"))
+            // Expand the subagent inline inside Active Work.
+            yield* play.click(Locator.testId("chat-info-work-open-ses_sub_alongside"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-subagent-pane")).toExist()
 
-            yield* play.click(Locator.testId("app-right-pane-tab-jobs"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-job-pane")).toExist()
-
-            // Stop the running shell job from the right pane.
-            yield* play.click(Locator.testId("app-job-pane-stop"))
+            // Stop the running shell job directly from Active Work.
+            yield* play.click(Locator.testId("chat-info-work-stop-sh_ergo_tp16"))
             yield* TestHost.settle
             assert.deepStrictEqual(stoppedJobIds, ["sh_ergo_tp16"])
-            yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText(/Jobs\s*2/)
 
-            // Close the jobs pane cleanly.
-            yield* play.click(Locator.testId("app-job-pane-close"))
+            // Collapse the expanded job cleanly.
+            yield* play.click(Locator.testId("chat-info-work-open-sh_ergo_tp16"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-job-pane")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))

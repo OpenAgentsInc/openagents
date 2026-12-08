@@ -39,7 +39,8 @@ import {
 } from "./app/schemas.ts"
 import {
   defaultSidebarOpen,
-  formatAppMessageMetricsText
+  formatAppMessageMetricsText,
+  isNarrowViewport
 } from "./app/helpers.ts"
 import { AppMsg } from "./app/msg.ts"
 import {
@@ -128,8 +129,11 @@ import { docsHandlers } from "./app/update/docsHandlers.ts"
 import { INITIAL_APP_DOCS_STATE } from "./app/teamsProjectsState.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
 import { qwen4VizHandlers } from "./app/update/qwen4VizHandlers.ts"
-import { threadViewsHandlers } from "./app/update/threadViewsHandlers.ts"
-import { appThreadViewCapsKey, makeAppThreadViewCapsSubscription } from "./app/threadViews.ts"
+import { chatInfoHandlers } from "./app/update/chatInfoHandlers.ts"
+import {
+  appChatInfoDiffKey,
+  makeAppChatInfoDiffSubscription
+} from "./app/views/chatInfoView.ts"
 import {
   __setQwen4VizLoaderForTests,
   getActiveMountedQwen4VizScene,
@@ -260,9 +264,12 @@ export const OpenAgentsApp = Html.component({
       renameConversationDraft: "",
       focusMode: false,
       preFocusSidebarOpen: true,
-      threadView: "thread" as const,
-      threadViewSplit: false,
-      threadViewCaps: { changes: false, files: false },
+      chatInfoOpen: !isNarrowViewport(),
+      chatInfoConnectorsOpen: true,
+      chatInfoFilesExpanded: false,
+      chatInfoGitBranch: null,
+      chatInfoDiffFiles: [],
+      chatInfoPreview: null,
       recentCollapsed: false,
       olderConversationsRevealed: 0,
       settingsOpen: false,
@@ -365,14 +372,14 @@ export const OpenAgentsApp = Html.component({
   },
   subscriptions: ({ model }) => {
     const activeRunningJob =
-      model.rightPaneMode === "jobs" && model.activeJobId !== null
+      model.chatInfoOpen && model.activeJobId !== null
         ? (model.jobs.find((j) => j.id === model.activeJobId && j.status === "running") ?? null)
         : null
-    const threadViewCapsKey = appThreadViewCapsKey(model)
+    const chatInfoDiffKey = appChatInfoDiffKey(model)
     return [
       bareWorkerEventsSubscription,
       bareImageEventsSubscription,
-      ...(threadViewCapsKey !== null ? [makeAppThreadViewCapsSubscription(threadViewCapsKey)] : []),
+      ...(chatInfoDiffKey !== null ? [makeAppChatInfoDiffSubscription(chatInfoDiffKey)] : []),
       ...(model.subagents.some((s) => s.status === "running") ||
       model.jobs.some((j) => j.status === "running")
         ? [bareSubagentClockSubscription]
@@ -423,7 +430,7 @@ export const OpenAgentsApp = Html.component({
     ...projectsSubagentsAndLocalModelHandlers,
     ...swarmHandlers,
     ...qwen4VizHandlers,
-    ...threadViewsHandlers,
+    ...chatInfoHandlers,
     ...docsHandlers
   },
   view: renderAppAppView

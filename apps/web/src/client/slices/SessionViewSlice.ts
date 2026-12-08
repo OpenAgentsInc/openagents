@@ -14,7 +14,6 @@ import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
 import { triggerMobileHaptic } from "../services/MobileBridge.ts"
 import { getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 import { AppMessage, type AppModel, type AppViewH, defineAppUpdateHandlers, type DesktopHostSelectSummary, invalidateQueryDomains } from "./AppTypes.ts"
-import { renderThreadViewDock } from "./ThreadViewsSlice.ts"
 
 export const offlineOutboxSubscription = Subscription.make(
   "openagents/AppOfflineOutbox",
@@ -290,17 +289,20 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
     }
     if (command === "docs") {
       const trimmed = args.trim()
-      const split = $.model.isWide && !$.model.isMobile
       if (trimmed.length === 0) {
-        return $.evolve({
-          threadView: "doc" as const,
-          threadViewSplit: split
-        })
+        if ($.model.activeTeamId !== null) {
+          return $.run(
+            Command.map(
+              CreateConversationCommand.make({ teamId: $.model.activeTeamId }),
+              () => Component.noop
+            )
+          )
+        }
+        return $.model
       }
       const docPrompt = [
         `Create or update a living team doc using the OpenAgents Docs tools (\`openagents.docs.create\` / \`openagents.docs.edit\` / \`openagents.docs.get\` via the \`openagents-gateway\` MCP server or \`oa-mcp call openagents.docs.<op> '<json>'\`).`,
         $.model.activeTeamId ? `Target teamId: ${$.model.activeTeamId}.` : "Ask which team to publish into if none is active.",
-        $.model.threadDocId ? `Currently open docId: ${$.model.threadDocId}.` : "",
         `Request: ${trimmed}`,
         `Use concise clarifying questions only if essential, otherwise draft or edit immediately with Markdown and share the returned /teams/<teamId>/docs/<docId> link.`
       ]
@@ -321,8 +323,6 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
         () => Component.noop
       )
       return $.evolve({
-        threadView: "doc" as const,
-        threadViewSplit: split,
         pendingPrompt: {
           sessionId: $.model.sessionId,
           text: `/docs ${trimmed}`,
@@ -603,7 +603,9 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
   RequestedMcpAppOpenLink: ($, { url }) =>
     $.run(OpenExternalLinkCommand.make({ url })),
   RequestedCopyChat: ($, { text }) => $.run(CopyChatTextCmd.make({ text })),
-  RequestedOpenPath: ($, { url }) => $.run(AssignLocationCmd.make({ url }))
+  RequestedOpenPath: ($, { url }) => $.run(AssignLocationCmd.make({ url })),
+  ToggledThreadRightSidebar: ($) =>
+    $.evolve({ threadRightSidebarOpen: !$.model.threadRightSidebarOpen })
 })
 
 const CopyChatTextCmd = Command.make(
@@ -759,26 +761,7 @@ export const buildWorkspaceHeaderMenu = (
       : []),
     ...(hasThread
       ? [
-          { value: "copy", label: "Copy chat", icon: "copy" as const, testId: "header-copy-chat" },
-          {
-            value: "preview",
-            label: "Preview",
-            icon: "play" as const,
-            ...(model.threadView === "preview" ? { checked: true } : {}),
-            testId: "thread-view-preview"
-          },
-          // A view sits beside the stream at 1440px and wider.
-          ...(model.isWide
-            ? [
-                {
-                  value: "view-split",
-                  label: "Split",
-                  icon: "panel-right" as const,
-                  ...(model.threadViewSplit ? { checked: true } : {}),
-                  testId: "thread-view-split"
-                }
-              ]
-            : [])
+          { value: "copy", label: "Copy chat", icon: "copy" as const, testId: "header-copy-chat" }
         ]
       : []),
     {
@@ -833,12 +816,6 @@ const workspaceHeaderMenuTarget = (
       })
     case "copy":
       return AppMessage.RequestedCopyChat({ text: ctx.fullChatCopyText })
-    case "preview":
-      return AppMessage.SelectedThreadView({
-        view: model.threadView === "preview" ? "thread" : "preview"
-      })
-    case "view-split":
-      return AppMessage.ToggledThreadViewSplit()
     case "focus":
       return AppMessage.ToggledZenMode()
     default:
@@ -897,22 +874,6 @@ export const renderWorkspaceHeader = (
     focus,
     onExitFocus: AppMessage.ToggledZenMode(),
     exitFocusTestId: "workspace-exit-focus-btn",
-    // The view dock: the views of this one thread.
-    ...(ctx.onChatScreen && !model.isMobile
-      ? {
-          dock: renderThreadViewDock(
-            h,
-            model,
-            {
-              available: !ctx.isEmptyChat && !ctx.isLoadingConversation && !focus,
-              messages: [],
-              canEdit: true,
-              isDesktop: false
-            },
-            { menu: false }
-          )
-        }
-      : {}),
     ...(ctx.onProjectWorkspaceScreen && !model.isMobile
       ? {
           panelToggle: {
@@ -922,12 +883,14 @@ export const renderWorkspaceHeader = (
             testId: "toggle-project-overview-btn"
           }
         }
-      : ctx.onChatScreen && !model.isMobile
+      : ctx.onChatScreen
         ? {
             panelToggle: {
               open: model.threadRightSidebarOpen,
               onToggle: AppMessage.ToggledThreadRightSidebar(),
-              label: "details",
+              label: "chat info",
+              icon: "info" as const,
+              title: "Chat info (⌘I)",
               testId: "toggle-thread-right-sidebar-btn"
             }
           }

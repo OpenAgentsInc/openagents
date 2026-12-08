@@ -4,9 +4,6 @@ import { ShellHeader } from "@openagentsinc/ui/workbench"
 import { formatAppConversationTitle, isNarrowViewport } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { type AppModel } from "../schemas.ts"
-import { isAppQwen4InferenceVizEligible } from "../qwen4VizHelpers.ts"
-import { isAppThreadViewDockAvailable, isAppThreadViewSplitWidth } from "../threadViews.ts"
-import { renderAppThreadViewDock } from "./threadViewsView.ts"
 import {
   appDocsHeaderMenuItems,
   appDocsHeaderMenuTarget,
@@ -47,9 +44,6 @@ export const appHeaderTitle = (model: AppModel): string => {
 export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionItem> => {
   const inChat = model.activeView === "chat"
   const voiceLive = model.voice.status === "connected" || model.voice.status === "connecting"
-  const runningJobs = model.jobs.filter((job) => job.status === "running").length
-  const jobsOpen = model.rightPaneMode === "jobs" && model.activeJobId !== null
-  const runningSubagents = model.subagents.filter((agent) => agent.status === "running").length
   return [
     ...(model.activeView === "project"
       ? [{ value: "projects", label: "Projects", icon: "arrow-left" as const, testId: "app-project-back" }]
@@ -77,51 +71,6 @@ export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionIte
     ...(voiceLive
       ? [{ value: "voice-end", label: "End voice", icon: "stop" as const, testId: "app-voice-mini-end" }]
       : []),
-    ...(inChat && isAppQwen4InferenceVizEligible(model)
-      ? [
-          {
-            value: "qwen4",
-            label: "Inference view",
-            icon: "box" as const,
-            ...(model.rightPaneMode === "qwen4_inference" ? { checked: true } : {}),
-            testId: "app-header-qwen4-3d-btn"
-          }
-        ]
-      : []),
-    ...(inChat && (runningJobs > 0 || jobsOpen)
-      ? [
-          {
-            value: "jobs",
-            label: "Jobs",
-            icon: "terminal" as const,
-            detail: String(runningJobs > 0 ? runningJobs : model.jobs.length),
-            testId: "app-header-jobs-btn"
-          }
-        ]
-      : []),
-    ...(inChat && model.subagents.length > 0
-      ? [
-          {
-            value: "subagents",
-            label: "Subagents",
-            icon: "bot" as const,
-            detail: String(runningSubagents > 0 ? runningSubagents : model.subagents.length),
-            testId: "app-header-subagents-btn"
-          }
-        ]
-      : []),
-    // A view sits beside the stream at 1440px and wider.
-    ...(isAppThreadViewDockAvailable(model) && isAppThreadViewSplitWidth()
-      ? [
-          {
-            value: "view-split",
-            label: "Split",
-            icon: "panel-right" as const,
-            ...(model.threadViewSplit ? { checked: true } : {}),
-            testId: "app-thread-view-split"
-          }
-        ]
-      : []),
     { value: "focus", label: "Focus", icon: "maximize-2", detail: "⌘.", separatorBefore: true, testId: "app-header-focus-btn" }
   ]
 }
@@ -138,14 +87,6 @@ const appHeaderMenuTarget = (model: AppModel, value: string): AppMsg | undefined
       return AppMsg.VoiceToggledMute()
     case "voice-end":
       return AppMsg.VoiceDisconnectRequested()
-    case "qwen4":
-      return AppMsg.ToggledQwen4InferenceViz()
-    case "jobs":
-      return AppMsg.ToggledJobPane()
-    case "subagents":
-      return AppMsg.ToggledSubagentPane()
-    case "view-split":
-      return AppMsg.ToggledThreadViewSplit()
     case "focus":
       return AppMsg.ToggledFocusMode()
     default:
@@ -156,7 +97,7 @@ const appHeaderMenuTarget = (model: AppModel, value: string): AppMsg | undefined
 /**
  * The one header of the desktop and phone shell (docs/design/DESIGN-SYSTEM.md
  * §5.3): `>` while the sidebar is hidden, the mark on phone and in focus mode,
- * the title, and one `···`.
+ * the title, `[ⓘ]` ChatInfoSidebar toggle, and one `···`.
  */
 export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: boolean) => {
   const voiceLive = model.voice.status === "connected" || model.voice.status === "connecting"
@@ -183,8 +124,18 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
     focus: model.focusMode,
     onExitFocus: AppMsg.ToggledFocusMode(),
     exitFocusTestId: "app-exit-focus-btn",
-    // The view dock: the views of this one thread. On a phone it sits above the composer.
-    ...(isNarrowViewport() ? {} : { dock: renderAppThreadViewDock(h, model) }),
+    ...(model.activeView === "chat"
+      ? {
+          panelToggle: {
+            open: model.chatInfoOpen,
+            onToggle: AppMsg.ToggledChatInfoSidebar(),
+            label: "chat info",
+            icon: "info" as const,
+            title: "Chat info (⌘I)",
+            testId: "app-chat-info-toggle"
+          }
+        }
+      : {}),
     menu: MoreMenu(h, {
       key: "app-header-menu",
       label: "More",
