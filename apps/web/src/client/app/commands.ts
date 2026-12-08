@@ -1,4 +1,4 @@
-import { Command } from "effect/ui"
+import { Command, Component } from "effect/ui"
 import { Duration, Effect, Schema } from "effect"
 import {
   ActivityItem,
@@ -44,7 +44,6 @@ import {
   toAppMessages
 } from "./helpers.ts"
 import { AppMsg } from "./msg.ts"
-import { appNavTreeTarget } from "./navTargets.ts"
 import {
   defaultConvexSync,
   ensureNativeDispatchers,
@@ -1393,9 +1392,51 @@ export const replyQuestionCmd = Command.make(
     })
 )
 
-/** Sends the message a navigation tree destination stands for. */
-export const forwardAppNavTargetCmd = Command.make(
-  "openagents/ForwardAppNavTarget",
-  { args: { id: Schema.String } },
-  ({ id }) => Effect.sync((): AppMsg => appNavTreeTarget(id) ?? AppMsg.ClosedNavTree())
+export const focusAppSidebarSearchCmd = Command.make(
+  "openagents/FocusAppSidebarSearch",
+  { mode: "switch" },
+  () =>
+    Effect.sync(() => {
+      if (typeof document !== "undefined") {
+        const apply = () => {
+          const el = document.querySelector<HTMLInputElement>('[data-testid="app-sidebar-search"]')
+          el?.focus()
+          el?.select()
+        }
+        apply()
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(apply)
+      }
+      return Component.noop
+    })
+)
+
+export const updateAppConversationMetaCmd = Command.make(
+  "openagents/UpdateAppConversationMeta",
+  {
+    args: {
+      id: Schema.String,
+      title: Schema.optional(Schema.String),
+      pinned: Schema.optional(Schema.Boolean),
+      archived: Schema.optional(Schema.Boolean)
+    },
+    mode: "queue"
+  },
+  ({ id, title, pinned, archived }) =>
+    Effect.promise(async () => {
+      try {
+        const res = await fetch(`/api/v1/conversations/${encodeURIComponent(id)}/meta`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({
+            ...(title !== undefined ? { title } : {}),
+            ...(pinned !== undefined ? { pinned } : {}),
+            ...(archived !== undefined ? { archived } : {})
+          })
+        })
+        return AppMsg.SidebarMetaSettled({ id, ok: res.ok })
+      } catch {
+        return AppMsg.SidebarMetaSettled({ id, ok: false })
+      }
+    })
 )

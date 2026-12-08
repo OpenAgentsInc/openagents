@@ -178,6 +178,46 @@
     display: inline-flex;
     flex: none;
     align-items: center;
+    gap: 2px;
+  }
+  .oa-sidebar-search-toggle {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    outline: 1px solid transparent;
+    outline-offset: -1px;
+    background: transparent;
+    color: var(--oa-ink-muted);
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: background-color var(--oa-dur-fast) var(--oa-ease),
+      color var(--oa-dur-fast) var(--oa-ease);
+  }
+  @media (pointer: coarse) {
+    .oa-sidebar-search-toggle {
+      width: 44px;
+      height: 44px;
+    }
+  }
+  @media (hover: hover) {
+    .oa-sidebar-search-toggle:hover {
+      background: var(--oa-surface-2);
+      color: var(--oa-ink-primary);
+    }
+  }
+  .oa-sidebar-search-toggle[data-active="true"] {
+    background: var(--oa-surface-2);
+    color: var(--oa-ink-primary);
+  }
+  .oa-sidebar-search-toggle:focus-visible {
+    outline-color: var(--oa-hairline-strong);
   }
   .oa-sidebar-new {
     display: inline-flex;
@@ -265,6 +305,145 @@
     color: var(--oa-ink-primary);
     font-weight: 500;
   }
+  .oa-sidebar-body-sections {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .oa-sidebar-section {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .oa-sidebar-section-label {
+    padding: 4px 8px 2px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro, 0.75rem);
+    line-height: 16px;
+    font-weight: 500;
+  }
+  .oa-sidebar-folders {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .oa-sidebar-folder {
+    display: flex;
+    flex-direction: column;
+  }
+  .oa-sidebar-folder-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-height: 32px;
+    border-radius: var(--oa-radius-control);
+    transition: background-color var(--oa-dur-fast) var(--oa-ease);
+  }
+  @media (pointer: coarse) {
+    .oa-sidebar-folder-row {
+      min-height: 44px;
+    }
+  }
+  @media (hover: hover) {
+    .oa-sidebar-folder-row:hover {
+      background: var(--oa-surface-1);
+    }
+  }
+  .oa-sidebar-folder-toggle {
+    display: flex;
+    flex: 1 1 auto;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    margin: 0;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    outline: 1px solid transparent;
+    outline-offset: -1px;
+    background: transparent;
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui, 0.8125rem);
+    line-height: 18px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: color var(--oa-dur-fast) var(--oa-ease);
+  }
+  @media (pointer: coarse) {
+    .oa-sidebar-folder-toggle {
+      min-height: 44px;
+    }
+  }
+  .oa-sidebar-folder-row:hover .oa-sidebar-folder-toggle,
+  .oa-sidebar-folder[data-active="true"] > .oa-sidebar-folder-row .oa-sidebar-folder-toggle {
+    color: var(--oa-ink-primary);
+  }
+  .oa-sidebar-folder-toggle:focus-visible {
+    outline-color: var(--oa-hairline-strong);
+  }
+  .oa-sidebar-folder-chevron {
+    flex: none;
+    color: var(--oa-ink-muted);
+  }
+  .oa-sidebar-folder-add {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    margin-right: 4px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    outline: 1px solid transparent;
+    outline-offset: -1px;
+    background: transparent;
+    color: var(--oa-ink-muted);
+    opacity: 0;
+    cursor: pointer;
+    transition: opacity var(--oa-dur-fast) var(--oa-ease),
+      background-color var(--oa-dur-fast) var(--oa-ease),
+      color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-sidebar-folder-row:hover .oa-sidebar-folder-add,
+  .oa-sidebar-folder-row:focus-within .oa-sidebar-folder-add {
+    opacity: 1;
+  }
+  @media (pointer: coarse) {
+    .oa-sidebar-folder-add {
+      width: 36px;
+      height: 36px;
+      opacity: 1;
+    }
+  }
+  @media (hover: hover) {
+    .oa-sidebar-folder-add:hover {
+      background: var(--oa-surface-2);
+      color: var(--oa-ink-primary);
+    }
+  }
+  .oa-sidebar-folder-add:focus-visible {
+    outline-color: var(--oa-hairline-strong);
+  }
+  .oa-sidebar-folder-threads {
+    padding-left: 16px;
+  }
+  .oa-sidebar-folder-empty {
+    padding: 4px 8px 4px 28px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro, 0.75rem);
+    line-height: 16px;
+  }
+  .oa-sidebar-rename-form {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 8px 6px 26px;
+  }
   .oa-sidebar-more {
     color: var(--oa-ink-muted);
   }
@@ -290,8 +469,17 @@
     background-color: var(--oa-surface-0);
   }
   .oa-sidebar-credits {
+    margin-left: auto;
+    flex: none;
     color: var(--oa-ink-muted);
     font-variant-numeric: tabular-nums;
+  }
+  .oa-sidebar-profile .oa-row-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   /* The Profile row is an account menu trigger drawn as a row. */
   .oa-sidebar-profile {

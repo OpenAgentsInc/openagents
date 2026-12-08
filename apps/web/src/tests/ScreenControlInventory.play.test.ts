@@ -7,7 +7,6 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Schema } from "effect"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { App } from "../client/App.ts"
-import { CommandPalette } from "../client/components/CommandPalette.ts"
 import { writeWorkspaceContextHint } from "../client/services/LocalCache.ts"
 import { AppMessage } from "../client/slices/AppTypes.ts"
 import {
@@ -41,7 +40,7 @@ const mountHydratedApp = (route: AppRoute, signedIn = true) =>
   })
 
 describe("ScreenControlInventory: every control on screen is in docs/design/screens/*.md", () => {
-  it("parses all 13 screen inventory files with non-empty entries and ignores Findings sections", () => {
+  it("parses all 12 screen inventory files with non-empty entries and ignores Findings sections", () => {
     const names = [
       "header",
       "sidebar",
@@ -52,7 +51,6 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       "settings",
       "credits",
       "profile",
-      "command-palette",
       "model-picker",
       "home",
       "login"
@@ -239,23 +237,6 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       inventories: ["sidebar", "header", "credits"],
       mount: () => mountHydratedApp(AppRoute.SettingsUsage())
     }).pipe(Effect.provide(makeScreenTestLayer({ url: "/settings/usage" })))
-  )
-
-  it.effect("matches inventory on screen: command-palette", () =>
-    verifyMountedScreenInventory({
-      screen: "command-palette",
-      inventories: ["command-palette"],
-      mount: () =>
-        TestHost.mount(CommandPalette, {
-          open: true,
-          theme: "dark",
-          sidebarOpen: true,
-          executionMode: "auto",
-          activityLogMode: "show_all",
-          isDesktop: false,
-          canPickLocalFolder: false
-        })
-    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/chat" })))
   )
 
   it.effect("matches inventory on opened profile menu and model picker popovers", () =>

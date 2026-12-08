@@ -251,19 +251,12 @@ describe("Mobile & Web Read-Only Swarm Monitor (#14372)", () => {
             ])
             yield* TestHost.settle
 
-            // The mark opens the tree: Swarm is under Agents. Threads > More opens the drawer.
-            yield* play.click(Locator.testId("app-nav-mark"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("app-nav-row-agents"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-nav-row-agents:swarm")).toExist()
-            yield* play.click(Locator.testId("app-nav-row-threads"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("app-nav-row-threads:more"))
-            yield* TestHost.settle
+            // NavTree removed in #14572: header leading toggle opens the Left Sidebar directly on mobile
+            yield* play.expect(Locator.testId("app-nav-mark")).toBeAbsent()
             yield* play.expect(Locator.testId("app-nav-tree")).toBeAbsent()
+            yield* play.click(Locator.testId("app-sidebar-toggle"))
+            yield* TestHost.settle
             yield* play.expect(Locator.testId("app-sidebar-swarm-btn")).toBeAbsent()
-            // The row is a name only: no badge.
             yield* play.expect(Locator.testId("app-sidebar-swarm-badge")).toBeAbsent()
 
             // Settings shows read-only Swarm Monitor summary card

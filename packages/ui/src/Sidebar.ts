@@ -5,7 +5,7 @@ import { Schema } from "effect"
 import { Icon, type IconName } from "./Icon.ts"
 import { Kbd } from "./Kbd.ts"
 import { Menu } from "./Menu.ts"
-import type { RingGlyphOptions } from "./RingGlyph.ts"
+import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
 import { Row, RowList } from "./Row.ts"
 import type { UiSlot } from "./types.ts"
 import { checkWordBudget, warnDarklitLimit } from "./WordBudget.ts"
@@ -58,6 +58,18 @@ export interface SidebarThread<Msg, R = never> {
   readonly testId?: string | undefined
 }
 
+export interface SidebarProjectFolder<Msg, R = never> {
+  readonly id: string
+  readonly name: string
+  readonly expanded: boolean
+  readonly active?: boolean | undefined
+  readonly threads: ReadonlyArray<SidebarThread<Msg, R>>
+  readonly onToggle: Msg
+  readonly onNewChat?: Msg | undefined
+  readonly testId?: string | undefined
+  readonly newChatTestId?: string | undefined
+}
+
 export interface SidebarNavItem<Msg, R = never> {
   readonly key: string
   /** One word. */
@@ -80,15 +92,25 @@ export interface SidebarOptions<Msg, R = never> {
   readonly landmark?: boolean | undefined
   readonly onNew: Msg
   readonly newTestId?: string | undefined
-  /** The sidebar's own `···`. */
+  /** Quiet icon-only search toggle in the top header row. */
+  readonly searchToggle?: {
+    readonly open: boolean
+    readonly onToggle: Msg
+    readonly label?: string | undefined
+    readonly testId?: string | undefined
+  } | undefined
   /** The team switcher. With it, the top row is the team and New chat moves to its own row. */
   readonly team?: UiSlot<Msg> | undefined
   readonly menu?: UiSlot<Msg, R> | undefined
   /** A quiet group of places, at most 4, one word each. */
   readonly nav?: ReadonlyArray<SidebarNavItem<Msg, R>> | undefined
-  /** Layer 1 content above the list, such as a filter field opened from `···`. */
+  /** Layer 1 content above the list, such as an inline search filter field. */
   readonly top?: UiSlot<Msg, R> | undefined
-  /** Pinned threads come first. The caller orders them. */
+  /** Pinned threads shown at the top of the body. */
+  readonly pinnedThreads?: ReadonlyArray<SidebarThread<Msg, R>> | undefined
+  /** Collapsible project folders containing their chats. */
+  readonly folders?: ReadonlyArray<SidebarProjectFolder<Msg, R>> | undefined
+  /** Chronological recent threads. */
   readonly threads: ReadonlyArray<SidebarThread<Msg, R>>
   /** Shows skeleton rows in place of the list. */
   readonly loading?: boolean | undefined
@@ -100,14 +122,14 @@ export interface SidebarOptions<Msg, R = never> {
   readonly more?: { readonly onSelect: Msg; readonly testId?: string | undefined } | undefined
   /** One line above the footer, such as an update that is ready. */
   readonly notice?: UiSlot<Msg, R> | undefined
-  /** The Profile row: an account menu trigger, or a `SidebarProfileRow`. */
+  /** The compact Account row: an account menu trigger, or a `SidebarProfileRow`. */
   readonly profile: UiSlot<Msg, R>
-  readonly settings: {
+  readonly settings?: {
     readonly onSelect?: Msg | undefined
     readonly href?: string | undefined
     readonly current?: boolean | undefined
     readonly testId?: string | undefined
-  }
+  } | undefined
   /** Credits in US dollars, such as `$48.72`. */
   readonly credits?: {
     readonly amount: string
@@ -160,13 +182,42 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
   }
   for (const item of nav) checkWordBudget("Sidebar", "nav", item.label, 1)
   checkWordBudget("Sidebar", "emptyLabel", options.emptyLabel, 2)
+  const pinnedThreads = options.pinnedThreads ?? []
+  const folders = options.folders ?? []
   const credits = options.credits
+  const settings = options.settings
+
+  const renderThreadRow = (thread: SidebarThread<Msg, R>) => {
+    const current = thread.current === true
+    const row = Row(h, {
+      key: thread.below !== undefined ? undefined : thread.key,
+      ring: sidebarThreadRing(thread.state, current),
+      selected: current,
+      onSelect: thread.onSelect,
+      control: thread.menu,
+      className: [
+        "oa-sidebar-thread",
+        thread.quiet === true ? "oa-sidebar-thread-quiet" : "",
+        thread.unread === true ? "oa-sidebar-thread-unread" : ""
+      ].filter((part) => part.length > 0).join(" "),
+      testId: thread.testId,
+      mainTestId: thread.testId !== undefined ? `${thread.testId}-hit` : undefined,
+      title: thread.title
+    })
+    return thread.below !== undefined
+      ? h.div.key(thread.key).class("oa-sidebar-thread-group").children(row, thread.below)
+      : row
+  }
+
+  const hasStructuredSections = pinnedThreads.length > 0 || folders.length > 0
+  const isEmptyBody =
+    pinnedThreads.length === 0 && folders.length === 0 && options.threads.length === 0
 
   const list = options.body !== undefined
     ? options.body
     : options.loading === true
     ? skeletonRows(h, options.testId)
-    : options.threads.length === 0
+    : isEmptyBody
     // An empty list shows nothing. The words are for assistive technology only.
     ? h.div
       .class("oa-sr-only")
@@ -175,38 +226,110 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
         "data-testid": options.testId !== undefined ? `${options.testId}-empty` : undefined
       })
       .children(options.emptyLabel ?? "No threads")
-    : RowList(h, {
-      label: "Threads",
-      dividers: false,
-      className: "oa-sidebar-threads",
-      children: options.threads.map((thread) => {
-        const current = thread.current === true
-        const row = Row(h, {
-          key: thread.below !== undefined ? undefined : thread.key,
-          ring: sidebarThreadRing(thread.state, current),
-          selected: current,
-          onSelect: thread.onSelect,
-          control: thread.menu,
-          className: [
-            "oa-sidebar-thread",
-            thread.quiet === true ? "oa-sidebar-thread-quiet" : "",
-            thread.unread === true ? "oa-sidebar-thread-unread" : ""
-          ].filter((part) => part.length > 0).join(" "),
-          testId: thread.testId,
-          mainTestId: thread.testId !== undefined ? `${thread.testId}-hit` : undefined,
-          title: thread.title
-        })
-        return thread.below !== undefined
-          ? h.div.key(thread.key).class("oa-sidebar-thread-group").children(row, thread.below)
-          : row
-      })
-    })
+    : h.div.class("oa-sidebar-body-sections").children(
+        pinnedThreads.length > 0
+          ? h.div.key("pinned-section").class("oa-sidebar-section").children(
+              folders.length > 0 || options.threads.length > 0
+                ? h.div.class("oa-sidebar-section-label").children("Pinned")
+                : null,
+              RowList(h, {
+                label: "Pinned chats",
+                dividers: false,
+                className: "oa-sidebar-threads",
+                children: pinnedThreads.map(renderThreadRow)
+              })
+            )
+          : null,
+        folders.length > 0
+          ? h.div.key("folders-section").class("oa-sidebar-folders").children(
+              ...folders.map((folder) =>
+                h.div
+                  .key(`folder-${folder.id}`)
+                  .class("oa-sidebar-folder")
+                  .attrs({
+                    "data-expanded": folder.expanded ? "true" : "false",
+                    "data-active": folder.active === true ? "true" : undefined
+                  })
+                  .children(
+                    h.div.class("oa-sidebar-folder-row").children(
+                      h.button
+                        .class("oa-sidebar-folder-toggle")
+                        .attrs({
+                          type: "button",
+                          "aria-label": `${folder.name} folder`,
+                          "aria-expanded": folder.expanded ? "true" : "false",
+                          "data-testid": folder.testId
+                        })
+                        .on("click", folder.onToggle)
+                        .children(
+                          Icon(h, {
+                            name: folder.expanded ? "chevron-down" : "chevron-right",
+                            size: 14,
+                            className: "oa-sidebar-folder-chevron"
+                          }),
+                          h.span.class("oa-row-label").children(folder.name)
+                        ),
+                      folder.onNewChat !== undefined
+                        ? h.button
+                            .class("oa-sidebar-folder-add")
+                            .attrs({
+                              type: "button",
+                              "aria-label": `New chat in ${folder.name}`,
+                              title: `New chat in ${folder.name}`,
+                              "data-testid": folder.newChatTestId
+                            })
+                            .on("click", folder.onNewChat)
+                            .children(Icon(h, { name: "plus", size: 14 }))
+                        : null
+                    ),
+                    folder.expanded
+                      ? folder.threads.length > 0
+                        ? RowList(h, {
+                            label: `${folder.name} chats`,
+                            dividers: false,
+                            className: "oa-sidebar-threads oa-sidebar-folder-threads",
+                            children: folder.threads.map(renderThreadRow)
+                          })
+                        : h.div.class("oa-sidebar-folder-empty").children("No chats")
+                      : null
+                  )
+              )
+            )
+          : null,
+        options.threads.length > 0
+          ? h.div.key("recent-section").class("oa-sidebar-section").children(
+              hasStructuredSections
+                ? h.div.class("oa-sidebar-section-label").children("Recent")
+                : null,
+              RowList(h, {
+                label: "Threads",
+                dividers: false,
+                className: "oa-sidebar-threads",
+                children: options.threads.map(renderThreadRow)
+              })
+            )
+          : null
+      )
 
   const newButton = h.button
     .class("oa-sidebar-new")
     .attrs({ type: "button", "data-testid": options.newTestId })
     .on("click", options.onNew)
     .children(Icon(h, { name: "plus", size: 16 }), h.span("New chat"))
+  const searchToggleButton =
+    options.searchToggle !== undefined
+      ? h.button
+          .class("oa-sidebar-search-toggle")
+          .attrs({
+            type: "button",
+            "aria-label": options.searchToggle.label ?? "Search chats",
+            "aria-pressed": options.searchToggle.open ? "true" : "false",
+            "data-active": options.searchToggle.open ? "true" : undefined,
+            "data-testid": options.searchToggle.testId
+          })
+          .on("click", options.searchToggle.onToggle)
+          .children(Icon(h, { name: "search", size: 16 }))
+      : null
   const aside = h.aside
     .class("oa-sidebar")
     .attrs({
@@ -222,8 +345,8 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
         options.team !== undefined && options.team !== null
           ? h.span.class("oa-sidebar-team").children(options.team)
           : newButton,
-        options.menu !== undefined
-          ? h.span.class("oa-sidebar-top-actions").children(options.menu)
+        searchToggleButton !== null || options.menu !== undefined
+          ? h.span.class("oa-sidebar-top-actions").children(searchToggleButton, options.menu ?? null)
           : null
       ),
       options.team !== undefined && options.team !== null
@@ -271,14 +394,16 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
       .class("oa-sidebar-footer")
       .attrs({ "data-slot": "sidebar-footer", "data-testid": options.footerTestId })
       .children(
-        Row(h, {
-          label: "Settings",
-          icon: "sliders",
-          selected: options.settings.current,
-          onSelect: options.settings.onSelect,
-          href: options.settings.href,
-          mainTestId: options.settings.testId
-        }),
+        settings !== undefined
+          ? Row(h, {
+              label: "Settings",
+              icon: "sliders",
+              selected: settings.current,
+              onSelect: settings.onSelect,
+              href: settings.href,
+              mainTestId: settings.testId
+            })
+          : null,
         credits !== undefined
           ? Row(h, {
             label: "Credits",
@@ -658,6 +783,9 @@ export const SidebarSessionRow = <Msg>(
 }
 
 export const AccountMenuAction = Schema.Literals([
+  "billing",
+  "privacy",
+  "version",
   "settings",
   "credits",
   "environments",
@@ -679,8 +807,10 @@ export const SidebarAccountMenuProps = Schema.Struct({
   initials: Schema.String,
   theme: Schema.optional(Schema.Literals(["dark", "light"])),
   creditsBadge: Schema.optional(Schema.NullOr(Schema.String)),
+  creditsTestId: Schema.optional(Schema.String),
   envCount: Schema.optional(Schema.Number),
   appVersion: Schema.optional(Schema.NullOr(Schema.String)),
+  updateAvailable: Schema.optional(Schema.Boolean),
   showSettings: Schema.optional(Schema.Boolean),
   showCredits: Schema.optional(Schema.Boolean),
   showEnvironments: Schema.optional(Schema.Boolean),
@@ -710,6 +840,9 @@ const SidebarAccountMenuMessage = UiSchema.TaggedEnum({
 
 const toAccountMenuAction = (value: string): AccountMenuAction | null => {
   switch (value) {
+    case "billing":
+    case "privacy":
+    case "version":
     case "settings":
     case "credits":
     case "environments":
@@ -792,6 +925,8 @@ export const SidebarAccountMenu = Html.component({
           }))
         ]
       : []
+    const creditsText =
+      props.creditsBadge && props.creditsBadge.trim().length > 0 ? props.creditsBadge.trim() : null
     const rawMenuItems: Array<{
       readonly value: AccountMenuAction
       readonly label: string
@@ -799,52 +934,39 @@ export const SidebarAccountMenu = Html.component({
       readonly trailing?: string | null | undefined
       readonly separatorBefore?: boolean | undefined
       readonly danger?: boolean | undefined
-    }> = []
-    if (props.showSettings !== false) {
-      rawMenuItems.push({ value: "settings", label: "Settings", icon: "settings" })
-    }
-    if (props.showCredits !== false) {
-      rawMenuItems.push({
-        value: "credits",
-        label: "Credits",
+    }> = [
+      {
+        value: "billing",
+        label: "Account & Billing",
         icon: "credit-card",
-        trailing: props.creditsBadge ?? null
-      })
-    }
-    if (props.showEnvironments !== false) {
-      rawMenuItems.push({
-        value: "environments",
-        label: "Environments",
-        icon: "git-branch",
-        trailing:
-          props.envCount !== undefined && props.envCount > 0 ? String(props.envCount) : null,
-        separatorBefore: rawMenuItems.length > 0
-      })
-    }
-    if (props.showTeams !== false) {
-      rawMenuItems.push({
-        value: "teams",
-        label: "Teams",
-        icon: "users",
-        separatorBefore: props.showEnvironments === false && rawMenuItems.length > 0
-      })
-    }
-    if (props.authAction === "sign-in") {
-      rawMenuItems.push({
-        value: "sign-in",
-        label: "Log in",
-        icon: "cloud",
-        separatorBefore: rawMenuItems.length > 0
-      })
-    } else {
-      rawMenuItems.push({
-        value: "sign-out",
-        label: "Log out",
-        icon: "log-out",
-        separatorBefore: rawMenuItems.length > 0,
-        danger: true
-      })
-    }
+        trailing: creditsText
+      },
+      {
+        value: "privacy",
+        label: "Recovery Key / Privacy",
+        icon: "shield"
+      },
+      {
+        value: "version",
+        label: "Version / Update",
+        icon: "refresh",
+        trailing: props.updateAvailable === true ? "Update" : versionLabel
+      },
+      props.authAction === "sign-in"
+        ? {
+            value: "sign-in",
+            label: "Sign in",
+            icon: "cloud",
+            separatorBefore: true
+          }
+        : {
+            value: "sign-out",
+            label: "Sign out",
+            icon: "log-out",
+            separatorBefore: true,
+            danger: true
+          }
+    ]
     const menuItems = rawMenuItems
 
     return KitMenu(h, {
@@ -879,13 +1001,19 @@ export const SidebarAccountMenu = Html.component({
               element: h.button.class("oa-sidebar-profile").attrs({
                 type: "button",
                 "data-testid": props.testId ?? "sidebar-account-menu-trigger",
-                "aria-label": `Profile: ${triggerLabel}`,
+                "aria-label": creditsText ? `${triggerLabel} (${creditsText})` : triggerLabel,
                 title: headerSubtitle ?? triggerLabel
               })
             })
             .children(
-              Icon(h, { name: "user", size: 16, className: "oa-row-icon" }),
-              h.span.class("oa-row-label").children("Profile")
+              RingGlyph(h, { state: "idle", size: 10 }),
+              h.span.class("oa-row-label").children(triggerLabel),
+              creditsText !== null
+                ? h.span
+                    .class("oa-sidebar-credits")
+                    .attrs({ "data-testid": props.creditsTestId })
+                    .children(creditsText)
+                : null
             ),
           menu.positioner(h.div.class("oa-positioner")).children(
             menu

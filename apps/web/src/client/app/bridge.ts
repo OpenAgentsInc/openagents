@@ -150,6 +150,7 @@ export const pendingAcks = new Map<string, (accepted: boolean) => void>()
 export const pendingRpcs = new Map<string, (result: unknown) => void>()
 export const eventListeners = new Set<(event: AppWorkerEvent, at: number) => void>()
 export const sidebarToggleListeners = new Set<() => void>()
+export const sidebarSearchListeners = new Set<() => void>()
 export const newChatListeners = new Set<() => void>()
 export const modelPickerListeners = new Set<() => void>()
 export const openSettingsListeners = new Set<() => void>()
@@ -478,6 +479,12 @@ export const enableAppLiveConvexSync = (opts?: {
 
 export const dispatchAppToggleSidebar = (): void => {
   for (const listener of sidebarToggleListeners) {
+    listener()
+  }
+}
+
+export const dispatchAppFocusSidebarSearch = (): void => {
+  for (const listener of sidebarSearchListeners) {
     listener()
   }
 }

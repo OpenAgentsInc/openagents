@@ -174,10 +174,11 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
         yield* play.expect(Locator.testId("rail-ui-sidebar-link")).toBeAbsent()
         yield* play.expect(Locator.testId("nav-ui-link")).toBeAbsent()
 
-        // Open Command Palette and confirm /ui action is hidden for non-admins
+        // Cmd+K focuses left sidebar search directly; no Command Palette overlay exists
         yield* play.press("k", { meta: true })
         yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("command-palette")).toExist()
+        yield* play.expect(Locator.testId("sidebar-search")).toExist()
+        yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
         yield* play.expect(Locator.testId("palette-item-open-ui")).toBeAbsent()
       }).pipe(Effect.provide(chatLayer))
 
@@ -244,6 +245,8 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
 
         yield* play.press("k", { meta: true })
         yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("sidebar-search")).toExist()
+        yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
         yield* play.expect(Locator.testId("palette-item-open-ui")).toBeAbsent()
       }).pipe(Effect.provide(chatLayer))
 

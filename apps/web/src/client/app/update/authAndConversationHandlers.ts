@@ -63,9 +63,9 @@ import {
   StartAppOAuth,
   SubmitAppPrompt,
   VerifyAppMagicAuth,
-  forwardAppNavTargetCmd
+  focusAppSidebarSearchCmd,
+  updateAppConversationMetaCmd
 } from "../commands.ts"
-import { appNavTreeTarget } from "../navTargets.ts"
 import {
   type AppStreamCommand,
   omitBackgroundThread,
@@ -1162,6 +1162,27 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       }).run(SetAppConversation.make({ conversationId: "" }))
     },
 
+    StartedNewProjectConversation: ($, { projectId }) => {
+      if (!isAppInteractiveAuth($.model.authState)) return $.model
+      const closeAfter = isNarrowViewport()
+      return $.evolve({
+        activeView: "chat" as const,
+        settingsOpen: false,
+        tp: { ...$.model.tp, activeProjectId: projectId },
+        expandedProjectIds: $.model.expandedProjectIds.includes(projectId)
+          ? $.model.expandedProjectIds
+          : [...$.model.expandedProjectIds, projectId],
+        conversationId: "",
+        activeTurnId: "",
+        loadingConversationId: "",
+        messages: [],
+        draft: "",
+        submitting: false,
+        streaming: false,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      }).run(SetAppConversation.make({ conversationId: "" }))
+    },
+
     ToggledSidebar: ($) => {
       if (!isAppInteractiveAuth($.model.authState)) return $.model
       return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
@@ -1170,39 +1191,99 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
     ClosedSidebar: ($) =>
       $.model.sidebarOpen ? $.evolve({ sidebarOpen: false }) : $.model,
 
-    ToggledNavTree: ($) => {
+    ToggledSidebarSearch: ($) => {
       if (!isAppInteractiveAuth($.model.authState)) return $.model
-      return $.evolve({ navTreeOpen: !$.model.navTreeOpen })
+      if ($.model.sidebarSearchOpen || $.model.sidebarSearchQuery.length > 0) {
+        return $.evolve({ sidebarSearchOpen: false, sidebarSearchQuery: "" })
+      }
+      return $.evolve({ sidebarOpen: true, sidebarSearchOpen: true }).run(
+        focusAppSidebarSearchCmd.make()
+      )
     },
 
-    ClosedNavTree: ($) => ($.model.navTreeOpen ? $.evolve({ navTreeOpen: false }) : $.model),
-
-    PickedNavTree: ($, { id }) => {
-      if (id === "threads:more") {
-        return $.evolve({ navTreeOpen: false, focusMode: false, sidebarOpen: true })
-      }
-      if (id === "settings:focus") {
-        return $.evolve({
-          navTreeOpen: false,
-          focusMode: false,
-          sidebarOpen: $.model.preFocusSidebarOpen
-        })
-      }
-      if (appNavTreeTarget(id) === null) return $.evolve({ navTreeOpen: false }).run(forwardAppNavTargetCmd.make({ id }))
-      return $.evolve({ navTreeOpen: false }).run(forwardAppNavTargetCmd.make({ id }))
+    FocusedSidebarSearch: ($) => {
+      if (!isAppInteractiveAuth($.model.authState)) return $.model
+      return $.evolve({
+        sidebarOpen: true,
+        sidebarSearchOpen: true,
+        focusMode: false
+      }).run(focusAppSidebarSearchCmd.make())
     },
+
+    UpdatedSidebarSearch: ($, { value }) =>
+      $.evolve({ sidebarSearchQuery: value }),
+
+    ToggledProjectFolder: ($, { projectId }) =>
+      $.evolve({
+        expandedProjectIds: $.model.expandedProjectIds.includes(projectId)
+          ? $.model.expandedProjectIds.filter((id) => id !== projectId)
+          : [...$.model.expandedProjectIds, projectId]
+      }),
+
+    ToggledPinConversation: ($, { id }) => {
+      const target = $.model.conversations.find((c) => c.id === id)
+      if (!target) return $.model
+      const nextPinned = !Boolean(target.pinned)
+      return $.evolve({
+        conversations: $.model.conversations.map((c) =>
+          c.id === id ? { ...c, pinned: nextPinned } : c
+        )
+      }).run(updateAppConversationMetaCmd.make({ id, pinned: nextPinned }))
+    },
+
+    StartedRenameConversation: ($, { id, title }) =>
+      $.evolve({ renamingConversationId: id, renameConversationDraft: title }),
+
+    UpdatedRenameConversationDraft: ($, { value }) =>
+      $.evolve({ renameConversationDraft: value }),
+
+    SubmittedRenameConversation: ($) => {
+      const id = $.model.renamingConversationId
+      const trimmed = $.model.renameConversationDraft.trim()
+      if (!id || trimmed.length === 0) {
+        return $.evolve({ renamingConversationId: null, renameConversationDraft: "" })
+      }
+      return $.evolve({
+        renamingConversationId: null,
+        renameConversationDraft: "",
+        conversations: $.model.conversations.map((c) =>
+          c.id === id ? { ...c, title: trimmed } : c
+        )
+      }).run(updateAppConversationMetaCmd.make({ id, title: trimmed }))
+    },
+
+    CancelledRenameConversation: ($) =>
+      $.evolve({ renamingConversationId: null, renameConversationDraft: "" }),
+
+    ArchivedConversation: ($, { id }) => {
+      const nextConversations = $.model.conversations.filter((c) => c.id !== id)
+      const isCurrent = $.model.conversationId === id
+      return $.evolve({
+        conversations: nextConversations,
+        ...(isCurrent
+          ? {
+              conversationId: "",
+              activeTurnId: "",
+              messages: []
+            }
+          : {})
+      }).run(
+        updateAppConversationMetaCmd.make({ id, archived: true }),
+        ...(isCurrent ? [SetAppConversation.make({ conversationId: "" })] : [])
+      )
+    },
+
+    SidebarMetaSettled: ($) => $.model,
 
     ToggledFocusMode: ($) => {
       if (!isAppInteractiveAuth($.model.authState)) return $.model
       return $.model.focusMode
         ? $.evolve({
             focusMode: false,
-            navTreeOpen: false,
             sidebarOpen: $.model.preFocusSidebarOpen
           })
         : $.evolve({
             focusMode: true,
-            navTreeOpen: false,
             preFocusSidebarOpen: $.model.sidebarOpen,
             sidebarOpen: false
           })

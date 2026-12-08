@@ -3,7 +3,6 @@ import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
 import { Command, Component, Router, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { AsyncResult } from "effect/reactivity"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import type { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
 import type { PreviewSessionSnapshotSchema } from "@openagentsinc/shared/preview-schema.ts"
@@ -30,13 +29,11 @@ import {
   UiSidebarShowcase
 } from "@openagentsinc/ui/showcase"
 import { LibraryShell } from "@openagentsinc/ui/library"
-import { resolveTheme, ThemeProvider } from "@openagentsinc/ui/tokens"
+import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import {
   getAccountInitials,
-  MruThreadSwitcher,
   PreviewMiniPlayer,
 } from "@openagentsinc/ui/workbench"
-import { CommandPalette } from "../components/CommandPalette.ts"
 import { ExternalSessionView } from "../components/ExternalSessionView.ts"
 import { AttentionInboxPage } from "../pages/AttentionInboxPage.ts"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
@@ -70,7 +67,6 @@ import {
   libraryPropsFromRoute,
   routeForSettingsSection
 } from "./AppTypes.ts"
-import { buildMruSwitcherItems } from "./KeybindingAndMruSlice.ts"
 
 export const ToggleMiniPlayerControlCommand = Command.make(
   "openagents/ToggleMiniPlayerControl",
@@ -186,20 +182,8 @@ export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
       })
     )
   },
-  OpenedPalette: ($) =>
-    $.evolve({
-      paletteOpen: true,
-      ...($.model.isMobile ? { sidebarOpen: false } : {})
-    }),
-  ClosedPalette: ($) => $.evolve({ paletteOpen: false }),
-  ToggledPalette: ($) =>
-    $.evolve({
-      paletteOpen: !$.model.paletteOpen,
-      ...(!$.model.paletteOpen && $.model.isMobile ? { sidebarOpen: false } : {})
-    }),
   OpenedSettings: ($, { section }) =>
     $.evolve({
-      paletteOpen: false,
       invalidations: invalidateQueryDomains($.model.invalidations, ["balance"]),
       ...($.model.isMobile ? { sidebarOpen: false } : {})
     }).run(
@@ -226,7 +210,6 @@ export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
   OpenedExternalSession: ($, { session }) =>
     $.evolve({
       activeExternalSession: session,
-      paletteOpen: false,
       ...($.model.isMobile ? { sidebarOpen: false } : {})
     }),
   ClosedExternalSession: ($) => $.evolve({ activeExternalSession: null }),
@@ -793,11 +776,8 @@ export const renderWorkspaceOverlays = (
     readonly onChatScreen: boolean
     readonly running: boolean
     readonly snapshot: SessionSnapshot | null
-    readonly isDesktop: boolean
-    readonly canPickLocalFolder: boolean
   }
 ) => {
-  const mentionConvsRes = h.queries.mentionConversations
   return [
     opts.onChatScreen && model.previewMiniPlayerOpen && model.previewSession !== null
       ? PreviewMiniPlayer(h, {
@@ -843,53 +823,6 @@ export const renderWorkspaceOverlays = (
               ? `Error: ${opts.snapshot.lastError}`
               : "")
       }
-    }),
-
-    CommandPalette(h, {
-      key: "command-palette",
-      props: {
-        open: model.paletteOpen,
-        theme: resolveTheme(model.theme),
-        sidebarOpen: model.sidebarOpen,
-        executionMode: model.executionMode,
-        activityLogMode: model.activityLogMode,
-        isDesktop: opts.isDesktop,
-        canPickLocalFolder: opts.canPickLocalFolder
-      },
-      onEmit: {
-        SelectedAction: ({ action }) => AppMessage.ExecutedPaletteAction({ action }),
-        SelectedConversationHit: ({ conversationId, archived }) =>
-          AppMessage.SelectedConversation({
-            id: conversationId,
-            ...(archived !== undefined ? { archived } : {})
-          }),
-        SelectedProjectHit: ({ projectId }) => AppMessage.SelectedProject({ projectId }),
-        SelectedSettingHit: ({ section }) => AppMessage.SelectedPaletteSetting({ section }),
-        RequestedClose: () => AppMessage.ClosedPalette()
-      }
-    }),
-
-    model.mruSwitcherOpen
-      ? MruThreadSwitcher(h, {
-          key: "mru-thread-switcher",
-          props: {
-            open: true,
-            items: buildMruSwitcherItems(
-              model.mruThreadIds,
-              model.sessionId,
-              AsyncResult.isSuccess(mentionConvsRes) &&
-                Array.isArray(mentionConvsRes.value?.conversations)
-                ? mentionConvsRes.value.conversations
-                : []
-            ),
-            highlightedIndex: model.mruSwitcherIndex
-          },
-          onEmit: {
-            CommittedThread: ({ id }) => AppMessage.CommittedMruSwitcher({ id }),
-            HighlightedIndex: ({ index }) => AppMessage.HighlightedMruIndex({ index }),
-            Cancelled: () => AppMessage.CancelledMruSwitcher()
-          }
-        })
-      : null
+    })
   ]
 }

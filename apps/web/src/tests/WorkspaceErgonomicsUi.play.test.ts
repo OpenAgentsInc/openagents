@@ -239,10 +239,14 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* play.expect(Locator.testId("timeline-minimap")).toBeAbsent()
       yield* play.expect(Locator.testId("thread-activity-announcer")).toExist()
 
-      // Open Command Palette -> Find in Thread
+      // Cmd+K focuses left sidebar search directly (Command Palette removed in #14572)
       yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.click(Locator.testId("palette-item-find-in-thread"))
+      yield* play.expect(Locator.testId("sidebar-search")).toExist()
+      yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
+
+      // Find in Thread via mod+f
+      yield* play.press("f", { meta: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-find-bar")).toExist()
       yield* play.type(Locator.testId("thread-find-input"), "Neon")
@@ -257,10 +261,8 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
 
-      // Toggle Zen Mode collapses sidebar
-      yield* play.press("k", { meta: true })
-      yield* TestClock.adjust("20 millis")
-      yield* play.click(Locator.testId("palette-item-toggle-zen-mode"))
+      // Toggle Zen Mode via mod+alt+z collapses sidebar
+      yield* play.press("z", { meta: true, alt: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
 

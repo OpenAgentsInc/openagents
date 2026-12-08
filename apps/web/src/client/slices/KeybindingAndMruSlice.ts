@@ -1,6 +1,6 @@
-import { Command, Component, Router, Subscription } from "effect/ui"
+import { Command, Component, Router } from "effect/ui"
 import { isBrowserReservedTabShortcut } from "./browserTabShortcuts.ts"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import {
   detectDomFocusContext,
@@ -9,13 +9,11 @@ import {
   nextWorkspaceLandmark,
   recordMruThread,
   resolveKeybindings,
-  stepMruIndex,
   threadJumpIndexFromCommand,
   writeLocalKeybindingOverrides,
   type KeybindingContext,
   type WorkspaceLandmark
 } from "@openagentsinc/shared/keybindings.ts"
-import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   type ActivityLogDisplayMode,
@@ -26,10 +24,8 @@ import {
   writeLocalAdvancedProjectView,
   writeLocalAnnouncerLevel
 } from "@openagentsinc/shared/thread-hygiene.ts"
-import type { KeybindingOverrideEntry, MruThreadSwitcherItem } from "@openagentsinc/ui/workbench"
+import type { KeybindingOverrideEntry } from "@openagentsinc/ui/workbench"
 import { CreateConversationCommand, FocusComposerCommand } from "../commands/SessionCommands.ts"
-import type { SettingsSection } from "../pages/SettingsPage.ts"
-import { PickLocalFolderCommand } from "../queries/DesktopQueries.ts"
 import { PlatformCapabilities } from "../services/PlatformCapabilities.ts"
 import {
   compactWebConversation,
@@ -44,8 +40,7 @@ import {
   defineAppUpdateHandlers,
   invalidateQueryDomains,
   isChatWorkspaceRoute,
-  mintFreshSessionId,
-  routeForSettingsSection
+  mintFreshSessionId
 } from "./AppTypes.ts"
 import { ToggleDictationCommand, ToggleLiveVoiceCommand } from "./VoiceSlice.ts"
 
@@ -82,76 +77,6 @@ export const orderThreadsForDirectJump = (
   return [...pinned, ...unpinned]
 }
 
-export const buildMruSwitcherItems = (
-  mruThreadIds: ReadonlyArray<string>,
-  currentSessionId: string,
-  conversations: ReadonlyArray<ThreadJumpCandidate>
-): Array<MruThreadSwitcherItem> => {
-  const ordered = orderThreadsForDirectJump(conversations)
-  const byId = new Map<string, ThreadJumpCandidate>()
-  const slotById = new Map<string, number>()
-  ordered.forEach((conv, idx) => {
-    byId.set(conv.id, conv)
-    if (idx < 9) slotById.set(conv.id, idx + 1)
-  })
-  for (const conv of conversations) {
-    if (!byId.has(conv.id)) byId.set(conv.id, conv)
-  }
-
-  const normalizedMru =
-    currentSessionId.trim().length > 0 && currentSessionId !== "demo"
-      ? recordMruThread(mruThreadIds, currentSessionId)
-      : [...mruThreadIds]
-
-  const seen = new Set<string>()
-  const items: Array<MruThreadSwitcherItem> = []
-  const pushId = (id: string) => {
-    if (id.length === 0 || id === "demo" || seen.has(id)) return
-    seen.add(id)
-    const conv = byId.get(id)
-    const slot = slotById.get(id)
-    items.push({
-      id,
-      title:
-        conv?.title && conv.title.trim().length > 0
-          ? conv.title.trim()
-          : `Thread ${id.slice(0, 8)}`,
-      ...(conv?.workspace ? { detail: conv.workspace } : {}),
-      ...(id === currentSessionId ? { active: true } : {}),
-      ...(conv?.pinned ? { pinned: true } : {}),
-      ...(slot !== undefined ? { shortcutSlot: slot } : {})
-    })
-  }
-
-  for (const id of normalizedMru) pushId(id)
-  for (const conv of ordered) pushId(conv.id)
-  return items
-}
-
-export const mruControlReleaseSubscription = Subscription.make(
-  "openagents/MruControlRelease",
-  Stream.callback<AppMessage>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        if (typeof document === "undefined") return undefined
-        const onKeyUp = (ev: KeyboardEvent) => {
-          if (ev.key === "Control") {
-            Queue.offerUnsafe(queue, AppMessage.CommittedMruSwitcher({}))
-          }
-        }
-        document.addEventListener("keyup", onKeyUp)
-        return () => {
-          document.removeEventListener("keyup", onKeyUp)
-        }
-      }),
-      (cleanup) =>
-        Effect.sync(() => {
-          cleanup?.()
-        })
-    )
-  )
-)
-
 export const matchAppDocumentKeydown = (
   model: AppModel,
   ev: {
@@ -166,21 +91,6 @@ export const matchAppDocumentKeydown = (
   const { key, meta, ctrl, alt, shift, composing } = ev
   if (composing) return undefined
   if (isBrowserReservedTabShortcut(ev)) return undefined
-  if (model.mruSwitcherOpen) {
-    if (key === "Escape") {
-      return AppMessage.CancelledMruSwitcher()
-    }
-    if (key === "Enter") {
-      return AppMessage.CommittedMruSwitcher({})
-    }
-    if (key === "ArrowDown" || (ctrl && key.toLowerCase() === "tab" && !shift)) {
-      return AppMessage.CycledMruSwitcher({ delta: 1 })
-    }
-    if (key === "ArrowUp" || (ctrl && key.toLowerCase() === "tab" && shift)) {
-      return AppMessage.CycledMruSwitcher({ delta: -1 })
-    }
-    return undefined
-  }
   const resolvedBindings = resolveKeybindings(
     overridesArrayToRecord(model.keybindingOverrides)
   )
@@ -189,8 +99,8 @@ export const matchAppDocumentKeydown = (
     ...domCtx,
     threadOpen: isChatWorkspaceRoute(model.route),
     rightPanelOpen: false,
-    paletteOpen: model.paletteOpen,
-    modalOpen: model.paletteOpen || model.mruSwitcherOpen,
+    paletteOpen: false,
+    modalOpen: false,
     findBarOpen: model.findOpen,
     zenMode: model.activityLogMode === "zen",
     undoAvailable: model.undoToast !== null
@@ -395,6 +305,24 @@ export const FocusLandmarkCmd = Command.make(
     })
 )
 
+export const FocusSidebarSearchCmd = Command.make(
+  "openagents/FocusSidebarSearch",
+  { mode: "switch" },
+  () =>
+    Effect.sync(() => {
+      if (typeof document !== "undefined") {
+        const apply = () => {
+          const el = document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')
+          el?.focus()
+          el?.select()
+        }
+        apply()
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(apply)
+      }
+      return Component.noop
+    })
+)
+
 export const FocusFindInputCmd = Command.make(
   "openagents/FocusFindInput",
   { mode: "switch" },
@@ -542,296 +470,50 @@ const buildZenTransitionPatch = (
 }
 
 export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
-  ExecutedPaletteAction: ($, { action }) => {
-    switch (action) {
-      case "new-chat": {
-        const platform = AsyncResult.isSuccess($.queries.platform)
-          ? $.queries.platform.value
-          : PlatformCapabilities.detect()
-        if (platform.local.nativeDesktopBridge) {
-          return $.evolve({ paletteOpen: false }).run(
-            Command.map(
-              CreateConversationCommand.make({
-                ...($.model.activeTeamId ? { teamId: $.model.activeTeamId } : {}),
-                ...($.model.activeProjectId ? { projectId: $.model.activeProjectId } : {})
-              }),
-              (result) => AppMessage.SettledNewConversation({ result })
-            )
-          )
-        }
-        const nextId = mintFreshSessionId()
-        return $.evolve({
-          sessionId: nextId,
-          unsavedDraftSessionId: nextId,
-          mruThreadIds: recordMruThread($.model.mruThreadIds, nextId),
-          activeExternalSession: null,
-          paletteOpen: false,
-          ...($.model.isMobile ? { sidebarOpen: false } : {}),
-          pendingPrompt: null,
-          pendingSteers: [],
-          dismissedWorkerError: null,
-          dismissedStreamError: null,
-          composerHasError: false
-        }).run(
-          Command.map(
-            Router.push(AppRoute, AppRoute.Conversation({ params: { id: nextId } })),
-            () => Component.noop
-          ),
-          ...($.model.isMobile ? [] : [FocusComposerCommand.make()])
-        )
-      }
-      case "manage-teams":
-        return $.evolve({
-          paletteOpen: false,
-          invalidations: invalidateQueryDomains($.model.invalidations, ["teams"])
-        }).run(Command.map(Router.push(AppRoute, AppRoute.Teams()), () => Component.noop))
-      case "manage-projects":
-        return $.evolve({
-          paletteOpen: false,
-          invalidations: invalidateQueryDomains($.model.invalidations, ["projects"])
-        }).run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop))
-      case "manage-environments":
-        return $.evolve({
-          paletteOpen: false,
-          invalidations: invalidateQueryDomains($.model.invalidations, ["environments"])
-        }).run(Command.map(Router.push(AppRoute, AppRoute.Environments()), () => Component.noop))
-      case "pick-local-folder":
-        return $.evolve({ paletteOpen: false }).run(
-          Command.map(PickLocalFolderCommand.make({}), (result) =>
-            AppMessage.SettledPickFolder({ result })
-          )
-        )
-      case "open-settings":
-        return $.evolve({
-          paletteOpen: false,
-          invalidations: invalidateQueryDomains($.model.invalidations, ["balance"])
-        }).run(Command.map(Router.push(AppRoute, AppRoute.Settings()), () => Component.noop))
-      case "open-keybindings":
-        return $.evolve({ paletteOpen: false }).run(
-          Command.map(
-            Router.push(AppRoute, AppRoute.SettingsKeybindings()),
-            () => Component.noop
-          )
-        )
-      case "open-credits":
-        return $.evolve({
-          paletteOpen: false,
-          invalidations: invalidateQueryDomains($.model.invalidations, ["balance"])
-        }).run(Command.map(Router.push(AppRoute, AppRoute.SettingsUsage()), () => Component.noop))
-      case "toggle-sidebar":
-        return $.evolve({ paletteOpen: false, sidebarOpen: !$.model.sidebarOpen })
-      case "compact-session": {
-        const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
-        const msgs = (snap?.messages ?? []).map((m) => ({
-          id: m.id,
-          role: m.role,
-          text: m.text
-        }))
-        return $.evolve({ paletteOpen: false, announcerPolite: "Compacting session context…" }).run(
-          CompactWebSessionCmd.make({
-            model: $.model.model || "google/gemini-4-neon",
-            messages: msgs
-          })
-        )
-      }
-      case "export-transcript": {
-        const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
-        const msgs = (snap?.messages ?? []).map((m) => ({
-          id: m.id,
-          role: m.role,
-          text: m.text
-        }))
-        return $.evolve({ paletteOpen: false }).run(
-          ExportWebTranscriptCmd.make({
-            sessionId: $.model.sessionId,
-            model: $.model.model || "google/gemini-4-neon",
-            messages: msgs
-          })
-        )
-      }
-      case "export-diagnostics": {
-        const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
-        return $.evolve({ paletteOpen: false }).run(
-          ExportWebDiagnosticsCmd.make({
-            sessionId: $.model.sessionId,
-            model: $.model.model || "google/gemini-4-neon",
-            executionMode: $.model.executionMode,
-            messageCount: snap?.messages.length ?? 0
-          })
-        )
-      }
-      case "find-in-thread":
-        return $.evolve({
-          paletteOpen: false,
-          findOpen: true,
-          announcerPolite: "Opened find in thread."
-        }).run(FocusFindInputCmd.make())
-      case "cycle-activity-mode": {
-        const next = nextActivityLogMode($.model.activityLogMode)
-        writeLocalActivityLogMode(next)
-        return $.evolve({
-          paletteOpen: false,
-          activityLogMode: next,
-          ...buildZenTransitionPatch($.model, next),
-          announcerPolite: `Activity log mode: ${next}.`
-        })
-      }
-      case "toggle-zen-mode": {
-        const isZen = $.model.activityLogMode === "zen"
-        const next: ActivityLogDisplayMode = isZen ? "show_all" : "zen"
-        writeLocalActivityLogMode(next)
-        return $.evolve({
-          paletteOpen: false,
-          activityLogMode: next,
-          ...buildZenTransitionPatch($.model, next),
-          announcerPolite: isZen ? "Exited Zen mode." : "Entered Zen mode."
-        })
-      }
-      case "fork-thread":
-        return $.evolve({ paletteOpen: false, announcerPolite: "Forking conversation…" }).run(
-          ForkConversationCmd.make({ sessionId: $.model.sessionId })
-        )
-      case "settle-thread": {
-        const now = Date.now()
-        const toast: ThreadUndoToastState = {
-          id: `undo-settle-${$.model.sessionId}-${now}`,
-          conversationId: $.model.sessionId,
-          title: $.model.sessionId,
-          action: "settle",
-          label: "Settled current thread",
-          createdAtMs: now,
-          expiresAtMs: now + UNDO_TOAST_DURATION_MS
-        }
-        return $.evolve({
-          paletteOpen: false,
-          undoToast: toast,
-          announcerPolite: "Thread settled. Press Command Z to undo."
-        }).run(
-          PostThreadHygieneCmd.make({
-            url: `/api/sessions/${encodeURIComponent($.model.sessionId)}/settle`,
-            bodyJson: JSON.stringify({ settled: true }),
-            successMessage: "Thread settled."
+  ToggledSidebarSearch: ($, { open }) =>
+    $.evolve({ sidebarSearchOpen: open }),
+  FocusedSidebarSearch: ($) =>
+    $.evolve({
+      sidebarOpen: true,
+      sidebarSearchOpen: true
+    }).run(FocusSidebarSearchCmd.make()),
+  StartedNewConversation: ($, { projectId }) => {
+    const nextProjectId = projectId !== undefined ? projectId : $.model.activeProjectId
+    const platform = AsyncResult.isSuccess($.queries.platform)
+      ? $.queries.platform.value
+      : PlatformCapabilities.detect()
+    if (platform.local.nativeDesktopBridge) {
+      return $.evolve({
+        ...(projectId !== undefined ? { activeProjectId: nextProjectId } : {})
+      }).run(
+        Command.map(
+          CreateConversationCommand.make({
+            ...($.model.activeTeamId ? { teamId: $.model.activeTeamId } : {}),
+            ...(nextProjectId ? { projectId: nextProjectId } : {})
           }),
-          ExpireUndoToastCmd.make({ toastId: toast.id })
+          (result) => AppMessage.SettledNewConversation({ result })
         )
-      }
-      case "snooze-thread-1h": {
-        const now = Date.now()
-        const toast: ThreadUndoToastState = {
-          id: `undo-snooze-${$.model.sessionId}-${now}`,
-          conversationId: $.model.sessionId,
-          title: $.model.sessionId,
-          action: "snooze",
-          label: "Snoozed current thread for 1 hour",
-          createdAtMs: now,
-          expiresAtMs: now + UNDO_TOAST_DURATION_MS
-        }
-        return $.evolve({
-          paletteOpen: false,
-          undoToast: toast,
-          announcerPolite: "Thread snoozed for 1 hour."
-        }).run(
-          PostThreadHygieneCmd.make({
-            url: `/api/sessions/${encodeURIComponent($.model.sessionId)}/snooze`,
-            bodyJson: JSON.stringify({ preset: "1h" }),
-            successMessage: "Thread snoozed."
-          }),
-          ExpireUndoToastCmd.make({ toastId: toast.id })
-        )
-      }
-      case "archive-thread": {
-        const now = Date.now()
-        const toast: ThreadUndoToastState = {
-          id: `undo-archive-${$.model.sessionId}-${now}`,
-          conversationId: $.model.sessionId,
-          title: $.model.sessionId,
-          action: "archive",
-          label: "Archived current thread",
-          previousArchived: false,
-          createdAtMs: now,
-          expiresAtMs: now + UNDO_TOAST_DURATION_MS
-        }
-        return $.evolve({
-          paletteOpen: false,
-          activeConversationArchived: true,
-          undoToast: toast,
-          announcerPolite: "Thread archived. Press Command Z to undo."
-        }).run(
-          PostThreadHygieneCmd.make({
-            url: `/api/sessions/${encodeURIComponent($.model.sessionId)}/archive`,
-            bodyJson: JSON.stringify({ archived: true }),
-            successMessage: "Thread archived."
-          }),
-          ExpireUndoToastCmd.make({ toastId: toast.id })
-        )
-      }
-      case "undo-thread-action": {
-        if (!$.model.undoToast || $.model.undoBusy) return $.evolve({ paletteOpen: false })
-        return $.evolve({ paletteOpen: false, undoBusy: true }).run(
-          UndoThreadActionCmd.make({ toast: $.model.undoToast })
-        )
-      }
-      case "focus-next-landmark":
-      case "focus-prev-landmark": {
-        const target = nextWorkspaceLandmark(
-          ($.model.focusedLandmark as WorkspaceLandmark | null) ?? null,
-          action === "focus-next-landmark" ? "next" : "previous",
-          computeVisibleLandmarks($.model)
-        )
-        if (!target) return $.evolve({ paletteOpen: false })
-        return $.evolve({
-          paletteOpen: false,
-          focusedLandmark: target,
-          announcerPolite: `Focused ${target.replace("-", " ")}.`
-        }).run(FocusLandmarkCmd.make({ landmark: target }))
-      }
-      case "mode-ask":
-        return $.evolve({ paletteOpen: false, executionMode: "ask", gated: true })
-      case "mode-plan":
-        return $.evolve({ paletteOpen: false, executionMode: "plan", gated: true })
-      case "mode-auto":
-        return $.evolve({ paletteOpen: false, executionMode: "auto", gated: false })
-      case "model-neon":
-        return $.evolve({
-          paletteOpen: false,
-          model: "google/gemini-4-neon",
-          providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-          harness: "oa-worker",
-          announcerPolite: "Switched model to Gemini 4 Neon."
-        })
-      case "model-carbon":
-        return $.evolve({
-          paletteOpen: false,
-          model: "google/gemini-4-carbon",
-          providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-          harness: "oa-worker",
-          announcerPolite: "Switched model to Gemini 4 Carbon."
-        })
-      case "model-hydrogen":
-        return $.evolve({
-          paletteOpen: false,
-          model: "google/gemini-4-hydrogen",
-          providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-          harness: "oa-worker",
-          announcerPolite: "Switched model to Gemini 4 Hydrogen."
-        })
-      case "toggle-dictation":
-        return $.evolve({ paletteOpen: false }).run(ToggleDictationCommand.make())
-      case "toggle-live-voice":
-        return $.evolve({ paletteOpen: false }).run(ToggleLiveVoiceCommand.make())
+      )
     }
-  },
-  SelectedPaletteSetting: ($, { section }) => {
-    const sec: SettingsSection =
-      section === "keybindings" ||
-      section === "accounts" ||
-      section === "notifications" ||
-      section === "voice" ||
-      section === "usage"
-        ? section
-        : "general"
-    return $.evolve({ paletteOpen: false }).run(
-      Command.map(Router.push(AppRoute, routeForSettingsSection(sec)), () => Component.noop)
+    const nextId = mintFreshSessionId()
+    return $.evolve({
+      sessionId: nextId,
+      unsavedDraftSessionId: nextId,
+      ...(projectId !== undefined ? { activeProjectId: nextProjectId } : {}),
+      mruThreadIds: recordMruThread($.model.mruThreadIds, nextId),
+      activeExternalSession: null,
+      ...($.model.isMobile ? { sidebarOpen: false } : {}),
+      pendingPrompt: null,
+      pendingSteers: [],
+      dismissedWorkerError: null,
+      dismissedStreamError: null,
+      composerHasError: false
+    }).run(
+      Command.map(
+        Router.push(AppRoute, AppRoute.Conversation({ params: { id: nextId } })),
+        () => Component.noop
+      ),
+      ...($.model.isMobile ? [] : [FocusComposerCommand.make()])
     )
   },
   ForkedFromMessage: ($, { messageId, turnId }) =>
@@ -1010,7 +692,10 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
   DispatchedKeybindingCommand: ($, { command }) => {
     switch (command) {
       case "commandPalette.toggle":
-        return $.evolve({ paletteOpen: !$.model.paletteOpen })
+        return $.evolve({
+          sidebarOpen: true,
+          sidebarSearchOpen: true
+        }).run(FocusSidebarSearchCmd.make())
       case "sidebar.toggle":
         return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
       case "chat.new": {
@@ -1021,7 +706,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
           mruThreadIds: recordMruThread($.model.mruThreadIds, nextId),
           activeConversationArchived: false,
           activeExternalSession: null,
-          paletteOpen: false,
           pendingPrompt: null,
           pendingSteers: []
         }).run(
@@ -1169,29 +853,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         return $.run(ToggleDictationCommand.make())
       case "voice.toggleLive":
         return $.run(ToggleLiveVoiceCommand.make())
-      case "thread.mruNext":
-      case "thread.mruPrevious": {
-        const convs =
-          AsyncResult.isSuccess($.queries.mentionConversations) &&
-          Array.isArray($.queries.mentionConversations.value?.conversations)
-            ? $.queries.mentionConversations.value.conversations
-            : []
-        const items = buildMruSwitcherItems($.model.mruThreadIds, $.model.sessionId, convs)
-        const delta: 1 | -1 = command === "thread.mruNext" ? 1 : -1
-        const nextIdx = $.model.mruSwitcherOpen
-          ? stepMruIndex($.model.mruSwitcherIndex, items.length, delta)
-          : delta === 1
-            ? items.length > 1
-              ? 1
-              : 0
-            : Math.max(0, items.length - 1)
-        return $.evolve({
-          mruSwitcherOpen: true,
-          mruSwitcherIndex: nextIdx,
-          paletteOpen: false,
-          announcerPolite: "Opened recent thread switcher."
-        })
-      }
       default: {
         const jumpSlot = threadJumpIndexFromCommand(command)
         if (jumpSlot !== null) {
@@ -1205,8 +866,7 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
           if (!target) return $.model
           if (target.id === $.model.sessionId) {
             return $.evolve({
-              mruThreadIds: recordMruThread($.model.mruThreadIds, target.id),
-              mruSwitcherOpen: false
+              mruThreadIds: recordMruThread($.model.mruThreadIds, target.id)
             })
           }
           const nextRoute = AppRoute.Conversation({ params: { id: target.id } })
@@ -1214,8 +874,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
             route: nextRoute,
             sessionId: target.id,
             mruThreadIds: recordMruThread($.model.mruThreadIds, target.id),
-            mruSwitcherOpen: false,
-            paletteOpen: false,
             activeExternalSession: null,
             activeConversationArchived: Boolean(target.archived),
             findOpen: false,
@@ -1230,59 +888,5 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         return $.model
       }
     }
-  },
-  CycledMruSwitcher: ($, { delta }) => {
-    const convs =
-      AsyncResult.isSuccess($.queries.mentionConversations) &&
-      Array.isArray($.queries.mentionConversations.value?.conversations)
-        ? $.queries.mentionConversations.value.conversations
-        : []
-    const items = buildMruSwitcherItems($.model.mruThreadIds, $.model.sessionId, convs)
-    return $.evolve({
-      mruSwitcherOpen: true,
-      mruSwitcherIndex: stepMruIndex($.model.mruSwitcherIndex, items.length, delta)
-    })
-  },
-  HighlightedMruIndex: ($, { index }) =>
-    $.evolve({ mruSwitcherIndex: Math.max(0, index) }),
-  CommittedMruSwitcher: ($, { id }) => {
-    if (!$.model.mruSwitcherOpen) return $.model
-    const convs =
-      AsyncResult.isSuccess($.queries.mentionConversations) &&
-      Array.isArray($.queries.mentionConversations.value?.conversations)
-        ? $.queries.mentionConversations.value.conversations
-        : []
-    const items = buildMruSwitcherItems($.model.mruThreadIds, $.model.sessionId, convs)
-    const safeIdx =
-      items.length > 0
-        ? Math.max(0, Math.min(items.length - 1, $.model.mruSwitcherIndex))
-        : 0
-    const targetId = id?.trim() || items[safeIdx]?.id || null
-    if (!targetId || targetId === $.model.sessionId) {
-      return $.evolve({
-        mruSwitcherOpen: false,
-        mruSwitcherIndex: 0,
-        ...(targetId ? { mruThreadIds: recordMruThread($.model.mruThreadIds, targetId) } : {})
-      })
-    }
-    const nextRoute = AppRoute.Conversation({ params: { id: targetId } })
-    return $.evolve({
-      route: nextRoute,
-      sessionId: targetId,
-      mruThreadIds: recordMruThread($.model.mruThreadIds, targetId),
-      mruSwitcherOpen: false,
-      mruSwitcherIndex: 0,
-      paletteOpen: false,
-      activeExternalSession: null,
-      findOpen: false,
-      findQuery: "",
-      findActiveIndex: 0,
-      scrollToMessageIndex: null,
-      pendingPrompt: null,
-      pendingSteers: [],
-      announcerPolite: `Switched to recent thread ${items.find((i) => i.id === targetId)?.title ?? targetId}.`
-    }).run(Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
-  },
-  CancelledMruSwitcher: ($) =>
-    $.evolve({ mruSwitcherOpen: false, mruSwitcherIndex: 0 })
+  }
 })

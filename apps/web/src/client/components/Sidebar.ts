@@ -4,10 +4,6 @@ import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import { isConversationRunning, isNonEmptyConversation } from "@openagentsinc/shared/turn-recovery.ts"
-import {
-  IntrospectListResponse,
-  IntrospectSessionRecord
-} from "@openagentsinc/shared/introspect.ts"
 import { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 import {
   isThreadUnread,
@@ -17,14 +13,12 @@ import {
 import { AppUpdateState } from "@openagentsinc/shared/app-update.ts"
 import { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import {
-  ENABLE_TEAMS_AND_PROJECTS_UI,
-  isWebExtendedWorkspaceUiEnabled,
   OLDER_CHATS_PAGE_SIZE,
   partitionRecentChats
 } from "@openagentsinc/shared/workspace-flags.ts"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Input, MoreMenu } from "@openagentsinc/ui/primitives"
+import { Button, Input, MoreMenu } from "@openagentsinc/ui/primitives"
 import {
   AccountMenuAction,
   formatSidebarConversationTitle,
@@ -33,8 +27,8 @@ import {
   meaningfulWorkspaceName,
   Sidebar as KitSidebar,
   SidebarAccountMenu,
-  SidebarTeamSwitcher,
   SidebarProfileRow,
+  type SidebarProjectFolder,
   type SidebarThread,
   SidebarUpdateBanner
 } from "@openagentsinc/ui/workbench"
@@ -43,35 +37,6 @@ import {
   UpdateConversationMetaCommand
 } from "../commands/SessionCommands.ts"
 import { ConversationsStreamQuery } from "../queries/WorkspaceQueries.ts"
-
-const FetchArchivedConversationsCmd = Command.make(
-  "sidebar/FetchArchivedConversations",
-  {
-    args: {
-      teamId: Schema.NullOr(Schema.String),
-      projectId: Schema.NullOr(Schema.String)
-    },
-    mode: "switch"
-  },
-  ({ teamId, projectId }) =>
-    Effect.promise(async () => {
-      try {
-        const qs = new URLSearchParams({ archived: "true", includeArchived: "1" })
-        if (teamId) qs.set("teamId", teamId)
-        if (projectId) qs.set("projectId", projectId)
-        const res = await fetch(`/api/v1/conversations?${qs.toString()}`, {
-          headers: { accept: "application/json" },
-          credentials: "same-origin"
-        })
-        if (!res.ok) return SidebarMessage.LoadedArchived({ conversations: [] })
-        const body = (await res.json()) as { readonly conversations?: ReadonlyArray<ConversationSummary> }
-        const archived = (body.conversations ?? []).filter((c) => c.archived === true)
-        return SidebarMessage.LoadedArchived({ conversations: archived })
-      } catch {
-        return SidebarMessage.LoadedArchived({ conversations: [] })
-      }
-    })
-)
 
 const RunThreadHygienePostCmd = Command.make(
   "sidebar/RunThreadHygienePost",
@@ -102,6 +67,23 @@ const RunThreadHygienePostCmd = Command.make(
     })
 )
 
+const FocusSidebarSearchCmd = Command.make(
+  "sidebar/FocusSearch",
+  { mode: "switch" },
+  () =>
+    Effect.sync(() => {
+      if (typeof document !== "undefined") {
+        const apply = () => {
+          const el = document.querySelector<HTMLInputElement>('[data-testid="sidebar-search"]')
+          el?.focus()
+        }
+        apply()
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(apply)
+      }
+      return SidebarMessage.Noop()
+    })
+)
+
 export const SidebarProps = Schema.Struct({
   activeSessionId: Schema.String,
   activeSessionRunning: Schema.optional(Schema.NullOr(Schema.Boolean)),
@@ -111,13 +93,12 @@ export const SidebarProps = Schema.Struct({
   activeConversationArchived: Schema.optional(Schema.Boolean),
   activeRouteTag: Schema.optional(Schema.String),
   refreshNonce: Schema.Number,
+  searchOpen: Schema.optional(Schema.Boolean),
   activeTeamId: Schema.optional(Schema.NullOr(Schema.String)),
   teamContextResolved: Schema.optional(Schema.Boolean),
   activeProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   teams: Schema.optional(Schema.Array(TeamSummary)),
   projects: Schema.optional(Schema.Array(ProjectRecord)),
-  pendingInvitationCount: Schema.optional(Schema.Number),
-  envCount: Schema.optional(Schema.Number),
   workosEnabled: Schema.optional(Schema.Boolean),
   authChecked: Schema.optional(Schema.Boolean),
   userLabel: Schema.optional(Schema.String),
@@ -127,117 +108,62 @@ export const SidebarProps = Schema.Struct({
   creditsBadge: Schema.optional(Schema.NullOr(Schema.String)),
   appVersion: Schema.optional(Schema.NullOr(Schema.String)),
   isDesktop: Schema.optional(Schema.Boolean),
-  canPickLocalFolder: Schema.optional(Schema.Boolean),
-  showProjects: Schema.optional(Schema.Boolean),
-  showTeams: Schema.optional(Schema.Boolean),
-  showEnvironments: Schema.optional(Schema.Boolean),
-  localFolderLabel: Schema.optional(Schema.String),
-  localBranch: Schema.optional(Schema.String),
   usageSummary: Schema.optional(Schema.NullOr(UsageSummary)),
-  sessionContextPct: Schema.optional(Schema.Number),
   creditsMicros: Schema.optional(Schema.NullOr(Schema.Number)),
   creditsLoaded: Schema.optional(Schema.Boolean),
-  creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
-  introspect: Schema.optional(Schema.NullOr(IntrospectListResponse)),
-  activeExternalSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   webUpdate: Schema.optional(Schema.NullOr(AppUpdateState))
 })
 export type SidebarProps = typeof SidebarProps.Type
 
-const ArchivedSummaryLite = Schema.Struct({
-  id: Schema.String,
-  title: Schema.String,
-  workspace: Schema.String,
-  sourceDevice: Schema.String,
-  updatedAtMs: Schema.Number,
-  archivedAtMs: Schema.optional(Schema.Number),
-  teamId: Schema.optional(Schema.String),
-  projectId: Schema.optional(Schema.String)
-})
-
-const SidebarShelfFilter = Schema.Literals(["active", "archived"])
-type SidebarShelfFilter = typeof SidebarShelfFilter.Type
-
 export const SidebarModel = Schema.Struct({
   search: Schema.String,
   searchOpen: Schema.Boolean,
-  lifecycleFilter: SidebarShelfFilter,
-  archivedLoading: Schema.Boolean,
-  archivedItems: Schema.Array(ArchivedSummaryLite),
-  optimisticRestoredIds: Schema.Array(Schema.String),
+  expandedProjectIds: Schema.Array(Schema.String),
+  renamingId: Schema.NullOr(Schema.String),
+  renameDraft: Schema.String,
   optimisticArchivedIds: Schema.Array(Schema.String),
+  optimisticTitles: Schema.Record(Schema.String, Schema.String),
   localRefresh: Schema.Number,
-  workingCollapsed: Schema.Boolean,
-  projectsCollapsed: Schema.Boolean,
-  pinnedCollapsed: Schema.Boolean,
-  sessionsCollapsed: Schema.Boolean,
-  tuiCollapsed: Schema.Boolean,
   olderRevealed: Schema.Number,
   error: Schema.NullOr(Schema.String)
 })
 export type SidebarModel = typeof SidebarModel.Type
 
 export const SidebarMessage = UiSchema.TaggedEnum({
+  Noop: {},
   UpdatedSearch: { value: Schema.String },
   ToggledSearch: {},
-  SelectedLifecycleFilter: { filter: Schema.String },
-  LoadedArchived: { conversations: Schema.Array(Schema.Any) },
   ClickedNew: {},
-  ClickedSelect: { id: Schema.String, archived: Schema.optional(Schema.Boolean) },
-  ClickedSelectExternal: { session: IntrospectSessionRecord },
-  ClickedRefreshIntrospect: {},
+  ClickedNewInProject: { projectId: Schema.String },
+  ToggledProjectFolder: { projectId: Schema.String },
+  ClickedSelect: { id: Schema.String },
   ClickedPin: { id: Schema.String, title: Schema.String, pinned: Schema.Boolean },
+  StartedRename: { id: Schema.String, title: Schema.String },
+  UpdatedRenameDraft: { value: Schema.String },
+  SubmittedRename: {},
+  CancelledRename: {},
   ClickedArchive: { id: Schema.String, title: Schema.String },
-  ClickedRestore: { id: Schema.String, title: Schema.String },
   SettledMeta: { result: CommandAck },
-  ClickedOpenPalette: {},
-  ClickedHome: {},
-  ClickedOpenTeams: {},
-  ClickedOpenDocs: {},
-  ClickedOpenEnvironments: {},
-  ClickedOpenProjects: {},
-  ClickedOpenInbox: {},
-  ClickedPickFolder: {},
   ClickedDesktopSignIn: {},
-  ClickedClose: {},
   PickedTeamContext: { value: Schema.String },
-  ClickedSelectProject: { projectId: Schema.NullOr(Schema.String) },
-  ToggledWorkingGroup: {},
-  ToggledProjectsGroup: {},
-  ToggledPinnedGroup: {},
-  ToggledSessionsGroup: {},
-  ToggledTuiGroup: {},
   ClickedLoadMoreOlder: {},
   PickedAccountMenuAction: { action: AccountMenuAction },
-  ClickedOpenUsage: {},
-  ClickedRefreshUsage: {},
   ClickedReloadForWebUpdate: {}
 })
 export type SidebarMessage = typeof SidebarMessage.Type
 
 export const SidebarEmit = UiSchema.TaggedEnum({
-  SelectedConversation: { id: Schema.String, archived: Schema.optional(Schema.Boolean) },
-  RequestedNewConversation: {},
-  SelectedExternalSession: { session: IntrospectSessionRecord },
+  SelectedConversation: { id: Schema.String },
+  RequestedNewConversation: { projectId: Schema.optional(Schema.NullOr(Schema.String)) },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
-  SelectedProject: { projectId: Schema.NullOr(Schema.String) },
+  ToggledSearch: { open: Schema.Boolean },
   PerformedUndoableAction: { toast: ThreadUndoToastState },
-  RequestedOpenPalette: {},
-  RequestedOpenHome: {},
-  RequestedOpenEnvironments: {},
-  RequestedOpenTeams: {},
-  RequestedOpenDocs: {},
-  RequestedOpenProjects: {},
-  RequestedOpenInbox: {},
-  RequestedPickFolder: {},
   RequestedDesktopSignIn: {},
   RequestedOpenSettings: {},
+  RequestedOpenPrivacy: {},
   RequestedOpenCredits: {},
-  RequestedRefreshUsage: {},
   RequestedReloadForWebUpdate: {},
-  RequestedRefreshIntrospect: {},
-  RequestedSignOut: {},
-  RequestedClose: {}
+  RequestedSignOut: {}
 })
 export type SidebarEmit = typeof SidebarEmit.Type
 
@@ -324,19 +250,7 @@ export const Sidebar = Html.component({
               archived: false,
               refresh: props.refreshNonce + model.localRefresh,
               teamId: props.activeTeamId ?? null,
-              projectId: props.activeProjectId ?? null
-            }
-    },
-    archivedConversations: {
-      query: ConversationsStreamQuery,
-      args: ({ props, model }) =>
-        props.teamContextResolved === false
-          ? undefined
-          : {
-              archived: true,
-              refresh: props.refreshNonce + model.localRefresh,
-              teamId: props.activeTeamId ?? null,
-              projectId: props.activeProjectId ?? null
+              projectId: null
             }
     }
   }
@@ -344,64 +258,46 @@ export const Sidebar = Html.component({
   init: () => ({
     search: "",
     searchOpen: false,
-    lifecycleFilter: "active" as SidebarShelfFilter,
-    archivedLoading: false,
-    archivedItems: [],
-    optimisticRestoredIds: [],
+    expandedProjectIds: [],
+    renamingId: null,
+    renameDraft: "",
     optimisticArchivedIds: [],
+    optimisticTitles: {},
     localRefresh: 0,
-    workingCollapsed: false,
-    projectsCollapsed: false,
-    pinnedCollapsed: false,
-    sessionsCollapsed: false,
-    tuiCollapsed: false,
     olderRevealed: 0,
     error: null
   }),
   update: {
+    Noop: ($) => $.model,
     UpdatedSearch: ($, { value }) => $.evolve({ search: value }),
-    ToggledSearch: ($) =>
-      $.model.searchOpen
-        ? $.evolve({ searchOpen: false, search: "" })
-        : $.evolve({ searchOpen: true, sessionsCollapsed: false }),
-    SelectedLifecycleFilter: ($, { filter }) => {
-      const requested: SidebarShelfFilter = filter === "archived" ? "archived" : "active"
-      const nextFilter: SidebarShelfFilter =
-        requested !== "active" && $.model.lifecycleFilter === requested ? "active" : requested
-      if (nextFilter === "archived") {
-        return $.evolve({
-          lifecycleFilter: nextFilter,
-          archivedLoading: true
-        }).run(
-          FetchArchivedConversationsCmd.make({
-            teamId: $.props.activeTeamId ?? null,
-            projectId: $.props.activeProjectId ?? null
-          })
+    ToggledSearch: ($) => {
+      const currentlyOpen = $.props.searchOpen === true || $.model.searchOpen || $.model.search.length > 0
+      if (currentlyOpen) {
+        return $.evolve({ searchOpen: false, search: "" }).emit(
+          SidebarEmit.ToggledSearch({ open: false })
         )
       }
-      return $.evolve({ lifecycleFilter: nextFilter })
+      return $.evolve({ searchOpen: true })
+        .emit(SidebarEmit.ToggledSearch({ open: true }))
+        .run(FocusSidebarSearchCmd.make())
     },
-    LoadedArchived: ($, { conversations }) => {
-      const mapped = (conversations as ReadonlyArray<ConversationSummary>).map((c) => ({
-        id: c.id,
-        title: c.title,
-        workspace: c.workspace,
-        sourceDevice: c.sourceDevice,
-        updatedAtMs: c.updatedAtMs,
-        ...(c.archivedAtMs !== undefined ? { archivedAtMs: c.archivedAtMs } : {}),
-        ...(c.teamId !== undefined ? { teamId: c.teamId } : {}),
-        ...(c.projectId !== undefined ? { projectId: c.projectId } : {})
-      }))
-      return $.evolve({ archivedLoading: false, archivedItems: mapped })
-    },
-    ClickedNew: ($) => $.evolve({ error: null }).emit(SidebarEmit.RequestedNewConversation()),
-    ClickedSelect: ($, { id, archived }) =>
-      $.emit(
-        SidebarEmit.SelectedConversation({
-          id,
-          ...(archived !== undefined ? { archived } : {})
-        })
-      ).run(
+    ClickedNew: ($) =>
+      $.evolve({ error: null }).emit(SidebarEmit.RequestedNewConversation({})),
+    ClickedNewInProject: ($, { projectId }) =>
+      $.evolve({
+        error: null,
+        expandedProjectIds: $.model.expandedProjectIds.includes(projectId)
+          ? $.model.expandedProjectIds
+          : [...$.model.expandedProjectIds, projectId]
+      }).emit(SidebarEmit.RequestedNewConversation({ projectId })),
+    ToggledProjectFolder: ($, { projectId }) =>
+      $.evolve({
+        expandedProjectIds: $.model.expandedProjectIds.includes(projectId)
+          ? $.model.expandedProjectIds.filter((id) => id !== projectId)
+          : [...$.model.expandedProjectIds, projectId]
+      }),
+    ClickedSelect: ($, { id }) =>
+      $.emit(SidebarEmit.SelectedConversation({ id })).run(
         Command.map(
           RunThreadHygienePostCmd.make({
             url: `/api/sessions/${encodeURIComponent(id)}/read`,
@@ -410,9 +306,6 @@ export const Sidebar = Html.component({
           (result) => SidebarMessage.SettledMeta({ result })
         )
       ),
-    ClickedSelectExternal: ($, { session }) =>
-      $.emit(SidebarEmit.SelectedExternalSession({ session })),
-    ClickedRefreshIntrospect: ($) => $.emit(SidebarEmit.RequestedRefreshIntrospect()),
     ClickedPin: ($, { id, title, pinned }) =>
       $.evolve({ error: null })
         .emit(
@@ -432,10 +325,30 @@ export const Sidebar = Html.component({
             (result) => SidebarMessage.SettledMeta({ result })
           )
         ),
+    StartedRename: ($, { id, title }) =>
+      $.evolve({ renamingId: id, renameDraft: title, error: null }),
+    UpdatedRenameDraft: ($, { value }) => $.evolve({ renameDraft: value }),
+    SubmittedRename: ($) => {
+      const id = $.model.renamingId
+      const trimmed = $.model.renameDraft.trim()
+      if (!id || trimmed.length === 0) {
+        return $.evolve({ renamingId: null, renameDraft: "" })
+      }
+      return $.evolve({
+        renamingId: null,
+        renameDraft: "",
+        optimisticTitles: { ...$.model.optimisticTitles, [id]: trimmed }
+      }).run(
+        Command.map(
+          UpdateConversationMetaCommand.make({ id, title: trimmed }),
+          (result) => SidebarMessage.SettledMeta({ result })
+        )
+      )
+    },
+    CancelledRename: ($) => $.evolve({ renamingId: null, renameDraft: "" }),
     ClickedArchive: ($, { id, title }) =>
       $.evolve({
         error: null,
-        optimisticRestoredIds: $.model.optimisticRestoredIds.filter((itemId) => itemId !== id),
         optimisticArchivedIds: $.model.optimisticArchivedIds.includes(id)
           ? $.model.optimisticArchivedIds
           : [...$.model.optimisticArchivedIds, id]
@@ -457,92 +370,51 @@ export const Sidebar = Html.component({
             (result) => SidebarMessage.SettledMeta({ result })
           )
         ),
-    ClickedRestore: ($, { id, title }) =>
-      $.evolve({
-        error: null,
-        archivedItems: $.model.archivedItems.filter((item) => item.id !== id),
-        optimisticArchivedIds: $.model.optimisticArchivedIds.filter((itemId) => itemId !== id),
-        optimisticRestoredIds: $.model.optimisticRestoredIds.includes(id)
-          ? $.model.optimisticRestoredIds
-          : [...$.model.optimisticRestoredIds, id]
-      })
-        .emit(
-          SidebarEmit.PerformedUndoableAction({
-            toast: makeUndoToast({
-              conversationId: id,
-              title,
-              action: "unarchive",
-              label: `Restored "${title}"`,
-              previousArchived: true
-            })
-          })
-        )
-        .run(
-          Command.map(
-            UpdateConversationMetaCommand.make({ id, archived: false }),
-            (result) => SidebarMessage.SettledMeta({ result })
-          )
-        ),
     SettledMeta: ($, { result }) =>
       result._tag === "Ok"
         ? $.evolve({ localRefresh: $.model.localRefresh + 1, error: null })
         : $.evolve({ error: result.message, optimisticArchivedIds: [] }),
-    ClickedOpenPalette: ($) => $.emit(SidebarEmit.RequestedOpenPalette()),
-    ClickedHome: ($) => $.emit(SidebarEmit.RequestedOpenHome()),
-    ClickedOpenTeams: ($) => $.emit(SidebarEmit.RequestedOpenTeams()),
-    ClickedOpenDocs: ($) => $.emit(SidebarEmit.RequestedOpenDocs()),
-    ClickedOpenEnvironments: ($) => $.emit(SidebarEmit.RequestedOpenEnvironments()),
-    ClickedOpenProjects: ($) => $.emit(SidebarEmit.RequestedOpenProjects()),
-    ClickedOpenInbox: ($) => $.emit(SidebarEmit.RequestedOpenInbox()),
-    ClickedPickFolder: ($) => $.emit(SidebarEmit.RequestedPickFolder()),
     ClickedDesktopSignIn: ($) => $.emit(SidebarEmit.RequestedDesktopSignIn()),
-    ClickedClose: ($) => $.emit(SidebarEmit.RequestedClose()),
     PickedTeamContext: ($, { value }) =>
       $.emit(
         SidebarEmit.SelectedTeam({
           teamId: value === PERSONAL_VALUE ? null : value
         })
       ),
-    ClickedSelectProject: ($, { projectId }) =>
-      $.emit(SidebarEmit.SelectedProject({ projectId })),
-    ToggledWorkingGroup: ($) => $.evolve({ workingCollapsed: !$.model.workingCollapsed }),
-    ToggledProjectsGroup: ($) => $.evolve({ projectsCollapsed: !$.model.projectsCollapsed }),
-    ToggledPinnedGroup: ($) => $.evolve({ pinnedCollapsed: !$.model.pinnedCollapsed }),
-    ToggledSessionsGroup: ($) => $.evolve({ sessionsCollapsed: !$.model.sessionsCollapsed }),
-    ToggledTuiGroup: ($) => $.evolve({ tuiCollapsed: !$.model.tuiCollapsed }),
     ClickedLoadMoreOlder: ($) =>
       $.evolve({ olderRevealed: $.model.olderRevealed + OLDER_CHATS_PAGE_SIZE }),
     PickedAccountMenuAction: ($, { action }) => {
       switch (action) {
-        case "settings":
-          return $.emit(SidebarEmit.RequestedOpenSettings())
+        case "billing":
         case "credits":
           return $.emit(SidebarEmit.RequestedOpenCredits())
-        case "environments":
-          return $.emit(SidebarEmit.RequestedOpenEnvironments())
-        case "teams":
-          return $.emit(SidebarEmit.RequestedOpenTeams())
+        case "privacy":
+          return $.emit(SidebarEmit.RequestedOpenPrivacy())
+        case "version":
+          return $.props.webUpdate?.status === "available"
+            ? $.emit(SidebarEmit.RequestedReloadForWebUpdate())
+            : $.emit(SidebarEmit.RequestedOpenSettings())
+        case "settings":
+          return $.emit(SidebarEmit.RequestedOpenSettings())
         case "sign-out":
           return $.emit(SidebarEmit.RequestedSignOut())
         case "sign-in":
+          return $.emit(SidebarEmit.RequestedDesktopSignIn())
+        case "environments":
+        case "teams":
           return $.model
       }
     },
-    ClickedOpenUsage: ($) => $.emit(SidebarEmit.RequestedOpenCredits()),
-    ClickedRefreshUsage: ($) => $.emit(SidebarEmit.RequestedRefreshUsage()),
     ClickedReloadForWebUpdate: ($) => $.emit(SidebarEmit.RequestedReloadForWebUpdate())
   },
   view: (h, model) => {
-    const extendedUi = isWebExtendedWorkspaceUiEnabled()
-    const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const activeId = h.props.activeSessionId
     const activeRunning = h.props.activeSessionRunning ?? null
     const activeTeamId = h.props.activeTeamId ?? null
     const activeProjectId = h.props.activeProjectId ?? null
-    const teams = h.props.teams ?? []
-    const projects = h.props.projects ?? []
+    const teams = (h.props.teams ?? []).filter((t) => t.status !== "archived")
+    const projects = (h.props.projects ?? []).filter((p) => !p.archived)
     const convResult = h.queries.conversations
-    const archivedResult = h.queries.archivedConversations
     const nowMs = Date.now()
 
     const teamsById = new Map<string, string>(teams.map((t) => [t.id, t.name]))
@@ -600,6 +472,7 @@ export const Sidebar = Html.component({
             ...queriedConvs
           ]
         : queriedConvs
+
     const convConfirmed =
       AsyncResult.isSuccess(convResult) && convResult.value.confirmed !== false
     const isLoadingSessions =
@@ -608,66 +481,16 @@ export const Sidebar = Html.component({
         !AsyncResult.isFailure(convResult) &&
         (!convConfirmed || AsyncResult.isWaiting(convResult)))
 
-    const restoredIdSet = new Set(model.optimisticRestoredIds)
-    const archivedById = new Map<
-      string,
-      {
-        readonly id: string
-        readonly title: string
-        readonly workspace: string
-        readonly sourceDevice: string
-        readonly updatedAtMs: number
-        readonly archivedAtMs?: number | undefined
-        readonly teamId?: string | undefined
-        readonly projectId?: string | undefined
-      }
-    >()
-    if (AsyncResult.isSuccess(archivedResult)) {
-      for (const c of archivedResult.value.conversations) {
-        if (
-          c.archived !== true ||
-          !isNonEmptyConversation(c) ||
-          c.isSideChat === true ||
-          !matchesActiveTeam(c.teamId)
-        ) {
-          continue
-        }
-        if (restoredIdSet.has(c.id)) continue
-        archivedById.set(c.id, {
-          id: c.id,
-          title: c.title,
-          workspace: c.workspace,
-          sourceDevice: c.sourceDevice,
-          updatedAtMs: c.updatedAtMs,
-          ...(c.archivedAtMs !== undefined ? { archivedAtMs: c.archivedAtMs } : {}),
-          ...(c.teamId !== undefined ? { teamId: c.teamId } : {}),
-          ...(c.projectId !== undefined ? { projectId: c.projectId } : {})
-        })
-      }
-    }
-    for (const item of model.archivedItems) {
-      if (restoredIdSet.has(item.id) || archivedById.has(item.id)) continue
-      archivedById.set(item.id, item)
-    }
-    const mergedArchivedItems = Array.from(archivedById.values()).sort(
-      (a, b) => (b.archivedAtMs ?? b.updatedAtMs) - (a.archivedAtMs ?? a.updatedAtMs)
-    )
-    const isArchivedLoading =
-      mergedArchivedItems.length === 0 &&
-      (model.archivedLoading || AsyncResult.isInitial(archivedResult))
-
-    const activeCount = allConvs.length
-    const archivedCount = mergedArchivedItems.length
-
-    const lifecycleFiltered = model.lifecycleFilter === "archived" ? [] : allConvs
+    const resolveTitle = (conv: ConversationSummary): string =>
+      model.optimisticTitles[conv.id] ?? formatTitle(conv)
 
     const needle = model.search.trim().toLowerCase()
     const filtered =
       needle.length === 0
-        ? lifecycleFiltered
-        : lifecycleFiltered.filter(
+        ? allConvs
+        : allConvs.filter(
             (c) =>
-              formatTitle(c).toLowerCase().includes(needle) ||
+              resolveTitle(c).toLowerCase().includes(needle) ||
               c.id.toLowerCase().includes(needle) ||
               c.workspace.toLowerCase().includes(needle) ||
               formatSessionContextLabel(c, metaCtx).toLowerCase().includes(needle)
@@ -679,50 +502,14 @@ export const Sidebar = Html.component({
       return isActive && activeRunning !== null ? activeRunning : convRunning
     }
 
-    const runningConvs =
-      model.lifecycleFilter === "active" ? filtered.filter(isConvActivelyRunning) : []
-    const runningConvIds = new Set(runningConvs.map((c) => c.id))
-    const recent = filtered.filter((c) => !c.pinned && !runningConvIds.has(c.id))
-    const showSearch = model.searchOpen || model.search.length > 0
-
-    const introspect = h.props.introspect ?? null
-    const activeExternalId = h.props.activeExternalSessionId ?? null
-    const rawIntrospectSessions = introspect?.sessions ?? []
-
-    const matchesIntrospect = (s: IntrospectSessionRecord): boolean =>
-      needle.length === 0 ||
-      s.title.toLowerCase().includes(needle) ||
-      s.harness.toLowerCase().includes(needle) ||
-      s.machineLabel.toLowerCase().includes(needle) ||
-      s.cwd.toLowerCase().includes(needle) ||
-      s.id.toLowerCase().includes(needle)
-
-    const tuiSessions = rawIntrospectSessions.filter(
-      (s) => s.kind === "tui" && matchesIntrospect(s)
-    )
-
-    const runningExternal = rawIntrospectSessions.filter(
-      (s) => s.kind === "tui" && s.status === "running" && matchesIntrospect(s)
-    )
-    const workingCount = runningConvs.length + runningExternal.length
-
-    const creditsMicros =
-      h.props.creditsMicros !== undefined && h.props.creditsMicros !== null
-        ? Math.max(0, h.props.creditsMicros)
-        : Math.max(0, h.props.usageSummary?.usdCreditsMicros ?? 0)
-    const externalThread = (s: IntrospectSessionRecord): SidebarThread<SidebarMessage> => ({
-      key: `tui-${s.id}`,
-      title: s.title || s.id,
-      state: s.status === "running" ? "working" : "idle",
-      current: activeExternalId === s.id,
-      testId: `sidebar-tui-${s.id}`,
-      onSelect: SidebarMessage.ClickedSelectExternal({ session: s })
-    })
+    const showSearch =
+      h.props.searchOpen === true || model.searchOpen || model.search.length > 0
 
     const conversationThread = (conv: ConversationSummary): SidebarThread<SidebarMessage> => {
-      const isActive = conv.id === activeId && activeExternalId === null
-      const title = formatTitle(conv)
+      const isActive = conv.id === activeId
+      const title = resolveTitle(conv)
       const unread = !isActive && isThreadUnread(conv)
+      const isRenaming = model.renamingId === conv.id
       return {
         key: conv.id,
         title,
@@ -743,91 +530,117 @@ export const Sidebar = Html.component({
               icon: "pin",
               testId: `sidebar-pin-${conv.id}`
             },
-            { value: "archive", label: "Archive", icon: "archive", testId: `sidebar-archive-${conv.id}` }
+            {
+              value: "rename",
+              label: "Rename",
+              icon: "pencil",
+              testId: `sidebar-rename-${conv.id}`
+            },
+            {
+              value: "archive",
+              label: "Archive",
+              icon: "archive",
+              testId: `sidebar-archive-${conv.id}`
+            }
           ],
           onPick: (value) =>
             value === "pin"
               ? SidebarMessage.ClickedPin({ id: conv.id, title, pinned: conv.pinned })
-              : value === "archive"
-                ? SidebarMessage.ClickedArchive({ id: conv.id, title })
-                : undefined
-        })
+              : value === "rename"
+                ? SidebarMessage.StartedRename({ id: conv.id, title })
+                : value === "archive"
+                  ? SidebarMessage.ClickedArchive({ id: conv.id, title })
+                  : undefined
+        }),
+        ...(isRenaming
+          ? {
+              below: h.div.class("oa-sidebar-rename-form").children(
+                Input(h, {
+                  value: model.renameDraft,
+                  placeholder: "Chat title",
+                  size: "xs",
+                  variant: "outline",
+                  ariaLabel: `Rename ${title}`,
+                  testId: `sidebar-rename-input-${conv.id}`,
+                  onInput: (value) => SidebarMessage.UpdatedRenameDraft({ value })
+                }),
+                Button(h, {
+                  size: "xs",
+                  variant: "soft",
+                  color: "primary",
+                  attrs: { "data-testid": `sidebar-rename-save-${conv.id}` },
+                  onClick: SidebarMessage.SubmittedRename(),
+                  children: ["Save"]
+                }),
+                Button(h, {
+                  size: "xs",
+                  variant: "ghost",
+                  color: "secondary",
+                  attrs: { "data-testid": `sidebar-rename-cancel-${conv.id}` },
+                  onClick: SidebarMessage.CancelledRename(),
+                  children: ["Cancel"]
+                })
+              )
+            }
+          : {})
       }
     }
 
-    const filteredArchived =
-      needle.length === 0
-        ? mergedArchivedItems
-        : mergedArchivedItems.filter(
-            (c) =>
-              formatTitle(c).toLowerCase().includes(needle) ||
-              c.id.toLowerCase().includes(needle) ||
-              c.workspace.toLowerCase().includes(needle)
-          )
+    const pinnedConvs = filtered.filter((c) => c.pinned)
+    const unpinnedConvs = filtered.filter((c) => !c.pinned)
 
+    const activeProjectIdSet = new Set(projects.map((p) => p.id))
+    const expandedSet = new Set(model.expandedProjectIds)
+    const folders: Array<SidebarProjectFolder<SidebarMessage>> = []
+    for (const proj of projects) {
+      const projConvs = unpinnedConvs.filter((c) => c.projectId === proj.id)
+      const nameMatches = needle.length > 0 && proj.name.toLowerCase().includes(needle)
+      if (needle.length > 0 && !nameMatches && projConvs.length === 0) {
+        continue
+      }
+      const hasActiveConv = projConvs.some((c) => c.id === activeId)
+      const defaultExpanded = projConvs.length > 0
+      const toggled = expandedSet.has(proj.id)
+      const expanded =
+        needle.length > 0 ||
+        hasActiveConv ||
+        (toggled ? !defaultExpanded : defaultExpanded)
+      folders.push({
+        id: proj.id,
+        name: proj.name,
+        expanded,
+        active: activeProjectId === proj.id || hasActiveConv,
+        threads: projConvs.map(conversationThread),
+        onToggle: SidebarMessage.ToggledProjectFolder({ projectId: proj.id }),
+        onNewChat: SidebarMessage.ClickedNewInProject({ projectId: proj.id }),
+        testId: `sidebar-folder-${proj.id}`,
+        newChatTestId: `sidebar-folder-new-${proj.id}`
+      })
+    }
+
+    const ungroupedConvs = unpinnedConvs.filter(
+      (c) => !(c.projectId && activeProjectIdSet.has(c.projectId))
+    )
+    const runningConvs = ungroupedConvs.filter(isConvActivelyRunning)
+    const runningConvIds = new Set(runningConvs.map((c) => c.id))
+    const recent = ungroupedConvs.filter((c) => !runningConvIds.has(c.id))
     const recentPart = partitionRecentChats(recent, {
       nowMs,
       olderRevealed: model.olderRevealed,
       activeId,
-      bypassCutoff: needle.length > 0 || model.lifecycleFilter !== "active"
+      bypassCutoff: needle.length > 0
     })
-    // Pinned threads first, then the rest by recency. A working thread keeps its place.
-    const orderedConvs = [
-      ...filtered.filter((c) => c.pinned),
-      ...filtered.filter((c) => !c.pinned && runningConvIds.has(c.id)),
-      ...recentPart.visible
-    ]
-    const externalSessions =
-      model.lifecycleFilter !== "active" ? [] : extendedUi ? tuiSessions : runningExternal
+    const recentThreads = [...runningConvs, ...recentPart.visible].map(conversationThread)
 
-    const threads: ReadonlyArray<SidebarThread<SidebarMessage>> =
-      model.lifecycleFilter === "archived"
-        ? filteredArchived.map((item) => {
-            const title = formatTitle(item)
-            return {
-              key: `archived-${item.id}`,
-              title,
-              quiet: true,
-              current: item.id === activeId,
-              testId: `sidebar-archived-${item.id}`,
-              onSelect: SidebarMessage.ClickedSelect({ id: item.id, archived: true }),
-              menu: MoreMenu(h, {
-                key: `sidebar-row-menu-${item.id}`,
-                label: `Actions for ${title}`,
-                align: "end",
-                testId: `sidebar-row-menu-${item.id}`,
-                items: [
-                  {
-                    value: "restore",
-                    label: "Restore",
-                    icon: "rotate-ccw",
-                    testId: `sidebar-restore-${item.id}`
-                  }
-                ],
-                onPick: () => SidebarMessage.ClickedRestore({ id: item.id, title })
-              })
-            }
-          })
-        : [...orderedConvs.map(conversationThread), ...externalSessions.map(externalThread)]
+    const creditsMicros =
+      h.props.creditsMicros !== undefined && h.props.creditsMicros !== null
+        ? Math.max(0, h.props.creditsMicros)
+        : Math.max(0, h.props.usageSummary?.usdCreditsMicros ?? 0)
+    const formattedCredits =
+      h.props.signedIn === true && (h.props.creditsLoaded === true || h.props.usageSummary != null)
+        ? formatUsdCredits(creditsMicros)
+        : (h.props.creditsBadge ?? null)
 
-    const lifecycleItem = (
-      value: SidebarShelfFilter,
-      label: string,
-      icon: "inbox" | "archive",
-      count: number,
-      separatorBefore = false
-    ) => ({
-      value: `filter:${value}`,
-      label,
-      icon,
-      ...(count > 0 ? { detail: String(count) } : {}),
-      ...(model.lifecycleFilter === value ? { checked: true } : {}),
-      ...(separatorBefore ? { separatorBefore: true } : {}),
-      testId: `sidebar-filter-${value}`
-    })
-
-    const showProjectsNav = teamsProjectsUi && h.props.showProjects !== false
-    const showDocsNav = teamsProjectsUi && teamResolved && activeTeamId !== null
     const displayName = h.props.userLabel || h.props.userEmail || "Account"
     const authReady =
       h.props.authChecked === true &&
@@ -839,148 +652,32 @@ export const Sidebar = Html.component({
       landmark: true,
       onNew: SidebarMessage.ClickedNew(),
       newTestId: "sidebar-new-chat",
-      ...(authReady && h.props.signedIn === true && teamsProjectsUi
-        ? {
-            team: SidebarTeamSwitcher(h, {
-              key: "sidebar-team-menu",
-              teams: teams.filter((t) => t.status !== "archived").map((t) => ({ id: t.id, label: t.name })),
-              activeTeamId,
-              loading: !teamResolved,
-              onPickTeam: (teamId) => SidebarMessage.PickedTeamContext({ value: teamId ?? PERSONAL_VALUE }),
-              onAction: (action) => SidebarMessage.PickedAccountMenuAction({ action }),
-              testId: "sidebar-team-menu"
-            })
-          }
-        : {}),
-      menu: MoreMenu(h, {
-        key: "sidebar-menu",
-        label: "Sidebar actions",
-        size: "md",
-        align: "end",
-        testId: "sidebar-menu",
-        items: [
-          { value: "home", label: "Home", icon: "openagents", testId: "rail-home-btn" },
-          { value: "search", label: "Search", icon: "search", detail: "⌘K", testId: "sidebar-palette-btn" },
-          {
-            value: "filter",
-            label: "Filter",
-            icon: "filter",
-            ...(showSearch ? { checked: true } : {}),
-            testId: "sidebar-filter-toggle"
-          },
-          ...((h.props.canPickLocalFolder ?? h.props.isDesktop)
-            ? [
-                {
-                  value: "folder",
-                  label: "Choose folder",
-                  icon: "folder" as const,
-                  ...(h.props.localFolderLabel ? { detail: h.props.localFolderLabel } : {}),
-                  testId: "sidebar-pick-folder-btn"
-                }
-              ]
-            : []),
-          ...(extendedUi || workingCount > 0
-            ? [{ value: "refresh", label: "Refresh", icon: "refresh" as const, testId: "sidebar-working-refresh-btn" }]
-            : []),
-          ...(extendedUi
-            ? [
-                lifecycleItem("active", "Active", "inbox", activeCount, true),
-                lifecycleItem("archived", "Archive", "archive", archivedCount)
-              ]
-            : [])
-        ],
-        onPick: (value) =>
-          value === "home"
-            ? SidebarMessage.ClickedHome()
-            : value === "search"
-            ? SidebarMessage.ClickedOpenPalette()
-            : value === "filter"
-              ? SidebarMessage.ToggledSearch()
-              : value === "folder"
-                ? SidebarMessage.ClickedPickFolder()
-                : value === "refresh"
-                  ? SidebarMessage.ClickedRefreshIntrospect()
-                  : value.startsWith("filter:")
-                    ? SidebarMessage.SelectedLifecycleFilter({ filter: value.slice("filter:".length) })
-                    : undefined
-      }),
-      nav: [
-        ...(showProjectsNav
-          ? [
-              {
-                key: "projects",
-                label: "Projects",
-                icon: "layers" as const,
-                current:
-                  h.props.activeRouteTag === "Projects" ||
-                  h.props.activeRouteTag === "ProjectWorkspace",
-                testId: "sidebar-projects-btn",
-                onSelect: SidebarMessage.ClickedOpenProjects(),
-                // Picking a project scopes the thread list and new chats to it.
-                ...(projects.length > 0
-                  ? {
-                      menu: MoreMenu(h, {
-                        key: "sidebar-projects-menu",
-                        label: "Pick project",
-                        align: "end",
-                        testId: "sidebar-projects-menu",
-                        items: projects.map((proj) => ({
-                          value: proj.id,
-                          label: proj.name,
-                          ...(activeProjectId === proj.id ? { checked: true } : {}),
-                          testId: `sidebar-project-${proj.id}`
-                        })),
-                        onPick: (projectId) => SidebarMessage.ClickedSelectProject({ projectId })
-                      })
-                    }
-                  : {})
-              },
-              {
-                key: "inbox",
-                label: "Inbox",
-                icon: "inbox" as const,
-                current: h.props.activeRouteTag === "Inbox",
-                testId: "sidebar-inbox-btn",
-                onSelect: SidebarMessage.ClickedOpenInbox()
-              }
-            ]
-          : []),
-        ...(showDocsNav
-          ? [
-              {
-                key: "docs",
-                label: "Docs",
-                icon: "file-text" as const,
-                current:
-                  h.props.activeRouteTag === "TeamDocs" ||
-                  h.props.activeRouteTag === "TeamDoc",
-                testId: "sidebar-docs-btn",
-                onSelect: SidebarMessage.ClickedOpenDocs()
-              }
-            ]
-          : [])
-      ],
+      searchToggle: {
+        open: showSearch,
+        onToggle: SidebarMessage.ToggledSearch(),
+        label: "Search chats",
+        testId: "sidebar-search-toggle"
+      },
       top: showSearch
         ? Input(h, {
             value: model.search,
-            placeholder: "Filter",
+            placeholder: "Search chats",
             size: "xs",
             variant: "outline",
             clearable: true,
-            startAdornment: Icon(h, { name: "filter", size: 14 }),
-            ariaLabel: "Filter threads",
+            startAdornment: Icon(h, { name: "search", size: 14 }),
+            ariaLabel: "Search chats",
             testId: "sidebar-search",
             onInput: (value) => SidebarMessage.UpdatedSearch({ value }),
             onClear: SidebarMessage.UpdatedSearch({ value: "" })
           })
         : undefined,
-      threads,
-      loading:
-        model.lifecycleFilter === "archived"
-          ? isArchivedLoading
-          : isLoadingSessions,
+      pinnedThreads: pinnedConvs.map(conversationThread),
+      folders,
+      threads: recentThreads,
+      loading: isLoadingSessions,
       emptyLabel: needle.length > 0 ? "No matches" : "No threads",
-      ...(model.lifecycleFilter !== "archived" && recentPart.remainingOlder > 0
+      ...(recentPart.remainingOlder > 0
         ? { more: { onSelect: SidebarMessage.ClickedLoadMoreOlder(), testId: "sidebar-load-more-btn" } }
         : {}),
       notice:
@@ -1006,10 +703,16 @@ export const Sidebar = Html.component({
                 userLabel: displayName,
                 userEmail: h.props.userEmail ?? null,
                 initials: getAccountInitials(displayName),
+                creditsBadge: formattedCredits,
+                creditsTestId: "sidebar-credits-amount",
                 appVersion: h.props.appVersion ?? null,
-                showTeams: teamsProjectsUi,
-                ...(h.props.envCount !== undefined ? { envCount: h.props.envCount } : {}),
-                activeWorkspaceId: activeTeamId,
+                updateAvailable: h.props.webUpdate?.status === "available",
+                ...(teams.length > 0
+                  ? {
+                      workspaces: teams.map((t) => ({ id: t.id, label: t.name })),
+                      activeWorkspaceId: activeTeamId
+                    }
+                  : {}),
                 testId: "sidebar-account-menu-trigger"
               },
               onEmit: {
@@ -1020,26 +723,11 @@ export const Sidebar = Html.component({
             })
           : h.props.isDesktop
             ? SidebarProfileRow(h, {
-                label: "Log in",
+                label: "Sign in",
                 onSelect: SidebarMessage.ClickedDesktopSignIn(),
                 testId: "sidebar-signin-btn"
               })
-            : SidebarProfileRow(h, { label: "Log in", href: "/login", testId: "sidebar-signin-btn" }),
-      settings: {
-        onSelect: SidebarMessage.PickedAccountMenuAction({ action: "settings" }),
-        current: h.props.activeRouteTag === "Settings",
-        testId: "sidebar-settings"
-      },
-      ...(h.props.signedIn === true && (h.props.creditsLoaded === true || h.props.usageSummary != null)
-        ? {
-            credits: {
-              amount: formatUsdCredits(creditsMicros),
-              onSelect: SidebarMessage.ClickedOpenUsage(),
-              testId: "sidebar-credits",
-              amountTestId: "sidebar-credits-amount"
-            }
-          }
-        : {})
+            : SidebarProfileRow(h, { label: "Sign in", href: "/login", testId: "sidebar-signin-btn" })
     })
   }
 })

@@ -43,6 +43,7 @@ import {
 } from "./app/helpers.ts"
 import { AppMsg } from "./app/msg.ts"
 import {
+  dispatchAppFocusSidebarSearch,
   dispatchAppLiveAccountProfile,
   dispatchAppLiveCachedRepos,
   dispatchAppLiveConversations,
@@ -163,6 +164,7 @@ export {
   AppTurnStats,
   AppWorkerEvent,
   CheckAppUpdate,
+  dispatchAppFocusSidebarSearch,
   dispatchAppLiveAccountProfile,
   dispatchAppLiveCachedRepos,
   dispatchAppLiveConversations,
@@ -251,7 +253,11 @@ export const OpenAgentsApp = Html.component({
       loadingConversationId: "",
       conversationLoadGen: 0,
       sidebarOpen: defaultSidebarOpen(),
-      navTreeOpen: false,
+      sidebarSearchOpen: false,
+      sidebarSearchQuery: "",
+      expandedProjectIds: [],
+      renamingConversationId: null,
+      renameConversationDraft: "",
       focusMode: false,
       preFocusSidebarOpen: true,
       threadView: "thread" as const,

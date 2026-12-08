@@ -6,7 +6,7 @@ import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { type MenuActionItem, MoreMenu } from "@openagentsinc/ui/primitives"
-import { ConnectorTree, type ConnectorTreeNode, NavTree, ShellHeader } from "@openagentsinc/ui/workbench"
+import { ShellHeader } from "@openagentsinc/ui/workbench"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
 import type { SettingsSection } from "../pages/SettingsPage.ts"
 import { copyTextToClipboard } from "../services/WebIdeBridge.ts"
@@ -603,14 +603,7 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
   RequestedMcpAppOpenLink: ($, { url }) =>
     $.run(OpenExternalLinkCommand.make({ url })),
   RequestedCopyChat: ($, { text }) => $.run(CopyChatTextCmd.make({ text })),
-  RequestedOpenPath: ($, { url }) => $.run(AssignLocationCmd.make({ url })),
-  ToggledNavTree: ($) => $.evolve({ navTreeOpen: !$.model.navTreeOpen }),
-  ClosedNavTree: ($) => ($.model.navTreeOpen ? $.evolve({ navTreeOpen: false }) : $.model),
-  PickedNavTree: ($, { id }) => {
-    if (id === "threads:more") return $.evolve({ navTreeOpen: false, sidebarOpen: true })
-    if (workspaceNavTreeTarget(id) === null) return $.evolve({ navTreeOpen: false })
-    return $.evolve({ navTreeOpen: false }).run(ForwardNavTargetCmd.make({ id }))
-  }
+  RequestedOpenPath: ($, { url }) => $.run(AssignLocationCmd.make({ url }))
 })
 
 const CopyChatTextCmd = Command.make(
@@ -635,13 +628,6 @@ const AssignLocationCmd = Command.make(
       if (typeof window !== "undefined" && url.startsWith("/")) window.location.assign(url)
       return Component.noop
     })
-)
-
-/** Sends the message a navigation tree destination stands for. */
-const ForwardNavTargetCmd = Command.make(
-  "openagents/ForwardWorkspaceNavTarget",
-  { args: { id: Schema.String } },
-  ({ id }) => Effect.sync((): AppMessage => workspaceNavTreeTarget(id) ?? AppMessage.ClosedNavTree())
 )
 
 
@@ -813,7 +799,7 @@ const workspaceHeaderMenuTarget = (
 ): AppMessage | undefined => {
   switch (value) {
     case "new":
-      return AppMessage.ExecutedPaletteAction({ action: "new-chat" })
+      return AppMessage.StartedNewConversation({})
     case "teams":
       return AppMessage.OpenedTeams()
     case "project":
@@ -871,7 +857,6 @@ export const renderWorkspaceHeader = (
   ctx: WorkspaceHeaderViewContext
 ) => {
   const focus = model.activityLogMode === "zen"
-  const useMark = focus || model.isMobile
   const title = workspaceHeaderTitle(ctx)
   // An empty chat with no project has nothing to name, so the header shows no words.
   // Team Docs pages name themselves ("Docs" or the open doc title) and must not be
@@ -886,21 +871,12 @@ export const renderWorkspaceHeader = (
       "data-quiet": ctx.onChatScreen && ctx.isEmptyChat ? "true" : undefined,
       "aria-busy": ctx.teamsProjectsUi && !ctx.teamContextReady ? "true" : undefined
     },
-    ...(useMark
-      ? {
-          leading: "mark" as const,
-          onLeading: AppMessage.ToggledNavTree(),
-          leadingLabel: "Open navigation",
-          leadingTestId: "workspace-nav-mark"
-        }
-      : {
-          leading: "none" as const,
-          sidebarToggle: {
-            open: model.sidebarOpen,
-            onToggle: AppMessage.ToggledSidebar(),
-            testId: "toggle-sidebar-btn"
-          }
-        }),
+    leading: "none" as const,
+    sidebarToggle: {
+      open: model.sidebarOpen,
+      onToggle: AppMessage.ToggledSidebar(),
+      testId: "toggle-sidebar-btn"
+    },
     title,
     titleHidden,
     titleTestId: "workspace-header-title",
@@ -964,133 +940,6 @@ export const renderWorkspaceHeader = (
       testId: "workspace-header-menu",
       items: buildWorkspaceHeaderMenu(model, ctx),
       onPick: (value) => workspaceHeaderMenuTarget(model, ctx, value)
-    })
-  })
-}
-
-/** The destination list of the web shell: Threads, Projects, Agents, Settings. */
-export const buildWorkspaceNavTree = (
-  model: AppModel,
-  ctx: WorkspaceHeaderViewContext
-): ReadonlyArray<ConnectorTreeNode> => {
-  const signedIn = ctx.authStatus?.signedIn === true
-  return [
-    // The thread list is the sidebar: picking Threads opens it.
-    { id: "threads:more", label: "Threads", icon: "message-square" },
-    ...(ctx.teamsProjectsUi
-      ? [
-          {
-            id: "projects",
-            label: "Projects",
-            icon: "layers" as const,
-            children: [
-              ...ctx.projects.slice(0, 5).map((project) => ({
-                id: `project:${project.id}`,
-                label: project.name,
-                named: true
-              })),
-              { id: "projects:all", label: "All" }
-            ]
-          }
-        ]
-      : []),
-    {
-      id: "agents",
-      label: "Agents",
-      icon: "bot",
-      children: [
-        ...(ctx.teamsProjectsUi ? [{ id: "agents:teams", label: "Teams" }] : []),
-        ...(ctx.teamsProjectsUi && ctx.activeTeamId !== null
-          ? [{ id: `docs:${ctx.activeTeamId}`, label: "Docs" }]
-          : []),
-        { id: "agents:environments", label: "Environments" }
-      ]
-    },
-    {
-      id: "settings",
-      label: "Settings",
-      icon: "sliders",
-      children: [
-        { id: "settings:general", label: "General" },
-        { id: "settings:credits", label: "Credits" },
-        ...(signedIn ? [{ id: "settings:logout", label: "Log out" }] : [])
-      ]
-    },
-    ...(model.activityLogMode === "zen"
-      ? [{ id: "settings:focus", label: "Exit focus", icon: "minimize-2" as const }]
-      : [])
-  ]
-}
-
-const workspaceNavTreeCurrentId = (ctx: WorkspaceHeaderViewContext): string | undefined =>
-  ctx.onProjectsScreen
-    ? "projects:all"
-    : ctx.onProjectWorkspaceScreen && ctx.workspaceProject !== null
-      ? `project:${ctx.workspaceProject.id}`
-      : ctx.onTeamsScreen
-        ? "agents:teams"
-        : ctx.teamDocs !== null
-        ? `docs:${ctx.teamDocs.teamId}`
-        : ctx.onEnvironmentsScreen
-          ? "agents:environments"
-          : ctx.onSettingsScreen
-            ? ctx.settingsSection === "usage"
-              ? "settings:credits"
-              : "settings:general"
-            : ctx.onChatScreen
-              ? "threads:more"
-              : undefined
-
-/** What picking a destination does. `null` for an id that only changes the shell. */
-export const workspaceNavTreeTarget = (id: string): AppMessage | null => {
-  if (id.startsWith("project:")) {
-    return AppMessage.OpenedProjectWorkspace({ projectId: id.slice("project:".length) })
-  }
-  if (id.startsWith("docs:")) {
-    return AppMessage.OpenedTeamDocs({ teamId: id.slice("docs:".length), docId: null })
-  }
-  switch (id) {
-    case "threads:new":
-      return AppMessage.ExecutedPaletteAction({ action: "new-chat" })
-    case "projects:all":
-      return AppMessage.OpenedProjects()
-    case "agents:teams":
-      return AppMessage.OpenedTeams()
-    case "agents:environments":
-      return AppMessage.OpenedEnvironments()
-    case "settings:general":
-      return AppMessage.OpenedSettings({ section: "general" })
-    case "settings:credits":
-      return AppMessage.OpenedSettings({ section: "usage" })
-    case "settings:logout":
-      return AppMessage.RequestedSignOut()
-    case "settings:focus":
-      return AppMessage.ToggledZenMode()
-    default:
-      return null
-  }
-}
-
-export const renderWorkspaceNavTree = (
-  h: AppViewH,
-  model: AppModel,
-  ctx: WorkspaceHeaderViewContext
-) => {
-  const currentId = workspaceNavTreeCurrentId(ctx)
-  return NavTree(h, {
-    key: "workspace-nav-tree",
-    open: model.navTreeOpen,
-    onClose: AppMessage.ClosedNavTree(),
-    testId: "workspace-nav-tree",
-    tree: ConnectorTree(h, {
-      key: `workspace-nav-tree-list-${currentId ?? "none"}`,
-      props: {
-        label: "Navigation",
-        nodes: buildWorkspaceNavTree(model, ctx) as ReadonlyArray<never>,
-        testId: "workspace-nav",
-        ...(currentId !== undefined ? { currentId } : {})
-      },
-      onEmit: { Selected: ({ id }) => AppMessage.PickedNavTree({ id }) }
     })
   })
 }

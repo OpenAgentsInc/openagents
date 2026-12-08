@@ -128,6 +128,8 @@ export interface ConvexConversationSummary {
   readonly updatedMs?: number | undefined
   readonly createdMs?: number | undefined
   readonly archived?: boolean | undefined
+  readonly pinned?: boolean | undefined
+  readonly projectId?: string | undefined
   readonly isSideChat?: boolean | undefined
   readonly deleting?: boolean | undefined
   readonly activeTurnId?: string | undefined
@@ -157,6 +159,8 @@ export interface AppConversationSummary {
   readonly workspace: string
   readonly sourceDevice: string
   readonly updatedMs: number
+  readonly pinned?: boolean | undefined
+  readonly projectId?: string | undefined
 }
 
 export interface AppConversationSnapshot {
@@ -475,7 +479,11 @@ export const normalizeConvexConversations = (
       title: typeof item.title === "string" ? item.title.trim() : "",
       workspace: typeof item.workspace === "string" ? item.workspace.trim() : "",
       sourceDevice: typeof item.sourceDevice === "string" ? item.sourceDevice.trim() : "",
-      updatedMs
+      updatedMs,
+      ...(item.pinned === true ? { pinned: true } : {}),
+      ...(typeof item.projectId === "string" && item.projectId.trim().length > 0
+        ? { projectId: item.projectId.trim() }
+        : {})
     }
     const existing = byId.get(id)
     if (!existing || next.updatedMs >= existing.updatedMs) {

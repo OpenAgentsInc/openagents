@@ -123,6 +123,43 @@ describe("Sidebar (#14431, COMPONENT-LIBRARY §4.19)", () => {
     expect(cssRule(css, '.oa-sidebar [data-slot="sidebar-fade-bottom"]')).toContain("height: var(--oa-fade)")
     expect(css).not.toMatch(/box-shadow|text-shadow|drop-shadow|backdrop-filter/)
   })
+
+  it("supports slim 1-row account footer, search toggle, pinned chats, and collapsible project folders (#14572)", async () => {
+    const html = await renderView((h) =>
+      Sidebar(h, {
+        label: "Threads",
+        testId: "slim-sb",
+        onNew: noop,
+        newTestId: "slim-new",
+        searchToggle: { open: false, onToggle: noop, testId: "slim-search-toggle" },
+        pinnedThreads: [{ key: "p1", title: "Pinned chat", onSelect: noop, testId: "t-p1" }],
+        folders: [
+          {
+            id: "proj-1",
+            name: "Splicebots",
+            expanded: true,
+            threads: [{ key: "f1", title: "Worlds spec", onSelect: noop, testId: "t-f1" }],
+            onToggle: noop,
+            onNewChat: noop,
+            testId: "folder-proj-1",
+            newChatTestId: "folder-new-proj-1"
+          }
+        ],
+        threads: [{ key: "r1", title: "General Chat", onSelect: noop, testId: "t-r1" }],
+        profile: SidebarProfileRow(h, { label: "Chris", onSelect: noop, testId: "slim-account" })
+      })
+    )
+    expect(html).toContain('data-testid="slim-search-toggle"')
+    expect(html).toContain('data-testid="folder-proj-1"')
+    expect(html).toContain('data-testid="folder-new-proj-1"')
+    expect(html).toContain('aria-label="Splicebots folder"')
+    expect(html).toContain('aria-label="New chat in Splicebots"')
+    expect(html).toContain("Pinned chat")
+    expect(html).toContain("Worlds spec")
+    expect(html).toContain("General Chat")
+    expect(html).not.toContain(">Settings<")
+    expect(html).not.toContain(">Credits<")
+  })
 })
 
 describe("ShellHeader (#14431, DESIGN-SYSTEM §5.3)", () => {

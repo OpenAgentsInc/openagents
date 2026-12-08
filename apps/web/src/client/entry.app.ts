@@ -4,6 +4,7 @@ import {
   ApplyAppUpdate,
   OpenAgentsApp,
   CheckAppUpdate,
+  dispatchAppFocusSidebarSearch,
   dispatchAppNewChat,
   dispatchAppToggleSidebar,
   enableAppLiveConvexSync,
@@ -65,6 +66,11 @@ const installKeyboardShortcuts = () => {
         if (lower === "b") {
           event.preventDefault()
           dispatchAppToggleSidebar()
+          return
+        }
+        if (lower === "k") {
+          event.preventDefault()
+          dispatchAppFocusSidebarSearch()
           return
         }
         if (lower === "n") {

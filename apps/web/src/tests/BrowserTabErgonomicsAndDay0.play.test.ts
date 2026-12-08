@@ -445,61 +445,12 @@ describe("ADE-8 Browser-Grade Tab Ergonomics (HtmlPlay)", () => {
         yield* TestClock.adjust("40 millis")
         yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
 
-        // Ctrl+Tab opens MruThreadSwitcher in Electron Desktop (never hijacks browser tabs)
+        // Duplicate MruThreadSwitcher overlay removed in #14572; Ctrl+Tab does not mount an overlay
         const prevDesktop = (window as unknown as { openagentsDesktop?: unknown }).openagentsDesktop
         ;(window as unknown as { openagentsDesktop?: unknown }).openagentsDesktop = {}
         try {
           yield* play.press("Tab", { ctrl: true })
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("mru-thread-switcher")).toExist()
-        yield* play
-          .expect(Locator.testId("mru-thread-item-thread_gamma"))
-          .toHaveAttribute("data-mru-index", "0")
-        yield* play
-          .expect(Locator.testId("mru-thread-item-thread_beta"))
-          .toHaveAttribute("data-mru-index", "1")
-        yield* play
-          .expect(Locator.testId("mru-thread-item-thread_beta"))
-          .toHaveAttribute("data-highlighted", "true")
-        yield* play
-          .expect(Locator.testId("mru-thread-item-thread_alpha"))
-          .toHaveAttribute("data-mru-index", "2")
-
-        // Another Ctrl+Tab advances highlight to Alpha; Ctrl+Shift+Tab retreats to Beta
-        yield* play.press("Tab", { ctrl: true })
-        yield* TestClock.adjust("20 millis")
-        yield* play
-          .expect(Locator.testId("mru-thread-item-thread_alpha"))
-          .toHaveAttribute("data-highlighted", "true")
-
-        yield* play.press("Tab", { ctrl: true, shift: true })
-        yield* TestClock.adjust("20 millis")
-        yield* play
-          .expect(Locator.testId("mru-thread-item-thread_beta"))
-          .toHaveAttribute("data-highlighted", "true")
-
-        // Escape cancels cleanly without switching away from Gamma
-        yield* play.press("Escape")
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("mru-thread-switcher")).toBeAbsent()
-        yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
-
-        // Ctrl+Tab then Enter commits immediately to Beta
-        yield* play.press("Tab", { ctrl: true })
-        yield* TestClock.adjust("20 millis")
-        yield* play.press("Enter")
-        yield* TestClock.adjust("40 millis")
-        yield* play.expect(Locator.testId("mru-thread-switcher")).toBeAbsent()
-        yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Beta Engineering")
-
-        // Ctrl+Tab then releasing Ctrl commits back to Gamma (now index 1 in MRU)
-          yield* play.press("Tab", { ctrl: true })
           yield* TestClock.adjust("20 millis")
-          yield* play
-            .expect(Locator.testId("mru-thread-item-thread_gamma"))
-            .toHaveAttribute("data-highlighted", "true")
-          document.dispatchEvent(new KeyboardEvent("keyup", { key: "Control", bubbles: true }))
-          yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("mru-thread-switcher")).toBeAbsent()
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Gamma Research")
         } finally {

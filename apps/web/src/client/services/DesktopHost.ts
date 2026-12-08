@@ -12,6 +12,7 @@ import {
 } from "@openagentsinc/ui/tokens"
 import {
   dispatchAppAck,
+  dispatchAppFocusSidebarSearch,
   dispatchAppNewChat,
   dispatchAppOpenModelPicker,
   dispatchAppOpenSettings,
@@ -82,6 +83,7 @@ function applyNativeThemeAttributes(snapshot: DesktopNativeThemeSnapshot): void 
 function handleShortcutAction(action: string): void {
   if (action === "new-chat") dispatchAppNewChat()
   else if (action === "toggle-sidebar") dispatchAppToggleSidebar()
+  else if (action === "command-palette") dispatchAppFocusSidebarSearch()
   else if (action === "choose-model") dispatchAppOpenModelPicker()
   else if (action === "open-settings") dispatchAppOpenSettings()
 }

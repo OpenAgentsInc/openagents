@@ -159,7 +159,6 @@ const appHeaderMenuTarget = (model: AppModel, value: string): AppMsg | undefined
  * the title, and one `···`.
  */
 export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: boolean) => {
-  const useMark = model.focusMode || isNarrowViewport()
   const voiceLive = model.voice.status === "connected" || model.voice.status === "connecting"
   return ShellHeader(h, {
     className: "oa-app-header",
@@ -168,21 +167,12 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
       "data-slot": "app-header",
       "data-sidebar-open": model.sidebarOpen ? "true" : "false"
     },
-    ...(useMark
-      ? {
-          leading: "mark" as const,
-          onLeading: AppMsg.ToggledNavTree(),
-          leadingLabel: "Open navigation",
-          leadingTestId: "app-nav-mark"
-        }
-      : {
-          leading: "none" as const,
-          sidebarToggle: {
-            open: model.sidebarOpen,
-            onToggle: AppMsg.ToggledSidebar(),
-            testId: "app-sidebar-toggle"
-          }
-        }),
+    leading: "none" as const,
+    sidebarToggle: {
+      open: model.sidebarOpen,
+      onToggle: AppMsg.ToggledSidebar(),
+      testId: "app-sidebar-toggle"
+    },
     title: appHeaderTitle(model),
     titleTestId: "app-header-title",
     ...(voiceLive && model.activeView !== "voice"

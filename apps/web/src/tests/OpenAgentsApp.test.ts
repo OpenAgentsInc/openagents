@@ -1826,8 +1826,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             })
             yield* TestHost.settle
 
-            // Credits appear in the sidebar only, without any "3d left" expiry countdown.
-            yield* play.expect(Locator.testId("app-sidebar-credits")).toExist()
+            // Credits appear in the compact 1-row sidebar Account footer, without any "3d left" expiry countdown.
+            yield* play.expect(Locator.testId("app-account-menu-trigger")).toExist()
             yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$50.00")
             yield* play.expect(Locator.testId("app-composer-credits")).toBeAbsent()
             yield* play.expect(Locator.text("3d left")).toBeAbsent()
@@ -1966,10 +1966,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("desktop-ide-dock")).toBeAbsent()
             yield* play.expect(Locator.testId("desktop-ide-settings")).toBeAbsent()
 
-            // Open full-pane Settings via Account menu
+            // Open full-pane Settings via compact 4-item Account menu
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* play.click(Locator.testId("account-menu-item-privacy"))
             yield* TestHost.settle
 
             yield* play.expect(Locator.testId("app-settings-view")).toExist()
@@ -2366,60 +2366,20 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             signInTestAccount()
             yield* TestHost.settle
 
-            // 1. Auto-selected OpenAgents team and rendered Core Product in sidebar Projects group!
-            // The team switcher lives in the Profile menu. Projects are one row, not a list.
+            // 1. Auto-selected OpenAgents team and rendered Core Product as a collapsible sidebar project folder!
+            // Team switcher lives quietly inside the compact Account popover; no standalone Projects nav button.
             yield* play.expect(Locator.testId("account-menu-workspace-team_oa")).toExist()
-            yield* play.expect(Locator.testId("app-sidebar-projects-btn")).toExist()
-            yield* play.expect(Locator.testId("app-sidebar-project-proj_core")).toBeAbsent()
-
-            // 2. Sidebar Teams icon button is removed; open Teams view via account menu and verify team row renders.
+            yield* play.expect(Locator.testId("app-sidebar-projects-btn")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-sidebar-folder-proj_core")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-folder-new-proj_core")).toExist()
             yield* play.expect(Locator.testId("app-sidebar-teams-btn")).toBeAbsent()
-            yield* play.click(Locator.testId("app-account-menu-trigger"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-teams"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-teams-view")).toExist()
-            yield* play.expect(Locator.testId("app-team-map-node-team:team_oa")).toExist()
 
-            // 3. Open Projects view and create a new project ("Psionic").
-            yield* play.click(Locator.testId("app-sidebar-projects-btn"))
+            // 2. Clicking the project folder expands it and clicking + starts a new chat in that project.
+            yield* play.click(Locator.testId("app-sidebar-folder-proj_core"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-projects-view")).toExist()
-            yield* play.expect(Locator.testId("app-project-row-proj_core")).toExist()
-
-            yield* play.click(Locator.testId("app-projects-new-btn"))
+            yield* play.click(Locator.testId("app-sidebar-folder-new-proj_core"))
             yield* TestHost.settle
-            yield* play.type(Locator.testId("app-project-name-input"), "Psionic")
-            yield* play.type(Locator.testId("app-project-goal-input"), "Ship Inkling 2 Mini")
-            yield* play.type(Locator.testId("app-project-repo-input"), "OpenAgentsInc/pqc")
-            yield* play.click(Locator.testId("app-project-add-repo-btn"))
-            yield* play.click(Locator.testId("app-project-quick-repo-OpenAgentsInc/openagents"))
-            yield* play.click(Locator.testId("app-project-save-btn"))
-            yield* TestHost.settle
-
-            // 4. Creating a project opens its workspace. Its linked repos are in Settings.
-            yield* play.expect(Locator.testId("app-project-workspace-view")).toExist()
-            yield* play.expect(Locator.text("Psionic")).toExist()
-            yield* play.click(Locator.testId("app-project-tabs-settings"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.text("OpenAgentsInc/pqc")).toExist()
-            yield* play.expect(Locator.text("OpenAgentsInc/openagents")).toExist()
-
-            // 5. Switch to Threads and start a new project thread -> jumps directly into OpenAgentsApp chat!
-            yield* play.click(Locator.testId("app-project-tabs-threads"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-project-thread-conv_thread_1")).toExist()
-            yield* play.click(Locator.testId("app-project-thread-new"))
-            yield* TestHost.settle
-            yield* play.type(Locator.testId("app-project-thread-title"), "Wire GPU kernels")
-            yield* play.type(Locator.testId("app-project-thread-prompt"), "Add CUDA smoke check")
-            yield* play.click(Locator.testId("app-project-thread-spawn-btn"))
-            yield* TestHost.settle
-
-            assert.ok(switchedConversations.includes("conv_spawned_99"))
-            const createCall = apiCalls.find((c) => c.method === "POST" && c.path === "/api/projects")
-            assert.deepStrictEqual(createCall?.payload?.["repos"], [{ slug: "OpenAgentsInc/pqc" }, { slug: "OpenAgentsInc/openagents" }])
-            assert.ok(apiCalls.some((c) => c.method === "POST" && c.path === "/api/projects/proj_psionic/threads"))
+            yield* play.expect(Locator.testId("app-header-title")).toHaveText("New chat")
           }).pipe(Effect.provide(testLayer))
         } finally {
           try {
@@ -2915,7 +2875,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             // Open Settings via Account menu
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* play.click(Locator.testId("account-menu-item-privacy"))
             yield* TestHost.settle
 
             // Local models: the hardware row at rest; the server status sits under Advanced
@@ -3211,7 +3171,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* play.click(Locator.testId("account-menu-item-privacy"))
             yield* TestHost.settle
 
             yield* play.expect(Locator.testId("app-local-model-unsupported")).toExist()
@@ -3263,19 +3223,12 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               yield* TestHost.settle
               // Ensure sidebar is open on mobile narrow mode before clicking account menu
               if (play.root.all(Locator.testId("app-sidebar")).length === 0) {
-                // On phone the mark opens the tree, and Threads > More opens the drawer.
-                yield* play.click(Locator.testId("app-nav-mark"))
-                yield* TestHost.settle
-                if (play.root.all(Locator.testId("app-nav-row-threads:more")).length === 0) {
-                  yield* play.click(Locator.testId("app-nav-row-threads"))
-                  yield* TestHost.settle
-                }
-                yield* play.click(Locator.testId("app-nav-row-threads:more"))
+                yield* play.click(Locator.testId("app-sidebar-toggle"))
                 yield* TestHost.settle
               }
               yield* play.click(Locator.testId("app-account-menu-trigger"))
               yield* TestHost.settle
-              yield* play.click(Locator.testId("account-menu-item-settings"))
+              yield* play.click(Locator.testId("account-menu-item-privacy"))
               yield* TestHost.settle
 
               yield* play.expect(Locator.testId("app-settings-view")).toExist()
@@ -4670,7 +4623,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             // Open Settings -> configure Amazon Ergo 1.1T server URL
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* play.click(Locator.testId("account-menu-item-privacy"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-settings-ergo-server")).toExist()
             yield* play.click(Locator.testId("app-ergo-setup-btn"))
@@ -4878,7 +4831,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             // Open Settings via Account menu
             yield* play.click(Locator.testId("app-account-menu-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-settings"))
+            yield* play.click(Locator.testId("account-menu-item-privacy"))
             yield* TestHost.settle
 
             // Settings has no theme picker, so nothing can preview or select another theme
@@ -5013,8 +4966,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         yield* play.expect(Locator.text("$100 credits")).toBeAbsent()
         yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
 
-        // Credits open Settings, where the balance has no claim action.
-        yield* play.click(Locator.testId("app-sidebar-credits"))
+        // Account & Billing opens Settings, where the balance has no claim action.
+        yield* play.click(Locator.testId("app-account-menu-trigger"))
+        yield* TestHost.settle
+        yield* play.click(Locator.testId("account-menu-item-billing"))
         yield* TestHost.settle
         yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$0.00")
         yield* play.expect(Locator.testId("app-settings-claim-btn")).toBeAbsent()
@@ -5125,10 +5080,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         pendingInvitations: []
       })
       yield* TestHost.settle
-      yield* play.click(Locator.testId("app-sidebar-docs-btn"))
-      yield* TestHost.settle
-      yield* play.expect(Locator.testId("app-header-title")).toHaveText("Docs")
-      yield* play.expect(Locator.testId("team-docs-page")).toExist()
+      // Top-level Docs nav button removed from slim sidebar (#14572); team switcher lives in Account popover
+      yield* play.expect(Locator.testId("app-sidebar-docs-btn")).toBeAbsent()
+      yield* play.expect(Locator.testId("account-menu-workspace-team_docs")).toExist()
     }).pipe(Effect.provide(testLayer))
   })
 
@@ -5190,24 +5144,20 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         ])
         dispatchAppLiveCachedRepos("acct_live_all", ["OpenAgentsInc/openagents"])
         yield* TestHost.settle
-        // The sidebar holds one Projects row. Focus mode (⌘.) hides the sidebar and the
-        // header menu, and the mark opens the tree, which lists the live project.
-        yield* play.expect(Locator.testId("app-sidebar-projects-btn")).toExist()
+        // Live project appears as a collapsible folder in the slim sidebar; NavTree removed in #14572.
+        yield* play.expect(Locator.testId("app-sidebar-projects-btn")).toBeAbsent()
+        yield* play.expect(Locator.testId("app-sidebar-folder-proj_live_1")).toExist()
         window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", metaKey: true }))
         yield* TestHost.settle
         yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
         yield* play.expect(Locator.testId("app-header-menu")).toBeAbsent()
-        yield* play.click(Locator.testId("app-nav-mark"))
-        yield* TestHost.settle
-        yield* play.click(Locator.testId("app-nav-row-projects"))
-        yield* TestHost.settle
-        yield* play.expect(Locator.testId("app-nav-row-project:proj_live_1")).toHaveText("Live Sync Project")
-        yield* play.click(Locator.testId("app-nav-tree-dismiss"))
-        yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-nav-mark")).toBeAbsent()
         yield* play.expect(Locator.testId("app-nav-tree")).toBeAbsent()
-        window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", metaKey: true }))
+        // Cmd+K opens sidebar and focuses inline search input directly
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))
         yield* TestHost.settle
         yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
+        yield* play.expect(Locator.testId("app-sidebar-search")).toExist()
         yield* play.expect(Locator.testId("app-header-menu")).toExist()
 
         // Live GitHub status update flips connected state

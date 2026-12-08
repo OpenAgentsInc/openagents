@@ -284,20 +284,20 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
 
-        // 1. Sidebar renders pinned/recent threads, top-right palette trigger, no footer palette link, and Recent filter toggle
+        // 1. Sidebar renders pinned/recent threads, quiet search toggle, no palette or cluttered sidebar menu
         yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
         yield* play.expect(Locator.text("Main Thread")).toExist()
         yield* play.expect(Locator.text("Refactor Sandboxes")).toExist()
         yield* play.expect(Locator.testId("sidebar-new-chat")).toExist()
-        yield* play.expect(Locator.testId("sidebar-palette-btn")).toExist()
+        yield* play.expect(Locator.testId("sidebar-search-toggle")).toExist()
+        yield* play.expect(Locator.testId("sidebar-menu")).toBeAbsent()
+        yield* play.expect(Locator.testId("sidebar-palette-btn")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-refresh")).toBeAbsent()
-        yield* play.expect(Locator.testId("sidebar-filter-toggle")).toExist()
         yield* play.expect(Locator.text("Command Palette")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-search")).toBeAbsent()
 
-        // 1b. Clicking Recent filter icon toggles the session filter input and preserves toggle on zero matches
-        yield* play.click(Locator.testId("sidebar-menu"))
-        yield* play.click(Locator.testId("sidebar-filter-toggle"))
+        // 1b. Clicking search toggle opens inline filter input and preserves toggle on zero matches
+        yield* play.click(Locator.testId("sidebar-search-toggle"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("sidebar-search")).toExist()
         yield* play.type(Locator.testId("sidebar-search"), "Refactor")
@@ -307,19 +307,16 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         yield* play.type(Locator.testId("sidebar-search"), "nonexistent-thread")
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("workspace-sidebar-empty")).toExist()
-        yield* play.expect(Locator.testId("sidebar-filter-toggle")).toExist()
-        yield* play.click(Locator.testId("sidebar-menu"))
-        yield* play.click(Locator.testId("sidebar-filter-toggle"))
+        yield* play.expect(Locator.testId("sidebar-search-toggle")).toExist()
+        yield* play.click(Locator.testId("sidebar-search-toggle"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("sidebar-search")).toBeAbsent()
         yield* play.expect(Locator.text("Main Thread")).toExist()
 
-        // 2. Open Command Palette and execute mode-plan
+        // 2. Cmd+K opens left sidebar search directly (no Command Palette overlay)
         yield* play.press("k", { meta: true })
         yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.testId("command-palette")).toExist()
-        yield* play.click(Locator.testId("palette-item-mode-plan"))
-        yield* TestClock.adjust("30 millis")
+        yield* play.expect(Locator.testId("sidebar-search")).toExist()
         yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
 
         // 3. Clicking New Session from Sidebar opens a fresh client-side draft UUID without saving an empty DB row
@@ -385,7 +382,8 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
 
           // Sidebar auto-closes on mobile after hydration so chat takes full width
           yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
-          yield* play.expect(Locator.testId("workspace-nav-mark")).toExist()
+          yield* play.expect(Locator.testId("toggle-sidebar-btn")).toExist()
+          yield* play.expect(Locator.testId("workspace-nav-mark")).toBeAbsent()
           yield* play.expect(Locator.testId("workspace-header-title")).toExist()
           yield* play.expect(Locator.testId("header-new-chat-btn")).toExist()
 
@@ -395,10 +393,8 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           yield* play.expect(Locator.testId("toggle-inspector-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("toggle-thread-details-btn")).toBeAbsent()
 
-          // Tapping header drawer toggle opens sidebar + backdrop
-          yield* play.click(Locator.testId("workspace-nav-mark"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("workspace-nav-row-threads:more"))
+          // Tapping header drawer toggle opens sidebar + backdrop directly (no NavTree overlay)
+          yield* play.click(Locator.testId("toggle-sidebar-btn"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
           yield* play.expect(Locator.testId("mobile-sidebar-backdrop")).toExist()
@@ -409,9 +405,7 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
 
           // Opening drawer and tapping backdrop closes it
-          yield* play.click(Locator.testId("workspace-nav-mark"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("workspace-nav-row-threads:more"))
+          yield* play.click(Locator.testId("toggle-sidebar-btn"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
           yield* play.click(Locator.testId("mobile-sidebar-backdrop"))

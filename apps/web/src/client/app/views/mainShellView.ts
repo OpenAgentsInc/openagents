@@ -48,7 +48,6 @@ import {
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { renderAppHeader } from "./headerView.ts"
-import { renderAppNavTree } from "./navTreeView.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
 import { setLatestAppVoiceModel } from "../subscriptions.ts"
 import {
@@ -182,7 +181,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
               accountEmail,
               accountInitials
             }),
-          renderAppNavTree(h, model),
         h.div.class("oa-app-main").children(
           model.activeView === "settings"
             ? renderAppSettingsPane(h, model, {

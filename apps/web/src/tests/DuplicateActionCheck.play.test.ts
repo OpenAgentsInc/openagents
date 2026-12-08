@@ -7,7 +7,6 @@ import { Effect, Schema } from "effect"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ShellHeader } from "@openagentsinc/ui/workbench"
 import { App } from "../client/App.ts"
-import { CommandPalette } from "../client/components/CommandPalette.ts"
 import { writeWorkspaceContextHint } from "../client/services/LocalCache.ts"
 import { AppMessage } from "../client/slices/AppTypes.ts"
 import {
@@ -172,7 +171,7 @@ describe("DuplicateActionCheck: one action gets one control per screen", () => {
 
   const mountHydratedApp = (
     route: AppRoute,
-    opts?: { readonly signedIn?: boolean; readonly openPalette?: boolean }
+    opts?: { readonly signedIn?: boolean }
   ) =>
     Effect.gen(function* () {
       window.localStorage.clear()
@@ -190,10 +189,6 @@ describe("DuplicateActionCheck: one action gets one control per screen", () => {
       yield* TestHost.settle
       root.send(AppMessage.HydratedBrowser({ isMobile: false, isUltrawide: false, isWide: true }))
       yield* TestHost.settle
-      if (opts?.openPalette) {
-        root.send(AppMessage.OpenedPalette())
-        yield* TestHost.settle
-      }
       return root
     })
 
@@ -203,7 +198,6 @@ describe("DuplicateActionCheck: one action gets one control per screen", () => {
     readonly route: AppRoute
     readonly signedIn?: boolean
     readonly emptyChat?: boolean
-    readonly openPalette?: boolean
   }> = [
     {
       name: "home",
@@ -273,30 +267,9 @@ describe("DuplicateActionCheck: one action gets one control per screen", () => {
           }),
         mount: () =>
           mountHydratedApp(sc.route, {
-            ...(sc.signedIn !== undefined ? { signedIn: sc.signedIn } : {}),
-            openPalette: sc.openPalette === true
+            ...(sc.signedIn !== undefined ? { signedIn: sc.signedIn } : {})
           })
       })
     )
   }
-
-  it.effect("has zero duplicate controls on screen: command-palette", () =>
-    assertNoDuplicateActions({
-      screen: "command-palette",
-      layer: () =>
-        makeScreenTestLayer({
-          url: `/chat/${SCREEN_TEST_CONVERSATIONS[1]!.id}`
-        }),
-      mount: () =>
-        TestHost.mount(CommandPalette, {
-          open: true,
-          theme: "dark",
-          sidebarOpen: true,
-          executionMode: "auto",
-          activityLogMode: "show_all",
-          isDesktop: false,
-          canPickLocalFolder: false
-        })
-    })
-  )
 })

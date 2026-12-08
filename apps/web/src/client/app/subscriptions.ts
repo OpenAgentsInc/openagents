@@ -101,6 +101,7 @@ import {
   requestNativeCwd,
   requestNativeUpdateState,
   RIGHT_PANE_DEFAULT_WIDTH_PX,
+  sidebarSearchListeners,
   sidebarToggleListeners
 } from "./bridge.ts"
 import { parseAppModelOptionsArray } from "./commands.ts"
@@ -117,6 +118,9 @@ export const bareWorkerEventsSubscription = Subscription.make(
         const onToggleSidebar = () => {
           Queue.offerUnsafe(queue, AppMsg.ToggledSidebar())
         }
+        const onFocusSidebarSearch = () => {
+          Queue.offerUnsafe(queue, AppMsg.FocusedSidebarSearch())
+        }
         const onNewChat = () => {
           Queue.offerUnsafe(queue, AppMsg.StartedNewConversation())
         }
@@ -130,7 +134,10 @@ export const bareWorkerEventsSubscription = Subscription.make(
           Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
         }
         const onWindowKeyDown = (ev: KeyboardEvent) => {
-          if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "'") {
+          if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "k") {
+            ev.preventDefault()
+            Queue.offerUnsafe(queue, AppMsg.FocusedSidebarSearch())
+          } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "'") {
             ev.preventDefault()
             Queue.offerUnsafe(queue, AppMsg.OpenedModelPicker())
           } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === ",") {
@@ -252,6 +259,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
         }
         eventListeners.add(listener)
         sidebarToggleListeners.add(onToggleSidebar)
+        sidebarSearchListeners.add(onFocusSidebarSearch)
         newChatListeners.add(onNewChat)
         modelPickerListeners.add(onOpenModelPicker)
         openSettingsListeners.add(onOpenSettings)
@@ -342,6 +350,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
         return {
           listener,
           onToggleSidebar,
+          onFocusSidebarSearch,
           onNewChat,
           onOpenModelPicker,
           onOpenSettings,
@@ -364,6 +373,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
       ({
         listener,
         onToggleSidebar,
+        onFocusSidebarSearch,
         onNewChat,
         onOpenModelPicker,
         onOpenSettings,
@@ -385,6 +395,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
         Effect.sync(() => {
           eventListeners.delete(listener)
           sidebarToggleListeners.delete(onToggleSidebar)
+          sidebarSearchListeners.delete(onFocusSidebarSearch)
           newChatListeners.delete(onNewChat)
           modelPickerListeners.delete(onOpenModelPicker)
           openSettingsListeners.delete(onOpenSettings)

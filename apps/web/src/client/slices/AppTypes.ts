@@ -38,7 +38,6 @@ import {
   CreateConversationAck,
   MultiModelLaunchedSessionSchema
 } from "../commands/SessionCommands.ts"
-import { PaletteActionId } from "../components/CommandPalette.ts"
 import { SettingsSection } from "../pages/SettingsPage.ts"
 import {
   DesktopCommandAck,
@@ -215,6 +214,7 @@ export const AppModel = Schema.Struct({
   isMobile: Schema.Boolean,
   isUltrawide: Schema.Boolean,
   sidebarOpen: Schema.Boolean,
+  sidebarSearchOpen: Schema.Boolean,
   isWide: Schema.Boolean,
   threadView: ThreadViewName,
   threadViewSplit: Schema.Boolean,
@@ -223,7 +223,6 @@ export const AppModel = Schema.Struct({
   lastAutoOpenedDocKey: Schema.NullOr(Schema.String),
   previewMiniPlayerOpen: Schema.Boolean,
   previewSession: Schema.NullOr(PreviewSessionSnapshotSchema),
-  paletteOpen: Schema.Boolean,
   projectOverviewOpen: Schema.Boolean,
   threadRightSidebarOpen: Schema.Boolean,
   projectSettingsOpen: Schema.Boolean,
@@ -266,8 +265,6 @@ export const AppModel = Schema.Struct({
   webUpdate: Schema.NullOr(AppUpdateState),
   activityLogMode: ActivityLogDisplayMode,
   preZenSidebarOpen: Schema.Boolean,
-  /** The navigation tree the mark opens on phone and in focus mode. */
-  navTreeOpen: Schema.Boolean,
   /** The open team doc, as its page last reported it: the header shows these. */
   teamDocTitle: Schema.String,
   teamDocSync: Schema.Literals(["idle", "saving", "offline", "rejected"]),
@@ -284,8 +281,6 @@ export const AppModel = Schema.Struct({
   keybindingOverrides: Schema.Array(KeybindingOverrideEntry),
   focusedLandmark: Schema.NullOr(Schema.String),
   mruThreadIds: Schema.Array(Schema.String),
-  mruSwitcherOpen: Schema.Boolean,
-  mruSwitcherIndex: Schema.Number,
   verifiedExistingSessionId: Schema.optional(Schema.NullOr(Schema.String))
 })
 export type AppModel = typeof AppModel.Type
@@ -324,9 +319,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledGated: {},
   ToggledSidebar: {},
   ClosedSidebar: {},
-  ToggledNavTree: {},
-  ClosedNavTree: {},
-  PickedNavTree: { id: Schema.String },
+  ToggledSidebarSearch: { open: Schema.Boolean },
+  FocusedSidebarSearch: {},
   RequestedCopyChat: { text: Schema.String },
   /** Opens a same-origin page in this tab, such as the site home or the GitHub connect flow. */
   RequestedOpenPath: { url: Schema.String },
@@ -341,9 +335,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   UpdatedPreviewSession: { session: Schema.NullOr(PreviewSessionSnapshotSchema) },
   ClosedMiniPlayer: {},
   ToggledMiniPlayerControl: {},
-  OpenedPalette: {},
-  ClosedPalette: {},
-  ToggledPalette: {},
   OpenedChat: {},
   OpenedChatWithPrompt: { prompt: Schema.String },
   OpenedEnvironments: {},
@@ -394,8 +385,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RetriedCloudSync: {},
   CompletedResetCloudSync: {},
   SelectedConversation: { id: Schema.String, archived: Schema.optional(Schema.Boolean) },
-  ExecutedPaletteAction: { action: PaletteActionId },
-  SelectedPaletteSetting: { section: Schema.String },
+  StartedNewConversation: { projectId: Schema.optional(Schema.NullOr(Schema.String)) },
   ForkedFromMessage: { messageId: Schema.optional(Schema.String), turnId: Schema.optional(Schema.String) },
   SettledForkConversation: { ok: Schema.Boolean, conversationId: Schema.NullOr(Schema.String), message: Schema.String },
   ShownUndoToast: { toast: ThreadUndoToastState },
@@ -546,10 +536,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClickedSyncOutbox: {},
   ClickedRetryOutboxItem: { id: Schema.String },
   ClickedDiscardOutboxItem: { id: Schema.String },
-  CycledMruSwitcher: { delta: Schema.Literals([1, -1]) },
-  HighlightedMruIndex: { index: Schema.Number },
-  CommittedMruSwitcher: { id: Schema.optional(Schema.String) },
-  CancelledMruSwitcher: {},
   SettledSessionUtility: { ok: Schema.Boolean, message: Schema.String }
 })
 export type AppMessage = typeof AppMessage.Type
@@ -718,6 +704,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     isMobile: false,
     isUltrawide: false,
     sidebarOpen: true,
+    sidebarSearchOpen: false,
     isWide: false,
     threadView: "thread" as const,
     threadViewSplit: false,
@@ -725,7 +712,6 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     lastAutoOpenedDocKey: null,
     previewMiniPlayerOpen: false,
     previewSession: null,
-    paletteOpen: false,
     // Open on desktop by default: two-pane Project Chat + status-grouped Threads/Context/Scheduled.
     projectOverviewOpen: true,
     threadRightSidebarOpen: true,
@@ -769,7 +755,6 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     webUpdate: null,
     activityLogMode: "show_all" as const,
     preZenSidebarOpen: true,
-    navTreeOpen: false,
     teamDocTitle: "",
     teamDocSync: "idle" as const,
     teamDocShareOpen: false,
@@ -784,9 +769,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     announcerAssertive: "",
     keybindingOverrides: [],
     focusedLandmark: null,
-    mruThreadIds: initialSessionId && initialSessionId !== "demo" ? [initialSessionId] : [],
-    mruSwitcherOpen: false,
-    mruSwitcherIndex: 0
+    mruThreadIds: initialSessionId && initialSessionId !== "demo" ? [initialSessionId] : []
   }
 }
 

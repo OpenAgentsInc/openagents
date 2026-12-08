@@ -29,7 +29,7 @@ Browse every primitive at `/library` in the web dev server.
 | `@openagentsinc/ui/ai` | Agent conversation, `Transcript`, `MessageRow`, `ApprovalCardView`, `ErrorBanner`, `TodosPanel`, `UsageStrip`, `ActivityGroup`, `ModelPicker`, `WorkingDirPicker` | **Zero WASM, zero ProseMirror** |
 | `@openagentsinc/ui/composer` | `ComposerStashMenu`, `ComposerEditorPort`, `textareaAdapter`, `eventBus` | **Zero ProseMirror**, zero WASM |
 | `@openagentsinc/ui/composer/prosemirror` | Isolated headless ProseMirror `OAComposer` adapter & plugins | Optional rich-text adapter |
-| `@openagentsinc/ui/workbench` | `Sidebar`, `DiffView`, `FileEditor`, `GitActionsBar`, `PreviewPane`, `MruThreadSwitcher`, `ProjectThreadsPanel`, `ScopedConnectorsSection`, `WorkspaceBanner` | Zero WASM, zero ProseMirror |
+| `@openagentsinc/ui/workbench` | `Sidebar`, `DiffView`, `FileEditor`, `GitActionsBar`, `PreviewPane`, `ProjectThreadsPanel`, `ScopedConnectorsSection`, `WorkspaceBanner` | Zero WASM, zero ProseMirror |
 | `@openagentsinc/ui/desktop-kit` | `DesktopFrame`, `DesktopArtifactPane`, `DesktopMcpPanel`, `DesktopMessages`, `DesktopOverlays` | Zero WASM |
 | `@openagentsinc/ui/showcase` | Interactive component galleries (`UiShowcase`, `UiComposerPage`, `UiDesktopKitPage`, `UiSidebarShowcase`) | Gallery / dev routes |
 

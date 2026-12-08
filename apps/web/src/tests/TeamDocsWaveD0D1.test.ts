@@ -98,9 +98,8 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
                 refreshNonce: 0,
                 activeTeamId: h.props.activeTeamId,
                 activeRouteTag: "TeamDoc",
+                authChecked: true,
                 signedIn: true,
-                showTeams: true,
-                showProjects: true,
                 teams:
                   h.props.activeTeamId !== null
                     ? [
@@ -122,8 +121,7 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
                         }
                       ]
                     : []
-              },
-              onEmit: (ev) => (ev._tag === "RequestedOpenDocs" ? SidebarHostMsg.OpenedDocs() : undefined)
+              }
             })
           )
       })
@@ -132,12 +130,11 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
       yield* TestHost.settle
       yield* personal.expect(Locator.testId("sidebar-docs-btn")).toBeAbsent()
 
+      // Top-level Docs nav button removed from slim sidebar (#14572); team switcher lives in Account popover
       const withTeam = yield* HtmlPlay.make(SidebarHost, { activeTeamId: "team_alpha" })
       yield* TestHost.settle
-      yield* withTeam.expect(Locator.testId("sidebar-docs-btn")).toExist()
-      yield* withTeam.click(Locator.testId("sidebar-docs-btn"))
-      yield* TestHost.settle
-      yield* withTeam.expect(Locator.testId("opened-docs-count")).toHaveText("1")
+      yield* withTeam.expect(Locator.testId("sidebar-docs-btn")).toBeAbsent()
+      yield* withTeam.expect(Locator.testId("sidebar-account-menu-trigger")).toExist()
     }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), WorkspaceQueriesSsr, SessionCommandsNoop)))
   )
 
@@ -319,7 +316,7 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
       })
       const unresolved = yield* HtmlPlay.make(UnresolvedSidebarHost, {})
       yield* TestHost.settle
-      yield* unresolved.expect(Locator.testId("sidebar-team-menu")).toHaveAttribute("aria-busy", "true")
+      yield* unresolved.expect(Locator.testId("sidebar-team-menu")).toBeAbsent()
       yield* unresolved.expect(Locator.text("Personal")).toBeAbsent()
       yield* unresolved.expect(Locator.text("Reply to Kiki's email")).toBeAbsent()
 

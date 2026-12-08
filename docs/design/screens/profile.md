@@ -4,13 +4,13 @@
 
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
-| Profile trigger | `sidebar-account-menu-trigger` | Opens or closes account menu | Sidebar footer bottom |
-| Settings | `account-menu-item-settings` | Opens `/settings` | Account popup |
-| Credits | `account-menu-item-credits` | Opens `/settings/usage` | Account popup |
-| Environments | `account-menu-item-environments` | Opens `/environments` | Account popup |
-| Teams | `account-menu-item-teams` | Opens `/teams` | Account popup |
-| Log out | `account-menu-item-sign-out` | Logs out current session | Account popup bottom |
+| Account trigger | `sidebar-account-menu-trigger` | Opens or closes compact 4-item account popover | Sidebar footer row |
+| Workspace switcher | `account-menu-workspace-*` | Switches active team or Personal (optional) | Top of Account popup (when teams exist) |
+| Account & Billing | `account-menu-item-billing` | Opens `/settings/usage` | Account popup |
+| Recovery Key / Privacy | `account-menu-item-privacy` | Opens `/settings/accounts` | Account popup |
+| Version / Update | `account-menu-item-version` | Checks/applies update or opens settings | Account popup |
+| Sign out | `account-menu-item-sign-out` | Signs out current session | Account popup bottom |
 
 ## Findings
 
-- Account popup repeated the team switcher list (`Personal` / `Northstar`) that already sits at the top of the sidebar — removed duplicate workspace list in `#14515`.
+- Simplified in `#14572` to a 4-item escape-hatch popover (`Account & Billing`, `Recovery Key / Privacy`, `Version / Update`, `Sign out` / `Sign in`) with quiet workspace switching when teams exist.

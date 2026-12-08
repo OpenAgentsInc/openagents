@@ -107,9 +107,9 @@ import {
   settingsSectionFromRoute
 } from "./slices/AppTypes.ts"
 import {
+  FocusSidebarSearchCmd,
   keybindingAndMruUpdateHandlers,
   matchAppDocumentKeydown,
-  mruControlReleaseSubscription,
   overridesRecordToArray
 } from "./slices/KeybindingAndMruSlice.ts"
 import { renderActiveSessionChatMain } from "./slices/SessionChatViewSlice.ts"
@@ -117,7 +117,6 @@ import {
   AttachSidebarResize,
   offlineOutboxSubscription,
   renderWorkspaceHeader,
-  renderWorkspaceNavTree,
   sessionViewUpdateHandlers,
   type WorkspaceHeaderViewContext
 } from "./slices/SessionViewSlice.ts"
@@ -299,7 +298,7 @@ const mobileBridgeEventsSubscription = Subscription.make(
             return
           }
           if (ev.topic === "mobile.newChat") {
-            Queue.offerUnsafe(queue, AppMessage.ExecutedPaletteAction({ action: "new-chat" }))
+            Queue.offerUnsafe(queue, AppMessage.StartedNewConversation({}))
             return
           }
           if (ev.topic === "mobile.prefillPrompt") {
@@ -389,7 +388,6 @@ export const App = AppSpec.make({
     offlineOutboxSubscription,
     voiceEventsSubscription,
     webUpdateWatcherSubscription,
-    ...(model.mruSwitcherOpen ? [mruControlReleaseSubscription] : []),
     HtmlSubscription.onDocument(
       "keydown",
       (ev) => matchAppDocumentKeydown(model, ev),
@@ -583,7 +581,6 @@ export const App = AppSpec.make({
         ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
         mruThreadIds: recordMruThread($.model.mruThreadIds, nextSessionId),
         activeExternalSession: null,
-        paletteOpen: false,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
     },
@@ -591,7 +588,6 @@ export const App = AppSpec.make({
       const target = AppRoute.ChatIndex()
       return $.evolve({
         activeExternalSession: null,
-        paletteOpen: false,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(
         Command.map(Router.push(AppRoute, target), () => Component.noop),
@@ -600,19 +596,16 @@ export const App = AppSpec.make({
     },
     OpenedEnvironments: ($) =>
       $.evolve({
-        paletteOpen: false,
         invalidations: invalidateQueryDomains($.model.invalidations, ["environments"]),
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, AppRoute.Environments()), () => Component.noop)),
     OpenedTeams: ($) =>
       $.evolve({
-        paletteOpen: false,
         invalidations: invalidateQueryDomains($.model.invalidations, ["teams"]),
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, AppRoute.Teams()), () => Component.noop)),
     OpenedTeamDocs: ($, { teamId, docId }) =>
       $.evolve({
-        paletteOpen: false,
         teamDocTitle: "",
         teamDocSync: "idle",
         teamDocShareOpen: false,
@@ -647,19 +640,17 @@ export const App = AppSpec.make({
       ),
     OpenedProjects: ($) =>
       $.evolve({
-        paletteOpen: false,
         projectSettingsOpen: false,
         invalidations: invalidateQueryDomains($.model.invalidations, ["projects"]),
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)),
     OpenedInbox: ($) =>
       $.evolve({
-        paletteOpen: false,
         projectSettingsOpen: false,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, AppRoute.Inbox()), () => Component.noop)),
     RequestedPickFolder: ($) =>
-      $.evolve({ paletteOpen: false }).run(
+      $.run(
         Command.map(PickLocalFolderCommand.make({}), (result) =>
           AppMessage.SettledPickFolder({ result })
         )
@@ -676,7 +667,6 @@ export const App = AppSpec.make({
         : $.model,
     RequestedDesktopSignIn: ($) =>
       $.evolve({
-        paletteOpen: false,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, AppRoute.Login()), () => Component.noop)),
     SettledDesktopLogin: ($) => {
@@ -712,7 +702,7 @@ export const App = AppSpec.make({
     ReceivedDesktopMenuAction: ($, { action }) => {
       switch (action) {
         case "new-chat":
-          return $.evolve({ paletteOpen: false }).run(
+          return $.run(
             Command.map(
               CreateConversationCommand.make({
                 ...($.model.activeTeamId ? { teamId: $.model.activeTeamId } : {}),
@@ -724,14 +714,15 @@ export const App = AppSpec.make({
         case "toggle-sidebar":
           return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
         case "toggle-palette":
-          return $.evolve({ paletteOpen: !$.model.paletteOpen })
+          return $.evolve({ sidebarOpen: true, sidebarSearchOpen: true }).run(
+            FocusSidebarSearchCmd.make()
+          )
         case "open-login":
-          return $.evolve({ paletteOpen: false }).run(
+          return $.run(
             Command.map(Router.push(AppRoute, AppRoute.Login()), () => Component.noop)
           )
         case "open-settings":
           return $.evolve({
-            paletteOpen: false,
             invalidations: invalidateQueryDomains($.model.invalidations, ["balance"])
           }).run(Command.map(Router.push(AppRoute, AppRoute.Settings()), () => Component.noop))
         case "pick-folder":
@@ -746,8 +737,7 @@ export const App = AppSpec.make({
           const target = AppRoute.Conversation({ params: { id: nextSessionId } })
           return $.evolve({
             sessionId: nextSessionId,
-            ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
-            paletteOpen: false
+            ...(minted ? { unsavedDraftSessionId: nextSessionId } : {})
           }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
         }
         default:
@@ -760,7 +750,6 @@ export const App = AppSpec.make({
       return $.evolve({
         activeProjectId: projectId,
         activeEnvId: null,
-        paletteOpen: false,
         projectSettingsOpen: false,
         pendingDeepLinkThreadId: null,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
@@ -784,7 +773,6 @@ export const App = AppSpec.make({
           sessionId: parsed.conversationId,
           mruThreadIds: recordMruThread($.model.mruThreadIds, parsed.conversationId),
           activeExternalSession: null,
-          paletteOpen: false,
           pendingDeepLinkThreadId: null,
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(
@@ -802,7 +790,6 @@ export const App = AppSpec.make({
           activeProjectId: parsed.projectId,
           projectSettingsOpen: false,
           pendingDeepLinkThreadId: parsed.conversationId,
-          paletteOpen: false,
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(
           Command.map(
@@ -818,7 +805,6 @@ export const App = AppSpec.make({
         return $.evolve({
           activeProjectId: parsed.projectId,
           pendingDeepLinkThreadId: null,
-          paletteOpen: false,
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(
           Command.map(
@@ -839,7 +825,6 @@ export const App = AppSpec.make({
             ? parsed.section
             : "general"
         return $.evolve({
-          paletteOpen: false,
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(
           Command.map(Router.push(AppRoute, routeForSettingsSection(sec)), () => Component.noop)
@@ -847,7 +832,6 @@ export const App = AppSpec.make({
       }
       if (parsed.kind === "environments" || parsed.kind === "machine" || parsed.kind === "pair") {
         return $.evolve({
-          paletteOpen: false,
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(Command.map(Router.push(AppRoute, AppRoute.Environments()), () => Component.noop))
       }
@@ -864,7 +848,6 @@ export const App = AppSpec.make({
         activeTeamId: null,
         activeProjectId: null,
         activeEnvId: null,
-        paletteOpen: false,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(
         PersistWorkspaceContextCommand.make({
@@ -1048,8 +1031,6 @@ export const App = AppSpec.make({
         activeConversationArchived: Boolean(archived),
         activeEnvId: readSessionEnvHint(id, acctKey),
         activeExternalSession: null,
-        paletteOpen: false,
-        mruSwitcherOpen: false,
         findOpen: false,
         findQuery: "",
         findActiveIndex: 0,
@@ -1079,8 +1060,6 @@ export const App = AppSpec.make({
           unsavedDraftSessionId: null,
           mruThreadIds: recordMruThread($.model.mruThreadIds, result.id),
           activeExternalSession: null,
-          paletteOpen: false,
-          mruSwitcherOpen: false,
           ...($.model.isMobile ? { sidebarOpen: false } : {}),
           pendingPrompt: null,
           pendingSteers: [],
@@ -1099,7 +1078,7 @@ export const App = AppSpec.make({
           FocusComposerCommand.make()
         )
       }
-      return $.evolve({ paletteOpen: false })
+      return $.model
     }
   },
   view: (h, model) => {
@@ -1315,7 +1294,6 @@ export const App = AppSpec.make({
       nowMs: model.nowMs
     })
     const effectiveCreditsMicros = resolvedCredits.creditsMicros
-    const creditsExpiresAtMs = resolvedCredits.expiresAtMs
     const usingManagedCloudCredits =
       !isDesktop &&
       activeRuntimeRecord === undefined &&
@@ -1682,13 +1660,12 @@ export const App = AppSpec.make({
                   activeConversationArchived: model.activeConversationArchived,
                   activeRouteTag: model.route._tag,
                   refreshNonce: invalidationToken(model.invalidations, "sidebar"),
+                  searchOpen: model.sidebarSearchOpen,
                   activeTeamId: effectiveTeamId,
                   teamContextResolved,
                   activeProjectId: model.activeProjectId,
                   teams: [...teams],
                   projects: [...projects],
-                  pendingInvitationCount: pendingInvitations.length,
-                  envCount: scopedEnvironments.length,
                   workosEnabled: authStatus?.workosEnabled ?? false,
                   authChecked: authStatus?.checked ?? false,
                   userLabel: authStatus?.label ?? "",
@@ -1707,56 +1684,27 @@ export const App = AppSpec.make({
                       : null) ??
                     resolveWebFallbackAppVersion(),
                   usageSummary,
-                  sessionContextPct,
                   creditsMicros: effectiveCreditsMicros,
                   creditsLoaded: creditsBalanceLoaded,
-                  creditsExpiresAtMs,
-                  introspect: introspectData,
-                  activeExternalSessionId: model.activeExternalSession?.id ?? null,
                   isDesktop,
-                  canPickLocalFolder: platform.local.localFilesystem,
-                  showProjects: teamsProjectsUi && platform.cloud.projectsV2,
-                  showTeams: teamsProjectsUi && platform.cloud.teams,
-                  showEnvironments: platform.cloud.environments,
-                  webUpdate: model.webUpdate,
-                  ...(desktopHost
-                    ? { localFolderLabel: desktopHost.folderLabel, localBranch: desktopHost.gitBranch }
-                    : {})
+                  webUpdate: model.webUpdate
                 },
                 onEmit: {
-                  SelectedConversation: ({ id, archived }) =>
-                    AppMessage.SelectedConversation({ id, ...(archived !== undefined ? { archived } : {}) }),
+                  SelectedConversation: ({ id }) =>
+                    AppMessage.SelectedConversation({ id }),
                   PerformedUndoableAction: ({ toast }) => AppMessage.ShownUndoToast({ toast }),
-                  RequestedNewConversation: () => AppMessage.ExecutedPaletteAction({ action: "new-chat" }),
-                  SelectedExternalSession: ({ session }) => AppMessage.OpenedExternalSession({ session }),
+                  RequestedNewConversation: ({ projectId }) =>
+                    AppMessage.StartedNewConversation({
+                      ...(projectId !== undefined ? { projectId } : {})
+                    }),
                   SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
-                  SelectedProject: ({ projectId }) => {
-                    const picked = projectId ? projects.find((p) => p.id === projectId) : undefined
-                    return AppMessage.SelectedProject({
-                      projectId,
-                      defaultEnvironmentId: picked?.defaultEnvironmentId ?? null,
-                      defaultModel: picked?.defaultModel ?? null
-                    })
-                  },
-                  RequestedOpenPalette: () => AppMessage.OpenedPalette(),
-                  RequestedOpenHome: () => AppMessage.RequestedOpenPath({ url: "/" }),
-                  RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
-                  RequestedOpenTeams: () => AppMessage.OpenedTeams(),
-                  RequestedOpenDocs: () =>
-                    effectiveTeamId !== null
-                      ? AppMessage.OpenedTeamDocs({ teamId: effectiveTeamId, docId: null })
-                      : AppMessage.OpenedTeams(),
-                  RequestedOpenProjects: () => AppMessage.OpenedProjects(),
-                  RequestedOpenInbox: () => AppMessage.OpenedInbox(),
-                  RequestedPickFolder: () => AppMessage.RequestedPickFolder(),
+                  ToggledSearch: ({ open }) => AppMessage.ToggledSidebarSearch({ open }),
                   RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
                   RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+                  RequestedOpenPrivacy: () => AppMessage.OpenedSettings({ section: "accounts" }),
                   RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
-                  RequestedRefreshUsage: () => AppMessage.RefreshedBalance(),
                   RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
-                  RequestedRefreshIntrospect: () => AppMessage.RefreshedIntrospect(),
-                  RequestedSignOut: () => AppMessage.RequestedSignOut(),
-                  RequestedClose: () => AppMessage.ClosedSidebar()
+                  RequestedSignOut: () => AppMessage.RequestedSignOut()
                 }
               }),
 
@@ -1794,8 +1742,7 @@ export const App = AppSpec.make({
                 effectiveCreditsMicros, usageSummary, sessionContextPct
               }
               return [
-                renderWorkspaceHeader(h, model, headerCtx),
-                renderWorkspaceNavTree(h, model, headerCtx)
+                renderWorkspaceHeader(h, model, headerCtx)
               ]
             })(),
             domainScreenView ?? renderActiveSessionChatMain(h, model, chatCtx)
@@ -1805,9 +1752,7 @@ export const App = AppSpec.make({
       ...renderWorkspaceOverlays(h, model, {
         onChatScreen,
         running,
-        snapshot,
-        isDesktop,
-        canPickLocalFolder: platform.local.localFilesystem
+        snapshot
       })
     )
   }

@@ -328,34 +328,10 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
 
       yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
 
-      // Lifecycle shelf buttons exist only when extended Web workspace UI is enabled
-      if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-        yield* play.expect(Locator.testId("sidebar-filter-active")).toExist()
-        yield* play.expect(Locator.testId("sidebar-filter-archived")).toHaveText(/2$/)
-
-        // Open Archive shelf -> both archived conversations appear
-        yield* play.click(Locator.testId("sidebar-menu"))
-        yield* play.click(Locator.testId("sidebar-filter-archived"))
-        yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.testId("sidebar-archived-sess_archived_1")).toExist()
-        yield* play.expect(Locator.testId("sidebar-archived-sess_archived_2")).toExist()
-
-        // Selecting an archived thread opens Read-Only Archive mode with Restore banner and hides Composer
-        yield* play.click(Locator.testId("sidebar-archived-sess_archived_1-hit"))
-        yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.testId("archived-thread-banner")).toExist()
-        yield* play.expect(Locator.testId("archived-thread-restore-btn")).toExist()
-        yield* play.expect(Locator.testId("composer-input")).toBeAbsent()
-
-        // Clicking Archive shelf again collapses cleanly back to Active threads
-        yield* play.click(Locator.testId("sidebar-menu"))
-        yield* play.click(Locator.testId("sidebar-filter-archived"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("sidebar-conv-sess_active_1")).toExist()
-      } else {
-        yield* play.expect(Locator.testId("sidebar-filter-active")).toBeAbsent()
-        yield* play.expect(Locator.testId("sidebar-conv-sess_active_1")).toExist()
-      }
+      // Slim left sidebar shows active threads without lifecycle shelf soup (#14572)
+      yield* play.expect(Locator.testId("sidebar-filter-active")).toBeAbsent()
+      yield* play.expect(Locator.testId("sidebar-menu")).toBeAbsent()
+      yield* play.expect(Locator.testId("sidebar-conv-sess_active_1")).toExist()
     }).pipe(Effect.provide(makePolishAppLayer()))
   )
 
@@ -507,16 +483,13 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-view-dock")).toBeAbsent()
 
-      // Command Palette includes keyboard hint footer
+      // Cmd+K opens the left sidebar search input directly (no Command Palette overlay)
       yield* play.press("z", { meta: true, alt: true })
       yield* TestClock.adjust("20 millis")
       yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("command-palette-footer")).toExist()
-      const footerText = textOf(play.root.get(Locator.testId("command-palette-footer")))
-      expect(footerText).toContain("Navigate")
-      expect(footerText).toContain("Select")
-      expect(footerText).toContain("Close")
+      yield* play.expect(Locator.testId("sidebar-search")).toExist()
+      yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
     }).pipe(
       Effect.provide(
         makePolishAppLayer({

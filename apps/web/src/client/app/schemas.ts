@@ -939,7 +939,9 @@ export const AppConversationItem = Schema.Struct({
   title: Schema.String,
   workspace: Schema.String,
   sourceDevice: Schema.String,
-  updatedMs: Schema.Number
+  updatedMs: Schema.Number,
+  pinned: Schema.optional(Schema.Boolean),
+  projectId: Schema.optional(Schema.String)
 })
 export type AppConversationItem = typeof AppConversationItem.Type
 
@@ -1361,8 +1363,11 @@ export const AppModel = Schema.Struct({
   loadingConversationId: Schema.String,
   conversationLoadGen: Schema.Number,
   sidebarOpen: Schema.Boolean,
-  /** The navigation tree the mark opens on phone and in focus mode. */
-  navTreeOpen: Schema.Boolean,
+  sidebarSearchOpen: Schema.Boolean,
+  sidebarSearchQuery: Schema.String,
+  expandedProjectIds: Schema.Array(Schema.String),
+  renamingConversationId: Schema.NullOr(Schema.String),
+  renameConversationDraft: Schema.String,
   /** Focus mode: both sidebars and the header actions are hidden. */
   focusMode: Schema.Boolean,
   preFocusSidebarOpen: Schema.Boolean,
