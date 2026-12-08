@@ -26,6 +26,7 @@ import {
   type AuditEntry,
   type ParentApprovalRequest,
   type PieceKind,
+  type PlayerState,
   type Role,
   type ServerWireMessage,
   type WorldCommand,
@@ -46,6 +47,11 @@ import {
   type StoredLocalWorld
 } from "./storage.ts"
 import type { RendererStatus } from "./renderer.ts"
+import {
+  ClientPredictionEngine,
+  OptimisticPieceTracker,
+  RemoteInterpolationBuffer
+} from "./prediction.ts"
 
 export type HudPanelId =
   | "none"
@@ -135,6 +141,9 @@ export const fetchRuntimeContentPack = async (): Promise<WorldContentPack> => {
 export class GameBuilderClientSession {
   readonly audio: AudioEngineService
   readonly clock = new FixedClock({ hz: 30 })
+  readonly prediction = new ClientPredictionEngine()
+  readonly remoteInterpolation = new RemoteInterpolationBuffer()
+  readonly optimisticPieces = new OptimisticPieceTracker()
 
   private listeners = new Set<(state: ClientUiViewState) => void>()
   private ws: WebSocket | null = null
@@ -146,6 +155,8 @@ export class GameBuilderClientSession {
   private toastSeq = 0
   private inputSeq = 0
   private manualDisconnect = false
+  private authoritativeWorld: WorldSimState | null = null
+  private lastSentYaw = 0
 
   state!: ClientUiViewState
 
@@ -223,6 +234,12 @@ export class GameBuilderClientSession {
     }
 
     document.title = contentPack.brandTitle
+
+    this.authoritativeWorld = initialWorld
+    this.prediction.reset(initialWorld.players[identity.actorId] ?? null)
+    this.remoteInterpolation.clear()
+    this.optimisticPieces.clear()
+    this.lastSentYaw = 0
 
     this.state = {
       contentPack,
@@ -345,6 +362,7 @@ export class GameBuilderClientSession {
     })
     await saveWorldLocal(toWorldSnapshot(world))
     const localWorlds = await listLocalWorlds()
+    this.resetNetcodeState(world)
     this.patch({
       mode: "offline",
       world,
@@ -369,6 +387,7 @@ export class GameBuilderClientSession {
     if (!snap) return
     this.disconnectCloud()
     const world = fromWorldSnapshot(snap)
+    this.resetNetcodeState(world)
     this.patch({
       mode: "offline",
       world,
@@ -392,6 +411,7 @@ export class GameBuilderClientSession {
       this.disconnectCloud()
       const world = fromWorldSnapshot(snap)
       const localWorlds = await listLocalWorlds()
+      this.resetNetcodeState(world)
       this.patch({
         mode: "offline",
         world,
@@ -681,12 +701,94 @@ export class GameBuilderClientSession {
     this.ws.close(4000, "simulated drop")
   }
 
+  private resetNetcodeState(world: WorldSimState): void {
+    this.authoritativeWorld = world
+    this.prediction.reset(world.players[this.state.identity.actorId] ?? null)
+    this.remoteInterpolation.clear()
+    this.optimisticPieces.clear()
+    this.lastSentYaw = 0
+  }
+
+  private projectWorldWithLocalPrediction(baseWorld: WorldSimState): WorldSimState {
+    const withOptimistic = this.optimisticPieces.applyToWorld(baseWorld)
+    const selfId = this.state.identity.actorId
+    const predictedSelf = this.prediction.getPredictedState()
+    if (!predictedSelf || predictedSelf.actorId !== selfId || !withOptimistic.players[selfId]) {
+      return withOptimistic
+    }
+    return {
+      ...withOptimistic,
+      players: {
+        ...withOptimistic.players,
+        [selfId]: {
+          ...withOptimistic.players[selfId]!,
+          x: predictedSelf.x,
+          y: predictedSelf.y,
+          z: predictedSelf.z,
+          vx: predictedSelf.vx,
+          vy: predictedSelf.vy,
+          vz: predictedSelf.vz,
+          yaw: predictedSelf.yaw,
+          grounded: predictedSelf.grounded
+        }
+      }
+    }
+  }
+
+  getRenderWorld(dtSec: number, nowMs = performance.now()): WorldSimState {
+    this.prediction.decayError(dtSec)
+    const world = this.state.world
+    if (this.state.mode !== "online" && this.state.mode !== "reconnecting") {
+      return world
+    }
+    const selfId = this.state.identity.actorId
+    const nextPlayers: Record<string, PlayerState> = { ...world.players }
+    let changed = false
+
+    const visualSelf = this.prediction.getVisualState(world.players[selfId])
+    if (visualSelf && world.players[selfId]) {
+      nextPlayers[selfId] = {
+        ...world.players[selfId]!,
+        x: visualSelf.x,
+        y: visualSelf.y,
+        z: visualSelf.z,
+        yaw: visualSelf.yaw
+      }
+      changed = true
+    }
+
+    for (const actorId of Object.keys(world.players)) {
+      if (actorId === selfId) continue
+      const interp = this.remoteInterpolation.sample(actorId, nowMs)
+      if (interp) {
+        nextPlayers[actorId] = interp
+        changed = true
+      }
+    }
+
+    return changed ? { ...world, players: nextPlayers } : world
+  }
+
   private handleServerMessage(msg: ServerWireMessage): void {
+    const selfId = this.state.identity.actorId
     switch (msg.type) {
       case "Welcome": {
         this.resumeToken = msg.resumeToken
         this.sessionGen = msg.sessionGen
+        if (!msg.resumed) {
+          this.inputSeq = 0
+        }
         const nextWorld = fromWorldSnapshot(msg.snapshot)
+        this.authoritativeWorld = nextWorld
+        this.optimisticPieces.clear()
+        this.prediction.reset(nextWorld.players[selfId] ?? null)
+        this.remoteInterpolation.clear()
+        this.remoteInterpolation.pushBatch(
+          Object.values(nextWorld.players),
+          performance.now(),
+          nextWorld.tick,
+          selfId
+        )
         const inviteUrl = `${window.location.origin}/j/${nextWorld.manifest.inviteCode}`
         void saveWorldLocal(msg.snapshot)
         this.patch({
@@ -703,20 +805,73 @@ export class GameBuilderClientSession {
         break
       }
       case "SnapshotSync": {
-        const nextWorld = fromWorldSnapshot(msg.snapshot)
+        const authWorld = fromWorldSnapshot(msg.snapshot)
+        this.authoritativeWorld = authWorld
+        this.optimisticPieces.reconcileWithAuthoritative(authWorld.pieces)
+        const withOptimistic = this.optimisticPieces.applyToWorld(authWorld)
+        const authSelf = authWorld.players[selfId]
+        let projected = withOptimistic
+        if (authSelf) {
+          const reconciled = this.prediction.reconcile(
+            withOptimistic,
+            authSelf,
+            authSelf.lastProcessedSeq,
+            this.state.contentPack
+          )
+          projected = {
+            ...withOptimistic,
+            players: {
+              ...withOptimistic.players,
+              [selfId]: reconciled.state
+            }
+          }
+        }
+        this.remoteInterpolation.pushBatch(
+          Object.values(authWorld.players),
+          performance.now(),
+          authWorld.tick,
+          selfId
+        )
+        this.remoteInterpolation.pruneMissing(new Set(Object.keys(authWorld.players)))
         void saveWorldLocal(msg.snapshot)
         this.patch({
-          world: nextWorld,
-          terrainDigest: computeTerrainDigest(nextWorld.manifest.seed, nextWorld.manifest.generatorVersion)
+          world: projected,
+          terrainDigest: computeTerrainDigest(authWorld.manifest.seed, authWorld.manifest.generatorVersion),
+          targetedPieceId: this.findNearestPieceId(projected, selfId)
         })
         if (msg.audioCue) this.playCue(msg.audioCue)
         if (msg.notice) this.notify(msg.notice)
         break
       }
       case "PlayerStates": {
+        const nowMs = performance.now()
+        const authBase = this.authoritativeWorld ?? this.state.world
+        const authPlayers = { ...authBase.players }
+        for (const p of msg.players) {
+          authPlayers[p.actorId] = p
+        }
+        this.authoritativeWorld = {
+          ...authBase,
+          tick: msg.tick,
+          players: authPlayers
+        }
+
+        this.remoteInterpolation.pushBatch(msg.players, nowMs, msg.tick, selfId)
+
         const players = { ...this.state.world.players }
         for (const p of msg.players) {
-          players[p.actorId] = p
+          if (p.actorId === selfId) {
+            const ackedSeq = msg.ackedSeqByActor?.[selfId] ?? p.lastProcessedSeq
+            const reconciled = this.prediction.reconcile(
+              this.state.world,
+              p,
+              ackedSeq,
+              this.state.contentPack
+            )
+            players[selfId] = reconciled.state
+          } else {
+            players[p.actorId] = p
+          }
         }
         this.patch({
           world: {
@@ -728,6 +883,14 @@ export class GameBuilderClientSession {
         break
       }
       case "CommandResult": {
+        const resolution = this.optimisticPieces.resolveCommand(msg.commandId, msg.ok)
+        if (resolution.rolledBack && this.authoritativeWorld) {
+          const projected = this.projectWorldWithLocalPrediction(this.authoritativeWorld)
+          this.patch({
+            world: projected,
+            targetedPieceId: this.findNearestPieceId(projected, selfId)
+          })
+        }
         if (!msg.ok && msg.reason) {
           this.playCue(msg.audioCue ?? "protected_buzz")
           this.notify(msg.reason, "error")
@@ -773,7 +936,60 @@ export class GameBuilderClientSession {
 
   stepInput(dtSec: number, moveX: number, moveZ: number, jump: boolean, yaw: number, pitch: number): void {
     const actorId = this.state.identity.actorId
+    const isOnline = this.ws !== null && this.ws.readyState === WebSocket.OPEN
     const steps = this.clock.advance(dtSec, (tick, fixedDt) => {
+      if (isOnline) {
+        const me = this.prediction.getPredictedState() ?? this.state.world.players[actorId]
+        if (!me) return
+        const activeMotion =
+          moveX !== 0 ||
+          moveZ !== 0 ||
+          jump ||
+          !me.grounded ||
+          me.vx !== 0 ||
+          me.vy !== 0 ||
+          me.vz !== 0 ||
+          Math.abs(yaw - this.lastSentYaw) > 1e-4
+
+        if (!activeMotion && tick % 4 !== 0) return
+
+        const frame: InputFrame = {
+          tick,
+          actorId,
+          seq: ++this.inputSeq,
+          moveX,
+          moveZ,
+          jump,
+          yaw,
+          pitch
+        }
+        if (jump && me.grounded) {
+          this.playCue("jump")
+        }
+        const predictedMe = this.prediction.predictInput(
+          this.state.world,
+          me,
+          frame,
+          fixedDt,
+          this.state.contentPack
+        )
+        const nextWorld: WorldSimState = {
+          ...this.state.world,
+          players: {
+            ...this.state.world.players,
+            [actorId]: predictedMe
+          }
+        }
+        this.state = {
+          ...this.state,
+          world: nextWorld,
+          targetedPieceId: this.findNearestPieceId(nextWorld, actorId)
+        }
+        this.lastSentYaw = yaw
+        this.ws!.send(JSON.stringify({ type: "Input", frame }))
+        return
+      }
+
       const frame: InputFrame = {
         tick,
         actorId,
@@ -792,13 +1008,6 @@ export class GameBuilderClientSession {
         ...this.state,
         world: nextWorld,
         targetedPieceId: this.findNearestPieceId(nextWorld, actorId)
-      }
-      if (
-        this.ws &&
-        this.ws.readyState === WebSocket.OPEN &&
-        (moveX !== 0 || moveZ !== 0 || jump || tick % 4 === 0)
-      ) {
-        this.ws.send(JSON.stringify({ type: "Input", frame }))
       }
     })
     if (steps.ticks > 0 && this.clock.tick % 4 === 0) {
@@ -823,6 +1032,24 @@ export class GameBuilderClientSession {
 
   dispatchCommand(cmd: WorldCommand): void {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (cmd.kind === "PlacePiece") {
+        this.optimisticPieces.trackPlace(this.state.world, cmd)
+        const base = this.authoritativeWorld ?? this.state.world
+        const projected = this.projectWorldWithLocalPrediction(base)
+        this.patch({
+          world: projected,
+          targetedPieceId: this.findNearestPieceId(projected, this.state.identity.actorId)
+        })
+      } else if (cmd.kind === "BreakPiece") {
+        if (this.optimisticPieces.trackBreak(this.state.world, cmd)) {
+          const base = this.authoritativeWorld ?? this.state.world
+          const projected = this.projectWorldWithLocalPrediction(base)
+          this.patch({
+            world: projected,
+            targetedPieceId: this.findNearestPieceId(projected, this.state.identity.actorId)
+          })
+        }
+      }
       this.ws.send(JSON.stringify({ type: "Command", command: cmd }))
       return
     }

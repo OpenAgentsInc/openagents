@@ -323,7 +323,8 @@ export class GameBuilderViewportRenderer {
     cameraPitch: number,
     targetedPieceId: string | null,
     dtSec: number,
-    contentPack: WorldContentPack = DEFAULT_CONTENT_PACK
+    contentPack: WorldContentPack = DEFAULT_CONTENT_PACK,
+    optimisticPieceIds?: ReadonlySet<string>
   ): Promise<void> {
     if (!this.world || !this.gpu || !this.shader || !this.cameraEntity) return
     this.animTime += dtSec
@@ -375,7 +376,10 @@ export class GameBuilderViewportRenderer {
         this.pieceEntities.set(piece.id, rec)
       }
       rec.handle.setPosition(piece.x, piece.y, piece.z)
-      if (piece.id === targetedPieceId) {
+      if (optimisticPieceIds?.has(piece.id)) {
+        const pulse = 0.88 + 0.08 * Math.sin(this.animTime * 8)
+        rec.handle.setTint(pulse, 1.05, 1.2, 0.85)
+      } else if (piece.id === targetedPieceId) {
         const pulse = 1.15 + 0.15 * Math.sin(this.animTime * 6)
         rec.handle.setTint(pulse, pulse, 1.35, 1.0)
       } else {

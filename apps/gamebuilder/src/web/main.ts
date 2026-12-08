@@ -133,14 +133,16 @@ const boot = async () => {
       controls.state.pitch
     )
 
+    const renderWorld = session.getRenderWorld(dtSec, now)
     await renderer.renderWorld(
-      session.state.world,
+      renderWorld,
       session.state.identity.actorId,
       controls.state.yaw,
       controls.state.pitch,
       session.state.targetedPieceId,
       dtSec,
-      session.state.contentPack
+      session.state.contentPack,
+      session.optimisticPieces.getPendingPieceIds()
     )
     session.updateRendererStatus(renderer.status)
     requestAnimationFrame((t) => void frame(t))

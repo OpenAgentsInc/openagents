@@ -78,7 +78,8 @@ export const SnapshotSyncMessageSchema = Schema.Struct({
 export const PlayerStatesMessageSchema = Schema.Struct({
   type: Schema.Literal("PlayerStates"),
   tick: Schema.Number,
-  players: Schema.Array(PlayerStateSchema)
+  players: Schema.Array(PlayerStateSchema),
+  ackedSeqByActor: Schema.optional(Schema.Record(Schema.String, Schema.Number))
 })
 
 export const CommandResultMessageSchema = Schema.Struct({

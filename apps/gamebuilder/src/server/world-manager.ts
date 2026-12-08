@@ -57,7 +57,8 @@ interface ActiveWorldRuntime {
   lastActivityMs: number
   lastFlushMs: number
   readonly sessions: Map<string, PlayerSession>
-  readonly pendingInputs: Map<string, InputFrame>
+  readonly pendingInputs: Map<string, Array<InputFrame>>
+  readonly lastProcessedSeqByActor: Map<string, number>
   readonly tickTimer: ReturnType<typeof setInterval>
   readonly idleTimer: ReturnType<typeof setInterval>
 }
@@ -215,6 +216,7 @@ export class WorldManager {
       lastFlushMs: Date.now(),
       sessions: new Map(),
       pendingInputs: new Map(),
+      lastProcessedSeqByActor: new Map(),
       tickTimer: setInterval(() => this.stepActiveWorld(worldId), Math.round(1000 / this.tickHz)),
       idleTimer: setInterval(() => void this.checkIdleAndHolds(worldId), 5000)
     }
@@ -305,6 +307,21 @@ export class WorldManager {
     }
 
     runtime.state = joined.state
+    const joinedPlayer = runtime.state.players[msg.actorId]
+    if (joinedPlayer && joinedPlayer.lastProcessedSeq !== undefined) {
+      runtime.state = {
+        ...runtime.state,
+        players: {
+          ...runtime.state.players,
+          [msg.actorId]: {
+            ...joinedPlayer,
+            lastProcessedSeq: 0
+          }
+        }
+      }
+    }
+    runtime.pendingInputs.delete(msg.actorId)
+    runtime.lastProcessedSeqByActor.delete(msg.actorId)
     runtime.dirty = true
 
     const prevSess = runtime.sessions.get(msg.actorId)
@@ -355,10 +372,15 @@ export class WorldManager {
     sess.ws = null
     sess.disconnectedAtMs = Date.now()
     runtime.state = markPlayerConnectionState(runtime.state, actorId, false, true)
+    const ackedSeqByActor: Record<string, number> = {}
+    for (const [id, seq] of runtime.lastProcessedSeqByActor.entries()) {
+      ackedSeqByActor[id] = seq
+    }
     this.broadcast(runtime, {
       type: "PlayerStates",
       tick: runtime.state.tick,
-      players: Object.values(runtime.state.players)
+      players: Object.values(runtime.state.players),
+      ackedSeqByActor
     })
   }
 
@@ -366,7 +388,19 @@ export class WorldManager {
     const runtime = this.activeWorlds.get(worldId)
     if (!runtime) return
     runtime.lastActivityMs = Date.now()
-    runtime.pendingInputs.set(frame.actorId, frame)
+    const lastAck = runtime.lastProcessedSeqByActor.get(frame.actorId) ?? 0
+    if (frame.seq <= lastAck) return
+    let queue = runtime.pendingInputs.get(frame.actorId)
+    if (!queue) {
+      queue = []
+      runtime.pendingInputs.set(frame.actorId, queue)
+    }
+    if (queue.some((queued) => queued.seq === frame.seq)) return
+    queue.push(frame)
+    if (queue.length > 16) {
+      queue.sort((a, b) => a.seq - b.seq)
+      queue.splice(0, queue.length - 16)
+    }
   }
 
   async handleClientCommand(
@@ -562,16 +596,42 @@ export class WorldManager {
     if (!runtime) return
     if (runtime.pendingInputs.size === 0) return
 
-    const inputs = Array.from(runtime.pendingInputs.values())
-    runtime.pendingInputs.clear()
+    const inputs: Array<InputFrame> = []
+    for (const [actorId, queue] of runtime.pendingInputs.entries()) {
+      if (queue.length === 0) continue
+      if (queue.length > 1) {
+        queue.sort((a, b) => a.seq - b.seq)
+      }
+      const batch = queue.splice(0, 8)
+      for (const frame of batch) {
+        inputs.push(frame)
+      }
+      if (queue.length === 0) {
+        runtime.pendingInputs.delete(actorId)
+      }
+    }
+    if (inputs.length === 0) return
 
     const nextTick = runtime.state.tick + 1
     runtime.state = stepWorldTick(runtime.state, nextTick, 1 / this.tickHz, inputs, this.contentPack)
 
+    for (const frame of inputs) {
+      const prev = runtime.lastProcessedSeqByActor.get(frame.actorId) ?? 0
+      if (frame.seq > prev) {
+        runtime.lastProcessedSeqByActor.set(frame.actorId, frame.seq)
+      }
+    }
+
+    const ackedSeqByActor: Record<string, number> = {}
+    for (const [actorId, seq] of runtime.lastProcessedSeqByActor.entries()) {
+      ackedSeqByActor[actorId] = seq
+    }
+
     this.broadcast(runtime, {
       type: "PlayerStates",
       tick: nextTick,
-      players: Object.values(runtime.state.players)
+      players: Object.values(runtime.state.players),
+      ackedSeqByActor
     })
   }
 

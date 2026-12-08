@@ -156,7 +156,8 @@ export const PlayerStateSchema = Schema.Struct({
   grounded: Schema.Boolean,
   connected: Schema.Boolean,
   inReconnectHold: Schema.Boolean,
-  inventory: Schema.Array(ChestItemSchema)
+  inventory: Schema.Array(ChestItemSchema),
+  lastProcessedSeq: Schema.optional(Schema.Number)
 })
 export type PlayerState = typeof PlayerStateSchema.Type
 

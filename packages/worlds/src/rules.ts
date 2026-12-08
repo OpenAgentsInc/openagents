@@ -354,6 +354,57 @@ export const markPlayerConnectionState = (
   }
 }
 
+export const stepPlayerMovement = (
+  state: Pick<WorldSimState, "manifest" | "pieces">,
+  player: PlayerState,
+  frame:
+    | (Pick<InputFrame, "moveX" | "moveZ" | "jump" | "yaw"> & { readonly seq?: number | undefined })
+    | undefined,
+  dt: number,
+  contentPack: WorldContentPack = DEFAULT_CONTENT_PACK,
+  precomputedColliders?: ReadonlyArray<Aabb3>
+): PlayerState => {
+  const mod = getModPack(state.manifest.modPackId, contentPack)
+  const colliders = precomputedColliders ?? Object.values(state.pieces).map(pieceToAabb)
+  const sampleH = (x: number, z: number) =>
+    sampleTerrainHeight(state.manifest.seed, x, z, state.manifest.generatorVersion)
+
+  const stepped = stepKinematicCapsule(
+    {
+      x: player.x,
+      y: player.y,
+      z: player.z,
+      vx: player.vx,
+      vy: player.vy,
+      vz: player.vz,
+      yaw: player.yaw,
+      grounded: player.grounded
+    },
+    frame
+      ? { moveX: frame.moveX, moveZ: frame.moveZ, jump: frame.jump, yaw: frame.yaw }
+      : { moveX: 0, moveZ: 0, jump: false, yaw: player.yaw },
+    dt,
+    sampleH,
+    colliders,
+    {
+      gravity: mod.gravity,
+      jumpVelocity: mod.jumpVelocity,
+      moveSpeed: mod.moveSpeed
+    }
+  )
+
+  const nextSeq =
+    frame?.seq !== undefined
+      ? Math.max(player.lastProcessedSeq ?? 0, frame.seq)
+      : player.lastProcessedSeq
+
+  return {
+    ...player,
+    ...stepped,
+    ...(nextSeq !== undefined ? { lastProcessedSeq: nextSeq } : {})
+  }
+}
+
 export const stepWorldTick = (
   state: WorldSimState,
   tick: number,
@@ -361,50 +412,37 @@ export const stepWorldTick = (
   inputs: ReadonlyArray<InputFrame>,
   contentPack: WorldContentPack = DEFAULT_CONTENT_PACK
 ): WorldSimState => {
-  const mod = getModPack(state.manifest.modPackId, contentPack)
   const colliders = Object.values(state.pieces).map(pieceToAabb)
-  const sampleH = (x: number, z: number) =>
-    sampleTerrainHeight(state.manifest.seed, x, z, state.manifest.generatorVersion)
 
-  const inputByActor = new Map<string, InputFrame>()
+  const inputsByActor = new Map<string, Array<InputFrame>>()
   for (const frame of inputs) {
-    inputByActor.set(frame.actorId, frame)
+    let list = inputsByActor.get(frame.actorId)
+    if (!list) {
+      list = []
+      inputsByActor.set(frame.actorId, list)
+    }
+    list.push(frame)
   }
 
   const nextPlayers: Record<string, PlayerState> = {}
   for (const [actorId, p] of Object.entries(state.players)) {
-    const frame = inputByActor.get(actorId)
-    if (!p.connected && !frame) {
+    const actorFrames = inputsByActor.get(actorId)
+    if (!p.connected && (!actorFrames || actorFrames.length === 0)) {
       nextPlayers[actorId] = p
       continue
     }
-    const stepped = stepKinematicCapsule(
-      {
-        x: p.x,
-        y: p.y,
-        z: p.z,
-        vx: p.vx,
-        vy: p.vy,
-        vz: p.vz,
-        yaw: p.yaw,
-        grounded: p.grounded
-      },
-      frame
-        ? { moveX: frame.moveX, moveZ: frame.moveZ, jump: frame.jump, yaw: frame.yaw }
-        : { moveX: 0, moveZ: 0, jump: false, yaw: p.yaw },
-      dt,
-      sampleH,
-      colliders,
-      {
-        gravity: mod.gravity,
-        jumpVelocity: mod.jumpVelocity,
-        moveSpeed: mod.moveSpeed
-      }
-    )
-    nextPlayers[actorId] = {
-      ...p,
-      ...stepped
+    if (!actorFrames || actorFrames.length === 0) {
+      nextPlayers[actorId] = stepPlayerMovement(state, p, undefined, dt, contentPack, colliders)
+      continue
     }
+    if (actorFrames.length > 1) {
+      actorFrames.sort((a, b) => a.seq - b.seq)
+    }
+    let current = p
+    for (let i = 0; i < actorFrames.length; i++) {
+      current = stepPlayerMovement(state, current, actorFrames[i], dt, contentPack, colliders)
+    }
+    nextPlayers[actorId] = current
   }
 
   return {
