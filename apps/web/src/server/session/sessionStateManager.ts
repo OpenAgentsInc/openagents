@@ -1,4 +1,4 @@
-import { Effect, Exit, PubSub, Scope } from "effect"
+import { Effect, Exit, Layer, ManagedRuntime, PubSub, Scope } from "effect"
 import type {
   EditQueuedTurnRequest,
   EnqueueTurnRequest,
@@ -42,16 +42,28 @@ import {
   sessionKey
 } from "./sessionHubTypes.ts"
 
+export const sessionEffectRuntime: ManagedRuntime.ManagedRuntime<never, never> =
+  ManagedRuntime.make(Layer.empty)
+
+export const publishSnapshotEffect = (
+  session: ManagedSession,
+  next: SessionSnapshot
+): Effect.Effect<void> =>
+  Effect.suspend(() => {
+    session.lastActiveAt = Date.now()
+    session.snapshot = next
+    return PubSub.publish(session.pubsub, next).pipe(Effect.asVoid)
+  })
+
 export const publishSnapshot = (session: ManagedSession, next: SessionSnapshot): void => {
-  session.lastActiveAt = Date.now()
-  session.snapshot = next
-  Effect.runSync(PubSub.publish(session.pubsub, next))
+  sessionEffectRuntime.runSync(publishSnapshotEffect(session, next))
 }
 
 export const createSessionStateManager = (deps: SessionHubDeps) => {
   const { store, backend, teamProjectStore, uploadStoreOpt, sessions, callbacks } = deps
 
   const publish = publishSnapshot
+  const publishEffect = publishSnapshotEffect
 
   /**
    * Enforces write authorization before any mutating session action (`startTurn`,
@@ -158,9 +170,12 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
       }
     })
 
-  const persistWorkerEvent = (session: ManagedSession, ev: WorkerEvent): void => {
+  const persistWorkerEventEffect = (
+    session: ManagedSession,
+    ev: WorkerEvent
+  ): Effect.Effect<void> => {
     const cloudEv = workerEventToCloudEventInput(ev)
-    if (!cloudEv) return
+    if (!cloudEv) return Effect.void
     const compute =
       session.worker?.mode === "local_worker"
         ? "local"
@@ -170,21 +185,25 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
     const turnId = session.currentTurnId
     const model = session.snapshot.model
     const cwd = session.snapshot.cwd
+    return store
+      .appendEvent(session.accountId, {
+        conversation: session.sessionId,
+        turn: turnId,
+        event: cloudEv,
+        compute,
+        model,
+        costMsat: 0,
+        sourceDevice: "web",
+        workspace: cwd
+      })
+      .pipe(Effect.ignore)
+  }
+
+  const persistWorkerEvent = (session: ManagedSession, ev: WorkerEvent): void => {
+    const persistEff = persistWorkerEventEffect(session, ev)
+    if (persistEff === Effect.void) return
     session.persistChain = session.persistChain.then(() =>
-      Effect.runPromise(
-        store
-          .appendEvent(session.accountId, {
-            conversation: session.sessionId,
-            turn: turnId,
-            event: cloudEv,
-            compute,
-            model,
-            costMsat: 0,
-            sourceDevice: "web",
-            workspace: cwd
-          })
-          .pipe(Effect.ignore)
-      )
+      sessionEffectRuntime.runPromise(persistEff)
     )
   }
 
@@ -237,7 +256,7 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
         const lastTurn = persistedEvents[persistedEvents.length - 1]!.turn
         if (lastTurn.length > 0) managed.currentTurnId = lastTurn
       }
-      publish(managed, {
+      yield* publishEffect(managed, {
         ...folded,
         seq: Math.max(managed.snapshot.seq + 1, folded.seq),
         todos: managed.snapshot.todos,
@@ -436,7 +455,7 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
         seq: managed.snapshot.seq + 1,
         queuedTurns: snapshotQueue
       }
-      publish(managed, nextSnap)
+      yield* publishEffect(managed, nextSnap)
       const appended = yield* store
         .appendEvent(managed.accountId, {
           conversation: managed.sessionId,
@@ -752,9 +771,11 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
 
   return {
     publish,
+    publishEffect,
     assertSessionWriteAccess,
     evictIdleRemoteSessions,
     persistWorkerEvent,
+    persistWorkerEventEffect,
     syncManagedFromStore,
     ensureManaged,
     persistQueuedTurns,

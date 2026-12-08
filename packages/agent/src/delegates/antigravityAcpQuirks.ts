@@ -4,6 +4,8 @@ import fsp from "node:fs/promises"
 import path from "node:path"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
+import * as ManagedRuntime from "effect/ManagedRuntime"
 import {
   AcpProtocolError,
   type AcpClient,
@@ -586,80 +588,89 @@ export const buildAcpPromptBlocks = async (
   return blocks
 }
 
+const quirksRuntime = ManagedRuntime.make(Layer.empty)
+
 /**
  * Discovers per-model effort levels when the default model advertises none (`#48039`).
  */
-export const discoverEffortsWhenDefaultHasNone = async (params: {
+export const discoverEffortsWhenDefaultHasNoneEffect = (params: {
   readonly client: AcpClient
   readonly sessionId: string
   readonly parsedCfg: ParsedAntigravitySessionConfig
   readonly modesRaw: unknown
   readonly configCache: AntigravityConfigOptionsCache
   readonly controlTimeoutMs: number
-}): Promise<ParsedAntigravitySessionConfig> => {
-  const { client, sessionId, parsedCfg, modesRaw, configCache, controlTimeoutMs } = params
-  if (parsedCfg.supportedEfforts.length > 0 || parsedCfg.models.length === 0) {
-    return parsedCfg
-  }
-  const initialModel = parsedCfg.currentModel
-  const candidateAlternates = parsedCfg.models.filter(
-    (m) => m.id !== initialModel && !/\borchestrator\b/i.test(m.id) && !/\borchestrator\b/i.test(m.label)
-  )
-  if (candidateAlternates.length === 0) return parsedCfg
-
-  const effortsByModel = new Map<string, ReadonlyArray<AntigravityThoughtLevel>>()
-  for (const alt of candidateAlternates) {
-    const cachedAlt = configCache.get(alt.id)
-    if (cachedAlt && cachedAlt.supportedEfforts.length > 0) {
-      effortsByModel.set(alt.id, cachedAlt.supportedEfforts)
-      continue
+}): Effect.Effect<ParsedAntigravitySessionConfig> =>
+  Effect.gen(function* () {
+    const { client, sessionId, parsedCfg, modesRaw, configCache, controlTimeoutMs } = params
+    if (parsedCfg.supportedEfforts.length > 0 || parsedCfg.models.length === 0) {
+      return parsedCfg
     }
-    const probed = await Effect.runPromise(
-      client.session
+    const initialModel = parsedCfg.currentModel
+    const candidateAlternates = parsedCfg.models.filter(
+      (m) => m.id !== initialModel && !/\borchestrator\b/i.test(m.id) && !/\borchestrator\b/i.test(m.label)
+    )
+    if (candidateAlternates.length === 0) return parsedCfg
+
+    const effortsByModel = new Map<string, ReadonlyArray<AntigravityThoughtLevel>>()
+    for (const alt of candidateAlternates) {
+      const cachedAlt = configCache.get(alt.id)
+      if (cachedAlt && cachedAlt.supportedEfforts.length > 0) {
+        effortsByModel.set(alt.id, cachedAlt.supportedEfforts)
+        continue
+      }
+      const probed = yield* client.session
         .setConfigOption(
           { sessionId, configId: "model", value: alt.id },
           { timeoutMs: controlTimeoutMs }
         )
         .pipe(Effect.option)
-    )
-    if (probed._tag === "Some" && probed.value.configOptions.length > 0) {
-      const altCfg = parseAntigravityConfigOptions(probed.value.configOptions, modesRaw)
-      configCache.set(alt.id, altCfg)
-      effortsByModel.set(alt.id, altCfg.supportedEfforts)
+      if (probed._tag === "Some" && probed.value.configOptions.length > 0) {
+        const altCfg = parseAntigravityConfigOptions(probed.value.configOptions, modesRaw)
+        configCache.set(alt.id, altCfg)
+        effortsByModel.set(alt.id, altCfg.supportedEfforts)
+      }
     }
-  }
-  if (initialModel) {
-    await Effect.runPromise(
-      client.session
+    if (initialModel) {
+      yield* client.session
         .setConfigOption(
           { sessionId, configId: "model", value: initialModel },
           { timeoutMs: controlTimeoutMs }
         )
         .pipe(Effect.ignore)
-    )
-  }
-  if (effortsByModel.size === 0) return parsedCfg
-
-  const mergedEfforts: Array<AntigravityThoughtLevel> = []
-  for (const list of effortsByModel.values()) {
-    for (const eff of list) {
-      if (!mergedEfforts.includes(eff)) mergedEfforts.push(eff)
     }
-  }
-  return {
-    ...parsedCfg,
-    models: parsedCfg.models.map((m) => {
-      const discovered = effortsByModel.get(m.id)
-      return discovered ? { ...m, supportedEfforts: discovered } : m
-    }),
-    supportedEfforts:
-      initialModel && effortsByModel.has(initialModel)
-        ? (effortsByModel.get(initialModel) ?? [])
-        : parsedCfg.supportedEfforts.length > 0
-          ? parsedCfg.supportedEfforts
-          : mergedEfforts
-  }
-}
+    if (effortsByModel.size === 0) return parsedCfg
+
+    const mergedEfforts: Array<AntigravityThoughtLevel> = []
+    for (const list of effortsByModel.values()) {
+      for (const eff of list) {
+        if (!mergedEfforts.includes(eff)) mergedEfforts.push(eff)
+      }
+    }
+    return {
+      ...parsedCfg,
+      models: parsedCfg.models.map((m) => {
+        const discovered = effortsByModel.get(m.id)
+        return discovered ? { ...m, supportedEfforts: discovered } : m
+      }),
+      supportedEfforts:
+        initialModel && effortsByModel.has(initialModel)
+          ? (effortsByModel.get(initialModel) ?? [])
+          : parsedCfg.supportedEfforts.length > 0
+            ? parsedCfg.supportedEfforts
+            : mergedEfforts
+    }
+  })
+
+export const discoverEffortsWhenDefaultHasNone = (params: {
+  readonly client: AcpClient
+  readonly sessionId: string
+  readonly parsedCfg: ParsedAntigravitySessionConfig
+  readonly modesRaw: unknown
+  readonly configCache: AntigravityConfigOptionsCache
+  readonly controlTimeoutMs: number
+}): Promise<ParsedAntigravitySessionConfig> =>
+  quirksRuntime.runPromise(discoverEffortsWhenDefaultHasNoneEffect(params))
 
 export const createAcpRunnerClientHandlers = (ctx: {
   readonly cwd: string

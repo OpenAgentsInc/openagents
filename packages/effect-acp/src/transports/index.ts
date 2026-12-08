@@ -65,15 +65,14 @@ export const makeMemoryAcpTransportPair = (): Effect.Effect<MemoryAcpTransportPa
               })
             )
           }
-          Queue.offerUnsafe(clientToServer, message)
-          return Effect.void
+          return Queue.offer(clientToServer, message).pipe(Effect.asVoid)
         }),
       incoming: Stream.fromQueue(serverToClient),
-      close: Effect.sync(() => {
+      close: Effect.gen(function* () {
         if (clientClosed) return
         clientClosed = true
-        Queue.endUnsafe(clientToServer)
-        Queue.endUnsafe(serverToClient)
+        yield* Queue.end(clientToServer)
+        yield* Queue.end(serverToClient)
       })
     }
 
@@ -90,15 +89,14 @@ export const makeMemoryAcpTransportPair = (): Effect.Effect<MemoryAcpTransportPa
               })
             )
           }
-          Queue.offerUnsafe(serverToClient, message)
-          return Effect.void
+          return Queue.offer(serverToClient, message).pipe(Effect.asVoid)
         }),
       incoming: Stream.fromQueue(clientToServer),
-      close: Effect.sync(() => {
+      close: Effect.gen(function* () {
         if (serverClosed) return
         serverClosed = true
-        Queue.endUnsafe(serverToClient)
-        Queue.endUnsafe(clientToServer)
+        yield* Queue.end(serverToClient)
+        yield* Queue.end(clientToServer)
       })
     }
 

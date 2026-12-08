@@ -1,6 +1,6 @@
 // Firm reason: 6 (Canonical Psionic Inkling 2 Mini & Qwen4-35B-A3B runtime facade with Effect v4 Service & Layer #14337 #14499)
 
-import { Context, Effect, Layer } from "effect";
+import { Context, Effect, Layer, ManagedRuntime } from "effect";
 import { EffectPubSubEmitter } from "./effectEventBus.ts";
 import {
   DSPARK_MTP_COMPANION,
@@ -84,6 +84,8 @@ export class PsionicLocalModelManager extends EffectPubSubEmitter {
   private readonly getDsparkEnabled: (() => boolean) | undefined;
   private activeVariantId: string;
   private lastHardwareReport: PsionicHardwareReport | null = null;
+  private readonly runtime = ManagedRuntime.make(Layer.empty);
+  private runtimeDisposed = false;
 
   constructor(opts: PsionicManagerOptions = {}) {
     super();
@@ -322,12 +324,14 @@ export class PsionicLocalModelManager extends EffectPubSubEmitter {
       const req = await this.buildLaunchRequest(variantId);
       this.supervisor.prewarm(req);
     } catch (err) {
-      Effect.runFork(
-        Effect.logDebug("PsionicLocalModelManager.prewarm skipped", {
-          variantId,
-          reason: err instanceof Error ? err.message : String(err),
-        }),
-      );
+      if (!this.runtimeDisposed) {
+        this.runtime.runFork(
+          Effect.logDebug("PsionicLocalModelManager.prewarm skipped", {
+            variantId,
+            reason: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
     }
   }
 
@@ -342,7 +346,10 @@ export class PsionicLocalModelManager extends EffectPubSubEmitter {
   }
 
   async dispose(): Promise<void> {
-    await Effect.runPromise(this.disposeEffect());
+    if (this.runtimeDisposed) return;
+    await this.runtime.runPromise(this.disposeEffect());
+    this.runtimeDisposed = true;
+    await this.runtime.dispose().catch(() => undefined);
   }
 
   /** Effect v4 traced methods (#14499). */

@@ -3,7 +3,6 @@ import {
   Deferred,
   Duration,
   Effect,
-  Exit,
   Layer,
   ManagedRuntime,
   Option,
@@ -235,9 +234,13 @@ export class GeminiLiveVoiceSession {
 
   private update(patch: Partial<VoiceSessionSnapshot>): void {
     this.snapshot = { ...this.snapshot, ...patch }
-    this.snapshotRef.value = this.snapshot
-    PubSub.publishUnsafe(this.snapshotRef.pubsub, this.snapshot)
-    PubSub.publishUnsafe(this.eventsPubSub, { _tag: "Snapshot", snapshot: this.snapshot })
+    this.effectRuntime.runSync(
+      SubscriptionRef.set(this.snapshotRef, this.snapshot).pipe(
+        Effect.andThen(
+          PubSub.publish(this.eventsPubSub, { _tag: "Snapshot", snapshot: this.snapshot })
+        )
+      )
+    )
     for (const listener of this.listeners) {
       listener(this.snapshot)
     }
@@ -367,7 +370,9 @@ export class GeminiLiveVoiceSession {
             }
           : {})
       }
-      PubSub.publishUnsafe(this.eventsPubSub, { _tag: "TurnCompleted", turn: completedTurn })
+      this.effectRuntime.runSync(
+        PubSub.publish(this.eventsPubSub, { _tag: "TurnCompleted", turn: completedTurn })
+      )
       this.onTurnCompleted?.(completedTurn)
     }
   }
@@ -450,7 +455,7 @@ export class GeminiLiveVoiceSession {
         if (this.pendingConnectDeferred === handshake) {
           this.pendingConnectDeferred = null
         }
-        Deferred.doneUnsafe(handshake, Exit.void)
+        this.effectRuntime.runSync(Deferred.succeed(handshake, undefined))
       }
       const settleErr = (err: VoiceError) => {
         if (settled) return
@@ -458,7 +463,7 @@ export class GeminiLiveVoiceSession {
         if (this.pendingConnectDeferred === handshake) {
           this.pendingConnectDeferred = null
         }
-        Deferred.doneUnsafe(handshake, Exit.fail(err))
+        this.effectRuntime.runSync(Deferred.fail(handshake, err))
       }
 
       const onOpen = () => {
@@ -1109,9 +1114,9 @@ export class GeminiLiveVoiceSession {
       outputLevel: 0
     })
     if (pendingHandshake) {
-      Deferred.doneUnsafe(
-        pendingHandshake,
-        Exit.fail(
+      this.effectRuntime.runSync(
+        Deferred.fail(
+          pendingHandshake,
           new VoiceError({
             code: "session_disconnected",
             message: "Voice session disconnected before handshake completed."

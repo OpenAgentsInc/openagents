@@ -686,28 +686,34 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
   })
 
   it("emits periodic ': keepalive' SSE comments during quiet upstream reasoning pauses and cleans up the timer on completion", async () => {
-    const activeTimers = new Set<unknown>()
-    const origSetInterval = globalThis.setInterval
-    const origClearInterval = globalThis.clearInterval
-    const setSpy = vi.spyOn(globalThis, "setInterval").mockImplementation(((
+    const activeKeepaliveTimers = new Set<unknown>()
+    const origSetTimeout = globalThis.setTimeout
+    const origClearTimeout = globalThis.clearTimeout
+    const setSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
       fn: (...args: Array<unknown>) => void,
       ms?: number,
       ...args: Array<unknown>
     ) => {
-      const id = origSetInterval(fn, ms, ...args)
-      activeTimers.add(id)
-      return id
-    }) as typeof setInterval)
-    const clearSpy = vi.spyOn(globalThis, "clearInterval").mockImplementation(((id?: unknown) => {
-      activeTimers.delete(id)
-      return origClearInterval(id as Parameters<typeof clearInterval>[0])
-    }) as typeof clearInterval)
+      const isKeepalive = ms === 18
+      let timerId: ReturnType<typeof setTimeout>
+      const wrapped = (...cbArgs: Array<unknown>) => {
+        if (isKeepalive) activeKeepaliveTimers.delete(timerId)
+        return fn(...cbArgs)
+      }
+      timerId = origSetTimeout(wrapped, ms, ...args)
+      if (isKeepalive) activeKeepaliveTimers.add(timerId)
+      return timerId
+    }) as typeof setTimeout)
+    const clearSpy = vi.spyOn(globalThis, "clearTimeout").mockImplementation(((id?: unknown) => {
+      activeKeepaliveTimers.delete(id)
+      return origClearTimeout(id as Parameters<typeof clearTimeout>[0])
+    }) as typeof clearTimeout)
 
     const fetchMock: typeof fetch = async () => {
       const enc = new TextEncoder()
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
-          await new Promise((resolve) => setTimeout(resolve, 55))
+          await new Promise((resolve) => origSetTimeout(resolve, 55))
           controller.enqueue(
             enc.encode(
               'data: {"choices":[{"index":0,"delta":{"content":"Done thinking"},"finish_reason":"stop"}]}\n\n'
@@ -753,7 +759,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       expect(text).not.toContain("stream_interrupted")
       expect(setSpy).toHaveBeenCalled()
       expect(clearSpy).toHaveBeenCalled()
-      expect(activeTimers.size).toBe(0)
+      expect(activeKeepaliveTimers.size).toBe(0)
     } finally {
       setSpy.mockRestore()
       clearSpy.mockRestore()

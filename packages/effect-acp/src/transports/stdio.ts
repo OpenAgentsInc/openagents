@@ -10,7 +10,11 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 
 import * as Cause from "effect/Cause"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
+import * as Layer from "effect/Layer"
+import * as ManagedRuntime from "effect/ManagedRuntime"
 import * as Queue from "effect/Queue"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
@@ -79,68 +83,68 @@ const createStderrRing = (maxBytes: number) => {
   }
 }
 
-const terminateChildGracefully = (
+const waitForChildEvent = (
+  child: ChildProcessWithoutNullStreams,
+  event: "close" | "exit"
+): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    const onEvent = () => resume(Effect.void)
+    child.once(event, onEvent)
+    return Effect.sync(() => {
+      child.removeListener(event, onEvent)
+    })
+  })
+
+const terminateChildGracefullyEffect = (
   child: ChildProcessWithoutNullStreams,
   gracefulShutdownMs: number
-): Promise<void> =>
-  new Promise((resolve) => {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      resolve()
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    if (child.exitCode !== null || child.signalCode !== null) return
+    const closeFiber = yield* Effect.forkChild(waitForChildEvent(child, "close"))
+    const exitFiber = yield* Effect.forkChild(waitForChildEvent(child, "exit"))
+    yield* Effect.sync(() => {
+      try {
+        child.stdin.end()
+      } catch {
+        // ignore
+      }
+      try {
+        child.kill("SIGTERM")
+      } catch {
+        // ignore
+      }
+    })
+    const graceOutcome = yield* Effect.raceFirst(
+      Fiber.await(closeFiber).pipe(Effect.as("closed" as const)),
+      Effect.raceFirst(
+        Fiber.await(exitFiber).pipe(Effect.as("exited" as const)),
+        Effect.sleep(Duration.millis(Math.max(20, gracefulShutdownMs))).pipe(
+          Effect.as("timeout" as const)
+        )
+      )
+    )
+    if (graceOutcome === "closed") {
+      yield* Fiber.interrupt(exitFiber)
       return
     }
-    let settled = false
-    let killTimer: ReturnType<typeof setTimeout> | null = null
-    let fallbackTimer: ReturnType<typeof setTimeout> | null = null
-
-    const finish = () => {
-      if (settled) return
-      settled = true
-      if (killTimer) clearTimeout(killTimer)
-      if (fallbackTimer) clearTimeout(fallbackTimer)
-      child.removeListener("close", finish)
-      child.removeListener("exit", onExit)
-      resolve()
+    if (graceOutcome === "exited") {
+      yield* Fiber.await(closeFiber).pipe(Effect.timeoutOption(Duration.millis(150)))
+      yield* Fiber.interrupt(closeFiber)
+      return
     }
-
-    const onExit = () => {
-      if (killTimer) {
-        clearTimeout(killTimer)
-        killTimer = null
-      }
-      if (!fallbackTimer) {
-        fallbackTimer = setTimeout(finish, 150)
-        if (typeof fallbackTimer.unref === "function") fallbackTimer.unref()
-      }
-    }
-
-    child.once("close", finish)
-    child.once("exit", onExit)
-
-    try {
-      child.stdin.end()
-    } catch {
-      // ignore
-    }
-    try {
-      child.kill("SIGTERM")
-    } catch {
-      // ignore
-    }
-
-    killTimer = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) {
+    if (child.exitCode === null && child.signalCode === null) {
+      yield* Effect.sync(() => {
         try {
           child.kill("SIGKILL")
         } catch {
           // ignore
         }
-      }
-      if (!fallbackTimer) {
-        fallbackTimer = setTimeout(finish, 250)
-        if (typeof fallbackTimer.unref === "function") fallbackTimer.unref()
-      }
-    }, Math.max(20, gracefulShutdownMs))
-    if (typeof killTimer.unref === "function") killTimer.unref()
+      })
+    }
+    yield* Fiber.await(closeFiber).pipe(Effect.timeoutOption(Duration.millis(250)))
+    yield* Fiber.interrupt(closeFiber)
+    yield* Fiber.interrupt(exitFiber)
   })
 
 export const makeAcpStdioTransport = (
@@ -152,6 +156,15 @@ export const makeAcpStdioTransport = (
     const gracefulShutdownMs = options.gracefulShutdownMs ?? DEFAULT_GRACEFUL_SHUTDOWN_MS
     const stderrRing = createStderrRing(maxStderrBytes)
     const incomingQueue = yield* Queue.unbounded<JsonRpcMessage, AcpTransportError | Cause.Done>()
+    let runtimeDisposed = false
+    const transportRuntime = yield* Effect.acquireRelease(
+      Effect.sync(() => ManagedRuntime.make(Layer.empty)),
+      (rt) =>
+        Effect.suspend(() => {
+          runtimeDisposed = true
+          return Effect.promise(() => rt.dispose().catch(() => undefined))
+        })
+    )
 
     const child = yield* Effect.tryPromise({
       try: async () => {
@@ -229,24 +242,23 @@ export const makeAcpStdioTransport = (
         const immediate = getExitError()
         if (immediate) return Effect.succeed(immediate)
         if (closed) return Effect.succeed(undefined)
-        return Effect.callback<AcpTransportError | undefined>((resume) => {
+        return Effect.callback<void>((resume) => {
           let settled = false
           const finish = () => {
             if (settled) return
             settled = true
-            clearTimeout(timer)
             closeWaiters = closeWaiters.filter((w) => w !== finish)
-            resume(Effect.succeed(getExitError()))
+            resume(Effect.void)
           }
           closeWaiters.push(finish)
-          const timer = setTimeout(finish, Math.max(1, graceMs))
-          if (typeof timer.unref === "function") timer.unref()
           return Effect.sync(() => {
             settled = true
-            clearTimeout(timer)
             closeWaiters = closeWaiters.filter((w) => w !== finish)
           })
-        })
+        }).pipe(
+          Effect.timeoutOption(Duration.millis(Math.max(1, graceMs))),
+          Effect.map(() => getExitError())
+        )
       })
 
     child.stdin.on("error", () => {
@@ -257,13 +269,17 @@ export const makeAcpStdioTransport = (
     const failQueue = (error: AcpTransportError): void => {
       if (queueTerminated) return
       queueTerminated = true
-      Queue.failCauseUnsafe(incomingQueue, Cause.fail(error))
+      if (!runtimeDisposed) {
+        transportRuntime.runSync(Queue.failCause(incomingQueue, Cause.fail(error)))
+      }
     }
 
     const endQueue = (): void => {
       if (queueTerminated) return
       queueTerminated = true
-      Queue.endUnsafe(incomingQueue)
+      if (!runtimeDisposed) {
+        transportRuntime.runSync(Queue.end(incomingQueue))
+      }
     }
 
     const processLineBytes = (rawBytes: Buffer): void => {
@@ -276,7 +292,9 @@ export const makeAcpStdioTransport = (
             stderr: stderrRing.read()
           })
         )
-        void terminateChildGracefully(child, gracefulShutdownMs)
+        if (!runtimeDisposed) {
+          transportRuntime.runFork(terminateChildGracefullyEffect(child, gracefulShutdownMs))
+        }
         return
       }
 
@@ -303,7 +321,9 @@ export const makeAcpStdioTransport = (
         return
       }
       if (parsed.kind === "message") {
-        Queue.offerUnsafe(incomingQueue, parsed.message)
+        if (!runtimeDisposed) {
+          transportRuntime.runSync(Queue.offer(incomingQueue, parsed.message))
+        }
         return
       }
 
@@ -367,7 +387,9 @@ export const makeAcpStdioTransport = (
               })
             )
             lineBuffer = Buffer.alloc(0)
-            void terminateChildGracefully(child, gracefulShutdownMs)
+            if (!runtimeDisposed) {
+              transportRuntime.runFork(terminateChildGracefullyEffect(child, gracefulShutdownMs))
+            }
             return
           }
           lineBuffer = lineBuffer.byteLength === 0 ? Buffer.from(tail) : Buffer.concat([lineBuffer, tail])
@@ -430,8 +452,14 @@ export const makeAcpStdioTransport = (
       for (const waiter of waiters) {
         waiter()
       }
-      return Effect.promise(() => terminateChildGracefully(child, gracefulShutdownMs)).pipe(
-        Effect.ensuring(Effect.sync(() => endQueue()))
+      return terminateChildGracefullyEffect(child, gracefulShutdownMs).pipe(
+        Effect.ensuring(
+          Effect.suspend(() => {
+            if (queueTerminated) return Effect.void
+            queueTerminated = true
+            return Queue.end(incomingQueue).pipe(Effect.asVoid)
+          })
+        )
       )
     })
 

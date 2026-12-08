@@ -356,7 +356,7 @@ export const createStartTurnHandler = (
                 effectiveExecutionTarget === "desktop" ? "desktop" : "cloud"
               )
             : managed.activeRuntimeCapabilities)
-        stateMgr.publish(managed, {
+        yield* stateMgr.publishEffect(managed, {
           ...managed.snapshot,
           seq: managed.snapshot.seq + 1,
           runtimeId: managed.activeRuntimeId,
@@ -438,7 +438,7 @@ export const createStartTurnHandler = (
             ...(activeTeamId !== null ? { teamId: activeTeamId, isShared: true } : {})
           })
           .pipe(Effect.ignore)
-        stateMgr.publish(managed, {
+        yield* stateMgr.publishEffect(managed, {
           ...managed.snapshot,
           seq: managed.snapshot.seq + 1,
           ...(activeProject !== null ? { projectId: activeProject.id } : {}),
@@ -1167,7 +1167,7 @@ export const createStartTurnHandler = (
         ending: null,
         streaming: false
       }
-      stateMgr.publish(managed, {
+      yield* stateMgr.publishEffect(managed, {
         ...cur,
         seq: cur.seq + 1,
         status: "running",
@@ -1255,23 +1255,25 @@ export const createStartTurnHandler = (
                 : attachments.length > 1
                   ? "Shared images"
                   : "Shared image"
-        void generateConversationTitle(titleSeed)
-          .then((res) => {
-            const title = res.title.trim()
-            if (title.length === 0 || managed.snapshot.title.trim().length > 0) return
-            const latest = managed.snapshot
-            stateMgr.publish(managed, {
-              ...latest,
-              seq: latest.seq + 1,
-              title
-            })
-            void Effect.runPromise(
-              store
+        yield* Effect.tryPromise(() => generateConversationTitle(titleSeed)).pipe(
+          Effect.flatMap((res) =>
+            Effect.gen(function*() {
+              const title = res.title.trim()
+              if (title.length === 0 || managed.snapshot.title.trim().length > 0) return
+              const latest = managed.snapshot
+              yield* stateMgr.publishEffect(managed, {
+                ...latest,
+                seq: latest.seq + 1,
+                title
+              })
+              yield* store
                 .updateConversationMeta(sessionOwnerAccountId, sessionId, { title })
                 .pipe(Effect.ignore)
-            )
-          })
-          .catch(() => {})
+            })
+          ),
+          Effect.ignore,
+          Effect.forkIn(managed.scope)
+        )
       }
 
       const taskPayload = {
@@ -1325,40 +1327,41 @@ export const createStartTurnHandler = (
         targetHostLabel
       }
 
-      const markTurnDispatchFailed = (err: SandboxBridgeError) => {
-        managed.activeRoute = null
-        managed.activeTargetHostId = null
-        managed.activeTargetHostLabel = null
-        managed.activeTurnStartedAtMs = 0
-        void Effect.runPromise(
-          store
+      const markTurnDispatchFailed = (
+        err: SandboxBridgeError
+      ): Effect.Effect<never, SessionHubError> =>
+        Effect.gen(function*() {
+          managed.activeRoute = null
+          managed.activeTargetHostId = null
+          managed.activeTargetHostLabel = null
+          managed.activeTurnStartedAtMs = 0
+          yield* store
             .updateTurnState(sessionOwnerAccountId, turnId, {
               state: TURN_STATE_FAILED,
               stopReason: "dispatch_failed",
               error: err.message
             })
-            .pipe(Effect.ignore)
-        )
-        const latest = managed.snapshot
-        stateMgr.publish(managed, {
-          ...latest,
-          seq: latest.seq + 1,
-          status: "error",
-          messages: latest.messages.map((m) =>
-            m.streaming
-              ? settleMessageActivity(m, {
-                  ending: "failed",
-                  nowMs: Date.now(),
-                  markUnfinishedInterrupted: true
-                })
-              : m
-          ),
-          lastError: err.message,
-          phase: null,
-          phaseDetail: null
+            .pipe(Effect.ignore, Effect.forkIn(managed.scope))
+          const latest = managed.snapshot
+          yield* stateMgr.publishEffect(managed, {
+            ...latest,
+            seq: latest.seq + 1,
+            status: "error",
+            messages: latest.messages.map((m) =>
+              m.streaming
+                ? settleMessageActivity(m, {
+                    ending: "failed",
+                    nowMs: Date.now(),
+                    markUnfinishedInterrupted: true
+                  })
+                : m
+            ),
+            lastError: err.message,
+            phase: null,
+            phaseDetail: null
+          })
+          return yield* Effect.fail(new SessionHubError(err.message, err.status))
         })
-        return new SessionHubError(err.message, err.status)
-      }
 
       if (preparedDirectSimpleChat !== null) {
         startPreparedDirectSimpleChat(preparedDirectSimpleChat, {
@@ -1370,11 +1373,11 @@ export const createStartTurnHandler = (
         if (useDirect && backend.direct) {
           yield* backend.direct
             .sendTask(sessionId, taskPayload)
-            .pipe(Effect.mapError(markTurnDispatchFailed))
+            .pipe(Effect.catch(markTurnDispatchFailed))
         } else if (attachedWorker) {
           yield* attachedWorker
             .sendTask(taskPayload)
-            .pipe(Effect.mapError(markTurnDispatchFailed))
+            .pipe(Effect.catch(markTurnDispatchFailed))
         }
       }
 

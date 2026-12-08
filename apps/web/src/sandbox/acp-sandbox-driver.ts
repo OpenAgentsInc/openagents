@@ -145,6 +145,7 @@ export const createAcpSandboxDriver = (
 ): SandboxDriverHandle => {
   const driverRuntime = ManagedRuntime.make(Layer.empty)
   let driverDisposed = false
+  let runtimeDisposed = false
   const capabilities = getProviderCapabilities(harness)
   const rpcTimeoutMs = opts.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS
   const configCache = new AntigravityConfigOptionsCache(60_000)
@@ -186,14 +187,26 @@ export const createAcpSandboxDriver = (
     for (const fn of activityBumpListeners) fn()
   }
 
-  const cancelAllPendingPermissions = () => {
-    for (const [ticket, entry] of pendingPermissions.entries()) {
+  const resolveDeferredSync = <A, E>(deferred: Deferred.Deferred<A, E>, value: A): void => {
+    if (!runtimeDisposed) {
+      driverRuntime.runSync(Deferred.succeed(deferred, value))
+    }
+  }
+
+  const cancelAllPendingPermissionsEffect: Effect.Effect<void> = Effect.gen(function*() {
+    for (const [ticket, entry] of [...pendingPermissions.entries()]) {
       pendingPermissions.delete(ticket)
       if (entry.kind === "elicitation") {
-        Deferred.doneUnsafe(entry.deferred, Exit.succeed({ action: "cancel" }))
+        yield* Deferred.succeed(entry.deferred, { action: "cancel" })
       } else {
-        Deferred.doneUnsafe(entry.deferred, Exit.succeed({ outcome: { outcome: "cancelled" } }))
+        yield* Deferred.succeed(entry.deferred, { outcome: { outcome: "cancelled" } })
       }
+    }
+  })
+
+  const cancelAllPendingPermissions = () => {
+    if (!runtimeDisposed) {
+      driverRuntime.runSync(cancelAllPendingPermissionsEffect)
     }
   }
 
@@ -214,7 +227,7 @@ export const createAcpSandboxDriver = (
         sentInitialContext = false
       }
       supportsAntigravitySystemAppend = false
-      cancelAllPendingPermissions()
+      yield* cancelAllPendingPermissionsEffect
       if (scopeToClose) {
         yield* Scope.close(scopeToClose, Exit.void).pipe(Effect.ignore)
       }
@@ -1107,7 +1120,7 @@ class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
         selectedOption: req.option,
         freeText: req.why
       })
-      Deferred.doneUnsafe(pending.deferred, Exit.succeed(payload))
+      resolveDeferredSync(pending.deferred, payload)
       return
     }
 
@@ -1118,13 +1131,11 @@ class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
           o.kind === "reject_once" ||
           o.kind === "reject_always"
       )
-      Deferred.doneUnsafe(
+      resolveDeferredSync(
         pending.deferred,
-        Exit.succeed(
-          rejectOpt
-            ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
-            : { outcome: { outcome: "cancelled" } }
-        )
+        rejectOpt
+          ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
+          : { outcome: { outcome: "cancelled" } }
       )
       return
     }
@@ -1134,13 +1145,11 @@ class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
       pending.options.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ||
       pending.options[0]
 
-    Deferred.doneUnsafe(
+    resolveDeferredSync(
       pending.deferred,
-      Exit.succeed(
-        chosen
-          ? { outcome: { outcome: "selected", optionId: chosen.optionId } }
-          : { outcome: { outcome: "cancelled" } }
-      )
+      chosen
+        ? { outcome: { outcome: "selected", optionId: chosen.optionId } }
+        : { outcome: { outcome: "cancelled" } }
     )
   }
 
@@ -1201,6 +1210,7 @@ class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
           yield* teardownActiveRuntimeEffect()
         })
       )
+      runtimeDisposed = true
       await driverRuntime.dispose()
     }
   }

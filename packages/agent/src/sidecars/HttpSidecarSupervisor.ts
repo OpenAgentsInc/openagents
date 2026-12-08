@@ -14,7 +14,7 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import net from "node:net"
 import path from "node:path"
-import { Context, Deferred, Duration, Effect, Exit, Layer, ManagedRuntime, Option, Ref, type Scope } from "effect"
+import { Context, Deferred, Duration, Effect, Layer, ManagedRuntime, Option, Ref, type Scope } from "effect"
 import {
   SidecarEarlyExitError,
   SidecarHealthTimeoutError,
@@ -120,8 +120,10 @@ export const isPortAvailableEffect = Effect.fn("HttpSidecarSupervisor.isPortAvai
   }
 )
 
+const sidecarSharedRuntime = ManagedRuntime.make(Layer.empty)
+
 export function isPortAvailable(port: number): Promise<boolean> {
-  return Effect.runPromise(isPortAvailableEffect(port))
+  return sidecarSharedRuntime.runPromise(isPortAvailableEffect(port))
 }
 
 /**
@@ -181,7 +183,7 @@ export const findFreeLocalPortEffect = Effect.fn("HttpSidecarSupervisor.findFree
 )
 
 export function findFreeLocalPort(opts: FindFreePortOptions = {}): Promise<number> {
-  return Effect.runPromise(findFreeLocalPortEffect(opts))
+  return sidecarSharedRuntime.runPromise(findFreeLocalPortEffect(opts))
 }
 
 /**
@@ -211,7 +213,7 @@ export const readLogTailEffect = Effect.fn("HttpSidecarSupervisor.readLogTail")(
 )
 
 export function readLogTail(logPath: string, maxLines = 5): Promise<Array<string>> {
-  return Effect.runPromise(readLogTailEffect(logPath, maxLines))
+  return sidecarSharedRuntime.runPromise(readLogTailEffect(logPath, maxLines))
 }
 
 export const probeSidecarHealthEffect = Effect.fn("HttpSidecarSupervisor.probeSidecarHealth")(
@@ -246,7 +248,7 @@ export function probeSidecarHealth<THealth>(
   portOrUrl: number | string,
   opts: ProbeSidecarHealthOptions<THealth>
 ): Promise<THealth | null> {
-  return Effect.runPromise(probeSidecarHealthEffect(portOrUrl, opts))
+  return sidecarSharedRuntime.runPromise(probeSidecarHealthEffect(portOrUrl, opts))
 }
 
 interface SupervisorMutableState {
@@ -420,7 +422,7 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
                 yield* Deferred.succeed(exitedDeferred, undefined)
               } else {
                 child.once("exit", () => {
-                  Deferred.doneUnsafe(exitedDeferred, Exit.void)
+                  sidecarSharedRuntime.runSync(Deferred.succeed(exitedDeferred, undefined))
                 })
               }
             }
@@ -589,7 +591,7 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       child.once("close", () => {
         for (const flush of pendingStreamBuffers) flush()
         childClosed = true
-        Deferred.doneUnsafe(childClosedDeferred, Exit.void)
+        sidecarSharedRuntime.runSync(Deferred.succeed(childClosedDeferred, undefined))
         logStream?.end()
         logStream = null
       })
@@ -624,7 +626,7 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       fs.closeSync(logFd)
       child.once("close", () => {
         childClosed = true
-        Deferred.doneUnsafe(childClosedDeferred, Exit.void)
+        sidecarSharedRuntime.runSync(Deferred.succeed(childClosedDeferred, undefined))
       })
     }
 
@@ -697,7 +699,7 @@ export const makeHttpSidecarSupervisorEffect = Effect.fn(
       exitedEarly = true
       exitCode = code
       exitSignal = sig
-      Deferred.doneUnsafe(childExitDeferred, Exit.succeed({ code, signal: sig }))
+      sidecarSharedRuntime.runSync(Deferred.succeed(childExitDeferred, { code, signal: sig }))
     })
 
     const tailCount = spec.logTailLines ?? 5

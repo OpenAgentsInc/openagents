@@ -1,6 +1,6 @@
 // Firm reason: 1 (Effect v4 SlackAgentService control-plane API composing SlackAgentStore, SlackEventProcessor, SlackTurnBridge, and SlackSocketModeManager).
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer, Option, Redacted } from "effect"
+import { Context, Effect, Layer, ManagedRuntime, Option, Redacted } from "effect"
 import { loadSlackAgentEnvConfig } from "../ServerEnvConfig.ts"
 import { verifySlackRequestSignature } from "@openagentsinc/shared/node/slack-signature.ts"
 import {
@@ -216,6 +216,7 @@ export const makeSlackAgentServiceImpl = (deps: {
     ...(options?.customTurnRunner ? { customTurnRunner: options.customTurnRunner } : {})
   })
 
+  const bgRuntime = ManagedRuntime.make(Layer.empty)
   const inFlightTasks = new Set<Promise<void>>()
   const trackBgEffect = <E>(eff: Effect.Effect<void, E>): Promise<void> => {
     let resolveDone!: () => void
@@ -223,7 +224,7 @@ export const makeSlackAgentServiceImpl = (deps: {
       resolveDone = resolve
     })
     inFlightTasks.add(done)
-    Effect.runFork(
+    bgRuntime.runFork(
       eff.pipe(
         Effect.ignore,
         Effect.ensuring(
@@ -236,6 +237,26 @@ export const makeSlackAgentServiceImpl = (deps: {
     )
     return done
   }
+
+  const forkBgEffect = <E>(eff: Effect.Effect<void, E>): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      let resolveDone!: () => void
+      const done = new Promise<void>((resolve) => {
+        resolveDone = resolve
+      })
+      inFlightTasks.add(done)
+      return eff.pipe(
+        Effect.ignore,
+        Effect.ensuring(
+          Effect.sync(() => {
+            inFlightTasks.delete(done)
+            resolveDone()
+          })
+        ),
+        Effect.forkDetach,
+        Effect.asVoid
+      )
+    })
 
   const actionReviewer = makeSlackActionReviewer()
   const codeUpkeep = makeSlackCodeUpkeepService({ eventWaitMs: 30_000 })
@@ -302,8 +323,7 @@ export const makeSlackAgentServiceImpl = (deps: {
         )
       },
       onSlashCommand: async (teamId, params) => {
-        // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: external Slack Socket Mode WebSocket handler boundary
-        return await Effect.runPromise(
+        return await bgRuntime.runPromise(
           Effect.gen(function*() {
             const ws = yield* store.loadWorkspaceByTeam(teamId)
             if (!ws) return null
@@ -964,7 +984,7 @@ export const makeSlackAgentServiceImpl = (deps: {
           try: () => store.verifyWebhookForWorkspace(ws, opts),
           catch: mapCaught
         })
-        trackBgEffect(processor.processEventsPayload(ws, parsed))
+        yield* forkBgEffect(processor.processEventsPayload(ws, parsed))
         return { ok: true }
       }),
 
@@ -987,7 +1007,7 @@ export const makeSlackAgentServiceImpl = (deps: {
           try: () => store.verifyWebhookForWorkspace(ws, opts),
           catch: mapCaught
         })
-        trackBgEffect(processor.processInteractivePayload(ws, opts.payload))
+        yield* forkBgEffect(processor.processInteractivePayload(ws, opts.payload))
         return { ok: true }
       }),
 
@@ -1020,6 +1040,7 @@ export const makeSlackAgentServiceImpl = (deps: {
 
     shutdown: () => {
       socketManager.stopAll()
+      void bgRuntime.dispose().catch(() => undefined)
     },
 
     actionReviewer,

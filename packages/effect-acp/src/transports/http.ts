@@ -16,8 +16,11 @@
 import * as Cause from "effect/Cause"
 import * as Clock from "effect/Clock"
 import * as Context from "effect/Context"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
+import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
+import * as ManagedRuntime from "effect/ManagedRuntime"
 import * as Queue from "effect/Queue"
 import * as Ref from "effect/Ref"
 import type * as Scope from "effect/Scope"
@@ -58,6 +61,41 @@ export interface AcpHttpStreamTransport extends AcpTransport {
 
 // ---- In-Memory Sticky Affinity Cookie Jar ----
 
+const cookieJarRuntime = ManagedRuntime.make(Layer.empty)
+
+const applySetCookieHeader = (
+  cookies: Map<string, string>,
+  headerValue: string,
+  nowMs: number
+): void => {
+  const parts = headerValue.split(";").map((p) => p.trim())
+  const pair = parts[0]
+  if (!pair) return
+  const eqIdx = pair.indexOf("=")
+  if (eqIdx <= 0) return
+  const name = pair.slice(0, eqIdx).trim()
+  const value = pair.slice(eqIdx + 1).trim()
+  if (!name) return
+
+  let expired = false
+  for (const attr of parts.slice(1)) {
+    const lower = attr.toLowerCase()
+    if (lower.startsWith("max-age=")) {
+      const secs = Number(lower.slice("max-age=".length))
+      if (Number.isFinite(secs) && secs <= 0) expired = true
+    } else if (lower.startsWith("expires=")) {
+      const ts = Date.parse(attr.slice("expires=".length))
+      if (Number.isFinite(ts) && ts <= nowMs) expired = true
+    }
+  }
+
+  if (expired) {
+    cookies.delete(name)
+  } else {
+    cookies.set(name, value)
+  }
+}
+
 export class AcpCookieJar {
   private readonly cookiesRef: Ref.Ref<Map<string, string>>
 
@@ -75,7 +113,7 @@ export class AcpCookieJar {
         map.set(k, v)
       }
     }
-    this.cookiesRef = Ref.makeUnsafe(map)
+    this.cookiesRef = cookieJarRuntime.runSync(Ref.make(map))
   }
 
   static make(initial?: Readonly<Record<string, string>>): Effect.Effect<AcpCookieJar> {
@@ -107,44 +145,20 @@ export class AcpCookieJar {
   }
 
   ingestSetCookieHeader(headerValue: string, nowMs = Date.now()): void {
-    const parts = headerValue.split(";").map((p) => p.trim())
-    const pair = parts[0]
-    if (!pair) return
-    const eqIdx = pair.indexOf("=")
-    if (eqIdx <= 0) return
-    const name = pair.slice(0, eqIdx).trim()
-    const value = pair.slice(eqIdx + 1).trim()
-    if (!name) return
-
-    let expired = false
-    for (const attr of parts.slice(1)) {
-      const lower = attr.toLowerCase()
-      if (lower.startsWith("max-age=")) {
-        const secs = Number(lower.slice("max-age=".length))
-        if (Number.isFinite(secs) && secs <= 0) expired = true
-      } else if (lower.startsWith("expires=")) {
-        const ts = Date.parse(attr.slice("expires=".length))
-        if (Number.isFinite(ts) && ts <= nowMs) expired = true
-      }
-    }
-
-    const cookies = Ref.getUnsafe(this.cookiesRef)
-    if (expired) {
-      cookies.delete(name)
-    } else {
-      cookies.set(name, value)
-    }
+    const cookies = cookieJarRuntime.runSync(Ref.get(this.cookiesRef))
+    applySetCookieHeader(cookies, headerValue, nowMs)
   }
 
   readonly ingestSetCookieHeaderEffect = Effect.fn("AcpCookieJar.ingestSetCookieHeader")(
     function*(this: AcpCookieJar, headerValue: string) {
       const nowMs = yield* Clock.currentTimeMillis
-      this.ingestSetCookieHeader(headerValue, nowMs)
+      const cookies = yield* Ref.get(this.cookiesRef)
+      applySetCookieHeader(cookies, headerValue, nowMs)
     }
   )
 
   toCookieHeader(): string | undefined {
-    const cookies = Ref.getUnsafe(this.cookiesRef)
+    const cookies = cookieJarRuntime.runSync(Ref.get(this.cookiesRef))
     if (cookies.size === 0) return undefined
     return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ")
   }
@@ -156,7 +170,7 @@ export class AcpCookieJar {
   }
 
   snapshot(): Readonly<Record<string, string>> {
-    return Object.fromEntries(Ref.getUnsafe(this.cookiesRef).entries())
+    return Object.fromEntries(cookieJarRuntime.runSync(Ref.get(this.cookiesRef)).entries())
   }
 
   get snapshotEffect(): Effect.Effect<Readonly<Record<string, string>>> {
@@ -164,7 +178,7 @@ export class AcpCookieJar {
   }
 
   clear(): void {
-    Ref.getUnsafe(this.cookiesRef).clear()
+    cookieJarRuntime.runSync(Ref.get(this.cookiesRef)).clear()
   }
 
   get clearEffect(): Effect.Effect<void> {
@@ -271,30 +285,13 @@ const extractSessionIdFromParams = (params: unknown): string | undefined => {
     : undefined
 }
 
-const waitDelay = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise((resolve) => {
-    if (signal.aborted || ms <= 0) {
-      resolve()
-      return
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort)
-      resolve()
-    }, ms)
-    if (typeof timer.unref === "function") timer.unref()
-    const onAbort = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    signal.addEventListener("abort", onAbort, { once: true })
-  })
-
 // ---- Transport Implementation ----
 
 interface ActiveSseStream {
   readonly scopeKey: string
   readonly sessionId: string | undefined
   readonly controller: AbortController
+  fiber?: Fiber.Fiber<void, never> | undefined
   lastEventId: string | undefined
   closed: boolean
 }
@@ -303,8 +300,9 @@ export const makeAcpHttpStreamTransport = (
   options: AcpHttpStreamTransportOptions
 ): Effect.Effect<AcpHttpStreamTransport, never, Scope.Scope> =>
   Effect.gen(function* () {
+    const scope = yield* Effect.scope
     const fetchImpl = options.fetch ?? globalThis.fetch
-    const cookieJar = new AcpCookieJar(options.initialCookies)
+    const cookieJar = yield* AcpCookieJar.make(options.initialCookies)
     const autoReconnectSse = options.autoReconnectSse ?? true
     const maxReconnectAttempts = options.maxReconnectAttempts ?? 3
     const reconnectDelayMs = options.reconnectDelayMs ?? 15
@@ -318,17 +316,18 @@ export const makeAcpHttpStreamTransport = (
     let closed = false
     let queueTerminated = false
 
-    const endQueue = () => {
-      if (queueTerminated) return
+    const endQueueEffect: Effect.Effect<void> = Effect.suspend(() => {
+      if (queueTerminated) return Effect.void
       queueTerminated = true
-      Queue.endUnsafe(incomingQueue)
-    }
+      return Queue.end(incomingQueue).pipe(Effect.asVoid)
+    })
 
-    const failQueue = (err: AcpTransportError) => {
-      if (queueTerminated) return
-      queueTerminated = true
-      Queue.failCauseUnsafe(incomingQueue, Cause.fail(err))
-    }
+    const failQueueEffect = (err: AcpTransportError): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        if (queueTerminated) return Effect.void
+        queueTerminated = true
+        return Queue.failCause(incomingQueue, Cause.fail(err)).pipe(Effect.asVoid)
+      })
 
     const buildHeaders = (extra: Record<string, string>): Record<string, string> => {
       const merged: Record<string, string> = {
@@ -344,348 +343,389 @@ export const makeAcpHttpStreamTransport = (
       return merged
     }
 
-    const deliverIncomingMessage = (msg: JsonRpcMessage): void => {
-      if (isJsonRpcRequest(msg)) {
-        const sid = extractSessionIdFromParams(msg.params)
-        if (sid !== undefined) {
-          incomingRequestSessionIds.set(idKey(msg.id), sid)
-        }
-      }
-      if (!queueTerminated) {
-        Queue.offerUnsafe(incomingQueue, msg)
-      }
-    }
-
-    const openSseStreamInternal = async (sessionId: string | undefined): Promise<void> => {
-      if (closed) return
-      if (!connectionId) {
-        throw new AcpTransportError({
-          transport: "http",
-          operation: "sse",
-          detail: "Cannot open SSE stream before initialize establishes Acp-Connection-Id"
-        })
-      }
-      const scopeKey = sessionId ? `session:${sessionId}` : "connection"
-      const existing = activeStreams.get(scopeKey)
-      if (existing && !existing.closed) return
-
-      const controller = new AbortController()
-      const streamState: ActiveSseStream = {
-        scopeKey,
-        sessionId,
-        controller,
-        lastEventId: lastEventIds.get(scopeKey),
-        closed: false
-      }
-      activeStreams.set(scopeKey, streamState)
-
-      const connectOnce = async (): Promise<Response> => {
-        const headers = buildHeaders({
-          Accept: "text/event-stream",
-          [ACP_CONNECTION_ID_HEADER]: connectionId!,
-          ...(sessionId !== undefined ? { [ACP_SESSION_ID_HEADER]: sessionId } : {}),
-          ...(streamState.lastEventId !== undefined
-            ? { "Last-Event-ID": streamState.lastEventId }
-            : {})
-        })
-        const res = await fetchImpl(options.url, {
-          method: "GET",
-          headers,
-          signal: controller.signal
-        })
-        cookieJar.ingestResponseHeaders(res.headers)
-        if (!res.ok) {
-          const text = await res.text().catch(() => "")
-          throw new AcpTransportError({
-            transport: "http",
-            operation: "sse",
-            statusCode: res.status,
-            detail: text || `SSE GET ${options.url} failed with HTTP ${res.status}`
-          })
-        }
-        return res
-      }
-
-      const initialResponse = await connectOnce().catch((err) => {
-        activeStreams.delete(scopeKey)
-        throw err instanceof AcpTransportError
-          ? err
-          : new AcpTransportError({
-              transport: "http",
-              operation: "sse",
-              detail: err instanceof Error ? err.message : String(err),
-              cause: err
-            })
-      })
-
-      const pumpLoop = async (firstResponse: Response) => {
-        let currentRes: Response | null = firstResponse
-        let reconnectAttempt = 0
-
-        while (!closed && !streamState.closed && !controller.signal.aborted) {
-          try {
-            if (!currentRes) {
-              currentRes = await connectOnce()
-              reconnectAttempt = 0
-            }
-            const body = currentRes.body
-            if (!body) {
-              currentRes = null
-              break
-            }
-            const reader = body.getReader()
-            const decoder = new TextDecoder()
-            const parser = createSseParser((ev) => {
-              if (ev.id !== undefined) {
-                streamState.lastEventId = ev.id
-                lastEventIds.set(scopeKey, ev.id)
-              }
-              const trimmed = ev.data.trim()
-              if (trimmed.length === 0) return
-              const parsed = parseJsonRpcText(trimmed)
-              if (parsed.kind === "message") {
-                deliverIncomingMessage(parsed.message)
-              }
-            })
-
-            try {
-              while (!closed && !streamState.closed && !controller.signal.aborted) {
-                const { value, done } = await reader.read()
-                if (done) break
-                if (value) {
-                  parser.push(decoder.decode(value, { stream: true }))
-                }
-              }
-              parser.push(decoder.decode())
-              parser.end()
-            } finally {
-              reader.releaseLock()
-            }
-
-            currentRes = null
-            if (closed || streamState.closed || controller.signal.aborted) return
-            if (!autoReconnectSse || reconnectAttempt >= maxReconnectAttempts) return
-            reconnectAttempt += 1
-            await waitDelay(reconnectDelayMs, controller.signal)
-          } catch (err) {
-            currentRes = null
-            if (closed || streamState.closed || controller.signal.aborted) return
-            if (!autoReconnectSse || reconnectAttempt >= maxReconnectAttempts) {
-              const transportErr =
-                err instanceof AcpTransportError
-                  ? err
-                  : new AcpTransportError({
-                      transport: "http",
-                      operation: "sse",
-                      detail: err instanceof Error ? err.message : String(err),
-                      cause: err
-                    })
-              if (!sessionId) {
-                failQueue(transportErr)
-              }
-              return
-            }
-            reconnectAttempt += 1
-            await waitDelay(reconnectDelayMs, controller.signal)
+    const deliverIncomingMessageEffect = (msg: JsonRpcMessage): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        if (isJsonRpcRequest(msg)) {
+          const sid = extractSessionIdFromParams(msg.params)
+          if (sid !== undefined) {
+            incomingRequestSessionIds.set(idKey(msg.id), sid)
           }
         }
-      }
-
-      void pumpLoop(initialResponse)
-    }
-
-    const openSessionStream = (sessionId: string): Effect.Effect<void, AcpTransportError> =>
-      Effect.tryPromise({
-        try: () => openSseStreamInternal(sessionId),
-        catch: (err) =>
-          err instanceof AcpTransportError
-            ? err
-            : new AcpTransportError({
-                transport: "http",
-                operation: "sse",
-                detail: err instanceof Error ? err.message : String(err),
-                cause: err
-              })
+        return queueTerminated ? Effect.void : Queue.offer(incomingQueue, msg).pipe(Effect.asVoid)
       })
 
+    const toSseTransportError = (err: unknown): AcpTransportError =>
+      err instanceof AcpTransportError
+        ? err
+        : new AcpTransportError({
+            transport: "http",
+            operation: "sse",
+            detail: err instanceof Error ? err.message : String(err),
+            cause: err
+          })
+
+    const openSseStreamInternalEffect = (
+      sessionId: string | undefined
+    ): Effect.Effect<void, AcpTransportError> =>
+      Effect.gen(function* () {
+        if (closed) return
+        if (!connectionId) {
+          return yield* Effect.fail(
+            new AcpTransportError({
+              transport: "http",
+              operation: "sse",
+              detail: "Cannot open SSE stream before initialize establishes Acp-Connection-Id"
+            })
+          )
+        }
+        const scopeKey = sessionId ? `session:${sessionId}` : "connection"
+        const existing = activeStreams.get(scopeKey)
+        if (existing && !existing.closed) return
+
+        const controller = new AbortController()
+        const streamState: ActiveSseStream = {
+          scopeKey,
+          sessionId,
+          controller,
+          lastEventId: lastEventIds.get(scopeKey),
+          closed: false
+        }
+        activeStreams.set(scopeKey, streamState)
+
+        const connectOnceEffect = (): Effect.Effect<Response, AcpTransportError> =>
+          Effect.tryPromise({
+            try: async () => {
+              const headers = buildHeaders({
+                Accept: "text/event-stream",
+                [ACP_CONNECTION_ID_HEADER]: connectionId!,
+                ...(sessionId !== undefined ? { [ACP_SESSION_ID_HEADER]: sessionId } : {}),
+                ...(streamState.lastEventId !== undefined
+                  ? { "Last-Event-ID": streamState.lastEventId }
+                  : {})
+              })
+              const res = await fetchImpl(options.url, {
+                method: "GET",
+                headers,
+                signal: controller.signal
+              })
+              cookieJar.ingestResponseHeaders(res.headers)
+              if (!res.ok) {
+                const text = await res.text().catch(() => "")
+                throw new AcpTransportError({
+                  transport: "http",
+                  operation: "sse",
+                  statusCode: res.status,
+                  detail: text || `SSE GET ${options.url} failed with HTTP ${res.status}`
+                })
+              }
+              return res
+            },
+            catch: toSseTransportError
+          })
+
+        const initialResponse = yield* connectOnceEffect().pipe(
+          Effect.tapError(() =>
+            Effect.sync(() => {
+              activeStreams.delete(scopeKey)
+            })
+          )
+        )
+
+        const sleepReconnectEffect: Effect.Effect<void> =
+          reconnectDelayMs <= 0 || controller.signal.aborted
+            ? Effect.void
+            : Effect.sleep(Duration.millis(reconnectDelayMs))
+
+        const pumpLoopEffect = (firstResponse: Response): Effect.Effect<void> =>
+          Effect.gen(function* () {
+            let currentRes: Response | null = firstResponse
+            let reconnectAttempt = 0
+
+            while (!closed && !streamState.closed && !controller.signal.aborted) {
+              const stepResult = yield* Effect.gen(function* () {
+                if (!currentRes) {
+                  currentRes = yield* connectOnceEffect()
+                  reconnectAttempt = 0
+                }
+                const body = currentRes.body
+                if (!body) {
+                  currentRes = null
+                  return "break" as const
+                }
+                const reader = body.getReader()
+                const decoder = new TextDecoder()
+                const pendingMessages: Array<JsonRpcMessage> = []
+                const parser = createSseParser((ev) => {
+                  if (ev.id !== undefined) {
+                    streamState.lastEventId = ev.id
+                    lastEventIds.set(scopeKey, ev.id)
+                  }
+                  const trimmed = ev.data.trim()
+                  if (trimmed.length === 0) return
+                  const parsed = parseJsonRpcText(trimmed)
+                  if (parsed.kind === "message") {
+                    pendingMessages.push(parsed.message)
+                  }
+                })
+
+                const flushPending = Effect.gen(function* () {
+                  if (pendingMessages.length === 0) return
+                  const batch = pendingMessages.splice(0)
+                  for (const msg of batch) {
+                    yield* deliverIncomingMessageEffect(msg)
+                  }
+                })
+
+                yield* Effect.gen(function* () {
+                  while (!closed && !streamState.closed && !controller.signal.aborted) {
+                    const readRes = yield* Effect.tryPromise({
+                      try: () => reader.read(),
+                      catch: toSseTransportError
+                    })
+                    if (readRes.done) break
+                    if (readRes.value) {
+                      parser.push(decoder.decode(readRes.value, { stream: true }))
+                      yield* flushPending
+                    }
+                  }
+                  parser.push(decoder.decode())
+                  parser.end()
+                  yield* flushPending
+                }).pipe(
+                  Effect.ensuring(
+                    Effect.sync(() => {
+                      reader.releaseLock()
+                    })
+                  )
+                )
+
+                currentRes = null
+                return "continue" as const
+              }).pipe(Effect.result)
+
+              if (stepResult._tag === "Success") {
+                if (stepResult.success === "break") break
+                if (closed || streamState.closed || controller.signal.aborted) return
+                if (!autoReconnectSse || reconnectAttempt >= maxReconnectAttempts) return
+                reconnectAttempt += 1
+                yield* sleepReconnectEffect
+              } else {
+                currentRes = null
+                if (closed || streamState.closed || controller.signal.aborted) return
+                if (!autoReconnectSse || reconnectAttempt >= maxReconnectAttempts) {
+                  if (!sessionId) {
+                    yield* failQueueEffect(stepResult.failure)
+                  }
+                  return
+                }
+                reconnectAttempt += 1
+                yield* sleepReconnectEffect
+              }
+            }
+          })
+
+        streamState.fiber = yield* Effect.forkIn(pumpLoopEffect(initialResponse), scope)
+      })
+
+    const openSessionStream = (sessionId: string): Effect.Effect<void, AcpTransportError> =>
+      openSseStreamInternalEffect(sessionId)
+
     const closeSessionStream = (sessionId: string): Effect.Effect<void> =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const scopeKey = `session:${sessionId}`
         const stream = activeStreams.get(scopeKey)
         if (!stream) return
         stream.closed = true
         stream.controller.abort()
         activeStreams.delete(scopeKey)
+        if (stream.fiber) {
+          yield* Fiber.interrupt(stream.fiber)
+        }
       })
 
+    const toPostTransportError = (err: unknown): AcpTransportError =>
+      err instanceof AcpTransportError
+        ? err
+        : new AcpTransportError({
+            transport: "http",
+            operation: "post",
+            detail: err instanceof Error ? err.message : String(err),
+            cause: err
+          })
+
     const send = (message: JsonRpcMessage): Effect.Effect<void, AcpTransportError> =>
-      Effect.tryPromise({
-        try: async () => {
-          if (closed) {
-            throw new AcpTransportError({
+      Effect.gen(function* () {
+        if (closed) {
+          return yield* Effect.fail(
+            new AcpTransportError({
               transport: "http",
               operation: "post",
               detail: "Cannot POST message: HTTP ACP transport is closed"
             })
-          }
+          )
+        }
 
-          const isInitialize =
-            isJsonRpcRequest(message) && message.method === "initialize"
+        const isInitialize = isJsonRpcRequest(message) && message.method === "initialize"
 
-          let sessionId: string | undefined
-          if ("method" in message) {
-            sessionId = extractSessionIdFromParams(message.params)
-          } else if (isJsonRpcResponse(message) && message.id !== null) {
-            const key = idKey(message.id)
-            sessionId = incomingRequestSessionIds.get(key)
-            incomingRequestSessionIds.delete(key)
-          }
+        let sessionId: string | undefined
+        if ("method" in message) {
+          sessionId = extractSessionIdFromParams(message.params)
+        } else if (isJsonRpcResponse(message) && message.id !== null) {
+          const key = idKey(message.id)
+          sessionId = incomingRequestSessionIds.get(key)
+          incomingRequestSessionIds.delete(key)
+        }
 
-          const extraHeaders: Record<string, string> = {
-            "Content-Type": "application/json",
-            Accept: "application/json"
-          }
-          if (!isInitialize && connectionId !== undefined) {
-            extraHeaders[ACP_CONNECTION_ID_HEADER] = connectionId
-          }
-          if (sessionId !== undefined) {
-            extraHeaders[ACP_SESSION_ID_HEADER] = sessionId
-          }
+        const extraHeaders: Record<string, string> = {
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        }
+        if (!isInitialize && connectionId !== undefined) {
+          extraHeaders[ACP_CONNECTION_ID_HEADER] = connectionId
+        }
+        if (sessionId !== undefined) {
+          extraHeaders[ACP_SESSION_ID_HEADER] = sessionId
+        }
 
-          const res = await fetchImpl(options.url, {
-            method: "POST",
-            headers: buildHeaders(extraHeaders),
-            body: JSON.stringify(message)
+        const res = yield* Effect.tryPromise({
+          try: () =>
+            fetchImpl(options.url, {
+              method: "POST",
+              headers: buildHeaders(extraHeaders),
+              body: JSON.stringify(message)
+            }),
+          catch: toPostTransportError
+        })
+        cookieJar.ingestResponseHeaders(res.headers)
+
+        if (isInitialize) {
+          const headerConnId = res.headers.get(ACP_CONNECTION_ID_HEADER)
+          const bodyText = yield* Effect.tryPromise({
+            try: () => res.text(),
+            catch: toPostTransportError
           })
-          cookieJar.ingestResponseHeaders(res.headers)
-
-          if (isInitialize) {
-            const headerConnId = res.headers.get(ACP_CONNECTION_ID_HEADER)
-            const bodyText = await res.text()
-            if (!res.ok) {
-              // Still surface JSON-RPC error responses (e.g., 400 with -32602 / -32022) if present
-              const parsedErr = parseJsonRpcText(bodyText)
-              if (parsedErr.kind === "message" && isJsonRpcResponse(parsedErr.message)) {
-                deliverIncomingMessage(parsedErr.message)
-                return
-              }
-              throw new AcpTransportError({
+          if (!res.ok) {
+            const parsedErr = parseJsonRpcText(bodyText)
+            if (parsedErr.kind === "message" && isJsonRpcResponse(parsedErr.message)) {
+              yield* deliverIncomingMessageEffect(parsedErr.message)
+              return
+            }
+            return yield* Effect.fail(
+              new AcpTransportError({
                 transport: "http",
                 operation: "initialize",
                 statusCode: res.status,
                 detail: bodyText || `POST ${options.url} initialize failed with HTTP ${res.status}`
               })
-            }
+            )
+          }
 
-            let parsedJson: unknown
-            try {
-              parsedJson = JSON.parse(bodyText)
-            } catch (cause) {
-              throw new AcpTransportError({
+          let parsedJson: unknown
+          try {
+            parsedJson = JSON.parse(bodyText)
+          } catch (cause) {
+            return yield* Effect.fail(
+              new AcpTransportError({
                 transport: "http",
                 operation: "initialize",
                 detail: "Invalid JSON body in HTTP initialize response",
                 cause
               })
-            }
-            const validated = validateJsonRpcValue(parsedJson)
-            if (validated.kind !== "message") {
-              throw new AcpTransportError({
+            )
+          }
+          const validated = validateJsonRpcValue(parsedJson)
+          if (validated.kind !== "message") {
+            return yield* Effect.fail(
+              new AcpTransportError({
                 transport: "http",
                 operation: "initialize",
                 detail: `Invalid JSON-RPC initialize response: ${validated.kind}`
               })
-            }
-
-            const bodyConnId =
-              "result" in validated.message
-                ? asRecord(validated.message.result)?.["connectionId"]
-                : undefined
-            const resolvedConnId =
-              headerConnId ?? (typeof bodyConnId === "string" ? bodyConnId : undefined)
-            if (resolvedConnId) {
-              connectionId = resolvedConnId
-              await openSseStreamInternal(undefined)
-            }
-            deliverIncomingMessage(validated.message)
-            return
+            )
           }
 
-          if (res.status === 202) {
-            // Drain empty body cleanly so HTTP connection returns to pool
-            await res.arrayBuffer().catch(() => undefined)
-            return
+          const bodyConnId =
+            "result" in validated.message
+              ? asRecord(validated.message.result)?.["connectionId"]
+              : undefined
+          const resolvedConnId =
+            headerConnId ?? (typeof bodyConnId === "string" ? bodyConnId : undefined)
+          if (resolvedConnId) {
+            connectionId = resolvedConnId
+            yield* openSseStreamInternalEffect(undefined)
           }
+          yield* deliverIncomingMessageEffect(validated.message)
+          return
+        }
 
-          const bodyText = await res.text().catch(() => "")
-          if (res.ok) {
-            // Optional inline JSON-RPC response on 200 OK
-            if (bodyText.trim().length > 0) {
-              const parsed = parseJsonRpcText(bodyText)
-              if (parsed.kind === "message") {
-                deliverIncomingMessage(parsed.message)
-              }
-            }
-            return
-          }
+        if (res.status === 202) {
+          yield* Effect.tryPromise(() => res.arrayBuffer()).pipe(Effect.ignore)
+          return
+        }
 
-          // Non-2xx response: if server returned a correlated JSON-RPC error response, route it
+        const bodyText = yield* Effect.tryPromise(() => res.text()).pipe(
+          Effect.orElseSucceed(() => "")
+        )
+        if (res.ok) {
           if (bodyText.trim().length > 0) {
             const parsed = parseJsonRpcText(bodyText)
-            if (
-              parsed.kind === "message" &&
-              isJsonRpcResponse(parsed.message) &&
-              parsed.message.id !== null
-            ) {
-              deliverIncomingMessage(parsed.message)
-              return
+            if (parsed.kind === "message") {
+              yield* deliverIncomingMessageEffect(parsed.message)
             }
           }
+          return
+        }
 
-          throw new AcpTransportError({
+        if (bodyText.trim().length > 0) {
+          const parsed = parseJsonRpcText(bodyText)
+          if (
+            parsed.kind === "message" &&
+            isJsonRpcResponse(parsed.message) &&
+            parsed.message.id !== null
+          ) {
+            yield* deliverIncomingMessageEffect(parsed.message)
+            return
+          }
+        }
+
+        return yield* Effect.fail(
+          new AcpTransportError({
             transport: "http",
             operation: "post",
             statusCode: res.status,
             detail: bodyText || `POST ${options.url} failed with HTTP ${res.status}`
           })
-        },
-        catch: (err) =>
-          err instanceof AcpTransportError
-            ? err
-            : new AcpTransportError({
-                transport: "http",
-                operation: "post",
-                detail: err instanceof Error ? err.message : String(err),
-                cause: err
-              })
+        )
       })
 
-    const close: Effect.Effect<void> = Effect.promise(async () => {
+    const close: Effect.Effect<void> = Effect.gen(function* () {
       if (closed) return
       closed = true
 
-      for (const stream of activeStreams.values()) {
+      const streams = [...activeStreams.values()]
+      activeStreams.clear()
+      for (const stream of streams) {
         stream.closed = true
         stream.controller.abort()
+        if (stream.fiber) {
+          yield* Fiber.interrupt(stream.fiber)
+        }
       }
-      activeStreams.clear()
 
       if (connectionId !== undefined) {
         const headers = buildHeaders({
           [ACP_CONNECTION_ID_HEADER]: connectionId
         })
-        try {
-          await fetchImpl(options.url, {
+        yield* Effect.tryPromise(() =>
+          fetchImpl(options.url, {
             method: "DELETE",
             headers
           })
-        } catch {
-          // Best-effort DELETE on close
-        }
+        ).pipe(Effect.ignore)
       }
 
-      cookieJar.clear()
-      endQueue()
+      yield* cookieJar.clearEffect
+      yield* endQueueEffect
     })
 
     yield* Effect.addFinalizer(() => close)

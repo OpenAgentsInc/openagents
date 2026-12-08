@@ -1,8 +1,10 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 production Antigravity ACP runner #14344).
 import path from "node:path"
 import * as Deferred from "effect/Deferred"
+import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Fiber from "effect/Fiber"
 import * as Layer from "effect/Layer"
 import * as ManagedRuntime from "effect/ManagedRuntime"
 import * as Scope from "effect/Scope"
@@ -42,7 +44,7 @@ import {
   DEFAULT_AGY_CONTROL_RPC_TIMEOUT_MS,
   DEFAULT_AGY_PROMPT_IDLE_TIMEOUT_MS,
   detectToolFailureAndExitCode,
-  discoverEffortsWhenDefaultHasNone,
+  discoverEffortsWhenDefaultHasNoneEffect,
   extractAntigravityTranscriptExecutedModel,
   extractUpdateContent,
   isTransientAntigravity404SessionError,
@@ -123,7 +125,7 @@ export class AcpAgentRunner {
   private turnThoughtBuffer = ""
   private continuationReplyBuffer = ""
   private continuationActive = false
-  private continuationTimer: ReturnType<typeof setTimeout> | null = null
+  private continuationFiber: Fiber.Fiber<void, never> | null = null
   private activityBumpListeners = new Set<() => void>()
 
   private usage: AcpRunnerUsageSnapshot = {
@@ -199,31 +201,36 @@ export class AcpAgentRunner {
     return args
   }
 
+  private resolveDeferred<A, E>(deferred: Deferred.Deferred<A, E>, value: A): void {
+    if (!this.runtimeDisposed) this.runtime.runSync(Deferred.succeed(deferred, value))
+  }
+
   private clearContinuationTimer(): void {
-    if (this.continuationTimer !== null) {
-      clearTimeout(this.continuationTimer)
-      this.continuationTimer = null
+    if (this.continuationFiber !== null) {
+      const fiber = this.continuationFiber
+      this.continuationFiber = null
+      if (!this.runtimeDisposed) this.runtime.runFork(Fiber.interrupt(fiber))
     }
   }
 
   private scheduleContinuationSettle(): void {
-    if (!this.continuationActive) return
-    if (this.openBackgroundToolIds.size > 0) return
+    if (!this.continuationActive || this.openBackgroundToolIds.size > 0 || this.runtimeDisposed) return
     this.clearContinuationTimer()
     const quietMs = this.opts.continuationQuietMs ?? DEFAULT_AGY_CONTINUATION_QUIET_MS
-    this.continuationTimer = setTimeout(() => {
-      this.continuationTimer = null
-      if (!this.continuationActive || this.promptsInFlight > 0 || this.openBackgroundToolIds.size > 0) {
-        return
-      }
-      const reply = this.continuationReplyBuffer.trim()
-      this.continuationReplyBuffer = ""
-      this.continuationActive = false
-      this.opts.onEvent?.({ kind: "continuation_settled", reply })
-    }, quietMs)
-    if (typeof this.continuationTimer.unref === "function") {
-      this.continuationTimer.unref()
-    }
+    this.continuationFiber = this.runtime.runFork(
+      Effect.sleep(Duration.millis(Math.max(0, quietMs))).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            this.continuationFiber = null
+            if (!this.continuationActive || this.promptsInFlight > 0 || this.openBackgroundToolIds.size > 0) return
+            const reply = this.continuationReplyBuffer.trim()
+            this.continuationReplyBuffer = ""
+            this.continuationActive = false
+            this.opts.onEvent?.({ kind: "continuation_settled", reply })
+          })
+        )
+      )
+    )
   }
 
   private ensureContinuationStarted(): void {
@@ -283,11 +290,11 @@ export class AcpAgentRunner {
 
     for (const [id, p] of [...this.pendingPermissions.entries()]) {
       this.pendingPermissions.delete(id)
-      Deferred.doneUnsafe(p.deferred, Exit.succeed({ outcome: { outcome: "cancelled" } }))
+      this.resolveDeferred(p.deferred, { outcome: { outcome: "cancelled" } })
     }
     for (const [id, e] of [...this.pendingElicitations.entries()]) {
       this.pendingElicitations.delete(id)
-      Deferred.doneUnsafe(e.deferred, Exit.succeed({ action: "cancel" }))
+      this.resolveDeferred(e.deferred, { action: "cancel" })
     }
 
     if (this.pendingMcpInitConnections.size > 0 && this.activeClient) {
@@ -927,17 +934,13 @@ export class AcpAgentRunner {
           self.opts.onEvent?.({ kind: "tier", tier })
         }
 
-        const parsedCfg = yield* Effect.tryPromise({
-          try: () =>
-            discoverEffortsWhenDefaultHasNone({
-              client,
-              sessionId: opened.sessionId,
-              parsedCfg: parseAntigravityConfigOptions(opened.configOptions, opened.modes),
-              modesRaw: opened.modes,
-              configCache: self.configCache,
-              controlTimeoutMs
-            }),
-          catch: (err) => new ExternalDelegateError({ delegate: "antigravity", message: err instanceof Error ? err.message : String(err), cause: err })
+        const parsedCfg = yield* discoverEffortsWhenDefaultHasNoneEffect({
+          client,
+          sessionId: opened.sessionId,
+          parsedCfg: parseAntigravityConfigOptions(opened.configOptions, opened.modes),
+          modesRaw: opened.modes,
+          configCache: self.configCache,
+          controlTimeoutMs
         })
         self.currentConfig = parsedCfg
         if (parsedCfg.currentModel) {
@@ -1387,13 +1390,11 @@ export class AcpAgentRunner {
           o.kind === "reject_once" ||
           o.kind === "reject_always"
       )
-      Deferred.doneUnsafe(
+      this.resolveDeferred(
         pending.deferred,
-        Exit.succeed(
-          rejectOpt
-            ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
-            : { outcome: { outcome: "cancelled" } }
-        )
+        rejectOpt
+          ? { outcome: { outcome: "selected", optionId: rejectOpt.optionId } }
+          : { outcome: { outcome: "cancelled" } }
       )
       return true
     }
@@ -1404,13 +1405,11 @@ export class AcpAgentRunner {
       pending.options.find((o) => o.kind === "allow_once" || o.kind === "allow_always") ||
       pending.options[0]
 
-    Deferred.doneUnsafe(
+    this.resolveDeferred(
       pending.deferred,
-      Exit.succeed(
-        chosen
-          ? { outcome: { outcome: "selected", optionId: chosen.optionId } }
-          : { outcome: { outcome: "cancelled" } }
-      )
+      chosen
+        ? { outcome: { outcome: "selected", optionId: chosen.optionId } }
+        : { outcome: { outcome: "cancelled" } }
     )
     return true
   }
@@ -1429,7 +1428,7 @@ export class AcpAgentRunner {
       this.pendingElicitations.delete(requestId)
       this.bumpActivity()
       const payload = buildElicitationResponseFromAnswer(pendingElicitation.parsed, answer)
-      Deferred.doneUnsafe(pendingElicitation.deferred, Exit.succeed(payload))
+      this.resolveDeferred(pendingElicitation.deferred, payload)
       return true
     }
 

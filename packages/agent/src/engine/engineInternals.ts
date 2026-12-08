@@ -47,13 +47,19 @@ export interface EngineRuntimeRunner {
 
 export const createEngineRuntimeRunner = (): EngineRuntimeRunner => {
   const managedRuntime = ManagedRuntime.make(Layer.empty)
+  let fallbackRuntime: ManagedRuntime.ManagedRuntime<never, never> | null = null
   let disposed = false
+  const activeRuntime = (): ManagedRuntime.ManagedRuntime<never, never> => {
+    if (!disposed) return managedRuntime
+    if (!fallbackRuntime) fallbackRuntime = ManagedRuntime.make(Layer.empty)
+    return fallbackRuntime
+  }
   return {
     managedRuntime,
     runPromise: <A, E>(effect: Effect.Effect<A, E, never>): Promise<A> =>
-      disposed ? Effect.runPromise(effect) : managedRuntime.runPromise(effect),
+      activeRuntime().runPromise(effect),
     runSync: <A, E>(effect: Effect.Effect<A, E, never>): A =>
-      disposed ? Effect.runSync(effect) : managedRuntime.runSync(effect),
+      activeRuntime().runSync(effect),
     runFork: <A, E>(effect: Effect.Effect<A, E, never>): void => {
       if (disposed) return
       void managedRuntime.runPromise(effect).catch(() => undefined)

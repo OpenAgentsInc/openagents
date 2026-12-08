@@ -1,4 +1,4 @@
-import { Effect, Redacted } from "effect"
+import { Duration, Effect, Redacted } from "effect"
 import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import {
   resolveActiveEnvironment,
@@ -31,6 +31,7 @@ import {
   type SessionHubDeps,
   SessionHubError
 } from "./sessionHubTypes.ts"
+import { sessionEffectRuntime } from "./sessionStateManager.ts"
 
 export const resolveControlPlaneCallbackOrigin = (
   callbackUrl?: string | undefined
@@ -444,22 +445,21 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
       }
     })
 
-  const syncProjectThreadEvent = (
+  const syncProjectThreadEventEffect = (
     managed: ManagedSession,
     ev: WorkerEvent,
     extra?: {
       readonly verificationReport?: GoalVerificationReport | undefined
       readonly goalSpec?: GoalSpec | undefined
     }
-  ) => {
-    if (projectWorkspaceStore._tag !== "Some") return
+  ): Effect.Effect<void> => {
+    if (projectWorkspaceStore._tag !== "Some") return Effect.void
     const projId = managed.snapshot.projectId
-    if (!projId || projId.trim().length === 0) return
-    if (managed.sessionId.startsWith("coord_")) return
+    if (!projId || projId.trim().length === 0) return Effect.void
+    if (managed.sessionId.startsWith("coord_")) return Effect.void
     const ws = projectWorkspaceStore.value
 
-    void Effect.runPromise(
-      handleProjectWorkerEvent(
+    return handleProjectWorkerEvent(
         {
           workspaceStore: ws,
           eventStore: store,
@@ -516,53 +516,47 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
                 .pipe(Effect.ignore)
             }),
           onScheduleAutoContinue: (autoEvent) =>
-            Effect.sync(() => {
-              const timer = setTimeout(() => {
-                if (callbacks.startTurn === null) return
-                const runTurn = callbacks.startTurn
-                void Effect.runPromise(
-                  Effect.gen(function*() {
-                    const latestWs = yield* ws
-                      .getWorkspace(autoEvent.accountId, autoEvent.projectId)
-                      .pipe(Effect.orElseSucceed(() => null))
-                    if (
-                      !latestWs ||
-                      latestWs.project.paused === true ||
-                      latestWs.project.autoContinueOnLimitReset === false
-                    ) {
-                      return
-                    }
-                    yield* ws
-                      .updateThreadState(
-                        autoEvent.accountId,
-                        autoEvent.projectId,
-                        autoEvent.conversationId,
-                        {
-                          triageState: "working",
-                          triageSummary: "Resumed automatically after usage limit reset",
-                          unread: false
-                        }
-                      )
-                      .pipe(Effect.ignore)
-                    yield* runTurn(
-                      autoEvent.conversationId,
-                      {
-                        task: "Usage limits have reset — please continue cleanly from where you left off.",
-                        projectId: autoEvent.projectId,
-                        ...(autoEvent.branchName.trim().length > 0
-                          ? { branchName: autoEvent.branchName }
-                          : {})
-                      },
-                      {
-                        accountId: autoEvent.accountId,
-                        accountKind: managed.accountKind
-                      }
-                    ).pipe(Effect.ignore)
-                  }).pipe(Effect.ignore)
+            Effect.gen(function*() {
+              yield* Effect.sleep(Duration.millis(Math.max(0, autoEvent.delayMs)))
+              if (callbacks.startTurn === null) return
+              const runTurn = callbacks.startTurn
+              const latestWs = yield* ws
+                .getWorkspace(autoEvent.accountId, autoEvent.projectId)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (
+                !latestWs ||
+                latestWs.project.paused === true ||
+                latestWs.project.autoContinueOnLimitReset === false
+              ) {
+                return
+              }
+              yield* ws
+                .updateThreadState(
+                  autoEvent.accountId,
+                  autoEvent.projectId,
+                  autoEvent.conversationId,
+                  {
+                    triageState: "working",
+                    triageSummary: "Resumed automatically after usage limit reset",
+                    unread: false
+                  }
                 )
-              }, autoEvent.delayMs)
-              if (typeof timer.unref === "function") timer.unref()
-            }),
+                .pipe(Effect.ignore)
+              yield* runTurn(
+                autoEvent.conversationId,
+                {
+                  task: "Usage limits have reset — please continue cleanly from where you left off.",
+                  projectId: autoEvent.projectId,
+                  ...(autoEvent.branchName.trim().length > 0
+                    ? { branchName: autoEvent.branchName }
+                    : {})
+                },
+                {
+                  accountId: autoEvent.accountId,
+                  accountKind: managed.accountKind
+                }
+              ).pipe(Effect.ignore)
+            }).pipe(Effect.ignore, Effect.forkIn(managed.scope), Effect.asVoid),
           onDrainThread: (thread) =>
             Effect.gen(function*() {
               if (callbacks.startTurn === null) return
@@ -613,7 +607,19 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
           ...(extra?.goalSpec !== undefined ? { goalSpec: extra.goalSpec } : {})
         }
       ).pipe(Effect.ignore)
-    )
+  }
+
+  const syncProjectThreadEvent = (
+    managed: ManagedSession,
+    ev: WorkerEvent,
+    extra?: {
+      readonly verificationReport?: GoalVerificationReport | undefined
+      readonly goalSpec?: GoalSpec | undefined
+    }
+  ): void => {
+    const eff = syncProjectThreadEventEffect(managed, ev, extra)
+    if (eff === Effect.void) return
+    sessionEffectRuntime.runFork(eff.pipe(Effect.forkIn(managed.scope)))
   }
 
   const resolveStoredGitAuth = (
@@ -711,6 +717,7 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
     resolvePinnedMemoryContext,
     resolveLiveProjectMcpContext,
     syncProjectThreadEvent,
+    syncProjectThreadEventEffect,
     resolveStoredGitAuth,
     resolveTurnRepos
   }

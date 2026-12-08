@@ -25,7 +25,7 @@ import {
   sessionKey
 } from "./sessionHubTypes.ts"
 import type { SessionRecoveryAndGoals } from "./sessionRecoveryAndGoals.ts"
-import type { SessionStateManager } from "./sessionStateManager.ts"
+import { sessionEffectRuntime, type SessionStateManager } from "./sessionStateManager.ts"
 import type { SessionTurnContextHelpers } from "./sessionTurnContext.ts"
 
 export const createSessionWorkerSupervisor = (
@@ -48,7 +48,7 @@ export const createSessionWorkerSupervisor = (
     managed: ManagedSession,
     eff: Effect.Effect<A, E>
   ): void => {
-    Effect.runFork(eff.pipe(Effect.ignore, Effect.forkIn(managed.scope)))
+    sessionEffectRuntime.runFork(eff.pipe(Effect.ignore, Effect.forkIn(managed.scope)))
   }
 
   const enqueueInSession = <A, E>(
@@ -59,7 +59,7 @@ export const createSessionWorkerSupervisor = (
     chain.then(
       () =>
         new Promise<void>((resolve) => {
-          Effect.runFork(
+          sessionEffectRuntime.runFork(
             eff.pipe(
               Effect.ignore,
               Effect.ensuring(Effect.sync(resolve)),
@@ -206,7 +206,7 @@ export const createSessionWorkerSupervisor = (
                   })
                 )
               } else {
-                turnCtx.syncProjectThreadEvent(managed, ev)
+                forkInSession(managed, turnCtx.syncProjectThreadEventEffect(managed, ev))
               }
               if (mobilePushOpt._tag === "Some") {
                 const pushBase = {
@@ -497,7 +497,7 @@ export const createSessionWorkerSupervisor = (
                 managed.worker = worker
                 if (worker.workerRunning === true) {
                   const cur = managed.snapshot
-                  stateMgr.publish(managed, {
+                  yield* stateMgr.publishEffect(managed, {
                     ...cur,
                     seq: cur.seq + 1,
                     status: cur.status === "waiting_approval" ? "waiting_approval" : "running",
@@ -570,7 +570,7 @@ export const createSessionWorkerSupervisor = (
                       )
                     if (outcome.resumed || outcome.reason === "cooldown") {
                       const cur = managed.snapshot
-                      stateMgr.publish(managed, {
+                      yield* stateMgr.publishEffect(managed, {
                         ...cur,
                         seq: cur.seq + 1,
                         status: "running",
@@ -618,7 +618,7 @@ export const createSessionWorkerSupervisor = (
                         })
                       : m
                   )
-                  stateMgr.publish(managed, {
+                  yield* stateMgr.publishEffect(managed, {
                     ...managed.snapshot,
                     seq: managed.snapshot.seq + 1,
                     status: "ready",
@@ -642,7 +642,7 @@ export const createSessionWorkerSupervisor = (
                       })
                     : m
                 )
-                stateMgr.publish(managed, {
+                yield* stateMgr.publishEffect(managed, {
                   ...managed.snapshot,
                   seq: managed.snapshot.seq + 1,
                   status: "ready",
@@ -656,28 +656,30 @@ export const createSessionWorkerSupervisor = (
                 return managed
               })
             ),
-            Effect.mapError((err: SandboxBridgeError) => {
-              const settleTimeMs = managed.lastEventAtMs > 0 ? managed.lastEventAtMs : Date.now()
-              const settledMessages = managed.snapshot.messages.map((m) =>
-                m.streaming
-                  ? settleMessageActivity(m, {
-                      ending: m.ending ?? "interrupted",
-                      nowMs: settleTimeMs,
-                      markUnfinishedInterrupted: true
-                    })
-                  : m
-              )
-              stateMgr.publish(managed, {
-                ...managed.snapshot,
-                seq: managed.snapshot.seq + 1,
-                status: "error",
-                messages: settledMessages,
-                lastError: err.message,
-                phase: null,
-                phaseDetail: null
+            Effect.catch((err: SandboxBridgeError) =>
+              Effect.gen(function*() {
+                const settleTimeMs = managed.lastEventAtMs > 0 ? managed.lastEventAtMs : Date.now()
+                const settledMessages = managed.snapshot.messages.map((m) =>
+                  m.streaming
+                    ? settleMessageActivity(m, {
+                        ending: m.ending ?? "interrupted",
+                        nowMs: settleTimeMs,
+                        markUnfinishedInterrupted: true
+                      })
+                    : m
+                )
+                yield* stateMgr.publishEffect(managed, {
+                  ...managed.snapshot,
+                  seq: managed.snapshot.seq + 1,
+                  status: "error",
+                  messages: settledMessages,
+                  lastError: err.message,
+                  phase: null,
+                  phaseDetail: null
+                })
+                return yield* Effect.fail(new SessionHubError(err.message, err.status))
               })
-              return new SessionHubError(err.message, err.status)
-            })
+            )
           )
 
       return yield* Effect.ensuring(

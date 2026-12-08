@@ -12,7 +12,7 @@
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
-import { Data, Effect, Queue, Stream } from "effect"
+import { Data, Duration, Effect, Fiber, Queue, Stream } from "effect"
 
 class InferenceGatewayError extends Data.TaggedError("InferenceGatewayError")<{
   readonly message: string
@@ -842,31 +842,31 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               upstream.headers.get("content-type") ??
               (normalized.value.stream ? "text/event-stream; charset=utf-8" : "application/json")
 
-            const recordUsageDeduction = (usage: ParsedInferenceUsage | null) => {
-              if (!meterCredits || !usage) return
+            const recordUsageDeductionEffect = (
+              usage: ParsedInferenceUsage | null
+            ): Effect.Effect<void> => {
+              if (!meterCredits || !usage) return Effect.void
               const costMicros = computeInferenceCostMicros({
                 model: normalized.value.model,
                 inputTokens: usage.inputTokens,
                 outputTokens: usage.outputTokens,
                 cachedInputTokens: usage.cachedInputTokens
               })
-              if (costMicros <= 0) return
-              void Effect.runPromise(
-                creditLedger
-                  .deduct({
-                    accountId: billingAccountId,
-                    ...(billingTeamId
-                      ? { teamId: billingTeamId, actorAccountId: principal.accountId }
-                      : {}),
-                    amountMicros: costMicros,
-                    reason: `inference:${normalized.value.model}`,
-                    model: normalized.value.model,
-                    inputTokens: usage.inputTokens,
-                    outputTokens: usage.outputTokens,
-                    cachedTokens: usage.cachedInputTokens
-                  })
-                  .pipe(Effect.ignore)
-              )
+              if (costMicros <= 0) return Effect.void
+              return creditLedger
+                .deduct({
+                  accountId: billingAccountId,
+                  ...(billingTeamId
+                    ? { teamId: billingTeamId, actorAccountId: principal.accountId }
+                    : {}),
+                  amountMicros: costMicros,
+                  reason: `inference:${normalized.value.model}`,
+                  model: normalized.value.model,
+                  inputTokens: usage.inputTokens,
+                  outputTokens: usage.outputTokens,
+                  cachedTokens: usage.cachedInputTokens
+                })
+                .pipe(Effect.ignore)
             }
 
             if (normalized.value.stream && upstream.ok && upstream.body) {
@@ -874,139 +874,156 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               const decoder = new TextDecoder()
               const encoder = new TextEncoder()
               const bytesStream = Stream.callback<Uint8Array>((queue) =>
-                Effect.acquireRelease(
-                  Effect.sync(() => {
-                    let active = true
-                    let queueClosed = false
-                    let waitingForUpstream = false
-                    let sawTerminalChunk = false
-                    let sseCarry = ""
-                    let latestUsage: ParsedInferenceUsage | null = null
-                    let deducted = false
-                    const keepaliveBytes = encoder.encode(": keepalive\n\n")
-                    let keepaliveTimer: ReturnType<typeof setInterval> | null =
-                      sseKeepaliveIntervalMs > 0
-                        ? setInterval(() => {
-                            if (!active || queueClosed || !waitingForUpstream) return
-                            Queue.offerUnsafe(queue, keepaliveBytes)
-                          }, sseKeepaliveIntervalMs)
-                        : null
-                    if (
-                      keepaliveTimer !== null &&
-                      typeof keepaliveTimer === "object" &&
-                      "unref" in keepaliveTimer
-                    ) {
-                      keepaliveTimer.unref()
-                    }
-                    const clearKeepalive = () => {
-                      if (keepaliveTimer !== null) {
-                        clearInterval(keepaliveTimer)
-                        keepaliveTimer = null
+                Effect.gen(function*() {
+                  let active = true
+                  let queueClosed = false
+                  let waitingForUpstream = false
+                  let sawTerminalChunk = false
+                  let sseCarry = ""
+                  let latestUsage: ParsedInferenceUsage | null = null
+                  let deducted = false
+                  const keepaliveBytes = encoder.encode(": keepalive\n\n")
+
+                  const flushDeductionEffect: Effect.Effect<void> = Effect.suspend(() => {
+                    if (deducted) return Effect.void
+                    deducted = true
+                    return recordUsageDeductionEffect(latestUsage)
+                  })
+
+                  const processSseChunk = (chunkText: string, flushTail: boolean): string => {
+                    sseCarry += chunkText
+                    const lines = sseCarry.split("\n")
+                    sseCarry = flushTail ? "" : (lines.pop() ?? "")
+                    let out = ""
+                    for (let i = 0; i < lines.length; i++) {
+                      const rawLine = lines[i]!
+                      const trimmed = rawLine.trim()
+                      if (trimmed.startsWith("data:")) {
+                        const payload = trimmed.slice(5).trim()
+                        if (!sawTerminalChunk && isTerminalSseDataPayload(payload)) {
+                          sawTerminalChunk = true
+                        }
+                        if (
+                          meterCredits &&
+                          payload &&
+                          payload !== "[DONE]" &&
+                          payload.includes("usage")
+                        ) {
+                          const found = extractUsageFromJsonBody(payload)
+                          if (found) latestUsage = found
+                        }
                       }
+                      const rewritten = rewriteVertexThoughtSseLine(rawLine, {
+                        modelId: normalized.value.model
+                      })
+                      const isTrailingFinalLine = flushTail && i === lines.length - 1
+                      out += isTrailingFinalLine ? rewritten : `${rewritten}\n`
                     }
-                    const flushDeduction = () => {
-                      if (deducted) return
-                      deducted = true
-                      recordUsageDeduction(latestUsage)
-                    }
-                    const processSseChunk = (chunkText: string, flushTail: boolean): string => {
-                      sseCarry += chunkText
-                      const lines = sseCarry.split("\n")
-                      sseCarry = flushTail ? "" : (lines.pop() ?? "")
-                      let out = ""
-                      for (let i = 0; i < lines.length; i++) {
-                        const rawLine = lines[i]!
-                        const trimmed = rawLine.trim()
-                        if (trimmed.startsWith("data:")) {
-                          const payload = trimmed.slice(5).trim()
-                          if (!sawTerminalChunk && isTerminalSseDataPayload(payload)) {
-                            sawTerminalChunk = true
-                          }
-                          if (
-                            meterCredits &&
-                            payload &&
-                            payload !== "[DONE]" &&
-                            payload.includes("usage")
-                          ) {
-                            const found = extractUsageFromJsonBody(payload)
-                            if (found) latestUsage = found
-                          }
-                        }
-                        const rewritten = rewriteVertexThoughtSseLine(rawLine, {
-                          modelId: normalized.value.model
-                        })
-                        const isTrailingFinalLine = flushTail && i === lines.length - 1
-                        out += isTrailingFinalLine ? rewritten : `${rewritten}\n`
-                      }
-                      return out
-                    }
-                    const pump = async () => {
-                      try {
-                        while (active) {
-                          waitingForUpstream = true
-                          const { done, value } = await reader.read()
-                          waitingForUpstream = false
-                          if (!active || done) break
-                          if (value && value.byteLength > 0) {
-                            const decoded = decoder.decode(value, { stream: true })
-                            const rewrittenText = processSseChunk(decoded, false)
-                            if (rewrittenText.length > 0) {
-                              Queue.offerUnsafe(queue, encoder.encode(rewrittenText))
-                            }
-                          }
-                        }
-                        if (active) {
-                          const finalTail = decoder.decode()
-                          if (finalTail.length > 0) {
-                            const completeText = processSseChunk(finalTail, false)
-                            if (completeText.length > 0) {
-                              Queue.offerUnsafe(queue, encoder.encode(completeText))
-                            }
-                          }
-                          if (sseCarry.length > 0) {
-                            if (isFlushableTrailingSseLine(sseCarry)) {
-                              const flushedText = processSseChunk("", true)
-                              if (flushedText.length > 0) {
-                                Queue.offerUnsafe(queue, encoder.encode(`${flushedText}\n\n`))
-                              }
-                            } else {
-                              sseCarry = ""
-                            }
-                          }
-                        }
-                      } catch {
-                        // upstream or client closed stream; surfaced via stream_interrupted below if incomplete
-                      } finally {
-                        waitingForUpstream = false
-                        clearKeepalive()
-                        if (active && !controller.signal.aborted && !sawTerminalChunk && !queueClosed) {
-                          const errFrame = `\ndata: ${JSON.stringify({
-                            error: {
-                              message: STREAM_INTERRUPTED_ERROR_MESSAGE,
-                              type: "server_error",
-                              code: STREAM_INTERRUPTED_ERROR_CODE
-                            }
-                          })}\n\n`
-                          Queue.offerUnsafe(queue, encoder.encode(errFrame))
-                        }
-                        queueClosed = true
-                        flushDeduction()
-                        Queue.endUnsafe(queue)
-                      }
-                    }
-                    void pump()
-                    return () => {
+                    return out
+                  }
+
+                  const keepaliveFiber =
+                    sseKeepaliveIntervalMs > 0
+                      ? yield* Effect.forkScoped(
+                          Effect.forever(
+                            Effect.sleep(Duration.millis(sseKeepaliveIntervalMs)).pipe(
+                              Effect.andThen(
+                                Effect.suspend(() =>
+                                  active && !queueClosed && waitingForUpstream
+                                    ? Queue.offer(queue, keepaliveBytes).pipe(Effect.asVoid)
+                                    : Effect.void
+                                )
+                              )
+                            )
+                          )
+                        )
+                      : null
+
+                  yield* Effect.addFinalizer(() =>
+                    Effect.gen(function*() {
                       active = false
                       queueClosed = true
                       waitingForUpstream = false
-                      clearKeepalive()
-                      flushDeduction()
+                      if (keepaliveFiber !== null) {
+                        yield* Fiber.interrupt(keepaliveFiber)
+                      }
+                      yield* flushDeductionEffect
                       controller.abort()
-                      void reader.cancel().catch(() => undefined)
-                    }
-                  }),
-                  (cleanup) => Effect.sync(cleanup)
-                )
+                      yield* Effect.tryPromise(() => reader.cancel()).pipe(Effect.ignore)
+                    })
+                  )
+
+                  yield* Effect.forkScoped(
+                    Effect.gen(function*() {
+                      while (active) {
+                        waitingForUpstream = true
+                        const readResult = yield* Effect.tryPromise(() => reader.read()).pipe(
+                          Effect.ensuring(
+                            Effect.sync(() => {
+                              waitingForUpstream = false
+                            })
+                          )
+                        )
+                        if (!active || readResult.done) break
+                        if (readResult.value && readResult.value.byteLength > 0) {
+                          const decoded = decoder.decode(readResult.value, { stream: true })
+                          const rewrittenText = processSseChunk(decoded, false)
+                          if (rewrittenText.length > 0) {
+                            yield* Queue.offer(queue, encoder.encode(rewrittenText))
+                          }
+                        }
+                      }
+                      if (active) {
+                        const finalTail = decoder.decode()
+                        if (finalTail.length > 0) {
+                          const completeText = processSseChunk(finalTail, false)
+                          if (completeText.length > 0) {
+                            yield* Queue.offer(queue, encoder.encode(completeText))
+                          }
+                        }
+                        if (sseCarry.length > 0) {
+                          if (isFlushableTrailingSseLine(sseCarry)) {
+                            const flushedText = processSseChunk("", true)
+                            if (flushedText.length > 0) {
+                              yield* Queue.offer(queue, encoder.encode(`${flushedText}\n\n`))
+                            }
+                          } else {
+                            sseCarry = ""
+                          }
+                        }
+                      }
+                    }).pipe(
+                      // upstream or client closed stream; surfaced via stream_interrupted below if incomplete
+                      Effect.ignore,
+                      Effect.ensuring(
+                        Effect.gen(function*() {
+                          waitingForUpstream = false
+                          if (keepaliveFiber !== null) {
+                            yield* Fiber.interrupt(keepaliveFiber)
+                          }
+                          if (
+                            active &&
+                            !controller.signal.aborted &&
+                            !sawTerminalChunk &&
+                            !queueClosed
+                          ) {
+                            const errFrame = `\ndata: ${JSON.stringify({
+                              error: {
+                                message: STREAM_INTERRUPTED_ERROR_MESSAGE,
+                                type: "server_error",
+                                code: STREAM_INTERRUPTED_ERROR_CODE
+                              }
+                            })}\n\n`
+                            yield* Queue.offer(queue, encoder.encode(errFrame)).pipe(Effect.ignore)
+                          }
+                          queueClosed = true
+                          yield* flushDeductionEffect
+                          yield* Queue.end(queue).pipe(Effect.ignore)
+                        })
+                      )
+                    )
+                  )
+                })
               )
               return HttpServerResponse.stream(bytesStream, {
                 status: upstream.status,
