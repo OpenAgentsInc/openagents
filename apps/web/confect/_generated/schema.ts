@@ -78,6 +78,7 @@ import slackChannelBindings from "./tables/slackChannelBindings";
 import slackThreadSessions from "./tables/slackThreadSessions";
 import slackWorkspaces from "./tables/slackWorkspaces";
 import streamDeltas from "./tables/streamDeltas";
+import swarmRewardEpochs from "./tables/swarmRewardEpochs";
 import syncOperations from "./tables/syncOperations";
 import teamDocImages from "./tables/teamDocImages";
 import teamDocSteps from "./tables/teamDocSteps";
@@ -98,6 +99,8 @@ import workflowKv from "./tables/workflowKv";
 import workflowRuns from "./tables/workflowRuns";
 import workflowSignals from "./tables/workflowSignals";
 import workspaceFiles from "./tables/workspaceFiles";
+import xpIdentityLinks from "./tables/xpIdentityLinks";
+import xpVerifiedAwards from "./tables/xpVerifiedAwards";
 
 const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly accountBalances: typeof accountBalances;
@@ -178,6 +181,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly slackThreadSessions: typeof slackThreadSessions;
   readonly slackWorkspaces: typeof slackWorkspaces;
   readonly streamDeltas: typeof streamDeltas;
+  readonly swarmRewardEpochs: typeof swarmRewardEpochs;
   readonly syncOperations: typeof syncOperations;
   readonly teamDocImages: typeof teamDocImages;
   readonly teamDocSteps: typeof teamDocSteps;
@@ -198,6 +202,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly workflowRuns: typeof workflowRuns;
   readonly workflowSignals: typeof workflowSignals;
   readonly workspaceFiles: typeof workspaceFiles;
+  readonly xpIdentityLinks: typeof xpIdentityLinks;
+  readonly xpVerifiedAwards: typeof xpVerifiedAwards;
 }> = $DatabaseSchema.make({
   accountBalances,
   accountKeyEpochs,
@@ -277,6 +283,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   slackThreadSessions,
   slackWorkspaces,
   streamDeltas,
+  swarmRewardEpochs,
   syncOperations,
   teamDocImages,
   teamDocSteps,
@@ -297,6 +304,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   workflowRuns,
   workflowSignals,
   workspaceFiles,
+  xpIdentityLinks,
+  xpVerifiedAwards,
 });
 
 export default databaseSchema;

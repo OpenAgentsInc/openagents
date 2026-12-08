@@ -37,6 +37,11 @@ import {
   type SwarmXpStatusSnapshot
 } from "@openagentsinc/shared/swarm-xp.ts"
 import type { SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
+import {
+  ConvexAdminClient,
+  type ConvexAdminClientApi,
+  resolveConvexAdminEnv
+} from "./ConvexAdminClient.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 
 export type SwarmXpErrorCode =
@@ -209,7 +214,69 @@ const sampleDistinctBlockIndices = (totalBlocks: number, count: number): Readonl
   return Array.from(chosen).sort((a, b) => a - b)
 }
 
+interface ConvexIdentityLinkDoc {
+  readonly accountId: string
+  readonly seederPubkey: string
+  readonly githubUserId?: string | undefined
+  readonly linkEventId: string
+  readonly linkEventJson: string
+  readonly linkedAtMs: number
+}
+
+interface ConvexVerifiedAwardDoc {
+  readonly awardEventId: string
+  readonly refereePubkey: string
+  readonly questId: string
+  readonly questCoordinate: string
+  readonly uniquenessKey: string
+  readonly seederPubkey: string
+  readonly accountId: string
+  readonly btmh: string
+  readonly epoch: string
+  readonly xp: number
+  readonly acceptedAtSec: number
+  readonly awardEventJson: string
+  readonly createdAtMs: number
+  readonly revokedAtMs?: number | undefined
+  readonly revocationEventId?: string | undefined
+  readonly revocationReason?: string | undefined
+}
+
+interface ConvexRewardEpochDoc {
+  readonly monthKey: string
+  readonly budgetMicros: number
+  readonly disbursedMicros: number
+  readonly grantCount: number
+  readonly status: "open" | "paused" | "closed"
+  readonly updatedMs: number
+}
+
+interface UpsertIdentityLinkConvexResult {
+  readonly ok: boolean
+  readonly code?: string | undefined
+  readonly alreadyLinked: boolean
+}
+
+interface RecordVerifiedAwardConvexResult {
+  readonly ok: boolean
+  readonly alreadyRecorded: boolean
+}
+
+interface RevokeVerifiedAwardConvexResult {
+  readonly ok: boolean
+  readonly accountId?: string | undefined
+}
+
+interface ReserveEpochBudgetConvexResult {
+  readonly ok: boolean
+  readonly code?: string | undefined
+  readonly budgetMicros: number
+  readonly disbursedMicros: number
+  readonly remainingMicros: number
+}
+
 export interface SwarmXpRewardsServiceApi {
+  readonly persistenceMode: "convex" | "memory"
   readonly refereePubkey: string
   readonly checkerPubkey: string
   readonly registerQuest: (
@@ -262,6 +329,7 @@ export interface SwarmXpRewardsServiceOptions {
   readonly defaultMinDistinctDays?: number | undefined
   readonly defaultMinSpacingSec?: number | undefined
   readonly now?: (() => number) | undefined
+  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
 }
 
 export class SwarmXpRewardsService extends Context.Service<
@@ -291,6 +359,17 @@ export class SwarmXpRewardsService extends Context.Service<
     const defaultMinDistinctDays = options.defaultMinDistinctDays ?? 4
     const defaultMinSpacingSec = options.defaultMinSpacingSec ?? 1_200
     const nowFn = options.now ?? (() => Date.now())
+    const convexAdmin = options.convexAdmin
+    const persistenceMode: "convex" | "memory" = convexAdmin ? "convex" : "memory"
+
+    const mapConvexErr =
+      (op: string) =>
+      (err: unknown): SwarmXpError =>
+        new SwarmXpError(
+          `Swarm XP persistence (${op}) failed: ${err instanceof Error ? err.message : String(err)}`,
+          503,
+          "credits_unavailable"
+        )
 
     const linksByPubkey = new Map<string, LinkedSeederRecord>()
     const pubkeysByAccount = new Map<string, Set<string>>()
@@ -303,6 +382,100 @@ export class SwarmXpRewardsService extends Context.Service<
     const revocations: Array<SignedNostrEvent> = []
     const pendingChallenges = new Map<string, PendingChallengeRecord>()
     const grantsById = new Map<string, StoredGrantRecord>()
+
+    interface HydratedAccountConvexState {
+      readonly persistedAwards: ReadonlyArray<ConvexVerifiedAwardDoc>
+      readonly rewardEpoch: ConvexRewardEpochDoc | null
+    }
+
+    const hydrateIdentityLinksFromConvex = (
+      accountId: string
+    ): Effect.Effect<void, SwarmXpError> => {
+      if (!convexAdmin) return Effect.void
+      return convexAdmin
+        .query<ReadonlyArray<ConvexIdentityLinkDoc>>("swarmXp:listIdentityLinksByAccountInternal", {
+          accountId
+        })
+        .pipe(
+          Effect.mapError(mapConvexErr("listIdentityLinksByAccountInternal")),
+          Effect.map((rows) => {
+            const acctKeys = pubkeysByAccount.get(accountId) ?? new Set<string>()
+            for (const row of rows) {
+              acctKeys.add(row.seederPubkey)
+              if (row.githubUserId && row.githubUserId.trim().length > 0) {
+                accountByGithubId.set(row.githubUserId.trim(), row.accountId)
+              }
+              if (!linksByPubkey.has(row.seederPubkey)) {
+                let parsedEvent: SignedNostrEvent | null = null
+                try {
+                  parsedEvent = JSON.parse(row.linkEventJson) as SignedNostrEvent
+                } catch {
+                  parsedEvent = null
+                }
+                if (parsedEvent) {
+                  linksByPubkey.set(row.seederPubkey, {
+                    accountId: row.accountId,
+                    seederPubkey: row.seederPubkey,
+                    githubUserId: row.githubUserId ?? null,
+                    linkEvent: parsedEvent,
+                    linkedAtMs: row.linkedAtMs
+                  })
+                }
+              }
+            }
+            if (acctKeys.size > 0) {
+              pubkeysByAccount.set(accountId, acctKeys)
+            }
+          })
+        )
+    }
+
+    const hydrateAccountFromConvex = (
+      accountId: string,
+      monthKey: string
+    ): Effect.Effect<HydratedAccountConvexState, SwarmXpError> => {
+      if (!convexAdmin) {
+        return Effect.succeed({ persistedAwards: [], rewardEpoch: null })
+      }
+      return Effect.gen(function*() {
+        yield* hydrateIdentityLinksFromConvex(accountId)
+        const persistedAwards = yield* convexAdmin
+          .query<ReadonlyArray<ConvexVerifiedAwardDoc>>("swarmXp:listVerifiedAwardsByAccountInternal", {
+            accountId
+          })
+          .pipe(Effect.mapError(mapConvexErr("listVerifiedAwardsByAccountInternal")))
+        const rewardEpoch = yield* convexAdmin
+          .query<ConvexRewardEpochDoc | null>("swarmXp:getRewardEpochInternal", {
+            monthKey
+          })
+          .pipe(Effect.mapError(mapConvexErr("getRewardEpochInternal")))
+        const ledgerPage = yield* creditLedger.listLedgerEntries(accountId, { limit: 100 })
+        for (const entry of ledgerPage.entries) {
+          if (entry.kind !== "grant" || !entry.grantId || !entry.grantId.startsWith("swarm_xp:")) {
+            continue
+          }
+          if (!grantsById.has(entry.grantId)) {
+            const grantType = entry.grantId.startsWith("swarm_xp:milestone:")
+              ? "swarm_seed_milestone"
+              : "swarm_seed_epoch"
+            grantsById.set(entry.grantId, {
+              grantId: entry.grantId,
+              accountId,
+              githubUserId: null,
+              grantType,
+              reason: entry.reason,
+              amountMicros: entry.amountMicros,
+              grantedAtMs: entry.createdAtMs,
+              expiresAtMs: entry.createdAtMs + SWARM_XP_CREDIT_EXPIRY_MS,
+              awardEventId: null,
+              monthKey: formatUtcMonthKey(entry.createdAtMs),
+              revoked: false
+            })
+          }
+        }
+        return { persistedAwards, rewardEpoch }
+      })
+    }
 
     const ensureDefaultQuestsForEpoch = (nowMs: number): string => {
       const epoch = formatUtcIsoWeekEpoch(nowMs)
@@ -387,16 +560,68 @@ export class SwarmXpRewardsService extends Context.Service<
       return sum
     }
 
-    const computeEligibleUnclaimedGrants = (accountId: string, nowMs: number) => {
+    const computeEligibleUnclaimedGrants = (
+      accountId: string,
+      nowMs: number,
+      hydrated: HydratedAccountConvexState = { persistedAwards: [], rewardEpoch: null }
+    ) => {
       const epoch = ensureDefaultQuestsForEpoch(nowMs)
       const monthKey = formatUtcMonthKey(nowMs)
       const ledger = computeLedger()
       const keys = Array.from(pubkeysByAccount.get(accountId) ?? [])
       const keySet = new Set(keys)
 
+      const revokedIdSet = new Set<string>(ledger.revokedAwardIds)
+      for (const row of hydrated.persistedAwards) {
+        if (row.revokedAtMs !== undefined) {
+          revokedIdSet.add(row.awardEventId)
+        }
+      }
+
+      interface CountedAccountAward {
+        readonly awardEventId: string
+        readonly questId: string
+        readonly uniquenessKey: string
+        readonly seederPubkey: string
+        readonly btmh: string
+        readonly epoch: string
+        readonly xp: number
+      }
+
+      const accountAwardsById = new Map<string, CountedAccountAward>()
+      const seenUniqueness = new Set<string>()
+      for (const a of ledger.countedAwards) {
+        if (!keySet.has(a.seederPubkey) || revokedIdSet.has(a.awardEventId)) continue
+        if (seenUniqueness.has(a.uniquenessKey)) continue
+        seenUniqueness.add(a.uniquenessKey)
+        accountAwardsById.set(a.awardEventId, {
+          awardEventId: a.awardEventId,
+          questId: a.questId,
+          uniquenessKey: a.uniquenessKey,
+          seederPubkey: a.seederPubkey,
+          btmh: a.btmh,
+          epoch: a.epoch,
+          xp: a.xp
+        })
+      }
+      for (const row of hydrated.persistedAwards) {
+        if (row.revokedAtMs !== undefined || revokedIdSet.has(row.awardEventId)) continue
+        if (accountAwardsById.has(row.awardEventId) || seenUniqueness.has(row.uniquenessKey)) continue
+        seenUniqueness.add(row.uniquenessKey)
+        accountAwardsById.set(row.awardEventId, {
+          awardEventId: row.awardEventId,
+          questId: row.questId,
+          uniquenessKey: row.uniquenessKey,
+          seederPubkey: row.seederPubkey,
+          btmh: row.btmh,
+          epoch: row.epoch,
+          xp: row.xp
+        })
+      }
+
+      const accountAwards = Array.from(accountAwardsById.values())
       let totalXp = 0
       let weeklyXp = 0
-      const accountAwards = ledger.countedAwards.filter((a) => keySet.has(a.seederPubkey))
       for (const a of accountAwards) {
         totalXp += a.xp
         if (a.epoch === epoch) {
@@ -446,9 +671,17 @@ export class SwarmXpRewardsService extends Context.Service<
       }
 
       const accountMonthlyEarned = computeMonthlyDisbursedForAccount(accountId, monthKey)
-      const globalMonthlyUsed = computeGlobalMonthlyDisbursed(monthKey)
+      const globalMonthlyUsed =
+        hydrated.rewardEpoch !== null
+          ? hydrated.rewardEpoch.disbursedMicros
+          : computeGlobalMonthlyDisbursed(monthKey)
+      const effectiveGlobalPool =
+        hydrated.rewardEpoch !== null ? hydrated.rewardEpoch.budgetMicros : globalMonthlyPoolMicros
+      const epochClosed = hydrated.rewardEpoch !== null && hydrated.rewardEpoch.status !== "open"
       let remainingAccountCap = Math.max(0, monthlyAccountCapMicros - accountMonthlyEarned)
-      let remainingGlobalPool = Math.max(0, globalMonthlyPoolMicros - globalMonthlyUsed)
+      let remainingGlobalPool = epochClosed
+        ? 0
+        : Math.max(0, effectiveGlobalPool - globalMonthlyUsed)
 
       let claimableRewardMicros = 0
       const boundedCandidates: typeof candidates = []
@@ -470,8 +703,11 @@ export class SwarmXpRewardsService extends Context.Service<
         totalXp,
         weeklyXp,
         accountAwards,
+        revokedAwardsCount: revokedIdSet.size,
         accountMonthlyEarned,
-        globalPoolRemainingMicros: Math.max(0, globalMonthlyPoolMicros - globalMonthlyUsed),
+        globalPoolRemainingMicros: epochClosed
+          ? 0
+          : Math.max(0, effectiveGlobalPool - globalMonthlyUsed),
         claimableRewardMicros,
         candidates: boundedCandidates
       }
@@ -482,7 +718,8 @@ export class SwarmXpRewardsService extends Context.Service<
       nowMs: number
     ): Effect.Effect<SwarmXpStatusSnapshot, SwarmXpError> =>
       Effect.gen(function*() {
-        const state = computeEligibleUnclaimedGrants(accountId, nowMs)
+        const hydrated = yield* hydrateAccountFromConvex(accountId, formatUtcMonthKey(nowMs))
+        const state = computeEligibleUnclaimedGrants(accountId, nowMs, hydrated)
         const levelInfo = computeTrainerLevel(state.totalXp)
         const balanceSummary = yield* creditLedger.getAccountSummary(accountId, nowMs)
 
@@ -502,7 +739,10 @@ export class SwarmXpRewardsService extends Context.Service<
             if (ev.passCount > bestPass) bestPass = ev.passCount
             if (ev.distinctDays > bestDays) bestDays = ev.distinctDays
             const found = state.accountAwards.find(
-              (a) => a.questId === q.event.id && a.seederPubkey === pk
+              (a) =>
+                a.seederPubkey === pk &&
+                (a.questId === q.event.id ||
+                  (a.epoch === q.body.acceptance.epoch && a.btmh === q.body.acceptance.btmh))
             )
             if (found) awardEventId = found.awardEventId
           }
@@ -551,7 +791,7 @@ export class SwarmXpRewardsService extends Context.Service<
           progressRatio: levelInfo.progressRatio,
           quests: questProgress,
           verifiedAwardsCount: state.accountAwards.length,
-          revokedAwardsCount: state.ledger.revokedAwardIds.length,
+          revokedAwardsCount: state.revokedAwardsCount,
           claimableRewardMicros: state.claimableRewardMicros,
           monthlyEarnedMicros: state.accountMonthlyEarned,
           monthlyCapMicros: monthlyAccountCapMicros,
@@ -657,6 +897,37 @@ export class SwarmXpRewardsService extends Context.Service<
             new SwarmXpError(`Maximum ${MAX_KEYS_PER_ACCOUNT} linked seeder keys per account.`, 400, "sybil_limit_reached")
           )
         }
+        if (convexAdmin) {
+          const upsertRes = yield* convexAdmin
+            .mutation<UpsertIdentityLinkConvexResult>("swarmXp:upsertIdentityLinkInternal", {
+              accountId: input.accountId,
+              seederPubkey,
+              ...(ghId ? { githubUserId: ghId } : {}),
+              linkEventId: ev.id,
+              linkEventJson: JSON.stringify(ev),
+              linkedAtMs: nowMs,
+              maxKeysPerAccount: MAX_KEYS_PER_ACCOUNT
+            })
+            .pipe(Effect.mapError(mapConvexErr("upsertIdentityLinkInternal")))
+          if (!upsertRes.ok) {
+            if (upsertRes.code === "already_linked_elsewhere") {
+              return yield* Effect.fail(
+                new SwarmXpError(
+                  "Seeder key is already linked to another OpenAgents account.",
+                  409,
+                  "already_linked_elsewhere"
+                )
+              )
+            }
+            return yield* Effect.fail(
+              new SwarmXpError(
+                "Seeder key or GitHub identity limit reached for Swarm XP.",
+                409,
+                "sybil_limit_reached"
+              )
+            )
+          }
+        }
         acctKeys.add(seederPubkey)
         pubkeysByAccount.set(input.accountId, acctKeys)
         linksByPubkey.set(seederPubkey, {
@@ -674,6 +945,9 @@ export class SwarmXpRewardsService extends Context.Service<
       Effect.gen(function*() {
         const nowMs = input.nowMs ?? nowFn()
         const epoch = ensureDefaultQuestsForEpoch(nowMs)
+        if (convexAdmin && !linksByPubkey.has(input.seederPubkey)) {
+          yield* hydrateIdentityLinksFromConvex(input.accountId)
+        }
         const link = linksByPubkey.get(input.seederPubkey)
         if (!link || link.accountId !== input.accountId) {
           return yield* Effect.fail(
@@ -870,6 +1144,25 @@ export class SwarmXpRewardsService extends Context.Service<
                 checkedAtSec
               )
               awards.push(awardedEvent)
+              if (convexAdmin) {
+                yield* convexAdmin
+                  .mutation<RecordVerifiedAwardConvexResult>("swarmXp:recordVerifiedAwardInternal", {
+                    awardEventId: awardedEvent.id,
+                    refereePubkey,
+                    questId: quest.event.id,
+                    questCoordinate: quest.coordinate,
+                    uniquenessKey: ukey,
+                    seederPubkey: ch.seederPubkey,
+                    accountId: input.accountId,
+                    btmh: ch.btmh,
+                    epoch: ch.epoch,
+                    xp: quest.body.award.seeder,
+                    acceptedAtSec: checkedAtSec,
+                    awardEventJson: JSON.stringify(awardedEvent),
+                    createdAtMs: nowMs
+                  })
+                  .pipe(Effect.mapError(mapConvexErr("recordVerifiedAwardInternal")))
+              }
             }
           }
         }
@@ -906,7 +1199,8 @@ export class SwarmXpRewardsService extends Context.Service<
           accountByGithubId.set(ghId, input.accountId)
         }
 
-        const state = computeEligibleUnclaimedGrants(input.accountId, nowMs)
+        const hydrated = yield* hydrateAccountFromConvex(input.accountId, formatUtcMonthKey(nowMs))
+        const state = computeEligibleUnclaimedGrants(input.accountId, nowMs, hydrated)
         const newGrants: Array<SwarmXpGrantRecord> = []
         const skippedReasons: Array<string> = []
         let grantedMicros = 0
@@ -922,6 +1216,20 @@ export class SwarmXpRewardsService extends Context.Service<
         }
 
         for (const c of state.candidates) {
+          if (convexAdmin) {
+            const reserveRes = yield* convexAdmin
+              .mutation<ReserveEpochBudgetConvexResult>("swarmXp:reserveEpochBudgetInternal", {
+                monthKey: state.monthKey,
+                defaultBudgetMicros: globalMonthlyPoolMicros,
+                deltaMicros: c.amountMicros,
+                nowMs
+              })
+              .pipe(Effect.mapError(mapConvexErr("reserveEpochBudgetInternal")))
+            if (!reserveRes.ok) {
+              skippedReasons.push(reserveRes.code ?? "budget_pool_exhausted")
+              continue
+            }
+          }
           const expiresAtMs = nowMs + SWARM_XP_CREDIT_EXPIRY_MS
           const res = yield* creditLedger.grantCredits({
             accountId: input.accountId,
@@ -976,9 +1284,10 @@ export class SwarmXpRewardsService extends Context.Service<
       Effect.gen(function*() {
         const nowMs = input.nowMs ?? nowFn()
         const target = awards.find((a) => a.id === input.awardEventId)
-        if (!target) {
+        if (!target && !convexAdmin) {
           return yield* Effect.fail(new SwarmXpError("Award event ID not found.", 404, "award_not_found"))
         }
+        const reason = input.reason.trim() || "revoked_by_referee"
         const revEvent = buildSwarmRevocationEvent(
           refPriv,
           {
@@ -986,20 +1295,33 @@ export class SwarmXpRewardsService extends Context.Service<
             requires: [],
             type: "revocation",
             award: {
-              id: target.id,
+              id: input.awardEventId,
               pubkey: refereePubkey,
               kind: SWARM_XP_KINDS.award
             },
-            reason: input.reason.trim() || "revoked_by_referee"
+            reason
           },
           Math.floor(nowMs / 1000)
         )
+        if (convexAdmin) {
+          const revRes = yield* convexAdmin
+            .mutation<RevokeVerifiedAwardConvexResult>("swarmXp:revokeVerifiedAwardInternal", {
+              awardEventId: input.awardEventId,
+              revocationEventId: revEvent.id,
+              revocationReason: reason,
+              revokedAtMs: nowMs
+            })
+            .pipe(Effect.mapError(mapConvexErr("revokeVerifiedAwardInternal")))
+          if (!target && !revRes.ok) {
+            return yield* Effect.fail(new SwarmXpError("Award event ID not found.", 404, "award_not_found"))
+          }
+        }
         revocations.push(revEvent)
 
         // Claw back unspent Pro credit grants issued for this award ID.
         let clawedBackMicros = 0
         for (const g of grantsById.values()) {
-          if (g.awardEventId === target.id && !g.revoked) {
+          if (g.awardEventId === input.awardEventId && !g.revoked) {
             g.revoked = true
             const summary = yield* creditLedger.getAccountSummary(g.accountId, nowMs)
             const clawback = Math.min(g.amountMicros, summary.balanceUsdMicros)
@@ -1007,7 +1329,7 @@ export class SwarmXpRewardsService extends Context.Service<
               const ded = yield* creditLedger.deduct({
                 accountId: g.accountId,
                 amountMicros: clawback,
-                reason: `swarm_award_revoked:${target.id}`,
+                reason: `swarm_award_revoked:${input.awardEventId}`,
                 nowMs
               })
               clawedBackMicros += ded.deductedMicros
@@ -1026,6 +1348,7 @@ export class SwarmXpRewardsService extends Context.Service<
       buildStatusSnapshot(accountId, nowMsInput ?? nowFn())
 
     return {
+      persistenceMode,
       refereePubkey,
       checkerPubkey,
       registerQuest,
@@ -1043,9 +1366,12 @@ export class SwarmXpRewardsService extends Context.Service<
       SwarmXpRewardsService,
       Effect.gen(function*() {
         const creditLedger = yield* CreditLedgerService
+        const convexEnv = resolveConvexAdminEnv()
+        const convexAdmin = convexEnv !== null ? ConvexAdminClient.make(convexEnv) : undefined
         return SwarmXpRewardsService.make(creditLedger, {
           refereePrivateKeyHex: process.env["OA_SWARM_REFEREE_NSEC"]?.trim() || undefined,
-          checkerPrivateKeyHex: process.env["OA_SWARM_CHECKER_NSEC"]?.trim() || undefined
+          checkerPrivateKeyHex: process.env["OA_SWARM_CHECKER_NSEC"]?.trim() || undefined,
+          ...(convexAdmin ? { convexAdmin } : {})
         })
       })
     )

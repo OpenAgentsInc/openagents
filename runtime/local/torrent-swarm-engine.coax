@@ -1132,7 +1132,7 @@ oa_seed_flush_conn :: (d: [] SwarmSeedDaemon, cid: int) -> bool #effects(all) {
 }
 
 oa_seed_register_tracker_url :: (d: [] SwarmSeedDaemon, u: string, aused: [] int) {
-  if u.count == 0 || aused[0] + u.count > d[0].tracker_arena.count || d[0].tracker_count >= 8 { return; }
+  if u.count == 0 || !oa_tracker_transport_allowed(u) || aused[0] + u.count > d[0].tracker_arena.count || d[0].tracker_count >= 8 { return; }
   idx := d[0].tracker_count;
   for k: 0..<u.count { d[0].tracker_arena[aused[0] + k] = u[k]; }
   d[0].tracker_urls[idx] = cast(string) d[0].tracker_arena[aused[0]..<aused[0] + u.count];
@@ -1258,6 +1258,7 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
     ih := d[0].entries[slot].announce_hashes[h_i];
     for t_i: 0..<nt {
       turl := ifx d[0].tracker_count > 0 then d[0].tracker_urls[t_i] else fallback[t_i];
+      if !oa_tracker_transport_allowed(turl) { continue; }
       if t_i < d[0].tracker_count && d[0].tracker_slots[t_i].status_code == 0 { d[0].tracker_slots[t_i].status_code = 2; }
       if turl.count > 6 && turl[0..<6] == "udp://" {
         req := BtUdpAnnounceReq.{

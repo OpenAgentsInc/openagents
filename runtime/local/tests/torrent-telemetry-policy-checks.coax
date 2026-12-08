@@ -59,6 +59,51 @@ oa_test_pid20 :: (s: string, out: [] u8) -> [] const u8 #effects(all) {
   #assert oa_redact_tracker_url("udp://a/tok/announce", buf[0..<27]) == "udp://a/<redacted>/announce";
 }
 
+#test "keyed tracker URLs require HTTPS while public :6969 and loopback remain allowed (#14535)" {
+  // Public unkeyed trackers allowed on UDP/HTTP/HTTPS:
+  #assert oa_tracker_transport_allowed("udp://tracker.pirateface.co:6969/announce");
+  #assert oa_tracker_transport_allowed("http://tracker.pirateface.co:6969/announce");
+  #assert oa_tracker_transport_allowed("http://tracker.pirateface.co:6969/scrape");
+  #assert oa_tracker_transport_allowed("http://tracker.pirateface.co:6969");
+  #assert oa_tracker_transport_allowed("http://tracker.pirateface.co:6969/");
+  #assert oa_tracker_transport_allowed("https://tracker.pirateface.co:6970/pfct_secret/announce");
+  #assert oa_tracker_transport_allowed("https://tracker.pirateface.co:6969/announce?passkey=secret");
+
+  // Loopback test harnesses allowed on HTTP (bare host and with port):
+  #assert oa_tracker_transport_allowed("http://127.0.0.1/tok/announce");
+  #assert oa_tracker_transport_allowed("http://127.0.0.1:6970/pfct_test/announce");
+  #assert oa_tracker_transport_allowed("http://localhost/tok/announce");
+  #assert oa_tracker_transport_allowed("http://localhost:6970/pfct_test/announce");
+  #assert oa_tracker_transport_allowed("http://[::1]/tok/announce");
+  #assert oa_tracker_transport_allowed("http://[::1]:6970/pfct_test/announce");
+
+  // Cleartext HTTP/UDP with passkey path, :6970 port, query/fragment secret, or userinfo MUST be refused:
+  #assert !oa_tracker_transport_allowed("http://tracker.pirateface.co:6970/pfct_secret/announce");
+  #assert !oa_tracker_transport_allowed("http://tracker.pirateface.co:6970/announce");
+  #assert !oa_tracker_transport_allowed("http://tracker.pirateface.co:6969/tok/announce");
+  #assert !oa_tracker_transport_allowed("http://tracker.pirateface.co:6969/announce?passkey=secret");
+  #assert !oa_tracker_transport_allowed("http://tracker.pirateface.co:6969/announce#secret");
+  #assert !oa_tracker_transport_allowed("http://user:pass@tracker.pirateface.co:6969/announce");
+  #assert !oa_tracker_transport_allowed("udp://tracker.pirateface.co:6970/pfct_secret/announce");
+  #assert !oa_tracker_transport_allowed("udp://tracker.pirateface.co:6969/tok/announce");
+
+  // Malformed schemes, empty authority, and control bytes refused:
+  #assert !oa_tracker_transport_allowed("");
+  #assert !oa_tracker_transport_allowed("x123456");
+  #assert !oa_tracker_transport_allowed("ws://tracker.pirateface.co/announce");
+  #assert !oa_tracker_transport_allowed("http:///announce");
+  #assert !oa_tracker_transport_allowed("http://?a=1");
+  #assert oa_tracker_transport_allowed("http://a$b/announce");
+  bad_sp := [20] u8.['h', 't', 't', 'p', 's', ':', '/', '/', 'a', ' ', 'b', '/', 'a', 'n', 'n', 'o', 'u', 'n', 'c', 'e'];
+  #assert !oa_tracker_transport_allowed(cast(string) bad_sp[..]);
+  bad_sp[9] = 33;
+  #assert oa_tracker_transport_allowed(cast(string) bad_sp[..]);
+  bad_sp[9] = 126;
+  #assert oa_tracker_transport_allowed(cast(string) bad_sp[..]);
+  bad_sp[9] = 127;
+  #assert !oa_tracker_transport_allowed(cast(string) bad_sp[..]);
+}
+
 #test "BEP 20 peer_id client decoding and protocol classification" {
   short_id: [19] u8;
   long_id: [21] u8;

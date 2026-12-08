@@ -79,6 +79,7 @@ export type SlackChannelBindingsDoc = Document.Document<typeof schemaDefinition,
 export type SlackThreadSessionsDoc = Document.Document<typeof schemaDefinition, "slackThreadSessions">;
 export type SlackWorkspacesDoc = Document.Document<typeof schemaDefinition, "slackWorkspaces">;
 export type StreamDeltasDoc = Document.Document<typeof schemaDefinition, "streamDeltas">;
+export type SwarmRewardEpochsDoc = Document.Document<typeof schemaDefinition, "swarmRewardEpochs">;
 export type SyncOperationsDoc = Document.Document<typeof schemaDefinition, "syncOperations">;
 export type TeamDocImagesDoc = Document.Document<typeof schemaDefinition, "teamDocImages">;
 export type TeamDocStepsDoc = Document.Document<typeof schemaDefinition, "teamDocSteps">;
@@ -99,6 +100,8 @@ export type WorkflowKvDoc = Document.Document<typeof schemaDefinition, "workflow
 export type WorkflowRunsDoc = Document.Document<typeof schemaDefinition, "workflowRuns">;
 export type WorkflowSignalsDoc = Document.Document<typeof schemaDefinition, "workflowSignals">;
 export type WorkspaceFilesDoc = Document.Document<typeof schemaDefinition, "workspaceFiles">;
+export type XpIdentityLinksDoc = Document.Document<typeof schemaDefinition, "xpIdentityLinks">;
+export type XpVerifiedAwardsDoc = Document.Document<typeof schemaDefinition, "xpVerifiedAwards">;
 
 export interface Docs {
   accountBalances: AccountBalancesDoc;
@@ -179,6 +182,7 @@ export interface Docs {
   slackThreadSessions: SlackThreadSessionsDoc;
   slackWorkspaces: SlackWorkspacesDoc;
   streamDeltas: StreamDeltasDoc;
+  swarmRewardEpochs: SwarmRewardEpochsDoc;
   syncOperations: SyncOperationsDoc;
   teamDocImages: TeamDocImagesDoc;
   teamDocSteps: TeamDocStepsDoc;
@@ -199,4 +203,6 @@ export interface Docs {
   workflowRuns: WorkflowRunsDoc;
   workflowSignals: WorkflowSignalsDoc;
   workspaceFiles: WorkspaceFilesDoc;
+  xpIdentityLinks: XpIdentityLinksDoc;
+  xpVerifiedAwards: XpVerifiedAwardsDoc;
 }

@@ -1,0 +1,9 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/swarmXp";
+
+export const getRewardEpochInternal = registeredFunctions.getRewardEpochInternal;
+export const listIdentityLinksByAccountInternal = registeredFunctions.listIdentityLinksByAccountInternal;
+export const listVerifiedAwardsByAccountInternal = registeredFunctions.listVerifiedAwardsByAccountInternal;
+export const recordVerifiedAwardInternal = registeredFunctions.recordVerifiedAwardInternal;
+export const reserveEpochBudgetInternal = registeredFunctions.reserveEpochBudgetInternal;
+export const revokeVerifiedAwardInternal = registeredFunctions.revokeVerifiedAwardInternal;
+export const upsertIdentityLinkInternal = registeredFunctions.upsertIdentityLinkInternal;

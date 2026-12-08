@@ -123,6 +123,51 @@ oa_redact_tracker_url :: (url: string, out: [] u8) -> string #effects(all) {
   return cast(string) out[0..<p2];
 }
 
+oa_pol_is_loopback_auth :: (auth: string) -> bool #effects(all) {
+  if auth == "127.0.0.1" || oa_pol_starts(auth, "127.0.0.1:") { return true; }
+  if auth == "localhost" || oa_pol_starts(auth, "localhost:") { return true; }
+  if auth == "[::1]" || oa_pol_starts(auth, "[::1]:") { return true; }
+  return false;
+}
+
+// Enforces HTTPS on any keyed/passkey tracker URL (e.g. PirateFace :6970/<passkey>/announce,
+// userinfo `@`, or query-string passkeys) so tracker secrets never travel in cleartext HTTP/UDP (#14535).
+// Public unkeyed trackers (`udp://...`, `http://tracker.pirateface.co:6969/announce`) and loopback test harnesses remain allowed.
+oa_tracker_transport_allowed :: (url: string) -> bool #effects(all) {
+  scheme_len := oa_pol_scheme_len(url);
+  if scheme_len == 0 { return false; }
+
+  has_userinfo := false;
+  qmark := url.count;
+  for i: scheme_len..<url.count {
+    c := url[i];
+    if c <= 32 || c >= 127 { return false; }
+    if c == '@' { has_userinfo = true; }
+    if qmark == url.count && (c == '?' || c == '#') { qmark = i; }
+  }
+
+  path_start := qmark;
+  for i: scheme_len..<qmark {
+    if url[i] == '/' {
+      path_start = i;
+      break;
+    }
+  }
+  if path_start == scheme_len { return false; }
+
+  auth := cast(string) url[scheme_len..<path_start];
+  path := cast(string) url[path_start..<qmark];
+  has_query := qmark < url.count;
+  is_keyed := has_userinfo || has_query || oa_pol_ends(auth, ":6970")
+    || !(path == "" || path == "/" || path == "/announce" || path == "/scrape");
+
+  if scheme_len == 8 { return true; } // https://
+  if scheme_len == 6 { return !is_keyed; } // udp://
+  // http://
+  if oa_pol_is_loopback_auth(auth) { return true; }
+  return !is_keyed;
+}
+
 // Decodes BEP 20 20-byte `peer_id` into a clean display client label.
 oa_decode_peer_client :: (peer_id: [] const u8) -> string #effects(all) {
   if peer_id.count != 20 { return "Unknown"; }

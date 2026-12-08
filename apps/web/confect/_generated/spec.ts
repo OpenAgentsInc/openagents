@@ -28,6 +28,7 @@ import providerAccounts from "../providerAccounts.spec";
 import scopedConnectors from "../scopedConnectors.spec";
 import slackAgent from "../slackAgent.spec";
 import snapshots from "../snapshots.spec";
+import swarmXp from "../swarmXp.spec";
 import sync from "../sync.spec";
 import teamDocs from "../teamDocs.spec";
 import teams from "../teams.spec";
@@ -66,6 +67,7 @@ const spec: Spec.Spec<{
   readonly scopedConnectors: GroupSpec.NamedAt<typeof scopedConnectors, "scopedConnectors">;
   readonly slackAgent: GroupSpec.NamedAt<typeof slackAgent, "slackAgent">;
   readonly snapshots: GroupSpec.NamedAt<typeof snapshots, "snapshots">;
+  readonly swarmXp: GroupSpec.NamedAt<typeof swarmXp, "swarmXp">;
   readonly sync: GroupSpec.NamedAt<typeof sync, "sync">;
   readonly teamDocs: GroupSpec.NamedAt<typeof teamDocs, "teamDocs">;
   readonly teams: GroupSpec.NamedAt<typeof teams, "teams">;
@@ -103,6 +105,7 @@ const spec: Spec.Spec<{
   ["scopedConnectors"]: scopedConnectors,
   ["slackAgent"]: slackAgent,
   ["snapshots"]: snapshots,
+  ["swarmXp"]: swarmXp,
   ["sync"]: sync,
   ["teamDocs"]: teamDocs,
   ["teams"]: teams,

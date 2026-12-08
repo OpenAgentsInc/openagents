@@ -79,6 +79,7 @@ import slackChannelBindings from "./tables/slackChannelBindings";
 import slackThreadSessions from "./tables/slackThreadSessions";
 import slackWorkspaces from "./tables/slackWorkspaces";
 import streamDeltas from "./tables/streamDeltas";
+import swarmRewardEpochs from "./tables/swarmRewardEpochs";
 import syncOperations from "./tables/syncOperations";
 import teamDocImages from "./tables/teamDocImages";
 import teamDocSteps from "./tables/teamDocSteps";
@@ -99,6 +100,8 @@ import workflowKv from "./tables/workflowKv";
 import workflowRuns from "./tables/workflowRuns";
 import workflowSignals from "./tables/workflowSignals";
 import workspaceFiles from "./tables/workspaceFiles";
+import xpIdentityLinks from "./tables/xpIdentityLinks";
+import xpVerifiedAwards from "./tables/xpVerifiedAwards";
 
 export default $defineSchema({
   accountBalances: $Table.tableDefinition(accountBalances),
@@ -179,6 +182,7 @@ export default $defineSchema({
   slackThreadSessions: $Table.tableDefinition(slackThreadSessions),
   slackWorkspaces: $Table.tableDefinition(slackWorkspaces),
   streamDeltas: $Table.tableDefinition(streamDeltas),
+  swarmRewardEpochs: $Table.tableDefinition(swarmRewardEpochs),
   syncOperations: $Table.tableDefinition(syncOperations),
   teamDocImages: $Table.tableDefinition(teamDocImages),
   teamDocSteps: $Table.tableDefinition(teamDocSteps),
@@ -199,4 +203,6 @@ export default $defineSchema({
   workflowRuns: $Table.tableDefinition(workflowRuns),
   workflowSignals: $Table.tableDefinition(workflowSignals),
   workspaceFiles: $Table.tableDefinition(workspaceFiles),
+  xpIdentityLinks: $Table.tableDefinition(xpIdentityLinks),
+  xpVerifiedAwards: $Table.tableDefinition(xpVerifiedAwards),
 });
