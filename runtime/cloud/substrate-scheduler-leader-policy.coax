@@ -1,0 +1,248 @@
+// OpenAgents Autonomous Substrate — Self-Driving Scheduler Single-Leader Lease,
+// Tick Jitter/Backoff Bounds, and USD Spend-Cutoff Circuit Breaker #authority Policy (#14557).
+#authority;
+
+SCHED_MIN_LEASE_TTL_MS         :: 5_000;
+SCHED_MAX_LEASE_TTL_MS         :: 300_000;
+SCHED_MIN_TICK_MS              :: 1_000;
+SCHED_MAX_TICK_MS              :: 300_000;
+SCHED_MAX_BACKOFF_MS           :: 600_000;
+SCHED_MAX_JITTER_BPS           :: 2_500;
+
+SCHED_LEASE_DENY_INVALID       :: 0;
+SCHED_LEASE_ACQUIRE_NEW        :: 1;
+SCHED_LEASE_RENEW_SAME_HOLDER  :: 2;
+SCHED_LEASE_FAILOVER_EXPIRED   :: 3;
+SCHED_LEASE_HELD_BY_OTHER      :: 4;
+
+SCHED_CUTOFF_OK                :: 0;
+SCHED_CUTOFF_HARD_MIN          :: 1;
+SCHED_CUTOFF_HARD_MAX          :: 4;
+SCHED_CUTOFF_SOFT_70_WARN      :: 11;
+SCHED_CUTOFF_SOFT_85_CONSERVE  :: 12;
+
+SCHED_TICK_RUN                 :: 0;
+SCHED_TICK_CONSERVE_DOUBLE     :: 1;
+SCHED_TICK_HALT_CUTOFF         :: 2;
+SCHED_TICK_HALT_NO_LEASE       :: 3;
+SCHED_TICK_HALT_FAILURE_BREAKER :: 4;
+
+// Admit single-leader lease acquisition, same-holder renewal, or stale-leader failover.
+sched_admit_leader_lease :: (
+  has_existing: bool,
+  same_holder: bool,
+  existing_expires_at_ms: int,
+  now_ms: int,
+  ttl_ms: int,
+  current_epoch: int
+) -> int #export_c #effects(all) {
+  if ttl_ms < SCHED_MIN_LEASE_TTL_MS || ttl_ms > SCHED_MAX_LEASE_TTL_MS {
+    return SCHED_LEASE_DENY_INVALID;
+  }
+  if now_ms < 0 || current_epoch < 0 {
+    return SCHED_LEASE_DENY_INVALID;
+  }
+  if !has_existing {
+    return SCHED_LEASE_ACQUIRE_NEW;
+  }
+  if existing_expires_at_ms < 0 {
+    return SCHED_LEASE_DENY_INVALID;
+  }
+  if same_holder {
+    return SCHED_LEASE_RENEW_SAME_HOLDER;
+  }
+  if now_ms >= existing_expires_at_ms {
+    return SCHED_LEASE_FAILOVER_EXPIRED;
+  }
+  return SCHED_LEASE_HELD_BY_OTHER;
+}
+
+// Compute monotonic fencing epoch for an admitted leader lease transition.
+// Returns 0 when the transition is rejected or epoch state is invalid.
+sched_next_fencing_epoch :: (
+  decision: int,
+  current_epoch: int
+) -> int #export_c #effects(all) {
+  if decision == SCHED_LEASE_ACQUIRE_NEW || decision == SCHED_LEASE_FAILOVER_EXPIRED {
+    if current_epoch < 0 {
+      return 0;
+    }
+    return current_epoch + 1;
+  }
+  if decision == SCHED_LEASE_RENEW_SAME_HOLDER {
+    if current_epoch < 1 {
+      return 0;
+    }
+    return current_epoch;
+  }
+  return 0;
+}
+
+// Compute bounded exponential backoff + deterministic jitter in milliseconds.
+// Returns 0 on invalid configuration parameters (fail-closed).
+sched_compute_next_delay_ms :: (
+  base_ms: int,
+  max_ms: int,
+  consecutive_failures: int,
+  jitter_bps: int,
+  jitter_seed_pct: int
+) -> int #export_c #effects(all) {
+  if base_ms < SCHED_MIN_TICK_MS || base_ms > SCHED_MAX_TICK_MS {
+    return 0;
+  }
+  if max_ms < base_ms || max_ms > SCHED_MAX_BACKOFF_MS {
+    return 0;
+  }
+  if consecutive_failures < 0 {
+    return 0;
+  }
+  if jitter_bps < 0 || jitter_bps > SCHED_MAX_JITTER_BPS {
+    return 0;
+  }
+  if jitter_seed_pct < 0 || jitter_seed_pct > 100 {
+    return 0;
+  }
+
+  delay := base_ms;
+  i := 0;
+  while i < consecutive_failures {
+    delay = delay * 2;
+    if delay >= max_ms { // mutant: equivalent (jitter >= 0 so delay == max_ms still returns max_ms below)
+      return max_ms;
+    }
+    i = i + 1;
+  }
+
+  max_jitter := (delay * jitter_bps) / 10_000;
+  jitter := (max_jitter * jitter_seed_pct) / 100;
+  out := delay + jitter;
+  if out > max_ms { // mutant: equivalent (when out == max_ms, returning max_ms and returning out are identical)
+    return max_ms;
+  }
+  return out;
+}
+
+// Evaluate scheduler tick circuit breaker against leader lease status, USD spend cutoff tier,
+// and consecutive tick failure streak.
+sched_circuit_break_decision :: (
+  holds_lease: bool,
+  cutoff_code: int,
+  consecutive_failures: int,
+  max_consecutive_failures: int
+) -> int #export_c #effects(all) {
+  if !holds_lease {
+    return SCHED_TICK_HALT_NO_LEASE;
+  }
+  if cutoff_code >= SCHED_CUTOFF_HARD_MIN && cutoff_code <= SCHED_CUTOFF_HARD_MAX {
+    return SCHED_TICK_HALT_CUTOFF;
+  }
+  if max_consecutive_failures < 1 || consecutive_failures >= max_consecutive_failures {
+    return SCHED_TICK_HALT_FAILURE_BREAKER;
+  }
+  if cutoff_code == SCHED_CUTOFF_SOFT_85_CONSERVE {
+    return SCHED_TICK_CONSERVE_DOUBLE;
+  }
+  if cutoff_code == SCHED_CUTOFF_OK || cutoff_code == SCHED_CUTOFF_SOFT_70_WARN {
+    return SCHED_TICK_RUN;
+  }
+  return SCHED_TICK_HALT_CUTOFF;
+}
+
+#test "single-leader lease acquisition, renewal, failover, and monotonic fencing epochs" {
+  // Fresh lease acquisition
+  #assert sched_admit_leader_lease(false, false, 0, 0, 5_000, 0) == SCHED_LEASE_ACQUIRE_NEW;
+  #assert sched_admit_leader_lease(false, false, -1, 10_000, 300_000, 0) == SCHED_LEASE_ACQUIRE_NEW;
+
+  // Invalid TTL, now_ms, epoch, or existing expiry
+  #assert sched_admit_leader_lease(false, false, 0, 10_000, 4_999, 0) == SCHED_LEASE_DENY_INVALID;
+  #assert sched_admit_leader_lease(false, false, 0, 10_000, 300_001, 0) == SCHED_LEASE_DENY_INVALID;
+  #assert sched_admit_leader_lease(false, false, 0, -1, 10_000, 0) == SCHED_LEASE_DENY_INVALID;
+  #assert sched_admit_leader_lease(false, false, 0, 10_000, 10_000, -1) == SCHED_LEASE_DENY_INVALID;
+  #assert sched_admit_leader_lease(true, true, -1, 10_000, 10_000, 1) == SCHED_LEASE_DENY_INVALID;
+
+  // Same-holder renewal (active or right at boundary)
+  #assert sched_admit_leader_lease(true, true, 0, 0, 10_000, 1) == SCHED_LEASE_RENEW_SAME_HOLDER;
+  #assert sched_admit_leader_lease(true, true, 50_000, 20_000, 15_000, 3) == SCHED_LEASE_RENEW_SAME_HOLDER;
+
+  // Contention vs stale-leader failover boundary (now_ms >= existing_expires_at_ms)
+  #assert sched_admit_leader_lease(true, false, 50_000, 49_999, 15_000, 3) == SCHED_LEASE_HELD_BY_OTHER;
+  #assert sched_admit_leader_lease(true, false, 50_000, 50_000, 15_000, 3) == SCHED_LEASE_FAILOVER_EXPIRED;
+  #assert sched_admit_leader_lease(true, false, 50_000, 50_001, 15_000, 3) == SCHED_LEASE_FAILOVER_EXPIRED;
+
+  // Monotonic fencing epoch progression
+  #assert sched_next_fencing_epoch(SCHED_LEASE_ACQUIRE_NEW, 0) == 1;
+  #assert sched_next_fencing_epoch(SCHED_LEASE_ACQUIRE_NEW, -1) == 0;
+  #assert sched_next_fencing_epoch(SCHED_LEASE_FAILOVER_EXPIRED, 4) == 5;
+  #assert sched_next_fencing_epoch(SCHED_LEASE_RENEW_SAME_HOLDER, 1) == 1;
+  #assert sched_next_fencing_epoch(SCHED_LEASE_RENEW_SAME_HOLDER, 7) == 7;
+  #assert sched_next_fencing_epoch(SCHED_LEASE_RENEW_SAME_HOLDER, 0) == 0;
+  #assert sched_next_fencing_epoch(SCHED_LEASE_HELD_BY_OTHER, 3) == 0;
+  #assert sched_next_fencing_epoch(SCHED_LEASE_DENY_INVALID, 3) == 0;
+}
+
+#test "bounded exponential tick backoff and deterministic jitter" {
+  // Invalid bounds fail closed to 0
+  #assert sched_compute_next_delay_ms(999, 60_000, 0, 500, 50) == 0;
+  #assert sched_compute_next_delay_ms(300_001, 600_000, 0, 500, 50) == 0;
+  #assert sched_compute_next_delay_ms(5_000, 4_999, 0, 500, 50) == 0;
+  #assert sched_compute_next_delay_ms(5_000, 600_001, 0, 500, 50) == 0;
+  #assert sched_compute_next_delay_ms(5_000, 60_000, -1, 500, 50) == 0;
+  #assert sched_compute_next_delay_ms(5_000, 60_000, 0, -1, 50) == 0;
+  #assert sched_compute_next_delay_ms(5_000, 60_000, 0, 2_501, 50) == 0;
+  #assert sched_compute_next_delay_ms(5_000, 60_000, 0, 500, -1) == 0;
+  #assert sched_compute_next_delay_ms(5_000, 60_000, 0, 500, 101) == 0;
+
+  // Base boundaries and zero jitter
+  #assert sched_compute_next_delay_ms(1_000, 1_000, 0, 0, 0) == 1_000;
+  #assert sched_compute_next_delay_ms(300_000, 600_000, 0, 0, 0) == 300_000;
+
+  // Exponential doubling: 5s -> 10s -> 20s -> 40s -> capped at 60s
+  #assert sched_compute_next_delay_ms(5_000, 60_000, 1, 0, 0) == 10_000;
+  #assert sched_compute_next_delay_ms(5_000, 60_000, 2, 0, 0) == 20_000;
+  #assert sched_compute_next_delay_ms(5_000, 60_000, 3, 0, 0) == 40_000;
+  #assert sched_compute_next_delay_ms(5_000, 60_000, 4, 0, 0) == 60_000;
+
+  // Step cap at 10 (1_000 * 2^10 = 1_024_000 > 600_000; test exact step 9 vs 10 vs 11 with 1_000 base & 600_000 max)
+  #assert sched_compute_next_delay_ms(1_000, 600_000, 9, 0, 0) == 512_000;
+  #assert sched_compute_next_delay_ms(1_000, 600_000, 10, 0, 0) == 600_000;
+  #assert sched_compute_next_delay_ms(1_000, 600_000, 11, 0, 0) == 600_000;
+  // Exact 10th step below max: base 1_000? Wait: 1_000 * 2^10 = 1_024_000 > 600_000, so cap at 10 kills >10? Let's check with 1_000 -> 512_000 at 9, 600_000 at 10.
+
+  // Deterministic jitter: 10_000 * 2_500 / 10_000 = 2_500 max jitter; 50% -> +1_250; 100% -> +2_500
+  #assert sched_compute_next_delay_ms(10_000, 60_000, 0, 2_500, 0) == 10_000;
+  #assert sched_compute_next_delay_ms(10_000, 60_000, 0, 2_500, 50) == 11_250;
+  #assert sched_compute_next_delay_ms(10_000, 60_000, 0, 2_500, 100) == 12_500;
+
+  // Jitter clamped at max_ms
+  #assert sched_compute_next_delay_ms(10_000, 11_000, 0, 2_500, 100) == 11_000;
+  #assert sched_compute_next_delay_ms(10_000, 12_500, 0, 2_500, 100) == 12_500;
+}
+
+#test "USD spend-cutoff circuit breaker and lease gating" {
+  // Missing leader lease halts immediately
+  #assert sched_circuit_break_decision(false, SCHED_CUTOFF_OK, 0, 3) == SCHED_TICK_HALT_NO_LEASE;
+
+  // Hard USD cutoffs (1..4) halt immediately and take precedence over failure streak breaker
+  #assert sched_circuit_break_decision(true, 1, 3, 3) == SCHED_TICK_HALT_CUTOFF;
+  #assert sched_circuit_break_decision(true, 2, 3, 3) == SCHED_TICK_HALT_CUTOFF;
+  #assert sched_circuit_break_decision(true, 3, 3, 3) == SCHED_TICK_HALT_CUTOFF;
+  #assert sched_circuit_break_decision(true, 4, 3, 3) == SCHED_TICK_HALT_CUTOFF;
+  // Adjacent non-hard codes (0 and 5) do NOT trigger the hard-cutoff precedence branch
+  #assert sched_circuit_break_decision(true, 0, 3, 3) == SCHED_TICK_HALT_FAILURE_BREAKER;
+  #assert sched_circuit_break_decision(true, 5, 3, 3) == SCHED_TICK_HALT_FAILURE_BREAKER;
+
+  // Unknown cutoff codes fail closed when failure breaker is not tripped
+  #assert sched_circuit_break_decision(true, -1, 0, 3) == SCHED_TICK_HALT_CUTOFF;
+  #assert sched_circuit_break_decision(true, 5, 0, 3) == SCHED_TICK_HALT_CUTOFF;
+  #assert sched_circuit_break_decision(true, 99, 0, 3) == SCHED_TICK_HALT_CUTOFF;
+
+  // Failure streak breaker
+  #assert sched_circuit_break_decision(true, SCHED_CUTOFF_OK, 2, 3) == SCHED_TICK_RUN;
+  #assert sched_circuit_break_decision(true, SCHED_CUTOFF_OK, 3, 3) == SCHED_TICK_HALT_FAILURE_BREAKER;
+  #assert sched_circuit_break_decision(true, SCHED_CUTOFF_OK, 0, 0) == SCHED_TICK_HALT_FAILURE_BREAKER;
+  #assert sched_circuit_break_decision(true, SCHED_CUTOFF_OK, 0, 1) == SCHED_TICK_RUN;
+
+  // Soft tiers: 70% warn runs normally, 85% conserve doubles interval
+  #assert sched_circuit_break_decision(true, SCHED_CUTOFF_SOFT_70_WARN, 0, 3) == SCHED_TICK_RUN;
+  #assert sched_circuit_break_decision(true, SCHED_CUTOFF_SOFT_85_CONSERVE, 0, 3) == SCHED_TICK_CONSERVE_DOUBLE;
+}

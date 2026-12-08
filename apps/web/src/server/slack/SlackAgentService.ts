@@ -1,6 +1,6 @@
 // Firm reason: 1 (Effect v4 SlackAgentService control-plane API composing SlackAgentStore, SlackEventProcessor, SlackTurnBridge, and SlackSocketModeManager).
 import { randomUUID } from "node:crypto"
-import { Context, Effect, Layer, ManagedRuntime, Option, Redacted } from "effect"
+import { Context, Effect, Layer, ManagedRuntime, Option, PubSub, Redacted } from "effect"
 import { loadSlackAgentEnvConfig } from "../ServerEnvConfig.ts"
 import { verifySlackRequestSignature } from "@openagentsinc/shared/node/slack-signature.ts"
 import {
@@ -42,7 +42,10 @@ import {
   type StoredWorkspaceDoc,
   toPublicChannel
 } from "./SlackAgentStore.ts"
-import { makeSlackEventProcessor } from "./SlackEventProcessor.ts"
+import {
+  makeSlackEventProcessor,
+  type SlackInboundThreadEvent
+} from "./SlackEventProcessor.ts"
 import {
   makeSlackSocketModeManager,
   type SlackSocketModeManager,
@@ -104,6 +107,7 @@ export interface SlackAgentServiceOptions {
   readonly allowedDomains?: ReadonlyArray<string> | undefined
   readonly allowedBotUserIds?: ReadonlyArray<string> | undefined
   readonly autoJoinNewChannels?: boolean | undefined
+  readonly inboundThreadEventsPubSub?: PubSub.PubSub<SlackInboundThreadEvent> | undefined
 }
 
 export interface SlackAgentServiceApi {
@@ -192,6 +196,7 @@ export interface SlackAgentServiceApi {
   readonly snapshotsAndCache: SlackWorkspaceSnapshotsAndCacheService
   readonly memoryLifecycle: SlackMemoryLifecycleService
   readonly objectLinksAndAnalytics: SlackObjectLinksAndAnalyticsService
+  readonly inboundThreadEventsPubSub?: PubSub.PubSub<SlackInboundThreadEvent> | undefined
 }
 
 export const makeSlackAgentServiceImpl = (deps: {
@@ -280,6 +285,8 @@ export const makeSlackAgentServiceImpl = (deps: {
     cursorSecret: Redacted.value(loadSlackAgentEnvConfig(process.env).cursorSecret)
   })
 
+  const inboundThreadEventsPubSub = options?.inboundThreadEventsPubSub
+
   let socketManagerRef: SlackSocketModeManager | null = null
   const processor = makeSlackEventProcessor({
     store,
@@ -295,6 +302,12 @@ export const makeSlackAgentServiceImpl = (deps: {
     watchesAndAutomations,
     credentialProxy,
     memoryLifecycle,
+    ...(inboundThreadEventsPubSub
+      ? {
+          onInboundThreadEvent: (evt: SlackInboundThreadEvent) =>
+            PubSub.publish(inboundThreadEventsPubSub, evt).pipe(Effect.asVoid)
+        }
+      : {}),
     ...(options?.allowedDomains ? { allowedDomains: options.allowedDomains } : {}),
     ...(options?.allowedBotUserIds ? { allowedBotUserIds: options.allowedBotUserIds } : {}),
     ...(options?.autoJoinNewChannels !== undefined ? { autoJoinNewChannels: options.autoJoinNewChannels } : {}),
@@ -1049,7 +1062,8 @@ export const makeSlackAgentServiceImpl = (deps: {
     credentialProxy,
     snapshotsAndCache,
     memoryLifecycle,
-    objectLinksAndAnalytics
+    objectLinksAndAnalytics,
+    ...(inboundThreadEventsPubSub ? { inboundThreadEventsPubSub } : {})
   }
 }
 
@@ -1066,13 +1080,16 @@ export class SlackAgentService extends Context.Service<
         const eventStore = yield* SessionEventStore
         const hub = yield* SessionHub
         const interactionService = yield* InteractionService
+        const inboundThreadEventsPubSub =
+          options?.inboundThreadEventsPubSub ??
+          (yield* PubSub.sliding<SlackInboundThreadEvent>(256))
         return makeSlackAgentServiceImpl({
           teamStore,
           workspaceStore,
           eventStore,
           hub,
           interactionService,
-          options
+          options: { ...options, inboundThreadEventsPubSub }
         })
       })
     )
@@ -1085,6 +1102,7 @@ export class SlackAgentService extends Context.Service<
       const eventStore = yield* SessionEventStore
       const hub = yield* SessionHub
       const interactionService = yield* InteractionService
+      const inboundThreadEventsPubSub = yield* PubSub.sliding<SlackInboundThreadEvent>(256)
       const convexEnv = resolveConvexAdminEnv()
       const convexClient = convexEnv ? ConvexAdminClient.make(convexEnv) : null
       return makeSlackAgentServiceImpl({
@@ -1093,7 +1111,7 @@ export class SlackAgentService extends Context.Service<
         eventStore,
         hub,
         interactionService,
-        options: { convexClient }
+        options: { convexClient, inboundThreadEventsPubSub }
       })
     })
   )

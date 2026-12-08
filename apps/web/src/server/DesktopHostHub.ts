@@ -171,6 +171,10 @@ export interface DesktopHostHubApi {
   readonly listHosts: (
     accountId: string
   ) => Effect.Effect<{ readonly hosts: ReadonlyArray<DesktopHostPresence>; readonly audit: ReadonlyArray<DesktopAuditEntry> }, DesktopHostError>
+  readonly listAllHostsSnapshot?: () => Effect.Effect<
+    ReadonlyArray<{ readonly accountId: string; readonly host: DesktopHostPresence }>,
+    DesktopHostError
+  >
   readonly pollPendingExec: (
     accountId: string,
     hostId: string,
@@ -1448,6 +1452,14 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
             .slice(-50)
             .reverse()
           return { hosts: hostList, audit: auditList }
+        }),
+
+      listAllHostsSnapshot: () =>
+        Effect.sync(() => {
+          const now = Date.now()
+          return Array.from(hosts.values())
+            .sort((a, b) => b.lastSeenMs - a.lastSeenMs)
+            .map((h) => ({ accountId: h.accountId, host: toPresence(h, now) }))
         }),
 
       pollPendingExec: (accountId, hostId, opts) =>
@@ -2752,6 +2764,8 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
               audit: res.audit.map(docToAudit)
             }))
           ),
+
+      listAllHostsSnapshot: () => Effect.succeed([]),
 
       pollPendingExec: (accountId, hostId, opts) =>
         Effect.gen(function*() {

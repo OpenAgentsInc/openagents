@@ -21,6 +21,7 @@ const PLAYBOOK_PATH = "/workspace/docs/SUPPORT_PLAYBOOK.md"
 export interface StoredSupportBootstrapDoc {
   readonly scope: ActionScopeKind
   readonly scopeId: string
+  readonly ownerAccountId?: string | undefined
   readonly databaseSlug: string
   readonly scheduleId: string
   readonly playbookPath: string
@@ -64,6 +65,9 @@ export const makeDogfoodSupportSpecs = (deps: {
   readonly actionInvoke: ActionInvokeServiceApi
   readonly interactionService?: InteractionServiceApi | undefined
   readonly persistence?: SubstratePersistenceAdapter | undefined
+  readonly onBootstrapRegistryReady?: (
+    listFn: () => ReadonlyArray<StoredSupportBootstrapDoc>
+  ) => void
 }): ReadonlyArray<RegisteredActionHandlerSpec> => {
   const { actionInvoke, interactionService, persistence } = deps
   const store = persistence ?? actionInvoke.persistence
@@ -72,6 +76,7 @@ export const makeDogfoodSupportSpecs = (deps: {
     store,
     "dogfood_support.bootstraps"
   )
+  deps.onBootstrapRegistryReady?.(() => Array.from(supportBootstraps.values()))
   const inboundReceipts = new PersistedMap<StoredInboundReceiptCacheDoc>(
     store,
     "dogfood_support.inbound_receipts"
@@ -224,6 +229,7 @@ export const makeDogfoodSupportSpecs = (deps: {
     const doc: StoredSupportBootstrapDoc = {
       scope,
       scopeId,
+      ownerAccountId: caller.accountId,
       databaseSlug,
       scheduleId,
       playbookPath: PLAYBOOK_PATH,

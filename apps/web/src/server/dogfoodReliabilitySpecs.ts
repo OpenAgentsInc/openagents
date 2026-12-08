@@ -21,6 +21,7 @@ import { PersistedMap, type SubstratePersistenceAdapter } from "./substrateSqlit
 export interface StoredReliabilityBootstrapDoc {
   readonly scope: ActionScopeKind
   readonly scopeId: string
+  readonly ownerAccountId?: string | undefined
   readonly databaseSlug: string
   readonly probeScheduleId: string
   readonly atifScheduleId: string
@@ -96,6 +97,9 @@ export const makeDogfoodReliabilitySpecs = (deps: {
   readonly actionInvoke: ActionInvokeServiceApi
   readonly interactionService?: InteractionServiceApi | undefined
   readonly persistence?: SubstratePersistenceAdapter | undefined
+  readonly onBootstrapRegistryReady?: (
+    listFn: () => ReadonlyArray<StoredReliabilityBootstrapDoc>
+  ) => void
 }): ReadonlyArray<RegisteredActionHandlerSpec> => {
   const { actionInvoke, interactionService, persistence } = deps
   const store = persistence ?? actionInvoke.persistence
@@ -104,6 +108,7 @@ export const makeDogfoodReliabilitySpecs = (deps: {
     store,
     "dogfood_reliability.bootstraps"
   )
+  deps.onBootstrapRegistryReady?.(() => Array.from(reliabilityBootstraps.values()))
   const nodeIncidentStates = new PersistedMap<StoredNodeIncidentStateDoc>(
     store,
     "dogfood_reliability.node_states"
@@ -275,6 +280,7 @@ export const makeDogfoodReliabilitySpecs = (deps: {
     const doc: StoredReliabilityBootstrapDoc = {
       scope,
       scopeId,
+      ownerAccountId: caller.accountId,
       databaseSlug,
       probeScheduleId,
       atifScheduleId,

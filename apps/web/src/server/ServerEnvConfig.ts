@@ -503,3 +503,45 @@ export const loadMcpCredentialVaultEnvConfigEffect = (
 export const loadMcpCredentialVaultEnvConfig = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): McpCredentialVaultEnvConfig => Effect.runSync(loadMcpCredentialVaultEnvConfigEffect(env))
+
+// ---------------------------------------------------------------------------
+// Substrate Scheduler Daemon Env Config (#14557)
+// ---------------------------------------------------------------------------
+
+export interface SubstrateSchedulerEnvConfig {
+  readonly enabled: boolean
+  readonly tickIntervalMs: number
+  readonly maxBackoffMs: number
+  readonly leaseTtlMs: number
+  readonly jitterBps: number
+  readonly maxConsecutiveFailures: number
+  readonly holderId: Option.Option<string>
+  readonly leaseKey: string
+  readonly fleetProbeEnabled: boolean
+  readonly slackSupportBridgeEnabled: boolean
+}
+
+export const substrateSchedulerEnvConfig: Config.Config<SubstrateSchedulerEnvConfig> = Config.all({
+  enabled: flagEqualsOne("OA_SUBSTRATE_SCHEDULER_ENABLED"),
+  tickIntervalMs: positiveIntWithDefault("OA_SUBSTRATE_SCHEDULER_TICK_MS", 15_000),
+  maxBackoffMs: positiveIntWithDefault("OA_SUBSTRATE_SCHEDULER_MAX_BACKOFF_MS", 300_000),
+  leaseTtlMs: positiveIntWithDefault("OA_SUBSTRATE_SCHEDULER_LEASE_TTL_MS", 45_000),
+  jitterBps: Config.Int("OA_SUBSTRATE_SCHEDULER_JITTER_BPS").pipe(
+    Config.orElse(() => Config.succeed(500)),
+    Config.map((n) => (Number.isFinite(n) && n >= 0 && n <= 2_500 ? Math.floor(n) : 500))
+  ),
+  maxConsecutiveFailures: positiveIntWithDefault("OA_SUBSTRATE_SCHEDULER_MAX_FAILURES", 5),
+  holderId: optString("OA_SUBSTRATE_SCHEDULER_HOLDER_ID"),
+  leaseKey: optString("OA_SUBSTRATE_SCHEDULER_LEASE_KEY").pipe(
+    Config.map((o) => Option.getOrElse(o, () => "substrate:scheduler:primary"))
+  ),
+  fleetProbeEnabled: boolWithDefault("OA_SUBSTRATE_SCHEDULER_FLEET_PROBE_ENABLED", true),
+  slackSupportBridgeEnabled: boolWithDefault("OA_SUBSTRATE_SCHEDULER_SLACK_BRIDGE_ENABLED", true)
+})
+
+export const loadSubstrateSchedulerEnvConfigEffect = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): Effect.Effect<SubstrateSchedulerEnvConfig> =>
+  substrateSchedulerEnvConfig
+    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
+    .pipe(Effect.orDie)

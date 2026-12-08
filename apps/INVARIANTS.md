@@ -342,6 +342,14 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   zero-password rejection (`422 password_field_rejected`) and exact `paused_at_index` `ApprovalCard`
   halts before unapproved `write` steps, and `$0.00` zero-LLM `record_recipe` / `replay_recipe`
   execution with `422 dom_drift_detected` + `browser.dom_drift` event emission on landmark drift.
+- **Self-Driving `SubstrateSchedulerDaemon`, SQLite WAL Single-Leader Lease & Live Dogfood Wiring (`#14557`).**
+  `#authority` `substrate-scheduler-leader-policy.coax` governs single-leader lease acquisition,
+  same-holder renewal, stale-leader failover with monotonic fencing epochs (`substrate_leader_leases`),
+  bounded exponential tick backoff + deterministic jitter, and USD spend-cutoff circuit breaking.
+  `SubstrateSchedulerDaemon` (`Layer.effectDiscard` + `Effect.forkScoped`) drives due `RRULE`
+  schedules, feeds live `DesktopHostHub` + `WorkspaceMachineService` heartbeats into
+  `openagents.dogfood.reliability_probe_fleet`, and bridges inbound `SlackAgentService` Effect
+  `PubSub` threads into `openagents.dogfood.support_ingest_thread`.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/sdk-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
@@ -351,5 +359,5 @@ Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/
 `runtime/cloud/dogfood-refinery-policy.coax`, `runtime/cloud/workspace-session-policy.coax`,
 `runtime/cloud/workspace-mcp-proxy-policy.coax`, `runtime/cloud/workspace-arch-and-skills-policy.coax`,
 `runtime/cloud/dogfood-reliability-policy.coax`, `runtime/cloud/dogfood-support-policy.coax`,
-`runtime/cloud/workspace-browser-policy.coax` (`0` surviving mutants), and
+`runtime/cloud/workspace-browser-policy.coax`, `runtime/cloud/substrate-scheduler-leader-policy.coax` (`0` surviving mutants), and
 `pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts src/tests/WorkspaceArchAndSkillsFoundation.test.ts src/tests/DogfoodReliabilityFoundation.test.ts src/tests/DogfoodSupportOpsFoundation.test.ts src/tests/WorkspaceBrowserFoundation.test.ts`.

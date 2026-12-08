@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Context, Effect, Layer } from "effect"
+import { Clock, Context, Effect, Layer } from "effect"
 import { loadWorkspaceFunctionEnvConfig } from "./ServerEnvConfig.ts"
 import {
   type ActionEffectKind,
@@ -103,6 +103,7 @@ interface StoredScheduleDoc {
   readonly scheduleId: string
   readonly scope: ActionScopeKind
   readonly scopeId: string
+  readonly ownerAccountId?: string | undefined
   name: string
   rrule: string
   timezone: string
@@ -115,6 +116,20 @@ interface StoredScheduleDoc {
   lastFiredAtMs: number | null
   readonly createdAtMs: number
   updatedAtMs: number
+}
+
+export interface ActiveScheduleSnapshot {
+  readonly scheduleId: string
+  readonly scope: ActionScopeKind
+  readonly scopeId: string
+  readonly ownerAccountId: string
+  readonly name: string
+  readonly rrule: string
+  readonly timezone: string
+  readonly paused: boolean
+  readonly fireCount: number
+  readonly lastFiredAtMs: number | null
+  readonly createdAtMs: number
 }
 
 const NODE_RUNNER_SOURCE = `
@@ -218,6 +233,7 @@ export interface WorkspaceFunctionServiceApi {
     readonly timeoutSec?: number | undefined
     readonly workloadTtlSec?: number | undefined
   }) => Effect.Effect<{ readonly run: Record<string, unknown> }, ActionInvokeError>
+  readonly listActiveSchedulesSync: () => ReadonlyArray<ActiveScheduleSnapshot>
 }
 
 export const makeWorkspaceFunctionServiceImpl = (deps: {
@@ -919,8 +935,8 @@ export const makeWorkspaceFunctionServiceImpl = (deps: {
       effect: "create",
       idempotency: "idempotency_key",
       inputSchema: objSchema(["name", "rrule"]),
-      invoke: ({ input, scope, scopeId }) =>
-        Effect.sync(() => {
+      invoke: ({ caller, input, scope, scopeId }) =>
+        Effect.gen(function*() {
           const name = typeof input["name"] === "string" ? input["name"].trim() : ""
           const rrule = typeof input["rrule"] === "string" ? input["rrule"].trim() : ""
           const timezone =
@@ -928,36 +944,43 @@ export const makeWorkspaceFunctionServiceImpl = (deps: {
               ? input["timezone"].trim()
               : "UTC"
           if (name.length === 0) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message: "Schedule 'name' is required."
-            })
+            return yield* Effect.fail(
+              new ActionInvokeError({
+                status: 400,
+                code: "invalid_input",
+                message: "Schedule 'name' is required."
+              })
+            )
           }
           if (!isValidIanaTimezone(timezone)) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message: `Invalid IANA timezone '${timezone}'.`
-            })
+            return yield* Effect.fail(
+              new ActionInvokeError({
+                status: 400,
+                code: "invalid_input",
+                message: `Invalid IANA timezone '${timezone}'.`
+              })
+            )
           }
           const parsed = parseScheduleRrule(rrule)
           if (!parsed.ok) {
-            throw new ActionInvokeError({
-              status: 400,
-              code: "invalid_input",
-              message: parsed.reason
-            })
+            return yield* Effect.fail(
+              new ActionInvokeError({
+                status: 400,
+                code: "invalid_input",
+                message: parsed.reason
+              })
+            )
           }
           const payload =
             input["payload"] && typeof input["payload"] === "object" && !Array.isArray(input["payload"])
               ? (input["payload"] as Record<string, unknown>)
               : {}
-          const nowMs = Date.now()
+          const nowMs = yield* Clock.currentTimeMillis
           const doc: StoredScheduleDoc = {
             scheduleId: `sched_${randomBytes(8).toString("hex")}`,
             scope,
             scopeId,
+            ownerAccountId: caller.accountId,
             name,
             rrule,
             timezone,
@@ -1204,7 +1227,10 @@ export const makeWorkspaceFunctionServiceImpl = (deps: {
             )
           }
 
-          const nowMs = Date.now()
+          const nowMs =
+            typeof input["now_ms"] === "number" && Number.isFinite(input["now_ms"])
+              ? Math.trunc(input["now_ms"])
+              : yield* Clock.currentTimeMillis
           const delayedMs =
             typeof input["delayed_ms"] === "number" ? Math.max(0, Math.trunc(input["delayed_ms"])) : 0
           if (delayedMs > 0) doc.delayedCount += 1
@@ -1360,7 +1386,23 @@ export const makeWorkspaceFunctionServiceImpl = (deps: {
 
   actionInvoke.registerActions(specs)
 
-  return { invokeFunctionById }
+  return {
+    invokeFunctionById,
+    listActiveSchedulesSync: () =>
+      Array.from(schedules.values()).map((s) => ({
+        scheduleId: s.scheduleId,
+        scope: s.scope,
+        scopeId: s.scopeId,
+        ownerAccountId: s.ownerAccountId ?? "acct_substrate_scheduler",
+        name: s.name,
+        rrule: s.rrule,
+        timezone: s.timezone,
+        paused: s.paused,
+        fireCount: s.fireCount,
+        lastFiredAtMs: s.lastFiredAtMs,
+        createdAtMs: s.createdAtMs
+      }))
+  }
 }
 
 export class WorkspaceFunctionService extends Context.Service<

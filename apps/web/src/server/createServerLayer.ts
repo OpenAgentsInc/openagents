@@ -173,6 +173,7 @@ import {
   SourceControlRegistry
 } from "./sourceControl/index.ts"
 import { SyncTokenService } from "./SyncTokenService.ts"
+import { SubstrateSchedulerDaemon } from "./SubstrateSchedulerDaemon.ts"
 import { TeamEmailService } from "./TeamEmailService.ts"
 import { TeamDocStore } from "./TeamDocStore.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
@@ -420,6 +421,26 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
   )
 
+  const SlackAgentServiceLive = SlackAgentService.layerFromEnv.pipe(
+    Layer.provideMerge(InteractionServiceLive)
+  )
+  const SubstrateSchedulerDaemonLive = SubstrateSchedulerDaemon.layerFromEnv.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ActionInvokeServiceLive,
+        AutonomousSubstrateServiceLive,
+        WorkspaceFunctionServiceLive,
+        WorkspaceMachineServiceLive,
+        DogfoodSystemsServiceLive,
+        SlackAgentServiceLive,
+        BaseStores
+      )
+    )
+  )
+  const SubstrateSchedulerDaemonFiberLive = SubstrateSchedulerDaemon.daemonFiberLayer.pipe(
+    Layer.provide(SubstrateSchedulerDaemonLive)
+  )
+
   const ControlPlaneServices = Layer.mergeAll(
     ProjectCoordinator.layer.pipe(Layer.provideMerge(AutonomousControlPlane)),
     InteractionServiceLive,
@@ -443,7 +464,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceBrowserServiceLive,
     DogfoodSystemsServiceLive,
     ActionCatalogBridgeLayer,
-    SlackAgentService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
+    SlackAgentServiceLive,
+    SubstrateSchedulerDaemonLive,
+    SubstrateSchedulerDaemonFiberLive,
     WorkflowService.layerFromControlPlane.pipe(
       Layer.provideMerge(WorkflowPersistence.layerFromEnv),
       Layer.provideMerge(CoreControlPlane),

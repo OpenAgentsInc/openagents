@@ -9,6 +9,26 @@ import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { canonicalJsonStringify } from "@openagentsinc/shared/action-catalog.ts"
+import {
+  admitSchedulerLeaderLease,
+  nextSchedulerFencingEpoch,
+  type SchedulerLeaderLeaseDecision
+} from "@openagentsinc/shared/substrate-scheduler.ts"
+
+export interface StoredLeaderLease {
+  readonly leaseKey: string
+  readonly holderId: string
+  readonly fencingEpoch: number
+  readonly acquiredAtMs: number
+  readonly expiresAtMs: number
+  readonly updatedAtMs: number
+}
+
+export interface LeaderLeaseAcquireResult {
+  readonly acquired: boolean
+  readonly decision: SchedulerLeaderLeaseDecision
+  readonly lease: StoredLeaderLease | undefined
+}
 
 export interface PersistedMapCodec<V, S = unknown> {
   readonly serialize: (val: V) => S
@@ -23,6 +43,14 @@ export interface SubstratePersistenceAdapter {
   readonly entriesRaw: (namespace: string) => ReadonlyArray<readonly [string, string]>
   readonly registerFlushable: (fn: () => void) => void
   readonly flushAll: () => void
+  readonly tryAcquireOrRenewLeaderLease: (params: {
+    readonly leaseKey: string
+    readonly holderId: string
+    readonly nowMs: number
+    readonly ttlMs: number
+  }) => LeaderLeaseAcquireResult
+  readonly releaseLeaderLease: (leaseKey: string, holderId: string) => boolean
+  readonly getLeaderLease: (leaseKey: string) => StoredLeaderLease | undefined
   readonly close: () => void
 }
 
@@ -57,7 +85,58 @@ export const makeSqliteSubstratePersistence = (opts?: {
     ) WITHOUT ROWID;
     CREATE INDEX IF NOT EXISTS idx_substrate_kv_ns
       ON substrate_kv_records(namespace);
+    CREATE TABLE IF NOT EXISTS substrate_leader_leases (
+      lease_key TEXT PRIMARY KEY,
+      holder_id TEXT NOT NULL,
+      fencing_epoch INTEGER NOT NULL,
+      acquired_at_ms INTEGER NOT NULL,
+      expires_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    ) WITHOUT ROWID;
   `)
+
+  const getLeaseStmt = db.prepare(`
+    SELECT lease_key, holder_id, fencing_epoch, acquired_at_ms, expires_at_ms, updated_at_ms
+    FROM substrate_leader_leases
+    WHERE lease_key = ?
+  `)
+  const upsertLeaseStmt = db.prepare(`
+    INSERT INTO substrate_leader_leases
+      (lease_key, holder_id, fencing_epoch, acquired_at_ms, expires_at_ms, updated_at_ms)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(lease_key) DO UPDATE SET
+      holder_id = excluded.holder_id,
+      fencing_epoch = excluded.fencing_epoch,
+      acquired_at_ms = excluded.acquired_at_ms,
+      expires_at_ms = excluded.expires_at_ms,
+      updated_at_ms = excluded.updated_at_ms
+  `)
+  const deleteLeaseStmt = db.prepare(`
+    DELETE FROM substrate_leader_leases WHERE lease_key = ? AND holder_id = ?
+  `)
+
+  const mapLeaseRow = (
+    row:
+      | {
+          readonly lease_key: string
+          readonly holder_id: string
+          readonly fencing_epoch: number
+          readonly acquired_at_ms: number
+          readonly expires_at_ms: number
+          readonly updated_at_ms: number
+        }
+      | undefined
+  ): StoredLeaderLease | undefined =>
+    row
+      ? {
+          leaseKey: String(row.lease_key),
+          holderId: String(row.holder_id),
+          fencingEpoch: Number(row.fencing_epoch),
+          acquiredAtMs: Number(row.acquired_at_ms),
+          expiresAtMs: Number(row.expires_at_ms),
+          updatedAtMs: Number(row.updated_at_ms)
+        }
+      : undefined
 
   const upsertStmt = db.prepare(`
     INSERT INTO substrate_kv_records (namespace, record_key, payload_json, updated_at_ms)
@@ -118,6 +197,70 @@ export const makeSqliteSubstratePersistence = (opts?: {
         }
         throw err
       }
+    },
+    tryAcquireOrRenewLeaderLease: ({ leaseKey, holderId, nowMs, ttlMs }) => {
+      if (closed) {
+        return { acquired: false, decision: "deny_invalid", lease: undefined }
+      }
+      const key = leaseKey.trim()
+      const holder = holderId.trim()
+      if (key.length === 0 || holder.length === 0) {
+        return { acquired: false, decision: "deny_invalid", lease: undefined }
+      }
+      db.exec("BEGIN IMMEDIATE;")
+      try {
+        const existing = mapLeaseRow(getLeaseStmt.get(key) as any)
+        const decision = admitSchedulerLeaderLease({
+          hasExisting: existing !== undefined,
+          sameHolder: existing?.holderId === holder,
+          existingExpiresAtMs: existing?.expiresAtMs ?? 0,
+          nowMs,
+          ttlMs,
+          currentEpoch: existing?.fencingEpoch ?? 0
+        })
+        if (decision === "deny_invalid" || decision === "held_by_other") {
+          db.exec("COMMIT;")
+          return { acquired: false, decision, lease: existing }
+        }
+        const nextEpoch = nextSchedulerFencingEpoch(decision, existing?.fencingEpoch ?? 0)
+        if (nextEpoch <= 0) {
+          db.exec("COMMIT;")
+          return { acquired: false, decision: "deny_invalid", lease: existing }
+        }
+        const acquiredAtMs =
+          decision === "renew_same_holder" && existing ? existing.acquiredAtMs : nowMs
+        const expiresAtMs = nowMs + ttlMs
+        upsertLeaseStmt.run(key, holder, nextEpoch, acquiredAtMs, expiresAtMs, nowMs)
+        db.exec("COMMIT;")
+        return {
+          acquired: true,
+          decision,
+          lease: {
+            leaseKey: key,
+            holderId: holder,
+            fencingEpoch: nextEpoch,
+            acquiredAtMs,
+            expiresAtMs,
+            updatedAtMs: nowMs
+          }
+        }
+      } catch (err) {
+        try {
+          db.exec("ROLLBACK;")
+        } catch {
+          // ignore rollback error
+        }
+        throw err
+      }
+    },
+    releaseLeaderLease: (leaseKey, holderId) => {
+      if (closed) return false
+      const res = deleteLeaseStmt.run(leaseKey.trim(), holderId.trim())
+      return Number(res.changes ?? 0) > 0
+    },
+    getLeaderLease: (leaseKey) => {
+      if (closed) return undefined
+      return mapLeaseRow(getLeaseStmt.get(leaseKey.trim()) as any)
     },
     close: () => {
       if (closed) return

@@ -154,6 +154,7 @@ export interface WorkspaceMachineServiceApi {
     scopeId: string,
     slugOrId: string
   ) => WorkspaceMachineRecord | undefined
+  readonly listAllMachinesSync: () => ReadonlyArray<WorkspaceMachineRecord>
   readonly readMachineFileForWebsite: (params: {
     readonly scope: ActionScopeKind
     readonly scopeId: string
@@ -1293,6 +1294,7 @@ export const makeWorkspaceMachineServiceImpl = (deps: {
       const found = findMachine(scope, scopeId, slugOrId)
       return found ? toPublicMachine(found) : undefined
     },
+    listAllMachinesSync: () => Array.from(machines.values()).map(toPublicMachine),
     readMachineFileForWebsiteEffect: ({ scope, scopeId, machineSlugOrId, relativePath }) =>
       Effect.gen(function*() {
         const doc = findMachine(scope, scopeId, machineSlugOrId)

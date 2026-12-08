@@ -19,8 +19,14 @@ import {
   type AutonomousSubstrateServiceApi
 } from "./AutonomousSubstrateService.ts"
 import { InteractionService, type InteractionServiceApi } from "./InteractionService.ts"
-import { makeDogfoodReliabilitySpecs } from "./dogfoodReliabilitySpecs.ts"
-import { makeDogfoodSupportSpecs } from "./dogfoodSupportSpecs.ts"
+import {
+  makeDogfoodReliabilitySpecs,
+  type StoredReliabilityBootstrapDoc
+} from "./dogfoodReliabilitySpecs.ts"
+import {
+  makeDogfoodSupportSpecs,
+  type StoredSupportBootstrapDoc
+} from "./dogfoodSupportSpecs.ts"
 import { PersistedMap, type SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
 
 interface StoredRefineryChangeDoc {
@@ -62,6 +68,8 @@ export interface DogfoodSystemsServiceApi {
     scope: ActionScopeKind,
     scopeId: string
   ) => StoredDogfoodBootstrapDoc | undefined
+  readonly listReliabilityBootstrapsSync: () => ReadonlyArray<StoredReliabilityBootstrapDoc>
+  readonly listSupportBootstrapsSync: () => ReadonlyArray<StoredSupportBootstrapDoc>
 }
 
 const objSchema = (required: ReadonlyArray<string> = []): Record<string, unknown> => ({
@@ -768,21 +776,32 @@ export const makeDogfoodSystemsServiceImpl = (deps: {
     }
   ]
 
+  let listReliabilityBootstraps: () => ReadonlyArray<StoredReliabilityBootstrapDoc> = () => []
+  let listSupportBootstraps: () => ReadonlyArray<StoredSupportBootstrapDoc> = () => []
+
   const reliabilitySpecs = makeDogfoodReliabilitySpecs({
     actionInvoke,
     interactionService,
-    persistence: store
+    persistence: store,
+    onBootstrapRegistryReady: (fn) => {
+      listReliabilityBootstraps = fn
+    }
   })
   const supportSpecs = makeDogfoodSupportSpecs({
     actionInvoke,
     interactionService,
-    persistence: store
+    persistence: store,
+    onBootstrapRegistryReady: (fn) => {
+      listSupportBootstraps = fn
+    }
   })
 
   actionInvoke.registerActions([...specs, ...reliabilitySpecs, ...supportSpecs])
 
   return {
-    getBootstrapState: (scope, scopeId) => bootstraps.get(`${scope}:${scopeId}`)
+    getBootstrapState: (scope, scopeId) => bootstraps.get(`${scope}:${scopeId}`),
+    listReliabilityBootstrapsSync: () => listReliabilityBootstraps(),
+    listSupportBootstrapsSync: () => listSupportBootstraps()
   }
 }
 

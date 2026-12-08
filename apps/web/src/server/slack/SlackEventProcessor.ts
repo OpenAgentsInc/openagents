@@ -87,6 +87,19 @@ const parseInlineSlackFlags = (
   }
 }
 
+export interface SlackInboundThreadEvent {
+  readonly teamId: string
+  readonly slackTeamId: string
+  readonly channelId: string
+  readonly channelName: string
+  readonly threadTs: string
+  readonly externalEventId: string
+  readonly message: string
+  readonly actorUserId: string
+  readonly isBotSelf: boolean
+  readonly ownerAccountId: string
+}
+
 export const makeSlackEventProcessor = (deps: {
   readonly store: SlackAgentStore
   readonly slackApi: SlackWebApiClient
@@ -104,6 +117,7 @@ export const makeSlackEventProcessor = (deps: {
   readonly allowedBotUserIds?: ReadonlyArray<string> | undefined
   readonly autoJoinNewChannels?: boolean | undefined
   readonly publicOrigin?: string | undefined
+  readonly onInboundThreadEvent?: (evt: SlackInboundThreadEvent) => Effect.Effect<void>
 }) => {
   const { store, slackApi, turnBridge, teamStore, workspaceStore, interactionService, getSocketStatus } = deps
   const fetchFn = deps.fetchImpl ?? fetch
@@ -748,6 +762,23 @@ export const makeSlackEventProcessor = (deps: {
 
     if (evType === "message" && isExplicitMention && channel.channelVisibility !== "dm") {
       return
+    }
+
+    if (deps.onInboundThreadEvent && rawText.trim().length > 0) {
+      yield* deps
+        .onInboundThreadEvent({
+          teamId: ws.teamId,
+          slackTeamId: ws.slackTeamId,
+          channelId,
+          channelName: channel.slackChannelName,
+          threadTs: effectiveThreadTs,
+          externalEventId: eventId || `${channelId}:${messageTs}`,
+          message: rawText,
+          actorUserId: userId,
+          isBotSelf: userId === ws.botUserId,
+          ownerAccountId: ws.updatedByAccountId
+        })
+        .pipe(Effect.ignore)
     }
 
     if (channel.channelVisibility === "dm") {
