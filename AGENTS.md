@@ -65,3 +65,17 @@ The repository was reset in the Nuke (`0b401561a0`, 2026-10-27); never restore o
   - **Never repeat a passing result.** Don't rerun unchanged passing suites to "confirm" — cite the earlier result and commit.
   - **Report progress at least every 30 minutes** with what changed and what's left. Stop when a run exceeds its limit.
 - **iOS tests & TestFlight:** See [apps/ios/README.md](apps/ios/README.md). Run tests for what you touched.
+
+<!-- effect-solutions:start -->
+## Effect Best Practices
+
+**IMPORTANT:** Always consult effect-solutions before writing Effect code.
+
+1. Run `effect-solutions list` to see available guides
+2. Run `effect-solutions show <topic>...` for relevant patterns (supports multiple topics)
+3. Search `~/.local/share/effect-solutions/effect` for real implementations
+
+Topics: quick-start, project-setup, tsconfig, basics, services-and-layers, data-modeling, error-handling, config, testing, cli.
+
+Never guess at Effect patterns - check the guide first.
+<!-- effect-solutions:end -->
