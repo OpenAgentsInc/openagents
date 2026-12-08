@@ -750,6 +750,28 @@ export class WorldManager {
     return { ok: outcome.ok, reason: outcome.reason }
   }
 
+  async applyReconciledState(
+    worldId: string,
+    nextState: WorldSimState,
+    notice: string
+  ): Promise<WorldSnapshot | null> {
+    const runtime = await this.ensureWorldLoaded(worldId)
+    if (!runtime) return null
+    const prevNextSeq = runtime.state.nextAuditSeq
+    runtime.state = nextState
+    runtime.dirty = true
+    runtime.lastActivityMs = Date.now()
+    for (const entry of nextState.auditLog) {
+      if (entry.seq >= prevNextSeq) {
+        await this.db.appendAuditEntry(worldId, entry).catch(() => undefined)
+      }
+    }
+    const snap = toWorldSnapshot(runtime.state)
+    this.broadcast(runtime, { type: "SnapshotSync", snapshot: snap, notice })
+    await this.flushWorld(runtime)
+    return snap
+  }
+
   async handleAuditQuery(
     worldId: string,
     ws: WebSocket,

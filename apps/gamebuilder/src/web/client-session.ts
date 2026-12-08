@@ -12,92 +12,35 @@ import {
   type InputFrame
 } from "@openagentsinc/effect-3d"
 import {
-  CURRENT_PROTOCOL_VERSION,
-  DEFAULT_ACCESS_GATE_POLICY,
-  DEFAULT_CONTENT_PACK,
-  PROTOCOL_CAPABILITIES,
-  applyWorldCommand,
-  computeTerrainDigest,
-  createWorldState,
-  evaluateWorldSchedule,
-  fromWorldSnapshot,
-  getModPack,
-  queryAuditLog,
-  renderQrSvg,
-  stepWorldTick,
-  toWorldSnapshot,
-  type AccessGatePolicy,
-  type AccessState,
-  type ParentApprovalRequest,
-  type ParentPermissionScope,
-  type PlayerState,
-  type Role,
-  type ScheduleEvaluation,
-  type ServerWireMessage,
-  type WorldCommand,
-  type WorldContentPack,
-  type WorldSchedule,
-  type WorldSimState
+  CURRENT_PROTOCOL_VERSION, DEFAULT_ACCESS_GATE_POLICY, DEFAULT_CONTENT_PACK, PROTOCOL_CAPABILITIES,
+  applyWorldCommand, computeTerrainDigest, createWorldState, evaluateWorldSchedule, fromWorldSnapshot,
+  getModPack, queryAuditLog, renderQrSvg, stepWorldTick, toWorldSnapshot,
+  type AccessGatePolicy, type AccessState, type ParentApprovalRequest, type ParentPermissionScope,
+  type PlayerState, type Role, type ScheduleEvaluation, type ServerWireMessage, type WorldCommand,
+  type WorldContentPack, type WorldSchedule, type WorldSimState, type WorldSnapshot
 } from "@openagentsinc/worlds"
 import {
-  downloadE3dWorldZip,
-  getOrCreateGuestIdentity,
-  importE3dWorldZipFile,
-  listLocalWorlds,
-  loadLastLocalWorld,
-  loadWorldLocal,
-  saveWorldLocal,
-  updateGuestDisplayName
+  downloadE3dWorldZip, getOrCreateGuestIdentity, importE3dWorldZipFile, listLocalWorlds,
+  loadLastLocalWorld, loadWorldLocal, saveWorldLocal, updateGuestDisplayName
 } from "./storage.ts"
 import type { RendererStatus } from "./renderer.ts"
+import { ClientPredictionEngine, OptimisticPieceTracker, RemoteInterpolationBuffer } from "./prediction.ts"
 import {
-  ClientPredictionEngine,
-  OptimisticPieceTracker,
-  RemoteInterpolationBuffer
-} from "./prediction.ts"
-import {
-  discoverLanWorlds,
-  parseLanJoinTarget,
-  promoteLanWorldToCloud,
-  resolveLanJoinTarget,
-  startLocalLanHost,
-  stopLocalLanHost
+  discoverLanWorlds, parseLanJoinTarget, promoteLanWorldToCloud,
+  resolveLanJoinTarget, startLocalLanHost, stopLocalLanHost
 } from "./lan-discovery.ts"
+import { fetchParentAudit, postParentDecision, postRevokeParentGrant } from "./ui/FamilySection.ts"
+import { fetchWorldBackups, requestPersistentStorage, restoreWorldBackup, saveOrSyncWorldBackup } from "./backup-storage.ts"
+import { OutageSyncController } from "./resumable-client.ts"
 import {
-  fetchParentAudit,
-  postParentDecision,
-  postRevokeParentGrant
-} from "./ui/FamilySection.ts"
-import {
-  fetchWorldBackups,
-  requestPersistentStorage,
-  restoreWorldBackup,
-  saveOrSyncWorldBackup
-} from "./backup-storage.ts"
-
-import {
-  BUILD_HOTBAR,
-  fetchAuditApi,
-  fetchInviteApi,
-  fetchParentRequestApi,
-  postClassCodeActionApi,
-  postConnectTwitchApi,
-  postDemoStreamChatApi,
-  postJoinWorldApi,
-  publishWorldApi,
-  randomId,
-  type ClientUiViewState,
-  type HudPanelId
+  BUILD_HOTBAR, fetchAuditApi, fetchInviteApi, fetchParentRequestApi, postClassCodeActionApi,
+  postConnectTwitchApi, postDemoStreamChatApi, postJoinWorldApi, publishWorldApi, randomId,
+  type ClientUiViewState, type HudPanelId
 } from "./session-types.ts"
 
 export {
-  BUILD_HOTBAR,
-  fetchRuntimeContentPack,
-  type ClientUiViewState,
-  type ConnectionMode,
-  type HudPanelId,
-  type PendingInviteInfo,
-  type ToastNotice
+  BUILD_HOTBAR, fetchRuntimeContentPack, type ClientUiViewState, type ConnectionMode,
+  type HudPanelId, type PendingInviteInfo, type ToastNotice
 } from "./session-types.ts"
 
 export class GameBuilderClientSession {
@@ -106,6 +49,7 @@ export class GameBuilderClientSession {
   readonly prediction = new ClientPredictionEngine()
   readonly remoteInterpolation = new RemoteInterpolationBuffer()
   readonly optimisticPieces = new OptimisticPieceTracker()
+  readonly outageSync = new OutageSyncController()
 
   private listeners = new Set<(state: ClientUiViewState) => void>()
   private ws: WebSocket | null = null
@@ -909,6 +853,7 @@ export class GameBuilderClientSession {
         } else if (msg.resumed) {
           this.notify("Rejoined", "info")
         }
+        void this.reconcilePendingOutageEdits()
         break
       }
       case "SnapshotSync": {
@@ -1165,6 +1110,10 @@ export class GameBuilderClientSession {
       this.playCue(outcome.audioCue ?? "protected_buzz")
       this.notify(outcome.reason ?? "Action blocked", "error")
       return
+    }
+    if (this.state.mode === "outage_offline" || this.state.mode === "reconnecting") {
+      const baseRev = this.authoritativeWorld?.manifest.worldRev ?? this.state.world.manifest.worldRev
+      void this.outageSync.recordOfflineCommand(this.state.world.manifest.worldId, baseRev, cmd)
     }
     if (outcome.audioCue) this.playCue(outcome.audioCue)
     const snap = toWorldSnapshot(outcome.state)
@@ -1483,6 +1432,29 @@ export class GameBuilderClientSession {
 
   dismissKicked(): void {
     this.patch({ kickedReason: null })
+  }
+
+  private async applySyncedSnapshot(snapshot: WorldSnapshot): Promise<void> {
+    const world = fromWorldSnapshot(snapshot)
+    this.authoritativeWorld = world
+    await saveWorldLocal(snapshot)
+    this.patch({ world })
+  }
+
+  reconcilePendingOutageEdits(): Promise<void> {
+    return this.outageSync.syncSessionOnReconnect({
+      origin: this.activeHttpOrigin ?? "", worldId: this.state.world.manifest.worldId,
+      actorId: this.state.identity.actorId, actorName: this.state.identity.displayName,
+      onSnapshot: (snap) => this.applySyncedSnapshot(snap), notify: (t, tone) => this.notify(t, tone)
+    })
+  }
+
+  resolveOutageConflict(choice: "use_server" | "fork_copy"): Promise<void> {
+    return this.outageSync.resolveSessionConflict(choice, {
+      origin: this.activeHttpOrigin ?? "", actorId: this.state.identity.actorId,
+      actorName: this.state.identity.displayName,
+      onSnapshot: (snap) => this.applySyncedSnapshot(snap), notify: (t, tone) => this.notify(t, tone)
+    })
   }
 
   getActiveMod() {

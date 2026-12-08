@@ -22,7 +22,6 @@ import {
   MIN_SUPPORTED_PROTOCOL_VERSION,
   WorldContentPackSchema,
   buildUtilityBotGlbBytes,
-  encodeE3dWorldZip,
   evaluateWorldSchedule,
   formatScheduleClosedReason,
   fromWorldSnapshot,
@@ -54,6 +53,12 @@ import {
 } from "./community-gate.ts"
 import type { BackupReason, BackupRetentionPolicy } from "./backups.ts"
 import { WorldManager } from "./world-manager.ts"
+import {
+  ResumableTransferStore,
+  handleResumableUploadRoute,
+  handleWorldDownloadWithRange,
+  handleWorldReconcileRoute
+} from "./resumable-transfer.ts"
 
 export interface GameBuilderServerOptions {
   readonly port?: number | undefined
@@ -146,8 +151,9 @@ const sendJson = (res: http.ServerResponse, status: number, body: unknown): void
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    "Access-Control-Allow-Methods": "GET, POST, HEAD, OPTIONS"
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Chunk-Sha256, Range, If-Range",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, HEAD, OPTIONS",
+    "Access-Control-Expose-Headers": "ETag, Content-Range, Accept-Ranges, Content-Length, X-Content-Sha256"
   })
   res.end(payload)
 }
@@ -183,6 +189,7 @@ export const createGameBuilderServer = async (
     backupPolicy: options.backupPolicy,
     now: options.now
   })
+  const transfers = new ResumableTransferStore(blobs)
 
   const parentPermissions = new ParentPermissionsService({
     db,
@@ -237,11 +244,25 @@ export const createGameBuilderServer = async (
       if (method === "OPTIONS") {
         res.writeHead(204, {
           "Access-Control-Allow-Origin": "*",
-          "Access-Control-Allow-Headers": "Content-Type, Authorization",
-          "Access-Control-Allow-Methods": "GET, POST, HEAD, OPTIONS"
+          "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Chunk-Sha256, Range, If-Range",
+          "Access-Control-Allow-Methods": "GET, POST, PUT, HEAD, OPTIONS",
+          "Access-Control-Expose-Headers": "ETag, Content-Range, Accept-Ranges, Content-Length, X-Content-Sha256"
         })
         res.end()
         return
+      }
+
+      if (pathname.startsWith("/api/transfers/uploads")) {
+        const handled = await handleResumableUploadRoute(
+          req,
+          res,
+          method,
+          pathname,
+          transfers,
+          manager,
+          readJsonBody
+        )
+        if (handled) return
       }
 
       // ---- Health & Graceful Drain ----
@@ -516,21 +537,13 @@ export const createGameBuilderServer = async (
           return
         }
 
-        if (method === "GET" && sub === "download") {
-          const snap = await manager.getWorldSnapshot(worldId)
-          if (!snap) {
-            sendJson(res, 404, { error: "World not found" })
-            return
-          }
-          const zipBytes = encodeE3dWorldZip(snap)
-          const safeName = snap.manifest.name.replace(/[^a-zA-Z0-9_-]+/g, "-").slice(0, 40) || worldId
-          res.writeHead(200, {
-            "Content-Type": "application/zip",
-            "Content-Disposition": `attachment; filename="${safeName}.e3dworld.zip"`,
-            "Content-Length": zipBytes.byteLength,
-            "Access-Control-Allow-Origin": "*"
-          })
-          res.end(Buffer.from(zipBytes))
+        if ((method === "GET" || method === "HEAD") && sub === "download") {
+          await handleWorldDownloadWithRange(req, res, method, worldId, manager)
+          return
+        }
+
+        if (method === "POST" && sub === "reconcile") {
+          await handleWorldReconcileRoute(req, res, worldId, manager, readJsonBody)
           return
         }
 
