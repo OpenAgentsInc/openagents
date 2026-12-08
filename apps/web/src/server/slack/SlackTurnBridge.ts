@@ -3,6 +3,15 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect, Stream } from "effect"
+import {
+  buildColleagueContextEnvelope,
+  lintColleagueDraft,
+  type ColleagueContextEnvelope,
+  type ColleagueContextFact,
+  type ColleagueOperatorRoleSlot,
+  type ColleagueStakeholderOwner,
+  type ColleagueThreadMessage
+} from "@openagentsinc/shared/colleague-communication.ts"
 import type {
   SlackAgentQSidecarStatus,
   SlackExecutionTarget,
@@ -10,6 +19,7 @@ import type {
 } from "@openagentsinc/shared/slack-agent.ts"
 import { renderSlackThreadStatusBlocks } from "@openagentsinc/shared/slack-agent.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
+import type { ColleagueModeCriticApi } from "../ColleagueModeCritic.ts"
 import type { SessionEventStoreApi } from "../SessionEventStore.ts"
 import type { SessionContext, SessionHub } from "../SessionHub.ts"
 import type { SlackWebApiClient } from "./SlackWebApiClient.ts"
@@ -105,6 +115,22 @@ export const probeAgentQSidecarStatus = async (
   }
 }
 
+export interface ColleagueTurnContextInput {
+  readonly enabled?: boolean | undefined
+  readonly operatorId?: string | undefined
+  readonly operatorRole: ColleagueOperatorRoleSlot
+  readonly activeThread?: ReadonlyArray<ColleagueThreadMessage> | undefined
+  readonly contextBank?: ReadonlyArray<ColleagueContextFact> | undefined
+  readonly stakeholderOwners?: ReadonlyArray<ColleagueStakeholderOwner> | undefined
+  readonly channelLabel?: string | undefined
+  readonly audienceLabel?: string | undefined
+  readonly audienceMaxWords?: number | undefined
+  readonly maxContextFacts?: number | undefined
+  readonly additionalContractRules?: ReadonlyArray<string> | undefined
+  readonly isRequestedReportOrDiff?: boolean | undefined
+  readonly verifiedToolReceipts?: ReadonlyArray<string> | undefined
+}
+
 export interface SlackTurnExecutionInput {
   readonly botToken: string
   readonly ownerAccountId: string
@@ -121,6 +147,70 @@ export interface SlackTurnExecutionInput {
   readonly environmentId?: string | undefined
   readonly tainted: boolean
   readonly extraPinnedContext?: string | undefined
+  readonly colleagueContext?: ColleagueTurnContextInput | undefined
+}
+
+export interface AssembledSlackPinnedContext {
+  readonly pinnedContext: string | undefined
+  readonly envelope: ColleagueContextEnvelope | null
+}
+
+/**
+ * Assembles the structured 4-slot Colleague-Mode context envelope (`<operator_role>`,
+ * `<active_thread>`, `<context_bank>`, `<colleague_contract>`) when `colleagueContext`
+ * is provided and enabled, preserving legacy `extraPinnedContext` verbatim otherwise.
+ */
+export const assembleSlackTurnPinnedContext = (
+  input: Pick<
+    SlackTurnExecutionInput,
+    "actorLabel" | "prompt" | "threadTs" | "extraPinnedContext" | "colleagueContext"
+  >
+): AssembledSlackPinnedContext => {
+  const ctx = input.colleagueContext
+  if (!ctx || ctx.enabled === false) {
+    return {
+      pinnedContext: input.extraPinnedContext,
+      envelope: null
+    }
+  }
+
+  const baseThread = ctx.activeThread ?? []
+  const lastMsg = baseThread[baseThread.length - 1]
+  const incomingAlreadyIncluded =
+    lastMsg !== undefined &&
+    lastMsg.authorLabel === input.actorLabel &&
+    lastMsg.text.trim() === input.prompt.trim()
+  const activeThread: ReadonlyArray<ColleagueThreadMessage> = incomingAlreadyIncluded
+    ? baseThread
+    : [
+        ...baseThread,
+        {
+          authorLabel: input.actorLabel,
+          text: input.prompt,
+          ts: input.threadTs
+        }
+      ]
+
+  const envelope = buildColleagueContextEnvelope({
+    operatorRole: ctx.operatorRole,
+    activeThread,
+    contextBank: ctx.contextBank ?? [],
+    stakeholderOwners: ctx.stakeholderOwners,
+    channelLabel: ctx.channelLabel,
+    audienceMaxWords: ctx.audienceMaxWords,
+    maxContextFacts: ctx.maxContextFacts,
+    additionalContractRules: ctx.additionalContractRules
+  })
+
+  const extra = input.extraPinnedContext?.trim()
+  const pinnedContext = extra && extra.length > 0
+    ? `${extra}\n\n${envelope.combinedPrompt}`
+    : envelope.combinedPrompt
+
+  return {
+    pinnedContext,
+    envelope
+  }
 }
 
 export interface SlackTurnExecutionOutcome {
@@ -160,11 +250,43 @@ export const makeSlackTurnBridge = (deps: {
   readonly hub: SessionHub["Service"]
   readonly eventStore: SessionEventStoreApi
   readonly fetchImpl?: typeof fetch | undefined
+  readonly colleagueCritic?: ColleagueModeCriticApi | undefined
   readonly customTurnRunner?: ((input: SlackTurnExecutionInput) => Promise<SlackTurnExecutionOutcome>) | undefined
 }): SlackTurnBridge => {
   const { slackApi, hub, eventStore } = deps
   const fetchFn = deps.fetchImpl ?? fetch
   const inFlightAgentQSessions = new Map<string, string>()
+
+  const applyOptionalColleagueLint = (
+    input: SlackTurnExecutionInput,
+    draftText: string
+  ): Effect.Effect<string> => {
+    const ctx = input.colleagueContext
+    if (!ctx || ctx.enabled === false || draftText.trim().length === 0) {
+      return Effect.succeed(draftText)
+    }
+    if (deps.colleagueCritic) {
+      return deps.colleagueCritic
+        .lintOutboundDraft({
+          operatorId: ctx.operatorId ?? input.personaName,
+          channelId: input.channelId,
+          draftText,
+          audienceLabel: ctx.audienceLabel,
+          maxWords: ctx.audienceMaxWords,
+          isRequestedReportOrDiff: ctx.isRequestedReportOrDiff,
+          verifiedToolReceipts: ctx.verifiedToolReceipts
+        })
+        .pipe(Effect.map((out) => out.finalText))
+    }
+    return Effect.succeed(
+      lintColleagueDraft({
+        draftText,
+        maxWords: ctx.audienceMaxWords,
+        isRequestedReportOrDiff: ctx.isRequestedReportOrDiff,
+        verifiedToolReceipts: ctx.verifiedToolReceipts
+      }).rewrittenText
+    )
+  }
 
   const pushCardUpdate = Effect.fn("SlackTurnBridge.pushCardUpdate")(function*(
     input: SlackTurnExecutionInput,
@@ -263,6 +385,7 @@ export const makeSlackTurnBridge = (deps: {
 
       return yield* Effect.ensuring(
         Effect.gen(function*() {
+          const { pinnedContext } = assembleSlackTurnPinnedContext(input)
           const turnRes = yield* Effect.tryPromise({
             try: () =>
               fetchFn(
@@ -275,6 +398,7 @@ export const makeSlackTurnBridge = (deps: {
                   },
                   body: JSON.stringify({
                     prompt: `[Slack ${input.actorLabel}]: ${input.prompt}`,
+                    ...(pinnedContext ? { extraPinnedContext: pinnedContext } : {}),
                     stream: false,
                     syncUi: false
                   }),
@@ -288,9 +412,10 @@ export const makeSlackTurnBridge = (deps: {
             try: () => turnRes.json() as Promise<Record<string, unknown>>,
             catch: () => ({} as Record<string, unknown>)
           }).pipe(Effect.orElseSucceed(() => ({} as Record<string, unknown>)))
-          const replyText =
+          const rawReplyText =
             String(turnJson["reply"] ?? turnJson["text"] ?? "").trim() ||
             "_Completed with no text output._"
+          const replyText = yield* applyOptionalColleagueLint(input, rawReplyText)
           const ledger = (turnJson["ledger"] ?? {}) as Record<string, unknown>
           const rawSubgoals = Array.isArray(ledger["subgoals"]) ? ledger["subgoals"] : []
           const subgoals: Array<SlackSubgoalItem> = rawSubgoals
@@ -364,6 +489,7 @@ export const makeSlackTurnBridge = (deps: {
 
     const effectiveModel =
       input.model === "agent-q/agent-q" ? "google/gemini-4-neon" : input.model
+    const { pinnedContext } = assembleSlackTurnPinnedContext(input)
 
     // Subscribe to live SessionHub snapshots and coalesce Block Kit updates
     let lastUpdateMs = 0
@@ -379,7 +505,7 @@ export const makeSlackTurnBridge = (deps: {
           mode: "auto",
           ...(input.projectId ? { projectId: input.projectId } : {}),
           ...(input.environmentId ? { environmentId: input.environmentId } : {}),
-          ...(input.extraPinnedContext ? { extraPinnedContext: input.extraPinnedContext } : {})
+          ...(pinnedContext ? { extraPinnedContext: pinnedContext } : {})
         },
         ctx
       )
@@ -439,14 +565,18 @@ export const makeSlackTurnBridge = (deps: {
     const { replyText } = finalSnap
       ? extractLatestAssistantSummary(finalSnap)
       : { replyText: "" }
-    const cleanReply =
+    const rawCleanReply =
       replyText.length > 0
         ? replyText
         : finalSnap?.lastError
           ? `Turn stopped: ${finalSnap.lastError}`
           : "_Turn settled._"
-    const estimatedMicros = Math.max(2_000, Math.min(250_000, cleanReply.length * 12))
     const terminalStatus = finalSnap?.lastError ? ("error" as const) : ("completed" as const)
+    const cleanReply =
+      terminalStatus === "completed"
+        ? yield* applyOptionalColleagueLint(input, rawCleanReply)
+        : rawCleanReply
+    const estimatedMicros = Math.max(2_000, Math.min(250_000, cleanReply.length * 12))
 
     yield* pushCardUpdate(input, {
       status: terminalStatus,
@@ -466,8 +596,13 @@ export const makeSlackTurnBridge = (deps: {
   return {
     runOrSteerTurn: Effect.fn("SlackTurnBridge.runOrSteerTurn")(function*(input) {
       if (deps.customTurnRunner) {
-        const out = yield* Effect.tryPromise({
-          try: () => deps.customTurnRunner!(input),
+        const { pinnedContext } = assembleSlackTurnPinnedContext(input)
+        const runnerInput: SlackTurnExecutionInput =
+          pinnedContext !== undefined
+            ? { ...input, extraPinnedContext: pinnedContext }
+            : input
+        const rawOut = yield* Effect.tryPromise({
+          try: () => deps.customTurnRunner!(runnerInput),
           catch: (err) => (err instanceof Error ? err.message : String(err))
         }).pipe(
           Effect.catch((msg) =>
@@ -479,6 +614,11 @@ export const makeSlackTurnBridge = (deps: {
             })
           )
         )
+        const finalReplyText =
+          rawOut.status === "completed"
+            ? yield* applyOptionalColleagueLint(input, rawOut.replyText)
+            : rawOut.replyText
+        const out: SlackTurnExecutionOutcome = { ...rawOut, replyText: finalReplyText }
         yield* pushCardUpdate(input, {
           status: out.status === "steered" ? "running" : out.status,
           replyText: out.replyText,

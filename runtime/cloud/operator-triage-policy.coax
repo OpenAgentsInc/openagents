@@ -1,0 +1,303 @@
+// #authority OpenAgents Company-Aligned Operators Ambient Triage & Silence Calibration Policy (#14564).
+// Enforces default silence bias (0.78, clamped [0.60, 0.95]), 90s human-conversation deference (+0.15,
+// capped 0.98), rolling channel caps (max 3/hour, max 12/24h; explicit @mention bypasses ambient caps),
+// and dynamic ignoredAmbientStreak backoff (1 -> +0.05, 2 -> +0.10, >= 3 -> 24h SILENT_ACT_INTERNAL-only).
+//
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/operator-triage-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/operator-triage-policy.coax --changed origin/main
+#authority;
+
+TRIAGE_DEFAULT_THRESHOLD_BPS :: 7800;
+TRIAGE_MIN_THRESHOLD_BPS :: 6000;
+TRIAGE_MAX_THRESHOLD_BPS :: 9500;
+TRIAGE_HARD_CEILING_BPS :: 9800;
+TRIAGE_IMPACT_FLOOR_BPS :: 4500;
+
+TRIAGE_HUMAN_DEFERENCE_BOOST_BPS :: 1500;
+TRIAGE_HUMAN_DEFERENCE_MIN_HUMANS :: 2;
+TRIAGE_HUMAN_DEFERENCE_WINDOW_SEC :: 90;
+
+TRIAGE_MAX_POSTS_PER_HOUR :: 3;
+TRIAGE_MAX_POSTS_PER_24H :: 12;
+
+TRIAGE_STREAK_1_BOOST_BPS :: 500;
+TRIAGE_STREAK_2_BOOST_BPS :: 1000;
+TRIAGE_STREAK_DOWNGRADE_AT :: 3;
+TRIAGE_BACKOFF_WINDOW_MS :: 86400000;
+TRIAGE_IGNORED_CHECK_WINDOW_MS :: 1800000;
+
+TRIAGE_STAGE0_ALLOW_AMBIENT :: 0;
+TRIAGE_STAGE0_ALLOW_EXPLICIT :: 1;
+TRIAGE_STAGE0_DENY_OWN_BOT :: 2;
+TRIAGE_STAGE0_DENY_SUPPRESSED :: 3;
+TRIAGE_STAGE0_DENY_BUDGET :: 4;
+TRIAGE_STAGE0_DENY_AMBIENT_OFF :: 5;
+TRIAGE_STAGE0_DENY_COOLDOWN :: 6;
+TRIAGE_STAGE0_DENY_HOURLY_CAP :: 7;
+TRIAGE_STAGE0_DENY_DAILY_CAP :: 8;
+
+TRIAGE_BACKOFF_NONE :: 0;
+TRIAGE_BACKOFF_THRESHOLD_BOOST :: 1;
+TRIAGE_BACKOFF_INTERNAL_ONLY :: 2;
+
+TRIAGE_MODE_SILENT_ABSORB :: 0;
+TRIAGE_MODE_SILENT_ACT_INTERNAL :: 1;
+TRIAGE_MODE_PROPOSE_IN_THREAD :: 2;
+TRIAGE_MODE_ESCALATE_INTERACTION :: 3;
+
+// Clamp configured interject threshold in basis points into [6000, 9500] ([0.60, 0.95]).
+operator_triage_clamp_threshold_bps :: (raw_bps: int) -> int #export_c #effects(all) {
+  if raw_bps < TRIAGE_MIN_THRESHOLD_BPS { return TRIAGE_MIN_THRESHOLD_BPS; } // mutant: equivalent (at raw_bps == 6000 both branches return 6000, so '<' vs '<=' and 6000 vs 6001 in condition are identical)
+  if raw_bps > TRIAGE_MAX_THRESHOLD_BPS { return TRIAGE_MAX_THRESHOLD_BPS; } // mutant: equivalent (at raw_bps == 9500 both branches return 9500, so '>' vs '>=' in condition is identical)
+  return raw_bps;
+}
+
+// Compute effective interject threshold in basis points applying:
+//   - clamped base threshold [6000, 9500]
+//   - +1500 bps human-conversation deference when >= 2 distinct humans replied within 90s without mentioning Operator
+//   - ignoredAmbientStreak boost (1 -> +500 bps, >= 2 -> +1000 bps)
+//   - hard ceiling at 9800 bps (0.98)
+operator_triage_effective_threshold_bps :: (
+  base_bps: int,
+  distinct_humans_recent: int,
+  latest_human_age_sec: int,
+  mentioned_operator: bool,
+  ignored_streak: int
+) -> int #export_c #effects(all) {
+  eff := operator_triage_clamp_threshold_bps(base_bps);
+  if distinct_humans_recent >= TRIAGE_HUMAN_DEFERENCE_MIN_HUMANS && latest_human_age_sec >= 0 && latest_human_age_sec <= TRIAGE_HUMAN_DEFERENCE_WINDOW_SEC && !mentioned_operator {
+    eff = eff + TRIAGE_HUMAN_DEFERENCE_BOOST_BPS;
+  }
+  if ignored_streak == 1 {
+    eff = eff + TRIAGE_STREAK_1_BOOST_BPS;
+  } else if ignored_streak >= 2 {
+    eff = eff + TRIAGE_STREAK_2_BOOST_BPS;
+  }
+  if eff > TRIAGE_HARD_CEILING_BPS { // mutant: equivalent (at eff == 9800 both branches return 9800, so '>' vs '>=' is identical)
+    return TRIAGE_HARD_CEILING_BPS;
+  }
+  return eff;
+}
+
+// Determine channel backoff state from ignoredAmbientStreak and 24h backoff expiry timestamp.
+operator_triage_backoff_state :: (
+  ignored_streak: int,
+  backoff_until_ms: int,
+  now_ms: int
+) -> int #export_c #effects(all) {
+  if ignored_streak >= TRIAGE_STREAK_DOWNGRADE_AT || (backoff_until_ms > 0 && now_ms < backoff_until_ms) {
+    return TRIAGE_BACKOFF_INTERNAL_ONLY;
+  }
+  if ignored_streak >= 1 {
+    return TRIAGE_BACKOFF_THRESHOLD_BOOST;
+  }
+  return TRIAGE_BACKOFF_NONE;
+}
+
+// Compute next 24h backoff expiry timestamp when ignoredAmbientStreak reaches >= 3.
+operator_triage_next_backoff_until_ms :: (
+  next_ignored_streak: int,
+  now_ms: int
+) -> int #export_c #effects(all) {
+  if next_ignored_streak >= TRIAGE_STREAK_DOWNGRADE_AT && now_ms >= 0 {
+    return now_ms + TRIAGE_BACKOFF_WINDOW_MS;
+  }
+  return 0;
+}
+
+// Stage-0 #authority hard admission gate (0 LLM tokens when denied).
+// Explicit @mention bypasses ambient mode, cooldown, and rolling channel caps, while still
+// honoring own-bot, suppression, and budget guards.
+operator_triage_stage0_admit :: (
+  is_explicit_mention: bool,
+  ambient_active: bool,
+  is_own_bot: bool,
+  is_suppressed: bool,
+  budget_ok: bool,
+  cooldown_ok: bool,
+  posts_last_hour: int,
+  posts_last_24h: int
+) -> int #export_c #effects(all) {
+  if is_own_bot { return TRIAGE_STAGE0_DENY_OWN_BOT; }
+  if is_suppressed { return TRIAGE_STAGE0_DENY_SUPPRESSED; }
+  if !budget_ok { return TRIAGE_STAGE0_DENY_BUDGET; }
+  if is_explicit_mention { return TRIAGE_STAGE0_ALLOW_EXPLICIT; }
+  if !ambient_active { return TRIAGE_STAGE0_DENY_AMBIENT_OFF; }
+  if !cooldown_ok { return TRIAGE_STAGE0_DENY_COOLDOWN; }
+  if posts_last_hour >= TRIAGE_MAX_POSTS_PER_HOUR { return TRIAGE_STAGE0_DENY_HOURLY_CAP; }
+  if posts_last_24h >= TRIAGE_MAX_POSTS_PER_24H { return TRIAGE_STAGE0_DENY_DAILY_CAP; }
+  return TRIAGE_STAGE0_ALLOW_AMBIENT;
+}
+
+// Stage-2 #authority routing gate combining Stage-1 scores, effective threshold, rolling caps,
+// and 24h internal-only backoff downgrade. Fails closed toward silence.
+operator_triage_route_stage2 :: (
+  p_impact_bps: int,
+  p_interject_bps: int,
+  effective_threshold_bps: int,
+  recommended_mode: int,
+  internal_action_useful: bool,
+  backoff_internal_only: bool,
+  posts_last_hour: int,
+  posts_last_24h: int,
+  is_explicit_mention: bool
+) -> int #export_c #effects(all) {
+  if is_explicit_mention {
+    if recommended_mode == TRIAGE_MODE_ESCALATE_INTERACTION {
+      return TRIAGE_MODE_ESCALATE_INTERACTION;
+    }
+    return TRIAGE_MODE_PROPOSE_IN_THREAD;
+  }
+  if p_impact_bps < TRIAGE_IMPACT_FLOOR_BPS {
+    return TRIAGE_MODE_SILENT_ABSORB;
+  }
+  can_post := !backoff_internal_only && posts_last_hour < TRIAGE_MAX_POSTS_PER_HOUR && posts_last_24h < TRIAGE_MAX_POSTS_PER_24H && p_interject_bps >= effective_threshold_bps;
+  if can_post {
+    if recommended_mode == TRIAGE_MODE_ESCALATE_INTERACTION { return TRIAGE_MODE_ESCALATE_INTERACTION; }
+    if recommended_mode == TRIAGE_MODE_PROPOSE_IN_THREAD { return TRIAGE_MODE_PROPOSE_IN_THREAD; }
+    if recommended_mode == TRIAGE_MODE_SILENT_ACT_INTERNAL { return TRIAGE_MODE_SILENT_ACT_INTERNAL; }
+    return TRIAGE_MODE_SILENT_ABSORB;
+  }
+  if backoff_internal_only {
+    if internal_action_useful || recommended_mode != TRIAGE_MODE_SILENT_ABSORB {
+      return TRIAGE_MODE_SILENT_ACT_INTERNAL;
+    }
+    return TRIAGE_MODE_SILENT_ABSORB;
+  }
+  if internal_action_useful || recommended_mode == TRIAGE_MODE_SILENT_ACT_INTERNAL {
+    return TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  }
+  return TRIAGE_MODE_SILENT_ABSORB;
+}
+
+#test "threshold clamping, 90s human-conversation deference, and ignoredAmbientStreak boost" {
+  // Clamp boundaries [6000, 9500]
+  #assert operator_triage_clamp_threshold_bps(0) == 6000;
+  #assert operator_triage_clamp_threshold_bps(5999) == 6000;
+  #assert operator_triage_clamp_threshold_bps(6000) == 6000;
+  #assert operator_triage_clamp_threshold_bps(6001) == 6001;
+  #assert operator_triage_clamp_threshold_bps(7800) == 7800;
+  #assert operator_triage_clamp_threshold_bps(9499) == 9499;
+  #assert operator_triage_clamp_threshold_bps(9500) == 9500;
+  #assert operator_triage_clamp_threshold_bps(9501) == 9500;
+  #assert operator_triage_clamp_threshold_bps(10000) == 9500;
+
+  // Baseline default 0.78 without boosts
+  #assert operator_triage_effective_threshold_bps(7800, 0, 0, false, 0) == 7800;
+  #assert operator_triage_effective_threshold_bps(7800, 1, 10, false, 0) == 7800;
+
+  // Human deference: >= 2 distinct humans within [0, 90]s without @mention -> +1500 bps
+  #assert operator_triage_effective_threshold_bps(7800, 2, 0, false, 0) == 9300;
+  #assert operator_triage_effective_threshold_bps(7800, 2, 90, false, 0) == 9300;
+  #assert operator_triage_effective_threshold_bps(7800, 3, 45, false, 0) == 9300;
+  // Outside 90s window, negative age, or explicit mention -> no deference boost
+  #assert operator_triage_effective_threshold_bps(7800, 2, 91, false, 0) == 7800;
+  #assert operator_triage_effective_threshold_bps(7800, 2, -1, false, 0) == 7800;
+  #assert operator_triage_effective_threshold_bps(7800, 2, 30, true, 0) == 7800;
+
+  // Ignored ambient streak boosts: 1 -> +500, 2 -> +1000, >= 3 -> +1000
+  #assert operator_triage_effective_threshold_bps(7800, 0, 0, false, -1) == 7800;
+  #assert operator_triage_effective_threshold_bps(7800, 0, 0, false, 1) == 8300;
+  #assert operator_triage_effective_threshold_bps(7800, 0, 0, false, 2) == 8800;
+  #assert operator_triage_effective_threshold_bps(7800, 0, 0, false, 3) == 8800;
+
+  // Hard ceiling at 9800 bps (0.98)
+  #assert operator_triage_effective_threshold_bps(8300, 2, 10, false, 0) == 9800;
+  #assert operator_triage_effective_threshold_bps(8301, 2, 10, false, 0) == 9800;
+  #assert operator_triage_effective_threshold_bps(7800, 2, 10, false, 1) == 9800;
+  #assert operator_triage_effective_threshold_bps(7800, 2, 10, false, 2) == 9800;
+  #assert operator_triage_effective_threshold_bps(9500, 2, 0, false, 2) == 9800;
+}
+
+#test "backoff state transitions and 24h auto-downgrade expiry" {
+  #assert operator_triage_backoff_state(0, 0, 1000) == TRIAGE_BACKOFF_NONE;
+  #assert operator_triage_backoff_state(-1, 0, 1000) == TRIAGE_BACKOFF_NONE;
+  #assert operator_triage_backoff_state(1, 0, 1000) == TRIAGE_BACKOFF_THRESHOLD_BOOST;
+  #assert operator_triage_backoff_state(2, 0, 1000) == TRIAGE_BACKOFF_THRESHOLD_BOOST;
+  #assert operator_triage_backoff_state(3, 0, 1000) == TRIAGE_BACKOFF_INTERNAL_ONLY;
+  #assert operator_triage_backoff_state(4, 0, 1000) == TRIAGE_BACKOFF_INTERNAL_ONLY;
+
+  // Active 24h backoff window keeps INTERNAL_ONLY even if streak was cleared until expiry
+  #assert operator_triage_backoff_state(0, 86401000, 86400999) == TRIAGE_BACKOFF_INTERNAL_ONLY;
+  #assert operator_triage_backoff_state(0, 86401000, 86401000) == TRIAGE_BACKOFF_NONE;
+  #assert operator_triage_backoff_state(0, 1, 0) == TRIAGE_BACKOFF_INTERNAL_ONLY;
+  #assert operator_triage_backoff_state(0, 0, -1) == TRIAGE_BACKOFF_NONE;
+  #assert operator_triage_backoff_state(0, -10, -20) == TRIAGE_BACKOFF_NONE;
+
+  // Next backoff expiry calculation
+  #assert operator_triage_next_backoff_until_ms(2, 1000) == 0;
+  #assert operator_triage_next_backoff_until_ms(3, 0) == 86400000;
+  #assert operator_triage_next_backoff_until_ms(3, 1000) == 86401000;
+  #assert operator_triage_next_backoff_until_ms(4, 500) == 86400500;
+  #assert operator_triage_next_backoff_until_ms(3, -1) == 0;
+}
+
+#test "Stage-0 admission precedence, rolling caps, and explicit @mention bypass" {
+  // Own bot, suppression, and budget always deny (even explicit @mention)
+  #assert operator_triage_stage0_admit(true, true, true, false, true, true, 0, 0) == TRIAGE_STAGE0_DENY_OWN_BOT;
+  #assert operator_triage_stage0_admit(true, true, false, true, true, true, 0, 0) == TRIAGE_STAGE0_DENY_SUPPRESSED;
+  #assert operator_triage_stage0_admit(true, true, false, false, false, true, 0, 0) == TRIAGE_STAGE0_DENY_BUDGET;
+
+  // Explicit @mention bypasses ambient_active, cooldown, and 3/h & 12/24h caps
+  #assert operator_triage_stage0_admit(true, false, false, false, true, false, 99, 999) == TRIAGE_STAGE0_ALLOW_EXPLICIT;
+
+  // Ambient mode & cooldown checks
+  #assert operator_triage_stage0_admit(false, false, false, false, true, true, 0, 0) == TRIAGE_STAGE0_DENY_AMBIENT_OFF;
+  #assert operator_triage_stage0_admit(false, true, false, false, true, false, 0, 0) == TRIAGE_STAGE0_DENY_COOLDOWN;
+
+  // Rolling caps: max 3/hour, max 12/24h
+  #assert operator_triage_stage0_admit(false, true, false, false, true, true, 2, 11) == TRIAGE_STAGE0_ALLOW_AMBIENT;
+  #assert operator_triage_stage0_admit(false, true, false, false, true, true, 3, 11) == TRIAGE_STAGE0_DENY_HOURLY_CAP;
+  #assert operator_triage_stage0_admit(false, true, false, false, true, true, 4, 11) == TRIAGE_STAGE0_DENY_HOURLY_CAP;
+  #assert operator_triage_stage0_admit(false, true, false, false, true, true, 2, 12) == TRIAGE_STAGE0_DENY_DAILY_CAP;
+  #assert operator_triage_stage0_admit(false, true, false, false, true, true, 2, 13) == TRIAGE_STAGE0_DENY_DAILY_CAP;
+}
+
+#test "Stage-2 routing thresholds, internal actions, caps, and backoff downgrade" {
+  // Explicit @mention routes directly to PROPOSE_IN_THREAD or ESCALATE_INTERACTION
+  #assert operator_triage_route_stage2(0, 0, 9800, TRIAGE_MODE_SILENT_ABSORB, false, true, 99, 99, true) == TRIAGE_MODE_PROPOSE_IN_THREAD;
+  #assert operator_triage_route_stage2(0, 0, 9800, TRIAGE_MODE_ESCALATE_INTERACTION, false, true, 99, 99, true) == TRIAGE_MODE_ESCALATE_INTERACTION;
+
+  // Impact below 0.45 (4500 bps) always absorbs silently
+  #assert operator_triage_route_stage2(4499, 9900, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, true, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+  #assert operator_triage_route_stage2(4499, 9900, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, true, true, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+
+  // Impact >= 0.45 and interject >= threshold and within caps/not backed off
+  #assert operator_triage_route_stage2(4500, 7800, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, false, false, 2, 11, false) == TRIAGE_MODE_PROPOSE_IN_THREAD;
+  #assert operator_triage_route_stage2(8000, 9000, 7800, TRIAGE_MODE_ESCALATE_INTERACTION, false, false, 0, 0, false) == TRIAGE_MODE_ESCALATE_INTERACTION;
+  #assert operator_triage_route_stage2(8000, 9000, 7800, TRIAGE_MODE_SILENT_ACT_INTERNAL, false, false, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2(8000, 9000, 7800, TRIAGE_MODE_SILENT_ABSORB, true, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+
+  // Below interject threshold: SILENT_ACT_INTERNAL if internal useful or recommended, else SILENT_ABSORB
+  #assert operator_triage_route_stage2(4500, 7799, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, true, false, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2(4500, 7799, 7800, TRIAGE_MODE_SILENT_ACT_INTERNAL, false, false, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2(4500, 7799, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, false, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+
+  // Rate cap reached prevents public posting (falls back to SILENT_ACT_INTERNAL if useful, else SILENT_ABSORB)
+  #assert operator_triage_route_stage2(9000, 9500, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, false, false, 3, 11, false) == TRIAGE_MODE_SILENT_ABSORB;
+  #assert operator_triage_route_stage2(9000, 9500, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, true, false, 3, 11, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2(9000, 9500, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, false, false, 2, 12, false) == TRIAGE_MODE_SILENT_ABSORB;
+  #assert operator_triage_route_stage2(9000, 9500, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, true, false, 2, 12, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+
+  // 24h backoff auto-downgrades public proposals/escalations to SILENT_ACT_INTERNAL, preserves SILENT_ABSORB
+  #assert operator_triage_route_stage2(9000, 9500, 7800, TRIAGE_MODE_PROPOSE_IN_THREAD, false, true, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2(9000, 9500, 7800, TRIAGE_MODE_ESCALATE_INTERACTION, false, true, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2(9000, 9500, 7800, TRIAGE_MODE_SILENT_ABSORB, true, true, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2(9000, 9500, 7800, TRIAGE_MODE_SILENT_ABSORB, false, true, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+}
+
+#forall "clamped threshold is always within [6000, 9500]" raw_step: -2..<13 {
+  raw_bps := raw_step * 1000;
+  c := operator_triage_clamp_threshold_bps(raw_bps);
+  #assert c >= TRIAGE_MIN_THRESHOLD_BPS && c <= TRIAGE_MAX_THRESHOLD_BPS;
+}
+
+#forall "effective threshold never drops below 6000 or exceeds 9800" base_step: 5..<11, humans: 0..<4, age_step: 0..<3, streak: 0..<4 {
+  base_bps := base_step * 1000;
+  age := age_step * 50;
+  eff_no_mention := operator_triage_effective_threshold_bps(base_bps, humans, age, false, streak);
+  eff_mention := operator_triage_effective_threshold_bps(base_bps, humans, age, true, streak);
+  #assert eff_no_mention >= TRIAGE_MIN_THRESHOLD_BPS && eff_no_mention <= TRIAGE_HARD_CEILING_BPS;
+  #assert eff_mention >= TRIAGE_MIN_THRESHOLD_BPS && eff_mention <= TRIAGE_HARD_CEILING_BPS;
+  #assert eff_no_mention >= eff_mention;
+}

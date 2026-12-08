@@ -6,6 +6,10 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./colleague-communication": "./src/colleague-communication.ts",
+    "./colleague-communication.ts": "./src/colleague-communication.ts",
+    "./operator-triage-policy": "./src/operator-triage-policy.ts",
+    "./operator-triage-policy.ts": "./src/operator-triage-policy.ts",
     "./node/*.ts": "./src/node/*.ts",
     "./node/*": "./src/node/*.ts",
     "./*.ts": "./src/*.ts",
