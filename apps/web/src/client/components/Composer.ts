@@ -707,7 +707,8 @@ export const Composer = Html.component({
   },
   view: (h, model) => {
     const props = h.props
-    const selectedModelId = CANONICAL_AGENT_Q_MODEL_ID
+    const selectedModelId =
+      props.model && props.model.trim().length > 0 ? props.model.trim() : CANONICAL_AGENT_Q_MODEL_ID
     const runtimeMode = toRuntimeMode(props.mode, props.gated)
     const repos = props.environmentRepos ?? []
     const repoCount = repos.length
@@ -726,9 +727,7 @@ export const Composer = Html.component({
       props.customModels && props.customModels.length > 0
         ? props.customModels
         : buildComposerModelOptions(props.providerAccounts, props.runtimes)
-    const lockedModels = baseModels.map((m) =>
-      isCanonicalAgentQModelId(m.id) ? { ...m, disabled: false } : { ...m, disabled: true }
-    )
+    const lockedModels = baseModels.map((m) => ({ ...m, disabled: false }))
 
     return h.div
       .attrs({

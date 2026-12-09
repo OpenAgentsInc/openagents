@@ -450,10 +450,11 @@ function ensureRuntime(): DesktopRuntime {
     claudeDelegate: c.claudeDelegate,
     uiBridge: {
       getSelectedModel: () => rt?.prefs.selectedModel ?? c.initialPrefs.selectedModel,
-      setSelectedModel: (_model) => {
+      setSelectedModel: (model) => {
         if (!rt) return
+        const nextModel = typeof model === "string" && model.trim().length > 0 ? model.trim() : "agent-q/agent-q"
         const prevPrefs = rt.prefs
-        rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
+        rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
         rt.engine.setModel(rt.prefs.selectedModel)
         rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
         rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)

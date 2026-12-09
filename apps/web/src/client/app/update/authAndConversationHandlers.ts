@@ -290,8 +290,7 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     })
   }
 
-  // Always force Agent Q (#14457).
-  const effectiveSelectedModel = "agent-q/agent-q"
+  const effectiveSelectedModel = $.model.selectedModel.trim() || "agent-q/agent-q"
   const baseWorkerPrompt =
     trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
   const workerPrompt =

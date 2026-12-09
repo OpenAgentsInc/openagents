@@ -344,15 +344,11 @@ export const ChatInfoSidebar = <Msg>(
     typeof context?.contextPct === "number" && Number.isFinite(context.contextPct)
       ? Math.max(0, Math.min(100, Math.round(context.contextPct)))
       : null
-  const modelLabel = context?.modelLabel?.trim() || null
   const modeLabel = context?.modeLabel?.trim() || null
-  const hasContextSection =
-    context !== undefined &&
-    (context.isEmptyChat === true ||
-      clampedContextPct !== null ||
-      modelLabel !== null ||
-      modeLabel !== null ||
-      (typeof context.outputTokens === "number" && context.outputTokens > 0))
+  const hasRealContextUsage =
+    (clampedContextPct !== null && clampedContextPct > 0) ||
+    (typeof context?.outputTokens === "number" && context.outputTokens > 0)
+  const hasContextSection = context !== undefined && hasRealContextUsage
 
   const rootClass = options.className
     ? `oa-chat-info-sidebar ${options.className}`
@@ -435,7 +431,7 @@ export const ChatInfoSidebar = <Msg>(
                         .attrs({ title: hostOrEnv })
                         .children(hostOrEnv)
                     ),
-                    statusLabel !== null || scope?.onOpenEnvironmentSettings !== undefined
+                    statusLabel !== null || (scope?.onOpenEnvironmentSettings !== undefined && folderPath === null)
                       ? h.div.class("oa-chat-info-row-end").children(
                           statusLabel !== null
                             ? h.span
@@ -443,7 +439,7 @@ export const ChatInfoSidebar = <Msg>(
                                 .attrs({ "data-testid": "right-sidebar-env-status" })
                                 .children(statusLabel)
                             : null,
-                          scope?.onOpenEnvironmentSettings !== undefined
+                          scope?.onOpenEnvironmentSettings !== undefined && folderPath === null
                             ? Button(h, {
                                 color: "secondary",
                                 variant: "ghost",
@@ -463,18 +459,35 @@ export const ChatInfoSidebar = <Msg>(
                   )
                 : null,
               folderPath !== null
-                ? h.div
-                    .class("oa-chat-info-row")
-                    .attrs({ "data-testid": "right-sidebar-folder-row" })
-                    .children(
-                      h.div.class("oa-chat-info-row-main").children(
+                ? scope?.onOpenEnvironmentSettings !== undefined
+                  ? Button(h, {
+                      color: "secondary",
+                      variant: "ghost",
+                      size: "xs",
+                      className: "oa-chat-info-row-btn",
+                      attrs: {
+                        title: `Change folder (${folderPath})`,
+                        "data-testid": "right-sidebar-folder-row"
+                      },
+                      onClick: scope.onOpenEnvironmentSettings,
+                      children: [
                         Icon(h, { name: "folder", size: 14, className: "oa-chat-info-icon" }),
-                        h.span
-                          .class("oa-chat-info-label")
-                          .attrs({ title: folderPath })
-                          .children(folderLeafOf(folderPath))
+                        h.span.class("oa-chat-info-label").children(folderLeafOf(folderPath)),
+                        Icon(h, { name: "chevron-right", size: 12, className: "oa-chat-info-icon" })
+                      ]
+                    })
+                  : h.div
+                      .class("oa-chat-info-row")
+                      .attrs({ "data-testid": "right-sidebar-folder-row" })
+                      .children(
+                        h.div.class("oa-chat-info-row-main").children(
+                          Icon(h, { name: "folder", size: 14, className: "oa-chat-info-icon" }),
+                          h.span
+                            .class("oa-chat-info-label")
+                            .attrs({ title: folderPath })
+                            .children(folderLeafOf(folderPath))
+                        )
                       )
-                    )
                 : null,
               repoSlug !== null
                 ? h.div
@@ -507,7 +520,7 @@ export const ChatInfoSidebar = <Msg>(
             )
         : null,
 
-      // 2. Context
+      // 2. Context (shown only once there is actual context/token telemetry)
       hasContextSection
         ? h.section
             .class("oa-chat-info-section")
@@ -519,51 +532,29 @@ export const ChatInfoSidebar = <Msg>(
                   ? h.span.class("oa-chat-info-status").children(modeLabel)
                   : null
               ),
-              modelLabel !== null
-                ? h.div
-                    .class("oa-chat-info-row")
-                    .attrs({ "data-testid": "right-sidebar-model-row" })
-                    .children(
-                      h.div.class("oa-chat-info-row-main").children(
-                        Icon(h, { name: "cpu", size: 14, className: "oa-chat-info-icon" }),
-                        h.span
-                          .class("oa-chat-info-label")
-                          .attrs({ title: modelLabel })
-                          .children(modelLabel)
-                      )
-                    )
-                : null,
-              context?.isEmptyChat === true
-                ? h.p
-                    .class("oa-chat-info-muted")
-                    .attrs({ "data-testid": "right-sidebar-context-empty" })
-                    .children("Send a message to see context usage.")
-                : clampedContextPct !== null ||
-                    (typeof context?.outputTokens === "number" && context.outputTokens > 0)
-                  ? h.div.class("oa-chat-info-context-box").children(
-                      h.div.class("oa-chat-info-context-meta").children(
-                        clampedContextPct !== null
-                          ? h.span
-                              .class("oa-chat-info-muted oa-chat-info-tabular")
-                              .attrs({ "data-testid": "right-sidebar-context-pct" })
-                              .children(`${clampedContextPct}% context used`)
-                          : null,
-                        typeof context?.outputTokens === "number" && context.outputTokens > 0
-                          ? h.span
-                              .class("oa-chat-info-muted oa-chat-info-tabular")
-                              .children(`${formatCompactCount(context.outputTokens)} tokens`)
-                          : null
-                      ),
-                      clampedContextPct !== null
-                        ? h.div.class("oa-chat-info-context-track").children(
-                            h.div
-                              .class("oa-chat-info-context-fill")
-                              .attrs({ "data-warn": clampedContextPct >= 80 ? "true" : undefined })
-                              .style({ width: `${Math.max(4, clampedContextPct)}%` })
-                          )
-                        : null
+              h.div.class("oa-chat-info-context-box").children(
+                h.div.class("oa-chat-info-context-meta").children(
+                  clampedContextPct !== null && clampedContextPct > 0
+                    ? h.span
+                        .class("oa-chat-info-muted oa-chat-info-tabular")
+                        .attrs({ "data-testid": "right-sidebar-context-pct" })
+                        .children(`${clampedContextPct}% context used`)
+                    : null,
+                  typeof context?.outputTokens === "number" && context.outputTokens > 0
+                    ? h.span
+                        .class("oa-chat-info-muted oa-chat-info-tabular")
+                        .children(`${formatCompactCount(context.outputTokens)} tokens`)
+                    : null
+                ),
+                clampedContextPct !== null && clampedContextPct > 0
+                  ? h.div.class("oa-chat-info-context-track").children(
+                      h.div
+                        .class("oa-chat-info-context-fill")
+                        .attrs({ "data-warn": clampedContextPct >= 80 ? "true" : undefined })
+                        .style({ width: `${Math.max(4, clampedContextPct)}%` })
                     )
                   : null
+              )
             )
         : null,
 

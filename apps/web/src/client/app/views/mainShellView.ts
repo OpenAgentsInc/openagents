@@ -8,6 +8,8 @@ import {
   MessageCopyAction,
   MessageError,
   messageErrorLine,
+  ModelPicker,
+  WorkingDirPicker,
   WorkingRow
 } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
@@ -874,7 +876,56 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 ? AppMsg.LocalDictationStopped()
                                 : AppMsg.VoiceDisconnectRequested()
                           }
-                        })
+                        }),
+                        h.div
+                          .class("oa-app-context-strip")
+                          .attrs({ "data-testid": "app-context-strip" })
+                          .children(
+                            ModelPicker(h, {
+                              key: "app-model-picker",
+                              props: {
+                                open: model.modelPickerOpen,
+                                selectedModel: model.selectedModel,
+                                models: buildAppModelPickerOptions(model),
+                                favoriteModels: [...model.favoriteModels],
+                                recentModels: [...model.recentModels],
+                                disabled: isBusy,
+                                hideTrigger: false,
+                                showManageButton: false,
+                                canDownloadLocal:
+                                  isElectronLocalModelHost() &&
+                                  model.localModel !== null &&
+                                  model.localModel.hardware.supported,
+                                testId: "app-model-trigger"
+                              },
+                              onEmit: {
+                                RequestedOpen: () => AppMsg.OpenedModelPicker(),
+                                RequestedClose: () => AppMsg.ClosedModelPicker(),
+                                SelectedModel: ({ modelId }) =>
+                                  AppMsg.SettingsSelectedModel({ model: modelId }),
+                                ToggledFavorite: ({ modelId }) =>
+                                  AppMsg.ToggledFavoriteModel({ modelId }),
+                                RequestedManage: () => AppMsg.RequestedOpenSettings(),
+                                RequestedDownloadLocal: ({ modelId }) =>
+                                  AppMsg.ModelPickerRequestedDownloadLocal(
+                                    modelId ? { modelId } : {}
+                                  )
+                              }
+                            }),
+                            WorkingDirPicker(h, {
+                              key: "app-cwd-picker",
+                              props: {
+                                cwd: model.cwd,
+                                recentCwds: [...model.recentCwds],
+                                disabled: isBusy,
+                                testId: "app-cwd-trigger"
+                              },
+                              onEmit: {
+                                RequestedBrowse: () => AppMsg.RequestedPickCwd(),
+                                SelectedDirectory: ({ path }) => AppMsg.SelectedCwd({ path })
+                              }
+                            })
+                          )
                       )
                     }
                   })()

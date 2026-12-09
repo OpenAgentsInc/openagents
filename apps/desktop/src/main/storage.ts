@@ -595,8 +595,8 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
   const getPrefs = (): DesktopPrefs => {
     const raw = getJson<Record<string, unknown>>("desktop.prefs")
     if (!raw) return DEFAULT_DESKTOP_PREFS
-    // Agent Q only mode (#14457): always migrate/coerce persisted selectedModel to Agent Q.
-    const model = CANONICAL_AGENT_Q_MODEL_ID
+    const rawModel = typeof raw["selectedModel"] === "string" ? raw["selectedModel"].trim() : ""
+    const model = rawModel.length > 0 ? rawModel : CANONICAL_AGENT_Q_MODEL_ID
     const tab =
       typeof raw["activePanelTab"] === "string" && VALID_TABS.has(raw["activePanelTab"] as DesktopPanelTab)
         ? (raw["activePanelTab"] as DesktopPanelTab)
@@ -1084,7 +1084,10 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         : prev.localModelBootstrapEnabled
 
     const next: DesktopPrefs = {
-      selectedModel: CANONICAL_AGENT_Q_MODEL_ID,
+      selectedModel:
+        typeof patch.selectedModel === "string" && patch.selectedModel.trim().length > 0
+          ? patch.selectedModel.trim()
+          : prev.selectedModel,
       colorTheme:
         typeof patch.colorTheme === "string" &&
         VALID_COLOR_THEMES.has(patch.colorTheme as DesktopColorThemePref)

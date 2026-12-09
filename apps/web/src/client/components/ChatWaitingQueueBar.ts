@@ -489,6 +489,9 @@ export const ChatWaitingQueueBar = Html.component({
 
   view: (h, model) => {
     const totalCount = model.upNow.length + model.upNext.length
+    if (totalCount === 0 && !model.notice) {
+      return h.div.attrs({ hidden: "", "aria-hidden": "true" })
+    }
     const isExpanded = model.expanded || totalCount > 0
 
     const renderLaneItems = (lane: WaitingQueueLane, items: ReadonlyArray<WaitingQueueItem>) =>

@@ -250,6 +250,15 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   max-width: 720px;
 }
 
+.oa-app-context-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 4px 0;
+  min-height: 28px;
+}
+
 .oa-cwd-picker {
   display: inline-flex;
   min-width: 0;

@@ -19,6 +19,7 @@ export interface GitChangedFile {
   readonly unstaged: boolean
   readonly additions: number
   readonly deletions: number
+  readonly isDirectory?: boolean | undefined
 }
 
 export interface GitReviewSnapshot {
@@ -139,7 +140,8 @@ export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapsh
       staged,
       unstaged,
       additions,
-      deletions
+      deletions,
+      ...(rawPath.endsWith("/") ? { isDirectory: true } : {})
     })
 
     if (
@@ -152,11 +154,28 @@ export async function getGitReviewSnapshot(cwd: string): Promise<GitReviewSnapsh
     }
   }
 
+  // Flag directories and git submodules (gitlinks) so UI file lists skip non-regular files
+  // while preserving collapsed untracked directory entries for IDE git status.
+  await Promise.all(
+    files.map(async (f, index) => {
+      if (f.isDirectory || f.status === "deleted") return
+      try {
+        const st = await fs.promises.lstat(path.join(cwd, f.path))
+        if (st.isDirectory()) {
+          files[index] = { ...files[index]!, isDirectory: true }
+        }
+      } catch {
+        // leave unchanged
+      }
+    })
+  )
+
   // Count lines asynchronously (never blocking the Electron main thread with sync I/O)
   // and only for the bounded set of visible untracked files.
   if (untrackedToCount.length > 0) {
     await Promise.all(
       untrackedToCount.map(async ({ index, full }) => {
+        if (files[index]?.isDirectory) return
         try {
           const stat = await fs.promises.stat(full)
           if (stat.isFile() && stat.size <= MAX_UNTRACKED_LINECOUNT_BYTES) {

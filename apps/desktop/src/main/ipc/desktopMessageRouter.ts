@@ -154,9 +154,10 @@ export function handleDesktopMessageWithContext(
       return
 
     case "setModel": {
-      // Agent Q only mode (#14457): always coerce selectedModel to agent-q/agent-q.
+      const requested = typeof body["model"] === "string" ? body["model"].trim() : ""
+      const nextModel = requested.length > 0 ? requested : "agent-q/agent-q"
       const prevPrefs = rt.prefs
-      rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
+      rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
       rt.engine.setModel(rt.prefs.selectedModel)
       rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
       rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)

@@ -547,13 +547,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     SettingsSelectedModel: ($, { model }) => {
       const requested = model.trim()
       if (requested.length === 0) return $.model
-      // Agent Q only mode (#14457): reject switches to any non-Agent-Q model.
-      if (!isAgentQModel(requested)) {
-        return $.model.selectedModel === AGENT_Q_MODEL_ID
-          ? $.model
-          : $.evolve({ selectedModel: AGENT_Q_MODEL_ID, modelPickerOpen: false })
-      }
-      const next = AGENT_Q_MODEL_ID
+      const next = requested
       syncDesktopIdePreferences({ selectedModel: next })
       postNativeMessage({ method: "setModel", model: next, id: `model_${Date.now()}` })
       const nextRecent = pushRecentModelId($.model.recentModels, next)

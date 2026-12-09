@@ -406,22 +406,24 @@ export const renderAppChatInfoSidebar = (
   let totalAdditions = 0
   let totalDeletions = 0
   for (const df of model.chatInfoDiffFiles) {
+    const cleanPath = df.path.trim()
+    if (cleanPath.length === 0 || cleanPath.endsWith("/")) continue
     totalAdditions += df.additions
     totalDeletions += df.deletions
-    const name = baseNameOf(df.path)
+    const name = baseNameOf(cleanPath)
     const key = name.toLowerCase()
     if (seenFiles.has(key)) continue
     seenFiles.add(key)
     files.push({
-      id: `app-diff-${df.path}`,
+      id: `app-diff-${cleanPath}`,
       name,
-      path: df.path,
-      kind: inferOutputFileKind(df.path),
+      path: cleanPath,
+      kind: inferOutputFileKind(cleanPath),
       source: "diff",
       additions: df.additions,
       deletions: df.deletions,
-      active: model.chatInfoPreview?.path === df.path,
-      onSelect: AppMsg.ChatInfoSelectedFile({ path: df.path, name, source: "diff" })
+      active: model.chatInfoPreview?.path === cleanPath,
+      onSelect: AppMsg.ChatInfoSelectedFile({ path: cleanPath, name, source: "diff" })
     })
   }
   for (const mo of extractAppMessageOutputs(model.messages)) {

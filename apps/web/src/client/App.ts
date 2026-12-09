@@ -644,11 +644,7 @@ export const App = AppSpec.make({
           : {})
       }),
     SelectedModel: ($, { model, providerAccountId, harness }) => {
-      // Agent Q only mode (#14457): keep Agent Q selected and ignore non-Agent-Q switches.
-      const nextModel = "agent-q/agent-q"
-      if (model.trim().length > 0 && !model.trim().toLowerCase().startsWith("agent-q")) {
-        return $.model.model === nextModel ? $.model : $.evolve({ model: nextModel, selectedRuntimeId: null })
-      }
+      const nextModel = model.trim().length > 0 ? model.trim() : "agent-q/agent-q"
       return $.evolve({
         model: nextModel,
         selectedRuntimeId: null,

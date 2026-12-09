@@ -944,14 +944,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
       ]
     }
     })()
-    if (isAgentQModel(raw.id)) {
-      return { ...raw, disabled: false }
-    }
-    return {
-      ...raw,
-      disabled: true,
-      disabledReason: "Agent Q only"
-    }
+    return { ...raw, disabled: false }
   })
 }
 

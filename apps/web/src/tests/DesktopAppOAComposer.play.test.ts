@@ -125,9 +125,8 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             .expect(Locator.testId("app-input"))
             .toHaveAttribute("data-oa-editor", "prosemirror")
           yield* play.expect(Locator.testId("app-submit")).toExist()
-          yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-context-strip")).toExist()
+          yield* play.expect(Locator.testId("app-model-trigger")).toExist()
           yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
           yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("split-routing-bar")).toBeAbsent()
@@ -327,9 +326,10 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             yield* TestClock.adjust("20 millis")
             yield* TestHost.settle
 
-            // Legacy psionic/inkling-2-mini pref is coerced to Agent Q with zero below-composer model strip (#14573)
-            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+            // Below-composer model & folder strip is visible so users can switch between Local and Neon
+            yield* play.expect(Locator.testId("app-context-strip")).toExist()
+            yield* play.expect(Locator.testId("app-model-trigger")).toExist()
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
             yield* play.expect(Locator.testId("app-composer-bar")).toExist()
 
             // Pasting an image while Agent Q is active (without local Qwen4 mmproj bottleneck) succeeds cleanly

@@ -86,7 +86,10 @@ export const fetchIdeWorkspaceFile = async (path: string): Promise<WorkspaceFile
 export const fetchIdeWorkspaceDiff = async (): Promise<WorkspaceDiffResponse> => {
   const status = await invokeIdeWorkspace("ideGitStatus")
   const git = record(status["git"]) ?? {}
-  const changed = records(git["files"])
+  const changed = records(git["files"]).filter((file) => {
+    const p = text(file["path"]).trim()
+    return p.length > 0 && !p.endsWith("/") && file["isDirectory"] !== true
+  })
   const files = await Promise.all(
     changed.map(async (file): Promise<WorkspaceDiffFile> => {
       const path = text(file["path"])

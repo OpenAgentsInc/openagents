@@ -197,8 +197,8 @@ describe("ThreadRightSidebar (unified ChatInfoSidebar with inline diff/file draw
       })
 
       yield* TestClock.adjust("10 millis")
-      yield* play.expect(Locator.testId("right-sidebar-context-empty")).toExist()
-      yield* play.expect(Locator.text("Send a message to see context usage.")).toExist()
+      yield* play.expect(Locator.testId("right-sidebar-context")).toBeAbsent()
+      yield* play.expect(Locator.testId("right-sidebar-context-empty")).toBeAbsent()
       yield* play.expect(Locator.text("No repository")).toBeAbsent()
       yield* play.expect(Locator.text("No changes")).toBeAbsent()
       yield* play.expect(Locator.testId("right-sidebar-outputs")).toBeAbsent()

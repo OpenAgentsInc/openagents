@@ -691,8 +691,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             signInTestAccount()
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-context-strip")).toExist()
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
 
             dispatchAppWorkerEvent({
               kind: "cwd",
@@ -741,8 +741,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             signInTestAccount()
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-composer-bar")).toExist()
-            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-context-strip")).toExist()
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
           resetAppNativeBridgeForTests()
@@ -770,7 +770,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             signInTestAccount()
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-composer-bar")).toExist()
-            yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
           }).pipe(Effect.provide(testLayer))
 
           resetAppNativeBridgeForTests()
@@ -802,7 +802,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               )
             )
             yield* play.expect(Locator.testId("app-composer-bar")).toExist()
-            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-context-strip")).toExist()
           }).pipe(Effect.provide(testLayer))
         } finally {
           resetAppNativeBridgeForTests()
@@ -2934,8 +2934,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
             yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-model-trigger")).toExist()
+            yield* play.expect(Locator.testId("app-context-strip")).toExist()
 
             // Transition server to ready cleanly
             currentSnap = {
@@ -3571,8 +3571,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
 
           // Composer stays strictly 4 controls with zero below-composer model strip; offline prompt submits cleanly
-          yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-context-strip")).toExist()
+          yield* play.expect(Locator.testId("app-model-trigger")).toExist()
           yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toBeAbsent()
           yield* play.type(Locator.testId("app-input"), "Refactor foo.ts locally")
           yield* play.click(Locator.testId("app-submit"))
@@ -3827,9 +3827,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
 
           // 1. Composer omits below-composer model picker & context strip (#14573).
           yield* play.expect(Locator.testId("app-composer-bar")).toExist()
-          yield* play.expect(Locator.testId("app-context-strip")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-cwd-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-context-strip")).toExist()
+          yield* play.expect(Locator.testId("app-model-trigger")).toExist()
+          yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
 
           // 2. Typing /model opens Settings with Local Models visible without submitting a prompt.
           yield* play.type(Locator.testId("app-input"), "/model")
