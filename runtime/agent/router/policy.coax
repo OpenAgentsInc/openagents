@@ -35,6 +35,10 @@
 RTR_FRESH_MS :: 120000;     // a report older than two minutes: the computer is not reachable
 RTR_SURE_MILLI :: 500;      // below this probability the default runs
 RTR_HEAVY :: 2;             // the weight a "nothing heavy" computer refuses
+RTR_DISK_FLOOR_MB :: 20480; // default safe free disk floor (20 GB) when station floor is unset
+RTR_RAM_FLOOR_MB :: 2048;   // default safe free RAM floor (2 GB) for light/medium work
+RTR_HEAVY_RAM_FLOOR_MB :: 4096; // default safe free RAM floor (4 GB) for heavy work
+RTR_MAX_CPU_LOAD_PCT :: 95; // reject new work when normalized 1m CPU load reaches 95%
 RTR_EFFORT_NAMES :: [3] string.["low", "medium", "high"];
 RTR_LEVEL_NAMES :: [5] string.["trivial", "easy", "moderate", "hard", "very hard"];
 RTR_WEIGHT_NAMES :: [3] string.["light", "medium", "heavy"];
@@ -84,8 +88,29 @@ rtr_station_fact :: (q: [] RtrRequest, i: int) -> string #effects(all) {
   at := q[0].stations[i].reported_at_ms; now := q[0].now_ms;
   if at <= 0 || now < at || now - at > RTR_FRESH_MS { return "not_reachable"; }
   if q[0].stations[i].keep_clear { return "keep_clear"; }
+  if q[0].stations[i].account_capacity_exhausted { return "account_capacity_exhausted"; }
   if q[0].stations[i].disk_free_mb < q[0].stations[i].disk_floor_mb { return "disk_below_floor"; }
+  if q[0].stations[i].memory_floor_mb > 0 && q[0].stations[i].memory_free_mb < q[0].stations[i].memory_floor_mb { return "ram_below_floor"; }
+  if q[0].stations[i].max_cpu_load_pct > 0 && q[0].stations[i].cpu_load_pct >= q[0].stations[i].max_cpu_load_pct { return "cpu_overloaded"; }
   if q[0].stations[i].max_agents > 0 && q[0].stations[i].work >= q[0].stations[i].max_agents { return "at_agent_limit"; }
+  return "";
+}
+
+// Canonical #authority admission gate for U2 DescribeStation facts (#14602).
+// Returns "" when the station may accept work of (weight, needs), else the blocking reason code.
+rtr_station_facts_block :: (f: RtrStationFacts, weight: int, needs: int) -> string #effects(all) {
+  if f.keep_clear { return "keep_clear"; }
+  if !f.account_capacity_ok { return "account_capacity_exhausted"; }
+  disk_floor := ifx f.disk_floor_mb > 0 then f.disk_floor_mb else RTR_DISK_FLOOR_MB;
+  if f.disk_free_mb < disk_floor { return "disk_below_floor"; }
+  ram_floor := ifx f.ram_floor_mb > 0 then f.ram_floor_mb else ifx weight >= RTR_HEAVY then RTR_HEAVY_RAM_FLOOR_MB else RTR_RAM_FLOOR_MB;
+  if f.ram_free_mb < ram_floor { return "ram_below_floor"; }
+  cpu_limit := ifx f.max_cpu_load_pct > 0 then f.max_cpu_load_pct else RTR_MAX_CPU_LOAD_PCT;
+  if f.cpu_load_pct >= cpu_limit { return "cpu_overloaded"; }
+  if f.max_agents > 0 && f.active_agents >= f.max_agents { return "at_agent_limit"; }
+  if f.nothing_heavy && weight >= RTR_HEAVY { return "too_heavy_for_station"; }
+  if needs == RTR_NEED_APPLE && f.os_kind != "macos" { return "requires_macos"; }
+  if needs == RTR_NEED_GPU && !f.has_gpu { return "requires_gpu"; }
   return "";
 }
 
@@ -137,8 +162,8 @@ rtr_facts_known :: (q: [] RtrRequest, i: int) -> bool #effects(all) { return q[0
 // reports no facts is not ruled out by a need it can't be asked about: the
 // model chose it by name, and an older computer must stay usable.
 rtr_need_ok :: (q: [] RtrRequest, i: int, needs: int) -> bool #effects(all) {
-  if needs == RTR_NEED_APPLE { return q[0].stations[i].apple_builds || !rtr_facts_known(q, i); }
-  if needs == RTR_NEED_GPU { return q[0].stations[i].gpu.count > 0 || !rtr_facts_known(q, i); }
+  if needs == RTR_NEED_APPLE { return (q[0].stations[i].os == "macos" && q[0].stations[i].apple_builds) || !rtr_facts_known(q, i); }
+  if needs == RTR_NEED_GPU { return q[0].stations[i].has_gpu || q[0].stations[i].gpu.count > 0 || !rtr_facts_known(q, i); }
   if needs == RTR_NEED_THIS { return q[0].current_station.count == 0 || q[0].stations[i].id == q[0].current_station; }
   return true;
 }
@@ -1246,4 +1271,104 @@ rtr2_pick :: (q: [] Rtr2PlanRequest, e: [] Rtr2Eligible, a: Rtr2Answers, p: [] R
   a2.difficulty = -1;
   rtr2_plan_clear(p2[..]); rtr2_pick(q2[..], e2[..], a2, p2[..]);
   #assert p2[0].ok && p2[0].compute_tier == "cloud_fast";
+}
+
+#test "U2 DescribeStation #authority eligibility: keep_clear, disk/RAM floors, CPU load, account capacity, macOS and GPU" {
+  // rtr_station_fact extended checks: account capacity, RAM floor, CPU load ceiling
+  q: [1] RtrRequest; rtr_fx_two(q[..]);
+  q[0].stations[0].account_capacity_exhausted = true;
+  #assert rtr_station_fact(q[..], 0) == "account_capacity_exhausted";
+  q[0].stations[0].account_capacity_exhausted = false;
+  q[0].stations[0].memory_floor_mb = 0; q[0].stations[0].memory_free_mb = -1;
+  #assert rtr_station_fact(q[..], 0) == "";
+  q[0].stations[0].memory_floor_mb = 1; q[0].stations[0].memory_free_mb = 0;
+  #assert rtr_station_fact(q[..], 0) == "ram_below_floor";
+  q[0].stations[0].memory_free_mb = 1;
+  #assert rtr_station_fact(q[..], 0) == "";
+  q[0].stations[0].max_cpu_load_pct = 0; q[0].stations[0].cpu_load_pct = 200;
+  #assert rtr_station_fact(q[..], 0) == "";
+  q[0].stations[0].max_cpu_load_pct = 1; q[0].stations[0].cpu_load_pct = 1;
+  #assert rtr_station_fact(q[..], 0) == "cpu_overloaded";
+  q[0].stations[0].cpu_load_pct = 0;
+  #assert rtr_station_fact(q[..], 0) == "";
+
+  // rtr_need_ok requires macOS for Apple tasks and honors has_gpu
+  q[0].stations[1].os = "linux"; q[0].stations[1].apple_builds = true;
+  #assert !rtr_need_ok(q[..], 1, RTR_NEED_APPLE);
+  q[0].stations[0].os = "macos"; q[0].stations[0].apple_builds = false;
+  #assert !rtr_need_ok(q[..], 0, RTR_NEED_APPLE);
+  q[0].stations[0].apple_builds = true;
+  #assert rtr_need_ok(q[..], 0, RTR_NEED_APPLE);
+  q[0].stations[1].gpu = ""; q[0].stations[1].has_gpu = true;
+  #assert rtr_need_ok(q[..], 1, RTR_NEED_GPU);
+  q[0].stations[1].has_gpu = false;
+  #assert !rtr_need_ok(q[..], 1, RTR_NEED_GPU);
+
+  // rtr_station_facts_block exact boundary coverage
+  base := RtrStationFacts.{
+    disk_free_mb = 50000, ram_free_mb = 8192, cpu_load_pct = 20, active_agents = 1,
+    os_kind = "macos", has_gpu = true, keep_clear = false, account_capacity_ok = true
+  };
+  #assert rtr_station_facts_block(base, 1, RTR_NEED_NONE) == "";
+  f := base; f.keep_clear = true;
+  #assert rtr_station_facts_block(f, 0, RTR_NEED_NONE) == "keep_clear" && rtr_station_facts_block(f, 2, RTR_NEED_NONE) == "keep_clear";
+  f = base; f.account_capacity_ok = false;
+  #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "account_capacity_exhausted";
+  // Default disk floor (20480) vs explicit disk_floor_mb (1)
+  f = base; f.disk_free_mb = 20479; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "disk_below_floor";
+  f.disk_free_mb = 20480; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+  f.disk_floor_mb = 1; f.disk_free_mb = 0; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "disk_below_floor";
+  f.disk_free_mb = 1; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+  // Default RAM floor (2048 light/medium, 4096 heavy) vs explicit ram_floor_mb (1)
+  f = base; f.ram_free_mb = 2047; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "ram_below_floor";
+  f.ram_free_mb = 2048; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+  f.ram_free_mb = 4095; #assert rtr_station_facts_block(f, 2, RTR_NEED_NONE) == "ram_below_floor";
+  f.ram_free_mb = 4096; #assert rtr_station_facts_block(f, 2, RTR_NEED_NONE) == "";
+  f.ram_floor_mb = 1; f.ram_free_mb = 0; #assert rtr_station_facts_block(f, 2, RTR_NEED_NONE) == "ram_below_floor";
+  f.ram_free_mb = 1; #assert rtr_station_facts_block(f, 2, RTR_NEED_NONE) == "";
+  // Default CPU limit (95) vs explicit max_cpu_load_pct (1)
+  f = base; f.cpu_load_pct = 95; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "cpu_overloaded";
+  f.cpu_load_pct = 94; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+  f.max_cpu_load_pct = 1; f.cpu_load_pct = 1; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "cpu_overloaded";
+  f.cpu_load_pct = 0; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+  // Agent limit: 0 unlimited vs explicit max_agents (1)
+  f = base; f.max_agents = 0; f.active_agents = 10; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+  f.max_agents = 1; f.active_agents = 1; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "at_agent_limit";
+  f.active_agents = 0; #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+  // nothing_heavy blocks weight >= 2 only
+  f = base; f.nothing_heavy = true;
+  #assert rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "" && rtr_station_facts_block(f, 2, RTR_NEED_NONE) == "too_heavy_for_station";
+  // macOS requirement for Mac-only tasks & GPU requirement
+  f = base; f.os_kind = "linux";
+  #assert rtr_station_facts_block(f, 1, RTR_NEED_APPLE) == "requires_macos" && rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+  f.os_kind = "windows";
+  #assert rtr_station_facts_block(f, 1, RTR_NEED_APPLE) == "requires_macos";
+  f = base; f.has_gpu = false;
+  #assert rtr_station_facts_block(f, 1, RTR_NEED_GPU) == "requires_gpu" && rtr_station_facts_block(f, 1, RTR_NEED_NONE) == "";
+}
+
+#forall "U2 station facts gate never admits keep_clear, exhausted accounts, low disk/RAM, or non-macOS for Mac tasks" v:0..<1024 {
+  f := RtrStationFacts.{
+    disk_free_mb = ifx rtr_fx_draw(v, 1, 3) == 0 then 10000 else 50000,
+    ram_free_mb = ifx rtr_fx_draw(v, 2, 3) == 0 then 1024 else ifx rtr_fx_draw(v, 2, 3) == 1 then 3000 else 8192,
+    cpu_load_pct = ifx rtr_fx_draw(v, 3, 3) == 0 then 98 else 30,
+    active_agents = rtr_fx_draw(v, 4, 4),
+    os_kind = ifx rtr_fx_draw(v, 5, 3) == 0 then "macos" else ifx rtr_fx_draw(v, 5, 3) == 1 then "linux" else "windows",
+    has_gpu = rtr_fx_draw(v, 6, 2) == 0,
+    keep_clear = rtr_fx_draw(v, 7, 3) == 0,
+    account_capacity_ok = rtr_fx_draw(v, 8, 3) != 0,
+    max_agents = ifx rtr_fx_draw(v, 9, 2) == 0 then 0 else 2,
+    nothing_heavy = rtr_fx_draw(v, 10, 2) == 0
+  };
+  weight := rtr_fx_draw(v, 11, 3);
+  needs := rtr_fx_draw(v, 12, 3);
+  block := rtr_station_facts_block(f, weight, needs);
+  if block.count == 0 {
+    #assert !f.keep_clear && f.account_capacity_ok && f.disk_free_mb >= RTR_DISK_FLOOR_MB && f.cpu_load_pct < RTR_MAX_CPU_LOAD_PCT;
+    #assert f.ram_free_mb >= (ifx weight >= RTR_HEAVY then RTR_HEAVY_RAM_FLOOR_MB else RTR_RAM_FLOOR_MB);
+    if f.max_agents > 0 { #assert f.active_agents < f.max_agents; }
+    if weight >= RTR_HEAVY { #assert !f.nothing_heavy; }
+    if needs == RTR_NEED_APPLE { #assert f.os_kind == "macos"; }
+    if needs == RTR_NEED_GPU { #assert f.has_gpu; }
+  }
 }

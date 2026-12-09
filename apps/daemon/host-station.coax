@@ -62,8 +62,36 @@ st_rpc_call :: (args:[]Args)->int #effects(all) {
   hs_outln(cast(string)out[0..<r.n]);return 0;
 }
 
-// coder host station [--in DIR]: this computer's report, read here, as DescribeStation answers it.
+// Serialize row 0 of a collected station request into U2 One Router DescribeStation facts JSON.
+st_station_facts :: (q: [] RtrRequest, out: [] u8) -> int #effects(all) {
+  return rtrs_facts_json(rtrs_facts_of(q, 0), out);
+}
+
+// Collect this computer's U2 DescribeStation facts JSON in dir.
+st_local_facts :: (dir: string, out: [] u8) -> int #effects(all) {
+  q: [1] RtrRequest; store: [RTRS_STORE] u8;
+  if !rtrs_collect_in(q[..], 0, store[..], dir) { return 0; }
+  return st_station_facts(q[..], out);
+}
+
+#test "DescribeStation facts JSON carries disk, RAM, CPU load, active agents, OS, GPU, keep_clear and account capacity" {
+  q: [1] RtrRequest; q[0].n = 1;
+  q[0].stations[0].os = "macos"; q[0].stations[0].cores = 10; q[0].stations[0].load_1m_milli = 2500;
+  q[0].stations[0].disk_free_mb = 95000; q[0].stations[0].memory_free_mb = 16384;
+  q[0].stations[0].work = 1; q[0].stations[0].keep_clear = true; q[0].stations[0].has_gpu = true;
+  q[0].stations[0].agents[0] = RtrAgent.{reported = true, installed = true, logged_in = true};
+  out: [512] u8;
+  n := st_station_facts(q[..], out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"disk_free_mb\":95000,\"ram_free_mb\":16384,\"cpu_load_pct\":25,\"active_agents\":1,\"os_kind\":\"macos\",\"has_gpu\":true,\"keep_clear\":true,\"account_capacity_ok\":true}";
+}
+
+// coder host station [--in DIR] [--facts]: this computer's report, read here, as DescribeStation answers it.
 st_local :: (args:[]Args)->int #effects(all) {
+  if args_has(args,"--facts") {
+    out:[1024]u8;n:=st_local_facts(args_value(args,"--in","."),out[..]);
+    if n<1 {tool_errln("coder host: this computer's name, memory or disk could not be read");return 1;}
+    hs_outln(cast(string)out[0..<n]);return 0;
+  }
   s:[32]u8;x:[32]u8;xh:[64]u8;
   if !hs_key(s[..],x[..],xh[..]) {tool_errln("coder host: could not read or make the host key");return 1;}
   wipe(s[..]);

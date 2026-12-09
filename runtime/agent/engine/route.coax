@@ -32,6 +32,7 @@
 
 #load "@coax/systemone/systemone.coax";
 #load "@coax/systemone/gemini.coax";
+#load "@coax/crypto/sha256.coax";
 #load "@coax/sys/fs.coax";
 #load "../session/stream.coax";
 #load "route-policy.coax";
@@ -80,6 +81,9 @@ AgRoute :: struct {
   model: [128]u8; nmodel:int;
   context: [256]u8; ncontext:int; // recent inert conversation text on automatic forks
   note: [256]u8; nnote:int;      // why a door after Gemini Decision 1 answered
+  latency_ms: int;               // decision latency in milliseconds for coder.route.v3
+  question_set_digest: [64] u8; nquestion_set_digest: int; // SHA-256 hex digest of typed questions
+  raw_probs: [512] u8; nraw_probs: int; // raw probabilities JSON object for offline ReAnchor calibration
 }
 
 // The question between agr_begin and agr_ask: its state, its door and the
@@ -94,6 +98,28 @@ AgrAsk :: struct {
 }
 
 agr_cat :: (out: [] u8, n: int, s: string) -> int { m := n; for c: s { if m < out.count { out[m] = c; m += 1; } } return m; }
+
+// SHA-256 lowercase hex digest of text into out (at least 64 bytes); returns 64 or 0.
+agr_sha256_hex :: (text: string, out: [] u8) -> int {
+  if out.count < 64 { return 0; }
+  state: [SHA_STATE_BYTES] u8;
+  if sha256_init(state[..]) != SHA_OK { return 0; }
+  chunk: [64] u8;
+  at := 0;
+  while at < text.count {
+    n := 0;
+    while n < 64 && at < text.count { chunk[n] = text[at]; n += 1; at += 1; }
+    if sha256_update_checked(state[..], chunk[0..<n], false) != SHA_OK { return 0; }
+  }
+  raw: [32] u8;
+  if sha256_final_checked(state[..], raw[..], false) != SHA_OK { return 0; }
+  hex := "0123456789abcdef";
+  for i: 0..<32 {
+    out[i * 2] = hex[(raw[i] >> 4) & 15];
+    out[i * 2 + 1] = hex[raw[i] & 15];
+  }
+  return 64;
+}
 
 #test "routing projections keep UTF8 intact and bound current and recent context" {
   #assert agr_clip("abc",2,false)=="ab" && agr_clip("abc",2,true)=="bc";
@@ -363,21 +389,28 @@ agr_ask :: (q: [] AgrAsk, r: [] AgRoute) {
   state := agr_question(q);
   buf: [16384] u8; b: [1] SoBody; out: [65536] u8; err: [4096] u8; scratch: [65536] u8;
   res: SoResult;
+  started_us := cxproc_wall_us();
   if q[0].gemini {
     agr_body(b[..], buf[..], state);
+    qjson := cl_raw(so_body(b[..]), "questions");
+    r[0].nquestion_set_digest = agr_sha256_hex(qjson, r[0].question_set_digest[..]);
     res = so_decide_gemini(q[0].client, b[..], out[..], err[..], scratch[..]);
     if res.problem.count > 0 && !so_gemini_final(res) && q[0].fallback != AGR_DOOR_NONE {
       // Gemini Decision 1 can't answer now: the fallback door does, and the route says why
       why := agr_client(q, r, q[0].fallback);
-      if why.count > 0 { agr_wipe(q); agr_fail(r, why); return; }
+      if why.count > 0 { agr_wipe(q); r[0].latency_ms = (cxproc_wall_us() - started_us) / 1000; agr_fail(r, why); return; }
       agr_note(r, res.problem, q[0].fallback);
     }
   }
   elephant := q[0].elephant;
   if !q[0].gemini {
     if elephant {agr_elephant_body(b[..],buf[..],state,r[0].eligible);} else {agr_body(b[..], buf[..], state);}
+    qjson := cl_raw(so_body(b[..]), "questions");
+    r[0].nquestion_set_digest = agr_sha256_hex(qjson, r[0].question_set_digest[..]);
     res = so_decide(q[0].client, b[..], out[..], err[..]);
   }
+  elapsed_ms := (cxproc_wall_us() - started_us) / 1000;
+  r[0].latency_ms = ifx elapsed_ms >= 0 then elapsed_ms else 0;
   agr_wipe(q);
   if res.problem.count > 0 { agr_fail(r, ifx res.stderr.count > 0 then res.stderr else res.problem); return; }
   mab: [4096] u8; mar: [1] ClArena; mar[0] = ClArena.{buf = mab[..]};
@@ -392,6 +425,20 @@ agr_ask :: (q: [] AgrAsk, r: [] AgRoute) {
   f := so_choice_of(ar[..], res.body, "effort");
   r[0].neffort = agr_cat(r[0].effort[..], 0, ifx f.ok then f.choice else "medium");
   if elephant {r[0].nmodel=agr_cat(r[0].model[..],0,cr_model(e.choice,r[0].difficulty));}
+  // Preserve raw probability distributions for coder.route.v3 offline ReAnchor calibration.
+  ep := cl_raw(res.body, "answers.engine.probabilities");
+  fp := cl_raw(res.body, "answers.effort.probabilities");
+  rp := json_raw(r[0].raw_probs[..], 0, "{");
+  added := false;
+  if ep.count >= 2 && ep[0] == '{' && json_valid(ep) {
+    rp = json_raw(r[0].raw_probs[..], rp, "\"engine\":"); rp = json_raw(r[0].raw_probs[..], rp, ep); added = true;
+  }
+  if fp.count >= 2 && fp[0] == '{' && json_valid(fp) {
+    if added { rp = json_raw(r[0].raw_probs[..], rp, ","); }
+    rp = json_raw(r[0].raw_probs[..], rp, "\"effort\":"); rp = json_raw(r[0].raw_probs[..], rp, fp); added = true;
+  }
+  rp = json_raw(r[0].raw_probs[..], rp, "}");
+  r[0].nraw_probs = ifx rp > 0 then rp else 0;
   chosen := ca_index(agr_engine(r));
   if chosen < 0 || (r[0].eligible & (1 << chosen)) == 0 { agr_fail(r, "System One selected an ineligible engine"); return; }
   r[0].ok = true;
@@ -421,6 +468,36 @@ agr_text :: (r: [] AgRoute, out: [] u8) -> string {
 // The route as a session line ({"kind":"route",...}); ran is the engine that ran, "" for none.
 agr_json :: (r: [] AgRoute, ran: string, out: [] u8) -> string {
   n := cst_route(out, r[0].ok, cast(string) r[0].source[0..<r[0].nsource], cast(string) r[0].model[0..<r[0].nmodel], agr_engine(r), r[0].probability, r[0].difficulty, cast(string) r[0].effort[0..<r[0].neffort], cast(string) r[0].why[0..<r[0].nwhy], r[0].eligible, r[0].blocked, r[0].allowed, ran);
+  return ifx n < 0 then "" else cast(string) out[0..<n];
+}
+
+// Structured coder.route.v3 decision log record for offline ReAnchor D2/D3 calibration (#14602).
+agr_route_v3_json :: (r: [] AgRoute, chosen_station: string, ran_engine: string, user_override: string, out: [] u8) -> string {
+  identity := ifx r[0].nsource > 0 then cast(string) r[0].source[0..<r[0].nsource]
+    else ifx r[0].nmodel > 0 then cast(string) r[0].model[0..<r[0].nmodel]
+    else "fallback";
+  digest := ifx r[0].nquestion_set_digest > 0 then cast(string) r[0].question_set_digest[0..<r[0].nquestion_set_digest] else "";
+  pb: [256] u8;
+  probs := cast(string) r[0].raw_probs[0..<r[0].nraw_probs];
+  if probs.count == 0 && r[0].ok && r[0].nengine > 0 {
+    pn := json_raw(pb[..], 0, "{\"engine\":{");
+    pn = json_write_string(pb[..], pn, agr_engine(r));
+    pn = json_raw(pb[..], pn, ":");
+    pn = cst_prob3(pb[..], pn, r[0].probability);
+    pn = json_raw(pb[..], pn, "}}");
+    probs = ifx pn > 0 then cast(string) pb[0..<pn] else "{}";
+  }
+  rec := CstRouteV3.{
+    model_identity = identity,
+    question_set_digest = digest,
+    raw_probs_json = probs,
+    chosen_station = ifx chosen_station.count > 0 then chosen_station else "local",
+    chosen_engine = ifx ran_engine.count > 0 then ran_engine else agr_engine(r),
+    chosen_effort = ifx r[0].neffort > 0 then cast(string) r[0].effort[0..<r[0].neffort] else "medium",
+    latency_ms = r[0].latency_ms,
+    user_override = user_override
+  };
+  n := cst_route_v3(out, rec);
   return ifx n < 0 then "" else cast(string) out[0..<n];
 }
 
@@ -485,4 +562,29 @@ agr_json :: (r: [] AgRoute, ran: string, out: [] u8) -> string {
 #test "env files: export prefixes and quotes" {
   #assert agr_env_value("A=1\nexport BASETEN_API_KEY=\"k1\"\n", "BASETEN_API_KEY") == "k1";
   #assert agr_env_value("BASETEN_API_KEYS=x", "BASETEN_API_KEY") == "";
+}
+
+#test "coder.route.v3 projection emits model_identity, question_set_digest, raw_probs, station, engine, effort, latency_ms and user_override" {
+  r: [1] AgRoute; out: [2048] u8;
+  r[0].ok = true;
+  r[0].nsource = agr_cat(r[0].source[..], 0, "gemini-decision-1");
+  r[0].nengine = agr_cat(r[0].engine[..], 0, "claude");
+  r[0].neffort = agr_cat(r[0].effort[..], 0, "high");
+  r[0].probability = 0.912;
+  r[0].latency_ms = 280;
+  r[0].nquestion_set_digest = agr_sha256_hex("{\"engine\":{}}", r[0].question_set_digest[..]);
+  #assert r[0].nquestion_set_digest == 64;
+  line := agr_route_v3_json(r[..], "mac", "claude", "", out[..]);
+  #assert line.count > 0 && json_valid(line);
+  #assert cl_raw(line, "schema") == "\"coder.route.v3\"";
+  #assert cl_raw(line, "model_identity") == "\"gemini-decision-1\"";
+  #assert cl_raw(line, "chosen_station") == "\"mac\"";
+  #assert cl_raw(line, "chosen_engine") == "\"claude\"";
+  #assert cl_raw(line, "chosen_effort") == "\"high\"";
+  #assert cl_raw(line, "latency_ms") == "280";
+  #assert cl_raw(line, "raw_probs.engine.claude") == "0.912";
+  #assert cl_raw(line, "user_override").count == 0;
+  r[0].nraw_probs = agr_cat(r[0].raw_probs[..], 0, "{\"engine\":{\"claude\":0.912,\"codex\":0.088}}");
+  line2 := agr_route_v3_json(r[..], "cloud", "codex", "codex", out[..]);
+  #assert json_valid(line2) && cl_raw(line2, "user_override") == "\"codex\"" && cl_raw(line2, "raw_probs.engine.codex") == "0.088";
 }

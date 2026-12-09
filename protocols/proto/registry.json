@@ -3072,13 +3072,17 @@
       "step": "new",
       "files": [
         "runtime/agent/mode-authority.coax",
+        "runtime/agent/engine/placement-policy.coax",
+        "runtime/convex-sync/session.coax",
         "apps/daemon/host.coax",
-        "apps/daemon/host-daemon.coax"
+        "apps/daemon/host-daemon.coax",
+        "packages/shared/src/openagents-mode.ts"
       ],
       "tests": [
-        "runtime/agent/mode-authority.coax"
+        "runtime/agent/mode-authority.coax",
+        "packages/shared/src/openagents-mode.test.ts"
       ],
-      "note": "Canonical Two-Track Local vs. Pro runtime mode, egress policy, account plan, and USD-micros balance snapshot (#14458 Wave T0)."
+      "note": "Canonical Local | Cloud runtime mode, egress policy, account plan, and USD-micros balance snapshot (#14458 Wave T0, #14601 U1)."
     },
     {
       "id": "openagents.mode.capability.v1",
@@ -3363,6 +3367,26 @@
         "packages/shared/src/rsi-service.test.ts"
       ],
       "note": "OpenAgents RSI-as-a-Service Confirm-split promotion receipt with paired McNemar, cluster bootstrap CI, and USD-micros ROI (#14587)."
+    },
+    {
+      "id": "coder.route.v3",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/route-v3.json",
+      "codec": "runtime/agent/session/stream.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/session/stream.coax",
+      "step": "new",
+      "files": [
+        "runtime/agent/session/stream.coax",
+        "runtime/agent/engine/route.coax",
+        "apps/web/src/server/OpenAgentsCloudRouter.ts"
+      ],
+      "tests": [
+        "runtime/agent/session/stream.coax",
+        "runtime/agent/engine/route.coax",
+        "apps/web/src/tests/OpenAgentsCloudRouter.test.ts"
+      ],
+      "note": "Structured One Router decision log with model_identity, question_set_digest, raw_probs, station/engine/effort, latency_ms, and optional user_override for offline ReAnchor calibration (#14602 U2)."
     }
   ]
 }

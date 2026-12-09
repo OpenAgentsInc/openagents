@@ -43,16 +43,32 @@ export const V1MessageItemSchema = Schema.Struct({
 })
 
 export const V1MessagesRequestSchema = Schema.Struct({
-  model: Schema.String,
+  model: Schema.optional(Schema.String),
   max_tokens: Schema.optional(Schema.Number),
   system: Schema.optional(Schema.Unknown),
   messages: Schema.Array(V1MessageItemSchema),
   tools: Schema.optional(Schema.Array(Schema.Unknown)),
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   temperature: Schema.optional(Schema.Number),
-  stream: Schema.optional(Schema.Boolean)
+  stream: Schema.optional(Schema.Boolean),
+  user_override: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String)
 })
 export type V1MessagesRequest = typeof V1MessagesRequestSchema.Type
+
+export const V1ChatCompletionsRequestSchema = Schema.Struct({
+  model: Schema.optional(Schema.String),
+  messages: Schema.Array(V1MessageItemSchema),
+  max_tokens: Schema.optional(Schema.Number),
+  max_completion_tokens: Schema.optional(Schema.Number),
+  temperature: Schema.optional(Schema.Number),
+  stream: Schema.optional(Schema.Boolean),
+  tools: Schema.optional(Schema.Array(Schema.Unknown)),
+  metadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  user_override: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String)
+})
+export type V1ChatCompletionsRequest = typeof V1ChatCompletionsRequestSchema.Type
 
 export const V1CountTokensRequestSchema = Schema.Struct({
   model: Schema.String,
@@ -64,14 +80,16 @@ export const V1CountTokensRequestSchema = Schema.Struct({
 export type V1CountTokensRequest = typeof V1CountTokensRequestSchema.Type
 
 export const V1ResponsesRequestSchema = Schema.Struct({
-  model: Schema.String,
+  model: Schema.optional(Schema.String),
   input: Schema.Unknown,
   instructions: Schema.optional(Schema.String),
   max_output_tokens: Schema.optional(Schema.Number),
   tools: Schema.optional(Schema.Array(Schema.Unknown)),
   metadata: Schema.optional(Schema.Record(Schema.String, Schema.String)),
   stream: Schema.optional(Schema.Boolean),
-  store: Schema.optional(Schema.Boolean)
+  store: Schema.optional(Schema.Boolean),
+  user_override: Schema.optional(Schema.String),
+  repo: Schema.optional(Schema.String)
 })
 export type V1ResponsesRequest = typeof V1ResponsesRequestSchema.Type
 

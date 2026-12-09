@@ -4,6 +4,7 @@ import { Data, Context, Effect, Layer } from "effect"
 import { memorySha256Hex } from "@openagentsinc/shared/memory-ledger.ts"
 import {
   estimatePayloadTokens,
+  type V1ChatCompletionsRequest,
   type V1CountTokensRequest,
   type V1CreateBatchRequest,
   type V1CreateFileRequest,
@@ -32,6 +33,14 @@ import {
   encryptProviderSecret
 } from "./ProviderVaultCrypto.ts"
 import { TeamProjectStore, type TeamProjectStoreApi } from "./TeamProjectStore.ts"
+import {
+  isOpenAgentsRoutedModel,
+  makeOpenAgentsCloudRouter,
+  OPENAGENTS_CLOUD_MODEL_ID,
+  OpenAgentsCloudRouter,
+  type CloudRouteDecision,
+  type OpenAgentsCloudRouterApi
+} from "./OpenAgentsCloudRouter.ts"
 import { hydrateWorkspaceFilesFromConvex } from "./proConvexReadThrough.ts"
 
 export class PlatformV1Error extends Data.TaggedError("PlatformV1Error")<{
@@ -150,6 +159,16 @@ interface StoredWebhookEndpointDoc {
 
 const DEFAULT_PLATFORM_MODELS = [
   {
+    id: OPENAGENTS_CLOUD_MODEL_ID,
+    type: "model",
+    display_name: "OpenAgents",
+    routed: true,
+    router_doors: ["gemini-decision-1", "elephant-1", "mammoth-1"],
+    created_at: "2026-12-08T00:00:00Z",
+    max_input_tokens: 1_048_576,
+    max_output_tokens: 65_536
+  },
+  {
     id: "gemini-4-neon",
     type: "model",
     display_name: "Gemini 4 Neon",
@@ -205,14 +224,39 @@ export interface PlatformV1CoreServiceApi {
   readonly listModels: () => Effect.Effect<ReadonlyArray<Record<string, unknown>>>
   readonly getModel: (modelId: string) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
   readonly countTokens: (req: V1CountTokensRequest) => Effect.Effect<{ readonly input_tokens: number }>
+  readonly createChatCompletion: (
+    accountId: string,
+    req: V1ChatCompletionsRequest
+  ) => Effect.Effect<
+    {
+      readonly completion: Record<string, unknown>
+      readonly sseFrames?: ReadonlyArray<string>
+      readonly routeReceipt?: string | undefined
+    },
+    PlatformV1Error
+  >
   readonly createMessage: (
     accountId: string,
     req: V1MessagesRequest
-  ) => Effect.Effect<{ readonly message: Record<string, unknown>; readonly sseFrames?: ReadonlyArray<string> }>
+  ) => Effect.Effect<
+    {
+      readonly message: Record<string, unknown>
+      readonly sseFrames?: ReadonlyArray<string>
+      readonly routeReceipt?: string | undefined
+    },
+    PlatformV1Error
+  >
   readonly createResponse: (
     accountId: string,
     req: V1ResponsesRequest
-  ) => Effect.Effect<{ readonly response: Record<string, unknown>; readonly sseFrames?: ReadonlyArray<string> }>
+  ) => Effect.Effect<
+    {
+      readonly response: Record<string, unknown>
+      readonly sseFrames?: ReadonlyArray<string>
+      readonly routeReceipt?: string | undefined
+    },
+    PlatformV1Error
+  >
   readonly createBatch: (
     accountId: string,
     wireFormat: "messages" | "responses",
@@ -372,12 +416,62 @@ const makePlatformV1CoreServiceImpl = (deps: {
   readonly creditLedger: CreditLedgerServiceApi
   readonly convexClient?: ConvexAdminClientApi | null | undefined
   readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
+  readonly cloudRouter?: OpenAgentsCloudRouterApi | null | undefined
 }): PlatformV1CoreServiceApi => {
   const { teamProjectStore, creditLedger, convexClient } = deps
   const encryptionService = deps.encryptionService ?? makeEncryptionKeyService()
+  const cloudRouter = deps.cloudRouter ?? makeOpenAgentsCloudRouter()
   const keyRing = buildProviderVaultKeyRingFromEnv()
   const mapCryptoToV1Error = (err: VaultCryptoError): PlatformV1Error =>
     new PlatformV1Error(err.message, err.status, err.reason)
+
+  const formatRouteMetadata = (decision: CloudRouteDecision): Record<string, unknown> => ({
+    schema: decision.routeRecord.schema,
+    receipt: decision.receipt.line,
+    target: decision.receipt.target,
+    model_identity: decision.routeRecord.model_identity,
+    question_set_digest: decision.routeRecord.question_set_digest,
+    chosen_station: decision.chosenStation,
+    chosen_engine: decision.chosenEngine,
+    chosen_effort: decision.chosenEffort,
+    resolved_model: decision.resolvedModel,
+    dispatch_substrate: decision.dispatchSubstrate,
+    split_inference: decision.receipt.splitInference,
+    latency_ms: decision.routeRecord.latency_ms,
+    ...(decision.routeRecord.user_override !== undefined
+      ? { user_override: decision.routeRecord.user_override }
+      : {}),
+    ...(decision.receipt.fallbackReason !== undefined
+      ? { fallback_reason: decision.receipt.fallbackReason }
+      : {})
+  })
+
+  const maybeRouteTurn = (
+    accountId: string,
+    opts: {
+      readonly model?: string | undefined
+      readonly prompt: string
+      readonly repo?: string | undefined
+      readonly userOverride?: string | undefined
+      readonly metadata?: Readonly<Record<string, string>> | undefined
+    }
+  ): Effect.Effect<CloudRouteDecision | null, PlatformV1Error> => {
+    if (!isOpenAgentsRoutedModel(opts.model)) {
+      return Effect.succeed(null)
+    }
+    const userOverride = opts.userOverride ?? opts.metadata?.["user_override"]
+    const repo = opts.repo ?? opts.metadata?.["repo"]
+    return cloudRouter
+      .routeTurn(accountId, {
+        prompt: opts.prompt,
+        requestedModel: opts.model ?? OPENAGENTS_CLOUD_MODEL_ID,
+        ...(repo ? { repo } : {}),
+        ...(userOverride ? { userOverride } : {})
+      })
+      .pipe(
+        Effect.mapError((err) => new PlatformV1Error(err.message, err.status, err.code))
+      )
+  }
 
   const files = new Map<string, StoredFileDoc>()
   const skills = new Map<string, StoredSkillDoc>()
@@ -523,28 +617,101 @@ const makePlatformV1CoreServiceImpl = (deps: {
         })
       }),
 
-    createMessage: (_accountId, req) =>
-      Effect.sync(() => {
-        const msgId = makePrefixedId("msg")
+    createChatCompletion: (accountId, req) =>
+      Effect.gen(function*() {
+        const completionId = makePrefixedId("chatcmpl")
+        const requestedModel = (req.model ?? OPENAGENTS_CLOUD_MODEL_ID).trim() || OPENAGENTS_CLOUD_MODEL_ID
         const promptText = extractLastPromptText(req.messages)
-        const replyText = `Processed (${req.model}): ${promptText.slice(0, 400)}`
+        const routed = yield* maybeRouteTurn(accountId, {
+          model: requestedModel,
+          prompt: promptText,
+          repo: req.repo,
+          userOverride: req.user_override,
+          metadata: req.metadata
+        })
+        const effectiveModel = routed ? requestedModel : requestedModel
+        const replyText = routed
+          ? `[${routed.receipt.line}] Processed (${routed.resolvedModel}): ${promptText.slice(0, 400)}`
+          : `Processed (${effectiveModel}): ${promptText.slice(0, 400)}`
+        const inTokens = estimatePayloadTokens({ messages: req.messages, tools: req.tools })
+        const outTokens = estimatePayloadTokens(replyText)
+        const created = Math.floor(Date.now() / 1000)
+        const routeMeta = routed ? formatRouteMetadata(routed) : undefined
+        const completion: Record<string, unknown> = {
+          id: completionId,
+          object: "chat.completion",
+          created,
+          model: effectiveModel,
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: "assistant",
+                content: replyText
+              },
+              finish_reason: "stop"
+            }
+          ],
+          usage: {
+            prompt_tokens: inTokens,
+            completion_tokens: outTokens,
+            total_tokens: inTokens + outTokens
+          },
+          ...(routeMeta ? { openagents_route: routeMeta } : {})
+        }
+        if (!req.stream) {
+          return { completion, routeReceipt: routed?.receipt.line }
+        }
+        const chunkBase = {
+          id: completionId,
+          object: "chat.completion.chunk",
+          created,
+          model: effectiveModel,
+          ...(routeMeta ? { openagents_route: routeMeta } : {})
+        }
+        const sseFrames = [
+          `data: ${JSON.stringify({ ...chunkBase, choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] })}\n\n`,
+          `data: ${JSON.stringify({ ...chunkBase, choices: [{ index: 0, delta: { content: replyText }, finish_reason: null }] })}\n\n`,
+          `data: ${JSON.stringify({ ...chunkBase, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: inTokens, completion_tokens: outTokens, total_tokens: inTokens + outTokens } })}\n\n`,
+          `data: [DONE]\n\n`
+        ]
+        return { completion, sseFrames, routeReceipt: routed?.receipt.line }
+      }),
+
+    createMessage: (accountId, req) =>
+      Effect.gen(function*() {
+        const msgId = makePrefixedId("msg")
+        const requestedModel = (req.model ?? OPENAGENTS_CLOUD_MODEL_ID).trim() || OPENAGENTS_CLOUD_MODEL_ID
+        const promptText = extractLastPromptText(req.messages)
+        const routed = yield* maybeRouteTurn(accountId, {
+          model: requestedModel,
+          prompt: promptText,
+          repo: req.repo,
+          userOverride: req.user_override,
+          metadata: req.metadata
+        })
+        const replyText = routed
+          ? `[${routed.receipt.line}] Processed (${routed.resolvedModel}): ${promptText.slice(0, 400)}`
+          : `Processed (${requestedModel}): ${promptText.slice(0, 400)}`
         const inTokens = estimatePayloadTokens({ system: req.system, messages: req.messages })
         const outTokens = estimatePayloadTokens(replyText)
-        const message = {
+        const routeMeta = routed ? formatRouteMetadata(routed) : undefined
+        const message: Record<string, unknown> = {
           id: msgId,
           type: "message",
           role: "assistant",
-          model: req.model,
+          model: requestedModel,
           content: [{ type: "text", text: replyText }],
           stop_reason: "end_turn",
           stop_sequence: null,
           usage: {
             input_tokens: inTokens,
             output_tokens: outTokens
-          }
+          },
+          ...(routeMeta ? { openagents_route: routeMeta } : {})
         }
         if (!req.stream) {
-          return { message }
+          return { message, routeReceipt: routed?.receipt.line }
         }
         const sseFrames = [
           `event: message_start\ndata: ${JSON.stringify({ type: "message_start", message: { ...message, content: [] } })}\n\n`,
@@ -554,22 +721,33 @@ const makePlatformV1CoreServiceImpl = (deps: {
           `event: message_delta\ndata: ${JSON.stringify({ type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: outTokens } })}\n\n`,
           `event: message_stop\ndata: ${JSON.stringify({ type: "message_stop" })}\n\n`
         ]
-        return { message, sseFrames }
+        return { message, sseFrames, routeReceipt: routed?.receipt.line }
       }),
 
-    createResponse: (_accountId, req) =>
-      Effect.sync(() => {
+    createResponse: (accountId, req) =>
+      Effect.gen(function*() {
         const respId = makePrefixedId("resp")
+        const requestedModel = (req.model ?? OPENAGENTS_CLOUD_MODEL_ID).trim() || OPENAGENTS_CLOUD_MODEL_ID
         const promptText = extractLastPromptText(req.input)
-        const replyText = `Processed (${req.model}): ${promptText.slice(0, 400)}`
+        const routed = yield* maybeRouteTurn(accountId, {
+          model: requestedModel,
+          prompt: promptText,
+          repo: req.repo,
+          userOverride: req.user_override,
+          metadata: req.metadata
+        })
+        const replyText = routed
+          ? `[${routed.receipt.line}] Processed (${routed.resolvedModel}): ${promptText.slice(0, 400)}`
+          : `Processed (${requestedModel}): ${promptText.slice(0, 400)}`
         const inTokens = estimatePayloadTokens({ instructions: req.instructions, input: req.input })
         const outTokens = estimatePayloadTokens(replyText)
-        const response = {
+        const routeMeta = routed ? formatRouteMetadata(routed) : undefined
+        const response: Record<string, unknown> = {
           id: respId,
           object: "response",
           created_at: Math.floor(Date.now() / 1000),
           status: "completed",
-          model: req.model,
+          model: requestedModel,
           output: [
             {
               id: makePrefixedId("msg"),
@@ -583,17 +761,18 @@ const makePlatformV1CoreServiceImpl = (deps: {
             input_tokens: inTokens,
             output_tokens: outTokens,
             total_tokens: inTokens + outTokens
-          }
+          },
+          ...(routeMeta ? { openagents_route: routeMeta } : {})
         }
         if (!req.stream) {
-          return { response }
+          return { response, routeReceipt: routed?.receipt.line }
         }
         const sseFrames = [
           `event: response.created\ndata: ${JSON.stringify({ type: "response.created", response: { ...response, status: "in_progress", output: [] } })}\n\n`,
           `event: response.output_text.delta\ndata: ${JSON.stringify({ type: "response.output_text.delta", delta: replyText })}\n\n`,
           `event: response.completed\ndata: ${JSON.stringify({ type: "response.completed", response })}\n\n`
         ]
-        return { response, sseFrames }
+        return { response, sseFrames, routeReceipt: routed?.receipt.line }
       }),
 
     createBatch: (accountId, wireFormat, req, idempotencyKey) =>
@@ -1417,6 +1596,7 @@ export class PlatformV1CoreService extends Context.Service<
   static readonly layerMemory = (opts?: {
     readonly convexClient?: ConvexAdminClientApi | null | undefined
     readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
+    readonly cloudRouter?: OpenAgentsCloudRouterApi | null | undefined
   }): Layer.Layer<
     PlatformV1CoreService,
     never,
@@ -1428,14 +1608,18 @@ export class PlatformV1CoreService extends Context.Service<
         const teamProjectStore = yield* TeamProjectStore
         const creditLedger = yield* CreditLedgerService
         const ctxEncryption = yield* Effect.serviceOption(EncryptionKeyService)
+        const ctxCloudRouter = yield* Effect.serviceOption(OpenAgentsCloudRouter)
         const encryptionService =
           opts?.encryptionService ?? (ctxEncryption._tag === "Some" ? ctxEncryption.value : null)
+        const cloudRouter =
+          opts?.cloudRouter ?? (ctxCloudRouter._tag === "Some" ? ctxCloudRouter.value : null)
         return PlatformV1CoreService.of(
           makePlatformV1CoreServiceImpl({
             teamProjectStore,
             creditLedger,
             convexClient: opts?.convexClient ?? null,
-            encryptionService
+            encryptionService,
+            cloudRouter
           })
         )
       })
@@ -1454,12 +1638,14 @@ export class PlatformV1CoreService extends Context.Service<
           const teamProjectStore = yield* TeamProjectStore
           const creditLedger = yield* CreditLedgerService
           const ctxEncryption = yield* Effect.serviceOption(EncryptionKeyService)
+          const ctxCloudRouter = yield* Effect.serviceOption(OpenAgentsCloudRouter)
           return PlatformV1CoreService.of(
             makePlatformV1CoreServiceImpl({
               teamProjectStore,
               creditLedger,
               convexClient,
-              encryptionService: ctxEncryption._tag === "Some" ? ctxEncryption.value : null
+              encryptionService: ctxEncryption._tag === "Some" ? ctxEncryption.value : null,
+              cloudRouter: ctxCloudRouter._tag === "Some" ? ctxCloudRouter.value : null
             })
           )
         })

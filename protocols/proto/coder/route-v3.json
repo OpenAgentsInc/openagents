@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "coder.route.v3",
+  "title": "CoderRouteV3",
+  "type": "object",
+  "required": [
+    "schema",
+    "model_identity",
+    "question_set_digest",
+    "raw_probs",
+    "chosen_station",
+    "chosen_engine",
+    "chosen_effort",
+    "latency_ms"
+  ],
+  "properties": {
+    "schema": {
+      "const": "coder.route.v3"
+    },
+    "model_identity": {
+      "type": "string"
+    },
+    "question_set_digest": {
+      "type": "string"
+    },
+    "raw_probs": {
+      "type": "object"
+    },
+    "chosen_station": {
+      "type": "string"
+    },
+    "chosen_engine": {
+      "type": "string"
+    },
+    "chosen_effort": {
+      "type": "string"
+    },
+    "latency_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "user_override": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  }
+}

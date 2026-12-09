@@ -88,6 +88,7 @@ import { HybridOffloadRouter } from "./HybridOffloadRouter.ts"
 import { AttentionRoutingService } from "./AttentionRoutingService.ts"
 import { ImplicitFeedbackHarvesterService } from "./ImplicitFeedbackHarvester.ts"
 import { InteractionService } from "./InteractionService.ts"
+import { OpenAgentsCloudRouter } from "./OpenAgentsCloudRouter.ts"
 import { PlatformV1CoreService } from "./PlatformV1CoreService.ts"
 import { PlatformV1ManagedService } from "./PlatformV1ManagedService.ts"
 import { ProContextService } from "./ProContextService.ts"
@@ -359,8 +360,11 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const ProWorkAndSurfaceServiceLive = ProWorkAndSurfaceService.layerFromEnv.pipe(
     Layer.provideMerge(InteractionServiceLive)
   )
-  const PlatformV1CoreServiceLive = PlatformV1CoreService.layerFromEnv.pipe(
+  const OpenAgentsCloudRouterLive = OpenAgentsCloudRouter.layerFromEnv.pipe(
     Layer.provideMerge(CoreControlPlane)
+  )
+  const PlatformV1CoreServiceLive = PlatformV1CoreService.layerFromEnv.pipe(
+    Layer.provideMerge(OpenAgentsCloudRouterLive)
   )
   const PlatformV1ManagedServiceLive = PlatformV1ManagedService.layerFromEnv.pipe(
     Layer.provideMerge(InteractionServiceLive)
@@ -504,6 +508,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ProContextServiceLive,
     ProGovernanceServiceLive,
     ProWorkAndSurfaceServiceLive,
+    OpenAgentsCloudRouterLive,
     PlatformV1CoreServiceLive,
     PlatformV1ManagedServiceLive,
     ActionInvokeServiceLive,

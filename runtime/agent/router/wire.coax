@@ -75,6 +75,28 @@ RtrStation :: struct {
   keep_clear: bool;
   nothing_heavy: bool;
   max_agents: int;                // 0: no limit
+  memory_floor_mb: int;           // 0: no explicit floor; >0: minimum free RAM in MB
+  cpu_load_pct: int;              // 1m load% relative to CPU cores (0 when unset)
+  max_cpu_load_pct: int;          // 0: no limit; >0: reject new work at or above this load%
+  has_gpu: bool;                  // true when local GPU compute is present
+  account_capacity_exhausted: bool; // true when enrolled host accounts have no capacity left
+}
+
+// Canonical U2 DescribeStation facts evaluated by One Router (#14602).
+RtrStationFacts :: struct {
+  disk_free_mb: int;
+  ram_free_mb: int;
+  cpu_load_pct: int;
+  active_agents: int;
+  os_kind: string;                // "macos", "linux", "windows"
+  has_gpu: bool;
+  keep_clear: bool;
+  account_capacity_ok: bool;
+  disk_floor_mb: int;             // 0: use policy default
+  ram_floor_mb: int;              // 0: use policy default
+  max_cpu_load_pct: int;          // 0: use policy default
+  max_agents: int;                // 0: unlimited
+  nothing_heavy: bool;
 }
 
 RtrRequest :: struct {
@@ -220,6 +242,10 @@ rtr_station_read :: (v: RTP_Station, q: [] RtrRequest, i: int) -> bool {
   q[0].stations[i].disk_free_mb = cast(int) df.value; q[0].stations[i].disk_floor_mb = cast(int) dfl.value;
   q[0].stations[i].load_1m_milli = cast(int) l1.value; q[0].stations[i].load_15m_milli = cast(int) l15.value;
   q[0].stations[i].apple_builds = apple.value; q[0].stations[i].in_use = in_use.value;
+  q[0].stations[i].has_gpu = gpu.value.count > 0;
+  if q[0].stations[i].cores > 0 && q[0].stations[i].load_1m_milli > 0 {
+    q[0].stations[i].cpu_load_pct = (q[0].stations[i].load_1m_milli / 10) / q[0].stations[i].cores;
+  }
   rules := RTP_Station_get_rules(v);
   if rules.present {
     kc := RTP_StationRules_get_keep_clear(rules.value); nh := RTP_StationRules_get_nothing_heavy(rules.value);

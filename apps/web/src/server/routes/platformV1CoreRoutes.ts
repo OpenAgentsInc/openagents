@@ -3,6 +3,7 @@ import { Effect, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   validatePlatformVersionHeader,
+  V1ChatCompletionsRequestSchema,
   V1CountTokensRequestSchema,
   V1CreateBatchRequestSchema,
   V1CreateFileRequestSchema,
@@ -40,6 +41,7 @@ const WebhookPatchSchema = Schema.Struct({
   event_types: Schema.optional(Schema.Array(Schema.String))
 })
 
+const R_CHAT_COMPLETIONS: DeclaredRouteSpec = { method: "POST", path: "/v1/chat/completions", authScope: "authenticated", summary: "Create an OpenAI-compatible /v1/chat/completions turn (supports model: openagents Cloud Router)" }
 const R_MESSAGES: DeclaredRouteSpec = { method: "POST", path: "/v1/messages", authScope: "authenticated", summary: "Create a /v1/messages turn (JSON or SSE stream)" }
 const R_MESSAGES_COUNT: DeclaredRouteSpec = { method: "POST", path: "/v1/messages/count_tokens", authScope: "authenticated", summary: "Count input tokens for a /v1/messages payload" }
 const R_RESPONSES: DeclaredRouteSpec = { method: "POST", path: "/v1/responses", authScope: "authenticated", summary: "Create a /v1/responses turn (JSON or SSE stream)" }
@@ -97,6 +99,7 @@ const R_WS_LIMITS: DeclaredRouteSpec = { method: "GET", path: "/v1/workspaces/:w
 const R_WS_AUDIT: DeclaredRouteSpec = { method: "GET", path: "/v1/workspaces/:ws/audit", authScope: "authenticated", summary: "List workspace audit events" }
 
 export const PLATFORM_V1_CORE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
+  R_CHAT_COMPLETIONS,
   R_MESSAGES,
   R_MESSAGES_COUNT,
   R_RESPONSES,
@@ -192,19 +195,47 @@ export const PlatformV1CoreRoutes = HttpRouter.addAll(
       })
 
     return [
+      declareRoute(R_CHAT_COMPLETIONS, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(V1ChatCompletionsRequestSchema, req)
+          const out = yield* core.createChatCompletion(principal.accountId, body)
+          const routeHeaders = out.routeReceipt
+            ? { "x-openagents-route": out.routeReceipt }
+            : {}
+          if (out.sseFrames) {
+            return HttpServerResponse.text(out.sseFrames.join(""), {
+              status: 200,
+              contentType: "text/event-stream; charset=utf-8",
+              headers: { "cache-control": "no-cache, no-transform", ...routeHeaders }
+            })
+          }
+          return yield* jsonResponse(out.completion, 200, {
+            "cache-control": "no-store",
+            ...routeHeaders
+          })
+        }).pipe(Effect.catch(mapPlatformV1Error))
+      ),
+
       declareRoute(R_MESSAGES, (req) =>
         Effect.gen(function*() {
           const principal = yield* authenticate(req)
           const body = yield* decodeJsonBody(V1MessagesRequestSchema, req)
           const out = yield* core.createMessage(principal.accountId, body)
+          const routeHeaders = out.routeReceipt
+            ? { "x-openagents-route": out.routeReceipt }
+            : {}
           if (out.sseFrames) {
             return HttpServerResponse.text(out.sseFrames.join(""), {
               status: 200,
               contentType: "text/event-stream; charset=utf-8",
-              headers: { "cache-control": "no-cache, no-transform" }
+              headers: { "cache-control": "no-cache, no-transform", ...routeHeaders }
             })
           }
-          return yield* jsonResponse(out.message, 200, { "cache-control": "no-store" })
+          return yield* jsonResponse(out.message, 200, {
+            "cache-control": "no-store",
+            ...routeHeaders
+          })
         }).pipe(Effect.catch(mapPlatformV1Error))
       ),
 
@@ -222,14 +253,20 @@ export const PlatformV1CoreRoutes = HttpRouter.addAll(
           const principal = yield* authenticate(req)
           const body = yield* decodeJsonBody(V1ResponsesRequestSchema, req)
           const out = yield* core.createResponse(principal.accountId, body)
+          const routeHeaders = out.routeReceipt
+            ? { "x-openagents-route": out.routeReceipt }
+            : {}
           if (out.sseFrames) {
             return HttpServerResponse.text(out.sseFrames.join(""), {
               status: 200,
               contentType: "text/event-stream; charset=utf-8",
-              headers: { "cache-control": "no-cache, no-transform" }
+              headers: { "cache-control": "no-cache, no-transform", ...routeHeaders }
             })
           }
-          return yield* jsonResponse(out.response, 200, { "cache-control": "no-store" })
+          return yield* jsonResponse(out.response, 200, {
+            "cache-control": "no-store",
+            ...routeHeaders
+          })
         }).pipe(Effect.catch(mapPlatformV1Error))
       ),
 

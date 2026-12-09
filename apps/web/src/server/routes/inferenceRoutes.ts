@@ -51,6 +51,8 @@ import {
 export { INFERENCE_ROUTE_SPECS }
 
 export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
+  openagents: "google/gemini-4-neon",
+  "openagents/cloud": "google/gemini-4-neon",
   "agent-q/agent-q": "google/gemini-4-neon",
   "agent-q": "google/gemini-4-neon",
   "google/gemini-4-neon": "google/gemini-4-neon",

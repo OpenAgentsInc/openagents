@@ -39,7 +39,71 @@
 #load "@coax/sys/tool.coax";
 
 RTRS_DISK_FLOOR_MB :: 20480;     // a computer takes no new work under 20 GB free, unless the person says otherwise
+RTRS_RAM_FLOOR_MB :: 2048;       // safe free RAM floor (2 GB) for enrolled host admission
 RTRS_STORE :: 1024;              // the bytes a report's strings need
+
+// CPU load percentage from 1-minute load average (milli-units) and core count; -1 when unknown.
+rtrs_cpu_load_pct :: (load_1m_milli: int, cores: int) -> int {
+  if cores <= 0 || load_1m_milli < 0 { return -1; }
+  return (load_1m_milli / 10) / cores;
+}
+
+// Canonical os_kind for One Router station facts ("macos", "linux", "windows", or "").
+rtrs_os_kind :: (os: string) -> string {
+  if os == "macos" || os == "darwin" { return "macos"; }
+  if os == "linux" { return "linux"; }
+  if os == "windows" || os == "win32" { return "windows"; }
+  return "";
+}
+
+// Whether at least one installed agent on row has account capacity (logged in, not exhausted, not cooling down).
+// A host with no installed coding-agent CLIs reported defaults to true unless explicitly marked exhausted.
+rtrs_account_capacity_ok :: (q: [] RtrRequest, row: int) -> bool {
+  if q[0].stations[row].account_capacity_exhausted { return false; }
+  any_installed := false;
+  for k: 0..<RTR_ENGINES {
+    a := q[0].stations[row].agents[k];
+    if a.reported && a.installed {
+      any_installed = true;
+      if a.logged_in && !a.quota_used_up && !a.cooldown { return true; }
+    }
+  }
+  return !any_installed;
+}
+
+// Project a collected RtrStation row into canonical U2 DescribeStation facts.
+rtrs_facts_of :: (q: [] RtrRequest, row: int) -> RtrStationFacts {
+  s := q[0].stations[row];
+  pct := ifx s.cpu_load_pct > 0 then s.cpu_load_pct else rtrs_cpu_load_pct(s.load_1m_milli, s.cores);
+  return RtrStationFacts.{
+    disk_free_mb = s.disk_free_mb,
+    ram_free_mb = s.memory_free_mb,
+    cpu_load_pct = ifx pct >= 0 then pct else 0,
+    active_agents = s.work,
+    os_kind = rtrs_os_kind(s.os),
+    has_gpu = s.has_gpu || s.gpu.count > 0,
+    keep_clear = s.keep_clear,
+    account_capacity_ok = rtrs_account_capacity_ok(q, row),
+    disk_floor_mb = s.disk_floor_mb,
+    ram_floor_mb = s.memory_floor_mb,
+    max_cpu_load_pct = s.max_cpu_load_pct,
+    max_agents = s.max_agents,
+    nothing_heavy = s.nothing_heavy
+  };
+}
+
+// Serialize canonical U2 DescribeStation facts as compact JSON for One Router.
+rtrs_facts_json :: (f: RtrStationFacts, out: [] u8) -> int {
+  n := json_raw(out, 0, "{\"disk_free_mb\":"); n = json_write_int(out, n, f.disk_free_mb);
+  n = json_raw(out, n, ",\"ram_free_mb\":"); n = json_write_int(out, n, f.ram_free_mb);
+  n = json_raw(out, n, ",\"cpu_load_pct\":"); n = json_write_int(out, n, f.cpu_load_pct);
+  n = json_raw(out, n, ",\"active_agents\":"); n = json_write_int(out, n, f.active_agents);
+  n = json_raw(out, n, ",\"os_kind\":"); n = json_write_string(out, n, f.os_kind);
+  n = json_raw(out, n, ",\"has_gpu\":"); n = json_raw(out, n, ifx f.has_gpu then "true" else "false");
+  n = json_raw(out, n, ",\"keep_clear\":"); n = json_raw(out, n, ifx f.keep_clear then "true" else "false");
+  n = json_raw(out, n, ",\"account_capacity_ok\":"); n = json_raw(out, n, ifx f.account_capacity_ok then "true}" else "false}");
+  return n;
+}
 
 // A host name as a station_id (wire.coax's rule for any computer's name).
 rtrs_id :: (host: string, out: [] u8) -> string { return rtr_id_from_name(host, out); }
@@ -205,6 +269,7 @@ rtrs_collect_in :: (q: [] RtrRequest, row: int, store: [] u8, dir: string) -> bo
   q[0].stations[row].os = ifx mac then "macos" else "linux";
   q[0].stations[row].reported_at_ms = cxproc_wall_us() / 1000;
   q[0].stations[row].disk_floor_mb = RTRS_DISK_FLOOR_MB;
+  q[0].stations[row].memory_floor_mb = RTRS_RAM_FLOOR_MB;
   // the name
   host := rtrs_run(c_host[..], out[..]);
   if host.count == 0 { return false; }
@@ -241,9 +306,13 @@ rtrs_collect_in :: (q: [] RtrRequest, row: int, store: [] u8, dir: string) -> bo
   if q[0].stations[row].cores < 0 { q[0].stations[row].cores = 0; }
   if q[0].stations[row].load_1m_milli < 0 { q[0].stations[row].load_1m_milli = 0; }
   if q[0].stations[row].load_15m_milli < 0 { q[0].stations[row].load_15m_milli = 0; }
+  pct := rtrs_cpu_load_pct(q[0].stations[row].load_1m_milli, q[0].stations[row].cores);
+  q[0].stations[row].cpu_load_pct = ifx pct >= 0 then pct else 0;
+  q[0].stations[row].has_gpu = q[0].stations[row].gpu.count > 0;
   // the agents, and whether each is logged in
   if agr_on_path("claude") { q[0].stations[row].agents[0] = RtrAgent.{reported = true, installed = true, logged_in = rtrs_claude_logged_in()}; }
   if agr_on_path("codex") { q[0].stations[row].agents[1] = RtrAgent.{reported = true, installed = true, logged_in = fs_exists(rtrs_home("/.codex/auth.json", pb[..]))}; }
+  q[0].stations[row].account_capacity_exhausted = !rtrs_account_capacity_ok(q, row);
   // what runs now
   r: [1] LaInventory;
   la_collect(r[..]);
@@ -304,4 +373,34 @@ rtrs_collect_in :: (q: [] RtrRequest, row: int, store: [] u8, dir: string) -> bo
   rtrs_work(r[..], q[..], 0);
   #assert q[0].stations[0].work == 2 && q[0].stations[0].work_engine[0] == "claude" && q[0].stations[0].work_engine[1] == "codex" && q[0].stations[0].work_state[0] == "working";
   empty: [1] LaInventory; rtrs_work(empty[..], q[..], 0); #assert q[0].stations[0].work == 0;
+}
+
+#test "U2 DescribeStation facts: cpu_load_pct, os_kind, account_capacity_ok, and JSON projection" {
+  #assert rtrs_cpu_load_pct(6000, 12) == 50 && rtrs_cpu_load_pct(12000, 12) == 100 && rtrs_cpu_load_pct(0, 8) == 0;
+  #assert rtrs_cpu_load_pct(1000, 0) == -1 && rtrs_cpu_load_pct(-1, 8) == -1;
+  #assert rtrs_os_kind("macos") == "macos" && rtrs_os_kind("darwin") == "macos" && rtrs_os_kind("linux") == "linux" && rtrs_os_kind("windows") == "windows" && rtrs_os_kind("win32") == "windows" && rtrs_os_kind("bsd") == "";
+  q: [1] RtrRequest;
+  q[0].n = 1;
+  q[0].stations[0].os = "darwin";
+  q[0].stations[0].cores = 16;
+  q[0].stations[0].load_1m_milli = 4800;
+  q[0].stations[0].disk_free_mb = 120000;
+  q[0].stations[0].memory_free_mb = 32768;
+  q[0].stations[0].work = 2;
+  q[0].stations[0].gpu = "Apple M4 Max";
+  q[0].stations[0].agents[0] = RtrAgent.{reported = true, installed = true, logged_in = true};
+  f := rtrs_facts_of(q[..], 0);
+  #assert f.disk_free_mb == 120000 && f.ram_free_mb == 32768 && f.cpu_load_pct == 30 && f.active_agents == 2;
+  #assert f.os_kind == "macos" && f.has_gpu && !f.keep_clear && f.account_capacity_ok;
+  out: [512] u8;
+  n := rtrs_facts_json(f, out[..]);
+  #assert n > 0 && cast(string) out[0..<n] == "{\"disk_free_mb\":120000,\"ram_free_mb\":32768,\"cpu_load_pct\":30,\"active_agents\":2,\"os_kind\":\"macos\",\"has_gpu\":true,\"keep_clear\":false,\"account_capacity_ok\":true}";
+  // Quota exhaustion flips account_capacity_ok to false
+  q[0].stations[0].agents[0].quota_used_up = true;
+  f2 := rtrs_facts_of(q[..], 0);
+  #assert !f2.account_capacity_ok;
+  // Explicit account_capacity_exhausted overrides even with healthy agents
+  q[0].stations[0].agents[0].quota_used_up = false;
+  q[0].stations[0].account_capacity_exhausted = true;
+  #assert !rtrs_account_capacity_ok(q[..], 0);
 }

@@ -12,6 +12,7 @@ CST_OBSERVABILITY_V1 :: "coder.observability.v1";
 CST_OBSERVABILITY_V2 :: "coder.observability.v2";
 CST_REPLY_STREAM_V1 :: "coder.reply-stream.v1";
 CST_ROUTE_V2 :: "coder.route.v2";
+CST_ROUTE_V3 :: "coder.route.v3";
 
 CST_ATTEMPT_COUNTS :: [7] string.["input_tokens", "output_tokens", "cached_tokens", "reasoning_tokens", "cache_write_tokens", "provider_cost_usd_micros", "card_estimate_usd_micros"];
 
@@ -119,6 +120,36 @@ cst_route :: (out: [] u8, ok: bool, source: string, model: string, engine: strin
   return json_raw(out, n, "}");
 }
 
+// ---- coder.route.v3 (U2 One Router decision log for offline ReAnchor D2/D3 calibration)
+
+CstRouteV3 :: struct {
+  model_identity: string;       // e.g. "gemini-decision-1", "elephant-1", "mammoth-1", "fallback"
+  question_set_digest: string;  // SHA-256 hex digest of the canonical question set
+  raw_probs_json: string;       // valid JSON object of raw probabilities (empty/invalid falls back to "{}")
+  chosen_station: string;       // chosen station id or "cloud" / "cloud_sandbox" / "local"
+  chosen_engine: string;        // chosen engine or model target
+  chosen_effort: string;        // "low", "medium", "high"
+  latency_ms: int;              // routing decision latency in milliseconds
+  user_override: string;        // optional user override; omitted when empty
+}
+
+cst_route_v3 :: (out: [] u8, rec: CstRouteV3) -> int {
+  probs := ifx rec.raw_probs_json.count >= 2 && rec.raw_probs_json[0] == '{' && json_valid(rec.raw_probs_json) then rec.raw_probs_json else "{}";
+  latency := ifx rec.latency_ms >= 0 then rec.latency_ms else 0;
+  n := json_raw(out, 0, "{\"kind\":\"route\",\"schema\":\"coder.route.v3\",\"model_identity\":");
+  n = json_write_string(out, n, rec.model_identity);
+  n = json_raw(out, n, ",\"question_set_digest\":"); n = json_write_string(out, n, rec.question_set_digest);
+  n = json_raw(out, n, ",\"raw_probs\":"); n = json_raw(out, n, probs);
+  n = json_raw(out, n, ",\"chosen_station\":"); n = json_write_string(out, n, rec.chosen_station);
+  n = json_raw(out, n, ",\"chosen_engine\":"); n = json_write_string(out, n, rec.chosen_engine);
+  n = json_raw(out, n, ",\"chosen_effort\":"); n = json_write_string(out, n, rec.chosen_effort);
+  n = json_raw(out, n, ",\"latency_ms\":"); n = json_write_int(out, n, latency);
+  if rec.user_override.count > 0 {
+    n = json_raw(out, n, ",\"user_override\":"); n = json_write_string(out, n, rec.user_override);
+  }
+  return json_raw(out, n, "}");
+}
+
 // ---- reader (stream records beside the session log's lines)
 
 CST_KIND_NONE :: 0;
@@ -204,4 +235,29 @@ cst_read :: (ar: [] ClArena, line: string, ev: [] CstEvent) -> int {
   #assert cast(string) b[0..<n] == "{\"kind\":\"route\",\"ok\":true,\"schema\":\"coder.route.v2\",\"source\":\"local-elephant\",\"model\":\"\",\"engine\":\"codex\",\"probability\":0.050,\"difficulty\":1,\"effort\":\"low\",\"eligible_mask\":4,\"blocked_mask\":0,\"allowed_mask\":15,\"ran\":\"codex\"}";
   ar[0] = ClArena.{buf = ab[..]};
   #assert cst_read(ar[..], cast(string) b[0..<n], ev[..]) == CST_KIND_ROUTE && ev[0].ok && ev[0].has_probability && ev[0].probability.ok && ev[0].difficulty == 1 && ev[0].ran == "codex";
+}
+
+#test "coder.route.v3 writes structured decision records for offline ReAnchor calibration" {
+  b: [1024] u8;
+  rec := CstRouteV3.{
+    model_identity = "gemini-decision-1",
+    question_set_digest = "abcdef0123456789",
+    raw_probs_json = "{\"engine\":{\"claude\":0.91,\"codex\":0.09}}",
+    chosen_station = "mac",
+    chosen_engine = "claude",
+    chosen_effort = "high",
+    latency_ms = 245,
+    user_override = ""
+  };
+  n := cst_route_v3(b[..], rec);
+  line := cast(string) b[0..<n];
+  #assert n > 0 && json_valid(line);
+  #assert line == "{\"kind\":\"route\",\"schema\":\"coder.route.v3\",\"model_identity\":\"gemini-decision-1\",\"question_set_digest\":\"abcdef0123456789\",\"raw_probs\":{\"engine\":{\"claude\":0.91,\"codex\":0.09}},\"chosen_station\":\"mac\",\"chosen_engine\":\"claude\",\"chosen_effort\":\"high\",\"latency_ms\":245}";
+  rec.user_override = "codex";
+  rec.raw_probs_json = "not-json";
+  rec.latency_ms = -5;
+  n2 := cst_route_v3(b[..], rec);
+  line2 := cast(string) b[0..<n2];
+  #assert n2 > 0 && json_valid(line2);
+  #assert line2 == "{\"kind\":\"route\",\"schema\":\"coder.route.v3\",\"model_identity\":\"gemini-decision-1\",\"question_set_digest\":\"abcdef0123456789\",\"raw_probs\":{},\"chosen_station\":\"mac\",\"chosen_engine\":\"claude\",\"chosen_effort\":\"high\",\"latency_ms\":0,\"user_override\":\"codex\"}";
 }
