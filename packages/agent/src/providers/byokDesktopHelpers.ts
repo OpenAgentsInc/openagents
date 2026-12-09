@@ -605,7 +605,6 @@ export async function probeSubqEndpoint(
 }
 
 const HIDDEN_DESKTOP_PICKER_MODEL_IDS = new Set([
-  "google/gemini-4-neon",
   "google/gemini-4-argon",
   "google/gemini-3.8-flash"
 ])
