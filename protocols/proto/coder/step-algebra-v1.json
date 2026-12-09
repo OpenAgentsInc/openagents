@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.step-algebra.graph.v1",
+  "title": "OpenAgents Compiled Four-Kind Step-Algebra Graph Contract",
+  "note": "Pinned profile for runtime/agent/step_algebra_policy.coax, packages/shared/src/step-algebra.ts, and packages/agent/src/q/stepAlgebraDispatcher.ts (docs/research/dspy-jev/README.md §4B P4, docs/agent-q/symbolic-reasoning-lessons.md §3 Contract 2, #14611 D7).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "graphId",
+    "entryNodeId",
+    "nodes",
+    "edges"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.step-algebra.graph.v1" },
+    "version": { "const": 1 },
+    "graphId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "description": { "type": "string", "maxLength": 512 },
+    "entryNodeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "datasetRev": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "optimizer": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "nodes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "runsTools",
+          "injectsProse",
+          "mutatesAuthority"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "kind": { "enum": ["Operation", "Judgment", "Session", "Controller"] },
+          "label": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "runsTools": { "type": "boolean" },
+          "injectsProse": { "type": "boolean" },
+          "mutatesAuthority": { "type": "boolean" },
+          "mutatesState": { "type": "boolean" },
+          "operationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "judgmentQuestionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "judgmentKind": { "enum": ["bool", "choice", "score"] },
+          "decisionSettingName": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "sessionProfile": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "controllerPolicyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "terminal": { "type": "boolean" }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 256,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "from", "to", "condition"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "from": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "to": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "priority": { "type": "integer", "minimum": 0, "maximum": 10000 },
+          "condition": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind"],
+            "properties": {
+              "kind": {
+                "enum": [
+                  "always",
+                  "decision_threshold",
+                  "decision_match",
+                  "controller_verdict",
+                  "operation_ok"
+                ]
+              },
+              "decision": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+                  "cuts": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": { "type": "number" }
+                  },
+                  "weights": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": { "type": "number", "minimum": 0.0625, "maximum": 16 }
+                  }
+                }
+              },
+              "matchValue": { "type": "string", "maxLength": 128 },
+              "minConfidence": { "type": "number", "minimum": 0, "maximum": 1 },
+              "maxConfidence": { "type": "number", "minimum": 0, "maximum": 1 }
+            }
+          }
+        }
+      }
+    },
+    "decisionSettings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+          "cuts": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "number" }
+          },
+          "weights": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "number", "minimum": 0.0625, "maximum": 16 }
+          }
+        }
+      }
+    }
+  },
+  "golden": {
+    "schema": "openagents.step-algebra.graph.v1",
+    "version": 1,
+    "graphId": "agent-q.flex.cascade.v1",
+    "description": "Compiled Judgment -> Class-E Operation -> Controller -> Session cascade mirroring dspy.Flex Predict -> ReAct.",
+    "entryNodeId": "j_triage",
+    "optimizer": "step_algebra_compiler.v1",
+    "nodes": [
+      {
+        "id": "j_triage",
+        "kind": "Judgment",
+        "label": "System One triage confidence check",
+        "runsTools": false,
+        "injectsProse": false,
+        "mutatesAuthority": false,
+        "judgmentQuestionId": "q.flex.needs_session",
+        "judgmentKind": "bool",
+        "decisionSettingName": "judge.cascade.confidence"
+      },
+      {
+        "id": "op_class_e_verify",
+        "kind": "Operation",
+        "label": "Class-E exact verification core",
+        "runsTools": false,
+        "injectsProse": false,
+        "mutatesAuthority": false,
+        "operationId": "oa-exec-diff-verify",
+        "terminal": true
+      },
+      {
+        "id": "ctrl_session_gate",
+        "kind": "Controller",
+        "label": "#authority session mutation gate",
+        "runsTools": false,
+        "injectsProse": false,
+        "mutatesAuthority": true,
+        "controllerPolicyId": "step_algebra_policy"
+      },
+      {
+        "id": "sess_qwen4_react",
+        "kind": "Session",
+        "label": "Qwen4-35B-A3B tool-using session",
+        "runsTools": true,
+        "injectsProse": true,
+        "mutatesAuthority": false,
+        "mutatesState": true,
+        "sessionProfile": "qwen4-35b-a3b",
+        "terminal": true
+      }
+    ],
+    "edges": [
+      {
+        "id": "e_short_circuit_class_e",
+        "from": "j_triage",
+        "to": "op_class_e_verify",
+        "priority": 10,
+        "condition": {
+          "kind": "decision_threshold",
+          "decision": { "threshold": 0.78 },
+          "matchValue": "false",
+          "minConfidence": 0.78
+        }
+      },
+      {
+        "id": "e_escalate_to_controller",
+        "from": "j_triage",
+        "to": "ctrl_session_gate",
+        "priority": 20,
+        "condition": {
+          "kind": "always"
+        }
+      },
+      {
+        "id": "e_controller_admit_session",
+        "from": "ctrl_session_gate",
+        "to": "sess_qwen4_react",
+        "priority": 10,
+        "condition": {
+          "kind": "controller_verdict",
+          "matchValue": "allow"
+        }
+      }
+    ],
+    "decisionSettings": {
+      "j_triage": { "threshold": 0.78 }
+    }
+  }
+}

@@ -3387,6 +3387,25 @@
         "apps/web/src/tests/OpenAgentsCloudRouter.test.ts"
       ],
       "note": "Structured One Router decision log with model_identity, question_set_digest, raw_probs, station/engine/effort, latency_ms, and optional user_override for offline ReAnchor calibration (#14602 U2)."
+    },
+    {
+      "id": "openagents.step-algebra.graph.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/step-algebra-v1.json",
+      "codec": "runtime/agent/step_algebra_policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/step_algebra_policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/step-algebra.ts",
+        "packages/agent/src/q/stepAlgebraDispatcher.ts"
+      ],
+      "tests": [
+        "runtime/agent/step_algebra_policy.coax",
+        "packages/shared/src/step-algebra.test.ts",
+        "packages/agent/src/q/stepAlgebraDispatcher.test.ts"
+      ],
+      "note": "Compiled Four-Kind Step-Algebra DAG contract (Operation | Judgment | Session | Controller) and Pre-Turn-1 LoRA/Class-E dispatcher policy (#14611 D7)."
     }
   ]
 }

@@ -1,0 +1,340 @@
+// #authority Four-Kind Step-Algebra Graph & Pre-Turn-1 LoRA/Class-E Dispatcher Policy
+// (`docs/research/dspy-jev/README.md` §4B P4, `docs/agent-q/symbolic-reasoning-lessons.md` §3 Contract 2, Issue #14611 D7).
+//
+// Governs:
+//   1. Four-Kind Step Algebra node structural invariants (`Operation | Judgment | Session | Controller`):
+//      - `Judgment` steps MUST NEVER run tools, inject advisory prose, or mutate `#authority`.
+//      - `Session` steps that mutate state / run tools MUST be preceded/bounded by a `Controller` gate.
+//      - Only `Controller` nodes may enforce/mutate `#authority` decisions.
+//   2. Pre-Turn-1 LoRA/Class-E Dispatch invariants:
+//      - Strictly `prefix_invalidations == 0` (zero KV/GDN prefix invalidations).
+//      - Valid signed `NIP-OPT` receipt required whenever loading a LoRA.
+//      - Strictly `lora_has_moe_lora == 0` (attention-only LoRA preserving `fast_moe_ok`).
+//      - Bounded `thinking_cap_tokens` in `[64, 4096]`.
+//   3. Graph DAG bounds (`1..64` nodes, `0..256` edges, zero cycles) and fail-closed
+//      calibrated confidence-threshold edge checks (`[0, 10000]` bps).
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/step_algebra_policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/step_algebra_policy.coax --changed origin/main --library
+#authority;
+
+// Canonical wire schema ID (verified by `wire-check`)
+SA_SCHEMA_GRAPH :: "openagents.step-algebra.graph.v1";
+
+// Canonical Four-Kind Step Algebra node kind constants
+SA_KIND_OPERATION  :: 0;
+SA_KIND_JUDGMENT   :: 1;
+SA_KIND_SESSION    :: 2;
+SA_KIND_CONTROLLER :: 3;
+
+// Pre-Turn-1 thinking cap budget bounds (tokens)
+SA_THINKING_CAP_MIN_TOKENS :: 64;
+SA_THINKING_CAP_MAX_TOKENS :: 4096;
+
+// Fixed-point probability bounds in basis points (10000 bps = 1.0000)
+SA_BPS_MIN :: 0;
+SA_BPS_MAX :: 10000;
+
+// Compiled graph cardinality bounds
+SA_GRAPH_MAX_NODES :: 64;
+SA_GRAPH_MAX_EDGES :: 256;
+
+// Helper: strict binary flag check (0 or 1 only; fail closed on any other integer).
+sa_flag_valid :: (v: int) -> bool #effects() {
+  return v == 0 || v == 1;
+}
+
+// Helper: valid Four-Kind Step Algebra kind (0..3).
+sa_kind_valid :: (kind: int) -> bool #effects() {
+  return kind >= SA_KIND_OPERATION && kind <= SA_KIND_CONTROLLER;
+}
+
+// 1. Four-Kind Step Algebra node structural admission:
+//    - Invalid kind or non-{0,1} flags fail closed (`false`).
+//    - Only `Controller` nodes may enforce/mutate `#authority` (`mutates_authority == 1`).
+//    - `Judgment` steps MUST NEVER run tools (`runs_tools == 0`), NEVER inject advisory
+//      prose (`injects_prose == 0`), and NEVER mutate authority (`mutates_authority == 0`).
+//    - `Session` steps that run tools / mutate state MUST be preceded/bounded by a
+//      `Controller` gate (`has_controller_gate == 1`).
+sa_admit_step_node :: (
+  kind: int,
+  runs_tools: int,
+  injects_prose: int,
+  mutates_authority: int,
+  has_controller_gate: int
+) -> bool #effects() {
+  if !sa_kind_valid(kind) {
+    return false;
+  }
+  if !sa_flag_valid(runs_tools) || !sa_flag_valid(injects_prose) || !sa_flag_valid(mutates_authority) || !sa_flag_valid(has_controller_gate) {
+    return false;
+  }
+  if mutates_authority == 1 && kind != SA_KIND_CONTROLLER {
+    return false;
+  }
+  if kind == SA_KIND_JUDGMENT && (runs_tools == 1 || injects_prose == 1) {
+    return false;
+  }
+  if kind == SA_KIND_SESSION && runs_tools == 1 && has_controller_gate == 0 {
+    return false;
+  }
+  return true;
+}
+
+// 2. Session state-mutation gate (for Session nodes declaring state mutation):
+//    - `Judgment` steps may never mutate state.
+//    - `Session` steps that mutate state require a preceding `Controller` gate (`has_controller_gate == 1`).
+sa_admit_session_mutation :: (kind: int, mutates_state: int, has_controller_gate: int) -> bool #effects() {
+  if !sa_kind_valid(kind) || !sa_flag_valid(mutates_state) || !sa_flag_valid(has_controller_gate) {
+    return false;
+  }
+  if kind == SA_KIND_JUDGMENT && mutates_state == 1 {
+    return false;
+  }
+  if kind == SA_KIND_SESSION && mutates_state == 1 && has_controller_gate == 0 {
+    return false;
+  }
+  return true;
+}
+
+// 3. Pre-Turn-1 LoRA/Class-E dispatch admission (explicit `loads_lora` flag):
+//    - Requires `prefix_invalidations == 0` (zero KV/GDN prefix invalidations).
+//    - Requires `lora_has_moe_lora == 0` (attention-only LoRA preserving `fast_moe_ok`).
+//    - Requires valid signed `NIP-OPT` receipt (`has_valid_nip_opt_receipt == 1`) when `loads_lora == 1`.
+//    - Requires `thinking_cap_tokens` within `[64, 4096]` inclusive.
+sa_admit_pre_turn1_dispatch_with_lora :: (
+  prefix_invalidations: int,
+  loads_lora: int,
+  has_valid_nip_opt_receipt: int,
+  lora_has_moe_lora: int,
+  thinking_cap_tokens: int
+) -> bool #effects() {
+  if !sa_flag_valid(loads_lora) || !sa_flag_valid(has_valid_nip_opt_receipt) || !sa_flag_valid(lora_has_moe_lora) {
+    return false;
+  }
+  if prefix_invalidations != 0 {
+    return false;
+  }
+  if lora_has_moe_lora != 0 {
+    return false;
+  }
+  if loads_lora == 1 && has_valid_nip_opt_receipt != 1 {
+    return false;
+  }
+  if thinking_cap_tokens < SA_THINKING_CAP_MIN_TOKENS || thinking_cap_tokens > SA_THINKING_CAP_MAX_TOKENS {
+    return false;
+  }
+  return true;
+}
+
+// 4. Canonical Pre-Turn-1 LoRA/Class-E dispatch admission (LoRA load path):
+//    - Requires `prefix_invalidations == 0`, `has_valid_nip_opt_receipt == 1`,
+//      `lora_has_moe_lora == 0`, and `thinking_cap_tokens` in `[64, 4096]`.
+sa_admit_pre_turn1_dispatch :: (
+  prefix_invalidations: int,
+  has_valid_nip_opt_receipt: int,
+  lora_has_moe_lora: int,
+  thinking_cap_tokens: int
+) -> bool #effects() {
+  return sa_admit_pre_turn1_dispatch_with_lora(
+    prefix_invalidations,
+    1,
+    has_valid_nip_opt_receipt,
+    lora_has_moe_lora,
+    thinking_cap_tokens
+  );
+}
+
+// Helper: valid basis-point value in [0, 10000] inclusive.
+sa_bps_valid :: (bps: int) -> bool #effects() {
+  return bps >= SA_BPS_MIN && bps <= SA_BPS_MAX;
+}
+
+// 5. Fail-closed calibrated confidence-threshold edge trigger:
+//    - Both `prob_bps` and `threshold_bps` must lie in `[0, 10000]`.
+//    - Fires iff `prob_bps >= threshold_bps`.
+sa_admit_confidence_edge :: (prob_bps: int, threshold_bps: int) -> bool #effects() {
+  if !sa_bps_valid(prob_bps) || !sa_bps_valid(threshold_bps) {
+    return false;
+  }
+  return prob_bps >= threshold_bps;
+}
+
+// 6. Compiled graph cardinality and acyclicity gate:
+//    - Rejects cycles (`has_cycle == 1`), empty graphs, or oversized graphs.
+sa_admit_graph_bounds :: (node_count: int, edge_count: int, has_cycle: int) -> bool #effects() {
+  if !sa_flag_valid(has_cycle) {
+    return false;
+  }
+  if has_cycle != 0 {
+    return false;
+  }
+  if node_count < 1 || node_count > SA_GRAPH_MAX_NODES {
+    return false;
+  }
+  if edge_count < 0 || edge_count > SA_GRAPH_MAX_EDGES {
+    return false;
+  }
+  return true;
+}
+
+#test "sa_flag_valid and sa_kind_valid boundaries" {
+  #assert SA_SCHEMA_GRAPH == "openagents.step-algebra.graph.v1";
+  #assert SA_KIND_OPERATION == 0;
+  #assert SA_KIND_JUDGMENT == 1;
+  #assert SA_KIND_SESSION == 2;
+  #assert SA_KIND_CONTROLLER == 3;
+
+  #assert sa_flag_valid(0);
+  #assert sa_flag_valid(1);
+  #assert !sa_flag_valid(-1);
+  #assert !sa_flag_valid(2);
+
+  #assert sa_kind_valid(SA_KIND_OPERATION);
+  #assert sa_kind_valid(SA_KIND_JUDGMENT);
+  #assert sa_kind_valid(SA_KIND_SESSION);
+  #assert sa_kind_valid(SA_KIND_CONTROLLER);
+  #assert !sa_kind_valid(-1);
+  #assert !sa_kind_valid(4);
+}
+
+#test "sa_admit_step_node enforces four-kind structural invariants" {
+  // Invalid kind or invalid flag integers fail closed
+  #assert !sa_admit_step_node(-1, 0, 0, 0, 1);
+  #assert !sa_admit_step_node(4, 0, 0, 0, 1);
+  #assert !sa_admit_step_node(SA_KIND_OPERATION, 2, 0, 0, 0);
+  #assert !sa_admit_step_node(SA_KIND_OPERATION, -1, 0, 0, 0);
+  #assert !sa_admit_step_node(SA_KIND_OPERATION, 0, 2, 0, 0);
+  #assert !sa_admit_step_node(SA_KIND_OPERATION, 0, 0, 2, 0);
+  #assert !sa_admit_step_node(SA_KIND_OPERATION, 0, 0, 0, 2);
+
+  // Operation: allowed with or without tools/prose/controller gate, NEVER mutates authority
+  #assert sa_admit_step_node(SA_KIND_OPERATION, 0, 0, 0, 0);
+  #assert sa_admit_step_node(SA_KIND_OPERATION, 1, 0, 0, 0);
+  #assert sa_admit_step_node(SA_KIND_OPERATION, 0, 1, 0, 0);
+  #assert !sa_admit_step_node(SA_KIND_OPERATION, 0, 0, 1, 1);
+
+  // Judgment: strictly zero tools, zero advisory prose, zero authority mutation
+  #assert sa_admit_step_node(SA_KIND_JUDGMENT, 0, 0, 0, 0);
+  #assert sa_admit_step_node(SA_KIND_JUDGMENT, 0, 0, 0, 1);
+  #assert !sa_admit_step_node(SA_KIND_JUDGMENT, 1, 0, 0, 1);
+  #assert !sa_admit_step_node(SA_KIND_JUDGMENT, 0, 1, 0, 1);
+  #assert !sa_admit_step_node(SA_KIND_JUDGMENT, 0, 0, 1, 1);
+
+  // Session: pure reply allowed without gate; tool-running Session MUST have Controller gate; never mutates authority
+  #assert sa_admit_step_node(SA_KIND_SESSION, 0, 1, 0, 0);
+  #assert sa_admit_step_node(SA_KIND_SESSION, 1, 1, 0, 1);
+  #assert !sa_admit_step_node(SA_KIND_SESSION, 1, 0, 0, 0);
+  #assert !sa_admit_step_node(SA_KIND_SESSION, 1, 1, 0, 0);
+  #assert !sa_admit_step_node(SA_KIND_SESSION, 0, 0, 1, 1);
+
+  // Controller: sole kind allowed to mutate `#authority`
+  #assert sa_admit_step_node(SA_KIND_CONTROLLER, 0, 0, 0, 0);
+  #assert sa_admit_step_node(SA_KIND_CONTROLLER, 0, 0, 1, 0);
+  #assert sa_admit_step_node(SA_KIND_CONTROLLER, 1, 0, 1, 1);
+}
+
+#test "sa_admit_session_mutation guards state-mutating sessions and blocks judgment mutations" {
+  #assert !sa_admit_session_mutation(-1, 0, 1);
+  #assert !sa_admit_session_mutation(4, 0, 1);
+  #assert !sa_admit_session_mutation(SA_KIND_SESSION, 2, 1);
+  #assert !sa_admit_session_mutation(SA_KIND_SESSION, 1, 2);
+
+  #assert sa_admit_session_mutation(SA_KIND_OPERATION, 1, 0);
+  #assert sa_admit_session_mutation(SA_KIND_JUDGMENT, 0, 0);
+  #assert !sa_admit_session_mutation(SA_KIND_JUDGMENT, 1, 1);
+  #assert sa_admit_session_mutation(SA_KIND_SESSION, 0, 0);
+  #assert sa_admit_session_mutation(SA_KIND_SESSION, 1, 1);
+  #assert !sa_admit_session_mutation(SA_KIND_SESSION, 1, 0);
+  #assert sa_admit_session_mutation(SA_KIND_CONTROLLER, 1, 0);
+}
+
+#test "sa_admit_pre_turn1_dispatch enforces zero invalidations, NIP-OPT, attention-only LoRA, and thinking cap bounds" {
+  // Exact boundary passes on LoRA load path
+  #assert sa_admit_pre_turn1_dispatch(0, 1, 0, 64);
+  #assert sa_admit_pre_turn1_dispatch(0, 1, 0, 1024);
+  #assert sa_admit_pre_turn1_dispatch(0, 1, 0, 4096);
+
+  // Non-zero prefix invalidations fail closed
+  #assert !sa_admit_pre_turn1_dispatch(1, 1, 0, 1024);
+  #assert !sa_admit_pre_turn1_dispatch(-1, 1, 0, 1024);
+
+  // Missing or invalid NIP-OPT receipt fails closed when loading a LoRA
+  #assert !sa_admit_pre_turn1_dispatch(0, 0, 0, 1024);
+  #assert !sa_admit_pre_turn1_dispatch(0, 2, 0, 1024);
+
+  // MoE LoRA fails closed (must preserve fast_moe_ok)
+  #assert !sa_admit_pre_turn1_dispatch(0, 1, 1, 1024);
+  #assert !sa_admit_pre_turn1_dispatch(0, 1, 2, 1024);
+
+  // Thinking cap out of [64, 4096] fails closed
+  #assert !sa_admit_pre_turn1_dispatch(0, 1, 0, 63);
+  #assert !sa_admit_pre_turn1_dispatch(0, 1, 0, 0);
+  #assert !sa_admit_pre_turn1_dispatch(0, 1, 0, -10);
+  #assert !sa_admit_pre_turn1_dispatch(0, 1, 0, 4097);
+
+  // Base-model-only path (`loads_lora == 0`) does not require a LoRA NIP-OPT receipt,
+  // but still rejects invalid flags, MoE LoRA flag, prefix invalidations, and cap bounds
+  #assert sa_admit_pre_turn1_dispatch_with_lora(0, 0, 0, 0, 64);
+  #assert sa_admit_pre_turn1_dispatch_with_lora(0, 0, 1, 0, 4096);
+  #assert !sa_admit_pre_turn1_dispatch_with_lora(0, 2, 1, 0, 1024);
+  #assert !sa_admit_pre_turn1_dispatch_with_lora(0, 0, 0, 1, 1024);
+  #assert !sa_admit_pre_turn1_dispatch_with_lora(1, 0, 0, 0, 1024);
+  #assert !sa_admit_pre_turn1_dispatch_with_lora(0, 0, 0, 0, 63);
+  #assert !sa_admit_pre_turn1_dispatch_with_lora(0, 0, 0, 0, 4097);
+}
+
+#test "sa_admit_confidence_edge and sa_admit_graph_bounds boundaries" {
+  #assert sa_bps_valid(0);
+  #assert sa_bps_valid(10000);
+  #assert !sa_bps_valid(-1);
+  #assert !sa_bps_valid(10001);
+
+  #assert sa_admit_confidence_edge(0, 0);
+  #assert sa_admit_confidence_edge(7800, 7800);
+  #assert sa_admit_confidence_edge(10000, 7800);
+  #assert !sa_admit_confidence_edge(7799, 7800);
+  #assert !sa_admit_confidence_edge(-1, 0);
+  #assert !sa_admit_confidence_edge(10001, 5000);
+  #assert !sa_admit_confidence_edge(5000, -1);
+  #assert !sa_admit_confidence_edge(5000, 10001);
+
+  #assert sa_admit_graph_bounds(1, 0, 0);
+  #assert sa_admit_graph_bounds(64, 256, 0);
+  #assert !sa_admit_graph_bounds(0, 0, 0);
+  #assert !sa_admit_graph_bounds(65, 10, 0);
+  #assert !sa_admit_graph_bounds(4, -1, 0);
+  #assert !sa_admit_graph_bounds(4, 257, 0);
+  #assert !sa_admit_graph_bounds(4, 3, 1);
+  #assert !sa_admit_graph_bounds(4, 3, 2);
+}
+
+#forall "non-controller never mutates authority and judgment never runs tools or injects prose" k: 0..<4, rt: 0..<2, ip: 0..<2, ma: 0..<2, cg: 0..<2 {
+  admitted := sa_admit_step_node(k, rt, ip, ma, cg);
+  if ma == 1 && k != SA_KIND_CONTROLLER {
+    #assert !admitted;
+  }
+  if k == SA_KIND_JUDGMENT && (rt == 1 || ip == 1 || ma == 1) {
+    #assert !admitted;
+  }
+  if k == SA_KIND_SESSION && rt == 1 && cg == 0 {
+    #assert !admitted;
+  }
+}
+
+#forall "pre-turn1 dispatch never admits nonzero prefix invalidation or MoE LoRA" inv: 0..<3, rec: 0..<2, moe: 0..<2 {
+  admitted := sa_admit_pre_turn1_dispatch(inv, rec, moe, 1024);
+  if inv != 0 || rec != 1 || moe != 0 {
+    #assert !admitted;
+  } else {
+    #assert admitted;
+  }
+}
+
+#forall "confidence edge is monotonic in prob_bps" p: 0..<51, t: 0..<51 {
+  pb := p * 200;
+  tb := t * 200;
+  res := sa_admit_confidence_edge(pb, tb);
+  #assert res == (pb >= tb);
+}
