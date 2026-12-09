@@ -1,0 +1,876 @@
+// Client-side controller for Episode 289 Composable General Agent Sarah at /sarah.
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import {
+  renderSarahEp289BriefMarkdown,
+  type SarahEp289CanvasTab,
+  type SarahEp289RouteReceipt,
+  type SarahExecutionMode,
+  type SarahRsiLoopItem,
+  type SarahSynthesizedPluginItem
+} from "@openagentsinc/shared/sarah-ep289.ts"
+import type {
+  SarahUiAudioRecording,
+  SarahUiGitHubRepoItem,
+  SarahUiRepoAudit,
+  SarahUiWorkspaceMessage
+} from "@openagentsinc/ui/voice"
+import {
+  GEMINI_LIVE_DEFAULT_VOICE,
+  GeminiLiveVoiceSession,
+  SARAH_EP289_VOICE_CONFIG,
+  SARAH_EP289_VOICE_TOOLS,
+  buildSarahEp289SystemInstruction,
+  type CompletedVoiceTurn,
+  type VoiceSessionSnapshot,
+  type VoiceToolCall,
+  type VoiceToolResult,
+  type VoiceWebSocketFactory
+} from "@openagentsinc/voice"
+
+export interface SarahEp289ServerSnapshotPayload {
+  readonly sessionToken?: string
+  readonly voiceConfigured?: boolean
+  readonly executionMode?: SarahExecutionMode
+  readonly activeTab?: SarahEp289CanvasTab
+  readonly latestReceipt?: SarahEp289RouteReceipt | null
+  readonly routeHistoryCount?: number
+  readonly plugins?: ReadonlyArray<SarahSynthesizedPluginItem>
+  readonly rsiLoops?: ReadonlyArray<SarahRsiLoopItem>
+  readonly transcripts?: ReadonlyArray<{
+    readonly role: "user" | "assistant"
+    readonly text: string
+    readonly atIso: string
+  }>
+  readonly textTurnCount?: number
+  readonly audioRecordingCount?: number
+  readonly audioRecordings?: ReadonlyArray<SarahUiAudioRecording>
+  readonly repoAudit?: SarahUiRepoAudit | null
+  readonly linkedAccountId?: string | null
+  readonly linkedConversationId?: string | null
+  readonly workspaceMessages?: ReadonlyArray<SarahUiWorkspaceMessage>
+}
+
+export interface SarahEp289VoiceTestOverrides {
+  readonly createWebSocket?: VoiceWebSocketFactory | undefined
+  readonly enableMic?: boolean | undefined
+}
+
+let ep289VoiceOverrides: SarahEp289VoiceTestOverrides | null = null
+export function setSarahEp289VoiceTestOverrides(
+  overrides: SarahEp289VoiceTestOverrides | null
+): void {
+  ep289VoiceOverrides = overrides
+}
+
+export class SarahEp289ClientController {
+  private readonly listeners = new Set<(patch: Record<string, unknown>) => void>()
+  private session: GeminiLiveVoiceSession | null = null
+  private sessionUnsub: (() => void) | null = null
+  private sessionToken: string | null = null
+  private executionMode: SarahExecutionMode = "cloud"
+  private latestReceipt: SarahEp289RouteReceipt | null = null
+  private plugins: ReadonlyArray<SarahSynthesizedPluginItem> = []
+  private rsiLoops: ReadonlyArray<SarahRsiLoopItem> = []
+  private transcriptsCache: ReadonlyArray<{
+    readonly role: "user" | "assistant"
+    readonly text: string
+    readonly atIso: string
+  }> = []
+  private voiceName: string = GEMINI_LIVE_DEFAULT_VOICE
+  private textTurnSeq = 0
+  private magicPendingToken: string | null = null
+  private popupListenersAttached = false
+
+  subscribe(listener: (patch: Record<string, unknown>) => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+
+  private emit(patch: Record<string, unknown>): void {
+    for (const fn of this.listeners) {
+      fn(patch)
+    }
+  }
+
+  private attachPopupAuthListeners(): void {
+    if (typeof window === "undefined" || this.popupListenersAttached) return
+    this.popupListenersAttached = true
+    try {
+      const params = new URLSearchParams(window.location.search)
+      if (params.get("auth_popup") === "1" && window.opener) {
+        window.opener.postMessage({ type: "oa-sarah-ep289-auth-complete" }, window.location.origin)
+        window.close()
+        return
+      }
+    } catch (err) {
+      if (err) void err
+    }
+
+    window.addEventListener("message", (ev) => {
+      if (
+        ev.origin === window.location.origin &&
+        ev.data &&
+        typeof ev.data === "object" &&
+        (ev.data as { readonly type?: unknown }).type === "oa-sarah-ep289-auth-complete"
+      ) {
+        void this.refreshAccountAndGitHub()
+      }
+    })
+  }
+
+  private applyServerSnapshot(
+    snap: SarahEp289ServerSnapshotPayload | undefined,
+    extra?: Record<string, unknown>
+  ): void {
+    if (!snap) {
+      if (extra) this.emit(extra)
+      return
+    }
+    if (typeof snap.sessionToken === "string" && snap.sessionToken.length > 0) {
+      this.sessionToken = snap.sessionToken
+    }
+    if (snap.executionMode === "local" || snap.executionMode === "cloud") {
+      this.executionMode = snap.executionMode
+    }
+    if (snap.latestReceipt !== undefined) {
+      this.latestReceipt = snap.latestReceipt
+    }
+    if (snap.plugins) {
+      this.plugins = snap.plugins
+    }
+    if (snap.rsiLoops) {
+      this.rsiLoops = snap.rsiLoops
+    }
+
+    const patch: Record<string, unknown> = {
+      sessionToken: this.sessionToken,
+      ...(typeof snap.voiceConfigured === "boolean" ? { voiceConfigured: snap.voiceConfigured } : {}),
+      executionMode: this.executionMode,
+      ...(snap.activeTab ? { activeTab: snap.activeTab } : {}),
+      latestReceipt: this.latestReceipt,
+      ...(typeof snap.routeHistoryCount === "number"
+        ? { routeHistoryCount: snap.routeHistoryCount }
+        : {}),
+      plugins: this.plugins,
+      rsiLoops: this.rsiLoops,
+      ...(typeof snap.textTurnCount === "number" ? { textTurnCount: snap.textTurnCount } : {}),
+      ...(snap.audioRecordings ? { audioRecordings: snap.audioRecordings } : {}),
+      ...(snap.repoAudit !== undefined ? { repoAudit: snap.repoAudit } : {}),
+      ...(snap.linkedConversationId !== undefined
+        ? { linkedConversationId: snap.linkedConversationId }
+        : {}),
+      ...(snap.workspaceMessages ? { workspaceMessages: snap.workspaceMessages } : {}),
+      ...(extra ?? {})
+    }
+
+    if (snap.transcripts) {
+      this.transcriptsCache = snap.transcripts
+      if (!this.session || this.session.getSnapshot().status !== "connected") {
+        patch["transcripts"] = snap.transcripts.map((t, idx) => ({
+          id: `srv-${idx}-${t.atIso}`,
+          role: t.role,
+          text: t.text,
+          final: true,
+          timestampMs: Date.parse(t.atIso) || idx
+        }))
+      }
+    }
+
+    this.emit(patch)
+  }
+
+  private emitVoiceSnapshot(snap: VoiceSessionSnapshot): void {
+    this.emit({
+      voiceStatus: snap.status,
+      voiceActivity: snap.activity,
+      muted: snap.muted,
+      micActive: snap.micActive,
+      micNotice: snap.micNotice,
+      inputLevel: snap.inputLevel,
+      outputLevel: snap.outputLevel,
+      ttfaMs: snap.ttfaMs,
+      voiceError: snap.error,
+      transcripts: snap.transcripts,
+      actions: snap.actions
+    })
+  }
+
+  async initialize(routeSessionToken?: string): Promise<void> {
+    this.attachPopupAuthListeners()
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/session", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...(routeSessionToken ? { sessionToken: routeSessionToken } : {})
+        })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }
+      if (data.ok && data.snapshot) {
+        this.applyServerSnapshot(data.snapshot)
+      }
+    } catch (err) {
+      this.emit({
+        actionError: err instanceof Error ? err.message : "Failed to initialize Sarah session."
+      })
+    }
+    await this.refreshAccountAndGitHub()
+  }
+
+  async refreshAccountAndGitHub(): Promise<void> {
+    try {
+      const authRes = await defaultApiHttpBoundary.fetch("/api/auth/status", {
+        method: "GET",
+        credentials: "same-origin"
+      })
+      const authData = (await authRes.json()) as {
+        readonly signedIn?: boolean
+        readonly workosEnabled?: boolean
+        readonly label?: string
+        readonly email?: string | null
+        readonly githubConnected?: boolean
+        readonly githubLogin?: string | null
+      }
+      const signedIn = Boolean(authData.signedIn)
+      let repos: ReadonlyArray<SarahUiGitHubRepoItem> = []
+      let githubConnected = Boolean(authData.githubConnected)
+      let githubLogin = authData.githubLogin ?? null
+
+      if (signedIn) {
+        const ghRes = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/github/repos", {
+          method: "GET",
+          credentials: "same-origin"
+        })
+        if (ghRes.ok) {
+          const ghData = (await ghRes.json()) as {
+            readonly ok?: boolean
+            readonly githubConnected?: boolean
+            readonly githubLogin?: string | null
+            readonly repos?: ReadonlyArray<SarahUiGitHubRepoItem>
+          }
+          if (ghData.ok) {
+            githubConnected = Boolean(ghData.githubConnected)
+            githubLogin = ghData.githubLogin ?? githubLogin
+            repos = ghData.repos ?? []
+          }
+        }
+      }
+
+      this.emit({
+        accountChecked: true,
+        accountSignedIn: signedIn,
+        accountLabel: authData.label ?? "",
+        accountEmail: authData.email ?? null,
+        workosEnabled: Boolean(authData.workosEnabled),
+        githubConnected,
+        githubLogin,
+        connectedRepos: repos
+      })
+    } catch (err) {
+      this.emit({
+        accountChecked: true,
+        repoError: err instanceof Error ? err.message : null
+      })
+    }
+  }
+
+  async startMagicAuth(email: string): Promise<void> {
+    const clean = email.trim()
+    if (!clean.includes("@")) {
+      this.emit({ authError: "Enter a valid email address." })
+      return
+    }
+    this.emit({ authBusy: true, authError: null, authDevCodeHint: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/auth/workos/magic/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ email: clean })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly pending?: string
+        readonly devCode?: string
+        readonly error?: string
+      }
+      if (!res.ok || data.ok === false) {
+        this.emit({
+          authBusy: false,
+          authError: data.error ?? "Could not send verification code."
+        })
+        return
+      }
+      this.magicPendingToken = typeof data.pending === "string" ? data.pending : null
+      this.emit({
+        authBusy: false,
+        authCodeSent: true,
+        authDevCodeHint: typeof data.devCode === "string" ? data.devCode : null
+      })
+    } catch (err) {
+      this.emit({
+        authBusy: false,
+        authError: err instanceof Error ? err.message : "Network error sending code."
+      })
+    }
+  }
+
+  async verifyMagicAuth(email: string, code: string): Promise<void> {
+    const cleanEmail = email.trim()
+    const cleanCode = code.trim()
+    if (!cleanCode) {
+      this.emit({ authError: "Enter the 6-digit verification code." })
+      return
+    }
+    this.emit({ authBusy: true, authError: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/auth/workos/magic/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          email: cleanEmail,
+          ...(this.magicPendingToken ? { pending: this.magicPendingToken } : {}),
+          code: cleanCode,
+          next: "/sarah"
+        })
+      })
+      const data = (await res.json()) as { readonly ok?: boolean; readonly error?: string }
+      if (!res.ok || data.ok === false) {
+        this.emit({
+          authBusy: false,
+          authError: data.error ?? "Invalid or expired verification code."
+        })
+        return
+      }
+      this.emit({ authBusy: false, authCodeSent: false, authCodeDraft: "", authError: null })
+      await this.refreshAccountAndGitHub()
+    } catch (err) {
+      this.emit({
+        authBusy: false,
+        authError: err instanceof Error ? err.message : "Verification failed."
+      })
+    }
+  }
+
+  resetMagicAuth(): void {
+    this.magicPendingToken = null
+    this.emit({ authCodeSent: false, authCodeDraft: "", authDevCodeHint: null, authError: null })
+  }
+
+  openOAuthPopup(provider: "GitHubOAuth" | "GoogleOAuth"): void {
+    if (typeof window === "undefined") return
+    const url = `/api/auth/workos/oauth/start?provider=${encodeURIComponent(provider)}&next=${encodeURIComponent("/sarah?auth_popup=1")}`
+    const popup = window.open(url, "oa_sarah_ep289_oauth", "popup=yes,width=520,height=660")
+    if (!popup) {
+      window.location.assign(
+        `/api/auth/workos/oauth/start?provider=${encodeURIComponent(provider)}&next=${encodeURIComponent("/sarah")}`
+      )
+      return
+    }
+    const onFocus = () => {
+      window.removeEventListener("focus", onFocus)
+      void this.refreshAccountAndGitHub()
+    }
+    window.addEventListener("focus", onFocus)
+  }
+
+  async connectGitHub(): Promise<void> {
+    if (typeof window === "undefined") return
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/auth/github/connect", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ returnTo: "/sarah?auth_popup=1" })
+      })
+      const data = (await res.json()) as {
+        readonly authorizeUrl?: string
+        readonly error?: string
+      }
+      if (!res.ok || !data.authorizeUrl) {
+        this.emit({ repoError: data.error ?? "GitHub integration is not configured." })
+        return
+      }
+      const popup = window.open(
+        data.authorizeUrl,
+        "oa_sarah_ep289_gh",
+        "popup=yes,width=620,height=720"
+      )
+      if (!popup) {
+        window.location.assign(data.authorizeUrl)
+        return
+      }
+      const onFocus = () => {
+        window.removeEventListener("focus", onFocus)
+        void this.refreshAccountAndGitHub()
+      }
+      window.addEventListener("focus", onFocus)
+    } catch (err) {
+      this.emit({
+        repoError: err instanceof Error ? err.message : "Failed to start GitHub connection."
+      })
+    }
+  }
+
+  private async persistCompletedVoiceTurn(turn: CompletedVoiceTurn): Promise<void> {
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/voice-turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          userText: turn.userText,
+          assistantText: turn.assistantText,
+          userAudioWavBase64: turn.userAudioWavBase64,
+          userAudioSampleRateHz: turn.userAudioSampleRateHz,
+          userAudioDurationMs: turn.userAudioDurationMs,
+          assistantAudioWavBase64: turn.assistantAudioWavBase64,
+          assistantAudioSampleRateHz: turn.assistantAudioSampleRateHz,
+          assistantAudioDurationMs: turn.assistantAudioDurationMs
+        })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }
+      if (data.ok && data.snapshot) {
+        this.applyServerSnapshot(data.snapshot)
+      }
+    } catch (err) {
+      this.emit({
+        actionError: err instanceof Error ? err.message : null
+      })
+    }
+  }
+
+  private async handleLiveToolCall(call: VoiceToolCall): Promise<VoiceToolResult> {
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/tool-call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          toolName: call.name,
+          args: call.args
+        })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly result?: Record<string, unknown>
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }
+      if (data.snapshot) {
+        this.applyServerSnapshot(data.snapshot)
+      }
+      const ok = Boolean(data.ok)
+      const resultObj = data.result ?? { ok }
+      return {
+        result: resultObj,
+        status: ok ? "done" : "error",
+        summary: this.summarizeToolResult(call.name, resultObj, ok)
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Tool call failed"
+      return {
+        result: { ok: false, error: message },
+        status: "error",
+        summary: message
+      }
+    }
+  }
+
+  private summarizeToolResult(
+    toolName: string,
+    result: Record<string, unknown>,
+    ok: boolean
+  ): string {
+    if (!ok) {
+      return typeof result["error"] === "string" ? result["error"] : `${toolName} failed`
+    }
+    switch (toolName) {
+      case "switch_execution_mode":
+        return `Switched mode -> ${String(result["executionMode"] ?? "cloud")}`
+      case "route_openagents_turn": {
+        const rec = result["receipt"] as { readonly badgeLabel?: string } | undefined
+        return rec?.badgeLabel ?? "Routed via One Router"
+      }
+      case "draft_test_time_plugin": {
+        const p = result["plugin"] as { readonly slug?: string } | undefined
+        return `Drafted plugin ${p?.slug ?? ""}`.trim()
+      }
+      case "run_test_time_plugin_evals":
+        return "Sandbox NIP-EVAL suite verified"
+      case "promote_test_time_plugin":
+        return "Promoted plugin to OpenAgents Registry"
+      case "launch_rsi_loop": {
+        const l = result["loop"] as { readonly loopId?: string } | undefined
+        return `Started RSI loop ${l?.loopId ?? ""}`.trim()
+      }
+      case "lookup_openagents_knowledge":
+        return "Loaded OpenAgents 2026 knowledge cards"
+      case "open_repo_workspace_flow":
+        return "Opened Repository & Workspace panel"
+      case "handoff_to_quantum_advisor":
+        return "Surfaced /quantum Post-Quantum Advisor link"
+      default:
+        return toolName
+    }
+  }
+
+  async connectVoice(voiceName: string = this.voiceName): Promise<void> {
+    this.voiceName = voiceName
+    await this.disconnectVoice()
+    this.emit({ voiceStatus: "connecting", voiceError: null })
+
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/voice-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          voiceName
+        })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly transport?: "ai_gateway" | "gemini_direct"
+        readonly authToken?: string
+        readonly wsUrl?: string
+        readonly wsProtocols?: ReadonlyArray<string>
+        readonly model?: string
+        readonly error?: string
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }
+      if (data.snapshot) {
+        this.applyServerSnapshot(data.snapshot)
+      }
+      if (!data.ok || typeof data.authToken !== "string") {
+        this.emit({
+          voiceStatus: "idle",
+          voiceError:
+            data.error ??
+            "Live voice token unavailable — ask Sarah anything in the text bar below.",
+          workbenchOpen: true
+        })
+        return
+      }
+
+      const contextSummary = this.latestReceipt
+        ? `Latest route: ${this.latestReceipt.badgeLabel}. Registered session plugins: ${this.plugins.length}. Active RSI loops: ${this.rsiLoops.length}.`
+        : "Fresh Episode 289 Composable General Agent session."
+
+      const session = new GeminiLiveVoiceSession({
+        config: {
+          ...SARAH_EP289_VOICE_CONFIG,
+          ...(data.model ? { model: data.model } : {}),
+          voiceName,
+          systemInstruction: buildSarahEp289SystemInstruction({
+            voiceName,
+            executionMode: this.executionMode,
+            contextSummary
+          }),
+          tools: SARAH_EP289_VOICE_TOOLS
+        },
+        ...(ep289VoiceOverrides?.createWebSocket
+          ? { createWebSocket: ep289VoiceOverrides.createWebSocket }
+          : {}),
+        ...(ep289VoiceOverrides?.enableMic !== undefined
+          ? { enableMic: ep289VoiceOverrides.enableMic }
+          : {}),
+        onToolCall: (call) => this.handleLiveToolCall(call),
+        onTurnCompleted: (turn) => {
+          void this.persistCompletedVoiceTurn(turn)
+        }
+      })
+      this.session = session
+      this.sessionUnsub = session.subscribe((snap) => {
+        if (this.session === session) {
+          this.emitVoiceSnapshot(snap)
+        }
+      })
+      await session.connect({
+        transport: data.transport ?? "gemini_direct",
+        authToken: data.authToken,
+        ...(data.wsUrl ? { wsUrl: data.wsUrl } : {}),
+        ...(data.wsProtocols ? { wsProtocols: data.wsProtocols } : {}),
+        ...(data.model ? { model: data.model } : {})
+      })
+    } catch (err) {
+      this.emit({
+        voiceStatus: "error",
+        voiceError: err instanceof Error ? err.message : "Failed to connect live voice."
+      })
+    }
+  }
+
+  async disconnectVoice(): Promise<void> {
+    const prev = this.session
+    this.session = null
+    this.sessionUnsub?.()
+    this.sessionUnsub = null
+    if (prev) {
+      await prev.disconnect()
+      this.emit({
+        voiceStatus: "idle",
+        voiceActivity: "idle",
+        micActive: false,
+        inputLevel: 0,
+        outputLevel: 0
+      })
+    }
+  }
+
+  toggleMute(nextMuted: boolean): void {
+    this.session?.setMuted(nextMuted)
+    this.emit({ muted: nextMuted })
+  }
+
+  interruptVoice(): void {
+    this.session?.interrupt()
+  }
+
+  async sendPromptText(text: string): Promise<void> {
+    const trimmed = text.trim()
+    if (!trimmed) return
+
+    if (this.session && this.session.getSnapshot().status === "connected") {
+      this.session.sendText(trimmed)
+      return
+    }
+
+    const seq = ++this.textTurnSeq
+    this.emit({ textBusy: true, actionError: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/turn", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          message: trimmed
+        })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly error?: string
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }
+      if (seq !== this.textTurnSeq) return
+      if (!data.ok) {
+        this.emit({
+          textBusy: false,
+          actionError: data.error ?? "Could not complete turn."
+        })
+        return
+      }
+      this.applyServerSnapshot(data.snapshot, { textBusy: false })
+    } catch (err) {
+      if (seq !== this.textTurnSeq) return
+      this.emit({
+        textBusy: false,
+        actionError: err instanceof Error ? err.message : "Network error sending message."
+      })
+    }
+  }
+
+  private async invokeServerTool(
+    toolName: string,
+    args: Record<string, unknown>,
+    busyField: "pluginBusy" | "rsiBusy" | "actionBusy",
+    errorField: "pluginError" | "rsiError" | "actionError"
+  ): Promise<void> {
+    this.emit({ [busyField]: true, [errorField]: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/tool-call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          toolName,
+          args
+        })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly result?: { readonly error?: string }
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }
+      if (!data.ok) {
+        this.applyServerSnapshot(data.snapshot, {
+          [busyField]: false,
+          [errorField]: data.result?.error ?? "Action failed."
+        })
+        return
+      }
+      this.applyServerSnapshot(data.snapshot, {
+        [busyField]: false,
+        [errorField]: null
+      })
+    } catch (err) {
+      this.emit({
+        [busyField]: false,
+        [errorField]: err instanceof Error ? err.message : "Action failed."
+      })
+    }
+  }
+
+  async switchExecutionMode(mode: SarahExecutionMode): Promise<void> {
+    this.executionMode = mode
+    await this.invokeServerTool(
+      "switch_execution_mode",
+      { mode },
+      "actionBusy",
+      "actionError"
+    )
+  }
+
+  async draftPlugin(
+    prompt: string,
+    positiveRule: string,
+    negativeRule: string
+  ): Promise<void> {
+    await this.invokeServerTool(
+      "draft_test_time_plugin",
+      { prompt, positiveRule, negativeRule },
+      "pluginBusy",
+      "pluginError"
+    )
+  }
+
+  async runPluginEvals(pluginId: string): Promise<void> {
+    await this.invokeServerTool(
+      "run_test_time_plugin_evals",
+      { pluginId },
+      "pluginBusy",
+      "pluginError"
+    )
+  }
+
+  async promotePlugin(pluginId: string, sampleInput?: string): Promise<void> {
+    await this.invokeServerTool(
+      "promote_test_time_plugin",
+      { pluginId, ...(sampleInput ? { sampleInput } : {}) },
+      "pluginBusy",
+      "pluginError"
+    )
+  }
+
+  async launchRsiLoop(goal: string, monthlyCapUsd: number): Promise<void> {
+    await this.invokeServerTool(
+      "launch_rsi_loop",
+      { goal, monthlyCapUsd },
+      "rsiBusy",
+      "rsiError"
+    )
+  }
+
+  async analyzeRepository(input: {
+    readonly repoSlug: string
+    readonly branch: string
+    readonly focusNotes: string
+  }): Promise<void> {
+    const cleanSlug = input.repoSlug.trim()
+    if (!cleanSlug) {
+      this.emit({ repoError: "Select or enter a GitHub owner/repo." })
+      return
+    }
+    this.emit({ repoScanBusy: true, repoError: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/repo-analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          repoSlug: cleanSlug,
+          branch: input.branch.trim() || "main",
+          focusNotes: input.focusNotes.trim() || undefined
+        })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly error?: string
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }
+      if (!res.ok || !data.ok) {
+        this.emit({
+          repoScanBusy: false,
+          repoError: data.error ?? "Repository analysis failed."
+        })
+        return
+      }
+      this.applyServerSnapshot(data.snapshot, { repoScanBusy: false, repoError: null })
+    } catch (err) {
+      this.emit({
+        repoScanBusy: false,
+        repoError: err instanceof Error ? err.message : "Network error analyzing repository."
+      })
+    }
+  }
+
+  async sendWorkspaceChat(message: string): Promise<void> {
+    const trimmed = message.trim()
+    if (!trimmed) return
+    this.emit({ workspaceChatBusy: true, repoError: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/repo-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          message: trimmed
+        })
+      })
+      const data = (await res.json()) as {
+        readonly ok?: boolean
+        readonly error?: string
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }
+      if (!res.ok || !data.ok) {
+        this.emit({
+          workspaceChatBusy: false,
+          repoError: data.error ?? "Failed to send workspace message."
+        })
+        return
+      }
+      this.applyServerSnapshot(data.snapshot, { workspaceChatBusy: false })
+    } catch (err) {
+      this.emit({
+        workspaceChatBusy: false,
+        repoError: err instanceof Error ? err.message : "Network error sending message."
+      })
+    }
+  }
+
+  downloadSessionBrief(): void {
+    if (typeof document === "undefined") return
+    const md = renderSarahEp289BriefMarkdown({
+      prospectRef: this.sessionToken ? this.sessionToken.slice(0, 16) : "local",
+      executionMode: this.executionMode,
+      latestReceipt: this.latestReceipt,
+      plugins: this.plugins,
+      rsiLoops: this.rsiLoops,
+      transcripts: this.transcriptsCache
+    })
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = "openagents-sarah-ep289-brief.md"
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    URL.revokeObjectURL(url)
+  }
+}
+
+export const sarahEp289Controller = new SarahEp289ClientController()

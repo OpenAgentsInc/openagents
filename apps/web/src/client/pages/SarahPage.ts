@@ -45,7 +45,7 @@ export { sarahFunnelController, setSarahVoiceTestOverrides, type SarahVoiceTestO
 
 /**
  * Public voice-first Quantum Risk Assessment & Lead-Generation Funnel at
- * `https://openagents.com/sarah` (`openagents.sarah.quantum_funnel.v1`).
+ * `https://openagents.com/quantum` (`openagents.sarah.quantum_funnel.v1`).
  */
 
 export const SarahCanvasTab = Schema.Literals(["scorecard", "repo", "services", "knowledge"])
@@ -600,7 +600,7 @@ export const SarahPage = Html.component({
           "data-rest": "true"
         })
         .children(
-          SiteHeader(h, "/sarah"),
+          SiteHeader(h, "/quantum"),
           h.main.class("oa-sarah-rest-stage").children(
             PresenceOrbButton(h, {
               state: "idle",

@@ -2,9 +2,14 @@
 
 Product specifications, historical forensics, media/voice/lip-sync architecture audits, and validation receipts for **Sarah**.
 
+## Active Web Surfaces (`/sarah` & `/quantum`)
+
+- **`https://openagents.com/sarah` (`openagents.sarah.ep289_general.v1`)** — **Episode 289 Composable General Agent Front Door:** Live Gemini 4 voice (`@openagentsinc/voice`) and text interface to the unified `OpenAgents` agent (`Local` Agent Q on Psionic at `$0.00` | `Cloud` One Router `coder.route.v3` in USD Credits), featuring the live **Test-Time Capabilities contra Test-Time Compute** plugin studio (`draft -> sandbox NIP-EVAL -> Ch 274 quarantine -> NIP-EXT registry`), **RSI-as-a-Service** loop launcher, 2026 Architecture Knowledge Deck, and GitHub Repo / `/chat` workspace sync. Calibrated and promoted via RSI Dogfood Run #3 (`docs/rsi/baselines/dogfood-run3-sarah-289-receipt.json` & `docs/rsi/baselines/sarah-ep289-reanchor-policy.json`).
+- **`https://openagents.com/quantum` (`openagents.sarah.quantum_funnel.v1`)** — **Post-Quantum Cryptographic Risk & Hardening Advisor** ([`2026-12-03-sarah-quantum-risk-web-funnel-spec.md`](2026-12-03-sarah-quantum-risk-web-funnel-spec.md)): zero-form 5-surface Quantum Exposure Scorecard, live port-443 `X25519MLKEM768` TLS 1.3 probe, CycloneDX CBOM repository scanner, full NIST FIPS 203/204/205 reference deck, and fixed-USD hardening sprints.
+
 ## Documents & Artifacts
 
-- [`2026-12-03-sarah-quantum-risk-web-funnel-spec.md`](2026-12-03-sarah-quantum-risk-web-funnel-spec.md) — **active specification** (`openagents.sarah.quantum_funnel.v1`) for `https://openagents.com/sarah`: Gemini 4 Live (`@openagentsinc/voice`) + reusable `@openagentsinc/ui` voice/scorecard components, zero-form Quantum Risk Assessment funnel, full NIST PQC knowledge base, and the OpenAgents Quantum Hardening & agentic engineering service ladder.
+- [`2026-12-03-sarah-quantum-risk-web-funnel-spec.md`](2026-12-03-sarah-quantum-risk-web-funnel-spec.md) — specification (`openagents.sarah.quantum_funnel.v1`) now served at `https://openagents.com/quantum`: Gemini 4 Live (`@openagentsinc/voice`) + reusable `@openagentsinc/ui` voice/scorecard components, zero-form Quantum Risk Assessment funnel, full NIST PQC knowledge base, and the OpenAgents Quantum Hardening & agentic engineering service ladder.
 - [`2026-11-23-sarah-media-google-lipsync-audit.md`](2026-11-23-sarah-media-google-lipsync-audit.md) — full audit of the deleted `docs/sarah/` corpus, Google stack usage, lip-sync research, and phased completion plan.
 - [`sarah-direction.json`](sarah-direction.json) — canonical Sarah voice (`gemini-2.5-pro-tts` `Sulafat` primary / `Leda` alternate; `en-US-Chirp3-HD-Leda` realtime), gender anchor, visual direction, vertical-slice geometry, and audio targets (`openagents.sarah.avatar_direction.v2`).
 - [`receipts/2026-11-23-sarah-mvp-validation.md`](receipts/2026-11-23-sarah-mvp-validation.md) — initial live end-to-end MVP validation receipt (live `voice-host` `Leda` latency + Vertex portrait + Chirp 3 HD + Segmind Pruna vs. Kling A/B).

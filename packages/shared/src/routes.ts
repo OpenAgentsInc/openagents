@@ -16,6 +16,10 @@ export const AppRoute = Route.union({
   SarahSession: Route.make("/sarah/:sessionToken", {
     params: { sessionToken: Schema.String }
   }),
+  Quantum: Route.make("/quantum"),
+  QuantumSession: Route.make("/quantum/:sessionToken", {
+    params: { sessionToken: Schema.String }
+  }),
   Login: Route.make("/login", {
     search: {
       next: Schema.optional(Schema.String),

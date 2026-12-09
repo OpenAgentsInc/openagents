@@ -775,6 +775,83 @@ export const SARAH_PUBLIC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object
 )
 
 /**
+ * Registered static authorization policy for Episode 289 Composable General Agent
+ * Sarah routes at `/sarah` (`src/server/routes/sarahEp289Routes.ts`).
+ */
+export const SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS = {
+  initSession: {
+    method: "POST",
+    path: "/api/public/sarah-agent/session",
+    authScope: "public",
+    summary: "Initialize or resume an isolated Episode 289 Composable General Agent Sarah session"
+  },
+  mintVoiceToken: {
+    method: "POST",
+    path: "/api/public/sarah-agent/voice-token",
+    authScope: "public",
+    summary: "Mint a single-use, origin- and rate-gated Gemini Live Realtime voice token for /sarah"
+  },
+  textTurn: {
+    method: "POST",
+    path: "/api/public/sarah-agent/turn",
+    authScope: "public",
+    summary: "Run an Episode 289 Composable General Agent turn through One Router + Sarah"
+  },
+  executeTool: {
+    method: "POST",
+    path: "/api/public/sarah-agent/tool-call",
+    authScope: "public",
+    summary: "Execute Sarah Episode 289 tools (One Router, Test-Time Plugins, RSI loops, mode switch, KB)"
+  },
+  recordVoiceTurn: {
+    method: "POST",
+    path: "/api/public/sarah-agent/voice-turn",
+    authScope: "public",
+    summary: "Persist completed realtime voice turn text transcripts and playable RIFF WAV audio blobs"
+  },
+  listRecordings: {
+    method: "GET",
+    path: "/api/public/sarah-agent/recordings/:sessionToken",
+    authScope: "public",
+    summary: "List persisted text transcript turns and RIFF WAV audio recording metadata for a Sarah session"
+  },
+  downloadAudio: {
+    method: "GET",
+    path: "/api/public/sarah-agent/audio/:sessionToken/:audioId",
+    authScope: "public",
+    summary: "Stream a persisted RIFF WAV voice turn audio recording for a signed Sarah session"
+  },
+  downloadBrief: {
+    method: "GET",
+    path: "/api/public/sarah-agent/brief/:sessionToken",
+    authScope: "public",
+    summary: "Download the signed session's Episode 289 Route, Plugin & RSI Brief (.md)"
+  },
+  listGitHubRepos: {
+    method: "GET",
+    path: "/api/public/sarah-agent/github/repos",
+    authScope: "authenticated",
+    summary: "List connected GitHub repositories for a logged-in OpenAgents account on /sarah"
+  },
+  analyzeRepo: {
+    method: "POST",
+    path: "/api/public/sarah-agent/repo-analyze",
+    authScope: "authenticated",
+    summary: "Attach and inspect a GitHub repository from /sarah and sync into OpenAgents Web UI (/chat/:id)"
+  },
+  repoWorkspaceChat: {
+    method: "POST",
+    path: "/api/public/sarah-agent/repo-chat",
+    authScope: "authenticated",
+    summary: "Send an authenticated repo-grounded chat message synced directly with /chat/:id"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const SARAH_EP289_PUBLIC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered static authorization policy for Uniform Action Bus & Catalog Export routes
  * (`src/server/routes/actionInvokeRoutes.ts`, #14467).
  */
@@ -1269,7 +1346,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "operatorInboxRoutes",
   "companyAlignmentLoraRoutes",
   "openagentsHandoffRoutes",
-  "meshRoutes"
+  "meshRoutes",
+  "sarahEp289Routes"
 ]
 
 /**

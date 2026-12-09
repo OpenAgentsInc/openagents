@@ -19,6 +19,7 @@ export * from "./operator-roles.ts"
 export * from "./operator-triage-policy.ts"
 export * from "./reanchor.ts"
 export * from "./router-calibration.ts"
+export * from "./sarah-ep289.ts"
 export {
   AT_LEVELS,
   AT_LEVEL_SPECS,

@@ -599,18 +599,30 @@ export const fitReAnchorDecisionSettings = (
             const st = scoreDecisionSettingsOnExamples(foldSettings, [ex], metric)
             const fnC = ex.falseNegativeCost !== undefined && ex.falseNegativeCost > 0 ? ex.falseNegativeCost : 1
             const fpC = ex.falsePositiveCost !== undefined && ex.falsePositiveCost > 0 ? ex.falsePositiveCost : 1
-            const p = ex.probabilities?.[paramName]
-            const truth = ex.expectedBooleans?.[paramName]
-            if (typeof p === "number" && typeof truth === "boolean") {
-              const pred = p >= foldFit.value
-              if (pred && truth) oofPredTp += 1
-              else if (pred && !truth) oofPredFp += 1
-              else if (!pred && truth) oofPredFn += 1
+            let exCorrect = 0
+            let exTotal = 0
+            for (const [tName, tVal] of Object.entries(foldSettings.thresholds)) {
+              const p = ex.probabilities?.[tName]
+              const truth = ex.expectedBooleans?.[tName]
+              if (typeof p === "number" && typeof truth === "boolean") {
+                const pred = p >= tVal
+                exTotal += 1
+                if (pred && truth) {
+                  oofPredTp += 1
+                  exCorrect += 1
+                } else if (pred && !truth) {
+                  oofPredFp += 1
+                } else if (!pred && truth) {
+                  oofPredFn += 1
+                } else {
+                  exCorrect += 1
+                }
+              }
             }
-            oofTotal += 1
-            oofMaxCost += Math.max(fnC, fpC)
-            oofWeightedCost += (st.expectedLossBps / 10_000) * Math.max(fnC, fpC)
-            if (st.objectiveBps === 10_000) oofCorrect += 1
+            oofTotal += exTotal > 0 ? exTotal : 1
+            oofCorrect += exTotal > 0 ? exCorrect : st.objectiveBps === 10_000 ? 1 : 0
+            oofMaxCost += Math.max(fnC, fpC) * Math.max(1, exTotal)
+            oofWeightedCost += (st.expectedLossBps / 10_000) * Math.max(fnC, fpC) * Math.max(1, exTotal)
           }
         }
 

@@ -1,0 +1,151 @@
+{
+  "schema": "openagents.rsi.dogfood-receipt.v1",
+  "runId": "rsi_dogfood_run3_sarah_ep289",
+  "recordedAtIso": "2026-12-09T23:35:35.008Z",
+  "currency": "USD",
+  "budgetSummary": {
+    "perLoopMonthlyCapUsdMicros": 10000000,
+    "perLoopMonthlyCapUsd": "$10.00",
+    "totalRunSpendUsdMicros": 1167000,
+    "totalRunSpendUsd": "$1.17",
+    "withinAllCaps": true
+  },
+  "sarahEp289Summary": {
+    "totalTurns": 64,
+    "routeCount": 8,
+    "quantumRouteMovedTo": "/quantum",
+    "sarahFrontDoorRoute": "/sarah",
+    "baselineAccuracyBps": 7500,
+    "championAccuracyBps": 10000,
+    "reanchorThresholdsBefore": {
+      "sarah.ep289.route_sure_prob": 0.5,
+      "sarah.ep289.plugin_synthesis_prob": 0.82,
+      "sarah.ep289.rsi_launch_prob": 0.8,
+      "sarah.ep289.quantum_handoff_prob": 0.3
+    },
+    "reanchorThresholdsAfter": {
+      "sarah.ep289.plugin_synthesis_prob": 0.44,
+      "sarah.ep289.quantum_handoff_prob": 0.665,
+      "sarah.ep289.route_sure_prob": 0.67,
+      "sarah.ep289.rsi_launch_prob": 0.445
+    },
+    "reanchorCvBeforeBps": 8448,
+    "reanchorCvAfterBps": 10000,
+    "reanchorLlmTokenCostUsdMicros": 0,
+    "sqliteRestartVerified": true,
+    "oaProCliVerified": true,
+    "persistedPolicyPath": "docs/rsi/baselines/sarah-ep289-reanchor-policy.json"
+  },
+  "loops": [
+    {
+      "slug": "sarah-ep289-launch",
+      "systemTag": "rsi:sarah-ep289-launch",
+      "template": "T6_custom_scorer",
+      "direction": "maximize",
+      "unitLabel": "Sarah Ep289 Pass@1 (%)",
+      "monthlyCapUsdMicros": 10000000,
+      "monthlyCapUsd": "$10.00",
+      "totalSpentUsdMicros": 1167000,
+      "totalSpentUsd": "$1.17",
+      "explorerConfirmReads": 0,
+      "proposerConfirmReads": 0,
+      "holdoutLeakageCount": 0,
+      "calibrationReceipt": {
+        "schema": "openagents.rsi.calibration.v1",
+        "receiptId": "rsic_91ad62acbdf531c1",
+        "loopId": "rsi_e365e5016fc6bdc5",
+        "benchmarkId": "rsib_95120cf2e5f55455",
+        "casesSha256": "23d5327cacb870d11439ca3def424782bb1db03805e26e1e57bb60178bb5a90a",
+        "scorerSha256": "0f361308f22f2b65784630a56b76310117fcd1c908f05c57cbd6ac748177b7d7",
+        "policySha256": "78046174b1cc60096dca28fecfde14684846c4b0622a2f5dd9b0ec1746e5c92f",
+        "devCaseCount": 29,
+        "canaryCaseCount": 12,
+        "confirmCaseCount": 19,
+        "vaultCaseCount": 16,
+        "nullProbeScoreBps": 0,
+        "nullProbeCaughtFailure": true,
+        "baselineScoreBps": 7500,
+        "baselineRepeatabilityCvBps": 0,
+        "maxRepeatabilityCvBps": 300,
+        "baselineHarnessErrors": 0,
+        "confirmProtected403Verified": true,
+        "estimatedCycleUsdMicros": 1306818,
+        "admitted": true,
+        "reason": "ok",
+        "calibratedAtMs": 1796859297264
+      },
+      "shift1DeadEnd": {
+        "claimId": "exp_d8f64d0ced43",
+        "outcome": "rolled_back_sprt_bailout",
+        "lever": "L-D_operator_policy",
+        "failureCode": "F2_BLIND_MUTATION",
+        "debitedUsdMicros": 80000,
+        "debitedUsd": "$0.08",
+        "rolledBackCleanly": true
+      },
+      "shift2Champion": {
+        "claimId": "exp_e315205689e7",
+        "outcome": "promoted",
+        "lever": "L-D_operator_policy",
+        "optimizerKind": "reanchor_coord_cv.v1",
+        "debitedUsdMicros": 675000,
+        "debitedUsd": "$0.68",
+        "reanchorCvBeforeBps": 8448,
+        "reanchorCvAfterBps": 10000,
+        "reanchorLlmTokenCostUsdMicros": 0,
+        "fittedThresholds": {
+          "sarah.ep289.plugin_synthesis_prob": 0.44,
+          "sarah.ep289.quantum_handoff_prob": 0.665,
+          "sarah.ep289.route_sure_prob": 0.67,
+          "sarah.ep289.rsi_launch_prob": 0.445
+        },
+        "promotionReceipt": {
+          "schema": "openagents.rsi.promotion-receipt.v1",
+          "promotionId": "rsip_62a75583e067aded",
+          "loopId": "rsi_e365e5016fc6bdc5",
+          "claimId": "exp_e315205689e7",
+          "lever": "L-D_operator_policy",
+          "promotionMode": "refinery_auto_merge",
+          "admitted": true,
+          "reason": "promoted",
+          "previousScoreBps": 7500,
+          "newChampionScoreBps": 10000,
+          "confirmDeltaBps": 2500,
+          "devDeltaBps": 4138,
+          "generalizationGapBps": 1638,
+          "rescuesN01": 8,
+          "regressionsN10": 0,
+          "pMcNemarOneSided": 0.00390625,
+          "bootstrapLow95Bps": 2105,
+          "bootstrapHigh95Bps": 6316,
+          "efficiencyGainBps": 0,
+          "spentUsdMicros": 675000,
+          "costPerBasisPointMicros": 270,
+          "promotedArtifactRef": "commit:972d62d49e10b0c7038bdfb8a977c7951b40f53c",
+          "createdAtMs": 1796859334883
+        },
+        "dseVerification": {
+          "admitted": true,
+          "reason": "ok",
+          "compiledArtifactId": "940451965468488764f5da82682fd21ddb558be9d416f7b13cb517e4b7965117",
+          "coversFullArtifact": true,
+          "hasSealedHoldout": true,
+          "holdoutDistinctFromTrain": true,
+          "claimedOptimizerKind": "reanchor_coord_cv.v1",
+          "executedOptimizerKind": "reanchor_coord_cv.v1",
+          "datasetRev": "23d5327cacb870d11439ca3def424782bb1db03805e26e1e57bb60178bb5a90a",
+          "trainSplitSha256": "542caf7af3df61ecc2904a80ad8f27679e449db08e2f3325ccab508bb3f08505",
+          "holdoutSplitSha256": "846fb7bfee7b9e6c7b410223b83d5de02998f87d131474f89858d7b698737888",
+          "championExpectedLossMicros": 4841000,
+          "candidateExpectedLossMicros": 630000
+        }
+      },
+      "vaultAudit": {
+        "rung": "rung_4_vault_audit",
+        "passed": true,
+        "generalizationGapBps": 1638,
+        "verdict": "warn_high_gap"
+      }
+    }
+  ]
+}

@@ -293,6 +293,7 @@ export interface SarahTextReplyInput {
   readonly scorecard: QuantumExposureScorecard
   readonly oidcToken?: string | null | undefined
   readonly repoContext?: string | null | undefined
+  readonly systemInstructionOverride?: string | undefined
 }
 
 export interface SarahTextReplyOutput {
@@ -486,7 +487,9 @@ export class SarahHostedBroker extends Context.Service<
                   .join("; ")
               : "none"
           const repoBlock = input.repoContext ? `\n\n## Attached Repository Scan\n${input.repoContext}` : ""
-          const systemPrompt = `${SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION}\n\n## Live Prospect Scorecard\n- Overall Tier: ${input.scorecard.overallTier} (${input.scorecard.completenessPct}% profile captured)\n- Recommended Offer ID: ${input.scorecard.recommendedOfferId}\n- Live TLS Probes: ${probesSummary}\n- Relevant PQC Facts:\n${kbFacts}${repoBlock}\n\nKeep replies concise, technically grounded, USD-only on pricing, and never mention internal voice IDs.`
+          const systemPrompt =
+            input.systemInstructionOverride ??
+            `${SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION}\n\n## Live Prospect Scorecard\n- Overall Tier: ${input.scorecard.overallTier} (${input.scorecard.completenessPct}% profile captured)\n- Recommended Offer ID: ${input.scorecard.recommendedOfferId}\n- Live TLS Probes: ${probesSummary}\n- Relevant PQC Facts:\n${kbFacts}${repoBlock}\n\nKeep replies concise, technically grounded, USD-only on pricing, and never mention internal voice IDs.`
 
           if (directKey) {
             try {

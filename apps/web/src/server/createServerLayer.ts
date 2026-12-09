@@ -162,7 +162,9 @@ import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
 import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
 import { ProviderExecutionRoutes } from "./routes/providerExecutionRoutes.ts"
 import { PublicProjectRoutes } from "./routes/publicProjectRoutes.ts"
+import { SarahEp289Routes } from "./routes/sarahEp289Routes.ts"
 import { SarahRoutes } from "./routes/sarahRoutes.ts"
+import { SarahEp289Service } from "./SarahEp289Service.ts"
 import { SarahFunnelService } from "./SarahFunnelService.ts"
 import { RemoteRuntimeRoutes } from "./routes/remoteRuntimeRoutes.ts"
 import { RuntimeRoutes } from "./routes/runtimeRoutes.ts"
@@ -628,6 +630,17 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SarahFunnelService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     SwarmXpRewardsServiceLive,
     MeshServiceLive,
+    SarahEp289Service.layerLive.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          BaseStores,
+          OpenAgentsCloudRouterLive,
+          TestTimeCapabilityServiceLive,
+          ActionInvokeServiceLive,
+          ActionCatalogBridgeLayer
+        )
+      )
+    ),
     CompanyAlignmentLoraService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
     TestTimeCapabilityServiceLive
   ).pipe(
@@ -887,6 +900,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     UpdateRoutes,
     PublicProjectRoutes,
     SarahRoutes,
+    SarahEp289Routes,
     McpHttpRoutes,
     McpGatewayRoutes,
     layerHttp(App, {

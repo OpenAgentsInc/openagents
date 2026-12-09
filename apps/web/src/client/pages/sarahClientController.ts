@@ -329,7 +329,7 @@ export class SarahFunnelClientController {
           email: cleanEmail,
           ...(this.magicPendingToken ? { pending: this.magicPendingToken } : {}),
           code: cleanCode,
-          next: "/sarah"
+          next: "/quantum"
         })
       })
       const data = (await res.json()) as { readonly ok?: boolean; readonly error?: string }
@@ -357,12 +357,12 @@ export class SarahFunnelClientController {
 
   openOAuthPopup(provider: "GitHubOAuth" | "GoogleOAuth"): void {
     if (typeof window === "undefined") return
-    const url = `/api/auth/workos/oauth/start?provider=${encodeURIComponent(provider)}&next=${encodeURIComponent("/sarah?auth_popup=1")}`
+    const url = `/api/auth/workos/oauth/start?provider=${encodeURIComponent(provider)}&next=${encodeURIComponent("/quantum?auth_popup=1")}`
     const popup = window.open(url, "oa_sarah_oauth", "popup=yes,width=520,height=660")
     if (!popup) {
-      // Fallback if browser blocked popup: stay on /sarah via return_to
+      // Fallback if browser blocked popup: stay on /quantum via return_to
       window.location.assign(
-        `/api/auth/workos/oauth/start?provider=${encodeURIComponent(provider)}&next=${encodeURIComponent("/sarah")}`
+        `/api/auth/workos/oauth/start?provider=${encodeURIComponent(provider)}&next=${encodeURIComponent("/quantum")}`
       )
       return
     }
@@ -380,7 +380,7 @@ export class SarahFunnelClientController {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         credentials: "same-origin",
-        body: JSON.stringify({ returnTo: "/sarah?auth_popup=1" })
+        body: JSON.stringify({ returnTo: "/quantum?auth_popup=1" })
       })
       const data = (await res.json()) as {
         readonly authorizeUrl?: string

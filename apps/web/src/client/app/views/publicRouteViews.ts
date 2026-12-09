@@ -6,11 +6,15 @@ import {
   PublicProjectsDirectoryPage,
   PublicTeamPage
 } from "../../pages/PublicProjectsPage.ts"
+import { SarahEp289Page } from "../../pages/SarahEp289Page.ts"
 import { SarahPage } from "../../pages/SarahPage.ts"
 
 /**
- * Renders unauthenticated public web routes (`/p`, `/openagents`, `/sarah`)
+ * Renders unauthenticated public web routes (`/p`, `/openagents`, `/sarah`, `/quantum`)
  * inside the standard dark OpenAgents `ThemeProvider`.
+ *
+ * - `/sarah` (`/sarah/:sessionToken`) -> Episode 289 Composable General Agent Sarah
+ * - `/quantum` (`/quantum/:sessionToken`) -> Post-Quantum Cryptographic Risk & Hardening Advisor
  */
 export const renderPublicRouteIfMatched = <Msg>(
   h: Html.H<Msg>,
@@ -21,15 +25,32 @@ export const renderPublicRouteIfMatched = <Msg>(
       return ThemeProvider(h, {
         theme: "dark",
         className: "min-h-screen bg-surface"
-      }).children(SarahPage(h, { key: "sarah-funnel", props: {} }))
+      }).children(SarahEp289Page(h, { key: "sarah-ep289", props: {} }))
 
     case "SarahSession":
       return ThemeProvider(h, {
         theme: "dark",
         className: "min-h-screen bg-surface"
       }).children(
+        SarahEp289Page(h, {
+          key: `sarah-ep289-${route.params.sessionToken}`,
+          props: { sessionToken: route.params.sessionToken }
+        })
+      )
+
+    case "Quantum":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(SarahPage(h, { key: "quantum-funnel", props: {} }))
+
+    case "QuantumSession":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
         SarahPage(h, {
-          key: `sarah-funnel-${route.params.sessionToken}`,
+          key: `quantum-funnel-${route.params.sessionToken}`,
           props: { sessionToken: route.params.sessionToken }
         })
       )
