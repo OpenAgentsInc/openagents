@@ -373,7 +373,9 @@ export const renderAppChatInfoSidebar = (
           : {})
       }
     }),
-    ...model.jobs.map((job): ChatInfoWorkItem<AppMsg> => {
+    ...model.jobs
+      .filter((job) => job.status === "running" || job.id === model.activeJobId)
+      .map((job): ChatInfoWorkItem<AppMsg> => {
       const expanded = model.activeJobId === job.id
       const elapsed = formatBackgroundJobElapsed(job, nowMs)
       const detail =

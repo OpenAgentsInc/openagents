@@ -297,7 +297,7 @@ describe("SidebarAccountMenu escape-hatch popover (#14575)", () => {
           initials: "CD",
           creditsBadge: "$18.50",
           creditsTestId: "sidebar-credits-amount",
-          appVersion: "v1.0.0-rc13",
+          appVersion: "v1.0.0-rc14",
           testId: "sidebar-account-menu-trigger"
         },
         onEmit: {

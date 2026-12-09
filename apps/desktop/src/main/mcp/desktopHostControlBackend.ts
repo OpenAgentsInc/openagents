@@ -882,6 +882,24 @@ export function createDesktopHostControlBackend(
       }
       const includePeers = input.includePeers !== false
       const includeTorrents = input.includeTorrents !== false
+      const rawTorrents = seeding.torrents ?? []
+      const totalBytes = rawTorrents.reduce((sum, t) => sum + (t.totalBytes || 0), 0)
+      const compactTorrents = rawTorrents.map((t) => ({
+        id: t.id,
+        displayName: t.displayName,
+        state: t.state,
+        totalBytes: t.totalBytes,
+        verifiedBytes: t.verifiedBytes,
+        progressPct:
+          t.totalBytes > 0 ? Math.min(100, Math.round((t.verifiedBytes / t.totalBytes) * 100)) : 0,
+        seeders: t.seeders,
+        leechers: t.leechers,
+        connectedPeers: t.connectedPeers,
+        uploadBytesPerSec: t.uploadBytesPerSec,
+        downloadBytesPerSec: t.downloadBytesPerSec,
+        uploadedBytes: t.uploadedBytes,
+        ...(t.error ? { error: t.error } : {})
+      }))
       return redactSwarmMcpPayload({
         ok: true,
         enabled: seeding.enabled,
@@ -891,6 +909,7 @@ export function createDesktopHostControlBackend(
         piratefaceKeyConfigured: seeding.piratefaceKeyConfigured,
         ...(seeding.listenPort !== undefined ? { listenPort: seeding.listenPort } : {}),
         activeTorrents: seeding.activeTorrents,
+        totalBytes,
         connectedPeers: seeding.connectedPeers,
         lanPeers: seeding.lanPeers ?? 0,
         downloadBytesPerSec: seeding.downloadBytesPerSec ?? 0,
@@ -901,10 +920,12 @@ export function createDesktopHostControlBackend(
         hfFirst: seeding.hfFirst,
         ...(seeding.discovery ? { discovery: seeding.discovery } : {}),
         trackers: (seeding.trackers ?? []).map((t) => ({
-          ...t,
-          url: redactTrackerUrlTs(t.url)
+          url: redactTrackerUrlTs(t.url),
+          status: t.status,
+          seeders: t.seeders,
+          leechers: t.leechers
         })),
-        ...(includeTorrents ? { torrents: seeding.torrents ?? [] } : {}),
+        ...(includeTorrents ? { torrents: compactTorrents } : {}),
         ...(includePeers ? { peers: seeding.peers ?? [] } : {})
       })
     },

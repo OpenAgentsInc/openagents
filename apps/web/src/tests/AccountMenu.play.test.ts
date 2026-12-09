@@ -118,7 +118,7 @@ describe("Sidebar Account Escape-Hatch Popover & /settings* Chat Redirect (@effe
           yield* play.expect(Locator.testId("account-menu-item-version")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-sign-out")).toExist()
           yield* play.expect(Locator.testId("account-menu-item-toggle-theme")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc13")
+          yield* play.expect(Locator.testId("sidebar-account-menu-version")).toHaveText("v1.0.0-rc14")
 
           // 2. Picking "Open Settings in chat" stays in chat (no standalone settings-page) and prefills /settings
           yield* play.click(Locator.testId("account-menu-item-settings"))
