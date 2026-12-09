@@ -15,6 +15,7 @@ import {
 import {
   UiComposerPage,
   UiDesktopKitPage,
+  UiGpuTopiaShowcase,
   UiMultiplayerRoomShowcase,
   UiShowcase,
   UiSidebarShowcase
@@ -247,6 +248,18 @@ export const renderEarlyPublicOrAuthRoute = (
       key: "ui-multiplayer-room-showcase",
       props: { theme: model.theme }
     })
+  }
+
+  if (import.meta.env.DEV && model.route._tag === "UiGpuTopia" && !uiRouteBlocked) {
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(
+      UiGpuTopiaShowcase(h, {
+        key: "ui-gputopia-showcase",
+        props: { theme: "dark" }
+      })
+    )
   }
 
   // The component library: dev-only route, kept out of production bundles.

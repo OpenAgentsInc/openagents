@@ -55,6 +55,7 @@ export const AppRoute = Route.union({
   UiComposer: Route.make("/ui/composer"),
   UiDesktopKit: Route.make("/ui/desktop-kit"),
   UiMultiplayer: Route.make("/ui/multiplayer"),
+  UiGpuTopia: Route.make("/ui/gputopia"),
   Library: Route.make("/library"),
   LibraryGroup: Route.make("/library/:group", { params: { group: Schema.String } }),
   LibraryComponent: Route.make("/library/:group/:component", {

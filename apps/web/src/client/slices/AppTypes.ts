@@ -575,6 +575,7 @@ export const isUiShowcaseRoute = (route: AppRoute): boolean =>
   route._tag === "UiComposer" ||
   route._tag === "UiDesktopKit" ||
   route._tag === "UiMultiplayer" ||
+  route._tag === "UiGpuTopia" ||
   isLibraryRoute(route)
 
 /** `/library` and its deep links, `/library/:group/:component/:story`. */
