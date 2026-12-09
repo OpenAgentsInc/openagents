@@ -1,9 +1,11 @@
 # OpenAgents protocols
 
-> **Post-Quantum Encryption, Confidential Inference & Multi-Class XP (December 2026):**
+> **Post-Quantum Encryption, Confidential Inference, Sovereign Spaces & Multi-Class XP (December 2026):**
 > These Nostr protocol contracts compose directly with OpenAgents' live post-quantum
 > encryption stack ([`RFC-001 · Securing OpenAgents`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md)),
 > 4-tier device-agnostic Confidential Inference ([`RFC-002 · Confidential Inference (OACI v1)`](../../../../docs/encryption/RFC-002-confidential-inference.md)),
+> post-lattice Sovereign Meeting Spaces ([`RFC-003 · Sovereign Meeting Spaces (OASM v1)`](../../../../docs/encryption/RFC-003-sovereign-meeting-spaces.md)
+> and [`NIP-OBLIVIOUS`](NIP-OBLIVIOUS.md)),
 > and unified `Earn Mode` / multi-class `NIP-XP` rewards ([`docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md`](../../../../docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md)).
 > Earlier pre-Nuke Rust crate paths (`crates/*`) mentioned in historical v1 notes
 > below were archived at commit `0b401561a0^`; active implementations live in
@@ -335,6 +337,7 @@ a synthetic vault run with a verified Google-attested HPKE endpoint.
 | [NIP-ATT](NIP-ATT.md) | Confidential Space implementation of attested workloads, plus fixture-tested client verification of raw TDX, SEV-SNP and NRAS GPU evidence (`att-platforms`) HPKE carriage with per-chunk sealed output (`att-seal`), and Rekor, rebuild, approval-set and sealed-receipt verification (`att-release`); other roles remain designed: public releases with measurements, sources, rebuilds, and Rekor entries; release heads with notice delays and rollback refusal; attested endpoint keys bound into TEE evidence; evidence-computed levels (`open`, `hardened`, `tee`, `tee-cloud`); sealed CJ/DEC jobs with ciphertext-digest receipts. | `3202`, `3203`, `30202`, `30203`; sealed jobs on CJ/DEC. |
 | [NIP-DEPLOY](NIP-DEPLOY.md) | Implemented public deploy status: a signed event for each phase of a staging or production build and deploy, and a lane head for each environment, from one announcer key. The Grid's build billboard reads them. | `3205`, `30205`. |
 | [NIP-VAULT](NIP-VAULT.md) | Device-only `user` tier implemented; `sealed` tier implemented in Rust (`oa-vault` wraps, `vault-sealed` client and attested workload; deployment pending); `operator` tier implemented as a labeled, audited custody profile (`vault-operator`): chunked AES-256-GCM objects, `user` / `sealed` (HPKE mode_psk to an attested system key plus the person's share) / `operator` wraps, key slots, key indexes for crypto-shredding, and session, request, lease, and revoke formats. | No new kinds; blobs by digest; slots and leases on shared `3188`. |
+| [NIP-OBLIVIOUS](NIP-OBLIVIOUS.md) | Draft normative spec (`RFC-003` / `#14615`, target `#authority` `protocols/nostr/relay/relay_oblivious.coax`): metadata-blind meeting-space relays with epoch-rotated opaque `m`-tag mailboxes (`BLAKE3-DeriveKey` over `PQ-MLS` `0xF003` `exporter_secret`), strict `4 KiB / 16 KiB / 64 KiB` fixed-bucket padding, zero plaintext `p`/`h` tags or `secp256k1` NIP-42 auth, anonymous hash-only `PQ-RLN` nullifier admission, `PQ-Sphinx` blinded paths, and PIR-ready `OBLIVIOUS-PULL` retrieval. | `3206`, `24300`, `30206`. |
 
 Discovery heads are mutable. Exact signed records and artifact digests pin
 execution. Publication, installation, enablement, selection, grants, admission,
@@ -390,11 +393,13 @@ NIP-32 `1985` labels or external `24200` frames, aren't claims.
 | `3203` | [NIP-ATT](NIP-ATT.md) | Independent rebuild statement |
 | `3204` | [NIP-AGENT](NIP-AGENT.md) | Owner-published gateway execution receipt |
 | `3205` | [NIP-DEPLOY](NIP-DEPLOY.md) | Deploy phase event |
+| `3206` | [NIP-OBLIVIOUS](NIP-OBLIVIOUS.md) | Stored oblivious mailbox envelope |
 | `13193` | [NIP-XP](NIP-XP.md) | Trainer profile |
 | `13195` | [NIP-XP](NIP-XP.md) | Key link |
 | `23300` | [NIP-MV](NIP-MV.md) | Pose frame |
 | `23301` | [NIP-MV](NIP-MV.md) | Gesture |
 | `23302` | [NIP-MV](NIP-MV.md) | Zone command |
+| `24300` | [NIP-OBLIVIOUS](NIP-OBLIVIOUS.md) | Ephemeral live oblivious cell / SURB frame |
 | `25900` | [NIP-CJ](NIP-CJ.md) | Conversation job request |
 | `25910` | [NIP-DEC](NIP-DEC.md) | Decision job request or cancel |
 | `25920` | [NIP-CJ](NIP-CJ.md) | Execution request or control |
@@ -422,6 +427,7 @@ NIP-32 `1985` labels or external `24200` frames, aren't claims.
 | `30202` | [NIP-ATT](NIP-ATT.md) | Release head |
 | `30203` | [NIP-ATT](NIP-ATT.md) | Attested endpoint |
 | `30205` | [NIP-DEPLOY](NIP-DEPLOY.md) | Deploy lane head |
+| `30206` | [NIP-OBLIVIOUS](NIP-OBLIVIOUS.md) | Epoch oblivious mailbox checkpoint (`PQ-RLN` root & family policy) |
 | `33300` | [NIP-MV](NIP-MV.md) | World definition |
 | `33301` | [NIP-MV](NIP-MV.md) | Entity state |
 
