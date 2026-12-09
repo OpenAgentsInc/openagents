@@ -27,6 +27,7 @@ import {
   providerDisplayName
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { isDevWalletUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   readLocalActivityLogMode,
   readLocalAdvancedProjectView,
@@ -116,6 +117,7 @@ import {
   voiceEventsSubscription,
   voiceUpdateHandlers
 } from "./slices/VoiceSlice.ts"
+import { meshUpdateHandlers } from "./slices/MeshSlice.ts"
 
 export {
   AppMessage,
@@ -419,8 +421,19 @@ export const App = AppSpec.make({
     ...keybindingAndMruUpdateHandlers,
     ...sessionViewUpdateHandlers,
     ...settingsAndOverlaysUpdateHandlers,
+    ...meshUpdateHandlers,
 
     ChangedRoute: ($, { route }) => {
+      if (
+        route._tag === "MeshTab" &&
+        route.params.tab.trim().toLowerCase() === "wallet" &&
+        !isDevWalletUiEnabled()
+      ) {
+        const creditsTarget = AppRoute.MeshTab({ params: { tab: "credits" } })
+        return $.evolve({ route: creditsTarget }).run(
+          Command.map(Router.replace(AppRoute, creditsTarget), () => Component.noop)
+        )
+      }
       if (isSettingsRoute(route) || isLegacyRetiredWorkspaceRoute(route)) {
         const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
         const acctKey = auth?.accountId ?? auth?.email ?? null
@@ -530,6 +543,10 @@ export const App = AppSpec.make({
       const routeTeamId = routeTeamIdOf($.model.route)
       const redirectedFromRetired =
         isSettingsRoute($.model.route) || isLegacyRetiredWorkspaceRoute($.model.route)
+      const redirectedFromDisabledWallet =
+        $.model.route._tag === "MeshTab" &&
+        $.model.route.params.tab.trim().toLowerCase() === "wallet" &&
+        !isDevWalletUiEnabled()
       const projects = AsyncResult.isSuccess($.queries.projects)
         ? $.queries.projects.value.projects
         : []
@@ -569,7 +586,9 @@ export const App = AppSpec.make({
       const evolved = $.evolve({
         ...(redirectedFromRetired
           ? { route: AppRoute.Conversation({ params: { id: nextSessionId } }) }
-          : {}),
+          : redirectedFromDisabledWallet
+            ? { route: AppRoute.MeshTab({ params: { tab: "credits" } }) }
+            : {}),
         ...(mintedFresh || routeProjectId !== null
           ? {
               sessionId: nextSessionId,
@@ -623,6 +642,14 @@ export const App = AppSpec.make({
               ]
             : []),
           ...(prefill !== null ? [PrefillComposerCommand.make({ text: prefill })] : [])
+        )
+      }
+      if (redirectedFromDisabledWallet) {
+        return withTheme.run(
+          Command.map(
+            Router.replace(AppRoute, AppRoute.MeshTab({ params: { tab: "credits" } })),
+            () => Component.noop
+          )
         )
       }
       return mintedFresh
@@ -1784,6 +1811,7 @@ export const App = AppSpec.make({
           SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
           ToggledSearch: ({ open }) => AppMessage.ToggledSidebarSearch({ open }),
           RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
+          RequestedOpenMesh: () => AppMessage.OpenedMesh({}),
           RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
           RequestedOpenPrivacy: () => AppMessage.OpenedRecoveryModal(),
           RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),

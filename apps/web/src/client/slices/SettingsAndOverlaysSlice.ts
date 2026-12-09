@@ -25,6 +25,7 @@ import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
+import { MeshPage } from "../pages/MeshPage.ts"
 import { renderPublicRouteIfMatched } from "../app/views/publicRouteViews.ts"
 import { PrefillComposerCommand } from "../commands/SessionCommands.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
@@ -38,6 +39,7 @@ import {
   defineAppUpdateHandlers,
   invalidateQueryDomains,
   isLibraryRoute,
+  isMeshRoute,
   isUiShowcaseRoute,
   libraryPropsFromRoute,
   mintFreshSessionId
@@ -224,6 +226,27 @@ export const renderEarlyPublicOrAuthRoute = (
           ...(model.route.search.team !== undefined
             ? { initialTeamHint: model.route.search.team }
             : {})
+        }
+      })
+    )
+  }
+
+  if (isMeshRoute(model.route)) {
+    const rawTab = model.route._tag === "MeshTab" ? model.route.params.tab : "earn"
+    const authChecked = opts.authStatus?.checked === true
+    const authenticated =
+      authChecked && Boolean(opts.authStatus?.authenticated || opts.authStatus?.signedIn)
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(
+      MeshPage(h, {
+        key: "mesh-workspace-page",
+        props: {
+          routeTab: rawTab,
+          authenticated,
+          authChecked,
+          isDesktop: opts.isDesktop
         }
       })
     )

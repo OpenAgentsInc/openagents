@@ -147,6 +147,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedDesktopSignIn: {},
   PickedTeamContext: { value: Schema.String },
   ClickedLoadMoreOlder: {},
+  ClickedMesh: {},
   PickedAccountMenuAction: { action: AccountMenuAction },
   ClickedReloadForWebUpdate: {}
 })
@@ -159,6 +160,7 @@ export const SidebarEmit = UiSchema.TaggedEnum({
   ToggledSearch: { open: Schema.Boolean },
   PerformedUndoableAction: { toast: ThreadUndoToastState },
   RequestedDesktopSignIn: {},
+  RequestedOpenMesh: {},
   RequestedOpenSettings: {},
   RequestedOpenPrivacy: {},
   RequestedOpenCredits: {},
@@ -383,6 +385,7 @@ export const Sidebar = Html.component({
       ),
     ClickedLoadMoreOlder: ($) =>
       $.evolve({ olderRevealed: $.model.olderRevealed + OLDER_CHATS_PAGE_SIZE }),
+    ClickedMesh: ($) => $.emit(SidebarEmit.RequestedOpenMesh()),
     PickedAccountMenuAction: ($, { action }) => {
       switch (action) {
         case "billing":
@@ -658,6 +661,16 @@ export const Sidebar = Html.component({
         label: "Search chats",
         testId: "sidebar-search-toggle"
       },
+      nav: [
+        {
+          key: "mesh",
+          label: "Mesh",
+          icon: "circle",
+          current: h.props.activeRouteTag === "Mesh" || h.props.activeRouteTag === "MeshTab",
+          onSelect: SidebarMessage.ClickedMesh(),
+          testId: "sidebar-mesh-nav"
+        }
+      ],
       top: showSearch
         ? Input(h, {
             value: model.search,

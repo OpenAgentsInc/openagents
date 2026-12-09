@@ -340,6 +340,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedArchiveTeamDoc: { teamId: Schema.String, docId: Schema.String },
   OpenedProjects: {},
   OpenedInbox: {},
+  OpenedMesh: { tab: Schema.optional(Schema.String) },
   RequestedPickFolder: {},
   SettledPickFolder: { result: PickFolderAck },
   RequestedDesktopSignIn: {},
@@ -578,6 +579,9 @@ export const isUiShowcaseRoute = (route: AppRoute): boolean =>
   route._tag === "UiGpuTopia" ||
   isLibraryRoute(route)
 
+export const isMeshRoute = (route: AppRoute): boolean =>
+  route._tag === "Mesh" || route._tag === "MeshTab"
+
 /** `/library` and its deep links, `/library/:group/:component/:story`. */
 export const isLibraryRoute = (route: AppRoute): boolean =>
   route._tag === "Library" ||
@@ -627,7 +631,11 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
             ? `/teams/${encodeURIComponent(route.params.teamId)}/docs/${encodeURIComponent(route.params.docId)}`
             : route._tag === "Environments"
               ? "/environments"
-              : route._tag === "Settings"
+              : route._tag === "Mesh"
+                ? "/mesh"
+                : route._tag === "MeshTab"
+                  ? `/mesh/${encodeURIComponent(route.params.tab)}`
+                  : route._tag === "Settings"
                 ? "/settings"
                 : route._tag === "SettingsKeybindings"
                   ? "/settings/keybindings"
@@ -815,7 +823,7 @@ export const AppSpec = Html.component({
     auth: {
       query: AuthStatusQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route) || isUiShowcaseRoute(model.route)
+        isChatWorkspaceRoute(model.route) || isUiShowcaseRoute(model.route) || isMeshRoute(model.route)
           ? { refresh: invalidationToken(model.invalidations, "auth") }
           : undefined
     },

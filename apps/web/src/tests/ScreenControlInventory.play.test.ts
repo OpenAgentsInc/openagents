@@ -40,14 +40,15 @@ const mountHydratedApp = (route: AppRoute, signedIn = true) =>
   })
 
 describe("ScreenControlInventory: every control on screen is in docs/design/screens/*.md", () => {
-  it("parses all 6 screen inventory files with non-empty entries and ignores Findings sections", () => {
+  it("parses all 7 screen inventory files with non-empty entries and ignores Findings sections", () => {
     const names = [
       "header",
       "sidebar",
       "chat",
       "profile",
       "home",
-      "login"
+      "login",
+      "mesh"
     ]
     for (const name of names) {
       const inv = loadScreenInventory(name)
@@ -126,6 +127,24 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       inventories: ["login"],
       mount: () => mountHydratedApp(AppRoute.Login({}), false)
     }).pipe(Effect.provide(makeScreenTestLayer({ url: "/login", signedIn: false })))
+  )
+
+  it.effect("matches inventory on screen: mesh (logged out)", () =>
+    verifyMountedScreenInventory({
+      screen: "mesh-logged-out",
+      inventories: ["mesh"],
+      activeSections: ["Logged-out overview"],
+      mount: () => mountHydratedApp(AppRoute.Mesh(), false)
+    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/mesh", signedIn: false })))
+  )
+
+  it.effect("matches inventory on screen: mesh (authenticated)", () =>
+    verifyMountedScreenInventory({
+      screen: "mesh-authenticated",
+      inventories: ["mesh"],
+      activeSections: ["Earn tab"],
+      mount: () => mountHydratedApp(AppRoute.Mesh(), true)
+    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/mesh", signedIn: true })))
   )
 
   it.effect("matches inventory on screen: chat (empty)", () =>

@@ -212,6 +212,18 @@ describe("DuplicateActionCheck: one action gets one control per screen", () => {
       signedIn: false
     },
     {
+      name: "mesh-logged-out",
+      url: "/mesh",
+      route: AppRoute.Mesh(),
+      signedIn: false
+    },
+    {
+      name: "mesh-authenticated",
+      url: "/mesh",
+      route: AppRoute.Mesh(),
+      signedIn: true
+    },
+    {
       name: "chat-empty",
       url: "/chat/00000000-0000-4000-8000-000000000299",
       route: AppRoute.Conversation({

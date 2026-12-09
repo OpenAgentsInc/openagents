@@ -6,7 +6,8 @@
     "profile",
     "model-picker",
     "home",
-    "login"
+    "login",
+    "mesh"
   ],
   "rules": [
     { "pattern": "apps/web/src/client/pages/HomePage.ts", "screens": ["home"] },
@@ -34,6 +35,12 @@
     { "pattern": "packages/ui/styles/oa-composer.css", "screens": ["chat", "model-picker"] },
     { "pattern": "apps/web/src/client/components/AccountRecoveryModal.ts", "screens": ["profile"] },
     { "pattern": "apps/web/src/client/App.ts", "screens": ["chat", "profile"] },
-    { "pattern": "apps/web/src/client/slices/SettingsAndOverlaysSlice.ts", "screens": ["profile"] }
+    { "pattern": "apps/web/src/client/slices/SettingsAndOverlaysSlice.ts", "screens": ["profile", "mesh"] },
+    { "pattern": "apps/web/src/client/pages/MeshPage.ts", "screens": ["mesh"] },
+    { "pattern": "apps/web/src/client/slices/MeshSlice.ts", "screens": ["mesh"] },
+    { "pattern": "packages/ui/src/desktop-kit/MeshWorkspaceView.ts", "screens": ["mesh"] },
+    { "pattern": "packages/ui/src/desktop-kit/meshWorkspaceTypes.ts", "screens": ["mesh"] },
+    { "pattern": "packages/ui/src/desktop-kit/meshWorkspaceSupplyTabs.ts", "screens": ["mesh"] },
+    { "pattern": "packages/ui/src/desktop-kit/meshWorkspaceConsumeTabs.ts", "screens": ["mesh"] }
   ]
 }

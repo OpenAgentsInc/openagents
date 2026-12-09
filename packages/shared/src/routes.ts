@@ -42,6 +42,8 @@ export const AppRoute = Route.union({
     params: { teamId: Schema.String, docId: Schema.String }
   }),
   Environments: Route.make("/environments"),
+  Mesh: Route.make("/mesh"),
+  MeshTab: Route.make("/mesh/:tab", { params: { tab: Schema.String } }),
   Settings: Route.make("/settings"),
   SettingsAccounts: Route.make("/settings/accounts"),
   SettingsNotifications: Route.make("/settings/notifications"),
