@@ -50,6 +50,8 @@ export const TIER1_STATIC_CORE_TOOLS: ReadonlySet<string> = new Set([
 const DEFAULT_NAMESPACE_NOTES: Readonly<Record<string, string>> = {
   openagents:
     "Built-in OpenAgents secondary tools: verified memory CRUD (`memory_*`), subagents, skills, web search/fetch, and session search.",
+  swarm:
+    "Built-in OpenAgents BitTorrent / PirateFace model swarm & seeding tools: inspect local seeds/peers/trackers (`swarm_status`, `swarm_inspect_torrent`), search PirateFace catalog, download models, pause/resume/remove seeds (`swarm_control`), configure seeding, publish torrents, and view global pyramid.",
   automation: "Scheduled recurring or one-shot background automations and reminders.",
   mcp: "MCP server inspection, authentication, and resource utilities.",
   lsp: "Language Server Protocol symbol navigation and workspace diagnostics.",

@@ -168,7 +168,10 @@ export const createSwarmOpenCodePlugin = (
 
           for (const tool of defs) {
             if (!editor.get(tool.name)) {
-              editor.add(tool)
+              editor.add({
+                ...tool,
+                options: { ...tool.options, namespace: "swarm" }
+              })
             }
           }
         })
