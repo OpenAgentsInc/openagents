@@ -1,7 +1,7 @@
 # OpenAgents video archive: index, history, and themes
 
 This guide covers the committed transcript archive as of 2026-12-09:
-**304 numbered episode files covering 001 through 303 plus 305** (slot 304 is not yet committed). The unreleased 288 [preparation session](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-prep.md) and [draft script](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-draft.md) are no longer in the tree; those links go to their last committed versions.
+**305 numbered episode files covering 001 through 305**. The unreleased 288 [preparation session](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-prep.md) and [draft script](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-draft.md) are no longer in the tree; those links go to their last committed versions.
 The archive follows OpenAgents from document chat and its first coding agent
 to agent markets, operator workrooms, the Coder product suite, and measured
 System One coding-agent experiments.
@@ -24,7 +24,7 @@ feature survived every reset or exists in today's repository.
 ## Archive coverage and source limits
 
 The episode titles and video links for 001–287 follow the owner’s definitive
-catalog supplied on 2026-09-26. Episodes 288 through 305 (with 304 not yet committed) are the newer recordings,
+catalog supplied on 2026-09-26. Episodes 288 through 305 are the newer recordings,
 scripts and posts added to this archive. The session recorded as 288 was not released
 under that number, and neither was the unrecorded **Test-Time Capabilities**
 draft script. 288 is **[Three DevDays Later](288.md)**, the launch-preview
@@ -66,6 +66,7 @@ the recording or publication date.
 | [301](301.md) | **Local Inkling 2 Mini on Psionic.** 05:22.26 transcript (`301.mp4`, Gemini 4 Neon): celebrates double-digit users, demos local Inkling 2 Mini variants (including Ben Carman's Maple-sponsored uncensored variant) via Psionic on an M5 Max MacBook at 50–70 tok/s, and tests guardrails on reverse-engineering the Claude desktop app. |
 | [302](302.md) | **Amazon Ergo on Psionic.** 14:08.37 transcript (`302.mp4`, Gemini 4 Neon): specs out Psionic support and pipeline-parallelism milestones for Amazon's 1.1T-parameter open-weights Ergo MoE model, then demos live Ergo inference at 98–132 tok/s and evaluates its tool use. |
 | [303](303.md) | **Cloudflare FUD.** 12:39.19 transcript (`303.mp4`, Gemini 4 Neon) with the episode post at the top: reviews the market scare from Cloudflare CEO Matthew Prince's post-quantum comments against CISA/NIST guidance and Filippo Valsorda's analysis, and uses Neon in OpenAgents to generate a 1.5–2 day PQC migration plan. |
+| [304](304.md) | **Qwen 4 in OpenAgents Desktop.** 00:36.43 launch clip transcript (`IMG_5088.MOV` / `episode-304-draft.mp4`, `chirp_3` / Gemini 4 Neon): opens with Senator Elizabeth Warren's "Ali Abba" clip and announces free, private, local, offline-capable Qwen 4 (`Qwen 4 35B-A3B` on Psionic Metal) in OpenAgents Desktop. |
 | [305](305.md) | **Model Torrents.** 10:20.37 transcript (`305-x.mp4`, Gemini 4 Neon): introduces native Coax PirateFace BEP-52 BitTorrent model distribution inside OpenAgents Desktop, argues for one shared global open-weight mesh, previews Earn Mode / Pylon compute-and-seeding incentives, and demos the Swarm UI and conversational MCP swarm tools. |
 
 The summaries use *plans*, *proposes*, *announces*, *demonstrates*, and
@@ -100,7 +101,7 @@ to solve. These are changes in emphasis, not clean replacement boundaries.
 | [260](260.md)–[274](274.md) | Sarah/Omega, Bitcoin-security work, Immortal, Nostr markets, BEAM continuity, and Agent Forge. | Explores resilient ownership of both infrastructure and product operation. Scripts, demos, security hypotheses, and announcements coexist. |
 | [275](275.md)–[284](284.md) | Coder terminal/cloud, provider-neutral delegation, Linux, mobile sync, the right to develop AI, and game-like operator design. | Pulls earlier capabilities toward one product suite while keeping advanced work visible and controllable. |
 | [285](285.md)–[288 prep](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-prep.md) | Bendcoder, TypeSafe/System One design, Coder One, Jev probes, Terminal-Bench, Microluna, Gym, reusable pattern components, and Fire Loop. | Shifts attention from wrapping strong agents to removing unnecessary model work and proving which improvements generalize. |
-| [288](288.md)–[305](305.md) | The 1.0 announcement, the composable general agent, the Verse, the Coax language and its books, Everglade, from-scratch Bitcoin and Nostr libraries, multipolar open AI, Game Builder, the version 1 desktop/mobile apps, the v1.0 Open Beta launch, local Inkling 2 Mini and Amazon Ergo on Psionic, the post-quantum cryptography migration plan, and native PirateFace BEP-52 model torrents. | Spans open 3D worlds and game-creation tools built on a repository-native language, engine, and libraries, then ships the intentionally minimalist Apache-2.0 OpenAgents v1.0 Open Beta coding agent across web, desktop, and mobile synced around Gemini 4 Neon, demos local Inkling 2 Mini and 1.1T Amazon Ergo inference on Psionic, outlines a rapid NIST PQC migration, and adds native P2P model torrenting and Swarm MCP tooling. Announcements, scripts, posts, and transcripts coexist; none establishes present availability on its own. |
+| [288](288.md)–[305](305.md) | The 1.0 announcement, the composable general agent, the Verse, the Coax language and its books, Everglade, from-scratch Bitcoin and Nostr libraries, multipolar open AI, Game Builder, the version 1 desktop/mobile apps, the v1.0 Open Beta launch, local Inkling 2 Mini, Amazon Ergo, and Qwen 4 on Psionic, the post-quantum cryptography migration plan, and native PirateFace BEP-52 model torrents. | Spans open 3D worlds and game-creation tools built on a repository-native language, engine, and libraries, then ships the intentionally minimalist Apache-2.0 OpenAgents v1.0 Open Beta coding agent across web, desktop, and mobile synced around Gemini 4 Neon, demos local Inkling 2 Mini, 1.1T Amazon Ergo, and offline Qwen 4 inference on Psionic, outlines a rapid NIST PQC migration, and adds native P2P model torrenting and Swarm MCP tooling. Announcements, scripts, posts, and transcripts coexist; none establishes present availability on its own. |
 
 ## What changes across the history
 
@@ -817,6 +818,7 @@ file.
 | [`301` Local Inkling 2 Mini on Psionic](301.md) | Not yet linked | Celebrates reaching double-digit users, demos local Inkling 2 Mini variants (including Ben Carman's Maple-sponsored uncensored variant) via Psionic at 50–70 tok/s, and stress-tests guardrails on reverse-engineering the Claude desktop app. |
 | [`302` Amazon Ergo on Psionic](302.md) | Not yet linked | Specs out Psionic support and GCP H200 pipeline parallelism for Amazon's 1.1T-parameter open-weights Ergo MoE model, then demos live Ergo inference at 98–132 tok/s and evaluates its tool use. |
 | [`303` Cloudflare FUD](303.md) | Not yet linked | Reviews the market scare from Cloudflare CEO Matthew Prince's post-quantum comments against CISA/NIST guidance and Filippo Valsorda's analysis, and uses Neon in OpenAgents to generate a 1.5–2 day PQC migration plan. |
+| [`304` Qwen 4 in OpenAgents Desktop](304.md) | Not yet linked | Opens with Senator Elizabeth Warren's "Ali Abba" clip and announces free, private, local, offline-capable Qwen 4 (`Qwen 4 35B-A3B` on Psionic Metal) in OpenAgents Desktop. |
 | [`305` Model Torrents](305.md) | Not yet linked | Introduces native Coax PirateFace BEP-52 BitTorrent model torrenting in OpenAgents Desktop, argues for one shared global open-weight mesh, previews Earn Mode / Pylon incentives, and demos the Swarm UI and conversational MCP swarm tools. |
 
 ## Archive corrections and scope
