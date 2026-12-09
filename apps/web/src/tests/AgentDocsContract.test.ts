@@ -17,6 +17,8 @@ import {
 import { SITE_CHROME_CSS } from "@openagentsinc/shared/site-chrome.ts"
 import { buildHomeMarkdown } from "../server/AgentReadyData.ts"
 import { AgentReadyRoutes } from "../server/AgentReadyRoutes.ts"
+import { Auth } from "../server/Auth.ts"
+import { ChatAuthGuard } from "../server/chatAuthGuard.ts"
 import {
   type DesktopDoctorReport,
   runDoctorSubcommand
@@ -39,7 +41,8 @@ const makeHandler = () => {
       )
     })
   )
-  const appLayer = Layer.mergeAll(AgentReadyRoutes, MockRoot).pipe(
+  const appLayer = Layer.mergeAll(ChatAuthGuard, AgentReadyRoutes, MockRoot).pipe(
+    Layer.provide(Auth.layerDev()),
     Layer.provide(HttpServer.layerServices)
   )
   return HttpRouter.toWebHandler(appLayer)
@@ -82,6 +85,9 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
 
       const rsiRes = await handler(new Request("https://openagents.com/agents/rsi.md"))
       assert.strictEqual(rsiRes.status, 200)
+      const retiredAgentsUiRes = await handler(new Request("https://openagents.com/agents"))
+      assert.strictEqual(retiredAgentsUiRes.status, 302)
+      assert.strictEqual(retiredAgentsUiRes.headers.get("location"), "/chat")
       const rsiBody = await rsiRes.text()
       assert.include(rsiBody, "openagents.billing.summarize_tag_usage")
       assert.include(rsiBody, "openagents.rsi.synthesize_benchmark")

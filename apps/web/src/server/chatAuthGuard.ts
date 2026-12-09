@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { Effect } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { isAdminEmail, isAdminUiPath } from "@openagentsinc/shared/admin.ts"
+import { AGENT_PLAYBOOKS } from "./AgentOnboardingDocs.ts"
 import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
 import { SyncTokenService } from "./SyncTokenService.ts"
@@ -126,7 +127,8 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
         if (req.method === "GET" || req.method === "HEAD") {
           if (
             url.pathname === "/agents" ||
-            url.pathname.startsWith("/agents/") ||
+            (url.pathname.startsWith("/agents/") &&
+              !AGENT_PLAYBOOKS.some((playbook) => playbook.path === url.pathname)) ||
             // The Attention page is gone. Asks show in their thread.
             url.pathname === "/attention" ||
             url.pathname.startsWith("/attention/") ||
