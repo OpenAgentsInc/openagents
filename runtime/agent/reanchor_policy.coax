@@ -1,0 +1,251 @@
+// #authority ReAnchor Promotion Gate & Consumer Calibration Pinning Policy
+// (`docs/research/dspy-jev/README.md`, Issue #14606 D2).
+//
+// Governs:
+//   1. Fail-closed calibration map pinning: refuses any map whose `model_identity` or
+//      `question_set_digest` is empty or mismatches the live request.
+//   2. Monotonic bin boundary & calibrated bin value validation in [0, 10000] bps.
+//   3. ReAnchor promotion gate: enforces non-empty pinning metadata, minimum sample
+//      and group/fold floors, strict fit improvement, strict CV improvement, and valid
+//      monotonic bin boundaries.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/reanchor_policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/reanchor_policy.coax --changed origin/main --library
+#authority;
+
+// Canonical wire schema ID (verified by `wire-check`)
+RA_SCHEMA_CALIBRATION :: "openagents.decision.calibration.v1";
+
+// Fixed-point probability bounds in basis points (10000 = 1.0000)
+RA_BPS_MIN :: 0;
+RA_BPS_MAX :: 10000;
+
+// Hard sample and cross-validation floors
+RA_MIN_SAMPLES_FLOOR :: 20;
+RA_MIN_CV_FOLDS      :: 2;
+RA_MAX_CV_FOLDS      :: 5;
+
+// Calibration pinning verdicts
+RA_CAL_ADMIT                      :: 1;
+RA_CAL_REFUSE_IDENTITY_MISMATCH   :: 2;
+RA_CAL_REFUSE_DIGEST_MISMATCH     :: 3;
+RA_CAL_REFUSE_INSUFFICIENT_SAMPLES :: 4;
+RA_CAL_REFUSE_INVALID_BINS        :: 5;
+
+// ReAnchor promotion verdicts
+RA_PROMOTE_ADMIT                :: 1;
+RA_PROMOTE_REFUSE_MISSING_PIN   :: 2;
+RA_PROMOTE_REFUSE_SAMPLE_FLOOR  :: 3;
+RA_PROMOTE_REFUSE_NO_FIT_GAIN   :: 4;
+RA_PROMOTE_REFUSE_NO_CV_GAIN    :: 5;
+RA_PROMOTE_REFUSE_INVALID_BINS  :: 6;
+
+// 1. Monotonic calibration bin edges: at least 2 edges, anchored at 0 and 10000 bps,
+//    and strictly ascending across every adjacent pair.
+ra_bin_edges_valid :: (edges_bps: [] const int) -> bool #effects(reads, traps) {
+  if edges_bps.count < 2 {
+    return false;
+  }
+  if edges_bps[0] != RA_BPS_MIN || edges_bps[edges_bps.count - 1] != RA_BPS_MAX {
+    return false;
+  }
+  for i: 1..<edges_bps.count {
+    if edges_bps[i - 1] >= edges_bps[i] {
+      return false;
+    }
+  }
+  return true;
+}
+
+// 2. Calibrated bin value validation: count == bin_count, bin_count >= 1, and every value in [0, 10000].
+ra_bin_values_valid :: (values_bps: [] const int, bin_count: int) -> bool #effects(reads, traps) {
+  if bin_count < 1 || values_bps.count != bin_count {
+    return false;
+  }
+  for i: 0..<values_bps.count {
+    if values_bps[i] < RA_BPS_MIN || values_bps[i] > RA_BPS_MAX {
+      return false;
+    }
+  }
+  return true;
+}
+
+// 3. Fail-closed consumer calibration map admission wall.
+//    Refuses any map where model_identity or question_set_digest is empty or mismatches live,
+//    sample_count < min_samples (or min_samples < 1), or bin edges/values are malformed.
+ra_calibration_admit :: (
+  map_model_identity: string,
+  live_model_identity: string,
+  map_question_set_digest: string,
+  live_question_set_digest: string,
+  sample_count: int,
+  min_samples: int,
+  edges_bps: [] const int,
+  values_bps: [] const int
+) -> int #effects(reads, traps) {
+  if map_model_identity == "" || map_model_identity != live_model_identity {
+    return RA_CAL_REFUSE_IDENTITY_MISMATCH;
+  }
+  if map_question_set_digest == "" || map_question_set_digest != live_question_set_digest {
+    return RA_CAL_REFUSE_DIGEST_MISMATCH;
+  }
+  effective_floor := ifx min_samples > RA_MIN_SAMPLES_FLOOR then min_samples else RA_MIN_SAMPLES_FLOOR; // mutant: equivalent (at min_samples == RA_MIN_SAMPLES_FLOOR both return RA_MIN_SAMPLES_FLOOR)
+  if sample_count < effective_floor {
+    return RA_CAL_REFUSE_INSUFFICIENT_SAMPLES;
+  }
+  if !ra_bin_edges_valid(edges_bps) {
+    return RA_CAL_REFUSE_INVALID_BINS;
+  }
+  if !ra_bin_values_valid(values_bps, edges_bps.count - 1) {
+    return RA_CAL_REFUSE_INVALID_BINS;
+  }
+  return RA_CAL_ADMIT;
+}
+
+// 4. Fail-closed ReAnchor promotion wall.
+//    Enforces:
+//      - Non-empty pinning metadata (model_identity, question_set_digest, dataset_rev)
+//      - Minimum sample floor (>= max(min_samples, RA_MIN_SAMPLES_FLOOR)) and valid CV folds [2, 5]
+//      - Valid monotonic bin boundaries (edges_bps)
+//      - Strict training fit improvement (fit_after_bps > fit_before_bps)
+//      - Strict held-out CV improvement (cv_after_bps > cv_before_bps)
+ra_reanchor_promote_admit :: (
+  model_identity: string,
+  question_set_digest: string,
+  dataset_rev: string,
+  sample_count: int,
+  min_samples: int,
+  cv_folds: int,
+  fit_before_bps: int,
+  fit_after_bps: int,
+  cv_before_bps: int,
+  cv_after_bps: int,
+  edges_bps: [] const int
+) -> int #effects(reads, traps) {
+  if model_identity == "" || question_set_digest == "" || dataset_rev == "" {
+    return RA_PROMOTE_REFUSE_MISSING_PIN;
+  }
+  effective_floor := ifx min_samples > RA_MIN_SAMPLES_FLOOR then min_samples else RA_MIN_SAMPLES_FLOOR; // mutant: equivalent (at min_samples == RA_MIN_SAMPLES_FLOOR both return RA_MIN_SAMPLES_FLOOR)
+  if sample_count < effective_floor || cv_folds < RA_MIN_CV_FOLDS || cv_folds > RA_MAX_CV_FOLDS {
+    return RA_PROMOTE_REFUSE_SAMPLE_FLOOR;
+  }
+  if !ra_bin_edges_valid(edges_bps) {
+    return RA_PROMOTE_REFUSE_INVALID_BINS;
+  }
+  if fit_after_bps <= fit_before_bps {
+    return RA_PROMOTE_REFUSE_NO_FIT_GAIN;
+  }
+  if cv_after_bps <= cv_before_bps {
+    return RA_PROMOTE_REFUSE_NO_CV_GAIN;
+  }
+  return RA_PROMOTE_ADMIT;
+}
+
+#test "ra_bin_edges_valid and ra_bin_values_valid boundaries" {
+  #assert RA_SCHEMA_CALIBRATION == "openagents.decision.calibration.v1";
+
+  one := [1] int.[0];
+  #assert !ra_bin_edges_valid(one[..]);
+
+  two_ok := [2] int.[0, 10000];
+  #assert ra_bin_edges_valid(two_ok[..]);
+
+  four_ok := [4] int.[0, 2500, 7500, 10000];
+  #assert ra_bin_edges_valid(four_ok[..]);
+
+  bad_start := [3] int.[1, 5000, 10000];
+  #assert !ra_bin_edges_valid(bad_start[..]);
+
+  bad_end := [3] int.[0, 5000, 9999];
+  #assert !ra_bin_edges_valid(bad_end[..]);
+
+  non_strict0 := [3] int.[0, 0, 10000];
+  #assert !ra_bin_edges_valid(non_strict0[..]);
+
+  non_strict := [4] int.[0, 5000, 5000, 10000];
+  #assert !ra_bin_edges_valid(non_strict[..]);
+
+  descending := [4] int.[0, 6000, 4000, 10000];
+  #assert !ra_bin_edges_valid(descending[..]);
+
+  val_one := [1] int.[5000];
+  #assert ra_bin_values_valid(val_one[..], 1);
+
+  vals_ok := [3] int.[0, 5000, 10000];
+  #assert ra_bin_values_valid(vals_ok[..], 3);
+  #assert !ra_bin_values_valid(vals_ok[..], 2);
+  #assert !ra_bin_values_valid(vals_ok[0..<0], 0);
+
+  vals_neg0 := [2] int.[-1, 5000];
+  #assert !ra_bin_values_valid(vals_neg0[..], 2);
+  vals_over := [2] int.[5000, 10001];
+  #assert !ra_bin_values_valid(vals_over[..], 2);
+}
+
+#test "ra_calibration_admit enforces fail-closed pinning, floor, and bin validation" {
+  edges := [3] int.[0, 5000, 10000];
+  vals := [2] int.[2000, 8200];
+
+  // Baseline valid admission
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "sha256-aaa", "sha256-aaa", 20, 20, edges[..], vals[..]) == RA_CAL_ADMIT;
+  // Higher custom floor enforced
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "sha256-aaa", "sha256-aaa", 49, 50, edges[..], vals[..]) == RA_CAL_REFUSE_INSUFFICIENT_SAMPLES;
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "sha256-aaa", "sha256-aaa", 50, 50, edges[..], vals[..]) == RA_CAL_ADMIT;
+  // Lower custom floor cannot bypass hard floor (20)
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "sha256-aaa", "sha256-aaa", 19, 5, edges[..], vals[..]) == RA_CAL_REFUSE_INSUFFICIENT_SAMPLES;
+
+  // Identity mismatches & empty identities fail closed
+  #assert ra_calibration_admit("", "elephant-1@b3f8", "sha256-aaa", "sha256-aaa", 50, 20, edges[..], vals[..]) == RA_CAL_REFUSE_IDENTITY_MISMATCH;
+  #assert ra_calibration_admit("elephant-1@b3f8", "", "sha256-aaa", "sha256-aaa", 50, 20, edges[..], vals[..]) == RA_CAL_REFUSE_IDENTITY_MISMATCH;
+  #assert ra_calibration_admit("", "", "sha256-aaa", "sha256-aaa", 50, 20, edges[..], vals[..]) == RA_CAL_REFUSE_IDENTITY_MISMATCH;
+  #assert ra_calibration_admit("elephant-1@b3f8", "mammoth-1@61ce", "sha256-aaa", "sha256-aaa", 50, 20, edges[..], vals[..]) == RA_CAL_REFUSE_IDENTITY_MISMATCH;
+
+  // Digest mismatches & empty digests fail closed
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "", "sha256-aaa", 50, 20, edges[..], vals[..]) == RA_CAL_REFUSE_DIGEST_MISMATCH;
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "sha256-aaa", "", 50, 20, edges[..], vals[..]) == RA_CAL_REFUSE_DIGEST_MISMATCH;
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "", "", 50, 20, edges[..], vals[..]) == RA_CAL_REFUSE_DIGEST_MISMATCH;
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "sha256-aaa", "sha256-bbb", 50, 20, edges[..], vals[..]) == RA_CAL_REFUSE_DIGEST_MISMATCH;
+
+  // Malformed edges or values fail closed
+  bad_edges := [3] int.[0, 6000, 5000];
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "sha256-aaa", "sha256-aaa", 50, 20, bad_edges[..], vals[..]) == RA_CAL_REFUSE_INVALID_BINS;
+  bad_vals := [1] int.[5000];
+  #assert ra_calibration_admit("elephant-1@b3f8", "elephant-1@b3f8", "sha256-aaa", "sha256-aaa", 50, 20, edges[..], bad_vals[..]) == RA_CAL_REFUSE_INVALID_BINS;
+}
+
+#test "ra_reanchor_promote_admit enforces fit gain, CV gain, floors, and bins" {
+  edges := [3] int.[0, 5000, 10000];
+
+  // Valid promotion
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 20, 20, 5, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_ADMIT;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 20, 20, 2, 7700, 7701, 7600, 7601, edges[..]) == RA_PROMOTE_ADMIT;
+
+  // Missing pinning metadata fails closed
+  #assert ra_reanchor_promote_admit("", "digest-1", "rev-1", 50, 20, 5, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_MISSING_PIN;
+  #assert ra_reanchor_promote_admit("elephant-1", "", "rev-1", 50, 20, 5, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_MISSING_PIN;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "", 50, 20, 5, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_MISSING_PIN;
+
+  // Sample and fold floors
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 19, 10, 5, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_SAMPLE_FLOOR;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 49, 50, 5, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_SAMPLE_FLOOR;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 50, 50, 5, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_ADMIT;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 50, 20, 1, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_SAMPLE_FLOOR;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 50, 20, 6, 7700, 8200, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_SAMPLE_FLOOR;
+
+  // Invalid bin boundaries fail closed
+  bad_edges := [3] int.[0, 5000, 5000];
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 50, 20, 5, 7700, 8200, 7600, 8100, bad_edges[..]) == RA_PROMOTE_REFUSE_INVALID_BINS;
+
+  // Non-strict fit or CV gain rejected (ties do NOT promote)
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 50, 20, 5, 7700, 7700, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_NO_FIT_GAIN;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 50, 20, 5, 7700, 7699, 7600, 8100, edges[..]) == RA_PROMOTE_REFUSE_NO_FIT_GAIN;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 50, 20, 5, 7700, 8200, 7600, 7600, edges[..]) == RA_PROMOTE_REFUSE_NO_CV_GAIN;
+  #assert ra_reanchor_promote_admit("elephant-1", "digest-1", "rev-1", 50, 20, 5, 7700, 8200, 7600, 7599, edges[..]) == RA_PROMOTE_REFUSE_NO_CV_GAIN;
+}
+
+#forall "ra_reanchor_promote_admit requires strict gain on both fit and CV" df: -1..<2, dc: -1..<2 {
+  edges := [2] int.[0, 10000];
+  verdict := ra_reanchor_promote_admit("m", "d", "r", 30, 20, 5, 5000, 5000 + df, 5000, 5000 + dc, edges[..]);
+  #assert (verdict == RA_PROMOTE_ADMIT) == (df > 0 && dc > 0);
+}

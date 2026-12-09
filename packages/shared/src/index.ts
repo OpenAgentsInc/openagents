@@ -8,6 +8,7 @@ export * from "./att-verifier.ts"
 export * from "./behavioral-surgery.ts"
 export * from "./colleague-communication.ts"
 export * from "./company-alignment.ts"
+export * from "./decision-calibration.ts"
 export * from "./decision-settings.ts"
 export * from "./e2ee-key-hierarchy.ts"
 export * from "./e2ee-v3-browser.ts"
@@ -15,6 +16,7 @@ export * from "./offline-outbox-core.ts"
 export * from "./operator-identity-policy.ts"
 export * from "./operator-roles.ts"
 export * from "./operator-triage-policy.ts"
+export * from "./reanchor.ts"
 export {
   AT_LEVELS,
   AT_LEVEL_SPECS,

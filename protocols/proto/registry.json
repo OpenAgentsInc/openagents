@@ -119,22 +119,23 @@
       "check": "vendor/coax/coax/bin/coax test runtime/agent/decision_settings.coax --library",
       "step": "new",
       "files": [
-        "packages/shared/src/decision-settings.ts"
+        "packages/shared/src/decision-settings.ts",
+        "packages/shared/src/reanchor.ts"
       ],
-      "note": "Separated decision settings (Threshold, strictly ascending Cuts, ChoiceWeights), canonical named threshold registry, and question-set digest contract (#14605 D1)."
+      "note": "Separated decision settings (Threshold, strictly ascending Cuts, ChoiceWeights), canonical named threshold registry, ReAnchor fitted artifact, and question-set digest contract (#14605/#14606)."
     },
     {
       "id": "openagents.decision.calibration.v1",
       "kind": "profile",
       "owner": "coder",
       "schema": "protocols/proto/coder/decision-calibration-v1.json",
-      "codec": "runtime/agent/decision_settings.coax",
-      "check": "vendor/coax/coax/bin/coax test runtime/agent/decision_settings.coax --library",
+      "codec": "runtime/agent/reanchor_policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/reanchor_policy.coax --library",
       "step": "new",
       "files": [
-        "packages/shared/src/decision-settings.ts"
+        "packages/shared/src/decision-calibration.ts"
       ],
-      "note": "Consumer-side binned probability calibration map pinned to (modelIdentity, questionSetDigest) with fail-closed drift refusal (#14605/#14606)."
+      "note": "Consumer-side binned probability calibration map pinned to (modelIdentity, questionSetDigest) with fail-closed #authority drift refusal and ReAnchor promotion gates (#14605/#14606)."
     },
     {
       "id": "openagents.host.infer-gateway.v1",
