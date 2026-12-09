@@ -249,6 +249,18 @@ const mobileConvexSync = new AppConvexSyncClient({
         : DEFAULT_CONVEX_URL
     if (token.length === 0 || accountId.length === 0 || expiresAtMs <= 0) return null
     return { token, expiresAtMs, accountId, convexUrl }
+  },
+  cloudApiGetJson: async (path): Promise<Record<string, unknown> | null> => {
+    const rpcRes = await invokeNativeRpc<Record<string, unknown>>(
+      "cloudApi",
+      { httpMethod: "GET", path },
+      25_000
+    )
+    if (!rpcRes || rpcRes["ok"] !== true) return null
+    const data = rpcRes["data"]
+    return typeof data === "object" && data !== null && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null
   }
 })
 

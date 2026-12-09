@@ -32,9 +32,13 @@ import {
   type E2eeRpcTransport
 } from "./E2eeDeviceManager.ts"
 import {
+  clearKmsHydrationCache,
   hydrateConvexConversationsIfEncrypted,
   hydrateConvexEventsIfEncrypted,
-  hydrateConvexSnapshotIfEncrypted
+  hydrateConvexProjectWorkspaceIfEncrypted,
+  hydrateConvexSnapshotIfEncrypted,
+  isVaultV2CiphertextString,
+  type KmsCloudJsonGetter
 } from "./kmsHydrationBridge.ts"
 import {
   type AppConversationSnapshot,
@@ -163,6 +167,7 @@ export interface AppConvexSyncClientOptions {
   readonly fetchImpl?: typeof fetch | undefined
   readonly retryDelaysMs?: ReadonlyArray<number> | undefined
   readonly e2eeManager?: E2eeDeviceManager | undefined
+  readonly cloudApiGetJson?: KmsCloudJsonGetter | undefined
 }
 
 const isTransientHttpStatus = (status: number): boolean =>
@@ -196,6 +201,7 @@ export class AppConvexSyncClient {
   private readonly getSyncToken: SyncTokenFetcher
   private readonly fetchImpl: typeof fetch
   private readonly retryDelaysMs: ReadonlyArray<number>
+  readonly cloudApiGetJson: KmsCloudJsonGetter | undefined
 
   readonly writeSettledStream: Stream.Stream<string>
 
@@ -204,6 +210,7 @@ export class AppConvexSyncClient {
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis)
     this.retryDelaysMs = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
     this.e2eeManager = opts.e2eeManager ?? null
+    this.cloudApiGetJson = opts.cloudApiGetJson
     const state = this.runtime.runSync(
       Effect.gen(function*() {
         return {
@@ -322,6 +329,7 @@ export class AppConvexSyncClient {
 
   clearToken(): void {
     this.runtime.runSync(Ref.set(this.cachedTokenRef, null))
+    clearKmsHydrationCache()
   }
 
   hasInFlightWrite(conversationId: string): boolean {
@@ -850,7 +858,7 @@ export class AppConvexSyncClient {
       )
       if (!Array.isArray(list)) return null
       const hydrated = yield* Effect.promise(() =>
-        hydrateConvexConversationsIfEncrypted(list, limit)
+        hydrateConvexConversationsIfEncrypted(list, limit, self.cloudApiGetJson)
       )
       return normalizeConvexConversations(hydrated)
     })
@@ -910,7 +918,12 @@ export class AppConvexSyncClient {
   async loadConversation(conversationId: string): Promise<ReadonlyArray<AppSavedMessage> | null> {
     const events = await this.loadConversationEvents(conversationId)
     if (events === null) return null
-    return mapConvexEventsToAppMessages(events)
+    const hydrated = await hydrateConvexEventsIfEncrypted(
+      conversationId,
+      events,
+      this.cloudApiGetJson
+    )
+    return mapConvexEventsToAppMessages(hydrated)
   }
 
   loadConversationSnapshotEffect(
@@ -951,13 +964,17 @@ export class AppConvexSyncClient {
           }
         }
         const hydratedSnap = yield* Effect.promise(() =>
-          hydrateConvexSnapshotIfEncrypted(id, rawSnap.conversation, events)
+          hydrateConvexSnapshotIfEncrypted(id, rawSnap.conversation, events, self.cloudApiGetJson)
         )
+        const safeStreamDeltas = Array.isArray(rawSnap.streamDeltas)
+          ? rawSnap.streamDeltas.filter((d) => !isVaultV2CiphertextString(d.text))
+          : rawSnap.streamDeltas
         return mapConvexSnapshotToAppMessages(
           {
             ...rawSnap,
             conversation: hydratedSnap.conversation,
-            events: hydratedSnap.events
+            events: hydratedSnap.events,
+            streamDeltas: safeStreamDeltas
           },
           { conversationId: id }
         )
@@ -966,7 +983,7 @@ export class AppConvexSyncClient {
       const fallbackEvents = yield* self.loadConversationEventsEffect(id)
       if (fallbackEvents === null) return null
       const hydratedFallback = yield* Effect.promise(() =>
-        hydrateConvexEventsIfEncrypted(id, fallbackEvents)
+        hydrateConvexEventsIfEncrypted(id, fallbackEvents, self.cloudApiGetJson)
       )
       let maxSeq = 0
       let maxMs = 0
@@ -1033,11 +1050,28 @@ export class AppConvexSyncClient {
   async getProjectWorkspace(projectId: string): Promise<unknown> {
     const clean = projectId.trim()
     if (clean.length === 0) return null
-    return await this.runtime.runPromise(
+    const raw = await this.runtime.runPromise(
       this.callConvexEffect<unknown>("query", "projectWorkspace:getWorkspace", {
         projectId: clean
       })
     )
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      return await hydrateConvexProjectWorkspaceIfEncrypted(
+        raw as {
+          readonly threads?: ReadonlyArray<{
+            readonly externalId?: string | undefined
+            readonly id?: string | undefined
+            readonly teamId?: string | undefined
+            readonly title?: string | undefined
+            readonly triageSummary?: string | undefined
+            readonly blockedQuestion?: string | undefined
+          }> | undefined
+        },
+        100,
+        this.cloudApiGetJson
+      )
+    }
+    return raw
   }
 
   async getGitHubStatus(): Promise<AppLiveGitHubStatus | null> {

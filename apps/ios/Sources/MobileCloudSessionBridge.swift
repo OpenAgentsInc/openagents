@@ -1346,6 +1346,7 @@ final class MobileCloudSessionBridge {
         "/api/desktop/token",
         "/api/desktop/pair",
         "/api/sessions",
+        "/api/v1/conversations",
         "/api/sync/promote",
     ]
 

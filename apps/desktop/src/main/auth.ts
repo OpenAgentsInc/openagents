@@ -972,7 +972,10 @@ export class DesktopAuthManager {
       cleanPath === "/api/desktop/token" ||
       cleanPath === "/api/sessions" ||
       cleanPath.startsWith("/api/sessions/") ||
-      cleanPath.startsWith("/api/sessions?")
+      cleanPath.startsWith("/api/sessions?") ||
+      cleanPath === "/api/v1/conversations" ||
+      cleanPath.startsWith("/api/v1/conversations/") ||
+      cleanPath.startsWith("/api/v1/conversations?")
     if (
       !allowedPrefix ||
       cleanPath.includes("..") ||

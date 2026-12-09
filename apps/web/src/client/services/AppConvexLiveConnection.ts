@@ -22,6 +22,16 @@ import {
   normalizeConvexTeamDetails,
   normalizeConvexTeamsBundle
 } from "./SharedSyncNormalizer.ts"
+import {
+  conversationsListHasVaultV2Ciphertext,
+  hydrateConvexConversationsIfEncrypted,
+  hydrateConvexProjectWorkspaceIfEncrypted,
+  hydrateConvexSnapshotIfEncrypted,
+  isVaultV2CiphertextString,
+  projectWorkspaceDocHasVaultV2Ciphertext,
+  snapshotPayloadHasVaultV2Ciphertext,
+  type KmsCloudJsonGetter
+} from "./kmsHydrationBridge.ts"
 
 const FALLBACK_POLL_INTERVAL_MS = 5_000
 
@@ -47,6 +57,7 @@ export interface AppConvexSyncTokenRef {
 }
 
 export interface AppConvexSyncClientLike {
+  readonly cloudApiGetJson?: KmsCloudJsonGetter | undefined
   hasInFlightWrite(conversationId: string): boolean
   getMinCommittedSeq(conversationId: string): number
   onWriteSettled(listener: (conversationId: string) => void): () => void
@@ -228,6 +239,8 @@ export class AppConvexLiveConnection {
   private pollFiber: Fiber.Fiber<unknown, never> | null = null
   private startGen = 0
   private snapshotFetchGen = 0
+  private conversationsHydrateGen = 0
+  private projectWorkspaceHydrateGen = 0
   private lastDeliveredSeqByConv = new Map<string, number>()
   private pendingResyncAfterWrite = new Set<string>()
   private wsConnected = false
@@ -484,6 +497,8 @@ export class AppConvexLiveConnection {
   stop(): void {
     this.startGen += 1
     this.snapshotFetchGen += 1
+    this.conversationsHydrateGen += 1
+    this.projectWorkspaceHydrateGen += 1
     this.accountId = ""
     this.watchedConversationId = ""
     this.watchedProjectsTeamId = null
@@ -600,7 +615,19 @@ export class AppConvexLiveConnection {
       (rawList) => {
         if (this.accountId !== accountId || !Array.isArray(rawList)) return
         this.wsConnected = true
-        this.onConversations(accountId, normalizeConvexConversations(rawList))
+        const listGen = ++this.conversationsHydrateGen
+        if (conversationsListHasVaultV2Ciphertext(rawList)) {
+          void hydrateConvexConversationsIfEncrypted(
+            rawList,
+            50,
+            this.syncClient.cloudApiGetJson
+          ).then((hydrated) => {
+            if (listGen !== this.conversationsHydrateGen || this.accountId !== accountId) return
+            this.onConversations(accountId, normalizeConvexConversations(hydrated))
+          })
+        } else {
+          this.onConversations(accountId, normalizeConvexConversations(rawList))
+        }
 
         const watched = this.watchedConversationId
         if (watched.length > 0) {
@@ -787,6 +814,40 @@ export class AppConvexLiveConnection {
           return
         }
         this.wsConnected = true
+        const wsGen = ++this.projectWorkspaceHydrateGen
+        if (
+          typeof rawWorkspace === "object" &&
+          rawWorkspace !== null &&
+          !Array.isArray(rawWorkspace) &&
+          projectWorkspaceDocHasVaultV2Ciphertext(
+            rawWorkspace as { readonly threads?: ReadonlyArray<{ readonly title?: unknown; readonly triageSummary?: unknown; readonly blockedQuestion?: unknown }> | undefined }
+          )
+        ) {
+          void hydrateConvexProjectWorkspaceIfEncrypted(
+            rawWorkspace as {
+              readonly threads?: ReadonlyArray<{
+                readonly externalId?: string | undefined
+                readonly id?: string | undefined
+                readonly teamId?: string | undefined
+                readonly title?: string | undefined
+                readonly triageSummary?: string | undefined
+                readonly blockedQuestion?: string | undefined
+              }> | undefined
+            },
+            100,
+            this.syncClient.cloudApiGetJson
+          ).then((hydrated) => {
+            if (
+              wsGen !== this.projectWorkspaceHydrateGen ||
+              this.accountId !== accountId ||
+              this.watchedProjectWorkspaceId !== projectId
+            ) {
+              return
+            }
+            this.onProjectWorkspace?.(accountId, projectId, hydrated)
+          })
+          return
+        }
         this.onProjectWorkspace?.(accountId, projectId, rawWorkspace)
       },
       () => {
@@ -830,6 +891,48 @@ export class AppConvexLiveConnection {
 
         if (convSeq > lastEventSeq && lastEventSeq > 0) {
           void this.refreshConversationHttp(accountId, conversationId)
+          return
+        }
+
+        if (snapshotPayloadHasVaultV2Ciphertext(rawSnap)) {
+          const snapGen = ++this.snapshotFetchGen
+          void hydrateConvexSnapshotIfEncrypted(
+            conversationId,
+            rawSnap.conversation,
+            events,
+            this.syncClient.cloudApiGetJson
+          ).then((hydrated) => {
+            if (
+              snapGen !== this.snapshotFetchGen ||
+              this.accountId !== accountId ||
+              this.watchedConversationId !== conversationId
+            ) {
+              return
+            }
+            if (this.syncClient.hasInFlightWrite(conversationId)) {
+              this.pendingResyncAfterWrite.add(conversationId)
+              return
+            }
+            if (
+              hydrated.hydrationFailed &&
+              (this.lastDeliveredSeqByConv.get(conversationId) ?? 0) > 0
+            ) {
+              return
+            }
+            const safeStreamDeltas = Array.isArray(rawSnap.streamDeltas)
+              ? rawSnap.streamDeltas.filter((d) => !isVaultV2CiphertextString(d.text))
+              : rawSnap.streamDeltas
+            const mapped = mapConvexSnapshotToAppMessages(
+              {
+                ...rawSnap,
+                conversation: hydrated.conversation,
+                events: hydrated.events,
+                streamDeltas: safeStreamDeltas
+              },
+              { conversationId }
+            )
+            this.deliverSnapshot(accountId, mapped)
+          })
           return
         }
 

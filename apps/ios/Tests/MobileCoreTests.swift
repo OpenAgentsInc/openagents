@@ -696,6 +696,8 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(DarklitTokens.voidRgb.blue, 0.0)
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/token"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/handoff-target"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/conversations?limit=50"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/conversations/conv_1"))
         XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))
         XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/environments/../secret"))
 

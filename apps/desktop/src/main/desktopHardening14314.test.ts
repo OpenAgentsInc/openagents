@@ -922,4 +922,74 @@ describe("Desktop security & process hardening (#14314)", () => {
     expect((await writeWorkspaceFile(ws, "nested/hello.ts", "export const ok = 2\n")).ok).toBe(true)
     expect((await readWorkspaceFile(ws, "nested/hello.ts")).content).toBe("export const ok = 2\n")
   })
+
+  it("allows /api/v1/conversations and /api/v1/conversations/:id through cloudApiRequest for KMS hydration", async () => {
+    const tmp = makeTempDir("oa-cloudapi-kms-")
+    const seenUrls: Array<string> = []
+    const authFile = path.join(tmp, "auth.json")
+    const dbFile = path.join(tmp, "desktop.db")
+    const store = createDesktopStore(dbFile)
+    const cipher = makeTestAesCipher()
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        origin: "https://openagents.test",
+        accessToken: "tok_kms_test",
+        refreshToken: "ref_kms_test",
+        expiresAtMs: Date.now() + 3600_000,
+        accountId: "acct_kms_1",
+        email: "kms@openagents.com",
+        label: "KMS User"
+      }),
+      "utf8"
+    )
+    const mgr = new DesktopAuthManager({
+      store,
+      cipher,
+      authFilePath: authFile,
+      apiOrigin: "https://openagents.test",
+      fetchImpl: (async (input, init) => {
+        const url = String(input)
+        seenUrls.push(url)
+        const headers = new Headers(init?.headers)
+        expect(headers.get("authorization")).toBe("Bearer tok_kms_test")
+        if (url.includes("/api/v1/conversations?")) {
+          return new Response(
+            JSON.stringify({ conversations: [{ id: "conv_1", title: "Plaintext Title" }] }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url.endsWith("/api/v1/conversations/conv_1")) {
+          return new Response(
+            JSON.stringify({
+              conversation: { id: "conv_1", title: "Plaintext Title" },
+              events: [{ sequence: 1, text: "Hello decrypted" }]
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404 })
+      }) as typeof fetch
+    })
+
+    const listRes = await mgr.cloudApiRequest("GET", "/api/v1/conversations?limit=50")
+    expect(listRes["ok"]).toBe(true)
+    expect((listRes["data"] as { conversations: Array<{ title: string }> }).conversations[0]?.title).toBe(
+      "Plaintext Title"
+    )
+
+    const detailRes = await mgr.cloudApiRequest("GET", "/api/v1/conversations/conv_1")
+    expect(detailRes["ok"]).toBe(true)
+    expect((detailRes["data"] as { events: Array<{ text: string }> }).events[0]?.text).toBe(
+      "Hello decrypted"
+    )
+
+    const disallowed = await mgr.cloudApiRequest("GET", "/api/admin/secret")
+    expect(disallowed["ok"]).toBe(false)
+    expect(disallowed["status"]).toBe(400)
+    expect(seenUrls).toEqual([
+      "https://openagents.test/api/v1/conversations?limit=50",
+      "https://openagents.test/api/v1/conversations/conv_1"
+    ])
+  })
 })

@@ -761,6 +761,39 @@ export const invokeNativeRpc = <T = Record<string, unknown>>(
     }
   })
 
+const cloudApiGetJsonViaNativeOrBrowser = async (
+  path: string
+): Promise<Record<string, unknown> | null> => {
+  const rpcRes = await invokeNativeRpc<Record<string, unknown>>(
+    "cloudApi",
+    { httpMethod: "GET", path },
+    25_000
+  )
+  if (rpcRes !== null) {
+    if (rpcRes["ok"] !== true) return null
+    const data = rpcRes["data"]
+    return typeof data === "object" && data !== null && !Array.isArray(data)
+      ? (data as Record<string, unknown>)
+      : null
+  }
+  if (typeof fetch !== "function") return null
+  try {
+    const res = await fetch(path, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { accept: "application/json" }
+    })
+    if (!res.ok) return null
+    const json = (await res.json()) as unknown
+    return typeof json === "object" && json !== null && !Array.isArray(json)
+      ? (json as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
 export const defaultConvexSync = new AppConvexSyncClient({
   getSyncToken: async (forceRefresh): Promise<AppConvexSyncToken | null> => {
     const res = await invokeNativeRpc<Record<string, unknown>>(
@@ -779,7 +812,8 @@ export const defaultConvexSync = new AppConvexSyncClient({
       accountId,
       convexUrl: asString(res["convexUrl"], DEFAULT_CONVEX_URL) || DEFAULT_CONVEX_URL
     }
-  }
+  },
+  cloudApiGetJson: cloudApiGetJsonViaNativeOrBrowser
 })
 
 export const startNativeWindowDrag = (): void => {

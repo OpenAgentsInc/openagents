@@ -274,6 +274,8 @@ class MobileCoreTests {
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/pair/approve"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/snapshot"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/handoff-target"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/conversations?limit=50"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/conversations/conv_1"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sync/promote"))
         assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))
         assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/projects/../secret"))
