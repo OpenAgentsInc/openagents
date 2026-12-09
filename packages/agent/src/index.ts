@@ -1171,6 +1171,10 @@ export {
   type SwarmStatusInput
 } from "./mcp/hostControlMcpTools.ts"
 export {
+  createSwarmOpenCodePlugin,
+  type SwarmOpenCodePluginOptions
+} from "./mcp/swarmOpenCodePlugin.ts"
+export {
   buildMcpOAuthAuthorizeUrl,
   createMcpOAuthPkceBinding,
   discoverAndRegisterMcpOAuth,

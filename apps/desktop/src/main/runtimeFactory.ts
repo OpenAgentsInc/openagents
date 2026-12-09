@@ -471,20 +471,22 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     }
   })
 
+  const hostControlBackend = createDesktopHostControlBackend({
+    getActiveCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
+    getRecentCwds: () => opts.getRuntime()?.recentCwds ?? persistedCwd.recentCwds,
+    authManager,
+    mcpStore,
+    windowBus,
+    getNotificationsEnabled: () => getCurrentPrefs().notificationsEnabled,
+    getEngine: opts.getEngine,
+    getAgentQControl: () => opts.getRuntime()?.agentQControl ?? null,
+    antigravityDelegate,
+    claudeDelegate,
+    localModels
+  })
+
   const sessionMcpHost = new SessionMcpHost({
-    hostBackend: createDesktopHostControlBackend({
-      getActiveCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
-      getRecentCwds: () => opts.getRuntime()?.recentCwds ?? persistedCwd.recentCwds,
-      authManager,
-      mcpStore,
-      windowBus,
-      getNotificationsEnabled: () => getCurrentPrefs().notificationsEnabled,
-      getEngine: opts.getEngine,
-      getAgentQControl: () => opts.getRuntime()?.agentQControl ?? null,
-      antigravityDelegate,
-      claudeDelegate,
-      localModels
-    }),
+    hostBackend: hostControlBackend,
     getWorkspaceDir: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
     getManagedServers: () => mcpStore.listServers(),
     getExcludedServerIdsForRepo: (repo) => mcpStore.getExcludedServerIdsForRepo(repo),
@@ -556,6 +558,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     localMemoryEncryptionKey,
     localTranscriptEncryptionKey,
     mcpStore,
+    hostControlBackend,
     sessionMcpHost,
     detachedRunner,
     trustedCwds,

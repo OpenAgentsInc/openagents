@@ -6,6 +6,7 @@ import {
   AgentQControlCoordinator,
   createAntigravityDelegatePlugin,
   createClaudeDelegatePlugin,
+  createSwarmOpenCodePlugin,
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
   DEFAULT_SUBQ_BASE_URL,
@@ -263,6 +264,10 @@ function ensureRuntime(): DesktopRuntime {
       ? { localTranscriptEncryptionKey: c.localTranscriptEncryptionKey }
       : {}),
     extraPlugins: [
+      createSwarmOpenCodePlugin({
+        backend: c.hostControlBackend,
+        resolveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd
+      }),
       createCoworkVmOpenCodePlugin({
         resolveSessionVm: (sessionId) => c.coworkVmManager.getSessionVm(sessionId)
       }),
