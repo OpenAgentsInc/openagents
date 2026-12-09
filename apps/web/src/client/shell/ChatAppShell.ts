@@ -6,8 +6,10 @@
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
+import { resolveRsiSlashPrompt } from "@openagentsinc/shared/composer-slash.ts"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
+import { RsiChatInfoSection } from "@openagentsinc/ui/rsi"
 import {
   Input,
   LoadingIndicator,
@@ -28,6 +30,7 @@ import {
   type SidebarThread
 } from "@openagentsinc/ui/workbench"
 import { AccountRecoveryModal } from "../components/AccountRecoveryModal.ts"
+import { deriveConversationRsiLoopSnapshot } from "../components/rsiSidebarBridge.ts"
 import {
   ChatConversationSnapshot,
   ChatConversationSummary,
@@ -894,7 +897,12 @@ export const ChatAppShell = Html.component({
                 RequestedSendQueuedNow: () => undefined,
                 RequestedRemoveQueued: () => undefined,
                 SavedQueuedEdit: () => undefined,
-                ExecutedSlashCommand: () => undefined,
+                ExecutedSlashCommand: ({ command, argument }) =>
+                  command === "rsi"
+                    ? ChatAppShellMsg.SubmittedPrompt({
+                        prompt: resolveRsiSlashPrompt(argument)
+                      })
+                    : undefined,
                 UpdatedStashEntries: () => undefined,
                 RequestedOpenEnvironments: () => undefined,
                 RequestedIngestUrl: () => undefined,
@@ -927,6 +935,7 @@ export const ChatAppShell = Html.component({
         connected: c.connected
       }))
 
+    const rsiLoopSnapshot = deriveConversationRsiLoopSnapshot({ messages: model.messages })
     const showChatInfo = !model.focusMode && model.chatInfoOpen
     const rightPanel = showChatInfo
       ? ChatInfoSidebar(h, {
@@ -951,7 +960,20 @@ export const ChatAppShell = Html.component({
           onToggleFilesExpanded: ChatAppShellMsg.ToggledChatInfoFiles(),
           connectors: connectorItems,
           connectorsOpen: model.chatInfoConnectorsOpen,
-          onToggleConnectors: ChatAppShellMsg.ToggledChatInfoConnectors()
+          onToggleConnectors: ChatAppShellMsg.ToggledChatInfoConnectors(),
+          extraSections: [
+            RsiChatInfoSection(h, {
+              loop: rsiLoopSnapshot,
+              onTogglePause: (nextAction, loopId) =>
+                ChatAppShellMsg.SubmittedPrompt({
+                  prompt: resolveRsiSlashPrompt(`${nextAction} ${loopId}`)
+                }),
+              onRaiseCap: () =>
+                ChatAppShellMsg.SubmittedPrompt({
+                  prompt: resolveRsiSlashPrompt("cap $50")
+                })
+            })
+          ]
         })
       : null
 

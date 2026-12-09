@@ -209,8 +209,9 @@ describe("ChatAppShell unified 4-primitive layout across web, desktop, and mobil
           // v1 USD-only rule: never leak sats / Bitcoin / Lightning copy
           assert.notMatch(Locator.textOf(shellRoot), /\b(sats|bitcoin|lightning)\b/i)
 
-          // 3. Primitive 2: Center Message Stream rendered loaded messages from transport
+          // 3. Primitive 2: Center Message Stream rendered loaded messages from transport (0 RSI nodes on normal chat)
           yield* play.expect(Locator.testId("chat-shell-stream")).toExist()
+          yield* play.expect(Locator.testId("rsi-chat-info-section")).toBeAbsent()
           yield* play.expect(Locator.testId("chat-shell-user-msg")).toHaveText(
             `Hello from ${platform}`
           )
@@ -305,5 +306,84 @@ describe("ChatAppShell unified 4-primitive layout across web, desktop, and mobil
       assert.strictEqual(desktopPlatform, "desktop")
       assert.strictEqual(mobilePlatform, "mobile")
     })
+  )
+
+  it.effect(
+    "progressively discloses RsiChatInfoSection inside unified ChatAppShell when an RSI loop is attached",
+    () => {
+      const base = makeStubTransportLayer("web")
+      const sentPrompts: Array<string> = []
+      const rsiTransportLayer = Layer.effect(
+        ChatTransport,
+        Effect.gen(function* () {
+          const inner = yield* ChatTransport
+          return {
+            ...inner,
+            loadConversation: (conversationId) =>
+              Effect.succeed({
+                conversationId,
+                title: "Checkout Latency RSI",
+                running: false,
+                messages: [
+                  {
+                    id: "m-rsi-1",
+                    role: "assistant" as const,
+                    text: [
+                      "RSI status snapshot:",
+                      "```json",
+                      JSON.stringify({
+                        loop: {
+                          loopId: "rsi_checkout_01",
+                          slug: "checkout-latency",
+                          title: "Checkout API Latency",
+                          status: "active"
+                        },
+                        baseline_score_bps: 1420,
+                        champion_score_bps: 890,
+                        promotions_count: 4,
+                        experiments_count: 19,
+                        lessons_count: 11,
+                        usd_spend: {
+                          currency: "USD",
+                          period_spend_usd_micros: 14_200_000,
+                          period_spend_usd: "$14.20",
+                          monthly_cap_usd_micros: 40_000_000,
+                          monthly_cap_usd: "$40.00"
+                        }
+                      }),
+                      "```"
+                    ].join("\n"),
+                    streaming: false,
+                    errorText: "",
+                    createdMs: 1_700_000_000_300
+                  }
+                ]
+              }),
+            sendMessage: (input) =>
+              Effect.sync(() => {
+                sentPrompts.push(input.prompt)
+                return { accepted: true, conversationId: input.conversationId }
+              })
+          }
+        })
+      ).pipe(Layer.provide(base.layer))
+
+      return Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(ChatAppShell, {
+          initialConversationId: "conv-1",
+          accountId: "acct_test",
+          userLabel: "Chris",
+          userEmail: "chris@openagents.com",
+          creditsBadge: "$128.40",
+          signedIn: true
+        })
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("rsi-chat-info-section")).toExist()
+        yield* play.click(Locator.testId("rsi-rail-toggle-pause-btn"))
+        yield* TestHost.settle
+        assert.isAbove(sentPrompts.length, 0)
+        assert.include(sentPrompts[0] ?? "", "rsi_checkout_01")
+      }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), rsiTransportLayer)))
+    }
   )
 })
