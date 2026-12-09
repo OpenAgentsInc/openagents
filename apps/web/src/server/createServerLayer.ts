@@ -46,6 +46,8 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ApiHttpClientFetchLayer } from "@openagentsinc/shared/effect-http-client.ts"
 import { AcpRegistryService } from "./AcpRegistryService.ts"
 import { ActionInvokeService } from "./ActionInvokeService.ts"
+import { RsiBenchmarkSynthesizer } from "./RsiBenchmarkSynthesizer.ts"
+import { RsiLoopService } from "./RsiLoopService.ts"
 import { AgentDeviceAuthService } from "./AgentDeviceAuthService.ts"
 import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
@@ -437,6 +439,24 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       )
     )
   )
+  const RsiBenchmarkSynthesizerLive = RsiBenchmarkSynthesizer.NodeLive
+  const RsiLoopServiceLive = RsiLoopService.layerFromEnv.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ActionInvokeServiceLive,
+        WorkloadGovernanceServiceLive,
+        AutonomousSubstrateServiceLive,
+        WorkspaceDatabaseServiceLive,
+        WorkspaceFunctionServiceLive,
+        WorkspaceMachineServiceLive,
+        WorkspaceWebsiteServiceLive,
+        WorkspaceKnowledgeAndTelemetryServiceLive,
+        DogfoodSystemsServiceLive,
+        RsiBenchmarkSynthesizerLive,
+        BaseStores
+      )
+    )
+  )
   const ActionCatalogBridgeLayer = ActionCatalogBridgeLive.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
   )
@@ -488,6 +508,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceArchAndSkillsServiceLive,
     WorkspaceBrowserServiceLive,
     DogfoodSystemsServiceLive,
+    RsiBenchmarkSynthesizerLive,
+    RsiLoopServiceLive,
     ActionCatalogBridgeLayer,
     SlackAgentServiceLive,
     SubstrateSchedulerDaemonLive,

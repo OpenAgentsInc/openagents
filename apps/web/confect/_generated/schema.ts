@@ -71,6 +71,8 @@ import providerAccounts from "./tables/providerAccounts";
 import referralStats from "./tables/referralStats";
 import revokedSessions from "./tables/revokedSessions";
 import routineRuns from "./tables/routineRuns";
+import rsiLoops from "./tables/rsiLoops";
+import rsiPromotions from "./tables/rsiPromotions";
 import skillVersions from "./tables/skillVersions";
 import skills from "./tables/skills";
 import slackActivityLogs from "./tables/slackActivityLogs";
@@ -174,6 +176,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly referralStats: typeof referralStats;
   readonly revokedSessions: typeof revokedSessions;
   readonly routineRuns: typeof routineRuns;
+  readonly rsiLoops: typeof rsiLoops;
+  readonly rsiPromotions: typeof rsiPromotions;
   readonly skillVersions: typeof skillVersions;
   readonly skills: typeof skills;
   readonly slackActivityLogs: typeof slackActivityLogs;
@@ -276,6 +280,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   referralStats,
   revokedSessions,
   routineRuns,
+  rsiLoops,
+  rsiPromotions,
   skillVersions,
   skills,
   slackActivityLogs,

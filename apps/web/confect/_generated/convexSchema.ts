@@ -72,6 +72,8 @@ import providerAccounts from "./tables/providerAccounts";
 import referralStats from "./tables/referralStats";
 import revokedSessions from "./tables/revokedSessions";
 import routineRuns from "./tables/routineRuns";
+import rsiLoops from "./tables/rsiLoops";
+import rsiPromotions from "./tables/rsiPromotions";
 import skillVersions from "./tables/skillVersions";
 import skills from "./tables/skills";
 import slackActivityLogs from "./tables/slackActivityLogs";
@@ -175,6 +177,8 @@ export default $defineSchema({
   referralStats: $Table.tableDefinition(referralStats),
   revokedSessions: $Table.tableDefinition(revokedSessions),
   routineRuns: $Table.tableDefinition(routineRuns),
+  rsiLoops: $Table.tableDefinition(rsiLoops),
+  rsiPromotions: $Table.tableDefinition(rsiPromotions),
   skillVersions: $Table.tableDefinition(skillVersions),
   skills: $Table.tableDefinition(skills),
   slackActivityLogs: $Table.tableDefinition(slackActivityLogs),

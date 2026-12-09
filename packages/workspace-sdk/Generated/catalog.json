@@ -1,6 +1,6 @@
 {
   "catalogMode": "all",
-  "count": 287,
+  "count": 299,
   "actions": [
     {
       "description": "Cancel an unconsumed access request made by this credential.",
@@ -26342,6 +26342,342 @@
         ],
         "type": "object"
       },
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Idempotently bootstrap OpenAgents' 5 internal dogfood RSI loops (`rsi:agent-q-tbench`, `rsi:transcript-friction`, `rsi:behavioral-surgery`, `rsi:company-operators`, `rsi:ui-simplification`) with calibrated contracts and USD tag caps.",
+      "digest": "sha256:f64a9c33b76656008a8586514d9a69957918225f766102d6d73370c3fb7ec4ee",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "project_id": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--bootstrap_dogfood",
+      "name": "openagents.rsi.bootstrap_dogfood",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Verify live 403 holdout boundaries (`openagents.policy.probe_boundaries`), execute Day-Zero Null/Oracle/CV calibration, debit USD-micros, and transition loop `calibrating -> ready`.",
+      "digest": "sha256:fe5d2163a0408e4effcec109e6016bc8e4c0dc3982d7126adc7eda80da0197cc",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "calibration_trials": {
+            "type": "integer"
+          },
+          "loop_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--calibrate",
+      "name": "openagents.rsi.calibrate",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Evaluate USD cutoff tiers (`85%` conserve blocks `L-F_sovereign_lora`), enforce Law IV dead-end deduplication (`409 duplicate_dead_end_signature`), and claim a single-causal hypothesis (`exp_<id>`).",
+      "digest": "sha256:60ad5d1bcc58e36eafeea84635ca87df4f0dc91711769146d353e85651799912",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "hypothesis_signature": {
+            "type": "string"
+          },
+          "hypothesis_summary": {
+            "type": "string"
+          },
+          "lever": {
+            "type": "string"
+          },
+          "loop_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--claim_experiment",
+      "name": "openagents.rsi.claim_experiment",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Provision an RSI loop (`rsi_<id>`), assign `rsi:<slug>` tags, mint 4 non-colluding principals with 403 holdout `forbid` policies, configure 4-tripwire USD cutoffs, and migrate the SQL experiment ledger.",
+      "digest": "sha256:b16e2599c5d412ba70d0c38cd6b0e96d30a15f007c0f8a9f4bc9be7eb9a9fd37",
+      "effect": "create",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "benchmark_id": {
+            "type": "string"
+          },
+          "goal_statement": {
+            "type": "string"
+          },
+          "min_account_floor_usd_micros": {
+            "type": "integer"
+          },
+          "monthly_cap_usd_micros": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--create_loop",
+      "name": "openagents.rsi.create_loop",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Execute Rung `0`, `0.5`, `1` (SPRT early futility bailout), `2` (Dev ablation), `3` (Judge-only Confirm paired ABBA McNemar + cluster bootstrap CI with zero holdout leakage), or `4` (Vault generalization gap audit).",
+      "digest": "sha256:d74aa747243dea74039da5e7478b784ee4b245c88cdcb7f4f7f90f230515c33a",
+      "effect": "use",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "claim_id": {
+            "type": "string"
+          },
+          "loop_id": {
+            "type": "string"
+          },
+          "rung": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id",
+          "rung"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--evaluate_rung",
+      "name": "openagents.rsi.evaluate_rung",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Paginated query over promoted Champions, rolled-back experiments, `first_bad_seq` autopsies, and falsified dead ends with statistical & USD-micro receipts.",
+      "digest": "sha256:9a8f319d5647edba2324b0cac7803afc252fc8b703a2d79b18330e9781d9735b",
+      "effect": "read",
+      "idempotency": "no_side_effects",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "limit": {
+            "type": "integer"
+          },
+          "loop_id": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--ledger",
+      "name": "openagents.rsi.ledger",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Pause an active RSI loop's RRULE shift schedule (CAS `expected_revision`).",
+      "digest": "sha256:a90ac6b567bc37f021e915e9dd3d9cc45930aa5ada0c4ac19aceae3d6b4b0e42",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "expected_revision": {
+            "type": "integer"
+          },
+          "loop_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--pause",
+      "name": "openagents.rsi.pause",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Evaluate `#authority` `admitRsiPromotion`: either merge via Two-Hop Release Refinery (`reviewer != author`) and emit `RsiPromotionReceipt`, or roll back into `rsi_dead_ends` + lease-fenced `lessons.md`.",
+      "digest": "sha256:9fdc3fff3d3a45e48f31d17ef616f3b25b1ed576c7fc537075f2b8985dfbcc1c",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "claim_id": {
+            "type": "string"
+          },
+          "loop_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--promote_or_rollback",
+      "name": "openagents.rsi.promote_or_rollback",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Resume a paused RSI loop or clear `paused_cutoff` once Cloud USD Credits are topped up above `minAccountFloorUsdMicros`.",
+      "digest": "sha256:2ee79d169f9981aa8a712feed1a097ed5aef882151f6580856af6d48ca491f6b",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "expected_revision": {
+            "type": "integer"
+          },
+          "loop_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--resume",
+      "name": "openagents.rsi.resume",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Arm the RRULE shift schedule on SubstrateSchedulerDaemon for a calibrated RSI loop (CAS `expected_revision`).",
+      "digest": "sha256:710b730e579f739bd987bef840030c32212d271772613200e9a8960040d156fc",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "expected_revision": {
+            "type": "integer"
+          },
+          "loop_id": {
+            "type": "string"
+          },
+          "rrule": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--start",
+      "name": "openagents.rsi.start",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Read complete `ChatInfoSidebar` RSI status: Baseline -> Champion trajectory, active rung, `$XX.XX` USD spend vs cap, soft/hard cutoff state, recommended lever, promotions, and lessons count.",
+      "digest": "sha256:c528912d13f5ac009df8920579c7717ff805fe5d0f39f9b432926e97ea59a90c",
+      "effect": "read",
+      "idempotency": "no_side_effects",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "loop_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--status",
+      "name": "openagents.rsi.status",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Synthesize a stratified 3-split RSI benchmark (T1-T6), scrub secrets fail-closed, write Dev/Confirm/Vault splits under /workspace/rsi/<slug>/splits, and seal Confirm & Vault holdouts.",
+      "digest": "sha256:97d518c57d3ae7b1a4e5ba048d5485f7d1621728e5079914beed260b5aec3290",
+      "effect": "create",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "template": {
+            "enum": [
+              "T1_repo_performance",
+              "T2_pr_replay_harbor",
+              "T3_support_ops",
+              "T4_company_operator",
+              "T5_browser_workflow",
+              "T6_custom_scorer"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--synthesize_benchmark",
+      "name": "openagents.rsi.synthesize_benchmark",
+      "namespace": "openagents.rsi",
       "publisher": "openagents",
       "version": 1
     },

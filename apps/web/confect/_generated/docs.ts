@@ -72,6 +72,8 @@ export type ProviderAccountsDoc = Document.Document<typeof schemaDefinition, "pr
 export type ReferralStatsDoc = Document.Document<typeof schemaDefinition, "referralStats">;
 export type RevokedSessionsDoc = Document.Document<typeof schemaDefinition, "revokedSessions">;
 export type RoutineRunsDoc = Document.Document<typeof schemaDefinition, "routineRuns">;
+export type RsiLoopsDoc = Document.Document<typeof schemaDefinition, "rsiLoops">;
+export type RsiPromotionsDoc = Document.Document<typeof schemaDefinition, "rsiPromotions">;
 export type SkillVersionsDoc = Document.Document<typeof schemaDefinition, "skillVersions">;
 export type SkillsDoc = Document.Document<typeof schemaDefinition, "skills">;
 export type SlackActivityLogsDoc = Document.Document<typeof schemaDefinition, "slackActivityLogs">;
@@ -175,6 +177,8 @@ export interface Docs {
   referralStats: ReferralStatsDoc;
   revokedSessions: RevokedSessionsDoc;
   routineRuns: RoutineRunsDoc;
+  rsiLoops: RsiLoopsDoc;
+  rsiPromotions: RsiPromotionsDoc;
   skillVersions: SkillVersionsDoc;
   skills: SkillsDoc;
   slackActivityLogs: SlackActivityLogsDoc;
