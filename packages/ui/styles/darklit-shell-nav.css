@@ -586,8 +586,8 @@
     width: 100%;
     min-height: 44px;
     padding: 0 8px 0 12px;
-    /* The same hairline as the sidebars' edges. */
-    border-bottom: var(--oa-thin-pixel, 1px) solid var(--oa-border-divider);
+    /* Match the 1px visual weight of the sidebars' edges over the void header. */
+    border-bottom: 1px solid var(--oa-hairline);
     background-color: var(--oa-void);
     font-family: var(--font-sans);
     color: var(--oa-ink-primary);

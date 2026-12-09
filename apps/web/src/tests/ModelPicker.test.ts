@@ -75,7 +75,6 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
       chipLabel: "Fireworks"
     })
     expect(formatComposerModelLabel(SAMPLE_MODELS[0], "google/gemini-4-neon")).toEqual({
-      provider: "Google",
       model: "Gemini 4 Neon"
     })
     expect(formatComposerModelLabel(SAMPLE_MODELS[3], "psionic/inkling-2-mini")).toEqual({

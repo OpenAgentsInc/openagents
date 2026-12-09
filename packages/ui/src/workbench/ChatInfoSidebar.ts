@@ -471,8 +471,10 @@ export const ChatInfoSidebar = <Msg>(
                       },
                       onClick: scope.onOpenEnvironmentSettings,
                       children: [
-                        Icon(h, { name: "folder", size: 14, className: "oa-chat-info-icon" }),
-                        h.span.class("oa-chat-info-label").children(folderLeafOf(folderPath)),
+                        h.span.class("oa-chat-info-row-main").children(
+                          Icon(h, { name: "folder", size: 14, className: "oa-chat-info-icon" }),
+                          h.span.class("oa-chat-info-label").children(folderLeafOf(folderPath))
+                        ),
                         Icon(h, { name: "chevron-right", size: 12, className: "oa-chat-info-icon" })
                       ]
                     })

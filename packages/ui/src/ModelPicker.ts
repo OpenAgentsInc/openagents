@@ -237,13 +237,21 @@ export const formatComposerModelLabel = (
     const slashIdx = trimmed.indexOf("/")
     if (slashIdx > 0 && slashIdx + 1 < trimmed.length) {
       const provider = inferModelProvider({ id: trimmed })
-      return { provider: provider.chipLabel, model: trimmed.slice(slashIdx + 1) }
+      const modelPart = trimmed.slice(slashIdx + 1)
+      if (provider.id === "google" || provider.id === "openagents") {
+        return { model: modelPart }
+      }
+      return { provider: provider.chipLabel, model: modelPart }
     }
     return { model: trimmed }
   }
   const provider = inferModelProvider(option)
   const cleaned = cleanModelDisplayName(option.name) || option.name || option.id
-  if (provider.id === "agent-q" && cleaned.toLowerCase() === "agent q") {
+  if (
+    (provider.id === "agent-q" && cleaned.toLowerCase() === "agent q") ||
+    provider.id === "google" ||
+    provider.id === "openagents"
+  ) {
     return { model: cleaned }
   }
   return {

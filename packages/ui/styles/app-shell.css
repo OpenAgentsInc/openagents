@@ -81,7 +81,7 @@ input::selection {
   gap: 8px;
   padding: 0 12px;
   background-color: var(--color-surface);
-  border-bottom: 1px solid var(--color-border-subtle);
+  border-bottom: 1px solid var(--oa-hairline);
   box-sizing: border-box;
   z-index: 20;
   -webkit-user-select: none;

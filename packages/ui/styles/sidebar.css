@@ -781,7 +781,7 @@
   /* Not clipped: the buttons' hover names hang below the bar. The title
      truncates itself. */
   overflow: visible;
-  border-bottom: var(--oa-thin-pixel, 1px) solid var(--oa-border-divider);
+  border-bottom: 1px solid var(--oa-hairline);
   background-color: var(--oa-frame-bg);
   transition: border-color 140ms ease;
 }
