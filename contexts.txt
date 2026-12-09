@@ -7,6 +7,6 @@ projects folders: runtime/project/ runtime/cloud/projects-chat-wire.coax may loa
 nostr folders: protocols/nostr/ vendor/coax/coax/lib/nostr/ may load: toolchain
 psionic folders: vendor/psionic/psionic/ vendor/coax/coax/lib/systemone/ may load: nostr protocol payments toolchain
 protocol folders: protocols/proto/ may load:
-toolchain folders: vendor/coax/coax/ vendor/coax/coax/lib/bitcoin/base58.coax vendor/coax/coax/lib/bitcoin/hash160.coax vendor/coax/coax/lib/bitcoin/hash.coax vendor/coax/coax/lib/consent.coax vendor/coax/coax/tests/consent-checks.coax may load:
+toolchain folders: vendor/coax/coax/ vendor/coax/coax/lib/bitcoin/base58.coax vendor/coax/coax/lib/bitcoin/hash160.coax vendor/coax/coax/lib/bitcoin/hash.coax vendor/coax/coax/lib/consent.coax vendor/coax/coax/tests/consent-checks.coax runtime/crypto/ may load:
 agent-core folders: runtime/agent/core/ may load: protocol toolchain
 web folders: apps/web/ packages/ may load: toolchain

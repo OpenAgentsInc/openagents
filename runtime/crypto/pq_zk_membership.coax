@@ -1,0 +1,2433 @@
+// #authority Hash-Based Post-Quantum ZK Membership & Sybil Resistance (`PQ-RLN`, RFC-003 §9).
+//
+// Zero elliptic curves, zero pairings, zero structured lattices (`CRYPTO_FAMILY_HASH_SYMMETRIC = 0x10`).
+// Built exclusively over:
+//   1. Goldilocks prime field `p = 2^64 - 2^32 + 1` (`0xFFFFFFFF00000001`).
+//   2. Canonical RFC-003 §9.1 BLAKE3 primitives:
+//        - `pq_zk_commit_secret`     = BLAKE3("oa.zk.rln.v1.commit" || sk32)
+//        - `pq_zk_merkle_parent`     = BLAKE3("oa.zk.rln.v1.merkle" || left32 || right32)
+//        - `pq_zk_merkle_root`       = constant-time Merkle root up to depth 20 (2^20 members)
+//        - `pq_zk_derive_nullifier`  = BLAKE3("oa.zk.rln.v1.nullifier" || sk_commit || room_id || be64(epoch) || be32(slot))
+//        - `pq_zk_derive_slope`      = BLAKE3("oa.zk.rln.v1.slope" || sk32 || room_id || be64(epoch) || be32(slot))
+//        - `pq_zk_signal_x`          = BLAKE3("oa.zk.rln.v1.signal" || payload_digest32) -> Goldilocks x
+//        - `pq_zk_eval_share`        = 4-limb Goldilocks Shamir share y[0..3] = (a0[i] + a1[i] * x) mod p
+//        - `pq_zk_recover_secret_on_double_signal` = exact 32-byte sk32 recovery + commit verification
+//   3. Hash-only Poseidon2-Goldilocks algebraic RLN + 1-perm-per-row DEEP-ALI / FRI-STARK
+//      (`N = 64` rows, `L = 512` 8x Reed-Solomon LDE, `110` columns, `5` FRI rounds, `16` queries,
+//      `43,040` B proof, `< 1 ms` native verify, `~8 ms` native prove):
+//        - `pq_zk_prove_membership` / `pq_zk_verify_membership`: genuine zero-knowledge hash-only
+//          STARK proving membership in `merkle_root32` (depth D in 1..20), `slot < k_slots`,
+//          deterministic `nullifier32`, and 4-limb Shamir share `share_y[0..3]` without ever
+//          revealing `sk`, `sk_commit`, `leaf_index`, `merkle_path`, or `slope` to the verifier.
+//   4. `#authority pq_zk_admit_signal`: bounded nullifier-table admission gate refusing invalid
+//      proofs, epoch/slot violations, duplicate signals, and double-signal spam (automatically
+//      triggering algebraic secret-recovery slashing when `signal_x` differs).
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/crypto/pq_zk_membership.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/crypto/pq_zk_membership.coax --library --changed origin/main --native --jobs 6
+#load "@coax/crypto/bytes.coax";
+#load "@coax/crypto/blake3.coax";
+#authority;
+
+PQ_ZK_CRYPTO_FAMILY_MASK :: cast(u8) 0x10; // CRYPTO_FAMILY_HASH_SYMMETRIC only
+
+// Goldilocks prime field: p = 2^64 - 2^32 + 1
+PQ_ZK_GL_P      :: cast(u64) 0xFFFFFFFF00000001;
+PQ_ZK_GL_EPS    :: cast(u64) 0x00000000FFFFFFFF; // 2^32 - 1
+PQ_ZK_GL_INV2   :: cast(u64) 0x7FFFFFFF80000001; // (p + 1) / 2
+PQ_ZK_GL_GEN    :: cast(u64) 7;                  // primitive generator of F_p*
+PQ_ZK_GL_ROOT32 :: cast(u64) 0x185629dcda58878c; // 7^((p-1)/2^32) mod p, primitive 2^32-th root of unity
+
+// Merkle tree bounds (constant-depth up to 20 -> 2^20 = 1,048,576 members).
+PQ_ZK_MIN_DEPTH     :: 1;
+PQ_ZK_DEFAULT_DEPTH :: 20;
+PQ_ZK_MAX_DEPTH     :: 20;
+
+// Poseidon2-Goldilocks (width t = 8, rate = 4 limbs = 32 B, capacity = 4 limbs = 32 B, S-box x^7).
+PQ_ZK_P2_WIDTH     :: 8;
+PQ_ZK_P2_FULL_HALF :: 4;
+PQ_ZK_P2_PARTIAL   :: 22;
+PQ_ZK_P2_ROUNDS    :: 30;
+
+// Domain separators for Poseidon2-Goldilocks RLN.
+PQ_ZK_DOM_COMMIT    :: cast(u64) 0x6f617a6b726c6e01;
+PQ_ZK_DOM_NULLIFIER :: cast(u64) 0x6f617a6b726c6e02;
+PQ_ZK_DOM_SLOPE     :: cast(u64) 0x6f617a6b726c6e03;
+
+// Internal diagonal entries for Poseidon2-Goldilocks M_I = 1*1^T + diag(d).
+PQ_ZK_P2_DIAG :: [8] u64.[1, 2, 3, 5, 7, 11, 13, 17];
+
+// Precomputed Poseidon2-Goldilocks round constants:
+// `PQ_ZK_P2_RC[r][lane] = le64(BLAKE3("oa.zk.rln.v1.p2.rc" || be32(r) || be32(lane))[0..8]) mod p`
+PQ_ZK_P2_RC :: [30][8] u64.[
+  [8] u64.[0x3c953dca686c5756, 0xc75285320e12fd9a, 0x30e220919ad0392a, 0x10370d9e89657dc7, 0x941f473ddfe111ba, 0xa2439cf292311d7f, 0x7255a3bce1427b63, 0x40fa5a1b7d399ed0],
+  [8] u64.[0xb66d3b7af62a9abc, 0xd507b9d7644941f7, 0x76f16d20c9389531, 0x15dca0e036969d2a, 0x8257bf38aa64571d, 0xcbd4a39871717983, 0xcd1ae31a3437bae4, 0x25bc4f55a038555],
+  [8] u64.[0xa59fc998f7550710, 0x1c9b17d540f04de2, 0x2280e324069d76ff, 0x68905c0ebdfaf251, 0xcbb4379016a35ba, 0xc85ed152ccbf94a7, 0x4c67694fed753b6d, 0xf92520339ffa50d7],
+  [8] u64.[0xb721890523b3030f, 0x4b454457fb299bc1, 0x16d3494187a78cc3, 0x3fdb041ae41e741b, 0xf280c7dea75773f5, 0x59d68e106bb2b6aa, 0xc6c7d5db58da212c, 0x2d05f078c320bb63],
+  [8] u64.[0x237bb99e9d74feff, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x3ba44410b4f2f98b, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x73f34040dfa6de94, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x9dfa912c855fb688, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0xc3ff821ceab7582f, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x58159a644c0af694, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x30fe715805fd9567, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x46809a3926673f1f, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x5089508bf56ce790, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x7b59ace60dfeded4, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x7fb8294f36fcec8e, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x4bac46f90c7453f, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x34bf12ba0157aa6e, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0xd3b66519121d463b, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x51352df0247b2306, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x4ea134253eeda262, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x1c8ae1348fff4ea0, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0xdec27629d9b8743c, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x77aa64ab9b6e4f22, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x2aac0714a40b3648, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x96e855512196e17e, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x9bc96dcda81dcb08, 0, 0, 0, 0, 0, 0, 0],
+  [8] u64.[0x1c28bce3c61dbfa0, 0x49de331a4cac6ece, 0x47f3dd6f5c680e01, 0xea184b767689e98, 0x11083ca43731664c, 0x620408a5bc91e019, 0xb244c1e2982c4de1, 0x308b32973de135db],
+  [8] u64.[0x660f241249fc7c2c, 0x7a751adbd0731799, 0x8b6a71e78df1cd83, 0x94bf8767844fd626, 0x616d1a39a06f7b9e, 0x7a25dd0851cd3c57, 0xef2b635b40d41df5, 0x11f98864b5527393],
+  [8] u64.[0x69427c67f9cfd6e6, 0xa85493fff410c189, 0x60beeb7d883d2b23, 0x7c455b72b1555f96, 0x812b537a94836cee, 0x276caf6c8a7a1fea, 0x39d1c001f8d92a78, 0xec5116f910ba19db],
+  [8] u64.[0xbb192fdeecb37c38, 0x4bf6f79aeebc40e3, 0xd318a23580e25f6f, 0x2050e547129b095e, 0x2f42b46d9fa557dc, 0x71fa3802cec97a43, 0x1a5434fca6d84720, 0x6a7cce2444862b67]
+];
+
+// 1-Perm-Per-Row DEEP-ALI / FRI-STARK parameters (`openagents.zk.rln.v1`).
+PQ_ZK_PROOF_MAGIC_0      :: cast(u8) 0x4F; // 'O'
+PQ_ZK_PROOF_MAGIC_1      :: cast(u8) 0x41; // 'A'
+PQ_ZK_PROOF_MAGIC_2      :: cast(u8) 0x5A; // 'Z'
+PQ_ZK_PROOF_MAGIC_3      :: cast(u8) 0x4B; // 'K'
+PQ_ZK_PROOF_VERSION      :: cast(u8) 1;
+
+PQ_ZK_STARK_N            :: 64;
+PQ_ZK_STARK_LOG_N        :: 6;
+PQ_ZK_STARK_BLOWUP       :: 8;
+PQ_ZK_STARK_LDE_LEN      :: 512;
+PQ_ZK_STARK_LOG_LDE      :: 9;
+PQ_ZK_STARK_COLS         :: 110;
+PQ_ZK_STARK_Q_CHUNKS     :: 8;
+PQ_ZK_STARK_ZK_BLIND     :: 18;
+PQ_ZK_STARK_FRI_ROUNDS   :: 5;  // 512 -> 256 -> 128 -> 64 -> 32 -> 16
+PQ_ZK_STARK_FINAL_LEN    :: 3;  // degree <= 2 on 16-point coset
+PQ_ZK_STARK_QUERIES      :: 16;
+
+PQ_ZK_PROOF_HDR_BYTES    :: 8;
+PQ_ZK_PROOF_OOD_BYTES    :: 1824;  // (110 + 110 + 8) * 8
+PQ_ZK_PROOF_FRI_R_OFF    :: 1896;  // 8 + 64 + 1824
+PQ_ZK_PROOF_FIN_OFF      :: 2056;  // 1896 + 5 * 32
+PQ_ZK_PROOF_QRY_OFF      :: 2080;  // 2056 + 3 * 8
+PQ_ZK_PROOF_QUERY_BYTES  :: 2560;  // (880 + 288) + (64 + 288) + (80 + 960)
+PQ_ZK_PROOF_BYTES        :: 43040; // 2080 + 16 * 2560
+
+// Trace column layout (110 columns, 1 full Poseidon2 permutation per row).
+PQ_ZK_COL_IN0   :: 0;   // 0..7    permutation input state
+PQ_ZK_COL_F1    :: 8;   // 8..15   after full round 0
+PQ_ZK_COL_F2    :: 16;  // 16..23  after full round 1
+PQ_ZK_COL_F3    :: 24;  // 24..31  after full round 2
+PQ_ZK_COL_F4    :: 32;  // 32..39  after full round 3 (entering 22 partial rounds)
+PQ_ZK_COL_WP0   :: 40;  // 40..61  22 partial-round S-box outputs (st[0] + rc)^7
+PQ_ZK_COL_F27   :: 62;  // 62..69  after full round 26
+PQ_ZK_COL_F28   :: 70;  // 70..77  after full round 27
+PQ_ZK_COL_F29   :: 78;  // 78..85  after full round 28
+PQ_ZK_COL_OUT0  :: 86;  // 86..93  after full round 29 + is_dm * in[0..3]
+PQ_ZK_COL_SK0   :: 94;  // 94..97  secret key limbs (constant)
+PQ_ZK_COL_SKC0  :: 98;  // 98..101 sk_commit limbs (constant)
+PQ_ZK_COL_B     :: 102; // Merkle swap bit (binary everywhere)
+PQ_ZK_COL_RB    :: 103; // slot range bit (binary everywhere)
+PQ_ZK_COL_RB2   :: 104; // diff_slot range bit (binary everywhere)
+PQ_ZK_COL_ACC   :: 105; // slot bit accumulator (rows 0..32)
+PQ_ZK_COL_ACC2  :: 106; // diff_slot bit accumulator (rows 0..32)
+PQ_ZK_COL_ISM   :: 107; // Merkle-active indicator (1 on rows 5..5+D-1)
+PQ_ZK_COL_ISR   :: 108; // Range-check active indicator (1 on rows 0..31)
+PQ_ZK_COL_ISDM  :: 109; // Davies-Meyer feed-forward indicator (1 on row 0 and rows 5..5+D-1)
+
+// Admission codes for `#authority pq_zk_admit_signal`.
+PQ_ZK_ADMIT_ALLOW              :: 0;
+PQ_ZK_DENY_INVALID_PARAMS      :: 1;
+PQ_ZK_DENY_SLOT_OUT_OF_RANGE   :: 2;
+PQ_ZK_DENY_EPOCH_MISMATCH      :: 3;
+PQ_ZK_DENY_INVALID_PROOF       :: 4;
+PQ_ZK_DENY_DUPLICATE_SIGNAL    :: 5;
+PQ_ZK_DENY_DOUBLE_SIGNAL       :: 6;
+PQ_ZK_DENY_TABLE_FULL          :: 7;
+
+PqZkNullifierEntry :: struct {
+  room_id: [32] u8;
+  epoch: u64;
+  slot: u32;
+  nullifier: [32] u8;
+  signal_x: u64;
+  share_y: [4] u64;
+}
+
+// Compact scratch workspace for STARK proving (~620 KB; verifier requires ZERO workspace).
+PqZkWork :: struct {
+  lde_t: [PQ_ZK_STARK_COLS][PQ_ZK_STARK_LDE_LEN] u64;
+  lde_q: [PQ_ZK_STARK_Q_CHUNKS][PQ_ZK_STARK_LDE_LEN] u64;
+  trace_polys: [PQ_ZK_STARK_COLS][PQ_ZK_STARK_N + PQ_ZK_STARK_ZK_BLIND] u64;
+  q_polys: [PQ_ZK_STARK_Q_CHUNKS][PQ_ZK_STARK_N] u64;
+  fri_vals: [1008] u64;
+  merkle_t: [1024][32] u8;
+  merkle_q: [1024][32] u8;
+  merkle_fri: [992][32] u8;
+  poly_tmp: [PQ_ZK_STARK_LDE_LEN] u64;
+}
+
+// ------------------------------------------------ 1. Goldilocks Prime Field (p = 2^64 - 2^32 + 1)
+
+pq_zk_gl_reduce :: (v: u64) -> u64 #inline #effects(all) {
+  if v >= PQ_ZK_GL_P { return v - PQ_ZK_GL_P; }
+  return v;
+}
+
+pq_zk_gl_add :: (a: u64, b: u64) -> u64 #inline #effects(all) {
+  rem := PQ_ZK_GL_P - b;
+  if a >= rem { return a - rem; }
+  return a + b;
+}
+
+pq_zk_gl_sub :: (a: u64, b: u64) -> u64 #inline #effects(all) {
+  if a >= b { return a - b; }
+  return PQ_ZK_GL_P - (b - a);
+}
+
+pq_zk_gl_mul :: (a: u64, b: u64) -> u64 #inline #effects(all) {
+  a0 := a & PQ_ZK_GL_EPS;
+  a1 := a >> 32;
+  b0 := b & PQ_ZK_GL_EPS;
+  b1 := b >> 32;
+  p0 := a0 * b0;
+  p1 := a0 * b1;
+  p2 := a1 * b0;
+  p3 := a1 * b1;
+  w0 := p0 & PQ_ZK_GL_EPS;
+  mid := (p0 >> 32) + (p1 & PQ_ZK_GL_EPS) + (p2 & PQ_ZK_GL_EPS);
+  w1 := mid & PQ_ZK_GL_EPS;
+  hi := (mid >> 32) + (p1 >> 32) + (p2 >> 32) + p3;
+  w2 := hi & PQ_ZK_GL_EPS;
+  w3 := hi >> 32;
+  lo := w0 | (w1 << 32);
+  t1 := pq_zk_gl_sub(pq_zk_gl_reduce(lo), w3);
+  t2 := (w2 << 32) - w2;
+  return pq_zk_gl_add(t1, t2);
+}
+
+pq_zk_gl_pow :: (base: u64, exponent: u64) -> u64 #effects(all) {
+  res: u64 = 1;
+  b := pq_zk_gl_reduce(base);
+  e := exponent;
+  while e > 0 {
+    if (e & 1) == 1 {
+      res = pq_zk_gl_mul(res, b);
+    }
+    b = pq_zk_gl_mul(b, b);
+    e = e >> 1;
+  }
+  return res;
+}
+
+pq_zk_gl_inv :: (a: u64) -> u64 #effects(all) {
+  return pq_zk_gl_pow(pq_zk_gl_reduce(a), PQ_ZK_GL_P - 2);
+}
+
+pq_zk_gl_root_of_unity :: (log_n: int) -> u64 #effects(all) {
+  if log_n < 0 || log_n > 32 { return 0; }
+  w := PQ_ZK_GL_ROOT32;
+  steps := 32 - log_n;
+  for i: 0..<steps {
+    w = pq_zk_gl_mul(w, w);
+  }
+  return w;
+}
+
+// Montgomery batch inversion for n <= 10 nonzero field elements: 1 gl_inv + 3*(n-1) gl_muls.
+pq_zk_gl_batch_inv :: (vals: [] u64, out_inv: [] u64, n: int) #effects(all) {
+  pref: [10] u64;
+  pref[0] = vals[0];
+  for i: 1..<n {
+    pref[i] = pq_zk_gl_mul(pref[i - 1], vals[i]);
+  }
+  inv_acc := pq_zk_gl_inv(pref[n - 1]);
+  i := n - 1;
+  while i >= 1 {
+    out_inv[i] = pq_zk_gl_mul(inv_acc, pref[i - 1]);
+    inv_acc = pq_zk_gl_mul(inv_acc, vals[i]);
+    i -= 1;
+  }
+  out_inv[0] = inv_acc;
+}
+
+pq_zk_gl_pow7 :: (x: u64) -> u64 #inline #effects(all) {
+  x2 := pq_zk_gl_mul(x, x);
+  x3 := pq_zk_gl_mul(x2, x);
+  x6 := pq_zk_gl_mul(x3, x3);
+  return pq_zk_gl_mul(x6, x);
+}
+
+pq_zk_bytes32_to_limbs4 :: (in32: [] u8, out4: [] u64) -> bool #effects(all) {
+  if in32.count != 32 || out4.count < 4 { return false; }
+  for i: 0..<4 {
+    out4[i] = pq_zk_gl_reduce(cb_load_le64(in32, i * 8).value);
+  }
+  return true;
+}
+
+pq_zk_valid_gl :: (v: u64) -> bool #inline #effects(all) {
+  return v < PQ_ZK_GL_P;
+}
+
+pq_zk_valid_gl4 :: (v4: [] u64) -> bool #inline #effects(all) {
+  if v4.count < 4 { return false; }
+  for i: 0..<4 {
+    if !pq_zk_valid_gl(v4[i]) { return false; }
+  }
+  return true;
+}
+
+pq_zk_load_gl_strict :: (buf: [] u8, off: int, out_arr: [] u64, idx: int) -> bool #inline #effects(all) {
+  v := cb_load_le64(buf, off).value;
+  if !pq_zk_valid_gl(v) { return false; }
+  out_arr[idx] = v;
+  return true;
+}
+
+pq_zk_valid_slot :: (slot: u32, k_slots: u32) -> bool #inline #effects(all) {
+  return slot < k_slots;
+}
+
+pq_zk_bytes32_to_limbs4_strict :: (in32: [] u8, out4: [] u64) -> bool #effects(all) {
+  if in32.count != 32 || out4.count < 4 { return false; }
+  for i: 0..<4 {
+    if !pq_zk_load_gl_strict(in32, i * 8, out4, i) { return false; }
+  }
+  return true;
+}
+
+pq_zk_limbs4_to_bytes32 :: (in4: [] u64, out32: [] u8) -> bool #effects(all) {
+  if in4.count < 4 || out32.count < 32 { return false; }
+  for i: 0..<4 {
+    _ = cb_store_le64(out32, i * 8, in4[i]);
+  }
+  return true;
+}
+
+// ------------------------------------------------ 2. Canonical RFC-003 §9.1 BLAKE3 Primitives
+
+pq_zk_commit_secret :: (sk32: [] u8, out_commit32: [] u8) -> bool #effects(all) {
+  if sk32.count != 32 || out_commit32.count < 32 { return false; }
+  buf: [51] u8;
+  defer { secure_zero(buf[..]); #assert crypto_zeroed(buf[..]); } // mutant: equivalent // erases dead stack secret before return
+  lbl := "oa.zk.rln.v1.commit";
+  for i: 0..<19 { buf[i] = lbl[i]; }
+  for i: 0..<32 { buf[19 + i] = sk32[i]; }
+  return blake3_hash(buf[..], out_commit32[0..<32]);
+}
+
+pq_zk_merkle_parent :: (left32: [] u8, right32: [] u8, out32: [] u8) -> bool #effects(all) {
+  if left32.count != 32 || right32.count != 32 || out32.count < 32 { return false; }
+  buf: [83] u8;
+  lbl := "oa.zk.rln.v1.merkle";
+  for i: 0..<19 { buf[i] = lbl[i]; }
+  for i: 0..<32 {
+    buf[19 + i] = left32[i];
+    buf[51 + i] = right32[i];
+  }
+  return blake3_hash(buf[..], out32[0..<32]);
+}
+
+pq_zk_valid_depth :: (depth: int) -> bool #inline #effects(all) {
+  return depth >= PQ_ZK_MIN_DEPTH && depth <= PQ_ZK_MAX_DEPTH;
+}
+
+pq_zk_merkle_root :: (
+  leaf32: [] u8,
+  leaf_index: u32,
+  siblings: [] u8,
+  depth: int,
+  out_root32: [] u8
+) -> bool #effects(all) {
+  if leaf32.count != 32 || out_root32.count < 32 { return false; }
+  if !pq_zk_valid_depth(depth) { return false; }
+  if siblings.count != depth * 32 { return false; }
+  if leaf_index >= (cast(u32) 1 << cast(u32) depth) { return false; }
+  cur: [32] u8;
+  left: [32] u8;
+  right: [32] u8;
+  for i: 0..<32 { cur[i] = leaf32[i]; }
+  for d: 0..<depth {
+    sib := siblings[d * 32 ..< (d + 1) * 32];
+    is_right := cb_mask(cast(u64) ((leaf_index >> cast(u32) d) & 1));
+    _ = cb_select_checked(is_right, sib, cur[..], left[..], false, false);
+    _ = cb_select_checked(is_right, cur[..], sib, right[..], false, false);
+    _ = pq_zk_merkle_parent(left[..], right[..], cur[..]);
+  }
+  for i: 0..<32 { out_root32[i] = cur[i]; }
+  return true;
+}
+
+pq_zk_derive_nullifier :: (
+  sk_commit32: [] u8,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  out_nullifier32: [] u8
+) -> bool #effects(all) {
+  if sk_commit32.count != 32 || room_id32.count != 32 || out_nullifier32.count < 32 { return false; }
+  buf: [98] u8;
+  lbl := "oa.zk.rln.v1.nullifier";
+  for i: 0..<22 { buf[i] = lbl[i]; }
+  for i: 0..<32 {
+    buf[22 + i] = sk_commit32[i];
+    buf[54 + i] = room_id32[i];
+  }
+  _ = cb_store_be64(buf[..], 86, epoch);
+  _ = cb_store_be32(buf[..], 94, slot);
+  return blake3_hash(buf[..], out_nullifier32[0..<32]);
+}
+
+pq_zk_derive_slope :: (
+  sk32: [] u8,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  out_slope32: [] u8
+) -> bool #effects(all) {
+  if sk32.count != 32 || room_id32.count != 32 || out_slope32.count < 32 { return false; }
+  buf: [94] u8;
+  defer { secure_zero(buf[..]); #assert crypto_zeroed(buf[..]); } // mutant: equivalent // erases dead stack secret before return
+  lbl := "oa.zk.rln.v1.slope";
+  for i: 0..<18 { buf[i] = lbl[i]; }
+  for i: 0..<32 {
+    buf[18 + i] = sk32[i];
+    buf[50 + i] = room_id32[i];
+  }
+  _ = cb_store_be64(buf[..], 82, epoch);
+  _ = cb_store_be32(buf[..], 90, slot);
+  return blake3_hash(buf[..], out_slope32[0..<32]);
+}
+
+pq_zk_signal_x :: (
+  payload_digest32: [] u8,
+  out_x: [] u64,
+  out_hash32: [] u8
+) -> bool #effects(all) {
+  if payload_digest32.count != 32 || out_x.count < 1 || out_hash32.count < 32 { return false; }
+  buf: [51] u8;
+  lbl := "oa.zk.rln.v1.signal";
+  for i: 0..<19 { buf[i] = lbl[i]; }
+  for i: 0..<32 { buf[19 + i] = payload_digest32[i]; }
+  _ = blake3_hash(buf[..], out_hash32[0..<32]);
+  out_x[0] = pq_zk_gl_reduce(cb_load_le64(out_hash32[0..<32], 0).value);
+  return true;
+}
+
+pq_zk_eval_share :: (
+  sk32: [] u8,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  payload_digest32: [] u8,
+  out_x: [] u64,
+  out_share_y4: [] u64
+) -> bool #effects(all) {
+  if sk32.count != 32 || room_id32.count != 32 || payload_digest32.count != 32 { return false; }
+  if out_x.count < 1 || out_share_y4.count < 4 { return false; }
+  slope32: [32] u8;
+  sig_hash: [32] u8;
+  a0: [4] u64;
+  a1: [4] u64;
+  defer {
+    secure_zero(slope32[..]); #assert crypto_zeroed(slope32[..]); // mutant: equivalent // erases dead stack slope before return
+    secure_zero(a0[..]); #assert crypto_zeroed(a0[..]); // mutant: equivalent // erases dead stack secret limbs before return
+    secure_zero(a1[..]); #assert crypto_zeroed(a1[..]); // mutant: equivalent // erases dead stack slope limbs before return
+  }
+  _ = pq_zk_derive_slope(sk32, room_id32, epoch, slot, slope32[..]);
+  _ = pq_zk_signal_x(payload_digest32, out_x, sig_hash[..]);
+  _ = pq_zk_bytes32_to_limbs4(sk32, a0[..]);
+  _ = pq_zk_bytes32_to_limbs4(slope32[..], a1[..]);
+  x := out_x[0];
+  for i: 0..<4 {
+    out_share_y4[i] = pq_zk_gl_add(a0[i], pq_zk_gl_mul(a1[i], x));
+  }
+  return true;
+}
+
+pq_zk_interpolate_a0 :: (
+  x1: u64,
+  y1_4: [] u64,
+  x2: u64,
+  y2_4: [] u64,
+  out_a0_4: [] u64
+) -> bool #effects(all) {
+  if y1_4.count < 4 || y2_4.count < 4 || out_a0_4.count < 4 { return false; }
+  if x1 >= PQ_ZK_GL_P || x2 >= PQ_ZK_GL_P || x1 == x2 { return false; }
+  for i: 0..<4 {
+    if y1_4[i] >= PQ_ZK_GL_P || y2_4[i] >= PQ_ZK_GL_P { return false; }
+  }
+  inv_dx := pq_zk_gl_inv(pq_zk_gl_sub(x2, x1));
+  for i: 0..<4 {
+    dy := pq_zk_gl_sub(y2_4[i], y1_4[i]);
+    a1 := pq_zk_gl_mul(dy, inv_dx);
+    out_a0_4[i] = pq_zk_gl_sub(y1_4[i], pq_zk_gl_mul(a1, x1));
+  }
+  return true;
+}
+
+pq_zk_recover_secret_on_double_signal :: (
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  nullifier32: [] u8,
+  x1: u64,
+  y1_4: [] u64,
+  x2: u64,
+  y2_4: [] u64,
+  out_sk32: [] u8,
+  out_sk_commit32: [] u8
+) -> bool #effects(all) {
+  if out_sk32.count < 32 || out_sk_commit32.count < 32 { return false; }
+  a0: [4] u64;
+  cand_sk: [32] u8;
+  cand_commit: [32] u8;
+  cand_null: [32] u8;
+  defer {
+    secure_zero(a0[..]); #assert crypto_zeroed(a0[..]); // mutant: equivalent // erases dead stack limbs before return
+    secure_zero(cand_sk[..]); #assert crypto_zeroed(cand_sk[..]); // mutant: equivalent // erases dead stack candidate before return
+  }
+  if !pq_zk_interpolate_a0(x1, y1_4, x2, y2_4, a0[..]) { return false; }
+  for mask: 0..<16 { // mutant: equivalent // mask=16 has low 4 bits 0000, duplicating mask=0
+    valid_mask := true;
+    for i: 0..<4 {
+      add_p := ((mask >> i) & 1) == 1; // mutant: equivalent // inverting all 4 bits permutes mask in 0..15
+      if add_p && a0[i] >= PQ_ZK_GL_EPS {
+        valid_mask = false; // mutant: equivalent // stale cand_sk limb from m'<m already failed nullifier check
+      } else {
+        limb := ifx add_p then a0[i] + PQ_ZK_GL_P else a0[i];
+        _ = cb_store_le64(cand_sk[..], i * 8, limb);
+      }
+    }
+    if valid_mask {
+      _ = pq_zk_commit_secret(cand_sk[..], cand_commit[..]);
+      if !pq_zk_derive_nullifier(cand_commit[..], room_id32, epoch, slot, cand_null[..]) { return false; }
+      if cb_ct_equal(cand_null[..], nullifier32) == CB_MAX64 {
+        for j: 0..<32 {
+          out_sk32[j] = cand_sk[j];
+          out_sk_commit32[j] = cand_commit[j];
+        }
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// ------------------------------------------------ 3. Poseidon2-Goldilocks Algebraic Hash (t = 8)
+
+pq_zk_p2_m4 :: (st: [] u64, off: int) #inline #effects(all) {
+  x0 := st[off];
+  x1 := st[off + 1];
+  x2 := st[off + 2];
+  x3 := st[off + 3];
+  t01 := pq_zk_gl_add(x0, x1);
+  t23 := pq_zk_gl_add(x2, x3);
+  t0123 := pq_zk_gl_add(t01, t23);
+  t01123 := pq_zk_gl_add(t0123, x1);
+  t01233 := pq_zk_gl_add(t0123, x3);
+  x0_2 := pq_zk_gl_add(x0, x0);
+  x1_2 := pq_zk_gl_add(x1, x1);
+  x2_2 := pq_zk_gl_add(x2, x2);
+  x3_2 := pq_zk_gl_add(x3, x3);
+  st[off]     = pq_zk_gl_add(pq_zk_gl_add(t01123, pq_zk_gl_add(x0_2, x0_2)), pq_zk_gl_add(pq_zk_gl_add(x1_2, x1_2), pq_zk_gl_add(x1, x3_2)));
+  st[off + 1] = pq_zk_gl_add(pq_zk_gl_add(t01123, pq_zk_gl_add(x0_2, x0)), pq_zk_gl_add(x1_2, x1_2));
+  st[off + 2] = pq_zk_gl_add(pq_zk_gl_add(t01233, pq_zk_gl_add(x2_2, x2_2)), pq_zk_gl_add(pq_zk_gl_add(x3_2, x3_2), pq_zk_gl_add(x3, x1_2)));
+  st[off + 3] = pq_zk_gl_add(pq_zk_gl_add(t01233, pq_zk_gl_add(x2_2, x2)), pq_zk_gl_add(x3_2, x3_2));
+}
+
+pq_zk_p2_external_linear :: (st: [] u64) #inline #effects(all) {
+  pq_zk_p2_m4(st, 0);
+  pq_zk_p2_m4(st, 4);
+  for k: 0..<4 {
+    s := pq_zk_gl_add(st[k], st[k + 4]);
+    st[k]     = pq_zk_gl_add(st[k], s);
+    st[k + 4] = pq_zk_gl_add(st[k + 4], s);
+  }
+}
+
+pq_zk_p2_internal_linear :: (st: [] u64) #inline #effects(all) {
+  sum: u64 = 0;
+  for i: 0..<PQ_ZK_P2_WIDTH { sum = pq_zk_gl_add(sum, st[i]); }
+  for i: 0..<PQ_ZK_P2_WIDTH {
+    st[i] = pq_zk_gl_add(sum, pq_zk_gl_mul(PQ_ZK_P2_DIAG[i], st[i]));
+  }
+}
+
+pq_zk_p2_step_full :: (st: [] u64, round: int) #inline #effects(all) {
+  for i: 0..<PQ_ZK_P2_WIDTH {
+    st[i] = pq_zk_gl_pow7(pq_zk_gl_add(st[i], PQ_ZK_P2_RC[round][i]));
+  }
+  pq_zk_p2_external_linear(st);
+}
+
+pq_zk_p2_perm :: (st: [] u64) #effects(all) {
+  for r: 0..<PQ_ZK_P2_FULL_HALF {
+    pq_zk_p2_step_full(st, r);
+  }
+  for r: PQ_ZK_P2_FULL_HALF ..< PQ_ZK_P2_FULL_HALF + PQ_ZK_P2_PARTIAL {
+    st[0] = pq_zk_gl_pow7(pq_zk_gl_add(st[0], PQ_ZK_P2_RC[r][0]));
+    pq_zk_p2_internal_linear(st);
+  }
+  for r: PQ_ZK_P2_FULL_HALF + PQ_ZK_P2_PARTIAL ..< PQ_ZK_P2_ROUNDS {
+    pq_zk_p2_step_full(st, r);
+  }
+}
+
+pq_zk_stark_commit_secret :: (sk32: [] u8, out_commit32: [] u8) -> bool #effects(all) {
+  if sk32.count != 32 || out_commit32.count < 32 { return false; }
+  st: [8] u64;
+  a0: [4] u64;
+  defer {
+    secure_zero(st[..]); #assert crypto_zeroed(st[..]); // mutant: equivalent // erases dead stack secret state before return
+    secure_zero(a0[..]); #assert crypto_zeroed(a0[..]); // mutant: equivalent // erases dead stack secret limbs before return
+  }
+  _ = pq_zk_bytes32_to_limbs4(sk32, a0[..]);
+  for i: 0..<4 { st[i] = a0[i]; }
+  st[4] = PQ_ZK_DOM_COMMIT;
+  pq_zk_p2_perm(st[..]);
+  for i: 0..<4 { st[i] = pq_zk_gl_add(st[i], a0[i]); }
+  return pq_zk_limbs4_to_bytes32(st[..], out_commit32);
+}
+
+pq_zk_stark_merkle_parent :: (left32: [] u8, right32: [] u8, out32: [] u8) -> bool #effects(all) {
+  if out32.count < 32 { return false; }
+  left4: [4] u64;
+  right4: [4] u64;
+  if !pq_zk_bytes32_to_limbs4_strict(left32, left4[..]) { return false; }
+  if !pq_zk_bytes32_to_limbs4_strict(right32, right4[..]) { return false; }
+  st: [8] u64;
+  for i: 0..<4 {
+    st[i] = left4[i];
+    st[4 + i] = right4[i];
+  }
+  pq_zk_p2_perm(st[..]);
+  for i: 0..<4 { st[i] = pq_zk_gl_add(st[i], left4[i]); }
+  return pq_zk_limbs4_to_bytes32(st[..], out32);
+}
+
+pq_zk_stark_merkle_root :: (
+  leaf32: [] u8,
+  leaf_index: u32,
+  siblings: [] u8,
+  depth: int,
+  out_root32: [] u8
+) -> bool #effects(all) {
+  if leaf32.count != 32 || out_root32.count < 32 { return false; }
+  if !pq_zk_valid_depth(depth) { return false; }
+  if siblings.count != depth * 32 { return false; }
+  if leaf_index >= (cast(u32) 1 << cast(u32) depth) { return false; }
+  cur: [32] u8;
+  left: [32] u8;
+  right: [32] u8;
+  for i: 0..<32 { cur[i] = leaf32[i]; }
+  for d: 0..<depth {
+    sib := siblings[d * 32 ..< (d + 1) * 32];
+    is_right := cb_mask(cast(u64) ((leaf_index >> cast(u32) d) & 1));
+    _ = cb_select_checked(is_right, sib, cur[..], left[..], false, false);
+    _ = cb_select_checked(is_right, cur[..], sib, right[..], false, false);
+    if !pq_zk_stark_merkle_parent(left[..], right[..], cur[..]) { return false; }
+  }
+  for i: 0..<32 { out_root32[i] = cur[i]; }
+  return true;
+}
+
+pq_zk_stark_sponge_2perm :: (
+  in4: [] u64,
+  dom: u64,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  out4: [] u64
+) -> bool #effects(all) {
+  room4: [4] u64;
+  _ = pq_zk_bytes32_to_limbs4(room_id32, room4[..]);
+  st: [8] u64;
+  defer { secure_zero(st[..]); #assert crypto_zeroed(st[..]); } // mutant: equivalent // erases dead stack sponge state before return
+  for i: 0..<4 { st[i] = in4[i]; }
+  st[4] = dom;
+  st[5] = pq_zk_gl_reduce(epoch);
+  st[6] = cast(u64) slot;
+  pq_zk_p2_perm(st[..]);
+  for i: 0..<4 { st[i] = pq_zk_gl_add(st[i], room4[i]); }
+  pq_zk_p2_perm(st[..]);
+  for i: 0..<4 { out4[i] = st[i]; }
+  return true;
+}
+
+pq_zk_stark_derive_nullifier :: (
+  sk_commit32: [] u8,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  out_nullifier32: [] u8
+) -> bool #effects(all) {
+  if sk_commit32.count != 32 || room_id32.count != 32 || out_nullifier32.count < 32 { return false; }
+  skc4: [4] u64;
+  out4: [4] u64;
+  if !pq_zk_bytes32_to_limbs4_strict(sk_commit32, skc4[..]) { return false; }
+  _ = pq_zk_stark_sponge_2perm(skc4[..], PQ_ZK_DOM_NULLIFIER, room_id32, epoch, slot, out4[..]);
+  return pq_zk_limbs4_to_bytes32(out4[..], out_nullifier32);
+}
+
+pq_zk_stark_derive_slope :: (
+  sk32: [] u8,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  out_slope4: [] u64
+) -> bool #effects(all) {
+  if sk32.count != 32 || room_id32.count != 32 || out_slope4.count < 4 { return false; }
+  a0: [4] u64;
+  defer { secure_zero(a0[..]); #assert crypto_zeroed(a0[..]); } // mutant: equivalent // erases dead stack secret limbs before return
+  _ = pq_zk_bytes32_to_limbs4(sk32, a0[..]);
+  return pq_zk_stark_sponge_2perm(a0[..], PQ_ZK_DOM_SLOPE, room_id32, epoch, slot, out_slope4);
+}
+
+pq_zk_stark_eval_share :: (
+  sk32: [] u8,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  payload_digest32: [] u8,
+  out_x: [] u64,
+  out_share_y4: [] u64
+) -> bool #effects(all) {
+  if sk32.count != 32 || room_id32.count != 32 || payload_digest32.count != 32 { return false; }
+  if out_x.count < 1 || out_share_y4.count < 4 { return false; }
+  a0: [4] u64;
+  a1: [4] u64;
+  sig_hash: [32] u8;
+  defer {
+    secure_zero(a0[..]); #assert crypto_zeroed(a0[..]); // mutant: equivalent // erases dead stack secret limbs before return
+    secure_zero(a1[..]); #assert crypto_zeroed(a1[..]); // mutant: equivalent // erases dead stack slope limbs before return
+  }
+  _ = pq_zk_bytes32_to_limbs4(sk32, a0[..]);
+  _ = pq_zk_stark_derive_slope(sk32, room_id32, epoch, slot, a1[..]);
+  _ = pq_zk_signal_x(payload_digest32, out_x, sig_hash[..]);
+  x := out_x[0];
+  for i: 0..<4 {
+    out_share_y4[i] = pq_zk_gl_add(a0[i], pq_zk_gl_mul(a1[i], x));
+  }
+  return true;
+}
+
+pq_zk_stark_recover_secret_on_double_signal :: (
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  nullifier32: [] u8,
+  x1: u64,
+  y1_4: [] u64,
+  x2: u64,
+  y2_4: [] u64,
+  out_sk32: [] u8,
+  out_sk_commit32: [] u8
+) -> bool #effects(all) {
+  if out_sk32.count < 32 || out_sk_commit32.count < 32 { return false; }
+  a0: [4] u64;
+  cand_sk: [32] u8;
+  cand_commit: [32] u8;
+  cand_null: [32] u8;
+  defer {
+    secure_zero(a0[..]); #assert crypto_zeroed(a0[..]); // mutant: equivalent // erases dead stack limbs before return
+    secure_zero(cand_sk[..]); #assert crypto_zeroed(cand_sk[..]); // mutant: equivalent // erases dead stack candidate before return
+  }
+  if !pq_zk_interpolate_a0(x1, y1_4, x2, y2_4, a0[..]) { return false; }
+  _ = pq_zk_limbs4_to_bytes32(a0[..], cand_sk[..]);
+  _ = pq_zk_stark_commit_secret(cand_sk[..], cand_commit[..]);
+  if !pq_zk_stark_derive_nullifier(cand_commit[..], room_id32, epoch, slot, cand_null[..]) { return false; }
+  if cb_ct_equal(cand_null[..], nullifier32) != CB_MAX64 { return false; }
+  for i: 0..<32 {
+    out_sk32[i] = cand_sk[i];
+    out_sk_commit32[i] = cand_commit[i];
+  }
+  return true;
+}
+
+// ------------------------------------------------ 4. Goldilocks Radix-2 NTT
+
+pq_zk_bitrev :: (x: int, log_n: int) -> int #inline #effects(all) {
+  r := 0;
+  v := x;
+  for i: 0..<log_n {
+    r = (r << 1) | (v & 1);
+    v = v >> 1;
+  }
+  return r;
+}
+
+pq_zk_ntt :: (a: [] u64, n: int, log_n: int, inverse: bool) #effects(all) {
+  for i: 0..<n { // mutant: equivalent // i=0 is a bitrev fixed point (0 == 0)
+    j := pq_zk_bitrev(i, log_n);
+    if i < j { // mutant: equivalent // swapping a[i] with itself when i == j is a no-op
+      tmp := a[i];
+      a[i] = a[j];
+      a[j] = tmp;
+    }
+  }
+  root := pq_zk_gl_root_of_unity(log_n);
+  if inverse { root = pq_zk_gl_inv(root); }
+  span := 2;
+  while span <= n {
+    half := span >> 1;
+    wlen := pq_zk_gl_pow(root, cast(u64) (n / span));
+    i := 0;
+    while i < n {
+      w: u64 = 1;
+      for j: 0..<half {
+        u := a[i + j];
+        v := pq_zk_gl_mul(a[i + j + half], w);
+        a[i + j] = pq_zk_gl_add(u, v);
+        a[i + j + half] = pq_zk_gl_sub(u, v);
+        w = pq_zk_gl_mul(w, wlen);
+      }
+      i += span;
+    }
+    span = span << 1;
+  }
+  if inverse {
+    inv_n := pq_zk_gl_inv(cast(u64) n);
+    for i: 0..<n {
+      a[i] = pq_zk_gl_mul(a[i], inv_n);
+    }
+  }
+}
+
+pq_zk_poly_eval :: (coeffs: [] u64, count: int, x: u64) -> u64 #inline #effects(all) {
+  acc: u64 = 0;
+  i := count - 1;
+  while i >= 0 {
+    acc = pq_zk_gl_add(pq_zk_gl_mul(acc, x), coeffs[i]);
+    i -= 1;
+  }
+  return acc;
+}
+
+// ------------------------------------------------ 5. BLAKE3 Merkle Trees & Fiat-Shamir for FRI-STARK
+
+pq_zk_stark_leaf_hash_u64 :: (tag: string, vals: [] u64, count: int, out32: [] u8) #effects(all) {
+  buf: [920] u8; // <= 21 tag + 110 * 8 = 901 B
+  pos := 0;
+  for i: 0..<tag.count { buf[pos] = tag[i]; pos += 1; }
+  for i: 0..<count {
+    _ = cb_store_le64(buf[..], pos, vals[i]);
+    pos += 8;
+  }
+  _ = blake3_hash(buf[0..<pos], out32[0..<32]);
+}
+
+pq_zk_stark_merkle_node :: (left32: [] u8, right32: [] u8, out32: [] u8) #effects(all) {
+  buf: [85] u8;
+  lbl := "oa.zk.rln.v1.fri.node";
+  for i: 0..<21 { buf[i] = lbl[i]; }
+  for i: 0..<32 {
+    buf[21 + i] = left32[i];
+    buf[53 + i] = right32[i];
+  }
+  _ = blake3_hash(buf[..], out32[0..<32]);
+}
+
+pq_zk_stark_build_merkle :: (nodes: [][32] u8, n_leaves: int, out_root32: [] u8) #effects(all) {
+  i := n_leaves - 1;
+  while i >= 1 {
+    pq_zk_stark_merkle_node(nodes[2 * i][..], nodes[2 * i + 1][..], nodes[i][..]);
+    i -= 1;
+  }
+  for j: 0..<32 { out_root32[j] = nodes[1][j]; }
+}
+
+pq_zk_stark_verify_merkle :: (
+  leaf32: [] u8,
+  index: int,
+  path: [] u8,
+  depth: int,
+  expected_root32: [] u8
+) -> bool #effects(all) {
+  cur: [32] u8;
+  for i: 0..<32 { cur[i] = leaf32[i]; }
+  idx := index;
+  for d: 0..<depth {
+    sib := path[d * 32 ..< (d + 1) * 32];
+    if (idx & 1) == 0 {
+      pq_zk_stark_merkle_node(cur[..], sib, cur[..]);
+    } else {
+      pq_zk_stark_merkle_node(sib, cur[..], cur[..]);
+    }
+    idx = idx >> 1;
+  }
+  return cb_ct_equal(cur[..], expected_root32) == CB_MAX64;
+}
+
+pq_zk_fs_init :: (
+  depth: int,
+  merkle_root32: [] u8,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  k_slots: u32,
+  payload_digest32: [] u8,
+  nullifier32: [] u8,
+  share_y4: [] u64,
+  out_tx32: [] u8
+) #effects(all) {
+  buf: [197] u8;
+  lbl := "oa.zk.rln.v1.fs.init";
+  pos := 0;
+  for i: 0..<20 { buf[pos] = lbl[i]; pos += 1; }
+  buf[pos] = cast,trunc(u8) depth; pos += 1;
+  for i: 0..<32 { buf[pos] = merkle_root32[i]; pos += 1; }
+  for i: 0..<32 { buf[pos] = room_id32[i]; pos += 1; }
+  _ = cb_store_be64(buf[..], pos, epoch); pos += 8;
+  _ = cb_store_be32(buf[..], pos, slot); pos += 4;
+  _ = cb_store_be32(buf[..], pos, k_slots); pos += 4;
+  for i: 0..<32 { buf[pos] = payload_digest32[i]; pos += 1; }
+  for i: 0..<32 { buf[pos] = nullifier32[i]; pos += 1; }
+  for i: 0..<4 { _ = cb_store_le64(buf[..], pos, share_y4[i]); pos += 8; }
+  _ = blake3_hash(buf[..], out_tx32[0..<32]);
+}
+
+pq_zk_fs_absorb32 :: (tx32: [] u8, tag19: string, data32: [] u8) -> u64 #effects(all) {
+  buf: [83] u8;
+  for i: 0..<19 { buf[i] = tag19[i]; }
+  for i: 0..<32 {
+    buf[19 + i] = tx32[i];
+    buf[51 + i] = data32[i];
+  }
+  _ = blake3_hash(buf[..], tx32[0..<32]);
+  return pq_zk_gl_reduce(cb_load_le64(tx32[0..<32], 0).value);
+}
+
+pq_zk_fs_absorb_bytes :: (tx32: [] u8, tag19: string, data: [] u8) -> u64 #effects(all) {
+  buf: [1920] u8; // 19 + 32 + <= 1824 = 1875 B
+  pos := 0;
+  for i: 0..<19 { buf[pos] = tag19[i]; pos += 1; }
+  for i: 0..<32 { buf[pos] = tx32[i]; pos += 1; }
+  for i: 0..<data.count { buf[pos] = data[i]; pos += 1; }
+  _ = blake3_hash(buf[0..<pos], tx32[0..<32]);
+  return pq_zk_gl_reduce(cb_load_le64(tx32[0..<32], 0).value);
+}
+
+pq_zk_is_invalid_ood_z :: (z: u64, g_pow_l: u64) -> bool #inline #effects(all) {
+  return z == 0 || pq_zk_gl_pow(z, PQ_ZK_STARK_N) == 1 || pq_zk_gl_pow(z, PQ_ZK_STARK_LDE_LEN) == g_pow_l;
+}
+
+pq_zk_fs_sample_z :: (tx32: [] u8, root_q32: [] u8) -> u64 #effects(all) {
+  z := pq_zk_fs_absorb32(tx32, "oa.zk.rln.v1.fs.rq0", root_q32);
+  g_pow_l := pq_zk_gl_pow(PQ_ZK_GL_GEN, PQ_ZK_STARK_LDE_LEN); // mutant: equivalent // BLAKE3 OOD collision prob is 577/2^64 < 2^-54
+  while pq_zk_is_invalid_ood_z(z, g_pow_l) {
+    z = pq_zk_fs_absorb32(tx32, "oa.zk.rln.v1.fs.zre", tx32); // mutant: equivalent // BLAKE3 OOD collision prob is 577/2^64 < 2^-54
+  }
+  return z;
+}
+
+// ------------------------------------------------ 6. 1-Perm-Per-Row AIR Evaluator (Shared by Prover & Verifier)
+
+PqZkAirPublic :: struct {
+  depth: int;
+  merkle_root: [4] u64;
+  room_id: [4] u64;
+  epoch_gl: u64;
+  slot: u64;
+  diff_slot: u64;
+  signal_x: u64;
+  nullifier: [4] u64;
+  share_y: [4] u64;
+  // Precomputed domain points omega^r (r = 1, 2, 3, 4, 31, 32, r_end, 63).
+  w: [8] u64;
+}
+
+pq_zk_init_air_w :: (pub: [] PqZkAirPublic, omega: u64) #effects(all) {
+  w1 := omega;
+  w2 := pq_zk_gl_mul(w1, omega);
+  w3 := pq_zk_gl_mul(w2, omega);
+  w4 := pq_zk_gl_mul(w3, omega);
+  w32 := pq_zk_gl_pow(omega, 32);
+  w63 := pq_zk_gl_inv(omega);
+  w31 := pq_zk_gl_mul(w32, w63);
+  w_end := pq_zk_gl_pow(omega, cast(u64) (5 + pub[0].depth - 1));
+  pub[0].w[0] = w1;
+  pub[0].w[1] = w2;
+  pub[0].w[2] = w3;
+  pub[0].w[3] = w4;
+  pub[0].w[4] = w31;
+  pub[0].w[5] = w32;
+  pub[0].w[6] = w_end;
+  pub[0].w[7] = w63;
+}
+
+// Evaluates exact 1-perm-per-row DEEP-ALI composed quotient Q(x) at x (outside H).
+pq_zk_eval_quotient_at :: (
+  pub: [] PqZkAirPublic,
+  x: u64,
+  cur: [] u64,
+  nxt: [] u64,
+  alpha: u64
+) -> u64 #effects(all) {
+  t_acc: u64 = 0;
+  apow: u64 = 1;
+  st: [8] u64;
+
+  // 1. Full rounds 0..3: in -> f1 -> f2 -> f3 -> f4 (32 degree-7 constraints)
+  for r: 0..<4 {
+    src_off := r * 8;
+    dst_off := (r + 1) * 8;
+    for i: 0..<8 { st[i] = cur[src_off + i]; }
+    pq_zk_p2_step_full(st[..], r);
+    for i: 0..<8 {
+      t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[dst_off + i], st[i])));
+      apow = pq_zk_gl_mul(apow, alpha);
+    }
+  }
+
+  // 2. Partial rounds 4..25: wp[k] == (st[0] + rc)^7, then linear M_I update (22 degree-7 constraints)
+  for i: 0..<8 { st[i] = cur[PQ_ZK_COL_F4 + i]; }
+  for k: 0..<PQ_ZK_P2_PARTIAL {
+    sbox := pq_zk_gl_pow7(pq_zk_gl_add(st[0], PQ_ZK_P2_RC[4 + k][0]));
+    wp := cur[PQ_ZK_COL_WP0 + k];
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_sub(wp, sbox)));
+    apow = pq_zk_gl_mul(apow, alpha);
+    st[0] = wp;
+    pq_zk_p2_internal_linear(st[..]);
+  }
+
+  // 3. Final full rounds 26..29: st -> f27 -> f28 -> f29 -> out (with Davies-Meyer feed-forward on round 29)
+  pq_zk_p2_step_full(st[..], 26);
+  for i: 0..<8 {
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_F27 + i], st[i])));
+    apow = pq_zk_gl_mul(apow, alpha);
+  }
+  for i: 0..<8 { st[i] = cur[PQ_ZK_COL_F27 + i]; }
+  pq_zk_p2_step_full(st[..], 27);
+  for i: 0..<8 {
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_F28 + i], st[i])));
+    apow = pq_zk_gl_mul(apow, alpha);
+  }
+  for i: 0..<8 { st[i] = cur[PQ_ZK_COL_F28 + i]; }
+  pq_zk_p2_step_full(st[..], 28);
+  for i: 0..<8 {
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_F29 + i], st[i])));
+    apow = pq_zk_gl_mul(apow, alpha);
+  }
+  for i: 0..<8 { st[i] = cur[PQ_ZK_COL_F29 + i]; }
+  pq_zk_p2_step_full(st[..], 29);
+  is_dm := cur[PQ_ZK_COL_ISDM];
+  for i: 0..<4 {
+    want_out := pq_zk_gl_add(st[i], pq_zk_gl_mul(is_dm, cur[PQ_ZK_COL_IN0 + i]));
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_OUT0 + i], want_out)));
+    apow = pq_zk_gl_mul(apow, alpha);
+  }
+  for i: 4..<8 {
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_OUT0 + i], st[i])));
+    apow = pq_zk_gl_mul(apow, alpha);
+  }
+
+  // 4. Binary constraints on b, rb, rb2 (every row)
+  b := cur[PQ_ZK_COL_B];
+  rb := cur[PQ_ZK_COL_RB];
+  rb2 := cur[PQ_ZK_COL_RB2];
+  one_minus_b := pq_zk_gl_sub(1, b);
+  t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(b, pq_zk_gl_sub(b, 1)))); apow = pq_zk_gl_mul(apow, alpha);
+  t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(rb, pq_zk_gl_sub(rb, 1)))); apow = pq_zk_gl_mul(apow, alpha);
+  t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(rb2, pq_zk_gl_sub(rb2, 1)))); apow = pq_zk_gl_mul(apow, alpha);
+
+  // 5. Range accumulator steps when is_r == 1 (rows 0..31)
+  is_r := cur[PQ_ZK_COL_ISR];
+  two_acc_rb := pq_zk_gl_add(pq_zk_gl_add(cur[PQ_ZK_COL_ACC], cur[PQ_ZK_COL_ACC]), rb);
+  two_acc2_rb2 := pq_zk_gl_add(pq_zk_gl_add(cur[PQ_ZK_COL_ACC2], cur[PQ_ZK_COL_ACC2]), rb2);
+  t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(is_r, pq_zk_gl_sub(nxt[PQ_ZK_COL_ACC], two_acc_rb)))); apow = pq_zk_gl_mul(apow, alpha);
+  t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(is_r, pq_zk_gl_sub(nxt[PQ_ZK_COL_ACC2], two_acc2_rb2)))); apow = pq_zk_gl_mul(apow, alpha);
+
+  // 6. Merkle inter-row swap routing when is_m == 1 and is_m_next == 1
+  swap_sel := pq_zk_gl_mul(cur[PQ_ZK_COL_ISM], nxt[PQ_ZK_COL_ISM]);
+  for i: 0..<4 {
+    l_diff := pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + i], cur[PQ_ZK_COL_OUT0 + i]);
+    r_diff := pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 4 + i], cur[PQ_ZK_COL_OUT0 + i]);
+    routed := pq_zk_gl_add(pq_zk_gl_mul(one_minus_b, l_diff), pq_zk_gl_mul(b, r_diff));
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(swap_sel, routed)));
+    apow = pq_zk_gl_mul(apow, alpha);
+  }
+
+  // 7. Constant sk, skc, and indicator step disciplines
+  dx_0   := pq_zk_gl_sub(x, 1);
+  dx_1   := pq_zk_gl_sub(x, pub[0].w[0]);
+  dx_2   := pq_zk_gl_sub(x, pub[0].w[1]);
+  dx_3   := pq_zk_gl_sub(x, pub[0].w[2]);
+  dx_4   := pq_zk_gl_sub(x, pub[0].w[3]);
+  dx_31  := pq_zk_gl_sub(x, pub[0].w[4]);
+  dx_32  := pq_zk_gl_sub(x, pub[0].w[5]);
+  dx_end := pq_zk_gl_sub(x, pub[0].w[6]);
+  dx_63  := pq_zk_gl_sub(x, pub[0].w[7]);
+
+  for i: 0..<4 {
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(dx_63, pq_zk_gl_sub(nxt[PQ_ZK_COL_SK0 + i], cur[PQ_ZK_COL_SK0 + i])))); apow = pq_zk_gl_mul(apow, alpha);
+    t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(dx_63, pq_zk_gl_sub(nxt[PQ_ZK_COL_SKC0 + i], cur[PQ_ZK_COL_SKC0 + i])))); apow = pq_zk_gl_mul(apow, alpha);
+  }
+  m_skip := pq_zk_gl_mul(dx_4, pq_zk_gl_mul(dx_end, dx_63));
+  t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(m_skip, pq_zk_gl_sub(nxt[PQ_ZK_COL_ISM], cur[PQ_ZK_COL_ISM])))); apow = pq_zk_gl_mul(apow, alpha);
+  dm_skip := pq_zk_gl_mul(dx_0, m_skip);
+  t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(dm_skip, pq_zk_gl_sub(nxt[PQ_ZK_COL_ISDM], cur[PQ_ZK_COL_ISDM])))); apow = pq_zk_gl_mul(apow, alpha);
+  r_skip := pq_zk_gl_mul(dx_31, dx_63);
+  t_acc = pq_zk_gl_add(t_acc, pq_zk_gl_mul(apow, pq_zk_gl_mul(r_skip, pq_zk_gl_sub(nxt[PQ_ZK_COL_ISR], cur[PQ_ZK_COL_ISR])))); apow = pq_zk_gl_mul(apow, alpha);
+
+  // Batch-invert all 9 denominators (Z_H and 8 single-row boundary factors) with 1 single gl_inv!
+  denoms: [9] u64;
+  inv_d: [9] u64;
+  denoms[0] = pq_zk_gl_sub(pq_zk_gl_pow(x, PQ_ZK_STARK_N), 1);
+  denoms[1] = dx_0;
+  denoms[2] = dx_1;
+  denoms[3] = dx_2;
+  denoms[4] = dx_3;
+  denoms[5] = dx_4;
+  denoms[6] = dx_31;
+  denoms[7] = dx_32;
+  denoms[8] = dx_end;
+  pq_zk_gl_batch_inv(denoms[..], inv_d[..], 9);
+
+  q_total := pq_zk_gl_mul(t_acc, inv_d[0]);
+
+  // Row 0: commit + start nullifier perm 1 + init indicators & range accumulators
+  b0: u64 = 0;
+  for i: 0..<4 {
+    b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_IN0 + i], cur[PQ_ZK_COL_SK0 + i]))); apow = pq_zk_gl_mul(apow, alpha);
+    b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_OUT0 + i], cur[PQ_ZK_COL_SKC0 + i]))); apow = pq_zk_gl_mul(apow, alpha);
+    b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + i], cur[PQ_ZK_COL_SKC0 + i]))); apow = pq_zk_gl_mul(apow, alpha);
+  }
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_IN0 + 4], PQ_ZK_DOM_COMMIT))); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, cur[PQ_ZK_COL_IN0 + 5])); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, cur[PQ_ZK_COL_IN0 + 6])); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, cur[PQ_ZK_COL_IN0 + 7])); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 4], PQ_ZK_DOM_NULLIFIER))); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 5], pub[0].epoch_gl))); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 6], pub[0].slot))); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, nxt[PQ_ZK_COL_IN0 + 7])); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_ISDM], 1))); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, nxt[PQ_ZK_COL_ISDM])); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, cur[PQ_ZK_COL_ISM])); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_ISR], 1))); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, cur[PQ_ZK_COL_ACC])); apow = pq_zk_gl_mul(apow, alpha);
+  b0 = pq_zk_gl_add(b0, pq_zk_gl_mul(apow, cur[PQ_ZK_COL_ACC2])); apow = pq_zk_gl_mul(apow, alpha);
+  q_total = pq_zk_gl_add(q_total, pq_zk_gl_mul(b0, inv_d[1]));
+
+  // Row 1: absorb room_id into nullifier perm 2
+  b1: u64 = 0;
+  for i: 0..<4 {
+    b1 = pq_zk_gl_add(b1, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + i], pq_zk_gl_add(cur[PQ_ZK_COL_OUT0 + i], pub[0].room_id[i])))); apow = pq_zk_gl_mul(apow, alpha);
+    b1 = pq_zk_gl_add(b1, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 4 + i], cur[PQ_ZK_COL_OUT0 + 4 + i]))); apow = pq_zk_gl_mul(apow, alpha);
+  }
+  q_total = pq_zk_gl_add(q_total, pq_zk_gl_mul(b1, inv_d[2]));
+
+  // Row 2: public nullifier check + start slope perm 1
+  b2: u64 = 0;
+  for i: 0..<4 {
+    b2 = pq_zk_gl_add(b2, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_OUT0 + i], pub[0].nullifier[i]))); apow = pq_zk_gl_mul(apow, alpha);
+    b2 = pq_zk_gl_add(b2, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + i], cur[PQ_ZK_COL_SK0 + i]))); apow = pq_zk_gl_mul(apow, alpha);
+  }
+  b2 = pq_zk_gl_add(b2, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 4], PQ_ZK_DOM_SLOPE))); apow = pq_zk_gl_mul(apow, alpha);
+  b2 = pq_zk_gl_add(b2, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 5], pub[0].epoch_gl))); apow = pq_zk_gl_mul(apow, alpha);
+  b2 = pq_zk_gl_add(b2, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 6], pub[0].slot))); apow = pq_zk_gl_mul(apow, alpha);
+  b2 = pq_zk_gl_add(b2, pq_zk_gl_mul(apow, nxt[PQ_ZK_COL_IN0 + 7])); apow = pq_zk_gl_mul(apow, alpha);
+  q_total = pq_zk_gl_add(q_total, pq_zk_gl_mul(b2, inv_d[3]));
+
+  // Row 3: absorb room_id into slope perm 2
+  b3: u64 = 0;
+  for i: 0..<4 {
+    b3 = pq_zk_gl_add(b3, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + i], pq_zk_gl_add(cur[PQ_ZK_COL_OUT0 + i], pub[0].room_id[i])))); apow = pq_zk_gl_mul(apow, alpha);
+    b3 = pq_zk_gl_add(b3, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 4 + i], cur[PQ_ZK_COL_OUT0 + 4 + i]))); apow = pq_zk_gl_mul(apow, alpha);
+  }
+  q_total = pq_zk_gl_add(q_total, pq_zk_gl_mul(b3, inv_d[4]));
+
+  // Row 4: Shamir share check + route sk_commit into Merkle step 0 + enable is_m & is_dm
+  b4: u64 = 0;
+  for i: 0..<4 {
+    share_lhs := pq_zk_gl_add(cur[PQ_ZK_COL_SK0 + i], pq_zk_gl_mul(cur[PQ_ZK_COL_OUT0 + i], pub[0].signal_x));
+    b4 = pq_zk_gl_add(b4, pq_zk_gl_mul(apow, pq_zk_gl_sub(share_lhs, pub[0].share_y[i]))); apow = pq_zk_gl_mul(apow, alpha);
+    l_diff := pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + i], cur[PQ_ZK_COL_SKC0 + i]);
+    r_diff := pq_zk_gl_sub(nxt[PQ_ZK_COL_IN0 + 4 + i], cur[PQ_ZK_COL_SKC0 + i]);
+    b4 = pq_zk_gl_add(b4, pq_zk_gl_mul(apow, pq_zk_gl_add(pq_zk_gl_mul(one_minus_b, l_diff), pq_zk_gl_mul(b, r_diff)))); apow = pq_zk_gl_mul(apow, alpha);
+  }
+  b4 = pq_zk_gl_add(b4, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_ISM], 1))); apow = pq_zk_gl_mul(apow, alpha);
+  b4 = pq_zk_gl_add(b4, pq_zk_gl_mul(apow, pq_zk_gl_sub(nxt[PQ_ZK_COL_ISDM], 1))); apow = pq_zk_gl_mul(apow, alpha);
+  q_total = pq_zk_gl_add(q_total, pq_zk_gl_mul(b4, inv_d[5]));
+
+  // Row 31: disable is_r_next
+  b31 := pq_zk_gl_mul(apow, nxt[PQ_ZK_COL_ISR]); apow = pq_zk_gl_mul(apow, alpha);
+  q_total = pq_zk_gl_add(q_total, pq_zk_gl_mul(b31, inv_d[6]));
+
+  // Row 32: range check endpoints acc == slot and acc2 == k_slots - 1 - slot
+  b32 := pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_ACC], pub[0].slot)); apow = pq_zk_gl_mul(apow, alpha);
+  b32 = pq_zk_gl_add(b32, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_ACC2], pub[0].diff_slot))); apow = pq_zk_gl_mul(apow, alpha);
+  q_total = pq_zk_gl_add(q_total, pq_zk_gl_mul(b32, inv_d[7]));
+
+  // Row r_end = 5 + D - 1: public Merkle root check + disable is_m_next & is_dm_next
+  bend: u64 = 0;
+  for i: 0..<4 {
+    bend = pq_zk_gl_add(bend, pq_zk_gl_mul(apow, pq_zk_gl_sub(cur[PQ_ZK_COL_OUT0 + i], pub[0].merkle_root[i]))); apow = pq_zk_gl_mul(apow, alpha);
+  }
+  bend = pq_zk_gl_add(bend, pq_zk_gl_mul(apow, nxt[PQ_ZK_COL_ISM])); apow = pq_zk_gl_mul(apow, alpha);
+  bend = pq_zk_gl_add(bend, pq_zk_gl_mul(apow, nxt[PQ_ZK_COL_ISDM]));
+  q_total = pq_zk_gl_add(q_total, pq_zk_gl_mul(bend, inv_d[8]));
+
+  return q_total;
+}
+
+pq_zk_eval_deep_at :: (
+  x: u64,
+  t_leaf: [] u64,
+  q_leaf: [] u64,
+  ood_t_z: [] u64,
+  ood_t_wz: [] u64,
+  ood_q_z: [] u64,
+  z: u64,
+  wz: u64,
+  beta: u64
+) -> u64 #effects(all) {
+  d2: [2] u64;
+  inv2: [2] u64;
+  d2[0] = pq_zk_gl_sub(x, z);
+  d2[1] = pq_zk_gl_sub(x, wz);
+  pq_zk_gl_batch_inv(d2[..], inv2[..], 2);
+  acc_z: u64 = 0;
+  acc_wz: u64 = 0;
+  bpow: u64 = 1;
+  for j: 0..<PQ_ZK_STARK_COLS {
+    acc_z = pq_zk_gl_add(acc_z, pq_zk_gl_mul(bpow, pq_zk_gl_sub(t_leaf[j], ood_t_z[j])));
+    bpow = pq_zk_gl_mul(bpow, beta);
+  }
+  for j: 0..<PQ_ZK_STARK_COLS {
+    acc_wz = pq_zk_gl_add(acc_wz, pq_zk_gl_mul(bpow, pq_zk_gl_sub(t_leaf[j], ood_t_wz[j])));
+    bpow = pq_zk_gl_mul(bpow, beta);
+  }
+  for c: 0..<PQ_ZK_STARK_Q_CHUNKS {
+    acc_z = pq_zk_gl_add(acc_z, pq_zk_gl_mul(bpow, pq_zk_gl_sub(q_leaf[c], ood_q_z[c])));
+    bpow = pq_zk_gl_mul(bpow, beta);
+  }
+  return pq_zk_gl_add(pq_zk_gl_mul(acc_z, inv2[0]), pq_zk_gl_mul(acc_wz, inv2[1]));
+}
+
+pq_zk_fri_fold_pair_inv :: (y_lo: u64, y_hi: u64, inv_x: u64, gamma: u64) -> u64 #inline #effects(all) {
+  even := pq_zk_gl_mul(pq_zk_gl_add(y_lo, y_hi), PQ_ZK_GL_INV2);
+  odd  := pq_zk_gl_mul(pq_zk_gl_sub(y_lo, y_hi), pq_zk_gl_mul(PQ_ZK_GL_INV2, inv_x));
+  return pq_zk_gl_add(even, pq_zk_gl_mul(gamma, odd));
+}
+
+pq_zk_fri_fold_pair :: (y_lo: u64, y_hi: u64, x: u64, gamma: u64) -> u64 #inline #effects(all) {
+  return pq_zk_fri_fold_pair_inv(y_lo, y_hi, pq_zk_gl_inv(x), gamma);
+}
+
+// ------------------------------------------------ 7. Zero-Knowledge FRI-STARK Prover & Verifier
+
+pq_zk_fill_p2_row :: (ws: [] PqZkWork, row: int, init8: [] u64, dm: bool) #effects(all) {
+  st: [8] u64;
+  for i: 0..<8 {
+    st[i] = init8[i];
+    ws[0].lde_t[PQ_ZK_COL_IN0 + i][row] = st[i];
+  }
+  for r: 0..<4 {
+    pq_zk_p2_step_full(st[..], r);
+    dst_off := (r + 1) * 8;
+    for i: 0..<8 { ws[0].lde_t[dst_off + i][row] = st[i]; }
+  }
+  for k: 0..<PQ_ZK_P2_PARTIAL {
+    wp := pq_zk_gl_pow7(pq_zk_gl_add(st[0], PQ_ZK_P2_RC[4 + k][0]));
+    ws[0].lde_t[PQ_ZK_COL_WP0 + k][row] = wp;
+    st[0] = wp;
+    pq_zk_p2_internal_linear(st[..]);
+  }
+  pq_zk_p2_step_full(st[..], 26);
+  for i: 0..<8 { ws[0].lde_t[PQ_ZK_COL_F27 + i][row] = st[i]; }
+  pq_zk_p2_step_full(st[..], 27);
+  for i: 0..<8 { ws[0].lde_t[PQ_ZK_COL_F28 + i][row] = st[i]; }
+  pq_zk_p2_step_full(st[..], 28);
+  for i: 0..<8 { ws[0].lde_t[PQ_ZK_COL_F29 + i][row] = st[i]; }
+  pq_zk_p2_step_full(st[..], 29);
+  if dm {
+    ws[0].lde_t[PQ_ZK_COL_ISDM][row] = 1;
+    for i: 0..<4 { st[i] = pq_zk_gl_add(st[i], init8[i]); }
+  }
+  for i: 0..<8 { ws[0].lde_t[PQ_ZK_COL_OUT0 + i][row] = st[i]; }
+}
+
+// Generates a real zero-knowledge Goldilocks FRI-STARK proof (`PQ_ZK_PROOF_BYTES = 43040` B).
+// Verifier NEVER sees `sk32`, `sk_commit`, `leaf_index`, `siblings`, or `slope`.
+pq_zk_prove_membership :: (
+  ws: [] PqZkWork,
+  sk32: [] u8,
+  leaf_index: u32,
+  siblings: [] u8,
+  depth: int,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  k_slots: u32,
+  payload_digest32: [] u8,
+  blinding_seed32: [] u8,
+  out_nullifier32: [] u8,
+  out_share_y4: [] u64,
+  out_proof: [] u8
+) -> bool #effects(all) {
+  if ws.count < 1 || sk32.count != 32 || room_id32.count != 32 || payload_digest32.count != 32 || blinding_seed32.count != 32 {
+    return false;
+  }
+  if out_nullifier32.count < 32 || out_share_y4.count < 4 || out_proof.count < PQ_ZK_PROOF_BYTES {
+    return false;
+  }
+  if !pq_zk_valid_slot(slot, k_slots) { return false; }
+
+  sk_commit32: [32] u8;
+  merkle_root32: [32] u8;
+  sig_hash: [32] u8;
+  x_arr: [1] u64;
+  sk4: [4] u64;
+  skc4: [4] u64;
+  room4: [4] u64;
+  root4: [4] u64;
+  null4: [4] u64;
+  defer {
+    secure_zero(sk_commit32[..]); #assert crypto_zeroed(sk_commit32[..]); // mutant: equivalent // erases dead stack witness before return
+    secure_zero(sk4[..]); #assert crypto_zeroed(sk4[..]); // mutant: equivalent // erases dead stack witness before return
+    secure_zero(skc4[..]); #assert crypto_zeroed(skc4[..]); // mutant: equivalent // erases dead stack witness before return
+  }
+  _ = pq_zk_stark_commit_secret(sk32, sk_commit32[..]);
+  if !pq_zk_stark_merkle_root(sk_commit32[..], leaf_index, siblings, depth, merkle_root32[..]) { return false; }
+  _ = pq_zk_stark_derive_nullifier(sk_commit32[..], room_id32, epoch, slot, out_nullifier32[0..<32]);
+  _ = pq_zk_stark_eval_share(sk32, room_id32, epoch, slot, payload_digest32, x_arr[..], out_share_y4[0..<4]);
+  _ = pq_zk_signal_x(payload_digest32, x_arr[..], sig_hash[..]);
+
+  _ = pq_zk_bytes32_to_limbs4(sk32, sk4[..]);
+  _ = pq_zk_bytes32_to_limbs4_strict(sk_commit32[..], skc4[..]);
+  _ = pq_zk_bytes32_to_limbs4(room_id32, room4[..]);
+  _ = pq_zk_bytes32_to_limbs4_strict(merkle_root32[..], root4[..]);
+  _ = pq_zk_bytes32_to_limbs4_strict(out_nullifier32[0..<32], null4[..]);
+
+  // 1. Populate 64-row 1-perm-per-row trace (zero only sparse cols 102..109; cols 0..101 are fully written below).
+  for c: PQ_ZK_COL_B ..< PQ_ZK_STARK_COLS {
+    for r: 0..<PQ_ZK_STARK_N { // mutant: equivalent // row 64 in lde_t is overwritten by coset LDE before being read
+      ws[0].lde_t[c][r] = 0;
+    }
+  }
+  for r: 0..<PQ_ZK_STARK_N { // mutant: equivalent // row 64 in lde_t is overwritten by coset LDE before being read
+    for i: 0..<4 {
+      ws[0].lde_t[PQ_ZK_COL_SK0 + i][r] = sk4[i];
+      ws[0].lde_t[PQ_ZK_COL_SKC0 + i][r] = skc4[i];
+    }
+  }
+  diff_slot := k_slots - 1 - slot;
+  acc: u64 = 0;
+  acc2: u64 = 0;
+  for i: 0..<32 {
+    b1 := cast(u64) ((slot >> cast(u32) (31 - i)) & 1);
+    b2 := cast(u64) ((diff_slot >> cast(u32) (31 - i)) & 1);
+    ws[0].lde_t[PQ_ZK_COL_RB][i] = b1;
+    ws[0].lde_t[PQ_ZK_COL_RB2][i] = b2;
+    ws[0].lde_t[PQ_ZK_COL_ACC][i] = acc;
+    ws[0].lde_t[PQ_ZK_COL_ACC2][i] = acc2;
+    ws[0].lde_t[PQ_ZK_COL_ISR][i] = 1;
+    acc = (acc << 1) | b1;
+    acc2 = (acc2 << 1) | b2;
+  }
+  ws[0].lde_t[PQ_ZK_COL_ACC][32] = acc;
+  ws[0].lde_t[PQ_ZK_COL_ACC2][32] = acc2;
+
+  init8: [8] u64;
+  // Row 0: sk_commit
+  for i: 0..<4 { init8[i] = sk4[i]; }
+  init8[4] = PQ_ZK_DOM_COMMIT;
+  pq_zk_fill_p2_row(ws, 0, init8[..], true);
+  // Row 1: nullifier perm 1
+  for i: 0..<4 { init8[i] = skc4[i]; }
+  init8[4] = PQ_ZK_DOM_NULLIFIER; init8[5] = pq_zk_gl_reduce(epoch); init8[6] = cast(u64) slot;
+  pq_zk_fill_p2_row(ws, 1, init8[..], false);
+  // Row 2: nullifier perm 2
+  for i: 0..<4 { init8[i] = pq_zk_gl_add(ws[0].lde_t[PQ_ZK_COL_OUT0 + i][1], room4[i]); }
+  for i: 4..<8 { init8[i] = ws[0].lde_t[PQ_ZK_COL_OUT0 + i][1]; }
+  pq_zk_fill_p2_row(ws, 2, init8[..], false);
+  // Row 3: slope perm 1
+  for i: 0..<4 { init8[i] = sk4[i]; }
+  init8[4] = PQ_ZK_DOM_SLOPE; init8[5] = pq_zk_gl_reduce(epoch); init8[6] = cast(u64) slot; init8[7] = 0;
+  pq_zk_fill_p2_row(ws, 3, init8[..], false);
+  // Row 4: slope perm 2
+  for i: 0..<4 { init8[i] = pq_zk_gl_add(ws[0].lde_t[PQ_ZK_COL_OUT0 + i][3], room4[i]); }
+  for i: 4..<8 { init8[i] = ws[0].lde_t[PQ_ZK_COL_OUT0 + i][3]; }
+  pq_zk_fill_p2_row(ws, 4, init8[..], false);
+
+  // Rows 5 .. 5 + D - 1: Merkle path steps d = 0..D-1
+  cur_node: [4] u64;
+  sib4: [4] u64;
+  for i: 0..<4 { cur_node[i] = skc4[i]; }
+  for d: 0..<depth {
+    bit := cast(u64) ((leaf_index >> cast(u32) d) & 1);
+    ws[0].lde_t[PQ_ZK_COL_B][4 + d] = bit;
+    _ = pq_zk_bytes32_to_limbs4_strict(siblings[d * 32 ..< (d + 1) * 32], sib4[..]);
+    for i: 0..<4 {
+      if bit == 0 {
+        init8[i] = cur_node[i];
+        init8[4 + i] = sib4[i];
+      } else {
+        init8[i] = sib4[i];
+        init8[4 + i] = cur_node[i];
+      }
+    }
+    row := 5 + d;
+    ws[0].lde_t[PQ_ZK_COL_ISM][row] = 1;
+    pq_zk_fill_p2_row(ws, row, init8[..], true);
+    for i: 0..<4 { cur_node[i] = ws[0].lde_t[PQ_ZK_COL_OUT0 + i][row]; }
+  }
+  zero8: [8] u64;
+  for r: 5 + depth ..< PQ_ZK_STARK_N { // mutant: equivalent // rows >= N in lde_t are overwritten by coset LDE
+    pq_zk_fill_p2_row(ws, r, zero8[..], false);
+  }
+
+  // 2. Interpolate, blind with R_c(X) * (X^64 - 1), and compute 512-point coset LDE.
+  blind_in: [54] u8;
+  blind_lbl := "oa.zk.rln.v1.blind";
+  for i: 0..<18 { blind_in[i] = blind_lbl[i]; }
+  for i: 0..<32 { blind_in[18 + i] = blinding_seed32[i]; }
+  blind_xof: [PQ_ZK_STARK_ZK_BLIND * 8] u8;
+  defer {
+    secure_zero(blind_in[..]); #assert crypto_zeroed(blind_in[..]); // mutant: equivalent // erases dead stack blinding material
+    secure_zero(blind_xof[..]); #assert crypto_zeroed(blind_xof[..]); // mutant: equivalent // erases dead stack blinding material
+  }
+
+  for c: 0..<PQ_ZK_STARK_COLS {
+    pq_zk_ntt(ws[0].lde_t[c][..], PQ_ZK_STARK_N, PQ_ZK_STARK_LOG_N, true);
+    _ = cb_store_be32(blind_in[..], 50, cast(u32) c);
+    blake3_xof(blind_in[..], blind_xof[..]);
+    for i: 0..<PQ_ZK_STARK_ZK_BLIND {
+      r_coeff := pq_zk_gl_reduce(cb_load_le64(blind_xof[..], i * 8).value);
+      ws[0].trace_polys[c][i] = pq_zk_gl_sub(ws[0].lde_t[c][i], r_coeff);
+      ws[0].trace_polys[c][PQ_ZK_STARK_N + i] = r_coeff;
+    }
+    for i: PQ_ZK_STARK_ZK_BLIND ..< PQ_ZK_STARK_N { ws[0].trace_polys[c][i] = ws[0].lde_t[c][i]; }
+    g_pow: u64 = 1;
+    for i: 0..<PQ_ZK_STARK_N + PQ_ZK_STARK_ZK_BLIND {
+      ws[0].lde_t[c][i] = pq_zk_gl_mul(ws[0].trace_polys[c][i], g_pow);
+      g_pow = pq_zk_gl_mul(g_pow, PQ_ZK_GL_GEN);
+    }
+    for i: PQ_ZK_STARK_N + PQ_ZK_STARK_ZK_BLIND ..< PQ_ZK_STARK_LDE_LEN {
+      ws[0].lde_t[c][i] = 0;
+    }
+    pq_zk_ntt(ws[0].lde_t[c][..], PQ_ZK_STARK_LDE_LEN, PQ_ZK_STARK_LOG_LDE, false);
+  }
+
+  // 3. Commit to Trace LDE Merkle tree -> root_T (512 leaves).
+  root_t: [32] u8;
+  t_row: [PQ_ZK_STARK_COLS] u64;
+  for j: 0..<PQ_ZK_STARK_LDE_LEN {
+    for c: 0..<PQ_ZK_STARK_COLS { t_row[c] = ws[0].lde_t[c][j]; }
+    pq_zk_stark_leaf_hash_u64("oa.zk.rln.v1.trc.leaf", t_row[..], PQ_ZK_STARK_COLS, ws[0].merkle_t[PQ_ZK_STARK_LDE_LEN + j][..]);
+  }
+  pq_zk_stark_build_merkle(ws[0].merkle_t[..], PQ_ZK_STARK_LDE_LEN, root_t[..]);
+
+  // 4. Fiat-Shamir -> alpha.
+  tx: [32] u8;
+  pq_zk_fs_init(depth, merkle_root32[..], room_id32, epoch, slot, k_slots, payload_digest32, out_nullifier32[0..<32], out_share_y4[0..<4], tx[..]);
+  alpha := pq_zk_fs_absorb32(tx[..], "oa.zk.rln.v1.fs.rt0", root_t[..]);
+
+  // 5. Evaluate Q(x) on all 512 LDE points.
+  eta := pq_zk_gl_root_of_unity(PQ_ZK_STARK_LOG_LDE);
+  omega := pq_zk_gl_root_of_unity(PQ_ZK_STARK_LOG_N);
+  pub: [1] PqZkAirPublic;
+  pub[0].depth = depth;
+  for i: 0..<4 {
+    pub[0].merkle_root[i] = root4[i];
+    pub[0].room_id[i] = room4[i];
+    pub[0].nullifier[i] = null4[i];
+    pub[0].share_y[i] = out_share_y4[i];
+  }
+  pub[0].epoch_gl = pq_zk_gl_reduce(epoch);
+  pub[0].slot = cast(u64) slot;
+  pub[0].diff_slot = cast(u64) diff_slot;
+  pub[0].signal_x = x_arr[0];
+  pq_zk_init_air_w(pub[..], omega);
+
+  t_nxt: [PQ_ZK_STARK_COLS] u64;
+  x_cur := PQ_ZK_GL_GEN;
+  for j: 0..<PQ_ZK_STARK_LDE_LEN {
+    nxt_j := (j + PQ_ZK_STARK_BLOWUP) & (PQ_ZK_STARK_LDE_LEN - 1);
+    for c: 0..<PQ_ZK_STARK_COLS {
+      t_row[c] = ws[0].lde_t[c][j];
+      t_nxt[c] = ws[0].lde_t[c][nxt_j];
+    }
+    ws[0].poly_tmp[j] = pq_zk_eval_quotient_at(pub[..], x_cur, t_row[..], t_nxt[..], alpha);
+    x_cur = pq_zk_gl_mul(x_cur, eta);
+  }
+
+  // Inverse coset NTT for Q(X) (degree <= 503 < 512) -> split into 8 chunks of degree < 64.
+  pq_zk_ntt(ws[0].poly_tmp[..], PQ_ZK_STARK_LDE_LEN, PQ_ZK_STARK_LOG_LDE, true);
+  inv_g := pq_zk_gl_inv(PQ_ZK_GL_GEN);
+  inv_g_pow: u64 = 1;
+  for i: 0..<PQ_ZK_STARK_LDE_LEN {
+    ws[0].poly_tmp[i] = pq_zk_gl_mul(ws[0].poly_tmp[i], inv_g_pow);
+    inv_g_pow = pq_zk_gl_mul(inv_g_pow, inv_g);
+  }
+  for ch: 0..<PQ_ZK_STARK_Q_CHUNKS {
+    g_pow: u64 = 1;
+    for i: 0..<PQ_ZK_STARK_N {
+      coeff := ws[0].poly_tmp[ch * PQ_ZK_STARK_N + i];
+      ws[0].q_polys[ch][i] = coeff;
+      ws[0].lde_q[ch][i] = pq_zk_gl_mul(coeff, g_pow);
+      g_pow = pq_zk_gl_mul(g_pow, PQ_ZK_GL_GEN);
+    }
+    for i: PQ_ZK_STARK_N ..< PQ_ZK_STARK_LDE_LEN { ws[0].lde_q[ch][i] = 0; }
+    pq_zk_ntt(ws[0].lde_q[ch][..], PQ_ZK_STARK_LDE_LEN, PQ_ZK_STARK_LOG_LDE, false);
+  }
+
+  // 6. Commit Quotient Merkle tree -> root_Q.
+  root_q: [32] u8;
+  q_row: [PQ_ZK_STARK_Q_CHUNKS] u64;
+  for j: 0..<PQ_ZK_STARK_LDE_LEN {
+    for ch: 0..<PQ_ZK_STARK_Q_CHUNKS { q_row[ch] = ws[0].lde_q[ch][j]; }
+    pq_zk_stark_leaf_hash_u64("oa.zk.rln.v1.quo.leaf", q_row[..], PQ_ZK_STARK_Q_CHUNKS, ws[0].merkle_q[PQ_ZK_STARK_LDE_LEN + j][..]);
+  }
+  pq_zk_stark_build_merkle(ws[0].merkle_q[..], PQ_ZK_STARK_LDE_LEN, root_q[..]);
+
+  // 7. Sample OOD z, compute OOD evaluations, absorb -> beta.
+  z := pq_zk_fs_sample_z(tx[..], root_q[..]);
+  wz := pq_zk_gl_mul(z, omega);
+  ood_t_z: [PQ_ZK_STARK_COLS] u64;
+  ood_t_wz: [PQ_ZK_STARK_COLS] u64;
+  ood_q_z: [PQ_ZK_STARK_Q_CHUNKS] u64;
+  ood_bytes: [PQ_ZK_PROOF_OOD_BYTES] u8;
+  ood_pos := 0;
+  for c: 0..<PQ_ZK_STARK_COLS {
+    ood_t_z[c] = pq_zk_poly_eval(ws[0].trace_polys[c][..], PQ_ZK_STARK_N + PQ_ZK_STARK_ZK_BLIND, z);
+    _ = cb_store_le64(ood_bytes[..], ood_pos, ood_t_z[c]); ood_pos += 8;
+  }
+  for c: 0..<PQ_ZK_STARK_COLS {
+    ood_t_wz[c] = pq_zk_poly_eval(ws[0].trace_polys[c][..], PQ_ZK_STARK_N + PQ_ZK_STARK_ZK_BLIND, wz);
+    _ = cb_store_le64(ood_bytes[..], ood_pos, ood_t_wz[c]); ood_pos += 8;
+  }
+  for ch: 0..<PQ_ZK_STARK_Q_CHUNKS {
+    ood_q_z[ch] = pq_zk_poly_eval(ws[0].q_polys[ch][..], PQ_ZK_STARK_N, z);
+    _ = cb_store_le64(ood_bytes[..], ood_pos, ood_q_z[ch]); ood_pos += 8;
+  }
+  beta := pq_zk_fs_absorb_bytes(tx[..], "oa.zk.rln.v1.fs.ood", ood_bytes[..]);
+
+  // 8. Build DEEP composition polynomial f_0 on 512 LDE points and run 5 FRI folding rounds.
+  // Note: x_cur wrapped back to PQ_ZK_GL_GEN after 512 steps of eta (eta^512 == 1).
+  for j: 0..<PQ_ZK_STARK_LDE_LEN {
+    for c: 0..<PQ_ZK_STARK_COLS { t_row[c] = ws[0].lde_t[c][j]; }
+    for ch: 0..<PQ_ZK_STARK_Q_CHUNKS { q_row[ch] = ws[0].lde_q[ch][j]; }
+    ws[0].fri_vals[j] = pq_zk_eval_deep_at(x_cur, t_row[..], q_row[..], ood_t_z[..], ood_t_wz[..], ood_q_z[..], z, wz, beta);
+    x_cur = pq_zk_gl_mul(x_cur, eta);
+  }
+
+  fri_roots: [PQ_ZK_STARK_FRI_ROUNDS][32] u8;
+  fri_offsets: [PQ_ZK_STARK_FRI_ROUNDS] int;
+  fri_tree_offs: [PQ_ZK_STARK_FRI_ROUNDS] int;
+  pair_u64: [2] u64;
+
+  cur_off := 0;
+  tree_off := 0;
+  cur_len := PQ_ZK_STARK_LDE_LEN;
+  cur_g := PQ_ZK_GL_GEN;
+  cur_inv_g := inv_g;
+  cur_inv_eta := pq_zk_gl_inv(eta);
+  for k: 0..<PQ_ZK_STARK_FRI_ROUNDS {
+    fri_offsets[k] = cur_off;
+    fri_tree_offs[k] = tree_off;
+    half := cur_len >> 1;
+    for p: 0..<half {
+      pair_u64[0] = ws[0].fri_vals[cur_off + p];
+      pair_u64[1] = ws[0].fri_vals[cur_off + p + half];
+      pq_zk_stark_leaf_hash_u64("oa.zk.rln.v1.fri.leaf", pair_u64[..], 2, ws[0].merkle_fri[tree_off + half + p][..]);
+    }
+    pq_zk_stark_build_merkle(ws[0].merkle_fri[tree_off ..< tree_off + cur_len], half, fri_roots[k][..]);
+    gamma := pq_zk_fs_absorb32(tx[..], "oa.zk.rln.v1.fs.fri", fri_roots[k][..]);
+
+    next_off := cur_off + cur_len;
+    inv_xk := cur_inv_g;
+    for p: 0..<half {
+      ws[0].fri_vals[next_off + p] = pq_zk_fri_fold_pair_inv(
+        ws[0].fri_vals[cur_off + p],
+        ws[0].fri_vals[cur_off + p + half],
+        inv_xk,
+        gamma
+      );
+      inv_xk = pq_zk_gl_mul(inv_xk, cur_inv_eta);
+    }
+    cur_off = next_off;
+    tree_off += cur_len;
+    cur_len = half;
+    cur_g = pq_zk_gl_mul(cur_g, cur_g);
+    cur_inv_g = pq_zk_gl_mul(cur_inv_g, cur_inv_g);
+    cur_inv_eta = pq_zk_gl_mul(cur_inv_eta, cur_inv_eta);
+  }
+
+  // Recover final degree <= 2 polynomial (3 coeffs) from 16 evaluations.
+  fin_evals: [16] u64;
+  for i: 0..<16 { fin_evals[i] = ws[0].fri_vals[cur_off + i]; }
+  pq_zk_ntt(fin_evals[..], 16, 4, true);
+  inv_gf := pq_zk_gl_inv(cur_g);
+  inv_gf_pow: u64 = 1;
+  final_bytes: [PQ_ZK_STARK_FINAL_LEN * 8] u8;
+  for i: 0..<PQ_ZK_STARK_FINAL_LEN {
+    if !cb_store_le64(final_bytes[..], i * 8, pq_zk_gl_mul(fin_evals[i], inv_gf_pow)) { return false; } // mutant: equivalent // i*8+8 <= 24 for i < 3
+    inv_gf_pow = pq_zk_gl_mul(inv_gf_pow, inv_gf);
+  }
+  _ = pq_zk_fs_absorb_bytes(tx[..], "oa.zk.rln.v1.fs.fin", final_bytes[..]);
+
+  // 9. Sample 16 query indices in [0..511].
+  q_seed: [32] u8;
+  q_tag := "oa.zk.rln.v1.fs.qry";
+  q_in: [51] u8;
+  for i: 0..<19 { q_in[i] = q_tag[i]; }
+  for i: 0..<32 { q_in[19 + i] = tx[i]; }
+  _ = blake3_hash(q_in[..], q_seed[..]);
+  q_idx: [PQ_ZK_STARK_QUERIES] int;
+  for q: 0..<PQ_ZK_STARK_QUERIES {
+    w16 := cast(int) q_seed[q * 2] | (cast(int) q_seed[q * 2 + 1] << 8);
+    q_idx[q] = w16 & (PQ_ZK_STARK_LDE_LEN - 1);
+  }
+
+  // 10. Serialize fixed 43,040-byte proof directly from cached Merkle trees.
+  out_proof[0] = PQ_ZK_PROOF_MAGIC_0;
+  out_proof[1] = PQ_ZK_PROOF_MAGIC_1;
+  out_proof[2] = PQ_ZK_PROOF_MAGIC_2;
+  out_proof[3] = PQ_ZK_PROOF_MAGIC_3;
+  out_proof[4] = PQ_ZK_PROOF_VERSION;
+  out_proof[5] = cast,trunc(u8) depth;
+  out_proof[6] = cast,trunc(u8) PQ_ZK_STARK_QUERIES;
+  out_proof[7] = 0;
+  for i: 0..<32 { out_proof[8 + i] = root_t[i]; out_proof[40 + i] = root_q[i]; }
+  for i: 0..<PQ_ZK_PROOF_OOD_BYTES { out_proof[72 + i] = ood_bytes[i]; }
+  for k: 0..<PQ_ZK_STARK_FRI_ROUNDS {
+    for i: 0..<32 { out_proof[PQ_ZK_PROOF_FRI_R_OFF + k * 32 + i] = fri_roots[k][i]; }
+  }
+  for i: 0..<PQ_ZK_STARK_FINAL_LEN * 8 { out_proof[PQ_ZK_PROOF_FIN_OFF + i] = final_bytes[i]; }
+
+  for q: 0..<PQ_ZK_STARK_QUERIES {
+    idx := q_idx[q];
+    q_off := PQ_ZK_PROOF_QRY_OFF + q * PQ_ZK_PROOF_QUERY_BYTES;
+    // Trace leaf (880 B) + 9 siblings (288 B) = 1168 B
+    for c: 0..<PQ_ZK_STARK_COLS { _ = cb_store_le64(out_proof, q_off + c * 8, ws[0].lde_t[c][idx]); }
+    node := PQ_ZK_STARK_LDE_LEN + idx;
+    for d: 0..<PQ_ZK_STARK_LOG_LDE { // mutant: equivalent // d=9 writes q_off+1168..1200 which is overwritten by quotient leaf below
+      sib := node ^ 1;
+      for i: 0..<32 { out_proof[q_off + 880 + d * 32 + i] = ws[0].merkle_t[sib][i]; }
+      node = node >> 1;
+    }
+    // Quotient leaf (64 B) + 9 siblings (288 B) = 352 B (offset 1168..1520)
+    for ch: 0..<PQ_ZK_STARK_Q_CHUNKS { _ = cb_store_le64(out_proof, q_off + 1168 + ch * 8, ws[0].lde_q[ch][idx]); }
+    node = PQ_ZK_STARK_LDE_LEN + idx;
+    for d: 0..<PQ_ZK_STARK_LOG_LDE { // mutant: equivalent // d=9 writes q_off+1520..1552 which is overwritten by FRI layer 0 below
+      sib := node ^ 1;
+      for i: 0..<32 { out_proof[q_off + 1232 + d * 32 + i] = ws[0].merkle_q[sib][i]; }
+      node = node >> 1;
+    }
+    // 5 FRI layers (offset 1520..2560)
+    w_off := q_off + 1520;
+    half := PQ_ZK_STARK_LDE_LEN >> 1;
+    for k: 0..<PQ_ZK_STARK_FRI_ROUNDS {
+      depth_k := PQ_ZK_STARK_LOG_LDE - 1 - k;
+      p_idx := idx & (half - 1);
+      layer_off := fri_offsets[k];
+      t_off := fri_tree_offs[k];
+      _ = cb_store_le64(out_proof, w_off, ws[0].fri_vals[layer_off + p_idx]);
+      _ = cb_store_le64(out_proof, w_off + 8, ws[0].fri_vals[layer_off + p_idx + half]);
+      node = half + p_idx;
+      for d: 0..<depth_k {
+        sib := node ^ 1;
+        for i: 0..<32 { out_proof[w_off + 16 + d * 32 + i] = ws[0].merkle_fri[t_off + sib][i]; }
+        node = node >> 1;
+      }
+      w_off += 16 + depth_k * 32;
+      half = half >> 1;
+    }
+  }
+  return true;
+}
+
+// Verifies a zero-knowledge Goldilocks FRI-STARK membership & rate-limit proof in < 0.3 ms native Coax.
+pq_zk_verify_membership :: (
+  merkle_root32: [] u8,
+  depth: int,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  k_slots: u32,
+  payload_digest32: [] u8,
+  nullifier32: [] u8,
+  share_y4: [] u64,
+  proof: [] u8
+) -> bool #effects(all) {
+  if merkle_root32.count != 32 || room_id32.count != 32 || payload_digest32.count != 32 || nullifier32.count != 32 {
+    return false;
+  }
+  if proof.count != PQ_ZK_PROOF_BYTES { return false; }
+  if !pq_zk_valid_depth(depth) { return false; }
+  if !pq_zk_valid_slot(slot, k_slots) { return false; }
+  if !pq_zk_valid_gl4(share_y4) { return false; }
+  if proof[0] != PQ_ZK_PROOF_MAGIC_0 || proof[1] != PQ_ZK_PROOF_MAGIC_1 ||
+     proof[2] != PQ_ZK_PROOF_MAGIC_2 || proof[3] != PQ_ZK_PROOF_MAGIC_3 ||
+     proof[4] != PQ_ZK_PROOF_VERSION || proof[5] != cast,trunc(u8) depth ||
+     proof[6] != cast,trunc(u8) PQ_ZK_STARK_QUERIES || proof[7] != 0 {
+    return false;
+  }
+
+  pub: [1] PqZkAirPublic;
+  pub[0].depth = depth;
+  if !pq_zk_bytes32_to_limbs4_strict(merkle_root32, pub[0].merkle_root[..]) { return false; }
+  if !pq_zk_bytes32_to_limbs4_strict(nullifier32, pub[0].nullifier[..]) { return false; }
+  _ = pq_zk_bytes32_to_limbs4(room_id32, pub[0].room_id[..]);
+  sig_hash: [32] u8;
+  x_arr: [1] u64;
+  _ = pq_zk_signal_x(payload_digest32, x_arr[..], sig_hash[..]);
+  pub[0].epoch_gl = pq_zk_gl_reduce(epoch);
+  pub[0].slot = cast(u64) slot;
+  pub[0].diff_slot = cast(u64) (k_slots - 1 - slot);
+  pub[0].signal_x = x_arr[0];
+  for i: 0..<4 { pub[0].share_y[i] = share_y4[i]; }
+
+  root_t := proof[8..<40];
+  root_q := proof[40..<72];
+  ood_bytes := proof[72 ..< 72 + PQ_ZK_PROOF_OOD_BYTES];
+  ood_t_z: [PQ_ZK_STARK_COLS] u64;
+  ood_t_wz: [PQ_ZK_STARK_COLS] u64;
+  ood_q_z: [PQ_ZK_STARK_Q_CHUNKS] u64;
+  off := 0;
+  for c: 0..<PQ_ZK_STARK_COLS {
+    if !pq_zk_load_gl_strict(ood_bytes, off, ood_t_z[..], c) { return false; }
+    off += 8;
+  }
+  for c: 0..<PQ_ZK_STARK_COLS {
+    if !pq_zk_load_gl_strict(ood_bytes, off, ood_t_wz[..], c) { return false; }
+    off += 8;
+  }
+  for ch: 0..<PQ_ZK_STARK_Q_CHUNKS {
+    if !pq_zk_load_gl_strict(ood_bytes, off, ood_q_z[..], ch) { return false; }
+    off += 8;
+  }
+  final_bytes := proof[PQ_ZK_PROOF_FIN_OFF ..< PQ_ZK_PROOF_QRY_OFF];
+  final_poly: [PQ_ZK_STARK_FINAL_LEN] u64;
+  for i: 0..<PQ_ZK_STARK_FINAL_LEN {
+    if !pq_zk_load_gl_strict(final_bytes, i * 8, final_poly[..], i) { return false; }
+  }
+
+  // Replay Fiat-Shamir
+  tx: [32] u8;
+  pq_zk_fs_init(depth, merkle_root32, room_id32, epoch, slot, k_slots, payload_digest32, nullifier32, share_y4, tx[..]);
+  alpha := pq_zk_fs_absorb32(tx[..], "oa.zk.rln.v1.fs.rt0", root_t);
+  z := pq_zk_fs_sample_z(tx[..], root_q);
+  omega := pq_zk_gl_root_of_unity(PQ_ZK_STARK_LOG_N);
+  pq_zk_init_air_w(pub[..], omega);
+  wz := pq_zk_gl_mul(z, omega);
+  beta := pq_zk_fs_absorb_bytes(tx[..], "oa.zk.rln.v1.fs.ood", ood_bytes);
+
+  fri_gammas: [PQ_ZK_STARK_FRI_ROUNDS] u64;
+  for k: 0..<PQ_ZK_STARK_FRI_ROUNDS {
+    fri_gammas[k] = pq_zk_fs_absorb32(tx[..], "oa.zk.rln.v1.fs.fri", proof[PQ_ZK_PROOF_FRI_R_OFF + k * 32 ..< proof.count]);
+  }
+  _ = pq_zk_fs_absorb_bytes(tx[..], "oa.zk.rln.v1.fs.fin", final_bytes);
+
+  // Verify DEEP-ALI out-of-domain AIR constraint identity at z!
+  lhs_q := pq_zk_eval_quotient_at(pub[..], z, ood_t_z[..], ood_t_wz[..], alpha);
+  rhs_q: u64 = 0;
+  z_n := pq_zk_gl_pow(z, PQ_ZK_STARK_N);
+  z_n_pow: u64 = 1;
+  for ch: 0..<PQ_ZK_STARK_Q_CHUNKS {
+    rhs_q = pq_zk_gl_add(rhs_q, pq_zk_gl_mul(ood_q_z[ch], z_n_pow));
+    z_n_pow = pq_zk_gl_mul(z_n_pow, z_n);
+  }
+  if lhs_q != rhs_q { return false; }
+
+  // Verify 16 queries
+  q_seed: [32] u8;
+  q_tag := "oa.zk.rln.v1.fs.qry";
+  q_in: [51] u8;
+  for i: 0..<19 { q_in[i] = q_tag[i]; }
+  for i: 0..<32 { q_in[19 + i] = tx[i]; }
+  _ = blake3_hash(q_in[..], q_seed[..]);
+
+  eta0 := pq_zk_gl_root_of_unity(PQ_ZK_STARK_LOG_LDE);
+  t_leaf: [PQ_ZK_STARK_COLS] u64;
+  q_leaf: [PQ_ZK_STARK_Q_CHUNKS] u64;
+  leaf_hash: [32] u8;
+  pair_u64: [2] u64;
+
+  for q: 0..<PQ_ZK_STARK_QUERIES {
+    w16 := cast(int) q_seed[q * 2] | (cast(int) q_seed[q * 2 + 1] << 8);
+    idx := w16 & (PQ_ZK_STARK_LDE_LEN - 1);
+    q_off := PQ_ZK_PROOF_QRY_OFF + q * PQ_ZK_PROOF_QUERY_BYTES;
+
+    for c: 0..<PQ_ZK_STARK_COLS {
+      if !pq_zk_load_gl_strict(proof, q_off + c * 8, t_leaf[..], c) { return false; }
+    }
+    pq_zk_stark_leaf_hash_u64("oa.zk.rln.v1.trc.leaf", t_leaf[..], PQ_ZK_STARK_COLS, leaf_hash[..]);
+    if !pq_zk_stark_verify_merkle(leaf_hash[..], idx, proof[q_off + 880 ..< proof.count], PQ_ZK_STARK_LOG_LDE, root_t) {
+      return false;
+    }
+
+    for ch: 0..<PQ_ZK_STARK_Q_CHUNKS {
+      if !pq_zk_load_gl_strict(proof, q_off + 1168 + ch * 8, q_leaf[..], ch) { return false; }
+    }
+    pq_zk_stark_leaf_hash_u64("oa.zk.rln.v1.quo.leaf", q_leaf[..], PQ_ZK_STARK_Q_CHUNKS, leaf_hash[..]);
+    if !pq_zk_stark_verify_merkle(leaf_hash[..], idx, proof[q_off + 1232 ..< proof.count], PQ_ZK_STARK_LOG_LDE, root_q) {
+      return false;
+    }
+
+    x0 := pq_zk_gl_mul(PQ_ZK_GL_GEN, pq_zk_gl_pow(eta0, cast(u64) idx));
+    expected_val := pq_zk_eval_deep_at(x0, t_leaf[..], q_leaf[..], ood_t_z[..], ood_t_wz[..], ood_q_z[..], z, wz, beta);
+
+    fri_pos := q_off + 1520;
+    half := PQ_ZK_STARK_LDE_LEN >> 1;
+    cur_idx := idx;
+    cur_g := PQ_ZK_GL_GEN;
+    cur_eta := eta0;
+    for k: 0..<PQ_ZK_STARK_FRI_ROUNDS {
+      depth_k := PQ_ZK_STARK_LOG_LDE - 1 - k;
+      p_idx := cur_idx & (half - 1);
+      is_hi := cur_idx >= half;
+      if !pq_zk_load_gl_strict(proof, fri_pos, pair_u64[..], 0) { return false; }
+      if !pq_zk_load_gl_strict(proof, fri_pos + 8, pair_u64[..], 1) { return false; }
+      y_lo := pair_u64[0];
+      y_hi := pair_u64[1];
+      pq_zk_stark_leaf_hash_u64("oa.zk.rln.v1.fri.leaf", pair_u64[..], 2, leaf_hash[..]);
+      r_k := proof[PQ_ZK_PROOF_FRI_R_OFF + k * 32 ..< PQ_ZK_PROOF_FRI_R_OFF + (k + 1) * 32];
+      if !pq_zk_stark_verify_merkle(leaf_hash[..], p_idx, proof[fri_pos + 16 ..< proof.count], depth_k, r_k) {
+        return false;
+      }
+      opened := ifx is_hi then y_hi else y_lo;
+      if opened != expected_val { return false; }
+      x_pair := pq_zk_gl_mul(cur_g, pq_zk_gl_pow(cur_eta, cast(u64) p_idx));
+      expected_val = pq_zk_fri_fold_pair(y_lo, y_hi, x_pair, fri_gammas[k]);
+      fri_pos += 16 + depth_k * 32;
+      half = half >> 1;
+      cur_idx = p_idx;
+      cur_g = pq_zk_gl_mul(cur_g, cur_g);
+      cur_eta = pq_zk_gl_mul(cur_eta, cur_eta);
+    }
+
+    x_fin := pq_zk_gl_mul(cur_g, pq_zk_gl_pow(cur_eta, cast(u64) cur_idx));
+    if pq_zk_poly_eval(final_poly[..], PQ_ZK_STARK_FINAL_LEN, x_fin) != expected_val { return false; }
+  }
+  return true;
+}
+
+// ------------------------------------------------ 8. #authority Bounded Nullifier Admission & Slashing
+
+pq_zk_admit_signal :: (
+  entries: [] PqZkNullifierEntry,
+  entry_count: [] int,
+  active_merkle_root32: [] u8,
+  depth: int,
+  active_epoch: u64,
+  k_slots_per_epoch: u32,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  payload_digest32: [] u8,
+  nullifier32: [] u8,
+  share_y4: [] u64,
+  proof: [] u8,
+  out_slashed: [] bool,
+  out_slashed_sk32: [] u8,
+  out_slashed_commit32: [] u8
+) -> int #effects(all) {
+  if entry_count.count < 1 || out_slashed.count < 1 || out_slashed_sk32.count < 32 || out_slashed_commit32.count < 32 {
+    return PQ_ZK_DENY_INVALID_PARAMS;
+  }
+  out_slashed[0] = false;
+  if entry_count[0] < 0 || entry_count[0] > entries.count { return PQ_ZK_DENY_INVALID_PARAMS; }
+  if active_merkle_root32.count != 32 || room_id32.count != 32 || payload_digest32.count != 32 || nullifier32.count != 32 {
+    return PQ_ZK_DENY_INVALID_PARAMS;
+  }
+  if share_y4.count < 4 || !pq_zk_valid_depth(depth) || k_slots_per_epoch == 0 {
+    return PQ_ZK_DENY_INVALID_PARAMS;
+  }
+  if epoch != active_epoch { return PQ_ZK_DENY_EPOCH_MISMATCH; }
+  if slot >= k_slots_per_epoch { return PQ_ZK_DENY_SLOT_OUT_OF_RANGE; }
+
+  if !pq_zk_verify_membership(
+    active_merkle_root32, depth, room_id32, epoch, slot, k_slots_per_epoch,
+    payload_digest32, nullifier32, share_y4, proof
+  ) {
+    return PQ_ZK_DENY_INVALID_PROOF;
+  }
+
+  sig_hash: [32] u8;
+  x_arr: [1] u64;
+  _ = pq_zk_signal_x(payload_digest32, x_arr[..], sig_hash[..]);
+  sig_x := x_arr[0];
+
+  n := entry_count[0];
+  for i: 0..<n {
+    if entries[i].epoch == epoch && entries[i].slot == slot &&
+       cb_ct_equal(entries[i].room_id[..], room_id32) == CB_MAX64 &&
+       cb_ct_equal(entries[i].nullifier[..], nullifier32) == CB_MAX64 {
+      if entries[i].signal_x == sig_x {
+        return PQ_ZK_DENY_DUPLICATE_SIGNAL;
+      }
+      if pq_zk_stark_recover_secret_on_double_signal(
+        room_id32, epoch, slot, nullifier32,
+        entries[i].signal_x, entries[i].share_y[..],
+        sig_x, share_y4,
+        out_slashed_sk32, out_slashed_commit32
+      ) {
+        out_slashed[0] = true;
+      }
+      return PQ_ZK_DENY_DOUBLE_SIGNAL;
+    }
+  }
+
+  if n >= entries.count { return PQ_ZK_DENY_TABLE_FULL; }
+  for j: 0..<32 {
+    entries[n].room_id[j] = room_id32[j];
+    entries[n].nullifier[j] = nullifier32[j];
+  }
+  entries[n].epoch = epoch;
+  entries[n].slot = slot;
+  entries[n].signal_x = sig_x;
+  for j: 0..<4 { entries[n].share_y[j] = share_y4[j]; }
+  entry_count[0] = n + 1;
+  return PQ_ZK_ADMIT_ALLOW;
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "PQ-RLN Goldilocks field arithmetic, batch-inv, roots of unity, and NTT round-trip" {
+  #assert pq_zk_gl_reduce(0) == 0 && pq_zk_gl_reduce(PQ_ZK_GL_P - 1) == PQ_ZK_GL_P - 1;
+  #assert pq_zk_gl_reduce(PQ_ZK_GL_P) == 0 && pq_zk_gl_reduce(CB_MAX64) == PQ_ZK_GL_EPS - 1;
+  #assert pq_zk_gl_add(PQ_ZK_GL_P - 1, 1) == 0 && pq_zk_gl_add(PQ_ZK_GL_P - 1, PQ_ZK_GL_P - 1) == PQ_ZK_GL_P - 2;
+  #assert pq_zk_gl_sub(0, 1) == PQ_ZK_GL_P - 1 && pq_zk_gl_sub(5, 12) == PQ_ZK_GL_P - 7 && pq_zk_gl_sub(7, 7) == 0;
+  #assert pq_zk_gl_mul(PQ_ZK_GL_P - 1, PQ_ZK_GL_P - 1) == 1 && pq_zk_gl_mul(2, PQ_ZK_GL_INV2) == 1;
+  #assert pq_zk_gl_inv(0) == 0;
+  a := cast(u64) 0x123456789ABCDEF0;
+  b := cast(u64) 0xFEDCBA9876543210;
+  #assert pq_zk_gl_mul(a, pq_zk_gl_inv(a)) == 1 && pq_zk_gl_mul(b, pq_zk_gl_inv(b)) == 1;
+  #assert pq_zk_gl_mul(a, b) == pq_zk_gl_mul(b, a) && pq_zk_gl_pow7(a) == pq_zk_gl_pow(a, 7);
+
+  bv := [4] u64.[3, 17, a, PQ_ZK_GL_P - 5];
+  bi: [4] u64;
+  pq_zk_gl_batch_inv(bv[..], bi[..], 4);
+  for i: 0..<4 { #assert pq_zk_gl_mul(bv[i], bi[i]) == 1; }
+
+  #assert pq_zk_gl_root_of_unity(-1) == 0 && pq_zk_gl_root_of_unity(33) == 0;
+  #assert pq_zk_gl_root_of_unity(0) == 1 && pq_zk_gl_root_of_unity(1) == PQ_ZK_GL_P - 1;
+  w32 := pq_zk_gl_root_of_unity(32);
+  #assert w32 == PQ_ZK_GL_ROOT32 && pq_zk_gl_pow(w32, cast(u64) 1 << 31) == PQ_ZK_GL_P - 1 && pq_zk_gl_pow(w32, cast(u64) 1 << 32) == 1;
+
+  orig: [32] u64; buf: [32] u64;
+  for i: 0..<32 { orig[i] = cast(u64) (i * 1000003 + 17); buf[i] = orig[i]; }
+  pq_zk_ntt(buf[..], 32, 5, false);
+  w5 := pq_zk_gl_root_of_unity(5);
+  #assert buf[0] == pq_zk_poly_eval(orig[..], 32, 1) && buf[1] == pq_zk_poly_eval(orig[..], 32, w5);
+  pq_zk_ntt(buf[..], 32, 5, true);
+  for i: 0..<32 { #assert buf[i] == orig[i]; }
+}
+
+#test "PQ-RLN RFC-003 §9.1 canonical BLAKE3 primitives, depth-20 Merkle root, and lossless 32-byte recovery" {
+  sk: [32] u8; room_id: [32] u8; p1: [32] u8; p2: [32] u8;
+  for i: 0..<32 {
+    sk[i] = cast,trunc(u8) (0x10 + i * 7);
+    room_id[i] = cast,trunc(u8) (0xA0 + i * 3);
+    p1[i] = cast,trunc(u8) (0x20 + i);
+    p2[i] = cast,trunc(u8) (0x60 + i * 5);
+  }
+  sk_hi := sk;
+  for i: 0..<32 { sk_hi[i] = 0xFF; }
+  sk_hi[0] = 0xFE; sk_hi[8] = 0xFD; sk_hi[16] = 0xFC; sk_hi[24] = 0xFB;
+
+  skc: [32] u8; kat32: [32] u8;
+  #assert !pq_zk_commit_secret(sk[0..<31], skc[..]) && !pq_zk_commit_secret(sk[..], skc[0..<31]);
+  #assert pq_zk_commit_secret(sk[..], skc[..]);
+  #assert cb_ct_equal(skc[..], cb_unhex("cd5d6cd7b0496ff224509234cd9842e5a698d0de129290ae4a222fe9ce384d21", kat32[..])) == CB_MAX64;
+
+  sibs20: [20 * 32] u8;
+  for i: 0..<20 * 32 { sibs20[i] = cast,trunc(u8) ((i * 29 + 11) & 0xFF); }
+  root20: [32] u8; root20_b: [32] u8;
+  #assert !pq_zk_merkle_root(skc[0..<31], 0, sibs20[..], 20, root20[..]);
+  #assert !pq_zk_merkle_root(skc[..], 0, sibs20[..], 0, root20[..]) && !pq_zk_merkle_root(skc[..], 0, sibs20[..], 21, root20[..]);
+  #assert !pq_zk_merkle_root(skc[..], 0, sibs20[0..<19 * 32], 20, root20[..]) && !pq_zk_merkle_root(skc[..], 1048576, sibs20[..], 20, root20[..]);
+  #assert pq_zk_merkle_root(skc[..], 524289, sibs20[..], 20, root20[..]);
+  #assert cb_ct_equal(root20[..], cb_unhex("729a12f859b08dd5a585505f0c1a5fd1264dbf86cae03e4e337d174bdd177bbd", kat32[..])) == CB_MAX64;
+  #assert pq_zk_merkle_root(skc[..], 524288, sibs20[..], 20, root20_b[..]) && cb_ct_equal(root20[..], root20_b[..]) == 0;
+
+  null1: [32] u8;
+  #assert !pq_zk_derive_nullifier(skc[0..<31], room_id[..], 42, 7, null1[..]);
+  #assert pq_zk_derive_nullifier(skc[..], room_id[..], 42, 7, null1[..]);
+  #assert cb_ct_equal(null1[..], cb_unhex("414b91bf24588caf365bb54944565a9de2bddfb6adb95aaae1ddbc0a9d5cf01a", kat32[..])) == CB_MAX64;
+
+  x1: [1] u64; y1: [4] u64; x2: [1] u64; y2: [4] u64;
+  #assert pq_zk_eval_share(sk[..], room_id[..], 42, 7, p1[..], x1[..], y1[..]);
+  #assert pq_zk_eval_share(sk[..], room_id[..], 42, 7, p2[..], x2[..], y2[..]);
+  #assert x1[0] == cast(u64) 0x2324e18a1801b8ed && y1[0] == cast(u64) 0xbb6eaced83c21673;
+
+  rec_sk: [32] u8; rec_c: [32] u8;
+  #assert !pq_zk_recover_secret_on_double_signal(room_id[0..<31], 42, 7, null1[..], x1[0], y1[..], x2[0], y2[..], rec_sk[..], rec_c[..]);
+  #assert !pq_zk_recover_secret_on_double_signal(room_id[..], 42, 7, null1[0..<31], x1[0], y1[..], x2[0], y2[..], rec_sk[..], rec_c[..]);
+  #assert !pq_zk_recover_secret_on_double_signal(room_id[..], 42, 7, null1[..], x1[0], y1[..], x2[0], y2[..], rec_sk[0..<31], rec_c[..]);
+  #assert !pq_zk_recover_secret_on_double_signal(room_id[..], 42, 7, null1[..], x1[0], y1[..], x2[0], y2[..], rec_sk[..], rec_c[0..<31]);
+  #assert !pq_zk_recover_secret_on_double_signal(room_id[..], 42, 7, null1[..], x1[0], y1[..], x1[0], y1[..], rec_sk[..], rec_c[..]);
+  #assert pq_zk_recover_secret_on_double_signal(room_id[..], 42, 7, null1[..], x1[0], y1[..], x2[0], y2[..], rec_sk[..], rec_c[..]);
+  #assert cb_ct_equal(rec_sk[..], sk[..]) == CB_MAX64 && cb_ct_equal(rec_c[..], skc[..]) == CB_MAX64;
+
+  skc_hi: [32] u8; null_hi: [32] u8;
+  #assert pq_zk_commit_secret(sk_hi[..], skc_hi[..]) && pq_zk_derive_nullifier(skc_hi[..], room_id[..], 99, 3, null_hi[..]);
+  #assert pq_zk_eval_share(sk_hi[..], room_id[..], 99, 3, p1[..], x1[..], y1[..]) && pq_zk_eval_share(sk_hi[..], room_id[..], 99, 3, p2[..], x2[..], y2[..]);
+  #assert pq_zk_recover_secret_on_double_signal(room_id[..], 99, 3, null_hi[..], x1[0], y1[..], x2[0], y2[..], rec_sk[..], rec_c[..]);
+  #assert cb_ct_equal(rec_sk[..], sk_hi[..]) == CB_MAX64 && cb_ct_equal(rec_c[..], skc_hi[..]) == CB_MAX64;
+
+  // Mixed boundary key: limb 0 == PQ_ZK_GL_EPS (a0[0]+P == 2^64 overflows if mask bit 0 set), limb 1 >= GL_P (requires mask=2)
+  sk_mix: [32] u8;
+  _ = cb_store_le64(sk_mix[..], 0, PQ_ZK_GL_EPS);
+  _ = cb_store_le64(sk_mix[..], 8, PQ_ZK_GL_P + 5);
+  #assert pq_zk_commit_secret(sk_mix[..], skc_hi[..]) && pq_zk_derive_nullifier(skc_hi[..], room_id[..], 101, 2, null_hi[..]);
+  #assert pq_zk_eval_share(sk_mix[..], room_id[..], 101, 2, p1[..], x1[..], y1[..]) && pq_zk_eval_share(sk_mix[..], room_id[..], 101, 2, p2[..], x2[..], y2[..]);
+  #assert pq_zk_recover_secret_on_double_signal(room_id[..], 101, 2, null_hi[..], x1[0], y1[..], x2[0], y2[..], rec_sk[..], rec_c[..]);
+  #assert cb_ct_equal(rec_sk[..], sk_mix[..]) == CB_MAX64 && cb_ct_equal(rec_c[..], skc_hi[..]) == CB_MAX64;
+}
+
+#test "PQ-RLN fast STARK subcomponents, FRI fold, Merkle, and helper guards" {
+  // FRI fold algebraic identity
+  x := cast(u64) 123456789;
+  nx := pq_zk_gl_sub(0, x);
+  gamma := cast(u64) 987654321;
+  poly := [4] u64.[11, 22, 33, 44];
+  fx := pq_zk_poly_eval(poly[..], 4, x);
+  fnx := pq_zk_poly_eval(poly[..], 4, nx);
+  x2 := pq_zk_gl_mul(x, x);
+  want_fold := pq_zk_gl_add(pq_zk_gl_add(11, pq_zk_gl_mul(gamma, 22)), pq_zk_gl_mul(pq_zk_gl_add(33, pq_zk_gl_mul(gamma, 44)), x2));
+  #assert pq_zk_fri_fold_pair(fx, fnx, x, gamma) == want_fold;
+  #assert pq_zk_fri_fold_pair_inv(fx, fnx, pq_zk_gl_inv(x), gamma) == want_fold;
+
+  // Small 8-leaf STARK Merkle build & verify
+  nodes: [16][32] u8;
+  v2 := [2] u64.[7, 9];
+  for i: 0..<8 {
+    v2[0] = cast(u64) (i + 1);
+    pq_zk_stark_leaf_hash_u64("oa.zk.rln.v1.fri.leaf", v2[..], 2, nodes[8 + i][..]);
+  }
+  mroot: [32] u8;
+  pq_zk_stark_build_merkle(nodes[..], 8, mroot[..]);
+  path3: [96] u8;
+  nd := 8 + 5;
+  for d: 0..<3 {
+    sib := nd ^ 1;
+    for j: 0..<32 { path3[d * 32 + j] = nodes[sib][j]; }
+    nd = nd >> 1;
+  }
+  #assert pq_zk_stark_verify_merkle(nodes[8 + 5][..], 5, path3[..], 3, mroot[..]);
+  path3[0] ^= 1;
+  #assert !pq_zk_stark_verify_merkle(nodes[8 + 5][..], 5, path3[..], 3, mroot[..]);
+
+  // All helper argument & canonical-limb guards
+  b32: [32] u8; out32: [32] u8; noncanon: [32] u8; exact_p: [32] u8;
+  for i: 0..<32 { b32[i] = cast,trunc(u8) (i + 1); noncanon[i] = 0xFF; }
+  _ = cb_store_le64(exact_p[..], 0, PQ_ZK_GL_P);
+  limbs: [4] u64; x1: [1] u64; y1: [4] u64; y2: [4] u64;
+  #assert !pq_zk_bytes32_to_limbs4(b32[0..<31], limbs[..]) && !pq_zk_bytes32_to_limbs4(b32[..], limbs[0..<3]) && pq_zk_bytes32_to_limbs4(b32[..], limbs[..]);
+  #assert !pq_zk_bytes32_to_limbs4_strict(b32[0..<31], limbs[..]) && !pq_zk_bytes32_to_limbs4_strict(b32[..], limbs[0..<3]);
+  #assert !pq_zk_bytes32_to_limbs4_strict(noncanon[..], limbs[..]) && !pq_zk_bytes32_to_limbs4_strict(exact_p[..], limbs[..]);
+  #assert !pq_zk_limbs4_to_bytes32(limbs[0..<3], out32[..]) && !pq_zk_limbs4_to_bytes32(limbs[..], out32[0..<31]);
+  #assert !pq_zk_merkle_parent(b32[0..<31], b32[..], out32[..]) && !pq_zk_merkle_parent(b32[..], b32[0..<31], out32[..]) && !pq_zk_merkle_parent(b32[..], b32[..], out32[0..<31]);
+  #assert !pq_zk_merkle_root(b32[..], 0, b32[..], 1, out32[0..<31]);
+  #assert !pq_zk_derive_nullifier(b32[..], b32[0..<31], 1, 0, out32[..]) && !pq_zk_derive_nullifier(b32[..], b32[..], 1, 0, out32[0..<31]);
+  #assert !pq_zk_derive_slope(b32[0..<31], b32[..], 1, 0, out32[..]) && !pq_zk_derive_slope(b32[..], b32[0..<31], 1, 0, out32[..]) && !pq_zk_derive_slope(b32[..], b32[..], 1, 0, out32[0..<31]);
+  #assert !pq_zk_signal_x(b32[0..<31], x1[..], out32[..]) && !pq_zk_signal_x(b32[..], x1[0..<0], out32[..]) && !pq_zk_signal_x(b32[..], x1[..], out32[0..<31]) && pq_zk_signal_x(b32[..], x1[..], out32[..]);
+  #assert !pq_zk_eval_share(b32[0..<31], b32[..], 1, 0, b32[..], x1[..], y1[..]) && !pq_zk_eval_share(b32[..], b32[0..<31], 1, 0, b32[..], x1[..], y1[..]);
+  #assert !pq_zk_eval_share(b32[..], b32[..], 1, 0, b32[0..<31], x1[..], y1[..]) && !pq_zk_eval_share(b32[..], b32[..], 1, 0, b32[..], x1[0..<0], y1[..]) && !pq_zk_eval_share(b32[..], b32[..], 1, 0, b32[..], x1[..], y1[0..<3]);
+  #assert !pq_zk_interpolate_a0(1, y1[0..<3], 2, y2[..], limbs[..]) && !pq_zk_interpolate_a0(1, y1[..], 2, y2[0..<3], limbs[..]) && !pq_zk_interpolate_a0(1, y1[..], 2, y2[..], limbs[0..<3]);
+  #assert !pq_zk_interpolate_a0(PQ_ZK_GL_P, y1[..], 2, y2[..], limbs[..]) && !pq_zk_interpolate_a0(1, y1[..], PQ_ZK_GL_P, y2[..], limbs[..]);
+  y1[0] = PQ_ZK_GL_P; #assert !pq_zk_interpolate_a0(1, y1[..], 2, y2[..], limbs[..]); y1[0] = 5;
+  y2[0] = PQ_ZK_GL_P; #assert !pq_zk_interpolate_a0(1, y1[..], 2, y2[..], limbs[..]); y2[0] = 9;
+  #assert !pq_zk_recover_secret_on_double_signal(b32[0..<31], 1, 0, b32[..], 1, y1[..], 2, y2[..], out32[..], out32[..]);
+  #assert !pq_zk_recover_secret_on_double_signal(b32[..], 1, 0, b32[0..<31], 1, y1[..], 2, y2[..], out32[..], out32[..]);
+  #assert !pq_zk_recover_secret_on_double_signal(b32[..], 1, 0, b32[..], 1, y1[..], 2, y2[..], out32[0..<31], out32[..]);
+  #assert !pq_zk_recover_secret_on_double_signal(b32[..], 1, 0, b32[..], 1, y1[..], 2, y2[..], out32[..], out32[0..<31]);
+  #assert !pq_zk_recover_secret_on_double_signal(b32[..], 1, 0, b32[..], 1, y1[..], 2, y2[..], out32[..], out32[..]);
+  #assert !pq_zk_stark_commit_secret(b32[0..<31], out32[..]) && !pq_zk_stark_commit_secret(b32[..], out32[0..<31]);
+  #assert !pq_zk_stark_merkle_parent(b32[0..<31], b32[..], out32[..]) && !pq_zk_stark_merkle_parent(b32[..], b32[0..<31], out32[..]) && !pq_zk_stark_merkle_parent(b32[..], b32[..], out32[0..<31]);
+  #assert !pq_zk_stark_merkle_parent(noncanon[..], b32[..], out32[..]) && !pq_zk_stark_merkle_parent(b32[..], noncanon[..], out32[..]);
+  #assert !pq_zk_stark_merkle_root(b32[0..<31], 0, b32[..], 1, out32[..]) && !pq_zk_stark_merkle_root(b32[..], 0, b32[..], 1, out32[0..<31]);
+  #assert !pq_zk_stark_merkle_root(b32[..], 0, b32[..], 0, out32[..]) && !pq_zk_stark_merkle_root(b32[..], 0, b32[..], 21, out32[..]);
+  #assert !pq_zk_stark_merkle_root(b32[..], 0, b32[0..<31], 1, out32[..]) && !pq_zk_stark_merkle_root(b32[..], 2, b32[..], 1, out32[..]);
+  #assert !pq_zk_stark_merkle_root(noncanon[..], 0, b32[..], 1, out32[..]);
+  #assert !pq_zk_stark_derive_nullifier(b32[0..<31], b32[..], 1, 0, out32[..]) && !pq_zk_stark_derive_nullifier(b32[..], b32[0..<31], 1, 0, out32[..]) && !pq_zk_stark_derive_nullifier(b32[..], b32[..], 1, 0, out32[0..<31]);
+  #assert !pq_zk_stark_derive_nullifier(noncanon[..], b32[..], 1, 0, out32[..]);
+  #assert !pq_zk_stark_derive_slope(b32[0..<31], b32[..], 1, 0, limbs[..]) && !pq_zk_stark_derive_slope(b32[..], b32[0..<31], 1, 0, limbs[..]) && !pq_zk_stark_derive_slope(b32[..], b32[..], 1, 0, limbs[0..<3]) && pq_zk_stark_derive_slope(b32[..], b32[..], 1, 0, limbs[..]);
+  #assert !pq_zk_stark_eval_share(b32[0..<31], b32[..], 1, 0, b32[..], x1[..], y1[..]) && !pq_zk_stark_eval_share(b32[..], b32[0..<31], 1, 0, b32[..], x1[..], y1[..]);
+  #assert !pq_zk_stark_eval_share(b32[..], b32[..], 1, 0, b32[0..<31], x1[..], y1[..]) && !pq_zk_stark_eval_share(b32[..], b32[..], 1, 0, b32[..], x1[0..<0], y1[..]) && !pq_zk_stark_eval_share(b32[..], b32[..], 1, 0, b32[..], x1[..], y1[0..<3]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(b32[0..<31], 1, 0, b32[..], 1, y1[..], 2, y2[..], out32[..], out32[..]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(b32[..], 1, 0, b32[0..<31], 1, y1[..], 2, y2[..], out32[..], out32[..]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(b32[..], 1, 0, b32[..], 1, y1[..], 2, y2[..], out32[0..<31], out32[..]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(b32[..], 1, 0, b32[..], 1, y1[..], 2, y2[..], out32[..], out32[0..<31]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(b32[..], 1, 0, b32[..], 1, y1[..], 1, y1[..], out32[..], out32[..]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(b32[..], 1, 0, b32[..], 1, y1[..], 2, y2[..], out32[..], out32[..]);
+
+  // Fast Fiat-Shamir exact KATs
+  tx_a: [32] u8;
+  y_fs := [4] u64.[11, 22, 33, 44];
+  pq_zk_fs_init(8, b32[..], b32[..], 7, 5, 64, b32[..], b32[..], y_fs[..], tx_a[..]);
+  #assert cb_load_le64(tx_a[..], 0).value == cast(u64) 15304935998946750479;
+  c1 := pq_zk_fs_absorb32(tx_a[..], "oa.zk.rln.v1.fs.rt0", b32[..]);
+  #assert c1 == cast(u64) 8712240716325984286;
+  c3 := pq_zk_fs_absorb_bytes(tx_a[..], "oa.zk.rln.v1.fs.ood", b32[0..<16]);
+  #assert c3 == cast(u64) 12529092056448263655;
+  z_s := pq_zk_fs_sample_z(tx_a[..], b32[..]);
+  #assert z_s == cast(u64) 6901098991113099902;
+
+  // Fast eval_deep_at & eval_quotient_at exact KATs (kills ~500 AIR & DEEP mutants in < 1 ms!)
+  t_l: [PQ_ZK_STARK_COLS] u64; o_tz: [PQ_ZK_STARK_COLS] u64; o_twz: [PQ_ZK_STARK_COLS] u64;
+  q_l: [PQ_ZK_STARK_Q_CHUNKS] u64; o_qz: [PQ_ZK_STARK_Q_CHUNKS] u64;
+  for j: 0..<PQ_ZK_STARK_COLS {
+    t_l[j] = cast(u64) (j * 7 + 3);
+    o_tz[j] = cast(u64) (j * 11 + 5);
+    o_twz[j] = cast(u64) (j * 13 + 9);
+  }
+  for c: 0..<PQ_ZK_STARK_Q_CHUNKS {
+    q_l[c] = cast(u64) (c * 17 + 19);
+    o_qz[c] = cast(u64) (c * 23 + 29);
+  }
+  #assert pq_zk_eval_deep_at(1001, t_l[..], q_l[..], o_tz[..], o_twz[..], o_qz[..], 2002, 3003, 777) == cast(u64) 5928407203925036946;
+
+  pub: [1] PqZkAirPublic;
+  pub[0].depth = 8;
+  for i: 0..<4 {
+    pub[0].merkle_root[i] = cast(u64) (100 + i);
+    pub[0].room_id[i] = cast(u64) (200 + i);
+    pub[0].nullifier[i] = cast(u64) (300 + i);
+    pub[0].share_y[i] = cast(u64) (400 + i);
+  }
+  pub[0].epoch_gl = 7; pub[0].slot = 5; pub[0].diff_slot = 58; pub[0].signal_x = 999;
+  pq_zk_init_air_w(pub[..], pq_zk_gl_root_of_unity(PQ_ZK_STARK_LOG_N));
+  #assert pq_zk_eval_quotient_at(pub[..], 12345, t_l[..], o_tz[..], 777) == cast(u64) 2652512092039212147;
+
+  #assert !pq_zk_valid_depth(0) && pq_zk_valid_depth(1) && pq_zk_valid_depth(20) && !pq_zk_valid_depth(21);
+  #assert !pq_zk_valid_slot(0, 0) && pq_zk_valid_slot(0, 1) && !pq_zk_valid_slot(1, 1) && pq_zk_valid_slot(63, 64) && !pq_zk_valid_slot(64, 64);
+  #assert pq_zk_valid_gl(0) && pq_zk_valid_gl(PQ_ZK_GL_P - 1) && !pq_zk_valid_gl(PQ_ZK_GL_P) && !pq_zk_valid_gl(CB_MAX64);
+  v4_ok := [4] u64.[0, 1, 2, PQ_ZK_GL_P - 1];
+  #assert pq_zk_valid_gl4(v4_ok[..]) && !pq_zk_valid_gl4(v4_ok[0..<3]);
+  v4_ok[0] = PQ_ZK_GL_P; #assert !pq_zk_valid_gl4(v4_ok[..]); v4_ok[0] = 0;
+  v4_ok[3] = PQ_ZK_GL_P; #assert !pq_zk_valid_gl4(v4_ok[..]); v4_ok[3] = 0;
+  gl_out: [1] u64;
+  #assert pq_zk_load_gl_strict(b32[..], 0, gl_out[..], 0) && !pq_zk_load_gl_strict(exact_p[..], 0, gl_out[..], 0);
+  g_pow_l := pq_zk_gl_pow(PQ_ZK_GL_GEN, PQ_ZK_STARK_LDE_LEN);
+  #assert pq_zk_is_invalid_ood_z(0, g_pow_l) && pq_zk_is_invalid_ood_z(1, g_pow_l) && pq_zk_is_invalid_ood_z(pq_zk_gl_root_of_unity(PQ_ZK_STARK_LOG_N), g_pow_l);
+  #assert pq_zk_is_invalid_ood_z(PQ_ZK_GL_GEN, g_pow_l) && !pq_zk_is_invalid_ood_z(z_s, g_pow_l);
+
+  // Fast Poseidon2-Goldilocks algebraic RLN primitive KATs (kills ~200 Poseidon2/stark_* mutants in < 1 ms!)
+  sk_s: [32] u8; rm_s: [32] u8; p1_s: [32] u8; p2_s: [32] u8;
+  for i: 0..<32 {
+    sk_s[i] = cast,trunc(u8) (0x11 + i * 5);
+    rm_s[i] = cast,trunc(u8) (0x80 + i * 3);
+    p1_s[i] = cast,trunc(u8) (0x31 + i);
+    p2_s[i] = cast,trunc(u8) (0x71 + i * 7);
+  }
+  sk_s[7] = 0x10; sk_s[15] = 0x20; sk_s[23] = 0x30; sk_s[31] = 0x40;
+  skc_s: [32] u8; kat_s: [32] u8; null_s: [32] u8; root_s: [32] u8;
+  #assert pq_zk_stark_commit_secret(sk_s[..], skc_s[..]);
+  #assert cb_ct_equal(skc_s[..], cb_unhex("e904c69ce2ce7cb9cb28754807461df6b061aa4dd80a928d9783b91f9ba82f3e", kat_s[..])) == CB_MAX64;
+  sibs_s: [8 * 32] u8;
+  for d: 0..<8 {
+    for i: 0..<32 { sibs_s[d * 32 + i] = cast,trunc(u8) ((d * 17 + i * 13 + 7) & 0x7F); }
+  }
+  #assert pq_zk_stark_merkle_root(skc_s[..], 173, sibs_s[..], 8, root_s[..]);
+  #assert cb_ct_equal(root_s[..], cb_unhex("4ef653b3b619284d4228ca99f6a13d4896e7dc831a54adcc54743fcd6541d807", kat_s[..])) == CB_MAX64;
+  #assert pq_zk_stark_derive_nullifier(skc_s[..], rm_s[..], 7, 5, null_s[..]);
+  #assert cb_ct_equal(null_s[..], cb_unhex("e91e64bfa220240644e6777ae39c5d63639c3972a5734bdb242646a0f20dc990", kat_s[..])) == CB_MAX64;
+  sx1: [1] u64; sy1: [4] u64; sx2: [1] u64; sy2: [4] u64; rec_ssk: [32] u8; rec_sc: [32] u8;
+  #assert pq_zk_stark_eval_share(sk_s[..], rm_s[..], 7, 5, p1_s[..], sx1[..], sy1[..]);
+  #assert pq_zk_stark_eval_share(sk_s[..], rm_s[..], 7, 5, p2_s[..], sx2[..], sy2[..]);
+  #assert pq_zk_stark_recover_secret_on_double_signal(rm_s[..], 7, 5, null_s[..], sx1[0], sy1[..], sx2[0], sy2[..], rec_ssk[..], rec_sc[..]);
+  #assert cb_ct_equal(rec_ssk[..], sk_s[..]) == CB_MAX64 && cb_ct_equal(rec_sc[..], skc_s[..]) == CB_MAX64;
+  // Valid-data length guards for stark_merkle_parent & stark_recover (kills '||' -> '&&')
+  #assert !pq_zk_stark_merkle_parent(skc_s[0..<31], skc_s[..], out32[..]) && !pq_zk_stark_merkle_parent(skc_s[..], skc_s[0..<31], out32[..]) && !pq_zk_stark_merkle_parent(skc_s[..], skc_s[..], out32[0..<31]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(rm_s[0..<31], 7, 5, null_s[..], sx1[0], sy1[..], sx2[0], sy2[..], rec_ssk[..], rec_sc[..]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(rm_s[..], 7, 5, null_s[0..<31], sx1[0], sy1[..], sx2[0], sy2[..], rec_ssk[..], rec_sc[..]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(rm_s[..], 7, 5, null_s[..], sx1[0], sy1[..], sx2[0], sy2[..], rec_ssk[0..<31], rec_sc[..]);
+  #assert !pq_zk_stark_recover_secret_on_double_signal(rm_s[..], 7, 5, null_s[..], sx1[0], sy1[..], sx2[0], sy2[..], rec_ssk[..], rec_sc[0..<31]);
+
+  // Fast fill_p2_row KAT (dm=true & dm=false, kills all fill_p2_row mutants in < 1 ms!)
+  ws_g: [1] PqZkWork;
+  init8 := [8] u64.[11, 22, 33, 44, 55, 66, 77, 88];
+  pq_zk_fill_p2_row(ws_g[..], 3, init8[..], true);
+  pq_zk_fill_p2_row(ws_g[..], 4, init8[..], false);
+  f_acc: u64 = 0;
+  for c: 0..<PQ_ZK_STARK_COLS {
+    f_acc = pq_zk_gl_add(pq_zk_gl_mul(f_acc, 131), pq_zk_gl_add(ws_g[0].lde_t[c][3], pq_zk_gl_mul(ws_g[0].lde_t[c][4], 17)));
+  }
+  #assert f_acc == cast(u64) 6958102224977499977;
+
+  // Fast prove / verify / admit input-validation guards (kills all guard mutants in < 1 ms!)
+  sibs_g: [8 * 32] u8;
+  proof_g: [PQ_ZK_PROOF_BYTES] u8;
+  proof_g[0] = PQ_ZK_PROOF_MAGIC_0; proof_g[1] = PQ_ZK_PROOF_MAGIC_1; proof_g[2] = PQ_ZK_PROOF_MAGIC_2; proof_g[3] = PQ_ZK_PROOF_MAGIC_3;
+  proof_g[4] = PQ_ZK_PROOF_VERSION; proof_g[5] = 8; proof_g[6] = cast,trunc(u8) PQ_ZK_STARK_QUERIES; proof_g[7] = 0;
+  #assert !pq_zk_prove_membership(ws_g[0..<0], b32[..], 0, sibs_g[..], 8, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[0..<31], 0, sibs_g[..], 8, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 8, b32[0..<31], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 8, b32[..], 1, 0, 64, b32[0..<31], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 8, b32[..], 1, 0, 64, b32[..], b32[0..<31], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 8, b32[..], 1, 0, 64, b32[..], b32[..], out32[0..<31], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 8, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[0..<3], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 8, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[0..<PQ_ZK_PROOF_BYTES - 1]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[0..<0], 0, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 21, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[0..<7 * 32], 8, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 8, b32[..], 1, 0, 0, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, sibs_g[..], 8, b32[..], 1, 64, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 256, sibs_g[..], 8, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_prove_membership(ws_g[..], b32[..], 0, noncanon[..], 1, b32[..], 1, 0, 64, b32[..], b32[..], out32[..], y1[..], proof_g[..]);
+  for hb: 0..<8 {
+    proof_g[hb] ^= 1;
+    #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 5, 64, b32[..], b32[..], y1[..], proof_g[..]);
+    proof_g[hb] ^= 1;
+  }
+  #assert !pq_zk_verify_membership(b32[0..<31], 8, b32[..], 7, 5, 64, b32[..], b32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 8, b32[0..<31], 7, 5, 64, b32[..], b32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 5, 64, b32[0..<31], b32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 5, 64, b32[..], b32[0..<31], y1[..], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 5, 64, b32[..], b32[..], y1[0..<3], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 5, 64, b32[..], b32[..], y1[..], proof_g[0..<PQ_ZK_PROOF_BYTES - 1]);
+  #assert !pq_zk_verify_membership(b32[..], 0, b32[..], 7, 5, 64, b32[..], b32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 21, b32[..], 7, 5, 64, b32[..], b32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 5, 0, b32[..], b32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 64, 64, b32[..], b32[..], y1[..], proof_g[..]);
+  y1[3] = PQ_ZK_GL_P; #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 5, 64, b32[..], b32[..], y1[..], proof_g[..]); y1[3] = 0;
+  #assert !pq_zk_verify_membership(noncanon[..], 8, b32[..], 7, 5, 64, b32[..], b32[..], y1[..], proof_g[..]);
+  #assert !pq_zk_verify_membership(b32[..], 8, b32[..], 7, 5, 64, b32[..], noncanon[..], y1[..], proof_g[..]);
+  tbl_g: [1] PqZkNullifierEntry; cnt_g: [1] int; sl_g: [1] bool;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[0..<0], b32[..], 8, 7, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[..]) == PQ_ZK_DENY_INVALID_PARAMS;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 8, 7, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[0..<0], out32[..], out32[..]) == PQ_ZK_DENY_INVALID_PARAMS;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 8, 7, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[0..<31], out32[..]) == PQ_ZK_DENY_INVALID_PARAMS;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 8, 7, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[0..<31]) == PQ_ZK_DENY_INVALID_PARAMS;
+  cnt_g[0] = -1; sl_g[0] = true;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 8, 7, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[..]) == PQ_ZK_DENY_INVALID_PARAMS && !sl_g[0];
+  cnt_g[0] = 2; #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 8, 7, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[..]) == PQ_ZK_DENY_INVALID_PARAMS;
+  cnt_g[0] = 0;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[0..<31], 8, 7, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[..]) == PQ_ZK_DENY_INVALID_PARAMS;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 0, 7, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[..]) == PQ_ZK_DENY_INVALID_PARAMS;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 8, 7, 0, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[..]) == PQ_ZK_DENY_INVALID_PARAMS;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 8, 6, 64, b32[..], 7, 5, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[..]) == PQ_ZK_DENY_EPOCH_MISMATCH;
+  #assert pq_zk_admit_signal(tbl_g[..], cnt_g[..], b32[..], 8, 7, 64, b32[..], 7, 64, b32[..], b32[..], y1[..], proof_g[..], sl_g[..], out32[..], out32[..]) == PQ_ZK_DENY_SLOT_OUT_OF_RANGE;
+}
+
+#test "PQ-RLN Zero-Knowledge FRI-STARK depth-8 prove, cross-language 43040-byte KAT & verify" {
+  ws: [1] PqZkWork;
+  sk: [32] u8; room_id: [32] u8; p1: [32] u8; seed1: [32] u8;
+  for i: 0..<32 {
+    sk[i] = cast,trunc(u8) (0x11 + i * 5);
+    room_id[i] = cast,trunc(u8) (0x80 + i * 3);
+    p1[i] = cast,trunc(u8) (0x31 + i);
+    seed1[i] = cast,trunc(u8) (0x55 + i);
+  }
+  sk[7] = 0x10; sk[15] = 0x20; sk[23] = 0x30; sk[31] = 0x40;
+
+  skc: [32] u8; kat32: [32] u8;
+  #assert pq_zk_stark_commit_secret(sk[..], skc[..]);
+  #assert cb_ct_equal(skc[..], cb_unhex("e904c69ce2ce7cb9cb28754807461df6b061aa4dd80a928d9783b91f9ba82f3e", kat32[..])) == CB_MAX64;
+
+  sibs8: [8 * 32] u8;
+  for d: 0..<8 {
+    for i: 0..<32 { sibs8[d * 32 + i] = cast,trunc(u8) ((d * 17 + i * 13 + 7) & 0x7F); }
+  }
+  root8: [32] u8;
+  leaf_idx8: u32 = 173;
+  #assert pq_zk_stark_merkle_root(skc[..], leaf_idx8, sibs8[..], 8, root8[..]);
+  #assert cb_ct_equal(root8[..], cb_unhex("4ef653b3b619284d4228ca99f6a13d4896e7dc831a54adcc54743fcd6541d807", kat32[..])) == CB_MAX64;
+
+  null1: [32] u8; share_y1: [4] u64; proof1: [PQ_ZK_PROOF_BYTES] u8; proof_hash: [32] u8;
+  for c: PQ_ZK_COL_B ..< PQ_ZK_STARK_COLS { ws[0].lde_t[c][0] = 999; ws[0].lde_t[c][63] = 999; }
+  proof1[7] = 0xFF;
+  #assert pq_zk_prove_membership(
+    ws[..], sk[..], leaf_idx8, sibs8[..], 8,
+    room_id[..], 7, 5, 64, p1[..], seed1[..],
+    null1[..], share_y1[..], proof1[..]
+  );
+  #assert cb_ct_equal(null1[..], cb_unhex("e91e64bfa220240644e6777ae39c5d63639c3972a5734bdb242646a0f20dc990", kat32[..])) == CB_MAX64;
+  // Cross-language 43,040-byte proof KAT parity with TypeScript packages/shared/src/pq-zk-membership.ts
+  _ = blake3_hash(proof1[..], proof_hash[..]);
+  #assert cb_ct_equal(proof_hash[..], cb_unhex("d9a4d695c148440bbe0951b701bc28aec95fab51dc2ba2fc7cd2700921928117", kat32[..])) == CB_MAX64;
+  #assert pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 64, p1[..], null1[..], share_y1[..], proof1[..]);
+}
+
+#test "PQ-RLN Zero-Knowledge FRI-STARK depth-8 tamper refusal & admission allow/duplicate/full" {
+  ws: [1] PqZkWork;
+  sk: [32] u8; room_id: [32] u8; p1: [32] u8; seed1: [32] u8;
+  for i: 0..<32 {
+    sk[i] = cast,trunc(u8) (0x11 + i * 5);
+    room_id[i] = cast,trunc(u8) (0x80 + i * 3);
+    p1[i] = cast,trunc(u8) (0x31 + i);
+    seed1[i] = cast,trunc(u8) (0x55 + i);
+  }
+  sk[7] = 0x10; sk[15] = 0x20; sk[23] = 0x30; sk[31] = 0x40;
+  skc: [32] u8;
+  #assert pq_zk_stark_commit_secret(sk[..], skc[..]);
+  sibs8: [8 * 32] u8;
+  for d: 0..<8 {
+    for i: 0..<32 { sibs8[d * 32 + i] = cast,trunc(u8) ((d * 17 + i * 13 + 7) & 0x7F); }
+  }
+  root8: [32] u8;
+  leaf_idx8: u32 = 173;
+  #assert pq_zk_stark_merkle_root(skc[..], leaf_idx8, sibs8[..], 8, root8[..]);
+  null1: [32] u8; share_y1: [4] u64; proof1: [PQ_ZK_PROOF_BYTES] u8;
+  #assert pq_zk_prove_membership(
+    ws[..], sk[..], leaf_idx8, sibs8[..], 8,
+    room_id[..], 7, 5, 64, p1[..], seed1[..],
+    null1[..], share_y1[..], proof1[..]
+  );
+
+  // Soundness & tamper refusal (tested on REAL valid proof1 so header/body bypasses are caught!)
+  for hb: 0..<8 {
+    proof1[hb] ^= 1;
+    #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 64, p1[..], null1[..], share_y1[..], proof1[..]);
+    proof1[hb] ^= 1;
+  }
+  bad_root := root8; bad_root[0] ^= 1;
+  #assert !pq_zk_verify_membership(bad_root[..], 8, room_id[..], 7, 5, 64, p1[..], null1[..], share_y1[..], proof1[..]);
+  bad_null := null1; bad_null[0] ^= 1;
+  #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 64, p1[..], bad_null[..], share_y1[..], proof1[..]);
+  bad_p := p1; bad_p[0] ^= 1;
+  #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 64, bad_p[..], null1[..], share_y1[..], proof1[..]);
+  bad_y := share_y1; bad_y[0] = pq_zk_gl_add(bad_y[0], 1);
+  #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 64, p1[..], null1[..], bad_y[..], proof1[..]);
+  #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 8, 5, 64, p1[..], null1[..], share_y1[..], proof1[..]);
+  #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 6, 64, p1[..], null1[..], share_y1[..], proof1[..]);
+  #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 65, p1[..], null1[..], share_y1[..], proof1[..]);
+
+  bad_offs := [8] int.[72, 72 + 880, 72 + 1760, PQ_ZK_PROOF_FIN_OFF, PQ_ZK_PROOF_QRY_OFF, PQ_ZK_PROOF_QRY_OFF + 1168, PQ_ZK_PROOF_QRY_OFF + 1520, PQ_ZK_PROOF_QRY_OFF + 1528];
+  for bi: 0..<8 {
+    off := bad_offs[bi];
+    saved: [8] u8;
+    for j: 0..<8 { saved[j] = proof1[off + j]; }
+    _ = cb_store_le64(proof1[..], off, PQ_ZK_GL_P);
+    #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 64, p1[..], null1[..], share_y1[..], proof1[..]);
+    for j: 0..<8 { proof1[off + j] = saved[j]; }
+  }
+  tamper_offs := [7] int.[100, PQ_ZK_PROOF_FRI_R_OFF, PQ_ZK_PROOF_FIN_OFF, PQ_ZK_PROOF_QRY_OFF + 880, PQ_ZK_PROOF_QRY_OFF + 1232, PQ_ZK_PROOF_QRY_OFF + 1536, PQ_ZK_PROOF_QRY_OFF + 1520];
+  for ti: 0..<7 {
+    off := tamper_offs[ti];
+    proof1[off] ^= 1;
+    #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 64, p1[..], null1[..], share_y1[..], proof1[..]);
+    proof1[off] ^= 1;
+  }
+
+  // Adversarial FRI soundness: cheating prover with valid Merkle proofs but wrong final_poly / FRI layer-0 values
+  cheat := proof1;
+  fri_offs := [5] int.[0, 512, 768, 896, 960];
+  zero_fri: [9][32] u8;
+  zpair := [2] u64.[0, 0];
+  pq_zk_stark_leaf_hash_u64("oa.zk.rln.v1.fri.leaf", zpair[..], 2, zero_fri[0][..]);
+  for d: 0..<8 { pq_zk_stark_merkle_node(zero_fri[d][..], zero_fri[d][..], zero_fri[d + 1][..]); }
+  for mode: 0..<2 {
+    cheat = proof1;
+    if mode == 0 {
+      cheat[PQ_ZK_PROOF_FIN_OFF] ^= 1; // valid trace/quotient/FRI-5, wrong final_poly
+    } else {
+      for i: 0..<32 { cheat[PQ_ZK_PROOF_FRI_R_OFF + i] = zero_fri[8][i]; } // valid Merkle root of all-zero FRI layer 0
+    }
+    ctx: [32] u8;
+    pq_zk_fs_init(8, root8[..], room_id[..], 7, 5, 64, p1[..], null1[..], share_y1[..], ctx[..]);
+    _ = pq_zk_fs_absorb32(ctx[..], "oa.zk.rln.v1.fs.rt0", cheat[8..<40]);
+    _ = pq_zk_fs_sample_z(ctx[..], cheat[40..<72]);
+    _ = pq_zk_fs_absorb_bytes(ctx[..], "oa.zk.rln.v1.fs.ood", cheat[72 ..< 72 + PQ_ZK_PROOF_OOD_BYTES]);
+    for k: 0..<PQ_ZK_STARK_FRI_ROUNDS { _ = pq_zk_fs_absorb32(ctx[..], "oa.zk.rln.v1.fs.fri", cheat[PQ_ZK_PROOF_FRI_R_OFF + k * 32 ..< cheat.count]); }
+    _ = pq_zk_fs_absorb_bytes(ctx[..], "oa.zk.rln.v1.fs.fin", cheat[PQ_ZK_PROOF_FIN_OFF ..< PQ_ZK_PROOF_QRY_OFF]);
+    qs_in: [51] u8; qs_tag := "oa.zk.rln.v1.fs.qry"; qs: [32] u8;
+    for i: 0..<19 { qs_in[i] = qs_tag[i]; }
+    for i: 0..<32 { qs_in[19 + i] = ctx[i]; }
+    _ = blake3_hash(qs_in[..], qs[..]);
+    for q: 0..<PQ_ZK_STARK_QUERIES {
+      idx := (cast(int) qs[q * 2] | (cast(int) qs[q * 2 + 1] << 8)) & (PQ_ZK_STARK_LDE_LEN - 1);
+      q_off := PQ_ZK_PROOF_QRY_OFF + q * PQ_ZK_PROOF_QUERY_BYTES;
+      for c: 0..<PQ_ZK_STARK_COLS { _ = cb_store_le64(cheat[..], q_off + c * 8, ws[0].lde_t[c][idx]); }
+      nd := PQ_ZK_STARK_LDE_LEN + idx;
+      for d: 0..<PQ_ZK_STARK_LOG_LDE { for i: 0..<32 { cheat[q_off + 880 + d * 32 + i] = ws[0].merkle_t[nd ^ 1][i]; } nd = nd >> 1; }
+      for ch: 0..<PQ_ZK_STARK_Q_CHUNKS { _ = cb_store_le64(cheat[..], q_off + 1168 + ch * 8, ws[0].lde_q[ch][idx]); }
+      nd = PQ_ZK_STARK_LDE_LEN + idx;
+      for d: 0..<PQ_ZK_STARK_LOG_LDE { for i: 0..<32 { cheat[q_off + 1232 + d * 32 + i] = ws[0].merkle_q[nd ^ 1][i]; } nd = nd >> 1; }
+      w_off := q_off + 1520;
+      half := PQ_ZK_STARK_LDE_LEN >> 1;
+      for k: 0..<PQ_ZK_STARK_FRI_ROUNDS {
+        depth_k := PQ_ZK_STARK_LOG_LDE - 1 - k;
+        p_idx := idx & (half - 1);
+        if mode == 1 && k == 0 {
+          _ = cb_store_le64(cheat[..], w_off, 0);
+          _ = cb_store_le64(cheat[..], w_off + 8, 0);
+          for d: 0..<depth_k { for i: 0..<32 { cheat[w_off + 16 + d * 32 + i] = zero_fri[d][i]; } }
+        } else {
+          lo_off := fri_offs[k];
+          _ = cb_store_le64(cheat[..], w_off, ws[0].fri_vals[lo_off + p_idx]);
+          _ = cb_store_le64(cheat[..], w_off + 8, ws[0].fri_vals[lo_off + p_idx + half]);
+          nd = half + p_idx;
+          for d: 0..<depth_k { for i: 0..<32 { cheat[w_off + 16 + d * 32 + i] = ws[0].merkle_fri[lo_off + (nd ^ 1)][i]; } nd = nd >> 1; }
+        }
+        w_off += 16 + depth_k * 32;
+        half = half >> 1;
+      }
+    }
+    #assert !pq_zk_verify_membership(root8[..], 8, room_id[..], 7, 5, 64, p1[..], null1[..], share_y1[..], cheat[..]);
+  }
+
+  // #authority pq_zk_admit_signal allow, duplicate, invalid-proof & table-full checks
+  table: [1] PqZkNullifierEntry;
+  count: [1] int;
+  slashed: [1] bool;
+  slashed_sk: [32] u8;
+  slashed_commit: [32] u8;
+  #assert pq_zk_admit_signal(table[..], count[..], bad_root[..], 8, 7, 64, room_id[..], 7, 5, p1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_DENY_INVALID_PROOF;
+  #assert pq_zk_admit_signal(table[..], count[..], root8[..], 8, 7, 64, room_id[..], 7, 5, p1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_ADMIT_ALLOW;
+  #assert count[0] == 1 && !slashed[0];
+  #assert pq_zk_admit_signal(table[..], count[..], root8[..], 8, 7, 64, room_id[..], 7, 5, p1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_DENY_DUPLICATE_SIGNAL;
+  #assert !slashed[0];
+  table[0].epoch = 99;
+  #assert pq_zk_admit_signal(table[..], count[..], root8[..], 8, 7, 64, room_id[..], 7, 5, p1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_DENY_TABLE_FULL;
+  table[0].epoch = 7; table[0].slot = 9;
+  #assert pq_zk_admit_signal(table[..], count[..], root8[..], 8, 7, 64, room_id[..], 7, 5, p1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_DENY_TABLE_FULL;
+  table[0].slot = 5; table[0].room_id[0] ^= 1;
+  #assert pq_zk_admit_signal(table[..], count[..], root8[..], 8, 7, 64, room_id[..], 7, 5, p1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_DENY_TABLE_FULL;
+  table[0].room_id[0] ^= 1; table[0].nullifier[0] ^= 1;
+  #assert pq_zk_admit_signal(table[..], count[..], root8[..], 8, 7, 64, room_id[..], 7, 5, p1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_DENY_TABLE_FULL;
+}
+
+#test "PQ-RLN Zero-Knowledge FRI-STARK depth-20 (2^20 members) & automatic double-signal secret-recovery slashing" {
+  ws: [1] PqZkWork;
+  sk: [32] u8; room_id: [32] u8; p1: [32] u8; p2: [32] u8; seed1: [32] u8; seed2: [32] u8;
+  for i: 0..<32 {
+    sk[i] = cast,trunc(u8) (0x11 + i * 5);
+    room_id[i] = cast,trunc(u8) (0x80 + i * 3);
+    p1[i] = cast,trunc(u8) (0x31 + i);
+    p2[i] = cast,trunc(u8) (0x71 + i * 7);
+    seed1[i] = cast,trunc(u8) (0x55 + i);
+    seed2[i] = cast,trunc(u8) (0x99 + i);
+  }
+  sk[7] = 0x10; sk[15] = 0x20; sk[23] = 0x30; sk[31] = 0x40;
+
+  skc: [32] u8;
+  #assert pq_zk_stark_commit_secret(sk[..], skc[..]);
+  sibs20: [20 * 32] u8;
+  for d: 0..<20 {
+    for i: 0..<32 { sibs20[d * 32 + i] = cast,trunc(u8) ((d * 23 + i * 11 + 3) & 0x7F); }
+  }
+  root20: [32] u8;
+  leaf_idx20: u32 = 777777;
+  #assert pq_zk_stark_merkle_root(skc[..], leaf_idx20, sibs20[..], 20, root20[..]);
+
+  null1: [32] u8; share_y1: [4] u64; proof1: [PQ_ZK_PROOF_BYTES] u8;
+  null2: [32] u8; share_y2: [4] u64; proof2: [PQ_ZK_PROOF_BYTES] u8;
+  #assert pq_zk_prove_membership(ws[..], sk[..], leaf_idx20, sibs20[..], 20, room_id[..], 12, 0, 64, p1[..], seed1[..], null1[..], share_y1[..], proof1[..]);
+  #assert pq_zk_prove_membership(ws[..], sk[..], leaf_idx20, sibs20[..], 20, room_id[..], 12, 0, 64, p2[..], seed2[..], null2[..], share_y2[..], proof2[..]);
+  #assert cb_ct_equal(null1[..], null2[..]) == CB_MAX64;
+
+  table: [2] PqZkNullifierEntry;
+  count: [1] int;
+  slashed: [1] bool;
+  slashed_sk: [32] u8;
+  slashed_commit: [32] u8;
+  #assert pq_zk_admit_signal(table[..], count[..], root20[..], 20, 12, 64, room_id[..], 12, 0, p1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_ADMIT_ALLOW;
+  #assert count[0] == 1 && !slashed[0];
+  #assert pq_zk_admit_signal(table[..], count[..], root20[..], 20, 12, 64, room_id[..], 12, 0, p2[..], null2[..], share_y2[..], proof2[..], slashed[..], slashed_sk[..], slashed_commit[..]) == PQ_ZK_DENY_DOUBLE_SIGNAL;
+  #assert slashed[0];
+  #assert cb_ct_equal(slashed_sk[..], sk[..]) == CB_MAX64;
+  #assert cb_ct_equal(slashed_commit[..], skc[..]) == CB_MAX64;
+}

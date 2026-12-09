@@ -167,3 +167,4 @@ export {
   mixOobPsk,
   type PqMlsHashRootAlg
 } from "./pq-mls-team.ts"
+export * from "./pq-zk-membership.ts"
