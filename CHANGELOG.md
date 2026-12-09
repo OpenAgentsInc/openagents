@@ -2,6 +2,37 @@
 
 All notable changes to OpenAgents are documented in this file.
 
+## v1.0.0-rc14 — 2026-12-08
+
+**Highlights since `v1.0.0-rc13` (113+ commits):**
+
+### PirateFace BEP 52 Swarm Live Connectivity & 9-Tool Swarm MCP Toolset
+- **Real Live Internet Peer Connections Behind Residential NAT (#14600, `74bc515a52`):** Replaced the hardcoded DHT stub (`dhtNodes: 8, dhtPeerHits: 0`) in `openagents-swarm` (`runtime/local/torrent-swarm-engine.coax`) with a real non-blocking BEP 5/BEP 52 **Mainline DHT** engine on the shared UDP swarm socket, fixed BEP 29 **uTP** slot capacity (`64 B -> 1380 B` MSS with per-connection rings) and wired full outbound/inbound BitTorrent peer-wire over uTP with automatic TCP-to-uTP fallback, wired BEP 11 **PEX (`ut_pex`)** and active BEP 55 **`ut_holepunch` `rendezvous`** initiation, wired **MSE/PE** responder decryption fallback, and stopped dropping outbound seeder peers on `HAVE_ALL`/12s idle. Verified live behind residential NAT with UPnP/NAT-PMP disabled (real DHT routing table growth, 6+ live `qBittorrent`/`Transmission`/`BitTorrent` peers connected, and 5.27 MB fetched `--swarm-only` at 650–858 KB/s).
+- **NAT-PMP / UPnP-IGD Port Mapping & Zero Battery Auto-Pause (#14599, `6b7f006878`, `5ff58850b8`):** Wired `@coax/bittorrent/{nat_pmp,upnp_igd,holepunch,utp}.coax` into `openagents-swarm` for automatic TCP+UDP port mapping on startup with renewal and clean shutdown unmapping, removed automatic swarm seeding pause on battery power (`runtimeFactory.ts` + `swarmSeedManager.ts`), and disambiguated generic model filenames (`model.safetensors`, `adapter_model.safetensors`, `mtp.safetensors`, `fp8_scales.safetensors`) as `<parent>/<basename>`.
+- **9-Tool Swarm / Torrent Host-Control MCP Toolset (`b81ab6e90c`):** Added `SwarmStatus`, `SwarmInspectTorrent`, `SwarmSearchPirateFace`, `SwarmGetRepoInfo`, `SwarmDownload`, `SwarmControl`, `SwarmSetConfig`, `SwarmPublish` (`dryRun: true` default), and `SwarmGetGlobalPyramid` to the Desktop `openagents` MCP server (`packages/agent/src/mcp/hostControlMcpTools.ts` -> `apps/desktop/src/main/mcp/desktopHostControlBackend.ts`) with defense-in-depth `:6970/<passkey>` and `pfct_*` redaction — so any chat (Agent Q, Claude, Codex, Gemini) can search PirateFace, download models, inspect peers/trackers, and manage seeding directly without touching the UI (`docs/swarm/01-swarm-mcp-toolset-spec.md`).
+- **Interactive PirateFace Swarm Pyramid & Clear Swarm Status Strip (`f131660711`, `9b15d798c7`, `972aa824f9`, `a1a1933839`):** Restored the Swarm client & read-only monitor into the unified left sidebar (`Swarm`), added an always-visible Darklit status strip (seeding/downloading counts, trackers `ok`, peers/seeders/leechers, port + NAT/uTP badge, total uploaded) plus per-row status/peer subtitles, and ported PirateFace's entire `swarm-graph` pyramid renderer into pure Effect UI (`PirateFaceSwarmPyramid`) with live `/api/swarm/categories` data, `"You"` markers, wheel/pinch zoom (`0.4×–8×`), click-and-drag pan, double-click reset, and `−`/`+`/`Fit` controls.
+
+### Unified 4-Primitive Chat Shell & UI Simplification (#14570–#14577)
+- **Single `ChatAppShell` & Slimmed Composer:** Unified Web, Desktop, and Mobile onto a single 4-primitive `ChatAppShell` + `Effect` `ChatTransport` (`3eda92752c`), slimmed the composer to 4 controls (`+`, input, voice, send/stop) with inline Voice (`cb114d39fe`), unified the right `ChatInfoSidebar` + inline diff/file drawer (`af016d1401`), added a two-lane waiting queue, reply-point forking, and Governance Approvals drawer (`98e238587e`), and added chat-first control tools + `/settings` (`e06a1d3bc0`).
+- **Desktop Local Model & Model Picker Polish (`e6ff815639`, `20642e60c7`, `def9cc3096`, `439e05ff73`):** Restored the model/folder picker below the input bar, unlocked `Local <-> Neon` switching and unhid `google/gemini-4-neon`, docked the local model status banner under the input bar with live startup detail, aligned header/sidebar border weights, and filtered `.git` directories out of `Files & Outputs`.
+- **Encrypted Chat KMS Hydration & Fast Load (`3d23b6250d`, `aef78f2bb2`):** Fixed `oa_v2` KMS ciphertext hydration across Desktop, Web, and Mobile via native `cloudApi` RPC and Convex live WS, and eliminated empty-chat flashes on encrypted conversation loads.
+
+### Recursive Self-Improvement (RSI) as a Service (#14587–#14592)
+- Shipped `#authority` `rsi-loop-policy.coax`, `RsiLoopService` with 12 `openagents.rsi.*` actions, sealed 403 holdouts & USD cutoffs, `RsiBenchmarkSynthesizer` (T1–T6) with secret scrubbing & Day-Zero calibrator, `/agents/rsi.md` playbook, `/rsi` slash command, and Darklit `RsiChatInfoSection` cards.
+
+### Company-Aligned Operators (Phases O1–O6, #14563–#14568)
+- Implemented Operator role primitives & `PromiseLedgerService` (O1), ambient triage & colleague-mode engine (O2), context-conditioned memory & implicit feedback harvester (O3), Company Agent Bench & Colleague Eval Harness (O4), Sovereign Company-Alignment LoRA pipeline (O5), and two-tier `AmbientVoiceControllerService` with room consent UI (O6).
+
+### Earn Mode, Confidential Inference (OACI v1) & Spark Wallet (#14550–#14556, #14585–#14586)
+- **Earn Mode & OACI v1:** Shipped Wave E0 `#authority` `earn-policy.coax`, `openagents earn` CLI, multi-class `earn-xp`, `EarnModeView`, OA3E hardware-bound PSK (`0x0004`) + OACI v1 blind transport, N-leg split-stage Spark settlement, zero-`.wasm` RFC-002 `att.v2` verifier, and bumped `vendor/psionic` to `fc71ba49` & `vendor/coax` to `27222f0`.
+- **Spark Wallet (Dev-Flagged):** Added unified `#authority` `wallet-core.coax` (dual `wasm32`/C11), `@openagentsinc/wallet` + `oa-spark-bridge` CLI, Desktop custody + `/v1/wallet/*` loopback RPC, and feature-flagged Spark Wallet surfaces across Web, Desktop, iOS, and Android.
+
+### Workspace Cloud, MCP OAuth 2.1 & Effect v4 Hardening (Waves 3 & 4)
+- **Workspace Cloud & MCP (#14557–#14561):** Added self-driving `SubstrateSchedulerDaemon`, live headless Chromium CDP backend + `#authority` safety policy for `WorkspaceBrowserService`, Architecture Atlas tab, canonical TS & Python Workspace SDKs, and OAuth 2.1 + DCR + loopback callback auto-discovery for Linear and catalog MCP servers (`f81e8b3378`).
+- **Effect v4 Architecture Ratchets (#14547, #14579–#14584):** Completed Waves 3 & 4 Effect refactors across Desktop main, Agent, Voice, Sandbox, GameBuilder, and Web server with AST ratchet gates preventing regressions back to `fs.*Sync`, raw `fetch`, or `*Unsafe` seams.
+
+---
+
 ## v1.0.0-rc13 — 2026-12-08
 
 **Highlights since `v1.0.0-rc12` (85+ commits):**
