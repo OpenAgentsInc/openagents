@@ -305,7 +305,6 @@ export interface SwarmSeedManagerOptions {
     readonly trackers: readonly SwarmTrackerSnapshot[];
     readonly downloadBytesPerSec: number;
   }) | undefined;
-  readonly isOnBattery?: (() => boolean) | undefined;
   readonly bindPort?: number | undefined;
   readonly disableTrackers?: boolean | undefined;
   readonly disableLsd?: boolean | undefined;
@@ -341,15 +340,12 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
   private trackers: SwarmTrackerSnapshot[] = [];
   private torrents: SwarmTorrentRowSnapshot[] = [];
   private peers: SwarmPeerSnapshot[] = [];
-  private onBattery = false;
-  private batteryOverride = false;
   private stopping = false;
 
   constructor(opts: SwarmSeedManagerOptions) {
     super();
     this.opts = opts;
     this.extraTransfersProvider = opts.getExtraTransfers;
-    this.onBattery = opts.isOnBattery?.() ?? false;
   }
 
   getBinaryPath(): string | null {
@@ -390,13 +386,8 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
     return null;
   }
 
-  private isEffectivelyBatteryPaused(): boolean {
-    return this.onBattery && !this.batteryOverride;
-  }
-
   getSnapshot(): LocalModelSwarmSeedingSnapshot {
     const enabled = this.opts.getEnabled();
-    const pausedOnBattery = enabled && this.isEffectivelyBatteryPaused();
     const extra = this.extraTransfersProvider?.();
     const seedRows = enabled ? this.torrents : [];
     const extraRows = extra?.rows ?? [];
@@ -417,11 +408,10 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
 
     return {
       enabled,
-      pausedOnBattery,
+      pausedOnBattery: false,
       activeTorrents: totalActiveTorrents,
       connectedPeers: (enabled ? this.connectedPeers : 0) + extraConnectedPeers,
-      uploadBytesPerSec:
-        enabled && !pausedOnBattery && !this.pausedAll ? this.uploadBytesPerSec : 0,
+      uploadBytesPerSec: enabled && !this.pausedAll ? this.uploadBytesPerSec : 0,
       uploadedBytesTotal: this.uploadedBytesTotal,
       maxUploadMbps: this.opts.getMaxUploadMbps(),
       maxDownloadMbps: this.opts.getMaxDownloadMbps?.() ?? 0,
@@ -431,7 +421,7 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
       listenPort: enabled ? this.listenPort : 0,
       lanPeers: (enabled ? this.lanPeers : 0) + extraLanPeers,
       downloadBytesPerSec: extra?.downloadBytesPerSec ?? 0,
-      pausedAll: this.pausedAll || pausedOnBattery,
+      pausedAll: this.pausedAll,
       ...(this.discovery !== undefined ? { discovery: this.discovery } : {}),
       trackers: mergedTrackers,
       torrents: mergedTorrents,
@@ -484,7 +474,7 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
     if (this.opts.disableLsd) {
       args.push("--no-lsd");
     }
-    if (this.isEffectivelyBatteryPaused() || this.pausedAll) {
+    if (this.pausedAll) {
       args.push("--paused");
     }
 
@@ -566,7 +556,7 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
         this.lanPeers = Number(ev["lanPeers"]) || 0;
         this.uploadBytesPerSec = Number(ev["uploadBytesPerSec"]) || 0;
         this.uploadedBytesTotal = Number(ev["uploadedBytesTotal"]) || this.uploadedBytesTotal;
-        if (typeof ev["paused"] === "boolean" && !this.onBattery) {
+        if (typeof ev["paused"] === "boolean") {
           this.pausedAll = ev["paused"];
         }
         const parsedDisc = parseSwarmDiscovery(ev["discovery"]);
@@ -717,7 +707,6 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
 
   pauseAll(): void {
     this.pausedAll = true;
-    this.batteryOverride = false;
     if (this.proc) {
       this.sendLine("PAUSE");
     }
@@ -726,9 +715,6 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
 
   resumeAll(): void {
     this.pausedAll = false;
-    if (this.onBattery) {
-      this.batteryOverride = true;
-    }
     if (this.proc) {
       this.sendLine("RESUME");
     }
@@ -747,9 +733,6 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
       this.userDetachedPaths.delete(matched.filePath);
     }
     if (!this.proc) return false;
-    if (this.onBattery) {
-      this.batteryOverride = true;
-    }
     this.pausedAll = false;
     this.sendLine(`RESUME_TORRENT ${idOrPath}`);
     this.emit("change", this.getSnapshot());
@@ -795,18 +778,6 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
     this.emit("change", this.getSnapshot());
   }
 
-  setBatteryPower(onBattery: boolean): void {
-    if (this.onBattery === onBattery) return;
-    this.onBattery = onBattery;
-    if (onBattery) {
-      this.batteryOverride = false;
-    }
-    if (this.proc) {
-      this.sendLine(this.isEffectivelyBatteryPaused() || this.pausedAll ? "PAUSE" : "RESUME");
-    }
-    this.emit("change", this.getSnapshot());
-  }
-
   refreshConfig(): void {
     if (!this.opts.getEnabled()) {
       void this.stopProcessOnly();
@@ -818,7 +789,7 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
     } else if (this.proc) {
       this.sendLine(`LIMIT ${this.maxUploadBps()}`);
       this.sendLine(`DL_LIMIT ${this.maxDownloadBps()}`);
-      if (this.isEffectivelyBatteryPaused() || this.pausedAll) {
+      if (this.pausedAll) {
         this.sendLine("PAUSE");
       }
     }

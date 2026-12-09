@@ -189,7 +189,7 @@ describe("PirateFace BEP 52 Swarm Distribution + HF Range Fallback Desktop E2E (
   })
 
   it(
-    "seeds verified GGUF zero-copy (O_RDONLY), downloads 100% over BEP 52 peer wire when HF returns 503, auto-seeds with 0 duplicate bytes, pauses on battery in <200ms, and detaches cleanly before unlink",
+    "seeds verified GGUF zero-copy (O_RDONLY), downloads 100% over BEP 52 peer wire when HF returns 503, auto-seeds with 0 duplicate bytes, supports manual pause/resume, and detaches cleanly before unlink",
     async () => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-swarm-e2e-"))
       const ggufBytes = makeValidInklingGgufBuffer(2_621_440) // 2.5 MiB (3 BEP 52 pieces)
@@ -417,16 +417,13 @@ describe("PirateFace BEP 52 Swarm Distribution + HF Range Fallback Desktop E2E (
         }
         expect(seederB.getSnapshot().activeTorrents).toBe(1)
 
-        // Verify battery transition pauses seeding in < 200 ms!
-        const tBattery = performance.now()
-        seederB.setBatteryPower(true)
-        const batteryElapsedMs = performance.now() - tBattery
-        expect(batteryElapsedMs).toBeLessThan(200)
-        expect(controllerB.buildSnapshot().swarmSeeding?.pausedOnBattery).toBe(true)
-        expect(controllerB.buildSnapshot().swarmSeeding?.uploadBytesPerSec).toBe(0)
-
-        seederB.setBatteryPower(false)
+        // Seeding is never auto-paused on battery; manual pauseAll/resumeAll still works
         expect(controllerB.buildSnapshot().swarmSeeding?.pausedOnBattery).toBe(false)
+        seederB.pauseAll()
+        expect(controllerB.buildSnapshot().swarmSeeding?.pausedAll).toBe(true)
+        expect(controllerB.buildSnapshot().swarmSeeding?.uploadBytesPerSec).toBe(0)
+        seederB.resumeAll()
+        expect(controllerB.buildSnapshot().swarmSeeding?.pausedAll).toBe(false)
 
         // Verify swarm config + PirateFace key IPC methods
         const cfgRes = await controllerB.handleInvoke("localModelSetSwarmConfig", {

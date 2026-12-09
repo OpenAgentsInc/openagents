@@ -1,5 +1,5 @@
 // Firm reason: 6 (Electron main DesktopRuntime collaborator assembly for sidecars, Claude delegate, VM, WindowBus, AuthModeCoordinator, and diagnostics #14325).
-import { app, dialog, powerMonitor, safeStorage, shell } from "electron"
+import { app, dialog, safeStorage, shell } from "electron"
 import fs from "node:fs"
 import path from "node:path"
 import {
@@ -122,32 +122,9 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     getHfFirst: () => getCurrentPrefs().localModelHfFirst === true,
     hasPiratefaceKey: hasAnyPiratefaceKey,
     getPiratefaceKey: () => store.getSecret("psionic.pirateface_key", safeStorage),
-    isOnBattery: () => {
-      try {
-        return app.isReady() ? powerMonitor.isOnBatteryPower() : false
-      } catch {
-        return false
-      }
-    },
     logInfo: (msg) => logger.info("psionic", msg),
     logWarn: (msg) => logger.warn("psionic", msg)
   })
-  const wirePowerMonitor = (): void => {
-    try {
-      swarmSeedManager.setBatteryPower(powerMonitor.isOnBatteryPower())
-      powerMonitor.on("on-battery", () => swarmSeedManager.setBatteryPower(true))
-      powerMonitor.on("on-ac", () => swarmSeedManager.setBatteryPower(false))
-    } catch (err) {
-      recordNonFatalError("desktop/runtime-factory", err, "power-monitor-hook")
-    }
-  }
-  if (app.isReady()) {
-    wirePowerMonitor()
-  } else {
-    void app.whenReady().then(wirePowerMonitor).catch((err) => {
-      recordNonFatalError("desktop/runtime-factory", err, "power-monitor-ready")
-    })
-  }
 
   const psionic = new PsionicLocalModelManager({
     ...(initialPrefs.localModelVariantId && !initialPrefs.localModelVariantId.startsWith("qwen4-")
