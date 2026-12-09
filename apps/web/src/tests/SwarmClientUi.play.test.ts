@@ -7,6 +7,7 @@ import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { parseLocalModelSnapshot } from "../client/app/localModelSnapshotParser.ts"
 import type { AppLocalModelSnapshot } from "../client/app/schemas.ts"
+import { formatSwarmRowName, swarmRowSubtitle } from "../client/app/views/swarmClientView.ts"
 import {
   ApplyAppUpdate,
   AppMsg,
@@ -197,7 +198,13 @@ const makeRichSwarmSnapshot = (): AppLocalModelSnapshot => ({
       pylonStatus: "ready",
       pylonRelays: 2,
       pylonBeacons: 3,
-      pylonPeerHits: 4
+      pylonPeerHits: 4,
+      natMapped: true,
+      natProtocol: "nat-pmp",
+      externalPort: 6881,
+      utpEnabled: true,
+      holepunchAttempts: 3,
+      holepunchHits: 2
     },
     trackers: [
       {
@@ -372,6 +379,37 @@ const makeRichSwarmSnapshot = (): AppLocalModelSnapshot => ({
         lanPeers: 0,
         error: "",
         files: []
+      },
+      {
+        id: "safetensors-lora",
+        displayName: "model.safetensors",
+        filePath: "/Users/alice/.openagents/models/gemma-3-4b/model.safetensors",
+        edition: "v2",
+        totalBytes: 912_100_000,
+        verifiedBytes: 912_100_000,
+        pieceLength: 2_097_152,
+        pieceCount: 8,
+        bitfieldHex: "ff",
+        activePieces: [],
+        headerGate: "admitted",
+        state: "seeding",
+        downloadBytesPerSec: 0,
+        uploadBytesPerSec: 0,
+        uploadedBytes: 0,
+        swarmBytes: 912_100_000,
+        hfBytes: 0,
+        lanBytes: 0,
+        piecesRoot: "44".repeat(32),
+        btih: "",
+        btmh: "45".repeat(32),
+        sha256: "46".repeat(32),
+        magnet: `magnet:?xt=urn:btmh:1220${"45".repeat(32)}&dn=model.safetensors`,
+        seeders: 3,
+        leechers: 0,
+        connectedPeers: 0,
+        lanPeers: 0,
+        error: "",
+        files: []
       }
     ],
     peers: [
@@ -455,7 +493,13 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
     assert.strictEqual(sw.discovery?.pylonRelays, 2)
     assert.strictEqual(sw.discovery?.pylonBeacons, 3)
     assert.strictEqual(sw.discovery?.pylonPeerHits, 4)
-    assert.strictEqual(sw.torrents?.length, 4)
+    assert.strictEqual(sw.discovery?.natMapped, true)
+    assert.strictEqual(sw.discovery?.natProtocol, "nat-pmp")
+    assert.strictEqual(sw.discovery?.externalPort, 6881)
+    assert.strictEqual(sw.discovery?.utpEnabled, true)
+    assert.strictEqual(sw.discovery?.holepunchAttempts, 3)
+    assert.strictEqual(sw.discovery?.holepunchHits, 2)
+    assert.strictEqual(sw.torrents?.length, 5)
     assert.strictEqual(sw.torrents?.[1]?.activePieces.length, 2)
     assert.strictEqual(sw.peers?.length, 2)
     assert.strictEqual(sw.peers?.[1]?.client, "qBittorrent")
@@ -464,6 +508,24 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
       "http://tracker.pirateface.co:6970/<redacted>/announce"
     )
     assert.isFalse(JSON.stringify(parsed).includes("leaked_passkey_xyz"))
+  })
+
+  it("disambiguates generic filenames with parent folder and formats per-row status subtitles including errors", () => {
+    const baseRow = makeRichSwarmSnapshot().swarmSeeding!.torrents![4]!
+    assert.strictEqual(formatSwarmRowName(baseRow), "gemma-3-4b/model.safetensors")
+    assert.strictEqual(
+      formatSwarmRowName({ ...baseRow, displayName: "custom/model.safetensors" }),
+      "custom/model.safetensors"
+    )
+    assert.strictEqual(swarmRowSubtitle(baseRow), "Seeding · 3 seeders · 0 leechers")
+    assert.strictEqual(
+      swarmRowSubtitle({ ...baseRow, state: "error", error: "Tracker unreachable" }),
+      "Error: Tracker unreachable"
+    )
+    assert.strictEqual(
+      swarmRowSubtitle({ ...baseRow, state: "paused", totalBytes: 17_600_000_000 }),
+      "Paused · 17.60 GB"
+    )
   })
 
   it.effect(
@@ -686,9 +748,42 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* play.click(Locator.testId("app-sidebar-swarm"))
             yield* TestHost.settle
 
-            // 2. Panel header; transfer settings and discovery live behind Advanced:
+            // 2. Panel header & always-visible status summary strip (NOT buried in Advanced):
             yield* play.expect(Locator.testId("app-swarm-client-pane")).toExist()
             yield* play.expect(Locator.testId("swarm-hud-rate")).toHaveText(/42\.0 MB\/s/)
+            yield* play.expect(Locator.testId("swarm-status-strip")).toExist()
+            yield* play
+              .expect(Locator.testId("swarm-summary-status"))
+              .toHaveText(/Downloading 2 · Seeding 3/)
+            yield* play
+              .expect(Locator.testId("swarm-summary-trackers"))
+              .toHaveText("Trackers 2/2 ok")
+            yield* play
+              .expect(Locator.testId("swarm-summary-peers"))
+              .toHaveText("3 peers · 86 seeders · 7 leechers")
+            yield* play
+              .expect(Locator.testId("swarm-summary-port"))
+              .toHaveText(/Port :6881 · NAT-PMP/)
+            yield* play.expect(Locator.testId("swarm-summary-utp")).toHaveText("uTP")
+            yield* play
+              .expect(Locator.testId("swarm-summary-uploaded"))
+              .toHaveText("Uploaded 512.0 MB")
+
+            // 2a. Parent-folder disambiguation for generic basenames & clear per-row status subtitles:
+            yield* play
+              .expect(Locator.testId("swarm-row-safetensors-lora"))
+              .toHaveText(/gemma-3-4b\/model\.safetensors/)
+            yield* play
+              .expect(Locator.testId("swarm-row-meta-safetensors-lora"))
+              .toHaveText("Seeding · 3 seeders · 0 leechers")
+            yield* play
+              .expect(Locator.testId("swarm-row-meta-btmh-inkling-v2"))
+              .toHaveText("Seeding · 33 seeders · 2 leechers · ↑ 8.4 MB/s")
+            yield* play
+              .expect(Locator.testId("swarm-row-meta-dl:qwen3-8b"))
+              .toHaveText("Downloading 50% · 1 peer · ↓ 42.0 MB/s")
+
+            // Transfer settings and raw discovery still live behind Advanced:
             yield* play.expect(Locator.testId("swarm-pill-port")).toBeAbsent()
             yield* play.click(HtmlLocator.role("button", { name: "Advanced" }))
             yield* TestHost.settle
@@ -743,6 +838,9 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
                   c.params?.["torrentId"] === "btmh-inkling-v2"
               )
             )
+            yield* play
+              .expect(Locator.testId("swarm-row-meta-btmh-inkling-v2"))
+              .toHaveText("Paused · 17.63 GB")
 
             yield* play.click(Locator.testId("swarm-pane-more"))
             yield* TestHost.settle

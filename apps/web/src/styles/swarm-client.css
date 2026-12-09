@@ -114,12 +114,92 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* Always-visible compact Darklit status strip directly beneath the toolbar. */
+.oa-swarm-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 0 40px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--oa-hairline-subtle);
+  border-radius: 8px;
+  background: var(--oa-surface-1);
+  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.oa-swarm-strip-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.oa-swarm-strip-item--primary {
+  color: var(--oa-ink-primary);
+  font-weight: 450;
+}
+
+.oa-swarm-strip-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 4px;
+  color: var(--oa-ink-body);
+  font-size: 11px;
+  line-height: 15px;
+  letter-spacing: 0.01em;
+}
+
+@media (max-width: 720px) {
+  .oa-swarm-status-strip {
+    margin: 0 24px 10px;
+    gap: 6px 12px;
+  }
+}
+
 .oa-swarm-row-nested .oa-row-main {
   padding-left: 32px;
 }
 
 .oa-swarm-row .oa-inline-pair-muted {
   font-variant-numeric: tabular-nums;
+}
+
+.oa-swarm-row--rich {
+  min-height: 52px;
+}
+
+.oa-swarm-row--rich .oa-row-main {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.oa-swarm-row .oa-row-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.oa-swarm-row .oa-row-subtitle {
+  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.oa-swarm-row .oa-row-subtitle--alert {
+  color: var(--oa-tone-alert, var(--oa-ink-primary));
 }
 
 /* Balanced two-column layout inside Swarm Advanced (controls left, network InlinePairs right). */

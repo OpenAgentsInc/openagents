@@ -788,6 +788,12 @@ export interface SwarmDiscoverySnapshot {
   readonly pylonRelays?: number | undefined
   readonly pylonBeacons?: number | undefined
   readonly pylonPeerHits?: number | undefined
+  readonly natMapped?: boolean | undefined
+  readonly natProtocol?: string | undefined
+  readonly externalPort?: number | undefined
+  readonly utpEnabled?: boolean | undefined
+  readonly holepunchAttempts?: number | undefined
+  readonly holepunchHits?: number | undefined
 }
 
 export interface PirateFaceSearchRow {

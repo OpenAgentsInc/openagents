@@ -340,6 +340,8 @@ export interface SwarmTransferItem {
   readonly state: SwarmTransferState
   /** One muted value: progress or size. */
   readonly value: string
+  /** Secondary status line: state, peers/seeders/leechers, rate, or error. */
+  readonly subtitle?: string | undefined
   readonly selected?: boolean | undefined
   /** A shard inside an open group. */
   readonly nested?: boolean | undefined
@@ -362,8 +364,9 @@ export interface SwarmTransferListOptions<Msg> {
 }
 
 /**
- * The transfer list: flat rows with a ring, a name and one muted value, and
- * every other action behind `···` (docs/design/COMPONENT-LIBRARY.md §4.3).
+ * The transfer list: flat rows with a ring, a name and size/progress, clear
+ * secondary status metadata, and every other action behind `···`
+ * (docs/design/COMPONENT-LIBRARY.md §4.3).
  */
 export const SwarmTransferList = <Msg>(h: Html.H<Msg>, options: SwarmTransferListOptions<Msg>) =>
   RowList(h, {
@@ -398,9 +401,18 @@ export const SwarmTransferList = <Msg>(h: Html.H<Msg>, options: SwarmTransferLis
           key: `transfer-${item.id}`,
           ring: swarmTransferRing(item.state),
           pair: { primary: item.name, muted: item.value },
+          subtitle: item.subtitle,
+          subtitleTestId: item.subtitle ? `swarm-row-meta-${item.id}` : undefined,
+          subtitleTone: item.state === "error" ? "alert" : "muted",
           size: "settings",
           selected: item.selected === true,
-          className: item.nested ? "oa-swarm-row oa-swarm-row-nested" : "oa-swarm-row",
+          className: item.nested
+            ? item.subtitle
+              ? "oa-swarm-row oa-swarm-row-nested oa-swarm-row--rich"
+              : "oa-swarm-row oa-swarm-row-nested"
+            : item.subtitle
+              ? "oa-swarm-row oa-swarm-row--rich"
+              : "oa-swarm-row",
           onSelect: options.onSelect(item.id),
           testId: `swarm-row-${item.id}`,
           control: item.actions !== undefined && item.actions.length > 0

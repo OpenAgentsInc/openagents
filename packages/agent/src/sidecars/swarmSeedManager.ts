@@ -559,7 +559,24 @@ export class SwarmSeedManager extends EffectPubSubEmitter {
         if (typeof ev["paused"] === "boolean") {
           this.pausedAll = ev["paused"];
         }
-        const parsedDisc = parseSwarmDiscovery(ev["discovery"]);
+        const rawDisc = ev["discovery"];
+        const discSource =
+          typeof rawDisc === "object" && rawDisc !== null && !Array.isArray(rawDisc)
+            ? {
+                ...(typeof ev["natMapped"] === "boolean" ? { natMapped: ev["natMapped"] } : {}),
+                ...(typeof ev["natProtocol"] === "string" ? { natProtocol: ev["natProtocol"] } : {}),
+                ...(typeof ev["externalPort"] === "number" ? { externalPort: ev["externalPort"] } : {}),
+                ...(typeof ev["utpEnabled"] === "boolean" ? { utpEnabled: ev["utpEnabled"] } : {}),
+                ...(typeof ev["holepunchAttempts"] === "number"
+                  ? { holepunchAttempts: ev["holepunchAttempts"] }
+                  : {}),
+                ...(typeof ev["holepunchHits"] === "number"
+                  ? { holepunchHits: ev["holepunchHits"] }
+                  : {}),
+                ...(rawDisc as Record<string, unknown>),
+              }
+            : rawDisc;
+        const parsedDisc = parseSwarmDiscovery(discSource);
         if (parsedDisc) this.discovery = parsedDisc;
         if (Array.isArray(ev["trackers"])) {
           this.trackers = parseSwarmTrackers(ev["trackers"]);

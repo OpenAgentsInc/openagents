@@ -119,7 +119,13 @@ export const AppSwarmDiscovery = Schema.Struct({
   pylonStatus: Schema.optional(Schema.String),
   pylonRelays: Schema.optional(Schema.Number),
   pylonBeacons: Schema.optional(Schema.Number),
-  pylonPeerHits: Schema.optional(Schema.Number)
+  pylonPeerHits: Schema.optional(Schema.Number),
+  natMapped: Schema.optional(Schema.Boolean),
+  natProtocol: Schema.optional(Schema.String),
+  externalPort: Schema.optional(Schema.Number),
+  utpEnabled: Schema.optional(Schema.Boolean),
+  holepunchAttempts: Schema.optional(Schema.Number),
+  holepunchHits: Schema.optional(Schema.Number)
 })
 export type AppSwarmDiscovery = typeof AppSwarmDiscovery.Type
 
@@ -385,6 +391,21 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 export const parseClientSwarmDiscovery = (raw: unknown): AppSwarmDiscovery | undefined => {
   if (!isRecord(raw)) return undefined
+  const rawNatProto =
+    typeof raw["natProtocol"] === "string" ? raw["natProtocol"].trim().toLowerCase() : undefined
+  const natProtocol = rawNatProto && rawNatProto.length > 0 ? rawNatProto : undefined
+  const externalPort =
+    typeof raw["externalPort"] === "number" && Number.isFinite(raw["externalPort"])
+      ? Math.max(0, Math.trunc(raw["externalPort"]))
+      : undefined
+  const holepunchAttempts =
+    typeof raw["holepunchAttempts"] === "number" && Number.isFinite(raw["holepunchAttempts"])
+      ? Math.max(0, Math.trunc(raw["holepunchAttempts"]))
+      : undefined
+  const holepunchHits =
+    typeof raw["holepunchHits"] === "number" && Number.isFinite(raw["holepunchHits"])
+      ? Math.max(0, Math.trunc(raw["holepunchHits"]))
+      : undefined
   return {
     lsdEnabled: raw["lsdEnabled"] === true,
     lsdPort: Math.max(0, Number(raw["lsdPort"] ?? 0) || 0),
@@ -398,7 +419,13 @@ export const parseClientSwarmDiscovery = (raw: unknown): AppSwarmDiscovery | und
     pylonStatus: typeof raw["pylonStatus"] === "string" ? raw["pylonStatus"] : "disabled",
     pylonRelays: Math.max(0, Number(raw["pylonRelays"] ?? 0) || 0),
     pylonBeacons: Math.max(0, Number(raw["pylonBeacons"] ?? 0) || 0),
-    pylonPeerHits: Math.max(0, Number(raw["pylonPeerHits"] ?? 0) || 0)
+    pylonPeerHits: Math.max(0, Number(raw["pylonPeerHits"] ?? 0) || 0),
+    ...(typeof raw["natMapped"] === "boolean" ? { natMapped: raw["natMapped"] } : {}),
+    ...(natProtocol !== undefined ? { natProtocol } : {}),
+    ...(externalPort !== undefined ? { externalPort } : {}),
+    ...(typeof raw["utpEnabled"] === "boolean" ? { utpEnabled: raw["utpEnabled"] } : {}),
+    ...(holepunchAttempts !== undefined ? { holepunchAttempts } : {}),
+    ...(holepunchHits !== undefined ? { holepunchHits } : {})
   }
 }
 

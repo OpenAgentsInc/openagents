@@ -24,6 +24,12 @@ export interface RowOptions<Msg, R = never> {
   readonly title?: string | undefined
   /** A two-tone pair in place of the label. */
   readonly pair?: InlinePairOptions | undefined
+  /** Optional compact secondary status line beneath the label or pair. */
+  readonly subtitle?: string | undefined
+  /** Optional `data-testid` for the secondary status line. */
+  readonly subtitleTestId?: string | undefined
+  /** Tone for the secondary status line. */
+  readonly subtitleTone?: "muted" | "alert" | undefined
   /** A ring for an agent, thread or state. */
   readonly ring?: RingGlyphOptions | undefined
   /** A 16px icon. Ignored when `ring` is set. */
@@ -88,9 +94,22 @@ export const Row = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>)
       .class("oa-row-label")
       .attrs({ title: options.title })
       .children(options.title ?? options.label ?? "")
+  const body = options.subtitle !== undefined && options.subtitle.length > 0
+    ? h.span.class("oa-row-stack").children(
+        text,
+        h.span
+          .class(
+            options.subtitleTone === "alert"
+              ? "oa-row-subtitle oa-row-subtitle--alert"
+              : "oa-row-subtitle"
+          )
+          .attrs({ "data-testid": options.subtitleTestId })
+          .children(options.subtitle)
+      )
+    : text
   const content = [
     leading,
-    text,
+    body,
     options.expanded !== undefined
       ? Icon(h, { name: "chevron-right", size: 14, className: "oa-row-chevron" })
       : null

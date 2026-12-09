@@ -108,6 +108,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 export function parseSwarmDiscovery(raw: unknown): SwarmDiscoverySnapshot | undefined {
   if (!isRecord(raw)) return undefined;
+  const rawNatProto =
+    typeof raw["natProtocol"] === "string" ? raw["natProtocol"].trim().toLowerCase() : undefined;
+  const natProtocol = rawNatProto && rawNatProto.length > 0 ? rawNatProto : undefined;
+  const externalPort =
+    typeof raw["externalPort"] === "number" && Number.isFinite(raw["externalPort"])
+      ? Math.max(0, Math.trunc(raw["externalPort"]))
+      : undefined;
+  const holepunchAttempts =
+    typeof raw["holepunchAttempts"] === "number" && Number.isFinite(raw["holepunchAttempts"])
+      ? Math.max(0, Math.trunc(raw["holepunchAttempts"]))
+      : undefined;
+  const holepunchHits =
+    typeof raw["holepunchHits"] === "number" && Number.isFinite(raw["holepunchHits"])
+      ? Math.max(0, Math.trunc(raw["holepunchHits"]))
+      : undefined;
   return {
     lsdEnabled: raw["lsdEnabled"] === true,
     lsdPort: Math.max(0, Number(raw["lsdPort"] ?? 0) || 0),
@@ -122,6 +137,12 @@ export function parseSwarmDiscovery(raw: unknown): SwarmDiscoverySnapshot | unde
     pylonRelays: Math.max(0, Number(raw["pylonRelays"] ?? 0) || 0),
     pylonBeacons: Math.max(0, Number(raw["pylonBeacons"] ?? 0) || 0),
     pylonPeerHits: Math.max(0, Number(raw["pylonPeerHits"] ?? 0) || 0),
+    ...(typeof raw["natMapped"] === "boolean" ? { natMapped: raw["natMapped"] } : {}),
+    ...(natProtocol !== undefined ? { natProtocol } : {}),
+    ...(externalPort !== undefined ? { externalPort } : {}),
+    ...(typeof raw["utpEnabled"] === "boolean" ? { utpEnabled: raw["utpEnabled"] } : {}),
+    ...(holepunchAttempts !== undefined ? { holepunchAttempts } : {}),
+    ...(holepunchHits !== undefined ? { holepunchHits } : {}),
   };
 }
 

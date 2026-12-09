@@ -117,7 +117,7 @@ const sortTorrentRows = (
     let cmp = 0
     switch (col) {
       case "name":
-        cmp = a.displayName.localeCompare(b.displayName)
+        cmp = formatSwarmRowName(a).localeCompare(formatSwarmRowName(b))
         break
       case "size":
         cmp = a.totalBytes - b.totalBytes
@@ -145,11 +145,81 @@ const sortTorrentRows = (
   })
 }
 
+const GENERIC_SWARM_BASENAMES = new Set([
+  "model.safetensors",
+  "adapter_model.safetensors",
+  "tokenizer.json",
+  "mtp.safetensors",
+  "fp8_scales.safetensors"
+])
+
+/** Disambiguates generic filenames (e.g. `model.safetensors`) with their parent folder from `filePath`. */
+export const formatSwarmRowName = (row: AppSwarmTorrentRow): string => {
+  const rawName = row.displayName.trim()
+  if (rawName.includes("/") || rawName.includes("\\")) {
+    return rawName
+  }
+  if (!GENERIC_SWARM_BASENAMES.has(rawName.toLowerCase())) {
+    return rawName
+  }
+  const parts = row.filePath.replace(/\\/g, "/").split("/").filter((seg) => seg.length > 0)
+  if (parts.length >= 2) {
+    const parent = parts[parts.length - 2]!
+    const base = rawName || parts[parts.length - 1]!
+    if (parent && parent !== "." && parent !== "..") {
+      return `${parent}/${base}`
+    }
+  }
+  return rawName
+}
+
 /** One muted value for a row: progress while it moves, otherwise its size. */
 export const swarmRowValue = (row: AppSwarmTorrentRow): string => {
   if (row.state === "error") return "Failed"
   const pct = Math.round(computeSwarmProgressRatio(row) * 100)
   return pct >= 100 ? formatLocalBytes(row.totalBytes) : `${pct}%`
+}
+
+/** Clear secondary status line on every transfer row (state, peers/seeders/leechers, rate or error). */
+export const swarmRowSubtitle = (row: AppSwarmTorrentRow): string => {
+  const err = row.error.trim()
+  if (err.length > 0) {
+    return `Error: ${err}`
+  }
+  if (row.state === "error") {
+    return "Error: Transfer failed"
+  }
+  if (row.state === "paused") {
+    return `Paused · ${formatLocalBytes(row.totalBytes)}`
+  }
+  if (row.state === "verifying") {
+    const pct = Math.round(computeSwarmProgressRatio(row) * 100)
+    return `Verifying ${pct}% · ${formatLocalBytes(row.totalBytes)}`
+  }
+  if (row.state === "downloading") {
+    const pct = Math.round(computeSwarmProgressRatio(row) * 100)
+    const parts = [
+      `Downloading ${pct}%`,
+      `${row.connectedPeers} ${row.connectedPeers === 1 ? "peer" : "peers"}`
+    ]
+    if (row.downloadBytesPerSec > 0) {
+      parts.push(`↓ ${formatLocalSpeed(row.downloadBytesPerSec)}`)
+    } else if (row.seeders > 0) {
+      parts.push(`${row.seeders} ${row.seeders === 1 ? "seeder" : "seeders"}`)
+    }
+    return parts.join(" · ")
+  }
+  const parts = [
+    "Seeding",
+    `${row.seeders} ${row.seeders === 1 ? "seeder" : "seeders"}`,
+    `${row.leechers} ${row.leechers === 1 ? "leecher" : "leechers"}`
+  ]
+  if (row.uploadBytesPerSec > 0) {
+    parts.push(`↑ ${formatLocalSpeed(row.uploadBytesPerSec)}`)
+  } else if (row.uploadedBytes > 0) {
+    parts.push(`${formatLocalBytes(row.uploadedBytes)} uploaded`)
+  }
+  return parts.join(" · ")
 }
 
 const pickPaneMenu = (value: string) => {
@@ -278,6 +348,7 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
       : tabFiltered.filter(
           (r) =>
             r.displayName.toLowerCase().includes(query) ||
+            formatSwarmRowName(r).toLowerCase().includes(query) ||
             r.piecesRoot.toLowerCase().includes(query) ||
             r.btmh.toLowerCase().includes(query) ||
             r.btih.toLowerCase().includes(query)
@@ -292,9 +363,10 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
   const transferItem = (row: AppSwarmTorrentRow, nested: boolean): SwarmTransferItem => ({
     id: row.id,
     kind: "transfer",
-    name: row.displayName,
+    name: formatSwarmRowName(row),
     state: row.state,
     value: swarmRowValue(row),
+    subtitle: swarmRowSubtitle(row),
     selected: selectedTorrent?.id === row.id,
     nested,
     actions: swarmRowActions(row)
@@ -320,6 +392,65 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
 
   const notice = model.swarm.error ?? model.swarm.notice
   const hasTransfers = allTorrents.length > 0
+  const downloadingCount = allTorrents.filter(
+    (r) => r.state === "downloading" || r.state === "verifying"
+  ).length
+  const seedingCount = allTorrents.filter((r) => r.state === "seeding").length
+  const pausedCount = allTorrents.filter((r) => r.state === "paused").length
+  const errorCount = allTorrents.filter((r) => r.state === "error").length
+  const overallStatus: { readonly label: string; readonly ring: RingGlyphOptions } =
+    swarm?.pausedAll === true || (pausedCount > 0 && downloadingCount === 0 && seedingCount === 0)
+      ? { label: "Paused", ring: { state: "semantic", tone: "warn", label: "Paused" } }
+      : downloadingCount > 0 && seedingCount > 0
+        ? {
+            label: `Downloading ${downloadingCount} · Seeding ${seedingCount}`,
+            ring: { state: "working", label: "Downloading" }
+          }
+        : downloadingCount > 0
+          ? {
+              label: `Downloading ${downloadingCount}`,
+              ring: { state: "working", label: "Downloading" }
+            }
+          : seedingCount > 0
+            ? {
+                label: `Seeding ${seedingCount}`,
+                ring: { state: "semantic", tone: "ok", label: "Seeding" }
+              }
+            : errorCount > 0
+              ? {
+                  label: `Error ${errorCount}`,
+                  ring: { state: "semantic", tone: "alert", label: "Error" }
+                }
+              : { label: "Idle", ring: { state: "idle", label: "Idle" } }
+  const totalConnectedPeers = swarm?.connectedPeers ?? (swarm?.peers?.length ?? 0)
+  const totalSeeders =
+    allTorrents.reduce((acc, r) => acc + r.seeders, 0) ||
+    trackers.reduce((acc, t) => Math.max(acc, t.seeders), 0)
+  const totalLeechers =
+    allTorrents.reduce((acc, r) => acc + r.leechers, 0) ||
+    trackers.reduce((acc, t) => Math.max(acc, t.leechers), 0)
+  const effectivePort =
+    discovery?.externalPort && discovery.externalPort > 0 ? discovery.externalPort : listenPort
+  const natLabel =
+    discovery?.natMapped === true
+      ? discovery.natProtocol === "upnp"
+        ? "UPnP"
+        : discovery.natProtocol === "nat-pmp"
+          ? "NAT-PMP"
+          : "NAT mapped"
+      : effectivePort > 0
+        ? "Behind NAT"
+        : ""
+  const portSummaryText =
+    effectivePort > 0
+      ? natLabel
+        ? `Port :${effectivePort} · ${natLabel}`
+        : `Port :${effectivePort}`
+      : "Port idle"
+  const utpTitle =
+    discovery?.holepunchAttempts && discovery.holepunchAttempts > 0
+      ? `uTP enabled · Holepunch ${discovery.holepunchHits ?? 0}/${discovery.holepunchAttempts}`
+      : "uTP transport enabled"
   const addButton = (size: "xs" | "sm") =>
     Button(h, {
       size,
@@ -418,6 +549,46 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
             })
           )
         ),
+      hasTransfers && !model.swarm.rewardsOpen
+        ? h.div
+            .class("oa-swarm-status-strip")
+            .attrs({ "data-testid": "swarm-status-strip", role: "status" })
+            .children(
+              h.span
+                .class("oa-swarm-strip-item oa-swarm-strip-item--primary")
+                .attrs({ "data-testid": "swarm-summary-status" })
+                .children(
+                  RingGlyph(h, { decorative: true, ...overallStatus.ring }),
+                  h.span(overallStatus.label)
+                ),
+              h.span
+                .class("oa-swarm-strip-item")
+                .attrs({ "data-testid": "swarm-summary-trackers" })
+                .children(`Trackers ${okTrackers}/${trackers.length} ok`),
+              h.span
+                .class("oa-swarm-strip-item")
+                .attrs({ "data-testid": "swarm-summary-peers" })
+                .children(
+                  `${totalConnectedPeers} ${totalConnectedPeers === 1 ? "peer" : "peers"} · ${totalSeeders} ${totalSeeders === 1 ? "seeder" : "seeders"} · ${totalLeechers} ${totalLeechers === 1 ? "leecher" : "leechers"}`
+                ),
+              h.span
+                .class("oa-swarm-strip-item")
+                .attrs({ "data-testid": "swarm-summary-port" })
+                .children(
+                  h.span(portSummaryText),
+                  discovery?.utpEnabled === true
+                    ? h.span
+                        .class("oa-swarm-strip-badge")
+                        .attrs({ "data-testid": "swarm-summary-utp", title: utpTitle })
+                        .children("uTP")
+                    : null
+                ),
+              h.span
+                .class("oa-swarm-strip-item")
+                .attrs({ "data-testid": "swarm-summary-uploaded" })
+                .children(`Uploaded ${formatLocalBytes(swarm?.uploadedBytesTotal ?? 0)}`)
+            )
+        : null,
       h.div.class("oa-swarm-body").children(
         h.div
           .class("oa-swarm-main")
