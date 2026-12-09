@@ -14,7 +14,7 @@
  *
  * Strictly browser + Node safe (zero `node:*` imports).
  */
-import { Effect, Schema } from "effect"
+import { Data, Effect, Schema } from "effect"
 import { DECISION_CALIBRATION_SCHEMA_ID, DecisionAnswer } from "./decision-settings.ts"
 
 export const CALIBRATION_MIN_SAMPLES_FLOOR = 20
@@ -63,14 +63,21 @@ export type CalibrationRefusalReason =
   | "invalid_bins"
   | "invalid_probability"
 
-export class CalibrationPinningError extends Error {
-  readonly _tag = "CalibrationPinningError"
+export class CalibrationPinningError extends Data.TaggedError("CalibrationPinningError")<{
   readonly reason: CalibrationRefusalReason
-
-  constructor(reason: CalibrationRefusalReason, message: string) {
-    super(message)
-    this.name = "CalibrationPinningError"
-    this.reason = reason
+  readonly message: string
+}> {
+  constructor(
+    reasonOrProps:
+      | CalibrationRefusalReason
+      | { readonly reason: CalibrationRefusalReason; readonly message: string },
+    message?: string
+  ) {
+    if (typeof reasonOrProps === "string") {
+      super({ reason: reasonOrProps, message: message ?? reasonOrProps })
+    } else {
+      super(reasonOrProps)
+    }
   }
 }
 

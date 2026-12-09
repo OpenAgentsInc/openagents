@@ -177,13 +177,15 @@ describe("stepAlgebraDispatcher.ts (D7 Pre-Turn-1 LoRA/Class-E Dispatcher & Flex
       canonicalizeNipOptSigningDigest(catalog.loras[0]!.nipOptReceipt!)
     ])
 
-    const plan = await dispatchPreTurn1(
-      WORKLOAD_FP,
-      catalog,
-      makeChoiceBackend("attn-coding-fast", 0.94),
-      {
-        verifyNipOptSignatures: (digestHex) => validDigests.has(digestHex)
-      }
+    const plan = await Effect.runPromise(
+      dispatchPreTurn1(
+        WORKLOAD_FP,
+        catalog,
+        makeChoiceBackend("attn-coding-fast", 0.94),
+        {
+          verifyNipOptSignatures: (digestHex) => validDigests.has(digestHex)
+        }
+      )
     )
 
     expect(plan.activeLoraId).toBe("lora-qwen4-attn-coding-v1")
@@ -203,35 +205,43 @@ describe("stepAlgebraDispatcher.ts (D7 Pre-Turn-1 LoRA/Class-E Dispatcher & Flex
 
     // 1. MoE LoRA refused (`LORA_HAS_MOE_LORA`)
     await expect(
-      dispatchPreTurn1(WORKLOAD_FP, catalog, makeChoiceBackend("bad-moe-lora", 0.91), {
-        verifyNipOptSignatures: acceptAllSigs
-      })
+      Effect.runPromise(
+        dispatchPreTurn1(WORKLOAD_FP, catalog, makeChoiceBackend("bad-moe-lora", 0.91), {
+          verifyNipOptSignatures: acceptAllSigs
+        })
+      )
     ).rejects.toMatchObject({ code: "LORA_HAS_MOE_LORA" } satisfies Partial<StepAlgebraDispatchError>)
 
     // 2. Non-zero prefix invalidations refused (`NONZERO_PREFIX_INVALIDATIONS`)
     await expect(
-      dispatchPreTurn1(WORKLOAD_FP, catalog, makeChoiceBackend("attn-coding-fast", 0.91), {
-        verifyNipOptSignatures: acceptAllSigs,
-        observedPrefixInvalidations: 1
-      })
+      Effect.runPromise(
+        dispatchPreTurn1(WORKLOAD_FP, catalog, makeChoiceBackend("attn-coding-fast", 0.91), {
+          verifyNipOptSignatures: acceptAllSigs,
+          observedPrefixInvalidations: 1
+        })
+      )
     ).rejects.toMatchObject({
       code: "NONZERO_PREFIX_INVALIDATIONS"
     } satisfies Partial<StepAlgebraDispatchError>)
 
     // 3. Invalid NIP-OPT signature refused (`INVALID_NIP_OPT_RECEIPT`)
     await expect(
-      dispatchPreTurn1(WORKLOAD_FP, catalog, makeChoiceBackend("attn-coding-fast", 0.91), {
-        verifyNipOptSignatures: () => false
-      })
+      Effect.runPromise(
+        dispatchPreTurn1(WORKLOAD_FP, catalog, makeChoiceBackend("attn-coding-fast", 0.91), {
+          verifyNipOptSignatures: () => false
+        })
+      )
     ).rejects.toMatchObject({
       code: "INVALID_NIP_OPT_RECEIPT"
     } satisfies Partial<StepAlgebraDispatchError>)
 
     // 4. Out-of-bounds thinking cap refused (`THINKING_CAP_OUT_OF_BOUNDS`)
     await expect(
-      dispatchPreTurn1(WORKLOAD_FP, catalog, makeChoiceBackend("bad-thinking-cap", 0.91), {
-        verifyNipOptSignatures: acceptAllSigs
-      })
+      Effect.runPromise(
+        dispatchPreTurn1(WORKLOAD_FP, catalog, makeChoiceBackend("bad-thinking-cap", 0.91), {
+          verifyNipOptSignatures: acceptAllSigs
+        })
+      )
     ).rejects.toMatchObject({
       code: "THINKING_CAP_OUT_OF_BOUNDS"
     } satisfies Partial<StepAlgebraDispatchError>)
@@ -245,7 +255,9 @@ describe("stepAlgebraDispatcher.ts (D7 Pre-Turn-1 LoRA/Class-E Dispatcher & Flex
       ...base,
       nodes: base.nodes.map((n) => (n.id === "j_triage" ? { ...n, runsTools: true } : n))
     }
-    await expect(executeStepAlgebraGraph(badJudgment, {}, {})).rejects.toMatchObject({
+    await expect(
+      Effect.runPromise(executeStepAlgebraGraph(badJudgment, {}, {}))
+    ).rejects.toMatchObject({
       code: "INVALID_GRAPH"
     } satisfies Partial<StepAlgebraExecutionError>)
 
@@ -263,27 +275,31 @@ describe("stepAlgebraDispatcher.ts (D7 Pre-Turn-1 LoRA/Class-E Dispatcher & Flex
         }
       ]
     }
-    await expect(executeStepAlgebraGraph(unguardedSession, {}, {})).rejects.toMatchObject({
+    await expect(
+      Effect.runPromise(executeStepAlgebraGraph(unguardedSession, {}, {}))
+    ).rejects.toMatchObject({
       code: "INVALID_GRAPH"
     } satisfies Partial<StepAlgebraExecutionError>)
 
     // 3. Runtime Judgment policy trap (if a buggy backend claims ranTools: true) fails closed
     await expect(
-      executeStepAlgebraGraph(base, {}, {
-        runJudgment: async () => ({
-          evaluation: {
-            backend: "local:elephant-1",
-            modelIdentity: "local:elephant-1@b3f8a934",
-            questionSetDigest: "a".repeat(64),
-            answer: { kind: "bool", probability: 0.1 },
-            rawProbs: { true: 0.1, false: 0.9 },
-            decision: "false",
-            appliedSettings: { threshold: 0.78 },
-            latencyMs: 12
-          },
-          ranTools: true
+      Effect.runPromise(
+        executeStepAlgebraGraph(base, {}, {
+          runJudgment: async () => ({
+            evaluation: {
+              backend: "local:elephant-1",
+              modelIdentity: "local:elephant-1@b3f8a934",
+              questionSetDigest: "a".repeat(64),
+              answer: { kind: "bool", probability: 0.1 },
+              rawProbs: { true: 0.1, false: 0.9 },
+              decision: "false",
+              appliedSettings: { threshold: 0.78 },
+              latencyMs: 12
+            },
+            ranTools: true
+          })
         })
-      })
+      )
     ).rejects.toMatchObject({
       code: "JUDGMENT_POLICY_VIOLATION"
     } satisfies Partial<StepAlgebraExecutionError>)
@@ -294,11 +310,13 @@ describe("stepAlgebraDispatcher.ts (D7 Pre-Turn-1 LoRA/Class-E Dispatcher & Flex
     const validDigests = new Set([
       canonicalizeNipOptSigningDigest(catalog.loras[0]!.nipOptReceipt!)
     ])
-    const dispatchPlan = await dispatchPreTurn1(
-      WORKLOAD_FP,
-      catalog,
-      makeChoiceBackend("attn-coding-fast", 0.95),
-      { verifyNipOptSignatures: (digestHex) => validDigests.has(digestHex) }
+    const dispatchPlan = await Effect.runPromise(
+      dispatchPreTurn1(
+        WORKLOAD_FP,
+        catalog,
+        makeChoiceBackend("attn-coding-fast", 0.95),
+        { verifyNipOptSignatures: (digestHex) => validDigests.has(digestHex) }
+      )
     )
 
     const graph = buildCompiledFlexCascadeGraph({
@@ -351,33 +369,35 @@ describe("stepAlgebraDispatcher.ts (D7 Pre-Turn-1 LoRA/Class-E Dispatcher & Flex
         }
       }
 
-      const result = await executeStepAlgebraGraph(graph, item, {
-        dispatchPlan,
-        classERegistry,
-        runJudgment: async () => {
-          const evalRes = await Effect.runPromise(
-            adapter.evaluate(sig, { caseId: item.id }, "local:elephant-1", { threshold: 0.78 })
-          )
-          return {
-            evaluation: { ...evalRes, latencyMs: 18 },
-            costUsd: 0.00005
-          }
-        },
-        buildClassEInputs: (_node, ctx) => ctx.input.diffArgs,
-        runController: async () => ({
-          verdict: "allow",
-          reason: "controller_admitted_under_step_algebra_policy",
-          latencyMs: 0.5
-        }),
-        runSession: async () => ({
-          output: { resolvedBy: "session", caseId: item.id },
-          latencyMs: item.baselineLatencyMs,
-          costUsd: item.baselineCostUsd,
-          promptTokens: 1800,
-          completionTokens: 240,
-          prefixInvalidations: 0
+      const result = await Effect.runPromise(
+        executeStepAlgebraGraph(graph, item, {
+          dispatchPlan,
+          classERegistry,
+          runJudgment: async () => {
+            const evalRes = await Effect.runPromise(
+              adapter.evaluate(sig, { caseId: item.id }, "local:elephant-1", { threshold: 0.78 })
+            )
+            return {
+              evaluation: { ...evalRes, latencyMs: 18 },
+              costUsd: 0.00005
+            }
+          },
+          buildClassEInputs: (_node, ctx) => ctx.input.diffArgs,
+          runController: async () => ({
+            verdict: "allow",
+            reason: "controller_admitted_under_step_algebra_policy",
+            latencyMs: 0.5
+          }),
+          runSession: async () => ({
+            output: { resolvedBy: "session", caseId: item.id },
+            latencyMs: item.baselineLatencyMs,
+            costUsd: item.baselineCostUsd,
+            promptTokens: 1800,
+            completionTokens: 240,
+            prefixInvalidations: 0
+          })
         })
-      })
+      )
 
       expect(result.ok).toBe(true)
       expect(result.telemetry.prefixInvalidations).toBe(0)

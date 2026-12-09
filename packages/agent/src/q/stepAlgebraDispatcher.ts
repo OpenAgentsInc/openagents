@@ -23,7 +23,7 @@
  *      exact cores, runtime defense-in-depth policy walls, `prefixInvalidations === 0`,
  *      and latency/cost telemetry vs. an always-`Session` baseline.
  */
-import { Effect, Schema } from "effect"
+import { Data, Effect, Schema } from "effect"
 import {
   isValidNonZeroSha256Hex,
   SURGERY_DEFAULT_TARGET_ALLOWLIST
@@ -80,20 +80,31 @@ export type StepAlgebraDispatchErrorCode =
   | "THINKING_CAP_OUT_OF_BOUNDS"
   | "DISPATCH_PLAN_POLICY_REJECTED"
 
-export class StepAlgebraDispatchError extends Error {
-  readonly _tag = "StepAlgebraDispatchError"
+export class StepAlgebraDispatchError extends Data.TaggedError("StepAlgebraDispatchError")<{
   readonly code: StepAlgebraDispatchErrorCode
+  readonly message: string
   readonly details: ReadonlyArray<string>
-
+}> {
   constructor(
-    code: StepAlgebraDispatchErrorCode,
-    message: string,
+    codeOrProps:
+      | StepAlgebraDispatchErrorCode
+      | {
+          readonly code: StepAlgebraDispatchErrorCode
+          readonly message: string
+          readonly details?: ReadonlyArray<string>
+        },
+    message?: string,
     details: ReadonlyArray<string> = []
   ) {
-    super(message)
-    this.name = "StepAlgebraDispatchError"
-    this.code = code
-    this.details = details
+    if (typeof codeOrProps === "string") {
+      super({ code: codeOrProps, message: message ?? codeOrProps, details })
+    } else {
+      super({
+        code: codeOrProps.code,
+        message: codeOrProps.message,
+        details: codeOrProps.details ?? []
+      })
+    }
   }
 }
 
@@ -107,20 +118,31 @@ export type StepAlgebraExecutionErrorCode =
   | "STEP_LIMIT_EXCEEDED"
   | "HANDLER_FAILURE"
 
-export class StepAlgebraExecutionError extends Error {
-  readonly _tag = "StepAlgebraExecutionError"
+export class StepAlgebraExecutionError extends Data.TaggedError("StepAlgebraExecutionError")<{
   readonly code: StepAlgebraExecutionErrorCode
+  readonly message: string
   readonly issues: ReadonlyArray<StepAlgebraValidationIssue>
-
+}> {
   constructor(
-    code: StepAlgebraExecutionErrorCode,
-    message: string,
+    codeOrProps:
+      | StepAlgebraExecutionErrorCode
+      | {
+          readonly code: StepAlgebraExecutionErrorCode
+          readonly message: string
+          readonly issues?: ReadonlyArray<StepAlgebraValidationIssue>
+        },
+    message?: string,
     issues: ReadonlyArray<StepAlgebraValidationIssue> = []
   ) {
-    super(message)
-    this.name = "StepAlgebraExecutionError"
-    this.code = code
-    this.issues = issues
+    if (typeof codeOrProps === "string") {
+      super({ code: codeOrProps, message: message ?? codeOrProps, issues })
+    } else {
+      super({
+        code: codeOrProps.code,
+        message: codeOrProps.message,
+        issues: codeOrProps.issues ?? []
+      })
+    }
   }
 }
 
@@ -448,15 +470,9 @@ export const dispatchPreTurn1Effect = (
   })
 
 /**
- * Promise wrapper around `dispatchPreTurn1Effect` for ergonomic callers.
+ * Effect-native alias for `dispatchPreTurn1Effect` (compose inside Effect / ManagedRuntime boundaries).
  */
-export const dispatchPreTurn1 = (
-  workloadFingerprint: PreTurn1WorkloadFingerprint,
-  catalog: PreTurn1DispatchCatalog,
-  judgmentBackend: JudgmentBackendProvider,
-  options?: DispatchPreTurn1Options
-): Promise<PreTurn1DispatchPlanV1> =>
-  Effect.runPromise(dispatchPreTurn1Effect(workloadFingerprint, catalog, judgmentBackend, options))
+export const dispatchPreTurn1 = dispatchPreTurn1Effect
 
 // ---------------------------------------------------------------------------
 // Compiled Four-Kind Step-Algebra Graph Executor (`executeStepAlgebraGraph`)
@@ -974,14 +990,9 @@ export const executeStepAlgebraGraphEffect = <TInput>(
   })
 
 /**
- * Promise wrapper around `executeStepAlgebraGraphEffect`.
+ * Effect-native alias for `executeStepAlgebraGraphEffect` (compose inside Effect / ManagedRuntime boundaries).
  */
-export const executeStepAlgebraGraph = <TInput>(
-  graph: StepAlgebraGraphV1,
-  input: TInput,
-  handlers: StepAlgebraExecutionHandlers<TInput>
-): Promise<StepAlgebraExecutionResult> =>
-  Effect.runPromise(executeStepAlgebraGraphEffect(graph, input, handlers))
+export const executeStepAlgebraGraph = executeStepAlgebraGraphEffect
 
 // ---------------------------------------------------------------------------
 // Canonical `dspy.Flex` Cascade Builder & Baseline Comparator

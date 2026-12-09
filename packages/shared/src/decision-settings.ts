@@ -15,7 +15,7 @@
  *
  * Strictly browser + Node safe (zero `node:*` imports; uses isomorphic `./sha256.ts`).
  */
-import { Effect, Schema } from "effect"
+import { Data, Effect, Schema } from "effect"
 import { sha256Hex, utf8Compare } from "./sha256.ts"
 
 export const DECISION_SETTINGS_SCHEMA_ID = "openagents.decision.settings.v1" as const
@@ -599,25 +599,34 @@ export interface DecisionSignature<
   readonly validateInput?: (input: TInput) => boolean
 }
 
-export class JudgmentAdapterError extends Error {
-  readonly _tag = "JudgmentAdapterError"
-  readonly code:
-    | "UNKNOWN_BACKEND"
-    | "INVALID_INPUT"
-    | "INVALID_SETTINGS"
-    | "ANSWER_KIND_MISMATCH"
-    | "BACKEND_FAILURE"
-  override readonly cause?: unknown
+export type JudgmentAdapterErrorCode =
+  | "UNKNOWN_BACKEND"
+  | "INVALID_INPUT"
+  | "INVALID_SETTINGS"
+  | "ANSWER_KIND_MISMATCH"
+  | "BACKEND_FAILURE"
 
+export class JudgmentAdapterError extends Data.TaggedError("JudgmentAdapterError")<{
+  readonly code: JudgmentAdapterErrorCode
+  readonly message: string
+  readonly cause?: unknown
+}> {
   constructor(
-    code: JudgmentAdapterError["code"],
-    message: string,
+    codeOrProps:
+      | JudgmentAdapterErrorCode
+      | {
+          readonly code: JudgmentAdapterErrorCode
+          readonly message: string
+          readonly cause?: unknown
+        },
+    message?: string,
     cause?: unknown
   ) {
-    super(message)
-    this.name = "JudgmentAdapterError"
-    this.code = code
-    this.cause = cause
+    if (typeof codeOrProps === "string") {
+      super({ code: codeOrProps, message: message ?? codeOrProps, cause })
+    } else {
+      super(codeOrProps)
+    }
   }
 }
 

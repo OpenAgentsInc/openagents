@@ -759,22 +759,23 @@ export const createOlmicroCalibratedStepZeroScorer = (): QProbeChunkScorer => {
 let cachedOlmicroVocabTokens: ReadonlySet<string> | null = null
 let cachedOlmicroVocabDir = ""
 
-const loadOlmicroSubwordVocabCache = (checkpointDir: string): ReadonlySet<string> | null => {
+const loadOlmicroSubwordVocabCache = async (
+  checkpointDir: string
+): Promise<ReadonlySet<string> | null> => {
   if (cachedOlmicroVocabTokens !== null && cachedOlmicroVocabDir === checkpointDir) {
     return cachedOlmicroVocabTokens
   }
   const tokPath = path.join(checkpointDir, "tokenizer.json")
-  let fd: number | null = null
+  let fh: fs.promises.FileHandle | null = null
   try {
-    if (!fs.existsSync(tokPath)) return null
     // Read bounded 192 KiB prefix/vocab window (< 2 ms cold vs 51 ms full 7.1 MB JSON.parse)
-    fd = fs.openSync(tokPath, "r")
-    const st = fs.fstatSync(fd)
+    fh = await fs.promises.open(tokPath, "r")
+    const st = await fh.stat()
     const readLen = Math.min(st.size, 196_608)
     const buf = Buffer.allocUnsafe(readLen)
     // Vocab section in HF tokenizers starts after special tokens; read from middle if large
     const readOffset = st.size > 524_288 ? 65_536 : 0
-    const bytesRead = fs.readSync(fd, buf, 0, Math.min(readLen, st.size - readOffset), readOffset)
+    const { bytesRead } = await fh.read(buf, 0, Math.min(readLen, st.size - readOffset), readOffset)
     const sliceStr = buf.subarray(0, bytesRead).toString("utf8")
     const set = new Set<string>()
     const tokenRe = /"([Ġ▁]?[A-Za-z_][A-Za-z0-9_]{2,24})"\s*:\s*\d+/g
@@ -785,7 +786,7 @@ const loadOlmicroSubwordVocabCache = (checkpointDir: string): ReadonlySet<string
     }
     if (set.size === 0) {
       // Tiny test tokenizer fallback
-      const parsed = JSON.parse(fs.readFileSync(tokPath, "utf8")) as {
+      const parsed = JSON.parse(await fs.promises.readFile(tokPath, "utf8")) as {
         readonly model?: { readonly vocab?: Readonly<Record<string, number>> }
       }
       for (const token of Object.keys(parsed.model?.vocab ?? {})) {
@@ -799,9 +800,9 @@ const loadOlmicroSubwordVocabCache = (checkpointDir: string): ReadonlySet<string
   } catch {
     return null
   } finally {
-    if (fd !== null) {
+    if (fh !== null) {
       try {
-        fs.closeSync(fd)
+        await fh.close()
       } catch (err) {
         recordNonFatalError("olmicroCurator", err, "close-tokenizer-fd")
       }
@@ -855,7 +856,7 @@ export const executeOlmicroStepZeroJudgment = async (options: {
 
   let vocabSet: ReadonlySet<string> | null = null
   if (plan.admitOlmicro450mSidecar && ckpt.exists && ckpt.hasTokenizerJson) {
-    vocabSet = loadOlmicroSubwordVocabCache(ckptDir)
+    vocabSet = await loadOlmicroSubwordVocabCache(ckptDir)
     usedOlmicroCheckpointVocab = vocabSet !== null
   }
 

@@ -361,8 +361,11 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const ProWorkAndSurfaceServiceLive = ProWorkAndSurfaceService.layerFromEnv.pipe(
     Layer.provideMerge(InteractionServiceLive)
   )
+  const TestTimeCapabilityServiceLive = TestTimeCapabilityService.layer.pipe(
+    Layer.provideMerge(CapabilityGrantService.layerFromEnv)
+  )
   const OpenAgentsCloudRouterLive = OpenAgentsCloudRouter.layerFromEnv.pipe(
-    Layer.provideMerge(CoreControlPlane)
+    Layer.provideMerge(Layer.mergeAll(CoreControlPlane, TestTimeCapabilityServiceLive))
   )
   const PlatformV1CoreServiceLive = PlatformV1CoreService.layerFromEnv.pipe(
     Layer.provideMerge(OpenAgentsCloudRouterLive)
@@ -571,7 +574,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SarahFunnelService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     SwarmXpRewardsService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
     CompanyAlignmentLoraService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
-    TestTimeCapabilityService.layer.pipe(Layer.provideMerge(CapabilityGrantService.layerFromEnv))
+    TestTimeCapabilityServiceLive
   ).pipe(
     Layer.provideMerge(
       PreviewService.layerFromEnv.pipe(

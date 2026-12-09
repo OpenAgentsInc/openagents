@@ -414,8 +414,12 @@ export function createDesktopThreadHandoffBridge(deps: DesktopThreadHandoffBridg
     })
 
     if (input.ledgerFilePath && bundle.symbolicLedger) {
-      fs.mkdirSync(path.dirname(input.ledgerFilePath), { recursive: true })
-      fs.writeFileSync(input.ledgerFilePath, JSON.stringify(bundle.symbolicLedger, null, 2), "utf8")
+      await fs.promises.mkdir(path.dirname(input.ledgerFilePath), { recursive: true })
+      await fs.promises.writeFile(
+        input.ledgerFilePath,
+        JSON.stringify(bundle.symbolicLedger, null, 2),
+        "utf8"
+      )
     }
 
     return {

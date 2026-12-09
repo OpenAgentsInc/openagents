@@ -18,7 +18,7 @@
  *   - Returns transparent post-route receipt metadata (`Cloud · Routed -> <target>`).
  */
 import crypto from "node:crypto"
-import { Context, Data, Effect, Layer, Option } from "effect"
+import { Config, Context, Data, Effect, Layer, Option } from "effect"
 import {
   formatDesktopGpuSummary,
   parseDesktopHostTelemetry,
@@ -803,7 +803,7 @@ const modelDisplayLabel = (modelId: string): string => {
 export const makeOpenAgentsCloudRouter = (
   deps: OpenAgentsCloudRouterDeps = {}
 ): OpenAgentsCloudRouterApi => {
-  const env = deps.env ?? process.env
+  const env = deps.env ?? {}
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch
   const timeoutMs = deps.doorTimeoutMs ?? DEFAULT_DOOR_TIMEOUT_MS
   const doorAdapter = deps.doorAdapter ?? makeHttpDoorAdapter(env, fetchImpl, timeoutMs)
@@ -1265,7 +1265,39 @@ export class OpenAgentsCloudRouter extends Context.Service<
     Effect.gen(function*() {
       const desktopHubOpt = yield* Effect.serviceOption(DesktopHostHub)
       const capabilityServiceOpt = yield* Effect.serviceOption(TestTimeCapabilityService)
+      const routerConfig = yield* Config.all({
+        OA_GEMINI_DECISIONS_KEY: Config.option(Config.String("OA_GEMINI_DECISIONS_KEY")),
+        GEMINI_API_KEY: Config.option(Config.String("GEMINI_API_KEY")),
+        PSIONIC_SYSTEMONE_URL: Config.option(Config.String("PSIONIC_SYSTEMONE_URL")),
+        OA_ELEPHANT_URL: Config.option(Config.String("OA_ELEPHANT_URL")),
+        CODER_ROUTE_REMOTE: Config.option(Config.String("CODER_ROUTE_REMOTE")),
+        PSIONIC_API_KEY: Config.option(Config.String("PSIONIC_API_KEY")),
+        BASETEN_API_KEY: Config.option(Config.String("BASETEN_API_KEY")),
+        OA_MAMMOTH_URL: Config.option(Config.String("OA_MAMMOTH_URL"))
+      }).pipe(
+        Effect.orElseSucceed(() => ({
+          OA_GEMINI_DECISIONS_KEY: Option.none<string>(),
+          GEMINI_API_KEY: Option.none<string>(),
+          PSIONIC_SYSTEMONE_URL: Option.none<string>(),
+          OA_ELEPHANT_URL: Option.none<string>(),
+          CODER_ROUTE_REMOTE: Option.none<string>(),
+          PSIONIC_API_KEY: Option.none<string>(),
+          BASETEN_API_KEY: Option.none<string>(),
+          OA_MAMMOTH_URL: Option.none<string>()
+        }))
+      )
+      const env: Record<string, string | undefined> = {
+        OA_GEMINI_DECISIONS_KEY: Option.getOrUndefined(routerConfig.OA_GEMINI_DECISIONS_KEY),
+        GEMINI_API_KEY: Option.getOrUndefined(routerConfig.GEMINI_API_KEY),
+        PSIONIC_SYSTEMONE_URL: Option.getOrUndefined(routerConfig.PSIONIC_SYSTEMONE_URL),
+        OA_ELEPHANT_URL: Option.getOrUndefined(routerConfig.OA_ELEPHANT_URL),
+        CODER_ROUTE_REMOTE: Option.getOrUndefined(routerConfig.CODER_ROUTE_REMOTE),
+        PSIONIC_API_KEY: Option.getOrUndefined(routerConfig.PSIONIC_API_KEY),
+        BASETEN_API_KEY: Option.getOrUndefined(routerConfig.BASETEN_API_KEY),
+        OA_MAMMOTH_URL: Option.getOrUndefined(routerConfig.OA_MAMMOTH_URL)
+      }
       return makeOpenAgentsCloudRouter({
+        env,
         desktopHub: Option.getOrUndefined(desktopHubOpt),
         capabilityService: Option.getOrUndefined(capabilityServiceOpt)
       })
