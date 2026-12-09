@@ -142,6 +142,8 @@ export interface PirateFaceSwarmPyramidOptions<Msg> {
   readonly onHover?: ((id: string | null) => Msg) | undefined
   readonly onGroupClick?: ((group: PirateFaceGroup) => Msg) | undefined
   readonly onRetry?: Msg | undefined
+  /** Disable zoom/pan interaction and zoom controls (matches swarm-graph's `locked` option). */
+  readonly locked?: boolean | undefined
   /** Render the legend strip below the SVG. Defaults to `true`. */
   readonly showLegend?: boolean | undefined
   readonly testId?: string | undefined
@@ -339,6 +341,277 @@ export const computeFlowSvgPath = (
 }
 
 const sanitizeId = (raw: string): string => raw.replace(/[^a-zA-Z0-9_-]/g, "_")
+
+// ---------------------------------------------------------------------------
+// Interactive 60fps SVG Pan & Zoom Controller (WeakMap-scoped per stage DOM)
+// ---------------------------------------------------------------------------
+
+interface PyramidCameraState {
+  tx: number
+  ty: number
+  scale: number
+  width: number
+  height: number
+  locked: boolean
+  dragging: boolean
+  dragMoved: boolean
+  pointerId: number | null
+  startClientX: number
+  startClientY: number
+  startTx: number
+  startTy: number
+  suppressNextClick: boolean
+}
+
+const PYRAMID_MIN_SCALE = 0.4
+const PYRAMID_MAX_SCALE = 8
+const pyramidCameras = new WeakMap<HTMLElement, PyramidCameraState>()
+
+const fmtCam = (n: number): string => String(Math.round(n * 100) / 100)
+
+const clampPyramidScale = (s: number): number =>
+  Math.max(PYRAMID_MIN_SCALE, Math.min(PYRAMID_MAX_SCALE, s))
+
+const applyPyramidCamera = (stage: HTMLElement, cam: PyramidCameraState): void => {
+  const viewport = stage.querySelector<SVGGElement>(".oa-pf-pyramid-viewport")
+  if (viewport) {
+    viewport.setAttribute(
+      "transform",
+      `translate(${fmtCam(cam.tx)} ${fmtCam(cam.ty)}) scale(${fmtCam(cam.scale)})`
+    )
+  }
+  const readout = stage.querySelector<HTMLElement>(".oa-pf-pyramid-zoom-readout")
+  if (readout) {
+    readout.textContent = `${Math.round(cam.scale * 100)}%`
+  }
+  stage.setAttribute("data-zoom-scale", fmtCam(cam.scale))
+  stage.setAttribute(
+    "data-zoomed",
+    cam.scale !== 1 || Math.abs(cam.tx) > 0.5 || Math.abs(cam.ty) > 0.5 ? "true" : "false"
+  )
+}
+
+const clientToSvgPoint = (
+  stage: HTMLElement,
+  cam: PyramidCameraState,
+  clientX: number,
+  clientY: number
+): { x: number; y: number } => {
+  const svg = stage.querySelector<SVGSVGElement>(".oa-pf-pyramid-svg")
+  const rect = svg ? svg.getBoundingClientRect() : stage.getBoundingClientRect()
+  const rw = rect.width || cam.width || 1
+  const rh = rect.height || cam.height || 1
+  return {
+    x: ((clientX - rect.left) / rw) * cam.width,
+    y: ((clientY - rect.top) / rh) * cam.height
+  }
+}
+
+const zoomPyramidAround = (
+  stage: HTMLElement,
+  cam: PyramidCameraState,
+  factor: number,
+  svgX: number,
+  svgY: number
+): void => {
+  const nextScale = clampPyramidScale(cam.scale * factor)
+  if (Math.abs(nextScale - cam.scale) < 1e-4) return
+  const ratio = nextScale / cam.scale
+  cam.tx = svgX - (svgX - cam.tx) * ratio
+  cam.ty = svgY - (svgY - cam.ty) * ratio
+  cam.scale = nextScale
+  applyPyramidCamera(stage, cam)
+}
+
+const resetPyramidCamera = (stage: HTMLElement, cam: PyramidCameraState): void => {
+  cam.tx = 0
+  cam.ty = 0
+  cam.scale = 1
+  applyPyramidCamera(stage, cam)
+}
+
+let pyramidDelegationInstalled = false
+
+const getOrCreatePyramidCamera = (stage: HTMLElement): PyramidCameraState => {
+  const width = Number(stage.getAttribute("data-vb-w")) || PIRATEFACE_PYRAMID_DEFAULTS.width
+  const height = Number(stage.getAttribute("data-vb-h")) || PIRATEFACE_PYRAMID_DEFAULTS.height
+  const locked = stage.getAttribute("data-interactive") !== "true"
+  const existing = pyramidCameras.get(stage)
+  if (existing) {
+    existing.width = width
+    existing.height = height
+    existing.locked = locked
+    return existing
+  }
+  const cam: PyramidCameraState = {
+    tx: 0,
+    ty: 0,
+    scale: 1,
+    width,
+    height,
+    locked,
+    dragging: false,
+    dragMoved: false,
+    pointerId: null,
+    startClientX: 0,
+    startClientY: 0,
+    startTx: 0,
+    startTy: 0,
+    suppressNextClick: false
+  }
+  pyramidCameras.set(stage, cam)
+  return cam
+}
+
+const syncMountedPyramids = (): void => {
+  if (typeof document === "undefined") return
+  const stages = document.querySelectorAll<HTMLElement>(".oa-pf-pyramid-stage")
+  for (const stage of stages) {
+    const existing = pyramidCameras.get(stage)
+    if (existing) {
+      applyPyramidCamera(stage, existing)
+    }
+  }
+}
+
+const ensurePyramidPanZoomDelegation = (): void => {
+  if (typeof document === "undefined") return
+  queueMicrotask(syncMountedPyramids)
+  if (pyramidDelegationInstalled) return
+  pyramidDelegationInstalled = true
+
+  let activeDragStage: HTMLElement | null = null
+
+  document.addEventListener(
+    "wheel",
+    (event) => {
+      const target = event.target as HTMLElement | null
+      const stage = target?.closest<HTMLElement>(".oa-pf-pyramid-stage[data-interactive='true']")
+      if (!stage) return
+      const cam = getOrCreatePyramidCamera(stage)
+      if (cam.locked) return
+      event.preventDefault()
+      const pt = clientToSvgPoint(stage, cam, event.clientX, event.clientY)
+      const step = event.ctrlKey ? -event.deltaY * 0.01 : -event.deltaY * 0.0022
+      const factor = Math.exp(Math.max(-0.5, Math.min(0.5, step)))
+      zoomPyramidAround(stage, cam, factor, pt.x, pt.y)
+    },
+    { passive: false }
+  )
+
+  document.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return
+    const target = event.target as HTMLElement | null
+    const stage = target?.closest<HTMLElement>(".oa-pf-pyramid-stage[data-interactive='true']")
+    if (!stage || target?.closest(".oa-pf-pyramid-controls, .oa-pf-pyramid-tooltip")) return
+    const cam = getOrCreatePyramidCamera(stage)
+    if (cam.locked) return
+    cam.dragging = true
+    cam.dragMoved = false
+    cam.pointerId = event.pointerId
+    cam.startClientX = event.clientX
+    cam.startClientY = event.clientY
+    cam.startTx = cam.tx
+    cam.startTy = cam.ty
+    activeDragStage = stage
+    try {
+      stage.setPointerCapture(event.pointerId)
+    } catch {
+      // Synthetic pointer events in tests may not have an active pointerId.
+    }
+  })
+
+  document.addEventListener("pointermove", (event) => {
+    const stage = activeDragStage
+    if (!stage) return
+    const cam = pyramidCameras.get(stage)
+    if (!cam || !cam.dragging || (cam.pointerId !== null && event.pointerId !== cam.pointerId)) {
+      return
+    }
+    const dxPx = event.clientX - cam.startClientX
+    const dyPx = event.clientY - cam.startClientY
+    if (!cam.dragMoved && Math.hypot(dxPx, dyPx) > 3) {
+      cam.dragMoved = true
+      stage.setAttribute("data-panning", "true")
+    }
+    if (!cam.dragMoved) return
+    const svg = stage.querySelector<SVGSVGElement>(".oa-pf-pyramid-svg")
+    const rect = svg ? svg.getBoundingClientRect() : stage.getBoundingClientRect()
+    const scaleX = cam.width / (rect.width || cam.width || 1)
+    const scaleY = cam.height / (rect.height || cam.height || 1)
+    cam.tx = cam.startTx + dxPx * scaleX
+    cam.ty = cam.startTy + dyPx * scaleY
+    applyPyramidCamera(stage, cam)
+  })
+
+  const endDrag = (event: PointerEvent) => {
+    const stage = activeDragStage
+    if (!stage) return
+    const cam = pyramidCameras.get(stage)
+    activeDragStage = null
+    if (!cam || !cam.dragging) return
+    const moved = cam.dragMoved
+    cam.dragging = false
+    cam.dragMoved = false
+    if (cam.pointerId !== null) {
+      try {
+        stage.releasePointerCapture(cam.pointerId)
+      } catch {
+        // Ignore if not captured.
+      }
+      cam.pointerId = null
+    }
+    stage.removeAttribute("data-panning")
+    if (moved) {
+      cam.suppressNextClick = true
+      setTimeout(() => {
+        cam.suppressNextClick = false
+      }, 0)
+      event.preventDefault()
+    }
+  }
+
+  document.addEventListener("pointerup", endDrag)
+  document.addEventListener("pointercancel", endDrag)
+
+  document.addEventListener(
+    "click",
+    (event) => {
+      const target = event.target as HTMLElement | null
+      const stage = target?.closest<HTMLElement>(".oa-pf-pyramid-stage[data-interactive='true']")
+      if (!stage) return
+      const cam = getOrCreatePyramidCamera(stage)
+      const zoomBtn = target?.closest<HTMLElement>("[data-zoom-action]")
+      if (zoomBtn && !cam.locked) {
+        event.stopPropagation()
+        const action = zoomBtn.getAttribute("data-zoom-action")
+        if (action === "in") {
+          zoomPyramidAround(stage, cam, 1.3, cam.width / 2, cam.height / 2)
+        } else if (action === "out") {
+          zoomPyramidAround(stage, cam, 1 / 1.3, cam.width / 2, cam.height / 2)
+        } else if (action === "reset") {
+          resetPyramidCamera(stage, cam)
+        }
+        return
+      }
+      if (cam.suppressNextClick) {
+        cam.suppressNextClick = false
+        event.stopPropagation()
+        event.preventDefault()
+      }
+    },
+    true
+  )
+
+  document.addEventListener("dblclick", (event) => {
+    const target = event.target as HTMLElement | null
+    const stage = target?.closest<HTMLElement>(".oa-pf-pyramid-stage[data-interactive='true']")
+    if (!stage || target?.closest(".oa-pf-pyramid-controls, .oa-pf-pyramid-tooltip")) return
+    const cam = getOrCreatePyramidCamera(stage)
+    if (cam.locked) return
+    resetPyramidCamera(stage, cam)
+  })
+}
 
 // ---------------------------------------------------------------------------
 // Legend & Inspector Sub-views
@@ -810,6 +1083,10 @@ export const PirateFaceSwarmPyramid = <Msg>(
     )
   })
 
+  const locked = options.locked === true
+  if (!locked) {
+    ensurePyramidPanZoomDelegation()
+  }
   const activeGroup = activeId ? (groupById.get(activeId) ?? null) : null
 
   return h.div
@@ -818,12 +1095,19 @@ export const PirateFaceSwarmPyramid = <Msg>(
       "data-testid": testId,
       "data-state": "ready",
       "data-node-style": nodeStyle,
-      "data-band-bar": bandBar ? "true" : "false"
+      "data-band-bar": bandBar ? "true" : "false",
+      "data-locked": locked ? "true" : "false"
     })
     .children(
       h.div
         .class("oa-pf-pyramid-stage")
         .style({ background })
+        .attrs({
+          "data-testid": `${testId}-stage`,
+          "data-interactive": locked ? "false" : "true",
+          "data-vb-w": String(width),
+          "data-vb-h": String(height)
+        })
         .children(
           h.svg
             .class("oa-pf-pyramid-svg")
@@ -857,10 +1141,57 @@ export const PirateFaceSwarmPyramid = <Msg>(
                       : null
                   )
                 : null,
-              h.g.class("oa-pf-pyramid-flows").children(...flowEls),
-              bandSpineEl,
-              h.g.class("oa-pf-pyramid-groups").children(...nodeEls)
+              h.g
+                .class("oa-pf-pyramid-viewport")
+                .attrs({ "data-testid": `${testId}-viewport` })
+                .children(
+                  h.g.class("oa-pf-pyramid-flows").children(...flowEls),
+                  bandSpineEl,
+                  h.g.class("oa-pf-pyramid-groups").children(...nodeEls)
+                )
             ),
+          !locked
+            ? h.div
+                .class("oa-pf-pyramid-controls")
+                .attrs({
+                  role: "group",
+                  "aria-label": "Zoom and pan controls",
+                  "data-testid": `${testId}-zoom-controls`
+                })
+                .children(
+                  h.button
+                    .class("oa-pf-pyramid-zoom-btn")
+                    .attrs({
+                      type: "button",
+                      "data-zoom-action": "out",
+                      "aria-label": "Zoom out",
+                      "data-testid": `${testId}-zoom-out`
+                    })
+                    .children("−"),
+                  h.span
+                    .class("oa-pf-pyramid-zoom-readout")
+                    .attrs({ "data-testid": `${testId}-zoom-readout` })
+                    .children("100%"),
+                  h.button
+                    .class("oa-pf-pyramid-zoom-btn")
+                    .attrs({
+                      type: "button",
+                      "data-zoom-action": "in",
+                      "aria-label": "Zoom in",
+                      "data-testid": `${testId}-zoom-in`
+                    })
+                    .children("+"),
+                  h.button
+                    .class("oa-pf-pyramid-zoom-btn oa-pf-pyramid-zoom-btn--fit")
+                    .attrs({
+                      type: "button",
+                      "data-zoom-action": "reset",
+                      "aria-label": "Reset zoom and pan",
+                      "data-testid": `${testId}-zoom-reset`
+                    })
+                    .children("Fit")
+                )
+            : null,
           activeGroup
             ? renderGroupInspectorCard(h, activeGroup, labelOf(activeGroup), testId)
             : null

@@ -2364,6 +2364,63 @@
     border-radius: var(--_radius-card);
     overflow: hidden;
     background: var(--_void);
+    touch-action: none;
+    user-select: none;
+  }
+  .oa-pf-pyramid-stage[data-interactive="true"] {
+    cursor: grab;
+  }
+  .oa-pf-pyramid-stage[data-panning="true"] {
+    cursor: grabbing;
+  }
+  .oa-pf-pyramid-controls {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    z-index: 2;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--_hairline-subtle);
+    border-radius: var(--_radius-control);
+    background: var(--_surface-1);
+  }
+  .oa-pf-pyramid-zoom-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--_radius-control);
+    background: transparent;
+    color: var(--_ink-primary);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .oa-pf-pyramid-zoom-btn:hover {
+    background: var(--_surface-2);
+  }
+  .oa-pf-pyramid-zoom-btn--fit {
+    margin-left: 2px;
+    padding: 0 8px;
+    border-left: 1px solid var(--_hairline-subtle);
+    border-radius: 0;
+    color: var(--_ink-muted);
+    font-size: 12px;
+  }
+  .oa-pf-pyramid-zoom-btn--fit:hover {
+    color: var(--_ink-primary);
+  }
+  .oa-pf-pyramid-zoom-readout {
+    min-width: 38px;
+    text-align: center;
+    color: var(--_ink-muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
   }
   .oa-pf-pyramid-svg {
     display: block;
