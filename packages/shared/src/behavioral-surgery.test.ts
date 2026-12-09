@@ -13,12 +13,17 @@ import {
   SURGERY_GATE7_MIN_TEAMMATE_IDEA_COVERAGE_GAIN_PP,
   admitColleagueAlignmentAdapter,
   admitSurgicalAdapter,
+  admitSurgicalModuleSurface,
+  biAdmitSurgicalTarget,
+  computeSurgeryBep52Locators,
   isValidNonZeroSha256Hex,
   parseGate7ColleagueAlignmentMetrics,
   parseSurgeryAdapterManifest,
   parseSurgeryGateScorecard,
   parseSurgeryJobSpec,
   sha256HexEqual,
+  SURGERY_ALLOWED_ATTN_LEAVES,
+  SURGERY_FORBIDDEN_MODULE_SEGMENTS,
   toSurgeryScorecardDisplaySummary,
   validateGate7ColleagueAlignment,
   validateSurgeryJobSpec,
@@ -485,5 +490,49 @@ describe("Gate 7 Sovereign Company-Alignment LoRA (`zerosft-colleague-grpo-nulls
     if (!rankTooHigh.admitted) {
       expect(rankTooHigh.reasons).toContain("rank_exceeded")
     }
+  })
+
+  it("mirrors Psionic bi_admit_surgical_target blocking every MoE/router/gate/MLP/MTP/vision module and computes deterministic BEP 52 locators", () => {
+    for (const leaf of SURGERY_ALLOWED_ATTN_LEAVES) {
+      expect(biAdmitSurgicalTarget(`model.layers.0.self_attn${leaf}`, 32, 0.0085, 0.05)).toBe("ok")
+    }
+    for (const seg of SURGERY_FORBIDDEN_MODULE_SEGMENTS) {
+      expect(
+        biAdmitSurgicalTarget(`model.layers.0.${seg}.q_proj`, 32, 0.005, 0.05)
+      ).toBe("target_forbidden")
+    }
+    expect(biAdmitSurgicalTarget("", 32, 0.01, 0.05)).toBe("invalid_input")
+    expect(biAdmitSurgicalTarget("blk.0.attn_q.weight", 0, 0.01, 0.05)).toBe("rank_out_of_range")
+    expect(biAdmitSurgicalTarget("blk.0.attn_q.weight", 129, 0.01, 0.05)).toBe("rank_out_of_range")
+    expect(biAdmitSurgicalTarget("blk.0.attn_q.weight", 32, 0.051, 0.05)).toBe("delta_exceeded")
+
+    const contaminatedAudit = admitSurgicalModuleSurface([
+      { key: "blk.0.attn_q.weight", rank: 32, relDelta: 0.009 },
+      { key: "blk.0.ffn_gate_exps.experts.weight", rank: 32, relDelta: 0.004 }
+    ])
+    expect(contaminatedAudit.admitted).toBe(false)
+    expect(contaminatedAudit.violations).toEqual([
+      { key: "blk.0.ffn_gate_exps.experts.weight", status: "target_forbidden" }
+    ])
+
+    const cleanAudit = admitSurgicalModuleSurface([
+      { key: "blk.0.attn_q.weight", rank: 32, relDelta: 0.008 },
+      { key: "blk.0.attn_k.weight", rank: 32, relDelta: 0.012 },
+      { key: "blk.0.attn_v.weight", rank: 32, relDelta: 0.01 }
+    ])
+    expect(cleanAudit.admitted).toBe(true)
+    expect(cleanAudit.nModules).toBe(3)
+    expect(cleanAudit.maxRank).toBe(32)
+
+    const sampleBytes = new TextEncoder().encode("PSIONIC-SURGICAL-ATTN-LORA-V1-SAMPLE".repeat(600))
+    const locA = computeSurgeryBep52Locators("qwen4-attn.gguf", sampleBytes)
+    const locB = computeSurgeryBep52Locators("qwen4-attn.gguf", sampleBytes)
+    expect(locA).toEqual(locB)
+    expect(isValidNonZeroSha256Hex(locA.adapterSha256)).toBe(true)
+    expect(isValidNonZeroSha256Hex(locA.bep52PiecesRoot)).toBe(true)
+    expect(isValidNonZeroSha256Hex(locA.bep52InfohashV2)).toBe(true)
+    expect(locA.btihCompatV1).toMatch(/^[0-9a-f]{40}$/)
+    expect(locA.magnetUri).toContain(`urn:btmh:1220${locA.bep52InfohashV2}`)
+    expect(locA.magnetUri).toContain(`urn:btih:${locA.btihCompatV1}`)
   })
 })

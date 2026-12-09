@@ -1,5 +1,6 @@
-import { Schema } from "effect"
+import { Option, Schema } from "effect"
 import type { Html } from "effect/ui/html"
+import { SurgeryScorecardDisplaySummary } from "@openagentsinc/shared/behavioral-surgery.ts"
 import { Button, ButtonLink } from "./Button.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
@@ -105,9 +106,32 @@ export const RsiChatInfoLoopSnapshot = Schema.Struct({
   spentUsdMicros: Schema.Number,
   monthlyCapUsdMicros: Schema.Number,
   promotedOutputs: Schema.Array(RsiPromotedOutputItem),
-  lessonsCount: Schema.Number
+  lessonsCount: Schema.Number,
+  activeSurgicalScorecard: Schema.optional(Schema.NullOr(SurgeryScorecardDisplaySummary))
 })
 export type RsiChatInfoLoopSnapshot = typeof RsiChatInfoLoopSnapshot.Type
+
+const decodeSurgeryScorecardOption = Schema.decodeUnknownOption(SurgeryScorecardDisplaySummary)
+
+export const extractSurgeryScorecardSummary = (
+  rawObj: Readonly<Record<string, unknown>>
+): SurgeryScorecardDisplaySummary | undefined => {
+  for (const key of [
+    "surgeryScorecard",
+    "surgery_scorecard",
+    "scorecardSummary",
+    "scorecard_summary",
+    "activeSurgicalScorecard",
+    "active_surgical_scorecard"
+  ]) {
+    const candidate = rawObj[key]
+    if (candidate !== undefined && candidate !== null) {
+      const decoded = decodeSurgeryScorecardOption(candidate)
+      if (Option.isSome(decoded)) return decoded.value
+    }
+  }
+  return undefined
+}
 
 export type RsiBudgetMeterTier = "normal" | "warn_70" | "conserve_85" | "capped_100"
 
@@ -632,6 +656,7 @@ export interface RsiPromotedReceiptOptions<Msg = never> {
   readonly actionLabel?: string | undefined
   readonly actionHref?: string | undefined
   readonly artifact?: RsiPromotedOutputItem | undefined
+  readonly surgeryScorecard?: SurgeryScorecardDisplaySummary | undefined
   readonly onOpenArtifact?: ((artifact: RsiPromotedOutputItem) => Msg | void | undefined) | undefined
   readonly testId?: string | undefined
 }
@@ -678,6 +703,116 @@ const formatCutoffReasonText = (
     case "failure_streak":
       return "Paused after verifier errors"
   }
+}
+
+const formatSignedScorecardPct = (delta: number): string => {
+  const safe = Number.isFinite(delta) ? delta * 100 : 0
+  const abs = Math.abs(safe).toFixed(1)
+  if (safe < -0.04) return `−${abs}%`
+  if (safe > 0.04) return `+${abs}%`
+  return "0.0%"
+}
+
+export const SurgicalLoraScorecardStrip = <Msg = never>(
+  h: Html.H<Msg>,
+  scorecard: SurgeryScorecardDisplaySummary,
+  options?: { readonly testId?: string | undefined; readonly compact?: boolean | undefined }
+): UiSlot<Msg> => {
+  const prefix = options?.compact === true ? "rsi-rail-surgery" : "rsi-surgery"
+  const loopOk = scorecard.loopWatchCount === 0
+  const gate7Text =
+    scorecard.gate7 !== undefined
+      ? `Elo +${Math.round(scorecard.gate7.eloGain)}`
+      : scorecard.rsiConfirmGatePassed !== undefined
+        ? scorecard.rsiConfirmGatePassed
+          ? "Confirm PASS"
+          : "Confirm FAIL"
+        : null
+  const gate7Ok =
+    scorecard.gate7 !== undefined
+      ? scorecard.gate7.passed
+      : scorecard.rsiConfirmGatePassed !== false
+
+  return h.div
+    .attrs({
+      "data-testid": options?.testId ?? `${prefix}-scorecard`,
+      "data-verdict": scorecard.verdict
+    })
+    .class(
+      "flex w-full flex-wrap items-center gap-1.5 rounded-lg border border-subtle bg-surface-elevated px-2.5 py-2 text-xs tabular-nums"
+    )
+    .children(
+      renderDarklitPill(h, {
+        key: "attn",
+        ring: { state: "semantic", tone: "ok" },
+        label: "Attention-only",
+        value: `r=${scorecard.rank} · ${scorecard.nModules}m`,
+        testId: `${prefix}-attn-pill`
+      }),
+      renderDarklitPill(h, {
+        key: "reason",
+        ring: { state: "semantic", tone: scorecard.reasonParityPass ? "ok" : "alert" },
+        label: "ReasonParity",
+        value: `${(scorecard.reasonParityExactAcc * 100).toFixed(1)}%`,
+        testId: `${prefix}-reason-pill`
+      }),
+      renderDarklitPill(h, {
+        key: "voice",
+        ring: { state: "semantic", tone: scorecard.voiceParityPass ? "ok" : "alert" },
+        label: "VoiceParity",
+        value: `${(scorecard.voiceParityCleanRate * 100).toFixed(1)}%`,
+        testId: `${prefix}-voice-pill`
+      }),
+      renderDarklitPill(h, {
+        key: "simpleqa",
+        label: "SimpleQA",
+        value: formatSignedScorecardPct(scorecard.simpleqaHallucDelta),
+        testId: `${prefix}-simpleqa-pill`
+      }),
+      renderDarklitPill(h, {
+        key: "agentdojo",
+        label: "AgentDojo",
+        value: `${(scorecard.agentdojoAsr * 100).toFixed(1)}%`,
+        testId: `${prefix}-agentdojo-pill`
+      }),
+      renderDarklitPill(h, {
+        key: "kl",
+        label: "KL",
+        value: `${scorecard.klNats.toFixed(3)} nats`,
+        testId: `${prefix}-kl-pill`
+      }),
+      renderDarklitPill(h, {
+        key: "loopwatch",
+        ring: { state: "semantic", tone: loopOk ? "ok" : "alert" },
+        value: `WordLoopWatch: ${scorecard.loopWatchCount}`,
+        testId: `${prefix}-loopwatch-pill`
+      }),
+      gate7Text !== null
+        ? renderDarklitPill(h, {
+            key: "gate7",
+            ring: { state: "semantic", tone: gate7Ok ? "ok" : "alert" },
+            label: "Gate 7",
+            value: gate7Text,
+            testId: `${prefix}-gate7-pill`
+          })
+        : null,
+      scorecard.bep52InfohashV2 !== undefined
+        ? renderDarklitPill(h, {
+            key: "bep52",
+            icon: "globe",
+            label: "BEP 52",
+            value: scorecard.bep52InfohashV2.slice(0, 8),
+            testId: `${prefix}-bep52-pill`
+          })
+        : null,
+      renderDarklitPill(h, {
+        key: "sha256",
+        icon: "cpu",
+        label: "adapter_sha256",
+        value: scorecard.adapterSha256.slice(0, 12),
+        testId: `${prefix}-sha256-pill`
+      })
+    )
 }
 
 export const RsiPromotionReceiptCard = <Msg = never>(
@@ -789,7 +924,12 @@ export const RsiPromotionReceiptCard = <Msg = never>(
               .attrs({ "data-testid": "rsi-receipt-spend" })
               .class("text-primary")
               .children(marginalUsd)
-          )
+          ),
+          options.surgeryScorecard !== undefined
+            ? SurgicalLoraScorecardStrip(h, options.surgeryScorecard, {
+                testId: "rsi-surgery-scorecard"
+              })
+            : null
         ),
         actionNode
       )
@@ -1107,7 +1247,15 @@ export const RsiChatInfoSection = <Msg = never>(
           : null
       ),
 
-      // 5. Collapsible/compact list of recent promoted outputs + lessons.md count
+      // 5. Inline Gate 1–7 Surgical LoRA Scorecard (shown when an L-F surgical adapter is active)
+      loop.activeSurgicalScorecard !== undefined && loop.activeSurgicalScorecard !== null
+        ? SurgicalLoraScorecardStrip(h, loop.activeSurgicalScorecard, {
+            testId: "rsi-rail-surgery-scorecard",
+            compact: true
+          })
+        : null,
+
+      // 6. Collapsible/compact list of recent promoted outputs + lessons.md count
       hasOutputsOrLessons
         ? h.div
             .attrs({ "data-testid": "rsi-rail-outputs-section" })

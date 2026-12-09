@@ -5,10 +5,15 @@ import path from "node:path"
 import { describe, expect, it } from "vitest"
 import { findFreeLocalPort } from "@openagentsinc/agent"
 import {
+  computeSurgeryBep52Locators,
   parseSurgeryAdapterManifest,
   type SurgeryAdapterManifest,
   type SurgeryGateScorecard
 } from "@openagentsinc/shared/behavioral-surgery.ts"
+import type { LocalModelSnapshot } from "@openagentsinc/shared/electron-bridge.ts"
+import { DEFAULT_DESKTOP_PREFS, type DesktopPrefs } from "../storage.ts"
+import { PsionicLocalModelManager } from "./index.ts"
+import { createLocalModelController } from "./localModelController.ts"
 import { Qwen4LocalSupervisor } from "./qwen4-local.ts"
 import {
   buildQwen4LocalServerSpawnArgs,
@@ -273,6 +278,169 @@ describe("Qwen4 behavioral-surgery-v1 --lora admission & spawn wiring (#14548)",
       await expect(badSupervisor.ensureServerBaseUrl()).rejects.toThrow(/base_model_pin_mismatch/)
     } finally {
       await badSupervisor.dispose()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("wires localModelGetSurgicalLora & localModelSetSurgicalLora IPC end-to-end: BEP-52 hot-swap, activeSurgicalScorecard exposure, NIP-EXT 3185 revocation refusal, and clear (#14597)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-surgery-ipc-"))
+    const adapterPath = path.join(tmp, "qwen4_bep52_surgical.gguf")
+    const adapterBytes = Buffer.from("BEP52-VERIFIED-ATTN-GGUF-LORA-V3".repeat(64))
+    fs.writeFileSync(adapterPath, adapterBytes)
+
+    const locators = computeSurgeryBep52Locators(
+      "qwen4_bep52_surgical.gguf",
+      new Uint8Array(adapterBytes)
+    )
+    const manifest = makeManifest(locators.adapterSha256, {
+      format: "gguf_lora_v3",
+      bep52_pieces_root: locators.bep52PiecesRoot,
+      bep52_infohash_v2: locators.bep52InfohashV2,
+      fee_msat: 25_000,
+      payout_address: "sp1qprotocolonly"
+    })
+
+    const mockScript = path.join(tmp, "mock-qwen4-ipc-lora.mjs")
+    fs.writeFileSync(
+      mockScript,
+      [
+        'import http from "node:http";',
+        "const args = process.argv.slice(2);",
+        'const getFlag = (n) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : ""; };',
+        'const port = Number(getFlag("--port"));',
+        "let activeLora = getFlag('--lora') || null;",
+        "const server = http.createServer((req, res) => {",
+        '  if (req.url === "/health") {',
+        '    res.writeHead(200, { "content-type": "application/json" });',
+        '    res.end(JSON.stringify({ ok: true, engine: "psionic-metal", ctx: 131072, model: "qwen4-35b-a3b", mtp_ready: true }));',
+        "    return;",
+        "  }",
+        '  if (req.url === "/lora-adapters" && req.method === "POST") {',
+        '    let body = "";',
+        '    req.on("data", (c) => { body += c; });',
+        '    req.on("end", () => {',
+        "      const parsed = JSON.parse(body || '[]');",
+        "      activeLora = Array.isArray(parsed) && parsed[0] ? parsed[0].path : null;",
+        '      res.writeHead(200, { "content-type": "application/json" });',
+        "      res.end(JSON.stringify({ ok: true, active_lora_path: activeLora }));",
+        "    });",
+        "    return;",
+        "  }",
+        "  res.writeHead(404); res.end();",
+        "});",
+        'server.listen(port, "127.0.0.1");'
+      ].join("\n")
+    )
+
+    const port = await findFreeLocalPort()
+    const supervisor = new Qwen4LocalSupervisor({
+      homeDir: tmp,
+      defaultPort: port,
+      platform: "darwin",
+      arch: "arm64",
+      ctxTokens: 131072,
+      spawnCommand: {
+        command: process.execPath,
+        prefixArgs: [mockScript]
+      }
+    })
+    const psionic = new PsionicLocalModelManager({
+      store: {
+        rootDir: path.join(tmp, "models"),
+        freeDiskBytesFn: () => 250 * 1024 ** 3
+      }
+    })
+    let currentPrefs: DesktopPrefs = { ...DEFAULT_DESKTOP_PREFS }
+    const pushedSnapshots: LocalModelSnapshot[] = []
+    const controller = createLocalModelController({
+      psionic,
+      qwen4Local: supervisor,
+      getPrefs: () => currentPrefs,
+      savePrefs: (patch) => {
+        currentPrefs = { ...currentPrefs, ...patch }
+        return currentPrefs
+      },
+      isTurnActive: () => false,
+      broadcastLocalModel: (snap) => {
+        pushedSnapshots.push(snap)
+      },
+      pickGgufFile: async () => null,
+      revealDir: () => true,
+      openLog: async () => true
+    })
+
+    try {
+      await supervisor.ensureServerBaseUrl()
+
+      // 1. Initial inspect shows null active surgical LoRA
+      const initialStatus = (await controller.handleInvoke("localModelGetSurgicalLora", {})) as {
+        readonly ok: boolean
+        readonly activeLoraPath: string | null
+        readonly activeSurgicalScorecard: unknown
+      }
+      expect(initialStatus.ok).toBe(true)
+      expect(initialStatus.activeLoraPath).toBeNull()
+      expect(initialStatus.activeSurgicalScorecard).toBeNull()
+
+      // 2. Hot-swap verified BEP-52 surgical LoRA -> exposes activeSurgicalScorecard cleanly to renderer!
+      const applied = (await controller.handleInvoke("localModelSetSurgicalLora", {
+        spec: {
+          adapterPath,
+          manifest,
+          baseModelSha256: BASE_SHA
+        },
+        ensureRunning: true
+      })) as {
+        readonly ok: boolean
+        readonly activeLoraPath: string | null
+        readonly activeSurgicalScorecard: { readonly verdict: string; readonly bep52InfohashV2?: string } | null
+        readonly snapshot: LocalModelSnapshot
+      }
+      expect(applied.ok).toBe(true)
+      expect(applied.activeLoraPath).toBe(adapterPath)
+      expect(applied.activeSurgicalScorecard?.verdict).toBe("pass")
+      expect(applied.activeSurgicalScorecard?.bep52InfohashV2).toBe(locators.bep52InfohashV2)
+      expect(applied.snapshot.qwen4?.server.activeLoraPath).toBe(adapterPath)
+      expect(applied.snapshot.qwen4?.server.activeSurgicalScorecard?.adapterSha256).toBe(
+        locators.adapterSha256
+      )
+      // Strict USD/technical UI boundary: protocol fee_msat / payout_address stripped from renderer snapshot!
+      const rendererJson = JSON.stringify(applied.snapshot.qwen4?.server.activeSurgicalScorecard)
+      expect(rendererJson).not.toContain("fee_msat")
+      expect(rendererJson).not.toContain("sp1qprotocolonly")
+      expect(pushedSnapshots.length).toBeGreaterThanOrEqual(1)
+
+      // 3. Refuse NIP-EXT 3185 revoked adapter fail-closed without clobbering active verified LoRA
+      const revokedAttempt = (await controller.handleInvoke("localModelSetSurgicalLora", {
+        spec: {
+          adapterPath,
+          manifest: {
+            ...manifest,
+            revocation_event_id: "dd".repeat(32)
+          },
+          baseModelSha256: BASE_SHA
+        }
+      })) as { readonly ok: boolean; readonly error: string | null; readonly activeLoraPath: string | null }
+      expect(revokedAttempt.ok).toBe(false)
+      expect(revokedAttempt.error).toContain("revoked_adapter")
+      expect(revokedAttempt.activeLoraPath).toBe(adapterPath)
+
+      // 4. Clear active surgical LoRA cleanly (`spec: null`)
+      const cleared = (await controller.handleInvoke("localModelSetSurgicalLora", {
+        spec: null
+      })) as {
+        readonly ok: boolean
+        readonly activeLoraPath: string | null
+        readonly activeSurgicalScorecard: unknown
+        readonly snapshot: LocalModelSnapshot
+      }
+      expect(cleared.ok).toBe(true)
+      expect(cleared.activeLoraPath).toBeNull()
+      expect(cleared.activeSurgicalScorecard).toBeNull()
+      expect(cleared.snapshot.qwen4?.server.activeSurgicalScorecard).toBeNull()
+    } finally {
+      await controller.dispose()
+      await supervisor.dispose()
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })

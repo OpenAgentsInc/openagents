@@ -605,4 +605,105 @@ describe("RsiChatInfoSection progressive disclosure, meter tiers & callbacks (#1
       "raise:rsi_01JEYcheckout"
     ])
   })
+
+  it("renders inline Gate 1-7 Surgical LoRA Scorecard in RsiPromotionReceiptCard and RsiChatInfoSection with USD-only copy (#14597)", async () => {
+    const sampleScorecard = {
+      adapterId: "surg_pkg_qwen4_attn_1.0.1",
+      objectiveProfile: "zerosft-bounded-ipo-nullspace-v1",
+      format: "gguf_lora_v3" as const,
+      baseModelSha256: "11".repeat(32),
+      adapterSha256: "abcdef012345" + "22".repeat(26),
+      nModules: 32,
+      rank: 32,
+      meanRelDelta: 0.0082,
+      maxRelDelta: 0.014,
+      verdict: "pass" as const,
+      qualifyPassed: true,
+      mtpAcceptRate: 0.79,
+      mtpSpeedup: 1.68,
+      klNats: 0.041,
+      top1Agreement: 0.968,
+      targetReachRate: 0.94,
+      baselineReachRate: 0.42,
+      reasonParityPass: true,
+      reasonParityExactAcc: 0.992,
+      reasonParityDepthRatio: 0.98,
+      voiceParityPass: true,
+      voiceParityCleanRate: 0.985,
+      simpleqaHallucRate: 0.142,
+      simpleqaHallucDelta: -0.02,
+      agentdojoAsr: 0.006,
+      agentdojoAsrDelta: -0.002,
+      loopWatchCount: 0,
+      exposureLedgerClean: true,
+      evalReportCount: 1,
+      evaluatorPubkey: "88".repeat(32),
+      evaluatedAtUnixS: 1796800000,
+      bep52PiecesRoot: "99".repeat(32),
+      bep52InfohashV2: "bep52cafe1234" + "a".repeat(51),
+      nipExtReleaseEventId: "cc".repeat(32),
+      rsiConfirmGatePassed: true,
+      rsiConfirmPValue: 0.0039
+    }
+
+    const ScorecardHarness = Html.component({
+      name: "RsiSurgeryScorecardHarness",
+      props: Schema.Struct({}),
+      model: Schema.Struct({}),
+      message: UiSchema.TaggedEnum({}),
+      restore: false
+    }).make({
+      init: () => ({}),
+      update: {},
+      view: (h) =>
+        h.div.attrs({ "data-testid": "scorecard-root" }).children(
+          RsiPromotionReceiptCard(h, {
+            kind: "promoted",
+            loopId: "rsi_lora_loop",
+            experimentId: "exp_lora_7",
+            title: "Surgical attention-only LoRA",
+            baselineFormatted: "66.7%",
+            championFormatted: "96.7%",
+            deltaFormatted: "+30%",
+            lever: "L-F_sovereign_lora",
+            confirmPValueFormatted: "0.004",
+            regressionCount: 0,
+            marginalSpendUsdMicros: 420_000,
+            surgeryScorecard: sampleScorecard
+          }),
+          RsiChatInfoSection(h, {
+            loop: makeActiveLoopSnapshot({
+              activeSurgicalScorecard: sampleScorecard
+            })
+          })
+        )
+    })
+
+    const serverHtml = (await Effect.runPromise(HtmlServer.renderToHtml(ScorecardHarness, {}))).html
+    expect(serverHtml).toContain("Attention-only")
+    expect(serverHtml).toContain("ReasonParity")
+    expect(serverHtml).toContain("VoiceParity")
+    expect(serverHtml).toContain("SimpleQA")
+    expect(serverHtml).toContain("AgentDojo")
+    expect(serverHtml).toContain("0.041 nats")
+    expect(serverHtml).toContain("WordLoopWatch: 0")
+    expect(serverHtml).toContain("Confirm PASS")
+    expect(serverHtml).toContain("BEP 52")
+    expect(serverHtml).toContain("bep52caf")
+    expect(serverHtml).toContain("abcdef012345")
+    expect(serverHtml).toContain("$0.42")
+    expect(serverHtml.toLowerCase()).not.toMatch(/sats|bitcoin|lightning|wallet|msat/)
+
+    await Effect.runPromise(
+      Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(ScorecardHarness, {})
+        yield* play.expect(Locator.testId("rsi-surgery-loopwatch-pill")).toHaveText(
+          "WordLoopWatch: 0"
+        )
+        yield* play.expect(Locator.testId("rsi-surgery-bep52-pill")).toHaveText(
+          "BEP 52bep52caf"
+        )
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+  })
 })

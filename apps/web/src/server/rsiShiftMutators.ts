@@ -15,9 +15,12 @@ import {
   SURGERY_DEFAULT_OBJECTIVE_PROFILE,
   SURGERY_DEFAULT_TARGET_ALLOWLIST,
   SURGERY_GATE3_DEFAULT_MAX_KL_NATS,
+  type SurgeryAdapterFormat,
+  type SurgeryEditedModuleEntry,
   type SurgeryJobSpec,
   validateSurgeryJobSpec
 } from "@openagentsinc/shared/behavioral-surgery.ts"
+import type { CheckerScorecardInput } from "./behavioralSurgeryMarketplaceHelpers.ts"
 import {
   admitRsiCandidateMutation,
   type RsiFailureCode,
@@ -110,6 +113,16 @@ export interface RsiLoraEscalationConfig {
   readonly priceMsat?: number | undefined
   readonly deadlineOffsetSeconds?: number | undefined
   readonly targetRelPath?: string | undefined
+  readonly format?: SurgeryAdapterFormat | undefined
+  readonly adapterBytes?: Uint8Array | string | undefined
+  readonly moduleTargets?: ReadonlyArray<SurgeryEditedModuleEntry> | undefined
+  readonly targetAllowlistOverride?: string | undefined
+  readonly exposureLedgerClean?: boolean | undefined
+  readonly checkerScorecardOverrides?: CheckerScorecardInput | undefined
+  readonly candidateWorkspaceEdits?:
+    | ReadonlyArray<{ readonly relPath: string; readonly content: string }>
+    | undefined
+  readonly efficiencyGainBps?: number | undefined
 }
 
 export interface RsiProposerCallbackContext {
@@ -384,7 +397,7 @@ const buildLoraEscalationJobSpec = (
     const deadlineUnixS =
       Math.floor(nowMs / 1_000) + Math.max(300, Math.trunc(cfg?.deadlineOffsetSeconds ?? 7_200))
     const spec: SurgeryJobSpec = {
-      job_id: `surg_${loopSpec.slug}_${Math.floor(nowMs / 1_000)}`,
+      job_id: `surg_${loopSpec.slug}_rev${loopSpec.revision}_${nowMs}`,
       base_model_sha256: baseModelSha256,
       model_family: cfg?.modelFamily ?? "qwen4-35b-a3b",
       objective_profile: objectiveProfile,
@@ -457,12 +470,14 @@ export const makeDefaultRsiCandidateMutator = (
         const relTarget =
           ctx.targetConfig.loraEscalation?.targetRelPath ??
           `surgery/${ctx.loopSpec.slug}-surgery-job.json`
+        const extraLoraEdits = ctx.targetConfig.loraEscalation?.candidateWorkspaceEdits ?? []
+        const allLoraRelPaths = [relTarget, ...extraLoraEdits.map((e) => e.relPath)]
         let championSnap: WorkspaceTreeSnapshot | null = null
         let candidateSnap: WorkspaceTreeSnapshot | null = null
         if (ctx.workspaceDir) {
           const admission = admitRsiCandidateMutation({
             lever: "L-F_sovereign_lora",
-            touchedPaths: [relTarget],
+            touchedPaths: allLoraRelPaths,
             forbiddenPathGlobs: forbiddenGlobs
           })
           if (!admission.admitted) {
@@ -472,12 +487,21 @@ export const makeDefaultRsiCandidateMutator = (
                   ? "holdout_boundary_violated"
                   : "forbidden_path_modified",
               status: 403,
-              message: `LoRA job spec path "${relTarget}" rejected by admitRsiCandidateMutation (${admission.reason}).`,
-              attemptedPaths: [relTarget]
+              message: `LoRA job spec path "${allLoraRelPaths.join(", ")}" rejected by admitRsiCandidateMutation (${admission.reason}).`,
+              attemptedPaths: allLoraRelPaths
             })
           }
-          championSnap = yield* captureWorkspaceSnapshot(fs, pathSvc, ctx.workspaceDir, [relTarget])
-          const resolved = yield* assertSafeRelativeWorkspacePath(pathSvc, ctx.workspaceDir, relTarget)
+          championSnap = yield* captureWorkspaceSnapshot(
+            fs,
+            pathSvc,
+            ctx.workspaceDir,
+            allLoraRelPaths
+          )
+          const resolved = yield* assertSafeRelativeWorkspacePath(
+            pathSvc,
+            ctx.workspaceDir,
+            relTarget
+          )
           yield* fs.makeDirectory(pathSvc.dirname(resolved.absPath), { recursive: true }).pipe(
             Effect.flatMap(() => fs.writeFileString(resolved.absPath, `${specJson}\n`)),
             Effect.mapError(
@@ -489,10 +513,39 @@ export const makeDefaultRsiCandidateMutator = (
                 })
             )
           )
-          candidateSnap = yield* captureWorkspaceSnapshot(fs, pathSvc, ctx.workspaceDir, [relTarget])
+          for (const ed of extraLoraEdits) {
+            const edResolved = yield* assertSafeRelativeWorkspacePath(
+              pathSvc,
+              ctx.workspaceDir,
+              ed.relPath
+            )
+            yield* fs
+              .makeDirectory(pathSvc.dirname(edResolved.absPath), { recursive: true })
+              .pipe(
+                Effect.flatMap(() => fs.writeFileString(edResolved.absPath, ed.content)),
+                Effect.mapError(
+                  (e) =>
+                    new RsiShiftMutationError({
+                      code: "workspace_io_failed",
+                      status: 500,
+                      message: `Failed writing LoRA candidate edit "${ed.relPath}": ${e.message}`
+                    })
+                )
+              )
+          }
+          candidateSnap = yield* captureWorkspaceSnapshot(
+            fs,
+            pathSvc,
+            ctx.workspaceDir,
+            allLoraRelPaths
+          )
         }
 
-        const digest = sha256Hex(specJson)
+        const digest = sha256Hex(
+          extraLoraEdits.length > 0
+            ? `${specJson}:${canonicalJsonString(extraLoraEdits)}`
+            : specJson
+        )
         return {
           optimizerId: SURGERY_LORA_OPTIMIZER_ID,
           lever: "L-F_sovereign_lora",
@@ -500,9 +553,9 @@ export const makeDefaultRsiCandidateMutator = (
           hypothesisSummary: `Escalate Dev plateau to ${BEHAVIORAL_SURGERY_CONTRACT} rank-${jobSpec.max_rank} attention-only LoRA (${jobSpec.objective_profile})`,
           rawSignatureKey: sigRaw,
           normalizedDeadEndSignature: normSig,
-          touchedPaths: [relTarget],
+          touchedPaths: allLoraRelPaths,
           proposerCostUsdMicros: 50_000,
-          efficiencyGainBps: 0,
+          efficiencyGainBps: Math.trunc(ctx.targetConfig.loraEscalation?.efficiencyGainBps ?? 0),
           authorityMutantsSurvived: 0,
           artifactPayloadDigest: digest,
           settingsOrPatchDigest: digest,

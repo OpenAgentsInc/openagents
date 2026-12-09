@@ -441,3 +441,25 @@ export const RsiRunShiftInputSchema = Schema.Struct({
   timeout_ms: Schema.optional(Schema.Number)
 })
 export type RsiRunShiftInput = typeof RsiRunShiftInputSchema.Type
+
+// ---- Open Behavioral Surgery Marketplace (`openagents.surgery.*@v1`, #14548 / #14597) ----
+
+export const SURGERY_POST_ORDER_ACTION = "openagents.surgery.post_order" as const
+export const SURGERY_DELIVER_ADAPTER_ACTION = "openagents.surgery.deliver_adapter" as const
+export const SURGERY_VERIFY_GATES_ACTION = "openagents.surgery.verify_gates" as const
+export const SURGERY_SETTLE_AND_PUBLISH_ACTION = "openagents.surgery.settle_and_publish" as const
+export const SURGERY_REVOKE_ADAPTER_ACTION = "openagents.surgery.revoke_adapter" as const
+export const SURGERY_GET_JOB_ACTION = "openagents.surgery.get_job" as const
+export const SURGERY_LIST_CATALOG_ACTION = "openagents.surgery.list_catalog" as const
+
+export const OPENAGENTS_SURGERY_ACTION_NAMES = [
+  SURGERY_DELIVER_ADAPTER_ACTION,
+  SURGERY_GET_JOB_ACTION,
+  SURGERY_LIST_CATALOG_ACTION,
+  SURGERY_POST_ORDER_ACTION,
+  SURGERY_REVOKE_ADAPTER_ACTION,
+  SURGERY_SETTLE_AND_PUBLISH_ACTION,
+  SURGERY_VERIFY_GATES_ACTION
+] as const
+
+export type OpenAgentsSurgeryActionName = (typeof OPENAGENTS_SURGERY_ACTION_NAMES)[number]

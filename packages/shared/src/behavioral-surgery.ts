@@ -12,6 +12,7 @@
  *   for OpenAgents Desktop / Web UI (zero sats, Lightning, or wallet fields).
  */
 import { Effect, Schema } from "effect"
+import { bytesToHex, concatBytes, sha256Bytes, utf8Encode } from "./sha256.ts"
 
 export const BEHAVIORAL_SURGERY_CONTRACT = "behavioral-surgery-v1" as const
 export const BEHAVIORAL_SURGERY_PROTO_PACKAGE = "openagents.surgery.v1alpha1" as const
@@ -256,6 +257,11 @@ export const SurgeryScorecardDisplaySummary = Schema.Struct({
   evalReportCount: Schema.Number,
   evaluatorPubkey: Schema.String,
   evaluatedAtUnixS: Schema.Number,
+  bep52PiecesRoot: Schema.optional(Schema.String),
+  bep52InfohashV2: Schema.optional(Schema.String),
+  nipExtReleaseEventId: Schema.optional(Schema.String),
+  rsiConfirmGatePassed: Schema.optional(Schema.Boolean),
+  rsiConfirmPValue: Schema.optional(Schema.Number),
   gate7: Schema.optional(Gate7ColleagueAlignmentDisplaySummary)
 })
 export type SurgeryScorecardDisplaySummary = typeof SurgeryScorecardDisplaySummary.Type
@@ -658,9 +664,17 @@ export function validateGate7ColleagueAlignment(
  */
 export function toSurgeryScorecardDisplaySummary(
   manifest: SurgeryAdapterManifest,
-  gate7Policy?: Partial<Gate7ValidationPolicy> | undefined
+  gate7Policy?: Partial<Gate7ValidationPolicy> | undefined,
+  extraDisplay?: {
+    readonly nipExtReleaseEventId?: string | undefined
+    readonly rsiConfirmGatePassed?: boolean | undefined
+    readonly rsiConfirmPValue?: number | undefined
+  } | undefined
 ): SurgeryScorecardDisplaySummary {
   const sc = manifest.scorecard
+  const piecesRootNorm = normalizeSha256Hex(manifest.bep52_pieces_root)
+  const infohashV2Norm = normalizeSha256Hex(manifest.bep52_infohash_v2)
+  const releaseEventNorm = normalizeSha256Hex(extraDisplay?.nipExtReleaseEventId)
   const gate7 =
     sc.gate7_colleague_alignment !== undefined
       ? {
@@ -711,6 +725,16 @@ export function toSurgeryScorecardDisplaySummary(
     evalReportCount: manifest.eval_report_event_ids.length,
     evaluatorPubkey: sc.evaluator_pubkey.toLowerCase(),
     evaluatedAtUnixS: sc.evaluated_at_unix_s,
+    ...(piecesRootNorm !== null ? { bep52PiecesRoot: piecesRootNorm } : {}),
+    ...(infohashV2Norm !== null ? { bep52InfohashV2: infohashV2Norm } : {}),
+    ...(releaseEventNorm !== null ? { nipExtReleaseEventId: releaseEventNorm } : {}),
+    ...(extraDisplay?.rsiConfirmGatePassed !== undefined
+      ? { rsiConfirmGatePassed: extraDisplay.rsiConfirmGatePassed }
+      : {}),
+    ...(extraDisplay?.rsiConfirmPValue !== undefined &&
+    Number.isFinite(extraDisplay.rsiConfirmPValue)
+      ? { rsiConfirmPValue: extraDisplay.rsiConfirmPValue }
+      : {}),
     ...(gate7 !== undefined ? { gate7 } : {})
   }
 }
@@ -1014,4 +1038,293 @@ export function admitColleagueAlignmentAdapter(
       requireGate7: true
     }
   })
+}
+
+// ---------------------------------------------------------------------------
+// Static Attention-Only Target Admission (`bi_admit_surgical_target` mirror)
+// Mirrors `vendor/psionic/psionic/lib/post-train/bounded-ipo.coax` lines 266–324
+// ---------------------------------------------------------------------------
+
+export const BI_MAX_SURGICAL_RANK = 128
+export const BI_DEFAULT_MAX_REL_DELTA = 0.05
+
+export const SURGERY_FORBIDDEN_MODULE_SEGMENTS = [
+  "gate_proj",
+  ".g_proj",
+  "attn_gate",
+  "experts",
+  ".mlp.",
+  "ffn_",
+  "router",
+  "vision",
+  "audio",
+  "mm_projector",
+  "embed_tokens",
+  "lm_head",
+  ".mtp.",
+  "nextn",
+  ".ple."
+] as const
+
+export const SURGERY_ALLOWED_ATTN_LEAVES = [
+  ".q_proj",
+  ".k_proj",
+  ".v_proj",
+  ".o_proj",
+  ".qkv_proj",
+  ".in_proj_qkv",
+  ".out_proj",
+  ".q_a_proj",
+  ".q_b_proj",
+  ".kv_a_proj_with_mqa",
+  ".kv_b_proj",
+  ".attn_q.weight",
+  ".attn_k.weight",
+  ".attn_v.weight",
+  ".attn_output.weight",
+  ".attn_qkv.weight",
+  ".ssm_out.weight"
+] as const
+
+export type BiSurgicalTargetStatus =
+  | "ok"
+  | "invalid_input"
+  | "rank_out_of_range"
+  | "target_forbidden"
+  | "delta_exceeded"
+
+export interface SurgeryEditedModuleEntry {
+  readonly key: string
+  readonly rank: number
+  readonly relDelta: number
+}
+
+export const SurgeryEditedModuleEntrySchema = Schema.Struct({
+  key: Schema.String,
+  rank: Schema.Number,
+  relDelta: Schema.Number
+})
+
+export function biHasForbiddenSegment(key: string): boolean {
+  for (let i = 0; i < SURGERY_FORBIDDEN_MODULE_SEGMENTS.length; i += 1) {
+    if (key.includes(SURGERY_FORBIDDEN_MODULE_SEGMENTS[i]!)) {
+      return true
+    }
+  }
+  return false
+}
+
+export function biIsAllowedAttnLeaf(key: string): boolean {
+  for (let i = 0; i < SURGERY_ALLOWED_ATTN_LEAVES.length; i += 1) {
+    if (key.endsWith(SURGERY_ALLOWED_ATTN_LEAVES[i]!)) {
+      return true
+    }
+  }
+  return false
+}
+
+/**
+ * Bit-exact TypeScript mirror of `bi_admit_surgical_target` in
+ * `vendor/psionic/psionic/lib/post-train/bounded-ipo.coax`.
+ *
+ * Statically blocks MoE experts, routers, MLP/FFN projections, attention gates,
+ * MTP/NextN heads, vision/audio projectors, embeddings, LM head, and PLE weights.
+ */
+export function biAdmitSurgicalTarget(
+  key: string,
+  rank: number,
+  relDelta: number,
+  relDeltaLimit = BI_DEFAULT_MAX_REL_DELTA
+): BiSurgicalTargetStatus {
+  if (
+    typeof key !== "string" ||
+    key.length === 0 ||
+    !Number.isFinite(relDelta) ||
+    relDelta < 0 ||
+    !Number.isFinite(relDeltaLimit) ||
+    relDeltaLimit <= 0
+  ) {
+    return "invalid_input"
+  }
+  if (!Number.isInteger(rank) || rank < 1 || rank > BI_MAX_SURGICAL_RANK) {
+    return "rank_out_of_range"
+  }
+  if (biHasForbiddenSegment(key) || !biIsAllowedAttnLeaf(key)) {
+    return "target_forbidden"
+  }
+  if (relDelta > relDeltaLimit) {
+    return "delta_exceeded"
+  }
+  return "ok"
+}
+
+export interface SurgicalModuleSurfaceAudit {
+  readonly admitted: boolean
+  readonly nModules: number
+  readonly maxRank: number
+  readonly meanRelDelta: number
+  readonly maxRelDelta: number
+  readonly violations: ReadonlyArray<{
+    readonly key: string
+    readonly status: Exclude<BiSurgicalTargetStatus, "ok">
+  }>
+}
+
+/**
+ * Audits all edited LoRA tensors in a candidate adapter against `biAdmitSurgicalTarget`.
+ * Fails closed on empty module lists or any single forbidden/out-of-bounds tensor.
+ */
+export function admitSurgicalModuleSurface(
+  modules: ReadonlyArray<SurgeryEditedModuleEntry>,
+  options?: {
+    readonly maxRank?: number | undefined
+    readonly relDeltaLimit?: number | undefined
+  } | undefined
+): SurgicalModuleSurfaceAudit {
+  const relDeltaLimit = options?.relDeltaLimit ?? SURGERY_DEFAULT_MAX_REL_DELTA
+  const maxRankCap = Math.min(BI_MAX_SURGICAL_RANK, options?.maxRank ?? SURGERY_DEFAULT_MAX_RANK)
+  if (modules.length === 0) {
+    return {
+      admitted: false,
+      nModules: 0,
+      maxRank: 0,
+      meanRelDelta: 0,
+      maxRelDelta: 0,
+      violations: [{ key: "<empty>", status: "invalid_input" }]
+    }
+  }
+  const violations: Array<{
+    readonly key: string
+    readonly status: Exclude<BiSurgicalTargetStatus, "ok">
+  }> = []
+  let maxRank = 0
+  let sumDelta = 0
+  let maxRelDelta = 0
+
+  for (let i = 0; i < modules.length; i += 1) {
+    const m = modules[i]!
+    const st = biAdmitSurgicalTarget(m.key, m.rank, m.relDelta, relDeltaLimit)
+    if (st !== "ok") {
+      violations.push({ key: m.key, status: st })
+    } else if (m.rank > maxRankCap) {
+      violations.push({ key: m.key, status: "rank_out_of_range" })
+    }
+    if (Number.isFinite(m.rank) && m.rank > maxRank) {
+      maxRank = m.rank
+    }
+    if (Number.isFinite(m.relDelta) && m.relDelta >= 0) {
+      sumDelta += m.relDelta
+      if (m.relDelta > maxRelDelta) {
+        maxRelDelta = m.relDelta
+      }
+    }
+  }
+
+  return {
+    admitted: violations.length === 0,
+    nModules: modules.length,
+    maxRank,
+    meanRelDelta: sumDelta / modules.length,
+    maxRelDelta,
+    violations
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic PirateFace BEP 52 Per-File Swarm Locators (`btmh` + `btih`)
+// ---------------------------------------------------------------------------
+
+export const BEP52_BLOCK_BYTES = 16_384
+
+export interface SurgeryBep52SwarmLocators {
+  readonly fileName: string
+  readonly byteLength: number
+  readonly adapterSha256: string
+  readonly bep52PiecesRoot: string
+  readonly bep52InfohashV2: string
+  readonly btihCompatV1: string
+  readonly magnetUri: string
+}
+
+const bencodeByteString = (bytes: Uint8Array): Uint8Array =>
+  concatBytes(utf8Encode(`${bytes.byteLength}:`), bytes)
+
+const bencodeUtf8 = (text: string): Uint8Array => bencodeByteString(utf8Encode(text))
+
+const bencodeInt = (n: number): Uint8Array => utf8Encode(`i${Math.trunc(n)}e`)
+
+/**
+ * Computes deterministic BitTorrent v2 (BEP 52) 16 KiB Merkle `pieces root`,
+ * single-file `info` dictionary SHA-256 (`urn:btmh:1220<infohash_v2>`),
+ * deterministic 40-hex `urn:btih:` hybrid swarm tag, and PirateFace magnet URI.
+ */
+export function computeSurgeryBep52Locators(
+  fileName: string,
+  bytes: Uint8Array
+): SurgeryBep52SwarmLocators {
+  const cleanName = fileName.trim().replace(/^\/+/, "").split("/").pop() || "adapter_model.safetensors"
+  const adapterSha256 = bytesToHex(sha256Bytes(bytes))
+
+  const blockCount = Math.max(1, Math.ceil(bytes.byteLength / BEP52_BLOCK_BYTES))
+  let leafCap = 1
+  while (leafCap < blockCount) {
+    leafCap <<= 1
+  }
+  let layer: Array<Uint8Array> = []
+  for (let i = 0; i < blockCount; i += 1) {
+    const start = i * BEP52_BLOCK_BYTES
+    const end = Math.min(bytes.byteLength, start + BEP52_BLOCK_BYTES)
+    layer.push(sha256Bytes(bytes.subarray(start, end)))
+  }
+  const zeroHash = new Uint8Array(32)
+  while (layer.length < leafCap) {
+    layer.push(zeroHash)
+  }
+  while (layer.length > 1) {
+    const nextLayer: Array<Uint8Array> = []
+    for (let i = 0; i < layer.length; i += 2) {
+      nextLayer.push(sha256Bytes(layer[i]!, layer[i + 1]!))
+    }
+    layer = nextLayer
+  }
+  const piecesRootBytes = layer[0]!
+  const bep52PiecesRoot = bytesToHex(piecesRootBytes)
+
+  // Canonical BEP 52 single-file `info` dictionary (lexicographically sorted keys:
+  // "file tree", "meta version", "name", "piece length")
+  const fileLeafDict = concatBytes(
+    utf8Encode("d0:d"),
+    bencodeUtf8("length"),
+    bencodeInt(bytes.byteLength),
+    bencodeUtf8("pieces root"),
+    bencodeByteString(piecesRootBytes),
+    utf8Encode("ee")
+  )
+  const fileTreeDict = concatBytes(utf8Encode("d"), bencodeUtf8(cleanName), fileLeafDict, utf8Encode("e"))
+  const infoDict = concatBytes(
+    utf8Encode("d"),
+    bencodeUtf8("file tree"),
+    fileTreeDict,
+    bencodeUtf8("meta version"),
+    bencodeInt(2),
+    bencodeUtf8("name"),
+    bencodeUtf8(cleanName),
+    bencodeUtf8("piece length"),
+    bencodeInt(BEP52_BLOCK_BYTES),
+    utf8Encode("e")
+  )
+  const infohashV2Bytes = sha256Bytes(infoDict)
+  const bep52InfohashV2 = bytesToHex(infohashV2Bytes)
+  const btihCompatV1 = bytesToHex(sha256Bytes(utf8Encode("btih-v1:"), infoDict).subarray(0, 20))
+  const magnetUri = `magnet:?xt=urn:btmh:1220${bep52InfohashV2}&xt=urn:btih:${btihCompatV1}&dn=${encodeURIComponent(cleanName)}`
+
+  return {
+    fileName: cleanName,
+    byteLength: bytes.byteLength,
+    adapterSha256,
+    bep52PiecesRoot,
+    bep52InfohashV2,
+    btihCompatV1,
+    magnetUri
+  }
 }

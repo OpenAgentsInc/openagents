@@ -1,6 +1,6 @@
 {
   "catalogMode": "all",
-  "count": 307,
+  "count": 314,
   "actions": [
     {
       "description": "Cancel an unconsumed access request made by this credential.",
@@ -34834,6 +34834,252 @@
         ],
         "type": "object"
       },
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Deliver a cryptographically pinned attention-only LoRA adapter via NIP-CJ (25920/26920) with BEP 52 swarm Merkle locators.",
+      "digest": "sha256:7bb250018bd3ed2666392810732da7f8a4d311b5455a1dc63727fbc39d3e4c92",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "adapter_payload": {
+            "type": "string"
+          },
+          "exposure_ledger_clean": {
+            "type": "boolean"
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "format": {
+            "enum": [
+              "peft_safetensors",
+              "gguf_lora_v3"
+            ],
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "pylon_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--surgery--deliver_adapter",
+      "name": "openagents.surgery.deliver_adapter",
+      "namespace": "openagents.surgery",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Read behavioral-surgery-v1 job status, Nostr event references, and UI-safe Gate 1-7 scorecard summary.",
+      "digest": "sha256:39fa7791d083ab8365a7c251048b38e352114a976d3f57c340eed12e93dcd2bb",
+      "effect": "read",
+      "idempotency": "no_side_effects",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--surgery--get_job",
+      "name": "openagents.surgery.get_job",
+      "namespace": "openagents.surgery",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "List published NIP-EXT (3184) behavioral-surgery-v1 attention LoRA packages and UI-safe Gate 1-7 scorecards.",
+      "digest": "sha256:656e86426a7bac4c5e1d63a5cee8ea293d8f2f78903c957609fe732f6a08d40e",
+      "effect": "view",
+      "idempotency": "no_side_effects",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {},
+        "type": "object"
+      },
+      "mcpName": "openagents--surgery--list_catalog",
+      "name": "openagents.surgery.list_catalog",
+      "namespace": "openagents.surgery",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Publish a signed NIP-MKT (3192/30192) behavioral-surgery-v1 SurgeryJobSpec order and lock conditional escrow.",
+      "digest": "sha256:885a18f44690dd93ba71eb73f63e2b11a17457c96b05cf2eb5970547ffc4b9a5",
+      "effect": "create",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "base_model_sha256": {
+            "type": "string"
+          },
+          "deadline_unix_s": {
+            "type": "integer"
+          },
+          "eval_suite_sha256s": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "max_kl_nats": {
+            "type": "number"
+          },
+          "max_rank": {
+            "type": "integer"
+          },
+          "max_rel_delta": {
+            "type": "number"
+          },
+          "model_family": {
+            "type": "string"
+          },
+          "objective_profile": {
+            "type": "string"
+          },
+          "price_msat": {
+            "type": "integer"
+          },
+          "quorum_threshold": {
+            "type": "integer"
+          },
+          "reviewer_pubkeys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "rubric_sha256": {
+            "type": "string"
+          },
+          "target_allowlist": {
+            "type": "string"
+          },
+          "var_keep": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "base_model_sha256",
+          "rubric_sha256"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--surgery--post_order",
+      "name": "openagents.surgery.post_order",
+      "namespace": "openagents.surgery",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Publish an irreversible NIP-EXT (3185) revocation for a surgical LoRA adapter and enforce immediate admission refusal.",
+      "digest": "sha256:f99eb551797666a7684850e14a5663b66b2977abf7280c4b16b9e850dd471d3c",
+      "effect": "manage",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "adapter_id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "adapter_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--surgery--revoke_adapter",
+      "name": "openagents.surgery.revoke_adapter",
+      "namespace": "openagents.surgery",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Settle conditional escrow strictly on passing Gate 1-6 Checker quorum (0 on failure) and publish immutable NIP-EXT (3184) + PirateFace BEP 52 swarm release.",
+      "digest": "sha256:ee1661f2813e0f79f6d3ac07f82754f49b70a15f8c11a41f5b141e875c074b00",
+      "effect": "manage",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "package_slug": {
+            "type": "string"
+          },
+          "rsi_confirm_passed": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--surgery--settle_and_publish",
+      "name": "openagents.surgery.settle_and_publish",
+      "namespace": "openagents.surgery",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Run independent Checker static bi_admit_surgical_target + Gates 1-6 (+ Gate 7) verification and emit a signed NIP-EVAL (3189) report.",
+      "digest": "sha256:b5b708e5586cf5c68a97bed4a77b2b9653e9c18d388fce68e3cf30f0d743b45b",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "gate3_kl_nats": {
+            "type": "number"
+          },
+          "gate6_loop_watch_count": {
+            "type": "integer"
+          },
+          "gate6_reason_parity_pass": {
+            "type": "boolean"
+          },
+          "gate6_voice_parity_pass": {
+            "type": "boolean"
+          },
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--surgery--verify_gates",
+      "name": "openagents.surgery.verify_gates",
+      "namespace": "openagents.surgery",
       "publisher": "openagents",
       "version": 1
     },

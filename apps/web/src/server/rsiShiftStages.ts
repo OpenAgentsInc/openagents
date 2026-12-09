@@ -10,7 +10,10 @@ import { spawn } from "node:child_process"
 import { Duration, Effect, type FileSystem, Option, type Path, Ref, Schema } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import type { CutoffDecisionKind } from "@openagentsinc/shared/autonomous-substrate.ts"
-import type { SurgeryJobSpec } from "@openagentsinc/shared/behavioral-surgery.ts"
+import type {
+  SurgeryJobSpec,
+  SurgeryScorecardDisplaySummary
+} from "@openagentsinc/shared/behavioral-surgery.ts"
 import {
   computeRsiExpectedLossMicros,
   evaluateRsiCanarySprt,
@@ -49,8 +52,15 @@ import {
 import {
   type AppliedCandidateMutation,
   restoreWorkspaceSnapshot,
-  type RsiCandidatePatchRecipe
+  type RsiCandidatePatchRecipe,
+  type RsiLoraEscalationConfig
 } from "./rsiShiftMutators.ts"
+import {
+  type BehavioralSurgeryMarketplaceServiceApi,
+  buildDefaultCleanAttentionModules,
+  type SurgeryForgeShiftReceipt,
+  toSurgeryForgeShiftReceipt
+} from "./BehavioralSurgeryMarketplaceService.ts"
 import type { SessionEventStoreApi } from "./SessionEventStore.ts"
 
 const DEFAULT_GOLDEN_TIMEOUT_MS = 30_000
@@ -64,6 +74,7 @@ export type RsiShiftOutcomeKind =
   | "rolled_back_rung0"
   | "rolled_back_sprt_bailout"
   | "rolled_back_dev_plateau"
+  | "rolled_back_surgery_gates"
   | "rolled_back_confirm_or_refinery"
   | "halted_budget_cutoff"
   | "rejected_boundary_or_forbidden"
@@ -93,6 +104,7 @@ export interface RsiShiftRunReport {
   readonly compiledArtifact: CompiledCandidateArtifactReceipt | null
   readonly reanchorFit: ReAnchorFitResult | null
   readonly surgeryJobSpec: SurgeryJobSpec | null
+  readonly surgeryForgeReceipt?: SurgeryForgeShiftReceipt | null | undefined
   readonly promotionReceipt: RsiPromotionReceipt | null
   readonly chatEventAppended: boolean
   readonly errorReason: string | null
@@ -201,9 +213,18 @@ export const appendPromotionChatTurnEffect = (params: {
   readonly receipt: RsiPromotionReceipt
   readonly hypothesisSummary: string
   readonly workspaceDir: string | undefined
+  readonly surgeryScorecard?: SurgeryScorecardDisplaySummary | null | undefined
 }): Effect.Effect<boolean> => {
   if (!params.sessionEvents) return Effect.succeed(false)
-  const { sessionEvents, rec, conversationId, receipt, hypothesisSummary, workspaceDir } = params
+  const {
+    sessionEvents,
+    rec,
+    conversationId,
+    receipt,
+    hypothesisSummary,
+    workspaceDir,
+    surgeryScorecard
+  } = params
   const accountId = rec.spec.ownerAccountId
   const turnId = `turn_rsi_promo_${receipt.promotionId}`
   const toolOutputJson = canonicalJsonString({
@@ -217,7 +238,8 @@ export const appendPromotionChatTurnEffect = (params: {
     monthlyCapUsdMicros: rec.spec.budget.monthlyCapUsdMicros,
     promotionsCount: rec.totalPromotions,
     totalRunsCount: rec.totalExperiments,
-    lessonsCount: rec.lessonsCount
+    lessonsCount: rec.lessonsCount,
+    ...(surgeryScorecard ? { surgeryScorecard } : {})
   })
   const summaryLine = `Promoted ${receipt.claimId} (${hypothesisSummary}) — Confirm McNemar p = ${receipt.pMcNemarOneSided.toFixed(4)}, marginal spend ${formatRsiUsdCredits(receipt.spentUsdMicros)}.`
 
@@ -374,6 +396,8 @@ export interface ExecuteStages4And5Input {
   readonly pathSvc: Path.Path
   readonly scorerRunner: RsiScorerRunnerApi
   readonly sessionEvents: SessionEventStoreApi | undefined
+  readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
+  readonly loraEscalation?: RsiLoraEscalationConfig | undefined
   readonly callAction: (
     caller: ActionCallerContext,
     scope: ActionScopeKind,
@@ -410,11 +434,146 @@ export const executeShiftStages4And5Effect = (
       pathSvc,
       scorerRunner,
       sessionEvents,
+      surgeryMarketplace,
+      loraEscalation,
       callAction
     } = ctx
 
     let shiftDebitedMicros = 0
     const trialTimeoutMs = Math.min(60_000, Math.max(500, bundle.scorerSpec.timeoutSeconds * 1_000))
+
+    // -------------------------------------------------------------------------
+    // L-F Sovereign LoRA Auto-Forge Pre-Stage: NIP-MKT (3192) -> NIP-CJ (26920) -> Checker NIP-EVAL (3189) Gate 1-6
+    // -------------------------------------------------------------------------
+    let activeSurgeryJobId: string | null = null
+    if (applied.surgeryJobSpec !== null && surgeryMarketplace !== undefined) {
+      const forgePreStage = yield* Effect.gen(function* () {
+        const jobSpecForClaim: SurgeryJobSpec = {
+          ...applied.surgeryJobSpec!,
+          job_id: `surg_${rec.spec.slug}_${claimId}`
+        }
+        const posted = yield* surgeryMarketplace.postOrder({ spec: jobSpecForClaim })
+        yield* surgeryMarketplace.registerPylonBeacon({
+          pylonId: "pylon_rsi_lora_auto_01",
+          hardwareClass: "tpu-v6e-8"
+        })
+        yield* surgeryMarketplace.deliverAdapter({
+          jobId: posted.jobId,
+          pylonId: "pylon_rsi_lora_auto_01",
+          format: loraEscalation?.format ?? "gguf_lora_v3",
+          ...(loraEscalation?.adapterBytes !== undefined
+            ? { adapterBytes: loraEscalation.adapterBytes }
+            : {}),
+          moduleTargets:
+            loraEscalation?.moduleTargets ??
+            buildDefaultCleanAttentionModules(applied.surgeryJobSpec!.max_rank),
+          ...(loraEscalation?.targetAllowlistOverride !== undefined
+            ? { targetAllowlistOverride: loraEscalation.targetAllowlistOverride }
+            : {}),
+          exposureLedgerClean: loraEscalation?.exposureLedgerClean ?? true
+        })
+        return yield* surgeryMarketplace.verifyDeliveryWithChecker({
+          jobId: posted.jobId,
+          ...(loraEscalation?.checkerScorecardOverrides !== undefined
+            ? { scorecard: loraEscalation.checkerScorecardOverrides }
+            : {})
+        })
+      }).pipe(
+        Effect.mapError(
+          (err) => new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+        )
+      )
+
+      activeSurgeryJobId = forgePreStage.job.jobId
+      if (!forgePreStage.report.admittedByGate1To6) {
+        const refundedJob = yield* surgeryMarketplace
+          .settleAndPublish({
+            jobId: activeSurgeryJobId,
+            rsiConfirmPassed: false
+          })
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+            )
+          )
+        const forgeReceipt = toSurgeryForgeShiftReceipt(refundedJob)
+        yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
+
+        const gateFailCostMicros = applied.proposerCostUsdMicros
+        yield* callAction(proposerCaller, scope, scopeId, "openagents.rsi.evaluate_rung", {
+          loop_id: rec.spec.loopId,
+          claim_id: claimId,
+          rung: "rung0",
+          passed: false,
+          golden_regressed: false,
+          harness_errors: 0,
+          touched_paths: applied.touchedPaths,
+          spent_usd_micros: gateFailCostMicros
+        })
+        shiftDebitedMicros += gateFailCostMicros
+
+        const failReasonStr = forgeReceipt.rejectionReasons.join("; ") || "surgery_gates_failed"
+        yield* callAction(ownerCaller, scope, scopeId, "openagents.rsi.promote_or_rollback", {
+          loop_id: rec.spec.loopId,
+          claim_id: claimId,
+          force_rollback: true,
+          surgery_gates_1_to_7_passed: false,
+          first_bad_seq: 1,
+          failure_code: "F2_BLIND_MUTATION",
+          reason: `Surgical LoRA rejected by Checker NIP-EVAL 3189 (${failReasonStr}); settled 0 and rolled back.`
+        })
+        return {
+          loopId: rec.spec.loopId,
+          slug: rec.spec.slug,
+          fencingEpoch,
+          outcome: "rolled_back_surgery_gates",
+          shiftState: rec.spec.status,
+          promoted: false,
+          claimId,
+          lever: applied.lever,
+          optimizerId: applied.optimizerId,
+          failureCodeAutopsied: "F2_BLIND_MUTATION",
+          firstBadSeq: 1,
+          cutoffDecision: budgetGate.cutoff,
+          conserving85: budgetGate.conserving85,
+          scheduleCadenceMultiplier: budgetGate.scheduleCadenceMultiplier,
+          canaryPairsEvaluated: 0,
+          canaryTotalCases: bundle.splits.canaryCaseIds.length,
+          sprtBailedOutEarly: false,
+          confirmAbbaPairsEvaluated: 0,
+          debitedUsdMicros: shiftDebitedMicros,
+          debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+          compiledArtifact,
+          reanchorFit: applied.reanchorFit,
+          surgeryJobSpec: applied.surgeryJobSpec,
+          surgeryForgeReceipt: forgeReceipt,
+          promotionReceipt: null,
+          chatEventAppended: false,
+          errorReason: failReasonStr
+        }
+      }
+    }
+
+    const settlePendingSurgeryAsRefunded = (): Effect.Effect<
+      SurgeryForgeShiftReceipt | null,
+      ActionInvokeError
+    > =>
+      activeSurgeryJobId !== null && surgeryMarketplace !== undefined
+        ? surgeryMarketplace
+            .settleAndPublish({ jobId: activeSurgeryJobId, rsiConfirmPassed: false })
+            .pipe(
+              Effect.map(toSurgeryForgeShiftReceipt),
+              Effect.mapError(
+                (err) =>
+                  new ActionInvokeError({
+                    status: err.status,
+                    code: err.code,
+                    message: err.message
+                  })
+              )
+            )
+        : Effect.succeed(null)
 
     const runSingleArmProbe = (
       arm: "champion" | "candidate",
@@ -512,6 +671,7 @@ export const executeShiftStages4And5Effect = (
     const rung0Verdict = asRecord(rung0Res["verdict"]) as unknown as RsiRungVerdict
 
     if (!rung0Verdict.passed) {
+      const refundedSurgery = yield* settlePendingSurgeryAsRefunded()
       yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
       yield* callAction(ownerCaller, scope, scopeId, "openagents.rsi.promote_or_rollback", {
         loop_id: rec.spec.loopId,
@@ -546,6 +706,7 @@ export const executeShiftStages4And5Effect = (
         compiledArtifact,
         reanchorFit: applied.reanchorFit,
         surgeryJobSpec: applied.surgeryJobSpec,
+        surgeryForgeReceipt: refundedSurgery,
         promotionReceipt: null,
         chatEventAppended: false,
         errorReason: "golden_regressed"
@@ -648,6 +809,7 @@ export const executeShiftStages4And5Effect = (
     shiftDebitedMicros += rung1Verdict.spentUsdMicros
 
     if (!rung1Verdict.passed || sprtBailedOutEarly) {
+      const refundedSurgery = yield* settlePendingSurgeryAsRefunded()
       yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
       const failCode = applied.failureCode ?? "F6_PREMATURE_FINISH"
       yield* callAction(ownerCaller, scope, scopeId, "openagents.rsi.promote_or_rollback", {
@@ -683,6 +845,7 @@ export const executeShiftStages4And5Effect = (
         compiledArtifact,
         reanchorFit: applied.reanchorFit,
         surgeryJobSpec: applied.surgeryJobSpec,
+        surgeryForgeReceipt: refundedSurgery,
         promotionReceipt: null,
         chatEventAppended: false,
         errorReason: rung1Verdict.stopReason
@@ -760,6 +923,7 @@ export const executeShiftStages4And5Effect = (
     shiftDebitedMicros += rung2Verdict.spentUsdMicros
 
     if (!rung2Verdict.passed) {
+      const refundedSurgery = yield* settlePendingSurgeryAsRefunded()
       yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
       const failCode = applied.failureCode ?? "F7_DEAD_END_THRASH"
       yield* callAction(ownerCaller, scope, scopeId, "openagents.rsi.promote_or_rollback", {
@@ -795,6 +959,7 @@ export const executeShiftStages4And5Effect = (
         compiledArtifact,
         reanchorFit: applied.reanchorFit,
         surgeryJobSpec: applied.surgeryJobSpec,
+        surgeryForgeReceipt: refundedSurgery,
         promotionReceipt: null,
         chatEventAppended: false,
         errorReason: rung2Verdict.stopReason
@@ -922,6 +1087,25 @@ export const executeShiftStages4And5Effect = (
     // Stage 5: `promote_or_rollback` + Live `SessionEventStore` Chat Receipt
     // -------------------------------------------------------------------------
     if (rung3Verdict.passed && confirmEvaluation.gate.passed) {
+      let settledSurgeryReceipt: SurgeryForgeShiftReceipt | null = null
+      if (activeSurgeryJobId !== null && surgeryMarketplace !== undefined) {
+        const settledJob = yield* surgeryMarketplace
+          .settleAndPublish({
+            jobId: activeSurgeryJobId,
+            packageSlug: `${rec.spec.slug}-lora`,
+            version: `1.0.${rec.totalPromotions + 1}`,
+            rsiConfirmPassed: true,
+            rsiConfirmPValue: confirmEvaluation.gate.pMcNemarOneSided
+          })
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+            )
+          )
+        settledSurgeryReceipt = toSurgeryForgeShiftReceipt(settledJob)
+      }
+
       yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.candidateSnapshot).pipe(
         Effect.mapError(
           (e) => new ActionInvokeError({ status: 500, code: e.code, message: e.message })
@@ -948,6 +1132,12 @@ export const executeShiftStages4And5Effect = (
         p95LatencyMs: Math.round(250 * effFactor),
         scoreBps: normCandScore
       })
+      const loraArtifactRef =
+        settledSurgeryReceipt?.admitted &&
+        settledSurgeryReceipt.adapterSha256 &&
+        settledSurgeryReceipt.bep52InfohashV2
+          ? `lora:${settledSurgeryReceipt.adapterSha256.slice(0, 12)}@bep52:${settledSurgeryReceipt.bep52InfohashV2.slice(0, 12)}`
+          : undefined
       const promoRes = yield* callAction(
         ownerCaller,
         scope,
@@ -963,6 +1153,10 @@ export const executeShiftStages4And5Effect = (
           train_split_sha256: devSplitSha256,
           holdout_split_sha256: confirmEvaluation.confirmSplitSha256,
           optimizer_kind: resolveHonestOptimizerForLever(applied.lever, applied.optimizerId),
+          ...(settledSurgeryReceipt !== null
+            ? { surgery_gates_1_to_7_passed: settledSurgeryReceipt.admitted }
+            : {}),
+          ...(loraArtifactRef !== undefined ? { artifact_ref: loraArtifactRef } : {}),
           cost_evidence: {
             champion_expected_loss_micros: championExpectedLossMicros,
             candidate_expected_loss_micros: candidateExpectedLossMicros
@@ -978,7 +1172,8 @@ export const executeShiftStages4And5Effect = (
               conversationId: effectiveConversationId,
               receipt,
               hypothesisSummary: applied.hypothesisSummary,
-              workspaceDir
+              workspaceDir,
+              surgeryScorecard: settledSurgeryReceipt?.scorecardSummary ?? null
             })
           : false
 
@@ -1006,6 +1201,7 @@ export const executeShiftStages4And5Effect = (
           compiledArtifact,
           reanchorFit: applied.reanchorFit,
           surgeryJobSpec: applied.surgeryJobSpec,
+          surgeryForgeReceipt: settledSurgeryReceipt,
           promotionReceipt: receipt,
           chatEventAppended: chatSent,
           errorReason: null
@@ -1013,6 +1209,7 @@ export const executeShiftStages4And5Effect = (
       }
     }
 
+    const refundedConfirmSurgery = yield* settlePendingSurgeryAsRefunded()
     yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
     const failCode = applied.failureCode ?? "F7_DEAD_END_THRASH"
     yield* callAction(ownerCaller, scope, scopeId, "openagents.rsi.promote_or_rollback", {
@@ -1049,6 +1246,7 @@ export const executeShiftStages4And5Effect = (
       compiledArtifact,
       reanchorFit: applied.reanchorFit,
       surgeryJobSpec: applied.surgeryJobSpec,
+      surgeryForgeReceipt: refundedConfirmSurgery,
       promotionReceipt: null,
       chatEventAppended: false,
       errorReason: "confirm_quarantined"

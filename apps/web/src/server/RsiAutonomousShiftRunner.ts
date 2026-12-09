@@ -38,6 +38,10 @@ import {
   ActionInvokeService,
   type ActionInvokeServiceApi
 } from "./ActionInvokeService.ts"
+import {
+  BehavioralSurgeryMarketplaceService,
+  type BehavioralSurgeryMarketplaceServiceApi
+} from "./BehavioralSurgeryMarketplaceService.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 import {
   canonicalJsonString,
@@ -117,6 +121,7 @@ export interface MakeRsiAutonomousShiftRunnerDeps {
   readonly pathSvc: Path.Path
   readonly creditLedger?: CreditLedgerServiceApi | undefined
   readonly sessionEvents?: SessionEventStoreApi | undefined
+  readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
   readonly scorerRunner?: RsiScorerRunnerApi | undefined
   readonly defaultMutator?: RsiCandidateMutator | undefined
   readonly maxConcurrentEvalShifts?: number | undefined
@@ -184,7 +189,8 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
       fs,
       pathSvc,
       creditLedger,
-      sessionEvents
+      sessionEvents,
+      surgeryMarketplace
     } = deps
     const scorerRunner = deps.scorerRunner ?? defaultSubprocessScorerRunner
     const defaultMutator = deps.defaultMutator ?? makeDefaultRsiCandidateMutator(fs, pathSvc)
@@ -300,12 +306,24 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
         cfgMap.get(`${scope}:${scopeId}:${rec.spec.loopId}`) ??
         cfgMap.get(`${scope}:${scopeId}:${rec.spec.slug}`) ??
         {}
-      const mergedTargetCfg: RsiLoopShiftTargetConfig = {
+      const rawMergedCfg: RsiLoopShiftTargetConfig = {
         ...storedCfg,
         ...request.targetConfigOverride,
         ...(request.workspaceDir !== undefined ? { workspaceDir: request.workspaceDir } : {}),
         ...(request.conversationId !== undefined ? { conversationId: request.conversationId } : {})
       }
+      const mergedTargetCfg: RsiLoopShiftTargetConfig =
+        surgeryMarketplace !== undefined &&
+        (rawMergedCfg.loraEscalation?.reviewerPubkeys === undefined ||
+          rawMergedCfg.loraEscalation.reviewerPubkeys.length === 0)
+          ? {
+              ...rawMergedCfg,
+              loraEscalation: {
+                ...rawMergedCfg.loraEscalation,
+                reviewerPubkeys: [surgeryMarketplace.getDefaultRolePubkeys().checkerPubkey]
+              }
+            }
+          : rawMergedCfg
       const effectiveConversationId =
         mergedTargetCfg.conversationId ?? rec.conversationId ?? null
       const workspaceDir = mergedTargetCfg.workspaceDir
@@ -773,6 +791,8 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
         pathSvc,
         scorerRunner,
         sessionEvents,
+        surgeryMarketplace,
+        loraEscalation: mergedTargetCfg.loraEscalation,
         callAction
       })
     })
@@ -958,6 +978,9 @@ export class RsiAutonomousShiftRunner extends Context.Service<
         const pathSvc = yield* Path.Path
         const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
         const sessionEventsOpt = yield* Effect.serviceOption(SessionEventStore)
+        const surgeryMarketplaceOpt = yield* Effect.serviceOption(
+          BehavioralSurgeryMarketplaceService
+        )
         return yield* makeRsiAutonomousShiftRunnerEffect({
           actionInvoke,
           rsiLoops,
@@ -966,6 +989,7 @@ export class RsiAutonomousShiftRunner extends Context.Service<
           pathSvc,
           creditLedger: Option.getOrUndefined(creditLedgerOpt),
           sessionEvents: Option.getOrUndefined(sessionEventsOpt),
+          surgeryMarketplace: Option.getOrUndefined(surgeryMarketplaceOpt),
           ...(opts?.scorerRunner !== undefined ? { scorerRunner: opts.scorerRunner } : {}),
           ...(opts?.defaultMutator !== undefined ? { defaultMutator: opts.defaultMutator } : {}),
           ...(opts?.maxConcurrentEvalShifts !== undefined

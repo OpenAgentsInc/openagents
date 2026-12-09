@@ -269,6 +269,8 @@ export type DesktopLocalModelLifecycleIdeMethod =
   | "localModelSetBootstrap"
   | "localModelSetEntryConfig"
   | "localModelSetLora"
+  | "localModelSetSurgicalLora"
+  | "localModelGetSurgicalLora"
   | "localModelQualify"
 
 export type DesktopLocalModelExtendedIdeMethod =

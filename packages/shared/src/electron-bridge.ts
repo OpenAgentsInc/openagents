@@ -1,4 +1,5 @@
 import { Option, Schema } from "effect"
+import type { SurgeryScorecardDisplaySummary } from "./behavioral-surgery.ts"
 import { recordNonFatalError } from "./error-format.ts"
 
 const JsonUnknownSchema = Schema.fromJsonString(Schema.Unknown)
@@ -474,6 +475,8 @@ export type DesktopLocalModelIdeMethod =
   | "localModelSetBootstrap"
   | "localModelSetEntryConfig"
   | "localModelSetLora"
+  | "localModelSetSurgicalLora"
+  | "localModelGetSurgicalLora"
   | "localModelQualify"
   | "localModelSetSwarmConfig"
   | "localModelSetPiratefaceKey"
@@ -652,6 +655,8 @@ export interface LocalModelQwen4ServerSnapshot {
   readonly modelFile: string | null
   readonly mtpActive: boolean
   readonly visionReady: boolean
+  readonly activeLoraPath?: string | null | undefined
+  readonly activeSurgicalScorecard?: SurgeryScorecardDisplaySummary | null | undefined
   readonly startupPhase?: string | null | undefined
   readonly startupDetail?: string | null | undefined
   readonly error: string | null

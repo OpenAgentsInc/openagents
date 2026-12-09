@@ -57,6 +57,7 @@ import { AtifPrivacyService } from "./AtifPrivacyService.ts"
 import { Auth } from "./Auth.ts"
 import { AutonomousOrchestrator } from "./AutonomousOrchestrator.ts"
 import { AutonomousSubstrateService } from "./AutonomousSubstrateService.ts"
+import { BehavioralSurgeryMarketplaceService } from "./BehavioralSurgeryMarketplaceService.ts"
 import { BriefingService } from "./BriefingService.ts"
 import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
@@ -468,12 +469,17 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, RsiLoopServiceLive)
     )
   )
+  const BehavioralSurgeryMarketplaceServiceLive =
+    BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
+      Layer.provideMerge(ActionInvokeServiceLive)
+    )
   const RsiAutonomousShiftRunnerLive = RsiAutonomousShiftRunner.layerFromEnv.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         ActionInvokeServiceLive,
         RsiLoopServiceLive,
         RsiBenchmarkSynthesizerLive,
+        BehavioralSurgeryMarketplaceServiceLive,
         BaseStores
       )
     )
@@ -531,6 +537,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceArchAndSkillsServiceLive,
     WorkspaceBrowserServiceLive,
     DogfoodSystemsServiceLive,
+    BehavioralSurgeryMarketplaceServiceLive,
     RsiBenchmarkSynthesizerLive,
     RsiLoopServiceLive,
     RsiAutonomousShiftRunnerLive,

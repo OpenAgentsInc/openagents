@@ -1,8 +1,10 @@
 import { Option, Schema } from "effect"
+import type { SurgeryScorecardDisplaySummary } from "@openagentsinc/shared/behavioral-surgery.ts"
 import { redactChatControlText } from "@openagentsinc/shared/chat-control-tools.ts"
 import type { ActivityItem, ToolCallEntry } from "@openagentsinc/shared/wire.ts"
 import {
   DEFAULT_RSI_MONTHLY_CAP_PRESETS_MICROS,
+  extractSurgeryScorecardSummary,
   RsiActiveShiftInfo,
   RsiChatInfoLoopSnapshot,
   RsiLeverKind,
@@ -304,6 +306,7 @@ interface MutableRsiLoopAcc {
   promotedOutputs: Array<RsiPromotedOutputItem>
   seenPromotionIds: Set<string>
   lessonsCount: number
+  activeSurgicalScorecard: SurgeryScorecardDisplaySummary | null | undefined
 }
 
 const applyRsiRecordToAccumulator = (
@@ -338,7 +341,8 @@ const applyRsiRecordToAccumulator = (
         monthlyCapUsdMicros: snap.monthlyCapUsdMicros,
         promotedOutputs: [...snap.promotedOutputs],
         seenPromotionIds: new Set(snap.promotedOutputs.map((o) => o.id)),
-        lessonsCount: snap.lessonsCount
+        lessonsCount: snap.lessonsCount,
+        activeSurgicalScorecard: snap.activeSurgicalScorecard
       }
     }
   }
@@ -373,7 +377,8 @@ const applyRsiRecordToAccumulator = (
     monthlyCapUsdMicros: 40_000_000,
     promotedOutputs: [],
     seenPromotionIds: new Set(),
-    lessonsCount: 0
+    lessonsCount: 0,
+    activeSurgicalScorecard: undefined
   }
 
   acc.loopId = loopId
@@ -520,6 +525,10 @@ const applyRsiRecordToAccumulator = (
   if (lessonsCount !== undefined) {
     acc.lessonsCount = lessonsCount
   }
+  const extractedScorecard = extractSurgeryScorecardSummary(obj)
+  if (extractedScorecard !== undefined && (!isPromotionReceipt || isAdmittedPromo)) {
+    acc.activeSurgicalScorecard = extractedScorecard
+  }
 
   return acc
 }
@@ -538,7 +547,10 @@ const accumulatorToSnapshot = (acc: MutableRsiLoopAcc): RsiChatInfoLoopSnapshot 
   spentUsdMicros: acc.spentUsdMicros,
   monthlyCapUsdMicros: acc.monthlyCapUsdMicros,
   promotedOutputs: acc.promotedOutputs,
-  lessonsCount: acc.lessonsCount
+  lessonsCount: acc.lessonsCount,
+  ...(acc.activeSurgicalScorecard !== undefined
+    ? { activeSurgicalScorecard: acc.activeSurgicalScorecard }
+    : {})
 })
 
 export const extractRsiSnapshotFromInvokeResult = (

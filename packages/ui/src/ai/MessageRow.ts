@@ -47,6 +47,7 @@ import {
 } from "../primitives/index.ts"
 import {
   DEFAULT_RSI_RESERVE_FLOOR_MICROS,
+  extractSurgeryScorecardSummary,
   RsiConfidentialityTier,
   type RsiCutoffReasonKind,
   RsiLeverKind,
@@ -559,6 +560,7 @@ const tryBuildPromotionCard = (
   )
   const actionLabel = strField(obj, "actionLabel", "action_label")
   const title = strField(obj, "title", "hypothesisSummary", "hypothesis_summary")
+  const surgeryScorecard = extractSurgeryScorecardSummary(obj)
 
   return {
     key: `promo:${loopId}:${promotionId}`,
@@ -577,7 +579,8 @@ const tryBuildPromotionCard = (
       marginalSpendUsdMicros,
       ...(prNumber !== undefined ? { prNumber } : {}),
       ...(actionLabel !== undefined ? { actionLabel } : {}),
-      ...(actionHref !== undefined ? { actionHref } : {})
+      ...(actionHref !== undefined ? { actionHref } : {}),
+      ...(surgeryScorecard !== undefined ? { surgeryScorecard } : {})
     }
   }
 }

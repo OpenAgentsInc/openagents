@@ -46,6 +46,7 @@ import {
   type SwarmSeedManager
 } from "./index.ts"
 import { enrichLocalModelSnapshot } from "./localModelSnapshotEnricher.ts"
+import { tryHandleSurgicalLoraIpc } from "./surgicalLoraIpc.ts"
 import {
   collectAllSeedablePathsForManager,
   createSwarmControllerBridge
@@ -801,6 +802,20 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
           snapshot,
           prefs: nextPrefs
         }
+      }
+
+      const surgicalHandled = await tryHandleSurgicalLoraIpc({
+        method,
+        params,
+        qwen4Local,
+        getPrefs: deps.getPrefs,
+        savePrefs: deps.savePrefs,
+        broadcastPrefs: deps.broadcastPrefs,
+        buildEnrichedSnapshot,
+        broadcastNow: () => inner.broadcastNow()
+      })
+      if (surgicalHandled !== null) {
+        return surgicalHandled
       }
 
       if (method === "localModelQualify") {
