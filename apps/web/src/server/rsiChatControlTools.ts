@@ -288,7 +288,10 @@ export const buildRsiChatControlToolSpecs = (
             })
           }
 
-          const hasExplicitCustomScorer = parsed.template === "T6_custom_scorer" && parsed.scorerCmd !== undefined
+          const hasExplicitCustomScorer =
+            boolOpt(input, "realScorer", "real_scorer") === true ||
+            (parsed.template === "T6_custom_scorer" &&
+              (parsed.scorerCmd !== undefined || parsed.benchmarkId !== undefined))
           const explicitSim = input["probe_simulation"] ?? input["probeSimulation"]
           const baseBps = Math.max(100, Math.trunc(parsed.baselineScoreBps ?? DEFAULT_BASELINE_SCORE_BPS))
           const calibrationUsdMicros = Math.max(0, Math.trunc(parsed.calibrationUsdMicros ?? DEFAULT_CALIBRATION_USD_MICROS))
@@ -303,6 +306,7 @@ export const buildRsiChatControlToolSpecs = (
           const calibrated = yield* invokeSubAction(caller, scope, scopeId, "openagents.rsi.calibrate", {
             loop_id: loopId,
             calibration_usd_micros: calibrationUsdMicros,
+            ...(workspaceDirOpt !== undefined ? { workspace_dir: workspaceDirOpt } : {}),
             ...(explicitSim !== undefined
               ? { probe_simulation: explicitSim }
               : !hasExplicitCustomScorer

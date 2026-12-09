@@ -36,7 +36,7 @@ const sampleCatalog = (expandedRepo: string): ReadonlyArray<PirateFaceCatalogEnt
 const publishSources = [
   { value: "inkling-2-mini", label: "Inkling-2-Mini IQ4_NL (17.6 GB)" },
   { value: "qwen4-35b-a3b", label: "Qwen4-35B-A3B Q4_K_M (36.0 GB)" },
-  { value: "parakeet-tdt", label: "Parakeet TDT 0.6B v3 (2.5 GB)" }
+  { value: "parakeet-tdt", label: "Parakeet TDT (2.5 GB)" }
 ]
 
 export default defineStories({

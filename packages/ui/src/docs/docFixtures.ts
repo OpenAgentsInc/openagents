@@ -146,6 +146,6 @@ const HOUR = 3_600_000
 export const docFixtureSummaries = (nowMs: number): ReadonlyArray<TeamDocSummary> => [
   { docId: "doc_rollout", teamId: "team_a", title: "Relay rollout", access: "team", updatedMs: nowMs - 4 * 60_000, updatedByName: "Ada" },
   { docId: "doc_launch", teamId: "team_a", title: "Launch notes", access: "team", updatedMs: nowMs - 3 * HOUR, updatedByName: "Ben" },
-  { docId: "doc_pricing", teamId: "team_a", title: "Pricing questions we have not answered yet", access: "people", updatedMs: nowMs - 2 * 24 * HOUR, updatedByName: "Cara" },
+  { docId: "doc_pricing", teamId: "team_a", title: "Open pricing questions", access: "people", updatedMs: nowMs - 2 * 24 * HOUR, updatedByName: "Cara" },
   { docId: "doc_retro", teamId: "team_a", title: "November retro", access: "team", updatedMs: nowMs - 20 * 24 * HOUR, updatedByName: null }
 ]

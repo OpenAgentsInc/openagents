@@ -710,7 +710,7 @@ async function pickWorkingDirectory(): Promise<void> {
   const rt = ensureRuntime()
   const win = rt.windowBus.primaryWindow()
   const opts: Electron.OpenDialogOptions = {
-    title: "Choose a working directory for OpenAgents",
+    title: "Choose OpenAgents folder",
     defaultPath: rt.activeCwd,
     properties: ["openDirectory", "createDirectory"]
   }

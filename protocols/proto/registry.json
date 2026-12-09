@@ -3380,16 +3380,20 @@
       "step": "new",
       "files": [
         "packages/shared/src/rsi-service.ts",
-        "docs/rsi/baselines/dogfood-run1-receipt.json"
+        "docs/rsi/baselines/dogfood-run1-receipt.json",
+        "docs/rsi/baselines/dogfood-run2-receipt.json"
       ],
       "tests": [
         "runtime/cloud/rsi-loop-policy.coax",
         "packages/shared/src/rsi-service.test.ts",
         "scripts/run-rsi-dogfood-wave2.ts",
+        "scripts/run-rsi-dogfood-run2.ts",
         "evals/rsi-dogfood/run-dogfood-run1.ts",
-        "apps/web/src/tests/RsiDogfoodRun1.test.ts"
+        "evals/rsi-dogfood/run-dogfood-run2.ts",
+        "apps/web/src/tests/RsiDogfoodRun1.test.ts",
+        "apps/web/src/tests/RsiDogfoodRun2.test.ts"
       ],
-      "note": "OpenAgents RSI Phase R9 Dogfood Run #1 auditable multi-shift calibration, DSE 6-invariant, paired ABBA Confirm, ReAnchor & USD-micros receipt (#14596)."
+      "note": "OpenAgents RSI Phase R9/L3 Dogfood Run #1 & Run #2 auditable multi-shift calibration, DSE 6-invariant, paired ABBA Confirm, ReAnchor & USD-micros receipts (#14596, #14620)."
     },
     {
       "id": "coder.route.v3",

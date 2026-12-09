@@ -150,12 +150,12 @@ export const BlindVotingSprintPanel = Html.component({
             h.span
               .attrs({ "data-testid": "voter-progress-label" })
               .children(
-                `${progress.voterVotesCast}/${progress.voterTargetVotes} votes (~${progress.estimatedMinutesRemaining}m left)`
+                `${progress.voterVotesCast}/${progress.voterTargetVotes} (~${progress.estimatedMinutesRemaining}m left)`
               ),
             h.span
               .attrs({ "data-testid": "team-progress-label" })
               .children(
-                `${progress.teamVotesCollected}/${progress.teamTargetVotes} team (${teamPct}%)`
+                `${progress.teamVotesCollected}/${progress.teamTargetVotes} (${teamPct}%)`
               )
           ),
           h.div

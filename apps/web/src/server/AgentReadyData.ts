@@ -87,7 +87,7 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
       const o = clean(origin)
       return `# OpenAgents Documentation
 
-One workspace across web, mobile, and desktop. Linux sandboxes or your Mac, MCP \`2026-07-28\`, and REST \`v1\`.
+One workspace across web, mobile, and desktop — Linux sandboxes, local Mac, MCP \`2026-07-28\`, and REST \`v1\`.
 
 ## Quickstart
 
@@ -101,7 +101,7 @@ curl -sS -H "Accept: text/markdown" ${o}/docs
 
 ### Connect MCP
 
-Use OAuth 2.1 (RFC 9728, RFC 8414, PKCE \`S256\`):
+Use OAuth 2.1 with RFC 9728, RFC 8414, and PKCE \`S256\`:
 
 \`\`\`json
 {
@@ -159,11 +159,9 @@ Streamable HTTP MCP \`2026-07-28\` endpoints on \`${o}\` and public docs MCP on 
 
 ## Endpoints
 
-| Surface | Endpoint | Auth | Card |
-| --- | --- | --- | --- |
-| **Control Plane** | \`POST ${o}/mcp\` | OAuth 2.1 | [${o}/mcp/server-card](${o}/mcp/server-card) |
-| **Gateway** | \`POST ${o}/mcp/gateway\` | OAuth 2.1 | [${o}/mcp/gateway/server-card](${o}/mcp/gateway/server-card) |
-| **Docs** | \`POST ${DOCS_ORIGIN}/mcp\` | None | [${DOCS_ORIGIN}/.well-known/mcp/server-card.json](${DOCS_ORIGIN}/.well-known/mcp/server-card.json) |
+- **Control Plane** — \`POST ${o}/mcp\` (OAuth 2.1) — [${o}/mcp/server-card](${o}/mcp/server-card)
+- **Gateway** — \`POST ${o}/mcp/gateway\` (OAuth 2.1) — [${o}/mcp/gateway/server-card](${o}/mcp/gateway/server-card)
+- **Docs** — \`POST ${DOCS_ORIGIN}/mcp\` (Public) — [${DOCS_ORIGIN}/.well-known/mcp/server-card.json](${DOCS_ORIGIN}/.well-known/mcp/server-card.json)
 
 ## OAuth 2.1 discovery
 
@@ -188,13 +186,13 @@ curl -i -X POST ${o}/mcp \\
 
 ## Tools
 
-### Control Plane (\`POST ${o}/mcp\`)
+### Control Plane
 
-Typed tools for conversations, desktop hosts, projects, memory ledger, connectors, and \`io.modelcontextprotocol/tasks\`.
+\`POST ${o}/mcp\` — typed tools for conversations, desktop hosts, projects, memory ledger, connectors, and \`io.modelcontextprotocol/tasks\`.
 
-### Gateway (\`POST ${o}/mcp/gateway\`)
+### Progressive Gateway
 
-Five tools (\`skills\`, \`search\`, \`describe\`, \`call\`, \`execute\`) across the control plane and mounted connectors.
+\`POST ${o}/mcp/gateway\` — exposes \`skills\`, \`search\`, \`describe\`, \`call\`, and \`execute\` across mounted connectors.
 
 ## Example
 
@@ -228,7 +226,7 @@ Programmatic access to conversations, sync, inference, traces (\`/api/v1/*\`), p
 ## Versioning
 
 - Versioned under \`/api/v1/\` with \`API-Version: ${API_VERSION}\`.
-- Breaking changes use a new major prefix. Deprecated routes stay live 90 days (RFC 8594).
+- Breaking changes bump the major prefix; deprecated routes stay live 90 days (RFC 8594).
 
 ## Authentication
 
@@ -253,7 +251,7 @@ RateLimit-Remaining: 119
 RateLimit-Reset: 60
 \`\`\`
 
-- \`POST /api/auth/workos/magic/verify\`: 10 / 600s per IP (5 / 600s, 15 / 3600s per email)
+- \`POST /api/auth/workos/magic/verify\`: 10 / 600s per IP; 5 / 600s and 15 / 3600s per email
 - \`POST /api/auth/workos/magic/start\`: 5 / 600s per IP and email
 - \`/api/auth/*\`: 20 / 60s per IP
 - \`/ask\`: 60 / 60s per IP

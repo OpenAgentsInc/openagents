@@ -122,15 +122,15 @@ const formatModeLabel = (mode: EarnModeKind): string => {
 const classHintSentence = (xpClass: XpClass): string => {
   switch (xpClass) {
     case "pirate":
-      return "Seeds verified model files when your network is idle."
+      return "Seeds verified model files on idle network."
     case "pylon":
-      return "Serves private encrypted inference when your GPU is idle."
+      return "Serves encrypted inference on idle GPU."
     case "wizard":
-      return "Runs idle adapter training and parity verification checks."
+      return "Runs idle adapter training and parity checks."
     case "rogue":
-      return "Runs authorized sandboxed security audits with signed scope approval."
+      return "Runs sandboxed audits with signed scope."
     case "builder":
-      return "Verifies independent software builds when your CPU is idle."
+      return "Verifies reproducible builds on idle CPU."
   }
 }
 

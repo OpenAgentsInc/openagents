@@ -678,17 +678,26 @@ export const matchRegisteredPlugin = (
 const CODER_REPOS_RE =
   /\b(xcode|ios|swiftui|testflight|macos app|simulator|ipa|xcrun|cuda|gpu|train lora|metal kernel|vulkan|tensorrt|rtx|repo|codebase|pull request|commit|git\s+\w+|branch|rebase|refactor|fix\s+(?:the\s+)?bug|bugfix|unit test|vitest|compile|typecheck|tsc|dockerfile|coax|archive and sign|build\s+(?:the\s+)?(?:ios|macos|desktop|web|app))\b|\.(?:ts|tsx|coax|swift|py|rs|go|c|h)\b/i
 
+const OUTBOUND_SLACK_OPERATOR_DELEGATION_RE =
+  /\b(?:ask|tell|ping|message|instruct|remind)\s+@openagents\b[\s\S]*\bin\s+(?:the\s+)?(?:#[a-z0-9_-]+|slack)\b|\bin\s+slack\b[\s\S]*\b(?:ask|tell|have|ping|message)\s+@openagents\b/i
+
 const RSI_SERVICE_RE =
-  /(?:^|\s)\/rsi(?:\b|$)|\b(recursively\s+self[-\s]?improv\w*|recursive\s+self[-\s]?improvement|self[-\s]?improving\s+loop|rsi\s+(?:loop|shift|service|benchmark|calibrat\w*|onboard\w*|scorecard|cap|budget|status|pause|resume|start)|openagents\.rsi(?:_chat)?\b|hillclimb\w*|autonomous\s+shifts?|day[-\s]?zero\s+calibrat\w*|reanchor\b|lora\s+auto[-\s]?forge)\b/i
+  /(?:^|\s)\/rsi(?:\b|$)|\b(recursively\s+self[-\s]?improv\w*|recursive\s+self[-\s]?improvement|self[-\s]?improving\s+loop|rsi\s+(?:loop|shift|service|benchmark|calibrat\w*|onboard\w*|scorecard|cap|budget|status|pause|resume|start)|rsi_(?:onboard|start|run_shift|status|pause|resume|set_cap)\b|oa-pro\s+rsi\b|openagents\.rsi(?:_chat)?\b|hillclimb\w*|continuous\s+(?:eval|benchmark|prompt|policy|self)[-\s]+(?:hillclimb\w*|improv\w*|optimiz\w*|tun\w*)|autonomous\s+shifts?|day[-\s]?zero\s+calibrat\w*|reanchor\b|5[-\s]?fold\s+group[-\s]?cv|lora\s+auto[-\s]?forge)\b/i
 
 const EVAL_AUTHORING_RE =
-  /\b(eval suite|eval cases|write evals?|author(?:ing)?\s+(?:an?\s+)?eval|create\s+(?:an?\s+)?eval|draft\s+(?:an?\s+)?eval|benchmark suite|grading rubric|eval harness|holdout split|rubric for)\b/i
+  /\b(eval suite|eval cases|write evals?|author(?:ing)?\s+(?:an?\s+)?eval|create\s+(?:an?\s+)?eval|draft\s+(?:an?\s+)?eval|benchmark suite|grading rubric|eval harness|holdout\s+(?:split|cases|set|dataset)|rubric for|(?:write|author\w*|draft\w*|design\w*|create|build)\s+(?:an?\s+)?(?:[a-z0-9_-]+\s+){0,3}rubric|(?:unit\s+test|test|eval|judge|scoring)\s+rubric|llm[-\s]as[-\s](?:a[-\s])?judge)\b/i
 
 const COMPANY_OPERATOR_RE =
   /@openagents\b|\b(slack channel|slack thread|slack triage|company operator|company-aligned operator|operator inbox|operator role|ambient slack|triage slack|slack digest)\b/i
 
 const PRO_PROJECTS_RE =
   /\/surface\b|\b(pro project|work graph|mcp app|openagents pro|project workspace|work item|milestone board|deliverable board|project kanban|surface panel)\b/i
+
+const PURE_KNOWLEDGE_DOCS_QUERY_RE =
+  /^(?:what\s+(?:is|are)|how\s+(?:does|do)|explain|summarize|describe|where\s+is)\b[\s\S]*\b(?:in\s+(?:our|the)\s+(?:docs?|documentation|knowledge\s+base|architecture\s+spec)|architecture\s+docs?|from\s+(?:our|the)\s+(?:docs?|documentation|knowledge\s+base))\b/i
+
+const IMPERATIVE_REPO_EXECUTION_RE =
+  /\b(?:run\s+(?:unit\s+tests?|vitest|tsc|tests?)|fix\s+(?:the\s+)?(?:bug|unit\s+test|test)|refactor|commit|rebase|archive\s+and\s+sign|build\s+(?:the\s+)?(?:ios|macos|desktop|web|app))\b/i
 
 const EXTERNAL_INTEGRATION_TOOL_RE =
   /\b(linear|jira|notion|asana|trello|airtable|salesforce|hubspot|zendesk|quickbooks|xero|figma|miro|confluence|monday\.com|clickup|pagerduty|datadog|snowflake|bigquery|google sheets|google calendar|calendly|stripe invoices?|shopify|mailchimp)\b/i
@@ -775,6 +784,28 @@ export const classifyEpisode289CapabilityRoute = (
   }
 
   // 3. Built-in Episode 289 routes
+  // Outbound Slack delegation ("ask @OpenAgents in Slack to run /rsi") dispatches to company_operator,
+  // whereas direct `/rsi ...` commands or RSI loop setup targeting Slack operators dispatches to rsi_service.
+  if (!/^\/rsi(?:\b|$)/i.test(trimmed) && OUTBOUND_SLACK_OPERATOR_DELEGATION_RE.test(trimmed)) {
+    const reason =
+      "Matched Episode 289 outbound Slack @OpenAgents company-operator delegation intent."
+    return {
+      route: "company_operator",
+      reason,
+      matchedPlugin: null,
+      pluginMatchScore: null,
+      detection: {
+        missing: false,
+        route: "company_operator",
+        reason,
+        matchedPluginId: null,
+        suggestedPluginId: null,
+        suggestedName: null,
+        clarifyingQuestions: []
+      }
+    }
+  }
+
   if (RSI_SERVICE_RE.test(trimmed)) {
     const reason =
       "Matched Episode 289 OpenAgents RSI (/rsi) recursive self-improvement & benchmark hillclimbing intent."
@@ -824,6 +855,34 @@ export const classifyEpisode289CapabilityRoute = (
       detection: {
         missing: false,
         route: "company_operator",
+        reason,
+        matchedPluginId: null,
+        suggestedPluginId: null,
+        suggestedName: null,
+        clarifyingQuestions: []
+      }
+    }
+  }
+
+  // Pure documentation / architecture synthesis queries remain on knowledge_rag unless an explicit
+  // repo context or imperative code/surface execution verb is present.
+  const isPureKnowledgeDocsQuery =
+    (opts?.repo === undefined || opts.repo.trim().length === 0) &&
+    !/\/surface\b/i.test(trimmed) &&
+    !EXPLICIT_PLUGIN_SYNTHESIS_RE.test(trimmed) &&
+    !IMPERATIVE_REPO_EXECUTION_RE.test(trimmed) &&
+    PURE_KNOWLEDGE_DOCS_QUERY_RE.test(trimmed)
+
+  if (isPureKnowledgeDocsQuery) {
+    const reason = "Routed to Episode 289 Knowledge Base RAG & Cloud synthesis."
+    return {
+      route: "knowledge_rag",
+      reason,
+      matchedPlugin: null,
+      pluginMatchScore: null,
+      detection: {
+        missing: false,
+        route: "knowledge_rag",
         reason,
         matchedPluginId: null,
         suggestedPluginId: null,

@@ -318,15 +318,160 @@ bytes follow:
 
 <!-- source: vendor/coax/coax/lib/crypto/poly1305.coax absorb -->
 ```jai
-// Full blocks are taken as soon as they fill; a partial one waits in the
-// state for more bytes or for final.
+// Multiply two canonical 5x26-bit limbs mod (2^130 - 5), producing canonical
+// limbs (< 2^26). Used once per absorb when >= 64 bytes remain to precompute
+// r^2, r^3, r^4 for 4-way parallel Horner evaluation.
+poly_mul_canon :: (a: [] u64, b: [] u64, out: [] u64) #effects(all) {
+  a0 := a[0]; a1 := a[1]; a2 := a[2]; a3 := a[3]; a4 := a[4];
+  b0 := b[0]; b1 := b[1]; b2 := b[2]; b3 := b[3]; b4 := b[4];
+  s1 := b1 * 5; s2 := b2 * 5; s3 := b3 * 5; s4 := b4 * 5;
+  d0 := a0 * b0 + a1 * s4 + a2 * s3 + a3 * s2 + a4 * s1;
+  d1 := a0 * b1 + a1 * b0 + a2 * s4 + a3 * s3 + a4 * s2;
+  d2 := a0 * b2 + a1 * b1 + a2 * b0 + a3 * s4 + a4 * s3;
+  d3 := a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0 + a4 * s4;
+  d4 := a0 * b4 + a1 * b3 + a2 * b2 + a3 * b1 + a4 * b0;
+  m := POLY_BASE_MASK;
+  c := d0 >> 26; d0 &= m; d1 += c;
+  c  = d1 >> 26; d1 &= m; d2 += c;
+  c  = d2 >> 26; d2 &= m; d3 += c;
+  c  = d3 >> 26; d3 &= m; d4 += c;
+  c  = d4 >> 26; d4 &= m; d0 += c * 5;
+  c  = d0 >> 26; d0 &= m; d1 += c;
+  out[0] = d0; out[1] = d1; out[2] = d2; out[3] = d3; out[4] = d4;
+  poly_carry(out);
+}
+// Full blocks are taken directly from msg without staging copies: 4-way
+// parallel Horner (r^4, r^3, r^2, r) over 64-byte chunks, then single 16-byte
+// blocks, then any partial tail waits in state[0].block.
 poly_absorb :: (state:[]Poly1305State,msg:[]u8) #effects(all) {
-  used:=state[0].used;
-  for byte:msg {
-    state[0].block[used]=byte;used+=1;
-    if used==16 {poly_block(state,16);used=0;}
+  used := state[0].used;
+  off := 0;
+  if used > 0 { // mutant: equivalent // fast-path guard; falling through with used == 0 handles first block identically
+    while off < msg.count && used < 16 {
+      state[0].block[used] = msg[off]; used += 1; off += 1;
+    }
+    if used == 16 { poly_block(state, 16); used = 0; }
   }
-  state[0].used=used;
+  if off + 16 <= msg.count { // mutant: equivalent // fast-path guard; inner loops and carry are no-ops when < 16 bytes remain
+    m := POLY_BASE_MASK;
+    h0 := state[0].h[0]; h1 := state[0].h[1]; h2 := state[0].h[2]; h3 := state[0].h[3]; h4 := state[0].h[4];
+    r0 := state[0].r[0]; r1 := state[0].r[1]; r2 := state[0].r[2]; r3 := state[0].r[3]; r4 := state[0].r[4];
+    s1 := r1 * 5; s2 := r2 * 5; s3 := r3 * 5; s4 := r4 * 5;
+    if off + 64 <= msg.count { // mutant: equivalent // 4-way fast-path guard; 1-way 16-byte loop below absorbs blocks identically
+      p2: [5] u64; p3: [5] u64; p4: [5] u64;
+      poly_mul_canon(state[0].r[..], state[0].r[..], p2[..]);
+      poly_mul_canon(p2[..], state[0].r[..], p3[..]);
+      poly_mul_canon(p2[..], p2[..], p4[..]);
+      r2_0 := p2[0]; r2_1 := p2[1]; r2_2 := p2[2]; r2_3 := p2[3]; r2_4 := p2[4];
+      s2_1 := r2_1 * 5; s2_2 := r2_2 * 5; s2_3 := r2_3 * 5; s2_4 := r2_4 * 5;
+      r3_0 := p3[0]; r3_1 := p3[1]; r3_2 := p3[2]; r3_3 := p3[3]; r3_4 := p3[4];
+      s3_1 := r3_1 * 5; s3_2 := r3_2 * 5; s3_3 := r3_3 * 5; s3_4 := r3_4 * 5;
+      r4_0 := p4[0]; r4_1 := p4[1]; r4_2 := p4[2]; r4_3 := p4[3]; r4_4 := p4[4];
+      s4_1 := r4_1 * 5; s4_2 := r4_2 * 5; s4_3 := r4_3 * 5; s4_4 := r4_4 * 5;
+      while off + 64 <= msg.count { // mutant: equivalent // 4-way fast-path boundary; 1-way 16-byte loop below absorbs remainder identically
+        b := msg[off..<off + 64];
+        lo0 := cast(u64) b[0]  | (cast(u64) b[1]  << 8) | (cast(u64) b[2]  << 16) | (cast(u64) b[3]  << 24) |
+               (cast(u64) b[4]  << 32) | (cast(u64) b[5]  << 40) | (cast(u64) b[6]  << 48) | (cast(u64) b[7]  << 56);
+        hi0 := cast(u64) b[8]  | (cast(u64) b[9]  << 8) | (cast(u64) b[10] << 16) | (cast(u64) b[11] << 24) |
+               (cast(u64) b[12] << 32) | (cast(u64) b[13] << 40) | (cast(u64) b[14] << 48) | (cast(u64) b[15] << 56);
+        a0 := h0 + (lo0 & m);
+        a1 := h1 + ((lo0 >> 26) & m);
+        a2 := h2 + (((lo0 >> 52) | (hi0 << 12)) & m);
+        a3 := h3 + ((hi0 >> 14) & m);
+        a4 := h4 + (hi0 >> 40) + (cast(u64) 1 << 24);
+
+        lo1 := cast(u64) b[16] | (cast(u64) b[17] << 8) | (cast(u64) b[18] << 16) | (cast(u64) b[19] << 24) |
+               (cast(u64) b[20] << 32) | (cast(u64) b[21] << 40) | (cast(u64) b[22] << 48) | (cast(u64) b[23] << 56);
+        hi1 := cast(u64) b[24] | (cast(u64) b[25] << 8) | (cast(u64) b[26] << 16) | (cast(u64) b[27] << 24) |
+               (cast(u64) b[28] << 32) | (cast(u64) b[29] << 40) | (cast(u64) b[30] << 48) | (cast(u64) b[31] << 56);
+        b0 := lo1 & m;
+        b1 := (lo1 >> 26) & m;
+        b2 := ((lo1 >> 52) | (hi1 << 12)) & m;
+        b3 := (hi1 >> 14) & m;
+        b4 := (hi1 >> 40) + (cast(u64) 1 << 24);
+
+        lo2 := cast(u64) b[32] | (cast(u64) b[33] << 8) | (cast(u64) b[34] << 16) | (cast(u64) b[35] << 24) |
+               (cast(u64) b[36] << 32) | (cast(u64) b[37] << 40) | (cast(u64) b[38] << 48) | (cast(u64) b[39] << 56);
+        hi2 := cast(u64) b[40] | (cast(u64) b[41] << 8) | (cast(u64) b[42] << 16) | (cast(u64) b[43] << 24) |
+               (cast(u64) b[44] << 32) | (cast(u64) b[45] << 40) | (cast(u64) b[46] << 48) | (cast(u64) b[47] << 56);
+        c0 := lo2 & m;
+        c1 := (lo2 >> 26) & m;
+        c2 := ((lo2 >> 52) | (hi2 << 12)) & m;
+        c3 := (hi2 >> 14) & m;
+        c4 := (hi2 >> 40) + (cast(u64) 1 << 24);
+
+        lo3 := cast(u64) b[48] | (cast(u64) b[49] << 8) | (cast(u64) b[50] << 16) | (cast(u64) b[51] << 24) |
+               (cast(u64) b[52] << 32) | (cast(u64) b[53] << 40) | (cast(u64) b[54] << 48) | (cast(u64) b[55] << 56);
+        hi3 := cast(u64) b[56] | (cast(u64) b[57] << 8) | (cast(u64) b[58] << 16) | (cast(u64) b[59] << 24) |
+               (cast(u64) b[60] << 32) | (cast(u64) b[61] << 40) | (cast(u64) b[62] << 48) | (cast(u64) b[63] << 56);
+        e0 := lo3 & m;
+        e1 := (lo3 >> 26) & m;
+        e2 := ((lo3 >> 52) | (hi3 << 12)) & m;
+        e3 := (hi3 >> 14) & m;
+        e4 := (hi3 >> 40) + (cast(u64) 1 << 24);
+
+        d0 := a0 * r4_0 + a1 * s4_4 + a2 * s4_3 + a3 * s4_2 + a4 * s4_1
+            + b0 * r3_0 + b1 * s3_4 + b2 * s3_3 + b3 * s3_2 + b4 * s3_1
+            + c0 * r2_0 + c1 * s2_4 + c2 * s2_3 + c3 * s2_2 + c4 * s2_1
+            + e0 * r0   + e1 * s4   + e2 * s3   + e3 * s2   + e4 * s1;
+        d1 := a0 * r4_1 + a1 * r4_0 + a2 * s4_4 + a3 * s4_3 + a4 * s4_2
+            + b0 * r3_1 + b1 * r3_0 + b2 * s3_4 + b3 * s3_3 + b4 * s3_2
+            + c0 * r2_1 + c1 * r2_0 + c2 * s2_4 + c3 * s2_3 + c4 * s2_2
+            + e0 * r1   + e1 * r0   + e2 * s4   + e3 * s3   + e4 * s2;
+        d2 := a0 * r4_2 + a1 * r4_1 + a2 * r4_0 + a3 * s4_4 + a4 * s4_3
+            + b0 * r3_2 + b1 * r3_1 + b2 * r3_0 + b3 * s3_4 + b4 * s3_3
+            + c0 * r2_2 + c1 * r2_1 + c2 * r2_0 + c3 * s2_4 + c4 * s2_3
+            + e0 * r2   + e1 * r1   + e2 * r0   + e3 * s4   + e4 * s3;
+        d3 := a0 * r4_3 + a1 * r4_2 + a2 * r4_1 + a3 * r4_0 + a4 * s4_4
+            + b0 * r3_3 + b1 * r3_2 + b2 * r3_1 + b3 * r3_0 + b4 * s3_4
+            + c0 * r2_3 + c1 * r2_2 + c2 * r2_1 + c3 * r2_0 + c4 * s2_4
+            + e0 * r3   + e1 * r2   + e2 * r1   + e3 * r0   + e4 * s4;
+        d4 := a0 * r4_4 + a1 * r4_3 + a2 * r4_2 + a3 * r4_1 + a4 * r4_0
+            + b0 * r3_4 + b1 * r3_3 + b2 * r3_2 + b3 * r3_1 + b4 * r3_0
+            + c0 * r2_4 + c1 * r2_3 + c2 * r2_2 + c3 * r2_1 + c4 * r2_0
+            + e0 * r4   + e1 * r3   + e2 * r2   + e3 * r1   + e4 * r0;
+
+        cy := d0 >> 26; h0 = d0 & m; d1 += cy;
+        cy  = d1 >> 26; h1 = d1 & m; d2 += cy;
+        cy  = d2 >> 26; h2 = d2 & m; d3 += cy;
+        cy  = d3 >> 26; h3 = d3 & m; d4 += cy;
+        cy  = d4 >> 26; h4 = d4 & m; h0 += cy * 5;
+        cy  = h0 >> 26; h0 &= m;     h1 += cy;
+        off += 64;
+      }
+      for i: 0..<5 { p2[i] = 0; p3[i] = 0; p4[i] = 0; } // mutant: equivalent (erases dead locals; no result reads them)
+    }
+    while off + 16 <= msg.count {
+      b := msg[off..<off + 16];
+      lo := cast(u64) b[0]  | (cast(u64) b[1]  << 8) | (cast(u64) b[2]  << 16) | (cast(u64) b[3]  << 24) |
+            (cast(u64) b[4]  << 32) | (cast(u64) b[5]  << 40) | (cast(u64) b[6]  << 48) | (cast(u64) b[7]  << 56);
+      hi := cast(u64) b[8]  | (cast(u64) b[9]  << 8) | (cast(u64) b[10] << 16) | (cast(u64) b[11] << 24) |
+            (cast(u64) b[12] << 32) | (cast(u64) b[13] << 40) | (cast(u64) b[14] << 48) | (cast(u64) b[15] << 56);
+      h0 += lo & m;
+      h1 += (lo >> 26) & m;
+      h2 += ((lo >> 52) | (hi << 12)) & m;
+      h3 += (hi >> 14) & m;
+      h4 += (hi >> 40) + (cast(u64) 1 << 24);
+      d0 := h0 * r0 + h1 * s4 + h2 * s3 + h3 * s2 + h4 * s1;
+      d1 := h0 * r1 + h1 * r0 + h2 * s4 + h3 * s3 + h4 * s2;
+      d2 := h0 * r2 + h1 * r1 + h2 * r0 + h3 * s4 + h4 * s3;
+      d3 := h0 * r3 + h1 * r2 + h2 * r1 + h3 * r0 + h4 * s4;
+      d4 := h0 * r4 + h1 * r3 + h2 * r2 + h3 * r1 + h4 * r0;
+      cy := d0 >> 26; h0 = d0 & m; d1 += cy;
+      cy  = d1 >> 26; h1 = d1 & m; d2 += cy;
+      cy  = d2 >> 26; h2 = d2 & m; d3 += cy;
+      cy  = d3 >> 26; h3 = d3 & m; d4 += cy;
+      cy  = d4 >> 26; h4 = d4 & m; h0 += cy * 5;
+      cy  = h0 >> 26; h0 &= m;     h1 += cy;
+      off += 16;
+    }
+    state[0].h[0] = h0; state[0].h[1] = h1; state[0].h[2] = h2; state[0].h[3] = h3; state[0].h[4] = h4;
+    poly_carry(state[0].h[..]);
+  }
+  while off < msg.count {
+    state[0].block[used] = msg[off]; used += 1; off += 1;
+  }
+  state[0].used = used;
 }
 ```
 

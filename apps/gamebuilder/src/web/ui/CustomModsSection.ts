@@ -299,7 +299,7 @@ export const renderCustomModsSection = <Msg>(
     !props.isOnline
       ? h.div.class("gb-empty").children(
           RingGlyph(h, { decorative: true, state: "idle" }),
-          h.span("Share world to add mods")
+          h.span("Share world for mods")
         )
       : null,
 

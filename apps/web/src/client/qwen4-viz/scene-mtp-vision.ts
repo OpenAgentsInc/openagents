@@ -253,13 +253,13 @@ export const buildMtpAndVisionSubsystems = (
         key: "qwen4:vision_mmproj",
         entityId: visionMergerBox.entityId,
         focusId: "vision_mmproj",
-        label: "27L MMPROJ VISION + 3D M-ROPE",
+        label: "27L VISION + 3D M-ROPE",
         anchor: [VISION_X - 0.3, 1.2, VISION_Z],
         bounds: {
           entityId: visionMergerBox.entityId,
           min: [VISION_X - 2.3, 0, VISION_Z - 1.4],
           max: [VISION_X + 2.1, 1.6, VISION_Z + 1.9],
-          label: "27L MMPROJ VISION + 3D M-ROPE"
+          label: "27L VISION + 3D M-ROPE"
         },
         summarize: (f) => {
           if (f.metrics.visionTokens > 0) {

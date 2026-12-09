@@ -150,29 +150,196 @@ The code names the primed variables `ap` to `ep`:
 
 <!-- source: vendor/coax/coax/lib/crypto/ripemd160.coax compress -->
 ```jai
-// One 64-byte block into the five chaining words `h`. The left and right
-// lines run the same 80 steps with different tables, then cross-combine.
-R_compress :: (h: [] u32, block: [] u8) -> bool #effects(all) {
-  if h.count != 5 || block.count != 64 { return false; }
-  k := [5] u32.[0x00000000, 0x5a827999, 0x6ed9eba1, 0x8f1bbcdc, 0xa953fd4e];
-  kp := [5] u32.[0x50a28be6, 0x5c4dd124, 0x6d703ef3, 0x7a6d76e9, 0x00000000];
-  // Sixteen little-endian message words.
-  x: [16] u32;
-  for i: 0..<16 {
-    p := i * 4;
-    x[i] = cast(u32) block[p] | (cast(u32) block[p + 1] << 8) | (cast(u32) block[p + 2] << 16) | (cast(u32) block[p + 3] << 24);
-  }
+// One 64-byte block starting at `at` in `data` into the five chaining words `h`.
+// Split into five 16-round phases so every boolean function and constant is
+// branch-free and keeps a..e / ap..ep in registers.
+R_compress_at :: (h: [] u32, data: [] u8, at: int) #effects(all) {
+  blk := data[at..<at + 64];
+  x00 := cast(u32) blk[0] | (cast(u32) blk[1] << 8) | (cast(u32) blk[2] << 16) | (cast(u32) blk[3] << 24);
+  x01 := cast(u32) blk[4] | (cast(u32) blk[5] << 8) | (cast(u32) blk[6] << 16) | (cast(u32) blk[7] << 24);
+  x02 := cast(u32) blk[8] | (cast(u32) blk[9] << 8) | (cast(u32) blk[10] << 16) | (cast(u32) blk[11] << 24);
+  x03 := cast(u32) blk[12] | (cast(u32) blk[13] << 8) | (cast(u32) blk[14] << 16) | (cast(u32) blk[15] << 24);
+  x04 := cast(u32) blk[16] | (cast(u32) blk[17] << 8) | (cast(u32) blk[18] << 16) | (cast(u32) blk[19] << 24);
+  x05 := cast(u32) blk[20] | (cast(u32) blk[21] << 8) | (cast(u32) blk[22] << 16) | (cast(u32) blk[23] << 24);
+  x06 := cast(u32) blk[24] | (cast(u32) blk[25] << 8) | (cast(u32) blk[26] << 16) | (cast(u32) blk[27] << 24);
+  x07 := cast(u32) blk[28] | (cast(u32) blk[29] << 8) | (cast(u32) blk[30] << 16) | (cast(u32) blk[31] << 24);
+  x08 := cast(u32) blk[32] | (cast(u32) blk[33] << 8) | (cast(u32) blk[34] << 16) | (cast(u32) blk[35] << 24);
+  x09 := cast(u32) blk[36] | (cast(u32) blk[37] << 8) | (cast(u32) blk[38] << 16) | (cast(u32) blk[39] << 24);
+  x10 := cast(u32) blk[40] | (cast(u32) blk[41] << 8) | (cast(u32) blk[42] << 16) | (cast(u32) blk[43] << 24);
+  x11 := cast(u32) blk[44] | (cast(u32) blk[45] << 8) | (cast(u32) blk[46] << 16) | (cast(u32) blk[47] << 24);
+  x12 := cast(u32) blk[48] | (cast(u32) blk[49] << 8) | (cast(u32) blk[50] << 16) | (cast(u32) blk[51] << 24);
+  x13 := cast(u32) blk[52] | (cast(u32) blk[53] << 8) | (cast(u32) blk[54] << 16) | (cast(u32) blk[55] << 24);
+  x14 := cast(u32) blk[56] | (cast(u32) blk[57] << 8) | (cast(u32) blk[58] << 16) | (cast(u32) blk[59] << 24);
+  x15 := cast(u32) blk[60] | (cast(u32) blk[61] << 8) | (cast(u32) blk[62] << 16) | (cast(u32) blk[63] << 24);
   a := h[0]; b := h[1]; c := h[2]; d := h[3]; e := h[4];
   ap := h[0]; bp := h[1]; cp := h[2]; dp := h[3]; ep := h[4];
-  for j: 0..<80 {
-    t := R_sum2(R_rol(R_sum4(a, R_f(j, b, c, d), x[RMD_R[j]], k[j / 16]), cast(int) RMD_S[j]), e);
-    a = e; e = d; d = R_rol(c, 10); c = b; b = t;
-    t = R_sum2(R_rol(R_sum4(ap, R_f(79 - j, bp, cp, dp), x[RMD_RP[j]], kp[j / 16]), cast(int) RMD_SP[j]), ep);
-    ap = ep; ep = dp; dp = R_rol(cp, 10); cp = bp; bp = t;
-  }
-  t := R_sum3(h[1], c, dp);
-  h[1] = R_sum3(h[2], d, ep); h[2] = R_sum3(h[3], e, ap);
-  h[3] = R_sum3(h[4], a, bp); h[4] = R_sum3(h[0], b, cp); h[0] = t;
+  a = add_wrap(rotl(add_wrap(add_wrap(a, (b ^ c ^ d)), x00), 11), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, (bp ^ (cp | (dp ^ RMD_ONES)))), add_wrap(x05, 0x50a28be6)), 8), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, (a ^ b ^ c)), x01), 14), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, (ap ^ (bp | (cp ^ RMD_ONES)))), add_wrap(x14, 0x50a28be6)), 9), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, (e ^ a ^ b)), x02), 15), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, (ep ^ (ap | (bp ^ RMD_ONES)))), add_wrap(x07, 0x50a28be6)), 9), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, (d ^ e ^ a)), x03), 12), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, (dp ^ (ep | (ap ^ RMD_ONES)))), add_wrap(x00, 0x50a28be6)), 11), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, (c ^ d ^ e)), x04), 5), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, (cp ^ (dp | (ep ^ RMD_ONES)))), add_wrap(x09, 0x50a28be6)), 13), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, (b ^ c ^ d)), x05), 8), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, (bp ^ (cp | (dp ^ RMD_ONES)))), add_wrap(x02, 0x50a28be6)), 15), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, (a ^ b ^ c)), x06), 7), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, (ap ^ (bp | (cp ^ RMD_ONES)))), add_wrap(x11, 0x50a28be6)), 15), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, (e ^ a ^ b)), x07), 9), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, (ep ^ (ap | (bp ^ RMD_ONES)))), add_wrap(x04, 0x50a28be6)), 5), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, (d ^ e ^ a)), x08), 11), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, (dp ^ (ep | (ap ^ RMD_ONES)))), add_wrap(x13, 0x50a28be6)), 7), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, (c ^ d ^ e)), x09), 13), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, (cp ^ (dp | (ep ^ RMD_ONES)))), add_wrap(x06, 0x50a28be6)), 7), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, (b ^ c ^ d)), x10), 14), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, (bp ^ (cp | (dp ^ RMD_ONES)))), add_wrap(x15, 0x50a28be6)), 8), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, (a ^ b ^ c)), x11), 15), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, (ap ^ (bp | (cp ^ RMD_ONES)))), add_wrap(x08, 0x50a28be6)), 11), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, (e ^ a ^ b)), x12), 6), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, (ep ^ (ap | (bp ^ RMD_ONES)))), add_wrap(x01, 0x50a28be6)), 14), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, (d ^ e ^ a)), x13), 7), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, (dp ^ (ep | (ap ^ RMD_ONES)))), add_wrap(x10, 0x50a28be6)), 14), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, (c ^ d ^ e)), x14), 9), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, (cp ^ (dp | (ep ^ RMD_ONES)))), add_wrap(x03, 0x50a28be6)), 12), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, (b ^ c ^ d)), x15), 8), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, (bp ^ (cp | (dp ^ RMD_ONES)))), add_wrap(x12, 0x50a28be6)), 6), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a & b) | ((a ^ RMD_ONES) & c))), add_wrap(x07, 0x5a827999)), 7), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap & cp) | (bp & (cp ^ RMD_ONES)))), add_wrap(x06, 0x5c4dd124)), 9), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e & a) | ((e ^ RMD_ONES) & b))), add_wrap(x04, 0x5a827999)), 6), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep & bp) | (ap & (bp ^ RMD_ONES)))), add_wrap(x11, 0x5c4dd124)), 13), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d & e) | ((d ^ RMD_ONES) & a))), add_wrap(x13, 0x5a827999)), 8), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp & ap) | (ep & (ap ^ RMD_ONES)))), add_wrap(x03, 0x5c4dd124)), 15), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c & d) | ((c ^ RMD_ONES) & e))), add_wrap(x01, 0x5a827999)), 13), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp & ep) | (dp & (ep ^ RMD_ONES)))), add_wrap(x07, 0x5c4dd124)), 7), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b & c) | ((b ^ RMD_ONES) & d))), add_wrap(x10, 0x5a827999)), 11), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp & dp) | (cp & (dp ^ RMD_ONES)))), add_wrap(x00, 0x5c4dd124)), 12), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a & b) | ((a ^ RMD_ONES) & c))), add_wrap(x06, 0x5a827999)), 9), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap & cp) | (bp & (cp ^ RMD_ONES)))), add_wrap(x13, 0x5c4dd124)), 8), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e & a) | ((e ^ RMD_ONES) & b))), add_wrap(x15, 0x5a827999)), 7), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep & bp) | (ap & (bp ^ RMD_ONES)))), add_wrap(x05, 0x5c4dd124)), 9), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d & e) | ((d ^ RMD_ONES) & a))), add_wrap(x03, 0x5a827999)), 15), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp & ap) | (ep & (ap ^ RMD_ONES)))), add_wrap(x10, 0x5c4dd124)), 11), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c & d) | ((c ^ RMD_ONES) & e))), add_wrap(x12, 0x5a827999)), 7), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp & ep) | (dp & (ep ^ RMD_ONES)))), add_wrap(x14, 0x5c4dd124)), 7), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b & c) | ((b ^ RMD_ONES) & d))), add_wrap(x00, 0x5a827999)), 12), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp & dp) | (cp & (dp ^ RMD_ONES)))), add_wrap(x15, 0x5c4dd124)), 7), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a & b) | ((a ^ RMD_ONES) & c))), add_wrap(x09, 0x5a827999)), 15), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap & cp) | (bp & (cp ^ RMD_ONES)))), add_wrap(x08, 0x5c4dd124)), 12), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e & a) | ((e ^ RMD_ONES) & b))), add_wrap(x05, 0x5a827999)), 9), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep & bp) | (ap & (bp ^ RMD_ONES)))), add_wrap(x12, 0x5c4dd124)), 7), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d & e) | ((d ^ RMD_ONES) & a))), add_wrap(x02, 0x5a827999)), 11), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp & ap) | (ep & (ap ^ RMD_ONES)))), add_wrap(x04, 0x5c4dd124)), 6), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c & d) | ((c ^ RMD_ONES) & e))), add_wrap(x14, 0x5a827999)), 7), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp & ep) | (dp & (ep ^ RMD_ONES)))), add_wrap(x09, 0x5c4dd124)), 15), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b & c) | ((b ^ RMD_ONES) & d))), add_wrap(x11, 0x5a827999)), 13), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp & dp) | (cp & (dp ^ RMD_ONES)))), add_wrap(x01, 0x5c4dd124)), 13), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a & b) | ((a ^ RMD_ONES) & c))), add_wrap(x08, 0x5a827999)), 12), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap & cp) | (bp & (cp ^ RMD_ONES)))), add_wrap(x02, 0x5c4dd124)), 11), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e | (a ^ RMD_ONES)) ^ b)), add_wrap(x03, 0x6ed9eba1)), 11), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep | (ap ^ RMD_ONES)) ^ bp)), add_wrap(x15, 0x6d703ef3)), 9), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d | (e ^ RMD_ONES)) ^ a)), add_wrap(x10, 0x6ed9eba1)), 13), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp | (ep ^ RMD_ONES)) ^ ap)), add_wrap(x05, 0x6d703ef3)), 7), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c | (d ^ RMD_ONES)) ^ e)), add_wrap(x14, 0x6ed9eba1)), 6), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp | (dp ^ RMD_ONES)) ^ ep)), add_wrap(x01, 0x6d703ef3)), 15), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b | (c ^ RMD_ONES)) ^ d)), add_wrap(x04, 0x6ed9eba1)), 7), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp | (cp ^ RMD_ONES)) ^ dp)), add_wrap(x03, 0x6d703ef3)), 11), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a | (b ^ RMD_ONES)) ^ c)), add_wrap(x09, 0x6ed9eba1)), 14), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap | (bp ^ RMD_ONES)) ^ cp)), add_wrap(x07, 0x6d703ef3)), 8), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e | (a ^ RMD_ONES)) ^ b)), add_wrap(x15, 0x6ed9eba1)), 9), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep | (ap ^ RMD_ONES)) ^ bp)), add_wrap(x14, 0x6d703ef3)), 6), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d | (e ^ RMD_ONES)) ^ a)), add_wrap(x08, 0x6ed9eba1)), 13), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp | (ep ^ RMD_ONES)) ^ ap)), add_wrap(x06, 0x6d703ef3)), 6), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c | (d ^ RMD_ONES)) ^ e)), add_wrap(x01, 0x6ed9eba1)), 15), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp | (dp ^ RMD_ONES)) ^ ep)), add_wrap(x09, 0x6d703ef3)), 14), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b | (c ^ RMD_ONES)) ^ d)), add_wrap(x02, 0x6ed9eba1)), 14), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp | (cp ^ RMD_ONES)) ^ dp)), add_wrap(x11, 0x6d703ef3)), 12), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a | (b ^ RMD_ONES)) ^ c)), add_wrap(x07, 0x6ed9eba1)), 8), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap | (bp ^ RMD_ONES)) ^ cp)), add_wrap(x08, 0x6d703ef3)), 13), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e | (a ^ RMD_ONES)) ^ b)), add_wrap(x00, 0x6ed9eba1)), 13), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep | (ap ^ RMD_ONES)) ^ bp)), add_wrap(x12, 0x6d703ef3)), 5), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d | (e ^ RMD_ONES)) ^ a)), add_wrap(x06, 0x6ed9eba1)), 6), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp | (ep ^ RMD_ONES)) ^ ap)), add_wrap(x02, 0x6d703ef3)), 14), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c | (d ^ RMD_ONES)) ^ e)), add_wrap(x13, 0x6ed9eba1)), 5), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp | (dp ^ RMD_ONES)) ^ ep)), add_wrap(x10, 0x6d703ef3)), 13), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b | (c ^ RMD_ONES)) ^ d)), add_wrap(x11, 0x6ed9eba1)), 12), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp | (cp ^ RMD_ONES)) ^ dp)), add_wrap(x00, 0x6d703ef3)), 13), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a | (b ^ RMD_ONES)) ^ c)), add_wrap(x05, 0x6ed9eba1)), 7), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap | (bp ^ RMD_ONES)) ^ cp)), add_wrap(x04, 0x6d703ef3)), 7), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e | (a ^ RMD_ONES)) ^ b)), add_wrap(x12, 0x6ed9eba1)), 5), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep | (ap ^ RMD_ONES)) ^ bp)), add_wrap(x13, 0x6d703ef3)), 5), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d & a) | (e & (a ^ RMD_ONES)))), add_wrap(x01, 0x8f1bbcdc)), 11), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp & ep) | ((dp ^ RMD_ONES) & ap))), add_wrap(x08, 0x7a6d76e9)), 15), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c & e) | (d & (e ^ RMD_ONES)))), add_wrap(x09, 0x8f1bbcdc)), 12), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp & dp) | ((cp ^ RMD_ONES) & ep))), add_wrap(x06, 0x7a6d76e9)), 5), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b & d) | (c & (d ^ RMD_ONES)))), add_wrap(x11, 0x8f1bbcdc)), 14), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp & cp) | ((bp ^ RMD_ONES) & dp))), add_wrap(x04, 0x7a6d76e9)), 8), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a & c) | (b & (c ^ RMD_ONES)))), add_wrap(x10, 0x8f1bbcdc)), 15), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap & bp) | ((ap ^ RMD_ONES) & cp))), add_wrap(x01, 0x7a6d76e9)), 11), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e & b) | (a & (b ^ RMD_ONES)))), add_wrap(x00, 0x8f1bbcdc)), 14), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep & ap) | ((ep ^ RMD_ONES) & bp))), add_wrap(x03, 0x7a6d76e9)), 14), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d & a) | (e & (a ^ RMD_ONES)))), add_wrap(x08, 0x8f1bbcdc)), 15), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp & ep) | ((dp ^ RMD_ONES) & ap))), add_wrap(x11, 0x7a6d76e9)), 14), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c & e) | (d & (e ^ RMD_ONES)))), add_wrap(x12, 0x8f1bbcdc)), 9), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp & dp) | ((cp ^ RMD_ONES) & ep))), add_wrap(x15, 0x7a6d76e9)), 6), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b & d) | (c & (d ^ RMD_ONES)))), add_wrap(x04, 0x8f1bbcdc)), 8), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp & cp) | ((bp ^ RMD_ONES) & dp))), add_wrap(x00, 0x7a6d76e9)), 14), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a & c) | (b & (c ^ RMD_ONES)))), add_wrap(x13, 0x8f1bbcdc)), 9), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap & bp) | ((ap ^ RMD_ONES) & cp))), add_wrap(x05, 0x7a6d76e9)), 6), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e & b) | (a & (b ^ RMD_ONES)))), add_wrap(x03, 0x8f1bbcdc)), 14), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep & ap) | ((ep ^ RMD_ONES) & bp))), add_wrap(x12, 0x7a6d76e9)), 9), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d & a) | (e & (a ^ RMD_ONES)))), add_wrap(x07, 0x8f1bbcdc)), 5), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp & ep) | ((dp ^ RMD_ONES) & ap))), add_wrap(x02, 0x7a6d76e9)), 12), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, ((c & e) | (d & (e ^ RMD_ONES)))), add_wrap(x15, 0x8f1bbcdc)), 6), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, ((cp & dp) | ((cp ^ RMD_ONES) & ep))), add_wrap(x13, 0x7a6d76e9)), 9), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, ((b & d) | (c & (d ^ RMD_ONES)))), add_wrap(x14, 0x8f1bbcdc)), 8), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, ((bp & cp) | ((bp ^ RMD_ONES) & dp))), add_wrap(x09, 0x7a6d76e9)), 12), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, ((a & c) | (b & (c ^ RMD_ONES)))), add_wrap(x05, 0x8f1bbcdc)), 6), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, ((ap & bp) | ((ap ^ RMD_ONES) & cp))), add_wrap(x07, 0x7a6d76e9)), 5), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, ((e & b) | (a & (b ^ RMD_ONES)))), add_wrap(x06, 0x8f1bbcdc)), 5), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, ((ep & ap) | ((ep ^ RMD_ONES) & bp))), add_wrap(x10, 0x7a6d76e9)), 15), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, ((d & a) | (e & (a ^ RMD_ONES)))), add_wrap(x02, 0x8f1bbcdc)), 12), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, ((dp & ep) | ((dp ^ RMD_ONES) & ap))), add_wrap(x14, 0x7a6d76e9)), 8), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, (c ^ (d | (e ^ RMD_ONES)))), add_wrap(x04, 0xa953fd4e)), 9), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, (cp ^ dp ^ ep)), x12), 8), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, (b ^ (c | (d ^ RMD_ONES)))), add_wrap(x00, 0xa953fd4e)), 15), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, (bp ^ cp ^ dp)), x15), 5), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, (a ^ (b | (c ^ RMD_ONES)))), add_wrap(x05, 0xa953fd4e)), 5), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, (ap ^ bp ^ cp)), x10), 12), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, (e ^ (a | (b ^ RMD_ONES)))), add_wrap(x09, 0xa953fd4e)), 11), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, (ep ^ ap ^ bp)), x04), 9), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, (d ^ (e | (a ^ RMD_ONES)))), add_wrap(x07, 0xa953fd4e)), 6), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, (dp ^ ep ^ ap)), x01), 12), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, (c ^ (d | (e ^ RMD_ONES)))), add_wrap(x12, 0xa953fd4e)), 8), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, (cp ^ dp ^ ep)), x05), 5), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, (b ^ (c | (d ^ RMD_ONES)))), add_wrap(x02, 0xa953fd4e)), 13), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, (bp ^ cp ^ dp)), x08), 14), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, (a ^ (b | (c ^ RMD_ONES)))), add_wrap(x10, 0xa953fd4e)), 12), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, (ap ^ bp ^ cp)), x07), 6), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, (e ^ (a | (b ^ RMD_ONES)))), add_wrap(x14, 0xa953fd4e)), 5), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, (ep ^ ap ^ bp)), x06), 8), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, (d ^ (e | (a ^ RMD_ONES)))), add_wrap(x01, 0xa953fd4e)), 12), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, (dp ^ ep ^ ap)), x02), 13), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, (c ^ (d | (e ^ RMD_ONES)))), add_wrap(x03, 0xa953fd4e)), 13), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, (cp ^ dp ^ ep)), x13), 6), ap); dp = rotl(dp, 10);
+  a = add_wrap(rotl(add_wrap(add_wrap(a, (b ^ (c | (d ^ RMD_ONES)))), add_wrap(x08, 0xa953fd4e)), 14), e); c = rotl(c, 10);
+  ap = add_wrap(rotl(add_wrap(add_wrap(ap, (bp ^ cp ^ dp)), x14), 5), ep); cp = rotl(cp, 10);
+  e = add_wrap(rotl(add_wrap(add_wrap(e, (a ^ (b | (c ^ RMD_ONES)))), add_wrap(x11, 0xa953fd4e)), 11), d); b = rotl(b, 10);
+  ep = add_wrap(rotl(add_wrap(add_wrap(ep, (ap ^ bp ^ cp)), x00), 15), dp); bp = rotl(bp, 10);
+  d = add_wrap(rotl(add_wrap(add_wrap(d, (e ^ (a | (b ^ RMD_ONES)))), add_wrap(x06, 0xa953fd4e)), 8), c); a = rotl(a, 10);
+  dp = add_wrap(rotl(add_wrap(add_wrap(dp, (ep ^ ap ^ bp)), x03), 13), cp); ap = rotl(ap, 10);
+  c = add_wrap(rotl(add_wrap(add_wrap(c, (d ^ (e | (a ^ RMD_ONES)))), add_wrap(x15, 0xa953fd4e)), 5), b); e = rotl(e, 10);
+  cp = add_wrap(rotl(add_wrap(add_wrap(cp, (dp ^ ep ^ ap)), x09), 11), bp); ep = rotl(ep, 10);
+  b = add_wrap(rotl(add_wrap(add_wrap(b, (c ^ (d | (e ^ RMD_ONES)))), add_wrap(x13, 0xa953fd4e)), 6), a); d = rotl(d, 10);
+  bp = add_wrap(rotl(add_wrap(add_wrap(bp, (cp ^ dp ^ ep)), x11), 11), ap); dp = rotl(dp, 10);
+  t := add_wrap(add_wrap(h[1], c), dp);
+  h[1] = add_wrap(add_wrap(h[2], d), ep); h[2] = add_wrap(add_wrap(h[3], e), ap);
+  h[3] = add_wrap(add_wrap(h[4], a), bp); h[4] = add_wrap(add_wrap(h[0], b), cp); h[0] = t;
+}
+R_compress :: (h: [] u32, block: [] u8) -> bool #effects(all) {
+  if h.count != 5 || block.count != 64 { return false; }
+  R_compress_at(h, block, 0);
   return true;
 }
 ```
@@ -257,12 +424,17 @@ ripemd160_update_checked :: (state: [] u8, input: [] u8, overlap: bool) -> u32 #
   status := ripemd160_update_limit(w.total, input.count);
   if status != RMD_OK { return status; }
   if input.count > 0 && overlap { return RMD_ALIAS; }
-  for byte: input {
-    w.block[w.used] = byte; w.used += 1;
-    if w.used == 64 {
-      if !R_compress(w.h[..], w.block[..]) { return RMD_BAD_STATE; }
-      w.used = 0;
-    }
+  off := 0;
+  while off < input.count && w.used != 0 {
+    w.block[w.used] = input[off]; w.used += 1; off += 1;
+    if w.used == 64 { R_compress_at(w.h[..], w.block[..], 0); w.used = 0; }
+  }
+  while off + 64 <= input.count {
+    R_compress_at(w.h[..], input, off);
+    off += 64;
+  }
+  while off < input.count {
+    w.block[w.used] = input[off]; w.used += 1; off += 1;
   }
   w.total += cast(u64) input.count;
   return ripemd160_pack(w, state);
@@ -277,12 +449,12 @@ ripemd160_final_checked :: (state: [] u8, out: [] u8, overlap: bool) -> u32 #eff
   w.block[w.used] = 128;
   for i: w.used + 1..<64 { w.block[i] = 0; }
   if w.used >= 56 {
-    if !R_compress(w.h[..], w.block[..]) { return RMD_BAD_STATE; }
+    R_compress_at(w.h[..], w.block[..], 0);
     for i: 0..<64 { w.block[i] = 0; }
   }
   bits := w.total * 8;
   for i: 0..<8 { w.block[56 + i] = cast(u8) ((bits >> (i * 8)) & 255); }
-  if !R_compress(w.h[..], w.block[..]) { return RMD_BAD_STATE; }
+  R_compress_at(w.h[..], w.block[..], 0);
   w.used = 0; w.phase = RMD_FINAL;
   status := ripemd160_emit(w.h[..], out);
   if status != RMD_OK { return status; }

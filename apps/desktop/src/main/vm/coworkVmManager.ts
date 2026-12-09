@@ -240,7 +240,7 @@ export class CoworkVmImageMissingError extends Schema.TaggedError<CoworkVmImageM
     return new CoworkVmImageMissingError({
       vmRootDir: readiness.vmRootDir,
       missingArtifacts: [...readiness.missingArtifacts],
-      message: `Cowork Linux micro-VM cannot boot: missing guest artifacts in "${readiness.vmRootDir}" (${readiness.missingArtifacts.join(", ")}). Provision an arm64 Linux kernel (vmlinuz) and rootfs image (rootfs.img.zst or rootfs.img) under ~/.openagents/vm/.`
+      message: `Cowork VM missing ${readiness.missingArtifacts.join(", ")} in "${readiness.vmRootDir}" — provision under ~/.openagents/vm/.`
     })
   }
 }
@@ -668,7 +668,7 @@ export class CoworkVmManager {
           resume(
             Effect.fail(
               new CoworkVmOperationError({
-                message: `Cowork micro-VM runner exited early before guest vsock handshake (code=${String(proc.exitCode)}, signal=${String(proc.signalCode)}). Stderr: ${stderrTail.trim()}`
+                message: `Cowork VM exited before handshake (code=${String(proc.exitCode)}, sig=${String(proc.signalCode)}) — ${stderrTail.trim()}`
               })
             )
           )
@@ -685,7 +685,7 @@ export class CoworkVmManager {
           resume(
             Effect.fail(
               new CoworkVmOperationError({
-                message: `Cowork micro-VM runner exited early before guest vsock handshake (code=${String(code)}, signal=${String(sig)}). Stderr: ${stderrTail.trim()}`
+                message: `Cowork VM exited before handshake (code=${String(code)}, sig=${String(sig)}) — ${stderrTail.trim()}`
               })
             )
           )
@@ -751,7 +751,7 @@ export class CoworkVmManager {
             }
             return Effect.fail(
               new CoworkVmOperationError({
-                message: `Cowork micro-VM boot timed out after ${bootTimeoutMs} ms. Runner stderr: ${stderrTail.trim()}`
+                message: `Cowork VM boot timed out (${bootTimeoutMs} ms) — ${stderrTail.trim()}`
               })
             )
           }

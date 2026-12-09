@@ -151,6 +151,34 @@ describe("Episode 289 capability routes & SynthesizedPluginManifestV1 (#14604)",
     expect(
       classifyEpisode289CapabilityRoute("What is Linear?").route
     ).toBe("knowledge_rag")
+
+    // Dogfood Run #2 (#14620) Episode 289 boundary disambiguation prompts
+    expect(
+      classifyEpisode289CapabilityRoute("Set up continuous eval hillclimbing with a $30/mo cap").route
+    ).toBe("rsi_service")
+    expect(
+      classifyEpisode289CapabilityRoute("Configure continuous eval optimization with a $30/mo cap").route
+    ).toBe("rsi_service")
+    expect(
+      classifyEpisode289CapabilityRoute("Call rsi_onboard and rsi_run_shift on repo acme/checkout").route
+    ).toBe("rsi_service")
+    expect(
+      classifyEpisode289CapabilityRoute("Write a unit test rubric").route
+    ).toBe("eval_authoring")
+    expect(
+      classifyEpisode289CapabilityRoute("Design a code-review rubric and holdout cases for PR grading").route
+    ).toBe("eval_authoring")
+    expect(
+      classifyEpisode289CapabilityRoute("Ask @OpenAgents in Slack to run /rsi").route
+    ).toBe("company_operator")
+    expect(
+      classifyEpisode289CapabilityRoute("In Slack #ops, tell @OpenAgents to post the /rsi scorecard").route
+    ).toBe("company_operator")
+    expect(
+      classifyEpisode289CapabilityRoute(
+        "Explain from our architecture docs how Jira webhook signatures work when clients post events"
+      ).route
+    ).toBe("knowledge_rag")
   })
 
   it("round-trips SynthesizedPluginManifestV1 through Effect.Schema and binds digests", () => {

@@ -1072,9 +1072,21 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     const customRunner = buildSimulatedCalibrateScorerRunner(
       input["probe_simulation"] ?? input["probeSimulation"]
     )
+    const explicitCwd = pickString(input, "workspace_dir", "workspaceDir", "cwd")
+    const resolvedCwd =
+      explicitCwd && explicitCwd.trim().length > 0
+        ? explicitCwd.trim()
+        : rec.workspaceDir && rec.workspaceDir.trim().length > 0
+          ? rec.workspaceDir.trim()
+          : undefined
+    if (explicitCwd && explicitCwd.trim().length > 0 && !rec.workspaceDir) {
+      rec.workspaceDir = explicitCwd.trim()
+      saveLoopRecord(rec)
+    }
 
     const calibReq: CalibrateBenchmarkRequest = {
       bundle,
+      ...(resolvedCwd !== undefined ? { cwd: resolvedCwd } : {}),
       ...(pickNumber(input, "calibration_trials", "calibrationTrials") !== undefined
         ? { calibrationTrials: pickNumber(input, "calibration_trials", "calibrationTrials") }
         : {}),

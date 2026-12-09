@@ -382,7 +382,7 @@ export async function executeSplitSlashCommandInDesktop(
         const pathLabel =
           summary.transportPath === "direct_udp"
             ? `Direct UDP${summary.directUdpRttMs !== undefined ? ` (${summary.directUdpRttMs} ms)` : ""}`
-            : "Relay (upgrading Direct UDP in background)"
+            : "Relay — upgrading Direct UDP"
         emitReply(
           `Connected to Cloud GPU via E2EE Tunnel (invite burned & redacted).\n` +
             `- **Brain:** ${summary.gpuName || summary.hostLabel} (\`${summary.backend}\`, \`ZDR: ${summary.zdr ? "ON (RAM-only)" : "OFF"}\`)\n` +

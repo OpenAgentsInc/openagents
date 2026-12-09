@@ -57,7 +57,7 @@ oa-desktop doctor --json
 | [`/agents/mcp-and-handoff.md`](https://openagents.com/agents/mcp-and-handoff.md) | Zero-Secret MCP Gateway, Local Import & Workspace Handoff | Last-hop `/mcp/up/<serverId>` credential injection, local MCP discovery, `handoff.v1` git bundles, and `Edit from here` rewind. |
 | [`/agents/slack.md`](https://openagents.com/agents/slack.md) | Team Slack Coding Agent Setup & Operations | Generate Slack App manifests, validate skills/personas, bind channels to split GPUs, and run `oa:slack` locally or in prod. |
 | [`/agents/cloud.md`](https://openagents.com/agents/cloud.md) | Optional Cloud Sandboxes, Projects v2 & REST API v1 | Authenticate via OAuth 2.1 (`/auth.md`), run cloud Linux sandboxes, coordinate multi-repo Projects v2, and use `/api/v1/*`. |
-| [`/agents/rsi.md`](https://openagents.com/agents/rsi.md) | Recursive Self-Improvement as a Service (OpenAgents RSI) | Synthesize sealed Dev/Confirm/Vault benchmarks (`T1-T6`), run Day-Zero calibration, launch USD-capped `openagents.rsi.*` loops, and inspect promoted wins. |
+| [`/agents/rsi.md`](https://openagents.com/agents/rsi.md) | Recursive Self-Improvement as a Service (OpenAgents RSI) | Turnkey `/rsi`, `oa-pro rsi`, MCP `rsi_*`, and `@openagentsinc/workspace-sdk` (`sdk.rsi.*` & `sdk.surgery.*`) over sealed `Dev / Confirm / Vault` benchmarks in Cloud USD Credits. |
 
 ## 4. Loopback Control Plane (`~/.openagents/desktop-control.json`)
 

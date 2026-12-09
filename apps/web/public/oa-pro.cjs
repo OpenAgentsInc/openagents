@@ -6900,6 +6900,8 @@ var runRsiCommand = async (deps) => {
 	const isJson = parsed.bools.has("json");
 	const emitOut = (text) => stdout(redactSecrets(text, auth));
 	const emitErr = (text) => stderr(redactSecrets(text, auth));
+	const explicitTimeoutMs = asNum(parsed.getOne("timeout-ms"));
+	const effectiveTimeoutMs = explicitTimeoutMs !== void 0 && explicitTimeoutMs >= 1e3 ? Math.trunc(explicitTimeoutMs) : verb === "run-shift" || verb === "calibrate" || verb === "onboard" ? Math.max(httpTimeoutMs, 18e4) : httpTimeoutMs;
 	const invokeAction = async (action, input) => {
 		try {
 			const res = await fetchImpl(`${origin}/api/v1/invoke`, {
@@ -6912,7 +6914,7 @@ var runRsiCommand = async (deps) => {
 					input,
 					options: { version: 1 }
 				}),
-				signal: AbortSignal.timeout(httpTimeoutMs)
+				signal: AbortSignal.timeout(effectiveTimeoutMs)
 			});
 			const decoded = parseJsonSafe(await res.text());
 			const body = decoded.ok ? decoded.value : {};
@@ -6972,14 +6974,33 @@ var runRsiCommand = async (deps) => {
 		const slug = parsed.getOne("slug");
 		const title = parsed.getOne("title");
 		const template = normalizeRsiTemplateArg(parsed.getOne("template"));
+		const benchmarkId = parsed.getOne("benchmark");
+		const direction = parsed.getOne("direction");
+		const unitLabel = parsed.getOne("unit");
 		const workspaceRaw = parsed.getOne("workspace");
+		const realScorer = parsed.bools.has("real-scorer");
+		const mutatorSpecRaw = parsed.getOne("mutator-spec");
+		let mutatorSpecObj;
+		if (mutatorSpecRaw !== void 0) {
+			const parsedSpec = parseJsonSafe(mutatorSpecRaw);
+			if (!parsedSpec.ok || !isRecord(parsedSpec.value)) {
+				emitErr("oa-pro rsi onboard: --mutator-spec must be a valid JSON object.\n");
+				return 2;
+			}
+			mutatorSpecObj = parsedSpec.value;
+		}
 		const res = await invokeAction("openagents.rsi_chat.onboard", {
 			goalStatement: goal,
 			...slug ? { slug } : {},
 			...title ? { title } : {},
 			...template ? { template } : {},
+			...benchmarkId ? { benchmarkId } : {},
+			...direction ? { direction } : {},
+			...unitLabel ? { unitLabel } : {},
+			...realScorer ? { realScorer: true } : {},
 			...cap.micros !== void 0 ? { monthlyCapUsdMicros: cap.micros } : {},
-			...workspaceRaw ? { workspaceDir: node_path.default.resolve(defaultCwd, workspaceRaw) } : {}
+			...workspaceRaw ? { workspaceDir: node_path.default.resolve(defaultCwd, workspaceRaw) } : {},
+			...mutatorSpecObj ? { autonomousMutatorSpec: mutatorSpecObj } : {}
 		});
 		if (!res.ok) {
 			emitErr(`oa-pro rsi onboard failed: ${res.error}\n`);
@@ -6999,14 +7020,18 @@ var runRsiCommand = async (deps) => {
 		if (!loopRef) return 2;
 		const trialsRaw = parsed.getOne("trials");
 		const trials = trialsRaw !== void 0 ? Number.parseInt(trialsRaw, 10) : void 0;
+		const workspaceRaw = parsed.getOne("workspace");
 		const statusProbe = await invokeAction("openagents.rsi.status", { loop_id: loopRef });
 		const probeLoop = statusProbe.ok && isRecord(statusProbe.result["loop"]) ? statusProbe.result["loop"] : {};
-		const isCustomScorer = asString((isRecord(probeLoop["benchmark"]) ? probeLoop["benchmark"] : {})["template"], "") === "T6_custom_scorer";
+		const probeBench = isRecord(probeLoop["benchmark"]) ? probeLoop["benchmark"] : {};
+		const scaffoldId = asString(probeBench["scaffoldId"] ?? probeBench["scaffold_id"], "");
+		const isCustomOrRealScorer = parsed.bools.has("real-scorer") || scaffoldId.startsWith("rsi_t6_") || asString(probeBench["template"], "") === "T6_custom_scorer";
 		const baseBps = Math.max(100, Math.trunc(asNum(probeLoop["baselineScoreBps"]) ?? 6800));
 		const res = await invokeAction("openagents.rsi.calibrate", {
 			loop_id: loopRef,
+			...workspaceRaw ? { workspace_dir: node_path.default.resolve(defaultCwd, workspaceRaw) } : {},
 			...trials !== void 0 && Number.isInteger(trials) && trials > 0 ? { calibration_trials: trials } : {},
-			...!isCustomScorer ? { probe_simulation: {
+			...!isCustomOrRealScorer ? { probe_simulation: {
 				null_passed: false,
 				null_score_bps: 0,
 				broken_golden_caught: true,

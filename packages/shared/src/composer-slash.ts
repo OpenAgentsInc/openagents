@@ -294,8 +294,10 @@ export const resolveRsiSlashPrompt = (rawArgs: string): string => {
   return `Recursively self-improve: ${args}\nSynthesize and seal a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration (Null, Baseline, CV, Confirm 403), and present a Cloud USD Credit cap card ($5.00 reserve floor) before starting.`
 }
 
-export const parseRsiSlashCommand = (rawTask: string): ParsedRsiSlashCommand | null => {
-  const trimmed = rawTask.trim()
+export const parseRsiSlashCommand = (
+  rawTask: string | null | undefined
+): ParsedRsiSlashCommand | null => {
+  const trimmed = (typeof rawTask === "string" ? rawTask : "").trim()
   const match = /^\/rsi(?:\s+([\s\S]*))?$/i.exec(trimmed)
   if (!match) return null
 

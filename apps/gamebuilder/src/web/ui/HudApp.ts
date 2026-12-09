@@ -888,7 +888,7 @@ export const mountGameBuilderHud = (
                     : null,
                   amAdmin && !isOwner
                     ? tile("trash", "Ban and undo", HudMsg.BanAndUndo({ actorId: mem.actorId }), {
-                        hint: "Ban, and undo their last 10 minutes"
+                        hint: "Ban and undo 10m"
                       })
                     : null
                 )
@@ -921,9 +921,9 @@ export const mountGameBuilderHud = (
                     .attrs({ placeholder: "Zone name", "aria-label": "Zone name" })
                     .value(model.claimLabelInput)
                     .on("input", ({ value }) => HudMsg.SetClaimLabelInput({ value })),
-                  button("Protect zone", HudMsg.CreateClaim(), { hint: "Protects the area around you" }),
+                  button("Protect zone", HudMsg.CreateClaim(), { hint: "Protects nearby area" }),
                   button(locked ? "Unlock world" : "Lock world", HudMsg.ToggleWorldLock(), {
-                    hint: locked ? "Lets guests in again" : "Removes everyone but owners"
+                    hint: locked ? "Allows guests" : "Owners only"
                   })
                 )
               )
@@ -978,7 +978,7 @@ export const mountGameBuilderHud = (
                       !entry.actorId.startsWith("stream:") &&
                       !entry.undone
                       ? tile("trash", `Ban ${entry.actorName} and undo`, HudMsg.BanAndUndo({ actorId: entry.actorId }), {
-                          hint: "Ban, and undo their last 10 minutes"
+                          hint: "Ban and undo 10m"
                         })
                       : null
                   )

@@ -267,7 +267,7 @@ export const buildTrunkAndPleSubsystems = (): Effect.Effect<
           label: "4-STREAM WIDE HC TRUNK"
         },
         summarize: (f) => ({
-          subtitle: "HC=4 · 4x2048=8192 TRUNK · LOWRANK=256",
+          subtitle: "HC=4 — 4x2048=8192 TRUNK, LOWRANK=256",
           line1: `HC_MIX 1/4*SUM(RMS*SIG) · ${f.metrics.decodeTokPerSec.toFixed(1)} TOK/S`,
           line2: `UNTIED 248,320 BPE LM_HEAD · $0.00 USD`
         })
@@ -306,7 +306,7 @@ export const buildTrunkAndPleSubsystems = (): Effect.Effect<
           label: "0-VRAM 20B PLE N-GRAM"
         },
         summarize: (f) => ({
-          subtitle: `BLK.1 PRE-ATTN · ${(f.hardware.pleMmapMb / 1024).toFixed(1)} GB MMAP · 0 MB VRAM`,
+          subtitle: `BLK.1 PRE-ATTN — ${(f.hardware.pleMmapMb / 1024).toFixed(1)} GB MMAP, 0 MB VRAM`,
           line1: `8 KB/TOK GATHER · ${(f.metrics.pleStreamedKb / 1024).toFixed(2)} MB STREAMED`,
           line2: "SIGN-SQRT GATE + DILATED CONV1D(K=4,D=3,H=9)"
         })

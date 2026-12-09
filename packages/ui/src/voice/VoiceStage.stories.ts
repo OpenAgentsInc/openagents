@@ -41,7 +41,7 @@ export default defineStories({
                 testId: "voice-tile"
               },
           notice: args.error
-            ? Alert(h, { color: "danger", description: "Voice disconnected. Try again." })
+            ? Alert(h, { color: "danger", description: "Voice disconnected — try again." })
             : undefined,
           panel: VoicePanel(h, {
             onClose: ctx.set("moreOpen", false),

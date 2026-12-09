@@ -451,7 +451,7 @@ const buildContextChipFromState = (
 
   if (model.regionDraft !== null && model.regionDraft.width >= 4 && model.regionDraft.height >= 4) {
     const r = model.regionDraft
-    const label = `Region ${Math.round(r.width)}×${Math.round(r.height)} (${Math.round(r.x)},${Math.round(r.y)})`
+    const label = `${Math.round(r.width)}×${Math.round(r.height)} @${Math.round(r.x)},${Math.round(r.y)}`
     const attachment = buildAnnotatedAttachment(session, "preview-region", r)
     return {
       id: chipId,

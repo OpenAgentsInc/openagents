@@ -272,16 +272,16 @@ export const buildHybridAndMoeSubsystems = (
         key: "qwen4:hybrid_stack",
         entityId: stackAnchor.id,
         focusId: "hybrid_stack",
-        label: "40L HYBRID (30 GDN + 10 QSA)",
+        label: "40L HYBRID (30G+10Q)",
         anchor: [0, 1.25, -0.4],
         bounds: {
           entityId: stackAnchor.id,
           min: [-1.35, 0, -7.2],
           max: [1.35, 1.1, 7.2],
-          label: "40L HYBRID (30 GDN + 10 QSA)"
+          label: "40L HYBRID (30G+10Q)"
         },
         summarize: () => ({
-          subtitle: "10 × (3 × GATED DELTANET -> 1 × QSA)",
+          subtitle: "10×3 GATED DELTANET -> QSA",
           line1: "30 GDN: 60 MB O(1) S_t · 16QK/32V (hk=hv%16)",
           line2: "10 QSA: 1M CTX · TOP-512 BLOCKS (2,048 TOK)"
         })

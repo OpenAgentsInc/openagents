@@ -188,27 +188,85 @@ SHA3_RC :: [24] u64.[
   0x000000008000808b, 0x800000000000008b, 0x8000000000008089, 0x8000000000008003,
   0x8000000000008002, 0x8000000000000080, 0x000000000000800a, 0x800000008000000a,
   0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008];
-// The rotation of lane x + 5y in the rho step.
-SHA3_RHO :: [25] int.[0, 1, 62, 28, 27, 36, 44, 6, 55, 20, 3, 10, 43, 25, 39, 41, 45, 15, 21, 8, 18, 2, 61, 56, 14];
-sha3_rotl :: (x: u64, n: int) -> u64 #effects(all) {
-  if n == 0 { return x; }
-  return (x << n) | (x >> (64 - n));
-}
-// Keccak-f[1600]: 24 rounds of theta, rho, pi, chi and iota.
+// Keccak-f[1600]: 24 rounds of theta, rho, pi, chi and iota in 25 scalar lanes.
 sha3_permute :: (a: [] u64) #effects(all) {
-  c: [5] u64; b: [25] u64;
+  a00 := a[0];  a01 := a[1];  a02 := a[2];  a03 := a[3];  a04 := a[4];
+  a05 := a[5];  a06 := a[6];  a07 := a[7];  a08 := a[8];  a09 := a[9];
+  a10 := a[10]; a11 := a[11]; a12 := a[12]; a13 := a[13]; a14 := a[14];
+  a15 := a[15]; a16 := a[16]; a17 := a[17]; a18 := a[18]; a19 := a[19];
+  a20 := a[20]; a21 := a[21]; a22 := a[22]; a23 := a[23]; a24 := a[24];
   for round: 0..<24 {
-    for x: 0..<5 { c[x] = a[x] ^ a[x + 5] ^ a[x + 10] ^ a[x + 15] ^ a[x + 20]; }
-    for x: 0..<5 {
-      d := c[(x + 4) % 5] ^ sha3_rotl(c[(x + 1) % 5], 1);
-      for y: 0..<5 { a[x + 5 * y] ^= d; }
-    }
-    for x: 0..<5 { for y: 0..<5 { b[y + 5 * ((2 * x + 3 * y) % 5)] = sha3_rotl(a[x + 5 * y], SHA3_RHO[x + 5 * y]); } }
-    for x: 0..<5 { for y: 0..<5 {
-      a[x + 5 * y] = b[x + 5 * y] ^ ((b[(x + 1) % 5 + 5 * y] ^ 0xffffffffffffffff) & b[(x + 2) % 5 + 5 * y]);
-    } }
-    a[0] ^= SHA3_RC[round];
+    c0 := a00 ^ a05 ^ a10 ^ a15 ^ a20;
+    c1 := a01 ^ a06 ^ a11 ^ a16 ^ a21;
+    c2 := a02 ^ a07 ^ a12 ^ a17 ^ a22;
+    c3 := a03 ^ a08 ^ a13 ^ a18 ^ a23;
+    c4 := a04 ^ a09 ^ a14 ^ a19 ^ a24;
+    d0 := c4 ^ ((c1 << 1) | (c1 >> 63));
+    d1 := c0 ^ ((c2 << 1) | (c2 >> 63));
+    d2 := c1 ^ ((c3 << 1) | (c3 >> 63));
+    d3 := c2 ^ ((c4 << 1) | (c4 >> 63));
+    d4 := c3 ^ ((c0 << 1) | (c0 >> 63));
+    a00 ^= d0; a01 ^= d1; a02 ^= d2; a03 ^= d3; a04 ^= d4;
+    a05 ^= d0; a06 ^= d1; a07 ^= d2; a08 ^= d3; a09 ^= d4;
+    a10 ^= d0; a11 ^= d1; a12 ^= d2; a13 ^= d3; a14 ^= d4;
+    a15 ^= d0; a16 ^= d1; a17 ^= d2; a18 ^= d3; a19 ^= d4;
+    a20 ^= d0; a21 ^= d1; a22 ^= d2; a23 ^= d3; a24 ^= d4;
+    b00 := a00;
+    b01 := (a06 << 44) | (a06 >> 20);
+    b02 := (a12 << 43) | (a12 >> 21);
+    b03 := (a18 << 21) | (a18 >> 43);
+    b04 := (a24 << 14) | (a24 >> 50);
+    b05 := (a03 << 28) | (a03 >> 36);
+    b06 := (a09 << 20) | (a09 >> 44);
+    b07 := (a10 << 3)  | (a10 >> 61);
+    b08 := (a16 << 45) | (a16 >> 19);
+    b09 := (a22 << 61) | (a22 >> 3);
+    b10 := (a01 << 1)  | (a01 >> 63);
+    b11 := (a07 << 6)  | (a07 >> 58);
+    b12 := (a13 << 25) | (a13 >> 39);
+    b13 := (a19 << 8)  | (a19 >> 56);
+    b14 := (a20 << 18) | (a20 >> 46);
+    b15 := (a04 << 27) | (a04 >> 37);
+    b16 := (a05 << 36) | (a05 >> 28);
+    b17 := (a11 << 10) | (a11 >> 54);
+    b18 := (a17 << 15) | (a17 >> 49);
+    b19 := (a23 << 56) | (a23 >> 8);
+    b20 := (a02 << 62) | (a02 >> 2);
+    b21 := (a08 << 55) | (a08 >> 9);
+    b22 := (a14 << 39) | (a14 >> 25);
+    b23 := (a15 << 41) | (a15 >> 23);
+    b24 := (a21 << 2)  | (a21 >> 62);
+    a00 = b00 ^ ((b01 ^ 0xffffffffffffffff) & b02) ^ SHA3_RC[round];
+    a01 = b01 ^ ((b02 ^ 0xffffffffffffffff) & b03);
+    a02 = b02 ^ ((b03 ^ 0xffffffffffffffff) & b04);
+    a03 = b03 ^ ((b04 ^ 0xffffffffffffffff) & b00);
+    a04 = b04 ^ ((b00 ^ 0xffffffffffffffff) & b01);
+    a05 = b05 ^ ((b06 ^ 0xffffffffffffffff) & b07);
+    a06 = b06 ^ ((b07 ^ 0xffffffffffffffff) & b08);
+    a07 = b07 ^ ((b08 ^ 0xffffffffffffffff) & b09);
+    a08 = b08 ^ ((b09 ^ 0xffffffffffffffff) & b05);
+    a09 = b09 ^ ((b05 ^ 0xffffffffffffffff) & b06);
+    a10 = b10 ^ ((b11 ^ 0xffffffffffffffff) & b12);
+    a11 = b11 ^ ((b12 ^ 0xffffffffffffffff) & b13);
+    a12 = b12 ^ ((b13 ^ 0xffffffffffffffff) & b14);
+    a13 = b13 ^ ((b14 ^ 0xffffffffffffffff) & b10);
+    a14 = b14 ^ ((b10 ^ 0xffffffffffffffff) & b11);
+    a15 = b15 ^ ((b16 ^ 0xffffffffffffffff) & b17);
+    a16 = b16 ^ ((b17 ^ 0xffffffffffffffff) & b18);
+    a17 = b17 ^ ((b18 ^ 0xffffffffffffffff) & b19);
+    a18 = b18 ^ ((b19 ^ 0xffffffffffffffff) & b15);
+    a19 = b19 ^ ((b15 ^ 0xffffffffffffffff) & b16);
+    a20 = b20 ^ ((b21 ^ 0xffffffffffffffff) & b22);
+    a21 = b21 ^ ((b22 ^ 0xffffffffffffffff) & b23);
+    a22 = b22 ^ ((b23 ^ 0xffffffffffffffff) & b24);
+    a23 = b23 ^ ((b24 ^ 0xffffffffffffffff) & b20);
+    a24 = b24 ^ ((b20 ^ 0xffffffffffffffff) & b21);
   }
+  a[0]  = a00; a[1]  = a01; a[2]  = a02; a[3]  = a03; a[4]  = a04;
+  a[5]  = a05; a[6]  = a06; a[7]  = a07; a[8]  = a08; a[9]  = a09;
+  a[10] = a10; a[11] = a11; a[12] = a12; a[13] = a13; a[14] = a14;
+  a[15] = a15; a[16] = a16; a[17] = a17; a[18] = a18; a[19] = a19;
+  a[20] = a20; a[21] = a21; a[22] = a22; a[23] = a23; a[24] = a24;
 }
 // SHA3-256 of input into out[0..<32]; false (out untouched) when out is shorter than 32.
 sha3_256 :: (input: string, out: [] u8) -> bool #export_c #effects(all) {

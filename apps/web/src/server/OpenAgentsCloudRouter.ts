@@ -60,7 +60,19 @@ export const DEFAULT_RAM_FLOOR_MB = 2_048
 export const DEFAULT_HEAVY_RAM_FLOOR_MB = 4_096
 export const DEFAULT_MAX_CPU_LOAD_PCT = 95
 export const SURE_PROBABILITY_THRESHOLD = 0.5
+export const ROUTER_CAPABILITY_SURE_SETTING = "router.capability.sure_prob" as const
+export const ROUTER_STATION_SURE_SETTING = "router.station.sure_prob" as const
+export const ROUTER_ENGINE_SURE_SETTING = "router.engine.sure_prob" as const
+export const CALIBRATED_CAPABILITY_SURE_THRESHOLD = 0.685
+export const CALIBRATED_STATION_SURE_THRESHOLD = 0.5
+export const CALIBRATED_ENGINE_SURE_THRESHOLD = 0.5
 export const DEFAULT_DOOR_TIMEOUT_MS = 3_500
+
+export interface CloudRouterDecisionThresholds {
+  readonly [ROUTER_CAPABILITY_SURE_SETTING]?: number | undefined
+  readonly [ROUTER_STATION_SURE_SETTING]?: number | undefined
+  readonly [ROUTER_ENGINE_SURE_SETTING]?: number | undefined
+}
 
 export const SYSTEM_ONE_DOOR_ORDER = [
   "gemini-decision-1",
@@ -245,6 +257,7 @@ export interface OpenAgentsCloudRouterDeps {
   readonly fetchImpl?: typeof fetch | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly doorTimeoutMs?: number | undefined
+  readonly decisionThresholds?: CloudRouterDecisionThresholds | undefined
   readonly onRouteRecord?: ((accountId: string, record: CoderRouteV3Record) => void) | undefined
 }
 
@@ -822,6 +835,12 @@ export const makeOpenAgentsCloudRouter = (
   const fetchImpl = deps.fetchImpl ?? globalThis.fetch
   const timeoutMs = deps.doorTimeoutMs ?? DEFAULT_DOOR_TIMEOUT_MS
   const doorAdapter = deps.doorAdapter ?? makeHttpDoorAdapter(env, fetchImpl, timeoutMs)
+  const stationSureThreshold =
+    deps.decisionThresholds?.[ROUTER_STATION_SURE_SETTING] ?? CALIBRATED_STATION_SURE_THRESHOLD
+  const capabilitySureThreshold =
+    deps.decisionThresholds?.[ROUTER_CAPABILITY_SURE_SETTING] ?? CALIBRATED_CAPABILITY_SURE_THRESHOLD
+  const engineSureThreshold =
+    deps.decisionThresholds?.[ROUTER_ENGINE_SURE_SETTING] ?? CALIBRATED_ENGINE_SURE_THRESHOLD
 
   const registeredStations = new Map<string, Map<string, DescribeStationFacts>>()
   const routeLogsByAccount = new Map<string, Array<CoderRouteV3Record>>()
@@ -1042,7 +1061,7 @@ export const makeOpenAgentsCloudRouter = (
         // 2. Otherwise apply System One decision (gated strictly by #authority station eligibility!)
         if (!chosenStationObj) {
           const doorStation = doorReply?.station
-          const doorStationSure = (doorReply?.stationProb ?? 1) >= SURE_PROBABILITY_THRESHOLD
+          const doorStationSure = (doorReply?.stationProb ?? 1) >= stationSureThreshold
           if (doorStation && doorStationSure && eligibleById.has(doorStation)) {
             chosenStationObj = eligibleById.get(doorStation)!
           } else if (doorStation === "cloud_sandbox" && doorStationSure) {
@@ -1086,7 +1105,7 @@ export const makeOpenAgentsCloudRouter = (
 
         let capabilityRoute: Episode289CapabilityRoute = capabilityClassification.route
         let matchedPlugin: SynthesizedPluginManifestV1 | null = capabilityClassification.matchedPlugin
-        const doorCapSure = (doorReply?.capabilityProb ?? 1) >= SURE_PROBABILITY_THRESHOLD
+        const doorCapSure = (doorReply?.capabilityProb ?? 1) >= capabilitySureThreshold
         if (!input.capabilityHint) {
           if (capabilityRoute === "registered_plugin" && matchedPlugin !== null) {
             // Live verified plugin match takes precedence in the Ep. 289 capability graph
@@ -1159,7 +1178,7 @@ export const makeOpenAgentsCloudRouter = (
             overrideClean === "claude" || overrideClean === "codex"
               ? overrideClean
               : doorReply?.engine &&
-                  (doorReply.engineProb ?? 1) >= SURE_PROBABILITY_THRESHOLD &&
+                  (doorReply.engineProb ?? 1) >= engineSureThreshold &&
                   doorReply.engine !== "openagents-cloud"
                 ? doorReply.engine
                 : chosenStationObj.agent_q_ready !== false

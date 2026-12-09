@@ -717,11 +717,15 @@ export const parseSynthesizeBenchmarkInput = (
       return out
     }
     case "T6_custom_scorer": {
-      const rawCases = Array.isArray(input["cases"]) ? input["cases"] : []
+      const rawCasesSource = input["cases"] ?? input["custom_cases"] ?? input["customCases"]
+      const rawCases = Array.isArray(rawCasesSource) ? rawCasesSource : []
       const scorerKind: "command" | "openagents.function" =
         (input["scorer_kind"] ?? input["scorerKind"]) === "openagents.function"
           ? "openagents.function"
           : "command"
+      const scorerCmdVal =
+        pickString(input, "scorer_command", "scorerCommand") ??
+        pickString(input, "scorer_cmd", "scorerCmd")
       const out: T6CustomScorerInput = {
         ...common,
         template: "T6_custom_scorer",
@@ -732,9 +736,7 @@ export const parseSynthesizeBenchmarkInput = (
         ...(Array.isArray(input["args"])
           ? { args: (input["args"] as Array<unknown>).filter((s): s is string => typeof s === "string") }
           : {}),
-        ...(pickString(input, "scorer_command", "scorerCommand") !== undefined
-          ? { scorerCommand: pickString(input, "scorer_command", "scorerCommand") }
-          : {}),
+        ...(scorerCmdVal !== undefined ? { scorerCommand: scorerCmdVal } : {}),
         ...(pickString(input, "function_target", "functionTarget") !== undefined
           ? { functionTarget: pickString(input, "function_target", "functionTarget") }
           : {}),

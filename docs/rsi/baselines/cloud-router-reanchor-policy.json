@@ -1,0 +1,1 @@
+{"decision":{"thresholds":{"router.capability.sure_prob":0.685,"router.engine.sure_prob":0.5,"router.station.sure_prob":0.5}},"model_identity":"gemini-decision-1","prompt_spec":"Episode 289 One Router System One confidence cutoffs governing when door capability/station/engine choices override deterministic capability & station policies."}

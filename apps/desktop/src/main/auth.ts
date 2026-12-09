@@ -552,8 +552,8 @@ export class DesktopAuthManager {
     if (res.status < 200 || res.status >= 300 || !res.json || res.json["ok"] !== true) {
       const message =
         res.status === 0
-          ? "Could not reach openagents.com. Check your connection and try again."
-          : extractErrorMessage(res.json, "Could not send log-in code. Try again.")
+          ? "Could not reach openagents.com — check your connection."
+          : extractErrorMessage(res.json, "Could not send log-in code — try again.")
       return { ok: false, message }
     }
     this.pendingMagicToken = typeof res.json["pending"] === "string" ? res.json["pending"] : ""
@@ -583,8 +583,8 @@ export class DesktopAuthManager {
     if (!sess) {
       const message =
         res.status === 0
-          ? "Could not reach openagents.com. Check your connection and try again."
-          : extractErrorMessage(res.json, "That code didn't work. Check it and try again.")
+          ? "Could not reach openagents.com — check your connection."
+          : extractErrorMessage(res.json, "Invalid verification code — check and try again.")
       return { ack: { ok: false, message }, session: null }
     }
     this.pendingMagicToken = ""
@@ -776,7 +776,7 @@ export class DesktopAuthManager {
 
     const gotState = callbackUrl.searchParams.get("state") ?? ""
     if (!constantTimeStringEqual(gotState, state)) {
-      return { ack: { ok: false, message: "Login state did not match. Try again." }, session: null }
+      return { ack: { ok: false, message: "Login state mismatch — try again." }, session: null }
     }
 
     const code = callbackUrl.searchParams.get("code") ?? ""
@@ -800,8 +800,8 @@ export class DesktopAuthManager {
     if (!sess) {
       const message =
         exRes.status === 0
-          ? "Could not reach openagents.com. Try again."
-          : extractErrorMessage(exRes.json, "Log-in did not finish. Try again.")
+          ? "Could not reach openagents.com — try again."
+          : extractErrorMessage(exRes.json, "Log-in incomplete — try again.")
       return { ack: { ok: false, message }, session: null }
     }
 

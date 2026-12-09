@@ -78,7 +78,7 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
         ...(ENABLE_IDE_WORKBENCH_MENU
           ? [
               {
-                label: "Quick Side Question (/btw)…",
+                label: "Side Question (/btw)…",
                 accelerator: "CmdOrCtrl+Shift+K",
                 click: () => callbacks.openBtw()
               }
@@ -90,7 +90,7 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
           click: () => callbacks.pickFolder()
         },
         {
-          label: isMac ? "Reveal Workspace in Finder" : "Open Workspace Folder",
+          label: isMac ? "Reveal in Finder" : "Open Folder",
           accelerator: "CmdOrCtrl+Shift+R",
           click: () => callbacks.revealFolder()
         },

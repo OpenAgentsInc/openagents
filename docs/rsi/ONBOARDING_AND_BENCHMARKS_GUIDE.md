@@ -120,10 +120,31 @@ For power users and ML/quant/systems teams bringing bespoke domain benchmarks (e
 
 ---
 
-## 5. Headless CLI, SDK & `/v1` API Quickstart (For Teams & CI)
+## 5. Headless CLI (`oa-pro rsi`), MCP (`rsi_*`), Slash (`/rsi`) & SDK Quickstart
 
-Everything the conversational chat UI does invokes the exact same `/api/v1/invoke` Action Bus endpoints—so teams can script, version-control, or CI-trigger RSI loops in 3 commands:
+Every RSI surface invokes the exact same `/api/v1/invoke` Action Bus endpoints and persists restart-safe `StoredRsiLoopRecord.autonomousMutatorSpec` in SQLite/Confect:
 
+### 5.1 Terminal CLI (`oa-pro rsi <onboard|calibrate|start|run-shift|status|pause|resume|cap|scorecard>`)
+```sh
+oa-pro rsi onboard --goal "Improve checkout p95 latency" --template T1_repo_performance \
+  --repo acme/checkout-service --golden "pnpm test" --bench "pnpm bench:json" \
+  --cap-usd 40 --workspace "$PWD" --json
+oa-pro rsi calibrate --loop rsi_01JXYZ --real-scorer --workspace "$PWD" --json
+oa-pro rsi start     --loop rsi_01JXYZ --json
+oa-pro rsi run-shift --loop rsi_01JXYZ --workspace "$PWD" --json
+oa-pro rsi status    --loop rsi_01JXYZ --json
+oa-pro rsi cap       --loop rsi_01JXYZ --usd 50 --json
+oa-pro rsi pause     --loop rsi_01JXYZ --json
+oa-pro rsi resume    --loop rsi_01JXYZ --json
+oa-pro rsi scorecard --loop rsi_01JXYZ --json
+```
+
+### 5.2 In-Chat Deterministic `/rsi` Slash Commands & MCP Tools (`openagents-mcp` / `'rsi'` Toolset)
+- **In-chat `/rsi` (`< 50 ms`, zero LLM tokens):** `/rsi [<goal> | status | pause | resume | run-shift | cap $<usd>]`
+- **MCP tools (`openagents-mcp` & `OpenAgentsEngine` `'rsi'` namespace):** `rsi_onboard`, `rsi_start`, `rsi_run_shift`, `rsi_status`, `rsi_pause`, `rsi_resume`, `rsi_set_cap`
+- **TypeScript & Python `@openagentsinc/workspace-sdk`:** `sdk.rsi.{synthesizeBenchmark,createLoop,calibrate,start,runShift,status,pause,resume,setBudgetCap,ledger}` and `sdk.surgery.{createJob,listJobs,submitCandidate,verifyGate,promoteAdapter}`
+
+### 5.3 Direct Action Bus (`openagents invoke`)
 ```sh
 # 1. Synthesize & seal a 3-split benchmark from a repo + test suite
 openagents invoke openagents.rsi.synthesize_benchmark \

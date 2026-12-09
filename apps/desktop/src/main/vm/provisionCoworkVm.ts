@@ -246,7 +246,7 @@ export const stageCoworkVmKernelAndModulesEffect = (params: {
     if (!modVerName) {
       return yield* Effect.fail(
         new CoworkVmOperationError({
-          message: "Could not find /lib/modules/*-virt inside linux-virt APK."
+          message: "Missing /lib/modules/*-virt in linux-virt APK."
         })
       )
     }
@@ -366,7 +366,7 @@ export const ensureCoworkVmProvisionedEffect = (options?: {
           yield* fsSvc.remove(item.destPath, { force: true }).pipe(Effect.ignore)
           return yield* Effect.fail(
             new CoworkVmOperationError({
-              message: `SHA-256 mismatch for downloaded ${item.url}: expected ${item.expectedSha256}, got ${actual}`
+              message: `SHA-256 mismatch for ${item.url} (${actual} != ${item.expectedSha256})`
             })
           )
         }
@@ -527,7 +527,7 @@ const ensureCoworkVmProvisionedSyncEffect = (options?: {
           yield* fsSvc.remove(item.destPath, { force: true }).pipe(Effect.ignore)
           return yield* Effect.fail(
             new CoworkVmOperationError({
-              message: `SHA-256 mismatch for downloaded ${item.url}: expected ${item.expectedSha256}, got ${actual}`
+              message: `SHA-256 mismatch for ${item.url} (${actual} != ${item.expectedSha256})`
             })
           )
         }

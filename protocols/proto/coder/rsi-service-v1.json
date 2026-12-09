@@ -378,7 +378,6 @@
         "currency",
         "budgetSummary",
         "wordinessRepoDelta",
-        "companyAgentBenchSummary",
         "loops"
       ],
       "properties": {
@@ -474,6 +473,60 @@
             "reanchorCvAfterBps": { "type": "number" },
             "reanchorLlmTokenCostUsdMicros": { "type": "integer", "minimum": 0 },
             "persistedPolicyPath": { "type": "string", "minLength": 1 }
+          }
+        },
+        "cloudRouterSummary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "totalTurns",
+            "routeCount",
+            "baselineAccuracyBps",
+            "championAccuracyBps",
+            "reanchorCapabilitySureBefore",
+            "reanchorCapabilitySureAfter",
+            "reanchorCvBeforeBps",
+            "reanchorCvAfterBps",
+            "reanchorLlmTokenCostUsdMicros",
+            "sqliteRestartVerified",
+            "oaProCliVerified",
+            "persistedPolicyPath"
+          ],
+          "properties": {
+            "totalTurns": { "type": "integer", "minimum": 48 },
+            "routeCount": { "type": "integer", "minimum": 8 },
+            "baselineAccuracyBps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "championAccuracyBps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+            "reanchorCapabilitySureBefore": { "type": "number" },
+            "reanchorCapabilitySureAfter": { "type": "number" },
+            "reanchorCvBeforeBps": { "type": "number" },
+            "reanchorCvAfterBps": { "type": "number" },
+            "reanchorLlmTokenCostUsdMicros": { "type": "integer", "minimum": 0 },
+            "sqliteRestartVerified": { "type": "boolean" },
+            "oaProCliVerified": { "type": "boolean" },
+            "persistedPolicyPath": { "type": "string", "minLength": 1 }
+          }
+        },
+        "docsSyncSummary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "driftDecision",
+            "cleanNoopDecision",
+            "cleanNoopLlmCalls",
+            "booksCheckPassed",
+            "agentsMdLineCount",
+            "agentsMdMaxLines",
+            "rsiPlaybookSurfacesVerified"
+          ],
+          "properties": {
+            "driftDecision": { "type": "string", "minLength": 1 },
+            "cleanNoopDecision": { "type": "string", "minLength": 1 },
+            "cleanNoopLlmCalls": { "type": "integer", "minimum": 0 },
+            "booksCheckPassed": { "type": "boolean" },
+            "agentsMdLineCount": { "type": "integer", "minimum": 1, "maximum": 250 },
+            "agentsMdMaxLines": { "type": "integer", "const": 250 },
+            "rsiPlaybookSurfacesVerified": { "type": "boolean" }
           }
         },
         "loops": {

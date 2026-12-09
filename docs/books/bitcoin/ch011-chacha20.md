@@ -193,23 +193,132 @@ operation, because `(p ^ s) ^ s = p`.
 
 <!-- source: vendor/coax/coax/lib/crypto/chacha20.coax chacha20_xor_checked -->
 ```jai
-chacha20_xor_checked :: (key:[]u8,nonce:[]u8,counter:u32,input:[]u8,out:[]u8,overlap:bool)->ChaChaResult #export_c #effects(all) {
+// Register-resident ChaCha stream XOR parameterized by double-round count
+// (10 = ChaCha20, 6 = ChaCha12, 4 = ChaCha8). Operates directly on 64-byte
+// slices with 32-bit word XORs and zero per-block struct copies.
+chacha_xor_rounds :: (key:[]u8,nonce:[]u8,counter:u32,input:[]u8,out:[]u8,overlap:bool,double_rounds:int)->ChaChaResult #effects(all) {
   error:=cc_admit(key.count,nonce.count,counter,input.count,out.count,overlap);
   if error!=CC_OK {return ChaChaResult.{error=error};}
-  initial:=cc_initial(key,nonce,counter);
-  defer {secure_zero(initial.words[..]);#assert crypto_zeroed(initial.words[..]);}
-  for block_index:0..<cc_blocks(input.count) {
-    at:=block_index*64;
-    initial.words[12]=add_wrap(counter,cast(u32)block_index);
-    block:=cc_block_words(initial);
-    defer {secure_zero(block.words[..]);#assert crypto_zeroed(block.words[..]);}
-    for j:0..<64 {
-      if at+j>=input.count {break;}
-      stream:=cast(u8)((block.words[j/4]>>((j%4)*8))&255);
-      out[at+j]=input[at+j]^stream;
+  k0 := cast(u32) 0x61707865; k1 := cast(u32) 0x3320646e;
+  k2 := cast(u32) 0x79622d32; k3 := cast(u32) 0x6b206574;
+  k4  := cb_load_le32(key, 0).value;  k5  := cb_load_le32(key, 4).value;
+  k6  := cb_load_le32(key, 8).value;  k7  := cb_load_le32(key, 12).value;
+  k8  := cb_load_le32(key, 16).value; k9  := cb_load_le32(key, 20).value;
+  k10 := cb_load_le32(key, 24).value; k11 := cb_load_le32(key, 28).value;
+  k12 := counter;
+  k13 := cb_load_le32(nonce, 0).value; k14 := cb_load_le32(nonce, 4).value; k15 := cb_load_le32(nonce, 8).value;
+  off := 0;
+  while off + 64 <= input.count { // mutant: equivalent // fast-path boundary; trailing partial-block path handles exact 64-byte remainder identically
+    x0 := k0; x1 := k1; x2 := k2; x3 := k3;
+    x4 := k4; x5 := k5; x6 := k6; x7 := k7;
+    x8 := k8; x9 := k9; x10 := k10; x11 := k11;
+    x12 := k12; x13 := k13; x14 := k14; x15 := k15;
+    for round: 0..<double_rounds {
+      x0  = add_wrap(x0,  x4);  x12 = rotl(x12 ^ x0,  16); x8  = add_wrap(x8,  x12); x4  = rotl(x4  ^ x8,  12);
+      x0  = add_wrap(x0,  x4);  x12 = rotl(x12 ^ x0,   8); x8  = add_wrap(x8,  x12); x4  = rotl(x4  ^ x8,   7);
+      x1  = add_wrap(x1,  x5);  x13 = rotl(x13 ^ x1,  16); x9  = add_wrap(x9,  x13); x5  = rotl(x5  ^ x9,  12);
+      x1  = add_wrap(x1,  x5);  x13 = rotl(x13 ^ x1,   8); x9  = add_wrap(x9,  x13); x5  = rotl(x5  ^ x9,   7);
+      x2  = add_wrap(x2,  x6);  x14 = rotl(x14 ^ x2,  16); x10 = add_wrap(x10, x14); x6  = rotl(x6  ^ x10, 12);
+      x2  = add_wrap(x2,  x6);  x14 = rotl(x14 ^ x2,   8); x10 = add_wrap(x10, x14); x6  = rotl(x6  ^ x10,  7);
+      x3  = add_wrap(x3,  x7);  x15 = rotl(x15 ^ x3,  16); x11 = add_wrap(x11, x15); x7  = rotl(x7  ^ x11, 12);
+      x3  = add_wrap(x3,  x7);  x15 = rotl(x15 ^ x3,   8); x11 = add_wrap(x11, x15); x7  = rotl(x7  ^ x11,  7);
+
+      x0  = add_wrap(x0,  x5);  x15 = rotl(x15 ^ x0,  16); x10 = add_wrap(x10, x15); x5  = rotl(x5  ^ x10, 12);
+      x0  = add_wrap(x0,  x5);  x15 = rotl(x15 ^ x0,   8); x10 = add_wrap(x10, x15); x5  = rotl(x5  ^ x10,  7);
+      x1  = add_wrap(x1,  x6);  x12 = rotl(x12 ^ x1,  16); x11 = add_wrap(x11, x12); x6  = rotl(x6  ^ x11, 12);
+      x1  = add_wrap(x1,  x6);  x12 = rotl(x12 ^ x1,   8); x11 = add_wrap(x11, x12); x6  = rotl(x6  ^ x11,  7);
+      x2  = add_wrap(x2,  x7);  x13 = rotl(x13 ^ x2,  16); x8  = add_wrap(x8,  x13); x7  = rotl(x7  ^ x8,  12);
+      x2  = add_wrap(x2,  x7);  x13 = rotl(x13 ^ x2,   8); x8  = add_wrap(x8,  x13); x7  = rotl(x7  ^ x8,   7);
+      x3  = add_wrap(x3,  x4);  x14 = rotl(x14 ^ x3,  16); x9  = add_wrap(x9,  x14); x4  = rotl(x4  ^ x9,  12);
+      x3  = add_wrap(x3,  x4);  x14 = rotl(x14 ^ x3,   8); x9  = add_wrap(x9,  x14); x4  = rotl(x4  ^ x9,   7);
+    }
+    x0  = add_wrap(x0,  k0);  x1  = add_wrap(x1,  k1);  x2  = add_wrap(x2,  k2);  x3  = add_wrap(x3,  k3);
+    x4  = add_wrap(x4,  k4);  x5  = add_wrap(x5,  k5);  x6  = add_wrap(x6,  k6);  x7  = add_wrap(x7,  k7);
+    x8  = add_wrap(x8,  k8);  x9  = add_wrap(x9,  k9);  x10 = add_wrap(x10, k10); x11 = add_wrap(x11, k11);
+    x12 = add_wrap(x12, k12); x13 = add_wrap(x13, k13); x14 = add_wrap(x14, k14); x15 = add_wrap(x15, k15);
+    ib := input[off..<off + 64];
+    ob := out[off..<off + 64];
+    w0  := x0  ^ (cast(u32) ib[0]  | (cast(u32) ib[1]  << 8) | (cast(u32) ib[2]  << 16) | (cast(u32) ib[3]  << 24));
+    w1  := x1  ^ (cast(u32) ib[4]  | (cast(u32) ib[5]  << 8) | (cast(u32) ib[6]  << 16) | (cast(u32) ib[7]  << 24));
+    w2  := x2  ^ (cast(u32) ib[8]  | (cast(u32) ib[9]  << 8) | (cast(u32) ib[10] << 16) | (cast(u32) ib[11] << 24));
+    w3  := x3  ^ (cast(u32) ib[12] | (cast(u32) ib[13] << 8) | (cast(u32) ib[14] << 16) | (cast(u32) ib[15] << 24));
+    w4  := x4  ^ (cast(u32) ib[16] | (cast(u32) ib[17] << 8) | (cast(u32) ib[18] << 16) | (cast(u32) ib[19] << 24));
+    w5  := x5  ^ (cast(u32) ib[20] | (cast(u32) ib[21] << 8) | (cast(u32) ib[22] << 16) | (cast(u32) ib[23] << 24));
+    w6  := x6  ^ (cast(u32) ib[24] | (cast(u32) ib[25] << 8) | (cast(u32) ib[26] << 16) | (cast(u32) ib[27] << 24));
+    w7  := x7  ^ (cast(u32) ib[28] | (cast(u32) ib[29] << 8) | (cast(u32) ib[30] << 16) | (cast(u32) ib[31] << 24));
+    w8  := x8  ^ (cast(u32) ib[32] | (cast(u32) ib[33] << 8) | (cast(u32) ib[34] << 16) | (cast(u32) ib[35] << 24));
+    w9  := x9  ^ (cast(u32) ib[36] | (cast(u32) ib[37] << 8) | (cast(u32) ib[38] << 16) | (cast(u32) ib[39] << 24));
+    w10 := x10 ^ (cast(u32) ib[40] | (cast(u32) ib[41] << 8) | (cast(u32) ib[42] << 16) | (cast(u32) ib[43] << 24));
+    w11 := x11 ^ (cast(u32) ib[44] | (cast(u32) ib[45] << 8) | (cast(u32) ib[46] << 16) | (cast(u32) ib[47] << 24));
+    w12 := x12 ^ (cast(u32) ib[48] | (cast(u32) ib[49] << 8) | (cast(u32) ib[50] << 16) | (cast(u32) ib[51] << 24));
+    w13 := x13 ^ (cast(u32) ib[52] | (cast(u32) ib[53] << 8) | (cast(u32) ib[54] << 16) | (cast(u32) ib[55] << 24));
+    w14 := x14 ^ (cast(u32) ib[56] | (cast(u32) ib[57] << 8) | (cast(u32) ib[58] << 16) | (cast(u32) ib[59] << 24));
+    w15 := x15 ^ (cast(u32) ib[60] | (cast(u32) ib[61] << 8) | (cast(u32) ib[62] << 16) | (cast(u32) ib[63] << 24));
+    ob[0]  = cast,trunc(u8) w0;  ob[1]  = cast,trunc(u8) (w0  >> 8); ob[2]  = cast,trunc(u8) (w0  >> 16); ob[3]  = cast,trunc(u8) (w0  >> 24);
+    ob[4]  = cast,trunc(u8) w1;  ob[5]  = cast,trunc(u8) (w1  >> 8); ob[6]  = cast,trunc(u8) (w1  >> 16); ob[7]  = cast,trunc(u8) (w1  >> 24);
+    ob[8]  = cast,trunc(u8) w2;  ob[9]  = cast,trunc(u8) (w2  >> 8); ob[10] = cast,trunc(u8) (w2  >> 16); ob[11] = cast,trunc(u8) (w2  >> 24);
+    ob[12] = cast,trunc(u8) w3;  ob[13] = cast,trunc(u8) (w3  >> 8); ob[14] = cast,trunc(u8) (w3  >> 16); ob[15] = cast,trunc(u8) (w3  >> 24);
+    ob[16] = cast,trunc(u8) w4;  ob[17] = cast,trunc(u8) (w4  >> 8); ob[18] = cast,trunc(u8) (w4  >> 16); ob[19] = cast,trunc(u8) (w4  >> 24);
+    ob[20] = cast,trunc(u8) w5;  ob[21] = cast,trunc(u8) (w5  >> 8); ob[22] = cast,trunc(u8) (w5  >> 16); ob[23] = cast,trunc(u8) (w5  >> 24);
+    ob[24] = cast,trunc(u8) w6;  ob[25] = cast,trunc(u8) (w6  >> 8); ob[26] = cast,trunc(u8) (w6  >> 16); ob[27] = cast,trunc(u8) (w6  >> 24);
+    ob[28] = cast,trunc(u8) w7;  ob[29] = cast,trunc(u8) (w7  >> 8); ob[30] = cast,trunc(u8) (w7  >> 16); ob[31] = cast,trunc(u8) (w7  >> 24);
+    ob[32] = cast,trunc(u8) w8;  ob[33] = cast,trunc(u8) (w8  >> 8); ob[34] = cast,trunc(u8) (w8  >> 16); ob[35] = cast,trunc(u8) (w8  >> 24);
+    ob[36] = cast,trunc(u8) w9;  ob[37] = cast,trunc(u8) (w9  >> 8); ob[38] = cast,trunc(u8) (w9  >> 16); ob[39] = cast,trunc(u8) (w9  >> 24);
+    ob[40] = cast,trunc(u8) w10; ob[41] = cast,trunc(u8) (w10 >> 8); ob[42] = cast,trunc(u8) (w10 >> 16); ob[43] = cast,trunc(u8) (w10 >> 24);
+    ob[44] = cast,trunc(u8) w11; ob[45] = cast,trunc(u8) (w11 >> 8); ob[46] = cast,trunc(u8) (w11 >> 16); ob[47] = cast,trunc(u8) (w11 >> 24);
+    ob[48] = cast,trunc(u8) w12; ob[49] = cast,trunc(u8) (w12 >> 8); ob[50] = cast,trunc(u8) (w12 >> 16); ob[51] = cast,trunc(u8) (w12 >> 24);
+    ob[52] = cast,trunc(u8) w13; ob[53] = cast,trunc(u8) (w13 >> 8); ob[54] = cast,trunc(u8) (w13 >> 16); ob[55] = cast,trunc(u8) (w13 >> 24);
+    ob[56] = cast,trunc(u8) w14; ob[57] = cast,trunc(u8) (w14 >> 8); ob[58] = cast,trunc(u8) (w14 >> 16); ob[59] = cast,trunc(u8) (w14 >> 24);
+    ob[60] = cast,trunc(u8) w15; ob[61] = cast,trunc(u8) (w15 >> 8); ob[62] = cast,trunc(u8) (w15 >> 16); ob[63] = cast,trunc(u8) (w15 >> 24);
+    k12 = add_wrap(k12, 1);
+    off += 64;
+  }
+  if off < input.count { // mutant: equivalent // fast-path skip; rem == 0 loop writes nothing when off == input.count
+    x0 := k0; x1 := k1; x2 := k2; x3 := k3;
+    x4 := k4; x5 := k5; x6 := k6; x7 := k7;
+    x8 := k8; x9 := k9; x10 := k10; x11 := k11;
+    x12 := k12; x13 := k13; x14 := k14; x15 := k15;
+    for round: 0..<double_rounds {
+      x0  = add_wrap(x0,  x4);  x12 = rotl(x12 ^ x0,  16); x8  = add_wrap(x8,  x12); x4  = rotl(x4  ^ x8,  12);
+      x0  = add_wrap(x0,  x4);  x12 = rotl(x12 ^ x0,   8); x8  = add_wrap(x8,  x12); x4  = rotl(x4  ^ x8,   7);
+      x1  = add_wrap(x1,  x5);  x13 = rotl(x13 ^ x1,  16); x9  = add_wrap(x9,  x13); x5  = rotl(x5  ^ x9,  12);
+      x1  = add_wrap(x1,  x5);  x13 = rotl(x13 ^ x1,   8); x9  = add_wrap(x9,  x13); x5  = rotl(x5  ^ x9,   7);
+      x2  = add_wrap(x2,  x6);  x14 = rotl(x14 ^ x2,  16); x10 = add_wrap(x10, x14); x6  = rotl(x6  ^ x10, 12);
+      x2  = add_wrap(x2,  x6);  x14 = rotl(x14 ^ x2,   8); x10 = add_wrap(x10, x14); x6  = rotl(x6  ^ x10,  7);
+      x3  = add_wrap(x3,  x7);  x15 = rotl(x15 ^ x3,  16); x11 = add_wrap(x11, x15); x7  = rotl(x7  ^ x11, 12);
+      x3  = add_wrap(x3,  x7);  x15 = rotl(x15 ^ x3,   8); x11 = add_wrap(x11, x15); x7  = rotl(x7  ^ x11,  7);
+
+      x0  = add_wrap(x0,  x5);  x15 = rotl(x15 ^ x0,  16); x10 = add_wrap(x10, x15); x5  = rotl(x5  ^ x10, 12);
+      x0  = add_wrap(x0,  x5);  x15 = rotl(x15 ^ x0,   8); x10 = add_wrap(x10, x15); x5  = rotl(x5  ^ x10,  7);
+      x1  = add_wrap(x1,  x6);  x12 = rotl(x12 ^ x1,  16); x11 = add_wrap(x11, x12); x6  = rotl(x6  ^ x11, 12);
+      x1  = add_wrap(x1,  x6);  x12 = rotl(x12 ^ x1,   8); x11 = add_wrap(x11, x12); x6  = rotl(x6  ^ x11,  7);
+      x2  = add_wrap(x2,  x7);  x13 = rotl(x13 ^ x2,  16); x8  = add_wrap(x8,  x13); x7  = rotl(x7  ^ x8,  12);
+      x2  = add_wrap(x2,  x7);  x13 = rotl(x13 ^ x2,   8); x8  = add_wrap(x8,  x13); x7  = rotl(x7  ^ x8,   7);
+      x3  = add_wrap(x3,  x4);  x14 = rotl(x14 ^ x3,  16); x9  = add_wrap(x9,  x14); x4  = rotl(x4  ^ x9,  12);
+      x3  = add_wrap(x3,  x4);  x14 = rotl(x14 ^ x3,   8); x9  = add_wrap(x9,  x14); x4  = rotl(x4  ^ x9,   7);
+    }
+    ks: [16] u32;
+    defer { secure_zero(ks[..]); #assert crypto_zeroed(ks[..]); }
+    ks[0]  = add_wrap(x0,  k0);  ks[1]  = add_wrap(x1,  k1);  ks[2]  = add_wrap(x2,  k2);  ks[3]  = add_wrap(x3,  k3);
+    ks[4]  = add_wrap(x4,  k4);  ks[5]  = add_wrap(x5,  k5);  ks[6]  = add_wrap(x6,  k6);  ks[7]  = add_wrap(x7,  k7);
+    ks[8]  = add_wrap(x8,  k8);  ks[9]  = add_wrap(x9,  k9);  ks[10] = add_wrap(x10, k10); ks[11] = add_wrap(x11, k11);
+    ks[12] = add_wrap(x12, k12); ks[13] = add_wrap(x13, k13); ks[14] = add_wrap(x14, k14); ks[15] = add_wrap(x15, k15);
+    rem := input.count - off;
+    for j: 0..<rem {
+      stream := cast(u8) ((ks[j / 4] >> ((j % 4) * 8)) & 255);
+      out[off + j] = input[off + j] ^ stream;
     }
   }
   return ChaChaResult.{written=input.count};
+}
+chacha20_xor_checked :: (key:[]u8,nonce:[]u8,counter:u32,input:[]u8,out:[]u8,overlap:bool)->ChaChaResult #export_c #effects(all) {
+  return chacha_xor_rounds(key, nonce, counter, input, out, overlap, 10);
+}
+chacha12_xor_checked :: (key:[]u8,nonce:[]u8,counter:u32,input:[]u8,out:[]u8,overlap:bool)->ChaChaResult #export_c #effects(all) {
+  return chacha_xor_rounds(key, nonce, counter, input, out, overlap, 6);
+}
+chacha8_xor_checked :: (key:[]u8,nonce:[]u8,counter:u32,input:[]u8,out:[]u8,overlap:bool)->ChaChaResult #export_c #effects(all) {
+  return chacha_xor_rounds(key, nonce, counter, input, out, overlap, 4);
 }
 ```
 

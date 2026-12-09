@@ -418,7 +418,7 @@ const renderGraphTab = (
                     .class("oa-swarm-graph-stats")
                     .attrs({ "data-testid": "swarm-pyramid-stats" })
                     .children(
-                      `${pyramid.totals.categories} categories · ${pyramid.totals.peers.toLocaleString("en-US")} peers (${pyramid.hours}h)`
+                      `${pyramid.totals.categories} categories · ${pyramid.totals.peers.toLocaleString("en-US")} peers`
                     )
                 : null,
               Button(h, {
@@ -601,7 +601,7 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
       : "Port idle"
   const utpTitle =
     discovery?.holepunchAttempts && discovery.holepunchAttempts > 0
-      ? `uTP enabled · Holepunch ${discovery.holepunchHits ?? 0}/${discovery.holepunchAttempts}`
+      ? `uTP · Holepunch ${discovery.holepunchHits ?? 0}/${discovery.holepunchAttempts}`
       : "uTP transport enabled"
   const addButton = (size: "xs" | "sm") =>
     Button(h, {

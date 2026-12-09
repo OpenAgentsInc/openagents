@@ -158,7 +158,7 @@ export const evaluateComputerUseSafety = (params: {
       allowed: false,
       code: "secure_input_active",
       detail:
-        "Refused: macOS Secure Event Input or AXSecureTextField password prompt is active; synthetic input aborted."
+        "Refused: macOS Secure Event Input or password prompt active."
     }
   }
 
@@ -167,7 +167,7 @@ export const evaluateComputerUseSafety = (params: {
     return {
       allowed: false,
       code: "user_actively_typing",
-      detail: `Refused: physical human HID input detected ${Math.round(snapshot.lastHumanHidAgeMs)} ms ago (< ${idleWindowMs} ms safety window).`
+      detail: `Refused: human HID input ${Math.round(snapshot.lastHumanHidAgeMs)} ms ago (< ${idleWindowMs} ms window).`
     }
   }
 
@@ -176,14 +176,14 @@ export const evaluateComputerUseSafety = (params: {
     return {
       allowed: false,
       code: "ungranted_target_pid",
-      detail: `Refused: target PID ${proposal.targetPid} has not been granted native Computer Use consent for session "${proposal.sessionId}".`
+      detail: `Refused: PID ${proposal.targetPid} lacks Computer Use consent for "${proposal.sessionId}".`
     }
   }
   if (!sessionHaloActive) {
     return {
       allowed: false,
       code: "ungranted_target_pid",
-      detail: `Refused: click-through perimeter sessionHalo indicator is not active for session "${proposal.sessionId}".`
+      detail: `Refused: sessionHalo indicator inactive for "${proposal.sessionId}".`
     }
   }
 
@@ -195,7 +195,7 @@ export const evaluateComputerUseSafety = (params: {
     return {
       allowed: false,
       code: "off_space_containment_unverifiable",
-      detail: `Refused: target PID ${proposal.targetPid} has no verifiable window bounds on screen.`
+      detail: `Refused: PID ${proposal.targetPid} has no visible window bounds.`
     }
   }
   const activeSpaceTargetWindows = targetWindows.filter(
@@ -205,7 +205,7 @@ export const evaluateComputerUseSafety = (params: {
     return {
       allowed: false,
       code: "off_space_containment_unverifiable",
-      detail: `Refused: target PID ${proposal.targetPid} windows are on an inactive macOS Space or off-screen.`
+      detail: `Refused: PID ${proposal.targetPid} windows are off-screen or on another Space.`
     }
   }
 
@@ -239,7 +239,7 @@ export const evaluateComputerUseSafety = (params: {
       return {
         allowed: false,
         code: "hit_test_foreign_pid",
-        detail: `Refused: coordinates (${proposal.x}, ${proposal.y}) do not land inside any granted window for PID ${proposal.targetPid}.`
+        detail: `Refused: (${proposal.x}, ${proposal.y}) is outside granted windows for PID ${proposal.targetPid}.`
       }
     }
     if (topmostHit.ownerPid !== proposal.targetPid || !grantedPids.has(topmostHit.ownerPid)) {
@@ -253,8 +253,8 @@ export const evaluateComputerUseSafety = (params: {
         allowed: false,
         code: "hit_test_foreign_pid",
         detail: underlyingGranted
-          ? `Refused (foreign_overlay_above_granted): target PID ${proposal.targetPid} at (${proposal.x}, ${proposal.y}) is occluded by foreign window "${topmostHit.ownerName}" (PID ${topmostHit.ownerPid}).`
-          : `Refused: coordinates (${proposal.x}, ${proposal.y}) hit foreign window "${topmostHit.ownerName}" (PID ${topmostHit.ownerPid}), expected PID ${proposal.targetPid}.`
+          ? `Refused (foreign_overlay_above_granted): PID ${proposal.targetPid} occluded by "${topmostHit.ownerName}" (PID ${topmostHit.ownerPid}).`
+          : `Refused: (${proposal.x}, ${proposal.y}) hit "${topmostHit.ownerName}" (PID ${topmostHit.ownerPid}), not ${proposal.targetPid}.`
       }
     }
     return {
@@ -270,7 +270,7 @@ export const evaluateComputerUseSafety = (params: {
     return {
       allowed: false,
       code: "hit_test_foreign_pid",
-      detail: `Refused: keyboard input targets PID ${proposal.targetPid}, but frontmost active window belongs to PID ${String(frontmost?.ownerPid ?? "none")} ("${frontmost?.ownerName ?? "unknown"}").`
+      detail: `Refused: keyboard targets PID ${proposal.targetPid}; frontmost is PID ${String(frontmost?.ownerPid ?? "none")} ("${frontmost?.ownerName ?? "unknown"}").`
     }
   }
 

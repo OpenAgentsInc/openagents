@@ -161,6 +161,14 @@ export const runRsiCommand = async (deps: RsiCliDeps): Promise<number> => {
   const emitOut = (text: string) => stdout(redactSecrets(text, auth))
   const emitErr = (text: string) => stderr(redactSecrets(text, auth))
 
+  const explicitTimeoutMs = asNum(parsed.getOne("timeout-ms"))
+  const effectiveTimeoutMs =
+    explicitTimeoutMs !== undefined && explicitTimeoutMs >= 1_000
+      ? Math.trunc(explicitTimeoutMs)
+      : verb === "run-shift" || verb === "calibrate" || verb === "onboard"
+        ? Math.max(httpTimeoutMs, 180_000)
+        : httpTimeoutMs
+
   const invokeAction = async (action: string, input: Record<string, unknown>) => {
     try {
       const res = await fetchImpl(`${origin}/api/v1/invoke`, {
@@ -173,7 +181,7 @@ export const runRsiCommand = async (deps: RsiCliDeps): Promise<number> => {
           input,
           options: { version: 1 }
         }),
-        signal: AbortSignal.timeout(httpTimeoutMs)
+        signal: AbortSignal.timeout(effectiveTimeoutMs)
       })
       const decoded = parseJsonSafe(await res.text())
       const body = decoded.ok ? decoded.value : {}
@@ -217,14 +225,33 @@ export const runRsiCommand = async (deps: RsiCliDeps): Promise<number> => {
     const slug = parsed.getOne("slug")
     const title = parsed.getOne("title")
     const template = normalizeRsiTemplateArg(parsed.getOne("template"))
+    const benchmarkId = parsed.getOne("benchmark")
+    const direction = parsed.getOne("direction")
+    const unitLabel = parsed.getOne("unit")
     const workspaceRaw = parsed.getOne("workspace")
+    const realScorer = parsed.bools.has("real-scorer")
+    const mutatorSpecRaw = parsed.getOne("mutator-spec")
+    let mutatorSpecObj: Record<string, unknown> | undefined
+    if (mutatorSpecRaw !== undefined) {
+      const parsedSpec = parseJsonSafe(mutatorSpecRaw)
+      if (!parsedSpec.ok || !isRecord(parsedSpec.value)) {
+        emitErr("oa-pro rsi onboard: --mutator-spec must be a valid JSON object.\n")
+        return 2
+      }
+      mutatorSpecObj = parsedSpec.value
+    }
     const res = await invokeAction("openagents.rsi_chat.onboard", {
       goalStatement: goal,
       ...(slug ? { slug } : {}),
       ...(title ? { title } : {}),
       ...(template ? { template } : {}),
+      ...(benchmarkId ? { benchmarkId } : {}),
+      ...(direction ? { direction } : {}),
+      ...(unitLabel ? { unitLabel } : {}),
+      ...(realScorer ? { realScorer: true } : {}),
       ...(cap.micros !== undefined ? { monthlyCapUsdMicros: cap.micros } : {}),
-      ...(workspaceRaw ? { workspaceDir: path.resolve(defaultCwd, workspaceRaw) } : {})
+      ...(workspaceRaw ? { workspaceDir: path.resolve(defaultCwd, workspaceRaw) } : {}),
+      ...(mutatorSpecObj ? { autonomousMutatorSpec: mutatorSpecObj } : {})
     })
     if (!res.ok) {
       emitErr(`oa-pro rsi onboard failed: ${res.error}\n`)
@@ -248,15 +275,21 @@ export const runRsiCommand = async (deps: RsiCliDeps): Promise<number> => {
     if (!loopRef) return 2
     const trialsRaw = parsed.getOne("trials")
     const trials = trialsRaw !== undefined ? Number.parseInt(trialsRaw, 10) : undefined
+    const workspaceRaw = parsed.getOne("workspace")
     const statusProbe = await invokeAction("openagents.rsi.status", { loop_id: loopRef })
     const probeLoop = statusProbe.ok && isRecord(statusProbe.result["loop"]) ? statusProbe.result["loop"] : {}
     const probeBench = isRecord(probeLoop["benchmark"]) ? probeLoop["benchmark"] : {}
-    const isCustomScorer = asString(probeBench["template"], "") === "T6_custom_scorer"
+    const scaffoldId = asString(probeBench["scaffoldId"] ?? probeBench["scaffold_id"], "")
+    const isCustomOrRealScorer =
+      parsed.bools.has("real-scorer") ||
+      scaffoldId.startsWith("rsi_t6_") ||
+      asString(probeBench["template"], "") === "T6_custom_scorer"
     const baseBps = Math.max(100, Math.trunc(asNum(probeLoop["baselineScoreBps"]) ?? 6_800))
     const res = await invokeAction("openagents.rsi.calibrate", {
       loop_id: loopRef,
+      ...(workspaceRaw ? { workspace_dir: path.resolve(defaultCwd, workspaceRaw) } : {}),
       ...(trials !== undefined && Number.isInteger(trials) && trials > 0 ? { calibration_trials: trials } : {}),
-      ...(!isCustomScorer ? {
+      ...(!isCustomOrRealScorer ? {
         probe_simulation: {
           null_passed: false, null_score_bps: 0, broken_golden_caught: true,
           trial_scores_bps: [Math.max(1, baseBps - 15), baseBps, baseBps + 15],
