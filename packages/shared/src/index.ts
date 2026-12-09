@@ -17,6 +17,7 @@ export * from "./operator-identity-policy.ts"
 export * from "./operator-roles.ts"
 export * from "./operator-triage-policy.ts"
 export * from "./reanchor.ts"
+export * from "./router-calibration.ts"
 export {
   AT_LEVELS,
   AT_LEVEL_SPECS,

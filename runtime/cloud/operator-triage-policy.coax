@@ -12,6 +12,11 @@ TRIAGE_MIN_THRESHOLD_BPS :: 6000;
 TRIAGE_MAX_THRESHOLD_BPS :: 9500;
 TRIAGE_HARD_CEILING_BPS :: 9800;
 TRIAGE_IMPACT_FLOOR_BPS :: 4500;
+TRIAGE_MIN_IMPACT_FLOOR_BPS :: 3000;
+TRIAGE_MAX_IMPACT_FLOOR_BPS :: 8500;
+TRIAGE_DEFAULT_URGENT_OVERRIDE_BPS :: 9200;
+TRIAGE_MIN_URGENT_OVERRIDE_BPS :: 8500;
+TRIAGE_MAX_URGENT_OVERRIDE_BPS :: 9900;
 
 TRIAGE_HUMAN_DEFERENCE_BOOST_BPS :: 1500;
 TRIAGE_HUMAN_DEFERENCE_MIN_HUMANS :: 2;
@@ -49,6 +54,20 @@ TRIAGE_MODE_ESCALATE_INTERACTION :: 3;
 operator_triage_clamp_threshold_bps :: (raw_bps: int) -> int #export_c #effects(all) {
   if raw_bps < TRIAGE_MIN_THRESHOLD_BPS { return TRIAGE_MIN_THRESHOLD_BPS; } // mutant: equivalent (at raw_bps == 6000 both branches return 6000, so '<' vs '<=' and 6000 vs 6001 in condition are identical)
   if raw_bps > TRIAGE_MAX_THRESHOLD_BPS { return TRIAGE_MAX_THRESHOLD_BPS; } // mutant: equivalent (at raw_bps == 9500 both branches return 9500, so '>' vs '>=' in condition is identical)
+  return raw_bps;
+}
+
+// Clamp calibrated mission impact floor in basis points into [3000, 8500] ([0.30, 0.85]).
+operator_triage_clamp_impact_floor_bps :: (raw_bps: int) -> int #export_c #effects(all) {
+  if raw_bps < TRIAGE_MIN_IMPACT_FLOOR_BPS { return TRIAGE_MIN_IMPACT_FLOOR_BPS; } // mutant: equivalent (at raw_bps == 3000 both branches return 3000)
+  if raw_bps > TRIAGE_MAX_IMPACT_FLOOR_BPS { return TRIAGE_MAX_IMPACT_FLOOR_BPS; } // mutant: equivalent (at raw_bps == 8500 both branches return 8500)
+  return raw_bps;
+}
+
+// Clamp calibrated urgent override cutoff in basis points into [8500, 9900] ([0.85, 0.99]).
+operator_triage_clamp_urgent_override_bps :: (raw_bps: int) -> int #export_c #effects(all) {
+  if raw_bps < TRIAGE_MIN_URGENT_OVERRIDE_BPS { return TRIAGE_MIN_URGENT_OVERRIDE_BPS; } // mutant: equivalent (at raw_bps == 8500 both branches return 8500)
+  if raw_bps > TRIAGE_MAX_URGENT_OVERRIDE_BPS { return TRIAGE_MAX_URGENT_OVERRIDE_BPS; } // mutant: equivalent (at raw_bps == 9900 both branches return 9900)
   return raw_bps;
 }
 
@@ -153,6 +172,56 @@ operator_triage_route_stage2 :: (
   }
   can_post := !backoff_internal_only && posts_last_hour < TRIAGE_MAX_POSTS_PER_HOUR && posts_last_24h < TRIAGE_MAX_POSTS_PER_24H && p_interject_bps >= effective_threshold_bps;
   if can_post {
+    if recommended_mode == TRIAGE_MODE_ESCALATE_INTERACTION { return TRIAGE_MODE_ESCALATE_INTERACTION; }
+    if recommended_mode == TRIAGE_MODE_PROPOSE_IN_THREAD { return TRIAGE_MODE_PROPOSE_IN_THREAD; }
+    if recommended_mode == TRIAGE_MODE_SILENT_ACT_INTERNAL { return TRIAGE_MODE_SILENT_ACT_INTERNAL; }
+    return TRIAGE_MODE_SILENT_ABSORB;
+  }
+  if backoff_internal_only {
+    if internal_action_useful || recommended_mode != TRIAGE_MODE_SILENT_ABSORB {
+      return TRIAGE_MODE_SILENT_ACT_INTERNAL;
+    }
+    return TRIAGE_MODE_SILENT_ABSORB;
+  }
+  if internal_action_useful || recommended_mode == TRIAGE_MODE_SILENT_ACT_INTERNAL {
+    return TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  }
+  return TRIAGE_MODE_SILENT_ABSORB;
+}
+
+// Stage-2 #authority routing gate accepting ReAnchor-calibrated (impact_floor_bps,
+// effective_threshold_bps, urgent_override_bps) strictly clamped to hard safety ceilings.
+// Urgent override permits ESCALATE_INTERACTION when p_interject_bps >= urgent_cutoff,
+// while ALWAYS honoring backoff_internal_only and rolling 3/h & 12/24h channel caps.
+operator_triage_route_stage2_calibrated :: (
+  p_impact_bps: int,
+  p_interject_bps: int,
+  impact_floor_bps: int,
+  effective_threshold_bps: int,
+  urgent_override_bps: int,
+  recommended_mode: int,
+  internal_action_useful: bool,
+  backoff_internal_only: bool,
+  posts_last_hour: int,
+  posts_last_24h: int,
+  is_explicit_mention: bool
+) -> int #export_c #effects(all) {
+  if is_explicit_mention {
+    if recommended_mode == TRIAGE_MODE_ESCALATE_INTERACTION {
+      return TRIAGE_MODE_ESCALATE_INTERACTION;
+    }
+    return TRIAGE_MODE_PROPOSE_IN_THREAD;
+  }
+  clamped_impact := operator_triage_clamp_impact_floor_bps(impact_floor_bps);
+  if p_impact_bps < clamped_impact {
+    return TRIAGE_MODE_SILENT_ABSORB;
+  }
+  clamped_urgent := operator_triage_clamp_urgent_override_bps(urgent_override_bps);
+  caps_ok := !backoff_internal_only && posts_last_hour < TRIAGE_MAX_POSTS_PER_HOUR && posts_last_24h < TRIAGE_MAX_POSTS_PER_24H;
+  if caps_ok && recommended_mode == TRIAGE_MODE_ESCALATE_INTERACTION && p_interject_bps >= clamped_urgent {
+    return TRIAGE_MODE_ESCALATE_INTERACTION;
+  }
+  if caps_ok && p_interject_bps >= effective_threshold_bps {
     if recommended_mode == TRIAGE_MODE_ESCALATE_INTERACTION { return TRIAGE_MODE_ESCALATE_INTERACTION; }
     if recommended_mode == TRIAGE_MODE_PROPOSE_IN_THREAD { return TRIAGE_MODE_PROPOSE_IN_THREAD; }
     if recommended_mode == TRIAGE_MODE_SILENT_ACT_INTERNAL { return TRIAGE_MODE_SILENT_ACT_INTERNAL; }
@@ -300,4 +369,68 @@ operator_triage_route_stage2 :: (
   #assert eff_no_mention >= TRIAGE_MIN_THRESHOLD_BPS && eff_no_mention <= TRIAGE_HARD_CEILING_BPS;
   #assert eff_mention >= TRIAGE_MIN_THRESHOLD_BPS && eff_mention <= TRIAGE_HARD_CEILING_BPS;
   #assert eff_no_mention >= eff_mention;
+}
+
+#test "calibrated impact floor, urgent override clamps, and stage2 calibrated routing boundaries" {
+  // Impact floor clamp [3000, 8500]
+  #assert operator_triage_clamp_impact_floor_bps(0) == 3000;
+  #assert operator_triage_clamp_impact_floor_bps(2999) == 3000;
+  #assert operator_triage_clamp_impact_floor_bps(3000) == 3000;
+  #assert operator_triage_clamp_impact_floor_bps(3001) == 3001;
+  #assert operator_triage_clamp_impact_floor_bps(4500) == 4500;
+  #assert operator_triage_clamp_impact_floor_bps(8499) == 8499;
+  #assert operator_triage_clamp_impact_floor_bps(8500) == 8500;
+  #assert operator_triage_clamp_impact_floor_bps(8501) == 8500;
+  #assert operator_triage_clamp_impact_floor_bps(10000) == 8500;
+
+  // Urgent override clamp [8500, 9900]
+  #assert operator_triage_clamp_urgent_override_bps(0) == 8500;
+  #assert operator_triage_clamp_urgent_override_bps(8499) == 8500;
+  #assert operator_triage_clamp_urgent_override_bps(8500) == 8500;
+  #assert operator_triage_clamp_urgent_override_bps(8501) == 8501;
+  #assert operator_triage_clamp_urgent_override_bps(9200) == 9200;
+  #assert operator_triage_clamp_urgent_override_bps(9899) == 9899;
+  #assert operator_triage_clamp_urgent_override_bps(9900) == 9900;
+  #assert operator_triage_clamp_urgent_override_bps(9901) == 9900;
+  #assert operator_triage_clamp_urgent_override_bps(10000) == 9900;
+
+  // Explicit @mention bypasses calibrated thresholds & caps
+  #assert operator_triage_route_stage2_calibrated(0, 0, 8500, 9800, 9900, TRIAGE_MODE_SILENT_ABSORB, false, true, 99, 99, true) == TRIAGE_MODE_PROPOSE_IN_THREAD;
+  #assert operator_triage_route_stage2_calibrated(0, 0, 8500, 9800, 9900, TRIAGE_MODE_ESCALATE_INTERACTION, false, true, 99, 99, true) == TRIAGE_MODE_ESCALATE_INTERACTION;
+
+  // Impact floor clamp prevents spam even if caller passes 0 bps; honors tightened 6000 bps floor
+  #assert operator_triage_route_stage2_calibrated(2999, 9900, 0, 7800, 9200, TRIAGE_MODE_PROPOSE_IN_THREAD, true, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+  #assert operator_triage_route_stage2_calibrated(3000, 7800, 0, 7800, 9200, TRIAGE_MODE_PROPOSE_IN_THREAD, false, false, 2, 11, false) == TRIAGE_MODE_PROPOSE_IN_THREAD;
+  #assert operator_triage_route_stage2_calibrated(5999, 9900, 6000, 7800, 9200, TRIAGE_MODE_ESCALATE_INTERACTION, true, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+
+  // Urgent override allows ESCALATE_INTERACTION when effective threshold was boosted to 9500 (e.g. human deference)
+  #assert operator_triage_route_stage2_calibrated(7000, 9200, 4500, 9500, 9200, TRIAGE_MODE_ESCALATE_INTERACTION, false, false, 2, 11, false) == TRIAGE_MODE_ESCALATE_INTERACTION;
+  #assert operator_triage_route_stage2_calibrated(7000, 9199, 4500, 9500, 9200, TRIAGE_MODE_ESCALATE_INTERACTION, false, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+  // Urgent override never applies to PROPOSE_IN_THREAD
+  #assert operator_triage_route_stage2_calibrated(7000, 9300, 4500, 9500, 9200, TRIAGE_MODE_PROPOSE_IN_THREAD, false, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+  // Urgent override respects backoff_internal_only and 3/h & 12/24h caps
+  #assert operator_triage_route_stage2_calibrated(7000, 9900, 4500, 7800, 9200, TRIAGE_MODE_ESCALATE_INTERACTION, false, true, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2_calibrated(7000, 9900, 4500, 7800, 9200, TRIAGE_MODE_ESCALATE_INTERACTION, false, false, 3, 11, false) == TRIAGE_MODE_SILENT_ABSORB;
+  #assert operator_triage_route_stage2_calibrated(7000, 9900, 4500, 7800, 9200, TRIAGE_MODE_ESCALATE_INTERACTION, true, false, 2, 12, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+
+  // Standard calibrated routing modes
+  #assert operator_triage_route_stage2_calibrated(7000, 8000, 4500, 8000, 9200, TRIAGE_MODE_ESCALATE_INTERACTION, false, false, 0, 0, false) == TRIAGE_MODE_ESCALATE_INTERACTION;
+  #assert operator_triage_route_stage2_calibrated(7000, 8000, 4500, 8000, 9200, TRIAGE_MODE_PROPOSE_IN_THREAD, false, false, 0, 0, false) == TRIAGE_MODE_PROPOSE_IN_THREAD;
+  #assert operator_triage_route_stage2_calibrated(7000, 8000, 4500, 8000, 9200, TRIAGE_MODE_SILENT_ACT_INTERNAL, false, false, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2_calibrated(7000, 8000, 4500, 8000, 9200, TRIAGE_MODE_SILENT_ABSORB, true, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+
+  // Below threshold & backoff fallbacks
+  #assert operator_triage_route_stage2_calibrated(7000, 7999, 4500, 8000, 9200, TRIAGE_MODE_PROPOSE_IN_THREAD, true, false, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2_calibrated(7000, 7999, 4500, 8000, 9200, TRIAGE_MODE_SILENT_ACT_INTERNAL, false, false, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2_calibrated(7000, 7999, 4500, 8000, 9200, TRIAGE_MODE_PROPOSE_IN_THREAD, false, false, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+  #assert operator_triage_route_stage2_calibrated(7000, 9900, 4500, 7800, 9200, TRIAGE_MODE_SILENT_ABSORB, true, true, 0, 0, false) == TRIAGE_MODE_SILENT_ACT_INTERNAL;
+  #assert operator_triage_route_stage2_calibrated(7000, 9900, 4500, 7800, 9200, TRIAGE_MODE_SILENT_ABSORB, false, true, 0, 0, false) == TRIAGE_MODE_SILENT_ABSORB;
+}
+
+#forall "clamped calibrated impact floor and urgent override always stay inside #authority safety bounds" step: -1..<12 {
+  raw_bps := step * 1000;
+  imp := operator_triage_clamp_impact_floor_bps(raw_bps);
+  urg := operator_triage_clamp_urgent_override_bps(raw_bps);
+  #assert imp >= TRIAGE_MIN_IMPACT_FLOOR_BPS && imp <= TRIAGE_MAX_IMPACT_FLOOR_BPS;
+  #assert urg >= TRIAGE_MIN_URGENT_OVERRIDE_BPS && urg <= TRIAGE_MAX_URGENT_OVERRIDE_BPS;
 }

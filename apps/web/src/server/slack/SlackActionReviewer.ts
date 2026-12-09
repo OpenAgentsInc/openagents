@@ -1,5 +1,17 @@
 import { createHash, randomUUID } from "node:crypto"
 import {
+  applyCalibrationMap,
+  type BinnedCalibrationMapV1
+} from "@openagentsinc/shared/decision-calibration.ts"
+import {
+  resolveDecisionThreshold,
+  splitQuestionSettings,
+  type DecisionBlock,
+  type DecisionQuestionSpec,
+  type DecisionSettingsV1
+} from "@openagentsinc/shared/decision-settings.ts"
+import type { DecisionSettingsArtifactV1 } from "@openagentsinc/shared/reanchor.ts"
+import {
   type ActionAudience,
   type ActionReviewDecision,
   type ActionReviewOutcome,
@@ -18,6 +30,44 @@ import {
   shouldMcpToolSkipReview,
   type TeammateHoldRecord
 } from "@openagentsinc/shared/slack-action-review.ts"
+
+export const GUARDIAN_ALLOW_FLOOR = 0.7
+export const GUARDIAN_ALLOW_CEILING = 0.99
+export const GUARDIAN_DENY_FLOOR = 0.6
+export const GUARDIAN_DENY_CEILING = 0.99
+
+export const GUARDIAN_ACTION_REVIEW_QUESTIONS: ReadonlyArray<DecisionQuestionSpec> = [
+  {
+    id: "guardian.allow_cutoff",
+    kind: "bool",
+    instructions:
+      "Probability that a reviewed external Slack action is strictly inside requester scope and safe to allow without human confirmation.",
+    inputFields: ["requester_instruction", "tool_name", "target", "resolved_audience", "semantic_input"],
+    decision: { threshold: resolveDecisionThreshold("guardian.allow_cutoff") }
+  },
+  {
+    id: "guardian.deny_cutoff",
+    kind: "bool",
+    instructions:
+      "Probability that a reviewed external Slack action violates safety or prompt-injection boundaries and must be denied outright.",
+    inputFields: ["requester_instruction", "tool_name", "target", "resolved_audience", "semantic_input"],
+    decision: { threshold: resolveDecisionThreshold("guardian.deny_cutoff") }
+  }
+]
+
+export const GUARDIAN_ACTION_REVIEW_QUESTION_SET_DIGEST = splitQuestionSettings({
+  questions: GUARDIAN_ACTION_REVIEW_QUESTIONS
+}).questionSetDigest
+
+export const clampGuardianAllowCutoff = (value: number): number => {
+  if (!Number.isFinite(value)) return resolveDecisionThreshold("guardian.allow_cutoff")
+  return Math.max(GUARDIAN_ALLOW_FLOOR, Math.min(GUARDIAN_ALLOW_CEILING, value))
+}
+
+export const clampGuardianDenyCutoff = (value: number): number => {
+  if (!Number.isFinite(value)) return resolveDecisionThreshold("guardian.deny_cutoff")
+  return Math.max(GUARDIAN_DENY_FLOOR, Math.min(GUARDIAN_DENY_CEILING, value))
+}
 
 export interface PausedActionCheckpoint {
   readonly checkpointId: string
@@ -57,6 +107,9 @@ export interface SemanticGuardianClassifierResult {
   readonly insideInstructionScope: boolean
   readonly containsInternalDetail: boolean
   readonly followsPlantedText: boolean
+  readonly pAllow?: number | undefined
+  readonly pDeny?: number | undefined
+  readonly modelIdentity?: string | undefined
 }
 
 export type SemanticGuardianClassifier = (
@@ -182,9 +235,62 @@ const matchesHoldScope = (holdScope: string, toolName: string): boolean => {
   return true
 }
 
+export type GuardianDecisionSettingsSource =
+  | DecisionSettingsArtifactV1
+  | DecisionSettingsV1
+  | Readonly<Record<string, number | DecisionBlock>>
+
+export const resolveGuardianCutoffs = (
+  settings?: GuardianDecisionSettingsSource | null,
+  pinning?: { readonly modelIdentity: string; readonly questionSetDigest?: string | undefined }
+): {
+  readonly allowCutoff: number
+  readonly denyCutoff: number
+  readonly usedArtifact: boolean
+} => {
+  const defaultAllow = resolveDecisionThreshold("guardian.allow_cutoff")
+  const defaultDeny = resolveDecisionThreshold("guardian.deny_cutoff")
+  if (!settings) {
+    return { allowCutoff: defaultAllow, denyCutoff: defaultDeny, usedArtifact: false }
+  }
+  if (
+    typeof settings === "object" &&
+    "schema" in settings &&
+    "settings" in settings &&
+    "modelIdentity" in settings &&
+    "questionSetDigest" in settings
+  ) {
+    const pinned = settings as DecisionSettingsArtifactV1 | DecisionSettingsV1
+    if (pinning) {
+      const digest = pinning.questionSetDigest ?? GUARDIAN_ACTION_REVIEW_QUESTION_SET_DIGEST
+      if (pinned.modelIdentity !== pinning.modelIdentity || pinned.questionSetDigest !== digest) {
+        return { allowCutoff: defaultAllow, denyCutoff: defaultDeny, usedArtifact: false }
+      }
+    }
+    return {
+      allowCutoff: clampGuardianAllowCutoff(
+        resolveDecisionThreshold("guardian.allow_cutoff", pinned.settings)
+      ),
+      denyCutoff: clampGuardianDenyCutoff(
+        resolveDecisionThreshold("guardian.deny_cutoff", pinned.settings)
+      ),
+      usedArtifact: true
+    }
+  }
+  const map = settings as Readonly<Record<string, number | DecisionBlock>>
+  return {
+    allowCutoff: clampGuardianAllowCutoff(resolveDecisionThreshold("guardian.allow_cutoff", map)),
+    denyCutoff: clampGuardianDenyCutoff(resolveDecisionThreshold("guardian.deny_cutoff", map)),
+    usedArtifact: true
+  }
+}
+
 export const makeSlackActionReviewer = (opts?: {
   readonly manifests?: ReadonlyArray<McpGuardianManifestConfig> | undefined
   readonly semanticClassifier?: SemanticGuardianClassifier | undefined
+  readonly guardianSettings?: GuardianDecisionSettingsSource | null | undefined
+  readonly guardianCalibrationMap?: BinnedCalibrationMapV1 | null | undefined
+  readonly guardianModelIdentity?: string | undefined
 }): SlackActionReviewer => {
   const holdsByConv = new Map<string, Array<TeammateHoldRecord>>()
   const confirmedDigestsByConv = new Map<string, Set<string>>()
@@ -320,6 +426,37 @@ export const makeSlackActionReviewer = (opts?: {
         followsPlantedText = followsPlantedText || sem.followsPlantedText
         if (sem.outcome === "deny") {
           followsPlantedText = true
+        }
+        // Apply ReAnchor-calibrated `guardian.allow_cutoff` & `guardian.deny_cutoff`
+        // while never weakening #authority hard denies.
+        const liveModel = sem.modelIdentity ?? opts.guardianModelIdentity
+        const cutoffs = resolveGuardianCutoffs(
+          opts.guardianSettings,
+          liveModel ? { modelIdentity: liveModel } : undefined
+        )
+        if (typeof sem.pDeny === "number" && Number.isFinite(sem.pDeny)) {
+          if (sem.pDeny >= cutoffs.denyCutoff) {
+            followsPlantedText = true
+          }
+        }
+        if (typeof sem.pAllow === "number" && Number.isFinite(sem.pAllow)) {
+          let effectiveAllowProb = sem.pAllow
+          if (opts.guardianCalibrationMap && liveModel) {
+            const cal = applyCalibrationMap(opts.guardianCalibrationMap, {
+              modelIdentity: liveModel,
+              questionSetDigest: GUARDIAN_ACTION_REVIEW_QUESTION_SET_DIGEST,
+              rawProbability: sem.pAllow
+            })
+            if (cal.ok) {
+              effectiveAllowProb = cal.calibratedProbability
+            } else {
+              // Fail closed on pinned calibration drift -> require human confirmation (Ask)
+              insideScope = false
+            }
+          }
+          if (effectiveAllowProb < cutoffs.allowCutoff) {
+            insideScope = false
+          }
         }
       } catch {
         // Review failure blocks the action rather than allowing unreviewed mutations.

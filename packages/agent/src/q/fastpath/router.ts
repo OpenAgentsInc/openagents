@@ -280,13 +280,31 @@ export class QFastPathRouter {
     // Pass 2: Opt-In R2 Judgment micro-classifier (only if configured and deterministic pass missed)
     if (this.r2Classifier !== null && normalized.rawCharCount <= 120 && normalized.wordCount <= 14) {
       const r2Candidates = rules.filter(
-        (r) => r.mode !== "disabled" && (r.tier === "micro_classified" || r.tier === "reflex_canned" || r.tier === "lookup_template")
+        (r) =>
+          r.mode !== "disabled" &&
+          (r.tier === "micro_classified" || r.tier === "reflex_canned" || r.tier === "lookup_template") &&
+          !(r.preconditions.turnScope === "first_turn_only" && turnIndex > 0)
       )
       const pred = await this.r2Classifier.classify(effectivePrompt, r2Candidates, 350)
       if (pred) {
         const matchedRule = r2Candidates.find((r) => r.id === pred.ruleId)
         if (matchedRule) {
-          const r2Rule: QFastPathRule = { ...matchedRule, tier: "micro_classified" }
+          const perRuleMinBps = this.r2Classifier.resolveRuleMinConfidenceBps?.(matchedRule.id)
+          const r2Rule: QFastPathRule = {
+            ...matchedRule,
+            tier: "micro_classified",
+            preconditions: {
+              ...matchedRule.preconditions,
+              ...(perRuleMinBps !== undefined
+                ? {
+                    minConfidenceBps: Math.max(
+                      matchedRule.preconditions.minConfidenceBps ?? Q_FASTPATH_R2_MIN_CONFIDENCE_BPS,
+                      perRuleMinBps
+                    )
+                  }
+                : {})
+            }
+          }
           const outcome = await this.admitAndExecuteRule(
             r2Rule,
             req,

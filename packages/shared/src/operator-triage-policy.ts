@@ -6,18 +6,31 @@
  * `ignoredAmbientStreak` backoff evaluator using exact integer basis-point math.
  */
 import { Schema } from "effect"
+import { resolveDecisionThreshold } from "./decision-settings.ts"
 
 export const OPERATOR_TRIAGE_DEFAULT_THRESHOLD_BPS = 7800
 export const OPERATOR_TRIAGE_MIN_THRESHOLD_BPS = 6000
 export const OPERATOR_TRIAGE_MAX_THRESHOLD_BPS = 9500
 export const OPERATOR_TRIAGE_HARD_CEILING_BPS = 9800
 export const OPERATOR_TRIAGE_IMPACT_FLOOR_BPS = 4500
+export const OPERATOR_TRIAGE_MIN_IMPACT_FLOOR_BPS = 3000
+export const OPERATOR_TRIAGE_MAX_IMPACT_FLOOR_BPS = 8500
+export const OPERATOR_TRIAGE_DEFAULT_URGENT_OVERRIDE_BPS = 9200
+export const OPERATOR_TRIAGE_MIN_URGENT_OVERRIDE_BPS = 8500
+export const OPERATOR_TRIAGE_MAX_URGENT_OVERRIDE_BPS = 9900
 
-export const OPERATOR_TRIAGE_DEFAULT_THRESHOLD = 0.78
+export const OPERATOR_TRIAGE_DEFAULT_THRESHOLD = resolveDecisionThreshold("slack.triage.silence_bias")
 export const OPERATOR_TRIAGE_MIN_THRESHOLD = 0.6
 export const OPERATOR_TRIAGE_MAX_THRESHOLD = 0.95
 export const OPERATOR_TRIAGE_HARD_CEILING = 0.98
-export const OPERATOR_TRIAGE_IMPACT_FLOOR = 0.45
+export const OPERATOR_TRIAGE_IMPACT_FLOOR = resolveDecisionThreshold("slack.triage.impact_min")
+export const OPERATOR_TRIAGE_MIN_IMPACT_FLOOR = 0.3
+export const OPERATOR_TRIAGE_MAX_IMPACT_FLOOR = 0.85
+export const OPERATOR_TRIAGE_DEFAULT_URGENT_OVERRIDE = resolveDecisionThreshold(
+  "slack.triage.urgent_override"
+)
+export const OPERATOR_TRIAGE_MIN_URGENT_OVERRIDE = 0.85
+export const OPERATOR_TRIAGE_MAX_URGENT_OVERRIDE = 0.99
 
 export const OPERATOR_TRIAGE_HUMAN_DEFERENCE_BOOST_BPS = 1500
 export const OPERATOR_TRIAGE_HUMAN_DEFERENCE_BOOST = 0.15
@@ -119,6 +132,38 @@ export const clampInterjectThreshold = (threshold: number): number =>
       Number.isFinite(threshold)
         ? probabilityToBps(threshold)
         : OPERATOR_TRIAGE_DEFAULT_THRESHOLD_BPS
+    )
+  )
+
+export const clampImpactFloorBps = (rawBps: number): number => {
+  const safe = Number.isFinite(rawBps) ? Math.round(rawBps) : OPERATOR_TRIAGE_IMPACT_FLOOR_BPS
+  if (safe < OPERATOR_TRIAGE_MIN_IMPACT_FLOOR_BPS) return OPERATOR_TRIAGE_MIN_IMPACT_FLOOR_BPS
+  if (safe > OPERATOR_TRIAGE_MAX_IMPACT_FLOOR_BPS) return OPERATOR_TRIAGE_MAX_IMPACT_FLOOR_BPS
+  return safe
+}
+
+export const clampImpactFloor = (threshold: number): number =>
+  bpsToProbability(
+    clampImpactFloorBps(
+      Number.isFinite(threshold) ? probabilityToBps(threshold) : OPERATOR_TRIAGE_IMPACT_FLOOR_BPS
+    )
+  )
+
+export const clampUrgentOverrideBps = (rawBps: number): number => {
+  const safe = Number.isFinite(rawBps)
+    ? Math.round(rawBps)
+    : OPERATOR_TRIAGE_DEFAULT_URGENT_OVERRIDE_BPS
+  if (safe < OPERATOR_TRIAGE_MIN_URGENT_OVERRIDE_BPS) return OPERATOR_TRIAGE_MIN_URGENT_OVERRIDE_BPS
+  if (safe > OPERATOR_TRIAGE_MAX_URGENT_OVERRIDE_BPS) return OPERATOR_TRIAGE_MAX_URGENT_OVERRIDE_BPS
+  return safe
+}
+
+export const clampUrgentOverride = (threshold: number): number =>
+  bpsToProbability(
+    clampUrgentOverrideBps(
+      Number.isFinite(threshold)
+        ? probabilityToBps(threshold)
+        : OPERATOR_TRIAGE_DEFAULT_URGENT_OVERRIDE_BPS
     )
   )
 
@@ -278,6 +323,8 @@ export interface TriageStage2Input {
   readonly pMissionImpact: number
   readonly pInterjectNow: number
   readonly effectiveThreshold: number
+  readonly impactMinThreshold?: number | undefined
+  readonly urgentOverrideThreshold?: number | undefined
   readonly recommendedMode: AmbientTriageMode
   readonly internalActionUseful: boolean
   readonly backoffInternalOnly: boolean
@@ -307,8 +354,16 @@ export const evaluateTriageStage2Route = (input: TriageStage2Input): TriageStage
   const pImpactBps = probabilityToBps(input.pMissionImpact)
   const pInterjectBps = probabilityToBps(input.pInterjectNow)
   const effThresholdBps = probabilityToBps(input.effectiveThreshold)
+  const impactFloorBps =
+    input.impactMinThreshold !== undefined
+      ? clampImpactFloorBps(probabilityToBps(input.impactMinThreshold))
+      : OPERATOR_TRIAGE_IMPACT_FLOOR_BPS
+  const urgentOverrideBps =
+    input.urgentOverrideThreshold !== undefined
+      ? clampUrgentOverrideBps(probabilityToBps(input.urgentOverrideThreshold))
+      : OPERATOR_TRIAGE_DEFAULT_URGENT_OVERRIDE_BPS
 
-  if (pImpactBps < OPERATOR_TRIAGE_IMPACT_FLOOR_BPS) {
+  if (pImpactBps < impactFloorBps) {
     return {
       finalMode: "SILENT_ABSORB",
       downgradedByBackoff: false,
@@ -323,8 +378,20 @@ export const evaluateTriageStage2Route = (input: TriageStage2Input): TriageStage
     input.recommendedMode === "PROPOSE_IN_THREAD" ||
     input.recommendedMode === "ESCALATE_INTERACTION"
 
-  const canPost =
-    !input.backoffInternalOnly && !rateCapReached && pInterjectBps >= effThresholdBps
+  const capsOk = !input.backoffInternalOnly && !rateCapReached
+  if (
+    capsOk &&
+    input.recommendedMode === "ESCALATE_INTERACTION" &&
+    pInterjectBps >= urgentOverrideBps
+  ) {
+    return {
+      finalMode: "ESCALATE_INTERACTION",
+      downgradedByBackoff: false,
+      downgradedByRateCap: false
+    }
+  }
+
+  const canPost = capsOk && pInterjectBps >= effThresholdBps
 
   if (canPost) {
     return {

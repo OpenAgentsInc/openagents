@@ -182,7 +182,8 @@ async function evaluateSplit(router, splitName, splitData, fixtures, { blind, co
     const elapsedMs = Math.round((performance.now() - t0) * 100) / 100
     const actualAction = !outcome.intercepted
       ? "fallthrough"
-      : outcome.receipt?.tier === "lookup_template"
+      : outcome.receipt?.tier === "lookup_template" ||
+          (outcome.receipt?.lookupProvider !== undefined && outcome.receipt.lookupProvider !== "none")
         ? "intercept_r1"
         : "intercept_r0"
 
