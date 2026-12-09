@@ -1,0 +1,306 @@
+// #authority Separated Decision Settings & Named Threshold Registry
+// (`docs/research/dspy-jev/README.md`, Issue #14605 D1).
+//
+// Governs:
+//   1. Threshold validation ([0, 10000] bps, midpoint 5000) and fail-closed binary decisioning.
+//   2. Strictly ascending Score Cuts validation and level selection.
+//   3. Positive-bounded Choice Weights validation ([625, 160000] bps, 1/16x..16x, 10000 = 1.0x)
+//      and weighted argmax selection with deterministic model-pick tie breaking.
+//   4. Named threshold registry (11 canonical OpenAgents decision cutoffs) and fail-closed
+//      override resolution.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/decision_settings.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/decision_settings.coax --changed origin/main --library
+#authority;
+
+// Canonical wire schema ID (verified by `wire-check`)
+DS_SCHEMA_SETTINGS :: "openagents.decision.settings.v1";
+
+// Fixed-point probability bounds in basis points (10000 bps = 1.0000)
+DS_BPS_MIN      :: 0;
+DS_BPS_MIDPOINT :: 5000;
+DS_BPS_MAX      :: 10000;
+
+// Fixed-point Choice weight bounds in basis points (10000 = 1.0x; [1/16, 16])
+DS_WEIGHT_MIN_BPS :: 625;
+DS_WEIGHT_ONE_BPS :: 10000;
+DS_WEIGHT_MAX_BPS :: 160000;
+
+// Named threshold registry defaults (basis points)
+DS_DEFAULT_ROUTER_FALLBACK_BPS              :: 5000; // router.fallback (0.50)
+DS_DEFAULT_FASTPATH_R2_MIN_CONFIDENCE_BPS   :: 9200; // fastpath.r2.min_confidence (0.92)
+DS_DEFAULT_SLACK_TRIAGE_IMPACT_MIN_BPS      :: 4500; // slack.triage.impact_min (0.45)
+DS_DEFAULT_SLACK_TRIAGE_SILENCE_BIAS_BPS    :: 7800; // slack.triage.silence_bias (0.78)
+DS_DEFAULT_SLACK_TRIAGE_URGENT_OVERRIDE_BPS :: 9200; // slack.triage.urgent_override (0.92)
+DS_DEFAULT_GUARDIAN_ALLOW_CUTOFF_BPS        :: 8500; // guardian.allow_cutoff (0.85)
+DS_DEFAULT_GUARDIAN_DENY_CUTOFF_BPS         :: 8000; // guardian.deny_cutoff (0.80)
+DS_DEFAULT_VOICE_AMBIENT_WAKE_BPS           :: 8500; // voice.ambient.wake (0.85)
+DS_DEFAULT_MEMORY_PREDICATE_GENERALIZE_BPS  :: 7000; // memory.predicate.generalize (0.70)
+DS_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS :: 7800; // delegate.escalate.confidence (0.78)
+DS_DEFAULT_JUDGE_CASCADE_CONFIDENCE_BPS     :: 7800; // judge.cascade.confidence (0.78)
+
+// 1. Threshold validation: valid iff within [0, 10000] bps inclusive.
+ds_threshold_valid :: (threshold_bps: int) -> bool #effects() {
+  return threshold_bps >= DS_BPS_MIN && threshold_bps <= DS_BPS_MAX;
+}
+
+// 2. Fail-closed binary Noul decision: returns true iff prob_bps and threshold_bps
+//    are valid in [0, 10000] and prob_bps >= threshold_bps.
+ds_threshold_yes :: (prob_bps: int, threshold_bps: int) -> bool #effects() {
+  if !ds_threshold_valid(prob_bps) || !ds_threshold_valid(threshold_bps) {
+    return false;
+  }
+  return prob_bps >= threshold_bps;
+}
+
+// 3. Strictly ascending Cuts validation: non-empty and cuts[i - 1] < cuts[i] for all i >= 1.
+ds_cuts_valid :: (cuts: [] const int) -> bool #effects(reads, traps) {
+  if cuts.count == 0 {
+    return false;
+  }
+  for i: 1..<cuts.count {
+    if cuts[i - 1] >= cuts[i] {
+      return false;
+    }
+  }
+  return true;
+}
+
+// 4. Score level selection under strictly ascending cuts.
+//    Returns -1 on invalid cuts or when level_count != cuts.count + 1.
+//    Otherwise returns the 0-based level index (count of cuts reached: mean >= cut).
+ds_cuts_level :: (mean_milli: int, cuts_milli: [] const int, level_count: int) -> int #effects(reads, traps) {
+  if !ds_cuts_valid(cuts_milli) {
+    return -1;
+  }
+  if level_count != cuts_milli.count + 1 {
+    return -1;
+  }
+  reached := 0;
+  for i: 0..<cuts_milli.count {
+    if mean_milli >= cuts_milli[i] {
+      reached += 1;
+    }
+  }
+  return reached;
+}
+
+// 5. Choice weight validation: positive-bounded [625, 160000] bps (1/16x..16x).
+ds_weight_valid :: (weight_bps: int) -> bool #effects() {
+  return weight_bps >= DS_WEIGHT_MIN_BPS && weight_bps <= DS_WEIGHT_MAX_BPS;
+}
+
+// 6. Choice weight vector validation: non-empty and every entry in positive bounds.
+ds_choice_weights_valid :: (weights_bps: [] const int) -> bool #effects(reads, traps) {
+  if weights_bps.count == 0 {
+    return false;
+  }
+  for i: 0..<weights_bps.count {
+    if !ds_weight_valid(weights_bps[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// 7. Weighted Choice argmax selection.
+//    Returns -1 on invalid inputs (empty, mismatched lengths, invalid prob/weight, invalid model_pick).
+//    Tie-breaking: keeps model_pick when tied for the max weighted score, else first tied option.
+ds_choice_pick :: (probs_bps: [] const int, weights_bps: [] const int, model_pick: int) -> int #effects(reads, traps) {
+  if probs_bps.count == 0 || probs_bps.count != weights_bps.count {
+    return -1;
+  }
+  if model_pick < 0 || model_pick >= probs_bps.count {
+    return -1;
+  }
+  for i: 0..<probs_bps.count {
+    if !ds_threshold_valid(probs_bps[i]) || !ds_weight_valid(weights_bps[i]) {
+      return -1;
+    }
+  }
+  best_idx := 0;
+  best_score := probs_bps[0] * weights_bps[0];
+  for i: 1..<probs_bps.count {
+    score := probs_bps[i] * weights_bps[i];
+    if score > best_score || (score == best_score && i == model_pick) {
+      best_idx = i;
+      best_score = score;
+    }
+  }
+  return best_idx;
+}
+
+// 8. Canonical named threshold registry lookup. Returns -1 for unknown names (fail-closed).
+ds_named_default_bps :: (name: string) -> int #effects(reads) {
+  if name == "router.fallback"              { return DS_DEFAULT_ROUTER_FALLBACK_BPS; }
+  if name == "fastpath.r2.min_confidence"   { return DS_DEFAULT_FASTPATH_R2_MIN_CONFIDENCE_BPS; }
+  if name == "slack.triage.impact_min"      { return DS_DEFAULT_SLACK_TRIAGE_IMPACT_MIN_BPS; }
+  if name == "slack.triage.silence_bias"    { return DS_DEFAULT_SLACK_TRIAGE_SILENCE_BIAS_BPS; }
+  if name == "slack.triage.urgent_override" { return DS_DEFAULT_SLACK_TRIAGE_URGENT_OVERRIDE_BPS; }
+  if name == "guardian.allow_cutoff"        { return DS_DEFAULT_GUARDIAN_ALLOW_CUTOFF_BPS; }
+  if name == "guardian.deny_cutoff"         { return DS_DEFAULT_GUARDIAN_DENY_CUTOFF_BPS; }
+  if name == "voice.ambient.wake"           { return DS_DEFAULT_VOICE_AMBIENT_WAKE_BPS; }
+  if name == "memory.predicate.generalize"  { return DS_DEFAULT_MEMORY_PREDICATE_GENERALIZE_BPS; }
+  if name == "delegate.escalate.confidence" { return DS_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS; }
+  if name == "judge.cascade.confidence"     { return DS_DEFAULT_JUDGE_CASCADE_CONFIDENCE_BPS; }
+  return -1;
+}
+
+// 9. Fail-closed named threshold resolver.
+//    Returns -1 if name is unregistered or override_bps is out of [0, 10000].
+ds_resolve_threshold_bps :: (name: string, has_override: bool, override_bps: int) -> int #effects(reads) {
+  default_bps := ds_named_default_bps(name);
+  if default_bps == -1 {
+    return -1;
+  }
+  if !has_override {
+    return default_bps;
+  }
+  if !ds_threshold_valid(override_bps) {
+    return -1;
+  }
+  return override_bps;
+}
+
+#test "ds_threshold_valid and ds_threshold_yes boundaries" {
+  #assert DS_SCHEMA_SETTINGS == "openagents.decision.settings.v1";
+  #assert DS_BPS_MIDPOINT == 5000;
+  #assert ds_threshold_valid(0);
+  #assert ds_threshold_valid(5000);
+  #assert ds_threshold_valid(10000);
+  #assert !ds_threshold_valid(-1);
+  #assert !ds_threshold_valid(10001);
+
+  #assert ds_threshold_yes(5000, 5000);
+  #assert ds_threshold_yes(5001, 5000);
+  #assert !ds_threshold_yes(4999, 5000);
+  #assert ds_threshold_yes(0, 0);
+  #assert ds_threshold_yes(10000, 10000);
+  // Fail-closed on invalid prob or threshold
+  #assert !ds_threshold_yes(-1, 0);
+  #assert !ds_threshold_yes(10001, 5000);
+  #assert !ds_threshold_yes(5000, -1);
+  #assert !ds_threshold_yes(5000, 10001);
+}
+
+#test "ds_cuts_valid and ds_cuts_level boundaries" {
+  single := [1] int.[800];
+  #assert !ds_cuts_valid(single[0..<0]);
+  #assert ds_cuts_level(800, single[0..<0], 1) == -1;
+
+  #assert ds_cuts_valid(single[..]);
+  #assert ds_cuts_level(799, single[..], 2) == 0;
+  #assert ds_cuts_level(800, single[..], 2) == 1;
+  #assert ds_cuts_level(800, single[..], 3) == -1;
+  #assert ds_cuts_level(800, single[..], 1) == -1;
+
+  pair := [2] int.[800, 1500];
+  #assert ds_cuts_valid(pair[..]);
+  #assert ds_cuts_level(700, pair[..], 3) == 0;
+  #assert ds_cuts_level(800, pair[..], 3) == 1;
+  #assert ds_cuts_level(1499, pair[..], 3) == 1;
+  #assert ds_cuts_level(1500, pair[..], 3) == 2;
+  #assert ds_cuts_level(2000, pair[..], 3) == 2;
+
+  equal_pair := [2] int.[800, 800];
+  #assert !ds_cuts_valid(equal_pair[..]);
+  #assert ds_cuts_level(800, equal_pair[..], 3) == -1;
+
+  desc_pair := [2] int.[1500, 800];
+  #assert !ds_cuts_valid(desc_pair[..]);
+  #assert ds_cuts_level(1000, desc_pair[..], 3) == -1;
+}
+
+#test "ds_weight_valid, ds_choice_weights_valid, and ds_choice_pick" {
+  #assert DS_WEIGHT_ONE_BPS == 10000;
+  #assert ds_weight_valid(625);
+  #assert ds_weight_valid(10000);
+  #assert ds_weight_valid(160000);
+  #assert !ds_weight_valid(624);
+  #assert !ds_weight_valid(0);
+  #assert !ds_weight_valid(-100);
+  #assert !ds_weight_valid(160001);
+
+  ok_w := [2] int.[10000, 25000];
+  #assert !ds_choice_weights_valid(ok_w[0..<0]);
+  #assert ds_choice_weights_valid(ok_w[..]);
+  bad_w := [2] int.[10000, 624];
+  #assert !ds_choice_weights_valid(bad_w[..]);
+  bad_w0 := [2] int.[624, 10000];
+  #assert !ds_choice_weights_valid(bad_w0[..]);
+
+  // Single-option choice is valid and returns 0
+  one_p := [1] int.[5000];
+  one_w := [1] int.[10000];
+  #assert ds_choice_pick(one_p[..], one_w[..], 0) == 0;
+
+  // Tilting rare option from p=0.35 (vs 0.65) with weight 2.5x -> 3500*25000=87.5M > 6500*10000=65M
+  probs := [2] int.[6500, 3500];
+  #assert ds_choice_pick(probs[..], ok_w[..], 0) == 1;
+
+  // Equal weight keeps highest prob even when model_pick is the lower option
+  unit_w := [2] int.[10000, 10000];
+  #assert ds_choice_pick(probs[..], unit_w[..], 0) == 0;
+  #assert ds_choice_pick(probs[..], unit_w[..], 1) == 0;
+
+  // Three options where index 1 beats index 0 and index 2 beats index 0 but loses to index 1
+  three_p := [3] int.[2000, 6000, 3000];
+  three_w := [3] int.[10000, 10000, 10000];
+  #assert ds_choice_pick(three_p[..], three_w[..], 0) == 1;
+
+  // Exact tie keeps model_pick when tied
+  tie_probs := [3] int.[5000, 5000, 1000];
+  tie_w := [3] int.[10000, 10000, 10000];
+  #assert ds_choice_pick(tie_probs[..], tie_w[..], 1) == 1;
+  #assert ds_choice_pick(tie_probs[..], tie_w[..], 0) == 0;
+  // Tie where model_pick is NOT tied picks first tied option (index 0)
+  #assert ds_choice_pick(tie_probs[..], tie_w[..], 2) == 0;
+
+  // Invalid inputs fail closed (-1)
+  #assert ds_choice_pick(probs[0..<0], ok_w[0..<0], 0) == -1;
+  #assert ds_choice_pick(probs[..], tie_w[..], 0) == -1;
+  #assert ds_choice_pick(probs[..], ok_w[..], -1) == -1;
+  #assert ds_choice_pick(probs[..], ok_w[..], 2) == -1;
+  bad_probs := [2] int.[10001, 0];
+  #assert ds_choice_pick(bad_probs[..], ok_w[..], 0) == -1;
+  neg_probs := [2] int.[-1, 5000];
+  #assert ds_choice_pick(neg_probs[..], ok_w[..], 0) == -1;
+  #assert ds_choice_pick(probs[..], bad_w[..], 0) == -1;
+}
+
+#test "named threshold registry defaults and override resolution" {
+  #assert ds_named_default_bps("router.fallback") == 5000;
+  #assert ds_named_default_bps("fastpath.r2.min_confidence") == 9200;
+  #assert ds_named_default_bps("slack.triage.impact_min") == 4500;
+  #assert ds_named_default_bps("slack.triage.silence_bias") == 7800;
+  #assert ds_named_default_bps("slack.triage.urgent_override") == 9200;
+  #assert ds_named_default_bps("guardian.allow_cutoff") == 8500;
+  #assert ds_named_default_bps("guardian.deny_cutoff") == 8000;
+  #assert ds_named_default_bps("voice.ambient.wake") == 8500;
+  #assert ds_named_default_bps("memory.predicate.generalize") == 7000;
+  #assert ds_named_default_bps("delegate.escalate.confidence") == 7800;
+  #assert ds_named_default_bps("judge.cascade.confidence") == 7800;
+  #assert ds_named_default_bps("unknown.setting") == -1;
+
+  // Resolver without override returns default
+  #assert ds_resolve_threshold_bps("router.fallback", false, 0) == 5000;
+  #assert ds_resolve_threshold_bps("fastpath.r2.min_confidence", false, 99999) == 9200;
+  // Resolver with valid override returns override
+  #assert ds_resolve_threshold_bps("router.fallback", true, 2400) == 2400;
+  #assert ds_resolve_threshold_bps("router.fallback", true, 0) == 0;
+  #assert ds_resolve_threshold_bps("router.fallback", true, 10000) == 10000;
+  // Resolver fails closed on unknown name or invalid override
+  #assert ds_resolve_threshold_bps("unknown.setting", false, 5000) == -1;
+  #assert ds_resolve_threshold_bps("unknown.setting", true, 5000) == -1;
+  #assert ds_resolve_threshold_bps("router.fallback", true, -1) == -1;
+  #assert ds_resolve_threshold_bps("router.fallback", true, 10001) == -1;
+}
+
+#forall "ds_threshold_yes is monotonic in probability and bounded" p: 0..<51, t: 0..<51 {
+  pb := p * 200;
+  tb := t * 200;
+  #assert ds_threshold_valid(pb);
+  #assert ds_threshold_valid(tb);
+  #assert ds_threshold_yes(pb, tb) == (pb >= tb);
+}

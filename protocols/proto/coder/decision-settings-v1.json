@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.decision.settings.v1",
+  "title": "OpenAgents Separated Decision Settings & Named Threshold Artifact Contract",
+  "note": "Pinned profile for runtime/agent/decision_settings.coax and packages/shared/src/decision-settings.ts (docs/research/dspy-jev/README.md, #14605).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "modelIdentity",
+    "questionSetDigest",
+    "settings"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.decision.settings.v1" },
+    "version": { "const": 1 },
+    "modelIdentity": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "questionSetDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "datasetRev": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "optimizer": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "settings": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "threshold": { "type": "number", "minimum": 0, "maximum": 1 },
+          "cuts": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "number" }
+          },
+          "weights": {
+            "type": "object",
+            "minProperties": 1,
+            "additionalProperties": { "type": "number", "minimum": 0.0625, "maximum": 16 }
+          }
+        }
+      }
+    }
+  },
+  "golden": {
+    "schema": "openagents.decision.settings.v1",
+    "version": 1,
+    "modelIdentity": "local:elephant-1@b3f8a934",
+    "questionSetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "settings": {
+      "router.fallback": { "threshold": 0.5 },
+      "fastpath.r2.min_confidence": { "threshold": 0.92 }
+    }
+  }
+}

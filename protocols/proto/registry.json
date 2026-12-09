@@ -111,6 +111,32 @@
       "note": "Agent Q fast-path & reflex response rulepack schema, fail-closed #authority q_fastpath_admit gate, and auto-demotion circuit breaker (#14447)."
     },
     {
+      "id": "openagents.decision.settings.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/decision-settings-v1.json",
+      "codec": "runtime/agent/decision_settings.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/decision_settings.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/decision-settings.ts"
+      ],
+      "note": "Separated decision settings (Threshold, strictly ascending Cuts, ChoiceWeights), canonical named threshold registry, and question-set digest contract (#14605 D1)."
+    },
+    {
+      "id": "openagents.decision.calibration.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/decision-calibration-v1.json",
+      "codec": "runtime/agent/decision_settings.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/decision_settings.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/decision-settings.ts"
+      ],
+      "note": "Consumer-side binned probability calibration map pinned to (modelIdentity, questionSetDigest) with fail-closed drift refusal (#14605/#14606)."
+    },
+    {
       "id": "openagents.host.infer-gateway.v1",
       "kind": "profile",
       "owner": "coder",

@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.decision.calibration.v1",
+  "title": "OpenAgents Consumer Binned Decision Calibration Map Contract",
+  "note": "Pinned profile for runtime/agent/reanchor_policy.coax and packages/shared/src/decision-calibration.ts (docs/research/dspy-jev/README.md, #14605/#14606).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "modelIdentity",
+    "questionSetDigest",
+    "binEdges",
+    "binValues",
+    "sampleCount",
+    "eceBefore",
+    "eceAfter",
+    "brierBefore",
+    "brierAfter"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.decision.calibration.v1" },
+    "version": { "const": 1 },
+    "modelIdentity": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "questionSetDigest": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "binEdges": {
+      "type": "array",
+      "minItems": 2,
+      "items": { "type": "number", "minimum": 0, "maximum": 1 }
+    },
+    "binValues": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "number", "minimum": 0, "maximum": 1 }
+    },
+    "sampleCount": { "type": "integer", "minimum": 1 },
+    "eceBefore": { "type": "number", "minimum": 0, "maximum": 1 },
+    "eceAfter": { "type": "number", "minimum": 0, "maximum": 1 },
+    "brierBefore": { "type": "number", "minimum": 0, "maximum": 1 },
+    "brierAfter": { "type": "number", "minimum": 0, "maximum": 1 }
+  },
+  "golden": {
+    "schema": "openagents.decision.calibration.v1",
+    "version": 1,
+    "modelIdentity": "local:elephant-1@b3f8a934",
+    "questionSetDigest": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "binEdges": [0, 0.5, 1],
+    "binValues": [0.22, 0.81],
+    "sampleCount": 120,
+    "eceBefore": 0.085,
+    "eceAfter": 0.021,
+    "brierBefore": 0.142,
+    "brierAfter": 0.118
+  }
+}
