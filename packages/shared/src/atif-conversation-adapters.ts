@@ -441,12 +441,13 @@ export const convertClaudeJsonlToAtif = (rawText: string, nowMs: number): string
           continue
         }
       }
-      if (extracted.text.trim().length > 0) {
+      const cleanedClaudeUser = cleanHarnessUserMessage(extracted.text)
+      if (cleanedClaudeUser.length > 0) {
         steps.push({
           step_id: steps.length + 1,
           timestamp: tsIso,
           source: "user",
-          message: extracted.text
+          message: cleanedClaudeUser
         })
       }
     } else if (role === "assistant") {
@@ -530,13 +531,16 @@ export const convertCodexJsonlToAtif = (rawText: string, nowMs: number): string 
       if (itemType === "message") {
         const role = asNonEmptyString(payload["role"])
         const extracted = extractTextFromContentBlocks(payload["content"])
-        if (role === "user" && extracted.text.trim().length > 0) {
-          steps.push({
-            step_id: steps.length + 1,
-            timestamp: tsIso,
-            source: "user",
-            message: extracted.text
-          })
+        if (role === "user") {
+          const cleanedCodexUser = cleanHarnessUserMessage(extracted.text)
+          if (cleanedCodexUser.length > 0) {
+            steps.push({
+              step_id: steps.length + 1,
+              timestamp: tsIso,
+              source: "user",
+              message: cleanedCodexUser
+            })
+          }
         } else if (role === "assistant" && (extracted.text.length > 0 || extracted.thinking.length > 0)) {
           steps.push({
             step_id: steps.length + 1,
@@ -636,6 +640,108 @@ export const convertCodexJsonlToAtif = (rawText: string, nowMs: number): string 
   })
 }
 
+export const ANTIGRAVITY_CHROME_TOOL_NAMES = new Set([
+  "update_focus",
+  "update_steps"
+])
+
+/**
+ * Strips Antigravity harness wrappers (`<USER_REQUEST>`, `<ADDITIONAL_METADATA>`,
+ * `<USER_SETTINGS_CHANGE>`, `<SYSTEM_MESSAGE>`, and omitted-file boilerplate)
+ * from imported user messages so only the human's actual prompt remains.
+ */
+export const cleanAntigravityUserMessage = (raw: string): string => {
+  if (!raw || raw.trim().length === 0) return ""
+  let text = raw
+
+  const requestBlocks: Array<string> = []
+  const reqRegex = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/gi
+  let match: RegExpExecArray | null
+  while ((match = reqRegex.exec(text)) !== null) {
+    const inner = (match[1] ?? "").trim()
+    if (inner.length > 0) requestBlocks.push(inner)
+  }
+
+  if (requestBlocks.length > 0) {
+    text = requestBlocks.join("\n\n")
+  } else {
+    // Handle unclosed <USER_REQUEST> followed by harness metadata, or bare text with metadata blocks
+    text = text
+      .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "")
+      .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "")
+      .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, "")
+      .replace(/<\/?USER_REQUEST>/gi, "")
+      .replace(/\[file\s+"[^"]*"[^\]]*was omitted because its type[^\]]*\]/gi, "")
+  }
+
+  return text
+    .replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "")
+    .replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "")
+    .replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, "")
+    .replace(/<\/?USER_REQUEST>/gi, "")
+    .replace(/\[file\s+"[^"]*"[^\]]*was omitted because its type[^\]]*\]/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+}
+
+/**
+ * Strips harness-injected XML metadata wrappers from Claude Code / Codex user prompts.
+ */
+const cleanHarnessUserMessage = (raw: string): string =>
+  raw
+    .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/gi, "")
+    .replace(/<environment_context>[\s\S]*?<\/environment_context>/gi, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+
+/**
+ * Converts local `file:///` markdown links into clean inline code labels so
+ * imported chats never render dead local paths like `(file:///Users/...)`.
+ */
+export const cleanImportedMarkdownText = (raw: string): string => {
+  if (!raw || !raw.includes("file://")) return raw
+  return raw.replace(/\[([^\]]+)\]\(file:\/\/\/[^)\s]+\)/g, (_full, label: string) => {
+    const trimmed = label.trim()
+    if (trimmed.startsWith("`") && trimmed.endsWith("`")) return trimmed
+    return `\`${trimmed}\``
+  })
+}
+
+/**
+ * Unwraps double-JSON-encoded tool argument values produced by compact Antigravity
+ * `transcript.jsonl` logs (e.g. `{ CommandLine: "\"git status\"" }` -> `{ CommandLine: "git status" }`).
+ */
+export const unwrapToolArgs = (args: unknown): unknown => {
+  let current = args
+  if (typeof current === "string") {
+    const t = current.trim()
+    if ((t.startsWith("{") && t.endsWith("}")) || (t.startsWith("[") && t.endsWith("]"))) {
+      const parsed = parseJsonSafe(t)
+      if (parsed !== undefined) current = parsed
+    }
+  }
+  if (!isRecord(current)) return current
+  const out: Record<string, unknown> = {}
+  for (const [k, v] of Object.entries(current)) {
+    if (typeof v === "string") {
+      const t = v.trim()
+      if (
+        (t.startsWith('"') && t.endsWith('"') && t.length >= 2) ||
+        (t.startsWith("{") && t.endsWith("}")) ||
+        (t.startsWith("[") && t.endsWith("]"))
+      ) {
+        const parsed = parseJsonSafe(t)
+        if (parsed !== undefined) {
+          out[k] = parsed
+          continue
+        }
+      }
+    }
+    out[k] = v
+  }
+  return out
+}
+
 export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): string | null => {
   const records = parseJsonlRecords(rawText)
   if (records.length === 0) return null
@@ -644,6 +750,10 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
   let modelName: string | undefined
   let startedAtMs = nowMs
   let endedAtMs = nowMs
+  // Tracks the ordered tool call slots of the most recent PLANNER_RESPONSE so
+  // GENERIC outputs for skipped UI-chrome tools (update_focus/update_steps) are
+  // cleanly discarded without misaligning kept tool outputs.
+  const pendingToolSlots: Array<{ readonly kept: boolean; readonly callId?: string | undefined }> = []
 
   for (const r of records) {
     const sid = asNonEmptyString(r["conversationId"]) ?? asNonEmptyString(r["session_id"])
@@ -673,22 +783,25 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
       (typeof r["reasoning"] === "string" ? r["reasoning"] : "")
 
     if (rawRole === "user" || rawRole === "human" || rawType === "USER_INPUT" || rawSource === "USER_EXPLICIT") {
-      const cleanedUser = extracted.text
-        .replace(/^\s*<USER_REQUEST>\s*/i, "")
-        .replace(/\s*<\/USER_REQUEST>\s*$/i, "")
-        .trim()
+      pendingToolSlots.length = 0
+      const cleanedUser = cleanAntigravityUserMessage(extracted.text)
       if (cleanedUser.length > 0) {
         steps.push({ step_id: steps.length + 1, timestamp: tsIso, source: "user", message: cleanedUser })
       }
     } else if (rawRole === "tool" || "toolResult" in r || rawType === "GENERIC") {
       const tr = isRecord(r["toolResult"]) ? r["toolResult"] : r
       const callId = asNonEmptyString(tr["id"]) ?? asNonEmptyString(tr["callId"]) ?? asNonEmptyString(tr["tool_call_id"])
+      const slot = pendingToolSlots.length > 0 ? pendingToolSlots.shift() : undefined
+      if (slot && !slot.kept) {
+        continue
+      }
       const out = stringifyUnknown(tr["output"] ?? tr["result"] ?? tr["content"] ?? extracted.text)
       const prev = steps[steps.length - 1]
       if (prev && prev.source === "agent") {
         const existing = prev.observation?.results ?? []
         const matchedCallId =
           callId ??
+          slot?.callId ??
           (prev.tool_calls && prev.tool_calls[existing.length]
             ? prev.tool_calls[existing.length]!.tool_call_id
             : undefined)
@@ -715,10 +828,11 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
       rawSource === "MODEL" ||
       "toolCall" in r
     ) {
-      const toolCalls = [...extracted.toolCalls]
+      pendingToolSlots.length = 0
+      const rawCalls: Array<RawAtifToolCall> = [...extracted.toolCalls]
       if (isRecord(r["toolCall"])) {
         const tc = r["toolCall"]
-        toolCalls.push({
+        rawCalls.push({
           tool_call_id: asNonEmptyString(tc["id"]) ?? `ag_call_${steps.length + 1}`,
           function_name: asNonEmptyString(tc["name"]) ?? "tool",
           arguments: tc["args"] ?? tc["arguments"] ?? {}
@@ -728,7 +842,7 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
         for (let t = 0; t < r["tool_calls"].length; t++) {
           const tc = r["tool_calls"][t]
           if (!isRecord(tc)) continue
-          toolCalls.push({
+          rawCalls.push({
             tool_call_id:
               asNonEmptyString(tc["id"]) ??
               asNonEmptyString(tc["tool_call_id"]) ??
@@ -738,6 +852,23 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
           })
         }
       }
+
+      const toolCalls: Array<RawAtifToolCall> = []
+      for (const tc of rawCalls) {
+        if (ANTIGRAVITY_CHROME_TOOL_NAMES.has(tc.function_name.trim().toLowerCase())) {
+          pendingToolSlots.push({ kept: false })
+          continue
+        }
+        const cleanedCall: RawAtifToolCall = {
+          tool_call_id: tc.tool_call_id,
+          function_name: tc.function_name,
+          arguments: unwrapToolArgs(tc.arguments)
+        }
+        toolCalls.push(cleanedCall)
+        pendingToolSlots.push({ kept: true, callId: cleanedCall.tool_call_id })
+      }
+
+      const cleanedText = cleanImportedMarkdownText(extracted.text)
       const promptTokens = asFiniteNumber(r["input_tokens"])
       const completionTokens = asFiniteNumber(r["output_tokens"])
       const cachedTokens = asFiniteNumber(r["cache_read_tokens"])
@@ -749,13 +880,13 @@ export const convertAntigravityJsonlToAtif = (rawText: string, nowMs: number): s
               ...(cachedTokens !== undefined ? { cached_tokens: cachedTokens } : {})
             }
           : undefined
-      if (extracted.text.length > 0 || reasoning.length > 0 || toolCalls.length > 0) {
+      if (cleanedText.length > 0 || reasoning.length > 0 || toolCalls.length > 0) {
         steps.push({
           step_id: steps.length + 1,
           timestamp: tsIso,
           source: "agent",
           ...(modelName ? { model_name: modelName } : {}),
-          message: extracted.text,
+          message: cleanedText,
           ...(reasoning.length > 0 ? { reasoning_content: reasoning } : {}),
           ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
           ...(metrics ? { metrics } : {})

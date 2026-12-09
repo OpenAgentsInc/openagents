@@ -252,6 +252,94 @@ describe("ATIF & Multi-Harness Conversation Importer (#14334)", () => {
     }
   })
 
+  it("strips Antigravity XML harness wrappers, local file:// links, UI-chrome tools, and double-encoded tool args", () => {
+    const noisyAg = [
+      JSON.stringify({
+        step_index: 0,
+        source: "USER_EXPLICIT",
+        type: "USER_INPUT",
+        created_at: "2026-12-09T07:23:19Z",
+        content: [
+          "<USER_REQUEST>",
+          "Tell me what you know about this book.",
+          "</USER_REQUEST>",
+          "<ADDITIONAL_METADATA>",
+          "The current local time is: 2026-12-09T01:23:19-06:00.",
+          "The user has uploaded 1 image(s):",
+          "- /Users/alice/.gemini/antigravity/brain/abc/.user_uploaded/media_1.jpg",
+          "You can embed this image in an artifact if you need the USER to review it.",
+          "</ADDITIONAL_METADATA>",
+          "<USER_SETTINGS_CHANGE>",
+          "The user changed setting `Model Selection` from None to Gemini 4 Neon (High).",
+          "</USER_SETTINGS_CHANGE>",
+          "",
+          '[file "/Users/alice/.gemini/antigravity/brain/abc/.user_uploaded/IMG_5174.HEIC" (uploaded as "IMG_5174.HEIC") was omitted because its type "application/octet-stream" is unsupported by the model; read it from that path if needed]'
+        ].join("\n")
+      }),
+      JSON.stringify({
+        step_index: 1,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-12-09T07:23:25Z",
+        model: "gemini-4-neon-high",
+        thinking: "Checking sources",
+        tool_calls: [
+          { name: "update_focus", args: { focus: '"Checking book details"' } },
+          { name: "update_steps", args: { steps: '[{"status":"in_progress","title":"Inspect"}]' } },
+          { name: "run_command", args: { CommandLine: '"git status --short"', WaitMsBeforeAsync: 5000 } },
+          { name: "read_file", args: { Path: '"/Users/alice/work/openagents/README.md"' } },
+          { name: "search_web", args: { query: '"Designing an Internet David Clark"' } }
+        ]
+      }),
+      JSON.stringify({ step_index: 2, source: "MODEL", type: "GENERIC", created_at: "2026-12-09T07:23:26Z", content: "OK" }),
+      JSON.stringify({ step_index: 3, source: "MODEL", type: "GENERIC", created_at: "2026-12-09T07:23:26Z", content: "OK" }),
+      JSON.stringify({ step_index: 4, source: "MODEL", type: "GENERIC", created_at: "2026-12-09T07:23:27Z", content: "M README.md" }),
+      JSON.stringify({ step_index: 5, source: "MODEL", type: "GENERIC", created_at: "2026-12-09T07:23:27Z", content: "# OpenAgents" }),
+      JSON.stringify({ step_index: 6, source: "MODEL", type: "GENERIC", created_at: "2026-12-09T07:23:28Z", content: "MIT Press 2018" }),
+      JSON.stringify({
+        step_index: 7,
+        source: "MODEL",
+        type: "PLANNER_RESPONSE",
+        created_at: "2026-12-09T07:23:30Z",
+        model: "gemini-4-neon-high",
+        content:
+          "See [lightning-onion.coax](file:///Users/alice/work/openagents/protocols/bitcoin/examples/lightning-onion.coax) and [MIT Press](https://mitpress.mit.edu/)."
+      })
+    ].join("\n")
+
+    const res = convertConversationImport(noisyAg)
+    expect(res.ok).toBe(true)
+    if (!res.ok) return
+
+    expect(res.plan.title).toBe("Tell me what you know about this book.")
+    const userEvents = res.plan.events.filter((e) => e.kind === "user_message")
+    expect(userEvents).toHaveLength(1)
+    expect(userEvents[0]!.text).toBe("Tell me what you know about this book.")
+    expect(userEvents[0]!.text).not.toContain("USER_REQUEST")
+    expect(userEvents[0]!.text).not.toContain("ADDITIONAL_METADATA")
+    expect(userEvents[0]!.text).not.toContain("USER_SETTINGS_CHANGE")
+    expect(userEvents[0]!.text).not.toContain("IMG_5174.HEIC")
+
+    const toolCalls = res.plan.events.filter((e) => e.kind === "tool_call")
+    expect(toolCalls.map((t) => t.toolName)).toEqual(["run_command", "read_file", "search_web"])
+    expect(toolCalls.map((t) => t.toolArgs)).toEqual([
+      "git status --short",
+      "Read /Users/alice/work/openagents/README.md",
+      "WebSearch Designing an Internet David Clark"
+    ])
+
+    const toolResults = res.plan.events.filter((e) => e.kind === "tool_result")
+    expect(toolResults.map((t) => t.text)).toEqual(["M README.md", "# OpenAgents", "MIT Press 2018"])
+
+    const assistantText = res.plan.events
+      .filter((e) => e.kind === "text_delta")
+      .map((e) => e.text)
+      .join("")
+    expect(assistantText).toContain("`lightning-onion.coax`")
+    expect(assistantText).toContain("[MIT Press](https://mitpress.mit.edu/)")
+    expect(assistantText).not.toContain("file:///Users/alice")
+  })
+
   it("redacts secrets by default and fails closed with 422 when redact=false", () => {
     const leakyAtif = SAMPLE_ATIF_JSONL.replace(
       "Why is the Convex snapshot missing tool outputs after reload?",

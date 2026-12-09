@@ -79,7 +79,7 @@ Before uploading anything, inspect local coding agent session files **locally on
 
 - **Claude Code:** \`~/.claude/projects/**/*.jsonl\`
 - **Codex CLI:** \`~/.codex/sessions/**/*.jsonl\`
-- **Antigravity:** \`~/.gemini/antigravity/brain/*/.system_generated/logs/transcript.jsonl\`
+- **Antigravity:** \`~/.gemini/antigravity/brain/*/.system_generated/logs/transcript_full.jsonl\` *(prefer \`transcript_full.jsonl\` so long assistant replies are not truncated with \`<truncated N bytes>\` and tool args are not double-encoded; fall back to \`transcript.jsonl\` only if \`transcript_full.jsonl\` is absent)*
 
 For each candidate file:
 1. Extract the first and last user prompts, working directory, timestamp, and turn count locally.

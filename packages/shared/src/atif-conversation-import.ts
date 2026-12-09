@@ -127,6 +127,7 @@ import {
   asFiniteNumber,
   asNonEmptyString,
   boundText,
+  cleanImportedMarkdownText,
   convertAntigravityJsonlToAtif,
   convertClaudeJsonlToAtif,
   convertCodexJsonlToAtif,
@@ -137,6 +138,7 @@ import {
   parseJsonSafe,
   parseTimestampMs,
   stringifyUnknown,
+  unwrapToolArgs,
   utf8ByteLength,
   type RawAtifObservationResult,
   type RawAtifStep,
@@ -231,17 +233,76 @@ const extractRawAtifStepsFromCanonicalJsonl = (canonicalJsonl: string): Array<Ra
   return steps
 }
 
+const pickStringField = (rec: Record<string, unknown>, keys: ReadonlyArray<string>): string | undefined => {
+  for (const k of keys) {
+    const v = rec[k]
+    if (typeof v === "string" && v.trim().length > 0) return v.trim()
+  }
+  return undefined
+}
+
 const formatToolArgsForCloudEvent = (toolName: string, args: unknown): string => {
-  const lower = toolName.toLowerCase()
-  if (isRecord(args)) {
-    if ((lower === "read" || lower === "view") && typeof args["path"] === "string") {
-      return boundText(args["path"], MAX_IMPORT_TOOL_ARGS_CHARS)
+  const lower = toolName.trim().toLowerCase()
+  const unwrapped = unwrapToolArgs(args)
+  if (isRecord(unwrapped)) {
+    const filePath = pickStringField(unwrapped, ["Path", "path", "file_path", "TargetFile", "AbsolutePath"])
+    if ((lower === "read" || lower === "view") && filePath) {
+      return boundText(filePath, MAX_IMPORT_TOOL_ARGS_CHARS)
     }
-    if ((lower === "shell" || lower === "bash" || lower === "exec" || lower === "run_command") && typeof args["command"] === "string") {
-      return boundText(args["command"], MAX_IMPORT_TOOL_ARGS_CHARS)
+    if ((lower === "read_file" || lower === "view_file") && filePath) {
+      return boundText(`Read ${filePath}`, MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if (
+      (lower === "edit" ||
+        lower === "edit_file" ||
+        lower === "replace_file_content" ||
+        lower === "multi_replace_file_content" ||
+        lower === "str_replace_editor") &&
+      filePath
+    ) {
+      return boundText(`Edit ${filePath}`, MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if ((lower === "write" || lower === "write_file" || lower === "write_to_file") && filePath) {
+      return boundText(`Write ${filePath}`, MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if (
+      lower === "shell" ||
+      lower === "bash" ||
+      lower === "exec" ||
+      lower === "exec_command" ||
+      lower === "run_command"
+    ) {
+      const cmd = pickStringField(unwrapped, ["CommandLine", "command", "cmd", "toolSummary"])
+      if (cmd) return boundText(cmd, MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if (lower === "search_web" || lower === "web_search" || lower === "websearch") {
+      const q = pickStringField(unwrapped, ["query", "Query", "q"])
+      if (q) return boundText(`WebSearch ${q}`, MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if (lower === "read_url_content" || lower === "web_fetch" || lower === "webfetch" || lower === "fetch_url") {
+      const u = pickStringField(unwrapped, ["Url", "url"])
+      if (u) return boundText(`WebFetch ${u}`, MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if (lower === "grep" || lower === "grep_search" || lower === "ripgrep") {
+      const pat = pickStringField(unwrapped, ["Query", "pattern", "query"])
+      if (pat) return boundText(`Grep ${pat}`, MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if (lower === "glob" || lower === "find_by_name" || lower === "list_dir") {
+      const pat = pickStringField(unwrapped, ["Pattern", "pattern", "SearchDirectory", "DirectoryPath", "path"])
+      if (pat) return boundText(`Glob ${pat}`, MAX_IMPORT_TOOL_ARGS_CHARS)
+    }
+    if (lower === "invoke_subagent" || lower === "task" || lower === "agent") {
+      const role = pickStringField(unwrapped, ["Role", "subagent_type", "TypeName", "agent"])
+      const desc = pickStringField(unwrapped, ["description", "Prompt"])
+      const label = role
+        ? desc
+          ? `${role}: ${desc.split(/\r?\n/)[0]!.slice(0, 100)}`
+          : role
+        : (desc?.split(/\r?\n/)[0]!.slice(0, 120) ?? "")
+      if (label.length > 0) return boundText(`subagent ${label}`, MAX_IMPORT_TOOL_ARGS_CHARS)
     }
   }
-  return boundText(stringifyUnknown(args), MAX_IMPORT_TOOL_ARGS_CHARS)
+  return boundText(stringifyUnknown(unwrapped), MAX_IMPORT_TOOL_ARGS_CHARS)
 }
 
 const isObservationError = (obs: RawAtifObservationResult): boolean => {
@@ -517,7 +578,7 @@ const mapAtifStepsToCloudEvents = (opts: {
       pushEvent({
         turn: currentTurnId,
         kind: "text_delta",
-        text: boundText(step.message, MAX_IMPORT_EVENT_TEXT_CHARS),
+        text: boundText(cleanImportedMarkdownText(step.message), MAX_IMPORT_EVENT_TEXT_CHARS),
         toolId: "",
         toolName: "",
         toolArgs: "",

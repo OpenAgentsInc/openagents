@@ -2,6 +2,10 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { ByteSize, Effect, FileSystem, Layer, Option, Path, PlatformError, Schema } from "effect"
+import {
+  cleanAntigravityUserMessage,
+  cleanImportedMarkdownText
+} from "../atif-conversation-adapters.ts"
 import { recordNonFatalError } from "../error-format.ts"
 import { NodePersistenceLayer } from "./effect-filesystem.ts"
 
@@ -409,7 +413,13 @@ export const parseAntigravityTranscriptJsonl = (raw: string): ReadonlyArray<Desk
       extractTextFromContentField(obj["message"])
     if (!rawText) continue
 
-    const scrubbed = clipText(scrubChatSecrets(rawText), MAX_MESSAGE_CHARS)
+    const cleanedText =
+      role === "user"
+        ? cleanAntigravityUserMessage(rawText)
+        : cleanImportedMarkdownText(rawText)
+    if (!cleanedText) continue
+
+    const scrubbed = clipText(scrubChatSecrets(cleanedText), MAX_MESSAGE_CHARS)
     if (!scrubbed) continue
 
     const timestampMs =
@@ -492,12 +502,20 @@ export const readAntigravityChatEffect = (
 
     let updatedAtMs = Math.floor(infoMtimeMs(dirStatOpt.value))
     let messages: ReadonlyArray<DesktopChatMessage> = []
-    const transcriptReal = yield* resolveContainedPathEffect(
+    const transcriptFullReal = yield* resolveContainedPathEffect(
       brainDirReal,
       ".system_generated",
       "logs",
-      "transcript.jsonl"
+      "transcript_full.jsonl"
     )
+    const transcriptReal =
+      transcriptFullReal ??
+      (yield* resolveContainedPathEffect(
+        brainDirReal,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl"
+      ))
     if (transcriptReal) {
       const tStatOpt = yield* fileSys.stat(transcriptReal).pipe(
         Effect.tapError((err) => Effect.sync(() => recordNonFatalError("desktop-chat-history", err))),
