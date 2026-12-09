@@ -1,6 +1,8 @@
 # Agent Q (`docs/agent-q/`)
 
-**Agent Q** (`Q`) is OpenAgents' flagship **local-first, full-stack co-designed coding agent** built around local **Qwen4** inference on **Psionic**, **Tassadar / Percepta** compiled exact-computation weight cores, a **spatiotemporal "everything is a plugin" harness** synthesized from DeepSeek Harness (`Cordis`) onto **Effect v4 `Layer`/`Scope` + `#authority` Coax**, **post-quantum cryptographic hardening**, and **relentless empirical hill-climbing**.
+**Agent Q** (`Q`) is the **`Local` engine of OpenAgents** — our flagship **local-first, full-stack co-designed coding agent** built around local **Qwen4** inference on **Psionic**, **Tassadar / Percepta** compiled exact-computation weight cores, a **spatiotemporal "everything is a plugin" harness** synthesized from DeepSeek Harness (`Cordis`) onto **Effect v4 `Layer`/`Scope` + `#authority` Coax**, **post-quantum cryptographic hardening**, and **relentless empirical hill-climbing**.
+
+> **Product Identity (`Local` | `Cloud`):** Across Desktop, Web, Mobile, CLI, and Slack, users talk to **`OpenAgents`** with a single inline **`Local` | `Cloud`** switch ([`docs/architecture/2026-12-08-openagents-unified-local-cloud-spec.md`](../architecture/2026-12-08-openagents-unified-local-cloud-spec.md)). **`OpenAgents · Local`** runs on **Agent Q** (`$0.00`, offline-capable); **`OpenAgents · Cloud`** runs through the **Routed Cloud Collective** (Episode 289 + Episode 242 via One Router) and can also dispatch back to enrolled Agent Q machines.
 
 ## Documents
 

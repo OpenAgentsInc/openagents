@@ -2,6 +2,7 @@
 
 **Date:** 2026-12-08  
 **Reference Video:** [Fire Your Prompts: DSPy + Jev Hit a New Cost/Latency Frontier — Isaac Miller](https://www.youtube.com/watch?v=k81M_NzNXHM) (Global AI Community / AI Show & Tell, 14m43s, uploaded 2026-10-28, slide deck dated 2026-09-28)  
+**Product Architecture Context:** [`docs/architecture/2026-12-08-openagents-unified-local-cloud-spec.md`](../../architecture/2026-12-08-openagents-unified-local-cloud-spec.md) — Users talk to **`OpenAgents`** across **`Local`** (**Agent Q**) and **`Cloud`** (Routed Collective, Ep. 289 + Ep. 242); the System One + ReAnchor decision plane below powers both Local micro-routing/escalation and Cloud One Router dispatch.  
 **Scope:** Full breakdown of Isaac Miller's talk, archaeological audit of all four eras of DSPy/Jev/SystemOne/ReAnchor/GEPA work in this repository's git history, and a concrete plan for selectively bringing the highest-value pre-Nuke mechanisms back into our current Coax, Psionic, Agent Q (`docs/agent-q/`), OpenAgents Pro (`docs/pro/`), One Router (`docs/router/`), and RSI (`docs/rsi/`) stack.
 
 ---

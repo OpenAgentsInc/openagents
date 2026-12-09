@@ -1,9 +1,11 @@
 # One router: no agent, model or effort pickers
 
-Written 2026-11-14. Status: specification. The first piece is built
+Written 2026-11-14; aligned 2026-12-08 with [`docs/architecture/2026-12-08-openagents-unified-local-cloud-spec.md`](../architecture/2026-12-08-openagents-unified-local-cloud-spec.md) and [`docs/research/dspy-jev/README.md`](../research/dspy-jev/README.md). Status: specification. The first piece is built
 ([What is built](#what-is-built)); no app calls it yet. Owner decision of the
 same day; the owner settled the open questions that evening
 ([Decisions](#decisions)).
+
+> **2026-12-08 Product Alignment (`OpenAgents`: `Local` | `Cloud`):** Users talk to **`OpenAgents`** primarily and switch cleanly between **`Local`** (**Agent Q**, `$0.00` local Psionic runtime) and **`Cloud`** (this **One Router** powering the composable **Routed Cloud Collective** from [Episode 289](../transcripts/289.md) and [Episode 242](../transcripts/242.md) — retired *Khala* name, now unified under `OpenAgents`). In `Cloud`, One Router dispatches across frontier models, cloud sandboxes, Pro capabilities, and enrolled local **Agent Q** computers. Calibrating the static `0.5` probability threshold below via native ReAnchor 5-fold CV is tracked in [`docs/research/dspy-jev/README.md`](../research/dspy-jev/README.md).
 
 ## The decision
 
