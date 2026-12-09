@@ -12,7 +12,10 @@ import {
   type ChatInfoInlinePreview,
   type ChatInfoWorkItem
 } from "@openagentsinc/ui/workbench"
-import { deriveConversationRsiLoopSnapshot } from "../../components/rsiSidebarBridge.ts"
+import {
+  deriveConversationRsiLoopSnapshot,
+  getRsiClientLoopOverride
+} from "../../components/rsiSidebarBridge.ts"
 import { inferOutputFileKind } from "../../components/ThreadRightSidebar.ts"
 import { fetchIdeWorkspaceDiff } from "../../services/IdeWorkspace.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
@@ -489,12 +492,18 @@ export const renderAppChatInfoSidebar = (
   const hasChanges =
     model.chatInfoDiffFiles.length > 0 || totalAdditions > 0 || totalDeletions > 0
 
-  const rsiLoop = deriveConversationRsiLoopSnapshot({ messages: model.messages })
+  void model.chatInfoRsiEpoch
+  const rsiLoop = deriveConversationRsiLoopSnapshot({
+    messages: model.messages,
+    includeClientStore: true
+  })
+  const rsiOverride = rsiLoop ? getRsiClientLoopOverride(rsiLoop.loopId) : undefined
   const rsiSectionSlot = RsiChatInfoSection(h, {
     loop: rsiLoop,
-    onTogglePause: (action, loopId) =>
-      AppMsg.DraftChanged({ value: `/rsi ${action} ${loopId}` }),
-    onRaiseCap: () => AppMsg.DraftChanged({ value: "/rsi cap $100" }),
+    togglingPause: rsiOverride?.busyAction === "pause" || rsiOverride?.busyAction === "resume",
+    raisingCap: rsiOverride?.busyAction === "raise_cap",
+    onTogglePause: (action, loopId) => AppMsg.ChatInfoToggledRsiPause({ action, loopId }),
+    onRaiseCap: (loopId) => AppMsg.ChatInfoRaisedRsiCap({ loopId }),
     onOpenArtifact: (item) => {
       const safeHref = sanitizeRsiActionHref(item.href)
       if (safeHref !== undefined) return undefined

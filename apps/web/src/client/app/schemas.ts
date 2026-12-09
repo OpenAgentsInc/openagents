@@ -1370,6 +1370,7 @@ export const AppModel = Schema.Struct({
   chatInfoGitBranch: Schema.NullOr(Schema.String),
   chatInfoDiffFiles: Schema.Array(AppChatInfoDiffFile),
   chatInfoPreview: Schema.NullOr(AppChatInfoPreview),
+  chatInfoRsiEpoch: Schema.optional(Schema.Number),
   recentCollapsed: Schema.Boolean,
   olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,

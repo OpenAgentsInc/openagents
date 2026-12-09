@@ -390,6 +390,7 @@ export interface RsiOnboardingCalibrationCardOptions<Msg = never> {
   readonly monthlyCapPresetsUsdMicros?: ReadonlyArray<number> | undefined
   readonly reserveFloorUsdMicros?: number | undefined
   readonly confidentialityTier: RsiConfidentialityTier
+  readonly selectingCapMicros?: number | null | undefined
   readonly starting?: boolean | undefined
   readonly disabled?: boolean | undefined
   readonly onSelectCapMicros?: ((capMicros: number) => Msg | void | undefined) | undefined
@@ -549,6 +550,7 @@ export const RsiOnboardingCalibrationCard = <Msg = never>(
                   pill: true,
                   selected: isSelected,
                   disabled: Boolean(options.disabled || options.starting),
+                  loading: options.selectingCapMicros === presetMicros,
                   attrs: {
                     "aria-pressed": isSelected ? "true" : "false",
                     "data-cap-micros": String(presetMicros),
@@ -860,6 +862,7 @@ export interface RsiChatInfoSectionOptions<Msg = never> {
   readonly loop: RsiChatInfoLoopSnapshot | null | undefined
   readonly outputsExpanded?: boolean | undefined
   readonly togglingPause?: boolean | undefined
+  readonly raisingCap?: boolean | undefined
   readonly onTogglePause?:
     | Msg
     | ((nextAction: "pause" | "resume", loopId: string) => Msg | void | undefined)
@@ -1091,6 +1094,8 @@ export const RsiChatInfoSection = <Msg = never>(
                     color: "primary",
                     variant: "outline",
                     size: "2xs",
+                    disabled: Boolean(options.raisingCap),
+                    loading: Boolean(options.raisingCap),
                     attrs: {
                       "data-testid": "rsi-rail-raise-cap-btn"
                     },

@@ -22,6 +22,7 @@ import {
   ScreenReaderAnnouncerLevel,
   ThreadUndoToastState
 } from "@openagentsinc/shared/thread-hygiene.ts"
+import { RsiClientLoopOverride } from "../components/rsiSidebarBridge.ts"
 import {
   type ChatMessage,
   ContextChipRecord,
@@ -223,6 +224,7 @@ export const AppModel = Schema.Struct({
   projectOverviewOpen: Schema.Boolean,
   threadRightSidebarOpen: Schema.Boolean,
   approvalsDrawerOpen: Schema.Boolean,
+  rsiLoopOverrides: Schema.optional(Schema.Record(Schema.String, RsiClientLoopOverride)),
   projectSettingsOpen: Schema.Boolean,
   activeEnvId: Schema.NullOr(Schema.String),
   unsavedDraftSessionId: Schema.NullOr(Schema.String),
@@ -349,6 +351,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledProjectOverview: {},
   ToggledThreadRightSidebar: {},
   ToggledApprovalsDrawer: {},
+  SelectedRsiPresetCap: { loopId: Schema.String, capMicros: Schema.Number },
+  StartedRsiLoopFromCard: { loopId: Schema.String, selectedCapMicros: Schema.Number },
+  RaisedRsiCapFromCard: { loopId: Schema.String, nextCapMicros: Schema.optional(Schema.Number) },
+  ResumedRsiLoopFromCard: { loopId: Schema.String },
+  SettledRsiCardAction: { loopId: Schema.String, ok: Schema.Boolean, override: Schema.NullOr(RsiClientLoopOverride) },
   OpenedProjectOverview: {},
   ClosedProjectOverview: {},
   OpenedProjectSettings: {},

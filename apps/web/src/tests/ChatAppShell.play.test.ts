@@ -384,10 +384,11 @@ describe("ChatAppShell unified 4-primitive layout across web, desktop, and mobil
         })
         yield* TestHost.settle
         yield* play.expect(Locator.testId("rsi-chat-info-section")).toExist()
+        yield* play.expect(Locator.testId("rsi-rail-status-label")).toHaveText("Active")
         yield* play.click(Locator.testId("rsi-rail-toggle-pause-btn"))
         yield* TestHost.settle
-        assert.isAbove(sentPrompts.length, 0)
-        assert.include(sentPrompts[0] ?? "", "rsi_checkout_01")
+        yield* play.expect(Locator.testId("rsi-rail-status-label")).toHaveText("Paused")
+        assert.strictEqual(sentPrompts.length, 0)
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

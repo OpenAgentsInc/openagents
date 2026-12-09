@@ -2,6 +2,7 @@ import { Option, Schema } from "effect"
 import { redactChatControlText } from "@openagentsinc/shared/chat-control-tools.ts"
 import type { ActivityItem, ToolCallEntry } from "@openagentsinc/shared/wire.ts"
 import {
+  DEFAULT_RSI_MONTHLY_CAP_PRESETS_MICROS,
   RsiActiveShiftInfo,
   RsiChatInfoLoopSnapshot,
   RsiLeverKind,
@@ -10,6 +11,35 @@ import {
   RsiPromotedOutputKind,
   sanitizeRsiActionHref
 } from "@openagentsinc/ui/rsi"
+
+export const RsiBusyAction = Schema.Literals([
+  "select_cap",
+  "start",
+  "pause",
+  "resume",
+  "raise_cap"
+])
+export type RsiBusyAction = typeof RsiBusyAction.Type
+
+export const RsiClientLoopOverride = Schema.Struct({
+  loopId: Schema.String,
+  status: Schema.optional(RsiLoopStatus),
+  monthlyCapUsdMicros: Schema.optional(Schema.Number),
+  spentUsdMicros: Schema.optional(Schema.Number),
+  snapshot: Schema.optional(Schema.NullOr(RsiChatInfoLoopSnapshot)),
+  busyAction: Schema.optional(Schema.NullOr(RsiBusyAction)),
+  selectingCapMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+  lastRpcLatencyMs: Schema.optional(Schema.Number)
+})
+export type RsiClientLoopOverride = typeof RsiClientLoopOverride.Type
+
+export const computeNextRaisedCapMicros = (currentCapMicros: number): number => {
+  const safe = Number.isFinite(currentCapMicros) ? Math.max(0, Math.round(currentCapMicros)) : 0
+  for (const preset of DEFAULT_RSI_MONTHLY_CAP_PRESETS_MICROS) {
+    if (preset > safe) return preset
+  }
+  return safe + 50_000_000
+}
 
 /**
  * Structural message interface compatible with both `ChatMessage` (Web / `@openagentsinc/shared`)
@@ -88,11 +118,21 @@ const decodeJsonRecords = (raw: string): ReadonlyArray<Record<string, unknown>> 
 
 const flattenRsiEnvelope = (raw: Record<string, unknown>): Record<string, unknown> => {
   const merged: Record<string, unknown> = { ...raw }
-  for (const key of ["snapshot", "loop", "budget", "benchmark", "data", "result", "receipt"]) {
+  for (const key of [
+    "snapshot",
+    "loop",
+    "budget",
+    "benchmark",
+    "usd_spend",
+    "usdSpend",
+    "data",
+    "result",
+    "receipt"
+  ]) {
     const sub = raw[key]
     if (isPlainRecord(sub)) {
       Object.assign(merged, sub)
-      for (const deepKey of ["snapshot", "loop", "budget", "benchmark", "receipt"]) {
+      for (const deepKey of ["snapshot", "loop", "budget", "benchmark", "usd_spend", "usdSpend", "receipt"]) {
         const deep = sub[deepKey]
         if (isPlainRecord(deep)) {
           Object.assign(merged, deep)
@@ -449,10 +489,18 @@ const applyRsiRecordToAccumulator = (
     obj,
     "tagPeriodSpendMicros",
     "tag_period_spend_micros",
+    "period_spend_usd_micros",
+    "periodSpendUsdMicros",
     "cumulativeSpendUsdMicros",
     "cumulative_spend_usd_micros"
   )
-  const stepSpend = numVal(obj, "spentUsdMicros", "spent_usd_micros")
+  const stepSpend = numVal(
+    obj,
+    "spentUsdMicros",
+    "spent_usd_micros",
+    "debited_usd_micros",
+    "debitedUsdMicros"
+  )
   if (cumulativeSpend !== undefined) {
     acc.spentUsdMicros = cumulativeSpend
   } else if (stepSpend !== undefined) {
@@ -476,9 +524,92 @@ const applyRsiRecordToAccumulator = (
   return acc
 }
 
+const accumulatorToSnapshot = (acc: MutableRsiLoopAcc): RsiChatInfoLoopSnapshot => ({
+  loopId: acc.loopId,
+  title: acc.title,
+  status: acc.status,
+  ...(acc.metricLabel !== undefined ? { metricLabel: acc.metricLabel } : {}),
+  baselineFormatted: acc.baselineFormatted,
+  championFormatted: acc.championFormatted,
+  ...(acc.deltaFormatted !== undefined ? { deltaFormatted: acc.deltaFormatted } : {}),
+  promotionsCount: acc.promotionsCount,
+  totalRunsCount: acc.totalRunsCount,
+  ...(acc.activeShift !== undefined ? { activeShift: acc.activeShift } : {}),
+  spentUsdMicros: acc.spentUsdMicros,
+  monthlyCapUsdMicros: acc.monthlyCapUsdMicros,
+  promotedOutputs: acc.promotedOutputs,
+  lessonsCount: acc.lessonsCount
+})
+
+export const extractRsiSnapshotFromInvokeResult = (
+  rawResult: unknown,
+  actionHint = "",
+  base?: RsiChatInfoLoopSnapshot | null | undefined
+): RsiChatInfoLoopSnapshot | null => {
+  if (!isPlainRecord(rawResult)) return base ?? null
+  const seed: MutableRsiLoopAcc | null =
+    base !== null && base !== undefined
+      ? applyRsiRecordToAccumulator(null, base as unknown as Record<string, unknown>, "")
+      : null
+  const next = applyRsiRecordToAccumulator(seed, rawResult, actionHint)
+  return next === null ? (base ?? null) : accumulatorToSnapshot(next)
+}
+
+export const mergeRsiLoopSnapshotWithOverride = (
+  base: RsiChatInfoLoopSnapshot | null,
+  override?: RsiClientLoopOverride | null | undefined
+): RsiChatInfoLoopSnapshot | null => {
+  if (!override) return base
+  const snap = override.snapshot ?? base
+  if (snap === null || snap === undefined) return null
+  const nextStatus = override.status ?? snap.status
+  const pausedLike = nextStatus === "paused_user" || nextStatus === "paused_cutoff"
+  return {
+    ...snap,
+    ...(base !== null && snap.baselineFormatted === "0%" && base.baselineFormatted !== "0%"
+      ? {
+          baselineFormatted: base.baselineFormatted,
+          championFormatted:
+            snap.championFormatted === "0%" ? base.championFormatted : snap.championFormatted
+        }
+      : {}),
+    status: nextStatus,
+    ...(override.monthlyCapUsdMicros !== undefined
+      ? { monthlyCapUsdMicros: override.monthlyCapUsdMicros }
+      : {}),
+    ...(override.spentUsdMicros !== undefined ? { spentUsdMicros: override.spentUsdMicros } : {}),
+    ...(pausedLike ? { activeShift: null } : {})
+  }
+}
+
+const clientLoopOverrides = new Map<string, RsiClientLoopOverride>()
+
+export const getRsiClientLoopOverride = (loopId: string): RsiClientLoopOverride | undefined =>
+  clientLoopOverrides.get(loopId)
+
+export const patchRsiClientLoopOverride = (
+  loopId: string,
+  patch: Partial<Omit<RsiClientLoopOverride, "loopId">>
+): RsiClientLoopOverride => {
+  const prev = clientLoopOverrides.get(loopId) ?? { loopId }
+  const next: RsiClientLoopOverride = {
+    ...prev,
+    ...patch,
+    loopId
+  }
+  clientLoopOverrides.set(loopId, next)
+  return next
+}
+
+export const resetRsiClientLoopOverrides = (): void => {
+  clientLoopOverrides.clear()
+}
+
 export interface DeriveConversationRsiOptions {
   readonly rsiLoop?: RsiChatInfoLoopSnapshot | null | undefined
   readonly messages?: ReadonlyArray<RsiInspectableMessage> | undefined
+  readonly overridesByLoopId?: Readonly<Record<string, RsiClientLoopOverride>> | undefined
+  readonly includeClientStore?: boolean | undefined
 }
 
 /**
@@ -491,8 +622,13 @@ export interface DeriveConversationRsiOptions {
 export const deriveConversationRsiLoopSnapshot = (
   options: DeriveConversationRsiOptions
 ): RsiChatInfoLoopSnapshot | null => {
+  const resolveOverride = (loopId: string): RsiClientLoopOverride | undefined =>
+    options.overridesByLoopId?.[loopId] ??
+    (options.includeClientStore === true ? clientLoopOverrides.get(loopId) : undefined)
+
   if (options.rsiLoop !== undefined) {
-    return options.rsiLoop
+    if (options.rsiLoop === null) return null
+    return mergeRsiLoopSnapshotWithOverride(options.rsiLoop, resolveOverride(options.rsiLoop.loopId))
   }
   const messages = options.messages
   if (!messages || messages.length === 0) return null
@@ -537,22 +673,8 @@ export const deriveConversationRsiLoopSnapshot = (
 
   if (acc === null) return null
 
-  return {
-    loopId: acc.loopId,
-    title: acc.title,
-    status: acc.status,
-    ...(acc.metricLabel !== undefined ? { metricLabel: acc.metricLabel } : {}),
-    baselineFormatted: acc.baselineFormatted,
-    championFormatted: acc.championFormatted,
-    ...(acc.deltaFormatted !== undefined ? { deltaFormatted: acc.deltaFormatted } : {}),
-    promotionsCount: acc.promotionsCount,
-    totalRunsCount: acc.totalRunsCount,
-    ...(acc.activeShift !== undefined ? { activeShift: acc.activeShift } : {}),
-    spentUsdMicros: acc.spentUsdMicros,
-    monthlyCapUsdMicros: acc.monthlyCapUsdMicros,
-    promotedOutputs: acc.promotedOutputs,
-    lessonsCount: acc.lessonsCount
-  }
+  const baseSnap = accumulatorToSnapshot(acc)
+  return mergeRsiLoopSnapshotWithOverride(baseSnap, resolveOverride(baseSnap.loopId))
 }
 
 /**

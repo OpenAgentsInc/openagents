@@ -147,7 +147,9 @@ export interface MessageRowOptions<Msg> {
       }) => Msg)
     | undefined
   readonly selectedRsiCapMicrosByLoopId?: Readonly<Record<string, number>> | undefined
+  readonly selectingRsiCapMicrosByLoopId?: Readonly<Record<string, number | null>> | undefined
   readonly startingRsiLoopIds?: ReadonlyArray<string> | undefined
+  readonly busyRsiLoopIds?: ReadonlyArray<string> | undefined
   readonly onSelectRsiCapMicros?:
     | ((args: {
         readonly messageId: string
@@ -1201,12 +1203,14 @@ export const renderMessageRow = <Msg>(
             .children(
               ...rsiCalibrations.map((item, idx) => {
                 const capOverride = options?.selectedRsiCapMicrosByLoopId?.[item.loopId]
+                const selectingCap = options?.selectingRsiCapMicrosByLoopId?.[item.loopId] ?? null
                 const isStarting = options?.startingRsiLoopIds?.includes(item.loopId) ?? false
                 return RsiOnboardingCalibrationCard(h, {
                   ...item.card,
                   ...(capOverride !== undefined
                     ? { selectedMonthlyCapUsdMicros: capOverride }
                     : {}),
+                  ...(selectingCap !== null ? { selectingCapMicros: selectingCap } : {}),
                   ...(isStarting ? { starting: true } : {}),
                   testId:
                     rsiCalibrations.length === 1
@@ -1272,6 +1276,7 @@ export const renderMessageRow = <Msg>(
                     })
                   : RsiPromotionReceiptCard(h, {
                       ...item.receipt,
+                      ...(options?.busyRsiLoopIds?.includes(item.loopId) ? { busy: true } : {}),
                       testId:
                         rsiPromotions.length === 1
                           ? `rsi-cutoff-receipt-${item.loopId}`

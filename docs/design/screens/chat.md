@@ -27,6 +27,10 @@ Inherits `sidebar.md` and `header.md`.
 | Switch preview mode | `chat-info-preview-switch-mode` | Switches inline preview between Diff and File (optional) | ChatInfoSidebar, Inline preview drawer |
 | Close preview | `chat-info-preview-close` | Closes inline diff/file preview drawer (optional) | ChatInfoSidebar, Inline preview drawer |
 | Close chat info | `chat-info-close-btn` | Closes ChatInfoSidebar drawer on mobile (optional) | ChatInfoSidebar, Mobile header |
+| RSI pause / resume | `rsi-rail-toggle-pause-btn` | Pauses or resumes RSI loop via direct `/api/v1/invoke` RPC (optional) | ChatInfoSidebar, RSI Loop section |
+| RSI raise cap | `rsi-rail-raise-cap-btn` | Raises monthly Cloud USD Credit cap and auto-resumes loop (optional) | ChatInfoSidebar, RSI Loop section |
+| RSI outputs toggle | `rsi-rail-outputs-toggle` | Expands or collapses promoted RSI outputs list (optional) | ChatInfoSidebar, RSI Loop section |
+| RSI promoted output | `rsi-rail-output-*` | Opens promoted RSI PR, skill, policy, or LoRA artifact (optional) | ChatInfoSidebar, RSI Loop section |
 
 ### Empty chat
 
@@ -59,6 +63,10 @@ Inherits `sidebar.md` and `header.md`.
 | Resume access request | `access-request-resume-*` | Resumes approved k-of-n access request (optional) | Approvals drawer card |
 | Approve browser action | `browser-approval-approve-*` | Approves paused browser ApprovalCard and auto-resumes batch (optional) | Approvals drawer card |
 | Deny browser action | `browser-approval-deny-*` | Denies paused browser ApprovalCard (optional) | Approvals drawer card |
+| RSI cap preset | `rsi-cal-cap-*` | Selects monthly Cloud USD Credit cap preset via direct RPC (optional) | Inline RSI calibration card |
+| RSI start loop | `rsi-cal-start-btn` | Starts calibrated RSI loop via direct `/api/v1/invoke` RPC (optional) | Inline RSI calibration card |
+| RSI adjust in chat | `rsi-cal-adjust-btn` | Prefills composer to adjust RSI loop settings in chat (optional) | Inline RSI calibration card |
+| RSI receipt action | `rsi-receipt-primary-action` | Opens promoted artifact or raises cap / resumes loop from receipt card (optional) | Inline RSI promotion or cutoff card |
 
 ## Findings
 

@@ -1,7 +1,14 @@
 import { Command } from "effect/ui"
 import { Effect, Schema } from "effect"
+import { RsiChatInfoLoopSnapshot } from "@openagentsinc/ui/rsi"
+import {
+  computeNextRaisedCapMicros,
+  deriveConversationRsiLoopSnapshot,
+  patchRsiClientLoopOverride
+} from "../../components/rsiSidebarBridge.ts"
 import { fetchIdeWorkspaceFile } from "../../services/IdeWorkspace.ts"
 import { fetchSchemaJsonEffect, type HttpJsonError } from "../../services/fetchSchemaJson.ts"
+import { RsiCardActionClient } from "../../services/RsiCardActionClient.ts"
 import { LoadAppConversation } from "../commands.ts"
 import { AppMsg } from "../msg.ts"
 import { isAppInteractiveAuth } from "../schemas.ts"
@@ -98,6 +105,33 @@ const LoadAppChatInfoFileCmd = Command.make(
     })
 )
 
+const ExecuteAppChatInfoRsiCmd = Command.make(
+  "openagents/AppChatInfoRsiAction",
+  {
+    args: {
+      kind: Schema.Literals(["pause", "resume", "raise_cap"]),
+      loopId: Schema.String,
+      nextCapMicros: Schema.optional(Schema.Number),
+      conversationId: Schema.String,
+      baseSnapshot: Schema.NullOr(RsiChatInfoLoopSnapshot)
+    },
+    mode: "switch"
+  },
+  ({ kind, loopId, nextCapMicros, conversationId, baseSnapshot }) => {
+    const reqOpts = { conversationId, baseSnapshot }
+    const effect =
+      kind === "pause"
+        ? RsiCardActionClient.pauseLoop(loopId, reqOpts)
+        : kind === "resume"
+          ? RsiCardActionClient.resumeLoop(loopId, reqOpts)
+          : RsiCardActionClient.raiseCap(loopId, nextCapMicros ?? 50_000_000, reqOpts)
+    return effect.pipe(
+      Effect.map(() => AppMsg.ChatInfoRsiActionSettled({ loopId })),
+      Effect.catch(() => Effect.succeed(AppMsg.ChatInfoRsiActionSettled({ loopId })))
+    )
+  }
+)
+
 export const chatInfoHandlers = defineAppUpdateHandlers({
   ToggledChatInfoSidebar: ($) => {
     if (!isAppInteractiveAuth($.model.authState)) return $.model
@@ -179,6 +213,50 @@ export const chatInfoHandlers = defineAppUpdateHandlers({
     $.evolve({ mcpConnectors: [...connectors] }),
 
   ChatInfoClosedPreview: ($) => $.evolve({ chatInfoPreview: null }),
+
+  ChatInfoToggledRsiPause: ($, { action, loopId }) => {
+    const baseSnap = deriveConversationRsiLoopSnapshot({
+      messages: $.model.messages,
+      includeClientStore: true
+    })
+    patchRsiClientLoopOverride(loopId, {
+      status: action === "pause" ? "paused_user" : "active",
+      busyAction: action
+    })
+    return $.evolve({ chatInfoRsiEpoch: ($.model.chatInfoRsiEpoch ?? 0) + 1 }).run(
+      ExecuteAppChatInfoRsiCmd.make({
+        kind: action,
+        loopId,
+        conversationId: $.model.conversationId,
+        baseSnapshot: baseSnap
+      })
+    )
+  },
+
+  ChatInfoRaisedRsiCap: ($, { loopId }) => {
+    const baseSnap = deriveConversationRsiLoopSnapshot({
+      messages: $.model.messages,
+      includeClientStore: true
+    })
+    const nextCapMicros = computeNextRaisedCapMicros(baseSnap?.monthlyCapUsdMicros ?? 40_000_000)
+    patchRsiClientLoopOverride(loopId, {
+      status: "active",
+      monthlyCapUsdMicros: nextCapMicros,
+      busyAction: "raise_cap"
+    })
+    return $.evolve({ chatInfoRsiEpoch: ($.model.chatInfoRsiEpoch ?? 0) + 1 }).run(
+      ExecuteAppChatInfoRsiCmd.make({
+        kind: "raise_cap",
+        loopId,
+        nextCapMicros,
+        conversationId: $.model.conversationId,
+        baseSnapshot: baseSnap
+      })
+    )
+  },
+
+  ChatInfoRsiActionSettled: ($) =>
+    $.evolve({ chatInfoRsiEpoch: ($.model.chatInfoRsiEpoch ?? 0) + 1 }),
 
   ChatInfoFilePreviewLoaded: ($, { path, ok, content, truncated, error }) => {
     if ($.model.chatInfoPreview === null || $.model.chatInfoPreview.path !== path) return $.model

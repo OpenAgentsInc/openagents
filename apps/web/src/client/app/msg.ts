@@ -175,6 +175,16 @@ export const AppMsg = UiSchema.TaggedEnum({
     truncated: Schema.Boolean,
     error: Schema.NullOr(Schema.String)
   },
+  ChatInfoToggledRsiPause: {
+    action: Schema.Literals(["pause", "resume"]),
+    loopId: Schema.String
+  },
+  ChatInfoRaisedRsiCap: {
+    loopId: Schema.String
+  },
+  ChatInfoRsiActionSettled: {
+    loopId: Schema.String
+  },
   ToggledRecentGroup: {},
   ClickedLoadMoreConversations: {},
   DraftChanged: { value: Schema.String },

@@ -5,6 +5,12 @@ import type { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { type MenuActionItem } from "@openagentsinc/ui/primitives"
 import { renderChatAppShellHeader } from "../shell/ChatAppShell.ts"
+import {
+  computeNextRaisedCapMicros,
+  deriveConversationRsiLoopSnapshot,
+  type RsiClientLoopOverride
+} from "../components/rsiSidebarBridge.ts"
+import { RsiCardActionClient } from "../services/RsiCardActionClient.ts"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
 import { copyTextToClipboard } from "../services/WebIdeBridge.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
@@ -604,8 +610,175 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
   ToggledThreadRightSidebar: ($) =>
     $.evolve({ threadRightSidebarOpen: !$.model.threadRightSidebarOpen }),
   ToggledApprovalsDrawer: ($) =>
-    $.evolve({ approvalsDrawerOpen: !$.model.approvalsDrawerOpen })
+    $.evolve({ approvalsDrawerOpen: !$.model.approvalsDrawerOpen }),
+  SelectedRsiPresetCap: ($, { loopId, capMicros }) => {
+    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+    const nextOverrides: Record<string, RsiClientLoopOverride> = {
+      ...($.model.rsiLoopOverrides ?? {}),
+      [loopId]: {
+        ...prev,
+        loopId,
+        monthlyCapUsdMicros: capMicros,
+        busyAction: "select_cap",
+        selectingCapMicros: capMicros
+      }
+    }
+    const msgs = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value.messages : []
+    const baseSnap = deriveConversationRsiLoopSnapshot({ messages: msgs })
+    return $.evolve({ rsiLoopOverrides: nextOverrides }).run(
+      ExecuteSessionRsiCardCmd.make({
+        kind: "select_cap",
+        loopId,
+        capMicros,
+        conversationId: $.model.sessionId,
+        baseSnapshot: baseSnap
+      })
+    )
+  },
+  StartedRsiLoopFromCard: ($, { loopId, selectedCapMicros }) => {
+    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+    const nextOverrides: Record<string, RsiClientLoopOverride> = {
+      ...($.model.rsiLoopOverrides ?? {}),
+      [loopId]: {
+        ...prev,
+        loopId,
+        monthlyCapUsdMicros: selectedCapMicros,
+        busyAction: "start"
+      }
+    }
+    const msgs = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value.messages : []
+    const baseSnap = deriveConversationRsiLoopSnapshot({ messages: msgs })
+    return $.evolve({ rsiLoopOverrides: nextOverrides }).run(
+      ExecuteSessionRsiCardCmd.make({
+        kind: "start",
+        loopId,
+        capMicros: selectedCapMicros,
+        conversationId: $.model.sessionId,
+        baseSnapshot: baseSnap
+      })
+    )
+  },
+  RaisedRsiCapFromCard: ($, { loopId, nextCapMicros }) => {
+    const msgs = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value.messages : []
+    const baseSnap = deriveConversationRsiLoopSnapshot({
+      messages: msgs,
+      overridesByLoopId: $.model.rsiLoopOverrides
+    })
+    const resolvedNext =
+      nextCapMicros ?? computeNextRaisedCapMicros(baseSnap?.monthlyCapUsdMicros ?? 40_000_000)
+    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+    const nextOverrides: Record<string, RsiClientLoopOverride> = {
+      ...($.model.rsiLoopOverrides ?? {}),
+      [loopId]: {
+        ...prev,
+        loopId,
+        monthlyCapUsdMicros: resolvedNext,
+        busyAction: "raise_cap"
+      }
+    }
+    return $.evolve({ rsiLoopOverrides: nextOverrides }).run(
+      ExecuteSessionRsiCardCmd.make({
+        kind: "raise_cap",
+        loopId,
+        capMicros: resolvedNext,
+        conversationId: $.model.sessionId,
+        baseSnapshot: baseSnap
+      })
+    )
+  },
+  ResumedRsiLoopFromCard: ($, { loopId }) => {
+    const msgs = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value.messages : []
+    const baseSnap = deriveConversationRsiLoopSnapshot({
+      messages: msgs,
+      overridesByLoopId: $.model.rsiLoopOverrides
+    })
+    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+    const nextOverrides: Record<string, RsiClientLoopOverride> = {
+      ...($.model.rsiLoopOverrides ?? {}),
+      [loopId]: {
+        ...prev,
+        loopId,
+        busyAction: "resume"
+      }
+    }
+    return $.evolve({ rsiLoopOverrides: nextOverrides }).run(
+      ExecuteSessionRsiCardCmd.make({
+        kind: "resume",
+        loopId,
+        conversationId: $.model.sessionId,
+        baseSnapshot: baseSnap
+      })
+    )
+  },
+  SettledRsiCardAction: ($, { loopId, ok, override }) => {
+    const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+    const settled: RsiClientLoopOverride =
+      ok && override !== null
+        ? override
+        : { ...prev, loopId, busyAction: null, selectingCapMicros: null }
+    return $.evolve({
+      rsiLoopOverrides: {
+        ...($.model.rsiLoopOverrides ?? {}),
+        [loopId]: settled
+      }
+    })
+  }
 })
+
+const ExecuteSessionRsiCardCmd = Command.make(
+  "openagents/SessionRsiCardAction",
+  {
+    args: {
+      kind: Schema.Literals(["select_cap", "start", "raise_cap", "resume"]),
+      loopId: Schema.String,
+      capMicros: Schema.optional(Schema.Number),
+      conversationId: Schema.String,
+      baseSnapshot: Schema.NullOr(Schema.Any)
+    },
+    mode: "switch"
+  },
+  ({ kind, loopId, capMicros, conversationId, baseSnapshot }) => {
+    const reqOpts = {
+      conversationId,
+      baseSnapshot: baseSnapshot as ReturnType<typeof deriveConversationRsiLoopSnapshot>
+    }
+    const effect =
+      kind === "select_cap"
+        ? RsiCardActionClient.selectPresetCap(loopId, capMicros ?? 50_000_000, reqOpts)
+        : kind === "start"
+          ? RsiCardActionClient.startLoop(loopId, capMicros, reqOpts)
+          : kind === "raise_cap"
+            ? RsiCardActionClient.raiseCap(loopId, capMicros ?? 50_000_000, reqOpts)
+            : RsiCardActionClient.resumeLoop(loopId, reqOpts)
+    return effect.pipe(
+      Effect.map((res) =>
+        AppMessage.SettledRsiCardAction({
+          loopId: res.loopId,
+          ok: true,
+          override: {
+            loopId: res.loopId,
+            status: res.status,
+            monthlyCapUsdMicros: res.monthlyCapUsdMicros,
+            spentUsdMicros: res.spentUsdMicros,
+            snapshot: res.snapshot,
+            busyAction: null,
+            selectingCapMicros: null,
+            lastRpcLatencyMs: res.latencyMs
+          }
+        })
+      ),
+      Effect.catch(() =>
+        Effect.succeed(
+          AppMessage.SettledRsiCardAction({
+            loopId,
+            ok: false,
+            override: null
+          })
+        )
+      )
+    )
+  }
+)
 
 const CopyChatTextCmd = Command.make(
   "openagents/CopyChatText",

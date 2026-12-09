@@ -15,8 +15,8 @@ import {
 } from "../src/chat-control-tools.ts"
 
 describe("chat-control-tools schemas, redaction, extraction & /settings parser (#14574)", () => {
-  it("exports all 18 chat-control tool names", () => {
-    expect(CHAT_CONTROL_TOOL_NAMES).toHaveLength(18)
+  it("exports all 24 chat-control tool names (including 6 conversational RSI tools)", () => {
+    expect(CHAT_CONTROL_TOOL_NAMES).toHaveLength(24)
     expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.settings.get")
     expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.settings.set")
     expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.project.list")
@@ -35,6 +35,12 @@ describe("chat-control-tools schemas, redaction, extraction & /settings parser (
     expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.local_model.download")
     expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.local_model.select")
     expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.local_model.sharing")
+    expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.rsi_chat.onboard")
+    expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.rsi_chat.start")
+    expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.rsi_chat.pause")
+    expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.rsi_chat.resume")
+    expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.rsi_chat.set_cap")
+    expect(CHAT_CONTROL_TOOL_NAMES).toContain("openagents.rsi_chat.status")
   })
 
   it("validates ChatSettingChange and ChatActionCardPayload schemas", () => {

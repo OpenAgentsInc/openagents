@@ -415,9 +415,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkspaceMcpConnectionService.layerFromEnv.pipe(
       Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane))
     )
-  const ChatControlToolServiceLive = ChatControlToolService.layerFromEnv.pipe(
-    Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane))
-  )
   const WorkspaceArchAndSkillsServiceLive =
     WorkspaceArchAndSkillsService.layerFromEnv.pipe(
       Layer.provideMerge(
@@ -464,6 +461,11 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         RsiBenchmarkSynthesizerLive,
         BaseStores
       )
+    )
+  )
+  const ChatControlToolServiceLive = ChatControlToolService.layerFromEnv.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, RsiLoopServiceLive)
     )
   )
   const RsiAutonomousShiftRunnerLive = RsiAutonomousShiftRunner.layerFromEnv.pipe(

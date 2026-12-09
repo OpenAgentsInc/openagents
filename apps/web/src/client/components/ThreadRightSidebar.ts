@@ -16,9 +16,14 @@ import {
   type ChatInfoInlinePreview
 } from "@openagentsinc/ui/workbench"
 import {
+  computeNextRaisedCapMicros,
   deriveConversationRsiLoopSnapshot,
-  extractRsiLoopFromSessionSnapshotJson
+  extractRsiLoopFromSessionSnapshotJson,
+  mergeRsiLoopSnapshotWithOverride,
+  RsiBusyAction,
+  RsiClientLoopOverride
 } from "./rsiSidebarBridge.ts"
+import { RsiCardActionClient } from "../services/RsiCardActionClient.ts"
 
 export const ThreadRightSidebarOutputItem = Schema.Struct({
   id: Schema.String,
@@ -105,7 +110,9 @@ const ThreadRightSidebarModel = Schema.Struct({
   preview: Schema.NullOr(InlinePreviewState),
   rsiLoop: Schema.NullOr(RsiChatInfoLoopSnapshot),
   rsiOutputsExpanded: Schema.Boolean,
-  rsiStatusOverride: Schema.NullOr(Schema.Literals(["active", "paused_user"]))
+  rsiStatusOverride: Schema.NullOr(Schema.Literals(["active", "paused_user"])),
+  rsiCapOverride: Schema.NullOr(Schema.Number),
+  rsiBusyAction: Schema.NullOr(RsiBusyAction)
 })
 
 const ThreadRightSidebarMessage = UiSchema.TaggedEnum({
@@ -136,6 +143,14 @@ const ThreadRightSidebarMessage = UiSchema.TaggedEnum({
     ToggledRsiPause: {
       action: Schema.Literals(["pause", "resume"]),
       loopId: Schema.String
+    },
+    ClickedRsiRaiseCap: {
+      loopId: Schema.String,
+      nextCapMicros: Schema.Number
+    },
+    SettledRsiRailAction: {
+      ok: Schema.Boolean,
+      override: Schema.NullOr(RsiClientLoopOverride)
     }
   })
 type ThreadRightSidebarMessage = typeof ThreadRightSidebarMessage.Type
@@ -145,7 +160,8 @@ export const ThreadRightSidebarEvents = UiSchema.TaggedEnum({
   RequestedOpenSettings: {},
   RequestedOpenProject: { projectId: Schema.String },
   RequestedOpenExternalUrl: { url: Schema.String },
-  RequestedClose: {}
+  RequestedClose: {},
+  RsiLoopMutated: { override: RsiClientLoopOverride }
 })
 export type ThreadRightSidebarEvents = typeof ThreadRightSidebarEvents.Type
 
@@ -522,6 +538,57 @@ const LoadFilePreviewCmd = Command.make(
     })
 )
 
+const ExecuteRailRsiActionCmd = Command.make(
+  "openagents/ThreadRightSidebarRsiAction",
+  {
+    args: {
+      kind: Schema.Literals(["pause", "resume", "raise_cap"]),
+      loopId: Schema.String,
+      nextCapMicros: Schema.optional(Schema.Number),
+      sessionId: Schema.String,
+      baseSnapshot: Schema.NullOr(RsiChatInfoLoopSnapshot)
+    },
+    mode: "switch"
+  },
+  ({ kind, loopId, nextCapMicros, sessionId, baseSnapshot }) => {
+    const reqOpts = {
+      conversationId: sessionId,
+      baseSnapshot
+    }
+    const effect =
+      kind === "pause"
+        ? RsiCardActionClient.pauseLoop(loopId, reqOpts)
+        : kind === "resume"
+          ? RsiCardActionClient.resumeLoop(loopId, reqOpts)
+          : RsiCardActionClient.raiseCap(loopId, nextCapMicros ?? 50_000_000, reqOpts)
+    return effect.pipe(
+      Effect.map((res) =>
+        ThreadRightSidebarMessage.SettledRsiRailAction({
+          ok: true,
+          override: {
+            loopId: res.loopId,
+            status: res.status,
+            monthlyCapUsdMicros: res.monthlyCapUsdMicros,
+            spentUsdMicros: res.spentUsdMicros,
+            snapshot: res.snapshot,
+            busyAction: null,
+            selectingCapMicros: null,
+            lastRpcLatencyMs: res.latencyMs
+          }
+        })
+      ),
+      Effect.catch(() =>
+        Effect.succeed(
+          ThreadRightSidebarMessage.SettledRsiRailAction({
+            ok: false,
+            override: null
+          })
+        )
+      )
+    )
+  }
+)
+
 export const ThreadRightSidebar = Html.component({
   name: "ThreadRightSidebar",
   props: ThreadRightSidebarProps,
@@ -545,7 +612,9 @@ export const ThreadRightSidebar = Html.component({
     preview: null,
     rsiLoop: null,
     rsiOutputsExpanded: true,
-    rsiStatusOverride: null
+    rsiStatusOverride: null,
+    rsiCapOverride: null,
+    rsiBusyAction: null
   }),
 
   subscriptions: ({ props, model }) => {
@@ -689,10 +758,64 @@ export const ThreadRightSidebar = Html.component({
     ToggledRsiOutputs: ($) =>
       $.evolve({ rsiOutputsExpanded: !$.model.rsiOutputsExpanded }),
 
-    ToggledRsiPause: ($, { action }) =>
-      $.evolve({
-        rsiStatusOverride: action === "pause" ? ("paused_user" as const) : ("active" as const)
-      })
+    ToggledRsiPause: ($, { action, loopId }) => {
+      const baseSnap =
+        $.props.rsiLoop !== undefined
+          ? $.props.rsiLoop
+          : (deriveConversationRsiLoopSnapshot({
+              ...(($.props.messages !== undefined ? { messages: $.props.messages } : {})),
+              includeClientStore: true
+            }) ?? $.model.rsiLoop)
+      return $.evolve({
+        rsiStatusOverride: action === "pause" ? ("paused_user" as const) : ("active" as const),
+        rsiBusyAction: action
+      }).run(
+        ExecuteRailRsiActionCmd.make({
+          kind: action,
+          loopId,
+          sessionId: $.props.sessionId,
+          baseSnapshot: baseSnap
+        })
+      )
+    },
+
+    ClickedRsiRaiseCap: ($, { loopId, nextCapMicros }) => {
+      const baseSnap =
+        $.props.rsiLoop !== undefined ? $.props.rsiLoop : $.model.rsiLoop
+      return $.evolve({
+        rsiStatusOverride: "active" as const,
+        rsiCapOverride: nextCapMicros,
+        rsiBusyAction: "raise_cap" as const
+      }).run(
+        ExecuteRailRsiActionCmd.make({
+          kind: "raise_cap",
+          loopId,
+          nextCapMicros,
+          sessionId: $.props.sessionId,
+          baseSnapshot: baseSnap
+        })
+      )
+    },
+
+    SettledRsiRailAction: ($, { ok, override }) => {
+      if (!ok || override === null) {
+        return $.evolve({ rsiBusyAction: null })
+      }
+      const nextStatus =
+        override.status === "paused_user" || override.status === "paused_cutoff"
+          ? ("paused_user" as const)
+          : ("active" as const)
+      return $.evolve({
+        rsiBusyAction: null,
+        rsiStatusOverride: nextStatus,
+        ...(override.monthlyCapUsdMicros !== undefined
+          ? { rsiCapOverride: override.monthlyCapUsdMicros }
+          : {}),
+        ...(override.snapshot !== undefined && override.snapshot !== null
+          ? { rsiLoop: override.snapshot }
+          : {})
+      }).emit(ThreadRightSidebarEvents.RsiLoopMutated({ override }))
+    }
   },
 
   view: (h, model) => {
@@ -780,20 +903,29 @@ export const ThreadRightSidebar = Html.component({
 
     const propRsiLoop = deriveConversationRsiLoopSnapshot({
       ...(props.rsiLoop !== undefined ? { rsiLoop: props.rsiLoop } : {}),
-      ...(props.messages !== undefined ? { messages: props.messages } : {})
+      ...(props.messages !== undefined ? { messages: props.messages } : {}),
+      includeClientStore: true
     })
     const baseRsiLoop =
       props.rsiLoop !== undefined ? props.rsiLoop : (propRsiLoop ?? model.rsiLoop)
-    const effectiveRsiLoop =
-      baseRsiLoop !== null && model.rsiStatusOverride !== null
-        ? { ...baseRsiLoop, status: model.rsiStatusOverride }
-        : baseRsiLoop
+    const effectiveRsiLoop = mergeRsiLoopSnapshotWithOverride(baseRsiLoop, {
+      loopId: baseRsiLoop?.loopId ?? "rsi_loop",
+      ...(model.rsiStatusOverride !== null ? { status: model.rsiStatusOverride } : {}),
+      ...(model.rsiCapOverride !== null ? { monthlyCapUsdMicros: model.rsiCapOverride } : {})
+    })
     const rsiSectionSlot = RsiChatInfoSection(h, {
       loop: effectiveRsiLoop,
       outputsExpanded: model.rsiOutputsExpanded,
+      togglingPause: model.rsiBusyAction === "pause" || model.rsiBusyAction === "resume",
+      raisingCap: model.rsiBusyAction === "raise_cap",
       onToggleOutputs: () => ThreadRightSidebarMessage.ToggledRsiOutputs(),
       onTogglePause: (nextAction, loopId) =>
         ThreadRightSidebarMessage.ToggledRsiPause({ action: nextAction, loopId }),
+      onRaiseCap: (loopId) =>
+        ThreadRightSidebarMessage.ClickedRsiRaiseCap({
+          loopId,
+          nextCapMicros: computeNextRaisedCapMicros(effectiveRsiLoop?.monthlyCapUsdMicros ?? 40_000_000)
+        }),
       onOpenArtifact: (item) => {
         const safeHref = sanitizeRsiActionHref(item.href)
         if (safeHref !== undefined) {

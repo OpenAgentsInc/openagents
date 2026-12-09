@@ -8,9 +8,15 @@ import { Html } from "effect/ui/html"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { resolveRsiSlashPrompt } from "@openagentsinc/shared/composer-slash.ts"
 import type { UiSlot } from "@openagentsinc/ui"
+import { extractMessageRsiCards } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
-import { RsiChatInfoSection } from "@openagentsinc/ui/rsi"
+import {
+  RsiChatInfoLoopSnapshot,
+  RsiChatInfoSection,
+  RsiOnboardingCalibrationCard,
+  RsiPromotionReceiptCard
+} from "@openagentsinc/ui/rsi"
 import {
   Input,
   LoadingIndicator,
@@ -33,7 +39,12 @@ import {
   type SidebarThread
 } from "@openagentsinc/ui/workbench"
 import { AccountRecoveryModal } from "../components/AccountRecoveryModal.ts"
-import { deriveConversationRsiLoopSnapshot } from "../components/rsiSidebarBridge.ts"
+import {
+  computeNextRaisedCapMicros,
+  deriveConversationRsiLoopSnapshot,
+  RsiClientLoopOverride
+} from "../components/rsiSidebarBridge.ts"
+import { RsiCardActionClient } from "../services/RsiCardActionClient.ts"
 import {
   ChatConversationSnapshot,
   ChatConversationSummary,
@@ -297,6 +308,7 @@ export const ChatAppShellModel = Schema.Struct({
   expandedProjectIds: Schema.Array(Schema.String),
   messages: Schema.Array(ChatMessageRecord),
   rightRail: ChatRightRailInfo,
+  rsiLoopOverrides: Schema.optional(Schema.Record(Schema.String, RsiClientLoopOverride)),
   draft: Schema.String,
   streaming: Schema.Boolean,
   voiceStatus: ChatVoiceStatus
@@ -339,7 +351,12 @@ export const ChatAppShellMsg = UiSchema.TaggedEnum({
   StoppedVoice: {},
   VoiceStatusChanged: { status: ChatVoiceStatus },
   OpenedRecoveryModal: {},
-  ClosedRecoveryModal: {}
+  ClosedRecoveryModal: {},
+  SelectedRsiPresetCap: { loopId: Schema.String, capMicros: Schema.Number },
+  StartedRsiLoop: { loopId: Schema.String, selectedCapMicros: Schema.Number },
+  ToggledRsiPause: { action: Schema.Literals(["pause", "resume"]), loopId: Schema.String },
+  RaisedRsiCap: { loopId: Schema.String, nextCapMicros: Schema.optional(Schema.Number) },
+  SettledRsiAction: { loopId: Schema.String, ok: Schema.Boolean, override: Schema.NullOr(RsiClientLoopOverride) }
 })
 export type ChatAppShellMsg = typeof ChatAppShellMsg.Type
 
@@ -555,6 +572,60 @@ export class StopVoiceCmd extends Command.Service<StopVoiceCmd>()(
   )
 }
 
+const ExecuteShellRsiActionCmd = Command.make(
+  "openagents/ChatShellRsiAction",
+  {
+    args: {
+      kind: Schema.Literals(["select_cap", "start", "pause", "resume", "raise_cap"]),
+      loopId: Schema.String,
+      capMicros: Schema.optional(Schema.Number),
+      conversationId: Schema.String,
+      baseSnapshot: Schema.NullOr(RsiChatInfoLoopSnapshot)
+    },
+    mode: "switch"
+  },
+  ({ kind, loopId, capMicros, conversationId, baseSnapshot }) => {
+    const reqOpts = { conversationId, baseSnapshot }
+    const effect =
+      kind === "select_cap"
+        ? RsiCardActionClient.selectPresetCap(loopId, capMicros ?? 50_000_000, reqOpts)
+        : kind === "start"
+          ? RsiCardActionClient.startLoop(loopId, capMicros, reqOpts)
+          : kind === "pause"
+            ? RsiCardActionClient.pauseLoop(loopId, reqOpts)
+            : kind === "resume"
+              ? RsiCardActionClient.resumeLoop(loopId, reqOpts)
+              : RsiCardActionClient.raiseCap(loopId, capMicros ?? 50_000_000, reqOpts)
+    return effect.pipe(
+      Effect.map((res) =>
+        ChatAppShellMsg.SettledRsiAction({
+          loopId: res.loopId,
+          ok: true,
+          override: {
+            loopId: res.loopId,
+            status: res.status,
+            monthlyCapUsdMicros: res.monthlyCapUsdMicros,
+            spentUsdMicros: res.spentUsdMicros,
+            snapshot: res.snapshot,
+            busyAction: null,
+            selectingCapMicros: null,
+            lastRpcLatencyMs: res.latencyMs
+          }
+        })
+      ),
+      Effect.catch(() =>
+        Effect.succeed(
+          ChatAppShellMsg.SettledRsiAction({
+            loopId,
+            ok: false,
+            override: null
+          })
+        )
+      )
+    )
+  }
+)
+
 export const ChatAppShellCommandsLive = Layer.fresh(
   Layer.mergeAll(
     LoadSidebarCmd.layer,
@@ -760,7 +831,127 @@ export const ChatAppShell = Html.component({
     StoppedVoice: ($) => $.run(StopVoiceCmd.make({})),
     VoiceStatusChanged: ($, { status }) => $.evolve({ voiceStatus: status }),
     OpenedRecoveryModal: ($) => $.evolve({ recoveryModalOpen: true }),
-    ClosedRecoveryModal: ($) => $.evolve({ recoveryModalOpen: false })
+    ClosedRecoveryModal: ($) => $.evolve({ recoveryModalOpen: false }),
+    SelectedRsiPresetCap: ($, { loopId, capMicros }) => {
+      const baseSnap = deriveConversationRsiLoopSnapshot({
+        messages: $.model.messages,
+        overridesByLoopId: $.model.rsiLoopOverrides
+      })
+      const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+      return $.evolve({
+        rsiLoopOverrides: {
+          ...($.model.rsiLoopOverrides ?? {}),
+          [loopId]: {
+            ...prev,
+            loopId,
+            monthlyCapUsdMicros: capMicros,
+            busyAction: "select_cap",
+            selectingCapMicros: capMicros
+          }
+        }
+      }).run(
+        ExecuteShellRsiActionCmd.make({
+          kind: "select_cap",
+          loopId,
+          capMicros,
+          conversationId: $.model.conversationId,
+          baseSnapshot: baseSnap
+        })
+      )
+    },
+    StartedRsiLoop: ($, { loopId, selectedCapMicros }) => {
+      const baseSnap = deriveConversationRsiLoopSnapshot({
+        messages: $.model.messages,
+        overridesByLoopId: $.model.rsiLoopOverrides
+      })
+      const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+      return $.evolve({
+        rsiLoopOverrides: {
+          ...($.model.rsiLoopOverrides ?? {}),
+          [loopId]: {
+            ...prev,
+            loopId,
+            status: "active",
+            monthlyCapUsdMicros: selectedCapMicros,
+            busyAction: "start"
+          }
+        }
+      }).run(
+        ExecuteShellRsiActionCmd.make({
+          kind: "start",
+          loopId,
+          capMicros: selectedCapMicros,
+          conversationId: $.model.conversationId,
+          baseSnapshot: baseSnap
+        })
+      )
+    },
+    ToggledRsiPause: ($, { action, loopId }) => {
+      const baseSnap = deriveConversationRsiLoopSnapshot({
+        messages: $.model.messages,
+        overridesByLoopId: $.model.rsiLoopOverrides
+      })
+      const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+      return $.evolve({
+        rsiLoopOverrides: {
+          ...($.model.rsiLoopOverrides ?? {}),
+          [loopId]: {
+            ...prev,
+            loopId,
+            status: action === "pause" ? "paused_user" : "active",
+            busyAction: action
+          }
+        }
+      }).run(
+        ExecuteShellRsiActionCmd.make({
+          kind: action,
+          loopId,
+          conversationId: $.model.conversationId,
+          baseSnapshot: baseSnap
+        })
+      )
+    },
+    RaisedRsiCap: ($, { loopId, nextCapMicros }) => {
+      const baseSnap = deriveConversationRsiLoopSnapshot({
+        messages: $.model.messages,
+        overridesByLoopId: $.model.rsiLoopOverrides
+      })
+      const resolvedCap =
+        nextCapMicros ?? computeNextRaisedCapMicros(baseSnap?.monthlyCapUsdMicros ?? 40_000_000)
+      const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+      return $.evolve({
+        rsiLoopOverrides: {
+          ...($.model.rsiLoopOverrides ?? {}),
+          [loopId]: {
+            ...prev,
+            loopId,
+            status: "active",
+            monthlyCapUsdMicros: resolvedCap,
+            busyAction: "raise_cap"
+          }
+        }
+      }).run(
+        ExecuteShellRsiActionCmd.make({
+          kind: "raise_cap",
+          loopId,
+          capMicros: resolvedCap,
+          conversationId: $.model.conversationId,
+          baseSnapshot: baseSnap
+        })
+      )
+    },
+    SettledRsiAction: ($, { loopId, ok, override }) => {
+      const prev = $.model.rsiLoopOverrides?.[loopId] ?? { loopId }
+      return $.evolve({
+        rsiLoopOverrides: {
+          ...($.model.rsiLoopOverrides ?? {}),
+          [loopId]:
+            ok && override !== null
+              ? override
+              : { ...prev, loopId, busyAction: null, selectingCapMicros: null }
+        }
+      })
+    }
   },
 
   view: (h, model) => {
@@ -925,8 +1116,25 @@ export const ChatAppShell = Html.component({
               .class("oa-app-thread flex-1 overflow-y-auto")
               .attrs({ "data-testid": "chat-shell-stream" })
               .children(
-                ...model.messages.map((msg) =>
-                  h.div
+                ...model.messages.map((msg) => {
+                  const extractedRsi =
+                    msg.role === "assistant"
+                      ? extractMessageRsiCards(
+                          {
+                            id: msg.id,
+                            role: "assistant",
+                            turn: 1,
+                            thinking: "",
+                            text: msg.text,
+                            tools: [],
+                            streaming: msg.streaming,
+                            ending: msg.streaming ? null : "finished"
+                          },
+                          msg.text
+                        )
+                      : null
+                  const proseText = extractedRsi ? extractedRsi.textWithoutBlocks : msg.text
+                  return h.div
                     .key(msg.id)
                     .class("oa-app-msg")
                     .attrs({
@@ -937,14 +1145,63 @@ export const ChatAppShell = Html.component({
                     .children(
                       msg.role === "user"
                         ? h.div.class("oa-app-user-text").children(msg.text)
-                        : MarkdownView(h, {
-                            content: msg.text,
-                            className: "oa-app-reply",
-                            copyKey: `shell-md-${msg.id}`,
-                            streaming: msg.streaming
-                          })
+                        : h.div.class("flex flex-col gap-2.5").children(
+                            proseText.length > 0
+                              ? MarkdownView(h, {
+                                  content: proseText,
+                                  className: "oa-app-reply",
+                                  copyKey: `shell-md-${msg.id}`,
+                                  streaming: msg.streaming
+                                })
+                              : null,
+                            ...(extractedRsi?.calibrations ?? []).map((item) => {
+                              const ov = model.rsiLoopOverrides?.[item.loopId]
+                              return RsiOnboardingCalibrationCard(h, {
+                                ...item.card,
+                                ...(ov?.monthlyCapUsdMicros !== undefined
+                                  ? { selectedMonthlyCapUsdMicros: ov.monthlyCapUsdMicros }
+                                  : {}),
+                                ...(ov?.selectingCapMicros !== undefined
+                                  ? { selectingCapMicros: ov.selectingCapMicros }
+                                  : {}),
+                                starting: ov?.busyAction === "start",
+                                onSelectCapMicros: (capMicros) =>
+                                  ChatAppShellMsg.SelectedRsiPresetCap({
+                                    loopId: item.loopId,
+                                    capMicros
+                                  }),
+                                onStartLoop: (selectedCapMicros) =>
+                                  ChatAppShellMsg.StartedRsiLoop({
+                                    loopId: item.loopId,
+                                    selectedCapMicros
+                                  }),
+                                onAdjustInChat: () =>
+                                  ChatAppShellMsg.ChangedDraft({
+                                    prompt: `/rsi cap ${item.loopId} $50`
+                                  })
+                              })
+                            }),
+                            ...(extractedRsi?.promotions ?? []).map((item) =>
+                              item.receipt.kind === "promoted"
+                                ? RsiPromotionReceiptCard(h, item.receipt)
+                                : RsiPromotionReceiptCard(h, {
+                                    ...item.receipt,
+                                    busy:
+                                      model.rsiLoopOverrides?.[item.loopId]?.busyAction ===
+                                        "raise_cap" ||
+                                      model.rsiLoopOverrides?.[item.loopId]?.busyAction === "resume",
+                                    onRaiseCap: (loopId) =>
+                                      ChatAppShellMsg.RaisedRsiCap({ loopId }),
+                                    onResume: (loopId) =>
+                                      ChatAppShellMsg.ToggledRsiPause({
+                                        action: "resume",
+                                        loopId
+                                      })
+                                  })
+                            )
+                          )
                     )
-                )
+                })
               ),
         h.div.class("oa-app-composer-wrap").children(
           h.div.class("oa-app-composer-col").children(
@@ -1037,7 +1294,14 @@ export const ChatAppShell = Html.component({
         connected: c.connected
       }))
 
-    const rsiLoopSnapshot = deriveConversationRsiLoopSnapshot({ messages: model.messages })
+    const rsiLoopSnapshot = deriveConversationRsiLoopSnapshot({
+      messages: model.messages,
+      overridesByLoopId: model.rsiLoopOverrides,
+      includeClientStore: true
+    })
+    const activeRailOverride = rsiLoopSnapshot
+      ? model.rsiLoopOverrides?.[rsiLoopSnapshot.loopId]
+      : undefined
     const showChatInfo = !model.focusMode && model.chatInfoOpen
     const rightPanel = showChatInfo
       ? ChatInfoSidebar(h, {
@@ -1066,14 +1330,14 @@ export const ChatAppShell = Html.component({
           extraSections: [
             RsiChatInfoSection(h, {
               loop: rsiLoopSnapshot,
+              togglingPause:
+                activeRailOverride?.busyAction === "pause" ||
+                activeRailOverride?.busyAction === "resume",
+              raisingCap: activeRailOverride?.busyAction === "raise_cap",
               onTogglePause: (nextAction, loopId) =>
-                ChatAppShellMsg.SubmittedPrompt({
-                  prompt: resolveRsiSlashPrompt(`${nextAction} ${loopId}`)
-                }),
-              onRaiseCap: () =>
-                ChatAppShellMsg.SubmittedPrompt({
-                  prompt: resolveRsiSlashPrompt("cap $50")
-                })
+                ChatAppShellMsg.ToggledRsiPause({ action: nextAction, loopId }),
+              onRaiseCap: (loopId) =>
+                ChatAppShellMsg.RaisedRsiCap({ loopId })
             })
           ]
         })

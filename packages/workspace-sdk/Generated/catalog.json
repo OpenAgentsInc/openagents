@@ -1,6 +1,6 @@
 {
   "catalogMode": "all",
-  "count": 300,
+  "count": 307,
   "actions": [
     {
       "description": "Cancel an unconsumed access request made by this credential.",
@@ -26489,6 +26489,39 @@
       "version": 1
     },
     {
+      "description": "Configure monthly Cloud USD Credit cap & reserve floor for an RSI loop by `loop_id` (auto-resuming when `paused_cutoff` and `auto_resume` is enabled).",
+      "digest": "sha256:34bb3a94ae0883f7c2344ec434ed4c7fe44625eecd2a82d2cc3862c731e057b6",
+      "effect": "manage",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "auto_resume": {
+            "type": "boolean"
+          },
+          "loop_id": {
+            "type": "string"
+          },
+          "min_account_floor_usd_micros": {
+            "type": "integer"
+          },
+          "monthly_cap_usd_micros": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "loop_id",
+          "monthly_cap_usd_micros"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--guard--configure_cutoff",
+      "name": "openagents.rsi.guard.configure_cutoff",
+      "namespace": "openagents.rsi.guard",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
       "description": "Paginated query over promoted Champions, rolled-back experiments, `first_bad_seq` autopsies, and falsified dead ends with statistical & USD-micro receipts.",
       "digest": "sha256:9a8f319d5647edba2324b0cac7803afc252fc8b703a2d79b18330e9781d9735b",
       "effect": "read",
@@ -26713,6 +26746,193 @@
       "mcpName": "openagents--rsi--synthesize_benchmark",
       "name": "openagents.rsi.synthesize_benchmark",
       "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Synthesize an RSI benchmark (T1-T6), provision 4 non-colluding principals with 403 holdouts, run Day-Zero Null/CV calibration, and return a Darklit _card: 'rsi_calibration' confirmation payload (USD credits only).",
+      "digest": "sha256:e1dfd64d0d99e27ac38bd598548b9c6784ed0bb83ea27994cc3cfc20999eb0fa",
+      "effect": "create",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "benchmarkId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "goalStatement": {
+            "type": "string"
+          },
+          "monthlyCapUsdMicros": {
+            "type": "integer"
+          },
+          "repoSlug": {
+            "type": "string"
+          },
+          "reserveFloorUsdMicros": {
+            "type": "integer"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "targetTitle": {
+            "type": "string"
+          },
+          "template": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unitLabel": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi_chat--onboard",
+      "name": "openagents.rsi_chat.onboard",
+      "namespace": "openagents.rsi_chat",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Pause an active RSI loop's autonomous shift schedule and return updated telemetry.",
+      "digest": "sha256:202b9a983778fb9bf1508a628d81d6abd37348128b4a24d2d86ad5bc4517de2c",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "loopId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loopId"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi_chat--pause",
+      "name": "openagents.rsi_chat.pause",
+      "namespace": "openagents.rsi_chat",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Resume a paused RSI loop and return updated USD telemetry.",
+      "digest": "sha256:b64481b3b93b7496887d83f1245d0959b58b33eac1ec0cecf0a20e13409f4c0c",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "conversationId": {
+            "type": "string"
+          },
+          "loopId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loopId"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi_chat--resume",
+      "name": "openagents.rsi_chat.resume",
+      "namespace": "openagents.rsi_chat",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Update an RSI loop's monthly Cloud USD Credit cap via `openagents.guard.configure_cutoff` (auto-resuming if paused on monthly cap) and return updated status.",
+      "digest": "sha256:1e1e0e72118c758093b4b39941b4b7ad3df2afa95d918c26df88a1b10d4aa1c3",
+      "effect": "manage",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "autoResume": {
+            "type": "boolean"
+          },
+          "loopId": {
+            "type": "string"
+          },
+          "monthlyCapUsdMicros": {
+            "type": "integer"
+          },
+          "reserveFloorUsdMicros": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "loopId",
+          "monthlyCapUsdMicros"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi_chat--set_cap",
+      "name": "openagents.rsi_chat.set_cap",
+      "namespace": "openagents.rsi_chat",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Apply an optional USD monthly cap (`monthlyCapUsdMicros`) and start a calibrated RSI loop's autonomous shift schedule, returning updated status and `_card: 'rsi_calibration'` snapshot.",
+      "digest": "sha256:cd11fe5e40f57cca7f6b99a386a08858104cd45ab01c5fca4a996f2189f59442",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "conversationId": {
+            "type": "string"
+          },
+          "loopId": {
+            "type": "string"
+          },
+          "monthlyCapUsdMicros": {
+            "type": "integer"
+          },
+          "rrule": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loopId"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi_chat--start",
+      "name": "openagents.rsi_chat.start",
+      "namespace": "openagents.rsi_chat",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Query live RSI loop trajectory, USD credit spend vs monthly cap, and latest verified Champion promotion receipt (emitting `_card: 'rsi_promotion'` when a promotion exists).",
+      "digest": "sha256:95a7b05ac5d16440048939cb70ed60d6c53b91dcd0165f50fc42ccff3dd29de4",
+      "effect": "read",
+      "idempotency": "no_side_effects",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "loopId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loopId"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi_chat--status",
+      "name": "openagents.rsi_chat.status",
+      "namespace": "openagents.rsi_chat",
       "publisher": "openagents",
       "version": 1
     },

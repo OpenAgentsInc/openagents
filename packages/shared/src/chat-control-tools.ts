@@ -17,6 +17,17 @@ import { ActivityLogDisplayMode } from "./thread-hygiene.ts"
  * - OpenAgents v1.0 UI is USD-credits-only (never Bitcoin, Lightning, or sats).
  */
 
+export const RSI_CHAT_CONTROL_TOOL_NAMES = [
+  "openagents.rsi_chat.onboard",
+  "openagents.rsi_chat.start",
+  "openagents.rsi_chat.pause",
+  "openagents.rsi_chat.resume",
+  "openagents.rsi_chat.set_cap",
+  "openagents.rsi_chat.status"
+] as const
+
+export type RsiChatControlToolName = (typeof RSI_CHAT_CONTROL_TOOL_NAMES)[number]
+
 export const CHAT_CONTROL_TOOL_NAMES = [
   "openagents.settings.get",
   "openagents.settings.set",
@@ -35,7 +46,8 @@ export const CHAT_CONTROL_TOOL_NAMES = [
   "openagents.local_model.status",
   "openagents.local_model.download",
   "openagents.local_model.select",
-  "openagents.local_model.sharing"
+  "openagents.local_model.sharing",
+  ...RSI_CHAT_CONTROL_TOOL_NAMES
 ] as const
 
 export const ChatControlToolName = Schema.Literals(CHAT_CONTROL_TOOL_NAMES)
@@ -292,6 +304,74 @@ export const LocalModelSharingInputSchema = Schema.Struct({
 export type LocalModelSharingInput = typeof LocalModelSharingInputSchema.Type
 
 // ---------------------------------------------------------------------------
+// Conversational RSI Chat Control Tool Schemas (#14595)
+// ---------------------------------------------------------------------------
+
+export const RSI_CHAT_BUDGET_PRESETS_USD_MICROS = [
+  10_000_000,
+  25_000_000,
+  50_000_000,
+  200_000_000
+] as const
+
+export const RsiChatOnboardInputSchema = Schema.Struct({
+  slug: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  targetTitle: Schema.optional(Schema.String),
+  goalStatement: Schema.optional(Schema.String),
+  template: Schema.optional(Schema.String),
+  benchmarkId: Schema.optional(Schema.String),
+  repoSlug: Schema.optional(Schema.String),
+  goldenTestCmd: Schema.optional(Schema.String),
+  benchCmd: Schema.optional(Schema.String),
+  scorerCmd: Schema.optional(Schema.String),
+  direction: Schema.optional(Schema.Literals(["maximize", "minimize", "higher_is_better", "lower_is_better"])),
+  unitLabel: Schema.optional(Schema.String),
+  workloadCount: Schema.optional(Schema.Number),
+  baselineScoreBps: Schema.optional(Schema.Number),
+  calibrationUsdMicros: Schema.optional(Schema.Number),
+  targetKind: Schema.optional(Schema.String),
+  confidentialityTier: Schema.optional(Schema.String),
+  monthlyCapUsdMicros: Schema.optional(Schema.Number),
+  reserveFloorUsdMicros: Schema.optional(Schema.Number),
+  conversationId: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String)
+})
+export type RsiChatOnboardInput = typeof RsiChatOnboardInputSchema.Type
+
+export const RsiChatStartInputSchema = Schema.Struct({
+  loopId: Schema.String,
+  monthlyCapUsdMicros: Schema.optional(Schema.Number),
+  rrule: Schema.optional(Schema.String),
+  conversationId: Schema.optional(Schema.String)
+})
+export type RsiChatStartInput = typeof RsiChatStartInputSchema.Type
+
+export const RsiChatPauseInputSchema = Schema.Struct({
+  loopId: Schema.String
+})
+export type RsiChatPauseInput = typeof RsiChatPauseInputSchema.Type
+
+export const RsiChatResumeInputSchema = Schema.Struct({
+  loopId: Schema.String,
+  conversationId: Schema.optional(Schema.String)
+})
+export type RsiChatResumeInput = typeof RsiChatResumeInputSchema.Type
+
+export const RsiChatSetCapInputSchema = Schema.Struct({
+  loopId: Schema.String,
+  monthlyCapUsdMicros: Schema.Number,
+  reserveFloorUsdMicros: Schema.optional(Schema.Number),
+  autoResume: Schema.optional(Schema.Boolean)
+})
+export type RsiChatSetCapInput = typeof RsiChatSetCapInputSchema.Type
+
+export const RsiChatStatusInputSchema = Schema.Struct({
+  loopId: Schema.String
+})
+export type RsiChatStatusInput = typeof RsiChatStatusInputSchema.Type
+
+// ---------------------------------------------------------------------------
 // Secret Redaction & Safe URL Validation
 // ---------------------------------------------------------------------------
 
@@ -415,6 +495,16 @@ export const formatActionCardBlock = (card: ChatActionCardPayload): string => {
     ...(safeHref !== undefined ? { href: safeHref } : { href: undefined })
   })
   return `\`\`\`oa-action-card\n${JSON.stringify(safe)}\n\`\`\``
+}
+
+export const formatRsiCalibrationBlock = (payload: Readonly<Record<string, unknown>>): string => {
+  const safe = redactChatControlSecrets({ _card: "rsi_calibration", ...payload })
+  return `\`\`\`oa-rsi-calibration\n${JSON.stringify(safe)}\n\`\`\``
+}
+
+export const formatRsiPromotionBlock = (payload: Readonly<Record<string, unknown>>): string => {
+  const safe = redactChatControlSecrets({ _card: "rsi_promotion", ...payload })
+  return `\`\`\`oa-rsi-promotion\n${JSON.stringify(safe)}\n\`\`\``
 }
 
 const decodeSettingConfirm = Schema.decodeUnknownOption(ChatSettingChange)

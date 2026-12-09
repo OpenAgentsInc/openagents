@@ -54,6 +54,8 @@ import {
 import { ScopedConnectorService, type ScopedConnectorServiceApi } from "./connectors/ScopedConnectorService.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
 import { EnvironmentStore, type EnvironmentStoreApi } from "./EnvironmentStore.ts"
+import { RsiLoopService, type RsiLoopServiceApi } from "./RsiLoopService.ts"
+import { buildRsiChatControlToolSpecs } from "./rsiChatControlTools.ts"
 import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStore.ts"
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
 import { PersistedMap } from "./substrateSqliteStore.ts"
@@ -99,6 +101,7 @@ export interface ChatControlToolServiceDeps {
   readonly environmentStore?: EnvironmentStoreApi | undefined
   readonly scopedConnectorService?: ScopedConnectorServiceApi | undefined
   readonly desktopHostHub?: DesktopHostHubApi | undefined
+  readonly rsiLoopService?: RsiLoopServiceApi | undefined
   readonly sessionEventStore?: SessionEventStoreApi | undefined
   readonly sessionHub?: Context.Service.Shape<typeof SessionHub> | undefined
   readonly nowMs?: (() => number) | undefined
@@ -1181,7 +1184,11 @@ export const makeChatControlToolServiceImpl = (
             markdownBlock: formatSettingConfirmBlock(settingChange)
           })
         })
-    }
+    },
+    ...buildRsiChatControlToolSpecs({
+      actionInvoke: deps.actionInvoke,
+      rsiLoopService: deps.rsiLoopService
+    })
   ]
 
   deps.actionInvoke.registerActions(specs)
@@ -1304,6 +1311,7 @@ export class ChatControlToolService extends Context.Service<
       const environmentOpt = yield* Effect.serviceOption(EnvironmentStore)
       const scopedConnectorOpt = yield* Effect.serviceOption(ScopedConnectorService)
       const desktopHostOpt = yield* Effect.serviceOption(DesktopHostHub)
+      const rsiLoopOpt = yield* Effect.serviceOption(RsiLoopService)
       const sessionEventOpt = yield* Effect.serviceOption(SessionEventStore)
       const sessionHubOpt = yield* Effect.serviceOption(SessionHub)
       return makeChatControlToolServiceImpl({
@@ -1313,6 +1321,7 @@ export class ChatControlToolService extends Context.Service<
         scopedConnectorService:
           scopedConnectorOpt._tag === "Some" ? scopedConnectorOpt.value : undefined,
         desktopHostHub: desktopHostOpt._tag === "Some" ? desktopHostOpt.value : undefined,
+        rsiLoopService: rsiLoopOpt._tag === "Some" ? rsiLoopOpt.value : undefined,
         sessionEventStore: sessionEventOpt._tag === "Some" ? sessionEventOpt.value : undefined,
         sessionHub: sessionHubOpt._tag === "Some" ? sessionHubOpt.value : undefined
       })

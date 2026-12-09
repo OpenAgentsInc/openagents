@@ -13,7 +13,8 @@ import {
   type McpAppMessagePayload,
   type McpAppOpenLinkPayload,
   type McpAppToolCallPayload,
-  type McpElicitationDecisionPayload
+  type McpElicitationDecisionPayload,
+  type MessageRowOptions
 } from "./MessageRow.ts"
 
 const shortModelLabel = (raw: string | undefined): string | undefined => {
@@ -76,6 +77,16 @@ export const renderTranscript = <Msg>(
     readonly onMcpAppOpenLink?: ((payload: McpAppOpenLinkPayload) => Msg) | undefined
     readonly onSelectSubagent?: ((id: string) => Msg) | undefined
     readonly onStopSubagent?: ((id: string) => Msg) | undefined
+    readonly selectedRsiCapMicrosByLoopId?: MessageRowOptions<Msg>["selectedRsiCapMicrosByLoopId"]
+    readonly selectingRsiCapMicrosByLoopId?: MessageRowOptions<Msg>["selectingRsiCapMicrosByLoopId"]
+    readonly startingRsiLoopIds?: MessageRowOptions<Msg>["startingRsiLoopIds"]
+    readonly busyRsiLoopIds?: MessageRowOptions<Msg>["busyRsiLoopIds"]
+    readonly onSelectRsiCapMicros?: MessageRowOptions<Msg>["onSelectRsiCapMicros"]
+    readonly onStartRsiLoop?: MessageRowOptions<Msg>["onStartRsiLoop"]
+    readonly onAdjustRsiInChat?: MessageRowOptions<Msg>["onAdjustRsiInChat"]
+    readonly onOpenRsiArtifact?: MessageRowOptions<Msg>["onOpenRsiArtifact"]
+    readonly onRaiseRsiCap?: MessageRowOptions<Msg>["onRaiseRsiCap"]
+    readonly onResumeRsiLoop?: MessageRowOptions<Msg>["onResumeRsiLoop"]
   }
 ) => {
   const keys = messages.map((m) => m.id)
@@ -198,7 +209,17 @@ export const renderTranscript = <Msg>(
                     onMcpAppMessage: options?.onMcpAppMessage,
                     onMcpAppOpenLink: options?.onMcpAppOpenLink,
                     onSelectSubagent: options?.onSelectSubagent,
-                    onStopSubagent: options?.onStopSubagent
+                    onStopSubagent: options?.onStopSubagent,
+                    selectedRsiCapMicrosByLoopId: options?.selectedRsiCapMicrosByLoopId,
+                    selectingRsiCapMicrosByLoopId: options?.selectingRsiCapMicrosByLoopId,
+                    startingRsiLoopIds: options?.startingRsiLoopIds,
+                    busyRsiLoopIds: options?.busyRsiLoopIds,
+                    onSelectRsiCapMicros: options?.onSelectRsiCapMicros,
+                    onStartRsiLoop: options?.onStartRsiLoop,
+                    onAdjustRsiInChat: options?.onAdjustRsiInChat,
+                    onOpenRsiArtifact: options?.onOpenRsiArtifact,
+                    onRaiseRsiCap: options?.onRaiseRsiCap,
+                    onResumeRsiLoop: options?.onResumeRsiLoop
                   })
                 )
               })
