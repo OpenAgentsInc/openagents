@@ -6,11 +6,16 @@ import type {
 } from "@openagentsinc/shared/teams-projects.ts"
 import { normalizeRepoSlug } from "../teamsProjectsState.ts"
 import {
+  DEFAULT_CLOUD_MODEL_ID,
+  isAgentQModel,
+  isLocalAgentQReady,
   isPsionicQwen4Model,
   syncAvailableModelsWithLocalSnapshot,
 } from "../helpers.ts"
 import {
   clampRightPaneWidthPx,
+  postNativeMessage,
+  syncDesktopIdePreferences,
 } from "../bridge.ts"
 import { isAppQwen4InferenceVizEligible } from "../qwen4VizHelpers.ts"
 import {
@@ -21,6 +26,7 @@ import {
   LoadAppConversation,
   runAppProjectMutationCmd,
   runLocalModelActionCmd,
+  scheduleAppToastDismissCmd,
   sendAppCoordinatorMessageCmd,
   sendAppSubagentMessageCmd,
   SetAppConversation,
@@ -632,8 +638,28 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
       const clearHighlight = isPsionicQwen4Model($.model.selectedModel)
         ? q4Installed
         : Boolean(activeVar?.installed)
-      return $.evolve({
+      const fallbackToCloud =
+        $.model.authState !== "local_only" &&
+        isAgentQModel($.model.selectedModel) &&
+        !isLocalAgentQReady(snapshot)
+      if (fallbackToCloud) {
+        syncDesktopIdePreferences({ selectedModel: DEFAULT_CLOUD_MODEL_ID })
+        postNativeMessage({
+          method: "setModel",
+          model: DEFAULT_CLOUD_MODEL_ID,
+          id: `model_cloud_${Date.now()}`
+        })
+      }
+      const nextToastGen = fallbackToCloud ? $.model.toastGen + 1 : $.model.toastGen
+      const tr = $.evolve({
         localModel: snapshot,
+        ...(fallbackToCloud
+          ? {
+              selectedModel: DEFAULT_CLOUD_MODEL_ID,
+              toastNotice: "Switching to cloud",
+              toastGen: nextToastGen
+            }
+          : {}),
         availableModels: syncAvailableModelsWithLocalSnapshot(
           $.model.availableModels,
           snapshot,
@@ -643,6 +669,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
         ),
         ...(clearHighlight ? { localModelHighlight: false } : {})
       })
+      return fallbackToCloud ? tr.run(scheduleAppToastDismissCmd.make({ gen: nextToastGen })) : tr
     },
 
     LocalModelActionSettled: ($, { clearHfDraft, error, snapshot }) => {
@@ -654,7 +681,21 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
       const clearHighlight = isPsionicQwen4Model($.model.selectedModel)
         ? q4Installed
         : Boolean(activeVar?.installed)
-      return $.evolve({
+      const fallbackToCloud =
+        snapshot !== null &&
+        $.model.authState !== "local_only" &&
+        isAgentQModel($.model.selectedModel) &&
+        !isLocalAgentQReady(snapshot)
+      if (fallbackToCloud) {
+        syncDesktopIdePreferences({ selectedModel: DEFAULT_CLOUD_MODEL_ID })
+        postNativeMessage({
+          method: "setModel",
+          model: DEFAULT_CLOUD_MODEL_ID,
+          id: `model_cloud_${Date.now()}`
+        })
+      }
+      const nextToastGen = fallbackToCloud ? $.model.toastGen + 1 : $.model.toastGen
+      const tr = $.evolve({
         localModelActionBusy: false,
         ...(snapshot !== null
           ? {
@@ -668,10 +709,18 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
               )
             }
           : {}),
+        ...(fallbackToCloud
+          ? {
+              selectedModel: DEFAULT_CLOUD_MODEL_ID,
+              toastNotice: "Switching to cloud",
+              toastGen: nextToastGen
+            }
+          : {}),
         localModelError: error,
         ...(clearHighlight ? { localModelHighlight: false } : {}),
         ...(clearHfDraft ? { localModelHfTokenDraft: "" } : {})
       })
+      return fallbackToCloud ? tr.run(scheduleAppToastDismissCmd.make({ gen: nextToastGen })) : tr
     },
 
     LocalModelSelectedVariant: ($, { variantId }) =>

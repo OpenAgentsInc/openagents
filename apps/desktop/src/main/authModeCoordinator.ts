@@ -156,12 +156,18 @@ export function createAuthModeCoordinator(
     lastVerifyAtMs = nowMs()
     rt.authVerified = true
     rt.localOnlyMode = false
-    if (rt.prefs.localOnlyMode || rt.prefs.runtimeTrack !== "pro") {
+    const qwen4Ready = rt.qwen4Local?.getServerSnapshot().state === "ready"
+    const switchAgentQToCloud = isAgentQModelSelection(rt.prefs.selectedModel) && !qwen4Ready
+    if (rt.prefs.localOnlyMode || rt.prefs.runtimeTrack !== "pro" || switchAgentQToCloud) {
       rt.prefs = rt.store.savePrefs({
         localOnlyMode: false,
         runtimeTrack: "pro",
-        egressPolicy: "pro_cloud"
+        egressPolicy: "pro_cloud",
+        ...(switchAgentQToCloud ? { selectedModel: "google/gemini-4-neon" } : {})
       })
+      if (switchAgentQToCloud) {
+        rt.engine.setModel(rt.prefs.selectedModel)
+      }
       windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
     }
     rt.engine.setAccessToken(session.accessToken)
@@ -183,8 +189,7 @@ export function createAuthModeCoordinator(
     }
     if (
       !isSmokeExitEnabled() &&
-      (isAgentQModelSelection(rt.prefs.selectedModel) ||
-        isLocalModelSelection(rt.prefs.selectedModel) ||
+      (isLocalModelSelection(rt.prefs.selectedModel) ||
         rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
     ) {
       void rt.localModels?.probeAndPrewarmIfConfigured?.().catch((err) => {

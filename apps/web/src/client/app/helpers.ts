@@ -106,6 +106,21 @@ export const isPsionicQwen4Model = (modelId: string): boolean => {
 }
 
 export const AGENT_Q_MODEL_ID = "agent-q/agent-q"
+export const DEFAULT_CLOUD_MODEL_ID = "google/gemini-4-neon"
+
+export const isLocalAgentQReady = (localModel: AppLocalModelSnapshot | null): boolean => {
+  if (localModel === null) return false
+  const q4 = localModel.qwen4
+  if (!q4 || !q4.installed || !q4.supported) return false
+  if (q4.server.state !== "ready") return false
+  if (
+    localModel.hardware.temporarilyBlocked === true ||
+    localModel.hardware.verdict === "LM_HW_VRAM_CONTENTION"
+  ) {
+    return false
+  }
+  return true
+}
 
 export const isAgentQModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
@@ -503,13 +518,18 @@ export const syncAvailableModelsWithLocalSnapshot = (
 }
 
 export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOption> => {
-  const source = syncAvailableModelsWithLocalSnapshot(
+  const rawSource = syncAvailableModelsWithLocalSnapshot(
     model.availableModels.length > 0 ? model.availableModels : DEFAULT_APP_MODELS,
     model.localModel,
     model.ergoStatus,
     model.subqStatus,
     model.fireworksStatus
   )
+  const hideUnavailableAgentQ =
+    model.authState !== "local_only" && !isLocalAgentQReady(model.localModel)
+  const source = hideUnavailableAgentQ
+    ? rawSource.filter((m) => !isAgentQModel(m.id))
+    : rawSource
   const lm = model.localModel
   const ergo = model.ergoStatus
   const subq = model.subqStatus

@@ -986,6 +986,39 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
         signedIn: model.authState === "signed_in",
         isDesktop: isElectronLocalModelHost(),
         onClose: AppMsg.ClosedRecoveryModal()
-      }
+      },
+      overlays:
+        model.toastNotice !== null
+          ? [
+              h.div
+                .key(`app-toast-${model.toastGen}`)
+                .class("oa-toast-viewport")
+                .attrs({ "data-testid": "app-toast-viewport" })
+                .children(
+                  h.div
+                    .class("oa-toast-root")
+                    .attrs({ role: "status", "aria-live": "polite", "data-testid": "app-toast" })
+                    .children(
+                      h.div.class("oa-toast-content").children(
+                        h.div.class("flex min-w-0 items-center gap-2.5").children(
+                          RingGlyph(h, { decorative: true }),
+                          h.div.class("oa-toast-copy").children(
+                            h.div.class("oa-toast-title truncate").children(model.toastNotice)
+                          )
+                        ),
+                        h.button
+                          .class("oa-toast-close")
+                          .attrs({
+                            type: "button",
+                            "aria-label": "Dismiss notification",
+                            "data-testid": "app-toast-close"
+                          })
+                          .on("click", () => AppMsg.DismissedToast({}))
+                          .children(Icon(h, { name: "x", size: 14 }))
+                      )
+                    )
+                )
+            ]
+          : []
     })
 }

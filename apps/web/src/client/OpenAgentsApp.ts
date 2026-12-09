@@ -273,7 +273,7 @@ export const OpenAgentsApp = Html.component({
       voice: makeInitialAppVoiceState(),
       dictation: INITIAL_LOCAL_DICTATION_STATE,
       colorTheme: initialColorTheme,
-      selectedModel: "agent-q/agent-q",
+      selectedModel: "google/gemini-4-neon",
       sessionModelExplicitlyChanged: false,
       interactiveApprovals: false,
       settingsAdvancedOpen: [],
@@ -359,7 +359,9 @@ export const OpenAgentsApp = Html.component({
       pendingWakeups: null,
       pendingQuestions: [],
       questionSubmittingId: null,
-      questionErrors: {}
+      questionErrors: {},
+      toastNotice: null,
+      toastGen: 0
     }
   },
   subscriptions: ({ model }) => {

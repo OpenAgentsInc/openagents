@@ -19,9 +19,11 @@ import {
 } from "../schemas.ts"
 import {
   AGENT_Q_MODEL_ID,
+  DEFAULT_CLOUD_MODEL_ID,
   DEFAULT_ERGO_URL_PLACEHOLDER,
   isAgentQModel,
   isAppModelTextOnly,
+  isLocalAgentQReady,
   isNarrowViewport,
   isPsionicQwen4Model,
   syncAvailableModelsWithLocalSnapshot
@@ -43,6 +45,7 @@ import {
   replyQuestionCmd,
   fetchLocalModelStateCmd,
   persistAppTeamId,
+  scheduleAppToastDismissCmd,
   readStoredAppTeamId,
   saveClaudeDelegateApiKeyCmd,
   saveClaudeDelegateConfigCmd,
@@ -502,8 +505,9 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     },
 
     ToggledFavoriteModel: ($, { modelId }) => {
-      if (!isAgentQModel(modelId)) return $.model
-      const next = toggleFavoriteModelId($.model.favoriteModels, AGENT_Q_MODEL_ID)
+      const cleanId = modelId.trim()
+      if (cleanId.length === 0) return $.model
+      const next = toggleFavoriteModelId($.model.favoriteModels, cleanId)
       writeStoredModelIds(MODEL_PICKER_FAVORITES_STORAGE_KEY, next)
       return $.evolve({ favoriteModels: [...next] })
     },
@@ -584,9 +588,30 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }),
 
     IdePreferencesSynced: ($, msg) => {
-      return $.evolve({
-        selectedModel: AGENT_Q_MODEL_ID,
+      const incoming = msg.selectedModel.trim() || $.model.selectedModel || DEFAULT_CLOUD_MODEL_ID
+      const fallbackToCloud =
+        $.model.authState !== "local_only" &&
+        isAgentQModel(incoming) &&
+        !isLocalAgentQReady($.model.localModel)
+      const nextSelected = fallbackToCloud ? DEFAULT_CLOUD_MODEL_ID : incoming
+      if (fallbackToCloud) {
+        syncDesktopIdePreferences({ selectedModel: DEFAULT_CLOUD_MODEL_ID })
+        postNativeMessage({
+          method: "setModel",
+          model: DEFAULT_CLOUD_MODEL_ID,
+          id: `model_cloud_${Date.now()}`
+        })
+      }
+      const nextToastGen = fallbackToCloud ? $.model.toastGen + 1 : $.model.toastGen
+      const tr = $.evolve({
+        selectedModel: nextSelected,
         interactiveApprovals: msg.interactiveApprovals,
+        ...(fallbackToCloud
+          ? {
+              toastNotice: "Switching to cloud",
+              toastGen: nextToastGen
+            }
+          : {}),
         ...(msg.models.length > 0
           ? {
               availableModels: syncAvailableModelsWithLocalSnapshot(
@@ -599,6 +624,12 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
             }
           : {})
       })
+      return fallbackToCloud ? tr.run(scheduleAppToastDismissCmd.make({ gen: nextToastGen })) : tr
+    },
+
+    DismissedToast: ($, { gen }) => {
+      if (gen !== undefined && gen !== $.model.toastGen) return $.model
+      return $.model.toastNotice === null ? $.model : $.evolve({ toastNotice: null })
     },
 
     ErgoStatusReceived: ($, { status, models }) =>

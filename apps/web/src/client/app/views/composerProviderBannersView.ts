@@ -191,6 +191,11 @@ export const renderLocalAgentQReadinessBanner = (
   ) {
     return null
   }
+  // When Cloud is available, unavailable Agent Q switches directly to Cloud with a toast
+  // instead of sticking a "Local Agent Q unavailable · using Cloud" banner next to the input.
+  if (opts.activeModelIsAgentQ && !opts.isLocalOnly) {
+    return null
+  }
   const lm = model.localModel
   const isQwen4Track = opts.activeModelIsQwen4 || opts.activeModelIsAgentQ
   const cloudFallbackAvailable = opts.activeModelIsAgentQ && !opts.isLocalOnly

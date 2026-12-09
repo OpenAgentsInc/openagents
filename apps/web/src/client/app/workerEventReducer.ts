@@ -17,7 +17,10 @@ import {
   isAppInteractiveAuth
 } from "./schemas.ts"
 import {
+  DEFAULT_CLOUD_MODEL_ID,
+  isAgentQModel,
   isCloudAuthBypassModel,
+  isLocalAgentQReady,
   isLocalPsionicModel,
   upsertConversationChronological,
   writeCachedAppMsgStats
@@ -28,9 +31,11 @@ import {
   focusAppInput,
   focusLoginField,
   isElectronLocalModelHost,
+  postNativeMessage,
   queueAppStreamDelta,
   scanByMessageId,
-  scrollThreadToBottom
+  scrollThreadToBottom,
+  syncDesktopIdePreferences
 } from "./bridge.ts"
 import {
   fetchAppJobDetailCmd,
@@ -39,6 +44,7 @@ import {
   SaveAppUserMessage,
   ScheduleAppFadeSettle,
   ScheduleAppStreamFlush,
+  scheduleAppToastDismissCmd,
   SubmitAppPrompt
 } from "./commands.ts"
 import { notifyVoiceDispatchedOutcome } from "./subscriptions.ts"
@@ -361,12 +367,30 @@ export const applyWorkerEvent = (
         event.accountId.length > 0 && event.accountId !== model.hydratedAccountId
       const shouldHydrate =
         changedAccount && model.messages.length === 0 && !model.streaming && !model.submitting
+      const fallbackToCloud =
+        isAgentQModel(model.selectedModel) && !isLocalAgentQReady(model.localModel)
+      if (fallbackToCloud) {
+        syncDesktopIdePreferences({ selectedModel: DEFAULT_CLOUD_MODEL_ID })
+        postNativeMessage({
+          method: "setModel",
+          model: DEFAULT_CLOUD_MODEL_ID,
+          id: `model_cloud_${Date.now()}`
+        })
+      }
+      const nextToastGen = fallbackToCloud ? model.toastGen + 1 : model.toastGen
       const nextModel: AppModel = {
         ...model,
         authState: "signed_in",
         authAccountId: event.accountId,
         authEmail: event.email,
         authLabel: event.label,
+        ...(fallbackToCloud
+          ? {
+              selectedModel: DEFAULT_CLOUD_MODEL_ID,
+              toastNotice: "Switching to cloud",
+              toastGen: nextToastGen
+            }
+          : {}),
         loginPendingAction: "none" as const,
         loginError: null,
         loginInfo: null,
@@ -381,7 +405,10 @@ export const applyWorkerEvent = (
       queueMicrotask(() => focusAppInput(true))
       return {
         model: nextModel,
-        commands: shouldHydrate ? [HydrateAppConvex.make({ accountId: event.accountId })] : []
+        commands: [
+          ...(shouldHydrate ? [HydrateAppConvex.make({ accountId: event.accountId })] : []),
+          ...(fallbackToCloud ? [scheduleAppToastDismissCmd.make({ gen: nextToastGen })] : [])
+        ]
       }
     }
 

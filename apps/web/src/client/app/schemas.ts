@@ -1472,7 +1472,9 @@ export const AppModel = Schema.Struct({
   ),
   pendingQuestions: Schema.Array(AppPendingQuestion),
   questionSubmittingId: Schema.NullOr(Schema.String),
-  questionErrors: Schema.Record(Schema.String, Schema.String)
+  questionErrors: Schema.Record(Schema.String, Schema.String),
+  toastNotice: Schema.NullOr(Schema.String),
+  toastGen: Schema.Number
 })
 export type AppModel = typeof AppModel.Type
 

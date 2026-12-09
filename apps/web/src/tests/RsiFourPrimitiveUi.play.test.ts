@@ -197,7 +197,9 @@ const makeTestDesktopAppModel = (messages: ReadonlyArray<AppMessage>): AppModel 
   pendingWakeups: null,
   pendingQuestions: [],
   questionSubmittingId: null,
-  questionErrors: {}
+  questionErrors: {},
+  toastNotice: null,
+  toastGen: 0
 })
 
 let appSidebarHarnessId = 0

@@ -2,7 +2,7 @@
 // Firm reason: 6 (HtmlPlay component tests for Qwen4-35B-A3B ModelPicker row, honest MTP/Vision badges, PLE memory split, companion controls, and multimodal gating #14339).
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import type { AppLocalModelQwen4, AppLocalModelSnapshot } from "../client/app/schemas.ts"
@@ -423,6 +423,12 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
                     outputLimit: 16_384,
                     local: true,
                     ready: true
+                  },
+                  {
+                    id: "google/gemini-4-neon",
+                    name: "Gemini 4 Neon",
+                    contextLimit: 1_000_000,
+                    outputLimit: 65_536
                   }
                 ],
                 localModel: currentSnap
@@ -491,29 +497,24 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* TestClock.adjust("20 millis")
             yield* TestHost.settle
 
-            // 1. Before sending any message, failed Agent Q startup renders exact VRAM diagnosis + Cloud fallback notice
-            yield* play.expect(Locator.testId("app-local-model-error-banner")).toExist()
-            yield* play
-              .expect(Locator.testId("app-local-model-error-banner"))
-              .toHaveText(/Local GPU busy · using Cloud/)
-            yield* play
-              .expect(Locator.testId("app-local-model-error-banner"))
-              .toHaveText(/1,992 MB free/)
-
-            // 2. Click Retry local -> clears server error, proactive VRAM contention banner still shows while GPU is busy
-            yield* play.click(Locator.testId("app-local-error-retry-btn"))
-            yield* TestHost.settle
-            assert.ok(ideCalls.some((c) => c.method === "localModelServerStart"))
-            yield* play.expect(Locator.testId("app-local-vram-contention-banner")).toExist()
-            yield* play
-              .expect(Locator.testId("app-local-vram-contention-banner"))
-              .toHaveText(/NVIDIA GeForce RTX 4080 has 1\.9 GB free/)
-
-            // 3. Click Re-check GPU once VRAM is freed -> contention banner disappears
-            yield* play.click(Locator.testId("app-local-vram-reprobe-btn"))
-            yield* TestHost.settle
-            assert.ok(ideCalls.some((c) => c.method === "localModelReprobeHardware"))
+            // 1. When signed in and local Agent Q is unavailable/failed, OpenAgents switches directly to Cloud
+            //    with a toast instead of sticking a "Local GPU busy · using Cloud" banner next to the input.
+            yield* play.expect(Locator.testId("app-local-model-error-banner")).toBeAbsent()
             yield* play.expect(Locator.testId("app-local-vram-contention-banner")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-toast")).toExist()
+            yield* play.expect(Locator.testId("app-toast")).toHaveText(/Switching to cloud/)
+            yield* play.expect(Locator.testId("app-model-trigger")).toHaveText(/Gemini 4 Neon/)
+
+            // 2. Unavailable Agent Q is hidden from the model picker while Cloud is active
+            yield* play.click(Locator.testId("app-model-trigger"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("model-picker-row-agent-q/agent-q")).toBeAbsent()
+            yield* play.expect(Locator.testId("model-picker-row-google/gemini-4-neon")).toExist()
+
+            // 3. Dismissing the toast hides it cleanly
+            yield* play.click(Locator.testId("app-toast-close"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-toast")).toBeAbsent()
           }).pipe(Effect.provide(makeQwen4AppTestLayer(submitted)))
         } finally {
           if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]

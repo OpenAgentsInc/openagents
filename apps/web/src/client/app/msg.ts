@@ -766,7 +766,8 @@ export const AppMsg = UiSchema.TaggedEnum({
     result: Schema.NullOr(AppSwarmSubmitResult),
     snapshot: Schema.NullOr(AppLocalModelSnapshot),
     error: Schema.NullOr(Schema.String)
-  }
+  },
+  DismissedToast: { gen: Schema.optional(Schema.Number) }
 })
 export type AppMsg = typeof AppMsg.Type
 

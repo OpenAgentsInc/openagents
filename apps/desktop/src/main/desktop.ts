@@ -890,8 +890,8 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
 
   if (!isSmokeExitEnabled()) {
     setTimeout(() => {
-      void rt.localModels.probeAndPrewarmIfConfigured().catch((err) => {
-        recordNonFatalError("desktop/main", err, "startup-local-model-prewarm")
+      void rt.localModels.ensureProbed().catch((err) => {
+        recordNonFatalError("desktop/main", err, "startup-local-model-probe")
       })
       void rt.detachedRunner.ensureConnected().catch((err) => {
         recordNonFatalError("desktop/main", err, "startup-detached-runner-connect")

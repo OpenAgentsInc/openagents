@@ -1438,3 +1438,12 @@ export const updateAppConversationMetaCmd = Command.make(
       }
     })
 )
+
+export const scheduleAppToastDismissCmd = Command.make(
+  "openagents/ScheduleAppToastDismiss",
+  { args: { gen: Schema.Number }, mode: "switch" },
+  ({ gen }) =>
+    Effect.sleep("4500 millis").pipe(
+      Effect.as(AppMsg.DismissedToast({ gen }))
+    )
+)

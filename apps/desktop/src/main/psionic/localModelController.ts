@@ -302,11 +302,10 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
 
   const prewarmIfConfigured = (): void => {
     const current = deps.getPrefs()
-    if (
-      qwen4Local &&
-      (isPsionicQwen4ModelId(current.selectedModel) || isCanonicalAgentQModelId(current.selectedModel)) &&
-      current.localModelPrewarm !== false
-    ) {
+    const shouldPrewarmQwen4 =
+      isPsionicQwen4ModelId(current.selectedModel) ||
+      (current.localOnlyMode === true && isCanonicalAgentQModelId(current.selectedModel))
+    if (qwen4Local && shouldPrewarmQwen4 && current.localModelPrewarm !== false) {
       if (qwen4Local.resolvePaths().installed) {
         const srv = qwen4Local.getServerSnapshot()
         if (srv.state !== "ready" && srv.state !== "starting") {
