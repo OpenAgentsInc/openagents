@@ -49,9 +49,11 @@ export default defineConfig(({ command }) => {
           exclude: [
             "@openagentsinc/agent",
             "@openagentsinc/effect-3d",
+            "@openagentsinc/effect-acp",
             "@openagentsinc/shared",
             "@openagentsinc/ui",
             "@openagentsinc/voice",
+            "@openagentsinc/wallet",
             "@openagentsinc/worlds"
           ]
         }

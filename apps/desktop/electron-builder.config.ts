@@ -280,6 +280,9 @@ function getBase(appId: string, channel: DesktopChannel): Configuration {
     // Unpack target-scoped Psionic native inference sidecar & kernels outside app.asar
     // so the OS can exec() psionic-inkling-serve and read kernel files directly.
     extraResources: resolvePsionicExtraResources(target),
+    // Prebuilt native addons (node-pty, parcel/watcher, photon-node, opencode/pty) ship platform binaries;
+    // disabling npmRebuild avoids better-sqlite3 failing to compile against Electron 45 V8 headers.
+    npmRebuild: false,
     asarUnpack: [
       "**/node_modules/@lydell/node-pty*/**/*",
       "**/node_modules/@parcel/watcher*/**/*",
