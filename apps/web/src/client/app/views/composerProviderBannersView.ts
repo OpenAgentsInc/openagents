@@ -1,6 +1,6 @@
 // Firm reason: 6 (Extracted composer provider setup banners from mainShellView.ts to keep every module safely below 1,500 lines #14371).
 import { Html } from "effect/ui/html"
-import { plainStatusLine, statusLineDetail } from "@openagentsinc/ui/ai"
+import { cleanStatusText } from "@openagentsinc/ui/ai"
 import { Button, MoreMenu } from "@openagentsinc/ui/primitives"
 import { ComposerStatusBanner } from "@openagentsinc/ui/workbench"
 import { isElectronLocalModelHost } from "../bridge.ts"
@@ -208,14 +208,21 @@ export const renderLocalAgentQReadinessBanner = (
     const startupPhase = isQwen4Track ? (lm.qwen4?.server.startupPhase ?? null) : null
     const startupDetail = isQwen4Track ? (lm.qwen4?.server.startupDetail ?? null) : null
     const engineLabel = formatServerEngineLabel(srvEngine, lm.hardware.backend)
+    const rawPhase = startupPhase ? cleanStatusText(startupPhase) : ""
+    const rawDetail = startupDetail ? cleanStatusText(startupDetail) : ""
+    const title = rawPhase.length > 0 ? rawPhase : `Starting ${loadingModelName}`
+    const detail =
+      rawDetail.length > 0
+        ? rawDetail
+        : rawPhase.length > 0
+          ? `${loadingModelName} · ${engineLabel}`
+          : `Loading local weights on ${engineLabel}`
     return ComposerStatusBanner(h, {
       key: "app-local-warmup",
       testId: "app-local-warmup-banner",
       ring: { state: "working" },
-      title: plainStatusLine(startupPhase ?? "Loading model"),
-      detail:
-        statusLineDetail(startupPhase, startupDetail) ??
-        `${loadingModelName} on ${engineLabel}`
+      title,
+      detail
     })
   }
 

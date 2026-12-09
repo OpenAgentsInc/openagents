@@ -244,22 +244,26 @@
     box-sizing: border-box;
     width: 100%;
     max-width: 720px;
-    min-height: 32px;
+    min-height: 24px;
     margin: 0 auto;
-    padding: 0 4px;
+    padding: 2px 4px 0;
     color: var(--oa-ink-body);
     font-family: var(--font-sans);
-    font-size: var(--text-ui);
+    font-size: var(--text-micro);
     line-height: 18px;
   }
   .oa-composer-banner-title {
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
-    color: var(--oa-ink-primary);
+    color: var(--oa-ink-body);
     font-variant-numeric: tabular-nums;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .oa-composer-banner-detail {
+    color: var(--oa-ink-muted);
+    font-weight: 400;
   }
   .oa-composer-banner-action,
   .oa-composer-banner-more {

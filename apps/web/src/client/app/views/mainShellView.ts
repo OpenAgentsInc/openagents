@@ -494,7 +494,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                     : msg.streaming
                                     ? WorkingRow(h, {
                                         label: workingLabel,
-                                        ...(workingDetail ? { detail: workingDetail } : {})
+                                        ...(workingDetail ? { detail: workingDetail } : {}),
+                                        ...(q4LiveStarting ? { rawLabel: true, showDetail: true } : {})
                                       })
                                     : (() => {
                                         const metricsText = formatAppMessageMetricsText(msg)
@@ -591,24 +592,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
               h.div.key("app-composer").class("oa-app-composer-wrap").children(
                 h.div.class("oa-app-composer-col").children(
                   renderPendingQuestionsStrip(h, model, activePendingQuestions),
-                  (() => {
-                    const providerBanner = renderComposerProviderSetupBanner(h, model, {
-                      localCloudBlocked,
-                      activeModelIsFireworks,
-                      activeModelIsErgo,
-                      activeModelIsSubq
-                    })
-                    if (providerBanner !== undefined) {
-                      return providerBanner
-                    }
-                    return renderLocalAgentQReadinessBanner(h, model, {
-                      isLocalOnly,
-                      activeModelIsAgentQ,
-                      activeModelIsQwen4,
-                      activeModelIsLocal,
-                      showLocalOnlyHomeWidget
-                    })
-                  })(),
                   model.conversationId.trim().length > 0
                     ? ChatWaitingQueueBar(h, {
                         key: "app-chat-waiting-queue",
@@ -925,7 +908,25 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 SelectedDirectory: ({ path }) => AppMsg.SelectedCwd({ path })
                               }
                             })
-                          )
+                          ),
+                        (() => {
+                          const providerBanner = renderComposerProviderSetupBanner(h, model, {
+                            localCloudBlocked,
+                            activeModelIsFireworks,
+                            activeModelIsErgo,
+                            activeModelIsSubq
+                          })
+                          if (providerBanner !== undefined) {
+                            return providerBanner
+                          }
+                          return renderLocalAgentQReadinessBanner(h, model, {
+                            isLocalOnly,
+                            activeModelIsAgentQ,
+                            activeModelIsQwen4,
+                            activeModelIsLocal,
+                            showLocalOnlyHomeWidget
+                          })
+                        })()
                       )
                     }
                   })()

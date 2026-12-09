@@ -26,8 +26,14 @@ export interface ComposerStatusBannerOptions<Msg, R = never> {
 export const ComposerStatusBanner = <Msg, R = never>(
   h: Html.H<Msg>,
   options: ComposerStatusBannerOptions<Msg, R>
-) =>
-  h.div
+) => {
+  const detailText =
+    typeof options.detail === "string" && options.detail.trim().length > 0
+      ? options.detail.trim()
+      : undefined
+  const tooltipText =
+    detailText !== undefined ? `${options.title} — ${detailText}` : options.title
+  return h.div
     .key(options.key)
     .class("oa-composer-banner")
     .attrs({
@@ -38,11 +44,11 @@ export const ComposerStatusBanner = <Msg, R = never>(
       RingGlyph(h, { ...(options.ring ?? { state: "idle" }), decorative: true }),
       h.span
         .class("oa-composer-banner-title")
-        .attrs({ title: options.detail })
+        .attrs({ title: tooltipText })
         .children(
           options.title,
-          options.detail !== undefined
-            ? h.span.class("oa-sr-only").children(`. ${options.detail}`)
+          detailText !== undefined
+            ? h.span.class("oa-composer-banner-detail").children(` · ${detailText}`)
             : null
         ),
       options.action !== undefined && options.action !== null
@@ -52,3 +58,4 @@ export const ComposerStatusBanner = <Msg, R = never>(
         ? h.div.class("oa-composer-banner-more").children(options.more)
         : null
     )
+}

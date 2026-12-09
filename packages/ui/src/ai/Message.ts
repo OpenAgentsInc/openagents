@@ -348,21 +348,34 @@ export const WorkingRow = <Msg>(
     readonly label: string
     readonly detail?: string | undefined
     readonly testId?: string | undefined
+    readonly rawLabel?: boolean | undefined
+    readonly showDetail?: boolean | undefined
   }
 ) => {
-  const detail = statusLineDetail(options.label, options.detail)
+  const visibleLabel = options.rawLabel === true
+    ? options.label.replace(/…|\.{3,}/g, "").trim() || "Working"
+    : plainStatusLine(options.label)
+  const detail = options.showDetail === true
+    ? (options.detail?.trim() || undefined)
+    : statusLineDetail(options.label, options.detail)
+  const tooltip =
+    detail !== undefined ? `${visibleLabel} · ${detail}` : visibleLabel
   return h.div
     .attrs({
       "data-slot": "working-row",
       role: "status",
       "aria-live": "polite",
-      title: detail,
+      title: tooltip,
       "data-testid": options.testId ?? "working-row"
     })
     .children(
       RingGlyph(h, { state: "working", decorative: true }),
-      h.span.attrs({ "data-slot": "working-label" }).children(plainStatusLine(options.label)),
-      detail !== undefined ? h.span.class("oa-sr-only").children(`. ${detail}`) : null
+      h.span.attrs({ "data-slot": "working-label" }).children(visibleLabel),
+      detail !== undefined
+        ? options.showDetail === true
+          ? h.span.attrs({ "data-slot": "working-detail" }).children(detail)
+          : h.span.class("oa-sr-only").children(`. ${detail}`)
+        : null
     )
 }
 
