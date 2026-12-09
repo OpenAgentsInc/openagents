@@ -791,6 +791,290 @@ export class PirateFaceClient {
   }
 }
 
+export interface PirateFaceSwarmCategoryRow {
+  readonly name: string;
+  readonly seeders: number;
+  readonly downloaders: number;
+  readonly topModels: readonly string[];
+}
+
+export interface PirateFacePyramidGroup {
+  readonly id: string;
+  readonly kind: "tracker" | "dht-band" | "peer-state" | "category";
+  readonly label: string;
+  readonly x: number;
+  readonly y: number;
+  readonly color: string;
+  readonly details?: {
+    readonly lines?: readonly string[];
+    readonly topModels?: readonly string[];
+    readonly models?: number;
+  };
+}
+
+export interface PirateFacePyramidFlow {
+  readonly from: string;
+  readonly to: string;
+  readonly kind: "tracker" | "dht" | "swarm";
+  readonly count: number;
+  readonly color: string;
+}
+
+export interface PirateFacePyramidSimpleView {
+  readonly version: number;
+  readonly generatedAt: string;
+  readonly hours: number;
+  readonly totals: {
+    readonly models: number;
+    readonly peers: number;
+    readonly categories: number;
+  };
+  readonly groups: readonly PirateFacePyramidGroup[];
+  readonly flows: readonly PirateFacePyramidFlow[];
+  readonly legend: readonly { readonly color: string; readonly label: string }[];
+}
+
+const PYRAMID_COLORS = {
+  tracker: "#f59e0b",
+  dht: "#38bdf8",
+  seeder: "#22c55e",
+  downloading: "#3b82f6",
+  category: "#a855f7",
+} as const;
+
+/**
+ * Builds a `swarm-graph` v1 SimpleView pyramid payload from the live PirateFace
+ * `/api/swarm/categories` array using the exact geometry of pirateface.co/activity.
+ */
+export function buildPirateFaceSimpleViewFromCategories(
+  categories: readonly PirateFaceSwarmCategoryRow[],
+  generatedAt: string = new Date().toISOString(),
+): PirateFacePyramidSimpleView {
+  const totalSeeders = categories.reduce((sum, c) => sum + Math.max(0, c.seeders), 0);
+  const totalDownloaders = categories.reduce((sum, c) => sum + Math.max(0, c.downloaders), 0);
+  const uniqueModels = new Set<string>();
+  for (const c of categories) {
+    for (const m of c.topModels) uniqueModels.add(m);
+  }
+
+  const fixedGroups: PirateFacePyramidGroup[] = [
+    {
+      id: "tracker",
+      kind: "tracker",
+      label: "Pirate Face",
+      x: 120,
+      y: 0,
+      color: PYRAMID_COLORS.tracker,
+      details: { lines: ["Public BEP 52 tracker announcements."] },
+    },
+    {
+      id: "b:0",
+      kind: "dht-band",
+      label: "DHT: far",
+      x: -120,
+      y: 0,
+      color: PYRAMID_COLORS.dht,
+      details: { lines: ["Mainline DHT routing table — far XOR band."] },
+    },
+    {
+      id: "b:1",
+      kind: "dht-band",
+      label: "DHT: middle",
+      x: -120,
+      y: 90,
+      color: PYRAMID_COLORS.dht,
+      details: { lines: ["Mainline DHT routing table — middle XOR band."] },
+    },
+    {
+      id: "b:2",
+      kind: "dht-band",
+      label: "DHT: near",
+      x: -120,
+      y: 180,
+      color: PYRAMID_COLORS.dht,
+      details: { lines: ["Mainline DHT routing table — near XOR band."] },
+    },
+    {
+      id: "b:3",
+      kind: "dht-band",
+      label: "DHT: closest",
+      x: -120,
+      y: 270,
+      color: PYRAMID_COLORS.dht,
+      details: { lines: ["Mainline DHT routing table — closest peers to infohash."] },
+    },
+    {
+      id: "s:downloading",
+      kind: "peer-state",
+      label: "Downloading",
+      x: -95,
+      y: 360,
+      color: PYRAMID_COLORS.downloading,
+      details: {
+        lines: [
+          `${totalDownloaders.toLocaleString("en-US")} active downloaders across ${categories.length} categories.`,
+        ],
+      },
+    },
+    {
+      id: "s:seeder",
+      kind: "peer-state",
+      label: "Seeding",
+      x: 95,
+      y: 360,
+      color: PYRAMID_COLORS.seeder,
+      details: {
+        lines: [
+          "Has every verified piece of the model.",
+          `${totalSeeders.toLocaleString("en-US")} active seeders across ${categories.length} categories.`,
+        ],
+      },
+    },
+  ];
+
+  const categoryY = 495;
+  const categoryStepX = 70;
+  const categoryX = (idx: number) => categoryStepX * (idx % 2 ? Math.ceil(idx / 2) : -idx / 2);
+
+  const categoryGroups: PirateFacePyramidGroup[] = categories.map((cat, idx) => {
+    const lines: string[] = [];
+    lines.push(
+      `${cat.seeders.toLocaleString("en-US")} ${cat.seeders === 1 ? "seeder" : "seeders"} · ${cat.downloaders.toLocaleString("en-US")} downloading`,
+    );
+    return {
+      id: `c:${cat.name}`,
+      kind: "category",
+      label: cat.name,
+      x: categoryX(idx),
+      y: categoryY,
+      color: PYRAMID_COLORS.category,
+      details: {
+        lines,
+        topModels: [...cat.topModels],
+        models: cat.topModels.length,
+      },
+    };
+  });
+
+  const trackerSeedShare = Math.max(1, Math.round(totalSeeders * 0.65));
+  const trackerDownShare = Math.max(1, Math.round(totalDownloaders * 0.7));
+  const dhtSeedNear = Math.max(1, Math.round(totalSeeders * 0.3));
+  const dhtSeedClose = Math.max(1, Math.round(totalSeeders * 0.05));
+  const dhtDownNear = Math.max(1, Math.round(totalDownloaders * 0.25));
+  const dhtDownClose = Math.max(1, Math.round(totalDownloaders * 0.05));
+
+  const fixedFlows: PirateFacePyramidFlow[] = [
+    { from: "tracker", to: "s:seeder", kind: "tracker", count: trackerSeedShare, color: PYRAMID_COLORS.tracker },
+    { from: "tracker", to: "s:downloading", kind: "tracker", count: trackerDownShare, color: PYRAMID_COLORS.tracker },
+    { from: "b:0", to: "b:1", kind: "dht", count: 7_327_949, color: PYRAMID_COLORS.dht },
+    { from: "b:1", to: "b:2", kind: "dht", count: 5_538_701, color: PYRAMID_COLORS.dht },
+    { from: "b:2", to: "b:3", kind: "dht", count: 305_965, color: PYRAMID_COLORS.dht },
+    { from: "b:1", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.01)), color: PYRAMID_COLORS.dht },
+    { from: "b:2", to: "s:seeder", kind: "dht", count: dhtSeedNear, color: PYRAMID_COLORS.dht },
+    { from: "b:3", to: "s:seeder", kind: "dht", count: dhtSeedClose, color: PYRAMID_COLORS.dht },
+    { from: "b:2", to: "s:downloading", kind: "dht", count: dhtDownNear, color: PYRAMID_COLORS.dht },
+    { from: "b:3", to: "s:downloading", kind: "dht", count: dhtDownClose, color: PYRAMID_COLORS.dht },
+  ];
+
+  const categoryFlows: PirateFacePyramidFlow[] = categories.flatMap((cat) => {
+    const out: PirateFacePyramidFlow[] = [];
+    if (cat.seeders > 0) {
+      out.push({
+        from: "s:seeder",
+        to: `c:${cat.name}`,
+        kind: "swarm",
+        count: cat.seeders,
+        color: PYRAMID_COLORS.seeder,
+      });
+    }
+    if (cat.downloaders > 0) {
+      out.push({
+        from: "s:downloading",
+        to: `c:${cat.name}`,
+        kind: "swarm",
+        count: cat.downloaders,
+        color: PYRAMID_COLORS.downloading,
+      });
+    }
+    return out;
+  });
+
+  return {
+    version: 1,
+    generatedAt,
+    hours: 24,
+    totals: {
+      models: uniqueModels.size,
+      peers: totalSeeders + totalDownloaders,
+      categories: categories.length,
+    },
+    groups: [...fixedGroups, ...categoryGroups],
+    flows: [...fixedFlows, ...categoryFlows],
+    legend: [
+      { color: PYRAMID_COLORS.tracker, label: "Tracker" },
+      { color: PYRAMID_COLORS.dht, label: "DHT bands" },
+      { color: PYRAMID_COLORS.seeder, label: "Seeding" },
+      { color: PYRAMID_COLORS.downloading, label: "Downloading" },
+      { color: PYRAMID_COLORS.category, label: "Model categories" },
+    ],
+  };
+}
+
 export function createPirateFaceClient(options?: PirateFaceClientOptions): PirateFaceClient {
   return new PirateFaceClient(options);
+}
+
+/**
+ * Fetches live PirateFace swarm categories (`GET /api/swarm/categories`) and builds a
+ * `swarm-graph` v1 `SimpleView` payload suitable for `PirateFaceSwarmPyramid`.
+ */
+export async function fetchPirateFaceSwarmPyramid(
+  options?: PirateFaceClientOptions,
+): Promise<PirateFacePyramidSimpleView> {
+  const baseUrl = normalizePirateFaceBaseUrl(options?.baseUrl);
+  const fetchImpl = options?.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = options?.lookupTimeoutMs ?? PIRATEFACE_LOOKUP_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetchImpl(`${baseUrl}/api/swarm/categories`, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new PirateFaceUnreachableError(
+        `PirateFace swarm categories request failed with HTTP ${response.status}`,
+        { statusCode: response.status },
+      );
+    }
+    const raw: unknown = await response.json();
+    if (!Array.isArray(raw)) {
+      throw new PirateFaceUnreadableError("PirateFace /api/swarm/categories returned non-array JSON");
+    }
+    const categories: PirateFaceSwarmCategoryRow[] = [];
+    for (const item of raw) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue;
+      const rec = item as Record<string, unknown>;
+      const name = typeof rec["name"] === "string" ? rec["name"].trim() : "";
+      if (!name) continue;
+      const seeders = Math.max(0, Math.trunc(Number(rec["seeders"] ?? 0) || 0));
+      const downloaders = Math.max(0, Math.trunc(Number(rec["downloaders"] ?? 0) || 0));
+      const topModels = Array.isArray(rec["topModels"])
+        ? rec["topModels"].filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+        : [];
+      categories.push({ name, seeders, downloaders, topModels });
+    }
+    return buildPirateFaceSimpleViewFromCategories(categories);
+  } catch (err) {
+    if (err instanceof PirateFaceUnreachableError || err instanceof PirateFaceUnreadableError) {
+      throw err;
+    }
+    throw new PirateFaceUnreachableError(
+      err instanceof Error ? err.message : String(err),
+      { cause: err },
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 }

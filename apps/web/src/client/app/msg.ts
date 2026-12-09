@@ -1,10 +1,12 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
 import { SplineGraphState } from "@openagentsinc/ui"
+import { PirateFaceSimpleView } from "@openagentsinc/ui/desktop-kit"
 import {
   AppPirateFaceRepoInfo,
   AppPirateFaceSearchResult,
   AppSwarmFilterTab,
+  AppSwarmGraphMode,
   AppSwarmInspectTorrentResult,
   AppSwarmInspectorTab,
   AppSwarmModalKind,
@@ -680,6 +682,15 @@ export const AppMsg = UiSchema.TaggedEnum({
   SwarmToggledSheetAdvanced: { open: Schema.Boolean },
   SwarmGraphChanged: { state: SplineGraphState },
   SwarmGraphOpenedTransfer: { torrentId: Schema.String },
+  SwarmGraphModeSelected: { mode: AppSwarmGraphMode },
+  SwarmPiratefacePyramidRequested: {},
+  SwarmPiratefacePyramidSettled: {
+    ok: Schema.Boolean,
+    view: Schema.NullOr(PirateFaceSimpleView),
+    error: Schema.NullOr(Schema.String)
+  },
+  SwarmPiratefacePyramidHovered: { groupId: Schema.NullOr(Schema.String) },
+  SwarmPiratefacePyramidSelected: { groupId: Schema.NullOr(Schema.String) },
   SwarmInspectorTabSelected: { tab: AppSwarmInspectorTab },
   SwarmSelectedDownloadLimit: { value: Schema.String },
   SwarmCopiedValue: { key: Schema.String, text: Schema.String },

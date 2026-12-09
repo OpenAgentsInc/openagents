@@ -6,8 +6,10 @@ import {
   createNewSeederIdentity,
   createSignedSeederLinkEvent,
   deriveSeederIdentitySummary,
+  fetchPirateFaceSwarmPyramid,
   indexLocalFileBep52Merkle,
-  type LocalFileMerkleIndex
+  type LocalFileMerkleIndex,
+  type PirateFacePyramidSimpleView
 } from "@openagentsinc/agent"
 import type { LocalModelSnapshot } from "@openagentsinc/shared/electron-bridge.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
@@ -47,6 +49,7 @@ export interface SwarmControllerBridgeDeps {
   readonly syncSwarmSeeds: () => void
   readonly pickTorrentFile?: (() => Promise<string | null>) | undefined
   readonly pickPublishFiles?: (() => Promise<ReadonlyArray<string>>) | undefined
+  readonly fetchPiratefacePyramid?: (() => Promise<PirateFacePyramidSimpleView>) | undefined
   readonly revealFile: (filePath: string) => boolean
 }
 
@@ -516,6 +519,17 @@ export function createSwarmControllerBridge(deps: SwarmControllerBridgeDeps) {
           precomputedIndex: matchedIdx
         })
         return { ok: true, answer }
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : String(err) }
+      }
+    }
+
+    if (method === "localModelSwarmPiratefacePyramid") {
+      try {
+        const view = deps.fetchPiratefacePyramid
+          ? await deps.fetchPiratefacePyramid()
+          : await fetchPirateFaceSwarmPyramid()
+        return { ok: true, view }
       } catch (err) {
         return { ok: false, error: err instanceof Error ? err.message : String(err) }
       }

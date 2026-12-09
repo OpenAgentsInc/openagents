@@ -642,6 +642,65 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
                 ]
               }
             }
+            if (method === "localModelSwarmPiratefacePyramid") {
+              return {
+                ok: true,
+                view: {
+                  version: 1,
+                  generatedAt: "2026-12-09T03:40:00.000Z",
+                  hours: 24,
+                  totals: { models: 3, peers: 3600, categories: 2 },
+                  groups: [
+                    { id: "tracker", kind: "tracker", label: "Pirate Face", x: 120, y: 0, color: "#f59e0b" },
+                    { id: "b:0", kind: "dht-band", label: "DHT: far", x: -120, y: 0, color: "#38bdf8" },
+                    { id: "b:1", kind: "dht-band", label: "DHT: closest", x: -120, y: 180, color: "#38bdf8" },
+                    { id: "s:downloading", kind: "peer-state", label: "Downloading", x: -95, y: 360, color: "#3b82f6" },
+                    { id: "s:seeder", kind: "peer-state", label: "Seeding", x: 95, y: 360, color: "#22c55e" },
+                    {
+                      id: "c:Qwen",
+                      kind: "category",
+                      label: "Qwen",
+                      x: 0,
+                      y: 495,
+                      color: "#a855f7",
+                      details: {
+                        lines: ["2,400 seeders · 320 downloading"],
+                        topModels: ["Qwen/Qwen3-8B", "Qwen/Qwen3-14B-GGUF"],
+                        models: 2
+                      }
+                    },
+                    {
+                      id: "c:Gemma",
+                      kind: "category",
+                      label: "Gemma",
+                      x: 70,
+                      y: 495,
+                      color: "#a855f7",
+                      details: {
+                        lines: ["800 seeders · 80 downloading"],
+                        topModels: ["google/gemma-3-4b"],
+                        models: 1
+                      }
+                    }
+                  ],
+                  flows: [
+                    { from: "tracker", to: "s:seeder", kind: "tracker", count: 2200, color: "#f59e0b" },
+                    { from: "b:0", to: "b:1", kind: "dht", count: 100000, color: "#38bdf8" },
+                    { from: "b:1", to: "s:seeder", kind: "dht", count: 800, color: "#38bdf8" },
+                    { from: "s:seeder", to: "c:Qwen", kind: "swarm", count: 2400, color: "#22c55e" },
+                    { from: "s:downloading", to: "c:Qwen", kind: "swarm", count: 320, color: "#3b82f6" },
+                    { from: "s:seeder", to: "c:Gemma", kind: "swarm", count: 800, color: "#22c55e" }
+                  ],
+                  legend: [
+                    { color: "#f59e0b", label: "Tracker" },
+                    { color: "#38bdf8", label: "DHT bands" },
+                    { color: "#22c55e", label: "Seeding" },
+                    { color: "#3b82f6", label: "Downloading" },
+                    { color: "#a855f7", label: "Model categories" }
+                  ]
+                }
+              }
+            }
             if (method === "localModelSwarmRepoInfo") {
               return {
                 ok: true,
@@ -914,8 +973,23 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* TestHost.settle
             yield* play.expect(Locator.testId("swarm-inspector-card")).toBeAbsent()
 
-            // 4b. Graph view: you at the centre, peers as rings, an inspector on selection
+            // 4b. Graph view: defaults to Global Swarm (PirateFace pyramid), marks local models with "You",
+            // and toggles cleanly to Local Peers (SwarmTopologyGraph)
             yield* play.click(HtmlLocator.role("tab", { name: "Graph" }))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("swarm-pirateface-pyramid")).toHaveAttribute("data-state", "ready")
+            yield* play.expect(Locator.testId("swarm-pyramid-stats")).toHaveText(/2 categories · 3,600 peers/)
+            yield* play.expect(Locator.testId("swarm-pirateface-pyramid-band-bar")).toExist()
+            yield* play.expect(Locator.testId("swarm-pirateface-pyramid-legend")).toHaveText(/Model categories/)
+            yield* play.expect(Locator.testId("swarm-pirateface-pyramid-mark-c_Qwen")).toHaveText("You")
+            yield* play.expect(Locator.testId("swarm-pirateface-pyramid-mark-s_seeder")).toHaveText("You")
+            yield* play.click(Locator.testId("swarm-pirateface-pyramid-group-c_Qwen"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("swarm-pirateface-pyramid-inspector")).toHaveText(/Busiest models/)
+            yield* play.expect(Locator.testId("swarm-pirateface-pyramid-inspector")).toHaveText(/Qwen\/Qwen3-8B/)
+
+            // Switch to Local Peers topology view: you at the centre, peers as rings, inspector on selection
+            yield* play.click(HtmlLocator.role("tab", { name: "Local Peers" }))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("swarm-graph-node-you")).toExist()
             yield* play.expect(Locator.testId("swarm-graph-node-peer-2")).toHaveAttribute("data-ring", "working")

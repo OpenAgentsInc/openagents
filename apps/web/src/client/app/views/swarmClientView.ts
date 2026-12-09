@@ -13,11 +13,13 @@ import {
   WordSwitcher
 } from "@openagentsinc/ui"
 import {
+  PirateFaceSwarmPyramid,
   SWARM_TOPOLOGY_SELF_ID,
   SwarmEmpty,
   SwarmTopologyGraph,
   SwarmThroughputSparkline,
   SwarmTransferList,
+  type PirateFaceGroup,
   type SwarmTransferItem
 } from "@openagentsinc/ui/desktop-kit"
 import { Icon } from "@openagentsinc/ui/icons"
@@ -314,6 +316,155 @@ const renderGraphInspector = (h: Html.H<AppMsg>, model: AppModel) => {
       : {}),
     testId: "swarm-node-card"
   })
+}
+
+const CATEGORY_STOP_WORDS = new Set([
+  "and",
+  "the",
+  "for",
+  "with",
+  "other",
+  "llms",
+  "text",
+  "image",
+  "video",
+  "models",
+  "unknown"
+])
+
+const isLocalTorrentMatchingGroup = (
+  group: PirateFaceGroup,
+  torrents: ReadonlyArray<AppSwarmTorrentRow>
+): boolean => {
+  if (torrents.length === 0) return false
+  if (group.id === "s:seeder") {
+    return torrents.some((t) => t.state === "seeding")
+  }
+  if (group.id === "s:downloading") {
+    return torrents.some((t) => t.state === "downloading" || t.state === "verifying")
+  }
+  if (group.kind !== "category") return false
+
+  const haystacks = torrents.map((t) =>
+    `${t.displayName} ${t.filePath}`.toLowerCase()
+  )
+  const labelTokens = group.label
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((tok) => tok.length >= 3 && !CATEGORY_STOP_WORDS.has(tok))
+  for (const tok of labelTokens) {
+    if (haystacks.some((h) => h.includes(tok))) return true
+  }
+  for (const topModel of group.details?.topModels ?? []) {
+    const modelBase = topModel.split("/").pop()?.toLowerCase() ?? ""
+    if (modelBase.length >= 4 && haystacks.some((h) => h.includes(modelBase))) {
+      return true
+    }
+  }
+  return false
+}
+
+const renderGraphTab = (
+  h: Html.H<AppMsg>,
+  model: AppModel,
+  allTorrents: ReadonlyArray<AppSwarmTorrentRow>
+) => {
+  const swarm = model.localModel?.swarmSeeding
+  const pyramid = model.swarm.pfPyramid
+  const isGlobal = model.swarm.graphMode === "global"
+
+  return h.div
+    .class("oa-swarm-graph-shell")
+    .attrs({ "data-testid": "swarm-graph-shell", "data-graph-mode": model.swarm.graphMode })
+    .children(
+      h.div.class("oa-swarm-graph-bar").children(
+        h.div
+          .class("oa-swarm-graph-mode-tabs")
+          .attrs({
+            role: "tablist",
+            "aria-label": "Graph mode",
+            "data-testid": "swarm-graph-mode"
+          })
+          .children(
+            Button(h, {
+              size: "xs",
+              variant: isGlobal ? "solid" : "ghost",
+              color: isGlobal ? "primary" : "secondary",
+              attrs: {
+                role: "tab",
+                "aria-selected": isGlobal ? "true" : "false",
+                "data-testid": "swarm-graph-mode-global"
+              },
+              onClick: AppMsg.SwarmGraphModeSelected({ mode: "global" }),
+              children: "Global Swarm"
+            }),
+            Button(h, {
+              size: "xs",
+              variant: !isGlobal ? "solid" : "ghost",
+              color: !isGlobal ? "primary" : "secondary",
+              attrs: {
+                role: "tab",
+                "aria-selected": !isGlobal ? "true" : "false",
+                "data-testid": "swarm-graph-mode-local"
+              },
+              onClick: AppMsg.SwarmGraphModeSelected({ mode: "local" }),
+              children: "Local Peers"
+            })
+          ),
+        isGlobal
+          ? h.div.class("oa-swarm-graph-meta").children(
+              pyramid
+                ? h.span
+                    .class("oa-swarm-graph-stats")
+                    .attrs({ "data-testid": "swarm-pyramid-stats" })
+                    .children(
+                      `${pyramid.totals.categories} categories · ${pyramid.totals.peers.toLocaleString("en-US")} peers · ${pyramid.hours}h`
+                    )
+                : null,
+              Button(h, {
+                size: "xs",
+                variant: "ghost",
+                color: "secondary",
+                disabled: model.swarm.pfPyramidLoading,
+                attrs: { "data-testid": "swarm-pyramid-refresh" },
+                onClick: AppMsg.SwarmPiratefacePyramidRequested(),
+                children: model.swarm.pfPyramidLoading ? "Refreshing…" : "Refresh"
+              })
+            )
+          : null
+      ),
+      isGlobal
+        ? PirateFaceSwarmPyramid(h, {
+            view: pyramid,
+            loading: model.swarm.pfPyramidLoading,
+            error: model.swarm.pfPyramidError,
+            nodeStyle: "ring",
+            bandBar: true,
+            flowCurve: 0.1,
+            marked: (group) => isLocalTorrentMatchingGroup(group, allTorrents),
+            hoveredId: model.swarm.pfPyramidHoveredId,
+            selectedId: model.swarm.pfPyramidSelectedId,
+            onHover: (groupId) => AppMsg.SwarmPiratefacePyramidHovered({ groupId }),
+            onGroupClick: (group) =>
+              AppMsg.SwarmPiratefacePyramidSelected({ groupId: group.id }),
+            onRetry: AppMsg.SwarmPiratefacePyramidRequested(),
+            testId: "swarm-pirateface-pyramid"
+          })
+        : SwarmTopologyGraph(h, {
+            peers: (swarm?.peers ?? []).map((peer) => ({
+              id: peer.id,
+              label: peer.client || "Peer",
+              active: peer.downloadBytesPerSec > 0 || peer.uploadBytesPerSec > 0,
+              lan: peer.isLan
+            })),
+            state: model.swarm.graph,
+            onState: (state) => AppMsg.SwarmGraphChanged({ state }),
+            inspector: renderGraphInspector(h, model),
+            compact: narrowViewport(),
+            fitWidth: graphFitWidth(48),
+            testId: "swarm-graph"
+          })
+    )
 }
 
 export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
@@ -628,20 +779,7 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                   .attrs({ "data-testid": "swarm-empty" })
                   .children(h.p.class("oa-swarm-rest-line").children("No transfers"), addButton("sm"))
               : model.swarm.graph.view === "graph"
-              ? SwarmTopologyGraph(h, {
-                  peers: (swarm?.peers ?? []).map((peer) => ({
-                    id: peer.id,
-                    label: peer.client || "Peer",
-                    active: peer.downloadBytesPerSec > 0 || peer.uploadBytesPerSec > 0,
-                    lan: peer.isLan
-                  })),
-                  state: model.swarm.graph,
-                  onState: (state) => AppMsg.SwarmGraphChanged({ state }),
-                  inspector: renderGraphInspector(h, model),
-                  compact: narrowViewport(),
-                  fitWidth: graphFitWidth(48),
-                  testId: "swarm-graph"
-                })
+              ? renderGraphTab(h, model, allTorrents)
               : items.length === 0
               ? SwarmEmpty(h, { words: "No matches", testId: "swarm-empty" })
               : SwarmTransferList(h, {

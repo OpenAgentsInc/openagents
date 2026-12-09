@@ -852,6 +852,8 @@ export {
   DEFAULT_PIRATEFACE_TRACKERS,
   extractValidatedWebSeeds,
   isRetryablePirateFaceStatus,
+  buildPirateFaceSimpleViewFromCategories,
+  fetchPirateFaceSwarmPyramid,
   normalizePirateFaceBaseUrl,
   PIRATEFACE_BY_SHA256_MAX_BATCH,
   PIRATEFACE_LOOKUP_TIMEOUT_MS,
@@ -865,12 +867,16 @@ export {
   validatePirateFaceWebSeedUrl,
   type PirateFaceClientOptions,
   type PirateFaceFileSwarm,
+  type PirateFacePyramidFlow,
+  type PirateFacePyramidGroup,
+  type PirateFacePyramidSimpleView,
   type PirateFaceRepoEntry,
   type PirateFaceRepoFileEntry,
   type PirateFaceRepoLookupResult,
   type PirateFaceRepoLookupStatus,
   type PirateFaceRepoQuantEntry,
-  type PirateFaceSha256Row
+  type PirateFaceSha256Row,
+  type PirateFaceSwarmCategoryRow
 } from "./sidecars/piratefaceClient.ts"
 export * from "./delegates/claudeDelegateTypes.ts"
 export {

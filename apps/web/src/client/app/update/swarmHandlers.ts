@@ -4,6 +4,7 @@ import { appendSwarmThroughputSample, type AppLocalModelSnapshot } from "../sche
 import {
   copySwarmValueCmd,
   runSwarmAddTransferCmd,
+  runSwarmLoadPiratefacePyramidCmd,
   runSwarmPickPublishFilesCmd,
   runSwarmPickTorrentCmd,
   runSwarmRepoInfoCmd,
@@ -115,8 +116,74 @@ export const swarmHandlers = defineAppUpdateHandlers({
   SwarmRewardsSelected: ($, { open }) =>
     $.evolve({ swarm: { ...$.model.swarm, rewardsOpen: open, inspectorOpen: open ? false : $.model.swarm.inspectorOpen } }),
 
-  SwarmGraphChanged: ($, { state }) =>
-    $.evolve({ swarm: { ...$.model.swarm, rewardsOpen: false, graph: state } }),
+  SwarmGraphChanged: ($, { state }) => {
+    const shouldFetchPyramid =
+      state.view === "graph" &&
+      $.model.swarm.graphMode === "global" &&
+      $.model.swarm.pfPyramid === null &&
+      !$.model.swarm.pfPyramidLoading
+    const tr = $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        rewardsOpen: false,
+        graph: state,
+        ...(shouldFetchPyramid ? { pfPyramidLoading: true, pfPyramidError: null } : {})
+      }
+    })
+    return shouldFetchPyramid ? tr.run(runSwarmLoadPiratefacePyramidCmd.make()) : tr
+  },
+
+  SwarmGraphModeSelected: ($, { mode }) => {
+    const shouldFetchPyramid =
+      mode === "global" &&
+      $.model.swarm.pfPyramid === null &&
+      !$.model.swarm.pfPyramidLoading
+    const tr = $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        graphMode: mode,
+        ...(shouldFetchPyramid ? { pfPyramidLoading: true, pfPyramidError: null } : {})
+      }
+    })
+    return shouldFetchPyramid ? tr.run(runSwarmLoadPiratefacePyramidCmd.make()) : tr
+  },
+
+  SwarmPiratefacePyramidRequested: ($) =>
+    $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        pfPyramidLoading: true,
+        pfPyramidError: null
+      }
+    }).run(runSwarmLoadPiratefacePyramidCmd.make()),
+
+  SwarmPiratefacePyramidSettled: ($, { error, ok, view }) =>
+    $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        pfPyramidLoading: false,
+        pfPyramid: ok && view ? view : $.model.swarm.pfPyramid,
+        pfPyramidError: ok ? null : error
+      }
+    }),
+
+  SwarmPiratefacePyramidHovered: ($, { groupId }) =>
+    $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        pfPyramidHoveredId: groupId
+      }
+    }),
+
+  SwarmPiratefacePyramidSelected: ($, { groupId }) => {
+    const next = $.model.swarm.pfPyramidSelectedId === groupId ? null : groupId
+    return $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        pfPyramidSelectedId: next
+      }
+    })
+  },
 
   SwarmGraphOpenedTransfer: ($, { torrentId }) =>
     $.evolve({

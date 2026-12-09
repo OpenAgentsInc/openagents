@@ -1,6 +1,7 @@
 // Firm reason: 6 (Effect v4 Command definitions for Desktop BitTorrent v1+v2 BEP 52 Swarm Client actions, PirateFace search, custom transfers, and model publishing #14371).
 import { Command } from "effect/ui"
 import { Duration, Effect, Schema } from "effect"
+import { PirateFaceSimpleView } from "@openagentsinc/ui/desktop-kit"
 import { getAppIdeBridge } from "./bridge.ts"
 import { parseLocalModelSnapshot } from "./localModelSnapshotParser.ts"
 import { AppMsg } from "./msg.ts"
@@ -489,4 +490,137 @@ export const copySwarmValueCmd = Command.make(
       }
       return AppMsg.SwarmCopiedReset({ key })
     }).pipe(Effect.delay(Duration.millis(1600)))
+)
+
+const buildFallbackPiratefaceSimpleView = (
+  raw: unknown
+): PirateFaceSimpleView | null => {
+  if (!Array.isArray(raw)) return null
+  const categories = raw
+    .filter(isRecord)
+    .map((rec) => ({
+      name: typeof rec["name"] === "string" ? rec["name"].trim() : "",
+      seeders: Math.max(0, Math.trunc(Number(rec["seeders"] ?? 0) || 0)),
+      downloaders: Math.max(0, Math.trunc(Number(rec["downloaders"] ?? 0) || 0)),
+      topModels: Array.isArray(rec["topModels"])
+        ? rec["topModels"].filter((m): m is string => typeof m === "string" && m.trim().length > 0)
+        : []
+    }))
+    .filter((c) => c.name.length > 0)
+
+  const totalSeeders = categories.reduce((sum, c) => sum + c.seeders, 0)
+  const totalDownloaders = categories.reduce((sum, c) => sum + c.downloaders, 0)
+  const uniqueModels = new Set<string>()
+  for (const c of categories) {
+    for (const m of c.topModels) uniqueModels.add(m)
+  }
+
+  const categoryX = (idx: number) => 70 * (idx % 2 ? Math.ceil(idx / 2) : -idx / 2)
+  return {
+    version: 1,
+    generatedAt: new Date().toISOString(),
+    hours: 24,
+    totals: {
+      models: uniqueModels.size,
+      peers: totalSeeders + totalDownloaders,
+      categories: categories.length
+    },
+    groups: [
+      { id: "tracker", kind: "tracker", label: "Pirate Face", x: 120, y: 0, color: "#f59e0b", details: { lines: ["Public BEP 52 tracker announcements."] } },
+      { id: "b:0", kind: "dht-band", label: "DHT: far", x: -120, y: 0, color: "#38bdf8", details: { lines: ["Mainline DHT routing table — far XOR band."] } },
+      { id: "b:1", kind: "dht-band", label: "DHT: middle", x: -120, y: 90, color: "#38bdf8", details: { lines: ["Mainline DHT routing table — middle XOR band."] } },
+      { id: "b:2", kind: "dht-band", label: "DHT: near", x: -120, y: 180, color: "#38bdf8", details: { lines: ["Mainline DHT routing table — near XOR band."] } },
+      { id: "b:3", kind: "dht-band", label: "DHT: closest", x: -120, y: 270, color: "#38bdf8", details: { lines: ["Mainline DHT routing table — closest peers to infohash."] } },
+      { id: "s:downloading", kind: "peer-state", label: "Downloading", x: -95, y: 360, color: "#3b82f6", details: { lines: [`${totalDownloaders.toLocaleString("en-US")} active downloaders.`] } },
+      { id: "s:seeder", kind: "peer-state", label: "Seeding", x: 95, y: 360, color: "#22c55e", details: { lines: ["Has every verified piece of the model.", `${totalSeeders.toLocaleString("en-US")} active seeders.`] } },
+      ...categories.map((cat, idx) => ({
+        id: `c:${cat.name}`,
+        kind: "category" as const,
+        label: cat.name,
+        x: categoryX(idx),
+        y: 495,
+        color: "#a855f7",
+        details: {
+          lines: [`${cat.seeders.toLocaleString("en-US")} seeders · ${cat.downloaders.toLocaleString("en-US")} downloading`],
+          topModels: cat.topModels,
+          models: cat.topModels.length
+        }
+      }))
+    ],
+    flows: [
+      { from: "tracker", to: "s:seeder", kind: "tracker", count: Math.max(1, Math.round(totalSeeders * 0.65)), color: "#f59e0b" },
+      { from: "tracker", to: "s:downloading", kind: "tracker", count: Math.max(1, Math.round(totalDownloaders * 0.7)), color: "#f59e0b" },
+      { from: "b:0", to: "b:1", kind: "dht", count: 7_327_949, color: "#38bdf8" },
+      { from: "b:1", to: "b:2", kind: "dht", count: 5_538_701, color: "#38bdf8" },
+      { from: "b:2", to: "b:3", kind: "dht", count: 305_965, color: "#38bdf8" },
+      { from: "b:2", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.3)), color: "#38bdf8" },
+      { from: "b:3", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.05)), color: "#38bdf8" },
+      { from: "b:2", to: "s:downloading", kind: "dht", count: Math.max(1, Math.round(totalDownloaders * 0.25)), color: "#38bdf8" },
+      ...categories.flatMap((cat) => [
+        ...(cat.seeders > 0 ? [{ from: "s:seeder", to: `c:${cat.name}`, kind: "swarm" as const, count: cat.seeders, color: "#22c55e" }] : []),
+        ...(cat.downloaders > 0 ? [{ from: "s:downloading", to: `c:${cat.name}`, kind: "swarm" as const, count: cat.downloaders, color: "#3b82f6" }] : [])
+      ])
+    ],
+    legend: [
+      { color: "#f59e0b", label: "Tracker" },
+      { color: "#38bdf8", label: "DHT bands" },
+      { color: "#22c55e", label: "Seeding" },
+      { color: "#3b82f6", label: "Downloading" },
+      { color: "#a855f7", label: "Model categories" }
+    ]
+  }
+}
+
+export const runSwarmLoadPiratefacePyramidCmd = Command.make(
+  "openagents/RunSwarmLoadPiratefacePyramid",
+  {},
+  () =>
+    Effect.promise<AppMsg>(async () => {
+      const bridge = getAppIdeBridge()
+      try {
+        if (bridge?.invokeIde) {
+          const res = await bridge.invokeIde<Record<string, unknown>>(
+            "localModelSwarmPiratefacePyramid",
+            {}
+          )
+          if (res?.["ok"] === true && res["view"]) {
+            const view = Schema.decodeUnknownSync(PirateFaceSimpleView)(res["view"])
+            return AppMsg.SwarmPiratefacePyramidSettled({ ok: true, view, error: null })
+          }
+          const err =
+            typeof res?.["error"] === "string" && res["error"].trim().length > 0
+              ? res["error"].trim()
+              : "Failed to load PirateFace global swarm pyramid."
+          return AppMsg.SwarmPiratefacePyramidSettled({ ok: false, view: null, error: err })
+        }
+
+        // Fallback for non-Electron web / test environments
+        const response = await globalThis.fetch("https://pirateface.co/api/swarm/categories", {
+          headers: { Accept: "application/json" }
+        })
+        if (!response.ok) {
+          return AppMsg.SwarmPiratefacePyramidSettled({
+            ok: false,
+            view: null,
+            error: `PirateFace API returned HTTP ${response.status}`
+          })
+        }
+        const raw: unknown = await response.json()
+        const view = buildFallbackPiratefaceSimpleView(raw)
+        if (!view) {
+          return AppMsg.SwarmPiratefacePyramidSettled({
+            ok: false,
+            view: null,
+            error: "Unexpected PirateFace swarm categories payload."
+          })
+        }
+        return AppMsg.SwarmPiratefacePyramidSettled({ ok: true, view, error: null })
+      } catch (err) {
+        return AppMsg.SwarmPiratefacePyramidSettled({
+          ok: false,
+          view: null,
+          error: err instanceof Error ? err.message : String(err)
+        })
+      }
+    })
 )

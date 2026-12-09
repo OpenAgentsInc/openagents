@@ -480,6 +480,7 @@ export type DesktopLocalModelIdeMethod =
   | "localModelClearPiratefaceKey"
   | "localModelSwarmAction"
   | "localModelSwarmSearch"
+  | "localModelSwarmPiratefacePyramid"
   | "localModelSwarmRepoInfo"
   | "localModelSwarmPickTorrent"
   | "localModelSwarmPickPublishFiles"

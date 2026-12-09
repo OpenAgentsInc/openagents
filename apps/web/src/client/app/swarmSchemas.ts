@@ -1,6 +1,7 @@
 // Firm reason: 6 (Effect v4 schemas, snapshot parser helpers, and UI state for the Desktop BitTorrent v1+v2 BEP 52 Swarm Client #14371).
 import { Schema } from "effect"
 import { SplineGraphState } from "@openagentsinc/ui"
+import { PirateFaceSimpleView } from "@openagentsinc/ui/desktop-kit"
 
 export const AppSwarmTorrentState = Schema.Literals([
   "downloading",
@@ -266,6 +267,9 @@ export const AppSwarmModalKind = Schema.Literals([
 ])
 export type AppSwarmModalKind = typeof AppSwarmModalKind.Type
 
+export const AppSwarmGraphMode = Schema.Literals(["global", "local"])
+export type AppSwarmGraphMode = typeof AppSwarmGraphMode.Type
+
 export const AppSwarmThroughputSample = Schema.Struct({
   atMs: Schema.Number,
   downBps: Schema.Number,
@@ -315,7 +319,14 @@ export const AppSwarmUiState = Schema.Struct({
   rewardsOpen: Schema.Boolean,
   sheetAdvancedOpen: Schema.Boolean,
   /** The topology graph. Its `view` is the List / Graph switch. */
-  graph: SplineGraphState
+  graph: SplineGraphState,
+  /** Sub-view within the Graph tab: PirateFace global swarm pyramid vs. local peers topology. */
+  graphMode: AppSwarmGraphMode,
+  pfPyramid: Schema.NullOr(PirateFaceSimpleView),
+  pfPyramidLoading: Schema.Boolean,
+  pfPyramidError: Schema.NullOr(Schema.String),
+  pfPyramidHoveredId: Schema.NullOr(Schema.String),
+  pfPyramidSelectedId: Schema.NullOr(Schema.String)
 })
 export type AppSwarmUiState = typeof AppSwarmUiState.Type
 
@@ -360,7 +371,13 @@ export const INITIAL_APP_SWARM_UI_STATE: AppSwarmUiState = {
   advancedOpen: false,
   rewardsOpen: false,
   sheetAdvancedOpen: false,
-  graph: { selectedId: null, focusedId: null, view: "list" }
+  graph: { selectedId: null, focusedId: null, view: "list" },
+  graphMode: "global",
+  pfPyramid: null,
+  pfPyramidLoading: false,
+  pfPyramidError: null,
+  pfPyramidHoveredId: null,
+  pfPyramidSelectedId: null
 }
 
 export const redactClientTrackerUrl = (rawUrl: string): string => {

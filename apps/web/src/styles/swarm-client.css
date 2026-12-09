@@ -180,6 +180,34 @@
   padding-bottom: 8px;
 }
 
+.oa-swarm-graph-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.oa-swarm-graph-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.oa-swarm-graph-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
+.oa-swarm-graph-stats {
+  white-space: nowrap;
+}
+
 .oa-swarm-row .oa-row-stack {
   display: flex;
   flex-direction: column;
