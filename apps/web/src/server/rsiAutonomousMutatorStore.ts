@@ -5,21 +5,22 @@
  * Strict Effect v4.2.0 (`0` `console.*`, `0` `Date.now()`, `0` `fs.*Sync`, `0` raw `fetch`,
  * `0` `*Unsafe`, `0` `new Promise`, `0` `setTimeout`/`setInterval`, `0` `JSON.parse`).
  */
-import { Clock, Effect, Schema } from "effect"
+import { Clock, Effect, Ref, Schema } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import type {
   SurgeryAdapterFormat,
   SurgeryEditedModuleEntry
 } from "@openagentsinc/shared/behavioral-surgery.ts"
 import type { RsiLoopSpec } from "@openagentsinc/shared/rsi-service.ts"
-import type {
-  ActionCallerContext,
+import {
+  type ActionCallerContext,
   ActionInvokeError,
-  ActionInvokeServiceApi
+  type ActionInvokeServiceApi
 } from "./ActionInvokeService.ts"
 import type { CheckerScorecardInput } from "./behavioralSurgeryMarketplaceHelpers.ts"
 import {
   canonicalJsonString,
+  type RsiBenchmarkSynthesizerApi,
   type RsiScorerProbeRequest,
   type RsiScorerProbeResult,
   type RsiScorerRunnerApi,
@@ -29,6 +30,7 @@ import {
 import {
   parseFailureCode,
   parseLeverKind,
+  parseSynthesizeBenchmarkInput,
   pickBoolean,
   pickNumber,
   pickString,
@@ -38,7 +40,8 @@ import {
   type RsiPersistedLoraEscalationSpec,
   type RsiPersistedMutatorSpec,
   type RsiPersistedReanchorPolicySpec,
-  type StoredRsiLoopRecord
+  type StoredRsiLoopRecord,
+  type StoredSynthesizedBenchmarkMeta
 } from "./rsiLoopState.ts"
 import type { ReAnchorDevExample, ReAnchorMetricKind } from "./rsiReanchorFitter.ts"
 import type { RsiLoopShiftTargetConfig, RsiLoraEscalationConfig } from "./rsiShiftMutators.ts"
@@ -396,6 +399,9 @@ export const parsePersistedMutatorSpecFromInput = (
 export const buildTurnkeyDefaultMutatorSpec = (spec: RsiLoopSpec): RsiPersistedMutatorSpec => {
   const hasReanchor = spec.allowedLevers.includes("L-D_operator_policy")
   const hasLora = spec.allowedLevers.includes("L-F_sovereign_lora")
+  const reflectLever = spec.allowedLevers.includes("L-A_prompt_context")
+    ? "L-A_prompt_context"
+    : (spec.allowedLevers[0] ?? "L-B_skill_tool_recipe")
   return {
     ...(hasReanchor
       ? {
@@ -409,7 +415,26 @@ export const buildTurnkeyDefaultMutatorSpec = (spec: RsiLoopSpec): RsiPersistedM
     boundedReflection: {
       targetRelPath: `.openagents/rsi/${spec.slug}-playbook.md`,
       maxPromptBytes: 16_384,
-      forbiddenSubstrings: ["confirm.json", "vault.json"]
+      forbiddenSubstrings: ["confirm.json", "vault.json"],
+      lever: reflectLever,
+      candidateTemplates: [
+        {
+          id: "reflect_v1_premise_grounding",
+          lever: reflectLever,
+          hypothesisSummary: `Anchor ${spec.slug} resolution rubric with cited premise & runbook checks`,
+          content: `# ${spec.title} — Playbook v1 (tier:reflect_v1)\n\n1. Verify account & ticket premise before acting.\n2. Cite canonical runbook section and confirm resolution criteria.\n`,
+          estimatedProposerCostUsdMicros: 15_000,
+          efficiencyGainBps: 1_800
+        },
+        {
+          id: "reflect_v2_escalation_verification",
+          lever: reflectLever,
+          hypothesisSummary: `Add calibrated escalation precision & post-action verification checklist for ${spec.slug}`,
+          content: `# ${spec.title} — Playbook v2 (tier:reflect_v2)\n\n1. Verify account & ticket premise before acting.\n2. Cite canonical runbook section and confirm resolution criteria.\n3. Enforce post-resolution verification check and precision-bounded escalation.\n`,
+          estimatedProposerCostUsdMicros: 15_000,
+          efficiencyGainBps: 2_400
+        }
+      ]
     },
     patchRecipes: [],
     ...(hasLora
@@ -716,7 +741,7 @@ export const buildSimulatedCalibrateScorerRunner = (
                 durationMs: 12,
                 costUsdMicros: trialCostMicros
               }
-            : {
+              : {
                 exitCode: harnessErrors > 0 ? 2 : 0,
                 passed: harnessErrors === 0,
                 scoreBps: trialScores[req.trialIndex % Math.max(1, trialScores.length)] ?? 5_000,
@@ -729,3 +754,113 @@ export const buildSimulatedCalibrateScorerRunner = (
       )
   }
 }
+
+export const synthesizeRsiBenchmarkWorkspaceEffect = (params: {
+  readonly caller: ActionCallerContext
+  readonly input: Readonly<Record<string, unknown>>
+  readonly scope: ActionScopeKind
+  readonly scopeId: string
+  readonly actionInvoke: ActionInvokeServiceApi
+  readonly benchmarkSynthesizer: RsiBenchmarkSynthesizerApi
+  readonly bundlesCacheRef: Ref.Ref<ReadonlyMap<string, SynthesizedBenchmarkBundle>>
+  readonly saveSynthesizedMeta: (key: string, meta: StoredSynthesizedBenchmarkMeta) => void
+  readonly makeOwnerCaller: (ownerAccountId: string, origin?: string) => ActionCallerContext
+  readonly makeServiceAccountCaller: (
+    principalId: string,
+    label: string,
+    origin?: string
+  ) => ActionCallerContext
+  readonly callAction: (
+    caller: ActionCallerContext,
+    scope: ActionScopeKind,
+    scopeId: string,
+    action: string,
+    input: Readonly<Record<string, unknown>>
+  ) => Effect.Effect<Readonly<Record<string, unknown>>, ActionInvokeError>
+}) =>
+  Effect.gen(function* () {
+    const { caller, input, scope, scopeId } = params
+    const parsedReq = parseSynthesizeBenchmarkInput(input)
+    if (!parsedReq) {
+      return yield* new ActionInvokeError({
+        status: 400,
+        code: "invalid_input",
+        message:
+          "Unsupported or missing 'template' for openagents.rsi.synthesize_benchmark (expected T1_repo_performance..T6_custom_scorer)."
+      })
+    }
+
+    const bundle = yield* params.benchmarkSynthesizer.synthesizeBenchmark(parsedReq).pipe(
+      Effect.mapError(
+        (err) => new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+      )
+    )
+    yield* Ref.update(params.bundlesCacheRef, (prev) => {
+      const next = new Map(prev)
+      next.set(bundle.benchmarkId, bundle)
+      return next
+    })
+
+    const ownerCaller = params.makeOwnerCaller(caller.accountId, caller.origin)
+    const { judgePrincipalId } = yield* createJudgeServiceAccountEffect({
+      callAction: params.callAction,
+      ownerCaller,
+      scope,
+      scopeId,
+      slug: bundle.slug
+    })
+    const splitFiles = yield* writeBenchmarkSplitsToWorkspaceEffect({
+      actionInvoke: params.actionInvoke,
+      callAction: params.callAction,
+      makeServiceAccountCaller: params.makeServiceAccountCaller,
+      ownerCaller,
+      scope,
+      scopeId,
+      slug: bundle.slug,
+      judgePrincipalId,
+      bundle
+    })
+
+    yield* params.callAction(ownerCaller, scope, scopeId, "openagents.policy.grant_protected", {
+      resource_type: "file",
+      resource_id: splitFiles.confirmFileId,
+      assignee_principal_id: judgePrincipalId
+    })
+    yield* params.callAction(ownerCaller, scope, scopeId, "openagents.policy.grant_protected", {
+      resource_type: "file",
+      resource_id: splitFiles.vaultFileId,
+      assignee_principal_id: judgePrincipalId
+    })
+
+    const nowMs = yield* Clock.currentTimeMillis
+    params.saveSynthesizedMeta(`${scope}:${scopeId}:${bundle.benchmarkId}`, {
+      benchmarkId: bundle.benchmarkId,
+      scope,
+      scopeId,
+      slug: bundle.slug,
+      ownerAccountId: caller.accountId,
+      judgePrincipalId,
+      ...splitFiles,
+      synthesizedBundle: bundle,
+      createdAtMs: nowMs
+    })
+
+    return {
+      benchmark_id: bundle.benchmarkId,
+      slug: bundle.slug,
+      template: bundle.template,
+      target_kind: bundle.targetKind,
+      recommended_levers: bundle.recommendedLevers,
+      contract: bundle.contract,
+      sanitization: bundle.sanitization,
+      splits: {
+        dev_path: splitFiles.devPath,
+        dev_file_id: splitFiles.devFileId,
+        confirm_path: splitFiles.confirmPath,
+        confirm_file_id: splitFiles.confirmFileId,
+        vault_path: splitFiles.vaultPath,
+        vault_file_id: splitFiles.vaultFileId,
+        canary_case_ids: bundle.splits.canaryCaseIds
+      }
+    }
+  })

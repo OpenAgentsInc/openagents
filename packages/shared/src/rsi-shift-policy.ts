@@ -225,10 +225,14 @@ export interface RsiBudgetGateDecision {
  * Evaluates the 4-tripwire USD budget & conservation gate before running an autonomous shift.
  */
 export const evaluateRsiBudgetGate = (input: RsiBudgetGateInput): RsiBudgetGateDecision => {
+  const floorMicros = Number.isFinite(input.minAccountFloorUsdMicros)
+    ? Math.trunc(input.minAccountFloorUsdMicros)
+    : 0
   const floorHit =
     Number.isFinite(input.accountBalanceUsdMicros) &&
-    Number.isFinite(input.minAccountFloorUsdMicros) &&
-    Math.trunc(input.accountBalanceUsdMicros) < Math.trunc(input.minAccountFloorUsdMicros)
+    (floorMicros > 0
+      ? Math.trunc(input.accountBalanceUsdMicros) <= floorMicros
+      : Math.trunc(input.accountBalanceUsdMicros) < 0)
   const capHit =
     Number.isFinite(input.monthlyCapUsdMicros) &&
     input.monthlyCapUsdMicros > 0 &&

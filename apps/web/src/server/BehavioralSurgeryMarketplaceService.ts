@@ -166,7 +166,8 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
 
   const requireJob = (
     state: InternalMarketplaceState,
-    jobId: string
+    jobId: string,
+    callerAccountId?: string | undefined
   ): Effect.Effect<SurgeryMarketplaceJobRecord, BehavioralSurgeryMarketplaceError> => {
     const found = state.jobs.get(jobId.trim())
     if (!found) {
@@ -175,6 +176,19 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
           code: "not_found",
           status: 404,
           message: `Behavioral surgery job '${jobId}' was not found.`
+        })
+      )
+    }
+    if (
+      callerAccountId !== undefined &&
+      found.ownerAccountId !== undefined &&
+      found.ownerAccountId !== callerAccountId
+    ) {
+      return Effect.fail(
+        new BehavioralSurgeryMarketplaceError({
+          code: "unauthorized_signer",
+          status: 403,
+          message: "Access denied: caller is not authorized for this behavioral surgery job."
         })
       )
     }
@@ -309,6 +323,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
 
     const jobRecord: SurgeryMarketplaceJobRecord = {
       jobId,
+      ...(input.ownerAccountId !== undefined ? { ownerAccountId: input.ownerAccountId } : {}),
       spec: normalizedSpec,
       specSha256,
       buyerPubkey: orderEvent3192.pubkey,
@@ -356,7 +371,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
     const nowMs = yield* Clock.currentTimeMillis
     const nowUnixS = Math.floor(nowMs / 1_000)
     const curState = yield* Ref.get(stateRef)
-    const job = yield* requireJob(curState, input.jobId)
+    const job = yield* requireJob(curState, input.jobId, input.callerAccountId)
 
     if (job.status !== "open_order" && job.status !== "claimed_training") {
       return yield* new BehavioralSurgeryMarketplaceError({
@@ -481,7 +496,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
     const nowMs = yield* Clock.currentTimeMillis
     const nowUnixS = Math.floor(nowMs / 1_000)
     const curState = yield* Ref.get(stateRef)
-    const job = yield* requireJob(curState, input.jobId)
+    const job = yield* requireJob(curState, input.jobId, input.callerAccountId)
 
     if (!job.delivery) {
       return yield* new BehavioralSurgeryMarketplaceError({
@@ -675,7 +690,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
       const nowMs = yield* Clock.currentTimeMillis
       const nowUnixS = Math.floor(nowMs / 1_000)
       const curState = yield* Ref.get(stateRef)
-      const job = yield* requireJob(curState, input.jobId)
+      const job = yield* requireJob(curState, input.jobId, input.callerAccountId)
 
       if (job.status === "settled_published" || job.status === "rejected_quarantined") {
         return job
@@ -739,6 +754,16 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
       const deliv = job.delivery
       const publisherPriv = input.publisherPrivateKeyHex ?? defaultPublisherPriv
       const buyerPriv = input.buyerPrivateKeyHex ?? defaultBuyerPriv
+      const effectiveBuyerPubkey = input.signedPylonReceiptEvent
+        ? input.signedPylonReceiptEvent.pubkey.toLowerCase()
+        : getPublicKeyHex(buyerPriv)
+      if (!sha256HexEqual(effectiveBuyerPubkey, job.buyerPubkey)) {
+        return yield* new BehavioralSurgeryMarketplaceError({
+          code: "unauthorized_signer",
+          status: 403,
+          message: `Settlement signer (${effectiveBuyerPubkey}) does not match order buyer pubkey (${job.buyerPubkey}).`
+        })
+      }
       const publisherPubkey = input.signedExtReleaseEvent
         ? input.signedExtReleaseEvent.pubkey.toLowerCase()
         : getPublicKeyHex(publisherPriv)
@@ -831,6 +856,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
         adapterId,
         packageId,
         version,
+        ...(job.ownerAccountId !== undefined ? { ownerAccountId: job.ownerAccountId } : {}),
         publisherPubkey,
         manifest,
         manifestSha256,
@@ -912,6 +938,17 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
         code: "not_found",
         status: 404,
         message: `Published surgical adapter '${key}' was not found.`
+      })
+    }
+    if (
+      input.callerAccountId !== undefined &&
+      pkg.ownerAccountId !== undefined &&
+      pkg.ownerAccountId !== input.callerAccountId
+    ) {
+      return yield* new BehavioralSurgeryMarketplaceError({
+        code: "unauthorized_signer",
+        status: 403,
+        message: "Access denied: caller does not own this published surgical adapter."
       })
     }
 
@@ -1085,9 +1122,12 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
     }
   )
 
-  const getJob = Effect.fn("BehavioralSurgeryMarketplaceService.getJob")(function* (jobId: string) {
+  const getJob = Effect.fn("BehavioralSurgeryMarketplaceService.getJob")(function* (
+    jobId: string,
+    callerAccountId?: string | undefined
+  ) {
     const curState = yield* Ref.get(stateRef)
-    return yield* requireJob(curState, jobId)
+    return yield* requireJob(curState, jobId, callerAccountId)
   })
 
   const listCatalog = Effect.fn("BehavioralSurgeryMarketplaceService.listCatalog")(function* () {

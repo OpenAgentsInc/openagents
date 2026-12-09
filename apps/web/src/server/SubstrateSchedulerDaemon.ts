@@ -448,6 +448,10 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
     let tickHadUnexpectedFailure = false
     let sawConserve = false
 
+    if (rsiShiftRunner?.reconcileToppedUpLoops) {
+      yield* rsiShiftRunner.reconcileToppedUpLoops()
+    }
+
     const schedules = workspaceFunctions.listActiveSchedulesSync()
     for (const sched of schedules) {
       if (sched.paused) continue
@@ -463,6 +467,15 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
 
       if (scopeBreaker === "halt_cutoff" || scopeBreaker === "halt_failure_breaker") {
         schedulesHaltedByCutoff += 1
+        if (scopeBreaker === "halt_cutoff" && rsiShiftRunner) {
+          yield* rsiShiftRunner.runDueScheduleIfRsi({
+            scope: sched.scope,
+            scopeId: sched.scopeId,
+            scheduleId: sched.scheduleId,
+            scheduleName: sched.name,
+            fencingEpoch: leaseOutcome.lease?.fencingEpoch ?? 1
+          })
+        }
         continue
       }
       if (scopeBreaker === "conserve_double") {

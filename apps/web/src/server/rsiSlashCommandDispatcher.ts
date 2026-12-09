@@ -48,7 +48,11 @@ import {
   strOpt
 } from "./rsiChatControlSnapshots.ts"
 import { RsiLoopService, type RsiLoopServiceApi } from "./RsiLoopService.ts"
-import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStore.ts"
+import {
+  loadConversationSnapshot,
+  SessionEventStore,
+  type SessionEventStoreApi
+} from "./SessionEventStore.ts"
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
 
 export interface RsiSlashCommandDispatcherDeps {
@@ -126,7 +130,7 @@ export const makeRsiSlashCommandDispatcher = (
       const cleanRef = loopRef.trim()
       for (const [sc, scId] of candidateScopes) {
         const direct = yield* deps.rsiLoopService.getLoopRecordInternal(sc, scId, cleanRef)
-        if (direct) return direct
+        if (direct && direct.spec.ownerAccountId === accountId) return direct
       }
       const ownerRecords = yield* deps.rsiLoopService.listOwnerLoopRecords(accountId)
       return (
@@ -514,11 +518,19 @@ export const makeRsiSlashCommandDispatcher = (
       toolResult
     })
 
-    const snapshot = deps.sessionHub
+    const hubSnapshot = deps.sessionHub
       ? yield* deps.sessionHub
           .getSnapshot(conversationId, opts?.ctx ?? { accountId })
           .pipe(Effect.orElseSucceed(() => null))
       : null
+    const eventStoreSnapshot =
+      hubSnapshot === null && deps.sessionEventStore
+        ? yield* loadConversationSnapshot(deps.sessionEventStore, accountId, conversationId).pipe(
+            Effect.map((loaded) => (loaded !== null ? loaded.snapshot : null)),
+            Effect.orElseSucceed(() => null)
+          )
+        : null
+    const snapshot: SessionSnapshot | null = hubSnapshot ?? eventStoreSnapshot
 
     const endedAtMs = yield* Clock.currentTimeMillis
     return {

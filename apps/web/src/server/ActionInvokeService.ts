@@ -238,10 +238,29 @@ export const makeActionInvokeServiceImpl = (deps?: {
       rawScope === "team" || rawScope === "project" || rawScope === "account"
         ? rawScope
         : "account"
-    const scopeId =
+    const rawTrimmed =
       typeof rawScopeId === "string" && rawScopeId.trim().length > 0
         ? rawScopeId.trim()
+        : ""
+    const scopeId =
+      rawTrimmed.length > 0 &&
+      !(scope === "account" && (rawTrimmed === "self" || rawTrimmed === "me"))
+        ? rawTrimmed
         : caller.accountId
+    if (
+      scope === "account" &&
+      scopeId !== caller.accountId &&
+      caller.kind !== "service_account" &&
+      caller.kind !== "workload"
+    ) {
+      throw new ActionInvokeError({
+        status: 403,
+        code: "permission_denied",
+        message: "Cross-tenant account scope access is forbidden.",
+        outcome: "not_started",
+        reason: "cross_tenant_denied"
+      })
+    }
     return { scope, scopeId }
   }
 

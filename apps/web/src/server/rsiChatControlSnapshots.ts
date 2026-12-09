@@ -254,7 +254,7 @@ export const inferSlashGoalTemplateSpec = (
   const repoSlug = repoMatch?.[1] ?? repoSlugFallback
 
   if (/\b(support|ticket|zendesk|intercom|helpdesk|escalat)/i.test(lower)) {
-    const records = Array.from({ length: 12 }, (_, i) => ({
+    const records = Array.from({ length: 20 }, (_, i) => ({
       thread_id: `th_${slug}_${i + 1}`,
       inbound_messages: [
         `Customer request #${i + 1}: ${goal || "Verify billing & workspace access resolution"}`
@@ -278,7 +278,7 @@ export const inferSlashGoalTemplateSpec = (
   if (/\b(browser|playwright|e2e\s+flow|checkout\s+flow)\b|https?:\/\//i.test(lower)) {
     const urlMatch = /(https?:\/\/[^\s]+)/i.exec(goal)
     const entryUrl = urlMatch?.[1] ?? "https://app.example.com"
-    const fixtures = Array.from({ length: 12 }, (_, i) => ({
+    const fixtures = Array.from({ length: 20 }, (_, i) => ({
       fixtureId: `fx_${i + 1}`,
       category: i % 2 === 0 ? "happy_path" : "edge_validation",
       fixtureInputs: { step: i + 1 },
@@ -308,8 +308,8 @@ export const inferSlashGoalTemplateSpec = (
     targetKind: "codebase",
     repoSlug,
     direction: isLatencyGoal ? "minimize" : "maximize",
-    unitLabel: isLatencyGoal ? "p95_ms" : "score_bps",
-    workloadCount: 12
+    unitLabel: isLatencyGoal ? "p95_ms" : "Pass (%)",
+    workloadCount: 20
   }
 }
 

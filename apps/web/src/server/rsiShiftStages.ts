@@ -453,7 +453,10 @@ export const executeShiftStages4And5Effect = (
           ...applied.surgeryJobSpec!,
           job_id: `surg_${rec.spec.slug}_${claimId}`
         }
-        const posted = yield* surgeryMarketplace.postOrder({ spec: jobSpecForClaim })
+        const posted = yield* surgeryMarketplace.postOrder({
+          spec: jobSpecForClaim,
+          ownerAccountId: rec.spec.ownerAccountId
+        })
         yield* surgeryMarketplace.registerPylonBeacon({
           pylonId: "pylon_rsi_lora_auto_01",
           hardwareClass: "tpu-v6e-8"

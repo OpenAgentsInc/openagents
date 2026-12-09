@@ -164,9 +164,27 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
     }
   }
 
+  const isCrossTenantRsiFileDenied = (
+    doc: StoredKnowledgeFileDoc,
+    caller: {
+      readonly accountId: string
+      readonly kind?: string | undefined
+      readonly pinnedScope?: unknown
+    }
+  ): boolean =>
+    doc.canonicalPath.startsWith("/workspace/rsi/") &&
+    doc.ownerAccountId !== caller.accountId &&
+    caller.kind !== "service_account" &&
+    caller.kind !== "workload" &&
+    caller.pinnedScope === undefined
+
   const checkReadableFileOr404 = (
     doc: StoredKnowledgeFileDoc | undefined,
-    callerAccountId: string,
+    caller: {
+      readonly accountId: string
+      readonly kind?: string | undefined
+      readonly pinnedScope?: unknown
+    },
     rawPathForError: string
   ): StoredKnowledgeFileDoc => {
     if (!doc) {
@@ -176,12 +194,28 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
         message: `File '${rawPathForError}' not found.`
       })
     }
-    const isOwner = doc.ownerAccountId === callerAccountId
+    if (isCrossTenantRsiFileDenied(doc, caller)) {
+      throw new ActionInvokeError({
+        status: 403,
+        code: "permission_denied",
+        message: "Access denied: caller is not authorized to read another tenant's RSI file.",
+        reason: "cross_tenant_denied"
+      })
+    }
+    const isOwner = doc.ownerAccountId === caller.accountId
     const access = admitFileAccess({
       rootKind: doc.rootKind,
       isOwner,
       isProtected: doc.visibility === "protected"
     })
+    if (doc.visibility === "protected" && !isOwner) {
+      throw new ActionInvokeError({
+        status: 403,
+        code: "permission_denied",
+        message: "Target resource is owner-protected; explicit grant required.",
+        reason: "protected_resource"
+      })
+    }
     if (access !== "ok") {
       throw new ActionInvokeError({
         status: 404,
@@ -301,7 +335,7 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
           const key = fileKey(scope, scopeId, parsed.value.canonicalPath)
           let doc = files.get(key)
           if (doc) {
-            checkReadableFileOr404(doc, caller.accountId, parsed.value.canonicalPath)
+            checkReadableFileOr404(doc, caller, parsed.value.canonicalPath)
             if (doc.activeLease && doc.activeLease.expiresAtMs > nowMs) {
               const requestedId =
                 typeof input["lease_id"] === "string" ? input["lease_id"].trim() : ""
@@ -368,7 +402,7 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
           const key = fileKey(scope, scopeId, parsed.value.canonicalPath)
           const doc = checkReadableFileOr404(
             files.get(key),
-            caller.accountId,
+            caller,
             parsed.value.canonicalPath
           )
           const leaseId = typeof input["lease_id"] === "string" ? input["lease_id"].trim() : ""
@@ -451,11 +485,20 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
             })
           }
 
+          if (doc && isCrossTenantRsiFileDenied(doc, caller)) {
+            throw new ActionInvokeError({
+              status: 403,
+              code: "permission_denied",
+              message: "Access denied: caller is not authorized to modify another tenant's RSI file.",
+              reason: "cross_tenant_denied"
+            })
+          }
           if (doc && doc.visibility === "protected" && doc.ownerAccountId !== caller.accountId) {
             throw new ActionInvokeError({
-              status: 404,
-              code: "resource_not_found",
-              message: `File '${parsed.value.canonicalPath}' not found.`
+              status: 403,
+              code: "permission_denied",
+              message: "Target resource is owner-protected; explicit grant required.",
+              reason: "protected_resource"
             })
           }
 
@@ -562,7 +605,7 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
           }
           const doc = checkReadableFileOr404(
             files.get(fileKey(scope, scopeId, parsed.value.canonicalPath)),
-            caller.accountId,
+            caller,
             parsed.value.canonicalPath
           )
           const requestedVer =
@@ -611,7 +654,7 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
           }
           const doc = checkReadableFileOr404(
             files.get(fileKey(scope, scopeId, parsed.value.canonicalPath)),
-            caller.accountId,
+            caller,
             parsed.value.canonicalPath
           )
           return { file: toPublicFileSummary(doc, Date.now()) }
@@ -631,6 +674,9 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
           const rows = Array.from(files.values())
             .filter((doc) => {
               if (doc.scope !== scope || doc.scopeId !== scopeId || doc.latestVersion === 0) {
+                return false
+              }
+              if (isCrossTenantRsiFileDenied(doc, caller)) {
                 return false
               }
               const access = admitFileAccess({
@@ -672,7 +718,7 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
           }
           const doc = checkReadableFileOr404(
             files.get(fileKey(scope, scopeId, parsed.value.canonicalPath)),
-            caller.accountId,
+            caller,
             parsed.value.canonicalPath
           )
           const versions: ReadonlyArray<KnowledgeFileVersionRecord> = doc.versions.map((v) => ({
@@ -753,6 +799,10 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
             if (doc.scope !== scope || doc.scopeId !== scopeId || doc.latestVersion === 0) {
               continue
             }
+            if (isCrossTenantRsiFileDenied(doc, caller)) {
+              seenFileIds.add(doc.fileId)
+              continue
+            }
             const access = admitFileAccess({
               rootKind: doc.rootKind,
               isOwner: doc.ownerAccountId === caller.accountId,
@@ -785,6 +835,22 @@ export const makeWorkspaceKnowledgeAndTelemetryServiceImpl = (deps: {
               continue
             }
             const tags = actionInvoke.getResourceTags(scope, scopeId, res.resourceType, res.id)
+            const isRsiScopedResource =
+              res.resourceType === "rsi_loop" ||
+              res.displayName.startsWith("/workspace/rsi/") ||
+              res.displayName.startsWith("rsi_") ||
+              res.displayName.startsWith("rsi:") ||
+              res.displayName.startsWith("rsi-shift-") ||
+              tags.some((t) => t.startsWith("rsi:"))
+            if (
+              isRsiScopedResource &&
+              res.ownerAccountId !== caller.accountId &&
+              caller.kind !== "service_account" &&
+              caller.kind !== "workload" &&
+              caller.pinnedScope === undefined
+            ) {
+              continue
+            }
             const configSummary = JSON.stringify(res.configuration)
             const sc = scoreText(
               `${res.resourceType} ${configSummary} ${tags.join(" ")}`,

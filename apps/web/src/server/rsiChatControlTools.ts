@@ -33,6 +33,7 @@ import {
   type RegisteredActionHandlerSpec
 } from "./ActionInvokeService.ts"
 import type { RsiLoopServiceApi } from "./RsiLoopService.ts"
+import { assertLoopCallerAuthorized } from "./rsiLoopState.ts"
 import {
   asRec,
   boolOpt,
@@ -122,6 +123,7 @@ export const buildRsiChatControlToolSpecs = (
       let wasPausedCutoff = false
 
       if (rec !== null) {
+        yield* assertLoopCallerAuthorized(rec, caller)
         systemTag = rec.spec.budget.systemTag
         loopId = rec.spec.loopId
         minFloorMicros =

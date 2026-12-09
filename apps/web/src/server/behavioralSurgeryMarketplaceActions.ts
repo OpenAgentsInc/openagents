@@ -99,7 +99,7 @@ export const registerBehavioralSurgeryActions = (
           quorum_threshold: { type: "integer" }
         }
       },
-      invoke: ({ input }) =>
+      invoke: ({ caller, input }) =>
         Effect.gen(function* () {
           const nowMs = yield* Clock.currentTimeMillis
           const rawSpec = isValidNonZeroSha256Hex(input["base_model_sha256"])
@@ -148,7 +148,9 @@ export const registerBehavioralSurgeryActions = (
               message: parsed.error
             })
           }
-          const job = yield* api.postOrder({ spec: parsed.value }).pipe(Effect.mapError(toActionError))
+          const job = yield* api
+            .postOrder({ spec: parsed.value, ownerAccountId: caller.accountId })
+            .pipe(Effect.mapError(toActionError))
           return {
             job_id: job.jobId,
             status: job.status,
@@ -179,7 +181,7 @@ export const registerBehavioralSurgeryActions = (
           exposure_ledger_clean: { type: "boolean" }
         }
       },
-      invoke: ({ input }) =>
+      invoke: ({ caller, input }) =>
         Effect.gen(function* () {
           const jobId = pickString(input, "job_id", "jobId")
           if (!jobId) {
@@ -192,7 +194,7 @@ export const registerBehavioralSurgeryActions = (
           const rawFmt = pickString(input, "format")
           const format: SurgeryAdapterFormat =
             rawFmt === "peft_safetensors" ? "peft_safetensors" : "gguf_lora_v3"
-          const curJob = yield* api.getJob(jobId).pipe(Effect.mapError(toActionError))
+          const curJob = yield* api.getJob(jobId, caller.accountId).pipe(Effect.mapError(toActionError))
           const modules = parseModuleEntriesFromAction(
             input["module_targets"] ?? input["moduleTargets"],
             curJob.spec.max_rank
@@ -200,6 +202,7 @@ export const registerBehavioralSurgeryActions = (
           const updated = yield* api
             .deliverAdapter({
               jobId,
+              callerAccountId: caller.accountId,
               pylonId: pickString(input, "pylon_id", "pylonId"),
               format,
               fileName: pickString(input, "file_name", "fileName"),
@@ -245,7 +248,7 @@ export const registerBehavioralSurgeryActions = (
           gate6_voice_parity_pass: { type: "boolean" }
         }
       },
-      invoke: ({ input }) =>
+      invoke: ({ caller, input }) =>
         Effect.gen(function* () {
           const jobId = pickString(input, "job_id", "jobId")
           if (!jobId) {
@@ -259,6 +262,7 @@ export const registerBehavioralSurgeryActions = (
           const { job, report } = yield* api
             .verifyDeliveryWithChecker({
               jobId,
+              callerAccountId: caller.accountId,
               scorecard: {
                 ...(pickBoolean(scObj, "gate1_qualify_passed", "gate1QualifyPassed") !== undefined
                   ? {
@@ -330,7 +334,7 @@ export const registerBehavioralSurgeryActions = (
           rsi_confirm_passed: { type: "boolean" }
         }
       },
-      invoke: ({ input }) =>
+      invoke: ({ caller, input }) =>
         Effect.gen(function* () {
           const jobId = pickString(input, "job_id", "jobId")
           if (!jobId) {
@@ -343,6 +347,7 @@ export const registerBehavioralSurgeryActions = (
           const settled = yield* api
             .settleAndPublish({
               jobId,
+              callerAccountId: caller.accountId,
               packageSlug: pickString(input, "package_slug", "packageSlug"),
               version: pickString(input, "version"),
               rsiConfirmPassed: pickBoolean(input, "rsi_confirm_passed", "rsiConfirmPassed")
@@ -369,7 +374,7 @@ export const registerBehavioralSurgeryActions = (
           reason: { type: "string" }
         }
       },
-      invoke: ({ input }) =>
+      invoke: ({ caller, input }) =>
         Effect.gen(function* () {
           const adapterId = pickString(input, "adapter_id", "adapterId", "adapter_sha256")
           if (!adapterId) {
@@ -382,6 +387,7 @@ export const registerBehavioralSurgeryActions = (
           const revoked = yield* api
             .revokeAdapter({
               adapterIdOrSha256: adapterId,
+              callerAccountId: caller.accountId,
               reason: pickString(input, "reason") ?? "revoked_via_action_bus"
             })
             .pipe(Effect.mapError(toActionError))
@@ -407,7 +413,7 @@ export const registerBehavioralSurgeryActions = (
           job_id: { type: "string" }
         }
       },
-      invoke: ({ input }) =>
+      invoke: ({ caller, input }) =>
         Effect.gen(function* () {
           const jobId = pickString(input, "job_id", "jobId")
           if (!jobId) {
@@ -417,7 +423,7 @@ export const registerBehavioralSurgeryActions = (
               message: "'job_id' is required."
             })
           }
-          const job = yield* api.getJob(jobId).pipe(Effect.mapError(toActionError))
+          const job = yield* api.getJob(jobId, caller.accountId).pipe(Effect.mapError(toActionError))
           return {
             receipt: toSurgeryForgeShiftReceipt(job)
           }

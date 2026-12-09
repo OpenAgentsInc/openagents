@@ -50,7 +50,6 @@ import {
 } from "./rsiDseInvariants.ts"
 import {
   countLessonsInMarkdown,
-  DOGFOOD_RSI_LOOP_PRESETS,
   matchesAnyForbiddenGlob,
   normalizeHypothesisSignature,
   parseFailureCode,
@@ -104,7 +103,8 @@ export interface RsiRuntimeBridge {
   readonly requireLoopRecord: (
     scope: ActionScopeKind,
     scopeId: string,
-    rawKey: string | undefined
+    rawKey: string | undefined,
+    caller?: ActionCallerContext | undefined
   ) => Effect.Effect<StoredRsiLoopRecord, ActionInvokeError>
   readonly saveLoopRecord: (rec: StoredRsiLoopRecord) => void
   readonly emitEvent: (loopId: string, kind: RsiLoopLifecycleEventKind) => Effect.Effect<boolean>
@@ -130,6 +130,7 @@ export interface RsiRuntimeBridge {
     readonly amountUsdMicros: number
     readonly reason: string
     readonly stopReason?: string | undefined
+    readonly idempotencyKey?: string | undefined
   }) => Effect.Effect<number, ActionInvokeError>
   readonly handleSynthesizeBenchmark: (
     params: RsiActionHandlerInput
@@ -153,6 +154,9 @@ export interface RsiRuntimeBridge {
     params: RsiActionHandlerInput
   ) => Effect.Effect<unknown, ActionInvokeError>
   readonly handleLedger: (
+    params: RsiActionHandlerInput
+  ) => Effect.Effect<unknown, ActionInvokeError>
+  readonly handleBootstrapDogfood: (
     params: RsiActionHandlerInput
   ) => Effect.Effect<unknown, ActionInvokeError>
 }
@@ -182,7 +186,8 @@ export const buildRsiActionSpecs = (
     const rec = yield* rt.requireLoopRecord(
       scope,
       scopeId,
-      pickString(input, "loop_id", "loopId", "slug")
+      pickString(input, "loop_id", "loopId", "slug"),
+      caller
     )
 
     if (rec.spec.status === "frozen_overfit_audit") {
@@ -402,7 +407,8 @@ export const buildRsiActionSpecs = (
         const rec = yield* rt.requireLoopRecord(
           scope,
           scopeId,
-          pickString(input, "loop_id", "loopId", "slug")
+          pickString(input, "loop_id", "loopId", "slug"),
+          caller
         )
         const claimId =
           pickString(input, "claim_id", "claimId", "experiment_id", "experimentId") ??
@@ -423,6 +429,20 @@ export const buildRsiActionSpecs = (
             code: "invalid_input",
             message: "Invalid 'rung': expected rung0 | rung0_5 | rung1 | rung2 | rung3 | rung4."
           })
+        }
+
+        const existingRungVerdict = expState.rungVerdicts[rung]
+        if (
+          existingRungVerdict !== undefined &&
+          pickBoolean(input, "force_reevaluate", "forceReevaluate") !== true
+        ) {
+          return {
+            verdict: existingRungVerdict,
+            replayed: true,
+            experiment_total_spent_usd_micros: expState.totalSpentUsdMicros,
+            experiment_total_spent_usd: formatRsiUsdCredits(expState.totalSpentUsdMicros),
+            loop_status: rec.spec.status
+          }
         }
 
         if (rung === "rung_3_confirm_abba" || rung === "rung_4_vault_audit") {
@@ -732,7 +752,8 @@ export const buildRsiActionSpecs = (
           rec,
           amountUsdMicros: actualRungSpendMicros,
           reason: `rsi_${rung}:${claimId}`,
-          stopReason
+          stopReason,
+          idempotencyKey: `rsi_${rung}:${claimId}`
         })
 
         const verdict: RsiRungVerdict = {
@@ -803,7 +824,8 @@ export const buildRsiActionSpecs = (
     const rec = yield* rt.requireLoopRecord(
       scope,
       scopeId,
-      pickString(input, "loop_id", "loopId", "slug")
+      pickString(input, "loop_id", "loopId", "slug"),
+      caller
     )
     const claimId =
       pickString(input, "claim_id", "claimId", "experiment_id", "experimentId") ??
@@ -815,6 +837,64 @@ export const buildRsiActionSpecs = (
         code: "resource_not_found",
         message: `Experiment claim '${String(claimId ?? "")}' was not found on loop '${rec.spec.loopId}'.`
       })
+    }
+
+    if (expState.status === "promoted") {
+      const existingPromo =
+        rec.promotions.find((p) => p.claimId === claimId) ??
+        rec.promotions[rec.promotions.length - 1]
+      if (existingPromo) {
+        const replayJson = yield* encodeRsiPromotionReceiptJsonEffect(existingPromo).pipe(
+          Effect.mapError(
+            (err) =>
+              new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+          )
+        )
+        return {
+          decision: "promote" as const,
+          admitted: true,
+          replayed: true,
+          reason: existingPromo.reason,
+          loop: rec.spec,
+          receipt: existingPromo,
+          promotion_receipt: existingPromo,
+          promotion_receipt_json: replayJson
+        }
+      }
+    }
+    if (expState.status === "rolled_back") {
+      return {
+        decision: "rollback" as const,
+        replayed: true,
+        reason: "already_rolled_back",
+        loop: rec.spec,
+        dead_end: {
+          claim_id: claimId,
+          signature: expState.claim.deadEndSignature,
+          first_bad_seq: 1,
+          failure_code: expState.lastFailureCode ?? "F7_DEAD_END_THRASH",
+          reason: "Replayed terminal rollback",
+          lessons_path: rec.files.lessonsPath,
+          lessons_count: rec.lessonsCount
+        }
+      }
+    }
+
+    const explicitPromoteDebit = Math.max(
+      0,
+      Math.trunc(
+        pickNumber(input, "debit_usd_micros", "debitUsdMicros", "spent_usd_micros", "spentUsdMicros") ?? 0
+      )
+    )
+    if (explicitPromoteDebit > 0 && expState.totalSpentUsdMicros === 0) {
+      yield* rt.debitLoopCreditsAndTag({
+        caller,
+        rec,
+        amountUsdMicros: explicitPromoteDebit,
+        reason: `rsi_promote:${claimId}`,
+        idempotencyKey: `rsi_promote:${claimId}`
+      })
+      expState.totalSpentUsdMicros += explicitPromoteDebit
     }
 
     if (!rec.waitingTopupRunId) {
@@ -1227,111 +1307,6 @@ export const buildRsiActionSpecs = (
     }
   })
 
-  const handleBootstrapDogfood = Effect.fn("RsiLoopService.bootstrapDogfood")(function* (
-    params: RsiActionHandlerInput
-  ) {
-    const { caller, input, scope, scopeId } = params
-    const projectId =
-      pickString(input, "project_id", "projectId") ??
-      (scope === "project" ? scopeId : "prj_openagents_dogfood")
-
-    const results: Array<{
-      readonly loop_id: string
-      readonly slug: string
-      readonly system_tag: string
-      readonly status: RsiLoopStatus
-      readonly already_bootstrapped: boolean
-      readonly monthly_cap_usd: string
-      readonly baseline_score_bps: number | null
-      readonly champion_score_bps: number | null
-    }> = []
-
-    for (const preset of DOGFOOD_RSI_LOOP_PRESETS) {
-      const existing = rt.findLoopRecord(scope, scopeId, preset.slug)
-      if (existing) {
-        results.push({
-          loop_id: existing.spec.loopId,
-          slug: existing.spec.slug,
-          system_tag: existing.spec.budget.systemTag,
-          status: existing.spec.status,
-          already_bootstrapped: true,
-          monthly_cap_usd: formatRsiUsdCredits(existing.spec.budget.monthlyCapUsdMicros),
-          baseline_score_bps: existing.spec.baselineScoreBps,
-          champion_score_bps: existing.spec.championScoreBps
-        })
-        continue
-      }
-
-      const synthRes = yield* rt.handleSynthesizeBenchmark({
-        caller,
-        scope,
-        scopeId,
-        input: {
-          template: "T1_repo_performance",
-          slug: preset.slug,
-          repo_slug: preset.repoSlug,
-          golden_test_cmd: preset.goldenTestCmd,
-          bench_cmd: preset.benchCmd,
-          direction: preset.direction,
-          unit_label: preset.unitLabel,
-          workload_count: 20
-        }
-      })
-
-      const created = yield* rt.createLoopInternal({
-        caller,
-        scope,
-        scopeId,
-        input: {
-          slug: preset.slug,
-          project_id: projectId,
-          title: preset.title,
-          goal_statement: preset.goalStatement,
-          target_kind: preset.targetKind,
-          allowed_levers: preset.allowedLevers,
-          promotion_mode: preset.promotionMode,
-          benchmark_id: synthRes.benchmark_id,
-          monthly_cap_usd_micros: preset.monthlyCapUsdMicros,
-          min_account_floor_usd_micros: preset.minAccountFloorUsdMicros,
-          max_experiment_usd_micros: preset.maxExperimentUsdMicros
-        }
-      })
-
-      const calibrated = yield* rt.handleCalibrate({
-        caller,
-        scope,
-        scopeId,
-        input: {
-          loop_id: created.loop.loopId,
-          calibration_usd_micros: 0,
-          probe_simulation: {
-            null_passed: false,
-            broken_golden_caught: true,
-            trial_scores_bps: [
-              preset.baselineScoreBps,
-              preset.baselineScoreBps,
-              preset.baselineScoreBps
-            ],
-            trial_cost_usd_micros: 0
-          }
-        }
-      })
-
-      results.push({
-        loop_id: calibrated.loop.loopId,
-        slug: calibrated.loop.slug,
-        system_tag: calibrated.loop.budget.systemTag,
-        status: calibrated.loop.status,
-        already_bootstrapped: false,
-        monthly_cap_usd: formatRsiUsdCredits(calibrated.loop.budget.monthlyCapUsdMicros),
-        baseline_score_bps: calibrated.loop.baselineScoreBps,
-        champion_score_bps: calibrated.loop.championScoreBps
-      })
-    }
-
-    return { currency: "USD", count: results.length, loops: results }
-  })
-
   return [
     {
       name: "openagents.rsi.synthesize_benchmark",
@@ -1378,27 +1353,18 @@ export const buildRsiActionSpecs = (
         "Verify live 403 holdout boundaries (`openagents.policy.probe_boundaries`), execute Day-Zero Null/Oracle/CV calibration, debit USD-micros, and transition loop `calibrating -> ready`.",
       effect: "write",
       idempotency: "idempotency_key",
-      inputSchema: objSchema(["loop_id"], {
-        loop_id: { type: "string" },
-        calibration_trials: { type: "integer" }
-      }),
+      inputSchema: objSchema(["loop_id"], { loop_id: { type: "string" }, calibration_trials: { type: "integer" } }),
       invoke: ({ caller, input, scope, scopeId }) =>
         rt.handleCalibrate({ caller, input, scope, scopeId })
     },
     {
       name: "openagents.rsi.start",
       version: 1,
-      description:
-        "Arm the RRULE shift schedule on SubstrateSchedulerDaemon for a calibrated RSI loop (CAS `expected_revision`).",
+      description: "Arm the RRULE shift schedule on SubstrateSchedulerDaemon for a calibrated RSI loop (CAS `expected_revision`).",
       effect: "write",
       idempotency: "idempotency_key",
-      inputSchema: objSchema(["loop_id"], {
-        loop_id: { type: "string" },
-        rrule: { type: "string" },
-        expected_revision: { type: "integer" }
-      }),
-      invoke: ({ caller, input, scope, scopeId }) =>
-        rt.handleStart({ caller, input, scope, scopeId })
+      inputSchema: objSchema(["loop_id"], { loop_id: { type: "string" }, rrule: { type: "string" }, expected_revision: { type: "integer" } }),
+      invoke: ({ caller, input, scope, scopeId }) => rt.handleStart({ caller, input, scope, scopeId })
     },
     {
       name: "openagents.rsi.pause",
@@ -1470,7 +1436,7 @@ export const buildRsiActionSpecs = (
       effect: "write",
       idempotency: "idempotency_key",
       inputSchema: objSchema([], { project_id: { type: "string" } }),
-      invoke: ({ caller, input, scope, scopeId }) => handleBootstrapDogfood({ caller, input, scope, scopeId })
+      invoke: ({ caller, input, scope, scopeId }) => rt.handleBootstrapDogfood({ caller, input, scope, scopeId })
     }
   ]
 }

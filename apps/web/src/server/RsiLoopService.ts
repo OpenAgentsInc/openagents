@@ -57,6 +57,7 @@ import {
   createJudgeServiceAccountEffect,
   parsePersistedMutatorSpecFromInput,
   type RsiPersistedMutatorSpec,
+  synthesizeRsiBenchmarkWorkspaceEffect,
   writeBenchmarkSplitsToWorkspaceEffect
 } from "./rsiAutonomousMutatorStore.ts"
 import {
@@ -66,6 +67,7 @@ import {
 } from "./rsiLoopDogfoodSpecs.ts"
 import { buildRsiLifecycleHandlers } from "./rsiLoopLifecycleSpecs.ts"
 import {
+  assertLoopCallerAuthorized,
   buildInitialLessonsMarkdown,
   makeRsiDatabaseSlug,
   normalizeRsiSlug,
@@ -85,7 +87,11 @@ import {
   type StoredRsiLoopRecord,
   type StoredSynthesizedBenchmarkMeta
 } from "./rsiLoopState.ts"
-import { PersistedMap, type SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
+import {
+  PersistedMap,
+  PersistedSet,
+  type SubstratePersistenceAdapter
+} from "./substrateSqliteStore.ts"
 
 export interface RsiLoopEvent {
   readonly loopId: string
@@ -136,6 +142,7 @@ export interface RsiLoopServiceApi {
     { readonly loopId: string; readonly fencingEpoch: number; readonly status: RsiLoopStatus },
     ActionInvokeError
   >
+  readonly reconcileToppedUpLoops: () => Effect.Effect<number>
 }
 
 export interface MakeRsiLoopServiceDeps {
@@ -202,12 +209,9 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     store,
     "rsi.synthesized_benchmarks"
   )
-
-  if (creditLedger?.subscribeBalanceChanges) {
-    creditLedger.subscribeBalanceChanges((ev) => {
-      void ev
-    })
-  }
+  const appliedDebitKeys = new PersistedSet(store, "rsi.debit_idempotency")
+  const ctxServices = yield* Effect.context<never>()
+  const runFork = Effect.runForkWith(ctxServices)
 
   const emitEvent = Effect.fn("RsiLoopService.emitEvent")(function* (
     loopId: string,
@@ -257,7 +261,8 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
   const requireLoopRecord = (
     scope: ActionScopeKind,
     scopeId: string,
-    rawKey: string | undefined
+    rawKey: string | undefined,
+    caller?: ActionCallerContext | undefined
   ): Effect.Effect<StoredRsiLoopRecord, ActionInvokeError> => {
     const key = (rawKey ?? "").trim()
     if (key.length === 0) {
@@ -278,6 +283,9 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
           message: `RSI loop '${key}' was not found in ${scope}:${scopeId}.`
         })
       )
+    }
+    if (caller !== undefined) {
+      return assertLoopCallerAuthorized(found, caller).pipe(Effect.as(found))
     }
     return Effect.succeed(found)
   }
@@ -328,8 +336,19 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     readonly amountUsdMicros: number
     readonly reason: string
     readonly stopReason?: string | undefined
+    readonly idempotencyKey?: string | undefined
   }) {
     const micros = Math.max(0, Math.trunc(params.amountUsdMicros))
+    const rawDedupe = (params.idempotencyKey ?? params.reason).trim()
+    if (rawDedupe.length > 0) {
+      const debitKey = `${params.rec.scope}:${params.rec.scopeId}:${params.rec.spec.loopId}:${rawDedupe}`
+      if (appliedDebitKeys.has(debitKey)) {
+        return params.rec.periodSpendUsdMicros
+      }
+      if (micros > 0) {
+        appliedDebitKeys.add(debitKey)
+      }
+    }
     const nowMs = yield* Clock.currentTimeMillis
     const ownerCaller = makeOwnerCaller(params.rec.spec.ownerAccountId, params.caller.origin)
 
@@ -380,11 +399,72 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     makeOwnerCaller,
     callAction,
     requireLoopRecord,
+    findLoopRecord,
     saveLoopRecord,
     emitEvent,
-    resolveEffectiveAccountBalanceMicros
+    resolveEffectiveAccountBalanceMicros,
+    handleSynthesizeBenchmark: (p) => handleSynthesizeBenchmark(p),
+    createLoopInternal: (p) => createLoopInternal(p),
+    handleCalibrate: (p) => handleCalibrate(p)
   })
   const { ensureTopupWaitWorkflowParked, evaluateLoopCutoffLive } = lifecycle
+
+  const reconcileAccountTopupEffect = (
+    accountId: string,
+    explicitBalanceMicros?: number | undefined
+  ): Effect.Effect<number> =>
+    Effect.gen(function* () {
+      let resumedCount = 0
+      for (const rec of loops.values()) {
+        const matchesOwner =
+          rec.spec.ownerAccountId === accountId ||
+          (rec.spec.teamId !== null && `team:${rec.spec.teamId}` === accountId)
+        if (!matchesOwner) continue
+        if (explicitBalanceMicros !== undefined) {
+          yield* Ref.update(syncedBalanceOverridesRef, (prev) => {
+            const next = new Map(prev)
+            next.set(`${rec.scope}:${rec.scopeId}:${rec.spec.ownerAccountId}`, explicitBalanceMicros)
+            return next
+          })
+        }
+        if (rec.spec.status !== "paused_cutoff") continue
+        const liveBal = yield* resolveEffectiveAccountBalanceMicros(
+          rec.scope,
+          rec.scopeId,
+          rec.spec.ownerAccountId,
+          explicitBalanceMicros
+        )
+        const aboveFloor =
+          rec.spec.budget.minAccountFloorUsdMicros > 0
+            ? liveBal > rec.spec.budget.minAccountFloorUsdMicros
+            : liveBal >= 0
+        if (aboveFloor && rec.periodSpendUsdMicros < rec.spec.budget.monthlyCapUsdMicros) {
+          const res = yield* lifecycle
+            .handleResume({
+              caller: makeOwnerCaller(rec.spec.ownerAccountId),
+              scope: rec.scope,
+              scopeId: rec.scopeId,
+              input: {
+                loop_id: rec.spec.loopId,
+                auto_resumed_by_billing: true,
+                balance_usd_micros: liveBal
+              }
+            })
+            .pipe(Effect.orElseSucceed(() => ({ resumed: false })))
+          if (asRecord(res)["resumed"] === true) resumedCount += 1
+        }
+      }
+      return resumedCount
+    })
+
+  if (creditLedger?.subscribeBalanceChanges) {
+    const unsub = creditLedger.subscribeBalanceChanges((ev) => {
+      if (ev.nextBalanceMicros > ev.prevBalanceMicros) {
+        runFork(reconcileAccountTopupEffect(ev.accountId, ev.nextBalanceMicros).pipe(Effect.ignore))
+      }
+    })
+    yield* Effect.addFinalizer(() => Effect.sync(unsub))
+  }
 
   const createJudgeServiceAccount = (
     ownerCaller: ActionCallerContext,
@@ -411,86 +491,16 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
   const handleSynthesizeBenchmark = Effect.fn("RsiLoopService.synthesizeBenchmark")(function* (
     params: RsiActionHandlerInput
   ) {
-    const { caller, input, scope, scopeId } = params
-    const parsedReq = parseSynthesizeBenchmarkInput(input)
-    if (!parsedReq) {
-      return yield* new ActionInvokeError({
-        status: 400,
-        code: "invalid_input",
-        message:
-          "Unsupported or missing 'template' for openagents.rsi.synthesize_benchmark (expected T1_repo_performance..T6_custom_scorer)."
-      })
-    }
-
-    const bundle = yield* benchmarkSynthesizer.synthesizeBenchmark(parsedReq).pipe(
-      Effect.mapError(
-        (err) => new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
-      )
-    )
-    yield* Ref.update(bundlesCacheRef, (prev) => {
-      const next = new Map(prev)
-      next.set(bundle.benchmarkId, bundle)
-      return next
+    return yield* synthesizeRsiBenchmarkWorkspaceEffect({
+      ...params,
+      actionInvoke,
+      benchmarkSynthesizer,
+      bundlesCacheRef,
+      saveSynthesizedMeta: (key, meta) => synthesizedBenchMeta.set(key, meta),
+      makeOwnerCaller,
+      makeServiceAccountCaller: makeServiceAccountInternalCaller,
+      callAction
     })
-
-    const ownerCaller = makeOwnerCaller(caller.accountId, caller.origin)
-    const { judgePrincipalId } = yield* createJudgeServiceAccount(
-      ownerCaller,
-      scope,
-      scopeId,
-      bundle.slug
-    )
-    const splitFiles = yield* writeBenchmarkSplitsToWorkspace({
-      ownerCaller,
-      scope,
-      scopeId,
-      slug: bundle.slug,
-      judgePrincipalId,
-      bundle
-    })
-
-    yield* callAction(ownerCaller, scope, scopeId, "openagents.policy.grant_protected", {
-      resource_type: "file",
-      resource_id: splitFiles.confirmFileId,
-      assignee_principal_id: judgePrincipalId
-    })
-    yield* callAction(ownerCaller, scope, scopeId, "openagents.policy.grant_protected", {
-      resource_type: "file",
-      resource_id: splitFiles.vaultFileId,
-      assignee_principal_id: judgePrincipalId
-    })
-
-    const nowMs = yield* Clock.currentTimeMillis
-    synthesizedBenchMeta.set(`${scope}:${scopeId}:${bundle.benchmarkId}`, {
-      benchmarkId: bundle.benchmarkId,
-      scope,
-      scopeId,
-      slug: bundle.slug,
-      ownerAccountId: caller.accountId,
-      judgePrincipalId,
-      ...splitFiles,
-      synthesizedBundle: bundle,
-      createdAtMs: nowMs
-    })
-
-    return {
-      benchmark_id: bundle.benchmarkId,
-      slug: bundle.slug,
-      template: bundle.template,
-      target_kind: bundle.targetKind,
-      recommended_levers: bundle.recommendedLevers,
-      contract: bundle.contract,
-      sanitization: bundle.sanitization,
-      splits: {
-        dev_path: splitFiles.devPath,
-        dev_file_id: splitFiles.devFileId,
-        confirm_path: splitFiles.confirmPath,
-        confirm_file_id: splitFiles.confirmFileId,
-        vault_path: splitFiles.vaultPath,
-        vault_file_id: splitFiles.vaultFileId,
-        canary_case_ids: bundle.splits.canaryCaseIds
-      }
-    }
   })
 
   const createLoopInternal = Effect.fn("RsiLoopService.createLoop")(function* (
@@ -549,6 +559,7 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     const explicitMutatorSpec = parsePersistedMutatorSpecFromInput(input)
     const existingBySlug = findLoopRecord(scope, scopeId, slug)
     if (existingBySlug) {
+      yield* assertLoopCallerAuthorized(existingBySlug, caller)
       if (explicitWorkspaceDir !== null || explicitMutatorSpec !== undefined) {
         if (explicitWorkspaceDir !== null) existingBySlug.workspaceDir = explicitWorkspaceDir
         if (explicitMutatorSpec !== undefined) {
@@ -984,7 +995,8 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     const rec = yield* requireLoopRecord(
       scope,
       scopeId,
-      pickString(input, "loop_id", "loopId", "slug")
+      pickString(input, "loop_id", "loopId", "slug"),
+      caller
     )
     const nowMs = yield* Clock.currentTimeMillis
     const ownerCaller = makeOwnerCaller(rec.spec.ownerAccountId, caller.origin)
@@ -1191,7 +1203,8 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       caller,
       rec,
       amountUsdMicros: debitedUsdMicros,
-      reason: `rsi_calibration:${rec.spec.loopId}`
+      reason: `rsi_calibration:${rec.spec.loopId}`,
+      idempotencyKey: `rsi_calibration:${rec.spec.loopId}:rev${rec.spec.revision}`
     })
 
     rec.lastCalibrationReceipt = canonicalReceipt
@@ -1244,7 +1257,8 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       handlePause: lifecycle.handlePause,
       handleResume: lifecycle.handleResume,
       handleStatus: lifecycle.handleStatus,
-      handleLedger: lifecycle.handleLedger
+      handleLedger: lifecycle.handleLedger,
+      handleBootstrapDogfood: lifecycle.handleBootstrapDogfood
     })
   )
 
@@ -1341,6 +1355,18 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     return { loopId: rec.spec.loopId, fencingEpoch, status: rec.spec.status }
   })
 
+  const reconcileToppedUpLoops = Effect.fn("RsiLoopService.reconcileToppedUpLoops")(function* () {
+    const seenOwners = new Set<string>()
+    let total = 0
+    for (const rec of loops.values()) {
+      if (rec.spec.status !== "paused_cutoff") continue
+      if (seenOwners.has(rec.spec.ownerAccountId)) continue
+      seenOwners.add(rec.spec.ownerAccountId)
+      total += yield* reconcileAccountTopupEffect(rec.spec.ownerAccountId)
+    }
+    return total
+  })
+
   return {
     listLoops,
     getLoop,
@@ -1348,7 +1374,8 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     listOwnerLoopRecords,
     persistLoopTargetConfig,
     linkConversation,
-    runShiftTick
+    runShiftTick,
+    reconcileToppedUpLoops
   }
 })
 

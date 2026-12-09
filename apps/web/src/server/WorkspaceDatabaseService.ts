@@ -29,6 +29,7 @@ interface StoredWorkspaceDbDoc {
   readonly slug: string
   readonly scope: ActionScopeKind
   readonly scopeId: string
+  readonly ownerAccountId?: string | undefined
   description: string
   schemaVersion: number
   readonly createdAtMs: number
@@ -160,6 +161,39 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
     return dbFile
   }
 
+  const isCrossTenantRsiDbDenied = (
+    doc: StoredWorkspaceDbDoc,
+    caller: {
+      readonly accountId: string
+      readonly kind?: string | undefined
+      readonly pinnedScope?: unknown
+    }
+  ): boolean =>
+    (doc.slug.startsWith("rsi_") || doc.slug.startsWith("r_rsi_")) &&
+    doc.ownerAccountId !== undefined &&
+    doc.ownerAccountId !== caller.accountId &&
+    caller.kind !== "service_account" &&
+    caller.kind !== "workload" &&
+    caller.pinnedScope === undefined
+
+  const assertRsiDbAccessOrThrow = (
+    doc: StoredWorkspaceDbDoc,
+    caller: {
+      readonly accountId: string
+      readonly kind?: string | undefined
+      readonly pinnedScope?: unknown
+    }
+  ): void => {
+    if (isCrossTenantRsiDbDenied(doc, caller)) {
+      throw new ActionInvokeError({
+        status: 403,
+        code: "permission_denied",
+        message: "Access denied: caller is not authorized to access another tenant's RSI database.",
+        reason: "cross_tenant_denied"
+      })
+    }
+  }
+
   const objSchema = (required: ReadonlyArray<string> = []) => ({
     type: "object",
     ...(required.length > 0 ? { required } : {})
@@ -174,7 +208,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
       effect: "create",
       idempotency: "idempotency_key",
       inputSchema: objSchema(["slug"]),
-      invoke: ({ input, scope, scopeId }) =>
+      invoke: ({ caller, input, scope, scopeId }) =>
         Effect.sync(() => {
           const slug = typeof input["slug"] === "string" ? input["slug"].trim() : ""
           if (!isValidDatabaseSlug(slug)) {
@@ -187,6 +221,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
           }
           const existing = findDb(scope, scopeId, slug)
           if (existing) {
+            assertRsiDbAccessOrThrow(existing, caller)
             return { database: toPublicDbRecord(existing), created: false }
           }
           const nowMs = Date.now()
@@ -195,6 +230,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
             slug,
             scope,
             scopeId,
+            ownerAccountId: caller.accountId,
             description: typeof input["description"] === "string" ? input["description"].trim() : "",
             schemaVersion: 0,
             createdAtMs: nowMs,
@@ -212,10 +248,12 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
       effect: "view",
       idempotency: "no_side_effects",
       inputSchema: objSchema(),
-      invoke: ({ scope, scopeId }) =>
+      invoke: ({ caller, scope, scopeId }) =>
         Effect.sync(() => {
           const items = Array.from(databases.values())
-            .filter((d) => d.scope === scope && d.scopeId === scopeId)
+            .filter(
+              (d) => d.scope === scope && d.scopeId === scopeId && !isCrossTenantRsiDbDenied(d, caller)
+            )
             .map(toPublicDbRecord)
             .sort((a, b) => a.slug.localeCompare(b.slug))
           return { databases: items, count: items.length }
@@ -229,7 +267,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
       effect: "read",
       idempotency: "no_side_effects",
       inputSchema: objSchema(["database"]),
-      invoke: ({ input, scope, scopeId }) =>
+      invoke: ({ caller, input, scope, scopeId }) =>
         Effect.sync(() => {
           const ref = typeof input["database"] === "string" ? input["database"].trim() : ""
           const doc = findDb(scope, scopeId, ref)
@@ -240,6 +278,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
               message: `Database '${ref}' not found.`
             })
           }
+          assertRsiDbAccessOrThrow(doc, caller)
           const dbFile = ensureInitializedSqliteFile(doc)
           const handle = new DatabaseSync(dbFile, { readOnly: true })
           try {
@@ -313,7 +352,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
       effect: "read",
       idempotency: "no_side_effects",
       inputSchema: objSchema(["database", "sql"]),
-      invoke: ({ input, scope, scopeId }) =>
+      invoke: ({ caller, input, scope, scopeId }) =>
         Effect.sync(() => {
           const ref = typeof input["database"] === "string" ? input["database"].trim() : ""
           const sql = typeof input["sql"] === "string" ? input["sql"] : ""
@@ -330,6 +369,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
               message: `Database '${ref}' not found.`
             })
           }
+          assertRsiDbAccessOrThrow(doc, caller)
           const sqlBytes = Buffer.byteLength(sql, "utf8")
           const parsed = parseAndSplitSqlStatements(sql)
           if (!parsed.ok) {
@@ -407,7 +447,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
       effect: "use",
       idempotency: "idempotency_key",
       inputSchema: objSchema(["database"]),
-      invoke: ({ input, scope, scopeId }) =>
+      invoke: ({ caller, input, scope, scopeId }) =>
         Effect.sync(() => {
           const ref = typeof input["database"] === "string" ? input["database"].trim() : ""
           const doc = findDb(scope, scopeId, ref)
@@ -418,6 +458,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
               message: `Database '${ref}' not found.`
             })
           }
+          assertRsiDbAccessOrThrow(doc, caller)
 
           const batchItems: Array<{ readonly sql: string; readonly params: Array<SQLInputValue> }> = []
           let totalBytes = 0
@@ -546,7 +587,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
       effect: "manage",
       idempotency: "idempotency_key",
       inputSchema: objSchema(["database", "migration_name", "sql", "expected_schema_version"]),
-      invoke: ({ input, scope, scopeId }) =>
+      invoke: ({ caller, input, scope, scopeId }) =>
         Effect.sync(() => {
           const ref = typeof input["database"] === "string" ? input["database"].trim() : ""
           const migrationName =
@@ -565,6 +606,7 @@ export const makeWorkspaceDatabaseServiceImpl = (deps: {
               message: `Database '${ref}' not found.`
             })
           }
+          assertRsiDbAccessOrThrow(doc, caller)
           if (migrationName.length === 0 || migrationName.length > 128) {
             throw new ActionInvokeError({
               status: 400,

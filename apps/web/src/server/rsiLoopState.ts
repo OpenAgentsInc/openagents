@@ -4,8 +4,9 @@
  *
  * Pure Effect v4.2.0 module (`0` `Date.now()`, `0` `JSON.parse`, `0` `*Unsafe`, `0` `process.env`).
  */
-import { Config, Option, Schema } from "effect"
+import { Config, Effect, Option, Schema } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
+import { type ActionCallerContext, ActionInvokeError } from "./actionInvokeTypes.ts"
 import type { AssistantHabitFlag } from "@openagentsinc/shared/colleague-communication.ts"
 import type {
   SurgeryAdapterFormat,
@@ -942,5 +943,42 @@ export const parseStoredJsonColumn = (raw: unknown): unknown => {
   return Option.isSome(opt) ? opt.value : null
 }
 
+export const isLoopCallerAuthorized = (
+  rec: StoredRsiLoopRecord,
+  caller: ActionCallerContext
+): boolean => {
+  if (caller.accountId === rec.spec.ownerAccountId) return true
+  if (
+    caller.accountId === rec.principals.explorerPrincipalId ||
+    caller.accountId === rec.principals.proposerPrincipalId ||
+    caller.accountId === rec.principals.judgePrincipalId ||
+    caller.accountId === rec.principals.refineryPrincipalId
+  ) {
+    return true
+  }
+  if (
+    caller.pinnedScope !== undefined &&
+    caller.pinnedScope.scope === rec.scope &&
+    caller.pinnedScope.scopeId === rec.scopeId
+  ) {
+    return true
+  }
+  return false
+}
+
+export const assertLoopCallerAuthorized = (
+  rec: StoredRsiLoopRecord,
+  caller: ActionCallerContext
+): Effect.Effect<void, ActionInvokeError> =>
+  isLoopCallerAuthorized(rec, caller)
+    ? Effect.void
+    : Effect.fail(
+        new ActionInvokeError({
+          status: 403,
+          code: "permission_denied",
+          reason: "cross_tenant_denied",
+          message: "Access denied: caller is not authorized for this RSI loop."
+        })
+      )
 
 export { canonicalJsonString, normalizeRsiSlug, sha256Hex }

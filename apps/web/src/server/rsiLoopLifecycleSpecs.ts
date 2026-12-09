@@ -16,6 +16,7 @@ import {
 } from "@openagentsinc/shared/autonomous-substrate.ts"
 import {
   formatRsiUsdCredits,
+  type RsiLoopSpec,
   type RsiLoopStatus
 } from "@openagentsinc/shared/rsi-service.ts"
 import {
@@ -24,6 +25,8 @@ import {
 } from "./ActionInvokeService.ts"
 import { resolveRecommendedLeverWithPlateau } from "./rsiDseInvariants.ts"
 import {
+  assertLoopCallerAuthorized,
+  DOGFOOD_RSI_LOOP_PRESETS,
   formatNetGainBps,
   pickBoolean,
   pickNumber,
@@ -50,8 +53,14 @@ export interface RsiLifecycleDeps {
   readonly requireLoopRecord: (
     scope: ActionScopeKind,
     scopeId: string,
-    rawKey: string | undefined
+    rawKey: string | undefined,
+    caller?: ActionCallerContext | undefined
   ) => Effect.Effect<StoredRsiLoopRecord, ActionInvokeError>
+  readonly findLoopRecord: (
+    scope: ActionScopeKind,
+    scopeId: string,
+    idOrSlugOrTag: string
+  ) => StoredRsiLoopRecord | undefined
   readonly saveLoopRecord: (rec: StoredRsiLoopRecord) => void
   readonly emitEvent: (
     loopId: string,
@@ -63,6 +72,15 @@ export interface RsiLifecycleDeps {
     ownerAccountId: string,
     explicitBalanceMicros?: number | undefined
   ) => Effect.Effect<number>
+  readonly handleSynthesizeBenchmark?: (
+    params: RsiLifecycleActionInput
+  ) => Effect.Effect<{ readonly benchmark_id: string } & Record<string, unknown>, ActionInvokeError>
+  readonly createLoopInternal?: (
+    params: RsiLifecycleActionInput
+  ) => Effect.Effect<{ readonly loop: RsiLoopSpec } & Record<string, unknown>, ActionInvokeError>
+  readonly handleCalibrate?: (
+    params: RsiLifecycleActionInput
+  ) => Effect.Effect<{ readonly loop: RsiLoopSpec } & Record<string, unknown>, ActionInvokeError>
 }
 
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> =>
@@ -143,9 +161,17 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
       "openagents.guard.evaluate_cutoff",
       { tag: rec.spec.budget.systemTag, balance_usd_micros: balanceMicros }
     )
-    const decision = (
+    const rawDecision = (
       typeof evalRes["decision"] === "string" ? evalRes["decision"] : "ok"
     ) as CutoffDecisionKind
+    const reserveFloorExhausted =
+      rec.spec.budget.minAccountFloorUsdMicros > 0 &&
+      balanceMicros <= rec.spec.budget.minAccountFloorUsdMicros
+    const decision: CutoffDecisionKind = isHardCutoffDecision(rawDecision)
+      ? rawDecision
+      : reserveFloorExhausted
+        ? "cutoff_balance_floor"
+        : rawDecision
 
     const sumRes = yield* deps.callAction(
       ownerCaller,
@@ -227,7 +253,8 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     const rec = yield* deps.requireLoopRecord(
       scope,
       scopeId,
-      pickString(input, "loop_id", "loopId", "slug")
+      pickString(input, "loop_id", "loopId", "slug"),
+      caller
     )
     yield* verifyOptionalLoopCas(rec, input)
 
@@ -329,7 +356,8 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     const rec = yield* deps.requireLoopRecord(
       scope,
       scopeId,
-      pickString(input, "loop_id", "loopId", "slug")
+      pickString(input, "loop_id", "loopId", "slug"),
+      caller
     )
     yield* verifyOptionalLoopCas(rec, input)
 
@@ -368,7 +396,8 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     const rec = yield* deps.requireLoopRecord(
       scope,
       scopeId,
-      pickString(input, "loop_id", "loopId", "slug")
+      pickString(input, "loop_id", "loopId", "slug"),
+      caller
     )
     const autoResumedByBilling = pickBoolean(input, "auto_resumed_by_billing") === true
     if (!autoResumedByBilling) yield* verifyOptionalLoopCas(rec, input)
@@ -391,20 +420,25 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
       parsedExplicitBalance
     )
 
+    const belowOrAtFloor =
+      rec.spec.budget.minAccountFloorUsdMicros > 0
+        ? liveBalanceMicros <= rec.spec.budget.minAccountFloorUsdMicros
+        : liveBalanceMicros < 0
+
     if (autoResumedByBilling) {
       rec.waitingTopupRunId = null
       if (rec.spec.status !== "paused_cutoff") {
         deps.saveLoopRecord(rec)
         return { loop: rec.spec, resumed: false, reason: "not_paused_by_cutoff" }
       }
-      if (liveBalanceMicros < rec.spec.budget.minAccountFloorUsdMicros) {
+      if (belowOrAtFloor) {
         deps.saveLoopRecord(rec)
         return { loop: rec.spec, resumed: false, reason: "balance_still_below_floor" }
       }
     }
 
     if (
-      liveBalanceMicros >= rec.spec.budget.minAccountFloorUsdMicros &&
+      !belowOrAtFloor &&
       rec.periodSpendUsdMicros < rec.spec.budget.monthlyCapUsdMicros
     ) {
       yield* deps.callAction(ownerCaller, scope, scopeId, "openagents.guard.configure_cutoff", {
@@ -419,6 +453,7 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     const cutoffState = yield* evaluateLoopCutoffLive(rec, caller.origin, liveBalanceMicros)
     if (isHardCutoffDecision(cutoffState.decision)) {
       if (autoResumedByBilling) {
+        yield* ensureTopupWaitWorkflowParked(rec, caller.origin)
         deps.saveLoopRecord(rec)
         return { loop: rec.spec, resumed: false, cutoff_decision: cutoffState.decision }
       }
@@ -465,9 +500,7 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
       updatedAtMs: nowMs
     }
     deps.saveLoopRecord(rec)
-    if (!autoResumedByBilling) {
-      yield* ensureTopupWaitWorkflowParked(rec, caller.origin)
-    }
+    yield* ensureTopupWaitWorkflowParked(rec, caller.origin)
     yield* deps.emitEvent(rec.spec.loopId, "loop_resumed")
 
     return {
@@ -486,7 +519,8 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     const rec = yield* deps.requireLoopRecord(
       scope,
       scopeId,
-      pickString(input, "loop_id", "loopId", "slug", "system_tag", "systemTag")
+      pickString(input, "loop_id", "loopId", "slug", "system_tag", "systemTag"),
+      caller
     )
     const ownerCaller = deps.makeOwnerCaller(rec.spec.ownerAccountId, caller.origin)
     const explicitBalance = pickNumber(input, "balance_usd_micros", "balanceUsdMicros")
@@ -504,9 +538,17 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
       "openagents.guard.evaluate_cutoff",
       { tag: rec.spec.budget.systemTag, balance_usd_micros: balanceMicros }
     )
-    const cutoffDecision = (
+    const rawCutoffDecision = (
       typeof cutoffEval["decision"] === "string" ? cutoffEval["decision"] : "ok"
     ) as CutoffDecisionKind
+    const reserveExhausted =
+      rec.spec.budget.minAccountFloorUsdMicros > 0 &&
+      balanceMicros <= rec.spec.budget.minAccountFloorUsdMicros
+    const cutoffDecision: CutoffDecisionKind = isHardCutoffDecision(rawCutoffDecision)
+      ? rawCutoffDecision
+      : reserveExhausted
+        ? "cutoff_balance_floor"
+        : rawCutoffDecision
 
     const sumRes = yield* deps.callAction(
       ownerCaller,
@@ -598,7 +640,8 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     const rec = yield* deps.requireLoopRecord(
       scope,
       scopeId,
-      pickString(input, "loop_id", "loopId", "slug")
+      pickString(input, "loop_id", "loopId", "slug"),
+      caller
     )
     const limit = Math.max(1, Math.min(200, Math.trunc(pickNumber(input, "limit") ?? 50)))
     const offset = Math.max(0, Math.trunc(pickNumber(input, "offset") ?? 0))
@@ -668,6 +711,119 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     }
   })
 
+  const handleBootstrapDogfood = Effect.fn("RsiLoopService.bootstrapDogfood")(function* (
+    params: RsiLifecycleActionInput
+  ) {
+    const { caller, input, scope, scopeId } = params
+    if (!deps.handleSynthesizeBenchmark || !deps.createLoopInternal || !deps.handleCalibrate) {
+      return yield* new ActionInvokeError({
+        status: 500,
+        code: "request_failed",
+        message: "Dogfood bootstrap handlers are not attached."
+      })
+    }
+    const projectId =
+      pickString(input, "project_id", "projectId") ??
+      (scope === "project" ? scopeId : "prj_openagents_dogfood")
+
+    const results: Array<{
+      readonly loop_id: string
+      readonly slug: string
+      readonly system_tag: string
+      readonly status: RsiLoopStatus
+      readonly already_bootstrapped: boolean
+      readonly monthly_cap_usd: string
+      readonly baseline_score_bps: number | null
+      readonly champion_score_bps: number | null
+    }> = []
+
+    for (const preset of DOGFOOD_RSI_LOOP_PRESETS) {
+      const existing = deps.findLoopRecord(scope, scopeId, preset.slug)
+      if (existing) {
+        yield* assertLoopCallerAuthorized(existing, caller)
+        results.push({
+          loop_id: existing.spec.loopId,
+          slug: existing.spec.slug,
+          system_tag: existing.spec.budget.systemTag,
+          status: existing.spec.status,
+          already_bootstrapped: true,
+          monthly_cap_usd: formatRsiUsdCredits(existing.spec.budget.monthlyCapUsdMicros),
+          baseline_score_bps: existing.spec.baselineScoreBps,
+          champion_score_bps: existing.spec.championScoreBps
+        })
+        continue
+      }
+
+      const synthRes = yield* deps.handleSynthesizeBenchmark({
+        caller,
+        scope,
+        scopeId,
+        input: {
+          template: "T1_repo_performance",
+          slug: preset.slug,
+          repo_slug: preset.repoSlug,
+          golden_test_cmd: preset.goldenTestCmd,
+          bench_cmd: preset.benchCmd,
+          direction: preset.direction,
+          unit_label: preset.unitLabel,
+          workload_count: 20
+        }
+      })
+
+      const created = yield* deps.createLoopInternal({
+        caller,
+        scope,
+        scopeId,
+        input: {
+          slug: preset.slug,
+          project_id: projectId,
+          title: preset.title,
+          goal_statement: preset.goalStatement,
+          target_kind: preset.targetKind,
+          allowed_levers: preset.allowedLevers,
+          promotion_mode: preset.promotionMode,
+          benchmark_id: synthRes.benchmark_id,
+          monthly_cap_usd_micros: preset.monthlyCapUsdMicros,
+          min_account_floor_usd_micros: preset.minAccountFloorUsdMicros,
+          max_experiment_usd_micros: preset.maxExperimentUsdMicros
+        }
+      })
+
+      const calibrated = yield* deps.handleCalibrate({
+        caller,
+        scope,
+        scopeId,
+        input: {
+          loop_id: created.loop.loopId,
+          calibration_usd_micros: 0,
+          probe_simulation: {
+            null_passed: false,
+            broken_golden_caught: true,
+            trial_scores_bps: [
+              preset.baselineScoreBps,
+              preset.baselineScoreBps,
+              preset.baselineScoreBps
+            ],
+            trial_cost_usd_micros: 0
+          }
+        }
+      })
+
+      results.push({
+        loop_id: calibrated.loop.loopId,
+        slug: calibrated.loop.slug,
+        system_tag: calibrated.loop.budget.systemTag,
+        status: calibrated.loop.status,
+        already_bootstrapped: false,
+        monthly_cap_usd: formatRsiUsdCredits(calibrated.loop.budget.monthlyCapUsdMicros),
+        baseline_score_bps: calibrated.loop.baselineScoreBps,
+        champion_score_bps: calibrated.loop.championScoreBps
+      })
+    }
+
+    return { currency: "USD", count: results.length, loops: results }
+  })
+
   return {
     ensureTopupWaitWorkflowParked,
     evaluateLoopCutoffLive,
@@ -675,6 +831,7 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     handlePause,
     handleResume,
     handleStatus,
-    handleLedger
+    handleLedger,
+    handleBootstrapDogfood
   }
 }

@@ -102,6 +102,7 @@ export interface SurgeryRsiConfirmGateInput {
 
 export interface PostSurgeryOrderInput {
   readonly spec: SurgeryJobSpec
+  readonly ownerAccountId?: string | undefined
   readonly buyerPrivateKeyHex?: string | undefined
   readonly signedOrderEvent?: SignedNostrEvent | undefined
   readonly signedOfferingHeadEvent?: SignedNostrEvent | undefined
@@ -118,6 +119,7 @@ export interface RegisterPylonBeaconInput {
 
 export interface DeliverSurgeryAdapterInput {
   readonly jobId: string
+  readonly callerAccountId?: string | undefined
   readonly pylonId?: string | undefined
   readonly format: SurgeryAdapterFormat
   readonly fileName?: string | undefined
@@ -162,6 +164,7 @@ export interface CheckerScorecardInput {
 
 export interface VerifySurgeryDeliveryInput {
   readonly jobId: string
+  readonly callerAccountId?: string | undefined
   readonly scorecard?: CheckerScorecardInput | undefined
   readonly rsiConfirmInput?: SurgeryRsiConfirmGateInput | undefined
   readonly checkerPrivateKeyHex?: string | undefined
@@ -171,6 +174,7 @@ export interface VerifySurgeryDeliveryInput {
 
 export interface SettleAndPublishSurgeryInput {
   readonly jobId: string
+  readonly callerAccountId?: string | undefined
   readonly packageSlug?: string | undefined
   readonly version?: string | undefined
   readonly rsiConfirmPassed?: boolean | undefined
@@ -185,6 +189,7 @@ export interface SettleAndPublishSurgeryInput {
 export interface RevokeSurgeryAdapterInput {
   readonly adapterIdOrSha256: string
   readonly reason: string
+  readonly callerAccountId?: string | undefined
   readonly publisherPrivateKeyHex?: string | undefined
   readonly signedRevocationEvent?: SignedNostrEvent | undefined
 }
@@ -237,6 +242,7 @@ export interface PublishedSurgeryPackageRecord {
   readonly adapterId: string
   readonly packageId: string
   readonly version: string
+  readonly ownerAccountId?: string | undefined
   readonly publisherPubkey: string
   readonly manifest: SurgeryAdapterManifest
   readonly manifestSha256: string
@@ -251,6 +257,7 @@ export interface PublishedSurgeryPackageRecord {
 
 export interface SurgeryMarketplaceJobRecord {
   readonly jobId: string
+  readonly ownerAccountId?: string | undefined
   readonly spec: SurgeryJobSpec
   readonly specSha256: string
   readonly buyerPubkey: string
@@ -353,7 +360,8 @@ export interface BehavioralSurgeryMarketplaceServiceApi {
     BehavioralSurgeryMarketplaceError
   >
   readonly getJob: (
-    jobId: string
+    jobId: string,
+    callerAccountId?: string | undefined
   ) => Effect.Effect<SurgeryMarketplaceJobRecord, BehavioralSurgeryMarketplaceError>
   readonly listCatalog: () => Effect.Effect<ReadonlyArray<PublishedSurgeryPackageRecord>>
   readonly listRelayEvents: (
