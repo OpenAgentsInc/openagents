@@ -1006,15 +1006,18 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             h.div.class("oa-toast-title truncate").children(model.toastNotice)
                           )
                         ),
-                        h.button
-                          .class("oa-toast-close")
-                          .attrs({
-                            type: "button",
+                        Button(h, {
+                          variant: "ghost",
+                          color: "secondary",
+                          size: "2xs",
+                          className: "oa-toast-close",
+                          attrs: {
                             "aria-label": "Dismiss notification",
                             "data-testid": "app-toast-close"
-                          })
-                          .on("click", () => AppMsg.DismissedToast({}))
-                          .children(Icon(h, { name: "x", size: 14 }))
+                          },
+                          onClick: AppMsg.DismissedToast({}),
+                          children: Icon(h, { name: "x", size: 14 })
+                        })
                       )
                     )
                 )
