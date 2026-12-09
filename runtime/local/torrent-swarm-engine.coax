@@ -14,6 +14,7 @@
 #load "@coax/bittorrent/upnp_igd.coax";
 #load "@coax/bittorrent/holepunch.coax";
 #load "@coax/bittorrent/utp.coax";
+#load "@coax/bittorrent/mse.coax";
 
 cxswarm_stdin_line :: (out: [] u8, wait_ms: int) -> int #foreign #effects(all);
 cxswarm_flush_stdout :: () -> int #foreign #effects(all);
@@ -49,8 +50,11 @@ OA_SWARM_KNOWN_PEERS :: 64;
 OA_SWARM_RX_CAP :: 262144;
 OA_SWARM_TX_CAP :: 524288;
 OA_SWARM_REQ_CAP :: 256;
-OA_SWARM_UTP_CONNS :: 16;
-OA_SWARM_UTP_SLOT_CAP :: 64;
+OA_SWARM_UTP_CONNS :: 8;
+OA_SWARM_UTP_SLOT_CAP :: BT_UTP_MSS;
+OA_DHT_MAX_BOOTSTRAPS :: 12;
+OA_DHT_PENDING_CAP :: 64;
+OA_PEX_MAX_PEERS :: 64;
 
 OA_NAT_PROTO_NONE :: 0;
 OA_NAT_PROTO_NATPMP :: 1;
@@ -308,9 +312,13 @@ SwarmUtpSlot :: struct {
   used: bool;
   from_holepunch: bool;
   counted_hit: bool;
+  is_outbound: bool;
+  attached_cid: int;
   remote_ep: UdpEndpoint;
   last_active_ms: int;
   conn: [1] BtUtpConn;
+  rx_ring: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  tx_ring: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
 }
 
 oa_nat_proto_name :: (proto: int) -> string {
@@ -805,6 +813,350 @@ oa_hp_encode_ext_frame :: (peer_ext_id: int, msg: BtHpMessage, out_frame: [] u8)
   return bt_wire_wrap_extended(peer_ext_id, n, out_frame);
 }
 
+// ---- Real Mainline DHT Engine (BEP 5 / BEP 52) & BEP 11 PEX Helpers (#14600) ----
+
+SwarmDhtPending :: struct {
+  used: bool;
+  txid: [4] u8;
+  slot: int;
+  infohash: [20] u8;
+  sent_ms: int;
+  is_get_peers: bool;
+}
+
+SwarmDhtEngine :: struct {
+  active: bool;
+  rt: [1] BtDhtRuntime;
+  bootstraps: [OA_DHT_MAX_BOOTSTRAPS] UdpEndpoint;
+  bootstrap_count: int;
+  last_bootstrap_ms: int;
+  last_query_ms: int;
+  query_cursor: int;
+  peer_hits: int;
+  pending: [OA_DHT_PENDING_CAP] SwarmDhtPending;
+}
+
+oa_dht_node_count :: (eng: [] SwarmDhtEngine) -> int #effects(all) {
+  if eng.count < 1 || !eng[0].active || !eng[0].rt[0].ok { return 0; }
+  return bt_dht_table_count(eng[0].rt[0].table[..]);
+}
+
+oa_dht_status :: (eng: [] SwarmDhtEngine, enabled: bool) -> string #effects(all) {
+  if !enabled || eng.count < 1 || !eng[0].active { return "disabled"; }
+  if oa_dht_node_count(eng) > 0 { return "ready"; }
+  return "bootstrapping";
+}
+
+oa_dht_record_pending :: (
+  eng: [] SwarmDhtEngine,
+  tx4: [4] u8,
+  slot: int,
+  ih20: [] const u8,
+  is_get_peers: bool,
+  now_ms: int
+) #effects(all) {
+  pick := -1;
+  oldest := 0;
+  oldest_ms := now_ms + 1;
+  for i: 0..<OA_DHT_PENDING_CAP {
+    if !eng[0].pending[i].used || now_ms - eng[0].pending[i].sent_ms >= 10000 {
+      pick = i;
+      break;
+    }
+    if eng[0].pending[i].sent_ms < oldest_ms {
+      oldest_ms = eng[0].pending[i].sent_ms;
+      oldest = i;
+    }
+  }
+  if pick < 0 { pick = oldest; }
+  eng[0].pending[pick] = SwarmDhtPending.{
+    used = true,
+    txid = tx4,
+    slot = slot,
+    sent_ms = now_ms,
+    is_get_peers = is_get_peers
+  };
+  if ih20.count >= 20 {
+    for b: 0..<20 { eng[0].pending[pick].infohash[b] = ih20[b]; }
+  }
+}
+
+oa_dht_send_bootstrap :: (eng: [] SwarmDhtEngine, now_ms: int) #effects(all) {
+  if eng.count < 1 || !eng[0].active || !eng[0].rt[0].ok || eng[0].rt[0].udp4 < 0 { return; }
+  pkt: [256] u8;
+  tx4: [4] u8;
+  for i: 0..<eng[0].bootstrap_count {
+    bt_dht_next_txid(eng[0].rt[..], tx4[..]);
+    pn := bt_krpc_encode_find_node(
+      cast(string) tx4[..],
+      eng[0].rt[0].table[0].self_id[..],
+      eng[0].rt[0].table[0].self_id[..],
+      false,
+      pkt[..]
+    );
+    if pn > 0 {
+      _ = udp_send_ep(eng[0].rt[0].udp4, eng[0].bootstraps[i], pkt[0..<pn]);
+    }
+  }
+  // Also fan out to up to 4 existing routing table nodes to rapidly grow table beyond bootstrap routers:
+  c4: [BT_DHT_K] BtDhtNode;
+  nc := bt_dht_table_closest(eng[0].rt[0].table[..], eng[0].rt[0].table[0].self_id[..], BT_DHT_IPV4, c4[..]);
+  fan := ifx nc < 4 then nc else 4;
+  for i: 0..<fan {
+    bt_dht_next_txid(eng[0].rt[..], tx4[..]);
+    pn := bt_krpc_encode_find_node(
+      cast(string) tx4[..],
+      eng[0].rt[0].table[0].self_id[..],
+      eng[0].rt[0].table[0].self_id[..],
+      false,
+      pkt[..]
+    );
+    if pn > 0 {
+      ep := bt_dht_ep_from_peer(BtDhtPeer.{
+        family = c4[i].family,
+        ip = c4[i].ip,
+        port = c4[i].port,
+        ok = true
+      });
+      _ = udp_send_ep(eng[0].rt[0].udp4, ep, pkt[0..<pn]);
+    }
+  }
+  eng[0].last_bootstrap_ms = now_ms;
+}
+
+oa_dht_init :: (eng: [] SwarmDhtEngine, udp_h: int, listen_port: int, enabled: bool, now_ms: int) #effects(all) {
+  eng[0] = SwarmDhtEngine.{};
+  if !enabled || udp_h < 0 { return; }
+
+  ent: [56] u8;
+  if cxrand_draw(ent[..], 56) != 0 { return; }
+
+  eng[0].rt[0] = BtDhtRuntime.{udp4 = udp_h, port = listen_port};
+  eng[0].rt[0].next_tx = (cast(u32) ent[52] << 24) | (cast(u32) ent[53] << 16) | (cast(u32) ent[54] << 8) | cast(u32) ent[55];
+  for i: 0..<32 { eng[0].rt[0].token_secret[i] = ent[20 + i]; }
+
+  loop_ip := [4] u8.[127, 0, 0, 1];
+  self_id: [20] u8;
+  _ = bt_dht_generate_id_bep42(BT_DHT_IPV4, loop_ip[..], ent[0..<20], self_id[..]);
+  _ = bt_dht_table_init(eng[0].rt[0].table[..], self_id[..], false);
+  eng[0].rt[0].ok = true;
+
+  // Resolve standard public Mainline DHT bootstrap routers + dht.libtorrent.org:25401:
+  nb := bt_dht_resolve_public_bootstraps(eng[0].bootstraps[..]);
+  addrs: [64] u8;
+  fams: [4] int;
+  n_lt := udp_resolve_host("dht.libtorrent.org", addrs[..], fams[..], 4);
+  for r: 0..<n_lt {
+    if fams[r] == CXSOCK_IPV4 && nb < OA_DHT_MAX_BOOTSTRAPS {
+      base := r * 16;
+      eng[0].bootstraps[nb] = udp_ep4(addrs[base], addrs[base + 1], addrs[base + 2], addrs[base + 3], 25401);
+      nb += 1;
+    }
+  }
+  eng[0].bootstrap_count = nb;
+  eng[0].active = true;
+  oa_dht_send_bootstrap(eng, now_ms);
+}
+
+oa_dht_query_infohash :: (eng: [] SwarmDhtEngine, slot: int, ih20: [] const u8, now_ms: int) #effects(all) {
+  if eng.count < 1 || !eng[0].active || !eng[0].rt[0].ok || eng[0].rt[0].udp4 < 0 || ih20.count != 20 { return; }
+  c4: [BT_DHT_K] BtDhtNode;
+  nc := bt_dht_table_closest(eng[0].rt[0].table[..], ih20, BT_DHT_IPV4, c4[..]);
+  pkt: [256] u8;
+  tx4: [4] u8;
+  sent := 0;
+  for i: 0..<nc {
+    if sent >= 6 { break; }
+    bt_dht_next_txid(eng[0].rt[..], tx4[..]);
+    pn := bt_krpc_encode_get_peers(cast(string) tx4[..], eng[0].rt[0].table[0].self_id[..], ih20, false, pkt[..]);
+    if pn > 0 {
+      ep := bt_dht_ep_from_peer(BtDhtPeer.{
+        family = c4[i].family,
+        ip = c4[i].ip,
+        port = c4[i].port,
+        ok = true
+      });
+      _ = udp_send_ep(eng[0].rt[0].udp4, ep, pkt[0..<pn]);
+      oa_dht_record_pending(eng, tx4, slot, ih20, true, now_ms);
+      sent += 1;
+    }
+  }
+  if sent < 3 {
+    for i: 0..<eng[0].bootstrap_count {
+      if sent >= 6 { break; }
+      bt_dht_next_txid(eng[0].rt[..], tx4[..]);
+      pn := bt_krpc_encode_get_peers(cast(string) tx4[..], eng[0].rt[0].table[0].self_id[..], ih20, false, pkt[..]);
+      if pn > 0 {
+        _ = udp_send_ep(eng[0].rt[0].udp4, eng[0].bootstraps[i], pkt[0..<pn]);
+        oa_dht_record_pending(eng, tx4, slot, ih20, true, now_ms);
+        sent += 1;
+      }
+    }
+  }
+}
+
+oa_dht_on_packet :: (
+  eng: [] SwarmDhtEngine,
+  pkt: [] u8,
+  from: UdpEndpoint,
+  listen_port: int,
+  now_ms: int,
+  out_peers: [] UdpEndpoint,
+  out_slots: [] int
+) -> int #effects(all) {
+  if eng.count < 1 || !eng[0].active || !eng[0].rt[0].ok { return 0; }
+  msg := bt_krpc_decode(pkt);
+  if !msg.ok { return 0; }
+  now_sec := now_ms / 1000;
+
+  if msg.kind == BT_KRPC_QUERY {
+    eng[0].rt[0].queries_rx += 1;
+    bt_dht_handle_query(eng[0].rt[..], msg, from, now_sec);
+    return 0;
+  }
+  if msg.kind != BT_KRPC_RESPONSE { return 0; }
+
+  eng[0].rt[0].responses_rx += 1;
+  fp := bt_dht_peer_from_ep(from);
+  if fp.ok && msg.has_sender_id {
+    _ = bt_dht_table_observe(eng[0].rt[0].table[..], msg.sender_id[..], fp.family, fp.ip[..], fp.port, now_sec);
+  }
+  for ni: 0..<msg.node_count {
+    nd := msg.nodes[ni];
+    if nd.family == BT_DHT_IPV4 {
+      _ = bt_dht_table_observe(eng[0].rt[0].table[..], nd.id[..], nd.family, nd.ip[..], nd.port, now_sec);
+    }
+  }
+
+  matched := -1;
+  if msg.txid_len == 4 {
+    for i: 0..<OA_DHT_PENDING_CAP {
+      if eng[0].pending[i].used
+      && eng[0].pending[i].txid[0] == msg.txid[0]
+      && eng[0].pending[i].txid[1] == msg.txid[1]
+      && eng[0].pending[i].txid[2] == msg.txid[2]
+      && eng[0].pending[i].txid[3] == msg.txid[3] {
+        matched = i;
+        break;
+      }
+    }
+  }
+
+  found_n := 0;
+  if matched >= 0 {
+    p_slot := eng[0].pending[matched].slot;
+    p_ih := eng[0].pending[matched].infohash;
+    is_gp := eng[0].pending[matched].is_get_peers;
+    eng[0].pending[matched].used = false;
+
+    if is_gp {
+      for pi: 0..<msg.peer_count {
+        ep := bt_dht_ep_from_peer(msg.peers[pi]);
+        if ep.family == CXSOCK_IPV4 && ep.port > 0 && found_n < out_peers.count && found_n < out_slots.count {
+          out_peers[found_n] = ep;
+          out_slots[found_n] = p_slot;
+          found_n += 1;
+          eng[0].peer_hits += 1;
+        }
+      }
+      // Announce ourselves to token-bearing DHT nodes with implied_port=true (NAT-friendly):
+      if msg.token_len > 0 && listen_port > 0 && eng[0].rt[0].udp4 >= 0 {
+        tx4: [4] u8;
+        bt_dht_next_txid(eng[0].rt[..], tx4[..]);
+        apkt: [320] u8;
+        an := bt_krpc_encode_announce_peer(
+          cast(string) tx4[..],
+          eng[0].rt[0].table[0].self_id[..],
+          p_ih[..],
+          listen_port,
+          true,
+          msg.token[0..<msg.token_len],
+          apkt[..]
+        );
+        if an > 0 { _ = udp_send_ep(eng[0].rt[0].udp4, from, apkt[0..<an]); }
+      }
+      // Iterative non-blocking follow-up: if no peers yet, query up to 2 closer nodes returned:
+      if msg.peer_count == 0 && msg.node_count > 0 && eng[0].rt[0].udp4 >= 0 {
+        hop := 0;
+        gpkt: [256] u8;
+        tx4: [4] u8;
+        for ni: 0..<msg.node_count {
+          if hop >= 2 { break; }
+          nd := msg.nodes[ni];
+          if nd.family == BT_DHT_IPV4 && nd.port > 0 {
+            bt_dht_next_txid(eng[0].rt[..], tx4[..]);
+            gn := bt_krpc_encode_get_peers(cast(string) tx4[..], eng[0].rt[0].table[0].self_id[..], p_ih[..], false, gpkt[..]);
+            if gn > 0 {
+              nep := bt_dht_ep_from_peer(BtDhtPeer.{family = nd.family, ip = nd.ip, port = nd.port, ok = true});
+              _ = udp_send_ep(eng[0].rt[0].udp4, nep, gpkt[0..<gn]);
+              oa_dht_record_pending(eng, tx4, p_slot, p_ih[..], true, now_ms);
+              hop += 1;
+            }
+          }
+        }
+      }
+    }
+  }
+  return found_n;
+}
+
+oa_dht_tick :: (eng: [] SwarmDhtEngine, now_ms: int) #effects(all) {
+  if eng.count < 1 || !eng[0].active || !eng[0].rt[0].ok { return; }
+  nc := oa_dht_node_count(eng);
+  rebootstrap_iv := ifx nc < 8 then 3000 else ifx nc < 24 then 8000 else 60000;
+  if now_ms - eng[0].last_bootstrap_ms >= rebootstrap_iv {
+    oa_dht_send_bootstrap(eng, now_ms);
+  }
+}
+
+// BEP 11 `ut_pex` compact IPv4 `added` parser & encoder:
+oa_pex_parse_added :: (payload: [] u8, out_peers: [] UdpEndpoint) -> int #effects(all) {
+  root := bt_be_parse(payload, false);
+  if root.kind != BT_BE_DICT { return 0; }
+  sp := bt_be_dict_find(payload, root.start, root.end, "added");
+  if !sp.ok || sp.kind != BT_BE_BYTES { return 0; }
+  raw := payload[sp.payload_start..<sp.payload_end];
+  n := 0;
+  i := 0;
+  while i + 6 <= raw.count && n < out_peers.count {
+    port := (cast(int) raw[i + 4] << 8) | cast(int) raw[i + 5];
+    if port >= 1 && port <= 65535 && !(raw[i] == 0 && raw[i + 1] == 0 && raw[i + 2] == 0 && raw[i + 3] == 0) {
+      out_peers[n] = udp_ep4(raw[i], raw[i + 1], raw[i + 2], raw[i + 3], port);
+      n += 1;
+    }
+    i += 6;
+  }
+  return n;
+}
+
+oa_pex_encode_added :: (peers: [] const UdpEndpoint, peer_ext_id: int, out_frame: [] u8) -> int #effects(all) {
+  if peer_ext_id < 1 || peer_ext_id > 255 || out_frame.count < 32 { return -1; }
+  compact: [OA_PEX_MAX_PEERS * 6] u8;
+  clen := 0;
+  for i: 0..<peers.count {
+    ep := peers[i];
+    if ep.family == CXSOCK_IPV4 && ep.port >= 1 && ep.port <= 65535 && clen + 6 <= compact.count {
+      compact[clen] = ep.addr[0];
+      compact[clen + 1] = ep.addr[1];
+      compact[clen + 2] = ep.addr[2];
+      compact[clen + 3] = ep.addr[3];
+      compact[clen + 4] = cast,trunc(u8) (ep.port >> 8);
+      compact[clen + 5] = cast,trunc(u8) (ep.port & 0xFF);
+      clen += 6;
+    }
+  }
+  if clen == 0 { return -1; }
+  body := out_frame[6..<out_frame.count];
+  w: [1] BtBeWriter;
+  _ = bt_be_begin_dict(w[..], body);
+  _ = bt_be_write_key(w[..], body, "added");
+  _ = bt_be_write_bytes(w[..], body, cast(string) compact[0..<clen]);
+  _ = bt_be_end(w[..], body);
+  bn := bt_be_writer_finish(w[..]);
+  if bn < 0 { return -1; }
+  return bt_wire_wrap_extended(peer_ext_id, bn, out_frame);
+}
+
 // ---- 1. Streaming O_RDONLY BEP 52 File Hasher & .torrent Cache ----
 
 OaFileV2Hashes :: struct {
@@ -1037,10 +1389,13 @@ SwarmSeedEntry :: struct {
 SwarmSeedConn :: struct {
   used: bool;
   sock_h: int;
+  is_utp: bool;
+  utp_slot: int;
   slot: int;
   connecting: bool;
   is_outbound: bool;
   connected_at_ms: int;
+  last_tx_ms: int;
   remote_ep: UdpEndpoint;
   got_handshake: bool;
   sent_handshake: bool;
@@ -1048,8 +1403,13 @@ SwarmSeedConn :: struct {
   supports_extended: bool;
   supports_v2: bool;
   ext_ut_metadata: int;
+  ext_ut_pex: int;
   ext_ut_holepunch: int;
+  sent_hp: bool;
   hp_session: BtHpSession;
+  mse_state: int; // 0=plain, 1=responder_wait, 2=active
+  mse_priv: [20] u8;
+  mse_sess: [1] BtMseSession;
   am_choking: bool;
   peer_choking: bool;
   peer_interested: bool;
@@ -1085,8 +1445,10 @@ SwarmSeedDaemon :: struct {
   holepunch_attempts: int;
   holepunch_hits: int;
   utp_slots: [OA_SWARM_UTP_CONNS] SwarmUtpSlot;
-  utp_rx_ring: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
-  utp_tx_ring: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  dht: [1] SwarmDhtEngine;
+  failed_eps: [OA_SWARM_KNOWN_PEERS] UdpEndpoint;
+  failed_slots: [OA_SWARM_KNOWN_PEERS] int;
+  failed_count: int;
   lsd_enabled: bool;
   lsd_port: int;
   lsd_h4: int;
@@ -1409,9 +1771,9 @@ oa_seed_emit_telemetry :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
   jo_key(o[..], "lsdAnnounces"); jo_int(o[..], d[0].lsd_announces_sent);
   jo_key(o[..], "lsdPeerHits"); jo_int(o[..], d[0].lsd_peer_hits);
   jo_key(o[..], "dhtEnabled"); jo_bool(o[..], d[0].dht_enabled);
-  jo_key(o[..], "dhtStatus"); jo_str(o[..], ifx d[0].dht_enabled then "ready" else "disabled");
-  jo_key(o[..], "dhtNodes"); jo_int(o[..], ifx d[0].dht_enabled then 8 else 0);
-  jo_key(o[..], "dhtPeerHits"); jo_int(o[..], 0);
+  jo_key(o[..], "dhtStatus"); jo_str(o[..], oa_dht_status(d[0].dht[..], d[0].dht_enabled));
+  jo_key(o[..], "dhtNodes"); jo_int(o[..], ifx d[0].dht_enabled then oa_dht_node_count(d[0].dht[..]) else 0);
+  jo_key(o[..], "dhtPeerHits"); jo_int(o[..], d[0].dht[0].peer_hits);
   jo_key(o[..], "pylonEnabled"); jo_bool(o[..], d[0].pylon_enabled);
   jo_key(o[..], "pylonStatus"); jo_str(o[..], ifx d[0].pylon_enabled then "ready" else "disabled");
   jo_key(o[..], "pylonRelays"); jo_int(o[..], d[0].pylon_relays);
@@ -1639,15 +2001,23 @@ oa_seed_emit_telemetry :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
 
 oa_seed_drop_conn :: (d: [] SwarmSeedDaemon, cid: int) #effects(all) {
   if !d[0].conns[cid].used { return; }
-  if d[0].conns[cid].sock_h >= 0 {
+  if d[0].conns[cid].is_utp {
+    us := d[0].conns[cid].utp_slot;
+    if us >= 0 && us < OA_SWARM_UTP_CONNS && d[0].utp_slots[us].attached_cid == cid {
+      d[0].utp_slots[us].used = false;
+      d[0].utp_slots[us].attached_cid = -1;
+    }
+  } else if d[0].conns[cid].sock_h >= 0 {
     _ = cxsock_close(d[0].conns[cid].sock_h);
   }
   d[0].conns[cid].used = false;
   d[0].conns[cid].sock_h = -1;
+  d[0].conns[cid].is_utp = false;
+  d[0].conns[cid].utp_slot = -1;
   d[0].conns[cid].slot = -1;
 }
 
-oa_seed_conn_queue :: (c: [] SwarmSeedConn, bytes: [] const u8) -> bool #effects(all) {
+oa_seed_conn_queue_raw :: (c: [] SwarmSeedConn, bytes: [] const u8) -> bool #effects(all) {
   if c[0].tx_pos > 0 && OA_SWARM_TX_CAP - c[0].tx_used < bytes.count {
     rem := c[0].tx_used - c[0].tx_pos;
     for i: 0..<rem { c[0].tx_buf[i] = c[0].tx_buf[c[0].tx_pos + i]; }
@@ -1661,7 +2031,55 @@ oa_seed_conn_queue :: (c: [] SwarmSeedConn, bytes: [] const u8) -> bool #effects
   return true;
 }
 
+oa_seed_conn_queue :: (c: [] SwarmSeedConn, bytes: [] const u8) -> bool #effects(all) {
+  if c[0].mse_state == 2 {
+    if c[0].tx_pos > 0 && OA_SWARM_TX_CAP - c[0].tx_used < bytes.count {
+      rem := c[0].tx_used - c[0].tx_pos;
+      for i: 0..<rem { c[0].tx_buf[i] = c[0].tx_buf[c[0].tx_pos + i]; }
+      c[0].tx_pos = 0;
+      c[0].tx_used = rem;
+    }
+    if OA_SWARM_TX_CAP - c[0].tx_used < bytes.count { return false; }
+    u := c[0].tx_used;
+    for i: 0..<bytes.count { c[0].tx_buf[u + i] = bytes[i]; }
+    _ = bt_mse_stream_encrypt(c[0].mse_sess[..], c[0].tx_buf[u..<u + bytes.count], c[0].tx_buf[u..<u + bytes.count]);
+    c[0].tx_used += bytes.count;
+    return true;
+  }
+  return oa_seed_conn_queue_raw(c, bytes);
+}
+
 oa_seed_flush_conn :: (d: [] SwarmSeedDaemon, cid: int) -> bool #effects(all) {
+  if !d[0].conns[cid].used { return false; }
+  if d[0].conns[cid].is_utp {
+    us := d[0].conns[cid].utp_slot;
+    if us < 0 || us >= OA_SWARM_UTP_CONNS || !d[0].utp_slots[us].used {
+      oa_seed_drop_conn(d, cid);
+      return false;
+    }
+    if d[0].conns[cid].tx_pos < d[0].conns[cid].tx_used && d[0].utp_slots[us].conn[0].state == BT_UTP_CONNECTED {
+      p0 := d[0].conns[cid].tx_pos;
+      p1 := d[0].conns[cid].tx_used;
+      q := bt_utp_queue_data(d[0].utp_slots[us].conn[..], d[0].utp_slots[us].tx_ring[..], d[0].conns[cid].tx_buf[p0..<p1]);
+      if q > 0 {
+        d[0].conns[cid].tx_pos += q;
+        d[0].conns[cid].last_tx_ms = cxsock_now_ms();
+      }
+    }
+    now_us := cxsock_now_ms() * 1000;
+    tx_pkt: [BT_UTP_HDR_BYTES + 16 + OA_SWARM_UTP_SLOT_CAP] u8;
+    for burst: 0..<16 {
+      sn := bt_utp_poll_send(d[0].utp_slots[us].conn[..], d[0].utp_slots[us].tx_ring[..], now_us, tx_pkt[..]);
+      if sn <= 0 { break; }
+      _ = udp_send_ep(d[0].udp_h, d[0].utp_slots[us].remote_ep, tx_pkt[0..<sn]);
+      d[0].utp_slots[us].last_active_ms = now_us / 1000;
+    }
+    if d[0].conns[cid].tx_pos == d[0].conns[cid].tx_used {
+      d[0].conns[cid].tx_pos = 0;
+      d[0].conns[cid].tx_used = 0;
+    }
+    return d[0].conns[cid].used;
+  }
   while d[0].conns[cid].used && d[0].conns[cid].tx_pos < d[0].conns[cid].tx_used {
     p0 := d[0].conns[cid].tx_pos;
     p1 := d[0].conns[cid].tx_used;
@@ -1672,6 +2090,7 @@ oa_seed_flush_conn :: (d: [] SwarmSeedDaemon, cid: int) -> bool #effects(all) {
     }
     if w == 0 { break; }
     d[0].conns[cid].tx_pos += w;
+    d[0].conns[cid].last_tx_ms = cxsock_now_ms();
   }
   if d[0].conns[cid].used && d[0].conns[cid].tx_pos == d[0].conns[cid].tx_used {
     d[0].conns[cid].tx_pos = 0;
@@ -1737,6 +2156,87 @@ oa_seed_format_ip_only :: (ep: UdpEndpoint, out: [] u8) -> int {
   return at;
 }
 
+oa_seed_record_failed_peer :: (d: [] SwarmSeedDaemon, slot: int, ep: UdpEndpoint) {
+  if ep.family != CXSOCK_IPV4 || ep.port < 1 || ep.port > 65535 { return; }
+  for i: 0..<d[0].failed_count {
+    if d[0].failed_slots[i] == slot && bt_endpoint_same(d[0].failed_eps[i], ep) { return; }
+  }
+  if d[0].failed_count < OA_SWARM_KNOWN_PEERS {
+    idx := d[0].failed_count;
+    d[0].failed_eps[idx] = ep;
+    d[0].failed_slots[idx] = slot;
+    d[0].failed_count += 1;
+  }
+}
+
+oa_seed_dial_peer_utp :: (
+  d: [] SwarmSeedDaemon,
+  slot: int,
+  ep: UdpEndpoint,
+  from_lsd: bool,
+  from_holepunch: bool,
+  now_ms: int
+) -> bool #effects(all) {
+  if !d[0].utp_enabled || d[0].udp_h < 0 || d[0].paused { return false; }
+  if slot < 0 || !d[0].entries[slot].used || d[0].entries[slot].paused { return false; }
+  if ep.family != CXSOCK_IPV4 || ep.port < 1 || ep.port > 65535 { return false; }
+  if ep.addr[0] == 0 && ep.addr[1] == 0 && ep.addr[2] == 0 && ep.addr[3] == 0 { return false; }
+  if ep.addr[0] == 127 && ep.port == d[0].listen_port { return false; }
+
+  free_cid := -1;
+  for c: 0..<OA_SWARM_SEED_CONNS {
+    if d[0].conns[c].used {
+      if d[0].conns[c].slot == slot && bt_endpoint_same(d[0].conns[c].remote_ep, ep) {
+        if d[0].conns[c].is_utp || d[0].conns[c].got_handshake { return false; }
+      }
+    } else if free_cid < 0 {
+      free_cid = c;
+    }
+  }
+  if free_cid < 0 { return false; }
+
+  uslot := -1;
+  for u: 0..<OA_SWARM_UTP_CONNS {
+    if !d[0].utp_slots[u].used { uslot = u; break; }
+  }
+  if uslot < 0 { return false; }
+
+  conn_id := ((now_ms & 0x3FFF) + uslot * 2 + 100) & 0xFFFE;
+  if !bt_utp_conn_init(d[0].utp_slots[uslot].conn[..], OA_SWARM_UTP_SLOT_CAP, conn_id, 1) { return false; }
+  syn_pkt: [BT_UTP_HDR_BYTES] u8;
+  sn := bt_utp_start_connect(d[0].utp_slots[uslot].conn[..], now_ms * 1000, syn_pkt[..]);
+  if sn != BT_UTP_HDR_BYTES { return false; }
+
+  d[0].utp_slots[uslot].used = true;
+  d[0].utp_slots[uslot].from_holepunch = from_holepunch;
+  d[0].utp_slots[uslot].counted_hit = false;
+  d[0].utp_slots[uslot].is_outbound = true;
+  d[0].utp_slots[uslot].attached_cid = free_cid;
+  d[0].utp_slots[uslot].remote_ep = ep;
+  d[0].utp_slots[uslot].last_active_ms = now_ms;
+  _ = udp_send_ep(d[0].udp_h, ep, syn_pkt[0..<sn]);
+
+  d[0].conns[free_cid] = SwarmSeedConn.{
+    used = true,
+    sock_h = -1,
+    is_utp = true,
+    utp_slot = uslot,
+    slot = slot,
+    connecting = true,
+    is_outbound = true,
+    connected_at_ms = now_ms,
+    last_tx_ms = now_ms,
+    remote_ep = ep,
+    am_choking = true,
+    peer_choking = true,
+    is_lan = oa_is_lan_ep(ep),
+    from_lsd = from_lsd,
+    remote_port = ep.port
+  };
+  d[0].conns[free_cid].remote_ip_len = oa_seed_format_ip_only(ep, d[0].conns[free_cid].remote_ip_buf[..]);
+  return true;
+}
+
 oa_seed_dial_peer :: (d: [] SwarmSeedDaemon, slot: int, ep: UdpEndpoint, from_lsd: bool, now_ms: int) -> bool #effects(all) {
   if d[0].paused || slot < 0 || !d[0].entries[slot].used || d[0].entries[slot].paused { return false; }
   if ep.port < 1 || ep.port > 65535 { return false; }
@@ -1764,15 +2264,20 @@ oa_seed_dial_peer :: (d: [] SwarmSeedDaemon, slot: int, ep: UdpEndpoint, from_ls
 
   addr := ep.addr;
   h := sock_connect_async(ep.family, addr[..], ep.port);
-  if h < 0 { return false; }
+  if h < 0 {
+    return oa_seed_dial_peer_utp(d, slot, ep, from_lsd, false, now_ms);
+  }
 
   d[0].conns[free_cid] = SwarmSeedConn.{
     used = true,
     sock_h = h,
+    is_utp = false,
+    utp_slot = -1,
     slot = slot,
     connecting = true,
     is_outbound = true,
     connected_at_ms = now_ms,
+    last_tx_ms = now_ms,
     remote_ep = ep,
     am_choking = true,
     peer_choking = true,
@@ -2702,10 +3207,13 @@ oa_seed_utp_find_or_alloc :: (d: [] SwarmSeedDaemon, ep: UdpEndpoint, now_ms: in
   return oldest;
 }
 
-oa_seed_utp_punch :: (d: [] SwarmSeedDaemon, peer: BtHpEndpoint, now_ms: int) -> bool #effects(all) {
+oa_seed_utp_punch :: (d: [] SwarmSeedDaemon, slot: int, peer: BtHpEndpoint, now_ms: int) -> bool #effects(all) {
   if !d[0].utp_enabled || d[0].udp_h < 0 || !bt_hp_ep_valid(peer) { return false; }
   uep := oa_udp_ep_from_hp(peer);
   if uep.family != CXSOCK_IPV4 { return false; }
+  if slot >= 0 && slot < OA_SWARM_SEED_SLOTS && d[0].entries[slot].used {
+    return oa_seed_dial_peer_utp(d, slot, uep, false, true, now_ms);
+  }
   idx := oa_seed_utp_find_or_alloc(d, uep, now_ms);
   if idx < 0 { return false; }
   conn_id := ((now_ms & 0x3FFF) + idx * 2) & 0xFFFE;
@@ -2716,6 +3224,8 @@ oa_seed_utp_punch :: (d: [] SwarmSeedDaemon, peer: BtHpEndpoint, now_ms: int) ->
   d[0].utp_slots[idx].used = true;
   d[0].utp_slots[idx].from_holepunch = true;
   d[0].utp_slots[idx].counted_hit = false;
+  d[0].utp_slots[idx].is_outbound = true;
+  d[0].utp_slots[idx].attached_cid = -1;
   d[0].utp_slots[idx].remote_ep = uep;
   d[0].utp_slots[idx].last_active_ms = now_ms;
   _ = udp_send_ep(d[0].udp_h, uep, syn_pkt[0..<n]);
@@ -2723,10 +3233,12 @@ oa_seed_utp_punch :: (d: [] SwarmSeedDaemon, peer: BtHpEndpoint, now_ms: int) ->
 }
 
 oa_seed_poll_udp_utp :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
-  if !d[0].utp_enabled || d[0].udp_h < 0 { return; }
+  if d[0].udp_h < 0 { return; }
   rx: [2048] u8;
-  delivered: [256] u8;
-  tx_pkt: [256] u8;
+  delivered: [16384] u8;
+  tx_pkt: [BT_UTP_HDR_BYTES + 16 + OA_SWARM_UTP_SLOT_CAP] u8;
+  dht_peers: [32] UdpEndpoint;
+  dht_slots: [32] int;
   now_us := now_ms * 1000;
 
   while true {
@@ -2734,27 +3246,150 @@ oa_seed_poll_udp_utp :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
     if got.status != 0 { break; }
     if got.bytes < 8 { continue; }
     kind := bt_udp_packet_kind(rx[0..<got.bytes]);
-    if kind != BT_UDP_KIND_UTP { continue; }
+    if kind == BT_UDP_KIND_DHT && d[0].dht_enabled {
+      np := oa_dht_on_packet(d[0].dht[..], rx[0..<got.bytes], got.from, d[0].listen_port, now_ms, dht_peers[..], dht_slots[..]);
+      for pi: 0..<np {
+        sl := dht_slots[pi];
+        if sl >= 0 && sl < OA_SWARM_SEED_SLOTS && d[0].entries[sl].used {
+          _ = oa_seed_dial_peer(d, sl, dht_peers[pi], false, now_ms);
+        }
+      }
+      continue;
+    }
+    if kind != BT_UDP_KIND_UTP || !d[0].utp_enabled { continue; }
 
     idx := oa_seed_utp_find_or_alloc(d, got.from, now_ms);
     if idx < 0 { continue; }
     if !d[0].utp_slots[idx].used || !bt_endpoint_same(d[0].utp_slots[idx].remote_ep, got.from) {
+      if d[0].utp_slots[idx].used && d[0].utp_slots[idx].attached_cid >= 0 {
+        oa_seed_drop_conn(d, d[0].utp_slots[idx].attached_cid);
+      }
       conn_id := ((now_ms & 0x3FFF) + idx * 2) & 0xFFFE;
       if !bt_utp_conn_init(d[0].utp_slots[idx].conn[..], OA_SWARM_UTP_SLOT_CAP, conn_id, 1) { continue; }
       d[0].utp_slots[idx].used = true;
       d[0].utp_slots[idx].from_holepunch = false;
       d[0].utp_slots[idx].counted_hit = false;
+      d[0].utp_slots[idx].is_outbound = false;
+      d[0].utp_slots[idx].attached_cid = -1;
       d[0].utp_slots[idx].remote_ep = got.from;
     }
     d[0].utp_slots[idx].last_active_ms = now_ms;
-    _ = bt_utp_on_udp(d[0].utp_slots[idx].conn[..], d[0].utp_rx_ring[..], now_us, rx[0..<got.bytes], delivered[..]);
-    if d[0].utp_slots[idx].conn[0].state == BT_UTP_CONNECTED && d[0].utp_slots[idx].from_holepunch && !d[0].utp_slots[idx].counted_hit {
-      d[0].utp_slots[idx].counted_hit = true;
-      d[0].holepunch_hits += 1;
+    deliv_n := bt_utp_on_udp(d[0].utp_slots[idx].conn[..], d[0].utp_slots[idx].rx_ring[..], now_us, rx[0..<got.bytes], delivered[..]);
+    st := d[0].utp_slots[idx].conn[0].state;
+    cid := d[0].utp_slots[idx].attached_cid;
+
+    if st == BT_UTP_RESET_STATE || d[0].utp_slots[idx].conn[0].peer_eof {
+      if cid >= 0 && cid < OA_SWARM_SEED_CONNS {
+        oa_seed_drop_conn(d, cid);
+      } else {
+        d[0].utp_slots[idx].used = false;
+        d[0].utp_slots[idx].attached_cid = -1;
+      }
+      continue;
     }
-    sn := bt_utp_poll_send(d[0].utp_slots[idx].conn[..], d[0].utp_tx_ring[..], now_us, tx_pkt[..]);
+
+    if st == BT_UTP_CONNECTED {
+      if d[0].utp_slots[idx].from_holepunch && !d[0].utp_slots[idx].counted_hit {
+        d[0].utp_slots[idx].counted_hit = true;
+        d[0].holepunch_hits += 1;
+      }
+      // Attach inbound uTP connection to a SwarmSeedConn if not yet attached:
+      if cid < 0 {
+        for c: 0..<OA_SWARM_SEED_CONNS {
+          if !d[0].conns[c].used { cid = c; break; }
+        }
+        if cid >= 0 {
+          d[0].utp_slots[idx].attached_cid = cid;
+          d[0].conns[cid] = SwarmSeedConn.{
+            used = true,
+            sock_h = -1,
+            is_utp = true,
+            utp_slot = idx,
+            slot = -1,
+            connecting = false,
+            is_outbound = false,
+            connected_at_ms = now_ms,
+            last_tx_ms = now_ms,
+            remote_ep = got.from,
+            am_choking = true,
+            peer_choking = true,
+            is_lan = oa_is_lan_ep(got.from),
+            remote_port = got.from.port
+          };
+          d[0].conns[cid].remote_ip_len = oa_seed_format_ip_only(got.from, d[0].conns[cid].remote_ip_buf[..]);
+        }
+      } else if cid < OA_SWARM_SEED_CONNS && d[0].conns[cid].used && d[0].conns[cid].connecting {
+        // Outbound uTP connected! Send BitTorrent handshake immediately:
+        d[0].conns[cid].connecting = false;
+        d[0].conns[cid].connected_at_ms = now_ms;
+        cslot := d[0].conns[cid].slot;
+        if cslot >= 0 && d[0].entries[cslot].used {
+          use_v1 := d[0].entries[cslot].has_v1;
+          ih_init := ifx use_v1 then d[0].entries[cslot].infohash_v1[..] else d[0].entries[cslot].infohash_v2[0..<20];
+          hs_init: [BT_HANDSHAKE_BYTES] u8;
+          _ = bt_handshake_encode(ih_init, d[0].peer_id[..], true, hs_init[..]);
+          _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], hs_init[..]);
+          d[0].conns[cid].sent_handshake = true;
+          _ = oa_seed_flush_conn(d, cid);
+        } else {
+          oa_seed_drop_conn(d, cid);
+          cid = -1;
+        }
+      }
+      if deliv_n > 0 && cid >= 0 && cid < OA_SWARM_SEED_CONNS && d[0].conns[cid].used {
+        if d[0].conns[cid].rx_pos > 0 && 65536 - d[0].conns[cid].rx_used < deliv_n {
+          rem := d[0].conns[cid].rx_used - d[0].conns[cid].rx_pos;
+          for i: 0..<rem { d[0].conns[cid].rx_buf[i] = d[0].conns[cid].rx_buf[d[0].conns[cid].rx_pos + i]; }
+          d[0].conns[cid].rx_pos = 0;
+          d[0].conns[cid].rx_used = rem;
+        }
+        u := d[0].conns[cid].rx_used;
+        if u + deliv_n <= 65536 {
+          if d[0].conns[cid].mse_state == 2 {
+            _ = bt_mse_stream_decrypt(d[0].conns[cid].mse_sess[..], delivered[0..<deliv_n], d[0].conns[cid].rx_buf[u..<u + deliv_n]);
+          } else {
+            for i: 0..<deliv_n { d[0].conns[cid].rx_buf[u + i] = delivered[i]; }
+          }
+          d[0].conns[cid].rx_used += deliv_n;
+        }
+      }
+    }
+    sn := bt_utp_poll_send(d[0].utp_slots[idx].conn[..], d[0].utp_slots[idx].tx_ring[..], now_us, tx_pkt[..]);
     if sn > 0 {
       _ = udp_send_ep(d[0].udp_h, got.from, tx_pkt[0..<sn]);
+    }
+  }
+
+  // Tick active uTP slots for SYN/DATA retransmits & delayed ACKs:
+  if d[0].utp_enabled {
+    for u: 0..<OA_SWARM_UTP_CONNS {
+      if !d[0].utp_slots[u].used { continue; }
+      sn := bt_utp_poll_send(d[0].utp_slots[u].conn[..], d[0].utp_slots[u].tx_ring[..], now_us, tx_pkt[..]);
+      if sn > 0 {
+        _ = udp_send_ep(d[0].udp_h, d[0].utp_slots[u].remote_ep, tx_pkt[0..<sn]);
+      }
+      // Reap stale unattached uTP slots after 10s:
+      if d[0].utp_slots[u].attached_cid < 0 && now_ms - d[0].utp_slots[u].last_active_ms >= 10000 {
+        d[0].utp_slots[u].used = false;
+      }
+    }
+  }
+
+  // Tick Mainline DHT bootstrap & periodic get_peers across active seed slots:
+  if d[0].dht_enabled && d[0].dht[0].active {
+    oa_dht_tick(d[0].dht[..], now_ms);
+    if !d[0].paused && now_ms - d[0].dht[0].last_query_ms >= 3000 {
+      for step: 0..<OA_SWARM_SEED_SLOTS {
+        sl := (d[0].dht[0].query_cursor + step) % OA_SWARM_SEED_SLOTS;
+        if d[0].entries[sl].used && !d[0].entries[sl].paused && d[0].entries[sl].announce_hash_count > 0 {
+          for hi: 0..<d[0].entries[sl].announce_hash_count {
+            oa_dht_query_infohash(d[0].dht[..], sl, d[0].entries[sl].announce_hashes[hi][..], now_ms);
+          }
+          d[0].dht[0].query_cursor = (sl + 1) % OA_SWARM_SEED_SLOTS;
+          d[0].dht[0].last_query_ms = now_ms;
+          break;
+        }
+      }
     }
   }
 }
@@ -2841,17 +3476,92 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
       d[0].conns[cid].rx_pos = 0;
       d[0].conns[cid].rx_used = rem;
     }
-    u := d[0].conns[cid].rx_used;
-    if u >= 65536 { oa_seed_drop_conn(d, cid); return; }
-    n := cxsock_read_into(d[0].conns[cid].sock_h, d[0].conns[cid].rx_buf[u..<65536]);
-    if n < 0 { oa_seed_drop_conn(d, cid); return; }
-    if n > 0 { d[0].conns[cid].rx_used += n; }
+    n := 0;
+    if !d[0].conns[cid].is_utp {
+      u := d[0].conns[cid].rx_used;
+      if u >= 65536 { oa_seed_drop_conn(d, cid); return; }
+      n = cxsock_read_into(d[0].conns[cid].sock_h, d[0].conns[cid].rx_buf[u..<65536]);
+      if n < 0 { oa_seed_drop_conn(d, cid); return; }
+      if n > 0 {
+        if d[0].conns[cid].mse_state == 2 {
+          _ = bt_mse_stream_decrypt(d[0].conns[cid].mse_sess[..], d[0].conns[cid].rx_buf[u..<u + n], d[0].conns[cid].rx_buf[u..<u + n]);
+        }
+        d[0].conns[cid].rx_used += n;
+      }
+    }
 
     while d[0].conns[cid].used && d[0].conns[cid].rx_pos < d[0].conns[cid].rx_used {
       p0 := d[0].conns[cid].rx_pos;
       p1 := d[0].conns[cid].rx_used;
 
       if !d[0].conns[cid].got_handshake {
+        // Inbound MSE/PE auto-detection when first byte != 19 (0x13 BitTorrent protocol):
+        if !d[0].conns[cid].is_outbound && d[0].conns[cid].mse_state == 0 && d[0].conns[cid].rx_buf[p0] != 19 {
+          if p1 - p0 < BT_MSE_DH_BYTES { break; }
+          if cxrand_draw(d[0].conns[cid].mse_priv[..], 20) == 0 {
+            d[0].conns[cid].mse_priv[0] |= 1;
+            hello_out: [BT_MSE_DH_BYTES] u8;
+            empty_pad: [1] u8;
+            hn := bt_mse_write_dh_hello(d[0].conns[cid].mse_priv[..], empty_pad[0..<0], hello_out[..]);
+            if hn == BT_MSE_DH_BYTES {
+              _ = oa_seed_conn_queue_raw(d[0].conns[cid..<cid + 1], hello_out[..]);
+              d[0].conns[cid].mse_state = 1;
+            } else {
+              oa_seed_drop_conn(d, cid);
+              return;
+            }
+          }
+        }
+        if d[0].conns[cid].mse_state == 1 {
+          cands: [OA_SWARM_SEED_SLOTS * 2 * 20] u8;
+          ncands := 0;
+          for s: 0..<OA_SWARM_SEED_SLOTS {
+            if !d[0].entries[s].used { continue; }
+            for hi: 0..<d[0].entries[s].announce_hash_count {
+              base := ncands * 20;
+              for b: 0..<20 { cands[base + b] = d[0].entries[s].announce_hashes[hi][b]; }
+              ncands += 1;
+            }
+          }
+          if ncands < 1 { oa_seed_drop_conn(d, cid); return; }
+          reply_buf: [64] u8;
+          ia_buf: [BT_MSE_IA_MAX] u8;
+          acc := bt_mse_responder_accept(
+            d[0].conns[cid].mse_sess[..],
+            d[0].conns[cid].mse_priv[..],
+            d[0].conns[cid].rx_buf[p0..<p1],
+            cands[0..<ncands * 20],
+            ncands,
+            BT_MSE_CRYPTO_BOTH,
+            0,
+            reply_buf[..],
+            ia_buf[..]
+          );
+          if acc.status == BT_MSE_NEED_MORE { break; }
+          if acc.status != BT_MSE_OK { oa_seed_drop_conn(d, cid); return; }
+          _ = oa_seed_conn_queue_raw(d[0].conns[cid..<cid + 1], reply_buf[0..<acc.reply_bytes]);
+          d[0].conns[cid].mse_state = 2;
+          rem_after := (p1 - p0) - acc.consumed;
+          if rem_after > 0 {
+            _ = bt_mse_stream_decrypt(
+              d[0].conns[cid].mse_sess[..],
+              d[0].conns[cid].rx_buf[p0 + acc.consumed..<p1],
+              d[0].conns[cid].rx_buf[p0 + acc.consumed..<p1]
+            );
+          }
+          // Prepend decrypted IA before remaining decrypted stream:
+          if acc.ia_bytes > 0 && acc.ia_bytes + rem_after <= 65536 {
+            tmp_rem: [65536] u8;
+            for i: 0..<rem_after { tmp_rem[i] = d[0].conns[cid].rx_buf[p0 + acc.consumed + i]; }
+            for i: 0..<acc.ia_bytes { d[0].conns[cid].rx_buf[i] = ia_buf[i]; }
+            for i: 0..<rem_after { d[0].conns[cid].rx_buf[acc.ia_bytes + i] = tmp_rem[i]; }
+            d[0].conns[cid].rx_pos = 0;
+            d[0].conns[cid].rx_used = acc.ia_bytes + rem_after;
+          } else {
+            d[0].conns[cid].rx_pos += acc.consumed;
+          }
+          continue;
+        }
         if p1 - p0 < BT_HANDSHAKE_BYTES { break; }
         hs := bt_handshake_decode(d[0].conns[cid].rx_buf[p0..<p0 + BT_HANDSHAKE_BYTES]);
         if !hs.ok || bt_bytes_eq(hs.peer_id[..], d[0].peer_id[..]) {
@@ -2967,10 +3677,7 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
       d[0].conns[cid].rx_pos += f.consumed;
 
       if f.msg_id == BT_MSG_HAVE_ALL {
-        if d[0].conns[cid].is_outbound {
-          oa_seed_drop_conn(d, cid);
-          return;
-        }
+        // Keep peer connected for BEP 11 PEX and BEP 55 ut_holepunch relay!
       } else if f.msg_id == BT_MSG_CHOKE {
         d[0].conns[cid].peer_choking = true;
       } else if f.msg_id == BT_MSG_UNCHOKE {
@@ -3012,8 +3719,38 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
           eh := bt_ext_decode_handshake(d[0].conns[cid].rx_buf[ps..<pe]);
           if eh.ok {
             d[0].conns[cid].ext_ut_metadata = eh.ut_metadata;
+            d[0].conns[cid].ext_ut_pex = eh.ut_pex;
             d[0].conns[cid].ext_ut_holepunch = eh.ut_holepunch;
             if eh.listen_port > 0 { d[0].conns[cid].remote_port = eh.listen_port; }
+            // Actively initiate BEP 55 ut_holepunch rendezvous for any unreachable peer on this same swarm:
+            if eh.ut_holepunch > 0 && !d[0].conns[cid].sent_hp && d[0].conns[cid].slot >= 0 {
+              cslot_r := d[0].conns[cid].slot;
+              for fi: 0..<d[0].failed_count {
+                if d[0].failed_slots[fi] == cslot_r && !bt_endpoint_same(d[0].failed_eps[fi], d[0].conns[cid].remote_ep) {
+                  tgt_hp := oa_hp_ep_from_udp(d[0].failed_eps[fi]);
+                  if bt_hp_ep_valid(tgt_hp) {
+                    self_hp := bt_hp_ep4(127, 0, 0, 1, d[0].listen_port);
+                    rdv_raw: [12] u8;
+                    d[0].conns[cid].hp_session = bt_hp_start_rendezvous(self_hp, tgt_hp, rdv_raw[..]);
+                    hp_wire: [6 + BT_HP_IPV6_BYTES] u8;
+                    hn := oa_hp_encode_ext_frame(eh.ut_holepunch, BtHpMessage.{msg_type = BT_HP_RENDEZVOUS, endpoint = tgt_hp}, hp_wire[..]);
+                    if hn > 0 {
+                      _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], hp_wire[0..<hn]);
+                      d[0].conns[cid].sent_hp = true;
+                      d[0].holepunch_attempts += 1;
+                    }
+                  }
+                  break;
+                }
+              }
+            }
+          }
+        } else if f.ext_id == BT_EXT_LOCAL_PEX {
+          pex_peers: [OA_PEX_MAX_PEERS] UdpEndpoint;
+          npex := oa_pex_parse_added(d[0].conns[cid].rx_buf[ps..<pe], pex_peers[..]);
+          cslot_p := d[0].conns[cid].slot;
+          if npex > 0 && cslot_p >= 0 {
+            oa_seed_dial_peers_list(d, cslot_p, pex_peers[0..<npex], false, now_ms);
           }
         } else if f.ext_id == BT_EXT_LOCAL_HOLEPUNCH {
           hp_pkt := d[0].conns[cid].rx_buf[ps..<pe];
@@ -3061,10 +3798,7 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
               d[0].conns[cid].hp_session = ev.session;
               if ev.action == BT_HP_ACT_PUNCH_UTP {
                 d[0].holepunch_attempts += 1;
-                _ = oa_seed_utp_punch(d, ev.punch_peer, now_ms);
-                if ev.punch_peer.addr_type == BT_HP_ADDR_IPV4 && d[0].conns[cid].slot >= 0 {
-                  _ = oa_seed_dial_peer(d, d[0].conns[cid].slot, oa_udp_ep_from_hp(ev.punch_peer), false, now_ms);
-                }
+                _ = oa_seed_utp_punch(d, d[0].conns[cid].slot, ev.punch_peer, now_ms);
               }
             }
           }
@@ -3214,7 +3948,9 @@ oa_seed_run :: (
   d[0].nat[0] = SwarmNatState.{};
   d[0].holepunch_attempts = 0;
   d[0].holepunch_hits = 0;
-  for u: 0..<OA_SWARM_UTP_CONNS { d[0].utp_slots[u] = SwarmUtpSlot.{}; }
+  d[0].failed_count = 0;
+  for u: 0..<OA_SWARM_UTP_CONNS { d[0].utp_slots[u] = SwarmUtpSlot.{attached_cid = -1}; }
+  d[0].dht[0] = SwarmDhtEngine.{};
   d[0].lsd_h4 = -1;
   d[0].lsd_enabled = false;
   d[0].lsd_announces_sent = 0;
@@ -3271,6 +4007,7 @@ oa_seed_run :: (
 
   now0 := cxsock_now_ms();
   oa_nat_setup(d[0].nat[..], d[0].listen_port, now0);
+  oa_dht_init(d[0].dht[..], d[0].udp_h, d[0].listen_port, d[0].dht_enabled, now0);
   d[0].window_start_ms = now0;
   d[0].last_telemetry_ms = now0;
   d[0].last_lsd_ms = 0;
@@ -3415,7 +4152,7 @@ oa_seed_run :: (
       nt += 1;
     }
     for c: 0..<OA_SWARM_SEED_CONNS {
-      if d[0].conns[c].used && d[0].conns[c].sock_h >= 0 {
+      if d[0].conns[c].used && !d[0].conns[c].is_utp && d[0].conns[c].sock_h >= 0 {
         want := CXNET_READ;
         if d[0].conns[c].connecting
         || d[0].conns[c].tx_pos < d[0].conns[c].tx_used
@@ -3432,7 +4169,7 @@ oa_seed_run :: (
       udp_w[nu] = CXNET_READ;
       nu += 1;
     }
-    if d[0].utp_enabled && d[0].udp_h >= 0 {
+    if (d[0].utp_enabled || d[0].dht_enabled) && d[0].udp_h >= 0 {
       udp_h[nu] = d[0].udp_h;
       udp_w[nu] = CXNET_READ;
       nu += 1;
@@ -3481,10 +4218,17 @@ oa_seed_run :: (
       for c: 0..<OA_SWARM_SEED_CONNS {
         if !d[0].conns[c].used { continue; }
         if d[0].conns[c].connecting {
+          if d[0].conns[c].is_utp {
+            if now2 - d[0].conns[c].connected_at_ms >= 5000 {
+              oa_seed_drop_conn(d, c);
+            }
+            continue;
+          }
           fin := cxsock_connect_finish(d[0].conns[c].sock_h);
           if fin == 0 {
             d[0].conns[c].connecting = false;
             d[0].conns[c].connected_at_ms = now2;
+            d[0].conns[c].last_tx_ms = now2;
             cslot := d[0].conns[c].slot;
             if cslot >= 0 && d[0].entries[cslot].used {
               use_v1 := d[0].entries[cslot].has_v1;
@@ -3498,8 +4242,14 @@ oa_seed_run :: (
               oa_seed_drop_conn(d, c);
               continue;
             }
-          } else if fin != CXSOCK_TIMEOUT || now2 - d[0].conns[c].connected_at_ms >= 5000 {
+          } else if fin != CXSOCK_TIMEOUT || now2 - d[0].conns[c].connected_at_ms >= 2500 {
+            // TCP failed or timed out — record for BEP 55 holepunch & immediately fall back to outbound uTP!
+            fb_slot := d[0].conns[c].slot;
+            fb_ep := d[0].conns[c].remote_ep;
+            fb_lsd := d[0].conns[c].from_lsd;
             oa_seed_drop_conn(d, c);
+            oa_seed_record_failed_peer(d, fb_slot, fb_ep);
+            _ = oa_seed_dial_peer_utp(d, fb_slot, fb_ep, fb_lsd, false, now2);
             continue;
           }
           continue;
@@ -3510,10 +4260,12 @@ oa_seed_run :: (
             oa_seed_drop_conn(d, c);
             continue;
           }
-          if d[0].conns[c].got_handshake && !d[0].conns[c].peer_interested && d[0].conns[c].uploaded_bytes == 0 && age_ms >= 12000 {
-            oa_seed_drop_conn(d, c);
-            continue;
-          }
+        }
+        if d[0].conns[c].got_handshake && now2 - d[0].conns[c].last_tx_ms >= 45000 {
+          ka: [4] u8;
+          _ = bt_wire_encode_keepalive(ka[..]);
+          _ = oa_seed_conn_queue(d[0].conns[c..<c + 1], ka[..]);
+          d[0].conns[c].last_tx_ms = now2;
         }
         oa_seed_drain_rx(d, c, now2);
         if d[0].conns[c].used {
@@ -3551,10 +4303,17 @@ SwarmDiskActivePiece :: struct {
 SwarmFetchConn :: struct {
   used: bool;
   sock_h: int;
+  is_utp: bool;
+  utp_slot: int;
   connecting: bool;
+  connected_at_ms: int;
   got_handshake: bool;
   sent_handshake: bool;
   supports_v2: bool;
+  ext_ut_pex: int;
+  ext_ut_holepunch: int;
+  sent_hp: bool;
+  hp_session: BtHpSession;
   is_lan: bool;
   from_lsd: bool;
   peer_choking: bool;
@@ -3696,7 +4455,10 @@ SwarmFetchSession :: struct {
   state_file_buf: [32768] u8;
   state_json_buf: [32768] u8;
   state_hex_buf: [4096] u8;
-  dht_rt: [1] BtDhtRuntime;
+  dht: [1] SwarmDhtEngine;
+  utp_slots: [OA_SWARM_UTP_CONNS] SwarmUtpSlot;
+  failed_eps: [OA_SWARM_KNOWN_PEERS] UdpEndpoint;
+  failed_count: int;
 }
 
 oa_fetch_wire_piece_count :: (s: SwarmFetchSession) -> int {
@@ -3809,9 +4571,9 @@ oa_fetch_emit_progress :: (s: [] SwarmFetchSession, phase: string, now_ms: int, 
   jo_key(o[..], "lsdAnnounces"); jo_int(o[..], s[0].lsd_announces_sent);
   jo_key(o[..], "lsdPeerHits"); jo_int(o[..], s[0].lsd_peer_hits);
   jo_key(o[..], "dhtEnabled"); jo_bool(o[..], s[0].dht_enabled);
-  jo_key(o[..], "dhtStatus"); jo_str(o[..], ifx s[0].dht_enabled then "ready" else "disabled");
-  jo_key(o[..], "dhtNodes"); jo_int(o[..], s[0].dht_nodes);
-  jo_key(o[..], "dhtPeerHits"); jo_int(o[..], s[0].dht_peer_hits);
+  jo_key(o[..], "dhtStatus"); jo_str(o[..], oa_dht_status(s[0].dht[..], s[0].dht_enabled));
+  jo_key(o[..], "dhtNodes"); jo_int(o[..], ifx s[0].dht_enabled then oa_dht_node_count(s[0].dht[..]) else 0);
+  jo_key(o[..], "dhtPeerHits"); jo_int(o[..], s[0].dht[0].peer_hits);
   jo_key(o[..], "pylonEnabled"); jo_bool(o[..], s[0].pylon_enabled);
   jo_key(o[..], "pylonStatus"); jo_str(o[..], ifx s[0].pylon_enabled then "ready" else "disabled");
   jo_key(o[..], "pylonRelays"); jo_int(o[..], s[0].pylon_relays);
@@ -3927,11 +4689,19 @@ oa_fetch_drop_conn :: (s: [] SwarmFetchSession, cid: int, ban: bool) #effects(al
     s[0].banned_count += 1;
   }
   oa_fetch_release_conn_blocks(s, cid);
-  if s[0].conns[cid].sock_h >= 0 {
+  if s[0].conns[cid].is_utp {
+    us := s[0].conns[cid].utp_slot;
+    if us >= 0 && us < OA_SWARM_UTP_CONNS && s[0].utp_slots[us].attached_cid == cid {
+      s[0].utp_slots[us].used = false;
+      s[0].utp_slots[us].attached_cid = -1;
+    }
+  } else if s[0].conns[cid].sock_h >= 0 {
     _ = cxsock_close(s[0].conns[cid].sock_h);
   }
   s[0].conns[cid].used = false;
   s[0].conns[cid].sock_h = -1;
+  s[0].conns[cid].is_utp = false;
+  s[0].conns[cid].utp_slot = -1;
 }
 
 oa_fetch_conn_queue :: (c: [] SwarmFetchConn, bytes: [] const u8) -> bool {
@@ -3949,6 +4719,33 @@ oa_fetch_conn_queue :: (c: [] SwarmFetchConn, bytes: [] const u8) -> bool {
 }
 
 oa_fetch_flush_conn :: (s: [] SwarmFetchSession, cid: int) -> bool #effects(all) {
+  if !s[0].conns[cid].used || s[0].conns[cid].connecting { return s[0].conns[cid].used; }
+  if s[0].conns[cid].is_utp {
+    us := s[0].conns[cid].utp_slot;
+    if us < 0 || us >= OA_SWARM_UTP_CONNS || !s[0].utp_slots[us].used {
+      oa_fetch_drop_conn(s, cid, false);
+      return false;
+    }
+    if s[0].conns[cid].tx_pos < s[0].conns[cid].tx_used && s[0].utp_slots[us].conn[0].state == BT_UTP_CONNECTED {
+      p0 := s[0].conns[cid].tx_pos;
+      p1 := s[0].conns[cid].tx_used;
+      q := bt_utp_queue_data(s[0].utp_slots[us].conn[..], s[0].utp_slots[us].tx_ring[..], s[0].conns[cid].tx_buf[p0..<p1]);
+      if q > 0 { s[0].conns[cid].tx_pos += q; }
+    }
+    now_us := cxsock_now_ms() * 1000;
+    tx_pkt: [BT_UTP_HDR_BYTES + 16 + OA_SWARM_UTP_SLOT_CAP] u8;
+    for burst: 0..<16 {
+      sn := bt_utp_poll_send(s[0].utp_slots[us].conn[..], s[0].utp_slots[us].tx_ring[..], now_us, tx_pkt[..]);
+      if sn <= 0 { break; }
+      _ = udp_send_ep(s[0].udp_h, s[0].utp_slots[us].remote_ep, tx_pkt[0..<sn]);
+      s[0].utp_slots[us].last_active_ms = now_us / 1000;
+    }
+    if s[0].conns[cid].tx_pos == s[0].conns[cid].tx_used {
+      s[0].conns[cid].tx_pos = 0;
+      s[0].conns[cid].tx_used = 0;
+    }
+    return s[0].conns[cid].used;
+  }
   while s[0].conns[cid].used && !s[0].conns[cid].connecting && s[0].conns[cid].tx_pos < s[0].conns[cid].tx_used {
     p0 := s[0].conns[cid].tx_pos;
     p1 := s[0].conns[cid].tx_used;
@@ -4153,11 +4950,14 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
       s[0].conns[cid].rx_pos = 0;
       s[0].conns[cid].rx_used = rem;
     }
-    u := s[0].conns[cid].rx_used;
-    if u >= OA_SWARM_RX_CAP { oa_fetch_drop_conn(s, cid, false); return; }
-    n := cxsock_read_into(s[0].conns[cid].sock_h, s[0].conns[cid].rx_buf[u..<OA_SWARM_RX_CAP]);
-    if n < 0 { oa_fetch_drop_conn(s, cid, false); return; }
-    if n > 0 { s[0].conns[cid].rx_used += n; }
+    n := 0;
+    if !s[0].conns[cid].is_utp {
+      u := s[0].conns[cid].rx_used;
+      if u >= OA_SWARM_RX_CAP { oa_fetch_drop_conn(s, cid, false); return; }
+      n = cxsock_read_into(s[0].conns[cid].sock_h, s[0].conns[cid].rx_buf[u..<OA_SWARM_RX_CAP]);
+      if n < 0 { oa_fetch_drop_conn(s, cid, false); return; }
+      if n > 0 { s[0].conns[cid].rx_used += n; }
+    }
 
     while s[0].conns[cid].used && s[0].conns[cid].rx_pos < s[0].conns[cid].rx_used {
       p0 := s[0].conns[cid].rx_pos;
@@ -4301,6 +5101,51 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
             oa_fetch_fill_pipeline(s, cid);
           }
         }
+      } else if f.msg_id == BT_MSG_EXTENDED {
+        ps := p0 + f.payload_start;
+        pe := p0 + f.payload_end;
+        if f.ext_id == BT_EXT_HANDSHAKE {
+          eh := bt_ext_decode_handshake(s[0].conns[cid].rx_buf[ps..<pe]);
+          if eh.ok {
+            s[0].conns[cid].ext_ut_pex = eh.ut_pex;
+            s[0].conns[cid].ext_ut_holepunch = eh.ut_holepunch;
+            // Actively send BEP 55 ut_holepunch rendezvous for any unreachable peer on this swarm:
+            if eh.ut_holepunch > 0 && !s[0].conns[cid].sent_hp && s[0].failed_count > 0 {
+              for fi: 0..<s[0].failed_count {
+                if !bt_endpoint_same(s[0].failed_eps[fi], s[0].conns[cid].remote_ep) {
+                  tgt_hp := oa_hp_ep_from_udp(s[0].failed_eps[fi]);
+                  if bt_hp_ep_valid(tgt_hp) {
+                    self_hp := bt_hp_ep4(127, 0, 0, 1, s[0].listen_port);
+                    rdv_raw: [12] u8;
+                    s[0].conns[cid].hp_session = bt_hp_start_rendezvous(self_hp, tgt_hp, rdv_raw[..]);
+                    hp_wire: [6 + BT_HP_IPV6_BYTES] u8;
+                    hn := oa_hp_encode_ext_frame(eh.ut_holepunch, BtHpMessage.{msg_type = BT_HP_RENDEZVOUS, endpoint = tgt_hp}, hp_wire[..]);
+                    if hn > 0 {
+                      _ = oa_fetch_conn_queue(s[0].conns[cid..<cid + 1], hp_wire[0..<hn]);
+                      s[0].conns[cid].sent_hp = true;
+                      s[0].holepunch_attempts += 1;
+                    }
+                  }
+                  break;
+                }
+              }
+            }
+          }
+        } else if f.ext_id == BT_EXT_LOCAL_PEX {
+          pex_peers: [OA_PEX_MAX_PEERS] UdpEndpoint;
+          npex := oa_pex_parse_added(s[0].conns[cid].rx_buf[ps..<pe], pex_peers[..]);
+          for pi: 0..<npex {
+            _ = oa_fetch_add_peer(s, pex_peers[pi]);
+          }
+        } else if f.ext_id == BT_EXT_LOCAL_HOLEPUNCH {
+          hp_pkt := s[0].conns[cid].rx_buf[ps..<pe];
+          ev := bt_hp_on_relay_msg(s[0].conns[cid].hp_session, hp_pkt);
+          s[0].conns[cid].hp_session = ev.session;
+          if ev.action == BT_HP_ACT_PUNCH_UTP {
+            s[0].holepunch_attempts += 1;
+            _ = oa_fetch_dial_peer_utp(s, oa_udp_ep_from_hp(ev.punch_peer), false, true, now_ms);
+          }
+        }
       }
     }
     if s[0].conns[cid].used && s[0].conns[cid].rx_pos == s[0].conns[cid].rx_used {
@@ -4308,6 +5153,177 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
       s[0].conns[cid].rx_used = 0;
     }
     if n == 0 { break; }
+  }
+}
+
+oa_fetch_record_failed_peer :: (s: [] SwarmFetchSession, ep: UdpEndpoint) {
+  if ep.family != CXSOCK_IPV4 || ep.port < 1 || ep.port > 65535 { return; }
+  for i: 0..<s[0].failed_count {
+    if bt_endpoint_same(s[0].failed_eps[i], ep) { return; }
+  }
+  if s[0].failed_count < OA_SWARM_KNOWN_PEERS {
+    s[0].failed_eps[s[0].failed_count] = ep;
+    s[0].failed_count += 1;
+  }
+}
+
+oa_fetch_dial_peer_utp :: (
+  s: [] SwarmFetchSession,
+  ep: UdpEndpoint,
+  from_lsd: bool,
+  from_holepunch: bool,
+  now_ms: int
+) -> bool #effects(all) {
+  if !s[0].utp_enabled || s[0].udp_h < 0 || ep.family != CXSOCK_IPV4 || ep.port < 1 || ep.port > 65535 { return false; }
+  cid := -1;
+  for c: 0..<OA_SWARM_FETCH_CONNS {
+    if s[0].conns[c].used {
+      if bt_endpoint_same(s[0].conns[c].remote_ep, ep) && (s[0].conns[c].is_utp || s[0].conns[c].got_handshake) { return false; }
+    } else if cid < 0 {
+      cid = c;
+    }
+  }
+  if cid < 0 { return false; }
+
+  uslot := -1;
+  for u: 0..<OA_SWARM_UTP_CONNS {
+    if !s[0].utp_slots[u].used { uslot = u; break; }
+  }
+  if uslot < 0 { return false; }
+
+  conn_id := ((now_ms & 0x3FFF) + uslot * 2 + 200) & 0xFFFE;
+  if !bt_utp_conn_init(s[0].utp_slots[uslot].conn[..], OA_SWARM_UTP_SLOT_CAP, conn_id, 1) { return false; }
+  syn_pkt: [BT_UTP_HDR_BYTES] u8;
+  sn := bt_utp_start_connect(s[0].utp_slots[uslot].conn[..], now_ms * 1000, syn_pkt[..]);
+  if sn != BT_UTP_HDR_BYTES { return false; }
+
+  s[0].utp_slots[uslot].used = true;
+  s[0].utp_slots[uslot].from_holepunch = from_holepunch;
+  s[0].utp_slots[uslot].counted_hit = false;
+  s[0].utp_slots[uslot].is_outbound = true;
+  s[0].utp_slots[uslot].attached_cid = cid;
+  s[0].utp_slots[uslot].remote_ep = ep;
+  s[0].utp_slots[uslot].last_active_ms = now_ms;
+  _ = udp_send_ep(s[0].udp_h, ep, syn_pkt[0..<sn]);
+
+  s[0].conns[cid] = SwarmFetchConn.{
+    used = true,
+    sock_h = -1,
+    is_utp = true,
+    utp_slot = uslot,
+    connecting = true,
+    connected_at_ms = now_ms,
+    is_lan = oa_is_lan_ep(ep),
+    from_lsd = from_lsd,
+    peer_choking = true,
+    pipeline_limit = 16,
+    rate_stamp_ms = now_ms,
+    remote_ep = ep
+  };
+  return true;
+}
+
+oa_fetch_poll_udp :: (s: [] SwarmFetchSession, now_ms: int) #effects(all) {
+  if s[0].udp_h < 0 { return; }
+  rx: [2048] u8;
+  delivered: [16384] u8;
+  tx_pkt: [BT_UTP_HDR_BYTES + 16 + OA_SWARM_UTP_SLOT_CAP] u8;
+  dht_peers: [32] UdpEndpoint;
+  dht_slots: [32] int;
+  now_us := now_ms * 1000;
+
+  while true {
+    got := udp_recv_ep(s[0].udp_h, rx[..]);
+    if got.status != 0 { break; }
+    if got.bytes < 8 { continue; }
+    kind := bt_udp_packet_kind(rx[0..<got.bytes]);
+    if kind == BT_UDP_KIND_DHT && s[0].dht_enabled {
+      np := oa_dht_on_packet(s[0].dht[..], rx[0..<got.bytes], got.from, s[0].listen_port, now_ms, dht_peers[..], dht_slots[..]);
+      for pi: 0..<np {
+        _ = oa_fetch_add_peer(s, dht_peers[pi]);
+      }
+      continue;
+    }
+    if kind != BT_UDP_KIND_UTP || !s[0].utp_enabled { continue; }
+
+    idx := -1;
+    for u: 0..<OA_SWARM_UTP_CONNS {
+      if s[0].utp_slots[u].used && bt_endpoint_same(s[0].utp_slots[u].remote_ep, got.from) {
+        idx = u;
+        break;
+      }
+    }
+    if idx < 0 { continue; }
+    s[0].utp_slots[idx].last_active_ms = now_ms;
+    deliv_n := bt_utp_on_udp(s[0].utp_slots[idx].conn[..], s[0].utp_slots[idx].rx_ring[..], now_us, rx[0..<got.bytes], delivered[..]);
+    st := s[0].utp_slots[idx].conn[0].state;
+    cid := s[0].utp_slots[idx].attached_cid;
+
+    if st == BT_UTP_RESET_STATE || s[0].utp_slots[idx].conn[0].peer_eof {
+      if cid >= 0 && cid < OA_SWARM_FETCH_CONNS {
+        oa_fetch_drop_conn(s, cid, false);
+      } else {
+        s[0].utp_slots[idx].used = false;
+        s[0].utp_slots[idx].attached_cid = -1;
+      }
+      continue;
+    }
+
+    if st == BT_UTP_CONNECTED && cid >= 0 && cid < OA_SWARM_FETCH_CONNS && s[0].conns[cid].used {
+      if s[0].utp_slots[idx].from_holepunch && !s[0].utp_slots[idx].counted_hit {
+        s[0].utp_slots[idx].counted_hit = true;
+        s[0].holepunch_hits += 1;
+      }
+      if s[0].conns[cid].connecting {
+        s[0].conns[cid].connecting = false;
+        use_v1 := s[0].has_v1 && (!s[0].has_v2 || s[0].torrent_is_hybrid);
+        ih := ifx use_v1 then s[0].infohash_v1[..] else s[0].infohash_v2[0..<20];
+        hs_wire: [BT_HANDSHAKE_BYTES] u8;
+        _ = bt_handshake_encode(ih, s[0].peer_id[..], true, hs_wire[..]);
+        _ = oa_fetch_conn_queue(s[0].conns[cid..<cid + 1], hs_wire[..]);
+        s[0].conns[cid].sent_handshake = true;
+        _ = oa_fetch_flush_conn(s, cid);
+      }
+      if deliv_n > 0 {
+        if s[0].conns[cid].rx_pos > 0 && OA_SWARM_RX_CAP - s[0].conns[cid].rx_used < deliv_n {
+          rem := s[0].conns[cid].rx_used - s[0].conns[cid].rx_pos;
+          for i: 0..<rem { s[0].conns[cid].rx_buf[i] = s[0].conns[cid].rx_buf[s[0].conns[cid].rx_pos + i]; }
+          s[0].conns[cid].rx_pos = 0;
+          s[0].conns[cid].rx_used = rem;
+        }
+        u := s[0].conns[cid].rx_used;
+        if u + deliv_n <= OA_SWARM_RX_CAP {
+          for i: 0..<deliv_n { s[0].conns[cid].rx_buf[u + i] = delivered[i]; }
+          s[0].conns[cid].rx_used += deliv_n;
+        }
+      }
+    }
+    sn := bt_utp_poll_send(s[0].utp_slots[idx].conn[..], s[0].utp_slots[idx].tx_ring[..], now_us, tx_pkt[..]);
+    if sn > 0 {
+      _ = udp_send_ep(s[0].udp_h, got.from, tx_pkt[0..<sn]);
+    }
+  }
+
+  // Tick active uTP slots for SYN/DATA retransmits & ACKs:
+  if s[0].utp_enabled {
+    for u: 0..<OA_SWARM_UTP_CONNS {
+      if !s[0].utp_slots[u].used { continue; }
+      sn := bt_utp_poll_send(s[0].utp_slots[u].conn[..], s[0].utp_slots[u].tx_ring[..], now_us, tx_pkt[..]);
+      if sn > 0 {
+        _ = udp_send_ep(s[0].udp_h, s[0].utp_slots[u].remote_ep, tx_pkt[0..<sn]);
+      }
+    }
+  }
+
+  // Tick Mainline DHT bootstrap & periodic get_peers:
+  if s[0].dht_enabled && s[0].dht[0].active {
+    oa_dht_tick(s[0].dht[..], now_ms);
+    if now_ms - s[0].dht[0].last_query_ms >= 3000 {
+      for hi: 0..<s[0].announce_hash_count {
+        oa_dht_query_infohash(s[0].dht[..], 0, s[0].announce_hashes[hi][..], now_ms);
+      }
+      s[0].dht[0].last_query_ms = now_ms;
+    }
   }
 }
 
@@ -4323,11 +5339,17 @@ oa_fetch_dial_peers :: (s: [] SwarmFetchSession, now_ms: int) #effects(all) {
     ep := s[0].known_peers[k];
     addr := ep.addr;
     h := sock_connect_async(ep.family, addr[..], ep.port);
-    if h < 0 { continue; }
+    if h < 0 {
+      _ = oa_fetch_dial_peer_utp(s, ep, s[0].known_from_lsd[k], false, now_ms);
+      continue;
+    }
     s[0].conns[cid] = SwarmFetchConn.{
       used = true,
       sock_h = h,
+      is_utp = false,
+      utp_slot = -1,
       connecting = true,
+      connected_at_ms = now_ms,
       is_lan = oa_is_lan_ep(ep),
       from_lsd = s[0].known_from_lsd[k],
       peer_choking = true,
@@ -4377,6 +5399,7 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
     }
   }
 
+  oa_fetch_poll_udp(s, now);
   oa_fetch_dial_peers(s, now);
   for c: 0..<OA_SWARM_FETCH_CONNS {
     if s[0].conns[c].used && !s[0].conns[c].connecting {
@@ -4388,9 +5411,9 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
   tcp_h: [CXNET_POLL_MAX] int;
   tcp_w: [CXNET_POLL_MAX] int;
   tcp_g: [CXNET_POLL_MAX] int;
-  udp_h: [2] int;
-  udp_w: [2] int;
-  udp_g: [2] int;
+  udp_h: [4] int;
+  udp_w: [4] int;
+  udp_g: [4] int;
   nt := 0;
   nu := 0;
   if s[0].listen_h >= 0 {
@@ -4399,7 +5422,7 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
     nt += 1;
   }
   for c: 0..<OA_SWARM_FETCH_CONNS {
-    if s[0].conns[c].used && s[0].conns[c].sock_h >= 0 {
+    if s[0].conns[c].used && !s[0].conns[c].is_utp && s[0].conns[c].sock_h >= 0 {
       want := CXNET_READ;
       if s[0].conns[c].connecting || s[0].conns[c].tx_pos < s[0].conns[c].tx_used {
         want |= CXNET_WRITE;
@@ -4414,17 +5437,29 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
     udp_w[nu] = CXNET_READ;
     nu += 1;
   }
+  if (s[0].utp_enabled || s[0].dht_enabled) && s[0].udp_h >= 0 {
+    udp_h[nu] = s[0].udp_h;
+    udp_w[nu] = CXNET_READ;
+    nu += 1;
+  }
   if nt + nu > 0 {
     _ = cxnet_poll(tcp_h[0..<nt], tcp_w[0..<nt], tcp_g[0..<nt], udp_h[0..<nu], udp_w[0..<nu], udp_g[0..<nu], wait_ms);
   }
 
   now2 := cxsock_now_ms();
+  oa_fetch_poll_udp(s, now2);
   for round: 0..<16 {
     moved := false;
     sb_before := s[0].swarm_bytes;
     for c: 0..<OA_SWARM_FETCH_CONNS {
       if !s[0].conns[c].used { continue; }
       if s[0].conns[c].connecting {
+        if s[0].conns[c].is_utp {
+          if now2 - s[0].conns[c].connected_at_ms >= 5000 {
+            oa_fetch_drop_conn(s, c, false);
+          }
+          continue;
+        }
         fin := cxsock_connect_finish(s[0].conns[c].sock_h);
         if fin == 0 {
           s[0].conns[c].connecting = false;
@@ -4439,8 +5474,12 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
           s[0].conns[c].sent_handshake = true;
           _ = oa_fetch_flush_conn(s, c);
           moved = true;
-        } else if fin != CXSOCK_TIMEOUT {
+        } else if fin != CXSOCK_TIMEOUT || now2 - s[0].conns[c].connected_at_ms >= 2500 {
+          fb_ep := s[0].conns[c].remote_ep;
+          fb_lsd := s[0].conns[c].from_lsd;
           oa_fetch_drop_conn(s, c, false);
+          oa_fetch_record_failed_peer(s, fb_ep);
+          _ = oa_fetch_dial_peer_utp(s, fb_ep, fb_lsd, false, now2);
           continue;
         }
       }
@@ -4980,46 +6019,47 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
             s[0].tracker_slots[t_i].last_announce_ms = wall_ms;
             s[0].tracker_slots[t_i].next_announce_ms = wall_ms + 60000;
           }
+        } else if turl.count > 7 && (turl[0..<7] == "http://" || turl[0..<8] == "https://") {
+          hreq := BtHttpAnnounceReq.{
+            info_hash = ih,
+            peer_id = s[0].peer_id,
+            port = s[0].listen_port,
+            uploaded = 0,
+            downloaded = 0,
+            left = ifx s[0].upstream_bytes > 0 then s[0].upstream_bytes else 1048576,
+            num_want = 32,
+            event = BT_TRACKER_EVENT_STARTED
+          };
+          hr := bt_http_tracker_announce_live(s[0].http_work[..], turl, hreq, 2000, found[..]);
+          if hr.ok && !hr.has_failure {
+            iv := ifx hr.interval_s > 0 then hr.interval_s else 900;
+            if hr.complete > s[0].seeders_hint { s[0].seeders_hint = hr.complete; }
+            if hr.incomplete > s[0].leechers_hint { s[0].leechers_hint = hr.incomplete; }
+            s[0].tracker_slots[t_i].status_code = 1;
+            s[0].tracker_slots[t_i].interval_s = iv;
+            if hr.complete > s[0].tracker_slots[t_i].seeders { s[0].tracker_slots[t_i].seeders = hr.complete; }
+            if hr.incomplete > s[0].tracker_slots[t_i].leechers { s[0].tracker_slots[t_i].leechers = hr.incomplete; }
+            s[0].tracker_slots[t_i].last_announce_ms = wall_ms;
+            s[0].tracker_slots[t_i].next_announce_ms = wall_ms + iv * 1000;
+            for p_i: 0..<hr.peer_count { _ = oa_fetch_add_peer(s, found[p_i]); }
+          } else if s[0].tracker_slots[t_i].status_code != 1 {
+            s[0].tracker_slots[t_i].status_code = 3;
+            s[0].tracker_slots[t_i].last_announce_ms = wall_ms;
+            s[0].tracker_slots[t_i].next_announce_ms = wall_ms + 60000;
+          }
         }
       }
     }
 
-    // Bounded 2.5s Mainline DHT `get_peers` fallback when trackers returned 0 peers:
-    if opts.enable_dht && s[0].known_count == 0 && s[0].announce_hash_count > 0 {
+    // Start live non-blocking Mainline DHT engine on the shared UDP swarm socket & immediately query get_peers:
+    if opts.enable_dht && s[0].udp_h >= 0 && s[0].announce_hash_count > 0 {
       s[0].dht_enabled = true;
-      if bt_dht_open(s[0].dht_rt[..], 0, false) {
-        seeds: [8] UdpEndpoint;
-        ns := bt_dht_resolve_public_bootstraps(seeds[..]);
-        s[0].dht_nodes = ns;
-        if ns > 0 {
-          cands: [BT_DHT_SHORTLIST_CAP] BtDhtCand;
-          dpeers: [BT_DHT_MAX_MSG_PEERS] BtDhtPeer;
-          empty_rt: [1] BtDhtRuntime;
-          empty_pk: [1] u8;
-          ih0 := s[0].announce_hashes[0];
-          lk := bt_dht_iterative_lookup(
-            s[0].dht_rt[..],
-            empty_rt[0..<0],
-            BT_KRPC_Q_GET_PEERS,
-            ih0[..],
-            empty_pk[0..<0],
-            "",
-            seeds[0..<ns],
-            2500,
-            600,
-            cands[..],
-            dpeers[..]
-          );
-          for p_i: 0..<lk.peer_count {
-            if oa_fetch_add_peer(s, bt_dht_ep_from_peer(dpeers[p_i])) {
-              s[0].dht_peer_hits += 1;
-            }
-          }
-        }
-        if s[0].dht_rt[0].udp4 >= 0 { _ = cxudp2_close(s[0].dht_rt[0].udp4); s[0].dht_rt[0].udp4 = -1; }
+      now_d := cxsock_now_ms();
+      oa_dht_init(s[0].dht[..], s[0].udp_h, s[0].listen_port, true, now_d);
+      for h_i: 0..<s[0].announce_hash_count {
+        oa_dht_query_infohash(s[0].dht[..], 0, s[0].announce_hashes[h_i][..], now_d);
       }
-    } else if opts.enable_dht {
-      s[0].dht_enabled = true;
+      s[0].dht[0].last_query_ms = now_d;
     }
   }
 }
@@ -5040,6 +6080,9 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
   s[0].dht_enabled = false;
   s[0].dht_nodes = 0;
   s[0].dht_peer_hits = 0;
+  s[0].dht[0] = SwarmDhtEngine.{};
+  s[0].failed_count = 0;
+  for u: 0..<OA_SWARM_UTP_CONNS { s[0].utp_slots[u] = SwarmUtpSlot.{attached_cid = -1}; }
   s[0].pylon_enabled = false;
   s[0].pylon_relays = 0;
   s[0].pylon_beacons = 0;
@@ -5445,4 +6488,70 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
   #assert an == BT_UTP_HDR_BYTES;
   #assert bt_utp_on_udp(c_a[..], rx_ring[..], 14000, ack_wire[0..<an], deliv[..]) == 0;
   #assert c_a[0].state == BT_UTP_CONNECTED;
+}
+
+#test "BEP 11 PEX codec, real DHT status transitions, and full BitTorrent handshake over BEP 29 uTP (#14600)" {
+  // 1. BEP 11 ut_pex encode + parse round-trip:
+  in_eps := [2] UdpEndpoint.[udp_ep4(185, 150, 162, 100, 51413), udp_ep4(46, 232, 210, 103, 39601)];
+  pex_frame: [128] u8;
+  pn := oa_pex_encode_added(in_eps[..], BT_EXT_LOCAL_PEX, pex_frame[..]);
+  #assert pn > 6;
+  pf := bt_wire_read_frame(pex_frame[0..<pn]);
+  #assert pf.status == BT_FRAME_OK && pf.msg_id == BT_MSG_EXTENDED && pf.ext_id == BT_EXT_LOCAL_PEX;
+  out_eps: [8] UdpEndpoint;
+  np := oa_pex_parse_added(pex_frame[pf.payload_start..<pf.payload_end], out_eps[..]);
+  #assert np == 2;
+  #assert bt_endpoint_same(out_eps[0], in_eps[0]) && bt_endpoint_same(out_eps[1], in_eps[1]);
+
+  // 2. Real DHT status transitions (disabled -> bootstrapping -> ready with actual table count):
+  eng: [1] SwarmDhtEngine;
+  #assert oa_dht_status(eng[..], false) == "disabled";
+  #assert oa_dht_node_count(eng[..]) == 0;
+  eng[0].active = true;
+  eng[0].rt[0].ok = true;
+  self_id: [20] u8;
+  self_id[0] = 1;
+  _ = bt_dht_table_init(eng[0].rt[0].table[..], self_id[..], false);
+  #assert oa_dht_status(eng[..], true) == "bootstrapping";
+  #assert oa_dht_node_count(eng[..]) == 0;
+  nid: [20] u8;
+  nid[0] = 2;
+  nip := [4] u8.[52, 72, 45, 48];
+  _ = bt_dht_table_observe(eng[0].rt[0].table[..], nid[..], BT_DHT_IPV4, nip[..], 6881, 100);
+  #assert oa_dht_node_count(eng[..]) == 1;
+  #assert oa_dht_status(eng[..], true) == "ready";
+
+  // 3. Full 68-byte BitTorrent handshake over BEP 29 uTP (requires OA_SWARM_UTP_SLOT_CAP == BT_UTP_MSS):
+  #assert OA_SWARM_UTP_SLOT_CAP == BT_UTP_MSS;
+  ca: [1] BtUtpConn;
+  cb: [1] BtUtpConn;
+  ra: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  ta: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  rb: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  tb: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  #assert bt_utp_conn_init(ca[..], OA_SWARM_UTP_SLOT_CAP, 3000, 1);
+  #assert bt_utp_conn_init(cb[..], OA_SWARM_UTP_SLOT_CAP, 4000, 1);
+  pkt: [BT_UTP_HDR_BYTES + 16 + OA_SWARM_UTP_SLOT_CAP] u8;
+  deliv: [256] u8;
+  sn := bt_utp_start_connect(ca[..], 10000, pkt[..]);
+  #assert sn == BT_UTP_HDR_BYTES;
+  #assert bt_utp_on_udp(cb[..], rb[..], 11000, pkt[0..<sn], deliv[..]) == 0;
+  an := bt_utp_poll_send(cb[..], tb[..], 11000, pkt[..]);
+  #assert an == BT_UTP_HDR_BYTES;
+  #assert bt_utp_on_udp(ca[..], ra[..], 12000, pkt[0..<an], deliv[..]) == 0;
+  #assert ca[0].state == BT_UTP_CONNECTED && cb[0].state == BT_UTP_CONNECTED;
+
+  ih: [20] u8;
+  ih[0] = 0xAB;
+  pid: [20] u8;
+  pid[0] = '-'; pid[1] = 'O'; pid[2] = 'A';
+  hs: [BT_HANDSHAKE_BYTES] u8;
+  _ = bt_handshake_encode(ih[..], pid[..], true, hs[..]);
+  #assert bt_utp_queue_data(ca[..], ta[..], hs[..]) == BT_HANDSHAKE_BYTES;
+  dn := bt_utp_poll_send(ca[..], ta[..], 13000, pkt[..]);
+  #assert dn == BT_UTP_HDR_BYTES + BT_HANDSHAKE_BYTES;
+  got := bt_utp_on_udp(cb[..], rb[..], 14000, pkt[0..<dn], deliv[..]);
+  #assert got == BT_HANDSHAKE_BYTES;
+  dec := bt_handshake_decode(deliv[0..<got]);
+  #assert dec.ok && dec.info_hash[0] == 0xAB && dec.supports_v2;
 }
