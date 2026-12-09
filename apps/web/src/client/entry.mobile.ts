@@ -56,6 +56,7 @@ import {
 } from "./services/MobileBridge.ts"
 import { installMobileIdeBridge } from "./services/MobileIdeBridge.ts"
 import { installMobileViewportKeyboardSync } from "./services/MobileVirtualKeyboard.ts"
+import { makeMobileChatTransportLayer } from "./shell/ChatTransport.ts"
 
 interface MobileBootstrapWindow extends Window {
   __OA_MOBILE_INIT__?: MobileBridgeInitMeta
@@ -398,6 +399,7 @@ const MobileTrackAssistantTurnLayer = SaveAppAssistantTurn.toLayer((args) =>
 )
 
 const AppMobileServices = Layer.mergeAll(
+  makeMobileChatTransportLayer(mobileConvexSync),
   StartAppMagicAuth.layer,
   VerifyAppMagicAuth.layer,
   StartAppOAuth.layer,

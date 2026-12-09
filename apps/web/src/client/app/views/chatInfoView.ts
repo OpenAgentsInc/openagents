@@ -439,9 +439,7 @@ export const renderAppChatInfoSidebar = (
     })
   }
 
-  const connectors: ReadonlyArray<ChatInfoConnectorItem<AppMsg>> = (
-    model.mcp.snapshot?.servers ?? []
-  )
+  const connectors: ReadonlyArray<ChatInfoConnectorItem<AppMsg>> = model.mcpConnectors
     .filter((s) => s.enabled !== false)
     .map((s) => ({
       id: s.id,

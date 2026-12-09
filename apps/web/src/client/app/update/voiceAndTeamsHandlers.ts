@@ -10,8 +10,7 @@ import type {
 import { deriveAppTitle, detectAppSourceDevice } from "../../services/AppConvexSync.ts"
 import {
   APP_PERSONAL_TEAM_VALUE,
-  type AppTeamsProjectsState,
-  teamIdOfNode
+  type AppTeamsProjectsState
 } from "../teamsProjectsState.ts"
 import {
   bareVoiceRuntime,
@@ -875,27 +874,10 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
         : tr
     },
 
-    // Selecting a team on the map opens it: its people load and are drawn around it.
-    TpTeamsMapChanged: ($, { map }) => {
-      const teamId = teamIdOfNode(map.graph.selectedId)
-      if (teamId === null || teamId === $.model.tp.inspectedTeamId) {
-        return $.evolve({ tp: { ...$.model.tp, teamsMap: map } })
-      }
-      return $.evolve({
-        tp: {
-          ...$.model.tp,
-          teamsMap: map,
-          inspectedTeamId: teamId,
-          teamDetails: $.model.tp.teamDetails?.teamId === teamId ? $.model.tp.teamDetails : null
-        }
-      }).run(fetchAppTeamDetailsCmd.make({ teamId }))
-    },
-
     TpStartedInvite: ($, { teamId }) =>
       $.evolve({
         tp: {
           ...$.model.tp,
-          teamsMap: { ...$.model.tp.teamsMap, inviteOpen: true },
           inspectedTeamId: teamId,
           error: null,
           notice: null
@@ -1146,7 +1128,6 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
               teamFormMode: "none" as const,
               teamEditingId: null,
               teamInviteEmail: "",
-              teamsMap: { ...$.model.tp.teamsMap, inviteOpen: false },
               activeTeamId: nextTeamId
             }
           : {})

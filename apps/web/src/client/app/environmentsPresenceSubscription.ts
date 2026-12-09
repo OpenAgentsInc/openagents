@@ -55,21 +55,8 @@ export const makeAppEnvironmentsPresenceSubscription = (
                     const url = typeof payload?.["url"] === "string" ? payload["url"].trim() : ""
                     if (!url) return
                     const parsed = parseOpenAgentsDeepLink(url)
-                    if (parsed.kind === "environments") {
+                    if (parsed.kind === "environments" || parsed.kind === "machine" || parsed.kind === "pair") {
                       Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
-                    } else if (parsed.kind === "machine") {
-                      Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
-                      Queue.offerUnsafe(queue, AppMsg.EnvOpenedManageHost({ hostId: parsed.hostId }))
-                    } else if (parsed.kind === "pair") {
-                      Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
-                      Queue.offerUnsafe(
-                        queue,
-                        AppMsg.EnvOpenedPairSheet({
-                          mode: parsed.localOrigin && !parsed.code ? "local" : "code",
-                          ...(parsed.code ? { code: parsed.code } : {}),
-                          ...(parsed.localOrigin ? { localOrigin: parsed.localOrigin } : {})
-                        })
-                      )
                     }
                   }
                 })

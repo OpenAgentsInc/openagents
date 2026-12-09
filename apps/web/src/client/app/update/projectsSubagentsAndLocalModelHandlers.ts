@@ -37,7 +37,6 @@ import {
   upsertAppSubagentDetail,
   upsertAppSubagentSnapshot
 } from "../subagentsAndJobsReducer.ts"
-import { appendSwarmThroughputSample } from "../schemas.ts"
 import { defineAppUpdateHandlers } from "./types.ts"
 
 export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
@@ -633,20 +632,6 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
       const clearHighlight = isPsionicQwen4Model($.model.selectedModel)
         ? q4Installed
         : Boolean(activeVar?.installed)
-      const nextHistory = snapshot.swarmSeeding
-        ? appendSwarmThroughputSample(
-            $.model.swarm.throughputHistory,
-            snapshot.swarmSeeding.downloadBytesPerSec ??
-              (snapshot.download.active ? snapshot.download.bytesPerSec : 0),
-            snapshot.swarmSeeding.uploadBytesPerSec
-          )
-        : $.model.swarm.throughputHistory
-      const torrents = snapshot.swarmSeeding?.torrents ?? []
-      const selectedTorrentId =
-        $.model.swarm.selectedTorrentId &&
-        torrents.some((t) => t.id === $.model.swarm.selectedTorrentId)
-          ? $.model.swarm.selectedTorrentId
-          : (torrents[0]?.id ?? $.model.swarm.selectedTorrentId)
       return $.evolve({
         localModel: snapshot,
         availableModels: syncAvailableModelsWithLocalSnapshot(
@@ -656,11 +641,6 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
           $.model.subqStatus,
           $.model.fireworksStatus
         ),
-        swarm: {
-          ...$.model.swarm,
-          throughputHistory: [...nextHistory],
-          selectedTorrentId
-        },
         ...(clearHighlight ? { localModelHighlight: false } : {})
       })
     },

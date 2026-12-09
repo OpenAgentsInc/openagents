@@ -15,7 +15,7 @@ import { isMobileHost } from "../../services/MobileBridge.ts"
 import type { OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
-import { SidebarBackdrop } from "@openagentsinc/ui/workbench"
+import { renderChatAppShellFrame } from "../../shell/ChatAppShell.ts"
 import { ChatWaitingQueueBar } from "../../components/ChatWaitingQueueBar.ts"
 import { GovernanceApprovalsDrawer } from "../../components/GovernanceApprovalsDrawer.ts"
 import {
@@ -46,7 +46,6 @@ import {
   renderLocalOnlyHomeWidget,
   renderLoginGate
 } from "./authAndHomeViews.ts"
-import { AccountRecoveryModal } from "../../components/AccountRecoveryModal.ts"
 import {
   renderPendingQuestionsStrip,
   selectActivePendingQuestions
@@ -256,70 +255,37 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
 
     const showQwen4HudPill = isAppQwen4InferenceVizEligible(model)
 
-    return h.div
-      .class("oa-app-workspace")
-      .attrs({
-        "data-sidebar-open": model.sidebarOpen ? "true" : "false",
-        "data-focus-mode": model.focusMode ? "true" : undefined
-      })
+    const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
+    const activeSubstrateScope: "account" | "team" | "project" =
+      activeProjectId.length > 0 ? "project" : "account"
+    const activeSubstrateScopeId =
+      activeProjectId.length > 0
+        ? activeProjectId
+        : model.authAccountId.trim() || "acct_local_dev"
+    const showApprovalsPane = !model.focusMode && model.rightPaneMode === "approvals"
+    const showQwen4DebugPane =
+      !model.focusMode &&
+      !showApprovalsPane &&
+      showQwen4HudPill &&
+      model.rightPaneMode === "qwen4_inference"
+    const showChatInfoSidebar =
+      !model.focusMode &&
+      !showApprovalsPane &&
+      !showQwen4DebugPane &&
+      model.chatInfoOpen
+    const rightPaneMode = showApprovalsPane
+      ? ("approvals" as const)
+      : showQwen4DebugPane
+        ? ("qwen4_inference" as const)
+        : showChatInfoSidebar
+          ? ("chat_info" as const)
+          : ("closed" as const)
+
+    const centerNode = h.main
+      .key("app-shell")
+      .class("oa-app-shell")
+      .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
       .children(
-        renderAppHeader(h, model, isBusy),
-        h.div.class("oa-app-body").children(
-          model.sidebarOpen
-            ? SidebarBackdrop(h, {
-                testId: "app-sidebar-backdrop",
-                onClose: AppMsg.ClosedSidebar()
-              })
-            : null,
-          // Always present, so it can slide. CSS hides it when closed.
-          renderAppSidebar(h, model, {
-              isLocalOnly,
-              activeModelIsLocal:
-                activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgoLocal || activeModelIsAgentQ,
-              isBusy,
-              accountLabel,
-              accountEmail,
-              accountInitials
-            }),
-        h.div.class("oa-app-main").children(
-          (() => {
-            const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
-                      const activeSubstrateScope: "account" | "team" | "project" =
-                        activeProjectId.length > 0 ? "project" : "account"
-                      const activeSubstrateScopeId =
-                        activeProjectId.length > 0
-                          ? activeProjectId
-                          : model.authAccountId.trim() || "acct_local_dev"
-                      const showApprovalsPane =
-                        !model.focusMode && model.rightPaneMode === "approvals"
-                      const showQwen4DebugPane =
-                        !model.focusMode &&
-                        !showApprovalsPane &&
-                        showQwen4HudPill &&
-                        model.rightPaneMode === "qwen4_inference"
-                      const showChatInfoSidebar =
-                        !model.focusMode &&
-                        !showApprovalsPane &&
-                        !showQwen4DebugPane &&
-                        model.chatInfoOpen
-                      return h.div
-                        .class("oa-app-content-split")
-                        .attrs({
-                          "data-right-pane-mode": showApprovalsPane
-                            ? "approvals"
-                            : showQwen4DebugPane
-                              ? "qwen4_inference"
-                              : showChatInfoSidebar
-                                ? "chat_info"
-                                : "closed",
-                          "data-qwen4-viz-open": showQwen4DebugPane ? "true" : "false"
-                        })
-                        .children(
-                          h.main
-                            .key("app-shell")
-                            .class("oa-app-shell")
-                            .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
-                            .children(
               isLoadingConv && !hasMessages
                 ? h.div
                     .key("app-conv-loading")
@@ -723,7 +689,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                       size: "2xs",
                                       attrs: { "data-testid": "app-open-delegate-settings-btn" },
                                       onClick: model.attachmentError.includes("Antigravity")
-                                        ? AppMsg.RequestedOpenAntigravitySettings()
+                                        ? AppMsg.RequestedOpenSettings()
                                         : AppMsg.RequestedOpenClaudeDelegateSettings(),
                                       children: "Open Settings"
                                     })
@@ -871,12 +837,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 })
                               }
                               if (command === "docs") {
-                                return args.trim().length > 0
-                                  ? AppMsg.SubmittedRichComposer({
-                                      prompt: `/docs ${args.trim()}`,
-                                      attachments: []
-                                    })
-                                  : AppMsg.DocsOpened({ docId: null })
+                                return AppMsg.SubmittedRichComposer({
+                                  prompt:
+                                    args.trim().length > 0 ? `/docs ${args.trim()}` : "/docs",
+                                  attachments: []
+                                })
                               }
                               return undefined
                             },
@@ -902,49 +867,60 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                   })()
                 )
               )
-            ),
-            showApprovalsPane
-              ? h.div
-                  .key("app-approvals-right-pane")
-                  .class("oa-app-right-pane")
-                  .attrs({
-                    "data-testid": "app-approvals-right-pane",
-                    style: `width:${model.rightPaneWidthPx}px;min-width:340px;max-width:460px;`
-                  })
-                  .children(
-                    GovernanceApprovalsDrawer(h, {
-                      key: "app-governance-approvals",
-                      props: {
-                        scope: activeSubstrateScope,
-                        scopeId: activeSubstrateScopeId
-                      },
-                      onEmit: {
-                        Closed: () => AppMsg.ToggledApprovalsDrawer()
-                      }
-                    })
-                  )
-              : showQwen4DebugPane
-                ? renderQwen4DebugRightPane(h, model)
-                : showChatInfoSidebar
-                  ? renderAppChatInfoSidebar(h, model, isBusy)
-                  : null
-          )
-              })()
-        )
-        ),
-        model.recoveryModalOpen
-          ? AccountRecoveryModal(h, {
-              key: "app-account-recovery-modal",
+            )
+    const rightPanelNode = showApprovalsPane
+      ? h.div
+          .key("app-approvals-right-pane")
+          .class("oa-app-right-pane")
+          .attrs({
+            "data-testid": "app-approvals-right-pane",
+            style: `width:${model.rightPaneWidthPx}px;min-width:340px;max-width:460px;`
+          })
+          .children(
+            GovernanceApprovalsDrawer(h, {
+              key: "app-governance-approvals",
               props: {
-                open: true,
-                accountId: model.authAccountId.trim() || null,
-                signedIn: model.authState === "signed_in",
-                isDesktop: isElectronLocalModelHost()
+                scope: activeSubstrateScope,
+                scopeId: activeSubstrateScopeId
               },
               onEmit: {
-                RequestedClose: () => AppMsg.ClosedRecoveryModal()
+                Closed: () => AppMsg.ToggledApprovalsDrawer()
               }
             })
+          )
+      : showQwen4DebugPane
+        ? renderQwen4DebugRightPane(h, model)
+        : showChatInfoSidebar
+          ? renderAppChatInfoSidebar(h, model, isBusy)
           : null
-      )
+
+    return renderChatAppShellFrame(h, {
+      platform: isMobileHost() ? "mobile" : "desktop",
+      sidebarOpen: model.sidebarOpen,
+      focusMode: model.focusMode,
+      rightPaneMode,
+      qwen4VizOpen: showQwen4DebugPane,
+      header: renderAppHeader(h, model, isBusy),
+      sidebar: renderAppSidebar(h, model, {
+        isLocalOnly,
+        activeModelIsLocal:
+          activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgoLocal || activeModelIsAgentQ,
+        isBusy,
+        accountLabel,
+        accountEmail,
+        accountInitials
+      }),
+      onCloseSidebar: AppMsg.ClosedSidebar(),
+      sidebarBackdropTestId: "app-sidebar-backdrop",
+      center: centerNode,
+      rightPanel: rightPanelNode,
+      recoveryModal: {
+        key: "app-account-recovery-modal",
+        open: model.recoveryModalOpen,
+        accountId: model.authAccountId.trim() || null,
+        signedIn: model.authState === "signed_in",
+        isDesktop: isElectronLocalModelHost(),
+        onClose: AppMsg.ClosedRecoveryModal()
+      }
+    })
 }

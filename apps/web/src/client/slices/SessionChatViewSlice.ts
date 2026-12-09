@@ -732,10 +732,13 @@ export const renderActiveSessionChatMain = (
       })()
     : null
 
-  return h.div
-    .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
-    .children(
-      primaryMain,
-      approvalsPaneNode ?? rightSidebarNode
-    )
+  return {
+    center: primaryMain,
+    rightPanel: approvalsPaneNode ?? rightSidebarNode,
+    rightPaneMode: model.approvalsDrawerOpen
+      ? ("approvals" as const)
+      : showThreadRightSidebar
+        ? ("chat_info" as const)
+        : ("closed" as const)
+  }
 }

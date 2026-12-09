@@ -2,7 +2,6 @@
 // project folders, and workspace context syncing.
 import { Schema } from "effect"
 import { parseRepoSpec } from "@openagentsinc/shared/environments.ts"
-import { SPLINE_GRAPH_INITIAL_STATE, SplineGraphState } from "@openagentsinc/ui"
 
 export const AppProjectItem = Schema.Struct({
   id: Schema.String,
@@ -90,48 +89,6 @@ export type AppTeamDetails = typeof AppTeamDetails.Type
 export const AppWorkspaceView = Schema.Literals(["chat"])
 export type AppWorkspaceView = typeof AppWorkspaceView.Type
 
-/** The Docs place: the team whose docs are open, the open doc, and what the header shows for it. */
-export const AppDocsState = Schema.Struct({
-  teamId: Schema.String,
-  /** Null shows the list. */
-  docId: Schema.NullOr(Schema.String),
-  title: Schema.String,
-  sync: Schema.Literals(["idle", "saving", "offline", "rejected"]),
-  shareOpen: Schema.Boolean
-})
-export type AppDocsState = typeof AppDocsState.Type
-
-export const INITIAL_APP_DOCS_STATE: AppDocsState = {
-  teamId: "",
-  docId: null,
-  title: "",
-  sync: "idle",
-  shareOpen: false
-}
-
-/**
- * What the Teams map keeps between draws: the graph's selection, the open
- * details and the open invite sheet. The view is in `../pages/TeamsPage.ts`.
- */
-export const TeamsMapState = Schema.Struct({
-  graph: SplineGraphState,
-  detailsOpen: Schema.Boolean,
-  advancedOpen: Schema.Boolean,
-  inviteOpen: Schema.Boolean
-})
-export type TeamsMapState = typeof TeamsMapState.Type
-
-export const TEAMS_MAP_INITIAL_STATE: TeamsMapState = {
-  graph: SPLINE_GRAPH_INITIAL_STATE,
-  detailsOpen: false,
-  advancedOpen: false,
-  inviteOpen: false
-}
-
-/** The team a selected map node names, or null. */
-export const teamIdOfNode = (nodeId: string | null): string | null =>
-  nodeId !== null && nodeId.startsWith("team:") ? nodeId.slice(5) : null
-
 export const AppTeamsProjectsState = Schema.Struct({
   loaded: Schema.Boolean,
   loading: Schema.Boolean,
@@ -147,7 +104,6 @@ export const AppTeamsProjectsState = Schema.Struct({
   projectsCollapsed: Schema.Boolean,
 
   // Teams view state
-  teamsMap: TeamsMapState,
   inspectedTeamId: Schema.NullOr(Schema.String),
   teamDetails: Schema.NullOr(AppTeamDetails),
   teamFormMode: Schema.Literals(["none", "create", "edit"]),
@@ -199,7 +155,6 @@ export const INITIAL_APP_TEAMS_PROJECTS_STATE: AppTeamsProjectsState = {
   cachedRepos: [],
   projectsCollapsed: false,
 
-  teamsMap: TEAMS_MAP_INITIAL_STATE,
   inspectedTeamId: null,
   teamDetails: null,
   teamFormMode: "none",

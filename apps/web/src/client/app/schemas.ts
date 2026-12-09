@@ -18,14 +18,11 @@ import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import { AppPendingQuestion } from "./questionSchemas.ts"
 import {
   AppTeamsProjectsState,
-  AppDocsState,
   AppWorkspaceView
 } from "./teamsProjectsState.ts"
 import { AppEnvironmentsState } from "./environmentsState.ts"
 import { AppVoiceState } from "../services/AppVoiceRuntime.ts"
-import { AppAntigravityUiState, AppMcpUiState } from "./antigravityAndMcpSchemas.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"
-import { AppSwarmUiState } from "./swarmSchemas.ts"
 import {
   Qwen4FocusId,
   Qwen4InferenceTelemetryFrame,
@@ -33,8 +30,13 @@ import {
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
 
 export * from "./localModelSchemas.ts"
-export * from "./swarmSchemas.ts"
 export * from "./questionSchemas.ts"
+export * from "./chatInfoSchemas.ts"
+import {
+  AppChatInfoDiffFile,
+  AppChatInfoPreview,
+  AppMcpConnectorInfo
+} from "./chatInfoSchemas.ts"
 
 export const asString = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback)
 export const asNumber = (v: unknown, fallback = 0): number =>
@@ -1324,28 +1326,6 @@ export const AppQueuedFollowUp = Schema.Struct({
 })
 export type AppQueuedFollowUp = typeof AppQueuedFollowUp.Type
 
-export const AppChatInfoDiffFile = Schema.Struct({
-  path: Schema.String,
-  additions: Schema.Number,
-  deletions: Schema.Number,
-  patch: Schema.NullOr(Schema.String)
-})
-export type AppChatInfoDiffFile = typeof AppChatInfoDiffFile.Type
-
-export const AppChatInfoPreview = Schema.Struct({
-  path: Schema.String,
-  name: Schema.String,
-  mode: Schema.Literals(["diff", "file"]),
-  loading: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-  additions: Schema.optional(Schema.Number),
-  deletions: Schema.optional(Schema.Number),
-  patch: Schema.NullOr(Schema.String),
-  content: Schema.NullOr(Schema.String),
-  truncated: Schema.Boolean
-})
-export type AppChatInfoPreview = typeof AppChatInfoPreview.Type
-
 import { AppLocalDictationState, INITIAL_LOCAL_DICTATION_STATE } from "./dictationSchemas.ts"
 export { AppLocalDictationState, INITIAL_LOCAL_DICTATION_STATE }
 
@@ -1394,7 +1374,6 @@ export const AppModel = Schema.Struct({
   recoveryModalOpen: Schema.Boolean,
   activeView: AppWorkspaceView,
   tp: AppTeamsProjectsState,
-  docs: AppDocsState,
   env: AppEnvironmentsState,
   voice: AppVoiceState,
   dictation: AppLocalDictationState,
@@ -1437,9 +1416,7 @@ export const AppModel = Schema.Struct({
   claudeDelegateActionBusy: Schema.Boolean,
   claudeDelegateError: Schema.NullOr(Schema.String),
   tbenchTasks: Schema.Array(ComposerTBenchTaskOption),
-  antigravity: AppAntigravityUiState,
-  mcp: AppMcpUiState,
-  swarm: AppSwarmUiState,
+  mcpConnectors: Schema.Array(AppMcpConnectorInfo),
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,

@@ -193,16 +193,15 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           yield* play.expect(Locator.text("All checks green.")).toExist()
           yield* play.expect(Locator.testId("app-submit")).toExist()
 
-          // Slash command /model opens Settings without submitting a prompt (#14573)
+          // Slash command /model routes into chat-based settings without submitting a worker prompt (#14573, #14575)
+          const submittedBeforeModel = submitted.length
           yield* play.type(Locator.testId("app-input"), "/model")
           yield* TestClock.adjust("10 millis")
           yield* play.click(Locator.testId("app-submit"))
           yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("app-settings-view")).toExist()
-          yield* play.click(Locator.testId("app-header-menu"))
-          yield* TestClock.adjust("10 millis")
-          yield* play.click(Locator.testId("app-settings-back"))
-          yield* TestClock.adjust("20 millis")
+          assert.strictEqual(submitted.length, submittedBeforeModel)
+          yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-composer-bar")).toExist()
 
           // Completed background jobs auto-hide from idle chat & New chat clears running jobs (#14330)
           dispatchAppWorkerEvent({

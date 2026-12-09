@@ -29,6 +29,7 @@ import {
   VerifyAppMagicAuth
 } from "./OpenAgentsApp.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
+import { DesktopChatTransportLive } from "./shell/ChatTransport.ts"
 import {
   installViewportScrollRestoration,
   installWindowRefocusGuard
@@ -107,6 +108,7 @@ const AppSetConversationLayer = SetAppConversation.toLayer(({ conversationId }) 
 )
 
 const AppServices = Layer.mergeAll(
+  DesktopChatTransportLive,
   StartAppMagicAuth.layer,
   VerifyAppMagicAuth.layer,
   StartAppOAuth.layer,

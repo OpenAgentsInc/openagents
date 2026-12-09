@@ -175,6 +175,9 @@ export const chatInfoHandlers = defineAppUpdateHandlers({
     }).run(LoadAppChatInfoFileCmd.make({ path: current.path }))
   },
 
+  McpConnectorsReceived: ($, { connectors }) =>
+    $.evolve({ mcpConnectors: [...connectors] }),
+
   ChatInfoClosedPreview: ($) => $.evolve({ chatInfoPreview: null }),
 
   ChatInfoFilePreviewLoaded: ($, { path, ok, content, truncated, error }) => {

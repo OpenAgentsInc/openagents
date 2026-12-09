@@ -39,10 +39,9 @@ import { agentRuntimeToComposerOption } from "@openagentsinc/ui/composer"
 import {
   ApplyThemeCommand,
   readStoredThemeMode,
-  resolveTheme,
-  ThemeProvider
+  resolveTheme
 } from "@openagentsinc/ui/tokens"
-import { SidebarBackdrop } from "@openagentsinc/ui/workbench"
+import { renderChatAppShellFrame } from "./shell/ChatAppShell.ts"
 import {
   CreateConversationCommand,
   FocusComposerCommand,
@@ -1709,132 +1708,123 @@ export const App = AppSpec.make({
       accountId: authStatus?.accountId ?? null
     }
 
-    return ThemeProvider(h, {
+    const headerCtx: WorkspaceHeaderViewContext = {
+      teamContextReady:
+        isBrowserHydrated(model.invalidations) &&
+        ((AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed !== false) || AsyncResult.isFailure(teamsResult)) &&
+        !AsyncResult.isWaiting(teamsResult) &&
+        ((AsyncResult.isSuccess(projectsResult) && projectsResult.value.confirmed !== false) || AsyncResult.isFailure(projectsResult)) &&
+        !AsyncResult.isWaiting(projectsResult) &&
+        (model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
+      headerProject,
+      sessionTitle,
+      isEmptyChat,
+      isLoadingConversation,
+      isDesktop,
+      authStatus,
+      fullChatCopyText
+    }
+    const chatParts = renderActiveSessionChatMain(h, model, chatCtx)
+
+    return renderChatAppShellFrame(h, {
+      platform: "web",
       theme: model.theme,
-      className: "fixed inset-x-0 flex w-full flex-col overflow-hidden overscroll-none"
-    })
-      .attr("data-slot", "app-viewport")
-      .children(
-      h.div
-        .attrs({
-          "data-slot": "workspace-shell",
-          "data-sidebar-open": model.sidebarOpen ? "true" : "false",
-          "data-hydrated": isBrowserHydrated(model.invalidations) ? "true" : undefined
-        })
-        .children(
-          model.sidebarOpen ? SidebarBackdrop(h, { onClose: AppMessage.ClosedSidebar() }) : null,
-          // Always present, so it can slide. CSS hides it when closed.
-            Sidebar(h, {
-                key: "workspace-sidebar",
-                props: {
-                  activeSessionId: model.sessionId,
-                  activeSessionRunning,
-                  activeSessionTitle: sessionTitle,
-                  activeSessionHasMessages: !isEmptyChat,
-                  activeSessionTeamId:
-                    snapshot?.teamId && snapshot.teamId.trim().length > 0
-                      ? snapshot.teamId.trim()
-                      : (sessionProject?.teamId ?? null),
-                  activeConversationArchived: model.activeConversationArchived,
-                  activeRouteTag: model.route._tag,
-                  refreshNonce: invalidationToken(model.invalidations, "sidebar"),
-                  searchOpen: model.sidebarSearchOpen,
-                  activeTeamId: effectiveTeamId,
-                  teamContextResolved,
-                  activeProjectId: model.activeProjectId,
-                  teams: [...teams],
-                  projects: [...projects],
-                  workosEnabled: authStatus?.workosEnabled ?? false,
-                  authChecked: authStatus?.checked ?? false,
-                  userLabel: authStatus?.label ?? "",
-                  userEmail: authStatus?.email ?? null,
-                  signedIn: authStatus?.signedIn ?? false,
-                  theme: resolveTheme(model.theme),
-                  creditsBadge,
-                  appVersion:
-                    formatAppVersionLabel({ version: platform.appVersion }) ??
-                    (model.webUpdate !== null
-                      ? formatAppVersionLabel({
-                          version: model.webUpdate.currentVersion,
-                          channel: model.webUpdate.channel,
-                          commit: model.webUpdate.currentCommit
-                        })
-                      : null) ??
-                    resolveWebFallbackAppVersion(),
-                  usageSummary,
-                  creditsMicros: effectiveCreditsMicros,
-                  creditsLoaded: creditsBalanceLoaded,
-                  isDesktop,
-                  webUpdate: model.webUpdate
-                },
-                onEmit: {
-                  SelectedConversation: ({ id }) =>
-                    AppMessage.SelectedConversation({ id }),
-                  PerformedUndoableAction: ({ toast }) => AppMessage.ShownUndoToast({ toast }),
-                  RequestedNewConversation: ({ projectId }) =>
-                    AppMessage.StartedNewConversation({
-                      ...(projectId !== undefined ? { projectId } : {})
-                    }),
-                  SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
-                  ToggledSearch: ({ open }) => AppMessage.ToggledSidebarSearch({ open }),
-                  RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
-                  RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
-                  RequestedOpenPrivacy: () => AppMessage.OpenedRecoveryModal(),
-                  RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
-                  RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
-                  RequestedSignOut: () => AppMessage.RequestedSignOut()
-                }
-              }),
-
-          model.sidebarOpen
-            ? h.div
-                .attrs({
-                  "data-slot": "sidebar-resize-handle",
-                  "data-testid": "sidebar-resize-handle",
-                  role: "separator",
-                  "aria-orientation": "vertical",
-                  "aria-label": "Resize sidebar or drag left to collapse",
-                  title: "Drag to resize or double-click to reset"
+      sidebarOpen: model.sidebarOpen,
+      focusMode: model.activityLogMode === "zen",
+      hydrated: isBrowserHydrated(model.invalidations),
+      rightPaneMode: chatParts.rightPaneMode,
+      header: renderWorkspaceHeader(h, model, headerCtx),
+      sidebar: Sidebar(h, {
+        key: "workspace-sidebar",
+        props: {
+          activeSessionId: model.sessionId,
+          activeSessionRunning,
+          activeSessionTitle: sessionTitle,
+          activeSessionHasMessages: !isEmptyChat,
+          activeSessionTeamId:
+            snapshot?.teamId && snapshot.teamId.trim().length > 0
+              ? snapshot.teamId.trim()
+              : (sessionProject?.teamId ?? null),
+          activeConversationArchived: model.activeConversationArchived,
+          activeRouteTag: model.route._tag,
+          refreshNonce: invalidationToken(model.invalidations, "sidebar"),
+          searchOpen: model.sidebarSearchOpen,
+          activeTeamId: effectiveTeamId,
+          teamContextResolved,
+          activeProjectId: model.activeProjectId,
+          teams: [...teams],
+          projects: [...projects],
+          workosEnabled: authStatus?.workosEnabled ?? false,
+          authChecked: authStatus?.checked ?? false,
+          userLabel: authStatus?.label ?? "",
+          userEmail: authStatus?.email ?? null,
+          signedIn: authStatus?.signedIn ?? false,
+          theme: resolveTheme(model.theme),
+          creditsBadge,
+          appVersion:
+            formatAppVersionLabel({ version: platform.appVersion }) ??
+            (model.webUpdate !== null
+              ? formatAppVersionLabel({
+                  version: model.webUpdate.currentVersion,
+                  channel: model.webUpdate.channel,
+                  commit: model.webUpdate.currentCommit
                 })
-                .onMount(
-                  AttachSidebarResize({}).pipe(Mount.map(() => AppMessage.ClosedSidebar()))
-                )
-            : null,
-
-          h.div.attrs({ "data-slot": "workspace-frame" }).children(
-            ...(() => {
-              const headerCtx: WorkspaceHeaderViewContext = {
-                teamContextReady:
-                  isBrowserHydrated(model.invalidations) &&
-                  ((AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed !== false) || AsyncResult.isFailure(teamsResult)) &&
-                  !AsyncResult.isWaiting(teamsResult) &&
-                  ((AsyncResult.isSuccess(projectsResult) && projectsResult.value.confirmed !== false) || AsyncResult.isFailure(projectsResult)) &&
-                  !AsyncResult.isWaiting(projectsResult) &&
-                  (model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
-                headerProject,
-                sessionTitle,
-                isEmptyChat,
-                isLoadingConversation,
-                isDesktop,
-                authStatus,
-                fullChatCopyText
-              }
-              return [
-                renderWorkspaceHeader(h, model, headerCtx)
-              ]
-            })(),
-            renderActiveSessionChatMain(h, model, chatCtx)
-          )
-        ),
-
-      ...renderWorkspaceOverlays(h, model, {
-        onChatScreen,
-        running,
-        snapshot,
+              : null) ??
+            resolveWebFallbackAppVersion(),
+          usageSummary,
+          creditsMicros: effectiveCreditsMicros,
+          creditsLoaded: creditsBalanceLoaded,
+          isDesktop,
+          webUpdate: model.webUpdate
+        },
+        onEmit: {
+          SelectedConversation: ({ id }) =>
+            AppMessage.SelectedConversation({ id }),
+          PerformedUndoableAction: ({ toast }) => AppMessage.ShownUndoToast({ toast }),
+          RequestedNewConversation: ({ projectId }) =>
+            AppMessage.StartedNewConversation({
+              ...(projectId !== undefined ? { projectId } : {})
+            }),
+          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
+          ToggledSearch: ({ open }) => AppMessage.ToggledSidebarSearch({ open }),
+          RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
+          RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+          RequestedOpenPrivacy: () => AppMessage.OpenedRecoveryModal(),
+          RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
+          RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
+          RequestedSignOut: () => AppMessage.RequestedSignOut()
+        }
+      }),
+      onCloseSidebar: AppMessage.ClosedSidebar(),
+      sidebarResizeHandle: model.sidebarOpen
+        ? h.div
+            .attrs({
+              "data-slot": "sidebar-resize-handle",
+              "data-testid": "sidebar-resize-handle",
+              role: "separator",
+              "aria-orientation": "vertical",
+              "aria-label": "Resize sidebar or drag left to collapse",
+              title: "Drag to resize or double-click to reset"
+            })
+            .onMount(
+              AttachSidebarResize({}).pipe(Mount.map(() => AppMessage.ClosedSidebar()))
+            )
+        : null,
+      center: chatParts.center,
+      rightPanel: chatParts.rightPanel,
+      recoveryModal: {
+        key: "account-recovery-modal",
+        open: model.recoveryModalOpen,
         accountId: authStatus?.accountId ?? accountBalance?.accountId ?? null,
         signedIn: authSignedIn,
-        isDesktop
+        isDesktop,
+        onClose: AppMessage.ClosedRecoveryModal()
+      },
+      overlays: renderWorkspaceOverlays(h, model, {
+        onChatScreen,
+        running,
+        snapshot
       })
-    )
+    })
   }
 })

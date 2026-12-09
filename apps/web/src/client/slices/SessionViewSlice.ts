@@ -3,8 +3,8 @@ import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import type { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
-import { type MenuActionItem, MoreMenu } from "@openagentsinc/ui/primitives"
-import { ShellHeader } from "@openagentsinc/ui/workbench"
+import { type MenuActionItem } from "@openagentsinc/ui/primitives"
+import { renderChatAppShellHeader } from "../shell/ChatAppShell.ts"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
 import { copyTextToClipboard } from "../services/WebIdeBridge.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
@@ -726,42 +726,29 @@ export const renderWorkspaceHeader = (
   // An empty chat with no project has nothing to name, so the header shows no words.
   const titleHidden =
     !ctx.teamContextReady || (ctx.sessionTitle.length === 0 && ctx.headerProject === null)
-  return ShellHeader(h, {
+  return renderChatAppShellHeader(h, {
     attrs: {
       "data-slot": "workspace-header",
       "data-mobile": model.isMobile ? "true" : undefined,
       "data-quiet": ctx.isEmptyChat ? "true" : undefined,
       "aria-busy": !ctx.teamContextReady ? "true" : undefined
     },
-    leading: "none" as const,
-    sidebarToggle: {
-      open: model.sidebarOpen,
-      onToggle: AppMessage.ToggledSidebar(),
-      testId: "toggle-sidebar-btn"
-    },
+    sidebarOpen: model.sidebarOpen,
+    onToggleSidebar: AppMessage.ToggledSidebar(),
+    sidebarToggleTestId: "toggle-sidebar-btn",
     title,
     titleHidden,
     titleTestId: "workspace-header-title",
     focus,
     onExitFocus: AppMessage.ToggledZenMode(),
     exitFocusTestId: "workspace-exit-focus-btn",
-    panelToggle: {
-      open: model.threadRightSidebarOpen,
-      onToggle: AppMessage.ToggledThreadRightSidebar(),
-      label: "chat info",
-      icon: "info" as const,
-      title: "Chat info (⌘I)",
-      testId: "toggle-thread-right-sidebar-btn"
-    },
-    menu: MoreMenu(h, {
-      key: "workspace-header-menu",
-      label: "More",
-      size: "md",
-      align: "end",
-      testId: "workspace-header-menu",
-      items: buildWorkspaceHeaderMenu(model, ctx),
-      onPick: (value) => workspaceHeaderMenuTarget(model, ctx, value)
-    })
+    rightPanelOpen: model.threadRightSidebarOpen,
+    onToggleRightPanel: AppMessage.ToggledThreadRightSidebar(),
+    rightPanelToggleTestId: "toggle-thread-right-sidebar-btn",
+    menuKey: "workspace-header-menu",
+    menuTestId: "workspace-header-menu",
+    menuItems: buildWorkspaceHeaderMenu(model, ctx),
+    onPickMenu: (value) => workspaceHeaderMenuTarget(model, ctx, value)
   })
 }
 

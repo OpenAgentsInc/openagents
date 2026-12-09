@@ -116,17 +116,8 @@ import {
 import { makeAppEnvironmentsPresenceSubscription } from "./app/environmentsPresenceSubscription.ts"
 import { authAndConversationHandlers } from "./app/update/authAndConversationHandlers.ts"
 import { environmentsHandlers } from "./app/update/environmentsHandlers.ts"
-import {
-  INITIAL_APP_ANTIGRAVITY_UI_STATE,
-  INITIAL_APP_MCP_UI_STATE
-} from "./app/antigravityAndMcpSchemas.ts"
-import { INITIAL_APP_SWARM_UI_STATE } from "./app/swarmSchemas.ts"
-import { antigravityAndMcpHandlers } from "./app/update/antigravityAndMcpHandlers.ts"
-import { swarmHandlers } from "./app/update/swarmHandlers.ts"
 import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
-import { docsHandlers } from "./app/update/docsHandlers.ts"
-import { INITIAL_APP_DOCS_STATE } from "./app/teamsProjectsState.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
 import { qwen4VizHandlers } from "./app/update/qwen4VizHandlers.ts"
 import { chatInfoHandlers } from "./app/update/chatInfoHandlers.ts"
@@ -276,7 +267,6 @@ export const OpenAgentsApp = Html.component({
       recoveryModalOpen: false,
       activeView: "chat" as const,
       tp: INITIAL_APP_TEAMS_PROJECTS_STATE,
-      docs: INITIAL_APP_DOCS_STATE,
       env: makeInitialAppEnvironmentsState(),
       voice: makeInitialAppVoiceState(),
       dictation: INITIAL_LOCAL_DICTATION_STATE,
@@ -318,9 +308,7 @@ export const OpenAgentsApp = Html.component({
       claudeDelegateActionBusy: false,
       claudeDelegateError: null,
       tbenchTasks: [],
-      antigravity: INITIAL_APP_ANTIGRAVITY_UI_STATE,
-      mcp: INITIAL_APP_MCP_UI_STATE,
-      swarm: INITIAL_APP_SWARM_UI_STATE,
+      mcpConnectors: [],
       draft: "",
       attachments: [],
       processingImages: false,
@@ -425,13 +413,10 @@ export const OpenAgentsApp = Html.component({
     ...authAndConversationHandlers,
     ...environmentsHandlers,
     ...workerCreditsAndProviderHandlers,
-    ...antigravityAndMcpHandlers,
     ...voiceAndTeamsHandlers,
     ...projectsSubagentsAndLocalModelHandlers,
-    ...swarmHandlers,
     ...qwen4VizHandlers,
-    ...chatInfoHandlers,
-    ...docsHandlers
+    ...chatInfoHandlers
   },
   view: renderAppAppView
 })

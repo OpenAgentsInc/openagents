@@ -21,7 +21,6 @@ import {
 } from "@openagentsinc/ui/showcase"
 import { LibraryShell } from "@openagentsinc/ui/library"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
-import { AccountRecoveryModal } from "../components/AccountRecoveryModal.ts"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
@@ -406,27 +405,9 @@ export const renderWorkspaceOverlays = (
     readonly onChatScreen: boolean
     readonly running: boolean
     readonly snapshot: SessionSnapshot | null
-    readonly accountId: string | null
-    readonly signedIn: boolean
-    readonly isDesktop: boolean
   }
 ) => {
   return [
-    model.recoveryModalOpen
-      ? AccountRecoveryModal(h, {
-          key: "account-recovery-modal",
-          props: {
-            open: true,
-            accountId: opts.accountId,
-            signedIn: opts.signedIn,
-            isDesktop: opts.isDesktop
-          },
-          onEmit: {
-            RequestedClose: () => AppMessage.ClosedRecoveryModal()
-          }
-        })
-      : null,
-
     UndoToast(h, {
       key: "thread-undo-toast",
       props: {

@@ -7,6 +7,7 @@ import { isDesktopHost } from "./services/DesktopBridge.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
 import { installMobileViewportKeyboardSync } from "./services/MobileVirtualKeyboard.ts"
 import { makeDesktopClientLayers, makeWebClientLayers } from "./services/SharedCloudLayers.ts"
+import { DesktopChatTransportLive, WebChatTransportLive } from "./shell/ChatTransport.ts"
 import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
 import { webLocalCrypto } from "./services/WebLocalCrypto.ts"
@@ -25,6 +26,7 @@ const desktopInstalled = installDesktopHost() || isDesktopHost()
 const Services = Layer.mergeAll(
   BrowserRouter.layer({ routes: AppRoute, focus: false }),
   desktopInstalled ? makeDesktopClientLayers() : makeWebClientLayers(),
+  desktopInstalled ? DesktopChatTransportLive : WebChatTransportLive,
   import.meta.env.DEV && import.meta.env["VITE_EFFECT_UI_DEVTOOLS"] === "1"
     ? DevTools.layer({ position: "BottomRight", webMcp: { dispatch: true } })
     : Layer.empty

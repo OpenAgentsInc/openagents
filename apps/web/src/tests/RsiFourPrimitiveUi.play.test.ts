@@ -17,10 +17,6 @@ import {
 } from "@openagentsinc/shared/composer.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { renderMessageRow } from "@openagentsinc/ui/ai"
-import {
-  INITIAL_APP_ANTIGRAVITY_UI_STATE,
-  INITIAL_APP_MCP_UI_STATE
-} from "../client/app/antigravityAndMcpSchemas.ts"
 import { makeInitialAppEnvironmentsState } from "../client/app/environmentsState.ts"
 import { AppMsg } from "../client/app/msg.ts"
 import {
@@ -30,11 +26,7 @@ import {
   type AppMessage,
   type AppModel
 } from "../client/app/schemas.ts"
-import { INITIAL_APP_SWARM_UI_STATE } from "../client/app/swarmSchemas.ts"
-import {
-  INITIAL_APP_DOCS_STATE,
-  INITIAL_APP_TEAMS_PROJECTS_STATE
-} from "../client/app/teamsProjectsState.ts"
+import { INITIAL_APP_TEAMS_PROJECTS_STATE } from "../client/app/teamsProjectsState.ts"
 import { renderAppChatInfoSidebar } from "../client/app/views/chatInfoView.ts"
 import { deriveConversationRsiLoopSnapshot } from "../client/components/rsiSidebarBridge.ts"
 import {
@@ -114,7 +106,6 @@ const makeTestDesktopAppModel = (messages: ReadonlyArray<AppMessage>): AppModel 
       }
     ]
   },
-  docs: INITIAL_APP_DOCS_STATE,
   env: makeInitialAppEnvironmentsState(),
   voice: makeInitialAppVoiceState(),
   dictation: INITIAL_LOCAL_DICTATION_STATE,
@@ -156,9 +147,7 @@ const makeTestDesktopAppModel = (messages: ReadonlyArray<AppMessage>): AppModel 
   claudeDelegateActionBusy: false,
   claudeDelegateError: null,
   tbenchTasks: [],
-  antigravity: INITIAL_APP_ANTIGRAVITY_UI_STATE,
-  mcp: INITIAL_APP_MCP_UI_STATE,
-  swarm: INITIAL_APP_SWARM_UI_STATE,
+  mcpConnectors: [],
   draft: "",
   attachments: [],
   processingImages: false,

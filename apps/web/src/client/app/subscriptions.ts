@@ -46,6 +46,7 @@ import {
   type AppModel,
   type AppWorkerEvent,
   isAppInteractiveAuth,
+  parseAppMcpConnectors,
   parseAppPendingQuestion,
   parseAppPendingQuestionsArray,
   parseClaudeDelegatePrefs,
@@ -59,11 +60,6 @@ import {
   isAnyPsionicModel,
   parseLocalModelSnapshot
 } from "./helpers.ts"
-import {
-  parseAntigravityDelegatePrefs,
-  parseAntigravityDelegateStatus,
-  parseMcpStateSnapshot
-} from "./antigravityAndMcpSchemas.ts"
 import { AppMsg } from "./msg.ts"
 import { isAppQwen4InferenceVizEligible } from "./qwen4VizHelpers.ts"
 import {
@@ -1254,24 +1250,9 @@ export const bareLocalModelSubscription = Subscription.make(
                 )
               }
             }
-            if (ev["kind"] === "antigravity_delegate_status") {
-              const parsedAgy = parseAntigravityDelegateStatus(ev["antigravityDelegateStatus"])
-              const parsedAgyPrefs = parseAntigravityDelegatePrefs(ev["prefs"])
-              if (parsedAgy) {
-                Queue.offerUnsafe(
-                  queue,
-                  AppMsg.AntigravityStatusReceived({
-                    status: parsedAgy,
-                    prefs: parsedAgyPrefs
-                  })
-                )
-              }
-            }
             if (ev["kind"] === "mcp_state") {
-              const parsedMcp = parseMcpStateSnapshot(ev["mcpState"])
-              if (parsedMcp) {
-                Queue.offerUnsafe(queue, AppMsg.McpStateReceived({ snapshot: parsedMcp }))
-              }
+              const connectors = parseAppMcpConnectors(ev["mcpState"])
+              Queue.offerUnsafe(queue, AppMsg.McpConnectorsReceived({ connectors: [...connectors] }))
             }
             if (ev["kind"] === "qwen4_inference_telemetry") {
               const decoded = decodeQwen4TelemetryFrameOption(ev["frame"])
@@ -1373,22 +1354,9 @@ export const bareLocalModelSubscription = Subscription.make(
                   })
                 )
               }
-              const parsedAgy = parseAntigravityDelegateStatus(
-                ideRes?.["antigravityDelegateStatus"]
-              )
-              const parsedAgyPrefs = parseAntigravityDelegatePrefs(ideRes?.["prefs"])
-              if (parsedAgy) {
-                Queue.offerUnsafe(
-                  queue,
-                  AppMsg.AntigravityStatusReceived({
-                    status: parsedAgy,
-                    prefs: parsedAgyPrefs
-                  })
-                )
-              }
-              const parsedMcp = parseMcpStateSnapshot(ideRes?.["mcpState"])
-              if (parsedMcp) {
-                Queue.offerUnsafe(queue, AppMsg.McpStateReceived({ snapshot: parsedMcp }))
+              const connectors = parseAppMcpConnectors(ideRes?.["mcpState"])
+              if (connectors.length > 0) {
+                Queue.offerUnsafe(queue, AppMsg.McpConnectorsReceived({ connectors: [...connectors] }))
               }
               const parsedTBenchTasks = parseTBenchTaskOptionsArray(ideRes?.["tbenchTasks"])
               if (parsedTBenchTasks.length > 0) {

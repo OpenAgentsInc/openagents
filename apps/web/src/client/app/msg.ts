@@ -1,6 +1,5 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
-import { SplineGraphState } from "@openagentsinc/ui"
 import { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer.ts"
 import {
   ContextChipRecord,
@@ -17,14 +16,11 @@ import {
   AppProjectWorkspaceData,
   AppTeamDetails,
   AppTeamInvitationItem,
-  AppTeamItem,
-  TeamsMapState
+  AppTeamItem
 } from "./teamsProjectsState.ts"
 import {
-  AppDesktopHostItem,
-  AppHostControlAuditItem
+  AppDesktopHostItem
 } from "./environmentsState.ts"
-import { TopologyMapState } from "@openagentsinc/ui/workbench"
 import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
 import {
   VoiceActionRecord,
@@ -34,16 +30,6 @@ import {
   VoiceThinkingLevel,
   VoiceTranscriptEntry
 } from "@openagentsinc/voice"
-import {
-  AppAntigravityAuthMode,
-  AppAntigravityDelegateStatus,
-  AppAntigravityEffort,
-  AppAntigravityExecutionMode,
-  AppAntigravityPrefsSnapshot,
-  AppAntigravityProfileMode,
-  AppMcpStateSnapshot,
-  AppMcpTransportKind
-} from "./antigravityAndMcpSchemas.ts"
 import {
   AppAuthRpcAck,
   AppBackgroundJobState,
@@ -60,21 +46,14 @@ import {
   AppErgoEndpointStatus,
   AppFireworksEndpointStatus,
   AppLocalModelSnapshot,
+  AppMcpConnectorInfo,
   AppModelOption,
   AppOAuthProvider,
   AppPendingQuestion,
-  AppPirateFaceRepoInfo,
-  AppPirateFaceSearchResult,
   AppLiveCreditsPayload,
   AppQwen4CompanionId,
   AppSubagentState,
   AppSubqEndpointStatus,
-  AppSwarmFilterTab,
-  AppSwarmInspectTorrentResult,
-  AppSwarmInspectorTab,
-  AppSwarmModalKind,
-  AppSwarmSortColumn,
-  AppSwarmSubmitResult,
   AppWorkerEvent
 } from "./schemas.ts"
 
@@ -310,90 +289,17 @@ export const AppMsg = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   RequestedOpenClaudeDelegateSettings: {},
-
-  // Google Antigravity (`agy`) External Delegate & Primary ACP Runtime (#14345)
-  AntigravityStatusReceived: {
-    status: AppAntigravityDelegateStatus,
-    prefs: Schema.optional(Schema.NullOr(AppAntigravityPrefsSnapshot))
-  },
-  AntigravityToggledEnabled: { enabled: Schema.Boolean },
-  AntigravityAuthModeSelected: { authMode: AppAntigravityAuthMode },
-  AntigravityProfileModeSelected: { profileMode: AppAntigravityProfileMode },
-  AntigravityExecutionModeSelected: { executionMode: AppAntigravityExecutionMode },
-  AntigravityEffortSelected: { effort: AppAntigravityEffort },
-  AntigravityToggledSandbox: { enableSandbox: Schema.Boolean },
-  AntigravityToggledShareMcp: { shareMcpServers: Schema.Boolean },
-  AntigravityToggledWorktreeDefault: { worktreeByDefault: Schema.Boolean },
-  AntigravityToggledAutoResume: { autoResumeAfterUsageLimit: Schema.Boolean },
-  AntigravityDraftChanged: {
-    field: Schema.Literals([
-      "binaryPath",
-      "model",
-      "gcpProject",
-      "gcpLocation",
-      "apiKey",
-      "authCode"
-    ]),
-    value: Schema.String
-  },
-  AntigravityClickedInstallCli: {},
-  AntigravityClickedStartLogin: {},
-  AntigravityClickedSubmitLoginCode: {},
-  AntigravityClickedCancelLogin: {},
-  AntigravityClickedSaveConfig: {},
-  AntigravityClickedSaveApiKey: {},
-  AntigravityClickedClearApiKey: {},
-  AntigravityClickedTest: {},
-  AntigravityActionSettled: {
-    ok: Schema.Boolean,
-    status: Schema.NullOr(AppAntigravityDelegateStatus),
-    prefs: Schema.optional(Schema.NullOr(AppAntigravityPrefsSnapshot)),
-    authorizeUrl: Schema.optional(Schema.NullOr(Schema.String)),
-    clearApiKeyDraft: Schema.optional(Schema.Boolean),
-    clearAuthCodeDraft: Schema.optional(Schema.Boolean),
-    error: Schema.NullOr(Schema.String)
-  },
-  RequestedOpenAntigravitySettings: {},
-
-  // Centralized Local & OAuth MCP Server Manager (#14345)
-  McpStateReceived: { snapshot: AppMcpStateSnapshot },
-  McpClickedAddCatalog: { catalogId: Schema.String },
-  McpCustomTransportSelected: { transport: AppMcpTransportKind },
-  McpCustomDraftChanged: {
-    field: Schema.Literals(["name", "target", "token"]),
-    value: Schema.String
-  },
-  McpClickedAddCustom: {},
-  McpClickedRemoveServer: { serverId: Schema.String },
-  McpToggledRepoServer: { serverId: Schema.String, enabled: Schema.Boolean },
-  McpClickedStartOAuth: { serverId: Schema.String },
-  McpActionSettled: {
-    ok: Schema.Boolean,
-    snapshot: Schema.NullOr(AppMcpStateSnapshot),
-    clearCustomForm: Schema.optional(Schema.Boolean),
-    error: Schema.NullOr(Schema.String)
-  },
+  McpConnectorsReceived: { connectors: Schema.Array(AppMcpConnectorInfo) },
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String },
 
-  // Teams & Projects navigation and CRUD
+  // Teams & Projects navigation and sync
   TpOpenedTeams: {},
-
-  // Docs: a team's pages
-  /** Opens the active team's docs: the list, or one doc. */
-  DocsOpened: { docId: Schema.NullOr(Schema.String) },
-  DocsChangedHeader: {
-    title: Schema.String,
-    sync: Schema.Literals(["idle", "saving", "offline", "rejected"])
-  },
-  DocsSetShare: { open: Schema.Boolean },
-  DocsCopiedLink: {},
-  DocsArchived: {},
   TpOpenedProjects: {},
   TpOpenedProject: { projectId: Schema.String },
   TpBackToChat: {},
 
-  // Environments & Machines navigation and CRUD
+  // Environments & Machines sync
   EnvOpenedEnvironments: {},
   EnvRefreshedAll: {},
   EnvDataLoaded: {
@@ -406,106 +312,10 @@ export const AppMsg = UiSchema.TaggedEnum({
     accountId: Schema.String,
     hosts: Schema.Array(AppDesktopHostItem)
   },
-  EnvMapChanged: { map: TopologyMapState },
-  EnvConnectCommandDismissed: {},
-  EnvSelectedEnvironment: { envId: Schema.String },
-  EnvSelectedDesktopHost: { hostId: Schema.String },
-  EnvStartedCreate: {},
-  EnvStartedEdit: { envId: Schema.String },
-  EnvCancelledForm: {},
-  EnvDraftChanged: {
-    field: Schema.Literals(["name", "teamScope", "repoInput", "setup"]),
-    value: Schema.String
-  },
-  EnvRepoAdded: { slug: Schema.optional(Schema.String) },
-  EnvRepoRemoved: { slug: Schema.String },
-  EnvSavedEnvironment: {},
-  EnvDeletedEnvironment: { envId: Schema.String },
-  EnvMutationSettled: {
-    ok: Schema.Boolean,
-    notice: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String),
-    selectEnvId: Schema.optional(Schema.String)
-  },
-  EnvMintConnectCommand: {},
-  EnvConnectCommandSettled: {
-    ok: Schema.Boolean,
-    command: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
-  },
-  EnvRevokedHost: { hostId: Schema.String },
-  EnvRevokeHostSettled: {
-    ok: Schema.Boolean,
-    hostId: Schema.String,
-    notice: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
-  },
-  EnvSharedConnectCommand: {},
-  EnvOpenedPairSheet: {
-    mode: Schema.optional(Schema.Literals(["code", "local"])),
-    code: Schema.optional(Schema.String),
-    localOrigin: Schema.optional(Schema.String)
-  },
-  EnvClosedPairSheet: {},
-  EnvPairDraftChanged: {
-    field: Schema.Literals(["mode", "code", "origin", "token"]),
-    value: Schema.String
-  },
-  EnvSubmittedPairCode: {},
-  EnvRequestedScanPairQr: {},
-  EnvScanPairQrSettled: {
-    ok: Schema.Boolean,
-    value: Schema.NullOr(Schema.String),
-    cancelled: Schema.Boolean,
-    error: Schema.NullOr(Schema.String)
-  },
-  EnvPairCodeSettled: {
-    ok: Schema.Boolean,
-    notice: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
-  },
-  EnvSubmittedLocalPair: {},
-  EnvLocalPairSettled: {
-    ok: Schema.Boolean,
-    origin: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
-  },
-  EnvClearedLocalPair: {},
-  EnvOpenedTargetSheet: {},
-  EnvClosedTargetSheet: {},
   EnvPresenceRefreshRequested: {},
   EnvLocalHostProbed: {
     origin: Schema.String,
     reachable: Schema.Boolean
-  },
-  EnvSelectedDesktopCwd: {
-    hostId: Schema.String,
-    cwd: Schema.String
-  },
-  EnvOpenedManageHost: { hostId: Schema.String },
-  EnvClosedManageHost: {},
-  EnvHostAuditLoaded: {
-    hostId: Schema.String,
-    entries: Schema.Array(AppHostControlAuditItem)
-  },
-  EnvRequestedRenewGrant: { hostId: Schema.String },
-  EnvRequestedHostControl: {
-    hostId: Schema.String,
-    action: Schema.Literals(["drain", "resume", "logs"])
-  },
-  EnvHostManageActionSettled: {
-    ok: Schema.Boolean,
-    notice: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
-  },
-  EnvConfirmedTargetHandoff: {
-    mode: Schema.Literals(["handoff_chat", "future_chats"])
-  },
-  EnvDismissedTargetHandoff: {},
-  EnvTargetHandoffSettled: {
-    ok: Schema.Boolean,
-    notice: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
   },
 
   // Cloud Voice (Sarah · Sulafat via @openagentsinc/voice)
@@ -623,7 +433,6 @@ export const AppMsg = UiSchema.TaggedEnum({
     activeTeamId: Schema.NullOr(Schema.String),
     error: Schema.NullOr(Schema.String)
   },
-  TpTeamsMapChanged: { map: TeamsMapState },
   TpStartedInvite: { teamId: Schema.String },
   TpInspectedTeam: { teamId: Schema.String },
   TpTeamDetailsLoaded: {
@@ -841,99 +650,6 @@ export const AppMsg = UiSchema.TaggedEnum({
   QuestionReplySettled: {
     id: Schema.String,
     ok: Schema.Boolean,
-    error: Schema.NullOr(Schema.String)
-  },
-
-  // Desktop BitTorrent v1+v2 (BEP 52) Swarm & Torrent Client UI (#14371) + Read-Only Monitor (#14372)
-  SwarmOpenedView: { hostId: Schema.optional(Schema.String) },
-  SwarmReadOnlySelectedHost: { hostId: Schema.String },
-  SwarmReadOnlyToggledRow: { torrentId: Schema.String },
-  SwarmToggledBundle: { bundleKey: Schema.String },
-  SwarmFilterTabSelected: { tab: AppSwarmFilterTab },
-  SwarmSearchFilterChanged: { value: Schema.String },
-  SwarmSortColumnClicked: { column: AppSwarmSortColumn },
-  SwarmSelectedTorrent: { torrentId: Schema.String },
-  SwarmClosedInspector: {},
-  SwarmToggledDetails: { open: Schema.Boolean },
-  SwarmToggledAdvanced: { open: Schema.Boolean },
-  SwarmRewardsSelected: { open: Schema.Boolean },
-  SwarmToggledSheetAdvanced: { open: Schema.Boolean },
-  SwarmGraphChanged: { state: SplineGraphState },
-  SwarmGraphOpenedTransfer: { torrentId: Schema.String },
-  SwarmInspectorTabSelected: { tab: AppSwarmInspectorTab },
-  SwarmSelectedDownloadLimit: { value: Schema.String },
-  SwarmCopiedValue: { key: Schema.String, text: Schema.String },
-  SwarmCopiedReset: { key: Schema.String },
-  SwarmDismissedBanner: {},
-  SwarmClickedAction: {
-    action: Schema.Literals([
-      "pause",
-      "resume",
-      "pauseAll",
-      "resumeAll",
-      "verify",
-      "reannounce",
-      "reannounceAll",
-      "detach",
-      "revealInFinder"
-    ]),
-    torrentId: Schema.optional(Schema.String),
-    filePath: Schema.optional(Schema.String)
-  },
-  SwarmActionSettled: {
-    ok: Schema.Boolean,
-    snapshot: Schema.NullOr(AppLocalModelSnapshot),
-    notice: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
-  },
-  SwarmOpenedModal: { modal: AppSwarmModalKind },
-  SwarmClosedModal: {},
-  SwarmPfQueryChanged: { value: Schema.String },
-  SwarmPfToggledOffline: { checked: Schema.Boolean },
-  SwarmPfSubmittedSearch: { syncIndex: Schema.optional(Schema.Boolean) },
-  SwarmPfSearchSettled: { result: AppPirateFaceSearchResult },
-  SwarmPfClickedInspectRepo: { repoId: Schema.String },
-  SwarmPfRepoInfoSettled: { info: AppPirateFaceRepoInfo },
-  SwarmPfClickedDownload: {
-    repoId: Schema.String,
-    magnet: Schema.optional(Schema.String),
-    webseedUrl: Schema.optional(Schema.String),
-    pathInRepo: Schema.optional(Schema.String),
-    sha256: Schema.optional(Schema.String),
-    displayName: Schema.optional(Schema.String)
-  },
-  SwarmAddDraftChanged: {
-    field: Schema.Literals(["magnet", "webseed", "displayName", "selectedFilePath"]),
-    value: Schema.String
-  },
-  SwarmAddClickedPickTorrent: {},
-  SwarmAddPickedTorrentSettled: {
-    ok: Schema.Boolean,
-    canceled: Schema.Boolean,
-    inspected: Schema.NullOr(AppSwarmInspectTorrentResult),
-    error: Schema.NullOr(Schema.String)
-  },
-  SwarmAddSubmittedTransfer: {},
-  SwarmAddTransferSettled: {
-    ok: Schema.Boolean,
-    id: Schema.NullOr(Schema.String),
-    snapshot: Schema.NullOr(AppLocalModelSnapshot),
-    error: Schema.NullOr(Schema.String)
-  },
-  SwarmPublishDraftChanged: {
-    field: Schema.Literals(["repo", "quant", "revision", "license"]),
-    value: Schema.String
-  },
-  SwarmPublishToggledDirect: { checked: Schema.Boolean },
-  SwarmPublishToggledSeededFile: { filePath: Schema.String },
-  SwarmPublishClickedPickFiles: {},
-  SwarmPublishPickedFilesSettled: { filePaths: Schema.Array(Schema.String) },
-  SwarmPublishClickedDryRun: {},
-  SwarmPublishClickedSubmitLive: {},
-  SwarmPublishSettled: {
-    dryRun: Schema.Boolean,
-    result: Schema.NullOr(AppSwarmSubmitResult),
-    snapshot: Schema.NullOr(AppLocalModelSnapshot),
     error: Schema.NullOr(Schema.String)
   }
 })

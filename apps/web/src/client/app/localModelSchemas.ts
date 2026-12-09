@@ -1,11 +1,5 @@
 // Firm reason: 6 (Effect v4 schemas for Electron Local Models Inkling & Qwen4 PLE/companion snapshots #14339).
 import { Schema } from "effect"
-import {
-  AppSwarmDiscovery,
-  AppSwarmPeer,
-  AppSwarmTorrentRow,
-  AppSwarmTracker
-} from "./swarmSchemas.ts"
 
 export const AppLocalModelGpuDevice = Schema.Struct({
   index: Schema.Number,
@@ -182,29 +176,6 @@ export const AppLocalModelDownload = Schema.Struct({
   hfBytes: Schema.optional(Schema.Number)
 })
 
-export const AppLocalModelSwarmSeeding = Schema.Struct({
-  enabled: Schema.Boolean,
-  pausedOnBattery: Schema.Boolean,
-  activeTorrents: Schema.Number,
-  connectedPeers: Schema.Number,
-  uploadBytesPerSec: Schema.Number,
-  uploadedBytesTotal: Schema.Number,
-  maxUploadMbps: Schema.Number,
-  maxDownloadMbps: Schema.optional(Schema.Number),
-  hfFirst: Schema.Boolean,
-  piratefaceKeyConfigured: Schema.Boolean,
-  binaryAvailable: Schema.Boolean,
-  listenPort: Schema.optional(Schema.Number),
-  lanPeers: Schema.optional(Schema.Number),
-  downloadBytesPerSec: Schema.optional(Schema.Number),
-  pausedAll: Schema.optional(Schema.Boolean),
-  discovery: Schema.optional(AppSwarmDiscovery),
-  trackers: Schema.optional(Schema.Array(AppSwarmTracker)),
-  torrents: Schema.optional(Schema.Array(AppSwarmTorrentRow)),
-  peers: Schema.optional(Schema.Array(AppSwarmPeer))
-})
-export type AppLocalModelSwarmSeeding = typeof AppLocalModelSwarmSeeding.Type
-
 export const AppLocalModelDspark = Schema.Struct({
   enabled: Schema.Boolean,
   installed: Schema.Boolean,
@@ -294,7 +265,6 @@ export const AppLocalModelSnapshot = Schema.Struct({
   telemetry: Schema.optional(Schema.NullOr(AppLocalModelTelemetry)),
   logPath: Schema.String,
   modelsRootDir: Schema.String,
-  hfTokenConfigured: Schema.Boolean,
-  swarmSeeding: Schema.optional(AppLocalModelSwarmSeeding)
+  hfTokenConfigured: Schema.Boolean
 })
 export type AppLocalModelSnapshot = typeof AppLocalModelSnapshot.Type

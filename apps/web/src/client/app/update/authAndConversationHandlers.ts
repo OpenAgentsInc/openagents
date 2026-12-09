@@ -295,12 +295,11 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   const baseWorkerPrompt =
     trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
   const workerPrompt =
-    delegateParsed?.kind === "inline_mention" && isElectronLocalModelHost()
-      ? delegateParsed.delegateId === "antigravity" && $.model.antigravity.status?.enabled === true
-        ? `<delegation_hint>The user mentioned @agy in this prompt. Delegate the @agy-scoped portion using delegate_agent({ target: "antigravity", mode: "worktree_patch", description, prompt }) (or external_agents.delegate_antigravity via call_dynamic_tool).</delegation_hint>\n\n${baseWorkerPrompt}`
-        : delegateParsed.delegateId === "claude" && $.model.claudeDelegateStatus?.enabled === true
-          ? `<delegation_hint>The user mentioned @claude in this prompt. Delegate the @claude-scoped portion using delegate_agent({ target: "claude", mode: "worktree_patch", description, prompt }) (or external_agents.delegate_claude via call_dynamic_tool).</delegation_hint>\n\n${baseWorkerPrompt}`
-          : baseWorkerPrompt
+    delegateParsed?.kind === "inline_mention" &&
+    isElectronLocalModelHost() &&
+    delegateParsed.delegateId === "claude" &&
+    $.model.claudeDelegateStatus?.enabled === true
+      ? `<delegation_hint>The user mentioned @claude in this prompt. Delegate the @claude-scoped portion using delegate_agent({ target: "claude", mode: "worktree_patch", description, prompt }) (or external_agents.delegate_claude via call_dynamic_tool).</delegation_hint>\n\n${baseWorkerPrompt}`
       : baseWorkerPrompt
   // Always strip single-use oat1_ cloud GPU invites before storing in conversation title/history (#14413)
   const displayUserText = redactCloudTunnelInvitesInText(trimmed)
@@ -1403,25 +1402,18 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       })
     },
 
-    ChangedComposerDispatchMode: ($, { mode }) =>
-      $.evolve({ composerDispatchMode: mode }),
+    ChangedComposerDispatchMode: ($, { mode }) => $.evolve({ composerDispatchMode: mode }),
 
     RequestedRemoveQueued: ($, { id }) =>
-      $.evolve({
-        queuedFollowUps: $.model.queuedFollowUps.filter((q) => q.id !== id)
-      }),
+      $.evolve({ queuedFollowUps: $.model.queuedFollowUps.filter((q) => q.id !== id) }),
 
     SavedQueuedEdit: ($, { id, text }) => {
       const clean = text.trim()
-      if (clean.length === 0) {
-        return $.evolve({
-          queuedFollowUps: $.model.queuedFollowUps.filter((q) => q.id !== id)
-        })
-      }
       return $.evolve({
-        queuedFollowUps: $.model.queuedFollowUps.map((q) =>
-          q.id === id ? { ...q, text: clean } : q
-        )
+        queuedFollowUps:
+          clean.length === 0
+            ? $.model.queuedFollowUps.filter((q) => q.id !== id)
+            : $.model.queuedFollowUps.map((q) => (q.id === id ? { ...q, text: clean } : q))
       })
     },
 
@@ -1429,9 +1421,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       const target = $.model.queuedFollowUps.find((q) => q.id === id)
       if (!target) return $.model
       const remaining = $.model.queuedFollowUps.filter((q) => q.id !== id)
-      const next$ = Object.assign({}, $, {
-        model: { ...$.model, queuedFollowUps: remaining }
-      })
+      const next$ = Object.assign({}, $, { model: { ...$.model, queuedFollowUps: remaining } })
       const result = submitAppPromptTransition(next$, {
         rawPrompt: target.text,
         rawAttachments: target.attachments ?? [],
@@ -1439,72 +1429,57 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         chips: target.chips,
         action: "steer"
       })
-      if (result === next$.model) {
-        return $.evolve({ queuedFollowUps: remaining })
-      }
-      return result
+      return result === next$.model ? $.evolve({ queuedFollowUps: remaining }) : result
     },
 
     SubmitAck: ($, msg) => {
       const ackConvId = msg.conversationId?.trim() ?? ""
-      if (ackConvId.length > 0 && ackConvId !== $.model.conversationId) {
-        const bg = $.model.backgroundThreads[ackConvId]
-        if (!bg) return $.model
-        if (msg.accepted) {
-          return $.evolve({
-            backgroundThreads: {
-              ...$.model.backgroundThreads,
-              [ackConvId]: { ...bg, submitting: false }
-            }
-          })
-        }
-        const prev = bg.messages
-        const last = prev[prev.length - 1]
-        const nextBgMessages =
-          last && last.role === "assistant" && last.activity.length === 0 && last.rawText.length === 0
-            ? prev.slice(0, -1)
-            : prev
+      const bg = $.model.backgroundThreads[ackConvId]
+      if (ackConvId.length > 0 && ackConvId !== $.model.conversationId && bg) {
+        const lastBg = bg.messages[bg.messages.length - 1]
+        const dropBg =
+          !msg.accepted &&
+          lastBg !== undefined &&
+          lastBg.role === "assistant" &&
+          lastBg.activity.length === 0 &&
+          lastBg.rawText.length === 0
         return $.evolve({
           backgroundThreads: {
             ...$.model.backgroundThreads,
-            [ackConvId]: {
-              ...bg,
-              submitting: false,
-              streaming: false,
-              activeTurnId: "",
-              messages: nextBgMessages
-            }
+            [ackConvId]: msg.accepted
+              ? { ...bg, submitting: false }
+              : {
+                  ...bg,
+                  submitting: false,
+                  streaming: false,
+                  activeTurnId: "",
+                  messages: dropBg ? bg.messages.slice(0, -1) : bg.messages
+                }
           }
         })
       }
+      if (ackConvId.length > 0 && ackConvId !== $.model.conversationId) return $.model
       scrollThreadToBottom(true)
       queueMicrotask(() => {
         scrollThreadToBottom(true)
         focusAppInput(true)
       })
-      if (msg.accepted) {
-        return $.evolve({ submitting: false })
-      }
+      if (msg.accepted) return $.evolve({ submitting: false })
       const prev = $.model.messages
       const last = prev[prev.length - 1]
-      if (last && last.role === "assistant" && last.activity.length === 0 && last.rawText.length === 0) {
-        return $.evolve({
-          submitting: false,
-          streaming: false,
-          activeTurnId: "",
-          idleTimerArmed: false,
-          idleFlushDueAt: 0,
-          flushGen: $.model.flushGen + 1,
-          messages: prev.slice(0, -1)
-        })
-      }
+      const dropEmptyAssistant =
+        last !== undefined &&
+        last.role === "assistant" &&
+        last.activity.length === 0 &&
+        last.rawText.length === 0
       return $.evolve({
         submitting: false,
         streaming: false,
         activeTurnId: "",
         idleTimerArmed: false,
         idleFlushDueAt: 0,
-        flushGen: $.model.flushGen + 1
+        flushGen: $.model.flushGen + 1,
+        ...(dropEmptyAssistant ? { messages: prev.slice(0, -1) } : {})
       })
     },
 
