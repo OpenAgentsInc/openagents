@@ -190,61 +190,33 @@ function isNonEmptyFile(filePath: string): boolean {
   }
 }
 
-function resolveTargetBackendAndFiles(
-  platform: NodeJS.Platform,
-  arch: string,
-): {
+function resolveTargetBackendAndFiles(platform: NodeJS.Platform, arch: string): {
   readonly supported: boolean;
   readonly backend: PsionicBackend;
   readonly binaryName: string | null;
   readonly kernelFiles: readonly string[];
 } {
   if (platform === "darwin" && arch === "arm64") {
-    return {
-      supported: true,
-      backend: "metal",
-      binaryName: "psionic-qwen4-serve",
-      kernelFiles: ["qwen4-kernels.metal"],
-    };
+    return { supported: true, backend: "metal", binaryName: "psionic-qwen4-serve", kernelFiles: ["qwen4-kernels.metal"] };
   }
   if (platform === "win32" && arch === "x64") {
-    return {
-      supported: true,
-      backend: "cuda",
-      binaryName: "psionic-qwen4-serve.exe",
-      kernelFiles: ["qwen4-kernels-cuda.ptxb", "qwen4-kernels-cuda.cu"],
-    };
+    return { supported: true, backend: "cuda", binaryName: "psionic-qwen4-serve.exe", kernelFiles: ["qwen4-kernels-cuda.ptxb", "qwen4-kernels-cuda.cu"] };
   }
   if (platform === "linux" && (arch === "x64" || arch === "arm64")) {
-    return {
-      supported: true,
-      backend: "cuda",
-      binaryName: "psionic-qwen4-serve",
-      kernelFiles: ["qwen4-kernels-cuda.ptxb", "qwen4-kernels-cuda.cu"],
-    };
+    return { supported: true, backend: "cuda", binaryName: "psionic-qwen4-serve", kernelFiles: ["qwen4-kernels-cuda.ptxb", "qwen4-kernels-cuda.cu"] };
   }
-  return {
-    supported: false,
-    backend: "none",
-    binaryName: null,
-    kernelFiles: [],
-  };
+  return { supported: false, backend: "none", binaryName: null, kernelFiles: [] };
 }
 
 function defaultIsPackaged(): boolean {
   const proc = process as NodeJS.Process & { defaultApp?: boolean; resourcesPath?: string };
-  if (typeof proc.resourcesPath !== "string" || proc.resourcesPath.length === 0) {
-    return false;
-  }
-  return proc.defaultApp !== true;
+  return typeof proc.resourcesPath === "string" && proc.resourcesPath.length > 0 && proc.defaultApp !== true;
 }
 
 function checkVariantFilesPresent(modelDir: string, variant: PsionicModelVariant): string | null {
   if (variant.shards && variant.shards.length > 0) {
     for (const shard of variant.shards) {
-      if (!isNonEmptyFile(path.join(modelDir, shard.fileName))) {
-        return null;
-      }
+      if (!isNonEmptyFile(path.join(modelDir, shard.fileName))) return null;
     }
     return path.join(modelDir, variant.shards[0]!.fileName);
   }
@@ -259,9 +231,7 @@ function checkSplitShardsComplete(modelDir: string, firstShardName: string): boo
   const totalCount = Number.parseInt(match[2]!, 10);
   if (!Number.isInteger(totalCount) || totalCount < 1 || totalCount > 128) return false;
   for (let idx = 1; idx <= totalCount; idx += 1) {
-    const idxStr = String(idx).padStart(5, "0");
-    const shardName = `${prefix}-${idxStr}-of-${match[2]!}.gguf`;
-    if (!isNonEmptyFile(path.join(modelDir, shardName))) {
+    if (!isNonEmptyFile(path.join(modelDir, `${prefix}-${String(idx).padStart(5, "0")}-of-${match[2]!}.gguf`))) {
       return false;
     }
   }
@@ -278,69 +248,39 @@ export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4L
   const targetInfo = resolveTargetBackendAndFiles(platform, arch);
   if (!targetInfo.supported || !targetInfo.binaryName) {
     return {
-      supported: false,
-      backend: "none",
-      binaryPath: null,
-      kernelsPath: null,
-      modelDir: null,
-      modelPath: null,
-      variantId: null,
-      installed: false,
-      mtpPresent: false,
-      mtpPath: null,
-      mmprojPresent: false,
-      mmprojPath: null,
-      prefixCacheDir: null,
+      supported: false, backend: "none", binaryPath: null, kernelsPath: null, modelDir: null,
+      modelPath: null, variantId: null, installed: false, mtpPresent: false, mtpPath: null,
+      mmprojPresent: false, mmprojPath: null, prefixCacheDir: null,
     };
   }
 
   const targetSlug = `${platform}-${arch}`;
   const binaryCandidates: string[] = [];
   const envBin = Option.getOrUndefined(envCfg.bin);
-  if (envBin) {
-    binaryCandidates.push(envBin);
-  }
+  if (envBin) binaryCandidates.push(envBin);
   if (opts.resourcesPath) {
-    binaryCandidates.push(path.join(opts.resourcesPath, "psionic", targetSlug, targetInfo.binaryName));
-    binaryCandidates.push(path.join(opts.resourcesPath, "psionic", targetInfo.binaryName));
-    binaryCandidates.push(path.join(opts.resourcesPath, targetInfo.binaryName));
+    binaryCandidates.push(
+      path.join(opts.resourcesPath, "psionic", targetSlug, targetInfo.binaryName),
+      path.join(opts.resourcesPath, "psionic", targetInfo.binaryName),
+      path.join(opts.resourcesPath, targetInfo.binaryName),
+    );
   }
   binaryCandidates.push(path.join(homeDir, ".openagents", "bin", targetInfo.binaryName));
 
-  const allowDevFallback =
-    !isPackaged && (opts.allowDevWorktreeFallback ?? opts.repoRoot !== null);
-
+  const allowDevFallback = !isPackaged && (opts.allowDevWorktreeFallback ?? opts.repoRoot !== null);
   if (!isPackaged) {
     if (opts.repoRoot) {
       binaryCandidates.push(
         path.join(opts.repoRoot, "apps", "desktop", "resources", "psionic", targetSlug, targetInfo.binaryName),
-      );
-      binaryCandidates.push(path.join(opts.repoRoot, "psionic", "build", targetInfo.binaryName));
-      binaryCandidates.push(
+        path.join(opts.repoRoot, "psionic", "build", targetInfo.binaryName),
         path.join(opts.repoRoot, "psionic", "build", `stage-${targetSlug}`, targetInfo.binaryName),
-      );
-      binaryCandidates.push(
         path.join(opts.repoRoot, "vendor", "psionic", "psionic", "build", targetInfo.binaryName),
-      );
-      binaryCandidates.push(
-        path.join(
-          opts.repoRoot,
-          "vendor",
-          "psionic",
-          "psionic",
-          "build",
-          `stage-${targetSlug}`,
-          targetInfo.binaryName,
-        ),
-      );
-      binaryCandidates.push(
+        path.join(opts.repoRoot, "vendor", "psionic", "psionic", "build", `stage-${targetSlug}`, targetInfo.binaryName),
         path.resolve(opts.repoRoot, "..", "psionic", "psionic", "build", targetInfo.binaryName),
       );
     }
     if (allowDevFallback) {
-      binaryCandidates.push(
-        path.join(DEV_PSIONIC_WORKTREE_ROOT, "psionic", "build", targetInfo.binaryName),
-      );
+      binaryCandidates.push(path.join(DEV_PSIONIC_WORKTREE_ROOT, "psionic", "build", targetInfo.binaryName));
     }
   }
 
@@ -580,6 +520,8 @@ export class Qwen4LocalSupervisor {
   private lastSpawnedLoraPath: string | null = null;
   private activeSurgicalScorecard: SurgeryScorecardDisplaySummary | null = null;
   private runtimeLoraOverride: string | null | undefined = undefined;
+  private runtimeSurgicalScorecardOverride: SurgeryScorecardDisplaySummary | null | undefined =
+    undefined;
   private readonly defaultPort: number;
   private readonly opts: Qwen4LocalSupervisorOptions;
   private readonly httpSupervisor: HttpSidecarSupervisor<Qwen4HealthPayload>;
@@ -959,8 +901,10 @@ export class Qwen4LocalSupervisor {
 
   async restartServerBaseUrl(): Promise<string> {
     const keepRuntimeLora = this.runtimeLoraOverride;
+    const keepSurgicalScorecard = this.runtimeSurgicalScorecardOverride;
     await this.dispose();
     this.runtimeLoraOverride = keepRuntimeLora;
+    this.runtimeSurgicalScorecardOverride = keepSurgicalScorecard;
     return await this.ensureServerBaseUrl();
   }
 
@@ -1027,15 +971,44 @@ export class Qwen4LocalSupervisor {
     } = {},
   ): Promise<Qwen4SetLoraResult> {
     const { loraPath, scale, adaptersPayload } = normalizeSetLoraInput(input);
+    const hadRunningServer = Boolean(
+      this.activeBaseUrl ||
+        Option.isSome(loadQwen4LocalEnvConfig(this.opts.env).url),
+    );
+    if (!hadRunningServer && opts.ensureRunning) {
+      this.runtimeLoraOverride = loraPath;
+    }
     const rootUrl = await this.resolveRootServerUrl(opts.ensureRunning ?? false);
     if (!rootUrl) {
       this.runtimeLoraOverride = loraPath;
       this.lastSpawnedLoraPath = loraPath;
+      if (loraPath === null) {
+        this.runtimeSurgicalScorecardOverride = null;
+        this.activeSurgicalScorecard = null;
+      }
       return {
         ok: true,
         activeLoraPath: loraPath,
         scale: loraPath ? scale : 0,
         restarted: false,
+        error: null,
+      };
+    }
+    if (
+      !hadRunningServer &&
+      this.lastSpawnedLoraPath === loraPath &&
+      (loraPath === null || scale === 1.0)
+    ) {
+      this.runtimeLoraOverride = loraPath;
+      if (loraPath === null) {
+        this.runtimeSurgicalScorecardOverride = null;
+        this.activeSurgicalScorecard = null;
+      }
+      return {
+        ok: true,
+        activeLoraPath: loraPath,
+        scale: loraPath ? scale : 0,
+        restarted: true,
         error: null,
       };
     }
@@ -1092,6 +1065,7 @@ export class Qwen4LocalSupervisor {
     this.runtimeLoraOverride = loraPath;
     this.lastSpawnedLoraPath = loraPath;
     if (loraPath === null) {
+      this.runtimeSurgicalScorecardOverride = null;
       this.activeSurgicalScorecard = null;
     }
     return {
@@ -1122,6 +1096,7 @@ export class Qwen4LocalSupervisor {
     } = {},
   ): Promise<Qwen4SetLoraResult & { readonly scorecard?: SurgeryScorecardDisplaySummary | null }> {
     if (spec === null) {
+      this.runtimeSurgicalScorecardOverride = null;
       const res = await this.setLora(null, opts);
       if (res.ok) {
         this.activeSurgicalScorecard = null;
@@ -1140,11 +1115,21 @@ export class Qwen4LocalSupervisor {
         scorecard: this.activeSurgicalScorecard,
       };
     }
+    const prevRuntimeLora = this.runtimeLoraOverride;
+    const prevRuntimeScorecard = this.runtimeSurgicalScorecardOverride;
+    const prevScorecard = this.activeSurgicalScorecard;
+    this.runtimeSurgicalScorecardOverride = verified.scorecardSummary;
+    this.activeSurgicalScorecard = verified.scorecardSummary;
     const res = await this.setLora(verified.loraPath, opts);
-    if (res.ok) {
-      this.activeSurgicalScorecard = verified.scorecardSummary;
+    if (!res.ok) {
+      this.runtimeLoraOverride = prevRuntimeLora;
+      this.runtimeSurgicalScorecardOverride = prevRuntimeScorecard;
+      this.activeSurgicalScorecard = prevScorecard;
+      return { ...res, scorecard: this.activeSurgicalScorecard };
     }
-    return { ...res, scorecard: res.ok ? verified.scorecardSummary : this.activeSurgicalScorecard };
+    this.runtimeSurgicalScorecardOverride = verified.scorecardSummary;
+    this.activeSurgicalScorecard = verified.scorecardSummary;
+    return { ...res, scorecard: verified.scorecardSummary };
   }
 
   async runQualify(opts: Qwen4QualifyOptions = {}): Promise<Qwen4QualifyResult> {
@@ -1346,7 +1331,12 @@ export class Qwen4LocalSupervisor {
       this.lastSpawnedWithMmproj = useMmproj;
       this.lastSpawnedChatTemplateFile = effectiveChatTemplateFile;
       this.lastSpawnedLoraPath = effectiveLoraPath;
-      this.activeSurgicalScorecard = verifiedSurgicalScorecard;
+      this.activeSurgicalScorecard =
+        effectiveLoraPath !== null
+          ? (this.runtimeSurgicalScorecardOverride !== undefined
+              ? this.runtimeSurgicalScorecardOverride
+              : verifiedSurgicalScorecard)
+          : null;
       this.activeBaseUrl = baseUrl;
       return baseUrl;
     } catch (err) {
@@ -1399,6 +1389,7 @@ export class Qwen4LocalSupervisor {
     this.lastSpawnedLoraPath = null;
     this.activeSurgicalScorecard = null;
     this.runtimeLoraOverride = undefined;
+    this.runtimeSurgicalScorecardOverride = undefined;
     await this.httpSupervisor.stopProcess();
   }
 

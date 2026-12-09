@@ -438,6 +438,32 @@ describe("Qwen4 behavioral-surgery-v1 --lora admission & spawn wiring (#14548)",
       expect(cleared.activeLoraPath).toBeNull()
       expect(cleared.activeSurgicalScorecard).toBeNull()
       expect(cleared.snapshot.qwen4?.server.activeSurgicalScorecard).toBeNull()
+
+      // 5. Cold-spawn path: stop server, apply surgical LoRA with ensureRunning:true, and verify --lora spawn + restart preservation!
+      await supervisor.dispose()
+      expect(supervisor.getServerSnapshot().state).toBe("idle")
+      const coldApplied = (await controller.handleInvoke("localModelSetSurgicalLora", {
+        spec: {
+          adapterPath,
+          manifest,
+          baseModelSha256: BASE_SHA
+        },
+        ensureRunning: true
+      })) as {
+        readonly ok: boolean
+        readonly activeLoraPath: string | null
+        readonly snapshot: LocalModelSnapshot
+      }
+      expect(coldApplied.ok).toBe(true)
+      expect(coldApplied.activeLoraPath).toBe(adapterPath)
+      expect(coldApplied.snapshot.qwen4?.server.state).toBe("ready")
+      expect(coldApplied.snapshot.qwen4?.server.activeSurgicalScorecard?.verdict).toBe("pass")
+
+      await supervisor.restartServerBaseUrl()
+      expect(supervisor.getServerSnapshot().activeLoraPath).toBe(adapterPath)
+      expect(supervisor.getServerSnapshot().activeSurgicalScorecard?.adapterSha256).toBe(
+        locators.adapterSha256
+      )
     } finally {
       await controller.dispose()
       await supervisor.dispose()

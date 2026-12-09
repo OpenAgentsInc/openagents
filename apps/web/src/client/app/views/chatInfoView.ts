@@ -4,7 +4,11 @@ import { Effect, Queue, Stream } from "effect"
 import { ActivityGroup, WorkingRow } from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, MarkdownView, Textarea } from "@openagentsinc/ui/primitives"
-import { RsiChatInfoSection, sanitizeRsiActionHref } from "@openagentsinc/ui/rsi"
+import {
+  ActiveSurgicalLoraSection,
+  RsiChatInfoSection,
+  sanitizeRsiActionHref
+} from "@openagentsinc/ui/rsi"
 import {
   ChatInfoSidebar,
   type ChatInfoConnectorItem,
@@ -574,6 +578,12 @@ export const renderAppChatInfoSidebar = (
           onConnectTools: AppMsg.RequestedOpenSettings()
         }
       : {}),
-    extraSections: [rsiSectionSlot]
+    extraSections: [
+      ActiveSurgicalLoraSection(h, {
+        activeLoraPath: model.localModel?.qwen4?.server.activeLoraPath,
+        scorecard: model.localModel?.qwen4?.server.activeSurgicalScorecard
+      }),
+      rsiSectionSlot
+    ]
   })
 }

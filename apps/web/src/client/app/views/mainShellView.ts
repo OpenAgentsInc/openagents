@@ -65,6 +65,7 @@ import {
   renderQwen4VizPane
 } from "./qwen4VizPaneView.ts"
 import {
+  renderActiveSurgicalLoraBanner,
   renderComposerProviderSetupBanner,
   renderLocalAgentQReadinessBanner
 } from "./composerProviderBannersView.ts"
@@ -941,7 +942,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             activeModelIsLocal,
                             showLocalOnlyHomeWidget
                           })
-                        })()
+                        })(),
+                        renderActiveSurgicalLoraBanner(h, model, {
+                          activeModelIsAgentQ,
+                          activeModelIsQwen4
+                        })
                       )
                     }
                   })()

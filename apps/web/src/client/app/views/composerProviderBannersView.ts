@@ -2,6 +2,7 @@
 import { Html } from "effect/ui/html"
 import { cleanStatusText } from "@openagentsinc/ui/ai"
 import { Button, MoreMenu } from "@openagentsinc/ui/primitives"
+import { ActiveSurgicalLoraComposerCard } from "@openagentsinc/ui/rsi"
 import { ComposerStatusBanner } from "@openagentsinc/ui/workbench"
 import { isElectronLocalModelHost } from "../bridge.ts"
 import {
@@ -174,6 +175,28 @@ const formatContentionDetail = (model: AppModel): string => {
  * missing weights, VRAM contention, and startup failures are visible BEFORE
  * the user sends a message.
  */
+export const renderActiveSurgicalLoraBanner = (
+  h: Html.H<AppMsg>,
+  model: AppModel,
+  opts: {
+    readonly activeModelIsAgentQ: boolean
+    readonly activeModelIsQwen4: boolean
+  }
+) => {
+  if (!opts.activeModelIsQwen4 && !opts.activeModelIsAgentQ) {
+    return null
+  }
+  const srv = model.localModel?.qwen4?.server
+  if (!srv || !srv.activeSurgicalScorecard) {
+    return null
+  }
+  return ActiveSurgicalLoraComposerCard(h, {
+    scorecard: srv.activeSurgicalScorecard,
+    activeLoraPath: srv.activeLoraPath,
+    testId: "app-surgical-lora-banner"
+  })
+}
+
 export const renderLocalAgentQReadinessBanner = (
   h: Html.H<AppMsg>,
   model: AppModel,

@@ -1,5 +1,6 @@
 // Firm reason: 6 (Effect v4 schemas for Electron Local Models Inkling & Qwen4 PLE/companion snapshots #14339).
 import { Schema } from "effect"
+import { SurgeryScorecardDisplaySummary } from "@openagentsinc/shared/behavioral-surgery.ts"
 import {
   AppSwarmDiscovery,
   AppSwarmPeer,
@@ -134,6 +135,8 @@ export const AppLocalModelQwen4Server = Schema.Struct({
   modelFile: Schema.NullOr(Schema.String),
   mtpActive: Schema.Boolean,
   visionReady: Schema.Boolean,
+  activeLoraPath: Schema.optional(Schema.NullOr(Schema.String)),
+  activeSurgicalScorecard: Schema.optional(Schema.NullOr(SurgeryScorecardDisplaySummary)),
   startupPhase: Schema.optional(Schema.NullOr(Schema.String)),
   startupDetail: Schema.optional(Schema.NullOr(Schema.String)),
   error: Schema.NullOr(Schema.String)

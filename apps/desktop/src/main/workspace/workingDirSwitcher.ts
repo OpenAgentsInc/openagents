@@ -20,7 +20,7 @@ export function resolveDevRepoRoot(): string {
     const here = path.dirname(fileURLToPath(import.meta.url))
     let cur = here
     for (let i = 0; i < 6; i += 1) {
-      if (fs.existsSync(path.join(cur, "psionic"))) {
+      if (fs.existsSync(path.join(cur, "pnpm-workspace.yaml"))) {
         return cur
       }
       const parent = path.dirname(cur)

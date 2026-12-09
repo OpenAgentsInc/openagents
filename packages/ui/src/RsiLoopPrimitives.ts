@@ -716,9 +716,14 @@ const formatSignedScorecardPct = (delta: number): string => {
 export const SurgicalLoraScorecardStrip = <Msg = never>(
   h: Html.H<Msg>,
   scorecard: SurgeryScorecardDisplaySummary,
-  options?: { readonly testId?: string | undefined; readonly compact?: boolean | undefined }
+  options?: {
+    readonly testId?: string | undefined
+    readonly compact?: boolean | undefined
+    readonly pillPrefix?: string | undefined
+  }
 ): UiSlot<Msg> => {
-  const prefix = options?.compact === true ? "rsi-rail-surgery" : "rsi-surgery"
+  const prefix =
+    options?.pillPrefix ?? (options?.compact === true ? "rsi-rail-surgery" : "rsi-surgery")
   const loopOk = scorecard.loopWatchCount === 0
   const gate7Text =
     scorecard.gate7 !== undefined
@@ -811,6 +816,120 @@ export const SurgicalLoraScorecardStrip = <Msg = never>(
         label: "adapter_sha256",
         value: scorecard.adapterSha256.slice(0, 12),
         testId: `${prefix}-sha256-pill`
+      })
+    )
+}
+
+const adapterBaseName = (rawPath: string | null | undefined, fallback?: string): string => {
+  const trimmed = (rawPath ?? "").trim()
+  if (trimmed.length > 0) {
+    const parts = trimmed.split(/[\\/]/).filter((p) => p.length > 0)
+    if (parts.length > 0) return parts[parts.length - 1]!
+  }
+  return fallback && fallback.trim().length > 0 ? fallback.trim() : "surgical-attention-lora.gguf"
+}
+
+export interface ActiveSurgicalLoraDisplayOptions {
+  readonly scorecard: SurgeryScorecardDisplaySummary | null | undefined
+  readonly activeLoraPath?: string | null | undefined
+  readonly testId?: string | undefined
+}
+
+/**
+ * Compact inline Gate 1–6 (`NIP-EVAL 3189`) scorecard strip rendered on the Desktop chat
+ * composer bar whenever a verified `behavioral-surgery-v1` `--lora` adapter is active on
+ * `OpenAgents · Local` (`psionic-qwen4-serve`). Strictly USD-only / zero crypto strings.
+ */
+export const ActiveSurgicalLoraComposerCard = <Msg = never>(
+  h: Html.H<Msg>,
+  options: ActiveSurgicalLoraDisplayOptions
+): UiSlot<Msg> => {
+  const scorecard = options.scorecard
+  if (scorecard === undefined || scorecard === null) {
+    return null
+  }
+  const fileLabel = adapterBaseName(options.activeLoraPath, scorecard.adapterId)
+  const testId = options.testId ?? "app-surgical-lora-banner"
+
+  return h.div
+    .key("active-surgical-lora-composer-card")
+    .attrs({
+      "data-testid": testId,
+      "data-verdict": scorecard.verdict
+    })
+    .class(
+      "mt-1.5 flex w-full flex-col gap-1.5 rounded-xl border border-subtle bg-surface-raised px-3 py-2 text-xs"
+    )
+    .children(
+      h.div
+        .class("flex flex-wrap items-center gap-2")
+        .children(
+          renderDarklitPill(h, {
+            key: "surgical-status",
+            ring: { state: "semantic", tone: scorecard.verdict === "pass" ? "ok" : "alert" },
+            label: "Surgical LoRA",
+            value: `NIP-EVAL 3189 ${scorecard.verdict.toUpperCase()}`,
+            testId: `${testId}-verdict-pill`
+          }),
+          h.span
+            .attrs({ "data-testid": `${testId}-adapter-name` })
+            .class("min-w-0 truncate font-medium text-primary tabular-nums")
+            .children(fileLabel),
+          h.span
+            .attrs({ "data-testid": `${testId}-base-pin` })
+            .class("text-tertiary tabular-nums")
+            .children(`base ${scorecard.baseModelSha256.slice(0, 12)}`)
+        ),
+      SurgicalLoraScorecardStrip(h, scorecard, {
+        testId: `${testId}-scorecard`,
+        compact: false,
+        pillPrefix: testId
+      })
+    )
+}
+
+/**
+ * Right-rail `ChatInfoSidebar` section surfacing the active verified `behavioral-surgery-v1`
+ * `--lora` adapter and its signed `NIP-EVAL 3189` Gate 1–6 scorecard.
+ */
+export const ActiveSurgicalLoraSection = <Msg = never>(
+  h: Html.H<Msg>,
+  options: ActiveSurgicalLoraDisplayOptions
+): UiSlot<Msg> => {
+  const scorecard = options.scorecard
+  if (scorecard === undefined || scorecard === null) {
+    return null
+  }
+  const fileLabel = adapterBaseName(options.activeLoraPath, scorecard.adapterId)
+  const testId = options.testId ?? "chat-info-surgical-lora-section"
+
+  return h.section
+    .key("chat-info-surgical-lora-section")
+    .attrs({
+      "aria-label": "Active Surgical LoRA",
+      "data-testid": testId
+    })
+    .class("flex flex-col gap-2 border-b border-subtle px-3 py-3 text-xs")
+    .children(
+      h.div.class("flex items-center justify-between gap-2").children(
+        h.span
+          .class("truncate font-semibold text-primary")
+          .children("Surgical LoRA"),
+        renderDarklitPill(h, {
+          key: "rail-surgical-verdict",
+          ring: { state: "semantic", tone: scorecard.verdict === "pass" ? "ok" : "alert" },
+          value: scorecard.verdict === "pass" ? "NIP-EVAL PASS" : scorecard.verdict.toUpperCase(),
+          testId: `${testId}-verdict`
+        })
+      ),
+      h.div
+        .attrs({ "data-testid": `${testId}-adapter-file` })
+        .class("truncate text-secondary tabular-nums")
+        .children(fileLabel),
+      SurgicalLoraScorecardStrip(h, scorecard, {
+        testId: `${testId}-scorecard`,
+        compact: true,
+        pillPrefix: testId
       })
     )
 }

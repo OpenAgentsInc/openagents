@@ -1,4 +1,6 @@
 // Firm reason: 6 (Extracted LocalModelSnapshot client parser and formatting leaf helpers #14358 #14359 #14360).
+import { Option, Schema } from "effect"
+import { SurgeryScorecardDisplaySummary } from "@openagentsinc/shared/behavioral-surgery.ts"
 import type {
   AppLocalModelCompanion,
   AppLocalModelHardware,
@@ -15,6 +17,8 @@ import {
   parseClientSwarmTorrentRows,
   parseClientSwarmTrackers
 } from "./swarmSchemas.ts"
+
+const decodeSurgicalScorecardOption = Schema.decodeUnknownOption(SurgeryScorecardDisplaySummary)
 
 export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
@@ -337,6 +341,13 @@ export const parseLocalModelSnapshot = (raw: unknown): AppLocalModelSnapshot | n
         modelFile: typeof rawQ4Srv["modelFile"] === "string" ? rawQ4Srv["modelFile"] : null,
         mtpActive,
         visionReady,
+        activeLoraPath:
+          typeof rawQ4Srv["activeLoraPath"] === "string" && rawQ4Srv["activeLoraPath"].length > 0
+            ? rawQ4Srv["activeLoraPath"]
+            : null,
+        activeSurgicalScorecard: Option.getOrNull(
+          decodeSurgicalScorecardOption(rawQ4Srv["activeSurgicalScorecard"])
+        ),
         startupPhase:
           typeof rawQ4Srv["startupPhase"] === "string" && rawQ4Srv["startupPhase"].length > 0
             ? rawQ4Srv["startupPhase"]

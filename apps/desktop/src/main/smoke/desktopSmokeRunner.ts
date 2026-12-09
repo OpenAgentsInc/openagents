@@ -32,6 +32,7 @@ import { runAgentQFastPathPackagedE2E } from "./agentQFastPathSmokeE2E.ts"
 import { runSmokeBoundaryEffect, waitForEventOnceEffect } from "./smokeEffectHelpers.ts"
 import { runAgentQPackagedSplitE2E } from "./agentQSplitSmokeE2E.ts"
 import { runAgentQTBenchPackagedE2E } from "./agentQTBenchSmokeE2E.ts"
+import { runQwen4SurgicalLoraPackagedE2E } from "./qwen4SurgicalLoraSmokeE2E.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
 import { runSwarmPackagedLiveE2E } from "./swarmSmokeE2E.ts"
 import { runDictationPackagedLiveE2E } from "./dictationSmokeE2E.ts"
@@ -709,16 +710,23 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             }
             return null;
           };
-          let oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 2500);
+          const pickModelTrigger = () =>
+            document.querySelector('[data-testid="oa-model-picker-trigger"]') ||
+            document.querySelector('[data-testid="app-model-trigger"]');
+          let oaTrigger = await waitDom(pickModelTrigger, 2500);
           if (!oaTrigger) {
             const localBtn = document.querySelector('[data-testid="app-local-only-btn"]');
             if (localBtn) localBtn.click();
-            oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 4000);
+            oaTrigger = await waitDom(pickModelTrigger, 4000);
           }
           let hasQwen4PickerRow = false;
           let qwen4PickerRowText = null;
           if (oaTrigger && ${JSON.stringify(isQwen4SmokeTargetSupported(process.platform, process.arch))}) {
-            window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true }));
+            if (oaTrigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
+              window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true }));
+            } else {
+              oaTrigger.click();
+            }
             const qRow = await waitDom(() => document.querySelector('[data-testid="model-picker-row-psionic/qwen4-35b-a3b"]'), 2500);
             if (qRow) {
               hasQwen4PickerRow = true;
@@ -732,7 +740,10 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           }
           composerUxCheck = {
             hasOaModelTrigger: Boolean(oaTrigger),
-            hasDuplicateAppModelTrigger: Boolean(document.querySelector('[data-testid="app-model-trigger"]')),
+            hasDuplicateAppModelTrigger: Boolean(
+              document.querySelector('[data-testid="oa-model-picker-trigger"]') &&
+                document.querySelector('[data-testid="app-model-trigger"]')
+            ),
             hasCwdTrigger: Boolean(document.querySelector('[data-testid="app-cwd-trigger"]')),
             hasIdleJobsStrip: Boolean(document.querySelector('[data-testid="app-jobs-strip"]')),
             hasIdleJobsHeaderPill: Boolean(document.querySelector('[data-testid="app-header-jobs-btn"]')),
@@ -928,6 +939,16 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       : null
     const tbenchSmokeOk = !tbenchSmokeRequired || Boolean(tbenchLiveE2E?.ok === true)
 
+    const surgicalLoraSmokeRequired = smokeEnv.surgicalLora
+    const surgicalLoraLiveE2E = surgicalLoraSmokeRequired
+      ? await runQwen4SurgicalLoraPackagedE2E(rt, win, {
+          isPackaged: app.isPackaged,
+          repoRoot: resolveDevRepoRoot()
+        })
+      : null
+    const surgicalLoraSmokeOk =
+      !surgicalLoraSmokeRequired || Boolean(surgicalLoraLiveE2E?.ok === true)
+
     const isolationSmokeRequired = smokeEnv.isolation
     const artRep = (domCheck.isolationE2E?.["artifactReport"] as Record<string, unknown> | undefined) ?? null
     const mcpRep = (domCheck.isolationE2E?.["mcpReport"] as Record<string, unknown> | undefined) ?? null
@@ -993,6 +1014,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       fastPathSmokeOk &&
       splitRoutingSmokeOk &&
       tbenchSmokeOk &&
+      surgicalLoraSmokeOk &&
       isolationSmokeOk &&
       composerUxOk &&
       harnessDiag.shellSandboxWraps === 0 &&
@@ -1039,6 +1061,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         agentQFastPathE2E: fastPathLiveE2E,
         agentQSplitRoutingE2E: splitRoutingLiveE2E,
         agentQTBenchE2E: tbenchLiveE2E,
+        surgicalLoraE2E: surgicalLoraLiveE2E,
         isolationE2E: domCheck.isolationE2E,
         composerUxCheck: domCheck.composerUxCheck,
         shellSandboxWraps: harnessDiag.shellSandboxWraps,

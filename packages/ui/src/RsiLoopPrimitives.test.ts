@@ -5,6 +5,8 @@ import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it, vi } from "vitest"
 import {
+  ActiveSurgicalLoraComposerCard,
+  ActiveSurgicalLoraSection,
   deriveRsiBudgetMeterState,
   formatRsiConfidentialityLabel,
   formatRsiCvBps,
@@ -675,6 +677,14 @@ describe("RsiChatInfoSection progressive disclosure, meter tiers & callbacks (#1
             loop: makeActiveLoopSnapshot({
               activeSurgicalScorecard: sampleScorecard
             })
+          }),
+          ActiveSurgicalLoraComposerCard(h, {
+            scorecard: sampleScorecard,
+            activeLoraPath: "/tmp/bep52/spellbreaker-attention-lora.gguf"
+          }),
+          ActiveSurgicalLoraSection(h, {
+            scorecard: sampleScorecard,
+            activeLoraPath: "/tmp/bep52/spellbreaker-attention-lora.gguf"
           })
         )
     })
@@ -702,6 +712,12 @@ describe("RsiChatInfoSection progressive disclosure, meter tiers & callbacks (#1
         )
         yield* play.expect(Locator.testId("rsi-surgery-bep52-pill")).toHaveText(
           "BEP 52bep52caf"
+        )
+        yield* play.expect(Locator.testId("app-surgical-lora-banner-adapter-name")).toHaveText(
+          "spellbreaker-attention-lora.gguf"
+        )
+        yield* play.expect(Locator.testId("chat-info-surgical-lora-section-verdict")).toHaveText(
+          "NIP-EVAL PASS"
         )
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )

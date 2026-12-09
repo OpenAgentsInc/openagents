@@ -21,6 +21,9 @@ export interface DesktopSmokeEnv {
   readonly tbench: boolean
   readonly tbenchVideoPath: string | undefined
   readonly tbenchTask: string | undefined
+  readonly surgicalLora: boolean
+  readonly surgicalLoraScreenshotDir: string | undefined
+  readonly surgicalLoraSourcePath: string | undefined
 }
 
 let capturedSmokeEnv: DesktopSmokeEnv | null = null
@@ -60,7 +63,10 @@ const desktopSmokeEnvConfig: Config.Config<DesktopSmokeEnv> = Config.all({
   splitHost: smokeOptStr("OA_SMOKE_SPLIT_HOST"),
   tbench: smokeFlag("OA_SMOKE_TBENCH"),
   tbenchVideoPath: smokeOptStr("OA_SMOKE_TBENCH_VIDEO_PATH"),
-  tbenchTask: smokeOptStr("OA_SMOKE_TBENCH_TASK")
+  tbenchTask: smokeOptStr("OA_SMOKE_TBENCH_TASK"),
+  surgicalLora: smokeFlag("OA_SMOKE_SURGICAL_LORA"),
+  surgicalLoraScreenshotDir: smokeOptStr("OA_SMOKE_SURGICAL_LORA_SCREENSHOT_DIR"),
+  surgicalLoraSourcePath: smokeOptStr("OA_SMOKE_SURGICAL_LORA_SOURCE_PATH")
 })
 
 function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {

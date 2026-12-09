@@ -2,6 +2,7 @@
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { Data, Duration, Effect, Layer, ManagedRuntime } from "effect";
@@ -68,6 +69,12 @@ export function resolveSwarmBinaryPath(opts: ResolveSwarmBinaryOptions = {}): st
       path.join(opts.repoRoot, "runtime", "local", "build", binName),
       path.join(opts.repoRoot, "apps", "cli", "build", binName),
     );
+  }
+  if (!opts.isPackaged) {
+    const home = env["HOME"]?.trim() || os.homedir();
+    if (home) {
+      candidates.push(path.join(home, ".openagents", "bin", binName));
+    }
   }
 
   for (const candidate of candidates) {
