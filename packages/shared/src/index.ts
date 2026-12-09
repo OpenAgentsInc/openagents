@@ -137,3 +137,5 @@ export {
   type SealOa3eOptions
 } from "./e2ee-v3.ts"
 export * from "./openagents-mode.ts";
+export * from "./verifier-cascade.ts";
+export * from "./tb-sprt-calibration.ts";
