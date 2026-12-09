@@ -451,7 +451,7 @@ const buildContextChipFromState = (
 
   if (model.regionDraft !== null && model.regionDraft.width >= 4 && model.regionDraft.height >= 4) {
     const r = model.regionDraft
-    const label = `Region ${Math.round(r.width)}×${Math.round(r.height)} @ (${Math.round(r.x)}, ${Math.round(r.y)})`
+    const label = `Region ${Math.round(r.width)}×${Math.round(r.height)} (${Math.round(r.x)},${Math.round(r.y)})`
     const attachment = buildAnnotatedAttachment(session, "preview-region", r)
     return {
       id: chipId,
@@ -467,7 +467,7 @@ const buildContextChipFromState = (
   if (model.strokes.length > 0 || note.length > 0 || session?.frame !== null) {
     const label =
       model.strokes.length > 0
-        ? `Annotated preview (${model.strokes.length} stroke${model.strokes.length === 1 ? "" : "s"})`
+        ? `Annotated (${model.strokes.length} stroke${model.strokes.length === 1 ? "" : "s"})`
         : "Preview screenshot"
     const attachment = buildAnnotatedAttachment(session, "preview-annotation", null)
     return {
@@ -1361,7 +1361,7 @@ export const PreviewPane = Html.component({
                 : null,
               Input(h, {
                 value: model.annotationNote,
-                placeholder: "Add optional note for the agent…",
+                placeholder: "Optional note for agent…",
                 size: "xs",
                 variant: "outline",
                 ariaLabel: "Preview annotation note",

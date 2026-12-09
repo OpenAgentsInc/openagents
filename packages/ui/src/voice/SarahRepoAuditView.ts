@@ -170,7 +170,7 @@ export const SarahRepoAuditView = <Msg>(
               h.div.class("oa-sarah-arch-body").children(
                 h.h3
                   .class("oa-sarah-arch-title")
-                  .children("Log in to scan a repo"),
+                  .children("Sign in to scan"),
                 props.authError
                   ? Alert(h, {
                       color: "danger",

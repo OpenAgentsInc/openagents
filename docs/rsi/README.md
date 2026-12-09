@@ -1,7 +1,7 @@
 # OpenAgents RSI — Recursive Self-Improvement as a Service
 
-- **Date:** 2026-12-08
-- **Status:** Implemented & Shipped (`Phases R0–R5` Live on `origin/main`: `b68d420c0e`, `9c90cc80aa`, `9d117b0c19`, `a355bd1acb`, `e4e29aa712`, `4dd52001f7`)
+- **Date:** 2026-12-09
+- **Status:** Implemented, Dogfooded & Shipped (`Phases R0–R9` Live on `origin/main`: `b68d420c0e`, `9c90cc80aa`, `9d117b0c19`, `a355bd1acb`, `e4e29aa712`, `4dd52001f7`, `#14596`)
 - **Scope:** `docs/rsi`, `docs/pro`, `packages/shared`, `packages/ui`, `packages/agent`, `apps/web/src/server`, `apps/web/confect`, `apps/desktop`, `apps/ios`, `apps/android`, `apps/cli`, `runtime/cloud`, `runtime/gbench`, `runtime/pay`, `evals/*`, `vendor/psionic`, `protocols/proto`
 - **Companion Specifications:**
   - [`MASTER_SPEC.md`](MASTER_SPEC.md) — **Unified Master Architecture & Implementation Specification (`Phases R0–R5`)**
@@ -112,3 +112,13 @@ flowchart TB
 4. **Negative Results Are Persisted First-Class Assets:** Rolled-back experiments are never silently discarded; every failed hypothesis, `first_bad_seq` autopsy, and falsified dead end is recorded in the loop's append-only `experiment_ledger` and distilled into `/workspace/rsi/<slug>/lessons.md` so subsequent shifts never pay twice for the same dead end.
 5. **Sovereign Tenant Data & Weights:** Customer repositories, transcripts, benchmarks, and post-trained `30–100 MiB` LoRAs are tenant-isolated (`oa_v2` KMS/CMEK + optional `OACI v1` Tier 2–4 confidential inference) with **zero cross-customer trace pooling**.
 6. **4-Primitive Chat-Centric UX:** Onboarding, steering, approvals, and progress inspection happen inside OpenAgents' unified 4-primitive chat shell (`Left Sidebar`, `Center Stream`, `Input Bar`, `Right ChatInfoSidebar`)—never a sprawling multi-route SaaS admin console.
+
+---
+
+## 6. Dogfood Run #1 — Live Production Receipts (`#14596`)
+
+OpenAgents executed multi-shift autonomous hillclimbs against its own shipped codebase and operator policies via `RsiAutonomousShiftRunner`, `SubstrateSchedulerDaemon`, `RsiBenchmarkSynthesizer`, and `DogfoodSystemsService` Two-Hop Release Refinery, persisting wire-verified receipts in [`baselines/dogfood-run1-receipt.json`](baselines/dogfood-run1-receipt.json) (`openagents.rsi.dogfood-receipt.v1`) and [`baselines/company-operator-triage-policy.json`](baselines/company-operator-triage-policy.json):
+
+- **`rsi:ui-wordiness` (`T1_repo_performance`, `$0.51 / $10.00` monthly cap):** Day-Zero calibrated across `36` real UI files (`16 Dev / 11 Confirm / 9 Vault`, `CV = 0 bps`, `403` `Confirm` verified). Shift 1 caught and cleanly rolled back a golden-regressing candidate (`$0.03`, negative lesson distilled into `lessons.md` with `0` `Confirm` leakage). Shift 2 compacted generalizable UI microcopy patterns (`code_patch.v1`), ascending Rungs `0 -> 3` (`rescues = 9, regressions = 0`, one-sided McNemar `p = 0.001953`, 95% bootstrap CI `[+264, +973] bps`, all 6 DSE Acceptance Invariants `ok`) and cutting repo-wide UI bloat words **`183 -> 83` (`-54.6%`)**, multi-sentence walls **`33 -> 14`**, filler hits **`27 -> 14`**, visible words **`6,376 -> 6,197` (`-179`)**, and wordiness score **`990 -> 605`** across `36` files.
+- **`rsi:company-operators` (`T4_company_operator`, `$0.64 / $10.00` monthly cap):** Day-Zero calibrated across `45` Slack triage threads (`20 Dev / 14 Confirm / 11 Vault`, `CV = 0 bps`). Shift 1 bailed out early via Rung 1 Wald SPRT on an over-conservative `0.95` threshold (`8/12` canary pairs, `$0.10`, rolled back cleanly). Shift 2 fit `slack.triage.silence_bias: 0.78 -> 0.65` via native `ReAnchor` (`reanchor_coord_cv.v1`) 5-fold SHA-256 group-CV on `Dev` probabilities at **`$0.00` LLM token cost**, promoting Champion `#1` (`5,833 -> 10,000 bps`, `rescues = 6, regressions = 0`, `p = 0.015625`, 95% CI `[+2,143, +7,143] bps`, all 6 DSE invariants `ok`) while passing `evals/company-agent-bench/run.sh gate` (`Suite A` `67.1%` vs `50.6%`, `Suite B` Colleague LoRA Elo `1093.0`).
+- **Reproduce & Verify:** `node scripts/run-rsi-dogfood-wave2.ts --dry-run` and `pnpm --dir apps/web exec vitest run src/tests/RsiDogfoodRun1.test.ts`.

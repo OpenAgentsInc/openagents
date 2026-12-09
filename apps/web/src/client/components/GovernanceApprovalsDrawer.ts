@@ -227,7 +227,7 @@ const DecideAccessRequestCommand = Command.make(
           ok: true,
           notice: resumed
             ? `Access request ${requestId} approved and resumed.`
-            : `Access request ${requestId} reached quorum (approved — ready for requester resume).`
+            : `Access request ${requestId} reached quorum and is ready.`
         })
       }
       return GovernanceApprovalsDrawerMessage.SettledAction({

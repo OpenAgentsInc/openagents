@@ -20,9 +20,14 @@
 import { Option, Schema } from "effect"
 import {
   DeviceApprovalQrPayloadJsonSchema,
+  decodeHybridSignature,
   EpochDirectoryPayloadJsonSchema,
   EpochHistoryBoxPayloadJsonSchema,
+  encodeHybridSignature,
   PrevEpochDirectoryRevokedJsonSchema,
+  requireE2eeProvider as requireProvider,
+  signHybridDomain,
+  verifyHybridDomain,
   WrappedAccountSlotPayloadJsonSchema
 } from "./e2ee-key-hierarchy-schemas.ts"
 import {
@@ -31,7 +36,6 @@ import {
   constantTimeEqual,
   deriveConversationDek,
   deriveStreamDek,
-  getDefaultOa3eCryptoProvider,
   getOa3eSuiteSpec,
   hkdfSha256,
   OA3E_SUITE_MLKEM768_XCHACHA20,
@@ -41,7 +45,6 @@ import {
   zeroizeBytes,
   type HybridKemKeyPair,
   type HybridSigKeyPair,
-  type HybridSignature,
   type Oa3eCryptoProvider,
   type Oa3eSigAlgorithm,
   type Oa3eSuiteId
@@ -49,89 +52,19 @@ import {
 import { bytesToHex, concatBytes, sha256Bytes, sha256Hex, utf8Encode } from "./sha256.ts"
 import { deriveRoomId, type PqMlsHashRootAlg } from "./pq-mls-team.ts"
 
-export { deriveConversationDek }
+export {
+  decodeHybridSignature,
+  deriveConversationDek,
+  encodeHybridSignature,
+  signHybridDomain,
+  verifyHybridDomain
+}
 
 /** `TURN_STREAM_KEY(turnId) = HKDF-SHA256(CDEK, "", "oa.stream.v3:" || turnId)` */
 export const deriveTurnStreamKey = (cdek32: Uint8Array, turnId: string): Uint8Array =>
   deriveStreamDek(cdek32, turnId)
 
 const UTF8_DECODER = new TextDecoder()
-
-const requireProvider = (provider?: Oa3eCryptoProvider): Oa3eCryptoProvider => {
-  const resolved = provider ?? getDefaultOa3eCryptoProvider()
-  if (!resolved) {
-    throw new Error(
-      "E2EE key hierarchy operation requires an Oa3eCryptoProvider. " +
-        "Pass `{ provider }` or call `setDefaultOa3eCryptoProvider(...)`."
-    )
-  }
-  return resolved
-}
-
-// ---------------------------------------------------------------------------
-// Hybrid Signature Wire Encoding (`v1.<alg>.<ed25519B64>.<mldsaB64>`)
-// ---------------------------------------------------------------------------
-
-export const encodeHybridSignature = (
-  algorithm: Oa3eSigAlgorithm,
-  signature: HybridSignature
-): string =>
-  `v1.${algorithm}.${bytesToBase64(signature.ed25519Sig)}.${bytesToBase64(signature.mldsaSig)}`
-
-export const decodeHybridSignature = (
-  encoded: string
-): { readonly algorithm: Oa3eSigAlgorithm; readonly signature: HybridSignature } => {
-  const parts = encoded.trim().split(".")
-  if (parts.length !== 4 || parts[0] !== "v1") {
-    throw new Error("Malformed hybrid signature encoding")
-  }
-  const alg = parts[1]
-  if (alg !== "ed25519-ml-dsa-65" && alg !== "ed25519-ml-dsa-87") {
-    throw new Error(`Unsupported hybrid signature algorithm: ${alg ?? ""}`)
-  }
-  const ed25519Sig = base64ToBytes(parts[2]!)
-  const mldsaSig = base64ToBytes(parts[3]!)
-  return {
-    algorithm: alg,
-    signature: { ed25519Sig, mldsaSig }
-  }
-}
-
-const buildDomainMessage = (domain: string, payload: Uint8Array): Uint8Array =>
-  concatBytes(utf8Encode(`oa.e2ee.sig.v1:${domain}\0`), payload)
-
-export const signHybridDomain = (
-  signerKeyPair: HybridSigKeyPair,
-  domain: string,
-  payload: Uint8Array,
-  provider?: Oa3eCryptoProvider
-): string => {
-  const p = requireProvider(provider)
-  const msg = buildDomainMessage(domain, payload)
-  const sig = p.signHybrid(signerKeyPair.algorithm, signerKeyPair.secretKey, msg)
-  return encodeHybridSignature(signerKeyPair.algorithm, sig)
-}
-
-export const verifyHybridDomain = (
-  publicKey: Uint8Array,
-  domain: string,
-  payload: Uint8Array,
-  encodedSignature: string,
-  expectedAlgorithm?: Oa3eSigAlgorithm,
-  provider?: Oa3eCryptoProvider
-): boolean => {
-  try {
-    const p = requireProvider(provider)
-    const decoded = decodeHybridSignature(encodedSignature)
-    if (expectedAlgorithm !== undefined && decoded.algorithm !== expectedAlgorithm) {
-      return false
-    }
-    const msg = buildDomainMessage(domain, payload)
-    return p.verifyHybrid(decoded.algorithm, publicKey, msg, decoded.signature)
-  } catch {
-    return false
-  }
-}
 
 // ---------------------------------------------------------------------------
 // Level 1: Account Identity Keypair (AIK)

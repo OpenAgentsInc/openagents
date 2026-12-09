@@ -361,12 +361,12 @@ export function renderStreamInterruptedFailoverBanner<Msg>(
         .children(
           h.span
             .class("font-medium text-primary")
-            .children(`Inference stream interrupted on ${props.hostLabel}`),
+            .children(`Stream interrupted on ${props.hostLabel}`),
           h.span
             .class("text-xs text-secondary")
             .children(
               props.detail ??
-                "Local files safe. Retry or run locally."
+                "Local files safe — retry or run locally."
             )
         ),
       h.div
@@ -386,7 +386,7 @@ export function renderStreamInterruptedFailoverBanner<Msg>(
             size: "xs",
             attrs: { "data-testid": "split-failover-local-btn" },
             onClick: props.onSwitchToLocal,
-            children: "Switch to This Computer"
+            children: "Run Locally"
           })
         )
     )

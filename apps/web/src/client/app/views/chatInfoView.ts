@@ -203,7 +203,7 @@ const renderInlineSubagentDetail = (
               : sub.activity.length === 0 &&
                   sub.reply.trim().length === 0 &&
                   sub.errorText.trim().length === 0
-                ? h.div.class("oa-chat-info-muted").children("No activity recorded yet.")
+                ? h.div.class("oa-chat-info-muted").children("No activity.")
                 : null
         ),
       h.form

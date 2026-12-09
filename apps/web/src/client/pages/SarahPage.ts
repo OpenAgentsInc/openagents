@@ -226,7 +226,7 @@ export type SarahPageMessage = typeof SarahPageMessage.Type
 
 const SARAH_QUICK_PROMPTS: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
   {
-    label: "SaaS on AWS + RS256 JWT cookies",
+    label: "AWS SaaS + RS256 JWTs",
     text: "We run a B2B SaaS on AWS ALB with Go microservices, Postgres, and RS256 JWTs in browser cookies — how exposed are we?"
   },
   {
@@ -384,7 +384,7 @@ function sarahOrbPresentation(model: SarahPageModel): {
     label: "READY · NO FORMS",
     sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
     orbState: "idle",
-    heading: "Quantum Risk Assessment with Sarah",
+    heading: "Quantum Risk Assessment",
     subtitle: "Ask about your stack by voice or text."
   }
 }
@@ -608,7 +608,7 @@ export const SarahPage = Html.component({
               testId: "sarah-voice-orb",
               press: {
                 onPress: SarahPageMessage.ConnectVoice(),
-                label: "Talk to Sarah, an AI advisor",
+                label: "Talk to Sarah (AI)",
                 className: "oa-sarah-rest-orb",
                 testId: "sarah-voice-connect-btn"
               }
@@ -661,7 +661,7 @@ export const SarahPage = Html.component({
               .attrs({ "data-testid": "sarah-ai-disclosure-badge" })
               .children(
                 h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-                h.span("SARAH · AI SECURITY & SALES ADVISOR")
+                h.span("SARAH · AI ADVISOR")
               ),
             h.span
               .class("oa-sarah-mono-tag")
@@ -838,7 +838,7 @@ export const SarahPage = Html.component({
                       color: model.activeTab === "scorecard" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-scorecard" },
                       onClick: () => SarahPageMessage.SelectTab({ tab: "scorecard" }),
-                      children: `01 · Exposure (${model.scorecard.completenessPct}%)`
+                      children: `Exposure (${model.scorecard.completenessPct}%)`
                     })
                   ),
                 h.div
@@ -853,8 +853,8 @@ export const SarahPage = Html.component({
                       attrs: { "data-testid": "sarah-tab-repo" },
                       onClick: () => SarahPageMessage.SelectTab({ tab: "repo" }),
                       children: model.repoAudit
-                        ? `02 · Repo & Chat (${model.repoAudit.repoSlug})`
-                        : "02 · Repo Audit & Chat"
+                        ? `Repo (${model.repoAudit.repoSlug})`
+                        : "Repo Audit"
                     })
                   ),
                 h.div
@@ -868,7 +868,7 @@ export const SarahPage = Html.component({
                       color: model.activeTab === "services" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-services" },
                       onClick: () => SarahPageMessage.SelectTab({ tab: "services" }),
-                      children: "03 · Hardening & Services"
+                      children: "Services"
                     })
                   ),
                 h.div
@@ -882,7 +882,7 @@ export const SarahPage = Html.component({
                       color: model.activeTab === "knowledge" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-knowledge" },
                       onClick: () => SarahPageMessage.SelectTab({ tab: "knowledge" }),
-                      children: "04 · NIST PQC Reference"
+                      children: "NIST PQC"
                     })
                   )
               ),

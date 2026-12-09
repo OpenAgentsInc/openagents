@@ -766,7 +766,7 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
           conversationId: $.model.sessionId,
           title: $.model.sessionId,
           action: "snooze",
-          label: "Snoozed current thread for 1 hour",
+          label: "Snoozed for 1h",
           createdAtMs: now,
           expiresAtMs: now + UNDO_TOAST_DURATION_MS
         }

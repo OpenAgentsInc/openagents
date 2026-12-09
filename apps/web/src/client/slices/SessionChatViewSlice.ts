@@ -215,7 +215,7 @@ export const renderActiveSessionChatMain = (
                 Icon(h, { name: "git-branch", size: 14, className: "shrink-0 text-tertiary" }),
                 h.span
                   .class("truncate")
-                  .children(`Previous environment unavailable · using ${activeEnv.name}`)
+                  .children(`Fallback environment · ${activeEnv.name}`)
               ),
               Button(h, {
                 color: "secondary",

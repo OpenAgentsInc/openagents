@@ -77,12 +77,12 @@ export const SarahEmployeeCardView = <Msg>(h: Html.H<Msg>) =>
       h.div.class("oa-sarah-arch-head").children(
         h.span.class("oa-sarah-arch-head-left").children(
           h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-          h.span("SARAH · AI EMPLOYEE & AUTHORITY BOUNDARY")
+          h.span("SARAH · AUTHORITY BOUNDARY")
         ),
         h.span
           .class("oa-sarah-arch-meta")
           .children(
-            `SELF-CLOSE CEILING: $${SARAH_EMPLOYEE_CARD.selfCloseCeilingUsd.toLocaleString("en-US")} USD`
+            `CEILING: $${SARAH_EMPLOYEE_CARD.selfCloseCeilingUsd.toLocaleString("en-US")} USD`
           )
       ),
       h.div.class("oa-sarah-employee-columns").children(
@@ -290,7 +290,7 @@ export const QuantumExposureScorecardView = <Msg>(
                 Icon(h, { name: "git-branch", size: 14 }),
                 h.span(
                   props.repoConnectedSlug
-                    ? `Repo Attached (${props.repoConnectedSlug}) · Open Workspace Chat`
+                    ? `Open Chat (${props.repoConnectedSlug})`
                     : "Connect Repo & Audit Codebase"
                 )
               ]
@@ -352,7 +352,7 @@ export const QuantumExposureScorecardView = <Msg>(
             h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
             h.span("CRYPTOGRAPHIC EXPOSURE MATRIX")
           ),
-          h.span.class("oa-sarah-arch-meta").children("NIST FIPS 203, 204, 205")
+          h.span.class("oa-sarah-arch-meta").children("FIPS 203/204/205")
         ),
         h.div.class("oa-sarah-surfaces-grid").children(
           ...props.scorecard.surfaces.map((surface, idx) => renderSurfaceCard(h, surface, idx))
@@ -553,7 +553,7 @@ export const SarahServiceCatalogView = <Msg>(
                       external: true,
                       attrs: { "data-testid": "sarah-stripe-payment-anchor" },
                       children: [
-                        h.span(`Proceed to USD Checkout (${selected.priceDisplayUsd})`),
+                        h.span(`USD Checkout (${selected.priceDisplayUsd})`),
                         Icon(h, { name: "external-link", size: 14 })
                       ]
                     })
@@ -565,7 +565,7 @@ export const SarahServiceCatalogView = <Msg>(
                   variant: "soft",
                   title: "Escalated to Chris (Founder)",
                   description:
-                    "Your stack exposure summary and package scope have been sent directly to Chris for rapid follow-up."
+                    "Sent your exposure summary and scope to Chris."
                 })
               : null,
             props.briefSentMessage

@@ -192,7 +192,7 @@ export const renderLocalAgentQReadinessBanner = (
     return null
   }
   // When Cloud is available, unavailable Agent Q switches directly to Cloud with a toast
-  // instead of sticking a "Local Agent Q unavailable · using Cloud" banner next to the input.
+  // instead of sticking a "Local unavailable · Cloud" banner next to the input.
   if (opts.activeModelIsAgentQ && !opts.isLocalOnly) {
     return null
   }
@@ -245,11 +245,11 @@ export const renderLocalAgentQReadinessBanner = (
       ring: { state: "semantic", tone: cloudFallbackAvailable ? "warn" : "alert" },
       title: cloudFallbackAvailable
         ? isVramIssue
-          ? "Local GPU busy · using Cloud"
-          : "Local Agent Q unavailable · using Cloud"
+          ? "GPU busy · Cloud"
+          : "Local unavailable · Cloud"
         : isVramIssue
           ? "Low free GPU memory"
-          : "Agent Q weights failed to load",
+          : "Weights load failed",
       detail: serverError,
       action: Button(h, {
         color: "primary",
@@ -297,7 +297,7 @@ export const renderLocalAgentQReadinessBanner = (
       key: "app-local-vram-contention-banner",
       testId: "app-local-vram-contention-banner",
       ring: { state: "semantic", tone: cloudFallbackAvailable ? "warn" : "alert" },
-      title: cloudFallbackAvailable ? "Local GPU busy · using Cloud" : "Low free GPU memory",
+      title: cloudFallbackAvailable ? "GPU busy · Cloud" : "Low free GPU memory",
       detail: formatContentionDetail(model),
       action: Button(h, {
         color: "primary",
@@ -433,8 +433,8 @@ export const renderLocalAgentQReadinessBanner = (
         : { state: "semantic", tone: cloudFallbackAvailable ? "warn" : "alert" },
       title: cloudFallbackAvailable
         ? supported
-          ? "Local weights not installed · using Cloud"
-          : "No local GPU · using Cloud"
+          ? "Weights missing · Cloud"
+          : "No GPU · Cloud"
         : supported
           ? `${activeVariant.name} · ${formatLocalBytes(activeVariant.expectedBytes)}`
           : "No local hardware",
@@ -443,7 +443,7 @@ export const renderLocalAgentQReadinessBanner = (
           ? `${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)})`
           : undefined
         : activeVariant.hardwareReason ||
-          "Local inference requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM.",
+          "Requires Apple Silicon (12+ GB) or NVIDIA GPU (8+ GB).",
       action: supported
         ? Button(h, {
             color: "primary",

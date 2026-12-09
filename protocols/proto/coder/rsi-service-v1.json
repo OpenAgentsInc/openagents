@@ -6,7 +6,8 @@
   "oneOf": [
     { "$ref": "#/$defs/RsiScoreOutputV1" },
     { "$ref": "#/$defs/RsiCalibrationReceiptV1" },
-    { "$ref": "#/$defs/RsiPromotionReceiptV1" }
+    { "$ref": "#/$defs/RsiPromotionReceiptV1" },
+    { "$ref": "#/$defs/RsiDogfoodReceiptV1" }
   ],
   "$defs": {
     "LowerSha256": {
@@ -196,6 +197,290 @@
         "costPerBasisPointMicros": { "type": ["integer", "null"], "minimum": 0 },
         "promotedArtifactRef": { "type": ["string", "null"] },
         "createdAtMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "RsiWordinessSnapshotV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "strings",
+        "totalWords",
+        "bloatWords",
+        "wallCount",
+        "fillerCount",
+        "overBudgetCount",
+        "wordinessScore",
+        "fileCount"
+      ],
+      "properties": {
+        "strings": { "type": "integer", "minimum": 0 },
+        "totalWords": { "type": "integer", "minimum": 0 },
+        "bloatWords": { "type": "integer", "minimum": 0 },
+        "wallCount": { "type": "integer", "minimum": 0 },
+        "fillerCount": { "type": "integer", "minimum": 0 },
+        "overBudgetCount": { "type": "integer", "minimum": 0 },
+        "wordinessScore": { "type": "integer", "minimum": 0 },
+        "fileCount": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "RsiDseVerificationV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "admitted",
+        "reason",
+        "compiledArtifactId",
+        "coversFullArtifact",
+        "hasSealedHoldout",
+        "holdoutDistinctFromTrain",
+        "claimedOptimizerKind",
+        "executedOptimizerKind",
+        "datasetRev",
+        "trainSplitSha256",
+        "holdoutSplitSha256",
+        "championExpectedLossMicros",
+        "candidateExpectedLossMicros"
+      ],
+      "properties": {
+        "admitted": { "type": "boolean" },
+        "reason": { "type": "string", "minLength": 1 },
+        "compiledArtifactId": { "$ref": "#/$defs/LowerSha256" },
+        "coversFullArtifact": { "type": "boolean" },
+        "hasSealedHoldout": { "type": "boolean" },
+        "holdoutDistinctFromTrain": { "type": "boolean" },
+        "claimedOptimizerKind": { "type": "string", "minLength": 1 },
+        "executedOptimizerKind": { "type": "string", "minLength": 1 },
+        "datasetRev": { "$ref": "#/$defs/LowerSha256" },
+        "trainSplitSha256": { "$ref": "#/$defs/LowerSha256" },
+        "holdoutSplitSha256": { "$ref": "#/$defs/LowerSha256" },
+        "championExpectedLossMicros": { "type": "integer", "minimum": 0 },
+        "candidateExpectedLossMicros": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "RsiDogfoodLoopReceiptV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "slug",
+        "systemTag",
+        "template",
+        "direction",
+        "unitLabel",
+        "monthlyCapUsdMicros",
+        "monthlyCapUsd",
+        "totalSpentUsdMicros",
+        "totalSpentUsd",
+        "explorerConfirmReads",
+        "proposerConfirmReads",
+        "holdoutLeakageCount",
+        "calibrationReceipt",
+        "shift1DeadEnd",
+        "shift2Champion",
+        "vaultAudit",
+        "lessonsExcerpt"
+      ],
+      "properties": {
+        "slug": { "type": "string", "minLength": 1 },
+        "systemTag": { "type": "string", "minLength": 1 },
+        "template": { "type": "string", "minLength": 1 },
+        "direction": { "type": "string", "enum": ["maximize", "minimize"] },
+        "unitLabel": { "type": "string", "minLength": 1 },
+        "monthlyCapUsdMicros": { "type": "integer", "minimum": 0 },
+        "monthlyCapUsd": { "type": "string", "minLength": 1 },
+        "totalSpentUsdMicros": { "type": "integer", "minimum": 0 },
+        "totalSpentUsd": { "type": "string", "minLength": 1 },
+        "explorerConfirmReads": { "type": "integer", "minimum": 0 },
+        "proposerConfirmReads": { "type": "integer", "minimum": 0 },
+        "holdoutLeakageCount": { "type": "integer", "minimum": 0 },
+        "calibrationReceipt": { "$ref": "#/$defs/RsiCalibrationReceiptV1" },
+        "shift1DeadEnd": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "claimId",
+            "outcome",
+            "lever",
+            "failureCode",
+            "firstBadSeq",
+            "sprtBailedOutEarly",
+            "canaryPairsEvaluated",
+            "canaryTotalCases",
+            "debitedUsdMicros",
+            "debitedUsd",
+            "deadEndSignature",
+            "rolledBackCleanly"
+          ],
+          "properties": {
+            "claimId": { "type": "string", "minLength": 1 },
+            "outcome": { "type": "string", "minLength": 1 },
+            "lever": { "$ref": "#/$defs/RsiLeverKind" },
+            "failureCode": { "type": "string", "minLength": 1 },
+            "firstBadSeq": { "type": "integer", "minimum": 0 },
+            "sprtBailedOutEarly": { "type": "boolean" },
+            "canaryPairsEvaluated": { "type": "integer", "minimum": 0 },
+            "canaryTotalCases": { "type": "integer", "minimum": 0 },
+            "debitedUsdMicros": { "type": "integer", "minimum": 0 },
+            "debitedUsd": { "type": "string", "minLength": 1 },
+            "deadEndSignature": { "type": "string", "minLength": 1 },
+            "rolledBackCleanly": { "type": "boolean" }
+          }
+        },
+        "shift2Champion": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "claimId",
+            "outcome",
+            "lever",
+            "optimizerKind",
+            "confirmAbbaPairsEvaluated",
+            "debitedUsdMicros",
+            "debitedUsd",
+            "chatPromotionCardEmitted",
+            "promotionReceipt",
+            "dseVerification"
+          ],
+          "properties": {
+            "claimId": { "type": "string", "minLength": 1 },
+            "outcome": { "const": "promoted" },
+            "lever": { "$ref": "#/$defs/RsiLeverKind" },
+            "optimizerKind": { "type": "string", "minLength": 1 },
+            "confirmAbbaPairsEvaluated": { "type": "integer", "minimum": 1 },
+            "debitedUsdMicros": { "type": "integer", "minimum": 0 },
+            "debitedUsd": { "type": "string", "minLength": 1 },
+            "chatPromotionCardEmitted": { "type": "boolean" },
+            "promotionReceipt": { "$ref": "#/$defs/RsiPromotionReceiptV1" },
+            "dseVerification": { "$ref": "#/$defs/RsiDseVerificationV1" }
+          }
+        },
+        "vaultAudit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["rung", "passed", "generalizationGapBps", "verdict"],
+          "properties": {
+            "rung": { "const": "rung_4_vault_audit" },
+            "passed": { "type": "boolean" },
+            "generalizationGapBps": { "type": "number" },
+            "verdict": { "type": "string", "minLength": 1 }
+          }
+        },
+        "lessonsExcerpt": { "type": "string", "minLength": 1 }
+      }
+    },
+    "RsiDogfoodReceiptV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "runId",
+        "issueNumber",
+        "recordedAtIso",
+        "currency",
+        "budgetSummary",
+        "wordinessRepoDelta",
+        "companyAgentBenchSummary",
+        "loops"
+      ],
+      "properties": {
+        "schema": { "const": "openagents.rsi.dogfood-receipt.v1" },
+        "runId": { "type": "string", "minLength": 1 },
+        "issueNumber": { "type": "integer", "minimum": 1 },
+        "recordedAtIso": { "type": "string", "minLength": 1 },
+        "currency": { "const": "USD" },
+        "budgetSummary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "perLoopMonthlyCapUsdMicros",
+            "perLoopMonthlyCapUsd",
+            "totalRunSpendUsdMicros",
+            "totalRunSpendUsd",
+            "withinAllCaps"
+          ],
+          "properties": {
+            "perLoopMonthlyCapUsdMicros": { "type": "integer", "minimum": 0 },
+            "perLoopMonthlyCapUsd": { "type": "string", "minLength": 1 },
+            "totalRunSpendUsdMicros": { "type": "integer", "minimum": 0 },
+            "totalRunSpendUsd": { "type": "string", "minLength": 1 },
+            "withinAllCaps": { "type": "boolean" }
+          }
+        },
+        "wordinessRepoDelta": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["baseline", "champion", "delta"],
+          "properties": {
+            "baseline": { "$ref": "#/$defs/RsiWordinessSnapshotV1" },
+            "champion": { "$ref": "#/$defs/RsiWordinessSnapshotV1" },
+            "delta": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "visibleWordsDelta",
+                "bloatWordsDelta",
+                "wallCountDelta",
+                "fillerHitsDelta",
+                "overBudgetDelta",
+                "wordinessScoreDelta",
+                "filesImprovedCount"
+              ],
+              "properties": {
+                "visibleWordsDelta": { "type": "integer" },
+                "bloatWordsDelta": { "type": "integer" },
+                "wallCountDelta": { "type": "integer" },
+                "fillerHitsDelta": { "type": "integer" },
+                "overBudgetDelta": { "type": "integer" },
+                "wordinessScoreDelta": { "type": "integer" },
+                "filesImprovedCount": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        },
+        "companyAgentBenchSummary": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "suiteASimpleSearchAcc",
+            "suiteAMemoryHarnessAcc",
+            "suiteAOverallDelta",
+            "suiteAFutureLeakageViolations",
+            "suiteAGatePassed",
+            "suiteBAnchorElo",
+            "suiteBColleagueLoraElo",
+            "suiteBColleagueLoraCiLow",
+            "suiteBColleagueLoraCiHigh",
+            "suiteBStyleHackingFlagsOnChampion",
+            "reanchorSilenceBiasBefore",
+            "reanchorSilenceBiasAfter",
+            "reanchorCvBeforeBps",
+            "reanchorCvAfterBps",
+            "reanchorLlmTokenCostUsdMicros",
+            "persistedPolicyPath"
+          ],
+          "properties": {
+            "suiteASimpleSearchAcc": { "type": "number", "minimum": 0, "maximum": 1 },
+            "suiteAMemoryHarnessAcc": { "type": "number", "minimum": 0, "maximum": 1 },
+            "suiteAOverallDelta": { "type": "number" },
+            "suiteAFutureLeakageViolations": { "type": "integer", "minimum": 0 },
+            "suiteAGatePassed": { "type": "boolean" },
+            "suiteBAnchorElo": { "type": "number" },
+            "suiteBColleagueLoraElo": { "type": "number" },
+            "suiteBColleagueLoraCiLow": { "type": "number" },
+            "suiteBColleagueLoraCiHigh": { "type": "number" },
+            "suiteBStyleHackingFlagsOnChampion": { "type": "integer", "minimum": 0 },
+            "reanchorSilenceBiasBefore": { "type": "number" },
+            "reanchorSilenceBiasAfter": { "type": "number" },
+            "reanchorCvBeforeBps": { "type": "number" },
+            "reanchorCvAfterBps": { "type": "number" },
+            "reanchorLlmTokenCostUsdMicros": { "type": "integer", "minimum": 0 },
+            "persistedPolicyPath": { "type": "string", "minLength": 1 }
+          }
+        },
+        "loops": {
+          "type": "array",
+          "minItems": 2,
+          "items": { "$ref": "#/$defs/RsiDogfoodLoopReceiptV1" }
+        }
       }
     }
   },

@@ -84,7 +84,7 @@ export const RedactedText = Html.component({
         "aria-pressed": String(model.revealed),
         "data-revealed": String(model.revealed),
         "data-testid": props.testId,
-        title: model.revealed ? "Click to mask" : "Click to reveal"
+        title: model.revealed ? "Mask value" : "Reveal value"
       },
       onClick: RedactedTextMessage.ToggledVisibility(),
       children: h.span

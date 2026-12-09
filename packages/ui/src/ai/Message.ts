@@ -255,7 +255,7 @@ const renderVerificationReceiptsDrawer = <Msg>(
                       : "font-medium text-danger"
                   )
                   .children(
-                    `Stage B — Independent Verifier (${stageB.verdict}${stageB.readOnlyEnforced ? " · read-only" : ""})`
+                    `Stage B Verifier (${stageB.verdict}${stageB.readOnlyEnforced ? " · RO" : ""})`
                   ),
                 h.span.class("font-mono text-tertiary").children(stageB.receiptId)
               ),

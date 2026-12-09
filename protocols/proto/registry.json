@@ -3330,7 +3330,9 @@
       ],
       "tests": [
         "runtime/cloud/rsi-loop-policy.coax",
-        "packages/shared/src/rsi-service.test.ts"
+        "packages/shared/src/rsi-service.test.ts",
+        "evals/rsi-dogfood/ui-wordiness-scorer.mjs",
+        "evals/company-agent-bench/tools/rsi-operator-probe.ts"
       ],
       "note": "OpenAgents RSI-as-a-Service Template T6 deterministic scorer stdout JSON line contract (#14587)."
     },
@@ -3367,6 +3369,27 @@
         "packages/shared/src/rsi-service.test.ts"
       ],
       "note": "OpenAgents RSI-as-a-Service Confirm-split promotion receipt with paired McNemar, cluster bootstrap CI, and USD-micros ROI (#14587)."
+    },
+    {
+      "id": "openagents.rsi.dogfood-receipt.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/rsi-service-v1.json",
+      "codec": "runtime/cloud/rsi-loop-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/rsi-loop-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/rsi-service.ts",
+        "docs/rsi/baselines/dogfood-run1-receipt.json"
+      ],
+      "tests": [
+        "runtime/cloud/rsi-loop-policy.coax",
+        "packages/shared/src/rsi-service.test.ts",
+        "scripts/run-rsi-dogfood-wave2.ts",
+        "evals/rsi-dogfood/run-dogfood-run1.ts",
+        "apps/web/src/tests/RsiDogfoodRun1.test.ts"
+      ],
+      "note": "OpenAgents RSI Phase R9 Dogfood Run #1 auditable multi-shift calibration, DSE 6-invariant, paired ABBA Confirm, ReAnchor & USD-micros receipt (#14596)."
     },
     {
       "id": "coder.route.v3",

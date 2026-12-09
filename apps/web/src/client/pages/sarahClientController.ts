@@ -663,7 +663,7 @@ export class SarahFunnelClientController {
         return
       }
 
-      const contextSummary = `Current overall exposure tier: ${this.scorecard.overallTier.toUpperCase()} (${this.scorecard.completenessPct}% captured). Recommended offer: ${this.scorecard.recommendedOfferId}.`
+      const contextSummary = `Exposure tier ${this.scorecard.overallTier.toUpperCase()} (${this.scorecard.completenessPct}% mapped) — recommended offer ${this.scorecard.recommendedOfferId}.`
       const session = new GeminiLiveVoiceSession({
         config: {
           ...SARAH_QUANTUM_VOICE_CONFIG,

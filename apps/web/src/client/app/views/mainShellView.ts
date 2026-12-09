@@ -564,7 +564,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                                       className: "oa-app-msg-fastpath-escalate",
                                                       attrs: {
                                                         "data-testid": "app-fastpath-escalate",
-                                                        title: "Run this prompt through full Agent Q"
+                                                        title: "Run full Agent Q"
                                                       },
                                                       onClick: () =>
                                                         AppMsg.FastPathEscalateRequested({

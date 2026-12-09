@@ -21,6 +21,7 @@ import type { CutoffDecisionKind } from "./autonomous-substrate.ts"
 export const RSI_SCORE_SCHEMA_ID = "openagents.rsi.score.v1" as const
 export const RSI_CALIBRATION_SCHEMA_ID = "openagents.rsi.calibration.v1" as const
 export const RSI_PROMOTION_RECEIPT_SCHEMA_ID = "openagents.rsi.promotion-receipt.v1" as const
+export const RSI_DOGFOOD_RECEIPT_SCHEMA_ID = "openagents.rsi.dogfood-receipt.v1" as const
 
 // ---------------------------------------------------------------------------
 // `#authority` Integer Verdict & Threshold Constants (`rsi-loop-policy.coax`)

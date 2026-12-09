@@ -371,7 +371,7 @@ export const McpAppFrame = Html.component({
           "flex items-center justify-between gap-2 rounded-xl border border-subtle bg-surface-secondary px-3 py-2 text-xs text-secondary"
         )
         .children(
-          h.span.class("truncate").children(`The ${serverLabel} app was closed`),
+          h.span.class("truncate").children(`${serverLabel} app closed`),
           Button(h, {
             color: "secondary",
             variant: "ghost",

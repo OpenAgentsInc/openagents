@@ -108,8 +108,8 @@ export const formatHostStalenessLabel = (
   if (!host.online || ageMs > SWARM_HOST_STALE_MS) return { label: "Host offline", stale: true }
   const secs = Math.max(0, Math.floor(ageMs / 1000))
   if (secs <= 2) return { label: "Updated just now", stale: false }
-  if (secs < 60) return { label: `Last updated ${secs}s ago`, stale: false }
-  return { label: `Last updated ${Math.floor(secs / 60)}m ago`, stale: false }
+  if (secs < 60) return { label: `Updated ${secs}s ago`, stale: false }
+  return { label: `Updated ${Math.floor(secs / 60)}m ago`, stale: false }
 }
 
 const formatSourceMix = (mix: DesktopHostSwarmSourceMix): string =>

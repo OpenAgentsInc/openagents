@@ -298,7 +298,7 @@ export const DraftApprovalCard = Html.component({
             .class("inline-flex min-w-0 items-center gap-1.5 text-xs text-tertiary")
             .children(
               Icon(h, { name: "lock", size: 14, className: "shrink-0" }),
-              h.span.class("truncate").children("Never sent automatically")
+              h.span.class("truncate").children("Requires your approval")
             ),
           h.div.class("ml-auto flex flex-wrap shrink-0 items-center gap-1.5").children(
             Button(h, {

@@ -9,6 +9,10 @@ import { evaluateSuiteBEffect } from "./blind-behavior-grader.ts"
 import { mineContextBankEffect } from "./mine-context-bank.ts"
 import { loadWorkspaceExportEffect, mineReplayQuestionsEffect } from "./mine-replay.ts"
 import {
+  isLikelyRsiProbeStdin,
+  runRsiOperatorProbeEffect
+} from "./rsi-operator-probe.ts"
+import {
   makeOpenAgentsMemoryHarnessLayer,
   OpenAgentsMemoryHarness
 } from "./openagents-memory-harness.ts"
@@ -192,7 +196,7 @@ export const runCompanyBenchGateEffect = Effect.fn("CompanyBench.runGate")(funct
 // ---------------------------------------------------------------------------
 
 export interface ParsedCliArgs {
-  readonly command: "mine" | "replay" | "elo" | "gate" | "help"
+  readonly command: "mine" | "replay" | "elo" | "gate" | "rsi-probe" | "help"
   readonly fixture?: string | undefined
   readonly workspace?: string | undefined
   readonly out?: string | undefined
@@ -205,7 +209,11 @@ export interface ParsedCliArgs {
 export const parseCliArgs = (argv: ReadonlyArray<string>): ParsedCliArgs => {
   const rawCmd = argv[0] ?? "help"
   const command: ParsedCliArgs["command"] =
-    rawCmd === "mine" || rawCmd === "replay" || rawCmd === "elo" || rawCmd === "gate"
+    rawCmd === "mine" ||
+    rawCmd === "replay" ||
+    rawCmd === "elo" ||
+    rawCmd === "gate" ||
+    rawCmd === "rsi-probe"
       ? rawCmd
       : "help"
 
@@ -299,12 +307,17 @@ const resolveBenchRootDir = (): string => {
 
 export const runCliEffect = Effect.fn("CompanyBench.runCli")(function*(
   argv: ReadonlyArray<string>,
-  benchRootDir?: string
+  benchRootDir?: string,
+  stdinText?: string
 ) {
   const args = parseCliArgs(argv)
   const path = yield* Path.Path
   const fs = yield* FileSystem.FileSystem
   const rootDir = benchRootDir ?? resolveBenchRootDir()
+
+  if (args.command === "rsi-probe" || (argv.length === 0 && isLikelyRsiProbeStdin(stdinText))) {
+    return yield* runRsiOperatorProbeEffect(stdinText ?? "", rootDir)
+  }
 
   if (args.command === "help") {
     return {
@@ -429,9 +442,14 @@ export const runCliEffect = Effect.fn("CompanyBench.runCli")(function*(
 
 // Outer process boundary: single ManagedRuntime, cleanly disposed on exit (§12.1)
 const isMainModule = (): boolean => {
+  if (import.meta.main === true) return true
   const entry = process.argv[1]
   if (!entry) return false
-  return fileURLToPath(import.meta.url) === entry
+  const selfPath = fileURLToPath(import.meta.url)
+  return (
+    selfPath === entry ||
+    entry.replace(/\\/g, "/").endsWith("/evals/company-agent-bench/tools/cli.ts")
+  )
 }
 
 if (isMainModule()) {
@@ -446,9 +464,33 @@ if (isMainModule()) {
       Logger.layer([stderrLogger])
     )
   )
+  const readOptionalPipedStdinEffect: Effect.Effect<string | undefined> =
+    (process.argv.length <= 2 && !process.stdin.isTTY) || process.argv[2] === "rsi-probe"
+      ? Effect.callback<string | undefined>((resume) => {
+          let buf = ""
+          let settled = false
+          process.stdin.setEncoding("utf8")
+          process.stdin.on("data", (chunk: string) => {
+            if (buf.length < 131_072) buf += chunk
+          })
+          process.stdin.on("end", () => {
+            if (settled) return
+            settled = true
+            resume(Effect.succeed(buf))
+          })
+          process.stdin.on("error", () => {
+            if (settled) return
+            settled = true
+            resume(Effect.succeed(undefined))
+          })
+        })
+      : Effect.succeed(undefined)
+
   void runtime
     .runPromise(
-      runCliEffect(process.argv.slice(2)).pipe(
+      Effect.flatMap(readOptionalPipedStdinEffect, (stdinText) =>
+        runCliEffect(process.argv.slice(2), undefined, stdinText)
+      ).pipe(
         Effect.catchTag("CompanyBenchError", (err) =>
           Effect.succeed({
             exitCode: 1,

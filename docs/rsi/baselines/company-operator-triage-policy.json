@@ -1,0 +1,1 @@
+{"decision":{"thresholds":{"slack.triage.impact_min":0.45,"slack.triage.silence_bias":0.65}},"model_identity":"opera-1-colleague-triage-v1","prompt_spec":"Decide whether a Company-Aligned Slack Operator should interject in thread vs remain silent (SILENT_ABSORB)."}

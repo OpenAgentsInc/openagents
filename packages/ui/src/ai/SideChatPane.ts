@@ -220,7 +220,7 @@ export const SideChatPane = Html.component({
               .class("flex-1 resize-none bg-transparent text-xs text-primary placeholder:text-tertiary focus:outline-none min-h-[28px] max-h-28 leading-relaxed overflow-x-hidden")
               .attrs({
                 rows: "1",
-                placeholder: "Ask a side question (/side or /btw)…",
+                placeholder: "Side question (/btw)…",
                 "aria-label": "Side chat message",
                 "data-testid": "side-chat-input",
                 "data-autosize-sig": autosizeValueSignature(model.draft),

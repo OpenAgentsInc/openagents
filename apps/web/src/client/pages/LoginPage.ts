@@ -115,13 +115,13 @@ const isValidEmail = (raw: string): boolean => {
 
 const mapQueryError = (code: string): string | null => {
   if (code === "github_cancelled") {
-    return "GitHub cancelled. Connect GitHub to continue."
+    return "GitHub sign-in cancelled — connect GitHub to continue."
   }
   if (code === "github_link_failed") {
-    return "GitHub connection failed. Try again."
+    return "GitHub connection failed — try again."
   }
   if (code === "oauth_failed" || code === "oauth_exchange_failed") {
-    return "Log-in did not finish. Try again."
+    return "Sign-in incomplete — try again."
   }
   return null
 }
@@ -281,7 +281,7 @@ export const LoginPage = Html.component({
         case "Failed":
           return $.evolve({
             busy: false,
-            error: result.message || "Log-in did not finish. Try again.",
+            error: result.message || "Sign-in incomplete — try again.",
             info: null
           })
       }
@@ -348,7 +348,7 @@ export const LoginPage = Html.component({
       }
       return $.evolve({
         busy: false,
-        error: result.message || "Could not send log-in code. Try again.",
+        error: result.message || "Could not send login code — try again.",
         info: null
       })
     },
@@ -416,7 +416,7 @@ export const LoginPage = Html.component({
       }
       return $.evolve({
         busy: false,
-        error: result.message || "That code didn't work. Check it and try again.",
+        error: result.message || "Invalid verification code — check and try again.",
         info: null
       })
     },
@@ -504,7 +504,7 @@ export const LoginPage = Html.component({
       }
       return $.evolve({
         busy: false,
-        error: result.message || "Nostr login did not finish. Try again.",
+        error: result.message || "Nostr sign-in incomplete — try again.",
         info: null
       })
     }
@@ -825,7 +825,7 @@ export const LoginPage = Html.component({
         ),
 
         h.footer.class("lw-foot").children(
-          h.span("By continuing, you agree to our "),
+          h.span("Continuing agrees to our "),
           h.a
             .attrs({
               href: isDesktop ? "https://openagents.com/terms" : "/terms",

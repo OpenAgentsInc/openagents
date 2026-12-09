@@ -185,7 +185,7 @@ export const QueuedRunsBar = Html.component({
                 .children(
                   model.expanded
                     ? "Show fewer"
-                    : `Show all ${items.length} queued (+${hiddenCount} more)`
+                    : `Show all ${items.length} (+${hiddenCount})`
                 )
             )
           : null

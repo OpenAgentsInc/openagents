@@ -566,7 +566,7 @@ export const ChatWaitingQueueBar = Html.component({
                             targetLane: lane === "up_now" ? "up_next" : "up_now",
                             targetIndex: lane === "up_now" ? model.upNext.length : model.upNow.length
                           }),
-                          children: lane === "up_now" ? "Move to Up next" : "Promote to Up now"
+                          children: lane === "up_now" ? "Queue next" : "Run next"
                         }),
                         Button(h, {
                           variant: "ghost",

@@ -97,7 +97,7 @@ export const UsageStrip = <Msg>(
           className: "min-w-0 flex-1 justify-between px-1.5 text-left",
           attrs: {
             "data-testid": "usage-strip-open-btn",
-            title: `${creditsFormatted} remaining credits · ${todaySpend} spent today`
+            title: `${creditsFormatted} left · ${todaySpend} today`
           },
           onClick: options.onOpenDetails,
           children: [

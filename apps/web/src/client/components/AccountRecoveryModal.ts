@@ -234,7 +234,7 @@ export const AccountRecoveryModal = Html.component({
         generatedKey: ok ? key : $.model.generatedKey,
         revealed: false,
         notice: ok
-          ? "Recovery key created. Store it offline — it is never written to chat."
+          ? "Recovery key created — store it offline outside chat."
           : null,
         error: ok ? null : error
       }),
@@ -274,12 +274,12 @@ export const AccountRecoveryModal = Html.component({
   view: (h, model) => {
     const accountId = h.props.accountId?.trim() ?? ""
     const statusLabel = !accountId
-      ? "Sign in to manage end-to-end encryption."
+      ? "Sign in to manage device encryption."
       : model.loadedForAccount === accountId
         ? model.isUnlocked
-          ? `End-to-end sync unlocked · ${model.deviceCount} active ${model.deviceCount === 1 ? "device" : "devices"}`
+          ? `Encrypted sync unlocked · ${model.deviceCount} active ${model.deviceCount === 1 ? "device" : "devices"}`
           : model.e2eeEnabled
-            ? "End-to-end sync locked on this device"
+            ? "Encrypted sync locked on this device"
             : "Recovery key ready to initialize"
         : "Private recovery key stays outside chat transcripts"
     const keyDisplay =
@@ -341,7 +341,7 @@ export const AccountRecoveryModal = Html.component({
           .class("rounded-lg border border-default bg-surface-secondary p-3 flex flex-col gap-2")
           .children(
             h.div.class("oa-text-12 text-secondary").children(
-              "Recovery key (masked by default, never sent to models or chat history)"
+              "Recovery key — masked by default and excluded from chat"
             ),
             h.code
               .class("font-mono oa-text-12 text-primary break-all select-all")
@@ -386,7 +386,7 @@ export const AccountRecoveryModal = Html.component({
                 Input(h, {
                   type: "password",
                   value: model.unlockDraft,
-                  placeholder: "Paste recovery key to unlock this device",
+                  placeholder: "Paste recovery key",
                   size: "sm",
                   variant: "outline",
                   ariaLabel: "Recovery key",

@@ -111,9 +111,9 @@ export const SovereignAlignmentStudioPanel = Html.component({
         .attrs({ "data-testid": "sovereign-alignment-studio" })
         .children(
           EmptyMessage(h, {
-            title: "No Sovereign Alignment run yet",
+            title: "No alignment run",
             description:
-              "Mine >= 150 workspace threads and run a Blind Team Voting Sprint to train a private rank-32 attention-only LoRA."
+              "Mine 150+ threads and complete Blind Voting to train a rank-32 LoRA."
           })
         )
     }
@@ -240,7 +240,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
             })
           ),
           h.p.class("oa-alignment-studio-subtitle").children(
-            `${run.baseModel} · ${run.objectiveProfile} · $0.00 local Psionic serving`
+            `${run.baseModel} (${run.objectiveProfile}) — $0.00 local Psionic`
           )
         ),
 
@@ -251,7 +251,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
             .children(
               h.span.class("oa-alignment-metric-label").children("Snapshots Mined"),
               h.strong.children(
-                `${run.snapshotCounts.train} / ${run.snapshotCounts.targetTrain} train · ${run.snapshotCounts.val} / ${run.snapshotCounts.targetVal} val · ${run.snapshotCounts.test} / ${run.snapshotCounts.targetTest} test`
+                `${run.snapshotCounts.train}/${run.snapshotCounts.targetTrain} train, ${run.snapshotCounts.val}/${run.snapshotCounts.targetVal} val, ${run.snapshotCounts.test}/${run.snapshotCounts.targetTest} test`
               )
             ),
           h.div
@@ -260,7 +260,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
             .children(
               h.span.class("oa-alignment-metric-label").children("Blind Team Votes"),
               h.strong.children(
-                `${run.votingProgress.teamVotesCollected} / ${run.votingProgress.teamTargetVotes} votes (${run.votingProgress.uniqueVoters} voters)`
+                `${run.votingProgress.teamVotesCollected}/${run.votingProgress.teamTargetVotes} (${run.votingProgress.uniqueVoters} voters)`
               )
             ),
           h.div
@@ -271,7 +271,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
               h.strong.children(
                 run.judgeCalibration
                   ? `${fmtPct(run.judgeCalibration.agreementRate)} agreement (${run.judgeCalibration.passed ? ">= 70% ready" : "< 70% blocked"})`
-                  : "Not calibrated yet (>= 70% required)"
+                  : "Uncalibrated (70%+ required)"
               )
             ),
           h.div
@@ -283,7 +283,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
                 run.activePin
                   ? `Active · ${shortDigest(run.activePin.adapterSha256)}`
                   : run.cmekWrapped
-                    ? "CMEK wrapped · ready to activate"
+                    ? "CMEK wrapped · ready"
                     : "Untouched base model"
               )
             )
@@ -300,7 +300,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
         run.gateFailureReasons.length > 0
           ? Alert(h, {
               color: "danger",
-              title: "Gate 1–7 Admission Blocked",
+              title: "Admission Blocked",
               description: run.gateFailureReasons.join(", ")
             })
           : null,
@@ -313,7 +313,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
               .attrs({ "data-testid": "active-lora-pin" })
               .children(
                 h.span.children(
-                  `Active Pin: base=${model.showRawDigests ? run.activePin.baseModelSha256 : shortDigest(run.activePin.baseModelSha256)} · adapter=${model.showRawDigests ? run.activePin.adapterSha256 : shortDigest(run.activePin.adapterSha256)}`
+                  `Pin ${model.showRawDigests ? run.activePin.baseModelSha256 : shortDigest(run.activePin.baseModelSha256)} · ${model.showRawDigests ? run.activePin.adapterSha256 : shortDigest(run.activePin.adapterSha256)}`
                 ),
                 Button(h, {
                   variant: "ghost",
@@ -335,7 +335,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
               onClick: SovereignAlignmentStudioPanelMessage.ClickedOpenVotingSprint({
                 runId: run.runId
               }),
-              children: "Launch Blind Voting Sprint"
+              children: "Start Voting Sprint"
             }),
             Button(h, {
               variant: "outline",
@@ -346,7 +346,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
               onClick: SovereignAlignmentStudioPanelMessage.ClickedStartTraining({
                 runId: run.runId
               }),
-              children: "Start Psionic LoRA Training"
+              children: "Train LoRA"
             }),
             Button(h, {
               variant: "solid",

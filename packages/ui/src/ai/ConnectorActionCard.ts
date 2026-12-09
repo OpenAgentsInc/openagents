@@ -319,7 +319,7 @@ export const ConnectorActionCard = Html.component({
 
         h.p.class("m-0 text-xs leading-relaxed text-secondary").children(
           isReconnected
-            ? `${action.providerLabel} reconnected. Continue this chat.`
+            ? `${action.providerLabel} reconnected — continue in chat.`
             : action.detail
         ),
 

@@ -973,6 +973,15 @@ export const makeEpisode289PluginSynthesisEngine = (
         }
       }
 
+      const toExecError = (err: unknown): TestTimeCapabilityError =>
+        err instanceof TestTimeCapabilityError
+          ? err
+          : new TestTimeCapabilityError({
+              code: "execution_error",
+              message: err instanceof Error ? err.message : String(err),
+              status: 500
+            })
+
       const outcome = yield* Effect.try({
         try: () =>
           executor(clonePlainJson(evalCase.input), {
@@ -980,11 +989,13 @@ export const makeEpisode289PluginSynthesisEngine = (
             draft,
             reportSideEffect
           }),
-        catch: (err) => err
+        catch: toExecError
       }).pipe(
         Effect.flatMap((raw) => {
           if (Effect.isEffect(raw)) {
-            return raw as Effect.Effect<SynthesizedPluginExecutionOutput, unknown>
+            return (raw as Effect.Effect<SynthesizedPluginExecutionOutput, unknown>).pipe(
+              Effect.mapError(toExecError)
+            )
           }
           if (
             raw !== null &&
@@ -994,7 +1005,7 @@ export const makeEpisode289PluginSynthesisEngine = (
           ) {
             return Effect.tryPromise({
               try: () => raw as Promise<SynthesizedPluginExecutionOutput>,
-              catch: (err) => err
+              catch: toExecError
             })
           }
           return Effect.succeed(raw as SynthesizedPluginExecutionOutput)
@@ -1006,8 +1017,7 @@ export const makeEpisode289PluginSynthesisEngine = (
       const durationMs = Math.max(0, finishedMs - startedMs)
 
       if (outcome._tag === "Failure") {
-        const errMsg =
-          outcome.failure instanceof Error ? outcome.failure.message : String(outcome.failure)
+        const errMsg = outcome.failure.message
         return {
           caseId: evalCase.caseId,
           kind: evalCase.kind,

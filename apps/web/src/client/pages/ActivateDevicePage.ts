@@ -276,7 +276,7 @@ const SubmitDeviceDecisionCommand = Command.make(
           decision,
           notice:
             decision === "approved"
-              ? "Agent authorized. It can access your personal workspace and any team or project you belong to. Return to your terminal."
+              ? "Authorized — can access your personal workspace and any team or project you belong to."
               : "Request denied.",
           error: null
         })
@@ -458,7 +458,7 @@ export const ActivateDevicePage = Html.component({
         model.device === null &&
         h.props.initialCode.trim().length > 0)
     const teamItems = [
-      { value: "__personal__", label: "All workspaces (Personal default)" },
+      { value: "__personal__", label: "All workspaces (Personal)" },
       ...model.teams.map((t) => ({
         value: t.id,
         label: `${t.name} (${t.role})`
@@ -484,7 +484,7 @@ export const ActivateDevicePage = Html.component({
     const approvedScopeLabel = [
       selectedTeamName,
       ...(selectedProjectName ? [selectedProjectName] : []),
-      isTeamSelected ? `${accessLabel} by default` : "All personal & team projects accessible"
+      isTeamSelected ? `${accessLabel} by default` : "Personal & team projects"
     ].join(" · ")
     const canApprove =
       !awaitingInitialLookup &&
@@ -524,7 +524,7 @@ export const ActivateDevicePage = Html.component({
             decided
               ? null
               : h.p.class("text-xs leading-relaxed text-secondary").children(
-                  "Enter your agent code. Approved tokens can access your personal workspace and any team or project you belong to."
+                  "Enter the code shown in your terminal to authorize this agent."
                 ),
 
             model.error
@@ -632,7 +632,7 @@ export const ActivateDevicePage = Html.component({
                       .class("text-[11px] text-tertiary")
                       .attrs({ "data-testid": "activate-workspace-scope-note" })
                       .children(
-                        "Used when an agent omits teamId. It can still access any team or project you belong to."
+                        "Default without teamId — can still access any team or project you belong to."
                       )
                   ),
 

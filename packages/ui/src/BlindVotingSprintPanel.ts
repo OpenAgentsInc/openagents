@@ -150,12 +150,12 @@ export const BlindVotingSprintPanel = Html.component({
             h.span
               .attrs({ "data-testid": "voter-progress-label" })
               .children(
-                `${progress.voterVotesCast} / ${progress.voterTargetVotes} votes · ~${progress.estimatedMinutesRemaining} min remaining`
+                `${progress.voterVotesCast}/${progress.voterTargetVotes} votes (~${progress.estimatedMinutesRemaining}m left)`
               ),
             h.span
               .attrs({ "data-testid": "team-progress-label" })
               .children(
-                `${progress.teamVotesCollected} / ${progress.teamTargetVotes} team votes collected (${teamPct}%)`
+                `${progress.teamVotesCollected}/${progress.teamTargetVotes} team (${teamPct}%)`
               )
           ),
           h.div
@@ -187,7 +187,7 @@ export const BlindVotingSprintPanel = Html.component({
         EmptyMessage(h, {
           title: "Voting sprint complete",
           description:
-            "All assigned double-blind pairs for this run are complete. Calibrate ColleagueJudge to unlock Sovereign LoRA training."
+            "All pairs voted — calibrate ColleagueJudge to unlock LoRA training."
         })
       )
     }

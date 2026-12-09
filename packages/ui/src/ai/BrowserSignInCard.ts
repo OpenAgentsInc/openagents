@@ -170,7 +170,7 @@ export const BrowserSignInCard = Html.component({
           .children(
             inControl
               ? `Log in on ${host} in the browser, then hand control back.`
-              : `Take control of the ${host} tab to log in. Passwords are never stored.`
+              : `Log in directly in the ${host} tab — passwords are never stored.`
           ),
 
         props.error !== undefined && props.error !== null

@@ -65,7 +65,7 @@ export const EN_MESSAGES = {
   "diagnostics.resources.uptime": "Uptime",
   "diagnostics.resources.pressureNormal": "Host load is normal.",
   "diagnostics.resources.pressureElevated": "Host load is high ({reason}).",
-  "diagnostics.resources.pressureCritical": "Host load is critical ({reason}). Runs may stall.",
+  "diagnostics.resources.pressureCritical": "Critical host load ({reason}) — runs may stall.",
 
   "diagnostics.traces.title": "Traces",
   "diagnostics.traces.empty": "No traces",
@@ -101,9 +101,9 @@ export const EN_MESSAGES = {
   "pushHooks.hookFile": "Hook file",
   "pushHooks.configuredHook": "Configured hook",
   "pushHooks.digest": "SHA-256 digest",
-  "pushHooks.heading": "Repository push hooks require approval",
+  "pushHooks.heading": "Approve Git push hooks",
   "pushHooks.nonBypassNote":
-    "Non-bypass mode verified these exact Git hooks. Any change before push aborts automatically.",
+    "Verified Git hooks pinned — any edit before push aborts.",
 
   "secretRequest.saveSecurely": "Save securely",
   "secretRequest.decline": "Decline",
@@ -117,7 +117,7 @@ export const EN_MESSAGES = {
   "secretRequest.privacyMemory":
     "Delivered to session memory only — never written to transcripts or Convex events.",
   "secretRequest.privacyFile":
-    "Kept out of chat transcripts in a private 0600 file readable by session commands.",
+    "Stored outside chat in a private 0600 session file.",
   "secretRequest.statusSaved": "Resolved securely and kept out of transcripts",
   "secretRequest.statusDeclined": "Declined",
   "secretRequest.statusCancelled": "Request ended",

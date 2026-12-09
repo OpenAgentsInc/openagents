@@ -418,7 +418,7 @@ const renderGraphTab = (
                     .class("oa-swarm-graph-stats")
                     .attrs({ "data-testid": "swarm-pyramid-stats" })
                     .children(
-                      `${pyramid.totals.categories} categories · ${pyramid.totals.peers.toLocaleString("en-US")} peers · ${pyramid.hours}h`
+                      `${pyramid.totals.categories} categories · ${pyramid.totals.peers.toLocaleString("en-US")} peers (${pyramid.hours}h)`
                     )
                 : null,
               Button(h, {

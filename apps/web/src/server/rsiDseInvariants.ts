@@ -953,6 +953,20 @@ export const evaluateRsiDseGateForPromotion = (params: {
     candidateExpectedLossMicros: candidateExpectedLossMicros ?? -1
   })
 
+  if (expState.dse !== undefined) {
+    if (compiledArtifactId) expState.dse.compiledArtifactId = compiledArtifactId
+    if (datasetRev) expState.dse.datasetRev = datasetRev
+    if (claimedOptimizerKind) expState.dse.claimedOptimizerRaw = claimedOptimizerKind
+    expState.dse.executedOptimizerKind = executedOptimizerKind
+    expState.dse.coversFullArtifact = coversFullArtifact
+    if (championExpectedLossMicros !== null) {
+      expState.dse.championExpectedLossMicros = championExpectedLossMicros
+    }
+    if (candidateExpectedLossMicros !== null) {
+      expState.dse.candidateExpectedLossMicros = candidateExpectedLossMicros
+    }
+  }
+
   return {
     decision,
     compiledArtifactId,

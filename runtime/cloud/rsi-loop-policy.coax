@@ -12,6 +12,7 @@
 RSI_SCHEMA_SCORE             :: "openagents.rsi.score.v1";
 RSI_SCHEMA_CALIBRATION       :: "openagents.rsi.calibration.v1";
 RSI_SCHEMA_PROMOTION_RECEIPT :: "openagents.rsi.promotion-receipt.v1";
+RSI_SCHEMA_DOGFOOD_RECEIPT   :: "openagents.rsi.dogfood-receipt.v1";
 
 // 4-Tripwire USD cutoff tier codes (aligned with runtime/cloud/workflow-cutoff-policy.coax)
 RSI_CUTOFF_OK                :: 0;
@@ -757,4 +758,11 @@ rsi_escalate_plateau_lever :: (
   }
   #assert rsi_admit_dse_invariants("art_ok", 1, 0, 1, lever, opt, opt, 1, 1, 500, 400) == RSI_DSE_DENY_MISSING_HOLDOUT;
   #assert rsi_admit_dse_invariants("art_ok", 1, 1, 0, lever, opt, opt, 1, 1, 500, 400) == RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE;
+}
+
+#test "canonical RSI wire schema identifiers remain pinned" {
+  #assert RSI_SCHEMA_SCORE == "openagents.rsi.score.v1";
+  #assert RSI_SCHEMA_CALIBRATION == "openagents.rsi.calibration.v1";
+  #assert RSI_SCHEMA_PROMOTION_RECEIPT == "openagents.rsi.promotion-receipt.v1";
+  #assert RSI_SCHEMA_DOGFOOD_RECEIPT == "openagents.rsi.dogfood-receipt.v1";
 }

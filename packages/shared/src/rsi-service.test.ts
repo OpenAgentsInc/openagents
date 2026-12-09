@@ -13,6 +13,7 @@ import {
   RSI_CALIB_INVALID_SCORER_SHA256,
   RSI_CALIB_NULL_PROBE_VACUOUS,
   RSI_CALIB_OK,
+  RSI_DOGFOOD_RECEIPT_SCHEMA_ID,
   RSI_DSE_ADMIT,
   RSI_DSE_DENY_EXPECTED_LOSS_REGRESSED,
   RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE,
@@ -844,5 +845,6 @@ describe("rsi-service (#14610 / D6): DSE 6 acceptance invariants, honest optimiz
       lever: null
     })
     expect(RSI_LEVER_LD_OPERATOR_POLICY).toBe(4)
+    expect(RSI_DOGFOOD_RECEIPT_SCHEMA_ID).toBe("openagents.rsi.dogfood-receipt.v1")
   })
 })
