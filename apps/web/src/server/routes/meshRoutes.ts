@@ -1,0 +1,181 @@
+/**
+ * Model Mesh HTTP Routes (`/api/mesh/*`, `#14625`).
+ *
+ * Security & policy invariants:
+ *  - Every route declares an explicit static `authScope` in `routeAuth.ts`.
+ *  - Every response sets `Cache-Control: no-store`.
+ *  - `GET /api/mesh/overview` is `public` and returns `account: null` when unauthenticated;
+ *    when authenticated, it enriches the response with account-scoped metrics.
+ *  - All other routes require authentication and enforce strict account ownership isolation.
+ *  - Strict USD-only v1 responses (zero sats/Bitcoin/Lightning/Wallet fields).
+ */
+import { Effect } from "effect"
+import { HttpRouter, type HttpServerRequest } from "effect/http"
+import {
+  CreateMeshApiKeyRequestSchema,
+  CreateMeshForgeJobRequestSchema,
+  MESH_FORGE_JOB_STATUSES,
+  UpdateMeshApiKeyRequestSchema,
+  UpdateMeshEarnPreferencesRequestSchema,
+  type MeshForgeJobStatus
+} from "@openagentsinc/shared/mesh.ts"
+import { Auth } from "../Auth.ts"
+import { decodeJsonBody, jsonResponse, mapAnyError } from "../http/apiRouteHelpers.ts"
+import { MeshService, MeshServiceError } from "../MeshService.ts"
+import {
+  declareRoute,
+  MESH_ROUTE_AUTH_SPECS,
+  MESH_ROUTE_SPECS
+} from "./routeAuth.ts"
+
+export { MESH_ROUTE_SPECS }
+
+const NO_STORE_HEADERS = { "cache-control": "no-store" } as const
+
+const mapMeshError = (err: unknown) => {
+  if (err instanceof MeshServiceError) {
+    return jsonResponse({ error: err.message, code: err.code }, err.status, NO_STORE_HEADERS)
+  }
+  return mapAnyError(err)
+}
+
+const readRequiredParam = (key: string) =>
+  HttpRouter.params.pipe(
+    Effect.flatMap((params) => {
+      const raw = (params[key] ?? "").trim()
+      return raw.length > 0
+        ? Effect.succeed(raw)
+        : Effect.fail(new MeshServiceError(`Missing path parameter "${key}".`, 400, "invalid_input"))
+    })
+  )
+
+const isMeshForgeJobStatus = (value: string): value is MeshForgeJobStatus =>
+  (MESH_FORGE_JOB_STATUSES as ReadonlyArray<string>).includes(value)
+
+export const MeshRoutes = HttpRouter.addAll(
+  Effect.gen(function*() {
+    const auth = yield* Auth
+    const mesh = yield* MeshService
+
+    const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
+      auth.resolveHeaders(
+        req.headers as Readonly<Record<string, string | undefined>>,
+        req.method,
+        req.url
+      )
+
+    return [
+      declareRoute(MESH_ROUTE_AUTH_SPECS.overview, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req).pipe(Effect.orElseSucceed(() => null))
+          const overview = yield* mesh.getOverview(principal?.accountId ?? null)
+          return yield* jsonResponse(overview, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.earnStatus, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const status = yield* mesh.getEarnStatus(principal.accountId)
+          return yield* jsonResponse(status, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.updateEarnPreferences, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(UpdateMeshEarnPreferencesRequestSchema, req)
+          const updated = yield* mesh.updateEarnPreferences(principal.accountId, body)
+          return yield* jsonResponse(updated, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.topology, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const topology = yield* mesh.getTopology(principal.accountId)
+          return yield* jsonResponse(topology, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.listForgeJobs, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const url = new URL(req.url, "http://localhost")
+          const rawStatus = (url.searchParams.get("status") ?? "").trim().toLowerCase()
+          let statusFilter: MeshForgeJobStatus | undefined
+          if (rawStatus.length > 0 && rawStatus !== "all") {
+            if (!isMeshForgeJobStatus(rawStatus)) {
+              return yield* Effect.fail(
+                new MeshServiceError(
+                  `Invalid status filter "${rawStatus}". Expected one of: ${MESH_FORGE_JOB_STATUSES.join(", ")}.`,
+                  400,
+                  "invalid_input"
+                )
+              )
+            }
+            statusFilter = rawStatus
+          }
+          const jobs = yield* mesh.listForgeJobs(principal.accountId, {
+            ...(statusFilter !== undefined ? { status: statusFilter } : {})
+          })
+          return yield* jsonResponse({ jobs }, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.createForgeJob, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(CreateMeshForgeJobRequestSchema, req)
+          const created = yield* mesh.createForgeJob(principal.accountId, body)
+          return yield* jsonResponse(created, 201, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.getForgeJob, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const jobId = yield* readRequiredParam("id")
+          const job = yield* mesh.getForgeJob(principal.accountId, jobId)
+          return yield* jsonResponse(job, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.listApiKeys, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const keys = yield* mesh.listApiKeys(principal.accountId)
+          return yield* jsonResponse({ keys }, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.createApiKey, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(CreateMeshApiKeyRequestSchema, req)
+          const created = yield* mesh.createApiKey(principal.accountId, body)
+          return yield* jsonResponse(created, 201, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.updateApiKey, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const keyId = yield* readRequiredParam("id")
+          const body = yield* decodeJsonBody(UpdateMeshApiKeyRequestSchema, req)
+          const updated = yield* mesh.updateApiKey(principal.accountId, keyId, body)
+          return yield* jsonResponse(updated, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.revokeApiKey, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const keyId = yield* readRequiredParam("id")
+          const revoked = yield* mesh.revokeApiKey(principal.accountId, keyId)
+          return yield* jsonResponse(revoked, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      )
+    ]
+  })
+)

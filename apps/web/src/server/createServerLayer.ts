@@ -107,6 +107,7 @@ import {
 } from "./issueTrackers/index.ts"
 import { ManagedPolicy } from "./ManagedPolicy.ts"
 import { MemoryLedgerStore } from "./MemoryLedgerStore.ts"
+import { MeshService } from "./MeshService.ts"
 import { MobilePushService } from "./MobilePushService.ts"
 import { NostrIdentityService } from "./NostrIdentityService.ts"
 import { OperatorInboxService } from "./OperatorInboxService.ts"
@@ -148,6 +149,7 @@ import { ProWorkAndSurfaceRoutes } from "./routes/proWorkAndSurfaceRoutes.ts"
 import { SlackAgentRoutes } from "./routes/slackAgentRoutes.ts"
 import { SlackAgentWavesRoutes } from "./routes/slackAgentWavesRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
+import { MeshRoutes } from "./routes/meshRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { ProAudioRoutes } from "./routes/proAudioRoutes.ts"
@@ -244,14 +246,49 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const catalogOverlayLayer = overrides.catalogOverlayLayer ?? HostedCatalogOverlay.layerSelfHost
   const sarahBrokerLayer = overrides.sarahBrokerLayer ?? SarahHostedBroker.layerSelfHost
 
+  const CreditLedgerServiceLive = CreditLedgerService.layerFromEnv
+  const SyncTokenServiceLive = SyncTokenService.layerFromEnv
+  const DesktopHostHubLive = DesktopHostHub.layerFromEnv.pipe(
+    Layer.provideMerge(SyncTokenServiceLive)
+  )
+  const ActionInvokeServiceLive = ActionInvokeService.layerFromEnv
+  const BehavioralSurgeryMarketplaceServiceLive =
+    BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
+      Layer.provideMerge(ActionInvokeServiceLive)
+    )
+  const SwarmXpRewardsServiceLive = SwarmXpRewardsService.layerFromEnv.pipe(
+    Layer.provideMerge(CreditLedgerServiceLive)
+  )
+  const MeshServiceLive = MeshService.layerFromEnv.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        CreditLedgerServiceLive,
+        SwarmXpRewardsServiceLive,
+        DesktopHostHubLive,
+        BehavioralSurgeryMarketplaceServiceLive
+      )
+    )
+  )
+  const AuthLive = Layer.effect(
+    Auth,
+    Effect.gen(function*() {
+      const mesh = yield* MeshService
+      return Auth.make({
+        ...Auth.resolveConfigFromEnv(),
+        meshApiKeyVerifier: mesh.asApiKeyVerifier()
+      })
+    })
+  ).pipe(Layer.provide(MeshServiceLive))
+
   const BaseStores = Layer.mergeAll(
-    Auth.layerFromEnv,
+    AuthLive,
+    MeshServiceLive,
     DocumentText.layer,
     UrlReaderService.layerFromEnv.pipe(Layer.provide(DocumentText.layer)),
     GoalVerifier.layerFromEnv,
     EnvironmentStore.layerFromEnv,
     GitHubConnectionStore.layerFromEnv,
-    CreditLedgerService.layerFromEnv,
+    CreditLedgerServiceLive,
     AuthRateLimitStore.layerFromEnv,
     GitHubWebhookStateStore.layerFromEnv,
     MobilePushService.layerFromEnv,
@@ -271,15 +308,15 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     catalogOverlayLayer,
     sarahBrokerLayer,
     WorkerBackend.layerFromEnv,
-    DesktopHostHub.layerFromEnv.pipe(Layer.provideMerge(SyncTokenService.layerFromEnv)),
+    DesktopHostHubLive,
     Layer.mergeAll(ProjectWorkspaceStore.layerFromEnv, TeamDocStore.layerFromEnv).pipe(
       Layer.provideMerge(Layer.mergeAll(TeamProjectStore.layerFromEnv, EncryptionKeyService.layerFromEnv))
     ),
     AgentDeviceAuthService.layerFromEnv.pipe(
       Layer.provide(
         Layer.mergeAll(
-          Auth.layerFromEnv,
-          SyncTokenService.layerFromEnv,
+          AuthLive,
+          SyncTokenServiceLive,
           TeamProjectStore.layerFromEnv,
           EncryptionKeyService.layerFromEnv
         )
@@ -375,7 +412,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const PlatformV1ManagedServiceLive = PlatformV1ManagedService.layerFromEnv.pipe(
     Layer.provideMerge(InteractionServiceLive)
   )
-  const ActionInvokeServiceLive = ActionInvokeService.layerFromEnv
   const WorkloadGovernanceServiceLive = WorkloadGovernanceService.layerFromEnv.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, InteractionServiceLive))
   )
@@ -470,10 +506,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, RsiLoopServiceLive)
     )
   )
-  const BehavioralSurgeryMarketplaceServiceLive =
-    BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
-      Layer.provideMerge(ActionInvokeServiceLive)
-    )
   const RsiAutonomousShiftRunnerLive = RsiAutonomousShiftRunner.layerFromEnv.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -594,7 +626,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SecretProviderRegistryLive,
     PublicProjectService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     SarahFunnelService.layerLive.pipe(Layer.provideMerge(BaseStores)),
-    SwarmXpRewardsService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
+    SwarmXpRewardsServiceLive,
+    MeshServiceLive,
     CompanyAlignmentLoraService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
     TestTimeCapabilityServiceLive
   ).pipe(
@@ -846,6 +879,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     EncryptionRoutes,
     CompanyAlignmentLoraRoutes,
     SwarmXpRoutes,
+    MeshRoutes,
     AgentDeviceAuthRoutes,
     CapabilityRoutes,
     WebReaderRoutes,

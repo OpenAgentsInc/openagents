@@ -169,3 +169,4 @@ export {
   type PqMlsHashRootAlg
 } from "./pq-mls-team.ts"
 export * from "./pq-zk-membership.ts"
+export * from "./mesh.ts"

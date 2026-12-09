@@ -53,6 +53,9 @@ export type MemoryFactsDoc = Document.Document<typeof schemaDefinition, "memoryF
 export type MemoryStoreEntriesDoc = Document.Document<typeof schemaDefinition, "memoryStoreEntries">;
 export type MemoryStoreVersionsDoc = Document.Document<typeof schemaDefinition, "memoryStoreVersions">;
 export type MemoryStoresDoc = Document.Document<typeof schemaDefinition, "memoryStores">;
+export type MeshApiKeysDoc = Document.Document<typeof schemaDefinition, "meshApiKeys">;
+export type MeshEarnPreferencesDoc = Document.Document<typeof schemaDefinition, "meshEarnPreferences">;
+export type MeshForgeJobsDoc = Document.Document<typeof schemaDefinition, "meshForgeJobs">;
 export type MobilePushDevicesDoc = Document.Document<typeof schemaDefinition, "mobilePushDevices">;
 export type MobileThreadActivitiesDoc = Document.Document<typeof schemaDefinition, "mobileThreadActivities">;
 export type NotificationDispatchesDoc = Document.Document<typeof schemaDefinition, "notificationDispatches">;
@@ -158,6 +161,9 @@ export interface Docs {
   memoryStoreEntries: MemoryStoreEntriesDoc;
   memoryStoreVersions: MemoryStoreVersionsDoc;
   memoryStores: MemoryStoresDoc;
+  meshApiKeys: MeshApiKeysDoc;
+  meshEarnPreferences: MeshEarnPreferencesDoc;
+  meshForgeJobs: MeshForgeJobsDoc;
   mobilePushDevices: MobilePushDevicesDoc;
   mobileThreadActivities: MobileThreadActivitiesDoc;
   notificationDispatches: NotificationDispatchesDoc;

@@ -7,10 +7,28 @@ import {
 } from "@openagentsinc/shared/nip-schnorr.ts"
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
 import {
+  MESH_API_KEY_PREFIX,
+  type MeshApiKeyScope,
+  type MeshPrivacyTier
+} from "@openagentsinc/shared/mesh.ts"
+import {
   MCP_TOKEN_PREFIX,
   resolveMcpSigningSecret,
   verifyMcpAccessToken
 } from "./crypto/McpTokenCodec.ts"
+
+export interface MeshApiKeyAuthRecord {
+  readonly keyId: string
+  readonly accountId: string
+  readonly label: string
+  readonly prefix: string
+  readonly minTier: MeshPrivacyTier
+  readonly scopes: ReadonlyArray<MeshApiKeyScope>
+}
+
+export interface MeshApiKeyVerifier {
+  readonly verifyBearerToken: (rawToken: string) => Effect.Effect<MeshApiKeyAuthRecord | null>
+}
 
 export interface AuthPrincipal {
   readonly accountId: string
@@ -24,6 +42,9 @@ export interface AuthPrincipal {
   readonly npub?: string | undefined
   readonly nostrPubkey?: string | undefined
   readonly oauthScopes?: ReadonlyArray<string> | undefined
+  readonly meshApiKeyId?: string | undefined
+  readonly meshApiKeyMinTier?: MeshPrivacyTier | undefined
+  readonly meshApiKeyScopes?: ReadonlyArray<MeshApiKeyScope> | undefined
   readonly defaultTeamId?: string | undefined
   readonly defaultProjectId?: string | undefined
   readonly defaultAccess?: ConversationAccess | undefined
@@ -668,6 +689,62 @@ export interface AuthConfig {
   readonly sessionSecret: string
   readonly apiTokens: ReadonlyMap<string, AuthPrincipal>
   readonly defaultDevAccount: string
+  readonly meshApiKeyVerifier?: MeshApiKeyVerifier | undefined
+}
+
+const extractPathname = (requestUrl?: string): string => {
+  if (!requestUrl) return ""
+  const trimmed = requestUrl.trim()
+  if (trimmed.length === 0) return ""
+  if (trimmed.startsWith("/")) {
+    const qIdx = trimmed.indexOf("?")
+    return qIdx === -1 ? trimmed : trimmed.slice(0, qIdx)
+  }
+  try {
+    return new URL(trimmed).pathname
+  } catch {
+    return ""
+  }
+}
+
+const isMeshApiKeyScopeAuthorized = (
+  scopes: ReadonlyArray<MeshApiKeyScope>,
+  method: string,
+  requestUrl?: string
+): { readonly ok: true } | { readonly ok: false; readonly reason: string } => {
+  const upperMethod = method.trim().toUpperCase()
+  const isRead = upperMethod === "GET" || upperMethod === "HEAD" || upperMethod === "OPTIONS"
+  const pathname = extractPathname(requestUrl)
+
+  if (pathname.startsWith("/api/v1/inference") || pathname.startsWith("/api/v1/chat/completions")) {
+    return scopes.includes("mesh:inference")
+      ? { ok: true }
+      : { ok: false, reason: "Mesh API key missing required scope: mesh:inference." }
+  }
+  if (pathname.startsWith("/api/mesh/forge")) {
+    if (isRead) {
+      return scopes.includes("mesh:forge") || scopes.includes("mesh:read")
+        ? { ok: true }
+        : { ok: false, reason: "Mesh API key missing required scope: mesh:forge or mesh:read." }
+    }
+    return scopes.includes("mesh:forge")
+      ? { ok: true }
+      : { ok: false, reason: "Mesh API key missing required scope: mesh:forge." }
+  }
+  if (pathname.startsWith("/api/mesh/api-keys")) {
+    return {
+      ok: false,
+      reason: "Mesh API keys cannot manage API keys; use an interactive session."
+    }
+  }
+  if (isRead) {
+    return scopes.includes("mesh:read") || scopes.includes("mesh:inference") || scopes.includes("mesh:forge")
+      ? { ok: true }
+      : { ok: false, reason: "Mesh API key missing required read scope." }
+  }
+  return scopes.length > 0
+    ? { ok: true }
+    : { ok: false, reason: "Mesh API key has no active scopes." }
 }
 
 const parseApiTokens = (raw: string | undefined): Map<string, AuthPrincipal> => {
@@ -726,6 +803,36 @@ export class Auth extends Context.Service<Auth, {
           const authHeader = headers["authorization"]
           if (authHeader && authHeader.startsWith("Bearer ")) {
             const rawToken = authHeader.slice(7).trim()
+            if (rawToken.startsWith(MESH_API_KEY_PREFIX)) {
+              if (!config.meshApiKeyVerifier) {
+                return yield* Effect.fail(new AuthError("Invalid or unrecognized Mesh API key.", 401))
+              }
+              const verifiedKey = yield* config.meshApiKeyVerifier.verifyBearerToken(rawToken)
+              if (verifiedKey === null) {
+                return yield* Effect.fail(new AuthError("Invalid or revoked Mesh API key.", 401))
+              }
+              const scopeCheck = isMeshApiKeyScopeAuthorized(
+                verifiedKey.scopes,
+                method,
+                requestUrl
+              )
+              if (!scopeCheck.ok) {
+                return yield* Effect.fail(new AuthError(scopeCheck.reason, 403))
+              }
+              return {
+                accountId: verifiedKey.accountId,
+                kind: "person" as const,
+                authMethod: "bearer" as const,
+                label: verifiedKey.label || verifiedKey.prefix,
+                sessionId: deriveFallbackSessionId(
+                  `mesh_api_key:${verifiedKey.accountId}:${verifiedKey.keyId}`
+                ),
+                oauthScopes: verifiedKey.scopes,
+                meshApiKeyId: verifiedKey.keyId,
+                meshApiKeyMinTier: verifiedKey.minTier,
+                meshApiKeyScopes: verifiedKey.scopes
+              }
+            }
             const mcpSecret = resolveMcpSigningSecret(config.sessionSecret)
             if (mcpSecret.length > 0 && rawToken.startsWith(`${MCP_TOKEN_PREFIX}.`)) {
               const fwdHost = headers["x-forwarded-host"]?.split(",")[0]?.trim()

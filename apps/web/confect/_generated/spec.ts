@@ -19,6 +19,7 @@ import maintenance from "../maintenance.spec";
 import managedAgents from "../managedAgents.spec";
 import mcpCredentials from "../mcpCredentials.spec";
 import memory from "../memory.spec";
+import mesh from "../mesh.spec";
 import notifications from "../notifications.spec";
 import platformApi from "../platformApi.spec";
 import projectPrimitives from "../projectPrimitives.spec";
@@ -58,6 +59,7 @@ const spec: Spec.Spec<{
   readonly managedAgents: GroupSpec.NamedAt<typeof managedAgents, "managedAgents">;
   readonly mcpCredentials: GroupSpec.NamedAt<typeof mcpCredentials, "mcpCredentials">;
   readonly memory: GroupSpec.NamedAt<typeof memory, "memory">;
+  readonly mesh: GroupSpec.NamedAt<typeof mesh, "mesh">;
   readonly notifications: GroupSpec.NamedAt<typeof notifications, "notifications">;
   readonly platformApi: GroupSpec.NamedAt<typeof platformApi, "platformApi">;
   readonly projectPrimitives: GroupSpec.NamedAt<typeof projectPrimitives, "projectPrimitives">;
@@ -96,6 +98,7 @@ const spec: Spec.Spec<{
   ["managedAgents"]: managedAgents,
   ["mcpCredentials"]: mcpCredentials,
   ["memory"]: memory,
+  ["mesh"]: mesh,
   ["notifications"]: notifications,
   ["platformApi"]: platformApi,
   ["projectPrimitives"]: projectPrimitives,

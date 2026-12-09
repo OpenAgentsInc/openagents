@@ -52,6 +52,9 @@ import memoryFacts from "./tables/memoryFacts";
 import memoryStoreEntries from "./tables/memoryStoreEntries";
 import memoryStoreVersions from "./tables/memoryStoreVersions";
 import memoryStores from "./tables/memoryStores";
+import meshApiKeys from "./tables/meshApiKeys";
+import meshEarnPreferences from "./tables/meshEarnPreferences";
+import meshForgeJobs from "./tables/meshForgeJobs";
 import mobilePushDevices from "./tables/mobilePushDevices";
 import mobileThreadActivities from "./tables/mobileThreadActivities";
 import notificationDispatches from "./tables/notificationDispatches";
@@ -157,6 +160,9 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly memoryStoreEntries: typeof memoryStoreEntries;
   readonly memoryStoreVersions: typeof memoryStoreVersions;
   readonly memoryStores: typeof memoryStores;
+  readonly meshApiKeys: typeof meshApiKeys;
+  readonly meshEarnPreferences: typeof meshEarnPreferences;
+  readonly meshForgeJobs: typeof meshForgeJobs;
   readonly mobilePushDevices: typeof mobilePushDevices;
   readonly mobileThreadActivities: typeof mobileThreadActivities;
   readonly notificationDispatches: typeof notificationDispatches;
@@ -261,6 +267,9 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   memoryStoreEntries,
   memoryStoreVersions,
   memoryStores,
+  meshApiKeys,
+  meshEarnPreferences,
+  meshForgeJobs,
   mobilePushDevices,
   mobileThreadActivities,
   notificationDispatches,

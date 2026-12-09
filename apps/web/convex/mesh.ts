@@ -1,0 +1,15 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/mesh";
+
+export const createApiKeyInternal = registeredFunctions.createApiKeyInternal;
+export const createForgeJobInternal = registeredFunctions.createForgeJobInternal;
+export const getApiKeyByHashInternal = registeredFunctions.getApiKeyByHashInternal;
+export const getApiKeyByIdInternal = registeredFunctions.getApiKeyByIdInternal;
+export const getEarnPreferencesInternal = registeredFunctions.getEarnPreferencesInternal;
+export const getForgeJobByIdInternal = registeredFunctions.getForgeJobByIdInternal;
+export const listApiKeysByAccountInternal = registeredFunctions.listApiKeysByAccountInternal;
+export const listForgeJobsByAccountInternal = registeredFunctions.listForgeJobsByAccountInternal;
+export const revokeApiKeyInternal = registeredFunctions.revokeApiKeyInternal;
+export const touchApiKeyLastUsedInternal = registeredFunctions.touchApiKeyLastUsedInternal;
+export const updateApiKeyInternal = registeredFunctions.updateApiKeyInternal;
+export const updateForgeJobInternal = registeredFunctions.updateForgeJobInternal;
+export const upsertEarnPreferencesInternal = registeredFunctions.upsertEarnPreferencesInternal;

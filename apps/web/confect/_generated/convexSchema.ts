@@ -53,6 +53,9 @@ import memoryFacts from "./tables/memoryFacts";
 import memoryStoreEntries from "./tables/memoryStoreEntries";
 import memoryStoreVersions from "./tables/memoryStoreVersions";
 import memoryStores from "./tables/memoryStores";
+import meshApiKeys from "./tables/meshApiKeys";
+import meshEarnPreferences from "./tables/meshEarnPreferences";
+import meshForgeJobs from "./tables/meshForgeJobs";
 import mobilePushDevices from "./tables/mobilePushDevices";
 import mobileThreadActivities from "./tables/mobileThreadActivities";
 import notificationDispatches from "./tables/notificationDispatches";
@@ -158,6 +161,9 @@ export default $defineSchema({
   memoryStoreEntries: $Table.tableDefinition(memoryStoreEntries),
   memoryStoreVersions: $Table.tableDefinition(memoryStoreVersions),
   memoryStores: $Table.tableDefinition(memoryStores),
+  meshApiKeys: $Table.tableDefinition(meshApiKeys),
+  meshEarnPreferences: $Table.tableDefinition(meshEarnPreferences),
+  meshForgeJobs: $Table.tableDefinition(meshForgeJobs),
   mobilePushDevices: $Table.tableDefinition(mobilePushDevices),
   mobileThreadActivities: $Table.tableDefinition(mobileThreadActivities),
   notificationDispatches: $Table.tableDefinition(notificationDispatches),

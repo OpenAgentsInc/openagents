@@ -25,6 +25,12 @@ import {
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
 import {
+  meshPrivacyTierSatisfies,
+  parseMeshPrivacyTier,
+  parseModelAndPrivacyTier,
+  type MeshPrivacyTier
+} from "@openagentsinc/shared/mesh.ts"
+import {
   decodeInferenceRequestBodyStream,
   MAX_INFERENCE_DECODED_BYTES,
   type DecodeInferenceBodyResult,
@@ -135,6 +141,12 @@ export const isPrincipalAuthorizedForInference = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): boolean => {
   if (principal.authMethod === "dev_local") return true
+  if (
+    principal.meshApiKeyScopes !== undefined &&
+    !principal.meshApiKeyScopes.includes("mesh:inference")
+  ) {
+    return false
+  }
   if (principal.authMethod === "bearer" || principal.authMethod === "session_cookie") {
     return Boolean(
       (principal.workosUserId && principal.workosUserId.trim().length > 0) ||
@@ -157,10 +169,15 @@ export interface NormalizedInferenceRequest {
   readonly upstreamBody: Record<string, unknown>
   readonly model: string
   readonly stream: boolean
+  readonly effectiveMinTier: MeshPrivacyTier
 }
 
 export const normalizeInferenceRequestBody = (
-  raw: unknown
+  raw: unknown,
+  opts?: {
+    readonly headerMinTier?: string | undefined
+    readonly keyMinTier?: MeshPrivacyTier | undefined
+  }
 ):
   | { readonly ok: true; readonly value: NormalizedInferenceRequest }
   | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string } => {
@@ -182,7 +199,21 @@ export const normalizeInferenceRequestBody = (
       error: "a Chat Completions request needs messages"
     }
   }
-  const requestedModel = typeof rec["model"] === "string" ? rec["model"].trim() : ""
+  const rawModel = typeof rec["model"] === "string" ? rec["model"].trim() : ""
+  const parsedTier = parseModelAndPrivacyTier({
+    rawModel,
+    headerMinTier: opts?.headerMinTier,
+    keyMinTier: opts?.keyMinTier
+  })
+  if (!parsedTier.ok) {
+    return {
+      ok: false,
+      status: 400,
+      code: parsedTier.code,
+      error: parsedTier.error
+    }
+  }
+  const requestedModel = parsedTier.value.baseModel
   const upstreamModel = INFERENCE_MODEL_MAP[requestedModel]
   if (!upstreamModel) {
     return {
@@ -243,7 +274,8 @@ export const normalizeInferenceRequestBody = (
     value: {
       upstreamBody,
       model: upstreamModel,
-      stream
+      stream,
+      effectiveMinTier: parsedTier.value.effectiveMinTier
     }
   }
 }
@@ -531,6 +563,7 @@ export interface InferenceRoutesOptions {
   readonly fetchImpl?: typeof fetch | undefined
   readonly maxDecodedBytes?: number | undefined
   readonly sseKeepaliveIntervalMs?: number | undefined
+  readonly servedTier?: MeshPrivacyTier | undefined
 }
 
 interface ParsedInferenceUsage {
@@ -636,22 +669,24 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           : Number.isFinite(rawKeepaliveEnv) && rawKeepaliveEnv > 0
             ? Math.trunc(rawKeepaliveEnv)
             : DEFAULT_INFERENCE_SSE_KEEPALIVE_MS
+      const servedTier: MeshPrivacyTier =
+        options?.servedTier ?? parseMeshPrivacyTier(env["OA_INFERENCE_SERVED_TIER"]) ?? "private"
 
-      return [
-        declareRoute(INFERENCE_ROUTE_AUTH_SPECS.prewarmOptions, () =>
-          Effect.succeed(
-            HttpServerResponse.empty({
-              status: 204,
-              headers: {
-                allow: "POST, OPTIONS",
-                "accept-encoding": "zstd, gzip",
-                "cache-control": "no-store, private",
-                "x-content-type-options": "nosniff"
-              }
-            })
-          )
-        ),
-        declareRoute(INFERENCE_ROUTE_AUTH_SPECS.chatCompletions, (req) =>
+      const handlePrewarmOptions = () =>
+        Effect.succeed(
+          HttpServerResponse.empty({
+            status: 204,
+            headers: {
+              allow: "POST, OPTIONS",
+              "accept-encoding": "zstd, gzip",
+              "cache-control": "no-store, private",
+              "x-content-type-options": "nosniff",
+              "x-openagents-served-tier": servedTier
+            }
+          })
+        )
+
+      const handleChatCompletions = (req: HttpServerRequest.HttpServerRequest) =>
           Effect.gen(function*() {
             const expectedUrl = buildExpectedRequestUrl(req)
             const principal = yield* auth.resolveHeaders(req.headers, req.method, expectedUrl)
@@ -740,11 +775,28 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               return yield* jsonResponse({ error: "not JSON", code: "invalid_json" }, 400)
             }
 
-            const normalized = normalizeInferenceRequestBody(parsedJson)
+            const rawMinTierHeader = req.headers["x-openagents-min-tier"]
+            const headerMinTier =
+              typeof rawMinTierHeader === "string" ? rawMinTierHeader.trim() : undefined
+            const normalized = normalizeInferenceRequestBody(parsedJson, {
+              headerMinTier,
+              keyMinTier: principal.meshApiKeyMinTier
+            })
             if (!normalized.ok) {
               return yield* jsonResponse(
                 { error: normalized.error, code: normalized.code },
                 normalized.status
+              )
+            }
+            if (!meshPrivacyTierSatisfies(servedTier, normalized.value.effectiveMinTier)) {
+              return yield* jsonResponse(
+                {
+                  error: `Requested minimum privacy tier "${normalized.value.effectiveMinTier}" exceeds this endpoint's served tier "${servedTier}".`,
+                  code: "min_tier_unsatisfied",
+                  requiredTier: normalized.value.effectiveMinTier,
+                  availableTier: servedTier
+                },
+                422
               )
             }
 
@@ -1033,7 +1085,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                   "content-type": upstreamContentType,
                   "cache-control": "no-store, private",
                   "x-accel-buffering": "no",
-                  "x-content-type-options": "nosniff"
+                  "x-content-type-options": "nosniff",
+                  "x-openagents-min-tier": normalized.value.effectiveMinTier,
+                  "x-openagents-served-tier": servedTier
                 }
               })
             }
@@ -1080,7 +1134,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               contentType: upstreamContentType,
               headers: {
                 "cache-control": "no-store, private",
-                "x-content-type-options": "nosniff"
+                "x-content-type-options": "nosniff",
+                "x-openagents-min-tier": normalized.value.effectiveMinTier,
+                "x-openagents-served-tier": servedTier
               }
             })
           }).pipe(
@@ -1097,7 +1153,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               )
             })
           )
-        )
+
+      return [
+        declareRoute(INFERENCE_ROUTE_AUTH_SPECS.prewarmOptions, handlePrewarmOptions),
+        declareRoute(INFERENCE_ROUTE_AUTH_SPECS.openAiChatCompletionsOptions, handlePrewarmOptions),
+        declareRoute(INFERENCE_ROUTE_AUTH_SPECS.chatCompletions, handleChatCompletions),
+        declareRoute(INFERENCE_ROUTE_AUTH_SPECS.openAiChatCompletions, handleChatCompletions)
       ]
     })
   )

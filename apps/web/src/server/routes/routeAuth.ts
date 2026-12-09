@@ -347,6 +347,20 @@ export const INFERENCE_ROUTE_AUTH_SPECS = {
     authScope: "public",
     summary:
       "Prewarm TLS/HTTP2 connection to the inference gateway and advertise supported request encodings"
+  },
+  openAiChatCompletions: {
+    method: "POST",
+    path: "/api/v1/chat/completions",
+    authScope: "authenticated",
+    summary:
+      "OpenAI-compatible Chat Completions alias delegating directly to /api/v1/inference with @tier:* and X-OpenAgents-Min-Tier enforcement"
+  },
+  openAiChatCompletionsOptions: {
+    method: "OPTIONS",
+    path: "/api/v1/chat/completions",
+    authScope: "public",
+    summary:
+      "Prewarm TLS/HTTP2 connection to the OpenAI-compatible /api/v1/chat/completions alias"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
@@ -1080,6 +1094,89 @@ export const COMPANY_ALIGNMENT_LORA_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec
 )
 
 /**
+ * Registered static authorization policy for Model Mesh MVP routes
+ * (`src/server/routes/meshRoutes.ts`, #14625).
+ */
+export const MESH_ROUTE_AUTH_SPECS = {
+  overview: {
+    method: "GET",
+    path: "/api/mesh/overview",
+    authScope: "public",
+    summary:
+      "Public Model Mesh aggregate network summary enriched with authenticated account state when signed in"
+  },
+  earnStatus: {
+    method: "GET",
+    path: "/api/mesh/earn/status",
+    authScope: "authenticated",
+    summary:
+      "Fetch Model Mesh Earn preferences, NIP-XP status, paired Desktop host posture, and unified activity feed"
+  },
+  updateEarnPreferences: {
+    method: "POST",
+    path: "/api/mesh/earn/preferences",
+    authScope: "authenticated",
+    summary:
+      "Persist Model Mesh Earn Mode toggle and 5 workload class flags and dispatch non-blocking sync to online paired hosts"
+  },
+  topology: {
+    method: "GET",
+    path: "/api/mesh/topology",
+    authScope: "authenticated",
+    summary:
+      "Project live paired Desktop hosts, hosted OpenAgents Pylons, and PirateFace swarm telemetry into SplineGraph topology"
+  },
+  listForgeJobs: {
+    method: "GET",
+    path: "/api/mesh/forge/jobs",
+    authScope: "authenticated",
+    summary: "List account-owned Model Mesh Forge jobs with optional status filter"
+  },
+  createForgeJob: {
+    method: "POST",
+    path: "/api/mesh/forge/jobs",
+    authScope: "authenticated",
+    summary:
+      "Validate and persist a Surgical LoRA or JSONL fine-tune Forge job wired to BehavioralSurgeryMarketplaceService"
+  },
+  getForgeJob: {
+    method: "GET",
+    path: "/api/mesh/forge/jobs/:id",
+    authScope: "authenticated",
+    summary: "Inspect a single account-owned Model Mesh Forge job and its stage event rail"
+  },
+  listApiKeys: {
+    method: "GET",
+    path: "/api/mesh/api-keys",
+    authScope: "authenticated",
+    summary: "List non-secret metadata for account-owned oa_live_ Model Mesh API keys"
+  },
+  createApiKey: {
+    method: "POST",
+    path: "/api/mesh/api-keys",
+    authScope: "authenticated",
+    summary:
+      "Mint a new oa_live_ Model Mesh API key (returning plaintext secret once; supports atomic rotateKeyId)"
+  },
+  updateApiKey: {
+    method: "PATCH",
+    path: "/api/mesh/api-keys/:id",
+    authScope: "authenticated",
+    summary: "Update label or minTier privacy floor on an active Model Mesh API key"
+  },
+  revokeApiKey: {
+    method: "DELETE",
+    path: "/api/mesh/api-keys/:id",
+    authScope: "authenticated",
+    summary: "Immediately revoke a Model Mesh API key so future bearer requests fail closed with 401"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const MESH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  MESH_ROUTE_AUTH_SPECS
+)
+
+/**
  * Static route authorization policy registry for `src/mcp/GatewayRoutes.ts`.
  */
 export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
@@ -1171,7 +1268,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "operatorRolesRoutes",
   "operatorInboxRoutes",
   "companyAlignmentLoraRoutes",
-  "openagentsHandoffRoutes"
+  "openagentsHandoffRoutes",
+  "meshRoutes"
 ]
 
 /**
