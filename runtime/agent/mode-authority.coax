@@ -16,6 +16,28 @@
 OA_SCHEMA_MODE_STATE :: "openagents.mode.state.v1";
 OA_SCHEMA_MODE_CAP   :: "openagents.mode.capability.v1";
 
+// Thread handoff verdicts (`Local -> Cloud` selective promotion, #14603 U3)
+OA_HANDOFF_ALLOW             :: 0;
+OA_HANDOFF_DENY_AUTH         :: 1;
+OA_HANDOFF_DENY_CONFIRM      :: 2;
+OA_HANDOFF_DENY_OFFLINE      :: 3;
+OA_HANDOFF_DENY_EMPTY        :: 4;
+OA_HANDOFF_DENY_CAP          :: 5;
+OA_HANDOFF_DENY_INSUFFICIENT :: 6;
+OA_HANDOFF_DENY_INVALID      :: 7;
+
+// Opt-in Local -> Cloud escalation verdicts (#14603 U3)
+OA_ESCALATE_ALLOW             :: 0;
+OA_ESCALATE_STAY_LOCAL        :: 1;
+OA_ESCALATE_DENY_DISABLED     :: 2;
+OA_ESCALATE_DENY_AUTH         :: 3;
+OA_ESCALATE_DENY_OFFLINE      :: 4;
+OA_ESCALATE_DENY_CAP          :: 5;
+OA_ESCALATE_DENY_INSUFFICIENT :: 6;
+OA_ESCALATE_DENY_INVALID      :: 7;
+
+OA_CONFIDENCE_BPS_MAX :: 10000;
+
 // Canonical runtime tracks (`Local | Cloud`; `OA_MODE_PRO` kept as compatibility alias for `OA_MODE_CLOUD`)
 OA_MODE_LOCAL :: 0;
 OA_MODE_CLOUD :: 1;
@@ -116,6 +138,95 @@ oa_mode_allow_byo_delegate :: (mode: int, explicit_byo_enabled: bool) -> bool #e
 
 oa_mode_admit_local_to_cloud_promote :: (has_auth: bool, explicit_confirm: bool) -> bool #effects() {
   return has_auth && explicit_confirm;
+}
+
+// Fail-closed Local -> Cloud selective thread promotion gate (#14603 U3):
+//   - Rejects negative integer counts/USD micros (OA_HANDOFF_DENY_INVALID).
+//   - Rejects when offline_forced (OA_HANDOFF_DENY_OFFLINE).
+//   - Requires authenticated Cloud session (OA_HANDOFF_DENY_AUTH) AND explicit user
+//     confirmation (OA_HANDOFF_DENY_CONFIRM), mirroring oa_mode_admit_local_to_cloud_promote.
+//   - Requires at least 1 selected message (OA_HANDOFF_DENY_EMPTY).
+//   - Enforces USD spend cap (estimated <= max_usd_cost_micros) and USD balance floor
+//     (balance >= estimated).
+oa_mode_admit_local_to_cloud_promotion_v1 :: (
+  has_auth: bool,
+  explicit_confirm: bool,
+  offline_forced: bool,
+  selected_message_count: int,
+  balance_usd_micros: int,
+  estimated_cost_usd_micros: int,
+  max_usd_cost_micros: int
+) -> int #effects() {
+  if selected_message_count < 0 || balance_usd_micros < 0 || estimated_cost_usd_micros < 0 || max_usd_cost_micros < 0 {
+    return OA_HANDOFF_DENY_INVALID;
+  }
+  if offline_forced { return OA_HANDOFF_DENY_OFFLINE; }
+  if !has_auth { return OA_HANDOFF_DENY_AUTH; }
+  if !explicit_confirm { return OA_HANDOFF_DENY_CONFIRM; }
+  if selected_message_count == 0 { return OA_HANDOFF_DENY_EMPTY; }
+  if estimated_cost_usd_micros > max_usd_cost_micros {
+    return OA_HANDOFF_DENY_CAP;
+  }
+  if balance_usd_micros < estimated_cost_usd_micros {
+    return OA_HANDOFF_DENY_INSUFFICIENT;
+  }
+  return OA_HANDOFF_ALLOW;
+}
+
+// Fail-closed opt-in Local -> Cloud escalation gate (#14603 U3):
+//   - Unknown mode, out-of-range bps (outside 0..10000), or negative USD micros fail closed.
+//   - Zero silent egress in Local mode: requires explicit_escalation_enabled == true.
+//   - Requires authenticated Cloud session and !offline_forced.
+//   - In Local mode, escalates ONLY when local_confidence_bps < min_local_confidence_bps
+//     AND calibrated expected total loss L(cloud) < L(local).
+//   - Enforces USD-credits-only spend cap (when has_spend_cap == true) and USD balance floor.
+oa_mode_admit_opt_in_cloud_escalation :: (
+  mode: int,
+  explicit_escalation_enabled: bool,
+  has_auth: bool,
+  offline_forced: bool,
+  local_confidence_bps: int,
+  min_local_confidence_bps: int,
+  expected_loss_local_micros: int,
+  expected_loss_cloud_micros: int,
+  balance_usd_micros: int,
+  estimated_cost_usd_micros: int,
+  has_spend_cap: bool,
+  max_usd_cost_micros: int
+) -> int #effects() {
+  if mode != OA_MODE_LOCAL && mode != OA_MODE_CLOUD { return OA_ESCALATE_DENY_INVALID; }
+  if local_confidence_bps < 0 || local_confidence_bps > OA_CONFIDENCE_BPS_MAX {
+    return OA_ESCALATE_DENY_INVALID;
+  }
+  if min_local_confidence_bps < 0 || min_local_confidence_bps > OA_CONFIDENCE_BPS_MAX {
+    return OA_ESCALATE_DENY_INVALID;
+  }
+  if expected_loss_local_micros < 0 || expected_loss_cloud_micros < 0 {
+    return OA_ESCALATE_DENY_INVALID;
+  }
+  if balance_usd_micros < 0 || estimated_cost_usd_micros < 0 || max_usd_cost_micros < 0 {
+    return OA_ESCALATE_DENY_INVALID;
+  }
+  if offline_forced { return OA_ESCALATE_DENY_OFFLINE; }
+  if mode == OA_MODE_LOCAL && !explicit_escalation_enabled {
+    return OA_ESCALATE_DENY_DISABLED;
+  }
+  if !has_auth { return OA_ESCALATE_DENY_AUTH; }
+  if mode == OA_MODE_LOCAL {
+    if local_confidence_bps >= min_local_confidence_bps {
+      return OA_ESCALATE_STAY_LOCAL;
+    }
+    if expected_loss_cloud_micros >= expected_loss_local_micros {
+      return OA_ESCALATE_STAY_LOCAL;
+    }
+  }
+  if has_spend_cap && estimated_cost_usd_micros > max_usd_cost_micros {
+    return OA_ESCALATE_DENY_CAP;
+  }
+  if balance_usd_micros < estimated_cost_usd_micros {
+    return OA_ESCALATE_DENY_INSUFFICIENT;
+  }
+  return OA_ESCALATE_ALLOW;
 }
 
 // Local Zero-Spend Law: in Local mode both USD-micros and msat costs MUST be strictly 0.
@@ -292,4 +403,73 @@ oa_mode_admit_capability :: (
   #assert oa_mode_allow_relay_dial(mode, p2p) == (is_cloud || (mode == OA_MODE_LOCAL && p2p));
   #assert oa_mode_allow_byo_delegate(mode, byo) == (is_valid && byo);
   #assert oa_mode_admit_local_to_cloud_promote(has_auth, confirm) == (has_auth && confirm);
+}
+
+#test "Local -> Cloud promotion v1 enforces explicit confirmation, auth, offline, selection, cap, and balance (#14603 U3)" {
+  // Negative inputs fail closed
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, -1, 1000, 100, 500) == OA_HANDOFF_DENY_INVALID;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 1, -1, 100, 500) == OA_HANDOFF_DENY_INVALID;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 1, 1000, -1, 500) == OA_HANDOFF_DENY_INVALID;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 1, 1000, 100, -1) == OA_HANDOFF_DENY_INVALID;
+
+  // Offline, unauthenticated, unconfirmed, and empty selections are blocked
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, true, 1, 1000, 100, 500) == OA_HANDOFF_DENY_OFFLINE;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(false, true, false, 1, 1000, 100, 500) == OA_HANDOFF_DENY_AUTH;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, false, false, 1, 1000, 100, 500) == OA_HANDOFF_DENY_CONFIRM;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 0, 1000, 100, 500) == OA_HANDOFF_DENY_EMPTY;
+
+  // Exact USD spend cap and balance boundaries
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 2, 1000, 501, 500) == OA_HANDOFF_DENY_CAP;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 2, 1000, 500, 500) == OA_HANDOFF_ALLOW;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 2, 499, 500, 500) == OA_HANDOFF_DENY_INSUFFICIENT;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 1, 0, 0, 0) == OA_HANDOFF_ALLOW;
+  #assert oa_mode_admit_local_to_cloud_promotion_v1(true, true, false, 1, 100, 1, 0) == OA_HANDOFF_DENY_CAP;
+}
+
+#test "opt-in Local -> Cloud escalation enforces zero silent egress, calibrated loss, and USD caps (#14603 U3)" {
+  // Invalid inputs fail closed
+  #assert oa_mode_admit_opt_in_cloud_escalation(-1, true, true, false, 5000, 8000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(2, true, true, false, 5000, 8000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, -1, 8000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 10001, 8000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 5000, -1, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 5000, 10001, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 5000, 8000, -1, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 5000, 8000, 1000, -1, 1000, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 5000, 8000, 1000, 500, -1, 100, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 5000, 8000, 1000, 500, 1000, -1, true, 500) == OA_ESCALATE_DENY_INVALID;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 5000, 8000, 1000, 500, 1000, 100, true, -1) == OA_ESCALATE_DENY_INVALID;
+
+  // Offline, disabled in Local, or unauthenticated
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, true, 5000, 8000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_OFFLINE;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, false, true, false, 5000, 8000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_DISABLED;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, false, false, 5000, 8000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_DENY_AUTH;
+
+  // Local mode stays local when confident enough OR L(cloud) >= L(local)
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 0, 0, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_STAY_LOCAL;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 8000, 8000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_STAY_LOCAL;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 10000, 10000, 1000, 500, 1000, 100, true, 500) == OA_ESCALATE_STAY_LOCAL;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 7999, 8000, 0, 0, 1000, 100, true, 500) == OA_ESCALATE_STAY_LOCAL;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 7999, 8000, 1000, 1000, 1000, 100, true, 500) == OA_ESCALATE_STAY_LOCAL;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 7999, 8000, 1000, 1200, 1000, 100, true, 500) == OA_ESCALATE_STAY_LOCAL;
+
+  // Spend cap and balance boundaries
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 0, 8000, 1000, 0, 1000, 501, true, 500) == OA_ESCALATE_DENY_CAP;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 0, 8000, 1000, 0, 1000, 500, true, 500) == OA_ESCALATE_ALLOW;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 0, 8000, 1000, 0, 1000, 501, false, 500) == OA_ESCALATE_ALLOW;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 0, 8000, 1000, 0, 499, 500, true, 500) == OA_ESCALATE_DENY_INSUFFICIENT;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, true, true, false, 0, 10000, 1, 0, 0, 0, true, 0) == OA_ESCALATE_ALLOW;
+
+  // Cloud mode bypasses Local confidence/escalation flag but still enforces auth, cap, and balance
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_CLOUD, false, true, false, 10000, 8000, 500, 1000, 1000, 100, true, 500) == OA_ESCALATE_ALLOW;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_CLOUD, false, false, false, 10000, 8000, 500, 1000, 1000, 100, true, 500) == OA_ESCALATE_DENY_AUTH;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_CLOUD, false, true, false, 10000, 8000, 500, 1000, 1000, 600, true, 500) == OA_ESCALATE_DENY_CAP;
+  #assert oa_mode_admit_opt_in_cloud_escalation(OA_MODE_CLOUD, false, true, false, 10000, 8000, 500, 1000, 50, 100, false, 500) == OA_ESCALATE_DENY_INSUFFICIENT;
+}
+
+#forall "Local mode never silently promotes or escalates to Cloud (#14603 U3)" has_auth: bool, confirm: bool, offline: bool, escalate_enabled: bool {
+  promo := oa_mode_admit_local_to_cloud_promotion_v1(has_auth, confirm, offline, 1, 1000, 100, 500);
+  #assert (promo == OA_HANDOFF_ALLOW) == (has_auth && confirm && !offline);
+  esc := oa_mode_admit_opt_in_cloud_escalation(OA_MODE_LOCAL, escalate_enabled, has_auth, offline, 4000, 8000, 1000, 500, 1000, 100, true, 500);
+  #assert (esc == OA_ESCALATE_ALLOW) == (escalate_enabled && has_auth && !offline);
 }

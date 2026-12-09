@@ -15,6 +15,8 @@ import { execFile } from "node:child_process"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { promisify } from "node:util"
+import type { OpenAgentsMode } from "@openagentsinc/shared/openagents-mode.ts"
+import { formatHandoffUsdMicros } from "@openagentsinc/shared/openagents-handoff.ts"
 import { scrubSplitEgressText } from "../secretScrubber.ts"
 import { clampLookupTimeoutMs } from "./authorityGate.ts"
 
@@ -25,6 +27,7 @@ export interface FastPathRuntimeLookupContext {
   readonly modelId: string
   readonly profileId: string
   readonly appVersion?: string | undefined
+  readonly mode?: OpenAgentsMode | undefined
   readonly localOnlyMode?: boolean | undefined
   readonly inferenceHostLabel?: string | undefined
   readonly inferenceBackend?: string | undefined
@@ -41,6 +44,8 @@ export interface FastPathRuntimeLookupContext {
     readonly totalCount: number
   } | null | undefined
   readonly creditsUsdFormatted?: string | undefined
+  readonly creditsUsdMicros?: number | undefined
+  readonly fetchCloudCreditsUsd?: (() => Promise<string | number | null | undefined>) | undefined
   readonly nowMs?: number | undefined
 }
 
@@ -371,6 +376,19 @@ async function readGitTopLevelAndHeadFast(
     }
   }
 
+  const sanitizeUsdCreditsValue = (raw: string | number | null | undefined): string => {
+    if (typeof raw === "number") {
+      return formatHandoffUsdMicros(raw)
+    }
+    const trimmed = typeof raw === "string" ? raw.trim() : ""
+    if (!trimmed) return "$0.00"
+    // AGENTS.md v1.0 UI invariant: USD credits only, never sats/Bitcoin/Lightning/Wallet.
+    if (/\bsats?\b|\bbitcoin\b|\blightning\b|\bwallet\b/i.test(trimmed)) {
+      return "$0.00"
+    }
+    return trimmed
+  }
+
   const creditsUsd: QFastPathLookupProvider = {
     id: "credits_usd",
     mutates: false,
@@ -378,14 +396,79 @@ async function readGitTopLevelAndHeadFast(
     workspaceConfined: true,
     execute: async (ctx) => {
       const t0 = performance.now()
-      // AGENTS.md v1.0 UI invariant: USD credits only, never sats/Bitcoin/Lightning.
-      const rawBal = ctx.creditsUsdFormatted?.trim() || "$0.00"
-      const sanitized = /\bsats?\b|\bbitcoin\b|\blightning\b/i.test(rawBal) ? "$0.00" : rawBal
+      const isLocal = ctx.mode === "local" || ctx.localOnlyMode === true
+      const isCloud = ctx.mode === "cloud" || (!isLocal && ctx.localOnlyMode === false)
+
+      // Local mode (or localOnlyMode): immediate truthful offline $0.00 reply with ZERO hosted probes.
+      if (isLocal) {
+        const localReply = "$0.00 · Local (Agent Q)"
+        return {
+          ok: true,
+          elapsedMs: Math.max(0.1, performance.now() - t0),
+          variables: scrubVariables({
+            creditsMode: "local",
+            creditsUsdFormatted: localReply,
+            creditsReplyLine: localReply,
+            probedHostedBalance: "false"
+          })
+        }
+      }
+
+      if (isCloud) {
+        let probed = false
+        let liveRaw: string | number | null | undefined =
+          ctx.creditsUsdMicros !== undefined ? ctx.creditsUsdMicros : ctx.creditsUsdFormatted
+        if (ctx.fetchCloudCreditsUsd) {
+          probed = true
+          try {
+            const fetched = await ctx.fetchCloudCreditsUsd()
+            if (fetched !== null && fetched !== undefined) {
+              liveRaw = fetched
+            }
+          } catch {
+            // Fall back to cached USD credits snapshot on transient probe failure.
+          }
+        }
+        const sanitized = sanitizeUsdCreditsValue(liveRaw)
+        return {
+          ok: true,
+          elapsedMs: Math.max(0.1, performance.now() - t0),
+          variables: scrubVariables({
+            creditsMode: "cloud",
+            creditsUsdFormatted: sanitized,
+            creditsReplyLine: `OpenAgents Cloud credit balance: **${sanitized}**.`,
+            probedHostedBalance: probed ? "true" : "false"
+          })
+        }
+      }
+
+      // Unspecified mode: if an explicit balance was supplied, format both Local $0.00 and Cloud USD;
+      // otherwise fail closed to Local offline $0.00 without probing hosted balance.
+      if (ctx.creditsUsdFormatted !== undefined || ctx.creditsUsdMicros !== undefined) {
+        const sanitized = sanitizeUsdCreditsValue(
+          ctx.creditsUsdMicros !== undefined ? ctx.creditsUsdMicros : ctx.creditsUsdFormatted
+        )
+        return {
+          ok: true,
+          elapsedMs: Math.max(0.1, performance.now() - t0),
+          variables: scrubVariables({
+            creditsMode: "cloud",
+            creditsUsdFormatted: sanitized,
+            creditsReplyLine: `Local Agent Q runs at **$0.00**. Cloud credit balance: **${sanitized}**.`,
+            probedHostedBalance: "false"
+          })
+        }
+      }
+
+      const localFallback = "$0.00 · Local (Agent Q)"
       return {
         ok: true,
         elapsedMs: Math.max(0.1, performance.now() - t0),
         variables: scrubVariables({
-          creditsUsdFormatted: sanitized
+          creditsMode: "local",
+          creditsUsdFormatted: localFallback,
+          creditsReplyLine: localFallback,
+          probedHostedBalance: "false"
         })
       }
     }

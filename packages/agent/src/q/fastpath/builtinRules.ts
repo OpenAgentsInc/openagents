@@ -784,7 +784,7 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
     },
     render: {
       variants: [
-        "Local Agent Q runs at **$0.00**. Hosted credit balance: **{{creditsUsdFormatted}}**."
+        "{{creditsReplyLine}}"
       ],
       rotation: "first"
     },

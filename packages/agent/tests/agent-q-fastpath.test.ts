@@ -582,4 +582,80 @@ describe("Agent Q Fast-Path & Reflex Response System (Waves F0–F5)", () => {
     expect(r2Miss.intercepted).toBe(false)
     expect(r2Miss.verdict).toBe("fallthrough")
   })
+
+  it("U3 (#14603): builtin.lookup.credits_usd is mode-aware (zero network probes in Local, live USD in Cloud, zero Bitcoin/sats/Wallet)", async () => {
+    const router = new QFastPathRouter({ telemetryFilePath: null })
+    let hostedProbeCalls = 0
+    const probeHostedBalance = async () => {
+      hostedProbeCalls += 1
+      return 14_750_000 // $14.75 in USD micros
+    }
+
+    // 1. Explicit Local mode: immediate $0.00 · Local (Agent Q), ZERO hosted probes
+    const localRes = await router.evaluate({
+      prompt: "how much credit do i have?",
+      conversationId: "conv_u3_local",
+      lookupContext: {
+        cwd: process.cwd(),
+        modelId: "agent-q/agent-q",
+        profileId: "q-desktop",
+        mode: "local",
+        creditsUsdFormatted: "$99.00",
+        fetchCloudCreditsUsd: probeHostedBalance
+      }
+    })
+    expect(localRes.intercepted).toBe(true)
+    expect(localRes.receipt?.ruleId).toBe("builtin.lookup.credits_usd")
+    expect(localRes.replyText).toBe("$0.00 · Local (Agent Q)")
+    expect(hostedProbeCalls).toBe(0)
+
+    // 2. localOnlyMode: true also guarantees zero hosted probes
+    const localOnlyRes = await router.evaluate({
+      prompt: "credits?",
+      conversationId: "conv_u3_local_only",
+      lookupContext: {
+        cwd: process.cwd(),
+        modelId: "agent-q/agent-q",
+        profileId: "q-desktop",
+        localOnlyMode: true,
+        fetchCloudCreditsUsd: probeHostedBalance
+      }
+    })
+    expect(localOnlyRes.intercepted).toBe(true)
+    expect(localOnlyRes.replyText).toBe("$0.00 · Local (Agent Q)")
+    expect(hostedProbeCalls).toBe(0)
+
+    // 3. Cloud mode probes live USD credits and formats cleanly with zero Bitcoin/sats/Wallet
+    const cloudRes = await router.evaluate({
+      prompt: "what's my balance?",
+      conversationId: "conv_u3_cloud",
+      lookupContext: {
+        cwd: process.cwd(),
+        modelId: "openagents",
+        profileId: "q-desktop",
+        mode: "cloud",
+        fetchCloudCreditsUsd: probeHostedBalance
+      }
+    })
+    expect(cloudRes.intercepted).toBe(true)
+    expect(hostedProbeCalls).toBe(1)
+    expect(cloudRes.replyText).toContain("$14.75")
+    expect(cloudRes.replyText?.toLowerCase()).not.toMatch(/sat|bitcoin|lightning|wallet/)
+
+    // 4. Cloud mode sanitizes any legacy sats/Bitcoin/Wallet string to $0.00
+    const sanitizedRes = await router.evaluate({
+      prompt: "credits?",
+      conversationId: "conv_u3_sanitize",
+      lookupContext: {
+        cwd: process.cwd(),
+        modelId: "openagents",
+        profileId: "q-desktop",
+        mode: "cloud",
+        creditsUsdFormatted: "5000 sats (Bitcoin Wallet)"
+      }
+    })
+    expect(sanitizedRes.intercepted).toBe(true)
+    expect(sanitizedRes.replyText).toContain("$0.00")
+    expect(sanitizedRes.replyText?.toLowerCase()).not.toMatch(/sat|bitcoin|lightning|wallet/)
+  })
 })

@@ -1170,7 +1170,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "agentDeviceAuthRoutes",
   "operatorRolesRoutes",
   "operatorInboxRoutes",
-  "companyAlignmentLoraRoutes"
+  "companyAlignmentLoraRoutes",
+  "openagentsHandoffRoutes"
 ]
 
 /**

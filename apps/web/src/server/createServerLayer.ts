@@ -135,6 +135,7 @@ import { SwarmXpRoutes } from "./routes/swarmXpRoutes.ts"
 import { SwarmXpRewardsService } from "./SwarmXpRewardsService.ts"
 import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import { HandoffRoutes } from "./routes/handoffRoutes.ts"
+import { OpenAgentsHandoffRoutes } from "./routes/openagentsHandoffRoutes.ts"
 import { InferenceRoutes } from "./routes/inferenceRoutes.ts"
 import { InteractionsRoutes } from "./routes/interactionsRoutes.ts"
 import { PlatformV1CoreRoutes } from "./routes/platformV1CoreRoutes.ts"
@@ -800,6 +801,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SyncPromoteRoutes,
     ComposerRoutes,
     HandoffRoutes,
+    OpenAgentsHandoffRoutes,
     ThreadHygieneRoutes,
     ProviderAccountRoutes,
     RuntimeRoutes,

@@ -380,9 +380,12 @@ function ensureRuntime(): DesktopRuntime {
           : undefined
       const agyEnabled = prefsNow.antigravityDelegateEnabled
       const claudeEnabled = prefsNow.claudeDelegateEnabled
+      const effectiveMode =
+        prefsNow.openagentsMode ?? (rt?.localOnlyMode ? "local" : "cloud")
       return {
         appVersion: app.getVersion(),
-        localOnlyMode: Boolean(rt?.localOnlyMode),
+        mode: effectiveMode,
+        localOnlyMode: Boolean(rt?.localOnlyMode || effectiveMode === "local"),
         inferenceHostLabel:
           activeCloud?.hostLabel ??
           matchedInfHost?.hostLabel ??

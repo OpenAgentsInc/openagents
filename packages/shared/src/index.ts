@@ -66,7 +66,6 @@ export {
   type RogueScopeValidationResult,
   type XpClass
 } from "./earn-xp.ts"
-export {
   OA3E_AEAD_TAG_BYTES,
   OA3E_COMMIT_TAG_BYTES,
   OA3E_DEFAULT_CHUNK_SIZE,
@@ -142,3 +141,5 @@ export * from "./verifier-cascade.ts";
 export * from "./tb-sprt-calibration.ts";
 export * from "./step-algebra.ts";
 export * from "./test-time-capabilities.ts";
+export * from "./openagents-mode.ts"
+export * from "./openagents-handoff.ts"
