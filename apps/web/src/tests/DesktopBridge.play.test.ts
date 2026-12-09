@@ -106,11 +106,11 @@ describe("DesktopBridge shared reducers & Electron OpenAgentsDesktop adapter", (
         bridgeVersion: DESKTOP_BRIDGE_VERSION,
         origin: "https://openagents.com",
         os: "macos",
-        version: "1.0.0-rc14",
+        version: "1.0.0-rc15",
         channel: "dev",
         commit: "abc1234",
         isDevBuild: true,
-        appVersionLabel: "1.0.0-rc14 (abc1234)",
+        appVersionLabel: "1.0.0-rc15 (abc1234)",
         cwd: "/Users/dev/work/openagents",
         recentCwds: ["/Users/dev/work/openagents"],
         theme: {

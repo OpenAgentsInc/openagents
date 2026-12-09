@@ -109,7 +109,8 @@ export const MeshPageProps = Schema.Struct({
   routeTab: Schema.String,
   authenticated: Schema.Boolean,
   authChecked: Schema.Boolean,
-  isDesktop: Schema.Boolean
+  isDesktop: Schema.Boolean,
+  embedded: Schema.optional(Schema.Boolean)
 })
 export type MeshPageProps = typeof MeshPageProps.Type
 
@@ -451,12 +452,28 @@ const commandsForTab = (tab: MeshWorkspaceTab, authenticated: boolean) => {
   }
 }
 
-export const MeshPage = Html.component({
-  name: "MeshPage",
-  props: MeshPageProps,
-  model: MeshPageModel,
-  message: MeshPageMessage
-}).make({
+type MeshNavCommand<R> = Command.Issued<
+  Component.Noop,
+  R,
+  "blocked" | "navigated",
+  "Effect",
+  never
+>
+
+const makeMeshPageComponent = <RPush, RReplace = RPush>(
+  name: string,
+  nav: {
+    readonly pushTab: (tab: MeshWorkspaceTab) => MeshNavCommand<RPush> | null
+    readonly replaceTab: (tab: MeshWorkspaceTab) => MeshNavCommand<RReplace> | null
+    readonly pushChatIndex: () => MeshNavCommand<RPush> | null
+  }
+) =>
+  Html.component({
+    name,
+    props: MeshPageProps,
+    model: MeshPageModel,
+    message: MeshPageMessage
+  }).make({
   init: ($) => {
     const resolved = normalizeMeshTab($.props.routeTab, isDevWalletUiEnabled())
     return {
@@ -584,34 +601,41 @@ export const MeshPage = Html.component({
   update: {
     SyncedProps: ($, { routeTab, authenticated }) => {
       const resolved = normalizeMeshTab(routeTab, isDevWalletUiEnabled())
-      const cmds = commandsForTab(resolved.tab, authenticated)
+      const embedded = $.props.embedded === true
+      const effectiveTab = embedded
+        ? normalizeMeshTab($.model.tab, isDevWalletUiEnabled()).tab
+        : resolved.tab
+      const cmds = commandsForTab(effectiveTab, authenticated)
       const basePatch = {
-        tab: resolved.tab,
+        tab: effectiveTab,
         ...(!authenticated ? { notice: null } : {})
       }
-      if (resolved.redirectedFromWallet) {
-        return $.evolve(basePatch).run(
-          Command.map(
-            Router.replace(AppRoute, AppRoute.MeshTab({ params: { tab: "credits" } })),
-            () => Component.noop
-          ),
-          ...cmds
-        )
+      if (!embedded && resolved.redirectedFromWallet) {
+        const replaceCmd = nav.replaceTab("credits")
+        return replaceCmd !== null
+          ? $.evolve(basePatch).run(replaceCmd, ...cmds)
+          : $.evolve(basePatch).run(...cmds)
       }
       return $.evolve(basePatch).run(...cmds)
     },
 
     ClickedTab: ($, { tab }) => {
       const resolved = normalizeMeshTab(tab, isDevWalletUiEnabled())
-      const target = meshRouteForTab(resolved.tab)
-      return $.evolve({ tab: resolved.tab, notice: null }).run(
-        Command.map(Router.push(AppRoute, target), () => Component.noop),
-        ...commandsForTab(resolved.tab, $.props.authenticated)
-      )
+      const tabCmds = commandsForTab(resolved.tab, $.props.authenticated)
+      if ($.props.embedded === true) {
+        return $.evolve({ tab: resolved.tab, notice: null }).run(...tabCmds)
+      }
+      const pushCmd = nav.pushTab(resolved.tab)
+      return pushCmd !== null
+        ? $.evolve({ tab: resolved.tab, notice: null }).run(pushCmd, ...tabCmds)
+        : $.evolve({ tab: resolved.tab, notice: null }).run(...tabCmds)
     },
 
-    ClickedBackToChat: ($) =>
-      $.run(Command.map(Router.push(AppRoute, AppRoute.ChatIndex()), () => Component.noop)),
+    ClickedBackToChat: ($) => {
+      if ($.props.embedded === true) return $.model
+      const backCmd = nav.pushChatIndex()
+      return backCmd !== null ? $.run(backCmd) : $.model
+    },
 
     DismissedNotice: ($) => $.evolve({ notice: null }),
 
@@ -739,16 +763,16 @@ export const MeshPage = Html.component({
     ClickedNodeAction: ($, { id }) => {
       const node = $.model.topology?.nodes.find((n) => n.id === id)
       const nextTier: MeshPrivacyTier = node?.privacyTier ?? $.model.pgTier
-      return $.evolve({
+      const tr = $.evolve({
         tab: "playground",
         pgTier: nextTier,
         notice: { tone: "info", text: `Routed Playground to ${node?.label ?? "node"}.` }
-      }).run(
-        Command.map(
-          Router.push(AppRoute, AppRoute.MeshTab({ params: { tab: "playground" } })),
-          () => Component.noop
-        )
-      )
+      })
+      if ($.props.embedded === true) {
+        return tr.run(...commandsForTab("playground", $.props.authenticated))
+      }
+      const pushCmd = nav.pushTab("playground")
+      return pushCmd !== null ? tr.run(pushCmd) : tr
     },
 
     ClickedToggleSwarmSeed: ($, { modelId }) => {
@@ -934,17 +958,17 @@ export const MeshPage = Html.component({
       const prompt = job
         ? `Evaluate adapter ${job.name} on a concise test task.`
         : $.model.pgPrompt
-      return $.evolve({
+      const tr = $.evolve({
         tab: "playground",
         pgModel: targetModel,
         pgPrompt: prompt,
         notice: { tone: "info", text: `Loaded ${job?.name ?? "adapter"} in Playground.` }
-      }).run(
-        Command.map(
-          Router.push(AppRoute, AppRoute.MeshTab({ params: { tab: "playground" } })),
-          () => Component.noop
-        )
-      )
+      })
+      if ($.props.embedded === true) {
+        return tr.run(...commandsForTab("playground", $.props.authenticated))
+      }
+      const pushCmd = nav.pushTab("playground")
+      return pushCmd !== null ? tr.run(pushCmd) : tr
     },
 
     // --- API Keys ---
@@ -1228,7 +1252,9 @@ export const MeshPage = Html.component({
     const earning = model.earnStatus?.earning ?? model.overview?.account?.earning ?? false
     const supportedModels = projectSupportedModelsToOptions(model.overview)
     const baseUrl =
-      typeof window !== "undefined" && window.location?.origin
+      typeof window !== "undefined" &&
+      window.location?.origin &&
+      (window.location.protocol === "http:" || window.location.protocol === "https:")
         ? `${window.location.origin}/api/v1`
         : "https://openagents.com/api/v1"
 
@@ -1281,7 +1307,10 @@ export const MeshPage = Html.component({
       authenticated: h.props.authenticated,
       tab: model.tab as MeshWorkspaceTab,
       onTabChange: (tab) => MeshPageMessage.ClickedTab({ tab }),
-      onBack: h.props.authenticated ? MeshPageMessage.ClickedBackToChat() : undefined,
+      onBack:
+        h.props.authenticated && h.props.embedded !== true
+          ? MeshPageMessage.ClickedBackToChat()
+          : undefined,
       overview: model.overview ? projectOverviewToUi(model.overview) : undefined,
       loginHref: "/login?next=/mesh",
       onlineNodes,
@@ -1413,4 +1442,17 @@ export const MeshPage = Html.component({
       }
     })
   }
+})
+
+export const EmbeddedMeshPage = makeMeshPageComponent<never>("EmbeddedMeshPage", {
+  pushTab: () => null,
+  replaceTab: () => null,
+  pushChatIndex: () => null
+})
+
+export const MeshPage = makeMeshPageComponent("MeshPage", {
+  pushTab: (tab) => Command.map(Router.push(AppRoute, meshRouteForTab(tab)), () => Component.noop),
+  replaceTab: (tab) =>
+    Command.map(Router.replace(AppRoute, meshRouteForTab(tab)), () => Component.noop),
+  pushChatIndex: () => Command.map(Router.push(AppRoute, AppRoute.ChatIndex()), () => Component.noop)
 })

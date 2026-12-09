@@ -28,6 +28,15 @@ const resolveNextSelectedTorrentId = (
 }
 
 export const swarmHandlers = defineAppUpdateHandlers({
+  MeshOpenedView: ($) => {
+    const closeAfter = isNarrowViewport()
+    return $.evolve({
+      activeView: "mesh" as const,
+      settingsOpen: false,
+      ...(closeAfter ? { sidebarOpen: false } : {})
+    })
+  },
+
   SwarmOpenedView: ($, { hostId }) => {
     const selectedTorrentId = resolveNextSelectedTorrentId(
       $.model.swarm.selectedTorrentId,

@@ -1348,6 +1348,11 @@ final class MobileCloudSessionBridge {
         "/api/sessions",
         "/api/v1/conversations",
         "/api/sync/promote",
+        "/api/mesh",
+        "/api/xp/swarm",
+        "/api/credits",
+        "/api/v1/credits/ledger",
+        "/api/v1/chat/completions",
     ]
 
     static func isAllowedCloudApiPath(_ rawPath: String) -> Bool {
@@ -1378,7 +1383,8 @@ final class MobileCloudSessionBridge {
         guard let url = URL(string: apiOrigin + cleanPath) else {
             return ["ok": false, "status": 400, "error": "Invalid API URL."]
         }
-        var baseReq = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 25)
+        let timeoutSeconds: TimeInterval = cleanPath == "/api/v1/chat/completions" ? 90 : 25
+        var baseReq = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: timeoutSeconds)
         baseReq.httpMethod = method
         baseReq.setValue("application/json", forHTTPHeaderField: "Accept")
         if method != "GET", method != "HEAD" {

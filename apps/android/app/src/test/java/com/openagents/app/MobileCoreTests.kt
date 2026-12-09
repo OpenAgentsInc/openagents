@@ -277,8 +277,16 @@ class MobileCoreTests {
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/conversations?limit=50"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/conversations/conv_1"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sync/promote"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/mesh"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/mesh/overview"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/mesh?tab=earn"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/xp/swarm/claim"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/credits/status"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/credits/ledger?limit=24"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/chat/completions"))
         assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))
         assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/projects/../secret"))
+        assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/mesh/../admin"))
         assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("//evil.example/api/projects"))
 
         // Verify conversation creation payloads carry active executionTarget, desktopHostId, or environmentId (#14348).

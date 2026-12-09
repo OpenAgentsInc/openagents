@@ -742,6 +742,9 @@ export const AppMsg = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
 
+  // Model Mesh unified workspace view (Desktop & Mobile)
+  MeshOpenedView: {},
+
   // Desktop BitTorrent v1+v2 (BEP 52) Swarm & Torrent Client UI (#14371) + Read-Only Monitor (#14372)
   SwarmOpenedView: { hostId: Schema.optional(Schema.String) },
   SwarmReadOnlySelectedHost: { hostId: Schema.String },

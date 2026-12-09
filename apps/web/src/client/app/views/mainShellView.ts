@@ -20,6 +20,7 @@ import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primit
 import { renderChatAppShellFrame } from "../../shell/ChatAppShell.ts"
 import { ChatWaitingQueueBar } from "../../components/ChatWaitingQueueBar.ts"
 import { GovernanceApprovalsDrawer } from "../../components/GovernanceApprovalsDrawer.ts"
+import { EmbeddedMeshPage } from "../../pages/MeshPage.ts"
 import {
   type AppModel,
   isAppInteractiveAuth
@@ -314,7 +315,24 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                 ? renderSwarmClientPane(h, model)
                 : renderSwarmReadOnlyPane(h, model)
             )
-        : h.main
+        : model.activeView === "mesh"
+          ? h.main
+              .key("app-mesh-shell")
+              .class("oa-app-shell")
+              .attrs({ "data-active-view": "mesh", "data-testid": "app-mesh-shell" })
+              .children(
+                EmbeddedMeshPage(h, {
+                  key: "app-mesh-page",
+                  props: {
+                    routeTab: "earn",
+                    authenticated: model.authState === "signed_in",
+                    authChecked: true,
+                    isDesktop: isElectronLocalModelHost(),
+                    embedded: true
+                  }
+                })
+              )
+          : h.main
             .key("app-shell")
             .class("oa-app-shell")
             .attrs({ "data-has-messages": hasMessages ? "true" : "false" })

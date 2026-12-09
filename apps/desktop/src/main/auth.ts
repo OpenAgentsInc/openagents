@@ -321,10 +321,11 @@ export class DesktopAuthManager {
     method: string,
     routePath: string,
     body?: Record<string, unknown>,
-    bearerToken?: string
+    bearerToken?: string,
+    timeoutMs = 25_000
   ): Promise<{ readonly status: number; readonly json: Record<string, unknown> | null }> {
     const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 25_000)
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
     try {
       const headers: Record<string, string> = { accept: "application/json" }
       if (bearerToken && bearerToken.length > 0) {
@@ -864,7 +865,8 @@ export class DesktopAuthManager {
   private async authorizedJson(
     method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
     urlPath: string,
-    body?: Record<string, unknown>
+    body?: Record<string, unknown>,
+    timeoutMs = 25_000
   ): Promise<{ readonly status: number; readonly json: Record<string, unknown> | null }> {
     let sess = this.session
     if (!sess) return { status: 401, json: { ok: false, error: "Not logged in." } }
@@ -874,7 +876,7 @@ export class DesktopAuthManager {
       if (refreshed.session) sess = refreshed.session
     }
     for (let attempt = 0; attempt < 2; attempt++) {
-      const res = await this.httpJson(method, urlPath, body, sess.accessToken)
+      const res = await this.httpJson(method, urlPath, body, sess.accessToken, timeoutMs)
       if (res.status === 401 || res.status === 403) {
         if (attempt === 0) {
           const refreshed = await this.refreshTokensWithStatus(sess)
@@ -970,12 +972,27 @@ export class DesktopAuthManager {
       cleanPath.startsWith("/api/desktop/hosts/") ||
       cleanPath.startsWith("/api/desktop/hosts?") ||
       cleanPath === "/api/desktop/token" ||
+      cleanPath === "/api/desktop/pair" ||
+      cleanPath.startsWith("/api/desktop/pair/") ||
+      cleanPath.startsWith("/api/desktop/pair?") ||
       cleanPath === "/api/sessions" ||
       cleanPath.startsWith("/api/sessions/") ||
       cleanPath.startsWith("/api/sessions?") ||
       cleanPath === "/api/v1/conversations" ||
       cleanPath.startsWith("/api/v1/conversations/") ||
-      cleanPath.startsWith("/api/v1/conversations?")
+      cleanPath.startsWith("/api/v1/conversations?") ||
+      cleanPath === "/api/mesh" ||
+      cleanPath.startsWith("/api/mesh/") ||
+      cleanPath.startsWith("/api/mesh?") ||
+      cleanPath === "/api/xp/swarm" ||
+      cleanPath.startsWith("/api/xp/swarm/") ||
+      cleanPath.startsWith("/api/xp/swarm?") ||
+      cleanPath === "/api/credits" ||
+      cleanPath.startsWith("/api/credits/") ||
+      cleanPath.startsWith("/api/credits?") ||
+      cleanPath === "/api/v1/credits/ledger" ||
+      cleanPath.startsWith("/api/v1/credits/ledger?") ||
+      cleanPath === "/api/v1/chat/completions"
     if (
       !allowedPrefix ||
       cleanPath.includes("..") ||
@@ -984,7 +1001,8 @@ export class DesktopAuthManager {
     ) {
       return { ok: false, status: 400, error: "Disallowed API path." }
     }
-    const res = await this.authorizedJson(method, cleanPath, body)
+    const timeoutMs = cleanPath === "/api/v1/chat/completions" ? 90_000 : 25_000
+    const res = await this.authorizedJson(method, cleanPath, body, timeoutMs)
     if (res.status >= 200 && res.status < 300) {
       return { ok: true, status: res.status, data: res.json ?? {} }
     }

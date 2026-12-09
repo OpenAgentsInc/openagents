@@ -55,8 +55,19 @@ import {
   type MeshWorkspaceTab
 } from "@openagentsinc/ui/desktop-kit"
 import type { SplineGraphEdge, SplineGraphNode } from "@openagentsinc/ui"
-import { fetchSchemaJsonEffect, parseErrorDetailFromText } from "../services/fetchSchemaJson.ts"
+import {
+  fetchSchemaJsonEffect,
+  HttpJsonError,
+  parseErrorDetailFromText
+} from "../services/fetchSchemaJson.ts"
+import { isMobileHost } from "../services/MobileBridge.ts"
 import { makeDevWalletClient } from "../services/WalletClient.ts"
+import {
+  getAppIdeBridge,
+  invokeNativeRpc,
+  isElectronLocalModelHost,
+  type NativeDesktopWindow
+} from "../app/bridge.ts"
 import { defineAppUpdateHandlers, isMeshRoute } from "./AppTypes.ts"
 
 export { isMeshRoute }
@@ -163,35 +174,35 @@ const SwarmClaimResponseSchema = Schema.Struct({
   message: Schema.optional(Schema.String)
 })
 
-const ChatCompletionSseChunkSchema = Schema.fromJsonString(
-  Schema.Struct({
-    model: Schema.optional(Schema.String),
-    choices: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          delta: Schema.optional(
-            Schema.Struct({
-              content: Schema.optional(Schema.NullOr(Schema.String))
-            })
-          ),
-          message: Schema.optional(
-            Schema.Struct({
-              content: Schema.optional(Schema.NullOr(Schema.String))
-            })
-          ),
-          finish_reason: Schema.optional(Schema.NullOr(Schema.String))
-        })
-      )
-    ),
-    usage: Schema.optional(
+const ChatCompletionJsonBodySchema = Schema.Struct({
+  model: Schema.optional(Schema.String),
+  choices: Schema.optional(
+    Schema.Array(
       Schema.Struct({
-        prompt_tokens: Schema.optional(Schema.Number),
-        completion_tokens: Schema.optional(Schema.Number),
-        total_tokens: Schema.optional(Schema.Number)
+        delta: Schema.optional(
+          Schema.Struct({
+            content: Schema.optional(Schema.NullOr(Schema.String))
+          })
+        ),
+        message: Schema.optional(
+          Schema.Struct({
+            content: Schema.optional(Schema.NullOr(Schema.String))
+          })
+        ),
+        finish_reason: Schema.optional(Schema.NullOr(Schema.String))
       })
     )
-  })
-)
+  ),
+  usage: Schema.optional(
+    Schema.Struct({
+      prompt_tokens: Schema.optional(Schema.Number),
+      completion_tokens: Schema.optional(Schema.Number),
+      total_tokens: Schema.optional(Schema.Number)
+    })
+  )
+})
+
+const ChatCompletionSseChunkSchema = Schema.fromJsonString(ChatCompletionJsonBodySchema)
 
 // ---------------------------------------------------------------------------
 // Formatting & Projection Helpers
@@ -471,28 +482,120 @@ export const microsToCents = (micros: number): number =>
   Math.max(0, Math.round(micros / 10_000))
 
 // ---------------------------------------------------------------------------
-// Live HTTP Commands (Effect v4, zero raw fetch, zero swallowed errors)
+// Live HTTP / Native Cloud API Bridge Commands (Effect v4, zero raw fetch)
 // ---------------------------------------------------------------------------
 
-const jsonPostOptions = (body: unknown) => ({
-  method: "POST" as const,
-  credentials: "same-origin" as const,
-  headers: { "content-type": "application/json", accept: "application/json" },
-  body: JSON.stringify(body)
-})
+export const hasNativeCloudApiBridge = (): boolean => {
+  if (typeof window === "undefined") return false
+  const win = window as unknown as NativeDesktopWindow
+  return Boolean(
+    typeof win.OpenAgentsDesktop?.agent?.postMessage === "function" ||
+      typeof win.__oaDesktopPostMessage === "function" ||
+      win.webkit?.messageHandlers?.oaDesktop
+  )
+}
 
-const jsonGetOptions = () => ({
-  method: "GET" as const,
-  credentials: "same-origin" as const,
-  headers: { accept: "application/json" }
-})
+export const shouldUseNativeCloudApi = (): boolean => {
+  if (typeof window === "undefined") return false
+  if (!hasNativeCloudApiBridge()) return false
+  return (
+    window.location?.protocol === "openagents:" ||
+    window.location?.protocol === "file:" ||
+    isMobileHost() ||
+    isElectronLocalModelHost()
+  )
+}
+
+export const meshRequestSchemaJsonEffect = <A>(
+  method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+  path: string,
+  schema: Schema.Decoder<A, never>,
+  options: {
+    readonly body?: Record<string, unknown> | undefined
+    readonly errorFallback: string
+    readonly timeoutMs?: number | undefined
+  }
+): Effect.Effect<A, HttpJsonError> =>
+  Effect.suspend(() => {
+    if (!shouldUseNativeCloudApi()) {
+      return fetchSchemaJsonEffect(path, schema, {
+        method,
+        credentials: "same-origin",
+        headers:
+          options.body !== undefined
+            ? { "content-type": "application/json", accept: "application/json" }
+            : { accept: "application/json" },
+        ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+        errorFallback: options.errorFallback
+      })
+    }
+    return Effect.tryPromise({
+      try: async () => {
+        const rpcRes = await invokeNativeRpc<Record<string, unknown>>(
+          "cloudApi",
+          {
+            httpMethod: method,
+            path,
+            ...(options.body !== undefined ? { payload: options.body } : {})
+          },
+          options.timeoutMs ?? 25_000
+        )
+        if (rpcRes === null) {
+          throw new HttpJsonError({
+            message: `${options.errorFallback} (bridge unavailable)`,
+            status: 0
+          })
+        }
+        const status =
+          typeof rpcRes["status"] === "number" && Number.isFinite(rpcRes["status"])
+            ? rpcRes["status"]
+            : rpcRes["ok"] === true
+              ? 200
+              : 0
+        if (rpcRes["ok"] !== true) {
+          const dataRec =
+            typeof rpcRes["data"] === "object" &&
+            rpcRes["data"] !== null &&
+            !Array.isArray(rpcRes["data"])
+              ? (rpcRes["data"] as Record<string, unknown>)
+              : null
+          const rawErr =
+            typeof rpcRes["error"] === "string" && rpcRes["error"].trim().length > 0
+              ? rpcRes["error"].trim()
+              : typeof dataRec?.["error"] === "string" && dataRec["error"].trim().length > 0
+                ? dataRec["error"].trim()
+                : typeof dataRec?.["message"] === "string" && dataRec["message"].trim().length > 0
+                  ? dataRec["message"].trim()
+                  : status > 0
+                    ? `${options.errorFallback} (HTTP ${status})`
+                    : options.errorFallback
+          const code =
+            typeof dataRec?.["code"] === "string" && dataRec["code"].trim().length > 0
+              ? dataRec["code"].trim()
+              : undefined
+          throw new HttpJsonError({
+            message: rawErr,
+            status,
+            ...(code !== undefined ? { code } : {})
+          })
+        }
+        return Schema.decodeUnknownSync(schema)(rpcRes["data"])
+      },
+      catch: (err) =>
+        err instanceof HttpJsonError
+          ? err
+          : new HttpJsonError({
+              message: err instanceof Error ? err.message : String(err),
+              status: 0
+            })
+    })
+  })
 
 export const FetchMeshOverviewCmd = Command.make(
   "mesh/FetchOverview",
   {},
   () =>
-    fetchSchemaJsonEffect("/api/mesh/overview", MeshOverviewSchema, {
-      ...jsonGetOptions(),
+    meshRequestSchemaJsonEffect("GET", "/api/mesh/overview", MeshOverviewSchema, {
       errorFallback: "Could not load Model Mesh overview"
     }).pipe(
       Effect.map((overview) => ({ ok: true as const, overview, error: null as string | null })),
@@ -506,8 +609,7 @@ export const FetchMeshEarnStatusCmd = Command.make(
   "mesh/FetchEarnStatus",
   {},
   () =>
-    fetchSchemaJsonEffect("/api/mesh/earn/status", MeshEarnStatusSchema, {
-      ...jsonGetOptions(),
+    meshRequestSchemaJsonEffect("GET", "/api/mesh/earn/status", MeshEarnStatusSchema, {
       errorFallback: "Could not load Earn status"
     }).pipe(
       Effect.map((status) => ({ ok: true as const, status, error: null as string | null })),
@@ -532,11 +634,12 @@ export const UpdateMeshEarnPrefsCmd = Command.make(
     if (classId !== undefined && classEnabled !== undefined) {
       payload["classes"] = { [classId]: classEnabled }
     }
-    return fetchSchemaJsonEffect(
+    return meshRequestSchemaJsonEffect(
+      "POST",
       "/api/mesh/earn/preferences",
       MeshEarnPreferencesUpdateResponseSchema,
       {
-        ...jsonPostOptions(payload),
+        body: payload,
         errorFallback: "Could not save Earn preferences"
       }
     ).pipe(
@@ -562,8 +665,8 @@ export const ClaimMeshSwarmXpCmd = Command.make(
   "mesh/ClaimSwarmXp",
   {},
   () =>
-    fetchSchemaJsonEffect("/api/xp/swarm/claim", SwarmClaimResponseSchema, {
-      ...jsonPostOptions({}),
+    meshRequestSchemaJsonEffect("POST", "/api/xp/swarm/claim", SwarmClaimResponseSchema, {
+      body: {},
       errorFallback: "Could not claim rewards"
     }).pipe(
       Effect.map((res) => ({
@@ -589,8 +692,7 @@ export const FetchMeshTopologyCmd = Command.make(
   "mesh/FetchTopology",
   {},
   () =>
-    fetchSchemaJsonEffect("/api/mesh/topology", MeshTopologySchema, {
-      ...jsonGetOptions(),
+    meshRequestSchemaJsonEffect("GET", "/api/mesh/topology", MeshTopologySchema, {
       errorFallback: "Could not load network topology"
     }).pipe(
       Effect.map((topology) => ({ ok: true as const, topology, error: null as string | null })),
@@ -604,8 +706,8 @@ export const InitDesktopPairCmd = Command.make(
   "mesh/InitDesktopPair",
   {},
   () =>
-    fetchSchemaJsonEffect("/api/desktop/pair/init", PairInitResponseSchema, {
-      ...jsonPostOptions({}),
+    meshRequestSchemaJsonEffect("POST", "/api/desktop/pair/init", PairInitResponseSchema, {
+      body: {},
       errorFallback: "Could not create pairing code"
     }).pipe(
       Effect.map((res) => ({
@@ -630,20 +732,7 @@ export const ToggleDesktopSwarmSeedCmd = Command.make(
   ({ modelId, currentlySeeding }) =>
     Effect.tryPromise({
       try: async () => {
-        const win =
-          typeof window !== "undefined"
-            ? (window as unknown as {
-                readonly OpenAgentsDesktop?: {
-                  readonly ide?: {
-                    readonly invoke?: (
-                      method: string,
-                      params?: Record<string, unknown>
-                    ) => Promise<Record<string, unknown>>
-                  }
-                }
-              })
-            : null
-        const invoke = win?.OpenAgentsDesktop?.ide?.invoke
+        const invoke = getAppIdeBridge()?.invokeIde
         if (typeof invoke !== "function") {
           return {
             ok: false as const,
@@ -689,8 +778,7 @@ export const FetchMeshForgeJobsCmd = Command.make(
   "mesh/FetchForgeJobs",
   {},
   () =>
-    fetchSchemaJsonEffect("/api/mesh/forge/jobs", MeshForgeJobListResponseSchema, {
-      ...jsonGetOptions(),
+    meshRequestSchemaJsonEffect("GET", "/api/mesh/forge/jobs", MeshForgeJobListResponseSchema, {
       errorFallback: "Could not load Forge jobs"
     }).pipe(
       Effect.map((res) => ({ ok: true as const, jobs: res.jobs, error: null as string | null })),
@@ -708,11 +796,11 @@ export const FetchMeshForgeJobDetailCmd = Command.make(
   "mesh/FetchForgeJobDetail",
   { args: { jobId: Schema.String } },
   ({ jobId }) =>
-    fetchSchemaJsonEffect(
+    meshRequestSchemaJsonEffect(
+      "GET",
       `/api/mesh/forge/jobs/${encodeURIComponent(jobId)}`,
       MeshForgeJobSchema,
       {
-        ...jsonGetOptions(),
         errorFallback: "Could not inspect Forge job"
       }
     ).pipe(
@@ -737,13 +825,13 @@ export const CreateMeshForgeJobCmd = Command.make(
     }
   },
   ({ name, baseModel, mode }) =>
-    fetchSchemaJsonEffect("/api/mesh/forge/jobs", MeshForgeJobSchema, {
-      ...jsonPostOptions({
+    meshRequestSchemaJsonEffect("POST", "/api/mesh/forge/jobs", MeshForgeJobSchema, {
+      body: {
         name: name.trim(),
         baseModel,
         mode,
         epochs: 3
-      }),
+      },
       errorFallback: "Could not queue Forge job"
     }).pipe(
       Effect.map((job) => ({ ok: true as const, job, error: null as string | null })),
@@ -761,8 +849,7 @@ export const FetchMeshApiKeysCmd = Command.make(
   "mesh/FetchApiKeys",
   {},
   () =>
-    fetchSchemaJsonEffect("/api/mesh/api-keys", MeshApiKeyListResponseSchema, {
-      ...jsonGetOptions(),
+    meshRequestSchemaJsonEffect("GET", "/api/mesh/api-keys", MeshApiKeyListResponseSchema, {
       errorFallback: "Could not load API keys"
     }).pipe(
       Effect.map((res) => ({ ok: true as const, keys: res.keys, error: null as string | null })),
@@ -786,12 +873,12 @@ export const CreateMeshApiKeyCmd = Command.make(
     }
   },
   ({ label, minTier, rotateKeyId }) =>
-    fetchSchemaJsonEffect("/api/mesh/api-keys", CreateMeshApiKeyResponseSchema, {
-      ...jsonPostOptions({
+    meshRequestSchemaJsonEffect("POST", "/api/mesh/api-keys", CreateMeshApiKeyResponseSchema, {
+      body: {
         label,
         minTier,
         ...(rotateKeyId !== undefined ? { rotateKeyId } : {})
-      }),
+      },
       errorFallback: "Could not create API key"
     }).pipe(
       Effect.map((res) => ({
@@ -822,14 +909,12 @@ export const UpdateMeshApiKeyCmd = Command.make(
     }
   },
   ({ keyId, minTier }) =>
-    fetchSchemaJsonEffect(
+    meshRequestSchemaJsonEffect(
+      "PATCH",
       `/api/mesh/api-keys/${encodeURIComponent(keyId)}`,
       MeshApiKeySummarySchema,
       {
-        method: "PATCH",
-        credentials: "same-origin",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ minTier }),
+        body: { minTier },
         errorFallback: "Could not update key tier"
       }
     ).pipe(
@@ -848,13 +933,11 @@ export const RevokeMeshApiKeyCmd = Command.make(
   "mesh/RevokeApiKey",
   { args: { keyId: Schema.String } },
   ({ keyId }) =>
-    fetchSchemaJsonEffect(
+    meshRequestSchemaJsonEffect(
+      "DELETE",
       `/api/mesh/api-keys/${encodeURIComponent(keyId)}`,
       MeshApiKeySummarySchema,
       {
-        method: "DELETE",
-        credentials: "same-origin",
-        headers: { accept: "application/json" },
         errorFallback: "Could not revoke API key"
       }
     ).pipe(
@@ -874,14 +957,17 @@ export const FetchMeshCreditsCmd = Command.make(
   {},
   () =>
     Effect.all([
-      fetchSchemaJsonEffect("/api/credits/status", MeshCreditStatusSchema, {
-        ...jsonGetOptions(),
+      meshRequestSchemaJsonEffect("GET", "/api/credits/status", MeshCreditStatusSchema, {
         errorFallback: "Could not load credits balance"
       }),
-      fetchSchemaJsonEffect("/api/v1/credits/ledger?limit=24", MeshCreditLedgerResponseSchema, {
-        ...jsonGetOptions(),
-        errorFallback: "Could not load credit ledger"
-      })
+      meshRequestSchemaJsonEffect(
+        "GET",
+        "/api/v1/credits/ledger?limit=24",
+        MeshCreditLedgerResponseSchema,
+        {
+          errorFallback: "Could not load credit ledger"
+        }
+      )
     ]).pipe(
       Effect.map(([status, ledger]) => ({
         ok: true as const,
@@ -904,18 +990,22 @@ export const CreateCreditsCheckoutCmd = Command.make(
   "mesh/CreateCreditsCheckout",
   { args: { cents: Schema.Number } },
   ({ cents }) =>
-    fetchSchemaJsonEffect("/api/credits/checkout", CheckoutResponseSchema, {
-      ...jsonPostOptions({
+    meshRequestSchemaJsonEffect("POST", "/api/credits/checkout", CheckoutResponseSchema, {
+      body: {
         amountUsd: Math.round(cents / 100),
         successUrl: "/mesh/credits?topup=success",
         cancelUrl: "/mesh/credits?topup=cancelled"
-      }),
+      },
       errorFallback: "Credit checkout unavailable"
     }).pipe(
       Effect.map((res) => {
         const url = res.url?.trim() ?? ""
         if (url.length > 0 && typeof window !== "undefined") {
-          window.location.assign(url)
+          if (shouldUseNativeCloudApi()) {
+            window.open(url, "_blank", "noopener,noreferrer")
+          } else {
+            window.location.assign(url)
+          }
         }
         return {
           ok: url.length > 0,
@@ -969,9 +1059,50 @@ export const streamPlaygroundCompletion = (params: {
   Stream.unwrap(
     Effect.gen(function*() {
       const startedAtMs = Date.now()
-      const client = yield* HttpClient.HttpClient
       const modelWithTier =
         params.tier === "auto" ? params.model : `${params.model}@tier:${params.tier}`
+
+      if (shouldUseNativeCloudApi()) {
+        const res = yield* meshRequestSchemaJsonEffect(
+          "POST",
+          "/api/v1/chat/completions",
+          ChatCompletionJsonBodySchema,
+          {
+            body: {
+              model: modelWithTier,
+              temperature: params.temperature,
+              max_tokens: params.maxTokens,
+              stream: false,
+              messages: [{ role: "user", content: params.prompt }]
+            },
+            errorFallback: "Playground completion failed",
+            timeoutMs: 90_000
+          }
+        )
+        const content =
+          res.choices?.[0]?.message?.content ?? res.choices?.[0]?.delta?.content ?? ""
+        const elapsedSec = Math.max(0.05, (Date.now() - startedAtMs) / 1000)
+        const outTokens =
+          res.usage?.completion_tokens ?? Math.max(1, Math.ceil(content.length / 4))
+        const inTokens = res.usage?.prompt_tokens ?? Math.ceil(params.prompt.length / 4)
+        const costMicros = computeInferenceCostMicros({
+          model: res.model ?? params.model,
+          inputTokens: inTokens,
+          outputTokens: outTokens
+        })
+        const tps = Math.round(outTokens / elapsedSec)
+        const events: Array<PlaygroundStreamEvent> = []
+        if (content.length > 0) {
+          events.push({ _tag: "Delta", text: content, tokensPerSec: tps })
+        }
+        events.push({
+          _tag: "Done",
+          telemetrySummary: `${tps} tok/s, ${formatUsdCredits(costMicros)}`
+        })
+        return Stream.fromIterable<PlaygroundStreamEvent>(events)
+      }
+
+      const client = yield* HttpClient.HttpClient
       let req = HttpClientRequest.post(resolveAbsoluteUrl("/api/v1/chat/completions")).pipe(
         HttpClientRequest.setHeader("accept", "text/event-stream, application/json"),
         HttpClientRequest.bodyText(

@@ -698,8 +698,16 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/handoff-target"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/conversations?limit=50"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/conversations/conv_1"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/mesh"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/mesh/overview"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/mesh?tab=earn"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/xp/swarm/claim"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/credits/status"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/credits/ledger?limit=24"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/v1/chat/completions"))
         XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))
         XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/environments/../secret"))
+        XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/mesh/../admin"))
 
         // Wave T4 Local Direct Pairing state transitions (#14462).
         let origLocalOrigin = bridge.localPairedOrigin

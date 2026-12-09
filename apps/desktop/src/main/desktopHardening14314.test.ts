@@ -992,4 +992,99 @@ describe("Desktop security & process hardening (#14314)", () => {
       "https://openagents.test/api/v1/conversations/conv_1"
     ])
   })
+
+  it("allows Mesh, Swarm XP, Credits, Pair, and Playground completions paths through cloudApiRequest while rejecting disallowed paths", async () => {
+    const tmp = makeTempDir("oa-cloudapi-mesh-")
+    const seenRequests: Array<{ readonly method: string; readonly url: string }> = []
+    const authFile = path.join(tmp, "auth.json")
+    const dbFile = path.join(tmp, "desktop.db")
+    const store = createDesktopStore(dbFile)
+    const cipher = makeTestAesCipher()
+    fs.writeFileSync(
+      authFile,
+      JSON.stringify({
+        origin: "https://openagents.test",
+        accessToken: "tok_mesh_test",
+        refreshToken: "ref_mesh_test",
+        expiresAtMs: Date.now() + 3600_000,
+        accountId: "acct_mesh_1",
+        email: "mesh@openagents.com",
+        label: "Mesh User"
+      }),
+      "utf8"
+    )
+    try {
+      const mgr = new DesktopAuthManager({
+        store,
+        cipher,
+        authFilePath: authFile,
+        apiOrigin: "https://openagents.test",
+        fetchImpl: (async (input, init) => {
+          const url = String(input)
+          const method = String(init?.method ?? "GET").toUpperCase()
+          seenRequests.push({ method, url })
+          return new Response(JSON.stringify({ ok: true, echoedPath: url }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }) as typeof fetch
+      })
+
+      const allowedCases: ReadonlyArray<{
+        readonly method: "GET" | "POST" | "PATCH" | "DELETE"
+        readonly path: string
+        readonly body?: Record<string, unknown>
+      }> = [
+        { method: "GET", path: "/api/mesh" },
+        { method: "GET", path: "/api/mesh?tab=earn" },
+        { method: "GET", path: "/api/mesh/overview" },
+        { method: "GET", path: "/api/mesh/earn/status" },
+        { method: "POST", path: "/api/mesh/earn/preferences", body: { enabled: true } },
+        { method: "GET", path: "/api/mesh/topology" },
+        { method: "GET", path: "/api/mesh/forge/jobs" },
+        { method: "PATCH", path: "/api/mesh/api-keys/key_1", body: { minTier: "private" } },
+        { method: "DELETE", path: "/api/mesh/api-keys/key_1" },
+        { method: "POST", path: "/api/xp/swarm/claim", body: {} },
+        { method: "GET", path: "/api/credits/status" },
+        { method: "POST", path: "/api/credits/checkout", body: { amountUsd: 10 } },
+        { method: "GET", path: "/api/v1/credits/ledger?limit=24" },
+        { method: "POST", path: "/api/desktop/pair/init", body: {} },
+        {
+          method: "POST",
+          path: "/api/v1/chat/completions",
+          body: { model: "openagents", stream: false, messages: [{ role: "user", content: "hi" }] }
+        }
+      ]
+
+      for (const c of allowedCases) {
+        const res = await mgr.cloudApiRequest(c.method, c.path, c.body)
+        expect(res["ok"], `expected ${c.method} ${c.path} to succeed`).toBe(true)
+        expect(res["status"]).toBe(200)
+      }
+
+      const disallowedPaths = [
+        "/api/admin/secret",
+        "/api/mesh/../admin/secret",
+        "//evil.example/api/mesh/overview",
+        "/api/mesh/overview?foo=bar baz",
+        "/api/mesh/overview\nX-Injected: 1",
+        "/api/v1/chat/completions/extra",
+        "/api/internal/secrets"
+      ]
+
+      for (const badPath of disallowedPaths) {
+        const res = await mgr.cloudApiRequest("GET", badPath)
+        expect(res["ok"], `expected ${badPath} to be rejected`).toBe(false)
+        expect(res["status"]).toBe(400)
+        expect(res["error"]).toBe("Disallowed API path.")
+      }
+
+      expect(seenRequests).toHaveLength(allowedCases.length)
+      expect(seenRequests.map((r) => r.url)).toEqual(
+        allowedCases.map((c) => `https://openagents.test${c.path}`)
+      )
+    } finally {
+      store.close()
+    }
+  })
 })

@@ -232,6 +232,14 @@ export const renderAppSidebar = (
         current: model.activeView === "swarm",
         onSelect: AppMsg.SwarmOpenedView({}),
         testId: "app-sidebar-swarm"
+      },
+      {
+        key: "mesh",
+        label: "Mesh",
+        icon: "rings",
+        current: model.activeView === "mesh",
+        onSelect: AppMsg.MeshOpenedView(),
+        testId: "app-sidebar-mesh"
       }
     ],
     searchToggle: {

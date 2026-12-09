@@ -610,13 +610,14 @@ class MobileCloudSessionBridge(
         } else {
             emptyMap()
         }
+        val timeoutMs = if (cleanPath == "/api/v1/chat/completions") 90_000 else 25_000
         return withContext(Dispatchers.IO) {
             var lastErr: Throwable? = null
             var refreshedToken = false
             for (attempt in 0 until 3) {
                 try {
                     val token = auth.validAccessToken()
-                    val resp = authorizedRequest(method, cleanPath, bodyStr, token, 25_000, extraHeaders)
+                    val resp = authorizedRequest(method, cleanPath, bodyStr, token, timeoutMs, extraHeaders)
                     if (resp.status == 401 && !refreshedToken) {
                         refreshedToken = true
                         if (runCatching { auth.refreshed() }.isSuccess) continue
@@ -1379,6 +1380,11 @@ class MobileCloudSessionBridge(
             "/api/sessions",
             "/api/v1/conversations",
             "/api/sync/promote",
+            "/api/mesh",
+            "/api/xp/swarm",
+            "/api/credits",
+            "/api/v1/credits/ledger",
+            "/api/v1/chat/completions",
         )
 
         fun normalizeLocalPairedOrigin(rawOrigin: String): String? {

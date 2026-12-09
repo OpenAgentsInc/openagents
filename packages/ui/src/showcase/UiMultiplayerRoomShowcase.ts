@@ -349,7 +349,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                   initials: "CD",
                   theme: theme === "light" ? "light" : "dark",
                   creditsBadge: "$498.04",
-                  appVersion: "v1.0.0-rc14 · dev mockup",
+                  appVersion: "v1.0.0-rc15 · dev mockup",
                   showTeams: true,
                   envCount: 2
                 }

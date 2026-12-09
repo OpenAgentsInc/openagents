@@ -86,7 +86,7 @@ export const AppTeamDetails = Schema.Struct({
 })
 export type AppTeamDetails = typeof AppTeamDetails.Type
 
-export const AppWorkspaceView = Schema.Literals(["chat", "swarm"])
+export const AppWorkspaceView = Schema.Literals(["chat", "swarm", "mesh"])
 export type AppWorkspaceView = typeof AppWorkspaceView.Type
 
 export const AppTeamsProjectsState = Schema.Struct({
