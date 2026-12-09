@@ -13,6 +13,7 @@
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
 | Copy chat | `header-copy-chat` | Copies transcript markdown (optional) | Header `···` popup |
+| Surgery | `app-header-surgery-btn` | Toggles Behavioral Surgery 3D Studio right pane (`⌘⇧U`) | Header `···` popup |
 | Focus | `header-focus-btn` | Enters or exits focus mode (optional) | Header `···` popup |
 
 ## Findings

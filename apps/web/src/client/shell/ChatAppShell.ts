@@ -57,7 +57,12 @@ import {
   ChatVoiceStatus
 } from "./ChatTransport.ts"
 
-export type ChatRightPaneMode = "closed" | "chat_info" | "approvals" | "qwen4_inference"
+export type ChatRightPaneMode =
+  | "closed"
+  | "chat_info"
+  | "approvals"
+  | "qwen4_inference"
+  | "surgery_studio"
 
 export interface ChatAppShellHeaderOptions<Msg> {
   readonly className?: string | undefined

@@ -56,14 +56,19 @@ import { renderAppSidebar } from "./sidebarView.ts"
 import { renderSwarmClientPane } from "./swarmClientView.ts"
 import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
 import { renderAppChatInfoSidebar } from "./chatInfoView.ts"
-import { renderQwen4DebugRightPane } from "./subagentsAndJobsViews.ts"
+import {
+  renderQwen4DebugRightPane,
+  renderSurgeryStudioRightPane
+} from "./subagentsAndJobsViews.ts"
 import {
   isAppQwen4InferenceVizEligible,
   isQwen4PopoutWindowMode
 } from "../qwen4VizHelpers.ts"
+import { isSurgeryPopoutWindowMode } from "../surgeryStudioHelpers.ts"
 import {
   renderQwen4VizPane
 } from "./qwen4VizPaneView.ts"
+import { renderSurgeryStudioPane } from "./surgeryStudioPaneView.ts"
 import {
   renderActiveSurgicalLoraBanner,
   renderComposerProviderSetupBanner,
@@ -199,6 +204,12 @@ const renderInlineVoiceBar = (h: Html.H<AppMsg>, model: AppModel) => {
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     setLatestAppVoiceModel(model)
+    if (isSurgeryPopoutWindowMode()) {
+      return h.main
+        .class("oa-surgery-popout-shell")
+        .attrs({ "data-testid": "app-surgery-studio-popout-shell" })
+        .children(renderSurgeryStudioPane(h, model, false))
+    }
     if (isQwen4PopoutWindowMode()) {
       return h.main
         .class("oa-qwen4-popout-shell")
@@ -268,23 +279,29 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
         ? activeProjectId
         : model.authAccountId.trim() || "acct_local_dev"
     const showApprovalsPane = !model.focusMode && model.rightPaneMode === "approvals"
+    const showSurgeryStudioPane =
+      !model.focusMode && !showApprovalsPane && model.rightPaneMode === "surgery_studio"
     const showQwen4DebugPane =
       !model.focusMode &&
       !showApprovalsPane &&
+      !showSurgeryStudioPane &&
       showQwen4HudPill &&
       model.rightPaneMode === "qwen4_inference"
     const showChatInfoSidebar =
       !model.focusMode &&
       !showApprovalsPane &&
+      !showSurgeryStudioPane &&
       !showQwen4DebugPane &&
       model.chatInfoOpen
     const rightPaneMode = showApprovalsPane
       ? ("approvals" as const)
-      : showQwen4DebugPane
-        ? ("qwen4_inference" as const)
-        : showChatInfoSidebar
-          ? ("chat_info" as const)
-          : ("closed" as const)
+      : showSurgeryStudioPane
+        ? ("surgery_studio" as const)
+        : showQwen4DebugPane
+          ? ("qwen4_inference" as const)
+          : showChatInfoSidebar
+            ? ("chat_info" as const)
+            : ("closed" as const)
 
     const centerNode =
       model.activeView === "swarm"
@@ -973,11 +990,13 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
               }
             })
           )
-      : showQwen4DebugPane
-        ? renderQwen4DebugRightPane(h, model)
-        : showChatInfoSidebar
-          ? renderAppChatInfoSidebar(h, model, isBusy)
-          : null
+      : showSurgeryStudioPane
+        ? renderSurgeryStudioRightPane(h, model)
+        : showQwen4DebugPane
+          ? renderQwen4DebugRightPane(h, model)
+          : showChatInfoSidebar
+            ? renderAppChatInfoSidebar(h, model, isBusy)
+            : null
 
     return renderChatAppShellFrame(h, {
       platform: isMobileHost() ? "mobile" : "desktop",

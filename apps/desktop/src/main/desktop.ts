@@ -192,6 +192,7 @@ function ensureRuntime(): DesktopRuntime {
     dictation,
     qwen4TelemetryHub,
     qwen4Popout,
+    surgeryPopout,
     claudeDelegate,
     antigravityDelegate
   } = c
@@ -597,6 +598,7 @@ function ensureRuntime(): DesktopRuntime {
     qwen4TelemetryHub,
     agentQSplitRouter,
     qwen4Popout,
+    surgeryPopout,
     localModels,
     desktopHostSwarmSync: c.desktopHostSwarmSync,
     engine,

@@ -193,7 +193,8 @@ export const renderActiveSurgicalLoraBanner = (
   return ActiveSurgicalLoraComposerCard(h, {
     scorecard: srv.activeSurgicalScorecard,
     activeLoraPath: srv.activeLoraPath,
-    testId: "app-surgical-lora-banner"
+    testId: "app-surgical-lora-banner",
+    onInspect3d: AppMsg.OpenedSurgeryStudio({ mode: "surface" })
   })
 }
 

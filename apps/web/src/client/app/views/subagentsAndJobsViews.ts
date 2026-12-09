@@ -11,6 +11,7 @@ import { AppMsg } from "../msg.ts"
 import { clampRightPaneWidthPx, RIGHT_PANE_MIN_WIDTH_PX } from "../bridge.ts"
 import { AttachRightPaneResize } from "../subscriptions.ts"
 import { renderQwen4VizPane } from "./qwen4VizPaneView.ts"
+import { renderSurgeryStudioPane } from "./surgeryStudioPaneView.ts"
 
 export const bareMessagesEquivalent = (
   a: ReadonlyArray<AppMessage>,
@@ -136,5 +137,47 @@ export const renderQwen4DebugRightPane = (h: Html.H<AppMsg>, model: AppModel) =>
           )
         ),
       renderQwen4VizPane(h, model, true)
+    )
+}
+
+/** Right-pane split host for the 5-mode Behavioral Surgery 3D Studio. */
+export const renderSurgeryStudioRightPane = (h: Html.H<AppMsg>, model: AppModel) => {
+  const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
+  const clampedWidthPx = clampRightPaneWidthPx(model.rightPaneWidthPx, viewportW)
+  const paneStyle = model.rightPaneExpanded
+    ? { flexBasis: "75%", width: "75%", maxWidth: "75%" }
+    : { flexBasis: `${clampedWidthPx}px`, width: `${clampedWidthPx}px` }
+
+  return h.aside
+    .key("app-right-pane")
+    .class("oa-right-pane")
+    .style(paneStyle)
+    .attrs({
+      "data-testid": "app-right-pane",
+      "data-pane-mode": "surgery_studio",
+      "data-expanded": model.rightPaneExpanded ? "true" : "false",
+      "data-width-px": String(clampedWidthPx),
+      "aria-label": "Behavioral Surgery 3D Studio"
+    })
+    .children(
+      h.div
+        .key("app-right-pane-splitter")
+        .class("oa-right-pane-splitter")
+        .attrs({
+          role: "separator",
+          "aria-orientation": "vertical",
+          "aria-label": "Resize right pane",
+          "aria-valuemin": String(RIGHT_PANE_MIN_WIDTH_PX),
+          "aria-valuenow": String(clampedWidthPx),
+          tabindex: "0",
+          "data-width-px": String(clampedWidthPx),
+          "data-testid": "app-right-pane-splitter"
+        })
+        .onMount(
+          AttachRightPaneResize({}).pipe(
+            Mount.map(({ commit, widthPx }) => AppMsg.RightPaneResized({ widthPx, commit }))
+          )
+        ),
+      renderSurgeryStudioPane(h, model, true)
     )
 }

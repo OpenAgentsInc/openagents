@@ -54,6 +54,7 @@ import {
 import { getDisplayAppVersion, getUpdateSnapshot } from "./updater.ts"
 import { CoworkVmManager } from "./vm/coworkVmManager.ts"
 import { createQwen4InferencePopoutController } from "./windows/qwen4-inference-window.ts"
+import { createSurgeryStudioPopoutController } from "./windows/surgery-studio-window.ts"
 import { DesktopWindowRegistry } from "./windows/registry.ts"
 import { createDesktopWindowBus } from "./windows/windowBus.ts"
 import {
@@ -231,6 +232,11 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       windowBus.pushIdeEventToWeb({ kind: "qwen4_inference_popout", poppedOut })
   })
   qwen4PopoutRef = qwen4Popout
+
+  const surgeryPopout = createSurgeryStudioPopoutController({
+    onPopoutStateChanged: (poppedOut) =>
+      windowBus.pushIdeEventToWeb({ kind: "surgery_studio_popout", poppedOut })
+  })
 
   let hostSwarmSyncRef: DesktopHostSwarmSync | null = null
   const localModels = createLocalModelController({
@@ -548,6 +554,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     dictation,
     qwen4TelemetryHub,
     qwen4Popout,
+    surgeryPopout,
     coworkVmManager,
     claudeDelegate,
     antigravityDelegate,

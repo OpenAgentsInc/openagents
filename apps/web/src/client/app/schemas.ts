@@ -29,6 +29,7 @@ import {
   Qwen4InferenceTelemetryFrame,
   Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
+import { SURGERY_STUDIO_MODEL_SCHEMA_FIELDS } from "./surgeryStudioSchemas.ts"
 
 export * from "./localModelSchemas.ts"
 export * from "./swarmSchemas.ts"
@@ -1449,7 +1450,7 @@ export const AppModel = Schema.Struct({
   jobsStripExpanded: Schema.NullOr(Schema.Boolean),
   jobStoppingId: Schema.NullOr(Schema.String),
   jobLoadingId: Schema.NullOr(Schema.String),
-  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs", "qwen4_inference", "approvals"]),
+  rightPaneMode: Schema.Literals(["closed", "subagent", "jobs", "qwen4_inference", "surgery_studio", "approvals"]),
   rightPaneExpanded: Schema.Boolean,
   rightPaneWidthPx: Schema.Number,
   qwen4VizFocus: Qwen4FocusId,
@@ -1460,6 +1461,7 @@ export const AppModel = Schema.Struct({
   qwen4VizPoppedOut: Schema.Boolean,
   qwen4VizSeq: Schema.Number,
   qwen4VizNativeFrame: Schema.NullOr(Qwen4InferenceTelemetryFrame),
+  ...SURGERY_STUDIO_MODEL_SCHEMA_FIELDS,
   subagentsStripExpanded: Schema.NullOr(Schema.Boolean),
   subagentDraft: Schema.String,
   subagentSubmitting: Schema.Boolean,

@@ -25,6 +25,10 @@ import {
   Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
 import {
+  SurgeryModelFamilySchema,
+  SurgeryVizModeSchema
+} from "@openagentsinc/shared/behavioral-surgery-viz.ts"
+import {
   AppProjectItem,
   AppProjectWorkspaceData,
   AppTeamDetails,
@@ -632,7 +636,9 @@ export const AppMsg = UiSchema.TaggedEnum({
   LocalModelDismissedError: {},
 
   // Unified right split pane & Qwen4-35B-A3B Effect 3D Inference Visualizer
-  SwitchedRightPaneMode: { mode: Schema.Literals(["subagent", "jobs", "qwen4_inference"]) },
+  SwitchedRightPaneMode: {
+    mode: Schema.Literals(["subagent", "jobs", "qwen4_inference", "surgery_studio"])
+  },
   ToggledRightPaneExpanded: {},
   RightPaneResized: { widthPx: Schema.Number, commit: Schema.Boolean },
   ToggledQwen4InferenceViz: {},
@@ -652,6 +658,66 @@ export const AppMsg = UiSchema.TaggedEnum({
     accentMode: Schema.optional(Qwen4ViewerAccent),
     defaultFocus: Schema.optional(Qwen4FocusId),
     widthPx: Schema.optional(Schema.Number)
+  },
+
+  // Behavioral Surgery 3D Studio (@openagentsinc/effect-3d)
+  ToggledSurgeryStudio: {},
+  OpenedSurgeryStudio: {
+    mode: Schema.optional(SurgeryVizModeSchema),
+    armId: Schema.optional(Schema.Literals(["arm1_base", "arm2_spellbreaker", "arm3_psionic"]))
+  },
+  ClosedSurgeryStudio: {},
+  SurgeryStudioSelectedMode: {
+    mode: SurgeryVizModeSchema,
+    layerIndex: Schema.optional(Schema.Number)
+  },
+  SurgeryStudioSelectedFamily: { modelFamily: SurgeryModelFamilySchema },
+  SurgeryStudioSelectedArm: {
+    armId: Schema.Literals(["arm1_base", "arm2_spellbreaker", "arm3_psionic"])
+  },
+  SurgeryStudioSelectedLayer: { layerIndex: Schema.Number },
+  SurgeryStudioToggledProtectEdited: {},
+  SurgeryStudioToggledAccent: {},
+  SurgeryStudioToggledFreeze: {},
+  SurgeryStudioToggledLabels: {},
+  SurgeryStudioToggledDetails: { open: Schema.Boolean },
+  SurgeryStudioSwitchedSubpanel: {
+    subpanel: Schema.Literals(["inspector", "marketplace", "commission"])
+  },
+  SurgeryStudioRequestedPopout: { poppedOut: Schema.Boolean },
+  SurgeryStudioPopoutSettled: { poppedOut: Schema.Boolean },
+  SurgeryStudioSnapshotSynced: {
+    snapshot: Schema.Unknown,
+    poppedOut: Schema.Boolean
+  },
+  SurgeryStudioRequestedHotSwap: {
+    armId: Schema.Literals(["arm1_base", "arm2_spellbreaker", "arm3_psionic"])
+  },
+  SurgeryStudioHotSwapSettled: {
+    ok: Schema.Boolean,
+    note: Schema.String
+  },
+  SurgeryStudioSubmittedCommission: {
+    objectiveProfile: Schema.String,
+    varKeep: Schema.Number,
+    maxRank: Schema.Number,
+    maxKlNats: Schema.Number,
+    usdCapCents: Schema.Number
+  },
+  SurgeryStudioJobCommissioned: {
+    ok: Schema.Boolean,
+    note: Schema.String,
+    job: Schema.Struct({
+      jobId: Schema.String,
+      modelFamily: SurgeryModelFamilySchema,
+      objectiveProfile: Schema.String,
+      usdCapCents: Schema.Number,
+      varKeep: Schema.Number,
+      maxRank: Schema.Number,
+      maxKlNats: Schema.Number,
+      status: Schema.Literals(["queued", "running", "completed"]),
+      createdAtMs: Schema.Number
+    })
   },
 
   // Interactive question_asked forms (`forms.ask` / `question` tool / MCP elicitations / delegates)

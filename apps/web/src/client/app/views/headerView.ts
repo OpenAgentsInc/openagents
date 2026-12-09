@@ -43,6 +43,14 @@ export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionIte
       ...(model.rightPaneMode === "approvals" ? { checked: true } : {}),
       testId: "app-header-approvals-btn"
     },
+    {
+      value: "surgery",
+      label: "Surgery",
+      icon: "layers" as const,
+      detail: "⌘⇧U",
+      ...(model.rightPaneMode === "surgery_studio" ? { checked: true } : {}),
+      testId: "app-header-surgery-btn"
+    },
     { value: "focus", label: "Focus", icon: "maximize-2", detail: "⌘.", separatorBefore: true, testId: "app-header-focus-btn" }
   ]
 }
@@ -57,6 +65,8 @@ const appHeaderMenuTarget = (value: string): AppMsg | undefined => {
       return AppMsg.VoiceDisconnectRequested()
     case "approvals":
       return AppMsg.ToggledApprovalsDrawer()
+    case "surgery":
+      return AppMsg.ToggledSurgeryStudio()
     case "focus":
       return AppMsg.ToggledFocusMode()
     default:

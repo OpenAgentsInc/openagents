@@ -36,6 +36,7 @@ import type { AgentQSplitRouter } from "./psionic/agentQSplitRouter.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
 import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
 import type { Qwen4InferencePopoutController } from "./windows/qwen4-inference-window.ts"
+import type { SurgeryStudioPopoutController } from "./windows/surgery-studio-window.ts"
 import type { DesktopWindowRegistry } from "./windows/registry.ts"
 import type { DesktopWindowBus } from "./windows/windowBus.ts"
 import type { WorkingDirectorySwitcher } from "./workspace/workingDirSwitcher.ts"
@@ -136,6 +137,7 @@ export interface DesktopRuntime {
   readonly qwen4TelemetryHub: Qwen4TelemetryHub
   readonly agentQSplitRouter?: AgentQSplitRouter | undefined
   readonly qwen4Popout: Qwen4InferencePopoutController
+  readonly surgeryPopout?: SurgeryStudioPopoutController | undefined
   readonly localModels: LocalModelController
   readonly desktopHostSwarmSync?: DesktopHostSwarmSync | undefined
   readonly engine: OpenAgentsEngine

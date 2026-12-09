@@ -829,10 +829,11 @@ const adapterBaseName = (rawPath: string | null | undefined, fallback?: string):
   return fallback && fallback.trim().length > 0 ? fallback.trim() : "surgical-attention-lora.gguf"
 }
 
-export interface ActiveSurgicalLoraDisplayOptions {
+export interface ActiveSurgicalLoraDisplayOptions<Msg = never> {
   readonly scorecard: SurgeryScorecardDisplaySummary | null | undefined
   readonly activeLoraPath?: string | null | undefined
   readonly testId?: string | undefined
+  readonly onInspect3d?: Msg | undefined
 }
 
 /**
@@ -842,7 +843,7 @@ export interface ActiveSurgicalLoraDisplayOptions {
  */
 export const ActiveSurgicalLoraComposerCard = <Msg = never>(
   h: Html.H<Msg>,
-  options: ActiveSurgicalLoraDisplayOptions
+  options: ActiveSurgicalLoraDisplayOptions<Msg>
 ): UiSlot<Msg> => {
   const scorecard = options.scorecard
   if (scorecard === undefined || scorecard === null) {
@@ -878,7 +879,20 @@ export const ActiveSurgicalLoraComposerCard = <Msg = never>(
           h.span
             .attrs({ "data-testid": `${testId}-base-pin` })
             .class("text-tertiary tabular-nums")
-            .children(`base ${scorecard.baseModelSha256.slice(0, 12)}`)
+            .children(`base ${scorecard.baseModelSha256.slice(0, 12)}`),
+          options.onInspect3d !== undefined
+            ? h.button
+                .key("surgical-inspect-3d")
+                .attrs({
+                  type: "button",
+                  "data-testid": `${testId}-inspect-3d`
+                })
+                .class(
+                  "ml-auto rounded-md border border-subtle bg-surface-base px-2 py-0.5 text-[11px] font-medium text-primary hover:border-default"
+                )
+                .on("click", () => options.onInspect3d!)
+                .children("Inspect 3D")
+            : null
         ),
       SurgicalLoraScorecardStrip(h, scorecard, {
         testId: `${testId}-scorecard`,

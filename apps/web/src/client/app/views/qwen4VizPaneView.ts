@@ -126,6 +126,7 @@ export const renderQwen4VizPane = (
     })),
     { value: "freeze", label: model.qwen4VizFrozen ? "Resume" : "Freeze", separatorBefore: true },
     { value: "accent", label: "Switch palette" },
+    { value: "surgery", label: "Surgery 3D", separatorBefore: true },
     ...(isElectronLocalModelHost() && !isPopout ? [{ value: "popout", label: "Pop out" }] : []),
     ...(showStandaloneControls && !isPopout
       ? [{ value: "expand", label: model.rightPaneExpanded ? "Restore width" : "Expand" }]
@@ -141,6 +142,8 @@ export const renderQwen4VizPane = (
         return AppMsg.Qwen4VizToggledFreeze()
       case "accent":
         return AppMsg.Qwen4VizToggledAccent()
+      case "surgery":
+        return AppMsg.OpenedSurgeryStudio({ mode: "surface" })
       case "popout":
         return AppMsg.Qwen4VizRequestedPopout({ poppedOut: true })
       case "expand":

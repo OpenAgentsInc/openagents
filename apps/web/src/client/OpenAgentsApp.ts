@@ -122,6 +122,7 @@ import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSub
 import { INITIAL_APP_SWARM_UI_STATE } from "./app/swarmSchemas.ts"
 import { swarmHandlers } from "./app/update/swarmHandlers.ts"
 import { qwen4VizHandlers } from "./app/update/qwen4VizHandlers.ts"
+import { surgeryStudioHandlers } from "./app/update/surgeryStudioHandlers.ts"
 import { chatInfoHandlers } from "./app/update/chatInfoHandlers.ts"
 import {
   appChatInfoDiffKey,
@@ -351,6 +352,20 @@ export const OpenAgentsApp = Html.component({
       qwen4VizPoppedOut: false,
       qwen4VizSeq: 0,
       qwen4VizNativeFrame: null,
+      surgeryStudioMode: "surface" as const,
+      surgeryStudioFamily: "qwen4" as const,
+      surgeryStudioArmId: "arm3_psionic" as const,
+      surgeryStudioSelectedLayer: 3,
+      surgeryStudioAccent: "cyan" as const,
+      surgeryStudioFrozen: false,
+      surgeryStudioShowLabels: false,
+      surgeryStudioProtectEdited: true,
+      surgeryStudioDetailsOpen: false,
+      surgeryStudioSubpanel: "inspector" as const,
+      surgeryStudioPoppedOut: false,
+      surgeryStudioSnapshot: null,
+      surgeryStudioStatusNote: null,
+      surgeryStudioHotSwapBusy: false,
       subagentsStripExpanded: null,
       subagentDraft: "",
       subagentSubmitting: false,
@@ -422,6 +437,7 @@ export const OpenAgentsApp = Html.component({
     ...projectsSubagentsAndLocalModelHandlers,
     ...swarmHandlers,
     ...qwen4VizHandlers,
+    ...surgeryStudioHandlers,
     ...chatInfoHandlers
   },
   view: renderAppAppView

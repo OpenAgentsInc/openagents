@@ -6,6 +6,7 @@
 
 export * from "./att-verifier.ts"
 export * from "./behavioral-surgery.ts"
+export * from "./behavioral-surgery-viz.ts"
 export * from "./colleague-communication.ts"
 export * from "./company-alignment.ts"
 export * from "./decision-calibration.ts"

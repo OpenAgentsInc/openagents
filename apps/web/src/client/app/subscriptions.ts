@@ -152,6 +152,14 @@ export const bareWorkerEventsSubscription = Subscription.make(
             (ev.metaKey || ev.ctrlKey) &&
             ev.shiftKey &&
             !ev.altKey &&
+            ev.key.toLowerCase() === "u"
+          ) {
+            ev.preventDefault()
+            Queue.offerUnsafe(queue, AppMsg.ToggledSurgeryStudio())
+          } else if (
+            (ev.metaKey || ev.ctrlKey) &&
+            ev.shiftKey &&
+            !ev.altKey &&
             ev.key.toLowerCase() === "i" &&
             latestAppVoiceModel !== null &&
             isAppQwen4InferenceVizEligible(latestAppVoiceModel)
@@ -1270,6 +1278,12 @@ export const bareLocalModelSubscription = Subscription.make(
               Queue.offerUnsafe(
                 queue,
                 AppMsg.Qwen4VizPopoutSettled({ poppedOut: ev["poppedOut"] === true })
+              )
+            }
+            if (ev["kind"] === "surgery_studio_popout") {
+              Queue.offerUnsafe(
+                queue,
+                AppMsg.SurgeryStudioPopoutSettled({ poppedOut: ev["poppedOut"] === true })
               )
             }
             if (ev["kind"] === "qwen4_inference_prefs") {
