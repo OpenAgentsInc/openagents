@@ -28,6 +28,9 @@
 #load "@coax/crypto/ed25519.coax";
 #load "@coax/crypto/xchacha20_poly1305.coax";
 #load "@coax/crypto/aes_gcm.coax";
+#load "@coax/crypto/multi_kem.coax";
+#load "@coax/crypto/slh_dsa.coax";
+#load "@coax/crypto/shrincs.coax";
 #authority;
 
 OA3E_MAGIC_0 :: cast(u8) 0x4f; // 'O'
@@ -37,8 +40,9 @@ OA3E_MAGIC_3 :: cast(u8) 0x45; // 'E'
 OA3E_VERSION :: cast(u8) 3;
 
 OA3E_SUITE_MLKEM768_XCP    :: cast(u16) 0x0201; // X25519 + ML-KEM-768  + XChaCha20-Poly1305-CTX
-OA3E_SUITE_MLKEM1024_XCP   :: cast(u16) 0x0202; // X25519 + ML-KEM-1024 + XChaCha20-Poly1305-CTX (CNSA 2.0)
+OA3E_SUITE_MLKEM1024_XCP   :: cast(u16) 0x0202; // X25519 + ML-KEM-1024 + XChaCha20-Poly1305-CTX (CNSA 2.0 Level-5 default)
 OA3E_SUITE_MLKEM768_AESGCM :: cast(u16) 0x0203; // X25519 + ML-KEM-768  + AES-256-GCM
+OA3E_SUITE_ORTHOGONAL_XCP  :: cast(u16) 0x0301; // RFC-003: X25519 + ML-KEM-1024 + HQC-256 (+ optional OOB PSK) + XCP-CTX
 
 OA3E_HEADER_BYTES          :: 39;
 OA3E_COMMIT_TAG_BYTES      :: 32;
@@ -50,7 +54,29 @@ OA3E_WRAPPED_DEK_BYTES     :: 48; // dek(32) + Poly1305 tag(16)
 OA3E_FLAG_PQ_SENDER_SIG    :: cast(u16) 0x0001;
 OA3E_FLAG_EPOCH_DERIVED    :: cast(u16) 0x0002;
 OA3E_FLAG_HW_PSK           :: cast(u16) 0x0004;
-OA3E_FLAGS_KNOWN_MASK      :: cast(u16) 0x0007;
+OA3E_FLAG_HASH_SENDER_SIG  :: cast(u16) 0x0008;
+OA3E_FLAG_OOB_PSK          :: cast(u16) 0x0010;
+OA3E_FLAG_PACED_STREAM     :: cast(u16) 0x0020;
+OA3E_FLAGS_KNOWN_MASK      :: cast(u16) 0x003F;
+
+// Hash-based zero-algebraic-structure sender signature identifiers (RFC-003 §4.2).
+OA3E_HASH_SIG_SLH_DSA      :: cast(u8) 0x01;
+OA3E_HASH_SIG_SHRINCS      :: cast(u8) 0x02;
+
+// Orthogonal 0x0301 recipient entry size for MULTI_KEM_SUITE_MLKEM1024_HQC256 (0x0102):
+//   kid(8) || mk_suite_id(2be) || capsule_len(4be) || capsule(16021) || wrapped_dek(48) = 16083 B
+OA3E_ORTHO_RECIPIENT_HEADER_BYTES :: OA3E_KID_BYTES + 2 + 4;
+OA3E_RECIPIENT_ORTHO_XMH_BYTES    :: OA3E_ORTHO_RECIPIENT_HEADER_BYTES + MULTI_KEM_XMH_CT_BYTES + OA3E_WRAPPED_DEK_BYTES;
+
+// RFC-003 suite admission verdicts for #authority oa3e_admit_suite.
+OA3E_FAMILY_KNOWN_MASK         :: cast(u32) 0x1F;
+OA3E_FAMILY_PQ_OR_SYM          :: CRYPTO_FAMILY_PQ_MASK | CRYPTO_FAMILY_HASH_SYMMETRIC;
+OA3E_ADMIT_ALLOW               :: 0;
+OA3E_ADMIT_DENY_UNKNOWN_SUITE  :: 1;
+OA3E_ADMIT_DENY_UNKNOWN_FLAGS  :: 2;
+OA3E_ADMIT_DENY_BANNED_FAMILY  :: 3;
+OA3E_ADMIT_DENY_NOT_ORTHOGONAL :: 4;
+OA3E_ADMIT_DENY_NO_HASH_SIG    :: 5;
 
 OA3E_MIN_CHUNK_SIZE        :: cast(u32) 4096;
 OA3E_MAX_CHUNK_SIZE        :: cast(u32) 1048576;
@@ -111,24 +137,73 @@ Oa3eHeader :: struct {
 oa3e_suite_valid :: (suite_id: u16) -> bool #effects() {
   return suite_id == OA3E_SUITE_MLKEM768_XCP ||
          suite_id == OA3E_SUITE_MLKEM1024_XCP ||
-         suite_id == OA3E_SUITE_MLKEM768_AESGCM;
+         suite_id == OA3E_SUITE_MLKEM768_AESGCM ||
+         suite_id == OA3E_SUITE_ORTHOGONAL_XCP;
+}
+
+// Recommended default suite: Level-5 ML-KEM-1024 (0x0202) for structured spaces,
+// or Orthogonal PQ (0x0301) for sovereign/orthogonal spaces (RFC-003 §4.1).
+oa3e_recommended_suite :: (require_orthogonal: bool) -> u16 #effects() {
+  return ifx require_orthogonal then OA3E_SUITE_ORTHOGONAL_XCP else OA3E_SUITE_MLKEM1024_XCP;
+}
+
+// Fail-closed #authority suite & flag admission gate (RFC-003 §2.1, §4.1).
+oa3e_admit_suite :: (
+  suite_id: u16,
+  flags: u16,
+  require_orthogonal: bool,
+  banned_family_mask: u32,
+  require_hash_sig: bool
+) -> int #effects(all) {
+  if !oa3e_suite_valid(suite_id) { return OA3E_ADMIT_DENY_UNKNOWN_SUITE; }
+  if (flags & (0xFFFF ^ OA3E_FLAGS_KNOWN_MASK)) != 0 { return OA3E_ADMIT_DENY_UNKNOWN_FLAGS; }
+  has_oob_psk := (flags & OA3E_FLAG_OOB_PSK) != 0;
+  if has_oob_psk && suite_id != OA3E_SUITE_ORTHOGONAL_XCP {
+    return OA3E_ADMIT_DENY_UNKNOWN_FLAGS;
+  }
+  if (banned_family_mask & (CB_MAX32 ^ OA3E_FAMILY_KNOWN_MASK)) != 0 {
+    return OA3E_ADMIT_DENY_BANNED_FAMILY;
+  }
+  pq_mask: u32 = CRYPTO_FAMILY_STRUCTURED_LATTICE;
+  if suite_id == OA3E_SUITE_ORTHOGONAL_XCP {
+    pq_mask |= CRYPTO_FAMILY_CODE_BASED;
+    if has_oob_psk { pq_mask |= CRYPTO_FAMILY_HASH_SYMMETRIC; }
+  }
+  surviving := pq_mask & (banned_family_mask ^ OA3E_FAMILY_PQ_OR_SYM);
+  if surviving == 0 { return OA3E_ADMIT_DENY_BANNED_FAMILY; }
+  if require_orthogonal {
+    fam_count := ((surviving >> 1) & 1) + ((surviving >> 3) & 1) + ((surviving >> 4) & 1);
+    if fam_count < 2 { return OA3E_ADMIT_DENY_NOT_ORTHOGONAL; }
+  }
+  if require_hash_sig {
+    if (flags & OA3E_FLAG_HASH_SENDER_SIG) == 0 { return OA3E_ADMIT_DENY_NO_HASH_SIG; }
+    if (banned_family_mask & CRYPTO_FAMILY_HASH_SYMMETRIC) != 0 { return OA3E_ADMIT_DENY_BANNED_FAMILY; }
+  }
+  return OA3E_ADMIT_ALLOW;
 }
 
 oa3e_header_valid :: (h: Oa3eHeader) -> bool #effects() {
   if !oa3e_suite_valid(h.suite_id) { return false; }
   if h.chunk_size < OA3E_MIN_CHUNK_SIZE || h.chunk_size > OA3E_MAX_CHUNK_SIZE { return false; }
-  if (h.suite_id == OA3E_SUITE_MLKEM768_XCP || h.suite_id == OA3E_SUITE_MLKEM1024_XCP) &&
+  if (h.suite_id == OA3E_SUITE_MLKEM768_XCP ||
+      h.suite_id == OA3E_SUITE_MLKEM1024_XCP ||
+      h.suite_id == OA3E_SUITE_ORTHOGONAL_XCP) &&
      h.chunk_size > OA3E_XCP_MAX_CHUNK {
     return false;
   }
   if (h.flags & (0xFFFF ^ OA3E_FLAGS_KNOWN_MASK)) != 0 { return false; }
+  if (h.flags & OA3E_FLAG_OOB_PSK) != 0 && h.suite_id != OA3E_SUITE_ORTHOGONAL_XCP {
+    return false;
+  }
   epoch_derived := (h.flags & OA3E_FLAG_EPOCH_DERIVED) != 0;
   hw_psk := (h.flags & OA3E_FLAG_HW_PSK) != 0;
   if epoch_derived {
     return !hw_psk && h.n_recipients == 0;
   }
   if hw_psk {
-    return (h.suite_id == OA3E_SUITE_MLKEM768_XCP || h.suite_id == OA3E_SUITE_MLKEM1024_XCP) &&
+    return (h.suite_id == OA3E_SUITE_MLKEM768_XCP ||
+            h.suite_id == OA3E_SUITE_MLKEM1024_XCP ||
+            h.suite_id == OA3E_SUITE_ORTHOGONAL_XCP) &&
            h.n_recipients == 1;
   }
   return h.n_recipients >= 1 && h.n_recipients <= OA3E_MAX_RECIPIENTS;
@@ -1308,6 +1383,171 @@ oa3e_oaci_open_resp_chunk :: (
   for i: 0..<OA3E_OACI_NONCE_PREFIX_BYTES { nonce24[i] = n_resp_prefix16[i]; }
   _ = cb_store_be64(nonce24[..], OA3E_OACI_NONCE_PREFIX_BYTES, chunk_idx);
   return xcp_open(k_resp32, nonce24[..], aad_buf[0..<aad_len], ct, padded_pt_out[0..<pt_len], false);
+}
+
+// ------------------------------------------------ RFC-003 Orthogonal Suite 0x0301 & Hash-Only Sender Signatures
+
+// Derives 32-byte orthogonal recipient wrap key K_wrap = BLAKE3-DeriveKey("oa.oa3e.wrap.v3", ss_combined32).
+oa3e_derive_ortho_wrap_key :: (ss_combined32: [] u8, out_kwrap32: [] u8) -> bool #effects(all) {
+  if ss_combined32.count != 32 || out_kwrap32.count < 32 { return false; }
+  return oa3e_blake3_derive_key("oa.oa3e.wrap.v3", ss_combined32, out_kwrap32);
+}
+
+// Wraps a 32-byte DEK for an OA3E 0x0301 orthogonal recipient (X25519 + ML-KEM-1024 + HQC-256 + optional OOB PSK).
+// Output layout (16083 B): kid(8) || mk_suite_id(2be=0x0102) || capsule_len(4be=16021) || capsule(16021) || wrapped_dek(48).
+oa3e_wrap_dek_orthogonal :: (
+  hdr39: [] u8,
+  rx_pub8837: [] u8,
+  dek32: [] u8,
+  rand112: [] u8,
+  has_oob_psk: bool,
+  oob_psk32: [] u8,
+  out_entry16083: [] u8
+) -> bool #export_c #effects(all) {
+  h := oa3e_decode_header(hdr39);
+  if !h.ok || h.suite_id != OA3E_SUITE_ORTHOGONAL_XCP || (h.flags & OA3E_FLAG_EPOCH_DERIVED) != 0 {
+    return false;
+  }
+  if ((h.flags & OA3E_FLAG_OOB_PSK) != 0) != has_oob_psk { return false; }
+  if rx_pub8837.count != MULTI_KEM_XMH_PK_BYTES || dek32.count != OA3E_DEK_BYTES ||
+     rand112.count != MULTI_KEM_XMH_RAND_BYTES || out_entry16083.count < OA3E_RECIPIENT_ORTHO_XMH_BYTES {
+    return false;
+  }
+  if has_oob_psk && oob_psk32.count != MULTI_KEM_PSK_BYTES { return false; }
+
+  ss_combined: [32] u8;
+  k_wrap: [32] u8;
+  nonce24: [24] u8;
+  aad49: [49] u8; // hdr39(39) || kid(8) || mk_suite_id(2be)
+  defer {
+    secure_zero(ss_combined[..]); #assert crypto_zeroed(ss_combined[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(k_wrap[..]); #assert crypto_zeroed(k_wrap[..]); // mutant: equivalent // erases dead stack wrap key before return
+  }
+
+  _ = oa3e_recipient_kid(rx_pub8837, out_entry16083[0..<8]); // mutant: equivalent // callee writes fixed 8 B; next field starts at 8
+  out_entry16083[8] = cast,trunc(u8) (MULTI_KEM_SUITE_MLKEM1024_HQC256 >> 8);
+  out_entry16083[9] = cast,trunc(u8) MULTI_KEM_SUITE_MLKEM1024_HQC256;
+  _ = cb_store_be32(out_entry16083, 10, cast(u32) MULTI_KEM_XMH_CT_BYTES);
+
+  cap_start := OA3E_ORTHO_RECIPIENT_HEADER_BYTES;
+  cap_end := cap_start + MULTI_KEM_XMH_CT_BYTES;
+  if !multi_kem_x25519_mlkem1024_hqc256_encaps(
+    rx_pub8837, rand112, has_oob_psk, oob_psk32, out_entry16083[cap_start..<cap_end], ss_combined[..]
+  ) {
+    return false;
+  }
+  _ = oa3e_derive_ortho_wrap_key(ss_combined[..], k_wrap[..]);
+  for i: 0..<OA3E_HEADER_BYTES { aad49[i] = hdr39[i]; }
+  for i: 0..<10 { aad49[OA3E_HEADER_BYTES + i] = out_entry16083[i]; } // kid(8) || mk_suite_id(2be)
+  return xcp_seal(k_wrap[..], nonce24[..], aad49[..], dek32, out_entry16083[cap_end ..< cap_end + OA3E_WRAPPED_DEK_BYTES], false);
+}
+
+// Unwraps a 32-byte DEK from an OA3E 0x0301 orthogonal recipient entry (16083 B), verifying
+// header, OOB PSK flag match, mk_suite_id, capsule_len, recipient kid, and Poly1305 AEAD tag.
+oa3e_unwrap_dek_orthogonal :: (
+  hdr39: [] u8,
+  sk128: [] u8,
+  has_oob_psk: bool,
+  oob_psk32: [] u8,
+  entry16083: [] u8,
+  out_dek32: [] u8
+) -> bool #export_c #effects(all) {
+  h := oa3e_decode_header(hdr39);
+  if !h.ok || h.suite_id != OA3E_SUITE_ORTHOGONAL_XCP || (h.flags & OA3E_FLAG_EPOCH_DERIVED) != 0 {
+    return false;
+  }
+  if ((h.flags & OA3E_FLAG_OOB_PSK) != 0) != has_oob_psk { return false; }
+  if sk128.count != MULTI_KEM_XMH_SK_BYTES || entry16083.count != OA3E_RECIPIENT_ORTHO_XMH_BYTES ||
+     out_dek32.count < OA3E_DEK_BYTES {
+    return false;
+  }
+  if has_oob_psk && oob_psk32.count != MULTI_KEM_PSK_BYTES { return false; }
+
+  mk_suite := (cast(u16) entry16083[8] << 8) | cast(u16) entry16083[9];
+  cap_len := cb_load_be32(entry16083, 10).value;
+  if mk_suite != MULTI_KEM_SUITE_MLKEM1024_HQC256 || cap_len != cast(u32) MULTI_KEM_XMH_CT_BYTES {
+    return false;
+  }
+
+  rx_pub: [MULTI_KEM_XMH_PK_BYTES] u8;
+  sk_tmp: [MULTI_KEM_XMH_SK_BYTES] u8;
+  expected_kid: [OA3E_KID_BYTES] u8;
+  ss_combined: [32] u8;
+  k_wrap: [32] u8;
+  nonce24: [24] u8;
+  aad49: [49] u8;
+  defer {
+    secure_zero(sk_tmp[..]); #assert crypto_zeroed(sk_tmp[..]); // mutant: equivalent // erases dead stack sk copy before return
+    secure_zero(ss_combined[..]); #assert crypto_zeroed(ss_combined[..]); // mutant: equivalent // erases dead stack shared secret before return
+    secure_zero(k_wrap[..]); #assert crypto_zeroed(k_wrap[..]); // mutant: equivalent // erases dead stack wrap key before return
+  }
+  _ = multi_kem_x25519_mlkem1024_hqc256_keygen(sk128, rx_pub[..], sk_tmp[..]);
+  _ = oa3e_recipient_kid(rx_pub[..], expected_kid[..]);
+  if cb_ct_equal(expected_kid[..], entry16083[0..<OA3E_KID_BYTES]) != CB_MAX64 { return false; }
+
+  cap_start := OA3E_ORTHO_RECIPIENT_HEADER_BYTES;
+  cap_end := cap_start + MULTI_KEM_XMH_CT_BYTES;
+  if !multi_kem_x25519_mlkem1024_hqc256_decaps(
+    sk128, entry16083[cap_start..<cap_end], has_oob_psk, oob_psk32, ss_combined[..]
+  ) {
+    return false;
+  }
+  _ = oa3e_derive_ortho_wrap_key(ss_combined[..], k_wrap[..]);
+  for i: 0..<OA3E_HEADER_BYTES { aad49[i] = hdr39[i]; }
+  for i: 0..<10 { aad49[OA3E_HEADER_BYTES + i] = entry16083[i]; } // kid(8) || mk_suite_id(2be)
+  return xcp_open(k_wrap[..], nonce24[..], aad49[..], entry16083[cap_end ..< cap_end + OA3E_WRAPPED_DEK_BYTES], out_dek32[0..<OA3E_DEK_BYTES], false);
+}
+
+// Zero-algebraic-structure hash-based sender signature over oa3e_sig_digest (RFC-003 §4.2):
+//   - OA3E_HASH_SIG_SLH_DSA (0x01): FIPS 205 SLH-DSA
+//   - OA3E_HASH_SIG_SHRINCS (0x02): Dual-mode SHRINCS (659 B stateful / 4321 B stateless)
+oa3e_sign_hash_slh_dsa :: (
+  slh_alg: int,
+  ws: [] SlhDsaWork,
+  sk: [] u8,
+  digest32: [] u8,
+  sig_out: [] u8
+) -> bool #effects(all) {
+  if digest32.count != 32 { return false; }
+  ctx: [15] u8;
+  lbl := "oa.e2ee.v3.hsig";
+  for i: 0..<15 { ctx[i] = lbl[i]; }
+  return slh_sign_det(slh_alg, ws, sk, digest32, ctx[..], sig_out);
+}
+
+oa3e_sign_hash_shrincs :: (
+  ws: [] SlhDsaWork,
+  st: [] ShrincsState,
+  sk80: [] u8,
+  digest32: [] u8,
+  sig_out: [] u8
+) -> int #effects(all) {
+  if digest32.count != 32 { return 0; }
+  ctx: [15] u8;
+  lbl := "oa.e2ee.v3.hsig";
+  for i: 0..<15 { ctx[i] = lbl[i]; }
+  return shrincs_sign_auto(ws, st, sk80, digest32, ctx[..], sig_out);
+}
+
+oa3e_verify_hash_sender_sig :: (
+  hash_sig_alg: u8,
+  slh_alg: int,
+  ws: [] SlhDsaWork,
+  pk: [] u8,
+  digest32: [] u8,
+  sig: [] u8
+) -> bool #effects(all) {
+  if digest32.count != 32 { return false; }
+  ctx: [15] u8;
+  lbl := "oa.e2ee.v3.hsig";
+  for i: 0..<15 { ctx[i] = lbl[i]; }
+  if hash_sig_alg == OA3E_HASH_SIG_SLH_DSA {
+    return slh_verify(slh_alg, ws, pk, digest32, ctx[..], sig);
+  }
+  if hash_sig_alg == OA3E_HASH_SIG_SHRINCS {
+    return shrincs_verify(ws, pk, digest32, ctx[..], sig);
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------- checks
@@ -2525,4 +2765,250 @@ oa3e_oaci_open_resp_chunk :: (
   #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[0..<0], 5, false, ct_resp[..], pt_resp[..]);
   #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, false, ct_resp[0..<15], pt_resp[..]);
   #assert !oa3e_oaci_open_resp_chunk(k_resp[..], n_pref[..], rid[..], 5, false, ct_resp[..], pt_resp[0..<255]);
+}
+
+#test "RFC-003 OA3E: suite 0x0301 admission, recommended defaults, header flags & family-ban refusal" {
+  // Recommended suite helper promotes 0x0202 (ML-KEM-1024) for structured and 0x0301 for orthogonal
+  #assert oa3e_recommended_suite(false) == OA3E_SUITE_MLKEM1024_XCP;
+  #assert oa3e_recommended_suite(true) == OA3E_SUITE_ORTHOGONAL_XCP;
+
+  // Unknown suite, unknown flags, OOB_PSK on non-0x0301, and reserved ban bits fail closed
+  #assert oa3e_admit_suite(0x0299, 0, false, 0, false) == OA3E_ADMIT_DENY_UNKNOWN_SUITE;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, 0x0040, false, 0, false) == OA3E_ADMIT_DENY_UNKNOWN_FLAGS;
+  #assert oa3e_admit_suite(OA3E_SUITE_MLKEM1024_XCP, OA3E_FLAG_OOB_PSK, false, 0, false) == OA3E_ADMIT_DENY_UNKNOWN_FLAGS;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, 0, false, 0x20, false) == OA3E_ADMIT_DENY_BANNED_FAMILY;
+
+  // Structured suites (0x0201 / 0x0202 / 0x0203)
+  #assert oa3e_admit_suite(OA3E_SUITE_MLKEM1024_XCP, 0, false, 0, false) == OA3E_ADMIT_ALLOW;
+  #assert oa3e_admit_suite(OA3E_SUITE_MLKEM1024_XCP, 0, true, 0, false) == OA3E_ADMIT_DENY_NOT_ORTHOGONAL;
+  #assert oa3e_admit_suite(OA3E_SUITE_MLKEM1024_XCP, 0, false, CRYPTO_FAMILY_STRUCTURED_LATTICE, false) == OA3E_ADMIT_DENY_BANNED_FAMILY;
+
+  // Orthogonal suite 0x0301: survives STRUCTURED_LATTICE ban via CODE_BASED, and keeps 2 families with OOB_PSK
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, OA3E_FLAG_HASH_SENDER_SIG, true, 0, true) == OA3E_ADMIT_ALLOW;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, 0, false, CRYPTO_FAMILY_STRUCTURED_LATTICE, false) == OA3E_ADMIT_ALLOW;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, 0, true, CRYPTO_FAMILY_STRUCTURED_LATTICE, false) == OA3E_ADMIT_DENY_NOT_ORTHOGONAL;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, OA3E_FLAG_OOB_PSK | OA3E_FLAG_HASH_SENDER_SIG, true, CRYPTO_FAMILY_STRUCTURED_LATTICE, true) == OA3E_ADMIT_ALLOW;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, 0, false, CRYPTO_FAMILY_STRUCTURED_LATTICE | CRYPTO_FAMILY_CODE_BASED, false) == OA3E_ADMIT_DENY_BANNED_FAMILY;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, OA3E_FLAG_OOB_PSK, false, CRYPTO_FAMILY_STRUCTURED_LATTICE | CRYPTO_FAMILY_CODE_BASED, false) == OA3E_ADMIT_ALLOW;
+  // Missing or banned hash sender signature refused when require_hash_sig == true
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, OA3E_FLAG_PQ_SENDER_SIG, true, 0, true) == OA3E_ADMIT_DENY_NO_HASH_SIG;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, OA3E_FLAG_HASH_SENDER_SIG, true, CRYPTO_FAMILY_HASH_SYMMETRIC, true) == OA3E_ADMIT_DENY_BANNED_FAMILY;
+
+  // Header admission for 0x0301, OOB_PSK, HASH_SENDER_SIG, PACED_STREAM, HW_PSK, and chunk ceiling
+  h: Oa3eHeader;
+  h.suite_id = OA3E_SUITE_ORTHOGONAL_XCP;
+  h.epoch_id = 11;
+  for i: 0..<16 { h.object_id[i] = cast(u8) (0x30 + i); }
+  h.chunk_size = OA3E_XCP_MAX_CHUNK;
+  h.flags = OA3E_FLAG_OOB_PSK | OA3E_FLAG_HASH_SENDER_SIG | OA3E_FLAG_PACED_STREAM;
+  h.n_recipients = 1;
+  raw: [OA3E_HEADER_BYTES] u8;
+  #assert oa3e_encode_header(h, raw[..]);
+  dec := oa3e_decode_header(raw[..]);
+  #assert dec.ok && dec.suite_id == OA3E_SUITE_ORTHOGONAL_XCP && dec.flags == h.flags && dec.n_recipients == 1;
+
+  // 0x0301 rejects chunk_size > 4096, unknown flag bit 0x0040, and OOB_PSK on 0x0202
+  bad_h := h; bad_h.chunk_size = OA3E_XCP_MAX_CHUNK + 1; #assert !oa3e_header_valid(bad_h);
+  bad_h = h; bad_h.flags = 0x0040; #assert !oa3e_header_valid(bad_h);
+  bad_h = h; bad_h.suite_id = OA3E_SUITE_MLKEM1024_XCP; bad_h.flags = OA3E_FLAG_OOB_PSK; #assert !oa3e_header_valid(bad_h);
+  hw_h := h; hw_h.flags = OA3E_FLAG_HW_PSK | OA3E_FLAG_OOB_PSK; hw_h.n_recipients = 1; #assert oa3e_header_valid(hw_h);
+}
+
+#test "RFC-003 OA3E: suite 0x0301 wrap key KAT & fast bounds refusals" {
+  // Derive wrap key KAT & bounds
+  ss_kat: [32] u8; kw_kat: [32] u8; kw_ref: [32] u8;
+  for i: 0..<32 { ss_kat[i] = cast(u8) (0x21 + i); }
+  #assert !oa3e_derive_ortho_wrap_key(ss_kat[0..<31], kw_kat[..]);
+  #assert !oa3e_derive_ortho_wrap_key(ss_kat[..], kw_kat[0..<31]);
+  #assert oa3e_derive_ortho_wrap_key(ss_kat[..], kw_kat[..]);
+  #assert oa3e_blake3_derive_key("oa.oa3e.wrap.v3", ss_kat[..], kw_ref[..]);
+  #assert cb_ct_equal(kw_kat[..], kw_ref[..]) == CB_MAX64;
+
+  // Fast boundary refusals for wrap/unwrap without running HQC/SLH-DSA
+  h_psk: Oa3eHeader;
+  h_psk.suite_id = OA3E_SUITE_ORTHOGONAL_XCP;
+  h_psk.epoch_id = 42;
+  for i: 0..<16 { h_psk.object_id[i] = cast(u8) (0x10 + i); }
+  h_psk.chunk_size = OA3E_XCP_MAX_CHUNK;
+  h_psk.flags = OA3E_FLAG_OOB_PSK | OA3E_FLAG_HASH_SENDER_SIG;
+  h_psk.n_recipients = 1;
+  hdr_psk: [OA3E_HEADER_BYTES] u8;
+  #assert oa3e_encode_header(h_psk, hdr_psk[..]);
+
+  h_wrong := h_psk; h_wrong.suite_id = OA3E_SUITE_MLKEM1024_XCP; h_wrong.flags = 0;
+  hdr_wrong: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h_wrong, hdr_wrong[..]);
+  h_ep := h_psk; h_ep.flags = OA3E_FLAG_EPOCH_DERIVED; h_ep.n_recipients = 0;
+  hdr_ep: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h_ep, hdr_ep[..]);
+
+  rx_pub: [MULTI_KEM_XMH_PK_BYTES] u8;
+  rx_sk: [MULTI_KEM_XMH_SK_BYTES] u8;
+  rand112: [MULTI_KEM_XMH_RAND_BYTES] u8;
+  dek: [32] u8; oob_psk: [32] u8; out_dek: [32] u8;
+  entry: [OA3E_RECIPIENT_ORTHO_XMH_BYTES] u8;
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[0..<38], rx_pub[..], dek[..], rand112[..], true, oob_psk[..], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_wrong[..], rx_pub[..], dek[..], rand112[..], false, oob_psk[0..<0], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_ep[..], rx_pub[..], dek[..], rand112[..], false, oob_psk[0..<0], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[..], rand112[..], false, oob_psk[0..<0], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[0..<MULTI_KEM_XMH_PK_BYTES - 1], dek[..], rand112[..], true, oob_psk[..], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[0..<31], rand112[..], true, oob_psk[..], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[..], rand112[0..<111], true, oob_psk[..], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[..], rand112[..], true, oob_psk[..], entry[0..<OA3E_RECIPIENT_ORTHO_XMH_BYTES - 1]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[..], rand112[..], true, oob_psk[0..<31], entry[..]);
+  // Zero X25519 pk fails multi_kem_x25519_mlkem1024_hqc256_encaps fast before HQC
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[..], rand112[..], true, oob_psk[..], entry[..]);
+
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[0..<38], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_wrong[..], rx_sk[..], false, oob_psk[0..<0], entry[..], out_dek[..]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_ep[..], rx_sk[..], false, oob_psk[0..<0], entry[..], out_dek[..]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], false, oob_psk[0..<0], entry[..], out_dek[..]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[0..<127], true, oob_psk[..], entry[..], out_dek[..]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[0..<OA3E_RECIPIENT_ORTHO_XMH_BYTES - 1], out_dek[..]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[0..<31]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[0..<31], entry[..], out_dek[..]);
+  // Bad mk_suite and cap_len fail before keygen/decaps
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]);
+  entry[8] = cast,trunc(u8) (MULTI_KEM_SUITE_MLKEM1024_HQC256 >> 8);
+  entry[9] = cast,trunc(u8) MULTI_KEM_SUITE_MLKEM1024_HQC256;
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]);
+
+  // Fast bounds for hash sender signature helpers
+  ws: [1] SlhDsaWork;
+  st: [1] ShrincsState;
+  shr_pk: [SHRINCS_PK_BYTES] u8; shr_sk: [SHRINCS_SK_BYTES] u8; shr_sig: [SHRINCS_STATEFUL_SIG_BYTES] u8;
+  slh_sk: [SLH_128S_SK_BYTES] u8; slh_sig: [SLH_128F_SIG_BYTES] u8;
+  #assert oa3e_sign_hash_shrincs(ws[..], st[..], shr_sk[..], dek[0..<31], shr_sig[..]) == 0;
+  #assert !oa3e_sign_hash_slh_dsa(SLH_ALG_SHA2_128F, ws[..], slh_sk[..], dek[0..<31], slh_sig[..]);
+  #assert !oa3e_verify_hash_sender_sig(OA3E_HASH_SIG_SHRINCS, 0, ws[..], shr_pk[..], dek[0..<31], shr_sig[..]);
+  #assert !oa3e_verify_hash_sender_sig(0x99, 0, ws[..], shr_pk[..], dek[..], shr_sig[..]);
+}
+
+#test "RFC-003 OA3E: suite 0x0301 orthogonal multi-KEM DEK wrap/unwrap + OOB PSK & streaming round-trip" #steps 4000000000 {
+  seed128: [MULTI_KEM_XMH_SK_BYTES] u8;
+  rand112: [MULTI_KEM_XMH_RAND_BYTES] u8;
+  dek: [32] u8; oob_psk: [32] u8; bad_psk: [32] u8;
+  for i: 0..<MULTI_KEM_XMH_SK_BYTES { seed128[i] = cast,trunc(u8) (i * 17 + 3); }
+  for i: 0..<MULTI_KEM_XMH_RAND_BYTES { rand112[i] = cast,trunc(u8) (i * 23 + 7); }
+  for i: 0..<32 { dek[i] = cast(u8) (0x50 + i); oob_psk[i] = cast(u8) (0x80 + i); bad_psk[i] = oob_psk[i]; }
+  bad_psk[31] ^= 1;
+
+  rx_pub: [MULTI_KEM_XMH_PK_BYTES] u8;
+  rx_sk: [MULTI_KEM_XMH_SK_BYTES] u8;
+  #assert multi_kem_x25519_mlkem1024_hqc256_keygen(seed128[..], rx_pub[..], rx_sk[..]);
+
+  h_psk: Oa3eHeader;
+  h_psk.suite_id = OA3E_SUITE_ORTHOGONAL_XCP;
+  h_psk.epoch_id = 42;
+  for i: 0..<16 { h_psk.object_id[i] = cast(u8) (0x10 + i); }
+  h_psk.chunk_size = OA3E_XCP_MAX_CHUNK;
+  h_psk.flags = OA3E_FLAG_OOB_PSK | OA3E_FLAG_HASH_SENDER_SIG;
+  h_psk.n_recipients = 1;
+  hdr_psk: [OA3E_HEADER_BYTES] u8;
+  #assert oa3e_encode_header(h_psk, hdr_psk[..]);
+
+  entry: [OA3E_RECIPIENT_ORTHO_XMH_BYTES] u8;
+  out_dek: [32] u8;
+  #assert oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[..], rand112[..], true, oob_psk[..], entry[..]);
+  #assert oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]);
+  #assert cb_ct_equal(out_dek[..], dek[..]) == CB_MAX64;
+
+  // Wrong OOB PSK, tampered kid, tampered mk_suite/cap_len, tampered AEAD tag, and single-guard violations on valid inputs
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, bad_psk[..], entry[..], out_dek[..]);
+  entry[0] ^= 1; #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]); entry[0] ^= 1;
+  entry[8] ^= 1; #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]); entry[8] ^= 1;
+  entry[13] ^= 1; #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]); entry[13] ^= 1;
+  entry[OA3E_RECIPIENT_ORTHO_XMH_BYTES - 1] ^= 1;
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]);
+  entry[OA3E_RECIPIENT_ORTHO_XMH_BYTES - 1] ^= 1;
+  saved_x: [32] u8;
+  for i: 0..<32 { saved_x[i] = entry[OA3E_ORTHO_RECIPIENT_HEADER_BYTES + i]; entry[OA3E_ORTHO_RECIPIENT_HEADER_BYTES + i] = 0; }
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[..]);
+  for i: 0..<32 { entry[OA3E_ORTHO_RECIPIENT_HEADER_BYTES + i] = saved_x[i]; }
+
+  // Single-condition guard killers on valid rx_pub / rx_sk / entry (so skipping any guard would otherwise succeed!)
+  h_wrong := h_psk; h_wrong.suite_id = OA3E_SUITE_MLKEM1024_XCP; h_wrong.flags = 0;
+  hdr_wrong: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h_wrong, hdr_wrong[..]);
+  h_ep := h_psk; h_ep.flags = OA3E_FLAG_EPOCH_DERIVED; h_ep.n_recipients = 0;
+  hdr_ep: [OA3E_HEADER_BYTES] u8; #assert oa3e_encode_header(h_ep, hdr_ep[..]);
+  bad_hdr := hdr_psk; bad_hdr[0] = 0;
+  #assert !oa3e_wrap_dek_orthogonal(bad_hdr[..], rx_pub[..], dek[..], rand112[..], true, oob_psk[..], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_wrong[..], rx_pub[..], dek[..], rand112[..], false, oob_psk[0..<0], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_ep[..], rx_pub[..], dek[..], rand112[..], false, oob_psk[0..<0], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[0..<MULTI_KEM_XMH_PK_BYTES - 1], dek[..], rand112[..], true, oob_psk[..], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[0..<31], rand112[..], true, oob_psk[..], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[..], rand112[0..<111], true, oob_psk[..], entry[..]);
+  #assert !oa3e_wrap_dek_orthogonal(hdr_psk[..], rx_pub[..], dek[..], rand112[..], true, oob_psk[..], entry[0..<OA3E_RECIPIENT_ORTHO_XMH_BYTES - 1]);
+
+  // Forged AEAD wraps under bad_hdr / hdr_wrong / hdr_ep prove oa3e_unwrap_dek_orthogonal refuses
+  // invalid, non-0x0301, and epoch-derived headers even when the AEAD tag is cryptographically valid!
+  cap_start := OA3E_ORTHO_RECIPIENT_HEADER_BYTES;
+  cap_end := cap_start + MULTI_KEM_XMH_CT_BYTES;
+  ss_no_psk: [32] u8; kw_no_psk: [32] u8; n24: [24] u8; faad: [49] u8;
+  #assert multi_kem_x25519_mlkem1024_hqc256_decaps(rx_sk[..], entry[cap_start..<cap_end], false, oob_psk[0..<0], ss_no_psk[..]);
+  #assert oa3e_derive_ortho_wrap_key(ss_no_psk[..], kw_no_psk[..]);
+  for i: 0..<10 { faad[OA3E_HEADER_BYTES + i] = entry[i]; }
+  forged := entry;
+  // 1. bad_hdr (!h.ok, flags=0 so has_oob_psk=false matches if !h.ok were skipped)
+  bad_hdr_zero := hdr_wrong; bad_hdr_zero[0] = 0;
+  for i: 0..<OA3E_HEADER_BYTES { faad[i] = bad_hdr_zero[i]; }
+  #assert xcp_seal(kw_no_psk[..], n24[..], faad[..], dek[..], forged[cap_end ..< cap_end + OA3E_WRAPPED_DEK_BYTES], false);
+  #assert !oa3e_unwrap_dek_orthogonal(bad_hdr_zero[..], rx_sk[..], false, oob_psk[0..<0], forged[..], out_dek[..]);
+  // 2. hdr_wrong (h.ok && suite_id == 0x0202 != 0x0301)
+  for i: 0..<OA3E_HEADER_BYTES { faad[i] = hdr_wrong[i]; }
+  #assert xcp_seal(kw_no_psk[..], n24[..], faad[..], dek[..], forged[cap_end ..< cap_end + OA3E_WRAPPED_DEK_BYTES], false);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_wrong[..], rx_sk[..], false, oob_psk[0..<0], forged[..], out_dek[..]);
+  // 3. hdr_ep (h.ok && suite_id == 0x0301 && EPOCH_DERIVED set)
+  for i: 0..<OA3E_HEADER_BYTES { faad[i] = hdr_ep[i]; }
+  #assert xcp_seal(kw_no_psk[..], n24[..], faad[..], dek[..], forged[cap_end ..< cap_end + OA3E_WRAPPED_DEK_BYTES], false);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_ep[..], rx_sk[..], false, oob_psk[0..<0], forged[..], out_dek[..]);
+
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[0..<127], true, oob_psk[..], entry[..], out_dek[..]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[0..<OA3E_RECIPIENT_ORTHO_XMH_BYTES - 1], out_dek[..]);
+  #assert !oa3e_unwrap_dek_orthogonal(hdr_psk[..], rx_sk[..], true, oob_psk[..], entry[..], out_dek[0..<31]);
+
+  // Wrap & unwrap WITHOUT OOB PSK + streaming payload seal/open on 0x0301
+  h_no_psk := h_psk; h_no_psk.flags = OA3E_FLAG_HASH_SENDER_SIG;
+  hdr_no_psk: [OA3E_HEADER_BYTES] u8;
+  #assert oa3e_encode_header(h_no_psk, hdr_no_psk[..]);
+  #assert oa3e_wrap_dek_orthogonal(hdr_no_psk[..], rx_pub[..], dek[..], rand112[..], false, oob_psk[0..<0], entry[..]);
+  for i: 0..<32 { out_dek[i] = 0; }
+  #assert oa3e_unwrap_dek_orthogonal(hdr_no_psk[..], rx_sk[..], false, oob_psk[0..<0], entry[..], out_dek[..]);
+  #assert cb_ct_equal(out_dek[..], dek[..]) == CB_MAX64;
+
+  hdr_hash: [32] u8; commit_tag: [32] u8;
+  #assert oa3e_header_hash(hdr_no_psk[..], entry[..], hdr_hash[..]);
+  #assert oa3e_commit_tag(dek[..], hdr_hash[..], commit_tag[..]);
+  pt_msg := "RFC-003 orthogonal 0x0301";
+  pt_buf: [25] u8; for i: 0..<25 { pt_buf[i] = pt_msg[i]; }
+  ct_buf: [41] u8; rec_buf: [25] u8; aad_b: [4] u8;
+  #assert oa3e_seal_stream(h_no_psk, dek[..], hdr_hash[..], aad_b[..], pt_buf[..], ct_buf[..]) == 41;
+  #assert oa3e_open_stream(h_no_psk, out_dek[..], hdr_hash[..], aad_b[..], ct_buf[..], rec_buf[..]) == 25;
+  #assert cb_ct_equal(rec_buf[..], pt_buf[..]) == CB_MAX64;
+}
+
+#test "RFC-003 OA3E: SHRINCS hash-only sender signature over oa3e_sig_digest" #steps 2000000000 {
+  sig_dig: [32] u8; for i: 0..<32 { sig_dig[i] = cast(u8) (0xC0 + i); }
+  bad_dig := sig_dig; bad_dig[0] ^= 1;
+  ws: [1] SlhDsaWork;
+  st: [1] ShrincsState;
+  #assert shrincs_state_init_fresh(st[..]);
+  hseed48: [48] u8; for i: 0..<48 { hseed48[i] = cast,trunc(u8) (i * 19 + 11); }
+  shr_pk: [SHRINCS_PK_BYTES] u8; shr_sk: [SHRINCS_SK_BYTES] u8;
+  #assert shrincs_keygen(ws[..], hseed48[..], shr_pk[..], shr_sk[..]);
+  shr_sig: [SHRINCS_STATEFUL_SIG_BYTES] u8;
+  #assert oa3e_sign_hash_shrincs(ws[..], st[..], shr_sk[..], sig_dig[..], shr_sig[..]) == SHRINCS_STATEFUL_SIG_BYTES;
+  #assert oa3e_verify_hash_sender_sig(OA3E_HASH_SIG_SHRINCS, 0, ws[..], shr_pk[..], sig_dig[..], shr_sig[..]);
+  #assert !oa3e_verify_hash_sender_sig(OA3E_HASH_SIG_SHRINCS, 0, ws[..], shr_pk[..], bad_dig[..], shr_sig[..]);
+}
+
+#test "RFC-003 OA3E: SLH-DSA hash-only sender signature over oa3e_sig_digest" #steps 4000000000 {
+  sig_dig: [32] u8; for i: 0..<32 { sig_dig[i] = cast(u8) (0xD0 + i); }
+  bad_dig := sig_dig; bad_dig[0] ^= 1;
+  ws: [1] SlhDsaWork;
+  hseed48: [48] u8; for i: 0..<48 { hseed48[i] = cast,trunc(u8) (i * 19 + 11); }
+  slh_pk: [SLH_128S_PK_BYTES] u8; slh_sk: [SLH_128S_SK_BYTES] u8;
+  #assert slh_keygen(SLH_ALG_SHA2_128F, ws[..], hseed48[..], slh_pk[..], slh_sk[..]);
+  slh_sig: [SLH_128F_SIG_BYTES] u8;
+  #assert oa3e_sign_hash_slh_dsa(SLH_ALG_SHA2_128F, ws[..], slh_sk[..], sig_dig[..], slh_sig[..]);
+  #assert oa3e_verify_hash_sender_sig(OA3E_HASH_SIG_SLH_DSA, SLH_ALG_SHA2_128F, ws[..], slh_pk[..], sig_dig[..], slh_sig[..]);
+  #assert !oa3e_verify_hash_sender_sig(OA3E_HASH_SIG_SLH_DSA, SLH_ALG_SHA2_128F, ws[..], slh_pk[..], bad_dig[..], slh_sig[..]);
 }

@@ -8,6 +8,7 @@
 import {
   aes256GcmOpen,
   aes256GcmSeal,
+  blake3DeriveKey,
   blake3Hash,
   blake3Keyed,
   hkdfSha256,
@@ -40,7 +41,44 @@ export const OA3E_MAX_RECIPIENTS = 64 as const
 export const OA3E_FLAG_PQ_SENDER_SIG = 0x0001 as const
 export const OA3E_FLAG_EPOCH_DERIVED_DEK = 0x0002 as const
 export const OA3E_FLAG_HW_PSK = 0x0004 as const
-export const OA3E_FLAGS_KNOWN_MASK = 0x0007 as const
+export const OA3E_FLAG_HASH_SENDER_SIG = 0x0008 as const
+export const OA3E_FLAG_OOB_PSK = 0x0010 as const
+export const OA3E_FLAG_PACED_STREAM = 0x0020 as const
+export const OA3E_FLAGS_KNOWN_MASK = 0x003f as const
+
+export const OA3E_HASH_SIG_SLH_DSA = 0x01 as const
+export const OA3E_HASH_SIG_SHRINCS = 0x02 as const
+export type Oa3eHashSigAlg = typeof OA3E_HASH_SIG_SLH_DSA | typeof OA3E_HASH_SIG_SHRINCS
+
+// Shared RFC-003 cryptographic family bitmask (Coax / Psionic / OpenAgents).
+export const CRYPTO_FAMILY_CLASSICAL_ECC = 0x01 as const
+export const CRYPTO_FAMILY_STRUCTURED_LATTICE = 0x02 as const
+export const CRYPTO_FAMILY_UNSTRUCTURED_LATTICE = 0x04 as const
+export const CRYPTO_FAMILY_CODE_BASED = 0x08 as const
+export const CRYPTO_FAMILY_HASH_SYMMETRIC = 0x10 as const
+export const CRYPTO_FAMILY_PQ_MASK = 0x0e as const
+export const CRYPTO_FAMILY_KNOWN_MASK = 0x1f as const
+
+// Multi-KEM combiner constants (`vendor/coax/coax/lib/crypto/multi_kem.coax`, RFC-003 §3).
+export const MULTI_KEM_DOMAIN = "oa.multikem.v1" as const
+export const MULTI_KEM_SUITE_MLKEM1024_FRODO1344 = 0x0101 as const
+export const MULTI_KEM_SUITE_MLKEM1024_HQC256 = 0x0102 as const
+export const MULTI_KEM_SUITE_ORTHOGONAL_FULL = 0x0103 as const
+export const MULTI_KEM_SUITE_NONLATTICE_HQC256_PSK = 0x0104 as const
+
+// OA3E #authority suite admission verdicts (`runtime/crypto/pqc_envelope_v3.coax`).
+export const OA3E_ADMIT_ALLOW = 0 as const
+export const OA3E_ADMIT_DENY_UNKNOWN_SUITE = 1 as const
+export const OA3E_ADMIT_DENY_UNKNOWN_FLAGS = 2 as const
+export const OA3E_ADMIT_DENY_BANNED_FAMILY = 3 as const
+export const OA3E_ADMIT_DENY_NOT_ORTHOGONAL = 4 as const
+export const OA3E_ADMIT_DENY_NO_HASH_SIG = 5 as const
+
+// Convex sync-egress-gate #authority crypto-family verdicts (`runtime/convex-sync/sync-egress-gate.coax`).
+export const CXS_CRYPTO_ALLOW = 0 as const
+export const CXS_CRYPTO_DENY_BANNED_FAMILY = 1 as const
+export const CXS_CRYPTO_DENY_NOT_ORTHOGONAL = 2 as const
+export const CXS_CRYPTO_DENY_NO_HASH_ROOT = 3 as const
 
 export const OA3E_P256_PK_BYTES = 65 as const
 export const OA3E_P256_SK_BYTES = 32 as const
@@ -57,13 +95,15 @@ export const OA3E_OACI_PAD_BUCKET_MAX = 16_777_216 as const
 export const OA3E_OACI_MAX_REQUEST_ID_BYTES = 128 as const
 
 export const OA3E_SUITE_MLKEM768_XCHACHA20 = 0x0201 as const
-export const OA3E_SUITE_MLKEM1024_XCHACHA20 = 0x0202 as const // CNSA 2.0
+export const OA3E_SUITE_MLKEM1024_XCHACHA20 = 0x0202 as const // CNSA 2.0 Level-5 structured default
 export const OA3E_SUITE_MLKEM768_AES256GCM = 0x0203 as const
+export const OA3E_SUITE_ORTHOGONAL_XCP = 0x0301 as const // RFC-003 Orthogonal PQ suite
 
 export type Oa3eSuiteId =
   | typeof OA3E_SUITE_MLKEM768_XCHACHA20
   | typeof OA3E_SUITE_MLKEM1024_XCHACHA20
   | typeof OA3E_SUITE_MLKEM768_AES256GCM
+  | typeof OA3E_SUITE_ORTHOGONAL_XCP
 
 export type Oa3eKemAlgorithm = "x25519-ml-kem-768" | "x25519-ml-kem-1024"
 export type Oa3eSigAlgorithm = "ed25519-ml-dsa-65" | "ed25519-ml-dsa-87"
@@ -118,6 +158,18 @@ export const OA3E_SUITES: Readonly<Record<Oa3eSuiteId, Oa3eSuiteSpec>> = {
     ed25519SigBytes: 64,
     mldsaSigBytes: 3309,
     sigTrailerBytes: OA3E_KID_BYTES + 64 + 3309
+  },
+  [OA3E_SUITE_ORTHOGONAL_XCP]: {
+    suiteId: OA3E_SUITE_ORTHOGONAL_XCP,
+    name: "X25519+ML-KEM-1024+HQC-256+XChaCha20-Poly1305-CTX (RFC-003 Orthogonal)",
+    kem: "x25519-ml-kem-1024",
+    sig: "ed25519-ml-dsa-87",
+    aead: "xchacha20-poly1305",
+    kemPublicKeyBytes: 32 + 1568, // base hybrid pk (0x0301 recipient entries are self-delimiting)
+    kemCapsuleBytes: 32 + 1568,
+    ed25519SigBytes: 64,
+    mldsaSigBytes: 4627,
+    sigTrailerBytes: OA3E_KID_BYTES + 64 + 4627
   }
 }
 
@@ -125,11 +177,232 @@ export const getOa3eSuiteSpec = (suiteId: number): Oa3eSuiteSpec => {
   if (
     suiteId === OA3E_SUITE_MLKEM768_XCHACHA20 ||
     suiteId === OA3E_SUITE_MLKEM1024_XCHACHA20 ||
-    suiteId === OA3E_SUITE_MLKEM768_AES256GCM
+    suiteId === OA3E_SUITE_MLKEM768_AES256GCM ||
+    suiteId === OA3E_SUITE_ORTHOGONAL_XCP
   ) {
     return OA3E_SUITES[suiteId]
   }
   throw new Error(`Unsupported OA3E suite_id: 0x${suiteId.toString(16)}`)
+}
+
+/** Recommended OA3E default suite: 0x0202 (ML-KEM-1024 Level-5) or 0x0301 (Orthogonal PQ). */
+export const getRecommendedOa3eSuite = (requireOrthogonal = false): Oa3eSuiteId =>
+  requireOrthogonal ? OA3E_SUITE_ORTHOGONAL_XCP : OA3E_SUITE_MLKEM1024_XCHACHA20
+
+const multiKemSuiteFamilies = (suiteId: number): number => {
+  if (suiteId === MULTI_KEM_SUITE_MLKEM1024_FRODO1344) {
+    return (
+      CRYPTO_FAMILY_CLASSICAL_ECC |
+      CRYPTO_FAMILY_STRUCTURED_LATTICE |
+      CRYPTO_FAMILY_UNSTRUCTURED_LATTICE
+    )
+  }
+  if (suiteId === MULTI_KEM_SUITE_MLKEM1024_HQC256) {
+    return (
+      CRYPTO_FAMILY_CLASSICAL_ECC |
+      CRYPTO_FAMILY_STRUCTURED_LATTICE |
+      CRYPTO_FAMILY_CODE_BASED
+    )
+  }
+  if (suiteId === MULTI_KEM_SUITE_ORTHOGONAL_FULL) {
+    return (
+      CRYPTO_FAMILY_CLASSICAL_ECC |
+      CRYPTO_FAMILY_STRUCTURED_LATTICE |
+      CRYPTO_FAMILY_UNSTRUCTURED_LATTICE |
+      CRYPTO_FAMILY_CODE_BASED
+    )
+  }
+  if (suiteId === MULTI_KEM_SUITE_NONLATTICE_HQC256_PSK) {
+    return (
+      CRYPTO_FAMILY_CLASSICAL_ECC |
+      CRYPTO_FAMILY_CODE_BASED |
+      CRYPTO_FAMILY_HASH_SYMMETRIC
+    )
+  }
+  return 0
+}
+
+/**
+ * Byte-for-byte isomorphic match for `#authority multi_kem_transcript_hash`
+ * (`vendor/coax/coax/lib/crypto/multi_kem.coax`): `SHA3-256(ct || pk)`.
+ */
+export const multiKemTranscriptHash = (ct: Uint8Array, pk: Uint8Array): Uint8Array =>
+  sha3_256(concatBytes(ct, pk))
+
+/**
+ * Byte-for-byte isomorphic match for `#authority multi_kem_combine`
+ * (`vendor/coax/coax/lib/crypto/multi_kem.coax`, RFC-003 §3):
+ *   `SHA3-256("oa.multikem.v1" || be16(suiteId) || u8(ssCount) || u8(hasPsk) || ssConcat || [psk32] || transcriptHash32)`
+ */
+export const multiKemCombine = (input: {
+  readonly suiteId: number
+  readonly sharedSecrets: ReadonlyArray<Uint8Array>
+  readonly psk32?: Uint8Array | undefined
+  readonly transcriptHash32: Uint8Array
+}): Uint8Array => {
+  if (multiKemSuiteFamilies(input.suiteId) === 0) {
+    throw new RangeError(`Unknown oa.multikem.v1 suite_id: 0x${input.suiteId.toString(16)}`)
+  }
+  const ssCount = input.sharedSecrets.length
+  if (ssCount < 1 || ssCount > 4) {
+    throw new RangeError(`oa.multikem.v1 ssCount must be in 1..4 (got ${ssCount})`)
+  }
+  for (let i = 0; i < ssCount; i++) {
+    if (input.sharedSecrets[i]!.length !== 32) {
+      throw new RangeError(`oa.multikem.v1 sharedSecret[${i}] must be 32 bytes`)
+    }
+  }
+  const hasPsk = input.psk32 !== undefined
+  if (hasPsk && input.psk32!.length !== 32) {
+    throw new RangeError(`oa.multikem.v1 psk32 must be 32 bytes (got ${input.psk32!.length})`)
+  }
+  if (input.transcriptHash32.length !== 32) {
+    throw new RangeError(
+      `oa.multikem.v1 transcriptHash32 must be 32 bytes (got ${input.transcriptHash32.length})`
+    )
+  }
+  const parts: Array<Uint8Array> = [
+    utf8Encode(MULTI_KEM_DOMAIN),
+    writeU16Be(input.suiteId),
+    new Uint8Array([ssCount, hasPsk ? 1 : 0]),
+    ...input.sharedSecrets
+  ]
+  if (hasPsk) {
+    parts.push(input.psk32!)
+  }
+  parts.push(input.transcriptHash32)
+  return sha3_256(concatBytes(...parts))
+}
+
+/** RFC-003 §4.2 orthogonal wrap key: `BLAKE3-DeriveKey("oa.oa3e.wrap.v3", ssCombined32)`. */
+export const deriveOa3eOrthoWrapKey = (ssCombined32: Uint8Array): Uint8Array => {
+  if (ssCombined32.length !== 32) {
+    throw new RangeError(`ssCombined32 must be 32 bytes (got ${ssCombined32.length})`)
+  }
+  return blake3DeriveKey("oa.oa3e.wrap.v3", ssCombined32, 32)
+}
+
+/**
+ * Byte-for-byte parity with `#authority oa3e_admit_suite` (`runtime/crypto/pqc_envelope_v3.coax`).
+ */
+export const admitOa3eSuite = (input: {
+  readonly suiteId: number
+  readonly flags: number
+  readonly requireOrthogonal: boolean
+  readonly bannedFamilyMask: number
+  readonly requireHashSig: boolean
+}): number => {
+  const { suiteId, flags, requireOrthogonal, bannedFamilyMask, requireHashSig } = input
+  if (
+    suiteId !== OA3E_SUITE_MLKEM768_XCHACHA20 &&
+    suiteId !== OA3E_SUITE_MLKEM1024_XCHACHA20 &&
+    suiteId !== OA3E_SUITE_MLKEM768_AES256GCM &&
+    suiteId !== OA3E_SUITE_ORTHOGONAL_XCP
+  ) {
+    return OA3E_ADMIT_DENY_UNKNOWN_SUITE
+  }
+  if ((flags & ~OA3E_FLAGS_KNOWN_MASK) !== 0) {
+    return OA3E_ADMIT_DENY_UNKNOWN_FLAGS
+  }
+  const hasOobPsk = (flags & OA3E_FLAG_OOB_PSK) !== 0
+  if (hasOobPsk && suiteId !== OA3E_SUITE_ORTHOGONAL_XCP) {
+    return OA3E_ADMIT_DENY_UNKNOWN_FLAGS
+  }
+  if (((bannedFamilyMask >>> 0) & ~CRYPTO_FAMILY_KNOWN_MASK) !== 0) {
+    return OA3E_ADMIT_DENY_BANNED_FAMILY
+  }
+  let pqMask: number = CRYPTO_FAMILY_STRUCTURED_LATTICE
+  if (suiteId === OA3E_SUITE_ORTHOGONAL_XCP) {
+    pqMask |= CRYPTO_FAMILY_CODE_BASED
+    if (hasOobPsk) pqMask |= CRYPTO_FAMILY_HASH_SYMMETRIC
+  }
+  const surviving = pqMask & ((bannedFamilyMask ^ 0x1e) & 0x1e)
+  if (surviving === 0) {
+    return OA3E_ADMIT_DENY_BANNED_FAMILY
+  }
+  if (requireOrthogonal) {
+    const famCount =
+      ((surviving >>> 1) & 1) +
+      ((surviving >>> 2) & 1) +
+      ((surviving >>> 3) & 1) +
+      ((surviving >>> 4) & 1)
+    if (famCount < 2) {
+      return OA3E_ADMIT_DENY_NOT_ORTHOGONAL
+    }
+  }
+  if (requireHashSig) {
+    if ((flags & OA3E_FLAG_HASH_SENDER_SIG) === 0) {
+      return OA3E_ADMIT_DENY_NO_HASH_SIG
+    }
+    if ((bannedFamilyMask & CRYPTO_FAMILY_HASH_SYMMETRIC) !== 0) {
+      return OA3E_ADMIT_DENY_BANNED_FAMILY
+    }
+  }
+  return OA3E_ADMIT_ALLOW
+}
+
+/**
+ * Byte-for-byte parity with `#authority cxs_admit_crypto_family`
+ * (`runtime/convex-sync/sync-egress-gate.coax`, RFC-003 §5.4).
+ */
+export const admitCryptoFamily = (input: {
+  readonly suiteId: number
+  readonly hasHashRoot: boolean
+  readonly hasPsk: boolean
+  readonly requireOrthogonal: boolean
+  readonly requireHashRoot: boolean
+  readonly bannedFamilyMask: number
+}): number => {
+  const { suiteId, hasHashRoot, hasPsk, requireOrthogonal, requireHashRoot, bannedFamilyMask } =
+    input
+  if (((bannedFamilyMask >>> 0) & ~CRYPTO_FAMILY_KNOWN_MASK) !== 0) {
+    return CXS_CRYPTO_DENY_BANNED_FAMILY
+  }
+  let pqMask = 0
+  if (
+    suiteId === OA3E_SUITE_MLKEM768_XCHACHA20 ||
+    suiteId === OA3E_SUITE_MLKEM1024_XCHACHA20 ||
+    suiteId === OA3E_SUITE_MLKEM768_AES256GCM ||
+    suiteId === 0xf001 ||
+    suiteId === 0xf002
+  ) {
+    pqMask = CRYPTO_FAMILY_STRUCTURED_LATTICE
+  } else if (suiteId === OA3E_SUITE_ORTHOGONAL_XCP) {
+    pqMask = CRYPTO_FAMILY_STRUCTURED_LATTICE | CRYPTO_FAMILY_CODE_BASED
+  } else if (suiteId === 0xf003) {
+    pqMask =
+      CRYPTO_FAMILY_STRUCTURED_LATTICE |
+      CRYPTO_FAMILY_UNSTRUCTURED_LATTICE |
+      CRYPTO_FAMILY_CODE_BASED
+  } else {
+    return CXS_CRYPTO_DENY_BANNED_FAMILY
+  }
+  if (hasPsk) {
+    pqMask |= CRYPTO_FAMILY_HASH_SYMMETRIC
+  }
+  const surviving = pqMask & ((bannedFamilyMask ^ 0x1e) & 0x1e)
+  if (surviving === 0) {
+    return CXS_CRYPTO_DENY_BANNED_FAMILY
+  }
+  if (requireOrthogonal) {
+    const famCount =
+      ((surviving >>> 1) & 1) +
+      ((surviving >>> 2) & 1) +
+      ((surviving >>> 3) & 1) +
+      ((surviving >>> 4) & 1)
+    if (famCount < 2) {
+      return CXS_CRYPTO_DENY_NOT_ORTHOGONAL
+    }
+  }
+  if (requireHashRoot) {
+    if (!hasHashRoot) {
+      return CXS_CRYPTO_DENY_NO_HASH_ROOT
+    }
+    if ((bannedFamilyMask & CRYPTO_FAMILY_HASH_SYMMETRIC) !== 0) {
+      return CXS_CRYPTO_DENY_BANNED_FAMILY
+    }
+  }
+  return CXS_CRYPTO_ALLOW
 }
 
 // ---------------------------------------------------------------------------
@@ -310,11 +583,17 @@ export const deriveEpochObjectDek = (
 // Header & Wire Structures
 // ---------------------------------------------------------------------------
 
+export interface Oa3eHashSenderSignature {
+  readonly hashSigAlg: Oa3eHashSigAlg
+  readonly signature: Uint8Array
+}
+
 export interface Oa3eRecipientWrap {
   readonly recipientKid: Uint8Array // 8 B
-  readonly kemCapsule: Uint8Array // 1120 B or 1600 B
+  readonly kemCapsule: Uint8Array // 1120 B, 1600 B, or variable self-delimiting for 0x0301
   readonly wrappedDek: Uint8Array // 48 B (or 0 B when OA3E_FLAG_HW_PSK is set)
   readonly ephP256Pk?: Uint8Array | undefined // 65 B SEC1 uncompressed when OA3E_FLAG_HW_PSK is set
+  readonly mkSuiteId?: number | undefined // 2-byte oa.multikem.v1 suite_id for 0x0301
 }
 
 export interface Oa3eParsedHeader {
@@ -326,8 +605,11 @@ export interface Oa3eParsedHeader {
   readonly chunkSize: number
   readonly flags: number
   readonly hasSenderSignature: boolean
+  readonly hasHashSenderSignature: boolean
   readonly isEpochDerivedDek: boolean
   readonly hasHwPsk: boolean
+  readonly hasOobPsk: boolean
+  readonly hasPacedStream: boolean
   readonly recipientCount: number
   readonly recipients: ReadonlyArray<Oa3eRecipientWrap>
   readonly headerBytes: Uint8Array
@@ -351,6 +633,14 @@ export interface SealOa3eOptions {
   readonly recipientPublicKeys?: ReadonlyArray<Uint8Array> | undefined
   /** Optional sender hybrid signing key pair (`flags.bit0 = 1`). */
   readonly senderSigKeyPair?: HybridSigKeyPair | undefined
+  /** Optional hash-only sender signature callback (`flags.bit3 = 1`, SLH-DSA 0x01 or SHRINCS 0x02). */
+  readonly signHashSender?: ((sigDigest32: Uint8Array) => Oa3eHashSenderSignature) | undefined
+  /** Optional 32-byte OOB PSK (`flags.bit4 = 1`, RFC-003 §4.1) for orthogonal suite 0x0301. */
+  readonly oobPsk32?: Uint8Array | undefined
+  /** Optional multi-KEM suite ID (default `MULTI_KEM_SUITE_MLKEM1024_HQC256 = 0x0102`) for suite 0x0301. */
+  readonly multiKemSuiteId?: number | undefined
+  /** Optional paced streaming flag (`flags.bit5 = 1`, RFC-003 §6.3). */
+  readonly pacedStream?: boolean | undefined
   /** Optional hardware-resident P-256 SEC1 uncompressed public key (65 B) enabling OA3E_FLAG_HW_PSK (0x0004). */
   readonly hwPskPublicKey?: Uint8Array | undefined
   /** Optional deterministic 32 B ephemeral P-256 scalar for OA3E_FLAG_HW_PSK KAT verification. */
@@ -370,6 +660,15 @@ export interface OpenOa3eOptions {
   readonly recipientKeyPair?: HybridKemKeyPair | undefined
   /** Raw Coax-layout recipient secret key (`x25519_sk[32] || mlkem_dk`) for cross-host HW-PSK interop. */
   readonly recipientSecretKeyRaw?: Uint8Array | undefined
+  /** Optional 32-byte OOB PSK required when `flags & OA3E_FLAG_OOB_PSK !== 0`. */
+  readonly oobPsk32?: Uint8Array | undefined
+  /** Optional RFC-003 policy enforcement on open. */
+  readonly bannedFamilyMask?: number | undefined
+  readonly requireOrthogonal?: boolean | undefined
+  readonly requireHashSenderSignature?: boolean | undefined
+  readonly verifyHashSender?:
+    | ((sigDigest32: Uint8Array, hashSig: Oa3eHashSenderSignature) => boolean)
+    | undefined
   /** Required when `flags & OA3E_FLAG_HW_PSK !== 0`: endpoint's 65-byte SEC1 P-256 public key. */
   readonly hwPskPublicKey?: Uint8Array | undefined
   /** Hardware-computed 32-byte P-256 ECDH shared secret `z_hw` (SE / TPM2 / TEE) for `OA3E_FLAG_HW_PSK`. */
@@ -386,6 +685,8 @@ export interface OpenOa3eResult {
   readonly plaintext: Uint8Array
   readonly header: Oa3eParsedHeader
   readonly senderVerified: boolean
+  readonly hashSenderVerified?: boolean | undefined
+  readonly hashSenderSignature?: Oa3eHashSenderSignature | undefined
   readonly senderKid: Uint8Array | null
   readonly chunkCount: number
 }
@@ -777,10 +1078,18 @@ export const inspectOa3eHeader = (envelope: Uint8Array): Oa3eParsedHeader => {
     throw new Error(`Unknown OA3E flags bit set: 0x${flags.toString(16)}`)
   }
   const hasSenderSignature = (flags & OA3E_FLAG_PQ_SENDER_SIG) !== 0
+  const hasHashSenderSignature = (flags & OA3E_FLAG_HASH_SENDER_SIG) !== 0
   const isEpochDerivedDek = (flags & OA3E_FLAG_EPOCH_DERIVED_DEK) !== 0
   const hasHwPsk = (flags & OA3E_FLAG_HW_PSK) !== 0
+  const hasOobPsk = (flags & OA3E_FLAG_OOB_PSK) !== 0
+  const hasPacedStream = (flags & OA3E_FLAG_PACED_STREAM) !== 0
   const recipientCount = readU16Be(envelope, 37)
 
+  if (hasOobPsk && suite.suiteId !== OA3E_SUITE_ORTHOGONAL_XCP) {
+    throw new Error(
+      `OA3E invalid header: OA3E_FLAG_OOB_PSK requires suite 0x0301 (got 0x${suite.suiteId.toString(16)})`
+    )
+  }
   if (isEpochDerivedDek && (hasHwPsk || recipientCount !== 0)) {
     throw new Error(
       "OA3E invalid header: epoch_derived_dek forbids HW-PSK and requires n_recipients=0"
@@ -789,10 +1098,11 @@ export const inspectOa3eHeader = (envelope: Uint8Array): Oa3eParsedHeader => {
   if (hasHwPsk) {
     if (
       suite.suiteId !== OA3E_SUITE_MLKEM768_XCHACHA20 &&
-      suite.suiteId !== OA3E_SUITE_MLKEM1024_XCHACHA20
+      suite.suiteId !== OA3E_SUITE_MLKEM1024_XCHACHA20 &&
+      suite.suiteId !== OA3E_SUITE_ORTHOGONAL_XCP
     ) {
       throw new Error(
-        `OA3E invalid header: OA3E_FLAG_HW_PSK requires suite 0x0201 or 0x0202 (got 0x${suite.suiteId.toString(16)})`
+        `OA3E invalid header: OA3E_FLAG_HW_PSK requires suite 0x0201, 0x0202, or 0x0301 (got 0x${suite.suiteId.toString(16)})`
       )
     }
     if (recipientCount !== 1) {
@@ -806,11 +1116,59 @@ export const inspectOa3eHeader = (envelope: Uint8Array): Oa3eParsedHeader => {
     )
   }
 
-  const entrySize = hasHwPsk
-    ? OA3E_KID_BYTES + suite.kemCapsuleBytes + OA3E_P256_PK_BYTES
-    : OA3E_KID_BYTES + suite.kemCapsuleBytes + OA3E_WRAPPED_DEK_BYTES
-  const recipientsTotalBytes = recipientCount * entrySize
-  const commitOffset = OA3E_HEADER_BYTES + recipientsTotalBytes
+  const headerBytes = envelope.slice(0, OA3E_HEADER_BYTES)
+  const recipients: Array<Oa3eRecipientWrap> = []
+  let pos = OA3E_HEADER_BYTES
+
+  if (suite.suiteId === OA3E_SUITE_ORTHOGONAL_XCP && !hasHwPsk) {
+    for (let i = 0; i < recipientCount; i++) {
+      if (pos + OA3E_KID_BYTES + 2 + 4 > envelope.length) {
+        throw new Error("OA3E 0x0301 envelope truncated in orthogonal recipient header")
+      }
+      const recipientKid = envelope.slice(pos, pos + OA3E_KID_BYTES)
+      pos += OA3E_KID_BYTES
+      const mkSuiteId = readU16Be(envelope, pos)
+      pos += 2
+      const capsuleLen = readU32Be(envelope, pos)
+      pos += 4
+      if (pos + capsuleLen + OA3E_WRAPPED_DEK_BYTES > envelope.length) {
+        throw new Error("OA3E 0x0301 envelope truncated in orthogonal recipient capsule/wrappedDek")
+      }
+      const kemCapsule = envelope.slice(pos, pos + capsuleLen)
+      pos += capsuleLen
+      const wrappedDek = envelope.slice(pos, pos + OA3E_WRAPPED_DEK_BYTES)
+      pos += OA3E_WRAPPED_DEK_BYTES
+      recipients.push({ recipientKid, mkSuiteId, kemCapsule, wrappedDek })
+    }
+  } else {
+    const entrySize = hasHwPsk
+      ? OA3E_KID_BYTES + suite.kemCapsuleBytes + OA3E_P256_PK_BYTES
+      : OA3E_KID_BYTES + suite.kemCapsuleBytes + OA3E_WRAPPED_DEK_BYTES
+    const recipientsTotalBytes = recipientCount * entrySize
+    if (OA3E_HEADER_BYTES + recipientsTotalBytes + OA3E_COMMIT_TAG_BYTES + OA3E_AEAD_TAG_BYTES > envelope.length) {
+      throw new Error("OA3E envelope truncated in recipient wraps or commitment tag")
+    }
+    for (let i = 0; i < recipientCount; i++) {
+      const recipientKid = envelope.slice(pos, pos + OA3E_KID_BYTES)
+      pos += OA3E_KID_BYTES
+      const kemCapsule = envelope.slice(pos, pos + suite.kemCapsuleBytes)
+      pos += suite.kemCapsuleBytes
+      if (hasHwPsk) {
+        const ephP256Pk = envelope.slice(pos, pos + OA3E_P256_PK_BYTES)
+        pos += OA3E_P256_PK_BYTES
+        if (!isValidP256PublicKey(ephP256Pk)) {
+          throw new Error("OA3E invalid header: ephemeral P-256 public key is not a valid SEC1 point on P-256")
+        }
+        recipients.push({ recipientKid, kemCapsule, wrappedDek: new Uint8Array(0), ephP256Pk })
+      } else {
+        const wrappedDek = envelope.slice(pos, pos + OA3E_WRAPPED_DEK_BYTES)
+        pos += OA3E_WRAPPED_DEK_BYTES
+        recipients.push({ recipientKid, kemCapsule, wrappedDek })
+      }
+    }
+  }
+
+  const commitOffset = pos
   const streamOffset = commitOffset + OA3E_COMMIT_TAG_BYTES
   const minTotal =
     streamOffset + OA3E_AEAD_TAG_BYTES + (hasSenderSignature ? suite.sigTrailerBytes : 0)
@@ -818,29 +1176,7 @@ export const inspectOa3eHeader = (envelope: Uint8Array): Oa3eParsedHeader => {
     throw new Error("OA3E envelope truncated in recipient wraps or commitment tag")
   }
 
-  const headerBytes = envelope.slice(0, OA3E_HEADER_BYTES)
   const recipientsBytes = envelope.slice(OA3E_HEADER_BYTES, commitOffset)
-  const recipients: Array<Oa3eRecipientWrap> = []
-  let pos = OA3E_HEADER_BYTES
-  for (let i = 0; i < recipientCount; i++) {
-    const recipientKid = envelope.slice(pos, pos + OA3E_KID_BYTES)
-    pos += OA3E_KID_BYTES
-    const kemCapsule = envelope.slice(pos, pos + suite.kemCapsuleBytes)
-    pos += suite.kemCapsuleBytes
-    if (hasHwPsk) {
-      const ephP256Pk = envelope.slice(pos, pos + OA3E_P256_PK_BYTES)
-      pos += OA3E_P256_PK_BYTES
-      if (!isValidP256PublicKey(ephP256Pk)) {
-        throw new Error("OA3E invalid header: ephemeral P-256 public key is not a valid SEC1 point on P-256")
-      }
-      recipients.push({ recipientKid, kemCapsule, wrappedDek: new Uint8Array(0), ephP256Pk })
-    } else {
-      const wrappedDek = envelope.slice(pos, pos + OA3E_WRAPPED_DEK_BYTES)
-      pos += OA3E_WRAPPED_DEK_BYTES
-      recipients.push({ recipientKid, kemCapsule, wrappedDek })
-    }
-  }
-
   const headerHash = computeOa3eHeaderHash(headerBytes, recipientsBytes)
   const commitTag = envelope.slice(commitOffset, streamOffset)
 
@@ -853,8 +1189,11 @@ export const inspectOa3eHeader = (envelope: Uint8Array): Oa3eParsedHeader => {
     chunkSize,
     flags,
     hasSenderSignature,
+    hasHashSenderSignature,
     isEpochDerivedDek,
     hasHwPsk,
+    hasOobPsk,
+    hasPacedStream,
     recipientCount,
     recipients,
     headerBytes,

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents RFC-003 Orthogonal PQ-MLS Suite 0xF003 Room Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.pq_mls.0f003.v1",
+      "description": "Orthogonal PQ-MLS suite 0xF003 with self-certifying SLH-DSA/SHRINCS room root IDs, out-of-band PSK epoch init-secret mixing, and #authority monotonic banned_family_mask one-epoch math-family kill switch.",
+      "fields": {
+        "ciphersuite": "uint16 (0xF003 = PQ_MLS_SUITE_ORTHOGONAL_V3)",
+        "room_id32": "32 bytes BLAKE3('oa.room.id.v1' || u8(hash_sig_alg) || hash_root_pk)",
+        "oob_psk32": "32 bytes BLAKE3-DeriveKey('oa.pq_mls.oob_psk.v1', room_id32 || psk_id32 || raw_oob_psk)",
+        "effective_init32": "32 bytes BLAKE3-Keyed(init_secret32, 'oa.pq_mls.v1:psk_mix' || oob_psk32)",
+        "banned_family_mask": "uint32 monotonic bitmask (known bits 0x1F)"
+      }
+    }
+  ]
+}

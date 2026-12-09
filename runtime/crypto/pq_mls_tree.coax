@@ -18,14 +18,27 @@
 #load "@coax/crypto/bytes.coax";
 #load "@coax/crypto/blake3.coax";
 #load "@coax/crypto/hkdf.coax";
+#load "@coax/crypto/multi_kem.coax";
+#load "@coax/crypto/slh_dsa.coax";
+#load "@coax/crypto/shrincs.coax";
 #authority;
 
 PQ_MLS_MAX_LEAVES :: 65536;
 PQ_MLS_MAX_PATH   :: 32;
 
-// Approved hybrid post-quantum MLS 1.0 ciphersuites (private-use range).
-PQ_MLS_SUITE_HYBRID_768  :: cast(u16) 0xF001; // MLS_256_X25519MLKEM768_CHACHA20POLY1305_SHA512_MLDSA65
-PQ_MLS_SUITE_HYBRID_1024 :: cast(u16) 0xF002; // MLS_256_X25519MLKEM1024_CHACHA20POLY1305_SHA512_MLDSA87
+// Approved hybrid & orthogonal post-quantum MLS 1.0 ciphersuites (private-use range).
+PQ_MLS_SUITE_HYBRID_768   :: cast(u16) 0xF001; // MLS_256_X25519MLKEM768_CHACHA20POLY1305_SHA512_MLDSA65
+PQ_MLS_SUITE_HYBRID_1024  :: cast(u16) 0xF002; // MLS_256_X25519MLKEM1024_CHACHA20POLY1305_SHA512_MLDSA87
+PQ_MLS_SUITE_ORTHOGONAL_V3 :: cast(u16) 0xF003; // RFC-003: Multi-KEM (X25519+ML-KEM-1024+HQC-256/FrodoKEM-1344) + SLH-DSA/SHRINCS root
+
+// Hash-based root identity signature algorithm identifiers (RFC-003 §5.2).
+PQ_MLS_HASH_ROOT_SLH_DSA :: cast(u8) 0x01;
+PQ_MLS_HASH_ROOT_SHRINCS :: cast(u8) 0x02;
+
+PQ_MLS_OOB_PSK_MIN_BYTES :: 16;
+PQ_MLS_OOB_PSK_MAX_BYTES :: 256;
+PQ_MLS_FAMILY_KNOWN_MASK :: cast(u32) 0x1F;
+PQ_MLS_FAMILY_PQ_OR_SYM  :: CRYPTO_FAMILY_PQ_MASK | CRYPTO_FAMILY_HASH_SYMMETRIC;
 
 // Commit admission codes.
 PQ_MLS_ALLOW                    :: 0;
@@ -35,6 +48,9 @@ PQ_MLS_DENY_INVALID_LEAF        :: 3;
 PQ_MLS_DENY_SENDER_REMOVED      :: 4;
 PQ_MLS_DENY_MISSING_PQ_PATH     :: 5;
 PQ_MLS_DENY_MISSING_HYBRID_SIG  :: 6;
+PQ_MLS_DENY_BANNED_FAMILY       :: 7;
+PQ_MLS_DENY_PSK_MISMATCH        :: 8;
+PQ_MLS_DENY_MISSING_HASH_ROOT   :: 9;
 
 // ------------------------------------------------ RFC 9420 Left-Balanced Binary Tree
 
@@ -295,6 +311,196 @@ pq_mls_admit_commit :: (
   return PQ_MLS_ALLOW;
 }
 
+// ------------------------------------------------ RFC-003 Hash-Based Roots, OOB PSK & V3 Admission
+
+// Canonical self-certifying room ID derivation (RFC-003 §5.2):
+//   room_id32 = BLAKE3("oa.room.id.v1" || u8(hash_sig_alg) || hash_root_pk)
+pq_mls_derive_room_id :: (
+  hash_sig_alg: u8,
+  hash_root_pk: [] const u8,
+  out32: [] u8
+) -> bool #export_c #effects(all) {
+  if out32.count < 32 { return false; }
+  if hash_sig_alg == PQ_MLS_HASH_ROOT_SHRINCS {
+    if hash_root_pk.count != SHRINCS_PK_BYTES { return false; }
+  } else if hash_sig_alg == PQ_MLS_HASH_ROOT_SLH_DSA {
+    if hash_root_pk.count != SLH_128S_PK_BYTES &&
+       hash_root_pk.count != SLH_192_PK_BYTES &&
+       hash_root_pk.count != SLH_256S_PK_BYTES {
+      return false;
+    }
+  } else {
+    return false;
+  }
+  buf: [78] u8; // 13 ("oa.room.id.v1") + 1 + max 64
+  lbl := "oa.room.id.v1";
+  for i: 0..<13 { buf[i] = lbl[i]; }
+  buf[13] = hash_sig_alg;
+  for i: 0..<hash_root_pk.count { buf[14 + i] = hash_root_pk[i]; }
+  return blake3_hash(buf[0 ..< 14 + hash_root_pk.count], out32);
+}
+
+// RFC-003 §5.3 Out-of-Band (OOB) PSK normalization & epoch init-secret injection:
+//   oob_psk32        = BLAKE3-DeriveKey("oa.pq_mls.oob_psk.v1", room_id32 || psk_id32 || raw_oob_psk)
+//   effective_init32 = BLAKE3-Keyed(init_secret32, "oa.pq_mls.v1:psk_mix" || oob_psk32)
+pq_mls_mix_oob_psk :: (
+  init_secret32: [] const u8,
+  room_id32: [] const u8,
+  psk_id32: [] const u8,
+  raw_oob_psk: [] const u8,
+  out_effective_init32: [] u8
+) -> bool #export_c #effects(all) {
+  if init_secret32.count != 32 || room_id32.count != 32 || psk_id32.count != 32 || out_effective_init32.count < 32 {
+    return false;
+  }
+  if raw_oob_psk.count < PQ_MLS_OOB_PSK_MIN_BYTES || raw_oob_psk.count > PQ_MLS_OOB_PSK_MAX_BYTES {
+    return false;
+  }
+  ctx_buf: [20] u8; // "oa.pq_mls.oob_psk.v1"
+  ctx_str := "oa.pq_mls.oob_psk.v1";
+  for i: 0..<20 { ctx_buf[i] = ctx_str[i]; }
+
+  km_buf: [320] u8; // 32 + 32 + 256
+  oob_psk32: [32] u8;
+  init_copy: [32] u8;
+  mix_msg: [52] u8; // 20 ("oa.pq_mls.v1:psk_mix") + 32
+  defer {
+    secure_zero(km_buf[..]); #assert crypto_zeroed(km_buf[..]); // mutant: equivalent // erases dead stack PSK input before return
+    secure_zero(oob_psk32[..]); #assert crypto_zeroed(oob_psk32[..]); // mutant: equivalent // erases dead stack derived PSK before return
+    secure_zero(init_copy[..]); #assert crypto_zeroed(init_copy[..]); // mutant: equivalent // erases dead stack init secret copy before return
+    secure_zero(mix_msg[..]); #assert crypto_zeroed(mix_msg[..]); // mutant: equivalent // erases dead stack mix message before return
+  }
+
+  for i: 0..<32 {
+    km_buf[i] = room_id32[i];
+    km_buf[32 + i] = psk_id32[i];
+    init_copy[i] = init_secret32[i];
+  }
+  for i: 0..<raw_oob_psk.count { km_buf[64 + i] = raw_oob_psk[i]; }
+  blake3_derive_key(ctx_buf[..], km_buf[0 ..< 64 + raw_oob_psk.count], oob_psk32[..]);
+
+  mix_lbl := "oa.pq_mls.v1:psk_mix";
+  for i: 0..<20 { mix_msg[i] = mix_lbl[i]; }
+  for i: 0..<32 { mix_msg[20 + i] = oob_psk32[i]; }
+  return blake3_keyed_hash(init_copy[..], mix_msg[..], out_effective_init32);
+}
+
+// Verifies an SLH-DSA (0x01) or SHRINCS (0x02) hash-based room root or pairing anchor signature
+// and asserts that hash_root_pk derives room_id32 under "oa.room.id.v1".
+pq_mls_verify_hash_root_anchor :: (
+  hash_sig_alg: u8,
+  slh_alg: int,
+  ws: [] SlhDsaWork,
+  room_id32: [] const u8,
+  hash_root_pk: [] u8,
+  msg: [] u8,
+  sig: [] u8
+) -> bool #effects(all) {
+  if room_id32.count != 32 { return false; }
+  expected_id: [32] u8;
+  if !pq_mls_derive_room_id(hash_sig_alg, hash_root_pk, expected_id[..]) {
+    return false;
+  }
+  diff: u8 = 0;
+  for i: 0..<32 { diff |= expected_id[i] ^ room_id32[i]; }
+  if diff != 0 {
+    return false;
+  }
+  ctx: [17] u8;
+  lbl := "oa.pq_mls.root.v1";
+  for i: 0..<17 { ctx[i] = lbl[i]; }
+  if hash_sig_alg == PQ_MLS_HASH_ROOT_SLH_DSA {
+    return slh_verify(slh_alg, ws, hash_root_pk, msg, ctx[..], sig);
+  }
+  return shrincs_verify(ws, hash_root_pk, msg, ctx[..], sig);
+}
+
+// Fail-closed RFC-003 #authority V3 commit admission gate:
+//   - Preserves all V1/V2 checks (0..6) and adds suite 0xF003 (PQ_MLS_SUITE_ORTHOGONAL_V3).
+//   - Enforces monotonic banned_family_mask (no ban rollback, no unknown bits, surviving PQ/sym
+//     KEM & signature families, and >= 2 surviving PQ/sym KEM families when require_orthogonal_pq).
+//   - Enforces mandatory OOB PSK presence + confirmation MAC verification (PQ_MLS_DENY_PSK_MISMATCH).
+//   - Enforces mandatory SLH-DSA / SHRINCS hash root continuity on 0xF003 commits
+//     (PQ_MLS_DENY_MISSING_HASH_ROOT).
+pq_mls_admit_commit_v3 :: (
+  ciphersuite: u16,
+  current_epoch: u64,
+  commit_epoch: u64,
+  sender_leaf: int,
+  n_leaves: int,
+  sender_removed: bool,
+  has_hybrid_kem_path: bool,
+  has_hybrid_sig: bool,
+  kem_family_mask: u32,
+  sig_family_mask: u32,
+  prev_banned_family_mask: u32,
+  commit_banned_family_mask: u32,
+  require_orthogonal_pq: bool,
+  require_oob_psk: bool,
+  has_oob_psk: bool,
+  psk_mac_valid: bool,
+  has_hash_root_sig: bool
+) -> int #effects(all) {
+  if ciphersuite != PQ_MLS_SUITE_HYBRID_768 &&
+     ciphersuite != PQ_MLS_SUITE_HYBRID_1024 &&
+     ciphersuite != PQ_MLS_SUITE_ORTHOGONAL_V3 {
+    return PQ_MLS_DENY_CIPHERSUITE;
+  }
+  if current_epoch == CB_MAX64 || commit_epoch != current_epoch + 1 {
+    return PQ_MLS_DENY_EPOCH_NON_MONOTONIC;
+  }
+  if n_leaves < 1 || n_leaves > PQ_MLS_MAX_LEAVES || sender_leaf < 0 || sender_leaf >= n_leaves {
+    return PQ_MLS_DENY_INVALID_LEAF;
+  }
+  if sender_removed {
+    return PQ_MLS_DENY_SENDER_REMOVED;
+  }
+  if !has_hybrid_kem_path {
+    return PQ_MLS_DENY_MISSING_PQ_PATH;
+  }
+  if ciphersuite == PQ_MLS_SUITE_ORTHOGONAL_V3 {
+    if !has_hash_root_sig || (sig_family_mask & CRYPTO_FAMILY_HASH_SYMMETRIC) == 0 {
+      return PQ_MLS_DENY_MISSING_HASH_ROOT;
+    }
+  } else {
+    if !has_hybrid_sig {
+      return PQ_MLS_DENY_MISSING_HYBRID_SIG;
+    }
+  }
+  unknown_mask := CB_MAX32 ^ PQ_MLS_FAMILY_KNOWN_MASK;
+  if (prev_banned_family_mask & unknown_mask) != 0 ||
+     (commit_banned_family_mask & unknown_mask) != 0 ||
+     (kem_family_mask & unknown_mask) != 0 ||
+     (sig_family_mask & unknown_mask) != 0 {
+    return PQ_MLS_DENY_BANNED_FAMILY;
+  }
+  if (commit_banned_family_mask & prev_banned_family_mask) != prev_banned_family_mask {
+    return PQ_MLS_DENY_BANNED_FAMILY;
+  }
+  inv_ban := commit_banned_family_mask ^ CB_MAX32;
+  surviving_kem := (kem_family_mask & PQ_MLS_FAMILY_PQ_OR_SYM) & inv_ban;
+  surviving_sig := (sig_family_mask & PQ_MLS_FAMILY_PQ_OR_SYM) & inv_ban;
+  if surviving_kem == 0 || surviving_sig == 0 {
+    return PQ_MLS_DENY_BANNED_FAMILY;
+  }
+  if ciphersuite == PQ_MLS_SUITE_ORTHOGONAL_V3 && (commit_banned_family_mask & CRYPTO_FAMILY_HASH_SYMMETRIC) != 0 {
+    return PQ_MLS_DENY_BANNED_FAMILY;
+  }
+  if require_orthogonal_pq {
+    if ciphersuite != PQ_MLS_SUITE_ORTHOGONAL_V3 {
+      return PQ_MLS_DENY_BANNED_FAMILY;
+    }
+    fam_count := ((surviving_kem >> 1) & 1) + ((surviving_kem >> 2) & 1) + ((surviving_kem >> 3) & 1) + ((surviving_kem >> 4) & 1);
+    if fam_count < 2 {
+      return PQ_MLS_DENY_BANNED_FAMILY;
+    }
+  }
+  if (require_oob_psk && !has_oob_psk) || ((require_oob_psk || has_oob_psk) && !psk_mac_valid) {
+    return PQ_MLS_DENY_PSK_MISMATCH;
+  }
+  return PQ_MLS_ALLOW;
+}
+
 // ---------------------------------------------------------------- checks
 
 #test "PQ-MLS TreeKEM: RFC 9420 small tree bounds, level, root, left, right, parent, sibling" {
@@ -500,4 +706,186 @@ pq_mls_admit_commit :: (
   // Missing hybrid KEM path secret or missing hybrid Ed25519+ML-DSA signature refused
   #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 1, 2, 7, 50, false, false, true) == PQ_MLS_DENY_MISSING_PQ_PATH;
   #assert pq_mls_admit_commit(PQ_MLS_SUITE_HYBRID_768, 1, 2, 7, 50, false, true, false) == PQ_MLS_DENY_MISSING_HYBRID_SIG;
+}
+
+#test "RFC-003 PQ-MLS: canonical room_id, OOB PSK injection KATs, and epoch secret divergence" #steps 100000000 {
+  // Deterministic room_id derivation for SHRINCS (32 B pk) and SLH-DSA (32 / 48 / 64 B pk)
+  pk32: [32] u8; pk48: [48] u8; pk64: [64] u8;
+  for i: 0..<32 { pk32[i] = cast(u8) (0x10 + i); }
+  for i: 0..<48 { pk48[i] = cast(u8) (0x20 + i); }
+  for i: 0..<64 { pk64[i] = cast(u8) (0x30 + i); }
+
+  rid_shr: [32] u8; rid_slh32: [32] u8; rid_slh48: [32] u8; rid_slh64: [32] u8; rid_ref: [32] u8;
+  #assert !pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SHRINCS, pk32[..], rid_shr[0..<31]);
+  #assert !pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SHRINCS, pk48[..], rid_shr[..]);
+  #assert !pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SLH_DSA, pk32[0..<31], rid_slh32[..]);
+  #assert !pq_mls_derive_room_id(0x00, pk32[..], rid_shr[..]);
+  #assert !pq_mls_derive_room_id(0x03, pk32[..], rid_shr[..]);
+
+  #assert pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SHRINCS, pk32[..], rid_shr[..]);
+  #assert pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SLH_DSA, pk32[..], rid_slh32[..]);
+  #assert pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SLH_DSA, pk48[..], rid_slh48[..]);
+  #assert pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SLH_DSA, pk64[..], rid_slh64[..]);
+  // Domain separation by hash_sig_alg on identical pk32
+  #assert cb_ct_equal(rid_shr[..], rid_slh32[..]) == 0;
+
+  // Independent manual BLAKE3 reference for SHRINCS room_id: BLAKE3("oa.room.id.v1" || 0x02 || pk32)
+  ref_in: [46] u8;
+  rlbl := "oa.room.id.v1";
+  for i: 0..<13 { ref_in[i] = rlbl[i]; }
+  ref_in[13] = PQ_MLS_HASH_ROOT_SHRINCS;
+  for i: 0..<32 { ref_in[14 + i] = pk32[i]; }
+  #assert blake3_hash(ref_in[..], rid_ref[..]);
+  #assert cb_ct_equal(rid_shr[..], rid_ref[..]) == CB_MAX64;
+
+  // OOB PSK mixing bounds & independent reference verification
+  init_sec: [32] u8; psk_id: [32] u8; raw_psk: [32] u8; raw_psk256: [256] u8; raw_psk257: [257] u8;
+  for i: 0..<32 {
+    init_sec[i] = cast(u8) (0x40 + i);
+    psk_id[i] = cast(u8) (0x70 + i);
+    raw_psk[i] = cast(u8) (0xA0 + i);
+  }
+  for i: 0..<256 { raw_psk256[i] = cast,trunc(u8) (i * 7 + 3); }
+
+  eff1: [32] u8; eff_ref: [32] u8; eff_bad: [32] u8;
+  #assert !pq_mls_mix_oob_psk(init_sec[0..<31], rid_shr[..], psk_id[..], raw_psk[..], eff1[..]);
+  #assert !pq_mls_mix_oob_psk(init_sec[..], rid_shr[0..<31], psk_id[..], raw_psk[..], eff1[..]);
+  #assert !pq_mls_mix_oob_psk(init_sec[..], rid_shr[..], psk_id[0..<31], raw_psk[..], eff1[..]);
+  #assert !pq_mls_mix_oob_psk(init_sec[..], rid_shr[..], psk_id[..], raw_psk[..], eff1[0..<31]);
+  #assert !pq_mls_mix_oob_psk(init_sec[..], rid_shr[..], psk_id[..], raw_psk[0..<15], eff1[..]);
+  #assert !pq_mls_mix_oob_psk(init_sec[..], rid_shr[..], psk_id[..], raw_psk257[..], eff1[..]);
+  #assert pq_mls_mix_oob_psk(init_sec[..], rid_shr[..], psk_id[..], raw_psk[0..<16], eff1[..]);
+  #assert pq_mls_mix_oob_psk(init_sec[..], rid_shr[..], psk_id[..], raw_psk256[..], eff1[..]);
+  #assert pq_mls_mix_oob_psk(init_sec[..], rid_shr[..], psk_id[..], raw_psk[..], eff1[..]);
+
+  // Independent manual reference matching RFC-003 §5.3
+  ctx_b: [20] u8; cstr := "oa.pq_mls.oob_psk.v1";
+  for i: 0..<20 { ctx_b[i] = cstr[i]; }
+  km_ref: [96] u8; oob_ref: [32] u8; mix_ref: [52] u8;
+  for i: 0..<32 { km_ref[i] = rid_shr[i]; km_ref[32 + i] = psk_id[i]; km_ref[64 + i] = raw_psk[i]; }
+  blake3_derive_key(ctx_b[..], km_ref[..], oob_ref[..]);
+  mlbl := "oa.pq_mls.v1:psk_mix";
+  for i: 0..<20 { mix_ref[i] = mlbl[i]; }
+  for i: 0..<32 { mix_ref[20 + i] = oob_ref[i]; }
+  #assert blake3_keyed_hash(init_sec[..], mix_ref[..], eff_ref[..]);
+  #assert cb_ct_equal(eff1[..], eff_ref[..]) == CB_MAX64;
+
+  // Mismatched raw PSK produces diverging effective_init and diverging epoch secrets
+  raw_psk_bad := raw_psk; raw_psk_bad[0] ^= 1;
+  #assert pq_mls_mix_oob_psk(init_sec[..], rid_shr[..], psk_id[..], raw_psk_bad[..], eff_bad[..]);
+  #assert cb_ct_equal(eff1[..], eff_bad[..]) == 0;
+  #assert cb_ct_equal(eff1[..], init_sec[..]) == 0;
+
+  commit_s: [32] u8; gctx: [32] u8;
+  for i: 0..<32 { commit_s[i] = cast(u8) (0x50 + i); gctx[i] = cast(u8) (0x60 + i); }
+  j_ok: [32] u8; e_ok: [32] u8; a_ok: [32] u8; x_ok: [32] u8; n_ok: [32] u8;
+  j_no: [32] u8; e_no: [32] u8; a_no: [32] u8; x_no: [32] u8; n_no: [32] u8;
+  #assert pq_mls_derive_epoch_secrets(eff1[..], commit_s[..], gctx[..], j_ok[..], e_ok[..], a_ok[..], x_ok[..], n_ok[..]);
+  #assert pq_mls_derive_epoch_secrets(eff_bad[..], commit_s[..], gctx[..], j_no[..], e_no[..], a_no[..], x_no[..], n_no[..]);
+  #assert cb_ct_equal(a_ok[..], a_no[..]) == 0;
+  #assert cb_ct_equal(x_ok[..], x_no[..]) == 0;
+}
+
+#test "RFC-003 PQ-MLS: SLH-DSA & SHRINCS hash-based room root anchor verification" #steps 4000000000 {
+  ws: [1] SlhDsaWork;
+  st: [1] ShrincsState;
+  #assert shrincs_state_init_fresh(st[..]);
+
+  // 1. SHRINCS room root keygen + room_id + stateful anchor sign & verify
+  seed48: [48] u8; for i: 0..<48 { seed48[i] = cast,trunc(u8) (i * 11 + 5); }
+  shr_pk: [SHRINCS_PK_BYTES] u8;
+  shr_sk: [SHRINCS_SK_BYTES] u8;
+  #assert shrincs_keygen(ws[..], seed48[..], shr_pk[..], shr_sk[..]);
+  shr_room_id: [32] u8;
+  #assert pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SHRINCS, shr_pk[..], shr_room_id[..]);
+
+  anchor_msg := [16] u8.[111, 97, 45, 112, 97, 105, 114, 45, 118, 49, 58, 114, 111, 111, 109, 49]; // "oa-pair-v1:room1"
+  ctx: [17] u8; clbl := "oa.pq_mls.root.v1";
+  for i: 0..<17 { ctx[i] = clbl[i]; }
+  shr_sig: [SHRINCS_STATEFUL_SIG_BYTES] u8;
+  #assert shrincs_sign_stateful(ws[..], st[..], shr_sk[..], anchor_msg[..], ctx[..], shr_sig[..]);
+
+  #assert pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SHRINCS, 0, ws[..], shr_room_id[..], shr_pk[..], anchor_msg[..], shr_sig[..]);
+  // Short room_id, wrong room_id, unknown alg, tampered msg, tampered sig fail closed
+  #assert !pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SHRINCS, 0, ws[..], shr_room_id[0..<31], shr_pk[..], anchor_msg[..], shr_sig[..]);
+  bad_rid := shr_room_id; bad_rid[0] ^= 1;
+  #assert !pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SHRINCS, 0, ws[..], bad_rid[..], shr_pk[..], anchor_msg[..], shr_sig[..]);
+  #assert !pq_mls_verify_hash_root_anchor(0x09, 0, ws[..], shr_room_id[..], shr_pk[..], anchor_msg[..], shr_sig[..]);
+  bad_msg := anchor_msg; bad_msg[0] ^= 1;
+  #assert !pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SHRINCS, 0, ws[..], shr_room_id[..], shr_pk[..], bad_msg[..], shr_sig[..]);
+  bad_sig := shr_sig; bad_sig[10] ^= 1;
+  #assert !pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SHRINCS, 0, ws[..], shr_room_id[..], shr_pk[..], anchor_msg[..], bad_sig[..]);
+
+  // 2. SLH-DSA-SHA2-128f room root keygen + room_id + deterministic anchor sign & verify
+  slh_pk: [SLH_128S_PK_BYTES] u8;
+  slh_sk: [SLH_128S_SK_BYTES] u8;
+  #assert slh_keygen(SLH_ALG_SHA2_128F, ws[..], seed48[..], slh_pk[..], slh_sk[..]);
+  slh_room_id: [32] u8;
+  #assert pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SLH_DSA, slh_pk[..], slh_room_id[..]);
+  slh_sig: [SLH_128F_SIG_BYTES] u8;
+  #assert slh_sign_det(SLH_ALG_SHA2_128F, ws[..], slh_sk[..], anchor_msg[..], ctx[..], slh_sig[..]);
+  #assert pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SLH_DSA, SLH_ALG_SHA2_128F, ws[..], slh_room_id[..], slh_pk[..], anchor_msg[..], slh_sig[..]);
+  #assert !pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SLH_DSA, SLH_ALG_SHA2_128F, ws[..], slh_room_id[..], slh_pk[..], bad_msg[..], slh_sig[..]);
+}
+
+#test "RFC-003 PQ-MLS V3 Commit Admission: one-epoch math-family kill switch, OOB PSK, hash root & downgrade refusal" {
+  kem_struct := CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_STRUCTURED_LATTICE;
+  sig_struct := CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_STRUCTURED_LATTICE;
+  kem_ortho  := CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_STRUCTURED_LATTICE | CRYPTO_FAMILY_UNSTRUCTURED_LATTICE | CRYPTO_FAMILY_CODE_BASED;
+  kem_no_lat := CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_UNSTRUCTURED_LATTICE | CRYPTO_FAMILY_CODE_BASED;
+  sig_hash   := CRYPTO_FAMILY_HASH_SYMMETRIC;
+
+  // Valid legacy 0xF001 / 0xF002 commits when !require_orthogonal_pq and no ban
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_768, 0, 1, 0, 10, false, true, true, kem_struct, sig_struct, 0, 0, false, false, false, true, false) == PQ_MLS_ALLOW;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_1024, 0, 1, 0, 1, false, true, true, kem_struct, sig_struct, 0, 0, false, false, false, true, false) == PQ_MLS_ALLOW;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_1024, 0, 1, PQ_MLS_MAX_LEAVES - 1, PQ_MLS_MAX_LEAVES, false, true, true, kem_struct, sig_struct, 0, 0, false, false, false, true, false) == PQ_MLS_ALLOW;
+
+  // Base V1/V2 refusals (1..6)
+  #assert pq_mls_admit_commit_v3(0x0001, 0, 1, 0, 10, false, true, true, kem_ortho, sig_hash, 0, 0, false, false, false, true, true) == PQ_MLS_DENY_CIPHERSUITE;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 5, 5, 0, 10, false, true, false, kem_ortho, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_EPOCH_NON_MONOTONIC;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, CB_MAX64, 0, 0, 10, false, true, false, kem_ortho, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_EPOCH_NON_MONOTONIC;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 0, false, true, false, kem_ortho, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_INVALID_LEAF;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, PQ_MLS_MAX_LEAVES + 1, false, true, false, kem_ortho, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_INVALID_LEAF;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, -1, 10, false, true, false, kem_ortho, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_INVALID_LEAF;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 10, 10, false, true, false, kem_ortho, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_INVALID_LEAF;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, true, true, false, kem_ortho, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_SENDER_REMOVED;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, false, false, kem_ortho, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_MISSING_PQ_PATH;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_1024, 0, 1, 0, 10, false, true, false, kem_struct, sig_struct, 0, 0, false, false, false, true, false) == PQ_MLS_DENY_MISSING_HYBRID_SIG;
+
+  // Missing SLH-DSA/SHRINCS hash root on 0xF003 refused with PQ_MLS_DENY_MISSING_HASH_ROOT (9)
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, true, kem_ortho, sig_hash, 0, 0, true, false, false, true, false) == PQ_MLS_DENY_MISSING_HASH_ROOT;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, true, kem_ortho, sig_struct, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_MISSING_HASH_ROOT;
+
+  // Valid 0xF003 commit & One-Epoch Structured-Lattice Ejection Drill (prev_ban=0 -> commit_ban=0x02)
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 4, 5, 0, 10, false, true, false, kem_no_lat, sig_hash, 0, CRYPTO_FAMILY_STRUCTURED_LATTICE, true, true, true, true, true) == PQ_MLS_ALLOW;
+
+  // Ban-rollback attempt (prev_ban=0x02 -> commit_ban=0) refused with PQ_MLS_DENY_BANNED_FAMILY (7)
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 5, 6, 0, 10, false, true, false, kem_ortho, sig_hash, CRYPTO_FAMILY_STRUCTURED_LATTICE, 0, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  // Downgrade to 0xF002 when STRUCTURED_LATTICE is banned OR require_orthogonal_pq is true refused
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_1024, 5, 6, 0, 10, false, true, true, kem_struct, sig_struct, CRYPTO_FAMILY_STRUCTURED_LATTICE, CRYPTO_FAMILY_STRUCTURED_LATTICE, false, false, false, true, false) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_1024, 5, 6, 0, 10, false, true, true, kem_ortho, sig_struct, 0, 0, true, false, false, true, false) == PQ_MLS_DENY_BANNED_FAMILY;
+  // Unknown reserved family bits fail closed across all 4 masks
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, kem_ortho, sig_hash, 0x20, 0x20, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, kem_ortho, sig_hash, 0, 0x40, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, kem_ortho | 0x20, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, kem_ortho, sig_hash | 0x80, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  // Zero surviving KEM or sig families, or banning HASH_SYMMETRIC on 0xF003, or < 2 surviving PQ families when orthogonal required
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, CRYPTO_FAMILY_CLASSICAL_ECC, sig_hash, 0, 0, false, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_1024, 0, 1, 0, 10, false, true, true, kem_ortho, CRYPTO_FAMILY_CLASSICAL_ECC, 0, 0, false, false, false, true, false) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, true, kem_ortho, sig_struct | sig_hash, 0, CRYPTO_FAMILY_HASH_SYMMETRIC, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, CRYPTO_FAMILY_CODE_BASED, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, CRYPTO_FAMILY_CODE_BASED, sig_hash, 0, 0, false, false, false, true, true) == PQ_MLS_ALLOW;
+  // Exercise every orthogonal PQ/symmetric bit (0x02, 0x04, 0x08, 0x10) individually and in pairs
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, CRYPTO_FAMILY_STRUCTURED_LATTICE, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, CRYPTO_FAMILY_UNSTRUCTURED_LATTICE, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, CRYPTO_FAMILY_HASH_SYMMETRIC, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, CRYPTO_FAMILY_STRUCTURED_LATTICE | CRYPTO_FAMILY_UNSTRUCTURED_LATTICE, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_ALLOW;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, CRYPTO_FAMILY_CODE_BASED | CRYPTO_FAMILY_HASH_SYMMETRIC, sig_hash, 0, 0, true, false, false, true, true) == PQ_MLS_ALLOW;
+
+  // OOB PSK refusals (PQ_MLS_DENY_PSK_MISMATCH = 8)
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, kem_ortho, sig_hash, 0, 0, true, true, false, true, true) == PQ_MLS_DENY_PSK_MISMATCH;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, kem_ortho, sig_hash, 0, 0, true, true, true, false, true) == PQ_MLS_DENY_PSK_MISMATCH;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, kem_ortho, sig_hash, 0, 0, true, false, true, false, true) == PQ_MLS_DENY_PSK_MISMATCH;
+  // When neither required nor present, psk_mac_valid=false does not block
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 10, false, true, false, kem_ortho, sig_hash, 0, 0, true, false, false, false, true) == PQ_MLS_ALLOW;
 }

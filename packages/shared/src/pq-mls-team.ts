@@ -18,11 +18,25 @@ const decodeWelcomePayloadJsonSync = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 )
 import {
+  CRYPTO_FAMILY_CLASSICAL_ECC,
+  CRYPTO_FAMILY_CODE_BASED,
+  CRYPTO_FAMILY_HASH_SYMMETRIC,
+  CRYPTO_FAMILY_KNOWN_MASK,
+  CRYPTO_FAMILY_PQ_MASK,
+  CRYPTO_FAMILY_STRUCTURED_LATTICE,
+  CRYPTO_FAMILY_UNSTRUCTURED_LATTICE,
+  CXS_CRYPTO_ALLOW,
+  CXS_CRYPTO_DENY_BANNED_FAMILY,
+  CXS_CRYPTO_DENY_NOT_ORTHOGONAL,
+  CXS_CRYPTO_DENY_NO_HASH_ROOT,
+  admitCryptoFamily,
+  blake3DeriveKey,
   blake3Hash,
   blake3Keyed,
   constantTimeEqual,
   getDefaultOa3eCryptoProvider,
   hkdfSha256,
+  hmacSha256,
   OA3E_SUITE_MLKEM768_XCHACHA20,
   openOa3e,
   randomBytes,
@@ -40,6 +54,47 @@ import { concatBytes, utf8Encode } from "./sha256.ts"
 
 export const PQ_MLS_CIPHERSUITE =
   "MLS_256_X25519MLKEM768_CHACHA20POLY1305_SHA512_MLDSA65" as const
+
+// RFC-003 PQ-MLS numeric ciphersuite IDs & #authority admission verdicts (`runtime/crypto/pq_mls_tree.coax`).
+export const PQ_MLS_SUITE_HYBRID_768 = 0xf001 as const
+export const PQ_MLS_SUITE_HYBRID_1024 = 0xf002 as const
+export const PQ_MLS_SUITE_ORTHOGONAL_V3 = 0xf003 as const
+
+export const PQ_MLS_HASH_ROOT_SLH_DSA = 0x01 as const
+export const PQ_MLS_HASH_ROOT_SHRINCS = 0x02 as const
+export type PqMlsHashRootAlg =
+  | typeof PQ_MLS_HASH_ROOT_SLH_DSA
+  | typeof PQ_MLS_HASH_ROOT_SHRINCS
+
+export const PQ_MLS_MAX_LEAVES = 65_536 as const
+export const PQ_MLS_OOB_PSK_MIN_BYTES = 16 as const
+export const PQ_MLS_OOB_PSK_MAX_BYTES = 256 as const
+
+export const PQ_MLS_ALLOW = 0 as const
+export const PQ_MLS_DENY_CIPHERSUITE = 1 as const
+export const PQ_MLS_DENY_EPOCH_NON_MONOTONIC = 2 as const
+export const PQ_MLS_DENY_INVALID_LEAF = 3 as const
+export const PQ_MLS_DENY_SENDER_REMOVED = 4 as const
+export const PQ_MLS_DENY_MISSING_PQ_PATH = 5 as const
+export const PQ_MLS_DENY_MISSING_HYBRID_SIG = 6 as const
+export const PQ_MLS_DENY_BANNED_FAMILY = 7 as const
+export const PQ_MLS_DENY_PSK_MISMATCH = 8 as const
+export const PQ_MLS_DENY_MISSING_HASH_ROOT = 9 as const
+
+export {
+  CRYPTO_FAMILY_CLASSICAL_ECC,
+  CRYPTO_FAMILY_CODE_BASED,
+  CRYPTO_FAMILY_HASH_SYMMETRIC,
+  CRYPTO_FAMILY_KNOWN_MASK,
+  CRYPTO_FAMILY_PQ_MASK,
+  CRYPTO_FAMILY_STRUCTURED_LATTICE,
+  CRYPTO_FAMILY_UNSTRUCTURED_LATTICE,
+  CXS_CRYPTO_ALLOW,
+  CXS_CRYPTO_DENY_BANNED_FAMILY,
+  CXS_CRYPTO_DENY_NOT_ORTHOGONAL,
+  CXS_CRYPTO_DENY_NO_HASH_ROOT,
+  admitCryptoFamily
+}
 
 // ---------------------------------------------------------------------------
 // Left-Balanced Binary Tree (RFC 9420 Appendix C) Math
@@ -1219,4 +1274,276 @@ export const decryptGroupMessage = (
     ...(options?.provider ? { provider: options.provider } : {})
   })
   return opened.plaintext
+}
+
+// ---------------------------------------------------------------------------
+// RFC-003 Hash-Based Room Roots, OOB PSK Mixing & #authority V3 Admission
+// (Byte-for-byte isomorphic parity with `runtime/crypto/pq_mls_tree.coax`)
+// ---------------------------------------------------------------------------
+
+/**
+ * Canonical self-certifying room ID derivation (RFC-003 §5.2):
+ *   `room_id32 = BLAKE3("oa.room.id.v1" || u8(hashSigAlg) || hashRootPk)`
+ */
+export const deriveRoomId = (hashSigAlg: number, hashRootPk: Uint8Array): Uint8Array => {
+  if (hashSigAlg === PQ_MLS_HASH_ROOT_SHRINCS) {
+    if (hashRootPk.length !== 32) {
+      throw new RangeError(`SHRINCS hash_root_pk must be 32 bytes (got ${hashRootPk.length})`)
+    }
+  } else if (hashSigAlg === PQ_MLS_HASH_ROOT_SLH_DSA) {
+    if (hashRootPk.length !== 32 && hashRootPk.length !== 48 && hashRootPk.length !== 64) {
+      throw new RangeError(
+        `SLH-DSA hash_root_pk must be 32, 48, or 64 bytes (got ${hashRootPk.length})`
+      )
+    }
+  } else {
+    throw new RangeError(`Unsupported hash_sig_alg: 0x${hashSigAlg.toString(16)}`)
+  }
+  return blake3Hash(
+    concatBytes(utf8Encode("oa.room.id.v1"), new Uint8Array([hashSigAlg]), hashRootPk),
+    32
+  )
+}
+
+/**
+ * RFC-003 §5.3 OOB PSK normalization:
+ *   `oob_psk32 = BLAKE3-DeriveKey("oa.pq_mls.oob_psk.v1", roomId32 || pskId32 || rawOobPsk)`
+ */
+export const deriveOobPsk = (
+  roomId32: Uint8Array,
+  pskId32: Uint8Array,
+  rawOobPsk: Uint8Array
+): Uint8Array => {
+  if (roomId32.length !== 32) {
+    throw new RangeError(`roomId32 must be 32 bytes (got ${roomId32.length})`)
+  }
+  if (pskId32.length !== 32) {
+    throw new RangeError(`pskId32 must be 32 bytes (got ${pskId32.length})`)
+  }
+  if (rawOobPsk.length < PQ_MLS_OOB_PSK_MIN_BYTES || rawOobPsk.length > PQ_MLS_OOB_PSK_MAX_BYTES) {
+    throw new RangeError(
+      `rawOobPsk must be ${PQ_MLS_OOB_PSK_MIN_BYTES}..${PQ_MLS_OOB_PSK_MAX_BYTES} bytes (got ${rawOobPsk.length})`
+    )
+  }
+  return blake3DeriveKey("oa.pq_mls.oob_psk.v1", concatBytes(roomId32, pskId32, rawOobPsk), 32)
+}
+
+/**
+ * Byte-for-byte parity with `#authority pq_mls_mix_oob_psk` (`runtime/crypto/pq_mls_tree.coax`):
+ *   `oob_psk32 = BLAKE3-DeriveKey("oa.pq_mls.oob_psk.v1", roomId32 || pskId32 || rawOobPsk)`
+ *   `effective_init32 = BLAKE3-Keyed(initSecret32, "oa.pq_mls.v1:psk_mix" || oob_psk32)`
+ */
+export const mixOobPsk = (
+  initSecret32: Uint8Array,
+  roomId32: Uint8Array,
+  pskId32: Uint8Array,
+  rawOobPsk: Uint8Array
+): Uint8Array => {
+  if (initSecret32.length !== 32) {
+    throw new RangeError(`initSecret32 must be 32 bytes (got ${initSecret32.length})`)
+  }
+  const oobPsk32 = deriveOobPsk(roomId32, pskId32, rawOobPsk)
+  try {
+    return blake3Keyed(initSecret32, concatBytes(utf8Encode("oa.pq_mls.v1:psk_mix"), oobPsk32), 32)
+  } finally {
+    zeroizeBytes(oobPsk32)
+  }
+}
+
+/** RFC-003 §5.3 8-byte SAS confirmation digest: `BLAKE3-DeriveKey("oa.pq_mls.psk_sas.v1", oobPsk32)[0..8]`. */
+export const deriveOobPskSasDigest = (oobPsk32: Uint8Array): Uint8Array => {
+  if (oobPsk32.length !== 32) {
+    throw new RangeError(`oobPsk32 must be 32 bytes (got ${oobPsk32.length})`)
+  }
+  return blake3DeriveKey("oa.pq_mls.psk_sas.v1", oobPsk32, 8)
+}
+
+const hkdfExpand32 = (prk32: Uint8Array, info: Uint8Array): Uint8Array =>
+  hmacSha256(prk32, concatBytes(info, new Uint8Array([1])))
+
+const derivePqMlsSecretCoax = (
+  secret32: Uint8Array,
+  label: string,
+  contextHash32: Uint8Array
+): Uint8Array =>
+  hkdfExpand32(secret32, concatBytes(utf8Encode(`oa.pq_mls.v1:${label}:`), contextHash32))
+
+/**
+ * Exact byte-for-byte parity with `#authority pq_mls_derive_epoch_secrets`
+ * (`runtime/crypto/pq_mls_tree.coax`), with optional RFC-003 §5.3 OOB PSK mixing.
+ */
+export const derivePqMlsEpochSecretsCoax = (input: {
+  readonly initSecret32: Uint8Array
+  readonly commitSecret32: Uint8Array
+  readonly groupContextHash32: Uint8Array
+  readonly oobPsk?:
+    | {
+        readonly roomId32: Uint8Array
+        readonly pskId32: Uint8Array
+        readonly rawOobPsk: Uint8Array
+      }
+    | undefined
+}): {
+  readonly effectiveInitSecret: Uint8Array
+  readonly joinerSecret: Uint8Array
+  readonly epochSecret: Uint8Array
+  readonly applicationSecret: Uint8Array
+  readonly exporterSecret: Uint8Array
+  readonly nextInitSecret: Uint8Array
+} => {
+  if (
+    input.initSecret32.length !== 32 ||
+    input.commitSecret32.length !== 32 ||
+    input.groupContextHash32.length !== 32
+  ) {
+    throw new RangeError("PQ-MLS epoch secret inputs must each be 32 bytes")
+  }
+  const effectiveInitSecret = input.oobPsk
+    ? mixOobPsk(
+        input.initSecret32,
+        input.oobPsk.roomId32,
+        input.oobPsk.pskId32,
+        input.oobPsk.rawOobPsk
+      )
+    : new Uint8Array(input.initSecret32)
+  const joinerSecret = hmacSha256(effectiveInitSecret, input.commitSecret32)
+  const epochSecret = derivePqMlsSecretCoax(joinerSecret, "epoch", input.groupContextHash32)
+  const applicationSecret = derivePqMlsSecretCoax(
+    epochSecret,
+    "application",
+    input.groupContextHash32
+  )
+  const exporterSecret = derivePqMlsSecretCoax(epochSecret, "exporter", input.groupContextHash32)
+  const nextInitSecret = derivePqMlsSecretCoax(epochSecret, "init", input.groupContextHash32)
+  return {
+    effectiveInitSecret,
+    joinerSecret,
+    epochSecret,
+    applicationSecret,
+    exporterSecret,
+    nextInitSecret
+  }
+}
+
+/**
+ * Byte-for-byte parity with `#authority pq_mls_admit_commit_v3`
+ * (`runtime/crypto/pq_mls_tree.coax`, RFC-003 §5.4).
+ */
+export const admitPqMlsCommitV3 = (input: {
+  readonly ciphersuite: number
+  readonly currentEpoch: bigint | number
+  readonly commitEpoch: bigint | number
+  readonly senderLeaf: number
+  readonly nLeaves: number
+  readonly senderRemoved: boolean
+  readonly hasHybridKemPath: boolean
+  readonly hasHybridSig: boolean
+  readonly kemFamilyMask: number
+  readonly sigFamilyMask: number
+  readonly prevBannedFamilyMask: number
+  readonly commitBannedFamilyMask: number
+  readonly requireOrthogonalPq: boolean
+  readonly requireOobPsk: boolean
+  readonly hasOobPsk: boolean
+  readonly pskMacValid: boolean
+  readonly hasHashRootSig: boolean
+}): number => {
+  const {
+    ciphersuite,
+    senderLeaf,
+    nLeaves,
+    senderRemoved,
+    hasHybridKemPath,
+    hasHybridSig,
+    kemFamilyMask,
+    sigFamilyMask,
+    prevBannedFamilyMask,
+    commitBannedFamilyMask,
+    requireOrthogonalPq,
+    requireOobPsk,
+    hasOobPsk,
+    pskMacValid,
+    hasHashRootSig
+  } = input
+  const currentEpoch = BigInt(input.currentEpoch)
+  const commitEpoch = BigInt(input.commitEpoch)
+  const U64_MAX = 0xffff_ffff_ffff_ffffn
+
+  if (
+    ciphersuite !== PQ_MLS_SUITE_HYBRID_768 &&
+    ciphersuite !== PQ_MLS_SUITE_HYBRID_1024 &&
+    ciphersuite !== PQ_MLS_SUITE_ORTHOGONAL_V3
+  ) {
+    return PQ_MLS_DENY_CIPHERSUITE
+  }
+  if (currentEpoch === U64_MAX || commitEpoch !== currentEpoch + 1n) {
+    return PQ_MLS_DENY_EPOCH_NON_MONOTONIC
+  }
+  if (
+    !Number.isInteger(nLeaves) ||
+    !Number.isInteger(senderLeaf) ||
+    nLeaves < 1 ||
+    nLeaves > PQ_MLS_MAX_LEAVES ||
+    senderLeaf < 0 ||
+    senderLeaf >= nLeaves
+  ) {
+    return PQ_MLS_DENY_INVALID_LEAF
+  }
+  if (senderRemoved) {
+    return PQ_MLS_DENY_SENDER_REMOVED
+  }
+  if (!hasHybridKemPath) {
+    return PQ_MLS_DENY_MISSING_PQ_PATH
+  }
+  if (ciphersuite === PQ_MLS_SUITE_ORTHOGONAL_V3) {
+    if (!hasHashRootSig || (sigFamilyMask & CRYPTO_FAMILY_HASH_SYMMETRIC) === 0) {
+      return PQ_MLS_DENY_MISSING_HASH_ROOT
+    }
+  } else {
+    if (!hasHybridSig) {
+      return PQ_MLS_DENY_MISSING_HYBRID_SIG
+    }
+  }
+  const unknownMask = ~CRYPTO_FAMILY_KNOWN_MASK
+  if (
+    ((prevBannedFamilyMask >>> 0) & unknownMask) !== 0 ||
+    ((commitBannedFamilyMask >>> 0) & unknownMask) !== 0 ||
+    ((kemFamilyMask >>> 0) & unknownMask) !== 0 ||
+    ((sigFamilyMask >>> 0) & unknownMask) !== 0
+  ) {
+    return PQ_MLS_DENY_BANNED_FAMILY
+  }
+  if ((commitBannedFamilyMask & prevBannedFamilyMask) !== prevBannedFamilyMask) {
+    return PQ_MLS_DENY_BANNED_FAMILY
+  }
+  const pqOrSym = CRYPTO_FAMILY_PQ_MASK | CRYPTO_FAMILY_HASH_SYMMETRIC
+  const invBan = (~commitBannedFamilyMask) >>> 0
+  const survivingKem = (kemFamilyMask & pqOrSym) & invBan
+  const survivingSig = (sigFamilyMask & pqOrSym) & invBan
+  if (survivingKem === 0 || survivingSig === 0) {
+    return PQ_MLS_DENY_BANNED_FAMILY
+  }
+  if (
+    ciphersuite === PQ_MLS_SUITE_ORTHOGONAL_V3 &&
+    (commitBannedFamilyMask & CRYPTO_FAMILY_HASH_SYMMETRIC) !== 0
+  ) {
+    return PQ_MLS_DENY_BANNED_FAMILY
+  }
+  if (requireOrthogonalPq) {
+    if (ciphersuite !== PQ_MLS_SUITE_ORTHOGONAL_V3) {
+      return PQ_MLS_DENY_BANNED_FAMILY
+    }
+    const famCount =
+      ((survivingKem >>> 1) & 1) +
+      ((survivingKem >>> 2) & 1) +
+      ((survivingKem >>> 3) & 1) +
+      ((survivingKem >>> 4) & 1)
+    if (famCount < 2) {
+      return PQ_MLS_DENY_BANNED_FAMILY
+    }
+  }
+  if ((requireOobPsk && !hasOobPsk) || ((requireOobPsk || hasOobPsk) && !pskMacValid)) {
+    return PQ_MLS_DENY_PSK_MISMATCH
+  }
+  return PQ_MLS_ALLOW
 }

@@ -5,6 +5,13 @@ import { Schema } from "effect"
  * post-quantum multi-device key hierarchy (`e2ee-key-hierarchy.ts`).
  */
 
+export const HashRootPairingAnchorSchema = Schema.Struct({
+  hashSigAlg: Schema.Literals([1, 2]),
+  hashRootPkB64: Schema.String,
+  roomIdHex: Schema.String,
+  anchorSigB64: Schema.optional(Schema.String)
+})
+
 export const DeviceApprovalQrPayloadJsonSchema = Schema.fromJsonString(
   Schema.Struct({
     v: Schema.Literal(1),
@@ -20,6 +27,7 @@ export const DeviceApprovalQrPayloadJsonSchema = Schema.fromJsonString(
     sasCode: Schema.String,
     issuedAtMs: Schema.Number,
     expiresAtMs: Schema.Number,
+    hashRootAnchor: Schema.optional(HashRootPairingAnchorSchema),
     selfSig: Schema.String
   })
 )

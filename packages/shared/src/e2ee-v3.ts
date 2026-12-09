@@ -16,13 +16,40 @@
 
 import { recordNonFatalError } from "./error-format.ts"
 import {
+  CRYPTO_FAMILY_CLASSICAL_ECC,
+  CRYPTO_FAMILY_CODE_BASED,
+  CRYPTO_FAMILY_HASH_SYMMETRIC,
+  CRYPTO_FAMILY_KNOWN_MASK,
+  CRYPTO_FAMILY_PQ_MASK,
+  CRYPTO_FAMILY_STRUCTURED_LATTICE,
+  CRYPTO_FAMILY_UNSTRUCTURED_LATTICE,
+  CXS_CRYPTO_ALLOW,
+  CXS_CRYPTO_DENY_BANNED_FAMILY,
+  CXS_CRYPTO_DENY_NOT_ORTHOGONAL,
+  CXS_CRYPTO_DENY_NO_HASH_ROOT,
+  MULTI_KEM_DOMAIN,
+  MULTI_KEM_SUITE_MLKEM1024_FRODO1344,
+  MULTI_KEM_SUITE_MLKEM1024_HQC256,
+  MULTI_KEM_SUITE_NONLATTICE_HQC256_PSK,
+  MULTI_KEM_SUITE_ORTHOGONAL_FULL,
+  OA3E_ADMIT_ALLOW,
+  OA3E_ADMIT_DENY_BANNED_FAMILY,
+  OA3E_ADMIT_DENY_NOT_ORTHOGONAL,
+  OA3E_ADMIT_DENY_NO_HASH_SIG,
+  OA3E_ADMIT_DENY_UNKNOWN_FLAGS,
+  OA3E_ADMIT_DENY_UNKNOWN_SUITE,
   OA3E_AEAD_TAG_BYTES,
   OA3E_COMMIT_TAG_BYTES,
   OA3E_DEFAULT_CHUNK_SIZE,
   OA3E_FLAGS_KNOWN_MASK,
   OA3E_FLAG_EPOCH_DERIVED_DEK,
+  OA3E_FLAG_HASH_SENDER_SIG,
   OA3E_FLAG_HW_PSK,
+  OA3E_FLAG_OOB_PSK,
+  OA3E_FLAG_PACED_STREAM,
   OA3E_FLAG_PQ_SENDER_SIG,
+  OA3E_HASH_SIG_SHRINCS,
+  OA3E_HASH_SIG_SLH_DSA,
   OA3E_HEADER_BYTES,
   OA3E_HW_PSK_RECIPIENT_1024_BYTES,
   OA3E_HW_PSK_RECIPIENT_768_BYTES,
@@ -45,8 +72,11 @@ import {
   OA3E_SUITE_MLKEM1024_XCHACHA20,
   OA3E_SUITE_MLKEM768_AES256GCM,
   OA3E_SUITE_MLKEM768_XCHACHA20,
+  OA3E_SUITE_ORTHOGONAL_XCP,
   OA3E_VERSION,
   OA3E_WRAPPED_DEK_BYTES,
+  admitCryptoFamily,
+  admitOa3eSuite,
   buildOa3eChunkAad,
   buildOa3eSignatureTranscript,
   combineHybridKemSecrets,
@@ -56,12 +86,16 @@ import {
   deriveConversationDek,
   deriveEpochObjectDek,
   deriveOa3eChunkKey,
+  deriveOa3eOrthoWrapKey,
   deriveStreamDek,
   encodeOa3eHeader,
   getDefaultOa3eCryptoProvider,
   getOa3eSuiteSpec,
+  getRecommendedOa3eSuite,
   inspectOa3eHeader,
   isValidP256PublicKey,
+  multiKemCombine,
+  multiKemTranscriptHash,
   normalizeOa3eAad,
   openOa3eChunk,
   openOa3eChunkAead,
@@ -80,6 +114,8 @@ import {
   type HybridSignature,
   type Oa3eAeadAlgorithm,
   type Oa3eCryptoProvider,
+  type Oa3eHashSenderSignature,
+  type Oa3eHashSigAlg,
   type Oa3eKemAlgorithm,
   type Oa3eParsedHeader,
   type Oa3eRecipientWrap,
@@ -127,12 +163,49 @@ import {
   hkdfSha256,
   hmacSha256,
   randomBytes,
+  readU16Be,
   sha3_256,
+  writeU16Be,
+  writeU32Be,
   xchacha20Poly1305Open,
   xchacha20Poly1305Seal,
   zeroizeBytes
 } from "./e2ee-v3-primitives.ts"
 import { concatBytes, utf8Encode } from "./sha256.ts"
+
+const CANONICAL_HASH_SIG_CANDIDATES: ReadonlyArray<readonly [Oa3eHashSigAlg, number]> = [
+  [OA3E_HASH_SIG_SHRINCS, 659],
+  [OA3E_HASH_SIG_SHRINCS, 4321],
+  [OA3E_HASH_SIG_SLH_DSA, 7856],
+  [OA3E_HASH_SIG_SLH_DSA, 17088],
+  [OA3E_HASH_SIG_SLH_DSA, 29792]
+]
+
+const isCanonicalHashSigSize = (alg: Oa3eHashSigAlg, len: number): boolean =>
+  CANONICAL_HASH_SIG_CANDIDATES.some(([a, l]) => a === alg && l === len)
+
+const parseTrailingHashSenderSig = (
+  envelope: Uint8Array,
+  minOffset: number
+): { readonly trailerStart: number; readonly hashSig: Oa3eHashSenderSignature } => {
+  for (const [alg, sigLen] of CANONICAL_HASH_SIG_CANDIDATES) {
+    const trailerStart = envelope.length - 3 - sigLen
+    if (trailerStart < minOffset) continue
+    if (envelope[trailerStart] === alg && readU16Be(envelope, trailerStart + 1) === sigLen) {
+      return {
+        trailerStart,
+        hashSig: {
+          hashSigAlg: alg,
+          signature: envelope.slice(trailerStart + 3, envelope.length)
+        }
+      }
+    }
+  }
+  throw new Error("OA3E envelope malformed or unsupported hash sender signature trailer")
+}
+
+const mixEpochDekWithOobPsk = (dek32: Uint8Array, oobPsk32: Uint8Array): Uint8Array =>
+  blake3Keyed(dek32, concatBytes(utf8Encode("oa.oa3e.oob_psk.v1"), oobPsk32), 32)
 
 export const sealOa3e = (plaintext: Uint8Array, options: SealOa3eOptions): Uint8Array => {
   if (options.hwPskPublicKey !== undefined) {
@@ -209,9 +282,23 @@ export const sealOa3e = (plaintext: Uint8Array, options: SealOa3eOptions): Uint8
       `Sender signature key algorithm ${options.senderSigKeyPair!.algorithm} does not match suite ${suite.sig}`
     )
   }
+  const hasHashSig = options.signHashSender !== undefined
+  const hasOobPsk = options.oobPsk32 !== undefined
+  if (hasOobPsk) {
+    if (suiteId !== OA3E_SUITE_ORTHOGONAL_XCP) {
+      throw new Error("OA3E_FLAG_OOB_PSK is only supported on suite 0x0301 (OA3E_SUITE_ORTHOGONAL_XCP)")
+    }
+    if (options.oobPsk32!.length !== 32) {
+      throw new RangeError(`OA3E oobPsk32 must be 32 bytes (got ${options.oobPsk32!.length})`)
+    }
+  }
 
   const flags =
-    (hasSig ? OA3E_FLAG_PQ_SENDER_SIG : 0) | (isEpochDerived ? OA3E_FLAG_EPOCH_DERIVED_DEK : 0)
+    (hasSig ? OA3E_FLAG_PQ_SENDER_SIG : 0) |
+    (isEpochDerived ? OA3E_FLAG_EPOCH_DERIVED_DEK : 0) |
+    (hasHashSig ? OA3E_FLAG_HASH_SENDER_SIG : 0) |
+    (hasOobPsk ? OA3E_FLAG_OOB_PSK : 0) |
+    (options.pacedStream ? OA3E_FLAG_PACED_STREAM : 0)
   const nRecipients = isEpochDerived ? 0 : recipientKeys.length
 
   const headerBytes = encodeOa3eHeader({
@@ -223,17 +310,23 @@ export const sealOa3e = (plaintext: Uint8Array, options: SealOa3eOptions): Uint8
     recipientCount: nRecipients
   })
 
-  const dek32 = hasDirectDek
+  const rawDek32 = hasDirectDek
     ? new Uint8Array(options.directDek!)
     : hasEpochBase
       ? deriveEpochObjectDek(options.epochBaseKey!, epochId, objectId)
       : randomBytes(32)
+  const dek32 =
+    isEpochDerived && hasOobPsk ? mixEpochDekWithOobPsk(rawDek32, options.oobPsk32!) : rawDek32
+  if (dek32 !== rawDek32) {
+    zeroizeBytes(rawDek32)
+  }
 
   try {
     const recipientParts: Array<Uint8Array> = []
     if (!isEpochDerived) {
       const provider = requireOa3eProvider(options.provider)
       const wrapNonce = new Uint8Array(24)
+      const mkSuiteId = options.multiKemSuiteId ?? MULTI_KEM_SUITE_MLKEM1024_HQC256
       for (const pub of recipientKeys) {
         if (pub.length !== suite.kemPublicKeyBytes) {
           throw new RangeError(
@@ -241,20 +334,41 @@ export const sealOa3e = (plaintext: Uint8Array, options: SealOa3eOptions): Uint8
           )
         }
         const kid = computeOa3eKeyId(pub)
-        const { capsule, sharedSecret } = provider.encapsulate(suite.kem, pub)
-        if (capsule.length !== suite.kemCapsuleBytes || sharedSecret.length !== 32) {
-          throw new Error(`Provider ${provider.name} returned invalid KEM capsule/secret sizes`)
+        if (suiteId === OA3E_SUITE_ORTHOGONAL_XCP) {
+          const { capsule, sharedSecret } = provider.encapsulate(suite.kem, pub)
+          if (capsule.length !== suite.kemCapsuleBytes || sharedSecret.length !== 32) {
+            throw new Error(`Provider ${provider.name} returned invalid KEM capsule/secret sizes`)
+          }
+          const th32 = multiKemTranscriptHash(capsule, pub)
+          const ssCombined = multiKemCombine({
+            suiteId: mkSuiteId,
+            sharedSecrets: [sharedSecret],
+            ...(hasOobPsk ? { psk32: options.oobPsk32! } : {}),
+            transcriptHash32: th32
+          })
+          const kWrap = deriveOa3eOrthoWrapKey(ssCombined)
+          const wrapAad = concatBytes(headerBytes, kid, writeU16Be(mkSuiteId))
+          const wrappedDek = xchacha20Poly1305Seal(kWrap, wrapNonce, wrapAad, dek32)
+          zeroizeBytes(sharedSecret)
+          zeroizeBytes(ssCombined)
+          zeroizeBytes(kWrap)
+          recipientParts.push(kid, writeU16Be(mkSuiteId), writeU32Be(capsule.length), capsule, wrappedDek)
+        } else {
+          const { capsule, sharedSecret } = provider.encapsulate(suite.kem, pub)
+          if (capsule.length !== suite.kemCapsuleBytes || sharedSecret.length !== 32) {
+            throw new Error(`Provider ${provider.name} returned invalid KEM capsule/secret sizes`)
+          }
+          const kek = blake3Keyed(
+            sharedSecret,
+            concatBytes(utf8Encode("oa.e2ee.v3.wrap"), headerBytes, kid),
+            32
+          )
+          const wrapAad = concatBytes(headerBytes, kid, capsule)
+          const wrappedDek = xchacha20Poly1305Seal(kek, wrapNonce, wrapAad, dek32)
+          zeroizeBytes(sharedSecret)
+          zeroizeBytes(kek)
+          recipientParts.push(kid, capsule, wrappedDek)
         }
-        const kek = blake3Keyed(
-          sharedSecret,
-          concatBytes(utf8Encode("oa.e2ee.v3.wrap"), headerBytes, kid),
-          32
-        )
-        const wrapAad = concatBytes(headerBytes, kid, capsule)
-        const wrappedDek = xchacha20Poly1305Seal(kek, wrapNonce, wrapAad, dek32)
-        zeroizeBytes(sharedSecret)
-        zeroizeBytes(kek)
-        recipientParts.push(kid, capsule, wrappedDek)
       }
     }
 
@@ -298,6 +412,22 @@ export const sealOa3e = (plaintext: Uint8Array, options: SealOa3eOptions): Uint8
       parts.push(senderKid, sig.ed25519Sig, sig.mldsaSig)
     }
 
+    if (hasHashSig) {
+      const transcript = buildOa3eSignatureTranscript(headerHash, commitTag, chunkTags)
+      const sigDigest32 = blake3Hash(transcript, 32)
+      const hashSig = options.signHashSender!(sigDigest32)
+      if (!isCanonicalHashSigSize(hashSig.hashSigAlg, hashSig.signature.length)) {
+        throw new RangeError(
+          `Invalid hash sender signature size ${hashSig.signature.length} for alg 0x${hashSig.hashSigAlg.toString(16)}`
+        )
+      }
+      parts.push(
+        new Uint8Array([hashSig.hashSigAlg]),
+        writeU16Be(hashSig.signature.length),
+        hashSig.signature
+      )
+    }
+
     return concatBytes(...parts)
   } finally {
     zeroizeBytes(dek32)
@@ -329,8 +459,30 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
   }
   const { suite } = header
 
+  if (
+    options.bannedFamilyMask !== undefined ||
+    options.requireOrthogonal ||
+    options.requireHashSenderSignature
+  ) {
+    const verdict = admitOa3eSuite({
+      suiteId: header.suiteId,
+      flags: header.flags,
+      requireOrthogonal: options.requireOrthogonal ?? false,
+      bannedFamilyMask: options.bannedFamilyMask ?? 0,
+      requireHashSig: options.requireHashSenderSignature ?? false
+    })
+    if (verdict !== OA3E_ADMIT_ALLOW) {
+      throw new Error(`OA3E suite admission refused by RFC-003 policy (code=${verdict})`)
+    }
+  }
+
   if (options.requireSenderSignature && !header.hasSenderSignature) {
     throw new Error("OA3E envelope missing required PQ sender signature")
+  }
+  if (header.hasOobPsk) {
+    if (!options.oobPsk32 || options.oobPsk32.length !== 32) {
+      throw new Error("OA3E envelope requires 32-byte oobPsk32 (OA3E_FLAG_OOB_PSK set)")
+    }
   }
 
   let dek32: Uint8Array
@@ -338,17 +490,24 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
     if (options.directDek !== undefined && options.epochBaseKey !== undefined) {
       throw new Error("Specify either epochBaseKey or directDek, not both")
     }
+    let rawDek32: Uint8Array
     if (options.directDek !== undefined) {
       if (options.directDek.length !== 32) {
         throw new RangeError(`OA3E directDek must be 32 bytes (got ${options.directDek.length})`)
       }
-      dek32 = new Uint8Array(options.directDek)
+      rawDek32 = new Uint8Array(options.directDek)
     } else if (options.epochBaseKey !== undefined) {
-      dek32 = deriveEpochObjectDek(options.epochBaseKey, header.epochId, header.objectId)
+      rawDek32 = deriveEpochObjectDek(options.epochBaseKey, header.epochId, header.objectId)
     } else {
       throw new Error(
         "OA3E envelope uses epoch_derived_dek; epochBaseKey or directDek is required to open"
       )
+    }
+    if (header.hasOobPsk) {
+      dek32 = mixEpochDekWithOobPsk(rawDek32, options.oobPsk32!)
+      zeroizeBytes(rawDek32)
+    } else {
+      dek32 = rawDek32
     }
   } else {
     if (!options.recipientKeyPair) {
@@ -375,18 +534,39 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
           options.recipientKeyPair.publicKey,
           entry.kemCapsule
         )
-        const kek = blake3Keyed(
-          sharedSecret,
-          concatBytes(utf8Encode("oa.e2ee.v3.wrap"), header.headerBytes, entry.recipientKid),
-          32
-        )
-        const wrapAad = concatBytes(header.headerBytes, entry.recipientKid, entry.kemCapsule)
-        try {
-          unwrapped = xchacha20Poly1305Open(kek, wrapNonce, wrapAad, entry.wrappedDek)
-          break
-        } finally {
-          zeroizeBytes(sharedSecret)
-          zeroizeBytes(kek)
+        if (header.suiteId === OA3E_SUITE_ORTHOGONAL_XCP) {
+          const mkSuiteId = entry.mkSuiteId ?? MULTI_KEM_SUITE_MLKEM1024_HQC256
+          const th32 = multiKemTranscriptHash(entry.kemCapsule, options.recipientKeyPair.publicKey)
+          const ssCombined = multiKemCombine({
+            suiteId: mkSuiteId,
+            sharedSecrets: [sharedSecret],
+            ...(header.hasOobPsk ? { psk32: options.oobPsk32! } : {}),
+            transcriptHash32: th32
+          })
+          const kWrap = deriveOa3eOrthoWrapKey(ssCombined)
+          const wrapAad = concatBytes(header.headerBytes, entry.recipientKid, writeU16Be(mkSuiteId))
+          try {
+            unwrapped = xchacha20Poly1305Open(kWrap, wrapNonce, wrapAad, entry.wrappedDek)
+            break
+          } finally {
+            zeroizeBytes(sharedSecret)
+            zeroizeBytes(ssCombined)
+            zeroizeBytes(kWrap)
+          }
+        } else {
+          const kek = blake3Keyed(
+            sharedSecret,
+            concatBytes(utf8Encode("oa.e2ee.v3.wrap"), header.headerBytes, entry.recipientKid),
+            32
+          )
+          const wrapAad = concatBytes(header.headerBytes, entry.recipientKid, entry.kemCapsule)
+          try {
+            unwrapped = xchacha20Poly1305Open(kek, wrapNonce, wrapAad, entry.wrappedDek)
+            break
+          } finally {
+            zeroizeBytes(sharedSecret)
+            zeroizeBytes(kek)
+          }
         }
       } catch (err) {
         recordNonFatalError("e2ee-v3.tryUnwrapRecipient", err)
@@ -405,9 +585,21 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
       throw new Error("OA3E key commitment verification failed")
     }
 
+    let payloadAndSigEnd = envelope.length
+    let parsedHashSig: Oa3eHashSenderSignature | undefined
+    if (header.hasHashSenderSignature) {
+      const minHashOff =
+        header.streamOffset +
+        OA3E_AEAD_TAG_BYTES +
+        (header.hasSenderSignature ? suite.sigTrailerBytes : 0)
+      const parsed = parseTrailingHashSenderSig(envelope, minHashOff)
+      payloadAndSigEnd = parsed.trailerStart
+      parsedHashSig = parsed.hashSig
+    }
+
     const streamEnd = header.hasSenderSignature
-      ? envelope.length - suite.sigTrailerBytes
-      : envelope.length
+      ? payloadAndSigEnd - suite.sigTrailerBytes
+      : payloadAndSigEnd
     if (streamEnd < header.streamOffset + OA3E_AEAD_TAG_BYTES) {
       throw new Error("OA3E envelope truncated in chunk stream")
     }
@@ -423,7 +615,7 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
       throw new Error("OA3E final chunk shorter than 16-byte AEAD authentication tag")
     }
 
-    // Collect chunk tags for optional PQ sender signature verification BEFORE returning plaintext
+    // Collect chunk tags for optional PQ / hash sender signature verification BEFORE returning plaintext
     const chunkTags: Array<Uint8Array> = []
     for (let k = 0; k < chunkCount; k++) {
       const cEnd = Math.min(streamBytes.length, (k + 1) * stride)
@@ -441,7 +633,7 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
       )
       const mldsaSig = envelope.subarray(
         sigStart + OA3E_KID_BYTES + suite.ed25519SigBytes,
-        envelope.length
+        payloadAndSigEnd
       )
 
       if (options.senderSigPublicKey !== undefined) {
@@ -461,6 +653,22 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
         senderVerified = true
       } else if (options.requireSenderSignature) {
         throw new Error("OA3E requireSenderSignature=true requires senderSigPublicKey")
+      }
+    }
+
+    let hashSenderVerified: boolean | undefined
+    if (header.hasHashSenderSignature && parsedHashSig !== undefined) {
+      if (options.verifyHashSender !== undefined) {
+        const transcript = buildOa3eSignatureTranscript(header.headerHash, header.commitTag, chunkTags)
+        const sigDigest32 = blake3Hash(transcript, 32)
+        if (!options.verifyHashSender(sigDigest32, parsedHashSig)) {
+          throw new Error("OA3E hash-based sender signature verification failed")
+        }
+        hashSenderVerified = true
+      } else if (options.requireHashSenderSignature) {
+        throw new Error("OA3E requireHashSenderSignature=true requires verifyHashSender callback")
+      } else {
+        hashSenderVerified = false
       }
     }
 
@@ -485,6 +693,8 @@ export const openOa3e = (envelope: Uint8Array, options: OpenOa3eOptions): OpenOa
       plaintext: concatBytes(...plainChunks),
       header,
       senderVerified,
+      ...(hashSenderVerified !== undefined ? { hashSenderVerified } : {}),
+      ...(parsedHashSig !== undefined ? { hashSenderSignature: parsedHashSig } : {}),
       senderKid,
       chunkCount
     }
@@ -500,13 +710,40 @@ export const openOa3eBase64 = (envelopeB64: string, options: OpenOa3eOptions): O
   openOa3e(base64ToBytes(envelopeB64), options)
 
 export {
+  CRYPTO_FAMILY_CLASSICAL_ECC,
+  CRYPTO_FAMILY_CODE_BASED,
+  CRYPTO_FAMILY_HASH_SYMMETRIC,
+  CRYPTO_FAMILY_KNOWN_MASK,
+  CRYPTO_FAMILY_PQ_MASK,
+  CRYPTO_FAMILY_STRUCTURED_LATTICE,
+  CRYPTO_FAMILY_UNSTRUCTURED_LATTICE,
+  CXS_CRYPTO_ALLOW,
+  CXS_CRYPTO_DENY_BANNED_FAMILY,
+  CXS_CRYPTO_DENY_NOT_ORTHOGONAL,
+  CXS_CRYPTO_DENY_NO_HASH_ROOT,
+  MULTI_KEM_DOMAIN,
+  MULTI_KEM_SUITE_MLKEM1024_FRODO1344,
+  MULTI_KEM_SUITE_MLKEM1024_HQC256,
+  MULTI_KEM_SUITE_NONLATTICE_HQC256_PSK,
+  MULTI_KEM_SUITE_ORTHOGONAL_FULL,
+  OA3E_ADMIT_ALLOW,
+  OA3E_ADMIT_DENY_BANNED_FAMILY,
+  OA3E_ADMIT_DENY_NOT_ORTHOGONAL,
+  OA3E_ADMIT_DENY_NO_HASH_SIG,
+  OA3E_ADMIT_DENY_UNKNOWN_FLAGS,
+  OA3E_ADMIT_DENY_UNKNOWN_SUITE,
   OA3E_AEAD_TAG_BYTES,
   OA3E_COMMIT_TAG_BYTES,
   OA3E_DEFAULT_CHUNK_SIZE,
   OA3E_FLAGS_KNOWN_MASK,
   OA3E_FLAG_EPOCH_DERIVED_DEK,
+  OA3E_FLAG_HASH_SENDER_SIG,
   OA3E_FLAG_HW_PSK,
+  OA3E_FLAG_OOB_PSK,
+  OA3E_FLAG_PACED_STREAM,
   OA3E_FLAG_PQ_SENDER_SIG,
+  OA3E_HASH_SIG_SHRINCS,
+  OA3E_HASH_SIG_SLH_DSA,
   OA3E_HEADER_BYTES,
   OA3E_HW_PSK_RECIPIENT_1024_BYTES,
   OA3E_HW_PSK_RECIPIENT_768_BYTES,
@@ -529,8 +766,11 @@ export {
   OA3E_SUITE_MLKEM1024_XCHACHA20,
   OA3E_SUITE_MLKEM768_AES256GCM,
   OA3E_SUITE_MLKEM768_XCHACHA20,
+  OA3E_SUITE_ORTHOGONAL_XCP,
   OA3E_VERSION,
   OA3E_WRAPPED_DEK_BYTES,
+  admitCryptoFamily,
+  admitOa3eSuite,
   aes256GcmOpen,
   aes256GcmSeal,
   base64ToBytes,
@@ -554,17 +794,21 @@ export {
   deriveConversationDek,
   deriveEpochObjectDek,
   deriveOa3eChunkKey,
+  deriveOa3eOrthoWrapKey,
   deriveOaciSubkeys,
   deriveStreamDek,
   encodeOa3eHeader,
   getDefaultOa3eCryptoProvider,
   getOa3eSuiteSpec,
+  getRecommendedOa3eSuite,
   hChaCha20,
   hkdfSha256,
   hmacSha256,
   inspectOa3eHeader,
   isValidOaciPadBucket,
   isValidP256PublicKey,
+  multiKemCombine,
+  multiKemTranscriptHash,
   openOa3eChunk,
   openOa3eHwPsk,
   openOaciResponseChunk,
@@ -592,6 +836,8 @@ export {
   type HybridSignature,
   type Oa3eAeadAlgorithm,
   type Oa3eCryptoProvider,
+  type Oa3eHashSenderSignature,
+  type Oa3eHashSigAlg,
   type Oa3eKemAlgorithm,
   type Oa3eParsedHeader,
   type Oa3eRecipientWrap,

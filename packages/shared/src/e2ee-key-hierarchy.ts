@@ -46,7 +46,8 @@ import {
   type Oa3eSigAlgorithm,
   type Oa3eSuiteId
 } from "./e2ee-v3.ts"
-import { concatBytes, sha256Bytes, sha256Hex, utf8Encode } from "./sha256.ts"
+import { bytesToHex, concatBytes, sha256Bytes, sha256Hex, utf8Encode } from "./sha256.ts"
+import { deriveRoomId, type PqMlsHashRootAlg } from "./pq-mls-team.ts"
 
 export { deriveConversationDek }
 
@@ -239,6 +240,13 @@ export const computeDeviceSasCode = (
   return `${padded.slice(0, 3)}-${padded.slice(3, 6)}`
 }
 
+export interface HashRootPairingAnchor {
+  readonly hashSigAlg: PqMlsHashRootAlg // 0x01 = SLH-DSA, 0x02 = SHRINCS
+  readonly hashRootPkB64: string
+  readonly roomIdHex: string // BLAKE3("oa.room.id.v1" || u8(hashSigAlg) || hashRootPk)
+  readonly anchorSigB64?: string | undefined
+}
+
 export interface DeviceApprovalQrPayload {
   readonly v: 1
   readonly accountId: string
@@ -253,6 +261,7 @@ export interface DeviceApprovalQrPayload {
   readonly sasCode: string
   readonly issuedAtMs: number
   readonly expiresAtMs: number
+  readonly hashRootAnchor?: HashRootPairingAnchor | undefined
   readonly selfSig: string
 }
 
@@ -273,7 +282,8 @@ const qrSignBodyBytes = (body: Omit<DeviceApprovalQrPayload, "selfSig">): Uint8A
       sigPubHash: body.sigPubHash,
       sasCode: body.sasCode,
       issuedAtMs: body.issuedAtMs,
-      expiresAtMs: body.expiresAtMs
+      expiresAtMs: body.expiresAtMs,
+      ...(body.hashRootAnchor !== undefined ? { hashRootAnchor: body.hashRootAnchor } : {})
     })
   )
 
@@ -284,6 +294,13 @@ export const encodeDeviceApprovalQrPayload = (input: {
   readonly platform: string
   readonly nowMs?: number | undefined
   readonly ttlMs?: number | undefined
+  readonly hashRootAnchor?:
+    | {
+        readonly hashSigAlg: PqMlsHashRootAlg
+        readonly hashRootPk: Uint8Array
+        readonly anchorSig?: Uint8Array | undefined
+      }
+    | undefined
   readonly provider?: Oa3eCryptoProvider | undefined
 }): { readonly qrString: string; readonly payload: DeviceApprovalQrPayload } => {
   const issuedAtMs = input.nowMs ?? Date.now()
@@ -292,6 +309,18 @@ export const encodeDeviceApprovalQrPayload = (input: {
   const kemPub = input.deviceKeyPair.kem.publicKey
   const sigPub = input.deviceKeyPair.sig.publicKey
   const sasCode = computeDeviceSasCode(kemPub, sigPub, input.accountId)
+  const hashRootAnchor: HashRootPairingAnchor | undefined = input.hashRootAnchor
+    ? {
+        hashSigAlg: input.hashRootAnchor.hashSigAlg,
+        hashRootPkB64: bytesToBase64(input.hashRootAnchor.hashRootPk),
+        roomIdHex: bytesToHex(
+          deriveRoomId(input.hashRootAnchor.hashSigAlg, input.hashRootAnchor.hashRootPk)
+        ),
+        ...(input.hashRootAnchor.anchorSig !== undefined
+          ? { anchorSigB64: bytesToBase64(input.hashRootAnchor.anchorSig) }
+          : {})
+      }
+    : undefined
   const body: Omit<DeviceApprovalQrPayload, "selfSig"> = {
     v: 1,
     accountId: input.accountId.trim(),
@@ -305,7 +334,8 @@ export const encodeDeviceApprovalQrPayload = (input: {
     sigPubHash: sha256Hex(sigPub),
     sasCode,
     issuedAtMs,
-    expiresAtMs
+    expiresAtMs,
+    ...(hashRootAnchor !== undefined ? { hashRootAnchor } : {})
   }
   const selfSig = signHybridDomain(
     input.deviceKeyPair.sig,
@@ -323,6 +353,17 @@ export const verifyDeviceApprovalQrPayload = (
   options: {
     readonly expectedAccountId: string
     readonly expectedSasCode?: string | undefined
+    readonly expectedRoomIdHex?: string | undefined
+    readonly requireHashRootAnchor?: boolean | undefined
+    readonly verifyHashRootSignature?:
+      | ((input: {
+          readonly hashSigAlg: PqMlsHashRootAlg
+          readonly hashRootPk: Uint8Array
+          readonly roomIdHex: string
+          readonly anchorSig: Uint8Array
+          readonly bodyBytes: Uint8Array
+        }) => boolean)
+      | undefined
     readonly nowMs?: number | undefined
     readonly provider?: Oa3eCryptoProvider | undefined
   }
@@ -364,6 +405,10 @@ export const verifyDeviceApprovalQrPayload = (
     )
   }
 
+  if (options.requireHashRootAnchor && parsed.hashRootAnchor === undefined) {
+    throw new Error("Pairing QR payload missing required RFC-003 hash-based root anchor")
+  }
+
   const body: Omit<DeviceApprovalQrPayload, "selfSig"> = {
     v: 1,
     accountId: parsed.accountId,
@@ -377,12 +422,47 @@ export const verifyDeviceApprovalQrPayload = (
     sigPubHash: parsed.sigPubHash,
     sasCode: parsed.sasCode,
     issuedAtMs: parsed.issuedAtMs,
-    expiresAtMs: parsed.expiresAtMs
+    expiresAtMs: parsed.expiresAtMs,
+    ...(parsed.hashRootAnchor !== undefined ? { hashRootAnchor: parsed.hashRootAnchor } : {})
   }
+  const bodyBytes = qrSignBodyBytes(body)
+
+  if (parsed.hashRootAnchor !== undefined) {
+    const anchorPk = base64ToBytes(parsed.hashRootAnchor.hashRootPkB64)
+    const derivedRoomIdHex = bytesToHex(deriveRoomId(parsed.hashRootAnchor.hashSigAlg, anchorPk))
+    if (derivedRoomIdHex !== parsed.hashRootAnchor.roomIdHex.toLowerCase()) {
+      throw new Error("Pairing QR hash root anchor roomIdHex mismatch")
+    }
+    if (
+      options.expectedRoomIdHex !== undefined &&
+      options.expectedRoomIdHex.toLowerCase() !== derivedRoomIdHex
+    ) {
+      throw new Error(
+        `Pairing QR hash root anchor roomId mismatch: expected ${options.expectedRoomIdHex}, got ${derivedRoomIdHex}`
+      )
+    }
+    if (options.verifyHashRootSignature !== undefined) {
+      if (!parsed.hashRootAnchor.anchorSigB64) {
+        throw new Error("Pairing QR hash root anchor missing anchorSigB64")
+      }
+      const anchorSig = base64ToBytes(parsed.hashRootAnchor.anchorSigB64)
+      const ok = options.verifyHashRootSignature({
+        hashSigAlg: parsed.hashRootAnchor.hashSigAlg,
+        hashRootPk: anchorPk,
+        roomIdHex: derivedRoomIdHex,
+        anchorSig,
+        bodyBytes
+      })
+      if (!ok) {
+        throw new Error("Pairing QR hash-based root anchor signature verification failed")
+      }
+    }
+  }
+
   const sigValid = verifyHybridDomain(
     sigPub,
     "device-qr-pair",
-    qrSignBodyBytes(body),
+    bodyBytes,
     parsed.selfSig,
     suite.sig,
     options.provider

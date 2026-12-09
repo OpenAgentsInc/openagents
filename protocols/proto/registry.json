@@ -3406,6 +3406,65 @@
         "packages/agent/src/q/stepAlgebraDispatcher.test.ts"
       ],
       "note": "Compiled Four-Kind Step-Algebra DAG contract (Operation | Judgment | Session | Controller) and Pre-Turn-1 LoRA/Class-E dispatcher policy (#14611 D7)."
+    },
+    {
+      "id": "openagents.multikem.v1",
+      "kind": "profile",
+      "owner": "toolchain",
+      "schema": "protocols/proto/crypto/multikem-v1.json",
+      "codec": "vendor/coax/coax/lib/crypto/multi_kem.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/crypto/pqc_envelope_v3.coax --library",
+      "step": "new",
+      "files": [
+        "vendor/coax/coax/lib/crypto/multi_kem.coax",
+        "packages/shared/src/e2ee-v3-core.ts"
+      ],
+      "tests": [
+        "runtime/crypto/pqc_envelope_v3.coax",
+        "packages/shared/tests/e2ee-v3-mls-crdt.test.ts"
+      ],
+      "note": "RFC-003 transcript-binding multi-family KEM + optional 32-byte PSK combiner (oa.multikem.v1) with orthogonal crypto-family admission (#14614)."
+    },
+    {
+      "id": "openagents.oa3e.0301.v1",
+      "kind": "profile",
+      "owner": "toolchain",
+      "schema": "protocols/proto/crypto/oa3e-0301-v1.json",
+      "codec": "vendor/coax/coax/lib/crypto/multi_kem.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/crypto/pqc_envelope_v3.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/crypto/pqc_envelope_v3.coax",
+        "packages/shared/src/e2ee-v3.ts",
+        "packages/shared/src/e2ee-v3-core.ts",
+        "packages/shared/src/e2ee-v3-browser.ts"
+      ],
+      "tests": [
+        "runtime/crypto/pqc_envelope_v3.coax",
+        "packages/shared/tests/e2ee-v3-mls-crdt.test.ts"
+      ],
+      "note": "RFC-003 OA3E orthogonal suite 0x0301 (X25519 + ML-KEM-1024 + HQC-256 + optional OOB PSK + SLH-DSA/SHRINCS sender signature + #authority oa3e_admit_suite) (#14614)."
+    },
+    {
+      "id": "openagents.pq_mls.0f003.v1",
+      "kind": "profile",
+      "owner": "toolchain",
+      "schema": "protocols/proto/crypto/pq-mls-0f003-v1.json",
+      "codec": "vendor/coax/coax/lib/crypto/multi_kem.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/crypto/pq_mls_tree.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/crypto/pq_mls_tree.coax",
+        "runtime/convex-sync/sync-egress-gate.coax",
+        "packages/shared/src/pq-mls-team.ts",
+        "packages/shared/src/e2ee-key-hierarchy.ts"
+      ],
+      "tests": [
+        "runtime/crypto/pq_mls_tree.coax",
+        "runtime/convex-sync/sync-egress-gate.coax",
+        "packages/shared/tests/e2ee-v3-mls-crdt.test.ts"
+      ],
+      "note": "RFC-003 orthogonal PQ-MLS suite 0xF003 with SLH-DSA/SHRINCS room root IDs, OOB PSK epoch init-secret mixing, and #authority one-epoch math-family kill switch (#14614)."
     }
   ]
 }

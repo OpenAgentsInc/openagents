@@ -143,3 +143,27 @@ export * from "./tb-sprt-calibration.ts"
 export * from "./step-algebra.ts"
 export * from "./test-time-capabilities.ts"
 export * from "./openagents-handoff.ts"
+export {
+  PQ_MLS_ALLOW,
+  PQ_MLS_DENY_BANNED_FAMILY,
+  PQ_MLS_DENY_CIPHERSUITE,
+  PQ_MLS_DENY_EPOCH_NON_MONOTONIC,
+  PQ_MLS_DENY_INVALID_LEAF,
+  PQ_MLS_DENY_MISSING_HASH_ROOT,
+  PQ_MLS_DENY_MISSING_HYBRID_SIG,
+  PQ_MLS_DENY_MISSING_PQ_PATH,
+  PQ_MLS_DENY_PSK_MISMATCH,
+  PQ_MLS_DENY_SENDER_REMOVED,
+  PQ_MLS_HASH_ROOT_SHRINCS,
+  PQ_MLS_HASH_ROOT_SLH_DSA,
+  PQ_MLS_SUITE_HYBRID_1024,
+  PQ_MLS_SUITE_HYBRID_768,
+  PQ_MLS_SUITE_ORTHOGONAL_V3,
+  admitPqMlsCommitV3,
+  deriveOobPsk,
+  deriveOobPskSasDigest,
+  derivePqMlsEpochSecretsCoax,
+  deriveRoomId,
+  mixOobPsk,
+  type PqMlsHashRootAlg
+} from "./pq-mls-team.ts"

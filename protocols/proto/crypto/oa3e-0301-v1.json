@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents RFC-003 Orthogonal OA3E Suite 0x0301 Envelope Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.oa3e.0301.v1",
+      "description": "OA3E suite 0x0301 orthogonal post-quantum envelope combining X25519 + ML-KEM-1024 + HQC-256 via oa.multikem.v1, optional 32-byte OOB PSK (flag 0x0010), optional hash-only SLH-DSA/SHRINCS sender signature (flag 0x0008), and XChaCha20-Poly1305-CTX.",
+      "fields": {
+        "header": "39 bytes OA3E v3 header (suite_id = 0x0301, flags_known_mask = 0x003F)",
+        "recipient_0301": "kid[8] || mk_suite_id[2be] || capsule_len[4be] || capsule[capsule_len] || wrapped_dek[48]",
+        "commit_tag": "32 bytes BLAKE3-Keyed(dek32, 'oa.e2ee.v3.commit' || header_hash32)",
+        "hash_sig_trailer": "u8(hash_sig_alg: 0x01=SLH-DSA | 0x02=SHRINCS) || u16_be(sig_len) || sig_bytes[sig_len]"
+      }
+    }
+  ]
+}

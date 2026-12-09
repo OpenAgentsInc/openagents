@@ -49,6 +49,28 @@ CXS_DENY_TIER_INVALID   :: 1;
 CXS_DENY_DEVICE_REVOKED :: 2;
 CXS_DENY_EPOCH_STALE    :: 3;
 
+// RFC-003 cryptographic family bitmask & orthogonal PQ suite admission (#14614).
+CXS_FAMILY_CLASSICAL_ECC        :: cast(u32) 0x01;
+CXS_FAMILY_STRUCTURED_LATTICE   :: cast(u32) 0x02;
+CXS_FAMILY_UNSTRUCTURED_LATTICE :: cast(u32) 0x04;
+CXS_FAMILY_CODE_BASED           :: cast(u32) 0x08;
+CXS_FAMILY_HASH_SYMMETRIC       :: cast(u32) 0x10;
+CXS_FAMILY_KNOWN_MASK           :: cast(u32) 0x1F;
+CXS_FAMILY_PQ_OR_SYM_MASK       :: cast(u32) 0x1E;
+
+CXS_SUITE_OA3E_768_XCP          :: cast(u16) 0x0201;
+CXS_SUITE_OA3E_1024_XCP         :: cast(u16) 0x0202;
+CXS_SUITE_OA3E_768_AESGCM       :: cast(u16) 0x0203;
+CXS_SUITE_OA3E_ORTHOGONAL_XCP   :: cast(u16) 0x0301;
+CXS_SUITE_PQ_MLS_768            :: cast(u16) 0xF001;
+CXS_SUITE_PQ_MLS_1024           :: cast(u16) 0xF002;
+CXS_SUITE_PQ_MLS_ORTHOGONAL_V3  :: cast(u16) 0xF003;
+
+CXS_CRYPTO_ALLOW               :: 0;
+CXS_CRYPTO_DENY_BANNED_FAMILY  :: 1;
+CXS_CRYPTO_DENY_NOT_ORTHOGONAL :: 2;
+CXS_CRYPTO_DENY_NO_HASH_ROOT   :: 3;
+
 // Fail-closed Convex WebSocket egress gate.
 cxs_admit_egress :: (
   mode: int,
@@ -130,6 +152,60 @@ cxs_admit_e2ee_write :: (
   return CXS_WRITE_ALLOW;
 }
 
+// RFC-003 #authority cryptographic family & one-epoch math-family kill-switch gate.
+// Refuses unknown suites, reserved ban bits, suites with zero surviving non-classical
+// PQ/symmetric families under banned_family_mask, non-orthogonal suites when
+// require_orthogonal is true (< 2 surviving PQ/symmetric families), and missing or
+// banned hash-based roots when require_hash_root is true.
+cxs_admit_crypto_family :: (
+  suite_id: u16,
+  has_hash_root: bool,
+  has_psk: bool,
+  require_orthogonal: bool,
+  require_hash_root: bool,
+  banned_family_mask: u32
+) -> int #effects(all) {
+  if (banned_family_mask & (0xFFFFFFFF ^ CXS_FAMILY_KNOWN_MASK)) != 0 {
+    return CXS_CRYPTO_DENY_BANNED_FAMILY;
+  }
+  pq_mask: u32;
+  if suite_id == CXS_SUITE_OA3E_768_XCP ||
+     suite_id == CXS_SUITE_OA3E_1024_XCP ||
+     suite_id == CXS_SUITE_OA3E_768_AESGCM ||
+     suite_id == CXS_SUITE_PQ_MLS_768 ||
+     suite_id == CXS_SUITE_PQ_MLS_1024 {
+    pq_mask = CXS_FAMILY_STRUCTURED_LATTICE;
+  } else if suite_id == CXS_SUITE_OA3E_ORTHOGONAL_XCP {
+    pq_mask = CXS_FAMILY_STRUCTURED_LATTICE | CXS_FAMILY_CODE_BASED;
+  } else if suite_id == CXS_SUITE_PQ_MLS_ORTHOGONAL_V3 {
+    pq_mask = CXS_FAMILY_STRUCTURED_LATTICE | CXS_FAMILY_UNSTRUCTURED_LATTICE | CXS_FAMILY_CODE_BASED;
+  } else {
+    return CXS_CRYPTO_DENY_BANNED_FAMILY;
+  }
+  if has_psk {
+    pq_mask |= CXS_FAMILY_HASH_SYMMETRIC;
+  }
+  surviving := pq_mask & (banned_family_mask ^ CXS_FAMILY_PQ_OR_SYM_MASK);
+  if surviving == 0 {
+    return CXS_CRYPTO_DENY_BANNED_FAMILY;
+  }
+  if require_orthogonal {
+    fam_count := ((surviving >> 1) & 1) + ((surviving >> 2) & 1) + ((surviving >> 3) & 1) + ((surviving >> 4) & 1);
+    if fam_count < 2 {
+      return CXS_CRYPTO_DENY_NOT_ORTHOGONAL;
+    }
+  }
+  if require_hash_root {
+    if !has_hash_root {
+      return CXS_CRYPTO_DENY_NO_HASH_ROOT;
+    }
+    if (banned_family_mask & CXS_FAMILY_HASH_SYMMETRIC) != 0 {
+      return CXS_CRYPTO_DENY_BANNED_FAMILY;
+    }
+  }
+  return CXS_CRYPTO_ALLOW;
+}
+
 // ---------------------------------------------------------------- checks
 
 #test "Convex egress refuses Local mode, offline lock, unconsented sync, invalid token, and bad scope" {
@@ -200,4 +276,59 @@ cxs_admit_e2ee_write :: (
     #assert cxs_admit_e2ee_write(tier, 6, 5, false) == CXS_WRITE_ALLOW;
     #assert cxs_admit_e2ee_write(tier, 0, 0, false) == CXS_WRITE_ALLOW;
   }
+}
+
+#test "RFC-003 crypto-family gate enforces one-epoch bans, orthogonal PQ diversity, and hash roots" {
+  // Unknown / classical downgrade suites and reserved ban bits fail closed
+  #assert cxs_admit_crypto_family(0x0001, true, true, false, false, 0) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+  #assert cxs_admit_crypto_family(0x9999, true, true, false, false, 0) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_ORTHOGONAL_XCP, true, true, false, false, 0x20) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, true, false, false, 0x80000000) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+
+  // Structured-only suites (OA3E 0x0201/0x0202/0x0203 & PQ-MLS 0xF001/0xF002)
+  structured := [5] u16.[
+    CXS_SUITE_OA3E_768_XCP,
+    CXS_SUITE_OA3E_1024_XCP,
+    CXS_SUITE_OA3E_768_AESGCM,
+    CXS_SUITE_PQ_MLS_768,
+    CXS_SUITE_PQ_MLS_1024
+  ];
+  for i: 0..<5 {
+    sid := structured[i];
+    #assert cxs_admit_crypto_family(sid, false, false, false, false, 0) == CXS_CRYPTO_ALLOW;
+    // Structured-lattice ban kills structured-only suites (ECC alone never suffices)
+    #assert cxs_admit_crypto_family(sid, false, false, false, false, CXS_FAMILY_STRUCTURED_LATTICE) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+    // Requiring orthogonal PQ rejects single-PQ-family suites without OOB PSK
+    #assert cxs_admit_crypto_family(sid, false, false, true, false, 0) == CXS_CRYPTO_DENY_NOT_ORTHOGONAL;
+    // Adding OOB PSK provides a second independent family (HASH_SYMMETRIC)
+    #assert cxs_admit_crypto_family(sid, false, true, true, false, 0) == CXS_CRYPTO_ALLOW;
+  }
+
+  // Orthogonal OA3E 0x0301 (X25519 + ML-KEM-1024 + HQC-256 + optional PSK)
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_ORTHOGONAL_XCP, false, false, true, false, 0) == CXS_CRYPTO_ALLOW;
+  // Banning STRUCTURED_LATTICE leaves CODE_BASED (1 family): allowed when !require_orthogonal, denied when require_orthogonal without PSK
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_ORTHOGONAL_XCP, false, false, false, false, CXS_FAMILY_STRUCTURED_LATTICE) == CXS_CRYPTO_ALLOW;
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_ORTHOGONAL_XCP, false, false, true, false, CXS_FAMILY_STRUCTURED_LATTICE) == CXS_CRYPTO_DENY_NOT_ORTHOGONAL;
+  // With OOB PSK active, CODE_BASED + HASH_SYMMETRIC retains 2 orthogonal families under STRUCTURED_LATTICE ban
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_ORTHOGONAL_XCP, true, true, true, true, CXS_FAMILY_STRUCTURED_LATTICE) == CXS_CRYPTO_ALLOW;
+  // Banning both STRUCTURED_LATTICE and CODE_BASED without PSK leaves 0 PQ families
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_ORTHOGONAL_XCP, false, false, false, false, CXS_FAMILY_STRUCTURED_LATTICE | CXS_FAMILY_CODE_BASED) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+
+  // Orthogonal PQ-MLS 0xF003 (X25519 + ML-KEM-1024 + FrodoKEM-1344 + HQC-256 + hash root)
+  // Survives STRUCTURED_LATTICE ban with 2 remaining PQ families (UNSTRUCTURED_LATTICE + CODE_BASED)
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, false, true, true, CXS_FAMILY_STRUCTURED_LATTICE) == CXS_CRYPTO_ALLOW;
+  // Survives UNSTRUCTURED_LATTICE + CODE_BASED ban with STRUCTURED_LATTICE alone when !require_orthogonal, fails orthogonal without PSK
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, false, false, true, CXS_FAMILY_UNSTRUCTURED_LATTICE | CXS_FAMILY_CODE_BASED) == CXS_CRYPTO_ALLOW;
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, false, true, true, CXS_FAMILY_UNSTRUCTURED_LATTICE | CXS_FAMILY_CODE_BASED) == CXS_CRYPTO_DENY_NOT_ORTHOGONAL;
+  // Survives STRUCTURED_LATTICE + CODE_BASED ban with UNSTRUCTURED_LATTICE alone when !require_orthogonal, fails orthogonal without PSK
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, false, false, true, CXS_FAMILY_STRUCTURED_LATTICE | CXS_FAMILY_CODE_BASED) == CXS_CRYPTO_ALLOW;
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, false, true, true, CXS_FAMILY_STRUCTURED_LATTICE | CXS_FAMILY_CODE_BASED) == CXS_CRYPTO_DENY_NOT_ORTHOGONAL;
+  // Adding OOB PSK restores orthogonality (UNSTRUCTURED_LATTICE + HASH_SYMMETRIC)
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, true, true, true, CXS_FAMILY_STRUCTURED_LATTICE | CXS_FAMILY_CODE_BASED) == CXS_CRYPTO_ALLOW;
+  // Missing hash root denied when require_hash_root == true
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, false, true, true, true, 0) == CXS_CRYPTO_DENY_NO_HASH_ROOT;
+  // Banning HASH_SYMMETRIC while require_hash_root == true fails closed even if PQ KEMs survive
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, false, true, true, CXS_FAMILY_HASH_SYMMETRIC) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+  // Banning CLASSICAL_ECC alone never breaks orthogonal PQ suites
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, false, true, true, CXS_FAMILY_CLASSICAL_ECC) == CXS_CRYPTO_ALLOW;
 }

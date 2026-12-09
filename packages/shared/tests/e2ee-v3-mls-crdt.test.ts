@@ -1,6 +1,38 @@
 import * as nodeCrypto from "node:crypto"
 import { beforeAll, describe, expect, it } from "vitest"
 import {
+  CRYPTO_FAMILY_CLASSICAL_ECC,
+  CRYPTO_FAMILY_CODE_BASED,
+  CRYPTO_FAMILY_HASH_SYMMETRIC,
+  CRYPTO_FAMILY_STRUCTURED_LATTICE,
+  CRYPTO_FAMILY_UNSTRUCTURED_LATTICE,
+  CXS_CRYPTO_ALLOW,
+  CXS_CRYPTO_DENY_BANNED_FAMILY,
+  CXS_CRYPTO_DENY_NOT_ORTHOGONAL,
+  CXS_CRYPTO_DENY_NO_HASH_ROOT,
+  MULTI_KEM_SUITE_MLKEM1024_HQC256,
+  OA3E_ADMIT_ALLOW,
+  OA3E_ADMIT_DENY_BANNED_FAMILY,
+  OA3E_ADMIT_DENY_NOT_ORTHOGONAL,
+  OA3E_ADMIT_DENY_NO_HASH_SIG,
+  OA3E_ADMIT_DENY_UNKNOWN_FLAGS,
+  OA3E_ADMIT_DENY_UNKNOWN_SUITE,
+  OA3E_AEAD_TAG_BYTES,
+  OA3E_COMMIT_TAG_BYTES,
+  OA3E_DEFAULT_CHUNK_SIZE,
+  OA3E_FLAG_EPOCH_DERIVED_DEK,
+  OA3E_FLAG_HASH_SENDER_SIG,
+  OA3E_FLAG_OOB_PSK,
+  OA3E_FLAG_PACED_STREAM,
+  OA3E_HASH_SIG_SHRINCS,
+  OA3E_HASH_SIG_SLH_DSA,
+  OA3E_HEADER_BYTES,
+  OA3E_SUITE_MLKEM1024_XCHACHA20,
+  OA3E_SUITE_MLKEM768_AES256GCM,
+  OA3E_SUITE_MLKEM768_XCHACHA20,
+  OA3E_SUITE_ORTHOGONAL_XCP,
+  admitCryptoFamily,
+  admitOa3eSuite,
   aes256GcmOpen,
   aes256GcmSeal,
   base64ToBytes,
@@ -15,16 +47,12 @@ import {
   computeOa3eHeaderHash,
   deriveConversationDek,
   deriveOa3eChunkKey,
+  deriveOa3eOrthoWrapKey,
   encodeOa3eHeader,
+  getRecommendedOa3eSuite,
   inspectOa3eHeader,
-  OA3E_AEAD_TAG_BYTES,
-  OA3E_COMMIT_TAG_BYTES,
-  OA3E_DEFAULT_CHUNK_SIZE,
-  OA3E_FLAG_EPOCH_DERIVED_DEK,
-  OA3E_HEADER_BYTES,
-  OA3E_SUITE_MLKEM1024_XCHACHA20,
-  OA3E_SUITE_MLKEM768_AES256GCM,
-  OA3E_SUITE_MLKEM768_XCHACHA20,
+  multiKemCombine,
+  multiKemTranscriptHash,
   openOa3e,
   openOa3eChunk,
   randomBytes,
@@ -32,6 +60,11 @@ import {
   sealOa3eChunk,
   sha3_256
 } from "../src/e2ee-v3.ts"
+import {
+  encodeDeviceApprovalQrPayload,
+  generateDeviceKeyPair,
+  verifyDeviceApprovalQrPayload
+} from "../src/e2ee-key-hierarchy.ts"
 import { E2eeCollabDoc } from "../src/e2ee-collab-doc.ts"
 import {
   admitE2eeWrite,
@@ -47,12 +80,33 @@ import {
   type EncryptedOutboxEntry
 } from "../src/offline-outbox-core.ts"
 import {
+  PQ_MLS_ALLOW,
+  PQ_MLS_DENY_BANNED_FAMILY,
+  PQ_MLS_DENY_CIPHERSUITE,
+  PQ_MLS_DENY_EPOCH_NON_MONOTONIC,
+  PQ_MLS_DENY_INVALID_LEAF,
+  PQ_MLS_DENY_MISSING_HASH_ROOT,
+  PQ_MLS_DENY_MISSING_HYBRID_SIG,
+  PQ_MLS_DENY_MISSING_PQ_PATH,
+  PQ_MLS_DENY_PSK_MISMATCH,
+  PQ_MLS_DENY_SENDER_REMOVED,
+  PQ_MLS_HASH_ROOT_SHRINCS,
+  PQ_MLS_HASH_ROOT_SLH_DSA,
+  PQ_MLS_SUITE_HYBRID_1024,
+  PQ_MLS_SUITE_HYBRID_768,
+  PQ_MLS_SUITE_ORTHOGONAL_V3,
   addMember,
+  admitPqMlsCommitV3,
   createGroup,
   decryptGroupMessage,
+  deriveOobPsk,
+  deriveOobPskSasDigest,
+  derivePqMlsEpochSecretsCoax,
+  deriveRoomId,
   encryptGroupMessage,
   generatePqMlsMemberIdentity,
   joinGroupFromWelcome,
+  mixOobPsk,
   processCommit,
   removeMember,
   toPublicMember
@@ -953,5 +1007,566 @@ describe("mode.ts encryption tiers, sync-digest.v2, and EncryptedOfflineOutboxCo
         keyEpoch: 2
       })
     ).rejects.toThrow(/revoked/i)
+  })
+})
+
+describe("RFC-003 P1 Orthogonal PQ Suites (0x0301 / 0xF003), Hash Roots, OOB PSK & Coax #authority Parity", () => {
+  it("matches #authority Coax hex KATs byte-for-byte (room_id, OOB PSK mix, epoch secrets, oa.multikem.v1, K_wrap)", () => {
+    // Exact outputs from `#authority` Coax `runtime/crypto/pq_mls_tree.coax`,
+    // `runtime/crypto/pqc_envelope_v3.coax`, and `vendor/coax/coax/lib/crypto/multi_kem.coax`.
+    const COAX_RFC003_KATS = {
+      roomIdShrincs: "371f70baac72b1e3988a010da38873cc5d81665d1a45f2f05659802d99cb8968",
+      roomIdSlhDsa: "ab79b73cc563986ba981523c625d1d33157edda29f4eee4e64ec8dd8a9cfa51e",
+      oobEffectiveInit: "093b8369e174c4171e1c06d0debbcc0205ef1fbd01556b4437e05bb4e6c6e9f9",
+      epochJoiner: "8551fdcaaac6063937d729cb1724f4ebe87c7bb0fc277c652adb03f180215622",
+      epochSecret: "7589be6abc19ca6e35a0bc30774d6de4723f432c61f15b26b7e2c42528b8bd01",
+      epochApp: "12d989118017d307dff91fe76ab92eba76497ad9d2fc505d90533447234f3bc1",
+      epochExporter: "3cc5940fdc26cfbeb61be5f6de244f5787efd523d25acc85f45b037ec7f0e59d",
+      epochNextInit: "e2745048c3767bc9eb3554d3215f5217a4a6628c1c2ca07bab3d9b02801e2cd0",
+      multiKemNoPsk: "7ac9f00fce1df3d9cab68a2cd10b275bcd93fe03374206d8ce37e2ab33e1d1d3",
+      multiKemWithPsk: "5f74b99d598b327f521a1fa7fb42755d5f13329b892d8ad0cc19fff745dc24d1",
+      oa3eOrthoKwrap: "5b8eca91acbfee649dad38b3997a82a088bf410d3bfb394eb1b5ed44dcf854a1"
+    } as const
+
+    const pk32 = Uint8Array.from({ length: 32 }, (_, i) => 0x10 + i)
+    expect(OA3E_HASH_SIG_SLH_DSA).toBe(PQ_MLS_HASH_ROOT_SLH_DSA)
+    expect(OA3E_HASH_SIG_SHRINCS).toBe(PQ_MLS_HASH_ROOT_SHRINCS)
+    const roomIdShrincs = deriveRoomId(PQ_MLS_HASH_ROOT_SHRINCS, pk32)
+    const roomIdSlhDsa = deriveRoomId(PQ_MLS_HASH_ROOT_SLH_DSA, pk32)
+    expect(bytesToHex(roomIdShrincs)).toBe(COAX_RFC003_KATS.roomIdShrincs)
+    expect(bytesToHex(roomIdSlhDsa)).toBe(COAX_RFC003_KATS.roomIdSlhDsa)
+    expect(bytesToHex(roomIdShrincs)).not.toBe(bytesToHex(roomIdSlhDsa))
+
+    const initSec = Uint8Array.from({ length: 32 }, (_, i) => 0x40 + i)
+    const pskId = Uint8Array.from({ length: 32 }, (_, i) => 0x70 + i)
+    const rawPsk = Uint8Array.from({ length: 32 }, (_, i) => 0xa0 + i)
+    const commitSec = Uint8Array.from({ length: 32 }, (_, i) => 0x50 + i)
+    const gctx = Uint8Array.from({ length: 32 }, (_, i) => 0x60 + i)
+
+    const effInit = mixOobPsk(initSec, roomIdShrincs, pskId, rawPsk)
+    expect(bytesToHex(effInit)).toBe(COAX_RFC003_KATS.oobEffectiveInit)
+
+    const secrets = derivePqMlsEpochSecretsCoax({
+      initSecret32: initSec,
+      commitSecret32: commitSec,
+      groupContextHash32: gctx,
+      oobPsk: { roomId32: roomIdShrincs, pskId32: pskId, rawOobPsk: rawPsk }
+    })
+    expect(bytesToHex(secrets.effectiveInitSecret)).toBe(COAX_RFC003_KATS.oobEffectiveInit)
+    expect(bytesToHex(secrets.joinerSecret)).toBe(COAX_RFC003_KATS.epochJoiner)
+    expect(bytesToHex(secrets.epochSecret)).toBe(COAX_RFC003_KATS.epochSecret)
+    expect(bytesToHex(secrets.applicationSecret)).toBe(COAX_RFC003_KATS.epochApp)
+    expect(bytesToHex(secrets.exporterSecret)).toBe(COAX_RFC003_KATS.epochExporter)
+    expect(bytesToHex(secrets.nextInitSecret)).toBe(COAX_RFC003_KATS.epochNextInit)
+
+    // Removing or mismatching OOB PSK diverges epoch secrets deterministically
+    const noPskSecrets = derivePqMlsEpochSecretsCoax({
+      initSecret32: initSec,
+      commitSecret32: commitSec,
+      groupContextHash32: gctx
+    })
+    expect(bytesToHex(noPskSecrets.applicationSecret)).not.toBe(COAX_RFC003_KATS.epochApp)
+    const badRawPsk = new Uint8Array(rawPsk)
+    badRawPsk[0] ^= 1
+    const badPskSecrets = derivePqMlsEpochSecretsCoax({
+      initSecret32: initSec,
+      commitSecret32: commitSec,
+      groupContextHash32: gctx,
+      oobPsk: { roomId32: roomIdShrincs, pskId32: pskId, rawOobPsk: badRawPsk }
+    })
+    expect(bytesToHex(badPskSecrets.applicationSecret)).not.toBe(COAX_RFC003_KATS.epochApp)
+    expect(deriveOobPskSasDigest(deriveOobPsk(roomIdShrincs, pskId, rawPsk))).toHaveLength(8)
+
+    // oa.multikem.v1 combiner + K_wrap KATs
+    const ss1 = Uint8Array.from({ length: 32 }, (_, i) => i + 1)
+    const ss2 = Uint8Array.from({ length: 32 }, (_, i) => i + 33)
+    const ss3 = Uint8Array.from({ length: 32 }, (_, i) => i + 65)
+    const psk32 = Uint8Array.from({ length: 32 }, (_, i) => 0xa0 + i)
+    const thash = Uint8Array.from({ length: 32 }, (_, i) => 0x40 + i)
+
+    const mkNoPsk = multiKemCombine({
+      suiteId: MULTI_KEM_SUITE_MLKEM1024_HQC256,
+      sharedSecrets: [ss1, ss2, ss3],
+      transcriptHash32: thash
+    })
+    const mkWithPsk = multiKemCombine({
+      suiteId: MULTI_KEM_SUITE_MLKEM1024_HQC256,
+      sharedSecrets: [ss1, ss2, ss3],
+      psk32,
+      transcriptHash32: thash
+    })
+    const kwrap = deriveOa3eOrthoWrapKey(mkWithPsk)
+    expect(bytesToHex(mkNoPsk)).toBe(COAX_RFC003_KATS.multiKemNoPsk)
+    expect(bytesToHex(mkWithPsk)).toBe(COAX_RFC003_KATS.multiKemWithPsk)
+    expect(bytesToHex(kwrap)).toBe(COAX_RFC003_KATS.oa3eOrthoKwrap)
+    expect(multiKemTranscriptHash(ss1, ss2)).toHaveLength(32)
+  })
+
+  it("round-trips OA3E suite 0x0301 with OOB PSK, hash sender signature trailer, and fail-closed policy enforcement", () => {
+    expect(getRecommendedOa3eSuite(false)).toBe(OA3E_SUITE_MLKEM1024_XCHACHA20)
+    expect(getRecommendedOa3eSuite(true)).toBe(OA3E_SUITE_ORTHOGONAL_XCP)
+
+    const recip = nodeOa3eCryptoProvider.generateKemKeyPair("x25519-ml-kem-1024")
+    const oobPsk32 = randomBytes(32)
+    const wrongPsk32 = new Uint8Array(oobPsk32)
+    wrongPsk32[0] ^= 0x80
+    const pt = utf8Encode("RFC-003 Sovereign Meeting Space 0x0301 payload with OOB PSK + SHRINCS")
+    const hashSecret = randomBytes(32)
+
+    const fakeShrincsSign = (digest32: Uint8Array) => {
+      // Canonical 659-byte SHRINCS stateful trailer layout with deterministic MAC binding digest32
+      const sig = new Uint8Array(659)
+      sig[0] = 0x01
+      sig.set(blake3Keyed(hashSecret, digest32, 32), 3)
+      return { hashSigAlg: OA3E_HASH_SIG_SHRINCS, signature: sig }
+    }
+    const fakeShrincsVerify = (
+      digest32: Uint8Array,
+      sig: { readonly hashSigAlg: number; readonly signature: Uint8Array }
+    ): boolean => {
+      if (sig.hashSigAlg !== OA3E_HASH_SIG_SHRINCS || sig.signature.length !== 659) return false
+      const expected = blake3Keyed(hashSecret, digest32, 32)
+      return Buffer.from(sig.signature.subarray(3, 35)).equals(Buffer.from(expected))
+    }
+
+    // 1. Inline recipient KEM wrap on 0x0301 + OOB PSK + SHRINCS hash sender signature + paced stream
+    const env = sealOa3e(pt, {
+      suiteId: OA3E_SUITE_ORTHOGONAL_XCP,
+      epochId: 12n,
+      chunkSize: 4096,
+      aad: "oasm:room1:epoch12",
+      recipientPublicKeys: [recip.publicKey],
+      oobPsk32,
+      signHashSender: fakeShrincsSign,
+      pacedStream: true,
+      provider: nodeOa3eCryptoProvider
+    })
+
+    const hdr = inspectOa3eHeader(env)
+    expect(hdr.suiteId).toBe(OA3E_SUITE_ORTHOGONAL_XCP)
+    expect(hdr.hasOobPsk).toBe(true)
+    expect(hdr.hasHashSenderSignature).toBe(true)
+    expect(hdr.hasPacedStream).toBe(true)
+    expect(hdr.recipients[0]!.mkSuiteId).toBe(MULTI_KEM_SUITE_MLKEM1024_HQC256)
+
+    // Survives STRUCTURED_LATTICE ban with requireOrthogonal=true + requireHashSenderSignature=true because CODE_BASED + HASH_SYMMETRIC survive!
+    const opened = openOa3e(env, {
+      aad: "oasm:room1:epoch12",
+      recipientKeyPair: recip,
+      oobPsk32,
+      bannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE,
+      requireOrthogonal: true,
+      requireHashSenderSignature: true,
+      verifyHashSender: fakeShrincsVerify,
+      provider: nodeOa3eCryptoProvider
+    })
+    expect(new TextDecoder().decode(opened.plaintext)).toBe(new TextDecoder().decode(pt))
+    expect(opened.hashSenderVerified).toBe(true)
+    expect(opened.hashSenderSignature?.hashSigAlg).toBe(OA3E_HASH_SIG_SHRINCS)
+    expect(opened.hashSenderSignature?.signature).toHaveLength(659)
+
+    // Missing or wrong OOB PSK fails closed
+    expect(() =>
+      openOa3e(env, { aad: "oasm:room1:epoch12", recipientKeyPair: recip, provider: nodeOa3eCryptoProvider })
+    ).toThrow(/oobPsk32/i)
+    expect(() =>
+      openOa3e(env, {
+        aad: "oasm:room1:epoch12",
+        recipientKeyPair: recip,
+        oobPsk32: wrongPsk32,
+        provider: nodeOa3eCryptoProvider
+      })
+    ).toThrow(/unable to unwrap DEK/i)
+
+    // Tampered hash signature trailer fails closed
+    const badSigEnv = new Uint8Array(env)
+    badSigEnv[badSigEnv.length - 640] ^= 0x01
+    expect(() =>
+      openOa3e(badSigEnv, {
+        aad: "oasm:room1:epoch12",
+        recipientKeyPair: recip,
+        oobPsk32,
+        requireHashSenderSignature: true,
+        verifyHashSender: fakeShrincsVerify,
+        provider: nodeOa3eCryptoProvider
+      })
+    ).toThrow(/hash-based sender signature verification failed/i)
+
+    // Downgrade refusal: opening a 0x0202 structured-only envelope under STRUCTURED_LATTICE ban or requireOrthogonal fails closed
+    const legacyEnv = sealOa3e(pt, {
+      suiteId: OA3E_SUITE_MLKEM1024_XCHACHA20,
+      epochId: 12n,
+      epochBaseKey: randomBytes(32),
+      aad: "legacy"
+    })
+    expect(() =>
+      openOa3e(legacyEnv, {
+        epochBaseKey: randomBytes(32),
+        aad: "legacy",
+        bannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE
+      })
+    ).toThrow(/refused by RFC-003 policy/i)
+    expect(() =>
+      openOa3e(legacyEnv, {
+        epochBaseKey: randomBytes(32),
+        aad: "legacy",
+        requireOrthogonal: true
+      })
+    ).toThrow(/refused by RFC-003 policy/i)
+
+    // 2. Epoch-derived 0x0301 + OOB PSK round-trip & missing/wrong PSK refusal
+    const epochBase = randomBytes(32)
+    const epochEnv = sealOa3e(pt, {
+      suiteId: OA3E_SUITE_ORTHOGONAL_XCP,
+      epochId: 13n,
+      chunkSize: 4096,
+      epochBaseKey: epochBase,
+      oobPsk32,
+      aad: "oasm:epoch13"
+    })
+    const openedEpoch = openOa3e(epochEnv, {
+      epochBaseKey: epochBase,
+      oobPsk32,
+      aad: "oasm:epoch13"
+    })
+    expect(new TextDecoder().decode(openedEpoch.plaintext)).toBe(new TextDecoder().decode(pt))
+    expect(() =>
+      openOa3e(epochEnv, { epochBaseKey: epochBase, oobPsk32: wrongPsk32, aad: "oasm:epoch13" })
+    ).toThrow(/key commitment verification failed/i)
+  })
+
+  it("enforces #authority oa3e_admit_suite, pq_mls_admit_commit_v3, and cxs_admit_crypto_family parity including one-epoch structured-lattice ban", () => {
+    // oa3e_admit_suite parity
+    expect(
+      admitOa3eSuite({
+        suiteId: 0x0299,
+        flags: 0,
+        requireOrthogonal: false,
+        bannedFamilyMask: 0,
+        requireHashSig: false
+      })
+    ).toBe(OA3E_ADMIT_DENY_UNKNOWN_SUITE)
+    expect(
+      admitOa3eSuite({
+        suiteId: OA3E_SUITE_ORTHOGONAL_XCP,
+        flags: 0x0040,
+        requireOrthogonal: false,
+        bannedFamilyMask: 0,
+        requireHashSig: false
+      })
+    ).toBe(OA3E_ADMIT_DENY_UNKNOWN_FLAGS)
+    expect(
+      admitOa3eSuite({
+        suiteId: OA3E_SUITE_MLKEM1024_XCHACHA20,
+        flags: OA3E_FLAG_OOB_PSK,
+        requireOrthogonal: false,
+        bannedFamilyMask: 0,
+        requireHashSig: false
+      })
+    ).toBe(OA3E_ADMIT_DENY_UNKNOWN_FLAGS)
+    expect(
+      admitOa3eSuite({
+        suiteId: OA3E_SUITE_MLKEM1024_XCHACHA20,
+        flags: 0,
+        requireOrthogonal: true,
+        bannedFamilyMask: 0,
+        requireHashSig: false
+      })
+    ).toBe(OA3E_ADMIT_DENY_NOT_ORTHOGONAL)
+    expect(
+      admitOa3eSuite({
+        suiteId: OA3E_SUITE_ORTHOGONAL_XCP,
+        flags: OA3E_FLAG_OOB_PSK,
+        requireOrthogonal: true,
+        bannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE,
+        requireHashSig: true
+      })
+    ).toBe(OA3E_ADMIT_DENY_NO_HASH_SIG)
+    expect(
+      admitOa3eSuite({
+        suiteId: OA3E_SUITE_ORTHOGONAL_XCP,
+        flags: OA3E_FLAG_OOB_PSK | OA3E_FLAG_HASH_SENDER_SIG | OA3E_FLAG_PACED_STREAM,
+        requireOrthogonal: true,
+        bannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE,
+        requireHashSig: true
+      })
+    ).toBe(OA3E_ADMIT_ALLOW)
+    expect(
+      admitOa3eSuite({
+        suiteId: OA3E_SUITE_MLKEM1024_XCHACHA20,
+        flags: 0,
+        requireOrthogonal: false,
+        bannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE,
+        requireHashSig: false
+      })
+    ).toBe(OA3E_ADMIT_DENY_BANNED_FAMILY)
+
+    // pq_mls_admit_commit_v3 parity: One-Epoch Structured-Lattice Ejection Drill (epoch 4 -> 5)
+    const kemNoLat =
+      CRYPTO_FAMILY_CLASSICAL_ECC |
+      CRYPTO_FAMILY_UNSTRUCTURED_LATTICE |
+      CRYPTO_FAMILY_CODE_BASED
+    const kemStruct = CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_STRUCTURED_LATTICE
+    const sigHash = CRYPTO_FAMILY_HASH_SYMMETRIC
+
+    expect(
+      admitPqMlsCommitV3({
+        ciphersuite: PQ_MLS_SUITE_ORTHOGONAL_V3,
+        currentEpoch: 4,
+        commitEpoch: 5,
+        senderLeaf: 0,
+        nLeaves: 10,
+        senderRemoved: false,
+        hasHybridKemPath: true,
+        hasHybridSig: false,
+        kemFamilyMask: kemNoLat,
+        sigFamilyMask: sigHash,
+        prevBannedFamilyMask: 0,
+        commitBannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE,
+        requireOrthogonalPq: true,
+        requireOobPsk: true,
+        hasOobPsk: true,
+        pskMacValid: true,
+        hasHashRootSig: true
+      })
+    ).toBe(PQ_MLS_ALLOW)
+
+    // Ban-rollback attempt (0x02 -> 0) refused
+    expect(
+      admitPqMlsCommitV3({
+        ciphersuite: PQ_MLS_SUITE_ORTHOGONAL_V3,
+        currentEpoch: 5,
+        commitEpoch: 6,
+        senderLeaf: 0,
+        nLeaves: 10,
+        senderRemoved: false,
+        hasHybridKemPath: true,
+        hasHybridSig: false,
+        kemFamilyMask: kemNoLat,
+        sigFamilyMask: sigHash,
+        prevBannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE,
+        commitBannedFamilyMask: 0,
+        requireOrthogonalPq: true,
+        requireOobPsk: false,
+        hasOobPsk: false,
+        pskMacValid: true,
+        hasHashRootSig: true
+      })
+    ).toBe(PQ_MLS_DENY_BANNED_FAMILY)
+
+    // Downgrade to 0xF001 / 0xF002 after STRUCTURED_LATTICE ban refused
+    expect(
+      admitPqMlsCommitV3({
+        ciphersuite: PQ_MLS_SUITE_HYBRID_1024,
+        currentEpoch: 5,
+        commitEpoch: 6,
+        senderLeaf: 0,
+        nLeaves: 10,
+        senderRemoved: false,
+        hasHybridKemPath: true,
+        hasHybridSig: true,
+        kemFamilyMask: kemStruct,
+        sigFamilyMask: kemStruct,
+        prevBannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE,
+        commitBannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE,
+        requireOrthogonalPq: false,
+        requireOobPsk: false,
+        hasOobPsk: false,
+        pskMacValid: true,
+        hasHashRootSig: false
+      })
+    ).toBe(PQ_MLS_DENY_BANNED_FAMILY)
+
+    // Missing OOB PSK or bad PSK MAC -> PQ_MLS_DENY_PSK_MISMATCH (8)
+    expect(
+      admitPqMlsCommitV3({
+        ciphersuite: PQ_MLS_SUITE_ORTHOGONAL_V3,
+        currentEpoch: 5,
+        commitEpoch: 6,
+        senderLeaf: 0,
+        nLeaves: 10,
+        senderRemoved: false,
+        hasHybridKemPath: true,
+        hasHybridSig: false,
+        kemFamilyMask: kemNoLat,
+        sigFamilyMask: sigHash,
+        prevBannedFamilyMask: 0,
+        commitBannedFamilyMask: 0,
+        requireOrthogonalPq: true,
+        requireOobPsk: true,
+        hasOobPsk: false,
+        pskMacValid: true,
+        hasHashRootSig: true
+      })
+    ).toBe(PQ_MLS_DENY_PSK_MISMATCH)
+
+    // Missing SLH-DSA / SHRINCS root sig on 0xF003 -> PQ_MLS_DENY_MISSING_HASH_ROOT (9)
+    expect(
+      admitPqMlsCommitV3({
+        ciphersuite: PQ_MLS_SUITE_ORTHOGONAL_V3,
+        currentEpoch: 5,
+        commitEpoch: 6,
+        senderLeaf: 0,
+        nLeaves: 10,
+        senderRemoved: false,
+        hasHybridKemPath: true,
+        hasHybridSig: true,
+        kemFamilyMask: kemNoLat,
+        sigFamilyMask: sigHash,
+        prevBannedFamilyMask: 0,
+        commitBannedFamilyMask: 0,
+        requireOrthogonalPq: true,
+        requireOobPsk: false,
+        hasOobPsk: false,
+        pskMacValid: true,
+        hasHashRootSig: false
+      })
+    ).toBe(PQ_MLS_DENY_MISSING_HASH_ROOT)
+
+    // Existing error codes 1..6 preserved on V3 gate
+    const baseValid = {
+      ciphersuite: PQ_MLS_SUITE_HYBRID_768,
+      currentEpoch: 0,
+      commitEpoch: 1,
+      senderLeaf: 0,
+      nLeaves: 5,
+      senderRemoved: false,
+      hasHybridKemPath: true,
+      hasHybridSig: true,
+      kemFamilyMask: kemStruct,
+      sigFamilyMask: kemStruct,
+      prevBannedFamilyMask: 0,
+      commitBannedFamilyMask: 0,
+      requireOrthogonalPq: false,
+      requireOobPsk: false,
+      hasOobPsk: false,
+      pskMacValid: true,
+      hasHashRootSig: false
+    }
+    expect(admitPqMlsCommitV3({ ...baseValid, ciphersuite: 0x0001 })).toBe(PQ_MLS_DENY_CIPHERSUITE)
+    expect(admitPqMlsCommitV3({ ...baseValid, commitEpoch: 0 })).toBe(PQ_MLS_DENY_EPOCH_NON_MONOTONIC)
+    expect(admitPqMlsCommitV3({ ...baseValid, senderLeaf: 5 })).toBe(PQ_MLS_DENY_INVALID_LEAF)
+    expect(admitPqMlsCommitV3({ ...baseValid, senderRemoved: true })).toBe(PQ_MLS_DENY_SENDER_REMOVED)
+    expect(admitPqMlsCommitV3({ ...baseValid, hasHybridKemPath: false })).toBe(PQ_MLS_DENY_MISSING_PQ_PATH)
+    expect(admitPqMlsCommitV3({ ...baseValid, hasHybridSig: false })).toBe(PQ_MLS_DENY_MISSING_HYBRID_SIG)
+
+    // cxs_admit_crypto_family parity
+    expect(
+      admitCryptoFamily({
+        suiteId: PQ_MLS_SUITE_ORTHOGONAL_V3,
+        hasHashRoot: true,
+        hasPsk: false,
+        requireOrthogonal: true,
+        requireHashRoot: true,
+        bannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE
+      })
+    ).toBe(CXS_CRYPTO_ALLOW)
+    expect(
+      admitCryptoFamily({
+        suiteId: PQ_MLS_SUITE_ORTHOGONAL_V3,
+        hasHashRoot: false,
+        hasPsk: true,
+        requireOrthogonal: true,
+        requireHashRoot: true,
+        bannedFamilyMask: 0
+      })
+    ).toBe(CXS_CRYPTO_DENY_NO_HASH_ROOT)
+    expect(
+      admitCryptoFamily({
+        suiteId: OA3E_SUITE_ORTHOGONAL_XCP,
+        hasHashRoot: true,
+        hasPsk: false,
+        requireOrthogonal: true,
+        requireHashRoot: true,
+        bannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE
+      })
+    ).toBe(CXS_CRYPTO_DENY_NOT_ORTHOGONAL)
+    expect(
+      admitCryptoFamily({
+        suiteId: PQ_MLS_SUITE_HYBRID_1024,
+        hasHashRoot: true,
+        hasPsk: false,
+        requireOrthogonal: false,
+        requireHashRoot: false,
+        bannedFamilyMask: CRYPTO_FAMILY_STRUCTURED_LATTICE
+      })
+    ).toBe(CXS_CRYPTO_DENY_BANNED_FAMILY)
+  })
+
+  it("embeds and verifies RFC-003 SLH-DSA / SHRINCS hash-based room root anchors on oa-pair-v1: pairing payloads", () => {
+    const devKp = generateDeviceKeyPair("dev_sovereign_1", {
+      suiteId: OA3E_SUITE_MLKEM1024_XCHACHA20,
+      provider: nodeOa3eCryptoProvider
+    })
+    const hashRootPk = Uint8Array.from({ length: 32 }, (_, i) => 0x10 + i)
+    const expectedRoomIdHex = "371f70baac72b1e3988a010da38873cc5d81665d1a45f2f05659802d99cb8968"
+    const anchorSig = Uint8Array.from({ length: 659 }, (_, i) => (i * 7 + 1) & 0xff)
+
+    const { qrString, payload } = encodeDeviceApprovalQrPayload({
+      accountId: "acct_sovereign_1",
+      deviceKeyPair: devKp,
+      name: "Mac Studio",
+      platform: "macos",
+      nowMs: 1_700_000_000_000,
+      hashRootAnchor: {
+        hashSigAlg: PQ_MLS_HASH_ROOT_SHRINCS,
+        hashRootPk,
+        anchorSig
+      },
+      provider: nodeOa3eCryptoProvider
+    })
+    expect(qrString.startsWith("oa-pair-v1:")).toBe(true)
+    expect(payload.hashRootAnchor?.roomIdHex).toBe(expectedRoomIdHex)
+
+    const verified = verifyDeviceApprovalQrPayload(qrString, {
+      expectedAccountId: "acct_sovereign_1",
+      expectedSasCode: payload.sasCode,
+      expectedRoomIdHex,
+      requireHashRootAnchor: true,
+      verifyHashRootSignature: ({ hashSigAlg, roomIdHex, anchorSig: gotSig }) =>
+        hashSigAlg === OA3E_HASH_SIG_SHRINCS &&
+        roomIdHex === expectedRoomIdHex &&
+        Buffer.from(gotSig).equals(Buffer.from(anchorSig)),
+      nowMs: 1_700_000_001_000,
+      provider: nodeOa3eCryptoProvider
+    })
+    expect(verified.hashRootAnchor?.roomIdHex).toBe(expectedRoomIdHex)
+
+    // Rejects wrong expectedRoomIdHex, failed hash root signature, or missing hash root anchor when required
+    expect(() =>
+      verifyDeviceApprovalQrPayload(qrString, {
+        expectedAccountId: "acct_sovereign_1",
+        expectedRoomIdHex: "00".repeat(32),
+        requireHashRootAnchor: true,
+        nowMs: 1_700_000_001_000,
+        provider: nodeOa3eCryptoProvider
+      })
+    ).toThrow(/roomId mismatch/i)
+    expect(() =>
+      verifyDeviceApprovalQrPayload(qrString, {
+        expectedAccountId: "acct_sovereign_1",
+        requireHashRootAnchor: true,
+        verifyHashRootSignature: () => false,
+        nowMs: 1_700_000_001_000,
+        provider: nodeOa3eCryptoProvider
+      })
+    ).toThrow(/hash-based root anchor signature verification failed/i)
+
+    const { qrString: legacyQr } = encodeDeviceApprovalQrPayload({
+      accountId: "acct_sovereign_1",
+      deviceKeyPair: devKp,
+      name: "Mac Studio",
+      platform: "macos",
+      nowMs: 1_700_000_000_000,
+      provider: nodeOa3eCryptoProvider
+    })
+    expect(() =>
+      verifyDeviceApprovalQrPayload(legacyQr, {
+        expectedAccountId: "acct_sovereign_1",
+        requireHashRootAnchor: true,
+        nowMs: 1_700_000_001_000,
+        provider: nodeOa3eCryptoProvider
+      })
+    ).toThrow(/missing required RFC-003 hash-based root anchor/i)
   })
 })

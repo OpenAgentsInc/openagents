@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents RFC-003 Multi-Family KEM + Optional PSK Combiner (oa.multikem.v1)",
+  "contracts": [
+    {
+      "id": "openagents.multikem.v1",
+      "description": "Transcript-binding multi-family KEM + optional 32-byte PSK combiner combining X25519, ML-KEM-1024, FrodoKEM-1344, and/or HQC-256 with orthogonal crypto-family admission.",
+      "fields": {
+        "domain": "oa.multikem.v1 (14 bytes ASCII)",
+        "suite_id": "uint16 big-endian (0x0101..0x0104)",
+        "ss_count": "uint8 (1..4)",
+        "has_psk": "uint8 (0 or 1)",
+        "ss_concat": "32 * ss_count bytes",
+        "psk32": "0 or 32 bytes (present iff has_psk == 1)",
+        "transcript_hash32": "32 bytes SHA3-256(ct || pk)"
+      }
+    }
+  ]
+}
