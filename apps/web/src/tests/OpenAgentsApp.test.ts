@@ -24,7 +24,6 @@ import {
   dispatchAppLiveTeamDetails,
   dispatchAppLiveTeams,
   dispatchAppNewChat,
-  dispatchAppOpenModelPicker,
   dispatchAppWorkerEvent,
   HydrateAppConvex,
   InterruptAppTurn,

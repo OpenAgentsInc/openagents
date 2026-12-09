@@ -14,6 +14,7 @@
  *     `logit_commit_sha256` verification, and typed `OaciBlindRefusalError` handling.
  */
 
+import { Data } from "effect"
 import {
   OA3E_SUITE_MLKEM1024_XCHACHA20,
   OA3E_SUITE_MLKEM768_XCHACHA20,
@@ -187,23 +188,23 @@ export type OaciPolicyErrorCode =
   | "REFUSE_INVALID_ROUTING_AAD"
   | "REFUSE_REPLAY_DETECTED"
 
-export class OaciPolicyError extends Error {
+export class OaciPolicyError extends Data.TaggedError("OaciPolicyError")<{
   readonly code: OaciPolicyErrorCode
-
+  readonly message: string
+}> {
   constructor(code: OaciPolicyErrorCode, message: string) {
-    super(message)
-    this.name = "OaciPolicyError"
-    this.code = code
+    super({ code, message })
   }
 }
 
-export class OaciBlindRefusalError extends Error {
+export class OaciBlindRefusalError extends Data.TaggedError("OaciBlindRefusalError")<{
   readonly code: string
   readonly status: number
   readonly requestId: string
   readonly refusal?: OaciBlindRefusalReceipt | undefined
   readonly signatureVerified: boolean
-
+  readonly message: string
+}> {
   constructor(input: {
     readonly code: string
     readonly status?: number | undefined
@@ -212,16 +213,16 @@ export class OaciBlindRefusalError extends Error {
     readonly signatureVerified?: boolean | undefined
     readonly message?: string | undefined
   }) {
-    super(
-      input.message ??
+    super({
+      code: input.code,
+      status: input.status ?? 400,
+      requestId: input.requestId,
+      refusal: input.refusal,
+      signatureVerified: input.signatureVerified ?? false,
+      message:
+        input.message ??
         `OACI blind refusal (${input.code}) for request ${input.requestId}`
-    )
-    this.name = "OaciBlindRefusalError"
-    this.code = input.code
-    this.status = input.status ?? 400
-    this.requestId = input.requestId
-    this.refusal = input.refusal
-    this.signatureVerified = input.signatureVerified ?? false
+    })
   }
 }
 
@@ -241,19 +242,17 @@ export type OaciStreamVerificationErrorCode =
   | "LOGIT_COMMIT_MISMATCH"
   | "RECEIPT_SIGNATURE_INVALID"
 
-export class OaciStreamVerificationError extends Error {
+export class OaciStreamVerificationError extends Data.TaggedError("OaciStreamVerificationError")<{
   readonly code: OaciStreamVerificationErrorCode
+  readonly message: string
   readonly status?: number | undefined
-
+}> {
   constructor(
     code: OaciStreamVerificationErrorCode,
     message: string,
     status?: number | undefined
   ) {
-    super(message)
-    this.name = "OaciStreamVerificationError"
-    this.code = code
-    this.status = status
+    super({ code, message, status })
   }
 }
 

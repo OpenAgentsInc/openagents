@@ -29,161 +29,20 @@ node_os = __toESM(node_os, 1);
 let node_path = require("node:path");
 node_path = __toESM(node_path, 1);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
-/**
-* The `Pipeable` module defines the shared interface and implementation helpers
-* for values that support Effect-style method chaining with `.pipe(...)`.
-*
-* A `Pipeable` value can pass itself through a sequence of unary functions from
-* left to right, so code can be written as `value.pipe(f, g, h)` instead of
-* deeply nesting calls. This is the method form used by many Effect data types
-* to compose transformations, validations, and effectful operations while
-* keeping the original value as the starting point of the pipeline.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Applies a `pipe` method's variadic arguments to an initial value from left
-* to right.
-*
-* **When to use**
-*
-* Use to implement a custom `.pipe(...)` method from JavaScript's `arguments`
-* object.
-*
-* **Details**
-*
-* This helper is intended for implementing `Pipeable.pipe` methods that
-* receive JavaScript's `arguments` object. With no functions it returns the
-* original value; otherwise it feeds each result into the next function.
-*
-* **Example** (Implementing a pipe method)
-*
-* ```ts import.meta.vitest
-* import { Pipeable } from "effect"
-*
-* class NumberBox {
-*   constructor(readonly value: number) {}
-*
-*   pipe(..._fns: ReadonlyArray<(value: number) => number>): number {
-*     return Pipeable.pipeArguments(this.value, arguments) as number
-*   }
-* }
-*
-* const result = new NumberBox(5).pipe(
-*   (n) => n + 2,
-*   (n) => n * 3
-* )
-* result // => 21
-* ```
-*
-* @stability stable
-* @category combinators
-* @since 2.0.0
-*/
 var pipeArguments = (self, args) => {
 	let ret = self;
 	for (let i = 0; i < args.length; i++) ret = args[i](ret);
 	return ret;
 };
-/**
-* Reusable prototype that implements `Pipeable.pipe`.
-*
-* **When to use**
-*
-* Use when classes or object prototypes can reuse this value when they need the
-* standard pipe implementation backed by `pipeArguments`.
-*
-* @stability stable
-* @category prototypes
-* @since 3.15.0
-*/
 var Prototype$1 = { pipe() {
 	return pipeArguments(this, arguments);
 } };
-/**
-* Provides a base constructor whose instances implement the standard `Pipeable.pipe`
-* method.
-*
-* **When to use**
-*
-* Use when you need to define a class that supports Effect-style method
-* chaining through `.pipe(...)`.
-*
-* @stability stable
-* @category constructors
-* @since 3.15.0
-*/
-var Class$1 = /*#__PURE__*/ function() {
+var Class$1 = function() {
 	function PipeableBase() {}
 	PipeableBase.prototype = Prototype$1;
 	return PipeableBase;
 }();
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
-/**
-* Creates a function that can be called in data-first style or data-last
-* (`pipe`-friendly) style.
-*
-* **When to use**
-*
-* Use to expose one implementation through both direct and `pipe`-friendly
-* call styles.
-*
-* **Details**
-*
-* Pass either the arity of the uncurried function or a predicate that decides
-* whether the current call is data-first. Arity is the common case. Use a
-* predicate when optional arguments make arity ambiguous.
-*
-* **Example** (Selecting data-first or data-last style by arity)
-*
-* ```ts import.meta.vitest
-* import { Function, pipe } from "effect"
-*
-* const sum = Function.dual<
-*   (that: number) => (self: number) => number,
-*   (self: number, that: number) => number
-* >(2, (self, that) => self + that)
-*
-* sum(2, 3) // => 5
-* pipe(2, sum(3)) // => 5
-* ```
-*
-* **Example** (Defining overloads with call signatures)
-*
-* ```ts import.meta.vitest
-* import { Function, pipe } from "effect"
-*
-* const sum: {
-*   (that: number): (self: number) => number
-*   (self: number, that: number): number
-* } = Function.dual(2, (self: number, that: number): number => self + that)
-*
-* sum(2, 3) // => 5
-* pipe(2, sum(3)) // => 5
-* ```
-*
-* **Example** (Selecting data-first or data-last style with a predicate)
-*
-* ```ts import.meta.vitest
-* import { Function, pipe } from "effect"
-*
-* const sum = Function.dual<
-*   (that: number) => (self: number) => number,
-*   (self: number, that: number) => number
-* >(
-*   (args) => args.length === 2,
-*   (self, that) => self + that
-* )
-*
-* sum(2, 3) // => 5
-* pipe(2, sum(3)) // => 5
-* ```
-*
-* @stability stable
-* @category combinators
-* @since 2.0.0
-*/
 var dual = function(arity, body) {
 	switch (arity) {
 		case 0:
@@ -207,99 +66,11 @@ var dual = function(arity, body) {
 		return (self) => body(self, ...args);
 	};
 };
-/**
-* Returns its input argument unchanged.
-*
-* **When to use**
-*
-* Use to return a value unchanged where a function is required.
-*
-* **Example** (Returning the same value)
-*
-* ```ts import.meta.vitest
-* import { identity } from "effect"
-*
-* identity(5) // => 5
-* ```
-*
-* @stability stable
-* @category combinators
-* @since 2.0.0
-*/
 var identity = (a) => a;
-/**
-* Creates a zero-argument function that always returns the provided value.
-*
-* **When to use**
-*
-* Use when you need a thunk or callback that returns the same value on every
-* invocation.
-*
-* **Example** (Creating a constant thunk)
-*
-* ```ts import.meta.vitest
-* import { Function } from "effect"
-*
-* const constNull = Function.constant(null)
-*
-* constNull() // => null
-* constNull() // => null
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var constant = (value) => () => value;
-/**
-* Returns no meaningful value when called.
-*
-* **When to use**
-*
-* Use when you need a thunk that is called only for its effect and has no
-* meaningful return value.
-*
-* **Example** (Returning void from a thunk)
-*
-* ```ts import.meta.vitest
-* import { Function } from "effect"
-*
-* Function.constVoid() // => undefined
-* ```
-*
-* @stability stable
-* @category constants
-* @since 2.0.0
-*/
-var constVoid = /* @__PURE__ */ constant(void 0);
-/**
-* Creates a memoized function whose input is an object, caching results by
-* object identity.
-*
-* **When to use**
-*
-* Use to reuse the result of a synchronous computation whose output is stable
-* for a given object reference.
-*
-* **Details**
-*
-* Each memoized wrapper owns a private `WeakMap` keyed by object identity.
-*
-* **Gotchas**
-*
-* `undefined` is reserved to represent a cache miss and is therefore not
-* supported as a return value.
-*
-* Structurally equal objects do not share cache entries. If the same object is
-* mutated after its first call, later calls still return the cached result for
-* that reference.
-*
-* @stability stable
-* @category caching
-* @since 4.0.0
-*/
+var constVoid = constant(void 0);
 function memoize(f) {
-	const cache = /* @__PURE__ */ new WeakMap();
+	const cache = new WeakMap();
 	return (a) => {
 		const cached = cache.get(a);
 		if (cached !== void 0) return cached;
@@ -308,34 +79,8 @@ function memoize(f) {
 		return result;
 	};
 }
-/**
-* Creates a memoized idempotent object transformation that caches both inputs
-* and their outputs by object identity.
-*
-* **When to use**
-*
-* Use when an object transformation is idempotent and its output can be safely
-* reused as a fixed point.
-*
-* **Details**
-*
-* After computing an input, the returned function caches both the input and
-* the output. Calling it with either reference returns the output without
-* invoking the supplied function again.
-*
-* **Gotchas**
-*
-* The returned function treats each computed output as a fixed point. If
-* applying the supplied function to an output would produce an observably
-* different value, this memoization changes that behavior.
-*
-* @see {@link memoize} for memoizing functions without an idempotence requirement
-* @stability stable
-* @category caching
-* @since 4.0.0
-*/
 function memoizeIdempotent(f) {
-	const cache = /* @__PURE__ */ new WeakMap();
+	const cache = new WeakMap();
 	return (a) => {
 		const cached = cache.get(a);
 		if (cached !== void 0) return cached;
@@ -358,7 +103,6 @@ var ownKeys = (obj) => {
 	const syms = Object.getOwnPropertySymbols(obj);
 	return syms.length > 0 ? [...names, ...syms] : names;
 };
-/** @internal */
 var getAllObjectKeys = (obj) => {
 	const own = ownKeys(obj);
 	const proto = Object.getPrototypeOf(obj);
@@ -376,15 +120,8 @@ var getAllObjectKeys = (obj) => {
 	if (typeof obj.constructor === "function" && proto === obj.constructor.prototype) keys.delete("constructor");
 	return keys;
 };
-/** @internal */
-var byReferenceInstances = /*#__PURE__*/ new WeakSet();
-/** @internal */
+var byReferenceInstances = new WeakSet();
 var objectKind = (u) => Array.isArray(u) ? 5 : ArrayBuffer.isView(u) ? u instanceof DataView ? 7 : 6 : Object.getPrototypeOf(u) === Object.prototype ? 0 : u instanceof Date ? 1 : u instanceof RegExp ? 2 : u instanceof Map ? 3 : u instanceof Set ? 4 : u instanceof ArrayBuffer ? 8 : typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer ? 9 : 0;
-/**
-* Returns `undefined` for detached buffers, which can no longer be read.
-*
-* @internal
-*/
 var toBytes = (u, kind) => {
 	try {
 		return kind === 7 ? new Uint8Array(u.buffer, u.byteOffset, u.byteLength) : new Uint8Array(u);
@@ -392,20 +129,11 @@ var toBytes = (u, kind) => {
 		return;
 	}
 };
-/**
-* Back-edge count used to avoid caching entry-point-dependent hashes and
-* comparisons.
-*
-* @internal
-*/
 var backEdges = 0;
-/** @internal */
 var addBackEdge = () => {
 	backEdges++;
 };
-/** @internal */
-var hashCache = /*#__PURE__*/ new WeakMap();
-/** @internal */
+var hashCache = new WeakMap();
 var mix = (h) => {
 	h ^= h >>> 16;
 	h = Math.imul(h, 2246822507);
@@ -413,89 +141,11 @@ var mix = (h) => {
 	h = Math.imul(h, 3266489909);
 	return h ^ h >>> 16;
 };
-/**
-* Data-first `Hash.combine` used by `Hash.ts` and runtime data types so
-* hashing does not pull in `Function.dual`.
-*
-* @internal
-*/
 var combine$1 = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
-/**
-* Data-first `Predicate.hasProperty`.
-*
-* The guards of the runtime data types call this directly, so bundles that only
-* run an effect do not carry `Function.dual` for the curried form.
-*
-* @internal
-*/
 var hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
-/**
-* Computes Effect hash values and defines the interface for objects that want
-* to provide their own hash implementation. Hashes are small numeric
-* fingerprints used by Effect data structures to bucket values quickly; they
-* are not cryptographic digests and they are not proof that two values are
-* equal. The module also includes helpers for primitive, structure, array, and
-* reference-based hashes, plus functions for combining and optimizing numeric
-* hash values.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Defines the unique identifier used to identify objects that implement the Hash interface.
-*
-* **When to use**
-*
-* Use as the computed property key for the method that supplies a custom hash
-* value on a `Hash` implementor.
-*
-* @see {@link Hash} for the interface implemented with this symbol
-* @see {@link isHash} for checking whether a value implements `Hash`
-* @see {@link hash} for computing hash values
-*
-* @stability stable
-* @category symbols
-* @since 2.0.0
-*/
 var symbol$1 = "~effect/Hash";
-/**
-* Computes a hash value for any given value.
-*
-* **When to use**
-*
-* Use to compute an Effect hash for primitives, collections, and hashable
-* objects.
-*
-* **Details**
-*
-* This function can hash primitives (numbers, strings, booleans, etc.) as well as
-* objects, arrays, and other complex data structures. It automatically handles
-* different types and provides a consistent hash value for equivalent inputs.
-*
-* **Gotchas**
-*
-* Objects being hashed must be treated as immutable after their first hash
-* computation. Hash results are cached, so mutating an object after hashing will
-* lead to stale cached values and broken hash-based operations. For mutable
-* objects, implement a custom `Hash` interface that hashes the object reference
-* rather than its content.
-*
-* **Example** (Hashing different values)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.hash(42) === Hash.hash(42) // => true
-* Hash.hash("hello") === Hash.hash("hello") // => true
-* Hash.hash([1, 2, 3]) === Hash.hash([1, 2, 3]) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 var hash = (self) => {
 	switch (typeof self) {
 		case "number": return number$1(self);
@@ -540,309 +190,33 @@ var hash = (self) => {
 	}
 	return optimize(mix(string$1(String(self))));
 };
-/**
-* Generates a random hash value for an object and caches it.
-*
-* **When to use**
-*
-* Use to hash an object by reference identity instead of structural content.
-*
-* **Details**
-*
-* This function creates a random hash value for objects that don't have their own
-* hash implementation. The hash value is cached using a WeakMap, so the same object
-* will always return the same hash value during its lifetime.
-*
-* **Example** (Hashing objects by reference)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const obj1 = { a: 1 }
-* const obj2 = { a: 1 }
-*
-* Hash.random(obj1) === Hash.random(obj1) // => true
-*
-* typeof Hash.random(obj2) // => "number"
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 var random = (self) => {
 	let h = randomHashCache.get(self);
 	if (h === void 0) randomHashCache.set(self, h = optimize(Math.random() * 4294967296 | 0));
 	return h;
 };
-/**
-* Combines two hash values into a single hash value.
-*
-* **When to use**
-*
-* Use to build a hash for a composite value by folding together hash values for
-* its parts.
-*
-* **Details**
-*
-* Supports direct and pipeable usage. Argument order affects the result.
-*
-* **Example** (Combining hash values)
-*
-* ```ts import.meta.vitest
-* import { Hash, pipe } from "effect"
-*
-* const hash1 = Hash.hash("hello")
-* const hash2 = Hash.hash("world")
-*
-* const combined = Hash.combine(hash2)(hash1)
-* combined === pipe(hash1, Hash.combine(hash2)) // => true
-* ```
-*
-* @see {@link hash} for computing hash values from arbitrary inputs
-* @see {@link structureKeys} for hashing selected object fields without manual combination
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
-var combine = /*#__PURE__*/ dual(2, combine$1);
-/**
-* Applies bit manipulation techniques to optimize a hash value.
-*
-* **When to use**
-*
-* Use to improve the bit distribution of a raw numeric hash value.
-*
-* **Details**
-*
-* This function takes a hash value and applies bitwise operations to improve
-* the distribution of hash values, reducing the likelihood of collisions.
-*
-* **Example** (Optimizing a hash value)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.optimize(1234567890) // => 160826066
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
+var combine = dual(2, combine$1);
 var optimize = (n) => n & 3221225471 | n >>> 1 & 1073741824;
-/**
-* Checks whether a value implements the Hash interface.
-*
-* **When to use**
-*
-* Use to detect whether an unknown value provides a custom hash implementation.
-*
-* **Details**
-*
-* This function determines whether a given value has a function under the Hash
-* symbol, indicating that it can provide its own hash value implementation.
-* Data that merely carries the key, such as parsed JSON, is hashed as data.
-*
-* **Example** (Checking for Hash support)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* class MyHashable implements Hash.Hash {
-*   [Hash.symbol]() {
-*     return 42
-*   }
-* }
-*
-* Hash.isHash(new MyHashable()) // => true
-* Hash.isHash({}) // => false
-* Hash.isHash("string") // => false
-* ```
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 var isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
-var float64 = /*#__PURE__*/ new DataView(/*#__PURE__*/ new ArrayBuffer(8));
-/**
-* Computes a hash value for a number.
-*
-* **When to use**
-*
-* Use to hash a JavaScript number with Effect's numeric hash semantics.
-*
-* **Details**
-*
-* Int32 values hash to themselves. Other numbers hash from their IEEE-754 bits,
-* with a canonical representation for `NaN`.
-*
-* **Example** (Hashing numbers)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Number.isInteger(Hash.number(42)) // => true
-* Number.isInteger(Hash.number(3.14)) // => true
-* Hash.number(NaN) === Hash.number(NaN) // => true
-* Hash.number(Infinity) === Hash.number(Infinity) // => true
-* Hash.number(100) === Hash.number(100) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
+var float64 = new DataView(new ArrayBuffer(8));
 var number$1 = (n) => {
 	const h = n | 0;
 	if (h === n) return optimize(h);
 	float64.setFloat64(0, n !== n ? NaN : n);
 	return optimize(combine$1(float64.getInt32(0), float64.getInt32(4)));
 };
-/**
-* Computes a hash value for a string using the djb2 algorithm.
-*
-* **When to use**
-*
-* Use when you need a string field to contribute to a custom structural hash
-* implementation.
-*
-* **Details**
-*
-* This function implements a variation of the djb2 hash algorithm, which is
-* known for its good distribution properties and speed. It processes each
-* character of the string to produce a consistent hash value.
-*
-* **Example** (Hashing strings)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* Hash.string("hello") // => 181380007
-* Hash.string("world") // => 164394279
-* Hash.string("") // => 5381
-* Hash.string("test") === Hash.string("test") // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 var string$1 = (str) => {
 	let h = 5381, i = str.length;
 	while (i) h = h * 33 ^ str.charCodeAt(--i);
 	return optimize(h);
 };
-/**
-* Computes a hash value for an object using only the specified keys.
-*
-* **When to use**
-*
-* Use to hash an object by a selected set of property keys.
-*
-* **Details**
-*
-* This function allows you to hash an object by considering only specific keys,
-* which is useful when you want to create a hash based on a subset of an object's
-* properties.
-*
-* **Example** (Hashing selected object keys)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const person = { name: "John", age: 30, city: "New York" }
-*
-* const hash1 = Hash.structureKeys(person, ["name", "age"])
-* const hash2 = Hash.structureKeys(person, ["name", "city"])
-*
-* hash1 // => -731887653
-* hash2 // => 148523102
-*
-* const person2 = { name: "John", age: 30, city: "Boston" }
-* const hash3 = Hash.structureKeys(person2, ["name", "age"])
-* hash1 === hash3 // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 var structureKeys = (o, keys) => hashUnordered(12289, keys, (key) => combine$1(hash(key), hash(o[key])));
-/**
-* Computes a structural hash for an object using Effect's object key collection.
-*
-* **When to use**
-*
-* Use to hash an object from all structural keys collected by Effect.
-*
-* **Details**
-*
-* The hash is based on the object's structural keys and their values, including
-* symbol keys and relevant prototype keys for non-plain objects.
-*
-* **Example** (Hashing object structures)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const obj1 = { name: "John", age: 30 }
-* const obj2 = { name: "Jane", age: 25 }
-* const obj3 = { name: "John", age: 30 }
-*
-* Hash.structure(obj1) // => -731887653
-* Hash.structure(obj2) // => -222100417
-* Hash.structure(obj3) // => -731887653
-* Hash.structure(obj1) === Hash.structure(obj3) // => true
-* ```
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 var structure = (o) => structureKeys(o, getAllObjectKeys(o));
 var hashUnordered = (seed, iter, f) => {
 	let h = seed;
 	for (const element of iter) h ^= f(element);
 	return optimize(h);
 };
-/**
-* Computes a hash value for an iterable by hashing all of its elements.
-*
-* **When to use**
-*
-* Use to hash the values yielded by an iterable with Effect hash semantics.
-*
-* **Details**
-*
-* Folds element hashes with {@link combine}, so order and length affect the
-* result.
-*
-* **Gotchas**
-*
-* A hash is not an equality proof. Distinct inputs can still share a hash.
-*
-* **Example** (Hashing arrays)
-*
-* ```ts import.meta.vitest
-* import { Hash } from "effect"
-*
-* const arr1 = [1, 2, 3]
-* const arr2 = [1, 2, 3]
-* const arr3 = [3, 2, 1]
-*
-* Hash.array(arr1) === Hash.array(arr2) // => true
-* Hash.array(arr1) === Hash.array(arr3) // => false
-* ```
-*
-* @see {@link hash} for the general-purpose hash dispatcher
-*
-* @stability stable
-* @category hashing
-* @since 2.0.0
-*/
 var array = (arr) => {
 	let h = 6151;
 	for (const element of arr) h = combine$1(h, hash(element));
@@ -853,52 +227,13 @@ var hashIndexed = (arr) => {
 	for (let i = 0; i < arr.length; i++) h = combine$1(h, hash(arr[i]));
 	return optimize(h);
 };
-var mapSeed = /*#__PURE__*/ string$1("Map");
-var setSeed = /*#__PURE__*/ string$1("Set");
+var mapSeed = string$1("Map");
+var setSeed = string$1("Set");
 var hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
 var hashSetElement = (element) => combine$1(setSeed, hash(element));
-var randomHashCache = /*#__PURE__*/ new WeakMap();
-var visitedObjects = /*#__PURE__*/ new WeakSet();
+var randomHashCache = new WeakMap();
+var visitedObjects = new WeakSet();
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equal.js
-/**
-* Defines the unique string identifier for the `Equal` interface.
-*
-* **When to use**
-*
-* Use when you implement custom equality and need the computed property key for
-* the equality method.
-*
-* **Details**
-*
-* This is a pure constant with no allocation or side effects.
-*
-* **Example** (Implementing Equal on a class)
-*
-* ```ts import.meta.vitest
-* import { Equal, Hash } from "effect"
-*
-* class UserId implements Equal.Equal {
-*   constructor(readonly id: string) {}
-*
-*   [Equal.symbol](that: Equal.Equal): boolean {
-*     return that instanceof UserId && this.id === that.id
-*   }
-*
-*   [Hash.symbol](): number {
-*     return Hash.string(this.id)
-*   }
-* }
-*
-* Equal.equals(new UserId("1"), new UserId("1")) // => true
-* Equal.equals(new UserId("1"), new UserId("2")) // => false
-* ```
-*
-* @see {@link Equal} — the interface that uses this symbol
-* @see {@link isEqual} — type guard for `Equal` implementors
-* @stability stable
-* @category symbols
-* @since 2.0.0
-*/
 var symbol = "~effect/Equal";
 function equals$1() {
 	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
@@ -950,15 +285,15 @@ function compareObjects(self, that) {
 	if (depth && prev === void 0) {
 		if (result) seen.set(self, that);
 	} else {
-		if (!known) results.set(self, known = /* @__PURE__ */ new WeakMap());
+		if (!known) results.set(self, known = new WeakMap());
 		known.set(that, result);
 	}
 	return result;
 }
 var pathLeft = [];
 var pathRight = [];
-var seen = /*#__PURE__*/ new Map();
-var results = /*#__PURE__*/ new WeakMap();
+var seen = new Map();
+var results = new WeakMap();
 function compareStructure(self, that) {
 	const selfHash = hashCache.get(self);
 	if (selfHash !== void 0 && selfHash !== (hashCache.get(that) ?? selfHash)) return false;
@@ -1005,7 +340,7 @@ function compareRecords(self, that) {
 	return true;
 }
 function compareHashed(self, that, hashOf, equivalent) {
-	const groups = /* @__PURE__ */ new Map();
+	const groups = new Map();
 	let remaining = 0;
 	for (const item of that) {
 		const h = hashOf(item);
@@ -1030,62 +365,13 @@ function compareHashed(self, that, hashOf, equivalent) {
 }
 var entryHash = (entry) => hash(entry[0]);
 var equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
-/**
-* Checks whether a value implements the {@link Equal} interface.
-*
-* **When to use**
-*
-* Use when you need generic utility code to distinguish `Equal` implementors
-* from plain values before calling `[Equal.symbol]` directly.
-*
-* **Details**
-*
-* - Pure function, no side effects.
-* - Returns `true` if and only if `u` has a function keyed by {@link symbol}.
-*   Data that merely carries the key, such as parsed JSON, is not `Equal`.
-* - Acts as a TypeScript type guard, narrowing the input to {@link Equal}.
-*
-* **Example** (Checking Equal values)
-*
-* ```ts import.meta.vitest
-* import { Equal, Hash } from "effect"
-*
-* class Token implements Equal.Equal {
-*   constructor(readonly value: string) {}
-*   [Equal.symbol](that: Equal.Equal): boolean {
-*     return that instanceof Token && this.value === that.value
-*   }
-*   [Hash.symbol](): number {
-*     return Hash.string(this.value)
-*   }
-* }
-*
-* Equal.isEqual(new Token("abc")) // => true
-* Equal.isEqual({ x: 1 }) // => false
-* Equal.isEqual(42) // => false
-* ```
-*
-* @see {@link Equal} — the interface being checked
-* @see {@link symbol} — the property key that signals `Equal` support
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 var isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
-/**
-* Lists own enumerable string and symbol keys without reading property values.
-* Use this when discovering struct fields; explicitly selected fields are read
-* independently of their enumerability.
-*
-* @internal
-*/
 function ownEnumerableKeys(self) {
 	const keys = Object.keys(self);
 	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
 	return keys;
 }
-/** @internal */
 function assignProperty(self, key, value) {
 	if (key === "__proto__") Object.defineProperty(self, key, {
 		value,
@@ -1095,7 +381,6 @@ function assignProperty(self, key, value) {
 	});
 	else self[key] = value;
 }
-/** @internal */
 function assignProperties(self, source) {
 	if (!Object.hasOwn(source, "__proto__")) {
 		Object.assign(self, source);
@@ -1104,447 +389,46 @@ function assignProperties(self, source) {
 	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
-/**
-* Defines runtime checks for values.
-*
-* A `Predicate<A>` returns `true` or `false` for an `A`. A
-* `Refinement<A, B>` is a predicate that also narrows the TypeScript type when
-* it succeeds. This module includes guards for common JavaScript values,
-* property and tag checks, tuple and struct checks, boolean combinators, and
-* helpers for composing predicates and refinements.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Checks whether a value is a `string`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* string.
-*
-* **Details**
-*
-* Uses `typeof input === "string"`.
-*
-* **Example** (Guarding strings)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = "hi"
-*
-* if (Predicate.isString(data)) {
-*   data.toUpperCase() // => "HI"
-* }
-* ```
-*
-* @see {@link isNumber}
-* @see {@link isBoolean}
-* @see {@link Refinement}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isString$1(input) {
 	return typeof input === "string";
 }
-/**
-* Checks whether a value is a `number`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* number.
-*
-* **Details**
-*
-* Uses `typeof input === "number"` and does not exclude `NaN` or `Infinity`.
-*
-* **Example** (Guarding numbers)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = 42
-*
-* if (Predicate.isNumber(data)) {
-*   data + 1 // => 43
-* }
-* ```
-*
-* @see {@link isBigInt}
-* @see {@link isString}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isNumber(input) {
 	return typeof input === "number";
 }
-/**
-* Checks whether a value is a `boolean`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* boolean.
-*
-* **Details**
-*
-* Uses `typeof input === "boolean"`.
-*
-* **Example** (Guarding booleans)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = true
-*
-* if (Predicate.isBoolean(data)) {
-*   data ? "yes" : "no" // => "yes"
-* }
-* ```
-*
-* @see {@link isString}
-* @see {@link isNumber}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isBoolean(input) {
 	return typeof input === "boolean";
 }
-/**
-* Checks whether a value is a `symbol`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* symbol.
-*
-* **Details**
-*
-* Uses `typeof input === "symbol"`.
-*
-* **Example** (Guarding symbols)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = Symbol.for("id")
-*
-* if (Predicate.isSymbol(data)) {
-*   data.description // => "id"
-* }
-* ```
-*
-* @see {@link isPropertyKey}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isSymbol(input) {
 	return typeof input === "symbol";
 }
-/**
-* Checks whether a value is a valid `PropertyKey` (string, number, or symbol).
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard for unknown property keys before
-* indexing.
-*
-* **Details**
-*
-* Uses `isString`, `isNumber`, and `isSymbol`.
-*
-* **Example** (Guarding property keys)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const key: unknown = "name"
-* const obj: Record<PropertyKey, unknown> = { name: "Ada" }
-*
-* if (Predicate.isPropertyKey(key) && key in obj) {
-*   obj[key] // => "Ada"
-* }
-* ```
-*
-* @see {@link isString}
-* @see {@link isNumber}
-* @see {@link isSymbol}
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isPropertyKey(u) {
 	return isString$1(u) || isNumber(u) || isSymbol(u);
 }
-/**
-* Checks whether a value is a `function`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard to narrow an `unknown` value to a
-* callable function.
-*
-* **Details**
-*
-* Uses `typeof input === "function"`.
-*
-* **Example** (Guarding functions)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const data: unknown = () => 1
-*
-* if (Predicate.isFunction(data)) {
-*   data() // => 1
-* }
-* ```
-*
-* @see {@link isObjectKeyword}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isFunction(input) {
 	return typeof input === "function";
 }
-/**
-* Checks whether a value is not `null` and not `undefined`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` refinement that filters out nullish values
-* but keeps other falsy ones.
-*
-* **Details**
-*
-* Uses `input != null`.
-*
-* **Example** (Filtering non-nullish values)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const values = [0, null, "", undefined]
-* const present = values.filter(Predicate.isNotNullish) // => [0, ""]
-* ```
-*
-* @see {@link isNullish}
-* @see {@link isNotNull}
-* @see {@link isNotUndefined}
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isNotNullish(input) {
 	return input != null;
 }
-/**
-* Type guard that always returns `true`.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` that always accepts, e.g. as a placeholder.
-*
-* **Example** (Matching every value)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* Predicate.isUnknown(123) // => true
-* ```
-*
-* @see {@link isNever}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 function isUnknown(_) {
 	return true;
 }
-/**
-* Checks whether a value is an `object` in the JavaScript sense (objects, arrays, functions).
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard that accepts arrays and functions as
-* well as objects.
-*
-* **Details**
-*
-* Returns `true` for arrays and functions, and `false` for `null`.
-*
-* **Example** (Checking object keywords)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* Predicate.isObjectKeyword(() => 1) // => true
-* Predicate.isObjectKeyword(null) // => false
-* ```
-*
-* @see {@link isObject}
-* @see {@link isObjectOrArray}
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isObjectKeyword(input) {
 	return typeof input === "object" && input !== null || isFunction(input);
 }
-/**
-* Checks whether a value has a given property key.
-*
-* **When to use**
-*
-* Use when you need a `Predicate` guard for property access on `unknown`
-* values with a simple structural object check.
-*
-* **Details**
-*
-* Uses the `in` operator and `isObjectKeyword`. This does not check property
-* value types.
-*
-* **Example** (Guarding object properties)
-*
-* ```ts import.meta.vitest
-* import { Predicate } from "effect"
-*
-* const hasName = Predicate.hasProperty("name")
-* const data: unknown = { name: "Ada" }
-*
-* if (hasName(data)) {
-*   data.name // => "Ada"
-* }
-* ```
-*
-* @see {@link isTagged}
-* @see {@link isObjectKeyword}
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
-var hasProperty = /*#__PURE__*/ dual(2, hasProperty$1);
+var hasProperty = dual(2, hasProperty$1);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
-/**
-* Defines the symbol used to identify objects that implement the {@link Redactable}
-* protocol.
-*
-* **When to use**
-*
-* Use as the property key when implementing the `Redactable` protocol.
-*
-* **Details**
-*
-* Add a method under this key to make an object redactable. The method receives
-* the current `Context` and must return the replacement value. The symbol is
-* registered globally via `Symbol.for("~effect/Redactable")`, so it is
-* identical across multiple copies of the library at runtime.
-*
-* **Example** (Masking an API key)
-*
-* ```ts import.meta.vitest
-* import { Context, Redactable } from "effect"
-*
-* class ApiKey {
-*   constructor(readonly raw: string) {}
-*
-*   [Redactable.symbolRedactable](_ctx: Context.Context<never>) {
-*     return this.raw.slice(0, 4) + "..."
-*   }
-* }
-*
-* Redactable.redact(new ApiKey("secret-key")) // => "secr..."
-* ```
-*
-* @see {@link Redactable} for the interface this symbol belongs to
-* @see {@link isRedactable} to check whether a value has this symbol
-* @stability stable
-* @category symbols
-* @since 3.10.0
-*/
-var symbolRedactable = /*#__PURE__*/ Symbol.for("~effect/Redactable");
-/**
-* Type guard that checks whether a value implements the {@link Redactable}
-* interface.
-*
-* **When to use**
-*
-* Use to narrow an unknown value before calling redaction-specific helpers.
-*
-* @see {@link Redactable} for the interface being checked
-* @see {@link redact} to apply redaction if the value is redactable
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
+var symbolRedactable = Symbol.for("~effect/Redactable");
 var isRedactable = (u) => hasProperty(u, symbolRedactable);
-/**
-* Returns a redacted value if it implements {@link Redactable}, otherwise returns it
-* unchanged.
-*
-* **When to use**
-*
-* Use as the general-purpose entry point for redaction when the input may
-* or may not implement the redaction protocol.
-*
-* **Details**
-*
-* This function calls {@link isRedactable} and, when it returns `true`,
-* delegates to {@link getRedacted}.
-*
-* **Gotchas**
-*
-* Redaction is not recursive. Nested redactable values inside the returned
-* object are not automatically redacted.
-*
-* @see {@link isRedactable} to check before redacting
-* @see {@link getRedacted} for the lower-level variant for known redactables
-* @stability stable
-* @category destructors
-* @since 3.10.0
-*/
 function redact$2(u) {
 	if (isRedactable(u)) return getRedacted(u);
 	return u;
 }
-/**
-* Returns the result of calling `[symbolRedactable]` on a value that is
-* already known to be {@link Redactable}.
-*
-* **When to use**
-*
-* Use when you need to read the redacted representation from a value already
-* verified as `Redactable`.
-*
-* **Details**
-*
-* This function reads the current fiber's `Context` from the global fiber
-* reference and passes it to the redaction method.
-*
-* **Gotchas**
-*
-* If no fiber is active, an empty `Context` is passed to the redaction method.
-*
-* @see {@link redact} for the higher-level variant that handles non-redactable values
-* @see {@link isRedactable} for the type guard to verify before calling this
-* @stability stable
-* @category destructors
-* @since 4.0.0
-*/
 function getRedacted(redactable) {
 	return redactable[symbolRedactable](globalThis["~effect/Fiber/currentFiber"]?.context ?? emptyContext$1);
 }
-/** @internal */
 var currentFiberTypeId = "~effect/Fiber/currentFiber";
-var emptyMap = /*#__PURE__*/ new Map();
+var emptyMap = new Map();
 var emptyContext$1 = {
 	"~effect/Context": {},
 	base: emptyMap,
@@ -1555,87 +439,9 @@ var emptyContext$1 = {
 	}
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
-/**
-* Formats JavaScript values into readable strings.
-*
-* `format` is intended for logs, diagnostics, and error messages. It handles
-* primitives, objects, arrays, dates, regular expressions, maps, sets, class
-* instances, errors, circular references, and redactable values. `formatJson`
-* wraps JSON formatting with redaction and circular-reference handling, and the
-* module also includes helpers for property keys, paths, and dates.
-*
-* @stability stable
-* @since 4.0.0
-*/
-/**
-* Converts any JavaScript value into a human-readable string.
-*
-* **When to use**
-*
-* Use when you need to format arbitrary JavaScript values for debugging,
-* logging, or error messages.
-*
-* **Details**
-*
-* - Output is **not** valid JSON; use {@link formatJson} when you need
-*   parseable JSON.
-* - Handles `BigInt`, `Symbol`, `Set`, `Map`, `Date`, `RegExp`, and class
-*   instances that `JSON.stringify` cannot represent.
-* - Circular references are shown as `"[Circular]"` instead of throwing.
-* - Failures while inspecting a value are rendered as diagnostic placeholders instead of throwing.
-* - Primitives: stringified naturally (`null`, `undefined`, `123`, `true`).
-*   Strings are JSON-quoted.
-* - Objects with a custom `toString` (not `Object.prototype.toString`):
-*   `toString()` is called unless `ignoreToString` is `true`.
-* - Errors with a `cause`: formatted as `"<message> (cause: <cause>)"`.
-* - Iterables (`Set`, `Map`, etc.): formatted as
-*   `ClassName([...elements])`.
-* - Class instances: wrapped as `ClassName({...})`.
-* - When listing object properties, includes own string and symbol keys,
-*   including non-enumerable ones. Inherited properties are not listed.
-* - `Redactable` values are automatically redacted.
-* - Arrays/objects with 0–1 entries are inline; larger ones are
-*   pretty-printed when `space` is set.
-* - `space` — indentation unit (number of spaces, or a string like
-*   `"\t"`). Defaults to `0` (compact).
-* - `ignoreToString` — skip calling `toString()`. Defaults to `false`.
-*
-* **Example** (Formatting compact output)
-*
-* ```ts import.meta.vitest
-* import { Formatter } from "effect"
-*
-* Formatter.format({ a: 1, b: [2, 3] }) // => "{\"a\":1,\"b\":[2,3]}"
-* ```
-*
-* **Example** (Pretty-printed output)
-*
-* ```ts import.meta.vitest
-* import { Formatter } from "effect"
-*
-* const output = Formatter.format({ a: 1, b: [2, 3] }, { space: 2 })
-* output // => "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}"
-* ```
-*
-* **Example** (Handling circular references)
-*
-* ```ts import.meta.vitest
-* import { Formatter } from "effect"
-*
-* const obj: any = { name: "loop" }
-* obj.self = obj
-* Formatter.format(obj) // => "{\"name\":\"loop\",\"self\":[Circular]}"
-* ```
-*
-* @see {@link formatJson}
-* @see {@link Formatter}
-* @stability stable
-* @category formatting
-* @since 2.0.0
-*/
 function format$1(input, options) {
 	const space = options?.space ?? 0;
-	const ancestors = /* @__PURE__ */ new WeakSet();
+	const ancestors = new WeakSet();
 	const gap = !space ? "" : typeof space === "number" ? " ".repeat(space) : space;
 	const ind = (d) => gap.repeat(d);
 	const wrap = (v, body) => {
@@ -1690,18 +496,9 @@ function format$1(input, options) {
 	return recur(input, 0);
 }
 var CIRCULAR = "[Circular]";
-/**
-* @internal
-*/
 function formatPropertyKey(name) {
 	return typeof name === "string" ? JSON.stringify(name) : String(name);
 }
-/**
-* Formats a `Date` as an ISO 8601 string, returning `"Invalid Date"` for
-* invalid dates instead of throwing.
-*
-* @internal
-*/
 function formatDate(date) {
 	try {
 		return date.toISOString();
@@ -1725,75 +522,7 @@ function safeGet(input, key) {
 	}
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Inspectable.js
-/**
-* Controls how values appear in logs and debugging output.
-*
-* Effect data types use `Inspectable` to provide stable string, JSON, and
-* Node.js inspection output. This keeps custom values readable in logs, REPLs,
-* test failures, and diagnostics. This module defines the Node inspect symbol,
-* the `Inspectable` interface, safe conversion helpers, and shared prototype or
-* class implementations for custom values.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Defines the symbol used by Node.js for custom object inspection.
-*
-* **When to use**
-*
-* Use to implement Node.js custom inspection for a value.
-*
-* **Details**
-*
-* This symbol is recognized by Node.js's `util.inspect()` function and the REPL
-* for custom object representation. When an object has a method with this symbol,
-* it will be called to determine how the object should be displayed.
-*
-* **Example** (Defining custom Node inspection)
-*
-* ```ts import.meta.vitest
-* import { Inspectable } from "effect"
-*
-* class CustomObject {
-*   constructor(private value: string) {}
-*
-*   [Inspectable.NodeInspectSymbol]() {
-*     return `CustomObject(${this.value})`
-*   }
-* }
-*
-* const obj = new CustomObject("hello")
-* obj[Inspectable.NodeInspectSymbol]() // => "CustomObject(hello)"
-* ```
-*
-* @stability stable
-* @category symbols
-* @since 2.0.0
-*/
-var NodeInspectSymbol = /*#__PURE__*/ Symbol.for("nodejs.util.inspect.custom");
-/**
-* Converts a value to its structured inspection representation.
-*
-* **When to use**
-*
-* Use when you need the structured representation of an inspectable value
-* without risking unhandled errors.
-*
-* **Details**
-*
-* This function applies redaction before extracting data from objects that
-* implement `toJSON`, recursively processes arrays, and handles errors
-* gracefully. Plain objects are returned unchanged, so the result is not
-* guaranteed to be accepted by `JSON.stringify`; it may still contain values
-* such as `BigInt`, functions, or circular references.
-*
-* @see {@link toStringUnknown} for converting unknown values to strings
-*
-* @stability stable
-* @category converting
-* @since 4.0.0
-*/
+var NodeInspectSymbol = Symbol.for("nodejs.util.inspect.custom");
 var toJson = (input) => {
 	try {
 		input = redact$2(input);
@@ -1804,43 +533,6 @@ var toJson = (input) => {
 		return "[toJSON threw]";
 	}
 };
-/**
-* A base prototype object that implements the {@link Inspectable} interface.
-*
-* **When to use**
-*
-* Use as a prototype for plain objects that should share standard inspectable behavior.
-*
-* **Details**
-*
-* This object provides default implementations for the {@link Inspectable} methods.
-* It can be used as a prototype for objects that want to be inspectable,
-* or as a mixin to add inspection capabilities to existing objects.
-*
-* **Example** (Using the base inspectable prototype)
-*
-* ```ts import.meta.vitest
-* import { Inspectable } from "effect"
-*
-* // Use as prototype
-* const myObject = Object.create(Inspectable.BaseProto)
-* myObject.name = "example"
-* myObject.value = 42
-*
-* myObject.toString() // => "\"[toJSON threw]\""
-*
-* // Or extend in a constructor
-* function MyClass(this: any, name: string) {
-*   this.name = name
-* }
-* MyClass.prototype = Object.create(Inspectable.BaseProto)
-* MyClass.prototype.constructor = MyClass
-* ```
-*
-* @stability stable
-* @category prototypes
-* @since 2.0.0
-*/
 var BaseProto = {
 	toJSON() {
 		return toJson(this);
@@ -1853,87 +545,22 @@ var BaseProto = {
 	}
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
-/**
-* Check if `Error.stackTraceLimit` is writable.
-* Returns `false` if the property is frozen, non-writable, or `Error` is non-extensible.
-*
-* @internal
-*/
 var isStackTraceLimitWritable = () => {
 	const desc = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
 	if (desc === void 0) return Object.isExtensible(Error);
 	return Object.hasOwn(desc, "writable") ? desc.writable === true : desc.set !== void 0;
 };
-var canWriteStackTraceLimit = /*#__PURE__*/ isStackTraceLimitWritable();
-/**
-* Get the current `Error.stackTraceLimit` value.
-* Returns `undefined` if the property doesn't exist.
-*
-* @internal
-*/
+var canWriteStackTraceLimit = isStackTraceLimitWritable();
 var getStackTraceLimit = () => Error.stackTraceLimit;
-/**
-* Safely set `Error.stackTraceLimit` if possible, otherwise no-op.
-*
-* Accepts `undefined` so a value read via {@link getStackTraceLimit} can be
-* restored faithfully.
-*
-* @internal
-*/
 var setStackTraceLimit = (value) => {
 	if (canWriteStackTraceLimit) Error.stackTraceLimit = value;
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Utils.js
-/**
-* Yields its wrapped value exactly once, then completes with the value sent
-* back in.
-*
-* **When to use**
-*
-* Use to implement `[Symbol.iterator]()` on Effect-like types so they can be
-* `yield*`-ed inside generator functions, such as `Effect.gen` and
-* `Option.gen`.
-*
-* **Details**
-*
-* The first call to `next()` returns a fresh `{ value: self, done: false }`.
-* Every subsequent call returns `{ value: a, done: true }` where `a` is the
-* argument passed to `next()`. To keep `yield*` cheap, the completion result
-* is the iterator itself rather than a new object, so only the iterator and
-* the single yielded result are allocated per `yield*`.
-*
-* **Example** (Yielding a wrapped value in a generator)
-*
-* ```ts import.meta.vitest
-* import { Utils } from "effect"
-*
-* const gen = new Utils.SingleShotGen<string, number>("hello")
-*
-* gen.next(0).value // => "hello"
-*
-* gen.next(42).value // => 42
-* ```
-*
-* @see {@link Gen} for the type-level signature that relies on `SingleShotGen`
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var SingleShotGen = class {
 	constructor(self) {
 		this.value = self;
 		this.done = false;
 	}
-	/**
-	* Yields the stored value once, then completes with the value sent back in.
-	*
-	* **When to use**
-	*
-	* Use to advance a `SingleShotGen` through its single yield and completion
-	* step.
-	*
-	* @since 2.0.0
-	*/
 	next(a) {
 		if (this.done) {
 			this.value = a;
@@ -1959,37 +586,26 @@ var pickInternalCall = () => {
 	const limit = getStackTraceLimit();
 	if (limit === 0) return forced[InternalTypeId];
 	setStackTraceLimit(2);
-	const error = standard[InternalTypeId](() => /* @__PURE__ */ new Error());
+	const error = standard[InternalTypeId](() => new Error());
 	setStackTraceLimit(limit);
 	return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId];
 };
-/** @internal */
-var internalCall = /*#__PURE__*/ pickInternalCall();
+var internalCall = pickInternalCall();
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/core.js
-/** @internal */
 var EffectTypeId = `~effect/Effect`;
-/** @internal */
 var ExitTypeId = `~effect/Exit`;
 var effectVariance = {
 	_A: identity,
 	_E: identity,
 	_R: identity
 };
-/** @internal */
 var identifier = `${EffectTypeId}/identifier`;
-/** @internal */
 var args = `${EffectTypeId}/args`;
-/** @internal */
 var evaluate = `${EffectTypeId}/evaluate`;
-/** @internal */
 var contA = `${EffectTypeId}/successCont`;
-/** @internal */
 var contE = `${EffectTypeId}/failureCont`;
-/** @internal */
 var contAll = `${EffectTypeId}/ensureCont`;
-/** @internal */
-var Yield = /*#__PURE__*/ Symbol.for("effect/Effect/Yield");
-/** @internal */
+var Yield = Symbol.for("effect/Effect/Yield");
 var PipeInspectableProto = {
 	pipe() {
 		return pipeArguments(this, arguments);
@@ -2007,7 +623,6 @@ var PipeInspectableProto = {
 		return this.toJSON();
 	}
 };
-/** @internal */
 var EffectProto = {
 	[EffectTypeId]: effectVariance,
 	...PipeInspectableProto,
@@ -2015,15 +630,10 @@ var EffectProto = {
 		return new SingleShotGen(this);
 	}
 };
-/** @internal */
 var isExit = (u) => hasProperty$1(u, ExitTypeId);
-/** @internal */
 var CauseTypeId = "~effect/Cause";
-/** @internal */
 var CauseReasonTypeId = "~effect/Cause/Reason";
-/** @internal */
 var isCause = (self) => hasProperty$1(self, CauseTypeId);
-/** @internal */
 var CauseImpl = class {
 	constructor(failures) {
 		this[CauseTypeId] = CauseTypeId;
@@ -2051,7 +661,7 @@ var CauseImpl = class {
 		return array(this.reasons);
 	}
 };
-var annotationsMap = /*#__PURE__*/ new WeakMap();
+var annotationsMap = new WeakMap();
 var annotateReasonMap = (reason, annotations, options) => {
 	if (annotations.size === 0) return reason;
 	const overwrite = options?.overwrite === true;
@@ -2062,7 +672,6 @@ var annotateReasonMap = (reason, annotations, options) => {
 	self.annotations = newAnnotations;
 	return self;
 };
-/** @internal */
 var ReasonBase = class {
 	constructor(_tag, annotations, originalError) {
 		if (annotations !== constEmptyAnnotations && typeof originalError === "object" && originalError !== null && annotations.size > 0) {
@@ -2084,9 +693,7 @@ var ReasonBase = class {
 		return this.toString();
 	}
 };
-/** @internal */
-var constEmptyAnnotations = /*#__PURE__*/ new Map();
-/** @internal */
+var constEmptyAnnotations = new Map();
 var Fail = class extends ReasonBase {
 	constructor(error, annotations = constEmptyAnnotations) {
 		super("Fail", annotations, error);
@@ -2109,10 +716,9 @@ var Fail = class extends ReasonBase {
 		return combine$1(combine$1(hash(this.annotations), error), string$1(this._tag));
 	}
 };
-/** @internal */
 var causeFromReasons = (reasons) => new CauseImpl(reasons);
 var dedupeReasons = (self, that) => {
-	const buckets = /* @__PURE__ */ new Map();
+	const buckets = new Map();
 	const out = [];
 	for (const reason of self.concat(that)) {
 		const hash$2 = hash(reason);
@@ -2124,28 +730,18 @@ var dedupeReasons = (self, that) => {
 	}
 	return out;
 };
-/** @internal */
-var causeCombine = /*#__PURE__*/ dual(2, (self, that) => {
+var causeCombine = dual(2, (self, that) => {
 	if (self.reasons.length === 0) return that;
 	else if (that.reasons.length === 0) return self;
 	const reasons = dedupeReasons(self.reasons, that.reasons);
 	return reasons.length === self.reasons.length && reasons.every((reason, i) => reason === self.reasons[i]) ? self : new CauseImpl(reasons);
 });
-/**
-* Appends the interrupts from `interrupts` that `self` does not contain yet.
-* Unlike `causeCombine`, it never calls hash or equality methods, which can be
-* user-defined, random, or throwing.
-*
-* @internal
-*/
 var causeAddInterrupts = (self, interrupts) => {
 	const reasons = self.reasons.slice();
 	for (const reason of interrupts.reasons) if (isInterruptReason(reason) && !reasons.some((r) => isInterruptReason(r) && r.fiberId === reason.fiberId && r.annotations === reason.annotations)) reasons.push(reason);
 	return reasons.length === self.reasons.length ? self : new CauseImpl(reasons);
 };
-/** @internal */
 var causeFail = (error) => new CauseImpl([new Fail(error)]);
-/** @internal */
 var Die = class extends ReasonBase {
 	constructor(defect, annotations = constEmptyAnnotations) {
 		super("Die", annotations, defect);
@@ -2168,28 +764,17 @@ var Die = class extends ReasonBase {
 		return combine$1(combine$1(hash(this.annotations), defect), string$1(this._tag));
 	}
 };
-/** @internal */
 var causeDie = (defect) => new CauseImpl([new Die(defect)]);
-/**
-* Data-first `causeAnnotate` taking a plain annotation map, so the fiber
-* runtime does not pull in `Function.dual` or wrap maps in a `Context`.
-*
-* @internal
-*/
 var causeAnnotateMap = (self, annotations, options) => {
 	if (annotations.size === 0) return self;
 	return new CauseImpl(self.reasons.map((f) => annotateReasonMap(f, annotations, options)));
 };
-/** @internal */
 var isFailReason$1 = (self) => self._tag === "Fail";
-/** @internal */
 var isDieReason = (self) => self._tag === "Die";
-/** @internal */
 var isInterruptReason = (self) => self._tag === "Interrupt";
 function defaultEvaluate(_fiber) {
 	return exitDie(`Effect.evaluate: Not implemented`);
 }
-/** @internal */
 var makePrimitiveProto = (options) => ({
 	...EffectProto,
 	toJSON() {
@@ -2205,7 +790,6 @@ var makePrimitiveProto = (options) => ({
 	[contE]: options[contE],
 	[contAll]: options[contAll]
 });
-/** @internal */
 var makePrimitive = (options) => {
 	const Proto = makePrimitiveProto(options);
 	const PrimitiveImpl = function(value) {
@@ -2216,7 +800,6 @@ var makePrimitive = (options) => {
 		return new PrimitiveImpl(value);
 	};
 };
-/** @internal */
 var makeExit = (options) => {
 	const opHash = string$1(options.op);
 	const Proto = {
@@ -2253,8 +836,7 @@ var makeExit = (options) => {
 		return new ExitPrimitive(value);
 	};
 };
-/** @internal */
-var exitSucceed = /*#__PURE__*/ makeExit({
+var exitSucceed = makeExit({
 	op: "Success",
 	prop: "value",
 	[evaluate](fiber) {
@@ -2262,23 +844,20 @@ var exitSucceed = /*#__PURE__*/ makeExit({
 		return cont ? cont[contA](this[args], fiber, this) : fiber.yieldWith(this);
 	}
 });
-/** @internal */
 var StackTraceKey = "effect/Cause/StackTrace";
-/** @internal */
 var InterruptorStackTrace = { key: "effect/Cause/InterruptorStackTrace" };
 var needsStackFrame = (cause) => {
 	for (let i = 0; i < cause.reasons.length; i++) if (!cause.reasons[i].annotations.has("effect/Cause/StackTrace")) return true;
 	return false;
 };
-/** @internal */
-var exitFailCause = /*#__PURE__*/ makeExit({
+var exitFailCause = makeExit({
 	op: "Failure",
 	prop: "cause",
 	[evaluate](fiber) {
 		let cause = this[args];
 		let annotated = false;
 		if (fiber.cache.stackFrame && needsStackFrame(cause)) {
-			cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, fiber.cache.stackFrame]]));
+			cause = causeAnnotateMap(cause, new Map([[StackTraceKey, fiber.cache.stackFrame]]));
 			annotated = true;
 		}
 		let cont = fiber.getCont(contE);
@@ -2296,21 +875,17 @@ var exitFailCause = /*#__PURE__*/ makeExit({
 		return cont ? cont[contE](cause, fiber, annotated ? void 0 : this) : fiber.yieldWith(annotated ? exitFailCause(cause) : this);
 	}
 });
-/** @internal */
 var exitFail = (e) => exitFailCause(causeFail(e));
-/** @internal */
 var exitDie = (defect) => exitFailCause(causeDie(defect));
-/** @internal */
-var withFiber = /*#__PURE__*/ makePrimitive({
+var withFiber = makePrimitive({
 	op: "WithFiber",
 	[evaluate](fiber) {
 		return this[args](fiber);
 	}
 });
-/** @internal */
-var YieldableError = /*#__PURE__*/ function() {
+var YieldableError = function() {
 	class YieldableError extends globalThis.Error {}
-	const proto = /*#__PURE__*/ makePrimitiveProto({
+	const proto = makePrimitiveProto({
 		op: "YieldableError",
 		[evaluate]() {
 			return exitFail(this);
@@ -2320,9 +895,8 @@ var YieldableError = /*#__PURE__*/ function() {
 	Object.assign(YieldableError.prototype, proto);
 	return YieldableError;
 }();
-/** @internal */
-var Error$2 = /*#__PURE__*/ function() {
-	const plainArgsSymbol = /*#__PURE__*/ Symbol.for("effect/Data/Error/plainArgs");
+var Error$2 = function() {
+	const plainArgsSymbol = Symbol.for("effect/Data/Error/plainArgs");
 	return class Base extends YieldableError {
 		constructor(args) {
 			super(args?.message, args?.cause ? { cause: args.cause } : void 0);
@@ -2342,7 +916,6 @@ var Error$2 = /*#__PURE__*/ function() {
 		}
 	};
 }();
-/** @internal */
 var TaggedError$1 = (tag) => {
 	class Base extends Error$2 {
 		_tag = tag;
@@ -2350,43 +923,21 @@ var TaggedError$1 = (tag) => {
 	Base.prototype.name = tag;
 	return Base;
 };
-/** @internal */
 var DoneTypeId = "~effect/Cause/Done";
-/** @internal */
 var isDone = (u) => hasProperty$1(u, DoneTypeId);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/fiberCachedKeys.js
-/**
-* Reading cached services by key lets bundlers drop unused service constructors.
-*/
-/** @internal */
 var SchedulerKey = "effect/Scheduler";
-/** @internal */
 var MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
-/** @internal */
 var PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
-/** @internal */
 var TracerKey = "effect/Tracer";
-/** @internal */
 var ParentSpanKey = "effect/Tracer/ParentSpan";
-/** @internal */
 var TracerEnabledKey = "effect/References/TracerEnabled";
-/** @internal */
 var CurrentStackFrameKey = "effect/References/CurrentStackFrame";
-/** @internal */
 var CurrentLogLevelKey = "effect/References/CurrentLogLevel";
-/** @internal */
 var MinimumLogLevelKey = "effect/References/MinimumLogLevel";
-/** @internal */
 var FiberRuntimeMetricsKey = "effect/Metric/FiberRuntimeMetrics";
-/** @internal */
 var SupervisorKey = "effect/Supervisor";
-/**
-* Pre-register runtime keys so cache invalidation survives tree-shaking of
-* their service constructors. `fiberCached: true` registers additional keys.
-*
-* @internal
-*/
-var fiberCachedKeys = /*#__PURE__*/ new Set([
+var fiberCachedKeys = new Set([
 	SchedulerKey,
 	TracerKey,
 	TracerEnabledKey,
@@ -2400,9 +951,6 @@ var fiberCachedKeys = /*#__PURE__*/ new Set([
 	PreventSchedulerYieldKey
 ]);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
-/**
-* @since 2.0.0
-*/
 var TypeId$15 = "~effect/Option";
 var CommonProto$1 = {
 	[TypeId$15]: { _A: (_) => _ },
@@ -2411,7 +959,7 @@ var CommonProto$1 = {
 		return new SingleShotGen(this);
 	}
 };
-var SomeProto = /*#__PURE__*/ Object.defineProperty(/*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto$1), {
+var SomeProto = Object.defineProperty(Object.assign(Object.create(CommonProto$1), {
 	_tag: "Some",
 	_op: "Some",
 	[symbol](that) {
@@ -2433,8 +981,8 @@ var SomeProto = /*#__PURE__*/ Object.defineProperty(/*#__PURE__*/ Object.assign(
 }), "valueOrUndefined", { get() {
 	return this.value;
 } });
-var NoneHash = /*#__PURE__*/ hash("None");
-var NoneProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto$1), {
+var NoneHash = hash("None");
+var NoneProto = Object.assign(Object.create(CommonProto$1), {
 	_tag: "None",
 	_op: "None",
 	valueOrUndefined: void 0,
@@ -2454,26 +1002,19 @@ var NoneProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonPr
 		};
 	}
 });
-/** @internal */
 var isOption = (input) => hasProperty(input, TypeId$15);
-/** @internal */
 var isNone$1 = (fa) => fa._tag === "None";
-/** @internal */
 var isSome$1 = (fa) => fa._tag === "Some";
-/** @internal */
-var none$1 = /*#__PURE__*/ Object.create(NoneProto);
-/** @internal */
+var none$1 = Object.create(NoneProto);
 var SomeImpl = function(value) {
 	this.value = value;
 };
 SomeImpl.prototype = SomeProto;
-/** @internal */
 var some$1 = (value) => new SomeImpl(value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
 var TypeId$14 = "~effect/Result";
 var CommonProto = {
 	[TypeId$14]: {
-		/* v8 ignore next 2 */
 		_A: (_) => _,
 		_E: (_) => _
 	},
@@ -2482,7 +1023,7 @@ var CommonProto = {
 		return new SingleShotGen(this);
 	}
 };
-var SuccessProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto), {
+var SuccessProto = Object.assign(Object.create(CommonProto), {
 	_tag: "Success",
 	_op: "Success",
 	[symbol](that) {
@@ -2502,7 +1043,7 @@ var SuccessProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Commo
 		};
 	}
 });
-var FailureProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto), {
+var FailureProto = Object.assign(Object.create(CommonProto), {
 	_tag: "Failure",
 	_op: "Failure",
 	[symbol](that) {
@@ -2522,164 +1063,24 @@ var FailureProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Commo
 		};
 	}
 });
-/** @internal */
 var isResult = (input) => hasProperty(input, TypeId$14);
-/** @internal */
 var isFailure$1 = (result) => result._tag === "Failure";
-/** @internal */
 var isSuccess$2 = (result) => result._tag === "Success";
-/** @internal */
 var FailureImpl = function(failure) {
 	this.failure = failure;
 };
 FailureImpl.prototype = FailureProto;
-/** @internal */
 var SuccessImpl = function(success) {
 	this.success = success;
 };
 SuccessImpl.prototype = SuccessProto;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
-/**
-* Defines comparison functions for ordered values.
-*
-* An `Order<A>` compares two `A` values and returns whether the first is less
-* than, equal to, or greater than the second. Orders are used for sorting,
-* choosing minimum or maximum values, checking ranges, and building ordered data
-* structures. This module includes built-in orders, constructors for custom
-* orders, tools for reversing and combining comparisons, tuple and struct
-* helpers, comparison predicates, clamping, and reducer support.
-*
-* @stability stable
-* @since 2.0.0
-*/
-/**
-* Creates a new `Order` instance from a comparison function.
-*
-* **When to use**
-*
-* Use when you need a sorting rule not covered by the built-in orders or input
-* mapping helpers, and you can provide a total comparison.
-*
-* **Details**
-*
-* Uses reference equality (`===`) as a shortcut: if `self === that`, it returns
-* `0` without calling the comparison function. The comparison function should
-* return `-1`, `0`, or `1`, and the returned order satisfies total ordering
-* laws when the comparison function does.
-*
-* **Example** (Creating an Order)
-*
-* ```ts import.meta.vitest
-* import { Order } from "effect"
-*
-* const byAge = Order.make<{ name: string; age: number }>((self, that) => {
-*   if (self.age < that.age) return -1
-*   if (self.age > that.age) return 1
-*   return 0
-* })
-*
-* byAge({ name: "Alice", age: 30 }, { name: "Bob", age: 25 }) // => 1
-* byAge({ name: "Alice", age: 25 }, { name: "Bob", age: 30 }) // => -1
-* ```
-*
-* @see {@link mapInput} to transform an order by mapping the input type
-* @see {@link combine} to combine multiple orders
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 function make$11(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
-/**
-* Order instance for strings that compares them lexicographically using JavaScript's `<` operator.
-*
-* **When to use**
-*
-* Use when you need lexicographic string ordering.
-*
-* **Details**
-*
-* Uses lexicographic dictionary ordering. The empty string is less than any
-* non-empty string, and comparisons are case-sensitive.
-*
-* **Example** (Ordering strings)
-*
-* ```ts import.meta.vitest
-* import { Order } from "effect"
-*
-* Order.String("apple", "banana") // => -1
-* Order.String("banana", "apple") // => 1
-* Order.String("apple", "apple") // => 0
-* ```
-*
-* @see {@link mapInput} to compare objects by a string property
-* @see {@link Struct} to combine with other orders for struct comparison
-* @stability stable
-* @category instances
-* @since 4.0.0
-*/
-var String$5 = /*#__PURE__*/ make$11((self, that) => self < that ? -1 : 1);
+var String$5 = make$11((self, that) => self < that ? -1 : 1);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
-/**
-* Creates an `Option` representing the absence of a value.
-*
-* **When to use**
-*
-* Use to represent a missing or uninitialized value, such as returning "no
-* result" from a function.
-*
-* **Details**
-*
-* - Returns `Option<never>`, which is a subtype of `Option<A>` for any `A`
-* - Always returns the same singleton instance
-*
-* **Example** (Creating an empty Option)
-*
-* ```ts import.meta.vitest
-* import { Option } from "effect"
-*
-* //      ┌─── Option<never>
-* //      ▼
-* const noValue = Option.none() // => Option.none()
-* ```
-*
-* @see {@link some} for the opposite operation.
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var none = () => none$1;
-/**
-* Wraps the given value into an `Option` to represent its presence.
-*
-* **When to use**
-*
-* Use to wrap a known present value as `Option`
-* - Returning a successful result from a partial function
-*
-* **Details**
-*
-* - Always returns `Some<A>`
-* - Does not filter `null` or `undefined`; use {@link fromNullishOr} for that
-*
-* **Example** (Wrapping a value)
-*
-* ```ts import.meta.vitest
-* import { Option } from "effect"
-*
-* //      ┌─── Option<number>
-* //      ▼
-* const value = Option.some(1) // => Option.some(1)
-* ```
-*
-* @see {@link none} for the opposite operation.
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var some = some$1;
 var TypeId$13 = "~effect/Context";
 var FlattenAfterBaseHits = 8;
@@ -2742,7 +1143,7 @@ var copyMap = (self) => {
 	if (!self._flat) applyOverlays(map, self.overlay);
 	return map;
 };
-var notFound = /*#__PURE__*/ Symbol();
+var notFound = Symbol();
 var lookup = (self, key) => {
 	const impl = self;
 	if (impl.overlay !== void 0) return overlayLookup(impl, key);
@@ -2760,54 +1161,6 @@ var overlayLookup = (self, key) => {
 	}
 	return value;
 };
-/**
-* Creates a `Context` from an existing service map.
-*
-* **When to use**
-*
-* Use when constructing a low-level `Context` from a trusted map whose lifecycle
-* you control.
-*
-* **Details**
-*
-* `options.maxDepth` sets how many distinct services `add` or `merge` keep as
-* overlays before the context is rebased into a flat map (default `8`).
-* Re-adding an overlaid service replaces it and does not count toward the
-* limit. Lower values make lookups cheaper, higher values make additions to a
-* large base cheaper. Invalid values fall back to the default.
-*
-* Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
-* (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`
-* use the default. Layers are combined with `mergeAll`, so apply it to the
-* final context rather than inside a layer.
-*
-* **Gotchas**
-*
-* Excessively large `maxDepth` values can cause stack overflow when overlays
-* are materialized or rebased. Choose a modest value.
-*
-* The provided map is retained without copying and must not be mutated after
-* construction. Prefer `empty`, `make`, `add`, or `merge` for normal Context
-* construction.
-*
-* **Example** (Creating a context from a map)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-*
-* // Create a context from a Map (unsafe)
-* const map = new Map([
-*   ["Logger", { log: (_msg: string) => {} }]
-* ])
-*
-* const context = Context.makeUnsafe(map)
-* context.mapUnsafe.size // => 1
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var makeUnsafe$2 = (mapUnsafe, options) => {
 	const maxDepth = options?.maxDepth;
 	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
@@ -2839,71 +1192,17 @@ var Proto$5 = {
 		return number$1(this.mapUnsafe.size);
 	}
 };
-var OverlayProto = /*#__PURE__*/ Object.create(Proto$5, { mapUnsafe: {
+var OverlayProto = Object.create(Proto$5, { mapUnsafe: {
 	get() {
 		return flatten(this);
 	},
 	enumerable: true,
 	configurable: true
 } });
-/** @internal */
 var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
-/**
-* Checks whether the provided argument is a `Context`.
-*
-* **When to use**
-*
-* Use to narrow an unknown value before passing it to APIs that require a
-* `Context`.
-*
-* **Details**
-*
-* This checks the runtime `Context` marker and does not inspect which services
-* the context contains.
-*
-* **Gotchas**
-*
-* This guard only proves that the value is a `Context`; it does not prove that
-* any specific service is present.
-*
-* **Example** (Checking for contexts)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-* Context.isContext(Context.empty()) // => true
-* ```
-*
-* @see {@link isKey} for checking service keys
-* @see {@link isReference} for checking references with defaults
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 var isContext = (u) => hasProperty$1(u, TypeId$13);
-/**
-* Returns an empty `Context`.
-*
-* **Example** (Creating an empty context)
-*
-* ```ts import.meta.vitest
-* import { Context } from "effect"
-* Context.empty().mapUnsafe.size // => 0
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var empty$2 = () => emptyContext;
-var emptyContext = /*#__PURE__*/ makeUnsafe$2(/*#__PURE__*/ new Map());
-/**
-* Adds a service by key to a given `Context` using a string key.
-*
-* @stability stable
-* @category combining
-* @since 4.0.0
-*/
+var emptyContext = makeUnsafe$2(new Map());
 var addUnsafe = (self, key, service) => {
 	const impl = self;
 	const cacheRoot = fiberCachedKeys.has(key) ? void 0 : impl.cacheRoot;
@@ -2920,7 +1219,6 @@ var addUnsafe = (self, key, service) => {
 		parent: impl.overlay
 	}, impl.depth + 1, impl.maxDepth);
 };
-/** @internal */
 var getOrUndefinedUnsafe = (self, key) => {
 	const value = lookup(self, key);
 	return value === notFound ? void 0 : value;
@@ -2930,137 +1228,30 @@ var getDefaultValue = (ref) => {
 	if (defaultValueCacheKey in ref) return ref[defaultValueCacheKey];
 	return ref[defaultValueCacheKey] = ref.defaultValue();
 };
-/**
-* Reads a reference, falling back to its cached default.
-*
-* @internal
-*/
 var getReferenceUnsafe = (self, ref) => {
 	const value = lookup(self, ref.key);
 	return value === notFound ? getDefaultValue(ref) : value;
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/array.js
-/**
-* @since 2.0.0
-*/
-/** @internal */
 var isArrayNonEmpty$1 = (self) => self.length > 0;
 globalThis.Array.isArray;
-/**
-* Checks whether a mutable `Array` is non-empty, narrowing the type to
-* `NonEmptyArray`.
-*
-* **When to use**
-*
-* Use when you need the narrowed value to remain a mutable `Array` after proving
-* it has at least one element.
-*
-* **Example** (Checking for a non-empty array)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.isArrayNonEmpty([]) // => false
-* Array.isArrayNonEmpty([1, 2, 3]) // => true
-* ```
-*
-* @see {@link isReadonlyArrayNonEmpty} — readonly variant
-* @see {@link isArrayEmpty} — opposite check
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 var isArrayNonEmpty = isArrayNonEmpty$1;
-/**
-* Checks whether a `ReadonlyArray` is non-empty, narrowing the type to
-* `NonEmptyReadonlyArray`.
-*
-* **When to use**
-*
-* Use when you need to prove a readonly array has at least one element without
-* requiring mutable array methods afterward.
-*
-* **Example** (Checking for a non-empty readonly array)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.isReadonlyArrayNonEmpty([]) // => false
-* Array.isReadonlyArrayNonEmpty([1, 2, 3]) // => true
-* ```
-*
-* @see {@link isArrayNonEmpty} — mutable variant
-* @see {@link isReadonlyArrayEmpty} — opposite check
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 var isReadonlyArrayNonEmpty = isArrayNonEmpty$1;
-/**
-* Creates an empty array.
-*
-* **When to use**
-*
-* Use to create a typed empty array without allocating placeholder elements.
-*
-* **Example** (Creating an empty array)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.empty<number>() // => []
-* ```
-*
-* @see {@link of} — create a single-element array
-* @see {@link make} — create from multiple values
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var empty$1 = () => [];
-/**
-* Transforms each element using a function, returning a new array.
-*
-* **When to use**
-*
-* Use to transform each element independently while preserving the array shape.
-*
-* **Details**
-*
-* The function receives `(element, index)`. The return type preserves
-* `NonEmptyArray`.
-*
-* **Example** (Doubling values)
-*
-* ```ts import.meta.vitest
-* import { Array } from "effect"
-*
-* Array.map([1, 2, 3], (x) => x * 2) // => [2, 4, 6]
-* ```
-*
-* @see {@link flatMap} — map and flatten
-*
-* @stability stable
-* @category mapping
-* @since 2.0.0
-*/
-var map$2 = /*#__PURE__*/ dual(2, (self, f) => self.map(f));
+var map$2 = dual(2, (self, f) => self.map(f));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
 var TypeId$12 = "~effect/Duration";
-var bigint0$1 = /*#__PURE__*/ BigInt(0);
-var bigint1$1 = /*#__PURE__*/ BigInt(1);
-var bigint2 = /*#__PURE__*/ BigInt(2);
-var bigint10$1 = /*#__PURE__*/ BigInt(10);
-var bigint1e3 = /*#__PURE__*/ BigInt(1e3);
-var bigint1e6 = /*#__PURE__*/ BigInt(1e6);
-var bigint1e9 = /*#__PURE__*/ BigInt(1e9);
-var bigintNanosPerMinute = /*#__PURE__*/ BigInt(6e10);
-var bigintNanosPerHour = /*#__PURE__*/ BigInt(36e11);
-var bigintNanosPerDay = /*#__PURE__*/ BigInt(864e11);
-var bigintNanosPerWeek = /*#__PURE__*/ BigInt(6048e11);
+var bigint0$1 = BigInt(0);
+var bigint1$1 = BigInt(1);
+var bigint2 = BigInt(2);
+var bigint10$1 = BigInt(10);
+var bigint1e3 = BigInt(1e3);
+var bigint1e6 = BigInt(1e6);
+var bigint1e9 = BigInt(1e9);
+var bigintNanosPerMinute = BigInt(6e10);
+var bigintNanosPerHour = BigInt(36e11);
+var bigintNanosPerDay = BigInt(864e11);
+var bigintNanosPerWeek = BigInt(6048e11);
 var roundTiesAwayFromZero = (input) => BigInt(Math.sign(input) * Math.round(Math.abs(input)));
 var roundMillisToNanos = (millis) => Number.isInteger(millis) ? BigInt(millis) * bigint1e6 : roundTiesAwayFromZero(millis * 1e6);
 var fromNanosNumber = (nanos) => make$9(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
@@ -3085,33 +1276,6 @@ var fromMillisString = (input, scale) => {
 	return make$9(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
 };
 var DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$/;
-/**
-* Decodes a `Duration.Input` into a `Duration`.
-*
-* **When to use**
-*
-* Use when the input has already been validated or comes from a trusted source
-* and throwing is acceptable for invalid duration syntax.
-*
-* **Gotchas**
-*
-* If the input is not a valid `Duration.Input`, it throws an error.
-*
-* **Example** (Decoding duration inputs)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.fromInputUnsafe(1000) // => Duration.millis(1000)
-* Duration.fromInputUnsafe("5 seconds") // => Duration.seconds(5)
-* Duration.fromInputUnsafe("Infinity") // => Duration.infinity
-* Duration.fromInputUnsafe([2, 500_000_000]) // => Duration.nanos(2_500_000_000n)
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var fromInputUnsafe = (input) => {
 	switch (typeof input) {
 		case "number": return millis(input);
@@ -3263,135 +1427,12 @@ var make$9 = (input) => {
 	};
 	return duration;
 };
-/**
-* Checks whether a value is a Duration.
-*
-* **Example** (Checking for durations)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.isDuration(Duration.seconds(1)) // => true
-* Duration.isDuration(1000) // => false
-* ```
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 var isDuration = (u) => hasProperty(u, TypeId$12);
-/**
-* A Duration representing zero time.
-*
-* **Example** (Referencing the zero duration)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.zero) // => 0
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
-var zero$1 = /*#__PURE__*/ make$9(0);
-/**
-* A Duration representing infinite time.
-*
-* **Example** (Referencing infinite duration)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.infinity) // => Infinity
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
-var infinity = /*#__PURE__*/ make$9(Infinity);
-/**
-* A Duration representing negative infinite time.
-*
-* **Example** (Referencing negative infinite duration)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.negativeInfinity) // => -Infinity
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
-var negativeInfinity = /*#__PURE__*/ make$9(-Infinity);
-/**
-* Creates a Duration from nanoseconds.
-*
-* **Example** (Creating durations from nanoseconds)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.nanos(500_000_000n) // => Duration.nanos(500_000_000n)
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
+var zero$1 = make$9(0);
+var infinity = make$9(Infinity);
+var negativeInfinity = make$9(-Infinity);
 var nanos = (nanos) => make$9(nanos);
-/**
-* Creates a Duration from milliseconds.
-*
-* **Example** (Creating durations from milliseconds)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toMillis(Duration.millis(1000)) // => 1000
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var millis = (millis) => make$9(millis);
-/**
-* Gets the duration in nanoseconds as a bigint.
-*
-* **When to use**
-*
-* Use when the duration is known to be finite and you need the nanosecond value
-* as a `bigint`.
-*
-* **Details**
-*
-* Millisecond-backed fractional durations are rounded to the nearest
-* nanosecond, with ties away from zero.
-*
-* **Gotchas**
-*
-* If the duration is infinite, it throws an error.
-*
-* **Example** (Reading nanoseconds unsafely)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.toNanosUnsafe(Duration.seconds(2)) // => 2_000_000_000n
-*
-* // Duration.toNanosUnsafe(Duration.infinity)
-* // throws Error: "Cannot convert infinite duration to nanos"
-* ```
-*
-* @stability stable
-* @category getters
-* @since 4.0.0
-*/
 var toNanosUnsafe = (input) => {
 	const self = fromInputUnsafe(input);
 	switch (self.value._tag) {
@@ -3401,74 +1442,19 @@ var toNanosUnsafe = (input) => {
 		case "Millis": return roundMillisToNanos(self.value.millis);
 	}
 };
-/**
-* Pattern matches on two `Duration`s, providing handlers that receive both values.
-*
-* **Example** (Pattern matching on duration pairs)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.matchPair(Duration.seconds(3), Duration.seconds(2), {
-*   onMillis: (a, b) => a + b,
-*   onNanos: (a, b) => Number(a + b),
-*   onInfinity: () => Infinity
-* }) // => 5000
-* ```
-*
-* @stability stable
-* @category pattern matching
-* @since 4.0.0
-*/
-var matchPair = /*#__PURE__*/ dual(3, (self, that, options) => {
+var matchPair = dual(3, (self, that, options) => {
 	if (self.value._tag === "Infinity" || self.value._tag === "NegativeInfinity" || that.value._tag === "Infinity" || that.value._tag === "NegativeInfinity") return options.onInfinity(self, that);
 	if (self.value._tag === "Millis") return that.value._tag === "Millis" ? options.onMillis(self.value.millis, that.value.millis) : options.onNanos(toNanosUnsafe(self), that.value.nanos);
 	else return options.onNanos(self.value.nanos, toNanosUnsafe(that));
 });
-/**
-* Provides an `Equivalence` instance for comparing `Duration` values.
-*
-* **Example** (Comparing durations for equivalence)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.Equivalence(Duration.seconds(5), Duration.millis(5000)) // => true
-* ```
-*
-* @stability stable
-* @category instances
-* @since 2.0.0
-*/
 var Equivalence$3 = (self, that) => matchPair(self, that, {
 	onMillis: (self, that) => self === that,
 	onNanos: (self, that) => self === that,
 	onInfinity: (self, that) => self.value._tag === that.value._tag
 });
-/**
-* Checks whether two Durations are equal.
-*
-* **Example** (Checking duration equality)
-*
-* ```ts import.meta.vitest
-* import { Duration } from "effect"
-*
-* Duration.equals(Duration.seconds(5), Duration.millis(5000)) // => true
-* ```
-*
-* @stability stable
-* @category predicates
-* @since 2.0.0
-*/
-var equals = /*#__PURE__*/ dual(2, (self, that) => Equivalence$3(self, that));
+var equals = dual(2, (self, that) => Equivalence$3(self, that));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
 var defaultScheduler;
-/**
-* The scheduler of fibers whose context provides none. `Scheduler` resolves to
-* the same instance, so a fiber and `Context.get` agree on the scheduler in use.
-*
-* @internal
-*/
 var getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
 var setMicrotask = (f) => {
 	let cancelled = false;
@@ -3511,35 +1497,6 @@ var setImmediate = (f) => {
 		return setMicrotask(f);
 	}
 };
-/**
-* Provides a scheduler implementation that batches queued tasks and dispatches them by
-* priority.
-*
-* **When to use**
-*
-* Use when you need the default runtime scheduler directly, including a
-* scheduler that batches queued work by priority and preserves FIFO order within
-* each priority.
-*
-* **Details**
-*
-* `MixedScheduler` supports synchronous and asynchronous execution modes, uses
-* operation counts to decide when fibers should yield, and is the default
-* scheduler implementation.
-*
-* **Gotchas**
-*
-* On Cloudflare Workers, request-owned scheduler timers can be discarded,
-* leaving shared fibers suspended. Use `new MixedScheduler("sync")` for the
-* whole application; see `HttpRouter.toWebHandler` for a recipe.
-* Sync mode does not yield to the event loop: CPU-heavy work delays other
-* requests, and I/O-polling loops can exhaust the CPU limit. It does not fix
-* request-owned timers (such as `Effect.sleep`) or request-bound async contexts.
-*
-* @stability stable
-* @category models
-* @since 2.0.0
-*/
 var MixedScheduler = class {
 	executionMode;
 	setImmediate;
@@ -3547,29 +1504,9 @@ var MixedScheduler = class {
 		this.executionMode = executionMode;
 		this.setImmediate = setImmediateFn ?? (executionMode === "sync" ? setMicrotask : setImmediate);
 	}
-	/**
-	* Returns whether the fiber has reached its operation budget and should yield.
-	*
-	* **When to use**
-	*
-	* Use to decide whether a fiber should yield after consuming its current
-	* operation budget.
-	*
-	* @since 2.0.0
-	*/
 	shouldYield(fiber) {
 		return fiber.currentOpCount >= fiber.cache.maxOpsBeforeYield;
 	}
-	/**
-	* Creates a dispatcher that schedules work through this scheduler.
-	*
-	* **When to use**
-	*
-	* Use when you need a standalone dispatcher from a scheduler instance, for
-	* example in tests that enqueue tasks and then flush them deterministically.
-	*
-	* @since 4.0.0
-	*/
 	makeDispatcher() {
 		return new MixedSchedulerDispatcher(this.setImmediate);
 	}
@@ -3581,9 +1518,6 @@ var MixedSchedulerDispatcher = class {
 	constructor(setImmediateFn) {
 		this.setImmediate = setImmediateFn;
 	}
-	/**
-	* @since 2.0.0
-	*/
 	scheduleTask(task, priority) {
 		const buckets = this.buckets;
 		let index = 0;
@@ -3593,16 +1527,10 @@ var MixedSchedulerDispatcher = class {
 		else buckets.splice(index, 0, [priority, [task]]);
 		this.running ??= this.setImmediate(this.afterScheduled);
 	}
-	/**
-	* @since 2.0.0
-	*/
 	afterScheduled = () => {
 		this.running = void 0;
 		this.runTasks();
 	};
-	/**
-	* @since 2.0.0
-	*/
 	runTasks() {
 		const buckets = this.buckets;
 		this.buckets = [];
@@ -3611,9 +1539,6 @@ var MixedSchedulerDispatcher = class {
 			for (let j = 0; j < toRun.length; j++) toRun[j]();
 		}
 	}
-	/**
-	* @since 2.0.0
-	*/
 	flush() {
 		while (this.buckets.length > 0) {
 			this.running?.();
@@ -3623,7 +1548,6 @@ var MixedSchedulerDispatcher = class {
 	}
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
-/** @internal */
 var Interrupt = class extends ReasonBase {
 	constructor(fiberId, annotations = constEmptyAnnotations) {
 		super("Interrupt", annotations, "Interrupted");
@@ -3645,24 +1569,12 @@ var Interrupt = class extends ReasonBase {
 		return string$1(`${this._tag}:${this.fiberId}`);
 	}
 };
-/** @internal */
 var causeInterrupt = (fiberId) => new CauseImpl([new Interrupt(fiberId)]);
-/** @internal */
 var hasFails = (self) => self.reasons.some(isFailReason$1);
-/** @internal */
 var hasDies = (self) => self.reasons.some(isDieReason);
-/**
-* Defects take precedence over typed failures when causes are combined: if
-* the cause contains a `Die`, every `Fail` becomes a `Die`. `Done` signals
-* stay typed so pulls still complete.
-*
-* @internal
-*/
 var causeElectDefects = (self) => hasDies(self) && hasFails(self) ? causeFromReasons(self.reasons.map((reason) => reason._tag === "Fail" && !isDone(reason.error) ? new Die(reason.error, reason.annotations) : reason)) : self;
-/** @internal */
 var hasInterrupts = (self) => self.reasons.some(isInterruptReason);
-/** @internal */
-var causeMap = /*#__PURE__*/ dual(2, (self, f) => {
+var causeMap = dual(2, (self, f) => {
 	let hasFail = false;
 	const failures = self.reasons.map((failure) => {
 		if (isFailReason$1(failure)) {
@@ -3673,14 +1585,13 @@ var causeMap = /*#__PURE__*/ dual(2, (self, f) => {
 	});
 	return hasFail ? causeFromReasons(failures) : self;
 });
-/** @internal */
 var FiberTypeId = "~effect/Fiber";
 var fiberVariance = {
 	_A: identity,
 	_E: identity
 };
 var nextFiberId = 0;
-var AsyncResource = /*#__PURE__*/ (() => {
+var AsyncResource = (() => {
 	try {
 		return globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncResource;
 	} catch {
@@ -3688,9 +1599,7 @@ var AsyncResource = /*#__PURE__*/ (() => {
 	}
 })();
 var captureAsyncContext = () => AsyncResource === void 0 ? void 0 : new AsyncResource("effect/Fiber");
-/** @internal */
 var getCurrentFiber = () => globalThis[currentFiberTypeId];
-/** @internal */
 var FiberImpl = class {
 	constructor(context, interruptible = true, parent) {
 		this.setContext(context);
@@ -3737,7 +1646,7 @@ var FiberImpl = class {
 	interruptUnsafe(fiberId, annotations) {
 		if (this._exit) return;
 		let cause = causeInterrupt(fiberId);
-		if (this.cache.stackFrame) cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, this.cache.stackFrame]]));
+		if (this.cache.stackFrame) cause = causeAnnotateMap(cause, new Map([[StackTraceKey, this.cache.stackFrame]]));
 		if (annotations) cause = causeAnnotateMap(cause, annotations.mapUnsafe);
 		this._interruptedCause = this._interruptedCause ? causeAddInterrupts(this._interruptedCause, cause) : cause;
 		if (this.interruptible) {
@@ -3891,7 +1800,7 @@ var FiberImpl = class {
 		});
 	}
 	children() {
-		return this._children ??= /* @__PURE__ */ new Set();
+		return this._children ??= new Set();
 	}
 	pipe() {
 		return pipeArguments(this, arguments);
@@ -3953,11 +1862,10 @@ var maxInlineSteps = 32;
 var fiberMiddleware = { interruptChildren: void 0 };
 var fiberStackAnnotations = (fiber) => {
 	if (!fiber.cache.stackFrame) return void 0;
-	const annotations = /* @__PURE__ */ new Map();
+	const annotations = new Map();
 	annotations.set(InterruptorStackTrace.key, fiber.cache.stackFrame);
 	return makeUnsafe$2(annotations);
 };
-/** @internal */
 var fiberAwaitAll = (self) => suspend$1(() => {
 	const fibers = Array.from(self);
 	return callbackNoSignal((resume) => {
@@ -3982,7 +1890,6 @@ var fiberAwaitAll = (self) => suspend$1(() => {
 		return sync(() => cancel?.());
 	}, fibers);
 });
-/** @internal */
 var fiberInterruptAll = (fibers) => withFiber((parent) => {
 	const annotations = fiberStackAnnotations(parent);
 	let fiberArr = empty$1();
@@ -3992,14 +1899,10 @@ var fiberInterruptAll = (fibers) => withFiber((parent) => {
 	}
 	return asVoid(fiberAwaitAll(fiberArr));
 });
-/** @internal */
 var succeed$3 = exitSucceed;
-/** @internal */
 var failCause$1 = exitFailCause;
-/** @internal */
 var fail$3 = exitFail;
-/** @internal */
-var sync = /*#__PURE__*/ makePrimitive({
+var sync = makePrimitive({
 	op: "Sync",
 	[evaluate](fiber) {
 		const thunk = this[args];
@@ -4008,22 +1911,18 @@ var sync = /*#__PURE__*/ makePrimitive({
 		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
 	}
 });
-/** @internal */
-var suspend$1 = /*#__PURE__*/ makePrimitive({
+var suspend$1 = makePrimitive({
 	op: "Suspend",
 	[evaluate](_fiber) {
 		const thunk = this[args];
 		return thunk();
 	}
 });
-/** @internal */
 var failCauseSync$1 = (evaluate) => suspend$1(() => failCause$1(evaluate()));
-/** @internal */
 var die$2 = (defect) => exitDie(defect);
-/** @internal */
-var void_$1 = /*#__PURE__*/ succeed$3(void 0);
-var callbackOptions = /*#__PURE__*/ function() {
-	const Proto = /*#__PURE__*/ makePrimitiveProto({
+var void_$1 = succeed$3(void 0);
+var callbackOptions = function() {
+	const Proto = makePrimitiveProto({
 		op: "Async",
 		[evaluate](fiber) {
 			let resumed = false;
@@ -4060,7 +1959,7 @@ var callbackOptions = /*#__PURE__*/ function() {
 		return new AsyncImpl(register, withSignal, blockedOn);
 	};
 }();
-var asyncFinalizer = /*#__PURE__*/ makePrimitive({
+var asyncFinalizer = makePrimitive({
 	op: "AsyncFinalizer",
 	[contAll](fiber) {
 		if (fiber.interruptible) {
@@ -4072,20 +1971,12 @@ var asyncFinalizer = /*#__PURE__*/ makePrimitive({
 		return hasInterrupts(cause) ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause$1(cause)) : failCause$1(cause);
 	}
 });
-/**
-* `callback` for a register that never reads the AbortSignal. Internal waits
-* use it because reading `length` from a fresh closure, as `callback` does to
-* decide whether to create a signal, is slow in JavaScriptCore.
-*
-* @internal
-*/
 var callbackNoSignal = (register, blockedOn) => callbackOptions(register, false, blockedOn);
 var fnBody = (bodyOrOptions, pipeables) => typeof bodyOrOptions === "function" ? bodyOrOptions : pipeables.shift().bind(bodyOrOptions.self);
 var defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length", {
 	value: length,
 	configurable: true
 });
-/** @internal */
 var fnUntracedEager$1 = (bodyOrOptions, ...pipeables) => {
 	const body = fnBody(bodyOrOptions, pipeables);
 	return defineFunctionLength(body.length, pipeables.length === 0 ? function() {
@@ -4122,8 +2013,8 @@ var fromIteratorEagerUnsafe = (evaluate) => {
 		return die$2(error);
 	}
 };
-var fromIteratorUnsafe = /*#__PURE__*/ function() {
-	const Proto = /*#__PURE__*/ makePrimitiveProto({
+var fromIteratorUnsafe = function() {
+	const Proto = makePrimitiveProto({
 		op: "Iterator",
 		[contA](value, fiber) {
 			const iter = this.iterator;
@@ -4154,7 +2045,7 @@ var evaluateCont = function(fiber) {
 	fiber._stack.push(this);
 	return this[args];
 };
-var OnSuccessProto = /*#__PURE__*/ makePrimitiveProto({
+var OnSuccessProto = makePrimitiveProto({
 	op: "OnSuccess",
 	[evaluate]: evaluateCont
 });
@@ -4167,15 +2058,15 @@ ContImpl.prototype = OnSuccessProto;
 var returnPayload = function() {
 	return this.payload;
 };
-var continuationMarksStack = /*#__PURE__*/ (() => {
-	const limit = /*#__PURE__*/ getStackTraceLimit();
+var continuationMarksStack = (() => {
+	const limit = getStackTraceLimit();
 	if (limit === 0) return false;
 	const marker = "~effect/Effect/stackProbe";
 	const probe = { [marker]: function stackProbe() {
-		return /* @__PURE__ */ new Error();
+		return new Error();
 	} };
 	setStackTraceLimit(1);
-	const error = /*#__PURE__*/ probe[marker]();
+	const error = probe[marker]();
 	setStackTraceLimit(limit);
 	return error.stack?.includes("[as " + marker + "]") === true;
 })();
@@ -4187,31 +2078,21 @@ var andThenCont = function(value) {
 	const f = this.payload;
 	return f(value);
 };
-/** @internal */
 var asVoid = (self) => new ContImpl(self, returnPayload, exitVoid);
-/** @internal */
-var flatMap$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, andThenCont, f));
-/** @internal */
+var flatMap$1 = dual(2, (self, f) => new ContImpl(self, andThenCont, f));
 var effectIsExit = (effect) => effect[ExitTypeId] !== void 0;
-/** @internal */
-var flatMapEager$1 = /*#__PURE__*/ dual(2, (self, f) => {
+var flatMapEager$1 = dual(2, (self, f) => {
 	if (effectIsExit(self)) return self._tag === "Success" ? f(self.value) : self;
 	return flatMap$1(self, f);
 });
-/** @internal */
-var map$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, mapCont, f));
-/** @internal */
-var mapEager$1 = /*#__PURE__*/ dual(2, (self, f) => effectIsExit(self) ? exitMap(self, f) : map$1(self, f));
-/** @internal */
+var map$1 = dual(2, (self, f) => new ContImpl(self, mapCont, f));
+var mapEager$1 = dual(2, (self, f) => effectIsExit(self) ? exitMap(self, f) : map$1(self, f));
 var exitIsSuccess = (self) => self._tag === "Success";
-/** @internal */
-var exitVoid = /*#__PURE__*/ exitSucceed(void 0);
-/** @internal */
-var exitMap = /*#__PURE__*/ dual(2, (self, f) => self._tag === "Success" ? exitSucceed(f(self.value)) : self);
-/** @internal */
-var catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
+var exitVoid = exitSucceed(void 0);
+var exitMap = dual(2, (self, f) => self._tag === "Success" ? exitSucceed(f(self.value)) : self);
+var catchCause$1 = dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
 var catchCauseUnary = (self, f) => new OnFailureImpl(self, f);
-var OnFailureProto = /*#__PURE__*/ makePrimitiveProto({
+var OnFailureProto = makePrimitiveProto({
 	op: "OnFailure",
 	[evaluate]: evaluateCont
 });
@@ -4220,7 +2101,7 @@ var OnFailureImpl = function(self, f) {
 	this[contE] = f;
 };
 OnFailureImpl.prototype = OnFailureProto;
-var OnSuccessAndFailureProto = /*#__PURE__*/ makePrimitiveProto({
+var OnSuccessAndFailureProto = makePrimitiveProto({
 	op: "OnSuccessAndFailure",
 	[evaluate]: evaluateCont
 });
@@ -4230,9 +2111,8 @@ var OnSuccessAndFailureImpl = function(self, onSuccess, onFailure) {
 	this[contE] = onFailure;
 };
 OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto;
-/** @internal */
 var exit$1 = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
-var exitPrimitive = /*#__PURE__*/ makePrimitive({
+var exitPrimitive = makePrimitive({
 	op: "Exit",
 	[evaluate](fiber) {
 		fiber._stack.push(this);
@@ -4246,24 +2126,21 @@ var exitPrimitive = /*#__PURE__*/ makePrimitive({
 	}
 });
 var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause$1(causeElectDefects(causeCombine(exit_.cause, cause))));
-/** @internal */
 var uninterruptible = (self) => withFiber((fiber) => {
 	if (!fiber.interruptible) return self;
 	fiber.interruptible = false;
 	fiber._stack.push(setInterruptibleTrue);
 	return self;
 });
-var setInterruptibleTrue = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
+var setInterruptibleTrue = makePrimitive({
 	op: "SetInterruptible",
 	[contAll](fiber) {
 		fiber.interruptible = this[args];
 		if (fiber._interruptedCause && fiber.interruptible) return () => failCause$1(fiber._interruptedCause);
 	}
-}))(true);
+})(true);
 Array.prototype[Symbol.iterator];
-/** @internal */
 var resolveConcurrency = (concurrency) => concurrency === "unbounded" ? Number.POSITIVE_INFINITY : Math.max(1, concurrency ?? 1);
-/** @internal */
 var iterateEager = () => (options) => {
 	const onItem = options.onItem;
 	const step = options.step;
@@ -4307,7 +2184,7 @@ var iterateConcurrentImpl = (options) => {
 					terminal = step(state, item, eff, index);
 					if (terminal) break;
 				} else if (!parentFiber) {
-					fibers = /* @__PURE__ */ new Set();
+					fibers = new Set();
 					return callbackNoSignal((cb) => {
 						parentFiber = getCurrentFiber();
 						effect = eff;
@@ -4382,9 +2259,7 @@ var iterateConcurrentImpl = (options) => {
 		return go();
 	};
 };
-/** @internal */
 var iterateConcurrent = () => (options) => iterateConcurrentImpl(options);
-/** @internal */
 var forkUnsafe = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
 	const parentRuntime = parent;
 	const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible;
@@ -4417,9 +2292,7 @@ var runFiber = (context, effect, options) => {
 	}
 	return fiber;
 };
-/** @internal */
 var runForkWith = (context) => (effect, options) => runFiber(options?.scheduler ? addUnsafe(context, SchedulerKey, options.scheduler) : context, effect, options);
-/** @internal */
 var runSyncExitWith = (context) => {
 	const runFork = runForkWith(context);
 	return (effect) => {
@@ -4430,12 +2303,9 @@ var runSyncExitWith = (context) => {
 		return fiber._exit ?? exitDie(new AsyncFiberError(fiber));
 	};
 };
-/** @internal */
-var runSyncExit$1 = /*#__PURE__*/ runSyncExitWith(/*#__PURE__*/ empty$2());
-/** @internal */
+var runSyncExit$1 = runSyncExitWith(empty$2());
 var AsyncFiberErrorTypeId = "~effect/Cause/AsyncFiberError";
-/** @internal */
-var AsyncFiberError = class extends (/*#__PURE__*/ TaggedError$1("AsyncFiberError")) {
+var AsyncFiberError = class extends TaggedError$1("AsyncFiberError") {
 	[AsyncFiberErrorTypeId] = AsyncFiberErrorTypeId;
 	constructor(fiber) {
 		super({
@@ -4458,212 +2328,17 @@ var colors = {
 };
 colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrightRed, colors.black;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
-/**
-* Narrows a `Reason` to `Fail`.
-*
-* **When to use**
-*
-* Use as a predicate for `Array.filter` to pick out typed `Fail` reasons when
-* iterating over `cause.reasons`.
-*
-* **Example** (Filtering fail reasons)
-*
-* ```ts import.meta.vitest
-* import { Cause } from "effect"
-*
-* const cause = Cause.fail("error")
-* const fails = cause.reasons.filter(Cause.isFailReason)
-* fails[0].error // => "error"
-* ```
-*
-* @see {@link isDieReason} — narrow to `Die`
-* @see {@link isInterruptReason} — narrow to `Interrupt`
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 var isFailReason = isFailReason$1;
-/**
-* Creates a `Cause` containing a single `Die` reason with the
-* given defect.
-*
-* **When to use**
-*
-* Use to construct a cause from an untyped defect or unexpected thrown value.
-*
-* **Example** (Creating a die cause)
-*
-* ```ts import.meta.vitest
-* import { Cause } from "effect"
-*
-* Cause.die("Unexpected") // => Cause.fromReasons([Cause.makeDieReason("Unexpected")])
-* ```
-*
-* @see {@link fail} — for typed errors
-* @see {@link interrupt} — for fiber interruptions
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var die$1 = causeDie;
-/**
-* Transforms the typed error values inside a `Cause` using the
-* provided function. Only `Fail` reasons are affected; `Die` and `Interrupt`
-* reasons pass through unchanged.
-*
-* **When to use**
-*
-* Use to transform expected typed failures while preserving defects and
-* interruptions unchanged.
-*
-* **Details**
-*
-* If at least one `Fail` reason exists, this returns a new `Cause`
-* containing the mapped failures. If the cause has no `Fail` reasons, the
-* original cause is returned unchanged.
-*
-* **Example** (Mapping errors to uppercase)
-*
-* ```ts import.meta.vitest
-* import { Cause } from "effect"
-*
-* const cause = Cause.fail("error")
-* const mapped = Cause.map(cause, (e) => e.toUpperCase())
-* const reason = mapped.reasons[0]
-* if (Cause.isFailReason(reason)) {
-*   reason.error // => "ERROR"
-* }
-* ```
-*
-* @stability stable
-* @category mapping
-* @since 2.0.0
-*/
 var map = causeMap;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
-/**
-* Creates a successful Exit containing the given value.
-*
-* **When to use**
-*
-* Use when you need an Exit that contains a known success value.
-*
-* **Details**
-*
-* Returns a `Success<A>` with the provided value. Does not perform any
-* computation.
-*
-* **Example** (Creating a successful Exit)
-*
-* ```ts import.meta.vitest
-* import { Exit } from "effect"
-*
-* Exit.succeed(42) // => Exit.succeed(42)
-* ```
-*
-* @see {@link fail} to create a failed Exit
-* @see {@link void_ void} for a pre-allocated success with no value
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var succeed$2 = exitSucceed;
-/**
-* Creates a failed Exit from a Cause.
-*
-* **When to use**
-*
-* Use when you already have a `Cause<E>` and want to wrap it in an Exit
-* for advanced error handling where you need full control over the Cause
-* structure.
-*
-* **Details**
-*
-* Returns a `Failure<never, E>`. If you only have an error value, use
-* {@link fail} instead.
-*
-* **Example** (Creating a failed Exit from a Cause)
-*
-* ```ts import.meta.vitest
-* import { Cause, Exit } from "effect"
-*
-* Exit.failCause(Cause.fail("Something went wrong")) // => Exit.fail("Something went wrong")
-* ```
-*
-* @see {@link fail} to create a Failure from a plain error value
-* @see {@link die} to create a Failure from a defect
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var failCause = exitFailCause;
-/**
-* Creates a failed Exit from a typed error value.
-*
-* **When to use**
-*
-* Use when you need to represent an expected typed failure as an `Exit`.
-*
-* **Details**
-*
-* The error is wrapped in a `Cause.Fail` internally.
-*
-* Returns a `Failure<never, E>`.
-*
-* **Example** (Creating a failed Exit)
-*
-* ```ts import.meta.vitest
-* import { Exit } from "effect"
-*
-* Exit.fail("Something went wrong") // => Exit.fail("Something went wrong")
-* ```
-*
-* @see {@link succeed} to create a successful Exit
-* @see {@link die} to create a Failure from an unexpected defect
-* @see {@link failCause} to create a Failure from a full Cause
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var fail$2 = exitFail;
 var void_ = exitVoid;
-/**
-* Checks whether an Exit is a Success.
-*
-* **When to use**
-*
-* Use as a type guard to narrow `Exit<A, E>` to `Success<A, E>` and access the
-* `value` property.
-*
-* **Example** (Narrowing to success)
-*
-* ```ts import.meta.vitest
-* import { Exit } from "effect"
-*
-* const exit = Exit.succeed(42)
-*
-* if (Exit.isSuccess(exit)) {
-*   exit.value // => 42
-* }
-* ```
-*
-* @see {@link isFailure} for the opposite check
-* @see {@link match} for exhaustive pattern matching
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 var isSuccess = exitIsSuccess;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
-/** @internal */
 var TypeId$11 = "~effect/DateTime";
-/** @internal */
 var TimeZoneTypeId = "~effect/DateTime/TimeZone";
 var Proto$4 = {
 	[TypeId$11]: TypeId$11,
@@ -4716,7 +2391,7 @@ var cacheSlot = {
 	enumerable: false,
 	writable: true
 };
-var sealedCaches = /*#__PURE__*/ new WeakMap();
+var sealedCaches = new WeakMap();
 var cacheAccessor = (key, slots) => ({
 	get() {
 		return Object.isExtensible(this) ? void 0 : sealedCaches.get(this)?.[key];
@@ -4746,11 +2421,8 @@ Object.defineProperties(ProtoZoned, {
 	adjustedEpochMilliseconds: cacheAccessor("adjustedEpochMilliseconds", zonedSlots),
 	partsAdjusted: cacheAccessor("partsAdjusted", zonedSlots)
 });
-/** @internal */
 var isDateTime$1 = (u) => hasProperty(u, TypeId$11);
-/** @internal */
 var toDateUtc$1 = (self) => new Date(self.epochMilliseconds);
-/** @internal */
 var toDate = (self) => {
 	if (self._tag === "Utc") return new Date(self.epochMilliseconds);
 	else if (self.zone._tag === "Offset") return new Date(self.epochMilliseconds + self.zone.offset);
@@ -4764,13 +2436,12 @@ var toDate = (self) => {
 		return _.type !== "literal";
 	});
 	const year = Number(parts[2].value);
-	const date = /* @__PURE__ */ new Date(0);
+	const date = new Date(0);
 	date.setUTCFullYear(bc ? 1 - year : year, Number(parts[0].value) - 1, Number(parts[1].value));
 	date.setUTCHours(Number(parts[3].value), Number(parts[4].value), Number(parts[5].value), parts[6]?.type === "fractionalSecond" ? Number(parts[6].value) : (self.epochMilliseconds % 1e3 + 1e3) % 1e3);
 	self.adjustedEpochMilliseconds = date.getTime();
 	return date;
 };
-/** @internal */
 var zonedOffset = (self) => {
 	return toDate(self).getTime() - toEpochMillis$1(self);
 };
@@ -4784,577 +2455,27 @@ var offsetToString = (offset) => {
 	}
 	return `${offset < 0 ? "-" : "+"}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
 };
-/** @internal */
 var zonedOffsetIso = (self) => offsetToString(zonedOffset(self));
-/** @internal */
 var toEpochMillis$1 = (self) => self.epochMilliseconds;
-/** @internal */
 var formatIsoOffset = (self) => {
 	const date = toDate(self);
 	return self._tag === "Utc" ? date.toISOString() : `${date.toISOString().slice(0, -1)}${zonedOffsetIso(self)}`;
 };
-/** @internal */
 var formatIsoZoned = (self) => self.zone._tag === "Offset" ? formatIsoOffset(self) : `${formatIsoOffset(self)}[${self.zone.id}]`;
 globalThis.String;
-/**
-* Creates an `Effect` that always succeeds with a given value.
-*
-* **When to use**
-*
-* Use when an effect should complete successfully with a specific value without any errors
-* or external dependencies.
-*
-* **Example** (Creating a successful effect)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* // Creating an effect that represents a successful scenario
-* //
-* //      ┌─── Effect<number, never, never>
-* //      ▼
-* const success = Effect.succeed(42)
-* Effect.runSync(success) // => 42
-* ```
-*
-* @see {@link fail} to create an effect that represents a failure.
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var succeed$1 = succeed$3;
-/**
-* Creates an `Effect` lazily, delaying construction until it is needed.
-*
-* **When to use**
-*
-* Use when you need to defer the evaluation of an effect until it is required.
-*
-* **Details**
-*
-* `suspend` takes a thunk that represents an effect and delays creating it
-* until the suspended effect is evaluated. This is useful for optimizing
-* expensive computations, managing circular dependencies such as recursive
-* functions, and helping TypeScript unify return types when branches construct
-* different effects. Any side effects or scoped captures inside the thunk are
-* re-executed on each invocation.
-*
-* **Gotchas**
-*
-* If the thunk throws, the thrown value is treated as a defect, not as a typed
-* failure. Use `Effect.try` when a throw should become a typed failure.
-*
-* **Example** (Lazily evaluating side effects)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* let i = 0
-*
-* const bad = Effect.succeed(i++)
-*
-* const good = Effect.suspend(() => Effect.succeed(i++))
-*
-* Effect.runSync(bad) // => 0
-* Effect.runSync(bad) // => 0
-*
-* Effect.runSync(good) // => 1
-* Effect.runSync(good) // => 2
-* ```
-*
-* **Example** (Suspending recursive Fibonacci evaluation)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* const blowsUp = (n: number): Effect.Effect<number> =>
-*   n < 2
-*     ? Effect.succeed(1)
-*     : Effect.zipWith(blowsUp(n - 1), blowsUp(n - 2), (a, b) => a + b)
-*
-* // console.log(Effect.runSync(blowsUp(32)))
-* // crash: JavaScript heap out of memory
-*
-* const allGood = (n: number): Effect.Effect<number> =>
-*   n < 2
-*     ? Effect.succeed(1)
-*     : Effect.zipWith(
-*         Effect.suspend(() => allGood(n - 1)),
-*         Effect.suspend(() => allGood(n - 2)),
-*         (a, b) => a + b
-*       )
-*
-* Effect.runSync(allGood(16)) // => 1597
-* ```
-*
-* **Example** (Helping TypeScript infer recursive effect types)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* //   Without suspend, TypeScript may struggle with type inference.
-* //   Inferred type:
-* //     (a: number, b: number) =>
-* //       Effect<never, Error, never> | Effect<number, never, never>
-* const withoutSuspend = (a: number, b: number) =>
-*   b === 0
-*     ? Effect.fail(new Error("Cannot divide by zero"))
-*     : Effect.succeed(a / b)
-*
-* //   Using suspend to unify return types.
-* //   Inferred type:
-* //     (a: number, b: number) => Effect<number, Error, never>
-* const withSuspend = (a: number, b: number) =>
-*   Effect.suspend(() =>
-*     b === 0
-*       ? Effect.fail(new Error("Cannot divide by zero"))
-*       : Effect.succeed(a / b)
-*   )
-*
-* Effect.runSync(withSuspend(6, 2)) // => 3
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var suspend = suspend$1;
-/**
-* Creates an `Effect` that represents a recoverable error.
-*
-* **When to use**
-*
-* Use to explicitly signal a recoverable error in an `Effect`.
-*
-* **Details**
-*
-* The error keeps propagating unless it is handled. You can handle tagged
-* errors with functions like {@link catchTag} or {@link catchTags}.
-*
-* **Example** (Creating a failed effect)
-*
-* ```ts import.meta.vitest
-* import { Data, Effect } from "effect"
-*
-* class OperationFailedError extends Data.TaggedError("OperationFailedError")<{}> {}
-*
-* //      ┌─── Effect<never, OperationFailedError, never>
-* //      ▼
-* const failure = Effect.fail(
-*   new OperationFailedError()
-* )
-* Effect.runSync(Effect.flip(failure))._tag // => "OperationFailedError"
-* ```
-*
-* @see {@link succeed} to create an effect that represents a successful value.
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var fail$1 = fail$3;
-/**
-* Creates an `Effect` that represents a failure with a `Cause` computed lazily.
-*
-* **When to use**
-*
-* Use to defer computing a full `Cause` until the effect is run.
-*
-* **Details**
-*
-* The cause-producing function is evaluated each time the effect is executed.
-*
-* **Example** (Lazily creating a Cause)
-*
-* ```ts import.meta.vitest
-* import { Cause, Effect } from "effect"
-*
-* const program = Effect.failCauseSync(() =>
-*   Cause.fail("Error computed at runtime")
-* )
-*
-* Effect.runSync(Effect.flip(program)) // => "Error computed at runtime"
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var failCauseSync = failCauseSync$1;
-/**
-* Creates an effect that terminates a fiber with a specified error.
-*
-* **When to use**
-*
-* Use when you need an `Effect` to report an unrecoverable defect instead of a
-* typed error.
-*
-* **Details**
-*
-* The `die` function is used to signal a defect, which represents a critical
-* and unexpected error in the code. When invoked, it produces an effect that
-* does not handle the error and instead terminates the fiber.
-*
-* The error channel of the resulting effect is of type `never`, indicating that
-* it cannot recover from this failure.
-*
-* **Example** (Failing on division by zero)
-*
-* ```ts import.meta.vitest
-* import { Effect, Exit } from "effect"
-*
-* const defect = new Error("Cannot divide by zero")
-* const divide = (a: number, b: number) =>
-*   b === 0
-*     ? Effect.die(defect)
-*     : Effect.succeed(a / b)
-*
-* //      ┌─── Effect<number, never, never>
-* //      ▼
-* const program = divide(1, 0)
-*
-* Effect.runSyncExit(program) // => Exit.die(defect)
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var die = die$2;
-/**
-* Chains effects to produce new `Effect` instances, useful for combining
-* operations that depend on previous results.
-*
-* **When to use**
-*
-* Use when you need to chain multiple effects, ensuring that each
-* step produces a new `Effect` while flattening any nested effects that may
-* occur.
-*
-* **Details**
-*
-* `flatMap` lets you sequence effects so that the result of one effect can be
-* used in the next step. It is similar to `flatMap` used with arrays but works
-* specifically with `Effect` instances, allowing you to avoid deeply nested
-* effect structures.
-*
-* Since effects are immutable, `flatMap` always returns a new effect instead of
-* changing the original one.
-*
-* **Example** (Choosing flatMap syntax variants)
-*
-* ```ts import.meta.vitest
-* import { Effect, pipe } from "effect"
-* const output: Array<unknown> = []
-*
-* const myEffect = Effect.succeed(1)
-* const transformation = (n: number) => Effect.succeed(n + 1)
-*
-* const flatMappedWithPipe = pipe(myEffect, Effect.flatMap(transformation))
-* const flatMappedWithDataFirst = Effect.flatMap(myEffect, transformation)
-* const flatMappedWithMethod = myEffect.pipe(Effect.flatMap(transformation))
-*
-* void output.push(Effect.runSync(Effect.all([
-*   flatMappedWithPipe,
-*   flatMappedWithDataFirst,
-*   flatMappedWithMethod
-* ])))
-* output // => [[2, 2, 2]]
-* ```
-*
-* **Example** (Sequencing dependent effects)
-*
-* ```ts import.meta.vitest
-* import { Data, Effect, pipe } from "effect"
-*
-* class DiscountRateError extends Data.TaggedError("DiscountRateError")<{}> {}
-*
-* // Function to apply a discount safely to a transaction amount
-* const applyDiscount = (
-*   total: number,
-*   discountRate: number
-* ): Effect.Effect<number, DiscountRateError> =>
-*   discountRate === 0
-*     ? Effect.fail(new DiscountRateError())
-*     : Effect.succeed(total - (total * discountRate) / 100)
-*
-* // Simulated asynchronous task to fetch a transaction amount from database
-* const fetchTransactionAmount = Effect.promise(() => Promise.resolve(100))
-*
-* // Chaining the fetch and discount application using `flatMap`
-* const finalAmount = pipe(
-*   fetchTransactionAmount,
-*   Effect.flatMap((amount) => applyDiscount(amount, 5))
-* )
-*
-* await Effect.runPromise(finalAmount) // => 95
-* ```
-*
-* @see {@link tap} for a version that ignores the result of the effect.
-* @stability stable
-* @category sequencing
-* @since 2.0.0
-*/
 var flatMap = flatMap$1;
-/**
-* Transforms an effect to encapsulate both failure and success using the `Exit`
-* data type.
-*
-* **When to use**
-*
-* Use when you need to inspect the full outcome, including typed failures, defects,
-* and interruptions.
-*
-* **Details**
-*
-* `exit` wraps an effect's success or failure inside an `Exit` type, allowing
-* you to handle both cases explicitly.
-*
-* If the running fiber is interrupted in an interruptible region, `exit`
-* does not turn that interruption into an `Exit` value.
-*
-* **Example** (Capturing completion as Exit)
-*
-* ```ts import.meta.vitest
-* import { Effect, Exit } from "effect"
-*
-* const success = Effect.succeed(42)
-* const failure = Effect.fail("Something went wrong")
-*
-* const program1 = Effect.exit(success)
-* const program2 = Effect.exit(failure)
-*
-* Effect.runSync(program1) // => Exit.succeed(42)
-*
-* Effect.runSync(program2) // => Exit.fail("Something went wrong")
-* ```
-*
-* @see {@link catchCause} for fiber interruption versus interruption in a cause
-* @see {@link option} for a version that uses `Option` instead.
-* @see {@link result} for a version that uses `Result` instead.
-*
-* @stability stable
-* @category error handling
-* @since 2.0.0
-*/
 var exit = exit$1;
-/**
-* Runs a recovery effect with the full cause of failure.
-*
-* **When to use**
-*
-* Use when you need to recover from an `Effect` by inspecting the full `Cause`,
-* including recoverable failures, defects, and interruptions, instead of only
-* the typed error value.
-*
-* **Details**
-*
-* The handler can recover from an interruption in the cause, such as one from
-* `Effect.interrupt` or from joining an interrupted fiber.
-*
-* Interruption of the fiber running `catchCause` is different. In an
-* interruptible region, the handler is skipped and the fiber runs its cleanup
-* before exiting. A handler in an uninterruptible region can handle an
-* interruption delivered in an inner interruptible region. A pending request
-* alone neither invokes that handler nor adds an interruption to an unrelated
-* failure while the fiber remains uninterruptible.
-*
-* Defects are unexpected errors that typically shouldn't be recovered from, as
-* they often indicate serious issues. However, in some cases, such as
-* dynamically loaded plugins, controlled recovery might be needed.
-*
-* **Example** (Recovering from full failure causes)
-*
-* ```ts import.meta.vitest
-* import { Cause, Effect } from "effect"
-* const output: Array<unknown> = []
-*
-* // An effect that might fail in different ways
-* const program = Effect.die("Something went wrong")
-*
-* // Recover from any cause (including defects)
-* const recovered = Effect.catchCause(program, (cause) => {
-*   if (Cause.hasDies(cause)) {
-*     return Effect.sync(() => { output.push("Caught defect") }).pipe(
-*       Effect.as("Recovered from defect")
-*     )
-*   }
-*   return Effect.succeed("Unknown error")
-* })
-*
-* void output.push(Effect.runSync(recovered))
-* output // => ["Caught defect", "Recovered from defect"]
-* ```
-*
-* @stability stable
-* @category error handling
-* @since 4.0.0
-*/
 var catchCause = catchCause$1;
-/**
-* Runs an effect synchronously and captures the outcome safely as an `Exit` type, which
-* represents the outcome (success or failure) of the effect.
-*
-* **When to use**
-*
-* Use to find out whether an effect succeeded or failed,
-* including any defects, without dealing with asynchronous operations.
-*
-* **Details**
-*
-* The `Exit` type represents the result of the effect. Successful effects are
-* wrapped in `Success`, and failed effects are wrapped in `Failure` with a
-* `Cause`.
-*
-* If the effect contains asynchronous operations, `runSyncExit` will
-* return an `Failure` with a `Die` cause, indicating that the effect cannot be
-* resolved synchronously.
-*
-* **Example** (Observing synchronous results as Exit)
-*
-* ```ts import.meta.vitest
-* import { Effect, Exit } from "effect"
-*
-* Effect.runSyncExit(Effect.succeed(1)) // => Exit.succeed(1)
-*
-* Effect.runSyncExit(Effect.fail("my error")) // => Exit.fail("my error")
-* ```
-*
-* **Example** (Capturing async work as a Die cause)
-*
-* ```ts import.meta.vitest
-* import { Cause, Effect, Exit } from "effect"
-*
-* const exit = Effect.runSyncExit(Effect.promise(() => Promise.resolve(1)))
-* const isAsyncDie = Exit.isFailure(exit) && Exit.hasDies(exit) && exit.cause.reasons.some(
-*   (reason) => Cause.isDieReason(reason) && Cause.isAsyncFiberError(reason.defect)
-* )
-*
-* isAsyncDie // => true
-* ```
-*
-* @see {@link runSync} for a version that throws on failure.
-*
-* @stability stable
-* @category running
-* @since 2.0.0
-*/
 var runSyncExit = runSyncExit$1;
-/**
-* Applies `map` eagerly when an effect is already resolved.
-*
-* **When to use**
-*
-* Use when an already-resolved effect should apply a success transformation
-* immediately while pending effects still use regular mapping.
-*
-* **Details**
-*
-* Success effects apply the mapping function immediately. Failure effects pass
-* through unchanged, and pending effects fall back to regular `map` behavior.
-*
-* **Example** (Mapping already completed effects)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* // For resolved effects, the mapping is applied immediately
-* const resolved = Effect.succeed(5)
-* const mapped = Effect.mapEager(resolved, (n) => n * 2) // Applied eagerly
-*
-* // For pending effects, behaves like regular map
-* const pending = Effect.delay(Effect.succeed(5), 0)
-* const mappedPending = Effect.mapEager(pending, (n) => n * 2) // Uses regular map
-*
-* await Effect.runPromise(Effect.all([mapped, mappedPending])) // => [10, 10]
-* ```
-*
-* @stability stable
-* @category mapping
-* @since 4.0.0
-*/
 var mapEager = mapEager$1;
-/**
-* Applies `flatMap` eagerly when an effect is already resolved.
-*
-* **When to use**
-*
-* Use when an already-resolved successful effect should bind immediately to the
-* next effect while pending effects still use regular flat mapping.
-*
-* **Details**
-*
-* Success effects apply the flatMap function immediately. Failure effects pass
-* through unchanged, and pending effects fall back to regular `flatMap`
-* behavior.
-*
-* **Example** (Flat mapping eagerly when possible)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* // For resolved effects, the flatMap is applied immediately
-* const resolved = Effect.succeed(5)
-* const flatMapped = Effect.flatMapEager(resolved, (n) => Effect.succeed(n * 2)) // Applied eagerly
-*
-* // For pending effects, behaves like regular flatMap
-* const pending = Effect.delay(Effect.succeed(5), 0)
-* const flatMappedPending = Effect.flatMapEager(
-*   pending,
-*   (n) => Effect.succeed(n * 2)
-* ) // Uses regular flatMap
-*
-* await Effect.runPromise(Effect.all([flatMapped, flatMappedPending])) // => [10, 10]
-* ```
-*
-* @stability stable
-* @category sequencing
-* @since 4.0.0
-*/
 var flatMapEager = flatMapEager$1;
-/**
-* Creates untraced function effects with eager evaluation optimization.
-*
-* **Details**
-*
-* Executes generator functions eagerly when all yielded effects are synchronous,
-* stopping at the first async effect and deferring to normal execution.
-* Additional arguments after the generator body act like `pipe` transforms, and
-* `{ self }` before the body binds `this`, as with {@link fnUntraced}.
-*
-* **Example** (Defining eager untraced effect functions)
-*
-* ```ts import.meta.vitest
-* import { Effect } from "effect"
-*
-* const computation = Effect.fnUntracedEager(function*() {
-*   yield* Effect.succeed(1)
-*   yield* Effect.succeed(2)
-*   return "computed eagerly"
-* })
-*
-* const effect = computation() // Executed immediately if all effects are sync
-* Effect.runSync(effect) // => "computed eagerly"
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var fnUntracedEager = fnUntracedEager$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
-/**
-* Decimal numbers and arithmetic for cases where JavaScript `number` rounding
-* is not precise enough. A `BigDecimal` stores digits as a `bigint` plus a
-* decimal scale, which lets the module parse, compare, add, subtract, multiply,
-* divide, round, and format decimal values such as money, quantities, and
-* measurements.
-*
-* Parsed scales are limited to ±10,000, and operations that align scales throw
-* a `RangeError` when the scales differ by more than 20,000.
-*
-* @stability stable
-* @since 2.0.0
-*/
 var TypeId$10 = "~effect/BigDecimal";
 var BigDecimalProto = {
 	[TypeId$10]: TypeId$10,
@@ -5382,62 +2503,7 @@ var BigDecimalProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-/**
-* Checks whether a given value is a `BigDecimal`.
-*
-* **When to use**
-*
-* Use to validate unknown input and narrow it to `BigDecimal`.
-*
-* **Example** (Checking BigDecimal values)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* const decimal = BigDecimal.fromNumber(123.45)
-* BigDecimal.isBigDecimal(decimal) // => false
-* BigDecimal.isBigDecimal(BigDecimal.fromStringUnsafe("123.45")) // => true
-* BigDecimal.isBigDecimal(123.45) // => false
-* BigDecimal.isBigDecimal("123.45") // => false
-* ```
-*
-* @stability stable
-* @category guards
-* @since 2.0.0
-*/
 var isBigDecimal = (u) => hasProperty(u, TypeId$10);
-/**
-* Creates a `BigDecimal` from a `bigint` value and a safe integer scale.
-*
-* **When to use**
-*
-* Use to construct a decimal directly from its unscaled integer value and
-* decimal scale.
-*
-* **Gotchas**
-*
-* Throws a `RangeError` if `scale` is not a safe integer.
-*
-* **Example** (Creating decimals from bigint and scale)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* // Create 123.45 (12345 with scale 2)
-* const decimal = BigDecimal.make(12345n, 2)
-* decimal // => BigDecimal.fromStringUnsafe("123.45")
-*
-* // Create 42 (42 with scale 0)
-* const integer = BigDecimal.make(42n, 0)
-* integer // => BigDecimal.fromBigInt(42n)
-* ```
-*
-* @see {@link fromBigInt} for constructing an integer decimal from a `bigint`
-*
-* @stability stable
-* @category constructors
-* @since 2.0.0
-*/
 var make$7 = (value, scale) => {
 	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
 	const o = Object.create(BigDecimalProto);
@@ -5450,36 +2516,10 @@ var makeNormalized = (value, scale) => {
 	o.normalized = o;
 	return o;
 };
-var bigint0 = /*#__PURE__*/ BigInt(0);
-var bigint1 = /*#__PURE__*/ BigInt(1);
-var bigint10 = /*#__PURE__*/ BigInt(10);
-var zero = /*#__PURE__*/ makeNormalized(bigint0, 0);
-/**
-* Normalizes a given `BigDecimal` by removing trailing zeros.
-*
-* **When to use**
-*
-* Use to canonicalize decimals that have equivalent values but different
-* internal scales.
-*
-* **Example** (Normalizing trailing zeros)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* const decimal = BigDecimal.normalize(BigDecimal.fromStringUnsafe("123.00000"))
-* const decimalStorage = [decimal.value, decimal.scale] // => [123n, 0]
-*
-* const largeDecimal = BigDecimal.normalize(BigDecimal.fromStringUnsafe("12300000"))
-* const largeDecimalStorage = [largeDecimal.value, largeDecimal.scale] // => [123n, -5]
-* ```
-*
-* @see {@link format} for rendering normalized decimals as strings
-*
-* @stability stable
-* @category scaling
-* @since 2.0.0
-*/
+var bigint0 = BigInt(0);
+var bigint1 = BigInt(1);
+var bigint10 = BigInt(10);
+var zero = makeNormalized(bigint0, 0);
 var normalize = (self) => {
 	if (self.normalized === void 0) {
 		if (self.value === bigint0) self.normalized = zero;
@@ -5519,57 +2559,7 @@ var compare = (self, that) => {
 	const powerOfTen = comparisonPowersOfTen[absoluteScaleDifference] ??= bigint10 ** BigInt(absoluteScaleDifference);
 	return scaleDifference > 0 ? compareBigInt(self.value, that.value * powerOfTen) : compareBigInt(self.value * powerOfTen, that.value);
 };
-/**
-* Determines the sign of a given `BigDecimal`.
-*
-* **When to use**
-*
-* Use to classify a `BigDecimal` as negative, zero, or positive.
-*
-* **Example** (Reading decimal signs)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* BigDecimal.sign(BigDecimal.fromStringUnsafe("-5")) // => -1
-* BigDecimal.sign(BigDecimal.fromStringUnsafe("0")) // => 0
-* BigDecimal.sign(BigDecimal.fromStringUnsafe("5")) // => 1
-* ```
-*
-* @stability stable
-* @category math
-* @since 2.0.0
-*/
 var sign = (n) => n.value === bigint0 ? 0 : n.value < bigint0 ? -1 : 1;
-/**
-* Formats a `BigDecimal` as a string.
-*
-* **When to use**
-*
-* Use to render a `BigDecimal` as plain decimal text when possible.
-*
-* **Details**
-*
-* The value is normalized before formatting. Scientific notation is used when
-* the absolute value of the normalized scale is at least `16`; otherwise plain
-* decimal notation is used.
-*
-* **Example** (Formatting decimals)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* BigDecimal.format(BigDecimal.fromStringUnsafe("-5")) // => "-5"
-* BigDecimal.format(BigDecimal.fromStringUnsafe("123.456")) // => "123.456"
-* BigDecimal.format(BigDecimal.fromStringUnsafe("-0.00000123")) // => "-0.00000123"
-* ```
-*
-* @see {@link toExponential} for always rendering scientific notation
-*
-* @stability stable
-* @category converting
-* @since 2.0.0
-*/
 var format = (n) => {
 	const normalized = normalize(n);
 	if (Math.abs(normalized.scale) >= 16) return toExponential(normalized);
@@ -5580,27 +2570,6 @@ var format = (n) => {
 	const complete = normalized.scale > 0 ? `${digits.slice(0, point)}.${digits.slice(point)}` : digits;
 	return negative ? `-${complete}` : complete;
 };
-/**
-* Formats a given `BigDecimal` as a `string` in scientific notation.
-*
-* **When to use**
-*
-* Use to render a `BigDecimal` in scientific notation.
-*
-* **Example** (Formatting decimals exponentially)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* BigDecimal.toExponential(BigDecimal.make(123456n, -5)) // => "1.23456e+10"
-* ```
-*
-* @see {@link format} for plain decimal formatting when possible
-*
-* @stability stable
-* @category converting
-* @since 3.11.0
-*/
 var toExponential = (n) => {
 	if (isZero(n)) return "0e+0";
 	const normalized = normalize(n);
@@ -5611,102 +2580,32 @@ var toExponential = (n) => {
 	const exp = tail.length - normalized.scale;
 	return `${head}${tail === "" ? "" : `.${tail}`}e${exp >= 0 ? "+" : ""}${exp}`;
 };
-/**
-* Checks whether a given `BigDecimal` is `0`.
-*
-* **When to use**
-*
-* Use to test whether a `BigDecimal` is exactly zero.
-*
-* **Example** (Checking zero decimals)
-*
-* ```ts import.meta.vitest
-* import { BigDecimal } from "effect"
-*
-* BigDecimal.isZero(BigDecimal.fromStringUnsafe("0")) // => true
-* BigDecimal.isZero(BigDecimal.fromStringUnsafe("1")) // => false
-* ```
-*
-* @stability stable
-* @category predicates
-* @since 2.0.0
-*/
 var isZero = (n) => n.value === bigint0;
-var typedArrayPrototype = /*#__PURE__*/ Object.getPrototypeOf(Uint8Array.prototype);
-(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")).get;
-(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")).get;
-(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")).get;
+var typedArrayPrototype = Object.getPrototypeOf(Uint8Array.prototype);
+Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer").get;
+Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset").get;
+Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength").get;
 var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-var codes = /*#__PURE__*/ (/* @__PURE__ */ new Uint8Array(123)).fill(255);
-for (let i = 0; i < 64; i++) codes[/*#__PURE__*/ alphabet.charCodeAt(i)] = i;
-codes[/*#__PURE__*/ "=".charCodeAt(0)] = 0;
+var codes = new Uint8Array(123).fill(255);
+for (let i = 0; i < 64; i++) codes[alphabet.charCodeAt(i)] = i;
+codes["=".charCodeAt(0)] = 0;
 ({ ...BaseProto });
 ({ ...BaseProto });
 ({ ...PipeInspectableProto });
 BaseProto.toString, BaseProto[NodeInspectSymbol];
 ({ ...PipeInspectableProto });
-/** @internal */
 var SENTINELS_ANNOTATION_KEY = "~sentinels";
-/** @internal */
 var CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/parser.js
-/** @internal */
-var missing = /*#__PURE__*/ Symbol.for("effect/schema/parser/missing");
-/** @internal */
+var missing = Symbol.for("effect/schema/parser/missing");
 var succeed = succeed$2;
-/** @internal */
-var missingExit = /*#__PURE__*/ succeed(missing);
-/** @internal */
-var sameExit = /*#__PURE__*/ Object.assign(/*#__PURE__*/ succeed(missing), { [missing]: true });
-/** @internal */
+var missingExit = succeed(missing);
+var sameExit = Object.assign(succeed(missing), { [missing]: true });
 var isSameExit = (result) => result[missing] === true;
-/** @internal */
 var toOption = (value) => value === missing ? none() : some(value);
-/** @internal */
 var fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
-/**
-* Describes problems found while decoding, encoding, or checking data with
-* schemas.
-*
-* An `Issue` records what failed and, for nested data, where the failure
-* happened. The Schema system uses these values for missing keys, unexpected
-* keys, invalid types, invalid values, failed filters, failed transformations,
-* and alternatives that did not match. This module also formats issues.
-*
-* @stability stable
-* @since 4.0.0
-*/
 var TypeId$5 = "~effect/SchemaIssue/Issue";
-/**
-* Returns `true` if the given value is an {@link Issue}.
-*
-* **When to use**
-*
-* Use when you need to narrow an `unknown` value to `Issue` in error-handling
-* code, such as distinguishing an `Issue` from other error types in a catch-all
-* handler.
-*
-* **Details**
-*
-* - Checks for the internal `TypeId` brand on the value.
-*
-* **Example** (Type-guarding an unknown error)
-*
-* ```ts import.meta.vitest
-* import { SchemaIssue } from "effect"
-*
-* const issue = new SchemaIssue.MissingKey(undefined)
-* SchemaIssue.isIssue(issue) // => true
-* SchemaIssue.isIssue("not an issue") // => false
-* ```
-*
-* @see {@link Issue}
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isIssue(u) {
 	return hasProperty(u, TypeId$5) && u[TypeId$5] === TypeId$5;
 }
@@ -5716,22 +2615,9 @@ var IssueNodeImpl = class {
 		if (options?.reportInput === true && input !== missing) this.input = input;
 	}
 };
-/**
-* Constructs a schema issue for a failed refinement check.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Filter$1 = class extends IssueNodeImpl {
 	_tag = "Filter";
-	/**
-	* The filter that failed.
-	*/
 	filter;
-	/**
-	* The issue that occurred.
-	*/
 	issue;
 	constructor(filter, issue, input, options) {
 		super(input, options);
@@ -5739,22 +2625,9 @@ var Filter$1 = class extends IssueNodeImpl {
 		this.issue = issue;
 	}
 };
-/**
-* Constructs a schema issue for a failed transformation.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Encoding = class extends IssueNodeImpl {
 	_tag = "Encoding";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
-	/**
-	* The issue that occurred.
-	*/
 	issue;
 	constructor(ast, issue, input, options) {
 		super(input, options);
@@ -5762,22 +2635,9 @@ var Encoding = class extends IssueNodeImpl {
 		this.issue = issue;
 	}
 };
-/**
-* Constructs a schema issue that points to a nested location.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Pointer = class extends IssueNodeImpl {
 	_tag = "Pointer";
-	/**
-	* The path to the location in the input that caused the issue.
-	*/
 	path;
-	/**
-	* The issue that occurred.
-	*/
 	issue;
 	constructor(path, issue) {
 		super();
@@ -5785,58 +2645,25 @@ var Pointer = class extends IssueNodeImpl {
 		this.issue = issue;
 	}
 };
-/**
-* Constructs a schema issue for a missing key or tuple index.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var MissingKey = class extends IssueNodeImpl {
 	_tag = "MissingKey";
-	/**
-	* The metadata for the issue.
-	*/
 	annotations;
 	constructor(annotations) {
 		super();
 		this.annotations = annotations;
 	}
 };
-/**
-* Constructs a schema issue for an unexpected key or tuple index.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var UnexpectedKey = class extends IssueNodeImpl {
 	_tag = "UnexpectedKey";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
 	constructor(ast, input, options) {
 		super(input, options);
 		this.ast = ast;
 	}
 };
-/**
-* Constructs a schema issue that groups multiple child issues.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Composite = class extends IssueNodeImpl {
 	_tag = "Composite";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
-	/**
-	* The issues that occurred.
-	*/
 	issues;
 	constructor(ast, issues, input, options) {
 		super(input, options);
@@ -5844,58 +2671,25 @@ var Composite = class extends IssueNodeImpl {
 		this.issues = issues;
 	}
 };
-/**
-* Constructs a schema issue for an input with an invalid runtime type.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var InvalidType = class extends IssueNodeImpl {
 	_tag = "InvalidType";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
 	constructor(ast, input, options) {
 		super(input, options);
 		this.ast = ast;
 	}
 };
-/**
-* Constructs a schema issue for a value that violates a constraint.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var InvalidValue = class extends IssueNodeImpl {
 	_tag = "InvalidValue";
-	/**
-	* The metadata for the issue.
-	*/
 	annotations;
 	constructor(annotations, input, options) {
 		super(input, options);
 		this.annotations = annotations;
 	}
 };
-/**
-* Constructs a schema issue for a value that matches no union member.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var AnyOf = class extends IssueNodeImpl {
 	_tag = "AnyOf";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
-	/**
-	* The issues that occurred.
-	*/
 	issues;
 	constructor(ast, issues, input, options) {
 		super(input, options);
@@ -5903,22 +2697,9 @@ var AnyOf = class extends IssueNodeImpl {
 		this.issues = issues;
 	}
 };
-/**
-* Constructs a schema issue for a value that matches multiple union members.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var OneOf = class extends IssueNodeImpl {
 	_tag = "OneOf";
-	/**
-	* The schema that caused the issue.
-	*/
 	ast;
-	/**
-	* The schemas that were successful.
-	*/
 	successes;
 	constructor(ast, successes, input, options) {
 		super(input, options);
@@ -5932,13 +2713,11 @@ function makeFilterIssue(entry, input, options) {
 	const inner = typeof entry.issue === "string" ? new InvalidValue({ message: entry.issue }, input, options) : entry.issue;
 	return new Pointer(entry.path, inner);
 }
-/** @internal */
 function makeSingle(out, input, options) {
 	if (out === void 0) return;
 	if (typeof out === "boolean") return out ? void 0 : new InvalidValue(void 0, input, options);
 	return makeFilterIssue(out, input, options);
 }
-/** @internal */
 function normalizeFilterOutput(ast, out, input, options) {
 	if (Array.isArray(out)) {
 		if (!isReadonlyArrayNonEmpty(out)) return;
@@ -5947,7 +2726,6 @@ function normalizeFilterOutput(ast, out, input, options) {
 	return makeSingle(out, input, options);
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/cause.js
-/** @internal */
 function getSchemaIssue(cause) {
 	let issue;
 	for (const reason of cause.reasons) {
@@ -5956,7 +2734,6 @@ function getSchemaIssue(cause) {
 	}
 	return issue;
 }
-/** @internal */
 function getSchemaIssueOrThrow(cause, message) {
 	const issue = getSchemaIssue(cause);
 	if (issue === void 0) throw new Error(message, { cause });
@@ -5964,93 +2741,20 @@ function getSchemaIssueOrThrow(cause, message) {
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaGetter.js
 var makeGetter = (fields) => Object.assign(Object.create(Prototype$1), fields);
-var passthrough_$1 = /*#__PURE__*/ makeGetter({ _tag: "Passthrough" });
+var passthrough_$1 = makeGetter({ _tag: "Passthrough" });
 function passthrough$1() {
 	return passthrough_$1;
 }
-/**
-* Creates a getter that applies a pure function to present values.
-*
-* **When to use**
-*
-* Use when you need a schema getter for a pure, infallible transformation
-* between types.
-* - Building encode/decode pairs for `Schema.decodeTo`.
-*
-* **Details**
-*
-* - This is the most commonly used constructor.
-* - Transforms `Some(e)` to `Some(f(e))` and leaves `None` unchanged.
-* - Skips `None` inputs — only called when a value is present.
-* - Never fails.
-*
-* **Example** (Transforming strings to numbers)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaGetter } from "effect"
-*
-* const NumberFromString = Schema.String.pipe(
-*   Schema.decodeTo(Schema.Number, {
-*     decode: SchemaGetter.transform((s) => Number(s)),
-*     encode: SchemaGetter.transform((n) => String(n))
-*   })
-* )
-* Schema.decodeSync(NumberFromString)("42") // => 42
-* ```
-*
-* @see {@link transformEffect} when the transformation returns an `Effect`
-* @see {@link transformOptional} when you need to handle `None` inputs
-* @see {@link passthrough} when no transformation is needed
-*
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
 function transform$1(f) {
 	return makeGetter({
 		_tag: "Transform",
 		transform: f
 	});
 }
-/**
-* Coerces any value to a `number` using the global `Number()` constructor.
-*
-* **When to use**
-*
-* Use when you need a schema getter to coerce a present encoded value to a
-* number with `Number()`.
-*
-* **Details**
-*
-* The getter is pure, never fails, and delegates to `globalThis.Number`. It may
-* produce `NaN` for non-numeric inputs.
-*
-* **Example** (Coercing to a number)
-*
-* ```ts import.meta.vitest
-* import { Effect, Option, SchemaGetter } from "effect"
-*
-* const toNumber = SchemaGetter.Number<string>()
-* Effect.runSync(SchemaGetter.run(toNumber, Option.some("42"), {})) // => Option.some(42)
-* ```
-*
-* @see {@link transformEffect} for effectful or validated number parsing
-*
-* @stability stable
-* @category converting
-* @since 4.0.0
-*/
 function Number$3() {
 	return transform$1(globalThis.Number);
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
-/**
-* Constructs schema middleware from its decode and encode functions.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Middleware = class extends Class$1 {
 	_tag = "Middleware";
 	decode;
@@ -6065,13 +2769,6 @@ var Middleware = class extends Class$1 {
 	}
 };
 var TypeId$4 = "~effect/SchemaTransformation/Transformation";
-/**
-* Constructs a bidirectional schema transformation from its decode and encode getters.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Transformation = class extends Class$1 {
 	[TypeId$4] = TypeId$4;
 	_tag = "Transformation";
@@ -6086,224 +2783,29 @@ var Transformation = class extends Class$1 {
 		return new Transformation(this.encode, this.decode);
 	}
 };
-/**
-* Returns `true` if `u` is a `Transformation` instance.
-*
-* **When to use**
-*
-* Use to check whether a value is already a schema transformation before
-* wrapping it.
-*
-* **Details**
-*
-* - Pure predicate, no side effects.
-* - Acts as a TypeScript type guard.
-*
-* **Example** (Checking a value)
-*
-* ```ts import.meta.vitest
-* import { SchemaTransformation } from "effect"
-*
-* SchemaTransformation.isTransformation(SchemaTransformation.trim()) // => true
-* SchemaTransformation.isTransformation({ decode: null, encode: null }) // => false
-* ```
-*
-* @see {@link Transformation}
-* @see {@link makeTransformation}
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
 function isTransformation(u) {
 	return hasProperty(u, TypeId$4) && u[TypeId$4] === TypeId$4;
 }
-/**
-* Constructs a `Transformation` from an object with `decode` and `encode`
-* `Getter`s. If the input is already a `Transformation`, returns it as-is.
-*
-* **When to use**
-*
-* Use when you already have schema getter instances and want to pair them into
-* a schema transformation.
-* - You want idempotent wrapping (won't double-wrap).
-*
-* **Details**
-*
-* - Returns the input unchanged if it is already a `Transformation`.
-*
-* **Example** (Wrapping existing getters)
-*
-* ```ts import.meta.vitest
-* import { SchemaGetter, SchemaTransformation } from "effect"
-*
-* const t = SchemaTransformation.makeTransformation({
-*   decode: SchemaGetter.transform<number, string>((s) => Number(s)),
-*   encode: SchemaGetter.transform<string, number>((n) => String(n))
-* })
-* t._tag // => "Transformation"
-* ```
-*
-* @see {@link transform} — simpler constructor from pure functions
-* @see {@link transformEffect} — constructor from effectful functions
-* @see {@link Transformation}
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 var makeTransformation = (options) => {
 	if (isTransformation(options)) return options;
 	return new Transformation(options.decode, options.encode);
 };
-var passthrough_ = /*#__PURE__*/ new Transformation(/*#__PURE__*/ passthrough$1(), /*#__PURE__*/ passthrough$1());
+var passthrough_ = new Transformation(passthrough$1(), passthrough$1());
 function passthrough() {
 	return passthrough_;
 }
-/**
-* Decodes a `string` into a `number` and encodes a `number` back to a
-* `string`.
-*
-* **When to use**
-*
-* Use when you need a schema transformation to parse numeric strings from APIs,
-* form data, or URL parameters.
-*
-* **Details**
-*
-* Decoding coerces the string to a number like `Number(s)`. Encoding coerces
-* the number to a string like `String(n)`, except that negative zero is
-* preserved as `"-0"`. This does not validate that the result is finite;
-* combine with `Schema.Finite` or `Schema.Int` for stricter checks.
-*
-* **Example** (Converting a string to a number)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaTransformation } from "effect"
-*
-* const schema = Schema.String.pipe(
-*   Schema.decodeTo(Schema.Number, SchemaTransformation.numberFromString)
-* )
-* Schema.decodeSync(schema)("42") // => 42
-* ```
-*
-* @see {@link bigintFromString}
-* @see {@link transform}
-*
-* @stability stable
-* @category converting
-* @since 4.0.0
-*/
-var numberFromString = /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
+var numberFromString = new Transformation(Number$3(), transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
-/**
-* Represents Effect schemas as runtime trees.
-*
-* Every `Schema` has an AST made from nodes for declarations, primitives,
-* literals, arrays, objects, unions, suspended schemas, checks, annotations,
-* encoding links, and parsing context. Most users work with the higher-level
-* `Schema` module. Use `SchemaAST` when you need to inspect schema nodes, build
-* ASTs programmatically, change encoded or decoded views, collect issues, or
-* run low-level schema checks.
-*
-* @stability stable
-* @since 4.0.0
-*/
 function makeGuard(tag) {
 	return (ast) => ast._tag === tag;
 }
-/**
-* Narrows an {@link AST} to {@link Declaration}.
-*
-* **When to use**
-*
-* Use to recognize declaration AST nodes before running declaration-specific
-* handling.
-*
-* @see {@link Declaration} for the AST node type narrowed by this guard
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
-var isDeclaration = /*#__PURE__*/ makeGuard("Declaration");
-/**
-* Narrows an {@link AST} to {@link Never}.
-*
-* **When to use**
-*
-* Use to detect the AST node for a schema that can never match before handling
-* other schema variants.
-*
-* @see {@link Never} for the AST node type narrowed by this guard
-* @see {@link never} for the singleton `Never` AST instance
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
-var isNever = /*#__PURE__*/ makeGuard("Never");
-/**
-* Narrows an {@link AST} to {@link Literal}.
-*
-* **When to use**
-*
-* Use to recognize exact string, number, boolean, or bigint literal AST nodes.
-*
-* @see {@link Literal} for the AST node type narrowed by this guard
-* @see {@link LiteralValue} for the values stored by literal nodes
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
-var isLiteral = /*#__PURE__*/ makeGuard("Literal");
-/**
-* Narrows an {@link AST} to {@link UniqueSymbol}.
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
-var isUniqueSymbol = /*#__PURE__*/ makeGuard("UniqueSymbol");
-/**
-* Narrows an {@link AST} to {@link Arrays}.
-*
-* **When to use**
-*
-* Use to recognize array-like AST nodes before reading their element, rest, or
-* mutability metadata.
-*
-* @see {@link Arrays} for the AST node type narrowed by this guard
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
-var isArrays = /*#__PURE__*/ makeGuard("Arrays");
-/**
-* Narrows an {@link AST} to {@link Objects}.
-*
-* @stability stable
-* @category guards
-* @since 4.0.0
-*/
-var isObjects = /*#__PURE__*/ makeGuard("Objects");
-/**
-* Narrows an {@link AST} to {@link Suspend}.
-*
-* @stability stable
-* @category guards
-* @since 3.10.0
-*/
-var isSuspend = /*#__PURE__*/ makeGuard("Suspend");
-/**
-* Constructs a {@link Link}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
+var isDeclaration = makeGuard("Declaration");
+var isNever = makeGuard("Never");
+var isLiteral = makeGuard("Literal");
+var isUniqueSymbol = makeGuard("UniqueSymbol");
+var isArrays = makeGuard("Arrays");
+var isObjects = makeGuard("Objects");
+var isSuspend = makeGuard("Suspend");
 var Link = class {
 	to;
 	transformation;
@@ -6312,19 +2814,10 @@ var Link = class {
 		this.transformation = transformation;
 	}
 };
-/** @internal */
 var defaultParseOptions = {};
-/**
-* Constructs a {@link Context}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Context = class {
 	isOptional;
 	isMutable;
-	/** Used for constructor default values (e.g. `withConstructorDefault` API) */
 	constructorDefault;
 	annotations;
 	constructor(isOptional, isMutable, constructorDefault = void 0, annotations = void 0) {
@@ -6358,89 +2851,40 @@ function flipChecks(ast) {
 		encoding: void 0
 	});
 }
-/**
-* Constructs a {@link Null}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Null = class extends ASTNodeImpl {
 	_tag = "Null";
-	/** @internal */
 	getParser() {
 		return fromConst(this, null);
 	}
-	/** @internal */
 	getExpected() {
 		return "null";
 	}
 };
-var null_ = /*#__PURE__*/ new Null();
-/**
-* Constructs a {@link Undefined}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
+var null_ = new Null();
 var Undefined$1 = class extends ASTNodeImpl {
 	_tag = "Undefined";
-	/** @internal */
 	getParser() {
 		return fromConst(this, void 0);
 	}
-	/** @internal */
 	toCodecJson() {
 		return replaceEncoding(this, [undefinedToNull]);
 	}
-	/** @internal */
 	getExpected() {
 		return "undefined";
 	}
 };
-var undefinedToNull = /*#__PURE__*/ new Link(null_, /*#__PURE__*/ new Transformation(/*#__PURE__*/ transform$1(() => void 0), /*#__PURE__*/ transform$1(() => null)));
-var undefined_ = /*#__PURE__*/ new Undefined$1();
-/**
-* Constructs a {@link Unknown}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
+var undefinedToNull = new Link(null_, new Transformation(transform$1(() => void 0), transform$1(() => null)));
+var undefined_ = new Undefined$1();
 var Unknown$1 = class extends ASTNodeImpl {
 	_tag = "Unknown";
-	/** @internal */
 	getParser() {
 		return fromRefinement(this, isUnknown);
 	}
-	/** @internal */
 	getExpected() {
 		return "unknown";
 	}
 };
-/**
-* Provides the singleton {@link Unknown} AST instance.
-*
-* **When to use**
-*
-* Use when you need the reusable AST singleton for a schema node that accepts
-* every value while keeping parsed values opaque.
-*
-* @see {@link any} for the singleton that accepts every value as `any`
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
-var unknown = /*#__PURE__*/ new Unknown$1();
-/**
-* Constructs a {@link Literal}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
+var unknown = new Unknown$1();
 var Literal$1 = class extends ASTNodeImpl {
 	_tag = "Literal";
 	literal;
@@ -6449,23 +2893,18 @@ var Literal$1 = class extends ASTNodeImpl {
 		if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) throw new Error(`A numeric literal must be finite, got ${format$1(literal)}`);
 		this.literal = literal;
 	}
-	/** @internal */
 	getParser() {
 		return fromConst(this, this.literal);
 	}
-	/** @internal */
 	matchPart(s, _options) {
 		return s === globalThis.String(this.literal) ? this.literal : void 0;
 	}
-	/** @internal */
 	toCodecJson() {
 		return typeof this.literal === "bigint" ? literalToString(this) : this;
 	}
-	/** @internal */
 	toCodecStringTree() {
 		return typeof this.literal === "string" ? this : literalToString(this);
 	}
-	/** @internal */
 	getExpected() {
 		return typeof this.literal === "string" ? JSON.stringify(this.literal) : globalThis.String(this.literal);
 	}
@@ -6474,62 +2913,28 @@ function literalToString(ast) {
 	const literalAsString = globalThis.String(ast.literal);
 	return replaceEncoding(ast, [new Link(new Literal$1(literalAsString), new Transformation(transform$1(() => ast.literal), transform$1(() => literalAsString)))]);
 }
-/**
-* Constructs a {@link String}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var String$2 = class extends ASTNodeImpl {
 	_tag = "String";
-	/** @internal */
 	getParser() {
 		return fromRefinement(this, isString$1);
 	}
-	/** @internal */
 	matchPart(s, options) {
 		const checks = this.checks;
 		return checks && !options.disableChecks && collectIssues(checks, s, void 0, this, options) ? void 0 : s;
 	}
-	/** @internal */
 	getExpected() {
 		return "string";
 	}
 };
-/**
-* Provides the singleton {@link String} AST instance.
-*
-* **When to use**
-*
-* Use as the shared `SchemaAST` node for unconstrained JavaScript strings.
-*
-* @see {@link String} for the AST node class
-* @see {@link isString} for narrowing an AST to a string node
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
-var string = /*#__PURE__*/ new String$2();
-/**
-* Constructs a {@link Number}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
+var string = new String$2();
 var Number$2 = class extends ASTNodeImpl {
 	_tag = "Number";
-	/** @internal */
 	getParser() {
 		return fromRefinement(this, isNumber);
 	}
-	/** @internal */
 	matchKey(s, options) {
 		return this._match(isStringNumberRegExp, s, options);
 	}
-	/** @internal */
 	matchPart(s, options) {
 		return this._match(isStringFiniteRegExp, s, options);
 	}
@@ -6539,17 +2944,14 @@ var Number$2 = class extends ASTNodeImpl {
 		if (options.disableChecks || !this.checks) return value;
 		return collectIssues(this.checks, value, void 0, this, options) ? void 0 : value;
 	}
-	/** @internal */
 	toCodecJson() {
 		if (this.checks && (hasCheck(this.checks, "effect/schema/isFinite") || hasCheck(this.checks, "effect/schema/isInt"))) return this;
 		return replaceEncoding(this, [numberToJson]);
 	}
-	/** @internal */
 	toCodecStringTree() {
 		if (this.toCodecJson() === this) return replaceEncoding(this, [finiteToString]);
 		return replaceEncoding(this, [numberToString]);
 	}
-	/** @internal */
 	getExpected() {
 		return "number";
 	}
@@ -6557,63 +2959,17 @@ var Number$2 = class extends ASTNodeImpl {
 function hasCheck(checks, id) {
 	return checks.some((check) => check.annotations?.representation?.id === id || check._tag === "FilterGroup" && hasCheck(check.checks, id));
 }
-/**
-* Provides the singleton {@link Number} AST instance.
-*
-* **When to use**
-*
-* Use when you need the canonical `SchemaAST` node for schemas that accept any
-* JavaScript number value.
-*
-* @see {@link Number} for the AST node class and serialization behavior
-* @see {@link Literal} for exact finite numeric literal AST nodes
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
-var number = /*#__PURE__*/ new Number$2();
-/**
-* Constructs a {@link Boolean}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
+var number = new Number$2();
 var Boolean$2 = class extends ASTNodeImpl {
 	_tag = "Boolean";
-	/** @internal */
 	getParser() {
 		return fromRefinement(this, isBoolean);
 	}
-	/** @internal */
 	getExpected() {
 		return "boolean";
 	}
 };
-/**
-* Provides the singleton {@link Boolean} AST instance.
-*
-* **When to use**
-*
-* Use to reuse the standard AST node that accepts either `true` or `false` when
-* constructing schema ASTs directly.
-*
-* @see {@link Boolean} for the AST node class
-* @see {@link Literal} for exact boolean literal AST nodes
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
-var boolean = /*#__PURE__*/ new Boolean$2();
-/**
-* Constructs a {@link Arrays}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
+var boolean = new Boolean$2();
 var Arrays = class extends ASTNodeImpl {
 	_tag = "Arrays";
 	isMutable;
@@ -6632,7 +2988,6 @@ var Arrays = class extends ASTNodeImpl {
 		if (hasOptional && rest.length > 1) throw new Error("A required element cannot follow an optional element. ts(1257)");
 		for (let i = 1; i < rest.length; i++) if (isOptional(rest[i])) throw new Error("An optional element cannot follow a rest element. ts(1266)");
 	}
-	/** @internal */
 	getParser(compile, compileField = compile) {
 		const ast = this;
 		let elements;
@@ -6716,22 +3071,18 @@ var Arrays = class extends ASTNodeImpl {
 			}
 		};
 	}
-	/** @internal */
 	recur(recur) {
 		const elements = mapOrSame(this.elements, recur);
 		const rest = mapOrSame(this.rest, recur);
 		return elements === this.elements && rest === this.rest ? this : new Arrays(this.isMutable, elements, rest, this.annotations, this.checks, void 0, this.context, this.encodingChecks);
 	}
-	/** @internal */
 	flip(recur) {
 		return flipChecks(this.recur(recur));
 	}
-	/** @internal */
 	getExpected() {
 		return "array";
 	}
 };
-/** @internal */
 function stepArray(s, item, exit, i) {
 	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, i, exit);
 	const value = isSameExit(exit) ? item : exit[args];
@@ -6749,9 +3100,8 @@ var parseArrayOptions = {
 	},
 	step: stepArray
 };
-/** @internal */
-var parseArray = /*#__PURE__*/ iterateEager()(parseArrayOptions);
-var parseArrayConcurrent = /*#__PURE__*/ iterateConcurrent()(parseArrayOptions);
+var parseArray = iterateEager()(parseArrayOptions);
+var parseArrayConcurrent = iterateConcurrent()(parseArrayOptions);
 var wrapPropertyKeyIssue = (s, ast, key, exit) => {
 	if (exit.cause.reasons.length === 0) return exit;
 	const issue = getSchemaIssue(exit.cause);
@@ -6763,18 +3113,7 @@ var addIssue = (s, ast, issue) => {
 	if (s.issues) s.issues.push(issue);
 	else s.issues = [issue];
 };
-/**
-* floating point or integer, with optional exponent
-*
-* The mantissa alternation keeps rejection linear: `\d*\.?\d+` retries
-* every split of a long digit run.
-* @internal
-*/
 var FINITE_PATTERN = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?";
-/**
-* Returns the object keys that match the index signature parameter schema.
-* @internal
-*/
 function getIndexSignatureKeys(input, parameter, options = defaultParseOptions) {
 	let stringKeys;
 	let symbolKeys;
@@ -6790,13 +3129,6 @@ function getIndexSignatureKeys(input, parameter, options = defaultParseOptions) 
 	}
 	return go(parameterFromPropertyKey(toEncoded(parameter)));
 }
-/**
-* Constructs a {@link PropertySignature}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var PropertySignature = class {
 	name;
 	type;
@@ -6829,13 +3161,6 @@ function isIndexSignatureParameterEncodedSide(ast) {
 function isIndexSignatureParameter(ast) {
 	return isIndexSignatureParameterSide(ast) && isIndexSignatureParameterEncodedSide(ast);
 }
-/**
-* Constructs a {@link IndexSignature}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var IndexSignature = class {
 	parameter;
 	type;
@@ -6846,13 +3171,6 @@ var IndexSignature = class {
 		if (isOptional(type) || type.encoding !== void 0 && isOptional(toEncoded(type))) throw new Error("Cannot use `Schema.optionalKey` or `Schema.optional` with index signatures. Index signatures already allow keys to be absent; use `Schema.UndefinedOr` to allow `undefined` values.");
 	}
 };
-/**
-* Constructs a {@link Objects}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Objects = class extends ASTNodeImpl {
 	_tag = "Objects";
 	propertySignatures;
@@ -6864,7 +3182,6 @@ var Objects = class extends ASTNodeImpl {
 		this.indexSignatures = indexSignatures;
 		this.encodingChecks = encodingChecks;
 	}
-	/** @internal */
 	getParser(compile, compileField = compile) {
 		const ast = this;
 		const hasProperties = ast.propertySignatures.length;
@@ -7028,7 +3345,6 @@ var Objects = class extends ASTNodeImpl {
 			return succeed(out);
 		};
 	}
-	/** @internal */
 	recur(recur, recurParameter = recur) {
 		const props = mapOrSame(this.propertySignatures, (ps) => {
 			const t = recur(ps.type);
@@ -7045,17 +3361,14 @@ var Objects = class extends ASTNodeImpl {
 			encoding: void 0
 		});
 	}
-	/** @internal */
 	flip(recur) {
 		return flipChecks(this.recur(recur));
 	}
-	/** @internal */
 	getExpected() {
 		if (this.propertySignatures.length === 0 && this.indexSignatures.length === 0) return "object | array";
 		return "object";
 	}
 };
-/** @internal */
 function stepProperty(s, p, exit) {
 	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, p.name, exit);
 	if (isSameExit(exit)) return;
@@ -7076,30 +3389,25 @@ var parsePropertiesOptions = {
 	},
 	step: stepProperty
 };
-/** @internal */
-var parseProperties = /*#__PURE__*/ iterateEager()(parsePropertiesOptions);
-var parsePropertiesConcurrent = /*#__PURE__*/ iterateConcurrent()(parsePropertiesOptions);
+var parseProperties = iterateEager()(parsePropertiesOptions);
+var parsePropertiesConcurrent = iterateConcurrent()(parsePropertiesOptions);
 function combineChecks(a, b) {
 	if (!a) return b;
 	if (!b) return a;
 	return [...a, ...b];
 }
-/** @internal */
 function struct(fields, checks, annotations) {
 	return new Objects(ownEnumerableKeys(fields).map((key) => {
 		return new PropertySignature(key, fields[key].ast);
 	}), [], annotations, checks);
 }
-/** @internal */
 function getAST(self) {
 	return self.ast;
 }
-/** @internal */
 function union(members, options, checks) {
 	return new Union$1(members.map(getAST), options, void 0, checks);
 }
-/** @internal */
-var toCandidate = /*#__PURE__*/ memoizeIdempotent((ast) => {
+var toCandidate = memoizeIdempotent((ast) => {
 	while (true) {
 		if (isSuspend(ast)) return unknown;
 		const encoding = ast.encoding;
@@ -7152,7 +3460,6 @@ function getCandidateTypes(ast) {
 		];
 	}
 }
-/** @internal */
 function collectSentinels(ast) {
 	switch (ast._tag) {
 		default: return [];
@@ -7195,18 +3502,12 @@ function collectSentinels(ast) {
 		case "Suspend": return collectSentinels(ast.thunk());
 	}
 }
-var candidateIndexCache = /*#__PURE__*/ new WeakMap();
-var emptyCandidates = /*#__PURE__*/ Object.freeze([]);
+var candidateIndexCache = new WeakMap();
+var emptyCandidates = Object.freeze([]);
 var getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
-var objectPrototypeKeys = /*#__PURE__*/ new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
-/**
-* Fields named after `Object.prototype` members must be own properties.
-*
-* @internal
-*/
+var objectPrototypeKeys = new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
 var requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
 var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
-/** @internal */
 function getCandidateIndex(types) {
 	let index = candidateIndexCache.get(types);
 	if (index) return index;
@@ -7221,7 +3522,7 @@ function getCandidateIndex(types) {
 		const encoded = toCandidate(a);
 		if (isNever(encoded)) continue;
 		if (isLiteral(encoded) || isUniqueSymbol(encoded)) {
-			literalCandidates ??= /* @__PURE__ */ new Map();
+			literalCandidates ??= new Map();
 			const literal = isLiteral(encoded) ? encoded.literal : encoded.symbol;
 			literalOf[i] = literal;
 			let arr = literalCandidates.get(literal);
@@ -7230,14 +3531,14 @@ function getCandidateIndex(types) {
 		} else onlyLiterals = false;
 		const sentinels = collectSentinels(encoded);
 		if (sentinels.length) {
-			bySentinel ??= /* @__PURE__ */ new Map();
+			bySentinel ??= new Map();
 			sentinelCandidateCount++;
 			for (const { key, literal } of sentinels) {
 				let entry = bySentinel.get(key);
-				if (!entry) bySentinel.set(key, entry = [/* @__PURE__ */ new Map(), /* @__PURE__ */ new Set()]);
+				if (!entry) bySentinel.set(key, entry = [new Map(), new Set()]);
 				entry[1].add(i);
 				let indexes = entry[0].get(literal);
-				if (!indexes) entry[0].set(literal, indexes = /* @__PURE__ */ new Set());
+				if (!indexes) entry[0].set(literal, indexes = new Set());
 				indexes.add(i);
 			}
 		} else {
@@ -7253,7 +3554,7 @@ function getCandidateIndex(types) {
 		index = (input) => literalCandidates.get(input) ?? emptyCandidates;
 	} else if (bySentinel?.size === 1 && !otherwise) {
 		const [key, [byValue]] = bySentinel.entries().next().value;
-		const candidates = /* @__PURE__ */ new Map();
+		const candidates = new Map();
 		for (const [literal, indexes] of byValue) candidates.set(literal, Object.freeze(Array.from(indexes)));
 		const all = Object.freeze(types.map((_, i) => i));
 		index = (input, isConstructor) => {
@@ -7309,13 +3610,6 @@ function getCandidateIndex(types) {
 	candidateIndexCache.set(types, index);
 	return index;
 }
-/**
-* Constructs a {@link Union}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Union$1 = class extends ASTNodeImpl {
 	_tag = "Union";
 	types;
@@ -7327,7 +3621,6 @@ var Union$1 = class extends ASTNodeImpl {
 		this.options = options;
 		this.encodingChecks = encodingChecks;
 	}
-	/** @internal */
 	getParser(compile, compileField) {
 		const ast = this;
 		const isConstructor = compileField !== void 0;
@@ -7346,7 +3639,6 @@ var Union$1 = class extends ASTNodeImpl {
 			return parseUnionCandidates(ast, parser, candidates, input, options);
 		};
 	}
-	/** @internal */
 	recur(recur) {
 		const types = mapOrSame(this.types, recur);
 		return types === this.types ? this : copy(this, {
@@ -7354,18 +3646,15 @@ var Union$1 = class extends ASTNodeImpl {
 			encoding: void 0
 		});
 	}
-	/** @internal */
 	flip(recur) {
 		return flipChecks(this.recur(recur));
 	}
-	/** @internal */
 	matchPart(s, options) {
 		for (const type of this.types) {
 			const out = type.matchPart(s, options);
 			if (out !== void 0) return out;
 		}
 	}
-	/** @internal */
 	getExpected(getExpected) {
 		const expected = this.annotations?.expected;
 		if (typeof expected === "string") return expected;
@@ -7426,7 +3715,7 @@ function resumeUnion(eff, state) {
 		return fail$1(new AnyOf(state.ast, state.issues ?? [], state.input, state.options));
 	});
 }
-var parseUnion = /*#__PURE__*/ iterateEager()({
+var parseUnion = iterateEager()({
 	onItem(s, i) {
 		return s.parser(i)(s.input, s.options);
 	},
@@ -7447,10 +3736,10 @@ var parseUnion = /*#__PURE__*/ iterateEager()({
 		}
 	}
 });
-var nonFiniteLiterals = /*#__PURE__*/ new Union$1([
-	/*#__PURE__*/ new Literal$1("Infinity"),
-	/*#__PURE__*/ new Literal$1("-Infinity"),
-	/*#__PURE__*/ new Literal$1("NaN")
+var nonFiniteLiterals = new Union$1([
+	new Literal$1("Infinity"),
+	new Literal$1("-Infinity"),
+	new Literal$1("NaN")
 ]);
 function formatIsMutable(isMutable) {
 	return isMutable ? "" : "readonly ";
@@ -7462,20 +3751,10 @@ function memoizeThunk(thunk) {
 	let ast;
 	return () => ast ??= thunk();
 }
-/**
-* Constructs a {@link Filter}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var Filter = class extends Class$1 {
 	_tag = "Filter";
 	run;
 	annotations;
-	/**
-	* Whether the parsing process should be aborted after this check has failed.
-	*/
 	aborted;
 	constructor(run, annotations = void 0, aborted = false) {
 		super();
@@ -7496,13 +3775,6 @@ var Filter = class extends Class$1 {
 		return new FilterGroup([this, other], annotations);
 	}
 };
-/**
-* Constructs a {@link FilterGroup}.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var FilterGroup = class extends Class$1 {
 	_tag = "FilterGroup";
 	checks;
@@ -7522,11 +3794,9 @@ var FilterGroup = class extends Class$1 {
 		return new FilterGroup([this, other], annotations);
 	}
 };
-/** @internal */
 function makeFilter$1(filter, annotations, aborted = false) {
 	return new Filter((input, ast, options) => normalizeFilterOutput(ast, filter(input, ast, options), input, options), annotations, aborted);
 }
-/** @internal */
 function isFinite(annotations) {
 	return makeFilter$1((n) => globalThis.Number.isFinite(n), {
 		expected: "a finite number",
@@ -7539,48 +3809,7 @@ function isFinite(annotations) {
 		...annotations
 	});
 }
-var numberToJson = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([/* @__PURE__ */ appendChecks(number, [/*#__PURE__*/ isFinite()]), nonFiniteLiterals]), /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => globalThis.Number.isFinite(n) ? n : globalThis.String(n))));
-/**
-* Creates a {@link Filter} that validates strings by running `RegExp.test`.
-*
-* **When to use**
-*
-* Use when string validation should be represented as a schema `Filter` backed
-* by a regular expression.
-*
-* **Details**
-*
-* The filter can be used with `Schema.check` or attached directly to a
-* `String` AST node through checks. The regular expression is cloned and its
-* `lastIndex` is reset before each test, so global and sticky expressions are
-* deterministic and the provided regular expression is not mutated. The
-* regular expression source is stored in annotations for serialization and
-* arbitrary generation.
-*
-* **Gotchas**
-*
-* Arbitrary metadata preserves both `regExp.source` and `regExp.flags`.
-* Implementations that cannot consume all flags may still use the source as a
-* generation hint because the Schema filter validates every generated value.
-* JSON Schema has no way to carry JavaScript regular-expression flags. Unless
-* annotations provide `toJsonSchema`, the RegExp constraint is omitted from
-* JSON Schema export.
-*
-* **Example** (Validating an email pattern)
-*
-* ```ts import.meta.vitest
-* import { SchemaAST } from "effect"
-*
-* const emailFilter = SchemaAST.isPattern(/^[^@]+@[^@]+$/)
-* emailFilter.run("alice@example.com", SchemaAST.string, {}) // => undefined
-* emailFilter.run("invalid", SchemaAST.string, {})?._tag // => "InvalidValue"
-* ```
-*
-* @see {@link Filter}
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
+var numberToJson = new Link(new Union$1([appendChecks(number, [isFinite()]), nonFiniteLiterals]), new Transformation(Number$3(), transform$1((n) => globalThis.Number.isFinite(n) ? n : globalThis.String(n))));
 function isPattern(regExp, annotations) {
 	const copy = new globalThis.RegExp(regExp);
 	const payload = {
@@ -7601,7 +3830,7 @@ function isPattern(regExp, annotations) {
 		...annotations
 	});
 }
-var bodyOwners = /*#__PURE__*/ new WeakMap();
+var bodyOwners = new WeakMap();
 function copy(ast, changes) {
 	return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, changes);
 }
@@ -7610,7 +3839,6 @@ function copyBody(ast, changes) {
 	bodyOwners.set(out, getContextOwner(ast));
 	return out;
 }
-/** @internal */
 function getContextOwner(ast) {
 	const existing = bodyOwners.get(ast);
 	if (existing !== void 0) return existing;
@@ -7619,22 +3847,18 @@ function getContextOwner(ast) {
 	bodyOwners.set(ast, owner);
 	return owner;
 }
-/** @internal */
 function replaceEncoding(ast, encoding) {
 	return ast.encoding === encoding ? ast : copyBody(ast, { encoding });
 }
-/** @internal */
 function replaceContext(ast, context) {
 	if (ast.context === context) return ast;
 	const owner = getContextOwner(ast);
 	if (owner.context === context && owner.encoding === ast.encoding) return owner;
 	return copyBody(ast, { context });
 }
-/** @internal */
 function getLastEncoding(ast) {
 	return ast.encoding ? getLastEncoding(ast.encoding[ast.encoding.length - 1].to) : ast;
 }
-/** @internal */
 function annotate(ast, annotations) {
 	if (ast.checks) return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)));
 	return copy(ast, { annotations: {
@@ -7642,17 +3866,14 @@ function annotate(ast, annotations) {
 		...annotations
 	} });
 }
-/** @internal */
 function replaceChecks(ast, checks) {
 	if (ast._tag === "Suspend" && checks) throw new Error("Cannot add checks to Suspend");
 	if (ast.checks === checks) return ast;
 	return copy(ast, { checks });
 }
-/** @internal */
 function appendChecks(ast, checks) {
 	return replaceChecks(ast, combineChecks(ast.checks, checks));
 }
-/** @internal */
 function mapLink(link, f) {
 	const to = f(link.to);
 	return to === link.to ? link : new Link(to, link.transformation);
@@ -7668,11 +3889,9 @@ function mapLast(items, f) {
 function updateLastLink(encoding, f) {
 	return mapLast(encoding, (link) => mapLink(link, f));
 }
-/** @internal */
 function applyToLastLink(f) {
 	return (ast) => ast.encoding ? replaceEncoding(ast, updateLastLink(ast.encoding, f)) : ast;
 }
-/** @internal */
 function applyToSelfOrLastLinkEncodingIdempotent(f, options) {
 	function out(ast) {
 		if (ast.encoding) {
@@ -7711,35 +3930,14 @@ function setContextFlag(key) {
 	const last = applyToLastLink(set);
 	return set;
 }
-/** @internal */
 function annotateKey(ast, annotations) {
 	return updateContext(ast, void 0, void 0, void 0, ast.context ? {
 		...ast.context.annotations,
 		...annotations
 	} : annotations);
 }
-/** @internal */
-var optionalKey = /*#__PURE__*/ setContextFlag("isOptional");
-/** @internal */
-var optional$1 = /*#__PURE__*/ memoize((ast) => optionalKey(new Union$1([ast, undefined_])));
-/**
-* Attaches a `Transformation` to the `to` AST, making it decode from the
-* `from` AST and encode back to it.
-*
-* **Details**
-*
-* This is the low-level primitive behind `Schema.decodeTo`. It appends a
-* {@link Link} to the `to` node's encoding chain.
-*
-* - Returns a new AST with the same type as `to`.
-*
-* @see {@link Link}
-* @see {@link Encoding}
-* @see {@link flip}
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
+var optionalKey = setContextFlag("isOptional");
+var optional$1 = memoize((ast) => optionalKey(new Union$1([ast, undefined_])));
 function decodeTo$1(from, to, transformation) {
 	return appendTransformation(from, transformation, to);
 }
@@ -7773,29 +3971,13 @@ function parseParameter(ast) {
 		parameters
 	};
 }
-/** @internal */
 function record(key, value) {
 	const { literals, parameters: indexSignatures } = parseParameter(key);
 	return new Objects(literals.map((literal) => new PropertySignature(literal, value)), indexSignatures.map((parameter) => new IndexSignature(parameter, value)));
 }
-/**
-* Returns `true` if the AST node represents an optional property.
-*
-* **Details**
-*
-* Checks `ast.context?.isOptional`. Defaults to `false` when no
-* {@link Context} is set.
-*
-* @see `Schema.optionalKey`
-* @see {@link Context}
-* @stability stable
-* @category predicates
-* @since 4.0.0
-*/
 function isOptional(ast) {
 	return ast.context?.isOptional ?? false;
 }
-/** @internal */
 function isMutable(ast) {
 	return ast.context?.isMutable ?? false;
 }
@@ -7811,7 +3993,7 @@ function extractStructuralChecks(checks) {
 	return isArrayNonEmpty(out) ? out : void 0;
 }
 function everyNode(root, predicate, proven) {
-	const nodes = /* @__PURE__ */ new Set([root]);
+	const nodes = new Set([root]);
 	for (const ast of nodes) {
 		if (proven?.has(ast)) continue;
 		if (!predicate(ast)) return false;
@@ -7824,7 +4006,7 @@ function everyNode(root, predicate, proven) {
 		return child;
 	}
 }
-var preservesShape = /*#__PURE__*/ new WeakSet();
+var preservesShape = new WeakSet();
 function projectChecks(ast, checks) {
 	const structural = isArrays(ast) || isObjects(ast) || isDeclaration(ast) && ast.typeParameters.length > 0;
 	if (structural && checks.every(isStructuralCheck) || everyNode(ast, (node) => !node.encoding && !isSuspend(node), preservesShape)) return checks;
@@ -7840,40 +4022,14 @@ function canReuse(root, edge) {
 	}
 	return everyNode(root, same);
 }
-var types = /*#__PURE__*/ new WeakMap();
-var reversed = /*#__PURE__*/ new WeakMap();
-var encoded = /*#__PURE__*/ new WeakSet();
-var reprojected = /*#__PURE__*/ new WeakSet();
-var flippedFrom = /*#__PURE__*/ new WeakMap();
-var flippedThunks = /*#__PURE__*/ new WeakMap();
-/**
-* Strips all encoding transformations from an AST, returning the decoded
-* (type-level) representation.
-*
-* **Details**
-*
-* - Memoized: same input reference → same output reference.
-* - Recursively walks into composite nodes ({@link Arrays}, {@link Objects},
-*   {@link Union}, {@link Suspend}).
-*
-* **Example** (Getting the type AST)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaAST } from "effect"
-*
-* const schema = Schema.NumberFromString
-* const typeAst = SchemaAST.toType(schema.ast)
-* typeAst._tag // => "Number"
-* ```
-*
-* @see {@link toEncoded}
-* @see {@link flip}
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
+var types = new WeakMap();
+var reversed = new WeakMap();
+var encoded = new WeakSet();
+var reprojected = new WeakSet();
+var flippedFrom = new WeakMap();
+var flippedThunks = new WeakMap();
 var toType = (ast) => flippedFrom.has(ast) ? toFlippedType(ast) : stripEncoding(ast);
-var toFlippedType = /*#__PURE__*/ memoize((ast) => {
+var toFlippedType = memoize((ast) => {
 	const source = flippedFrom.get(ast);
 	if (source && encoded.has(source)) return source;
 	const out = stripEncoding(ast);
@@ -7909,33 +4065,6 @@ function projectType(ast) {
 	});
 	return type === ast && hasDirectionalParser(type) && flippedFrom.has(ast) ? copy(type, {}) : type;
 }
-/**
-* Returns the encoded (wire-format) AST by flipping and then stripping
-* encodings.
-*
-* **Details**
-*
-* Equivalent to `toType(flip(ast))`. This gives you the AST that describes
-* the shape of the serialized/encoded data.
-*
-* - Memoized: same input reference → same output reference.
-*
-* **Example** (Getting the encoded AST)
-*
-* ```ts import.meta.vitest
-* import { Schema, SchemaAST } from "effect"
-*
-* const schema = Schema.NumberFromString
-* const encodedAst = SchemaAST.toEncoded(schema.ast)
-* encodedAst._tag // => "String"
-* ```
-*
-* @see {@link toType}
-* @see {@link flip}
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
 var toEncoded = (ast) => toType(flip(ast));
 function flipEncoding(ast, encoding) {
 	let from = replaceEncoding(ast, void 0);
@@ -7947,25 +4076,7 @@ function flipEncoding(ast, encoding) {
 	const to = flip(from);
 	return replaceEncoding(to, to.encoding ? [...to.encoding, ...reversed] : reversed);
 }
-/**
-* Swaps the decode and encode directions of an AST's {@link Encoding} chain.
-*
-* **Details**
-*
-* After flipping, what was decoding becomes encoding and vice versa. This is
-* the core operation behind `Schema.encodeEffect` — encoding a value is decoding
-* with a flipped SchemaAST.
-*
-* - Memoized: same input reference → same output reference.
-* - Recursively walks composite nodes.
-*
-* @see {@link toType}
-* @see {@link toEncoded}
-* @stability stable
-* @category transforming
-* @since 4.0.0
-*/
-var flip = /*#__PURE__*/ memoize((ast) => {
+var flip = memoize((ast) => {
 	const out = flipAST(ast);
 	if (out !== ast) flippedFrom.set(out, ast);
 	return out;
@@ -8010,7 +4121,7 @@ function fromConst(ast, value) {
 		return fail$1(new InvalidType(ast, input, options));
 	};
 }
-var refinements = /*#__PURE__*/ new WeakMap();
+var refinements = new WeakMap();
 function fromRefinement(ast, refinement) {
 	const parser = (input, options) => {
 		if (input === missing) return missingExit;
@@ -8020,17 +4131,15 @@ function fromRefinement(ast, refinement) {
 	refinements.set(parser, refinement);
 	return parser;
 }
-/** @internal */
-var parameterFromPropertyKey = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdempotent((ast) => {
+var parameterFromPropertyKey = applyToSelfOrLastLinkEncodingIdempotent((ast) => {
 	switch (ast._tag) {
 		default: return ast;
 		case "Number": return ast.toCodecStringTree();
 		case "Union": return ast.recur(parameterFromPropertyKey);
 	}
 });
-var isStringFiniteRegExp = /*#__PURE__*/ new globalThis.RegExp(`^${FINITE_PATTERN}$`);
-var isStringNumberRegExp = /*#__PURE__*/ new globalThis.RegExp(`^(?:${FINITE_PATTERN}|Infinity|-Infinity|NaN)$`);
-/** @internal */
+var isStringFiniteRegExp = new globalThis.RegExp(`^${FINITE_PATTERN}$`);
+var isStringNumberRegExp = new globalThis.RegExp(`^(?:${FINITE_PATTERN}|Infinity|-Infinity|NaN)$`);
 function isStringFinite(annotations) {
 	return isPattern(isStringFiniteRegExp, {
 		expected: "a string representing a finite number",
@@ -8042,10 +4151,9 @@ function isStringFinite(annotations) {
 		...annotations
 	});
 }
-var finiteString = /*#__PURE__*/ appendChecks(string, [/*#__PURE__*/ isStringFinite()]);
-var finiteToString = /*#__PURE__*/ new Link(finiteString, numberFromString);
-var numberToString = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([finiteString, nonFiniteLiterals]), numberFromString);
-/** @internal */
+var finiteString = appendChecks(string, [isStringFinite()]);
+var finiteToString = new Link(finiteString, numberFromString);
+var numberToString = new Link(new Union$1([finiteString, nonFiniteLiterals]), numberFromString);
 function collectIssues(checks, value, issues, ast, options) {
 	for (let i = 0; i < checks.length; i++) {
 		const check = checks[i];
@@ -8064,7 +4172,6 @@ function collectIssues(checks, value, issues, ast, options) {
 	}
 	return issues;
 }
-/** @internal */
 function getConstructorDescriptor(ast) {
 	if (!isDeclaration(ast)) return void 0;
 	const getDescriptor = ast.annotations?.[CONSTRUCTOR_ANNOTATION_KEY];
@@ -8102,7 +4209,6 @@ function compileTransformationUnsafe(transformation) {
 	}
 }
 var fromOptionalEffect = (effect) => flatMapEager(effect, fromOptionExit);
-/** @internal */
 var wrapEncoding = (ast, input, options, effect) => catchCause(effect, (cause) => failCauseSync(() => map(cause, (issue) => new Encoding(ast, issue, input, options))));
 function makeConstructorParser(descriptor, compile) {
 	const transform = compileTransformation(descriptor.link.transformation);
@@ -8129,12 +4235,10 @@ function withDefault(ast, parser) {
 		});
 	};
 }
-/** @internal */
 function compileField(ast, compile) {
 	const parser = compile(ast);
 	return ast.context?.constructorDefault === void 0 ? parser : withDefault(ast, parser);
 }
-/** @internal */
 function compile(ast, compile, compileField, base, specialize) {
 	if (ast._tag === "Declaration") for (const parameter of ast.typeParameters) compile(parameter);
 	const descriptor = compileField ? getConstructorDescriptor(ast) : void 0;
@@ -8218,11 +4322,9 @@ function compile(ast, compile, compileField, base, specialize) {
 	};
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/compilerRegistry.js
-/** @internal */
-var invalid = /*#__PURE__*/ Symbol();
-var cache = /*#__PURE__*/ new WeakMap();
+var invalid = Symbol();
+var cache = new WeakMap();
 var compiler;
-/** @internal */
 var compilerAdaptersEnabled = false;
 var decodeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve, ast, "parser") : resolve(ast).parser;
 var makeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve, ast, "makeEffect") : resolve(ast).makeEffect;
@@ -8284,7 +4386,6 @@ var CompilerEntry = class extends InterpretedEntry {
 		return this.save("makeEffect", compile(this.ast, child, (ast) => compileField(ast, child)));
 	}
 };
-/** @internal */
 function withDecode(fastDecode, decodeEffect) {
 	let detailed;
 	return (input, options) => {
@@ -8297,14 +4398,12 @@ function withDecode(fastDecode, decodeEffect) {
 		return (detailed ??= decodeEffect())(input, options);
 	};
 }
-/** @internal */
 function lazyParser(resolve, ast, operation) {
 	const entry = resolve(ast);
 	if (entry.compiled === void 0 || Object.hasOwn(entry, operation)) return entry[operation];
 	let parser;
 	return (input, options) => (parser ??= entry[operation])(input, options);
 }
-/** @internal */
 function resolve(ast) {
 	const cached = cache.get(ast);
 	if (cached !== void 0) return cached;
@@ -8313,91 +4412,15 @@ function resolve(ast) {
 	return entry;
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaParser.js
-/**
-* Runs schemas against real values.
-*
-* Schema parsers construct values from schema input, check whether a value
-* matches a schema, decode encoded input, and encode decoded values back to
-* their external form. This module exposes those operations through several
-* result styles, including `Effect`, `Promise`, `Exit`, `Option`, `Result`, and
-* synchronous functions that throw. It also contains the lower-level runner that
-* walks a schema AST and reports schema failures as `SchemaIssue.Issue` values.
-*
-* @stability stable
-* @since 4.0.0
-*/
-/**
-* Creates an effectful maker for the schema's decoded type side.
-*
-* **When to use**
-*
-* Use to construct decoded schema values in `Effect` while preserving
-* construction failures as `SchemaIssue.Issue` values in the error channel.
-*
-* **Details**
-*
-* The returned function accepts constructor input, applies constructor defaults,
-* runs type-side validation unless checks are disabled, and fails with a
-* `SchemaIssue.Issue` when construction fails.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function makeEffect(schema) {
 	const ast = schema.ast;
 	let entry;
 	return (input, options) => constructEffect(entry ??= resolve(toType(ast)), input, constructorParseOptions(options));
 }
-/**
-* Creates a synchronous maker that returns `Option.some` with the constructed
-* value on success, or `Option.none` when construction fails with schema issues.
-*
-* **When to use**
-*
-* Use when you need to validate schema constructor input and only care whether
-* construction succeeds, without exposing `SchemaIssue.Issue` details.
-*
-* **Gotchas**
-*
-* Only causes made entirely of schema issues are converted to `Option.none`.
-* Causes that contain defects, interruptions, or asynchronous work at this
-* synchronous boundary throw an `Error` whose cause is the underlying `Cause`.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function makeOption(schema) {
 	const parser = makeEffect(schema);
 	return (input, options) => exitToOption(runSyncExit(parser(input, options)));
 }
-/**
-* Creates a synchronous maker for the schema's decoded type side.
-*
-* **When to use**
-*
-* Use to construct decoded schema values synchronously when invalid input
-* should throw an `Error` whose cause is `SchemaIssue.Issue`.
-*
-* **Details**
-*
-* The returned function constructs a value from constructor input and throws an
-* `Error` with the `SchemaIssue.Issue` in its `cause` when construction fails.
-* Schema validation failures use the generic message `"Schema validation failed"`.
-* Format the `cause` explicitly with `SchemaIssue.makeFormatterDefault()` when
-* human-readable details are needed.
-*
-* **Gotchas**
-*
-* Causes that contain defects, interruptions, or asynchronous work at this
-* synchronous boundary throw an `Error` whose cause is the underlying `Cause`,
-* instead of being converted to a schema validation error.
-*
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function make$2(schema) {
 	return makeConstructorSync(toType(schema.ast));
 }
@@ -8453,9 +4476,8 @@ function constructSync(entry, input, options) {
 	return runSync(constructEffect(entry, input, parseOptions), constructorDefectMessage);
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
-/** @internal */
 var TypeId$2 = "~effect/Schema/Schema";
-var RebuildOptions = /*#__PURE__*/ Symbol();
+var RebuildOptions = Symbol();
 var SchemaProto = {
 	[TypeId$2]: TypeId$2,
 	get make() {
@@ -8498,7 +4520,6 @@ var SchemaProto = {
 		return make$1(ast, this[RebuildOptions]);
 	}
 };
-/** @internal */
 function make$1(ast, options) {
 	function Schema() {}
 	const self = Object.setPrototypeOf(Schema, SchemaProto);
@@ -8509,43 +4530,6 @@ function make$1(ast, options) {
 	return self;
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Struct.js
-/**
-* Wraps a plain function as a {@link Lambda} value so it can be used with
-* {@link map}, {@link mapPick}, and {@link mapOmit}.
-*
-* **When to use**
-*
-* Use to create a typed lambda for struct mapping APIs that need type-level
-* input and output tracking.
-*
-* **Details**
-*
-* The type parameter `L` encodes both the input and output types at the type
-* level, allowing the compiler to track how struct value types change. At
-* runtime, the returned value is the same function; `lambda` only adjusts the
-* type.
-*
-* **Example** (Wrapping values in arrays)
-*
-* ```ts import.meta.vitest
-* import { pipe, Struct } from "effect"
-*
-* interface AsArray extends Struct.Lambda {
-*   <A>(self: A): Array<A>
-*   readonly "~lambda.out": Array<this["~lambda.in"]>
-* }
-*
-* const asArray = Struct.lambda<AsArray>((a) => [a])
-* const result = pipe({ x: 1, y: "hello" }, Struct.map(asArray))
-* result // => { x: [1], y: ["hello"] }
-* ```
-*
-* @see {@link Lambda} – the type-level interface
-* @see {@link map} – apply a lambda to all struct values
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 var lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
@@ -8555,79 +4539,11 @@ var lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
 ({ ...BaseProto });
-/**
-* Creates a schema from an AST (Abstract Syntax Tree) node.
-*
-* **Details**
-*
-* This is the fundamental constructor for all schemas in the Effect Schema
-* library. It takes an AST node and wraps it in a fully-typed schema that
-* preserves all type information and provides the complete schema API.
-*
-* The `make` function is used internally to create all primitive schemas like
-* `String`, `Number`, `Boolean`, etc., as well as more complex schemas. It's
-* the bridge between the untyped AST representation and the strongly-typed
-* schema.
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 var make = make$1;
-/**
-* Marks a struct field as optional, allowing the key to be absent or
-* `undefined`.
-*
-* **Details**
-*
-* The resulting property may be absent or explicitly set to `undefined`.
-* Equivalent to `optionalKey(UndefinedOr(S))`.
-*
-* Use {@link optionalKey} instead if you want exact optional semantics (absent
-* only, not `undefined`).
-*
-* **Example** (Defining an optional field accepting undefined)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const schema = Schema.Struct({
-*   name: Schema.String,
-*   age: Schema.optional(Schema.Number)
-* })
-*
-* // { readonly name: string; readonly age?: number | undefined }
-* type Person = typeof schema.Type
-* ```
-*
-* @stability stable
-* @category combinators
-* @since 3.10.0
-*/
-var optional = /*#__PURE__*/ lambda((self) => {
+var optional = lambda((self) => {
 	const schema = UndefinedOr(self);
 	return make(optional$1(self.ast), { schema });
 });
-/**
-* Creates a schema for a single literal value (string, number, bigint, boolean, or null).
-*
-* **Example** (Defining a string literal)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const schema = Schema.Literal("hello")
-* // Type: Schema.Literal<"hello">
-* Schema.decodeSync(schema)("hello") // => "hello"
-* ```
-*
-* @see {@link Literals} for a schema that represents a union of literals.
-* @see {@link tag} for a schema that represents a literal value that can be
-* used as a discriminator field in tagged unions and has a constructor default.
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function Literal(literal) {
 	const out = make(new Literal$1(literal), {
 		literal,
@@ -8640,67 +4556,11 @@ function Literal(literal) {
 	});
 	return out;
 }
-/**
-* Schema for the `unknown` type. Accepts any value without validation.
-*
-* **When to use**
-*
-* Use as a top schema when you need to accept any input while preserving
-* TypeScript's `unknown` safety at use sites.
-*
-* @see {@link Any} for the `any` variant.
-* @stability stable
-* @category schemas
-* @since 3.10.0
-*/
-var Unknown = /*#__PURE__*/ make(unknown);
-/**
-* Schema for the `undefined` literal. Validates that the input is strictly `undefined`.
-*
-* @see {@link UndefinedOr} for a union with another schema.
-* @stability stable
-* @category schemas
-* @since 3.10.0
-*/
-var Undefined = /*#__PURE__*/ make(undefined_);
-/**
-* Schema for `string` values. Validates that the input is `typeof` `"string"`.
-*
-* @stability stable
-* @category schemas
-* @since 4.0.0
-*/
-var String$1 = /*#__PURE__*/ make(string);
-/**
-* Schema for `number` values, including `NaN`, `Infinity`, and `-Infinity`.
-*
-* **Details**
-*
-* Default JSON serializer:
-*
-* - Finite numbers are serialized as numbers.
-* - Non-finite values are serialized as strings (`"NaN"`, `"Infinity"`, `"-Infinity"`).
-*
-* @see {@link Finite} for a schema that excludes non-finite values.
-* @stability stable
-* @category schemas
-* @since 4.0.0
-*/
-var Number$1 = /*#__PURE__*/ make(number);
-/**
-* Schema for `boolean` values. Validates that the input is `typeof` `"boolean"`.
-*
-* **When to use**
-*
-* Use to validate values that are already JavaScript booleans.
-*
-* @see {@link BooleanFromBit} for a schema that decodes bit literals `0` or `1` into a boolean
-*
-* @stability stable
-* @category schemas
-* @since 4.0.0
-*/
-var Boolean$1 = /*#__PURE__*/ make(boolean);
+var Unknown = make(unknown);
+var Undefined = make(undefined_);
+var String$1 = make(string);
+var Number$1 = make(number);
+var Boolean$1 = make(boolean);
 function makeStruct(ast, fields) {
 	return make(ast, {
 		fields,
@@ -8710,104 +4570,16 @@ function makeStruct(ast, fields) {
 		}
 	});
 }
-/**
-* Defines a struct schema from a map of field schemas.
-*
-* **Details**
-*
-* Each field value is a schema. Use {@link optionalKey} or {@link optional} to
-* mark fields as optional, and {@link mutableKey} to mark them as mutable.
-* Field definitions are discovered from own enumerable string and symbol
-* properties of `fields`. Non-enumerable and inherited definitions are ignored.
-*
-* The resulting schema's `Type` is a readonly object type with the fields'
-* decoded types. The `Encoded` form mirrors the field schemas' encoded types.
-* Declared fields on the input may be non-enumerable or inherited and are copied
-* to own properties in the output. The `__proto__` field is accepted only when
-* it is an own property.
-* Parsing does not guarantee that output keys retain their input order.
-*
-* **Example** (Defining a basic struct)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const Person = Schema.Struct({
-*   name: Schema.String,
-*   age: Schema.Number,
-*   email: Schema.optionalKey(Schema.String)
-* })
-*
-* // { readonly name: string; readonly age: number; readonly email?: string }
-* type Person = typeof Person.Type
-*
-* Schema.decodeUnknownSync(Person)({ name: "Alice", age: 30 }) // => { name: "Alice", age: 30 }
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function Struct(fields) {
 	return makeStruct(struct(fields, void 0), fields);
 }
-/**
-* Defines a record schema whose dynamic properties are selected by a key schema
-* and decoded with a value schema.
-*
-* **Details**
-*
-* For dynamic keys, the key schema selects matching own properties and the
-* value schema decodes or encodes only those selected properties. Checks on
-* string, number, symbol, and template literal key schemas narrow which
-* properties are selected.
-*
-* For transformed key schemas, property selection is based on encoded property
-* names before the selected key is decoded.
-*
-* **Gotchas**
-*
-* Dynamic records reject value schemas wrapped with {@link optionalKey} or
-* {@link optional}. Index signatures already allow keys to be absent; use
-* {@link UndefinedOr} when existing entries may contain `undefined`. Optional
-* value schemas remain valid for finite literal keys, which become declared
-* properties.
-*
-* When decoded or encoded key transformations produce the same property key,
-* sequential parsing applies selected own properties in selection order, so
-* the later selected property overwrites the earlier value. Dynamic key
-* selection always examines own properties. Finite literal and enum keys are
-* declared fields and may therefore be inherited. Output key order is not
-* guaranteed.
-*
-* **Example** (Defining a string-keyed record of numbers)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const schema = Schema.Record(Schema.String, Schema.Number)
-*
-* // { readonly [x: string]: number }
-* type R = typeof schema.Type
-*
-* Schema.decodeUnknownSync(schema)({ a: 1, b: 2 }) // => { a: 1, b: 2 }
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function Record(key, value) {
 	return make(record(key.ast, value.ast), {
 		key,
 		value
 	});
 }
-/**
-* @category constructors
-* @since 4.0.0
-*/
-var ArraySchema = /*#__PURE__*/ lambda((schema) => make(new Arrays(false, [], [schema.ast]), { value: schema }));
+var ArraySchema = lambda((schema) => make(new Arrays(false, [], [schema.ast]), { value: schema }));
 function makeUnion(ast, members) {
 	return make(ast, {
 		members,
@@ -8817,62 +4589,9 @@ function makeUnion(ast, members) {
 		}
 	});
 }
-/**
-* Creates a union schema from a fixed-length tuple of member schemas. Members
-* are tested in order; the first match is returned.
-*
-* **Details**
-*
-* Optionally, specify `mode`:
-* - `"anyOf"` (default) — matches if any member matches.
-* - `"oneOf"` — matches if exactly one member matches.
-*
-* **Gotchas**
-*
-* Use an inline tuple or `as const`. Widened arrays, such as `Object.values(...)`
-* or `.map(...)` results, and open-ended tuples are unsupported despite being
-* accepted by the signature.
-*
-* **Example** (Defining a string or number union)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const schema = Schema.Union([Schema.String, Schema.Number])
-*
-* Schema.decodeUnknownSync(schema)("hello") // => "hello"
-* Schema.decodeUnknownSync(schema)(42) // => 42
-* ```
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
 function Union(members, options) {
 	return makeUnion(union(members, options, void 0), members);
 }
-/**
-* Creates a union schema from a fixed-length tuple of literal values.
-*
-* **Gotchas**
-*
-* Use an inline tuple or `as const` to preserve positions for `mapMembers` and
-* `transform`. Widened arrays and open-ended tuples are unsupported.
-*
-* **Example** (Defining status codes)
-*
-* ```ts import.meta.vitest
-* import { Schema } from "effect"
-*
-* const schema = Schema.Literals(["active", "inactive", "pending"])
-* Schema.decodeSync(schema)("active") // => "active"
-* ```
-*
-* @see {@link Literal} for a schema that represents a single literal.
-* @stability stable
-* @category constructors
-* @since 4.0.0
-*/
 function Literals(literals) {
 	const members = literals.map(Literal);
 	return make(union(members, void 0, void 0), {
@@ -8889,14 +4608,7 @@ function Literals(literals) {
 		}
 	});
 }
-/**
-* Creates a union schema of `S | undefined`.
-*
-* @stability stable
-* @category constructors
-* @since 3.10.0
-*/
-var UndefinedOr = /*#__PURE__*/ lambda((self) => Union([self, Undefined]));
+var UndefinedOr = lambda((self) => Union([self, Undefined]));
 function decodeTo(to, transformation) {
 	return (from) => {
 		return make(decodeTo$1(from.ast, to.ast, transformation ? makeTransformation(transformation) : passthrough()), {
@@ -9035,11 +4747,6 @@ Struct({
 	limit: optional(Number$1)
 });
 // ../../packages/shared/src/sha256.ts
-/**
-* Pure isomorphic FIPS 180-4 SHA-256, UTF-8, hex, and WebCrypto CSPRNG primitives.
-*
-* Strictly browser + WKWebView + Worker + Node safe (zero `node:*` imports, zero Node `Buffer`).
-*/
 var UTF8_ENCODER = new TextEncoder();
 var BYTE_TO_HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
 var SHA256_K = new Uint32Array([
@@ -9113,9 +4820,6 @@ var bytesToHex = (bytes) => {
 	for (let i = 0; i < bytes.length; i++) hex += BYTE_TO_HEX[bytes[i]];
 	return hex;
 };
-/**
-* Streaming FIPS 180-4 SHA-256 hasher supporting incremental `update()` calls.
-*/
 var Sha256 = class {
 	h0 = 1779033703;
 	h1 = 3144134277;
@@ -9125,9 +4829,9 @@ var Sha256 = class {
 	h5 = 2600822924;
 	h6 = 528734635;
 	h7 = 1541459225;
-	block = /* @__PURE__ */ new Uint8Array(64);
+	block = new Uint8Array(64);
 	blockView = new DataView(this.block.buffer);
-	w = /* @__PURE__ */ new Uint32Array(64);
+	w = new Uint32Array(64);
 	blockLen = 0;
 	totalBytes = 0;
 	finalized = false;
@@ -9213,7 +4917,7 @@ var Sha256 = class {
 		this.blockView.setUint32(56, Math.floor(this.totalBytes / 536870912) >>> 0, false);
 		this.blockView.setUint32(60, this.totalBytes * 8 >>> 0, false);
 		this.compressBlock(this.blockView, 0);
-		const out = /* @__PURE__ */ new Uint8Array(32);
+		const out = new Uint8Array(32);
 		const outView = new DataView(out.buffer);
 		outView.setUint32(0, this.h0, false);
 		outView.setUint32(4, this.h1, false);
@@ -9231,17 +4935,9 @@ var Sha256 = class {
 };
 var sha256Hex = (data) => new Sha256().update(data).digestHex();
 // ../../packages/shared/src/sdk-codegen.ts
-/**
-* Deterministic Offline Workspace SDK Code Generator (`openagents sdk generate` / `oa-pro sdk generate`, `#14529`)
-* and `#authority` policy mirror (`apps/cli/sdk-rules.coax`).
-*
-* Consumes `/api/v1/catalog/export` (`ActionCatalogExportResponse` or `{ actions }`) with zero network calls
-* required in offline `--catalog` mode, emitting strict zero-dependency TypeScript (`workspace-client.ts`)
-* and Python 3.11+ (`workspace_client.py`) clients with deterministic SHA-256 drift verification (`--check`).
-*/
 var resolveInputSchema = (entry) => entry.inputSchema !== void 0 ? entry.inputSchema : entry.input_schema;
 var resolveOutputSchema = (entry) => entry.outputSchema !== void 0 ? entry.outputSchema : entry.output_schema;
-var TS_RESERVED = /* @__PURE__ */ new Set([
+var TS_RESERVED = new Set([
 	"break",
 	"case",
 	"catch",
@@ -9280,7 +4976,7 @@ var TS_RESERVED = /* @__PURE__ */ new Set([
 	"with",
 	"yield"
 ]);
-var PY_RESERVED = /* @__PURE__ */ new Set([
+var PY_RESERVED = new Set([
 	"False",
 	"None",
 	"True",
@@ -9394,7 +5090,7 @@ var renderTsTypeFromJsonSchema = (schema, depth = 0) => {
 		const props = isObjRecord(schema["properties"]) ? schema["properties"] : {};
 		const reqList = Array.isArray(schema["required"]) ? schema["required"].filter((k) => typeof k === "string") : [];
 		const reqSet = new Set(reqList);
-		const allKeys = Array.from(/* @__PURE__ */ new Set([...Object.keys(props), ...reqList])).sort();
+		const allKeys = Array.from(new Set([...Object.keys(props), ...reqList])).sort();
 		const allowExtra = schema["additionalProperties"] !== false;
 		if (allKeys.length === 0) return "Readonly<Record<string, unknown>>";
 		const lines = [];
@@ -9492,7 +5188,7 @@ var renderTypeScriptSdk = (actions, catalogSha256) => {
 	const inputTypeEntries = [];
 	const outputTypeEntries = [];
 	const metaEntries = [];
-	const domainGroups = /* @__PURE__ */ new Map();
+	const domainGroups = new Map();
 	for (const act of actions) {
 		const { domainRaw, verbRaw } = splitActionDomainAndVerb(act.name);
 		const domainProp = toCamelCase(domainRaw);
@@ -9641,7 +5337,7 @@ var renderPythonSdk = (actions, catalogSha256) => {
 		""
 	];
 	const metaEntries = [];
-	const domainGroups = /* @__PURE__ */ new Map();
+	const domainGroups = new Map();
 	for (const act of actions) {
 		const { domainRaw, verbRaw } = splitActionDomainAndVerb(act.name);
 		const domSnake = toSnakeCase(domainRaw);
@@ -9652,7 +5348,7 @@ var renderPythonSdk = (actions, catalogSha256) => {
 		if (isObjRecord(rawInSchema)) {
 			const props = isObjRecord(rawInSchema["properties"]) ? rawInSchema["properties"] : {};
 			const reqList = Array.isArray(rawInSchema["required"]) ? rawInSchema["required"].filter((k) => typeof k === "string") : [];
-			const allKeys = Array.from(/* @__PURE__ */ new Set([...Object.keys(props), ...reqList])).sort();
+			const allKeys = Array.from(new Set([...Object.keys(props), ...reqList])).sort();
 			const validIdentKeys = allKeys.filter((k) => /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(k) && !PY_RESERVED.has(k));
 			if (validIdentKeys.length > 0 && validIdentKeys.length === allKeys.length) {
 				typedDictName = `${classStem}Input`;
@@ -9838,7 +5534,7 @@ var admitSkillBundle = (files) => {
 	let hasSkillMd = false;
 	let pathEscape = false;
 	let secretLeak = false;
-	const seenPaths = /* @__PURE__ */ new Set();
+	const seenPaths = new Set();
 	const normalizedFiles = [];
 	for (const raw of files) {
 		const rel = raw.path.trim().replace(/\\/g, "/");
@@ -9951,7 +5647,7 @@ var runSyncSkillsCommand = async (deps) => {
 			for (const [k, v] of Object.entries(decoded.value["skills"])) if (typeof v === "string") baseShas[k] = v;
 		}
 	}
-	const localBundles = /* @__PURE__ */ new Map();
+	const localBundles = new Map();
 	if (node_fs.default.existsSync(skillsDir)) for (const entry of node_fs.default.readdirSync(skillsDir, { withFileTypes: true })) {
 		if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
 		const slug = entry.name;
@@ -9996,11 +5692,11 @@ var runSyncSkillsCommand = async (deps) => {
 		stderr(`oa-pro sync skills: failed to list remote skills (${remResp.status}).\n`);
 		return mapRpcExitCode(remResp.status);
 	}
-	const remoteMap = /* @__PURE__ */ new Map();
+	const remoteMap = new Map();
 	const remResult = isRecord(remResp.body["result"]) ? remResp.body["result"] : {};
 	const remSkills = Array.isArray(remResult["skills"]) ? remResult["skills"] : [];
 	for (const s of remSkills) if (isRecord(s) && typeof s["slug"] === "string" && typeof s["bundle_sha256"] === "string") remoteMap.set(s["slug"], s["bundle_sha256"]);
-	const allSlugs = Array.from(/* @__PURE__ */ new Set([...localBundles.keys(), ...remoteMap.keys()])).sort();
+	const allSlugs = Array.from(new Set([...localBundles.keys(), ...remoteMap.keys()])).sort();
 	const pushed = [];
 	const pulled = [];
 	const inSync = [];
@@ -10119,20 +5815,6 @@ var runArchDescribeCommand = async (deps) => {
 	return 0;
 };
 // src/standalone/oa-pro.ts
-/**
-* OpenAgents Pro Coding-Agent CLI, Plugin Installer & Session Auto-Resume Bridge (`oa-pro`, #14383).
-*
-* Commands:
-*   - `oa-pro install [--target all|claude|codex|desktop] [--dir <root>] [--project <id>] [--origin <url>]`
-*   - `oa-pro session-start [--cwd <dir>] [--repo <owner/name>] [--project <id>] [--session <id>] [--harness <h>] [--format markdown|json|claude-hook]`
-*   - `oa-pro ask|email|slack --project <id> [--to <recipient>] [--session <id>] [--harness <h>] [--cwd <dir>] [--resume auto|confirm] [--choice <id:label> ...] <prompt>`
-*   - `oa-pro remember [--scope user|project|team] [--project <id>] [--team <id>] [--key <k>] <text>`
-*   - `oa-pro consult --project <id> --to <@teammate> <question>`
-*   - `oa-pro surface --project <id> [--title <t>] <prompt>`
-*   - `oa-pro resume [--session <id>] [--harness <h>] [--cwd <dir>] [--apply] [--confirm <interactionId>] [--json]`
-*   - `oa-pro rpc <openagents.domain.verb> [--input <json|@file>] [--scope <s>] [--scope-id <id>] [--idempotency-key <k>] [--get] [--if-none-match <etag>] [--preview] [--token <t>] [--origin <url>]`
-*   - `oa-pro docs [uri] [--query <q>] [--token <t>] [--origin <url>]`
-*/
 var DEFAULT_ORIGIN = "https://openagents.com";
 var mapRpcExitCode = (httpStatus) => {
 	if (httpStatus >= 200 && httpStatus <= 299 || httpStatus === 304) return 0;
@@ -10366,10 +6048,10 @@ var installProPluginBundle = (input) => {
 	};
 };
 var parseFlagArgs = (argv) => {
-	const flags = /* @__PURE__ */ new Map();
-	const bools = /* @__PURE__ */ new Set();
+	const flags = new Map();
+	const bools = new Set();
 	const positional = [];
-	const booleanFlags = /* @__PURE__ */ new Set([
+	const booleanFlags = new Set([
 		"apply",
 		"json",
 		"help",

@@ -121,14 +121,17 @@ RUN mkdir -p /workspace-cache /home/node/.cache/coax-release /home/node/.local/s
 WORKDIR /opt/openagents-bridge
 COPY package.json ./package.root.json
 RUN CONVEX_VER="$(node -e 'const p = require("./package.root.json"); process.stdout.write((p.dependencies && p.dependencies.convex) || "^1.51.0")')" \
- && node -e 'const fs = require("node:fs"); fs.writeFileSync("package.json", JSON.stringify({ name: "openagents-sandbox-bridge", private: true, type: "module", dependencies: { convex: process.argv[1] } }, null, 2) + "\n")' "$CONVEX_VER" \
+ && node -e 'const fs = require("node:fs"); fs.writeFileSync("package.json", JSON.stringify({ name: "openagents-sandbox-bridge", private: true, type: "module", dependencies: { convex: process.argv[1], effect: "4.2.0", "@effect/platform-node": "4.2.0" } }, null, 2) + "\n")' "$CONVEX_VER" \
  && rm -f package.root.json \
  && npm install --omit=dev --no-audit --no-fund --ignore-scripts \
  && npm cache clean --force
 
+COPY src/acp/ ./src/acp/
+COPY src/sandbox/sandbox-runtime.ts ./src/sandbox/sandbox-runtime.ts
 COPY src/sandbox/convex-client.ts ./src/sandbox/convex-client.ts
 COPY src/sandbox/session-isolation.ts ./src/sandbox/session-isolation.ts
 COPY src/sandbox/workspace.ts ./src/sandbox/workspace.ts
+COPY src/sandbox/preview-chromium-host.ts ./src/sandbox/preview-chromium-host.ts
 COPY src/sandbox/preview-manager.ts ./src/sandbox/preview-manager.ts
 COPY src/sandbox/handoff.ts ./src/sandbox/handoff.ts
 COPY src/sandbox/providers.ts ./src/sandbox/providers.ts

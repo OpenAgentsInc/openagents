@@ -217,14 +217,20 @@ describe("Desktop BEP 52 Swarm Client Rich Telemetry, Redaction & Control IPC (#
       const weightsBuf = makeValidGgufPayload(1_572_864) // 1.5 MiB (2 BEP 52 pieces)
       const weightsSha = sha256Hex(weightsBuf)
 
-      // Local mock PirateFace server serving /api/trackers (including a :6970 passkey tracker to prove Coax redaction!), /s/qwen, and /api/torrents:
+      // Local mock PirateFace server serving /api/trackers (loopback passkey tracker to prove Coax redaction + cleartext :6970 tracker to prove #14535 rejection), /s/qwen, and /api/torrents:
+      let pfPort = 0
       const mockPfServer = http.createServer((req, res) => {
         const u = req.url ?? "/"
         if (u === "/api/trackers") {
           res.writeHead(200, { "Content-Type": "text/plain" })
           res.end(
-            "udp://127.0.0.1:65530/announce\nhttp://tracker.pirateface.co:6970/super_secret_passkey_token/announce\n"
+            `udp://127.0.0.1:65530/announce\nhttp://127.0.0.1:${pfPort}/super_secret_passkey_token/announce\nhttp://tracker.pirateface.co:6970/cleartext_passkey_must_drop/announce\n`
           )
+          return
+        }
+        if (u.startsWith("/super_secret_passkey_token/announce")) {
+          res.writeHead(200, { "Content-Type": "text/plain" })
+          res.end("d8:completei1e10:incompletei0e8:intervali900e5:peers0:e")
           return
         }
         if (u.startsWith("/s/")) {
@@ -253,7 +259,7 @@ describe("Desktop BEP 52 Swarm Client Rich Telemetry, Redaction & Control IPC (#
         res.end("not found")
       })
       await new Promise<void>((resolve) => mockPfServer.listen(0, "127.0.0.1", () => resolve()))
-      const pfPort = (mockPfServer.address() as { port: number }).port
+      pfPort = (mockPfServer.address() as { port: number }).port
 
       let seeder: SwarmSeedManager | null = null
       let manager: PsionicLocalModelManager | null = null
@@ -333,7 +339,12 @@ describe("Desktop BEP 52 Swarm Client Rich Telemetry, Redaction & Control IPC (#
         const deadline = Date.now() + 8_000
         while (Date.now() < deadline) {
           const snap = controller.buildSnapshot()
-          if ((snap.swarmSeeding?.torrents?.length ?? 0) >= 1) break
+          if (
+            (snap.swarmSeeding?.torrents?.length ?? 0) >= 1 &&
+            (snap.swarmSeeding?.trackers?.length ?? 0) >= 1
+          ) {
+            break
+          }
           await new Promise((r) => setTimeout(r, 40))
         }
 
@@ -343,15 +354,17 @@ describe("Desktop BEP 52 Swarm Client Rich Telemetry, Redaction & Control IPC (#
         expect(sw.listenPort).toBeGreaterThan(0)
         expect(sw.torrents?.length).toBe(1)
 
-        // Prove Coax redacted `:6970/super_secret_passkey_token/announce` BEFORE emitting over stdout:
+        // Prove Coax redacted `/<passkey>/announce` BEFORE emitting over stdout and rejected cleartext `:6970` (#14535):
         const rawJsonSnap = JSON.stringify(initialSnap)
         expect(rawJsonSnap).not.toContain("super_secret_passkey_token")
+        expect(rawJsonSnap).not.toContain("cleartext_passkey_must_drop")
         expect(rawJsonSnap).not.toContain("pfct_unit_test_secret_never_leak")
         expect(
           sw.trackers?.some(
-            (t) => t.url === "http://tracker.pirateface.co:6970/<redacted>/announce"
+            (t) => t.url === `http://127.0.0.1:${pfPort}/<redacted>/announce`
           )
         ).toBe(true)
+        expect(sw.trackers?.some((t) => t.url.includes("tracker.pirateface.co:6970"))).toBe(false)
 
         const torrentRow = sw.torrents![0]!
         expect(torrentRow.displayName).toBe("parakeet-tdt-0.6b.gguf")

@@ -687,6 +687,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
 
   it("emits periodic ': keepalive' SSE comments during quiet upstream reasoning pauses and cleans up the timer on completion", async () => {
     const activeKeepaliveTimers = new Set<unknown>()
+    let keepaliveFires = 0
     const origSetTimeout = globalThis.setTimeout
     const origClearTimeout = globalThis.clearTimeout
     const setSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
@@ -697,7 +698,10 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       const isKeepalive = ms === 18
       let timerId: ReturnType<typeof setTimeout>
       const wrapped = (...cbArgs: Array<unknown>) => {
-        if (isKeepalive) activeKeepaliveTimers.delete(timerId)
+        if (isKeepalive) {
+          keepaliveFires += 1
+          activeKeepaliveTimers.delete(timerId)
+        }
         return fn(...cbArgs)
       }
       timerId = origSetTimeout(wrapped, ms, ...args)
@@ -713,7 +717,13 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       const enc = new TextEncoder()
       const stream = new ReadableStream<Uint8Array>({
         async start(controller) {
-          await new Promise((resolve) => origSetTimeout(resolve, 55))
+          const waitDeadline = Date.now() + 500
+          while (
+            (keepaliveFires === 0 || activeKeepaliveTimers.size === 0) &&
+            Date.now() < waitDeadline
+          ) {
+            await new Promise((resolve) => origSetTimeout(resolve, 5))
+          }
           controller.enqueue(
             enc.encode(
               'data: {"choices":[{"index":0,"delta":{"content":"Done thinking"},"finish_reason":"stop"}]}\n\n'

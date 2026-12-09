@@ -60,14 +60,6 @@ var parseEnvFile = (filePath) => {
 	return out;
 };
 // src/standalone/oa-mcp.ts
-/**
-* OpenAgents Progressive MCP Tool Gateway & Code-Mode CLI (`oa-mcp`, #18 / #21).
-*
-* Works seamlessly across:
-*   1. Direct Sandbox Env (`OA_SANDBOX_GATEWAY_URL` / `OA_SANDBOX_BASE_URL` + `OA_SANDBOX_*_SECRET`)
-*   2. Cloud Run Sandbox (`OA_DESKTOP_AUTH_FILE` set)
-*   3. Direct Mac/Linux Desktop or CLI (`OA_DESKTOP_TOKEN` or `~/.openagents/desktop-bridge/bridge.env`)
-*/
 var DEFAULT_ORIGIN = "https://openagents.com";
 var MAX_CODE_CHARS = 65536;
 var DEFAULT_MAX_CALLS = 32;
@@ -237,7 +229,7 @@ var runLocalCodeMode = async ({ code, transport, projectId, maxCalls = DEFAULT_M
 		});
 		return first["value"];
 	};
-	const FORBIDDEN = /* @__PURE__ */ new Set([
+	const FORBIDDEN = new Set([
 		"constructor",
 		"__proto__",
 		"prototype",
@@ -251,7 +243,7 @@ var runLocalCodeMode = async ({ code, transport, projectId, maxCalls = DEFAULT_M
 			return makeProxy([...segments, prop]);
 		},
 		apply(_t, _thisArg, argArray) {
-			if (segments.length === 0) return Promise.reject(/* @__PURE__ */ new Error("Specify a tool path such as tools.openagents.projects.list({})"));
+			if (segments.length === 0) return Promise.reject(new Error("Specify a tool path such as tools.openagents.projects.list({})"));
 			return dispatch(segments.join("."), argArray[0] ?? {});
 		}
 	});
@@ -268,7 +260,7 @@ var runLocalCodeMode = async ({ code, transport, projectId, maxCalls = DEFAULT_M
 	try {
 		const script = new node_vm.default.Script(`(async () => {\n"use strict";\n${code}\n})()`, { filename: "oa-mcp-execute.js" });
 		const value = await Promise.race([script.runInContext(ctx, { timeout: boundedTimeout }), new Promise((_resolve, reject) => {
-			timer = setTimeout(() => reject(/* @__PURE__ */ new Error(`BudgetExceeded: execution timed out after ${boundedTimeout}ms`)), boundedTimeout);
+			timer = setTimeout(() => reject(new Error(`BudgetExceeded: execution timed out after ${boundedTimeout}ms`)), boundedTimeout);
 		})]);
 		const parsedPlain = parseJsonSafe(JSON.stringify(value ?? null) || "null");
 		const plain = parsedPlain.ok ? parsedPlain.value : null;

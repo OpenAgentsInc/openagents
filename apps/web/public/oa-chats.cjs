@@ -58,14 +58,6 @@ var parseEnvFile = (filePath) => {
 	return out;
 };
 // src/standalone/oa-chats.ts
-/**
-* OpenAgents tenant-scoped cross-chat & project thread reader CLI (`oa-chats`).
-*
-* Works seamlessly across:
-*   1. Direct Sandbox Env (`OA_SANDBOX_BASE_URL` + `OA_SANDBOX_SESSION_SECRET` / `OA_SANDBOX_CHATS_SECRET`)
-*   2. Cloud Run Sandbox (`OA_DESKTOP_AUTH_FILE` set)
-*   3. Direct Mac/Linux Desktop or CLI (`OA_DESKTOP_TOKEN` or `~/.openagents/desktop-bridge/bridge.env`)
-*/
 var readTransport = (opts = {}) => {
 	const env = opts.env ?? process.env;
 	const directBaseUrl = (env["OA_SANDBOX_BASE_URL"] ?? "").trim().replace(/\/+$/, "");

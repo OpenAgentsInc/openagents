@@ -42,7 +42,6 @@ import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../c
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   formatTurnInfoText

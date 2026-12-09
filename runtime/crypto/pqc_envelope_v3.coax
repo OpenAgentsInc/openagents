@@ -54,7 +54,7 @@ OA3E_FLAGS_KNOWN_MASK      :: cast(u16) 0x0007;
 
 OA3E_MIN_CHUNK_SIZE        :: cast(u32) 4096;
 OA3E_MAX_CHUNK_SIZE        :: cast(u32) 1048576;
-OA3E_XCP_MAX_CHUNK         :: cast(u32) 4096; // matches XCP_MAX_TEXT
+OA3E_XCP_MAX_CHUNK         :: cast(u32) 4096; // OA3E v3 XCP chunk ceiling
 OA3E_MAX_RECIPIENTS        :: cast(u16) 64;
 
 OA3E_KEM_SEED_BYTES        :: 96;   // x25519_sk(32) + mlkem_seed(64)
@@ -351,6 +351,7 @@ oa3e_seal_chunk :: (
     written := aes256_gcm_seal(ckey[..], nonce12[..], aad73[..], pt, ct_out[0 ..< pt.count + OA3E_AEAD_TAG_BYTES]);
     return written == pt.count + OA3E_AEAD_TAG_BYTES;
   }
+  if pt.count > cast(int) OA3E_XCP_MAX_CHUNK { return false; }
   nonce24: [24] u8;
   _ = cb_store_be64(nonce24[..], 16, chunk_idx);
   return xcp_seal(ckey[..], nonce24[..], aad73[..], pt, ct_out[0 ..< pt.count + OA3E_AEAD_TAG_BYTES], false);
@@ -381,6 +382,7 @@ oa3e_open_chunk :: (
     got := aes256_gcm_open(ckey[..], nonce12[..], aad73[..], ct, pt_out[0..<pt_len]);
     return got == pt_len;
   }
+  if pt_len > cast(int) OA3E_XCP_MAX_CHUNK { return false; }
   nonce24: [24] u8;
   _ = cb_store_be64(nonce24[..], 16, chunk_idx);
   return xcp_open(ckey[..], nonce24[..], aad73[..], ct, pt_out[0..<pt_len], false);

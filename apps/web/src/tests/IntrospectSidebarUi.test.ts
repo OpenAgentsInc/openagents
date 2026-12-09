@@ -126,7 +126,7 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
   })
 
   it.effect(
-    "renders Working and TUI & Terminal in App sidebar (never Other Harnesses or Machines) and omits ExternalSessionView from chat chrome",
+    "renders Working and Recent conversations in App sidebar (omitting retired TUI, Other Harnesses, Machines, and ExternalSessionView)",
     () =>
       Effect.gen(function* () {
         setSessionControlTestAdapter({
@@ -257,7 +257,7 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
           yield* play.expect(Locator.testId("sidebar-conv-cnv_empty_draft_1")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-conv-cnv_empty_draft_2")).toBeAbsent()
 
-          yield* play.expect(Locator.testId("sidebar-tui-local:tmux:dev:0.0")).toExist()
+          yield* play.expect(Locator.testId("sidebar-tui-local:tmux:dev:0.0")).toBeAbsent()
           yield* play.expect(Locator.text("Other Harnesses")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-machine-host_4080")).toBeAbsent()
           yield* play.expect(Locator.text("Machines")).toBeAbsent()

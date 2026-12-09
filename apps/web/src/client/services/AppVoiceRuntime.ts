@@ -198,6 +198,10 @@ class AppVoiceRuntime {
     this.hostHooks = hooks
   }
 
+  getStatus(): VoiceConnectionStatus {
+    return this.session?.getSnapshot().status ?? "idle"
+  }
+
   private recordDispatchedConversation(entry: VoiceAccountConversationSummary): void {
     const id = entry.id.trim()
     if (!id) return

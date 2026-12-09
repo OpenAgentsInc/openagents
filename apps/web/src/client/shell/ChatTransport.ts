@@ -210,11 +210,16 @@ const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : 
 const num = (v: unknown, fallback = 0): number =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback
 
+const nowEpochMs = (): number =>
+  typeof performance !== "undefined" && Number.isFinite(performance.timeOrigin)
+    ? Math.trunc(performance.timeOrigin + performance.now())
+    : 0
+
 const generateChatUuid = (): string => {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID()
   }
-  return `chat-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  return `chat-${nowEpochMs().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 }
 
 const makeSharedRecoveryHandlers = (platform: ChatTransportPlatform) => ({
@@ -230,8 +235,8 @@ const makeSharedRecoveryHandlers = (platform: ChatTransportPlatform) => ({
           }).catch(() => null)
           if (snap) {
             return {
-              unlocked: snap.unlocked,
-              hasRecoveryKey: snap.hasRecoveryKit || getLastExportedRecoveryKey(cleanAccount) !== null,
+              unlocked: snap.isUnlocked,
+              hasRecoveryKey: snap.e2eeEnabled || getLastExportedRecoveryKey(cleanAccount) !== null,
               accountId: cleanAccount,
               isDesktop: platform === "desktop"
             }
@@ -252,9 +257,12 @@ const makeSharedRecoveryHandlers = (platform: ChatTransportPlatform) => ({
       try: async (): Promise<ChatRecoveryActionResult> => {
         const res = await generateAndUploadRecoveryKit({
           accountId,
+          signedIn: true,
           isDesktop: platform === "desktop"
         })
-        return { ok: true, recoveryKey: res.recoveryKey, error: null }
+        return res.ok
+          ? { ok: true, recoveryKey: res.recoveryKeyFormatted, error: null }
+          : { ok: false, recoveryKey: null, error: res.message }
       },
       catch: (cause) => failTransport(platform, "generateRecoveryKey", cause)
     }),
@@ -262,11 +270,13 @@ const makeSharedRecoveryHandlers = (platform: ChatTransportPlatform) => ({
   unlockWithRecoveryKey: (input: { readonly accountId: string; readonly recoveryKey: string }) =>
     Effect.tryPromise({
       try: async (): Promise<ChatRecoveryActionResult> => {
-        await unlockThisDeviceWithRecoveryKit({
+        const res = await unlockThisDeviceWithRecoveryKit({
           accountId: input.accountId,
-          recoveryKey: input.recoveryKey
+          signedIn: true,
+          isDesktop: platform === "desktop",
+          recoveryKeyInput: input.recoveryKey
         })
-        return { ok: true, error: null }
+        return res.ok ? { ok: true, error: null } : { ok: false, error: res.message }
       },
       catch: (cause) => failTransport(platform, "unlockWithRecoveryKey", cause)
     })
@@ -282,8 +292,8 @@ export const makeWebChatTransport = (): ChatTransportService => ({
     Effect.tryPromise({
       try: async (): Promise<ChatSidebarSnapshot> => {
         const [sessionsBody, projectsBody] = await Promise.all([
-          fetchJsonRecord("/api/sessions").catch(() => ({})),
-          fetchJsonRecord("/api/projects").catch(() => ({}))
+          fetchJsonRecord("/api/sessions").catch((): Record<string, unknown> => ({})),
+          fetchJsonRecord("/api/projects").catch((): Record<string, unknown> => ({}))
         ])
         const rawSessions = Array.isArray(sessionsBody["sessions"])
           ? (sessionsBody["sessions"] as ReadonlyArray<unknown>)
@@ -301,7 +311,7 @@ export const makeWebChatTransport = (): ChatTransportService => ({
                 id,
                 title: str(r["title"], "New chat"),
                 projectId: typeof r["projectId"] === "string" && r["projectId"].trim() ? r["projectId"].trim() : null,
-                updatedMs: num(r["updatedAtMs"] ?? r["updatedMs"], Date.now()),
+                updatedMs: num(r["updatedAtMs"] ?? r["updatedMs"], nowEpochMs()),
                 pinned: r["pinned"] === true,
                 running: r["status"] === "running" || r["running"] === true
               }
@@ -345,7 +355,7 @@ export const makeWebChatTransport = (): ChatTransportService => ({
               text: str(r["text"] ?? r["content"]),
               streaming: r["streaming"] === true,
               errorText: str(r["errorText"]),
-              createdMs: num(r["createdMs"] ?? r["createdAtMs"], Date.now())
+              createdMs: num(r["createdMs"] ?? r["createdAtMs"], nowEpochMs())
             }
           })
         }
@@ -404,9 +414,11 @@ export const makeWebChatTransport = (): ChatTransportService => ({
       try: async (): Promise<ChatRightRailInfo> => {
         const [diffBody, connectorsBody] = await Promise.all([
           conversationId.trim()
-            ? fetchJsonRecord(`/api/sessions/${encodeURIComponent(conversationId)}/diff`).catch(() => ({}))
-            : Promise.resolve({}),
-          fetchJsonRecord("/api/connectors").catch(() => ({}))
+            ? fetchJsonRecord(`/api/sessions/${encodeURIComponent(conversationId)}/diff`).catch(
+                (): Record<string, unknown> => ({})
+              )
+            : Promise.resolve<Record<string, unknown>>({}),
+          fetchJsonRecord("/api/connectors").catch((): Record<string, unknown> => ({}))
         ])
         const rawFiles = Array.isArray(diffBody["files"])
           ? (diffBody["files"] as ReadonlyArray<unknown>)
@@ -442,23 +454,36 @@ export const makeWebChatTransport = (): ChatTransportService => ({
       catch: (cause) => failTransport("web", "loadRightRailInfo", cause)
     }),
 
-  toggleVoice: () =>
-    Effect.try({
-      try: () => {
-        const snapshot = voiceService.getSnapshot()
-        if (snapshot.status === "connected" || snapshot.status === "connecting") {
-          voiceService.disconnect()
-          return { status: "idle" as const }
+  toggleVoice: (mode = "live") =>
+    Effect.tryPromise({
+      try: async () => {
+        const snapshot =
+          mode === "dictation"
+            ? await voiceService.toggleDictation()
+            : await voiceService.toggleDuplex()
+        if (snapshot.state === "error") {
+          return { status: "error" as const }
         }
-        return { status: "connecting" as const }
+        if (snapshot.state === "dictating") {
+          return { status: "dictating" as const }
+        }
+        if (
+          snapshot.duplexActive ||
+          snapshot.state === "listening" ||
+          snapshot.state === "speaking" ||
+          snapshot.state === "thinking"
+        ) {
+          return { status: "connected" as const }
+        }
+        return { status: "idle" as const }
       },
       catch: (cause) => failTransport("web", "toggleVoice", cause)
     }),
 
   stopVoice: () =>
-    Effect.try({
-      try: () => {
-        voiceService.disconnect()
+    Effect.tryPromise({
+      try: async () => {
+        await voiceService.stopAll()
       },
       catch: (cause) => failTransport("web", "stopVoice", cause)
     }),
@@ -580,11 +605,17 @@ const makeNativeBridgeChatTransport = (
       catch: (cause) => failTransport(platform, "loadRightRailInfo", cause)
     }),
 
-  toggleVoice: () =>
+  toggleVoice: (mode = "live") =>
     Effect.tryPromise({
       try: async () => {
-        const snap = bareVoiceRuntime.getSnapshot()
-        if (snap.status === "connected" || snap.status === "connecting") {
+        if (mode === "dictation") {
+          const snapshot = await voiceService.toggleDictation()
+          if (snapshot.state === "error") return { status: "error" as const }
+          if (snapshot.state === "dictating") return { status: "dictating" as const }
+          return { status: "idle" as const }
+        }
+        const current = bareVoiceRuntime.getStatus()
+        if (current === "connected" || current === "connecting") {
           await bareVoiceRuntime.disconnect()
           return { status: "idle" as const }
         }
@@ -596,7 +627,7 @@ const makeNativeBridgeChatTransport = (
   stopVoice: () =>
     Effect.tryPromise({
       try: async () => {
-        await bareVoiceRuntime.disconnect()
+        await Promise.all([bareVoiceRuntime.disconnect(), voiceService.stopAll()])
       },
       catch: (cause) => failTransport(platform, "stopVoice", cause)
     }),

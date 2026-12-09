@@ -10,12 +10,8 @@ import {
   CommandAck,
   CreateConversationAck,
   CreateConversationCommand,
-  CreateTeamCommand,
   SaveEnvironmentAck,
   SaveEnvironmentCommand,
-  SaveProjectAck,
-  SaveProjectCommand,
-  SaveTeamAck,
   SessionCommandsNoop,
   StartTurnCommand
 } from "../client/commands/SessionCommands.ts"
@@ -121,8 +117,6 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           visibility: "team"
         }
 
-        const createdTeams: Array<string> = []
-        const savedProjects: Array<{ name: string; teamId: string | null | undefined }> = []
         const createdConvContexts: Array<{
           readonly teamId: string | undefined
           readonly projectId: string | undefined
@@ -139,27 +133,6 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           Router.memory({ routes: AppRoute, url: "/chat" }),
           TestHost.layer(),
           SessionCommandsNoop,
-          CreateTeamCommand.toLayer(({ name }) => {
-            createdTeams.push(name)
-            return Effect.succeed(
-              SaveTeamAck.Saved({
-                team: { ...teamAlpha, id: "team_created", name }
-              })
-            )
-          }),
-          SaveProjectCommand.toLayer((args) => {
-            savedProjects.push({ name: args.name, teamId: args.teamId })
-            return Effect.succeed(
-              SaveProjectAck.Saved({
-                project: {
-                  ...personalProj,
-                  id: "prj_created",
-                  name: args.name,
-                  teamId: args.teamId ?? null
-                }
-              })
-            )
-          }),
           CreateConversationCommand.toLayer(({ teamId, projectId }) => {
             createdConvContexts.push({ teamId, projectId })
             return Effect.succeed(
@@ -338,40 +311,22 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* TestClock.adjust("30 millis")
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Shared Platform")
 
-          // 3. Navigate to /teams page via header menu to create a brand new team
-          yield* play.click(Locator.testId("workspace-header-menu"))
-          yield* play.click(Locator.testId("sidebar-team-switcher"))
-          yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.testId("teams-page")).toExist()
-          yield* play.expect(Locator.testId("team-modal")).toBeAbsent()
-          yield* play.click(Locator.testId("team-add"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("team-new-btn"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.type(Locator.testId("team-name-input"), "Design Systems")
-          yield* play.click(Locator.testId("team-save-btn"))
-          yield* TestClock.adjust("30 millis")
-          expect(createdTeams).toContain("Design Systems")
-
-          // 4. Sidebar has no redundant top-level Projects or Environments nav items
+          // 3. Standalone /teams, /projects, and /environments nav items & pages are retired (#14576)
+          yield* play.expect(Locator.testId("sidebar-team-switcher")).toBeAbsent()
+          yield* play.expect(Locator.testId("teams-page")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-projects-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-projects-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-environments-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("header-environments-btn")).toBeAbsent()
 
-          // 5. Navigate back to chat cleanly
-          yield* play.click(Locator.testId("sidebar-new-chat"))
-          yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.testId("teams-page")).toBeAbsent()
-
-          // 6. SSR renders /chat cleanly with compact sidebar
+          // 4. SSR renders /chat cleanly with compact sidebar
           const { html } = yield* ssr(App, Router.props(AppRoute))
           expect(html).toContain("sidebar-new-chat")
           expect(html).toContain("sidebar-search-toggle")
           expect(html).not.toContain("sidebar-projects-btn")
         }).pipe(Effect.provide(testLayer))
 
-        // Direct SSR of /teams, /projects, and /environments routes
+        // Direct SSR of retired /teams, /projects, and /environments routes renders chat shell (#14576)
         const teamsSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -383,7 +338,8 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
             )
           )
         )
-        expect(teamsSsr.html).toContain("teams-page")
+        expect(teamsSsr.html).toContain("sidebar-new-chat")
+        expect(teamsSsr.html).not.toContain("teams-page")
 
         const projectsSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
@@ -396,7 +352,8 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
             )
           )
         )
-        expect(projectsSsr.html).toContain("projects-page")
+        expect(projectsSsr.html).toContain("sidebar-new-chat")
+        expect(projectsSsr.html).not.toContain("projects-page")
 
         const envsSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
@@ -409,7 +366,8 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
             )
           )
         )
-        expect(envsSsr.html).toContain("environments-page")
+        expect(envsSsr.html).toContain("sidebar-new-chat")
+        expect(envsSsr.html).not.toContain("environments-page")
       })
   )
 

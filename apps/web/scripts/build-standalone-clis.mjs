@@ -145,7 +145,8 @@ try {
           output: {
             entryFileNames: target.outFile,
             format: target.format,
-            codeSplitting: false
+            codeSplitting: false,
+            comments: false
           }
         }
       },

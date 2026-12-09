@@ -440,8 +440,8 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
               yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toBeAbsent()
               yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toBeAbsent()
 
-              // 2) Composer omits below-composer model picker while header menu omits Qwen4 3D trigger (#14571, #14573)
-              yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+              // 2) Composer renders below-composer model picker while header menu omits Qwen4 3D trigger
+              yield* play.expect(Locator.testId("app-model-trigger")).toExist()
               yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toBeAbsent()
 
               // 5) Open Qwen4 3D Inference HUD explicitly via debug shortcut (⌘⇧I) -> mounts pane, canvas host, KPIs, and 6 math subsystems
@@ -546,8 +546,8 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                 .expect(Locator.testId("app-qwen4-viz-kpi-speed"))
                 .toHaveText(/80\.0 tok\/s/)
 
-              // 6) Qwen4 HUD remains active with zero below-composer model picker chrome (#14573)
-              yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+              // 6) Qwen4 HUD remains active alongside below-composer model picker
+              yield* play.expect(Locator.testId("app-model-trigger")).toExist()
               yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toExist()
             }).pipe(Effect.provide(makeVizTestLayer()))
           )

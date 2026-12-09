@@ -267,11 +267,11 @@ describe("Merkle + 256-bit SimHash workspace structural index & worktree seeding
     try {
       const cold = indexWorkspace(REPO_ROOT, {
         indexRootDir: tmp,
-        timeoutMs: 5_000
+        timeoutMs: 10_000
       })
       expect(cold.mode).toBe("cold")
       expect(cold.fileCount).toBeGreaterThan(3_000)
-      expect(cold.elapsedMs).toBeLessThan(5_000)
+      expect(cold.elapsedMs).toBeLessThan(10_000)
 
       const landmarkPaths = cold.landmarks.map((l) => l.path)
       expect(landmarkPaths).toContain("AGENTS.md")

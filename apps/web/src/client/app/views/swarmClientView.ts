@@ -425,6 +425,7 @@ const renderGraphTab = (
                 size: "xs",
                 variant: "ghost",
                 color: "secondary",
+                loading: model.swarm.pfPyramidLoading,
                 disabled: model.swarm.pfPyramidLoading,
                 attrs: { "data-testid": "swarm-pyramid-refresh" },
                 onClick: AppMsg.SwarmPiratefacePyramidRequested(),

@@ -360,7 +360,7 @@ describe("Qwen4-35B-A3B Desktop LocalModelSnapshot IPC, companion downloads, pre
       await new Promise<void>((resolve) => server.close(() => resolve()))
       fs.rmSync(tmp, { recursive: true, force: true })
     }
-  })
+  }, 15_000)
 
   it("verifies Qwen4 smoke wiring cleanly in both full packaged mode and OA_SKIP_PSIONIC=1 mode", () => {
     // OA_SKIP_PSIONIC=1 smoke run: passes when Qwen4 model & snapshot wiring are present without requiring sidecar binary

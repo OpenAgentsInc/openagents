@@ -216,9 +216,10 @@ async function readGitTopLevelAndHeadFast(
         }
       }
       const bounded = clampLookupTimeoutMs(timeoutMs)
+      const subTimeoutMs = Math.max(25, Math.min(bounded - 45, Math.floor(bounded * 0.6)))
       const [headRaw, statusRaw] = await Promise.all([
-        runGitReadonly(cwd, ["log", "-1", "--format=%h%x1f%s%x1f%cr"], Math.max(40, bounded - 15)),
-        runGitReadonly(cwd, ["status", "--porcelain=v1", "-uno"], Math.max(40, bounded - 15))
+        runGitReadonly(cwd, ["--no-optional-locks", "log", "-1", "--format=%h%x1f%s%x1f%cr"], subTimeoutMs),
+        runGitReadonly(cwd, ["--no-optional-locks", "status", "--porcelain=v1", "-uno"], subTimeoutMs)
       ])
       const branch = fastMeta.branch
       const [headShort = "", headSubject = "", headRelativeTime = ""] = (headRaw ?? "")

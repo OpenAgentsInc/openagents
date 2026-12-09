@@ -214,9 +214,9 @@ describe("Wave E2: WebLocalCrypto & Encrypted IndexedDB LocalCache / OfflineOutb
     await expect(
       decryptWebLocalString(keyAcctA, "openagents_sync_cache_v1", "k2", env1)
     ).rejects.toThrow()
-    // Tampered ciphertext/tag fails
+    // Tampered ciphertext/tag fails (flip leading Base64url char so we never hit unused trailing padding bits)
     const parts = env1.split(":")
-    const tampered = `${parts[0]}:${parts[1]}:${parts[2]!.slice(0, -1)}${parts[2]!.endsWith("A") ? "B" : "A"}`
+    const tampered = `${parts[0]}:${parts[1]}:${parts[2]![0] === "A" ? "B" : "A"}${parts[2]!.slice(1)}`
     await expect(
       decryptWebLocalString(keyAcctA, "openagents_sync_cache_v1", "k1", tampered)
     ).rejects.toThrow()

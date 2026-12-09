@@ -23,7 +23,7 @@ VT_KID_PQ :: 1;
 VT_PQ_SEED_BYTES :: 96;
 VT_PQ_KEY_TAG :: "vault-pq-seed-v1 ";
 VT_PQ_KEY_TEXT :: 210;      // 17-byte tag + 192 hex + '\n'
-VT_CHUNK :: XCP_MAX_TEXT;   // v2/v3 max chunk plaintext bytes (4,096 B)
+VT_CHUNK :: 4096;           // v2/v3 max chunk plaintext bytes (4,096 B)
 VT_CHUNK_V1 :: 65535;       // legacy v1 NIP-44 max chunk plaintext bytes
 VT_BIN_MAX :: VT_CHUNK + PQC_SEAL768_OVERHEAD;
 VT_LINE :: 92160;           // fits v3/v2 capsule base64 and legacy v1 (88,944 B)

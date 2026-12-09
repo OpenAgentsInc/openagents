@@ -131,6 +131,31 @@ describe("Darklit Chat Waiting Queue, Reply-Point Forking & Governance Approvals
           expect(created.status).toBe(200)
           const sessionId = String(created.body.result.session.session_id)
 
+          // Empty queue bar hides itself cleanly (#14560 / e6ff815639)
+          yield* Effect.gen(function*() {
+            const emptyPlay = yield* HtmlPlay.make(ChatWaitingQueueBar, {
+              sessionId,
+              scope: "project",
+              scopeId,
+              streaming: false
+            })
+            yield* TestClock.adjust("50 millis")
+            yield* emptyPlay.expect(Locator.testId("chat-waiting-queue-bar")).toBeAbsent()
+          }).pipe(Effect.provide(TestHost.layer()))
+
+          // Seed initial up_next item so the waiting queue bar mounts expanded at rev 1
+          yield* h.invoke(
+            "openagents.agent_session.waiting_enqueue",
+            {
+              session_id: sessionId,
+              lane: "up_next",
+              text: "Summarize diff after run",
+              expected_waiting_revision: 0
+            },
+            "project",
+            scopeId
+          )
+
           yield* Effect.gen(function*() {
             const play = yield* HtmlPlay.make(ChatWaitingQueueBar, {
               sessionId,
@@ -141,16 +166,6 @@ describe("Darklit Chat Waiting Queue, Reply-Point Forking & Governance Approvals
             yield* TestClock.adjust("50 millis")
 
             yield* play.expect(Locator.testId("chat-waiting-queue-bar")).toExist()
-            yield* play.expect(Locator.testId("waiting-queue-revision")).toHaveText("rev 0")
-
-            // Click Queue toggle pill to expand the two-lane composer bar
-            yield* play.click(Locator.testId("waiting-queue-toggle"))
-            yield* TestClock.adjust("20 millis")
-
-            // Enqueue into up_next
-            yield* play.type(Locator.testId("waiting-enqueue-input"), "Summarize diff after run")
-            yield* play.click(Locator.testId("waiting-enqueue-submit"))
-            yield* TestClock.adjust("50 millis")
             yield* play.expect(Locator.testId("waiting-queue-revision")).toHaveText("rev 1")
             yield* play.expect(Locator.text("Summarize diff after run")).toExist()
 

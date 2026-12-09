@@ -42,65 +42,6 @@ import type { SecretRequestItem, SecretSourceSummary } from "@openagentsinc/shar
 import type { PendingPermit } from "@openagentsinc/shared/wire.ts"
 import { SecretRequestCard } from "@openagentsinc/ui/ai"
 
-const sampleDiagnostics: DiagnosticsSnapshot = {
-  checkedAtMs: 1_795_884_600_000,
-  connections: [
-    { id: "convex", status: "healthy", detail: "Convex real-time sync connected", latencyMs: 14 },
-    { id: "sandbox", status: "healthy", detail: "cloud · oa-worker (2 active)", latencyMs: 28 },
-    {
-      id: "desktop",
-      status: "healthy",
-      detail: "1 of 2 online",
-      latencyMs: null,
-      onlineCount: 1,
-      totalCount: 2
-    }
-  ],
-  recentTraces: [
-    {
-      traceId: "trc_01JXYZ9876543210ABCDEF1234",
-      source: "openagents",
-      model: "claude-opus-4-6",
-      stepCount: 12,
-      hasError: false,
-      createdAtMs: 1_795_884_500_000
-    }
-  ],
-  resources: {
-    cpuCount: 8,
-    loadAvg1m: 11.2,
-    loadAvg5m: 9.4,
-    loadPerCore: 1.4,
-    totalMemoryBytes: 32 * 1024 * 1024 * 1024,
-    freeMemoryBytes: 3 * 1024 * 1024 * 1024,
-    usedMemoryPct: 91,
-    processRssBytes: 420 * 1024 * 1024,
-    uptimeSeconds: 7_320,
-    pressureLevel: "elevated",
-    pressureReasons: ["RAM 91%", "CPU load 1.40/core"]
-  },
-  otlp: {
-    enabled: true,
-    endpoint: "https://otel.openagents.internal/v1/traces",
-    protocol: "http/protobuf",
-    serviceName: "openagents-control-plane",
-    sampleRate: 1,
-    hasAuthHeaders: true,
-    lockedByPolicy: false
-  },
-  policy: {
-    managed: true,
-    source: "/etc/openagents/policy.json",
-    organization: "OpenAgents Enterprise",
-    fingerprint: "a1b2c3d4e5f6",
-    maxRuntimeMode: "ask",
-    allowedProviders: ["claude", "gemini"],
-    disableWebhooks: true,
-    disablePreviewTunnel: true,
-    lockedSettings: ["executionMode"]
-  }
-}
-
 describe("ManagedPolicy fail-closed enforcement & DiagnosticsRoutes", () => {
   it("fails closed on malformed policy.json, enforces ceilings/lockouts, and treats ENOENT as unmanaged", async () => {
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), "oa-policy-test-"))

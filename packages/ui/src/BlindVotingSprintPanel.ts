@@ -248,6 +248,7 @@ export const BlindVotingSprintPanel = Html.component({
           variant: "solid",
           color: "primary",
           disabled: submitting,
+          loading: submitting && (lastChoice === "prefer_a" || lastChoice === null),
           attrs: { "data-testid": "vote-prefer-a" },
           onClick: BlindVotingSprintPanelMessage.CastVote({
             pairId: ballot.pairId,
@@ -259,6 +260,7 @@ export const BlindVotingSprintPanel = Html.component({
           variant: "solid",
           color: "primary",
           disabled: submitting,
+          loading: submitting && lastChoice === "prefer_b",
           attrs: { "data-testid": "vote-prefer-b" },
           onClick: BlindVotingSprintPanelMessage.CastVote({
             pairId: ballot.pairId,

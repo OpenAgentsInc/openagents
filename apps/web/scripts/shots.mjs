@@ -742,45 +742,34 @@ const main = async () => {
     })
     await record("04-chat-empty", "Empty chat")
 
-    // 4. Long thread chat + ViewDock views
+    // 4. Long thread chat + unified ChatInfoSidebar right rail (#14571, #14577)
     await driver.navigate(`/chat/${DEV_SEED_LONG_THREAD_ID}`, {
-      waitSelector: '[data-testid="thread-view-dock"]',
+      waitSelector: '[data-testid="thread-right-sidebar"]',
       settleMs: 800
     })
-    await record("05-chat-long-thread", "Chat — long thread & open question")
+    await record("05-chat-long-thread", "Chat — long thread & ChatInfoSidebar")
 
-    // Explicit ViewDock views: Thread, Structure, Changes, Files
-    await driver.clickCenter('[data-testid="thread-view-dock-structure"]')
+    // Toggle ChatInfoSidebar closed and back open
+    await driver.clickCenter('[data-testid="toggle-thread-right-sidebar-btn"]')
     await driver.moveMouseAway()
-    await sleep(450)
-    await record("06-chat-view-structure", "Chat ViewDock — Structure")
+    await sleep(350)
+    await record("06-chat-info-closed", "Chat — right rail collapsed")
 
-    await driver.clickCenter('[data-testid="thread-view-dock-changes"]')
+    await driver.clickCenter('[data-testid="toggle-thread-right-sidebar-btn"]')
+    await driver.waitForSelector('[data-testid="thread-right-sidebar"]', 5_000)
     await driver.moveMouseAway()
-    await sleep(600)
-    await record("07-chat-view-changes", "Chat ViewDock — Changes")
+    await sleep(350)
 
-    await driver.clickCenter('[data-testid="thread-view-dock-files"]')
-    await driver.moveMouseAway()
-    await sleep(600)
-    await record("08-chat-view-files", "Chat ViewDock — Files")
-
-    await driver.clickCenter('[data-testid="thread-view-dock-thread"]')
-    await driver.moveMouseAway()
-    await sleep(400)
-    await record("09-chat-view-thread", "Chat ViewDock — Thread")
-
-    // 5. Overlays on chat: header tooltip, header `···` menu, model picker, command palette, profile menu
+    // 5. Overlays on chat: header tooltip, header `···` menu, model picker (if mounted), profile menu, command palette
     await driver.hoverCenter('[data-testid="toggle-sidebar-btn"]')
     await sleep(520)
-    await record("10-header-tooltip", "Header icon tooltip")
+    await record("07-header-tooltip", "Header icon tooltip")
     await driver.moveMouseAway()
 
     await driver.clickCenter('[data-testid="workspace-header-menu"]')
     await driver.waitForSelector('[role="menu"]', 5_000)
     await sleep(250)
-    await record("11-more-menu-open", "Header ··· menu open")
-    // Dismiss menu with Escape
+    await record("08-more-menu-open", "Header ··· menu open")
     await page.send("Input.dispatchKeyEvent", {
       type: "keyDown",
       key: "Escape",
@@ -795,17 +784,22 @@ const main = async () => {
     })
     await sleep(200)
 
-    await driver.clickCenter('[data-testid="oa-model-picker-trigger"]')
-    await driver.waitForSelector('[data-testid="oa-model-picker-popover"]', 5_000)
-    await sleep(250)
-    await record("12-model-picker-open", "Model picker open")
-    await driver.clickCenter('[data-testid="oa-model-picker-trigger"]')
-    await sleep(200)
+    const hasModelPicker = await page.evaluate(
+      `Boolean(document.querySelector('[data-testid="oa-model-picker-trigger"]'))`
+    )
+    if (hasModelPicker) {
+      await driver.clickCenter('[data-testid="oa-model-picker-trigger"]')
+      await driver.waitForSelector('[data-testid="oa-model-picker-popover"]', 5_000)
+      await sleep(250)
+      await record("09-model-picker-open", "Model picker open")
+      await driver.clickCenter('[data-testid="oa-model-picker-trigger"]')
+      await sleep(200)
+    }
 
-    // Profile menu open
+    // Profile / Account popover open (#14575)
     await driver.clickCenter('[data-testid="sidebar-account-menu-trigger"]')
     await sleep(280)
-    await record("13-profile-menu-open", "Profile menu open")
+    await record("10-profile-menu-open", "Account popover open")
     await page.send("Input.dispatchKeyEvent", {
       type: "keyDown",
       key: "Escape",
@@ -820,7 +814,7 @@ const main = async () => {
     })
     await sleep(200)
 
-    // Command palette open (via ⌘K keyboard shortcut)
+    // Inline sidebar search open (via ⌘K keyboard shortcut, #14572)
     await page.evaluate(`(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", {
         key: "k",
@@ -830,9 +824,9 @@ const main = async () => {
         cancelable: true
       }));
     })()`)
-    await driver.waitForSelector('[data-testid="command-palette-results"]', 5_000)
+    await driver.waitForSelector('[data-testid="sidebar-search"]', 5_000)
     await sleep(250)
-    await record("14-command-palette-open", "Command palette open")
+    await record("11-sidebar-search-open", "Sidebar search open (⌘K)")
     await page.send("Input.dispatchKeyEvent", {
       type: "keyDown",
       key: "Escape",
@@ -847,85 +841,22 @@ const main = async () => {
     })
     await sleep(200)
 
-    // 6. Project page: right pane closed, right pane open, and each tab of that pane
+    // 6. Project deep-link routes cleanly into project-scoped chat (#14576)
     await driver.navigateSpa(`/projects/${session.projectId}`, {
-      waitSelector: '[data-testid="project-workspace-page"]',
+      waitSelector: '[data-testid="thread-right-sidebar"]',
       settleMs: 550
     })
-    const initialPaneOpen = await page.evaluate(
-      `Boolean(document.querySelector('[data-testid="project-overview-pane"]'))`
-    )
-    if (initialPaneOpen) {
-      await driver.clickCenter('[data-testid="toggle-project-overview-btn"]')
-      await driver.moveMouseAway()
-      await sleep(300)
-    }
-    await record("15-project-pane-closed", "Project — right pane closed")
-
-    await driver.clickCenter('[data-testid="toggle-project-overview-btn"]')
-    await driver.waitForSelector('[data-testid="project-overview-pane"]', 5_000)
     await driver.moveMouseAway()
-    await sleep(350)
-    await record("16-project-pane-open", "Project — right pane open")
+    await sleep(250)
+    await record("12-project-scoped-chat", "Project-scoped chat")
 
-    const paneTabIds = await page.evaluate(`(() => {
-      const pane = document.querySelector('[data-testid="project-overview-pane"]');
-      if (!pane) return [];
-      return [...pane.querySelectorAll('[role="tab"][data-testid]')]
-        .map((el) => ({
-          testId: el.getAttribute("data-testid"),
-          label: (el.textContent || "").trim().replace(/\\s+/g, " ")
-        }));
-    })()`)
-
-    for (const tab of paneTabIds) {
-      await driver.clickCenter(`[data-testid="${tab.testId}"]`)
-      await driver.moveMouseAway()
-      await sleep(350)
-      const cleanName = tab.testId.replace(/^project-tab-/, "")
-      await record(
-        `17-project-pane-tab-${cleanName}`,
-        `Project pane tab — ${tab.label || cleanName}`
-      )
-    }
-
-    // 7. Projects list
-    await driver.navigateSpa("/projects", { settleMs: 450 })
-    await record("18-projects-list", "Projects list")
-
-    // 8. Docs list + open doc
-    await driver.navigateSpa(`/teams/${encodeURIComponent(session.teamId)}/docs`, {
-      settleMs: 500
-    })
-    await record("19-docs-list", "Docs list")
-
-    await driver.navigateSpa(
-      `/teams/${encodeURIComponent(session.teamId)}/docs/${encodeURIComponent(session.docId)}`,
-      { settleMs: 550 }
-    )
-    await record("20-docs-editor", "Docs — open document")
-
-    // 9. Settings (each active web section) + Credits
-    await driver.navigateSpa("/settings", {
-      waitSelector: '[data-testid="account-settings-panel"]',
-      settleMs: 450
-    })
-    await driver.moveMouseAway()
-    await sleep(150)
-    await record("21-settings-general", "Settings — General")
-
-    await driver.navigateSpa("/settings/usage", { settleMs: 450 })
-    await driver.moveMouseAway()
-    await sleep(150)
-    await record("22-credits", "Credits & Usage")
-
-    // 10. Phone-width pass (390px via CDP device emulation, never --window-size) of chat
+    // 7. Phone-width pass (390px via CDP device emulation, never --window-size) of chat
     await driver.setViewport({ width: 390, height: 844, mobile: true, deviceScaleFactor: 2 })
     await driver.navigate(`/chat/${DEV_SEED_LONG_THREAD_ID}`, {
       waitSelector: '[data-testid="prompt-input-group"]',
       settleMs: 650
     })
-    await record("28-chat-mobile-390", "Chat (390px mobile)", "390x844")
+    await record("13-chat-mobile-390", "Chat (390px mobile)", "390x844")
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1)
     const runMeta = {

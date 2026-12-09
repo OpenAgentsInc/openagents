@@ -10,7 +10,6 @@ import {
   AppMsg,
   CheckAppUpdate,
   dispatchAppLiveDesktopHosts,
-  dispatchAppOpenSettings,
   dispatchAppWorkerEvent,
   HydrateAppConvex,
   InterruptAppTurn,

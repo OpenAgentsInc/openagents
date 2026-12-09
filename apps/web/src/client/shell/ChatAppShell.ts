@@ -5,8 +5,9 @@
 // 4. Right ChatInfoSidebar (environment, repo/branch, diffs, connectors) + AccountRecoveryModal
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Clock, Effect, Layer, Schema, Stream } from "effect"
 import { resolveRsiSlashPrompt } from "@openagentsinc/shared/composer-slash.ts"
+import type { UiSlot } from "@openagentsinc/ui"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
 import { RsiChatInfoSection } from "@openagentsinc/ui/rsi"
@@ -17,7 +18,9 @@ import {
   MoreMenu,
   type MenuActionItem
 } from "@openagentsinc/ui/primitives"
-import { ThemeProvider, type UiThemePreference } from "@openagentsinc/ui/tokens"
+import { ThemeProvider, type UiTheme } from "@openagentsinc/ui/tokens"
+
+export type UiThemePreference = UiTheme
 import {
   ChatInfoSidebar,
   ShellHeader,
@@ -126,7 +129,15 @@ export interface ChatAppShellRecoveryModalOptions<Msg> {
   readonly onClose: Msg
 }
 
-export interface ChatAppShellFrameOptions<Msg> {
+export interface ChatAppShellFrameOptions<
+  Msg,
+  RHeader = never,
+  RSidebar = never,
+  RResize = never,
+  RCenter = never,
+  RRight = never,
+  ROverlay = never
+> {
   readonly platform: ChatTransportPlatform
   readonly theme?: UiThemePreference | undefined
   readonly sidebarOpen: boolean
@@ -134,21 +145,21 @@ export interface ChatAppShellFrameOptions<Msg> {
   readonly hydrated?: boolean | undefined
   readonly rightPaneMode: ChatRightPaneMode
   readonly qwen4VizOpen?: boolean | undefined
-  readonly header: Html.Node<Msg>
-  readonly sidebar: Html.Node<Msg>
+  readonly header: UiSlot<Msg, RHeader>
+  readonly sidebar: UiSlot<Msg, RSidebar>
   readonly onCloseSidebar: Msg
   readonly sidebarBackdropTestId?: string | undefined
-  readonly sidebarResizeHandle?: Html.Node<Msg> | undefined
-  readonly center: Html.Node<Msg>
-  readonly rightPanel: Html.Node<Msg>
+  readonly sidebarResizeHandle?: UiSlot<Msg, RResize> | undefined
+  readonly center: UiSlot<Msg, RCenter>
+  readonly rightPanel: UiSlot<Msg, RRight>
   readonly recoveryModal: ChatAppShellRecoveryModalOptions<Msg>
-  readonly overlays?: ReadonlyArray<Html.Node<Msg>> | undefined
+  readonly overlays?: ReadonlyArray<UiSlot<Msg, ROverlay>> | undefined
 }
 
 const renderSharedRecoveryModal = <Msg>(
   h: Html.H<Msg>,
   opts: ChatAppShellRecoveryModalOptions<Msg>
-): Html.Node<Msg> =>
+) =>
   opts.open
     ? AccountRecoveryModal(h, {
         key: opts.key,
@@ -168,9 +179,17 @@ const renderSharedRecoveryModal = <Msg>(
  * Single unified 4-primitive workspace frame shared across Web (`App.ts`),
  * Desktop (`entry.app.ts` / `OpenAgentsApp.ts`), and Mobile (`entry.mobile.ts` / `OpenAgentsApp.ts`).
  */
-export const renderChatAppShellFrame = <Msg>(
+export const renderChatAppShellFrame = <
+  Msg,
+  RHeader = never,
+  RSidebar = never,
+  RResize = never,
+  RCenter = never,
+  RRight = never,
+  ROverlay = never
+>(
   h: Html.H<Msg>,
-  opts: ChatAppShellFrameOptions<Msg>
+  opts: ChatAppShellFrameOptions<Msg, RHeader, RSidebar, RResize, RCenter, RRight, ROverlay>
 ) => {
   const backdrop = opts.sidebarOpen
     ? SidebarBackdrop(h, {
@@ -248,154 +267,6 @@ export const renderChatAppShellFrame = <Msg>(
 // Transport-driven unified ChatAppShell component (powered by Effect ChatTransport)
 // ---------------------------------------------------------------------------
 
-const LoadSidebarCmd = Command.make(
-  "openagents/ChatShellLoadSidebar",
-  { args: {} },
-  () =>
-    Effect.gen(function* () {
-      const transport = yield* ChatTransport
-      const snapshot = yield* transport.listSidebar().pipe(
-        Effect.catch(() =>
-          Effect.succeed<ChatSidebarSnapshot>({
-            conversations: [],
-            projects: [],
-            activeTeamId: null
-          })
-        )
-      )
-      return ChatAppShellMsg.SidebarLoaded({
-        platform: transport.platform,
-        snapshot
-      })
-    })
-)
-
-const LoadConversationCmd = Command.make(
-  "openagents/ChatShellLoadConversation",
-  { args: { conversationId: Schema.String } },
-  ({ conversationId }) =>
-    Effect.gen(function* () {
-      const transport = yield* ChatTransport
-      const snapshot = yield* transport.loadConversation(conversationId).pipe(
-        Effect.catch(() =>
-          Effect.succeed<ChatConversationSnapshot>({
-            conversationId,
-            title: "New chat",
-            messages: [],
-            running: false
-          })
-        )
-      )
-      const rightRail = yield* transport.loadRightRailInfo(conversationId).pipe(
-        Effect.catch(() =>
-          Effect.succeed<ChatRightRailInfo>({
-            executionTarget: transport.platform === "desktop" ? "desktop" : "cloud",
-            environmentName: transport.platform === "desktop" ? "This Mac" : "Cloud Sandbox",
-            repoSlug: null,
-            branchName: null,
-            diffFiles: [],
-            connectors: []
-          })
-        )
-      )
-      return ChatAppShellMsg.ConversationLoaded({ snapshot, rightRail })
-    })
-)
-
-const LoadRightRailCmd = Command.make(
-  "openagents/ChatShellLoadRightRail",
-  { args: { conversationId: Schema.String } },
-  ({ conversationId }) =>
-    Effect.gen(function* () {
-      const transport = yield* ChatTransport
-      const rightRail = yield* transport.loadRightRailInfo(conversationId).pipe(
-        Effect.catch(() =>
-          Effect.succeed<ChatRightRailInfo>({
-            executionTarget: transport.platform === "desktop" ? "desktop" : "cloud",
-            environmentName: transport.platform === "desktop" ? "This Mac" : "Cloud Sandbox",
-            repoSlug: null,
-            branchName: null,
-            diffFiles: [],
-            connectors: []
-          })
-        )
-      )
-      return ChatAppShellMsg.RightRailLoaded({ rightRail })
-    })
-)
-
-const CreateConversationCmd = Command.make(
-  "openagents/ChatShellCreateConversation",
-  { args: { projectId: Schema.NullOr(Schema.String) } },
-  ({ projectId }) =>
-    Effect.gen(function* () {
-      const transport = yield* ChatTransport
-      const created = yield* transport
-        .createConversation({ ...(projectId ? { projectId } : {}) })
-        .pipe(Effect.catch(() => Effect.succeed({ conversationId: "" })))
-      return ChatAppShellMsg.ConversationCreated({
-        conversationId: created.conversationId,
-        projectId
-      })
-    })
-)
-
-const SendMessageCmd = Command.make(
-  "openagents/ChatShellSendMessage",
-  {
-    args: {
-      conversationId: Schema.String,
-      prompt: Schema.String
-    }
-  },
-  ({ conversationId, prompt }) =>
-    Effect.gen(function* () {
-      const transport = yield* ChatTransport
-      const res = yield* transport
-        .sendMessage({ conversationId, prompt })
-        .pipe(Effect.catch(() => Effect.succeed({ accepted: false, conversationId })))
-      return ChatAppShellMsg.MessageSent({
-        accepted: res.accepted,
-        conversationId: res.conversationId
-      })
-    })
-)
-
-const StopTurnCmd = Command.make(
-  "openagents/ChatShellStopTurn",
-  { args: { conversationId: Schema.String } },
-  ({ conversationId }) =>
-    Effect.gen(function* () {
-      const transport = yield* ChatTransport
-      yield* transport.stopTurn(conversationId).pipe(Effect.catch(() => Effect.void))
-      return ChatAppShellMsg.TurnStopped()
-    })
-)
-
-const ToggleVoiceCmd = Command.make(
-  "openagents/ChatShellToggleVoice",
-  { args: { mode: Schema.Literals(["live", "dictation"]) } },
-  ({ mode }) =>
-    Effect.gen(function* () {
-      const transport = yield* ChatTransport
-      const res = yield* transport
-        .toggleVoice(mode)
-        .pipe(Effect.catch(() => Effect.succeed({ status: "error" as const })))
-      return ChatAppShellMsg.VoiceStatusChanged({ status: res.status })
-    })
-)
-
-const StopVoiceCmd = Command.make(
-  "openagents/ChatShellStopVoice",
-  { args: {} },
-  () =>
-    Effect.gen(function* () {
-      const transport = yield* ChatTransport
-      yield* transport.stopVoice().pipe(Effect.catch(() => Effect.void))
-      return ChatAppShellMsg.VoiceStatusChanged({ status: "idle" as const })
-    })
-)
-
 export const ChatAppShellProps = Schema.Struct({
   initialConversationId: Schema.optional(Schema.String),
   accountId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -447,7 +318,8 @@ export const ChatAppShellMsg = UiSchema.TaggedEnum({
   StartedNewConversation: { projectId: Schema.NullOr(Schema.String) },
   ConversationCreated: {
     conversationId: Schema.String,
-    projectId: Schema.NullOr(Schema.String)
+    projectId: Schema.NullOr(Schema.String),
+    updatedMs: Schema.Number
   },
   ChangedDraft: { prompt: Schema.String },
   SubmittedPrompt: { prompt: Schema.String },
@@ -470,6 +342,231 @@ export const ChatAppShellMsg = UiSchema.TaggedEnum({
   ClosedRecoveryModal: {}
 })
 export type ChatAppShellMsg = typeof ChatAppShellMsg.Type
+
+export class LoadSidebarCmd extends Command.Service<LoadSidebarCmd>()(
+  "openagents/ChatShellLoadSidebar",
+  {
+    args: {},
+    success: ChatAppShellMsg
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const transport = yield* ChatTransport
+      return () =>
+        Effect.gen(function* () {
+          const snapshot = yield* transport.listSidebar().pipe(
+            Effect.catch(() =>
+              Effect.succeed<ChatSidebarSnapshot>({
+                conversations: [],
+                projects: [],
+                activeTeamId: null
+              })
+            )
+          )
+          return ChatAppShellMsg.SidebarLoaded({
+            platform: transport.platform,
+            snapshot
+          })
+        })
+    })
+  )
+}
+
+export class LoadConversationCmd extends Command.Service<LoadConversationCmd>()(
+  "openagents/ChatShellLoadConversation",
+  {
+    args: { conversationId: Schema.String },
+    success: ChatAppShellMsg
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const transport = yield* ChatTransport
+      return ({ conversationId }) =>
+        Effect.gen(function* () {
+          const snapshot = yield* transport.loadConversation(conversationId).pipe(
+            Effect.catch(() =>
+              Effect.succeed<ChatConversationSnapshot>({
+                conversationId,
+                title: "New chat",
+                messages: [],
+                running: false
+              })
+            )
+          )
+          const rightRail = yield* transport.loadRightRailInfo(conversationId).pipe(
+            Effect.catch(() =>
+              Effect.succeed<ChatRightRailInfo>({
+                executionTarget: transport.platform === "desktop" ? "desktop" : "cloud",
+                environmentName: transport.platform === "desktop" ? "This Mac" : "Cloud Sandbox",
+                repoSlug: null,
+                branchName: null,
+                diffFiles: [],
+                connectors: []
+              })
+            )
+          )
+          return ChatAppShellMsg.ConversationLoaded({ snapshot, rightRail })
+        })
+    })
+  )
+}
+
+export class LoadRightRailCmd extends Command.Service<LoadRightRailCmd>()(
+  "openagents/ChatShellLoadRightRail",
+  {
+    args: { conversationId: Schema.String },
+    success: ChatAppShellMsg
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const transport = yield* ChatTransport
+      return ({ conversationId }) =>
+        Effect.gen(function* () {
+          const rightRail = yield* transport.loadRightRailInfo(conversationId).pipe(
+            Effect.catch(() =>
+              Effect.succeed<ChatRightRailInfo>({
+                executionTarget: transport.platform === "desktop" ? "desktop" : "cloud",
+                environmentName: transport.platform === "desktop" ? "This Mac" : "Cloud Sandbox",
+                repoSlug: null,
+                branchName: null,
+                diffFiles: [],
+                connectors: []
+              })
+            )
+          )
+          return ChatAppShellMsg.RightRailLoaded({ rightRail })
+        })
+    })
+  )
+}
+
+export class CreateConversationCmd extends Command.Service<CreateConversationCmd>()(
+  "openagents/ChatShellCreateConversation",
+  {
+    args: { projectId: Schema.NullOr(Schema.String) },
+    success: ChatAppShellMsg
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const transport = yield* ChatTransport
+      return ({ projectId }) =>
+        Effect.gen(function* () {
+          const created = yield* transport
+            .createConversation({ ...(projectId ? { projectId } : {}) })
+            .pipe(Effect.catch(() => Effect.succeed({ conversationId: "" })))
+          const updatedMs = yield* Clock.currentTimeMillis
+          return ChatAppShellMsg.ConversationCreated({
+            conversationId: created.conversationId,
+            projectId,
+            updatedMs
+          })
+        })
+    })
+  )
+}
+
+export class SendMessageCmd extends Command.Service<SendMessageCmd>()(
+  "openagents/ChatShellSendMessage",
+  {
+    args: {
+      conversationId: Schema.String,
+      prompt: Schema.String
+    },
+    success: ChatAppShellMsg
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const transport = yield* ChatTransport
+      return ({ conversationId, prompt }) =>
+        Effect.gen(function* () {
+          const res = yield* transport
+            .sendMessage({ conversationId, prompt })
+            .pipe(Effect.catch(() => Effect.succeed({ accepted: false, conversationId })))
+          return ChatAppShellMsg.MessageSent({
+            accepted: res.accepted,
+            conversationId: res.conversationId
+          })
+        })
+    })
+  )
+}
+
+export class StopTurnCmd extends Command.Service<StopTurnCmd>()(
+  "openagents/ChatShellStopTurn",
+  {
+    args: { conversationId: Schema.String },
+    success: ChatAppShellMsg
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const transport = yield* ChatTransport
+      return ({ conversationId }) =>
+        Effect.gen(function* () {
+          yield* transport.stopTurn(conversationId).pipe(Effect.catch(() => Effect.void))
+          return ChatAppShellMsg.TurnStopped()
+        })
+    })
+  )
+}
+
+export class ToggleVoiceCmd extends Command.Service<ToggleVoiceCmd>()(
+  "openagents/ChatShellToggleVoice",
+  {
+    args: { mode: Schema.Literals(["live", "dictation"]) },
+    success: ChatAppShellMsg
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const transport = yield* ChatTransport
+      return ({ mode }) =>
+        Effect.gen(function* () {
+          const res = yield* transport
+            .toggleVoice(mode)
+            .pipe(Effect.catch(() => Effect.succeed({ status: "error" as const })))
+          return ChatAppShellMsg.VoiceStatusChanged({ status: res.status })
+        })
+    })
+  )
+}
+
+export class StopVoiceCmd extends Command.Service<StopVoiceCmd>()(
+  "openagents/ChatShellStopVoice",
+  {
+    args: {},
+    success: ChatAppShellMsg
+  }
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const transport = yield* ChatTransport
+      return () =>
+        Effect.gen(function* () {
+          yield* transport.stopVoice().pipe(Effect.catch(() => Effect.void))
+          return ChatAppShellMsg.VoiceStatusChanged({ status: "idle" as const })
+        })
+    })
+  )
+}
+
+export const ChatAppShellCommandsLive = Layer.fresh(
+  Layer.mergeAll(
+    LoadSidebarCmd.layer,
+    LoadConversationCmd.layer,
+    LoadRightRailCmd.layer,
+    CreateConversationCmd.layer,
+    SendMessageCmd.layer,
+    StopTurnCmd.layer,
+    ToggleVoiceCmd.layer,
+    StopVoiceCmd.layer
+  )
+)
 
 const EMPTY_RIGHT_RAIL: ChatRightRailInfo = {
   executionTarget: "cloud",
@@ -529,11 +626,7 @@ export const ChatAppShell = Html.component({
     return [
       Subscription.make(
         "openagents/ChatAppShellBoot",
-        Stream.callback<ChatAppShellMsg>((queue) =>
-          Effect.sync(() => {
-            Queue.offerUnsafe(queue, ChatAppShellMsg.AutoBoot())
-          })
-        )
+        Stream.make(ChatAppShellMsg.AutoBoot())
       )
     ]
   },
@@ -583,13 +676,13 @@ export const ChatAppShell = Html.component({
         draft: ""
       }).run(CreateConversationCmd.make({ projectId })),
 
-    ConversationCreated: ($, { conversationId, projectId }) => {
+    ConversationCreated: ($, { conversationId, projectId, updatedMs }) => {
       if (!conversationId) return $.model
       const nextConv: ChatConversationSummary = {
         id: conversationId,
         title: "New chat",
         projectId,
-        updatedMs: Date.now(),
+        updatedMs,
         pinned: false,
         running: false
       }
@@ -608,13 +701,14 @@ export const ChatAppShell = Html.component({
     SubmittedPrompt: ($, { prompt }) => {
       const clean = prompt.trim()
       if (!clean) return $.model
+      const lastCreatedMs = $.model.messages.at(-1)?.createdMs ?? 0
       const userMsg: ChatMessageRecord = {
         id: `user-${$.model.messages.length + 1}`,
         role: "user",
         text: clean,
         streaming: false,
         errorText: "",
-        createdMs: Date.now()
+        createdMs: lastCreatedMs + 1
       }
       return $.evolve({
         draft: "",
@@ -860,7 +954,14 @@ export const ChatAppShell = Html.component({
                 sessionId: model.conversationId || "draft",
                 draftKey: model.conversationId || "draft",
                 editorEngine: model.platform === "mobile" ? "textarea" : "prosemirror",
-                models: [{ id: "agent-q/agent-q", label: "Agent Q", provider: "OpenAgents" }],
+                models: [
+                  {
+                    id: "agent-q/agent-q",
+                    label: "Agent Q",
+                    provider: "OpenAgents",
+                    providerIcon: "sparkles" as const
+                  }
+                ],
                 model: "agent-q/agent-q",
                 placeholder: "Ask anything",
                 controlSize: "sm",
@@ -897,10 +998,10 @@ export const ChatAppShell = Html.component({
                 RequestedSendQueuedNow: () => undefined,
                 RequestedRemoveQueued: () => undefined,
                 SavedQueuedEdit: () => undefined,
-                ExecutedSlashCommand: ({ command, argument }) =>
+                ExecutedSlashCommand: ({ command, args }) =>
                   command === "rsi"
                     ? ChatAppShellMsg.SubmittedPrompt({
-                        prompt: resolveRsiSlashPrompt(argument)
+                        prompt: resolveRsiSlashPrompt(args)
                       })
                     : undefined,
                 UpdatedStashEntries: () => undefined,

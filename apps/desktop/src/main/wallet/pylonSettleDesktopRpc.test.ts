@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -19,7 +19,8 @@ import {
 
 const execFileAsync = promisify(execFile)
 const HERE = path.dirname(fileURLToPath(import.meta.url))
-const OPENAGENTS_CLI_BIN = path.resolve(HERE, "../../../../../apps/cli/build/openagents")
+const REPO_ROOT = path.resolve(HERE, "../../../../..")
+const OPENAGENTS_CLI_BIN = path.join(REPO_ROOT, "apps/cli/build/openagents")
 
 const PK_STAGE0 = "1111111111111111111111111111111111111111111111111111111111111111"
 const PK_STAGE1 = "2222222222222222222222222222222222222222222222222222222222222222"
@@ -40,6 +41,13 @@ const SPARK_DEST_A = "spark1pgss8k9l0m1n2p3q4r5s6t7u8v9w0x1y2z3a4b5c6d7e8f9g0h1j
 
 describe("Slice 3: Live `openagents pylon settle --wallet-bridge desktop-rpc` N-Leg Settlement (#14556)", () => {
   it("settles a 3-stage split + coordinator + validator + LoRA-author job via live DesktopWalletRpcServer with exact msat conservation, duplicate-payout refusal, and PA_VERDICT_STRIKE withholding", async () => {
+    if (!fs.existsSync(OPENAGENTS_CLI_BIN)) {
+      execFileSync(path.join(REPO_ROOT, "apps/cli/build.sh"), [], {
+        cwd: REPO_ROOT,
+        timeout: 120_000,
+        stdio: "pipe"
+      })
+    }
     expect(fs.existsSync(OPENAGENTS_CLI_BIN)).toBe(true)
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-pylon-settle-rpc-"))

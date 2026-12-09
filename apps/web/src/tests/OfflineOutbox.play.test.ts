@@ -34,6 +34,7 @@ import {
   DEFAULT_NOTIFICATION_PREFERENCES,
   type MobilePushSettingsResult
 } from "@openagentsinc/shared/mobile-notifications.ts"
+import type { ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { OfflineOutboxIndicator } from "@openagentsinc/ui/ai"
 

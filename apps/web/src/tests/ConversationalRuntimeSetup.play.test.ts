@@ -53,7 +53,6 @@ import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import {
-  DEFAULT_CONNECT_RUNTIME_PROMPT,
   defaultCapabilitiesForRuntimeKind,
   NATIVE_OPENAGENTS_RUNTIME_ID,
   type AgentRuntimeRecord

@@ -3,6 +3,7 @@ import { Schema } from "effect"
 import type { Html } from "effect/ui/html"
 import { Button } from "../Button.ts"
 import { RingGlyph } from "../RingGlyph.ts"
+import type { UiSlot } from "../types.ts"
 
 // ---------------------------------------------------------------------------
 // Effect Schemas matching pirateface/swarm-graph SimpleView (v1)
@@ -785,7 +786,7 @@ export const PirateFaceSwarmPyramid = <Msg>(
   const fmt = (n: number) => Number(n.toFixed(2))
 
   // Build SVG <defs> for flow gradients & optional arrowheads
-  const gradientDefs: Array<ReturnType<typeof h.linearGradient>> = []
+  const gradientDefs: Array<UiSlot<Msg, never>> = []
   const flowEls = layout.visibleFlows.map((flow, idx) => {
     const src = groupById.get(flow.from)
     const dst = groupById.get(flow.to)
@@ -850,7 +851,7 @@ export const PirateFaceSwarmPyramid = <Msg>(
   })
 
   // Band vertical spine (drawn once when bandBar is enabled and >= 2 DHT bands exist)
-  let bandSpineEl: ReturnType<typeof h.line> | null = null
+  let bandSpineEl: UiSlot<Msg, never> = null
   if (bandBar && layout.dhtBands.length >= 2) {
     const firstBand = layout.dhtBands[0]!
     const bandYs = layout.dhtBands.map((b) => layout.projectY(b.y))
@@ -1159,37 +1160,46 @@ export const PirateFaceSwarmPyramid = <Msg>(
                   "data-testid": `${testId}-zoom-controls`
                 })
                 .children(
-                  h.button
-                    .class("oa-pf-pyramid-zoom-btn")
-                    .attrs({
-                      type: "button",
+                  Button(h, {
+                    size: "2xs",
+                    variant: "ghost",
+                    color: "secondary",
+                    className: "oa-pf-pyramid-zoom-btn",
+                    attrs: {
                       "data-zoom-action": "out",
                       "aria-label": "Zoom out",
                       "data-testid": `${testId}-zoom-out`
-                    })
-                    .children("−"),
+                    },
+                    children: "−"
+                  }),
                   h.span
                     .class("oa-pf-pyramid-zoom-readout")
                     .attrs({ "data-testid": `${testId}-zoom-readout` })
                     .children("100%"),
-                  h.button
-                    .class("oa-pf-pyramid-zoom-btn")
-                    .attrs({
-                      type: "button",
+                  Button(h, {
+                    size: "2xs",
+                    variant: "ghost",
+                    color: "secondary",
+                    className: "oa-pf-pyramid-zoom-btn",
+                    attrs: {
                       "data-zoom-action": "in",
                       "aria-label": "Zoom in",
                       "data-testid": `${testId}-zoom-in`
-                    })
-                    .children("+"),
-                  h.button
-                    .class("oa-pf-pyramid-zoom-btn oa-pf-pyramid-zoom-btn--fit")
-                    .attrs({
-                      type: "button",
+                    },
+                    children: "+"
+                  }),
+                  Button(h, {
+                    size: "2xs",
+                    variant: "ghost",
+                    color: "secondary",
+                    className: "oa-pf-pyramid-zoom-btn oa-pf-pyramid-zoom-btn--fit",
+                    attrs: {
                       "data-zoom-action": "reset",
                       "aria-label": "Reset zoom and pan",
                       "data-testid": `${testId}-zoom-reset`
-                    })
-                    .children("Fit")
+                    },
+                    children: "Fit"
+                  })
                 )
             : null,
           activeGroup

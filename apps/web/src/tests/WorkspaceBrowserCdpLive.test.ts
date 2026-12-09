@@ -26,7 +26,7 @@ import { makeWorkspaceBrowserServiceImpl } from "../server/WorkspaceBrowserServi
 
 const ownerCaller: ActionCallerContext = {
   accountId: "acct_cdp_live",
-  kind: "session",
+  kind: "person",
   label: "cdp-live-test",
   sessionId: "ses_cdp_live",
   scopes: ["mcp:read", "mcp:write", "mcp:admin"],

@@ -4,7 +4,7 @@ import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
-import { ChatAppShell } from "../client/shell/ChatAppShell.ts"
+import { ChatAppShell, ChatAppShellCommandsLive } from "../client/shell/ChatAppShell.ts"
 import {
   ChatTransport,
   DesktopChatTransportLive,
@@ -22,7 +22,7 @@ interface RecordedTransportCalls {
   readonly stopTurn: Array<string>
   readonly loadRightRailInfo: Array<string>
   readonly toggleVoice: Array<string>
-  readonly stopVoice: number
+  stopVoice: number
 }
 
 const makeStubTransportLayer = (platform: ChatTransportPlatform) => {
@@ -170,9 +170,14 @@ const makeStubTransportLayer = (platform: ChatTransportPlatform) => {
     unlockWithRecoveryKey: () => Effect.succeed({ ok: true, error: null })
   }
 
+  const transportLayer = Layer.succeed(ChatTransport, service)
   return {
     calls,
-    layer: Layer.mergeAll(TestHost.layer(), Layer.succeed(ChatTransport, service))
+    transportLayer,
+    layer: Layer.mergeAll(
+      TestHost.layer(),
+      Layer.provideMerge(ChatAppShellCommandsLive, transportLayer)
+    )
   }
 }
 
@@ -195,8 +200,8 @@ describe("ChatAppShell unified 4-primitive layout across web, desktop, and mobil
 
           // 1. Unified shell frame attributes match the active transport platform
           const shellRoot = play.root.get(Locator.attr("data-chat-shell", "unified"))
-          assert.strictEqual(shellRoot.attrs["data-platform"], platform)
-          assert.strictEqual(shellRoot.attrs["data-sidebar-open"], "true")
+          assert.strictEqual(shellRoot.attrs?.["data-platform"], platform)
+          assert.strictEqual(shellRoot.attrs?.["data-sidebar-open"], "true")
 
           // 2. Primitive 1: ShellHeader + Left Sidebar (threads, project folders, USD credits)
           yield* play.expect(Locator.testId("chat-shell-header")).toExist()
@@ -274,7 +279,7 @@ describe("ChatAppShell unified 4-primitive layout across web, desktop, and mobil
           yield* play.click(Locator.testId("chat-shell-sidebar-toggle"))
           yield* TestHost.settle
           assert.strictEqual(
-            play.root.get(Locator.attr("data-chat-shell", "unified")).attrs["data-sidebar-open"],
+            play.root.get(Locator.attr("data-chat-shell", "unified")).attrs?.["data-sidebar-open"],
             "false"
           )
 
@@ -366,7 +371,7 @@ describe("ChatAppShell unified 4-primitive layout across web, desktop, and mobil
               })
           }
         })
-      ).pipe(Layer.provide(base.layer))
+      ).pipe(Layer.provide(base.transportLayer))
 
       return Effect.gen(function* () {
         const play = yield* HtmlPlay.make(ChatAppShell, {
@@ -383,7 +388,14 @@ describe("ChatAppShell unified 4-primitive layout across web, desktop, and mobil
         yield* TestHost.settle
         assert.isAbove(sentPrompts.length, 0)
         assert.include(sentPrompts[0] ?? "", "rsi_checkout_01")
-      }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), rsiTransportLayer)))
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            TestHost.layer(),
+            Layer.provideMerge(ChatAppShellCommandsLive, rsiTransportLayer)
+          )
+        )
+      )
     }
   )
 })

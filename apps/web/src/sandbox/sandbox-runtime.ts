@@ -6,7 +6,8 @@
  */
 import { Data, Duration, Effect, Layer, ManagedRuntime, Option } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
-import { NodeFileSystem, NodePath } from "@effect/platform-node"
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem"
+import * as NodePath from "@effect/platform-node/NodePath"
 
 export const SandboxPersistenceLayer = Layer.mergeAll(
   NodeFileSystem.layer,

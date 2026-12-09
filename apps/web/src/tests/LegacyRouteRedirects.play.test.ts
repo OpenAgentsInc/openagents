@@ -64,7 +64,7 @@ describe("Legacy standalone page redirects into chat (#14576)", () => {
                     kind: "person",
                     label: "Chris",
                     email: "chris@openagents.com",
-                    authMethod: "api_token"
+                    authMethod: "bearer"
                   }
                 ]
               ]),

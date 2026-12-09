@@ -12,23 +12,13 @@ import refs from "../../confect/_generated/refs"
 import confectSchema from "../../confect/_generated/schema"
 import { App } from "../client/App.ts"
 import {
-  AddLibraryCommentCommand,
   CommandAck,
-  CoordinatorMessageAck,
-  MergePullRequestCommand,
-  PatchPullRequestCommand,
-  RunRoutineNowCommand,
-  SaveProjectAck,
-  SaveProjectCommand,
-  SendCoordinatorMessageCommand,
   SessionCommandsNoop,
-  SpawnProjectThreadAck,
-  SyncProjectPullRequestsCommand,
-  ToggleConnectorCommand,
-  UpdateProjectMemoryCommand
+  StartTurnCommand
 } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import {
+  ConversationsStreamQuery,
   EnvironmentsQuery,
   ProjectsQuery,
   ProjectWorkspaceQuery,
@@ -913,76 +903,33 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
   })
 
   it.effect(
-    "drives /projects/:id split-pane Coordinator, Overview triage, Thread detail CI popover, Artifact viewer, Routines, Connectors & 5-tab Settings modal",
+    "routes /projects/:id into chat scoped to that project with expanded sidebar folder, ChatInfoSidebar context, and project-scoped StartTurnCommand (#14576)",
     () =>
       Effect.gen(function*() {
         const bundle = sampleWorkspaceBundle()
-        const sentCoordinatorMsgs: Array<string> = []
-        const patchedPrs: Array<{ prId: string; status?: string | undefined; autoMerge?: boolean | undefined }> = []
-        const mergedPrs: Array<string> = []
-        const syncedProjects: Array<string> = []
-        const postedComments: Array<{ itemId: string; text: string }> = []
-        const ranRoutines: Array<string> = []
-        const toggledConnectors: Array<{ slug: string; enabled: boolean }> = []
-        const memoryUpdates: Array<{ mode: string; text: string }> = []
-        const savedSettings: Array<{ name: string; goal?: string | undefined }> = []
+        const personalBundle = {
+          ...bundle,
+          project: { ...bundle.project, teamId: null }
+        }
+        const startedTurns: Array<{
+          readonly sessionId: string
+          readonly projectId: string | undefined
+          readonly task: string
+        }> = []
 
         const testLayer = Layer.mergeAll(
-          Router.memory({ routes: AppRoute, url: `/projects/${bundle.project.id}` }),
+          Router.memory({ routes: AppRoute, url: `/projects/${personalBundle.project.id}` }),
           TestHost.layer(),
           SessionCommandsNoop,
-          SendCoordinatorMessageCommand.toLayer(({ text }) => {
-            sentCoordinatorMsgs.push(text)
-            return Effect.succeed(
-              CoordinatorMessageAck.Handled({
-                response: {
-                  action: "spawned_threads",
-                  coordinatorConversationId: bundle.coordinatorConversationId,
-                  summary: "Spun up 2 parallel threads.",
-                  spawnedThreadIds: ["thr_new_1", "thr_new_2"],
-                  routedThreadId: null,
-                  routineId: null,
-                  mergedPrIds: []
-                }
-              })
-            )
-          }),
-          PatchPullRequestCommand.toLayer(({ prId, status, autoMerge }) => {
-            patchedPrs.push({ prId, status, autoMerge })
+          StartTurnCommand.toLayer(({ sessionId, projectId, task }) => {
+            startedTurns.push({ sessionId, projectId, task })
             return Effect.succeed(CommandAck.Ok())
-          }),
-          MergePullRequestCommand.toLayer(({ prId }) => {
-            mergedPrs.push(prId)
-            return Effect.succeed(CommandAck.Ok())
-          }),
-          SyncProjectPullRequestsCommand.toLayer(({ projectId }) => {
-            syncedProjects.push(projectId)
-            return Effect.succeed(CommandAck.Ok())
-          }),
-          AddLibraryCommentCommand.toLayer(({ itemId, text }) => {
-            postedComments.push({ itemId, text })
-            return Effect.succeed(CommandAck.Ok())
-          }),
-          RunRoutineNowCommand.toLayer(({ routineId }) => {
-            ranRoutines.push(routineId)
-            return Effect.succeed(
-              SpawnProjectThreadAck.Spawned({ thread: bundle.threads[0]! })
-            )
-          }),
-          ToggleConnectorCommand.toLayer(({ connectorSlug, enabled }) => {
-            toggledConnectors.push({ slug: connectorSlug, enabled })
-            return Effect.succeed(CommandAck.Ok())
-          }),
-          UpdateProjectMemoryCommand.toLayer(({ mode, text }) => {
-            memoryUpdates.push({ mode, text })
-            return Effect.succeed(SaveProjectAck.Saved({ project: bundle.project }))
-          }),
-          SaveProjectCommand.toLayer((args) => {
-            savedSettings.push({ name: args.name, goal: args.goal })
-            return Effect.succeed(SaveProjectAck.Saved({ project: bundle.project }))
           }),
           SessionStream.toLayer(({ sessionId }) => Stream.succeed(sampleSnapshot(sessionId))),
           WorkspaceQueriesSsr,
+          ConversationsStreamQuery.toLayer(() =>
+            Stream.succeed({ conversations: [], confirmed: true })
+          ),
           TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
           EnvironmentsQuery.toLayer(() =>
             Effect.succeed({
@@ -990,71 +937,32 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
               cachedRepos: ["OpenAgentsInc/openagents", "OpenAgentsInc/openagents.com"]
             })
           ),
-          ProjectsQuery.toLayer(() => Stream.succeed({ projects: [bundle.project] })),
-          ProjectWorkspaceQuery.toLayer(() => Stream.succeed({ workspace: bundle }))
+          ProjectsQuery.toLayer(() => Stream.succeed({ projects: [personalBundle.project] })),
+          ProjectWorkspaceQuery.toLayer(() => Stream.succeed({ workspace: personalBundle }))
         )
 
         yield* Effect.gen(function*() {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("60 millis")
 
-          // 1. Split-pane workspace renders Coordinator (standard OAComposer) + right Darklit 2-tab pane (Context | Scheduled) open by default on desktop
-          yield* play.expect(Locator.testId("project-workspace-page")).toExist()
-          yield* play.expect(Locator.testId("project-coordinator-pane")).toExist()
-          yield* play.expect(Locator.testId("project-overview-pane")).toExist()
-          yield* play.expect(Locator.testId("project-pane-header")).toExist()
-          yield* play.expect(Locator.testId("project-tab-threads")).toBeAbsent()
-          yield* play.expect(Locator.testId("project-tab-context")).toExist()
-          yield* play.expect(Locator.testId("project-tab-scheduled")).toExist()
-          yield* play.expect(Locator.testId("prompt-input-group")).toExist()
+          // 1. Standalone project workspace pane is retired (#14576); /projects/:id scopes chat directly
+          yield* play.expect(Locator.testId("project-workspace-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("project-overview-pane")).toBeAbsent()
+          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+          yield* play.expect(Locator.testId(`sidebar-folder-${bundle.project.id}`)).toExist()
+          yield* play.expect(Locator.testId("thread-right-sidebar")).toExist()
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("SPLICEBOTS")
 
-          // 2. Send a message to the Project Chat (appears optimistically at 0ms with zero bracketed metadata)
-          yield* play.type(Locator.testId("coordinator-composer-input"), "1. Fix login\n2. Add search")
-          yield* play.click(Locator.testId("coordinator-send-btn"))
+          // 2. Sending from standard OAComposer dispatches StartTurnCommand scoped to SPLICEBOTS
+          yield* play.type(Locator.testId("composer-input"), "1. Fix login\n2. Add search")
+          yield* play.click(Locator.testId("composer-send"))
           yield* TestClock.adjust("30 millis")
-          expect(sentCoordinatorMsgs).toContain("1. Fix login\n2. Add search")
-          yield* play.expect(Locator.text("1. Fix login\n2. Add search")).toExist()
-          yield* play.expect(Locator.text("[OpenAgents Project Coordinator")).toBeAbsent()
-          yield* play.expect(Locator.text("Coordinator · low")).toBeAbsent()
-
-          // 3. Context tab (active by default): inline Instructions & Memory edit + Artifact Viewer with comments
-          yield* play.expect(Locator.testId("project-context-tab")).toExist()
-          yield* play.click(Locator.testId("context-edit-memory-btn"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.type(Locator.testId("context-memory-textarea"), "Remember to check CI logs")
-          yield* play.click(Locator.testId("context-save-memory-btn"))
-          yield* TestClock.adjust("20 millis")
-          expect(memoryUpdates.some((m) => m.text.includes("Remember to check CI logs"))).toBe(true)
-
-          yield* play.click(Locator.testId("open-artifact-btn-lib_arch_plan"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("project-artifact-dialog")).toExist()
-          yield* play.click(Locator.testId("oa-dialog-close-btn"))
-          yield* TestClock.adjust("20 millis")
-          expect(postedComments).toEqual([])
-
-          // 5. Scheduled tab: run a routine
-          yield* play.click(Locator.testId("project-tab-scheduled"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("routine-card-rtn_morning")).toExist()
-          yield* play.click(Locator.testId("routine-run-btn-rtn_morning"))
-          yield* TestClock.adjust("20 millis")
-          expect(ranRoutines).toContain("rtn_morning")
-
-          // 6. Open the clean single-screen Project Settings modal
-          yield* play.click(Locator.testId("workspace-header-menu"))
-          yield* play.click(Locator.testId("open-project-settings-btn"))
-          yield* TestClock.adjust("30 millis")
-          yield* play.expect(Locator.testId("project-settings-modal")).toExist()
-          yield* play.click(Locator.testId("project-settings-save-btn"))
-          yield* TestClock.adjust("20 millis")
-          expect(savedSettings.some((s) => s.name === "SPLICEBOTS")).toBe(true)
-          expect(syncedProjects).toEqual([])
-          expect(toggledConnectors).toEqual([])
+          expect(startedTurns).toHaveLength(1)
+          expect(startedTurns[0]?.projectId).toBe(bundle.project.id)
+          expect(startedTurns[0]?.task).toBe("1. Fix login\n2. Add search")
         }).pipe(Effect.provide(testLayer))
 
-        // 7. SSR of /projects/:id succeeds cleanly
+        // 3. SSR of /projects/:id renders chat shell cleanly with zero 404s
         const workspaceSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -1066,7 +974,8 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
             )
           )
         )
-        expect(workspaceSsr.html).toContain("toggle-project-overview-btn")
+        expect(workspaceSsr.html).toContain("sidebar-new-chat")
+        expect(workspaceSsr.html).not.toContain("project-workspace-page")
       })
   )
 
@@ -1432,57 +1341,4 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
       await dispose()
     }
   })
-
-  it.effect(
-    "renders Project Coordinator user bubble and live Starting status at 0ms before POST settles using standard OAComposer",
-    () =>
-      Effect.gen(function*() {
-        const bundle = sampleWorkspaceBundle()
-        const sentTexts: Array<string> = []
-        const testLayer = Layer.mergeAll(
-          Router.memory({ routes: AppRoute, url: `/projects/${bundle.project.id}` }),
-          TestHost.layer(),
-          SessionCommandsNoop,
-          // Keep network command pending indefinitely to verify instant 0ms optimistic render
-          SendCoordinatorMessageCommand.toLayer(({ text }) => {
-            sentTexts.push(text)
-            return Effect.never
-          }),
-          SessionStream.toLayer(({ sessionId }) =>
-            Stream.succeed(sampleSnapshot(sessionId, { messages: [], status: "ready" }))
-          ),
-          WorkspaceQueriesSsr,
-          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
-          EnvironmentsQuery.toLayer(() =>
-            Effect.succeed({
-              environments: [...builtInEnvironments(1000)],
-              cachedRepos: ["OpenAgentsInc/openagents"]
-            })
-          ),
-          ProjectsQuery.toLayer(() => Stream.succeed({ projects: [bundle.project] })),
-          ProjectWorkspaceQuery.toLayer(() => Stream.succeed({ workspace: bundle }))
-        )
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
-          yield* TestClock.adjust("60 millis")
-
-          yield* play.expect(Locator.testId("prompt-input-group")).toExist()
-          yield* play.type(
-            Locator.testId("coordinator-composer-input"),
-            "tell me about the tinygrad comparisons"
-          )
-          yield* play.click(Locator.testId("coordinator-send-btn"))
-          yield* TestClock.adjust("5 millis")
-
-          expect(sentTexts).toEqual(["tell me about the tinygrad comparisons"])
-          yield* play.expect(Locator.text("tell me about the tinygrad comparisons")).toExist()
-          // A status line is plain words with no ellipsis (#14431).
-          yield* play.expect(Locator.text("Starting")).toExist()
-          yield* play.expect(Locator.text("[OpenAgents Project Coordinator")).toBeAbsent()
-          yield* play.expect(Locator.text("Coordinator · low")).toBeAbsent()
-          yield* play.expect(Locator.testId("coordinator-stop-btn")).toExist()
-        }).pipe(Effect.provide(testLayer))
-      })
-  )
 })
