@@ -1151,13 +1151,24 @@ export {
   dispatchHostControlMcpTool,
   HOST_CONTROL_MCP_TOOLS,
   MAX_WAIT_FOR_SESSIONS_TIMEOUT_MS,
+  redactSwarmMcpPayload,
+  redactSwarmMcpString,
   RUN_LOCAL_COMMAND_SPILL_CHAR_LIMIT,
   spillLargeLocalCommandOutput,
   type HostControlMcpBackend,
   type HostControlMcpToolSpec,
   type HostControlSessionSummary,
   type HostControlWorkspaceSummary,
-  type OpenAgentsOsVmmControlInput
+  type OpenAgentsOsVmmControlInput,
+  type SwarmControlAction,
+  type SwarmControlInput,
+  type SwarmDownloadInput,
+  type SwarmGetRepoInfoInput,
+  type SwarmInspectTorrentInput,
+  type SwarmPublishInput,
+  type SwarmSearchPirateFaceInput,
+  type SwarmSetConfigInput,
+  type SwarmStatusInput
 } from "./mcp/hostControlMcpTools.ts"
 export {
   buildMcpOAuthAuthorizeUrl,

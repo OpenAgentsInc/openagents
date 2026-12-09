@@ -482,7 +482,8 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       getEngine: opts.getEngine,
       getAgentQControl: () => opts.getRuntime()?.agentQControl ?? null,
       antigravityDelegate,
-      claudeDelegate
+      claudeDelegate,
+      localModels
     }),
     getWorkspaceDir: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
     getManagedServers: () => mcpStore.listServers(),

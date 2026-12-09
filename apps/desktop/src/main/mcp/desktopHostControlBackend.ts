@@ -5,11 +5,17 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
+import type {
+  LocalModelSnapshot,
+  SwarmPeerSnapshot,
+  SwarmTorrentRowSnapshot
+} from "@openagentsinc/shared/electron-bridge.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   AGENT_Q_MODEL_OPTION_ID,
   OpenAgentsOsVmmClient,
   queryOpenAgentsOsStatus,
+  redactSwarmMcpPayload,
   type AgentQControlCoordinator,
   type AntigravityDelegateManager,
   type ClaudeDelegateManager,
@@ -22,8 +28,17 @@ import {
 import type { DesktopAuthManager } from "../auth.ts"
 import { createGitWorktree, getGitFileDiff, getGitReviewSnapshot, listGitWorktreesAndBranches } from "../ide/git.ts"
 import { showBackgroundNotification } from "../native.ts"
+import { redactTrackerUrlTs } from "../psionic/index.ts"
 import type { DesktopWindowBus } from "../windows/windowBus.ts"
 import type { DesktopMcpAndReviewStore } from "./desktopMcpStore.ts"
+
+export interface DesktopSwarmLocalModelAdapter {
+  readonly buildSnapshot: () => LocalModelSnapshot
+  readonly handleInvoke: (
+    method: string,
+    params: Record<string, unknown>
+  ) => Promise<Record<string, unknown> | null>
+}
 
 const execFileAsync = promisify(execFile)
 
@@ -44,6 +59,7 @@ export interface DesktopHostControlBackendDeps {
     readonly reason?: string | undefined
   }) => Promise<boolean>) | undefined
   readonly openAgentsOsOptions?: OpenAgentsOsBridgeOptions | undefined
+  readonly localModels?: DesktopSwarmLocalModelAdapter | undefined
 }
 
 interface InMemoryWorkspaceState {
@@ -834,6 +850,314 @@ export function createDesktopHostControlBackend(
         ...(input.effort ? { effort: input.effort } : {}),
         ...(input.maxBudgetUsd !== undefined ? { maxBudgetUsd: input.maxBudgetUsd } : {})
       })
+    },
+
+    async swarmStatus(input) {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized." }
+      }
+      const seeding = lm.buildSnapshot().swarmSeeding
+      if (!seeding) {
+        return {
+          ok: true,
+          enabled: false,
+          pausedAll: false,
+          pausedOnBattery: false,
+          binaryAvailable: false,
+          piratefaceKeyConfigured: false,
+          activeTorrents: 0,
+          connectedPeers: 0,
+          lanPeers: 0,
+          downloadBytesPerSec: 0,
+          uploadBytesPerSec: 0,
+          uploadedBytesTotal: 0,
+          maxUploadMbps: 0,
+          maxDownloadMbps: 0,
+          hfFirst: false,
+          trackers: [],
+          ...(input.includeTorrents !== false ? { torrents: [] } : {}),
+          ...(input.includePeers !== false ? { peers: [] } : {})
+        }
+      }
+      const includePeers = input.includePeers !== false
+      const includeTorrents = input.includeTorrents !== false
+      return redactSwarmMcpPayload({
+        ok: true,
+        enabled: seeding.enabled,
+        pausedAll: seeding.pausedAll ?? false,
+        pausedOnBattery: seeding.pausedOnBattery,
+        binaryAvailable: seeding.binaryAvailable,
+        piratefaceKeyConfigured: seeding.piratefaceKeyConfigured,
+        ...(seeding.listenPort !== undefined ? { listenPort: seeding.listenPort } : {}),
+        activeTorrents: seeding.activeTorrents,
+        connectedPeers: seeding.connectedPeers,
+        lanPeers: seeding.lanPeers ?? 0,
+        downloadBytesPerSec: seeding.downloadBytesPerSec ?? 0,
+        uploadBytesPerSec: seeding.uploadBytesPerSec,
+        uploadedBytesTotal: seeding.uploadedBytesTotal,
+        maxUploadMbps: seeding.maxUploadMbps,
+        maxDownloadMbps: seeding.maxDownloadMbps ?? 0,
+        hfFirst: seeding.hfFirst,
+        ...(seeding.discovery ? { discovery: seeding.discovery } : {}),
+        trackers: (seeding.trackers ?? []).map((t) => ({
+          ...t,
+          url: redactTrackerUrlTs(t.url)
+        })),
+        ...(includeTorrents ? { torrents: seeding.torrents ?? [] } : {}),
+        ...(includePeers ? { peers: seeding.peers ?? [] } : {})
+      })
+    },
+
+    async swarmInspectTorrent(input) {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized." }
+      }
+      const seeding = lm.buildSnapshot().swarmSeeding
+      const torrents = seeding?.torrents ?? []
+      const peers = seeding?.peers ?? []
+      const needle = input.query.trim().toLowerCase()
+      const matchesExact = (t: SwarmTorrentRowSnapshot): boolean =>
+        t.id.toLowerCase() === needle ||
+        t.btmh.toLowerCase() === needle ||
+        t.btih.toLowerCase() === needle ||
+        t.piecesRoot.toLowerCase() === needle ||
+        t.sha256.toLowerCase() === needle ||
+        t.displayName.toLowerCase() === needle ||
+        t.filePath.toLowerCase() === needle ||
+        path.basename(t.filePath).toLowerCase() === needle
+      const matchesSub = (t: SwarmTorrentRowSnapshot): boolean =>
+        t.id.toLowerCase().includes(needle) ||
+        t.btmh.toLowerCase().includes(needle) ||
+        t.btih.toLowerCase().includes(needle) ||
+        t.piecesRoot.toLowerCase().includes(needle) ||
+        t.sha256.toLowerCase().includes(needle) ||
+        t.displayName.toLowerCase().includes(needle) ||
+        t.filePath.toLowerCase().includes(needle)
+      const matched = torrents.find(matchesExact) ?? torrents.find(matchesSub) ?? null
+      if (!matched) {
+        return redactSwarmMcpPayload({
+          ok: false,
+          found: false,
+          query: input.query,
+          error: `No active or seeded torrent matching "${input.query}".`,
+          availableTorrents: torrents.map((t) => ({
+            id: t.id,
+            displayName: t.displayName,
+            state: t.state,
+            btmh: t.btmh,
+            btih: t.btih
+          }))
+        })
+      }
+      const matchedPeers = peers.filter(
+        (p: SwarmPeerSnapshot) =>
+          p.torrentId === matched.id ||
+          (matched.btmh.length > 0 && p.torrentId === matched.btmh) ||
+          (matched.btih.length > 0 && p.torrentId === matched.btih)
+      )
+      return redactSwarmMcpPayload({
+        ok: true,
+        found: true,
+        torrent: matched,
+        peers: matchedPeers,
+        magnet: matched.magnet
+      })
+    },
+
+    async swarmSearchPirateFace(input) {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized.", results: [] }
+      }
+      const res = await lm.handleInvoke("localModelSwarmSearch", {
+        query: input.query,
+        ...(input.offline !== undefined ? { offline: input.offline } : {}),
+        ...(input.syncIndex !== undefined ? { syncIndex: input.syncIndex } : {})
+      })
+      return redactSwarmMcpPayload(
+        res ?? { ok: false, error: "localModelSwarmSearch returned no response.", results: [] }
+      )
+    },
+
+    async swarmGetRepoInfo(input) {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized.", files: [] }
+      }
+      const res = await lm.handleInvoke("localModelSwarmRepoInfo", {
+        repoId: input.repoId
+      })
+      return redactSwarmMcpPayload(
+        res ?? { ok: false, error: "localModelSwarmRepoInfo returned no response.", files: [] }
+      )
+    },
+
+    async swarmDownload(input) {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized." }
+      }
+      let magnet = input.magnet
+      let webseedUrl = input.webseedUrl
+      let sha256 = input.sha256
+      let resolvedFromRepoInfo = false
+
+      if (input.repoId && !magnet && !input.torrentPath) {
+        const repoInfo = await lm.handleInvoke("localModelSwarmRepoInfo", {
+          repoId: input.repoId
+        })
+        if (!repoInfo || repoInfo["ok"] === false) {
+          return redactSwarmMcpPayload({
+            ok: false,
+            repoId: input.repoId,
+            error:
+              typeof repoInfo?.["error"] === "string"
+                ? repoInfo["error"]
+                : `Failed to resolve PirateFace repo info for ${input.repoId}.`
+          })
+        }
+        const resolvedMagnet =
+          typeof repoInfo["magnet"] === "string" ? repoInfo["magnet"].trim() : ""
+        const resolvedWebseed =
+          typeof repoInfo["webseed"] === "string" ? repoInfo["webseed"].trim() : ""
+        if (resolvedMagnet) {
+          magnet = resolvedMagnet
+          resolvedFromRepoInfo = true
+        }
+        if (!webseedUrl && resolvedWebseed) {
+          webseedUrl = resolvedWebseed
+        }
+        if (!sha256 && input.pathInRepo && Array.isArray(repoInfo["files"])) {
+          for (const entry of repoInfo["files"]) {
+            if (
+              typeof entry === "object" &&
+              entry !== null &&
+              (entry as Record<string, unknown>)["path"] === input.pathInRepo
+            ) {
+              const candidate = (entry as Record<string, unknown>)["sha256"]
+              if (typeof candidate === "string" && /^[0-9a-f]{64}$/i.test(candidate.trim())) {
+                sha256 = candidate.trim().toLowerCase()
+              }
+              break
+            }
+          }
+        }
+      }
+
+      const res = await lm.handleInvoke("localModelSwarmAddTransfer", {
+        ...(magnet ? { magnet } : {}),
+        ...(input.torrentPath ? { torrentPath: input.torrentPath } : {}),
+        ...(input.repoId ? { repoId: input.repoId } : {}),
+        ...(webseedUrl ? { webseedUrl } : {}),
+        ...(input.displayName ? { displayName: input.displayName } : {}),
+        ...(input.pathInRepo ? { pathInRepo: input.pathInRepo } : {}),
+        ...(sha256 ? { sha256 } : {})
+      })
+      if (!res) {
+        return { ok: false, error: "localModelSwarmAddTransfer returned no response." }
+      }
+      const { snapshot: _omitSnapshot, ...rest } = res
+      return redactSwarmMcpPayload({
+        ...rest,
+        ...(resolvedFromRepoInfo ? { resolvedFromRepoInfo: true } : {})
+      })
+    },
+
+    async swarmControl(input) {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized." }
+      }
+      const res = await lm.handleInvoke("localModelSwarmAction", {
+        action: input.action,
+        ...(input.torrentId ? { torrentId: input.torrentId } : {}),
+        ...(input.filePath ? { filePath: input.filePath } : {})
+      })
+      if (!res) {
+        return { ok: false, error: "localModelSwarmAction returned no response." }
+      }
+      const snap = res["snapshot"] as LocalModelSnapshot | undefined
+      const { snapshot: _omitSnapshot, ...rest } = res
+      return redactSwarmMcpPayload({
+        ...rest,
+        ...(snap?.swarmSeeding
+          ? {
+              swarmSeeding: {
+                enabled: snap.swarmSeeding.enabled,
+                pausedAll: snap.swarmSeeding.pausedAll ?? false,
+                activeTorrents: snap.swarmSeeding.activeTorrents,
+                connectedPeers: snap.swarmSeeding.connectedPeers
+              }
+            }
+          : {})
+      })
+    },
+
+    async swarmSetConfig(input) {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized." }
+      }
+      const res = await lm.handleInvoke("localModelSetSwarmConfig", {
+        ...(input.enabled !== undefined ? { seedEnabled: input.enabled } : {}),
+        ...(input.maxUploadMbps !== undefined ? { maxUploadMbps: input.maxUploadMbps } : {}),
+        ...(input.maxDownloadMbps !== undefined ? { maxDownloadMbps: input.maxDownloadMbps } : {}),
+        ...(input.hfFirst !== undefined ? { hfFirst: input.hfFirst } : {})
+      })
+      if (!res) {
+        return { ok: false, error: "localModelSetSwarmConfig returned no response." }
+      }
+      const snap = (res["snapshot"] as LocalModelSnapshot | undefined) ?? lm.buildSnapshot()
+      const seeding = snap.swarmSeeding
+      return redactSwarmMcpPayload({
+        ok: res["ok"] === true,
+        ...(typeof res["error"] === "string" ? { error: res["error"] } : {}),
+        ...(seeding
+          ? {
+              config: {
+                enabled: seeding.enabled,
+                maxUploadMbps: seeding.maxUploadMbps,
+                maxDownloadMbps: seeding.maxDownloadMbps ?? 0,
+                hfFirst: seeding.hfFirst
+              }
+            }
+          : {})
+      })
+    },
+
+    async swarmPublish(input) {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized.", files: [] }
+      }
+      const dryRun = input.dryRun === false ? false : true
+      const res = await lm.handleInvoke("localModelSwarmSubmit", {
+        repoId: input.repo,
+        filePaths: [...input.files],
+        ...(input.quant ? { quant: input.quant } : {}),
+        ...(input.revision ? { revision: input.revision } : {}),
+        ...(input.license ? { license: input.license } : {}),
+        ...(input.direct !== undefined ? { direct: input.direct } : {}),
+        dryRun
+      })
+      if (!res) {
+        return { ok: false, error: "localModelSwarmSubmit returned no response.", files: [] }
+      }
+      const { snapshot: _omitSnapshot, ...rest } = res
+      return redactSwarmMcpPayload(rest)
+    },
+
+    async swarmGetGlobalPyramid() {
+      const lm = deps.localModels
+      if (!lm) {
+        return { ok: false, error: "Local model swarm controller is not initialized." }
+      }
+      const res = await lm.handleInvoke("localModelSwarmPiratefacePyramid", {})
+      return redactSwarmMcpPayload(
+        res ?? { ok: false, error: "localModelSwarmPiratefacePyramid returned no response." }
+      )
     }
   }
 }

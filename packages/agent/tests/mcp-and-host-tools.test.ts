@@ -175,8 +175,8 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
     }
   })
 
-  it("serves all 32 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
-    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 32)
+  it("serves all 41 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
+    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 41)
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "ListConnectedHosts"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "GetAgentQLedger"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "ListFastPathRules"))
@@ -187,6 +187,15 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "ResolveSessionInteraction"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "GetExternalDelegatesStatus"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "DelegateToExternalAgent"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmStatus"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmInspectTorrent"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmSearchPirateFace"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmGetRepoInfo"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmDownload"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmControl"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmSetConfig"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmPublish"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SwarmGetGlobalPyramid"))
 
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-mcp-host-"))
     const comments: Array<DiffCommentRecord> = []
