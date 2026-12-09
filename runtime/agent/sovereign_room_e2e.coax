@@ -1,0 +1,810 @@
+// End-to-End Post-Lattice Sovereign Meeting Space Verification Suite (RFC-003, #14617).
+//
+// Exercises ALL three repositories live with ZERO synthetic stubs:
+//   - OpenAgentsInc/coax    (@coax/crypto/shrincs.coax, multi_kem.coax, p256_ecdsa.coax,
+//                            @coax/p2p/pq_sphinx.coax)
+//   - OpenAgentsInc/psionic (@psionic/oaci.coax, oaci-kem.coax, oaci-sign.coax,
+//                            oaci-blind-route.coax)
+//   - OpenAgentsInc/openagents (runtime/crypto/pqc_envelope_v3.coax, pq_mls_tree.coax,
+//                               pq_zk_membership.coax, runtime/convex-sync/sync-egress-gate.coax,
+//                               protocols/nostr/relay/relay_oblivious.coax)
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/sovereign_room_e2e.coax --library
+#load "@coax/crypto/bytes.coax";
+#load "@coax/crypto/blake3.coax";
+#load "@coax/crypto/shrincs.coax";
+#load "@coax/crypto/multi_kem.coax";
+#load "@coax/crypto/p256_ecdsa.coax";
+#load "@coax/p2p/pq_sphinx.coax";
+#load "@psionic/oaci.coax";
+#load "@psionic/oaci-kem.coax";
+#load "@psionic/oaci-sign.coax";
+#load "@psionic/oaci-blind-route.coax";
+#load "../crypto/pqc_envelope_v3.coax";
+#load "../crypto/pq_mls_tree.coax";
+#load "../crypto/pq_zk_membership.coax";
+#load "../convex-sync/sync-egress-gate.coax";
+#load "../../protocols/nostr/relay/relay_oblivious.coax";
+
+SRE_OACI_CHUNK0_MAX :: 900;
+SRE_OACI_CONT_MAX   :: 1800;
+SRE_OACI_BOX_CAP    :: OACI_BOX_ORTHO_XMH_OVERHEAD + OACI_P256_PUB_BYTES + 64;
+
+SreMemberTree :: struct {
+  alice_sk: [32] u8;
+  bob_sk: [32] u8;
+  agent_sk: [32] u8;
+  spammer_sk: [32] u8;
+  alice_commit: [32] u8;
+  bob_commit: [32] u8;
+  agent_commit: [32] u8;
+  spammer_commit: [32] u8;
+  alice_sibs: [2 * 32] u8;
+  spammer_sibs: [2 * 32] u8;
+  root: [32] u8;
+}
+
+sre_build_3hop_route :: (base_sec: u8, base_hop_id: u8, base_epoch: u64) -> PqSphinxRoute #effects(all) {
+  r: PqSphinxRoute;
+  r.hop_count = 3;
+  for h: 0..<3 {
+    r.hop_epochs[h] = base_epoch + cast(u64) h;
+    for i: 0..<32 {
+      r.hop_secrets[h * 32 + i] = cast,trunc(u8) (base_sec + cast(u8) (h * 0x17) + cast(u8) i);
+    }
+    for i: 0..<8 {
+      r.next_hop_ids[h * 8 + i] = cast,trunc(u8) (base_hop_id + cast(u8) (h * 0x10) + cast(u8) i);
+    }
+  }
+  return r;
+}
+
+sre_build_member_tree :: (out: [] SreMemberTree) -> bool #effects(all) {
+  if out.count < 1 { return false; }
+  for i: 0..<32 {
+    out[0].alice_sk[i]   = cast,trunc(u8) (0x11 + i * 3);
+    out[0].bob_sk[i]     = cast,trunc(u8) (0x21 + i * 5);
+    out[0].agent_sk[i]   = cast,trunc(u8) (0x31 + i * 7);
+    out[0].spammer_sk[i] = cast,trunc(u8) (0x41 + i * 9);
+  }
+  // Keep every 64-bit little-endian limb strictly canonical (< Goldilocks prime p) for lossless RLN slashing recovery.
+  out[0].alice_sk[7] = 0x10;   out[0].alice_sk[15] = 0x20;   out[0].alice_sk[23] = 0x30;   out[0].alice_sk[31] = 0x40;
+  out[0].bob_sk[7] = 0x11;     out[0].bob_sk[15] = 0x21;     out[0].bob_sk[23] = 0x31;     out[0].bob_sk[31] = 0x41;
+  out[0].agent_sk[7] = 0x12;   out[0].agent_sk[15] = 0x22;   out[0].agent_sk[23] = 0x32;   out[0].agent_sk[31] = 0x42;
+  out[0].spammer_sk[7] = 0x13; out[0].spammer_sk[15] = 0x23; out[0].spammer_sk[23] = 0x33; out[0].spammer_sk[31] = 0x43;
+
+  if !pq_zk_stark_commit_secret(out[0].alice_sk[..], out[0].alice_commit[..]) { return false; }
+  if !pq_zk_stark_commit_secret(out[0].bob_sk[..], out[0].bob_commit[..]) { return false; }
+  if !pq_zk_stark_commit_secret(out[0].agent_sk[..], out[0].agent_commit[..]) { return false; }
+  if !pq_zk_stark_commit_secret(out[0].spammer_sk[..], out[0].spammer_commit[..]) { return false; }
+
+  left_node: [32] u8;
+  right_node: [32] u8;
+  if !pq_zk_stark_merkle_parent(out[0].alice_commit[..], out[0].bob_commit[..], left_node[..]) { return false; }
+  if !pq_zk_stark_merkle_parent(out[0].agent_commit[..], out[0].spammer_commit[..], right_node[..]) { return false; }
+  if !pq_zk_stark_merkle_parent(left_node[..], right_node[..], out[0].root[..]) { return false; }
+
+  // Alice (leaf 0): sibling at depth 0 = Bob, sibling at depth 1 = right_node
+  // Spammer (leaf 3): sibling at depth 0 = Agent, sibling at depth 1 = left_node
+  for i: 0..<32 {
+    out[0].alice_sibs[i]        = out[0].bob_commit[i];
+    out[0].alice_sibs[32 + i]   = right_node[i];
+    out[0].spammer_sibs[i]      = out[0].agent_commit[i];
+    out[0].spammer_sibs[32 + i] = left_node[i];
+  }
+  root_a: [32] u8;
+  root_s: [32] u8;
+  if !pq_zk_stark_merkle_root(out[0].alice_commit[..], 0, out[0].alice_sibs[..], 2, root_a[..]) { return false; }
+  if !pq_zk_stark_merkle_root(out[0].spammer_commit[..], 3, out[0].spammer_sibs[..], 2, root_s[..]) { return false; }
+  return obl_eq32(root_a[..], out[0].root[..]) && obl_eq32(root_s[..], out[0].root[..]);
+}
+
+sre_build_obl_tags :: (mb_tag32: [] const u8, null32: [] const u8, out_buf: [] u8) -> int #effects(all) {
+  mb_hex: [64] u8;
+  n_hex: [64] u8;
+  if !obl_mailbox_tag_hex(mb_tag32, mb_hex[..]) { return -1; }
+  if !obl_mailbox_tag_hex(null32, n_hex[..]) { return -1; }
+  off := 0;
+  obl_copy_str_bytes("[[\"m\",\"", out_buf, off); off += 7;
+  for i: 0..<64 { out_buf[off + i] = mb_hex[i]; } off += 64;
+  obl_copy_str_bytes("\"],[\"b\",\"4096\"],[\"n\",\"", out_buf, off); off += 22;
+  for i: 0..<64 { out_buf[off + i] = n_hex[i]; } off += 64;
+  obl_copy_str_bytes("\"],[\"z\",\"pq-rln-v1\"]]", out_buf, off); off += 21;
+  return off;
+}
+
+// Peels mix hops 0 and 1 of a 3-hop forward 2048 B cell with replay admission,
+// leaving the exit cell ready for hop 2 (Relay or Pylon).
+sre_peel_two_forward_hops_2048 :: (
+  route: PqSphinxRoute,
+  rc_hops: [] PqSphinxReplayCache,
+  cell_in: [] const u8,
+  cell_for_exit: [] u8
+) -> bool #effects(all) {
+  c1: [PQ_SPHINX_CELL_2048] u8;
+  dummy: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  u0 := pq_sphinx_unwrap_hop(route.hop_secrets[0..<32], cell_in, c1[..], dummy[..]);
+  if u0.status != PQ_SPHINX_OK || u0.hop_flags != PQ_SPHINX_HOP_RELAY { return false; }
+  if pq_sphinx_admit_replay(rc_hops[0..<1], u0.replay_tag[..]) != PQ_SPHINX_OK { return false; }
+  u1 := pq_sphinx_unwrap_hop(route.hop_secrets[32..<64], c1[..], cell_for_exit, dummy[..]);
+  if u1.status != PQ_SPHINX_OK || u1.hop_flags != PQ_SPHINX_HOP_RELAY { return false; }
+  return pq_sphinx_admit_replay(rc_hops[1..<2], u1.replay_tag[..]) == PQ_SPHINX_OK;
+}
+
+// Peels all 3 return hops of a SURB reply cell (1024 B or 2048 B) with per-hop replay checks.
+sre_route_3hop_surb_return :: (
+  ret_route: PqSphinxRoute,
+  rc_ret: [] PqSphinxReplayCache,
+  cell_size: int,
+  cell_in: [] const u8,
+  cell_out: [] u8
+) -> bool #effects(all) {
+  cur: [PQ_SPHINX_CELL_2048] u8;
+  nxt: [PQ_SPHINX_CELL_2048] u8;
+  dummy: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  for i: 0..<cell_size { cur[i] = cell_in[i]; }
+  for h: 0..<3 {
+    ur := pq_sphinx_unwrap_hop(
+      ret_route.hop_secrets[h * 32 ..< h * 32 + 32],
+      cur[0..<cell_size],
+      nxt[0..<cell_size],
+      dummy[..]
+    );
+    want_hf := ifx h == 2 then PQ_SPHINX_HOP_SURB_FINAL else PQ_SPHINX_HOP_RELAY;
+    if ur.status != PQ_SPHINX_OK || ur.hop_flags != want_hf { return false; }
+    if pq_sphinx_admit_replay(rc_ret[h ..< h + 1], ur.replay_tag[..]) != PQ_SPHINX_OK { return false; }
+    for i: 0..<cell_size { cur[i] = nxt[i]; }
+  }
+  for i: 0..<cell_size { cell_out[i] = cur[i]; }
+  return true;
+}
+
+// Scene 3: Private OACI v1 Psionic AI Agent inside the Sovereign Room.
+// Runs real 0x0301 orthogonal multi-KEM (X25519 + ML-KEM-1024 + HQC-256 + HW_PSK + OOB_PSK + PACED_STREAM)
+// over 3-hop PQ-Sphinx forward cells + 3-hop SURB paced return stream (DATA + DECOY + DATA + SHRINCS receipt).
+sre_run_scene3_private_oaci_agent :: (
+  room_id: [] const u8,
+  oob_psk: [] const u8,
+  exp_sec: [] const u8,
+  epoch: u64,
+  sws: [] SlhDsaWork
+) -> bool #effects(all) {
+  // 1. Pylon key setup: 0x0301 orthogonal KEM + P-256 HW_PSK + SHRINCS hash-only receipt signer
+  pylon_kem_seed: [OACI_ORTHO_XMH_SEED_BYTES] u8;
+  for i: 0..<OACI_ORTHO_XMH_SEED_BYTES { pylon_kem_seed[i] = cast,trunc(u8) (0x53 + i * 7); }
+  pylon_pub: [OACI_ORTHO_XMH_PUB_BYTES] u8;
+  pylon_sk: [OACI_ORTHO_XMH_SK_BYTES] u8;
+  if !oaci_ortho_xmh_keygen(pylon_kem_seed[..], pylon_pub[..], pylon_sk[..]) { return false; }
+
+  hw_sk: [32] u8; hw_sk[31] = 7;
+  hw_pk: [OACI_P256_PUB_BYTES] u8;
+  if !p256_public_key(hw_sk[..], hw_pk[..]) { return false; }
+  hw_eph_sk: [32] u8; hw_eph_sk[0] = 0x29; hw_eph_sk[31] = 0x13;
+
+  pylon_shr_seed: [SHRINCS_SEED_BYTES] u8;
+  for i: 0..<SHRINCS_SEED_BYTES { pylon_shr_seed[i] = cast,trunc(u8) (0x71 + i * 5); }
+  pylon_shr_pk: [SHRINCS_PK_BYTES] u8;
+  pylon_shr_sk: [SHRINCS_SK_BYTES] u8;
+  pylon_shr_st: [1] ShrincsState;
+  if !shrincs_keygen(sws, pylon_shr_seed[..], pylon_shr_pk[..], pylon_shr_sk[..]) { return false; }
+  if !shrincs_state_init_fresh(pylon_shr_st[..]) { return false; }
+
+  // 2. Alice builds RoutingAAD & seals prompt in OA3E 0x0301 (X25519 + ML-KEM-1024 + HQC-256 + HW_PSK + OOB_PSK + PACED_STREAM)
+  req_id_str := "sre-oaci-req-001";
+  req_id: [16] u8;
+  for i: 0..<16 { req_id[i] = req_id_str[i]; }
+  aad_str := "{\"v\":\"openagents.oaci.v1\",\"room\":\"sovereign\",\"pace\":50}";
+  aad_bytes: [55] u8;
+  for i: 0..<55 { aad_bytes[i] = aad_str[i]; }
+  aad_sha: [32] u8;
+  if !oaci_sha256_bytes(aad_bytes[..], aad_sha[..]) { return false; }
+
+  prompt_str := "{\"prompt\":\"Summarize sovereign room state.\"}";
+  prompt_bytes: [44] u8;
+  for i: 0..<44 { prompt_bytes[i] = prompt_str[i]; }
+
+  obj16: [16] u8;
+  for i: 0..<16 { obj16[i] = room_id[i]; }
+  seal_rand: [OACI_ORTHO_XMH_RAND_BYTES] u8;
+  for i: 0..<OACI_ORTHO_XMH_RAND_BYTES { seal_rand[i] = cast,trunc(u8) (0x91 + i * 3); }
+
+  oa3e_box: [SRE_OACI_BOX_CAP] u8;
+  cli_keys: [1] OaciSessionKeys;
+  box_len := oaci_seal_request_ortho_xmh(
+    pylon_pub[..], hw_pk[..], oob_psk, epoch, obj16[..],
+    OACI_FLAG_PACED_STREAM, aad_bytes[..], prompt_bytes[..],
+    seal_rand[..], hw_eph_sk[..], oa3e_box[..], cli_keys[..]
+  );
+  if box_len != OACI_BOX_ORTHO_XMH_OVERHEAD + OACI_P256_PUB_BYTES + 44 || !cli_keys[0].ok { return false; }
+
+  // 3. Alice derives per-epoch anonymous return token & 4 unlinkable 3-hop SURBs
+  fwd := sre_build_3hop_route(0x11, 0xA0, 100);
+  ret := sre_build_3hop_route(0x41, 0xB0, 200);
+  first_ret_hop := [8] u8.[0x52, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03];
+
+  ret_tok: [32] u8;
+  if !oaci_blind_derive_return_token(exp_sec, epoch, 0, ret_tok[..]) { return false; }
+  surbs: [4] PqSphinxSurb;
+  ssecs: [4] PqSphinxSurbSecret;
+  for s: 0..<4 {
+    sseed: [32] u8;
+    if !oaci_blind_derive_surb_seed(ret_tok[..], cast(u32) s, sseed[..]) { return false; }
+    if pq_sphinx_build_surb(ret, first_ret_hop[..], PQ_SPHINX_CELL_1024, sseed[..], surbs[s ..< s + 1], ssecs[s ..< s + 1]) != PQ_SPHINX_OK {
+      return false;
+    }
+  }
+
+  // 4. Alice wraps head + 4 SURBs via oaci_blind_wrap_request & streams remaining 0x0301 box over 3-hop PQ-Sphinx
+  rc_f: [3] PqSphinxReplayCache;
+  cell_f0: [PQ_SPHINX_CELL_2048] u8;
+  cell_f2: [PQ_SPHINX_CELL_2048] u8;
+  cell_scr: [PQ_SPHINX_CELL_2048] u8;
+  pay_exit: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  wrap_seed: [32] u8;
+  for i: 0..<32 { wrap_seed[i] = cast,trunc(u8) (0xA1 + i); }
+
+  if oaci_blind_wrap_request(
+    fwd, PQ_SPHINX_CELL_2048, wrap_seed[..],
+    OACI_FLAG_PACED_STREAM, 50, surbs[..], 4,
+    oa3e_box[0..<SRE_OACI_CHUNK0_MAX], cell_f0[..]
+  ) != PQ_SPHINX_OK {
+    return false;
+  }
+  if !sre_peel_two_forward_hops_2048(fwd, rc_f[..], cell_f0[..], cell_f2[..]) { return false; }
+  u_head := pq_sphinx_unwrap_hop(fwd.hop_secrets[64..<96], cell_f2[..], cell_scr[..], pay_exit[..]);
+  if u_head.status != PQ_SPHINX_OK || u_head.hop_flags != PQ_SPHINX_HOP_FINAL || u_head.cell_type != CELL_TYPE_DATA {
+    return false;
+  }
+  if pq_sphinx_admit_replay(rc_f[2..<3], u_head.replay_tag[..]) != PQ_SPHINX_OK { return false; }
+
+  // Pylon decodes 4 blinded SURBs + first chunk of 0x0301 box (zero client IP/locator!)
+  pylon_surbs: [4] PqSphinxSurb;
+  rx_box: [SRE_OACI_BOX_CAP] u8;
+  dec := oaci_blind_decode_request(pay_exit[0..<u_head.payload_len], pylon_surbs[..], rx_box[0..<SRE_OACI_CHUNK0_MAX]);
+  if !dec.ok || dec.oaci_flags != OACI_FLAG_PACED_STREAM || dec.pace_interval_ms != 50 ||
+     dec.surb_count != 4 || dec.req_len != SRE_OACI_CHUNK0_MAX {
+    return false;
+  }
+
+  // Stream remaining bytes of 0x0301 box through the same 3-hop PQ-Sphinx mix route
+  rx_pos := SRE_OACI_CHUNK0_MAX;
+  seg_idx := 1;
+  while rx_pos < box_len {
+    rem := box_len - rx_pos;
+    take := ifx rem < SRE_OACI_CONT_MAX then rem else SRE_OACI_CONT_MAX;
+    wrap_seed[0] = cast,trunc(u8) (0xA1 + seg_idx);
+    if pq_sphinx_wrap(fwd, PQ_SPHINX_CELL_2048, wrap_seed[..], CELL_TYPE_DATA, oa3e_box[rx_pos ..< rx_pos + take], cell_f0[..]) != PQ_SPHINX_OK {
+      return false;
+    }
+    if !sre_peel_two_forward_hops_2048(fwd, rc_f[..], cell_f0[..], cell_f2[..]) { return false; }
+    u_seg := pq_sphinx_unwrap_hop(fwd.hop_secrets[64..<96], cell_f2[..], cell_scr[..], pay_exit[..]);
+    if u_seg.status != PQ_SPHINX_OK || u_seg.hop_flags != PQ_SPHINX_HOP_FINAL || u_seg.payload_len != take {
+      return false;
+    }
+    if pq_sphinx_admit_replay(rc_f[2..<3], u_seg.replay_tag[..]) != PQ_SPHINX_OK { return false; }
+    for j: 0..<take { rx_box[rx_pos + j] = pay_exit[j]; }
+    rx_pos += take;
+    seg_idx += 1;
+  }
+
+  // 5. Pylon runs 14-step blind admission (pre-decrypt -> open 0x0301 -> post-decrypt)
+  model_root: [32] u8;
+  for i: 0..<32 { model_root[i] = cast,trunc(u8) (0x66 + i); }
+  cfg := OaciProviderConfig.{
+    local_at_level = OACI_TIER_TEE_GPU,
+    posture_intact = true,
+    max_tokens_limit = 4096,
+    max_prompt_bound = 8192
+  };
+  for i: 0..<32 { cfg.loaded_model_merkle_root[i] = model_root[i]; }
+
+  meta := OaciRoutingMeta.{
+    version_ok = true,
+    schema_ok = true,
+    request_id_len = 16,
+    min_tier = OACI_TIER_TEE_GPU,
+    max_tokens = 256,
+    prompt_token_bound = 128,
+    cache_policy = OACI_CACHE_MEMORY_ONLY,
+    isolation = OACI_ISO_SINGLE_TENANT_BATCH,
+    pad_bucket_bytes = OACI_PAD_DEFAULT,
+    zdr_required = true,
+    issued_at_ms = 5000000,
+    expires_at_ms = 5060000,
+    crypto_policy = OaciCryptoPolicy.{
+      require_orthogonal_pq = true,
+      banned_family_mask = 0,
+      require_pq_receipt = true
+    }
+  };
+  for i: 0..<16 { meta.request_id[i] = req_id[i]; }
+  for i: 0..<32 {
+    meta.model_merkle_root[i] = model_root[i];
+    meta.declared_aad_sha256[i] = aad_sha[i];
+  }
+
+  oaci_replay: [1] OaciReplayCache;
+  if !oaci_replay_init(oaci_replay[..]) { return false; }
+  admit := oaci_admit_pre_decrypt(cfg, meta, oaci_replay[..], 5000500, rx_box[0..<box_len], aad_bytes[..]);
+  if admit.status != OACI_STATUS_OK || admit.suite_id != OACI_SUITE_ORTHOGONAL_XCP ||
+     admit.mk_suite_id != OACI_MK_SUITE_MLKEM1024_HQC256 {
+    return false;
+  }
+
+  opened_prompt: [64] u8;
+  srv_keys: [1] OaciSessionKeys;
+  plen := oaci_open_request_ortho_xmh(
+    pylon_sk[..], hw_sk[..], oob_psk, aad_bytes[..], rx_box[0..<box_len], opened_prompt[..], srv_keys[..]
+  );
+  if plen != 44 || !srv_keys[0].ok { return false; }
+  if cast(string) opened_prompt[0..<plen] != prompt_str { return false; }
+  if !oaci_bytes_eq32(srv_keys[0].k_resp[..], cli_keys[0].k_resp[..]) { return false; }
+
+  inner := OaciInnerBind.{
+    parse_ok = true,
+    request_id_len = 16,
+    bind_max_tokens = 256,
+    bind_cache_policy = OACI_CACHE_MEMORY_ONLY,
+    body_max_tokens = 128,
+    actual_prompt_tokens = 12
+  };
+  for i: 0..<16 { inner.request_id[i] = req_id[i]; }
+  for i: 0..<32 { inner.model_merkle_root[i] = model_root[i]; }
+  post := oaci_admit_post_decrypt(meta, inner);
+  if post.status != OACI_STATUS_OK || post.generation_cap != 128 || post.effective_max_batch != 1 { return false; }
+
+  // 6. Pylon streams DATA + authenticated CELL_TYPE_DECOY chaff + DATA + SHRINCS blind_usage receipt over SURBs
+  pace_pol := oaci_blind_make_pace_policy(cast(u64) dec.pace_interval_ms, true);
+  chunk0_s := "Post-lattice ";
+  chunk2_s := "sovereign room ready.";
+  c0: [13] u8; for i: 0..<13 { c0[i] = chunk0_s[i]; }
+  c2: [21] u8; for i: 0..<21 { c2[i] = chunk2_s[i]; }
+  empty: [1] u8;
+
+  usage := OaciBlindUsage.{
+    request_id_len = 16,
+    at_level = OACI_TIER_TEE_GPU,
+    prompt_tokens = 12,
+    completion_tokens = 6,
+    chunk_count = 4,
+    finish_reason = OACI_FINISH_STOP,
+    issued_at_ms = 5001000
+  };
+  for i: 0..<16 { usage.request_id[i] = req_id[i]; }
+  for i: 0..<32 {
+    usage.routing_aad_sha256[i] = aad_sha[i];
+    usage.model_merkle_root[i] = model_root[i];
+  }
+
+  sh_sig: [SHRINCS_STATELESS_SIG_BYTES] u8;
+  sh_slen := oaci_sign_blind_usage_shrincs(usage, sws, pylon_shr_st[..], pylon_shr_sk[..], sh_sig[..]);
+  if sh_slen != SHRINCS_STATEFUL_SIG_BYTES { return false; }
+  rcpt_frame: [OACI_BLIND_RECEIPT_HDR_LEN + SHRINCS_STATEFUL_SIG_BYTES] u8;
+  rcpt_len := oaci_blind_encode_receipt_frame(OACI_SIG_HASH_SHRINCS, sh_sig[0..<sh_slen], rcpt_frame[..]);
+  if rcpt_len != OACI_BLIND_RECEIPT_HDR_LEN + SHRINCS_STATEFUL_SIG_BYTES { return false; }
+
+  ret_cells: [4 * PQ_SPHINX_CELL_1024] u8;
+  ps0 := oaci_blind_pace_step(dec.oaci_flags, pace_pol, 1000, 1000, 1, 0);
+  if ps0.action != PQ_SPHINX_PACE_SEND_DATA || ps0.cell_type != CELL_TYPE_DATA { return false; }
+  if oaci_blind_seal_surb_chunk(pylon_surbs[0], srv_keys[0].k_resp[..], srv_keys[0].n_resp_prefix[..], req_id[..], 0, false, CELL_TYPE_DATA, OACI_PAD_DEFAULT, c0[..], ret_cells[0..<1024]) != PQ_SPHINX_OK {
+    return false;
+  }
+  ps1 := oaci_blind_pace_step(dec.oaci_flags, pace_pol, 1050, 1050, 0, 1);
+  if ps1.action != PQ_SPHINX_PACE_SEND_DECOY || ps1.cell_type != CELL_TYPE_DECOY { return false; }
+  if oaci_blind_seal_surb_chunk(pylon_surbs[1], srv_keys[0].k_resp[..], srv_keys[0].n_resp_prefix[..], req_id[..], 1, false, CELL_TYPE_DECOY, OACI_PAD_DEFAULT, empty[0..<0], ret_cells[1024..<2048]) != PQ_SPHINX_OK {
+    return false;
+  }
+  ps2 := oaci_blind_pace_step(dec.oaci_flags, pace_pol, 1100, 1100, 1, 2);
+  if ps2.action != PQ_SPHINX_PACE_SEND_DATA || ps2.cell_type != CELL_TYPE_DATA { return false; }
+  if oaci_blind_seal_surb_chunk(pylon_surbs[2], srv_keys[0].k_resp[..], srv_keys[0].n_resp_prefix[..], req_id[..], 2, false, CELL_TYPE_DATA, OACI_PAD_DEFAULT, c2[..], ret_cells[2048..<3072]) != PQ_SPHINX_OK {
+    return false;
+  }
+  if oaci_blind_seal_surb_chunk(pylon_surbs[3], srv_keys[0].k_resp[..], srv_keys[0].n_resp_prefix[..], req_id[..], 3, true, CELL_TYPE_RECEIPT, OACI_PAD_DEFAULT, rcpt_frame[0..<rcpt_len], ret_cells[3072..<4096]) != PQ_SPHINX_OK {
+    return false;
+  }
+
+  // 7. Route 4 return cells across 3 return mix hops; Alice opens SURBs, discards decoy, verifies SHRINCS receipt!
+  rc_r: [3] PqSphinxReplayCache;
+  assembled: [64] u8;
+  asm_len := 0;
+  decoys_discarded := 0;
+  receipt_ok := false;
+
+  for idx: 0..<4 {
+    delivered: [PQ_SPHINX_CELL_1024] u8;
+    if !sre_route_3hop_surb_return(
+      ret, rc_r[..], PQ_SPHINX_CELL_1024,
+      ret_cells[idx * PQ_SPHINX_CELL_1024 ..< (idx + 1) * PQ_SPHINX_CELL_1024],
+      delivered[..]
+    ) {
+      return false;
+    }
+    out_buf: [PQ_SPHINX_MAX_PAYLOAD_1024] u8;
+    oc := oaci_blind_open_surb_chunk(
+      ssecs[idx], cli_keys[0].k_resp[..], cli_keys[0].n_resp_prefix[..],
+      req_id[..], cast(u64) idx, idx == 3, OACI_PAD_DEFAULT, delivered[..], out_buf[..]
+    );
+    if !oc.ok { return false; }
+    if oc.cell_type == CELL_TYPE_DATA {
+      for j: 0..<oc.plain_len { assembled[asm_len + j] = out_buf[j]; }
+      asm_len += oc.plain_len;
+    } else if oc.cell_type == CELL_TYPE_DECOY {
+      if oc.plain_len != 0 { return false; }
+      decoys_discarded += 1;
+    } else if oc.cell_type == CELL_TYPE_RECEIPT {
+      rh := oaci_blind_decode_receipt_frame(out_buf[0..<oc.plain_len]);
+      if !rh.ok || rh.sig_alg != OACI_SIG_HASH_SHRINCS || rh.sig_len != SHRINCS_STATEFUL_SIG_BYTES { return false; }
+      if !oaci_admit_receipt_sig(OACI_TIER_TEE_GPU, true, OACI_FAMILY_STRUCTURED_LATTICE, rh.sig_alg) { return false; }
+      if !oaci_verify_blind_usage_shrincs(usage, sws, pylon_shr_pk[..], out_buf[OACI_BLIND_RECEIPT_HDR_LEN ..< OACI_BLIND_RECEIPT_HDR_LEN + rh.sig_len]) {
+        return false;
+      }
+      receipt_ok = true;
+    }
+  }
+
+  return asm_len == 34 &&
+         cast(string) assembled[0..<asm_len] == "Post-lattice sovereign room ready." &&
+         decoys_discarded == 1 &&
+         receipt_ok;
+}
+
+#test "RFC-003 Sovereign Room E2E: Hash Root + OOB PSK -> Anonymous NIP-OBLIVIOUS/PQ-Sphinx Chat -> Blind OACI Pylon -> Live Lattice Ban & Spammer Slashing" #steps 8000000000 {
+  // =========================================================================
+  // SCENE 1 — Room Setup with Hash-Only Root (SHRINCS) & OOB PSK (PQ-MLS 0xF003)
+  // =========================================================================
+  sws: [1] SlhDsaWork;
+  room_st: [1] ShrincsState;
+  #assert shrincs_state_init_fresh(room_st[..]);
+
+  room_seed: [SHRINCS_SEED_BYTES] u8;
+  for i: 0..<SHRINCS_SEED_BYTES { room_seed[i] = cast,trunc(u8) (0x25 + i * 11); }
+  room_pk: [SHRINCS_PK_BYTES] u8;
+  room_sk: [SHRINCS_SK_BYTES] u8;
+  #assert shrincs_keygen(sws[..], room_seed[..], room_pk[..], room_sk[..]);
+
+  // Self-certifying room_id agrees across runtime/crypto/pq_mls_tree and protocols/nostr/relay/relay_oblivious
+  room_id: [32] u8;
+  obl_room_id: [32] u8;
+  #assert pq_mls_derive_room_id(PQ_MLS_HASH_ROOT_SHRINCS, room_pk[..], room_id[..]);
+  #assert obl_derive_room_id(OBL_ROOT_ALG_SHRINCS, room_pk[..], obl_room_id[..]);
+  #assert obl_eq32(room_id[..], obl_room_id[..]);
+
+  // Sign & verify epoch-1 SHRINCS hash-only root anchor
+  anchor_e1_str := "oa-room-anchor:epoch1";
+  anchor_e1: [21] u8;
+  for i: 0..<21 { anchor_e1[i] = anchor_e1_str[i]; }
+  root_ctx: [17] u8;
+  root_ctx_str := "oa.pq_mls.root.v1";
+  for i: 0..<17 { root_ctx[i] = root_ctx_str[i]; }
+  anchor_e1_sig: [SHRINCS_STATEFUL_SIG_BYTES] u8;
+  #assert shrincs_sign_stateful(sws[..], room_st[..], room_sk[..], anchor_e1[..], root_ctx[..], anchor_e1_sig[..]);
+  #assert pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SHRINCS, 0, sws[..], room_id[..], room_pk[..], anchor_e1[..], anchor_e1_sig[..]);
+  bad_anchor := anchor_e1; bad_anchor[0] ^= 1;
+  #assert !pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SHRINCS, 0, sws[..], room_id[..], room_pk[..], bad_anchor[..], anchor_e1_sig[..]);
+
+  // Admit PQ-MLS 0xF003 epoch 1 commit & mix 32-byte out-of-band PSK
+  kem_ortho := CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_STRUCTURED_LATTICE | CRYPTO_FAMILY_UNSTRUCTURED_LATTICE | CRYPTO_FAMILY_CODE_BASED | CRYPTO_FAMILY_HASH_SYMMETRIC;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 0, 1, 0, 4, false, true, false, kem_ortho, CRYPTO_FAMILY_HASH_SYMMETRIC, 0, 0, true, true, true, true, true) == PQ_MLS_ALLOW;
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, true, true, true, 0) == CXS_CRYPTO_ALLOW;
+  #assert obl_admit_checkpoint(0, 1, true) == OBL_ADMIT_ALLOW;
+
+  init0: [32] u8; psk_id: [32] u8; oob_psk: [32] u8; leaf_sec1: [32] u8; gctx1: [32] u8;
+  for i: 0..<32 {
+    init0[i]     = cast,trunc(u8) (0x10 + i);
+    psk_id[i]    = cast,trunc(u8) (0x30 + i);
+    oob_psk[i]   = cast,trunc(u8) (0x70 + i * 3);
+    leaf_sec1[i] = cast,trunc(u8) (0x50 + i * 5);
+    gctx1[i]     = cast,trunc(u8) (0x90 + i);
+  }
+  eff_init1: [32] u8; commit1: [32] u8;
+  j1: [32] u8; e1: [32] u8; app1: [32] u8; exp1: [32] u8; init1: [32] u8;
+  #assert pq_mls_mix_oob_psk(init0[..], room_id[..], psk_id[..], oob_psk[..], eff_init1[..]);
+  #assert pq_mls_derive_path_secret(leaf_sec1[..], 2, commit1[..]);
+  #assert pq_mls_derive_epoch_secrets(eff_init1[..], commit1[..], gctx1[..], j1[..], e1[..], app1[..], exp1[..], init1[..]);
+
+  // Derive NIP-OBLIVIOUS epoch-1 opaque mailbox tag
+  mb_tag_e1: [32] u8;
+  #assert obl_derive_mailbox_tag(exp1[..], 1, room_id[..], mb_tag_e1[..]);
+
+  // =========================================================================
+  // SCENE 2 — Alice & Bob Anonymous Chat Over NIP-OBLIVIOUS + 3-Hop PQ-Sphinx
+  // =========================================================================
+  tree: [1] SreMemberTree;
+  #assert sre_build_member_tree(tree[..]);
+
+  // Bob's 0x0301 orthogonal multi-KEM keypair (X25519 + ML-KEM-1024 + HQC-256)
+  bob_seed: [MULTI_KEM_XMH_SK_BYTES] u8;
+  for i: 0..<MULTI_KEM_XMH_SK_BYTES { bob_seed[i] = cast,trunc(u8) (0x44 + i * 5); }
+  bob_pub: [MULTI_KEM_XMH_PK_BYTES] u8;
+  bob_sk: [MULTI_KEM_XMH_SK_BYTES] u8;
+  #assert multi_kem_x25519_mlkem1024_hqc256_keygen(bob_seed[..], bob_pub[..], bob_sk[..]);
+
+  // Alice wraps a fresh 32-byte message DEK in OA3E 0x0301 (X25519 + ML-KEM-1024 + HQC-256 + OOB PSK)
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, OA3E_FLAG_OOB_PSK | OA3E_FLAG_HASH_SENDER_SIG, true, 0, true) == OA3E_ADMIT_ALLOW;
+  wrap_hdr := Oa3eHeader.{
+    suite_id = OA3E_SUITE_ORTHOGONAL_XCP,
+    epoch_id = 1,
+    chunk_size = OA3E_XCP_MAX_CHUNK,
+    flags = OA3E_FLAG_OOB_PSK,
+    n_recipients = 1
+  };
+  for i: 0..<16 { wrap_hdr.object_id[i] = room_id[i]; }
+  wrap_hdr39: [OA3E_HEADER_BYTES] u8;
+  #assert oa3e_encode_header(wrap_hdr, wrap_hdr39[..]);
+
+  alice_dek: [OA3E_DEK_BYTES] u8;
+  for i: 0..<32 { alice_dek[i] = app1[i] ^ cast(u8) (0xA5 + i); }
+  wrap_rand: [MULTI_KEM_XMH_RAND_BYTES] u8;
+  for i: 0..<MULTI_KEM_XMH_RAND_BYTES { wrap_rand[i] = cast,trunc(u8) (0x61 + i * 7); }
+  ortho_entry: [OA3E_RECIPIENT_ORTHO_XMH_BYTES] u8;
+  #assert oa3e_wrap_dek_orthogonal(wrap_hdr39[..], bob_pub[..], alice_dek[..], wrap_rand[..], true, oob_psk[..], ortho_entry[..]);
+
+  // Bob unwraps the exact 0x0301 DEK using Bob's secret key + OOB PSK (wrong OOB PSK fails closed!)
+  bob_dek: [OA3E_DEK_BYTES] u8;
+  bad_psk := oob_psk; bad_psk[0] ^= 1;
+  #assert !oa3e_unwrap_dek_orthogonal(wrap_hdr39[..], bob_sk[..], true, bad_psk[..], ortho_entry[..], bob_dek[..]);
+  #assert oa3e_unwrap_dek_orthogonal(wrap_hdr39[..], bob_sk[..], true, oob_psk[..], ortho_entry[..], bob_dek[..]);
+  #assert obl_eq32(alice_dek[..], bob_dek[..]);
+
+  // Alice seals her message in OA3E 0x0301 and pads to fixed 4 KiB NIP-OBLIVIOUS bucket
+  alice_msg := "Meet at 09:00 UTC -- post-lattice sovereign room live.";
+  alice_pt: [54] u8;
+  for i: 0..<54 { alice_pt[i] = alice_msg[i]; }
+  msg_hdr := Oa3eHeader.{
+    suite_id = OA3E_SUITE_ORTHOGONAL_XCP,
+    epoch_id = 1,
+    chunk_size = OA3E_XCP_MAX_CHUNK,
+    flags = OA3E_FLAG_EPOCH_DERIVED | OA3E_FLAG_OOB_PSK,
+    n_recipients = 0
+  };
+  for i: 0..<16 { msg_hdr.object_id[i] = room_id[16 + i]; }
+
+  env_buf: [OA3E_HEADER_BYTES + OA3E_COMMIT_TAG_BYTES + 54 + OA3E_AEAD_TAG_BYTES] u8;
+  #assert oa3e_encode_header(msg_hdr, env_buf[0..<OA3E_HEADER_BYTES]);
+  empty_rcp: [1] u8;
+  hdr_hash: [32] u8;
+  #assert oa3e_header_hash(env_buf[0..<OA3E_HEADER_BYTES], empty_rcp[0..<0], hdr_hash[..]);
+  #assert oa3e_commit_tag(alice_dek[..], hdr_hash[..], env_buf[OA3E_HEADER_BYTES ..< OA3E_HEADER_BYTES + OA3E_COMMIT_TAG_BYTES]);
+  ct_off := OA3E_HEADER_BYTES + OA3E_COMMIT_TAG_BYTES;
+  ct_len := oa3e_seal_stream(msg_hdr, alice_dek[..], hdr_hash[..], mb_tag_e1[..], alice_pt[..], env_buf[ct_off..<env_buf.count]);
+  #assert ct_len == 54 + OA3E_AEAD_TAG_BYTES;
+
+  bucket_alice: [OBLIVIOUS_BUCKET_4K] u8;
+  #assert obl_pad_to_bucket(env_buf[..], OBLIVIOUS_BUCKET_4K, bucket_alice[..]);
+  dig_alice: [32] u8;
+  #assert blake3_hash(bucket_alice[..], dig_alice[..]);
+
+  // Alice generates a real 43,040-byte Goldilocks FRI-STARK PQ-RLN membership proof
+  zk_ws: [1] PqZkWork;
+  blind_a: [32] u8;
+  for i: 0..<32 { blind_a[i] = cast,trunc(u8) (0x33 + i * 3); }
+  null_alice: [32] u8;
+  share_alice: [4] u64;
+  proof_alice: [PQ_ZK_PROOF_BYTES] u8;
+  #assert pq_zk_prove_membership(
+    zk_ws[..], tree[0].alice_sk[..], 0, tree[0].alice_sibs[..], 2,
+    room_id[..], 1, 0, 16, dig_alice[..], blind_a[..],
+    null_alice[..], share_alice[..], proof_alice[..]
+  );
+
+  // Alice wraps the 4 KiB bucket into 4 x 1024 B chunks over 3-hop PQ-Sphinx -> Relay exit reassembles
+  fwd_relay := sre_build_3hop_route(0x21, 0xC0, 10);
+  rc_relay_fwd: [3] PqSphinxReplayCache;
+  rx_bucket_alice: [OBLIVIOUS_BUCKET_4K] u8;
+  pub_seed: [32] u8;
+  for i: 0..<32 { pub_seed[i] = cast,trunc(u8) (0x77 + i); }
+
+  for ch: 0..<4 {
+    c_in: [PQ_SPHINX_CELL_2048] u8;
+    c_exit: [PQ_SPHINX_CELL_2048] u8;
+    c_scr: [PQ_SPHINX_CELL_2048] u8;
+    pay: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+    pub_seed[0] = cast,trunc(u8) (0x77 + ch);
+    #assert obl_sphinx_wrap_publish_chunk(
+      fwd_relay, pub_seed[..], mb_tag_e1[..], OBL_KIND_MAILBOX_ENVELOPE, 1796900001,
+      ch, 4, bucket_alice[ch * 1024 ..< (ch + 1) * 1024], c_in[..]
+    ) == PQ_SPHINX_OK;
+    #assert sre_peel_two_forward_hops_2048(fwd_relay, rc_relay_fwd[..], c_in[..], c_exit[..]);
+    u_exit := pq_sphinx_unwrap_hop(fwd_relay.hop_secrets[64..<96], c_exit[..], c_scr[..], pay[..]);
+    #assert u_exit.status == PQ_SPHINX_OK && u_exit.hop_flags == PQ_SPHINX_HOP_FINAL && u_exit.payload_len == OBL_SPHINX_PUB_FRAME_LEN;
+    #assert pq_sphinx_admit_replay(rc_relay_fwd[2..<3], u_exit.replay_tag[..]) == PQ_SPHINX_OK;
+    // Duplicate cell replay at exit hop is refused
+    #assert pq_sphinx_admit_replay(rc_relay_fwd[2..<3], u_exit.replay_tag[..]) == PQ_SPHINX_ERR_REPLAY;
+    #assert pay[0] == OBL_SPHINX_OP_PUBLISH_CHUNK && cast(int) pay[1] == ch && cast(int) pay[2] == 4;
+    for b: 0..<1024 { rx_bucket_alice[ch * 1024 + b] = pay[OBL_SPHINX_PUB_HDR_LEN + b]; }
+  }
+
+  // Relay initializes ObliviousMailboxStore + PQ-RLN table, refuses plaintext routing tags & classical NIP-42 auth
+  arena: [16384] u8;
+  store: [1] ObliviousMailboxStore;
+  #assert obl_store_init(store[..], arena[..]);
+  rln_table: [8] PqZkNullifierEntry;
+  rln_count: [1] int;
+  slashed: [1] bool;
+  slashed_sk: [32] u8;
+  slashed_commit: [32] u8;
+
+  tags_a_buf: [256] u8;
+  tags_a_len := sre_build_obl_tags(mb_tag_e1[..], null_alice[..], tags_a_buf[..]);
+  #assert tags_a_len > 0;
+  tags_a := cast(string) tags_a_buf[0..<tags_a_len];
+
+  bad_p_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"p\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]]";
+  #assert obl_admit_pq_rln_event(
+    OBL_KIND_MAILBOX_ENVELOPE, bad_p_tags, 1796900001, rx_bucket_alice[..], 0,
+    store[..], rln_table[..], rln_count[..], tree[0].root[..], 2, 1, 16,
+    room_id[..], 1, 0, dig_alice[..], null_alice[..], share_alice[..], proof_alice[..],
+    slashed[..], slashed_sk[..], slashed_commit[..]
+  ) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  classical_proof := OblAuthProof.{ scheme = OBL_AUTH_SECP256K1_NIP42, verified = true };
+  #assert obl_admit_auth(classical_proof, 0, false, tree[0].root[..]) == OBL_DENY_CLASSICAL_AUTH_ONLY;
+
+  // Relay verifies Alice's 43,040-byte FRI-STARK proof and admits the fixed 4 KiB envelope into ObliviousMailboxStore
+  #assert obl_admit_pq_rln_event(
+    OBL_KIND_MAILBOX_ENVELOPE, tags_a, 1796900001, rx_bucket_alice[..], 0,
+    store[..], rln_table[..], rln_count[..], tree[0].root[..], 2, 1, 16,
+    room_id[..], 1, 0, dig_alice[..], null_alice[..], share_alice[..], proof_alice[..],
+    slashed[..], slashed_sk[..], slashed_commit[..]
+  ) == OBL_ADMIT_ALLOW;
+  #assert !slashed[0] && store[0].count == 1 && rln_count[0] == 1;
+
+  // Bob fetches Alice's 4 KiB bucket via 3-hop SURB blinded path (relay never learns Bob's locator!)
+  ret_bob := sre_build_3hop_route(0x55, 0xD0, 30);
+  rc_bob_ret: [3] PqSphinxReplayCache;
+  bob_first_hop := [8] u8.[0x42, 0x4F, 0x42, 0x01, 0x00, 0x00, 0x00, 0x01];
+  bob_bucket: [OBLIVIOUS_BUCKET_4K] u8;
+
+  for ch: 0..<4 {
+    surb: [1] PqSphinxSurb;
+    ssec: [1] PqSphinxSurbSecret;
+    s_seed: [32] u8;
+    p_seed: [32] u8;
+    for i: 0..<32 {
+      s_seed[i] = cast,trunc(u8) (0x19 + ch * 13 + i);
+      p_seed[i] = cast,trunc(u8) (0x29 + ch * 17 + i);
+    }
+    #assert pq_sphinx_build_surb(ret_bob, bob_first_hop[..], PQ_SPHINX_CELL_2048, s_seed[..], surb[..], ssec[..]) == PQ_SPHINX_OK;
+    pull_f0: [PQ_SPHINX_CELL_2048] u8;
+    pull_f2: [PQ_SPHINX_CELL_2048] u8;
+    reply_r0: [PQ_SPHINX_CELL_2048] u8;
+    reply_bob: [PQ_SPHINX_CELL_2048] u8;
+    fh_out: [PQ_SPHINX_HOP_ID_LEN] u8;
+
+    #assert obl_sphinx_wrap_pull_req(fwd_relay, p_seed[..], mb_tag_e1[..], 1796900000, ch, surb[0], pull_f0[..]) == PQ_SPHINX_OK;
+    #assert sre_peel_two_forward_hops_2048(fwd_relay, rc_relay_fwd[..], pull_f0[..], pull_f2[..]);
+    #assert obl_sphinx_relay_handle_pull(fwd_relay.hop_secrets[64..<96], rc_relay_fwd[2..<3], pull_f2[..], store[0], reply_r0[..], fh_out[..]) == OBL_ADMIT_ALLOW;
+    #assert sre_route_3hop_surb_return(ret_bob, rc_bob_ret[..], PQ_SPHINX_CELL_2048, reply_r0[..], reply_bob[..]);
+    pr := obl_sphinx_open_pull_reply(ssec[0], reply_bob[..], bob_bucket[ch * 1024 ..< (ch + 1) * 1024]);
+    #assert pr.status == OBL_ADMIT_ALLOW && pr.found && pr.chunk_idx == ch && pr.chunk_total == 4;
+  }
+
+  // Bob unpads the 4 KiB bucket, verifies OA3E 0x0301 header & commitment tag, and decrypts Alice's exact message!
+  bob_env: [256] u8;
+  bob_env_len := obl_unpad_from_bucket(bob_bucket[..], bob_env[..]);
+  #assert bob_env_len == env_buf.count;
+  dec_hdr := oa3e_decode_header(bob_env[0..<OA3E_HEADER_BYTES]);
+  #assert dec_hdr.ok && dec_hdr.suite_id == OA3E_SUITE_ORTHOGONAL_XCP && dec_hdr.epoch_id == 1;
+  bob_hdr_hash: [32] u8;
+  #assert oa3e_header_hash(bob_env[0..<OA3E_HEADER_BYTES], empty_rcp[0..<0], bob_hdr_hash[..]);
+  #assert oa3e_verify_commit_tag(bob_dek[..], bob_hdr_hash[..], bob_env[OA3E_HEADER_BYTES ..< ct_off]);
+  bob_pt: [64] u8;
+  bob_pt_len := oa3e_open_stream(dec_hdr, bob_dek[..], bob_hdr_hash[..], mb_tag_e1[..], bob_env[ct_off..<bob_env_len], bob_pt[..]);
+  #assert bob_pt_len == 54 && cast(string) bob_pt[0..<bob_pt_len] == alice_msg;
+
+  // =========================================================================
+  // SCENE 3 — Private OACI v1 Psionic AI Agent Inside the Room
+  // =========================================================================
+  #assert sre_run_scene3_private_oaci_agent(room_id[..], oob_psk[..], exp1[..], 1, sws[..]);
+
+  // =========================================================================
+  // SCENE 4 — Live Structured-Lattice Family Ban (0x02) & Spammer Slashing
+  // =========================================================================
+  ban_lat_u32 := CRYPTO_FAMILY_STRUCTURED_LATTICE; // 0x02
+  ban_lat_u8  := OBL_FAMILY_STRUCTURED_LATTICE;    // 0x02
+  kem_struct := CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_STRUCTURED_LATTICE;
+  sig_struct := CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_STRUCTURED_LATTICE;
+  kem_no_lat := CRYPTO_FAMILY_CLASSICAL_ECC | CRYPTO_FAMILY_UNSTRUCTURED_LATTICE | CRYPTO_FAMILY_CODE_BASED | CRYPTO_FAMILY_HASH_SYMMETRIC;
+
+  // 4a. Structured-lattice-only suites (0x0201/0x0202/0xF001/0xF002) & ML-DSA receipts are REFUSED everywhere
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_768, 1, 2, 0, 4, false, true, true, kem_struct, sig_struct, ban_lat_u32, ban_lat_u32, false, false, false, true, false) == PQ_MLS_DENY_BANNED_FAMILY;
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_HYBRID_1024, 1, 2, 0, 4, false, true, true, kem_struct, sig_struct, ban_lat_u32, ban_lat_u32, false, false, false, true, false) == PQ_MLS_DENY_BANNED_FAMILY;
+  // Ban rollback (0x02 -> 0x00) refused
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 1, 2, 0, 4, false, true, false, kem_no_lat, CRYPTO_FAMILY_HASH_SYMMETRIC, ban_lat_u32, 0, true, true, true, true, true) == PQ_MLS_DENY_BANNED_FAMILY;
+
+  #assert oa3e_admit_suite(OA3E_SUITE_MLKEM768_XCP, 0, false, ban_lat_u32, false) == OA3E_ADMIT_DENY_BANNED_FAMILY;
+  #assert oa3e_admit_suite(OA3E_SUITE_MLKEM1024_XCP, 0, false, ban_lat_u32, false) == OA3E_ADMIT_DENY_BANNED_FAMILY;
+
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_768_XCP, false, false, false, false, ban_lat_u32) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_1024_XCP, false, false, false, false, ban_lat_u32) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_768, false, false, false, false, ban_lat_u32) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_1024, false, false, false, false, ban_lat_u32) == CXS_CRYPTO_DENY_BANNED_FAMILY;
+
+  pol_ban_lat := OaciCryptoPolicy.{
+    require_orthogonal_pq = true,
+    banned_family_mask = OACI_FAMILY_STRUCTURED_LATTICE,
+    require_pq_receipt = true
+  };
+  #assert !oaci_admit_crypto_family(OACI_TIER_TEE_GPU, OACI_SUITE_MLKEM768_XCP, 0, OACI_FLAG_HW_PSK, pol_ban_lat);
+  #assert !oaci_admit_crypto_family(OACI_TIER_TEE_GPU, OACI_SUITE_MLKEM1024_XCP, 0, OACI_FLAG_HW_PSK, pol_ban_lat);
+  #assert !oaci_admit_receipt_sig(OACI_TIER_TEE_GPU, true, OACI_FAMILY_STRUCTURED_LATTICE, OACI_SIG_HYBRID_P256_MLDSA87);
+
+  // 4b. Orthogonal 0x0301 / 0xF003 + OOB PSK + SHRINCS continues operating seamlessly into Epoch 2!
+  #assert pq_mls_admit_commit_v3(PQ_MLS_SUITE_ORTHOGONAL_V3, 1, 2, 0, 4, false, true, false, kem_no_lat, CRYPTO_FAMILY_HASH_SYMMETRIC, 0, ban_lat_u32, true, true, true, true, true) == PQ_MLS_ALLOW;
+  #assert oa3e_admit_suite(OA3E_SUITE_ORTHOGONAL_XCP, OA3E_FLAG_OOB_PSK | OA3E_FLAG_HASH_SENDER_SIG, true, ban_lat_u32, true) == OA3E_ADMIT_ALLOW;
+  #assert cxs_admit_crypto_family(CXS_SUITE_OA3E_ORTHOGONAL_XCP, true, true, true, true, ban_lat_u32) == CXS_CRYPTO_ALLOW;
+  #assert cxs_admit_crypto_family(CXS_SUITE_PQ_MLS_ORTHOGONAL_V3, true, true, true, true, ban_lat_u32) == CXS_CRYPTO_ALLOW;
+  #assert oaci_admit_crypto_family(OACI_TIER_TEE_GPU, OACI_SUITE_ORTHOGONAL_XCP, OACI_MK_SUITE_MLKEM1024_HQC256, OACI_FLAG_HW_PSK | OACI_FLAG_OOB_PSK | OACI_FLAG_PACED_STREAM, pol_ban_lat);
+  #assert oaci_admit_receipt_sig(OACI_TIER_TEE_GPU, true, OACI_FAMILY_STRUCTURED_LATTICE, OACI_SIG_HASH_SHRINCS);
+
+  // Epoch 2 SHRINCS root checkpoint advances 1 -> 2 and refuses rollback 2 -> 1
+  anchor_e2_str := "oa-room-anchor:epoch2";
+  anchor_e2: [21] u8;
+  for i: 0..<21 { anchor_e2[i] = anchor_e2_str[i]; }
+  anchor_e2_sig: [SHRINCS_STATEFUL_SIG_BYTES] u8;
+  #assert shrincs_sign_stateful(sws[..], room_st[..], room_sk[..], anchor_e2[..], root_ctx[..], anchor_e2_sig[..]);
+  #assert pq_mls_verify_hash_root_anchor(PQ_MLS_HASH_ROOT_SHRINCS, 0, sws[..], room_id[..], room_pk[..], anchor_e2[..], anchor_e2_sig[..]);
+  #assert obl_admit_checkpoint(1, 2, true) == OBL_ADMIT_ALLOW;
+  #assert obl_admit_checkpoint(2, 1, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+  #assert obl_admit_checkpoint_policy(1, 2, 0, ban_lat_u8, true) == OBL_ADMIT_ALLOW;
+  #assert obl_admit_checkpoint_policy(2, 3, ban_lat_u8, 0, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+
+  // Rotate PQ-MLS secrets to epoch 2 -> NIP-OBLIVIOUS mailbox tag rotates to an unlinkable value
+  leaf_sec2: [32] u8; gctx2: [32] u8;
+  for i: 0..<32 { leaf_sec2[i] = cast,trunc(u8) (0xA0 + i * 7); gctx2[i] = cast,trunc(u8) (0xB0 + i); }
+  eff_init2: [32] u8; commit2: [32] u8;
+  j2: [32] u8; e2: [32] u8; app2: [32] u8; exp2: [32] u8; init2: [32] u8;
+  #assert pq_mls_mix_oob_psk(init1[..], room_id[..], psk_id[..], oob_psk[..], eff_init2[..]);
+  #assert pq_mls_derive_path_secret(leaf_sec2[..], 2, commit2[..]);
+  #assert pq_mls_derive_epoch_secrets(eff_init2[..], commit2[..], gctx2[..], j2[..], e2[..], app2[..], exp2[..], init2[..]);
+
+  mb_tag_e2: [32] u8;
+  #assert obl_derive_mailbox_tag(exp2[..], 2, room_id[..], mb_tag_e2[..]);
+  #assert !obl_eq32(mb_tag_e1[..], mb_tag_e2[..]);
+
+  // 4c. Spammer (leaf 3) double-signals in epoch 2, slot 0 under active lattice ban -> REFUSED + SLASHED!
+  spam1_msg := "spam payload #1 in epoch 2 slot 0";
+  spam2_msg := "spam payload #2 in epoch 2 slot 0";
+  sp1: [33] u8; sp2: [33] u8;
+  for i: 0..<33 { sp1[i] = spam1_msg[i]; sp2[i] = spam2_msg[i]; }
+  b_sp1: [OBLIVIOUS_BUCKET_4K] u8;
+  b_sp2: [OBLIVIOUS_BUCKET_4K] u8;
+  #assert obl_pad_to_bucket(sp1[..], OBLIVIOUS_BUCKET_4K, b_sp1[..]);
+  #assert obl_pad_to_bucket(sp2[..], OBLIVIOUS_BUCKET_4K, b_sp2[..]);
+  dig_sp1: [32] u8; dig_sp2: [32] u8;
+  #assert blake3_hash(b_sp1[..], dig_sp1[..]) && blake3_hash(b_sp2[..], dig_sp2[..]);
+
+  blind_s1: [32] u8; blind_s2: [32] u8;
+  for i: 0..<32 { blind_s1[i] = cast,trunc(u8) (0xC1 + i); blind_s2[i] = cast,trunc(u8) (0xD1 + i); }
+  null_sp1: [32] u8; share_sp1: [4] u64; proof_sp1: [PQ_ZK_PROOF_BYTES] u8;
+  null_sp2: [32] u8; share_sp2: [4] u64; proof_sp2: [PQ_ZK_PROOF_BYTES] u8;
+  #assert pq_zk_prove_membership(zk_ws[..], tree[0].spammer_sk[..], 3, tree[0].spammer_sibs[..], 2, room_id[..], 2, 0, 16, dig_sp1[..], blind_s1[..], null_sp1[..], share_sp1[..], proof_sp1[..]);
+  #assert pq_zk_prove_membership(zk_ws[..], tree[0].spammer_sk[..], 3, tree[0].spammer_sibs[..], 2, room_id[..], 2, 0, 16, dig_sp2[..], blind_s2[..], null_sp2[..], share_sp2[..], proof_sp2[..]);
+  #assert obl_eq32(null_sp1[..], null_sp2[..]);
+
+  tags_s_buf: [256] u8;
+  tags_s_len := sre_build_obl_tags(mb_tag_e2[..], null_sp1[..], tags_s_buf[..]);
+  #assert tags_s_len > 0;
+  tags_s := cast(string) tags_s_buf[0..<tags_s_len];
+
+  // Signal #1 admitted cleanly under active STRUCTURED_LATTICE ban (hash-only PQ-RLN!)
+  #assert obl_admit_pq_rln_event(
+    OBL_KIND_MAILBOX_ENVELOPE, tags_s, 1796900100, b_sp1[..], ban_lat_u8,
+    store[..], rln_table[..], rln_count[..], tree[0].root[..], 2, 2, 16,
+    room_id[..], 2, 0, dig_sp1[..], null_sp1[..], share_sp1[..], proof_sp1[..],
+    slashed[..], slashed_sk[..], slashed_commit[..]
+  ) == OBL_ADMIT_ALLOW;
+  #assert !slashed[0] && store[0].count == 2;
+
+  // Signal #2 with different payload in epoch 2 slot 0 -> REFUSED (OBL_DENY_REPLAY_OR_RATE) + SLASHED recovering exact 32-byte sk32!
+  #assert obl_admit_pq_rln_event(
+    OBL_KIND_MAILBOX_ENVELOPE, tags_s, 1796900101, b_sp2[..], ban_lat_u8,
+    store[..], rln_table[..], rln_count[..], tree[0].root[..], 2, 2, 16,
+    room_id[..], 2, 0, dig_sp2[..], null_sp2[..], share_sp2[..], proof_sp2[..],
+    slashed[..], slashed_sk[..], slashed_commit[..]
+  ) == OBL_DENY_REPLAY_OR_RATE;
+  #assert slashed[0];
+  #assert obl_eq32(slashed_sk[..], tree[0].spammer_sk[..]);
+  #assert obl_eq32(slashed_commit[..], tree[0].spammer_commit[..]);
+  #assert store[0].count == 2;
+}
