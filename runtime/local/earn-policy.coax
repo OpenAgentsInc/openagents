@@ -164,7 +164,7 @@ earn_class_name :: (cls: int) -> string #effects(all) {
 
 earn_default_config :: () -> EarnConfig #effects(all) {
   return EarnConfig.{
-    enabled = false,
+    enabled = true,
     mode = EARN_MODE_BOTH_ME_FIRST,
     disk_max_gib = 100,
     upload_mbps = 50,

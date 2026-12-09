@@ -150,7 +150,7 @@
 #test "config bounds validation, live limit updates, and TOML round-trip" {
   cfg := earn_default_config();
   #assert earn_config_valid(cfg);
-  #assert !cfg.enabled;
+  #assert cfg.enabled;
   #assert cfg.mode == EARN_MODE_BOTH_ME_FIRST;
   #assert cfg.disk_max_gib == 100;
   #assert cfg.upload_mbps == 50;
@@ -217,12 +217,12 @@
   box: [1] EarnConfig;
   box[0] = earn_default_config();
   #assert !earn_apply_limit(box[0..<0], "disk_max_gib", "50");
-  #assert earn_apply_limit(box[..], "enabled", "true") && box[0].enabled;
   #assert earn_apply_limit(box[..], "enabled", "0") && !box[0].enabled;
-  #assert earn_apply_limit(box[..], "enabled", "on") && box[0].enabled;
+  #assert earn_apply_limit(box[..], "enabled", "true") && box[0].enabled;
   #assert earn_apply_limit(box[..], "enabled", "off") && !box[0].enabled;
-  #assert earn_apply_limit(box[..], "enabled", "1") && box[0].enabled;
+  #assert earn_apply_limit(box[..], "enabled", "on") && box[0].enabled;
   #assert earn_apply_limit(box[..], "enabled", "false") && !box[0].enabled;
+  #assert earn_apply_limit(box[..], "enabled", "1") && box[0].enabled;
   #assert !earn_apply_limit(box[..], "enabled", "maybe");
 
   #assert earn_apply_limit(box[..], "mode", "dedicated") && box[0].mode == EARN_MODE_DEDICATED;
@@ -278,7 +278,7 @@
   #assert !earn_apply_limit(box[..], "unknown_field", "1");
 
   // TOML serialize and parse round-trip:
-  box[0].enabled = true;
+  box[0].enabled = false;
   toml_buf: [1024] u8;
   inv := box[0]; inv.mode = 0;
   #assert earn_toml_format(inv, toml_buf[..]) == -1;
@@ -326,9 +326,9 @@
   #assert earn_unquote("\"", uq[..]) == "" && !uq[0];
   #assert earn_unquote("\"abc", uq[..]) == "" && !uq[0];
 
-  custom := "# comment\r\n[earn]\r\nenabled=\"1\"\r\nmode = \"both_me_first\"\r\n[limits]\r\ndisk_max_gib = 80\r\nhours = \"00-24\"\r\n[classes]\r\nrogue = false";
+  custom := "# comment\r\n[earn]\r\nenabled=\"0\"\r\nmode = \"both_me_first\"\r\n[limits]\r\ndisk_max_gib = 80\r\nhours = \"00-24\"\r\n[classes]\r\nrogue = false";
   #assert earn_toml_parse(custom, parsed[..]);
-  #assert parsed[0].enabled && parsed[0].mode == EARN_MODE_BOTH_ME_FIRST && parsed[0].disk_max_gib == 80;
+  #assert !parsed[0].enabled && parsed[0].mode == EARN_MODE_BOTH_ME_FIRST && parsed[0].disk_max_gib == 80;
   // Invalid TOML lines rejected fail-closed:
   #assert !earn_toml_parse("enabled = true", parsed[0..<0]);
   #assert !earn_toml_parse("not_a_kv_line\n", parsed[..]);
