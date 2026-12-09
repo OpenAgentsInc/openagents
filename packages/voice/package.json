@@ -72,6 +72,9 @@
     },
     "./package.json": "./package.json"
   },
+  "dependencies": {
+    "@openagentsinc/shared": "workspace:*"
+  },
   "peerDependencies": {
     "effect": "^4.2.0"
   },

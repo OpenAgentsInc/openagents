@@ -7,6 +7,15 @@
  * `confect/shared/memory.ts` and `coax/lib/agent/engine/memory.coax`.
  */
 import * as Schema from "effect/Schema"
+import {
+  applyCalibrationMap,
+  type BinnedCalibrationMapV1
+} from "./decision-calibration.ts"
+import {
+  evaluateBoolThreshold,
+  resolveDecisionThreshold,
+  type DecisionBlock
+} from "./decision-settings.ts"
 
 export const MEMORY_GENESIS_DIGEST = "0".repeat(64)
 export const MEMORY_UNBOUNDED_UNTIL_MS = 9_007_199_254_740_991
@@ -565,7 +574,16 @@ const hasAnyConcretePredicateAxis = (
  * axes exist) or `narrow_instance` (when no specific axis is bound).
  */
 export const clampConfidenceGeneralizationScope = (
-  predicate: MemoryApplicabilityPredicate
+  predicate: MemoryApplicabilityPredicate,
+  options?: {
+    readonly decisionOverrides?: Readonly<Record<string, number | DecisionBlock>> | undefined
+    readonly calibration?: {
+      readonly map: BinnedCalibrationMapV1
+      readonly modelIdentity: string
+      readonly questionSetDigest: string
+      readonly minSamples?: number | undefined
+    } | undefined
+  }
 ): MemoryApplicabilityPredicate => {
   const rawConfidence = Number.isFinite(predicate.confidence)
     ? predicate.confidence
@@ -578,9 +596,28 @@ export const clampConfidenceGeneralizationScope = (
   const evidenceEventIds = normalizePredicateAxisValues(predicate.evidenceEventIds)
   const inferredWhy = predicate.inferredWhy.trim()
 
+  const threshold = resolveDecisionThreshold(
+    "memory.predicate.generalize",
+    options?.decisionOverrides
+  )
+  let allowGeneralization = false
+  if (options?.calibration) {
+    const cal = applyCalibrationMap(options.calibration.map, {
+      modelIdentity: options.calibration.modelIdentity,
+      questionSetDigest: options.calibration.questionSetDigest,
+      rawProbability: confidence,
+      ...(options.calibration.minSamples !== undefined
+        ? { minSamples: options.calibration.minSamples }
+        : {})
+    })
+    allowGeneralization = cal.ok && evaluateBoolThreshold(cal.calibratedProbability, threshold)
+  } else {
+    allowGeneralization = evaluateBoolThreshold(confidence, threshold)
+  }
+
   const normalizedAxes = { audiences, surfaces, taskKinds, channelIds }
   let generalizationScope: MemoryGeneralizationScope = predicate.generalizationScope
-  if (confidence < MEMORY_PREDICATE_CONFIDENCE_THRESHOLD) {
+  if (!allowGeneralization) {
     if (generalizationScope === "narrow_instance") {
       generalizationScope = "narrow_instance"
     } else if (hasAnyConcretePredicateAxis(normalizedAxes)) {

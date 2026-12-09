@@ -43,6 +43,7 @@ export default defineConfig({
       external: (id) =>
         id === "effect" ||
         id.startsWith("effect/") ||
+        id.startsWith("@openagentsinc/") ||
         id.startsWith("node:")
     }
   }

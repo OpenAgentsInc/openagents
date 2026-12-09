@@ -14,6 +14,32 @@
  *   POST https://generativelanguage.googleapis.com/v1beta/decisions
  *   Header: x-goog-api-key: <OA_GEMINI_DECISIONS_KEY | GEMINI_API_KEY>
  */
+import {
+  CALIBRATION_MIN_SAMPLES_FLOOR,
+  applyCalibrationMap,
+  fitBinnedCalibrationMap,
+  type BinnedCalibrationMapV1,
+  type CalibrationRefusalReason,
+  type DecisionTraceRecordV1
+} from "./decision-calibration.ts"
+import {
+  computeQuestionSetDigest,
+  evaluateBoolThreshold,
+  resolveDecisionThreshold,
+  type DecisionBlock,
+  type DecisionQuestionSpec
+} from "./decision-settings.ts"
+import {
+  clampConfidenceGeneralizationScope,
+  type MemoryApplicabilityPredicate,
+  type MemoryGeneralizationScope
+} from "./memory-ledger.ts"
+import {
+  fitReAnchor,
+  type DecisionSettingsArtifactV1,
+  type ReAnchorExample,
+  type ReAnchorMetric
+} from "./reanchor.ts"
 
 export const GEMINI_DECISIONS_URL =
   "https://generativelanguage.googleapis.com/v1beta/decisions"
@@ -656,5 +682,287 @@ export const mergeDistilledMemory = (
   return {
     nextDoc,
     addedBullets
+  }
+}
+
+// ============================================================================
+// Calibrated Memory Applicability Predicate Generalization Gate & ReAnchor (#14608 D4)
+// ============================================================================
+
+export const MEMORY_PREDICATE_GENERALIZE_SETTING_NAME = "memory.predicate.generalize" as const
+
+export const MEMORY_PREDICATE_GENERALIZE_QUESTION: DecisionQuestionSpec = {
+  id: MEMORY_PREDICATE_GENERALIZE_SETTING_NAME,
+  kind: "bool",
+  instructions:
+    "Return true ONLY if this learned memory applicability predicate has sufficient evidence to generalize beyond narrow/predicate scope into role_wide or team_wide scope."
+}
+
+export const MEMORY_PREDICATE_GENERALIZE_QUESTION_SET_DIGEST: string = computeQuestionSetDigest([
+  MEMORY_PREDICATE_GENERALIZE_QUESTION
+])
+
+export interface MemoryPredicateCalibrationSpec {
+  readonly map: BinnedCalibrationMapV1
+  readonly modelIdentity: string
+  readonly questionSetDigest?: string | undefined
+  readonly minSamples?: number | undefined
+}
+
+export interface MemoryPredicateGeneralizationGateOptions {
+  readonly decisionOverrides?: Readonly<Record<string, number | DecisionBlock>> | undefined
+  readonly calibration?: MemoryPredicateCalibrationSpec | undefined
+}
+
+export interface MemoryPredicateGeneralizationGateResult {
+  readonly allowGeneralization: boolean
+  readonly predicate: MemoryApplicabilityPredicate
+  readonly requestedScope: MemoryGeneralizationScope
+  readonly effectiveScope: MemoryGeneralizationScope
+  readonly narrowed: boolean
+  readonly rawConfidence: number
+  readonly calibratedConfidence: number | null
+  readonly resolvedThreshold: number
+  readonly calibrationApplied: boolean
+  readonly calibrationRefusalReason: CalibrationRefusalReason | null
+}
+
+/**
+ * Evaluates the `MemoryApplicabilityPredicate` scope-generalization gate through
+ * `resolveDecisionThreshold("memory.predicate.generalize", overrides)` (default `0.70`)
+ * + fail-closed `applyCalibrationMap` (#14608 D4).
+ *
+ * When confidence is below the resolved threshold OR a supplied calibration map fails
+ * pinning validation (`identity_mismatch`, `digest_mismatch`, `insufficient_samples`,
+ * `invalid_bins`, `invalid_probability`), fails closed and narrows `team_wide` / `role_wide`
+ * back to `predicate_scoped` (when concrete axes exist) or `narrow_instance`.
+ */
+export const evaluateMemoryPredicateGeneralizationGate = (
+  predicate: MemoryApplicabilityPredicate,
+  options?: MemoryPredicateGeneralizationGateOptions
+): MemoryPredicateGeneralizationGateResult => {
+  const resolvedThreshold = resolveDecisionThreshold(
+    MEMORY_PREDICATE_GENERALIZE_SETTING_NAME,
+    options?.decisionOverrides
+  )
+  const rawConfidence = Number.isFinite(predicate.confidence)
+    ? Math.max(0, Math.min(1, Math.round(predicate.confidence * 10_000) / 10_000))
+    : 0
+
+  let calibratedConfidence: number | null = null
+  let calibrationApplied = false
+  let calibrationRefusalReason: CalibrationRefusalReason | null = null
+  let allowGeneralization = false
+
+  if (options?.calibration) {
+    const questionSetDigest =
+      options.calibration.questionSetDigest ?? MEMORY_PREDICATE_GENERALIZE_QUESTION_SET_DIGEST
+    const cal = applyCalibrationMap(options.calibration.map, {
+      modelIdentity: options.calibration.modelIdentity,
+      questionSetDigest,
+      rawProbability: rawConfidence,
+      ...(options.calibration.minSamples !== undefined
+        ? { minSamples: options.calibration.minSamples }
+        : {})
+    })
+    if (!cal.ok) {
+      calibrationRefusalReason = cal.reason
+      allowGeneralization = false
+    } else {
+      calibratedConfidence = cal.calibratedProbability
+      calibrationApplied = true
+      allowGeneralization = evaluateBoolThreshold(cal.calibratedProbability, resolvedThreshold)
+    }
+  } else {
+    allowGeneralization = evaluateBoolThreshold(rawConfidence, resolvedThreshold)
+  }
+
+  const clamped = clampConfidenceGeneralizationScope(predicate, {
+    ...(options?.decisionOverrides !== undefined
+      ? { decisionOverrides: options.decisionOverrides }
+      : {}),
+    ...(options?.calibration !== undefined
+      ? {
+          calibration: {
+            map: options.calibration.map,
+            modelIdentity: options.calibration.modelIdentity,
+            questionSetDigest:
+              options.calibration.questionSetDigest ??
+              MEMORY_PREDICATE_GENERALIZE_QUESTION_SET_DIGEST,
+            ...(options.calibration.minSamples !== undefined
+              ? { minSamples: options.calibration.minSamples }
+              : {})
+          }
+        }
+      : {})
+  })
+
+  return {
+    allowGeneralization,
+    predicate: clamped,
+    requestedScope: predicate.generalizationScope,
+    effectiveScope: clamped.generalizationScope,
+    narrowed: clamped.generalizationScope !== predicate.generalizationScope,
+    rawConfidence,
+    calibratedConfidence,
+    resolvedThreshold,
+    calibrationApplied,
+    calibrationRefusalReason
+  }
+}
+
+export type MemoryGeneralizationFeedbackAction =
+  | "narrow"
+  | "broaden"
+  | "forget"
+  | "confirm_broad"
+
+export interface MemoryGeneralizationFeedbackEvent {
+  readonly id: string
+  readonly groupId: string
+  readonly taskId?: string | undefined
+  readonly rawConfidence: number
+  readonly action: MemoryGeneralizationFeedbackAction
+  readonly requestedScope?: MemoryGeneralizationScope | undefined
+  readonly timestampMs?: number | undefined
+}
+
+export interface CalibrateMemoryGeneralizationOptions {
+  readonly modelIdentity?: string | undefined
+  readonly datasetRev?: string | undefined
+  readonly initialThreshold?: number | undefined
+  readonly metric?: ReAnchorMetric | undefined
+  /** Penalty for over-generalizing a fact that the user then Narrowed or Forgot. */
+  readonly overGeneralizeFpCost?: number | undefined
+  /** Penalty for over-narrowing a fact that the user then Broadened or Confirmed broad. */
+  readonly underGeneralizeFnCost?: number | undefined
+  readonly folds?: number | undefined
+  readonly bootstrapResamples?: number | undefined
+  readonly bootstrapSeed?: number | undefined
+  readonly calibrationBins?: number | undefined
+}
+
+export interface CalibrateMemoryGeneralizationResult {
+  readonly settingName: typeof MEMORY_PREDICATE_GENERALIZE_SETTING_NAME
+  readonly initialThreshold: number
+  readonly fittedThreshold: number
+  readonly decisionOverrides: Readonly<Record<string, DecisionBlock>>
+  readonly artifact: DecisionSettingsArtifactV1
+  readonly calibrationMap: BinnedCalibrationMapV1 | null
+  readonly counts: {
+    readonly narrow: number
+    readonly broaden: number
+    readonly forget: number
+    readonly confirmBroad: number
+  }
+}
+
+/**
+ * Offline ReAnchor 5-fold group-CV fitter for `memory.predicate.generalize` (#14608 D4).
+ *
+ * Fits the scope-generalization confidence gate on user feedback actions:
+ * - `"narrow"` / `"forget"` -> negative (`"false"`, should stay fail-closed narrow)
+ * - `"broaden"` / `"confirm_broad"` -> positive (`"true"`, safe to generalize)
+ *
+ * Also emits a pinned `BinnedCalibrationMapV1` whenever `events.length >= 20`.
+ */
+export const calibrateMemoryGeneralizationFromFeedback = (
+  events: ReadonlyArray<MemoryGeneralizationFeedbackEvent>,
+  options?: CalibrateMemoryGeneralizationOptions
+): CalibrateMemoryGeneralizationResult => {
+  const modelIdentity = options?.modelIdentity ?? GEMINI_DECISIONS_MODEL
+  const datasetRev = options?.datasetRev ?? `memory-generalization-feedback-${events.length}`
+  const initialThreshold =
+    options?.initialThreshold ?? resolveDecisionThreshold(MEMORY_PREDICATE_GENERALIZE_SETTING_NAME)
+  const metric: ReAnchorMetric = options?.metric ?? {
+    metric: "expected_loss",
+    fpCost: options?.overGeneralizeFpCost ?? 3.0,
+    fnCost: options?.underGeneralizeFnCost ?? 1.0,
+    positive: "true"
+  }
+
+  let narrow = 0
+  let broaden = 0
+  let forget = 0
+  let confirmBroad = 0
+  const examples: Array<ReAnchorExample<undefined>> = []
+  const traces: Array<DecisionTraceRecordV1> = []
+
+  for (const event of events) {
+    const prob = Math.max(
+      0,
+      Math.min(1, Number.isFinite(event.rawConfidence) ? event.rawConfidence : 0)
+    )
+    if (event.action === "narrow") narrow += 1
+    else if (event.action === "broaden") broaden += 1
+    else if (event.action === "forget") forget += 1
+    else confirmBroad += 1
+
+    const positive = event.action === "broaden" || event.action === "confirm_broad"
+    const label = positive ? "true" : "false"
+    examples.push({
+      id: event.id,
+      group: event.groupId,
+      task: event.taskId ?? event.groupId,
+      answers: {
+        [MEMORY_PREDICATE_GENERALIZE_SETTING_NAME]: {
+          kind: "bool",
+          probability: prob
+        }
+      },
+      label
+    })
+    traces.push({
+      id: event.id,
+      settingName: MEMORY_PREDICATE_GENERALIZE_SETTING_NAME,
+      rawProbs: { true: prob, false: Math.max(0, Math.min(1, 1 - prob)) },
+      threshold: initialThreshold,
+      modelIdentity,
+      questionSetDigest: MEMORY_PREDICATE_GENERALIZE_QUESTION_SET_DIGEST,
+      outcome: label,
+      groupId: event.groupId,
+      taskId: event.taskId ?? event.groupId,
+      ...(event.timestampMs !== undefined ? { timestampMs: event.timestampMs } : {})
+    })
+  }
+
+  const fit = fitReAnchor({
+    specs: [{ name: MEMORY_PREDICATE_GENERALIZE_SETTING_NAME, spec: { kind: "threshold" } }],
+    start: { [MEMORY_PREDICATE_GENERALIZE_SETTING_NAME]: { threshold: initialThreshold } },
+    examples,
+    metric,
+    modelIdentity,
+    questionSetDigest: MEMORY_PREDICATE_GENERALIZE_QUESTION_SET_DIGEST,
+    datasetRev,
+    ...(options?.folds !== undefined ? { folds: options.folds } : {}),
+    ...(options?.bootstrapResamples !== undefined
+      ? { bootstrapResamples: options.bootstrapResamples }
+      : { bootstrapResamples: 200 }),
+    ...(options?.bootstrapSeed !== undefined ? { bootstrapSeed: options.bootstrapSeed } : {})
+  })
+
+  const fittedThreshold =
+    fit.after[MEMORY_PREDICATE_GENERALIZE_SETTING_NAME]?.threshold ?? initialThreshold
+
+  const calibrationMap =
+    traces.length >= CALIBRATION_MIN_SAMPLES_FLOOR
+      ? fitBinnedCalibrationMap({
+          traces,
+          modelIdentity,
+          questionSetDigest: MEMORY_PREDICATE_GENERALIZE_QUESTION_SET_DIGEST,
+          ...(options?.calibrationBins !== undefined ? { numBins: options.calibrationBins } : {})
+        })
+      : null
+
+  return {
+    settingName: MEMORY_PREDICATE_GENERALIZE_SETTING_NAME,
+    initialThreshold,
+    fittedThreshold,
+    decisionOverrides: {
+      [MEMORY_PREDICATE_GENERALIZE_SETTING_NAME]: { threshold: fittedThreshold }
+    },
+    artifact: fit.artifact,
+    calibrationMap,
+    counts: { narrow, broaden, forget, confirmBroad }
   }
 }

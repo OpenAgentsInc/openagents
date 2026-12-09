@@ -739,6 +739,10 @@ importers:
         version: 5.1.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
   packages/voice:
+    dependencies:
+      '@openagentsinc/shared':
+        specifier: workspace:*
+        version: link:../shared
     devDependencies:
       '@effect/vitest':
         specifier: catalog:effect
@@ -783,6 +787,8 @@ importers:
       vitest:
         specifier: 5.1.0
         version: 5.1.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(@voidzero-dev/vite-plus-core@8.3.8000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
+  packages/workspace-sdk: {}
 
   packages/worlds:
     dependencies:

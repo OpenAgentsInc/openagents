@@ -42,10 +42,11 @@ QA_DEL_MODE_IN_PLACE       :: 3;
 
 AGENT_Q_DELEGATION_SCHEMA :: "openagents.agent-q.delegation.v1";
 
-QA_INITIAL_TOKEN_ESC_THRESHOLD :: 200000;
-QA_STALL_THINK_CAPS_MIN        :: 2;
-QA_STALL_FAIL_CYCLES_MIN       :: 3;
-QA_BPS_MAX                     :: 10000;
+QA_INITIAL_TOKEN_ESC_THRESHOLD              :: 200000;
+QA_STALL_THINK_CAPS_MIN                     :: 2;
+QA_STALL_FAIL_CYCLES_MIN                    :: 3;
+QA_BPS_MAX                                  :: 10000;
+QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS :: 7800; // delegate.escalate.confidence (0.78)
 
 // 1. Dynamic session taint narrowing (`clean` vs `tainted`):
 //    - Invalid capability or decision fails closed to `QA_DECISION_DENY`.
@@ -251,6 +252,50 @@ q_auth_delegate_gate :: (
   return QA_DECISION_ALLOW;
 }
 
+// 8. Calibrated External Delegation Confidence Cascade (#14608 D4):
+//    - Accepts calibrated local confidence `local_confidence_bps`, named threshold
+//      `min_local_confidence_bps` (default `QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS` = 7800 /
+//      `delegate.escalate.confidence`), and expected local vs. cloud total loss
+//      `expected_loss_local`, `expected_loss_cloud`.
+//    - Enforces all hard taint, workspace, secret-scrubbing, mode, and capability (`QA_CAP_SEND`)
+//      walls via `q_auth_delegate_gate`.
+//    - Fails closed (`QA_ESC_STAY_LOCAL`) on denied gate, negative confidence/cloud loss,
+//      threshold above `QA_BPS_MAX`, confident local execution (`local_confidence_bps >= min_local_confidence_bps`),
+//      or non-cheaper cloud (`expected_loss_cloud >= expected_loss_local`).
+//    - When escalation triggers, returns `QA_ESC_ALLOW` iff `gate == QA_DECISION_ALLOW`,
+//      else `QA_ESC_ASK_TAINT` so tainted / `in_place` / configured-ask egress never leaves silently.
+q_auth_confidence_cascade_escalate :: (
+  delegate_connected: bool,
+  mode: int,
+  configured_decision: int,
+  tainted: bool,
+  secret_scrubbed: bool,
+  inside_workspace: bool,
+  local_confidence_bps: int,
+  min_local_confidence_bps: int,
+  expected_loss_local: int,
+  expected_loss_cloud: int
+) -> int #effects(all) {
+  gate := q_auth_delegate_gate(
+    delegate_connected,
+    mode,
+    configured_decision,
+    tainted,
+    secret_scrubbed,
+    inside_workspace
+  );
+  if gate == QA_DECISION_DENY {
+    return QA_ESC_STAY_LOCAL;
+  }
+  if local_confidence_bps < 0 || min_local_confidence_bps > QA_BPS_MAX || expected_loss_cloud < 0 {
+    return QA_ESC_STAY_LOCAL;
+  }
+  if local_confidence_bps >= min_local_confidence_bps || expected_loss_cloud >= expected_loss_local {
+    return QA_ESC_STAY_LOCAL;
+  }
+  return ifx gate == QA_DECISION_ALLOW then QA_ESC_ALLOW else QA_ESC_ASK_TAINT;
+}
+
 #test "q_authority: dynamic taint narrowing, workspace confinement, and invalid-enum fail-closed" {
   // Invalid decision & capability bounds
   #assert q_auth_taint_gate(-1, QA_CAP_READ, false, true) == QA_DECISION_DENY;
@@ -417,4 +462,41 @@ q_auth_delegate_gate :: (
   #assert q_auth_two_gate_escalation_mode(QA_MODE_LOCAL, QA_EGRESS_LOCAL_BYO, true, true, 0, 0, false, 0, false) == QA_ESC_ALLOW;
   #assert q_auth_two_gate_escalation_mode(QA_MODE_LOCAL, QA_EGRESS_LOCAL_BYO, true, true, 0, 0, false, 0, true) == QA_ESC_ASK_TAINT;
   #assert q_auth_two_gate_escalation_mode(QA_MODE_PRO, QA_EGRESS_PRO_CLOUD, true, true, 0, 0, false, 0, false) == QA_ESC_ALLOW;
+}
+
+#test "q_authority: calibrated confidence cascade escalation enforces taint, capability, and expected-loss walls (#14608)" {
+  #assert QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS == 7800;
+
+  // Hard delegate/taint/capability/workspace/scrubbing walls deny -> STAY_LOCAL
+  #assert q_auth_confidence_cascade_escalate(false, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 4000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, false, true, 4000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, false, 4000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_DENY, false, true, true, 4000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, 0, QA_DECISION_ALLOW, false, true, true, 4000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+
+  // Invalid numeric bounds fail closed to STAY_LOCAL
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, -1, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 10001, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 5000, 10001, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 5000, -1, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 5000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, -1) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 5000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, -1, 0) == QA_ESC_STAY_LOCAL;
+
+  // High calibrated local confidence (>= threshold) stays $0.00 local even if cloud loss looks lower
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 7800, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 9200, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_STAY_LOCAL;
+
+  // Cloud must be strictly cheaper (L(cloud) < L(local)); tie or costlier cloud stays local
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 5000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 200000, 200000) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 5000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 200000, 250000) == QA_ESC_STAY_LOCAL;
+
+  // Exact boundary triggers: 0 bps / 7799 bps / threshold=10000 / cloud_loss=0 < local_loss=1
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 0, 1, 1, 0) == QA_ESC_ALLOW;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 7799, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 200000, 199999) == QA_ESC_ALLOW;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true, 9999, 10000, 200000, 100000) == QA_ESC_ALLOW;
+
+  // Tainted session, in_place mode, or configured ASK narrows escalation from ALLOW -> ASK_TAINT
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, true, true, true, 4000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_ASK_TAINT;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_IN_PLACE, QA_DECISION_ALLOW, false, true, true, 4000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_ASK_TAINT;
+  #assert q_auth_confidence_cascade_escalate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ASK, false, true, true, 4000, QA_DEFAULT_DELEGATE_ESCALATE_CONFIDENCE_BPS, 500000, 100000) == QA_ESC_ASK_TAINT;
 }
