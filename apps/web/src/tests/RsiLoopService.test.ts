@@ -914,4 +914,514 @@ describe("RSI Phase R4 (#14590): Confect Schemas, RsiLoopService, Sealed 403 Hol
       }),
     30_000
   )
+
+  it.live(
+    "D6 (#14610): fails closed on every one of DSE's 6 acceptance invariants before promoting any candidate",
+    () =>
+      Effect.promise(async () => {
+        const h = await makeFullRsiTestHarness({ initialCreditMicros: 50_000_000 })
+        try {
+          const synth = await h.invokeHttp(h.aliceToken, "openagents.rsi.synthesize_benchmark", {
+            template: "T1_repo_performance",
+            slug: "dse-invariants-loop",
+            repo_slug: "acme/operator-triage",
+            golden_test_cmd: "pnpm test",
+            bench_cmd: "pnpm bench",
+            direction: "maximize",
+            unit_label: "F1 (bps)",
+            workload_count: 16
+          })
+          expect(synth.status).toBe(200)
+          const datasetRev = synth.body.result.contract.casesSha256 as string
+
+          const created = await h.invokeHttp(h.aliceToken, "openagents.rsi.create_loop", {
+            slug: "dse-invariants-loop",
+            benchmark_id: synth.body.result.benchmark_id,
+            promotion_mode: "artifact_auto_activate",
+            allowed_levers: [
+              "L-A_prompt_context",
+              "L-D_operator_policy",
+              "L-C_repo_code_harness",
+              "L-E_exact_authority_core",
+              "L-F_sovereign_lora"
+            ]
+          })
+          expect(created.status).toBe(200)
+          const loopId = created.body.result.loop.loopId as string
+          const proposerToken = created.body.result.principals.proposer_token as string
+          const judgeToken = created.body.result.principals.judge_token as string
+
+          const calib = await h.invokeHttp(h.aliceToken, "openagents.rsi.calibrate", {
+            loop_id: loopId,
+            calibration_usd_micros: 0,
+            probe_simulation: {
+              null_passed: false,
+              broken_golden_caught: true,
+              trial_scores_bps: [7_200, 7_200, 7_200],
+              trial_cost_usd_micros: 0
+            }
+          })
+          expect(calib.status).toBe(200)
+          await h.invokeHttp(h.aliceToken, "openagents.rsi.start", { loop_id: loopId })
+
+          const runConfirmWin = async (claimId: string, extraRung3: Record<string, unknown> = {}) => {
+            const r3 = await h.invokeHttp(judgeToken, "openagents.rsi.evaluate_rung", {
+              loop_id: loopId,
+              claim_id: claimId,
+              rung: "rung3",
+              completed_pairs: 6,
+              n01: 6,
+              n10: 0,
+              candidate_score_bps: 8_400,
+              spent_usd_micros: 40_000,
+              ...extraRung3
+            })
+            expect(r3.status).toBe(200)
+            expect(r3.body.result.verdict.passed).toBe(true)
+          }
+
+          const validFullArtifactManifest = {
+            signatures: ["SlackAmbientTriage"],
+            prompt_or_rubric: "v1-triage-rubric-digest",
+            decision_settings: { thresholds: { ambient_wake: 0.62 } },
+            calibration_map: { model: "gemini-decision-1", bins: 15 }
+          }
+          const validCostEvidence = {
+            champion_expected_loss_micros: 2_800_000,
+            candidate_expected_loss_micros: 1_950_000
+          }
+
+          // Invariant 1: Missing full-artifact compiled ID fails closed
+          const c1 = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-A_prompt_context",
+            hypothesis_summary: "Missing compiledArtifactId",
+            hypothesis_signature: "dse-inv-1-missing-compiled-id",
+            dataset_rev: datasetRev,
+            cost_evidence: validCostEvidence
+          })
+          expect(c1.status).toBe(200)
+          await runConfirmWin(c1.body.result.claim.claimId)
+          const p1 = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: c1.body.result.claim.claimId
+          })
+          expect(p1.status).toBe(200)
+          expect(p1.body.result.decision).toBe("rollback")
+          expect(p1.body.result.reason).toBe("dse_missing_compiled_artifact_id")
+
+          // Invariant 1b: Partial artifact_manifest (missing calibration_map) also fails closed
+          const c1b = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-A_prompt_context",
+            hypothesis_summary: "Partial artifact manifest missing calibration_map",
+            hypothesis_signature: "dse-inv-1b-partial-manifest",
+            dataset_rev: datasetRev,
+            cost_evidence: validCostEvidence
+          })
+          await runConfirmWin(c1b.body.result.claim.claimId)
+          const p1b = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: c1b.body.result.claim.claimId,
+            artifact_manifest: {
+              signatures: ["SlackAmbientTriage"],
+              prompt_or_rubric: "v1-rubric",
+              decision_settings: { thresholds: { ambient_wake: 0.62 } }
+            }
+          })
+          expect(p1b.body.result.decision).toBe("rollback")
+          expect(p1b.body.result.reason).toBe("dse_missing_compiled_artifact_id")
+
+          // Invariant 2: Missing sealed holdout fails closed (no Rung 3 Confirm evaluation)
+          const c2 = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-D_operator_policy",
+            hypothesis_summary: "Attempt promote without Confirm holdout",
+            hypothesis_signature: "dse-inv-2-missing-holdout",
+            artifact_manifest: validFullArtifactManifest,
+            dataset_rev: datasetRev,
+            cost_evidence: validCostEvidence
+          })
+          expect(c2.status).toBe(200)
+          const p2 = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: c2.body.result.claim.claimId
+          })
+          expect(p2.body.result.decision).toBe("rollback")
+          expect(p2.body.result.reason).toBe("dse_missing_sealed_holdout")
+
+          // Invariant 3: Train/Dev split substituted for holdout fails closed
+          const c3 = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-D_operator_policy",
+            hypothesis_summary: "Reuse train split digest as holdout",
+            hypothesis_signature: "dse-inv-3-train-holdout-reuse",
+            artifact_manifest: validFullArtifactManifest,
+            dataset_rev: datasetRev,
+            cost_evidence: validCostEvidence
+          })
+          const sameDigest = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          await runConfirmWin(c3.body.result.claim.claimId, {
+            train_split_sha256: sameDigest,
+            holdout_split_sha256: sameDigest
+          })
+          const p3 = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: c3.body.result.claim.claimId
+          })
+          expect(p3.body.result.decision).toBe("rollback")
+          expect(p3.body.result.reason).toBe("dse_holdout_train_reuse")
+
+          // Invariant 4: Mislabeled optimizer ("gepa" and wrong-lever optimizer) fails closed
+          const c4 = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-D_operator_policy",
+            optimizer_kind: "gepa",
+            hypothesis_summary: "Mislabeled GEPA optimizer on L-D threshold tuning",
+            hypothesis_signature: "dse-inv-4-mislabeled-gepa",
+            artifact_manifest: validFullArtifactManifest,
+            dataset_rev: datasetRev,
+            cost_evidence: validCostEvidence
+          })
+          await runConfirmWin(c4.body.result.claim.claimId)
+          const p4 = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: c4.body.result.claim.claimId
+          })
+          expect(p4.body.result.decision).toBe("rollback")
+          expect(p4.body.result.reason).toBe("dse_invalid_optimizer_kind")
+
+          // Invariant 5: Missing or mismatched dataset_rev fails closed
+          const c5 = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-D_operator_policy",
+            hypothesis_summary: "Missing dataset_rev pin",
+            hypothesis_signature: "dse-inv-5-missing-dataset-rev",
+            artifact_manifest: validFullArtifactManifest,
+            cost_evidence: validCostEvidence
+          })
+          await runConfirmWin(c5.body.result.claim.claimId)
+          const p5 = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: c5.body.result.claim.claimId
+          })
+          expect(p5.body.result.decision).toBe("rollback")
+          expect(p5.body.result.reason).toBe("dse_missing_dataset_rev")
+
+          // Invariant 6a: Missing explicit cost/latency L(pi) evidence fails closed
+          const c6a = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-D_operator_policy",
+            hypothesis_summary: "Missing L(pi) cost evidence",
+            hypothesis_signature: "dse-inv-6a-missing-cost",
+            artifact_manifest: validFullArtifactManifest,
+            dataset_rev: datasetRev
+          })
+          await runConfirmWin(c6a.body.result.claim.claimId)
+          const p6a = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: c6a.body.result.claim.claimId
+          })
+          expect(p6a.body.result.decision).toBe("rollback")
+          expect(p6a.body.result.reason).toBe("dse_missing_cost_evidence")
+
+          // Invariant 6b: Regressed expected loss L(pi) fails closed
+          const c6b = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-D_operator_policy",
+            hypothesis_summary: "Regressed expected loss L(pi)",
+            hypothesis_signature: "dse-inv-6b-regressed-loss",
+            artifact_manifest: validFullArtifactManifest,
+            dataset_rev: datasetRev,
+            cost_evidence: {
+              champion_expected_loss_micros: 1_900_000,
+              candidate_expected_loss_micros: 2_400_000
+            }
+          })
+          await runConfirmWin(c6b.body.result.claim.claimId)
+          const p6b = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: c6b.body.result.claim.claimId
+          })
+          expect(p6b.body.result.decision).toBe("rollback")
+          expect(p6b.body.result.reason).toBe("dse_expected_loss_regressed")
+
+          // Champion remains untouched after all 6 invariant rejections!
+          const st = await h.invokeHttp(h.aliceToken, "openagents.rsi.status", { loop_id: loopId })
+          expect(st.body.result.promotions_count).toBe(0)
+          expect(st.body.result.champion_score_bps).toBe(7_200)
+        } finally {
+          await h.cleanup()
+        }
+      }),
+    30_000
+  )
+
+  it.live(
+    "D6 (#14610): promotes honest L-A bounded_reflection.v1 and L-D reanchor_coord_cv.v1 candidates, and escalates plateauing L-A/L-D -> L-C -> L-E -> L-F",
+    () =>
+      Effect.promise(async () => {
+        const h = await makeFullRsiTestHarness({ initialCreditMicros: 50_000_000 })
+        try {
+          const synth = await h.invokeHttp(h.aliceToken, "openagents.rsi.synthesize_benchmark", {
+            template: "T1_repo_performance",
+            slug: "dse-la-ld-plateau",
+            repo_slug: "acme/colleague-operator",
+            golden_test_cmd: "pnpm test",
+            bench_cmd: "pnpm bench",
+            direction: "maximize",
+            unit_label: "Colleague Elo (bps)",
+            workload_count: 16
+          })
+          expect(synth.status).toBe(200)
+          const datasetRev = synth.body.result.contract.casesSha256 as string
+
+          const created = await h.invokeHttp(h.aliceToken, "openagents.rsi.create_loop", {
+            slug: "dse-la-ld-plateau",
+            benchmark_id: synth.body.result.benchmark_id,
+            promotion_mode: "artifact_auto_activate",
+            allowed_levers: [
+              "L-A_prompt_context",
+              "L-D_operator_policy",
+              "L-C_repo_code_harness",
+              "L-E_exact_authority_core",
+              "L-F_sovereign_lora"
+            ],
+            plateau_escalation_limit: 2
+          })
+          expect(created.status).toBe(200)
+          const loopId = created.body.result.loop.loopId as string
+          const proposerToken = created.body.result.principals.proposer_token as string
+          const judgeToken = created.body.result.principals.judge_token as string
+
+          await h.invokeHttp(h.aliceToken, "openagents.rsi.calibrate", {
+            loop_id: loopId,
+            calibration_usd_micros: 0,
+            probe_simulation: {
+              null_passed: false,
+              broken_golden_caught: true,
+              trial_scores_bps: [7_000, 7_000, 7_000],
+              trial_cost_usd_micros: 0
+            }
+          })
+          await h.invokeHttp(h.aliceToken, "openagents.rsi.start", { loop_id: loopId })
+
+          // 1a. Unbounded L-A reflection round is rejected fail-closed (400)
+          const badReflect = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-A_prompt_context",
+            reflection: {
+              first_bad_seq: 4,
+              failure_code: "F1_PREMISE_DRIFT",
+              assistant_habit_flags: ["recap"],
+              target_signatures: ["ColleagueReply"],
+              prompt_or_rubric_patch: "Drop redundant recap preamble.",
+              decision_settings_digest: "settings_sha_v1",
+              calibration_map_digest: "cal_sha_v1",
+              reflection_round: 6,
+              max_reflection_rounds: 3,
+              dataset_rev: datasetRev
+            }
+          })
+          expect(badReflect.status).toBe(400)
+
+          // 1b. Honest L-A bounded_reflection.v1 consuming first_bad_seq + F1_PREMISE_DRIFT + assistantHabitFlags promotes cleanly!
+          const laClaim = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-A_prompt_context",
+            optimizer_kind: "bounded_reflection.v1",
+            hypothesis_summary: "Eliminate recap and reflexive_holdoff habits before seq 4",
+            hypothesis_signature: "la-bounded-reflection-v1",
+            reflection: {
+              first_bad_seq: 4,
+              failure_code: "F1_PREMISE_DRIFT",
+              assistant_habit_flags: ["recap", "reflexive_holdoff"],
+              target_signatures: ["ColleagueReply"],
+              prompt_or_rubric_patch:
+                "Anchor premises before seq 4; answer directly without recap preamble or reflexive holdoff.",
+              decision_settings: { thresholds: { ambient_wake: 0.78 } },
+              calibration_map_digest: "cal_map_gemini_decision_1_v1",
+              reflection_round: 1,
+              max_reflection_rounds: 3,
+              dataset_rev: datasetRev
+            }
+          })
+          expect(laClaim.status).toBe(200)
+          expect(laClaim.body.result.optimizer_kind).toBe("bounded_reflection.v1")
+          expect(laClaim.body.result.compiled_artifact_id).toMatch(/^dse_art_[0-9a-f]{32}$/)
+          expect(laClaim.body.result.reflection_candidate.directives).toEqual([
+            "anchor_before_seq_4:mitigate_f1_premise_drift",
+            "suppress_redundant_recap_preamble",
+            "respond_directly_without_reflexive_holdoff"
+          ])
+
+          const laR3 = await h.invokeHttp(judgeToken, "openagents.rsi.evaluate_rung", {
+            loop_id: loopId,
+            claim_id: laClaim.body.result.claim.claimId,
+            rung: "rung3",
+            completed_pairs: 6,
+            n01: 6,
+            n10: 0,
+            candidate_score_bps: 7_800,
+            spent_usd_micros: 30_000,
+            cost_evidence: {
+              champion_cost_usd_micros: 120_000,
+              candidate_cost_usd_micros: 90_000,
+              champion_p95_latency_ms: 420,
+              candidate_p95_latency_ms: 310
+            }
+          })
+          expect(laR3.status).toBe(200)
+
+          const laPromo = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: laClaim.body.result.claim.claimId
+          })
+          expect(laPromo.status).toBe(200)
+          expect(laPromo.body.result.decision).toBe("promote")
+          expect(laPromo.body.result.dse_verification.optimizer_kind).toBe("bounded_reflection.v1")
+          expect(laPromo.body.result.dse_verification.compiled_artifact_id).toBe(
+            laClaim.body.result.compiled_artifact_id
+          )
+          expect(laPromo.body.result.dse_verification.candidate_expected_loss_micros).toBeLessThan(
+            laPromo.body.result.dse_verification.champion_expected_loss_micros
+          )
+
+          // 2a. Invalid L-D ReAnchor non-ascending cuts rejected fail-closed (400)
+          const badReanchor = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-D_operator_policy",
+            reanchor: {
+              target_signatures: ["SlackAmbientTriage"],
+              prompt_or_rubric_digest: "prompt_sha_immutable_v1",
+              decision_settings: {
+                thresholds: { ambient_wake: 0.62 },
+                cuts: { action_band: [0.8, 0.4] }
+              },
+              calibration_map_digest: "cal_map_gemini_decision_1_v1",
+              cv_folds: 5,
+              dataset_rev: datasetRev
+            }
+          })
+          expect(badReanchor.status).toBe(400)
+
+          // 2b. Honest L-D reanchor_coord_cv.v1 numeric threshold/backoff tuning promotes cleanly!
+          const ldClaim = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+            loop_id: loopId,
+            lever: "L-D_operator_policy",
+            optimizer_kind: "reanchor_coord_cv.v1",
+            hypothesis_summary: "ReAnchor ambient wake 0.78 -> 0.62 & silence backoff 1.5x",
+            hypothesis_signature: "ld-reanchor-coord-cv-v1",
+            reanchor: {
+              target_signatures: ["SlackAmbientTriage"],
+              prompt_or_rubric_digest: "prompt_sha_immutable_v1",
+              decision_settings: {
+                thresholds: { ambient_wake: 0.62, triage_escalate: 0.84 },
+                cuts: { action_band: [0.35, 0.72] },
+                silence_backoff_multiplier: 1.5
+              },
+              calibration_map_digest: "cal_map_gemini_decision_1_v1",
+              cv_folds: 5,
+              dataset_rev: datasetRev
+            }
+          })
+          expect(ldClaim.status).toBe(200)
+          expect(ldClaim.body.result.optimizer_kind).toBe("reanchor_coord_cv.v1")
+          expect(ldClaim.body.result.compiled_artifact_id).toMatch(/^dse_art_[0-9a-f]{32}$/)
+          expect(ldClaim.body.result.reanchor_candidate.cvFolds).toBe(5)
+
+          await h.invokeHttp(judgeToken, "openagents.rsi.evaluate_rung", {
+            loop_id: loopId,
+            claim_id: ldClaim.body.result.claim.claimId,
+            rung: "rung3",
+            completed_pairs: 6,
+            n01: 6,
+            n10: 0,
+            candidate_score_bps: 8_500,
+            spent_usd_micros: 20_000,
+            cost_evidence: {
+              champion_expected_loss_micros: 2_200_000,
+              candidate_expected_loss_micros: 1_550_000
+            }
+          })
+          const ldPromo = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+            loop_id: loopId,
+            claim_id: ldClaim.body.result.claim.claimId
+          })
+          expect(ldPromo.status).toBe(200)
+          expect(ldPromo.body.result.decision).toBe("promote")
+          expect(ldPromo.body.result.dse_verification.optimizer_kind).toBe("reanchor_coord_cv.v1")
+          expect(ldPromo.body.result.loop.championScoreBps).toBe(8_500)
+
+          // 3. Automatic plateau escalation: 2 consecutive non-promoting L-A/L-D -> L-C -> L-E -> L-F!
+          const failCycle = async (
+            lever: string | undefined,
+            sig: string
+          ) => {
+            const cl = await h.invokeHttp(proposerToken, "openagents.rsi.claim_experiment", {
+              loop_id: loopId,
+              ...(lever !== undefined ? { lever } : {}),
+              failure_code: "F1_PREMISE_DRIFT",
+              hypothesis_summary: `Non-promoting candidate ${sig}`,
+              hypothesis_signature: sig
+            })
+            expect(cl.status).toBe(200)
+            const rb = await h.invokeHttp(h.aliceToken, "openagents.rsi.promote_or_rollback", {
+              loop_id: loopId,
+              claim_id: cl.body.result.claim.claimId,
+              force_rollback: true,
+              failure_code: "F1_PREMISE_DRIFT",
+              reason: `Plateau on ${sig}`
+            })
+            expect(rb.status).toBe(200)
+            expect(rb.body.result.decision).toBe("rollback")
+            return { cl: cl.body.result, rb: rb.body.result }
+          }
+
+          // Cycle 1 (L-A fails) -> streak 1 (< 2), no escalation yet
+          const s1 = await failCycle("L-A_prompt_context", "plateau-la-1")
+          expect(s1.rb.plateau_escalation.text_policy_plateau_streak).toBe(1)
+          expect(s1.rb.plateau_escalation.escalated).toBe(false)
+
+          // Cycle 2 (L-D fails) -> combined L-A/L-D streak = 2 -> escalates automatically to L-C!
+          const s2 = await failCycle("L-D_operator_policy", "plateau-ld-2")
+          expect(s2.rb.plateau_escalation.text_policy_plateau_streak).toBe(2)
+          expect(s2.rb.plateau_escalation.escalated).toBe(true)
+          expect(s2.rb.next_recommended_lever).toBe("L-C_repo_code_harness")
+
+          // Auto-selected claim (no explicit lever) automatically picks L-C_repo_code_harness!
+          const s3 = await failCycle(undefined, "plateau-lc-1")
+          expect(s3.cl.claim.lever).toBe("L-C_repo_code_harness")
+          expect(s3.cl.plateau_escalation.escalated).toBe(true)
+          expect(s3.rb.plateau_escalation.lever_plateau_streak).toBe(1)
+
+          // 2nd non-promoting L-C cycle -> automatically escalates to L-E_exact_authority_core!
+          const s4 = await failCycle("L-C_repo_code_harness", "plateau-lc-2")
+          expect(s4.rb.plateau_escalation.lever_plateau_streak).toBe(2)
+          expect(s4.rb.plateau_escalation.escalated).toBe(true)
+          expect(s4.rb.next_recommended_lever).toBe("L-E_exact_authority_core")
+
+          // Auto-selected claim automatically picks L-E_exact_authority_core!
+          const s5 = await failCycle(undefined, "plateau-le-1")
+          expect(s5.cl.claim.lever).toBe("L-E_exact_authority_core")
+
+          // 2nd non-promoting L-E cycle -> automatically escalates to L-F_sovereign_lora!
+          const s6 = await failCycle("L-E_exact_authority_core", "plateau-le-2")
+          expect(s6.rb.plateau_escalation.lever_plateau_streak).toBe(2)
+          expect(s6.rb.plateau_escalation.escalated).toBe(true)
+          expect(s6.rb.next_recommended_lever).toBe("L-F_sovereign_lora")
+
+          const statusAfterEscalation = await h.invokeHttp(h.aliceToken, "openagents.rsi.status", {
+            loop_id: loopId
+          })
+          expect(statusAfterEscalation.status).toBe(200)
+          expect(statusAfterEscalation.body.result.next_recommended_lever).toBe(
+            "L-F_sovereign_lora"
+          )
+        } finally {
+          await h.cleanup()
+        }
+      }),
+    30_000
+  )
 })

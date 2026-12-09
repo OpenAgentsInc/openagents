@@ -30,8 +30,7 @@ import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesyst
 import {
   evaluateRsiBudgetGate,
   type RsiFailureCode,
-  type RsiLeverKind,
-  selectRsiNextLever
+  type RsiLeverKind
 } from "@openagentsinc/shared/rsi-service.ts"
 import {
   type ActionCallerContext,
@@ -50,6 +49,7 @@ import {
   sha256Hex
 } from "./RsiBenchmarkSynthesizer.ts"
 import { RsiLoopService, type RsiLoopServiceApi } from "./RsiLoopService.ts"
+import { resolveRecommendedLeverWithPlateau } from "./rsiDseInvariants.ts"
 import {
   pickNumber,
   pickString,
@@ -553,14 +553,10 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
       )
 
       const autopsy = inferExplorerFailureTaxonomy(rec, deadEndRows)
-      const leverDecision = selectRsiNextLever({
-        failureCode: autopsy.failureCode,
-        devPlateauStreak: rec.devPlateauStreak,
-        cutoff: budgetGate.cutoff,
-        allowCodeLever: rec.spec.allowedLevers.includes("L-C_repo_code_harness"),
-        allowAuthorityLever: rec.spec.allowedLevers.includes("L-E_exact_authority_core"),
-        allowLoraLever:
-          rec.spec.allowedLevers.includes("L-F_sovereign_lora") && !budgetGate.blockLora
+      const leverDecision = resolveRecommendedLeverWithPlateau({
+        rec,
+        cutoff: budgetGate.blockLora ? "soft_tier_85_conserve" : budgetGate.cutoff,
+        failureCode: autopsy.failureCode
       })
 
       const nonLoraFallback =

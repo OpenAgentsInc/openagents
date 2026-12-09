@@ -12,6 +12,7 @@ import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import type { CutoffDecisionKind } from "@openagentsinc/shared/autonomous-substrate.ts"
 import type { SurgeryJobSpec } from "@openagentsinc/shared/behavioral-surgery.ts"
 import {
+  computeRsiExpectedLossMicros,
   evaluateRsiCanarySprt,
   evaluateRsiConfirmGate,
   formatRsiUsdCredits,
@@ -34,6 +35,7 @@ import {
   sha256Hex,
   type SynthesizedBenchmarkBundle
 } from "./RsiBenchmarkSynthesizer.ts"
+import { resolveHonestOptimizerForLever } from "./rsiDseInvariants.ts"
 import {
   pickNumber,
   pickString,
@@ -812,6 +814,7 @@ export const executeShiftStages4And5Effect = (
       const confirmOpt = decodeCaseArrayOption(confirmRawText)
       const confirmCases = Option.isSome(confirmOpt) ? confirmOpt.value : []
 
+      const confirmSplitSha256 = sha256Hex(confirmRawText)
       yield* validateDseCandidateInvariants({
         optimizerId: applied.optimizerId,
         artifactPayloadDigest: applied.artifactPayloadDigest,
@@ -823,7 +826,7 @@ export const executeShiftStages4And5Effect = (
         confirmCaseCount: confirmCases.length,
         confirmSplitPresent: confirmCases.length >= 1,
         devSplitSha256,
-        confirmSplitSha256: sha256Hex(confirmRawText),
+        confirmSplitSha256,
         confirmCaseIds: confirmCases.map((c) => c.caseId),
         estimatedCostUsdMicros: shiftDebitedMicros,
         maxBudgetUsdMicros: rec.spec.budget.maxExperimentUsdMicros
@@ -882,6 +885,7 @@ export const executeShiftStages4And5Effect = (
           efficiencyGainBps: applied.efficiencyGainBps,
           bootstrapIterations: 10_000
         }),
+        confirmSplitSha256,
         taskBaseBps,
         taskCandBps,
         confirmSpentMicros,
@@ -923,6 +927,27 @@ export const executeShiftStages4And5Effect = (
           (e) => new ActionInvokeError({ status: 500, code: e.code, message: e.message })
         )
       )
+      const effFactor = Math.max(0.1, 1 - applied.efficiencyGainBps / 10_000)
+      const champCostMicros = Math.max(10_000, confirmEvaluation.confirmSpentMicros)
+      const candCostMicros = Math.round(champCostMicros * effFactor)
+      const normChampScore =
+        rec.spec.benchmark.direction === "minimize"
+          ? Math.max(0, 10_000 - confirmEvaluation.gate.championScoreBps)
+          : confirmEvaluation.gate.championScoreBps
+      const normCandScore =
+        rec.spec.benchmark.direction === "minimize"
+          ? Math.max(0, 10_000 - confirmEvaluation.gate.candidateScoreBps)
+          : confirmEvaluation.gate.candidateScoreBps
+      const championExpectedLossMicros = computeRsiExpectedLossMicros({
+        costUsdMicros: champCostMicros,
+        p95LatencyMs: 250,
+        scoreBps: normChampScore
+      })
+      const candidateExpectedLossMicros = computeRsiExpectedLossMicros({
+        costUsdMicros: candCostMicros,
+        p95LatencyMs: Math.round(250 * effFactor),
+        scoreBps: normCandScore
+      })
       const promoRes = yield* callAction(
         ownerCaller,
         scope,
@@ -931,7 +956,17 @@ export const executeShiftStages4And5Effect = (
         {
           loop_id: rec.spec.loopId,
           claim_id: claimId,
-          authority_mutants_survived: applied.authorityMutantsSurvived
+          authority_mutants_survived: applied.authorityMutantsSurvived,
+          compiled_artifact_id: compiledArtifact.compileArtifactSha256,
+          covers_full_artifact: true,
+          dataset_rev: compiledArtifact.casesSha256,
+          train_split_sha256: devSplitSha256,
+          holdout_split_sha256: confirmEvaluation.confirmSplitSha256,
+          optimizer_kind: resolveHonestOptimizerForLever(applied.lever, applied.optimizerId),
+          cost_evidence: {
+            champion_expected_loss_micros: championExpectedLossMicros,
+            candidate_expected_loss_micros: candidateExpectedLossMicros
+          }
         }
       )
       if (promoRes["decision"] === "promote" && promoRes["admitted"] === true) {

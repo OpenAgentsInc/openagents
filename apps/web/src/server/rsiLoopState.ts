@@ -6,6 +6,7 @@
  */
 import { Config, Option, Schema } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
+import type { AssistantHabitFlag } from "@openagentsinc/shared/colleague-communication.ts"
 import {
   type RsiCalibrationReceipt,
   type RsiConfidentialityTier,
@@ -13,6 +14,7 @@ import {
   type RsiFailureCode,
   type RsiLeverKind,
   type RsiLoopSpec,
+  type RsiOptimizerKind,
   type RsiPromotionMode,
   type RsiPromotionReceipt,
   type RsiRungId,
@@ -68,8 +70,10 @@ export interface RsiPrincipalBundle {
 export interface RsiHoldoutFileRefs {
   readonly devPath: string
   readonly devFileId: string
+  readonly devSplitSha256?: string | undefined
   readonly confirmPath: string
   readonly confirmFileId: string
+  readonly confirmSplitSha256?: string | undefined
   readonly vaultPath: string
   readonly vaultFileId: string
   readonly lessonsPath: string
@@ -85,11 +89,64 @@ export interface StoredSynthesizedBenchmarkMeta {
   readonly judgePrincipalId: string
   readonly devPath: string
   readonly devFileId: string
+  readonly devSplitSha256?: string | undefined
   readonly confirmPath: string
   readonly confirmFileId: string
+  readonly confirmSplitSha256?: string | undefined
   readonly vaultPath: string
   readonly vaultFileId: string
   readonly createdAtMs: number
+}
+
+export interface RsiBoundedReflectionCandidate {
+  readonly optimizerKind: "bounded_reflection.v1"
+  readonly firstBadSeq: number
+  readonly failureCode: RsiFailureCode | null
+  readonly assistantHabitFlags: ReadonlyArray<AssistantHabitFlag>
+  readonly targetSignatures: ReadonlyArray<string>
+  readonly promptOrRubricPatch: string
+  readonly directives: ReadonlyArray<string>
+  readonly reflectionRound: number
+  readonly maxReflectionRounds: number
+  readonly compiledArtifactId: string
+  readonly coversFullArtifact: true
+  readonly datasetRev: string
+}
+
+export interface RsiReanchorDecisionSettings {
+  readonly thresholds: Readonly<Record<string, number>>
+  readonly cuts?: Readonly<Record<string, ReadonlyArray<number>>> | undefined
+  readonly silenceBackoffMultiplier?: number | undefined
+  readonly choiceWeights?: Readonly<Record<string, number>> | undefined
+}
+
+export interface RsiReanchorPolicyCandidate {
+  readonly optimizerKind: "reanchor_coord_cv.v1"
+  readonly targetSignatures: ReadonlyArray<string>
+  readonly promptOrRubricDigest: string
+  readonly decisionSettings: RsiReanchorDecisionSettings
+  readonly calibrationMapDigest: string
+  readonly cvFolds: number
+  readonly compiledArtifactId: string
+  readonly coversFullArtifact: true
+  readonly datasetRev: string
+}
+
+export interface StoredRsiDseEvidence {
+  compiledArtifactId: string
+  coversFullArtifact: boolean
+  datasetRev: string
+  claimedOptimizerRaw: string
+  executedOptimizerKind: RsiOptimizerKind
+  hasCostEvidence: boolean
+  championExpectedLossMicros: number | null
+  candidateExpectedLossMicros: number | null
+  trainSplitSha256: string | null
+  holdoutSplitSha256: string | null
+  holdoutDistinctOverride: boolean | null
+  hasSealedHoldoutOverride: boolean | null
+  reflectionCandidate: RsiBoundedReflectionCandidate | null
+  reanchorCandidate: RsiReanchorPolicyCandidate | null
 }
 
 export interface StoredRsiExperimentState {
@@ -99,6 +156,7 @@ export interface StoredRsiExperimentState {
   devDeltaBps: number
   touchedForbiddenPath: boolean
   lastFailureCode: RsiFailureCode | null
+  dse?: StoredRsiDseEvidence | undefined
   readonly rungVerdicts: Record<string, RsiRungVerdict>
   updatedAtMs: number
 }
@@ -124,6 +182,10 @@ export interface StoredRsiLoopRecord {
   highGapStreak: number
   generalizationGapBps: number
   devPlateauStreak: number
+  lastLever?: RsiLeverKind | null | undefined
+  leverPlateauStreak?: number | undefined
+  textPolicyPlateauStreak?: number | undefined
+  plateauEscalationLimit?: number | undefined
   lastFailureCode: RsiFailureCode | null
   activeExperimentId: string | null
   activeRung: RsiRungId | null
@@ -793,5 +855,6 @@ export const parseStoredJsonColumn = (raw: unknown): unknown => {
   const opt = decodeJsonUnknownOption(raw)
   return Option.isSome(opt) ? opt.value : null
 }
+
 
 export { canonicalJsonString, normalizeRsiSlug, sha256Hex }

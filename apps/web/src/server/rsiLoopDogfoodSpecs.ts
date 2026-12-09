@@ -28,10 +28,10 @@ import {
   type RsiLeverKind,
   type RsiLoopSpec,
   type RsiLoopStatus,
+  type RsiPromotionReasonCode,
   type RsiPromotionReceipt,
   type RsiRungStopReason,
-  type RsiRungVerdict,
-  selectNextRsiLever
+  type RsiRungVerdict
 } from "@openagentsinc/shared/rsi-service.ts"
 import {
   type ActionCallerContext,
@@ -39,6 +39,15 @@ import {
   type ActionInvokeServiceApi,
   type RegisteredActionHandlerSpec
 } from "./ActionInvokeService.ts"
+import {
+  buildClaimDseEvidenceFromInput,
+  evaluateRsiDseGateForPromotion,
+  formatDseVerificationPayload,
+  formatPlateauEscalationPayload,
+  mergeRungDseEvidence,
+  recordRollbackPlateauStreak,
+  resolveRecommendedLeverWithPlateau
+} from "./rsiDseInvariants.ts"
 import {
   countLessonsInMarkdown,
   DOGFOOD_RSI_LOOP_PRESETS,
@@ -235,20 +244,14 @@ export const buildRsiActionSpecs = (
       })
     }
 
-    const autoLever = selectNextRsiLever({
-      failureCode,
-      devPlateauStreak:
-        pickNumber(input, "dev_plateau_streak", "devPlateauStreak") ?? rec.devPlateauStreak,
+    const leverRecommendation = resolveRecommendedLeverWithPlateau({
+      rec,
       cutoff: cutoffState.decision,
-      allowCodeLever: rec.spec.allowedLevers.includes("L-C_repo_code_harness"),
-      allowAuthorityLever: rec.spec.allowedLevers.includes("L-E_exact_authority_core"),
-      allowLoraLever: rec.spec.allowedLevers.includes("L-F_sovereign_lora")
+      failureCode,
+      overrideDevPlateauStreak: pickNumber(input, "dev_plateau_streak", "devPlateauStreak")
     })
     const selectedLever: RsiLeverKind | null =
-      explicitLever ??
-      (autoLever.lever !== null && rec.spec.allowedLevers.includes(autoLever.lever)
-        ? autoLever.lever
-        : (rec.spec.allowedLevers[0] ?? null))
+      explicitLever ?? leverRecommendation.lever
 
     if (!selectedLever || !rec.spec.allowedLevers.includes(selectedLever)) {
       return yield* new ActionInvokeError({
@@ -257,6 +260,22 @@ export const buildRsiActionSpecs = (
         message: `Selected lever '${String(selectedLever)}' is not allowed on loop '${rec.spec.loopId}'.`
       })
     }
+
+    const baseChampBps = rec.spec.championScoreBps ?? rec.spec.baselineScoreBps ?? 0
+    const builtDse = buildClaimDseEvidenceFromInput({
+      input,
+      selectedLever,
+      failureCode,
+      baseChampBps
+    })
+    if (!builtDse.ok) {
+      return yield* new ActionInvokeError({
+        status: 400,
+        code: "invalid_input",
+        message: builtDse.message
+      })
+    }
+    const dseEvidence = builtDse.dse
 
     const hypothesisSummary =
       pickString(input, "hypothesis_summary", "hypothesisSummary") ??
@@ -318,7 +337,6 @@ export const buildRsiActionSpecs = (
       claimedAtMs: nowMs
     }
 
-    const baseChampBps = rec.spec.championScoreBps ?? rec.spec.baselineScoreBps ?? 0
     yield* rt.callAction(ownerCaller, scope, scopeId, "openagents.database.execute", {
       database: rec.databaseSlug,
       sql: `INSERT INTO rsi_experiments (
@@ -341,6 +359,7 @@ export const buildRsiActionSpecs = (
       devDeltaBps: 0,
       touchedForbiddenPath: false,
       lastFailureCode: failureCode,
+      dse: dseEvidence,
       rungVerdicts: {},
       updatedAtMs: nowMs
     }
@@ -351,7 +370,27 @@ export const buildRsiActionSpecs = (
     rt.saveLoopRecord(rec)
     yield* rt.emitEvent(rec.spec.loopId, "experiment_claimed")
 
-    return { claim, loop_status: rec.spec.status, cutoff_decision: cutoffState.decision }
+    return {
+      claim,
+      loop_status: rec.spec.status,
+      cutoff_decision: cutoffState.decision,
+      optimizer_kind: dseEvidence.executedOptimizerKind,
+      compiled_artifact_id: dseEvidence.compiledArtifactId || null,
+      dataset_rev: dseEvidence.datasetRev || null,
+      ...(dseEvidence.reflectionCandidate !== null
+        ? { reflection_candidate: dseEvidence.reflectionCandidate }
+        : {}),
+      ...(dseEvidence.reanchorCandidate !== null
+        ? { reanchor_candidate: dseEvidence.reanchorCandidate }
+        : {}),
+      plateau_escalation: {
+        escalated: explicitLever === null && leverRecommendation.escalated,
+        escalated_from_lever: explicitLever === null ? leverRecommendation.escalatedFromLever : null,
+        text_policy_plateau_streak: leverRecommendation.textPolicyPlateauStreak,
+        lever_plateau_streak: leverRecommendation.leverPlateauStreak,
+        plateau_escalation_limit: leverRecommendation.plateauEscalationLimit
+      }
+    }
   })
 
   const handleEvaluateRung = Effect.fn("RsiLoopService.evaluateRung")(function* (
@@ -722,6 +761,7 @@ export const buildRsiActionSpecs = (
         expState.rungVerdicts[rung] = verdict
         expState.status = "evaluated"
         expState.updatedAtMs = nowMs
+        mergeRungDseEvidence(expState.dse, input, championScoreBps, candidateScoreBps)
         rec.activeRung = rung
 
         yield* rt.callAction(ownerCaller, scope, scopeId, "openagents.database.execute", {
@@ -834,6 +874,13 @@ export const buildRsiActionSpecs = (
     const surgeryGates1To7Passed =
       pickBoolean(input, "surgery_gates_1_to_7_passed", "surgeryGates1To7Passed") ?? true
 
+    const dseGate = evaluateRsiDseGateForPromotion({
+      rec,
+      expState,
+      confirmVerdict,
+      input
+    })
+
     const autoMergeMode = rec.spec.promotionMode === "refinery_auto_merge"
     let hop1UnprivilegedPassed = false
     let independentReviewPassed = false
@@ -846,6 +893,7 @@ export const buildRsiActionSpecs = (
     const candidateEligibleForRefinery =
       autoMergeMode &&
       !forceRollback &&
+      dseGate.decision.admitted &&
       !isHardCutoffDecision(cutoffState.decision) &&
       confirmVerdict !== undefined &&
       confirmVerdict.passed
@@ -904,28 +952,35 @@ export const buildRsiActionSpecs = (
         String(submitRes["author_account_id"] ?? "")
     }
 
-    const promotionDecision = admitRsiPromotion({
-      cutoff: cutoffState.decision,
-      touchedForbiddenPath,
-      contaminationHits,
-      scaffoldsMatch,
-      confirmHarnessErrors,
-      goldenRegressed,
-      capabilityWinVerified,
-      confirmRegressionsN10,
-      confirmRescuesN01,
-      efficiencyGainBps,
-      touchedMemory,
-      retrievalBeatsSimpleSearch,
-      touchedAuthorityCoax,
-      authorityMutantsSurvived,
-      touchedLora,
-      surgeryGates1To7Passed,
-      autoMergeMode,
-      hop1UnprivilegedPassed,
-      independentReviewPassed,
-      reviewerSameAsAuthor
-    })
+    const promotionDecision = dseGate.decision.admitted
+      ? admitRsiPromotion({
+          cutoff: cutoffState.decision,
+          touchedForbiddenPath,
+          contaminationHits,
+          scaffoldsMatch,
+          confirmHarnessErrors,
+          goldenRegressed,
+          capabilityWinVerified,
+          confirmRegressionsN10,
+          confirmRescuesN01,
+          efficiencyGainBps,
+          touchedMemory,
+          retrievalBeatsSimpleSearch,
+          touchedAuthorityCoax,
+          authorityMutantsSurvived,
+          touchedLora,
+          surgeryGates1To7Passed,
+          autoMergeMode,
+          hop1UnprivilegedPassed,
+          independentReviewPassed,
+          reviewerSameAsAuthor
+        })
+      : {
+          admitted: false,
+          decision: "rollback" as const,
+          code: 100 + dseGate.decision.code,
+          reason: dseGate.decision.reason as RsiPromotionReasonCode
+        }
 
     if (promotionDecision.decision === "promote" && promotionDecision.admitted && confirmVerdict) {
       let mergeCommitSha: string | null = null
@@ -1008,6 +1063,9 @@ export const buildRsiActionSpecs = (
       rec.promotions.push(promotionReceipt)
       rec.totalPromotions += 1
       rec.devPlateauStreak = 0
+      rec.lastLever = expState.claim.lever
+      rec.leverPlateauStreak = 0
+      rec.textPolicyPlateauStreak = 0
       rec.activeExperimentId = null
       rec.activeRung = null
       expState.status = "promoted"
@@ -1041,6 +1099,7 @@ export const buildRsiActionSpecs = (
         receipt: promotionReceipt,
         promotion_receipt: promotionReceipt,
         promotion_receipt_json: promotionReceiptJson,
+        dse_verification: formatDseVerificationPayload(dseGate, expState),
         refinery: autoMergeMode
           ? {
               change_id: refineryChangeId,
@@ -1132,7 +1191,7 @@ export const buildRsiActionSpecs = (
     })
 
     rec.lessonsCount = countLessonsInMarkdown(updatedMd)
-    rec.devPlateauStreak += 1
+    recordRollbackPlateauStreak(rec, expState.claim.lever)
     rec.lastFailureCode = failureCode
     rec.activeExperimentId = null
     rec.activeRung = null
@@ -1143,10 +1202,19 @@ export const buildRsiActionSpecs = (
     rt.saveLoopRecord(rec)
     yield* rt.emitEvent(rec.spec.loopId, "experiment_rolled_back")
 
+    const nextRecommendation = resolveRecommendedLeverWithPlateau({
+      rec,
+      cutoff: cutoffState.decision,
+      failureCode: rec.lastFailureCode
+    })
+
     return {
       decision: "rollback" as const,
       reason: promotionDecision.reason,
       loop: rec.spec,
+      dse_verification: formatDseVerificationPayload(dseGate, expState),
+      next_recommended_lever: nextRecommendation.lever,
+      plateau_escalation: formatPlateauEscalationPayload(nextRecommendation),
       dead_end: {
         claim_id: claimId,
         signature: expState.claim.deadEndSignature,

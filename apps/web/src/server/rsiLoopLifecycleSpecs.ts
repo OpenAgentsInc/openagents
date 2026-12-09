@@ -16,14 +16,13 @@ import {
 } from "@openagentsinc/shared/autonomous-substrate.ts"
 import {
   formatRsiUsdCredits,
-  type RsiLeverKind,
-  type RsiLoopStatus,
-  selectNextRsiLever
+  type RsiLoopStatus
 } from "@openagentsinc/shared/rsi-service.ts"
 import {
   type ActionCallerContext,
   ActionInvokeError
 } from "./ActionInvokeService.ts"
+import { resolveRecommendedLeverWithPlateau } from "./rsiDseInvariants.ts"
 import {
   formatNetGainBps,
   pickBoolean,
@@ -522,20 +521,12 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
         : rec.periodSpendUsdMicros
     rec.periodSpendUsdMicros = spendMicros
 
-    const leverDecision = selectNextRsiLever({
-      failureCode: rec.lastFailureCode,
-      devPlateauStreak: rec.devPlateauStreak,
+    const leverRecommendation = resolveRecommendedLeverWithPlateau({
+      rec,
       cutoff: cutoffDecision,
-      allowCodeLever: rec.spec.allowedLevers.includes("L-C_repo_code_harness"),
-      allowAuthorityLever: rec.spec.allowedLevers.includes("L-E_exact_authority_core"),
-      allowLoraLever: rec.spec.allowedLevers.includes("L-F_sovereign_lora")
+      failureCode: rec.lastFailureCode
     })
-    const nextRecommendedLever: RsiLeverKind | null =
-      leverDecision.lever !== null && rec.spec.allowedLevers.includes(leverDecision.lever)
-        ? leverDecision.lever
-        : leverDecision.halted
-          ? null
-          : (rec.spec.allowedLevers[0] ?? null)
+    const nextRecommendedLever = leverRecommendation.lever
 
     const activeExperiment =
       rec.activeExperimentId !== null
@@ -587,6 +578,14 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
         cutoff_decision: cutoffDecision
       },
       next_recommended_lever: nextRecommendedLever,
+      plateau_escalation: {
+        last_lever: leverRecommendation.lastLever,
+        text_policy_plateau_streak: leverRecommendation.textPolicyPlateauStreak,
+        lever_plateau_streak: leverRecommendation.leverPlateauStreak,
+        plateau_escalation_limit: leverRecommendation.plateauEscalationLimit,
+        escalated: leverRecommendation.escalated,
+        escalated_from_lever: leverRecommendation.escalatedFromLever
+      },
       recent_promotions: recentPromotions,
       lessons_count: rec.lessonsCount
     }

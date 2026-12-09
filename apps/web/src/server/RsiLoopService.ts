@@ -32,6 +32,7 @@ import {
   encodeRsiCalibrationReceiptJsonEffect,
   formatRsiUsdCredits,
   RSI_CALIBRATION_SCHEMA_ID,
+  RSI_TEXT_POLICY_PLATEAU_LIMIT,
   type RsiBenchmarkContract,
   type RsiCalibrationReceipt,
   type RsiLoopSpec,
@@ -76,6 +77,7 @@ import {
   type RsiPrincipalBundle,
   RsiServerConfig,
   type RsiServerConfigShape,
+  sha256Hex,
   type StoredRsiLoopRecord,
   type StoredSynthesizedBenchmarkMeta
 } from "./rsiLoopState.ts"
@@ -420,11 +422,16 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     const confirmPath = `/workspace/rsi/${slug}/splits/confirm.json`
     const vaultPath = `/workspace/rsi/${slug}/splits/vault.json`
 
+    const devText = canonicalJsonString(bundle.splits.dev)
+    const confirmText = canonicalJsonString(bundle.splits.confirm)
+    const devSplitSha256 = sha256Hex(devText)
+    const confirmSplitSha256 = sha256Hex(confirmText)
+
     const devWrite = yield* callAction(ownerCaller, scope, scopeId, "openagents.file.write", {
       path: devPath,
       visibility: "workspace",
       content_type: "application/json; charset=utf-8",
-      text: canonicalJsonString(bundle.splits.dev)
+      text: devText
     })
     const devFileId = String(asRecord(devWrite["file"])["file_id"] ?? "")
 
@@ -437,7 +444,7 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       path: confirmPath,
       visibility: "protected",
       content_type: "application/json; charset=utf-8",
-      text: canonicalJsonString(bundle.splits.confirm)
+      text: confirmText
     })
     const confirmFileId = String(asRecord(confirmWrite["file"])["file_id"] ?? "")
 
@@ -480,7 +487,16 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       ]
     })
 
-    return { devPath, devFileId, confirmPath, confirmFileId, vaultPath, vaultFileId }
+    return {
+      devPath,
+      devFileId,
+      devSplitSha256,
+      confirmPath,
+      confirmFileId,
+      confirmSplitSha256,
+      vaultPath,
+      vaultFileId
+    }
   })
 
   const handleSynthesizeBenchmark = Effect.fn("RsiLoopService.synthesizeBenchmark")(function* (
@@ -806,8 +822,10 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       ? {
           devPath: existingBenchMeta.devPath,
           devFileId: existingBenchMeta.devFileId,
+          devSplitSha256: existingBenchMeta.devSplitSha256,
           confirmPath: existingBenchMeta.confirmPath,
           confirmFileId: existingBenchMeta.confirmFileId,
+          confirmSplitSha256: existingBenchMeta.confirmSplitSha256,
           vaultPath: existingBenchMeta.vaultPath,
           vaultFileId: existingBenchMeta.vaultFileId
         }
@@ -964,6 +982,13 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       updatedAtMs: nowMs
     }
 
+    const plateauEscalationLimit = Math.max(
+      1,
+      Math.trunc(
+        pickNumber(input, "plateau_escalation_limit", "plateauEscalationLimit") ??
+          RSI_TEXT_POLICY_PLATEAU_LIMIT
+      )
+    )
     const files: RsiHoldoutFileRefs = { ...splitRefs, lessonsPath, lessonsFileId }
     const linkedConversationId =
       pickString(input, "conversation_id", "conversationId", "session_id", "sessionId") ?? null
@@ -988,6 +1013,10 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       highGapStreak: 0,
       generalizationGapBps: 0,
       devPlateauStreak: 0,
+      lastLever: null,
+      leverPlateauStreak: 0,
+      textPolicyPlateauStreak: 0,
+      plateauEscalationLimit,
       lastFailureCode: null,
       activeExperimentId: null,
       activeRung: null,

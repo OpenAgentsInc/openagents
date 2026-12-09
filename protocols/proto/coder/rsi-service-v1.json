@@ -171,7 +171,14 @@
             "memory_below_simple_search_floor",
             "authority_mutants_survived",
             "surgery_gates_failed",
-            "refinery_review_incomplete"
+            "refinery_review_incomplete",
+            "dse_missing_compiled_artifact_id",
+            "dse_missing_sealed_holdout",
+            "dse_holdout_train_reuse",
+            "dse_invalid_optimizer_kind",
+            "dse_missing_dataset_rev",
+            "dse_missing_cost_evidence",
+            "dse_expected_loss_regressed"
           ]
         },
         "previousScoreBps": { "type": "number" },

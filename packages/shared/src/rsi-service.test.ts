@@ -13,6 +13,14 @@ import {
   RSI_CALIB_INVALID_SCORER_SHA256,
   RSI_CALIB_NULL_PROBE_VACUOUS,
   RSI_CALIB_OK,
+  RSI_DSE_ADMIT,
+  RSI_DSE_DENY_EXPECTED_LOSS_REGRESSED,
+  RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE,
+  RSI_DSE_DENY_INVALID_OPTIMIZER,
+  RSI_DSE_DENY_MISSING_COMPILED_ID,
+  RSI_DSE_DENY_MISSING_COST_EVIDENCE,
+  RSI_DSE_DENY_MISSING_DATASET_REV,
+  RSI_DSE_DENY_MISSING_HOLDOUT,
   RSI_GAP_FREEZE_AUDIT,
   RSI_GAP_OK,
   RSI_GAP_WARN,
@@ -20,6 +28,7 @@ import {
   RSI_LEVER_LA_PROMPT_CONTEXT,
   RSI_LEVER_LB_SKILL_TOOL_RECIPE,
   RSI_LEVER_LC_REPO_CODE_HARNESS,
+  RSI_LEVER_LD_OPERATOR_POLICY,
   RSI_LEVER_LE_EXACT_AUTHORITY_CORE,
   RSI_LEVER_LF_SOVEREIGN_LORA,
   RSI_PROMOTE_ADMIT,
@@ -47,9 +56,11 @@ import {
   RsiRungVerdict,
   RsiScoreOutputV1,
   admitRsiCalibration,
+  admitRsiDseInvariants,
   admitRsiPromotion,
   computeExactOneSidedMcNemarPValue,
   computeMarginalRoiMicrosPerBps,
+  computeRsiExpectedLossMicros,
   computeTaskClusterBootstrapCi,
   decodeRsiCalibrationReceiptJsonEffect,
   decodeRsiPromotionReceiptJsonEffect,
@@ -57,14 +68,17 @@ import {
   encodeRsiCalibrationReceiptJsonEffect,
   encodeRsiPromotionReceiptJsonEffect,
   encodeRsiScoreOutputJsonEffect,
+  escalateRsiPlateauLever,
   evaluateRsiGeneralizationGap,
   evaluateRsiSprtAbort,
   formatRsiUsdCredits,
   isValidRsiLowerSha256,
+  isValidRsiOptimizerForLever,
   parseRsiScoreOutputLine,
   rsiLeverCodeToKind,
   selectNextRsiLever,
   type RsiCalibrationPolicyInput,
+  type RsiDseInvariantsPolicyInput,
   type RsiPromotionPolicyInput
 } from "./rsi-service.ts"
 
@@ -629,5 +643,206 @@ describe("rsi-service (#14587): statistical, economic, and Effect v4 JSON wire c
     })
     expect(loopErr._tag).toBe("RsiLoopError")
     expect(loopErr.code).toBe("cutoff_tripped")
+  })
+})
+
+describe("rsi-service (#14610 / D6): DSE 6 acceptance invariants, honest optimizers, and plateau escalation", () => {
+  it("enforces all 6 DSE acceptance invariants fail-closed and admits honest L-A / L-D promotions", () => {
+    expect(isValidRsiOptimizerForLever("L-A_prompt_context", "bounded_reflection.v1")).toBe(true)
+    expect(isValidRsiOptimizerForLever("L-A_prompt_context", "reanchor_coord_cv.v1")).toBe(false)
+    expect(isValidRsiOptimizerForLever("L-D_operator_policy", "reanchor_coord_cv.v1")).toBe(true)
+    expect(isValidRsiOptimizerForLever("L-D_operator_policy", "gepa")).toBe(false)
+    expect(isValidRsiOptimizerForLever("L-C_repo_code_harness", "code_patch.v1")).toBe(true)
+    expect(isValidRsiOptimizerForLever("L-E_exact_authority_core", "classe.v1")).toBe(true)
+    expect(isValidRsiOptimizerForLever("L-F_sovereign_lora", "lora.v1")).toBe(true)
+
+    const base: RsiDseInvariantsPolicyInput = {
+      compiledArtifactId: "dse_art_0123456789abcdef",
+      coversFullArtifact: true,
+      hasSealedHoldout: true,
+      holdoutDistinctFromTrain: true,
+      lever: "L-D_operator_policy",
+      claimedOptimizerKind: "reanchor_coord_cv.v1",
+      executedOptimizerKind: "reanchor_coord_cv.v1",
+      hasDatasetRev: true,
+      hasCostEvidence: true,
+      championExpectedLossMicros: 2_500_000,
+      candidateExpectedLossMicros: 1_900_000
+    }
+
+    expect(admitRsiDseInvariants(base)).toEqual({
+      admitted: true,
+      code: RSI_DSE_ADMIT,
+      reason: "ok"
+    })
+    expect(
+      admitRsiDseInvariants({
+        ...base,
+        lever: "L-A_prompt_context",
+        claimedOptimizerKind: "bounded_reflection.v1",
+        executedOptimizerKind: "bounded_reflection.v1"
+      }).admitted
+    ).toBe(true)
+
+    // 1. Missing/partial compiled artifact ID
+    expect(admitRsiDseInvariants({ ...base, compiledArtifactId: "" }).code).toBe(
+      RSI_DSE_DENY_MISSING_COMPILED_ID
+    )
+    expect(admitRsiDseInvariants({ ...base, coversFullArtifact: false }).code).toBe(
+      RSI_DSE_DENY_MISSING_COMPILED_ID
+    )
+    // 2. Missing holdout
+    expect(admitRsiDseInvariants({ ...base, hasSealedHoldout: false }).code).toBe(
+      RSI_DSE_DENY_MISSING_HOLDOUT
+    )
+    // 3. Train/dev substituted for holdout
+    expect(admitRsiDseInvariants({ ...base, holdoutDistinctFromTrain: false }).code).toBe(
+      RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE
+    )
+    // 4. Dishonest / unknown / wrong-lever optimizer
+    expect(admitRsiDseInvariants({ ...base, claimedOptimizerKind: "gepa" }).code).toBe(
+      RSI_DSE_DENY_INVALID_OPTIMIZER
+    )
+    expect(
+      admitRsiDseInvariants({
+        ...base,
+        claimedOptimizerKind: "bounded_reflection.v1",
+        executedOptimizerKind: "bounded_reflection.v1"
+      }).code
+    ).toBe(RSI_DSE_DENY_INVALID_OPTIMIZER)
+    // 5. Missing dataset_rev
+    expect(admitRsiDseInvariants({ ...base, hasDatasetRev: false }).code).toBe(
+      RSI_DSE_DENY_MISSING_DATASET_REV
+    )
+    // 6. Missing cost evidence or expected loss regression
+    expect(admitRsiDseInvariants({ ...base, hasCostEvidence: false }).code).toBe(
+      RSI_DSE_DENY_MISSING_COST_EVIDENCE
+    )
+    expect(admitRsiDseInvariants({ ...base, candidateExpectedLossMicros: -1 }).code).toBe(
+      RSI_DSE_DENY_MISSING_COST_EVIDENCE
+    )
+    expect(
+      admitRsiDseInvariants({
+        ...base,
+        championExpectedLossMicros: 2_500_000,
+        candidateExpectedLossMicros: 2_500_001
+      }).code
+    ).toBe(RSI_DSE_DENY_EXPECTED_LOSS_REGRESSED)
+
+    const baseLoss = computeRsiExpectedLossMicros({
+      costUsdMicros: 500_000,
+      p95LatencyMs: 300,
+      scoreBps: 7_000
+    })
+    const improvedLoss = computeRsiExpectedLossMicros({
+      costUsdMicros: 200_000,
+      p95LatencyMs: 150,
+      scoreBps: 8_200
+    })
+    expect(improvedLoss).toBeLessThan(baseLoss)
+  })
+
+  it("escalates plateauing L-A/L-D -> L-C -> L-E -> L-F and blocks L-F under 85% conservation", () => {
+    // Below threshold stays on L-A / L-D
+    expect(
+      escalateRsiPlateauLever({
+        currentLever: "L-A_prompt_context",
+        consecutiveNonPromoting: 1,
+        cutoff: "ok",
+        allowCodeLever: true,
+        allowAuthorityLever: true,
+        allowLoraLever: true
+      })
+    ).toEqual({
+      code: RSI_LEVER_LA_PROMPT_CONTEXT,
+      halted: false,
+      escalated: false,
+      lever: "L-A_prompt_context"
+    })
+
+    // >= 2 consecutive non-promoting L-A or L-D escalates -> L-C -> L-E -> L-F
+    expect(
+      escalateRsiPlateauLever({
+        currentLever: "L-A_prompt_context",
+        consecutiveNonPromoting: 2,
+        cutoff: "ok",
+        allowCodeLever: true,
+        allowAuthorityLever: true,
+        allowLoraLever: true
+      })
+    ).toEqual({
+      code: RSI_LEVER_LC_REPO_CODE_HARNESS,
+      halted: false,
+      escalated: true,
+      lever: "L-C_repo_code_harness"
+    })
+    expect(
+      escalateRsiPlateauLever({
+        currentLever: "L-D_operator_policy",
+        consecutiveNonPromoting: 2,
+        cutoff: "ok",
+        allowCodeLever: false,
+        allowAuthorityLever: true,
+        allowLoraLever: true
+      })
+    ).toEqual({
+      code: RSI_LEVER_LE_EXACT_AUTHORITY_CORE,
+      halted: false,
+      escalated: true,
+      lever: "L-E_exact_authority_core"
+    })
+    expect(
+      escalateRsiPlateauLever({
+        currentLever: "L-C_repo_code_harness",
+        consecutiveNonPromoting: 2,
+        cutoff: "ok",
+        allowCodeLever: true,
+        allowAuthorityLever: true,
+        allowLoraLever: true
+      }).lever
+    ).toBe("L-E_exact_authority_core")
+    expect(
+      escalateRsiPlateauLever({
+        currentLever: "L-E_exact_authority_core",
+        consecutiveNonPromoting: 2,
+        cutoff: "ok",
+        allowCodeLever: true,
+        allowAuthorityLever: true,
+        allowLoraLever: true
+      }).lever
+    ).toBe("L-F_sovereign_lora")
+
+    // Under 85% conservation, NEVER escalates to L-F
+    expect(
+      escalateRsiPlateauLever({
+        currentLever: "L-E_exact_authority_core",
+        consecutiveNonPromoting: 3,
+        cutoff: "soft_tier_85_conserve",
+        allowCodeLever: true,
+        allowAuthorityLever: true,
+        allowLoraLever: true
+      })
+    ).toEqual({
+      code: RSI_LEVER_LE_EXACT_AUTHORITY_CORE,
+      halted: false,
+      escalated: false,
+      lever: "L-E_exact_authority_core"
+    })
+    expect(
+      escalateRsiPlateauLever({
+        currentLever: "L-D_operator_policy",
+        consecutiveNonPromoting: 2,
+        cutoff: "cutoff_tag_spend_cap",
+        allowCodeLever: true,
+        allowAuthorityLever: true,
+        allowLoraLever: true
+      })
+    ).toEqual({
+      code: RSI_LEVER_HALT_CUTOFF,
+      halted: true,
+      escalated: false,
+      lever: null
+    })
+    expect(RSI_LEVER_LD_OPERATOR_POLICY).toBe(4)
   })
 })

@@ -58,6 +58,25 @@ RSI_LEVER_LD_OPERATOR_POLICY      :: 4;
 RSI_LEVER_LE_EXACT_AUTHORITY_CORE :: 5;
 RSI_LEVER_LF_SOVEREIGN_LORA       :: 6;
 RSI_PLATEAU_STREAK_FOR_LORA       :: 3;
+RSI_TEXT_POLICY_PLATEAU_LIMIT     :: 2;
+
+// DSE Honest Optimizer Identifiers (#14610 / D6)
+RSI_OPT_UNKNOWN                   :: 0;
+RSI_OPT_REANCHOR_COORD_CV_V1      :: 1;
+RSI_OPT_BOUNDED_REFLECTION_V1     :: 2;
+RSI_OPT_CODE_PATCH_V1             :: 3;
+RSI_OPT_CLASSE_V1                 :: 4;
+RSI_OPT_LORA_V1                   :: 5;
+
+// DSE 6 Acceptance Invariants verdicts (`0` = admit, `1..7` = distinct refusal codes)
+RSI_DSE_ADMIT                         :: 0;
+RSI_DSE_DENY_MISSING_COMPILED_ID      :: 1;
+RSI_DSE_DENY_MISSING_HOLDOUT          :: 2;
+RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE      :: 3;
+RSI_DSE_DENY_INVALID_OPTIMIZER        :: 4;
+RSI_DSE_DENY_MISSING_DATASET_REV      :: 5;
+RSI_DSE_DENY_MISSING_COST_EVIDENCE    :: 6;
+RSI_DSE_DENY_EXPECTED_LOSS_REGRESSED  :: 7;
 
 // Forensic ATIF-v1.8 Failure Class codes (`F1..F10`)
 RSI_FAIL_F1_PREMISE_DRIFT         :: 1;
@@ -290,6 +309,145 @@ rsi_admit_promotion :: (
   return RSI_PROMOTE_ADMIT;
 }
 
+// Validate that an optimizer identifier is honest and permitted for the given RSI lever (#14610).
+rsi_valid_optimizer_for_lever :: (lever_code: int, optimizer_kind: int) -> bool #export_c #effects(all) {
+  if lever_code == RSI_LEVER_LA_PROMPT_CONTEXT {
+    return optimizer_kind == RSI_OPT_BOUNDED_REFLECTION_V1;
+  }
+  if lever_code == RSI_LEVER_LB_SKILL_TOOL_RECIPE {
+    return optimizer_kind == RSI_OPT_BOUNDED_REFLECTION_V1 ||
+           optimizer_kind == RSI_OPT_CODE_PATCH_V1;
+  }
+  if lever_code == RSI_LEVER_LC_REPO_CODE_HARNESS {
+    return optimizer_kind == RSI_OPT_CODE_PATCH_V1;
+  }
+  if lever_code == RSI_LEVER_LD_OPERATOR_POLICY {
+    return optimizer_kind == RSI_OPT_REANCHOR_COORD_CV_V1;
+  }
+  if lever_code == RSI_LEVER_LE_EXACT_AUTHORITY_CORE {
+    return optimizer_kind == RSI_OPT_CLASSE_V1;
+  }
+  if lever_code == RSI_LEVER_LF_SOVEREIGN_LORA {
+    return optimizer_kind == RSI_OPT_LORA_V1;
+  }
+  return false;
+}
+
+// #authority DSE 6 Acceptance Invariants Gate (#14610 / D6).
+// Enforces all 6 invariants fail-closed before any candidate promotion:
+//   1. Full-artifact compiled ID present & non-empty (signatures + prompt/rubric + decision settings + calibration map).
+//   2. Missing holdout fails closed (`has_sealed_holdout <= 0` -> deny).
+//   3. Train/dev split can never substitute for holdout (`holdout_distinct_from_train <= 0` -> deny).
+//   4. Honest optimizer identifier matching executed algorithm & lever (rejects unknown/mislabeled).
+//   5. Immutable `dataset_rev` binding present & pinned (`has_dataset_rev <= 0` -> deny).
+//   6. Explicit cost/latency `L(pi)` evidence required & non-regressing (`has_cost_evidence <= 0`,
+//      negative expected loss, or `candidate_expected_loss_micros > champion_expected_loss_micros` -> deny).
+rsi_admit_dse_invariants :: (
+  compiled_artifact_id: string,
+  covers_full_artifact: int,
+  has_sealed_holdout: int,
+  holdout_distinct_from_train: int,
+  lever_code: int,
+  claimed_optimizer_kind: int,
+  executed_optimizer_kind: int,
+  has_dataset_rev: int,
+  has_cost_evidence: int,
+  champion_expected_loss_micros: int,
+  candidate_expected_loss_micros: int
+) -> int #export_c #effects(all) {
+  if compiled_artifact_id == "" || covers_full_artifact <= 0 {
+    return RSI_DSE_DENY_MISSING_COMPILED_ID;
+  }
+  if has_sealed_holdout <= 0 {
+    return RSI_DSE_DENY_MISSING_HOLDOUT;
+  }
+  if holdout_distinct_from_train <= 0 {
+    return RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE;
+  }
+  if claimed_optimizer_kind != executed_optimizer_kind ||
+     !rsi_valid_optimizer_for_lever(lever_code, executed_optimizer_kind) {
+    return RSI_DSE_DENY_INVALID_OPTIMIZER;
+  }
+  if has_dataset_rev <= 0 {
+    return RSI_DSE_DENY_MISSING_DATASET_REV;
+  }
+  if has_cost_evidence <= 0 ||
+     champion_expected_loss_micros < 0 ||
+     candidate_expected_loss_micros < 0 {
+    return RSI_DSE_DENY_MISSING_COST_EVIDENCE;
+  }
+  if candidate_expected_loss_micros > champion_expected_loss_micros {
+    return RSI_DSE_DENY_EXPECTED_LOSS_REGRESSED;
+  }
+  return RSI_DSE_ADMIT;
+}
+
+// #authority Plateau Escalation Policy (#14610 / D6).
+// After `N` consecutive non-promoting cycles (default `>= 2`), automatically escalates:
+//   - `L-A` / `L-D` -> `L-C` (code) -> `L-E` (Class-E/#authority) -> `L-F` (LoRA)
+//   - `L-C` -> `L-E` -> `L-F`
+//   - `L-E` -> `L-F`
+// Hard/unknown cutoffs always halt to `0`; `85%` conservation (`12`) NEVER escalates to `L-F` (`6`).
+rsi_escalate_plateau_lever :: (
+  current_lever: int,
+  consecutive_non_promoting: int,
+  plateau_threshold: int,
+  cutoff_code: int,
+  allow_code_lever: bool,
+  allow_authority_lever: bool,
+  allow_lora_lever: bool
+) -> int #export_c #effects(all) {
+  if cutoff_code != RSI_CUTOFF_OK &&
+     cutoff_code != RSI_CUTOFF_SOFT_70_WARN &&
+     cutoff_code != RSI_CUTOFF_SOFT_85_CONSERVE {
+    return RSI_LEVER_HALT_CUTOFF;
+  }
+  if current_lever < RSI_LEVER_LA_PROMPT_CONTEXT ||
+     current_lever > RSI_LEVER_LF_SOVEREIGN_LORA {
+    return RSI_LEVER_HALT_CUTOFF;
+  }
+  can_lora := allow_lora_lever && cutoff_code != RSI_CUTOFF_SOFT_85_CONSERVE;
+  limit := ifx plateau_threshold > 0 then plateau_threshold else RSI_TEXT_POLICY_PLATEAU_LIMIT;
+  if consecutive_non_promoting < limit {
+    if current_lever == RSI_LEVER_LF_SOVEREIGN_LORA && !can_lora {
+      return RSI_LEVER_HALT_CUTOFF;
+    }
+    return current_lever;
+  }
+  if current_lever == RSI_LEVER_LA_PROMPT_CONTEXT ||
+     current_lever == RSI_LEVER_LD_OPERATOR_POLICY {
+    if allow_code_lever {
+      return RSI_LEVER_LC_REPO_CODE_HARNESS;
+    }
+    if allow_authority_lever {
+      return RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+    }
+    if can_lora {
+      return RSI_LEVER_LF_SOVEREIGN_LORA;
+    }
+    return current_lever;
+  }
+  if current_lever == RSI_LEVER_LC_REPO_CODE_HARNESS {
+    if allow_authority_lever {
+      return RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+    }
+    if can_lora {
+      return RSI_LEVER_LF_SOVEREIGN_LORA;
+    }
+    return current_lever;
+  }
+  if current_lever == RSI_LEVER_LE_EXACT_AUTHORITY_CORE {
+    if can_lora {
+      return RSI_LEVER_LF_SOVEREIGN_LORA;
+    }
+    return current_lever;
+  }
+  if current_lever == RSI_LEVER_LF_SOVEREIGN_LORA && !can_lora {
+    return RSI_LEVER_HALT_CUTOFF;
+  }
+  return current_lever;
+}
+
 #test "rsi_valid_sha256 and rsi_admit_calibration enforce 64-hex digests, split sizes, Null/403 probes, and CV bounds" {
   #assert RSI_SCHEMA_SCORE == "openagents.rsi.score.v1";
   #assert RSI_SCHEMA_CALIBRATION == "openagents.rsi.calibration.v1";
@@ -468,4 +626,135 @@ rsi_admit_promotion :: (
   #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, true, false, true, false) == RSI_PROMOTE_DENY_REFINERY_REVIEW;
   #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, true, true, false, false) == RSI_PROMOTE_DENY_REFINERY_REVIEW;
   #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, true, true, true, true) == RSI_PROMOTE_DENY_REFINERY_REVIEW;
+}
+
+#test "rsi_valid_optimizer_for_lever and rsi_admit_dse_invariants enforce all 6 DSE acceptance invariants fail-closed" {
+  // Honest lever <-> optimizer mapping
+  #assert rsi_valid_optimizer_for_lever(RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1);
+  #assert !rsi_valid_optimizer_for_lever(RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_REANCHOR_COORD_CV_V1);
+  #assert !rsi_valid_optimizer_for_lever(RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_UNKNOWN);
+
+  #assert rsi_valid_optimizer_for_lever(RSI_LEVER_LB_SKILL_TOOL_RECIPE, RSI_OPT_BOUNDED_REFLECTION_V1);
+  #assert rsi_valid_optimizer_for_lever(RSI_LEVER_LB_SKILL_TOOL_RECIPE, RSI_OPT_CODE_PATCH_V1);
+  #assert !rsi_valid_optimizer_for_lever(RSI_LEVER_LB_SKILL_TOOL_RECIPE, RSI_OPT_REANCHOR_COORD_CV_V1);
+
+  #assert rsi_valid_optimizer_for_lever(RSI_LEVER_LC_REPO_CODE_HARNESS, RSI_OPT_CODE_PATCH_V1);
+  #assert !rsi_valid_optimizer_for_lever(RSI_LEVER_LC_REPO_CODE_HARNESS, RSI_OPT_BOUNDED_REFLECTION_V1);
+
+  #assert rsi_valid_optimizer_for_lever(RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1);
+  #assert !rsi_valid_optimizer_for_lever(RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_BOUNDED_REFLECTION_V1);
+
+  #assert rsi_valid_optimizer_for_lever(RSI_LEVER_LE_EXACT_AUTHORITY_CORE, RSI_OPT_CLASSE_V1);
+  #assert !rsi_valid_optimizer_for_lever(RSI_LEVER_LE_EXACT_AUTHORITY_CORE, RSI_OPT_CODE_PATCH_V1);
+
+  #assert rsi_valid_optimizer_for_lever(RSI_LEVER_LF_SOVEREIGN_LORA, RSI_OPT_LORA_V1);
+  #assert !rsi_valid_optimizer_for_lever(RSI_LEVER_LF_SOVEREIGN_LORA, RSI_OPT_CLASSE_V1);
+
+  #assert !rsi_valid_optimizer_for_lever(0, RSI_OPT_CODE_PATCH_V1);
+  #assert !rsi_valid_optimizer_for_lever(7, RSI_OPT_LORA_V1);
+
+  // Healthy admissions at exact boundaries (L-A bounded_reflection_v1 & L-D reanchor_coord_cv_v1)
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_ADMIT;
+  #assert rsi_admit_dse_invariants("dse_art_02", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 1, 1, 1000, 1000) == RSI_DSE_ADMIT;
+  #assert rsi_admit_dse_invariants("dse_art_03", 1, 1, 1, RSI_LEVER_LC_REPO_CODE_HARNESS, RSI_OPT_CODE_PATCH_V1, RSI_OPT_CODE_PATCH_V1, 1, 1, 0, 0) == RSI_DSE_ADMIT;
+
+  // Invariant 1: Full-artifact compiled ID present & non-empty
+  #assert rsi_admit_dse_invariants("", 1, 1, 1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_MISSING_COMPILED_ID;
+  #assert rsi_admit_dse_invariants("dse_art_01", 0, 1, 1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_MISSING_COMPILED_ID;
+  #assert rsi_admit_dse_invariants("dse_art_01", -1, 1, 1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_MISSING_COMPILED_ID;
+
+  // Invariant 2: Missing sealed holdout fails closed
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 0, 1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_MISSING_HOLDOUT;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, -1, 1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_MISSING_HOLDOUT;
+
+  // Invariant 3: Holdout must be distinct from train/dev
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 0, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, -1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE;
+
+  // Invariant 4: Honest optimizer identifier matching executed algorithm & lever
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_UNKNOWN, RSI_OPT_BOUNDED_REFLECTION_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_INVALID_OPTIMIZER;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LA_PROMPT_CONTEXT, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_INVALID_OPTIMIZER;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_BOUNDED_REFLECTION_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 1, 1, 1000, 900) == RSI_DSE_DENY_INVALID_OPTIMIZER;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_UNKNOWN, RSI_OPT_UNKNOWN, 1, 1, 1000, 900) == RSI_DSE_DENY_INVALID_OPTIMIZER;
+
+  // Invariant 5: Immutable dataset_rev binding present & pinned
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 0, 1, 1000, 900) == RSI_DSE_DENY_MISSING_DATASET_REV;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, -1, 1, 1000, 900) == RSI_DSE_DENY_MISSING_DATASET_REV;
+
+  // Invariant 6: Explicit cost/latency L(pi) evidence present & non-regressing
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 1, 0, 1000, 900) == RSI_DSE_DENY_MISSING_COST_EVIDENCE;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 1, -1, 1000, 900) == RSI_DSE_DENY_MISSING_COST_EVIDENCE;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 1, 1, -1, 0) == RSI_DSE_DENY_MISSING_COST_EVIDENCE;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 1, 1, 1000, -1) == RSI_DSE_DENY_MISSING_COST_EVIDENCE;
+  #assert rsi_admit_dse_invariants("dse_art_01", 1, 1, 1, RSI_LEVER_LD_OPERATOR_POLICY, RSI_OPT_REANCHOR_COORD_CV_V1, RSI_OPT_REANCHOR_COORD_CV_V1, 1, 1, 1000, 1001) == RSI_DSE_DENY_EXPECTED_LOSS_REGRESSED;
+}
+
+#test "rsi_escalate_plateau_lever escalates L-A/L-D -> L-C -> L-E -> L-F and respects cutoffs and 85% conservation" {
+  // Hard/unknown cutoffs and invalid lever codes halt to 0
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 3, 2, RSI_CUTOFF_CREDIT_EVENT, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 3, 2, RSI_CUTOFF_BALANCE_FLOOR, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 3, 2, RSI_CUTOFF_TAG_SPEND_CAP, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 3, 2, RSI_CUTOFF_FAILURE_STREAK, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 3, 2, -1, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 3, 2, 10, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 3, 2, 13, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(0, 3, 2, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(7, 3, 2, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+
+  // Below plateau limit (including default limit 2 when threshold <= 0) keeps current lever
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 1, 0, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LD_OPERATOR_POLICY, 1, -1, RSI_CUTOFF_SOFT_70_WARN, true, true, true) == RSI_LEVER_LD_OPERATOR_POLICY;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 2, 3, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 3, 3, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 1, 1, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+
+  // L-A and L-D escalate -> L-C -> L-E -> L-F (default threshold 2)
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 2, 0, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LD_OPERATOR_POLICY, 2, 0, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 2, 2, RSI_CUTOFF_OK, false, true, true) == RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LD_OPERATOR_POLICY, 2, 2, RSI_CUTOFF_OK, false, false, true) == RSI_LEVER_LF_SOVEREIGN_LORA;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LD_OPERATOR_POLICY, 2, 2, RSI_CUTOFF_SOFT_85_CONSERVE, false, false, true) == RSI_LEVER_LD_OPERATOR_POLICY;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LA_PROMPT_CONTEXT, 2, 2, RSI_CUTOFF_OK, false, false, false) == RSI_LEVER_LA_PROMPT_CONTEXT;
+
+  // L-C escalates -> L-E -> L-F
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LC_REPO_CODE_HARNESS, 2, 2, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LC_REPO_CODE_HARNESS, 2, 2, RSI_CUTOFF_OK, true, false, true) == RSI_LEVER_LF_SOVEREIGN_LORA;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LC_REPO_CODE_HARNESS, 2, 2, RSI_CUTOFF_SOFT_85_CONSERVE, true, false, true) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LC_REPO_CODE_HARNESS, 2, 2, RSI_CUTOFF_OK, true, false, false) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+
+  // L-E escalates -> L-F (never under 85% conservation)
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LE_EXACT_AUTHORITY_CORE, 2, 2, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LF_SOVEREIGN_LORA;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LE_EXACT_AUTHORITY_CORE, 2, 2, RSI_CUTOFF_SOFT_85_CONSERVE, true, true, true) == RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LE_EXACT_AUTHORITY_CORE, 2, 2, RSI_CUTOFF_OK, true, true, false) == RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+
+  // L-B stays L-B, L-F stays L-F when allowed & not conserving, else halts
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LB_SKILL_TOOL_RECIPE, 3, 2, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LB_SKILL_TOOL_RECIPE;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LF_SOVEREIGN_LORA, 1, 2, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LF_SOVEREIGN_LORA;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LF_SOVEREIGN_LORA, 1, 2, RSI_CUTOFF_SOFT_85_CONSERVE, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LF_SOVEREIGN_LORA, 1, 2, RSI_CUTOFF_OK, true, true, false) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LF_SOVEREIGN_LORA, 3, 2, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LF_SOVEREIGN_LORA;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LF_SOVEREIGN_LORA, 3, 2, RSI_CUTOFF_SOFT_85_CONSERVE, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_escalate_plateau_lever(RSI_LEVER_LF_SOVEREIGN_LORA, 3, 2, RSI_CUTOFF_OK, true, true, false) == RSI_LEVER_HALT_CUTOFF;
+}
+
+#forall "rsi_escalate_plateau_lever never loops on L-A/L-D when structural levers exist and never picks L-F at 85% conservation" lever: 1..<7, streak: 0..<4, code_ok: bool, auth_ok: bool, lora_ok: bool {
+  conserve := rsi_escalate_plateau_lever(lever, streak, 2, RSI_CUTOFF_SOFT_85_CONSERVE, code_ok, auth_ok, lora_ok);
+  #assert conserve != RSI_LEVER_LF_SOVEREIGN_LORA;
+  if (lever == RSI_LEVER_LA_PROMPT_CONTEXT || lever == RSI_LEVER_LD_OPERATOR_POLICY) &&
+     streak >= 2 && (code_ok || auth_ok || lora_ok) {
+    ok_pick := rsi_escalate_plateau_lever(lever, streak, 2, RSI_CUTOFF_OK, code_ok, auth_ok, lora_ok);
+    #assert ok_pick != RSI_LEVER_LA_PROMPT_CONTEXT;
+    #assert ok_pick != RSI_LEVER_LD_OPERATOR_POLICY;
+  }
+}
+
+#forall "rsi_admit_dse_invariants fails closed whenever any of the 6 invariants is violated" lever: 1..<7, opt: 0..<6 {
+  res := rsi_admit_dse_invariants("art_ok", 1, 1, 1, lever, opt, opt, 1, 1, 500, 400);
+  if rsi_valid_optimizer_for_lever(lever, opt) {
+    #assert res == RSI_DSE_ADMIT;
+  } else {
+    #assert res == RSI_DSE_DENY_INVALID_OPTIMIZER;
+  }
+  #assert rsi_admit_dse_invariants("art_ok", 1, 0, 1, lever, opt, opt, 1, 1, 500, 400) == RSI_DSE_DENY_MISSING_HOLDOUT;
+  #assert rsi_admit_dse_invariants("art_ok", 1, 1, 0, lever, opt, opt, 1, 1, 500, 400) == RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE;
 }

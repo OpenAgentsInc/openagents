@@ -66,6 +66,23 @@ export const RSI_LEVER_LD_OPERATOR_POLICY = 4 as const
 export const RSI_LEVER_LE_EXACT_AUTHORITY_CORE = 5 as const
 export const RSI_LEVER_LF_SOVEREIGN_LORA = 6 as const
 export const RSI_PLATEAU_STREAK_FOR_LORA = 3 as const
+export const RSI_TEXT_POLICY_PLATEAU_LIMIT = 2 as const
+
+export const RSI_OPT_UNKNOWN = 0 as const
+export const RSI_OPT_REANCHOR_COORD_CV_V1 = 1 as const
+export const RSI_OPT_BOUNDED_REFLECTION_V1 = 2 as const
+export const RSI_OPT_CODE_PATCH_V1 = 3 as const
+export const RSI_OPT_CLASSE_V1 = 4 as const
+export const RSI_OPT_LORA_V1 = 5 as const
+
+export const RSI_DSE_ADMIT = 0 as const
+export const RSI_DSE_DENY_MISSING_COMPILED_ID = 1 as const
+export const RSI_DSE_DENY_MISSING_HOLDOUT = 2 as const
+export const RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE = 3 as const
+export const RSI_DSE_DENY_INVALID_OPTIMIZER = 4 as const
+export const RSI_DSE_DENY_MISSING_DATASET_REV = 5 as const
+export const RSI_DSE_DENY_MISSING_COST_EVIDENCE = 6 as const
+export const RSI_DSE_DENY_EXPECTED_LOSS_REGRESSED = 7 as const
 
 export const RSI_FAIL_F1_PREMISE_DRIFT = 1 as const
 export const RSI_FAIL_F2_BLIND_MUTATION = 2 as const
@@ -210,6 +227,27 @@ export const RsiGeneralizationGapVerdict = Schema.Literals([
 ])
 export type RsiGeneralizationGapVerdict = typeof RsiGeneralizationGapVerdict.Type
 
+export const RsiOptimizerKind = Schema.Literals([
+  "reanchor_coord_cv.v1",
+  "bounded_reflection.v1",
+  "code_patch.v1",
+  "classe.v1",
+  "lora.v1"
+])
+export type RsiOptimizerKind = typeof RsiOptimizerKind.Type
+
+export const RsiDseInvariantReasonCode = Schema.Literals([
+  "ok",
+  "dse_missing_compiled_artifact_id",
+  "dse_missing_sealed_holdout",
+  "dse_holdout_train_reuse",
+  "dse_invalid_optimizer_kind",
+  "dse_missing_dataset_rev",
+  "dse_missing_cost_evidence",
+  "dse_expected_loss_regressed"
+])
+export type RsiDseInvariantReasonCode = typeof RsiDseInvariantReasonCode.Type
+
 export const RsiPromotionReasonCode = Schema.Literals([
   "promoted",
   "cutoff_tripped",
@@ -222,7 +260,14 @@ export const RsiPromotionReasonCode = Schema.Literals([
   "memory_below_simple_search_floor",
   "authority_mutants_survived",
   "surgery_gates_failed",
-  "refinery_review_incomplete"
+  "refinery_review_incomplete",
+  "dse_missing_compiled_artifact_id",
+  "dse_missing_sealed_holdout",
+  "dse_holdout_train_reuse",
+  "dse_invalid_optimizer_kind",
+  "dse_missing_dataset_rev",
+  "dse_missing_cost_evidence",
+  "dse_expected_loss_regressed"
 ])
 export type RsiPromotionReasonCode = typeof RsiPromotionReasonCode.Type
 
@@ -596,6 +641,97 @@ export const rsiLeverCodeToKind = (code: number): RsiLeverKind | null => {
     default:
       return null
   }
+}
+
+export const rsiLeverKindToInt = (lever: RsiLeverKind | number | null | undefined): number => {
+  if (typeof lever === "number") return Number.isInteger(lever) ? lever : 0
+  switch (lever) {
+    case "L-A_prompt_context":
+      return RSI_LEVER_LA_PROMPT_CONTEXT
+    case "L-B_skill_tool_recipe":
+      return RSI_LEVER_LB_SKILL_TOOL_RECIPE
+    case "L-C_repo_code_harness":
+      return RSI_LEVER_LC_REPO_CODE_HARNESS
+    case "L-D_operator_policy":
+      return RSI_LEVER_LD_OPERATOR_POLICY
+    case "L-E_exact_authority_core":
+      return RSI_LEVER_LE_EXACT_AUTHORITY_CORE
+    case "L-F_sovereign_lora":
+      return RSI_LEVER_LF_SOVEREIGN_LORA
+    default:
+      return RSI_LEVER_HALT_CUTOFF
+  }
+}
+
+export const rsiOptimizerKindToInt = (kind: string | number | null | undefined): number => {
+  if (typeof kind === "number") return Number.isInteger(kind) ? kind : RSI_OPT_UNKNOWN
+  if (typeof kind !== "string") return RSI_OPT_UNKNOWN
+  switch (kind.trim()) {
+    case "reanchor_coord_cv.v1":
+    case "reanchor_coord_cv_v1":
+      return RSI_OPT_REANCHOR_COORD_CV_V1
+    case "bounded_reflection.v1":
+    case "bounded_reflection_v1":
+      return RSI_OPT_BOUNDED_REFLECTION_V1
+    case "code_patch.v1":
+    case "code_patch_v1":
+      return RSI_OPT_CODE_PATCH_V1
+    case "classe.v1":
+    case "classe_v1":
+      return RSI_OPT_CLASSE_V1
+    case "lora.v1":
+    case "lora_v1":
+      return RSI_OPT_LORA_V1
+    default:
+      return RSI_OPT_UNKNOWN
+  }
+}
+
+export const rsiOptimizerCodeToKind = (code: number): RsiOptimizerKind | null => {
+  switch (code) {
+    case RSI_OPT_REANCHOR_COORD_CV_V1:
+      return "reanchor_coord_cv.v1"
+    case RSI_OPT_BOUNDED_REFLECTION_V1:
+      return "bounded_reflection.v1"
+    case RSI_OPT_CODE_PATCH_V1:
+      return "code_patch.v1"
+    case RSI_OPT_CLASSE_V1:
+      return "classe.v1"
+    case RSI_OPT_LORA_V1:
+      return "lora.v1"
+    default:
+      return null
+  }
+}
+
+/**
+ * Mirrors `rsi_valid_optimizer_for_lever` in `runtime/cloud/rsi-loop-policy.coax`.
+ */
+export const isValidRsiOptimizerForLever = (
+  lever: RsiLeverKind | number,
+  optimizerKind: string | number | null | undefined
+): boolean => {
+  const leverCode = rsiLeverKindToInt(lever)
+  const optCode = rsiOptimizerKindToInt(optimizerKind)
+  if (leverCode === RSI_LEVER_LA_PROMPT_CONTEXT) {
+    return optCode === RSI_OPT_BOUNDED_REFLECTION_V1
+  }
+  if (leverCode === RSI_LEVER_LB_SKILL_TOOL_RECIPE) {
+    return optCode === RSI_OPT_BOUNDED_REFLECTION_V1 || optCode === RSI_OPT_CODE_PATCH_V1
+  }
+  if (leverCode === RSI_LEVER_LC_REPO_CODE_HARNESS) {
+    return optCode === RSI_OPT_CODE_PATCH_V1
+  }
+  if (leverCode === RSI_LEVER_LD_OPERATOR_POLICY) {
+    return optCode === RSI_OPT_REANCHOR_COORD_CV_V1
+  }
+  if (leverCode === RSI_LEVER_LE_EXACT_AUTHORITY_CORE) {
+    return optCode === RSI_OPT_CLASSE_V1
+  }
+  if (leverCode === RSI_LEVER_LF_SOVEREIGN_LORA) {
+    return optCode === RSI_OPT_LORA_V1
+  }
+  return false
 }
 
 export interface RsiCalibrationPolicyInput {
@@ -1036,6 +1172,225 @@ export const admitRsiPromotion = (
     code: RSI_PROMOTE_ADMIT,
     reason: "promoted"
   }
+}
+
+export interface RsiDseInvariantsPolicyInput {
+  readonly compiledArtifactId: string
+  readonly coversFullArtifact: boolean
+  readonly hasSealedHoldout: boolean
+  readonly holdoutDistinctFromTrain: boolean
+  readonly lever: RsiLeverKind | number
+  readonly claimedOptimizerKind: string | number | null | undefined
+  readonly executedOptimizerKind: string | number | null | undefined
+  readonly hasDatasetRev: boolean
+  readonly hasCostEvidence: boolean
+  readonly championExpectedLossMicros: number
+  readonly candidateExpectedLossMicros: number
+}
+
+export interface RsiDseInvariantsPolicyDecision {
+  readonly admitted: boolean
+  readonly code: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7
+  readonly reason: RsiDseInvariantReasonCode
+}
+
+/**
+ * Mirrors `rsi_admit_dse_invariants` in `runtime/cloud/rsi-loop-policy.coax` (#14610 / D6).
+ */
+export const admitRsiDseInvariants = (
+  input: RsiDseInvariantsPolicyInput
+): RsiDseInvariantsPolicyDecision => {
+  const compiledId = typeof input.compiledArtifactId === "string" ? input.compiledArtifactId.trim() : ""
+  if (compiledId.length === 0 || !input.coversFullArtifact) {
+    return {
+      admitted: false,
+      code: RSI_DSE_DENY_MISSING_COMPILED_ID,
+      reason: "dse_missing_compiled_artifact_id"
+    }
+  }
+  if (!input.hasSealedHoldout) {
+    return {
+      admitted: false,
+      code: RSI_DSE_DENY_MISSING_HOLDOUT,
+      reason: "dse_missing_sealed_holdout"
+    }
+  }
+  if (!input.holdoutDistinctFromTrain) {
+    return {
+      admitted: false,
+      code: RSI_DSE_DENY_HOLDOUT_TRAIN_REUSE,
+      reason: "dse_holdout_train_reuse"
+    }
+  }
+  const claimedCode = rsiOptimizerKindToInt(input.claimedOptimizerKind)
+  const executedCode = rsiOptimizerKindToInt(input.executedOptimizerKind)
+  if (claimedCode !== executedCode || !isValidRsiOptimizerForLever(input.lever, executedCode)) {
+    return {
+      admitted: false,
+      code: RSI_DSE_DENY_INVALID_OPTIMIZER,
+      reason: "dse_invalid_optimizer_kind"
+    }
+  }
+  if (!input.hasDatasetRev) {
+    return {
+      admitted: false,
+      code: RSI_DSE_DENY_MISSING_DATASET_REV,
+      reason: "dse_missing_dataset_rev"
+    }
+  }
+  if (
+    !input.hasCostEvidence ||
+    !Number.isFinite(input.championExpectedLossMicros) ||
+    !Number.isFinite(input.candidateExpectedLossMicros) ||
+    Math.trunc(input.championExpectedLossMicros) < 0 ||
+    Math.trunc(input.candidateExpectedLossMicros) < 0
+  ) {
+    return {
+      admitted: false,
+      code: RSI_DSE_DENY_MISSING_COST_EVIDENCE,
+      reason: "dse_missing_cost_evidence"
+    }
+  }
+  if (Math.trunc(input.candidateExpectedLossMicros) > Math.trunc(input.championExpectedLossMicros)) {
+    return {
+      admitted: false,
+      code: RSI_DSE_DENY_EXPECTED_LOSS_REGRESSED,
+      reason: "dse_expected_loss_regressed"
+    }
+  }
+  return {
+    admitted: true,
+    code: RSI_DSE_ADMIT,
+    reason: "ok"
+  }
+}
+
+export interface RsiPlateauEscalationInput {
+  readonly currentLever: RsiLeverKind | number
+  readonly consecutiveNonPromoting: number
+  readonly plateauThreshold?: number | undefined
+  readonly cutoff: CutoffDecisionKind | number
+  readonly allowCodeLever: boolean
+  readonly allowAuthorityLever: boolean
+  readonly allowLoraLever: boolean
+}
+
+export interface RsiPlateauEscalationDecision {
+  readonly code: 0 | 1 | 2 | 3 | 4 | 5 | 6
+  readonly halted: boolean
+  readonly escalated: boolean
+  readonly lever: RsiLeverKind | null
+}
+
+/**
+ * Mirrors `rsi_escalate_plateau_lever` in `runtime/cloud/rsi-loop-policy.coax` (#14610 / D6).
+ */
+export const escalateRsiPlateauLever = (
+  input: RsiPlateauEscalationInput
+): RsiPlateauEscalationDecision => {
+  const cutoffCode =
+    typeof input.cutoff === "number"
+      ? (Number.isInteger(input.cutoff) ? input.cutoff : -1)
+      : cutoffDecisionToRsiCode(input.cutoff)
+  const currentCode = rsiLeverKindToInt(input.currentLever)
+  const streak = Math.trunc(input.consecutiveNonPromoting)
+  const rawThreshold = input.plateauThreshold !== undefined ? Math.trunc(input.plateauThreshold) : 0
+  const limit = rawThreshold > 0 ? rawThreshold : RSI_TEXT_POLICY_PLATEAU_LIMIT
+
+  if (
+    cutoffCode !== RSI_CUTOFF_OK &&
+    cutoffCode !== RSI_CUTOFF_SOFT_70_WARN &&
+    cutoffCode !== RSI_CUTOFF_SOFT_85_CONSERVE
+  ) {
+    return { code: RSI_LEVER_HALT_CUTOFF, halted: true, escalated: false, lever: null }
+  }
+  if (currentCode < RSI_LEVER_LA_PROMPT_CONTEXT || currentCode > RSI_LEVER_LF_SOVEREIGN_LORA) {
+    return { code: RSI_LEVER_HALT_CUTOFF, halted: true, escalated: false, lever: null }
+  }
+
+  const canLora = input.allowLoraLever && cutoffCode !== RSI_CUTOFF_SOFT_85_CONSERVE
+  let nextCode = currentCode
+  if (streak < limit) {
+    if (currentCode === RSI_LEVER_LF_SOVEREIGN_LORA && !canLora) {
+      return { code: RSI_LEVER_HALT_CUTOFF, halted: true, escalated: false, lever: null }
+    }
+    return {
+      code: currentCode as 1 | 2 | 3 | 4 | 5 | 6,
+      halted: false,
+      escalated: false,
+      lever: rsiLeverCodeToKind(currentCode)
+    }
+  }
+
+  if (
+    currentCode === RSI_LEVER_LA_PROMPT_CONTEXT ||
+    currentCode === RSI_LEVER_LD_OPERATOR_POLICY
+  ) {
+    if (input.allowCodeLever) {
+      nextCode = RSI_LEVER_LC_REPO_CODE_HARNESS
+    } else if (input.allowAuthorityLever) {
+      nextCode = RSI_LEVER_LE_EXACT_AUTHORITY_CORE
+    } else if (canLora) {
+      nextCode = RSI_LEVER_LF_SOVEREIGN_LORA
+    }
+  } else if (currentCode === RSI_LEVER_LC_REPO_CODE_HARNESS) {
+    if (input.allowAuthorityLever) {
+      nextCode = RSI_LEVER_LE_EXACT_AUTHORITY_CORE
+    } else if (canLora) {
+      nextCode = RSI_LEVER_LF_SOVEREIGN_LORA
+    }
+  } else if (currentCode === RSI_LEVER_LE_EXACT_AUTHORITY_CORE) {
+    if (canLora) {
+      nextCode = RSI_LEVER_LF_SOVEREIGN_LORA
+    }
+  } else if (currentCode === RSI_LEVER_LF_SOVEREIGN_LORA && !canLora) {
+    return { code: RSI_LEVER_HALT_CUTOFF, halted: true, escalated: false, lever: null }
+  }
+
+  return {
+    code: nextCode as 1 | 2 | 3 | 4 | 5 | 6,
+    halted: false,
+    escalated: nextCode !== currentCode,
+    lever: rsiLeverCodeToKind(nextCode)
+  }
+}
+
+/**
+ * Deterministic expected-total-cost objective `L(pi)` in integer micro-units
+ * (`docs/rsi/MASTER_SPEC.md` §4.4):
+ *   `L(pi) = (w_cost * costUsdMicros) + (latencyMicrosPerMs * p95LatencyMs) + ((10_000 - clampedScoreBps) / 10_000) * missCostUsdMicros`
+ */
+export const computeRsiExpectedLossMicros = (input: {
+  readonly costUsdMicros: number
+  readonly p95LatencyMs: number
+  readonly scoreBps: number
+  readonly costWeightBps?: number | undefined
+  readonly latencyMicrosPerMs?: number | undefined
+  readonly missCostUsdMicros?: number | undefined
+}): number => {
+  const costMicros = Math.max(0, Number.isFinite(input.costUsdMicros) ? input.costUsdMicros : 0)
+  const latMs = Math.max(0, Number.isFinite(input.p95LatencyMs) ? input.p95LatencyMs : 0)
+  const clampedScore = Math.max(
+    0,
+    Math.min(10_000, Number.isFinite(input.scoreBps) ? input.scoreBps : 0)
+  )
+  const costWeightBps =
+    input.costWeightBps !== undefined && Number.isFinite(input.costWeightBps)
+      ? Math.max(0, input.costWeightBps)
+      : 10_000
+  const latMicrosPerMs =
+    input.latencyMicrosPerMs !== undefined && Number.isFinite(input.latencyMicrosPerMs)
+      ? Math.max(0, input.latencyMicrosPerMs)
+      : 1_000
+  const missCostMicros =
+    input.missCostUsdMicros !== undefined && Number.isFinite(input.missCostUsdMicros)
+      ? Math.max(0, input.missCostUsdMicros)
+      : 10_000_000
+
+  const costTerm = (costMicros * costWeightBps) / 10_000
+  const latTerm = latMs * latMicrosPerMs
+  const missTerm = ((10_000 - clampedScore) * missCostMicros) / 10_000
+  return Math.round(costTerm + latTerm + missTerm)
 }
 
 // ---------------------------------------------------------------------------
