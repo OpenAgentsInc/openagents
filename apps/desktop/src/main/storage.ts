@@ -14,6 +14,11 @@ import {
   type QSecretEgressPolicy,
   type QSplitFailoverPolicy
 } from "@openagentsinc/shared/agent-q-routing.ts"
+import {
+  openAgentsModeToRuntimeTrack,
+  runtimeTrackToOpenAgentsMode,
+  type OpenAgentsMode
+} from "@openagentsinc/shared/openagents-mode.ts"
 import type { WindowState } from "./windows/window-state.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
@@ -66,6 +71,7 @@ export interface DesktopPrefs {
   readonly localModelLastVerifiedSelection: LocalModelLastVerifiedSelection | null
   readonly localModelBootstrapEnabled: boolean
   readonly localOnlyMode: boolean
+  readonly openagentsMode?: OpenAgentsMode | undefined
   readonly runtimeTrack?: "local" | "pro" | undefined
   readonly egressPolicy?: "strict_local" | "local_with_byo" | "pro_cloud" | undefined
   readonly offlineForced?: boolean | undefined
@@ -143,6 +149,7 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   localModelLastVerifiedSelection: null,
   localModelBootstrapEnabled: true,
   localOnlyMode: true,
+  openagentsMode: "local",
   runtimeTrack: "local",
   egressPolicy: "local_with_byo",
   offlineForced: false,
@@ -753,10 +760,18 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof raw["localOnlyMode"] === "boolean"
           ? raw["localOnlyMode"]
           : DEFAULT_DESKTOP_PREFS.localOnlyMode,
+      openagentsMode:
+        raw["openagentsMode"] === "local" || raw["openagentsMode"] === "cloud"
+          ? raw["openagentsMode"]
+          : raw["runtimeTrack"] === "pro" || raw["runtimeTrack"] === "local"
+            ? runtimeTrackToOpenAgentsMode(raw["runtimeTrack"])
+            : DEFAULT_DESKTOP_PREFS.openagentsMode,
       runtimeTrack:
         raw["runtimeTrack"] === "pro" || raw["runtimeTrack"] === "local"
           ? raw["runtimeTrack"]
-          : DEFAULT_DESKTOP_PREFS.runtimeTrack,
+          : raw["openagentsMode"] === "cloud" || raw["openagentsMode"] === "local"
+            ? openAgentsModeToRuntimeTrack(raw["openagentsMode"])
+            : DEFAULT_DESKTOP_PREFS.runtimeTrack,
       egressPolicy:
         raw["egressPolicy"] === "strict_local" ||
         raw["egressPolicy"] === "local_with_byo" ||
@@ -1187,10 +1202,18 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.localOnlyMode === "boolean"
           ? patch.localOnlyMode
           : prev.localOnlyMode,
+      openagentsMode:
+        patch.openagentsMode === "local" || patch.openagentsMode === "cloud"
+          ? patch.openagentsMode
+          : patch.runtimeTrack === "pro" || patch.runtimeTrack === "local"
+            ? runtimeTrackToOpenAgentsMode(patch.runtimeTrack)
+            : (prev.openagentsMode ?? DEFAULT_DESKTOP_PREFS.openagentsMode),
       runtimeTrack:
         patch.runtimeTrack === "pro" || patch.runtimeTrack === "local"
           ? patch.runtimeTrack
-          : (prev.runtimeTrack ?? DEFAULT_DESKTOP_PREFS.runtimeTrack),
+          : patch.openagentsMode === "local" || patch.openagentsMode === "cloud"
+            ? openAgentsModeToRuntimeTrack(patch.openagentsMode)
+            : (prev.runtimeTrack ?? DEFAULT_DESKTOP_PREFS.runtimeTrack),
       egressPolicy:
         patch.egressPolicy === "strict_local" ||
         patch.egressPolicy === "local_with_byo" ||

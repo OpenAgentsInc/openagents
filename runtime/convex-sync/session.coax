@@ -32,6 +32,11 @@ CXS_OUT_REMOVE_QUERY :: 5;
 CXS_OUT_MUTATION :: 6;
 CXS_OUT_ACTION :: 7;
 
+// Local | Cloud mode egress killswitch (#14601 U1).
+CXS_SESSION_MODE_LOCAL :: 0;
+CXS_SESSION_MODE_CLOUD :: 1;
+CXS_ERR_LOCAL_MODE :: 15;
+
 CxsSub :: struct {
   active: bool;
   query_id: int;
@@ -272,6 +277,19 @@ cxs_session_on_disconnected :: (s: [] CxsSession, reason: string) -> int #effect
   s[0].last_close_reason_n = reason.count;
   if s[0].state != CXS_STATE_FATAL { s[0].state = CXS_STATE_DISCONNECTED; }
   return CXS_OK;
+}
+
+// Fail-closed Local-mode egress killswitch (#14601 U1):
+// refuses Convex WebSocket sync unless mode == CXS_SESSION_MODE_CLOUD.
+cxs_admit_mode :: (mode: int) -> bool #effects() {
+  return mode == CXS_SESSION_MODE_CLOUD;
+}
+
+// Mode-gated session connect: refuses Convex WebSocket open/reconnect in Local
+// (or any non-Cloud) mode without mutating session state or queueing Connect frames.
+cxs_session_on_connected_for_mode :: (s: [] CxsSession, client_ts: int, mode: int) -> int #effects(all) {
+  if !cxs_admit_mode(mode) { return CXS_ERR_LOCAL_MODE; }
+  return cxs_session_on_connected(s, client_ts);
 }
 
 // Re-initializes wire state on WebSocket open/reconnect:
@@ -840,4 +858,28 @@ cxs_session_on_frame :: (s: [] CxsSession, raw: string, max_frame_bytes: int, ch
   big_a[CXS_ARGS_MAX - 1] = ' '; big_a[CXS_ARGS_MAX] = '}';
   #assert cxs_store_args(cast(string) big_a[..], out[0..<CXS_ARGS_MAX], nodes[..]) == -1;
   #assert cxs_store_args("{\"a\":1}", out[0..<3], nodes[..]) == -1;
+}
+
+#test "session mode guard (cxs_admit_mode) refuses Convex WS connect in Local and unknown modes (#14601 U1)" {
+  s: [1] CxsSession;
+  #assert cxs_session_init(s[..], "550e8400-e29b-41d4-a716-446655440000") == CXS_OK;
+  #assert !cxs_admit_mode(CXS_SESSION_MODE_LOCAL);
+  #assert !cxs_admit_mode(-1);
+  #assert !cxs_admit_mode(2);
+  #assert cxs_admit_mode(CXS_SESSION_MODE_CLOUD);
+
+  // Refused in Local and unknown modes without mutating session state or queueing outbound frames
+  #assert cxs_session_on_connected_for_mode(s[..], 1000, CXS_SESSION_MODE_LOCAL) == CXS_ERR_LOCAL_MODE;
+  #assert s[0].state == CXS_STATE_DISCONNECTED && s[0].q_len == 0 && s[0].connection_count == 0;
+  #assert cxs_session_on_connected_for_mode(s[..], 1000, -1) == CXS_ERR_LOCAL_MODE;
+  #assert cxs_session_on_connected_for_mode(s[..], 1000, 99) == CXS_ERR_LOCAL_MODE;
+  #assert s[0].state == CXS_STATE_DISCONNECTED && s[0].q_len == 0;
+
+  // Allowed in Cloud mode
+  #assert cxs_session_on_connected_for_mode(s[..], 1000, CXS_SESSION_MODE_CLOUD) == CXS_OK;
+  #assert s[0].state == CXS_STATE_CONNECTED && s[0].q_len == 1 && s[0].connection_count == 1;
+}
+
+#forall "cxs_admit_mode admits only CXS_SESSION_MODE_CLOUD" mode: -2..<5 {
+  #assert cxs_admit_mode(mode) == (mode == CXS_SESSION_MODE_CLOUD);
 }

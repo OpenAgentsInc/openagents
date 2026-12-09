@@ -535,15 +535,21 @@ function ensureRuntime(): DesktopRuntime {
         if (!rt) return { ok: false, error: "Desktop runtime is not ready" }
         return await qualifyInferenceHostForRuntime(rt, hostIdOrUrl)
       },
-      getExtraStatus: () => ({
-        appVersion: getDisplayAppVersion(),
-        localOnlyMode: rt?.localOnlyMode ?? false,
-        authVerified: rt?.authVerified ?? false,
-        qwen4Server: qwen4Local.getServerSnapshot(),
-        cloudGpu: agentQSplitRouter.getActiveCloudSummary(),
-        mcpPort: c.sessionMcpHost.getPort(),
-        activeTBenchContainers: rt?.agentQControl.tbench.listActiveSessions().length ?? 0
-      })
+      getExtraStatus: () => {
+        const isLocal = rt ? rt.localOnlyMode : c.initialPrefs.localOnlyMode
+        return {
+          appVersion: getDisplayAppVersion(),
+          mode: isLocal ? "local" : "cloud",
+          localOnlyMode: isLocal,
+          runtimeTrack: isLocal ? "local" : "pro",
+          egressPolicy: rt?.prefs.egressPolicy ?? c.initialPrefs.egressPolicy ?? "local_with_byo",
+          authVerified: rt?.authVerified ?? false,
+          qwen4Server: qwen4Local.getServerSnapshot(),
+          cloudGpu: agentQSplitRouter.getActiveCloudSummary(),
+          mcpPort: c.sessionMcpHost.getPort(),
+          activeTBenchContainers: rt?.agentQControl.tbench.listActiveSessions().length ?? 0
+        }
+      }
     },
     inferControl: {
       connectInvite: async ({ invite, sessionId }) => {

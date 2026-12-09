@@ -4,6 +4,7 @@ import {
   AGENT_Q_ONLY_MODE,
   isCanonicalAgentQModelId
 } from "@openagentsinc/shared/agent-q-routing.ts"
+import { OpenAgentsModeSchema } from "@openagentsinc/shared/openagents-mode.ts"
 import {
   AgentRuntimeHostScope,
   AgentRuntimeKind,
@@ -474,6 +475,9 @@ export const OAComposerProps = Schema.Struct({
   model: Schema.optional(Schema.String),
   effort: Schema.optional(Schema.String),
   runtimeMode: Schema.optional(OARuntimeMode),
+  openagentsMode: Schema.optional(OpenAgentsModeSchema),
+  showModeSwitcher: Schema.optional(Schema.Boolean),
+  modeSwitchTestId: Schema.optional(Schema.String),
   dispatchMode: Schema.optional(ComposerDispatchMode),
   queuedTurns: Schema.optional(Schema.Array(QueuedTurnItem)),
   mentionFiles: Schema.optional(Schema.Array(ComposerMentionFile)),
@@ -571,6 +575,7 @@ export const OAComposerEvents = UiSchema.TaggedEnum({
   },
   ChangedEffort: { effort: OAEffortLevel },
   ChangedRuntimeMode: { mode: OARuntimeMode },
+  ChangedOpenAgentsMode: { mode: OpenAgentsModeSchema },
   ChangedDispatchMode: { mode: ComposerDispatchMode },
   RequestedSendQueuedNow: { id: Schema.String },
   RequestedRemoveQueued: { id: Schema.String },

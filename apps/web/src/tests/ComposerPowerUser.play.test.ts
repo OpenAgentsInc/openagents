@@ -178,6 +178,8 @@ const makeHarness = (
             ChangedEffort: (p) => HarnessMsg.Event({ ev: OAComposerEvents.ChangedEffort(p) }),
             ChangedRuntimeMode: (p) =>
               HarnessMsg.Event({ ev: OAComposerEvents.ChangedRuntimeMode(p) }),
+            ChangedOpenAgentsMode: (p) =>
+              HarnessMsg.Event({ ev: OAComposerEvents.ChangedOpenAgentsMode(p) }),
             ChangedDispatchMode: (p) =>
               HarnessMsg.Event({ ev: OAComposerEvents.ChangedDispatchMode(p) }),
             RequestedSendQueuedNow: (p) =>

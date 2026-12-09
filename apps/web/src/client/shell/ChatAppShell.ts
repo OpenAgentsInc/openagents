@@ -994,6 +994,7 @@ export const ChatAppShell = Html.component({
                 ChangedModel: () => undefined,
                 ChangedEffort: () => undefined,
                 ChangedRuntimeMode: () => undefined,
+                ChangedOpenAgentsMode: () => undefined,
                 ChangedDispatchMode: () => undefined,
                 RequestedSendQueuedNow: () => undefined,
                 RequestedRemoveQueued: () => undefined,

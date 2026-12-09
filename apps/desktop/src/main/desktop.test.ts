@@ -2288,27 +2288,32 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     try {
       const dbPath = path.join(tmp, "desktop.sqlite")
       const store1 = createDesktopStore(dbPath)
-      // Zero-gate Desktop boot defaults to Local mode + Agent Q (#14459 Wave T1)
+      // Zero-gate Desktop boot defaults to Local mode + Agent Q (#14459 Wave T1, #14601 U1)
       expect(store1.getPrefs().localOnlyMode).toBe(true)
       expect(store1.getPrefs().selectedModel).toBe("agent-q/agent-q")
+      expect(store1.getPrefs().openagentsMode).toBe("local")
       expect(store1.getPrefs().runtimeTrack).toBe("local")
 
-      const cleared = store1.savePrefs({ localOnlyMode: false, runtimeTrack: "pro" })
+      const cleared = store1.savePrefs({ localOnlyMode: false, openagentsMode: "cloud" })
       expect(cleared.localOnlyMode).toBe(false)
+      expect(cleared.openagentsMode).toBe("cloud")
       expect(cleared.runtimeTrack).toBe("pro")
       store1.close()
 
       const store2 = createDesktopStore(dbPath)
       expect(store2.getPrefs().localOnlyMode).toBe(false)
+      expect(store2.getPrefs().openagentsMode).toBe("cloud")
       expect(store2.getPrefs().runtimeTrack).toBe("pro")
 
-      const updated = store2.savePrefs({ localOnlyMode: true, runtimeTrack: "local" })
+      const updated = store2.savePrefs({ localOnlyMode: true, openagentsMode: "local" })
       expect(updated.localOnlyMode).toBe(true)
+      expect(updated.openagentsMode).toBe("local")
       expect(updated.runtimeTrack).toBe("local")
       store2.close()
 
       const store3 = createDesktopStore(dbPath)
       expect(store3.getPrefs().localOnlyMode).toBe(true)
+      expect(store3.getPrefs().openagentsMode).toBe("local")
       expect(store3.getPrefs().runtimeTrack).toBe("local")
       store3.close()
     } finally {

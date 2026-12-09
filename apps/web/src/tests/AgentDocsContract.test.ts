@@ -203,6 +203,7 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
     const offlineJson = JSON.parse(offlineChunks.join("")) as Record<string, unknown>
     assert.strictEqual(offlineJson["ok"], false)
     assert.strictEqual(offlineJson["desktopRunning"], false)
+    assert.strictEqual(offlineJson["mode"], "local")
     assert.isArray(offlineJson["nextSteps"])
     assert.isAbove((offlineJson["nextSteps"] as ReadonlyArray<unknown>).length, 0)
 
@@ -218,6 +219,7 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
             return new Response(
               JSON.stringify({
                 ok: true,
+                mode: "local",
                 selectedModel: "agent-q/agent-q",
                 activeCwd: "/tmp/demo-repo",
                 appVersion: "1.0.0-rc14",
@@ -269,6 +271,9 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
     const report = JSON.parse(rawOut) as DesktopDoctorReport
     assert.strictEqual(report.ok, true)
     assert.strictEqual(report.desktopRunning, true)
+    assert.strictEqual(report.mode, "local")
+    assert.strictEqual(report.modeDetails.localReady, true)
+    assert.strictEqual(report.modeDetails.cloudReady, false)
     assert.strictEqual(report.control.tokenPresent, true)
     assert.strictEqual(report.agentQ.maxSlots, 4)
     assert.strictEqual(report.routing.inferenceTarget, "coderos-4080")

@@ -241,6 +241,24 @@
     height: 46px;
   }
 
+  .oa-composer-mode-wrap {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    height: 36px;
+    margin: 5px 4px 5px 0;
+    padding: 0 8px 0 4px;
+    border-right: 1px solid var(--oa-hairline);
+  }
+  .oa-composer-mode-switcher {
+    gap: 10px;
+  }
+  .oa-composer-mode-switcher .oa-word-switcher-word {
+    min-height: 36px;
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+
   /* Attach and Voice: quiet 36px targets with a 16px glyph. */
   .oa-composer-attach-wrap {
     position: relative;

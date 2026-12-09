@@ -28,10 +28,12 @@ export interface DesktopDoctorReport {
   readonly ok: boolean
   readonly desktopRunning: boolean
   readonly platform: string
-  readonly mode: {
+  readonly mode: "local" | "cloud"
+  readonly modeDetails: {
     readonly track: "local" | "pro"
     readonly egressPolicy: "strict_local" | "local_with_byo" | "pro_cloud"
     readonly localReady: boolean
+    readonly cloudReady: boolean
     readonly proReady: boolean
   }
   readonly control: {
@@ -189,10 +191,12 @@ export const collectDesktopDoctorReport = async (
       ok: false,
       desktopRunning: false,
       platform: `${os.platform()}/${os.arch()}`,
-      mode: {
+      mode: "local",
+      modeDetails: {
         track: "local",
         egressPolicy: "local_with_byo",
         localReady: false,
+        cloudReady: false,
         proReady: false
       },
       control: {
@@ -287,9 +291,18 @@ export const collectDesktopDoctorReport = async (
     })
   }
 
-  const rawTrack = strOrNull(statusBody?.["runtimeTrack"] ?? statusBody?.["track"])
-  const track: "local" | "pro" = rawTrack === "pro" ? "pro" : "local"
-  const rawEgress = strOrNull(statusBody?.["egressPolicy"])
+  const extraStatus = isRecord(statusBody?.["extra"]) ? statusBody!["extra"] : null
+  const rawMode = strOrNull(statusBody?.["mode"] ?? extraStatus?.["mode"])
+  const rawTrack = strOrNull(
+    statusBody?.["runtimeTrack"] ?? statusBody?.["track"] ?? extraStatus?.["runtimeTrack"]
+  )
+  const isCloud =
+    rawMode === "cloud" ||
+    rawTrack === "pro" ||
+    (rawMode === null && rawTrack === null && extraStatus?.["localOnlyMode"] === false)
+  const mode: "local" | "cloud" = isCloud ? "cloud" : "local"
+  const track: "local" | "pro" = isCloud ? "pro" : "local"
+  const rawEgress = strOrNull(statusBody?.["egressPolicy"] ?? extraStatus?.["egressPolicy"])
   const egressPolicy: "strict_local" | "local_with_byo" | "pro_cloud" =
     rawEgress === "strict_local"
       ? "strict_local"
@@ -303,10 +316,12 @@ export const collectDesktopDoctorReport = async (
     ok: statusRes.ok,
     desktopRunning: statusRes.ok,
     platform: `${os.platform()}/${os.arch()}`,
-    mode: {
+    mode,
+    modeDetails: {
       track,
       egressPolicy,
       localReady: statusRes.ok,
+      cloudReady: statusRes.ok && mode === "cloud",
       proReady: statusRes.ok && track === "pro"
     },
     control: {
@@ -387,7 +402,7 @@ export const runDoctorSubcommand = async (
   }
 
   writeOut(
-    `DESKTOP   running=${report.desktopRunning}  platform=${report.platform}  control=${report.control.baseUrl ?? "none"}\n` +
+    `DESKTOP   running=${report.desktopRunning}  mode=${report.mode}  platform=${report.platform}  control=${report.control.baseUrl ?? "none"}\n` +
       `AGENT-Q   model=${report.agentQ.selectedModel ?? "n/a"}  cwd=${report.agentQ.activeCwd ?? "n/a"}  sidecar=${String(report.agentQ.sidecarReady ?? "n/a")}\n` +
       `ROUTING   brain=${report.routing.inferenceTarget ?? "n/a"}  tools=${report.routing.executionTarget ?? "n/a"}  tailnet_hosts=${report.routing.tailnetHostsCount}\n` +
       `DELEGATES agy=${report.delegates.antigravity.available}${report.delegates.antigravity.version ? `(${report.delegates.antigravity.version})` : ""}  claude=${report.delegates.claude.available}${report.delegates.claude.version ? `(${report.delegates.claude.version})` : ""}\n`

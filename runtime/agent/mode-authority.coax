@@ -16,9 +16,10 @@
 OA_SCHEMA_MODE_STATE :: "openagents.mode.state.v1";
 OA_SCHEMA_MODE_CAP   :: "openagents.mode.capability.v1";
 
-// Canonical runtime tracks
+// Canonical runtime tracks (`Local | Cloud`; `OA_MODE_PRO` kept as compatibility alias for `OA_MODE_CLOUD`)
 OA_MODE_LOCAL :: 0;
-OA_MODE_PRO   :: 1;
+OA_MODE_CLOUD :: 1;
+OA_MODE_PRO   :: OA_MODE_CLOUD;
 
 // Egress policy tiers
 OA_EGRESS_STRICT_LOCAL :: 0; // Loopback + same-owner Tailnet/P2P only; zero external cloud or BYO remote
@@ -80,8 +81,41 @@ oa_mode_name :: (mode: int) -> string #effects() {
 // Parses CLI/env mode strings strictly; returns -1 on unknown input so callers fail closed.
 oa_mode_parse_cli :: (raw: string) -> int #effects(reads, traps) {
   if raw == "local" { return OA_MODE_LOCAL; }
-  if raw == "pro" { return OA_MODE_PRO; }
+  if raw == "cloud" || raw == "pro" { return OA_MODE_CLOUD; }
   return -1;
+}
+
+// Unified Local | Cloud egress admission predicates (#14601 U1).
+// All predicates fail closed on OA_MODE_LOCAL and any unknown mode value.
+oa_mode_allow_convex_sync :: (mode: int) -> bool #effects() {
+  return mode == OA_MODE_CLOUD;
+}
+
+oa_mode_allow_cloud_inference :: (mode: int) -> bool #effects() {
+  return mode == OA_MODE_CLOUD;
+}
+
+oa_mode_allow_cloud_tools :: (mode: int) -> bool #effects() {
+  return mode == OA_MODE_CLOUD;
+}
+
+oa_mode_allow_workos_refresh :: (mode: int) -> bool #effects() {
+  return mode == OA_MODE_CLOUD;
+}
+
+oa_mode_allow_relay_dial :: (mode: int, explicit_user_p2p: bool) -> bool #effects() {
+  if mode == OA_MODE_CLOUD { return true; }
+  if mode == OA_MODE_LOCAL { return explicit_user_p2p; }
+  return false;
+}
+
+oa_mode_allow_byo_delegate :: (mode: int, explicit_byo_enabled: bool) -> bool #effects() {
+  if mode != OA_MODE_LOCAL && mode != OA_MODE_CLOUD { return false; }
+  return explicit_byo_enabled;
+}
+
+oa_mode_admit_local_to_cloud_promote :: (has_auth: bool, explicit_confirm: bool) -> bool #effects() {
+  return has_auth && explicit_confirm;
 }
 
 // Local Zero-Spend Law: in Local mode both USD-micros and msat costs MUST be strictly 0.
@@ -151,8 +185,9 @@ oa_mode_admit_capability :: (
   #assert oa_mode_is_local(OA_MODE_LOCAL) && !oa_mode_is_local(OA_MODE_PRO) && oa_mode_is_local(42);
   #assert oa_mode_name(OA_MODE_LOCAL) == "local" && oa_mode_name(OA_MODE_PRO) == "pro" && oa_mode_name(7) == "local";
   #assert oa_mode_parse_cli("local") == OA_MODE_LOCAL;
+  #assert oa_mode_parse_cli("cloud") == OA_MODE_CLOUD;
   #assert oa_mode_parse_cli("pro") == OA_MODE_PRO;
-  #assert oa_mode_parse_cli("") == -1 && oa_mode_parse_cli("cloud") == -1;
+  #assert oa_mode_parse_cli("") == -1 && oa_mode_parse_cli("unknown") == -1;
 
   // Local Zero-Spend Law
   #assert oa_mode_allow_cost(OA_MODE_LOCAL, 0, 0);
@@ -209,4 +244,52 @@ oa_mode_admit_capability :: (
     #assert !oa_cap_is_metered_pro(c);
     #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, true, 0, false) == OA_DECISION_ALLOW;
   }
+}
+
+#test "Local | Cloud admission predicates fail closed in Local and unknown modes (#14601 U1)" {
+  // Local mode refuses all cloud egress unconditionally
+  #assert !oa_mode_allow_convex_sync(OA_MODE_LOCAL);
+  #assert !oa_mode_allow_cloud_inference(OA_MODE_LOCAL);
+  #assert !oa_mode_allow_cloud_tools(OA_MODE_LOCAL);
+  #assert !oa_mode_allow_workos_refresh(OA_MODE_LOCAL);
+
+  // Cloud mode permits cloud egress
+  #assert oa_mode_allow_convex_sync(OA_MODE_CLOUD);
+  #assert oa_mode_allow_cloud_inference(OA_MODE_CLOUD);
+  #assert oa_mode_allow_cloud_tools(OA_MODE_CLOUD);
+  #assert oa_mode_allow_workos_refresh(OA_MODE_CLOUD);
+
+  // Relay dial requires Cloud mode or explicit user P2P in Local mode
+  #assert !oa_mode_allow_relay_dial(OA_MODE_LOCAL, false);
+  #assert oa_mode_allow_relay_dial(OA_MODE_LOCAL, true);
+  #assert oa_mode_allow_relay_dial(OA_MODE_CLOUD, false);
+  #assert oa_mode_allow_relay_dial(OA_MODE_CLOUD, true);
+  #assert !oa_mode_allow_relay_dial(-1, true);
+  #assert !oa_mode_allow_relay_dial(2, true);
+
+  // BYO delegate requires valid mode and explicit BYO enablement
+  #assert !oa_mode_allow_byo_delegate(OA_MODE_LOCAL, false);
+  #assert oa_mode_allow_byo_delegate(OA_MODE_LOCAL, true);
+  #assert !oa_mode_allow_byo_delegate(OA_MODE_CLOUD, false);
+  #assert oa_mode_allow_byo_delegate(OA_MODE_CLOUD, true);
+  #assert !oa_mode_allow_byo_delegate(-1, true);
+  #assert !oa_mode_allow_byo_delegate(2, true);
+
+  // Local -> Cloud promotion requires both auth and explicit user confirmation
+  #assert !oa_mode_admit_local_to_cloud_promote(false, false);
+  #assert !oa_mode_admit_local_to_cloud_promote(true, false);
+  #assert !oa_mode_admit_local_to_cloud_promote(false, true);
+  #assert oa_mode_admit_local_to_cloud_promote(true, true);
+}
+
+#forall "mode-authority cloud egress predicates hold across all modes and flags" mode: -1..<4, p2p: bool, byo: bool, has_auth: bool, confirm: bool {
+  is_cloud := mode == OA_MODE_CLOUD;
+  is_valid := mode == OA_MODE_LOCAL || mode == OA_MODE_CLOUD;
+  #assert oa_mode_allow_convex_sync(mode) == is_cloud;
+  #assert oa_mode_allow_cloud_inference(mode) == is_cloud;
+  #assert oa_mode_allow_cloud_tools(mode) == is_cloud;
+  #assert oa_mode_allow_workos_refresh(mode) == is_cloud;
+  #assert oa_mode_allow_relay_dial(mode, p2p) == (is_cloud || (mode == OA_MODE_LOCAL && p2p));
+  #assert oa_mode_allow_byo_delegate(mode, byo) == (is_valid && byo);
+  #assert oa_mode_admit_local_to_cloud_promote(has_auth, confirm) == (has_auth && confirm);
 }

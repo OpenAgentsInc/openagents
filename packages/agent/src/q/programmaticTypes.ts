@@ -276,6 +276,7 @@ export interface AgentQControlStatus {
   readonly ok: true
   readonly pid: number
   readonly hostMode: "desktop" | "headless"
+  readonly mode: "local" | "cloud"
   readonly activeCwd: string
   readonly selectedModel: string
   readonly activeConversationId: string

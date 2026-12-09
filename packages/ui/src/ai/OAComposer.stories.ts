@@ -33,6 +33,8 @@ export default defineStories({
     draft: control.text(""),
     queue: control.boolean(false),
     allowFolderAttach: control.boolean(false),
+    showModeSwitcher: control.boolean(false),
+    openagentsMode: control.select(["local", "cloud"], "local"),
     engine: control.select(["prosemirror", "textarea"], "prosemirror")
   },
   render: (h, args, ctx) =>
@@ -46,6 +48,8 @@ export default defineStories({
           running: args.running,
           initialPrompt: args.draft,
           allowFolderAttach: args.allowFolderAttach,
+          showModeSwitcher: args.showModeSwitcher,
+          openagentsMode: args.openagentsMode,
           ...(args.queue ? { queuedTurns: queued } : {}),
           testId: "composer"
         },
@@ -58,6 +62,7 @@ export default defineStories({
           ChangedModel: ({ model }) => ctx.action("Model", model),
           ChangedEffort: () => undefined,
           ChangedRuntimeMode: ({ mode }) => ctx.action("Permissions", mode),
+          ChangedOpenAgentsMode: ({ mode }) => ctx.action("Mode", mode),
           ChangedDispatchMode: () => undefined,
           RequestedSendQueuedNow: () => undefined,
           RequestedRemoveQueued: () => undefined,

@@ -1278,10 +1278,12 @@ var collectDesktopDoctorReport = async (opts, deps) => {
 			ok: false,
 			desktopRunning: false,
 			platform: `${node_os.default.platform()}/${node_os.default.arch()}`,
-			mode: {
+			mode: "local",
+			modeDetails: {
 				track: "local",
 				egressPolicy: "local_with_byo",
 				localReady: false,
+				cloudReady: false,
 				proReady: false
 			},
 			control: {
@@ -1353,17 +1355,24 @@ var collectDesktopDoctorReport = async (opts, deps) => {
 		command: "oa-desktop agent-q infer status --json",
 		summary: "Local psionic-qwen4-serve is not ready yet; wait for warmup or connect a remote GPU."
 	});
-	const track = strOrNull(statusBody?.["runtimeTrack"] ?? statusBody?.["track"]) === "pro" ? "pro" : "local";
-	const rawEgress = strOrNull(statusBody?.["egressPolicy"]);
+	const extraStatus = isRecord(statusBody?.["extra"]) ? statusBody["extra"] : null;
+	const rawMode = strOrNull(statusBody?.["mode"] ?? extraStatus?.["mode"]);
+	const rawTrack = strOrNull(statusBody?.["runtimeTrack"] ?? statusBody?.["track"] ?? extraStatus?.["runtimeTrack"]);
+	const isCloud = rawMode === "cloud" || rawTrack === "pro" || rawMode === null && rawTrack === null && extraStatus?.["localOnlyMode"] === false;
+	const mode = isCloud ? "cloud" : "local";
+	const track = isCloud ? "pro" : "local";
+	const rawEgress = strOrNull(statusBody?.["egressPolicy"] ?? extraStatus?.["egressPolicy"]);
 	const egressPolicy = rawEgress === "strict_local" ? "strict_local" : rawEgress === "pro_cloud" && track === "pro" ? "pro_cloud" : track === "pro" ? "pro_cloud" : "local_with_byo";
 	return {
 		ok: statusRes.ok,
 		desktopRunning: statusRes.ok,
 		platform: `${node_os.default.platform()}/${node_os.default.arch()}`,
-		mode: {
+		mode,
+		modeDetails: {
 			track,
 			egressPolicy,
 			localReady: statusRes.ok,
+			cloudReady: statusRes.ok && mode === "cloud",
 			proReady: statusRes.ok && track === "pro"
 		},
 		control: {
@@ -1438,7 +1447,7 @@ var runDoctorSubcommand = async (argv, deps) => {
 		writeOut(`${JSON.stringify(report, null, 2)}\n`);
 		return 0;
 	}
-	writeOut(`DESKTOP   running=${report.desktopRunning}  platform=${report.platform}  control=${report.control.baseUrl ?? "none"}\nAGENT-Q   model=${report.agentQ.selectedModel ?? "n/a"}  cwd=${report.agentQ.activeCwd ?? "n/a"}  sidecar=${String(report.agentQ.sidecarReady ?? "n/a")}\nROUTING   brain=${report.routing.inferenceTarget ?? "n/a"}  tools=${report.routing.executionTarget ?? "n/a"}  tailnet_hosts=${report.routing.tailnetHostsCount}\nDELEGATES agy=${report.delegates.antigravity.available}${report.delegates.antigravity.version ? `(${report.delegates.antigravity.version})` : ""}  claude=${report.delegates.claude.available}${report.delegates.claude.version ? `(${report.delegates.claude.version})` : ""}\n`);
+	writeOut(`DESKTOP   running=${report.desktopRunning}  mode=${report.mode}  platform=${report.platform}  control=${report.control.baseUrl ?? "none"}\nAGENT-Q   model=${report.agentQ.selectedModel ?? "n/a"}  cwd=${report.agentQ.activeCwd ?? "n/a"}  sidecar=${String(report.agentQ.sidecarReady ?? "n/a")}\nROUTING   brain=${report.routing.inferenceTarget ?? "n/a"}  tools=${report.routing.executionTarget ?? "n/a"}  tailnet_hosts=${report.routing.tailnetHostsCount}\nDELEGATES agy=${report.delegates.antigravity.available}${report.delegates.antigravity.version ? `(${report.delegates.antigravity.version})` : ""}  claude=${report.delegates.claude.available}${report.delegates.claude.version ? `(${report.delegates.claude.version})` : ""}\n`);
 	for (const step of report.nextSteps) writeOut(`NEXT      [${step.code}] ${step.summary}${step.command ? ` -> ${step.command}` : ""}\n`);
 	return report.ok ? 0 : 1;
 };

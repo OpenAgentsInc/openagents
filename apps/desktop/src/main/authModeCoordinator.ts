@@ -136,7 +136,9 @@ export function createAuthModeCoordinator(
     if (needsModel || (persistFlag && !rt.prefs.localOnlyMode)) {
       const defaultLocalModel = AGENT_Q_MODEL_OPTION_ID
       rt.prefs = rt.store.savePrefs({
-        ...(persistFlag ? { localOnlyMode: true, runtimeTrack: "local" } : {}),
+        ...(persistFlag
+          ? { localOnlyMode: true, openagentsMode: "local", runtimeTrack: "local" }
+          : {}),
         ...(needsModel ? { selectedModel: defaultLocalModel } : {})
       })
       if (needsModel) {
@@ -158,15 +160,21 @@ export function createAuthModeCoordinator(
     rt.localOnlyMode = false
     const qwen4Ready = rt.qwen4Local?.getServerSnapshot().state === "ready"
     const switchAgentQToCloud = isAgentQModelSelection(rt.prefs.selectedModel) && !qwen4Ready
-    if (rt.prefs.localOnlyMode || rt.prefs.runtimeTrack !== "pro" || switchAgentQToCloud) {
+    if (
+      rt.prefs.localOnlyMode ||
+      rt.prefs.openagentsMode !== "cloud" ||
+      rt.prefs.runtimeTrack !== "pro" ||
+      switchAgentQToCloud
+    ) {
       rt.prefs = rt.store.savePrefs({
         localOnlyMode: false,
+        openagentsMode: "cloud",
         runtimeTrack: "pro",
         egressPolicy: "pro_cloud",
         ...(switchAgentQToCloud ? { selectedModel: "google/gemini-4-neon" } : {})
       })
       if (switchAgentQToCloud) {
-        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.engine.setModel?.(rt.prefs.selectedModel)
       }
       windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
     }
@@ -356,6 +364,7 @@ export function createAuthModeCoordinator(
       rt.localOnlyMode = true
       rt.prefs = rt.store.savePrefs({
         localOnlyMode: true,
+        openagentsMode: "local",
         runtimeTrack: "local",
         egressPolicy: rt.prefs.offlineForced ? "strict_local" : "local_with_byo"
       })

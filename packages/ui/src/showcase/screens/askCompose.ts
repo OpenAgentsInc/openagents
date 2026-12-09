@@ -73,6 +73,7 @@ export const AskComposeScreen = (h: StoryH, host: ScreenHost, options: AskCompos
               ChangedModel: () => undefined,
               ChangedEffort: () => undefined,
               ChangedRuntimeMode: () => undefined,
+              ChangedOpenAgentsMode: () => undefined,
               ChangedDispatchMode: () => undefined,
               RequestedSendQueuedNow: () => undefined,
               RequestedRemoveQueued: () => undefined,

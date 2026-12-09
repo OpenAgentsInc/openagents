@@ -572,10 +572,18 @@ export class AgentQControlCoordinator {
 
   getStatus(): AgentQControlStatus {
     const diag = this.engine.getDiagnostics()
+    const extra = this.uiBridge?.getExtraStatus ? this.uiBridge.getExtraStatus() : undefined
+    const mode: "local" | "cloud" =
+      extra?.["mode"] === "cloud" ||
+      extra?.["runtimeTrack"] === "pro" ||
+      extra?.["localOnlyMode"] === false
+        ? "cloud"
+        : "local"
     return {
       ok: true,
       pid: process.pid,
       hostMode: this.uiBridge ? "desktop" : "headless",
+      mode,
       activeCwd: this.getActiveCwd(),
       selectedModel: this.getSelectedModel(),
       activeConversationId: diag.activeConversationId,
@@ -584,7 +592,7 @@ export class AgentQControlCoordinator {
       sessionCount: this.sessions.size,
       engineDiagnostics: diag,
       harness: this.engine.getHarnessDiagnostics(),
-      ...(this.uiBridge?.getExtraStatus ? { extra: this.uiBridge.getExtraStatus() } : {})
+      ...(extra ? { extra } : {})
     }
   }
 

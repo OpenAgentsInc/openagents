@@ -8,6 +8,8 @@ Inherits `sidebar.md` and `header.md`.
 |---|---|---|---|
 | Composer input | `composer-input` | Edits message prompt | Bottom composer bar |
 | Attach file | `oa-attach-btn` | Attaches image or file (optional) | Composer leading icon |
+| Local mode | `oa-composer-mode-local` | Switches composer execution mode to Local (optional) | Composer inline mode switcher |
+| Cloud mode | `oa-composer-mode-cloud` | Switches composer execution mode to Cloud (optional) | Composer inline mode switcher |
 | Voice dictation | `oa-composer-voice` | Starts or stops inline voice | Composer trailing actions |
 | Send message | `oa-send-btn` | Submits prompt (optional) | Composer far right |
 | Stop run | `composer-stop` | Stops active turn (optional) | Composer far right |

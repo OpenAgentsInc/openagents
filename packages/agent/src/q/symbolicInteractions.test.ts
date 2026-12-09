@@ -210,6 +210,7 @@ describe("Agent Q QSymbolicStateLedger <-> OpenAgents Interaction Bridge", () =>
         ok: true,
         pid: process.pid,
         hostMode: "headless",
+        mode: "local" as const,
         activeCwd: "/tmp",
         selectedModel: "agent-q/agent-q-local",
         activeConversationId: "conv_1",

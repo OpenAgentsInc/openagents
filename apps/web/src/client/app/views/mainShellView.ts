@@ -717,6 +717,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             compactNotch: false,
                             showContextStrip: false,
                             showModelPicker: false,
+                            showModeSwitcher: isElectronLocalModelHost(),
+                            openagentsMode:
+                              model.authState === "local_only" ? ("local" as const) : ("cloud" as const),
                             allowFolderAttach: isElectronLocalModelHost(),
                             sendDisabled: localCloudBlocked,
                             ...(isAppModelTextOnly(model.selectedModel, model.localModel)
@@ -801,6 +804,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               AppMsg.SettingsSelectedModel({ model: nextModel }),
                             ChangedEffort: () => undefined,
                             ChangedRuntimeMode: () => undefined,
+                            ChangedOpenAgentsMode: ({ mode }) =>
+                              mode === "local"
+                                ? AppMsg.LoginClickedUseLocally()
+                                : model.authState === "local_only"
+                                  ? AppMsg.RequestedSignInFromLocalOnly()
+                                  : undefined,
                             ChangedDispatchMode: ({ mode }) =>
                               AppMsg.ChangedComposerDispatchMode({ mode }),
                             RequestedSendQueuedNow: ({ id }) =>

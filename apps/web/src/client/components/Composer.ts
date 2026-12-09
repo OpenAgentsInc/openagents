@@ -5,6 +5,7 @@ import {
   CANONICAL_AGENT_Q_MODEL_ID,
   isCanonicalAgentQModelId
 } from "@openagentsinc/shared/agent-q-routing.ts"
+import { OpenAgentsModeSchema } from "@openagentsinc/shared/openagents-mode.ts"
 import {
   buildTaskWithComposerContext,
   ComposerDispatchMode,
@@ -183,6 +184,7 @@ export const ComposerProps = Schema.Struct({
   voiceError: Schema.optional(Schema.NullOr(Schema.String)),
   allowTargetHandoff: Schema.optional(Schema.Boolean),
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
+  openagentsMode: Schema.optional(OpenAgentsModeSchema),
   desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
   desktopHosts: Schema.optional(Schema.Array(OAHandoffHostOption))
 })
@@ -190,7 +192,8 @@ export type ComposerProps = typeof ComposerProps.Type
 
 export const ComposerModel = Schema.Struct({
   submitting: Schema.Boolean,
-  error: Schema.NullOr(Schema.String)
+  error: Schema.NullOr(Schema.String),
+  openagentsModeOverride: Schema.NullOr(OpenAgentsModeSchema)
 })
 export type ComposerModel = typeof ComposerModel.Type
 
@@ -246,6 +249,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   PickedEffort: { effort: OAEffortLevel },
   PickedRuntimeMode: { mode: OARuntimeMode },
+  PickedOpenAgentsMode: { mode: OpenAgentsModeSchema },
   PickedDispatchMode: { mode: ComposerDispatchMode },
   RequestedSendQueuedNow: { id: Schema.String },
   RequestedRemoveQueued: { id: Schema.String },
@@ -329,7 +333,8 @@ export const Composer = Html.component({
   init: ($) =>
     $.set({
       submitting: false,
-      error: null
+      error: null,
+      openagentsModeOverride: null
     }).run(
       LoadComposerDraftCommand.make({ sessionId: $.props.sessionId }),
       ...(!$.props.isMobile || $.props.centered ? [focusComposer()] : [])
@@ -695,6 +700,8 @@ export const Composer = Html.component({
     PickedEffort: ($, { effort }) => $.emit(ComposerEmit.ChangedEffort({ effort })),
     PickedRuntimeMode: ($, { mode }) =>
       $.emit(ComposerEmit.ChangedMode({ mode: fromRuntimeMode(mode) })),
+    PickedOpenAgentsMode: ($, { mode }) =>
+      $.evolve({ openagentsModeOverride: mode }),
     PickedDispatchMode: ($, { mode }) => $.emit(ComposerEmit.ChangedDispatchMode({ mode })),
     ExecutedSlashCommand: ($, { command, args }) =>
       $.emit(ComposerEmit.ExecutedSlashCommand({ command, args })),
@@ -777,6 +784,11 @@ export const Composer = Html.component({
             model: selectedModelId,
             effort: props.effort,
             runtimeMode,
+            showModeSwitcher: true,
+            openagentsMode:
+              model.openagentsModeOverride ??
+              props.openagentsMode ??
+              (props.executionTarget === "desktop" ? ("local" as const) : ("cloud" as const)),
             ...(props.dispatchMode !== undefined ? { dispatchMode: props.dispatchMode } : {}),
             ...(props.queuedTurns !== undefined ? { queuedTurns: [...props.queuedTurns] } : {}),
             ...(props.mentionFiles !== undefined ? { mentionFiles: [...props.mentionFiles] } : {}),
@@ -844,6 +856,7 @@ export const Composer = Html.component({
               }),
             ChangedEffort: ({ effort }) => ComposerMessage.PickedEffort({ effort }),
             ChangedRuntimeMode: ({ mode }) => ComposerMessage.PickedRuntimeMode({ mode }),
+            ChangedOpenAgentsMode: ({ mode }) => ComposerMessage.PickedOpenAgentsMode({ mode }),
             ChangedDispatchMode: ({ mode }) => ComposerMessage.PickedDispatchMode({ mode }),
             RequestedSendQueuedNow: ({ id }) => ComposerMessage.RequestedSendQueuedNow({ id }),
             RequestedRemoveQueued: ({ id }) => ComposerMessage.RequestedRemoveQueued({ id }),

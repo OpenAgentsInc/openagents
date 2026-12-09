@@ -1,6 +1,8 @@
 import type { Html } from "effect/ui/html"
 import { COMPOSER_FILE_ACCEPT_ATTR, type ComposerDispatchMode } from "@openagentsinc/shared/composer.ts"
+import type { OpenAgentsMode } from "@openagentsinc/shared/openagents-mode.ts"
 import { Icon } from "../../Icon.ts"
+import { WordSwitcher } from "../../WordSwitcher.ts"
 import type { OAControlSize, OAVoiceState } from "./types.ts"
 import { primitiveButton, primitiveInput } from "../../primitives/ControlPrimitives.ts"
 
@@ -28,6 +30,10 @@ export interface RenderComposerFooterOpts<Msg> {
   readonly allowFolderAttach?: boolean | undefined
   readonly attachMenuOpen?: boolean | undefined
   readonly attachInputId?: string | undefined
+  readonly showModeSwitcher?: boolean | undefined
+  readonly openagentsMode?: OpenAgentsMode | undefined
+  readonly modeSwitchTestId?: string | undefined
+  readonly onChangeOpenAgentsMode?: ((mode: OpenAgentsMode) => Msg) | undefined
   readonly onToggleAttachMenu?: (() => Msg) | undefined
   readonly onPickFolder?: (() => Msg) | undefined
   readonly onChoseFiles: (files: ReadonlyArray<File>) => Msg
@@ -131,6 +137,35 @@ export const renderComposerAttach = <Msg>(
       "data-testid": "oa-attach-image-btn"
     })
     .children(Icon(h, { name: "plus", size: 16 }), fileInput)
+}
+
+/**
+ * Inline Darklit 2-word mode switcher (`Local | Cloud`, #14601 U1, DESIGN-BIBLE.md §5.2).
+ * Built on the kit `WordSwitcher` (tablist + arrow keys, zero heavy global banner).
+ */
+export const renderComposerModeSwitcher = <Msg>(
+  h: Html.H<Msg>,
+  opts: RenderComposerFooterOpts<Msg>
+) => {
+  if (!opts.showModeSwitcher || !opts.onChangeOpenAgentsMode) return null
+  const activeMode: OpenAgentsMode = opts.openagentsMode ?? "local"
+  return h.div
+    .key("composer-mode-switch")
+    .class("oa-composer-mode-wrap")
+    .children(
+      WordSwitcher(h, {
+        key: "composer-openagents-mode",
+        label: "OpenAgents mode",
+        words: [
+          { value: "local", word: "Local" },
+          { value: "cloud", word: "Cloud" }
+        ],
+        value: activeMode,
+        onSelect: (mode) => opts.onChangeOpenAgentsMode!(mode),
+        className: "oa-composer-mode-switcher",
+        testId: opts.modeSwitchTestId ?? "oa-composer-mode"
+      })
+    )
 }
 
 /**

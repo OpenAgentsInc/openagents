@@ -18,6 +18,7 @@ import {
   utf8ByteSize
 } from "@openagentsinc/shared/composer.ts"
 import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
+import { OpenAgentsModeSchema } from "@openagentsinc/shared/openagents-mode.ts"
 import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
 import {
   detectPasteableWebUrl,
@@ -43,6 +44,7 @@ import { nextLocalId } from "./composer/localId.ts"
 import {
   renderComposerActions,
   renderComposerAttach,
+  renderComposerModeSwitcher,
   renderComposerVoiceButton,
   type RenderComposerFooterOpts
 } from "./composer/controlsBar.ts"
@@ -132,6 +134,7 @@ const OAComposerModel = Schema.Struct({
   selectedRuntimeLabel: Schema.NullOr(Schema.String),
   effort: OAEffortLevel,
   runtimeMode: OARuntimeMode,
+  openagentsModeOverride: Schema.NullOr(OpenAgentsModeSchema),
   dispatchModeOverride: Schema.NullOr(ComposerDispatchMode),
   attachMenuOpen: Schema.Boolean,
   mentionDismissedForPrompt: Schema.NullOr(Schema.String),
@@ -204,7 +207,8 @@ const OAComposerMessage = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   ClickedVoice: {},
-  ClickedStopVoice: {}
+  ClickedStopVoice: {},
+  SelectedOpenAgentsMode: { mode: OpenAgentsModeSchema }
 })
 
 const InsertInlineChipCommand = Command.make(
@@ -670,6 +674,7 @@ export const OAComposer = Html.component({
       selectedRuntimeLabel: initialOption.runtimeLabel ?? null,
       effort: normalizeEffort($.props.effort ?? "low"),
       runtimeMode: $.props.runtimeMode ?? ("full-access" as const),
+      openagentsModeOverride: null,
       dispatchModeOverride: null,
       attachMenuOpen: false,
       mentionDismissedForPrompt: null,
@@ -1541,7 +1546,11 @@ export const OAComposer = Html.component({
     ClickedVoice: ($) =>
       $.evolve({ attachMenuOpen: false }).emit(OAComposerEvents.ToggledDictation()),
     ClickedStopVoice: ($) =>
-      $.evolve({ attachMenuOpen: false }).emit(OAComposerEvents.StoppedVoice())
+      $.evolve({ attachMenuOpen: false }).emit(OAComposerEvents.StoppedVoice()),
+    SelectedOpenAgentsMode: ($, { mode }) =>
+      $.evolve({ openagentsModeOverride: mode }).emit(
+        OAComposerEvents.ChangedOpenAgentsMode({ mode })
+      )
   },
   view: (h, model) => {
     const props = h.props
@@ -1837,6 +1846,10 @@ export const OAComposer = Html.component({
       allowFolderAttach: props.allowFolderAttach === true,
       attachMenuOpen: model.attachMenuOpen,
       attachInputId: `oa-composer-file-input-${handleKey}`,
+      showModeSwitcher: props.showModeSwitcher === true,
+      openagentsMode: props.openagentsMode ?? model.openagentsModeOverride ?? "local",
+      modeSwitchTestId: props.modeSwitchTestId,
+      onChangeOpenAgentsMode: (mode) => OAComposerMessage.SelectedOpenAgentsMode({ mode }),
       sendDisabled: props.sendDisabled === true,
       sendAriaLabel: props.sendAriaLabel,
       stopAriaLabel: props.stopAriaLabel,
@@ -2016,6 +2029,7 @@ export const OAComposer = Html.component({
                           onPortEvent: handlePortEvent
                         })
                   ),
+                renderComposerModeSwitcher(h, controls),
                 renderComposerVoiceButton(h, controls),
                 renderComposerActions(h, controls)
               )

@@ -128,6 +128,7 @@ const makeComposerHarness = (
             ChangedModel: (p) => Msg.Ev({ ev: OAComposerEvents.ChangedModel(p) }),
             ChangedEffort: (p) => Msg.Ev({ ev: OAComposerEvents.ChangedEffort(p) }),
             ChangedRuntimeMode: (p) => Msg.Ev({ ev: OAComposerEvents.ChangedRuntimeMode(p) }),
+            ChangedOpenAgentsMode: (p) => Msg.Ev({ ev: OAComposerEvents.ChangedOpenAgentsMode(p) }),
             ChangedDispatchMode: (p) => Msg.Ev({ ev: OAComposerEvents.ChangedDispatchMode(p) }),
             RequestedSendQueuedNow: (p) => Msg.Ev({ ev: OAComposerEvents.RequestedSendQueuedNow(p) }),
             RequestedRemoveQueued: (p) => Msg.Ev({ ev: OAComposerEvents.RequestedRemoveQueued(p) }),

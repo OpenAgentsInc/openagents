@@ -179,6 +179,7 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
                 ChangedModel: () => undefined,
                 ChangedEffort: () => undefined,
                 ChangedRuntimeMode: () => undefined,
+                ChangedOpenAgentsMode: () => undefined,
                 ChangedDispatchMode: () => undefined,
                 RequestedSendQueuedNow: () => undefined,
                 RequestedRemoveQueued: () => undefined,
