@@ -3,12 +3,17 @@
 // 1. Streaming O_RDONLY BEP 52 pure-v2 & hybrid v1+v2 .torrent builder (1 MiB pread chunks + HW SHA-256)
 // 2. Multi-torrent zero-copy O_RDONLY background seeder with stdin control + battery/rate caps
 // 3. Disk-backed BEP 52 multi-peer + HTTP Range co-scheduler supporting piece_length up to 64 MiB
+#load "@coax/sys/tool.coax";
 #load "pirateface-http.coax";
 #load "torrent-telemetry-policy.coax";
 #load "pylon-swarm-discovery.coax";
 #load "torrent-co-scheduler-io.coax";
 #load "@coax/bittorrent/swarm_session.coax";
 #load "@coax/bittorrent/dht.coax";
+#load "@coax/bittorrent/nat_pmp.coax";
+#load "@coax/bittorrent/upnp_igd.coax";
+#load "@coax/bittorrent/holepunch.coax";
+#load "@coax/bittorrent/utp.coax";
 
 cxswarm_stdin_line :: (out: [] u8, wait_ms: int) -> int #foreign #effects(all);
 cxswarm_flush_stdout :: () -> int #foreign #effects(all);
@@ -44,6 +49,12 @@ OA_SWARM_KNOWN_PEERS :: 64;
 OA_SWARM_RX_CAP :: 262144;
 OA_SWARM_TX_CAP :: 524288;
 OA_SWARM_REQ_CAP :: 256;
+OA_SWARM_UTP_CONNS :: 16;
+OA_SWARM_UTP_SLOT_CAP :: 64;
+
+OA_NAT_PROTO_NONE :: 0;
+OA_NAT_PROTO_NATPMP :: 1;
+OA_NAT_PROTO_UPNP :: 2;
 
 // ---- Shared Hex & Formatting Helpers ----
 
@@ -273,6 +284,525 @@ oa_parse_peer_ep :: (spec: string, out_ep: [] UdpEndpoint) -> bool #effects(all)
     }
   }
   return false;
+}
+
+// ---- NAT-PMP / UPnP-IGD, uTP & BEP 55 Holepunch Helpers (#14599) ----
+
+SwarmNatState :: struct {
+  mapped: bool;
+  proto: int;
+  internal_port: int;
+  external_port: int;
+  gw_ip4: [4] u8;
+  local_ip4: [4] u8;
+  has_gw: bool;
+  has_local: bool;
+  pmp_epoch: u32;
+  pmp_has_epoch: bool;
+  upnp_ep: BtUpnpEndpoint;
+  lease_sec: int;
+  renew_at_ms: int;
+}
+
+SwarmUtpSlot :: struct {
+  used: bool;
+  from_holepunch: bool;
+  counted_hit: bool;
+  remote_ep: UdpEndpoint;
+  last_active_ms: int;
+  conn: [1] BtUtpConn;
+}
+
+oa_nat_proto_name :: (proto: int) -> string {
+  if proto == OA_NAT_PROTO_NATPMP { return "nat-pmp"; }
+  if proto == OA_NAT_PROTO_UPNP { return "upnp"; }
+  return "none";
+}
+
+oa_is_generic_model_basename :: (name: string) -> bool {
+  return name == "model.safetensors"
+      || name == "adapter_model.safetensors"
+      || name == "tokenizer.json"
+      || name == "mtp.safetensors"
+      || name == "fp8_scales.safetensors";
+}
+
+oa_format_display_name :: (raw_name: string, file_path: string, out: [] u8) -> string #effects(all) {
+  cand := ifx raw_name.count > 0 then raw_name else fs_base(file_path);
+  if cand.count == 0 { return ""; }
+  if oa_is_generic_model_basename(cand) {
+    dir := fs_dir(file_path);
+    parent := fs_base(dir);
+    if parent.count > 0 && parent != "/" && parent != "." && parent.count + 1 + cand.count <= out.count {
+      at := 0;
+      for i: 0..<parent.count { out[at] = parent[i]; at += 1; }
+      out[at] = '/'; at += 1;
+      for i: 0..<cand.count { out[at] = cand[i]; at += 1; }
+      return cast(string) out[0..<at];
+    }
+  }
+  nc := ifx cand.count <= out.count then cand.count else out.count;
+  for i: 0..<nc { out[i] = cand[i]; }
+  return cast(string) out[0..<nc];
+}
+
+oa_parse_macos_route_default :: (text: string, gw_out: [] u8, iface_out: [] u8) -> int #effects(all) {
+  if gw_out.count < 4 { return -1; }
+  got_gw := false;
+  iface_len := 0;
+  pos := 0;
+  while pos < text.count {
+    eol := pos;
+    while eol < text.count && text[eol] != '\n' && text[eol] != '\r' { eol += 1; }
+    line := text[pos..<eol];
+    pos = eol + 1;
+    a := 0;
+    while a < line.count && (line[a] == ' ' || line[a] == '\t') { a += 1; }
+    trimmed := line[a..<line.count];
+    if trimmed.count > 8 && trimmed[0..<8] == "gateway:" {
+      v := bt_upnp_trim(trimmed[8..<trimmed.count]);
+      if bt_upnp_parse_ipv4(v, gw_out) { got_gw = true; }
+    } else if trimmed.count > 10 && trimmed[0..<10] == "interface:" {
+      v := bt_upnp_trim(trimmed[10..<trimmed.count]);
+      n := ifx v.count <= iface_out.count then v.count else iface_out.count;
+      for i: 0..<n { iface_out[i] = v[i]; }
+      iface_len = n;
+    }
+  }
+  return ifx got_gw then iface_len else -1;
+}
+
+oa_parse_linux_ip_route_get :: (text: string, gw_out: [] u8, local_out: [] u8) -> bool #effects(all) {
+  if gw_out.count < 4 || local_out.count < 4 { return false; }
+  got_gw := false;
+  got_src := false;
+  i := 0;
+  expect_gw := false;
+  expect_src := false;
+  while i < text.count {
+    while i < text.count && (text[i] == ' ' || text[i] == '\t' || text[i] == '\r' || text[i] == '\n') { i += 1; }
+    if i >= text.count { break; }
+    st := i;
+    while i < text.count && text[i] != ' ' && text[i] != '\t' && text[i] != '\r' && text[i] != '\n' { i += 1; }
+    tok := text[st..<i];
+    if expect_gw {
+      if bt_upnp_parse_ipv4(tok, gw_out) { got_gw = true; }
+      expect_gw = false;
+    } else if expect_src {
+      if bt_upnp_parse_ipv4(tok, local_out) { got_src = true; }
+      expect_src = false;
+    } else if tok == "via" {
+      expect_gw = true;
+    } else if tok == "src" {
+      expect_src = true;
+    }
+  }
+  return got_gw && got_src;
+}
+
+oa_discover_nat_gateway :: (nat: [] SwarmNatState) #effects(all) {
+  nat[0].has_gw = false;
+  nat[0].has_local = false;
+
+  env_gw_buf: [64] u8;
+  env_gw := proc_getenv("OPENAGENTS_NAT_GATEWAY", env_gw_buf[..]);
+  if env_gw.count > 0 {
+    ip4: [4] u8;
+    if bt_upnp_parse_ipv4(env_gw, ip4[..]) && bt_private_gateway_ok(ip4, false) {
+      nat[0].gw_ip4 = ip4;
+      nat[0].has_gw = true;
+    }
+  }
+
+  out_buf: [4096] u8;
+  err_buf: [512] u8;
+  if !nat[0].has_gw {
+    argv_mac := [4] string.["route", "-n", "get", "default"];
+    r_mac := proc_run(argv_mac[..], 400, out_buf[..], err_buf[..]);
+    if r_mac.status == 0 && !r_mac.timed_out && r_mac.out_n > 0 {
+      gw4: [4] u8;
+      if_buf: [64] u8;
+      if_len := oa_parse_macos_route_default(cast(string) out_buf[0..<r_mac.out_n], gw4[..], if_buf[..]);
+      if if_len >= 0 && bt_private_gateway_ok(gw4, false) {
+        nat[0].gw_ip4 = gw4;
+        nat[0].has_gw = true;
+        if if_len > 0 {
+          if_name := cast(string) if_buf[0..<if_len];
+          argv_ip := [3] string.["ipconfig", "getifaddr", if_name];
+          r_ip := proc_run(argv_ip[..], 400, out_buf[..], err_buf[..]);
+          if r_ip.status == 0 && !r_ip.timed_out && r_ip.out_n > 0 {
+            loc_s := bt_upnp_trim_xml(cast(string) out_buf[0..<r_ip.out_n]);
+            loc4: [4] u8;
+            if bt_upnp_parse_ipv4(loc_s, loc4[..]) && bt_upnp_private_ipv4_ok(loc4, false) {
+              nat[0].local_ip4 = loc4;
+              nat[0].has_local = true;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if !nat[0].has_gw {
+    argv_lin := [5] string.["ip", "-4", "route", "get", "1.1.1.1"];
+    r_lin := proc_run(argv_lin[..], 400, out_buf[..], err_buf[..]);
+    if r_lin.status == 0 && !r_lin.timed_out && r_lin.out_n > 0 {
+      gw4: [4] u8;
+      loc4: [4] u8;
+      if oa_parse_linux_ip_route_get(cast(string) out_buf[0..<r_lin.out_n], gw4[..], loc4[..])
+      && bt_private_gateway_ok(gw4, false) {
+        nat[0].gw_ip4 = gw4;
+        nat[0].has_gw = true;
+        if bt_upnp_private_ipv4_ok(loc4, false) {
+          nat[0].local_ip4 = loc4;
+          nat[0].has_local = true;
+        }
+      }
+    }
+  }
+}
+
+oa_nat_tcp_exchange :: (
+  ip4: [4] u8,
+  port: int,
+  req: [] u8,
+  resp_out: [] u8,
+  budget_ms: int
+) -> int #effects(all) {
+  if port < 1 || port > 65535 || req.count < 1 || budget_ms < 1 { return -1; }
+  addr16: [16] u8;
+  for i: 0..<4 { addr16[i] = ip4[i]; }
+  h := sock_connect_async(CXSOCK_IPV4, addr16[..], port);
+  if h < 0 { return -1; }
+
+  deadline := cxsock_now_ms() + budget_ms;
+  connected := false;
+  sent := 0;
+  got_n := 0;
+  tcp_h := [1] int.[h];
+  tcp_w: [1] int;
+  tcp_g: [1] int;
+  udp_e: [1] int;
+
+  while true {
+    now := cxsock_now_ms();
+    rem := deadline - now;
+    if rem <= 0 { break; }
+    if !connected {
+      tcp_w[0] = CXNET_WRITE;
+      _ = cxnet_poll(tcp_h[..], tcp_w[..], tcp_g[..], udp_e[0..<0], udp_e[0..<0], udp_e[0..<0], rem);
+      fin := cxsock_connect_finish(h);
+      if fin == 0 {
+        connected = true;
+      } else if fin != CXSOCK_TIMEOUT {
+        _ = cxsock_close(h);
+        return -1;
+      }
+      continue;
+    }
+    if sent < req.count {
+      w := cxsock_write_from(h, req[sent..<req.count]);
+      if w < 0 { _ = cxsock_close(h); return -1; }
+      if w > 0 { sent += w; continue; }
+      tcp_w[0] = CXNET_WRITE;
+      _ = cxnet_poll(tcp_h[..], tcp_w[..], tcp_g[..], udp_e[0..<0], udp_e[0..<0], udp_e[0..<0], rem);
+      continue;
+    }
+    if resp_out.count == 0 {
+      _ = cxsock_close(h);
+      return 0;
+    }
+    if got_n >= resp_out.count { break; }
+    tcp_w[0] = CXNET_READ;
+    _ = cxnet_poll(tcp_h[..], tcp_w[..], tcp_g[..], udp_e[0..<0], udp_e[0..<0], udp_e[0..<0], rem);
+    r := cxsock_read_into(h, resp_out[got_n..<resp_out.count]);
+    if r < 0 { break; }
+    if r > 0 { got_n += r; }
+  }
+  _ = cxsock_close(h);
+  return got_n;
+}
+
+oa_nat_pmp_map_one :: (
+  h: int,
+  nat: [] SwarmNatState,
+  op: int,
+  internal_port: int
+) -> BtNatPmpMapResp #effects(all) {
+  res: BtNatPmpMapResp;
+  req: [12] u8;
+  n := bt_natpmp_encode_map(
+    nat[0].gw_ip4,
+    false,
+    op,
+    internal_port,
+    internal_port,
+    BT_NATPMP_DEFAULT_LIFETIME_SEC,
+    req[..]
+  );
+  if n != 12 { return res; }
+  gw_ep := udp_ep4(nat[0].gw_ip4[0], nat[0].gw_ip4[1], nat[0].gw_ip4[2], nat[0].gw_ip4[3], BT_NATPMP_PORT);
+  rx: [64] u8;
+  tcp_e: [1] int;
+  udp_h := [1] int.[h];
+  udp_w := [1] int.[CXNET_READ];
+  udp_g: [1] int;
+
+  for attempt: 0..<2 {
+    _ = udp_send_ep(h, gw_ep, req[..]);
+    deadline := cxsock_now_ms() + 200;
+    while true {
+      rem := deadline - cxsock_now_ms();
+      if rem <= 0 { break; }
+      _ = cxnet_poll(tcp_e[0..<0], tcp_e[0..<0], tcp_e[0..<0], udp_h[..], udp_w[..], udp_g[..], rem);
+      got := udp_recv_ep(h, rx[..]);
+      if got.status != 0 { continue; }
+      if got.from.family != CXSOCK_IPV4 { continue; }
+      from4 := [4] u8.[got.from.addr[0], got.from.addr[1], got.from.addr[2], got.from.addr[3]];
+      if !bt_natpmp_responder_ok(nat[0].gw_ip4, from4, got.from.port, BT_NATPMP_PORT, false) { continue; }
+      dec := bt_natpmp_decode_map(rx[0..<got.bytes], op, internal_port, nat[0].pmp_epoch, nat[0].pmp_has_epoch);
+      if dec.status == BT_NAT_OK {
+        nat[0].pmp_epoch = dec.epoch;
+        nat[0].pmp_has_epoch = true;
+        return dec;
+      }
+    }
+  }
+  return res;
+}
+
+oa_nat_try_natpmp :: (nat: [] SwarmNatState, port: int, now_ms: int) -> bool #effects(all) {
+  if !nat[0].has_gw || port < 1 || port > 65535 { return false; }
+  if !bt_private_gateway_ok(nat[0].gw_ip4, false) { return false; }
+  h := cxudp2_bind(CXSOCK_IPV4, 0, 0);
+  if h < 0 { return false; }
+
+  r_tcp := oa_nat_pmp_map_one(h, nat, BT_NATPMP_OP_TCP, port);
+  r_udp := oa_nat_pmp_map_one(h, nat, BT_NATPMP_OP_UDP, port);
+  _ = cxudp2_close(h);
+
+  if r_tcp.status == BT_NAT_OK || r_udp.status == BT_NAT_OK {
+    ext_p := ifx r_tcp.status == BT_NAT_OK then r_tcp.external_port else r_udp.external_port;
+    life_u := ifx r_tcp.status == BT_NAT_OK then r_tcp.lifetime_sec else r_udp.lifetime_sec;
+    renew_u := ifx r_tcp.status == BT_NAT_OK then r_tcp.renew_after_sec else r_udp.renew_after_sec;
+    renew_s := ifx renew_u >= 60 then cast(int) renew_u else 1800;
+    nat[0].mapped = true;
+    nat[0].proto = OA_NAT_PROTO_NATPMP;
+    nat[0].internal_port = port;
+    nat[0].external_port = ext_p;
+    nat[0].lease_sec = cast(int) life_u;
+    nat[0].renew_at_ms = now_ms + renew_s * 1000;
+    return true;
+  }
+  return false;
+}
+
+oa_nat_upnp_discover_ctrl :: (nat: [] SwarmNatState) -> BtUpnpEndpoint #effects(all) {
+  out: BtUpnpEndpoint;
+  h := cxudp2_bind(CXSOCK_IPV4, 0, 0);
+  if h < 0 { return out; }
+
+  ssdp_ep := udp_ep4(239, 255, 255, 250, BT_UPNP_SSDP_PORT);
+  mreq: [256] u8;
+  n1 := bt_upnp_encode_msearch(BT_UPNP_SVC_WANIP, mreq[..]);
+  if n1 > 0 { _ = udp_send_ep(h, ssdp_ep, mreq[0..<n1]); }
+  n2 := bt_upnp_encode_msearch(BT_UPNP_SVC_WANPPP, mreq[..]);
+  if n2 > 0 { _ = udp_send_ep(h, ssdp_ep, mreq[0..<n2]); }
+
+  rx: [4096] u8;
+  tcp_e: [1] int;
+  udp_h := [1] int.[h];
+  udp_w := [1] int.[CXNET_READ];
+  udp_g: [1] int;
+  deadline := cxsock_now_ms() + 450;
+
+  while true {
+    rem := deadline - cxsock_now_ms();
+    if rem <= 0 { break; }
+    _ = cxnet_poll(tcp_e[0..<0], tcp_e[0..<0], tcp_e[0..<0], udp_h[..], udp_w[..], udp_g[..], rem);
+    got := udp_recv_ep(h, rx[..]);
+    if got.status != 0 || got.from.family != CXSOCK_IPV4 { continue; }
+    from4 := [4] u8.[got.from.addr[0], got.from.addr[1], got.from.addr[2], got.from.addr[3]];
+    desc_ep := bt_upnp_parse_ssdp_location(cast(string) rx[0..<got.bytes], from4, false);
+    if desc_ep.status != BT_UPNP_OK { continue; }
+
+    get_req: [512] u8;
+    gn := bt_upnp_encode_http_get(desc_ep, false, get_req[..]);
+    if gn <= 0 { continue; }
+    xml_resp: [16384] u8;
+    xn := oa_nat_tcp_exchange(desc_ep.host_ip4, desc_ep.port, get_req[0..<gn], xml_resp[..], 450);
+    if xn <= 0 { continue; }
+    ctrl_ep := bt_upnp_parse_control_url(cast(string) xml_resp[0..<xn], desc_ep, from4, false);
+    if ctrl_ep.status == BT_UPNP_OK {
+      out = ctrl_ep;
+      break;
+    }
+  }
+  _ = cxudp2_close(h);
+  return out;
+}
+
+oa_nat_try_upnp :: (nat: [] SwarmNatState, port: int, now_ms: int) -> bool #effects(all) {
+  if !nat[0].has_local || port < 1 || port > 65535 { return false; }
+  ctrl_ep := nat[0].upnp_ep;
+  if ctrl_ep.status != BT_UPNP_OK {
+    ctrl_ep = oa_nat_upnp_discover_ctrl(nat);
+    if ctrl_ep.status != BT_UPNP_OK { return false; }
+  }
+  if !bt_upnp_subnet24_ok(nat[0].local_ip4, ctrl_ep.host_ip4, false) { return false; }
+
+  soap_req: [2048] u8;
+  soap_resp: [2048] u8;
+  tcp_ok := false;
+  udp_ok := false;
+
+  nt := bt_upnp_encode_add_mapping(
+    ctrl_ep,
+    nat[0].local_ip4,
+    false,
+    port,
+    port,
+    true,
+    BT_NATPMP_DEFAULT_LIFETIME_SEC,
+    soap_req[..]
+  );
+  if nt > 0 {
+    rn := oa_nat_tcp_exchange(ctrl_ep.host_ip4, ctrl_ep.port, soap_req[0..<nt], soap_resp[..], 450);
+    if rn > 0 && bt_upnp_soap_response_ok(cast(string) soap_resp[0..<rn]) {
+      tcp_ok = true;
+    }
+  }
+
+  nu := bt_upnp_encode_add_mapping(
+    ctrl_ep,
+    nat[0].local_ip4,
+    false,
+    port,
+    port,
+    false,
+    BT_NATPMP_DEFAULT_LIFETIME_SEC,
+    soap_req[..]
+  );
+  if nu > 0 {
+    rn := oa_nat_tcp_exchange(ctrl_ep.host_ip4, ctrl_ep.port, soap_req[0..<nu], soap_resp[..], 450);
+    if rn > 0 && bt_upnp_soap_response_ok(cast(string) soap_resp[0..<rn]) {
+      udp_ok = true;
+    }
+  }
+
+  if tcp_ok || udp_ok {
+    nat[0].mapped = true;
+    nat[0].proto = OA_NAT_PROTO_UPNP;
+    nat[0].internal_port = port;
+    nat[0].external_port = port;
+    nat[0].upnp_ep = ctrl_ep;
+    nat[0].lease_sec = BT_NATPMP_DEFAULT_LIFETIME_SEC;
+    nat[0].renew_at_ms = now_ms + (BT_NATPMP_DEFAULT_LIFETIME_SEC / 2) * 1000;
+    return true;
+  }
+  return false;
+}
+
+oa_nat_setup :: (nat: [] SwarmNatState, port: int, now_ms: int) #effects(all) {
+  nat[0] = SwarmNatState.{};
+  if port < 1 || port > 65535 { return; }
+  off_buf: [32] u8;
+  off := proc_getenv("OPENAGENTS_NO_NAT", off_buf[..]);
+  if off == "1" || off == "true" { return; }
+
+  oa_discover_nat_gateway(nat);
+  if oa_nat_try_natpmp(nat, port, now_ms) { return; }
+  _ = oa_nat_try_upnp(nat, port, now_ms);
+}
+
+oa_nat_maybe_renew :: (nat: [] SwarmNatState, now_ms: int) #effects(all) {
+  if !nat[0].mapped || nat[0].renew_at_ms <= 0 || now_ms < nat[0].renew_at_ms { return; }
+  port := nat[0].internal_port;
+  ok := false;
+  if nat[0].proto == OA_NAT_PROTO_NATPMP {
+    ok = oa_nat_try_natpmp(nat, port, now_ms);
+    if !ok { ok = oa_nat_try_upnp(nat, port, now_ms); }
+  } else if nat[0].proto == OA_NAT_PROTO_UPNP {
+    ok = oa_nat_try_upnp(nat, port, now_ms);
+    if !ok { ok = oa_nat_try_natpmp(nat, port, now_ms); }
+  }
+  if !ok {
+    nat[0].mapped = false;
+    nat[0].proto = OA_NAT_PROTO_NONE;
+    nat[0].external_port = 0;
+    nat[0].renew_at_ms = 0;
+  }
+}
+
+oa_nat_unmap :: (nat: [] SwarmNatState) #effects(all) {
+  if !nat[0].mapped { return; }
+  if nat[0].proto == OA_NAT_PROTO_NATPMP && nat[0].has_gw {
+    h := cxudp2_bind(CXSOCK_IPV4, 0, 0);
+    if h >= 0 {
+      pkt_t: [12] u8;
+      pkt_u: [12] u8;
+      pt := bt_natpmp_unmap_fast(nat[0].gw_ip4, false, BT_NATPMP_OP_TCP, nat[0].internal_port, BT_NATPMP_UNMAP_MAX_MS, pkt_t[..]);
+      pu := bt_natpmp_unmap_fast(nat[0].gw_ip4, false, BT_NATPMP_OP_UDP, nat[0].internal_port, BT_NATPMP_UNMAP_MAX_MS, pkt_u[..]);
+      gw_ep := udp_ep4(nat[0].gw_ip4[0], nat[0].gw_ip4[1], nat[0].gw_ip4[2], nat[0].gw_ip4[3], BT_NATPMP_PORT);
+      if pt.status == BT_NAT_OK { _ = udp_send_ep(h, gw_ep, pkt_t[0..<pt.frame_bytes]); }
+      if pu.status == BT_NAT_OK { _ = udp_send_ep(h, gw_ep, pkt_u[0..<pu.frame_bytes]); }
+      t0 := cxsock_now_ms();
+      rem := bt_natpmp_unmap_remaining_ms(0, pt.budget_ms);
+      if rem > 0 {
+        tcp_e: [1] int;
+        udp_h := [1] int.[h];
+        udp_w := [1] int.[CXNET_READ];
+        udp_g: [1] int;
+        _ = cxnet_poll(tcp_e[0..<0], tcp_e[0..<0], tcp_e[0..<0], udp_h[..], udp_w[..], udp_g[..], rem);
+        _ = bt_natpmp_unmap_remaining_ms(cxsock_now_ms() - t0, pt.budget_ms);
+      }
+      _ = cxudp2_close(h);
+    }
+  } else if nat[0].proto == OA_NAT_PROTO_UPNP && nat[0].upnp_ep.status == BT_UPNP_OK {
+    soap_del: [1536] u8;
+    empty_rx: [1] u8;
+    dt := bt_upnp_encode_delete_mapping(nat[0].upnp_ep, false, nat[0].external_port, true, BT_UPNP_UNMAP_MAX_MS, soap_del[..]);
+    if dt.status == BT_UPNP_OK {
+      _ = oa_nat_tcp_exchange(nat[0].upnp_ep.host_ip4, nat[0].upnp_ep.port, soap_del[0..<dt.http_bytes], empty_rx[0..<0], dt.budget_ms);
+    }
+    du := bt_upnp_encode_delete_mapping(nat[0].upnp_ep, false, nat[0].external_port, false, BT_UPNP_UNMAP_MAX_MS, soap_del[..]);
+    if du.status == BT_UPNP_OK {
+      _ = oa_nat_tcp_exchange(nat[0].upnp_ep.host_ip4, nat[0].upnp_ep.port, soap_del[0..<du.http_bytes], empty_rx[0..<0], du.budget_ms);
+    }
+  }
+  nat[0].mapped = false;
+  nat[0].proto = OA_NAT_PROTO_NONE;
+  nat[0].external_port = 0;
+  nat[0].renew_at_ms = 0;
+}
+
+oa_hp_ep_from_udp :: (ep: UdpEndpoint) -> BtHpEndpoint {
+  if ep.family == CXSOCK_IPV4 && ep.port >= 1 && ep.port <= 65535 {
+    return bt_hp_ep4(ep.addr[0], ep.addr[1], ep.addr[2], ep.addr[3], ep.port);
+  }
+  if ep.family == CXSOCK_IPV6 && ep.port >= 1 && ep.port <= 65535 {
+    a16 := ep.addr;
+    return bt_hp_ep6(a16[..], ep.port);
+  }
+  return BtHpEndpoint.{};
+}
+
+oa_udp_ep_from_hp :: (ep: BtHpEndpoint) -> UdpEndpoint {
+  if ep.addr_type == BT_HP_ADDR_IPV4 {
+    return udp_ep4(ep.addr[0], ep.addr[1], ep.addr[2], ep.addr[3], ep.port);
+  }
+  if ep.addr_type == BT_HP_ADDR_IPV6 {
+    a16 := ep.addr;
+    return udp_ep6(a16[..], ep.port);
+  }
+  return UdpEndpoint.{};
+}
+
+oa_hp_encode_ext_frame :: (peer_ext_id: int, msg: BtHpMessage, out_frame: [] u8) -> int #effects(all) {
+  if peer_ext_id < 1 || peer_ext_id > 255 || out_frame.count < 6 + BT_HP_IPV4_BYTES { return -1; }
+  n := bt_hp_encode(msg, out_frame[6..<out_frame.count]);
+  if n <= 0 { return -1; }
+  return bt_wire_wrap_extended(peer_ext_id, n, out_frame);
 }
 
 // ---- 1. Streaming O_RDONLY BEP 52 File Hasher & .torrent Cache ----
@@ -518,6 +1048,8 @@ SwarmSeedConn :: struct {
   supports_extended: bool;
   supports_v2: bool;
   ext_ut_metadata: int;
+  ext_ut_holepunch: int;
+  hp_session: BtHpSession;
   am_choking: bool;
   peer_choking: bool;
   peer_interested: bool;
@@ -547,6 +1079,14 @@ SwarmSeedConn :: struct {
 SwarmSeedDaemon :: struct {
   listen_h: int;
   listen_port: int;
+  udp_h: int;
+  utp_enabled: bool;
+  nat: [1] SwarmNatState;
+  holepunch_attempts: int;
+  holepunch_hits: int;
+  utp_slots: [OA_SWARM_UTP_CONNS] SwarmUtpSlot;
+  utp_rx_ring: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  utp_tx_ring: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
   lsd_enabled: bool;
   lsd_port: int;
   lsd_h4: int;
@@ -877,6 +1417,12 @@ oa_seed_emit_telemetry :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
   jo_key(o[..], "pylonRelays"); jo_int(o[..], d[0].pylon_relays);
   jo_key(o[..], "pylonBeacons"); jo_int(o[..], d[0].pylon_beacons);
   jo_key(o[..], "pylonPeerHits"); jo_int(o[..], d[0].pylon_peer_hits);
+  jo_key(o[..], "natMapped"); jo_bool(o[..], d[0].nat[0].mapped);
+  jo_key(o[..], "natProtocol"); jo_str(o[..], oa_nat_proto_name(d[0].nat[0].proto));
+  jo_key(o[..], "externalPort"); jo_int(o[..], d[0].nat[0].external_port);
+  jo_key(o[..], "utpEnabled"); jo_bool(o[..], d[0].utp_enabled);
+  jo_key(o[..], "holepunchAttempts"); jo_int(o[..], d[0].holepunch_attempts);
+  jo_key(o[..], "holepunchHits"); jo_int(o[..], d[0].holepunch_hits);
   jo_end(o[..]);
 
   // Trackers (strictly redacted via #authority oa_redact_tracker_url):
@@ -965,13 +1511,16 @@ oa_seed_emit_telemetry :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
     }
 
     tid := oa_seed_entry_id(e, id_hex[..]);
-    dname := ifx e.name_len > 0 then cast(string) e.name_buf[0..<e.name_len] else fs_base(epath);
+    dname_buf: [256] u8;
+    raw_dname := ifx e.name_len > 0 then cast(string) e.name_buf[0..<e.name_len] else fs_base(epath);
+    dname := oa_format_display_name(raw_dname, epath, dname_buf[..]);
     rpath := ifx e.rel_path_len > 0 then cast(string) e.rel_path_buf[0..<e.rel_path_len] else fs_base(epath);
     btih_s := ifx merged_has_v1 then oa_hex_encode(merged_ih1[..], ih1_hex[..]) else "";
     btmh_s := ifx merged_has_v2 then oa_hex_encode(merged_ih2[..], ih2_hex[..]) else "";
     proot_s := oa_hex_encode(e.pieces_root[..], root_hex[..]);
     sha_s := ifx e.has_sha256 then cast(string) e.sha256_hex[..] else "";
-    mag_s := oa_build_public_magnet(dname, merged_has_v1, merged_ih1, merged_has_v2, merged_ih2, mag_buf[..]);
+    mag_dn := ifx bt_component_safe(dname) then dname else fs_base(epath);
+    mag_s := oa_build_public_magnet(mag_dn, merged_has_v1, merged_ih1, merged_has_v2, merged_ih2, mag_buf[..]);
     bf_s := ifx merged_vfailed then "" else oa_full_bitfield_hex(e.piece_count, bf_hex_buf[..]);
     ed_s := ifx merged_has_v1 && merged_has_v2 then "hybrid" else (ifx merged_has_v2 then "v2" else "v1");
 
@@ -1400,15 +1949,10 @@ oa_seed_fill_entry_labels :: (
   d[0].entries[slot].leechers = 0;
 
   base := fs_base(path);
-  if meta.name_len > 0 {
-    nc := ifx meta.name_len <= 256 then meta.name_len else 256;
-    for k: 0..<nc { d[0].entries[slot].name_buf[k] = meta.name_buf[k]; }
-    d[0].entries[slot].name_len = nc;
-  } else {
-    nc := ifx base.count <= 256 then base.count else 256;
-    for k: 0..<nc { d[0].entries[slot].name_buf[k] = base[k]; }
-    d[0].entries[slot].name_len = nc;
-  }
+  mname := meta.name_buf;
+  raw_label := ifx meta.name_len > 0 then cast(string) mname[0..<meta.name_len] else base;
+  fmt_label := oa_format_display_name(raw_label, path, d[0].entries[slot].name_buf[..]);
+  d[0].entries[slot].name_len = fmt_label.count;
 
   if fe.path_len > 0 && fe.path_off + fe.path_len <= arena.count {
     rc := ifx fe.path_len <= 256 then fe.path_len else 256;
@@ -2110,13 +2654,108 @@ oa_seed_close_all :: (d: [] SwarmSeedDaemon) #effects(all) {
       d[0].entries[s].used = false;
     }
   }
+  oa_nat_unmap(d[0].nat[..]);
   if d[0].listen_h >= 0 {
     _ = cxsock_close(d[0].listen_h);
     d[0].listen_h = -1;
   }
+  if d[0].udp_h >= 0 {
+    _ = cxudp2_close(d[0].udp_h);
+    d[0].udp_h = -1;
+  }
+  d[0].utp_enabled = false;
   if d[0].lsd_h4 >= 0 {
     _ = cxudp2_close(d[0].lsd_h4);
     d[0].lsd_h4 = -1;
+  }
+}
+
+oa_seed_conn_hp_ep :: (c: SwarmSeedConn) -> BtHpEndpoint {
+  if c.remote_ep.family == CXSOCK_IPV4 && c.remote_port >= 1 && c.remote_port <= 65535 {
+    ep := c.remote_ep;
+    ep.port = c.remote_port;
+    return oa_hp_ep_from_udp(ep);
+  }
+  if c.remote_ip_len > 0 && c.remote_port >= 1 && c.remote_port <= 65535 {
+    ip4: [4] u8;
+    rip := c.remote_ip_buf;
+    if bt_upnp_parse_ipv4(cast(string) rip[0..<c.remote_ip_len], ip4[..]) {
+      return bt_hp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], c.remote_port);
+    }
+  }
+  return BtHpEndpoint.{};
+}
+
+oa_seed_utp_find_or_alloc :: (d: [] SwarmSeedDaemon, ep: UdpEndpoint, now_ms: int) -> int {
+  oldest := -1;
+  oldest_ms := now_ms + 1;
+  for i: 0..<OA_SWARM_UTP_CONNS {
+    if d[0].utp_slots[i].used && bt_endpoint_same(d[0].utp_slots[i].remote_ep, ep) {
+      return i;
+    }
+    if !d[0].utp_slots[i].used { return i; }
+    if d[0].utp_slots[i].last_active_ms < oldest_ms {
+      oldest_ms = d[0].utp_slots[i].last_active_ms;
+      oldest = i;
+    }
+  }
+  return oldest;
+}
+
+oa_seed_utp_punch :: (d: [] SwarmSeedDaemon, peer: BtHpEndpoint, now_ms: int) -> bool #effects(all) {
+  if !d[0].utp_enabled || d[0].udp_h < 0 || !bt_hp_ep_valid(peer) { return false; }
+  uep := oa_udp_ep_from_hp(peer);
+  if uep.family != CXSOCK_IPV4 { return false; }
+  idx := oa_seed_utp_find_or_alloc(d, uep, now_ms);
+  if idx < 0 { return false; }
+  conn_id := ((now_ms & 0x3FFF) + idx * 2) & 0xFFFE;
+  if !bt_utp_conn_init(d[0].utp_slots[idx].conn[..], OA_SWARM_UTP_SLOT_CAP, conn_id, 1) { return false; }
+  syn_pkt: [BT_UTP_HDR_BYTES] u8;
+  n := bt_utp_start_connect(d[0].utp_slots[idx].conn[..], now_ms * 1000, syn_pkt[..]);
+  if n != BT_UTP_HDR_BYTES { return false; }
+  d[0].utp_slots[idx].used = true;
+  d[0].utp_slots[idx].from_holepunch = true;
+  d[0].utp_slots[idx].counted_hit = false;
+  d[0].utp_slots[idx].remote_ep = uep;
+  d[0].utp_slots[idx].last_active_ms = now_ms;
+  _ = udp_send_ep(d[0].udp_h, uep, syn_pkt[0..<n]);
+  return true;
+}
+
+oa_seed_poll_udp_utp :: (d: [] SwarmSeedDaemon, now_ms: int) #effects(all) {
+  if !d[0].utp_enabled || d[0].udp_h < 0 { return; }
+  rx: [2048] u8;
+  delivered: [256] u8;
+  tx_pkt: [256] u8;
+  now_us := now_ms * 1000;
+
+  while true {
+    got := udp_recv_ep(d[0].udp_h, rx[..]);
+    if got.status != 0 { break; }
+    if got.bytes < 8 { continue; }
+    kind := bt_udp_packet_kind(rx[0..<got.bytes]);
+    if kind != BT_UDP_KIND_UTP { continue; }
+
+    idx := oa_seed_utp_find_or_alloc(d, got.from, now_ms);
+    if idx < 0 { continue; }
+    if !d[0].utp_slots[idx].used || !bt_endpoint_same(d[0].utp_slots[idx].remote_ep, got.from) {
+      conn_id := ((now_ms & 0x3FFF) + idx * 2) & 0xFFFE;
+      if !bt_utp_conn_init(d[0].utp_slots[idx].conn[..], OA_SWARM_UTP_SLOT_CAP, conn_id, 1) { continue; }
+      d[0].utp_slots[idx].used = true;
+      d[0].utp_slots[idx].from_holepunch = false;
+      d[0].utp_slots[idx].counted_hit = false;
+      d[0].utp_slots[idx].remote_ep = got.from;
+    }
+    d[0].utp_slots[idx].last_active_ms = now_ms;
+    _ = bt_utp_on_udp(d[0].utp_slots[idx].conn[..], d[0].utp_rx_ring[..], now_us, rx[0..<got.bytes], delivered[..]);
+    if d[0].utp_slots[idx].conn[0].state == BT_UTP_CONNECTED && d[0].utp_slots[idx].from_holepunch && !d[0].utp_slots[idx].counted_hit {
+      d[0].utp_slots[idx].counted_hit = true;
+      d[0].holepunch_hits += 1;
+    }
+    sn := bt_utp_poll_send(d[0].utp_slots[idx].conn[..], d[0].utp_tx_ring[..], now_us, tx_pkt[..]);
+    if sn > 0 {
+      _ = udp_send_ep(d[0].udp_h, got.from, tx_pkt[0..<sn]);
+    }
   }
 }
 
@@ -2373,7 +3012,61 @@ oa_seed_drain_rx :: (d: [] SwarmSeedDaemon, cid: int, now_ms: int) #effects(all)
           eh := bt_ext_decode_handshake(d[0].conns[cid].rx_buf[ps..<pe]);
           if eh.ok {
             d[0].conns[cid].ext_ut_metadata = eh.ut_metadata;
+            d[0].conns[cid].ext_ut_holepunch = eh.ut_holepunch;
             if eh.listen_port > 0 { d[0].conns[cid].remote_port = eh.listen_port; }
+          }
+        } else if f.ext_id == BT_EXT_LOCAL_HOLEPUNCH {
+          hp_pkt := d[0].conns[cid].rx_buf[ps..<pe];
+          hp_dec := bt_hp_decode(hp_pkt);
+          if hp_dec.status == BT_HP_OK {
+            if hp_dec.msg_type == BT_HP_RENDEZVOUS {
+              sender_ep := oa_seed_conn_hp_ep(d[0].conns[cid]);
+              rpeers: [OA_SWARM_SEED_CONNS] BtHpRelayPeer;
+              rcids: [OA_SWARM_SEED_CONNS] int;
+              nrp := 0;
+              cslot_hp := d[0].conns[cid].slot;
+              for k: 0..<OA_SWARM_SEED_CONNS {
+                if !d[0].conns[k].used || !d[0].conns[k].got_handshake || d[0].conns[k].slot != cslot_hp { continue; }
+                kep := oa_seed_conn_hp_ep(d[0].conns[k]);
+                if !bt_hp_ep_valid(kep) { continue; }
+                rpeers[nrp] = BtHpRelayPeer.{
+                  endpoint = kep,
+                  connected = true,
+                  supports_holepunch = d[0].conns[k].ext_ut_holepunch > 0
+                };
+                rcids[nrp] = k;
+                nrp += 1;
+              }
+              rdec := bt_hp_relay_handle(sender_ep, hp_pkt, rpeers[0..<nrp]);
+              if rdec.accepted {
+                d[0].holepunch_attempts += 1;
+                hp_wire: [6 + BT_HP_IPV6_BYTES] u8;
+                if rdec.send_to_sender && d[0].conns[cid].ext_ut_holepunch > 0 {
+                  hn := oa_hp_encode_ext_frame(d[0].conns[cid].ext_ut_holepunch, rdec.sender_msg, hp_wire[..]);
+                  if hn > 0 { _ = oa_seed_conn_queue(d[0].conns[cid..<cid + 1], hp_wire[0..<hn]); }
+                }
+                if rdec.send_to_target && rdec.target_index >= 0 && rdec.target_index < nrp {
+                  tcid := rcids[rdec.target_index];
+                  if d[0].conns[tcid].ext_ut_holepunch > 0 {
+                    hn2 := oa_hp_encode_ext_frame(d[0].conns[tcid].ext_ut_holepunch, rdec.target_msg, hp_wire[..]);
+                    if hn2 > 0 {
+                      _ = oa_seed_conn_queue(d[0].conns[tcid..<tcid + 1], hp_wire[0..<hn2]);
+                      d[0].holepunch_hits += 1;
+                    }
+                  }
+                }
+              }
+            } else {
+              ev := bt_hp_on_relay_msg(d[0].conns[cid].hp_session, hp_pkt);
+              d[0].conns[cid].hp_session = ev.session;
+              if ev.action == BT_HP_ACT_PUNCH_UTP {
+                d[0].holepunch_attempts += 1;
+                _ = oa_seed_utp_punch(d, ev.punch_peer, now_ms);
+                if ev.punch_peer.addr_type == BT_HP_ADDR_IPV4 && d[0].conns[cid].slot >= 0 {
+                  _ = oa_seed_dial_peer(d, d[0].conns[cid].slot, oa_udp_ep_from_hp(ev.punch_peer), false, now_ms);
+                }
+              }
+            }
           }
         } else if f.ext_id == BT_EXT_LOCAL_METADATA && d[0].conns[cid].ext_ut_metadata > 0 {
           mr := bt_ut_metadata_decode(d[0].conns[cid].rx_buf[ps..<pe]);
@@ -2516,6 +3209,12 @@ oa_seed_run :: (
   initial_paths: [] const string
 ) -> int #effects(all) {
   d[0].listen_h = -1;
+  d[0].udp_h = -1;
+  d[0].utp_enabled = false;
+  d[0].nat[0] = SwarmNatState.{};
+  d[0].holepunch_attempts = 0;
+  d[0].holepunch_hits = 0;
+  for u: 0..<OA_SWARM_UTP_CONNS { d[0].utp_slots[u] = SwarmUtpSlot.{}; }
   d[0].lsd_h4 = -1;
   d[0].lsd_enabled = false;
   d[0].lsd_announces_sent = 0;
@@ -2547,6 +3246,13 @@ oa_seed_run :: (
   d[0].listen_h = lsn;
   d[0].listen_port = cxsock_port(lsn);
 
+  // Bind UDP swarm socket on the same listen port for BEP 29 uTP + BEP 55 ut_holepunch probes:
+  uh := cxudp2_bind(CXSOCK_IPV4, d[0].listen_port, 1);
+  if uh >= 0 {
+    d[0].udp_h = uh;
+    d[0].utp_enabled = true;
+  }
+
   if enable_lsd {
     lp := ifx lsd_port > 0 then lsd_port else UDP_LSD_PORT;
     h4 := cxudp2_bind(CXSOCK_IPV4, lp, 1);
@@ -2564,6 +3270,7 @@ oa_seed_run :: (
   }
 
   now0 := cxsock_now_ms();
+  oa_nat_setup(d[0].nat[..], d[0].listen_port, now0);
   d[0].window_start_ms = now0;
   d[0].last_telemetry_ms = now0;
   d[0].last_lsd_ms = 0;
@@ -2689,13 +3396,17 @@ oa_seed_run :: (
       }
     }
 
-    // Poll TCP sockets:
+    // Renew NAT-PMP / UPnP-IGD lease before expiry & drain inbound uTP/holepunch UDP packets:
+    oa_nat_maybe_renew(d[0].nat[..], now);
+    oa_seed_poll_udp_utp(d, now);
+
+    // Poll TCP & UDP sockets:
     tcp_h: [CXNET_POLL_MAX] int;
     tcp_w: [CXNET_POLL_MAX] int;
     tcp_g: [CXNET_POLL_MAX] int;
-    udp_h: [2] int;
-    udp_w: [2] int;
-    udp_g: [2] int;
+    udp_h: [4] int;
+    udp_w: [4] int;
+    udp_g: [4] int;
     nt := 0;
     nu := 0;
     if d[0].listen_h >= 0 {
@@ -2718,6 +3429,11 @@ oa_seed_run :: (
     }
     if d[0].lsd_enabled && d[0].lsd_h4 >= 0 {
       udp_h[nu] = d[0].lsd_h4;
+      udp_w[nu] = CXNET_READ;
+      nu += 1;
+    }
+    if d[0].utp_enabled && d[0].udp_h >= 0 {
+      udp_h[nu] = d[0].udp_h;
       udp_w[nu] = CXNET_READ;
       nu += 1;
     }
@@ -2916,6 +3632,11 @@ SwarmFetchSession :: struct {
 
   listen_h: int;
   listen_port: int;
+  udp_h: int;
+  utp_enabled: bool;
+  nat: [1] SwarmNatState;
+  holepunch_attempts: int;
+  holepunch_hits: int;
   lsd_enabled: bool;
   lsd_port: int;
   lsd_h4: int;
@@ -3096,6 +3817,12 @@ oa_fetch_emit_progress :: (s: [] SwarmFetchSession, phase: string, now_ms: int, 
   jo_key(o[..], "pylonRelays"); jo_int(o[..], s[0].pylon_relays);
   jo_key(o[..], "pylonBeacons"); jo_int(o[..], s[0].pylon_beacons);
   jo_key(o[..], "pylonPeerHits"); jo_int(o[..], s[0].pylon_peer_hits);
+  jo_key(o[..], "natMapped"); jo_bool(o[..], s[0].nat[0].mapped);
+  jo_key(o[..], "natProtocol"); jo_str(o[..], oa_nat_proto_name(s[0].nat[0].proto));
+  jo_key(o[..], "externalPort"); jo_int(o[..], s[0].nat[0].external_port);
+  jo_key(o[..], "utpEnabled"); jo_bool(o[..], s[0].utp_enabled);
+  jo_key(o[..], "holepunchAttempts"); jo_int(o[..], s[0].holepunch_attempts);
+  jo_key(o[..], "holepunchHits"); jo_int(o[..], s[0].holepunch_hits);
   jo_end(o[..]);
 
   jo_key(o[..], "trackers"); jo_arr(o[..]);
@@ -3463,6 +4190,11 @@ oa_fetch_drain_rx :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, cid: int, n
           _ = oa_fetch_conn_queue(s[0].conns[cid..<cid + 1], hs_wire[..]);
           s[0].conns[cid].sent_handshake = true;
         }
+        if hs.supports_extended {
+          ext_wire: [512] u8;
+          en := bt_ext_encode_handshake(s[0].listen_port, 0, 128, ext_wire[..]);
+          if en > 0 { _ = oa_fetch_conn_queue(s[0].conns[cid..<cid + 1], ext_wire[0..<en]); }
+        }
         imsg: [5] u8;
         _ = bt_wire_encode_simple(BT_MSG_INTERESTED, imsg[..]);
         _ = oa_fetch_conn_queue(s[0].conns[cid..<cid + 1], imsg[..]);
@@ -3728,7 +4460,10 @@ oa_fetch_poll_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts, wait_ms: 
 
 oa_fetch_close :: (s: [] SwarmFetchSession) #effects(all) {
   for c: 0..<OA_SWARM_FETCH_CONNS { oa_fetch_drop_conn(s, c, false); }
+  oa_nat_unmap(s[0].nat[..]);
   if s[0].listen_h >= 0 { _ = cxsock_close(s[0].listen_h); s[0].listen_h = -1; }
+  if s[0].udp_h >= 0 { _ = cxudp2_close(s[0].udp_h); s[0].udp_h = -1; }
+  s[0].utp_enabled = false;
   if s[0].lsd_h4 >= 0 { _ = cxudp2_close(s[0].lsd_h4); s[0].lsd_h4 = -1; }
   if s[0].part_fd >= 0 { _ = file_close(s[0].part_fd); s[0].part_fd = -1; }
 }
@@ -4144,11 +4879,19 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
 
   for ep: opts.explicit_peers { _ = oa_fetch_add_peer(s, ep); }
 
-  // Bind ephemeral TCP listener + optional BEP 14 LAN LSD socket:
+  // Bind ephemeral TCP listener + matching UDP uTP/holepunch socket + optional BEP 14 LAN LSD socket:
   lsn := cxsock_listen_any(CXSOCK_IPV4, 0);
   if lsn >= 0 {
     s[0].listen_h = lsn;
     s[0].listen_port = cxsock_port(lsn);
+    uh := cxudp2_bind(CXSOCK_IPV4, s[0].listen_port, 1);
+    if uh >= 0 {
+      s[0].udp_h = uh;
+      s[0].utp_enabled = true;
+    }
+    if opts.explicit_peers.count == 0 {
+      oa_nat_setup(s[0].nat[..], s[0].listen_port, cxsock_now_ms());
+    }
   }
   if opts.enable_lsd {
     lp := ifx opts.lsd_port > 0 then opts.lsd_port else UDP_LSD_PORT;
@@ -4284,6 +5027,11 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
 oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(all) {
   s[0].part_fd = -1;
   s[0].listen_h = -1;
+  s[0].udp_h = -1;
+  s[0].utp_enabled = false;
+  s[0].nat[0] = SwarmNatState.{};
+  s[0].holepunch_attempts = 0;
+  s[0].holepunch_hits = 0;
   s[0].lsd_h4 = -1;
   s[0].lsd_enabled = false;
   s[0].last_lsd_ms = 0;
@@ -4589,4 +5337,112 @@ oa_run_fetch :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) -> int #effects(
   }
 
   return 0;
+}
+
+// ---- Unit Tests (#14599: NAT-PMP / UPnP-IGD / uTP / BEP 55 Holepunch / displayName) ----
+
+#test "generic model basenames format displayName as <parent>/<basename>" {
+  buf: [256] u8;
+  #assert oa_format_display_name("model.safetensors", "/models/Qwen3-8B/model.safetensors", buf[..]) == "Qwen3-8B/model.safetensors";
+  #assert oa_format_display_name("adapter_model.safetensors", "/loras/coding-v2/adapter_model.safetensors", buf[..]) == "coding-v2/adapter_model.safetensors";
+  #assert oa_format_display_name("tokenizer.json", "/models/Llama-3/tokenizer.json", buf[..]) == "Llama-3/tokenizer.json";
+  #assert oa_format_display_name("mtp.safetensors", "/models/DeepSeek-V3/mtp.safetensors", buf[..]) == "DeepSeek-V3/mtp.safetensors";
+  #assert oa_format_display_name("fp8_scales.safetensors", "/models/Qwen3-32B-FP8/fp8_scales.safetensors", buf[..]) == "Qwen3-32B-FP8/fp8_scales.safetensors";
+  // Empty raw_name falls back to file basename and still prefixes parent:
+  #assert oa_format_display_name("", "/cache/inkling-2/model.safetensors", buf[..]) == "inkling-2/model.safetensors";
+  // Non-generic filenames keep their basename unchanged:
+  #assert oa_format_display_name("Qwen3-8B-Q4_K_M.gguf", "/models/qwen/Qwen3-8B-Q4_K_M.gguf", buf[..]) == "Qwen3-8B-Q4_K_M.gguf";
+  // Root-level generic file without parent directory keeps bare basename:
+  #assert oa_format_display_name("model.safetensors", "/model.safetensors", buf[..]) == "model.safetensors";
+  #assert oa_format_display_name("model.safetensors", "model.safetensors", buf[..]) == "model.safetensors";
+}
+
+#test "NAT gateway parsers and protocol labels integrate NAT-PMP and UPnP-IGD codecs" {
+  #assert oa_nat_proto_name(OA_NAT_PROTO_NONE) == "none";
+  #assert oa_nat_proto_name(OA_NAT_PROTO_NATPMP) == "nat-pmp";
+  #assert oa_nat_proto_name(OA_NAT_PROTO_UPNP) == "upnp";
+
+  mac_out := "   route to: default\ndestination: default\n    gateway: 192.168.1.1\n  interface: en0\n";
+  gw: [4] u8;
+  iface: [32] u8;
+  if_len := oa_parse_macos_route_default(mac_out, gw[..], iface[..]);
+  #assert if_len == 3 && cast(string) iface[0..<if_len] == "en0";
+  #assert gw[0] == 192 && gw[1] == 168 && gw[2] == 1 && gw[3] == 1;
+  #assert bt_private_gateway_ok(gw, false);
+
+  lin_out := "1.1.1.1 via 10.0.0.1 dev eth0 src 10.0.0.42 uid 1000\n";
+  gw2: [4] u8;
+  loc2: [4] u8;
+  #assert oa_parse_linux_ip_route_get(lin_out, gw2[..], loc2[..]);
+  #assert gw2[0] == 10 && gw2[1] == 0 && gw2[2] == 0 && gw2[3] == 1;
+  #assert loc2[0] == 10 && loc2[1] == 0 && loc2[2] == 0 && loc2[3] == 42;
+  #assert bt_upnp_subnet24_ok(loc2, gw2, false);
+
+  // NAT-PMP TCP/UDP mapping + fast unmap codec integration:
+  req: [12] u8;
+  #assert bt_natpmp_encode_map(gw, false, BT_NATPMP_OP_TCP, 6898, 6898, BT_NATPMP_DEFAULT_LIFETIME_SEC, req[..]) == 12;
+  #assert bt_natpmp_encode_map(gw, false, BT_NATPMP_OP_UDP, 6898, 6898, BT_NATPMP_DEFAULT_LIFETIME_SEC, req[..]) == 12;
+  uplan := bt_natpmp_unmap_fast(gw, false, BT_NATPMP_OP_TCP, 6898, BT_NATPMP_UNMAP_MAX_MS, req[..]);
+  #assert uplan.status == BT_NAT_OK && uplan.frame_bytes == 12 && uplan.budget_ms == 100;
+
+  // UPnP-IGD SSDP M-SEARCH + Location + AddPortMapping / DeletePortMapping integration:
+  msearch: [256] u8;
+  #assert bt_upnp_encode_msearch(BT_UPNP_SVC_WANIP, msearch[..]) > 0;
+  ssdp := "HTTP/1.1 200 OK\r\nLocation: http://192.168.1.1:5000/rootDesc.xml\r\nST: urn:schemas-upnp-org:service:WANIPConnection:1\r\n\r\n";
+  dep := bt_upnp_parse_ssdp_location(ssdp, gw, false);
+  #assert dep.status == BT_UPNP_OK && dep.port == 5000;
+}
+
+#test "BEP 10 ut_holepunch advertisement, BEP 55 relay/client flow, and BEP 29 uTP punch handshake" {
+  // 1. BEP 10 extended handshake advertises m.ut_holepunch == BT_EXT_LOCAL_HOLEPUNCH:
+  eh_wire: [256] u8;
+  en := bt_ext_encode_handshake(6898, 512, OA_SWARM_REQ_CAP, eh_wire[..]);
+  #assert en > 6;
+  ef := bt_wire_read_frame(eh_wire[0..<en]);
+  #assert ef.status == BT_FRAME_OK && ef.msg_id == BT_MSG_EXTENDED && ef.ext_id == BT_EXT_HANDSHAKE;
+  eh := bt_ext_decode_handshake(eh_wire[ef.payload_start..<ef.payload_end]);
+  #assert eh.ok && eh.ut_holepunch == BT_EXT_LOCAL_HOLEPUNCH && eh.listen_port == 6898;
+
+  // 2. BEP 55 rendezvous -> relay -> connect -> uTP punch action:
+  init_ep := bt_hp_ep4(203, 0, 113, 10, 6898);
+  tgt_ep := bt_hp_ep4(198, 51, 100, 20, 6899);
+  rdv_pkt: [12] u8;
+  init_sess := bt_hp_start_rendezvous(init_ep, tgt_ep, rdv_pkt[..]);
+  #assert init_sess.state == BT_HP_STATE_WAIT_CONNECT;
+
+  rpeers := [1] BtHpRelayPeer.[BtHpRelayPeer.{endpoint = tgt_ep, connected = true, supports_holepunch = true}];
+  dec := bt_hp_relay_handle(init_ep, rdv_pkt[..], rpeers[..]);
+  #assert dec.accepted && dec.send_to_sender && dec.send_to_target && dec.target_index == 0;
+
+  ext_frame: [6 + BT_HP_IPV6_BYTES] u8;
+  fn := oa_hp_encode_ext_frame(BT_EXT_LOCAL_HOLEPUNCH, dec.sender_msg, ext_frame[..]);
+  #assert fn == 6 + BT_HP_IPV4_BYTES;
+  f_hp := bt_wire_read_frame(ext_frame[0..<fn]);
+  #assert f_hp.status == BT_FRAME_OK && f_hp.msg_id == BT_MSG_EXTENDED && f_hp.ext_id == BT_EXT_LOCAL_HOLEPUNCH;
+
+  ev := bt_hp_on_relay_msg(init_sess, ext_frame[f_hp.payload_start..<f_hp.payload_end]);
+  #assert ev.action == BT_HP_ACT_PUNCH_UTP && bt_hp_ep_equal(ev.punch_peer, tgt_ep);
+  uep := oa_udp_ep_from_hp(ev.punch_peer);
+  #assert uep.family == CXSOCK_IPV4 && uep.port == 6899 && uep.addr[0] == 198 && uep.addr[3] == 20;
+
+  // 3. BEP 29 uTP SYN -> STATE punch handshake + UDP packet classification:
+  c_a: [1] BtUtpConn;
+  c_b: [1] BtUtpConn;
+  rx_ring: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  tx_ring: [BT_UTP_WIN * OA_SWARM_UTP_SLOT_CAP] u8;
+  #assert bt_utp_conn_init(c_a[..], OA_SWARM_UTP_SLOT_CAP, 1000, 1);
+  #assert bt_utp_conn_init(c_b[..], OA_SWARM_UTP_SLOT_CAP, 2000, 1);
+  syn_wire: [64] u8;
+  sn := bt_utp_start_connect(c_a[..], 10000, syn_wire[..]);
+  #assert sn == BT_UTP_HDR_BYTES;
+  #assert bt_udp_packet_kind(syn_wire[0..<sn]) == BT_UDP_KIND_UTP;
+
+  deliv: [64] u8;
+  #assert bt_utp_on_udp(c_b[..], rx_ring[..], 12000, syn_wire[0..<sn], deliv[..]) == 0;
+  #assert c_b[0].state == BT_UTP_CONNECTED;
+  ack_wire: [64] u8;
+  an := bt_utp_poll_send(c_b[..], tx_ring[..], 12000, ack_wire[..]);
+  #assert an == BT_UTP_HDR_BYTES;
+  #assert bt_utp_on_udp(c_a[..], rx_ring[..], 14000, ack_wire[0..<an], deliv[..]) == 0;
+  #assert c_a[0].state == BT_UTP_CONNECTED;
 }
