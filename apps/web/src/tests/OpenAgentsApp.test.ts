@@ -4135,19 +4135,19 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
                 sessionId: "ses_parent_bg",
                 conversationId: "conv-bg-ui",
                 kind: "image",
-                status: "completed",
+                status: "running",
                 title: "Render architecture diagram",
                 command: "",
                 shellId: "",
                 cwd: "/work/openagents",
                 outputPath: "",
                 pid: null,
-                exitCode: 0,
+                exitCode: null,
                 signal: "",
                 path: "assets/arch.png",
                 model: "imagen-4",
                 startedAtMs: 1_700_000_005_000,
-                endedAtMs: 1_700_000_012_000,
+                endedAtMs: null,
                 outputPreview: ""
               }
             })

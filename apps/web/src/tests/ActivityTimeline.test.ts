@@ -754,7 +754,7 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         yield* play.expect(Locator.text("Syncing")).toExist()
         yield* play
           .expect(Locator.testId("working-row"))
-          .toHaveAttribute("title", "Syncing latest commits from GitHub · openagents, openagents.com")
+          .toHaveAttribute("title", "Syncing · Syncing latest commits from GitHub · openagents, openagents.com")
         yield* play.expect(Locator.text("Thinking")).toBeAbsent()
 
         // First real thought delta arrives -> phase clears and UI truthfully switches to Thinking…
