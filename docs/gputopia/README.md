@@ -28,6 +28,7 @@
 
 1. **[`01-repo-audit.md`](./01-repo-audit.md)** — Deep technical and UX audit of all 6 GPUtopia repos: routes, widgets, worker/hub protocols, EMA scheduler, fine-tuning loop, database/billing mechanics, security & scaling limitations from 2023, and an explicit **Keep / Upgrade / Retire** disposition matrix.
 2. **[`02-darklit-model-mesh-ux-spec.md`](./02-darklit-model-mesh-ux-spec.md)** — Concrete **Darklit UX Reboot Specification** reimagining GPUtopia's two-sided marketplace (`Buy` + `Sell` + `Mesh` + `Swarm`) inside OpenAgents' Darklit Design System (`#000000` void, Ring primitive, `InlinePair` / ≤ 640 px measure, zero descriptions at rest, USD-only v1.0 UI) backed by Psionic, `@coax/p2p`, PirateFace BEP-52 swarms, 5-class `Earn Mode`, `RFC-002`/`RFC-003`, and air-gapped tensor-delta sync.
+3. **[`03-mesh-web-mvp-spec.md`](./03-mesh-web-mvp-spec.md)** — Implementation-ready **`/mesh` Web App MVP Specification** wiring all 6 Darklit tabs (`Earn`, `Network`, `Playground`, `Forge`, `API`, `Credits`) to live `apps/web` Effect services, Convex persistence, `/api/v1/chat/completions` OpenAI compatibility, `SwarmXpRewardsService`, `DesktopHostHub`, `BehavioralSurgeryMarketplaceService`, and Stripe USD credits.
 
 ---
 
