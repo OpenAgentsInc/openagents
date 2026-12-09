@@ -1,5 +1,16 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
+import { SplineGraphState } from "@openagentsinc/ui"
+import {
+  AppPirateFaceRepoInfo,
+  AppPirateFaceSearchResult,
+  AppSwarmFilterTab,
+  AppSwarmInspectTorrentResult,
+  AppSwarmInspectorTab,
+  AppSwarmModalKind,
+  AppSwarmSortColumn,
+  AppSwarmSubmitResult
+} from "./swarmSchemas.ts"
 import { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer.ts"
 import {
   ContextChipRecord,
@@ -650,6 +661,99 @@ export const AppMsg = UiSchema.TaggedEnum({
   QuestionReplySettled: {
     id: Schema.String,
     ok: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
+  },
+
+  // Desktop BitTorrent v1+v2 (BEP 52) Swarm & Torrent Client UI (#14371) + Read-Only Monitor (#14372)
+  SwarmOpenedView: { hostId: Schema.optional(Schema.String) },
+  SwarmReadOnlySelectedHost: { hostId: Schema.String },
+  SwarmReadOnlyToggledRow: { torrentId: Schema.String },
+  SwarmToggledBundle: { bundleKey: Schema.String },
+  SwarmFilterTabSelected: { tab: AppSwarmFilterTab },
+  SwarmSearchFilterChanged: { value: Schema.String },
+  SwarmSortColumnClicked: { column: AppSwarmSortColumn },
+  SwarmSelectedTorrent: { torrentId: Schema.String },
+  SwarmClosedInspector: {},
+  SwarmToggledDetails: { open: Schema.Boolean },
+  SwarmToggledAdvanced: { open: Schema.Boolean },
+  SwarmRewardsSelected: { open: Schema.Boolean },
+  SwarmToggledSheetAdvanced: { open: Schema.Boolean },
+  SwarmGraphChanged: { state: SplineGraphState },
+  SwarmGraphOpenedTransfer: { torrentId: Schema.String },
+  SwarmInspectorTabSelected: { tab: AppSwarmInspectorTab },
+  SwarmSelectedDownloadLimit: { value: Schema.String },
+  SwarmCopiedValue: { key: Schema.String, text: Schema.String },
+  SwarmCopiedReset: { key: Schema.String },
+  SwarmDismissedBanner: {},
+  SwarmClickedAction: {
+    action: Schema.Literals([
+      "pause",
+      "resume",
+      "pauseAll",
+      "resumeAll",
+      "verify",
+      "reannounce",
+      "reannounceAll",
+      "detach",
+      "revealInFinder"
+    ]),
+    torrentId: Schema.optional(Schema.String),
+    filePath: Schema.optional(Schema.String)
+  },
+  SwarmActionSettled: {
+    ok: Schema.Boolean,
+    snapshot: Schema.NullOr(AppLocalModelSnapshot),
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
+  SwarmOpenedModal: { modal: AppSwarmModalKind },
+  SwarmClosedModal: {},
+  SwarmPfQueryChanged: { value: Schema.String },
+  SwarmPfToggledOffline: { checked: Schema.Boolean },
+  SwarmPfSubmittedSearch: { syncIndex: Schema.optional(Schema.Boolean) },
+  SwarmPfSearchSettled: { result: AppPirateFaceSearchResult },
+  SwarmPfClickedInspectRepo: { repoId: Schema.String },
+  SwarmPfRepoInfoSettled: { info: AppPirateFaceRepoInfo },
+  SwarmPfClickedDownload: {
+    repoId: Schema.String,
+    magnet: Schema.optional(Schema.String),
+    webseedUrl: Schema.optional(Schema.String),
+    pathInRepo: Schema.optional(Schema.String),
+    sha256: Schema.optional(Schema.String),
+    displayName: Schema.optional(Schema.String)
+  },
+  SwarmAddDraftChanged: {
+    field: Schema.Literals(["magnet", "webseed", "displayName", "selectedFilePath"]),
+    value: Schema.String
+  },
+  SwarmAddClickedPickTorrent: {},
+  SwarmAddPickedTorrentSettled: {
+    ok: Schema.Boolean,
+    canceled: Schema.Boolean,
+    inspected: Schema.NullOr(AppSwarmInspectTorrentResult),
+    error: Schema.NullOr(Schema.String)
+  },
+  SwarmAddSubmittedTransfer: {},
+  SwarmAddTransferSettled: {
+    ok: Schema.Boolean,
+    id: Schema.NullOr(Schema.String),
+    snapshot: Schema.NullOr(AppLocalModelSnapshot),
+    error: Schema.NullOr(Schema.String)
+  },
+  SwarmPublishDraftChanged: {
+    field: Schema.Literals(["repo", "quant", "revision", "license"]),
+    value: Schema.String
+  },
+  SwarmPublishToggledDirect: { checked: Schema.Boolean },
+  SwarmPublishToggledSeededFile: { filePath: Schema.String },
+  SwarmPublishClickedPickFiles: {},
+  SwarmPublishPickedFilesSettled: { filePaths: Schema.Array(Schema.String) },
+  SwarmPublishClickedDryRun: {},
+  SwarmPublishClickedSubmitLive: {},
+  SwarmPublishSettled: {
+    dryRun: Schema.Boolean,
+    result: Schema.NullOr(AppSwarmSubmitResult),
+    snapshot: Schema.NullOr(AppLocalModelSnapshot),
     error: Schema.NullOr(Schema.String)
   }
 })

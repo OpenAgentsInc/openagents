@@ -7,6 +7,7 @@ import { type AppModel } from "../schemas.ts"
 
 /** The place named in the header. A thread shows its own title. */
 export const appHeaderTitle = (model: AppModel): string => {
+  if (model.activeView === "swarm") return "Swarm"
   const conv = model.conversations.find((item) => item.id === model.conversationId)
   return conv !== undefined ? formatAppConversationTitle(conv) : "New chat"
 }

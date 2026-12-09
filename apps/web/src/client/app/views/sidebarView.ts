@@ -224,6 +224,16 @@ export const renderAppSidebar = (
     footerTestId: "app-sidebar-account",
     onNew: AppMsg.StartedNewConversation(),
     newTestId: "app-new-chat",
+    nav: [
+      {
+        key: "swarm",
+        label: "Swarm",
+        icon: "globe",
+        current: model.activeView === "swarm",
+        onSelect: AppMsg.SwarmOpenedView({}),
+        testId: "app-sidebar-swarm"
+      }
+    ],
     searchToggle: {
       open: showSearch,
       onToggle: AppMsg.ToggledSidebarSearch(),

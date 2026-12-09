@@ -23,6 +23,7 @@ import {
 import { AppEnvironmentsState } from "./environmentsState.ts"
 import { AppVoiceState } from "../services/AppVoiceRuntime.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"
+import { AppSwarmUiState } from "./swarmSchemas.ts"
 import {
   Qwen4FocusId,
   Qwen4InferenceTelemetryFrame,
@@ -30,6 +31,7 @@ import {
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
 
 export * from "./localModelSchemas.ts"
+export * from "./swarmSchemas.ts"
 export * from "./questionSchemas.ts"
 export * from "./chatInfoSchemas.ts"
 import {
@@ -1417,6 +1419,7 @@ export const AppModel = Schema.Struct({
   claudeDelegateError: Schema.NullOr(Schema.String),
   tbenchTasks: Schema.Array(ComposerTBenchTaskOption),
   mcpConnectors: Schema.Array(AppMcpConnectorInfo),
+  swarm: AppSwarmUiState,
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),
   processingImages: Schema.Boolean,

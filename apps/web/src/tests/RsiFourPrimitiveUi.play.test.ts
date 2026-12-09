@@ -27,6 +27,7 @@ import {
   type AppModel
 } from "../client/app/schemas.ts"
 import { INITIAL_APP_TEAMS_PROJECTS_STATE } from "../client/app/teamsProjectsState.ts"
+import { INITIAL_APP_SWARM_UI_STATE } from "../client/app/swarmSchemas.ts"
 import { renderAppChatInfoSidebar } from "../client/app/views/chatInfoView.ts"
 import { deriveConversationRsiLoopSnapshot } from "../client/components/rsiSidebarBridge.ts"
 import {
@@ -148,6 +149,7 @@ const makeTestDesktopAppModel = (messages: ReadonlyArray<AppMessage>): AppModel 
   claudeDelegateError: null,
   tbenchTasks: [],
   mcpConnectors: [],
+  swarm: INITIAL_APP_SWARM_UI_STATE,
   draft: "",
   attachments: [],
   processingImages: false,

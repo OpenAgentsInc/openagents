@@ -51,6 +51,8 @@ import {
   selectActivePendingQuestions
 } from "./pendingQuestionsView.ts"
 import { renderAppSidebar } from "./sidebarView.ts"
+import { renderSwarmClientPane } from "./swarmClientView.ts"
+import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
 import { renderAppChatInfoSidebar } from "./chatInfoView.ts"
 import { renderQwen4DebugRightPane } from "./subagentsAndJobsViews.ts"
 import {
@@ -281,10 +283,21 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
           ? ("chat_info" as const)
           : ("closed" as const)
 
-    const centerNode = h.main
-      .key("app-shell")
-      .class("oa-app-shell")
-      .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
+    const centerNode =
+      model.activeView === "swarm"
+        ? h.main
+            .key("app-swarm-shell")
+            .class("oa-app-shell")
+            .attrs({ "data-active-view": "swarm" })
+            .children(
+              isElectronLocalModelHost()
+                ? renderSwarmClientPane(h, model)
+                : renderSwarmReadOnlyPane(h, model)
+            )
+        : h.main
+            .key("app-shell")
+            .class("oa-app-shell")
+            .attrs({ "data-has-messages": hasMessages ? "true" : "false" })
       .children(
               isLoadingConv && !hasMessages
                 ? h.div

@@ -119,6 +119,8 @@ import { environmentsHandlers } from "./app/update/environmentsHandlers.ts"
 import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
+import { INITIAL_APP_SWARM_UI_STATE } from "./app/swarmSchemas.ts"
+import { swarmHandlers } from "./app/update/swarmHandlers.ts"
 import { qwen4VizHandlers } from "./app/update/qwen4VizHandlers.ts"
 import { chatInfoHandlers } from "./app/update/chatInfoHandlers.ts"
 import {
@@ -309,6 +311,7 @@ export const OpenAgentsApp = Html.component({
       claudeDelegateError: null,
       tbenchTasks: [],
       mcpConnectors: [],
+      swarm: INITIAL_APP_SWARM_UI_STATE,
       draft: "",
       attachments: [],
       processingImages: false,
@@ -415,6 +418,7 @@ export const OpenAgentsApp = Html.component({
     ...workerCreditsAndProviderHandlers,
     ...voiceAndTeamsHandlers,
     ...projectsSubagentsAndLocalModelHandlers,
+    ...swarmHandlers,
     ...qwen4VizHandlers,
     ...chatInfoHandlers
   },
