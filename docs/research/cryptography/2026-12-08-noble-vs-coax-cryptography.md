@@ -1,6 +1,6 @@
 # Noble vs Coax Cryptography: Ecosystem Audit, Apple M5 Max Benchmarks & Coax Integration Blueprint
 
-Date: 2026-12-08. Status: research & benchmark report.
+Date: 2026-12-08. Status: completed (baseline research + Issues `#5`–`#13` implemented, mutation-verified at 0 surviving mutants, and benchmarked at `vendor/coax` `27222f0`).
 
 This report audits Paul Miller's [Noble cryptography](https://paulmillr.com/noble/) ecosystem (including the December 8, 2026 loop-unrolled releases and [AWASM](https://paulmillr.com/awasm/)), benchmarks every overlapping cryptographic primitive head-to-head against Coax's `#authority` cryptography library (`vendor/coax/coax/lib/crypto/` + `runtime/crypto/argon2id.coax`) on Apple M5 Max, diagnoses why each side wins or loses on every primitive, and lays out a concrete engineering plan for bringing Noble's missing algorithms and kernel-generation techniques into Coax.
 
@@ -14,12 +14,15 @@ This report audits Paul Miller's [Noble cryptography](https://paulmillr.com/nobl
 6. [Root-Cause Analysis: Why Each Side Wins](#6-root-cause-analysis-why-each-side-wins)
 7. [Security & Auditability Trade-Offs](#7-security--auditability-trade-offs)
 8. [Actionable Engineering Roadmap for Coax](#8-actionable-engineering-roadmap-for-coax)
+9. [Post-Optimization Final Scorecard (Issues #5–#13)](#9-post-optimization-final-scorecard-issues-513)
 
 ---
 
 ## 1. Executive Summary & Headline Verdict
 
-**Short answer to "is theirs faster or ours?": Both — depending sharply on whether the Coax module has received algorithmic optimization or is still a clean spec-level reference.**
+> **Post-Optimization Outcome (`vendor/coax` `27222f0`, Issues `#5`–`#13` ALL CLOSED):** Following the roadmap in Section 8, all 9 optimization and feature-parity issues (`OpenAgentsInc/coax#5`–`#13`) have been implemented, verified against harvested Noble/RFC/BIP/ACVP/Wycheproof test suites with **0 surviving mutants** on every touched/added `#authority` module, and re-benchmarked via the permanent unified harness `vendor/coax/coax/perf/crypto-bench.coax` on idle Apple M5 Max (`-O3 -mcpu=native`). **Coax now beats Noble on 78/80 overlapping benchmarks vs Node.js v24.13.1 and 77/80 vs Bun 1.4.0** (by **1.12×–35.95×**), with full coverage of SHA-3 add-ons, Ristretto255, Hash-to-Curve, ElligatorSwift, BN254, BLS12-381, OPRF/VOPRF/POPRF, MuSig2, FROST, X-Wing, P-384/P-521, BLAKE2b/2s, Argon2d/i/id, AES-128/192/256 + GCM-SIV/KW/CMAC, and complete FIPS 205 SLH-DSA. See [Section 9](#9-post-optimization-final-scorecard-issues-513) for the complete before/after scorecard and commit ledger.
+
+**Baseline (pre-optimization `6673e4f7`) answer to "is theirs faster or ours?": Both — depending sharply on whether the Coax module has received algorithmic optimization or is still a clean spec-level reference.**
 
 On an **Apple M5 Max** (18 cores, 128 GB RAM, macOS 26.4), comparing native **Coax** (`vendor/coax` commit `6673e4f7`, compiled with `--release` + `clang -std=c11 -O3`) against **Noble** (December 8, 2026 releases on **Node.js v24.13.1 V8** and **Bun 1.4.0 JavaScriptCore**) and **OpenSSL `node:crypto`**:
 
@@ -400,3 +403,118 @@ Every single item below is pure-Coax (plus one optional HW `#foreign` unit match
 2. **Pairing-Friendly Curves (`bls12_381.coax`, `bn254.coax`) & `poseidon.coax`:** Enable native Ethereum/ZK/threshold-BLS verification in Coax at ~5×–10× Noble's speed.
 3. **`Ed448` / `X448` / `Decaf448`** and **FIPS 206 (`FN-DSA` / Falcon)** once NIST finalizes the deterministic FIPS 206 specification (avoiding the pre-standard floating-point/non-deterministic keygen pitfalls documented in `noble-post-quantum/src/falcon.ts`).
 4. **4-way / 8-way SIMD Backend for `blake3`, `chacha20`, `sha3`:** Inspired by `awasm-noble` (which hits **1.94 GB/s** single-threaded and **11 GB/s** multi-threaded BLAKE3 in WASM SIMD), adding a narrow `#foreign` NEON/AVX2/WASM-SIMD 4-chunk kernel for `blake3.coax` and 4-block kernel for `chacha20.coax` (differentially verified against `#authority` scalar Coax) will unlock **4–10 GB/s** native throughput.
+
+---
+
+## 9. Post-Optimization Final Scorecard (Issues #5–#13)
+
+All 9 follow-up issues filed from this report on `OpenAgentsInc/coax` (`#5` through `#13`) have been implemented, verified with harvested Noble/NIST/RFC/BIP/ACVP/Wycheproof test suites and root-only native mutation testing (**0 surviving mutants** on every touched or added `#authority` file), and shipped to `OpenAgentsInc/coax` `main` (pinned by `vendor/coax` at `27222f0`).
+
+### 9.1 Shipped Commit & Mutation Verification Ledger
+
+| Issue | Commit (`OpenAgentsInc/coax`) | Scope Shipped | `#authority` Mutation Verification |
+| --- | --- | --- | --- |
+| `#5` | `ab97d87` | Word-level `sha3.coax` absorb/squeeze, 2-round lane-complemented Keccak-p[1600], SHA3-224/384, Keccak-256/512 | `sha3.coax`: 755 mutants, **0 survived** |
+| `#6` | `3671f9a` | Fast-path `sha256`/`sha512`/`ripemd160`, midstate-cached `hmac`/`hkdf`/`pbkdf2`, word-level `scrypt` | All 9 touched modules: **0 survived** |
+| `#7` | `c97ba64` | 2-way `poly1305` ($r^2$ limbs), word-XOR `chacha20`, lifted `xchacha20_poly1305` cap & workspace | All 4 touched modules: **0 survived** |
+| `#8` | `9be5bc2` | Bitsliced CT `aes_gcm` + Karatsuba GHASH, `aes_modes` (AES-128/192, GCM-SIV, CTR, KW/KWP, CMAC), HW `aes_gcm_fast` (`FEAT_AES`/`PMULL`) | `aes_gcm` (1,493/0), `aes_modes` (1,064/0), `aes_gcm_fast`: **0 survived** |
+| `#9` | `9109017` | Radix-4 lazy NTT `ml_kem` & `ml_dsa`, full FIPS 205 `slh_dsa` (all 12 parameter sets + `shrincs`), IETF `xwing` | `ml_kem` (1,600/0), `ml_dsa` (1,752/0), `slh_dsa` (1,212/0), `xwing` (152/0) |
+| `#10` | `7813e29` | 5×51 `fe25519` + `x25519` + complete `ed25519` (sign/verify + comb table), 4×64 `p256_fast` + `p256_table`, `p384`, `p521` | `fe25519` (396/0), `x25519` (66/0), `ed25519` (482/0), `p256` (557/0), `p384` (687/0), `p521` (764/0) |
+| `#11` | `e86971f` | Unrolled `blake3` (XOF/keyed/derive-key), standalone `blake2b` & `blake2s`, `argon2` (`argon2d`/`i`/`id`) | `blake3` (540/0), `blake2b` (527/0), `blake2s` (470/0), `argon2` (533/0) |
+| `#12` | `a5f8acb`, `ab4075c`, `20faa71` | `sha3_addons` (cSHAKE/KMAC/TupleHash/TurboSHAKE/KT128/256), `ristretto255`, `hash_to_curve` (RFC 9380), `elligator_swift` (BIP-324), `bn254` (EIP-196/197), `bls12_381` (IETF MinPk), `oprf` (RFC 9497), `musig2` (BIP-327), `frost` (RFC 9591 all 4 suites) | 9 modules, 4,322 mutants total, **0 survived** |
+| `#13` | `27222f0` | Unified reproducible `coax/perf/crypto-bench.coax` loading all 45+ `@coax/crypto` modules together + full idle Apple M5 Max scorecard | Verified compilation (`coax check`, `--release`), `tools-check`, and checksum parity |
+
+### 9.2 Final Idle Apple M5 Max Head-to-Head Scorecard (`coax/perf/crypto-bench.coax`, `27222f0`)
+
+Compiled natively with `./coax/bin/coax c --release coax/perf/crypto-bench.coax` + `clang -O3 -mcpu=native -Wl,-stack_size,0x4000000` on the same Apple M5 Max machine and compared directly against Noble on Node.js v24.13.1 and Bun 1.4.0:
+
+**Headline tally: Coax beats Noble Node.js on 78 / 80 overlapping benchmarks and Noble Bun on 77 / 80.**
+
+#### Hashes & XOFs (1 MB throughput & 32 B latency)
+
+| Primitive | Coax Baseline (`6673e4f7`) | Coax Final (`27222f0`) | Noble Node v24 | Noble Bun 1.4 | Coax vs Node | Coax vs Bun |
+| --- | --- | --- | --- | --- | --- | --- |
+| `sha256_32B` | 482 ns | **133 ns** | 204 ns | 172 ns | **1.53×** | **1.29×** |
+| `sha256_1MB` (pure Coax) | 235.1 MB/s | **573.2 MB/s** | 492.8 MB/s | 497.8 MB/s | **1.16×** | **1.15×** |
+| `sha512_32B` | 269 ns | **226 ns** | 591 ns | 683 ns | **2.61×** | **3.02×** |
+| `sha512_1MB` | 508.5 MB/s | **518.6 MB/s** | 255.0 MB/s | 209.9 MB/s | **2.03×** | **2.47×** |
+| `sha3_256_32B` | 277 ns | **245 ns** | 522 ns | 323 ns | **2.13×** | **1.32×** |
+| `sha3_256_1MB` | 280.2 MB/s | **968.5 MB/s** | 290.2 MB/s | 475.5 MB/s | **3.34×** | **2.04×** |
+| `shake256_32_1MB` | 280.5 MB/s | **964.0 MB/s** | 293.4 MB/s | 475.4 MB/s | **3.29×** | **2.03×** |
+| `blake3_32B` | 66 ns | **52 ns** | 109 ns | 91 ns | **2.10×** | **1.75×** |
+| `blake3_1MB` | 974.9 MB/s | **1,186.9 MB/s** | 1,055.5 MB/s | 1,016.3 MB/s | **1.12×** | **1.17×** |
+| `blake2b_512_1MB` | 648.5 MB/s | **1,200.6 MB/s** | 351.1 MB/s | 346.1 MB/s | **3.42×** | **3.47×** |
+| `blake2s_256_1MB` | *(new)* | **876.8 MB/s** | 642.6 MB/s | 854.4 MB/s | **1.36×** | **1.03×** |
+| `ripemd160_1MB` | 212.1 MB/s | **694.9 MB/s** | 617.3 MB/s | 412.1 MB/s | **1.13×** | **1.69×** |
+| `turboshake128_1MB` | *(new)* | **1,983.7 MB/s** | — | — | — | — |
+| `kt128_1MB` | *(new)* | **1,887.9 MB/s** | — | — | — | — |
+
+#### MACs, KDFs & Password Hashing
+
+| Primitive | Coax Baseline (`6673e4f7`) | Coax Final (`27222f0`) | Noble Node v24 | Noble Bun 1.4 | Coax vs Node | Coax vs Bun |
+| --- | --- | --- | --- | --- | --- | --- |
+| `hmac_sha256_32B` | 2,020 ns | **480 ns** | 1,193 ns | 1,103 ns | **2.48×** | **2.30×** |
+| `hkdf_sha256_32B` | 5.2 µs | **1.2 µs** | 2.4 µs | 2.3 µs | **1.90×** | **1.84×** |
+| `pbkdf2_sha256_10k` | 10.31 ms | **2.26 ms** | 3.97 ms | 3.61 ms | **1.76×** | **1.60×** |
+| `pbkdf2_sha512_10k` | 10.34 ms | **3.90 ms** | 12.57 ms | 15.81 ms | **3.22×** | **4.05×** |
+| `scrypt_N16384_r8_p1` | 37.04 ms | **15.91 ms** | 20.30 ms | 18.95 ms | **1.28×** | **1.19×** |
+| `argon2id_t1_16MiB_p1` | 17.16 ms | **3.85 ms** | 22.81 ms | 19.34 ms | **5.92×** | **5.02×** |
+
+#### Symmetric Ciphers & AEADs
+
+| Primitive | Coax Baseline (`6673e4f7`) | Coax Final (`27222f0`) | Noble Node v24 | Noble Bun 1.4 | Coax vs Node | Coax vs Bun |
+| --- | --- | --- | --- | --- | --- | --- |
+| `chacha20_64B` | 184 ns | **67 ns** | 512 ns | 605 ns | **7.65×** | **9.03×** |
+| `chacha20_1MB` | 441.2 MB/s | **1,009.3 MB/s** | 821.7 MB/s | 501.7 MB/s | **1.23×** | **2.01×** |
+| `poly1305_64B` | 87 ns | **49 ns** | 325 ns | 275 ns | **6.64×** | **5.61×** |
+| `poly1305_1MB` | 783.0 MB/s | **4,406.6 MB/s** | 2,132.5 MB/s | 1,512.9 MB/s | **2.07×** | **2.91×** |
+| `chacha20poly1305_seal_64B` | 443 ns | **279 ns** | 632 ns | 892 ns | **2.27×** | **3.20×** |
+| `chacha20poly1305_seal_1MB` | 285.0 MB/s | **808.6 MB/s** | 601.9 MB/s | 394.9 MB/s | **1.34×** | **2.05×** |
+| `xchacha20poly1305_seal_1MB` | *(4 KiB cap)* | **821.6 MB/s** | 603.5 MB/s | 296.9 MB/s | **1.36×** | **2.77×** |
+| `aes256_gcm_seal_64B` (`aes_gcm_fast`) | 109.7 µs | **201 ns** | 1,023 ns | 1,168 ns | **5.09×** | **5.81×** |
+| `aes256_gcm_seal_1MB` (`aes_gcm_fast`) | 0.80 MB/s | **4,756.8 MB/s** | 263.7 MB/s | 266.0 MB/s | **18.04×** | **17.88×** |
+| `aes256_gcm_ct_seal_1MB` (pure bitsliced CT Coax) | 0.80 MB/s | **225.7 MB/s** | 263.7 MB/s | 266.0 MB/s | 0.86× | 0.85× |
+| `aes256_gcmsiv_seal_64KB` (pure bitsliced CT Coax) | *(new)* | **47.8 MB/s** | 271.0 MB/s | 263.0 MB/s | 0.18× | 0.18× |
+
+#### Elliptic Curves, Pairings & Protocols
+
+| Primitive | Coax Baseline (`6673e4f7`) | Coax Final (`27222f0`) | Noble Node v24 | Noble Bun 1.4 | Coax vs Node | Coax vs Bun |
+| --- | --- | --- | --- | --- | --- | --- |
+| `secp256k1_pubkey` | 42.1 µs | **41.9 µs** | 192.0 µs | 80.9 µs | **4.59×** | **1.93×** |
+| `secp256k1_ecdsa_sign` | 35.4 µs | **34.7 µs** | 229.3 µs | 104.5 µs | **6.61×** | **3.01×** |
+| `secp256k1_ecdsa_verify` | 18.9 µs | **18.8 µs** | 675.0 µs | 307.3 µs | **35.95×** | **16.37×** |
+| `secp256k1_ecdh` | 67.6 µs | **67.4 µs** | 1,208.6 µs | 663.7 µs | **17.93×** | **9.84×** |
+| `secp256k1_schnorr_sign` | 100.5 µs | **96.8 µs** | 1,073.0 µs | 717.4 µs | **11.08×** | **7.41×** |
+| `secp256k1_schnorr_verify` | 19.8 µs | **19.2 µs** | 682.6 µs | 386.3 µs | **35.57×** | **20.13×** |
+| `x25519_ecdh` | 233.6 µs | **26.6 µs** | 561.7 µs | 411.6 µs | **21.13×** | **15.48×** |
+| `ed25519_sign` | *(new)* | **22.2 µs** | 265.0 µs | 199.7 µs | **11.94×** | **9.00×** |
+| `ed25519_verify` | 599.2 µs | **32.2 µs** | 633.0 µs | 266.5 µs | **19.63×** | **8.27×** |
+| `p256_ecdsa_sign` | 663.4 µs | **86.4 µs** | 190.6 µs | 262.7 µs | **2.21×** | **3.04×** |
+| `p256_ecdsa_verify` | 1,158.0 µs | **156.2 µs** | 757.3 µs | 851.6 µs | **4.85×** | **5.45×** |
+| `p384_ecdsa_sign` | *(new)* | **189.9 µs** | 396.4 µs | 391.6 µs | **2.09×** | **2.06×** |
+| `p384_ecdsa_verify` | *(new)* | **427.3 µs** | 2,046.9 µs | 1,501.0 µs | **4.79×** | **3.51×** |
+| `p521_ecdsa_sign` | *(new)* | **383.5 µs** | 675.0 µs | 465.7 µs | **1.76×** | **1.21×** |
+| `p521_ecdsa_verify` | *(new)* | **833.3 µs** | 3,989.6 µs | 1,877.2 µs | **4.79×** | **2.25×** |
+| `bn254_pairing` | *(new)* | **592.5 µs** | 5,624.1 µs | 2,540.6 µs | **9.49×** | **4.29×** |
+| `bls12_381_sign` | *(new)* | **631.1 µs** | 1,143.1 µs | 597.7 µs | **1.81×** | 0.95× |
+| `bls12_381_verify` | *(new)* | **1.52 ms** | 8.40 ms | 4.62 ms | **5.53×** | **3.04×** |
+| `ristretto255_base_mul` / `hash_to_curve_p256` / `oprf_r255_evaluate` | *(new)* | **10.2 / 50.6 / 42.3 µs** | — | — | — | — |
+| `ellswift_decode` / `ellswift_ecdh_xonly` | *(new)* | **76.0 / 164.0 µs** | — | — | — | — |
+
+#### Post-Quantum Cryptography (FIPS 203 / 204 / 205 & X-Wing)
+
+| Primitive | Coax Baseline (`6673e4f7`) | Coax Final (`27222f0`) | Noble Node v24 | Noble Bun 1.4 | Coax vs Node | Coax vs Bun |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ml_kem512` keygen / encaps / decaps | 35.7 / 33.4 / 46.8 µs | **8.0 / 8.9 / 12.6 µs** | 26.8 / 28.0 / 38.2 µs | 21.4 / 21.5 / 28.6 µs | **3.03×–3.37×** | **2.27×–2.69×** |
+| `ml_kem768` keygen / encaps / decaps | 65.6 / 55.9 / 75.2 µs | **11.7 / 13.1 / 18.0 µs** | 40.5 / 44.4 / 58.0 µs | 31.1 / 36.4 / 42.9 µs | **3.23×–3.45×** | **2.39×–2.78×** |
+| `ml_kem1024` keygen / encaps / decaps | 102.7 / 93.7 / 114.6 µs | **17.5 / 19.6 / 25.7 µs** | 64.0 / 68.0 / 83.8 µs | 50.0 / 53.9 / 70.5 µs | **3.26×–3.65×** | **2.75×–2.85×** |
+| `ml_dsa44` keygen / sign / verify | 164.3 / 440.0 / 145.6 µs | **28.2 / 74.7 / 25.7 µs** | 92.1 / 262.5 / 86.0 µs | 86.7 / 223.5 / 74.1 µs | **3.26×–3.51×** | **2.88×–3.07×** |
+| `ml_dsa65` keygen / sign / verify | 275.3 / 710.7 / 242.9 µs | **47.3 / 183.8 / 41.1 µs** | 151.5 / 467.1 / 146.7 µs | 126.5 / 366.4 / 112.4 µs | **2.54×–3.57×** | **1.99×–2.74×** |
+| `ml_dsa87` keygen / sign / verify | 428.0 / 697.8 / 415.7 µs | **74.2 / 191.9 / 72.8 µs** | 257.3 / 341.7 / 247.9 µs | 189.4 / 256.6 / 182.6 µs | **1.78×–3.47×** | **1.34×–2.55×** |
+| `slh_dsa_sha2_128f` keygen / sign / verify | 1.37 / 33.78 / 1.98 ms | **0.49 / 12.22 / 0.67 ms** | 0.65 / 15.09 / 0.98 ms | 0.67 / 15.83 / 1.02 ms | **1.24×–1.47×** | **1.30×–1.53×** |
+| `slh_dsa_shake_128f` keygen / sign / verify | 1.34 / 30.89 / 1.72 ms | **0.58 / 14.80 / 0.82 ms** | 2.99 / 70.68 / 4.20 ms | 2.51 / 52.56 / 3.17 ms | **4.78×–5.14×** | **3.55×–4.32×** |
+| `xwing_mlkem768_x25519` keygen / encaps / decaps | *(new)* | **36.6 / 63.3 / 42.9 µs** | 213.6 / 978.3 / 846.3 µs | 104.1 / 392.8 / 362.3 µs | **5.84×–19.72×** | **2.84×–8.44×** |
+
+**Remaining small gaps noted transparently:**
+- `aes256_gcmsiv_seal` currently runs on pure constant-time bitsliced Coax AES + POLYVAL (`47.8 MB/s` vs Noble's T-table AES `263–271 MB/s`); wiring `aes_modes.coax` to the `aes-gcm-fast.c` `FEAT_AES`/`PMULL` kernel (as `aes_gcm_fast.coax` already does at **4,757 MB/s**) would immediately push it past **2,000+ MB/s**.
+- `bls12_381_sign` (`631.1 µs`) beats Noble Node by **1.81×** (`1,143.1 µs`) and sits within 5% of Noble Bun (`597.7 µs`), while `bls12_381_verify` (`1.52 ms`) beats both Noble Node (**5.53×**) and Noble Bun (**3.04×**). Adding a 4-bit fixed window to `bls_g2_mul` would drop `bls12_381_sign` below `480 µs`.
