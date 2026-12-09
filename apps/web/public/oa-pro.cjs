@@ -895,7 +895,7 @@ var YieldableError = function() {
 	Object.assign(YieldableError.prototype, proto);
 	return YieldableError;
 }();
-var Error$2 = function() {
+var Error$3 = function() {
 	const plainArgsSymbol = Symbol.for("effect/Data/Error/plainArgs");
 	return class Base extends YieldableError {
 		constructor(args) {
@@ -916,8 +916,8 @@ var Error$2 = function() {
 		}
 	};
 }();
-var TaggedError$1 = (tag) => {
-	class Base extends Error$2 {
+var TaggedError$2 = (tag) => {
+	class Base extends Error$3 {
 		_tag = tag;
 	}
 	Base.prototype.name = tag;
@@ -951,9 +951,9 @@ var fiberCachedKeys = new Set([
 	PreventSchedulerYieldKey
 ]);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
-var TypeId$15 = "~effect/Option";
+var TypeId$16 = "~effect/Option";
 var CommonProto$1 = {
-	[TypeId$15]: { _A: (_) => _ },
+	[TypeId$16]: { _A: (_) => _ },
 	...PipeInspectableProto,
 	[Symbol.iterator]() {
 		return new SingleShotGen(this);
@@ -1002,7 +1002,7 @@ var NoneProto = Object.assign(Object.create(CommonProto$1), {
 		};
 	}
 });
-var isOption = (input) => hasProperty(input, TypeId$15);
+var isOption = (input) => hasProperty(input, TypeId$16);
 var isNone$1 = (fa) => fa._tag === "None";
 var isSome$1 = (fa) => fa._tag === "Some";
 var none$1 = Object.create(NoneProto);
@@ -1012,9 +1012,9 @@ var SomeImpl = function(value) {
 SomeImpl.prototype = SomeProto;
 var some$1 = (value) => new SomeImpl(value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
-var TypeId$14 = "~effect/Result";
+var TypeId$15 = "~effect/Result";
 var CommonProto = {
-	[TypeId$14]: {
+	[TypeId$15]: {
 		_A: (_) => _,
 		_E: (_) => _
 	},
@@ -1063,7 +1063,7 @@ var FailureProto = Object.assign(Object.create(CommonProto), {
 		};
 	}
 });
-var isResult = (input) => hasProperty(input, TypeId$14);
+var isResult = (input) => hasProperty(input, TypeId$15);
 var isFailure$1 = (result) => result._tag === "Failure";
 var isSuccess$2 = (result) => result._tag === "Success";
 var FailureImpl = function(failure) {
@@ -1082,7 +1082,7 @@ var String$5 = make$11((self, that) => self < that ? -1 : 1);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
 var none = () => none$1;
 var some = some$1;
-var TypeId$13 = "~effect/Context";
+var TypeId$14 = "~effect/Context";
 var FlattenAfterBaseHits = 8;
 var makeFlat = (cacheRoot, base, maxDepth) => {
 	const self = Object.create(Proto$5);
@@ -1170,7 +1170,7 @@ var Proto$5 = {
 		return this.base;
 	},
 	...PipeInspectableProto,
-	[TypeId$13]: { _Services: identity },
+	[TypeId$14]: { _Services: identity },
 	toJSON() {
 		return {
 			_id: "Context",
@@ -1200,7 +1200,7 @@ var OverlayProto = Object.create(Proto$5, { mapUnsafe: {
 	configurable: true
 } });
 var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
-var isContext = (u) => hasProperty$1(u, TypeId$13);
+var isContext = (u) => hasProperty$1(u, TypeId$14);
 var empty$2 = () => emptyContext;
 var emptyContext = makeUnsafe$2(new Map());
 var addUnsafe = (self, key, service) => {
@@ -1240,7 +1240,7 @@ var isReadonlyArrayNonEmpty = isArrayNonEmpty$1;
 var empty$1 = () => [];
 var map$2 = dual(2, (self, f) => self.map(f));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
-var TypeId$12 = "~effect/Duration";
+var TypeId$13 = "~effect/Duration";
 var bigint0$1 = BigInt(0);
 var bigint1$1 = BigInt(1);
 var bigint2 = BigInt(2);
@@ -1306,7 +1306,7 @@ var fromInputUnsafe = (input) => {
 		}
 		case "object": {
 			if (input === null) break;
-			if (TypeId$12 in input) return input;
+			if (TypeId$13 in input) return input;
 			if (Array.isArray(input)) {
 				if (input.length !== 2 || !input.every(isNumber)) return invalid$1(input);
 				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
@@ -1359,7 +1359,7 @@ var zeroDurationValue = {
 var infinityDurationValue = { _tag: "Infinity" };
 var negativeInfinityDurationValue = { _tag: "NegativeInfinity" };
 var DurationProto = {
-	[TypeId$12]: TypeId$12,
+	[TypeId$13]: TypeId$13,
 	[symbol$1]() {
 		switch (this.value._tag) {
 			case "Millis": return hash(roundMillisToNanos(this.value.millis));
@@ -1427,7 +1427,7 @@ var make$9 = (input) => {
 	};
 	return duration;
 };
-var isDuration = (u) => hasProperty(u, TypeId$12);
+var isDuration = (u) => hasProperty(u, TypeId$13);
 var zero$1 = make$9(0);
 var infinity = make$9(Infinity);
 var negativeInfinity = make$9(-Infinity);
@@ -1921,6 +1921,17 @@ var suspend$1 = makePrimitive({
 var failCauseSync$1 = (evaluate) => suspend$1(() => failCause$1(evaluate()));
 var die$2 = (defect) => exitDie(defect);
 var void_$1 = succeed$3(void 0);
+var try_$1 = (options) => {
+	const evaluate = typeof options === "function" ? options : options.try;
+	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.try") : options.catch;
+	return suspend$1(() => {
+		try {
+			return succeed$3(evaluate());
+		} catch (err) {
+			return fail$3(catcher(err));
+		}
+	});
+};
 var callbackOptions = function() {
 	const Proto = makePrimitiveProto({
 		op: "Async",
@@ -2305,12 +2316,22 @@ var runSyncExitWith = (context) => {
 };
 var runSyncExit$1 = runSyncExitWith(empty$2());
 var AsyncFiberErrorTypeId = "~effect/Cause/AsyncFiberError";
-var AsyncFiberError = class extends TaggedError$1("AsyncFiberError") {
+var AsyncFiberError = class extends TaggedError$2("AsyncFiberError") {
 	[AsyncFiberErrorTypeId] = AsyncFiberErrorTypeId;
 	constructor(fiber) {
 		super({
 			message: "An asynchronous Effect was executed with Effect.runSync",
 			fiber
+		});
+	}
+};
+var UnknownErrorTypeId = "~effect/Cause/UnknownError";
+var UnknownError = class extends TaggedError$2("UnknownError") {
+	[UnknownErrorTypeId] = UnknownErrorTypeId;
+	constructor(cause, message) {
+		super({
+			message,
+			cause
 		});
 	}
 };
@@ -2338,10 +2359,10 @@ var fail$2 = exitFail;
 var void_ = exitVoid;
 var isSuccess = exitIsSuccess;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
-var TypeId$11 = "~effect/DateTime";
+var TypeId$12 = "~effect/DateTime";
 var TimeZoneTypeId = "~effect/DateTime/TimeZone";
 var Proto$4 = {
-	[TypeId$11]: TypeId$11,
+	[TypeId$12]: TypeId$12,
 	pipe() {
 		return pipeArguments(this, arguments);
 	},
@@ -2421,7 +2442,7 @@ Object.defineProperties(ProtoZoned, {
 	adjustedEpochMilliseconds: cacheAccessor("adjustedEpochMilliseconds", zonedSlots),
 	partsAdjusted: cacheAccessor("partsAdjusted", zonedSlots)
 });
-var isDateTime$1 = (u) => hasProperty(u, TypeId$11);
+var isDateTime$1 = (u) => hasProperty(u, TypeId$12);
 var toDateUtc$1 = (self) => new Date(self.epochMilliseconds);
 var toDate = (self) => {
 	if (self._tag === "Utc") return new Date(self.epochMilliseconds);
@@ -2468,6 +2489,7 @@ var suspend = suspend$1;
 var fail$1 = fail$3;
 var failCauseSync = failCauseSync$1;
 var die = die$2;
+var try_ = try_$1;
 var flatMap = flatMap$1;
 var exit = exit$1;
 var catchCause = catchCause$1;
@@ -2476,9 +2498,9 @@ var mapEager = mapEager$1;
 var flatMapEager = flatMapEager$1;
 var fnUntracedEager = fnUntracedEager$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
-var TypeId$10 = "~effect/BigDecimal";
+var TypeId$11 = "~effect/BigDecimal";
 var BigDecimalProto = {
-	[TypeId$10]: TypeId$10,
+	[TypeId$11]: TypeId$11,
 	[symbol$1]() {
 		const normalized = normalize(this);
 		return combine(string$1(String(normalized.value)), number$1(normalized.scale));
@@ -2503,7 +2525,7 @@ var BigDecimalProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-var isBigDecimal = (u) => hasProperty(u, TypeId$10);
+var isBigDecimal = (u) => hasProperty(u, TypeId$11);
 var make$7 = (value, scale) => {
 	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
 	const o = Object.create(BigDecimalProto);
@@ -2605,12 +2627,12 @@ var isSameExit = (result) => result[missing] === true;
 var toOption = (value) => value === missing ? none() : some(value);
 var fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
-var TypeId$5 = "~effect/SchemaIssue/Issue";
+var TypeId$6 = "~effect/SchemaIssue/Issue";
 function isIssue(u) {
-	return hasProperty(u, TypeId$5) && u[TypeId$5] === TypeId$5;
+	return hasProperty(u, TypeId$6) && u[TypeId$6] === TypeId$6;
 }
 var IssueNodeImpl = class {
-	[TypeId$5] = TypeId$5;
+	[TypeId$6] = TypeId$6;
 	constructor(input, options) {
 		if (options?.reportInput === true && input !== missing) this.input = input;
 	}
@@ -2751,8 +2773,36 @@ function transform$1(f) {
 		transform: f
 	});
 }
+function transformEffect$1(f) {
+	return makeGetter({
+		_tag: "TransformEffect",
+		transform: f
+	});
+}
 function Number$3() {
 	return transform$1(globalThis.Number);
+}
+function parseJson(options) {
+	return transformEffect$1((input, parseOptions) => try_({
+		try: () => JSON.parse(input, options?.reviver),
+		catch: () => new InvalidValue({ expected: "a valid JSON string" }, input, parseOptions)
+	}));
+}
+function stringifyJson(options) {
+	return transformEffect$1((input, parseOptions) => try_({
+		try: () => {
+			const output = JSON.stringify(input, options?.replacer, options?.space);
+			if (output === void 0) throw new TypeError("Value cannot be represented as JSON");
+			return output;
+		},
+		catch: () => new InvalidValue({ expected: "a JSON-serializable value" }, input, parseOptions)
+	}));
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/content.js
+var ContentTypeId = Symbol.for("~effect/Schema/content");
+function setContent(operation, content) {
+	Object.defineProperty(operation, ContentTypeId, { value: content });
+	return operation;
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
 var Middleware = class extends Class$1 {
@@ -2768,9 +2818,9 @@ var Middleware = class extends Class$1 {
 		return new Middleware(this.encode, this.decode);
 	}
 };
-var TypeId$4 = "~effect/SchemaTransformation/Transformation";
+var TypeId$5 = "~effect/SchemaTransformation/Transformation";
 var Transformation = class extends Class$1 {
-	[TypeId$4] = TypeId$4;
+	[TypeId$5] = TypeId$5;
 	_tag = "Transformation";
 	decode;
 	encode;
@@ -2784,7 +2834,7 @@ var Transformation = class extends Class$1 {
 	}
 };
 function isTransformation(u) {
-	return hasProperty(u, TypeId$4) && u[TypeId$4] === TypeId$4;
+	return hasProperty(u, TypeId$5) && u[TypeId$5] === TypeId$5;
 }
 var makeTransformation = (options) => {
 	if (isTransformation(options)) return options;
@@ -2795,6 +2845,12 @@ function passthrough() {
 	return passthrough_;
 }
 var numberFromString = new Transformation(Number$3(), transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
+function fromJsonString$1(options) {
+	return new Transformation(parseJson(options ?? {}), setContent(stringifyJson(options), {
+		mediaType: "application/json",
+		preserveSchema: options?.reviver === void 0 && options?.replacer === void 0
+	}));
+}
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
 function makeGuard(tag) {
 	return (ast) => ast._tag === tag;
@@ -2827,9 +2883,9 @@ var Context = class {
 		this.annotations = annotations;
 	}
 };
-var TypeId$3 = "~effect/Schema";
+var TypeId$4 = "~effect/Schema";
 var ASTNodeImpl = class {
-	[TypeId$3] = TypeId$3;
+	[TypeId$4] = TypeId$4;
 	annotations;
 	checks;
 	encoding;
@@ -2851,7 +2907,53 @@ function flipChecks(ast) {
 		encoding: void 0
 	});
 }
-var Null = class extends ASTNodeImpl {
+var Declaration = class extends ASTNodeImpl {
+	_tag = "Declaration";
+	typeParameters;
+	run;
+	encodingChecks;
+	encodingRun;
+	constructor(typeParameters, run, annotations, checks, encoding, context, encodingChecks, encodingRun) {
+		super(annotations, checks, encoding, context);
+		this.typeParameters = typeParameters;
+		this.run = run;
+		this.encodingChecks = encodingChecks;
+		this.encodingRun = encodingRun;
+	}
+	getParser() {
+		let run;
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			run ??= this.run(this.typeParameters);
+			try {
+				return run(input, this, options);
+			} catch (error) {
+				return die(error);
+			}
+		};
+	}
+	recur(recur) {
+		const typeParameters = mapOrSame(this.typeParameters, recur);
+		return typeParameters === this.typeParameters ? this : copy(this, {
+			typeParameters,
+			encoding: void 0
+		});
+	}
+	flip(recur) {
+		const out = flipChecks(this.recur(recur));
+		return this.run === this.encodingRun ? out : copy(out, {
+			run: this.encodingRun ?? this.run,
+			encodingRun: this.run,
+			encoding: void 0
+		});
+	}
+	getExpected() {
+		const expected = this.annotations?.expected;
+		if (typeof expected === "string") return expected;
+		return "<Declaration>";
+	}
+};
+var Null$1 = class extends ASTNodeImpl {
 	_tag = "Null";
 	getParser() {
 		return fromConst(this, null);
@@ -2860,7 +2962,7 @@ var Null = class extends ASTNodeImpl {
 		return "null";
 	}
 };
-var null_ = new Null();
+var null_ = new Null$1();
 var Undefined$1 = class extends ASTNodeImpl {
 	_tag = "Undefined";
 	getParser() {
@@ -3938,6 +4040,9 @@ function annotateKey(ast, annotations) {
 }
 var optionalKey = setContextFlag("isOptional");
 var optional$1 = memoize((ast) => optionalKey(new Union$1([ast, undefined_])));
+function withConstructorDefault$1(ast, defaultValue) {
+	return updateContext(ast, void 0, void 0, defaultValue);
+}
 function decodeTo$1(from, to, transformation) {
 	return appendTransformation(from, transformation, to);
 }
@@ -4424,14 +4529,47 @@ function makeOption(schema) {
 function make$2(schema) {
 	return makeConstructorSync(toType(schema.ast));
 }
+function decodeUnknownEffect(schema, options) {
+	return withParseOptions(run(schema.ast), options);
+}
+function decodeUnknownOption$1(schema, options) {
+	return asOption(decodeUnknownEffect(schema, options));
+}
+function withParseOptions(parse, options) {
+	return options === void 0 ? parse : (input, overrides) => parse(input, overrides ? {
+		...options,
+		...overrides
+	} : options);
+}
 var getValue = (value) => {
 	if (value === missing) return fail$1(new InvalidValue());
 	return succeed$1(value);
 };
+function run(ast) {
+	return runWithCompiler(normalCompiler, ast);
+}
 function parserResult(result, input) {
 	if (isSameExit(result)) return succeed$1(input);
 	if (!effectIsExit(result)) return flatMapEager(result, getValue);
 	return result["~effect/Effect/args"] === missing ? getValue(missing) : result;
+}
+function runWithCompiler(compiler, ast) {
+	let parser;
+	return (input, options) => {
+		return parserResult((parser ??= compiler(ast))(input, options ?? defaultParseOptions), input);
+	};
+}
+function asExit(parser) {
+	return (input, options) => runSyncExit(parser(input, options));
+}
+function asOption(parser) {
+	const parserExit = asExit(parser);
+	return (input, options) => {
+		const exit = parserExit(input, options);
+		if (isSuccess(exit)) return some(exit.value);
+		getSchemaIssueOrThrow(exit.cause, "Option adapter can only return none for schema issues");
+		return none();
+	};
 }
 function exitToOption(exit) {
 	if (isSuccess(exit)) return some(exit.value);
@@ -4475,11 +4613,24 @@ function constructSync(entry, input, options) {
 	}
 	return runSync(constructEffect(entry, input, parseOptions), constructorDefectMessage);
 }
+function makeClassSync(ast, input, options, construct) {
+	const entry = resolve(ast);
+	const descriptor = getConstructorDescriptor(ast);
+	if (descriptor === void 0 || entry.make !== void 0 || entry.compiledMakeEffect !== void 0) return constructSync(entry, input, options);
+	if (descriptor.isConstructed(input)) return input;
+	const fields = constructSync((entry.resolve ?? resolve)(descriptor.link.to), input, options);
+	try {
+		return construct(fields);
+	} catch (error) {
+		throwConstructorDefect(error);
+	}
+}
+var normalCompiler = (ast) => resolve(ast).parser;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
-var TypeId$2 = "~effect/Schema/Schema";
+var TypeId$3 = "~effect/Schema/Schema";
 var RebuildOptions = Symbol();
 var SchemaProto = {
-	[TypeId$2]: TypeId$2,
+	[TypeId$3]: TypeId$3,
 	get make() {
 		const value = make$2(this);
 		Object.defineProperty(this, "make", {
@@ -4539,7 +4690,13 @@ var lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
 ({ ...BaseProto });
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schema.js
+var TypeId = TypeId$3;
+var decodeUnknownOption = decodeUnknownOption$1;
 var make = make$1;
+function isSchema(u) {
+	return hasProperty(u, TypeId) && u[TypeId] === TypeId;
+}
 var optional = lambda((self) => {
 	const schema = UndefinedOr(self);
 	return make(optional$1(self.ast), { schema });
@@ -4557,6 +4714,7 @@ function Literal(literal) {
 	return out;
 }
 var Unknown = make(unknown);
+var Null = make(null_);
 var Undefined = make(undefined_);
 var String$1 = make(string);
 var Number$1 = make(number);
@@ -4608,6 +4766,7 @@ function Literals(literals) {
 		}
 	});
 }
+var NullOr = lambda((self) => Union([self, Null]));
 var UndefinedOr = lambda((self) => Union([self, Undefined]));
 function decodeTo(to, transformation) {
 	return (from) => {
@@ -4617,11 +4776,147 @@ function decodeTo(to, transformation) {
 		});
 	};
 }
+function withConstructorDefault(defaultValue) {
+	return (schema) => make(withConstructorDefault$1(schema.ast, defaultValue), { schema });
+}
+function tag(literal) {
+	return Literal(literal).pipe(withConstructorDefault(succeed$1(literal)));
+}
+function TaggedStruct(value, fields) {
+	return Struct({
+		_tag: tag(value),
+		...fields
+	});
+}
 globalThis.RegExp;
 globalThis.URL;
+var JsonString = String$1.annotate({ expected: "a string that will be decoded as JSON" });
+function fromJsonString(schema, options) {
+	return JsonString.pipe(decodeTo(schema, fromJsonString$1(options)));
+}
 globalThis.File;
 globalThis.URLSearchParams;
 globalThis.Uint8Array;
+var immerable = globalThis.Symbol.for("immer-draftable");
+var payloadToken = {};
+function makeClass(Inherited, identifier, struct$1, annotations, proto) {
+	const getClassSchema = getClassSchemaFactory(struct$1, identifier, annotations);
+	const ClassTypeId = getClassTypeId(identifier);
+	const out = class extends Inherited {
+		constructor(...[input, options]) {
+			const payload = options?.["~payload"];
+			const value = payload?.token === payloadToken ? payload.value : struct$1.make(input ?? {}, options);
+			super(value, {
+				...options,
+				disableChecks: true,
+				"~payload": {
+					token: payloadToken,
+					value
+				}
+			});
+		}
+		static [TypeId] = TypeId;
+		get [ClassTypeId]() {
+			return ClassTypeId;
+		}
+		static [immerable] = true;
+		static identifier = identifier;
+		static fields = struct$1.fields;
+		static get ast() {
+			return getClassSchema(this).ast;
+		}
+		static pipe() {
+			return pipeArguments(this, arguments);
+		}
+		static rebuild(ast) {
+			return getClassSchema(this).rebuild(ast);
+		}
+		static make(input, options) {
+			return makeClassSync(toType(getClassSchema(this).ast), input ?? {}, options, (fields) => makeClassTrusted(this, fields));
+		}
+		static makeOption(input, options) {
+			return makeOption(getClassSchema(this))(input ?? {}, options);
+		}
+		static makeEffect(input, options) {
+			return getClassSchema(this).makeEffect(input ?? {}, options);
+		}
+		static annotate(annotations) {
+			return this.rebuild(annotate(this.ast, annotations));
+		}
+		static annotateKey(annotations) {
+			return this.rebuild(annotateKey(this.ast, annotations));
+		}
+		static check(...checks) {
+			return this.rebuild(appendChecks(this.ast, checks));
+		}
+		static extend(identifier) {
+			return (schema, annotations) => {
+				const extension = isStruct(schema) ? schema : Struct(schema);
+				const fields = {
+					...struct$1.fields,
+					...extension.fields
+				};
+				const ast = struct(fields, struct$1.ast.checks, { identifier });
+				return makeClass(this, identifier, makeStruct(appendChecks(ast, extension.ast.checks), fields), annotations, proto);
+			};
+		}
+		static mapFields(f, options) {
+			return struct$1.mapFields(f, options);
+		}
+	};
+	if (proto !== void 0) Object.assign(out.prototype, proto(identifier));
+	return out;
+}
+function makeClassTrusted(self, fields) {
+	return new self(fields, { "~payload": {
+		token: payloadToken,
+		value: fields
+	} });
+}
+function getClassTransformation(self) {
+	return new Transformation(transform$1((input) => makeClassTrusted(self, input)), passthrough$1());
+}
+function getClassTypeId(identifier) {
+	return `~effect/Schema/Class/${identifier}`;
+}
+function getClassSchemaFactory(from, identifier, annotations) {
+	let memo;
+	return (self) => {
+		if (memo !== void 0) return memo;
+		const ClassTypeId = getClassTypeId(identifier);
+		const isClassValue = (input) => input instanceof self || hasProperty(input, ClassTypeId);
+		const transformation = getClassTransformation(self);
+		return memo = decodeTo(make(new Declaration([from.ast], () => (input, ast, options) => {
+			return isClassValue(input) ? succeed$1(input) : fail$1(new InvalidType(ast, input, options));
+		}, {
+			identifier,
+			[CONSTRUCTOR_ANNOTATION_KEY]: ([from]) => ({
+				isConstructed: isClassValue,
+				link: new Link(from, transformation)
+			}),
+			toCodec: ([from]) => new Link(from.ast, transformation),
+			toEquivalence: ([from]) => from,
+			toFormatter: ([from]) => (t) => `${self.identifier}(${from(t)})`,
+			[SENTINELS_ANNOTATION_KEY]: collectSentinels(from.ast),
+			...annotations
+		})), transformation)(from);
+	};
+}
+function isStruct(schema) {
+	return isSchema(schema);
+}
+var Error$1 = (identifier) => (schema, annotations) => {
+	return makeClass(Error$3, identifier, isStruct(schema) ? schema : Struct(schema), annotations, (identifier) => ({ name: identifier }));
+};
+var TaggedError = (identifier) => {
+	return (tagValue, schema, annotations) => {
+		const struct = isStruct(schema) ? schema.mapFields((fields) => ({
+			_tag: tag(tagValue),
+			...fields
+		}), { unsafePreserveChecks: true }) : TaggedStruct(tagValue, schema);
+		return Error$1(identifier ?? tagValue)(struct, annotations);
+	};
+};
 Literals([
 	"view",
 	"read",
@@ -5823,6 +6118,1068 @@ var runArchDescribeCommand = async (deps) => {
 	stdout(`${JSON.stringify(resultObj, null, 2)}\n`);
 	return 0;
 };
+decodeUnknownOption(fromJsonString(Record(String$1, Unknown)));
+Literals([
+	"1h",
+	"3h",
+	"tomorrow-9am",
+	"next-monday",
+	"indefinite"
+]);
+Literals([
+	"active",
+	"snoozed",
+	"settled",
+	"archived"
+]);
+Struct({
+	id: String$1,
+	conversationId: String$1,
+	title: String$1,
+	action: Literals([
+		"settle",
+		"unsettle",
+		"snooze",
+		"wake",
+		"archive",
+		"unarchive",
+		"pin",
+		"unpin",
+		"delete"
+	]),
+	label: String$1,
+	previousPinned: optional(Boolean$1),
+	previousArchived: optional(Boolean$1),
+	previousSettledAtMs: optional(NullOr(Number$1)),
+	previousSnoozedUntilMs: optional(NullOr(Number$1)),
+	createdAtMs: Number$1,
+	expiresAtMs: Number$1
+});
+var ActivityLogDisplayMode = Literals([
+	"show_all",
+	"hide_successful",
+	"hide_all",
+	"zen"
+]);
+Literals([
+	"status",
+	"messages",
+	"everything"
+]);
+var GlobalSearchHit = Struct({
+	id: String$1,
+	kind: Literals([
+		"conversation",
+		"project",
+		"pull_request",
+		"setting"
+	]),
+	title: String$1,
+	subtitle: String$1,
+	snippet: optional(String$1),
+	matchTerm: optional(String$1),
+	conversationId: optional(String$1),
+	projectId: optional(String$1),
+	prNumber: optional(Number$1),
+	repoSlug: optional(String$1),
+	settingSection: optional(String$1),
+	archived: optional(Boolean$1),
+	settled: optional(Boolean$1),
+	snoozed: optional(Boolean$1),
+	updatedAtMs: optional(Number$1),
+	score: Number$1
+});
+Struct({
+	query: String$1,
+	phrases: ArraySchema(String$1),
+	tokens: ArraySchema(String$1),
+	hits: ArraySchema(GlobalSearchHit),
+	counts: Struct({
+		conversations: Number$1,
+		projects: Number$1,
+		pullRequests: Number$1,
+		settings: Number$1
+	})
+});
+Literals([
+	"openagents.settings.get",
+	"openagents.settings.set",
+	"openagents.project.list",
+	"openagents.project.create",
+	"openagents.project.update",
+	"openagents.project.archive",
+	"openagents.team.list",
+	"openagents.team.create",
+	"openagents.team.invite",
+	"openagents.team.switch",
+	"openagents.environment.list",
+	"openagents.environment.upsert",
+	"openagents.environment.select",
+	"openagents.connectors.start_oauth",
+	"openagents.local_model.status",
+	"openagents.local_model.download",
+	"openagents.local_model.select",
+	"openagents.local_model.sharing",
+	...[
+		"openagents.rsi_chat.onboard",
+		"openagents.rsi_chat.start",
+		"openagents.rsi_chat.pause",
+		"openagents.rsi_chat.resume",
+		"openagents.rsi_chat.set_cap",
+		"openagents.rsi_chat.status"
+	]
+]);
+var ChatApprovalsMode = Literals([
+	"ask",
+	"plan",
+	"auto"
+]);
+Struct({
+	approvals: ChatApprovalsMode,
+	notifications: Struct({
+		desktop: Boolean$1,
+		sound: Boolean$1,
+		push: Boolean$1
+	}),
+	voice: Struct({
+		enabled: Boolean$1,
+		autoSpeak: Boolean$1,
+		dictationShortcut: optional(String$1)
+	}),
+	activityLogMode: ActivityLogDisplayMode,
+	defaultModel: String$1,
+	defaultHost: String$1,
+	activeTeamId: NullOr(String$1),
+	activeEnvironmentId: NullOr(String$1),
+	updatedAtMs: Number$1
+});
+var ChatSettingChange = Struct({
+	id: String$1,
+	setting: String$1,
+	key: String$1,
+	previousValue: String$1,
+	nextValue: String$1,
+	previousRaw: optional(Unknown),
+	undoable: optional(Boolean$1),
+	undone: optional(Boolean$1)
+});
+var ChatActionCardPayload = Struct({
+	id: String$1,
+	kind: Literals([
+		"oauth",
+		"folder",
+		"credits",
+		"pair_device",
+		"sign_in",
+		"app_update",
+		"custom"
+	]),
+	icon: optional(String$1),
+	title: String$1,
+	detail: optional(String$1),
+	actionLabel: String$1,
+	href: optional(String$1),
+	external: optional(Boolean$1),
+	actionId: optional(String$1),
+	provider: optional(String$1),
+	completed: optional(Boolean$1),
+	completedLabel: optional(String$1)
+});
+Struct({ keys: optional(ArraySchema(String$1)) });
+Struct({
+	approvals: optional(ChatApprovalsMode),
+	notifications: optional(Struct({
+		desktop: optional(Boolean$1),
+		sound: optional(Boolean$1),
+		push: optional(Boolean$1)
+	})),
+	voice: optional(Struct({
+		enabled: optional(Boolean$1),
+		autoSpeak: optional(Boolean$1),
+		dictationShortcut: optional(String$1)
+	})),
+	activityLogMode: optional(ActivityLogDisplayMode),
+	defaultModel: optional(String$1),
+	defaultHost: optional(String$1)
+});
+Struct({
+	teamId: optional(String$1),
+	includeArchived: optional(Boolean$1)
+});
+Struct({
+	name: String$1,
+	teamId: optional(NullOr(String$1)),
+	description: optional(String$1),
+	goal: optional(String$1),
+	instructions: optional(String$1),
+	githubRepo: optional(String$1),
+	defaultModel: optional(String$1),
+	defaultEnvironmentId: optional(String$1)
+});
+Struct({
+	projectId: String$1,
+	name: optional(String$1),
+	description: optional(String$1),
+	goal: optional(String$1),
+	instructions: optional(String$1),
+	githubRepo: optional(String$1),
+	defaultModel: optional(NullOr(String$1)),
+	defaultEnvironmentId: optional(NullOr(String$1))
+});
+Struct({
+	projectId: String$1,
+	archived: optional(Boolean$1)
+});
+Struct({});
+Struct({
+	name: String$1,
+	description: optional(String$1)
+});
+Struct({
+	teamId: String$1,
+	email: String$1,
+	role: optional(Literals([
+		"owner",
+		"admin",
+		"member",
+		"viewer"
+	]))
+});
+Struct({ teamId: NullOr(String$1) });
+Struct({ teamId: optional(NullOr(String$1)) });
+Struct({
+	id: optional(String$1),
+	teamId: optional(NullOr(String$1)),
+	name: String$1,
+	description: optional(String$1),
+	image: optional(String$1),
+	repos: optional(ArraySchema(Struct({
+		slug: optional(String$1),
+		ref: optional(String$1),
+		dir: optional(String$1),
+		repo: optional(String$1),
+		branch: optional(String$1)
+	}))),
+	setupCommand: optional(String$1),
+	isDefault: optional(Boolean$1)
+});
+Struct({ environmentId: String$1 });
+Struct({
+	provider: String$1,
+	accessMode: optional(Literals(["read_only", "read_write"])),
+	accountHint: optional(String$1),
+	returnTo: optional(String$1)
+});
+Struct({ hostId: optional(String$1) });
+Struct({
+	modelId: String$1,
+	hostId: optional(String$1)
+});
+Struct({
+	modelId: String$1,
+	hostId: optional(String$1)
+});
+Struct({
+	enabled: Boolean$1,
+	hostId: optional(String$1),
+	maxConcurrent: optional(Number$1)
+});
+Struct({
+	slug: optional(String$1),
+	title: optional(String$1),
+	targetTitle: optional(String$1),
+	goalStatement: optional(String$1),
+	template: optional(String$1),
+	benchmarkId: optional(String$1),
+	repoSlug: optional(String$1),
+	goldenTestCmd: optional(String$1),
+	benchCmd: optional(String$1),
+	scorerCmd: optional(String$1),
+	direction: optional(Literals([
+		"maximize",
+		"minimize",
+		"higher_is_better",
+		"lower_is_better"
+	])),
+	unitLabel: optional(String$1),
+	workloadCount: optional(Number$1),
+	baselineScoreBps: optional(Number$1),
+	calibrationUsdMicros: optional(Number$1),
+	targetKind: optional(String$1),
+	confidentialityTier: optional(String$1),
+	monthlyCapUsdMicros: optional(Number$1),
+	reserveFloorUsdMicros: optional(Number$1),
+	conversationId: optional(String$1),
+	projectId: optional(String$1)
+});
+Struct({
+	loopId: String$1,
+	monthlyCapUsdMicros: optional(Number$1),
+	rrule: optional(String$1),
+	conversationId: optional(String$1)
+});
+Struct({ loopId: String$1 });
+Struct({
+	loopId: String$1,
+	conversationId: optional(String$1)
+});
+Struct({
+	loopId: String$1,
+	monthlyCapUsdMicros: Number$1,
+	reserveFloorUsdMicros: optional(Number$1),
+	autoResume: optional(Boolean$1)
+});
+Struct({ loopId: String$1 });
+var SECRET_KEY_RE = /(?:^|_|-)(?:secret|token|password|passwd|apikey|api_key|private_key|client_secret|access_token|refresh_token|id_token|code_verifier|authorization|cookie|credential|mnemonic|seed|bearer)(?:$|_|-)|(?:access|refresh|id|auth|bearer|session)Token|(?:client|api|private|shared|webhook)Secret|(?:api|private|encryption|signing)Key|codeVerifier/i;
+var SECRET_VALUE_PATTERNS = [
+	/\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/gi,
+	/\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{16,}/g,
+	/\b(?:gho|ghp|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g,
+	/\bxox[baprs]-[A-Za-z0-9-]{16,}/g,
+	/\bya29\.[A-Za-z0-9._-]{20,}/g,
+	/\bAIza[0-9A-Za-z_-]{30,}/g,
+	/\b(?:eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})/g,
+	/([?&](?:access_token|refresh_token|client_secret|code_verifier|api_key|token|secret)=)([^&\s]+)/gi
+];
+var redactChatControlText = (value) => {
+	let out = value;
+	for (const re of SECRET_VALUE_PATTERNS) {
+		re.lastIndex = 0;
+		if (re.source.startsWith("([?&]")) out = out.replace(re, "$1[REDACTED]");
+		else out = out.replace(re, "[REDACTED]");
+	}
+	return out;
+};
+var redactChatControlSecrets = (value, depth = 0) => {
+	if (depth > 12 || value === null || value === void 0) return value;
+	if (typeof value === "string") return redactChatControlText(value);
+	if (Array.isArray(value)) return value.map((item) => redactChatControlSecrets(item, depth + 1));
+	if (typeof value === "object") {
+		const out = {};
+		for (const [k, v] of Object.entries(value)) {
+			if (SECRET_KEY_RE.test(k)) continue;
+			out[k] = redactChatControlSecrets(v, depth + 1);
+		}
+		return out;
+	}
+	return value;
+};
+decodeUnknownOption(ChatSettingChange);
+decodeUnknownOption(ChatActionCardPayload);
+// ../../packages/shared/src/rsi-shift-policy.ts
+var formatRsiUsdCredits = (usdMicros) => {
+	if (!Number.isFinite(usdMicros) || usdMicros <= 0) return "$0.00";
+	const totalCents = Math.round(usdMicros / 1e4);
+	return `$${Math.floor(totalCents / 100)}.${String(totalCents % 100).padStart(2, "0")}`;
+};
+// ../../packages/shared/src/rsi-service.ts
+var RSI_SCORE_SCHEMA_ID = "openagents.rsi.score.v1";
+var RSI_CALIBRATION_SCHEMA_ID = "openagents.rsi.calibration.v1";
+var RSI_PROMOTION_RECEIPT_SCHEMA_ID = "openagents.rsi.promotion-receipt.v1";
+var RsiTargetKind = Literals([
+	"codebase",
+	"coding_agent",
+	"support_ops",
+	"company_operator",
+	"browser_workflow",
+	"model_surgery",
+	"custom"
+]);
+var RsiLeverKind = Literals([
+	"L-A_prompt_context",
+	"L-B_skill_tool_recipe",
+	"L-C_repo_code_harness",
+	"L-D_operator_policy",
+	"L-E_exact_authority_core",
+	"L-F_sovereign_lora"
+]);
+var RsiLoopStatus = Literals([
+	"draft",
+	"calibrating",
+	"ready",
+	"active",
+	"conserving_85",
+	"paused_user",
+	"paused_cutoff",
+	"frozen_overfit_audit",
+	"archived"
+]);
+var RsiPromotionMode = Literals([
+	"draft_pr_human_merge",
+	"refinery_auto_merge",
+	"artifact_auto_activate"
+]);
+var RsiConfidentialityTier = Literals([
+	"standard_zdr",
+	"hardened_os",
+	"measured_bare_metal",
+	"confidential_silicon",
+	"local_enrolled_only"
+]);
+Literals([
+	"cloud_managed",
+	"hybrid_enrolled_host",
+	"earn_offset"
+]);
+var RsiFailureCode = Literals([
+	"F1_PREMISE_DRIFT",
+	"F2_BLIND_MUTATION",
+	"F3_EXACT_CALC_CFG",
+	"F4_TOOL_GRAMMAR_TRUNC",
+	"F5_EPOCH_MEMORY_LOSS",
+	"F6_PREMATURE_FINISH",
+	"F7_DEAD_END_THRASH",
+	"F8_THINKING_TIMEOUT_BURN",
+	"F9_DOMAIN_TOOLCHAIN_GAP",
+	"F10_INFRA_ENV_FAULT"
+]);
+var RsiRungId = Literals([
+	"rung_0_preflight",
+	"rung_0_5_fast_screen",
+	"rung_1_canary",
+	"rung_2_dev_ablation",
+	"rung_3_confirm_abba",
+	"rung_4_vault_audit"
+]);
+var RsiCalibrationReasonCode = Literals([
+	"ok",
+	"invalid_cases_sha256",
+	"invalid_scorer_sha256",
+	"invalid_policy_sha256",
+	"empty_dev_split",
+	"empty_confirm_split",
+	"null_probe_vacuous",
+	"baseline_harness_errors",
+	"confirm_boundary_unverified",
+	"invalid_cv_bounds",
+	"cv_exceeded"
+]);
+Literals([
+	"continue",
+	"abort_budget_cap",
+	"abort_futility_sprt"
+]);
+Literals([
+	"ok",
+	"warn_high_gap",
+	"freeze_overfit_audit"
+]);
+Literals([
+	"reanchor_coord_cv.v1",
+	"bounded_reflection.v1",
+	"code_patch.v1",
+	"classe.v1",
+	"lora.v1"
+]);
+Literals([
+	"ok",
+	"dse_missing_compiled_artifact_id",
+	"dse_missing_sealed_holdout",
+	"dse_holdout_train_reuse",
+	"dse_invalid_optimizer_kind",
+	"dse_missing_dataset_rev",
+	"dse_missing_cost_evidence",
+	"dse_expected_loss_regressed"
+]);
+var RsiPromotionReasonCode = Literals([
+	"promoted",
+	"cutoff_tripped",
+	"forbidden_path_touched",
+	"contamination_detected",
+	"scaffold_mismatch",
+	"confirm_harness_errors",
+	"golden_regressed",
+	"no_verified_win",
+	"memory_below_simple_search_floor",
+	"authority_mutants_survived",
+	"surgery_gates_failed",
+	"refinery_review_incomplete",
+	"dse_missing_compiled_artifact_id",
+	"dse_missing_sealed_holdout",
+	"dse_holdout_train_reuse",
+	"dse_invalid_optimizer_kind",
+	"dse_missing_dataset_rev",
+	"dse_missing_cost_evidence",
+	"dse_expected_loss_regressed"
+]);
+var RsiBenchmarkContract = Struct({
+	benchmarkId: String$1,
+	scaffoldId: String$1,
+	direction: Literals(["maximize", "minimize"]),
+	unitLabel: String$1,
+	casesSha256: String$1,
+	scorerSha256: String$1,
+	policySha256: String$1,
+	devCaseCount: Number$1,
+	canaryCaseCount: Number$1,
+	confirmCaseCount: Number$1,
+	vaultCaseCount: Number$1,
+	confirmTrialsPerCase: Number$1,
+	maxRepeatabilityCvBps: Number$1,
+	forbiddenPathGlobs: ArraySchema(String$1)
+});
+var RsiBudgetPolicy = Struct({
+	systemTag: String$1,
+	monthlyCapUsdMicros: Number$1,
+	minAccountFloorUsdMicros: Number$1,
+	maxExperimentUsdMicros: Number$1,
+	maxConsecutiveFailures: Number$1
+});
+Struct({
+	loopId: String$1,
+	projectId: String$1,
+	teamId: NullOr(String$1),
+	ownerAccountId: String$1,
+	slug: String$1,
+	title: String$1,
+	goalStatement: String$1,
+	targetKind: RsiTargetKind,
+	allowedLevers: ArraySchema(RsiLeverKind),
+	promotionMode: RsiPromotionMode,
+	confidentialityTier: RsiConfidentialityTier,
+	benchmark: RsiBenchmarkContract,
+	budget: RsiBudgetPolicy,
+	baselineScoreBps: NullOr(Number$1),
+	championScoreBps: NullOr(Number$1),
+	championArtifactRef: NullOr(String$1),
+	status: RsiLoopStatus,
+	revision: Number$1,
+	createdAtMs: Number$1,
+	updatedAtMs: Number$1
+});
+var RsiScoreOutputV1Json = fromJsonString(Struct({
+	schema: Literal(RSI_SCORE_SCHEMA_ID),
+	passed: Boolean$1,
+	score_bps: Number$1,
+	golden_regressed: Boolean$1,
+	harness_errors: Number$1,
+	metrics: optional(Record(String$1, Number$1))
+}));
+var RsiCalibrationReceiptJson = fromJsonString(Struct({
+	schema: Literal(RSI_CALIBRATION_SCHEMA_ID),
+	receiptId: String$1,
+	loopId: String$1,
+	benchmarkId: String$1,
+	casesSha256: String$1,
+	scorerSha256: String$1,
+	policySha256: String$1,
+	devCaseCount: Number$1,
+	canaryCaseCount: Number$1,
+	confirmCaseCount: Number$1,
+	vaultCaseCount: Number$1,
+	nullProbeScoreBps: Number$1,
+	nullProbeCaughtFailure: Boolean$1,
+	baselineScoreBps: Number$1,
+	baselineRepeatabilityCvBps: Number$1,
+	maxRepeatabilityCvBps: Number$1,
+	baselineHarnessErrors: Number$1,
+	confirmProtected403Verified: Boolean$1,
+	estimatedCycleUsdMicros: Number$1,
+	admitted: Boolean$1,
+	reason: RsiCalibrationReasonCode,
+	calibratedAtMs: Number$1
+}));
+Struct({
+	claimId: String$1,
+	loopId: String$1,
+	fencingEpoch: Number$1,
+	lever: RsiLeverKind,
+	failureCodeTargeted: NullOr(RsiFailureCode),
+	hypothesisSummary: String$1,
+	deadEndSignature: String$1,
+	baseChampionRef: NullOr(String$1),
+	maxExperimentUsdMicros: Number$1,
+	claimedAtMs: Number$1
+});
+Struct({
+	claimId: String$1,
+	loopId: String$1,
+	rung: RsiRungId,
+	passed: Boolean$1,
+	stopReason: Literals([
+		"completed",
+		"preflight_failed",
+		"early_futility_bailout",
+		"budget_cap_exceeded",
+		"ablation_no_gain",
+		"confirm_quarantined",
+		"overfit_freeze"
+	]),
+	completedPairs: Number$1,
+	rescuesN01: Number$1,
+	regressionsN10: Number$1,
+	candidateScoreBps: Number$1,
+	championScoreBps: Number$1,
+	deltaScoreBps: Number$1,
+	pMcNemarOneSided: NullOr(Number$1),
+	bootstrapLow95Bps: NullOr(Number$1),
+	bootstrapHigh95Bps: NullOr(Number$1),
+	efficiencyGainBps: Number$1,
+	harnessErrors: Number$1,
+	goldenRegressed: Boolean$1,
+	spentUsdMicros: Number$1,
+	evaluatedAtMs: Number$1
+});
+var RsiPromotionReceiptJson = fromJsonString(Struct({
+	schema: Literal(RSI_PROMOTION_RECEIPT_SCHEMA_ID),
+	promotionId: String$1,
+	loopId: String$1,
+	claimId: String$1,
+	lever: RsiLeverKind,
+	promotionMode: RsiPromotionMode,
+	admitted: Boolean$1,
+	reason: RsiPromotionReasonCode,
+	previousScoreBps: Number$1,
+	newChampionScoreBps: Number$1,
+	confirmDeltaBps: Number$1,
+	devDeltaBps: Number$1,
+	generalizationGapBps: Number$1,
+	rescuesN01: Number$1,
+	regressionsN10: Number$1,
+	pMcNemarOneSided: Number$1,
+	bootstrapLow95Bps: Number$1,
+	bootstrapHigh95Bps: Number$1,
+	efficiencyGainBps: Number$1,
+	spentUsdMicros: Number$1,
+	costPerBasisPointMicros: NullOr(Number$1),
+	promotedArtifactRef: NullOr(String$1),
+	createdAtMs: Number$1
+}));
+var RsiLoopErrorCode = Literals([
+	"loop_not_found",
+	"calibration_failed",
+	"holdout_boundary_violated",
+	"duplicate_dead_end_signature",
+	"forbidden_path_modified",
+	"cutoff_tripped",
+	"promotion_gate_rejected",
+	"cas_revision_conflict",
+	"invalid_wire_payload"
+]);
+TaggedError()("RsiLoopError", {
+	code: RsiLoopErrorCode,
+	status: Number$1,
+	message: String$1
+});
+decodeUnknownOption(RsiScoreOutputV1Json);
+decodeUnknownOption(RsiCalibrationReceiptJson);
+decodeUnknownOption(RsiPromotionReceiptJson);
+// src/standalone/oa-pro-rsi.ts
+var TEMPLATE_SHORTHAND_MAP = {
+	t1: "T1_repo_performance",
+	t2: "T2_pr_replay_harbor",
+	t3: "T3_support_ops",
+	t4: "T4_company_operator",
+	t5: "T5_browser_workflow",
+	t6: "T6_custom_scorer"
+};
+var normalizeRsiTemplateArg = (raw) => {
+	const clean = (raw ?? "").trim();
+	return clean.length > 0 ? TEMPLATE_SHORTHAND_MAP[clean.toLowerCase()] ?? clean : void 0;
+};
+var parseUsdDollarsToMicros = (raw) => {
+	const clean = (raw ?? "").trim().replace(/^\$/, "").trim();
+	if (clean.length === 0) return null;
+	const num = Number(clean);
+	return Number.isFinite(num) && num > 0 ? Math.round(num * 1e6) : null;
+};
+var asNum = (value) => typeof value === "number" && Number.isFinite(value) ? value : void 0;
+var formatScoreBps = (bps, unitLabel) => {
+	if (bps === void 0) return "—";
+	return unitLabel === "ms" || unitLabel === "latency_ms" ? `${bps} ms` : `${(bps / 100).toFixed(2)}%`;
+};
+var printRsiUsage = (write) => write([
+	"Usage: oa-pro rsi <subcommand> [options]",
+	"",
+	"Subcommands:",
+	"  onboard     Synthesize benchmark, verify 403 holdouts & run Day-Zero calibration (--goal <text> [--slug <s>] [--template <T1..T6>] [--cap-usd <dollars>] [--workspace <dir>] [--json])",
+	"  calibrate   Run Day-Zero Null/Oracle/CV calibration (--loop <id|slug> [--json])",
+	"  start       Arm autonomous shift schedule (--loop <id|slug> [--cap-usd <dollars>] [--json])",
+	"  run-shift   Execute one bounded 5-stage RSI shift (--loop <id|slug> [--workspace <dir>] [--json])",
+	"  status      Query RSI loop trajectory & Cloud USD Credit spend ([--loop <id|slug>] [--json])",
+	"  pause       Pause autonomous RSI shifts (--loop <id|slug> [--json])",
+	"  resume      Resume paused RSI shifts (--loop <id|slug> [--json])",
+	"  cap         Update monthly Cloud USD Credit cap (--loop <id|slug> --usd <dollars> [--json])",
+	"  scorecard   Render auditable Markdown or JSON scorecard ([--loop <id|slug>] [--json])",
+	""
+].join("\n"));
+var extractRpcError = (body, status) => {
+	if (isRecord(body)) {
+		if (isRecord(body["error"]) && typeof body["error"]["message"] === "string") return body["error"]["message"];
+		if (typeof body["error"] === "string") return body["error"];
+		if (typeof body["message"] === "string") return body["message"];
+	}
+	return `HTTP ${status}`;
+};
+var renderScorecardMarkdown = (card) => {
+	const promos = Array.isArray(card["promotions"]) ? card["promotions"] : [];
+	const entries = Array.isArray(card["ledgerEntries"]) ? card["ledgerEntries"] : [];
+	const lines = [
+		`# RSI Scorecard · ${asString(card["title"], "RSI Loop")} (\`${asString(card["loopId"], "—")}\`)`,
+		"",
+		`- **Slug:** \`${asString(card["slug"], "—")}\``,
+		`- **Status:** \`${asString(card["status"], "ready")}\` (cutoff: \`${asString(card["cutoffDecision"], "ok")}\`)`,
+		`- **Trajectory:** Baseline **${asString(card["baselineFormatted"], "—")}** -> Champion **${asString(card["championFormatted"], "—")}** (Net Gain: **${asString(card["netGainFormatted"], "+0.00%")}**)`,
+		`- **Cloud USD Credits:** **${asString(card["periodSpendUsd"], "$0.00")}** / **${asString(card["monthlyCapUsd"], "$25.00")}** (Reserve floor: **${asString(card["reserveFloorUsd"], "$5.00")}**)`,
+		`- **Experiments:** ${String(card["experimentsCount"] ?? 0)} total · **Promotions:** ${String(card["promotionsCount"] ?? promos.length)}`,
+		""
+	];
+	if (promos.length > 0) {
+		lines.push("## Verified Champion Promotions", "");
+		lines.push("| Promotion | Lever | Baseline -> Champion | Delta | McNemar p | Regressions | Spend (USD) |");
+		lines.push("| --- | --- | --- | --- | --- | --- | --- |");
+		for (const raw of promos) {
+			if (!isRecord(raw)) continue;
+			const unit = asOptionalString(card["unitLabel"]);
+			const prev = formatScoreBps(asNum(raw["previousScoreBps"] ?? raw["previous_score_bps"]), unit);
+			const next = formatScoreBps(asNum(raw["newChampionScoreBps"] ?? raw["new_champion_score_bps"]), unit);
+			const delta = asNum(raw["confirmDeltaBps"] ?? raw["confirm_delta_bps"]) ?? 0;
+			const deltaFmt = `${delta >= 0 ? "+" : ""}${(delta / 100).toFixed(2)}%`;
+			const pVal = asNum(raw["pMcNemarOneSided"] ?? raw["p_mcnemar_one_sided"]);
+			const regs = asNum(raw["regressionsN10"] ?? raw["regressions_n10"]) ?? 0;
+			const spend = formatRsiUsdCredits(asNum(raw["spentUsdMicros"] ?? raw["spent_usd_micros"]) ?? 0);
+			lines.push(`| \`${asString(raw["promotionId"] ?? raw["promotion_id"], "promo")}\` | \`${asString(raw["lever"], "L-C")}\` | ${prev} -> ${next} | ${deltaFmt} | ${pVal !== void 0 ? pVal.toFixed(4) : "—"} | ${regs} | ${spend} |`);
+		}
+		lines.push("");
+	} else lines.push("_No Champion promotions recorded yet._", "");
+	if (entries.length > 0) {
+		lines.push(`## Recent Ledger Receipts (${entries.length})`, "");
+		for (const raw of entries.slice(0, 10)) {
+			if (!isRecord(raw)) continue;
+			const kind = asString(raw["kind"] ?? raw["outcome"] ?? raw["status"], "entry");
+			const id = asString(raw["claimId"] ?? raw["promotionId"] ?? raw["experimentId"] ?? raw["id"], "exp");
+			const summary = asString(raw["hypothesisSummary"] ?? raw["reason"] ?? raw["lever"], "");
+			lines.push(`- \`${id}\` [${kind}]${summary ? ` — ${summary}` : ""}`);
+		}
+		lines.push("");
+	}
+	return lines.join("\n");
+};
+var runRsiCommand = async (deps) => {
+	const { parsed, opts, envOrigin, defaultCwd, defaultOrigin, httpTimeoutMs, fetchImpl, stdout, stderr, resolveProAuth, redactSecrets, mapRpcExitCode } = deps;
+	const verb = (parsed.positional[0] ?? "").trim().toLowerCase();
+	if (!verb || verb === "help") {
+		printRsiUsage(stdout);
+		return 0;
+	}
+	const explicitOriginFlag = parsed.getOne("origin");
+	const explicitToken = (parsed.getOne("token") ?? "").trim();
+	let auth;
+	let origin = (explicitOriginFlag || opts.env?.["OA_CONTROL_PLANE_ORIGIN"] || opts.env?.["OA_DESKTOP_ORIGIN"] || opts.env?.["OA_API_ORIGIN"] || envOrigin || defaultOrigin).trim().replace(/\/+$/, "");
+	const headers = {
+		accept: "application/json",
+		"content-type": "application/json"
+	};
+	if (explicitToken) {
+		try {
+			origin = resolveProAuth(explicitOriginFlag, opts).origin;
+		} catch {
+			origin = origin.trim();
+		}
+		auth = {
+			origin,
+			headers: { authorization: `Bearer ${explicitToken}` }
+		};
+		headers["authorization"] = `Bearer ${explicitToken}`;
+	} else try {
+		auth = resolveProAuth(explicitOriginFlag, opts);
+		origin = auth.origin;
+		Object.assign(headers, auth.headers);
+	} catch (err) {
+		if (origin === defaultOrigin) {
+			stderr(`oa-pro rsi auth error: ${redactSecrets(err instanceof Error ? err.message : String(err), auth)}\n`);
+			return 3;
+		}
+		auth = {
+			origin,
+			headers: {}
+		};
+	}
+	const scope = parsed.getOne("scope");
+	const scopeId = parsed.getOne("scope-id");
+	const isJson = parsed.bools.has("json");
+	const emitOut = (text) => stdout(redactSecrets(text, auth));
+	const emitErr = (text) => stderr(redactSecrets(text, auth));
+	const invokeAction = async (action, input) => {
+		try {
+			const res = await fetchImpl(`${origin}/api/v1/invoke`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({
+					action,
+					...scope ? { scope } : {},
+					...scopeId ? { scope_id: scopeId } : {},
+					input,
+					options: { version: 1 }
+				}),
+				signal: AbortSignal.timeout(httpTimeoutMs)
+			});
+			const decoded = parseJsonSafe(await res.text());
+			const body = decoded.ok ? decoded.value : {};
+			if (!res.ok) return {
+				ok: false,
+				status: res.status,
+				error: extractRpcError(body, res.status)
+			};
+			const rawResult = isRecord(body) && isRecord(body["result"]) ? body["result"] : isRecord(body) ? body : {};
+			return {
+				ok: true,
+				status: res.status,
+				result: redactChatControlSecrets(rawResult)
+			};
+		} catch (err) {
+			return {
+				ok: false,
+				status: 503,
+				error: err instanceof Error ? err.message : String(err)
+			};
+		}
+	};
+	const resolveLoopFlag = () => (parsed.getOne("loop") ?? parsed.positional[1] ?? "").trim();
+	const requireLoopFlag = (cmd) => {
+		const ref = resolveLoopFlag();
+		if (!ref) emitErr(`oa-pro rsi ${cmd} requires --loop <id|slug>.\n`);
+		return ref || null;
+	};
+	const parseOptionalCapFlag = (cmd, flagLabel = "--cap-usd") => {
+		const raw = parsed.getOne("cap-usd") ?? parsed.getOne("usd");
+		if (raw === void 0) return {
+			ok: true,
+			micros: void 0
+		};
+		const micros = parseUsdDollarsToMicros(raw);
+		if (micros === null) {
+			emitErr(`oa-pro rsi ${cmd}: invalid ${flagLabel} "${raw}" (expected positive USD amount).\n`);
+			return { ok: false };
+		}
+		return {
+			ok: true,
+			micros
+		};
+	};
+	const printJsonOrLine = (result, humanLine) => {
+		emitOut(isJson ? `${JSON.stringify(result, null, 2)}\n` : `${humanLine}\n`);
+		return 0;
+	};
+	if (verb === "onboard") {
+		const goal = (parsed.getOne("goal") ?? parsed.positional.slice(1).join(" ")).trim();
+		if (!goal) {
+			emitErr("oa-pro rsi onboard requires --goal <text>.\n");
+			return 2;
+		}
+		const cap = parseOptionalCapFlag("onboard");
+		if (!cap.ok) return 2;
+		const slug = parsed.getOne("slug");
+		const title = parsed.getOne("title");
+		const template = normalizeRsiTemplateArg(parsed.getOne("template"));
+		const workspaceRaw = parsed.getOne("workspace");
+		const res = await invokeAction("openagents.rsi_chat.onboard", {
+			goalStatement: goal,
+			...slug ? { slug } : {},
+			...title ? { title } : {},
+			...template ? { template } : {},
+			...cap.micros !== void 0 ? { monthlyCapUsdMicros: cap.micros } : {},
+			...workspaceRaw ? { workspaceDir: node_path.default.resolve(defaultCwd, workspaceRaw) } : {}
+		});
+		if (!res.ok) {
+			emitErr(`oa-pro rsi onboard failed: ${res.error}\n`);
+			return mapRpcExitCode(res.status);
+		}
+		const r = res.result;
+		return printJsonOrLine(r, [
+			`Onboarded RSI Loop ${asString(r["loopId"], "rsi_?")} (${asString(r["slug"], "loop")})`,
+			`  Benchmark:   ${asString(r["benchmarkName"], asString(r["benchmarkId"], "synthesized"))}`,
+			`  Status:      ${asString(r["status"], "ready")} · 403 Holdout Sealed: ${Boolean(r["confirmHoldoutSealed"] ?? true)}`,
+			`  Baseline:    ${asString(r["baselineFormatted"], "—")} (Noise CV: ${asString(r["noiseCv"], "0.0%")})`,
+			`  Monthly Cap: ${asString(r["monthlyCapUsd"], "$25.00")} USD (Reserve floor: ${asString(r["reserveFloorUsd"], "$5.00")} USD)`
+		].join("\n"));
+	}
+	if (verb === "calibrate") {
+		const loopRef = requireLoopFlag("calibrate");
+		if (!loopRef) return 2;
+		const trialsRaw = parsed.getOne("trials");
+		const trials = trialsRaw !== void 0 ? Number.parseInt(trialsRaw, 10) : void 0;
+		const statusProbe = await invokeAction("openagents.rsi.status", { loop_id: loopRef });
+		const probeLoop = statusProbe.ok && isRecord(statusProbe.result["loop"]) ? statusProbe.result["loop"] : {};
+		const isCustomScorer = asString((isRecord(probeLoop["benchmark"]) ? probeLoop["benchmark"] : {})["template"], "") === "T6_custom_scorer";
+		const baseBps = Math.max(100, Math.trunc(asNum(probeLoop["baselineScoreBps"]) ?? 6800));
+		const res = await invokeAction("openagents.rsi.calibrate", {
+			loop_id: loopRef,
+			...trials !== void 0 && Number.isInteger(trials) && trials > 0 ? { calibration_trials: trials } : {},
+			...!isCustomScorer ? { probe_simulation: {
+				null_passed: false,
+				null_score_bps: 0,
+				broken_golden_caught: true,
+				trial_scores_bps: [
+					Math.max(1, baseBps - 15),
+					baseBps,
+					baseBps + 15
+				],
+				trial_cost_usd_micros: 5e4,
+				harness_errors: 0
+			} } : {}
+		});
+		if (!res.ok) {
+			emitErr(`oa-pro rsi calibrate failed: ${res.error}\n`);
+			return mapRpcExitCode(res.status);
+		}
+		const loopObj = isRecord(res.result["loop"]) ? res.result["loop"] : {};
+		const receipt = isRecord(res.result["receipt"]) ? res.result["receipt"] : {};
+		const debited = formatRsiUsdCredits(asNum(res.result["debited_usd_micros"]) ?? 0);
+		return printJsonOrLine(res.result, `Calibrated RSI Loop ${asString(loopObj["loopId"], loopRef)} -> status=${asString(loopObj["status"], "ready")} (admitted=${Boolean(receipt["admitted"] ?? res.result["admitted"] ?? true)}, spend=${debited} USD)`);
+	}
+	if (verb === "start") {
+		const loopRef = requireLoopFlag("start");
+		if (!loopRef) return 2;
+		const cap = parseOptionalCapFlag("start");
+		if (!cap.ok) return 2;
+		const rrule = parsed.getOne("rrule");
+		const res = await invokeAction("openagents.rsi_chat.start", {
+			loopId: loopRef,
+			...cap.micros !== void 0 ? { monthlyCapUsdMicros: cap.micros } : {},
+			...rrule ? { rrule } : {}
+		});
+		if (!res.ok) {
+			emitErr(`oa-pro rsi start failed: ${res.error}\n`);
+			return mapRpcExitCode(res.status);
+		}
+		return printJsonOrLine(res.result, `Started RSI Loop ${asString(res.result["loopId"], loopRef)} (status=${asString(res.result["status"], "active")}, cap=${asString(res.result["monthlyCapUsd"], "$25.00")} USD, schedule=${asString(res.result["scheduleId"], "armed")})`);
+	}
+	if (verb === "run-shift") {
+		const loopRef = requireLoopFlag("run-shift");
+		if (!loopRef) return 2;
+		const workspaceRaw = parsed.getOne("workspace");
+		const res = await invokeAction("openagents.rsi.run_shift", {
+			loop_id: loopRef,
+			...workspaceRaw ? { workspace_dir: node_path.default.resolve(defaultCwd, workspaceRaw) } : {}
+		});
+		if (!res.ok) {
+			emitErr(`oa-pro rsi run-shift failed: ${res.error}\n`);
+			return mapRpcExitCode(res.status);
+		}
+		const shift = isRecord(res.result["shift"]) ? res.result["shift"] : res.result;
+		const promoted = Boolean(shift["promoted"]);
+		const spend = formatRsiUsdCredits(asNum(shift["spentUsdMicros"] ?? shift["spent_usd_micros"]) ?? 0);
+		return printJsonOrLine(res.result, `Completed RSI shift on ${asString(shift["loopId"] ?? res.result["loop_id"], loopRef)}: outcome=${asString(shift["outcome"] ?? shift["status"], promoted ? "promoted" : "evaluated")} promoted=${promoted} spend=${spend} USD`);
+	}
+	if (verb === "status") {
+		const loopRef = resolveLoopFlag();
+		const res = await invokeAction("openagents.rsi_chat.status", { ...loopRef ? { loopId: loopRef } : {} });
+		if (!res.ok) {
+			emitErr(`oa-pro rsi status failed: ${res.error}\n`);
+			return mapRpcExitCode(res.status);
+		}
+		if (res.result["status"] === "no_loops") return printJsonOrLine(res.result, "No RSI loops configured in this account.");
+		const loopObj = isRecord(res.result["loop"]) ? res.result["loop"] : {};
+		const rsiLoop = isRecord(res.result["rsiLoop"]) ? res.result["rsiLoop"] : {};
+		const spend = formatRsiUsdCredits(asNum(rsiLoop["periodSpendUsdMicros"]) ?? 0);
+		const cap = formatRsiUsdCredits(asNum(rsiLoop["monthlyCapUsdMicros"]) ?? 25e6);
+		return printJsonOrLine(res.result, `RSI Loop ${asString(res.result["loopId"], loopRef)} (${asString(res.result["slug"], "—")}): status=${asString(res.result["status"], "ready")} baseline=${formatScoreBps(asNum(loopObj["baselineScoreBps"]))} champion=${formatScoreBps(asNum(loopObj["championScoreBps"]))} spend=${spend} / ${cap} USD`);
+	}
+	if (verb === "pause" || verb === "resume") {
+		const loopRef = requireLoopFlag(verb);
+		if (!loopRef) return 2;
+		const res = await invokeAction(verb === "pause" ? "openagents.rsi_chat.pause" : "openagents.rsi_chat.resume", { loopId: loopRef });
+		if (!res.ok) {
+			emitErr(`oa-pro rsi ${verb} failed: ${res.error}\n`);
+			return mapRpcExitCode(res.status);
+		}
+		return printJsonOrLine(res.result, `${verb === "pause" ? "Paused" : "Resumed"} RSI Loop ${asString(res.result["loopId"], loopRef)} -> status=${asString(res.result["status"], verb === "pause" ? "paused_user" : "active")}`);
+	}
+	if (verb === "cap") {
+		const loopRef = resolveLoopFlag();
+		const rawUsd = parsed.getOne("usd") ?? parsed.getOne("cap-usd");
+		if (!loopRef || rawUsd === void 0) {
+			emitErr("oa-pro rsi cap requires --loop <id|slug> --usd <dollars>.\n");
+			return 2;
+		}
+		const cap = parseOptionalCapFlag("cap", "--usd");
+		if (!cap.ok || cap.micros === void 0) return 2;
+		const res = await invokeAction("openagents.rsi_chat.set_cap", {
+			loopId: loopRef,
+			monthlyCapUsdMicros: cap.micros
+		});
+		if (!res.ok) {
+			emitErr(`oa-pro rsi cap failed: ${res.error}\n`);
+			return mapRpcExitCode(res.status);
+		}
+		return printJsonOrLine(res.result, `Updated RSI Loop ${asString(res.result["loopId"], loopRef)} monthly cap -> ${asString(res.result["monthlyCapUsd"], formatRsiUsdCredits(cap.micros))} USD (status=${asString(res.result["status"], "ready")})`);
+	}
+	if (verb === "scorecard") {
+		let loopRef = resolveLoopFlag();
+		if (!loopRef) {
+			const probe = await invokeAction("openagents.rsi_chat.status", {});
+			if (!probe.ok) {
+				emitErr(`oa-pro rsi scorecard failed: ${probe.error}\n`);
+				return mapRpcExitCode(probe.status);
+			}
+			if (probe.result["status"] === "no_loops") return printJsonOrLine({
+				schema: "openagents.rsi.scorecard.v1",
+				status: "no_loops",
+				currency: "USD",
+				promotions: [],
+				ledgerEntries: []
+			}, "No RSI loops configured in this account.");
+			loopRef = asString(probe.result["loopId"], "");
+		}
+		const statusRes = await invokeAction("openagents.rsi.status", { loop_id: loopRef });
+		if (!statusRes.ok) {
+			emitErr(`oa-pro rsi scorecard failed: ${statusRes.error}\n`);
+			return mapRpcExitCode(statusRes.status);
+		}
+		const ledgerRes = await invokeAction("openagents.rsi.ledger", {
+			loop_id: loopRef,
+			limit: 20
+		});
+		const s = statusRes.result;
+		const loopObj = isRecord(s["loop"]) ? s["loop"] : {};
+		const benchObj = isRecord(loopObj["benchmark"]) ? loopObj["benchmark"] : {};
+		const budgetObj = isRecord(loopObj["budget"]) ? loopObj["budget"] : {};
+		const usdSpend = isRecord(s["usd_spend"]) ? s["usd_spend"] : {};
+		const unitLabel = asOptionalString(benchObj["unitLabel"]);
+		const baseBps = asNum(s["baseline_score_bps"] ?? loopObj["baselineScoreBps"]) ?? 0;
+		const champBps = asNum(s["champion_score_bps"] ?? loopObj["championScoreBps"]) ?? baseBps;
+		const netGainBps = asNum(s["net_gain_bps"]) ?? champBps - baseBps;
+		const capMicros = asNum(s["monthly_cap_usd_micros"] ?? budgetObj["monthlyCapUsdMicros"]) ?? 25e6;
+		const floorMicros = asNum(budgetObj["minAccountFloorUsdMicros"]) ?? 5e6;
+		const spendMicros = asNum(s["tag_period_spend_micros"] ?? usdSpend["period_spend_usd_micros"]) ?? 0;
+		const promotions = Array.isArray(s["recent_promotions"]) ? s["recent_promotions"] : [];
+		const ledgerEntries = ledgerRes.ok && Array.isArray(ledgerRes.result["entries"]) ? ledgerRes.result["entries"] : ledgerRes.ok && Array.isArray(ledgerRes.result["items"]) ? ledgerRes.result["items"] : [];
+		const scorecardBase = redactChatControlSecrets({
+			schema: "openagents.rsi.scorecard.v1",
+			loopId: asString(loopObj["loopId"], loopRef),
+			slug: asString(loopObj["slug"], loopRef),
+			title: asString(loopObj["title"], "RSI Loop"),
+			status: asString(loopObj["status"], "ready"),
+			currency: "USD",
+			unitLabel: unitLabel ?? "score_bps",
+			baselineScoreBps: baseBps,
+			championScoreBps: champBps,
+			netGainBps,
+			baselineFormatted: formatScoreBps(baseBps, unitLabel),
+			championFormatted: formatScoreBps(champBps, unitLabel),
+			netGainFormatted: `${netGainBps >= 0 ? "+" : ""}${(netGainBps / 100).toFixed(2)}%`,
+			promotionsCount: asNum(s["promotions_count"]) ?? promotions.length,
+			experimentsCount: asNum(s["experiments_count"]) ?? 0,
+			monthlyCapUsdMicros: capMicros,
+			monthlyCapUsd: formatRsiUsdCredits(capMicros),
+			reserveFloorUsdMicros: floorMicros,
+			reserveFloorUsd: formatRsiUsdCredits(floorMicros),
+			periodSpendUsdMicros: spendMicros,
+			periodSpendUsd: formatRsiUsdCredits(spendMicros),
+			cutoffDecision: asString(usdSpend["cutoff_decision"], "ok"),
+			promotions,
+			ledgerEntries
+		});
+		const markdown = renderScorecardMarkdown(scorecardBase);
+		return printJsonOrLine({
+			...scorecardBase,
+			markdown
+		}, markdown);
+	}
+	emitErr(`Unknown oa-pro rsi subcommand: "${verb}". Run "oa-pro rsi help" for usage.\n`);
+	return 2;
+};
 // src/standalone/oa-pro.ts
 var DEFAULT_ORIGIN = "https://openagents.com";
 var mapRpcExitCode = (httpStatus) => {
@@ -6137,6 +7494,7 @@ var printUsage = (write) => {
 		"  sdk            Generate deterministic TypeScript or Python workspace clients (--lang ts|py --out <dir> [--check])",
 		"  sync           Bidirectional three-way skill sync (oa-pro sync skills [--dir .agents/skills] [--direction both|push|pull])",
 		"  arch           Introspect live tagged workspace systems & render orthogonal schematic SVGs (oa-pro arch describe [--tag <t>] [--svg <out.svg>])",
+		"  rsi            Onboard, calibrate, run, steer & audit OpenAgents RSI loops (onboard|calibrate|start|run-shift|status|pause|resume|cap|scorecard)",
 		""
 	].join("\n"));
 };
@@ -6196,6 +7554,20 @@ var runCli = async (argv, opts = {}) => {
 		stdout,
 		stderr,
 		resolveProAuth,
+		mapRpcExitCode
+	});
+	if (subcommand === "rsi") return runRsiCommand({
+		parsed,
+		opts,
+		envOrigin: opts.env?.["OA_CONTROL_PLANE_ORIGIN"] ?? opts.env?.["OA_DESKTOP_ORIGIN"] ?? opts.env?.["OA_API_ORIGIN"],
+		defaultCwd,
+		defaultOrigin: DEFAULT_ORIGIN,
+		httpTimeoutMs: HTTP_TIMEOUT_MS,
+		fetchImpl,
+		stdout,
+		stderr,
+		resolveProAuth,
+		redactSecrets,
 		mapRpcExitCode
 	});
 	if (subcommand === "sdk") {

@@ -16,6 +16,7 @@ export const GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools"
 export const CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool"
 export const DELEGATE_AGENT_TOOL_NAME = "delegate_agent"
 export const OPENAGENTS_DYNAMIC_NAMESPACE = "openagents"
+export const RSI_DYNAMIC_NAMESPACE = "rsi"
 export const PROGRAMMATIC_BATCH_TOOL_NAME = "execute_batch"
 export const PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS = 120_000
 export const PROGRAMMATIC_BATCH_TOOL_DESCRIPTION = [
@@ -52,6 +53,8 @@ const DEFAULT_NAMESPACE_NOTES: Readonly<Record<string, string>> = {
     "Built-in OpenAgents secondary tools: verified memory CRUD (`memory_*`), subagents, skills, web search/fetch, and session search.",
   swarm:
     "Built-in OpenAgents BitTorrent / PirateFace model swarm & seeding tools: inspect local seeds/peers/trackers (`swarm_status`, `swarm_inspect_torrent`), search PirateFace catalog, download models, pause/resume/remove seeds (`swarm_control`), configure seeding, publish torrents, and view global pyramid.",
+  rsi:
+    "Built-in OpenAgents RSI (`/rsi`) recursive self-improvement tools: synthesize sealed Dev/Confirm/Vault benchmarks (`T1-T6`) and run Day-Zero calibration (`rsi_onboard`), start/pause/resume autonomous hillclimbing shifts (`rsi_start`, `rsi_run_shift`, `rsi_pause`, `rsi_resume`), inspect Baseline -> Champion status (`rsi_status`), and configure monthly Cloud USD Credit caps (`rsi_set_cap`).",
   automation: "Scheduled recurring or one-shot background automations and reminders.",
   mcp: "MCP server inspection, authentication, and resource utilities.",
   lsp: "Language Server Protocol symbol navigation and workspace diagnostics.",

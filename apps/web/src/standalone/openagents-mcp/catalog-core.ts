@@ -4,6 +4,7 @@ import {
   type McpToolAnnotations,
   type McpToolDescriptor
 } from "./catalog-projects.ts"
+import { MCP_RSI_TOOLS } from "./catalog-rsi.ts"
 
 export type { McpToolAnnotations, McpToolDescriptor }
 
@@ -51,7 +52,7 @@ export const SERVER_INFO = {
 } as const
 
 export const SERVER_INSTRUCTIONS =
-  "Manage OpenAgents Cloud conversations, Projects v2 workspaces (coordinator, threads, PRs, library, routines, hash-chained memory ledger, project MCP connectors), durable tasks, and connected desktop hosts."
+  "Manage OpenAgents Cloud conversations, Projects v2 workspaces (coordinator, threads, PRs, library, routines, hash-chained memory ledger, project MCP connectors), OpenAgents RSI recursive self-improvement loops (rsi_onboard, rsi_start, rsi_run_shift, rsi_status, rsi_pause, rsi_resume, rsi_set_cap), durable tasks, and connected desktop hosts."
 
 export const SERVER_CAPABILITIES = {
   tools: { listChanged: false },
@@ -342,7 +343,11 @@ const MCP_CORE_TOOLS: ReadonlyArray<McpToolDescriptor> = [
   }
 ]
 
-export const MCP_TOOLS: ReadonlyArray<McpToolDescriptor> = [...MCP_CORE_TOOLS, ...MCP_PROJECT_TOOLS]
+export const MCP_TOOLS: ReadonlyArray<McpToolDescriptor> = [
+  ...MCP_CORE_TOOLS,
+  ...MCP_PROJECT_TOOLS,
+  ...MCP_RSI_TOOLS
+]
 
 export const MCP_RESOURCES: ReadonlyArray<McpResourceDescriptor> = [
   {

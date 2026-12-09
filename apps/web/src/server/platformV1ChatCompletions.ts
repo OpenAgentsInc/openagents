@@ -7,6 +7,10 @@ import {
   type V1ResponsesRequest
 } from "@openagentsinc/shared/platform-v1.ts"
 import {
+  isEpisode289CapabilityRoute,
+  type Episode289CapabilityRoute
+} from "@openagentsinc/shared/test-time-capabilities.ts"
+import {
   isOpenAgentsRoutedModel,
   OPENAGENTS_CLOUD_MODEL_ID,
   type CloudRouteDecision,
@@ -40,6 +44,7 @@ export const formatPlatformV1RouteMetadata = (
   model_identity: decision.routeRecord.model_identity,
   question_set_digest: decision.routeRecord.question_set_digest,
   chosen_station: decision.chosenStation,
+  chosen_capability: decision.capabilityRoute,
   chosen_engine: decision.chosenEngine,
   chosen_effort: decision.chosenEffort,
   resolved_model: decision.resolvedModel,
@@ -51,6 +56,12 @@ export const formatPlatformV1RouteMetadata = (
     : {}),
   ...(decision.receipt.fallbackReason !== undefined
     ? { fallback_reason: decision.receipt.fallbackReason }
+    : {}),
+  ...(decision.receipt.onboardingDocPath !== undefined
+    ? { onboarding_doc_path: decision.receipt.onboardingDocPath }
+    : {}),
+  ...(decision.receipt.toolHints !== undefined
+    ? { tool_hints: decision.receipt.toolHints }
     : {})
 })
 
@@ -76,12 +87,19 @@ export const makePlatformV1ChatCompletionHandlers = <TError>(deps: {
     }
     const userOverride = opts.userOverride ?? opts.metadata?.["user_override"]
     const repo = opts.repo ?? opts.metadata?.["repo"]
+    const rawCapHint = opts.metadata?.["capability_hint"]
+    const capabilityHint: Episode289CapabilityRoute | undefined = isEpisode289CapabilityRoute(
+      rawCapHint
+    )
+      ? rawCapHint
+      : undefined
     return cloudRouter
       .routeTurn(accountId, {
         prompt: opts.prompt,
         requestedModel: opts.model ?? OPENAGENTS_CLOUD_MODEL_ID,
         ...(repo ? { repo } : {}),
-        ...(userOverride ? { userOverride } : {})
+        ...(userOverride ? { userOverride } : {}),
+        ...(capabilityHint ? { capabilityHint } : {})
       })
       .pipe(Effect.mapError((err) => mapRouteError(err.message, err.status, err.code)))
   }

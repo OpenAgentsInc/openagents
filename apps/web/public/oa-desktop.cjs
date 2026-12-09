@@ -5948,6 +5948,12 @@ function combineChecks(a, b) {
 	if (!b) return a;
 	return [...a, ...b];
 }
+function getAST(self) {
+	return self.ast;
+}
+function union(members, options, checks) {
+	return new Union$1(members.map(getAST), options, void 0, checks);
+}
 var toCandidate = memoizeIdempotent((ast) => {
 	while (true) {
 		if (isSuspend(ast)) return unknown;
@@ -7102,12 +7108,52 @@ function make$2(ast, options) {
 ({ ...BaseProto });
 var decodeUnknownOption = decodeUnknownOption$1;
 var make$1 = make$2;
+function Literal(literal) {
+	const out = make$1(new Literal$1(literal), {
+		literal,
+		transform(to) {
+			return out.pipe(decodeTo(Literal(to), {
+				decode: transform$1(() => to),
+				encode: transform$1(() => literal)
+			}));
+		}
+	});
+	return out;
+}
 var Unknown = make$1(unknown);
 var String$1 = make$1(string);
 function Record(key, value) {
 	return make$1(record(key.ast, value.ast), {
 		key,
 		value
+	});
+}
+function makeUnion(ast, members) {
+	return make$1(ast, {
+		members,
+		mapMembers(f, options) {
+			const members = f(this.members);
+			return makeUnion(union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : void 0), members);
+		}
+	});
+}
+function Union(members, options) {
+	return makeUnion(union(members, options, void 0), members);
+}
+function Literals(literals) {
+	const members = literals.map(Literal);
+	return make$1(union(members, void 0, void 0), {
+		literals,
+		members,
+		mapMembers(f) {
+			return Union(f(this.members));
+		},
+		pick(literals) {
+			return Literals(literals);
+		},
+		transform(to) {
+			return Union(members.map((member, index) => member.transform(to[index])));
+		}
 	});
 }
 function decodeTo(to, transformation) {
@@ -7707,6 +7753,17 @@ var posixImpl = make({
 	toNamespacedPath: identity
 });
 var layer = succeed$2(Path)(posixImpl);
+decodeUnknownOption(fromJsonString(Unknown));
+Literals([
+	"auto",
+	"atif_jsonl",
+	"atif_json",
+	"claude_jsonl",
+	"codex_jsonl",
+	"antigravity_jsonl",
+	"openagents_json",
+	"messages_json"
+]);
 decodeUnknownOption(fromJsonString(Record(String$1, Unknown)));
 // ../../packages/shared/src/node/effect-filesystem.ts
 var toSystemError = (method, pathOrDescriptor, cause, tag = "Unknown") => {

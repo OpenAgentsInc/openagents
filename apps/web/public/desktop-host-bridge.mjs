@@ -6651,6 +6651,12 @@ function combineChecks(a, b) {
 	if (!b) return a;
 	return [...a, ...b];
 }
+function getAST(self) {
+	return self.ast;
+}
+function union(members, options, checks) {
+	return new Union$1(members.map(getAST), options, void 0, checks);
+}
 var toCandidate = memoizeIdempotent((ast) => {
 	while (true) {
 		if (isSuspend(ast)) return unknown;
@@ -7939,12 +7945,52 @@ var SchemaError = class extends TaggedError("SchemaError") {
 };
 var decodeUnknownOption = decodeUnknownOption$1;
 var make$9 = make$10;
+function Literal(literal) {
+	const out = make$9(new Literal$1(literal), {
+		literal,
+		transform(to) {
+			return out.pipe(decodeTo(Literal(to), {
+				decode: transform$1(() => to),
+				encode: transform$1(() => literal)
+			}));
+		}
+	});
+	return out;
+}
 var Unknown = make$9(unknown);
 var String$2 = make$9(string);
 function Record(key, value) {
 	return make$9(record(key.ast, value.ast), {
 		key,
 		value
+	});
+}
+function makeUnion(ast, members) {
+	return make$9(ast, {
+		members,
+		mapMembers(f, options) {
+			const members = f(this.members);
+			return makeUnion(union(members, this.ast.options, options?.unsafePreserveChecks ? this.ast.checks : void 0), members);
+		}
+	});
+}
+function Union(members, options) {
+	return makeUnion(union(members, options, void 0), members);
+}
+function Literals(literals) {
+	const members = literals.map(Literal);
+	return make$9(union(members, void 0, void 0), {
+		literals,
+		members,
+		mapMembers(f) {
+			return Union(f(this.members));
+		},
+		pick(literals) {
+			return Literals(literals);
+		},
+		transform(to) {
+			return Union(members.map((member, index) => member.transform(to[index])));
+		}
 	});
 }
 function decodeTo(to, transformation) {
@@ -9979,6 +10025,39 @@ var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var asObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
 var errCode = (err) => isObj(err) && typeof err["code"] === "string" ? err["code"] : "";
 var errStatus = (err) => isObj(err) && typeof err["status"] === "number" ? err["status"] : void 0;
+decodeUnknownOption(fromJsonString(Unknown));
+Literals([
+	"auto",
+	"atif_jsonl",
+	"atif_json",
+	"claude_jsonl",
+	"codex_jsonl",
+	"antigravity_jsonl",
+	"openagents_json",
+	"messages_json"
+]);
+var cleanAntigravityUserMessage = (raw) => {
+	if (!raw || raw.trim().length === 0) return "";
+	let text = raw;
+	const requestBlocks = [];
+	const reqRegex = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/gi;
+	let match;
+	while ((match = reqRegex.exec(text)) !== null) {
+		const inner = (match[1] ?? "").trim();
+		if (inner.length > 0) requestBlocks.push(inner);
+	}
+	if (requestBlocks.length > 0) text = requestBlocks.join("\n\n");
+	else text = text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "").replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "").replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, "").replace(/<\/?USER_REQUEST>/gi, "").replace(/\[file\s+"[^"]*"[^\]]*was omitted because its type[^\]]*\]/gi, "");
+	return text.replace(/<ADDITIONAL_METADATA>[\s\S]*?<\/ADDITIONAL_METADATA>/gi, "").replace(/<USER_SETTINGS_CHANGE>[\s\S]*?<\/USER_SETTINGS_CHANGE>/gi, "").replace(/<SYSTEM_MESSAGE>[\s\S]*?<\/SYSTEM_MESSAGE>/gi, "").replace(/<\/?USER_REQUEST>/gi, "").replace(/\[file\s+"[^"]*"[^\]]*was omitted because its type[^\]]*\]/gi, "").replace(/\n{3,}/g, "\n\n").trim();
+};
+var cleanImportedMarkdownText = (raw) => {
+	if (!raw || !raw.includes("file://")) return raw;
+	return raw.replace(/\[([^\]]+)\]\(file:\/\/\/[^)\s]+\)/g, (_full, label) => {
+		const trimmed = label.trim();
+		if (trimmed.startsWith("`") && trimmed.endsWith("`")) return trimmed;
+		return `\`${trimmed}\``;
+	});
+};
 decodeUnknownOption(fromJsonString(Record(String$2, Unknown)));
 var isNonFatalDebugEnabled = () => {
 	try {
@@ -10176,7 +10255,9 @@ var parseAntigravityTranscriptJsonl = (raw) => {
 		else continue;
 		const rawText = extractTextFromContentField(obj["content"]) || extractTextFromContentField(obj["text"]) || extractTextFromContentField(obj["message"]);
 		if (!rawText) continue;
-		const scrubbed = clipText(scrubChatSecrets(rawText), MAX_MESSAGE_CHARS);
+		const cleanedText = role === "user" ? cleanAntigravityUserMessage(rawText) : cleanImportedMarkdownText(rawText);
+		if (!cleanedText) continue;
+		const scrubbed = clipText(scrubChatSecrets(cleanedText), MAX_MESSAGE_CHARS);
 		if (!scrubbed) continue;
 		const timestampMs = parseTimestampMs(obj["created_at"]) ?? parseTimestampMs(obj["timestamp"]) ?? parseTimestampMs(obj["createdAtMs"]);
 		messages.push({
@@ -10227,7 +10308,7 @@ var readAntigravityChatEffect = (baseDir, chatId, opts) => gen(function* () {
 	if (isNone(dirStatOpt) || dirStatOpt.value.type !== "Directory") return null;
 	let updatedAtMs = Math.floor(infoMtimeMs(dirStatOpt.value));
 	let messages = [];
-	const transcriptReal = yield* resolveContainedPathEffect(brainDirReal, ".system_generated", "logs", "transcript.jsonl");
+	const transcriptReal = (yield* resolveContainedPathEffect(brainDirReal, ".system_generated", "logs", "transcript_full.jsonl")) ?? (yield* resolveContainedPathEffect(brainDirReal, ".system_generated", "logs", "transcript.jsonl"));
 	if (transcriptReal) {
 		const tStatOpt = yield* fileSys.stat(transcriptReal).pipe(tapError((err) => sync(() => recordNonFatalError("desktop-chat-history", err))), option$1);
 		if (isSome(tStatOpt)) {

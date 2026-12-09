@@ -1,6 +1,7 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript source for standalone openagents-mcp tool/resource/prompt dispatch, #14322).
 import { isRecord, parseJsonSafe } from "../env-utils.ts"
 import { LATEST_PROTOCOL_VERSION } from "./catalog-core.ts"
+import { dispatchRsiMcpTool, isRsiMcpToolName } from "./dispatch-rsi.ts"
 import {
   type McpConfig,
   apiRequest,
@@ -89,6 +90,9 @@ export const callMcpTool = async (
 ): Promise<Record<string, unknown>> => {
   const args: Readonly<Record<string, unknown>> = isRecord(rawArgs) ? rawArgs : {}
   const signal = opts.signal
+  if (isRsiMcpToolName(name)) {
+    return dispatchRsiMcpTool(name, args, cfg, signal)
+  }
   const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null
   const convexSession = await resolveMcpConvexSession(cfg)
 

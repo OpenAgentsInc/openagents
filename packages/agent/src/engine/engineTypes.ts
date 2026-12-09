@@ -18,6 +18,9 @@ import {
   type FireworksProviderPluginOptions
 } from "../fireworksProviderPlugin.ts"
 import {
+  type RsiOpenCodePluginOptions
+} from "../mcp/rsiOpenCodePlugin.ts"
+import {
   type OaHarnessDiagnostics,
   type OaWorkerHarnessConfig
 } from "../oaHarnessCore.ts"
@@ -438,6 +441,8 @@ export interface OpenAgentsEngineOptions {
   readonly subq?: SubqProviderPluginOptions | undefined
   /** Optional Fireworks AI BYOK provider plugin configuration (opt-in). */
   readonly fireworks?: FireworksProviderPluginOptions | undefined
+  /** Optional OpenAgents RSI dynamic tool plugin overrides (`false` disables built-in `'rsi'` namespace, #14619). */
+  readonly rsi?: RsiOpenCodePluginOptions | false | undefined
   /** Optional hillclimbed `oa-worker` harness feature flags (default: all validated mechanisms enabled). */
   readonly harness?: Partial<OaWorkerHarnessConfig> | undefined
   /** Optional two-threshold speculative compaction configuration (`false` disables speculative compaction, #14254). */

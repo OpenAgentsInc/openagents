@@ -43,6 +43,16 @@ import {
 
 export const OPENAGENTS_CLOUD_MODEL_ID = "openagents" as const
 export const CODER_ROUTE_V3_SCHEMA = "coder.route.v3" as const
+export const RSI_SERVICE_ONBOARDING_DOC_PATH = "/agents/rsi.md" as const
+export const RSI_SERVICE_TOOL_HINTS = [
+  "openagents.rsi_chat.onboard",
+  "openagents.rsi_chat.start",
+  "openagents.rsi.run_shift",
+  "openagents.rsi_chat.status",
+  "openagents.rsi_chat.pause",
+  "openagents.rsi_chat.resume",
+  "openagents.rsi_chat.set_cap"
+] as const
 
 export const STATION_FRESH_MS = 120_000
 export const DEFAULT_DISK_FLOOR_MB = 20_480
@@ -190,6 +200,8 @@ export interface CloudRouteReceipt {
   readonly splitInference: boolean
   readonly computeCostUsdMicros: number | null
   readonly fallbackReason?: string | undefined
+  readonly onboardingDocPath?: string | undefined
+  readonly toolHints?: ReadonlyArray<string> | undefined
 }
 
 export interface CloudRouteTurnInput {
@@ -516,6 +528,7 @@ export const buildCloudRouteQuestionSet = (
         pro_projects: EPISODE_289_ROUTE_DESCRIPTORS.pro_projects.description,
         company_operator: EPISODE_289_ROUTE_DESCRIPTORS.company_operator.description,
         eval_authoring: EPISODE_289_ROUTE_DESCRIPTORS.eval_authoring.description,
+        rsi_service: EPISODE_289_ROUTE_DESCRIPTORS.rsi_service.description,
         registered_plugin: `${EPISODE_289_ROUTE_DESCRIPTORS.registered_plugin.description}${pluginSummary}`,
         missing_capability: EPISODE_289_ROUTE_DESCRIPTORS.missing_capability.description
       }
@@ -536,6 +549,8 @@ export const buildCloudRouteQuestionSet = (
         "pro-projects": "OpenAgents Pro Projects, Work Graph, and MCP Apps /surface",
         "company-operator": "Company-Aligned Operators and Slack @OpenAgents",
         "eval-author": "Eval suite authoring and rubric designer",
+        "rsi-service":
+          "OpenAgents RSI recursive self-improvement loops, Day-Zero calibration, ReAnchor, and USD-capped autonomous shifts (/agents/rsi.md, openagents.rsi_chat.*)",
         "test-time-plugin": "Dynamically registered Ch 274 verified test-time plugin",
         "capability-synthesizer": "Interactive Test-Time Capability Synthesis loop"
       }
@@ -1018,6 +1033,12 @@ export const makeOpenAgentsCloudRouter = (
           }
         }
 
+        const isDedicatedServiceRoute =
+          capabilityClassification.route === "pro_projects" ||
+          capabilityClassification.route === "company_operator" ||
+          capabilityClassification.route === "eval_authoring" ||
+          capabilityClassification.route === "rsi_service"
+
         // 2. Otherwise apply System One decision (gated strictly by #authority station eligibility!)
         if (!chosenStationObj) {
           const doorStation = doorReply?.station
@@ -1035,12 +1056,14 @@ export const makeOpenAgentsCloudRouter = (
             chosenStationObj = selectRoomiestEligibleStation(eligibleStations)
           } else if (
             !doorReply &&
+            !isDedicatedServiceRoute &&
             fallbackSignals.isCodingOrWorkspace &&
             eligibleStations.length > 0
           ) {
             chosenStationObj = selectRoomiestEligibleStation(eligibleStations)
           } else if (
             !doorReply &&
+            !isDedicatedServiceRoute &&
             fallbackSignals.isCodingOrWorkspace &&
             eligibleStations.length === 0
           ) {
@@ -1158,7 +1181,8 @@ export const makeOpenAgentsCloudRouter = (
           doorReply?.engine !== "openagents-cloud" &&
           (capabilityRoute === "pro_projects" ||
             capabilityRoute === "company_operator" ||
-            capabilityRoute === "eval_authoring")
+            capabilityRoute === "eval_authoring" ||
+            capabilityRoute === "rsi_service")
         ) {
           chosenEngine = EPISODE_289_ROUTE_DESCRIPTORS[capabilityRoute].defaultEngine
           receiptTarget = EPISODE_289_ROUTE_DESCRIPTORS[capabilityRoute].label
@@ -1217,7 +1241,13 @@ export const makeOpenAgentsCloudRouter = (
           dispatchSubstrate,
           splitInference: splitInferenceUrl !== null,
           computeCostUsdMicros,
-          ...(fallbackReason !== undefined ? { fallbackReason } : {})
+          ...(fallbackReason !== undefined ? { fallbackReason } : {}),
+          ...(capabilityRoute === "rsi_service"
+            ? {
+                onboardingDocPath: RSI_SERVICE_ONBOARDING_DOC_PATH,
+                toolHints: RSI_SERVICE_TOOL_HINTS
+              }
+            : {})
         }
 
         return {

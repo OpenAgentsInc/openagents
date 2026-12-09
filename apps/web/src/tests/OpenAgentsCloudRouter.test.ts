@@ -653,6 +653,19 @@ describe("OpenAgentsCloudRouter — Full Episode 289 Capability Routes & Live Pl
     expect(evalAuthor.chosenEngine).toBe("eval-author")
     expect(evalAuthor.receipt.line).toBe("Cloud · Routed -> Eval Authoring")
 
+    const rsiTurn = await Effect.runPromise(
+      router.routeTurn("acct_289", {
+        prompt: "Recursively self-improve our support triage benchmark with an RSI loop",
+        stations: [mac],
+        nowMs: NOW_MS
+      })
+    )
+    expect(rsiTurn.capabilityRoute).toBe("rsi_service")
+    expect(rsiTurn.chosenEngine).toBe("rsi-service")
+    expect(rsiTurn.receipt.line).toBe("Cloud · Routed -> RSI Service")
+    expect(rsiTurn.receipt.onboardingDocPath).toBe("/agents/rsi.md")
+    expect(rsiTurn.receipt.toolHints).toContain("openagents.rsi_chat.onboard")
+
     // Missing capability triggers Test-Time Synthesis until a verified plugin is registered
     const missing = await Effect.runPromise(
       router.routeTurn("acct_289", {

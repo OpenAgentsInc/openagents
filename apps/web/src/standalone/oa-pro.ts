@@ -27,6 +27,7 @@ import {
 } from "@openagentsinc/shared/sdk-codegen.ts"
 import { asOptionalString, asString, isRecord, parseEnvFile, parseJsonSafe } from "./env-utils.ts"
 import { runArchDescribeCommand, runSyncSkillsCommand } from "./oa-pro-arch-skills.ts"
+import { runRsiCommand } from "./oa-pro-rsi.ts"
 
 const DEFAULT_ORIGIN = "https://openagents.com"
 
@@ -461,6 +462,7 @@ const printUsage = (write: (s: string) => void) => {
       "  sdk            Generate deterministic TypeScript or Python workspace clients (--lang ts|py --out <dir> [--check])",
       "  sync           Bidirectional three-way skill sync (oa-pro sync skills [--dir .agents/skills] [--direction both|push|pull])",
       "  arch           Introspect live tagged workspace systems & render orthogonal schematic SVGs (oa-pro arch describe [--tag <t>] [--svg <out.svg>])",
+      "  rsi            Onboard, calibrate, run, steer & audit OpenAgents RSI loops (onboard|calibrate|start|run-shift|status|pause|resume|cap|scorecard)",
       ""
     ].join("\n")
   )
@@ -551,6 +553,26 @@ export const runCli = async (
       stdout,
       stderr,
       resolveProAuth,
+      mapRpcExitCode
+    })
+  }
+
+  if (subcommand === "rsi") {
+    return runRsiCommand({
+      parsed,
+      opts,
+      envOrigin:
+        opts.env?.["OA_CONTROL_PLANE_ORIGIN"] ??
+        opts.env?.["OA_DESKTOP_ORIGIN"] ??
+        opts.env?.["OA_API_ORIGIN"],
+      defaultCwd,
+      defaultOrigin: DEFAULT_ORIGIN,
+      httpTimeoutMs: HTTP_TIMEOUT_MS,
+      fetchImpl,
+      stdout,
+      stderr,
+      resolveProAuth,
+      redactSecrets,
       mapRpcExitCode
     })
   }

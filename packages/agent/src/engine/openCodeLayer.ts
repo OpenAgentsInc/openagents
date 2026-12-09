@@ -20,6 +20,9 @@ import {
   createWebSearchPlugin
 } from "../webSearchPlugin.ts"
 import {
+  createRsiOpenCodePlugin
+} from "../mcp/rsiOpenCodePlugin.ts"
+import {
   AGENT_Q_MODEL_ID,
   AGENT_Q_PROVIDER_ID,
   createAgentQProviderPlugin,
@@ -515,6 +518,22 @@ export const makeOpenAgentsOpenCodeLayer = (
     ? [createFireworksProviderPlugin(options.fireworks)]
     : []
 
+  const rsiPlugins =
+    options.rsi === false
+      ? []
+      : [
+          createRsiOpenCodePlugin({
+            getApiOrigin: () => apiOrigin,
+            getAuthHeader: options.getAuthHeader,
+            ...(options.refreshAuthHeader !== undefined
+              ? { refreshAuthHeader: options.refreshAuthHeader }
+              : {}),
+            resolveCwd: options.getCwd ?? (() => options.cwd),
+            resolveConversationId: options.resolveConversationId,
+            ...(options.rsi ?? {})
+          })
+        ]
+
   const remoteExecutionPlugins = options.getSessionRemoteExecution
     ? [
         createRemoteHostToolRouterPlugin({
@@ -554,6 +573,7 @@ export const makeOpenAgentsOpenCodeLayer = (
       ...psionicPlugins,
       ...subqPlugins,
       ...fireworksPlugins,
+      ...rsiPlugins,
       harnessPlugin,
       convexPlugin,
       webSearchPlugin,

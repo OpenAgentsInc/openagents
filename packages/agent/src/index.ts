@@ -639,6 +639,7 @@ export {
   extractToolInputJsonSchema,
   GET_DYNAMIC_TOOLS_NAME,
   OPENAGENTS_DYNAMIC_NAMESPACE,
+  RSI_DYNAMIC_NAMESPACE,
   PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS,
   PROGRAMMATIC_BATCH_TOOL_DESCRIPTION,
   PROGRAMMATIC_BATCH_TOOL_NAME,
@@ -1174,6 +1175,14 @@ export {
   createSwarmOpenCodePlugin,
   type SwarmOpenCodePluginOptions
 } from "./mcp/swarmOpenCodePlugin.ts"
+export {
+  createRsiOpenCodePlugin,
+  RSI_NAMESPACE_DESCRIPTION,
+  RSI_OPENCODE_TOOL_NAMES,
+  type RsiActionDispatchParams,
+  type RsiOpenCodePluginOptions,
+  type RsiOpenCodeToolName
+} from "./mcp/rsiOpenCodePlugin.ts"
 export {
   buildMcpOAuthAuthorizeUrl,
   createMcpOAuthPkceBinding,

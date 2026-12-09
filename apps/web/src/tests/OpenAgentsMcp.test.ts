@@ -129,9 +129,16 @@ describe("OpenAgents Control Plane MCP Server (scripts/openagents-mcp.mjs)", () 
         "upsert_memory_fact",
         "verify_memory_ledger",
         "list_project_connectors",
-        "call_project_connector_tool"
+        "call_project_connector_tool",
+        "rsi_onboard",
+        "rsi_start",
+        "rsi_run_shift",
+        "rsi_status",
+        "rsi_pause",
+        "rsi_resume",
+        "rsi_set_cap"
       ])
-      assert.strictEqual(toolNames.length, 39)
+      assert.strictEqual(toolNames.length, 46)
       assert.isDefined(toolList.find((t) => t.name === "list_conversations")?.outputSchema)
       assert.strictEqual(toolList.find((t) => t.name === "list_conversations")?.annotations?.readOnlyHint, true)
       assert.strictEqual(toolList.find((t) => t.name === "desktop_exec")?.annotations?.destructiveHint, true)

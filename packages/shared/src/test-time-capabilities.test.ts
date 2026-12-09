@@ -104,13 +104,14 @@ const makePassingCaseResults = (
   }))
 
 describe("Episode 289 capability routes & SynthesizedPluginManifestV1 (#14604)", () => {
-  it("covers all 7 canonical Episode 289 capability routes deterministically", () => {
+  it("covers all 8 canonical Episode 289 capability routes deterministically", () => {
     expect(EPISODE_289_CAPABILITY_ROUTES).toEqual([
       "knowledge_rag",
       "coder_repos",
       "pro_projects",
       "company_operator",
       "eval_authoring",
+      "rsi_service",
       "registered_plugin",
       "missing_capability"
     ])
@@ -130,6 +131,19 @@ describe("Episode 289 capability routes & SynthesizedPluginManifestV1 (#14604)",
     expect(
       classifyEpisode289CapabilityRoute("Draft an eval suite with holdout split and grading rubric").route
     ).toBe("eval_authoring")
+    expect(
+      classifyEpisode289CapabilityRoute("/rsi onboard --goal Improve repo latency").route
+    ).toBe("rsi_service")
+    expect(
+      classifyEpisode289CapabilityRoute(
+        "Recursively self-improve our support triage benchmark suite with Day-Zero calibration and $25 cap"
+      ).route
+    ).toBe("rsi_service")
+    expect(
+      classifyEpisode289CapabilityRoute(
+        "Hillclimb our terminal benchmark overnight with autonomous shifts and ReAnchor policy tuning"
+      ).route
+    ).toBe("rsi_service")
     expect(
       classifyEpisode289CapabilityRoute("Turn my meeting notes into Linear tickets").route
     ).toBe("missing_capability")

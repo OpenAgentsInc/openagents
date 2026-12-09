@@ -577,10 +577,41 @@ export const buildRsiChatControlToolSpecs = (
             { loopId: strOpt(input, "loopId", "loop_id", "slug") ?? "" },
             "openagents.rsi_chat.status"
           )
-          const statusRes = yield* invokeSubAction(caller, scope, scopeId, "openagents.rsi.status", { loop_id: parsed.loopId })
+          let effectiveLoopId = parsed.loopId.trim()
+          let effectiveScope = scope
+          let effectiveScopeId = scopeId
+          let ownerLoopsSummary: ReadonlyArray<Record<string, unknown>> | undefined
+          if (effectiveLoopId.length === 0 && deps.rsiLoopService) {
+            const ownerRecords = yield* deps.rsiLoopService.listOwnerLoopRecords(caller.accountId)
+            ownerLoopsSummary = ownerRecords.map((r) => ({
+              loopId: r.spec.loopId,
+              slug: r.spec.slug,
+              title: r.spec.title,
+              status: r.spec.status
+            }))
+            const activeRecords = ownerRecords.filter((r) => r.spec.status !== "archived")
+            const picked = activeRecords[0] ?? ownerRecords[0] ?? null
+            if (!picked) {
+              return redactChatControlSecrets({
+                loops: [],
+                status: "no_loops",
+                currency: "USD"
+              })
+            }
+            effectiveLoopId = picked.spec.loopId
+            effectiveScope = picked.scope
+            effectiveScopeId = picked.scopeId
+          }
+          const statusRes = yield* invokeSubAction(
+            caller,
+            effectiveScope,
+            effectiveScopeId,
+            "openagents.rsi.status",
+            { loop_id: effectiveLoopId }
+          )
           const loopObj = asRec(statusRes["loop"])
           const unitLabel = strOpt(asRec(loopObj["benchmark"]), "unitLabel")
-          const resolvedLoopId = strOpt(loopObj, "loopId", "loop_id") ?? parsed.loopId
+          const resolvedLoopId = strOpt(loopObj, "loopId", "loop_id") ?? effectiveLoopId
           const rsiLoop = buildSidebarLoopSnapshot(statusRes)
           const recentPromos = Array.isArray(statusRes["recent_promotions"]) ? statusRes["recent_promotions"] : []
           const latestPromo = recentPromos.length > 0 ? asRec(recentPromos[0]) : null
@@ -645,13 +676,14 @@ export const buildRsiChatControlToolSpecs = (
 
           return redactChatControlSecrets({
             loopId: resolvedLoopId,
-            slug: strOpt(loopObj, "slug") ?? parsed.loopId,
+            slug: strOpt(loopObj, "slug") ?? effectiveLoopId,
             status: loopStatus,
             currency: "USD",
             loop: loopObj,
             rsiLoop,
             usdSpend: statusRes["usd_spend"],
-            recentPromotions: recentPromos
+            recentPromotions: recentPromos,
+            ...(ownerLoopsSummary !== undefined ? { loops: ownerLoopsSummary } : {})
           })
         })
     },

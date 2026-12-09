@@ -28,6 +28,7 @@ export const EPISODE_289_CAPABILITY_ROUTES = [
   "pro_projects",
   "company_operator",
   "eval_authoring",
+  "rsi_service",
   "registered_plugin",
   "missing_capability"
 ] as const
@@ -38,6 +39,7 @@ export const Episode289CapabilityRoute = Schema.Literals([
   "pro_projects",
   "company_operator",
   "eval_authoring",
+  "rsi_service",
   "registered_plugin",
   "missing_capability"
 ])
@@ -82,6 +84,13 @@ export const EPISODE_289_ROUTE_DESCRIPTORS: Readonly<
     label: "Eval Authoring",
     description: "Eval suite authoring, grading rubrics, holdout splits, and benchmark cases",
     defaultEngine: "eval-author"
+  },
+  rsi_service: {
+    route: "rsi_service",
+    label: "RSI Service",
+    description:
+      "OpenAgents RSI (/rsi) recursive self-improvement loops, sealed Dev/Confirm/Vault benchmark hillclimbing, Day-Zero calibration, ReAnchor policy tuning, L-F surgical LoRA auto-forge, and USD-capped autonomous shifts (openagents.rsi.* / openagents.rsi_chat.*)",
+    defaultEngine: "rsi-service"
   },
   registered_plugin: {
     route: "registered_plugin",
@@ -669,6 +678,9 @@ export const matchRegisteredPlugin = (
 const CODER_REPOS_RE =
   /\b(xcode|ios|swiftui|testflight|macos app|simulator|ipa|xcrun|cuda|gpu|train lora|metal kernel|vulkan|tensorrt|rtx|repo|codebase|pull request|commit|git\s+\w+|branch|rebase|refactor|fix\s+(?:the\s+)?bug|bugfix|unit test|vitest|compile|typecheck|tsc|dockerfile|coax|archive and sign|build\s+(?:the\s+)?(?:ios|macos|desktop|web|app))\b|\.(?:ts|tsx|coax|swift|py|rs|go|c|h)\b/i
 
+const RSI_SERVICE_RE =
+  /(?:^|\s)\/rsi(?:\b|$)|\b(recursively\s+self[-\s]?improv\w*|recursive\s+self[-\s]?improvement|self[-\s]?improving\s+loop|rsi\s+(?:loop|shift|service|benchmark|calibrat\w*|onboard\w*|scorecard|cap|budget|status|pause|resume|start)|openagents\.rsi(?:_chat)?\b|hillclimb\w*|autonomous\s+shifts?|day[-\s]?zero\s+calibrat\w*|reanchor\b|lora\s+auto[-\s]?forge)\b/i
+
 const EVAL_AUTHORING_RE =
   /\b(eval suite|eval cases|write evals?|author(?:ing)?\s+(?:an?\s+)?eval|create\s+(?:an?\s+)?eval|draft\s+(?:an?\s+)?eval|benchmark suite|grading rubric|eval harness|holdout split|rubric for)\b/i
 
@@ -763,6 +775,26 @@ export const classifyEpisode289CapabilityRoute = (
   }
 
   // 3. Built-in Episode 289 routes
+  if (RSI_SERVICE_RE.test(trimmed)) {
+    const reason =
+      "Matched Episode 289 OpenAgents RSI (/rsi) recursive self-improvement & benchmark hillclimbing intent."
+    return {
+      route: "rsi_service",
+      reason,
+      matchedPlugin: null,
+      pluginMatchScore: null,
+      detection: {
+        missing: false,
+        route: "rsi_service",
+        reason,
+        matchedPluginId: null,
+        suggestedPluginId: null,
+        suggestedName: null,
+        clarifyingQuestions: []
+      }
+    }
+  }
+
   if (EVAL_AUTHORING_RE.test(trimmed)) {
     const reason = "Matched Episode 289 eval authoring intent."
     return {
