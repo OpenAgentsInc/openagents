@@ -2,6 +2,7 @@ import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { describe, expect, it } from "vitest"
 import { Auth } from "../server/Auth.ts"
+import { CapabilityGrantService } from "../server/CapabilityGrantService.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import {
@@ -13,6 +14,7 @@ import {
   OPENAGENTS_CLOUD_MODEL_ID,
   OpenAgentsCloudRouter,
   STATION_FRESH_MS,
+  buildCloudRouteQuestionSet,
   desktopHostPresenceToStationFacts,
   evaluateStationEligibility,
   makeOpenAgentsCloudRouter,
@@ -22,6 +24,7 @@ import {
 } from "../server/OpenAgentsCloudRouter.ts"
 import { PlatformV1CoreService } from "../server/PlatformV1CoreService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
+import { TestTimeCapabilityService } from "../server/TestTimeCapabilityService.ts"
 import { normalizeInferenceRequestBody } from "../server/routes/inferenceRoutes.ts"
 import { PlatformV1CoreRoutes, PLATFORM_V1_CORE_ROUTE_SPECS } from "../server/routes/platformV1CoreRoutes.ts"
 import { validateDeclaredRouteSpecs } from "../server/routes/routeAuth.ts"
@@ -585,5 +588,118 @@ describe("/v1 API integration for model: \"openagents\" front-door router", () =
     } finally {
       await dispose()
     }
+  })
+})
+
+describe("OpenAgentsCloudRouter — Full Episode 289 Capability Routes & Live Plugin Dispatch (#14604)", () => {
+  it("routes across all 7 Episode 289 capability routes and dynamically dispatches newly registered verified plugins", async () => {
+    const grantService = CapabilityGrantService.makeMemory()
+    const capabilityService = TestTimeCapabilityService.make({ grantService })
+    const router = makeOpenAgentsCloudRouter({
+      capabilityService,
+      doorAdapter: () => Effect.fail({ reason: "offline_289_route_test" })
+    })
+
+    const mac = makeStation({ stationId: "mac-studio", displayName: "Mac Studio" })
+
+    const knowledge = await Effect.runPromise(
+      router.routeTurn("acct_289", {
+        prompt: "Search the knowledge base for the unified local-cloud spec",
+        stations: [mac],
+        nowMs: NOW_MS
+      })
+    )
+    expect(knowledge.capabilityRoute).toBe("knowledge_rag")
+    expect(knowledge.routeRecord.chosen_capability).toBe("knowledge_rag")
+
+    const coder = await Effect.runPromise(
+      router.routeTurn("acct_289", {
+        prompt: "Refactor packages/shared/src/decision-settings.ts and run vitest",
+        stations: [mac],
+        nowMs: NOW_MS
+      })
+    )
+    expect(coder.capabilityRoute).toBe("coder_repos")
+    expect(coder.chosenStation).toBe("mac-studio")
+    expect(coder.routeRecord.chosen_capability).toBe("coder_repos")
+
+    const proProjects = await Effect.runPromise(
+      router.routeTurn("acct_289", {
+        prompt: "Open the Pro project work graph and render /surface for Q4 deliverables",
+        nowMs: NOW_MS
+      })
+    )
+    expect(proProjects.capabilityRoute).toBe("pro_projects")
+    expect(proProjects.chosenEngine).toBe("pro-projects")
+    expect(proProjects.receipt.line).toBe("Cloud · Routed -> Pro Projects & Surfaces")
+
+    const companyOperator = await Effect.runPromise(
+      router.routeTurn("acct_289", {
+        prompt: "Have @OpenAgents triage the Slack channel company operator inbox",
+        nowMs: NOW_MS
+      })
+    )
+    expect(companyOperator.capabilityRoute).toBe("company_operator")
+    expect(companyOperator.chosenEngine).toBe("company-operator")
+    expect(companyOperator.receipt.line).toBe("Cloud · Routed -> Company Operator & Slack")
+
+    const evalAuthor = await Effect.runPromise(
+      router.routeTurn("acct_289", {
+        prompt: "Draft an eval suite with holdout split and grading rubric for triage",
+        nowMs: NOW_MS
+      })
+    )
+    expect(evalAuthor.capabilityRoute).toBe("eval_authoring")
+    expect(evalAuthor.chosenEngine).toBe("eval-author")
+    expect(evalAuthor.receipt.line).toBe("Cloud · Routed -> Eval Authoring")
+
+    // Missing capability triggers Test-Time Synthesis until a verified plugin is registered
+    const missing = await Effect.runPromise(
+      router.routeTurn("acct_289", {
+        prompt: "Turn my meeting notes into Linear tickets",
+        nowMs: NOW_MS
+      })
+    )
+    expect(missing.capabilityRoute).toBe("missing_capability")
+    expect(missing.dispatchSubstrate).toBe("test_time_synthesis")
+    expect(missing.missingCapability?.missing).toBe(true)
+
+    // Synthesize, quarantine, and register plugin -> router immediately discovers it
+    const draft = await Effect.runPromise(
+      capabilityService.draftPluginAndEvals({
+        prompt: "Turn my meeting notes into Linear tickets",
+        accountId: "acct_289"
+      })
+    )
+    const quarantined = await Effect.runPromise(
+      capabilityService.runPluginEvalsAndQuarantine(draft)
+    )
+    expect(quarantined.quarantineReceipt?.passed).toBe(true)
+    const registered = await Effect.runPromise(
+      capabilityService.registerVerifiedPlugin(quarantined, { accountId: "acct_289" })
+    )
+
+    // Question set now advertises the registered verified plugin to System One doors
+    const qSet = buildCloudRouteQuestionSet(
+      { prompt: "Turn my meeting notes into Linear tickets" },
+      [mac],
+      [registered]
+    )
+    expect(qSet.questions["capability"]).toBeDefined()
+    expect(qSet.registeredPlugins?.map((p) => p.pluginId)).toEqual(["meeting-notes-to-linear"])
+
+    const afterPlugin = await Effect.runPromise(
+      router.routeTurn("acct_289", {
+        prompt: "Turn my meeting notes into Linear tickets",
+        nowMs: NOW_MS + 1_000
+      })
+    )
+    expect(afterPlugin.capabilityRoute).toBe("registered_plugin")
+    expect(afterPlugin.matchedPlugin?.pluginId).toBe("meeting-notes-to-linear")
+    expect(afterPlugin.dispatchSubstrate).toBe("registered_plugin")
+    expect(afterPlugin.receipt.line).toBe(
+      "Cloud · Routed -> Plugin / Meeting Notes to Linear Tickets"
+    )
+    expect(afterPlugin.routeRecord.chosen_plugin_id).toBe("meeting-notes-to-linear")
   })
 })

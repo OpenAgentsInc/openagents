@@ -25,7 +25,21 @@ import {
   type DesktopHostPresence
 } from "@openagentsinc/shared/desktop-host.ts"
 import { GEMINI_DECISIONS_MODEL, GEMINI_DECISIONS_URL } from "@openagentsinc/shared/sandbox-boot-decision.ts"
+import {
+  classifyEpisode289CapabilityRoute,
+  EPISODE_289_ROUTE_DESCRIPTORS,
+  isEpisode289CapabilityRoute,
+  matchRegisteredPlugin,
+  suggestPluginSlugFromPrompt,
+  type Episode289CapabilityRoute,
+  type MissingCapabilityDetection,
+  type SynthesizedPluginManifestV1
+} from "@openagentsinc/shared/test-time-capabilities.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
+import {
+  TestTimeCapabilityService,
+  type TestTimeCapabilityServiceApi
+} from "./TestTimeCapabilityService.ts"
 
 export const OPENAGENTS_CLOUD_MODEL_ID = "openagents" as const
 export const CODER_ROUTE_V3_SCHEMA = "coder.route.v3" as const
@@ -55,6 +69,8 @@ export type DispatchSubstrate =
   | "split_inference"
   | "cloud_frontier"
   | "world.cloud-boat"
+  | "registered_plugin"
+  | "test_time_synthesis"
 
 export class OpenAgentsCloudRouterError extends Data.TaggedError("OpenAgentsCloudRouterError")<{
   readonly code: "invalid_request" | "refused_by_door" | "no_eligible_target"
@@ -104,12 +120,20 @@ export interface SystemOneQuestionSet {
   readonly task: string
   readonly repo?: string | undefined
   readonly eligibleStations: ReadonlyArray<DescribeStationFacts>
+  readonly registeredPlugins?: ReadonlyArray<{
+    readonly pluginId: string
+    readonly name: string
+    readonly triggerIntent: string
+  }> | undefined
   readonly questions: Readonly<Record<string, unknown>>
 }
 
 export interface SystemOneDoorReply {
   readonly modelIdentity: string
   readonly rawProbs: Readonly<Record<string, Readonly<Record<string, number>>>>
+  readonly capability?: Episode289CapabilityRoute | undefined
+  readonly capabilityProb?: number | undefined
+  readonly pluginId?: string | undefined
   readonly station?: string | undefined
   readonly stationProb?: number | undefined
   readonly engine?: string | undefined
@@ -137,6 +161,8 @@ export interface CoderRouteV3Record {
   readonly model_identity: string
   readonly question_set_digest: string
   readonly raw_probs: Readonly<Record<string, Readonly<Record<string, number>>>>
+  readonly chosen_capability: Episode289CapabilityRoute
+  readonly chosen_plugin_id?: string | undefined
   readonly chosen_station: string
   readonly chosen_engine: string
   readonly chosen_effort: RouteEffort
@@ -152,6 +178,8 @@ export interface CoderRouteV3Record {
 export interface CloudRouteReceipt {
   readonly line: string
   readonly target: string
+  readonly capabilityRoute: Episode289CapabilityRoute
+  readonly pluginId?: string | undefined
   readonly stationId: string
   readonly stationName: string
   readonly engine: string
@@ -170,9 +198,11 @@ export interface CloudRouteTurnInput {
   readonly repo?: string | undefined
   readonly currentStationId?: string | undefined
   readonly userOverride?: string | undefined
+  readonly capabilityHint?: Episode289CapabilityRoute | undefined
   readonly needsHint?: StationNeed | undefined
   readonly weightHint?: TaskWeight | undefined
   readonly stations?: ReadonlyArray<DescribeStationFacts> | undefined
+  readonly registeredPlugins?: ReadonlyArray<SynthesizedPluginManifestV1> | undefined
   readonly preferLocalAgentQ?: boolean | undefined
   readonly nowMs?: number | undefined
 }
@@ -181,6 +211,9 @@ export interface CloudRouteDecision {
   readonly ok: true
   readonly requestedModel: string
   readonly resolvedModel: string
+  readonly capabilityRoute: Episode289CapabilityRoute
+  readonly matchedPlugin: SynthesizedPluginManifestV1 | null
+  readonly missingCapability: MissingCapabilityDetection | null
   readonly chosenStation: string
   readonly chosenEngine: string
   readonly chosenEffort: RouteEffort
@@ -195,6 +228,7 @@ export interface CloudRouteDecision {
 
 export interface OpenAgentsCloudRouterDeps {
   readonly desktopHub?: DesktopHostHubApi | undefined
+  readonly capabilityService?: TestTimeCapabilityServiceApi | undefined
   readonly doorAdapter?: SystemOneDoorAdapter | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
@@ -454,7 +488,8 @@ const inferFallbackSignals = (
 
 export const buildCloudRouteQuestionSet = (
   input: CloudRouteTurnInput,
-  eligibleStations: ReadonlyArray<DescribeStationFacts>
+  eligibleStations: ReadonlyArray<DescribeStationFacts>,
+  registeredPlugins: ReadonlyArray<SynthesizedPluginManifestV1> = []
 ): SystemOneQuestionSet => {
   const stationCriteria: Record<string, string> = {
     cloud_frontier: "OpenAgents Cloud frontier model (low-latency synthesis and reasoning)",
@@ -466,7 +501,25 @@ export const buildCloudRouteQuestionSet = (
       `${Math.round(s.disk_free_mb / 1024)}GB disk free, cpu ${s.cpu_load_pct}%, ` +
       `${s.active_agents} active agents${s.has_gpu ? ", GPU ready" : ""}${s.agent_q_ready ? ", Agent Q ready" : ""}`
   }
+  const verifiedPlugins = registeredPlugins.filter((p) => p.quarantineReceipt?.passed === true)
+  const pluginSummary =
+    verifiedPlugins.length > 0
+      ? ` (${verifiedPlugins.map((p) => `${p.pluginId}: ${p.triggerIntent}`).join("; ")})`
+      : ""
   const questions: Record<string, unknown> = {
+    capability: {
+      type: "choice",
+      instruction: "Which Episode 289 capability route handles this OpenAgents turn?",
+      criteria: {
+        knowledge_rag: EPISODE_289_ROUTE_DESCRIPTORS.knowledge_rag.description,
+        coder_repos: EPISODE_289_ROUTE_DESCRIPTORS.coder_repos.description,
+        pro_projects: EPISODE_289_ROUTE_DESCRIPTORS.pro_projects.description,
+        company_operator: EPISODE_289_ROUTE_DESCRIPTORS.company_operator.description,
+        eval_authoring: EPISODE_289_ROUTE_DESCRIPTORS.eval_authoring.description,
+        registered_plugin: `${EPISODE_289_ROUTE_DESCRIPTORS.registered_plugin.description}${pluginSummary}`,
+        missing_capability: EPISODE_289_ROUTE_DESCRIPTORS.missing_capability.description
+      }
+    },
     station: {
       type: "choice",
       instruction: "Which execution station should handle this OpenAgents Cloud turn?",
@@ -479,7 +532,12 @@ export const buildCloudRouteQuestionSet = (
         "agent-q": "Enrolled local Agent Q host (world.remote-host / Split Inference, $0.00 compute)",
         claude: "Claude Code coding agent for multi-file engineering",
         codex: "Codex coding agent for fast contained edits and commands",
-        "openagents-cloud": "OpenAgents Cloud frontier model synthesis"
+        "openagents-cloud": "OpenAgents Cloud frontier model synthesis",
+        "pro-projects": "OpenAgents Pro Projects, Work Graph, and MCP Apps /surface",
+        "company-operator": "Company-Aligned Operators and Slack @OpenAgents",
+        "eval-author": "Eval suite authoring and rubric designer",
+        "test-time-plugin": "Dynamically registered Ch 274 verified test-time plugin",
+        "capability-synthesizer": "Interactive Test-Time Capability Synthesis loop"
       }
     },
     difficulty: {
@@ -516,6 +574,15 @@ export const buildCloudRouteQuestionSet = (
     task: input.prompt,
     ...(input.repo ? { repo: input.repo } : {}),
     eligibleStations,
+    ...(verifiedPlugins.length > 0
+      ? {
+          registeredPlugins: verifiedPlugins.map((p) => ({
+            pluginId: p.pluginId,
+            name: p.name,
+            triggerIntent: p.triggerIntent
+          }))
+        }
+      : {}),
     questions
   }
 }
@@ -545,12 +612,27 @@ const parseSystemOneAnswers = (
       rawProbs[k] = clean
     }
   }
+  const capabilityAns = answers["capability"]
   const stationAns = answers["station"]
   const engineAns = answers["engine"]
   const effortAns = answers["effort"]
   const weightAns = answers["weight"]
   const needsAns = answers["needs"]
   const diffAns = answers["difficulty"]
+
+  const rawCapability =
+    typeof capabilityAns?.["choice"] === "string" ? capabilityAns["choice"] : undefined
+  const capability: Episode289CapabilityRoute | undefined = isEpisode289CapabilityRoute(
+    rawCapability
+  )
+    ? rawCapability
+    : undefined
+  const pluginId =
+    typeof capabilityAns?.["plugin_id"] === "string"
+      ? capabilityAns["plugin_id"]
+      : typeof capabilityAns?.["pluginId"] === "string"
+        ? capabilityAns["pluginId"]
+        : undefined
 
   const effortVal = typeof effortAns?.["choice"] === "string" ? effortAns["choice"] : undefined
   const effort: RouteEffort | undefined =
@@ -573,6 +655,14 @@ const parseSystemOneAnswers = (
     modelIdentity:
       typeof body["model"] === "string" && body["model"].trim().length > 0 ? body["model"] : door,
     rawProbs,
+    capability,
+    capabilityProb:
+      typeof capabilityAns?.["confidence"] === "number"
+        ? capabilityAns["confidence"]
+        : capability
+          ? rawProbs["capability"]?.[capability]
+          : undefined,
+    pluginId,
     station: stationChoice,
     stationProb:
       typeof stationAns?.["confidence"] === "number"
@@ -759,6 +849,30 @@ export const makeOpenAgentsCloudRouter = (
       return Array.from(merged.values())
     })
 
+  const collectVerifiedPlugins = (
+    accountId: string,
+    explicit?: ReadonlyArray<SynthesizedPluginManifestV1>
+  ): Effect.Effect<ReadonlyArray<SynthesizedPluginManifestV1>> =>
+    Effect.gen(function*() {
+      const merged = new Map<string, SynthesizedPluginManifestV1>()
+      if (deps.capabilityService) {
+        const listed = yield* deps.capabilityService
+          .listVerifiedPlugins(accountId)
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<SynthesizedPluginManifestV1>))
+        for (const plugin of listed) {
+          if (plugin.quarantineReceipt?.passed === true) {
+            merged.set(plugin.pluginId, plugin)
+          }
+        }
+      }
+      for (const plugin of explicit ?? []) {
+        if (plugin.quarantineReceipt?.passed === true) {
+          merged.set(plugin.pluginId, plugin)
+        }
+      }
+      return Array.from(merged.values())
+    })
+
   return {
     registerStationFacts: (accountId, station) =>
       Effect.sync(() => {
@@ -789,6 +903,12 @@ export const makeOpenAgentsCloudRouter = (
         const requestedModel = (input.requestedModel ?? OPENAGENTS_CLOUD_MODEL_ID).trim() || OPENAGENTS_CLOUD_MODEL_ID
         const fallbackSignals = inferFallbackSignals(prompt, input)
         const allStations = yield* collectStations(accountId, input.stations)
+        const verifiedPlugins = yield* collectVerifiedPlugins(accountId, input.registeredPlugins)
+        const capabilityClassification = classifyEpisode289CapabilityRoute(prompt, {
+          repo: input.repo,
+          registeredPlugins: verifiedPlugins,
+          capabilityHint: input.capabilityHint
+        })
 
         // First eligibility pass for building the question set (using inferred weight/needs).
         const preEval = allStations.map((s) =>
@@ -802,7 +922,11 @@ export const makeOpenAgentsCloudRouter = (
         const preEligibleIds = new Set(preEval.filter((e) => e.eligible).map((e) => e.stationId))
         const preEligibleStations = allStations.filter((s) => preEligibleIds.has(s.stationId))
 
-        const questionSet = buildCloudRouteQuestionSet(input, preEligibleStations)
+        const questionSet = buildCloudRouteQuestionSet(
+          input,
+          preEligibleStations,
+          verifiedPlugins
+        )
         const questionSetDigest = computeQuestionSetDigest(questionSet)
 
         // Cascade System One doors: gemini-decision-1 -> elephant-1 -> mammoth-1 -> fallback
@@ -937,13 +1061,72 @@ export const makeOpenAgentsCloudRouter = (
           )
         }
 
+        let capabilityRoute: Episode289CapabilityRoute = capabilityClassification.route
+        let matchedPlugin: SynthesizedPluginManifestV1 | null = capabilityClassification.matchedPlugin
+        const doorCapSure = (doorReply?.capabilityProb ?? 1) >= SURE_PROBABILITY_THRESHOLD
+        if (!input.capabilityHint) {
+          if (capabilityRoute === "registered_plugin" && matchedPlugin !== null) {
+            // Live verified plugin match takes precedence in the Ep. 289 capability graph
+          } else if (doorReply?.capability && doorCapSure) {
+            if (doorReply.capability === "registered_plugin") {
+              const explicitPlugin = doorReply.pluginId
+                ? verifiedPlugins.find((p) => p.pluginId === doorReply.pluginId) ?? null
+                : null
+              const fallbackPlugin =
+                explicitPlugin ?? matchRegisteredPlugin(prompt, verifiedPlugins)?.plugin ?? null
+              if (fallbackPlugin) {
+                capabilityRoute = "registered_plugin"
+                matchedPlugin = fallbackPlugin
+              }
+            } else {
+              capabilityRoute = doorReply.capability
+            }
+          }
+        } else if (capabilityRoute === "registered_plugin" && !matchedPlugin) {
+          matchedPlugin = matchRegisteredPlugin(prompt, verifiedPlugins)?.plugin ?? null
+        }
+
+        const missingCapability: MissingCapabilityDetection | null =
+          capabilityRoute === "missing_capability"
+            ? capabilityClassification.detection.missing
+              ? capabilityClassification.detection
+              : {
+                  missing: true,
+                  route: "missing_capability",
+                  reason:
+                    "No built-in route or registered verified plugin covers this capability; triggering Test-Time Capability Synthesis.",
+                  matchedPluginId: null,
+                  suggestedPluginId: suggestPluginSlugFromPrompt(prompt),
+                  suggestedName: suggestPluginSlugFromPrompt(prompt),
+                  clarifyingQuestions: [
+                    "We don't have a built-in plugin for this yet. Do you want to build it as a test-time plugin?",
+                    "What should it do on valid inputs?",
+                    "What shouldn't it do (negative and boundary cases)?"
+                  ]
+                }
+            : null
+
         let chosenStationId = "cloud"
         let chosenStationName = "OpenAgents Cloud"
         let splitInferenceUrl: string | null = null
         let computeCostUsdMicros: number | null = null
         let receiptTarget = modelDisplayLabel(resolvedModel)
 
-        if (chosenStationObj) {
+        if (capabilityRoute === "registered_plugin" && matchedPlugin !== null) {
+          chosenStationId = `plugin:${matchedPlugin.pluginId}`
+          chosenStationName = matchedPlugin.name
+          dispatchSubstrate = "registered_plugin"
+          chosenEngine = "test-time-plugin"
+          splitInferenceUrl = null
+          receiptTarget = `Plugin / ${matchedPlugin.name}`
+        } else if (capabilityRoute === "missing_capability") {
+          chosenStationId = "test_time_synthesis"
+          chosenStationName = "Test-Time Capability Synthesis"
+          dispatchSubstrate = "test_time_synthesis"
+          chosenEngine = "capability-synthesizer"
+          splitInferenceUrl = null
+          receiptTarget = "Test-Time Synthesis"
+        } else if (chosenStationObj) {
           chosenStationId = chosenStationObj.stationId
           chosenStationName = chosenStationObj.displayName
           const hasSplit = Boolean(chosenStationObj.split_inference_url)
@@ -970,6 +1153,15 @@ export const makeOpenAgentsCloudRouter = (
           chosenStationId = "cloud_sandbox"
           chosenStationName = "Cloud Sandbox"
           receiptTarget = "Coder / Cloud Sandbox"
+        } else if (
+          !overrideClean &&
+          doorReply?.engine !== "openagents-cloud" &&
+          (capabilityRoute === "pro_projects" ||
+            capabilityRoute === "company_operator" ||
+            capabilityRoute === "eval_authoring")
+        ) {
+          chosenEngine = EPISODE_289_ROUTE_DESCRIPTORS[capabilityRoute].defaultEngine
+          receiptTarget = EPISODE_289_ROUTE_DESCRIPTORS[capabilityRoute].label
         }
 
         const latencyMs =
@@ -979,6 +1171,7 @@ export const makeOpenAgentsCloudRouter = (
         const modelIdentity = doorReply?.modelIdentity ?? "fallback"
         const rawProbs: Readonly<Record<string, Readonly<Record<string, number>>>> =
           doorReply?.rawProbs ?? {
+            capability: { [capabilityRoute]: 1 },
             station: { [chosenStationId]: 1 },
             engine: { [chosenEngine]: 1 },
             effort: { [finalEffort]: 1 }
@@ -995,6 +1188,8 @@ export const makeOpenAgentsCloudRouter = (
           model_identity: modelIdentity,
           question_set_digest: questionSetDigest,
           raw_probs: rawProbs,
+          chosen_capability: capabilityRoute,
+          ...(matchedPlugin !== null ? { chosen_plugin_id: matchedPlugin.pluginId } : {}),
           chosen_station: chosenStationId,
           chosen_engine: chosenEngine,
           chosen_effort: finalEffort,
@@ -1011,6 +1206,8 @@ export const makeOpenAgentsCloudRouter = (
         const receipt: CloudRouteReceipt = {
           line: receiptLine,
           target: receiptTarget,
+          capabilityRoute,
+          ...(matchedPlugin !== null ? { pluginId: matchedPlugin.pluginId } : {}),
           stationId: chosenStationId,
           stationName: chosenStationName,
           engine: chosenEngine,
@@ -1027,6 +1224,9 @@ export const makeOpenAgentsCloudRouter = (
           ok: true,
           requestedModel,
           resolvedModel,
+          capabilityRoute,
+          matchedPlugin,
+          missingCapability,
           chosenStation: chosenStationId,
           chosenEngine,
           chosenEffort: finalEffort,
@@ -1064,8 +1264,10 @@ export class OpenAgentsCloudRouter extends Context.Service<
     OpenAgentsCloudRouter,
     Effect.gen(function*() {
       const desktopHubOpt = yield* Effect.serviceOption(DesktopHostHub)
+      const capabilityServiceOpt = yield* Effect.serviceOption(TestTimeCapabilityService)
       return makeOpenAgentsCloudRouter({
-        desktopHub: Option.getOrUndefined(desktopHubOpt)
+        desktopHub: Option.getOrUndefined(desktopHubOpt),
+        capabilityService: Option.getOrUndefined(capabilityServiceOpt)
       })
     })
   )

@@ -221,6 +221,36 @@ export const CAPABILITY_ROUTE_AUTH_SPECS = {
     path: "/api/capabilities/:id/manifest",
     authScope: "authenticated",
     summary: "Export a SHA-256-digested, secret-scrubbed signed NIP-EXT capability manifest"
+  },
+  listVerifiedPlugins: {
+    method: "GET",
+    path: "/api/capabilities/plugins",
+    authScope: "authenticated",
+    summary: "List Ch 274 verified synthesized test-time plugins registered for Episode 289 routing"
+  },
+  detectMissingCapability: {
+    method: "POST",
+    path: "/api/capabilities/plugins/detect",
+    authScope: "authenticated",
+    summary: "Detect whether a user prompt matches a built-in Episode 289 route, a registered plugin, or triggers test-time synthesis"
+  },
+  draftSynthesizedPlugin: {
+    method: "POST",
+    path: "/api/capabilities/plugins/draft",
+    authScope: "authenticated",
+    summary: "Draft a typed SynthesizedPluginManifestV1 (openagents.skill.v1) and executable positive/negative/boundary eval cases"
+  },
+  quarantineSynthesizedPlugin: {
+    method: "POST",
+    path: "/api/capabilities/plugins/quarantine",
+    authScope: "authenticated",
+    summary: "Run drafted plugin eval cases live and compute a fail-closed Ch 274 / DSE-6 quarantine receipt"
+  },
+  registerVerifiedPlugin: {
+    method: "POST",
+    path: "/api/capabilities/plugins/register",
+    authScope: "authenticated",
+    summary: "Register a Ch 274 verified plugin manifest into the live capability registry for automatic OpenAgentsCloudRouter dispatch"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

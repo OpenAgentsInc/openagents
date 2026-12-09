@@ -141,3 +141,4 @@ export * from "./openagents-mode.ts";
 export * from "./verifier-cascade.ts";
 export * from "./tb-sprt-calibration.ts";
 export * from "./step-algebra.ts";
+export * from "./test-time-capabilities.ts";

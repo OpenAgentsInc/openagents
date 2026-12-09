@@ -6,6 +6,12 @@ import {
   ExecuteCapabilityHttpRequest,
   RunCapabilityEvalRequest
 } from "@openagentsinc/shared/capability-grants.ts"
+import {
+  DetectMissingCapabilityRequest,
+  DraftPluginHttpRequest,
+  QuarantinePluginHttpRequest,
+  RegisterPluginHttpRequest
+} from "@openagentsinc/shared/test-time-capabilities.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import {
   TestTimeCapabilityError,
@@ -121,7 +127,67 @@ export const CapabilityRoutes = HttpRouter.addAll(
         }).pipe(Effect.catch(mapCapabilityError))
       ),
 
-      // Declared BEFORE `/api/capabilities/:id*` routes so `/draft` is never captured as `:id`.
+      // Declared BEFORE `/api/capabilities/:id*` routes so static prefixes are never captured as `:id`.
+      declareRoute(CAPABILITY_ROUTE_AUTH_SPECS.listVerifiedPlugins, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const plugins = yield* capabilities.listVerifiedPlugins(principal.accountId)
+          return yield* jsonResponse({ plugins, count: plugins.length })
+        }).pipe(Effect.catch(mapCapabilityError))
+      ),
+
+      declareRoute(CAPABILITY_ROUTE_AUTH_SPECS.detectMissingCapability, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* readJsonBody(req, DetectMissingCapabilityRequest)
+          const detection = yield* capabilities.detectMissingCapability({
+            ...body,
+            accountId: body.accountId ?? principal.accountId
+          })
+          return yield* jsonResponse({ ok: true, detection })
+        }).pipe(Effect.catch(mapCapabilityError))
+      ),
+
+      declareRoute(CAPABILITY_ROUTE_AUTH_SPECS.draftSynthesizedPlugin, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* readJsonBody(req, DraftPluginHttpRequest)
+          const draft = yield* capabilities.draftPluginAndEvals(
+            {
+              ...body.request,
+              accountId: body.request.accountId ?? principal.accountId
+            },
+            body.userGuidance
+          )
+          return yield* jsonResponse({ ok: true, draft }, 201)
+        }).pipe(Effect.catch(mapCapabilityError))
+      ),
+
+      declareRoute(CAPABILITY_ROUTE_AUTH_SPECS.quarantineSynthesizedPlugin, (req) =>
+        Effect.gen(function*() {
+          yield* authenticate(req)
+          const body = yield* readJsonBody(req, QuarantinePluginHttpRequest)
+          const quarantined = yield* capabilities.runPluginEvalsAndQuarantine(body.draft)
+          return yield* jsonResponse({
+            ok: quarantined.quarantineReceipt?.passed === true,
+            manifest: quarantined,
+            quarantineReceipt: quarantined.quarantineReceipt
+          })
+        }).pipe(Effect.catch(mapCapabilityError))
+      ),
+
+      declareRoute(CAPABILITY_ROUTE_AUTH_SPECS.registerVerifiedPlugin, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* readJsonBody(req, RegisterPluginHttpRequest)
+          const registered = yield* capabilities.registerVerifiedPlugin(body.manifest, {
+            accountId: principal.accountId,
+            ...(body.scope !== undefined ? { scope: body.scope } : {})
+          })
+          return yield* jsonResponse({ ok: true, plugin: registered }, 201)
+        }).pipe(Effect.catch(mapCapabilityError))
+      ),
+
       declareRoute(CAPABILITY_ROUTE_AUTH_SPECS.draftCapability, (req) =>
         Effect.gen(function*() {
           const principal = yield* authenticate(req)

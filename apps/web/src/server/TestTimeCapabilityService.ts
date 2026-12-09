@@ -8,18 +8,15 @@ import {
   verify as cryptoVerify,
   type KeyObject
 } from "node:crypto"
-import vm from "node:vm"
-import { Clock, Context, Data, Effect, Layer } from "effect"
+import { Clock, Context, Effect, Layer } from "effect"
 import {
   CAPABILITY_EFFECT_KINDS,
   type CapabilityAdmissionRequest,
-  type CapabilityAuthDenialCode,
   type CapabilityDefinition,
   type CapabilityEffectKind,
   type CapabilityEffects,
   type CapabilityEffectsPatch,
   type CapabilityEffectScope,
-  type CapabilityEvalCase,
   type CapabilityEvalCaseResult,
   type CapabilityEvalRunRecord,
   type CapabilityExecutionReceipt,
@@ -28,7 +25,6 @@ import {
   type DraftCapabilityRequest,
   type SignedCapabilityManifest,
   canonicalizeJson,
-  checkGrantAuthorizesEffect,
   detectManifestSensitiveLeaks,
   extractManifestDigestPayload,
   extractScopeFromEffects,
@@ -42,6 +38,32 @@ import {
   CapabilityGrantService,
   type CapabilityGrantServiceApi
 } from "./CapabilityGrantService.ts"
+import {
+  clonePlainJson,
+  DEFAULT_SANDBOX_TIMEOUT_MS,
+  evaluateCaseAssertions,
+  makeEpisode289PluginSynthesisEngine,
+  MAX_SANDBOX_TIMEOUT_MS,
+  runIsolatedCapability,
+  SandboxAuthorizationThrownError,
+  slugifyCapabilityName,
+  TestTimeCapabilityError,
+  type Episode289PluginSynthesisApi,
+  type RegisterVerifiedPluginOptions,
+  type RunnerExecutionOutcome,
+  type SynthesizedPluginExecutionOutput,
+  type SynthesizedPluginExecutor,
+  type SynthesizedPluginExecutorContext
+} from "./TestTimePluginSynthesis.ts"
+
+export {
+  TestTimeCapabilityError,
+  type Episode289PluginSynthesisApi,
+  type RegisterVerifiedPluginOptions,
+  type SynthesizedPluginExecutionOutput,
+  type SynthesizedPluginExecutor,
+  type SynthesizedPluginExecutorContext
+}
 
 /**
  * Test-Time Capabilities Orchestration Service (ADE-5).
@@ -62,32 +84,6 @@ import {
  *   7. `exportSignedManifest`       — exports SHA-256-digested signed `NIP-EXT` manifest scrubbed
  *                                     of local secrets and filesystem paths
  */
-
-export class TestTimeCapabilityError extends Data.TaggedError("TestTimeCapabilityError")<{
-  readonly code:
-    | CapabilityAuthDenialCode
-    | "not_found"
-    | "invalid_input"
-    | "eval_required"
-    | "eval_cases_required"
-    | "undeclared_effect"
-    | "operational_grant_required"
-    | "execution_error"
-    | "manifest_leak_detected"
-  readonly message: string
-  readonly status: number
-  readonly effect?: CapabilityEffectKind | undefined
-}> {}
-
-class SandboxAuthorizationThrownError extends Data.TaggedError("SandboxAuthorizationThrownError")<{
-  readonly code: CapabilityAuthDenialCode
-  readonly effect: CapabilityEffectKind
-  readonly message: string
-}> {
-  constructor(code: CapabilityAuthDenialCode, effect: CapabilityEffectKind, message: string) {
-    super({ code, effect, message })
-  }
-}
 
 export interface RunCapabilityEvalsOptions {
   readonly timeoutMs?: number | undefined
@@ -115,7 +111,7 @@ export interface ManifestSigningConfig {
   readonly signerKeyId?: string | undefined
 }
 
-export interface TestTimeCapabilityServiceApi {
+export interface TestTimeCapabilityServiceApi extends Episode289PluginSynthesisApi {
   readonly draftCapability: (
     accountId: string,
     input: DraftCapabilityRequest
@@ -203,454 +199,6 @@ export interface TestTimeCapabilityServiceApi {
     capabilityId?: string | undefined
   ) => Effect.Effect<ReadonlyArray<CapabilityExecutionReceipt>>
   readonly grantService: CapabilityGrantServiceApi
-}
-
-// ---- Deterministic Helpers ----
-
-const MAX_SANDBOX_TIMEOUT_MS = 2_000
-const DEFAULT_SANDBOX_TIMEOUT_MS = 250
-const MAX_OUTPUT_BYTES = 65_536
-
-const slugify = (raw: string): string => {
-  const cleaned = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48)
-  return cleaned.length > 0 ? cleaned : "capability"
-}
-
-const clonePlainJson = (value: unknown): unknown => {
-  if (value === undefined) return null
-  try {
-    return JSON.parse(JSON.stringify(value))
-  } catch {
-    return String(value)
-  }
-}
-
-const deepEqualJson = (a: unknown, b: unknown): boolean => {
-  if (Object.is(a, b)) return true
-  if (typeof a !== typeof b || a === null || b === null) return false
-  if (Array.isArray(a) || Array.isArray(b)) {
-    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
-    for (let i = 0; i < a.length; i += 1) {
-      if (!deepEqualJson(a[i], b[i])) return false
-    }
-    return true
-  }
-  if (typeof a === "object" && typeof b === "object") {
-    const recA = a as Record<string, unknown>
-    const recB = b as Record<string, unknown>
-    const keysA = Object.keys(recA).filter((k) => recA[k] !== undefined)
-    const keysB = Object.keys(recB).filter((k) => recB[k] !== undefined)
-    if (keysA.length !== keysB.length) return false
-    for (const key of keysA) {
-      if (!Object.prototype.hasOwnProperty.call(recB, key)) return false
-      if (!deepEqualJson(recA[key], recB[key])) return false
-    }
-    return true
-  }
-  return false
-}
-
-const readPath = (root: unknown, dottedPath: string): unknown => {
-  const segments = dottedPath.split(".").filter((s) => s.length > 0)
-  let current: unknown = root
-  for (const seg of segments) {
-    if (current === null || current === undefined || typeof current !== "object") return undefined
-    current = (current as Record<string, unknown>)[seg]
-  }
-  return current
-}
-
-const renderTemplateValue = (
-  template: unknown,
-  ctx: {
-    readonly item?: unknown
-    readonly index?: number
-    readonly input: unknown
-    readonly state: Record<string, unknown>
-  }
-): unknown => {
-  if (typeof template === "string") {
-    const exactMatch = /^\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}$/.exec(template)
-    if (exactMatch) {
-      const expr = exactMatch[1]!
-      if (expr === "item") return ctx.item ?? null
-      if (expr === "index") return ctx.index ?? 0
-      if (expr.startsWith("item.")) return readPath(ctx.item, expr.slice(5)) ?? null
-      if (expr.startsWith("input.")) return readPath(ctx.input, expr.slice(6)) ?? null
-      if (expr.startsWith("state.")) return readPath(ctx.state, expr.slice(6)) ?? null
-    }
-    return template.replace(/\{\{\s*([a-zA-Z0-9_.-]+)\s*\}\}/g, (_all, expr: string) => {
-      if (expr === "item") return String(ctx.item ?? "")
-      if (expr === "index") return String(ctx.index ?? 0)
-      if (expr.startsWith("item.")) return String(readPath(ctx.item, expr.slice(5)) ?? "")
-      if (expr.startsWith("input.")) return String(readPath(ctx.input, expr.slice(6)) ?? "")
-      if (expr.startsWith("state.")) return String(readPath(ctx.state, expr.slice(6)) ?? "")
-      return ""
-    })
-  }
-  if (Array.isArray(template)) {
-    return template.map((entry) => renderTemplateValue(entry, ctx))
-  }
-  if (template !== null && typeof template === "object") {
-    const out: Record<string, unknown> = {}
-    for (const [k, v] of Object.entries(template as Record<string, unknown>)) {
-      out[k] = renderTemplateValue(v, ctx)
-    }
-    return out
-  }
-  return template
-}
-
-interface DeclarativeStep {
-  readonly op: string
-  readonly field?: string
-  readonly from?: string
-  readonly as?: string
-  readonly prefix?: string
-  readonly stripPrefix?: boolean
-  readonly contains?: string
-  readonly notContains?: string
-  readonly minLength?: number
-  readonly delimiter?: string
-  readonly template?: unknown
-  readonly fields?: ReadonlyArray<string>
-  readonly value?: unknown
-  readonly effect?: CapabilityEffectKind
-  readonly targetPath?: string
-  readonly targetHost?: string
-  readonly isMutation?: boolean
-}
-
-const isCapabilityEffectKind = (val: unknown): val is CapabilityEffectKind =>
-  typeof val === "string" && (CAPABILITY_EFFECT_KINDS as ReadonlyArray<string>).includes(val)
-
-interface RunnerExecutionOutcome {
-  readonly output: unknown
-  readonly checkedEffects: ReadonlyArray<CapabilityEffectKind>
-}
-
-/**
- * Isolated deterministic capability runner shared by evaluation and operational paths.
- *
- * - Enforces `checkGrantAuthorizesEffect` synchronously before any effectful bridge call.
- * - For `sandbox_script`, creates a null-prototype `vm` context with `codeGeneration` disabled
- *   and ZERO host globals (`process`, `require`, `fs`, `fetch`, `Buffer`, `globalThis`).
- */
-const runIsolatedCapability = (params: {
-  readonly capability: CapabilityDefinition
-  readonly grant: CapabilityGrantV1
-  readonly input: unknown
-  readonly nowMs: number
-  readonly timeoutMs: number
-}): RunnerExecutionOutcome => {
-  const { capability, grant, nowMs, timeoutMs } = params
-  const plainInput = clonePlainJson(params.input)
-  const checkedEffects = new Set<CapabilityEffectKind>()
-  let callCounter = 0
-
-  const enforceEffect = (
-    effect: CapabilityEffectKind,
-    opts?: {
-      readonly targetPath?: string | undefined
-      readonly targetHost?: string | undefined
-      readonly isMutation?: boolean | undefined
-    }
-  ): void => {
-    callCounter += 1
-    checkedEffects.add(effect)
-    const verdict = checkGrantAuthorizesEffect(grant, effect, {
-      declaredEffects: capability.declaredEffects,
-      nowMs,
-      capabilityId: capability.capabilityId,
-      callCount: callCounter,
-      ...(opts?.targetPath !== undefined ? { targetPath: opts.targetPath } : {}),
-      ...(opts?.targetHost !== undefined ? { targetHost: opts.targetHost } : {}),
-      ...(opts?.isMutation !== undefined ? { isMutation: opts.isMutation } : {})
-    })
-    if (!verdict.allowed) {
-      throw new SandboxAuthorizationThrownError(verdict.code, effect, verdict.reason)
-    }
-  }
-
-  if (capability.implementationKind === "declarative_pipeline") {
-    let spec: { readonly steps?: ReadonlyArray<DeclarativeStep> }
-    try {
-      spec = JSON.parse(capability.implementationSource) as {
-        readonly steps?: ReadonlyArray<DeclarativeStep>
-      }
-    } catch (err) {
-      throw new Error(
-        `Invalid declarative_pipeline JSON: ${err instanceof Error ? err.message : String(err)}`
-      )
-    }
-    if (!spec || !Array.isArray(spec.steps)) {
-      throw new Error('declarative_pipeline requires a JSON object with a "steps" array.')
-    }
-
-    if (capability.declaredEffects.reads) {
-      enforceEffect("reads")
-    }
-
-    const state: Record<string, unknown> = {}
-    let explicitReturn: unknown = undefined
-    let hasExplicitReturn = false
-
-    const resolveSource = (step: DeclarativeStep): unknown => {
-      if (step.from !== undefined) {
-        return step.from.startsWith("input.")
-          ? readPath(plainInput, step.from.slice(6))
-          : readPath(state, step.from)
-      }
-      if (step.field !== undefined) {
-        return readPath(plainInput, step.field)
-      }
-      return plainInput
-    }
-
-    for (const step of spec.steps) {
-      const targetKey = step.as ?? "result"
-      switch (step.op) {
-        case "extract_lines": {
-          const raw = resolveSource(step)
-          const text = typeof raw === "string" ? raw : ""
-          const lines = text
-            .split(/\r?\n/)
-            .map((l) => l.trim())
-            .filter((l) => l.length > 0)
-            .filter((l) => (step.prefix ? l.startsWith(step.prefix) : true))
-            .filter((l) => (step.contains ? l.includes(step.contains) : true))
-            .filter((l) => (step.notContains ? !l.includes(step.notContains) : true))
-            .map((l) =>
-              step.prefix && step.stripPrefix !== false ? l.slice(step.prefix.length).trim() : l
-            )
-            .filter((l) => l.length > 0)
-          state[targetKey] = lines
-          break
-        }
-        case "split": {
-          const raw = resolveSource(step)
-          const text = typeof raw === "string" ? raw : ""
-          const delim = step.delimiter ?? ","
-          state[targetKey] = text
-            .split(delim)
-            .map((s) => s.trim())
-            .filter((s) => s.length > 0)
-          break
-        }
-        case "filter": {
-          const src = resolveSource(step)
-          const arr = Array.isArray(src) ? src : []
-          state[targetKey] = arr.filter((item) => {
-            const s = typeof item === "string" ? item : JSON.stringify(item)
-            if (step.contains && !s.includes(step.contains)) return false
-            if (step.notContains && s.includes(step.notContains)) return false
-            if (step.minLength !== undefined && s.length < step.minLength) return false
-            return true
-          })
-          break
-        }
-        case "dedupe": {
-          const src = resolveSource(step)
-          const arr = Array.isArray(src) ? src : []
-          const seen = new Set<string>()
-          const unique: Array<unknown> = []
-          for (const item of arr) {
-            const key = canonicalizeJson(item)
-            if (!seen.has(key)) {
-              seen.add(key)
-              unique.push(item)
-            }
-          }
-          state[targetKey] = unique
-          break
-        }
-        case "map_template": {
-          const src = resolveSource(step)
-          const arr = Array.isArray(src) ? src : []
-          state[targetKey] = arr.map((item, index) =>
-            renderTemplateValue(step.template ?? "{{item}}", {
-              item,
-              index,
-              input: plainInput,
-              state
-            })
-          )
-          break
-        }
-        case "count": {
-          const src = resolveSource(step)
-          state[targetKey] = Array.isArray(src) ? src.length : 0
-          break
-        }
-        case "set": {
-          state[targetKey] = renderTemplateValue(step.value ?? null, {
-            input: plainInput,
-            state
-          })
-          break
-        }
-        case "require_effect": {
-          if (!isCapabilityEffectKind(step.effect)) {
-            throw new Error(`Invalid effect kind "${String(step.effect)}" in require_effect step.`)
-          }
-          enforceEffect(step.effect, {
-            targetPath: step.targetPath,
-            targetHost: step.targetHost,
-            isMutation: step.isMutation
-          })
-          break
-        }
-        case "return": {
-          hasExplicitReturn = true
-          if (step.fields && step.fields.length > 0) {
-            const out: Record<string, unknown> = {}
-            for (const f of step.fields) {
-              out[f] = Object.prototype.hasOwnProperty.call(state, f)
-                ? state[f]
-                : readPath(plainInput, f)
-            }
-            explicitReturn = out
-          } else if (step.template !== undefined) {
-            explicitReturn = renderTemplateValue(step.template, {
-              input: plainInput,
-              state
-            })
-          } else if (step.from !== undefined) {
-            explicitReturn = resolveSource(step)
-          } else {
-            explicitReturn = state
-          }
-          break
-        }
-        default:
-          throw new Error(`Unsupported declarative_pipeline step op "${step.op}".`)
-      }
-    }
-
-    const finalOut = clonePlainJson(hasExplicitReturn ? explicitReturn : state)
-    const serialized = JSON.stringify(finalOut) ?? "null"
-    if (Buffer.byteLength(serialized, "utf8") > MAX_OUTPUT_BYTES) {
-      throw new Error(`Capability output exceeds ${MAX_OUTPUT_BYTES} byte limit.`)
-    }
-    return { output: finalOut, checkedEffects: Array.from(checkedEffects) }
-  }
-
-  // `sandbox_script`: strict isolated Node `vm` context with zero host process/fs/require access
-  const capBridge = Object.freeze({
-    purpose: grant.purpose,
-    read: (targetPath: string, fallbackValue?: unknown) => {
-      enforceEffect("reads", { targetPath })
-      return clonePlainJson(fallbackValue ?? { path: targetPath, read: true })
-    },
-    write: (targetPath: string, payload: unknown) => {
-      enforceEffect("writes", { targetPath })
-      return clonePlainJson({ ok: true, targetPath, written: payload })
-    },
-    fetch: (host: string, payload?: unknown, opts?: { readonly isMutation?: boolean }) => {
-      enforceEffect("network", {
-        targetHost: host,
-        isMutation: opts?.isMutation ?? true
-      })
-      return clonePlainJson({ ok: true, host, payload: payload ?? null })
-    },
-    exec: (command: string) => {
-      enforceEffect("process")
-      return clonePlainJson({ ok: true, command })
-    },
-    delegate: (targetCapabilityId: string, payload?: unknown) => {
-      enforceEffect("delegates")
-      return clonePlainJson({ ok: true, targetCapabilityId, payload: payload ?? null })
-    }
-  })
-
-  const sandbox = Object.create(null) as Record<string, unknown>
-  sandbox["input"] = plainInput
-  sandbox["cap"] = capBridge
-  // Explicitly shadow host Node globals with undefined so untrusted scripts cannot reach them
-  sandbox["process"] = undefined
-  sandbox["require"] = undefined
-  sandbox["module"] = undefined
-  sandbox["exports"] = undefined
-  sandbox["Buffer"] = undefined
-  sandbox["global"] = undefined
-  sandbox["fetch"] = undefined
-  sandbox["setTimeout"] = undefined
-  sandbox["setInterval"] = undefined
-
-  const vmCtx = vm.createContext(sandbox, {
-    name: `openagents-capability-${capability.capabilityId}`,
-    codeGeneration: { strings: false, wasm: false }
-  })
-
-  const wrappedSource = `(() => {\n"use strict";\n${capability.implementationSource}\n})()`
-  const script = new vm.Script(wrappedSource, {
-    filename: `capability-${capability.capabilityId}.js`
-  })
-  const rawResult = script.runInContext(vmCtx, { timeout: timeoutMs })
-  const finalOut = clonePlainJson(rawResult)
-  const serialized = JSON.stringify(finalOut) ?? "null"
-  if (Buffer.byteLength(serialized, "utf8") > MAX_OUTPUT_BYTES) {
-    throw new Error(`Capability output exceeds ${MAX_OUTPUT_BYTES} byte limit.`)
-  }
-  return { output: finalOut, checkedEffects: Array.from(checkedEffects) }
-}
-
-const evaluateCaseAssertions = (
-  evalCase: CapabilityEvalCase,
-  actualOutput: unknown
-): { readonly passed: boolean; readonly diff: string | null } => {
-  const diffs: Array<string> = []
-  const actualJson = JSON.stringify(actualOutput) ?? "null"
-
-  if (evalCase.expectedOutput !== undefined) {
-    const expectedPlain = clonePlainJson(evalCase.expectedOutput)
-    if (!deepEqualJson(actualOutput, expectedPlain)) {
-      diffs.push(
-        `Expected ${JSON.stringify(expectedPlain)}, got ${actualJson}`
-      )
-    }
-  }
-
-  if (evalCase.expectedContains && evalCase.expectedContains.length > 0) {
-    for (const needle of evalCase.expectedContains) {
-      if (!actualJson.includes(needle)) {
-        diffs.push(`Output missing expected substring "${needle}"`)
-      }
-    }
-  }
-
-  if (evalCase.mustNotContain && evalCase.mustNotContain.length > 0) {
-    for (const forbidden of evalCase.mustNotContain) {
-      if (actualJson.includes(forbidden)) {
-        diffs.push(`Output contained forbidden substring "${forbidden}"`)
-      }
-    }
-  }
-
-  if (evalCase.expectedMinItems !== undefined) {
-    let count = 0
-    if (Array.isArray(actualOutput)) {
-      count = actualOutput.length
-    } else if (actualOutput && typeof actualOutput === "object") {
-      const firstArr = Object.values(actualOutput as Record<string, unknown>).find((v) =>
-        Array.isArray(v)
-      ) as ReadonlyArray<unknown> | undefined
-      count = firstArr ? firstArr.length : 0
-    }
-    if (count < evalCase.expectedMinItems) {
-      diffs.push(`Expected at least ${evalCase.expectedMinItems} item(s), got ${count}`)
-    }
-  }
-
-  return {
-    passed: diffs.length === 0,
-    diff: diffs.length > 0 ? diffs.join("; ") : null
-  }
 }
 
 // ---- Cryptographic Digest & Signature Helpers (NIP-EXT) ----
@@ -761,6 +309,7 @@ export class TestTimeCapabilityService extends Context.Service<
   }): TestTimeCapabilityServiceApi {
     const { grantService } = deps
     const stateByAccount = new Map<string, AccountCapabilityState>()
+    const synthesisEngine = makeEpisode289PluginSynthesisEngine(grantService)
 
     const algorithm: "ed25519" | "hmac-sha256" =
       deps.signing?.algorithm ?? (deps.signing?.hmacSecret ? "hmac-sha256" : "ed25519")
@@ -891,7 +440,7 @@ export class TestTimeCapabilityService extends Context.Service<
         const capabilityId =
           requestedId && requestedId.length > 0
             ? requestedId
-            : `cap_${slugify(name)}_${randomUUID().replace(/-/g, "").slice(0, 8)}`
+            : `cap_${slugifyCapabilityName(name)}_${randomUUID().replace(/-/g, "").slice(0, 8)}`
         const revision = existing ? existing.revision + 1 : 1
 
         // Updating a capability invalidates any prior active operational grants (NIP-CAP)
@@ -1673,7 +1222,8 @@ export class TestTimeCapabilityService extends Context.Service<
       listCapabilities,
       getCapability,
       listReceipts,
-      grantService
+      grantService,
+      ...synthesisEngine
     })
   }
 
