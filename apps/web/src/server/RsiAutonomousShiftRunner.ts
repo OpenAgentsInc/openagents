@@ -23,6 +23,7 @@ import {
 } from "effect"
 import {
   type ActionScopeKind,
+  RSI_CONFIGURE_MUTATOR_ACTION,
   RSI_RUN_SHIFT_ACTION
 } from "@openagentsinc/shared/action-catalog.ts"
 import type { CutoffDecisionKind } from "@openagentsinc/shared/autonomous-substrate.ts"
@@ -53,8 +54,15 @@ import {
   sha256Hex
 } from "./RsiBenchmarkSynthesizer.ts"
 import { RsiLoopService, type RsiLoopServiceApi } from "./RsiLoopService.ts"
+import {
+  parsePersistedMutatorSpecFromInput,
+  reconstructTargetConfigFromLoopRecord,
+  targetConfigToPersistedMutatorSpec,
+  toRuntimeLoraEscalation
+} from "./rsiAutonomousMutatorStore.ts"
 import { resolveRecommendedLeverWithPlateau } from "./rsiDseInvariants.ts"
 import {
+  pickBoolean,
   pickNumber,
   pickString,
   type StoredRsiLoopRecord
@@ -91,6 +99,7 @@ export interface RsiRunShiftRequest {
   readonly workspaceDir?: string | undefined
   readonly timeoutMs?: number | undefined
   readonly callerOrigin?: string | undefined
+  readonly suppressAutoChatTurn?: boolean | undefined
   readonly targetConfigOverride?: Partial<RsiLoopShiftTargetConfig> | undefined
 }
 
@@ -235,8 +244,20 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
           }
           return next
         })
-        if (config.conversationId && rec) {
-          yield* rsiLoops.linkConversation(scope, scopeId, rec.spec.loopId, config.conversationId)
+        if (rec) {
+          const nextPersistedSpec = targetConfigToPersistedMutatorSpec(
+            config,
+            rec.autonomousMutatorSpec
+          )
+          yield* rsiLoops.persistLoopTargetConfig(scope, scopeId, rec.spec.loopId, {
+            ...(config.workspaceDir !== undefined ? { workspaceDir: config.workspaceDir } : {}),
+            ...(config.conversationId !== undefined
+              ? { conversationId: config.conversationId }
+              : {}),
+            autonomousMutatorSpec: nextPersistedSpec
+          })
+        } else if (config.conversationId) {
+          yield* rsiLoops.linkConversation(scope, scopeId, loopIdOrSlug, config.conversationId)
         }
       }
     )
@@ -306,7 +327,9 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
         cfgMap.get(`${scope}:${scopeId}:${rec.spec.loopId}`) ??
         cfgMap.get(`${scope}:${scopeId}:${rec.spec.slug}`) ??
         {}
+      const persistedCfg = reconstructTargetConfigFromLoopRecord(rec)
       const rawMergedCfg: RsiLoopShiftTargetConfig = {
+        ...persistedCfg,
         ...storedCfg,
         ...request.targetConfigOverride,
         ...(request.workspaceDir !== undefined ? { workspaceDir: request.workspaceDir } : {}),
@@ -589,13 +612,20 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
           : nonLoraFallback
 
       // Stage 3 — `Proposer` Single-Causal Candidate Generation & DSE Invariants
-      const bundle = yield* benchmarkSynthesizer
-        .getBenchmark(rec.spec.benchmark.benchmarkId)
-        .pipe(
-          Effect.mapError(
-            (err) => new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
-          )
-        )
+      const bundle = rec.synthesizedBundle
+        ? rec.synthesizedBundle
+        : yield* benchmarkSynthesizer
+            .getBenchmark(rec.spec.benchmark.benchmarkId)
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ActionInvokeError({
+                    status: err.status,
+                    code: err.code,
+                    message: err.message
+                  })
+              )
+            )
 
       const scorerRelGlobs: Array<string> = [...(mergedTargetCfg.scorerExecutablePaths ?? [])]
       if (workspaceDir) {
@@ -784,6 +814,7 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
         workspaceDir,
         goldenGateCmd: mergedTargetCfg.goldenGateCmd,
         effectiveConversationId,
+        suppressAutoChatTurn: request.suppressAutoChatTurn,
         ownerCaller,
         proposerCaller,
         judgeCaller,
@@ -880,6 +911,76 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
 
     actionInvoke.registerActions([
       {
+        name: RSI_CONFIGURE_MUTATOR_ACTION,
+        version: 1,
+        description:
+          "Persist restart-safe declarative `autonomousMutatorSpec` (`reanchorPolicy`, `boundedReflection`, `patchRecipes`, `loraEscalation`) and `workspaceDir` on an RSI loop in SQLite.",
+        effect: "manage",
+        idempotency: "idempotency_key",
+        inputSchema: {
+          type: "object",
+          additionalProperties: true,
+          required: ["loop_id"],
+          properties: {
+            loop_id: { type: "string" },
+            workspace_dir: { type: "string" },
+            conversation_id: { type: "string" },
+            golden_gate_cmd: { type: "string" },
+            autonomous_mutator_spec: { type: "object" }
+          }
+        },
+        invoke: ({ input, scope, scopeId }) =>
+          Effect.gen(function* () {
+            const loopId = pickString(input, "loop_id", "loopId", "slug")
+            if (!loopId) {
+              return yield* new ActionInvokeError({
+                status: 400,
+                code: "invalid_input",
+                message: "'loop_id' (or 'slug') is required for openagents.rsi.configure_mutator."
+              })
+            }
+            const rec = yield* rsiLoops.getLoopRecordInternal(scope, scopeId, loopId)
+            if (!rec) {
+              return yield* new ActionInvokeError({
+                status: 404,
+                code: "loop_not_found",
+                message: `RSI loop '${loopId}' was not found in ${scope}:${scopeId}.`
+              })
+            }
+            const parsedSpec = parsePersistedMutatorSpecFromInput(input)
+            const workspaceDir = pickString(input, "workspace_dir", "workspaceDir")
+            const conversationId = pickString(
+              input,
+              "conversation_id",
+              "conversationId",
+              "session_id",
+              "sessionId"
+            )
+            const nextSpec = {
+              ...(rec.autonomousMutatorSpec ?? {}),
+              ...(parsedSpec ?? {})
+            }
+            yield* rsiLoops.persistLoopTargetConfig(scope, scopeId, rec.spec.loopId, {
+              ...(workspaceDir !== undefined ? { workspaceDir } : {}),
+              ...(conversationId !== undefined ? { conversationId } : {}),
+              autonomousMutatorSpec: nextSpec
+            })
+            const nextTargetCfg = reconstructTargetConfigFromLoopRecord({
+              ...rec,
+              ...(workspaceDir !== undefined ? { workspaceDir } : {}),
+              ...(conversationId !== undefined ? { conversationId } : {}),
+              autonomousMutatorSpec: nextSpec
+            })
+            yield* configureLoopTarget(scope, scopeId, rec.spec.loopId, nextTargetCfg)
+            return {
+              loop_id: rec.spec.loopId,
+              slug: rec.spec.slug,
+              workspace_dir: workspaceDir ?? rec.workspaceDir ?? null,
+              autonomous_mutator_spec: nextSpec
+            }
+          })
+      },
+      {
         name: RSI_RUN_SHIFT_ACTION,
         version: 1,
         description:
@@ -911,6 +1012,7 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
             const inlineRecipes = parseInlineCandidateRecipes(
               input["candidate_recipes"] ?? input["candidateRecipes"]
             )
+            const inlinePersistedSpec = parsePersistedMutatorSpecFromInput(input)
             const goldenGateCmd = pickString(input, "golden_gate_cmd", "goldenGateCmd")
             const fencingEpoch = pickNumber(input, "fencing_epoch", "fencingEpoch")
             const conversationId = pickString(
@@ -922,6 +1024,17 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
             )
             const workspaceDir = pickString(input, "workspace_dir", "workspaceDir")
             const timeoutMs = pickNumber(input, "timeout_ms", "timeoutMs")
+            const suppressAutoChatTurn =
+              pickBoolean(input, "suppress_auto_chat_turn", "suppressAutoChatTurn") === true
+            if (inlinePersistedSpec !== undefined || workspaceDir !== undefined) {
+              yield* rsiLoops.persistLoopTargetConfig(scope, scopeId, loopId, {
+                ...(workspaceDir !== undefined ? { workspaceDir } : {}),
+                ...(conversationId !== undefined ? { conversationId } : {}),
+                ...(inlinePersistedSpec !== undefined
+                  ? { autonomousMutatorSpec: inlinePersistedSpec }
+                  : {})
+              })
+            }
             const report = yield* runShift({
               scope,
               scopeId,
@@ -930,11 +1043,27 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
               ...(conversationId !== undefined ? { conversationId } : {}),
               ...(workspaceDir !== undefined ? { workspaceDir } : {}),
               ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+              suppressAutoChatTurn,
               callerOrigin: caller.origin,
-              ...(inlineRecipes !== undefined || goldenGateCmd !== undefined
+              ...(inlineRecipes !== undefined ||
+              goldenGateCmd !== undefined ||
+              inlinePersistedSpec !== undefined
                 ? {
                     targetConfigOverride: {
-                      ...(inlineRecipes !== undefined ? { candidateRecipes: inlineRecipes } : {}),
+                      ...(inlinePersistedSpec?.reanchorPolicy !== undefined
+                        ? { reanchor: inlinePersistedSpec.reanchorPolicy }
+                        : {}),
+                      ...(inlinePersistedSpec?.boundedReflection !== undefined
+                        ? { boundedReflection: inlinePersistedSpec.boundedReflection }
+                        : {}),
+                      ...(inlinePersistedSpec?.patchRecipes !== undefined
+                        ? { candidateRecipes: inlinePersistedSpec.patchRecipes }
+                        : inlineRecipes !== undefined
+                          ? { candidateRecipes: inlineRecipes }
+                          : {}),
+                      ...(inlinePersistedSpec?.loraEscalation !== undefined
+                        ? { loraEscalation: toRuntimeLoraEscalation(inlinePersistedSpec.loraEscalation) }
+                        : {}),
                       ...(goldenGateCmd !== undefined ? { goldenGateCmd } : {})
                     }
                   }

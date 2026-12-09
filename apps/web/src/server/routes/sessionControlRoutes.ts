@@ -29,6 +29,7 @@ import { ProContextService } from "../ProContextService.ts"
 import { ProGovernanceService } from "../ProGovernanceService.ts"
 import { ProWorkAndSurfaceService } from "../ProWorkAndSurfaceService.ts"
 import { ChatControlToolService } from "../ChatControlToolService.ts"
+import { RsiSlashCommandDispatcher } from "../rsiSlashCommandDispatcher.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
@@ -154,6 +155,7 @@ export const SessionControlRoutes = HttpRouter.addAll(
     const proGovernanceOpt = yield* Effect.serviceOption(ProGovernanceService)
     const proWorkAndSurfaceOpt = yield* Effect.serviceOption(ProWorkAndSurfaceService)
     const chatControlToolOpt = yield* Effect.serviceOption(ChatControlToolService)
+    const rsiSlashDispatcherOpt = yield* Effect.serviceOption(RsiSlashCommandDispatcher)
 
     return [
       declareRoute(
@@ -379,6 +381,33 @@ export const SessionControlRoutes = HttpRouter.addAll(
                 { accountId: principal.accountId, accountKind: principal.kind }
               )
               return yield* jsonResponse({ ok: true, sessionId, status: "steered" })
+            }
+            if (rsiSlashDispatcherOpt._tag === "Some") {
+              const rsiSendSnap = yield* rsiSlashDispatcherOpt.value.tryHandleSessionRsiSlash(
+                principal.accountId,
+                convId,
+                {
+                  task: prompt,
+                  model: snap.model || "google/gemini-4-neon",
+                  effort: "low",
+                  gated: false,
+                  mode: "auto"
+                },
+                {
+                  ctx: {
+                    accountId: principal.accountId,
+                    accountKind: principal.kind,
+                    workosUserId: principal.workosUserId,
+                    organizationId: principal.organizationId,
+                    label: principal.label,
+                    email: principal.email,
+                    callbackUrl: resolveSandboxCallbackUrl(req)
+                  }
+                }
+              )
+              if (rsiSendSnap) {
+                return yield* jsonResponse({ ok: true, sessionId, status: "completed", snapshot: rsiSendSnap }, 202)
+              }
             }
             yield* hub.startTurn(
               convId,
@@ -622,6 +651,22 @@ export const SessionControlRoutes = HttpRouter.addAll(
               if (settingsSnap) {
                 if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, settingsSnap)
                 return yield* jsonResponse(settingsSnap, 202)
+              }
+            }
+            if (rsiSlashDispatcherOpt._tag === "Some") {
+              const host = (req.headers["x-forwarded-host"] ?? req.headers["host"] ?? "").trim()
+              const proto = (req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim() ||
+                (host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https")
+              const reqOrigin = host ? `${proto}://${host}` : "http://127.0.0.1"
+              const rsiSnap = yield* rsiSlashDispatcherOpt.value.tryHandleSessionRsiSlash(
+                principal.accountId,
+                id,
+                payload,
+                { origin: reqOrigin, ctx: slashTurnCtx }
+              )
+              if (rsiSnap) {
+                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, rsiSnap)
+                return yield* jsonResponse(rsiSnap, 202)
               }
             }
             const usesByoProvider = !isManagedProviderAccountId(payload.providerAccountId)

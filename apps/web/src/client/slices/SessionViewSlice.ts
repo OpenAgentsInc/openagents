@@ -360,6 +360,32 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
         pendingSteers: []
       }).run(startCmd)
     }
+    if (command === "rsi") {
+      const trimmed = args.trim()
+      const rsiTask = trimmed.length > 0 ? `/rsi ${trimmed}` : "/rsi"
+      const startCmd = Command.map(
+        StartTurnCommand.make({
+          sessionId: $.model.sessionId,
+          task: rsiTask,
+          model: $.model.model,
+          effort: $.model.effort,
+          gated: $.model.gated,
+          mode: $.model.executionMode,
+          ...($.model.activeEnvId ? { environmentId: $.model.activeEnvId } : {}),
+          ...($.model.activeTeamId ? { teamId: $.model.activeTeamId } : {}),
+          ...($.model.activeProjectId ? { projectId: $.model.activeProjectId } : {})
+        }),
+        () => Component.noop
+      )
+      return $.evolve({
+        pendingPrompt: {
+          sessionId: $.model.sessionId,
+          text: rsiTask,
+          minCount: messageCount
+        },
+        pendingSteers: []
+      }).run(startCmd)
+    }
     if (command === "compact") {
       const compactTask =
         args.trim().length > 0

@@ -831,6 +831,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                   attachments: []
                                 })
                               }
+                              if (command === "rsi") {
+                                return AppMsg.SubmittedRichComposer({
+                                  prompt: args.trim().length > 0 ? `/rsi ${args.trim()}` : "/rsi",
+                                  attachments: []
+                                })
+                              }
                               if (command === "tbench") {
                                 return AppMsg.SubmittedRichComposer({
                                   prompt: args.trim().length > 0 ? `/tbench ${args.trim()}` : "/tbench",

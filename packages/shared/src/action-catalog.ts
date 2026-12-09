@@ -412,11 +412,13 @@ export type CatalogDocsReadInput = typeof CatalogDocsReadInputSchema.Type
 // ---- OpenAgents RSI-as-a-Service (`openagents.rsi.*@v1`) ----
 
 export const RSI_RUN_SHIFT_ACTION = "openagents.rsi.run_shift" as const
+export const RSI_CONFIGURE_MUTATOR_ACTION = "openagents.rsi.configure_mutator" as const
 
 export const OPENAGENTS_RSI_ACTION_NAMES = [
   "openagents.rsi.bootstrap_dogfood",
   "openagents.rsi.calibrate",
   "openagents.rsi.claim_experiment",
+  RSI_CONFIGURE_MUTATOR_ACTION,
   "openagents.rsi.create_loop",
   "openagents.rsi.evaluate_rung",
   "openagents.rsi.ledger",

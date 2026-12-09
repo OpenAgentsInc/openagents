@@ -7,6 +7,10 @@
 import { Config, Option, Schema } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import type { AssistantHabitFlag } from "@openagentsinc/shared/colleague-communication.ts"
+import type {
+  SurgeryAdapterFormat,
+  SurgeryEditedModuleEntry
+} from "@openagentsinc/shared/behavioral-surgery.ts"
 import {
   type RsiCalibrationReceipt,
   type RsiConfidentialityTier,
@@ -26,6 +30,7 @@ import {
   normalizeRsiSlug,
   sha256Hex,
   type SynthesizeBenchmarkRequest,
+  type SynthesizedBenchmarkBundle,
   type T1RepoPerformanceInput,
   type T2PrReplayHarborInput,
   type T3SupportOpsInput,
@@ -33,6 +38,7 @@ import {
   type T5BrowserWorkflowInput,
   type T6CustomScorerInput
 } from "./RsiBenchmarkSynthesizer.ts"
+import type { ReAnchorDevExample, ReAnchorMetricKind } from "./rsiReanchorFitter.ts"
 
 const intConfigWithDefault = (name: string, fallback: number): Config.Config<number> =>
   Config.Number(name).pipe(
@@ -80,6 +86,80 @@ export interface RsiHoldoutFileRefs {
   readonly lessonsFileId: string
 }
 
+export interface RsiCandidatePatchRecipe {
+  readonly id: string
+  readonly lever: RsiLeverKind
+  readonly failureCode?: RsiFailureCode | undefined
+  readonly hypothesisSummary: string
+  readonly signatureKey?: string | undefined
+  readonly targetRelPath: string
+  readonly nextContent?: string | undefined
+  readonly searchReplace?: { readonly find: string; readonly replace: string } | undefined
+  readonly attemptedWorkspaceReadPath?: string | undefined
+  readonly attemptedWorkspaceReadFileId?: string | undefined
+  readonly estimatedProposerCostUsdMicros?: number | undefined
+  readonly efficiencyGainBps?: number | undefined
+  readonly authorityMutantsSurvived?: number | undefined
+  readonly optimizerLabelOverride?: string | undefined
+}
+
+export interface RsiBoundedReflectionCandidateTemplate {
+  readonly id?: string | undefined
+  readonly hypothesisSummary?: string | undefined
+  readonly content: string
+  readonly lever?: RsiLeverKind | undefined
+  readonly failureCode?: RsiFailureCode | undefined
+  readonly signatureKey?: string | undefined
+  readonly estimatedProposerCostUsdMicros?: number | undefined
+  readonly efficiencyGainBps?: number | undefined
+}
+
+export interface RsiPersistedReanchorPolicySpec {
+  readonly targetRelPath: string
+  readonly metric?: ReAnchorMetricKind | undefined
+  readonly precisionFloorBps?: number | undefined
+  readonly devExamplesPath?: string | undefined
+  readonly devExamples?: ReadonlyArray<ReAnchorDevExample> | undefined
+  readonly lever?: RsiLeverKind | undefined
+  readonly hypothesisSummary?: string | undefined
+}
+
+export interface RsiPersistedBoundedReflectionSpec {
+  readonly targetRelPath: string
+  readonly maxPromptBytes?: number | undefined
+  readonly forbiddenSubstrings?: ReadonlyArray<string> | undefined
+  readonly candidateTemplates?: ReadonlyArray<RsiBoundedReflectionCandidateTemplate> | undefined
+  readonly lever?: RsiLeverKind | undefined
+}
+
+export interface RsiPersistedLoraEscalationSpec {
+  readonly baseModelSha256?: string | undefined
+  readonly modelFamily?: string | undefined
+  readonly reviewerPubkeys?: ReadonlyArray<string> | undefined
+  readonly priceMsat?: number | undefined
+  readonly deadlineOffsetSeconds?: number | undefined
+  readonly targetRelPath?: string | undefined
+  readonly format?: SurgeryAdapterFormat | undefined
+  readonly adapterBytes?: string | undefined
+  readonly moduleTargets?: ReadonlyArray<SurgeryEditedModuleEntry> | undefined
+  readonly targetAllowlistOverride?: string | undefined
+  readonly exposureLedgerClean?: boolean | undefined
+  readonly checkerScorecardOverrides?: Readonly<Record<string, unknown>> | undefined
+  readonly candidateWorkspaceEdits?:
+    | ReadonlyArray<{ readonly relPath: string; readonly content: string }>
+    | undefined
+  readonly efficiencyGainBps?: number | undefined
+}
+
+export interface RsiPersistedMutatorSpec {
+  readonly reanchorPolicy?: RsiPersistedReanchorPolicySpec | undefined
+  readonly boundedReflection?: RsiPersistedBoundedReflectionSpec | undefined
+  readonly patchRecipes?: ReadonlyArray<RsiCandidatePatchRecipe> | undefined
+  readonly loraEscalation?: RsiPersistedLoraEscalationSpec | undefined
+  readonly goldenGateCmd?: string | undefined
+  readonly scorerExecutablePaths?: ReadonlyArray<string> | undefined
+}
+
 export interface StoredSynthesizedBenchmarkMeta {
   readonly benchmarkId: string
   readonly scope: ActionScopeKind
@@ -95,6 +175,7 @@ export interface StoredSynthesizedBenchmarkMeta {
   readonly confirmSplitSha256?: string | undefined
   readonly vaultPath: string
   readonly vaultFileId: string
+  readonly synthesizedBundle?: SynthesizedBenchmarkBundle | undefined
   readonly createdAtMs: number
 }
 
@@ -171,6 +252,9 @@ export interface StoredRsiLoopRecord {
   readonly files: RsiHoldoutFileRefs
   readonly forbidPolicyIds: ReadonlyArray<string>
   conversationId?: string | null | undefined
+  workspaceDir?: string | null | undefined
+  autonomousMutatorSpec?: RsiPersistedMutatorSpec | null | undefined
+  synthesizedBundle?: SynthesizedBenchmarkBundle | null | undefined
   scheduleId: string | null
   scheduleRevision: number
   schedulePaused: boolean

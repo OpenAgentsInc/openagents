@@ -49,11 +49,16 @@ import {
   type CalibrateBenchmarkRequest,
   RsiBenchmarkSynthesizer,
   type RsiBenchmarkSynthesizerApi,
-  type RsiScorerProbeRequest,
-  type RsiScorerProbeResult,
-  type RsiScorerRunnerApi,
   type SynthesizedBenchmarkBundle
 } from "./RsiBenchmarkSynthesizer.ts"
+import {
+  buildSimulatedCalibrateScorerRunner,
+  buildTurnkeyDefaultMutatorSpec,
+  createJudgeServiceAccountEffect,
+  parsePersistedMutatorSpecFromInput,
+  type RsiPersistedMutatorSpec,
+  writeBenchmarkSplitsToWorkspaceEffect
+} from "./rsiAutonomousMutatorStore.ts"
 import {
   buildRsiActionSpecs,
   type RsiActionHandlerInput,
@@ -62,7 +67,6 @@ import {
 import { buildRsiLifecycleHandlers } from "./rsiLoopLifecycleSpecs.ts"
 import {
   buildInitialLessonsMarkdown,
-  canonicalJsonString,
   makeRsiDatabaseSlug,
   normalizeRsiSlug,
   parseAllowedLevers,
@@ -70,6 +74,7 @@ import {
   parsePromotionMode,
   parseSynthesizeBenchmarkInput,
   parseTargetKind,
+  pickBoolean,
   pickNumber,
   pickString,
   RSI_LOOP_LEDGER_MIGRATION_V1,
@@ -77,7 +82,6 @@ import {
   type RsiPrincipalBundle,
   RsiServerConfig,
   type RsiServerConfigShape,
-  sha256Hex,
   type StoredRsiLoopRecord,
   type StoredSynthesizedBenchmarkMeta
 } from "./rsiLoopState.ts"
@@ -104,6 +108,19 @@ export interface RsiLoopServiceApi {
     scopeId: string,
     loopIdOrSlugOrScheduleId: string
   ) => Effect.Effect<StoredRsiLoopRecord | null>
+  readonly listOwnerLoopRecords: (
+    ownerAccountId: string
+  ) => Effect.Effect<ReadonlyArray<StoredRsiLoopRecord>>
+  readonly persistLoopTargetConfig: (
+    scope: ActionScopeKind,
+    scopeId: string,
+    loopIdOrSlug: string,
+    patch: {
+      readonly workspaceDir?: string | null | undefined
+      readonly conversationId?: string | null | undefined
+      readonly autonomousMutatorSpec?: RsiPersistedMutatorSpec | null | undefined
+    }
+  ) => Effect.Effect<boolean>
   readonly linkConversation: (
     scope: ActionScopeKind,
     scopeId: string,
@@ -369,135 +386,27 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
   })
   const { ensureTopupWaitWorkflowParked, evaluateLoopCutoffLive } = lifecycle
 
-  const createJudgeServiceAccount = Effect.fn("RsiLoopService.createJudgeServiceAccount")(
-    function* (
-      ownerCaller: ActionCallerContext,
-      scope: ActionScopeKind,
-      scopeId: string,
-      slug: string
-    ) {
-      const judgeAllowedActions = [
-        "openagents.docs.catalog_read",
-        "openagents.file.read",
-        "openagents.file.write",
-        "openagents.file.stat",
-        "openagents.rsi.evaluate_rung",
-        "openagents.rsi.status",
-        "openagents.database.query",
-        "openagents.database.execute"
-      ]
-      const saRes = yield* callAction(
-        ownerCaller,
-        scope,
-        scopeId,
-        "openagents.service_account.create",
-        {
-          display_name: `rsi:${slug}:judge`,
-          description: `Blind Judge principal holding exclusive protected read grant on Confirm & Vault splits for ${slug}`,
-          max_effect: "write",
-          allowed_actions: judgeAllowedActions,
-          allowed_tags: [`rsi:${slug}`, `rsi:${slug}:holdout`]
-        }
-      )
-      return {
-        judgePrincipalId: String(asRecord(saRes["service_account"])["id"] ?? ""),
-        judgeAllowedActions
-      }
-    }
-  )
+  const createJudgeServiceAccount = (
+    ownerCaller: ActionCallerContext,
+    scope: ActionScopeKind,
+    scopeId: string,
+    slug: string
+  ) => createJudgeServiceAccountEffect({ callAction, ownerCaller, scope, scopeId, slug })
 
-  const writeBenchmarkSplitsToWorkspace = Effect.fn(
-    "RsiLoopService.writeBenchmarkSplitsToWorkspace"
-  )(function* (params: {
+  const writeBenchmarkSplitsToWorkspace = (params: {
     readonly ownerCaller: ActionCallerContext
     readonly scope: ActionScopeKind
     readonly scopeId: string
     readonly slug: string
     readonly judgePrincipalId: string
     readonly bundle: SynthesizedBenchmarkBundle
-  }) {
-    const { ownerCaller, scope, scopeId, slug, judgePrincipalId, bundle } = params
-    const nowMs = yield* Clock.currentTimeMillis
-    const devPath = `/workspace/rsi/${slug}/splits/dev.json`
-    const confirmPath = `/workspace/rsi/${slug}/splits/confirm.json`
-    const vaultPath = `/workspace/rsi/${slug}/splits/vault.json`
-
-    const devText = canonicalJsonString(bundle.splits.dev)
-    const confirmText = canonicalJsonString(bundle.splits.confirm)
-    const devSplitSha256 = sha256Hex(devText)
-    const confirmSplitSha256 = sha256Hex(confirmText)
-
-    const devWrite = yield* callAction(ownerCaller, scope, scopeId, "openagents.file.write", {
-      path: devPath,
-      visibility: "workspace",
-      content_type: "application/json; charset=utf-8",
-      text: devText
+  }) =>
+    writeBenchmarkSplitsToWorkspaceEffect({
+      actionInvoke,
+      callAction,
+      makeServiceAccountCaller: makeServiceAccountInternalCaller,
+      ...params
     })
-    const devFileId = String(asRecord(devWrite["file"])["file_id"] ?? "")
-
-    const judgeCaller = makeServiceAccountInternalCaller(
-      judgePrincipalId,
-      `rsi:${slug}:judge`,
-      ownerCaller.origin
-    )
-    const confirmWrite = yield* callAction(judgeCaller, scope, scopeId, "openagents.file.write", {
-      path: confirmPath,
-      visibility: "protected",
-      content_type: "application/json; charset=utf-8",
-      text: confirmText
-    })
-    const confirmFileId = String(asRecord(confirmWrite["file"])["file_id"] ?? "")
-
-    const vaultWrite = yield* callAction(judgeCaller, scope, scopeId, "openagents.file.write", {
-      path: vaultPath,
-      visibility: "protected",
-      content_type: "application/json; charset=utf-8",
-      text: canonicalJsonString(bundle.splits.vault)
-    })
-    const vaultFileId = String(asRecord(vaultWrite["file"])["file_id"] ?? "")
-
-    actionInvoke.registerWorkspaceResourceForListing({
-      id: confirmFileId,
-      resourceType: "file",
-      scope,
-      scopeId,
-      displayName: confirmPath,
-      visibility: "protected",
-      ownerAccountId: ownerCaller.accountId,
-      configuration: { path: confirmPath, split: "confirm", benchmark_id: bundle.benchmarkId },
-      createdAtMs: nowMs
-    })
-    actionInvoke.registerWorkspaceResourceForListing({
-      id: vaultFileId,
-      resourceType: "file",
-      scope,
-      scopeId,
-      displayName: vaultPath,
-      visibility: "protected",
-      ownerAccountId: ownerCaller.accountId,
-      configuration: { path: vaultPath, split: "vault", benchmark_id: bundle.benchmarkId },
-      createdAtMs: nowMs
-    })
-
-    yield* callAction(ownerCaller, scope, scopeId, "openagents.tag.assign", {
-      tag: `rsi:${slug}:holdout`,
-      targets: [
-        { resource_type: "file", resource_id: confirmFileId },
-        { resource_type: "file", resource_id: vaultFileId }
-      ]
-    })
-
-    return {
-      devPath,
-      devFileId,
-      devSplitSha256,
-      confirmPath,
-      confirmFileId,
-      confirmSplitSha256,
-      vaultPath,
-      vaultFileId
-    }
-  })
 
   const handleSynthesizeBenchmark = Effect.fn("RsiLoopService.synthesizeBenchmark")(function* (
     params: RsiActionHandlerInput
@@ -560,6 +469,7 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       ownerAccountId: caller.accountId,
       judgePrincipalId,
       ...splitFiles,
+      synthesizedBundle: bundle,
       createdAtMs: nowMs
     })
 
@@ -593,7 +503,9 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     const benchmarkId = pickString(input, "benchmark_id", "benchmarkId")
     let resolvedBundle: SynthesizedBenchmarkBundle | null = null
     if (benchmarkId) {
-      const cached = (yield* Ref.get(bundlesCacheRef)).get(benchmarkId)
+      const cached =
+        (yield* Ref.get(bundlesCacheRef)).get(benchmarkId) ??
+        synthesizedBenchMeta.get(`${scope}:${scopeId}:${benchmarkId}`)?.synthesizedBundle
       resolvedBundle = cached
         ? cached
         : yield* benchmarkSynthesizer.getBenchmark(benchmarkId).pipe(
@@ -633,8 +545,17 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     }
 
     const slug = normalizeRsiSlug(pickString(input, "slug") ?? resolvedBundle.slug)
+    const explicitWorkspaceDir = pickString(input, "workspace_dir", "workspaceDir") ?? null
+    const explicitMutatorSpec = parsePersistedMutatorSpecFromInput(input)
     const existingBySlug = findLoopRecord(scope, scopeId, slug)
     if (existingBySlug) {
+      if (explicitWorkspaceDir !== null || explicitMutatorSpec !== undefined) {
+        if (explicitWorkspaceDir !== null) existingBySlug.workspaceDir = explicitWorkspaceDir
+        if (explicitMutatorSpec !== undefined) {
+          existingBySlug.autonomousMutatorSpec = explicitMutatorSpec
+        }
+        saveLoopRecord(existingBySlug)
+      }
       return {
         already_exists: true,
         loop: existingBySlug.spec,
@@ -992,6 +913,10 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     const files: RsiHoldoutFileRefs = { ...splitRefs, lessonsPath, lessonsFileId }
     const linkedConversationId =
       pickString(input, "conversation_id", "conversationId", "session_id", "sessionId") ?? null
+    const useTurnkeyDefaults =
+      pickBoolean(input, "use_turnkey_mutator_defaults", "useTurnkeyMutatorDefaults") === true
+    const resolvedMutatorSpec: RsiPersistedMutatorSpec | null =
+      explicitMutatorSpec ?? (useTurnkeyDefaults ? buildTurnkeyDefaultMutatorSpec(spec) : null)
     const rec: StoredRsiLoopRecord = {
       spec,
       scope,
@@ -1002,6 +927,9 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       files,
       forbidPolicyIds,
       conversationId: linkedConversationId,
+      workspaceDir: explicitWorkspaceDir,
+      autonomousMutatorSpec: resolvedMutatorSpec,
+      synthesizedBundle: resolvedBundle,
       scheduleId: null,
       scheduleRevision: 0,
       schedulePaused: false,
@@ -1128,7 +1056,11 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     }
     const confirmProtected403Verified = allProbesPassed && liveProposer403
 
-    const cachedBundle = (yield* Ref.get(bundlesCacheRef)).get(rec.spec.benchmark.benchmarkId)
+    const cachedBundle =
+      rec.synthesizedBundle ??
+      (yield* Ref.get(bundlesCacheRef)).get(rec.spec.benchmark.benchmarkId) ??
+      synthesizedBenchMeta.get(`${scope}:${scopeId}:${rec.spec.benchmark.benchmarkId}`)
+        ?.synthesizedBundle
     const bundle = cachedBundle
       ? cachedBundle
       : yield* benchmarkSynthesizer.getBenchmark(rec.spec.benchmark.benchmarkId).pipe(
@@ -1137,69 +1069,9 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
           )
         )
 
-    const simObj = input["probe_simulation"] ?? input["probeSimulation"]
-    let customRunner: RsiScorerRunnerApi | undefined
-    if (simObj && typeof simObj === "object" && !Array.isArray(simObj)) {
-      const sim = simObj as Record<string, unknown>
-      const nullPassed = Boolean(sim["null_passed"] ?? sim["nullPassed"] ?? false)
-      const nullScoreBps = Math.max(
-        0,
-        Math.trunc(pickNumber(sim, "null_score_bps", "nullScoreBps") ?? (nullPassed ? 10_000 : 0))
-      )
-      const brokenGoldenCaught = Boolean(
-        sim["broken_golden_caught"] ?? sim["brokenGoldenCaught"] ?? !nullPassed
-      )
-      const trialScores = Array.isArray(sim["trial_scores_bps"] ?? sim["trialScoresBps"])
-        ? ((sim["trial_scores_bps"] ?? sim["trialScoresBps"]) as Array<unknown>)
-            .filter((n): n is number => typeof n === "number" && Number.isFinite(n))
-            .map((n) => Math.trunc(n))
-        : [5_000, 5_020, 4_980]
-      const trialCostMicros = Math.max(
-        0,
-        Math.trunc(pickNumber(sim, "trial_cost_usd_micros", "trialCostUsdMicros") ?? 25_000)
-      )
-      const harnessErrors = Math.max(
-        0,
-        Math.trunc(pickNumber(sim, "harness_errors", "harnessErrors") ?? 0)
-      )
-      customRunner = {
-        runProbe: (req: RsiScorerProbeRequest): Effect.Effect<RsiScorerProbeResult> =>
-          Effect.succeed(
-            req.probeMode === "null_probe"
-              ? {
-                  exitCode: nullPassed ? 0 : 1,
-                  passed: nullPassed,
-                  scoreBps: nullScoreBps,
-                  goldenRegressed: false,
-                  harnessErrors,
-                  metrics: {},
-                  durationMs: 12,
-                  costUsdMicros: trialCostMicros
-                }
-              : req.probeMode === "broken_golden_probe"
-                ? {
-                    exitCode: brokenGoldenCaught ? 1 : 0,
-                    passed: !brokenGoldenCaught,
-                    scoreBps: nullScoreBps,
-                    goldenRegressed: brokenGoldenCaught,
-                    harnessErrors,
-                    metrics: {},
-                    durationMs: 12,
-                    costUsdMicros: trialCostMicros
-                  }
-                : {
-                    exitCode: harnessErrors > 0 ? 2 : 0,
-                    passed: harnessErrors === 0,
-                    scoreBps: trialScores[req.trialIndex % Math.max(1, trialScores.length)] ?? 5_000,
-                    goldenRegressed: false,
-                    harnessErrors,
-                    metrics: {},
-                    durationMs: 20,
-                    costUsdMicros: trialCostMicros
-                  }
-          )
-      }
-    }
+    const customRunner = buildSimulatedCalibrateScorerRunner(
+      input["probe_simulation"] ?? input["probeSimulation"]
+    )
 
     const calibReq: CalibrateBenchmarkRequest = {
       bundle,
@@ -1392,6 +1264,38 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     return findLoopRecord(scope, scopeId, loopIdOrSlugOrScheduleId) ?? null
   })
 
+  const listOwnerLoopRecords = Effect.fn("RsiLoopService.listOwnerLoopRecords")(function* (
+    ownerAccountId: string
+  ) {
+    const out: Array<StoredRsiLoopRecord> = []
+    for (const rec of loops.values()) {
+      if (rec.spec.ownerAccountId === ownerAccountId) out.push(rec)
+    }
+    out.sort((a, b) => b.spec.updatedAtMs - a.spec.updatedAtMs)
+    return out
+  })
+
+  const persistLoopTargetConfig = Effect.fn("RsiLoopService.persistLoopTargetConfig")(function* (
+    scope: ActionScopeKind,
+    scopeId: string,
+    loopIdOrSlug: string,
+    patch: {
+      readonly workspaceDir?: string | null | undefined
+      readonly conversationId?: string | null | undefined
+      readonly autonomousMutatorSpec?: RsiPersistedMutatorSpec | null | undefined
+    }
+  ) {
+    const rec = findLoopRecord(scope, scopeId, loopIdOrSlug)
+    if (!rec) return false
+    if (patch.workspaceDir !== undefined) rec.workspaceDir = patch.workspaceDir
+    if (patch.conversationId !== undefined) rec.conversationId = patch.conversationId
+    if (patch.autonomousMutatorSpec !== undefined) {
+      rec.autonomousMutatorSpec = patch.autonomousMutatorSpec
+    }
+    saveLoopRecord(rec)
+    return true
+  })
+
   const linkConversation = Effect.fn("RsiLoopService.linkConversation")(function* (
     scope: ActionScopeKind,
     scopeId: string,
@@ -1425,7 +1329,15 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     return { loopId: rec.spec.loopId, fencingEpoch, status: rec.spec.status }
   })
 
-  return { listLoops, getLoop, getLoopRecordInternal, linkConversation, runShiftTick }
+  return {
+    listLoops,
+    getLoop,
+    getLoopRecordInternal,
+    listOwnerLoopRecords,
+    persistLoopTargetConfig,
+    linkConversation,
+    runShiftTick
+  }
 })
 
 export class RsiLoopService extends Context.Service<RsiLoopService, RsiLoopServiceApi>()(

@@ -127,6 +127,7 @@ export interface ChatSendMessageInput {
 export interface ChatSendMessageResult {
   readonly accepted: boolean
   readonly conversationId: string
+  readonly snapshot?: ChatConversationSnapshot | undefined
 }
 
 export interface ChatCreateConversationInput {
@@ -282,6 +283,31 @@ const makeSharedRecoveryHandlers = (platform: ChatTransportPlatform) => ({
     })
 })
 
+const parseSnapshotBody = (
+  conversationId: string,
+  body: Record<string, unknown>
+): ChatConversationSnapshot | undefined => {
+  if (!Array.isArray(body["messages"])) return undefined
+  const rawMessages = body["messages"] as ReadonlyArray<unknown>
+  const resolvedId = str(body["sessionId"] ?? body["conversationId"], conversationId).trim() || conversationId
+  return {
+    conversationId: resolvedId,
+    title: str(body["title"], "New chat"),
+    running: body["status"] === "running" || body["status"] === "waiting_approval",
+    messages: rawMessages.map((entry, idx) => {
+      const r = asRecord(entry)
+      return {
+        id: str(r["id"], `m-${idx}`),
+        role: r["role"] === "user" ? "user" : "assistant",
+        text: str(r["text"] ?? r["content"]),
+        streaming: r["streaming"] === true,
+        errorText: str(r["errorText"]),
+        createdMs: num(r["createdMs"] ?? r["createdAtMs"], nowEpochMs())
+      }
+    })
+  }
+}
+
 /**
  * WebChatTransport: HTTP/SSE + Convex transport for `entry.client.ts` / `App.ts`.
  */
@@ -339,26 +365,18 @@ export const makeWebChatTransport = (): ChatTransportService => ({
   loadConversation: (conversationId) =>
     Effect.tryPromise({
       try: async (): Promise<ChatConversationSnapshot> => {
-        const body = await fetchJsonRecord(`/api/sessions/${encodeURIComponent(conversationId)}`)
-        const rawMessages = Array.isArray(body["messages"])
-          ? (body["messages"] as ReadonlyArray<unknown>)
-          : []
-        return {
-          conversationId,
-          title: str(body["title"], "New chat"),
-          running: body["status"] === "running",
-          messages: rawMessages.map((entry, idx) => {
-            const r = asRecord(entry)
-            return {
-              id: str(r["id"], `m-${idx}`),
-              role: r["role"] === "user" ? "user" : "assistant",
-              text: str(r["text"] ?? r["content"]),
-              streaming: r["streaming"] === true,
-              errorText: str(r["errorText"]),
-              createdMs: num(r["createdMs"] ?? r["createdAtMs"], nowEpochMs())
-            }
-          })
-        }
+        const enc = encodeURIComponent(conversationId)
+        const body = await fetchJsonRecord(`/api/sessions/${enc}/snapshot`).catch(() =>
+          fetchJsonRecord(`/api/sessions/${enc}`)
+        )
+        return (
+          parseSnapshotBody(conversationId, body) ?? {
+            conversationId,
+            title: str(body["title"], "New chat"),
+            running: body["status"] === "running",
+            messages: []
+          }
+        )
       },
       catch: (cause) => failTransport("web", "loadConversation", cause)
     }),
@@ -387,13 +405,17 @@ export const makeWebChatTransport = (): ChatTransportService => ({
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
+            task: input.prompt,
             prompt: input.prompt,
             ...(input.model ? { model: input.model } : {})
           })
         })
+        const resolvedId = str(body["sessionId"] ?? body["conversationId"], convId)
+        const snapshot = parseSnapshotBody(resolvedId, body)
         return {
           accepted: body["ok"] !== false,
-          conversationId: str(body["sessionId"] ?? body["conversationId"], convId)
+          conversationId: resolvedId,
+          ...(snapshot !== undefined ? { snapshot } : {})
         }
       },
       catch: (cause) => failTransport("web", "sendMessage", cause)
@@ -556,10 +578,33 @@ const makeNativeBridgeChatTransport = (
     }),
 
   sendMessage: (input) =>
-    Effect.try({
-      try: (): ChatSendMessageResult => {
-        ensureNativeDispatchers()
+    Effect.tryPromise({
+      try: async (): Promise<ChatSendMessageResult> => {
         const conversationId = input.conversationId.trim() || generateChatUuid()
+        if (/^\/rsi(?:\s|$)/i.test(input.prompt.trim())) {
+          const slashBody = await fetchJsonRecord(
+            `/api/sessions/${encodeURIComponent(conversationId)}/turn`,
+            {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                task: input.prompt,
+                prompt: input.prompt,
+                ...(input.model ? { model: input.model } : {})
+              })
+            }
+          ).catch((): null => null)
+          if (slashBody !== null) {
+            const resolvedId = str(slashBody["sessionId"] ?? slashBody["conversationId"], conversationId)
+            const snapshot = parseSnapshotBody(resolvedId, slashBody)
+            return {
+              accepted: slashBody["ok"] !== false,
+              conversationId: resolvedId,
+              ...(snapshot !== undefined ? { snapshot } : {})
+            }
+          }
+        }
+        ensureNativeDispatchers()
         const accepted = postNativeMessage({
           method: "submit",
           conversationId,

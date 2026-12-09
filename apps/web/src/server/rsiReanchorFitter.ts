@@ -14,6 +14,7 @@ import { canonicalJsonString, sha256Hex } from "./RsiBenchmarkSynthesizer.ts"
 
 export const DECISION_SETTINGS_KEY = "decision" as const
 export const REANCHOR_OPTIMIZER_ID = "reanchor_coord_cv.v1" as const
+export const BOUNDED_REFLECTION_OPTIMIZER_ID = "bounded_reflection.v1" as const
 export const WORKSPACE_PATCH_OPTIMIZER_ID = "workspace_patch_recipe.v1" as const
 export const SURGERY_LORA_OPTIMIZER_ID = "behavioral_surgery_lora.v1" as const
 export const PROPOSER_CALLBACK_OPTIMIZER_ID = "proposer_callback.v1" as const
@@ -23,6 +24,7 @@ export const DECISION_SETTINGS_SCHEMA_ID = "openagents.rsi.decision-settings.v1"
 
 export const HonestRsiOptimizerIdSchema = Schema.Literals([
   REANCHOR_OPTIMIZER_ID,
+  BOUNDED_REFLECTION_OPTIMIZER_ID,
   WORKSPACE_PATCH_OPTIMIZER_ID,
   SURGERY_LORA_OPTIMIZER_ID,
   PROPOSER_CALLBACK_OPTIMIZER_ID

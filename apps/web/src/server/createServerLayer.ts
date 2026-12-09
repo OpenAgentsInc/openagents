@@ -49,6 +49,7 @@ import { ActionInvokeService } from "./ActionInvokeService.ts"
 import { RsiAutonomousShiftRunner } from "./RsiAutonomousShiftRunner.ts"
 import { RsiBenchmarkSynthesizer } from "./RsiBenchmarkSynthesizer.ts"
 import { RsiLoopService } from "./RsiLoopService.ts"
+import { RsiSlashCommandDispatcher } from "./rsiSlashCommandDispatcher.ts"
 import { AgentDeviceAuthService } from "./AgentDeviceAuthService.ts"
 import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
@@ -484,6 +485,17 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       )
     )
   )
+  const RsiSlashCommandDispatcherLive = RsiSlashCommandDispatcher.layerFromEnv.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ActionInvokeServiceLive,
+        CoreControlPlane,
+        ChatControlToolServiceLive,
+        RsiLoopServiceLive,
+        RsiAutonomousShiftRunnerLive
+      )
+    )
+  )
   const ActionCatalogBridgeLayer = ActionCatalogBridgeLive.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
   )
@@ -541,6 +553,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     RsiBenchmarkSynthesizerLive,
     RsiLoopServiceLive,
     RsiAutonomousShiftRunnerLive,
+    RsiSlashCommandDispatcherLive,
     ActionCatalogBridgeLayer,
     SlackAgentServiceLive,
     SubstrateSchedulerDaemonLive,

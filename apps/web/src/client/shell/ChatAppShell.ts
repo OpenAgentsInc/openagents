@@ -6,7 +6,6 @@
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Clock, Effect, Layer, Schema, Stream } from "effect"
-import { resolveRsiSlashPrompt } from "@openagentsinc/shared/composer-slash.ts"
 import type { UiSlot } from "@openagentsinc/ui"
 import { extractMessageRsiCards } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
@@ -51,6 +50,7 @@ import {
   ChatMessageRecord,
   ChatProjectSummary,
   ChatRightRailInfo,
+  type ChatSendMessageResult,
   ChatSidebarSnapshot,
   ChatTransport,
   ChatTransportPlatform,
@@ -335,7 +335,11 @@ export const ChatAppShellMsg = UiSchema.TaggedEnum({
   },
   ChangedDraft: { prompt: Schema.String },
   SubmittedPrompt: { prompt: Schema.String },
-  MessageSent: { accepted: Schema.Boolean, conversationId: Schema.String },
+  MessageSent: {
+    accepted: Schema.Boolean,
+    conversationId: Schema.String,
+    snapshot: Schema.optional(ChatConversationSnapshot)
+  },
   RequestedStopTurn: {},
   TurnStopped: {},
   ToggledSidebar: {},
@@ -503,10 +507,16 @@ export class SendMessageCmd extends Command.Service<SendMessageCmd>()(
         Effect.gen(function* () {
           const res = yield* transport
             .sendMessage({ conversationId, prompt })
-            .pipe(Effect.catch(() => Effect.succeed({ accepted: false, conversationId })))
+            .pipe(
+              Effect.catch(
+                (): Effect.Effect<ChatSendMessageResult> =>
+                  Effect.succeed({ accepted: false, conversationId })
+              )
+            )
           return ChatAppShellMsg.MessageSent({
             accepted: res.accepted,
-            conversationId: res.conversationId
+            conversationId: res.conversationId,
+            ...(res.snapshot !== undefined ? { snapshot: res.snapshot } : {})
           })
         })
     })
@@ -793,11 +803,18 @@ export const ChatAppShell = Html.component({
       )
     },
 
-    MessageSent: ($, { accepted, conversationId }) =>
-      $.evolve({
-        conversationId: conversationId || $.model.conversationId,
-        streaming: accepted
-      }),
+    MessageSent: ($, { accepted, conversationId, snapshot }) =>
+      snapshot
+        ? $.evolve({
+            conversationId: snapshot.conversationId || conversationId || $.model.conversationId,
+            title: snapshot.title || $.model.title,
+            messages: [...snapshot.messages],
+            streaming: snapshot.running
+          })
+        : $.evolve({
+            conversationId: conversationId || $.model.conversationId,
+            streaming: accepted
+          }),
 
     RequestedStopTurn: ($) =>
       $.evolve({ streaming: false }).run(
@@ -1259,7 +1276,7 @@ export const ChatAppShell = Html.component({
                 ExecutedSlashCommand: ({ command, args }) =>
                   command === "rsi"
                     ? ChatAppShellMsg.SubmittedPrompt({
-                        prompt: resolveRsiSlashPrompt(args)
+                        prompt: args.trim().length > 0 ? `/rsi ${args.trim()}` : "/rsi"
                       })
                     : undefined,
                 UpdatedStashEntries: () => undefined,

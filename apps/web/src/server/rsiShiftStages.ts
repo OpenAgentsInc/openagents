@@ -389,6 +389,7 @@ export interface ExecuteStages4And5Input {
   readonly workspaceDir: string | undefined
   readonly goldenGateCmd: string | undefined
   readonly effectiveConversationId: string | null
+  readonly suppressAutoChatTurn?: boolean | undefined
   readonly ownerCaller: ActionCallerContext
   readonly proposerCaller: ActionCallerContext
   readonly judgeCaller: ActionCallerContext
@@ -1165,17 +1166,18 @@ export const executeShiftStages4And5Effect = (
       )
       if (promoRes["decision"] === "promote" && promoRes["admitted"] === true) {
         const receipt = asRecord(promoRes["receipt"]) as unknown as RsiPromotionReceipt
-        const chatSent = effectiveConversationId
-          ? yield* appendPromotionChatTurnEffect({
-              sessionEvents,
-              rec,
-              conversationId: effectiveConversationId,
-              receipt,
-              hypothesisSummary: applied.hypothesisSummary,
-              workspaceDir,
-              surgeryScorecard: settledSurgeryReceipt?.scorecardSummary ?? null
-            })
-          : false
+        const chatSent =
+          effectiveConversationId && !ctx.suppressAutoChatTurn
+            ? yield* appendPromotionChatTurnEffect({
+                sessionEvents,
+                rec,
+                conversationId: effectiveConversationId,
+                receipt,
+                hypothesisSummary: applied.hypothesisSummary,
+                workspaceDir,
+                surgeryScorecard: settledSurgeryReceipt?.scorecardSummary ?? null
+              })
+            : false
 
         return {
           loopId: rec.spec.loopId,

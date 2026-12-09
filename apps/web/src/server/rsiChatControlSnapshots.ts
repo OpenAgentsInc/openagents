@@ -1,9 +1,15 @@
 /**
  * Pure snapshot, metric formatting, and input normalization helpers for
- * `rsiChatControlTools.ts` (`#14595`).
+ * `rsiChatControlTools.ts` & `rsiSlashCommandDispatcher.ts` (`#14595`, `#14618`).
  *
  * Strictly USD credits only (`$10.00`, `$25.00`, `$50.00`, `$200.00`).
  */
+import {
+  redactChatControlSecrets,
+  RSI_CHAT_BUDGET_PRESETS_USD_MICROS
+} from "@openagentsinc/shared/chat-control-tools.ts"
+import { formatRsiUsdCredits } from "@openagentsinc/shared/rsi-service.ts"
+import type { StoredRsiLoopRecord } from "./rsiLoopState.ts"
 
 export const DEFAULT_RSI_CHAT_MONTHLY_CAP_MICROS = 40_000_000
 export const DEFAULT_RSI_CHAT_RESERVE_FLOOR_MICROS = 5_000_000
@@ -229,4 +235,159 @@ export const normalizeOnboardInput = (
     if (v !== undefined) out[dest] = v
   }
   return out
+}
+
+export const inferSlashGoalTemplateSpec = (
+  rawGoal: string,
+  repoSlugFallback: string
+): Record<string, unknown> => {
+  const goal = rawGoal.trim()
+  const lower = goal.toLowerCase()
+  const title =
+    goal.length > 0
+      ? goal.length > 72
+        ? `${goal.slice(0, 69).trimEnd()}...`
+        : goal
+      : "Workspace Performance & Reliability"
+  const slug = slugifyTitle(title)
+  const repoMatch = /\b([a-z0-9_.-]+\/[a-z0-9_.-]+)\b/i.exec(goal)
+  const repoSlug = repoMatch?.[1] ?? repoSlugFallback
+
+  if (/\b(support|ticket|zendesk|intercom|helpdesk|escalat)/i.test(lower)) {
+    const records = Array.from({ length: 12 }, (_, i) => ({
+      thread_id: `th_${slug}_${i + 1}`,
+      inbound_messages: [
+        `Customer request #${i + 1}: ${goal || "Verify billing & workspace access resolution"}`
+      ],
+      verified_resolution: `Resolved support case #${i + 1} with cited runbook verification.`,
+      should_escalate: i % 4 === 0,
+      category: i % 2 === 0 ? "billing_usd" : "workspace_ops"
+    }))
+    return {
+      template: "T3_support_ops",
+      slug,
+      title,
+      targetTitle: title,
+      goalStatement: goal || title,
+      targetKind: "support_ops",
+      unitLabel: "Verified Resolution (%)",
+      records
+    }
+  }
+
+  if (/\b(browser|playwright|e2e\s+flow|checkout\s+flow)\b|https?:\/\//i.test(lower)) {
+    const urlMatch = /(https?:\/\/[^\s]+)/i.exec(goal)
+    const entryUrl = urlMatch?.[1] ?? "https://app.example.com"
+    const fixtures = Array.from({ length: 12 }, (_, i) => ({
+      fixtureId: `fx_${i + 1}`,
+      category: i % 2 === 0 ? "happy_path" : "edge_validation",
+      fixtureInputs: { step: i + 1 },
+      expectedAssertions: [{ kind: "selector_exists", selectorOrPattern: "[data-ready='true']" }]
+    }))
+    return {
+      template: "T5_browser_workflow",
+      slug,
+      title,
+      targetTitle: title,
+      goalStatement: goal || title,
+      targetKind: "browser_workflow",
+      recipe_id: `${slug}-recipe`,
+      entry_url: entryUrl,
+      unitLabel: "Workflow Completion (%)",
+      fixtures
+    }
+  }
+
+  const isLatencyGoal = /\b(latency|p95|p99|response\s+time|tti|ttft|ms)\b/i.test(lower)
+  return {
+    template: "T1_repo_performance",
+    slug,
+    title,
+    targetTitle: title,
+    goalStatement: goal || title,
+    targetKind: "codebase",
+    repoSlug,
+    direction: isLatencyGoal ? "minimize" : "maximize",
+    unitLabel: isLatencyGoal ? "p95_ms" : "score_bps",
+    workloadCount: 12
+  }
+}
+
+export const buildCalibrationStatusCardFromRecord = (
+  rec: StoredRsiLoopRecord,
+  statusRes: Readonly<Record<string, unknown>>,
+  overrideCapMicros?: number | undefined
+): Record<string, unknown> => {
+  const loopObj = asRec(statusRes["loop"])
+  const benchmarkObj = asRec(loopObj["benchmark"])
+  const budgetObj = asRec(loopObj["budget"])
+  const cal = rec.lastCalibrationReceipt
+  const unitLabel =
+    strOpt(benchmarkObj, "unitLabel", "unit_label") ?? rec.spec.benchmark.unitLabel
+  const baselineBps =
+    numOpt(statusRes, "baseline_score_bps", "baselineScoreBps") ??
+    rec.spec.baselineScoreBps ??
+    cal?.baselineScoreBps ??
+    0
+  const baseFmt = formatBpsMetric(baselineBps, unitLabel)
+  const cvBps = cal?.baselineRepeatabilityCvBps ?? 0
+  const maxCvBps = cal?.maxRepeatabilityCvBps ?? rec.spec.benchmark.maxRepeatabilityCvBps
+  const capMicros = Math.max(
+    100_000,
+    Math.trunc(
+      overrideCapMicros ??
+        numOpt(statusRes, "monthly_cap_usd_micros", "monthlyCapUsdMicros") ??
+        numOpt(budgetObj, "monthlyCapUsdMicros", "monthly_cap_usd_micros") ??
+        rec.spec.budget.monthlyCapUsdMicros ??
+        DEFAULT_RSI_CHAT_MONTHLY_CAP_MICROS
+    )
+  )
+  const floorMicros =
+    numOpt(budgetObj, "minAccountFloorUsdMicros", "min_account_floor_usd_micros") ??
+    rec.spec.budget.minAccountFloorUsdMicros ??
+    DEFAULT_RSI_CHAT_RESERVE_FLOOR_MICROS
+  const estCycleMicros = cal?.estimatedCycleUsdMicros ?? 650_000
+  const rsiLoop = buildSidebarLoopSnapshot(statusRes, capMicros)
+  return redactChatControlSecrets({
+    _card: "rsi_calibration" as const,
+    schema: "openagents.rsi.calibration.v1",
+    receiptId: cal?.receiptId ?? `${rec.spec.loopId}_rev${rec.spec.revision}`,
+    loopId: rec.spec.loopId,
+    slug: rec.spec.slug,
+    title: rec.spec.title,
+    targetTitle: rec.spec.title,
+    benchmarkId: rec.spec.benchmark.benchmarkId,
+    targetKind: rec.spec.targetKind,
+    confidentialityTier: rec.spec.confidentialityTier,
+    unitLabel,
+    baselineFormatted: baseFmt,
+    baselineScore: baseFmt,
+    baselineScoreBps: baselineBps,
+    noiseCv: `${(cvBps / 100).toFixed(1)}%`,
+    cvBps,
+    baselineRepeatabilityCvBps: cvBps,
+    maxRepeatabilityCvBps: maxCvBps,
+    cvPassed: cvBps <= maxCvBps,
+    nullProbePassed: cal?.nullProbeCaughtFailure ?? true,
+    confirmHoldoutSealed: cal?.confirmProtected403Verified ?? true,
+    devCaseCount: rec.spec.benchmark.devCaseCount,
+    canaryCaseCount: rec.spec.benchmark.canaryCaseCount,
+    confirmCaseCount: rec.spec.benchmark.confirmCaseCount,
+    vaultCaseCount: rec.spec.benchmark.vaultCaseCount,
+    estimatedCycleUsdMicros: estCycleMicros,
+    recommendedShiftCostUsdMicros: estCycleMicros,
+    monthlyCapUsdMicros: capMicros,
+    selectedMonthlyCapUsdMicros: capMicros,
+    monthlyCapUsd: formatRsiUsdCredits(capMicros),
+    reserveFloorUsdMicros: floorMicros,
+    reserveFloorUsd: formatRsiUsdCredits(floorMicros),
+    budgetPresetsUsdMicros: [...RSI_CHAT_BUDGET_PRESETS_USD_MICROS],
+    spentUsdMicros: Math.max(
+      0,
+      Math.trunc(numOpt(statusRes, "tag_period_spend_micros") ?? rec.periodSpendUsdMicros)
+    ),
+    currency: "USD",
+    status: strOpt(loopObj, "status") ?? rec.spec.status,
+    rsiLoop
+  })
 }

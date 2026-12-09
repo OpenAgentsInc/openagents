@@ -88,10 +88,47 @@ describe("/rsi composer slash command (#14591)", () => {
       capUsdMicros: 40_000_000,
       capFormatted: "$40.00"
     })
+    expect(cap && "loopRef" in cap ? cap.loopRef : undefined).toBeUndefined()
     expect(cap && "prompt" in cap ? cap.prompt : "").toContain("$40.00")
     expect(cap && "prompt" in cap ? cap.prompt : "").not.toMatch(FORBIDDEN_CRYPTO_RE)
 
+    const capWithLoopFirst = parseRsiSlashCommand("/rsi cap rsi_123 $50")
+    expect(capWithLoopFirst).toMatchObject({
+      kind: "cap",
+      loopRef: "rsi_123",
+      capUsdMicros: 50_000_000,
+      capFormatted: "$50.00"
+    })
+    expect(capWithLoopFirst && "prompt" in capWithLoopFirst ? capWithLoopFirst.prompt : "").toContain("rsi_123")
+    expect(capWithLoopFirst && "prompt" in capWithLoopFirst ? capWithLoopFirst.prompt : "").toContain("$50.00")
+
+    const capWithAmountFirst = parseRsiSlashCommand("/rsi cap $75 checkout-latency")
+    expect(capWithAmountFirst).toMatchObject({
+      kind: "cap",
+      loopRef: "checkout-latency",
+      capUsdMicros: 75_000_000,
+      capFormatted: "$75.00"
+    })
+
+    expect(parseRsiSlashCommand("/rsi run-shift")).toMatchObject({
+      kind: "run_shift"
+    })
+    expect(parseRsiSlashCommand("/rsi run-shift checkout-latency")).toMatchObject({
+      kind: "run_shift",
+      loopRef: "checkout-latency"
+    })
+    expect(parseRsiSlashCommand("/rsi shift rsi_01JXYZ")).toMatchObject({
+      kind: "run_shift",
+      loopRef: "rsi_01JXYZ"
+    })
+
     expect(parseRsiSlashCommand("/rsi cap invalid")).toMatchObject({
+      kind: "invalid"
+    })
+    expect(parseRsiSlashCommand("/rsi cap rsi_123 invalid")).toMatchObject({
+      kind: "invalid"
+    })
+    expect(parseRsiSlashCommand("/rsi --help")).toMatchObject({
       kind: "invalid"
     })
     expect(resolveRsiSlashPrompt("")).not.toMatch(FORBIDDEN_CRYPTO_RE)

@@ -1,6 +1,6 @@
 {
   "catalogMode": "all",
-  "count": 314,
+  "count": 315,
   "actions": [
     {
       "description": "Cancel an unconsumed access request made by this credential.",
@@ -26424,6 +26424,41 @@
       "version": 1
     },
     {
+      "description": "Persist restart-safe declarative `autonomousMutatorSpec` (`reanchorPolicy`, `boundedReflection`, `patchRecipes`, `loraEscalation`) and `workspaceDir` on an RSI loop in SQLite.",
+      "digest": "sha256:f3e1cc1b4a8cd567be43d9c7644a7e02822dbfac7afa23d5bc5a2a53707c4a87",
+      "effect": "manage",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "autonomous_mutator_spec": {
+            "type": "object"
+          },
+          "conversation_id": {
+            "type": "string"
+          },
+          "golden_gate_cmd": {
+            "type": "string"
+          },
+          "loop_id": {
+            "type": "string"
+          },
+          "workspace_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--configure_mutator",
+      "name": "openagents.rsi.configure_mutator",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
       "description": "Provision an RSI loop (`rsi_<id>`), assign `rsi:<slug>` tags, mint 4 non-colluding principals with 403 holdout `forbid` policies, configure 4-tripwire USD cutoffs, and migrate the SQL experiment ledger.",
       "digest": "sha256:b16e2599c5d412ba70d0c38cd6b0e96d30a15f007c0f8a9f4bc9be7eb9a9fd37",
       "effect": "create",
@@ -26751,12 +26786,15 @@
     },
     {
       "description": "Synthesize an RSI benchmark (T1-T6), provision 4 non-colluding principals with 403 holdouts, run Day-Zero Null/CV calibration, and return a Darklit _card: 'rsi_calibration' confirmation payload (USD credits only).",
-      "digest": "sha256:e1dfd64d0d99e27ac38bd598548b9c6784ed0bb83ea27994cc3cfc20999eb0fa",
+      "digest": "sha256:821161854e7e3c0ea1701497635fca5ec9965b9eec31b6191c143a715843c944",
       "effect": "create",
       "idempotency": "idempotency_key",
       "inputSchema": {
         "additionalProperties": true,
         "properties": {
+          "autonomousMutatorSpec": {
+            "type": "object"
+          },
           "benchmarkId": {
             "type": "string"
           },
@@ -26788,6 +26826,9 @@
             "type": "string"
           },
           "unitLabel": {
+            "type": "string"
+          },
+          "workspaceDir": {
             "type": "string"
           }
         },

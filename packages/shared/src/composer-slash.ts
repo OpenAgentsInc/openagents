@@ -86,7 +86,7 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     command: "rsi",
     label: "/rsi",
     description: "Recursively self-improve a repo, agent, operator, or workflow",
-    usage: "/rsi [goal | status | pause | resume | cap $<amount>]"
+    usage: "/rsi [goal | status | pause | resume | run-shift | cap [$<amount> | <loopId> $<amount>]]"
   },
   {
     command: "infer",
@@ -150,6 +150,9 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
 
 const USD_MICROS_PER_DOLLAR = 1_000_000
 
+export const RSI_SLASH_USAGE_HINT =
+  "Usage: /rsi [<goal> | status | pause | resume | run-shift | cap [$<usd> | <loopId> $<usd>]]"
+
 export type ParsedRsiSlashCommand =
   | {
       readonly kind: "onboard"
@@ -172,7 +175,13 @@ export type ParsedRsiSlashCommand =
       readonly prompt: string
     }
   | {
+      readonly kind: "run_shift"
+      readonly loopRef?: string | undefined
+      readonly prompt: string
+    }
+  | {
       readonly kind: "cap"
+      readonly loopRef?: string | undefined
       readonly capUsdMicros: number
       readonly capFormatted: string
       readonly prompt: string
@@ -187,6 +196,59 @@ const formatSlashUsdMicros = (micros: number): string => {
   const whole = Math.floor(cents / 100)
   const rem = cents % 100
   return `$${whole.toLocaleString("en-US")}.${String(rem).padStart(2, "0")}`
+}
+
+const parsePositiveUsdMicrosToken = (token: string): number | null => {
+  const cleaned = token.trim().replace(/^\$/, "").replace(/,/g, "")
+  if (cleaned.length === 0) return null
+  const parsedDollars = Number(cleaned)
+  if (!Number.isFinite(parsedDollars) || parsedDollars <= 0) return null
+  const micros = Math.round(parsedDollars * USD_MICROS_PER_DOLLAR)
+  return micros > 0 ? micros : null
+}
+
+const parseRsiCapArguments = (
+  rawTail: string
+): {
+  readonly loopRef?: string | undefined
+  readonly capUsdMicros: number
+  readonly capFormatted: string
+} | null => {
+  const trimmed = rawTail.trim()
+  if (trimmed.length === 0) return null
+  const parts = trimmed.split(/\s+/)
+  if (parts.length === 1) {
+    const micros = parsePositiveUsdMicrosToken(parts[0]!)
+    if (micros === null) return null
+    return {
+      capUsdMicros: micros,
+      capFormatted: formatSlashUsdMicros(micros)
+    }
+  }
+  if (parts.length === 2) {
+    const [first, second] = parts as [string, string]
+    if (!first.startsWith("$")) {
+      const secondMicros = parsePositiveUsdMicrosToken(second)
+      if (secondMicros !== null && parsePositiveUsdMicrosToken(first) === null) {
+        return {
+          loopRef: first,
+          capUsdMicros: secondMicros,
+          capFormatted: formatSlashUsdMicros(secondMicros)
+        }
+      }
+    }
+    if (first.startsWith("$") && !second.startsWith("$")) {
+      const firstMicros = parsePositiveUsdMicrosToken(first)
+      if (firstMicros !== null && parsePositiveUsdMicrosToken(second) === null) {
+        return {
+          loopRef: second,
+          capUsdMicros: firstMicros,
+          capFormatted: formatSlashUsdMicros(firstMicros)
+        }
+      }
+    }
+  }
+  return null
 }
 
 export const resolveRsiSlashPrompt = (rawArgs: string): string => {
@@ -213,15 +275,20 @@ export const resolveRsiSlashPrompt = (rawArgs: string): string => {
       ? `Resume autonomous RSI shifts for \`${rest}\` (\`openagents.rsi.start\`).`
       : "Resume autonomous RSI shifts for the active loop (`openagents.rsi.start`)."
   }
+  if (sub === "run-shift" || sub === "run_shift" || sub === "shift") {
+    return rest.length > 0
+      ? `Execute one bounded autonomous RSI shift on \`${rest}\` (\`openagents.rsi.run_shift\`).`
+      : "Execute one bounded autonomous RSI shift on the active loop (`openagents.rsi.run_shift`)."
+  }
   if (sub === "cap") {
-    const cleaned = rest.replace(/^\$/, "").replace(/,/g, "")
-    const parsedDollars = Number(cleaned)
-    if (cleaned.length > 0 && Number.isFinite(parsedDollars) && parsedDollars > 0) {
-      const capMicros = Math.round(parsedDollars * USD_MICROS_PER_DOLLAR)
-      const capFormatted = formatSlashUsdMicros(capMicros)
-      return `Update the monthly Cloud USD Credit cap for this RSI loop to ${capFormatted} (${capMicros} USD-micros, keeping the $5.00 account reserve floor).`
+    const parsedCap = parseRsiCapArguments(rest)
+    if (parsedCap !== null) {
+      const targetDesc = parsedCap.loopRef
+        ? `RSI loop \`${parsedCap.loopRef}\``
+        : "this RSI loop"
+      return `Update the monthly Cloud USD Credit cap for ${targetDesc} to ${parsedCap.capFormatted} (${parsedCap.capUsdMicros} USD-micros, keeping the $5.00 account reserve floor).`
     }
-    return "Usage: `/rsi cap $<monthly-usd>` (for example `/rsi cap $40`)."
+    return `${RSI_SLASH_USAGE_HINT}.`
   }
 
   return `Recursively self-improve: ${args}\nSynthesize and seal a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration (Null, Baseline, CV, Confirm 403), and present a Cloud USD Credit cap card ($5.00 reserve floor) before starting.`
@@ -245,6 +312,12 @@ export const parseRsiSlashCommand = (rawTask: string): ParsedRsiSlashCommand | n
   const sub = (tokens[0] ?? "").toLowerCase()
   const tail = tokens.slice(1).join(" ").trim()
 
+  if (sub === "help" || sub === "--help" || sub === "-h" || sub === "?") {
+    return {
+      kind: "invalid",
+      message: RSI_SLASH_USAGE_HINT
+    }
+  }
   if (sub === "status") {
     return {
       kind: "status",
@@ -266,20 +339,26 @@ export const parseRsiSlashCommand = (rawTask: string): ParsedRsiSlashCommand | n
       prompt: resolveRsiSlashPrompt(rest)
     }
   }
+  if (sub === "run-shift" || sub === "run_shift" || sub === "shift") {
+    return {
+      kind: "run_shift",
+      ...(tail.length > 0 ? { loopRef: tail } : {}),
+      prompt: resolveRsiSlashPrompt(rest)
+    }
+  }
   if (sub === "cap") {
-    const cleaned = tail.replace(/^\$/, "").replace(/,/g, "")
-    const parsedDollars = Number(cleaned)
-    if (cleaned.length === 0 || !Number.isFinite(parsedDollars) || parsedDollars <= 0) {
+    const parsedCap = parseRsiCapArguments(tail)
+    if (parsedCap === null) {
       return {
         kind: "invalid",
-        message: "Usage: `/rsi cap $<monthly-usd>` (for example `/rsi cap $40`)"
+        message: RSI_SLASH_USAGE_HINT
       }
     }
-    const capUsdMicros = Math.round(parsedDollars * USD_MICROS_PER_DOLLAR)
     return {
       kind: "cap",
-      capUsdMicros,
-      capFormatted: formatSlashUsdMicros(capUsdMicros),
+      ...(parsedCap.loopRef !== undefined ? { loopRef: parsedCap.loopRef } : {}),
+      capUsdMicros: parsedCap.capUsdMicros,
+      capFormatted: parsedCap.capFormatted,
       prompt: resolveRsiSlashPrompt(rest)
     }
   }

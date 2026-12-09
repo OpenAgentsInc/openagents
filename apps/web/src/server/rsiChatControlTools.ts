@@ -215,7 +215,9 @@ export const buildRsiChatControlToolSpecs = (
         unitLabel: { type: "string" },
         monthlyCapUsdMicros: { type: "integer" },
         reserveFloorUsdMicros: { type: "integer" },
-        conversationId: { type: "string" }
+        conversationId: { type: "string" },
+        workspaceDir: { type: "string" },
+        autonomousMutatorSpec: { type: "object" }
       }),
       invoke: ({ caller, input, scope, scopeId }) =>
         Effect.gen(function* () {
@@ -260,6 +262,8 @@ export const buildRsiChatControlToolSpecs = (
 
           const monthlyCapUsdMicros = Math.max(100_000, Math.trunc(parsed.monthlyCapUsdMicros ?? DEFAULT_MONTHLY_CAP_MICROS))
           const reserveFloorUsdMicros = Math.max(0, Math.trunc(parsed.reserveFloorUsdMicros ?? DEFAULT_RESERVE_FLOOR_MICROS))
+          const workspaceDirOpt = strOpt(input, "workspaceDir", "workspace_dir")
+          const rawMutatorSpec = input["autonomousMutatorSpec"] ?? input["autonomous_mutator_spec"]
           const created = yield* invokeSubAction(caller, scope, scopeId, "openagents.rsi.create_loop", {
             benchmark_id: benchmarkId,
             slug: resolvedSlug,
@@ -269,6 +273,9 @@ export const buildRsiChatControlToolSpecs = (
             ...(parsed.confidentialityTier !== undefined ? { confidentiality_tier: parsed.confidentialityTier } : {}),
             monthly_cap_usd_micros: monthlyCapUsdMicros,
             min_account_floor_usd_micros: reserveFloorUsdMicros,
+            use_turnkey_mutator_defaults: true,
+            ...(workspaceDirOpt !== undefined ? { workspace_dir: workspaceDirOpt } : {}),
+            ...(rawMutatorSpec !== undefined ? { autonomous_mutator_spec: rawMutatorSpec } : {}),
             ...(parsed.conversationId !== undefined ? { conversation_id: parsed.conversationId } : {}),
             ...(parsed.projectId !== undefined ? { project_id: parsed.projectId } : {})
           })

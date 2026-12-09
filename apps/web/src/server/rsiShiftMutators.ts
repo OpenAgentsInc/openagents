@@ -32,8 +32,13 @@ import {
   type RsiSynthesizedCase,
   sha256Hex
 } from "./RsiBenchmarkSynthesizer.ts"
-import { normalizeHypothesisSignature } from "./rsiLoopState.ts"
 import {
+  normalizeHypothesisSignature,
+  type RsiCandidatePatchRecipe,
+  type RsiPersistedBoundedReflectionSpec
+} from "./rsiLoopState.ts"
+import {
+  BOUNDED_REFLECTION_OPTIMIZER_ID,
   decodeJsonRecordEffect,
   fitReAnchorDecisionSettings,
   PROPOSER_CALLBACK_OPTIMIZER_ID,
@@ -44,6 +49,8 @@ import {
   SURGERY_LORA_OPTIMIZER_ID,
   WORKSPACE_PATCH_OPTIMIZER_ID
 } from "./rsiReanchorFitter.ts"
+
+export type { RsiCandidatePatchRecipe, RsiPersistedBoundedReflectionSpec }
 
 export const RsiShiftMutationErrorCodeSchema = Schema.Literals([
   "holdout_boundary_violated",
@@ -79,28 +86,11 @@ export interface WorkspaceTreeSnapshot {
   readonly entries: ReadonlyArray<FileEntrySnapshot>
 }
 
-export interface RsiCandidatePatchRecipe {
-  readonly id: string
-  readonly lever: RsiLeverKind
-  readonly failureCode?: RsiFailureCode | undefined
-  readonly hypothesisSummary: string
-  readonly signatureKey?: string | undefined
-  readonly targetRelPath: string
-  readonly nextContent?: string | undefined
-  readonly searchReplace?: { readonly find: string; readonly replace: string } | undefined
-  /** Optional test/adversarial hook attempting to read a workspace resource as Proposer (`403` on holdout). */
-  readonly attemptedWorkspaceReadPath?: string | undefined
-  readonly attemptedWorkspaceReadFileId?: string | undefined
-  readonly estimatedProposerCostUsdMicros?: number | undefined
-  readonly efficiencyGainBps?: number | undefined
-  readonly authorityMutantsSurvived?: number | undefined
-  readonly optimizerLabelOverride?: string | undefined
-}
-
 export interface RsiReanchorTargetConfig {
   readonly targetRelPath: string
   readonly metric?: ReAnchorMetricKind | undefined
   readonly precisionFloorBps?: number | undefined
+  readonly devExamplesPath?: string | undefined
   readonly devExamples?: ReadonlyArray<ReAnchorDevExample> | undefined
   readonly lever?: RsiLeverKind | undefined
   readonly hypothesisSummary?: string | undefined
@@ -156,6 +146,7 @@ export interface RsiLoopShiftTargetConfig {
   readonly goldenGateCmd?: string | undefined
   readonly scorerExecutablePaths?: ReadonlyArray<string> | undefined
   readonly reanchor?: RsiReanchorTargetConfig | undefined
+  readonly boundedReflection?: RsiPersistedBoundedReflectionSpec | undefined
   readonly candidateRecipes?: ReadonlyArray<RsiCandidatePatchRecipe> | undefined
   readonly proposerCallback?: (
     ctx: RsiProposerCallbackContext
@@ -333,6 +324,61 @@ export const restoreWorkspaceSnapshot = (
         }
       }
     }
+  })
+
+const DevExampleJsonArraySchema = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      exampleId: Schema.optional(Schema.String),
+      example_id: Schema.optional(Schema.String),
+      groupId: Schema.optional(Schema.String),
+      group_id: Schema.optional(Schema.String),
+      probabilities: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+      expectedBooleans: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+      expected_booleans: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
+      falseNegativeCost: Schema.optional(Schema.Number),
+      false_negative_cost: Schema.optional(Schema.Number),
+      falsePositiveCost: Schema.optional(Schema.Number),
+      false_positive_cost: Schema.optional(Schema.Number)
+    })
+  )
+)
+const decodeDevExampleArrayOption = Schema.decodeUnknownOption(DevExampleJsonArraySchema)
+
+const loadReAnchorExamplesFromWorkspaceFile = (
+  fs: FileSystem.FileSystem,
+  pathSvc: Path.Path,
+  workspaceDir: string,
+  devExamplesPath: string
+): Effect.Effect<ReadonlyArray<ReAnchorDevExample>, RsiShiftMutationError> =>
+  Effect.gen(function* () {
+    const resolved = yield* assertSafeRelativeWorkspacePath(pathSvc, workspaceDir, devExamplesPath)
+    const exists = yield* fs.exists(resolved.absPath).pipe(Effect.orElseSucceed(() => false))
+    if (!exists) return []
+    const raw = yield* fs
+      .readFileString(resolved.absPath)
+      .pipe(Effect.orElseSucceed(() => ""))
+    const decoded = decodeDevExampleArrayOption(raw.trim())
+    if (decoded._tag === "None") return []
+    const out: Array<ReAnchorDevExample> = []
+    for (let i = 0; i < decoded.value.length; i += 1) {
+      const item = decoded.value[i]!
+      const probs = item.probabilities
+      const bools = item.expectedBooleans ?? item.expected_booleans
+      if (!probs && !bools) continue
+      const exId = item.exampleId ?? item.example_id ?? `dev_ex_${i + 1}`
+      const fnCost = item.falseNegativeCost ?? item.false_negative_cost
+      const fpCost = item.falsePositiveCost ?? item.false_positive_cost
+      out.push({
+        exampleId: exId,
+        groupId: item.groupId ?? item.group_id ?? exId,
+        ...(probs !== undefined ? { probabilities: probs } : {}),
+        ...(bools !== undefined ? { expectedBooleans: bools } : {}),
+        ...(fnCost !== undefined ? { falseNegativeCost: fnCost } : {}),
+        ...(fpCost !== undefined ? { falsePositiveCost: fpCost } : {})
+      })
+    }
+    return out
   })
 
 const extractReAnchorExamplesFromDevCases = (
@@ -617,8 +663,20 @@ export const makeDefaultRsiCandidateMutator = (
             )
           )
           const parsedDocOpt = yield* decodeJsonRecordEffect(rawJson).pipe(Effect.option)
+          const loadedFromPath =
+            reanchorCfg.devExamples === undefined && reanchorCfg.devExamplesPath !== undefined
+              ? yield* loadReAnchorExamplesFromWorkspaceFile(
+                  fs,
+                  pathSvc,
+                  ctx.workspaceDir,
+                  reanchorCfg.devExamplesPath
+                )
+              : []
           const devExamples =
-            reanchorCfg.devExamples ?? extractReAnchorExamplesFromDevCases(ctx.devCases)
+            reanchorCfg.devExamples ??
+            (loadedFromPath.length > 0
+              ? loadedFromPath
+              : extractReAnchorExamplesFromDevCases(ctx.devCases))
 
           if (parsedDocOpt._tag === "Some" && devExamples.length >= 5) {
             const fitAttempt = yield* fitReAnchorDecisionSettings({
@@ -864,6 +922,104 @@ export const makeDefaultRsiCandidateMutator = (
           surgeryJobSpec: null,
           surgeryContractId: null
         } satisfies AppliedCandidateMutation
+      }
+
+      // 5. Declarative `boundedReflection` (`bounded_reflection.v1`) Prompt/Rule Candidates
+      const reflectionCfg = ctx.targetConfig.boundedReflection
+      const reflectionTemplates = reflectionCfg?.candidateTemplates ?? []
+      if (reflectionCfg !== undefined && reflectionTemplates.length > 0) {
+        const maxPromptBytes = Math.max(256, Math.trunc(reflectionCfg.maxPromptBytes ?? 16_384))
+        const forbiddenSubs = (reflectionCfg.forbiddenSubstrings ?? []).map((s) => s.toLowerCase())
+        for (let idx = 0; idx < reflectionTemplates.length; idx += 1) {
+          const tpl = reflectionTemplates[idx]!
+          const tplLever =
+            tpl.lever ??
+            reflectionCfg.lever ??
+            (ctx.loopSpec.allowedLevers.includes("L-A_prompt_context")
+              ? "L-A_prompt_context"
+              : ctx.selectedLever)
+          if (!ctx.loopSpec.allowedLevers.includes(tplLever)) continue
+          if (Buffer.byteLength(tpl.content, "utf8") > maxPromptBytes) continue
+          const contentLower = tpl.content.toLowerCase()
+          if (forbiddenSubs.some((sub) => sub.length > 0 && contentLower.includes(sub))) continue
+
+          const tplId = tpl.id ?? `reflect_${idx + 1}`
+          const sigRaw =
+            tpl.signatureKey ??
+            `${tplLever}:bounded_reflection:${reflectionCfg.targetRelPath}:${tplId}`
+          const normSig = normalizeHypothesisSignature(sigRaw)
+          if (ctx.deadEndSignatures.has(normSig)) continue
+
+          const admission = admitRsiCandidateMutation({
+            lever: tplLever,
+            touchedPaths: [reflectionCfg.targetRelPath],
+            forbiddenPathGlobs: forbiddenGlobs
+          })
+          if (!admission.admitted) {
+            return yield* new RsiShiftMutationError({
+              code:
+                admission.reason === "holdout_boundary_violated"
+                  ? "holdout_boundary_violated"
+                  : "forbidden_path_modified",
+              status: 403,
+              message: `Bounded reflection target "${reflectionCfg.targetRelPath}" rejected (${admission.reason}).`,
+              attemptedPaths: [reflectionCfg.targetRelPath]
+            })
+          }
+
+          let championSnap: WorkspaceTreeSnapshot | null = null
+          let candidateSnap: WorkspaceTreeSnapshot | null = null
+          if (ctx.workspaceDir) {
+            championSnap = yield* captureWorkspaceSnapshot(fs, pathSvc, ctx.workspaceDir, [
+              reflectionCfg.targetRelPath
+            ])
+            const resolved = yield* assertSafeRelativeWorkspacePath(
+              pathSvc,
+              ctx.workspaceDir,
+              reflectionCfg.targetRelPath
+            )
+            yield* fs.makeDirectory(pathSvc.dirname(resolved.absPath), { recursive: true }).pipe(
+              Effect.flatMap(() => fs.writeFileString(resolved.absPath, tpl.content)),
+              Effect.mapError(
+                (e) =>
+                  new RsiShiftMutationError({
+                    code: "workspace_io_failed",
+                    status: 500,
+                    message: `Failed writing bounded reflection candidate "${tplId}" to "${resolved.cleanRel}": ${e.message}`
+                  })
+              )
+            )
+            candidateSnap = yield* captureWorkspaceSnapshot(fs, pathSvc, ctx.workspaceDir, [
+              reflectionCfg.targetRelPath
+            ])
+          }
+
+          const reflectDigest = sha256Hex(`${reflectionCfg.targetRelPath}:${tpl.content}`)
+          return {
+            optimizerId: BOUNDED_REFLECTION_OPTIMIZER_ID,
+            lever: tplLever,
+            failureCode: tpl.failureCode ?? ctx.failureCode,
+            hypothesisSummary:
+              tpl.hypothesisSummary ??
+              `Bounded reflection refinement (${tplId}) on ${reflectionCfg.targetRelPath}`,
+            rawSignatureKey: sigRaw,
+            normalizedDeadEndSignature: normSig,
+            touchedPaths: [reflectionCfg.targetRelPath],
+            proposerCostUsdMicros: Math.max(
+              0,
+              Math.trunc(tpl.estimatedProposerCostUsdMicros ?? 12_000)
+            ),
+            efficiencyGainBps: Math.trunc(tpl.efficiencyGainBps ?? 0),
+            authorityMutantsSurvived: 0,
+            artifactPayloadDigest: reflectDigest,
+            settingsOrPatchDigest: reflectDigest,
+            championSnapshot: championSnap,
+            candidateSnapshot: candidateSnap,
+            reanchorFit: null,
+            surgeryJobSpec: null,
+            surgeryContractId: null
+          } satisfies AppliedCandidateMutation
+        }
       }
 
       return yield* new RsiShiftMutationError({
