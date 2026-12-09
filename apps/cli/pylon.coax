@@ -17,6 +17,7 @@ pylon_usage :: () {
   print("%\n", "              [--trainer NPUB | --no-link]   links it to your npub by default");
   print("%\n", "  pylon status [--model M]");
   print("%\n", "  pylon routes [--selector MODEL@private|@tier:T] [--min-tier TIER] [--private-nodes CSV] [--product-id ID] [--json]  verified P2P route snapshot & pooled product IDs");
+  print("%\n", "  pylon sync-model [--airgapped|--lan-only] --allowlist FILE --signer-pubkey HEX --manifest FILE --model-dir DIR [--peers CSV] [--json]  LAN-first tensor-delta fanout over /openagents/psionic-blob/1");
   print("%\n", "  pylon earn-status [--model M] [--tier TIER] [--json]  Earn Mode Pylon status, tier XP multiplier & pooled products");
   print("%\n", "  pylon stop [--model M] [--wait SECONDS]");
   print("%\n", "  pylon logs [--model M] [--lines N] [--engine | --join]");
@@ -225,11 +226,12 @@ pylon_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb == "unclaim" { return pylon_claim(a, r, profile, false); }
   if verb == "list" { return pylon_list(a, r, profile); }
   if verb == "routes" { return pylon_routes(a, r); }
+  if verb == "sync-model" { return pylon_sync_model(a, r); }
   if verb == "earn-status" { return pylon_earn_status(a, r); }
   if verb == "status" || verb == "" { return pylon_status(a, r); }
   if verb == "stop" { return pylon_stop(a, r); }
   if verb == "logs" { return pylon_logs(a, r); }
-  return fail(r, EXIT_USAGE, "pylon: onboard, verify-relay, start, status, routes, earn-status, stop, logs, claim, unclaim, list, executor, validate, settle or pool-feed (openagents help)");
+  return fail(r, EXIT_USAGE, "pylon: onboard, verify-relay, start, status, routes, sync-model, earn-status, stop, logs, claim, unclaim, list, executor, validate, settle or pool-feed (openagents help)");
 }
 
 // ---- links, claims and the network's Pylons ----------------------------------
@@ -646,4 +648,212 @@ pylon_earn_status :: (a: [] Args, r: [] Rep) -> int {
   rep_int(r, "xp_multiplier_pct", mult_pct);
   rep_str(r, "route_alpn", P2P_ALPN_STR_PYLON_ROUTE);
   return rep_done(r, EXIT_OK);
+}
+
+// ---- Air-Gapped LAN-First Multi-Node Tensor-Delta Sync Wrapper (#14624) ------
+
+pylon_json_int_field :: (raw: string, key: string, fallback: int) -> int {
+  j: [1] Json; json_start(j[..], raw);
+  if json_next(j[..]) != JSON_OBJECT { return fallback; }
+  while true {
+    t := json_next(j[..]);
+    if t != JSON_STRING { return fallback; }
+    k := json_text(j[..]);
+    v := json_next(j[..]);
+    if json_is(k, key) && v == JSON_NUMBER {
+      return text_int(json_text(j[..]));
+    }
+    if !json_skip(j[..]) { return fallback; }
+  }
+  return fallback;
+}
+
+pylon_json_str_field :: (raw: string, key: string, out: [] u8) -> string {
+  j: [1] Json; json_start(j[..], raw);
+  if json_next(j[..]) != JSON_OBJECT { return ""; }
+  while true {
+    t := json_next(j[..]);
+    if t != JSON_STRING { return ""; }
+    k := json_text(j[..]);
+    v := json_next(j[..]);
+    if json_is(k, key) && v == JSON_STRING {
+      n := json_unescape(json_text(j[..]), out);
+      return ifx n < 0 then "" else cast(string) out[0..<n];
+    }
+    if !json_skip(j[..]) { return ""; }
+  }
+  return "";
+}
+
+pylon_json_bool_field :: (raw: string, key: string, fallback: bool) -> bool {
+  j: [1] Json; json_start(j[..], raw);
+  if json_next(j[..]) != JSON_OBJECT { return fallback; }
+  while true {
+    t := json_next(j[..]);
+    if t != JSON_STRING { return fallback; }
+    k := json_text(j[..]);
+    v := json_next(j[..]);
+    if json_is(k, key) {
+      if v == JSON_TRUE { return true; }
+      if v == JSON_FALSE { return false; }
+    }
+    if !json_skip(j[..]) { return fallback; }
+  }
+  return fallback;
+}
+
+pylon_sync_model :: (a: [] Args, r: [] Rep) -> int {
+  airgapped := args_has(a, "--airgapped") || args_has(a, "--lan-only");
+  allowlist := args_value(a, "--allowlist", "");
+  signer_pk := args_value(a, "--signer-pubkey", "");
+  manifest := args_value(a, "--manifest", "");
+  model_dir := args_value(a, "--model-dir", "");
+  base_model := args_value(a, "--base-model", "");
+  peers := args_value(a, "--peers", "");
+  role := args_value(a, "--role", "sync");
+  addr_file := args_value(a, "--addr-file", "");
+  key_seed := args_value(a, "--key-seed-hex", "");
+  reload_file := args_value(a, "--reload-signal-file", "");
+  serve_after := args_value(a, "--serve-after-s", "");
+  timeout_s := args_value(a, "--timeout-s", "60");
+  use_lsd := args_has(a, "--lsd");
+
+  // #authority fail-closed airgap egress refusal BEFORE launching any subprocess or socket
+  if airgapped {
+    egress_dec := PYLON_AIRGAP_OK;
+    if args_has(a, "--tracker") {
+      egress_dec = pylon_airgap_admit_egress(true, PYLON_EGRESS_PUBLIC_TRACKER, false);
+    } else if args_has(a, "--nostr-relay") {
+      egress_dec = pylon_airgap_admit_egress(true, PYLON_EGRESS_PUBLIC_NOSTR_RELAY, false);
+    } else if args_has(a, "--http-fallback") || args_has(a, "--hf-url") {
+      egress_dec = pylon_airgap_admit_egress(true, PYLON_EGRESS_HTTP_HF_FALLBACK, false);
+    } else if args_has(a, "--relay") {
+      egress_dec = pylon_airgap_admit_egress(true, PYLON_EGRESS_EXTERNAL_RELAY, false);
+    }
+    if egress_dec != PYLON_AIRGAP_OK {
+      refusal := pylon_airgap_refusal_name(egress_dec);
+      if r[0].json {
+        print("{\"schema\":\"%\",\"version\":1,\"ok\":false,\"airgapped\":true,\"alpn\":\"/openagents/psionic-blob/1\",\"refusalCode\":\"%\",\"externalEgressCalls\":0}\n",
+          PYLON_SCHEMA_TENSOR_SYNC_REPORT, refusal);
+        return EXIT_FAIL;
+      }
+      return fail(r, EXIT_FAIL, refusal);
+    }
+  }
+
+  if signer_pk.count > 0 && !pylon_is_hex64(signer_pk) {
+    refusal := pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_BAD_SIGNER_PUBKEY);
+    if r[0].json {
+      print("{\"schema\":\"%\",\"version\":1,\"ok\":false,\"airgapped\":%,\"alpn\":\"/openagents/psionic-blob/1\",\"refusalCode\":\"%\",\"externalEgressCalls\":0}\n",
+        PYLON_SCHEMA_TENSOR_SYNC_REPORT, ifx airgapped then "true" else "false", refusal);
+      return EXIT_FAIL;
+    }
+    return fail(r, EXIT_USAGE, refusal);
+  }
+
+  // Resolve openagents-host binary: --host-bin, $OPENAGENTS_HOST_BIN, or source_root tool.sh fallback
+  host_env: [1024] u8; src_b: [1024] u8; tool_b: [1024] u8; host_coax_b: [1024] u8;
+  host_bin := args_value(a, "--host-bin", "");
+  if host_bin.count == 0 { host_bin = proc_getenv("OPENAGENTS_HOST_BIN", host_env[..]); }
+  use_tool_sh := false;
+  tool_sh := "";
+  host_coax := "";
+  if host_bin.count == 0 {
+    root := source_root(src_b[..]);
+    if root.count > 0 {
+      tool_sh = fs_join(root, "vendor/coax/coax/web/tool.sh", tool_b[..]);
+      host_coax = fs_join(root, "apps/daemon/host.coax", host_coax_b[..]);
+      if fs_kind(tool_sh) == FS_FILE && fs_kind(host_coax) == FS_FILE {
+        use_tool_sh = true;
+      }
+    }
+    if !use_tool_sh { host_bin = "openagents-host"; }
+  }
+
+  argv: [48] string;
+  n := 0;
+  if use_tool_sh {
+    argv[n] = tool_sh; n += 1;
+    argv[n] = host_coax; n += 1;
+  } else {
+    argv[n] = host_bin; n += 1;
+  }
+  argv[n] = "p2p"; n += 1;
+  argv[n] = "sync-model"; n += 1;
+  if airgapped { argv[n] = "--airgapped"; n += 1; }
+  if use_lsd { argv[n] = "--lsd"; n += 1; }
+  if role.count > 0 { argv[n] = "--role"; n += 1; argv[n] = role; n += 1; }
+  if allowlist.count > 0 { argv[n] = "--allowlist"; n += 1; argv[n] = allowlist; n += 1; }
+  if signer_pk.count > 0 { argv[n] = "--signer-pubkey"; n += 1; argv[n] = signer_pk; n += 1; }
+  if manifest.count > 0 { argv[n] = "--manifest"; n += 1; argv[n] = manifest; n += 1; }
+  if model_dir.count > 0 { argv[n] = "--model-dir"; n += 1; argv[n] = model_dir; n += 1; }
+  if base_model.count > 0 { argv[n] = "--base-model"; n += 1; argv[n] = base_model; n += 1; }
+  if peers.count > 0 { argv[n] = "--peers"; n += 1; argv[n] = peers; n += 1; }
+  if addr_file.count > 0 { argv[n] = "--addr-file"; n += 1; argv[n] = addr_file; n += 1; }
+  if key_seed.count > 0 { argv[n] = "--key-seed-hex"; n += 1; argv[n] = key_seed; n += 1; }
+  if reload_file.count > 0 { argv[n] = "--reload-signal-file"; n += 1; argv[n] = reload_file; n += 1; }
+  if serve_after.count > 0 { argv[n] = "--serve-after-s"; n += 1; argv[n] = serve_after; n += 1; }
+  if timeout_s.count > 0 { argv[n] = "--timeout-s"; n += 1; argv[n] = timeout_s; n += 1; }
+
+  out: [65536] u8; err: [16384] u8;
+  tmo_s := text_int(timeout_s);
+  if tmo_s < 5 || tmo_s > 600 { tmo_s = 60; }
+  got := proc_run(argv[0..<n], (tmo_s + 15) * 1000, out[..], err[..]);
+  out_s := ifx got.out_n > 0 then cast(string) out[0..<got.out_n] else "";
+  err_s := ifx got.err_n > 0 then cast(string) err[0..<got.err_n] else "";
+
+  if got.started != 0 {
+    return fail(r, EXIT_FAIL, "could not launch openagents-host p2p sync-model");
+  }
+  if got.timed_out {
+    return fail(r, EXIT_FAIL, "openagents-host p2p sync-model timed out");
+  }
+
+  // Trim trailing whitespace on JSON report
+  end := out_s.count;
+  while end > 0 && (out_s[end - 1] == '\n' || out_s[end - 1] == '\r' || out_s[end - 1] == ' ') { end -= 1; }
+  trimmed := cast(string) out_s[0..<end];
+
+  if r[0].json {
+    if trimmed.count > 0 && trimmed[0] == '{' {
+      print("%\n", trimmed);
+    } else {
+      return fail(r, EXIT_FAIL, ifx err_s.count > 0 then err_s else "p2p sync-model failed");
+    }
+    return ifx got.status == 0 then EXIT_OK else EXIT_FAIL;
+  }
+
+  if trimmed.count > 0 && trimmed[0] == '{' {
+    tr_b: [64] u8; rf_b: [64] u8;
+    t1: [24] u8; t2: [24] u8; t3: [24] u8; t4: [24] u8; t5: [24] u8; t6: [24] u8; t7: [24] u8; t8: [24] u8;
+    ok_v := pylon_json_bool_field(trimmed, "ok", false);
+    reloaded_v := pylon_json_bool_field(trimmed, "reloaded", false);
+    transport := pylon_json_str_field(trimmed, "transport", tr_b[..]);
+    refusal := pylon_json_str_field(trimmed, "refusalCode", rf_b[..]);
+    tot_t := pylon_json_int_field(trimmed, "totalTensors", 0);
+    unch_t := pylon_json_int_field(trimmed, "unchangedTensors", 0);
+    sync_t := pylon_json_int_field(trimmed, "syncedTensors", 0);
+    lan_b := pylon_json_int_field(trimmed, "lanBytesTransferred", 0);
+    saved_b := pylon_json_int_field(trimmed, "bytesSavedLocally", 0);
+    peers_q := pylon_json_int_field(trimmed, "peersQueried", 0);
+    pub_t := pylon_json_int_field(trimmed, "publisherTensorsFetched", 0);
+    sib_t := pylon_json_int_field(trimmed, "siblingTensorsFetched", 0);
+    print("pylon sync-model: % (transport: %, decision: %)\n",
+      ifx ok_v then "ok" else "refused",
+      ifx transport.count > 0 then transport else "direct_udp_lan",
+      ifx refusal.count > 0 then refusal else "UNKNOWN");
+    print("  tensors: % synced, % unchanged (% total)\n",
+      int_text(sync_t, t1[..]), int_text(unch_t, t2[..]), int_text(tot_t, t3[..]));
+    print("  lan bytes transferred: % B  saved locally: % B\n",
+      int_text(lan_b, t4[..]), int_text(saved_b, t5[..]));
+    print("  peer fanout: % peers queried (publisher: % tensors, siblings: % tensors)  reloaded: %\n",
+      int_text(peers_q, t6[..]), int_text(pub_t, t7[..]), int_text(sib_t, t8[..]),
+      ifx reloaded_v then "yes" else "no");
+    return ifx got.status == 0 && ok_v then EXIT_OK else EXIT_FAIL;
+  }
+
+  if got.status != 0 {
+    return fail(r, EXIT_FAIL, ifx err_s.count > 0 then err_s else "p2p sync-model failed");
+  }
+  return EXIT_OK;
 }

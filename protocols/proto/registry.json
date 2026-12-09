@@ -3063,6 +3063,62 @@
       "note": "Verified content-addressed P2P blob stream manifest supporting BEP 52 16 KiB SHA-256 Merkle and BLAKE3 Bao streaming (#14440 Wave P0)."
     },
     {
+      "id": "openagents.p2p.airgap-allowlist.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/p2p/airgap-allowlist-v1.json",
+      "codec": "runtime/local/pylon-route-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/pylon-route-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/local/pylon-route-policy.coax",
+        "apps/daemon/host-p2p.coax",
+        "apps/cli/pylon.coax"
+      ],
+      "tests": [
+        "runtime/local/pylon-route-policy.coax",
+        "packages/agent/tests/p2p-airgap-tensor-fanout.test.ts"
+      ],
+      "note": "Static @private Ed25519 EndpointId allowlist and LAN-only peer config for --airgapped multi-node tensor-delta fanout (#14624)."
+    },
+    {
+      "id": "openagents.p2p.tensor-bitfield.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/p2p/tensor-bitfield-v1.json",
+      "codec": "runtime/local/pylon-route-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/pylon-route-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/local/pylon-route-policy.coax",
+        "apps/daemon/host-p2p.coax"
+      ],
+      "tests": [
+        "runtime/local/pylon-route-policy.coax",
+        "packages/agent/tests/p2p-airgap-tensor-fanout.test.ts"
+      ],
+      "note": "Canonical tensor-index availability bitfield exchanged over /openagents/psionic-blob/1 for multi-peer LAN tensor-delta fanout (#14624)."
+    },
+    {
+      "id": "openagents.p2p.tensor-sync-report.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/p2p/tensor-sync-report-v1.json",
+      "codec": "runtime/local/pylon-route-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/pylon-route-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/local/pylon-route-policy.coax",
+        "apps/daemon/host-p2p.coax",
+        "apps/cli/pylon.coax"
+      ],
+      "tests": [
+        "runtime/local/pylon-route-policy.coax",
+        "packages/agent/tests/p2p-airgap-tensor-fanout.test.ts"
+      ],
+      "note": "Structured status report for openagents-host p2p sync-model and openagents pylon sync-model surfacing synced vs unchanged tensors and LAN bytes transferred vs saved (#14624)."
+    },
+    {
       "id": "openagents.mode.state.v1",
       "kind": "profile",
       "owner": "coder",

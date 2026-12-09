@@ -62,6 +62,34 @@ PYLON_ROUTE_REFUSE_EMPTY_ROUTE      :: 4;
 PYLON_ROUTE_REFUSE_PRODUCT_MISMATCH :: 5;
 PYLON_ROUTE_REFUSE_UNVERIFIED_PEER  :: 6;
 
+// Air-Gapped LAN-First Multi-Node Tensor-Delta Fanout (#14624)
+PYLON_SCHEMA_AIRGAP_ALLOWLIST   :: "openagents.p2p.airgap-allowlist.v1";
+PYLON_SCHEMA_TENSOR_BITFIELD    :: "openagents.p2p.tensor-bitfield.v1";
+PYLON_SCHEMA_TENSOR_SYNC_REPORT :: "openagents.p2p.tensor-sync-report.v1";
+
+PYLON_EGRESS_DIRECT_UDP_LAN      :: 1;
+PYLON_EGRESS_BEP14_LSD_MULTICAST :: 2;
+PYLON_EGRESS_PUBLIC_TRACKER      :: 3;
+PYLON_EGRESS_PUBLIC_NOSTR_RELAY  :: 4;
+PYLON_EGRESS_HTTP_HF_FALLBACK    :: 5;
+PYLON_EGRESS_EXTERNAL_RELAY      :: 6;
+PYLON_EGRESS_EXTERNAL_DNS        :: 7;
+
+PYLON_AIRGAP_OK                       :: 0;
+PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS   :: 1;
+PYLON_AIRGAP_REFUSE_UNLISTED_PEER     :: 2;
+PYLON_AIRGAP_REFUSE_UNVERIFIED_PEER   :: 3;
+PYLON_AIRGAP_REFUSE_BAD_SIGNER_PUBKEY :: 4;
+PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG  :: 5;
+PYLON_AIRGAP_REFUSE_NON_LAN_IP        :: 6;
+PYLON_AIRGAP_REFUSE_EMPTY_ALLOWLIST   :: 7;
+PYLON_AIRGAP_REFUSE_RELAY_FALLBACK    :: 8;
+PYLON_AIRGAP_REFUSE_BAD_BITFIELD      :: 9;
+PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY   :: 10;
+
+PYLON_TENSOR_MAX            :: 1024;
+PYLON_TENSOR_BITFIELD_BYTES :: 128;
+
 PylonSelector :: struct {
   ok: bool;
   model_end: int;
@@ -272,6 +300,187 @@ pylon_admit_split_route :: (
   return PYLON_ROUTE_OK;
 }
 
+// ---- Air-Gapped LAN-First Transport & Tensor-Delta Bitfield Policy (#14624) ----
+
+pylon_airgap_refusal_name :: (code: int) -> string #effects() {
+  if code == PYLON_AIRGAP_OK                       { return "ALLOW"; }
+  if code == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS   { return "REFUSE_EXTERNAL_EGRESS"; }
+  if code == PYLON_AIRGAP_REFUSE_UNLISTED_PEER     { return "REFUSE_UNLISTED_PEER"; }
+  if code == PYLON_AIRGAP_REFUSE_UNVERIFIED_PEER   { return "REFUSE_UNVERIFIED_PEER"; }
+  if code == PYLON_AIRGAP_REFUSE_BAD_SIGNER_PUBKEY { return "REFUSE_BAD_SIGNER_PUBKEY"; }
+  if code == PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG  { return "REFUSE_BAD_MANIFEST_SIG"; }
+  if code == PYLON_AIRGAP_REFUSE_NON_LAN_IP        { return "REFUSE_NON_LAN_IP"; }
+  if code == PYLON_AIRGAP_REFUSE_EMPTY_ALLOWLIST   { return "REFUSE_EMPTY_ALLOWLIST"; }
+  if code == PYLON_AIRGAP_REFUSE_RELAY_FALLBACK    { return "REFUSE_RELAY_FALLBACK"; }
+  if code == PYLON_AIRGAP_REFUSE_BAD_BITFIELD      { return "REFUSE_BAD_BITFIELD"; }
+  if code == PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY   { return "REFUSE_CHUNK_INTEGRITY"; }
+  return "REFUSE_AIRGAP_UNKNOWN";
+}
+
+// Permits ONLY loopback (127.0.0.0/8), RFC 1918 private LAN (10/8, 172.16/12, 192.168/16),
+// link-local (169.254/16), and BEP 14 LSD IPv4 multicast (239.192.152.143).
+pylon_is_lan_ipv4 :: (a: u8, b: u8, c: u8, d: u8) -> bool #effects(all) {
+  if a == 127 { return true; }
+  if a == 10 { return true; }
+  if a == 172 && b >= 16 && b <= 31 { return true; }
+  if a == 192 && b == 168 { return true; }
+  if a == 169 && b == 254 { return true; }
+  if a == 239 && b == 192 && c == 152 && d == 143 { return true; }
+  return false;
+}
+
+// Fail-closed egress gate for `--airgapped` / `--lan-only` mode:
+// Disables public BitTorrent trackers, public Nostr relays, HTTP/HF fallback,
+// external relays, and external DNS; allows ONLY direct-UDP LAN and BEP 14 LSD multicast
+// targeting a verified LAN/loopback/LSD-multicast IPv4 address.
+pylon_airgap_admit_egress :: (
+  airgapped: bool,
+  egress_kind: int,
+  is_lan_ip: bool
+) -> int #effects(all) {
+  if egress_kind < PYLON_EGRESS_DIRECT_UDP_LAN || egress_kind > PYLON_EGRESS_EXTERNAL_DNS {
+    return PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  }
+  if !airgapped { return PYLON_AIRGAP_OK; }
+  if egress_kind == PYLON_EGRESS_EXTERNAL_RELAY {
+    return PYLON_AIRGAP_REFUSE_RELAY_FALLBACK;
+  }
+  if egress_kind != PYLON_EGRESS_DIRECT_UDP_LAN && egress_kind != PYLON_EGRESS_BEP14_LSD_MULTICAST {
+    return PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  }
+  if !is_lan_ip { return PYLON_AIRGAP_REFUSE_NON_LAN_IP; }
+  return PYLON_AIRGAP_OK;
+}
+
+// Fail-closed peer admission gate for `--airgapped` / `--lan-only` mode:
+// Restricts peer discovery/connections exclusively to direct-UDP LAN peers matching
+// the configured static `@private` Ed25519 EndpointId allowlist and/or BEP 14 LSD
+// (when no static allowlist is configured). Never permits external relay fallback.
+pylon_airgap_admit_peer :: (
+  airgapped: bool,
+  use_relay: bool,
+  peer_id_verified: bool,
+  peer_blocklisted: bool,
+  is_lan_ip: bool,
+  has_allowlist: bool,
+  peer_in_allowlist: bool,
+  allow_lsd: bool,
+  discovered_via_lsd: bool
+) -> int #effects(all) {
+  if !peer_id_verified || peer_blocklisted {
+    return PYLON_AIRGAP_REFUSE_UNVERIFIED_PEER;
+  }
+  if !airgapped {
+    if has_allowlist && !peer_in_allowlist { return PYLON_AIRGAP_REFUSE_UNLISTED_PEER; }
+    return PYLON_AIRGAP_OK;
+  }
+  if use_relay { return PYLON_AIRGAP_REFUSE_RELAY_FALLBACK; }
+  if !is_lan_ip { return PYLON_AIRGAP_REFUSE_NON_LAN_IP; }
+  if has_allowlist {
+    if !peer_in_allowlist { return PYLON_AIRGAP_REFUSE_UNLISTED_PEER; }
+    return PYLON_AIRGAP_OK;
+  }
+  if !allow_lsd { return PYLON_AIRGAP_REFUSE_EMPTY_ALLOWLIST; }
+  if !discovered_via_lsd { return PYLON_AIRGAP_REFUSE_UNLISTED_PEER; }
+  return PYLON_AIRGAP_OK;
+}
+
+// Enforces org-pinned Ed25519 signer pubkey + valid manifest signature on every incoming
+// `psionic-tensor-manifest-v1` (.psig or embedded GGUF KV).
+pylon_airgap_admit_manifest :: (
+  pinned_signer_valid: bool,
+  signer_matches_pin: bool,
+  manifest_sig_valid: bool,
+  tensor_count: int
+) -> int #effects(all) {
+  if !pinned_signer_valid || !signer_matches_pin {
+    return PYLON_AIRGAP_REFUSE_BAD_SIGNER_PUBKEY;
+  }
+  if !manifest_sig_valid || tensor_count <= 0 || tensor_count > PYLON_TENSOR_MAX {
+    return PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG;
+  }
+  return PYLON_AIRGAP_OK;
+}
+
+// Canonical tensor-index availability bitfield length for `tensor_count` tensors.
+pylon_bitfield_bytes_for :: (tensor_count: int) -> int #effects(all) {
+  if tensor_count <= 0 || tensor_count > PYLON_TENSOR_MAX { return 0; } // mutant: equivalent // for tensor_count == 0, (0 + 7) / 8 == 0
+  return (tensor_count + 7) / 8;
+}
+
+// Validates exact bitfield byte length and rejects non-zero trailing unused high bits.
+pylon_bitfield_valid :: (bf: [] u8, tensor_count: int) -> bool #effects(all) {
+  need := pylon_bitfield_bytes_for(tensor_count);
+  if need == 0 || bf.count != need { return false; }
+  rem := tensor_count % 8;
+  if rem != 0 {
+    mask := cast,trunc(u8) ((1 << cast(u32) rem) - 1);
+    if (bf[need - 1] & (mask ^ 0xFF)) != 0 { return false; }
+  }
+  return true;
+}
+
+pylon_bitfield_has :: (bf: [] u8, tensor_count: int, idx: int) -> bool #effects(all) {
+  if !pylon_bitfield_valid(bf, tensor_count) || idx < 0 || idx >= tensor_count { return false; }
+  return ((bf[idx / 8] >> cast(u32) (idx % 8)) & 1) != 0;
+}
+
+pylon_bitfield_set :: (bf: [] u8, tensor_count: int, idx: int) -> bool #effects(all) {
+  need := pylon_bitfield_bytes_for(tensor_count);
+  if need == 0 || bf.count != need || idx < 0 || idx >= tensor_count { return false; }
+  bf[idx / 8] |= cast,trunc(u8) (1 << cast(u32) (idx % 8));
+  return true;
+}
+
+pylon_bitfield_popcount :: (bf: [] u8, tensor_count: int) -> int #effects(all) {
+  if !pylon_bitfield_valid(bf, tensor_count) { return -1; }
+  cnt := 0;
+  for i: 0..<tensor_count {
+    if ((bf[i / 8] >> cast(u32) (i % 8)) & 1) != 0 { cnt += 1; }
+  }
+  return cnt;
+}
+
+// Deterministic multi-peer tensor-index fanout selector:
+// Picks the least-loaded admitted peer advertising `tensor_idx` in its verified bitfield,
+// breaking equal-load ties toward sibling LAN peers (`p != publisher_idx`) when
+// `prefer_sibling == true` so sibling peer sharing offloads the publisher.
+pylon_select_peer_for_tensor :: (
+  tensor_idx: int,
+  tensor_count: int,
+  peer_count: int,
+  peer_admitted: [] bool,
+  peer_bitfields: [] u8,
+  bf_stride: int,
+  peer_load: [] int,
+  prefer_sibling: bool,
+  publisher_idx: int
+) -> int #effects(all) {
+  need := pylon_bitfield_bytes_for(tensor_count);
+  if bf_stride < need ||
+     peer_admitted.count < peer_count ||
+     peer_load.count < peer_count ||
+     peer_bitfields.count < peer_count * bf_stride {
+    return -1;
+  }
+  best := -1;
+  best_load: int;
+  best_is_sibling: bool;
+  for p: 0..<peer_count {
+    if !peer_admitted[p] { continue; }
+    bf := peer_bitfields[p * bf_stride ..< p * bf_stride + need];
+    if !pylon_bitfield_has(bf, tensor_count, tensor_idx) { continue; }
+    is_sib := p != publisher_idx;
+    ld := peer_load[p];
+    if best < 0 || ld < best_load || (ld == best_load && prefer_sibling && is_sib && !best_is_sibling) {
+      best = p;
+      best_load = ld;
+      best_is_sibling = is_sib;
+    }
+  }
+  return best;
+}
+
 #test "pylon-route-policy: product IDs, tiers, multipliers, hex64, and refusal names" {
   #assert pylon_product_mask_of(PYLON_PROD_REMOTE_WHOLE_REQUEST) == PYLON_PROD_MASK_REMOTE_WHOLE;
   #assert pylon_product_mask_of(PYLON_PROD_REPLICATED) == PYLON_PROD_MASK_REPLICATED;
@@ -433,4 +642,177 @@ pylon_admit_split_route :: (
 
 #forall "pylon-route-policy: forged gossip is never admitted for any tier or sequence" seq: 1..<5 {
   #assert pylon_admit_signed_gossip(false, seq, false, 0, 100000, 60000, 100000, 64) == PYLON_GOSSIP_BAD_SIG;
+}
+
+#test "pylon-route-policy: airgap refusal names, LAN IPv4 classifier, and egress fail-closed gates" {
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_OK) == "ALLOW";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS) == "REFUSE_EXTERNAL_EGRESS";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_UNLISTED_PEER) == "REFUSE_UNLISTED_PEER";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_UNVERIFIED_PEER) == "REFUSE_UNVERIFIED_PEER";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_BAD_SIGNER_PUBKEY) == "REFUSE_BAD_SIGNER_PUBKEY";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG) == "REFUSE_BAD_MANIFEST_SIG";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_NON_LAN_IP) == "REFUSE_NON_LAN_IP";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_EMPTY_ALLOWLIST) == "REFUSE_EMPTY_ALLOWLIST";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_RELAY_FALLBACK) == "REFUSE_RELAY_FALLBACK";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_BAD_BITFIELD) == "REFUSE_BAD_BITFIELD";
+  #assert pylon_airgap_refusal_name(PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY) == "REFUSE_CHUNK_INTEGRITY";
+  #assert pylon_airgap_refusal_name(99) == "REFUSE_AIRGAP_UNKNOWN";
+
+  // LAN / loopback / link-local / BEP 14 LSD IPv4 boundaries
+  #assert pylon_is_lan_ipv4(127, 0, 0, 1);
+  #assert pylon_is_lan_ipv4(10, 0, 0, 5);
+  #assert pylon_is_lan_ipv4(172, 16, 0, 1);
+  #assert pylon_is_lan_ipv4(172, 31, 255, 254);
+  #assert !pylon_is_lan_ipv4(172, 15, 255, 255);
+  #assert !pylon_is_lan_ipv4(172, 32, 0, 1);
+  #assert pylon_is_lan_ipv4(192, 168, 1, 10);
+  #assert !pylon_is_lan_ipv4(192, 167, 1, 10);
+  #assert pylon_is_lan_ipv4(169, 254, 10, 20);
+  #assert !pylon_is_lan_ipv4(169, 253, 10, 20);
+  #assert pylon_is_lan_ipv4(239, 192, 152, 143);
+  #assert !pylon_is_lan_ipv4(239, 192, 152, 144);
+  #assert !pylon_is_lan_ipv4(239, 192, 151, 143);
+  #assert !pylon_is_lan_ipv4(239, 191, 152, 143);
+  #assert !pylon_is_lan_ipv4(8, 8, 8, 8);
+  #assert !pylon_is_lan_ipv4(1, 1, 1, 1);
+
+  // Airgap egress admission
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_DIRECT_UDP_LAN, true) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_BEP14_LSD_MULTICAST, true) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_DIRECT_UDP_LAN, false) == PYLON_AIRGAP_REFUSE_NON_LAN_IP;
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_BEP14_LSD_MULTICAST, false) == PYLON_AIRGAP_REFUSE_NON_LAN_IP;
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_PUBLIC_TRACKER, true) == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_PUBLIC_NOSTR_RELAY, true) == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_HTTP_HF_FALLBACK, true) == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_EXTERNAL_DNS, true) == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  #assert pylon_airgap_admit_egress(true, PYLON_EGRESS_EXTERNAL_RELAY, true) == PYLON_AIRGAP_REFUSE_RELAY_FALLBACK;
+  #assert pylon_airgap_admit_egress(true, 0, true) == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  #assert pylon_airgap_admit_egress(true, 8, true) == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  // Non-airgapped permits valid egress kinds, still rejects out-of-range
+  #assert pylon_airgap_admit_egress(false, PYLON_EGRESS_PUBLIC_TRACKER, false) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_egress(false, PYLON_EGRESS_EXTERNAL_DNS, false) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_egress(false, 0, true) == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  #assert pylon_airgap_admit_egress(false, 8, true) == PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+}
+
+#test "pylon-route-policy: airgap peer, manifest, bitfield, and sibling fanout scheduler" {
+  // Peer admission in airgapped & non-airgapped modes
+  #assert pylon_airgap_admit_peer(true, false, true, false, true, true, true, false, false) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_peer(true, false, true, false, true, false, false, true, true) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_peer(true, false, false, false, true, true, true, false, false) == PYLON_AIRGAP_REFUSE_UNVERIFIED_PEER;
+  #assert pylon_airgap_admit_peer(true, false, true, true, true, true, true, false, false) == PYLON_AIRGAP_REFUSE_UNVERIFIED_PEER;
+  #assert pylon_airgap_admit_peer(true, true, true, false, true, true, true, false, false) == PYLON_AIRGAP_REFUSE_RELAY_FALLBACK;
+  #assert pylon_airgap_admit_peer(true, false, true, false, false, true, true, false, false) == PYLON_AIRGAP_REFUSE_NON_LAN_IP;
+  #assert pylon_airgap_admit_peer(true, false, true, false, true, true, false, true, true) == PYLON_AIRGAP_REFUSE_UNLISTED_PEER;
+  #assert pylon_airgap_admit_peer(true, false, true, false, true, false, false, false, false) == PYLON_AIRGAP_REFUSE_EMPTY_ALLOWLIST;
+  #assert pylon_airgap_admit_peer(true, false, true, false, true, false, false, true, false) == PYLON_AIRGAP_REFUSE_UNLISTED_PEER;
+  #assert pylon_airgap_admit_peer(false, true, true, false, false, false, false, false, false) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_peer(false, true, true, false, false, true, true, false, false) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_peer(false, true, true, false, false, true, false, false, false) == PYLON_AIRGAP_REFUSE_UNLISTED_PEER;
+
+  // Manifest admission with org-pinned signer pubkey
+  #assert pylon_airgap_admit_manifest(true, true, true, 1) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_manifest(true, true, true, PYLON_TENSOR_MAX) == PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_manifest(false, true, true, 4) == PYLON_AIRGAP_REFUSE_BAD_SIGNER_PUBKEY;
+  #assert pylon_airgap_admit_manifest(true, false, true, 4) == PYLON_AIRGAP_REFUSE_BAD_SIGNER_PUBKEY;
+  #assert pylon_airgap_admit_manifest(true, true, false, 4) == PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG;
+  #assert pylon_airgap_admit_manifest(true, true, true, 0) == PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG;
+  #assert pylon_airgap_admit_manifest(true, true, true, PYLON_TENSOR_MAX + 1) == PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG;
+
+  // Canonical bitfield ops
+  #assert pylon_bitfield_bytes_for(-1) == 0;
+  #assert pylon_bitfield_bytes_for(0) == 0;
+  #assert pylon_bitfield_bytes_for(1) == 1;
+  #assert pylon_bitfield_bytes_for(8) == 1;
+  #assert pylon_bitfield_bytes_for(9) == 2;
+  #assert pylon_bitfield_bytes_for(PYLON_TENSOR_MAX) == PYLON_TENSOR_BITFIELD_BYTES;
+  #assert pylon_bitfield_bytes_for(PYLON_TENSOR_MAX + 1) == 0;
+
+  bf1: [1] u8;
+  #assert pylon_bitfield_valid(bf1[..], 6);
+  #assert !pylon_bitfield_valid(bf1[0..<0], 0);
+  #assert !pylon_bitfield_valid(bf1[..], 9);
+  #assert !pylon_bitfield_valid(bf1[..], 0);
+  #assert pylon_bitfield_set(bf1[..], 6, 0);
+  #assert pylon_bitfield_set(bf1[..], 6, 5);
+  #assert !pylon_bitfield_set(bf1[0..<0], 0, 0);
+  #assert !pylon_bitfield_set(bf1[..], 6, -1);
+  #assert !pylon_bitfield_set(bf1[..], 6, 6);
+  #assert !pylon_bitfield_set(bf1[..], 0, 0);
+  #assert !pylon_bitfield_set(bf1[..], 9, 0);
+  #assert pylon_bitfield_has(bf1[..], 6, 0);
+  #assert !pylon_bitfield_has(bf1[..], 6, 1);
+  #assert pylon_bitfield_has(bf1[..], 6, 5);
+  #assert !pylon_bitfield_has(bf1[..], 6, -1);
+  #assert !pylon_bitfield_has(bf1[..], 6, 6);
+  #assert pylon_bitfield_popcount(bf1[..], 6) == 2;
+
+  // Multi-byte bitfield (bit 8 only, byte 0 == 0x00) verifies exact /8 and %8 addressing
+  bf9_only8: [2] u8;
+  #assert pylon_bitfield_set(bf9_only8[..], 10, 8);
+  #assert bf9_only8[0] == 0 && bf9_only8[1] == 1;
+  #assert pylon_bitfield_has(bf9_only8[..], 10, 8);
+  #assert !pylon_bitfield_has(bf9_only8[..], 10, 0);
+  #assert pylon_bitfield_popcount(bf9_only8[..], 10) == 1;
+
+  // Non-zero trailing bit (bit 6 for tensor_count=6) fails closed
+  bf_bad := [1] u8.[0x41];
+  #assert !pylon_bitfield_valid(bf_bad[..], 6);
+  #assert !pylon_bitfield_has(bf_bad[..], 6, 0);
+  #assert pylon_bitfield_popcount(bf_bad[..], 6) == -1;
+  // Exact multiple of 8 allows bit 7 and rejects idx == 8
+  bf8 := [1] u8.[0xFF];
+  #assert pylon_bitfield_valid(bf8[..], 8);
+  #assert !pylon_bitfield_has(bf8[..], 8, 8);
+  #assert pylon_bitfield_popcount(bf8[..], 8) == 8;
+  bf9 := [2] u8.[0xFF, 0x01];
+  #assert pylon_bitfield_valid(bf9[..], 9);
+  #assert pylon_bitfield_has(bf9[..], 9, 8);
+  #assert pylon_bitfield_popcount(bf9[..], 9) == 9;
+
+  // Multi-peer fanout selector: sibling preference + load balancing + unadmitted peer exclusion
+  admitted := [3] bool.[true, true, false];
+  // Peer 0 (publisher): all 6 bits (0x3F); Peer 1 (sibling): bits 2,5 (0x24); Peer 2 (unlisted): all 6 bits (0x3F)
+  pbfs := [3] u8.[0x3F, 0x24, 0x3F];
+  loads := [3] int.[0, 0, 0];
+  // Single peer succeeds
+  #assert pylon_select_peer_for_tensor(0, 6, 1, admitted[..], pbfs[..], 1, loads[..], true, 0) == 0;
+  // Tensor 2: both peer 0 (pub) and peer 1 (sib) have load 0 -> prefer_sibling picks peer 1
+  #assert pylon_select_peer_for_tensor(2, 6, 3, admitted[..], pbfs[..], 1, loads[..], true, 0) == 1;
+  // With prefer_sibling=false, tie keeps first peer (0)
+  #assert pylon_select_peer_for_tensor(2, 6, 3, admitted[..], pbfs[..], 1, loads[..], false, 0) == 0;
+  // Once sibling load=1 and publisher load=0, tensor 5 goes to publisher (lower load)
+  loads2 := [3] int.[0, 1, 0];
+  #assert pylon_select_peer_for_tensor(5, 6, 3, admitted[..], pbfs[..], 1, loads2[..], true, 0) == 0;
+  // Once publisher load=2 and sibling load=1, tensor 5 goes to sibling (lower load)
+  loads3 := [3] int.[2, 1, 0];
+  #assert pylon_select_peer_for_tensor(5, 6, 3, admitted[..], pbfs[..], 1, loads3[..], true, 0) == 1;
+  // When sibling is first (idx 0, pub=1) and another sibling is idx 2 (both admitted, load 0), keeps first sibling (0)
+  admitted_s := [3] bool.[true, true, true];
+  #assert pylon_select_peer_for_tensor(2, 6, 3, admitted_s[..], pbfs[..], 1, loads[..], true, 1) == 0;
+  // Tensor 0 only on publisher (peer 0) and unlisted (peer 2) -> picks peer 0; if peer 0 unadmitted -> -1
+  #assert pylon_select_peer_for_tensor(0, 6, 3, admitted[..], pbfs[..], 1, loads[..], true, 0) == 0;
+  adm_none := [3] bool.[false, true, false];
+  #assert pylon_select_peer_for_tensor(0, 6, 3, adm_none[..], pbfs[..], 1, loads[..], true, 0) == -1;
+
+  // Invalid bounds return -1
+  #assert pylon_select_peer_for_tensor(0, 0, 3, admitted[..], pbfs[..], 1, loads[..], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(0, 0, 1, admitted[..], pbfs[0..<0], 0, loads[..], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(-1, 6, 3, admitted[..], pbfs[..], 1, loads[..], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(6, 6, 3, admitted[..], pbfs[..], 1, loads[..], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(0, 6, 0, admitted[..], pbfs[..], 1, loads[..], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(0, 6, -1, admitted[..], pbfs[..], 1, loads[..], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(0, 9, 1, admitted[..], pbfs[..], 1, loads[..], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(0, 6, 3, admitted[0..<2], pbfs[..], 1, loads[..], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(0, 6, 3, admitted[..], pbfs[..], 1, loads[0..<2], true, 0) == -1;
+  #assert pylon_select_peer_for_tensor(0, 6, 3, admitted[..], pbfs[0..<2], 1, loads[..], true, 0) == -1;
+}
+
+#forall "pylon-route-policy: airgap always refuses external trackers, nostr relays, HTTP/HF, and external DNS" kind: 3..<8 {
+  #assert pylon_airgap_admit_egress(true, kind, true) != PYLON_AIRGAP_OK;
+  #assert pylon_airgap_admit_egress(true, kind, false) != PYLON_AIRGAP_OK;
+}
+
+#forall "pylon-route-policy: airgap never admits unlisted peers when static allowlist is configured" use_lsd: 0..<2 {
+  #assert pylon_airgap_admit_peer(true, false, true, false, true, true, false, use_lsd == 1, use_lsd == 1) == PYLON_AIRGAP_REFUSE_UNLISTED_PEER;
 }

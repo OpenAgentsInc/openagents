@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.p2p.tensor-bitfield.v1",
+  "title": "OpenAgents Psionic Tensor-Index Availability Bitfield",
+  "note": "Tensor-index availability bitfield exchanged over /openagents/psionic-blob/1 for air-gapped multi-node tensor-delta fanout (#14624).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "alpn",
+    "manifestRootHex",
+    "signerPubkeyHex",
+    "endpointIdHex",
+    "tensorCount",
+    "haveCount",
+    "bitfieldHex"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.p2p.tensor-bitfield.v1" },
+    "version": { "const": 1 },
+    "alpn": { "const": "/openagents/psionic-blob/1" },
+    "manifestRootHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "signerPubkeyHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "endpointIdHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "tensorCount": { "type": "integer", "minimum": 1, "maximum": 1024 },
+    "haveCount": { "type": "integer", "minimum": 0, "maximum": 1024 },
+    "bitfieldHex": { "type": "string", "pattern": "^([0-9a-f]{2}){1,128}$" }
+  },
+  "golden": {
+    "schema": "openagents.p2p.tensor-bitfield.v1",
+    "version": 1,
+    "alpn": "/openagents/psionic-blob/1",
+    "manifestRootHex": "2222222222222222222222222222222222222222222222222222222222222222",
+    "signerPubkeyHex": "1111111111111111111111111111111111111111111111111111111111111111",
+    "endpointIdHex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "tensorCount": 6,
+    "haveCount": 6,
+    "bitfieldHex": "3f"
+  }
+}

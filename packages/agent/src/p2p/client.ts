@@ -12,6 +12,46 @@ class P2pClientError extends Data.TaggedError("P2pClientError")<{
 const p2pClientRuntime = ManagedRuntime.make(NodePersistenceLayer)
 
 export const PYLON_ROUTE_ALPN = "/openagents/pylon-route/1" as const
+export const PSIONIC_BLOB_ALPN = "/openagents/psionic-blob/1" as const
+
+export interface AirgapAllowlistPeer {
+  readonly endpointIdHex: string
+  readonly ip?: string | undefined
+  readonly port?: number | undefined
+  readonly role?: "publisher" | "sibling" | undefined
+}
+
+export interface AirgapAllowlistV1 {
+  readonly schema: "openagents.p2p.airgap-allowlist.v1"
+  readonly version: 1
+  readonly airgapped: boolean
+  readonly allowLsd?: boolean | undefined
+  readonly signerPubkeyHex?: string | undefined
+  readonly peers: ReadonlyArray<AirgapAllowlistPeer>
+}
+
+export interface TensorSyncReportV1 {
+  readonly schema: "openagents.p2p.tensor-sync-report.v1"
+  readonly version: 1
+  readonly ok: boolean
+  readonly airgapped: boolean
+  readonly alpn: typeof PSIONIC_BLOB_ALPN
+  readonly transport: "direct_udp_lan" | "bep14_lsd_lan"
+  readonly refusalCode: string
+  readonly manifestRootHex?: string | undefined
+  readonly signerPubkeyHex?: string | undefined
+  readonly totalTensors?: number | undefined
+  readonly unchangedTensors?: number | undefined
+  readonly syncedTensors?: number | undefined
+  readonly totalModelBytes?: number | undefined
+  readonly lanBytesTransferred?: number | undefined
+  readonly bytesSavedLocally?: number | undefined
+  readonly externalEgressCalls: number
+  readonly peersQueried?: number | undefined
+  readonly publisherTensorsFetched?: number | undefined
+  readonly siblingTensorsFetched?: number | undefined
+  readonly reloaded?: boolean | undefined
+}
 
 export const PYLON_POOLED_PRODUCT_IDS = [
   "psionic.cluster.inference.pooled.remote_whole_request",
@@ -437,6 +477,340 @@ export const signPylonGossipRecord = (opts: {
       Option.isSome(opt)
         ? Effect.succeed(opt.value)
         : Effect.fail(new P2pClientError({ message: `sign-record timed out: ${stderr}` }))
+    )
+  )
+  return p2pClientRuntime.runPromise(effect)
+}
+
+export interface SignedManifestSummary {
+  readonly ok: boolean
+  readonly format: "gguf-v3" | "safetensors"
+  readonly tensors: number
+  readonly dataOffset: number
+  readonly fileBytes: number
+  readonly manifestRootHex: string
+  readonly signerPubkeyHex: string
+}
+
+export const signModelManifest = async (opts: {
+  readonly hostBin: string
+  readonly cwd: string
+  readonly inFile: string
+  readonly keySeedHex: string
+  readonly outFile: string
+  readonly timeoutMs?: number | undefined
+}): Promise<SignedManifestSummary> => {
+  let stdout = ""
+  let stderr = ""
+  const effect = Effect.callback<SignedManifestSummary, P2pClientError>((resume) => {
+    const proc = spawn(
+      opts.hostBin,
+      [
+        "p2p",
+        "sign-manifest",
+        "--in",
+        opts.inFile,
+        "--key-seed-hex",
+        opts.keySeedHex,
+        "--out",
+        opts.outFile
+      ],
+      { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] }
+    )
+    let settled = false
+    proc.stdout.on("data", (d: Buffer) => {
+      stdout += d.toString("utf8")
+    })
+    proc.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString("utf8")
+    })
+    proc.once("exit", (code) => {
+      if (settled) return
+      settled = true
+      if (code !== 0) {
+        resume(Effect.fail(new P2pClientError({ message: `sign-manifest exited ${String(code)}: ${stderr}` })))
+        return
+      }
+      try {
+        resume(Effect.succeed(JSON.parse(stdout.trim()) as SignedManifestSummary))
+      } catch (err) {
+        resume(Effect.fail(new P2pClientError({ message: `sign-manifest invalid JSON (${String(err)}): ${stdout}` })))
+      }
+    })
+    return Effect.sync(() => {
+      if (!settled) {
+        settled = true
+        terminateChildSafely(proc)
+      }
+    })
+  }).pipe(
+    Effect.timeoutOption(Duration.millis(opts.timeoutMs ?? 15_000)),
+    Effect.flatMap((opt) =>
+      Option.isSome(opt)
+        ? Effect.succeed(opt.value)
+        : Effect.fail(new P2pClientError({ message: `sign-manifest timed out: ${stderr}` }))
+    )
+  )
+  return p2pClientRuntime.runPromise(effect)
+}
+
+export interface SyncAndServeNodeHandle {
+  readonly proc: ChildProcess
+  readonly report: TensorSyncReportV1
+  readonly addr: P2pEndpointAddr
+  readonly waitDone: () => Promise<{ readonly exitCode: number | null; readonly stderr: string }>
+  readonly kill: () => void
+}
+
+export const startAirgapSyncAndServeNode = async (opts: {
+  readonly hostBin: string
+  readonly cwd: string
+  readonly keySeedHex: string
+  readonly allowlistFile: string
+  readonly signerPubkeyHex: string
+  readonly manifestFile: string
+  readonly modelDir: string
+  readonly baseModelFile?: string | undefined
+  readonly peers: ReadonlyArray<string>
+  readonly addrFile: string
+  readonly serveAfterSeconds: number
+  readonly reloadSignalFile?: string | undefined
+  readonly maxReqs?: number | undefined
+}): Promise<SyncAndServeNodeHandle> => {
+  const args = [
+    "p2p",
+    "sync-model",
+    "--role",
+    "sync",
+    "--airgapped",
+    "--key-seed-hex",
+    opts.keySeedHex,
+    "--allowlist",
+    opts.allowlistFile,
+    "--signer-pubkey",
+    opts.signerPubkeyHex,
+    "--manifest",
+    opts.manifestFile,
+    "--model-dir",
+    opts.modelDir,
+    "--peers",
+    opts.peers.join(","),
+    "--addr-file",
+    opts.addrFile,
+    "--serve-after-s",
+    String(opts.serveAfterSeconds)
+  ]
+  if (opts.baseModelFile) args.push("--base-model", opts.baseModelFile)
+  if (opts.reloadSignalFile) args.push("--reload-signal-file", opts.reloadSignalFile)
+  if (opts.maxReqs !== undefined && opts.maxReqs > 0) args.push("--max-reqs", String(opts.maxReqs))
+
+  const proc = spawn(opts.hostBin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] })
+  let stderr = ""
+  let stdoutBuf = ""
+  const reportDeferred = p2pClientRuntime.runSync(Deferred.make<TensorSyncReportV1, P2pClientError>())
+  const exitDeferred = p2pClientRuntime.runSync(
+    Deferred.make<{ readonly exitCode: number | null; readonly stderr: string }>()
+  )
+  let reportResolved = false
+  proc.stdout.on("data", (d: Buffer) => {
+    stdoutBuf += d.toString("utf8")
+    const nl = stdoutBuf.indexOf("\n")
+    if (!reportResolved && nl >= 0) {
+      const line = stdoutBuf.slice(0, nl).trim()
+      if (line.startsWith("{")) {
+        try {
+          reportResolved = true
+          p2pClientRuntime.runSync(Deferred.succeed(reportDeferred, JSON.parse(line) as TensorSyncReportV1))
+        } catch (err) {
+          reportResolved = true
+          p2pClientRuntime.runSync(
+            Deferred.fail(reportDeferred, new P2pClientError({ message: `Invalid sync report JSON: ${String(err)}` }))
+          )
+        }
+      }
+    }
+  })
+  proc.stderr.on("data", (d: Buffer) => {
+    stderr += d.toString("utf8")
+  })
+  proc.once("exit", (exitCode) => {
+    if (!reportResolved) {
+      reportResolved = true
+      p2pClientRuntime.runSync(
+        Deferred.fail(
+          reportDeferred,
+          new P2pClientError({ message: `sync-and-serve exited ${String(exitCode)} before report: ${stderr}` })
+        )
+      )
+    }
+    p2pClientRuntime.runSync(Deferred.succeed(exitDeferred, { exitCode, stderr }))
+  })
+
+  const report = await p2pClientRuntime.runPromise(
+    Deferred.await(reportDeferred).pipe(
+      Effect.timeoutOption(Duration.millis(15_000)),
+      Effect.flatMap((opt) =>
+        Option.isSome(opt)
+          ? Effect.succeed(opt.value)
+          : Effect.fail(new P2pClientError({ message: `Timed out waiting for sync report: ${stderr}` }))
+      )
+    )
+  )
+  const addr = await p2pClientRuntime.runPromise(waitForJsonFileEffect<P2pEndpointAddr>(opts.addrFile, 8_000))
+  return {
+    proc,
+    report,
+    addr,
+    waitDone: () => p2pClientRuntime.runPromise(Deferred.await(exitDeferred)),
+    kill: () => terminateChildSafely(proc)
+  }
+}
+
+export interface SyncModelNodeHandle {
+  readonly proc: ChildProcess
+  readonly addr: P2pEndpointAddr
+  readonly waitDone: () => Promise<{ readonly exitCode: number | null; readonly stdout: string; readonly stderr: string }>
+  readonly kill: () => void
+}
+
+export const startAirgapTensorSeedNode = async (opts: {
+  readonly hostBin: string
+  readonly cwd: string
+  readonly keySeedHex: string
+  readonly allowlistFile: string
+  readonly signerPubkeyHex: string
+  readonly manifestFile: string
+  readonly modelDir: string
+  readonly modelFile?: string | undefined
+  readonly addrFile: string
+  readonly tamperTensor?: number | undefined
+  readonly maxReqs?: number | undefined
+  readonly timeoutSeconds?: number | undefined
+}): Promise<SyncModelNodeHandle> => {
+  const args = [
+    "p2p",
+    "sync-model",
+    "--role",
+    "seed",
+    "--airgapped",
+    "--key-seed-hex",
+    opts.keySeedHex,
+    "--allowlist",
+    opts.allowlistFile,
+    "--signer-pubkey",
+    opts.signerPubkeyHex,
+    "--manifest",
+    opts.manifestFile,
+    "--model-dir",
+    opts.modelDir,
+    "--addr-file",
+    opts.addrFile,
+    "--timeout-s",
+    String(opts.timeoutSeconds ?? 30)
+  ]
+  if (opts.modelFile) args.push("--model-file", opts.modelFile)
+  if (opts.tamperTensor !== undefined && opts.tamperTensor >= 0) {
+    args.push("--tamper-tensor", String(opts.tamperTensor))
+  }
+  if (opts.maxReqs !== undefined && opts.maxReqs > 0) {
+    args.push("--max-reqs", String(opts.maxReqs))
+  }
+
+  const proc = spawn(opts.hostBin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] })
+  let stdout = ""
+  let stderr = ""
+  proc.stdout.on("data", (d: Buffer) => {
+    stdout += d.toString("utf8")
+  })
+  proc.stderr.on("data", (d: Buffer) => {
+    stderr += d.toString("utf8")
+  })
+  const exitDeferred = p2pClientRuntime.runSync(
+    Deferred.make<{ readonly exitCode: number | null; readonly stdout: string; readonly stderr: string }>()
+  )
+  proc.once("exit", (exitCode) => {
+    p2pClientRuntime.runSync(Deferred.succeed(exitDeferred, { exitCode, stdout, stderr }))
+  })
+
+  const addr = await p2pClientRuntime.runPromise(waitForJsonFileEffect<P2pEndpointAddr>(opts.addrFile, 8_000))
+  return {
+    proc,
+    addr,
+    waitDone: () => p2pClientRuntime.runPromise(Deferred.await(exitDeferred)),
+    kill: () => terminateChildSafely(proc)
+  }
+}
+
+export const runAirgapTensorSync = async (opts: {
+  readonly hostBin: string
+  readonly cwd: string
+  readonly keySeedHex?: string | undefined
+  readonly airgapped?: boolean | undefined
+  readonly allowlistFile?: string | undefined
+  readonly signerPubkeyHex?: string | undefined
+  readonly manifestFile?: string | undefined
+  readonly modelDir?: string | undefined
+  readonly baseModelFile?: string | undefined
+  readonly peers?: ReadonlyArray<string> | undefined
+  readonly addrFile?: string | undefined
+  readonly serveAfterSeconds?: number | undefined
+  readonly reloadSignalFile?: string | undefined
+  readonly extraArgs?: ReadonlyArray<string> | undefined
+  readonly timeoutMs?: number | undefined
+}): Promise<{ readonly exitCode: number | null; readonly report: TensorSyncReportV1 | null; readonly stdout: string; readonly stderr: string }> => {
+  const args = ["p2p", "sync-model", "--role", "sync"]
+  if (opts.airgapped !== false) args.push("--airgapped")
+  if (opts.keySeedHex) args.push("--key-seed-hex", opts.keySeedHex)
+  if (opts.allowlistFile) args.push("--allowlist", opts.allowlistFile)
+  if (opts.signerPubkeyHex) args.push("--signer-pubkey", opts.signerPubkeyHex)
+  if (opts.manifestFile) args.push("--manifest", opts.manifestFile)
+  if (opts.modelDir) args.push("--model-dir", opts.modelDir)
+  if (opts.baseModelFile) args.push("--base-model", opts.baseModelFile)
+  if (opts.peers && opts.peers.length > 0) args.push("--peers", opts.peers.join(","))
+  if (opts.addrFile) args.push("--addr-file", opts.addrFile)
+  if (opts.serveAfterSeconds !== undefined && opts.serveAfterSeconds > 0) {
+    args.push("--serve-after-s", String(opts.serveAfterSeconds))
+  }
+  if (opts.reloadSignalFile) args.push("--reload-signal-file", opts.reloadSignalFile)
+  if (opts.extraArgs) args.push(...opts.extraArgs)
+
+  let stdout = ""
+  let stderr = ""
+  const effect = Effect.callback<{ readonly exitCode: number | null; readonly report: TensorSyncReportV1 | null; readonly stdout: string; readonly stderr: string }, P2pClientError>((resume) => {
+    const proc = spawn(opts.hostBin, args, { cwd: opts.cwd, stdio: ["ignore", "pipe", "pipe"] })
+    let settled = false
+    proc.stdout.on("data", (d: Buffer) => {
+      stdout += d.toString("utf8")
+    })
+    proc.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString("utf8")
+    })
+    proc.once("exit", (exitCode) => {
+      if (settled) return
+      settled = true
+      let report: TensorSyncReportV1 | null = null
+      const trimmed = stdout.trim()
+      if (trimmed.startsWith("{")) {
+        try {
+          report = JSON.parse(trimmed) as TensorSyncReportV1
+        } catch {
+          report = null
+        }
+      }
+      resume(Effect.succeed({ exitCode, report, stdout, stderr }))
+    })
+    return Effect.sync(() => {
+      if (!settled) {
+        settled = true
+        terminateChildSafely(proc)
+      }
+    })
+  }).pipe(
+    Effect.timeoutOption(Duration.millis(opts.timeoutMs ?? 30_000)),
+    Effect.flatMap((opt) =>
+      Option.isSome(opt)
+        ? Effect.succeed(opt.value)
+        : Effect.fail(new P2pClientError({ message: `sync-model timed out: ${stderr}` }))
     )
   )
   return p2pClientRuntime.runPromise(effect)

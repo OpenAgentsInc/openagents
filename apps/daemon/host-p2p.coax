@@ -15,6 +15,7 @@
 #load "@coax/crypto/hkdf.coax";
 #load "@coax/crypto/chacha20_poly1305.coax";
 #load "@coax/bittorrent/dht_keep.coax";
+#load "@coax/bittorrent/lsd.coax";
 #load "@coax/net/udp_wan.coax";
 #load "@coax/p2p/endpoint_addr.coax";
 #load "@coax/p2p/alpn_router.coax";
@@ -25,6 +26,7 @@
 #load "@coax/p2p/bao_stream.coax";
 #load "@coax/p2p/quic_frame.coax";
 #load "@psionic/peer/link-p2p.coax";
+#load "@psionic/tensor-delta-sync.coax";
 #load "../../runtime/cloud/sandbox-p2p-policy.coax";
 #load "../../runtime/local/pylon-route-policy.coax";
 
@@ -414,9 +416,19 @@ hp2p_cmd_recv_blob :: (args: [] Args) -> int #effects(all) {
   seed_hex := args_value(args, "--key-seed-hex", "");
   relay_ws := args_value(args, "--relay", "");
   relay_pub := args_value(args, "--relay-public-url", relay_ws);
+  airgapped := args_has(args, "--airgapped") || args_has(args, "--lan-only");
   timeout_s := hs_atoi(args_value(args, "--timeout-s", "30"));
   if timeout_s < 2 { timeout_s = 30; }
   exit_on_deny := args_has(args, "--exit-on-deny");
+
+  if airgapped {
+    eg := hp2p_check_airgap_cli_egress(args, true);
+    if eg != PYLON_AIRGAP_OK {
+      tool_err("p2p recv-blob: refused by #authority airgap policy: ");
+      tool_errln(pylon_airgap_refusal_name(eg));
+      return 3;
+    }
+  }
 
   if permit_file.count == 0 || brain_pk_hex.count != 64 || out_file.count == 0 {
     tool_errln("p2p recv-blob: --permit, --brain-pubkey (64 hex), and --out are required");
@@ -768,11 +780,22 @@ hp2p_cmd_send_blob :: (args: [] Args) -> int #effects(all) {
   seed_hex := args_value(args, "--key-seed-hex", "");
   relay_ws := args_value(args, "--relay", "");
   relay_pub := args_value(args, "--relay-public-url", relay_ws);
+  airgapped := args_has(args, "--airgapped") || args_has(args, "--lan-only");
   relay_only := args_has(args, "--relay-only");
-  direct_only := args_has(args, "--direct-only");
+  direct_only := args_has(args, "--direct-only") || airgapped;
   tamper_block := hs_atoi(args_value(args, "--tamper-block", "-1"));
   timeout_s := hs_atoi(args_value(args, "--timeout-s", "30"));
   if timeout_s < 2 { timeout_s = 30; }
+
+  if airgapped {
+    eg := hp2p_check_airgap_cli_egress(args, true);
+    if relay_only { eg = PYLON_AIRGAP_REFUSE_RELAY_FALLBACK; }
+    if eg != PYLON_AIRGAP_OK {
+      tool_err("p2p send-blob: refused by #authority airgap policy: ");
+      tool_errln(pylon_airgap_refusal_name(eg));
+      return 3;
+    }
+  }
 
   if permit_file.count == 0 || brain_pk_hex.count != 64 || in_file.count == 0 || peer_addr_file.count == 0 {
     tool_errln("p2p send-blob: --permit, --brain-pubkey, --file, and --peer-addr are required");
@@ -882,6 +905,14 @@ hp2p_cmd_send_blob :: (args: [] Args) -> int #effects(all) {
   if !use_relay && np_ip > 0 && peer_port > 0 {
     ip4: [4] u8;
     if htun_parse_ipv4(cast(string) peer_ip_b[0..<np_ip], ip4[..]) {
+      if airgapped {
+        eg_ip := pylon_airgap_admit_egress(true, PYLON_EGRESS_DIRECT_UDP_LAN, pylon_is_lan_ipv4(ip4[0], ip4[1], ip4[2], ip4[3]));
+        if eg_ip != PYLON_AIRGAP_OK {
+          tool_err("p2p send-blob: refused non-LAN peer IP in --airgapped mode: ");
+          tool_errln(pylon_airgap_refusal_name(eg_ip));
+          return 3;
+        }
+      }
       udp_fd = cxudp2_bind(CXSOCK_IPV4, 0, 0);
       if udp_fd >= 0 {
         peer_ep = udp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], peer_port);
@@ -1495,12 +1526,24 @@ hp2p_cmd_serve :: (args: [] Args) -> int #effects(all) {
   seed_hex := args_value(args, "--key-seed-hex", "");
   addr_file := args_value(args, "--addr-file", "");
   allow_peer_hex := args_value(args, "--allow-peer", "");
+  allowlist_file := args_value(args, "--allowlist", "");
+  airgapped := args_has(args, "--airgapped") || args_has(args, "--lan-only");
+  use_lsd := args_has(args, "--lsd");
   blob_file := args_value(args, "--blob-file", "");
   git_bundle_file := args_value(args, "--git-bundle", "");
   gossip_file := args_value(args, "--gossip-file", "");
   timeout_s := hs_atoi(args_value(args, "--timeout-s", "30"));
   if timeout_s < 2 { timeout_s = 30; }
   max_reqs := hs_atoi(args_value(args, "--max-reqs", "0"));
+
+  if airgapped {
+    eg := hp2p_check_airgap_cli_egress(args, true);
+    if eg != PYLON_AIRGAP_OK {
+      tool_err("p2p serve: refused by #authority airgap policy: ");
+      tool_errln(pylon_airgap_refusal_name(eg));
+      return 3;
+    }
+  }
 
   sk64: [64] u8; pk32: [32] u8; pk_hex: [64] u8;
   defer { secure_zero(sk64[..]); }
@@ -1518,6 +1561,21 @@ hp2p_cmd_serve :: (args: [] Args) -> int #effects(all) {
   allow_id32: [32] u8;
   if allow_peer_hex.count == 64 && hp2p_hex_decode_exact(allow_peer_hex, allow_id32[..], 32) {
     has_allow = true;
+  }
+  al_arr: [1] Hp2pAirgapAllowlist;
+  has_allowlist_file := false;
+  if allowlist_file.count > 0 {
+    albuf: [32768] u8;
+    aln := fs_read(allowlist_file, albuf[..]);
+    if aln <= 0 || !hp2p_parse_airgap_allowlist_json(cast(string) albuf[0..<aln], al_arr[..]) {
+      tool_errln("p2p serve: invalid --allowlist JSON");
+      return 3;
+    }
+    has_allowlist_file = true;
+  }
+  if airgapped && !has_allow && !has_allowlist_file && !use_lsd {
+    tool_errln("p2p serve: --airgapped requires --allowlist, --allow-peer, or --lsd");
+    return 3;
   }
 
   // Register ALL 7 canonical OpenAgents ALPNs on ONE #authority P2pAlpnRouter!
@@ -1640,7 +1698,23 @@ hp2p_cmd_serve :: (args: [] Args) -> int #effects(all) {
     smsg: [256] u8;
     smn := hp2p_srv_sig_msg(alpn_s, cli_id, pk32[..], nonce16, smsg[..]);
     sig_ok := smn > 0 && ed25519_verify(cli_sig, smsg[0..<smn], cli_id);
-    in_allow := !has_allow || cb_ct_equal(cli_id, allow_id32[..]) == CB_MAX64;
+    has_any_allow := has_allow || has_allowlist_file;
+    in_allow := !has_any_allow ||
+      (has_allow && cb_ct_equal(cli_id, allow_id32[..]) == CB_MAX64) ||
+      (has_allowlist_file && hp2p_allowlist_contains(al_arr[..], cli_id));
+    if airgapped {
+      ag_peer := pylon_airgap_admit_peer(
+        true, false, sig_ok, false, hp2p_udp_ep_is_lan(peer_ep),
+        has_any_allow, in_allow, use_lsd, false
+      );
+      if ag_peer != PYLON_AIRGAP_OK {
+        handled_reqs += 1;
+        den: [96] u8;
+        dn := hp2p_encode_deny(pylon_airgap_refusal_name(ag_peer), den[..]);
+        _ = hp2p_send_msg(false, rc_dummy[..], cli_id, udp_fd, peer_ep, carrier[..], utp_tx_ring[..], den[0..<dn]);
+        continue;
+      }
+    }
 
     if alpn_s == P2P_ALPN_STR_PYLON_ROUTE {
       handled_reqs += 1;
@@ -2615,10 +2689,1471 @@ hp2p_cmd_p2p :: (args: [] Args, sub: string) -> int #effects(all) {
   if sub == "psionic-mesh" { return hp2p_cmd_psionic_mesh(args); }
   if sub == "serve"        { return hp2p_cmd_serve(args); }
   if sub == "call"         { return hp2p_cmd_call(args); }
-  if sub == "sign-record"  { return hp2p_cmd_sign_record(args); }
-  if sub == "routes"       { return hp2p_cmd_routes(args); }
-  tool_errln("usage: openagents-host p2p recv-blob|send-blob|sync-refs|psionic-mesh|serve|call|sign-record|routes ...");
+  if sub == "sign-record"   { return hp2p_cmd_sign_record(args); }
+  if sub == "sign-manifest" { return hp2p_cmd_sign_manifest(args); }
+  if sub == "routes"        { return hp2p_cmd_routes(args); }
+  if sub == "sync-model"    { return hp2p_cmd_sync_model(args); }
+  tool_errln("usage: openagents-host p2p recv-blob|send-blob|sync-refs|psionic-mesh|serve|call|sign-record|sign-manifest|routes|sync-model ...");
   return 2;
+}
+
+// ---- Air-Gapped LAN-First Multi-Node Tensor-Delta Fanout (/openagents/psionic-blob/1, #14624) ----
+
+HP2P_TD_MAX_PEERS         :: 16;
+HP2P_TD_MAX_ALLOW         :: 64;
+HP2P_TD_MSG_ANNOUNCE_BF   :: cast(u8) 0x11;
+HP2P_TD_MSG_BF_RESP       :: cast(u8) 0x12;
+HP2P_TD_MSG_GET_MANIFEST  :: cast(u8) 0x13;
+HP2P_TD_MSG_MANIFEST_RESP :: cast(u8) 0x14;
+HP2P_TD_MSG_GET_HEADER    :: cast(u8) 0x15;
+HP2P_TD_MSG_GET_TENSOR    :: cast(u8) 0x16;
+HP2P_TD_MSG_RANGE_HEAD    :: cast(u8) 0x17;
+HP2P_TD_MSG_UPDATE_HAVE   :: cast(u8) 0x18;
+
+HP2P_TD_RANGE_HEADER :: cast(u8) 1;
+HP2P_TD_RANGE_TENSOR :: cast(u8) 2;
+HP2P_TD_RANGE_HEAD_BYTES :: 82;
+
+Hp2pAllowPeer :: struct {
+  endpoint_id: [32] u8;
+  endpoint_id_hex: [64] u8;
+  has_addr: bool;
+  ip4: [4] u8;
+  port: int;
+  is_publisher: bool;
+}
+
+Hp2pAirgapAllowlist :: struct {
+  ok: bool;
+  airgapped: bool;
+  allow_lsd: bool;
+  has_signer_pin: bool;
+  signer_pk: [32] u8;
+  signer_pk_hex: [64] u8;
+  peers: [HP2P_TD_MAX_ALLOW] Hp2pAllowPeer;
+  npeers: int;
+}
+
+Hp2pTdBitfieldFrame :: struct {
+  ok: bool;
+  op: u8;
+  manifest_root: [32] u8;
+  tensor_count: int;
+  bf_len: int;
+  bitfield: [PYLON_TENSOR_BITFIELD_BYTES] u8;
+}
+
+Hp2pTdRangeHead :: struct {
+  ok: bool;
+  range_kind: u8;
+  tensor_idx: int;
+  total_bytes: int;
+  total_blocks: int;
+  merkle_root: [32] u8;
+  sha256: [32] u8;
+}
+
+hp2p_udp_ep_is_lan :: (ep: UdpEndpoint) -> bool #effects(all) {
+  if ep.family != CXSOCK_IPV4 { return false; }
+  return pylon_is_lan_ipv4(ep.addr[0], ep.addr[1], ep.addr[2], ep.addr[3]);
+}
+
+hp2p_check_airgap_cli_egress :: (args: [] Args, airgapped: bool) -> int #effects(all) {
+  if !airgapped { return PYLON_AIRGAP_OK; }
+  if args_has(args, "--tracker") {
+    return pylon_airgap_admit_egress(true, PYLON_EGRESS_PUBLIC_TRACKER, false);
+  }
+  if args_has(args, "--nostr-relay") {
+    return pylon_airgap_admit_egress(true, PYLON_EGRESS_PUBLIC_NOSTR_RELAY, false);
+  }
+  if args_has(args, "--http-fallback") || args_has(args, "--hf-url") {
+    return pylon_airgap_admit_egress(true, PYLON_EGRESS_HTTP_HF_FALLBACK, false);
+  }
+  if args_has(args, "--relay") || args_has(args, "--relay-only") {
+    return pylon_airgap_admit_egress(true, PYLON_EGRESS_EXTERNAL_RELAY, false);
+  }
+  return PYLON_AIRGAP_OK;
+}
+
+hp2p_parse_airgap_allowlist_json :: (raw: string, out: [] Hp2pAirgapAllowlist) -> bool #effects(all) {
+  if out.count < 1 || raw.count < 2 { return false; }
+  out[0] = Hp2pAirgapAllowlist.{};
+  nodes: [512] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], raw, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT { return false; }
+  d := dv[0];
+  sb: [64] u8;
+  sn := hs_jstr(d, 0, "schema", sb[..]);
+  if cast(string) sb[0..<sn] != PYLON_SCHEMA_AIRGAP_ALLOWLIST { return false; }
+  ag_n := jv_get(d, 0, "airgapped");
+  if ag_n >= 0 { out[0].airgapped = jv_bool(d, ag_n); }
+  lsd_n := jv_get(d, 0, "allowLsd");
+  if lsd_n >= 0 { out[0].allow_lsd = jv_bool(d, lsd_n); }
+
+  sp_b: [64] u8;
+  sp_n := hs_jstr(d, 0, "signerPubkeyHex", sp_b[..]);
+  if sp_n > 0 {
+    if sp_n != 64 || !pylon_is_hex64(cast(string) sp_b[..]) ||
+       !hp2p_hex_decode_exact(cast(string) sp_b[..], out[0].signer_pk[..], 32) {
+      return false;
+    }
+    for i: 0..<64 { out[0].signer_pk_hex[i] = sp_b[i]; }
+    out[0].has_signer_pin = true;
+  }
+
+  parr := jv_get(d, 0, "peers");
+  if parr < 0 || jv_kind(d, parr) != JV_ARRAY { return false; }
+  plen := jv_len(d, parr);
+  for idx: 0..<plen {
+    if out[0].npeers >= HP2P_TD_MAX_ALLOW { break; }
+    item := jv_at(d, parr, idx);
+    if item < 0 || jv_kind(d, item) != JV_OBJECT { return false; }
+    ep_b: [64] u8;
+    ep_n := hs_jstr(d, item, "endpointIdHex", ep_b[..]);
+    if ep_n != 64 || !pylon_is_hex64(cast(string) ep_b[..]) { return false; }
+    p: Hp2pAllowPeer;
+    if !hp2p_hex_decode_exact(cast(string) ep_b[..], p.endpoint_id[..], 32) { return false; }
+    for i: 0..<64 { p.endpoint_id_hex[i] = ep_b[i]; }
+    ip_b: [64] u8;
+    ip_n := hs_jstr(d, item, "ip", ip_b[..]);
+    pnode := jv_get(d, item, "port");
+    pp := ifx pnode >= 0 then jv_int(d, pnode, 0) else 0;
+    if ip_n > 0 && pp > 0 && pp <= 65535 {
+      if !htun_parse_ipv4(cast(string) ip_b[0..<ip_n], p.ip4[..]) { return false; }
+      p.port = pp;
+      p.has_addr = true;
+    }
+    rb: [32] u8;
+    rn := hs_jstr(d, item, "role", rb[..]);
+    if rn > 0 && cast(string) rb[0..<rn] == "publisher" { p.is_publisher = true; }
+    out[0].peers[out[0].npeers] = p;
+    out[0].npeers += 1;
+  }
+  out[0].ok = true;
+  return true;
+}
+
+hp2p_allowlist_contains :: (al: [] Hp2pAirgapAllowlist, peer_id32: [] u8) -> bool #effects(all) {
+  if al.count < 1 || !al[0].ok || peer_id32.count != 32 { return false; }
+  for i: 0..<al[0].npeers {
+    if cb_ct_equal(al[0].peers[i].endpoint_id[..], peer_id32) == CB_MAX64 { return true; }
+  }
+  return false;
+}
+
+// Formats a BEP 14 LAN multicast announce packet for a target tensor manifest root (first 20 bytes as infohash).
+hp2p_build_lsd_announce_for_manifest :: (
+  listen_port: int,
+  manifest_root32: [] u8,
+  cookie: string,
+  out: [] u8
+) -> int #effects(all) {
+  if manifest_root32.count < 20 { return -1; }
+  ihs: [1][20] u8;
+  for i: 0..<20 { ihs[0][i] = manifest_root32[i]; }
+  return bt_lsd_format_announce(false, listen_port, ihs[..], cookie, out);
+}
+
+// Canonical Ed25519 request signing transcript for `/openagents/psionic-blob/1` tensor-delta swarm opcodes:
+//   "oa-psionic-td-v1\0" || "/openagents/psionic-blob/1\0" || op(1) ||
+//   client_id(32) || server_id(32) || manifest_root(32) || be32(arg0) || nonce(16)
+hp2p_td_req_sig_msg :: (
+  op: u8,
+  client_id32: [] u8,
+  server_id32: [] u8,
+  manifest_root32: [] u8,
+  arg0: u32,
+  nonce16: [] u8,
+  out: [] u8
+) -> int #effects(all) {
+  if client_id32.count != 32 || server_id32.count != 32 || manifest_root32.count != 32 || nonce16.count != 16 || out.count < 192 {
+    return -1;
+  }
+  pos := 0;
+  pos = hs_cat(out, pos, "oa-psionic-td-v1"); out[pos] = 0; pos += 1;
+  pos = hs_cat(out, pos, P2P_ALPN_STR_PSIONIC_BLOB); out[pos] = 0; pos += 1;
+  out[pos] = op; pos += 1;
+  for i: 0..<32 { out[pos + i] = client_id32[i]; } pos += 32;
+  for i: 0..<32 { out[pos + i] = server_id32[i]; } pos += 32;
+  for i: 0..<32 { out[pos + i] = manifest_root32[i]; } pos += 32;
+  p2p_blob_be32_put(out, pos, arg0); pos += 4;
+  for i: 0..<16 { out[pos + i] = nonce16[i]; } pos += 16;
+  return pos;
+}
+
+// Encodes bitfield announce/response body:
+//   op(1) || manifest_root(32) || be16(tensor_count) || u8(bf_len) || bitfield(bf_len)
+hp2p_encode_td_bitfield :: (
+  op: u8,
+  manifest_root32: [] u8,
+  tensor_count: int,
+  bf: [] u8,
+  out: [] u8
+) -> int #effects(all) {
+  if manifest_root32.count != 32 || !pylon_bitfield_valid(bf, tensor_count) { return -1; }
+  need := 36 + bf.count;
+  if out.count < need { return -1; }
+  out[0] = op;
+  for i: 0..<32 { out[1 + i] = manifest_root32[i]; }
+  out[33] = cast,trunc(u8) (tensor_count >> 8);
+  out[34] = cast,trunc(u8) tensor_count;
+  out[35] = cast,trunc(u8) bf.count;
+  for i: 0..<bf.count { out[36 + i] = bf[i]; }
+  return need;
+}
+
+hp2p_decode_td_bitfield :: (raw: [] u8) -> Hp2pTdBitfieldFrame #effects(all) {
+  res := Hp2pTdBitfieldFrame.{};
+  if raw.count < 37 { return res; }
+  op := raw[0];
+  if op != HP2P_TD_MSG_ANNOUNCE_BF && op != HP2P_TD_MSG_BF_RESP { return res; }
+  tc := (cast(int) raw[33] << 8) | cast(int) raw[34];
+  bflen := cast(int) raw[35];
+  if raw.count != 36 + bflen || bflen > PYLON_TENSOR_BITFIELD_BYTES { return res; }
+  if !pylon_bitfield_valid(raw[36..<36 + bflen], tc) { return res; }
+  res.ok = true;
+  res.op = op;
+  for i: 0..<32 { res.manifest_root[i] = raw[1 + i]; }
+  res.tensor_count = tc;
+  res.bf_len = bflen;
+  for i: 0..<bflen { res.bitfield[i] = raw[36 + i]; }
+  return res;
+}
+
+// Encodes TD_MSG_RANGE_HEAD (82 bytes):
+//   [0x17][range_kind(1)][be32(tensor_idx)][be64(total_bytes)][be32(total_blocks)][merkle_root(32)][sha256(32)]
+hp2p_encode_td_range_head :: (
+  range_kind: u8,
+  tensor_idx: int,
+  total_bytes: int,
+  total_blocks: int,
+  merkle_root32: [] u8,
+  sha256_32: [] u8,
+  out: [] u8
+) -> int #effects(all) {
+  if out.count < HP2P_TD_RANGE_HEAD_BYTES || merkle_root32.count != 32 || sha256_32.count != 32 ||
+     total_bytes < 0 || total_blocks <= 0 {
+    return -1;
+  }
+  out[0] = HP2P_TD_MSG_RANGE_HEAD;
+  out[1] = range_kind;
+  p2p_blob_be32_put(out, 2, cast(u32) tensor_idx);
+  p2p_blob_be64_put(out, 6, cast(u64) total_bytes);
+  p2p_blob_be32_put(out, 14, cast(u32) total_blocks);
+  for i: 0..<32 { out[18 + i] = merkle_root32[i]; }
+  for i: 0..<32 { out[50 + i] = sha256_32[i]; }
+  return HP2P_TD_RANGE_HEAD_BYTES;
+}
+
+hp2p_decode_td_range_head :: (raw: [] u8) -> Hp2pTdRangeHead #effects(all) {
+  res := Hp2pTdRangeHead.{};
+  if raw.count != HP2P_TD_RANGE_HEAD_BYTES || raw[0] != HP2P_TD_MSG_RANGE_HEAD { return res; }
+  rk := raw[1];
+  if rk != HP2P_TD_RANGE_HEADER && rk != HP2P_TD_RANGE_TENSOR { return res; }
+  res.ok = true;
+  res.range_kind = rk;
+  res.tensor_idx = cast(int) p2p_blob_be32_get(raw, 2);
+  res.total_bytes = cast(int) p2p_blob_be64_get(raw, 6);
+  res.total_blocks = cast(int) p2p_blob_be32_get(raw, 14);
+  for i: 0..<32 {
+    res.merkle_root[i] = raw[18 + i];
+    res.sha256[i] = raw[50 + i];
+  }
+  return res;
+}
+
+// Streams byte range `[range_off ..< range_off + range_len]` from `path` in 16 KiB blocks,
+// computing BEP 52 Merkle leaves + root AND exact range SHA-256 without loading whole files into RAM.
+hp2p_hash_range_bep52 :: (
+  path: string,
+  range_off: int,
+  range_len: int,
+  out_leaves32: [] u8,
+  out_root32: [] u8,
+  out_sha256_32: [] u8
+) -> int #effects(all) {
+  if range_off < 0 || range_len < 0 || out_root32.count < 32 || out_sha256_32.count < 32 { return -1; }
+  leaf_count := ifx range_len == 0 then 1 else bt_merkle_ceil_blocks(range_len);
+  if leaf_count <= 0 || leaf_count > HP2P_MAX_BLOCKS || out_leaves32.count < leaf_count * 32 { return -1; }
+  sha_st: [112] u8;
+  if sha256_init(sha_st[..]) != SHA_OK { return -1; }
+  blk: [P2P_BLOB_BLOCK_BYTES] u8;
+  for bi: 0..<leaf_count {
+    off := range_off + bi * P2P_BLOB_BLOCK_BYTES;
+    rem := range_len - bi * P2P_BLOB_BLOCK_BYTES;
+    if rem < 0 { rem = 0; }
+    take := ifx rem > P2P_BLOB_BLOCK_BYTES then P2P_BLOB_BLOCK_BYTES else rem;
+    if take > 0 {
+      got := fs_read_at(path, off, blk[0..<take]);
+      if got != take { return -1; }
+      if sha256_update_checked(sha_st[..], blk[0..<take], false) != SHA_OK { return -1; }
+    }
+    if !bt_sha256_bytes(blk[0..<take], out_leaves32[bi * 32..<bi * 32 + 32]) { return -1; }
+  }
+  if sha256_final_checked(sha_st[..], out_sha256_32[0..<32], false) != SHA_OK { return -1; }
+  padded := bt_merkle_next_pow2(leaf_count);
+  if !bt_merkle_root_from_leaves(out_leaves32[0..<leaf_count * 32], leaf_count, padded, out_root32[0..<32]) {
+    return -1;
+  }
+  return leaf_count;
+}
+
+hp2p_emit_sync_refusal :: (airgapped: bool, code: int) #effects(all) {
+  rb: [512] u8; ro: [1] Jo; jo_start(ro[..], rb[..]);
+  jo_obj(ro[..]);
+  jo_key(ro[..], "schema"); jo_str(ro[..], PYLON_SCHEMA_TENSOR_SYNC_REPORT);
+  jo_key(ro[..], "version"); jo_int(ro[..], 1);
+  jo_key(ro[..], "ok"); jo_bool(ro[..], false);
+  jo_key(ro[..], "airgapped"); jo_bool(ro[..], airgapped);
+  jo_key(ro[..], "alpn"); jo_str(ro[..], P2P_ALPN_STR_PSIONIC_BLOB);
+  jo_key(ro[..], "transport"); jo_str(ro[..], "direct_udp_lan");
+  jo_key(ro[..], "refusalCode"); jo_str(ro[..], pylon_airgap_refusal_name(code));
+  jo_key(ro[..], "externalEgressCalls"); jo_int(ro[..], 0);
+  jo_end(ro[..]);
+  hs_outln(cast(string) rb[0..<ro[0].n]);
+}
+
+// `openagents-host p2p sign-manifest --in <model.gguf|safetensors> --key-seed-hex <hex> --out <file.psig>`
+hp2p_cmd_sign_manifest :: (args: [] Args) -> int #effects(all) {
+  in_file := args_value(args, "--in", "");
+  seed_hex := args_value(args, "--key-seed-hex", "");
+  out_file := args_value(args, "--out", "");
+  if in_file.count == 0 || seed_hex.count != 64 {
+    tool_errln("p2p sign-manifest: --in and --key-seed-hex (64 hex) are required");
+    return 2;
+  }
+  seed32: [32] u8;
+  defer { secure_zero(seed32[..]); }
+  if !hp2p_hex_decode_exact(seed_hex, seed32[..], 32) {
+    tool_errln("p2p sign-manifest: invalid --key-seed-hex");
+    return 2;
+  }
+
+  fbuf: [1048576] u8;
+  fn := fs_read(in_file, fbuf[..]);
+  if fn <= 4 {
+    tool_errln("p2p sign-manifest: failed to read --in model file");
+    return 2;
+  }
+
+  is_gguf := fbuf[0] == 'G' && fbuf[1] == 'G' && fbuf[2] == 'U' && fbuf[3] == 'F';
+  tensors: [64] TmTensor;
+  meta_w: [64] PgMeta; meta_t: [64] PgMeta;
+  pg_t: [64] PgTensor; pg_tmp: [64] PgTensor;
+  meta32: [32] u8;
+  empty_b: [1] u8;
+  insp: TmInspectResult;
+  if is_gguf {
+    insp = tm_inspect_gguf_header(
+      fbuf[0..<fn], fn, tensors[..],
+      meta_w[..], meta_t[..], pg_t[..], pg_tmp[..],
+      meta32[..], empty_b[0..<0], empty_b[0..<0]
+    );
+  } else {
+    insp = tm_inspect_safetensors_header(fbuf[0..<fn], fn, tensors[..], meta32[..]);
+  }
+  if insp.status != TmStatus.ok {
+    tool_errln("p2p sign-manifest: failed to inspect GGUF/Safetensors header");
+    return 3;
+  }
+  if tm_hash_tensors_mem(fbuf[0..<fn], tensors[..], insp.tensor_count) != TmStatus.ok {
+    tool_errln("p2p sign-manifest: failed to hash model tensors");
+    return 3;
+  }
+
+  mbuf: [32768] u8;
+  root32: [32] u8;
+  sr := tm_serialize_body(insp.format, meta32[..], tensors[..], insp.tensor_count, mbuf[..], root32[..]);
+  if sr.status != TmStatus.ok {
+    tool_errln("p2p sign-manifest: failed to serialize manifest body");
+    return 3;
+  }
+  pk32: [32] u8; sig64: [64] u8;
+  if !tm_sign_ed25519(root32[..], seed32[..], pk32[..], sig64[..]) {
+    tool_errln("p2p sign-manifest: Ed25519 signing failed");
+    return 1;
+  }
+  tot := tm_append_sig_line(TM_ALG_ED25519, pk32[..], sig64[..], mbuf[..], sr.total_len);
+  if tot <= 0 {
+    tool_errln("p2p sign-manifest: failed to append signature line");
+    return 1;
+  }
+  if out_file.count > 0 {
+    if !fs_write(out_file, cast(string) mbuf[0..<tot]) {
+      tool_errln("p2p sign-manifest: failed to write --out");
+      return 1;
+    }
+  }
+  rhex: [64] u8; phex: [64] u8;
+  _ = p2p_hex_encode(root32[..], rhex[..]);
+  _ = p2p_hex_encode(pk32[..], phex[..]);
+  jb: [512] u8; jo: [1] Jo; jo_start(jo[..], jb[..]);
+  jo_obj(jo[..]);
+  jo_key(jo[..], "ok"); jo_bool(jo[..], true);
+  jo_key(jo[..], "format"); jo_str(jo[..], ifx insp.format == TM_FMT_GGUF_V3 then "gguf-v3" else "safetensors");
+  jo_key(jo[..], "tensors"); jo_int(jo[..], insp.tensor_count);
+  jo_key(jo[..], "dataOffset"); jo_int(jo[..], insp.data_offset);
+  jo_key(jo[..], "fileBytes"); jo_int(jo[..], fn);
+  jo_key(jo[..], "manifestRootHex"); jo_str(jo[..], cast(string) rhex[..]);
+  jo_key(jo[..], "signerPubkeyHex"); jo_str(jo[..], cast(string) phex[..]);
+  jo_end(jo[..]);
+  hs_outln(cast(string) jb[0..<jo[0].n]);
+  return 0;
+}
+
+HP2P_TD_MAX_MODEL_BYTES :: 1048576;
+HP2P_TD_MAX_TENSORS     :: 64;
+HP2P_TD_REQ_HDR_BYTES   :: 153;
+
+Hp2pTdPeerInfo :: struct {
+  admitted: bool;
+  is_publisher: bool;
+  endpoint_id: [32] u8;
+  endpoint_id_hex: [64] u8;
+  ip4: [4] u8;
+  port: int;
+  load: int;
+  tensors_fetched: int;
+  bytes_fetched: int;
+}
+
+hp2p_td_join_path :: (dir: string, leaf: string, out: [] u8) -> string #effects(all) {
+  n := hs_cat(out, 0, dir);
+  if n > 0 && out[n - 1] != '/' && n < out.count { out[n] = '/'; n += 1; }
+  n = hs_cat(out, n, leaf);
+  return cast(string) out[0..<n];
+}
+
+hp2p_td_load_peer_addr :: (addr_path: string, out_peer: [] Hp2pTdPeerInfo) -> bool #effects(all) {
+  if out_peer.count < 1 || addr_path.count == 0 { return false; }
+  abuf: [2048] u8;
+  an := fs_read(addr_path, abuf[..]);
+  if an <= 0 { return false; }
+  anodes: [64] JvNode; adv: [1] Jv;
+  if !jv_parse(adv[..], cast(string) abuf[0..<an], anodes[..]) || jv_kind(adv[0], 0) != JV_OBJECT { return false; }
+  pid_hex: [64] u8;
+  pid_n := hs_jstr(adv[0], 0, "endpointIdHex", pid_hex[..]);
+  if pid_n != 64 || !pylon_is_hex64(cast(string) pid_hex[..]) ||
+     !hp2p_hex_decode_exact(cast(string) pid_hex[..], out_peer[0].endpoint_id[..], 32) {
+    return false;
+  }
+  for i: 0..<64 { out_peer[0].endpoint_id_hex[i] = pid_hex[i]; }
+  ip_b: [64] u8; np_ip := 0; port := 0;
+  addrs_n := jv_get(adv[0], 0, "addrs");
+  if addrs_n >= 0 && jv_kind(adv[0], addrs_n) == JV_ARRAY {
+    for ai: 0..<jv_len(adv[0], addrs_n) {
+      item := jv_at(adv[0], addrs_n, ai);
+      if item < 0 || jv_kind(adv[0], item) != JV_OBJECT { continue; }
+      kb: [16] u8; kn := hs_jstr(adv[0], item, "kind", kb[..]);
+      if cast(string) kb[0..<kn] == "ipv4" {
+        np_ip = hs_jstr(adv[0], item, "ip", ip_b[..]);
+        pn := jv_get(adv[0], item, "port");
+        if pn >= 0 { port = jv_int(adv[0], pn, 0); }
+        break;
+      }
+    }
+  }
+  if np_ip <= 0 || port <= 0 || port > 65535 { return false; }
+  if !htun_parse_ipv4(cast(string) ip_b[0..<np_ip], out_peer[0].ip4[..]) { return false; }
+  out_peer[0].port = port;
+  return true;
+}
+
+hp2p_td_utp_connect :: (
+  ip4: [] u8,
+  port: int,
+  carrier: [] P2pUtpCarrier,
+  tx_ring: [] u8,
+  rx_ring: [] u8,
+  out_ep: [] UdpEndpoint
+) -> int #effects(all) {
+  if ip4.count < 4 || port <= 0 || port > 65535 || out_ep.count < 1 { return -1; }
+  udp_fd := cxudp2_bind(CXSOCK_IPV4, 0, 0);
+  if udp_fd < 0 { return -1; }
+  out_ep[0] = udp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], port);
+  rb: [2] u8;
+  conn_id := 11000;
+  if cxrand_draw(rb[..], 2) == 0 {
+    conn_id = 1000 + ((cast(int) rb[0] << 8) | cast(int) rb[1]) % 50000;
+  }
+  _ = p2p_utp_carrier_init(carrier, conn_id, 1, 25000, cxsock_now_ms() * 1000);
+  pkt_tx: [2048] u8; pkt_rx: [2048] u8;
+  sn := bt_utp_start_connect(carrier[0].utp[..], cxsock_now_ms() * 1000, pkt_tx[..]);
+  if sn > 0 { _ = udp_send_ep(udp_fd, out_ep[0], pkt_tx[0..<sn]); }
+  syn_dl := cxsock_now_ms() + 2500;
+  while cxsock_now_ms() < syn_dl && carrier[0].utp[0].state != BT_UTP_CONNECTED {
+    rv := udp_recv_ep(udp_fd, pkt_rx[..]);
+    if rv.status == 0 && rv.bytes > 0 {
+      _ = p2p_utp_on_udp(carrier, rx_ring, cxsock_now_ms() * 1000, pkt_rx[0..<rv.bytes]);
+    } else {
+      rn := bt_utp_poll_send(carrier[0].utp[..], tx_ring, cxsock_now_ms() * 1000, pkt_tx[..]);
+      if rn > 0 { _ = udp_send_ep(udp_fd, out_ep[0], pkt_tx[0..<rn]); }
+      _ = cxproc_sleep_ms(3);
+    }
+  }
+  if carrier[0].utp[0].state != BT_UTP_CONNECTED {
+    _ = cxudp2_close(udp_fd);
+    return -1;
+  }
+  return udp_fd;
+}
+
+hp2p_td_pump_udp :: (
+  udp_fd: int,
+  peer_ep: UdpEndpoint,
+  carrier: [] P2pUtpCarrier,
+  tx_ring: [] u8,
+  rx_ring: [] u8
+) #effects(all) {
+  pkt_rx: [2048] u8; pkt_tx: [2048] u8;
+  now_us := cxsock_now_ms() * 1000;
+  for _: 0..<32 {
+    rv := udp_recv_ep(udp_fd, pkt_rx[..]);
+    if rv.status != 0 || rv.bytes <= 0 { break; }
+    _ = p2p_utp_on_udp(carrier, rx_ring, now_us, pkt_rx[0..<rv.bytes]);
+  }
+  for _: 0..<16 {
+    pn := bt_utp_poll_send(carrier[0].utp[..], tx_ring, now_us, pkt_tx[..]);
+    if pn <= 0 { break; }
+    _ = udp_send_ep(udp_fd, peer_ep, pkt_tx[0..<pn]);
+  }
+}
+
+hp2p_td_build_req :: (
+  op: u8,
+  sk64: [] u8,
+  pk32: [] u8,
+  srv_pk32: [] u8,
+  mroot32: [] u8,
+  arg0: u32,
+  body: [] u8,
+  out: [] u8
+) -> int #effects(all) {
+  need := HP2P_TD_REQ_HDR_BYTES + body.count;
+  if out.count < need { return -1; }
+  nonce16: [16] u8;
+  if cxrand_draw(nonce16[..], 16) != 0 { return -1; }
+  smsg: [256] u8;
+  smn := hp2p_td_req_sig_msg(op, pk32, srv_pk32, mroot32, arg0, nonce16[..], smsg[..]);
+  sig64: [64] u8;
+  if smn <= 0 || !bt_keep_sign_expanded(sk64, pk32, smsg[0..<smn], sig64[..]) { return -1; }
+  pos := 0;
+  out[pos] = 'T'; pos += 1; out[pos] = '1'; pos += 1;
+  out[pos] = op; pos += 1;
+  for i: 0..<32 { out[pos + i] = pk32[i]; } pos += 32;
+  for i: 0..<16 { out[pos + i] = nonce16[i]; } pos += 16;
+  for i: 0..<64 { out[pos + i] = sig64[i]; } pos += 64;
+  for i: 0..<32 { out[pos + i] = mroot32[i]; } pos += 32;
+  p2p_blob_be32_put(out, pos, arg0); pos += 4;
+  out[pos] = cast,trunc(u8) (body.count >> 8);
+  out[pos + 1] = cast,trunc(u8) body.count;
+  pos += 2;
+  for i: 0..<body.count { out[pos + i] = body[i]; } pos += body.count;
+  return pos;
+}
+
+// Streams a byte range from `model_path` as TD_MSG_RANGE_HEAD + ACK-paced 16 KiB BEP 52 Merkle chunks.
+hp2p_td_send_range_bep52 :: (
+  udp_fd: int,
+  peer_ep: UdpEndpoint,
+  carrier: [] P2pUtpCarrier,
+  tx_ring: [] u8,
+  rx_ring: [] u8,
+  model_path: string,
+  range_kind: u8,
+  head_idx: int,
+  range_off: int,
+  range_len: int,
+  tamper_first_chunk: bool
+) -> bool #effects(all) {
+  leaves: [HP2P_MAX_BLOCKS * 32] u8;
+  mroot: [32] u8;
+  sha32: [32] u8;
+  nblocks := hp2p_hash_range_bep52(model_path, range_off, range_len, leaves[..], mroot[..], sha32[..]);
+  if nblocks <= 0 { return false; }
+
+  rh: [HP2P_TD_RANGE_HEAD_BYTES] u8;
+  if hp2p_encode_td_range_head(range_kind, head_idx, range_len, nblocks, mroot[..], sha32[..], rh[..]) != HP2P_TD_RANGE_HEAD_BYTES {
+    return false;
+  }
+  rc_dummy: [1] RelayConn;
+  dummy_id: [32] u8;
+  if !hp2p_send_msg(false, rc_dummy[..], dummy_id[..], udp_fd, peer_ep, carrier, tx_ring, rh[..]) {
+    return false;
+  }
+
+  padded := bt_merkle_next_pow2(nblocks);
+  sibs: [16 * 32] u8;
+  blk: [P2P_BLOB_BLOCK_BYTES] u8;
+  chunk_frame: [P2P_BLOB_HDR_BYTES + 16 * 32 + P2P_BLOB_BLOCK_BYTES] u8;
+  ack_buf: [256] u8;
+
+  for bi: 0..<nblocks {
+    depth := bt_merkle_siblings(leaves[0..<nblocks * 32], nblocks, padded, bi, sibs[..]);
+    if depth < 0 { return false; }
+    off := range_off + bi * P2P_BLOB_BLOCK_BYTES;
+    rem := range_len - bi * P2P_BLOB_BLOCK_BYTES;
+    if rem < 0 { rem = 0; }
+    take := ifx rem > P2P_BLOB_BLOCK_BYTES then P2P_BLOB_BLOCK_BYTES else rem;
+    if take > 0 {
+      if fs_read_at(model_path, off, blk[0..<take]) != take { return false; }
+    }
+    if tamper_first_chunk && bi == 0 && take > 0 {
+      blk[0] ^= 0x01; // Deliberate 1-byte tamper so receiver BEP 52 Merkle + SHA-256 catches it!
+    }
+    cfn := p2p_blob_encode_chunk(bi, nblocks, cast(u64) range_len, depth, sibs[0..<depth * 32], blk[0..<take], chunk_frame[..]);
+    if cfn <= 0 { return false; }
+    if !hp2p_send_msg(false, rc_dummy[..], dummy_id[..], udp_fd, peer_ep, carrier, tx_ring, chunk_frame[0..<cfn]) {
+      return false;
+    }
+    ack_dl := cxsock_now_ms() + 6000;
+    got_ack := false;
+    while cxsock_now_ms() < ack_dl && !got_ack {
+      hp2p_td_pump_udp(udp_fd, peer_ep, carrier, tx_ring, rx_ring);
+      fn := p2p_utp_pop_frame(carrier, ack_buf[..]);
+      if fn <= 0 { _ = cxproc_sleep_ms(1); continue; }
+      if ack_buf[0] == HP2P_MSG_DENY { return false; }
+      if ack_buf[0] == HP2P_MSG_ACK && fn == 5 {
+        if cast(int) p2p_blob_be32_get(ack_buf[..], 1) == bi { got_ack = true; }
+      } else if ack_buf[0] == HP2P_MSG_DONE {
+        got_ack = true;
+      }
+    }
+    if !got_ack { return false; }
+  }
+  return true;
+}
+
+// Receives a verified BEP 52 range over `/openagents/psionic-blob/1`, checking every 16 KiB
+// Merkle proof AND final range SHA-256 before returning PYLON_AIRGAP_OK.
+hp2p_td_rpc_fetch_range :: (
+  peer: Hp2pTdPeerInfo,
+  op: u8,
+  arg0: u32,
+  sk64: [] u8,
+  pk32: [] u8,
+  mroot32: [] u8,
+  want_kind: u8,
+  check_expected_sha: bool,
+  expected_sha32: [] u8,
+  out_buf: [] u8,
+  out_len: [] int,
+  out_head_idx: [] int
+) -> int #effects(all) {
+  carrier: [1] P2pUtpCarrier;
+  tx_ring: [P2P_UTP_RING_LEN] u8;
+  rx_ring: [P2P_UTP_RING_LEN] u8;
+  ep_arr: [1] UdpEndpoint;
+  p_ip := peer.ip4;
+  udp_fd := hp2p_td_utp_connect(p_ip[..], peer.port, carrier[..], tx_ring[..], rx_ring[..], ep_arr[..]);
+  if udp_fd < 0 { return PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS; }
+  defer { _ = cxudp2_close(udp_fd); }
+  peer_ep := ep_arr[0];
+
+  empty_b: [1] u8;
+  req_b: [256] u8;
+  p_eid := peer.endpoint_id;
+  rn := hp2p_td_build_req(op, sk64, pk32, p_eid[..], mroot32, arg0, empty_b[0..<0], req_b[..]);
+  if rn <= 0 { return PYLON_AIRGAP_REFUSE_UNVERIFIED_PEER; }
+  rc_dummy: [1] RelayConn;
+  if !hp2p_send_msg(false, rc_dummy[..], p_eid[..], udp_fd, peer_ep, carrier[..], tx_ring[..], req_b[0..<rn]) {
+    return PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  }
+
+  frame_buf: [24576] u8;
+  blk_out: [P2P_BLOB_BLOCK_BYTES] u8;
+  has_head := false;
+  rh := Hp2pTdRangeHead.{};
+  exp_blk := 0;
+  got_bytes := 0;
+  dl := cxsock_now_ms() + 10000;
+
+  while cxsock_now_ms() < dl {
+    hp2p_td_pump_udp(udp_fd, peer_ep, carrier[..], tx_ring[..], rx_ring[..]);
+    fn := p2p_utp_pop_frame(carrier[..], frame_buf[..]);
+    if fn <= 0 { _ = cxproc_sleep_ms(1); continue; }
+    if frame_buf[0] == HP2P_MSG_DENY {
+      return PYLON_AIRGAP_REFUSE_UNLISTED_PEER;
+    }
+    if !has_head && frame_buf[0] == HP2P_TD_MSG_RANGE_HEAD {
+      rh = hp2p_decode_td_range_head(frame_buf[0..<fn]);
+      if !rh.ok || rh.range_kind != want_kind || rh.total_bytes > out_buf.count {
+        return PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY;
+      }
+      if check_expected_sha && cb_ct_equal(rh.sha256[..], expected_sha32) != CB_MAX64 {
+        return PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY;
+      }
+      has_head = true;
+      continue;
+    }
+    if has_head && fn >= P2P_BLOB_HDR_BYTES && frame_buf[0] == P2P_BLOB_MAGIC0 && frame_buf[1] == P2P_BLOB_MAGIC1 {
+      dec := p2p_blob_verify_chunk(frame_buf[0..<fn], rh.merkle_root[..], blk_out[..]);
+      if dec.status != P2P_BLOB_OK || dec.block_idx != exp_blk || got_bytes + dec.data_len > rh.total_bytes {
+        den: [64] u8;
+        dn := hp2p_encode_deny("REFUSE_CHUNK_INTEGRITY", den[..]);
+        _ = hp2p_send_msg(false, rc_dummy[..], p_eid[..], udp_fd, peer_ep, carrier[..], tx_ring[..], den[0..<dn]);
+        hp2p_td_pump_udp(udp_fd, peer_ep, carrier[..], tx_ring[..], rx_ring[..]);
+        return PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY;
+      }
+      for k: 0..<dec.data_len { out_buf[got_bytes + k] = blk_out[k]; }
+      got_bytes += dec.data_len;
+      exp_blk += 1;
+
+      if exp_blk >= rh.total_blocks {
+        done_b := [1] u8.[HP2P_MSG_DONE];
+        _ = hp2p_send_msg(false, rc_dummy[..], p_eid[..], udp_fd, peer_ep, carrier[..], tx_ring[..], done_b[..]);
+        for _: 0..<3 { _ = cxproc_sleep_ms(5); hp2p_td_pump_udp(udp_fd, peer_ep, carrier[..], tx_ring[..], rx_ring[..]); }
+        if got_bytes != rh.total_bytes { return PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY; }
+        actual_sha: [32] u8;
+        if !tm_sha256_bytes(out_buf[0..<got_bytes], actual_sha[..]) ||
+           cb_ct_equal(actual_sha[..], rh.sha256[..]) != CB_MAX64 {
+          return PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY;
+        }
+        if check_expected_sha && cb_ct_equal(actual_sha[..], expected_sha32) != CB_MAX64 {
+          return PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY;
+        }
+        if out_len.count >= 1 { out_len[0] = got_bytes; }
+        if out_head_idx.count >= 1 { out_head_idx[0] = rh.tensor_idx; }
+        return PYLON_AIRGAP_OK;
+      } else {
+        ack_b: [8] u8; an := hp2p_encode_ack(dec.block_idx, ack_b[..]);
+        _ = hp2p_send_msg(false, rc_dummy[..], p_eid[..], udp_fd, peer_ep, carrier[..], tx_ring[..], ack_b[0..<an]);
+      }
+    }
+  }
+  return PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY;
+}
+
+// Exchanges tensor-index availability bitfields with an admitted LAN peer over `/openagents/psionic-blob/1`.
+hp2p_td_rpc_bitfield :: (
+  peer: Hp2pTdPeerInfo,
+  sk64: [] u8,
+  pk32: [] u8,
+  mroot32: [] u8,
+  tensor_count: int,
+  my_bf: [] u8,
+  out_peer_bf: [] u8
+) -> int #effects(all) {
+  carrier: [1] P2pUtpCarrier;
+  tx_ring: [P2P_UTP_RING_LEN] u8;
+  rx_ring: [P2P_UTP_RING_LEN] u8;
+  ep_arr: [1] UdpEndpoint;
+  p_ip := peer.ip4;
+  udp_fd := hp2p_td_utp_connect(p_ip[..], peer.port, carrier[..], tx_ring[..], rx_ring[..], ep_arr[..]);
+  if udp_fd < 0 { return PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS; }
+  defer { _ = cxudp2_close(udp_fd); }
+  peer_ep := ep_arr[0];
+
+  bf_body: [256] u8;
+  bf_n := hp2p_encode_td_bitfield(HP2P_TD_MSG_ANNOUNCE_BF, mroot32, tensor_count, my_bf, bf_body[..]);
+  if bf_n <= 0 { return PYLON_AIRGAP_REFUSE_BAD_BITFIELD; }
+  req_b: [512] u8;
+  p_eid := peer.endpoint_id;
+  rn := hp2p_td_build_req(HP2P_TD_MSG_ANNOUNCE_BF, sk64, pk32, p_eid[..], mroot32, cast(u32) tensor_count, bf_body[0..<bf_n], req_b[..]);
+  if rn <= 0 { return PYLON_AIRGAP_REFUSE_UNVERIFIED_PEER; }
+  rc_dummy: [1] RelayConn;
+  if !hp2p_send_msg(false, rc_dummy[..], p_eid[..], udp_fd, peer_ep, carrier[..], tx_ring[..], req_b[0..<rn]) {
+    return PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+  }
+
+  resp_b: [512] u8;
+  dl := cxsock_now_ms() + 6000;
+  while cxsock_now_ms() < dl {
+    hp2p_td_pump_udp(udp_fd, peer_ep, carrier[..], tx_ring[..], rx_ring[..]);
+    fn := p2p_utp_pop_frame(carrier[..], resp_b[..]);
+    if fn <= 0 { _ = cxproc_sleep_ms(2); continue; }
+    if resp_b[0] == HP2P_MSG_DENY { return PYLON_AIRGAP_REFUSE_UNLISTED_PEER; }
+    dec := hp2p_decode_td_bitfield(resp_b[0..<fn]);
+    if !dec.ok || dec.op != HP2P_TD_MSG_BF_RESP || dec.tensor_count != tensor_count ||
+       cb_ct_equal(dec.manifest_root[..], mroot32) != CB_MAX64 || out_peer_bf.count < dec.bf_len {
+      return PYLON_AIRGAP_REFUSE_BAD_BITFIELD;
+    }
+    for i: 0..<dec.bf_len { out_peer_bf[i] = dec.bitfield[i]; }
+    return PYLON_AIRGAP_OK;
+  }
+  return PYLON_AIRGAP_REFUSE_EXTERNAL_EGRESS;
+}
+
+// Serves verified tensors & bitfield over direct-UDP `/openagents/psionic-blob/1`
+// (used by publisher `--role seed` AND by synced LAN siblings with `--serve-after-s`).
+hp2p_td_serve_loop :: (
+  airgapped: bool,
+  use_lsd: bool,
+  al: [] Hp2pAirgapAllowlist,
+  has_allowlist: bool,
+  sk64: [] u8,
+  pk32: [] u8,
+  pk_hex: [] u8,
+  addr_file: string,
+  manifest_bytes: [] u8,
+  mroot32: [] u8,
+  tensors: [] TmTensor,
+  tensor_count: int,
+  data_offset: int,
+  model_file_bytes: int,
+  model_path: string,
+  my_bf: [] u8,
+  tamper_tensor: int,
+  max_reqs: int,
+  timeout_s: int
+) -> int #effects(all) {
+  rt: [1] P2pAlpnRouter;
+  rt[0] = p2p_router_init();
+  _ = p2p_router_register(rt[..], P2P_ALPN_PSIONIC_BLOB, false, false, has_allowlist);
+
+  udp_fd := cxudp2_bind(CXSOCK_IPV4, 0, 0);
+  if udp_fd < 0 { tool_errln("p2p sync-model seed: UDP bind failed"); return 1; }
+  defer { _ = cxudp2_close(udp_fd); }
+  udp_port := cxudp2_port(udp_fd);
+
+  // Format BEP 14 LSD announce packet locally when --lsd is active (zero WAN egress)
+  if use_lsd {
+    lsd_pkt: [256] u8;
+    _ = hp2p_build_lsd_announce_for_manifest(udp_port, mroot32, cast(string) pk_hex[0..<16], lsd_pkt[..]);
+  }
+
+  if addr_file.count > 0 {
+    ab: [1024] u8; ao: [1] Jo; jo_start(ao[..], ab[..]);
+    jo_obj(ao[..]);
+    jo_key(ao[..], "schema"); jo_str(ao[..], SP2P_SCHEMA_ENDPOINT_ADDR);
+    jo_key(ao[..], "version"); jo_int(ao[..], 1);
+    jo_key(ao[..], "endpointIdHex"); jo_str(ao[..], cast(string) pk_hex[..]);
+    jo_key(ao[..], "addrs"); jo_arr(ao[..]);
+    jo_obj(ao[..]);
+    jo_key(ao[..], "kind"); jo_str(ao[..], "ipv4");
+    jo_key(ao[..], "ip"); jo_str(ao[..], "127.0.0.1");
+    jo_key(ao[..], "port"); jo_int(ao[..], udp_port);
+    jo_end(ao[..]);
+    jo_end(ao[..]);
+    jo_end(ao[..]);
+    _ = fs_write(addr_file, cast(string) ab[0..<ao[0].n]);
+  }
+
+  carrier: [1] P2pUtpCarrier;
+  _ = p2p_utp_carrier_init(carrier[..], 12000, 1, 25000, cxsock_now_ms() * 1000);
+  tx_ring: [P2P_UTP_RING_LEN] u8;
+  rx_ring: [P2P_UTP_RING_LEN] u8;
+  peer_ep := udp_ep4(127, 0, 0, 1, 0);
+  rc_dummy: [1] RelayConn;
+  pkt_rx: [2048] u8; pkt_tx: [2048] u8;
+  req_buf: [4096] u8;
+  handled := 0;
+  dl_ms := cxsock_now_ms() + timeout_s * 1000;
+  _ = cxterm_watch();
+
+  while cxterm_stopped() == 0 && cxsock_now_ms() < dl_ms {
+    if max_reqs > 0 && handled >= max_reqs { break; }
+    now_us := cxsock_now_ms() * 1000;
+    for _: 0..<32 {
+      rv := udp_recv_ep(udp_fd, pkt_rx[..]);
+      if rv.status != 0 || rv.bytes <= 0 { break; }
+      dec := bt_utp_decode_packet(pkt_rx[0..<rv.bytes]);
+      if dec.status == BT_UTP_OK && dec.hdr.pkt_type == BT_UTP_ST_SYN {
+        _ = p2p_utp_carrier_init(carrier[..], 12000, 1, 25000, now_us);
+      }
+      peer_ep = rv.from;
+      _ = p2p_utp_on_udp(carrier[..], rx_ring[..], now_us, pkt_rx[0..<rv.bytes]);
+      for astep: 0..<8 {
+        an := bt_utp_poll_send(carrier[0].utp[..], tx_ring[..], now_us, pkt_tx[..]);
+        if an <= 0 { break; }
+        _ = udp_send_ep(udp_fd, peer_ep, pkt_tx[0..<an]);
+      }
+    }
+    fn := p2p_utp_pop_frame(carrier[..], req_buf[..]);
+    if fn <= 0 {
+      if carrier[0].utp[0].state == BT_UTP_CONNECTED {
+        for pstep: 0..<8 {
+          pn2 := bt_utp_poll_send(carrier[0].utp[..], tx_ring[..], now_us, pkt_tx[..]);
+          if pn2 <= 0 { break; }
+          _ = udp_send_ep(udp_fd, peer_ep, pkt_tx[0..<pn2]);
+        }
+      }
+      _ = cxproc_sleep_ms(2);
+      continue;
+    }
+
+    if fn < HP2P_TD_REQ_HDR_BYTES || req_buf[0] != 'T' || req_buf[1] != '1' { continue; }
+    op := req_buf[2];
+    cli_id := req_buf[3..<35];
+    nonce16 := req_buf[35..<51];
+    cli_sig := req_buf[51..<115];
+    req_mroot := req_buf[115..<147];
+    arg0 := p2p_blob_be32_get(req_buf[..], 147);
+    blen := (cast(int) req_buf[151] << 8) | cast(int) req_buf[152];
+    if HP2P_TD_REQ_HDR_BYTES + blen != fn { continue; }
+
+    smsg: [256] u8;
+    smn := hp2p_td_req_sig_msg(op, cli_id, pk32, req_mroot, arg0, nonce16, smsg[..]);
+    sig_ok := smn > 0 && ed25519_verify(cli_sig, smsg[0..<smn], cli_id);
+    in_allow := !has_allowlist || hp2p_allowlist_contains(al, cli_id);
+    ag_dec := pylon_airgap_admit_peer(
+      airgapped, false, sig_ok, false, hp2p_udp_ep_is_lan(peer_ep),
+      has_allowlist, in_allow, use_lsd, false
+    );
+    rdec := p2p_router_admit_inbound(
+      rt[..], P2P_ALPN_STR_PSIONIC_BLOB, sig_ok, false, true, true, ag_dec == PYLON_AIRGAP_OK
+    );
+    handled += 1;
+    if ag_dec != PYLON_AIRGAP_OK || !rdec.accepted {
+      rej_hex: [64] u8;
+      _ = p2p_hex_encode(cli_id, rej_hex[..]);
+      tool_err("REJECTED_PEER="); tool_errln(cast(string) rej_hex[..]);
+      den: [96] u8;
+      dn := hp2p_encode_deny(pylon_airgap_refusal_name(ag_dec), den[..]);
+      _ = hp2p_send_msg(false, rc_dummy[..], cli_id, udp_fd, peer_ep, carrier[..], tx_ring[..], den[0..<dn]);
+      continue;
+    }
+
+    if op == HP2P_TD_MSG_ANNOUNCE_BF {
+      if cb_ct_equal(req_mroot, mroot32) != CB_MAX64 {
+        den: [64] u8; dn := hp2p_encode_deny("REFUSE_BAD_MANIFEST_SIG", den[..]);
+        _ = hp2p_send_msg(false, rc_dummy[..], cli_id, udp_fd, peer_ep, carrier[..], tx_ring[..], den[0..<dn]);
+        continue;
+      }
+      resp: [256] u8;
+      rn := hp2p_encode_td_bitfield(HP2P_TD_MSG_BF_RESP, mroot32, tensor_count, my_bf, resp[..]);
+      if rn > 0 {
+        _ = hp2p_send_msg(false, rc_dummy[..], cli_id, udp_fd, peer_ep, carrier[..], tx_ring[..], resp[0..<rn]);
+      }
+    } else if op == HP2P_TD_MSG_GET_MANIFEST {
+      mresp: [32768] u8;
+      if 5 + manifest_bytes.count <= mresp.count {
+        mresp[0] = HP2P_TD_MSG_MANIFEST_RESP;
+        p2p_blob_be32_put(mresp[..], 1, cast(u32) manifest_bytes.count);
+        for i: 0..<manifest_bytes.count { mresp[5 + i] = manifest_bytes[i]; }
+        _ = hp2p_send_msg(false, rc_dummy[..], cli_id, udp_fd, peer_ep, carrier[..], tx_ring[..], mresp[0..<5 + manifest_bytes.count]);
+      }
+    } else if op == HP2P_TD_MSG_GET_HEADER {
+      _ = hp2p_td_send_range_bep52(
+        udp_fd, peer_ep, carrier[..], tx_ring[..], rx_ring[..],
+        model_path, HP2P_TD_RANGE_HEADER, model_file_bytes, 0, data_offset, false
+      );
+    } else if op == HP2P_TD_MSG_GET_TENSOR {
+      ti := cast(int) arg0;
+      if ti < 0 || ti >= tensor_count || !pylon_bitfield_has(my_bf, tensor_count, ti) {
+        den: [64] u8; dn := hp2p_encode_deny("REFUSE_BAD_BITFIELD", den[..]);
+        _ = hp2p_send_msg(false, rc_dummy[..], cli_id, udp_fd, peer_ep, carrier[..], tx_ring[..], den[0..<dn]);
+        continue;
+      }
+      t := tensors[ti];
+      _ = hp2p_td_send_range_bep52(
+        udp_fd, peer_ep, carrier[..], tx_ring[..], rx_ring[..],
+        model_path, HP2P_TD_RANGE_TENSOR, ti, data_offset + t.offset, t.bytes,
+        tamper_tensor == ti
+      );
+    }
+  }
+  // Brief flush of trailing UDP ACKs/packets
+  for _: 0..<4 {
+    _ = cxproc_sleep_ms(5);
+    hp2p_td_pump_udp(udp_fd, peer_ep, carrier[..], tx_ring[..], rx_ring[..]);
+  }
+  return 0;
+}
+
+// `openagents-host p2p sync-model --airgapped --allowlist <peers.json> --signer-pubkey <hex> --manifest <v2.psig> --model-dir <dir>`
+hp2p_cmd_sync_model :: (args: [] Args) -> int #effects(all) {
+  role := args_value(args, "--role", "sync");
+  airgapped := args_has(args, "--airgapped") || args_has(args, "--lan-only");
+  allowlist_file := args_value(args, "--allowlist", "");
+  signer_pk_hex := args_value(args, "--signer-pubkey", "");
+  manifest_file := args_value(args, "--manifest", "");
+  model_dir := args_value(args, "--model-dir", "");
+  model_file_arg := args_value(args, "--model-file", "");
+  base_model_arg := args_value(args, "--base-model", "");
+  peers_csv := args_value(args, "--peers", "");
+  addr_file := args_value(args, "--addr-file", "");
+  seed_hex := args_value(args, "--key-seed-hex", "");
+  reload_file := args_value(args, "--reload-signal-file", "");
+  tamper_tensor := hs_atoi(args_value(args, "--tamper-tensor", "-1"));
+  serve_after_s := hs_atoi(args_value(args, "--serve-after-s", "0"));
+  if serve_after_s < 0 { serve_after_s = 0; }
+  max_reqs := hs_atoi(args_value(args, "--max-reqs", "0"));
+  if max_reqs < 0 { max_reqs = 0; }
+  timeout_s := hs_atoi(args_value(args, "--timeout-s", "30"));
+  if timeout_s < 2 { timeout_s = 30; }
+  use_lsd := args_has(args, "--lsd");
+
+  // 1. Fail-closed #authority egress check BEFORE touching any socket or file
+  eg := hp2p_check_airgap_cli_egress(args, airgapped);
+  if eg != PYLON_AIRGAP_OK {
+    hp2p_emit_sync_refusal(airgapped, eg);
+    tool_err("p2p sync-model: refused by #authority airgap egress gate: ");
+    tool_errln(pylon_airgap_refusal_name(eg));
+    return 3;
+  }
+
+  // 2. Validate org-pinned Ed25519 signer pubkey (64 lowercase hex)
+  signer_pk32: [32] u8;
+  if !pylon_is_hex64(signer_pk_hex) || !hp2p_hex_decode_exact(signer_pk_hex, signer_pk32[..], 32) {
+    hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_BAD_SIGNER_PUBKEY);
+    tool_errln("p2p sync-model: --signer-pubkey (64 lowercase hex Ed25519 pubkey) is required");
+    return 3;
+  }
+
+  // 3. Load and validate static @private allowlist (required in --airgapped unless --lsd)
+  al_arr: [1] Hp2pAirgapAllowlist;
+  has_allowlist := false;
+  if allowlist_file.count > 0 {
+    abuf: [32768] u8;
+    an := fs_read(allowlist_file, abuf[..]);
+    if an <= 0 || !hp2p_parse_airgap_allowlist_json(cast(string) abuf[0..<an], al_arr[..]) {
+      hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_EMPTY_ALLOWLIST);
+      tool_errln("p2p sync-model: failed to parse --allowlist JSON");
+      return 3;
+    }
+    has_allowlist = true;
+    if airgapped {
+      for i: 0..<al_arr[0].npeers {
+        p := al_arr[0].peers[i];
+        if p.has_addr && !pylon_is_lan_ipv4(p.ip4[0], p.ip4[1], p.ip4[2], p.ip4[3]) {
+          hp2p_emit_sync_refusal(true, PYLON_AIRGAP_REFUSE_NON_LAN_IP);
+          tool_errln("p2p sync-model: non-LAN IP in --allowlist refused in --airgapped mode");
+          return 3;
+        }
+      }
+    }
+  } else if airgapped && !use_lsd {
+    hp2p_emit_sync_refusal(true, PYLON_AIRGAP_REFUSE_EMPTY_ALLOWLIST);
+    tool_errln("p2p sync-model: --allowlist or --lsd is required in --airgapped mode");
+    return 3;
+  }
+
+  if manifest_file.count == 0 || model_dir.count == 0 {
+    tool_errln("p2p sync-model: --manifest and --model-dir are required");
+    return 2;
+  }
+
+  sk64: [64] u8; pk32: [32] u8; pk_hex: [64] u8;
+  defer { secure_zero(sk64[..]); }
+  if !hp2p_load_or_gen_ed25519(seed_hex, sk64[..], pk32[..], pk_hex[..]) {
+    tool_errln("p2p sync-model: Ed25519 keygen failed");
+    return 1;
+  }
+
+  // 4. Read & verify target `psionic-tensor-manifest-v1` signature fail-closed against pinned `--signer-pubkey`!
+  mbuf: [32768] u8;
+  mn := fs_read(manifest_file, mbuf[..]);
+  if mn <= 0 {
+    hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG);
+    tool_errln("p2p sync-model: failed to read --manifest");
+    return 3;
+  }
+  target_t: [HP2P_TD_MAX_TENSORS] TmTensor;
+  parsed := tm_verify_manifest_ed25519(mbuf[0..<mn], signer_pk32[..], target_t[..]);
+  signer_ok := parsed.status != TmStatus.wrong_signer;
+  sig_ok := parsed.status == TmStatus.ok;
+  m_dec := pylon_airgap_admit_manifest(true, signer_ok, sig_ok, parsed.tensor_count);
+  if m_dec != PYLON_AIRGAP_OK {
+    hp2p_emit_sync_refusal(airgapped, m_dec);
+    tool_err("p2p sync-model: manifest rejected fail-closed: ");
+    tool_errln(pylon_airgap_refusal_name(m_dec));
+    return 3;
+  }
+  mroot32 := parsed.manifest_root;
+  mroot_hex: [64] u8;
+  _ = p2p_hex_encode(mroot32[..], mroot_hex[..]);
+  bf_len := pylon_bitfield_bytes_for(parsed.tensor_count);
+  if bf_len <= 0 {
+    hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_BAD_BITFIELD);
+    return 3;
+  }
+
+  // Resolve target model path inside --model-dir
+  default_model_b: [1024] u8;
+  default_model := hp2p_td_join_path(
+    model_dir,
+    ifx parsed.format == TM_FMT_GGUF_V3 then "model.gguf" else "model.safetensors",
+    default_model_b[..]
+  );
+  model_path := ifx model_file_arg.count > 0 then model_file_arg else default_model;
+
+  // ---- ROLE: SEED (publisher or LAN sibling serving verified tensors over /openagents/psionic-blob/1) ----
+  if role == "seed" {
+    sbuf: [HP2P_TD_MAX_MODEL_BYTES] u8;
+    sn := fs_read(model_path, sbuf[..]);
+    if sn <= 4 {
+      tool_errln("p2p sync-model seed: failed to read local model file");
+      return 2;
+    }
+    meta_w: [HP2P_TD_MAX_TENSORS] PgMeta; meta_t: [HP2P_TD_MAX_TENSORS] PgMeta;
+    pg_t: [HP2P_TD_MAX_TENSORS] PgTensor; pg_tmp: [HP2P_TD_MAX_TENSORS] PgTensor;
+    actual_t: [HP2P_TD_MAX_TENSORS] TmTensor;
+    actual_meta: [32] u8;
+    empty_b: [1] u8;
+    insp: TmInspectResult;
+    if parsed.format == TM_FMT_GGUF_V3 {
+      insp = tm_inspect_gguf_header(
+        sbuf[0..<sn], sn, actual_t[..],
+        meta_w[..], meta_t[..], pg_t[..], pg_tmp[..],
+        actual_meta[..], empty_b[0..<0], empty_b[0..<0]
+      );
+    } else {
+      insp = tm_inspect_safetensors_header(sbuf[0..<sn], sn, actual_t[..], actual_meta[..]);
+    }
+    if insp.status != TmStatus.ok || tm_hash_tensors_mem(sbuf[0..<sn], actual_t[..], insp.tensor_count) != TmStatus.ok {
+      tool_errln("p2p sync-model seed: local model failed header/tensor inspection");
+      return 3;
+    }
+    // Build verified availability bitfield for all tensors whose SHA-256 matches signed target manifest
+    seed_bf: [PYLON_TENSOR_BITFIELD_BYTES] u8;
+    for ti: 0..<parsed.tensor_count {
+      tt := target_t[ti];
+      for li: 0..<insp.tensor_count {
+        if actual_t[li].name == tt.name && actual_t[li].bytes == tt.bytes {
+          a_sha := actual_t[li].sha256;
+          t_sha := tt.sha256;
+          if cb_ct_equal(a_sha[..], t_sha[..]) == CB_MAX64 {
+            _ = pylon_bitfield_set(seed_bf[0..<bf_len], parsed.tensor_count, ti);
+          }
+          break;
+        }
+      }
+    }
+    return hp2p_td_serve_loop(
+      airgapped, use_lsd, al_arr[..], has_allowlist,
+      sk64[..], pk32[..], pk_hex[..], addr_file,
+      mbuf[0..<mn], mroot32[..], target_t[..], parsed.tensor_count,
+      insp.data_offset, sn, model_path, seed_bf[0..<bf_len],
+      tamper_tensor, max_reqs, timeout_s
+    );
+  }
+
+  // ---- ROLE: SYNC (compute local DeltaPlan, exchange bitfields, pull only changed tensors, splice & verify!) ----
+  base_path := ifx base_model_arg.count > 0 then base_model_arg else model_path;
+  local_file: [HP2P_TD_MAX_MODEL_BYTES] u8;
+  local_len := fs_read(base_path, local_file[..]);
+  if local_len < 0 { local_len = 0; }
+
+  local_t: [HP2P_TD_MAX_TENSORS] TmTensor;
+  local_count := 0;
+  local_data_offset := 0;
+  local_meta32: [32] u8;
+  meta_w: [HP2P_TD_MAX_TENSORS] PgMeta; meta_t: [HP2P_TD_MAX_TENSORS] PgMeta;
+  pg_t: [HP2P_TD_MAX_TENSORS] PgTensor; pg_tmp: [HP2P_TD_MAX_TENSORS] PgTensor;
+  if local_len > 4 {
+    empty_b: [1] u8;
+    linsp: TmInspectResult;
+    if parsed.format == TM_FMT_GGUF_V3 {
+      linsp = tm_inspect_gguf_header(
+        local_file[0..<local_len], local_len, local_t[..],
+        meta_w[..], meta_t[..], pg_t[..], pg_tmp[..],
+        local_meta32[..], empty_b[0..<0], empty_b[0..<0]
+      );
+    } else {
+      linsp = tm_inspect_safetensors_header(local_file[0..<local_len], local_len, local_t[..], local_meta32[..]);
+    }
+    if linsp.status == TmStatus.ok && tm_hash_tensors_mem(local_file[0..<local_len], local_t[..], linsp.tensor_count) == TmStatus.ok {
+      local_count = linsp.tensor_count;
+      local_data_offset = linsp.data_offset;
+    } else {
+      local_len = 0;
+    }
+  }
+
+  // Gather candidate LAN peers from `--peers` addr files (or `--allowlist` entries with ip+port)
+  peers: [HP2P_TD_MAX_PEERS] Hp2pTdPeerInfo;
+  npeers := 0;
+  publisher_idx := 0;
+  if peers_csv.count > 0 {
+    pos := 0;
+    while pos < peers_csv.count && npeers < HP2P_TD_MAX_PEERS {
+      while pos < peers_csv.count && (peers_csv[pos] == ',' || peers_csv[pos] == ' ') { pos += 1; }
+      start := pos;
+      while pos < peers_csv.count && peers_csv[pos] != ',' && peers_csv[pos] != ' ' { pos += 1; }
+      if pos > start {
+        p_one: [1] Hp2pTdPeerInfo;
+        if hp2p_td_load_peer_addr(cast(string) peers_csv[start..<pos], p_one[..]) {
+          // Check role from allowlist if present
+          if has_allowlist {
+            for ai: 0..<al_arr[0].npeers {
+              if cb_ct_equal(al_arr[0].peers[ai].endpoint_id[..], p_one[0].endpoint_id[..]) == CB_MAX64 {
+                p_one[0].is_publisher = al_arr[0].peers[ai].is_publisher;
+                break;
+              }
+            }
+          }
+          if p_one[0].is_publisher { publisher_idx = npeers; }
+          peers[npeers] = p_one[0];
+          npeers += 1;
+        }
+      }
+    }
+  } else if has_allowlist {
+    for ai: 0..<al_arr[0].npeers {
+      if npeers >= HP2P_TD_MAX_PEERS { break; }
+      ap := al_arr[0].peers[ai];
+      if !ap.has_addr || cb_ct_equal(ap.endpoint_id[..], pk32[..]) == CB_MAX64 { continue; }
+      peers[npeers] = Hp2pTdPeerInfo.{
+        is_publisher = ap.is_publisher,
+        endpoint_id = ap.endpoint_id,
+        endpoint_id_hex = ap.endpoint_id_hex,
+        ip4 = ap.ip4,
+        port = ap.port
+      };
+      if ap.is_publisher { publisher_idx = npeers; }
+      npeers += 1;
+    }
+  }
+
+  // Enforce #authority peer admission & LAN IP check on every peer before dialing
+  peer_admitted: [HP2P_TD_MAX_PEERS] bool;
+  admitted_peers := 0;
+  for pi: 0..<npeers {
+    is_lan := pylon_is_lan_ipv4(peers[pi].ip4[0], peers[pi].ip4[1], peers[pi].ip4[2], peers[pi].ip4[3]);
+    in_al := !has_allowlist || hp2p_allowlist_contains(al_arr[..], peers[pi].endpoint_id[..]);
+    pdec := pylon_airgap_admit_peer(airgapped, false, true, false, is_lan, has_allowlist, in_al, use_lsd, false);
+    if pdec == PYLON_AIRGAP_OK {
+      peers[pi].admitted = true;
+      peer_admitted[pi] = true;
+      admitted_peers += 1;
+    }
+  }
+  if admitted_peers == 0 {
+    hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_UNLISTED_PEER);
+    tool_errln("p2p sync-model: no admitted LAN peers available");
+    return 3;
+  }
+
+  // Preliminary bitfield (mark unchanged tensors locally by comparing local_t vs target_t)
+  my_bf: [PYLON_TENSOR_BITFIELD_BYTES] u8;
+  for ti: 0..<parsed.tensor_count {
+    tt := target_t[ti];
+    for li: 0..<local_count {
+      if local_t[li].name == tt.name && local_t[li].bytes == tt.bytes {
+        l_sha := local_t[li].sha256;
+        t_sha := tt.sha256;
+        if cb_ct_equal(l_sha[..], t_sha[..]) == CB_MAX64 {
+          _ = pylon_bitfield_set(my_bf[0..<bf_len], parsed.tensor_count, ti);
+        }
+        break;
+      }
+    }
+  }
+
+  // Query admitted LAN peers' tensor-index availability bitfields over `/openagents/psionic-blob/1`
+  peer_bfs: [HP2P_TD_MAX_PEERS * PYLON_TENSOR_BITFIELD_BYTES] u8;
+  peer_loads: [HP2P_TD_MAX_PEERS] int;
+  peers_queried := 0;
+  last_peer_err := PYLON_AIRGAP_OK;
+  for pi: 0..<npeers {
+    if !peer_admitted[pi] { continue; }
+    off := pi * PYLON_TENSOR_BITFIELD_BYTES;
+    rc_bf := hp2p_td_rpc_bitfield(
+      peers[pi], sk64[..], pk32[..], mroot32[..],
+      parsed.tensor_count, my_bf[0..<bf_len],
+      peer_bfs[off..<off + bf_len]
+    );
+    if rc_bf == PYLON_AIRGAP_OK {
+      peers_queried += 1;
+    } else {
+      peer_admitted[pi] = false;
+      peers[pi].admitted = false;
+      last_peer_err = rc_bf;
+    }
+  }
+  if peers_queried == 0 {
+    fail_code := ifx last_peer_err != PYLON_AIRGAP_OK then last_peer_err else PYLON_AIRGAP_REFUSE_UNLISTED_PEER;
+    hp2p_emit_sync_refusal(airgapped, fail_code);
+    tool_err("p2p sync-model: bitfield exchange refused/failed: ");
+    tool_errln(pylon_airgap_refusal_name(fail_code));
+    return 4;
+  }
+
+  // Fetch target header [0..<target_data_offset] + exact target_file_bytes from an admitted peer
+  target_header: [65536] u8;
+  hdr_len_arr: [1] int;
+  tot_file_arr: [1] int;
+  hdr_peer := -1;
+  for pi: 0..<npeers {
+    if peer_admitted[pi] { hdr_peer = pi; break; }
+  }
+  if hdr_peer < 0 {
+    hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_UNLISTED_PEER);
+    return 4;
+  }
+  empty_sha: [32] u8;
+  hrc := hp2p_td_rpc_fetch_range(
+    peers[hdr_peer], HP2P_TD_MSG_GET_HEADER, cast(u32) 0,
+    sk64[..], pk32[..], mroot32[..], HP2P_TD_RANGE_HEADER,
+    false, empty_sha[..], target_header[..], hdr_len_arr[..], tot_file_arr[..]
+  );
+  if hrc != PYLON_AIRGAP_OK {
+    hp2p_emit_sync_refusal(airgapped, hrc);
+    tool_err("p2p sync-model: header fetch failed: ");
+    tool_errln(pylon_airgap_refusal_name(hrc));
+    return 6;
+  }
+  target_data_offset := hdr_len_arr[0];
+  target_file_bytes := tot_file_arr[0];
+  if target_data_offset <= 0 || target_file_bytes < target_data_offset || target_file_bytes > HP2P_TD_MAX_MODEL_BYTES {
+    hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY);
+    return 6;
+  }
+
+  // Compute exact #authority TdsDeltaPlan (`tds_diff_tables`) against verified local tensors!
+  unchanged: [HP2P_TD_MAX_TENSORS] TdsLocalSplice;
+  fetch_ranges: [HP2P_TD_MAX_TENSORS] TdsFetchRange;
+  p_meta := parsed.metadata_sha256;
+  plan := tds_diff_tables(
+    parsed.format,
+    local_meta32[..], local_t[..], local_count, local_data_offset,
+    p_meta[..], target_t[..], parsed.tensor_count, target_data_offset,
+    mroot32[..], unchanged[..], fetch_ranges[..]
+  );
+  if plan.status != TdsStatus.ok {
+    hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_BAD_MANIFEST_SIG);
+    tool_errln("p2p sync-model: tds_diff_tables failed");
+    return 3;
+  }
+
+  // Pull ONLY changed/missing tensors using #authority `pylon_select_peer_for_tensor`
+  // (preferring sibling LAN peers on equal load, load-balancing across publisher & siblings)!
+  fetched_concat: [524288] u8;
+  fcur := 0;
+  lan_bytes := target_data_offset + mn;
+  pub_fetched := 0;
+  sib_fetched := 0;
+
+  for fi: 0..<plan.fetch_count {
+    fr := fetch_ranges[fi];
+    if fcur + fr.bytes > fetched_concat.count {
+      hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY);
+      return 6;
+    }
+    chosen := pylon_select_peer_for_tensor(
+      fr.target_index, parsed.tensor_count, npeers,
+      peer_admitted[..], peer_bfs[..], PYLON_TENSOR_BITFIELD_BYTES,
+      peer_loads[..], true, publisher_idx
+    );
+    if chosen < 0 {
+      hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_UNLISTED_PEER);
+      tool_errln("p2p sync-model: no admitted peer holds required tensor");
+      return 4;
+    }
+    got_tlen: [1] int;
+    got_tidx: [1] int;
+    want_sha := fr.sha256;
+    trc := hp2p_td_rpc_fetch_range(
+      peers[chosen], HP2P_TD_MSG_GET_TENSOR, cast(u32) fr.target_index,
+      sk64[..], pk32[..], mroot32[..], HP2P_TD_RANGE_TENSOR,
+      true, want_sha[..], fetched_concat[fcur..<fcur + fr.bytes], got_tlen[..], got_tidx[..]
+    );
+    if trc != PYLON_AIRGAP_OK || got_tlen[0] != fr.bytes {
+      hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY);
+      tool_errln("p2p sync-model: tampered or corrupt tensor chunk rejected BEFORE commit");
+      return 6;
+    }
+    fcur += fr.bytes;
+    lan_bytes += fr.bytes;
+    peer_loads[chosen] += 1;
+    peers[chosen].tensors_fetched += 1;
+    peers[chosen].bytes_fetched += fr.bytes;
+    if chosen == publisher_idx { pub_fetched += 1; } else { sib_fetched += 1; }
+    _ = pylon_bitfield_set(my_bf[0..<bf_len], parsed.tensor_count, fr.target_index);
+  }
+
+  // Reconstruct target checkpoint locally via #authority `tds_reconstruct_mem`
+  // (splices unchanged tensors from local_file + writes only fetched changed tensors +
+  //  re-verifies EVERY tensor SHA-256 + metadata_sha256 + Ed25519 manifest signature)!
+  staging_out: [HP2P_TD_MAX_MODEL_BYTES] u8;
+  parsed_v: [HP2P_TD_MAX_TENSORS] TmTensor;
+  actual_v: [HP2P_TD_MAX_TENSORS] TmTensor;
+  ver_root32: [32] u8;
+  rstat := tds_reconstruct_mem(
+    local_file[0..<local_len],
+    target_header[0..<target_data_offset],
+    target_file_bytes,
+    fetched_concat[0..<fcur],
+    plan,
+    unchanged[..],
+    fetch_ranges[..],
+    mbuf[0..<mn],
+    signer_pk32[..],
+    meta_w[..], meta_t[..], pg_t[..], pg_tmp[..],
+    parsed_v[..], actual_v[..],
+    staging_out[..],
+    ver_root32[..]
+  );
+  if rstat != TdsStatus.ok || cb_ct_equal(ver_root32[..], mroot32[..]) != CB_MAX64 {
+    hp2p_emit_sync_refusal(airgapped, PYLON_AIRGAP_REFUSE_CHUNK_INTEGRITY);
+    tool_errln("p2p sync-model: tds_reconstruct_mem verification FAILED (refusing promote)");
+    return 6;
+  }
+
+  // Atomic promote staging_out -> model_path (.part -> rename) + promote .psig sidecar!
+  part_b: [1024] u8;
+  pp_n := hs_cat(part_b[..], 0, model_path);
+  pp_n = hs_cat(part_b[..], pp_n, ".part");
+  part_path := cast(string) part_b[0..<pp_n];
+  if !fs_write(part_path, cast(string) staging_out[0..<target_file_bytes]) {
+    tool_errln("p2p sync-model: failed writing staging .part file");
+    return 1;
+  }
+  if !fs_push(part_path) || cxfs_hold() != 0 || !fs_push(model_path) || cxfs_rename() != 0 {
+    _ = fs_remove(part_path);
+    tool_errln("p2p sync-model: atomic rename failed");
+    return 1;
+  }
+  psig_b: [1024] u8;
+  ps_n := hs_cat(psig_b[..], 0, model_path);
+  ps_n = hs_cat(psig_b[..], ps_n, ".psig");
+  _ = fs_write(cast(string) psig_b[0..<ps_n], cast(string) mbuf[0..<mn]);
+
+  reloaded := false;
+  if reload_file.count > 0 {
+    rl_part_b: [1024] u8;
+    rlp_n := hs_cat(rl_part_b[..], 0, reload_file);
+    rlp_n = hs_cat(rl_part_b[..], rlp_n, ".part");
+    rl_part := cast(string) rl_part_b[0..<rlp_n];
+    rl_j: [512] u8; rlo: [1] Jo; jo_start(rlo[..], rl_j[..]);
+    jo_obj(rlo[..]);
+    jo_key(rlo[..], "manifestRootHex"); jo_str(rlo[..], cast(string) mroot_hex[..]);
+    jo_key(rlo[..], "promotedPath"); jo_str(rlo[..], model_path);
+    jo_key(rlo[..], "reloadedAtMs"); jo_int(rlo[..], cxproc_wall_us() / 1000);
+    jo_end(rlo[..]);
+    if fs_write(rl_part, cast(string) rl_j[0..<rlo[0].n]) &&
+       fs_push(rl_part) && cxfs_hold() == 0 && fs_push(reload_file) && cxfs_rename() == 0 {
+      reloaded = true;
+    }
+  }
+
+  // Emit canonical `openagents.p2p.tensor-sync-report.v1` JSON report immediately!
+  rb: [2048] u8; ro: [1] Jo; jo_start(ro[..], rb[..]);
+  jo_obj(ro[..]);
+  jo_key(ro[..], "schema"); jo_str(ro[..], PYLON_SCHEMA_TENSOR_SYNC_REPORT);
+  jo_key(ro[..], "version"); jo_int(ro[..], 1);
+  jo_key(ro[..], "ok"); jo_bool(ro[..], true);
+  jo_key(ro[..], "airgapped"); jo_bool(ro[..], airgapped);
+  jo_key(ro[..], "alpn"); jo_str(ro[..], P2P_ALPN_STR_PSIONIC_BLOB);
+  jo_key(ro[..], "transport"); jo_str(ro[..], ifx use_lsd then "bep14_lsd_lan" else "direct_udp_lan");
+  jo_key(ro[..], "refusalCode"); jo_str(ro[..], pylon_airgap_refusal_name(PYLON_AIRGAP_OK));
+  jo_key(ro[..], "manifestRootHex"); jo_str(ro[..], cast(string) mroot_hex[..]);
+  jo_key(ro[..], "signerPubkeyHex"); jo_str(ro[..], signer_pk_hex);
+  jo_key(ro[..], "totalTensors"); jo_int(ro[..], parsed.tensor_count);
+  jo_key(ro[..], "unchangedTensors"); jo_int(ro[..], plan.unchanged_count);
+  jo_key(ro[..], "syncedTensors"); jo_int(ro[..], plan.fetch_count);
+  jo_key(ro[..], "totalModelBytes"); jo_int(ro[..], target_file_bytes);
+  jo_key(ro[..], "lanBytesTransferred"); jo_int(ro[..], lan_bytes);
+  jo_key(ro[..], "bytesSavedLocally"); jo_int(ro[..], plan.unchanged_bytes);
+  jo_key(ro[..], "externalEgressCalls"); jo_int(ro[..], 0);
+  jo_key(ro[..], "peersQueried"); jo_int(ro[..], peers_queried);
+  jo_key(ro[..], "publisherTensorsFetched"); jo_int(ro[..], pub_fetched);
+  jo_key(ro[..], "siblingTensorsFetched"); jo_int(ro[..], sib_fetched);
+  jo_key(ro[..], "reloaded"); jo_bool(ro[..], reloaded);
+  jo_end(ro[..]);
+  hs_outln(cast(string) rb[0..<ro[0].n]);
+
+  // If `--serve-after-s > 0`, immediately serve newly promoted v2 tensors to sibling LAN nodes!
+  if serve_after_s > 0 {
+    return hp2p_td_serve_loop(
+      airgapped, use_lsd, al_arr[..], has_allowlist,
+      sk64[..], pk32[..], pk_hex[..], addr_file,
+      mbuf[0..<mn], mroot32[..], target_t[..], parsed.tensor_count,
+      target_data_offset, target_file_bytes, model_path, my_bf[0..<bf_len],
+      tamper_tensor, max_reqs, serve_after_s
+    );
+  }
+  return 0;
 }
 
 #test "host-p2p: bilateral TransferPermit verification, HELLO/ACCEPT auth, and encrypted chunk codec" #steps 200000000 {
@@ -2665,4 +4200,34 @@ hp2p_cmd_p2p :: (args: [] Args, sub: string) -> int #effects(all) {
   // Cross-domain replay (NodeRecord sig replayed as CacheAffinity) and seq tamper fail closed
   #assert !hp2p_verify_gossip_sig(PYLON_CACHE_AFFINITY_DOMAIN, brain_pk[..], 7, 100000, rec_b[0..<rec_n], nsig[..]);
   #assert !hp2p_verify_gossip_sig(PYLON_NODE_RECORD_DOMAIN, brain_pk[..], 8, 100000, rec_b[0..<rec_n], nsig[..]);
+
+  // Air-gapped allowlist JSON parse, bitfield wire codec, range head codec, and BEP 14 LSD announce
+  al_json := "{\"schema\":\"openagents.p2p.airgap-allowlist.v1\",\"version\":1,\"airgapped\":true,\"allowLsd\":false,\"signerPubkeyHex\":\"1111111111111111111111111111111111111111111111111111111111111111\",\"peers\":[{\"endpointIdHex\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"ip\":\"127.0.0.1\",\"port\":41001,\"role\":\"publisher\"}]}";
+  al_arr: [1] Hp2pAirgapAllowlist;
+  #assert hp2p_parse_airgap_allowlist_json(al_json, al_arr[..]);
+  #assert al_arr[0].ok && al_arr[0].airgapped && al_arr[0].has_signer_pin && al_arr[0].npeers == 1;
+  #assert al_arr[0].peers[0].is_publisher && al_arr[0].peers[0].port == 41001;
+  #assert pylon_is_lan_ipv4(al_arr[0].peers[0].ip4[0], al_arr[0].peers[0].ip4[1], al_arr[0].peers[0].ip4[2], al_arr[0].peers[0].ip4[3]);
+  #assert hp2p_allowlist_contains(al_arr[..], al_arr[0].peers[0].endpoint_id[..]);
+  #assert !hp2p_allowlist_contains(al_arr[..], brain_pk[..]);
+
+  mroot: [32] u8; for i: 0..<32 { mroot[i] = cast(u8) (0x20 + i); }
+  bf := [1] u8.[0x25]; // bits 0, 2, 5 for 6 tensors
+  bf_wire: [64] u8;
+  bf_n := hp2p_encode_td_bitfield(HP2P_TD_MSG_ANNOUNCE_BF, mroot[..], 6, bf[..], bf_wire[..]);
+  #assert bf_n == 37;
+  bf_dec := hp2p_decode_td_bitfield(bf_wire[0..<bf_n]);
+  #assert bf_dec.ok && bf_dec.op == HP2P_TD_MSG_ANNOUNCE_BF && bf_dec.tensor_count == 6 && bf_dec.bf_len == 1;
+  #assert pylon_bitfield_has(bf_dec.bitfield[0..<1], 6, 5) && !pylon_bitfield_has(bf_dec.bitfield[0..<1], 6, 1);
+
+  rh_wire: [HP2P_TD_RANGE_HEAD_BYTES] u8;
+  #assert hp2p_encode_td_range_head(HP2P_TD_RANGE_TENSOR, 2, 32768, 2, mroot[..], brain_pk[..], rh_wire[..]) == HP2P_TD_RANGE_HEAD_BYTES;
+  rh_dec := hp2p_decode_td_range_head(rh_wire[..]);
+  #assert rh_dec.ok && rh_dec.range_kind == HP2P_TD_RANGE_TENSOR && rh_dec.tensor_idx == 2 && rh_dec.total_bytes == 32768 && rh_dec.total_blocks == 2;
+
+  lsd_pkt: [256] u8;
+  lsd_n := hp2p_build_lsd_announce_for_manifest(41001, mroot[..], "oa_lan_01", lsd_pkt[..]);
+  #assert lsd_n > 40;
+  lsd_parsed := bt_lsd_parse_packet(lsd_pkt[0..<lsd_n], udp_ep4(127, 0, 0, 1, 6771), "other_cookie");
+  #assert lsd_parsed.ok && lsd_parsed.peer.port == 41001 && lsd_parsed.infohash_count == 1;
 }

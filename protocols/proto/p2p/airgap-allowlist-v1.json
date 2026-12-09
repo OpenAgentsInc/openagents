@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.p2p.airgap-allowlist.v1",
+  "title": "OpenAgents Air-Gapped LAN Peer Allowlist",
+  "note": "Static @private Ed25519 EndpointId allowlist and optional LAN endpoints for --airgapped / --lan-only tensor-delta fanout (#14624).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "airgapped",
+    "peers"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.p2p.airgap-allowlist.v1" },
+    "version": { "const": 1 },
+    "airgapped": { "type": "boolean" },
+    "allowLsd": { "type": "boolean" },
+    "signerPubkeyHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "peers": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["endpointIdHex"],
+        "properties": {
+          "endpointIdHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "ip": { "type": "string", "maxLength": 64 },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "role": { "enum": ["publisher", "sibling"] }
+        }
+      }
+    }
+  },
+  "golden": {
+    "schema": "openagents.p2p.airgap-allowlist.v1",
+    "version": 1,
+    "airgapped": true,
+    "allowLsd": false,
+    "signerPubkeyHex": "1111111111111111111111111111111111111111111111111111111111111111",
+    "peers": [
+      {
+        "endpointIdHex": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "ip": "127.0.0.1",
+        "port": 41001,
+        "role": "publisher"
+      },
+      {
+        "endpointIdHex": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "ip": "127.0.0.1",
+        "port": 41002,
+        "role": "sibling"
+      }
+    ]
+  }
+}
