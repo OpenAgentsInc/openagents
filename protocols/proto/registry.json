@@ -3488,6 +3488,26 @@
         "packages/shared/tests/e2ee-v3-mls-crdt.test.ts"
       ],
       "note": "RFC-003 orthogonal PQ-MLS suite 0xF003 with SLH-DSA/SHRINCS room root IDs, OOB PSK epoch init-secret mixing, and #authority one-epoch math-family kill switch (#14614)."
+    },
+    {
+      "id": "openagents.zk.rln.v1",
+      "kind": "profile",
+      "owner": "nostr",
+      "schema": "protocols/proto/crypto/zk-rln-v1.json",
+      "codec": "protocols/nostr/relay/relay_oblivious.coax",
+      "check": "vendor/coax/coax/bin/coax test protocols/nostr/relay/relay_oblivious.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/crypto/pq_zk_membership.coax",
+        "protocols/nostr/relay/relay_oblivious.coax",
+        "packages/shared/src/pq-zk-membership.ts"
+      ],
+      "tests": [
+        "runtime/crypto/pq_zk_membership.coax",
+        "protocols/nostr/relay/relay_oblivious.coax",
+        "packages/shared/tests/pq-zk-membership.test.ts"
+      ],
+      "note": "RFC-003 §9 hash-based post-quantum ZK membership & Rate-Limiting Nullifier (PQ-RLN) 43,040-byte Goldilocks FRI-STARK proof, #authority pq_zk_admit_signal & obl_admit_pq_rln_event relay admission with automatic double-signal secret-recovery slashing (#14616)."
     }
   ]
 }

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents RFC-003 §9 Hash-Based PQ-RLN ZK Membership & Sybil Resistance (v1)",
+  "contracts": [
+    {
+      "id": "openagents.zk.rln.v1",
+      "description": "Hash-only post-quantum Rate-Limiting Nullifier (PQ-RLN) membership proof and double-signal slashing contract over Goldilocks p = 2^64 - 2^32 + 1, BLAKE3, and Poseidon2-Goldilocks 1-perm-per-row DEEP-ALI / FRI-STARK (CRYPTO_FAMILY_HASH_SYMMETRIC = 0x10; zero curves or lattices).",
+      "fields": {
+        "proof_header": "8 bytes: magic 'OAZK' (4) || version=1 (1) || depth in 1..20 (1) || queries=16 (1) || reserved=0 (1)",
+        "root_t": "32 bytes BLAKE3 Merkle root of 512-point trace LDE (110 Goldilocks columns, N=64, 8x blowup, 18 ZK blinding terms)",
+        "root_q": "32 bytes BLAKE3 Merkle root of 512-point quotient LDE (8 degree-<64 chunks)",
+        "ood_evals": "1824 bytes little-endian Goldilocks OOD evaluations: T(z)[110] || T(w*z)[110] || Q_chunks(z)[8]",
+        "fri_roots": "160 bytes (5 FRI round Merkle roots x 32 bytes; 512 -> 256 -> 128 -> 64 -> 32 -> 16)",
+        "final_poly": "24 bytes (3 little-endian Goldilocks coefficients of degree <= 2 final polynomial)",
+        "queries": "40960 bytes (16 Fiat-Shamir queries x 2560 bytes: trace leaf+path 1168 B, quotient leaf+path 352 B, 5 FRI layer pairs+paths 1040 B; total proof = 43040 bytes)",
+        "public_inputs": "merkle_root32 (32 B) || depth (1..20) || room_id32 (32 B) || epoch (u64) || slot (u32 < k_slots) || k_slots (u32) || payload_digest32 (32 B) || nullifier32 (32 B) || share_y4 (4 x u64 Goldilocks Shamir share)"
+      }
+    }
+  ]
+}

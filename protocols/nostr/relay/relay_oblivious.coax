@@ -15,6 +15,7 @@
 #load "@coax/encoding/base64.coax";
 #load "@coax/encoding/hex.coax";
 #load "@coax/encoding/json.coax";
+#load "../../../runtime/crypto/pq_zk_membership.coax";
 #authority;
 
 // --- Normative NIP-OBLIVIOUS Kinds ---
@@ -566,6 +567,102 @@ obl_admit_event :: (
   }
 
   for i: 0..<32 { out_mailbox32[i] = parsed.mailbox_tag32[i]; }
+  return OBL_ADMIT_ALLOW;
+}
+
+// Bridges a verified hash-only PQ-RLN STARK proof into an OblAuthProof (#14616).
+obl_build_pq_rln_auth_proof :: (
+  verified: bool,
+  merkle_root32: [] const u8,
+  nullifier32: [] const u8,
+  payload_digest32: [] const u8
+) -> OblAuthProof #effects(all) {
+  out: OblAuthProof;
+  out.scheme = OBL_AUTH_PQ_RLN;
+  if !verified || merkle_root32.count != 32 || nullifier32.count != 32 || payload_digest32.count != 32 {
+    return out;
+  }
+  out.verified = true;
+  out.has_nullifier = true;
+  for i: 0..<32 {
+    out.rln_root32[i] = merkle_root32[i];
+    out.nullifier32[i] = nullifier32[i];
+    out.payload_digest32[i] = payload_digest32[i];
+  }
+  return out;
+}
+
+// Complete #authority PQ-RLN oblivious relay admission gate (#14616):
+// 1. Enforces oblivious envelope invariants (fixed bucket size, zero plaintext p/h/e tags, valid m tag).
+// 2. Verifies payload_digest32 == BLAKE3(bucket_payload) and tag-to-proof nullifier binding.
+// 3. Calls #authority pq_zk_admit_signal to verify the 43,040-byte FRI-STARK proof against
+//    merkle_root32, reject epoch/slot/duplicate violations, and slash double-signalers by
+//    recovering their exact 32-byte secret key and commitment.
+// 4. Bridges the verified result into OblAuthProof (OBL_AUTH_PQ_RLN) + obl_admit_auth and
+//    commits durable envelopes (kind 3206) into ObliviousMailboxStore.
+obl_admit_pq_rln_event :: (
+  kind: int,
+  tags_json: string,
+  created_at: u64,
+  bucket_payload: [] u8,
+  banned_family_mask: u8,
+  store: [] ObliviousMailboxStore,
+  rln_entries: [] PqZkNullifierEntry,
+  rln_entry_count: [] int,
+  merkle_root32: [] u8,
+  depth: int,
+  active_epoch: u64,
+  k_slots_per_epoch: u32,
+  room_id32: [] u8,
+  epoch: u64,
+  slot: u32,
+  payload_digest32: [] u8,
+  nullifier32: [] u8,
+  share_y4: [] u64,
+  proof: [] u8,
+  out_slashed: [] bool,
+  out_slashed_sk32: [] u8,
+  out_slashed_commit32: [] u8
+) -> int #effects(all) {
+  if out_slashed.count < 1 { return OBL_DENY_INVALID_AUTH; }
+  out_slashed[0] = false;
+  if kind != OBL_KIND_MAILBOX_ENVELOPE && kind != OBL_KIND_EPHEMERAL_CELL {
+    return OBL_DENY_INVALID_AUTH;
+  }
+  parsed := obl_parse_tags(kind, tags_json);
+  if parsed.status != OBL_ADMIT_ALLOW { return parsed.status; }
+  if bucket_payload.count != parsed.bucket_size { return OBL_DENY_INVALID_BUCKET_SIZE; }
+
+  computed_digest: [32] u8;
+  _ = blake3_hash(bucket_payload, computed_digest[..]);
+  if !obl_eq32(computed_digest[..], payload_digest32) { return OBL_DENY_INVALID_AUTH; }
+  if parsed.has_nullifier && !obl_eq32(parsed.nullifier32[..], nullifier32) {
+    return OBL_DENY_INVALID_AUTH;
+  }
+
+  zk_rc := pq_zk_admit_signal(
+    rln_entries, rln_entry_count,
+    merkle_root32, depth, active_epoch, k_slots_per_epoch,
+    room_id32, epoch, slot, payload_digest32, nullifier32, share_y4, proof,
+    out_slashed, out_slashed_sk32, out_slashed_commit32
+  );
+  if zk_rc == PQ_ZK_DENY_SLOT_OUT_OF_RANGE || zk_rc == PQ_ZK_DENY_DUPLICATE_SIGNAL ||
+     zk_rc == PQ_ZK_DENY_DOUBLE_SIGNAL || zk_rc == PQ_ZK_DENY_TABLE_FULL {
+    return OBL_DENY_REPLAY_OR_RATE;
+  }
+
+  auth_proof := obl_build_pq_rln_auth_proof(
+    zk_rc == PQ_ZK_ADMIT_ALLOW,
+    merkle_root32,
+    nullifier32,
+    payload_digest32
+  );
+  auth_rc := obl_admit_auth(auth_proof, banned_family_mask, true, merkle_root32); // mutant: equivalent // obl_build_pq_rln_auth_proof guarantees scheme==OBL_AUTH_PQ_RLN, has_nullifier, and rln_root32==merkle_root32 whenever verified
+  if auth_rc != OBL_ADMIT_ALLOW { return auth_rc; }
+
+  if kind == OBL_KIND_MAILBOX_ENVELOPE {
+    return obl_store_put(store, parsed.mailbox_tag32[..], kind, created_at, bucket_payload);
+  }
   return OBL_ADMIT_ALLOW;
 }
 
@@ -1809,4 +1906,245 @@ obl_sphinx_open_pull_reply :: (
   _ = pq_sphinx_unwrap_hop(r1_sec, m1[..], m2[..], dummy_p[..]);
   _ = pq_sphinx_unwrap_hop(r2_sec, m2[..], m3[..], dummy_p[..]);
   #assert obl_sphinx_open_pull_reply(surb_e2_sec[0], m3[..], c_e2[..]).status == OBL_DENY_INVALID_AUTH;
+}
+
+#test "PQ-RLN auth proof builder and fast oblivious admission guards (#14616)" {
+  root_pk: [32] u8; exp_sec: [32] u8; room_id: [32] u8; mb_tag: [32] u8; mb_hex: [64] u8;
+  rln_root: [32] u8; null1: [32] u8; null_other: [32] u8;
+  for i: 0..<32 {
+    root_pk[i] = cast,trunc(u8) (0x21 + i * 3);
+    exp_sec[i] = cast,trunc(u8) (0x41 + i * 5);
+    rln_root[i] = cast,trunc(u8) (0x31 + i * 7);
+    null1[i] = cast,trunc(u8) (0x51 + i * 3);
+    null_other[i] = cast,trunc(u8) (0x61 + i * 3);
+  }
+  #assert obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, root_pk[..], room_id[..]);
+  #assert obl_derive_mailbox_tag(exp_sec[..], 7, room_id[..], mb_tag[..]);
+  #assert obl_mailbox_tag_hex(mb_tag[..], mb_hex[..]);
+
+  bucket1: [OBLIVIOUS_BUCKET_4K] u8;
+  for i: 0..<OBLIVIOUS_BUCKET_4K { bucket1[i] = cast,trunc(u8) (0xA5 ^ i); }
+  dig1: [32] u8; dig_bad: [32] u8;
+  #assert blake3_hash(bucket1[..], dig1[..]);
+  dig_bad = dig1; dig_bad[0] ^= 1;
+
+  // Direct bridge checks for obl_build_pq_rln_auth_proof
+  ap_false := obl_build_pq_rln_auth_proof(false, rln_root[..], null1[..], dig1[..]);
+  #assert ap_false.scheme == OBL_AUTH_PQ_RLN && !ap_false.verified && !ap_false.has_nullifier;
+  #assert !obl_build_pq_rln_auth_proof(true, rln_root[0..<31], null1[..], dig1[..]).verified;
+  #assert !obl_build_pq_rln_auth_proof(true, rln_root[..], null1[0..<31], dig1[..]).verified;
+  #assert !obl_build_pq_rln_auth_proof(true, rln_root[..], null1[..], dig1[0..<31]).verified;
+  ap_ok := obl_build_pq_rln_auth_proof(true, rln_root[..], null1[..], dig1[..]);
+  #assert ap_ok.scheme == OBL_AUTH_PQ_RLN && ap_ok.verified && ap_ok.has_nullifier;
+  #assert obl_eq32(ap_ok.rln_root32[..], rln_root[..]) && obl_eq32(ap_ok.nullifier32[..], null1[..]) && obl_eq32(ap_ok.payload_digest32[..], dig1[..]);
+
+  null1_hex: [64] u8;
+  #assert obl_mailbox_tag_hex(null1[..], null1_hex[..]);
+  tags_buf: [256] u8;
+  t_off := 0;
+  obl_copy_str_bytes("[[\"m\",\"", tags_buf[..], t_off); t_off += 7;
+  for i: 0..<64 { tags_buf[t_off + i] = mb_hex[i]; } t_off += 64;
+  obl_copy_str_bytes("\"],[\"b\",\"4096\"],[\"n\",\"", tags_buf[..], t_off); t_off += 22;
+  for i: 0..<64 { tags_buf[t_off + i] = null1_hex[i]; } t_off += 64;
+  obl_copy_str_bytes("\"],[\"z\",\"pq-rln-v1\"]]", tags_buf[..], t_off); t_off += 21;
+  tags_full := cast(string) tags_buf[0..<t_off];
+
+  arena: [4096] u8;
+  store: [1] ObliviousMailboxStore;
+  #assert obl_store_init(store[..], arena[..]);
+  rln_table: [2] PqZkNullifierEntry;
+  rln_count: [1] int;
+  slashed: [1] bool;
+  slashed_sk: [32] u8;
+  slashed_commit: [32] u8;
+  share_y: [4] u64;
+  bad_proof: [PQ_ZK_PROOF_BYTES] u8;
+  ban_ecc_lat := OBL_FAMILY_CLASSICAL_ECC | OBL_FAMILY_STRUCTURED_LATTICE;
+
+  // All fast guard & refusal paths (zero STARK proving):
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y[..], bad_proof[..], slashed[0..<0], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  slashed[0] = true;
+  #assert obl_admit_pq_rln_event(OBL_KIND_EPOCH_CHECKPOINT, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH && !slashed[0];
+  #assert obl_admit_pq_rln_event(1, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  bad_p_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"p\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]]";
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, bad_p_tags, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[0..<4095], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig_bad[..], null1[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null_other[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 8, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 64, dig1[..], null1[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_REPLAY_OR_RATE;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y[..], bad_proof[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  #assert store[0].count == 0 && rln_count[0] == 0;
+}
+
+#test "end-to-end PQ-RLN FRI-STARK anonymous oblivious posting, tamper refusal, and store commit (#14616)" {
+  root_pk: [32] u8; exp_sec: [32] u8; room_id: [32] u8; mb_tag: [32] u8; mb_hex: [64] u8;
+  for i: 0..<32 {
+    root_pk[i] = cast,trunc(u8) (0x21 + i * 3);
+    exp_sec[i] = cast,trunc(u8) (0x41 + i * 5);
+  }
+  #assert obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, root_pk[..], room_id[..]);
+  #assert obl_derive_mailbox_tag(exp_sec[..], 7, room_id[..], mb_tag[..]);
+  #assert obl_mailbox_tag_hex(mb_tag[..], mb_hex[..]);
+
+  sk: [32] u8; skc: [32] u8; sibs8: [8 * 32] u8; rln_root: [32] u8;
+  for i: 0..<32 { sk[i] = cast,trunc(u8) (0x11 + i * 5); }
+  sk[7] = 0x10; sk[15] = 0x20; sk[23] = 0x30; sk[31] = 0x40;
+  #assert pq_zk_stark_commit_secret(sk[..], skc[..]);
+  for d: 0..<8 {
+    for i: 0..<32 { sibs8[d * 32 + i] = cast,trunc(u8) ((d * 17 + i * 13 + 7) & 0x7F); }
+  }
+  leaf_idx: u32 = 173;
+  #assert pq_zk_stark_merkle_root(skc[..], leaf_idx, sibs8[..], 8, rln_root[..]);
+
+  app_key: [32] u8; nonce1: [24] u8;
+  for i: 0..<32 { app_key[i] = cast,trunc(u8) (0x61 + i * 7); }
+  for i: 0..<24 { nonce1[i] = cast,trunc(u8) (0x10 + i); }
+  msg1 := "anonymous PQ-RLN meeting-space message #1";
+  pt1: [41] u8; ct1: [41 + 16] u8;
+  for i: 0..<41 { pt1[i] = msg1[i]; }
+  #assert xcp_seal(app_key[..], nonce1[..], mb_tag[..], pt1[..], ct1[..], false);
+
+  bucket1: [OBLIVIOUS_BUCKET_4K] u8;
+  #assert obl_pad_to_bucket(ct1[..], OBLIVIOUS_BUCKET_4K, bucket1[..]);
+  dig1: [32] u8;
+  #assert blake3_hash(bucket1[..], dig1[..]);
+
+  // Single genuine 43,040-byte Goldilocks FRI-STARK proof via pq_zk_prove_membership.
+  ws: [1] PqZkWork;
+  seed1: [32] u8;
+  for i: 0..<32 { seed1[i] = cast,trunc(u8) (0x55 + i); }
+  null1: [32] u8; share_y1: [4] u64; proof1: [PQ_ZK_PROOF_BYTES] u8;
+  #assert pq_zk_prove_membership(ws[..], sk[..], leaf_idx, sibs8[..], 8, room_id[..], 7, 5, 64, dig1[..], seed1[..], null1[..], share_y1[..], proof1[..]);
+
+  null1_hex: [64] u8;
+  #assert obl_mailbox_tag_hex(null1[..], null1_hex[..]);
+  tags_buf: [256] u8;
+  t_off := 0;
+  obl_copy_str_bytes("[[\"m\",\"", tags_buf[..], t_off); t_off += 7;
+  for i: 0..<64 { tags_buf[t_off + i] = mb_hex[i]; } t_off += 64;
+  obl_copy_str_bytes("\"],[\"b\",\"4096\"],[\"n\",\"", tags_buf[..], t_off); t_off += 22;
+  for i: 0..<64 { tags_buf[t_off + i] = null1_hex[i]; } t_off += 64;
+  obl_copy_str_bytes("\"],[\"z\",\"pq-rln-v1\"]]", tags_buf[..], t_off); t_off += 21;
+  tags_full := cast(string) tags_buf[0..<t_off];
+
+  min_buf: [128] u8;
+  m_off := 0;
+  obl_copy_str_bytes("[[\"m\",\"", min_buf[..], m_off); m_off += 7;
+  for i: 0..<64 { min_buf[m_off + i] = mb_hex[i]; } m_off += 64;
+  obl_copy_str_bytes("\"],[\"b\",\"4096\"]]", min_buf[..], m_off); m_off += 16;
+  tags_min := cast(string) min_buf[0..<m_off];
+
+  arena: [16384] u8;
+  store: [1] ObliviousMailboxStore;
+  #assert obl_store_init(store[..], arena[..]);
+  rln_table: [4] PqZkNullifierEntry;
+  rln_count: [1] int;
+  slashed: [1] bool;
+  slashed_sk: [32] u8;
+  slashed_commit: [32] u8;
+  ban_ecc_lat := OBL_FAMILY_CLASSICAL_ECC | OBL_FAMILY_STRUCTURED_LATTICE;
+
+  // Tampered proof & wrong Merkle root -> DENIED (OBL_DENY_INVALID_AUTH).
+  proof1[100] ^= 1;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  proof1[100] ^= 1;
+  wrong_root := rln_root; wrong_root[0] ^= 1;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], wrong_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  #assert store[0].count == 0 && rln_count[0] == 0;
+
+  // Honest anonymous member submits encrypted fixed-bucket envelope -> ADMITTED into ObliviousMailboxStore!
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_ADMIT_ALLOW;
+  #assert !slashed[0] && rln_count[0] == 1 && store[0].count == 1;
+
+  // Recipient pulls strictly by opaque mailbox_tag32, unpads, and decrypts exact plaintext.
+  fbuf: [OBLIVIOUS_BUCKET_4K] u8; foffs: [1] int; fsizes: [1] int;
+  #assert obl_store_fetch_mailbox(store[0], mb_tag[..], 1796800100, 1, fbuf[..], foffs[..], fsizes[..]) == 1;
+  #assert fsizes[0] == OBLIVIOUS_BUCKET_4K;
+  dec_ct: [41 + 16] u8; dec_pt: [41] u8;
+  #assert obl_unpad_from_bucket(fbuf[..], dec_ct[..]) == 41 + 16;
+  #assert xcp_open(app_key[..], nonce1[..], mb_tag[..], dec_ct[..], dec_pt[..], false);
+  #assert cast(string) dec_pt[..] == msg1;
+
+  // Duplicate replay -> DENIED (OBL_DENY_REPLAY_OR_RATE), not slashed.
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_full, 1796800101, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_REPLAY_OR_RATE;
+  #assert !slashed[0] && store[0].count == 1;
+
+  // Ephemeral cell (kind 24300, tags omitting n) -> ADMITTED without durable store write.
+  fresh_tbl: [2] PqZkNullifierEntry; fresh_cnt: [1] int;
+  #assert obl_admit_pq_rln_event(OBL_KIND_EPHEMERAL_CELL, tags_min, 1796800103, bucket1[..], ban_ecc_lat, store[..], fresh_tbl[..], fresh_cnt[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_ADMIT_ALLOW;
+  #assert !slashed[0] && fresh_cnt[0] == 1 && store[0].count == 1;
+
+  // Table-full refusal, reserved banned_family_mask refusal via obl_admit_auth, and store error propagation.
+  full_tbl: [1] PqZkNullifierEntry; full_cnt := [1] int.[1];
+  full_tbl[0] = rln_table[0]; full_tbl[0].slot = 99;
+  #assert obl_admit_pq_rln_event(OBL_KIND_EPHEMERAL_CELL, tags_min, 1796800104, bucket1[..], ban_ecc_lat, store[..], full_tbl[..], full_cnt[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_REPLAY_OR_RATE;
+
+  fresh_cnt[0] = 0;
+  #assert obl_admit_pq_rln_event(OBL_KIND_EPHEMERAL_CELL, tags_min, 1796800104, bucket1[..], cast(u8) 0x40, store[..], fresh_tbl[..], fresh_cnt[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_INVALID_AUTH;
+  fresh_cnt[0] = 0;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_min, 1796800104, bucket1[..], ban_ecc_lat, store[0..<0], fresh_tbl[..], fresh_cnt[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_MISSING_MAILBOX_TAG;
+}
+
+#test "end-to-end PQ-RLN FRI-STARK double-signal spam refusal & secret-recovery slashing (#14616)" {
+  root_pk: [32] u8; exp_sec: [32] u8; room_id: [32] u8; mb_tag: [32] u8; mb_hex: [64] u8;
+  for i: 0..<32 {
+    root_pk[i] = cast,trunc(u8) (0x21 + i * 3);
+    exp_sec[i] = cast,trunc(u8) (0x41 + i * 5);
+  }
+  #assert obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, root_pk[..], room_id[..]);
+  #assert obl_derive_mailbox_tag(exp_sec[..], 7, room_id[..], mb_tag[..]);
+  #assert obl_mailbox_tag_hex(mb_tag[..], mb_hex[..]);
+
+  sk: [32] u8; skc: [32] u8; sibs8: [8 * 32] u8; rln_root: [32] u8;
+  for i: 0..<32 { sk[i] = cast,trunc(u8) (0x11 + i * 5); }
+  sk[7] = 0x10; sk[15] = 0x20; sk[23] = 0x30; sk[31] = 0x40;
+  #assert pq_zk_stark_commit_secret(sk[..], skc[..]);
+  for d: 0..<8 {
+    for i: 0..<32 { sibs8[d * 32 + i] = cast,trunc(u8) ((d * 17 + i * 13 + 7) & 0x7F); }
+  }
+  leaf_idx: u32 = 173;
+  #assert pq_zk_stark_merkle_root(skc[..], leaf_idx, sibs8[..], 8, rln_root[..]);
+
+  bucket1: [OBLIVIOUS_BUCKET_4K] u8; bucket2: [OBLIVIOUS_BUCKET_4K] u8;
+  for i: 0..<OBLIVIOUS_BUCKET_4K {
+    bucket1[i] = cast,trunc(u8) (0x11 ^ i);
+    bucket2[i] = cast,trunc(u8) (0x77 ^ i);
+  }
+  dig1: [32] u8; dig2: [32] u8;
+  #assert blake3_hash(bucket1[..], dig1[..]) && blake3_hash(bucket2[..], dig2[..]);
+
+  ws: [1] PqZkWork;
+  seed1: [32] u8; seed2: [32] u8;
+  for i: 0..<32 { seed1[i] = cast,trunc(u8) (0x55 + i); seed2[i] = cast,trunc(u8) (0x99 + i); }
+  null1: [32] u8; share_y1: [4] u64; proof1: [PQ_ZK_PROOF_BYTES] u8;
+  null2: [32] u8; share_y2: [4] u64; proof2: [PQ_ZK_PROOF_BYTES] u8;
+  #assert pq_zk_prove_membership(ws[..], sk[..], leaf_idx, sibs8[..], 8, room_id[..], 7, 5, 64, dig1[..], seed1[..], null1[..], share_y1[..], proof1[..]);
+  #assert pq_zk_prove_membership(ws[..], sk[..], leaf_idx, sibs8[..], 8, room_id[..], 7, 5, 64, dig2[..], seed2[..], null2[..], share_y2[..], proof2[..]);
+  #assert obl_eq32(null1[..], null2[..]);
+
+  min_buf: [128] u8;
+  m_off := 0;
+  obl_copy_str_bytes("[[\"m\",\"", min_buf[..], m_off); m_off += 7;
+  for i: 0..<64 { min_buf[m_off + i] = mb_hex[i]; } m_off += 64;
+  obl_copy_str_bytes("\"],[\"b\",\"4096\"]]", min_buf[..], m_off); m_off += 16;
+  tags_min := cast(string) min_buf[0..<m_off];
+
+  arena: [8192] u8;
+  store: [1] ObliviousMailboxStore;
+  #assert obl_store_init(store[..], arena[..]);
+  rln_table: [2] PqZkNullifierEntry;
+  rln_count: [1] int;
+  slashed: [1] bool;
+  slashed_sk: [32] u8;
+  slashed_commit: [32] u8;
+  ban_ecc_lat := OBL_FAMILY_CLASSICAL_ECC | OBL_FAMILY_STRUCTURED_LATTICE;
+
+  // Signal #1 admitted cleanly; Signal #2 with different payload in same (room_id, epoch, slot)
+  // is DENIED (OBL_DENY_REPLAY_OR_RATE) AND triggers exact sk32 + sk_commit32 recovery slashing!
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_min, 1796800100, bucket1[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig1[..], null1[..], share_y1[..], proof1[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_ADMIT_ALLOW;
+  #assert !slashed[0] && store[0].count == 1;
+  #assert obl_admit_pq_rln_event(OBL_KIND_MAILBOX_ENVELOPE, tags_min, 1796800102, bucket2[..], ban_ecc_lat, store[..], rln_table[..], rln_count[..], rln_root[..], 8, 7, 64, room_id[..], 7, 5, dig2[..], null2[..], share_y2[..], proof2[..], slashed[..], slashed_sk[..], slashed_commit[..]) == OBL_DENY_REPLAY_OR_RATE;
+  #assert slashed[0] && obl_eq32(slashed_sk[..], sk[..]) && obl_eq32(slashed_commit[..], skc[..]);
+  #assert store[0].count == 1;
 }
