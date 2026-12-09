@@ -97,6 +97,17 @@ export interface RsiLoopServiceApi {
     scopeId: string,
     loopIdOrSlug: string
   ) => Effect.Effect<RsiLoopSpec | null>
+  readonly getLoopRecordInternal: (
+    scope: ActionScopeKind,
+    scopeId: string,
+    loopIdOrSlugOrScheduleId: string
+  ) => Effect.Effect<StoredRsiLoopRecord | null>
+  readonly linkConversation: (
+    scope: ActionScopeKind,
+    scopeId: string,
+    loopIdOrSlug: string,
+    conversationId: string | null
+  ) => Effect.Effect<boolean>
   readonly runShiftTick: (
     scope: ActionScopeKind,
     scopeId: string,
@@ -214,7 +225,9 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       if (
         rec.spec.loopId === clean ||
         rec.spec.slug === clean ||
-        rec.spec.budget.systemTag === clean
+        rec.spec.budget.systemTag === clean ||
+        rec.scheduleId === clean ||
+        `rsi-shift-${rec.spec.slug}` === clean
       ) {
         return rec
       }
@@ -952,6 +965,8 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     }
 
     const files: RsiHoldoutFileRefs = { ...splitRefs, lessonsPath, lessonsFileId }
+    const linkedConversationId =
+      pickString(input, "conversation_id", "conversationId", "session_id", "sessionId") ?? null
     const rec: StoredRsiLoopRecord = {
       spec,
       scope,
@@ -961,6 +976,7 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       principals,
       files,
       forbidPolicyIds,
+      conversationId: linkedConversationId,
       scheduleId: null,
       scheduleRevision: 0,
       schedulePaused: false,
@@ -1339,6 +1355,27 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     return findLoopRecord(scope, scopeId, loopIdOrSlug)?.spec ?? null
   })
 
+  const getLoopRecordInternal = Effect.fn("RsiLoopService.getLoopRecordInternal")(function* (
+    scope: ActionScopeKind,
+    scopeId: string,
+    loopIdOrSlugOrScheduleId: string
+  ) {
+    return findLoopRecord(scope, scopeId, loopIdOrSlugOrScheduleId) ?? null
+  })
+
+  const linkConversation = Effect.fn("RsiLoopService.linkConversation")(function* (
+    scope: ActionScopeKind,
+    scopeId: string,
+    loopIdOrSlug: string,
+    conversationId: string | null
+  ) {
+    const rec = findLoopRecord(scope, scopeId, loopIdOrSlug)
+    if (!rec) return false
+    rec.conversationId = conversationId
+    saveLoopRecord(rec)
+    return true
+  })
+
   const runShiftTick = Effect.fn("RsiLoopService.runShiftTick")(function* (
     scope: ActionScopeKind,
     scopeId: string,
@@ -1359,7 +1396,7 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     return { loopId: rec.spec.loopId, fencingEpoch, status: rec.spec.status }
   })
 
-  return { listLoops, getLoop, runShiftTick }
+  return { listLoops, getLoop, getLoopRecordInternal, linkConversation, runShiftTick }
 })
 
 export class RsiLoopService extends Context.Service<RsiLoopService, RsiLoopServiceApi>()(

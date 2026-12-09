@@ -45,6 +45,10 @@ import {
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
 import { DogfoodSystemsService, type DogfoodSystemsServiceApi } from "./DogfoodSystemsService.ts"
 import {
+  RsiAutonomousShiftRunner,
+  type RsiAutonomousShiftRunnerApi
+} from "./RsiAutonomousShiftRunner.ts"
+import {
   type SubstrateSchedulerEnvConfig,
   substrateSchedulerEnvConfig
 } from "./ServerEnvConfig.ts"
@@ -76,6 +80,8 @@ export interface SchedulerTickReport {
   readonly schedulesEvaluated: number
   readonly schedulesTriggered: number
   readonly schedulesHaltedByCutoff: number
+  readonly rsiShiftsExecuted: number
+  readonly rsiPromotionsCount: number
   readonly fleetScopesProbed: number
   readonly fleetNodesProbed: number
   readonly nextDelayMs: number
@@ -97,6 +103,8 @@ export interface SubstrateSchedulerStatus {
   readonly fencingEpoch: number
   readonly totalTicks: number
   readonly totalSchedulesTriggered: number
+  readonly totalRsiShiftsExecuted: number
+  readonly totalRsiPromotionsCount: number
   readonly totalFleetProbes: number
   readonly totalSlackThreadsBridged: number
   readonly consecutiveFailures: number
@@ -135,6 +143,8 @@ interface DaemonMutableState {
   fencingEpoch: number
   totalTicks: number
   totalSchedulesTriggered: number
+  totalRsiShiftsExecuted: number
+  totalRsiPromotionsCount: number
   totalFleetProbes: number
   totalSlackThreadsBridged: number
   consecutiveFailures: number
@@ -180,6 +190,7 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
   readonly workspaceMachines?: WorkspaceMachineServiceApi | undefined
   readonly desktopHostHub?: DesktopHostHubApi | undefined
   readonly dogfoodSystems?: DogfoodSystemsServiceApi | undefined
+  readonly rsiShiftRunner?: RsiAutonomousShiftRunnerApi | undefined
   readonly slackAgent?: SlackAgentServiceApi | undefined
   readonly persistence?: SubstratePersistenceAdapter | undefined
 }): Effect.fn.Return<SubstrateSchedulerDaemonApi> {
@@ -191,6 +202,7 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
     workspaceMachines,
     desktopHostHub,
     dogfoodSystems,
+    rsiShiftRunner,
     slackAgent
   } = deps
   const persistence = deps.persistence ?? actionInvoke.persistence
@@ -200,6 +212,8 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
     fencingEpoch: 0,
     totalTicks: 0,
     totalSchedulesTriggered: 0,
+    totalRsiShiftsExecuted: 0,
+    totalRsiPromotionsCount: 0,
     totalFleetProbes: 0,
     totalSlackThreadsBridged: 0,
     consecutiveFailures: 0,
@@ -408,6 +422,8 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
         schedulesEvaluated: 0,
         schedulesTriggered: 0,
         schedulesHaltedByCutoff: 0,
+        rsiShiftsExecuted: 0,
+        rsiPromotionsCount: 0,
         fleetScopesProbed: 0,
         fleetNodesProbed: 0,
         nextDelayMs: nextDelayMs > 0 ? nextDelayMs : config.tickIntervalMs
@@ -427,6 +443,8 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
     let schedulesEvaluated = 0
     let schedulesTriggered = 0
     let schedulesHaltedByCutoff = 0
+    let rsiShiftsExecuted = 0
+    let rsiPromotionsCount = 0
     let tickHadUnexpectedFailure = false
     let sawConserve = false
 
@@ -506,6 +524,52 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
         )
       if (triggerRes) {
         schedulesTriggered += 1
+        const activeEpoch = leaseOutcome.lease?.fencingEpoch ?? 1
+        if (rsiShiftRunner) {
+          const shiftReport = yield* rsiShiftRunner.runDueScheduleIfRsi({
+            scope: sched.scope,
+            scopeId: sched.scopeId,
+            scheduleId: sched.scheduleId,
+            scheduleName: sched.name,
+            fencingEpoch: activeEpoch
+          })
+          if (shiftReport && shiftReport.outcome !== "skipped_inactive") {
+            rsiShiftsExecuted += 1
+            if (shiftReport.promoted) rsiPromotionsCount += 1
+            if (shiftReport.conserving85) sawConserve = true
+          }
+        } else if (sched.name.startsWith("rsi-shift-") || sched.name.startsWith("rsi:")) {
+          const derivedLoopKey = sched.name.startsWith("rsi-shift-")
+            ? sched.name.slice("rsi-shift-".length)
+            : sched.name
+          const fallbackShift = yield* actionInvoke
+            .invoke({
+              caller: makeDaemonCaller(sched.ownerAccountId),
+              request: {
+                action: "openagents.rsi.run_shift",
+                scope: sched.scope,
+                scope_id: sched.scopeId,
+                input: {
+                  loop_id: derivedLoopKey,
+                  fencing_epoch: activeEpoch
+                },
+                options: { version: 1 }
+              }
+            })
+            .pipe(Effect.option)
+          if (Option.isSome(fallbackShift)) {
+            const rawRes = fallbackShift.value.result
+            const shiftObj =
+              rawRes !== null && typeof rawRes === "object" && !Array.isArray(rawRes)
+                ? ((rawRes as Record<string, unknown>)["shift"] as Record<string, unknown> | undefined)
+                : undefined
+            if (shiftObj && shiftObj["outcome"] !== "skipped_inactive") {
+              rsiShiftsExecuted += 1
+              if (shiftObj["promoted"] === true) rsiPromotionsCount += 1
+              if (shiftObj["conserving85"] === true) sawConserve = true
+            }
+          }
+        }
       }
     }
 
@@ -584,6 +648,8 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
       schedulesEvaluated,
       schedulesTriggered,
       schedulesHaltedByCutoff,
+      rsiShiftsExecuted,
+      rsiPromotionsCount,
       fleetScopesProbed,
       fleetNodesProbed,
       nextDelayMs
@@ -595,6 +661,8 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
       fencingEpoch: report.fencingEpoch,
       totalTicks: s.totalTicks + 1,
       totalSchedulesTriggered: s.totalSchedulesTriggered + schedulesTriggered,
+      totalRsiShiftsExecuted: s.totalRsiShiftsExecuted + rsiShiftsExecuted,
+      totalRsiPromotionsCount: s.totalRsiPromotionsCount + rsiPromotionsCount,
       totalFleetProbes: s.totalFleetProbes + fleetScopesProbed,
       consecutiveFailures: nextFailures,
       lastTickAtMs: nowMs,
@@ -699,6 +767,8 @@ export const makeSubstrateSchedulerDaemon = Effect.fn(
       fencingEpoch: s.fencingEpoch,
       totalTicks: s.totalTicks,
       totalSchedulesTriggered: s.totalSchedulesTriggered,
+      totalRsiShiftsExecuted: s.totalRsiShiftsExecuted,
+      totalRsiPromotionsCount: s.totalRsiPromotionsCount,
       totalFleetProbes: s.totalFleetProbes,
       totalSlackThreadsBridged: s.totalSlackThreadsBridged,
       consecutiveFailures: s.consecutiveFailures,
@@ -794,6 +864,7 @@ export class SubstrateSchedulerDaemon extends Context.Service<
         const workspaceMachinesOpt = yield* Effect.serviceOption(WorkspaceMachineService)
         const desktopHostHubOpt = yield* Effect.serviceOption(DesktopHostHub)
         const dogfoodSystemsOpt = yield* Effect.serviceOption(DogfoodSystemsService)
+        const rsiShiftRunnerOpt = yield* Effect.serviceOption(RsiAutonomousShiftRunner)
         const slackAgentOpt = yield* Effect.serviceOption(SlackAgentService)
         return yield* makeSubstrateSchedulerDaemon({
           config,
@@ -803,6 +874,7 @@ export class SubstrateSchedulerDaemon extends Context.Service<
           workspaceMachines: Option.getOrUndefined(workspaceMachinesOpt),
           desktopHostHub: Option.getOrUndefined(desktopHostHubOpt),
           dogfoodSystems: Option.getOrUndefined(dogfoodSystemsOpt),
+          rsiShiftRunner: Option.getOrUndefined(rsiShiftRunnerOpt),
           slackAgent: Option.getOrUndefined(slackAgentOpt)
         })
       })

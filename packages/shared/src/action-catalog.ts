@@ -408,3 +408,36 @@ export const CatalogDocsReadInputSchema = Schema.Struct({
   limit: Schema.optional(Schema.Number)
 })
 export type CatalogDocsReadInput = typeof CatalogDocsReadInputSchema.Type
+
+// ---- OpenAgents RSI-as-a-Service (`openagents.rsi.*@v1`) ----
+
+export const RSI_RUN_SHIFT_ACTION = "openagents.rsi.run_shift" as const
+
+export const OPENAGENTS_RSI_ACTION_NAMES = [
+  "openagents.rsi.bootstrap_dogfood",
+  "openagents.rsi.calibrate",
+  "openagents.rsi.claim_experiment",
+  "openagents.rsi.create_loop",
+  "openagents.rsi.evaluate_rung",
+  "openagents.rsi.ledger",
+  "openagents.rsi.pause",
+  "openagents.rsi.promote_or_rollback",
+  "openagents.rsi.resume",
+  RSI_RUN_SHIFT_ACTION,
+  "openagents.rsi.start",
+  "openagents.rsi.status",
+  "openagents.rsi.synthesize_benchmark"
+] as const
+
+export type OpenAgentsRsiActionName = (typeof OPENAGENTS_RSI_ACTION_NAMES)[number]
+
+export const RsiRunShiftInputSchema = Schema.Struct({
+  scope: Schema.optional(ActionScopeKindSchema),
+  scope_id: Schema.optional(Schema.String),
+  loop_id: Schema.String,
+  fencing_epoch: Schema.optional(Schema.Number),
+  conversation_id: Schema.optional(Schema.String),
+  workspace_dir: Schema.optional(Schema.String),
+  timeout_ms: Schema.optional(Schema.Number)
+})
+export type RsiRunShiftInput = typeof RsiRunShiftInputSchema.Type

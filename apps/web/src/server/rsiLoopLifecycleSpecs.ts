@@ -294,6 +294,16 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     }
 
     const nowMs = yield* Clock.currentTimeMillis
+    const linkedConv = pickString(
+      input,
+      "conversation_id",
+      "conversationId",
+      "session_id",
+      "sessionId"
+    )
+    if (linkedConv !== undefined) {
+      rec.conversationId = linkedConv
+    }
     const nextStatus: RsiLoopStatus =
       cutoffState.decision === "soft_tier_85_conserve" ? "conserving_85" : "active"
     rec.spec = {
@@ -437,6 +447,16 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     }
 
     const nowMs = yield* Clock.currentTimeMillis
+    const linkedConv = pickString(
+      input,
+      "conversation_id",
+      "conversationId",
+      "session_id",
+      "sessionId"
+    )
+    if (linkedConv !== undefined) {
+      rec.conversationId = linkedConv
+    }
     const nextStatus: RsiLoopStatus =
       cutoffState.decision === "soft_tier_85_conserve" ? "conserving_85" : "active"
     rec.spec = {

@@ -112,6 +112,7 @@ export interface StoredRsiLoopRecord {
   readonly principals: RsiPrincipalBundle
   readonly files: RsiHoldoutFileRefs
   readonly forbidPolicyIds: ReadonlyArray<string>
+  conversationId?: string | null | undefined
   scheduleId: string | null
   scheduleRevision: number
   schedulePaused: boolean

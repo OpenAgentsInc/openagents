@@ -4746,6 +4746,15 @@ Struct({
 	query: optional(String$1),
 	limit: optional(Number$1)
 });
+Struct({
+	scope: optional(ActionScopeKindSchema),
+	scope_id: optional(String$1),
+	loop_id: String$1,
+	fencing_epoch: optional(Number$1),
+	conversation_id: optional(String$1),
+	workspace_dir: optional(String$1),
+	timeout_ms: optional(Number$1)
+});
 // ../../packages/shared/src/sha256.ts
 var UTF8_ENCODER = new TextEncoder();
 var BYTE_TO_HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));

@@ -46,6 +46,7 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ApiHttpClientFetchLayer } from "@openagentsinc/shared/effect-http-client.ts"
 import { AcpRegistryService } from "./AcpRegistryService.ts"
 import { ActionInvokeService } from "./ActionInvokeService.ts"
+import { RsiAutonomousShiftRunner } from "./RsiAutonomousShiftRunner.ts"
 import { RsiBenchmarkSynthesizer } from "./RsiBenchmarkSynthesizer.ts"
 import { RsiLoopService } from "./RsiLoopService.ts"
 import { AgentDeviceAuthService } from "./AgentDeviceAuthService.ts"
@@ -457,6 +458,16 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       )
     )
   )
+  const RsiAutonomousShiftRunnerLive = RsiAutonomousShiftRunner.layerFromEnv.pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ActionInvokeServiceLive,
+        RsiLoopServiceLive,
+        RsiBenchmarkSynthesizerLive,
+        BaseStores
+      )
+    )
+  )
   const ActionCatalogBridgeLayer = ActionCatalogBridgeLive.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
   )
@@ -472,6 +483,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         WorkspaceFunctionServiceLive,
         WorkspaceMachineServiceLive,
         DogfoodSystemsServiceLive,
+        RsiAutonomousShiftRunnerLive,
         SlackAgentServiceLive,
         BaseStores
       )
@@ -510,6 +522,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     DogfoodSystemsServiceLive,
     RsiBenchmarkSynthesizerLive,
     RsiLoopServiceLive,
+    RsiAutonomousShiftRunnerLive,
     ActionCatalogBridgeLayer,
     SlackAgentServiceLive,
     SubstrateSchedulerDaemonLive,

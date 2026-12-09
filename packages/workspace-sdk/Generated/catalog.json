@@ -1,6 +1,6 @@
 {
   "catalogMode": "all",
-  "count": 299,
+  "count": 300,
   "actions": [
     {
       "description": "Cancel an unconsumed access request made by this credential.",
@@ -26591,6 +26591,41 @@
       },
       "mcpName": "openagents--rsi--resume",
       "name": "openagents.rsi.resume",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
+      "description": "Execute one bounded 5-stage self-driving RSI shift (`Budget Gate -> Explorer Autopsy -> Proposer Single-Causal Mutation -> Rung 0..3 Scorer/Judge -> Refinery Promote or Rollback`) under single-leader fencing epoch.",
+      "digest": "sha256:c08d5d7cb2ef21d1251535e55dfe14552c3ddb19a03bf6c630c156c9ad120d13",
+      "effect": "write",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "conversation_id": {
+            "type": "string"
+          },
+          "fencing_epoch": {
+            "type": "integer"
+          },
+          "loop_id": {
+            "type": "string"
+          },
+          "timeout_ms": {
+            "type": "integer"
+          },
+          "workspace_dir": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "loop_id"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--run_shift",
+      "name": "openagents.rsi.run_shift",
       "namespace": "openagents.rsi",
       "publisher": "openagents",
       "version": 1
