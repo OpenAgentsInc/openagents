@@ -9,10 +9,10 @@ RxOwner :: struct {agent:[32]u8;owner:[32]u8;valid:bool;}
 #test "advertisement follows configured relay-signing and group roles" {
   out:[1024]u8;
   n:=rx_document("{}",false,false,out[..]);#assert n>0;
-  #assert cast(string)out[0..<n]=="{\"supported_extensions\":[\"nip-mp\",\"nip-oa\",\"nip-rs\",\"nip-aa\",\"nip-ae\",\"nip-am\",\"nip-ao\",\"nip-ap\",\"nip-er\"]}";
+  #assert cast(string)out[0..<n]=="{\"supported_extensions\":[\"nip-mp\",\"nip-oa\",\"nip-rs\",\"nip-aa\",\"nip-ae\",\"nip-am\",\"nip-ao\",\"nip-ap\",\"nip-er\",\"openagents.oblivious.v1\"]}";
   n=rx_document("{}",true,true,out[..]);#assert n>0 && cast(string)out[n-20..<n]==",\"nip-dv\",\"nip-ia\"]}";
   n=rx_document("{}",true,false,out[..]);#assert n>0 && cast(string)out[n-11..<n]==",\"nip-ia\"]}";
-  n=rx_document("{}",false,true,out[..]);#assert n>0 && cast(string)out[n-11..<n]==",\"nip-er\"]}";
+  n=rx_document("{}",false,true,out[..]);#assert n>0 && cast(string)out[n-28..<n]==",\"openagents.oblivious.v1\"]}";
   n=rx_document("{\"name\":\"Relay\"}",false,false,out[..]);#assert n>0 && cast(string)out[0..<16]=="{\"name\":\"Relay\",";
   #assert rx_document("",true,true,out[..])== -1 && rx_document("{}",true,true,out[0..<1])== -1;
   #assert rx_document("[]",false,false,out[..])== -1 && rx_document("}",false,false,out[..])== -1;
@@ -67,7 +67,7 @@ rx_document :: (base:string,key:bool,groups:bool,out:[]u8) -> int #effects(all) 
   end:=parsed[0].from;if json_next(parsed[..])!=JSON_END {return -1;}
   n:=json_raw(out,0,base[0..<end]);
   if !empty {n=json_raw(out,n,",");}
-  n=json_raw(out,n,"\"supported_extensions\":[\"nip-mp\",\"nip-oa\",\"nip-rs\",\"nip-aa\",\"nip-ae\",\"nip-am\",\"nip-ao\",\"nip-ap\",\"nip-er\"");
+  n=json_raw(out,n,"\"supported_extensions\":[\"nip-mp\",\"nip-oa\",\"nip-rs\",\"nip-aa\",\"nip-ae\",\"nip-am\",\"nip-ao\",\"nip-ap\",\"nip-er\",\"openagents.oblivious.v1\"");
   if key && groups {n=json_raw(out,n,",\"nip-dv\"");}
   if key {n=json_raw(out,n,",\"nip-ia\"");}
   return json_raw(out,n,"]}");

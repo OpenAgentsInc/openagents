@@ -1,0 +1,1812 @@
+#run_steps 250000000;
+// #authority NIP-OBLIVIOUS — Metadata-Blind Meeting-Space Relay Protocol
+// (RFC-003 §8, OpenAgentsInc/openagents#14615).
+//
+// Enforces metadata-blind relay admission, epoch-rotated opaque mailbox
+// derivation, strict fixed-bucket padding (4 KiB / 16 KiB / 64 KiB), monotonic
+// hash-root epoch checkpoints, PQ/anonymous auth (refusing classical
+// secp256k1-only NIP-42 auth), oblivious mailbox storage indexed strictly by
+// mailbox_tag32 with PIR-ready uniform batch retrieval, and 3-hop PQ-Sphinx
+// blinded-path publish + SURB delivery.
+#load "@coax/crypto/bytes.coax";
+#load "@coax/crypto/blake3.coax";
+#load "@coax/crypto/xchacha20_poly1305.coax";
+#load "@coax/p2p/pq_sphinx.coax";
+#load "@coax/encoding/base64.coax";
+#load "@coax/encoding/hex.coax";
+#load "@coax/encoding/json.coax";
+#authority;
+
+// --- Normative NIP-OBLIVIOUS Kinds ---
+OBL_KIND_MAILBOX_ENVELOPE :: 3206;
+OBL_KIND_EPHEMERAL_CELL   :: 24300;
+OBL_KIND_EPOCH_CHECKPOINT :: 30206;
+
+// --- Fixed Canonical Bucket Sizes ---
+OBLIVIOUS_BUCKET_4K  :: 4096;
+OBLIVIOUS_BUCKET_16K :: 16384;
+OBLIVIOUS_BUCKET_64K :: 65536;
+OBL_BUCKET_HDR_LEN   :: 4;
+
+// --- #authority Admission Codes ---
+OBL_ADMIT_ALLOW               :: 0;
+OBL_DENY_PLAINTEXT_ROUTING_TAG :: 1;
+OBL_DENY_MISSING_MAILBOX_TAG  :: 2;
+OBL_DENY_INVALID_BUCKET_SIZE  :: 3;
+OBL_DENY_CLASSICAL_AUTH_ONLY  :: 4;
+OBL_DENY_INVALID_AUTH         :: 5;
+OBL_DENY_REPLAY_OR_RATE       :: 6;
+OBL_DENY_CHECKPOINT_ROLLBACK  :: 7;
+
+// --- RFC-003 §2 Canonical Cryptographic Family Bitmask ---
+OBL_FAMILY_CLASSICAL_ECC        :: cast(u8) 0x01;
+OBL_FAMILY_STRUCTURED_LATTICE   :: cast(u8) 0x02;
+OBL_FAMILY_UNSTRUCTURED_LATTICE :: cast(u8) 0x04;
+OBL_FAMILY_CODE_BASED           :: cast(u8) 0x08;
+OBL_FAMILY_HASH_SYMMETRIC       :: cast(u8) 0x10;
+OBL_FAMILY_KNOWN_MASK           :: cast(u8) 0x1F;
+OBL_FAMILY_RESERVED_MASK        :: cast(u8) 0xE0;
+
+// --- Hash-Only Root Signature Algorithms (RFC-003 §5.2) ---
+OBL_ROOT_ALG_SLH_DSA :: cast(u8) 1;
+OBL_ROOT_ALG_SHRINCS :: cast(u8) 2;
+
+// --- Post-Quantum & Anonymous Relay Auth Schemes ---
+OBL_AUTH_NONE            :: 0;
+OBL_AUTH_SECP256K1_NIP42 :: 1; // Strictly forbidden for oblivious rooms
+OBL_AUTH_SLH_DSA         :: 2; // Hash-only capability auth (family 0x10)
+OBL_AUTH_SHRINCS         :: 3; // Hash-only capability auth (family 0x10)
+OBL_AUTH_ML_DSA_87       :: 4; // Structured lattice auth (family 0x02; respects ban mask)
+OBL_AUTH_PQ_RLN          :: 5; // Anonymous hash-only ZK nullifier proof (#14616 hook)
+
+// --- Bounded Store, Replay & PQ-Sphinx Framing Limits ---
+OBL_REPLAY_CAP            :: 64;
+OBL_STORE_MAX_ENTRIES     :: 64;
+OBL_BATCH_MAX_TAGS        :: 8;
+OBL_SPHINX_CHUNK_LEN      :: 1024;
+OBL_SPHINX_PUB_HDR_LEN    :: 46; // op(1)+idx(1)+total(1)+flags(1)+tag(32)+kind(2)+created(8)
+OBL_SPHINX_PUB_FRAME_LEN  :: 1070; // 46 + 1024
+OBL_SPHINX_PULL_REQ_LEN   :: 268;  // op(1)+tag(32)+since(8)+idx(1)+surb(226)
+OBL_SPHINX_PULL_RESP_HDR  :: 4;    // op(1)+idx(1)+total(1)+found(1)
+OBL_SPHINX_PULL_RESP_LEN  :: 1028; // 4 + 1024
+
+OBL_SPHINX_OP_PUBLISH_CHUNK :: cast(u8) 0x01;
+OBL_SPHINX_OP_PULL_REQ      :: cast(u8) 0x02;
+OBL_SPHINX_OP_PULL_CHUNK    :: cast(u8) 0x03;
+
+// --- Data Structures ---
+
+// Clean #authority auth/ZK proof interface ready for #14616 pq_zk_admit_signal.
+OblAuthProof :: struct {
+  scheme: int;
+  verified: bool;
+  has_nullifier: bool;
+  nullifier32: [32] u8;
+  payload_digest32: [32] u8;
+  rln_root32: [32] u8;
+}
+
+OblParsedTags :: struct {
+  status: int;
+  mailbox_tag32: [32] u8;
+  bucket_size: int;
+  has_nullifier: bool;
+  nullifier32: [32] u8;
+  has_proof: bool;
+  has_expiration: bool;
+}
+
+OblReplayEntry :: struct {
+  mailbox_tag32: [32] u8;
+  nullifier32: [32] u8;
+  payload_digest32: [32] u8;
+}
+
+OblReplayTable :: struct {
+  entries: [OBL_REPLAY_CAP] OblReplayEntry;
+  count: int;
+  cursor: int;
+}
+
+// Strictly indexed by opaque mailbox_tag32 only: zero author/recipient pubkeys or p/h tags.
+OblMailboxEntry :: struct {
+  live: bool;
+  mailbox_tag32: [32] u8;
+  kind: int;
+  bucket_size: int;
+  created_at: u64;
+  offset: int;
+}
+
+ObliviousMailboxStore :: struct {
+  entries: [OBL_STORE_MAX_ENTRIES] OblMailboxEntry;
+  count: int;
+  arena: [] u8;
+  arena_used: int;
+}
+
+OblSphinxReassembly :: struct {
+  active: bool;
+  mailbox_tag32: [32] u8;
+  kind: int;
+  created_at: u64;
+  chunk_total: int;
+  received_count: int;
+  received_mask: [64] bool;
+  buf: [OBLIVIOUS_BUCKET_64K] u8;
+}
+
+OblSphinxPullReply :: struct {
+  status: int;
+  chunk_idx: int;
+  chunk_total: int;
+  found: bool;
+}
+
+// --- Internal Constant-Time Helpers ---
+
+obl_lower_hex32 :: (s: string, out32: [] u8) -> bool #effects(all) {
+  if s.count != 64 || out32.count != 32 { return false; }
+  for c: s { if (c & 32) == 0 { return false; } }
+  return hex_decode_checked(s, out32, false).error == NC_OK;
+}
+
+obl_eq32 :: (a: [] const u8, b: [] const u8) -> bool #effects(all) {
+  if a.count != 32 || b.count != 32 { return false; }
+  ba: [32] u8; bb: [32] u8;
+  for i: 0..<32 { ba[i] = a[i]; bb[i] = b[i]; }
+  return cb_ct_equal(ba[..], bb[..]) == CB_MAX64;
+}
+
+obl_copy_str_bytes :: (s: string, dst: [] u8, off: int) #effects(all) {
+  for i: 0..<s.count { dst[off + i] = s[i]; }
+}
+
+obl_load_be16_const :: (src: [] const u8, off: int) -> int #effects(all) {
+  return (cast(int) src[off] << 8) | cast(int) src[off + 1];
+}
+
+obl_load_be64_const :: (src: [] const u8, off: int) -> u64 #effects(all) {
+  tmp: [8] u8;
+  for i: 0..<8 { tmp[i] = src[off + i]; }
+  return cb_load_be64(tmp[..], 0).value;
+}
+
+// --- Kind, Bucket & Reason Helpers ---
+
+obl_is_oblivious_kind :: (kind: int) -> bool #export_c #effects(all) {
+  return kind == OBL_KIND_MAILBOX_ENVELOPE || kind == OBL_KIND_EPHEMERAL_CELL || kind == OBL_KIND_EPOCH_CHECKPOINT;
+}
+
+obl_bucket_size_valid :: (size: int) -> bool #export_c #effects(all) {
+  return size == OBLIVIOUS_BUCKET_4K || size == OBLIVIOUS_BUCKET_16K || size == OBLIVIOUS_BUCKET_64K;
+}
+
+obl_select_bucket_size :: (payload_len: int) -> int #export_c #effects(all) {
+  if payload_len < 0 { return -1; }
+  needed := payload_len + OBL_BUCKET_HDR_LEN;
+  if needed <= OBLIVIOUS_BUCKET_4K { return OBLIVIOUS_BUCKET_4K; }
+  if needed <= OBLIVIOUS_BUCKET_16K { return OBLIVIOUS_BUCKET_16K; }
+  if needed <= OBLIVIOUS_BUCKET_64K { return OBLIVIOUS_BUCKET_64K; }
+  return -1;
+}
+
+obl_reason_prefix :: (code: int) -> string #effects(all) {
+  if code == OBL_ADMIT_ALLOW { return ""; }
+  if code == OBL_DENY_CLASSICAL_AUTH_ONLY || code == OBL_DENY_INVALID_AUTH { return "auth-required"; }
+  if code == OBL_DENY_REPLAY_OR_RATE { return "rate-limited"; }
+  return "invalid";
+}
+
+obl_reason_text :: (code: int) -> string #effects(all) {
+  if code == OBL_ADMIT_ALLOW { return ""; }
+  if code == OBL_DENY_PLAINTEXT_ROUTING_TAG { return "forbidden_metadata_tag"; }
+  if code == OBL_DENY_MISSING_MAILBOX_TAG { return "missing_or_invalid_mailbox_tag"; }
+  if code == OBL_DENY_INVALID_BUCKET_SIZE { return "bucket_size_mismatch"; }
+  if code == OBL_DENY_CLASSICAL_AUTH_ONLY { return "classical_auth_forbidden"; }
+  if code == OBL_DENY_INVALID_AUTH { return "invalid_pq_auth"; }
+  if code == OBL_DENY_REPLAY_OR_RATE { return "nullifier_replay_or_rate_limited"; }
+  if code == OBL_DENY_CHECKPOINT_ROLLBACK { return "checkpoint_rollback_or_unsigned"; }
+  return "unknown";
+}
+
+// --- Self-Certifying Room ID & Epoch-Rotated Opaque Mailbox Tag ---
+
+// room_id = BLAKE3("oa.room.id.v1" || u8(hash_sig_alg) || hash_root_pk)
+obl_derive_room_id :: (hash_sig_alg: u8, hash_root_pk: [] const u8, out32: [] u8) -> bool #export_c #effects(all) {
+  if hash_sig_alg != OBL_ROOT_ALG_SLH_DSA && hash_sig_alg != OBL_ROOT_ALG_SHRINCS { return false; }
+  if hash_root_pk.count < 32 || hash_root_pk.count > 256 || out32.count < 32 { return false; }
+  pre: [13 + 1 + 256] u8;
+  obl_copy_str_bytes("oa.room.id.v1", pre[..], 0);
+  pre[13] = hash_sig_alg;
+  for i: 0..<hash_root_pk.count { pre[14 + i] = hash_root_pk[i]; }
+  return blake3_hash(pre[0..<14 + hash_root_pk.count], out32[0..<32]);
+}
+
+// mailbox_tag = BLAKE3-DeriveKey(exporter_secret32, "oa.oblivious.v1.mailbox" || be64(epoch) || room_id32)
+// Per NIP-OBLIVIOUS.md: context = "oa.oblivious.v1.mailbox" || be64(epoch) || room_id32,
+// key_material = exporter_secret32.
+obl_derive_mailbox_tag :: (
+  exporter_secret32: [] const u8,
+  epoch: u64,
+  room_id32: [] const u8,
+  out32: [] u8
+) -> bool #export_c #effects(all) {
+  if exporter_secret32.count != 32 || room_id32.count != 32 || out32.count < 32 { return false; }
+  ctx: [23 + 8 + 32] u8; // 63 bytes
+  km: [32] u8;
+  defer {
+    secure_zero(km[..]);  // mutant: equivalent (erases dead stack-local exporter secret)
+    secure_zero(ctx[..]); // mutant: equivalent (erases dead stack-local context)
+  }
+  obl_copy_str_bytes("oa.oblivious.v1.mailbox", ctx[..], 0);
+  _ = cb_store_be64(ctx[..], 23, epoch);
+  for i: 0..<32 { ctx[31 + i] = room_id32[i]; }
+  for i: 0..<32 { km[i] = exporter_secret32[i]; }
+  blake3_derive_key(ctx[..], km[..], out32[0..<32]);
+  return true;
+}
+
+obl_mailbox_tag_hex :: (tag32: [] const u8, out64: [] u8) -> bool #export_c #effects(all) {
+  if tag32.count != 32 || out64.count < 64 { return false; }
+  tmp: [32] u8;
+  for i: 0..<32 { tmp[i] = tag32[i]; }
+  res := hex_encode_checked(cast(string) tmp[..], out64[0..<64], false);
+  return res.error == NC_OK;
+}
+
+// --- Fixed-Bucket Envelope Pad & Unpad ---
+
+// Pads payload into exact 4K / 16K / 64K bucket: u32_be(real_len) || payload || zero_pad.
+obl_pad_to_bucket :: (payload: [] const u8, bucket_size: int, out_bucket: [] u8) -> bool #export_c #effects(all) {
+  if !obl_bucket_size_valid(bucket_size) || out_bucket.count < bucket_size { return false; }
+  if payload.count > bucket_size - OBL_BUCKET_HDR_LEN { return false; }
+  _ = cb_store_be32(out_bucket, 0, cast(u32) payload.count);
+  for i: 0..<payload.count { out_bucket[OBL_BUCKET_HDR_LEN + i] = payload[i]; }
+  for i: OBL_BUCKET_HDR_LEN + payload.count ..< bucket_size { out_bucket[i] = 0; }
+  return true;
+}
+
+// Unpads exact 4K / 16K / 64K bucket; returns real_len or -1 on invalid bucket/bounds.
+obl_unpad_from_bucket :: (bucket: [] const u8, out_payload: [] u8) -> int #export_c #effects(all) {
+  if !obl_bucket_size_valid(bucket.count) { return -1; }
+  hdr: [4] u8;
+  for i: 0..<4 { hdr[i] = bucket[i]; }
+  real_len := cast(int) cb_load_be32(hdr[..], 0).value;
+  if real_len > bucket.count - OBL_BUCKET_HDR_LEN || out_payload.count < real_len { return -1; }
+  for i: 0..<real_len { out_payload[i] = bucket[OBL_BUCKET_HDR_LEN + i]; }
+  return real_len;
+}
+
+// --- Epoch Checkpoint Monotonicity & Family Kill-Switch ---
+
+// Refuses epoch rollbacks (next_epoch <= prev_epoch) and non-hash-root checkpoints.
+obl_admit_checkpoint :: (prev_epoch: u64, next_epoch: u64, has_hash_root_sig: bool) -> int #export_c #effects(all) {
+  if !has_hash_root_sig || next_epoch <= prev_epoch { return OBL_DENY_CHECKPOINT_ROLLBACK; }
+  return OBL_ADMIT_ALLOW;
+}
+
+// Enforces monotonic epoch, hash-only root signature, and monotonic banned_family_mask.
+obl_admit_checkpoint_policy :: (
+  prev_epoch: u64,
+  next_epoch: u64,
+  prev_banned_mask: u8,
+  next_banned_mask: u8,
+  has_hash_root_sig: bool
+) -> int #export_c #effects(all) {
+  base := obl_admit_checkpoint(prev_epoch, next_epoch, has_hash_root_sig);
+  if base != OBL_ADMIT_ALLOW { return base; }
+  if (next_banned_mask & OBL_FAMILY_RESERVED_MASK) != 0 { return OBL_DENY_CHECKPOINT_ROLLBACK; }
+  if (next_banned_mask & OBL_FAMILY_HASH_SYMMETRIC) != 0 { return OBL_DENY_CHECKPOINT_ROLLBACK; }
+  if (prev_banned_mask & next_banned_mask) != prev_banned_mask { return OBL_DENY_CHECKPOINT_ROLLBACK; }
+  return OBL_ADMIT_ALLOW;
+}
+
+// --- Post-Quantum & Anonymous Relay Auth Admission ---
+
+// Computes NIP-OBLIVIOUS Mode B challenge digest:
+// BLAKE3("oa.oblivious.auth.v1" || relay_origin || nonce32 || be64(expiry))
+obl_auth_challenge_digest :: (
+  relay_origin: string,
+  nonce32: [] const u8,
+  expiry: u64,
+  out32: [] u8
+) -> bool #export_c #effects(all) {
+  if relay_origin.count == 0 || relay_origin.count > 256 || nonce32.count != 32 || out32.count < 32 { return false; }
+  buf: [20 + 256 + 32 + 8] u8;
+  obl_copy_str_bytes("oa.oblivious.auth.v1", buf[..], 0);
+  off := 20;
+  obl_copy_str_bytes(relay_origin, buf[..], off);
+  off += relay_origin.count;
+  for i: 0..<32 { buf[off + i] = nonce32[i]; }
+  off += 32;
+  _ = cb_store_be64(buf[..], off, expiry);
+  return blake3_hash(buf[0..<off + 8], out32[0..<32]);
+}
+
+// Refuses classical secp256k1-only NIP-42 auth and banned crypto families;
+// requires verified SLH-DSA / SHRINCS / ML-DSA-87 or anonymous PQ-RLN proof.
+obl_admit_auth :: (
+  proof: OblAuthProof,
+  banned_family_mask: u8,
+  require_rln_root: bool,
+  expected_root32: [] const u8
+) -> int #export_c #effects(all) {
+  if (banned_family_mask & OBL_FAMILY_RESERVED_MASK) != 0 { return OBL_DENY_INVALID_AUTH; }
+  if proof.scheme == OBL_AUTH_SECP256K1_NIP42 { return OBL_DENY_CLASSICAL_AUTH_ONLY; }
+  if proof.scheme == OBL_AUTH_ML_DSA_87 && (banned_family_mask & OBL_FAMILY_STRUCTURED_LATTICE) != 0 {
+    return OBL_DENY_CLASSICAL_AUTH_ONLY;
+  }
+  valid_scheme := proof.scheme == OBL_AUTH_SLH_DSA || proof.scheme == OBL_AUTH_SHRINCS ||
+                  proof.scheme == OBL_AUTH_ML_DSA_87 || proof.scheme == OBL_AUTH_PQ_RLN;
+  if !valid_scheme || !proof.verified { return OBL_DENY_INVALID_AUTH; }
+  if require_rln_root {
+    if proof.scheme != OBL_AUTH_PQ_RLN || !proof.has_nullifier || !obl_eq32(proof.rln_root32[..], expected_root32) {
+      return OBL_DENY_INVALID_AUTH;
+    }
+  }
+  return OBL_ADMIT_ALLOW;
+}
+
+// --- Bounded Constant-Time Nullifier / Replay Admission ---
+
+// Admits fresh (mailbox_tag32, nullifier32) pairs; rejects duplicates/replays
+// with OBL_DENY_REPLAY_OR_RATE without early exit.
+obl_admit_replay :: (
+  table: [] OblReplayTable,
+  mailbox_tag32: [] const u8,
+  nullifier32: [] const u8,
+  payload_digest32: [] const u8
+) -> int #export_c #effects(all) {
+  if table.count < 1 || mailbox_tag32.count != 32 || nullifier32.count != 32 || payload_digest32.count != 32 {
+    return OBL_DENY_INVALID_AUTH;
+  }
+  t := table[0];
+  if t.count < 0 || t.count > OBL_REPLAY_CAP || t.cursor < 0 || t.cursor >= OBL_REPLAY_CAP {
+    return OBL_DENY_INVALID_AUTH;
+  }
+  mb: [32] u8; nul: [32] u8;
+  for i: 0..<32 { mb[i] = mailbox_tag32[i]; nul[i] = nullifier32[i]; }
+  seen: u64 = 0;
+  for i: 0..<t.count {
+    same_mb := cb_ct_equal(table[0].entries[i].mailbox_tag32[..], mb[..]);
+    same_nul := cb_ct_equal(table[0].entries[i].nullifier32[..], nul[..]);
+    seen = seen | (same_mb & same_nul);
+  }
+  if seen != 0 { return OBL_DENY_REPLAY_OR_RATE; }
+  idx := t.cursor;
+  for i: 0..<32 {
+    table[0].entries[idx].mailbox_tag32[i] = mb[i];
+    table[0].entries[idx].nullifier32[i] = nul[i];
+    table[0].entries[idx].payload_digest32[i] = payload_digest32[i];
+  }
+  next := idx + 1;
+  if next == OBL_REPLAY_CAP { next = 0; }
+  table[0].cursor = next;
+  if t.count < OBL_REPLAY_CAP { table[0].count = t.count + 1; }
+  return OBL_ADMIT_ALLOW;
+}
+
+// Returns true iff (mailbox_tag32, nullifier32) was previously recorded with a DIFFERENT
+// payload_digest32 (slashable double-signal per RFC-003 §9.3 / NIP-OBLIVIOUS Mode A).
+obl_replay_is_slashable :: (
+  table: OblReplayTable,
+  mailbox_tag32: [] const u8,
+  nullifier32: [] const u8,
+  payload_digest32: [] const u8
+) -> bool #export_c #effects(all) {
+  if mailbox_tag32.count != 32 || nullifier32.count != 32 || payload_digest32.count != 32 { return false; }
+  if table.count > OBL_REPLAY_CAP { return false; }
+  mb: [32] u8; nul: [32] u8; dig: [32] u8;
+  for i: 0..<32 { mb[i] = mailbox_tag32[i]; nul[i] = nullifier32[i]; dig[i] = payload_digest32[i]; }
+  slash: u64 = 0;
+  for i: 0..<table.count {
+    ent := table.entries[i];
+    same_mb := cb_ct_equal(ent.mailbox_tag32[..], mb[..]);
+    same_nul := cb_ct_equal(ent.nullifier32[..], nul[..]);
+    same_dig := cb_ct_equal(ent.payload_digest32[..], dig[..]);
+    slash = slash | (same_mb & same_nul & (same_dig ^ CB_MAX64));
+  }
+  return slash != 0;
+}
+
+// --- Strict NIP-OBLIVIOUS Tag & Bucket Admission ---
+
+obl_parse_bucket_tag :: (val: string) -> int #effects(all) {
+  if val == "4096" { return OBLIVIOUS_BUCKET_4K; }
+  if val == "16384" { return OBLIVIOUS_BUCKET_16K; }
+  if val == "65536" { return OBLIVIOUS_BUCKET_64K; }
+  return -1;
+}
+
+obl_is_digits :: (s: string) -> bool #effects(all) {
+  if s.count == 0 || s.count > 16 { return false; }
+  for c: s { if c < '0' || c > '9' { return false; } }
+  return true;
+}
+
+// Strictly validates tags JSON array for oblivious kinds (3206, 24300, 30206).
+// Refuses any p/h/e/a/t/alt or unknown tag with OBL_DENY_PLAINTEXT_ROUTING_TAG.
+obl_parse_tags :: (kind: int, tags_json: string) -> OblParsedTags #effects(all) {
+  out: OblParsedTags;
+  out.status = OBL_DENY_INVALID_AUTH;
+  if !obl_is_oblivious_kind(kind) { return out; }
+  j: [1] Json; json_start(j[..], tags_json);
+  if json_next(j[..]) != JSON_ARRAY { out.status = OBL_DENY_MISSING_MAILBOX_TAG; return out; }
+
+  m_count := 0;
+  b_count := 0;
+  n_count := 0;
+  z_count := 0;
+  exp_count := 0;
+  is_ckpt := kind == OBL_KIND_EPOCH_CHECKPOINT;
+
+  tok := json_next(j[..]);
+  while tok == JSON_ARRAY {
+    name_buf: [16] u8; val_buf: [64] u8;
+    name := ""; val := "";
+    z_len: int;
+    strings := 0;
+    v := json_next(j[..]);
+    while v == JSON_STRING {
+      if strings == 0 {
+        nn := json_unescape(json_text(j[..]), name_buf[..]);
+        if nn < 1 { out.status = OBL_DENY_PLAINTEXT_ROUTING_TAG; return out; }
+        name = cast(string) name_buf[0..<nn];
+      } else if strings == 1 {
+        if name == "z" {
+          // Proof payloads can exceed 64 bytes; validate non-empty string span.
+          z_len = json_text(j[..]).count;
+        } else {
+          vn := json_unescape(json_text(j[..]), val_buf[..]);
+          if vn != -1 { val = cast(string) val_buf[0..<vn]; }
+        }
+      }
+      strings += 1;
+      v = json_next(j[..]);
+    }
+    if v != JSON_ARRAY_END || strings != 2 { out.status = OBL_DENY_PLAINTEXT_ROUTING_TAG; return out; }
+
+    if is_ckpt {
+      if name == "d" {
+        m_count += 1;
+        if !obl_lower_hex32(val, out.mailbox_tag32[..]) {
+          out.status = OBL_DENY_MISSING_MAILBOX_TAG; return out;
+        }
+      } else if name == "expiration" {
+        exp_count += 1;
+        if !obl_is_digits(val) || exp_count > 1 {
+          out.status = OBL_DENY_PLAINTEXT_ROUTING_TAG; return out;
+        }
+        out.has_expiration = true;
+      } else {
+        out.status = OBL_DENY_PLAINTEXT_ROUTING_TAG; return out;
+      }
+    } else {
+      if name == "m" {
+        m_count += 1;
+        if !obl_lower_hex32(val, out.mailbox_tag32[..]) {
+          out.status = OBL_DENY_MISSING_MAILBOX_TAG; return out;
+        }
+      } else if name == "b" {
+        b_count += 1;
+        bs := obl_parse_bucket_tag(val);
+        if bs == -1 { out.status = OBL_DENY_INVALID_BUCKET_SIZE; return out; }
+        out.bucket_size = bs;
+      } else if name == "n" {
+        n_count += 1;
+        if !obl_lower_hex32(val, out.nullifier32[..]) || n_count > 1 {
+          return out;
+        }
+        out.has_nullifier = true;
+      } else if name == "z" {
+        z_count += 1;
+        if z_len == 0 || z_count > 1 { return out; }
+        out.has_proof = true;
+      } else if name == "expiration" {
+        exp_count += 1;
+        if !obl_is_digits(val) || exp_count > 1 {
+          out.status = OBL_DENY_PLAINTEXT_ROUTING_TAG; return out;
+        }
+        out.has_expiration = true;
+      } else {
+        // Explicitly rejects p, h, e, a, t, alt, and any unknown metadata tag.
+        out.status = OBL_DENY_PLAINTEXT_ROUTING_TAG; return out;
+      }
+    }
+    tok = json_next(j[..]);
+  }
+  if tok != JSON_ARRAY_END || json_next(j[..]) != JSON_END {
+    out.status = OBL_DENY_PLAINTEXT_ROUTING_TAG; return out;
+  }
+  if m_count != 1 { out.status = OBL_DENY_MISSING_MAILBOX_TAG; return out; }
+  if !is_ckpt && b_count != 1 { out.status = OBL_DENY_INVALID_BUCKET_SIZE; return out; }
+  out.status = OBL_ADMIT_ALLOW;
+  return out;
+}
+
+// Complete #authority oblivious event admission: tags, exact bucket size,
+// PQ/anonymous auth (no secp256k1-only NIP-42), and nullifier replay protection.
+obl_admit_event :: (
+  kind: int,
+  tags_json: string,
+  content_b64: string,
+  proof: OblAuthProof,
+  banned_family_mask: u8,
+  require_rln_root: bool,
+  expected_root32: [] const u8,
+  replay: [] OblReplayTable,
+  out_mailbox32: [] u8,
+  out_bucket_size: [] int
+) -> int #effects(all) {
+  if out_mailbox32.count < 32 || out_bucket_size.count < 1 { return OBL_DENY_INVALID_AUTH; }
+  parsed := obl_parse_tags(kind, tags_json);
+  if parsed.status != OBL_ADMIT_ALLOW { return parsed.status; }
+
+  if kind != OBL_KIND_EPOCH_CHECKPOINT {
+    dec_len := base64_decode_size(content_b64);
+    if dec_len != parsed.bucket_size { return OBL_DENY_INVALID_BUCKET_SIZE; }
+    out_bucket_size[0] = dec_len;
+  } else {
+    out_bucket_size[0] = 0;
+  }
+
+  auth_rc := obl_admit_auth(proof, banned_family_mask, require_rln_root, expected_root32);
+  if auth_rc != OBL_ADMIT_ALLOW { return auth_rc; }
+
+  if parsed.has_nullifier {
+    if !proof.has_nullifier || !obl_eq32(parsed.nullifier32[..], proof.nullifier32[..]) {
+      return OBL_DENY_INVALID_AUTH;
+    }
+    rep_rc := obl_admit_replay(replay, parsed.mailbox_tag32[..], parsed.nullifier32[..], proof.payload_digest32[..]);
+    if rep_rc != OBL_ADMIT_ALLOW { return rep_rc; }
+  } else if proof.has_nullifier {
+    rep_rc := obl_admit_replay(replay, parsed.mailbox_tag32[..], proof.nullifier32[..], proof.payload_digest32[..]);
+    if rep_rc != OBL_ADMIT_ALLOW { return rep_rc; }
+  }
+
+  for i: 0..<32 { out_mailbox32[i] = parsed.mailbox_tag32[i]; }
+  return OBL_ADMIT_ALLOW;
+}
+
+// Relay wire gate invoked by relay.coax ry_event for oblivious Nostr frames:
+// validates tag grammar (zero p/h/e tags, valid m/d tag) and exact canonical bucket size.
+obl_check_wire_event :: (kind: int, tags_json: string, raw_content: string) -> int #effects(all) {
+  if !obl_is_oblivious_kind(kind) { return OBL_ADMIT_ALLOW; }
+  parsed := obl_parse_tags(kind, tags_json);
+  if parsed.status != OBL_ADMIT_ALLOW { return parsed.status; }
+  if kind == OBL_KIND_EPOCH_CHECKPOINT { return OBL_ADMIT_ALLOW; }
+  // Canonical 4 KiB base64 is exactly 5464 chars; 64 KiB base64 is 87384 chars.
+  content_buf: [90000] u8;
+  n := json_unescape(raw_content, content_buf[..]);
+  if n < 5464 { return OBL_DENY_INVALID_BUCKET_SIZE; }
+  dec_len := base64_decode_size(cast(string) content_buf[0..<n]);
+  if dec_len != parsed.bucket_size { return OBL_DENY_INVALID_BUCKET_SIZE; }
+  return OBL_ADMIT_ALLOW;
+}
+
+// --- Oblivious Mailbox Store & PIR-Ready Batch / Prefix Retrieval ---
+
+obl_store_init :: (store: [] ObliviousMailboxStore, arena: [] u8) -> bool #effects(all) {
+  if store.count < 1 || arena.count < OBLIVIOUS_BUCKET_4K { return false; }
+  store[0] = ObliviousMailboxStore.{};
+  store[0].arena = arena;
+  return true;
+}
+
+// Stores a fixed-bucket ciphertext strictly under opaque mailbox_tag32.
+// Ephemeral cells (24300) are refused from durable storage per NIP-OBLIVIOUS.
+obl_store_put :: (
+  store: [] ObliviousMailboxStore,
+  mailbox_tag32: [] const u8,
+  kind: int,
+  created_at: u64,
+  bucket_payload: [] const u8
+) -> int #effects(all) {
+  if store.count < 1 || mailbox_tag32.count != 32 { return OBL_DENY_MISSING_MAILBOX_TAG; }
+  if kind != OBL_KIND_MAILBOX_ENVELOPE { return OBL_DENY_INVALID_AUTH; }
+  if !obl_bucket_size_valid(bucket_payload.count) { return OBL_DENY_INVALID_BUCKET_SIZE; }
+  idx := store[0].count;
+  off := store[0].arena_used;
+  if idx >= OBL_STORE_MAX_ENTRIES || off + bucket_payload.count > store[0].arena.count {
+    return OBL_DENY_REPLAY_OR_RATE;
+  }
+  for i: 0..<bucket_payload.count { store[0].arena[off + i] = bucket_payload[i]; }
+  store[0].entries[idx].live = true;
+  for i: 0..<32 { store[0].entries[idx].mailbox_tag32[i] = mailbox_tag32[i]; }
+  store[0].entries[idx].kind = kind;
+  store[0].entries[idx].bucket_size = bucket_payload.count;
+  store[0].entries[idx].created_at = created_at;
+  store[0].entries[idx].offset = off;
+  store[0].count = idx + 1;
+  store[0].arena_used = off + bucket_payload.count;
+  return OBL_ADMIT_ALLOW;
+}
+
+// Fetches all stored fixed-bucket envelopes matching exact mailbox_tag32 and created_at >= since.
+obl_store_fetch_mailbox :: (
+  store: ObliviousMailboxStore,
+  mailbox_tag32: [] const u8,
+  since: u64,
+  max_items: int,
+  out_buf: [] u8,
+  out_offsets: [] int,
+  out_sizes: [] int
+) -> int #effects(all) {
+  if mailbox_tag32.count != 32 || max_items < 1 || out_offsets.count < max_items || out_sizes.count < max_items {
+    return -1;
+  }
+  found := 0;
+  written := 0;
+  for i: 0..<store.count {
+    if found == max_items { break; }
+    ent := store.entries[i];
+    if !ent.live || ent.created_at < since { continue; }
+    if !obl_eq32(ent.mailbox_tag32[..], mailbox_tag32) { continue; }
+    if written + ent.bucket_size > out_buf.count { return -1; }
+    for b: 0..<ent.bucket_size { out_buf[written + b] = store.arena[ent.offset + b]; }
+    out_offsets[found] = written;
+    out_sizes[found] = ent.bucket_size;
+    written += ent.bucket_size;
+    found += 1;
+  }
+  return found;
+}
+
+// PIR-ready uniform batch bucket fetch: takes tag_count mailbox tags (k decoys + 1 real)
+// and emits exactly tag_count uniform bucket_size frames (total tag_count * bucket_size bytes).
+// Missing/decoy tags receive deterministic pseudorandom cover bytes indistinguishable on wire.
+obl_store_fetch_batch_buckets :: (
+  store: ObliviousMailboxStore,
+  mailbox_tags: [] const u8,
+  tag_count: int,
+  bucket_size: int,
+  since: u64,
+  out_frames: [] u8
+) -> int #effects(all) {
+  if tag_count < 1 || tag_count > OBL_BATCH_MAX_TAGS || mailbox_tags.count != tag_count * 32 { return -1; }
+  if !obl_bucket_size_valid(bucket_size) || out_frames.count < tag_count * bucket_size { return -1; }
+  ctx: [27] u8;
+  obl_copy_str_bytes("oa.oblivious.v1.batch_cover", ctx[..], 0);
+  tag_buf: [32] u8;
+  for q: 0..<tag_count {
+    q_off := q * 32;
+    for j: 0..<32 { tag_buf[j] = mailbox_tags[q_off + j]; }
+    best := -1;
+    best_ts: u64;
+    for i: 0..<store.count {
+      ent := store.entries[i];
+      if !ent.live || ent.bucket_size != bucket_size || ent.created_at < since { continue; }
+      if obl_eq32(ent.mailbox_tag32[..], tag_buf[..]) && (best < 0 || ent.created_at >= best_ts) {
+        best = i;
+        best_ts = ent.created_at;
+      }
+    }
+    dst_off := q * bucket_size;
+    if best >= 0 {
+      src_off := store.entries[best].offset;
+      for b: 0..<bucket_size { out_frames[dst_off + b] = store.arena[src_off + b]; }
+    } else {
+      blake3_derive_key(ctx[..], tag_buf[..], out_frames[dst_off ..< dst_off + bucket_size]);
+    }
+  }
+  return tag_count * bucket_size;
+}
+
+// Prefix bit matching for NIP-OBLIVIOUS OBLIVIOUS-PULL (prefix_bits in [8..256]).
+obl_prefix_match :: (a32: [] const u8, b32: [] const u8, prefix_bits: int) -> bool #export_c #effects(all) {
+  if a32.count != 32 || b32.count != 32 || prefix_bits < 8 || prefix_bits > 256 { return false; }
+  full_bytes := prefix_bits / 8;
+  rem_bits := prefix_bits % 8;
+  for i: 0..<full_bytes {
+    if a32[i] != b32[i] { return false; }
+  }
+  if rem_bits > 0 {
+    mask := cast,trunc(u8) (0xFF << (8 - rem_bits));
+    if (a32[full_bytes] & mask) != (b32[full_bytes] & mask) { return false; }
+  }
+  return true;
+}
+
+obl_store_fetch_prefix_buckets :: (
+  store: ObliviousMailboxStore,
+  prefix_tag32: [] const u8,
+  prefix_bits: int,
+  since: u64,
+  max_items: int,
+  out_buf: [] u8,
+  out_offsets: [] int,
+  out_sizes: [] int
+) -> int #effects(all) {
+  if prefix_tag32.count != 32 || prefix_bits < 8 || prefix_bits > 256 ||
+     max_items < 1 || out_offsets.count < max_items || out_sizes.count < max_items {
+    return -1;
+  }
+  found := 0;
+  written := 0;
+  for i: 0..<store.count {
+    if found == max_items { break; }
+    ent := store.entries[i];
+    if !ent.live || ent.created_at < since { continue; }
+    if !obl_prefix_match(ent.mailbox_tag32[..], prefix_tag32, prefix_bits) { continue; }
+    if written + ent.bucket_size > out_buf.count { return -1; }
+    for b: 0..<ent.bucket_size { out_buf[written + b] = store.arena[ent.offset + b]; }
+    out_offsets[found] = written;
+    out_sizes[found] = ent.bucket_size;
+    written += ent.bucket_size;
+    found += 1;
+  }
+  return found;
+}
+
+// --- PQ-Sphinx Multi-Hop Blinded-Path Publish & SURB Pull Integration ---
+
+obl_chunk_total_valid :: (chunk_total: int) -> bool #effects(all) {
+  return chunk_total == 4 || chunk_total == 16 || chunk_total == 64;
+}
+
+// Wraps one 1024 B chunk of a fixed-bucket oblivious envelope into a 2048 B PQ-Sphinx cell
+// routed over a multi-hop blinded path to the relay exit.
+obl_sphinx_wrap_publish_chunk :: (
+  route: PqSphinxRoute,
+  seed32: [] const u8,
+  mailbox_tag32: [] const u8,
+  kind: int,
+  created_at: u64,
+  chunk_idx: int,
+  chunk_total: int,
+  chunk1024: [] const u8,
+  cell_out2048: [] u8
+) -> int #effects(all) {
+  if mailbox_tag32.count != 32 || kind != OBL_KIND_MAILBOX_ENVELOPE ||
+     !obl_chunk_total_valid(chunk_total) || chunk_idx < 0 || chunk_idx >= chunk_total ||
+     chunk1024.count != OBL_SPHINX_CHUNK_LEN || cell_out2048.count < PQ_SPHINX_CELL_2048 {
+    return PQ_SPHINX_ERR_INVALID_ARG;
+  }
+  frame: [OBL_SPHINX_PUB_FRAME_LEN] u8;
+  frame[0] = OBL_SPHINX_OP_PUBLISH_CHUNK;
+  frame[1] = cast,trunc(u8) chunk_idx;
+  frame[2] = cast,trunc(u8) chunk_total;
+  for i: 0..<32 { frame[4 + i] = mailbox_tag32[i]; }
+  frame[36] = cast,trunc(u8) (kind >> 8);
+  frame[37] = cast,trunc(u8) kind;
+  _ = cb_store_be64(frame[..], 38, created_at);
+  for i: 0..<OBL_SPHINX_CHUNK_LEN { frame[OBL_SPHINX_PUB_HDR_LEN + i] = chunk1024[i]; }
+  return pq_sphinx_wrap(route, PQ_SPHINX_CELL_2048, seed32, CELL_TYPE_DATA, frame[..], cell_out2048);
+}
+
+// Relay exit unwraps a blinded PQ-Sphinx publish cell, checks replay protection, reassembles
+// fixed-bucket chunks, and commits the completed bucket into ObliviousMailboxStore.
+// Returns OBL_ADMIT_ALLOW when a full bucket commits, 100 when an intermediate chunk is buffered,
+// or an OBL_DENY_* code on failure.
+obl_sphinx_relay_ingest_publish :: (
+  exit_secret32: [] const u8,
+  replay_cache: [] PqSphinxReplayCache,
+  cell_in2048: [] const u8,
+  reasm: [] OblSphinxReassembly,
+  store: [] ObliviousMailboxStore
+) -> int #effects(all) {
+  if reasm.count < 1 || store.count < 1 { return OBL_DENY_INVALID_AUTH; }
+  scratch_cell: [PQ_SPHINX_CELL_2048] u8;
+  payload: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  unw := pq_sphinx_unwrap_hop(exit_secret32, cell_in2048, scratch_cell[..], payload[..]);
+  if unw.status != PQ_SPHINX_OK || unw.hop_flags != PQ_SPHINX_HOP_FINAL { return OBL_DENY_INVALID_AUTH; }
+  if pq_sphinx_admit_replay(replay_cache, unw.replay_tag[..]) != PQ_SPHINX_OK { return OBL_DENY_REPLAY_OR_RATE; }
+  if unw.cell_type != CELL_TYPE_DATA || unw.payload_len != OBL_SPHINX_PUB_FRAME_LEN { return OBL_DENY_INVALID_BUCKET_SIZE; }
+  if payload[0] != OBL_SPHINX_OP_PUBLISH_CHUNK { return OBL_DENY_INVALID_AUTH; }
+
+  idx := cast(int) payload[1];
+  total := cast(int) payload[2];
+  kind := obl_load_be16_const(payload[..], 36);
+  created_at := obl_load_be64_const(payload[..], 38);
+  if kind != OBL_KIND_MAILBOX_ENVELOPE || !obl_chunk_total_valid(total) || idx >= total {
+    return OBL_DENY_INVALID_BUCKET_SIZE;
+  }
+
+  if !reasm[0].active {
+    reasm[0] = OblSphinxReassembly.{};
+    reasm[0].active = true;
+    for i: 0..<32 { reasm[0].mailbox_tag32[i] = payload[4 + i]; }
+    reasm[0].kind = kind;
+    reasm[0].created_at = created_at;
+    reasm[0].chunk_total = total;
+  } else if !obl_eq32(reasm[0].mailbox_tag32[..], payload[4..<36]) || reasm[0].chunk_total != total {
+    return OBL_DENY_INVALID_BUCKET_SIZE;
+  }
+  if reasm[0].received_mask[idx] { return OBL_DENY_REPLAY_OR_RATE; }
+  off := idx * OBL_SPHINX_CHUNK_LEN;
+  for i: 0..<OBL_SPHINX_CHUNK_LEN { reasm[0].buf[off + i] = payload[OBL_SPHINX_PUB_HDR_LEN + i]; }
+  reasm[0].received_mask[idx] = true;
+  reasm[0].received_count += 1;
+
+  if reasm[0].received_count == total {
+    bucket_len := total * OBL_SPHINX_CHUNK_LEN;
+    rc := obl_store_put(store, reasm[0].mailbox_tag32[..], reasm[0].kind, reasm[0].created_at, reasm[0].buf[0..<bucket_len]);
+    reasm[0].active = false;
+    return rc;
+  }
+  return 100; // chunk buffered, waiting for remaining chunks
+}
+
+// Wraps a blinded mailbox pull request + encoded SURB return path into a 2048 B PQ-Sphinx cell.
+obl_sphinx_wrap_pull_req :: (
+  route: PqSphinxRoute,
+  seed32: [] const u8,
+  mailbox_tag32: [] const u8,
+  since: u64,
+  chunk_idx: int,
+  surb: PqSphinxSurb,
+  cell_out2048: [] u8
+) -> int #effects(all) {
+  if mailbox_tag32.count != 32 || chunk_idx < 0 || chunk_idx >= 64 || cell_out2048.count < PQ_SPHINX_CELL_2048 {
+    return PQ_SPHINX_ERR_INVALID_ARG;
+  }
+  req: [OBL_SPHINX_PULL_REQ_LEN] u8;
+  req[0] = OBL_SPHINX_OP_PULL_REQ;
+  for i: 0..<32 { req[1 + i] = mailbox_tag32[i]; }
+  _ = cb_store_be64(req[..], 33, since);
+  req[41] = cast,trunc(u8) chunk_idx;
+  _ = pq_sphinx_surb_encode(surb, req[42..<OBL_SPHINX_PULL_REQ_LEN]);
+  return pq_sphinx_wrap(route, PQ_SPHINX_CELL_2048, seed32, CELL_TYPE_DATA, req[..], cell_out2048);
+}
+
+// Relay exit handles a blinded pull request, fetches the requested bucket chunk from
+// ObliviousMailboxStore, and replies blindly over the attached SURB without learning any client locator.
+obl_sphinx_relay_handle_pull :: (
+  exit_secret32: [] const u8,
+  replay_cache: [] PqSphinxReplayCache,
+  cell_in2048: [] const u8,
+  store: ObliviousMailboxStore,
+  reply_cell_out2048: [] u8,
+  first_hop_out8: [] u8
+) -> int #effects(all) {
+  if reply_cell_out2048.count < PQ_SPHINX_CELL_2048 || first_hop_out8.count < PQ_SPHINX_HOP_ID_LEN {
+    return OBL_DENY_INVALID_BUCKET_SIZE;
+  }
+  scratch_cell: [PQ_SPHINX_CELL_2048] u8;
+  payload: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  unw := pq_sphinx_unwrap_hop(exit_secret32, cell_in2048, scratch_cell[..], payload[..]);
+  if unw.status != PQ_SPHINX_OK || unw.hop_flags != PQ_SPHINX_HOP_FINAL { return OBL_DENY_INVALID_AUTH; }
+  if pq_sphinx_admit_replay(replay_cache, unw.replay_tag[..]) != PQ_SPHINX_OK { return OBL_DENY_REPLAY_OR_RATE; }
+  if unw.cell_type != CELL_TYPE_DATA || unw.payload_len != OBL_SPHINX_PULL_REQ_LEN || payload[0] != OBL_SPHINX_OP_PULL_REQ {
+    return OBL_DENY_INVALID_AUTH;
+  }
+
+  since := obl_load_be64_const(payload[..], 33);
+  chunk_idx := cast(int) payload[41];
+  surb: [1] PqSphinxSurb;
+  if !pq_sphinx_surb_decode(payload[42..<OBL_SPHINX_PULL_REQ_LEN], surb[..]) { return OBL_DENY_INVALID_AUTH; }
+
+  resp: [OBL_SPHINX_PULL_RESP_LEN] u8;
+  resp[0] = OBL_SPHINX_OP_PULL_CHUNK;
+  resp[1] = cast,trunc(u8) chunk_idx;
+
+  // Locate newest live entry for opaque mailbox_tag32 (zero pubkey lookup).
+  best := -1;
+  best_ts: u64;
+  for i: 0..<store.count {
+    ent := store.entries[i];
+    if !ent.live || ent.created_at < since { continue; }
+    if obl_eq32(ent.mailbox_tag32[..], payload[1..<33]) && (best < 0 || ent.created_at >= best_ts) {
+      best = i;
+      best_ts = ent.created_at;
+    }
+  }
+  if best >= 0 {
+    ent := store.entries[best];
+    total_chunks := ent.bucket_size / OBL_SPHINX_CHUNK_LEN;
+    if chunk_idx < total_chunks {
+      resp[2] = cast,trunc(u8) total_chunks;
+      resp[3] = 1;
+      src_off := ent.offset + chunk_idx * OBL_SPHINX_CHUNK_LEN;
+      for b: 0..<OBL_SPHINX_CHUNK_LEN { resp[OBL_SPHINX_PULL_RESP_HDR + b] = store.arena[src_off + b]; }
+    }
+  }
+
+  for i: 0..<PQ_SPHINX_HOP_ID_LEN { first_hop_out8[i] = surb[0].first_hop_id[i]; }
+  rc := pq_sphinx_reply_with_surb(surb[0], CELL_TYPE_DATA, resp[..], reply_cell_out2048);
+  return ifx rc == PQ_SPHINX_OK then OBL_ADMIT_ALLOW else OBL_DENY_INVALID_AUTH;
+}
+
+// Client opens a SURB pull reply cell returned through mix hops and extracts the 1024 B bucket chunk.
+obl_sphinx_open_pull_reply :: (
+  surb_secret: PqSphinxSurbSecret,
+  cell_in2048: [] const u8,
+  chunk_out1024: [] u8
+) -> OblSphinxPullReply #effects(all) {
+  out: OblSphinxPullReply;
+  out.status = OBL_DENY_INVALID_AUTH;
+  if chunk_out1024.count < OBL_SPHINX_CHUNK_LEN { return out; }
+  payload: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  opened := pq_sphinx_open_surb_reply(surb_secret, cell_in2048, payload[..]);
+  if opened.status != PQ_SPHINX_OK || opened.cell_type != CELL_TYPE_DATA ||
+     opened.payload_len != OBL_SPHINX_PULL_RESP_LEN || payload[0] != OBL_SPHINX_OP_PULL_CHUNK {
+    return out;
+  }
+  out.chunk_idx = cast(int) payload[1];
+  out.chunk_total = cast(int) payload[2];
+  out.found = payload[3] == 1;
+  for i: 0..<OBL_SPHINX_CHUNK_LEN { chunk_out1024[i] = payload[OBL_SPHINX_PULL_RESP_HDR + i]; }
+  out.status = OBL_ADMIT_ALLOW;
+  return out;
+}
+
+// =========================================================================
+// #test Suite — Full End-to-End & Mutation-Tight Security Verification
+// =========================================================================
+
+#test "oblivious kinds, buckets, reasons, room_id KAT, and epoch-rotated mailbox KAT" {
+  #assert obl_is_oblivious_kind(3206) && obl_is_oblivious_kind(24300) && obl_is_oblivious_kind(30206);
+  #assert !obl_is_oblivious_kind(1) && !obl_is_oblivious_kind(3188) && !obl_is_oblivious_kind(3205);
+
+  #assert obl_bucket_size_valid(4096) && obl_bucket_size_valid(16384) && obl_bucket_size_valid(65536);
+  #assert !obl_bucket_size_valid(0) && !obl_bucket_size_valid(1024) && !obl_bucket_size_valid(4095) && !obl_bucket_size_valid(4097);
+
+  #assert obl_select_bucket_size(-1) == -1;
+  #assert obl_select_bucket_size(0) == 4096 && obl_select_bucket_size(4092) == 4096;
+  #assert obl_select_bucket_size(4093) == 16384 && obl_select_bucket_size(16380) == 16384;
+  #assert obl_select_bucket_size(16381) == 65536 && obl_select_bucket_size(65532) == 65536;
+  #assert obl_select_bucket_size(65533) == -1;
+
+  #assert obl_reason_prefix(OBL_ADMIT_ALLOW) == "" && obl_reason_text(OBL_ADMIT_ALLOW) == "";
+  #assert obl_reason_prefix(OBL_DENY_PLAINTEXT_ROUTING_TAG) == "invalid" && obl_reason_text(OBL_DENY_PLAINTEXT_ROUTING_TAG) == "forbidden_metadata_tag";
+  #assert obl_reason_prefix(OBL_DENY_MISSING_MAILBOX_TAG) == "invalid" && obl_reason_text(OBL_DENY_MISSING_MAILBOX_TAG) == "missing_or_invalid_mailbox_tag";
+  #assert obl_reason_prefix(OBL_DENY_INVALID_BUCKET_SIZE) == "invalid" && obl_reason_text(OBL_DENY_INVALID_BUCKET_SIZE) == "bucket_size_mismatch";
+  #assert obl_reason_prefix(OBL_DENY_CLASSICAL_AUTH_ONLY) == "auth-required" && obl_reason_text(OBL_DENY_CLASSICAL_AUTH_ONLY) == "classical_auth_forbidden";
+  #assert obl_reason_prefix(OBL_DENY_INVALID_AUTH) == "auth-required" && obl_reason_text(OBL_DENY_INVALID_AUTH) == "invalid_pq_auth";
+  #assert obl_reason_prefix(OBL_DENY_REPLAY_OR_RATE) == "rate-limited" && obl_reason_text(OBL_DENY_REPLAY_OR_RATE) == "nullifier_replay_or_rate_limited";
+  #assert obl_reason_prefix(OBL_DENY_CHECKPOINT_ROLLBACK) == "invalid" && obl_reason_text(OBL_DENY_CHECKPOINT_ROLLBACK) == "checkpoint_rollback_or_unsigned";
+  #assert obl_reason_prefix(99) == "invalid" && obl_reason_text(99) == "unknown";
+
+  // Room ID exact KAT + max 256-byte PK boundary
+  root_pk: [32] u8;
+  for i: 0..<32 { root_pk[i] = cast,trunc(u8) (0x11 + i * 7); }
+  room_slh: [32] u8; room_shr: [32] u8; room_ref: [32] u8;
+  #assert !obl_derive_room_id(0, root_pk[..], room_slh[..]);
+  #assert !obl_derive_room_id(3, root_pk[..], room_slh[..]);
+  #assert !obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, root_pk[0..<31], room_slh[..]);
+  pk256: [256] u8; for i: 0..<256 { pk256[i] = cast,trunc(u8) (i + 1); }
+  #assert obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, pk256[..], room_slh[..]);
+  big_pk: [257] u8;
+  #assert !obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, big_pk[..], room_slh[..]);
+  #assert !obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, root_pk[..], room_slh[0..<31]);
+  #assert obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, root_pk[..], room_slh[..]);
+  // Independent KAT check: BLAKE3("oa.room.id.v1" || 0x01 || root_pk)
+  pre_ref: [46] u8;
+  s_room := "oa.room.id.v1";
+  for i: 0..<13 { pre_ref[i] = s_room[i]; }
+  pre_ref[13] = OBL_ROOT_ALG_SLH_DSA;
+  for i: 0..<32 { pre_ref[14 + i] = root_pk[i]; }
+  #assert blake3_hash(pre_ref[..], room_ref[..]) && obl_eq32(room_slh[..], room_ref[..]);
+  #assert obl_derive_room_id(OBL_ROOT_ALG_SHRINCS, root_pk[..], room_shr[..]);
+  #assert !obl_eq32(room_slh[..], room_shr[..]);
+
+  // Epoch-rotated opaque mailbox exact KAT + cross-epoch unlinkability
+  exp1: [32] u8; exp2: [32] u8;
+  for i: 0..<32 { exp1[i] = cast,trunc(u8) (0x41 + i * 5); exp2[i] = cast,trunc(u8) (0x42 + i * 5); }
+  mb_e1: [32] u8; mb_ref: [32] u8; mb_e2: [32] u8; mb_other_exp: [32] u8; mb_other_room: [32] u8;
+  for i: 0..<32 { mb_e1[i] = 0xAA; }
+  #assert !obl_derive_mailbox_tag(exp1[0..<31], 1, room_slh[..], mb_e1[..]);
+  #assert !obl_derive_mailbox_tag(exp1[..], 1, room_slh[0..<31], mb_e1[..]);
+  #assert !obl_derive_mailbox_tag(exp1[..], 1, room_slh[..], mb_e1[0..<31]);
+  #assert obl_derive_mailbox_tag(exp1[..], 1, room_slh[..], mb_e1[..]);
+  // Independent KAT check: blake3_derive_key("oa.oblivious.v1.mailbox" || be64(1) || room_slh, exp1)
+  ctx_ref: [63] u8;
+  s_mb := "oa.oblivious.v1.mailbox";
+  for i: 0..<23 { ctx_ref[i] = s_mb[i]; }
+  _ = cb_store_be64(ctx_ref[..], 23, 1);
+  for i: 0..<32 { ctx_ref[31 + i] = room_slh[i]; }
+  blake3_derive_key(ctx_ref[..], exp1[..], mb_ref[..]);
+  #assert obl_eq32(mb_e1[..], mb_ref[..]);
+  #assert obl_derive_mailbox_tag(exp1[..], 2, room_slh[..], mb_e2[..]) && !obl_eq32(mb_e1[..], mb_e2[..]);
+  #assert obl_derive_mailbox_tag(exp2[..], 1, room_slh[..], mb_other_exp[..]) && !obl_eq32(mb_e1[..], mb_other_exp[..]);
+  #assert obl_derive_mailbox_tag(exp1[..], 1, room_shr[..], mb_other_room[..]) && !obl_eq32(mb_e1[..], mb_other_room[..]);
+
+  // Hex encoding, strict lowercase decode, and exact bounds (including 33-byte out buffer & uppercase 'A')
+  hex64: [64] u8; dec32: [32] u8; dec33: [33] u8;
+  #assert !obl_mailbox_tag_hex(mb_e1[0..<31], hex64[..]);
+  #assert !obl_mailbox_tag_hex(mb_e1[..], hex64[0..<63]);
+  #assert obl_mailbox_tag_hex(mb_e1[..], hex64[..]);
+  #assert obl_lower_hex32(cast(string) hex64[..], dec32[..]) && obl_eq32(mb_e1[..], dec32[..]);
+  #assert !obl_lower_hex32(cast(string) hex64[0..<63], dec32[..]);
+  #assert !obl_lower_hex32(cast(string) hex64[..], dec32[0..<31]);
+  #assert !obl_lower_hex32(cast(string) hex64[..], dec33[..]);
+  bad_hex := "A123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  #assert !obl_lower_hex32(bad_hex, dec32[..]);
+  #assert !obl_lower_hex32("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg", dec32[..]);
+  #assert !obl_lower_hex32("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde/", dec32[..]);
+  #assert !obl_lower_hex32("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde:", dec32[..]);
+  #assert !obl_lower_hex32("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde`", dec32[..]);
+  #assert !obl_eq32(mb_e1[0..<31], dec32[..]) && !obl_eq32(mb_e1[..], dec32[0..<31]);
+
+  // Digits helper exact ASCII and length boundaries
+  #assert !obl_is_digits("") && obl_is_digits("0") && obl_is_digits("9") && obl_is_digits("1234567890123456");
+  #assert !obl_is_digits("12345678901234567") && !obl_is_digits("/") && !obl_is_digits(":");
+
+  // obl_load_be64_const exact offset & byte-0 check
+  b64_src := [16] u8.[0xFF, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF, 0, 0, 0, 0, 0, 0, 0];
+  #assert obl_load_be64_const(b64_src[..], 1) == cast(u64) 0x0123456789ABCDEF;
+}
+
+#test "fixed-bucket pad and unpad across 4K, 16K, and 64K with zero-pad checks" {
+  msg := "hello sovereign meeting space!";
+  msg_bytes: [30] u8;
+  for i: 0..<30 { msg_bytes[i] = msg[i]; }
+
+  b4: [OBLIVIOUS_BUCKET_4K] u8;
+  for i: 0..<OBLIVIOUS_BUCKET_4K { b4[i] = 0xEE; }
+  #assert !obl_pad_to_bucket(msg_bytes[..], 1024, b4[..]);
+  #assert !obl_pad_to_bucket(msg_bytes[..], OBLIVIOUS_BUCKET_4K, b4[0..<4095]);
+  #assert obl_pad_to_bucket(msg_bytes[..], OBLIVIOUS_BUCKET_4K, b4[..]);
+  for i: 4 + 30 ..< OBLIVIOUS_BUCKET_4K { #assert b4[i] == 0; }
+
+  out: [64] u8;
+  #assert obl_unpad_from_bucket(b4[0..<4095], out[..]) == -1;
+  #assert obl_unpad_from_bucket(b4[..], out[0..<29]) == -1;
+  n := obl_unpad_from_bucket(b4[..], out[..]);
+  #assert n == 30 && cast(string) out[0..<n] == msg;
+
+  // Tamper length header to 4093 (> 4096 - 4) with large output buffer (kills '-' -> '+')
+  out_big: [4096] u8;
+  _ = cb_store_be32(b4[..], 0, cast(u32) (OBLIVIOUS_BUCKET_4K - 3));
+  #assert obl_unpad_from_bucket(b4[..], out_big[..]) == -1;
+  // Tamper byte 0 of length header to non-zero (0x01000000 -> kills '0 became 1' in hdr copy)
+  _ = cb_store_be32(b4[..], 0, cast(u32) 0x01000001);
+  #assert obl_unpad_from_bucket(b4[..], out_big[..]) == -1;
+
+  // Max payload boundary for 4K: 4092 succeeds, 4093 fails
+  max4: [4093] u8;
+  for i: 0..<4093 { max4[i] = cast,trunc(u8) (i + 1); }
+  #assert !obl_pad_to_bucket(max4[..], OBLIVIOUS_BUCKET_4K, b4[..]);
+  #assert obl_pad_to_bucket(max4[0..<4092], OBLIVIOUS_BUCKET_4K, b4[..]);
+  #assert obl_unpad_from_bucket(b4[..], out_big[0..<4092]) == 4092 && out_big[0] == 1 && out_big[4091] == max4[4091];
+
+  // 16K and 64K buckets
+  b16: [OBLIVIOUS_BUCKET_16K] u8;
+  #assert obl_pad_to_bucket(msg_bytes[..], OBLIVIOUS_BUCKET_16K, b16[..]);
+  #assert obl_unpad_from_bucket(b16[..], out[..]) == 30;
+  b64: [OBLIVIOUS_BUCKET_64K] u8;
+  #assert obl_pad_to_bucket(msg_bytes[..], OBLIVIOUS_BUCKET_64K, b64[..]);
+  #assert obl_unpad_from_bucket(b64[..], out[..]) == 30;
+}
+
+#test "checkpoint monotonicity, hash-root requirement, and family ban latches" {
+  #assert obl_admit_checkpoint(0, 1, true) == OBL_ADMIT_ALLOW;
+  #assert obl_admit_checkpoint(5, 6, true) == OBL_ADMIT_ALLOW;
+  #assert obl_admit_checkpoint(5, 5, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+  #assert obl_admit_checkpoint(5, 4, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+  #assert obl_admit_checkpoint(5, 6, false) == OBL_DENY_CHECKPOINT_ROLLBACK;
+
+  #assert obl_admit_checkpoint_policy(1, 2, 0x00, 0x02, true) == OBL_ADMIT_ALLOW;
+  #assert obl_admit_checkpoint_policy(2, 3, 0x02, 0x02, true) == OBL_ADMIT_ALLOW;
+  #assert obl_admit_checkpoint_policy(2, 3, 0x02, 0x03, true) == OBL_ADMIT_ALLOW;
+  #assert obl_admit_checkpoint_policy(2, 3, 0x02, 0x00, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+  #assert obl_admit_checkpoint_policy(2, 3, 0x03, 0x01, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+  #assert obl_admit_checkpoint_policy(2, 3, 0x00, 0x20, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+  #assert obl_admit_checkpoint_policy(2, 3, 0x00, OBL_FAMILY_HASH_SYMMETRIC, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+  #assert obl_admit_checkpoint_policy(3, 3, 0x02, 0x02, true) == OBL_DENY_CHECKPOINT_ROLLBACK;
+  #assert obl_admit_checkpoint_policy(3, 4, 0x02, 0x02, false) == OBL_DENY_CHECKPOINT_ROLLBACK;
+}
+
+#test "PQ & anonymous auth admission refuses secp256k1 NIP-42 and banned families" {
+  root: [32] u8; wrong_root: [32] u8; nonce: [32] u8;
+  for i: 0..<32 {
+    root[i] = cast,trunc(u8) (0x77 + i * 3);
+    wrong_root[i] = cast,trunc(u8) (0x78 + i * 3);
+    nonce[i] = cast,trunc(u8) (0x99 + i * 5);
+  }
+  d1: [32] u8; d2: [32] u8; d_ref: [32] u8;
+  #assert !obl_auth_challenge_digest("", nonce[..], 1000, d1[..]);
+  orig256: [256] u8; for i: 0..<256 { orig256[i] = 'a'; }
+  #assert obl_auth_challenge_digest(cast(string) orig256[..], nonce[..], 1000, d1[..]);
+  long_orig: [257] u8;
+  #assert !obl_auth_challenge_digest(cast(string) long_orig[..], nonce[..], 1000, d1[..]);
+  #assert !obl_auth_challenge_digest("wss://relay.openagents.com", nonce[0..<31], 1000, d1[..]);
+  #assert !obl_auth_challenge_digest("wss://relay.openagents.com", nonce[..], 1000, d1[0..<31]);
+  #assert obl_auth_challenge_digest("wss://relay.openagents.com", nonce[..], 1000, d1[..]);
+  // Exact KAT verification for auth challenge digest
+  ref_in: [20 + 26 + 32 + 8] u8;
+  p_dom := "oa.oblivious.auth.v1"; p_orig := "wss://relay.openagents.com";
+  for i: 0..<20 { ref_in[i] = p_dom[i]; }
+  for i: 0..<26 { ref_in[20 + i] = p_orig[i]; }
+  for i: 0..<32 { ref_in[46 + i] = nonce[i]; }
+  _ = cb_store_be64(ref_in[..], 78, 1000);
+  #assert blake3_hash(ref_in[..], d_ref[..]) && obl_eq32(d1[..], d_ref[..]);
+  #assert obl_auth_challenge_digest("wss://relay.openagents.com", nonce[..], 1001, d2[..]);
+  #assert !obl_eq32(d1[..], d2[..]);
+
+  p: OblAuthProof;
+  p.verified = true;
+
+  p.scheme = OBL_AUTH_SECP256K1_NIP42;
+  #assert obl_admit_auth(p, 0, false, root[..]) == OBL_DENY_CLASSICAL_AUTH_ONLY;
+  p.scheme = OBL_AUTH_NONE;
+  #assert obl_admit_auth(p, 0, false, root[..]) == OBL_DENY_INVALID_AUTH;
+  p.scheme = 99;
+  #assert obl_admit_auth(p, 0, false, root[..]) == OBL_DENY_INVALID_AUTH;
+
+  p.scheme = OBL_AUTH_SLH_DSA;
+  #assert obl_admit_auth(p, OBL_FAMILY_STRUCTURED_LATTICE, false, root[..]) == OBL_ADMIT_ALLOW;
+  p.scheme = OBL_AUTH_SHRINCS;
+  #assert obl_admit_auth(p, OBL_FAMILY_STRUCTURED_LATTICE, false, root[..]) == OBL_ADMIT_ALLOW;
+
+  p.scheme = OBL_AUTH_ML_DSA_87;
+  #assert obl_admit_auth(p, 0, false, root[..]) == OBL_ADMIT_ALLOW;
+  #assert obl_admit_auth(p, OBL_FAMILY_STRUCTURED_LATTICE, false, root[..]) == OBL_DENY_CLASSICAL_AUTH_ONLY;
+  #assert obl_admit_auth(p, 0x40, false, root[..]) == OBL_DENY_INVALID_AUTH;
+
+  p.scheme = OBL_AUTH_SLH_DSA; p.verified = false;
+  #assert obl_admit_auth(p, 0, false, root[..]) == OBL_DENY_INVALID_AUTH;
+
+  p.verified = true;
+  p.scheme = OBL_AUTH_SLH_DSA;
+  #assert obl_admit_auth(p, 0, true, root[..]) == OBL_DENY_INVALID_AUTH;
+  p.scheme = OBL_AUTH_PQ_RLN; p.has_nullifier = false; p.rln_root32 = root;
+  #assert obl_admit_auth(p, 0, true, root[..]) == OBL_DENY_INVALID_AUTH;
+  p.has_nullifier = true; p.rln_root32 = wrong_root;
+  #assert obl_admit_auth(p, 0, true, root[..]) == OBL_DENY_INVALID_AUTH;
+  p.rln_root32 = root;
+  #assert obl_admit_auth(p, OBL_FAMILY_STRUCTURED_LATTICE, true, root[..]) == OBL_ADMIT_ALLOW;
+}
+
+#test "event admission enforces zero p/h/e tags, exact bucket sizes, auth, and replay table" {
+  raw4k: [OBLIVIOUS_BUCKET_4K] u8;
+  for i: 0..<OBLIVIOUS_BUCKET_4K { raw4k[i] = cast,trunc(u8) (i ^ 0x5A); }
+  b64_4k: [5464] u8;
+  enc := base64_encode_checked(cast(string) raw4k[..], b64_4k[..], false);
+  #assert enc.error == NC_OK && enc.written == 5464;
+  c4k := cast(string) b64_4k[..];
+
+  b64_small: [136] u8;
+  enc_s := base64_encode_checked(cast(string) raw4k[0..<100], b64_small[..], false);
+  #assert enc_s.error == NC_OK;
+  c_small := cast(string) b64_small[0..<enc_s.written];
+
+  nul_hex := "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+  nul_bytes: [32] u8; #assert obl_lower_hex32(nul_hex, nul_bytes[..]);
+  root: [32] u8; for i: 0..<32 { root[i] = cast,trunc(u8) (0x33 + i * 3); }
+
+  proof: OblAuthProof;
+  proof.scheme = OBL_AUTH_PQ_RLN;
+  proof.verified = true;
+  proof.has_nullifier = true;
+  proof.nullifier32 = nul_bytes;
+  proof.rln_root32 = root;
+  _ = blake3_hash(raw4k[..], proof.payload_digest32[..]);
+
+  replay: [1] OblReplayTable;
+  out_mb: [32] u8; out_bs: [1] int;
+
+  good_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"n\",\"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\"],[\"z\",\"a\"],[\"expiration\",\"1797404800\"]]";
+  gp := obl_parse_tags(OBL_KIND_MAILBOX_ENVELOPE, good_tags);
+  #assert gp.status == OBL_ADMIT_ALLOW && gp.has_nullifier && gp.has_proof && gp.has_expiration;
+  #assert obl_admit_event(OBL_KIND_MAILBOX_ENVELOPE, good_tags, c4k, proof, 0, true, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_ADMIT_ALLOW;
+  #assert out_bs[0] == OBLIVIOUS_BUCKET_4K && out_mb[0] == 0x01 && out_mb[31] == 0xef;
+
+  // Replay of same (mailbox, nullifier) -> OBL_DENY_REPLAY_OR_RATE; slashing check distinguishes same vs different digest
+  #assert obl_admit_event(OBL_KIND_MAILBOX_ENVELOPE, good_tags, c4k, proof, 0, true, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_REPLAY_OR_RATE;
+  #assert !obl_replay_is_slashable(replay[0], out_mb[..], nul_bytes[..], proof.payload_digest32[..]);
+  other_dig := proof.payload_digest32; other_dig[0] ^= 1;
+  #assert obl_replay_is_slashable(replay[0], out_mb[..], nul_bytes[..], other_dig[..]);
+  other_mb := out_mb; other_mb[0] ^= 1;
+  #assert !obl_replay_is_slashable(replay[0], other_mb[..], nul_bytes[..], other_dig[..]);
+  #assert !obl_replay_is_slashable(replay[0], out_mb[0..<31], nul_bytes[..], other_dig[..]);
+  #assert !obl_replay_is_slashable(replay[0], out_mb[..], nul_bytes[0..<31], other_dig[..]);
+  #assert !obl_replay_is_slashable(replay[0], out_mb[..], nul_bytes[..], other_dig[0..<31]);
+  bad_rt: OblReplayTable; bad_rt.count = OBL_REPLAY_CAP + 1;
+  #assert !obl_replay_is_slashable(bad_rt, out_mb[..], nul_bytes[..], other_dig[..]);
+  // Same nullifier on DIFFERENT mailbox is distinct and admitted!
+  #assert obl_admit_replay(replay[..], other_mb[..], nul_bytes[..], other_dig[..]) == OBL_ADMIT_ALLOW;
+
+  // Reject plaintext p, h, e, a, t, alt, escaped \u0070, or unknown tags fail-closed
+  p_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"p\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]]";
+  h_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"h\",\"room1\"]]";
+  e_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"e\",\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"]]";
+  esc_p := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"\\u0070\",\"aa\"]]";
+  bad_arity := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"extra\"],[\"b\",\"4096\"]]";
+  bad_exp := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"expiration\",\"12a\"]]";
+  empty_exp := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"expiration\",\"\"]]";
+  dup_exp := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"expiration\",\"10\"],[\"expiration\",\"20\"]]";
+  #assert obl_admit_event(3206, p_tags, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_admit_event(3206, h_tags, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_admit_event(3206, e_tags, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_admit_event(3206, esc_p, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_admit_event(3206, bad_arity, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_admit_event(3206, bad_exp, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_admit_event(3206, empty_exp, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_admit_event(3206, dup_exp, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_parse_tags(3206, "[]trailing").status == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_parse_tags(3206, "[[\"\",\"x\"]]").status == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+
+  // Missing, duplicate, uppercase, or >64-byte mailbox tag -> OBL_DENY_MISSING_MAILBOX_TAG
+  #assert obl_parse_tags(3206, "{}").status == OBL_DENY_MISSING_MAILBOX_TAG;
+  #assert obl_parse_tags(3206, "[[\"b\",\"4096\"]]").status == OBL_DENY_MISSING_MAILBOX_TAG;
+  #assert obl_parse_tags(3206, "[[\"m\",\"0123\"],[\"b\",\"4096\"]]").status == OBL_DENY_MISSING_MAILBOX_TAG;
+  #assert obl_parse_tags(3206, "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0\"],[\"b\",\"4096\"]]").status == OBL_DENY_MISSING_MAILBOX_TAG;
+  #assert obl_parse_tags(3206, "[[\"m\",\"A123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"]]").status == OBL_DENY_MISSING_MAILBOX_TAG;
+  dup_m := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"]]";
+  #assert obl_parse_tags(3206, dup_m).status == OBL_DENY_MISSING_MAILBOX_TAG;
+
+  // Missing/bad/duplicate bucket tag or unpadded/mismatched content length -> OBL_DENY_INVALID_BUCKET_SIZE
+  min_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"]]";
+  b16_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"16384\"]]";
+  b64_tags := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"65536\"]]";
+  #assert obl_parse_tags(3206, b16_tags).bucket_size == 16384;
+  #assert obl_parse_tags(3206, b64_tags).bucket_size == 65536;
+  #assert obl_parse_tags(3206, "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"]]").status == OBL_DENY_INVALID_BUCKET_SIZE;
+  #assert obl_parse_tags(3206, "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"1024\"]]").status == OBL_DENY_INVALID_BUCKET_SIZE;
+  #assert obl_parse_tags(3206, "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"b\",\"4096\"]]").status == OBL_DENY_INVALID_BUCKET_SIZE;
+  #assert obl_admit_event(3206, min_tags, c_small, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+  #assert obl_admit_event(3206, b16_tags, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+
+  // Malformed or duplicate n / z -> OBL_DENY_INVALID_AUTH
+  #assert obl_parse_tags(1, "[]").status == OBL_DENY_INVALID_AUTH;
+  #assert obl_parse_tags(3206, "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"n\",\"bad\"]]").status == OBL_DENY_INVALID_AUTH;
+  dup_n := "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"n\",\"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\"],[\"n\",\"fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210\"]]";
+  #assert obl_parse_tags(3206, dup_n).status == OBL_DENY_INVALID_AUTH;
+  #assert obl_parse_tags(3206, "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"z\",\"\"]]").status == OBL_DENY_INVALID_AUTH;
+  #assert obl_parse_tags(3206, "[[\"m\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"b\",\"4096\"],[\"z\",\"a\"],[\"z\",\"b\"]]").status == OBL_DENY_INVALID_AUTH;
+
+  bad_nul_proof := proof;
+  bad_nul_proof.nullifier32[0] ^= 0xFF;
+  #assert obl_admit_event(3206, good_tags, c4k, bad_nul_proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_INVALID_AUTH;
+  bad_nul_proof.has_nullifier = false;
+  #assert obl_admit_event(3206, good_tags, c4k, bad_nul_proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_INVALID_AUTH;
+
+  cl_proof: OblAuthProof;
+  cl_proof.scheme = OBL_AUTH_SECP256K1_NIP42;
+  cl_proof.verified = true;
+  #assert obl_admit_event(3206, min_tags, c4k, cl_proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_CLASSICAL_AUTH_ONLY;
+  #assert obl_admit_event(3206, min_tags, c4k, proof, 0, false, root[..], replay[..], out_mb[0..<31], out_bs[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_admit_event(3206, min_tags, c4k, proof, 0, false, root[..], replay[..], out_mb[..], out_bs[0..<0]) == OBL_DENY_INVALID_AUTH;
+
+  // Checkpoint (30206) d-tag + expiration admission
+  ckpt_tags := "[[\"d\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"expiration\",\"1800000000\"]]";
+  cp := obl_parse_tags(OBL_KIND_EPOCH_CHECKPOINT, ckpt_tags);
+  #assert cp.status == OBL_ADMIT_ALLOW && cp.has_expiration;
+  slh_proof: OblAuthProof;
+  slh_proof.scheme = OBL_AUTH_SLH_DSA;
+  slh_proof.verified = true;
+  #assert obl_admit_event(OBL_KIND_EPOCH_CHECKPOINT, ckpt_tags, "{}", slh_proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_ADMIT_ALLOW;
+  #assert out_bs[0] == 0;
+  #assert obl_parse_tags(OBL_KIND_EPOCH_CHECKPOINT, "[[\"d\",\"short\"]]").status == OBL_DENY_MISSING_MAILBOX_TAG;
+  #assert obl_parse_tags(OBL_KIND_EPOCH_CHECKPOINT, "[[\"d\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"p\",\"aa\"]]").status == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_parse_tags(OBL_KIND_EPOCH_CHECKPOINT, "[[\"d\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"expiration\",\"abc\"]]").status == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+  #assert obl_parse_tags(OBL_KIND_EPOCH_CHECKPOINT, "[[\"d\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"expiration\",\"1\"],[\"expiration\",\"2\"]]").status == OBL_DENY_PLAINTEXT_ROUTING_TAG;
+
+  // Ephemeral cell (24300) with proof nullifier not in tag still checked in replay table
+  eph_proof := proof;
+  eph_proof.nullifier32[0] = 0x55;
+  out_mb[0] = 0x00;
+  #assert obl_admit_event(OBL_KIND_EPHEMERAL_CELL, min_tags, c4k, eph_proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_ADMIT_ALLOW;
+  #assert out_mb[0] == 0x01;
+  #assert obl_admit_event(OBL_KIND_EPHEMERAL_CELL, min_tags, c4k, eph_proof, 0, false, root[..], replay[..], out_mb[..], out_bs[..]) == OBL_DENY_REPLAY_OR_RATE;
+  // Single-char expiration "1" kills vn > 0 -> vn > 1
+  #assert obl_parse_tags(OBL_KIND_EPOCH_CHECKPOINT, "[[\"d\",\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"expiration\",\"1\"]]").has_expiration;
+
+  // Replay table bounds & ring wrap (checking count increment at every step)
+  #assert obl_admit_replay(replay[0..<0], out_mb[..], nul_bytes[..], root[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_admit_replay(replay[..], out_mb[0..<31], nul_bytes[..], root[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_admit_replay(replay[..], out_mb[..], nul_bytes[0..<31], root[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_admit_replay(replay[..], out_mb[..], nul_bytes[..], root[0..<31]) == OBL_DENY_INVALID_AUTH;
+  bad_rep: [1] OblReplayTable;
+  bad_rep[0].count = OBL_REPLAY_CAP + 1;
+  #assert obl_admit_replay(bad_rep[..], out_mb[..], nul_bytes[..], root[..]) == OBL_DENY_INVALID_AUTH;
+  bad_rep[0].count = 0; bad_rep[0].cursor = OBL_REPLAY_CAP;
+  #assert obl_admit_replay(bad_rep[..], out_mb[..], nul_bytes[..], root[..]) == OBL_DENY_INVALID_AUTH;
+  ring: [1] OblReplayTable;
+  for k: 0..<OBL_REPLAY_CAP + 2 {
+    n_k: [32] u8;
+    for b: 0..<32 { n_k[b] = cast,trunc(u8) (k + b * 7 + 3); }
+    #assert obl_admit_replay(ring[..], out_mb[..], n_k[..], root[..]) == OBL_ADMIT_ALLOW;
+    if k < OBL_REPLAY_CAP { #assert ring[0].count == k + 1; }
+  }
+  #assert ring[0].count == OBL_REPLAY_CAP && ring[0].cursor == 2;
+  // Full replay table (count == OBL_REPLAY_CAP) still detects slashable replay (kills '>' -> '>=')
+  n_last: [32] u8; for b: 0..<32 { n_last[b] = cast,trunc(u8) (65 + b * 7 + 3); }
+  #assert obl_replay_is_slashable(ring[0], out_mb[..], n_last[..], other_dig[..]);
+
+  // obl_check_wire_event outer Nostr wire gate (including 90000/90001 oversized boundary)
+  #assert obl_check_wire_event(1, "[]", "") == OBL_ADMIT_ALLOW;
+  #assert obl_check_wire_event(OBL_KIND_EPOCH_CHECKPOINT, ckpt_tags, "{}") == OBL_ADMIT_ALLOW;
+  #assert obl_check_wire_event(OBL_KIND_MAILBOX_ENVELOPE, min_tags, c4k) == OBL_ADMIT_ALLOW;
+  #assert obl_check_wire_event(OBL_KIND_MAILBOX_ENVELOPE, min_tags, c_small) == OBL_DENY_INVALID_BUCKET_SIZE;
+  #assert obl_check_wire_event(OBL_KIND_MAILBOX_ENVELOPE, b16_tags, c4k) == OBL_DENY_INVALID_BUCKET_SIZE;
+  #assert obl_check_wire_event(OBL_KIND_MAILBOX_ENVELOPE, "[]", c4k) == OBL_DENY_MISSING_MAILBOX_TAG;
+  #assert obl_check_wire_event(OBL_KIND_MAILBOX_ENVELOPE, min_tags, "\\uD800") == OBL_DENY_INVALID_BUCKET_SIZE;
+  #assert obl_check_wire_event(OBL_KIND_MAILBOX_ENVELOPE, min_tags, "") == OBL_DENY_INVALID_BUCKET_SIZE;
+  huge_c: [90001] u8; for i: 0..<90001 { huge_c[i] = 'A'; }
+  #assert obl_check_wire_event(OBL_KIND_MAILBOX_ENVELOPE, b64_tags, cast(string) huge_c[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+}
+
+#test "oblivious mailbox store, prefix pull, and PIR-ready uniform batch retrieval" {
+  arena: [24576] u8; // fits 6 x 4K buckets
+  store: [1] ObliviousMailboxStore;
+  #assert !obl_store_init(store[0..<0], arena[..]);
+  #assert !obl_store_init(store[..], arena[0..<4095]);
+  // Exact 4096-byte arena boundary succeeds
+  #assert obl_store_init(store[..], arena[0..<4096]);
+  // Re-init wipes prior count/state cleanly
+  store[0].count = 5; store[0].arena_used = 4096;
+  #assert obl_store_init(store[..], arena[..]) && store[0].count == 0 && store[0].arena_used == 0;
+
+  mb_real: [32] u8; mb_decoy1: [32] u8; mb_decoy2: [32] u8;
+  for i: 0..<32 {
+    mb_real[i] = cast,trunc(u8) (0x21 + i * 7);
+    mb_decoy1[i] = cast,trunc(u8) (0x22 + i * 7);
+    mb_decoy2[i] = cast,trunc(u8) (0x23 + i * 7);
+  }
+  mb_same_prefix := mb_real;
+  mb_same_prefix[1] ^= 0x0F; // shares top 12 bits with mb_real
+  mb_diff_byte0 := mb_real;
+  mb_diff_byte0[0] ^= 0x01;
+  mb_diff_bit9 := mb_real;
+  mb_diff_bit9[1] ^= 0x80; // differs at bit index 8 (9th bit)
+
+  // Prefix bit matching exact boundaries: 8, 9, 12, 16, 256, out-of-range
+  #assert obl_prefix_match(mb_real[..], mb_same_prefix[..], 8);
+  #assert !obl_prefix_match(mb_real[..], mb_diff_byte0[..], 8);
+  #assert obl_prefix_match(mb_real[..], mb_same_prefix[..], 9);
+  #assert !obl_prefix_match(mb_real[..], mb_diff_bit9[..], 9);
+  #assert obl_prefix_match(mb_real[..], mb_same_prefix[..], 12);
+  #assert !obl_prefix_match(mb_real[..], mb_same_prefix[..], 16);
+  #assert !obl_prefix_match(mb_real[..], mb_same_prefix[..], 7);
+  #assert !obl_prefix_match(mb_real[..], mb_real[..], 257);
+  #assert !obl_prefix_match(mb_real[0..<31], mb_same_prefix[..], 8);
+  #assert obl_prefix_match(mb_real[..], mb_real[..], 256);
+
+  // Use raw buckets with non-zero byte 0 to ensure byte 0 is always copied verbatim!
+  b1: [OBLIVIOUS_BUCKET_4K] u8;
+  b2: [OBLIVIOUS_BUCKET_4K] u8;
+  b3: [OBLIVIOUS_BUCKET_4K] u8;
+  for i: 0..<OBLIVIOUS_BUCKET_4K {
+    b1[i] = cast,trunc(u8) (0x11 + (i & 0x3F));
+    b2[i] = cast,trunc(u8) (0x55 + (i & 0x3F));
+    b3[i] = cast,trunc(u8) (0x99 + (i & 0x3F));
+  }
+
+  #assert obl_store_put(store[0..<0], mb_real[..], OBL_KIND_MAILBOX_ENVELOPE, 100, b1[..]) == OBL_DENY_MISSING_MAILBOX_TAG;
+  #assert obl_store_put(store[..], mb_real[0..<31], OBL_KIND_MAILBOX_ENVELOPE, 100, b1[..]) == OBL_DENY_MISSING_MAILBOX_TAG;
+  #assert obl_store_put(store[..], mb_real[..], OBL_KIND_EPHEMERAL_CELL, 100, b1[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_store_put(store[..], mb_real[..], OBL_KIND_MAILBOX_ENVELOPE, 100, b1[0..<100]) == OBL_DENY_INVALID_BUCKET_SIZE;
+
+  #assert obl_store_put(store[..], mb_real[..], OBL_KIND_MAILBOX_ENVELOPE, 100, b1[..]) == OBL_ADMIT_ALLOW;
+  #assert store[0].entries[0].kind == OBL_KIND_MAILBOX_ENVELOPE && store[0].entries[0].offset == 0;
+  // Batch fetch when entries[0] is the ONLY matching entry (exact since==100, checks byte 0 & byte 1!)
+  f0: [OBLIVIOUS_BUCKET_4K] u8;
+  #assert obl_store_fetch_batch_buckets(store[0], mb_real[..], 1, OBLIVIOUS_BUCKET_4K, 100, f0[..]) == OBLIVIOUS_BUCKET_4K;
+  #assert f0[0] == b1[0] && f0[1] == b1[1];
+  #assert obl_store_put(store[..], mb_same_prefix[..], OBL_KIND_MAILBOX_ENVELOPE, 105, b2[..]) == OBL_ADMIT_ALLOW;
+  #assert store[0].entries[1].offset == 4096;
+  // Entries[0] (ts=100) beats an even older entry (ts=90) added at index 2!
+  #assert obl_store_put(store[..], mb_real[..], OBL_KIND_MAILBOX_ENVELOPE, 90, b3[..]) == OBL_ADMIT_ALLOW;
+  #assert obl_store_fetch_batch_buckets(store[0], mb_real[..], 1, OBLIVIOUS_BUCKET_4K, 90, f0[..]) == OBLIVIOUS_BUCKET_4K;
+  #assert f0[0] == b1[0] && f0[1] == b1[1];
+  // Now replace entries[2] timestamp with 110 for subsequent tests
+  store[0].entries[2].created_at = 110;
+
+  // Exact mailbox fetch (including max_items=1, exact buffer fit, and multi-item offsets + byte 0)
+  fbuf: [8192] u8; offs: [4] int; sizes: [4] int;
+  for i: 0..<8192 { fbuf[i] = 0xFE; }
+  #assert obl_store_fetch_mailbox(store[0], mb_real[0..<31], 0, 4, fbuf[..], offs[..], sizes[..]) == -1;
+  #assert obl_store_fetch_mailbox(store[0], mb_real[..], 0, 0, fbuf[..], offs[..], sizes[..]) == -1;
+  #assert obl_store_fetch_mailbox(store[0], mb_real[..], 0, 1, fbuf[0..<4095], offs[..], sizes[..]) == -1;
+  #assert obl_store_fetch_mailbox(store[0], mb_real[..], 100, 1, fbuf[0..<4096], offs[..], sizes[..]) == 1;
+  #assert fbuf[0] == b1[0] && offs[0] == 0 && sizes[0] == OBLIVIOUS_BUCKET_4K;
+  got := obl_store_fetch_mailbox(store[0], mb_real[..], 100, 4, fbuf[..], offs[..], sizes[..]);
+  #assert got == 2 && offs[0] == 0 && offs[1] == 4096 && fbuf[0] == b1[0] && fbuf[4096] == b3[0];
+  #assert obl_store_fetch_mailbox(store[0], mb_real[..], 111, 4, fbuf[..], offs[..], sizes[..]) == 0;
+
+  // Prefix-bucket pull: poison offs & sizes first so assignments are strictly verified!
+  for k: 0..<4 { offs[k] = -1; sizes[k] = -1; }
+  #assert obl_store_fetch_prefix_buckets(store[0], mb_real[..], 7, 0, 4, fbuf[..], offs[..], sizes[..]) == -1;
+  #assert obl_store_fetch_prefix_buckets(store[0], mb_real[..], 257, 0, 4, fbuf[..], offs[..], sizes[..]) == -1;
+  #assert obl_store_fetch_prefix_buckets(store[0], mb_real[..], 12, 0, 2, fbuf[0..<4096], offs[..], sizes[..]) == -1;
+  #assert obl_store_fetch_prefix_buckets(store[0], mb_real[..], 256, 100, 4, fbuf[..], offs[..], sizes[..]) == 2;
+  #assert offs[0] == 0 && offs[1] == 4096 && sizes[0] == OBLIVIOUS_BUCKET_4K && sizes[1] == OBLIVIOUS_BUCKET_4K;
+  for k: 0..<4 { offs[k] = -1; sizes[k] = -1; }
+  #assert obl_store_fetch_prefix_buckets(store[0], mb_real[..], 8, 105, 4, fbuf[..], offs[..], sizes[..]) == 2;
+  #assert offs[0] == 0 && offs[1] == 4096 && sizes[0] == OBLIVIOUS_BUCKET_4K && sizes[1] == OBLIVIOUS_BUCKET_4K && fbuf[0] == b2[0] && fbuf[4096] == b3[0];
+  // Disabled live entry is skipped cleanly
+  store[0].entries[1].live = false;
+  #assert obl_store_fetch_prefix_buckets(store[0], mb_real[..], 12, 105, 4, fbuf[..], offs[..], sizes[..]) == 1 && fbuf[0] == b3[0];
+  store[0].entries[1].live = true;
+  #assert obl_store_fetch_prefix_buckets(store[0], mb_real[..], 12, 100, 1, fbuf[..], offs[..], sizes[..]) == 1;
+
+  // PIR-ready uniform batch fetch: 1 tag, 3 tags (real + 2 decoys, picks newest timestamp), 16 max tags, 17 refused
+  qtags: [96] u8;
+  for i: 0..<32 {
+    qtags[i] = mb_decoy1[i];
+    qtags[32 + i] = mb_real[i];
+    qtags[64 + i] = mb_decoy2[i];
+  }
+  frames: [12288] u8;
+  for i: 0..<12288 { frames[i] = 0xFD; }
+  #assert obl_store_fetch_batch_buckets(store[0], qtags[0..<0], 0, 4096, 0, frames[..]) == -1;
+  #assert obl_store_fetch_batch_buckets(store[0], qtags[0..<31], 1, 4096, 0, frames[..]) == -1;
+  #assert obl_store_fetch_batch_buckets(store[0], qtags[..], 3, 1024, 0, frames[..]) == -1;
+  #assert obl_store_fetch_batch_buckets(store[0], qtags[..], 3, 4096, 0, frames[0..<12287]) == -1;
+  // Single tag batch succeeds (kills tag_count < 1 -> <= 1)
+  #assert obl_store_fetch_batch_buckets(store[0], mb_real[..], 1, OBLIVIOUS_BUCKET_4K, 100, frames[..]) == 4096;
+  #assert frames[0] == b3[0]; // newest entry (ts=110) beats ts=100!
+  // Equal timestamp tie breaks to later entry; older entry after newer does NOT overwrite
+  #assert obl_store_put(store[..], mb_real[..], OBL_KIND_MAILBOX_ENVELOPE, 102, b1[..]) == OBL_ADMIT_ALLOW;
+  #assert obl_store_fetch_batch_buckets(store[0], mb_real[..], 1, OBLIVIOUS_BUCKET_4K, 100, frames[..]) == 4096;
+  #assert frames[0] == b3[0]; // ts=110 still wins over ts=102!
+  #assert obl_store_put(store[..], mb_real[..], OBL_KIND_MAILBOX_ENVELOPE, 110, b2[..]) == OBL_ADMIT_ALLOW;
+  #assert obl_store_fetch_batch_buckets(store[0], mb_real[..], 1, OBLIVIOUS_BUCKET_4K, 100, frames[..]) == 4096;
+  #assert frames[0] == b2[0]; // equal ts=110 prefers newer arrival!
+  // Requesting 16K bucket when only 4K stored returns cover noise (ent.bucket_size != bucket_size)
+  f16: [OBLIVIOUS_BUCKET_16K] u8;
+  #assert obl_store_fetch_batch_buckets(store[0], mb_real[..], 1, OBLIVIOUS_BUCKET_16K, 100, f16[..]) == OBLIVIOUS_BUCKET_16K;
+  // Decoy cover exact KAT check (kills removing obl_copy_str_bytes("oa.oblivious.v1.batch_cover"))
+  blen := obl_store_fetch_batch_buckets(store[0], qtags[..], 3, OBLIVIOUS_BUCKET_4K, 100, frames[..]);
+  #assert blen == 12288 && frames[4096] == b2[0];
+  cover_ref: [32] u8; cover_ctx: [27] u8;
+  s_cov := "oa.oblivious.v1.batch_cover";
+  for i: 0..<27 { cover_ctx[i] = s_cov[i]; }
+  blake3_derive_key(cover_ctx[..], mb_decoy1[..], cover_ref[..]);
+  #assert obl_eq32(frames[0..<32], cover_ref[..]);
+  // since > 110 treats real mailbox as empty (cover noise), live=false also skipped
+  #assert obl_store_fetch_batch_buckets(store[0], mb_real[..], 1, OBLIVIOUS_BUCKET_4K, 111, frames[..]) == 4096;
+  #assert frames[0] != b2[0];
+  // Max batch tags = 8 accepted, 9 rejected (with full 9*4096 output buffer so ONLY tag_count > 8 triggers!)
+  tags8: [8 * 32] u8; tags9: [9 * 32] u8;
+  frames9: [9 * OBLIVIOUS_BUCKET_4K] u8;
+  #assert obl_store_fetch_batch_buckets(store[0], tags8[..], 8, OBLIVIOUS_BUCKET_4K, 0, frames9[..]) == 8 * 4096;
+  #assert obl_store_fetch_batch_buckets(store[0], tags9[..], 9, OBLIVIOUS_BUCKET_4K, 0, frames9[..]) == -1;
+
+  // Entry count limit (OBL_STORE_MAX_ENTRIES = 64) and arena capacity limit
+  #assert obl_store_put(store[..], mb_decoy1[..], OBL_KIND_MAILBOX_ENVELOPE, 200, b1[..]) == OBL_ADMIT_ALLOW;
+  #assert obl_store_put(store[..], mb_decoy1[..], OBL_KIND_MAILBOX_ENVELOPE, 201, b1[..]) == OBL_DENY_REPLAY_OR_RATE;
+  store[0].arena_used = 0; store[0].count = OBL_STORE_MAX_ENTRIES;
+  #assert obl_store_put(store[..], mb_decoy1[..], OBL_KIND_MAILBOX_ENVELOPE, 202, b1[..]) == OBL_DENY_REPLAY_OR_RATE;
+}
+
+#test "E2E: two clients exchange encrypted room messages over 3-hop PQ-Sphinx blinded paths and SURB replies across epoch rotation" #steps 200000000 {
+  // 1. Self-certifying room identity from hash-only SLH-DSA root key (zero DNS/IP/secp256k1 pubkey)
+  root_pk: [32] u8; exp_e1: [32] u8; exp_e2: [32] u8; app_key_e1: [32] u8;
+  for i: 0..<32 {
+    root_pk[i] = cast,trunc(u8) (0x10 + i * 7);
+    exp_e1[i] = cast,trunc(u8) (0x51 + i * 7);
+    exp_e2[i] = cast,trunc(u8) (0x52 + i * 7);
+    app_key_e1[i] = cast,trunc(u8) (0x61 + i * 7);
+  }
+  room_id: [32] u8;
+  #assert obl_derive_room_id(OBL_ROOT_ALG_SLH_DSA, root_pk[..], room_id[..]);
+
+  // 2. PQ-MLS 0xF003 epoch 1 & epoch 2 exporter secrets -> unlinkable opaque mailbox tags
+  mb_e1: [32] u8; mb_e2: [32] u8;
+  #assert obl_derive_mailbox_tag(exp_e1[..], 1, room_id[..], mb_e1[..]);
+  #assert obl_derive_mailbox_tag(exp_e2[..], 2, room_id[..], mb_e2[..]);
+  #assert !obl_eq32(mb_e1[..], mb_e2[..]);
+  #assert obl_admit_checkpoint_policy(1, 2, 0x00, OBL_FAMILY_STRUCTURED_LATTICE, true) == OBL_ADMIT_ALLOW;
+
+  // Verify chunk_total helper across all 3 canonical bucket sizes
+  #assert obl_chunk_total_valid(4) && obl_chunk_total_valid(16) && obl_chunk_total_valid(64);
+  #assert !obl_chunk_total_valid(17) && !obl_chunk_total_valid(65) && !obl_chunk_total_valid(5);
+
+  // 3. Client A encrypts a room message under epoch 1 app key (XChaCha20-Poly1305)
+  //    and pads into a strict 4096 B canonical bucket
+  nonce_a: [24] u8;
+  for i: 0..<24 { nonce_a[i] = cast,trunc(u8) (0x30 + i); }
+  plaintext := "Alice->Bob: meet in sovereign room epoch 1 (zero metadata)";
+  pt_bytes: [58] u8;
+  for i: 0..<58 { pt_bytes[i] = plaintext[i]; }
+  ct_a: [58 + 16] u8;
+  #assert xcp_seal(app_key_e1[..], nonce_a[..], mb_e1[..], pt_bytes[..], ct_a[..], false);
+
+  bucket_a: [OBLIVIOUS_BUCKET_4K] u8;
+  #assert obl_pad_to_bucket(ct_a[..], OBLIVIOUS_BUCKET_4K, bucket_a[..]);
+  // Ensure byte 0 of chunk 1..3 is non-zero in a second test bucket (and test exact bytes here)
+  bucket_a2 := bucket_a;
+  for k: 0..<4 { bucket_a2[k * 1024] = cast,trunc(u8) (0xC1 + k); }
+
+  // 4. Initialize oblivious relay mailbox store & 3-hop PQ-Sphinx mix routes
+  arena: [16384] u8;
+  store: [1] ObliviousMailboxStore;
+  #assert obl_store_init(store[..], arena[..]);
+  reasm: [1] OblSphinxReassembly;
+  exit_replay: [1] PqSphinxReplayCache;
+
+  pub_route: PqSphinxRoute; pub_route.hop_count = 3;
+  ret_route: PqSphinxRoute; ret_route.hop_count = 3;
+  for h: 0..<3 {
+    for j: 0..<32 {
+      pub_route.hop_secrets[h * 32 + j] = cast,trunc(u8) (0x11 + h * 0x11 + j);
+      ret_route.hop_secrets[h * 32 + j] = cast,trunc(u8) (0x44 + h * 0x11 + j);
+    }
+    pub_route.hop_epochs[h] = cast(u64) (100 + h);
+    ret_route.hop_epochs[h] = cast(u64) (200 + h);
+    for j: 0..<8 {
+      pub_route.next_hop_ids[h * 8 + j] = cast,trunc(u8) (0xA0 + h * 16 + j);
+      ret_route.next_hop_ids[h * 8 + j] = cast,trunc(u8) (0xB0 + h * 16 + j);
+    }
+    pub_route.epoch_hints[h] = cast(u8) (h + 1);
+    ret_route.epoch_hints[h] = cast(u8) (h + 1);
+  }
+  hop0_sec := pub_route.hop_secrets[0..<32];
+  hop1_sec := pub_route.hop_secrets[32..<64];
+  exit_sec := pub_route.hop_secrets[64..<96];
+  r0_sec := ret_route.hop_secrets[0..<32];
+  r1_sec := ret_route.hop_secrets[32..<64];
+  r2_sec := ret_route.hop_secrets[64..<96];
+
+  // Validate wrap_publish_chunk failure bounds
+  bad_cell: [PQ_SPHINX_CELL_2048] u8;
+  seed_bad: [32] u8; for i: 0..<32 { seed_bad[i] = cast,trunc(u8) (0x90 + i); }
+  #assert obl_sphinx_wrap_publish_chunk(pub_route, seed_bad[..], mb_e1[..], OBL_KIND_EPHEMERAL_CELL, 1796800000, 0, 4, bucket_a[0..<1024], bad_cell[..]) == PQ_SPHINX_ERR_INVALID_ARG;
+  #assert obl_sphinx_wrap_publish_chunk(pub_route, seed_bad[..], mb_e1[..], OBL_KIND_MAILBOX_ENVELOPE, 1796800000, 4, 4, bucket_a[0..<1024], bad_cell[..]) == PQ_SPHINX_ERR_INVALID_ARG;
+  #assert obl_sphinx_wrap_publish_chunk(pub_route, seed_bad[..], mb_e1[..], OBL_KIND_MAILBOX_ENVELOPE, 1796800000, 0, 5, bucket_a[0..<1024], bad_cell[..]) == PQ_SPHINX_ERR_INVALID_ARG;
+
+  // Client A publishes the 4096 B bucket as 4 constant-size 2048 B PQ-Sphinx cells across 3 hops
+  c0: [PQ_SPHINX_CELL_2048] u8;
+  c1: [PQ_SPHINX_CELL_2048] u8;
+  c2: [PQ_SPHINX_CELL_2048] u8;
+  dummy_p: [1] u8;
+  for idx: 0..<4 {
+    seed: [32] u8; for b: 0..<32 { seed[b] = cast,trunc(u8) (0xA0 + idx + b * 3); }
+    chunk := bucket_a[idx * 1024 ..< (idx + 1) * 1024];
+    #assert obl_sphinx_wrap_publish_chunk(pub_route, seed[..], mb_e1[..], OBL_KIND_MAILBOX_ENVELOPE, 1796800000, idx, 4, chunk, c0[..]) == PQ_SPHINX_OK;
+    u0 := pq_sphinx_unwrap_hop(hop0_sec, c0[..], c1[..], dummy_p[..]);
+    #assert u0.status == PQ_SPHINX_OK && u0.hop_flags == PQ_SPHINX_HOP_RELAY;
+    u1 := pq_sphinx_unwrap_hop(hop1_sec, c1[..], c2[..], dummy_p[..]);
+    #assert u1.status == PQ_SPHINX_OK && u1.hop_flags == PQ_SPHINX_HOP_RELAY;
+    rc := obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], c2[..], reasm[..], store[..]);
+    if idx < 3 { #assert rc == 100; } else { #assert rc == OBL_ADMIT_ALLOW; }
+    #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], c2[..], reasm[..], store[..]) == OBL_DENY_REPLAY_OR_RATE;
+  }
+  #assert store[0].count == 1 && store[0].entries[0].bucket_size == OBLIVIOUS_BUCKET_4K && store[0].entries[0].created_at == 1796800000;
+
+  // Publish a SECOND 4K bucket OUT-OF-ORDER (idx 3, 2, 1, 0) reusing reasm:
+  // kills 1024->1025 overshoot on chunk 0->1 boundary AND verifies duplicate/mismatch refusals!
+  for step: 0..<4 {
+    idx := 3 - step;
+    seed: [32] u8; for b: 0..<32 { seed[b] = cast,trunc(u8) (0xE0 + idx + b * 5); }
+    chunk := bucket_a2[idx * 1024 ..< (idx + 1) * 1024];
+    #assert obl_sphinx_wrap_publish_chunk(pub_route, seed[..], mb_e2[..], OBL_KIND_MAILBOX_ENVELOPE, 1796800050, idx, 4, chunk, c0[..]) == PQ_SPHINX_OK;
+    _ = pq_sphinx_unwrap_hop(hop0_sec, c0[..], c1[..], dummy_p[..]);
+    _ = pq_sphinx_unwrap_hop(hop1_sec, c1[..], c2[..], dummy_p[..]);
+    if step == 1 {
+      // Mismatched mailbox mid-reassembly -> OBL_DENY_INVALID_BUCKET_SIZE
+      ms_seed: [32] u8; for b: 0..<32 { ms_seed[b] = cast,trunc(u8) (0x71 + b); }
+      mc0: [PQ_SPHINX_CELL_2048] u8; mc1: [PQ_SPHINX_CELL_2048] u8; mc2: [PQ_SPHINX_CELL_2048] u8;
+      #assert obl_sphinx_wrap_publish_chunk(pub_route, ms_seed[..], mb_e1[..], OBL_KIND_MAILBOX_ENVELOPE, 1796800050, 2, 4, chunk, mc0[..]) == PQ_SPHINX_OK;
+      _ = pq_sphinx_unwrap_hop(hop0_sec, mc0[..], mc1[..], dummy_p[..]);
+      _ = pq_sphinx_unwrap_hop(hop1_sec, mc1[..], mc2[..], dummy_p[..]);
+      #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], mc2[..], reasm[..], store[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+      // Mismatched chunk_total mid-reassembly -> OBL_DENY_INVALID_BUCKET_SIZE
+      ms_seed[0] ^= 1;
+      #assert obl_sphinx_wrap_publish_chunk(pub_route, ms_seed[..], mb_e2[..], OBL_KIND_MAILBOX_ENVELOPE, 1796800050, 2, 16, chunk, mc0[..]) == PQ_SPHINX_OK;
+      _ = pq_sphinx_unwrap_hop(hop0_sec, mc0[..], mc1[..], dummy_p[..]);
+      _ = pq_sphinx_unwrap_hop(hop1_sec, mc1[..], mc2[..], dummy_p[..]);
+      #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], mc2[..], reasm[..], store[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+      // Duplicate chunk_idx=3 with fresh Sphinx seed -> OBL_DENY_REPLAY_OR_RATE
+      ms_seed[0] ^= 2;
+      #assert obl_sphinx_wrap_publish_chunk(pub_route, ms_seed[..], mb_e2[..], OBL_KIND_MAILBOX_ENVELOPE, 1796800050, 3, 4, chunk, mc0[..]) == PQ_SPHINX_OK;
+      _ = pq_sphinx_unwrap_hop(hop0_sec, mc0[..], mc1[..], dummy_p[..]);
+      _ = pq_sphinx_unwrap_hop(hop1_sec, mc1[..], mc2[..], dummy_p[..]);
+      #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], mc2[..], reasm[..], store[..]) == OBL_DENY_REPLAY_OR_RATE;
+    }
+    rc := obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], c2[..], reasm[..], store[..]);
+    if step < 3 { #assert rc == 100; } else { #assert rc == OBL_ADMIT_ALLOW; }
+  }
+  #assert store[0].count == 2 && store[0].arena[4096] == bucket_a2[0] && store[0].arena[4096 + 1024] == bucket_a2[1024];
+
+  // 5. Client B pulls mb_e1 over a 3-hop PQ-Sphinx blinded path + 3-hop SURB return path!
+  first_ret_id := [8] u8.[1, 2, 3, 4, 5, 6, 7, 8];
+  recv_bucket: [OBLIVIOUS_BUCKET_4K] u8;
+  for idx: 0..<4 {
+    surb: [1] PqSphinxSurb; surb_sec: [1] PqSphinxSurbSecret;
+    surb_seed: [32] u8; req_seed: [32] u8;
+    for b: 0..<32 { surb_seed[b] = cast,trunc(u8) (0xB0 + idx + b * 3); req_seed[b] = cast,trunc(u8) (0xC0 + idx + b * 3); }
+    #assert pq_sphinx_build_surb(ret_route, first_ret_id[..], PQ_SPHINX_CELL_2048, surb_seed[..], surb[..], surb_sec[..]) == PQ_SPHINX_OK;
+
+    #assert obl_sphinx_wrap_pull_req(pub_route, req_seed[..], mb_e1[..], 1796800000, idx, surb[0], c0[..]) == PQ_SPHINX_OK;
+    u0 := pq_sphinx_unwrap_hop(hop0_sec, c0[..], c1[..], dummy_p[..]);
+    #assert u0.status == PQ_SPHINX_OK && u0.hop_flags == PQ_SPHINX_HOP_RELAY;
+    u1 := pq_sphinx_unwrap_hop(hop1_sec, c1[..], c2[..], dummy_p[..]);
+    #assert u1.status == PQ_SPHINX_OK && u1.hop_flags == PQ_SPHINX_HOP_RELAY;
+
+    rep0: [PQ_SPHINX_CELL_2048] u8; rep1: [PQ_SPHINX_CELL_2048] u8; rep2: [PQ_SPHINX_CELL_2048] u8; rep3: [PQ_SPHINX_CELL_2048] u8;
+    out_first_hop: [8] u8;
+    #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], c2[..], store[0], rep0[..], out_first_hop[..]) == OBL_ADMIT_ALLOW;
+    #assert out_first_hop[0] == 1 && out_first_hop[7] == 8;
+    #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], c2[..], store[0], rep0[..], out_first_hop[..]) == OBL_DENY_REPLAY_OR_RATE;
+
+    ru0 := pq_sphinx_unwrap_hop(r0_sec, rep0[..], rep1[..], dummy_p[..]);
+    #assert ru0.status == PQ_SPHINX_OK && ru0.hop_flags == PQ_SPHINX_HOP_RELAY;
+    ru1 := pq_sphinx_unwrap_hop(r1_sec, rep1[..], rep2[..], dummy_p[..]);
+    #assert ru1.status == PQ_SPHINX_OK && ru1.hop_flags == PQ_SPHINX_HOP_RELAY;
+    ru2 := pq_sphinx_unwrap_hop(r2_sec, rep2[..], rep3[..], dummy_p[..]);
+    #assert ru2.status == PQ_SPHINX_OK && ru2.hop_flags == PQ_SPHINX_HOP_SURB_FINAL;
+
+    chunk_out: [OBL_SPHINX_CHUNK_LEN] u8;
+    for b: 0..<OBL_SPHINX_CHUNK_LEN { chunk_out[b] = 0xAA; }
+    opened := obl_sphinx_open_pull_reply(surb_sec[0], rep3[..], chunk_out[..]);
+    #assert opened.status == OBL_ADMIT_ALLOW && opened.found && opened.chunk_idx == idx && opened.chunk_total == 4;
+    for b: 0..<OBL_SPHINX_CHUNK_LEN { recv_bucket[idx * 1024 + b] = chunk_out[b]; }
+  }
+
+  // 6. Client B unpads the 4096 B bucket and decrypts Alice's exact message!
+  recv_ct: [58 + 16] u8;
+  recv_len := obl_unpad_from_bucket(recv_bucket[..], recv_ct[..]);
+  #assert recv_len == 58 + 16;
+  recv_pt: [58] u8;
+  #assert xcp_open(app_key_e1[..], nonce_a[..], mb_e1[..], recv_ct[..], recv_pt[..], false);
+  #assert cast(string) recv_pt[..] == plaintext;
+
+  // 7. Put an older mb_e1 entry AFTER entries[0] (ts=1796799999 < 1796800000) so entries[0] MUST remain best=0!
+  //    And put a newer equal-ts mb_e2 entry followed by an older mb_e2 entry so best_ts is strictly enforced!
+  bucket_a2_newer := bucket_a2;
+  bucket_a2_newer[0] = 0x77; bucket_a2_newer[1024] = 0x88;
+  #assert obl_store_put(store[..], mb_e2[..], OBL_KIND_MAILBOX_ENVELOPE, 1796800050, bucket_a2_newer[..]) == OBL_ADMIT_ALLOW; // equal ts -> wins over entries[1]
+  #assert obl_store_put(store[..], mb_e1[..], OBL_KIND_MAILBOX_ENVELOPE, 1796799999, bucket_a2[..]) == OBL_ADMIT_ALLOW; // older -> must NOT overwrite entries[0]!
+  surb_e2: [1] PqSphinxSurb; surb_e2_sec: [1] PqSphinxSurbSecret;
+  s_d1: [32] u8; s_d2: [32] u8;
+  for b: 0..<32 { s_d1[b] = cast,trunc(u8) (0xD1 + b * 3); s_d2[b] = cast,trunc(u8) (0xD2 + b * 3); }
+  #assert pq_sphinx_build_surb(ret_route, first_ret_id[..], PQ_SPHINX_CELL_2048, s_d1[..], surb_e2[..], surb_e2_sec[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_wrap_pull_req(pub_route, s_d2[..], mb_e2[..], 1796800050, 1, surb_e2[0], c0[..]) == PQ_SPHINX_OK;
+  _ = pq_sphinx_unwrap_hop(hop0_sec, c0[..], c1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(hop1_sec, c1[..], c2[..], dummy_p[..]);
+  rep_e2: [PQ_SPHINX_CELL_2048] u8; rep_e2_1: [PQ_SPHINX_CELL_2048] u8; rep_e2_2: [PQ_SPHINX_CELL_2048] u8; rep_e2_3: [PQ_SPHINX_CELL_2048] u8;
+  fh2: [8] u8;
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], c2[..], store[0], rep_e2[..], fh2[..]) == OBL_ADMIT_ALLOW;
+  _ = pq_sphinx_unwrap_hop(r0_sec, rep_e2[..], rep_e2_1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r1_sec, rep_e2_1[..], rep_e2_2[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r2_sec, rep_e2_2[..], rep_e2_3[..], dummy_p[..]);
+  c_e2: [OBL_SPHINX_CHUNK_LEN] u8;
+  for b: 0..<OBL_SPHINX_CHUNK_LEN { c_e2[b] = 0xFE; }
+  opened_e2 := obl_sphinx_open_pull_reply(surb_e2_sec[0], rep_e2_3[..], c_e2[..]);
+  #assert opened_e2.status == OBL_ADMIT_ALLOW && opened_e2.found && opened_e2.chunk_idx == 1 && opened_e2.chunk_total == 4 && c_e2[0] == 0x88;
+
+  // Verify entries[0] (mb_e1, ts=1796800000) beats entries[3] (mb_e1, ts=1796799999) when since=0!
+  s_d1[0] ^= 8; s_d2[0] ^= 8;
+  #assert pq_sphinx_build_surb(ret_route, first_ret_id[..], PQ_SPHINX_CELL_2048, s_d1[..], surb_e2[..], surb_e2_sec[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_wrap_pull_req(pub_route, s_d2[..], mb_e1[..], 0, 0, surb_e2[0], c0[..]) == PQ_SPHINX_OK;
+  _ = pq_sphinx_unwrap_hop(hop0_sec, c0[..], c1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(hop1_sec, c1[..], c2[..], dummy_p[..]);
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], c2[..], store[0], rep_e2[..], fh2[..]) == OBL_ADMIT_ALLOW;
+  _ = pq_sphinx_unwrap_hop(r0_sec, rep_e2[..], rep_e2_1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r1_sec, rep_e2_1[..], rep_e2_2[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r2_sec, rep_e2_2[..], rep_e2_3[..], dummy_p[..]);
+  opened_e1_newest := obl_sphinx_open_pull_reply(surb_e2_sec[0], rep_e2_3[..], c_e2[..]);
+  #assert opened_e1_newest.status == OBL_ADMIT_ALLOW && opened_e1_newest.found && c_e2[0] == bucket_a[0];
+  store[0].entries[3].live = false; // clean up older entry before disabled-entry test below
+
+  // Pull with since > newest timestamp OR chunk_idx == total_chunks (4) -> found == false
+  s_d1[0] ^= 1; s_d2[0] ^= 1;
+  #assert pq_sphinx_build_surb(ret_route, first_ret_id[..], PQ_SPHINX_CELL_2048, s_d1[..], surb_e2[..], surb_e2_sec[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_wrap_pull_req(pub_route, s_d2[..], mb_e2[..], 1796800051, 0, surb_e2[0], c0[..]) == PQ_SPHINX_OK;
+  _ = pq_sphinx_unwrap_hop(hop0_sec, c0[..], c1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(hop1_sec, c1[..], c2[..], dummy_p[..]);
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], c2[..], store[0], rep_e2[..], fh2[..]) == OBL_ADMIT_ALLOW;
+  _ = pq_sphinx_unwrap_hop(r0_sec, rep_e2[..], rep_e2_1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r1_sec, rep_e2_1[..], rep_e2_2[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r2_sec, rep_e2_2[..], rep_e2_3[..], dummy_p[..]);
+  opened_nf := obl_sphinx_open_pull_reply(surb_e2_sec[0], rep_e2_3[..], c_e2[..]);
+  #assert opened_nf.status == OBL_ADMIT_ALLOW && !opened_nf.found && opened_nf.chunk_total == 0;
+
+  s_d1[0] ^= 2; s_d2[0] ^= 2;
+  #assert pq_sphinx_build_surb(ret_route, first_ret_id[..], PQ_SPHINX_CELL_2048, s_d1[..], surb_e2[..], surb_e2_sec[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_wrap_pull_req(pub_route, s_d2[..], mb_e2[..], 0, 4, surb_e2[0], c0[..]) == PQ_SPHINX_OK;
+  _ = pq_sphinx_unwrap_hop(hop0_sec, c0[..], c1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(hop1_sec, c1[..], c2[..], dummy_p[..]);
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], c2[..], store[0], rep_e2[..], fh2[..]) == OBL_ADMIT_ALLOW;
+  _ = pq_sphinx_unwrap_hop(r0_sec, rep_e2[..], rep_e2_1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r1_sec, rep_e2_1[..], rep_e2_2[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r2_sec, rep_e2_2[..], rep_e2_3[..], dummy_p[..]);
+  opened_oob := obl_sphinx_open_pull_reply(surb_e2_sec[0], rep_e2_3[..], c_e2[..]);
+  #assert opened_oob.status == OBL_ADMIT_ALLOW && !opened_oob.found && opened_oob.chunk_total == 0;
+
+  // Disabled store entry skipped by handle_pull
+  store[0].entries[0].live = false;
+  s_d1[0] ^= 4; s_d2[0] ^= 4;
+  #assert pq_sphinx_build_surb(ret_route, first_ret_id[..], PQ_SPHINX_CELL_2048, s_d1[..], surb_e2[..], surb_e2_sec[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_wrap_pull_req(pub_route, s_d2[..], mb_e1[..], 0, 0, surb_e2[0], c0[..]) == PQ_SPHINX_OK;
+  _ = pq_sphinx_unwrap_hop(hop0_sec, c0[..], c1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(hop1_sec, c1[..], c2[..], dummy_p[..]);
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], c2[..], store[0], rep_e2[..], fh2[..]) == OBL_ADMIT_ALLOW;
+  _ = pq_sphinx_unwrap_hop(r0_sec, rep_e2[..], rep_e2_1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r1_sec, rep_e2_1[..], rep_e2_2[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r2_sec, rep_e2_2[..], rep_e2_3[..], dummy_p[..]);
+  #assert !obl_sphinx_open_pull_reply(surb_e2_sec[0], rep_e2_3[..], c_e2[..]).found;
+
+  // Negative & adversarial Sphinx error paths (kills every guard mutant in publish/pull/open)
+  #assert obl_sphinx_wrap_pull_req(pub_route, seed_bad[..], mb_e1[0..<31], 0, 0, surb_e2[0], c0[..]) == PQ_SPHINX_ERR_INVALID_ARG;
+  #assert obl_sphinx_wrap_pull_req(pub_route, seed_bad[..], mb_e1[..], 0, -1, surb_e2[0], c0[..]) == PQ_SPHINX_ERR_INVALID_ARG;
+  #assert obl_sphinx_wrap_pull_req(pub_route, seed_bad[..], mb_e1[..], 0, 64, surb_e2[0], c0[..]) == PQ_SPHINX_ERR_INVALID_ARG;
+  #assert obl_sphinx_wrap_pull_req(pub_route, seed_bad[..], mb_e1[..], 0, 0, surb_e2[0], c0[0..<100]) == PQ_SPHINX_ERR_INVALID_ARG;
+
+  // Non-final relay hop cell handed to ingest_publish / handle_pull -> OBL_DENY_INVALID_AUTH
+  #assert obl_sphinx_relay_ingest_publish(hop0_sec, exit_replay[..], c0[..], reasm[..], store[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_sphinx_relay_handle_pull(hop0_sec, exit_replay[..], c0[..], store[0], rep_e2[..], fh2[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], c2[..], reasm[0..<0], store[..]) == OBL_DENY_INVALID_AUTH;
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], c2[..], store[0], rep_e2[0..<100], fh2[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+
+  // Single-hop direct route to exit for crafting malformed publish/pull payloads
+  r1h: PqSphinxRoute; r1h.hop_count = 1;
+  for b: 0..<32 { r1h.hop_secrets[b] = exit_sec[b]; }
+  r1h.hop_epochs[0] = 300;
+  adv_cell: [PQ_SPHINX_CELL_2048] u8;
+  adv_seed: [32] u8; for b: 0..<32 { adv_seed[b] = cast,trunc(u8) (0x31 + b); }
+  // 1) Wrong cell_type (DECOY) with valid op & length (so ONLY cell_type fails -> kills || -> &&!)
+  adv_pull_ok: [OBL_SPHINX_PULL_REQ_LEN] u8;
+  adv_pull_ok[0] = OBL_SPHINX_OP_PULL_REQ;
+  _ = pq_sphinx_surb_encode(surb_e2[0], adv_pull_ok[42..<OBL_SPHINX_PULL_REQ_LEN]);
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DECOY, bucket_a[0..<OBL_SPHINX_PUB_FRAME_LEN], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], adv_cell[..], reasm[..], store[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DECOY, adv_pull_ok[..], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], adv_cell[..], store[0], rep_e2[..], fh2[..]) == OBL_DENY_INVALID_AUTH;
+  // Corrupted AEAD at final hop (hop_flags == FINAL, status == BAD_AEAD -> kills || -> && on L870!)
+  adv_cell[200] ^= 0xFF;
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], adv_cell[..], store[0], rep_e2[..], fh2[..]) == OBL_DENY_INVALID_AUTH;
+  // 2) Wrong payload length with valid op & CELL_TYPE_DATA (so ONLY payload_len fails!)
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, bucket_a[0..<16], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], adv_cell[..], reasm[..], store[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, adv_pull_ok[0..<16], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], adv_cell[..], store[0], rep_e2[..], fh2[..]) == OBL_DENY_INVALID_AUTH;
+  // 3) Malformed publish op, kind, total, idx
+  bad_pub: [OBL_SPHINX_PUB_FRAME_LEN] u8;
+  bad_pub[0] = 0x99;
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, bad_pub[..], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], adv_cell[..], reasm[..], store[..]) == OBL_DENY_INVALID_AUTH;
+  bad_pub[0] = OBL_SPHINX_OP_PUBLISH_CHUNK; bad_pub[1] = 0; bad_pub[2] = 4; bad_pub[36] = 0; bad_pub[37] = 1; // bad kind=1
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, bad_pub[..], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], adv_cell[..], reasm[..], store[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+  bad_pub[36] = cast,trunc(u8) (OBL_KIND_MAILBOX_ENVELOPE >> 8); bad_pub[37] = cast,trunc(u8) OBL_KIND_MAILBOX_ENVELOPE;
+  bad_pub[2] = 5; // bad total
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, bad_pub[..], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], adv_cell[..], reasm[..], store[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+  bad_pub[2] = 4; bad_pub[1] = 4; // idx == total
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, bad_pub[..], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_ingest_publish(exit_sec, exit_replay[..], adv_cell[..], reasm[..], store[..]) == OBL_DENY_INVALID_BUCKET_SIZE;
+  // 4) Malformed pull op & corrupted SURB inside pull req
+  bad_pull: [OBL_SPHINX_PULL_REQ_LEN] u8;
+  bad_pull[0] = 0x99;
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, bad_pull[..], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], adv_cell[..], store[0], rep_e2[..], fh2[..]) == OBL_DENY_INVALID_AUTH;
+  bad_pull[0] = OBL_SPHINX_OP_PULL_REQ; // all-zero SURB fails pq_sphinx_surb_decode
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, bad_pull[..], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], adv_cell[..], store[0], rep_e2[..], fh2[..]) == OBL_DENY_INVALID_AUTH;
+  // 5) Malformed SURB reply (wrong cell_type, wrong len, wrong op, short output, tampered AEAD)
+  bad_surb_1k: [1] PqSphinxSurb; bad_surb_1k_sec: [1] PqSphinxSurbSecret;
+  #assert pq_sphinx_build_surb(ret_route, first_ret_id[..], PQ_SPHINX_CELL_1024, s_d1[..], bad_surb_1k[..], bad_surb_1k_sec[..]) == PQ_SPHINX_OK;
+  // 1024-byte SURB cannot carry 1028-byte reply -> pq_sphinx_reply_with_surb fails -> OBL_DENY_INVALID_AUTH
+  _ = pq_sphinx_surb_encode(bad_surb_1k[0], bad_pull[42..<OBL_SPHINX_PULL_REQ_LEN]);
+  adv_seed[0] += 1;
+  #assert pq_sphinx_wrap(r1h, PQ_SPHINX_CELL_2048, adv_seed[..], CELL_TYPE_DATA, bad_pull[..], adv_cell[..]) == PQ_SPHINX_OK;
+  #assert obl_sphinx_relay_handle_pull(exit_sec, exit_replay[..], adv_cell[..], store[0], rep_e2[..], fh2[..]) == OBL_DENY_INVALID_AUTH;
+
+  #assert obl_sphinx_open_pull_reply(surb_e2_sec[0], rep_e2_3[..], c_e2[0..<10]).status == OBL_DENY_INVALID_AUTH;
+  bad_rep_cell := rep_e2_3; bad_rep_cell[200] ^= 0xFF;
+  #assert obl_sphinx_open_pull_reply(surb_e2_sec[0], bad_rep_cell[..], c_e2[..]).status == OBL_DENY_INVALID_AUTH;
+  // Craft SURB replies isolating each single failure: wrong op, wrong cell_type (with valid op & len), wrong len (with valid op & type)
+  m_rep: [PQ_SPHINX_CELL_2048] u8; m1: [PQ_SPHINX_CELL_2048] u8; m2: [PQ_SPHINX_CELL_2048] u8; m3: [PQ_SPHINX_CELL_2048] u8;
+  bad_resp: [OBL_SPHINX_PULL_RESP_LEN] u8; bad_resp[0] = 0x99;
+  #assert pq_sphinx_reply_with_surb(surb_e2[0], CELL_TYPE_DATA, bad_resp[..], m_rep[..]) == PQ_SPHINX_OK;
+  _ = pq_sphinx_unwrap_hop(r0_sec, m_rep[..], m1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r1_sec, m1[..], m2[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r2_sec, m2[..], m3[..], dummy_p[..]);
+  #assert obl_sphinx_open_pull_reply(surb_e2_sec[0], m3[..], c_e2[..]).status == OBL_DENY_INVALID_AUTH;
+  bad_resp[0] = OBL_SPHINX_OP_PULL_CHUNK;
+  #assert pq_sphinx_reply_with_surb(surb_e2[0], CELL_TYPE_DECOY, bad_resp[..], m_rep[..]) == PQ_SPHINX_OK;
+  _ = pq_sphinx_unwrap_hop(r0_sec, m_rep[..], m1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r1_sec, m1[..], m2[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r2_sec, m2[..], m3[..], dummy_p[..]);
+  #assert obl_sphinx_open_pull_reply(surb_e2_sec[0], m3[..], c_e2[..]).status == OBL_DENY_INVALID_AUTH;
+  #assert pq_sphinx_reply_with_surb(surb_e2[0], CELL_TYPE_DATA, bad_resp[0..<10], m_rep[..]) == PQ_SPHINX_OK;
+  _ = pq_sphinx_unwrap_hop(r0_sec, m_rep[..], m1[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r1_sec, m1[..], m2[..], dummy_p[..]);
+  _ = pq_sphinx_unwrap_hop(r2_sec, m2[..], m3[..], dummy_p[..]);
+  #assert obl_sphinx_open_pull_reply(surb_e2_sec[0], m3[..], c_e2[..]).status == OBL_DENY_INVALID_AUTH;
+}

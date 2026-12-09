@@ -115,6 +115,7 @@
 #load "relay_key.coax";
 #load "relay_groups.coax";
 #load "relay_extensions.coax";
+#load "relay_oblivious.coax";
 #load "relay_write.coax";
 #load "@coax/nostr/block-ingest.coax";
 #load "relay_import.coax";
@@ -309,6 +310,8 @@ ry_event :: (conns: [] RyConn, at: int, w: [] RyWork, store: [] RdStore, text: s
     if write != RW_OK { ok := ry_text(c,w,ms_write_ok(id[..],false,RW_PREFIX[write],RW_TEXT[write],w[0].body[..])); return; }
     block := nb_check(r.e,cxsrv_now_s());
     if block != NB_OK { ok := ry_text(c,w,ms_write_ok(id[..],false,"invalid",NB_REASONS[block],w[0].body[..])); return; }
+    obl := obl_check_wire_event(r.e.kind, r.e.original[r.e.tags_from..<r.e.tags_to], r.e.original[r.e.content_from..<r.e.content_to]);
+    if obl != OBL_ADMIT_ALLOW { ok := ry_text(c,w,ms_write_ok(id[..],false,obl_reason_prefix(obl),obl_reason_text(obl),w[0].body[..])); return; }
     if r.e.kind==44200 {
       metric:=am_read(r.e);
       code:=am_admit(metric,rp_has(ry_readers(c[0].auth[..]),r.e.public_key),rx_owned(conns,store,r.e.public_key,metric.owner));
