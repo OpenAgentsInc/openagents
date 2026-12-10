@@ -38,3 +38,10 @@ Before pulling in any external memory vendor, OpenAgents **already has ~70% of a
 | **Phase 1 (3–5 days)** | Short term | Living Git-backed `SOUL.md` / `USER.md` / `LORE.md` editable by voice (with live green/red diffs in the sidebar) + Nightly **Auto Dream** sleep-time consolidation on `SubstrateSchedulerDaemon` + Barge-in/swearing implicit feedback hooked into `ImplicitFeedbackHarvesterService`. |
 | **Phase 2 (1–2 weeks)** | Medium term | **Morning Pickup** (1-line continuity opener), **Live Shared Screen/Tab Vision** (1 FPS frames into Gemini Live + `run_coding_agent`), **Proactive Completion Check-Ins** (`ambientController` + `BriefingService` with backoff), and **Banter & Memory Eval Harness** (`LongMemEval`-style CI gate). |
 | **Phase 3 (R&D)** | Frontier | **100% Local Psionic Voice Presence** (Sesame CSM-1B / Mimi audio codec + Qwen4/Agent Q + **residual-stream persona vectors** for continuous wit/warmth/bluntness sliders at \$0.00 offline). |
+
+## Implementation Status (2026-12-10)
+
+| Issue | Scope | Status & Verification Receipt |
+|---|---|---|
+| `#14629`–`#14634`, `#14636` | MemoryLedgerStore + Memory drawer, living `docs/sarah/SOUL.md`, Auto Dream + 24h Morning Pickup, barge-in/frustration feedback + 4-axis stance, 1 FPS screen share vision, ambient coding-run watcher, Banter/Honesty/Memory Bench | **Shipped & live** (`86a7dcbd24`, `33/33` voice, `35/35` web, `check:ui`, `check:arch`, `12/12` shots) |
+| `#14635` | 100% Local Apple Silicon Voice Runtime + Residual-Stream Persona Vectors (`scripts/sarah-local-voice/`) | **Working locally on Apple M5 Max Metal (\$0.00)** — weights downloaded (`csm-1b` 5.8G, `qwen3-4b-4bit` 2.1G, `mimi` 367M, `smart-turn-v3` 39M), 4 contrast-pair persona vectors extracted in 2.22s (`layers [15,17,19,21,23]`, SNR `5.58–11.01`), Smart Turn v3.2 verified (`0.914` complete vs `0.0103` mid-phrase in 21ms), live steering sweep verified (`211ms`), Sesame CSM-1B + Mimi 24kHz synthesis verified (`RTF=0.703`, faster than real time) round-tripped through `~/.openagents/bin/psionic-parakeet --gpu`. Native Coax Metal kernel port in `vendor/psionic` remains tracked as follow-on work. |
