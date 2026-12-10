@@ -29,6 +29,7 @@ export {
  * On tool call: opens a single right drawer showing ONLY real artifacts:
  * - `workspace`: live syntax-highlighted repo code viewer + commit/PR bar
  * - `session`: live OpenAgents SessionHub coding session, git diff, and machines
+ * Optimized for quick banter and zero fluff.
  */
 
 export const SarahEp289PageProps = Schema.Struct({
