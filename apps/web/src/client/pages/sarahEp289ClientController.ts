@@ -34,6 +34,17 @@ import {
   uploadBoundedSarahVoiceTurn
 } from "./sarahApiHelpers.ts"
 
+export interface SarahRepoCodeViewPayload {
+  readonly repoSlug: string
+  readonly branch: string
+  readonly query: string | null
+  readonly matchedPaths: ReadonlyArray<string>
+  readonly activeFilePath: string | null
+  readonly activeFileContent: string | null
+  readonly activeFileTruncated: boolean
+  readonly fetchedAtIso: string
+}
+
 export interface SarahEp289ServerSnapshotPayload {
   readonly sessionToken?: string
   readonly voiceConfigured?: boolean
@@ -52,6 +63,7 @@ export interface SarahEp289ServerSnapshotPayload {
   readonly audioRecordingCount?: number
   readonly audioRecordings?: ReadonlyArray<SarahUiAudioRecording>
   readonly repoAudit?: SarahUiRepoAudit | null
+  readonly repoCodeView?: SarahRepoCodeViewPayload | null
   readonly linkedAccountId?: string | null
   readonly linkedConversationId?: string | null
   readonly workspaceMessages?: ReadonlyArray<SarahUiWorkspaceMessage>
@@ -175,6 +187,7 @@ export class SarahEp289ClientController {
       ...(typeof snap.textTurnCount === "number" ? { textTurnCount: snap.textTurnCount } : {}),
       ...(snap.audioRecordings ? { audioRecordings: this.audioRecordingsCache } : {}),
       ...(snap.repoAudit !== undefined ? { repoAudit: snap.repoAudit } : {}),
+      ...(snap.repoCodeView !== undefined ? { repoCodeView: snap.repoCodeView } : {}),
       ...(snap.linkedConversationId !== undefined
         ? { linkedConversationId: snap.linkedConversationId }
         : {}),
@@ -478,8 +491,10 @@ export class SarahEp289ClientController {
       const data = parsed.data
       if (data.snapshot) {
         const extraPatch: Record<string, unknown> =
-          call.name === "open_repo_workspace_flow"
+          call.name === "inspect_repo_code" || call.name === "open_repo_workspace_flow"
             ? {
+                drawerOpen: true,
+                drawerKind: "workspace" as const,
                 workbenchOpen: true,
                 activeTab: "repo" as const,
                 ...(typeof call.args["repoSlug"] === "string" && call.args["repoSlug"].trim()
@@ -489,7 +504,23 @@ export class SarahEp289ClientController {
                   ? { repoNotesDraft: call.args["focusNotes"].trim() }
                   : {})
               }
-            : {}
+            : call.name === "draft_test_time_plugin" ||
+                call.name === "run_test_time_plugin_evals" ||
+                call.name === "promote_test_time_plugin"
+              ? { drawerOpen: true, drawerKind: "plugin" as const }
+              : call.name === "launch_rsi_loop"
+                ? { drawerOpen: true, drawerKind: "rsi" as const }
+                : call.name === "lookup_openagents_knowledge"
+                  ? {
+                      drawerOpen: true,
+                      drawerKind: "knowledge" as const,
+                      ...(typeof call.args["query"] === "string"
+                        ? { kbQuery: call.args["query"] }
+                        : {})
+                    }
+                  : call.name === "handoff_to_quantum_advisor"
+                    ? { drawerOpen: true, drawerKind: "quantum" as const }
+                    : {}
         this.applyServerSnapshot(data.snapshot, extraPatch)
       }
       const ok = parsed.ok && Boolean(data.ok)
@@ -542,8 +573,12 @@ export class SarahEp289ClientController {
       }
       case "lookup_openagents_knowledge":
         return "Loaded OpenAgents 2026 knowledge cards"
+      case "inspect_repo_code": {
+        const active = typeof result["activeFilePath"] === "string" ? result["activeFilePath"] : null
+        return active ? `Opened ${active}` : "Opened repository code"
+      }
       case "open_repo_workspace_flow":
-        return "Opened Repository & Workspace panel"
+        return "Opened Workspace"
       case "handoff_to_quantum_advisor":
         return "Surfaced /quantum Post-Quantum Advisor link"
       default:
@@ -796,6 +831,24 @@ export class SarahEp289ClientController {
       "rsiBusy",
       "rsiError"
     )
+  }
+
+  async openCodeFile(
+    repoSlug: string,
+    filePath: string,
+    query?: string | null
+  ): Promise<void> {
+    await this.invokeServerTool(
+      "inspect_repo_code",
+      {
+        repoSlug,
+        filePath,
+        ...(query ? { query } : {})
+      },
+      "actionBusy",
+      "actionError"
+    )
+    this.emit({ drawerOpen: true, drawerKind: "workspace" })
   }
 
   async analyzeRepository(input: {

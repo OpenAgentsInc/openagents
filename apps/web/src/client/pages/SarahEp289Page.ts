@@ -1,7 +1,13 @@
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { Alert } from "@openagentsinc/ui/primitives"
+import {
+  SarahRsiLoopItem,
+  SarahSynthesizedPluginItem,
+  lookupSarahEp289Knowledge
+} from "@openagentsinc/shared/sarah-ep289.ts"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Alert, Button, ButtonLink, Input } from "@openagentsinc/ui/primitives"
 import { LiveVoiceTranscript, VoiceControlDock } from "@openagentsinc/ui/voice"
 import {
   GEMINI_LIVE_DEFAULT_VOICE,
@@ -23,13 +29,35 @@ export {
 
 /**
  * Minimal voice + text chat surface at `https://openagents.com/sarah`.
- * Single chat transcript column + voice buttons + text input and nothing else.
+ * At rest: single chat transcript + voice controls and nothing else.
+ * On tool call: Sarah opens a single streamlined right drawer for the active artifact
+ * (code/workspace, plugin, RSI loop, reference, or /quantum handoff).
  */
 
 export const SarahEp289PageProps = Schema.Struct({
   sessionToken: Schema.optional(Schema.String)
 })
 export type SarahEp289PageProps = typeof SarahEp289PageProps.Type
+
+const SarahDrawerKind = Schema.Literals([
+  "workspace",
+  "plugin",
+  "rsi",
+  "knowledge",
+  "quantum"
+])
+type SarahDrawerKind = typeof SarahDrawerKind.Type
+
+const RepoCodeViewSchema = Schema.Struct({
+  repoSlug: Schema.String,
+  branch: Schema.String,
+  query: Schema.NullOr(Schema.String),
+  matchedPaths: Schema.Array(Schema.String),
+  activeFilePath: Schema.NullOr(Schema.String),
+  activeFileContent: Schema.NullOr(Schema.String),
+  activeFileTruncated: Schema.Boolean,
+  fetchedAtIso: Schema.String
+})
 
 const SarahEp289PageModel = Schema.Struct({
   sessionToken: Schema.NullOr(Schema.String),
@@ -42,7 +70,21 @@ const SarahEp289PageModel = Schema.Struct({
   actionError: Schema.NullOr(Schema.String),
   transcripts: Schema.Array(VoiceTranscriptEntry),
   promptDraft: Schema.String,
-  textBusy: Schema.Boolean
+  textBusy: Schema.Boolean,
+  drawerOpen: Schema.Boolean,
+  drawerKind: Schema.NullOr(SarahDrawerKind),
+  repoCodeView: Schema.NullOr(RepoCodeViewSchema),
+  accountSignedIn: Schema.Boolean,
+  githubConnected: Schema.Boolean,
+  repoSlugDraft: Schema.String,
+  repoScanBusy: Schema.Boolean,
+  repoError: Schema.NullOr(Schema.String),
+  linkedConversationId: Schema.NullOr(Schema.String),
+  plugins: Schema.Array(SarahSynthesizedPluginItem),
+  pluginBusy: Schema.Boolean,
+  pluginError: Schema.NullOr(Schema.String),
+  rsiLoops: Schema.Array(SarahRsiLoopItem),
+  kbQuery: Schema.String
 })
 type SarahEp289PageModel = typeof SarahEp289PageModel.Type
 
@@ -53,7 +95,14 @@ export const SarahEp289PageMessage = UiSchema.TaggedEnum({
   ToggleMute: {},
   InterruptVoice: {},
   ChangePromptDraft: { value: Schema.String },
-  SendPrompt: {}
+  SendPrompt: {},
+  CloseDrawer: {},
+  SelectCodeFile: { repoSlug: Schema.String, filePath: Schema.String },
+  OpenOAuthPopup: { provider: Schema.Literals(["GitHubOAuth", "GoogleOAuth"]) },
+  ChangeRepoSlug: { value: Schema.String },
+  RunRepoAudit: {},
+  RunPluginEvals: { pluginId: Schema.String },
+  PromotePlugin: { pluginId: Schema.String }
 })
 export type SarahEp289PageMessage = typeof SarahEp289PageMessage.Type
 
@@ -68,7 +117,21 @@ const MODEL_KEYS = new Set<string>([
   "actionError",
   "transcripts",
   "promptDraft",
-  "textBusy"
+  "textBusy",
+  "drawerOpen",
+  "drawerKind",
+  "repoCodeView",
+  "accountSignedIn",
+  "githubConnected",
+  "repoSlugDraft",
+  "repoScanBusy",
+  "repoError",
+  "linkedConversationId",
+  "plugins",
+  "pluginBusy",
+  "pluginError",
+  "rsiLoops",
+  "kbQuery"
 ])
 
 function filterModelPatch(patch: Record<string, unknown>): Partial<SarahEp289PageModel> {
@@ -117,8 +180,37 @@ const initialSarahEp289Model = (props: SarahEp289PageProps): SarahEp289PageModel
   actionError: null,
   transcripts: [],
   promptDraft: "",
-  textBusy: false
+  textBusy: false,
+  drawerOpen: false,
+  drawerKind: null,
+  repoCodeView: null,
+  accountSignedIn: false,
+  githubConnected: false,
+  repoSlugDraft: "",
+  repoScanBusy: false,
+  repoError: null,
+  linkedConversationId: null,
+  plugins: [],
+  pluginBusy: false,
+  pluginError: null,
+  rsiLoops: [],
+  kbQuery: ""
 })
+
+function drawerTitleFor(kind: SarahDrawerKind, model: SarahEp289PageModel): string {
+  switch (kind) {
+    case "workspace":
+      return model.repoCodeView?.repoSlug ?? "Workspace"
+    case "plugin":
+      return "Plugin"
+    case "rsi":
+      return "RSI"
+    case "knowledge":
+      return "Reference"
+    case "quantum":
+      return "Quantum"
+  }
+}
 
 export const SarahEp289Page = Html.component({
   name: "SarahEp289Page",
@@ -154,6 +246,32 @@ export const SarahEp289Page = Html.component({
       if (!text) return $.model
       void sarahEp289Controller.sendPromptText(text)
       return $.evolve({ promptDraft: "" })
+    },
+    CloseDrawer: ($) => $.evolve({ drawerOpen: false }),
+    SelectCodeFile: ($, { repoSlug, filePath }) => {
+      void sarahEp289Controller.openCodeFile(repoSlug, filePath, $.model.repoCodeView?.query ?? null)
+      return $.model
+    },
+    OpenOAuthPopup: ($, { provider }) => {
+      sarahEp289Controller.openOAuthPopup(provider)
+      return $.model
+    },
+    ChangeRepoSlug: ($, { value }) => $.evolve({ repoSlugDraft: value }),
+    RunRepoAudit: ($) => {
+      void sarahEp289Controller.analyzeRepository({
+        repoSlug: $.model.repoSlugDraft,
+        branch: "main",
+        focusNotes: ""
+      })
+      return $.model
+    },
+    RunPluginEvals: ($, { pluginId }) => {
+      void sarahEp289Controller.runPluginEvals(pluginId)
+      return $.model
+    },
+    PromotePlugin: ($, { pluginId }) => {
+      void sarahEp289Controller.promotePlugin(pluginId)
+      return $.model
     }
   },
 
@@ -162,9 +280,182 @@ export const SarahEp289Page = Html.component({
     const isConnecting = model.voiceStatus === "connecting"
     const isSpeaking = model.voiceActivity === "speaking"
     const errMsg = model.voiceError ?? model.micNotice ?? model.actionError
+    const showDrawer = model.drawerOpen && model.drawerKind !== null
+
+    const renderDrawerBody = () => {
+      if (!model.drawerKind) return null
+      switch (model.drawerKind) {
+        case "workspace": {
+          const code = model.repoCodeView
+          return h.div.class("oa-sarah-drawer-stack").children(
+            code && code.matchedPaths.length > 0
+              ? h.div
+                  .class("oa-sarah-drawer-files")
+                  .attrs({ "data-testid": "sarah-drawer-file-list" })
+                  .children(
+                    ...code.matchedPaths.slice(0, 8).map((filePath) => {
+                      const active = filePath === code.activeFilePath
+                      return Button(h, {
+                        key: filePath,
+                        size: "xs",
+                        variant: active ? "solid" : "ghost",
+                        color: active ? "primary" : "secondary",
+                        attrs: { "data-testid": `sarah-code-file-${filePath}` },
+                        onClick: () =>
+                          SarahEp289PageMessage.SelectCodeFile({
+                            repoSlug: code.repoSlug,
+                            filePath
+                          }),
+                        children: filePath
+                      })
+                    })
+                  )
+              : null,
+            code && code.activeFileContent
+              ? h.pre
+                  .class("oa-sarah-drawer-code")
+                  .attrs({ "data-testid": "sarah-drawer-code-view" })
+                  .children(code.activeFileContent)
+              : null,
+            model.repoError
+              ? Alert(h, { color: "danger", variant: "soft", description: model.repoError })
+              : null,
+            h.div.class("oa-sarah-drawer-footer").children(
+              !model.accountSignedIn
+                ? h.div.class("oa-sarah-drawer-row").children(
+                    Button(h, {
+                      size: "xs",
+                      variant: "outline",
+                      color: "secondary",
+                      attrs: { "data-testid": "sarah-drawer-github-login" },
+                      onClick: () =>
+                        SarahEp289PageMessage.OpenOAuthPopup({ provider: "GitHubOAuth" }),
+                      children: "GitHub"
+                    }),
+                    Button(h, {
+                      size: "xs",
+                      variant: "outline",
+                      color: "secondary",
+                      attrs: { "data-testid": "sarah-drawer-google-login" },
+                      onClick: () =>
+                        SarahEp289PageMessage.OpenOAuthPopup({ provider: "GoogleOAuth" }),
+                      children: "Google"
+                    })
+                  )
+                : h.div.class("oa-sarah-drawer-row").children(
+                    h.div.class("min-w-0 flex-1").children(
+                      Input(h, {
+                        size: "sm",
+                        value: model.repoSlugDraft,
+                        placeholder: "owner/repo",
+                        ariaLabel: "GitHub repository",
+                        testId: "sarah-drawer-repo-input",
+                        disabled: model.repoScanBusy,
+                        onInput: (value) => SarahEp289PageMessage.ChangeRepoSlug({ value })
+                      })
+                    ),
+                    Button(h, {
+                      size: "sm",
+                      color: "primary",
+                      variant: "solid",
+                      loading: model.repoScanBusy,
+                      disabled: !model.repoSlugDraft.includes("/"),
+                      attrs: { "data-testid": "sarah-drawer-scan-btn" },
+                      onClick: () => SarahEp289PageMessage.RunRepoAudit(),
+                      children: "Scan"
+                    }),
+                    model.linkedConversationId
+                      ? ButtonLink(h, {
+                          size: "sm",
+                          variant: "outline",
+                          color: "secondary",
+                          href: `/chat/${encodeURIComponent(model.linkedConversationId)}`,
+                          attrs: { "data-native-nav": "true" },
+                          children: "Open chat"
+                        })
+                      : null
+                  )
+            )
+          )
+        }
+
+        case "plugin": {
+          const latest = model.plugins[model.plugins.length - 1] ?? null
+          if (!latest) return null
+          return h.div.class("oa-sarah-drawer-stack").children(
+            h.div.class("oa-sarah-drawer-item-title").children(latest.title),
+            h.div.class("oa-sarah-drawer-item-meta").children(latest.status.replaceAll("_", " ")),
+            h.p.class("oa-sarah-drawer-item-copy").children(latest.positiveRule),
+            h.p.class("oa-sarah-drawer-item-meta").children(latest.negativeRule),
+            model.pluginError
+              ? Alert(h, { color: "danger", variant: "soft", description: model.pluginError })
+              : null,
+            latest.status === "drafted" || latest.status === "evals_failed"
+              ? Button(h, {
+                  size: "sm",
+                  color: "primary",
+                  variant: "solid",
+                  loading: model.pluginBusy,
+                  onClick: () =>
+                    SarahEp289PageMessage.RunPluginEvals({ pluginId: latest.pluginId }),
+                  children: "Run evals"
+                })
+              : latest.status === "evals_passed"
+                ? Button(h, {
+                    size: "sm",
+                    color: "primary",
+                    variant: "solid",
+                    loading: model.pluginBusy,
+                    onClick: () =>
+                      SarahEp289PageMessage.PromotePlugin({ pluginId: latest.pluginId }),
+                    children: "Promote"
+                  })
+                : null
+          )
+        }
+
+        case "rsi": {
+          const latest = model.rsiLoops[0] ?? null
+          if (!latest) return null
+          return h.div.class("oa-sarah-drawer-stack").children(
+            h.div.class("oa-sarah-drawer-item-title").children(latest.goal),
+            h.div
+              .class("oa-sarah-drawer-item-meta")
+              .children(`${latest.baselineDisplay} -> ${latest.championDisplay}`),
+            h.div
+              .class("oa-sarah-drawer-item-meta")
+              .children(`$${latest.monthlyCapUsd}/mo cap`)
+          )
+        }
+
+        case "knowledge": {
+          const facts = lookupSarahEp289Knowledge(model.kbQuery).slice(0, 3)
+          return h.div.class("oa-sarah-drawer-stack").children(
+            ...facts.map((f) =>
+              h.div.key(f.id).class("oa-sarah-drawer-fact").children(
+                h.div.class("oa-sarah-drawer-item-title").children(f.title),
+                h.p.class("oa-sarah-drawer-item-copy").children(f.summary)
+              )
+            )
+          )
+        }
+
+        case "quantum":
+          return h.div.class("oa-sarah-drawer-stack").children(
+            ButtonLink(h, {
+              size: "sm",
+              color: "primary",
+              variant: "solid",
+              href: "/quantum",
+              attrs: { "data-native-nav": "true" },
+              children: "Open Quantum"
+            })
+          )
+      }
+    }
 
     return h.main
-      .class("oa-sarah-chat-only")
+      .class(showDrawer ? "oa-sarah-chat-only oa-sarah-has-drawer" : "oa-sarah-chat-only")
       .attrs({ "data-testid": "sarah-ep289-page" })
       .children(
         h.div.class("oa-sarah-chat-column").children(
@@ -200,7 +491,29 @@ export const SarahEp289Page = Html.component({
             onChangePromptDraft: (value) => SarahEp289PageMessage.ChangePromptDraft({ value }),
             onSendPrompt: () => SarahEp289PageMessage.SendPrompt()
           })
-        )
+        ),
+        showDrawer && model.drawerKind
+          ? h.aside
+              .class("oa-sarah-drawer")
+              .attrs({ "data-testid": "sarah-drawer", "aria-label": "Sarah panel" })
+              .children(
+                h.div.class("oa-sarah-drawer-header").children(
+                  h.span.class("oa-sarah-drawer-title").children(drawerTitleFor(model.drawerKind, model)),
+                  Button(h, {
+                    size: "xs",
+                    variant: "ghost",
+                    color: "secondary",
+                    attrs: {
+                      "aria-label": "Close panel",
+                      "data-testid": "sarah-drawer-close-btn"
+                    },
+                    onClick: () => SarahEp289PageMessage.CloseDrawer(),
+                    children: Icon(h, { name: "x", size: 14 })
+                  })
+                ),
+                h.div.class("oa-sarah-drawer-body").children(renderDrawerBody())
+              )
+          : null
       )
   }
 })

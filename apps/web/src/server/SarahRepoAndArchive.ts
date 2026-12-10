@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { Context, Effect, Layer } from "effect"
 import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
 import type { SessionEventStoreApi } from "./SessionEventStore.ts"
 import { effectFetchBytes, effectUploadConvexBlob } from "./http/effectHttp.ts"
@@ -52,6 +53,17 @@ export interface SarahRepoAuditReceipt {
   readonly pqcReadySignals: ReadonlyArray<string>
   readonly findings: ReadonlyArray<SarahRepoFinding>
   readonly summaryMarkdown: string
+}
+
+export interface SarahRepoCodeView {
+  readonly repoSlug: string
+  readonly branch: string
+  readonly query: string | null
+  readonly matchedPaths: ReadonlyArray<string>
+  readonly activeFilePath: string | null
+  readonly activeFileContent: string | null
+  readonly activeFileTruncated: boolean
+  readonly fetchedAtIso: string
 }
 
 export interface SyncedWorkspaceMessage {
@@ -418,6 +430,228 @@ export async function scanGitHubRepositoryForPqc(options: {
 
 export function buildSarahProspectAccountId(prospectRef: string): string {
   return `acct_sarah_${prospectRef.replace(/[^a-zA-Z0-9]/g, "").slice(0, 48)}`
+}
+
+interface CachedRepoTree {
+  readonly branch: string
+  readonly paths: ReadonlyArray<string>
+  readonly cachedAtMs: number
+}
+
+const REPO_TREE_CACHE = new Map<string, CachedRepoTree>()
+const REPO_TREE_TTL_MS = 5 * 60_000
+
+const CODE_EXT_RE = /\.(?:ts|tsx|js|mjs|cjs|css|md|json|py|go|rs|swift|coax|sh|sql|yaml|yml|toml)$/i
+
+function scoreCodeSearchPath(filePath: string, query: string | null): number {
+  const lower = filePath.toLowerCase()
+  if (
+    lower.includes("node_modules/") ||
+    lower.includes("/dist/") ||
+    lower.startsWith("dist/") ||
+    lower.includes("/.git/") ||
+    lower.endsWith(".lock") ||
+    lower.endsWith(".png") ||
+    lower.endsWith(".jpg") ||
+    lower.endsWith(".woff2")
+  ) {
+    return -1
+  }
+  const base = path.posix.basename(lower)
+  let score = 0
+  if (query && query.trim().length > 0) {
+    const tokens = query
+      .toLowerCase()
+      .split(/[^a-z0-9_.-]+/)
+      .filter((t) => t.length >= 2)
+    if (tokens.length === 0) return -1
+    let matchedTokens = 0
+    for (const tok of tokens) {
+      if (base === tok || base.startsWith(`${tok}.`)) {
+        score += 120
+        matchedTokens += 1
+      } else if (base.includes(tok)) {
+        score += 75
+        matchedTokens += 1
+      } else if (lower.includes(tok)) {
+        score += 40
+        matchedTokens += 1
+      }
+    }
+    if (matchedTokens === 0) return -1
+    if (matchedTokens === tokens.length) score += 35
+  } else {
+    if (base === "readme.md" || base === "package.json") score += 40
+    else if (CODE_EXT_RE.test(lower)) score += 10
+    else return -1
+  }
+
+  if (lower.startsWith("apps/web/src/client/pages/")) score += 24
+  else if (lower.startsWith("packages/voice/src/")) score += 24
+  else if (lower.startsWith("apps/web/src/server/")) score += 18
+  else if (lower.startsWith("packages/ui/src/")) score += 16
+  if (lower.includes(".test.") || lower.includes(".stories.")) score -= 18
+  if (lower.startsWith("docs/transcripts/")) score -= 12
+  if (CODE_EXT_RE.test(lower)) score += 8
+  return score
+}
+
+export async function inspectGitHubRepoCode(options: {
+  readonly repoSlug?: string | null | undefined
+  readonly query?: string | null | undefined
+  readonly filePath?: string | null | undefined
+  readonly branch?: string | null | undefined
+  readonly githubAccessToken?: string | null | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}): Promise<
+  | { readonly ok: true; readonly view: SarahRepoCodeView }
+  | { readonly ok: false; readonly error: string }
+> {
+  const rawSlug = options.repoSlug?.trim() || "OpenAgentsInc/openagents"
+  const parsedSlug = normalizeGitHubRepoSlug(rawSlug)
+  if (!parsedSlug.ok) {
+    return { ok: false, error: parsedSlug.error }
+  }
+  const fetchFn = options.fetchImpl ?? globalThis.fetch
+  const headers: Record<string, string> = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "OpenAgents-Sarah-Code/1.0",
+    ...(options.githubAccessToken ? { Authorization: `Bearer ${options.githubAccessToken}` } : {})
+  }
+
+  const fetchJson = async (url: string): Promise<Record<string, unknown> | null> => {
+    try {
+      const res = await fetchFn(url, { headers, signal: AbortSignal.timeout(6_000) })
+      if (!res.ok) return null
+      const json = (await res.json()) as unknown
+      return json && typeof json === "object" && !Array.isArray(json)
+        ? (json as Record<string, unknown>)
+        : null
+    } catch (err) {
+      recordNonFatalError("web/sarah-repo-code", err, "github-json-fetch")
+      return null
+    }
+  }
+
+  const cacheKey = `${parsedSlug.slug.toLowerCase()}@${(options.branch?.trim() || "default").toLowerCase()}`
+  const cached = REPO_TREE_CACHE.get(cacheKey)
+  let resolvedBranch = options.branch?.trim() || cached?.branch || "main"
+  let blobPaths: ReadonlyArray<string> = cached?.paths ?? []
+
+  if (!cached || Date.now() - cached.cachedAtMs > REPO_TREE_TTL_MS) {
+    if (!options.branch?.trim()) {
+      const meta = await fetchJson(
+        `https://api.github.com/repos/${encodeURIComponent(parsedSlug.owner)}/${encodeURIComponent(parsedSlug.repo)}`
+      )
+      if (meta && typeof meta["default_branch"] === "string" && meta["default_branch"].trim()) {
+        resolvedBranch = meta["default_branch"].trim()
+      }
+    }
+    const treeJson = await fetchJson(
+      `https://api.github.com/repos/${encodeURIComponent(parsedSlug.owner)}/${encodeURIComponent(parsedSlug.repo)}/git/trees/${encodeURIComponent(resolvedBranch)}?recursive=1`
+    )
+    const rawTree = Array.isArray(treeJson?.["tree"])
+      ? (treeJson!["tree"] as Array<Record<string, unknown>>)
+      : []
+    blobPaths = rawTree
+      .filter((e) => e["type"] === "blob" && typeof e["path"] === "string")
+      .map((e) => e["path"] as string)
+    if (blobPaths.length > 0) {
+      REPO_TREE_CACHE.set(cacheKey, {
+        branch: resolvedBranch,
+        paths: blobPaths,
+        cachedAtMs: Date.now()
+      })
+    }
+  }
+
+  const cleanQuery = options.query?.trim() || null
+  const requestedPath = options.filePath?.trim().replace(/^\/+/, "") || null
+  let matchedPaths = blobPaths
+    .map((p) => ({ p, score: scoreCodeSearchPath(p, cleanQuery) }))
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score || a.p.localeCompare(b.p))
+    .slice(0, 10)
+    .map((x) => x.p)
+
+  if (requestedPath && !matchedPaths.includes(requestedPath)) {
+    matchedPaths = [requestedPath, ...matchedPaths].slice(0, 10)
+  }
+
+  // Fallback well-known Sarah entrypoints if GitHub unauthenticated tree API is rate-limited
+  if (
+    matchedPaths.length === 0 &&
+    parsedSlug.slug.toLowerCase() === "openagentsinc/openagents"
+  ) {
+    matchedPaths = [
+      "apps/web/src/client/pages/SarahEp289Page.ts",
+      "apps/web/src/client/pages/sarahEp289ClientController.ts",
+      "packages/voice/src/sarahGeneral.ts",
+      "apps/web/src/server/SarahEp289Service.ts",
+      "apps/web/src/server/routes/sarahEp289Routes.ts"
+    ]
+  }
+
+  const activeFilePath = requestedPath ?? matchedPaths[0] ?? null
+  let activeFileContent: string | null = null
+  let activeFileTruncated = false
+
+  if (activeFilePath) {
+    const encodedPath = activeFilePath.split("/").map(encodeURIComponent).join("/")
+    if (options.githubAccessToken) {
+      const contentJson = await fetchJson(
+        `https://api.github.com/repos/${encodeURIComponent(parsedSlug.owner)}/${encodeURIComponent(parsedSlug.repo)}/contents/${encodedPath}?ref=${encodeURIComponent(resolvedBranch)}`
+      )
+      const b64 = typeof contentJson?.["content"] === "string" ? contentJson["content"] : ""
+      if (b64) {
+        try {
+          activeFileContent = Buffer.from(b64.replace(/\s+/g, ""), "base64").toString("utf8")
+        } catch (err) {
+          recordNonFatalError("web/sarah-repo-code", err, "decode-base64-file")
+          activeFileContent = null
+        }
+      }
+    } else {
+      try {
+        const rawUrl = `https://raw.githubusercontent.com/${encodeURIComponent(parsedSlug.owner)}/${encodeURIComponent(parsedSlug.repo)}/${encodeURIComponent(resolvedBranch)}/${encodedPath}`
+        const res = await fetchFn(rawUrl, {
+          headers: { "User-Agent": "OpenAgents-Sarah-Code/1.0" },
+          signal: AbortSignal.timeout(6_000)
+        })
+        if (res.ok) {
+          activeFileContent = await res.text()
+        }
+      } catch (err) {
+        recordNonFatalError("web/sarah-repo-code", err, "fetch-raw-file")
+        activeFileContent = null
+      }
+    }
+
+    if (activeFileContent !== null) {
+      const lines = activeFileContent.split(/\r?\n/)
+      if (lines.length > 140) {
+        activeFileContent = lines.slice(0, 140).join("\n")
+        activeFileTruncated = true
+      } else if (activeFileContent.length > 9_000) {
+        activeFileContent = activeFileContent.slice(0, 9_000)
+        activeFileTruncated = true
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    view: {
+      repoSlug: parsedSlug.slug,
+      branch: resolvedBranch,
+      query: cleanQuery,
+      matchedPaths,
+      activeFilePath,
+      activeFileContent,
+      activeFileTruncated,
+      fetchedAtIso: new Date().toISOString()
+    }
+  }
 }
 
 export class SarahArchiveAndSyncHelper {

@@ -150,20 +150,43 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
     }
   },
   {
-    name: "open_repo_workspace_flow",
+    name: "inspect_repo_code",
     behavior: "NON_BLOCKING",
     description:
-      "Open the Account, GitHub Repository & Synced `/chat` Workspace panel right on `/sarah` so the visitor can sign in inline, attach a repository, and hand off coding or operator runs to their persistent OpenAgents workspace.",
+      "Search files and open real source code in the right sidebar on /sarah. Defaults to 'OpenAgentsInc/openagents' when the user asks to inspect Sarah or OpenAgents code, or accepts any GitHub owner/repo. Pass query (e.g. 'SarahEp289Page', 'sarahGeneral', 'voice') and/or an exact filePath.",
     parameters: {
       type: "object",
       properties: {
         repoSlug: {
           type: "string",
-          description: "Optional GitHub owner/repo mentioned by the visitor."
+          description: "GitHub owner/repo (defaults to 'OpenAgentsInc/openagents')."
+        },
+        query: {
+          type: "string",
+          description: "Filename or path substring to search (e.g. 'sarah', 'SarahEp289Page', 'voice')."
+        },
+        filePath: {
+          type: "string",
+          description: "Optional exact repository file path to open directly in the code viewer."
+        }
+      }
+    }
+  },
+  {
+    name: "open_repo_workspace_flow",
+    behavior: "NON_BLOCKING",
+    description:
+      "Open the streamlined Workspace right sidebar on `/sarah` so the user can view repository code, connect GitHub, attach a repository, or jump into `/chat`.",
+    parameters: {
+      type: "object",
+      properties: {
+        repoSlug: {
+          type: "string",
+          description: "Optional GitHub owner/repo mentioned by the visitor (e.g. 'OpenAgentsInc/openagents')."
         },
         focusNotes: {
           type: "string",
-          description: "Optional task or coding focus."
+          description: "Optional task, filename query, or coding focus."
         }
       }
     }
@@ -210,8 +233,8 @@ What OpenAgents actually is (explain plainly only when asked, never like a pitch
 - One general agent across web, desktop, mobile, and terminal — one interface instead of scattered tools, with a single inline Local | Cloud switch.
 - Backed by an open network of models, local machines (Agent Q at $0.00 offline), cloud routers, repos, evals, and optimizable programs. Unlike static models that go stale, the network gets stronger as new models, traces, and verified plugins plug in over signed JSON and WebSockets.
 - Test-time capabilities: when someone asks for something OpenAgents cannot do yet — like turning meeting notes into Linear tickets — ask what it should do and what it must not do, then call draft_test_time_plugin, run_test_time_plugin_evals, and promote_test_time_plugin so every user gets it and the creator gets paid in USD credits for verified usage.
-- Tools and boundaries: call route_openagents_turn, switch_execution_mode, launch_rsi_loop (USD credit cap with $5.00 chat reserve protected), lookup_openagents_knowledge, open_repo_workspace_flow, or handoff_to_quantum_advisor (for /quantum Post-Quantum TLS/CBOM audits) when relevant. Quote cloud usage and payouts in USD credits only — never quote sats, Bitcoin, Lightning, or crypto wallets.
-- Truthfulness: never claim you checked a file, ran a test, or finished an action unless a tool actually verified it. For risky or irreversible steps, pause and ask for explicit go-ahead.
+- Tools and boundaries: call inspect_repo_code (to search and display real files and source code in the right sidebar — defaults to OpenAgentsInc/openagents for Sarah or OpenAgents code), open_repo_workspace_flow (to open the workspace sidebar for connecting a repo), route_openagents_turn, switch_execution_mode, launch_rsi_loop (USD credit cap with $5.00 chat reserve protected), lookup_openagents_knowledge, or handoff_to_quantum_advisor (for /quantum Post-Quantum TLS/CBOM audits) when relevant. Quote cloud usage and payouts in USD credits only — never quote sats, Bitcoin, Lightning, or crypto wallets.
+- Truthfulness: never claim you checked a file, opened a panel, ran a test, or finished an action unless a tool actually returned it. When inspect_repo_code returns matched files, name the real file paths. For risky or irreversible steps, pause and ask for explicit go-ahead.
 
 [VOICE DELIVERY DIRECTION]
 - Speaking pace: speak slowly, calmly, and unhurriedly (~135 WPM); never rush phrases.

@@ -150,6 +150,7 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
         yield* play.expect(Locator.testId("sarah-connect-btn")).toExist()
         yield* play.expect(Locator.testId("sarah-prompt-input")).toExist()
         yield* play.expect(Locator.testId("sarah-prompt-send")).toExist()
+        yield* play.expect(Locator.testId("sarah-drawer")).toBeAbsent()
         yield* play.expect(Locator.testId("sarah-voice-orb")).toBeAbsent()
         yield* play.expect(Locator.testId("sarah-ep289-router-deck")).toBeAbsent()
         yield* play.expect(Locator.testId("sarah-ep289-plugin-deck")).toBeAbsent()
@@ -173,7 +174,25 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
         yield* play.expect(Locator.text("Hello Sarah")).toExist()
         yield* play.expect(Locator.text("Sarah")).toExist()
 
-        // 3. Verify QuantumPage (SarahPage) still mounts cleanly via HtmlPlay
+        // 3. When Sarah opens workspace code, the streamlined right drawer appears and can be closed cleanly
+        const { sarahEp289Controller } = yield* Effect.promise(
+          () => import("../client/pages/SarahEp289Page.ts")
+        )
+        yield* Effect.promise(() =>
+          sarahEp289Controller.openCodeFile(
+            "OpenAgentsInc/openagents",
+            "apps/web/src/client/pages/SarahEp289Page.ts",
+            "sarah"
+          )
+        )
+        yield* flushAsync
+        yield* play.expect(Locator.testId("sarah-drawer")).toExist()
+        yield* play.expect(Locator.testId("sarah-drawer-file-list")).toExist()
+        yield* play.click(Locator.testId("sarah-drawer-close-btn"))
+        yield* flushAsync
+        yield* play.expect(Locator.testId("sarah-drawer")).toBeAbsent()
+
+        // 4. Verify QuantumPage (SarahPage) still mounts cleanly via HtmlPlay
         const quantumPlay = yield* HtmlPlay.make(SarahPage, {})
         yield* flushAsync
         yield* quantumPlay.expect(Locator.testId("sarah-voice-orb")).toExist()
