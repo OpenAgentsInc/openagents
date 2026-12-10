@@ -604,6 +604,41 @@ export async function inspectGitHubRepoCode(options: {
     matchedPaths = [requestedPath, ...matchedPaths].slice(0, 10)
   }
 
+  // If the recursive tree API was truncated/empty and we opened a specific file, list its directory via Contents API.
+  if (matchedPaths.length <= 1 && requestedDir && requestedDir !== ".") {
+    try {
+      const encodedDir = requestedDir.split("/").map(encodeURIComponent).join("/")
+      const dirRes = await fetchFn(
+        `https://api.github.com/repos/${encodeURIComponent(parsedSlug.owner)}/${encodeURIComponent(parsedSlug.repo)}/contents/${encodedDir}?ref=${encodeURIComponent(resolvedBranch)}`,
+        { headers, signal: AbortSignal.timeout(5_000) }
+      )
+      if (dirRes.ok) {
+        const entries = (await dirRes.json()) as unknown
+        if (Array.isArray(entries)) {
+          const siblings = entries
+            .filter(
+              (e): e is Record<string, unknown> =>
+                Boolean(e) &&
+                typeof e === "object" &&
+                (e as Record<string, unknown>)["type"] === "file" &&
+                typeof (e as Record<string, unknown>)["path"] === "string"
+            )
+            .map((e) => e["path"] as string)
+            .filter((p) => CODE_EXT_RE.test(p) && !p.includes(".test.") && !p.includes(".stories."))
+            .sort((a, b) => a.localeCompare(b))
+          if (siblings.length > 0) {
+            const ordered = requestedPath && siblings.includes(requestedPath)
+              ? [requestedPath, ...siblings.filter((p) => p !== requestedPath)]
+              : siblings
+            matchedPaths = ordered.slice(0, 10)
+          }
+        }
+      }
+    } catch (err) {
+      recordNonFatalError("web/sarah-repo-code", err, "github-dir-siblings")
+    }
+  }
+
   // Fallback well-known Sarah entrypoints if GitHub unauthenticated tree API is rate-limited
   if (
     matchedPaths.length === 0 &&

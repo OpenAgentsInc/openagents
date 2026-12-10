@@ -132,6 +132,7 @@ export class SarahEp289ClientController {
   private accountChecked = false
   private githubConnected = false
   private githubLogin: string | null = null
+  private repoCodeViewCache: SarahRepoCodeViewPayload | null = null
   private plugins: ReadonlyArray<SarahSynthesizedPluginItem> = []
   private rsiLoops: ReadonlyArray<SarahRsiLoopItem> = []
   private transcriptsCache: ReadonlyArray<{
@@ -187,7 +188,8 @@ export class SarahEp289ClientController {
 
   private applyServerSnapshot(
     snap: SarahEp289ServerSnapshotPayload | undefined,
-    extra?: Record<string, unknown>
+    extra?: Record<string, unknown>,
+    options?: { readonly preserveWorkspaceView?: boolean | undefined }
   ): void {
     if (!snap) {
       if (extra) this.emit(extra)
@@ -217,6 +219,16 @@ export class SarahEp289ClientController {
       )
     }
 
+    let nextRepoCodeView: SarahRepoCodeViewPayload | undefined
+    if (!options?.preserveWorkspaceView && snap.repoCodeView) {
+      const incomingMs = Date.parse(snap.repoCodeView.fetchedAtIso)
+      const currentMs = this.repoCodeViewCache ? Date.parse(this.repoCodeViewCache.fetchedAtIso) : 0
+      if (!this.repoCodeViewCache || !Number.isFinite(incomingMs) || incomingMs >= currentMs) {
+        this.repoCodeViewCache = snap.repoCodeView
+        nextRepoCodeView = snap.repoCodeView
+      }
+    }
+
     const patch: Record<string, unknown> = {
       sessionToken: this.sessionToken,
       ...(typeof snap.voiceConfigured === "boolean" ? { voiceConfigured: snap.voiceConfigured } : {}),
@@ -231,15 +243,17 @@ export class SarahEp289ClientController {
       ...(typeof snap.textTurnCount === "number" ? { textTurnCount: snap.textTurnCount } : {}),
       ...(snap.audioRecordings ? { audioRecordings: this.audioRecordingsCache } : {}),
       ...(snap.repoAudit !== undefined ? { repoAudit: snap.repoAudit } : {}),
-      ...(snap.repoCodeView !== undefined ? { repoCodeView: snap.repoCodeView } : {}),
-      ...(snap.linkedConversationId !== undefined
+      ...(nextRepoCodeView
+        ? { repoCodeView: nextRepoCodeView, repoSlugDraft: nextRepoCodeView.repoSlug }
+        : {}),
+      ...(!options?.preserveWorkspaceView && snap.linkedConversationId !== undefined && snap.linkedConversationId !== null
         ? { linkedConversationId: snap.linkedConversationId }
         : {}),
       ...(snap.workspaceMessages ? { workspaceMessages: snap.workspaceMessages } : {}),
       ...(extra ?? {})
     }
 
-    if (snap.transcripts) {
+    if (snap.transcripts && snap.transcripts.length >= this.transcriptsCache.length) {
       this.transcriptsCache = snap.transcripts
       if (!this.session || this.session.getSnapshot().status !== "connected") {
         patch["transcripts"] = snap.transcripts.map((t, idx) => ({
@@ -349,7 +363,7 @@ export class SarahEp289ClientController {
         githubConnected,
         githubLogin,
         connectedRepos: repos,
-        ...(repos[0]
+        ...(!this.repoCodeViewCache && repos[0]
           ? { repoSlugDraft: repos[0].fullName, repoBranchDraft: repos[0].defaultBranch }
           : {})
       })
@@ -502,6 +516,17 @@ export class SarahEp289ClientController {
   }
 
   private async persistCompletedVoiceTurn(turn: CompletedVoiceTurn): Promise<void> {
+    const nowIso = new Date().toISOString()
+    const appended = [
+      ...this.transcriptsCache,
+      ...(turn.userText?.trim()
+        ? [{ role: "user" as const, text: turn.userText.trim(), atIso: nowIso }]
+        : []),
+      ...(turn.assistantText?.trim()
+        ? [{ role: "assistant" as const, text: turn.assistantText.trim(), atIso: nowIso }]
+        : [])
+    ]
+    this.transcriptsCache = appended.slice(-40)
     try {
       const snapshot = await uploadBoundedSarahVoiceTurn<SarahEp289ServerSnapshotPayload>({
         endpoint: "/api/public/sarah-agent/voice-turn",
@@ -511,7 +536,7 @@ export class SarahEp289ClientController {
         localBlobUrlsByAudioId: this.localAudioBlobUrls
       })
       if (snapshot) {
-        this.applyServerSnapshot(snapshot)
+        this.applyServerSnapshot(snapshot, undefined, { preserveWorkspaceView: true })
       }
     } catch (err) {
       recordNonFatalError("web/sarah-ep289", err, "persist-voice-turn")
@@ -703,9 +728,20 @@ export class SarahEp289ClientController {
       const ghSummary = this.githubConnected
         ? `GitHub: @${this.githubLogin ?? "connected"} (write enabled)`
         : "GitHub: disconnected (read-only)"
-      const contextSummary = this.latestReceipt
-        ? `${ghSummary}. Route ${this.latestReceipt.route}, plugins ${this.plugins.length}, loops ${this.rsiLoops.length}`
-        : ghSummary
+      const openFileSummary = this.repoCodeViewCache?.activeFilePath
+        ? `Currently open in sidebar: ${this.repoCodeViewCache.repoSlug} -> ${this.repoCodeViewCache.activeFilePath}`
+        : ""
+      const recentTurns = this.transcriptsCache
+        .slice(-8)
+        .map((t) => `${t.role === "user" ? "User" : "Sarah"}: ${t.text.slice(0, 180)}`)
+        .join("\n")
+      const contextSummary = [
+        ghSummary,
+        openFileSummary,
+        recentTurns ? `Recent conversation:\n${recentTurns}` : ""
+      ]
+        .filter(Boolean)
+        .join("\n")
 
       const session = new GeminiLiveVoiceSession({
         config: {
