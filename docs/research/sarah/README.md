@@ -1,0 +1,40 @@
+# Sarah Research Dossier: Memory, Personality, and Voice Presence (2025–2026)
+
+Date: 2026-12-10
+Scope: `https://openagents.com/sarah`, `packages/voice/`, `apps/web/src/server/`, Desktop/iOS voice surfaces, and local Psionic inference.
+
+## Thesis: Why Sarah Still Feels Flat Today
+
+Right now Sarah can hold a low-latency Gemini Live voice call, open syntax-highlighted files, run real cloud coding turns via `SessionHub`, and push commits with green/red unified diffs. Yet she still feels like a **stateless tool operator** instead of a **sharp, continuous partner** for three concrete architectural reasons:
+
+1. **Zero durable memory loop.** Sarah only injects the last 8 turns of the current browser session into `contextSummary`. She is **not** wired into OpenAgents' existing bi-temporal, hash-chained `MemoryLedgerStore`, `ImplicitFeedbackHarvesterService`, or `BriefingService`. Every new day she forgets your preferences, coding style, active projects, inside jokes, and what annoyed you yesterday.
+2. **Static prompt instead of a living identity.** Her personality lives in one hardcoded string (`SARAH_EP289_SYSTEM_INSTRUCTION` in `packages/voice/src/sarahGeneral.ts`). There is no separation between core persona (`SOUL.md`), user model (`USER.md`), shared history/lore (`LORE.md`), and rolling conversational stance/mood — and no background consolidation ("sleep-time compute" / "Auto Dream") to distill raw transcripts into sharper taste over time.
+3. **Reactive turn-taking only.** Sarah waits passively for VAD silence (`700ms`), never sees what's on your screen, never checks in when a background coding run finishes or a PR breaks CI, and lacks an eval harness to catch personality regressions (wordiness, sycophancy, robotic phrasing, or memory misses) before shipping.
+
+## The Hidden Advantage Already in This Repo
+
+Before pulling in any external memory vendor, OpenAgents **already has ~70% of a frontier memory & reflection substrate built and tested in `apps/web/src/server/`**:
+
+| Existing OpenAgents Subsystem | File | What It Already Does | Sarah Status Today |
+|---|---|---|---|
+| **Bi-Temporal Fact Ledger** | `apps/web/src/server/MemoryLedgerStore.ts` | Convex-backed, hash-chained (`digest` / `previousDigest`), bi-temporal (`validFromMs` / `validUntilMs`), versioned (`rememberFact`, `reviseFact`, `forgetFact`, `searchScoped`) | **Not wired to Sarah** |
+| **Implicit Feedback Harvester** | `apps/web/src/server/ImplicitFeedbackHarvester.ts` | Captures draft edit diffs, human takeovers, ambient interjection outcomes + channel backoff, gold preference pairs, and `consolidateWeeklyLearnings` | **Not wired to Sarah** |
+| **Proactive Briefings** | `apps/web/src/server/BriefingService.ts` | Subscribed sources, muted topics, notification thresholds | **Not wired to Sarah** |
+| **Background Scheduler** | `apps/web/src/server/SubstrateSchedulerDaemon.ts` | Scheduled autonomous background ticks | **Not running Sarah dreams** |
+| **Ambient Voice Controller** | `packages/voice/src/ambientController.ts` | Always-on ambient wake / calibration (`ambientWakeCalibration.ts`) | **Not wired to `/sarah`** |
+| **Local Alignment / LoRA** | `apps/web/src/server/CompanyAlignmentLoraService.ts` + `vendor/psionic` | Local model alignment & Psionic ML runtime | **Not wired to Sarah persona** |
+
+## Documents in This Dossier
+
+1. **[01-memory-architectures.md](./01-memory-architectures.md)** — Survey of 2025–2026 frontier agent memory systems (**Letta / MemGPT Sleep-Time Compute**, **Zep / Graphiti** bi-temporal graphs, **Honcho** dialectic user modeling, **Mem0**, **A-MEM** Zettelkasten, **HippoRAG 2**, **OpenClaw / Claude Code** `SOUL.md` / `MEMORY.md` / Auto Dream, **LongMemEval**) mapped directly onto OpenAgents' existing `MemoryLedgerStore` and Convex stack.
+2. **[02-personality-and-voice-presence.md](./02-personality-and-voice-presence.md)** — Survey of what creates genuine *presence* and non-robotic personality (**Sesame CSM-1B / Maya**, **Kyutai Moshi** full-duplex & inner monologue, **Hume EVI 3/4**, **Tolan**, **Gemini Live** affective dialog & proactivity, **Pipecat Smart Turn / LiveKit**, **Calibrated Empathy** anti-sycophancy, and **Persona Vectors / Activation Steering**).
+3. **[03-proposals-new-capabilities.md](./03-proposals-new-capabilities.md)** — Eight concrete, ranked product & engineering proposals ("new shit") ready to build, complete with target files, UX flows, and verification plans.
+
+## Recommended Build Sequence
+
+| Phase | Horizon | What Ships |
+|---|---|---|
+| **Phase 0 (1–2 days)** | Immediate | Wire Sarah to `MemoryLedgerStore` (`remember_fact`, `revise_fact`, `forget_fact`, `recall_memory`) + inject pinned Core Memory (`USER` + `SOUL` + `LORE` blocks) into `connectVoice()`. |
+| **Phase 1 (3–5 days)** | Short term | Living Git-backed `SOUL.md` / `USER.md` / `LORE.md` editable by voice (with live green/red diffs in the sidebar) + Nightly **Auto Dream** sleep-time consolidation on `SubstrateSchedulerDaemon` + Barge-in/swearing implicit feedback hooked into `ImplicitFeedbackHarvesterService`. |
+| **Phase 2 (1–2 weeks)** | Medium term | **Morning Pickup** (1-line continuity opener), **Live Shared Screen/Tab Vision** (1 FPS frames into Gemini Live + `run_coding_agent`), **Proactive Completion Check-Ins** (`ambientController` + `BriefingService` with backoff), and **Banter & Memory Eval Harness** (`LongMemEval`-style CI gate). |
+| **Phase 3 (R&D)** | Frontier | **100% Local Psionic Voice Presence** (Sesame CSM-1B / Mimi audio codec + Qwen4/Agent Q + **residual-stream persona vectors** for continuous wit/warmth/bluntness sliders at \$0.00 offline). |
