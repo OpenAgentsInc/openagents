@@ -18,10 +18,23 @@ export const BEHAVIORAL_SURGERY_CONTRACT = "behavioral-surgery-v1" as const
 export const BEHAVIORAL_SURGERY_PROTO_PACKAGE = "openagents.surgery.v1alpha1" as const
 export const SURGERY_DEFAULT_OBJECTIVE_PROFILE = "zerosft-bounded-ipo-nullspace-v1" as const
 export const SURGERY_COLLEAGUE_OBJECTIVE_PROFILE = "zerosft-colleague-grpo-nullspace-v1" as const
+export const SURGERY_VOICE_PROSODY_OBJECTIVE_PROFILE =
+  "zerosft-voice-prosody-ipo-nullspace-v1" as const
 export const SURGERY_OBJECTIVE_PROFILES = [
   SURGERY_DEFAULT_OBJECTIVE_PROFILE,
-  SURGERY_COLLEAGUE_OBJECTIVE_PROFILE
+  SURGERY_COLLEAGUE_OBJECTIVE_PROFILE,
+  SURGERY_VOICE_PROSODY_OBJECTIVE_PROFILE
 ] as const
+
+// Voice Surgery Verification Gates V1–V6 thresholds (#14637)
+export const SURGERY_VOICE_GATE2_MAX_TTFA_MS = 350
+export const SURGERY_VOICE_GATE2_MAX_RTF = 0.8
+export const SURGERY_VOICE_GATE3_MAX_KL_NATS = 0.1
+export const SURGERY_VOICE_GATE3_MIN_TOP1_AGREEMENT = 0.88
+export const SURGERY_VOICE_GATE4_MAX_WER = 0.06
+export const SURGERY_VOICE_GATE4_MAX_WER_DELTA = 0.015
+export const SURGERY_VOICE_GATE6_MIN_BLIND_VOTES = 300
+export const SURGERY_VOICE_GATE6_MIN_ELO_GAIN = 100
 export const SURGERY_DEFAULT_TARGET_ALLOWLIST = "attention-no-gate" as const
 
 export const SURGERY_SHA256_HEX_LEN = 64

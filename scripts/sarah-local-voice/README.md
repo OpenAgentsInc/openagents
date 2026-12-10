@@ -1,36 +1,26 @@
-# Sarah 100% Local Apple Silicon Voice Runtime (`#14635`)
+# Sarah Local Voice Lab — 100% Zero-Python Psionic Metal (`#14635`, `#14637`)
 
-Local-only `$0.00` speech-to-speech + live residual-stream persona-vector steering runtime for Apple Silicon (Metal GPU). Tooling / local workbench only — never shipped inside Web/Desktop bundles.
+Zero-Python local voice tuning, critique/notes, blind A/B preference judging, and native Psionic Behavioral Surgery export workbench running on Apple Silicon Metal 4 (`$0.00` offline).
 
-## Local Weights (`~/.openagents/models/`)
+## Native Psionic Stack (Zero Python)
 
-| Stage | Model | Local Path |
+| Stage | Native Binary / Path | Role |
 |---|---|---|
-| STT | Psionic Parakeet TDT 0.6B v3 (`--gpu` Metal) | `~/.openagents/models/parakeet/parakeet-tdt-0.6b-v3-541d1f99` |
-| Turn EOU | Pipecat Smart Turn v3.2 ONNX | `~/.openagents/models/smart-turn-v3/smart-turn-v3.2-cpu.onnx` |
-| Brain + Steering | `mlx-community/Qwen3-4B-4bit` | `~/.openagents/models/qwen3-4b-4bit` |
-| Persona Vectors | 4 contrast-pair residual vectors (`wit`, `conciseness`, `anti_sycophancy`, `warmth`) | `~/.openagents/models/sarah-persona-vectors/qwen3-4b-vectors.npz` |
-| Speech Synth | `mlx-community/csm-1b` + `kyutai/mimi` (24kHz) | `~/.openagents/models/csm-1b` & `~/.openagents/models/mimi` |
+| **Brain + Live `/v1/lora` Hot-Swap** | `~/.openagents/bin/psionic-qwen4-serve` (`Qwen4-35B-A3B-Q4_K_M.gguf` + MTP + `qwen4-kernels.metal`) | Local 35B MoE brain on Metal 4 with millisecond `/v1/lora` adapter hot-swap + continuous `scale` slider |
+| **Ear (STT)** | `~/.openagents/bin/psionic-parakeet --gpu --json` (`parakeet-tdt-0.6b-v3-541d1f99`) | Native Apple Metal speech recognition + optional WER round-trip verification |
+| **Voice Output** | Auto-detects native `psionic-csm-serve` on `:8092` (when built); immediate zero-Python offline macOS speech (`say`) + live browser WebAudio DSP | Instant `$0.00` offline voice playback & speed/pitch/EQ tuning |
+| **Training Ledger & Harvest** | `~/.openagents/sarah-voice-lab/{feedback.jsonl, ab_votes.jsonl, clips/, psionic-harvest.json}` | Captures 👍/👎 ratings, dislike tags, free-form notes, ideal rewrites, and blind A/B votes; exports native `qwen4-surgical-pack.cc` JSON for zero-Python `psionic-qwen4-tpu-train` (`bi_split_ipo_dpop`) |
 
-## Commands
+## Run Locally
 
 ```bash
-# 1. Extract / refresh residual-stream persona vectors + deterministic steering sweep
-~/.openagents/venvs/sarah-local-voice/bin/python scripts/sarah-local-voice/persona_vectors.py --sweep
+# 1. Start native Psionic Qwen4-35B Metal 4 server on :8091
+~/.openagents/bin/psionic-qwen4-serve \
+  --model ~/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf \
+  --kernels ~/.openagents/bin/qwen4-kernels.metal \
+  --mtp ~/.openagents/models/qwen4-35b-a3b/mtp-Qwen4-35B-A3B-Q4_K_M.gguf \
+  --host 127.0.0.1 --port 8091
 
-# 2. Start the local Metal voice server on http://127.0.0.1:8795
-~/.openagents/venvs/sarah-local-voice/bin/python scripts/sarah-local-voice/local_voice_server.py
-
-# 3. Run full end-to-end verification (Smart Turn + Steering + Parakeet GPU + CSM-1B/Mimi 24kHz)
-~/.openagents/venvs/sarah-local-voice/bin/python scripts/sarah-local-voice/verify_local_pipeline.py
+# 2. Start the Zero-Python Sarah Local Voice Lab web UI on http://127.0.0.1:5180
+node --experimental-strip-types scripts/sarah-local-voice/server.ts
 ```
-
-## HTTP API (`127.0.0.1:8795`)
-
-- `GET /health` — hardware, loaded models, active residual-stream vector weights & layers.
-- `GET /v1/steering` / `POST /v1/steering` — read or live-update `wit`, `conciseness`, `anti_sycophancy`, `warmth` (`[-2.5, +2.5]`) with zero model reload.
-- `POST /v1/smart-turn` — multipart WAV upload -> Smart Turn v3.2 semantic end-of-utterance probability.
-- `POST /v1/transcribe` — multipart WAV upload -> Psionic Parakeet Metal GPU transcript + Smart Turn score.
-- `POST /v1/chat` — steered Qwen3-4B Metal reply using `docs/sarah/SOUL.md`.
-- `POST /v1/speak` — Sesame CSM-1B + Kyutai Mimi 24kHz RIFF WAV synthesis.
-- `POST /v1/voice-turn` — complete end-to-end speech-to-speech turn (WAV/text in -> Smart Turn + Parakeet + Steered Qwen3 + CSM-1B/Mimi 24kHz WAV out).
