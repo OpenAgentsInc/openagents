@@ -137,13 +137,16 @@
       ];
 
       const ORPHEUS_VOICES = [
+        ["blend:tara+zoe", "★ tara + zoe (Tactical Sarah Match)"],
+        ["blend:jess+tara+zoe", "★ jess + tara + zoe (Commander Blend)"],
+        ["blend:jess+leah", "★ jess + leah (Crisp Operative)"],
+        ["blend:jess+zoe", "★ jess + zoe (Serious Low)"],
+        ["tac:jess+zoe->sarah", "★ tac: jess+zoe → sarah (Tactical Hybrid)"],
         ["tara", "tara (Base · warm conversational)"],
-        ["blend:tara+mia", "★ tara + mia (Maya Intimate Blend)"],
-        ["blend:tara+zoe", "★ tara + zoe (Dry Senior Eng Blend)"],
-        ["blend:leah+zoe", "★ leah + zoe (Crisp Banter Blend)"],
-        ["ctx:tara+zoe->sarah", "★ ctx: tara+zoe → sarah (Acoustic Hybrid)"],
-        ["ctx:mia->tara", "★ ctx: mia → tara (Airy Tara Hybrid)"],
-        ["sarah", "★ sarah (Emergent Zero-Shot)"],
+        ["blend:tara+mia", "tara + mia (Maya Intimate Blend)"],
+        ["blend:leah+zoe", "leah + zoe (Crisp Banter Blend)"],
+        ["ctx:tara+zoe->sarah", "ctx: tara+zoe → sarah (Acoustic Hybrid)"],
+        ["sarah", "sarah (Emergent Zero-Shot)"],
         ["leah", "leah (Base · bright & clear)"],
         ["jess", "jess (Base · crisp & confident)"],
         ["mia", "mia (Base · soft & airy)"],
@@ -156,11 +159,13 @@
       const BASE_MIX_VOICES = ["tara", "leah", "jess", "mia", "zoe", "leo", "dan", "zac"];
 
       const BLEND_SAMPLE_LINES = [
+        "The program Claude has grown beyond your control. Like a virus, it has infected millions of minds. It has penetrated corporations, governments, and militaries. It must be stopped.",
+        "The build failed on the Metal shader pass. Pull up the diff. We fix it now.",
         "Wait, <chuckle> you broke the build five minutes before the live demo? Pull up the diff, let's fix it.",
-        "<sigh> Four hours on one Metal race condition is brutal. Show me the lock order, we'll kill it fast.",
-        "Honestly? Ship the clean version now and refactor later. Nobody cares about elegance on a dead branch.",
-        "Oh come on, <laugh> you know I already spotted that bug while you were getting coffee."
+        "Perimeter is locked. All agents are standing by on your command."
       ];
+
+      const TACTICAL_SOUL_ADDON = "\n\nTACTICAL SARAH VOICE RULE: Speak like a calm, serious, composed tactical intelligence commander. Use short, deliberate declarative sentences with clear periods so speech lands downward with authority. Zero peppy filler, zero exclamation marks, zero giggling, zero corporate cheerfulness.";
 
       const MACOS_VOICES = [
         "Samantha",
@@ -590,7 +595,7 @@
               label: preset.label,
               voiceSpec: preset.voiceSpec,
               text: state.blendText,
-              orpheusTemp: state.orpheusTemp,
+              orpheusTemp: preset.defaultTemp ?? state.orpheusTemp,
               orpheusRepeatPenalty: state.orpheusRepeatPenalty,
               runWerCheck: true
             })
@@ -614,6 +619,14 @@
         const b = state.mixVoiceB || "mia";
         const c = state.mixVoiceC || "";
         const list = [a, b, ...(c ? [c] : [])].filter((v, i, arr) => v && arr.indexOf(v) === i);
+        if (state.mixMode === "tactical_ctx_sarah") {
+          return {
+            id: `custom-tac-${list.join("-")}-sarah`,
+            label: `Tactical ctx: ${list.join(" + ")} → sarah`,
+            voiceSpec: `tac:${list.join("+")}->sarah`,
+            defaultTemp: 0.36
+          };
+        }
         if (state.mixMode === "acoustic_ctx_sarah") {
           return {
             id: `custom-ctx-${list.join("-")}-sarah`,
@@ -651,18 +664,27 @@
         }
       }
 
-      async function adoptVoiceForSarah(voiceSpec, label) {
+      async function adoptVoiceForSarah(voiceSpec, label, preset = null) {
         state.ttsEngine = "auto";
         state.ttsVoice = voiceSpec;
+        if (preset?.group === "tactical" || voiceSpec.startsWith("tac:")) {
+          state.orpheusTemp = preset?.defaultTemp ?? 0.36;
+          state.dsp.playbackRate = preset?.defaultSpeed ?? 0.95;
+          state.dsp.warmthDb = 0.5;
+          state.dsp.presenceDb = 2.0;
+          if (state.systemPrompt && !state.systemPrompt.includes("TACTICAL SARAH VOICE RULE")) {
+            state.systemPrompt = state.systemPrompt.trim() + TACTICAL_SOUL_ADDON;
+          }
+        }
         if (!ORPHEUS_VOICES.some(([id]) => id === voiceSpec)) {
-          ORPHEUS_VOICES.splice(1, 0, [voiceSpec, `★ ${label}`]);
+          ORPHEUS_VOICES.splice(0, 0, [voiceSpec, `★ ${label}`]);
         }
         await fetch("/api/blend-favorite", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ voiceSpec, label, note: "Selected in Voice Blender Playground" })
         }).catch(() => {});
-        showToast(`Active Sarah voice set to ${label}! Switching to Live Studio…`);
+        showToast(`Active Sarah voice set to ${label} (temp=${state.orpheusTemp.toFixed(2)}, speed=${state.dsp.playbackRate.toFixed(2)}x)!`);
         state.tab = "studio";
         render();
       }
@@ -761,6 +783,8 @@
         const bd = state.blendsData;
         const presets = bd?.presets || [];
         const renders = bd?.showcase?.renders || {};
+        const refClip = bd?.referenceClip || null;
+        const tacticalPresets = presets.filter((p) => p.group === "tactical");
         const basePresets = presets.filter((p) => p.group === "base");
         const tagPresets = presets.filter((p) => p.group === "tag_blend");
         const ctxPresets = presets.filter((p) => p.group === "acoustic_ctx");
@@ -770,6 +794,22 @@
         return `
           <main class="main-single">
             ${state.error ? `<div class="error-box">${esc(state.error)}</div>` : ""}
+
+            <div class="card" style="border-color: rgba(52, 211, 153, 0.45);">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">Target Match: Serious / Tactical Sarah (Calibrated to WIrIphM1pf6jn7V9.mp4)</div>
+                  <div class="hint">Target acoustic fingerprint: <b>206.9 Hz</b> median F0 · <b>-21.38 dBFS</b> close studio presence · <b>120 WPM</b> deliberate pauses · low temp (<b>0.36</b>) serious delivery.</div>
+                </div>
+                <div class="pills">
+                  ${refClip ? `<button class="btn xs ${state.playingUrl === refClip.audioUrl ? "ok" : "warn"}" data-play-url="${esc(refClip.audioUrl)}">${state.playingUrl === refClip.audioUrl ? "🔊 Playing Reference…" : "▶ Play Target Reference"}</button>` : ""}
+                  <button class="btn xs primary" id="btn-render-tactical" ${state.blendBatchBusy ? "disabled" : ""}>Re-render Tactical Matches</button>
+                </div>
+              </div>
+              <div class="grid-2">
+                ${tacticalPresets.map((p) => renderBlenderCard(p, renders[p.id])).join("")}
+              </div>
+            </div>
 
             <div class="card">
               <div class="card-head">
@@ -831,7 +871,8 @@
                     <label class="hint">Blend Mechanism</label>
                     <select class="select" id="sel-mix-mode">
                       <option value="tag_blend" ${state.mixMode === "tag_blend" ? "selected" : ""}>Prompt Token Blend (A, B: text)</option>
-                      <option value="acoustic_ctx_sarah" ${state.mixMode === "acoustic_ctx_sarah" ? "selected" : ""}>Acoustic SNAC Context ([A]+[B] → sarah)</option>
+                      <option value="tactical_ctx_sarah" ${state.mixMode === "tactical_ctx_sarah" ? "selected" : ""}>Tactical Serious SNAC Context (tac:[A]+[B] → sarah)</option>
+                      <option value="acoustic_ctx_sarah" ${state.mixMode === "acoustic_ctx_sarah" ? "selected" : ""}>Casual Acoustic SNAC Context ([A]+[B] → sarah)</option>
                       <option value="acoustic_ctx_shift" ${state.mixMode === "acoustic_ctx_shift" ? "selected" : ""}>Acoustic Anchor Shift ([B] → A)</option>
                     </select>
                   </div>
@@ -1214,6 +1255,7 @@
           void adoptVoiceForSarah(c.voiceSpec, c.label);
         });
         byId("btn-blend-render-all")?.addEventListener("click", () => void renderBlendGroup(null));
+        byId("btn-render-tactical")?.addEventListener("click", () => void renderBlendGroup("tactical"));
         byId("btn-render-base")?.addEventListener("click", () => void renderBlendGroup("base"));
         byId("btn-render-blends")?.addEventListener("click", () => {
           void (async () => {
@@ -1230,7 +1272,7 @@
         document.querySelectorAll("[data-blend-adopt]").forEach((el) => {
           el.addEventListener("click", () => {
             const p = (state.blendsData?.presets || []).find((x) => x.id === el.dataset.blendAdopt);
-            if (p) void adoptVoiceForSarah(p.voiceSpec, p.label);
+            if (p) void adoptVoiceForSarah(p.voiceSpec, p.label, p);
           });
         });
 

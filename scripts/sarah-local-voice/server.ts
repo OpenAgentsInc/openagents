@@ -73,30 +73,39 @@ const SOUL_MD_PATH = path.join(REPO_ROOT, "docs", "sarah", "SOUL.md")
 
 interface VoiceBlendPreset {
   readonly id: string
-  readonly group: "base" | "tag_blend" | "acoustic_ctx"
+  readonly group: "tactical" | "base" | "tag_blend" | "acoustic_ctx"
   readonly label: string
   readonly voiceSpec: string
   readonly vibe: string
+  readonly defaultTemp?: number
+  readonly defaultSpeed?: number
 }
 
 const VOICE_BLEND_PRESETS: ReadonlyArray<VoiceBlendPreset> = [
+  // Tactical / Serious Sarah Target Matches (calibrated to 206.9 Hz median F0, -21.4 dBFS, 120 WPM)
+  { id: "tac-tara-zoe", group: "tactical", label: "★ tara + zoe · Tactical Match", voiceSpec: "blend:tara+zoe", vibe: "Closest pitch (205 Hz) & calm steady authority (temp 0.36)", defaultTemp: 0.36, defaultSpeed: 0.96 },
+  { id: "tac-jess-tara-zoe", group: "tactical", label: "★ jess + tara + zoe · Commander", voiceSpec: "blend:jess+tara+zoe", vibe: "Closest cadence (118 WPM) & studio weight (-21.4 dBFS, temp 0.36)", defaultTemp: 0.36, defaultSpeed: 0.98 },
+  { id: "tac-jess-leah", group: "tactical", label: "★ jess + leah · Crisp Operative", voiceSpec: "blend:jess+leah", vibe: "Razor-sharp consonant diction (~212 Hz, zero softness, temp 0.36)", defaultTemp: 0.36, defaultSpeed: 0.94 },
+  { id: "tac-jess-zoe", group: "tactical", label: "★ jess + zoe · Serious Low", voiceSpec: "blend:jess+zoe", vibe: "Deepest commanding register (~179 Hz, dry tactical delivery)", defaultTemp: 0.36, defaultSpeed: 0.92 },
+  { id: "tac-ctx-jess-zoe-sarah", group: "tactical", label: "★ tac: jess + zoe → sarah", voiceSpec: "tac:jess+zoe->sarah", vibe: "Serious tactical SNAC anchors conditioning emergent sarah", defaultTemp: 0.38, defaultSpeed: 0.95 },
+  { id: "tac-ctx-tara-zoe-jess", group: "tactical", label: "★ tac: tara + zoe → jess", voiceSpec: "tac:tara+zoe->jess", vibe: "Serious tactical SNAC anchors conditioning jess", defaultTemp: 0.38, defaultSpeed: 0.95 },
   // Base voices (for direct A/B reference)
-  { id: "base-tara", group: "base", label: "tara (Base)", voiceSpec: "tara", vibe: "Warm, grounded conversational (~200 Hz) — closest base to Maya" },
-  { id: "base-leah", group: "base", label: "leah (Base)", voiceSpec: "leah", vibe: "Brighter, crisp, slightly higher register (~241 Hz)" },
-  { id: "base-jess", group: "base", label: "jess (Base)", voiceSpec: "jess", vibe: "Confident, punchy projection (~201 Hz)" },
-  { id: "base-mia", group: "base", label: "mia (Base)", voiceSpec: "mia", vibe: "Soft, airy, intimate whisper-warm (~249 Hz)" },
-  { id: "base-zoe", group: "base", label: "zoe (Base)", voiceSpec: "zoe", vibe: "Dry, quick-witted, strong studio presence (~203 Hz)" },
+  { id: "base-tara", group: "base", label: "tara (Base)", voiceSpec: "tara", vibe: "Warm, grounded conversational (~207 Hz)" },
+  { id: "base-leah", group: "base", label: "leah (Base)", voiceSpec: "leah", vibe: "Brighter, crisp, slightly higher register (~245 Hz)" },
+  { id: "base-jess", group: "base", label: "jess (Base)", voiceSpec: "jess", vibe: "Deeper, confident projection (~180 Hz)" },
+  { id: "base-mia", group: "base", label: "mia (Base)", voiceSpec: "mia", vibe: "Soft, airy, intimate whisper-warm (~216 Hz)" },
+  { id: "base-zoe", group: "base", label: "zoe (Base)", voiceSpec: "zoe", vibe: "Dry, quick-witted, strong studio presence (~196 Hz)" },
   // Prompt-Token Blends (verified 0% WER on Orpheus-3B Q8_0)
-  { id: "blend-tara-mia", group: "tag_blend", label: "tara + mia · Maya Intimate", voiceSpec: "blend:tara+mia", vibe: "Dead-center F0 (~224 Hz) — Tara warmth + Mia airy softness" },
-  { id: "blend-tara-zoe", group: "tag_blend", label: "tara + zoe · Dry Senior Eng", voiceSpec: "blend:tara+zoe", vibe: "Warm low register (~198 Hz) + Zoe punchy studio presence" },
-  { id: "blend-leah-zoe", group: "tag_blend", label: "leah + zoe · Crisp Banter", voiceSpec: "blend:leah+zoe", vibe: "Mid-bright (~226 Hz) — Leah clarity + Zoe dry wit" },
+  { id: "blend-tara-mia", group: "tag_blend", label: "tara + mia · Maya Intimate", voiceSpec: "blend:tara+mia", vibe: "Warm + airy softness (~215 Hz)" },
+  { id: "blend-tara-zoe", group: "tag_blend", label: "tara + zoe · Dry Senior Eng", voiceSpec: "blend:tara+zoe", vibe: "Warm low register (~198 Hz) + Zoe studio punch" },
+  { id: "blend-leah-zoe", group: "tag_blend", label: "leah + zoe · Crisp Banter", voiceSpec: "blend:leah+zoe", vibe: "Mid-bright (~222 Hz) — Leah clarity + Zoe dry wit" },
   { id: "blend-tara-leah", group: "tag_blend", label: "tara + leah · Warm Clear", voiceSpec: "blend:tara+leah", vibe: "Balanced conversational clarity without announcer polish" },
   { id: "blend-jess-mia", group: "tag_blend", label: "jess + mia · Soft Confident", voiceSpec: "blend:jess+mia", vibe: "Jess confidence softened by Mia breathiness" },
-  { id: "blend-sarah", group: "tag_blend", label: "sarah · Emergent Zero-Shot", voiceSpec: "sarah", vibe: "Orpheus's emergent native 'sarah' embedding (~226 Hz)" },
+  { id: "blend-sarah", group: "tag_blend", label: "sarah · Emergent Zero-Shot", voiceSpec: "sarah", vibe: "Orpheus's emergent native 'sarah' embedding (~205 Hz)" },
   // Acoustic-Context Conditioning Hybrids (real SNAC KV-cache conditioning!)
-  { id: "ctx-tara-zoe-sarah", group: "acoustic_ctx", label: "ctx: tara + zoe → sarah", voiceSpec: "ctx:tara+zoe->sarah", vibe: "Multi-speaker SNAC prefix conditioning → novel Sarah hybrid (~211 Hz)" },
-  { id: "ctx-zoe-tara", group: "acoustic_ctx", label: "ctx: zoe → tara", voiceSpec: "ctx:zoe->tara", vibe: "Tara conditioned on Zoe's crisp acoustic anchor (~203 Hz)" },
-  { id: "ctx-mia-tara", group: "acoustic_ctx", label: "ctx: mia → tara", voiceSpec: "ctx:mia->tara", vibe: "Tara lifted into Mia's airy expressive register (~258 Hz)" },
+  { id: "ctx-tara-zoe-sarah", group: "acoustic_ctx", label: "ctx: tara + zoe → sarah", voiceSpec: "ctx:tara+zoe->sarah", vibe: "Multi-speaker SNAC prefix conditioning → novel Sarah hybrid (~198 Hz)" },
+  { id: "ctx-zoe-tara", group: "acoustic_ctx", label: "ctx: zoe → tara", voiceSpec: "ctx:zoe->tara", vibe: "Tara conditioned on Zoe's crisp acoustic anchor (~198 Hz)" },
+  { id: "ctx-mia-tara", group: "acoustic_ctx", label: "ctx: mia → tara", voiceSpec: "ctx:mia->tara", vibe: "Tara lifted into Mia's airy expressive register (~226 Hz)" },
   { id: "ctx-leah-zoe", group: "acoustic_ctx", label: "ctx: leah → zoe", voiceSpec: "ctx:leah->zoe", vibe: "Zoe conditioned on Leah's brighter melodic anchor" }
 ]
 
@@ -109,6 +118,17 @@ const ANCHOR_LINES: Record<string, string> = {
   leo: "Sounds good to me.",
   dan: "Let's walk through it.",
   zac: "Easy fix, watch this."
+}
+
+const TACTICAL_ANCHOR_LINES: Record<string, string> = {
+  tara: "We are out of time. Proceed to phase two immediately.",
+  zoe: "Status report. Perimeter is compromised. Execute containment.",
+  jess: "Confirmed. All channels are locked. Standing by for orders.",
+  leah: "Target acquired. Hold position until my signal.",
+  mia: "Signal verified. Maintain radio silence.",
+  leo: "Copy that. Moving into position now.",
+  dan: "All sectors clear. Awaiting command.",
+  zac: "Systems armed. Ready on your mark."
 }
 
 for (const dir of [LAB_ROOT, CLIPS_DIR, ADAPTERS_DIR]) {
@@ -702,21 +722,28 @@ function writeJsonFile(filePath: string, data: unknown): void {
   fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, "utf8")
 }
 
-async function getOrpheusAnchorRaw(voice: string): Promise<{ text: string; raw: string }> {
+async function getOrpheusAnchorRaw(
+  voice: string,
+  style: "casual" | "tactical" = "casual"
+): Promise<{ text: string; raw: string }> {
   const safe = ORPHEUS_VOICE_SET.has(voice.toLowerCase()) ? voice.toLowerCase() : "tara"
+  const cacheKey = style === "tactical" ? `tac:${safe}` : safe
   const cache = readJsonFile<Record<string, { text: string; raw: string }>>(ANCHORS_CACHE_JSON, {})
-  if (cache[safe]?.raw && cache[safe]!.raw.includes("<custom_token_")) {
-    return cache[safe]!
+  if (cache[cacheKey]?.raw && cache[cacheKey]!.raw.includes("<custom_token_")) {
+    return cache[cacheKey]!
   }
-  const text = ANCHOR_LINES[safe] ?? "Yeah, keep it simple."
+  const text =
+    style === "tactical"
+      ? (TACTICAL_ANCHOR_LINES[safe] ?? "Status report. Standing by for orders.")
+      : (ANCHOR_LINES[safe] ?? "Yeah, keep it simple.")
   const res = await fetch(`${SPEECH_URL}/v1/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       prompt: `<|audio|>${safe}: ${text}<|eot_id|>`,
-      max_tokens: 450,
-      temperature: 0.5,
-      top_p: 0.9,
+      max_tokens: 600,
+      temperature: style === "tactical" ? 0.35 : 0.5,
+      top_p: style === "tactical" ? 0.85 : 0.9,
       repeat_penalty: 1.15,
       stop: ["<custom_token_2>", "<custom_token_0>"]
     }),
@@ -726,7 +753,7 @@ async function getOrpheusAnchorRaw(voice: string): Promise<{ text: string; raw: 
   const d = (await res.json()) as { choices?: Array<{ text?: string }> }
   const raw = String(d.choices?.[0]?.text ?? "")
   const entry = { text, raw }
-  cache[safe] = entry
+  cache[cacheKey] = entry
   writeJsonFile(ANCHORS_CACHE_JSON, cache)
   return entry
 }
@@ -737,8 +764,9 @@ async function buildOrpheusPrompt(voiceSpecRaw: string, cleanText: string): Prom
 }> {
   const spec = voiceSpecRaw.trim().toLowerCase() || "tara"
 
-  // 1. Acoustic-Context Conditioning: "ctx:tara+zoe->sarah" or "ctx:mia->tara"
-  if (spec.startsWith("ctx:")) {
+  // 1. Acoustic-Context Conditioning: "ctx:tara+zoe->sarah" or "tac:jess+zoe->sarah"
+  if (spec.startsWith("ctx:") || spec.startsWith("tac:")) {
+    const isTactical = spec.startsWith("tac:")
     const body = spec.slice(4)
     const [lhs, rhs] = body.split("->")
     const sources = (lhs ?? "tara")
@@ -750,13 +778,13 @@ async function buildOrpheusPrompt(voiceSpecRaw: string, cleanText: string): Prom
     const effectiveSources = sources.length > 0 ? sources : ["tara"]
     const parts: Array<string> = []
     for (const src of effectiveSources) {
-      const anc = await getOrpheusAnchorRaw(src)
+      const anc = await getOrpheusAnchorRaw(src, isTactical ? "tactical" : "casual")
       parts.push(`<|audio|>${src}: ${anc.text}<|eot_id|>${anc.raw}<custom_token_2>`)
     }
     parts.push(`<|audio|>${target}: ${cleanText}<|eot_id|>`)
     return {
       prompt: parts.join(""),
-      normalizedVoice: `ctx:${effectiveSources.join("+")}->${target}`
+      normalizedVoice: `${isTactical ? "tac" : "ctx"}:${effectiveSources.join("+")}->${target}`
     }
   }
 
@@ -816,9 +844,9 @@ async function synthesizeWithOrpheusSnac(opts: {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       prompt,
-      max_tokens: 1400,
+      max_tokens: 1850,
       temperature,
-      top_p: 0.9,
+      top_p: temperature <= 0.42 ? 0.85 : 0.9,
       repeat_penalty: repeatPenalty,
       stop: ["<custom_token_2>", "<custom_token_0>"]
     }),
@@ -1370,11 +1398,24 @@ const server = http.createServer(async (req, res) => {
         FAVORITE_BLENDS_JSON,
         []
       )
+      const refClipPath = path.join(CLIPS_DIR, "sarah-reference-clip.wav")
+      const referenceClip = fs.existsSync(refClipPath)
+        ? {
+            audioUrl: "/api/clips/sarah-reference-clip.wav",
+            label: "Target Reference (WIrIphM1pf6jn7V9.mp4 · local-only)",
+            transcript:
+              "The program Claude has grown beyond your control. Like a virus, it has infected millions of minds. It has penetrated corporations, governments, and militaries. It must be stopped.",
+            f0MedianHz: 206.9,
+            rmsDb: -21.38,
+            wpm: 120
+          }
+        : null
       sendJson(res, 200, {
         ok: true,
         presets: VOICE_BLEND_PRESETS,
         showcase,
-        favorites
+        favorites,
+        referenceClip
       })
       return
     }
