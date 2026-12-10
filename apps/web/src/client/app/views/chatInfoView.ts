@@ -454,9 +454,12 @@ export const renderAppChatInfoSidebar = (
     .filter((s) => s.enabled !== false)
     .map((s) => ({
       id: s.id,
-      name: s.name,
-      provider: "custom_mcp",
-      connected: s.enabled,
+      name: s.displayName || s.name,
+      provider:
+        s.catalogId === "linear" || s.name.trim().toLowerCase() === "linear"
+          ? "linear"
+          : "custom_mcp",
+      connected: s.enabled && s.needsAuth !== true,
       onSelect: AppMsg.RequestedOpenSettings()
     }))
 

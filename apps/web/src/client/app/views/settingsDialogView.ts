@@ -307,7 +307,110 @@ export const renderAppSettingsDialog = (h: Html.H<AppMsg>, model: AppModel) => {
             )
         : null,
 
-      // 3. Privacy & App Controls
+      // 3. Connectors (Desktop MCP)
+      isDesktop
+        ? (() => {
+            const hasLinear = model.mcpConnectors.some(
+              (c) => c.catalogId === "linear" || c.name.trim().toLowerCase() === "linear"
+            )
+            return h.section
+              .class("rounded-lg border border-default bg-surface-secondary p-3 flex flex-col gap-2")
+              .attrs({ "data-testid": "app-settings-connectors-section" })
+              .children(
+                h.span.class("oa-text-13 font-medium text-primary").children("Connectors"),
+                model.mcpActionError
+                  ? Alert(h, {
+                      color: "danger",
+                      variant: "soft",
+                      description: model.mcpActionError,
+                      attrs: { "data-testid": "app-settings-mcp-error" }
+                    })
+                  : null,
+                ...model.mcpConnectors.map((c) => {
+                  const isConnected = c.enabled && c.needsAuth !== true
+                  const needsAuth = c.needsAuth === true
+                  return h.div
+                    .class("flex items-center justify-between gap-2")
+                    .attrs({ "data-testid": `app-settings-mcp-row-${c.name}` })
+                    .children(
+                      h.div.class("flex items-center gap-2 min-w-0").children(
+                        RingGlyph(h, {
+                          state: isConnected ? "semantic" : "idle",
+                          ...(isConnected ? { tone: "ok" as const } : {}),
+                          size: 10
+                        }),
+                        h.span
+                          .class("oa-text-12 text-primary truncate")
+                          .children(c.displayName || c.name)
+                      ),
+                      h.div.class("flex items-center gap-1.5").children(
+                        needsAuth
+                          ? Button(h, {
+                              color: "primary",
+                              variant: "solid",
+                              size: "xs",
+                              disabled: model.mcpActionBusy,
+                              attrs: { "data-testid": `app-settings-mcp-connect-${c.name}` },
+                              onClick: AppMsg.McpConnectRequested({
+                                serverId: c.id,
+                                catalogId: c.catalogId ?? null
+                              }),
+                              children: "Connect"
+                            })
+                          : c.transport !== "stdio"
+                            ? Button(h, {
+                                color: "secondary",
+                                variant: "ghost",
+                                size: "xs",
+                                disabled: model.mcpActionBusy,
+                                attrs: { "data-testid": `app-settings-mcp-reconnect-${c.name}` },
+                                onClick: AppMsg.McpConnectRequested({
+                                  serverId: c.id,
+                                  catalogId: c.catalogId ?? null
+                                }),
+                                children: "Reconnect"
+                              })
+                            : null,
+                        Button(h, {
+                          color: "secondary",
+                          variant: "ghost",
+                          size: "xs",
+                          disabled: model.mcpActionBusy,
+                          attrs: { "data-testid": `app-settings-mcp-remove-${c.name}` },
+                          onClick: AppMsg.McpRemoveRequested({ serverId: c.id }),
+                          children: "Remove"
+                        })
+                      )
+                    )
+                }),
+                !hasLinear
+                  ? h.div
+                      .class("flex items-center justify-between gap-2")
+                      .attrs({ "data-testid": "app-settings-mcp-row-linear" })
+                      .children(
+                        h.div.class("flex items-center gap-2 min-w-0").children(
+                          RingGlyph(h, { state: "idle", size: 10 }),
+                          h.span.class("oa-text-12 text-primary truncate").children("Linear")
+                        ),
+                        Button(h, {
+                          color: "primary",
+                          variant: "solid",
+                          size: "xs",
+                          disabled: model.mcpActionBusy,
+                          attrs: { "data-testid": "app-settings-mcp-connect-linear" },
+                          onClick: AppMsg.McpConnectRequested({
+                            serverId: null,
+                            catalogId: "linear"
+                          }),
+                          children: "Connect"
+                        })
+                      )
+                  : null
+              )
+          })()
+        : null,
+
+      // 4. Privacy & App Controls
       h.section
         .class("rounded-lg border border-default bg-surface-secondary p-3 flex flex-col gap-2")
         .attrs({ "data-testid": "app-settings-controls-section" })

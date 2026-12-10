@@ -10,6 +10,8 @@ import { fetchIdeWorkspaceFile } from "../../services/IdeWorkspace.ts"
 import { fetchSchemaJsonEffect, type HttpJsonError } from "../../services/fetchSchemaJson.ts"
 import { RsiCardActionClient } from "../../services/RsiCardActionClient.ts"
 import { LoadAppConversation } from "../commands.ts"
+import { getAppIdeBridge } from "../bridge.ts"
+import { parseAppMcpConnectors } from "../chatInfoSchemas.ts"
 import { AppMsg } from "../msg.ts"
 import { isAppInteractiveAuth } from "../schemas.ts"
 import { defineAppUpdateHandlers } from "./types.ts"
@@ -132,6 +134,105 @@ const ExecuteAppChatInfoRsiCmd = Command.make(
   }
 )
 
+const ConnectAppMcpConnectorCmd = Command.make(
+  "openagents/AppMcpConnectConnector",
+  {
+    args: {
+      serverId: Schema.NullOr(Schema.String),
+      catalogId: Schema.NullOr(Schema.String)
+    },
+    mode: "queue"
+  },
+  ({ serverId, catalogId }) =>
+    Effect.promise(async () => {
+      const bridge = getAppIdeBridge()
+      if (!bridge?.invokeIde) {
+        return AppMsg.McpActionSettled({ ok: false, error: "Unavailable" })
+      }
+      try {
+        let resolvedServerId = serverId?.trim() ?? ""
+        if (!resolvedServerId && catalogId?.trim()) {
+          const addRes = await bridge.invokeIde<Record<string, unknown>>("mcpAddFromCatalog", {
+            catalogId: catalogId.trim()
+          })
+          if (addRes?.["ok"] === false) {
+            return AppMsg.McpActionSettled({
+              ok: false,
+              error: typeof addRes["error"] === "string" ? addRes["error"] : "Failed"
+            })
+          }
+          const srv = recOf(addRes?.["server"])
+          resolvedServerId = typeof srv["id"] === "string" ? srv["id"].trim() : ""
+        }
+        if (!resolvedServerId) {
+          return AppMsg.McpActionSettled({ ok: false, error: "Missing" })
+        }
+        const oauthRes = await bridge.invokeIde<Record<string, unknown>>("mcpStartOAuth", {
+          serverId: resolvedServerId,
+          openBrowser: true
+        })
+        const connectors =
+          oauthRes?.["mcpState"] !== undefined
+            ? [...parseAppMcpConnectors(oauthRes["mcpState"])]
+            : undefined
+        if (oauthRes?.["ok"] === false) {
+          return AppMsg.McpActionSettled({
+            ok: false,
+            ...(connectors !== undefined ? { connectors } : {}),
+            error: typeof oauthRes["error"] === "string" ? oauthRes["error"] : "Failed"
+          })
+        }
+        return AppMsg.McpActionSettled({
+          ok: true,
+          ...(connectors !== undefined ? { connectors } : {}),
+          error: null
+        })
+      } catch (err) {
+        return AppMsg.McpActionSettled({
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed"
+        })
+      }
+    })
+)
+
+const RemoveAppMcpConnectorCmd = Command.make(
+  "openagents/AppMcpRemoveConnector",
+  {
+    args: { serverId: Schema.String },
+    mode: "queue"
+  },
+  ({ serverId }) =>
+    Effect.promise(async () => {
+      const bridge = getAppIdeBridge()
+      if (!bridge?.invokeIde) {
+        return AppMsg.McpActionSettled({ ok: false, error: "Unavailable" })
+      }
+      try {
+        const res = await bridge.invokeIde<Record<string, unknown>>("mcpRemoveServer", {
+          serverId: serverId.trim()
+        })
+        const connectors =
+          res?.["mcpState"] !== undefined
+            ? [...parseAppMcpConnectors(res["mcpState"])]
+            : undefined
+        return AppMsg.McpActionSettled({
+          ok: res?.["ok"] !== false,
+          ...(connectors !== undefined ? { connectors } : {}),
+          error:
+            res?.["ok"] === false && typeof res["error"] === "string"
+              ? res["error"]
+              : null
+        })
+      } catch (err) {
+        return AppMsg.McpActionSettled({
+          ok: false,
+          error: err instanceof Error ? err.message : "Failed"
+        })
+      }
+    })
+)
+
 export const chatInfoHandlers = defineAppUpdateHandlers({
   ToggledChatInfoSidebar: ($) => {
     if (!isAppInteractiveAuth($.model.authState)) return $.model
@@ -210,7 +311,24 @@ export const chatInfoHandlers = defineAppUpdateHandlers({
   },
 
   McpConnectorsReceived: ($, { connectors }) =>
-    $.evolve({ mcpConnectors: [...connectors] }),
+    $.evolve({ mcpConnectors: [...connectors], mcpActionBusy: false, mcpActionError: null }),
+
+  McpConnectRequested: ($, { serverId, catalogId }) =>
+    $.evolve({ mcpActionBusy: true, mcpActionError: null }).run(
+      ConnectAppMcpConnectorCmd.make({ serverId, catalogId })
+    ),
+
+  McpRemoveRequested: ($, { serverId }) =>
+    $.evolve({ mcpActionBusy: true, mcpActionError: null }).run(
+      RemoveAppMcpConnectorCmd.make({ serverId })
+    ),
+
+  McpActionSettled: ($, { connectors, error }) =>
+    $.evolve({
+      mcpActionBusy: false,
+      mcpActionError: error,
+      ...(connectors !== undefined ? { mcpConnectors: [...connectors] } : {})
+    }),
 
   ChatInfoClosedPreview: ($) => $.evolve({ chatInfoPreview: null }),
 

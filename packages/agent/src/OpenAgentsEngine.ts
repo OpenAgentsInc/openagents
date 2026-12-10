@@ -115,7 +115,9 @@ import {
   replyPermission as replyPermissionFn,
   replyQuestion as replyQuestionFn,
   revertLastTurn as revertLastTurnFn,
+  syncManagedMcpServers as syncManagedMcpServersFn,
   toggleMcpServer as toggleMcpServerFn,
+  type SyncManagedMcpResult,
   waitForIdle as waitForIdleFn,
   waitForIdleEffect as waitForIdleEffectFn,
   waitForIdleTree as waitForIdleTreeFn
@@ -1405,33 +1407,13 @@ export class OpenAgentsEngine {
     return removeSavedPermissionFn(this.ctx, id)
   }
 
-  async listMcpServers(): Promise<
-    ReadonlyArray<{ readonly name: string; readonly status: string; readonly error: string }>
-  > {
-    return listMcpServersFn(this.ctx)
-  }
-
-  async toggleMcpServer(name: string, connect: boolean): Promise<{ readonly ok: boolean; readonly error?: string }> {
-    return toggleMcpServerFn(this.ctx, name, connect)
-  }
-
-  async askSideQuestion(
-    question: string
-  ): Promise<{ readonly ok: boolean; readonly answer: string; readonly error?: string }> {
-    return askSideQuestionFn(this.ctx, question)
-  }
-
-  waitForIdleEffect(conversationId?: string): Effect.Effect<void, AgentTurnError> {
-    return waitForIdleEffectFn(this.ctx, conversationId)
-  }
-
-  async waitForIdle(conversationId?: string): Promise<void> {
-    return waitForIdleFn(this.ctx, conversationId)
-  }
-
-  async waitForIdleTree(conversationId?: string): Promise<void> {
-    return waitForIdleTreeFn(this.ctx, conversationId)
-  }
+  async listMcpServers(): Promise<ReadonlyArray<{ readonly name: string; readonly status: string; readonly error: string }>> { return listMcpServersFn(this.ctx) }
+  async toggleMcpServer(name: string, connect: boolean): Promise<{ readonly ok: boolean; readonly error?: string }> { return toggleMcpServerFn(this.ctx, name, connect) }
+  async syncManagedMcpServers(servers: ReadonlyArray<import("@openagentsinc/effect-acp").AcpMcpServer>): Promise<SyncManagedMcpResult> { return syncManagedMcpServersFn(this.ctx, servers) }
+  async askSideQuestion(question: string): Promise<{ readonly ok: boolean; readonly answer: string; readonly error?: string }> { return askSideQuestionFn(this.ctx, question) }
+  waitForIdleEffect(conversationId?: string): Effect.Effect<void, AgentTurnError> { return waitForIdleEffectFn(this.ctx, conversationId) }
+  async waitForIdle(conversationId?: string): Promise<void> { return waitForIdleFn(this.ctx, conversationId) }
+  async waitForIdleTree(conversationId?: string): Promise<void> { return waitForIdleTreeFn(this.ctx, conversationId) }
 
   async getSessionContext(sessionId?: Session.ID): Promise<ReadonlyArray<unknown>> {
     return getSessionContextFn(this.ctx, sessionId)

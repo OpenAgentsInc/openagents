@@ -317,6 +317,16 @@ export const AppMsg = UiSchema.TaggedEnum({
   },
   RequestedOpenClaudeDelegateSettings: {},
   McpConnectorsReceived: { connectors: Schema.Array(AppMcpConnectorInfo) },
+  McpConnectRequested: {
+    serverId: Schema.NullOr(Schema.String),
+    catalogId: Schema.NullOr(Schema.String)
+  },
+  McpRemoveRequested: { serverId: Schema.String },
+  McpActionSettled: {
+    ok: Schema.Boolean,
+    connectors: Schema.optional(Schema.Array(AppMcpConnectorInfo)),
+    error: Schema.NullOr(Schema.String)
+  },
   RequestedLogout: {},
   InsertedMentionText: { text: Schema.String },
 

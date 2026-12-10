@@ -28,6 +28,7 @@
     "typescript": "catalog:"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
     "@types/node": "catalog:",
     "vitest": "catalog:"
   }

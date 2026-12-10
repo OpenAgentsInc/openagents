@@ -132,6 +132,60 @@ export interface ManagedMcpServerRecord {
   readonly updatedAtMs: number
 }
 
+/**
+ * Returns `true` when a managed remote MCP server requires OAuth or bearer
+ * authentication that is not yet configured (or has been flagged as expired).
+ * Never reports an unauthenticated OAuth server (like Linear before OAuth) as connected.
+ */
+export const mcpServerNeedsAuth = (
+  srv: Pick<
+    ManagedMcpServerRecord,
+    | "transport"
+    | "hasAccessToken"
+    | "signInRequired"
+    | "secretHeaderKeys"
+    | "headers"
+    | "oauth"
+    | "catalogId"
+    | "url"
+  >
+): boolean => {
+  if (srv.signInRequired === true) return true
+  if (srv.transport === "stdio") return false
+  if (srv.hasAccessToken) return false
+  if (
+    srv.secretHeaderKeys?.some((k) => k.trim().toLowerCase() === "authorization")
+  ) {
+    return false
+  }
+  if (
+    srv.headers !== undefined &&
+    Object.entries(srv.headers).some(
+      ([k, v]) => k.trim().toLowerCase() === "authorization" && v.trim().length > 0
+    )
+  ) {
+    return false
+  }
+  if (srv.oauth !== undefined) return true
+  if (srv.catalogId) {
+    const byCatalog = RECOMMENDED_LOCAL_MCP_CATALOG.find(
+      (entry) => entry.catalogId === srv.catalogId
+    )
+    if (byCatalog?.supportsOAuth) return true
+  }
+  const cleanUrl = (srv.url ?? "").trim().toLowerCase().replace(/\/+$/, "")
+  if (cleanUrl) {
+    const byUrl = RECOMMENDED_LOCAL_MCP_CATALOG.find(
+      (entry) =>
+        entry.supportsOAuth &&
+        entry.url !== undefined &&
+        cleanUrl.startsWith(entry.url.toLowerCase().replace(/\/+$/, ""))
+    )
+    if (byUrl) return true
+  }
+  return false
+}
+
 export interface SessionMcpToolOverrides {
   /** Server IDs or names explicitly enabled for this session (overrides repo exclusions). */
   readonly enabledServerIds?: ReadonlyArray<string> | undefined

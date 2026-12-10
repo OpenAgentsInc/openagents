@@ -11,7 +11,7 @@ import {
   isLocalModelSelection,
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
-} from "./providers/byokDesktopHelpers.ts"
+} from "@openagentsinc/agent/providers/byokDesktopHelpers.ts"
 import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import type { DesktopPrefs } from "./storage.ts"
 import type { DesktopWindowBus } from "./windows/windowBus.ts"

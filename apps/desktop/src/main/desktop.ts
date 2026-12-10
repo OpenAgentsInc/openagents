@@ -46,6 +46,7 @@ import {
   type DesktopMainManagedRuntime
 } from "./mainRuntime.ts"
 import { createDesktopEngineEventHandler } from "./engineEventBridge.ts"
+import { syncDesktopMcpServersToEngine } from "./ipc/antigravityAndMcpIpc.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
 import {
@@ -656,6 +657,7 @@ function ensureRuntime(): DesktopRuntime {
     .start()
     .then(({ baseUrl }) => {
       if (!rt) return
+      syncDesktopMcpServersToEngine(rt)
       let userDataDir: string | undefined
       try {
         userDataDir = app.getPath("userData")
@@ -701,6 +703,7 @@ function applyWorkingDirectory(rawPath: string): boolean {
   rt.recentCwds = savePersistedCwdState(canonical, updated)
   rt.logger.info("workspace", `Switched cwd to ${canonical}`)
   rt.windowBus.pushCwdStateToWeb()
+  syncDesktopMcpServersToEngine(rt, canonical)
   void rt.windowBus.refreshGitStatusAndPush().catch((err) => {
     recordNonFatalError("desktop/main", err, "cwd-refresh-git")
   })

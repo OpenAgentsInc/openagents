@@ -7,6 +7,7 @@ import {
   buildMcpOAuthAuthorizeUrl,
   createMcpOAuthPkceBinding,
   discoverAndRegisterMcpOAuth,
+  mcpServerNeedsAuth,
   normalizeLegacyMcpServerUrl,
   RECOMMENDED_LOCAL_MCP_CATALOG,
   syncExternalAgentDelegatesNamespace,
@@ -19,6 +20,7 @@ import {
   DEFAULT_MCP_OAUTH_CLIENT_ID,
   exchangeMcpOAuthAuthorizationCode
 } from "@openagentsinc/agent/mcp/sessionMcpHost.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { ImportDiscoveredMcpServerItem, McpSecretCipher } from "../mcp/desktopMcpStore.ts"
 import { verifyArtifactFrameProcessIsolation } from "../security/artifactFrameAndTls.ts"
 import type { DesktopPrefs } from "../storage.ts"
@@ -298,6 +300,7 @@ const completeMcpOAuthBinding = async (
       rt.sessionMcpHost?.clearSignInRequired?.(binding.serverId)
       rt.sessionMcpHost?.revokeServerRelays?.(binding.serverId)
     }
+    syncDesktopMcpServersToEngine(rt)
     const mcpState = buildMcpStateSnapshot(ctx)
     ctx.pushIdeEventToWeb({ kind: "mcp_state", mcpState })
     return { ok: true, serverId: binding.serverId, mcpState }
@@ -429,13 +432,45 @@ export function isMcpOrReviewSessionMethod(method: string): boolean {
   return MCP_AND_REVIEW_SESSION_METHODS.has(method)
 }
 
+export function syncDesktopMcpServersToEngine(
+  rt: {
+    readonly activeCwd: string
+    readonly sessionMcpHost?: {
+      readonly getPort?: () => number
+      readonly getOpenCodeMcpDeclarationsForWorkspace?: (opts?: {
+        readonly repoRoot?: string | undefined
+      }) => ReadonlyArray<never> | ReadonlyArray<unknown>
+    } | null
+    readonly engine?: {
+      readonly syncManagedMcpServers?: (servers: never) => Promise<unknown>
+    } | null
+  },
+  repoRootOverride?: string
+): void {
+  const host = rt.sessionMcpHost
+  const engine = rt.engine
+  if (!host?.getOpenCodeMcpDeclarationsForWorkspace || !engine?.syncManagedMcpServers) return
+  if (typeof host.getPort === "function" && host.getPort() <= 0) return
+  const repoRoot =
+    typeof repoRootOverride === "string" && repoRootOverride.trim().length > 0
+      ? repoRootOverride.trim()
+      : rt.activeCwd
+  const declarations = host.getOpenCodeMcpDeclarationsForWorkspace({ repoRoot })
+  void engine.syncManagedMcpServers(declarations as never).catch((err) => {
+    recordNonFatalError("desktop/mcp-ipc", err, "sync-managed-mcp-servers")
+  })
+}
+
 export function buildMcpStateSnapshot(ctx: IdeInvokeContext, repoRootOverride?: string) {
   const rt = ctx.ensureRuntime()
   const repoRoot =
     typeof repoRootOverride === "string" && repoRootOverride.trim().length > 0
       ? repoRootOverride.trim()
       : rt.activeCwd
-  const servers = rt.mcpStore.listServers()
+  const servers = rt.mcpStore.listServers().map((s) => ({
+    ...s,
+    needsAuth: mcpServerNeedsAuth(s)
+  }))
   const excludedServerIds = [...rt.mcpStore.getExcludedServerIdsForRepo(repoRoot)]
   const revision = rt.mcpStore.getRevision()
   return {
@@ -655,6 +690,7 @@ export async function handleMcpOrReviewSessionInvoke(
   const rt = ctx.ensureRuntime()
 
   const broadcastMcpState = (repoRootOverride?: string) => {
+    syncDesktopMcpServersToEngine(rt, repoRootOverride)
     const mcpState = buildMcpStateSnapshot(ctx, repoRootOverride)
     ctx.pushIdeEventToWeb({ kind: "mcp_state", mcpState })
     return mcpState

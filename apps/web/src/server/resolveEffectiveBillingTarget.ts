@@ -57,12 +57,15 @@ export const resolveEffectiveBillingTarget = (
         const details = yield* input.teamProjectStore
           .getTeam(cleanAccountId, requestedTeamId)
           .pipe(Effect.orElseSucceed(() => null))
-        if (details === null) {
+        if (details === null || details.team.status === "archived") {
           if (strict) {
             return {
               ok: false as const,
               status: 403 as const,
-              error: `You do not have access to team ${requestedTeamId}.`,
+              error:
+                details === null
+                  ? `You do not have access to team ${requestedTeamId}.`
+                  : `Team ${requestedTeamId} is archived.`,
               teamId: requestedTeamId
             }
           }

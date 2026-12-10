@@ -3,11 +3,13 @@ import path from "node:path"
 import { AbsolutePath, Location, type OpenCode } from "@opencode/sdk/effect"
 import {
   Form,
+  Mcp,
   Permission,
   PermissionSaved,
   Session,
   SessionMessage
 } from "@opencode/schema"
+import type { AcpMcpServer } from "@openagentsinc/effect-acp"
 import { Duration, Effect } from "effect"
 import { AgentTurnError } from "./agentRuntimeErrors.ts"
 import {
@@ -424,6 +426,110 @@ export async function toggleMcpServer(
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) }
   }
+}
+
+export interface SyncManagedMcpResult {
+  readonly added: ReadonlyArray<string>
+  readonly removed: ReadonlyArray<string>
+  readonly errors: ReadonlyArray<string>
+}
+
+export function toOpenCodeMcpServerConfig(
+  decl: AcpMcpServer
+): Mcp.LocalConfig | Mcp.RemoteConfig | null {
+  if ("command" in decl && typeof decl.command === "string") {
+    const cmd = decl.command.trim()
+    if (!cmd) return null
+    const envObj: Record<string, string> = {}
+    if (Array.isArray(decl.env)) {
+      for (const item of decl.env) {
+        if (item.name.trim().length > 0) envObj[item.name.trim()] = item.value
+      }
+    } else if (decl.env && typeof decl.env === "object") {
+      for (const [k, v] of Object.entries(decl.env)) {
+        if (k.trim().length > 0 && typeof v === "string") envObj[k.trim()] = v
+      }
+    }
+    return Mcp.LocalConfig.make({
+      type: "local",
+      command: [cmd, ...(decl.args ?? [])],
+      ...(Object.keys(envObj).length > 0 ? { environment: envObj } : {}),
+      disabled: false
+    })
+  }
+  if (!("url" in decl) || typeof decl.url !== "string") return null
+  const url = decl.url.trim()
+  if (!url) return null
+  const headersObj: Record<string, string> = {}
+  for (const h of decl.headers ?? []) {
+    if (h.name.trim().length > 0) {
+      headersObj[h.name.trim()] = h.value
+    }
+  }
+  return Mcp.RemoteConfig.make({
+    type: "remote",
+    url,
+    ...(Object.keys(headersObj).length > 0 ? { headers: headersObj } : {}),
+    oauth: false,
+    disabled: false
+  })
+}
+
+export async function syncManagedMcpServers(
+  ctx: OpenAgentsEngineContext,
+  servers: ReadonlyArray<AcpMcpServer>,
+  opts?: { readonly ocOverride?: OpenCode.Interface | null | undefined }
+): Promise<SyncManagedMcpResult> {
+  ctx.managedMcpDeclarations = [...servers]
+  const oc = opts?.ocOverride ?? ctx.opencode
+  if (!oc || ctx.closed) {
+    return { added: [], removed: [], errors: [] }
+  }
+  const desiredByName = new Map<string, AcpMcpServer>()
+  for (const decl of servers) {
+    const cleanName = decl.name.trim()
+    if (!cleanName) continue
+    desiredByName.set(cleanName, decl)
+  }
+
+  const removed: Array<string> = []
+  const added: Array<string> = []
+  const errors: Array<string> = []
+  const location = { directory: ctx.cwd }
+
+  for (const prevName of [...ctx.syncedManagedMcpNames]) {
+    if (desiredByName.has(prevName)) continue
+    try {
+      await ctx.runPromise(
+        oc.experimental.mcp.remove({ server: prevName, location }).pipe(
+          Effect.timeoutOption(Duration.seconds(5)),
+          Effect.ignore
+        )
+      )
+      ctx.syncedManagedMcpNames.delete(prevName)
+      removed.push(prevName)
+    } catch (err) {
+      errors.push(`remove ${prevName}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  for (const [name, decl] of desiredByName.entries()) {
+    const config = toOpenCodeMcpServerConfig(decl)
+    if (!config) continue
+    try {
+      await ctx.runPromise(
+        oc.experimental.mcp.add({ server: name, location, config }).pipe(
+          Effect.timeoutOption(Duration.seconds(8))
+        )
+      )
+      ctx.syncedManagedMcpNames.add(name)
+      added.push(name)
+    } catch (err) {
+      errors.push(`add ${name}: ${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+
+  return { added, removed, errors }
 }
 
 /**

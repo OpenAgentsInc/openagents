@@ -1421,6 +1421,8 @@ export const AppModel = Schema.Struct({
   claudeDelegateError: Schema.NullOr(Schema.String),
   tbenchTasks: Schema.Array(ComposerTBenchTaskOption),
   mcpConnectors: Schema.Array(AppMcpConnectorInfo),
+  mcpActionBusy: Schema.Boolean,
+  mcpActionError: Schema.NullOr(Schema.String),
   swarm: AppSwarmUiState,
   draft: Schema.String,
   attachments: Schema.Array(ImageAttachment),

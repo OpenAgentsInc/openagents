@@ -32,6 +32,7 @@ import {
   auditEffectRatchetFile,
   auditEffectWorkspaceRatchet
 } from "./check-effect-ratchet.mjs"
+import { auditProductReliabilityGuards } from "./check-product-guards.mjs"
 
 export { EFFECT_RATCHET_CEILINGS, auditEffectRatchetFile, auditEffectWorkspaceRatchet }
 
@@ -852,6 +853,9 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
   // 7. Effect v4 architecture ratchet gates (hard-zero EventEmitter / plain Error + monotonic ceilings, #14547)
   const effectRatchet = await auditEffectWorkspaceRatchet(monorepoRoot)
   violations.push(...effectRatchet.violations)
+
+  // 8. Product reliability guards (org-credit fallback, no fake draft-slash nav, truthful MCP dots, Local<->Cloud auth)
+  violations.push(...(await auditProductReliabilityGuards(rootDir, monorepoRoot)))
 
   return {
     ok: violations.length === 0,

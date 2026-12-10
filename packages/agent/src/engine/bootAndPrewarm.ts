@@ -36,6 +36,7 @@ import {
 } from "./engineTypes.ts"
 import { handleOpenCodeEvent } from "./eventProjector.ts"
 import { makeOpenAgentsOpenCodeLayer } from "./openCodeLayer.ts"
+import { syncManagedMcpServers } from "./sessionOperations.ts"
 
 const activeQwen4PrewarmByCtx = new WeakMap<OpenAgentsEngineContext, AbortController>()
 
@@ -554,6 +555,12 @@ export function bootEffect(
     yield* Deferred.await(streamConnected).pipe(
       Effect.timeoutOption(Duration.seconds(5))
     )
+
+    if (ctx.managedMcpDeclarations.length > 0) {
+      yield* Effect.promise(() =>
+        syncManagedMcpServers(ctx, ctx.managedMcpDeclarations, { ocOverride: oc })
+      ).pipe(Effect.ignore, Effect.forkIn(scope))
+    }
 
     return oc
   }).pipe(

@@ -42,10 +42,11 @@ import {
   resolveMcpOAuthClientConfig,
   verifyMcpOAuthCallbackBinding
 } from "./mcpGatewayHelpers.ts"
-import type {
-  ManagedMcpServerRecord,
-  ScopedMcpGatewayBinding,
-  SessionMcpToolOverrides
+import {
+  mcpServerNeedsAuth,
+  type ManagedMcpServerRecord,
+  type ScopedMcpGatewayBinding,
+  type SessionMcpToolOverrides
 } from "./mcpTypes.ts"
 
 export {
@@ -590,6 +591,32 @@ export class SessionMcpHost {
     }
 
     return out
+  }
+
+  /**
+   * Builds MCP server declarations for OpenAgents Desktop's own `OpenAgentsEngine`
+   * (OpenCode runtime), excluding internal delegate control planes (`openagents`,
+   * `q-context`) and remote OAuth servers that have not yet been signed into.
+   */
+  getOpenCodeMcpDeclarationsForWorkspace(opts?: {
+    readonly repoRoot?: string | undefined
+  }): ReadonlyArray<AcpMcpServer> {
+    if (this.port <= 0) return []
+    const repoRoot = (opts?.repoRoot ?? this.opts.getWorkspaceDir()).trim()
+    const managedByName = new Map(
+      this.opts.getManagedServers().map((s) => [s.name, s] as const)
+    )
+    const all = this.buildChildMcpServers({
+      sessionId: "desktop-opencode",
+      harness: "opencode",
+      repoRoot
+    })
+    return all.filter((decl) => {
+      if (decl.name === "openagents" || decl.name === "q-context") return false
+      const srv = managedByName.get(decl.name)
+      if (srv && mcpServerNeedsAuth(srv)) return false
+      return true
+    })
   }
 
   /**

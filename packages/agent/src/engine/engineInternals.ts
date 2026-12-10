@@ -1,5 +1,6 @@
 import path from "node:path"
 import type { OpenCode } from "@opencode/sdk/effect"
+import type { AcpMcpServer } from "@openagentsinc/effect-acp"
 import type { Session } from "@opencode/schema"
 import { Effect, Layer, ManagedRuntime, type Scope } from "effect"
 import { DynamicToolRegistry } from "../dynamicTools.ts"
@@ -209,6 +210,8 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly inFlightPrewarmByEndpoint: Map<string, Promise<InferencePrewarmResult>>
   readonly turnPerfBySession: Map<string, TurnPerfState>
   usage: EngineUsageSnapshot
+  managedMcpDeclarations: ReadonlyArray<AcpMcpServer>
+  readonly syncedManagedMcpNames: Set<string>
 }
 
 export const createOpenAgentsEngineContext = (
@@ -327,6 +330,8 @@ export const createOpenAgentsEngineContext = (
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
       costUsd: 0
-    }
+    },
+    managedMcpDeclarations: [],
+    syncedManagedMcpNames: new Set<string>()
   }
 }

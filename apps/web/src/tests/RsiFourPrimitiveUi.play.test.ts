@@ -149,6 +149,8 @@ const makeTestDesktopAppModel = (messages: ReadonlyArray<AppMessage>): AppModel 
   claudeDelegateError: null,
   tbenchTasks: [],
   mcpConnectors: [],
+  mcpActionBusy: false,
+  mcpActionError: null,
   swarm: INITIAL_APP_SWARM_UI_STATE,
   draft: "",
   attachments: [],

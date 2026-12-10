@@ -1133,6 +1133,7 @@ export {
   type ExternalAgentDelegatesRegistryInput
 } from "./delegates/externalDelegatesNamespace.ts"
 export {
+  mcpServerNeedsAuth,
   RECOMMENDED_LOCAL_MCP_CATALOG,
   type DiffCommentRecord,
   type DiscoveredSkillEntry,

@@ -26,7 +26,7 @@ import {
   isAgentQModelId
 } from "../agentQProviderPlugin.ts"
 import type { EngineImageAttachment } from "../engine/engineTypes.ts"
-import { parseModelRef } from "../engine/openCodeLayer.ts"
+import { parseModelRef } from "../engine/parseModelRef.ts"
 import {
   DEFAULT_FIREWORKS_CONTEXT_TOKENS,
   DEFAULT_FIREWORKS_OUTPUT_TOKENS,

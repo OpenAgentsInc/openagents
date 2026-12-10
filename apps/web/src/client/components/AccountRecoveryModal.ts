@@ -84,7 +84,7 @@ const LoadRecoveryStatusCmd = Command.make(
           e2eeEnabled: false,
           isUnlocked: false,
           deviceCount: 0,
-          error: err instanceof Error ? err.message : "Unable to load encryption status."
+          error: err instanceof Error ? err.message : "Load failed."
         })
       }
     })
@@ -112,7 +112,7 @@ const GenerateRecoveryKeyCmd = Command.make(
         return AccountRecoveryModalMessage.SettledGenerateKey({
           ok: false,
           key: null,
-          error: err instanceof Error ? err.message : "Unable to generate recovery key."
+          error: err instanceof Error ? err.message : "Generate failed."
         })
       }
     })
@@ -144,7 +144,7 @@ const UnlockWithRecoveryKeyCmd = Command.make(
       } catch (err) {
         return AccountRecoveryModalMessage.SettledUnlock({
           ok: false,
-          error: err instanceof Error ? err.message : "Recovery key was not accepted."
+          error: err instanceof Error ? err.message : "Key rejected."
         })
       }
     })
@@ -246,7 +246,7 @@ export const AccountRecoveryModal = Html.component({
     SettledCopyKey: ($, { copied }) =>
       $.evolve({
         copied,
-        notice: copied ? "Recovery key copied to clipboard." : "Clipboard unavailable."
+        notice: copied ? "Copied." : "Copy failed."
       }),
     UpdatedUnlockDraft: ($, { value }) => $.evolve({ unlockDraft: value, error: null }),
     SubmittedUnlock: ($) => {
@@ -274,14 +274,14 @@ export const AccountRecoveryModal = Html.component({
   view: (h, model) => {
     const accountId = h.props.accountId?.trim() ?? ""
     const statusLabel = !accountId
-      ? "Log in for encryption."
+      ? "Log in."
       : model.loadedForAccount === accountId
         ? model.isUnlocked
           ? `Unlocked · ${model.deviceCount} ${model.deviceCount === 1 ? "device" : "devices"}`
           : model.e2eeEnabled
-            ? "Locked on this device"
+            ? "Locked"
             : "Ready"
-        : "Excluded from chat"
+        : "Pending"
     const keyDisplay =
       model.generatedKey !== null
         ? model.revealed
