@@ -159,11 +159,44 @@ interface KokoroModelHandle {
       sampling_rate: number
     }>
   }
+  readonly Tensor: new (
+    type: string,
+    data: Float32Array | Array<number> | BigInt64Array,
+    dims: Array<number>
+  ) => unknown
+  readonly phonemize: ((text: string, lang?: string) => Promise<Array<string>>) | null
   readonly voicesDir: Map<string, Float32Array>
 }
 
 let kokoroPromise: Promise<KokoroModelHandle | null> | null = null
 let kokoroLoaded = false
+
+function splitSentencesForPauses(text: string): Array<string> {
+  const clean = text.replace(/<[^>]+>/g, " ").replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim()
+  if (!clean) return []
+  const matches = clean.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g)
+  return (matches ?? [clean]).map((s) => s.trim()).filter(Boolean)
+}
+
+function trimFloatAudio(samples: Float32Array, padStart = 360, padEnd = 600): Float32Array {
+  let st = 0
+  let en = samples.length
+  while (st < en && Math.abs(samples[st] ?? 0) < 0.0012) st++
+  while (en > st && Math.abs(samples[en - 1] ?? 0) < 0.0012) en--
+  if (en - st < 240) return samples
+  return samples.subarray(Math.max(0, st - padStart), Math.min(samples.length, en + padEnd))
+}
+
+function concatFloatChunks(chunks: ReadonlyArray<Float32Array>): Float32Array {
+  const total = chunks.reduce((acc, c) => acc + c.length, 0)
+  const merged = new Float32Array(total)
+  let off = 0
+  for (const c of chunks) {
+    merged.set(c, off)
+    off += c.length
+  }
+  return merged
+}
 
 async function getKokoro(): Promise<KokoroModelHandle | null> {
   if (!kokoroPromise) {
@@ -177,13 +210,33 @@ async function getKokoro(): Promise<KokoroModelHandle | null> {
             ) => Promise<KokoroModelHandle["tts"]>
           }
         }
+        const transformers = (await import("@huggingface/transformers")) as {
+          Tensor: KokoroModelHandle["Tensor"]
+        }
+        let phonemizeFn: KokoroModelHandle["phonemize"] = null
+        try {
+          const phMod = (await import("phonemizer")) as {
+            phonemize?: (text: string, lang?: string) => Promise<Array<string>>
+            default?: { phonemize?: (text: string, lang?: string) => Promise<Array<string>> }
+          }
+          phonemizeFn = phMod.phonemize ?? phMod.default?.phonemize ?? null
+        } catch (err) {
+          console.warn("[sarah-cloud-gpu] phonemizer import failed:", err)
+        }
         const tts = await mod.KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
           dtype: "fp32",
           device: "cpu"
         })
         kokoroLoaded = true
-        console.log("[sarah-cloud-gpu] Kokoro-82M fp32 ONNX loaded")
-        return { tts, voicesDir: new Map<string, Float32Array>() }
+        console.log(
+          `[sarah-cloud-gpu] Kokoro-82M fp32 ONNX loaded (256d-blend=${phonemizeFn ? "enabled" : "fallback"})`
+        )
+        return {
+          tts,
+          Tensor: transformers.Tensor,
+          phonemize: phonemizeFn,
+          voicesDir: new Map<string, Float32Array>()
+        }
       } catch (err) {
         console.error("[sarah-cloud-gpu] Kokoro load error:", err)
         return null
@@ -221,7 +274,7 @@ async function synthesizeKokoro(
   })
 
   if (parts.length === 1 && parts[0]) {
-    const out = await handle.tts.generate(text, { voice: parts[0].name, speed: 1.02 })
+    const out = await handle.tts.generate(text, { voice: parts[0].name, speed: 0.94 })
     return {
       wav: float32ToWavBuffer(out.audio, out.sampling_rate || 24_000),
       engine: "kokoro-82m-onnx",
@@ -242,43 +295,41 @@ async function synthesizeKokoro(
     }
   }
 
-  // Use kokoro-js phonemizer + Tensor wrapper for exact blended style inference
-  const transformers = (await import("@huggingface/transformers")) as {
-    Tensor: new (type: string, data: Float32Array | BigInt64Array, dims: Array<number>) => unknown
-  }
-  const ttsAny = handle.tts as unknown as {
-    model: (inputs: Record<string, unknown>) => Promise<{ waveform: { data: Float32Array } }>
-    tokenizer: (
-      text: string,
-      opts?: Record<string, unknown>
-    ) => { input_ids: { dims: Array<number>; data: BigInt64Array } }
-  }
-  // Phonemize via kokoro-js internal phonemizer if exported, otherwise fall back to primary voice generate
-  const kokoroMod = (await import("kokoro-js")) as unknown as {
-    phonemize?: (text: string, lang?: string) => Promise<string>
-  }
-  if (typeof kokoroMod.phonemize === "function") {
-    const phonemes = await kokoroMod.phonemize(text, "a")
-    const tokenized = ttsAny.tokenizer(phonemes, { truncation: true })
-    const numTokens = Math.min(Math.max(tokenized.input_ids.data.length - 2, 0), 509)
-    const offset = numTokens * 256
-    const styleSlice = blended.slice(offset, offset + 256)
-    const styleTensor = new transformers.Tensor("float32", styleSlice, [1, 256])
-    const speedTensor = new transformers.Tensor("float32", new Float32Array([1.02]), [1])
-    const out = await ttsAny.model({
-      input_ids: tokenized.input_ids,
-      style: styleTensor,
-      speed: speedTensor
-    })
+  if (handle.phonemize) {
+    const lang = parts[0]!.name.startsWith("b") ? "en-gb" : "en-us"
+    const speed = 0.92
+    const pauseMs = 460
+    const sentences = splitSentencesForPauses(text)
+    const chunks: Array<Float32Array> = []
+    for (let i = 0; i < sentences.length; i++) {
+      const sent = sentences[i]!
+      const phArr = await handle.phonemize(sent, lang)
+      const phonemes = Array.isArray(phArr) ? phArr.join(" ") : String(phArr)
+      const tokenized = handle.tts.tokenizer(phonemes, { truncation: true })
+      const seqLen = tokenized.input_ids.dims[tokenized.input_ids.dims.length - 1] ?? 2
+      const offset = 256 * Math.min(Math.max(seqLen - 2, 0), 509)
+      const styleSlice = blended.slice(offset, offset + 256)
+      const styleTensor = new handle.Tensor("float32", styleSlice, [1, 256])
+      const speedTensor = new handle.Tensor("float32", [speed], [1])
+      const out = await handle.tts.model({
+        input_ids: tokenized.input_ids,
+        style: styleTensor,
+        speed: speedTensor
+      })
+      chunks.push(trimFloatAudio(out.waveform.data))
+      if (i < sentences.length - 1) {
+        chunks.push(new Float32Array(Math.floor((24_000 * pauseMs) / 1000)))
+      }
+    }
     return {
-      wav: float32ToWavBuffer(out.waveform.data, 24_000),
+      wav: float32ToWavBuffer(concatFloatChunks(chunks), 24_000),
       engine: "kokoro-82m-onnx-256d",
       voice: `kokoro:${spec}`
     }
   }
 
-  // Fallback to primary voice if internal phonemize symbol changed
-  const out = await handle.tts.generate(text, { voice: parts[0]!.name, speed: 1.02 })
+  // Fallback to primary voice if phonemizer package is missing
+  const out = await handle.tts.generate(text, { voice: parts[0]!.name, speed: 0.94 })
   return {
     wav: float32ToWavBuffer(out.audio, out.sampling_rate || 24_000),
     engine: "kokoro-82m-onnx",

@@ -91,7 +91,7 @@ cd /opt/sarah/models
 
 [[ -f Orpheus-3b-FT-Q8_0.gguf ]] || \
   curl -fL --retry 3 -o Orpheus-3b-FT-Q8_0.gguf \
-  "https://huggingface.co/isaiahbjork/orpheus-3b-0.1-ft-Q8_0-GGUF/resolve/main/Orpheus-3b-FT-Q8_0.gguf"
+  "https://huggingface.co/lex-au/Orpheus-3b-FT-Q8_0.gguf/resolve/main/Orpheus-3b-FT-Q8_0.gguf"
 
 [[ -f snac_24khz.onnx ]] || \
   curl -fL --retry 3 -o snac_24khz.onnx \
