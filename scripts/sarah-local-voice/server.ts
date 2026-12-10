@@ -73,40 +73,52 @@ const SOUL_MD_PATH = path.join(REPO_ROOT, "docs", "sarah", "SOUL.md")
 
 interface VoiceBlendPreset {
   readonly id: string
-  readonly group: "tactical" | "base" | "tag_blend" | "acoustic_ctx"
+  readonly group: "tactical" | "kokoro_base" | "orpheus_base"
   readonly label: string
   readonly voiceSpec: string
   readonly vibe: string
   readonly defaultTemp?: number
   readonly defaultSpeed?: number
+  readonly defaultPauseMs?: number
 }
 
+const KOKORO_VOICES = [
+  "af_sarah",
+  "af_kore",
+  "af_nicole",
+  "af_river",
+  "af_aoede",
+  "af_bella",
+  "af_nova",
+  "af_heart",
+  "af_sky",
+  "af_jessica",
+  "bf_emma",
+  "bf_isabella",
+  "bf_alice",
+  "bf_lily"
+] as const
+const KOKORO_VOICE_SET = new Set<string>(KOKORO_VOICES)
+
 const VOICE_BLEND_PRESETS: ReadonlyArray<VoiceBlendPreset> = [
-  // Tactical / Serious Sarah Target Matches (calibrated to 206.9 Hz median F0, -21.4 dBFS, 120 WPM)
-  { id: "tac-tara-zoe", group: "tactical", label: "★ tara + zoe · Tactical Match", voiceSpec: "blend:tara+zoe", vibe: "Closest pitch (205 Hz) & calm steady authority (temp 0.36)", defaultTemp: 0.36, defaultSpeed: 0.96 },
-  { id: "tac-jess-tara-zoe", group: "tactical", label: "★ jess + tara + zoe · Commander", voiceSpec: "blend:jess+tara+zoe", vibe: "Closest cadence (118 WPM) & studio weight (-21.4 dBFS, temp 0.36)", defaultTemp: 0.36, defaultSpeed: 0.98 },
-  { id: "tac-jess-leah", group: "tactical", label: "★ jess + leah · Crisp Operative", voiceSpec: "blend:jess+leah", vibe: "Razor-sharp consonant diction (~212 Hz, zero softness, temp 0.36)", defaultTemp: 0.36, defaultSpeed: 0.94 },
-  { id: "tac-jess-zoe", group: "tactical", label: "★ jess + zoe · Serious Low", voiceSpec: "blend:jess+zoe", vibe: "Deepest commanding register (~179 Hz, dry tactical delivery)", defaultTemp: 0.36, defaultSpeed: 0.92 },
-  { id: "tac-ctx-jess-zoe-sarah", group: "tactical", label: "★ tac: jess + zoe → sarah", voiceSpec: "tac:jess+zoe->sarah", vibe: "Serious tactical SNAC anchors conditioning emergent sarah", defaultTemp: 0.38, defaultSpeed: 0.95 },
-  { id: "tac-ctx-tara-zoe-jess", group: "tactical", label: "★ tac: tara + zoe → jess", voiceSpec: "tac:tara+zoe->jess", vibe: "Serious tactical SNAC anchors conditioning jess", defaultTemp: 0.38, defaultSpeed: 0.95 },
-  // Base voices (for direct A/B reference)
-  { id: "base-tara", group: "base", label: "tara (Base)", voiceSpec: "tara", vibe: "Warm, grounded conversational (~207 Hz)" },
-  { id: "base-leah", group: "base", label: "leah (Base)", voiceSpec: "leah", vibe: "Brighter, crisp, slightly higher register (~245 Hz)" },
-  { id: "base-jess", group: "base", label: "jess (Base)", voiceSpec: "jess", vibe: "Deeper, confident projection (~180 Hz)" },
-  { id: "base-mia", group: "base", label: "mia (Base)", voiceSpec: "mia", vibe: "Soft, airy, intimate whisper-warm (~216 Hz)" },
-  { id: "base-zoe", group: "base", label: "zoe (Base)", voiceSpec: "zoe", vibe: "Dry, quick-witted, strong studio presence (~196 Hz)" },
-  // Prompt-Token Blends (verified 0% WER on Orpheus-3B Q8_0)
-  { id: "blend-tara-mia", group: "tag_blend", label: "tara + mia · Maya Intimate", voiceSpec: "blend:tara+mia", vibe: "Warm + airy softness (~215 Hz)" },
-  { id: "blend-tara-zoe", group: "tag_blend", label: "tara + zoe · Dry Senior Eng", voiceSpec: "blend:tara+zoe", vibe: "Warm low register (~198 Hz) + Zoe studio punch" },
-  { id: "blend-leah-zoe", group: "tag_blend", label: "leah + zoe · Crisp Banter", voiceSpec: "blend:leah+zoe", vibe: "Mid-bright (~222 Hz) — Leah clarity + Zoe dry wit" },
-  { id: "blend-tara-leah", group: "tag_blend", label: "tara + leah · Warm Clear", voiceSpec: "blend:tara+leah", vibe: "Balanced conversational clarity without announcer polish" },
-  { id: "blend-jess-mia", group: "tag_blend", label: "jess + mia · Soft Confident", voiceSpec: "blend:jess+mia", vibe: "Jess confidence softened by Mia breathiness" },
-  { id: "blend-sarah", group: "tag_blend", label: "sarah · Emergent Zero-Shot", voiceSpec: "sarah", vibe: "Orpheus's emergent native 'sarah' embedding (~205 Hz)" },
-  // Acoustic-Context Conditioning Hybrids (real SNAC KV-cache conditioning!)
-  { id: "ctx-tara-zoe-sarah", group: "acoustic_ctx", label: "ctx: tara + zoe → sarah", voiceSpec: "ctx:tara+zoe->sarah", vibe: "Multi-speaker SNAC prefix conditioning → novel Sarah hybrid (~198 Hz)" },
-  { id: "ctx-zoe-tara", group: "acoustic_ctx", label: "ctx: zoe → tara", voiceSpec: "ctx:zoe->tara", vibe: "Tara conditioned on Zoe's crisp acoustic anchor (~198 Hz)" },
-  { id: "ctx-mia-tara", group: "acoustic_ctx", label: "ctx: mia → tara", voiceSpec: "ctx:mia->tara", vibe: "Tara lifted into Mia's airy expressive register (~226 Hz)" },
-  { id: "ctx-leah-zoe", group: "acoustic_ctx", label: "ctx: leah → zoe", voiceSpec: "ctx:leah->zoe", vibe: "Zoe conditioned on Leah's brighter melodic anchor" }
+  // Top Ear-Verified Target Matches (True 256-Dim Kokoro Vector Blends — Apache-2.0, zero Python)
+  { id: "kblend-sarah60-kore40", group: "tactical", label: "★ 60% af_sarah + 40% af_kore (256d Vector)", voiceSpec: "kokoro:af_sarah*0.60+af_kore*0.40", vibe: "Calm, crisp, serious commander — ear-verified closest timbre & authority", defaultSpeed: 0.90, defaultPauseMs: 650 },
+  { id: "kblend-sarah70-nicole30", group: "tactical", label: "★ 70% af_sarah + 30% af_nicole (256d Vector)", voiceSpec: "kokoro:af_sarah*0.70+af_nicole*0.30", vibe: "Sarah crispness + Nicole intimate weight & dramatic pauses", defaultSpeed: 0.92, defaultPauseMs: 650 },
+  { id: "kblend-sarah50-kore30-nicole20", group: "tactical", label: "★ 50% sarah + 30% kore + 20% nicole (3-Way)", voiceSpec: "kokoro:af_sarah*0.50+af_kore*0.30+af_nicole*0.20", vibe: "Balanced 3-vector Sarah: crisp, composed, grounded, subtle warmth", defaultSpeed: 0.92, defaultPauseMs: 650 },
+  { id: "kblend-kore65-emma35", group: "tactical", label: "★ 65% af_kore + 35% bf_emma (256d Vector)", voiceSpec: "kokoro:af_kore*0.65+bf_emma*0.35", vibe: "Cool, intelligent, slightly transatlantic tactical authority", defaultSpeed: 0.90, defaultPauseMs: 650 },
+  // Kokoro-82M Clean Base Voices (Apache-2.0 fp32 ONNX)
+  { id: "kbase-af-sarah", group: "kokoro_base", label: "Kokoro · af_sarah (Base)", voiceSpec: "kokoro:af_sarah", vibe: "Clean, poised American female — natural baseline", defaultSpeed: 0.90, defaultPauseMs: 600 },
+  { id: "kbase-af-kore", group: "kokoro_base", label: "Kokoro · af_kore (Base)", voiceSpec: "kokoro:af_kore", vibe: "Deeper, commanding, serious American female", defaultSpeed: 0.90, defaultPauseMs: 600 },
+  { id: "kbase-af-nicole", group: "kokoro_base", label: "Kokoro · af_nicole (Base)", voiceSpec: "kokoro:af_nicole", vibe: "Low, whisper-close, slow dramatic cadence", defaultSpeed: 0.92, defaultPauseMs: 600 },
+  { id: "kbase-af-river", group: "kokoro_base", label: "Kokoro · af_river (Base)", voiceSpec: "kokoro:af_river", vibe: "Calm, steady, neutral studio announcer-free tone", defaultSpeed: 0.90, defaultPauseMs: 600 },
+  { id: "kbase-bf-emma", group: "kokoro_base", label: "Kokoro · bf_emma (Base)", voiceSpec: "kokoro:bf_emma", vibe: "Composed, authoritative British tactical voice", defaultSpeed: 0.90, defaultPauseMs: 600 },
+  { id: "kbase-bf-isabella", group: "kokoro_base", label: "Kokoro · bf_isabella (Base)", voiceSpec: "kokoro:bf_isabella", vibe: "Warm, clear British intelligence operative", defaultSpeed: 0.90, defaultPauseMs: 600 },
+  // Orpheus-3B Clean Base Voices (FIXED: expressive temp 0.65, top_p 0.95, rep 1.10 + clean sentence pauses)
+  { id: "obase-tara", group: "orpheus_base", label: "Orpheus-3B · tara (Base · Fixed t=0.65)", voiceSpec: "tara", vibe: "Expressive conversational Llama-3B + SNAC (proper sampling + pauses)", defaultTemp: 0.65, defaultPauseMs: 650 },
+  { id: "obase-jess", group: "orpheus_base", label: "Orpheus-3B · jess (Base · Fixed t=0.65)", voiceSpec: "jess", vibe: "Grounded, crisp, confident Orpheus base voice", defaultTemp: 0.65, defaultPauseMs: 650 },
+  { id: "obase-zoe", group: "orpheus_base", label: "Orpheus-3B · zoe (Base · Fixed t=0.65)", voiceSpec: "zoe", vibe: "Dry, articulate, strong studio presence", defaultTemp: 0.65, defaultPauseMs: 650 },
+  { id: "obase-leah", group: "orpheus_base", label: "Orpheus-3B · leah (Base · Fixed t=0.65)", voiceSpec: "leah", vibe: "Clear, bright diction", defaultTemp: 0.65, defaultPauseMs: 650 },
+  { id: "obase-mia", group: "orpheus_base", label: "Orpheus-3B · mia (Base · Fixed t=0.65)", voiceSpec: "mia", vibe: "Soft, airy, intimate conversational tone", defaultTemp: 0.65, defaultPauseMs: 650 }
 ]
 
 const ANCHOR_LINES: Record<string, string> = {
@@ -652,6 +664,162 @@ async function getSnacDecoder() {
   return { ort: cachedOrt!, session }
 }
 
+// ---- Zero-Python Kokoro-82M fp32 ONNX Engine with True 256-Dim Vector Blending ----
+
+interface KokoroBundle {
+  readonly tts: {
+    readonly tokenizer: (text: string, opts: { truncation: boolean }) => { input_ids: { dims: ReadonlyArray<number> } }
+    readonly model: (inputs: Record<string, unknown>) => Promise<{ waveform: { data: Float32Array } }>
+  }
+  readonly Tensor: new (type: string, data: Float32Array | Array<number>, dims: ReadonlyArray<number>) => unknown
+  readonly phonemize: (text: string, lang: string) => Promise<Array<string>>
+  readonly voicesDir: string
+}
+
+let cachedKokoroPromise: Promise<KokoroBundle> | null = null
+const kokoroVecCache = new Map<string, Float32Array>()
+
+function isKokoroInstalled(): boolean {
+  return fs.existsSync(path.join(LAB_ROOT, "ort-node", "node_modules", "kokoro-js", "package.json"))
+}
+
+async function getKokoroBundle(): Promise<KokoroBundle> {
+  if (!isKokoroInstalled()) {
+    throw new Error("kokoro-js is not installed in ~/.openagents/sarah-voice-lab/ort-node")
+  }
+  if (!cachedKokoroPromise) {
+    cachedKokoroPromise = (async () => {
+      const req = createRequire(ORT_NODE_PKG)
+      const { KokoroTTS } = req("kokoro-js")
+      const { Tensor } = req("@huggingface/transformers")
+      const { phonemize } = req("phonemizer")
+      const voicesDir = path.join(path.dirname(req.resolve("kokoro-js")), "../voices")
+      const tts = await KokoroTTS.from_pretrained("onnx-community/Kokoro-82M-v1.0-ONNX", {
+        dtype: "fp32",
+        device: "cpu"
+      })
+      return { tts, Tensor, phonemize, voicesDir }
+    })()
+  }
+  return cachedKokoroPromise
+}
+
+function loadKokoroVoiceVec(voicesDir: string, voiceName: string): Float32Array {
+  const safe = KOKORO_VOICE_SET.has(voiceName) ? voiceName : "af_sarah"
+  const cached = kokoroVecCache.get(safe)
+  if (cached) return cached
+  const buf = fs.readFileSync(path.join(voicesDir, `${safe}.bin`))
+  const arr = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4)
+  kokoroVecCache.set(safe, arr)
+  return arr
+}
+
+function parseKokoroVoiceSpec(voiceSpec: string): Array<{ voice: string; weight: number }> {
+  const raw = voiceSpec.replace(/^kokoro:/i, "").trim()
+  const parts = raw.split("+").map((p) => p.trim()).filter(Boolean)
+  const parsed: Array<{ voice: string; weight: number }> = []
+  for (const p of parts) {
+    const [vRaw, wRaw] = p.split("*")
+    const v = (vRaw ?? "").trim().toLowerCase()
+    const w = wRaw !== undefined ? Number.parseFloat(wRaw) : 1
+    if (KOKORO_VOICE_SET.has(v) && Number.isFinite(w) && w > 0) {
+      parsed.push({ voice: v, weight: w })
+    }
+  }
+  if (parsed.length === 0) return [{ voice: "af_sarah", weight: 1 }]
+  const sum = parsed.reduce((acc, x) => acc + x.weight, 0)
+  return parsed.map((x) => ({ voice: x.voice, weight: x.weight / sum }))
+}
+
+function splitSentencesForPauses(text: string): Array<string> {
+  const clean = text.replace(/<[^>]+>/g, " ").replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim()
+  if (!clean) return []
+  const matches = clean.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g)
+  return (matches ?? [clean]).map((s) => s.trim()).filter(Boolean)
+}
+
+function trimFloatAudio(samples: Float32Array, padStart = 360, padEnd = 600): Float32Array {
+  let st = 0
+  let en = samples.length
+  while (st < en && Math.abs(samples[st] ?? 0) < 0.0012) st++
+  while (en > st && Math.abs(samples[en - 1] ?? 0) < 0.0012) en--
+  if (en - st < 240) return samples
+  return samples.subarray(Math.max(0, st - padStart), Math.min(samples.length, en + padEnd))
+}
+
+function concatFloatChunks(chunks: ReadonlyArray<Float32Array>): Float32Array {
+  const total = chunks.reduce((acc, c) => acc + c.length, 0)
+  const merged = new Float32Array(total)
+  let off = 0
+  for (const c of chunks) {
+    merged.set(c, off)
+    off += c.length
+  }
+  return merged
+}
+
+async function synthesizeWithKokoro(opts: {
+  text: string
+  voiceSpec: string
+  speed?: number
+  sentencePauseMs?: number
+}): Promise<{
+  readonly wavBuf: Buffer
+  readonly voice: string
+}> {
+  const { tts, Tensor, phonemize, voicesDir } = await getKokoroBundle()
+  const recipe = parseKokoroVoiceSpec(opts.voiceSpec)
+  const vecs = recipe.map((r) => ({ vec: loadKokoroVoiceVec(voicesDir, r.voice), weight: r.weight }))
+  const lang = recipe[0]!.voice.startsWith("b") ? "en-gb" : "en-us"
+  const speed =
+    typeof opts.speed === "number" && Number.isFinite(opts.speed)
+      ? Math.max(0.7, Math.min(1.3, opts.speed))
+      : 0.92
+  const pauseMs =
+    typeof opts.sentencePauseMs === "number" && Number.isFinite(opts.sentencePauseMs)
+      ? Math.max(80, Math.min(1400, opts.sentencePauseMs))
+      : 520
+
+  const sentences = splitSentencesForPauses(opts.text)
+  const chunks: Array<Float32Array> = []
+  for (let i = 0; i < sentences.length; i++) {
+    const sent = sentences[i]!
+    const phArr = await phonemize(sent, lang)
+    const ph = phArr.join(" ")
+    const { input_ids } = tts.tokenizer(ph, { truncation: true })
+    const seqLen = input_ids.dims[input_ids.dims.length - 1] ?? 2
+    const off = 256 * Math.min(Math.max(seqLen - 2, 0), 509)
+    const style = new Float32Array(256)
+    for (let k = 0; k < 256; k++) {
+      let acc = 0
+      for (const { vec, weight } of vecs) acc += (vec[off + k] ?? 0) * weight
+      style[k] = acc
+    }
+    const { waveform } = await tts.model({
+      input_ids,
+      style: new Tensor("float32", style, [1, 256]),
+      speed: new Tensor("float32", [speed], [1])
+    })
+    chunks.push(trimFloatAudio(waveform.data))
+    if (i < sentences.length - 1) {
+      // Slightly longer beat before the final punchline sentence
+      const isFinalBeat = i === sentences.length - 2 && sentences.length >= 3
+      const beatMs = isFinalBeat ? Math.round(pauseMs * 1.3) : pauseMs
+      chunks.push(new Float32Array(Math.floor((24000 * beatMs) / 1000)))
+    }
+  }
+
+  const merged = concatFloatChunks(chunks)
+  const normSpec =
+    recipe.length === 1
+      ? `kokoro:${recipe[0]!.voice}`
+      : `kokoro:${recipe.map((r) => `${r.voice}*${r.weight.toFixed(2)}`).join("+")}`
+  return {
+    wavBuf: encodePcm16MonoWav(merged, 24000),
+    voice: normSpec
+  }
+}
+
 function encodePcm16MonoWav(samples: Float32Array, sampleRate = 24000): Buffer {
   // Trim excess leading/trailing digital silence while keeping 40ms breath padding
   const pad = Math.floor(sampleRate * 0.04)
@@ -813,41 +981,30 @@ async function buildOrpheusPrompt(voiceSpecRaw: string, cleanText: string): Prom
   }
 }
 
-async function synthesizeWithOrpheusSnac(opts: {
-  text: string
+async function synthesizeOrpheusSinglePass(opts: {
+  cleanText: string
   voice: string
-  temperature?: number
-  repeatPenalty?: number
+  temperature: number
+  repeatPenalty: number
 }): Promise<{
-  readonly wavBuf: Buffer
+  readonly samples: Float32Array
   readonly voice: string
   readonly audioTokens: number
   readonly frames: number
   readonly llmMs: number
   readonly snacMs: number
 }> {
-  // Keep valid Orpheus paralinguistic tags (<laugh>, <chuckle>, <sigh>, <cough>, <sniffle>, <groan>, <yawn>, <gasp>)
-  const cleanText = opts.text.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim()
-  const { prompt, normalizedVoice: voice } = await buildOrpheusPrompt(opts.voice, cleanText)
-  const temperature =
-    typeof opts.temperature === "number" && Number.isFinite(opts.temperature)
-      ? Math.max(0.1, Math.min(1.2, opts.temperature))
-      : 0.6
-  const repeatPenalty =
-    typeof opts.repeatPenalty === "number" && Number.isFinite(opts.repeatPenalty)
-      ? Math.max(1.0, Math.min(1.5, opts.repeatPenalty))
-      : 1.15
-
+  const { prompt, normalizedVoice: voice } = await buildOrpheusPrompt(opts.voice, opts.cleanText)
   const tLlm = performance.now()
   const res = await fetch(`${SPEECH_URL}/v1/completions`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       prompt,
-      max_tokens: 1850,
-      temperature,
-      top_p: temperature <= 0.42 ? 0.85 : 0.9,
-      repeat_penalty: repeatPenalty,
+      max_tokens: 900,
+      temperature: opts.temperature,
+      top_p: 0.95,
+      repeat_penalty: opts.repeatPenalty,
       stop: ["<custom_token_2>", "<custom_token_0>"]
     }),
     signal: AbortSignal.timeout(45_000)
@@ -904,16 +1061,99 @@ async function synthesizeWithOrpheusSnac(opts: {
   if (!audioOut || !audioOut.data || audioOut.data.length === 0) {
     throw new Error("SNAC 24kHz ONNX returned empty audio_values")
   }
-  const wavBuf = encodePcm16MonoWav(audioOut.data, 24000)
   const snacMs = Math.round((performance.now() - tSnac) * 10) / 10
-
   return {
-    wavBuf,
+    samples: trimFloatAudio(audioOut.data, 480, 720),
     voice,
     audioTokens: codes.length,
     frames: numFrames,
     llmMs,
     snacMs
+  }
+}
+
+async function synthesizeWithOrpheusSnac(opts: {
+  text: string
+  voice: string
+  temperature?: number
+  repeatPenalty?: number
+  sentencePauseMs?: number
+}): Promise<{
+  readonly wavBuf: Buffer
+  readonly voice: string
+  readonly audioTokens: number
+  readonly frames: number
+  readonly llmMs: number
+  readonly snacMs: number
+}> {
+  // Keep valid Orpheus paralinguistic tags (<laugh>, <chuckle>, <sigh>, <cough>, <sniffle>, <groan>, <yawn>, <gasp>)
+  const cleanText = opts.text.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim()
+  const temperature =
+    typeof opts.temperature === "number" && Number.isFinite(opts.temperature)
+      ? Math.max(0.45, Math.min(1.1, opts.temperature))
+      : 0.65
+  const repeatPenalty =
+    typeof opts.repeatPenalty === "number" && Number.isFinite(opts.repeatPenalty)
+      ? Math.max(1.05, Math.min(1.3, opts.repeatPenalty))
+      : 1.1
+  const pauseMs =
+    typeof opts.sentencePauseMs === "number" && Number.isFinite(opts.sentencePauseMs)
+      ? Math.max(120, Math.min(1400, opts.sentencePauseMs))
+      : 560
+
+  // Split multi-sentence text so Orpheus never loses prosodic coherence or clips pauses
+  const rawSents = cleanText.match(/[^.!?]+[.!?]+(?:\s|$)|[^.!?]+$/g) ?? [cleanText]
+  const sentences = rawSents.map((s) => s.trim()).filter(Boolean)
+  if (sentences.length <= 1) {
+    const single = await synthesizeOrpheusSinglePass({
+      cleanText,
+      voice: opts.voice,
+      temperature,
+      repeatPenalty
+    })
+    return {
+      wavBuf: encodePcm16MonoWav(single.samples, 24000),
+      voice: single.voice,
+      audioTokens: single.audioTokens,
+      frames: single.frames,
+      llmMs: single.llmMs,
+      snacMs: single.snacMs
+    }
+  }
+
+  const chunks: Array<Float32Array> = []
+  let totalTokens = 0
+  let totalFrames = 0
+  let totalLlmMs = 0
+  let totalSnacMs = 0
+  let finalVoice = opts.voice
+  for (let i = 0; i < sentences.length; i++) {
+    const part = await synthesizeOrpheusSinglePass({
+      cleanText: sentences[i]!,
+      voice: opts.voice,
+      temperature,
+      repeatPenalty
+    })
+    finalVoice = part.voice
+    totalTokens += part.audioTokens
+    totalFrames += part.frames
+    totalLlmMs += part.llmMs
+    totalSnacMs += part.snacMs
+    chunks.push(part.samples)
+    if (i < sentences.length - 1) {
+      const isFinalBeat = i === sentences.length - 2 && sentences.length >= 3
+      const beatMs = isFinalBeat ? Math.round(pauseMs * 1.35) : pauseMs
+      chunks.push(new Float32Array(Math.floor((24000 * beatMs) / 1000)))
+    }
+  }
+
+  return {
+    wavBuf: encodePcm16MonoWav(concatFloatChunks(chunks), 24000),
+    voice: finalVoice,
+    audioTokens: totalTokens,
+    frames: totalFrames,
+    llmMs: Math.round(totalLlmMs * 10) / 10,
+    snacMs: Math.round(totalSnacMs * 10) / 10
   }
 }
 
@@ -1028,9 +1268,11 @@ async function synthesizeOfflineWav(opts: {
   voice: string
   rateWpm: number
   preferPsionicCsm: boolean
-  ttsEngine?: "auto" | "orpheus" | "macos-say"
+  ttsEngine?: "auto" | "kokoro" | "orpheus" | "macos-say"
   orpheusTemp?: number
   orpheusRepeatPenalty?: number
+  kokoroSpeed?: number
+  sentencePauseMs?: number
 }): Promise<{
   readonly wavBuf: Buffer
   readonly engine: string
@@ -1040,6 +1282,23 @@ async function synthesizeOfflineWav(opts: {
 }> {
   const cleanText = opts.text.replace(/[*_`#]/g, "").trim()
   const t0 = performance.now()
+
+  // 0. If voice starts with kokoro: or engine === "kokoro", synthesize with zero-Python Kokoro-82M fp32 ONNX (true 256-dim vector blending!)
+  if ((opts.ttsEngine === "kokoro" || opts.voice.toLowerCase().startsWith("kokoro:")) && isKokoroInstalled()) {
+    const k = await synthesizeWithKokoro({
+      text: cleanText,
+      voiceSpec: opts.voice,
+      ...(typeof opts.kokoroSpeed === "number" ? { speed: opts.kokoroSpeed } : {}),
+      ...(typeof opts.sentencePauseMs === "number" ? { sentencePauseMs: opts.sentencePauseMs } : {})
+    })
+    return {
+      wavBuf: k.wavBuf,
+      engine: "kokoro-82m-onnx-256d",
+      voice: k.voice,
+      latencyMs: Math.round((performance.now() - t0) * 10) / 10,
+      prosody: analyzeWavProsody(k.wavBuf)
+    }
+  }
 
   // 1. Auto-detect local zero-Python neural voice server on :8092 (psionic-csm or Orpheus-3B Q8_0 + SNAC 24kHz)
   if (opts.preferPsionicCsm && opts.ttsEngine !== "macos-say") {
@@ -1068,7 +1327,8 @@ async function synthesizeOfflineWav(opts: {
         ...(typeof opts.orpheusTemp === "number" ? { temperature: opts.orpheusTemp } : {}),
         ...(typeof opts.orpheusRepeatPenalty === "number"
           ? { repeatPenalty: opts.orpheusRepeatPenalty }
-          : {})
+          : {}),
+        ...(typeof opts.sentencePauseMs === "number" ? { sentencePauseMs: opts.sentencePauseMs } : {})
       })
       return {
         wavBuf: orph.wavBuf,
@@ -1304,6 +1564,8 @@ const server = http.createServer(async (req, res) => {
         qwen4Health,
         csmOnline: speechProbe.kind === "psionic-csm",
         orpheusOnline: speechProbe.kind === "orpheus-snac",
+        kokoroReady: isKokoroInstalled(),
+        kokoroVoices: [...KOKORO_VOICES],
         snacReady: speechProbe.snacReady,
         speechKind: speechProbe.kind,
         orpheusVoices: [...ORPHEUS_VOICES],
@@ -1339,16 +1601,22 @@ const server = http.createServer(async (req, res) => {
       }
       const synth = await synthesizeOfflineWav({
         text,
-        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "tara",
+        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "kokoro:af_sarah*0.60+af_kore*0.40",
         rateWpm: typeof body["ttsRateWpm"] === "number" ? body["ttsRateWpm"] : 178,
         preferPsionicCsm: true,
         ttsEngine:
-          body["ttsEngine"] === "macos-say" || body["ttsEngine"] === "orpheus"
+          body["ttsEngine"] === "macos-say" ||
+          body["ttsEngine"] === "orpheus" ||
+          body["ttsEngine"] === "kokoro"
             ? body["ttsEngine"]
             : "auto",
         ...(typeof body["orpheusTemp"] === "number" ? { orpheusTemp: body["orpheusTemp"] } : {}),
         ...(typeof body["orpheusRepeatPenalty"] === "number"
           ? { orpheusRepeatPenalty: body["orpheusRepeatPenalty"] }
+          : {}),
+        ...(typeof body["kokoroSpeed"] === "number" ? { kokoroSpeed: body["kokoroSpeed"] } : {}),
+        ...(typeof body["sentencePauseMs"] === "number"
+          ? { sentencePauseMs: body["sentencePauseMs"] }
           : {})
       })
       const wavFile = `audition-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.wav`
@@ -1432,8 +1700,10 @@ const server = http.createServer(async (req, res) => {
           ? body["id"].trim()
           : `custom-${voiceSpec.replace(/[^a-z0-9]+/gi, "-")}`
       const label = typeof body["label"] === "string" && body["label"].trim() ? body["label"].trim() : voiceSpec
-      const temperature = typeof body["orpheusTemp"] === "number" ? body["orpheusTemp"] : 0.58
-      const repeatPenalty = typeof body["orpheusRepeatPenalty"] === "number" ? body["orpheusRepeatPenalty"] : 1.15
+      const temperature = typeof body["orpheusTemp"] === "number" ? body["orpheusTemp"] : 0.65
+      const repeatPenalty = typeof body["orpheusRepeatPenalty"] === "number" ? body["orpheusRepeatPenalty"] : 1.1
+      const kokoroSpeed = typeof body["kokoroSpeed"] === "number" ? body["kokoroSpeed"] : 0.91
+      const sentencePauseMs = typeof body["sentencePauseMs"] === "number" ? body["sentencePauseMs"] : 600
       const runWerCheck = body["runWerCheck"] !== false
 
       const synth = await synthesizeOfflineWav({
@@ -1441,9 +1711,11 @@ const server = http.createServer(async (req, res) => {
         voice: voiceSpec,
         rateWpm: 178,
         preferPsionicCsm: true,
-        ttsEngine: "orpheus",
+        ttsEngine: voiceSpec.toLowerCase().startsWith("kokoro:") ? "kokoro" : "orpheus",
         orpheusTemp: temperature,
-        orpheusRepeatPenalty: repeatPenalty
+        orpheusRepeatPenalty: repeatPenalty,
+        kokoroSpeed,
+        sentencePauseMs
       })
       const wavFile = `blend-${id.replace(/[^a-zA-Z0-9_-]/g, "_")}-${Date.now()}.wav`
       fs.writeFileSync(path.join(CLIPS_DIR, wavFile), synth.wavBuf)
@@ -1572,16 +1844,22 @@ const server = http.createServer(async (req, res) => {
 
       const synth = await synthesizeOfflineWav({
         text: llm.reply || "Got it.",
-        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "tara",
+        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "kokoro:af_sarah*0.60+af_kore*0.40",
         rateWpm: typeof body["ttsRateWpm"] === "number" ? body["ttsRateWpm"] : 178,
         preferPsionicCsm: body["preferPsionicCsm"] !== false,
         ttsEngine:
-          body["ttsEngine"] === "macos-say" || body["ttsEngine"] === "orpheus"
+          body["ttsEngine"] === "macos-say" ||
+          body["ttsEngine"] === "orpheus" ||
+          body["ttsEngine"] === "kokoro"
             ? body["ttsEngine"]
             : "auto",
         ...(typeof body["orpheusTemp"] === "number" ? { orpheusTemp: body["orpheusTemp"] } : {}),
         ...(typeof body["orpheusRepeatPenalty"] === "number"
           ? { orpheusRepeatPenalty: body["orpheusRepeatPenalty"] }
+          : {}),
+        ...(typeof body["kokoroSpeed"] === "number" ? { kokoroSpeed: body["kokoroSpeed"] } : {}),
+        ...(typeof body["sentencePauseMs"] === "number"
+          ? { sentencePauseMs: body["sentencePauseMs"] }
           : {})
       })
 
@@ -1636,15 +1914,17 @@ const server = http.createServer(async (req, res) => {
         typeof body["systemPrompt"] === "string" && body["systemPrompt"].trim()
           ? body["systemPrompt"]
           : loadDefaultSoulPrompt()
-      const ttsVoice = typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "tara"
+      const ttsVoice = typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "kokoro:af_sarah*0.60+af_kore*0.40"
       const ttsRateWpm = typeof body["ttsRateWpm"] === "number" ? body["ttsRateWpm"] : 178
-      const ttsEngine: "auto" | "orpheus" | "macos-say" =
-        body["ttsEngine"] === "macos-say" || body["ttsEngine"] === "orpheus"
+      const ttsEngine: "auto" | "kokoro" | "orpheus" | "macos-say" =
+        body["ttsEngine"] === "macos-say" ||
+        body["ttsEngine"] === "orpheus" ||
+        body["ttsEngine"] === "kokoro"
           ? body["ttsEngine"]
           : "auto"
-      const orpheusTemp = typeof body["orpheusTemp"] === "number" ? body["orpheusTemp"] : 0.6
+      const orpheusTemp = typeof body["orpheusTemp"] === "number" ? body["orpheusTemp"] : 0.65
       const orpheusRepeatPenalty =
-        typeof body["orpheusRepeatPenalty"] === "number" ? body["orpheusRepeatPenalty"] : 1.15
+        typeof body["orpheusRepeatPenalty"] === "number" ? body["orpheusRepeatPenalty"] : 1.1
 
       const adapters = discoverLoraAdapters()
       const chosenLoraPath =

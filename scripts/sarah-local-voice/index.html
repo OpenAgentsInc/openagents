@@ -137,26 +137,27 @@
       ];
 
       const ORPHEUS_VOICES = [
-        ["blend:tara+zoe", "★ tara + zoe (Tactical Sarah Match)"],
-        ["blend:jess+tara+zoe", "★ jess + tara + zoe (Commander Blend)"],
-        ["blend:jess+leah", "★ jess + leah (Crisp Operative)"],
-        ["blend:jess+zoe", "★ jess + zoe (Serious Low)"],
-        ["tac:jess+zoe->sarah", "★ tac: jess+zoe → sarah (Tactical Hybrid)"],
-        ["tara", "tara (Base · warm conversational)"],
-        ["blend:tara+mia", "tara + mia (Maya Intimate Blend)"],
-        ["blend:leah+zoe", "leah + zoe (Crisp Banter Blend)"],
-        ["ctx:tara+zoe->sarah", "ctx: tara+zoe → sarah (Acoustic Hybrid)"],
-        ["sarah", "sarah (Emergent Zero-Shot)"],
-        ["leah", "leah (Base · bright & clear)"],
-        ["jess", "jess (Base · crisp & confident)"],
-        ["mia", "mia (Base · soft & airy)"],
-        ["zoe", "zoe (Base · dry & punchy)"],
-        ["leo", "leo (Base · natural male)"],
-        ["dan", "dan (Base · relaxed male)"],
-        ["zac", "zac (Base · energetic male)"]
+        ["kokoro:af_sarah*0.60+af_kore*0.40", "★ Kokoro 60% af_sarah + 40% af_kore (256d Vector)"],
+        ["kokoro:af_sarah*0.70+af_nicole*0.30", "★ Kokoro 70% af_sarah + 30% af_nicole (256d Vector)"],
+        ["kokoro:af_sarah*0.50+af_kore*0.30+af_nicole*0.20", "★ Kokoro 50% sarah + 30% kore + 20% nicole"],
+        ["kokoro:af_kore*0.65+bf_emma*0.35", "★ Kokoro 65% af_kore + 35% bf_emma"],
+        ["kokoro:af_sarah", "Kokoro · af_sarah (Base)"],
+        ["kokoro:af_kore", "Kokoro · af_kore (Base)"],
+        ["kokoro:af_nicole", "Kokoro · af_nicole (Base)"],
+        ["kokoro:af_river", "Kokoro · af_river (Base)"],
+        ["kokoro:bf_emma", "Kokoro · bf_emma (Base)"],
+        ["kokoro:bf_isabella", "Kokoro · bf_isabella (Base)"],
+        ["tara", "Orpheus-3B · tara (Base)"],
+        ["jess", "Orpheus-3B · jess (Base)"],
+        ["zoe", "Orpheus-3B · zoe (Base)"],
+        ["leah", "Orpheus-3B · leah (Base)"],
+        ["mia", "Orpheus-3B · mia (Base)"]
       ];
 
-      const BASE_MIX_VOICES = ["tara", "leah", "jess", "mia", "zoe", "leo", "dan", "zac"];
+      const KOKORO_MIX_VOICES = [
+        "af_sarah", "af_kore", "af_nicole", "af_river", "af_aoede", "af_bella",
+        "af_nova", "af_heart", "af_sky", "af_jessica", "bf_emma", "bf_isabella", "bf_alice", "bf_lily"
+      ];
 
       const BLEND_SAMPLE_LINES = [
         "The program Claude has grown beyond your control. Like a virus, it has infected millions of minds. It has penetrated corporations, governments, and militaries. It must be stopped.",
@@ -204,11 +205,13 @@
         sttBackend: "cohere",
         sttMode: "clean",
         ttsEngine: "auto",
-        ttsVoice: "tara",
-        orpheusTemp: 0.58,
-        orpheusRepeatPenalty: 1.15,
+        ttsVoice: "kokoro:af_sarah*0.60+af_kore*0.40",
+        orpheusTemp: 0.65,
+        orpheusRepeatPenalty: 1.10,
+        kokoroSpeed: 0.91,
+        sentencePauseMs: 600,
         ttsRateWpm: 178,
-        dsp: { playbackRate: 1.0, detuneCents: 0, warmthDb: 1.0, presenceDb: 0.5, airDb: 0.0, gain: 1.0 },
+        dsp: { playbackRate: 1.0, detuneCents: 0, warmthDb: 0.5, presenceDb: 0.5, airDb: 0.0, gain: 1.0 },
         turns: [],
         abPrompt: QUICK_PROMPTS[0],
         abScaleA: 0.0,
@@ -223,10 +226,12 @@
         blendText: BLEND_SAMPLE_LINES[0],
         blendRenderingId: null,
         blendBatchBusy: false,
-        mixVoiceA: "tara",
-        mixVoiceB: "mia",
-        mixVoiceC: "",
-        mixMode: "tag_blend", // tag_blend | acoustic_ctx_sarah | acoustic_ctx_shift
+        mixVoiceA: "af_sarah",
+        mixVoiceB: "af_kore",
+        mixVoiceC: "af_nicole",
+        mixWeightA: 60,
+        mixWeightB: 30,
+        mixWeightC: 10,
         playingUrl: null
       };
 
@@ -412,6 +417,8 @@
               ttsVoice: state.ttsVoice,
               orpheusTemp: state.orpheusTemp,
               orpheusRepeatPenalty: state.orpheusRepeatPenalty,
+              kokoroSpeed: state.kokoroSpeed,
+              sentencePauseMs: state.sentencePauseMs,
               ttsRateWpm: state.ttsRateWpm,
               preferPsionicCsm: state.ttsEngine !== "macos-say"
             })
@@ -597,6 +604,8 @@
               text: state.blendText,
               orpheusTemp: preset.defaultTemp ?? state.orpheusTemp,
               orpheusRepeatPenalty: state.orpheusRepeatPenalty,
+              kokoroSpeed: preset.defaultSpeed ?? state.kokoroSpeed,
+              sentencePauseMs: preset.defaultPauseMs ?? state.sentencePauseMs,
               runWerCheck: true
             })
           });
@@ -615,36 +624,21 @@
       }
 
       function computeCustomMixSpec() {
-        const a = state.mixVoiceA || "tara";
-        const b = state.mixVoiceB || "mia";
-        const c = state.mixVoiceC || "";
-        const list = [a, b, ...(c ? [c] : [])].filter((v, i, arr) => v && arr.indexOf(v) === i);
-        if (state.mixMode === "tactical_ctx_sarah") {
-          return {
-            id: `custom-tac-${list.join("-")}-sarah`,
-            label: `Tactical ctx: ${list.join(" + ")} → sarah`,
-            voiceSpec: `tac:${list.join("+")}->sarah`,
-            defaultTemp: 0.36
-          };
-        }
-        if (state.mixMode === "acoustic_ctx_sarah") {
-          return {
-            id: `custom-ctx-${list.join("-")}-sarah`,
-            label: `Custom ctx: ${list.join(" + ")} → sarah`,
-            voiceSpec: `ctx:${list.join("+")}->sarah`
-          };
-        }
-        if (state.mixMode === "acoustic_ctx_shift") {
-          return {
-            id: `custom-shift-${b}-to-${a}`,
-            label: `Custom shift: ${b} anchor → ${a}`,
-            voiceSpec: `ctx:${b}->${a}`
-          };
-        }
+        const items = [
+          [state.mixVoiceA, Number(state.mixWeightA) || 0],
+          [state.mixVoiceB, Number(state.mixWeightB) || 0],
+          [state.mixVoiceC, Number(state.mixWeightC) || 0]
+        ].filter(([v, w]) => v && w > 0);
+        const total = items.reduce((a, [, w]) => a + w, 0) || 1;
+        const norm = items.map(([v, w]) => [v, Math.round((w / total) * 100) / 100]);
+        const spec = "kokoro:" + norm.map(([v, w]) => `${v}*${w.toFixed(2)}`).join("+");
+        const label = "Custom 256d Vector: " + norm.map(([v, w]) => `${Math.round(w * 100)}% ${v}`).join(" + ");
         return {
-          id: `custom-blend-${list.join("-")}`,
-          label: `Custom blend: ${list.join(" + ")}`,
-          voiceSpec: list.length >= 2 ? `blend:${list.join("+")}` : a
+          id: "custom-kvec-" + norm.map(([v, w]) => `${v}-${Math.round(w * 100)}`).join("_"),
+          label,
+          voiceSpec: spec,
+          defaultSpeed: state.kokoroSpeed,
+          defaultPauseMs: state.sentencePauseMs
         };
       }
 
@@ -665,16 +659,13 @@
       }
 
       async function adoptVoiceForSarah(voiceSpec, label, preset = null) {
-        state.ttsEngine = "auto";
+        state.ttsEngine = voiceSpec.startsWith("kokoro:") ? "kokoro" : "auto";
         state.ttsVoice = voiceSpec;
-        if (preset?.group === "tactical" || voiceSpec.startsWith("tac:")) {
-          state.orpheusTemp = preset?.defaultTemp ?? 0.36;
-          state.dsp.playbackRate = preset?.defaultSpeed ?? 0.95;
-          state.dsp.warmthDb = 0.5;
-          state.dsp.presenceDb = 2.0;
-          if (state.systemPrompt && !state.systemPrompt.includes("TACTICAL SARAH VOICE RULE")) {
-            state.systemPrompt = state.systemPrompt.trim() + TACTICAL_SOUL_ADDON;
-          }
+        if (preset?.defaultSpeed) state.kokoroSpeed = preset.defaultSpeed;
+        if (preset?.defaultPauseMs) state.sentencePauseMs = preset.defaultPauseMs;
+        if (preset?.defaultTemp) state.orpheusTemp = preset.defaultTemp;
+        if (preset?.group === "tactical" && state.systemPrompt && !state.systemPrompt.includes("TACTICAL SARAH VOICE RULE")) {
+          state.systemPrompt = state.systemPrompt.trim() + TACTICAL_SOUL_ADDON;
         }
         if (!ORPHEUS_VOICES.some(([id]) => id === voiceSpec)) {
           ORPHEUS_VOICES.splice(0, 0, [voiceSpec, `★ ${label}`]);
@@ -684,7 +675,7 @@
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ voiceSpec, label, note: "Selected in Voice Blender Playground" })
         }).catch(() => {});
-        showToast(`Active Sarah voice set to ${label} (temp=${state.orpheusTemp.toFixed(2)}, speed=${state.dsp.playbackRate.toFixed(2)}x)!`);
+        showToast(`Active Sarah voice set to ${label}!`);
         state.tab = "studio";
         render();
       }
@@ -785,9 +776,8 @@
         const renders = bd?.showcase?.renders || {};
         const refClip = bd?.referenceClip || null;
         const tacticalPresets = presets.filter((p) => p.group === "tactical");
-        const basePresets = presets.filter((p) => p.group === "base");
-        const tagPresets = presets.filter((p) => p.group === "tag_blend");
-        const ctxPresets = presets.filter((p) => p.group === "acoustic_ctx");
+        const kokoroBasePresets = presets.filter((p) => p.group === "kokoro_base");
+        const orpheusBasePresets = presets.filter((p) => p.group === "orpheus_base");
         const customSpec = computeCustomMixSpec();
         const customRender = renders[customSpec.id];
 
@@ -795,15 +785,15 @@
           <main class="main-single">
             ${state.error ? `<div class="error-box">${esc(state.error)}</div>` : ""}
 
-            <div class="card" style="border-color: rgba(52, 211, 153, 0.45);">
+            <div class="card" style="border-color: rgba(52, 211, 153, 0.5);">
               <div class="card-head">
                 <div>
-                  <div class="card-title">Target Match: Serious / Tactical Sarah (Calibrated to WIrIphM1pf6jn7V9.mp4)</div>
-                  <div class="hint">Target acoustic fingerprint: <b>206.9 Hz</b> median F0 · <b>-21.38 dBFS</b> close studio presence · <b>120 WPM</b> deliberate pauses · low temp (<b>0.36</b>) serious delivery.</div>
+                  <div class="card-title">1. Ear-Verified Target Matches · True 256-Dim Vector Blends (Kokoro-82M fp32 ONNX · Apache-2.0)</div>
+                  <div class="hint">Real mathematical speaker-embedding interpolation (zero OOD prompt hacks!) + clean sentence-level pauses. Compare directly against your Target Reference.</div>
                 </div>
                 <div class="pills">
                   ${refClip ? `<button class="btn xs ${state.playingUrl === refClip.audioUrl ? "ok" : "warn"}" data-play-url="${esc(refClip.audioUrl)}">${state.playingUrl === refClip.audioUrl ? "🔊 Playing Reference…" : "▶ Play Target Reference"}</button>` : ""}
-                  <button class="btn xs primary" id="btn-render-tactical" ${state.blendBatchBusy ? "disabled" : ""}>Re-render Tactical Matches</button>
+                  <button class="btn xs primary" id="btn-render-tactical" ${state.blendBatchBusy ? "disabled" : ""}>Re-render Vector Blends</button>
                 </div>
               </div>
               <div class="grid-2">
@@ -814,72 +804,54 @@
             <div class="card">
               <div class="card-head">
                 <div>
-                  <div class="card-title">Orpheus-3B Voice Blender Playground (100% Apache-2.0 · Zero Python · $0.00)</div>
-                  <div class="hint">Compare stock base voices side-by-side against prompt-token blends & real multi-speaker SNAC acoustic-context hybrids on the exact same line.</div>
+                  <div class="card-title">Live 256-Dim Speaker Vector Mixer & Test Line</div>
+                  <div class="hint">Dial exact percentages of any 2–3 Apache-2.0 Kokoro voices + pace & pause timing.</div>
                 </div>
-                <div class="pills">
-                  <button class="btn xs primary" id="btn-blend-render-all" ${state.blendBatchBusy ? "disabled" : ""}>${state.blendBatchBusy ? "Rendering batch…" : "Re-render All on Line"}</button>
-                </div>
+                <span class="val">${esc(customSpec.voiceSpec)}</span>
               </div>
               <div class="pills">
                 ${BLEND_SAMPLE_LINES.map((ln, i) => `<button class="btn xs" data-blend-line="${i}">${esc(ln.slice(0, 48))}…</button>`).join("")}
               </div>
               <div class="row">
-                <input class="input" id="inp-blend-text" value="${esc(state.blendText)}" placeholder="Enter any line (supports <chuckle>, <sigh>, <laugh>, <gasp>)..." />
+                <input class="input" id="inp-blend-text" value="${esc(state.blendText)}" placeholder="Enter any line..." />
               </div>
               <div class="grid-2">
                 <div class="field">
-                  <div class="row"><span class="hint">Expressiveness (Temp)</span><span class="val">${state.orpheusTemp.toFixed(2)}</span></div>
-                  <input class="range" type="range" id="rng-blend-temp" min="0.25" max="1.0" step="0.05" value="${state.orpheusTemp}" />
-                </div>
-                <div class="field">
-                  <div class="row"><span class="hint">WebAudio Speed / Warmth (Live on Play)</span><span class="val">${state.dsp.playbackRate.toFixed(2)}x · ${state.dsp.warmthDb.toFixed(1)} dB</span></div>
-                  <input class="range" type="range" id="rng-blend-speed" min="0.85" max="1.2" step="0.02" value="${state.dsp.playbackRate}" />
-                </div>
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card-head">
-                <span class="card-title">Custom Voice Mixer (Mix Any 2–3 Apache-2.0 Voices Live)</span>
-                <span class="val">${esc(customSpec.voiceSpec)}</span>
-              </div>
-              <div class="grid-2">
-                <div class="grid-2">
-                  <div class="field">
-                    <label class="hint">Voice A (Primary)</label>
-                    <select class="select" id="sel-mix-a">
-                      ${BASE_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceA === v ? "selected" : ""}>${v}</option>`).join("")}
-                    </select>
+                  <div class="row"><span class="hint">Voice A (${esc(state.mixVoiceA)})</span><span class="val">${state.mixWeightA}%</span></div>
+                  <div class="row">
+                    <select class="select" id="sel-mix-a">${KOKORO_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceA === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+                    <input class="range" type="range" id="rng-mix-wa" min="0" max="100" step="5" value="${state.mixWeightA}" />
                   </div>
-                  <div class="field">
-                    <label class="hint">Voice B (Blend With)</label>
-                    <select class="select" id="sel-mix-b">
-                      ${BASE_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceB === v ? "selected" : ""}>${v}</option>`).join("")}
-                    </select>
+                </div>
+                <div class="field">
+                  <div class="row"><span class="hint">Voice B (${esc(state.mixVoiceB)})</span><span class="val">${state.mixWeightB}%</span></div>
+                  <div class="row">
+                    <select class="select" id="sel-mix-b">${KOKORO_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceB === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+                    <input class="range" type="range" id="rng-mix-wb" min="0" max="100" step="5" value="${state.mixWeightB}" />
+                  </div>
+                </div>
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <div class="row"><span class="hint">Voice C (${esc(state.mixVoiceC || "none")})</span><span class="val">${state.mixWeightC}%</span></div>
+                  <div class="row">
+                    <select class="select" id="sel-mix-c"><option value="">None</option>${KOKORO_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceC === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+                    <input class="range" type="range" id="rng-mix-wc" min="0" max="100" step="5" value="${state.mixWeightC}" />
                   </div>
                 </div>
                 <div class="grid-2">
                   <div class="field">
-                    <label class="hint">Voice C (Optional 3rd)</label>
-                    <select class="select" id="sel-mix-c">
-                      <option value="" ${!state.mixVoiceC ? "selected" : ""}>None</option>
-                      ${BASE_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceC === v ? "selected" : ""}>${v}</option>`).join("")}
-                    </select>
+                    <div class="row"><span class="hint">Pace (Speed)</span><span class="val">${state.kokoroSpeed.toFixed(2)}x</span></div>
+                    <input class="range" type="range" id="rng-kokoro-speed" min="0.78" max="1.15" step="0.02" value="${state.kokoroSpeed}" />
                   </div>
                   <div class="field">
-                    <label class="hint">Blend Mechanism</label>
-                    <select class="select" id="sel-mix-mode">
-                      <option value="tag_blend" ${state.mixMode === "tag_blend" ? "selected" : ""}>Prompt Token Blend (A, B: text)</option>
-                      <option value="tactical_ctx_sarah" ${state.mixMode === "tactical_ctx_sarah" ? "selected" : ""}>Tactical Serious SNAC Context (tac:[A]+[B] → sarah)</option>
-                      <option value="acoustic_ctx_sarah" ${state.mixMode === "acoustic_ctx_sarah" ? "selected" : ""}>Casual Acoustic SNAC Context ([A]+[B] → sarah)</option>
-                      <option value="acoustic_ctx_shift" ${state.mixMode === "acoustic_ctx_shift" ? "selected" : ""}>Acoustic Anchor Shift ([B] → A)</option>
-                    </select>
+                    <div class="row"><span class="hint">Sentence Pause</span><span class="val">${state.sentencePauseMs} ms</span></div>
+                    <input class="range" type="range" id="rng-pause-ms" min="150" max="1100" step="50" value="${state.sentencePauseMs}" />
                   </div>
                 </div>
               </div>
               <div class="pills">
-                <button class="btn primary" id="btn-mix-run" ${state.blendRenderingId ? "disabled" : ""}>${state.blendRenderingId === customSpec.id ? "Synthesizing Custom Blend…" : `▶ Synthesize & Play (${customSpec.voiceSpec})`}</button>
+                <button class="btn primary" id="btn-mix-run" ${state.blendRenderingId ? "disabled" : ""}>${state.blendRenderingId === customSpec.id ? "Synthesizing Vector Blend…" : `▶ Synthesize & Play (${customSpec.label})`}</button>
                 ${customRender ? `<button class="btn ok" data-play-url="${esc(customRender.audioUrl)}">▶ Replay Last Mix (${customRender.prosody.f0MeanHz} Hz · WER ${customRender.wer != null ? (customRender.wer * 100).toFixed(0) + "%" : "—"})</button>` : ""}
                 <button class="btn" id="btn-mix-adopt">★ Use Custom Mix as Live Sarah</button>
               </div>
@@ -888,18 +860,18 @@
             <div class="grid-2">
               <div class="card">
                 <div class="card-head">
-                  <span class="card-title">1. Base Voices (Reference Baseline)</span>
-                  <button class="btn xs" id="btn-render-base" ${state.blendBatchBusy ? "disabled" : ""}>Render Base</button>
+                  <span class="card-title">2. Kokoro-82M Clean Base Models (Apache-2.0 ONNX)</span>
+                  <button class="btn xs" id="btn-render-kbase" ${state.blendBatchBusy ? "disabled" : ""}>Render All Kokoro Base</button>
                 </div>
-                ${basePresets.map((p) => renderBlenderCard(p, renders[p.id])).join("")}
+                ${kokoroBasePresets.map((p) => renderBlenderCard(p, renders[p.id])).join("")}
               </div>
 
               <div class="card">
                 <div class="card-head">
-                  <span class="card-title">2. Blended Voices (Prompt-Token & Acoustic SNAC Hybrids)</span>
-                  <button class="btn xs" id="btn-render-blends" ${state.blendBatchBusy ? "disabled" : ""}>Render Blends</button>
+                  <span class="card-title">3. Orpheus-3B Clean Base Models (Fixed t=0.65 + Pauses)</span>
+                  <button class="btn xs" id="btn-render-obase" ${state.blendBatchBusy ? "disabled" : ""}>Render All Orpheus Base</button>
                 </div>
-                ${[...tagPresets, ...ctxPresets].map((p) => renderBlenderCard(p, renders[p.id])).join("")}
+                ${orpheusBasePresets.map((p) => renderBlenderCard(p, renders[p.id])).join("")}
               </div>
             </div>
           </main>
@@ -1237,8 +1209,6 @@
 
         // Voice Blender Playground bindings
         byId("inp-blend-text")?.addEventListener("input", (e) => { state.blendText = e.target.value; });
-        byId("rng-blend-temp")?.addEventListener("input", (e) => { state.orpheusTemp = Number(e.target.value); render(); });
-        byId("rng-blend-speed")?.addEventListener("input", (e) => { state.dsp.playbackRate = Number(e.target.value); render(); });
         document.querySelectorAll("[data-blend-line]").forEach((el) => {
           el.addEventListener("click", () => {
             state.blendText = BLEND_SAMPLE_LINES[Number(el.dataset.blendLine)] || state.blendText;
@@ -1248,21 +1218,19 @@
         byId("sel-mix-a")?.addEventListener("change", (e) => { state.mixVoiceA = e.target.value; render(); });
         byId("sel-mix-b")?.addEventListener("change", (e) => { state.mixVoiceB = e.target.value; render(); });
         byId("sel-mix-c")?.addEventListener("change", (e) => { state.mixVoiceC = e.target.value; render(); });
-        byId("sel-mix-mode")?.addEventListener("change", (e) => { state.mixMode = e.target.value; render(); });
+        byId("rng-mix-wa")?.addEventListener("input", (e) => { state.mixWeightA = Number(e.target.value); render(); });
+        byId("rng-mix-wb")?.addEventListener("input", (e) => { state.mixWeightB = Number(e.target.value); render(); });
+        byId("rng-mix-wc")?.addEventListener("input", (e) => { state.mixWeightC = Number(e.target.value); render(); });
+        byId("rng-kokoro-speed")?.addEventListener("input", (e) => { state.kokoroSpeed = Number(e.target.value); render(); });
+        byId("rng-pause-ms")?.addEventListener("input", (e) => { state.sentencePauseMs = Number(e.target.value); render(); });
         byId("btn-mix-run")?.addEventListener("click", () => void renderBlendCard(computeCustomMixSpec(), true));
         byId("btn-mix-adopt")?.addEventListener("click", () => {
           const c = computeCustomMixSpec();
-          void adoptVoiceForSarah(c.voiceSpec, c.label);
+          void adoptVoiceForSarah(c.voiceSpec, c.label, c);
         });
-        byId("btn-blend-render-all")?.addEventListener("click", () => void renderBlendGroup(null));
         byId("btn-render-tactical")?.addEventListener("click", () => void renderBlendGroup("tactical"));
-        byId("btn-render-base")?.addEventListener("click", () => void renderBlendGroup("base"));
-        byId("btn-render-blends")?.addEventListener("click", () => {
-          void (async () => {
-            await renderBlendGroup("tag_blend");
-            await renderBlendGroup("acoustic_ctx");
-          })();
-        });
+        byId("btn-render-kbase")?.addEventListener("click", () => void renderBlendGroup("kokoro_base"));
+        byId("btn-render-obase")?.addEventListener("click", () => void renderBlendGroup("orpheus_base"));
         document.querySelectorAll("[data-blend-gen]").forEach((el) => {
           el.addEventListener("click", () => {
             const p = (state.blendsData?.presets || []).find((x) => x.id === el.dataset.blendGen);
