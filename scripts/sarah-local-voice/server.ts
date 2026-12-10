@@ -66,7 +66,50 @@ const FEEDBACK_JSONL = path.join(LAB_ROOT, "feedback.jsonl")
 const AB_VOTES_JSONL = path.join(LAB_ROOT, "ab_votes.jsonl")
 const HARVEST_JSON = path.join(LAB_ROOT, "psionic-harvest.json")
 const SURGERY_ORDER_JSON = path.join(LAB_ROOT, "sarah-surgery-order.json")
+const ANCHORS_CACHE_JSON = path.join(LAB_ROOT, "orpheus-anchors.json")
+const BLEND_SHOWCASE_JSON = path.join(LAB_ROOT, "blend-showcase.json")
+const FAVORITE_BLENDS_JSON = path.join(LAB_ROOT, "favorite-blends.json")
 const SOUL_MD_PATH = path.join(REPO_ROOT, "docs", "sarah", "SOUL.md")
+
+interface VoiceBlendPreset {
+  readonly id: string
+  readonly group: "base" | "tag_blend" | "acoustic_ctx"
+  readonly label: string
+  readonly voiceSpec: string
+  readonly vibe: string
+}
+
+const VOICE_BLEND_PRESETS: ReadonlyArray<VoiceBlendPreset> = [
+  // Base voices (for direct A/B reference)
+  { id: "base-tara", group: "base", label: "tara (Base)", voiceSpec: "tara", vibe: "Warm, grounded conversational (~200 Hz) — closest base to Maya" },
+  { id: "base-leah", group: "base", label: "leah (Base)", voiceSpec: "leah", vibe: "Brighter, crisp, slightly higher register (~241 Hz)" },
+  { id: "base-jess", group: "base", label: "jess (Base)", voiceSpec: "jess", vibe: "Confident, punchy projection (~201 Hz)" },
+  { id: "base-mia", group: "base", label: "mia (Base)", voiceSpec: "mia", vibe: "Soft, airy, intimate whisper-warm (~249 Hz)" },
+  { id: "base-zoe", group: "base", label: "zoe (Base)", voiceSpec: "zoe", vibe: "Dry, quick-witted, strong studio presence (~203 Hz)" },
+  // Prompt-Token Blends (verified 0% WER on Orpheus-3B Q8_0)
+  { id: "blend-tara-mia", group: "tag_blend", label: "tara + mia · Maya Intimate", voiceSpec: "blend:tara+mia", vibe: "Dead-center F0 (~224 Hz) — Tara warmth + Mia airy softness" },
+  { id: "blend-tara-zoe", group: "tag_blend", label: "tara + zoe · Dry Senior Eng", voiceSpec: "blend:tara+zoe", vibe: "Warm low register (~198 Hz) + Zoe punchy studio presence" },
+  { id: "blend-leah-zoe", group: "tag_blend", label: "leah + zoe · Crisp Banter", voiceSpec: "blend:leah+zoe", vibe: "Mid-bright (~226 Hz) — Leah clarity + Zoe dry wit" },
+  { id: "blend-tara-leah", group: "tag_blend", label: "tara + leah · Warm Clear", voiceSpec: "blend:tara+leah", vibe: "Balanced conversational clarity without announcer polish" },
+  { id: "blend-jess-mia", group: "tag_blend", label: "jess + mia · Soft Confident", voiceSpec: "blend:jess+mia", vibe: "Jess confidence softened by Mia breathiness" },
+  { id: "blend-sarah", group: "tag_blend", label: "sarah · Emergent Zero-Shot", voiceSpec: "sarah", vibe: "Orpheus's emergent native 'sarah' embedding (~226 Hz)" },
+  // Acoustic-Context Conditioning Hybrids (real SNAC KV-cache conditioning!)
+  { id: "ctx-tara-zoe-sarah", group: "acoustic_ctx", label: "ctx: tara + zoe → sarah", voiceSpec: "ctx:tara+zoe->sarah", vibe: "Multi-speaker SNAC prefix conditioning → novel Sarah hybrid (~211 Hz)" },
+  { id: "ctx-zoe-tara", group: "acoustic_ctx", label: "ctx: zoe → tara", voiceSpec: "ctx:zoe->tara", vibe: "Tara conditioned on Zoe's crisp acoustic anchor (~203 Hz)" },
+  { id: "ctx-mia-tara", group: "acoustic_ctx", label: "ctx: mia → tara", voiceSpec: "ctx:mia->tara", vibe: "Tara lifted into Mia's airy expressive register (~258 Hz)" },
+  { id: "ctx-leah-zoe", group: "acoustic_ctx", label: "ctx: leah → zoe", voiceSpec: "ctx:leah->zoe", vibe: "Zoe conditioned on Leah's brighter melodic anchor" }
+]
+
+const ANCHOR_LINES: Record<string, string> = {
+  tara: "Yeah, keep it simple.",
+  zoe: "Give me two seconds.",
+  mia: "Take a quick look.",
+  leah: "Let's check the diff.",
+  jess: "Alright, I see it.",
+  leo: "Sounds good to me.",
+  dan: "Let's walk through it.",
+  zac: "Easy fix, watch this."
+}
 
 for (const dir of [LAB_ROOT, CLIPS_DIR, ADAPTERS_DIR]) {
   fs.mkdirSync(dir, { recursive: true })
@@ -646,6 +689,102 @@ async function probeSpeechServer(): Promise<SpeechServerProbe> {
   }
 }
 
+function readJsonFile<T>(filePath: string, fallback: T): T {
+  try {
+    if (!fs.existsSync(filePath)) return fallback
+    return JSON.parse(fs.readFileSync(filePath, "utf8")) as T
+  } catch {
+    return fallback
+  }
+}
+
+function writeJsonFile(filePath: string, data: unknown): void {
+  fs.writeFileSync(filePath, `${JSON.stringify(data, null, 2)}\n`, "utf8")
+}
+
+async function getOrpheusAnchorRaw(voice: string): Promise<{ text: string; raw: string }> {
+  const safe = ORPHEUS_VOICE_SET.has(voice.toLowerCase()) ? voice.toLowerCase() : "tara"
+  const cache = readJsonFile<Record<string, { text: string; raw: string }>>(ANCHORS_CACHE_JSON, {})
+  if (cache[safe]?.raw && cache[safe]!.raw.includes("<custom_token_")) {
+    return cache[safe]!
+  }
+  const text = ANCHOR_LINES[safe] ?? "Yeah, keep it simple."
+  const res = await fetch(`${SPEECH_URL}/v1/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      prompt: `<|audio|>${safe}: ${text}<|eot_id|>`,
+      max_tokens: 450,
+      temperature: 0.5,
+      top_p: 0.9,
+      repeat_penalty: 1.15,
+      stop: ["<custom_token_2>", "<custom_token_0>"]
+    }),
+    signal: AbortSignal.timeout(30_000)
+  })
+  if (!res.ok) throw new Error(`Anchor generation failed for ${safe}: HTTP ${res.status}`)
+  const d = (await res.json()) as { choices?: Array<{ text?: string }> }
+  const raw = String(d.choices?.[0]?.text ?? "")
+  const entry = { text, raw }
+  cache[safe] = entry
+  writeJsonFile(ANCHORS_CACHE_JSON, cache)
+  return entry
+}
+
+async function buildOrpheusPrompt(voiceSpecRaw: string, cleanText: string): Promise<{
+  readonly prompt: string
+  readonly normalizedVoice: string
+}> {
+  const spec = voiceSpecRaw.trim().toLowerCase() || "tara"
+
+  // 1. Acoustic-Context Conditioning: "ctx:tara+zoe->sarah" or "ctx:mia->tara"
+  if (spec.startsWith("ctx:")) {
+    const body = spec.slice(4)
+    const [lhs, rhs] = body.split("->")
+    const sources = (lhs ?? "tara")
+      .split(/[+,]/)
+      .map((s) => s.trim())
+      .filter((s) => ORPHEUS_VOICE_SET.has(s))
+      .slice(0, 3)
+    const target = (rhs ?? "sarah").replace(/[^a-z, ]/g, "").trim() || "sarah"
+    const effectiveSources = sources.length > 0 ? sources : ["tara"]
+    const parts: Array<string> = []
+    for (const src of effectiveSources) {
+      const anc = await getOrpheusAnchorRaw(src)
+      parts.push(`<|audio|>${src}: ${anc.text}<|eot_id|>${anc.raw}<custom_token_2>`)
+    }
+    parts.push(`<|audio|>${target}: ${cleanText}<|eot_id|>`)
+    return {
+      prompt: parts.join(""),
+      normalizedVoice: `ctx:${effectiveSources.join("+")}->${target}`
+    }
+  }
+
+  // 2. Prompt Token Blend: "blend:tara+mia" or "tara, zoe"
+  if (spec.startsWith("blend:") || spec.includes("+") || spec.includes(",")) {
+    const rawNames = spec.replace(/^blend:/, "").split(/[+,]/).map((s) => s.trim()).filter(Boolean)
+    const cleanNames = rawNames
+      .map((n) => n.replace(/[^a-z]/g, ""))
+      .filter((n) => n.length > 0)
+      .slice(0, 3)
+    if (cleanNames.length >= 2) {
+      return {
+        prompt: `<|audio|>${cleanNames.join(", ")}: ${cleanText}<|eot_id|>`,
+        normalizedVoice: `blend:${cleanNames.join("+")}`
+      }
+    }
+  }
+
+  // 3. Single known speaker or emergent token like "sarah"
+  const single = spec.replace(/[^a-z]/g, "")
+  const chosen =
+    ORPHEUS_VOICE_SET.has(single) || single === "sarah" ? single : "tara"
+  return {
+    prompt: `<|audio|>${chosen}: ${cleanText}<|eot_id|>`,
+    normalizedVoice: chosen
+  }
+}
+
 async function synthesizeWithOrpheusSnac(opts: {
   text: string
   voice: string
@@ -659,10 +798,9 @@ async function synthesizeWithOrpheusSnac(opts: {
   readonly llmMs: number
   readonly snacMs: number
 }> {
-  const voice = ORPHEUS_VOICE_SET.has(opts.voice.toLowerCase()) ? opts.voice.toLowerCase() : "tara"
   // Keep valid Orpheus paralinguistic tags (<laugh>, <chuckle>, <sigh>, <cough>, <sniffle>, <groan>, <yawn>, <gasp>)
   const cleanText = opts.text.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim()
-  const prompt = `<|audio|>${voice}: ${cleanText}<|eot_id|>`
+  const { prompt, normalizedVoice: voice } = await buildOrpheusPrompt(opts.voice, cleanText)
   const temperature =
     typeof opts.temperature === "number" && Number.isFinite(opts.temperature)
       ? Math.max(0.1, Math.min(1.2, opts.temperature))
@@ -1199,6 +1337,137 @@ const server = http.createServer(async (req, res) => {
         wavFile,
         audioUrl: `/api/clips/${wavFile}`
       })
+      return
+    }
+
+    // Voice Blender Playground catalog + cached showcase renders + saved favorites
+    if (req.method === "GET" && url.pathname === "/api/blends") {
+      const showcase = readJsonFile<{
+        text: string
+        updatedAtIso: string | null
+        renders: Record<
+          string,
+          {
+            id: string
+            label: string
+            voiceSpec: string
+            text: string
+            audioUrl: string
+            wavFile: string
+            latencyMs: number
+            prosody: ProsodyMetrics
+            asrText: string | null
+            wer: number | null
+            createdAtIso: string
+          }
+        >
+      }>(BLEND_SHOWCASE_JSON, {
+        text: "Wait, <chuckle> you broke the build five minutes before the live demo? Pull up the diff, let's fix it.",
+        updatedAtIso: null,
+        renders: {}
+      })
+      const favorites = readJsonFile<Array<{ id: string; label: string; voiceSpec: string; note: string }>>(
+        FAVORITE_BLENDS_JSON,
+        []
+      )
+      sendJson(res, 200, {
+        ok: true,
+        presets: VOICE_BLEND_PRESETS,
+        showcase,
+        favorites
+      })
+      return
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/blend-render") {
+      const body = await readJsonBody(req)
+      const text =
+        typeof body["text"] === "string" && body["text"].trim()
+          ? body["text"].trim()
+          : "Wait, <chuckle> you broke the build five minutes before the live demo? Pull up the diff, let's fix it."
+      const voiceSpec = typeof body["voiceSpec"] === "string" && body["voiceSpec"].trim() ? body["voiceSpec"].trim() : "tara"
+      const id =
+        typeof body["id"] === "string" && body["id"].trim()
+          ? body["id"].trim()
+          : `custom-${voiceSpec.replace(/[^a-z0-9]+/gi, "-")}`
+      const label = typeof body["label"] === "string" && body["label"].trim() ? body["label"].trim() : voiceSpec
+      const temperature = typeof body["orpheusTemp"] === "number" ? body["orpheusTemp"] : 0.58
+      const repeatPenalty = typeof body["orpheusRepeatPenalty"] === "number" ? body["orpheusRepeatPenalty"] : 1.15
+      const runWerCheck = body["runWerCheck"] !== false
+
+      const synth = await synthesizeOfflineWav({
+        text,
+        voice: voiceSpec,
+        rateWpm: 178,
+        preferPsionicCsm: true,
+        ttsEngine: "orpheus",
+        orpheusTemp: temperature,
+        orpheusRepeatPenalty: repeatPenalty
+      })
+      const wavFile = `blend-${id.replace(/[^a-zA-Z0-9_-]/g, "_")}-${Date.now()}.wav`
+      fs.writeFileSync(path.join(CLIPS_DIR, wavFile), synth.wavBuf)
+
+      let asrText: string | null = null
+      let wer: number | null = null
+      if (runWerCheck) {
+        try {
+          const rt = await transcribeWav(synth.wavBuf, { backend: "cohere", mode: "clean", language: "en" })
+          asrText = rt.text
+          const refNoTags = text.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+          wer = computeWer(refNoTags, rt.text)
+        } catch {
+          asrText = null
+          wer = null
+        }
+      }
+
+      const renderItem = {
+        id,
+        label,
+        voiceSpec: synth.voice,
+        text,
+        audioUrl: `/api/clips/${wavFile}`,
+        wavFile,
+        latencyMs: synth.latencyMs,
+        prosody: synth.prosody,
+        asrText,
+        wer,
+        createdAtIso: new Date().toISOString()
+      }
+
+      const showcase = readJsonFile<{
+        text: string
+        updatedAtIso: string | null
+        renders: Record<string, typeof renderItem>
+      }>(BLEND_SHOWCASE_JSON, { text, updatedAtIso: null, renders: {} })
+      showcase.text = text
+      showcase.updatedAtIso = renderItem.createdAtIso
+      showcase.renders[id] = renderItem
+      writeJsonFile(BLEND_SHOWCASE_JSON, showcase)
+
+      sendJson(res, 200, { ok: true, render: renderItem })
+      return
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/blend-favorite") {
+      const body = await readJsonBody(req)
+      const voiceSpec = typeof body["voiceSpec"] === "string" ? body["voiceSpec"].trim() : ""
+      const label = typeof body["label"] === "string" && body["label"].trim() ? body["label"].trim() : voiceSpec
+      const note = typeof body["note"] === "string" ? body["note"].trim() : ""
+      if (!voiceSpec) {
+        sendJson(res, 400, { ok: false, error: "voiceSpec is required" })
+        return
+      }
+      const favorites = readJsonFile<Array<{ id: string; label: string; voiceSpec: string; note: string }>>(
+        FAVORITE_BLENDS_JSON,
+        []
+      )
+      const exists = favorites.findIndex((f) => f.voiceSpec === voiceSpec)
+      const rec = { id: `fav-${Date.now()}`, label, voiceSpec, note }
+      if (exists >= 0) favorites[exists] = rec
+      else favorites.unshift(rec)
+      writeJsonFile(FAVORITE_BLENDS_JSON, favorites.slice(0, 30))
+      sendJson(res, 200, { ok: true, favorites })
       return
     }
 

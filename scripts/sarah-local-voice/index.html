@@ -137,14 +137,29 @@
       ];
 
       const ORPHEUS_VOICES = [
-        ["tara", "tara (Expressive female · closest to Maya)"],
-        ["leah", "leah (Warm, grounded female)"],
-        ["jess", "jess (Crisp, upbeat female)"],
-        ["mia", "mia (Soft conversational female)"],
-        ["zoe", "zoe (Dry, quick-witted female)"],
-        ["leo", "leo (Natural male)"],
-        ["dan", "dan (Relaxed male)"],
-        ["zac", "zac (Energetic male)"]
+        ["tara", "tara (Base · warm conversational)"],
+        ["blend:tara+mia", "★ tara + mia (Maya Intimate Blend)"],
+        ["blend:tara+zoe", "★ tara + zoe (Dry Senior Eng Blend)"],
+        ["blend:leah+zoe", "★ leah + zoe (Crisp Banter Blend)"],
+        ["ctx:tara+zoe->sarah", "★ ctx: tara+zoe → sarah (Acoustic Hybrid)"],
+        ["ctx:mia->tara", "★ ctx: mia → tara (Airy Tara Hybrid)"],
+        ["sarah", "★ sarah (Emergent Zero-Shot)"],
+        ["leah", "leah (Base · bright & clear)"],
+        ["jess", "jess (Base · crisp & confident)"],
+        ["mia", "mia (Base · soft & airy)"],
+        ["zoe", "zoe (Base · dry & punchy)"],
+        ["leo", "leo (Base · natural male)"],
+        ["dan", "dan (Base · relaxed male)"],
+        ["zac", "zac (Base · energetic male)"]
+      ];
+
+      const BASE_MIX_VOICES = ["tara", "leah", "jess", "mia", "zoe", "leo", "dan", "zac"];
+
+      const BLEND_SAMPLE_LINES = [
+        "Wait, <chuckle> you broke the build five minutes before the live demo? Pull up the diff, let's fix it.",
+        "<sigh> Four hours on one Metal race condition is brutal. Show me the lock order, we'll kill it fast.",
+        "Honestly? Ship the clean version now and refactor later. Nobody cares about elegance on a dead branch.",
+        "Oh come on, <laugh> you know I already spotted that bug while you were getting coffee."
       ];
 
       const MACOS_VOICES = [
@@ -163,7 +178,7 @@
       ];
 
       const state = {
-        tab: "studio", // studio | ab | export | notes
+        tab: "blender", // blender | studio | ab | export | notes
         status: null,
         error: null,
         toast: null,
@@ -185,7 +200,7 @@
         sttMode: "clean",
         ttsEngine: "auto",
         ttsVoice: "tara",
-        orpheusTemp: 0.6,
+        orpheusTemp: 0.58,
         orpheusRepeatPenalty: 1.15,
         ttsRateWpm: 178,
         dsp: { playbackRate: 1.0, detuneCents: 0, warmthDb: 1.0, presenceDb: 0.5, airDb: 0.0, gain: 1.0 },
@@ -198,7 +213,16 @@
         abTags: [],
         abNote: "",
         notesData: null,
-        exportData: null
+        exportData: null,
+        blendsData: null,
+        blendText: BLEND_SAMPLE_LINES[0],
+        blendRenderingId: null,
+        blendBatchBusy: false,
+        mixVoiceA: "tara",
+        mixVoiceB: "mia",
+        mixVoiceC: "",
+        mixMode: "tag_blend", // tag_blend | acoustic_ctx_sarah | acoustic_ctx_shift
+        playingUrl: null
       };
 
       let toastTimer = null;
@@ -245,6 +269,9 @@
 
           src.connect(low); low.connect(mid); mid.connect(hi); hi.connect(gain); gain.connect(audioCtx.destination);
           activeSrc = src;
+          state.playingUrl = url;
+          src.onended = () => { if (state.playingUrl === url) { state.playingUrl = null; render(); } };
+          render();
           src.start();
         } catch (err) {
           state.error = "Audio playback failed: " + (err?.message || String(err));
@@ -535,6 +562,111 @@
         }
       }
 
+      async function loadBlends() {
+        try {
+          const res = await fetch("/api/blends");
+          state.blendsData = await res.json();
+          if (state.blendsData?.showcase?.text && !state.blendText) {
+            state.blendText = state.blendsData.showcase.text;
+          }
+          render();
+        } catch (err) {
+          state.error = "Failed to load blends: " + (err?.message || String(err));
+          render();
+        }
+      }
+
+      async function renderBlendCard(preset, autoPlay = true) {
+        if (state.blendRenderingId) return;
+        state.blendRenderingId = preset.id;
+        state.error = null;
+        render();
+        try {
+          const res = await fetch("/api/blend-render", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              id: preset.id,
+              label: preset.label,
+              voiceSpec: preset.voiceSpec,
+              text: state.blendText,
+              orpheusTemp: state.orpheusTemp,
+              orpheusRepeatPenalty: state.orpheusRepeatPenalty,
+              runWerCheck: true
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Blend synthesis failed");
+          if (!state.blendsData) await loadBlends();
+          else state.blendsData.showcase.renders[preset.id] = data.render;
+          showToast(`Rendered ${preset.label} (${data.render.prosody.f0MeanHz} Hz · ${Math.round(data.render.latencyMs)}ms)`);
+          if (autoPlay && data.render.audioUrl) void playWavWithDsp(data.render.audioUrl);
+        } catch (err) {
+          state.error = err?.message || String(err);
+        } finally {
+          state.blendRenderingId = null;
+          render();
+        }
+      }
+
+      function computeCustomMixSpec() {
+        const a = state.mixVoiceA || "tara";
+        const b = state.mixVoiceB || "mia";
+        const c = state.mixVoiceC || "";
+        const list = [a, b, ...(c ? [c] : [])].filter((v, i, arr) => v && arr.indexOf(v) === i);
+        if (state.mixMode === "acoustic_ctx_sarah") {
+          return {
+            id: `custom-ctx-${list.join("-")}-sarah`,
+            label: `Custom ctx: ${list.join(" + ")} → sarah`,
+            voiceSpec: `ctx:${list.join("+")}->sarah`
+          };
+        }
+        if (state.mixMode === "acoustic_ctx_shift") {
+          return {
+            id: `custom-shift-${b}-to-${a}`,
+            label: `Custom shift: ${b} anchor → ${a}`,
+            voiceSpec: `ctx:${b}->${a}`
+          };
+        }
+        return {
+          id: `custom-blend-${list.join("-")}`,
+          label: `Custom blend: ${list.join(" + ")}`,
+          voiceSpec: list.length >= 2 ? `blend:${list.join("+")}` : a
+        };
+      }
+
+      async function renderBlendGroup(groupFilter) {
+        if (state.blendBatchBusy) return;
+        const presets = (state.blendsData?.presets || []).filter((p) => !groupFilter || p.group === groupFilter);
+        state.blendBatchBusy = true;
+        render();
+        try {
+          for (const p of presets) {
+            await renderBlendCard(p, false);
+          }
+          showToast(`Finished rendering ${presets.length} voices on the same line — click ▶ to compare!`);
+        } finally {
+          state.blendBatchBusy = false;
+          render();
+        }
+      }
+
+      async function adoptVoiceForSarah(voiceSpec, label) {
+        state.ttsEngine = "auto";
+        state.ttsVoice = voiceSpec;
+        if (!ORPHEUS_VOICES.some(([id]) => id === voiceSpec)) {
+          ORPHEUS_VOICES.splice(1, 0, [voiceSpec, `★ ${label}`]);
+        }
+        await fetch("/api/blend-favorite", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ voiceSpec, label, note: "Selected in Voice Blender Playground" })
+        }).catch(() => {});
+        showToast(`Active Sarah voice set to ${label}! Switching to Live Studio…`);
+        state.tab = "studio";
+        render();
+      }
+
       async function loadNotes() {
         const res = await fetch("/api/notes");
         state.notesData = await res.json();
@@ -576,6 +708,7 @@
                 <span class="sub">Zero-Python Metal ($0.00) · Brain: ${qwenOk ? esc(activeLora) : "Qwen4 offline"} · Ear: ${st?.cohereOnline ? "Cohere Transcribe 2 Nano" : st?.parakeetReady ? "Parakeet GPU" : "offline"} · Voice: ${st?.orpheusOnline ? `Orpheus-3B Q8_0 + SNAC 24kHz (${esc(state.ttsVoice)})` : st?.csmOnline ? "psionic-csm-serve" : "macOS say fallback"}</span>
               </div>
               <div class="tabs">
+                <button class="btn xs ${state.tab === "blender" ? "active" : ""}" data-tab="blender">Voice Blender Playground</button>
                 <button class="btn xs ${state.tab === "studio" ? "active" : ""}" data-tab="studio">Live Studio</button>
                 <button class="btn xs ${state.tab === "ab" ? "active" : ""}" data-tab="ab">Blind A/B Judge (${stats.abVoteCount})</button>
                 <button class="btn xs ${state.tab === "notes" ? "active" : ""}" data-tab="notes">Notes & Clips (${stats.feedbackCount})</button>
@@ -583,6 +716,7 @@
               </div>
             </header>
 
+            ${state.tab === "blender" ? renderBlender() : ""}
             ${state.tab === "studio" ? renderStudio(st, stats) : ""}
             ${state.tab === "ab" ? renderAb(st) : ""}
             ${state.tab === "notes" ? renderNotes() : ""}
@@ -591,6 +725,144 @@
           ${state.toast ? `<div class="toast">${esc(state.toast)}</div>` : ""}
         `;
         bindEvents();
+      }
+
+      function renderBlenderCard(preset, renderRec) {
+        const isBusy = state.blendRenderingId === preset.id;
+        const isPlaying = renderRec && state.playingUrl === renderRec.audioUrl;
+        const isActive = state.ttsVoice === preset.voiceSpec;
+        return `
+          <div class="turn-card" style="${isActive ? "border-color: rgba(52, 211, 153, 0.7);" : ""}">
+            <div class="row">
+              <div>
+                <div class="card-title">${esc(preset.label)} ${isActive ? `<span class="badge-ok">· ACTIVE SARAH</span>` : ""}</div>
+                <div class="hint">${esc(preset.vibe || preset.voiceSpec)}</div>
+              </div>
+              <div class="pills">
+                ${renderRec ? `<button class="btn xs ${isPlaying ? "ok" : "primary"}" data-play-url="${esc(renderRec.audioUrl)}">${isPlaying ? "🔊 Playing…" : "▶ Play"}</button>` : ""}
+                <button class="btn xs" data-blend-gen="${esc(preset.id)}" ${isBusy || state.blendBatchBusy ? "disabled" : ""}>${isBusy ? "Synth…" : renderRec ? "↻ Re-take" : "▶ Generate"}</button>
+                <button class="btn xs ok" data-blend-adopt="${esc(preset.id)}">★ Use as Sarah</button>
+              </div>
+            </div>
+            ${renderRec ? `
+              <div class="turn-meta">
+                <span>Spec: <code>${esc(renderRec.voiceSpec)}</code></span>
+                <span>F0 ${renderRec.prosody.f0MeanHz}±${renderRec.prosody.f0StdHz}Hz</span>
+                <span>RMS ${renderRec.prosody.rmsDb} dBFS</span>
+                <span>${renderRec.prosody.durationSec}s · ${Math.round(renderRec.latencyMs)}ms</span>
+                ${renderRec.wer != null ? `<span class="${renderRec.wer <= 0.08 ? "badge-ok" : "badge-warn"}">Cohere WER ${(renderRec.wer * 100).toFixed(1)}%</span>` : ""}
+              </div>
+            ` : `<div class="hint">Click <b>Generate</b> to synthesize on your current test line.</div>`}
+          </div>
+        `;
+      }
+
+      function renderBlender() {
+        const bd = state.blendsData;
+        const presets = bd?.presets || [];
+        const renders = bd?.showcase?.renders || {};
+        const basePresets = presets.filter((p) => p.group === "base");
+        const tagPresets = presets.filter((p) => p.group === "tag_blend");
+        const ctxPresets = presets.filter((p) => p.group === "acoustic_ctx");
+        const customSpec = computeCustomMixSpec();
+        const customRender = renders[customSpec.id];
+
+        return `
+          <main class="main-single">
+            ${state.error ? `<div class="error-box">${esc(state.error)}</div>` : ""}
+
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <div class="card-title">Orpheus-3B Voice Blender Playground (100% Apache-2.0 · Zero Python · $0.00)</div>
+                  <div class="hint">Compare stock base voices side-by-side against prompt-token blends & real multi-speaker SNAC acoustic-context hybrids on the exact same line.</div>
+                </div>
+                <div class="pills">
+                  <button class="btn xs primary" id="btn-blend-render-all" ${state.blendBatchBusy ? "disabled" : ""}>${state.blendBatchBusy ? "Rendering batch…" : "Re-render All on Line"}</button>
+                </div>
+              </div>
+              <div class="pills">
+                ${BLEND_SAMPLE_LINES.map((ln, i) => `<button class="btn xs" data-blend-line="${i}">${esc(ln.slice(0, 48))}…</button>`).join("")}
+              </div>
+              <div class="row">
+                <input class="input" id="inp-blend-text" value="${esc(state.blendText)}" placeholder="Enter any line (supports <chuckle>, <sigh>, <laugh>, <gasp>)..." />
+              </div>
+              <div class="grid-2">
+                <div class="field">
+                  <div class="row"><span class="hint">Expressiveness (Temp)</span><span class="val">${state.orpheusTemp.toFixed(2)}</span></div>
+                  <input class="range" type="range" id="rng-blend-temp" min="0.25" max="1.0" step="0.05" value="${state.orpheusTemp}" />
+                </div>
+                <div class="field">
+                  <div class="row"><span class="hint">WebAudio Speed / Warmth (Live on Play)</span><span class="val">${state.dsp.playbackRate.toFixed(2)}x · ${state.dsp.warmthDb.toFixed(1)} dB</span></div>
+                  <input class="range" type="range" id="rng-blend-speed" min="0.85" max="1.2" step="0.02" value="${state.dsp.playbackRate}" />
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <span class="card-title">Custom Voice Mixer (Mix Any 2–3 Apache-2.0 Voices Live)</span>
+                <span class="val">${esc(customSpec.voiceSpec)}</span>
+              </div>
+              <div class="grid-2">
+                <div class="grid-2">
+                  <div class="field">
+                    <label class="hint">Voice A (Primary)</label>
+                    <select class="select" id="sel-mix-a">
+                      ${BASE_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceA === v ? "selected" : ""}>${v}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="hint">Voice B (Blend With)</label>
+                    <select class="select" id="sel-mix-b">
+                      ${BASE_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceB === v ? "selected" : ""}>${v}</option>`).join("")}
+                    </select>
+                  </div>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label class="hint">Voice C (Optional 3rd)</label>
+                    <select class="select" id="sel-mix-c">
+                      <option value="" ${!state.mixVoiceC ? "selected" : ""}>None</option>
+                      ${BASE_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceC === v ? "selected" : ""}>${v}</option>`).join("")}
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="hint">Blend Mechanism</label>
+                    <select class="select" id="sel-mix-mode">
+                      <option value="tag_blend" ${state.mixMode === "tag_blend" ? "selected" : ""}>Prompt Token Blend (A, B: text)</option>
+                      <option value="acoustic_ctx_sarah" ${state.mixMode === "acoustic_ctx_sarah" ? "selected" : ""}>Acoustic SNAC Context ([A]+[B] → sarah)</option>
+                      <option value="acoustic_ctx_shift" ${state.mixMode === "acoustic_ctx_shift" ? "selected" : ""}>Acoustic Anchor Shift ([B] → A)</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div class="pills">
+                <button class="btn primary" id="btn-mix-run" ${state.blendRenderingId ? "disabled" : ""}>${state.blendRenderingId === customSpec.id ? "Synthesizing Custom Blend…" : `▶ Synthesize & Play (${customSpec.voiceSpec})`}</button>
+                ${customRender ? `<button class="btn ok" data-play-url="${esc(customRender.audioUrl)}">▶ Replay Last Mix (${customRender.prosody.f0MeanHz} Hz · WER ${customRender.wer != null ? (customRender.wer * 100).toFixed(0) + "%" : "—"})</button>` : ""}
+                <button class="btn" id="btn-mix-adopt">★ Use Custom Mix as Live Sarah</button>
+              </div>
+            </div>
+
+            <div class="grid-2">
+              <div class="card">
+                <div class="card-head">
+                  <span class="card-title">1. Base Voices (Reference Baseline)</span>
+                  <button class="btn xs" id="btn-render-base" ${state.blendBatchBusy ? "disabled" : ""}>Render Base</button>
+                </div>
+                ${basePresets.map((p) => renderBlenderCard(p, renders[p.id])).join("")}
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <span class="card-title">2. Blended Voices (Prompt-Token & Acoustic SNAC Hybrids)</span>
+                  <button class="btn xs" id="btn-render-blends" ${state.blendBatchBusy ? "disabled" : ""}>Render Blends</button>
+                </div>
+                ${[...tagPresets, ...ctxPresets].map((p) => renderBlenderCard(p, renders[p.id])).join("")}
+              </div>
+            </div>
+          </main>
+        `;
       }
 
       function renderStudio(st, stats) {
@@ -912,15 +1184,56 @@
       }
 
       function bindEvents() {
+        const byId = (id) => document.getElementById(id);
         document.querySelectorAll("[data-tab]").forEach((el) => {
           el.addEventListener("click", () => {
             state.tab = el.dataset.tab;
             if (state.tab === "notes") void loadNotes();
+            if (state.tab === "blender") void loadBlends();
             render();
           });
         });
 
-        const byId = (id) => document.getElementById(id);
+        // Voice Blender Playground bindings
+        byId("inp-blend-text")?.addEventListener("input", (e) => { state.blendText = e.target.value; });
+        byId("rng-blend-temp")?.addEventListener("input", (e) => { state.orpheusTemp = Number(e.target.value); render(); });
+        byId("rng-blend-speed")?.addEventListener("input", (e) => { state.dsp.playbackRate = Number(e.target.value); render(); });
+        document.querySelectorAll("[data-blend-line]").forEach((el) => {
+          el.addEventListener("click", () => {
+            state.blendText = BLEND_SAMPLE_LINES[Number(el.dataset.blendLine)] || state.blendText;
+            render();
+          });
+        });
+        byId("sel-mix-a")?.addEventListener("change", (e) => { state.mixVoiceA = e.target.value; render(); });
+        byId("sel-mix-b")?.addEventListener("change", (e) => { state.mixVoiceB = e.target.value; render(); });
+        byId("sel-mix-c")?.addEventListener("change", (e) => { state.mixVoiceC = e.target.value; render(); });
+        byId("sel-mix-mode")?.addEventListener("change", (e) => { state.mixMode = e.target.value; render(); });
+        byId("btn-mix-run")?.addEventListener("click", () => void renderBlendCard(computeCustomMixSpec(), true));
+        byId("btn-mix-adopt")?.addEventListener("click", () => {
+          const c = computeCustomMixSpec();
+          void adoptVoiceForSarah(c.voiceSpec, c.label);
+        });
+        byId("btn-blend-render-all")?.addEventListener("click", () => void renderBlendGroup(null));
+        byId("btn-render-base")?.addEventListener("click", () => void renderBlendGroup("base"));
+        byId("btn-render-blends")?.addEventListener("click", () => {
+          void (async () => {
+            await renderBlendGroup("tag_blend");
+            await renderBlendGroup("acoustic_ctx");
+          })();
+        });
+        document.querySelectorAll("[data-blend-gen]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = (state.blendsData?.presets || []).find((x) => x.id === el.dataset.blendGen);
+            if (p) void renderBlendCard(p, true);
+          });
+        });
+        document.querySelectorAll("[data-blend-adopt]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const p = (state.blendsData?.presets || []).find((x) => x.id === el.dataset.blendAdopt);
+            if (p) void adoptVoiceForSarah(p.voiceSpec, p.label);
+          });
+        });
+
         byId("btn-send")?.addEventListener("click", () => {
           const v = byId("inp-prompt")?.value?.trim();
           if (v) void sendTurn({ text: v });
@@ -1034,6 +1347,7 @@
       }
 
       void refreshStatus();
+      void loadBlends();
       render();
     </script>
   </body>
