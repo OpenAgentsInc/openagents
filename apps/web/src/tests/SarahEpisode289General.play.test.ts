@@ -10,7 +10,7 @@ import { HttpRouter, HttpServer } from "effect/http"
 import { SarahEp289Page } from "../client/pages/SarahEp289Page.ts"
 
 function visibleTextOfTestNode(node: TestHost.TestNode): string {
-  if (node._tag === "Text") return node.value
+  if (node._tag === "Text") return node.text
   if (node._tag !== "Element") return ""
   if (node.tag === "svg" || node.tag === "style" || node.tag === "script") return ""
   if (node.attrs["data-words"] === "skip" || node.attrs["hidden"] !== undefined) return ""
@@ -181,6 +181,7 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
           "Sarah workbench"
         )
         assert.isNotNull(routerInspector)
+        assert.isAbove(countVisibleWordsInNode(routerInspector), 5)
         assert.isAtMost(
           countVisibleWordsInNode(routerInspector),
           35,

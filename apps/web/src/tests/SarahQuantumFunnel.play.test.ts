@@ -14,7 +14,7 @@ import {
 } from "../client/pages/SarahPage.ts"
 
 function visibleTextOfTestNode(node: TestHost.TestNode): string {
-  if (node._tag === "Text") return node.value
+  if (node._tag === "Text") return node.text
   if (node._tag !== "Element") return ""
   if (node.tag === "svg" || node.tag === "style" || node.tag === "script") return ""
   if (node.attrs["data-words"] === "skip" || node.attrs["hidden"] !== undefined) return ""
@@ -329,6 +329,7 @@ describe("SarahPage Interactive Voice, In-Page Account Creation & Synced Repo Ch
             "Quantum Exposure Scorecard"
           )
           assert.isNotNull(inspectorEl)
+          assert.isAbove(countVisibleWordsInNode(inspectorEl), 5)
           assert.isAtMost(
             countVisibleWordsInNode(inspectorEl),
             35,
