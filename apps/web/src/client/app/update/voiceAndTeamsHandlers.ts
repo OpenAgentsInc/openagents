@@ -270,7 +270,7 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
             : {
                 status: "error" as const,
                 activity: "idle" as const,
-                error: msg.error ?? "Could not connect to Gemini 4 Live.",
+                error: msg.error ?? "Could not connect to Sarah voice.",
                 // No key yet: open the panel on the key field.
                 ...(msg.configured ? {} : { moreOpen: true, keyPanelOpen: true })
               })

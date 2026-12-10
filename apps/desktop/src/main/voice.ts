@@ -1,53 +1,16 @@
-// Firm reason: 6 (Electron main voice token broker and macOS microphone permission helper — Electron safeStorage/systemPreferences exist only in Node/TS).
-import { safeStorage, systemPreferences } from "electron"
-import { readOpenCodeGoogleApiKey, resolveLoginShellEnv } from "@openagentsinc/agent"
+// Firm reason: 6 (Electron main Local Psionic Sarah voice session broker and macOS microphone permission helper — Electron systemPreferences/safeStorage exist only in Node/TS).
+import { systemPreferences } from "electron"
+import type { VoiceConfigSnapshot, VoiceKeySource } from "@openagentsinc/voice/contracts"
 import {
-  GEMINI_LIVE_DEFAULT_MODEL,
-  GEMINI_LIVE_DEFAULT_VOICE,
-  type VoiceConfigSnapshot,
-  type VoiceKeySource
-} from "@openagentsinc/voice/contracts"
-import { mintGeminiEphemeralToken } from "@openagentsinc/voice/tokens"
+  DEFAULT_DESKTOP_SARAH_MODEL,
+  getDesktopSarahVoicePreset,
+  probeSarahPsionicStack,
+  resetDesktopSarahSession,
+  type SarahPsionicStackStatus
+} from "./sarahPsionicVoice.ts"
 import type { DesktopStore } from "./storage.ts"
 
 export const VOICE_GEMINI_API_KEY_SECRET_NAME = "voice.gemini.apiKey"
-
-export interface ResolvedVoiceApiKey {
-  readonly apiKey: string | null
-  readonly source: VoiceKeySource
-}
-
-/**
- * Resolves the Gemini API key inside Electron Main (never exposed directly to
- * the renderer). Priority: encrypted Desktop secret -> env/login shell ->
- * local OpenCode Google auth.
- */
-export async function resolveVoiceGeminiApiKey(
-  store: DesktopStore
-): Promise<ResolvedVoiceApiKey> {
-  const stored = store.getSecret(VOICE_GEMINI_API_KEY_SECRET_NAME, safeStorage)?.trim()
-  if (stored) {
-    return { apiKey: stored, source: "desktop_secret" }
-  }
-
-  const directEnv = (process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"] ?? "").trim()
-  if (directEnv) {
-    return { apiKey: directEnv, source: "env" }
-  }
-
-  const shellEnv = await resolveLoginShellEnv().catch(() => process.env as Record<string, string>)
-  const shellKey = (shellEnv["GEMINI_API_KEY"] ?? shellEnv["GOOGLE_API_KEY"] ?? "").trim()
-  if (shellKey) {
-    return { apiKey: shellKey, source: "env" }
-  }
-
-  const openCodeKey = readOpenCodeGoogleApiKey(shellEnv)
-  if (openCodeKey) {
-    return { apiKey: openCodeKey, source: "opencode_auth" }
-  }
-
-  return { apiKey: null, source: "none" }
-}
 
 export function getMicrophonePermissionStatus(): VoiceConfigSnapshot["micPermission"] {
   if (process.platform !== "darwin") return "granted"
@@ -78,78 +41,52 @@ export async function ensureMicrophonePermission(): Promise<VoiceConfigSnapshot[
 }
 
 export async function getDesktopVoiceConfig(
-  store: DesktopStore
-): Promise<VoiceConfigSnapshot> {
-  const resolved = await resolveVoiceGeminiApiKey(store)
+  _store: DesktopStore
+): Promise<VoiceConfigSnapshot & { readonly mode: "psionic_local"; readonly stack: SarahPsionicStackStatus }> {
+  const stack = await probeSarahPsionicStack()
   return {
-    configured: resolved.apiKey !== null,
-    source: resolved.source,
-    model: GEMINI_LIVE_DEFAULT_MODEL,
-    voiceName: GEMINI_LIVE_DEFAULT_VOICE,
-    micPermission: getMicrophonePermissionStatus()
+    configured: true,
+    source: "desktop_secret" as VoiceKeySource,
+    model: DEFAULT_DESKTOP_SARAH_MODEL,
+    voiceName: getDesktopSarahVoicePreset(),
+    micPermission: getMicrophonePermissionStatus(),
+    mode: "psionic_local",
+    stack
   }
 }
 
 export async function mintDesktopVoiceSessionToken(
-  store: DesktopStore,
-  options?: { readonly requestMicPermission?: boolean | undefined }
-): Promise<
-  | {
-      readonly ok: true
-      readonly authToken: string
-      readonly expiresAt: string
-      readonly model: string
-      readonly voiceName: string
-      readonly source: VoiceKeySource
-      readonly micPermission: VoiceConfigSnapshot["micPermission"]
-    }
-  | {
-      readonly ok: false
-      readonly error: string
-      readonly configured: boolean
-      readonly source: VoiceKeySource
-      readonly micPermission: VoiceConfigSnapshot["micPermission"]
-    }
-> {
+  _store: DesktopStore,
+  options?: { readonly requestMicPermission?: boolean | undefined; readonly preserveConversation?: boolean | undefined }
+): Promise<{
+  readonly ok: true
+  readonly mode: "psionic_local"
+  readonly authToken: string
+  readonly expiresAt: string
+  readonly model: string
+  readonly voiceName: string
+  readonly source: VoiceKeySource
+  readonly micPermission: VoiceConfigSnapshot["micPermission"]
+  readonly stack: SarahPsionicStackStatus
+}> {
   const micPermission =
     options?.requestMicPermission !== false
       ? await ensureMicrophonePermission()
       : getMicrophonePermissionStatus()
 
-  const resolved = await resolveVoiceGeminiApiKey(store)
-  if (!resolved.apiKey) {
-    return {
-      ok: false,
-      error: "No Gemini API key found. Add one below (or set GEMINI_API_KEY) to connect to Sarah.",
-      configured: false,
-      source: "none",
-      micPermission
-    }
+  if (!options?.preserveConversation) {
+    resetDesktopSarahSession()
   }
-
-  try {
-    const minted = await mintGeminiEphemeralToken({
-      apiKey: resolved.apiKey,
-      uses: 1,
-      expireMinutes: 30,
-      newSessionExpireMinutes: 2
-    })
-    return {
-      ok: true,
-      authToken: minted.name,
-      expiresAt: minted.expireTime,
-      model: GEMINI_LIVE_DEFAULT_MODEL,
-      voiceName: GEMINI_LIVE_DEFAULT_VOICE,
-      source: resolved.source,
-      micPermission
-    }
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : String(err),
-      configured: true,
-      source: resolved.source,
-      micPermission
-    }
+  const stack = await probeSarahPsionicStack()
+  return {
+    ok: true,
+    mode: "psionic_local",
+    authToken: "psionic-local-sarah",
+    expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+    model: DEFAULT_DESKTOP_SARAH_MODEL,
+    voiceName: getDesktopSarahVoicePreset(),
+    source: "desktop_secret",
+    micPermission,
+    stack
   }
 }

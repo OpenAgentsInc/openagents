@@ -24,6 +24,14 @@ import {
   getDesktopVoiceConfig,
   mintDesktopVoiceSessionToken
 } from "../voice.ts"
+import { executeDesktopEnvTool } from "../environmentControl.ts"
+import {
+  interruptDesktopSarahTurn,
+  probeSarahPsionicStack,
+  resetDesktopSarahSession,
+  runDesktopSarahTurn,
+  setDesktopSarahVoicePreset
+} from "../sarahPsionicVoice.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
 
 const PROVIDER_METHODS = new Set<DesktopProviderIdeMethod>([
@@ -52,6 +60,13 @@ const PROVIDER_METHODS = new Set<DesktopProviderIdeMethod>([
   "voiceMintSessionToken",
   "voiceSetApiKey",
   "voiceClearApiKey",
+  "voiceGetStackStatus",
+  "voiceSendAudioTurn",
+  "voiceSendTextTurn",
+  "voiceInterruptTurn",
+  "voiceResetSession",
+  "voiceSetPreset",
+  "voiceRunEnvTool",
   "dictationGetStatus",
   "dictationSetConfig",
   "dictationDownloadModel",
@@ -280,7 +295,92 @@ export async function handleProviderIdeInvoke(
 
     case "voiceMintSessionToken": {
       const requestMicPermission = params["requestMicPermission"] !== false
-      return await mintDesktopVoiceSessionToken(rt.store, { requestMicPermission })
+      const preserveConversation = params["preserveConversation"] === true
+      return await mintDesktopVoiceSessionToken(rt.store, {
+        requestMicPermission,
+        preserveConversation
+      })
+    }
+
+    case "voiceGetStackStatus": {
+      const stack = await probeSarahPsionicStack()
+      return { ok: true, stack }
+    }
+
+    case "voiceSendAudioTurn": {
+      const audioWavBase64 =
+        typeof params["audioWavBase64"] === "string" ? params["audioWavBase64"] : ""
+      const voicePreset =
+        typeof params["voicePreset"] === "string" ? params["voicePreset"] : undefined
+      const result = await runDesktopSarahTurn({
+        audioWavBase64,
+        voicePreset,
+        qwen4Local: rt.qwen4Local,
+        transcribeLocal: rt.transcribeLocal,
+        envCtx: {
+          cwd: rt.activeCwd,
+          openDesktopView: (view) => {
+            ctx.pushIdeEventToWeb({ kind: "voice_open_view", view })
+          }
+        },
+        onActionUpdate: (action) => {
+          ctx.pushIdeEventToWeb({ kind: "voice_action", action })
+        }
+      })
+      return result as unknown as Record<string, unknown>
+    }
+
+    case "voiceSendTextTurn": {
+      const text = typeof params["text"] === "string" ? params["text"] : ""
+      const voicePreset =
+        typeof params["voicePreset"] === "string" ? params["voicePreset"] : undefined
+      const result = await runDesktopSarahTurn({
+        text,
+        voicePreset,
+        qwen4Local: rt.qwen4Local,
+        transcribeLocal: rt.transcribeLocal,
+        envCtx: {
+          cwd: rt.activeCwd,
+          openDesktopView: (view) => {
+            ctx.pushIdeEventToWeb({ kind: "voice_open_view", view })
+          }
+        },
+        onActionUpdate: (action) => {
+          ctx.pushIdeEventToWeb({ kind: "voice_action", action })
+        }
+      })
+      return result as unknown as Record<string, unknown>
+    }
+
+    case "voiceInterruptTurn": {
+      interruptDesktopSarahTurn()
+      return { ok: true }
+    }
+
+    case "voiceResetSession": {
+      resetDesktopSarahSession()
+      return { ok: true }
+    }
+
+    case "voiceSetPreset": {
+      const preset = typeof params["voicePreset"] === "string" ? params["voicePreset"] : ""
+      const active = setDesktopSarahVoicePreset(preset)
+      return { ok: true, voiceName: active }
+    }
+
+    case "voiceRunEnvTool": {
+      const name = typeof params["name"] === "string" ? params["name"] : ""
+      const args =
+        params["args"] && typeof params["args"] === "object"
+          ? (params["args"] as Record<string, unknown>)
+          : {}
+      const res = await executeDesktopEnvTool(name, args, {
+        cwd: rt.activeCwd,
+        openDesktopView: (view) => {
+          ctx.pushIdeEventToWeb({ kind: "voice_open_view", view })
+        }
+      })
+      return res as unknown as Record<string, unknown>
     }
 
     case "voiceSetApiKey": {

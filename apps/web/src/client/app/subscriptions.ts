@@ -992,7 +992,8 @@ export const ensureAppVoiceHostHooks = (): void => {
       if (!userPrompt && !assistantReply && activity.length === 0) return false
       const turnId = generateAppUuid()
       const cwd = model.cwd || ""
-      const voiceModelId = `google/${model.voice.model || "gemini-4-live"}`
+      const rawVoiceModel = model.voice.model || "psionic/qwen4-35b-a3b"
+      const voiceModelId = rawVoiceModel.includes("/") ? rawVoiceModel : `google/${rawVoiceModel}`
       let okUser = false
       if (userPrompt.length > 0) {
         okUser = await defaultConvexSync.saveUserMessage({
@@ -1290,9 +1291,10 @@ export const bareLocalModelSubscription = Subscription.make(
               const prefs = parseQwen4ViewerPrefs(ev["qwen4Viewer"])
               Queue.offerUnsafe(queue, AppMsg.Qwen4VizPrefsSynced(prefs))
             }
-            if (ev["kind"] === "dictation_event") {
-              const dm = mapDictationIdeEventToMsg(ev)
-              if (dm) Queue.offerUnsafe(queue, dm)
+            if (ev["kind"] === "dictation_event") { const dm = mapDictationIdeEventToMsg(ev); if (dm) Queue.offerUnsafe(queue, dm) }
+            if (ev["kind"] === "voice_open_view") {
+              const v = ev["view"] === "settings" || ev["view"] === "work" || ev["view"] === "inbox" ? ev["view"] : "chat"
+              Queue.offerUnsafe(queue, AppMsg.VoiceOpenTargetRequested({ view: v, projectId: null, conversationId: null }))
             }
             if (ev["kind"] === "question_asked") {
               const parsedQuestion = parseAppPendingQuestion(ev["request"] ?? ev)

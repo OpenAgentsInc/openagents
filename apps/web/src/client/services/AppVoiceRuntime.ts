@@ -1,3 +1,4 @@
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { Context, Effect, Layer, Schema } from "effect"
 import {
   GEMINI_LIVE_DEFAULT_MODEL,
@@ -22,6 +23,7 @@ import {
   type VoiceAccountConversationSummary,
   type VoiceToolHostDeps
 } from "./AppVoiceTools.ts"
+import { PsionicDesktopVoiceSession } from "./PsionicDesktopVoiceSession.ts"
 
 export const AppVoiceState = Schema.Struct({
   status: VoiceConnectionStatus,
@@ -182,7 +184,7 @@ function toSnapshotPatch(
 }
 
 class AppVoiceRuntime {
-  private session: GeminiLiveVoiceSession | null = null
+  private session: GeminiLiveVoiceSession | PsionicDesktopVoiceSession | null = null
   private sessionUnsub: (() => void) | null = null
   private hostHooks: AppVoiceHostHooks | null = null
   private readonly listeners = new Set<(snapshot: AppVoiceSnapshotPatch) => void>()
@@ -341,6 +343,7 @@ class AppVoiceRuntime {
     const bridge = getElectronVoiceBridge()
     let authToken: string | undefined
     let apiKey: string | undefined
+    let isPsionicLocal = false
     let config: AppVoiceConfigResult = {
       configured: false,
       source: "none",
@@ -351,8 +354,10 @@ class AppVoiceRuntime {
 
     if (bridge?.invokeIde) {
       const minted = await bridge.invokeIde<Record<string, unknown>>("voiceMintSessionToken", {
-        requestMicPermission: true
+        requestMicPermission: true,
+        preserveConversation: options.preserveConversation === true
       })
+      isPsionicLocal = minted?.["mode"] === "psionic_local"
       config = {
         configured: minted?.["ok"] === true || Boolean(minted?.["configured"]),
         source: parseKeySource(minted?.["source"]),
@@ -360,20 +365,25 @@ class AppVoiceRuntime {
           typeof minted?.["model"] === "string" && minted["model"].length > 0
             ? minted["model"]
             : GEMINI_LIVE_DEFAULT_MODEL,
-        voiceName: options.voiceName,
+        voiceName:
+          isPsionicLocal && typeof minted?.["voiceName"] === "string" && minted["voiceName"].length > 0
+            ? minted["voiceName"]
+            : options.voiceName,
         micPermission: parseMicPermission(minted?.["micPermission"])
       }
-      if (minted?.["ok"] !== true || typeof minted["authToken"] !== "string") {
+      if (minted?.["ok"] !== true || (!isPsionicLocal && typeof minted["authToken"] !== "string")) {
         return {
           ok: false,
           error:
             typeof minted?.["error"] === "string" && minted["error"].length > 0
               ? minted["error"]
-              : "Could not mint Gemini Live session token.",
+              : "Could not start voice session.",
           config
         }
       }
-      authToken = minted["authToken"]
+      if (typeof minted["authToken"] === "string") {
+        authToken = minted["authToken"]
+      }
     } else if (this.inMemoryWebKey) {
       apiKey = this.inMemoryWebKey
       config = {
@@ -393,6 +403,65 @@ class AppVoiceRuntime {
 
     if (gen !== this.connectGen) {
       return { ok: true, config }
+    }
+
+    if (isPsionicLocal && bridge?.invokeIde) {
+      const hooks = this.hostHooks
+      const psionicSession = new PsionicDesktopVoiceSession({
+        bridge: { invokeIde: bridge.invokeIde },
+        model: config.model,
+        voiceName: config.voiceName,
+        thinkingLevel: options.thinkingLevel,
+        ...(hooks
+          ? {
+              onTurnCompleted: (turn) => {
+                const currentHooks = this.hostHooks
+                if (!currentHooks) return
+                const hasUser = turn.userText.trim().length > 0
+                const hasAssistant = turn.assistantText.trim().length > 0
+                if (!hasUser && !hasAssistant && turn.actions.length === 0) return
+                if (!this.voiceConversationId) {
+                  this.voiceConversationId = currentHooks.generateConversationId()
+                }
+                const convId = this.voiceConversationId
+                const isFirst = hasUser && !this.savedFirstUserTurn
+                if (isFirst) this.savedFirstUserTurn = true
+                this.savedTurnCount += 1
+                if (this.session === psionicSession) {
+                  this.emit(psionicSession.getSnapshot())
+                }
+                void currentHooks
+                  .saveVoiceTurn({
+                    conversationId: convId,
+                    turn,
+                    isFirstMessage: isFirst
+                  })
+                  .catch((err) => recordNonFatalError("psionic-voice-save-turn", err))
+              }
+            }
+          : {})
+      })
+      this.session = psionicSession
+      let awaitingConnecting = true
+      this.sessionUnsub = psionicSession.subscribe((snap) => {
+        if (awaitingConnecting && snap.status === "idle") return
+        if (snap.status !== "idle") awaitingConnecting = false
+        if (this.session === psionicSession) {
+          this.emit(snap)
+        }
+      })
+      try {
+        await psionicSession.connect()
+        awaitingConnecting = false
+        return { ok: true, config }
+      } catch (err) {
+        awaitingConnecting = false
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+          config
+        }
+      }
     }
 
     const hooks = this.hostHooks
