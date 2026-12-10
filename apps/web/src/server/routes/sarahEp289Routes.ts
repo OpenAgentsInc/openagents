@@ -5,15 +5,27 @@ import { Effect, Redacted } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { GEMINI_LIVE_DEFAULT_VOICE, VOICE_PRESETS } from "@openagentsinc/voice"
 import { Auth, AuthError } from "../Auth.ts"
+import { BriefingService } from "../BriefingService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { GitHubConnectionStore } from "../GitHubConnectionStore.ts"
 import { SarahHostedBroker } from "../hosted/HostedSeams.ts"
+import { ImplicitFeedbackHarvesterService } from "../ImplicitFeedbackHarvester.ts"
+import { MemoryLedgerStore } from "../MemoryLedgerStore.ts"
 import { WorkerBackend } from "../SandboxBridge.ts"
 import {
   executeSarahCloudAgentTool,
   isSarahCloudAgentTool
 } from "../SarahCloudAgentBridge.ts"
+import {
+  runSarahDreamConsolidation,
+  type SarahDreamFeedbackSignal
+} from "../SarahDreamConsolidator.ts"
 import { SARAH_EP289_COOKIE_NAME, SarahEp289Service } from "../SarahEp289Service.ts"
+import {
+  executeSarahMemoryTool,
+  isSarahMemoryTool,
+  loadSarahMemoryState
+} from "../SarahMemoryBridge.ts"
 import { listGitHubReposForToken } from "../SarahRepoAndArchive.ts"
 import { SessionEventStore } from "../SessionEventStore.ts"
 import { SessionHub } from "../SessionHub.ts"
@@ -142,6 +154,9 @@ export const SarahEp289Routes = HttpRouter.addAll(
     const eventStoreOpt = yield* Effect.serviceOption(SessionEventStore)
     const desktopHubOpt = yield* Effect.serviceOption(DesktopHostHub)
     const workerBackendOpt = yield* Effect.serviceOption(WorkerBackend)
+    const memoryStoreOpt = yield* Effect.serviceOption(MemoryLedgerStore)
+    const harvesterOpt = yield* Effect.serviceOption(ImplicitFeedbackHarvesterService)
+    const briefingOpt = yield* Effect.serviceOption(BriefingService)
 
     const resolveOptionalPrincipal = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
@@ -353,6 +368,25 @@ export const SarahEp289Routes = HttpRouter.addAll(
             routeSessionToken: bodyToken
           })
           const principal = yield* resolveOptionalPrincipal(req)
+          if (isSarahMemoryTool(toolName)) {
+            const memOut = yield* executeSarahMemoryTool({
+              store: memoryStoreOpt,
+              accountId: principal?.accountId ?? null,
+              toolName,
+              args,
+              conversationId: resolved.session.linkedConversationId
+            })
+            return yield* jsonResponse(
+              {
+                ok: memOut.ok,
+                result: memOut.result,
+                memoryView: memOut.memoryView,
+                snapshot: resolved.snapshot
+              },
+              200,
+              resolved.setCookieHeader
+            )
+          }
           if (isSarahCloudAgentTool(toolName)) {
             const cloudOut = yield* executeSarahCloudAgentTool({
               deps: {
@@ -682,6 +716,219 @@ export const SarahEp289Routes = HttpRouter.addAll(
             200,
             resolved.setCookieHeader
           )
+        })
+      ),
+
+      declareRoute(SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS.getMemory, (req) =>
+        Effect.gen(function* () {
+          if (!isAllowedSameOrigin(req)) {
+            return yield* jsonResponse({ ok: false, error: "Forbidden origin." }, 403)
+          }
+          const principal = yield* resolveOptionalPrincipal(req)
+          const loaded = yield* loadSarahMemoryState({
+            store: memoryStoreOpt,
+            accountId: principal?.accountId ?? null
+          })
+          return yield* jsonResponse({
+            ok: true,
+            signedIn: Boolean(principal),
+            pinnedBlock: loaded.pinnedBlock,
+            morningPickup: loaded.morningPickup,
+            memoryView: {
+              items: loaded.items,
+              morningPickup: loaded.morningPickup,
+              lastAction: null,
+              lastDiffPatch: null,
+              updatedAtIso: new Date().toISOString()
+            }
+          })
+        })
+      ),
+
+      declareRoute(SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS.runDream, (req) =>
+        Effect.gen(function* () {
+          if (!isAllowedSameOrigin(req)) {
+            return yield* jsonResponse({ ok: false, error: "Forbidden origin." }, 403)
+          }
+          const principal = yield* resolveOptionalPrincipal(req)
+          const body = yield* readJsonRecord(req)
+          const cookieToken = readCookieValue(req.headers, SARAH_EP289_COOKIE_NAME)
+          const bodyToken =
+            typeof body["sessionToken"] === "string" ? body["sessionToken"].trim() : null
+          const resolved = yield* sarah.getOrCreateSession({
+            cookieToken,
+            routeSessionToken: bodyToken
+          })
+          const rawTranscripts = Array.isArray(body["transcripts"])
+            ? (body["transcripts"] as Array<Record<string, unknown>>)
+                .filter(
+                  (t) =>
+                    (t["role"] === "user" || t["role"] === "assistant") &&
+                    typeof t["text"] === "string" &&
+                    t["text"].trim().length > 0
+                )
+                .map((t) => ({
+                  role: t["role"] as "user" | "assistant",
+                  text: (t["text"] as string).trim()
+                }))
+            : resolved.session.transcripts
+          const rawSignals: Array<SarahDreamFeedbackSignal> = Array.isArray(body["feedbackSignals"])
+            ? (body["feedbackSignals"] as Array<Record<string, unknown>>)
+                .filter(
+                  (s) =>
+                    s["kind"] === "barge_in" ||
+                    s["kind"] === "negative_feedback" ||
+                    s["kind"] === "positive_feedback"
+                )
+                .map((s) => ({
+                  kind: s["kind"] as SarahDreamFeedbackSignal["kind"],
+                  ...(typeof s["note"] === "string" ? { note: s["note"] } : {}),
+                  atMs: typeof s["atMs"] === "number" ? s["atMs"] : Date.now()
+                }))
+            : []
+          const report = yield* runSarahDreamConsolidation({
+            store: memoryStoreOpt,
+            accountId: principal?.accountId ?? null,
+            transcripts: rawTranscripts,
+            feedbackSignals: rawSignals,
+            activeRepoSlug:
+              typeof body["activeRepoSlug"] === "string"
+                ? body["activeRepoSlug"]
+                : resolved.session.repoCodeView?.repoSlug ?? null,
+            lastCommitSha:
+              typeof body["lastCommitSha"] === "string"
+                ? body["lastCommitSha"]
+                : resolved.session.repoCodeView?.lastCommitSha ?? null,
+            lastCommitMessage:
+              typeof body["lastCommitMessage"] === "string"
+                ? body["lastCommitMessage"]
+                : resolved.session.repoCodeView?.lastCommitMessage ?? null,
+            linkedConversationId: resolved.session.linkedConversationId
+          })
+          const refreshed = yield* loadSarahMemoryState({
+            store: memoryStoreOpt,
+            accountId: principal?.accountId ?? null
+          })
+          return yield* jsonResponse(
+            {
+              ok: true,
+              report,
+              pinnedBlock: refreshed.pinnedBlock,
+              morningPickup: refreshed.morningPickup,
+              memoryView: {
+                items: refreshed.items,
+                morningPickup: refreshed.morningPickup,
+                lastAction:
+                  report.revisedKeys.length > 0
+                    ? `Dream updated ${report.revisedKeys.length} memories`
+                    : "Dream consolidated",
+                lastDiffPatch: null,
+                updatedAtIso: report.ranAtIso
+              }
+            },
+            200,
+            resolved.setCookieHeader
+          )
+        })
+      ),
+
+      declareRoute(SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS.recordFeedback, (req) =>
+        Effect.gen(function* () {
+          if (!isAllowedSameOrigin(req)) {
+            return yield* jsonResponse({ ok: false, error: "Forbidden origin." }, 403)
+          }
+          const principal = yield* resolveOptionalPrincipal(req)
+          const body = yield* readJsonRecord(req)
+          const kind = typeof body["kind"] === "string" ? body["kind"].trim() : ""
+          const nowMs = Date.now()
+          const accountId = principal?.accountId ?? null
+          const operatorId = accountId ? `sarah:${accountId}` : "sarah:anon"
+          const channelId = "sarah:voice"
+
+          let harvested = false
+          if (accountId && harvesterOpt._tag === "Some") {
+            const harvester = harvesterOpt.value
+            if (kind === "barge_in" || kind === "negative_feedback") {
+              const res = yield* harvester
+                .recordHumanTakeover({
+                  accountId,
+                  teamId: accountId,
+                  operatorId,
+                  scope: "user",
+                  ownerKey: accountId,
+                  threadRef: typeof body["sessionToken"] === "string" ? body["sessionToken"] : "sarah",
+                  channelId,
+                  threadContext: "sarah_voice_session",
+                  operatorTurn:
+                    typeof body["assistantTurn"] === "string"
+                      ? body["assistantTurn"].slice(0, 400)
+                      : "(voice turn)",
+                  operatorTurnAtMs: nowMs - 1_000,
+                  humanTakeoverMsg:
+                    typeof body["userText"] === "string" && body["userText"].trim()
+                      ? body["userText"].trim().slice(0, 400)
+                      : kind === "barge_in"
+                        ? "(interrupted mid-sentence)"
+                        : "(negative feedback)",
+                  humanTakeoverAtMs: nowMs,
+                  surface: "sarah_voice"
+                })
+                .pipe(Effect.result)
+              harvested = res._tag === "Success"
+            } else if (kind === "ambient_checkin_dismissed" || kind === "ambient_checkin_engaged") {
+              const res = yield* harvester
+                .recordAmbientInterjectionOutcome({
+                  accountId,
+                  teamId: accountId,
+                  operatorId,
+                  scope: "user",
+                  ownerKey: accountId,
+                  channelId,
+                  messageRef:
+                    typeof body["messageRef"] === "string" ? body["messageRef"] : `checkin_${nowMs}`,
+                  triageScore: 0.9,
+                  postedAtMs: nowMs - 5_000,
+                  checkedAtMs: nowMs,
+                  reactionsCount: kind === "ambient_checkin_engaged" ? 1 : 0,
+                  repliesCount: kind === "ambient_checkin_engaged" ? 1 : 0
+                })
+                .pipe(Effect.result)
+              harvested = res._tag === "Success"
+            }
+          }
+
+          let backoffUntilMs: number | null = null
+          if (accountId && harvesterOpt._tag === "Some") {
+            const st = yield* harvesterOpt.value
+              .getAmbientChannelState(operatorId, channelId)
+              .pipe(Effect.orElseSucceed(() => undefined))
+            if (st && (st.downgradeToInternalOnly || (typeof st.backoffUntilMs === "number" && st.backoffUntilMs > nowMs))) {
+              backoffUntilMs = st.backoffUntilMs ?? nowMs + 60_000
+            }
+          }
+
+          let latestBriefing: { readonly id: string; readonly title: string; readonly summary: string } | null = null
+          if (accountId && briefingOpt._tag === "Some" && backoffUntilMs === null) {
+            const listRes = yield* briefingOpt.value
+              .listBriefings(accountId, { status: "unread", limit: 1 })
+              .pipe(Effect.orElseSucceed(() => null))
+            const first = listRes?.items?.[0]
+            if (first) {
+              latestBriefing = {
+                id: first.itemId,
+                title: first.title,
+                summary: first.summary.slice(0, 220)
+              }
+            }
+          }
+
+          return yield* jsonResponse({
+            ok: true,
+            harvested,
+            ambientAllowed: backoffUntilMs === null,
+            backoffUntilMs,
+            latestBriefing
+          })
         })
       )
     ]

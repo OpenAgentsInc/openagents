@@ -16,12 +16,17 @@ import type {
   SarahUiWorkspaceMessage
 } from "@openagentsinc/ui/voice"
 import {
+  DEFAULT_SARAH_STANCE,
   GEMINI_LIVE_DEFAULT_VOICE,
   GeminiLiveVoiceSession,
   SARAH_EP289_VOICE_CONFIG,
   SARAH_EP289_VOICE_TOOLS,
   buildSarahEp289SystemInstruction,
+  formatSarahStanceLine,
+  updateSarahStanceFromSignal,
   type CompletedVoiceTurn,
+  type SarahConversationalStance,
+  type SarahMemoryCategory,
   type VoiceSessionSnapshot,
   type VoiceToolCall,
   type VoiceToolResult,
@@ -33,6 +38,24 @@ import {
   readSarahApiJson,
   uploadBoundedSarahVoiceTurn
 } from "./sarahApiHelpers.ts"
+import {
+  SarahAmbientSessionWatcher,
+  SarahLiveScreenShare
+} from "./sarahLiveMediaAndAmbient.ts"
+
+export interface SarahMemoryViewPayload {
+  readonly items: ReadonlyArray<{
+    readonly key: string
+    readonly category: SarahMemoryCategory
+    readonly text: string
+    readonly version: number
+    readonly updatedAtIso: string
+  }>
+  readonly morningPickup: string | null
+  readonly lastAction: string | null
+  readonly lastDiffPatch: string | null
+  readonly updatedAtIso: string
+}
 
 export interface SarahLiveSessionViewPayload {
   readonly sessionId: string | null
@@ -137,6 +160,17 @@ export class SarahEp289ClientController {
   private githubConnected = false
   private githubLogin: string | null = null
   private repoCodeViewCache: SarahRepoCodeViewPayload | null = null
+  private pinnedMemoryBlock = ""
+  private stance: SarahConversationalStance = DEFAULT_SARAH_STANCE
+  private speakingStartedAtMs: number | null = null
+  private lastAssistantText = ""
+  private feedbackSignals: Array<{
+    readonly kind: "barge_in" | "negative_feedback" | "positive_feedback"
+    readonly note?: string | undefined
+    readonly atMs: number
+  }> = []
+  private readonly screenShare = new SarahLiveScreenShare()
+  private readonly sessionWatcher = new SarahAmbientSessionWatcher()
   private plugins: ReadonlyArray<SarahSynthesizedPluginItem> = []
   private rsiLoops: ReadonlyArray<SarahRsiLoopItem> = []
   private transcriptsCache: ReadonlyArray<{
@@ -294,6 +328,15 @@ export class SarahEp289ClientController {
       transcripts: snap.transcripts,
       actions: snap.actions
     })
+    if (snap.activity === "speaking" && this.speakingStartedAtMs === null) {
+      this.speakingStartedAtMs = Date.now()
+    } else if (snap.activity !== "speaking") {
+      this.speakingStartedAtMs = null
+    }
+    const lastAsst = [...snap.transcripts].reverse().find((t) => t.role === "assistant")
+    if (lastAsst?.text) {
+      this.lastAssistantText = lastAsst.text
+    }
   }
 
   async initialize(routeSessionToken?: string): Promise<void> {
@@ -360,6 +403,7 @@ export class SarahEp289ClientController {
             repos = ghParsed.data.repos ?? []
           }
         }
+        await this.refreshMemoryState()
       }
 
       this.accountChecked = true
@@ -538,6 +582,9 @@ export class SarahEp289ClientController {
         : [])
     ]
     this.transcriptsCache = appended.slice(-40)
+    if (turn.userText?.trim()) {
+      this.evaluateUserFeedbackSignal(turn.userText.trim())
+    }
     try {
       const snapshot = await uploadBoundedSarahVoiceTurn<SarahEp289ServerSnapshotPayload>({
         endpoint: "/api/public/sarah-agent/voice-turn",
@@ -570,9 +617,15 @@ export class SarahEp289ClientController {
         readonly ok?: boolean
         readonly result?: Record<string, unknown>
         readonly liveSessionView?: SarahLiveSessionViewPayload | null
+        readonly memoryView?: SarahMemoryViewPayload | null
         readonly snapshot?: SarahEp289ServerSnapshotPayload
       }>(res)
       const data = parsed.data
+      const isMemoryTool =
+        call.name === "remember_memory" ||
+        call.name === "revise_memory" ||
+        call.name === "forget_memory" ||
+        call.name === "recall_memory"
       const isCloudSessionTool =
         call.name === "run_coding_agent" ||
         call.name === "read_session_status" ||
@@ -584,24 +637,40 @@ export class SarahEp289ClientController {
         call.name === "edit_repo_file" ||
         call.name === "create_pull_request" ||
         call.name === "merge_pull_request"
-      if (data.snapshot || data.liveSessionView) {
-        const extraPatch: Record<string, unknown> = isCloudSessionTool
+      if (data.liveSessionView) {
+        const isRunning =
+          data.liveSessionView.status === "running" ||
+          data.liveSessionView.status === "waiting_approval"
+        if (isRunning && data.liveSessionView.sessionId) {
+          this.startAmbientSessionWatch(data.liveSessionView.sessionId)
+        } else {
+          this.stopAmbientSessionWatch()
+        }
+      }
+      if (data.snapshot || data.liveSessionView || data.memoryView) {
+        const extraPatch: Record<string, unknown> = isMemoryTool
           ? {
               drawerOpen: true,
-              drawerKind: "session" as const,
-              ...(data.liveSessionView ? { liveSessionView: data.liveSessionView } : {})
+              drawerKind: "memory" as const,
+              ...(data.memoryView ? { memoryView: data.memoryView } : {})
             }
-          : isCodeTool
+          : isCloudSessionTool
             ? {
                 drawerOpen: true,
-                drawerKind: "workspace" as const,
-                workbenchOpen: true,
-                activeTab: "repo" as const,
-                ...(typeof call.args["repoSlug"] === "string" && call.args["repoSlug"].trim()
-                  ? { repoSlugDraft: call.args["repoSlug"].trim() }
-                  : {})
+                drawerKind: "session" as const,
+                ...(data.liveSessionView ? { liveSessionView: data.liveSessionView } : {})
               }
-            : {}
+            : isCodeTool
+              ? {
+                  drawerOpen: true,
+                  drawerKind: "workspace" as const,
+                  workbenchOpen: true,
+                  activeTab: "repo" as const,
+                  ...(typeof call.args["repoSlug"] === "string" && call.args["repoSlug"].trim()
+                    ? { repoSlugDraft: call.args["repoSlug"].trim() }
+                    : {})
+                }
+              : {}
         if (data.snapshot) {
           this.applyServerSnapshot(data.snapshot, extraPatch)
         } else if (Object.keys(extraPatch).length > 0) {
@@ -658,6 +727,14 @@ export class SarahEp289ClientController {
       }
       case "lookup_openagents_knowledge":
         return "Loaded OpenAgents 2026 knowledge cards"
+      case "remember_memory":
+        return `Saved ${String(result["key"] ?? "memory")}`
+      case "revise_memory":
+        return `Updated ${String(result["key"] ?? "memory")}`
+      case "forget_memory":
+        return `Forgot ${String(result["forgottenKey"] ?? "memory")}`
+      case "recall_memory":
+        return "Loaded memories"
       case "run_coding_agent": {
         const st = typeof result["status"] === "string" ? result["status"] : "started"
         return result["steered"] ? `Steered coding agent (${st})` : `Started coding agent (${st})`
@@ -762,6 +839,8 @@ export class SarahEp289ClientController {
           systemInstruction: buildSarahEp289SystemInstruction({
             voiceName,
             executionMode: this.executionMode,
+            stance: this.stance,
+            pinnedMemoryBlock: this.pinnedMemoryBlock || undefined,
             contextSummary
           }),
           tools: SARAH_EP289_VOICE_TOOLS
@@ -799,6 +878,8 @@ export class SarahEp289ClientController {
   }
 
   async disconnectVoice(): Promise<void> {
+    this.stopScreenShare()
+    this.stopAmbientSessionWatch()
     const prev = this.session
     this.session = null
     this.sessionUnsub?.()
@@ -810,8 +891,12 @@ export class SarahEp289ClientController {
         voiceActivity: "idle",
         micActive: false,
         inputLevel: 0,
-        outputLevel: 0
+        outputLevel: 0,
+        screenSharing: false
       })
+      if (this.transcriptsCache.length >= 2) {
+        void this.runDreamConsolidation()
+      }
     }
   }
 
@@ -821,7 +906,230 @@ export class SarahEp289ClientController {
   }
 
   interruptVoice(): void {
+    const nowMs = Date.now()
+    if (this.speakingStartedAtMs !== null && nowMs - this.speakingStartedAtMs <= 2_500) {
+      this.applyFeedbackSignal("barge_in")
+    }
     this.session?.interrupt()
+  }
+
+  async refreshMemoryState(): Promise<void> {
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/memory", {
+        method: "GET",
+        credentials: "same-origin"
+      })
+      if (!res.ok) return
+      const parsed = await readSarahApiJson<{
+        readonly ok?: boolean
+        readonly pinnedBlock?: string
+        readonly memoryView?: SarahMemoryViewPayload | null
+      }>(res)
+      if (!parsed.ok || !parsed.data.ok) return
+      if (typeof parsed.data.pinnedBlock === "string") {
+        this.pinnedMemoryBlock = parsed.data.pinnedBlock
+      }
+      if (parsed.data.memoryView) {
+        this.emit({ memoryView: parsed.data.memoryView })
+      }
+    } catch (err) {
+      recordNonFatalError("web/sarah-ep289", err, "refresh-memory")
+    }
+  }
+
+  async forgetMemoryKey(key: string): Promise<void> {
+    this.emit({ actionBusy: true, actionError: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/tool-call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          toolName: "forget_memory",
+          args: { key }
+        })
+      })
+      const parsed = await readSarahApiJson<{
+        readonly ok?: boolean
+        readonly memoryView?: SarahMemoryViewPayload | null
+        readonly result?: { readonly error?: string }
+      }>(res)
+      this.emit({
+        actionBusy: false,
+        actionError: parsed.ok && parsed.data.ok ? null : (parsed.data.result?.error ?? "Forget failed."),
+        ...(parsed.data.memoryView ? { memoryView: parsed.data.memoryView } : {})
+      })
+      await this.refreshMemoryState()
+    } catch (err) {
+      this.emit({
+        actionBusy: false,
+        actionError: err instanceof Error ? err.message : "Forget failed."
+      })
+    }
+  }
+
+  async runDreamConsolidation(): Promise<void> {
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/dream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          transcripts: this.transcriptsCache.slice(-24),
+          feedbackSignals: this.feedbackSignals.slice(-16),
+          activeRepoSlug: this.repoCodeViewCache?.repoSlug ?? null,
+          lastCommitSha: this.repoCodeViewCache?.lastCommitSha ?? null,
+          lastCommitMessage: this.repoCodeViewCache?.lastCommitMessage ?? null
+        })
+      })
+      const parsed = await readSarahApiJson<{
+        readonly ok?: boolean
+        readonly pinnedBlock?: string
+        readonly memoryView?: SarahMemoryViewPayload | null
+      }>(res)
+      if (parsed.ok && parsed.data.ok) {
+        if (typeof parsed.data.pinnedBlock === "string") {
+          this.pinnedMemoryBlock = parsed.data.pinnedBlock
+        }
+        if (parsed.data.memoryView) {
+          this.emit({ memoryView: parsed.data.memoryView })
+        }
+      }
+    } catch (err) {
+      recordNonFatalError("web/sarah-ep289", err, "run-dream")
+    }
+  }
+
+  private evaluateUserFeedbackSignal(userText: string): void {
+    const lower = userText.toLowerCase()
+    if (
+      /\b(too wordy|less words|stop rambling|garbage|shitty|retarded|doesn't make.*sense|stop doing that)\b/i.test(
+        lower
+      )
+    ) {
+      this.applyFeedbackSignal("negative_feedback", userText)
+    } else if (/\b(nice|awesome|love it|ship it|perfect|great job)\b/i.test(lower)) {
+      this.applyFeedbackSignal("positive_feedback", userText)
+    }
+  }
+
+  private applyFeedbackSignal(
+    kind: "barge_in" | "negative_feedback" | "positive_feedback",
+    userText?: string
+  ): void {
+    const nowMs = Date.now()
+    this.feedbackSignals = [...this.feedbackSignals.slice(-15), { kind, note: userText, atMs: nowMs }]
+    this.stance = updateSarahStanceFromSignal(this.stance, { kind })
+    this.session?.sendContextUpdate(formatSarahStanceLine(this.stance))
+    void defaultApiHttpBoundary
+      .fetch("/api/public/sarah-agent/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          kind,
+          assistantTurn: this.lastAssistantText,
+          ...(userText ? { userText } : {})
+        })
+      })
+      .catch((err) => {
+        recordNonFatalError("web/sarah-ep289", err, "post-feedback")
+      })
+  }
+
+  async toggleScreenShare(): Promise<void> {
+    if (this.screenShare.active) {
+      this.stopScreenShare()
+      return
+    }
+    await this.startScreenShare()
+  }
+
+  async startScreenShare(): Promise<void> {
+    if (!this.session || this.session.getSnapshot().status !== "connected") {
+      this.emit({ actionError: "Connect voice first to share your screen." })
+      return
+    }
+    const res = await this.screenShare.start({
+      onFrame: (base64) => {
+        this.session?.sendVideoFrame(base64, "image/jpeg")
+      },
+      onEnded: () => {
+        this.emit({ screenSharing: false })
+      }
+    })
+    if (!res.ok) {
+      if (res.error) this.emit({ actionError: res.error })
+      this.emit({ screenSharing: false })
+      return
+    }
+    this.emit({ screenSharing: true, actionError: null })
+    this.session.sendContextUpdate("User started sharing their live screen (1 FPS frames streaming).")
+  }
+
+  stopScreenShare(): void {
+    this.screenShare.stop()
+    this.emit({ screenSharing: false })
+  }
+
+  private startAmbientSessionWatch(sessionId: string): void {
+    if (typeof window === "undefined") return
+    this.sessionWatcher.start(sessionId, (id) => this.pollAmbientSessionCompletion(id))
+  }
+
+  private stopAmbientSessionWatch(): void {
+    this.sessionWatcher.stop()
+  }
+
+  private async pollAmbientSessionCompletion(sessionId: string): Promise<void> {
+    if (!sessionId || !this.session || this.session.getSnapshot().status !== "connected") {
+      this.stopAmbientSessionWatch()
+      return
+    }
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/tool-call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          toolName: "read_session_status",
+          args: { sessionId }
+        })
+      })
+      const parsed = await readSarahApiJson<{
+        readonly ok?: boolean
+        readonly liveSessionView?: SarahLiveSessionViewPayload | null
+      }>(res)
+      const view = parsed.data.liveSessionView
+      if (!parsed.ok || !parsed.data.ok || !view) return
+      if (view.status === "running" || view.status === "waiting_approval") return
+
+      this.stopAmbientSessionWatch()
+      this.emit({ drawerOpen: true, drawerKind: "session", liveSessionView: view })
+
+      const fbRes = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ sessionToken: this.sessionToken, kind: "check_ambient" })
+      })
+      const fbParsed = await readSarahApiJson<{ readonly ambientAllowed?: boolean }>(fbRes)
+      if (fbParsed.ok && fbParsed.data.ambientAllowed === false) return
+
+      const diffSummary =
+        view.diffFiles.length > 0
+          ? `${view.diffFiles.length} file(s) changed (${view.diffFiles.map((f) => f.path).slice(0, 3).join(", ")})`
+          : "no file diffs"
+      this.session.sendText(
+        `[Proactive check-in] Background coding run finished (${view.status}, ${diffSummary}). Summarize in one short sentence.`
+      )
+    } catch (err) {
+      recordNonFatalError("web/sarah-ep289", err, "ambient-session-watch")
+    }
   }
 
   async sendPromptText(text: string): Promise<void> {

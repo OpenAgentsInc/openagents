@@ -883,6 +883,12 @@
   min-width: 0;
 }
 
+.oa-sarah-live-extras {
+  display: flex;
+  justify-content: center;
+  padding: 0 16px 4px;
+}
+
 .oa-sarah-drawer-footer {
   padding-top: 8px;
   border-top: 1px solid var(--oa-hairline-subtle);

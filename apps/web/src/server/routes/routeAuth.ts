@@ -844,6 +844,24 @@ export const SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS = {
     path: "/api/public/sarah-agent/repo-chat",
     authScope: "authenticated",
     summary: "Send an authenticated repo-grounded chat message synced directly with /chat/:id"
+  },
+  getMemory: {
+    method: "GET",
+    path: "/api/public/sarah-agent/memory",
+    authScope: "public",
+    summary: "Load Sarah pinned SOUL/USER/LORE/PROJECT memories and Morning Pickup from MemoryLedgerStore"
+  },
+  runDream: {
+    method: "POST",
+    path: "/api/public/sarah-agent/dream",
+    authScope: "public",
+    summary: "Run off-hot-path Auto Dream consolidation and Morning Pickup synthesis into MemoryLedgerStore"
+  },
+  recordFeedback: {
+    method: "POST",
+    path: "/api/public/sarah-agent/feedback",
+    authScope: "public",
+    summary: "Record Sarah voice barge-in/frustration/check-in signals into ImplicitFeedbackHarvesterService and query backoff/briefings"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

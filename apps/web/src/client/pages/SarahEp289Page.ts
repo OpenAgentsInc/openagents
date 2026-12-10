@@ -37,8 +37,24 @@ export const SarahEp289PageProps = Schema.Struct({
 })
 export type SarahEp289PageProps = typeof SarahEp289PageProps.Type
 
-const SarahDrawerKind = Schema.Literals(["workspace", "session"])
+const SarahDrawerKind = Schema.Literals(["workspace", "session", "memory"])
 type SarahDrawerKind = typeof SarahDrawerKind.Type
+
+const MemoryViewSchema = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      key: Schema.String,
+      category: Schema.Literals(["soul", "user", "lore", "project"]),
+      text: Schema.String,
+      version: Schema.Number,
+      updatedAtIso: Schema.String
+    })
+  ),
+  morningPickup: Schema.NullOr(Schema.String),
+  lastAction: Schema.NullOr(Schema.String),
+  lastDiffPatch: Schema.NullOr(Schema.String),
+  updatedAtIso: Schema.String
+})
 
 const RepoCodeViewSchema = Schema.Struct({
   repoSlug: Schema.String,
@@ -120,8 +136,10 @@ const SarahEp289PageModel = Schema.Struct({
   drawerOpen: Schema.Boolean,
   drawerKind: Schema.NullOr(SarahDrawerKind),
   drawerCodeMode: Schema.Literals(["diff", "file"]),
+  screenSharing: Schema.Boolean,
   repoCodeView: Schema.NullOr(RepoCodeViewSchema),
   liveSessionView: Schema.NullOr(LiveSessionViewSchema),
+  memoryView: Schema.NullOr(MemoryViewSchema),
   accountSignedIn: Schema.Boolean,
   githubConnected: Schema.Boolean,
   repoSlugDraft: Schema.String,
@@ -137,6 +155,7 @@ export const SarahEp289PageMessage = UiSchema.TaggedEnum({
   DisconnectVoice: {},
   ToggleMute: {},
   InterruptVoice: {},
+  ToggleScreenShare: {},
   ChangePromptDraft: { value: Schema.String },
   SendPrompt: {},
   CloseDrawer: {},
@@ -147,7 +166,9 @@ export const SarahEp289PageMessage = UiSchema.TaggedEnum({
   ChangeRepoSlug: { value: Schema.String },
   RunRepoAudit: {},
   RefreshSession: { sessionId: Schema.NullOr(Schema.String) },
-  StopSession: { sessionId: Schema.NullOr(Schema.String) }
+  StopSession: { sessionId: Schema.NullOr(Schema.String) },
+  ForgetMemory: { key: Schema.String },
+  RunDream: {}
 })
 export type SarahEp289PageMessage = typeof SarahEp289PageMessage.Type
 
@@ -167,8 +188,10 @@ const MODEL_KEYS = new Set<string>([
   "drawerOpen",
   "drawerKind",
   "drawerCodeMode",
+  "screenSharing",
   "repoCodeView",
   "liveSessionView",
+  "memoryView",
   "accountSignedIn",
   "githubConnected",
   "repoSlugDraft",
@@ -181,7 +204,7 @@ function filterModelPatch(patch: Record<string, unknown>): Partial<SarahEp289Pag
   const next: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(patch)) {
     if (MODEL_KEYS.has(k) && v !== undefined) {
-      if (k === "drawerKind" && v !== "workspace" && v !== "session" && v !== null) continue
+      if (k === "drawerKind" && v !== "workspace" && v !== "session" && v !== "memory" && v !== null) continue
       next[k] = v
     }
   }
@@ -229,8 +252,10 @@ const INITIAL_MODEL: SarahEp289PageModel = {
   drawerOpen: false,
   drawerKind: null,
   drawerCodeMode: "diff",
+  screenSharing: false,
   repoCodeView: null,
   liveSessionView: null,
+  memoryView: null,
   accountSignedIn: false,
   githubConnected: false,
   repoSlugDraft: "",
@@ -241,6 +266,7 @@ const INITIAL_MODEL: SarahEp289PageModel = {
 
 function drawerTitleFor(kind: SarahDrawerKind, model: SarahEp289PageModel): string {
   if (kind === "workspace") return model.repoCodeView?.repoSlug ?? "Code"
+  if (kind === "memory") return "Memory"
   return model.liveSessionView?.title || "Coding session"
 }
 
@@ -279,6 +305,10 @@ export const SarahEp289Page = Html.component({
       sarahEp289Controller.interruptVoice()
       return $.model
     },
+    ToggleScreenShare: ($) => {
+      void sarahEp289Controller.toggleScreenShare()
+      return $.model
+    },
     ChangePromptDraft: ($, { value }) => $.evolve({ promptDraft: value }),
     SendPrompt: ($) => {
       const text = $.model.promptDraft.trim()
@@ -311,6 +341,14 @@ export const SarahEp289Page = Html.component({
     },
     StopSession: ($, { sessionId }) => {
       void sarahEp289Controller.stopCodingSession(sessionId)
+      return $.model
+    },
+    ForgetMemory: ($, { key }) => {
+      void sarahEp289Controller.forgetMemoryKey(key)
+      return $.model
+    },
+    RunDream: ($) => {
+      void sarahEp289Controller.runDreamConsolidation()
       return $.model
     }
   },
@@ -557,6 +595,63 @@ export const SarahEp289Page = Html.component({
         )
       }
 
+      if (model.drawerKind === "memory") {
+        const mem = model.memoryView
+        return h.div
+          .class("oa-sarah-drawer-stack")
+          .attrs({ "data-testid": "sarah-drawer-memory-view" })
+          .children(
+            mem?.lastAction
+              ? h.div.class("oa-sarah-drawer-item-meta").children(mem.lastAction)
+              : null,
+            mem?.lastDiffPatch
+              ? renderUnifiedDiffBlock(mem.lastDiffPatch, "MEMORY.md", "sarah-memory-diff-view")
+              : null,
+            mem?.morningPickup
+              ? h.div.class("oa-sarah-drawer-fact").children(
+                  h.div.class("oa-sarah-drawer-item-title").children("Morning pickup"),
+                  h.p.class("oa-sarah-drawer-item-copy").children(mem.morningPickup)
+                )
+              : null,
+            mem && mem.items.length > 0
+              ? h.div.class("oa-sarah-drawer-stack").children(
+                  ...mem.items.map((item) =>
+                    h.div.key(item.key).class("oa-sarah-drawer-fact").children(
+                      h.div.class("oa-sarah-drawer-row").children(
+                        h.span
+                          .class("oa-sarah-drawer-item-meta")
+                          .children(`${item.category} · ${item.key.replace(/^sarah\.[a-z]+\./, "")}`),
+                        Button(h, {
+                          size: "xs",
+                          variant: "ghost",
+                          color: "secondary",
+                          attrs: { "data-testid": `sarah-forget-${item.key}` },
+                          onClick: () => SarahEp289PageMessage.ForgetMemory({ key: item.key }),
+                          children: "Forget"
+                        })
+                      ),
+                      h.p.class("oa-sarah-drawer-item-copy").children(item.text)
+                    )
+                  )
+                )
+              : h.p.class("oa-sarah-drawer-item-meta").children("No saved memories yet."),
+            h.div.class("oa-sarah-drawer-footer").children(
+              !model.accountSignedIn
+                ? renderSignInRow()
+                : h.div.class("oa-sarah-drawer-row").children(
+                    Button(h, {
+                      size: "xs",
+                      variant: "outline",
+                      color: "secondary",
+                      attrs: { "data-testid": "sarah-memory-dream-btn" },
+                      onClick: () => SarahEp289PageMessage.RunDream(),
+                      children: "Consolidate"
+                    })
+                  )
+            )
+          )
+      }
+
       const sess = model.liveSessionView
       const isRunning = sess?.status === "running" || sess?.status === "waiting_approval"
       return h.div
@@ -686,6 +781,18 @@ export const SarahEp289Page = Html.component({
             emptyLabel: "",
             testIdPrefix: "sarah"
           }),
+          isConnected
+            ? h.div.class("oa-sarah-live-extras").children(
+                Button(h, {
+                  size: "xs",
+                  variant: model.screenSharing ? "solid" : "outline",
+                  color: model.screenSharing ? "danger" : "secondary",
+                  attrs: { "data-testid": "sarah-screen-share-btn" },
+                  onClick: () => SarahEp289PageMessage.ToggleScreenShare(),
+                  children: model.screenSharing ? "Stop share" : "Share screen"
+                })
+              )
+            : null,
           VoiceControlDock(h, {
             isConnected,
             isConnecting,

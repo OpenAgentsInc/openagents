@@ -49,6 +49,7 @@ import {
   buildSetupMessage,
   buildTextInputMessage,
   buildToolResponseMessage,
+  buildVideoFrameMessage,
   GEMINI_LIVE_INPUT_SAMPLE_RATE,
   GEMINI_LIVE_OUTPUT_SAMPLE_RATE,
   parseServerMessage
@@ -1069,6 +1070,22 @@ export class GeminiLiveVoiceSession {
       return true
     }
     this.ws.send(JSON.stringify(buildContextUpdateMessage(trimmed)))
+    return true
+  }
+
+  /**
+   * Streams a single JPEG/PNG screen or camera frame over the live Gemini WebSocket.
+   */
+  sendVideoFrame(
+    imageBase64: string,
+    mimeType: "image/jpeg" | "image/png" = "image/jpeg"
+  ): boolean {
+    const clean = imageBase64.trim()
+    if (!clean || !this.ws || this.ws.readyState !== WS_OPEN) return false
+    if (this.activeTransport === "ai_gateway") {
+      return false
+    }
+    this.ws.send(JSON.stringify(buildVideoFrameMessage(clean, mimeType)))
     return true
   }
 

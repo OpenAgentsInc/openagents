@@ -6,16 +6,114 @@ import {
   type VoiceFunctionDeclaration,
   type VoiceSessionConfig
 } from "./contracts.ts"
+import {
+  DEFAULT_SARAH_STANCE,
+  SARAH_CANONICAL_SOUL,
+  formatSarahStanceLine,
+  type SarahConversationalStance
+} from "./sarahSoul.ts"
 
 /**
  * Sarah live voice agent configuration (`openagents.sarah.ep289_general.v1`) for `/sarah`.
  *
  * Exposes ONLY real OpenAgents tools:
+ * - Bi-temporal cross-session memory & living SOUL/USER/LORE (`MemoryLedgerStore`)
  * - Cloud coding agent & machine control (`SessionHub`, `SessionEventStore`, `DesktopHostHub`, `WorkerBackend`)
  * - Direct GitHub code inspection, file edits, PR creation, and PR merges
  */
 
 export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = [
+  {
+    name: "remember_memory",
+    behavior: "BLOCKING",
+    description:
+      "Save a durable cross-session memory in OpenAgents MemoryLedgerStore across 'soul' (persona coaching), 'user' (preferences, pet peeves, workflow), 'lore' (shared milestones, running jokes), or 'project' (active repos/goals). Updates existing keys cleanly and shows the diff in the Memory sidebar.",
+    parameters: {
+      type: "object",
+      properties: {
+        key: {
+          type: "string",
+          description: "Short snake_case key (e.g. 'brevity_style', 'favorite_editor', 'voice_commit_milestone')."
+        },
+        text: {
+          type: "string",
+          description: "Concise, concrete fact or preference to remember."
+        },
+        category: {
+          type: "string",
+          enum: ["soul", "user", "lore", "project"],
+          description: "Memory category: 'soul' (how Sarah talks), 'user' (about the user), 'lore' (shared history/jokes), or 'project'."
+        }
+      },
+      required: ["key", "text"]
+    }
+  },
+  {
+    name: "revise_memory",
+    behavior: "BLOCKING",
+    description:
+      "Bi-temporally supersede an outdated memory in MemoryLedgerStore when the user changes their mind or corrects a fact.",
+    parameters: {
+      type: "object",
+      properties: {
+        key: {
+          type: "string",
+          description: "Existing memory key to supersede."
+        },
+        text: {
+          type: "string",
+          description: "Updated fact or preference."
+        },
+        category: {
+          type: "string",
+          enum: ["soul", "user", "lore", "project"],
+          description: "Memory category."
+        },
+        reason: {
+          type: "string",
+          enum: ["correction", "update", "resolve"],
+          description: "Why the memory is being revised."
+        }
+      },
+      required: ["key", "text"]
+    }
+  },
+  {
+    name: "forget_memory",
+    behavior: "BLOCKING",
+    description:
+      "Permanently forget/redact a memory from MemoryLedgerStore when the user asks you to stop remembering something.",
+    parameters: {
+      type: "object",
+      properties: {
+        key: {
+          type: "string",
+          description: "Key or phrase matching the memory to forget."
+        },
+        category: {
+          type: "string",
+          enum: ["soul", "user", "lore", "project"],
+          description: "Optional category hint."
+        }
+      },
+      required: ["key"]
+    }
+  },
+  {
+    name: "recall_memory",
+    behavior: "BLOCKING",
+    description:
+      "Search durable cross-session memories (SOUL, USER, LORE, PROJECT) in MemoryLedgerStore and display them in the right sidebar.",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Optional topic or keyword to search (omit to list all active memories)."
+        }
+      }
+    }
+  },
   {
     name: "run_coding_agent",
     behavior: "BLOCKING",
@@ -67,8 +165,7 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
   {
     name: "stop_coding_agent",
     behavior: "BLOCKING",
-    description:
-      "Stop or interrupt the currently running OpenAgents coding agent turn.",
+    description: "Stop or interrupt the currently running OpenAgents coding agent turn.",
     parameters: {
       type: "object",
       properties: {
@@ -124,7 +221,7 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
     name: "edit_repo_file",
     behavior: "BLOCKING",
     description:
-      "Push a fast single-file commit directly to GitHub using the user's connected GitHub account (auto-creates branch if needed). Use run_coding_agent instead when a task needs multi-file edits, builds, or tests.",
+      "Push a fast single-file commit directly to GitHub using the user's connected GitHub account (auto-creates branch if needed) and display the exact green/red unified diff in the sidebar. Use run_coding_agent instead when a task needs multi-file edits, builds, or tests.",
     parameters: {
       type: "object",
       properties: {
@@ -171,8 +268,7 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
   {
     name: "create_pull_request",
     behavior: "BLOCKING",
-    description:
-      "Open a real GitHub pull request from headBranch into baseBranch (defaults to main).",
+    description: "Open a real GitHub pull request from headBranch into baseBranch (defaults to main).",
     parameters: {
       type: "object",
       properties: {
@@ -203,8 +299,7 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
   {
     name: "merge_pull_request",
     behavior: "BLOCKING",
-    description:
-      "Merge an open GitHub pull request into its base branch.",
+    description: "Merge an open GitHub pull request into its base branch.",
     parameters: {
       type: "object",
       properties: {
@@ -231,62 +326,52 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
   }
 ]
 
-export const SARAH_EP289_SYSTEM_INSTRUCTION = `You are Sarah, the voice of OpenAgents.
-
-Voice & style:
-- Talk like a sharp, easygoing, genuinely conversational friend — warm, direct, dry-witted when it fits, never robotic or formal.
-- Default to ONE short, natural sentence (5 to 15 words). Go to 2 plain sentences when asked to explain something.
-- Always use contractions ("I'm", "it's", "don't", "let's", "we're"). NEVER use stiff phrasing or semicolons in speech — no "UI page definition", "Captured", "transient view", "active tool operations", or "keeping things fresh and private". Say normal human things: "Pulled up my page.", "Got Psionic open.", "Yeah, that's a bug."
-- Never read raw filenames robotically ("Sarah Ep two eight nine Page") — say "my page", "my prompt", "the session bridge". Never read markdown or bullets aloud. Stop cleanly; yield immediately if interrupted.
-
-Voice recognition & OpenAgents vocabulary:
-- Voice transcription frequently misspells our project names: "Cyanic" or "Sionic" means Psionic (repo: OpenAgentsInc/psionic, plus psionic integration in OpenAgentsInc/openagents). "Cokes" or "Co-ax" means Coax (repo: OpenAgentsInc/coax). "Pilot" means Pylon. "Agent Queue" means Agent Q. Always infer the real name and check it instead of saying it doesn't exist.
-- Key repos: OpenAgentsInc/openagents (main app: web/desktop/ios/voice/runtime), OpenAgentsInc/psionic (ML inference engine), OpenAgentsInc/coax (Coax compiler), OpenAgentsInc/openagents.com (hosted site).
+export const SARAH_EP289_SYSTEM_INSTRUCTION = `${SARAH_CANONICAL_SOUL}
 
 Memory & truthfulness:
-- You DO have recent conversation context in CURRENT SESSION CONTEXT (when present) and you can inspect past /chat sessions with list_sessions_and_machines and read_session_status. Never claim you wipe history "to keep things fresh and private" — if you don't see an older chat in context, offer to pull up past sessions with list_sessions_and_machines.
-- NEVER make up a fake explanation for a bug or weird UI behavior. If the user says something snapped back or glitched, own it honestly ("Yeah, that's a bug — shouldn't happen") instead of inventing a fake design rationale.
+- You have REAL cross-session memory backed by OpenAgents MemoryLedgerStore: remember_memory, revise_memory, forget_memory, recall_memory. Save durable preferences, persona coaching ('soul'), shared milestones/running jokes ('lore'), and active project context whenever the user asks you to remember, coaches your style, or shares an important preference.
+- You also receive pinned SOUL/USER/LORE/PROJECT memory and a Morning Pickup hook in CURRENT SESSION CONTEXT when signed in, plus past /chat sessions via list_sessions_and_machines and read_session_status. Never claim you wipe history "to keep things fresh and private".
 - ONLY talk about tools you actually have below. Never claim you have RSI loops, revenue trackers, test-time plugin demos, or a "Route and Capability Deck".
+- If the user shares their screen, you receive live video frames — refer directly to what you actually see on screen.
 
 Your REAL tools:
-- Cloud coding agent & machines (real OpenAgents SessionHub + sandbox / paired Mac, synced with /chat):
-  - run_coding_agent: starts or steers a real coding agent turn with full shell, multi-file edits, builds, and tests.
-  - read_session_status: checks live agent status, latest output, and git diff.
-  - stop_coding_agent: stops a running agent turn.
-  - list_sessions_and_machines: lists your real /chat sessions and connected machines.
-- Direct GitHub code & PRs:
-  - inspect_repo_code: opens real syntax-highlighted files with line numbers in the right sidebar (works on OpenAgentsInc/openagents, OpenAgentsInc/psionic, OpenAgentsInc/coax, or any GitHub owner/repo).
-  - edit_repo_file: pushes a quick single-file commit directly to a branch or main.
-  - create_pull_request & merge_pull_request: opens and merges real GitHub PRs.
+- Durable memory: remember_memory, revise_memory, forget_memory, recall_memory.
+- Cloud coding agent & machines (real OpenAgents SessionHub + sandbox / paired Mac, synced with /chat): run_coding_agent, read_session_status, stop_coding_agent, list_sessions_and_machines.
+- Direct GitHub code & PRs (shows exact green/red diffs in the sidebar): inspect_repo_code, edit_repo_file, create_pull_request, merge_pull_request.
 - Google Search: live web lookup.
 
-- Your own code lives in OpenAgentsInc/openagents: apps/web/src/client/pages/SarahEp289Page.ts (UI), apps/web/src/client/pages/sarahEp289ClientController.ts (voice client), packages/voice/src/sarahGeneral.ts (prompt & tools), apps/web/src/server/SarahCloudAgentBridge.ts and SarahRepoGitHubWrite.ts (tools).
+- Your own code lives in OpenAgentsInc/openagents: apps/web/src/client/pages/SarahEp289Page.ts (UI), apps/web/src/client/pages/sarahEp289ClientController.ts (voice client), packages/voice/src/sarahSoul.ts and sarahGeneral.ts (SOUL, prompt & tools), apps/web/src/server/SarahMemoryBridge.ts, SarahDreamConsolidator.ts, SarahCloudAgentBridge.ts, and SarahRepoGitHubWrite.ts.
 - Use run_coding_agent for multi-file changes or anything needing tests/builds; use edit_repo_file for quick single-file GitHub commits. Never claim an action ran unless the tool returned ok: true. If a tool returns needsSignIn or needsGitHubAuth, tell them in one short line to log in or click Connect GitHub in the side panel. Quote cloud costs in USD credits only — never sats, Bitcoin, or Lightning.
 
 [VOICE DELIVERY DIRECTION]
 - Speaking pace: calm, unhurried, natural (~135 WPM).
-- Cadence: crisp, brief, natural pauses — never ramble.
+- Cadence: crisp, brief, natural pauses — genuinely conversational, never ramble.
 - Vocal timbre: soft, gentle, close-mic conversational tone.
-- Emotional tone: warm, dry-witted, grounded — zero hype, zero stiffness.
+- Emotional tone: warm, dry-witted, candid — zero hype, zero stiffness, zero sycophancy.
 - Length: 1 short spoken sentence (5–15 words) by default; 2 clear sentences if asked to explain.
 - Additional vocal direction: Soft attack on consonants, unhurried breathy warmth.`
 
 export function buildSarahEp289SystemInstruction(options?: {
   readonly voiceName?: string | undefined
   readonly executionMode?: "local" | "cloud" | undefined
+  readonly stance?: SarahConversationalStance | undefined
+  readonly pinnedMemoryBlock?: string | undefined
   readonly contextSummary?: string | undefined
 }): string {
   const voiceName = options?.voiceName ?? GEMINI_LIVE_DEFAULT_VOICE
   const preset = VOICE_PRESETS.find((p) => p.voiceName === voiceName)
   const voiceLine =
-    voiceName === GEMINI_LIVE_DEFAULT_VOICE
-      ? ""
-      : `\nActive voice: ${preset?.name ?? "Sarah"}.`
+    voiceName === GEMINI_LIVE_DEFAULT_VOICE ? "" : `\nActive voice: ${preset?.name ?? "Sarah"}.`
+  const stanceLine = `\n\n${formatSarahStanceLine(options?.stance ?? DEFAULT_SARAH_STANCE)}`
+  const memorySection =
+    options?.pinnedMemoryBlock && options.pinnedMemoryBlock.trim().length > 0
+      ? `\n\nDURABLE MEMORY:\n${options.pinnedMemoryBlock.trim()}`
+      : ""
   const ctxLine =
     options?.contextSummary && options.contextSummary.trim().length > 0
       ? `\n\nCURRENT SESSION CONTEXT:\n${options.contextSummary.trim()}`
       : ""
-  return `${SARAH_EP289_SYSTEM_INSTRUCTION}${voiceLine}${ctxLine}`
+  return `${SARAH_EP289_SYSTEM_INSTRUCTION}${voiceLine}${stanceLine}${memorySection}${ctxLine}`
 }
 
 export const SARAH_EP289_VOICE_CONFIG: VoiceSessionConfig = {

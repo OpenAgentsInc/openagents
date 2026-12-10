@@ -1026,6 +1026,10 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     expect(instr).toContain("genuinely conversational")
     const toolNames = (SARAH_EP289_VOICE_CONFIG.tools ?? []).map((t) => t.name)
     expect(toolNames).toEqual([
+      "remember_memory",
+      "revise_memory",
+      "forget_memory",
+      "recall_memory",
       "run_coding_agent",
       "read_session_status",
       "stop_coding_agent",
