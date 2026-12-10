@@ -43,6 +43,7 @@ export interface SarahLiveDiffFileItem {
   readonly path: string
   readonly additions: number
   readonly deletions: number
+  readonly patch: string
 }
 
 export interface SarahLiveSessionView {
@@ -176,7 +177,8 @@ export function executeSarahCloudAgentTool(options: {
         return diffOpt.value.files.slice(0, 12).map((f) => ({
           path: f.path,
           additions: f.additions,
-          deletions: f.deletions
+          deletions: f.deletions,
+          patch: (f.patch ?? "").slice(0, 16_000)
         }))
       })
 

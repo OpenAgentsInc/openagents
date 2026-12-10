@@ -67,6 +67,9 @@ export interface SarahRepoCodeView {
   readonly lastCommitSha?: string | null | undefined
   readonly lastCommitUrl?: string | null | undefined
   readonly lastCommitMessage?: string | null | undefined
+  readonly lastCommitPatch?: string | null | undefined
+  readonly lastCommitAdditions?: number | null | undefined
+  readonly lastCommitDeletions?: number | null | undefined
   readonly lastPrNumber?: number | null | undefined
   readonly lastPrUrl?: string | null | undefined
   readonly lastPrState?: "open" | "merged" | null | undefined

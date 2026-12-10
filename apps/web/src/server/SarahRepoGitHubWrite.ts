@@ -99,22 +99,167 @@ function encodeRepoPath(filePath: string): string {
   return filePath.split("/").map(encodeURIComponent).join("/")
 }
 
-function countLineDelta(before: string, after: string): { readonly added: number; readonly removed: number } {
-  const beforeLines = before.length > 0 ? before.split(/\r?\n/) : []
-  const afterLines = after.length > 0 ? after.split(/\r?\n/) : []
-  const beforeMap = new Map<string, number>()
-  for (const line of beforeLines) beforeMap.set(line, (beforeMap.get(line) ?? 0) + 1)
-  let shared = 0
-  for (const line of afterLines) {
-    const count = beforeMap.get(line) ?? 0
-    if (count > 0) {
-      shared += 1
-      beforeMap.set(line, count - 1)
+interface DiffOp {
+  readonly kind: "ctx" | "add" | "del"
+  readonly oldLine: number | null
+  readonly newLine: number | null
+  readonly text: string
+}
+
+/**
+ * Generates an exact unified git diff (`@@ -a,b +c,d @@`) with 3 lines of context
+ * using prefix/suffix trimming + exact LCS over the changed middle window.
+ */
+export function buildUnifiedDiffPatch(
+  filePath: string,
+  before: string,
+  after: string,
+  contextLines = 3
+): { readonly patch: string; readonly added: number; readonly removed: number } {
+  const splitDiffLines = (text: string): Array<string> => {
+    if (!text) return []
+    const norm = text.replace(/\r\n/g, "\n")
+    return norm.endsWith("\n") ? norm.slice(0, -1).split("\n") : norm.split("\n")
+  }
+  const oldLines = splitDiffLines(before)
+  const newLines = splitDiffLines(after)
+
+  let prefix = 0
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
+    prefix += 1
+  }
+
+  let suffix = 0
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix += 1
+  }
+
+  const oldMid = oldLines.slice(prefix, oldLines.length - suffix)
+  const newMid = newLines.slice(prefix, newLines.length - suffix)
+
+  const ops: Array<DiffOp> = []
+  for (let i = 0; i < prefix; i += 1) {
+    ops.push({ kind: "ctx", oldLine: i + 1, newLine: i + 1, text: oldLines[i]! })
+  }
+
+  // Exact DP LCS when middle slice fits comfortably in memory; fallback to block replace for massive rewrites.
+  const m = oldMid.length
+  const n = newMid.length
+  if (m === 0 && n === 0) {
+    // identical
+  } else if (m * n <= 250_000) {
+    const stride = n + 1
+    const dp = new Uint32Array((m + 1) * stride)
+    for (let i = m - 1; i >= 0; i -= 1) {
+      for (let j = n - 1; j >= 0; j -= 1) {
+        if (oldMid[i] === newMid[j]) {
+          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)]! + 1
+        } else {
+          const a = dp[(i + 1) * stride + j]!
+          const b = dp[i * stride + (j + 1)]!
+          dp[i * stride + j] = a >= b ? a : b
+        }
+      }
+    }
+    let i = 0
+    let j = 0
+    while (i < m || j < n) {
+      if (i < m && j < n && oldMid[i] === newMid[j]) {
+        ops.push({ kind: "ctx", oldLine: prefix + i + 1, newLine: prefix + j + 1, text: oldMid[i]! })
+        i += 1
+        j += 1
+      } else if (i < m && (j >= n || dp[(i + 1) * stride + j]! >= dp[i * stride + (j + 1)]!)) {
+        ops.push({ kind: "del", oldLine: prefix + i + 1, newLine: null, text: oldMid[i]! })
+        i += 1
+      } else if (j < n) {
+        ops.push({ kind: "add", oldLine: null, newLine: prefix + j + 1, text: newMid[j]! })
+        j += 1
+      }
+    }
+  } else {
+    for (let i = 0; i < m; i += 1) {
+      ops.push({ kind: "del", oldLine: prefix + i + 1, newLine: null, text: oldMid[i]! })
+    }
+    for (let j = 0; j < n; j += 1) {
+      ops.push({ kind: "add", oldLine: null, newLine: prefix + j + 1, text: newMid[j]! })
     }
   }
+
+  for (let s = 0; s < suffix; s += 1) {
+    const oi = oldLines.length - suffix + s
+    const ni = newLines.length - suffix + s
+    ops.push({ kind: "ctx", oldLine: oi + 1, newLine: ni + 1, text: oldLines[oi]! })
+  }
+
+  let added = 0
+  let removed = 0
+  const changeIndices: Array<number> = []
+  for (let idx = 0; idx < ops.length; idx += 1) {
+    const op = ops[idx]!
+    if (op.kind === "add") {
+      added += 1
+      changeIndices.push(idx)
+    } else if (op.kind === "del") {
+      removed += 1
+      changeIndices.push(idx)
+    }
+  }
+
+  if (changeIndices.length === 0) {
+    return { patch: "", added: 0, removed: 0 }
+  }
+
+  // Merge change windows into hunks with `contextLines` padding.
+  const hunks: Array<{ start: number; end: number }> = []
+  for (const idx of changeIndices) {
+    const start = Math.max(0, idx - contextLines)
+    const end = Math.min(ops.length - 1, idx + contextLines)
+    const prev = hunks[hunks.length - 1]
+    if (prev && start <= prev.end + 1) {
+      prev.end = Math.max(prev.end, end)
+    } else {
+      hunks.push({ start, end })
+    }
+  }
+
+  const out: Array<string> = [`--- a/${filePath}`, `+++ b/${filePath}`]
+  for (const hunk of hunks) {
+    const slice = ops.slice(hunk.start, hunk.end + 1)
+    let oldCount = 0
+    let newCount = 0
+    let oldStart: number | null = null
+    let newStart: number | null = null
+    for (const op of slice) {
+      if (op.kind !== "add") {
+        if (oldStart === null && op.oldLine !== null) oldStart = op.oldLine
+        oldCount += 1
+      }
+      if (op.kind !== "del") {
+        if (newStart === null && op.newLine !== null) newStart = op.newLine
+        newCount += 1
+      }
+    }
+    const os = oldStart ?? 0
+    const ns = newStart ?? 0
+    out.push(`@@ -${os},${oldCount} +${ns},${newCount} @@`)
+    for (const op of slice) {
+      const prefixChar = op.kind === "add" ? "+" : op.kind === "del" ? "-" : " "
+      out.push(`${prefixChar}${op.text}`)
+    }
+  }
+
   return {
-    added: Math.max(0, afterLines.length - shared),
-    removed: Math.max(0, beforeLines.length - shared)
+    patch: out.join("\n").slice(0, 24_000),
+    added,
+    removed
   }
 }
 
@@ -157,6 +302,7 @@ export type EditGitHubRepoFileResult =
       readonly commitUrl: string
       readonly commitMessage: string
       readonly updatedContent: string
+      readonly patch: string
       readonly linesAdded: number
       readonly linesRemoved: number
     }
@@ -385,7 +531,7 @@ export async function editGitHubRepoFile(options: {
     typeof commitObj?.["html_url"] === "string"
       ? commitObj["html_url"]
       : `https://github.com/${parsed.slug}/commit/${commitSha}`
-  const delta = countLineDelta(originalContent, updatedContent)
+  const diff = buildUnifiedDiffPatch(cleanPath, originalContent, updatedContent)
 
   return {
     ok: true,
@@ -397,8 +543,9 @@ export async function editGitHubRepoFile(options: {
     commitUrl,
     commitMessage,
     updatedContent,
-    linesAdded: delta.added,
-    linesRemoved: delta.removed
+    patch: diff.patch,
+    linesAdded: diff.added,
+    linesRemoved: diff.removed
   }
 }
 
@@ -624,6 +771,9 @@ export function applyEditToCodeView(
     lastCommitSha: edit.commitSha,
     lastCommitUrl: edit.commitUrl,
     lastCommitMessage: edit.commitMessage,
+    lastCommitPatch: edit.patch,
+    lastCommitAdditions: edit.linesAdded,
+    lastCommitDeletions: edit.linesRemoved,
     lastPrNumber: prev?.repoSlug === edit.repoSlug ? prev.lastPrNumber ?? null : null,
     lastPrUrl: prev?.repoSlug === edit.repoSlug ? prev.lastPrUrl ?? null : null,
     lastPrState: prev?.repoSlug === edit.repoSlug ? prev.lastPrState ?? null : null
@@ -653,6 +803,9 @@ export function applyPrToCodeView(
     lastCommitSha: pr.commitSha || prev?.lastCommitSha || null,
     lastCommitUrl: prev?.lastCommitUrl ?? null,
     lastCommitMessage: prev?.lastCommitMessage ?? null,
+    lastCommitPatch: prev?.lastCommitPatch ?? null,
+    lastCommitAdditions: prev?.lastCommitAdditions ?? null,
+    lastCommitDeletions: prev?.lastCommitDeletions ?? null,
     lastPrNumber: pr.prNumber,
     lastPrUrl: pr.prUrl,
     lastPrState: pr.state

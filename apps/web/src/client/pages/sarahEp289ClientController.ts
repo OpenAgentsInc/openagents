@@ -51,6 +51,7 @@ export interface SarahLiveSessionViewPayload {
     readonly path: string
     readonly additions: number
     readonly deletions: number
+    readonly patch: string
   }>
   readonly machines: ReadonlyArray<{
     readonly id: string
@@ -81,6 +82,9 @@ export interface SarahRepoCodeViewPayload {
   readonly lastCommitSha?: string | null | undefined
   readonly lastCommitUrl?: string | null | undefined
   readonly lastCommitMessage?: string | null | undefined
+  readonly lastCommitPatch?: string | null | undefined
+  readonly lastCommitAdditions?: number | null | undefined
+  readonly lastCommitDeletions?: number | null | undefined
   readonly lastPrNumber?: number | null | undefined
   readonly lastPrUrl?: string | null | undefined
   readonly lastPrState?: "open" | "merged" | null | undefined
@@ -244,7 +248,14 @@ export class SarahEp289ClientController {
       ...(snap.audioRecordings ? { audioRecordings: this.audioRecordingsCache } : {}),
       ...(snap.repoAudit !== undefined ? { repoAudit: snap.repoAudit } : {}),
       ...(nextRepoCodeView
-        ? { repoCodeView: nextRepoCodeView, repoSlugDraft: nextRepoCodeView.repoSlug }
+        ? {
+            repoCodeView: nextRepoCodeView,
+            repoSlugDraft: nextRepoCodeView.repoSlug,
+            drawerCodeMode:
+              nextRepoCodeView.lastCommitPatch && nextRepoCodeView.lastCommitPatch.length > 0
+                ? "diff"
+                : "file"
+          }
         : {}),
       ...(!options?.preserveWorkspaceView && snap.linkedConversationId !== undefined && snap.linkedConversationId !== null
         ? { linkedConversationId: snap.linkedConversationId }

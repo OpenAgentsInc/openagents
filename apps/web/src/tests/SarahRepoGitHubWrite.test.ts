@@ -2,6 +2,7 @@ import { Effect, Option } from "effect"
 import { describe, expect, it } from "vitest"
 import { executeSarahCloudAgentTool } from "../server/SarahCloudAgentBridge.ts"
 import {
+  buildUnifiedDiffPatch,
   executeSarahGitHubRepoTool,
   formatNumberedCodePreview
 } from "../server/SarahRepoGitHubWrite.ts"
@@ -111,6 +112,18 @@ describe("SarahRepoGitHubWrite voice coding tools", () => {
     expect(editOut.result["shortSha"]).toBe("commita")
     expect(editOut.nextView?.activeFileContent).toContain('const label = "Speak"')
     expect(editOut.nextView?.lastCommitSha).toBe("commitabc123456")
+    expect(editOut.nextView?.lastCommitPatch).toContain('@@ -1,3 +1,3 @@')
+    expect(editOut.nextView?.lastCommitPatch).toContain('-const label = "Talk"')
+    expect(editOut.nextView?.lastCommitPatch).toContain('+const label = "Speak"')
+    expect(editOut.nextView?.lastCommitAdditions).toBe(1)
+    expect(editOut.nextView?.lastCommitDeletions).toBe(1)
+
+    const directDiff = buildUnifiedDiffPatch("a.ts", "one\ntwo\nthree", "one\ntwo-edited\nthree\nfour")
+    expect(directDiff.added).toBe(2)
+    expect(directDiff.removed).toBe(1)
+    expect(directDiff.patch).toContain("-two")
+    expect(directDiff.patch).toContain("+two-edited")
+    expect(directDiff.patch).toContain("+four")
 
     const putCall = calls.find((c) => c.method === "PUT" && c.url.includes("/contents/"))
     expect(putCall?.body?.["branch"]).toBe("sarah/tweak-label")
@@ -271,7 +284,16 @@ describe("SarahRepoGitHubWrite voice coding tools", () => {
       workerBackend: Option.some({
         workspace: {
           getDiff: () =>
-            Effect.succeed({ files: [{ path: "apps/web/src/client/pages/SarahEp289Page.ts", additions: 12, deletions: 4 }] })
+            Effect.succeed({
+              files: [
+                {
+                  path: "apps/web/src/client/pages/SarahEp289Page.ts",
+                  additions: 12,
+                  deletions: 4,
+                  patch: "@@ -1,2 +1,2 @@\n-old\n+new"
+                }
+              ]
+            })
         }
       })
     }

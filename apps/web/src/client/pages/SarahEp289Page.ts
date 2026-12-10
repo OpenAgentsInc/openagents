@@ -1,7 +1,7 @@
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { renderHighlightedCodeLine } from "@openagentsinc/ui"
+import { parseUnifiedDiffLines, renderHighlightedCodeLine } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, ButtonLink, Input } from "@openagentsinc/ui/primitives"
 import { LiveVoiceTranscript, VoiceControlDock } from "@openagentsinc/ui/voice"
@@ -52,6 +52,9 @@ const RepoCodeViewSchema = Schema.Struct({
   lastCommitSha: Schema.optional(Schema.NullOr(Schema.String)),
   lastCommitUrl: Schema.optional(Schema.NullOr(Schema.String)),
   lastCommitMessage: Schema.optional(Schema.NullOr(Schema.String)),
+  lastCommitPatch: Schema.optional(Schema.NullOr(Schema.String)),
+  lastCommitAdditions: Schema.optional(Schema.NullOr(Schema.Number)),
+  lastCommitDeletions: Schema.optional(Schema.NullOr(Schema.Number)),
   lastPrNumber: Schema.optional(Schema.NullOr(Schema.Number)),
   lastPrUrl: Schema.optional(Schema.NullOr(Schema.String)),
   lastPrState: Schema.optional(Schema.NullOr(Schema.Literals(["open", "merged"])))
@@ -76,7 +79,8 @@ const LiveSessionViewSchema = Schema.Struct({
     Schema.Struct({
       path: Schema.String,
       additions: Schema.Number,
-      deletions: Schema.Number
+      deletions: Schema.Number,
+      patch: Schema.optional(Schema.String)
     })
   ),
   machines: Schema.Array(
@@ -115,6 +119,7 @@ const SarahEp289PageModel = Schema.Struct({
   textBusy: Schema.Boolean,
   drawerOpen: Schema.Boolean,
   drawerKind: Schema.NullOr(SarahDrawerKind),
+  drawerCodeMode: Schema.Literals(["diff", "file"]),
   repoCodeView: Schema.NullOr(RepoCodeViewSchema),
   liveSessionView: Schema.NullOr(LiveSessionViewSchema),
   accountSignedIn: Schema.Boolean,
@@ -135,6 +140,7 @@ export const SarahEp289PageMessage = UiSchema.TaggedEnum({
   ChangePromptDraft: { value: Schema.String },
   SendPrompt: {},
   CloseDrawer: {},
+  SetDrawerCodeMode: { mode: Schema.Literals(["diff", "file"]) },
   SelectCodeFile: { repoSlug: Schema.String, filePath: Schema.String },
   OpenOAuthPopup: { provider: Schema.Literals(["GitHubOAuth", "GoogleOAuth"]) },
   ConnectGitHub: {},
@@ -160,6 +166,7 @@ const MODEL_KEYS = new Set<string>([
   "textBusy",
   "drawerOpen",
   "drawerKind",
+  "drawerCodeMode",
   "repoCodeView",
   "liveSessionView",
   "accountSignedIn",
@@ -221,6 +228,7 @@ const INITIAL_MODEL: SarahEp289PageModel = {
   textBusy: false,
   drawerOpen: false,
   drawerKind: null,
+  drawerCodeMode: "diff",
   repoCodeView: null,
   liveSessionView: null,
   accountSignedIn: false,
@@ -279,6 +287,7 @@ export const SarahEp289Page = Html.component({
       return $.evolve({ promptDraft: "" })
     },
     CloseDrawer: ($) => $.evolve({ drawerOpen: false }),
+    SetDrawerCodeMode: ($, { mode }) => $.evolve({ drawerCodeMode: mode }),
     SelectCodeFile: ($, { repoSlug, filePath }) => {
       void sarahEp289Controller.openCodeFile(repoSlug, filePath, $.model.repoCodeView?.query ?? null)
       return $.model
@@ -333,11 +342,61 @@ export const SarahEp289Page = Html.component({
         })
       )
 
+    const renderUnifiedDiffBlock = (
+      patch: string,
+      filePath: string | null | undefined,
+      testId: string
+    ) => {
+      const parsedLines = parseUnifiedDiffLines(patch)
+      if (parsedLines.length === 0) return null
+      return h.pre
+        .class("oa-sarah-drawer-code oa-sarah-drawer-diff")
+        .attrs({ "data-testid": testId })
+        .children(
+          ...parsedLines.map((line, idx) => {
+            if (line.kind === "hunk" || line.kind === "meta") {
+              return h.div
+                .key(`diff-hunk-${idx}`)
+                .class("oa-sarah-diff-line")
+                .attrs({ "data-kind": line.kind })
+                .children(
+                  h.span.class("oa-sarah-diff-ln").children(""),
+                  h.span.class("oa-sarah-diff-ln").children(""),
+                  h.span.class("oa-sarah-diff-sign").children(""),
+                  h.span.class("oa-sarah-diff-src").children(line.text)
+                )
+            }
+            const sign = line.kind === "add" ? "+" : line.kind === "del" ? "-" : " "
+            const body = line.text.slice(1)
+            return h.div
+              .key(`diff-line-${idx}`)
+              .class("oa-sarah-diff-line")
+              .attrs({ "data-kind": line.kind })
+              .children(
+                h.span
+                  .class("oa-sarah-diff-ln")
+                  .children(line.oldNum !== null ? String(line.oldNum) : ""),
+                h.span
+                  .class("oa-sarah-diff-ln")
+                  .children(line.newNum !== null ? String(line.newNum) : ""),
+                h.span.class("oa-sarah-diff-sign").children(sign),
+                h.span.class("oa-sarah-diff-src").children(
+                  ...(body.length > 0
+                    ? renderHighlightedCodeLine(h, body, filePath ?? undefined)
+                    : [" "])
+                )
+              )
+          })
+        )
+    }
+
     const renderDrawerBody = () => {
       if (!model.drawerKind) return null
       if (model.drawerKind === "workspace") {
         const code = model.repoCodeView
-        const hasGitReceipt = Boolean(code && (code.lastCommitSha || code.lastPrNumber))
+        const hasDiff = Boolean(code?.lastCommitPatch && code.lastCommitPatch.length > 0)
+        const showDiff = hasDiff && model.drawerCodeMode === "diff"
+        const hasGitReceipt = Boolean(code && (code.lastCommitSha || code.lastPrNumber || hasDiff))
         return h.div.class("oa-sarah-drawer-stack").children(
           hasGitReceipt && code
             ? h.div
@@ -350,12 +409,45 @@ export const SarahEp289Page = Html.component({
                         .attrs({ href: code.lastCommitUrl, target: "_blank", rel: "noreferrer" })
                         .children(code.lastCommitSha.slice(0, 7))
                     : null,
+                  typeof code.lastCommitAdditions === "number" ||
+                  typeof code.lastCommitDeletions === "number"
+                    ? h.span.class("oa-sarah-diff-stats").children(
+                        h.span
+                          .class("oa-sarah-diff-stat-add")
+                          .children(`+${code.lastCommitAdditions ?? 0}`),
+                        h.span
+                          .class("oa-sarah-diff-stat-del")
+                          .children(`-${code.lastCommitDeletions ?? 0}`)
+                      )
+                    : null,
                   code.lastPrNumber && code.lastPrUrl
                     ? h.a
                         .attrs({ href: code.lastPrUrl, target: "_blank", rel: "noreferrer" })
                         .children(
                           `PR #${code.lastPrNumber}${code.lastPrState ? ` · ${code.lastPrState}` : ""}`
                         )
+                    : null,
+                  hasDiff
+                    ? h.span.class("oa-sarah-diff-toggle").children(
+                        Button(h, {
+                          size: "xs",
+                          variant: showDiff ? "solid" : "ghost",
+                          color: showDiff ? "primary" : "secondary",
+                          attrs: { "data-testid": "sarah-mode-diff" },
+                          onClick: () =>
+                            SarahEp289PageMessage.SetDrawerCodeMode({ mode: "diff" }),
+                          children: "Diff"
+                        }),
+                        Button(h, {
+                          size: "xs",
+                          variant: !showDiff ? "solid" : "ghost",
+                          color: !showDiff ? "primary" : "secondary",
+                          attrs: { "data-testid": "sarah-mode-file" },
+                          onClick: () =>
+                            SarahEp289PageMessage.SetDrawerCodeMode({ mode: "file" }),
+                          children: "File"
+                        })
+                      )
                     : null
                 )
             : null,
@@ -382,26 +474,36 @@ export const SarahEp289Page = Html.component({
                   })
                 )
             : null,
-          code && code.activeFileContent
-            ? h.pre
-                .class("oa-sarah-drawer-code")
-                .attrs({ "data-testid": "sarah-drawer-code-view" })
-                .children(
-                  ...code.activeFileContent.split(/\r?\n/).map((line, idx) =>
-                    h.div
-                      .key(`code-line-${idx}`)
-                      .class("oa-sarah-drawer-code-line")
-                      .children(
-                        h.span.class("oa-sarah-drawer-line-no").children(String(idx + 1)),
-                        h.span.class("oa-sarah-drawer-line-src").children(
-                          ...(line.length > 0
-                            ? renderHighlightedCodeLine(h, line, code.activeFilePath ?? undefined)
-                            : [" "])
+          showDiff && code?.lastCommitPatch
+            ? renderUnifiedDiffBlock(
+                code.lastCommitPatch,
+                code.activeFilePath,
+                "sarah-drawer-diff-view"
+              )
+            : code && code.activeFileContent
+              ? h.pre
+                  .class("oa-sarah-drawer-code")
+                  .attrs({ "data-testid": "sarah-drawer-code-view" })
+                  .children(
+                    ...code.activeFileContent.split(/\r?\n/).map((line, idx) =>
+                      h.div
+                        .key(`code-line-${idx}`)
+                        .class("oa-sarah-drawer-code-line")
+                        .children(
+                          h.span.class("oa-sarah-drawer-line-no").children(String(idx + 1)),
+                          h.span.class("oa-sarah-drawer-line-src").children(
+                            ...(line.length > 0
+                              ? renderHighlightedCodeLine(
+                                  h,
+                                  line,
+                                  code.activeFilePath ?? undefined
+                                )
+                              : [" "])
+                          )
                         )
-                      )
+                    )
                   )
-                )
-            : null,
+              : null,
           model.repoError
             ? Alert(h, { color: "danger", variant: "soft", description: model.repoError })
             : null,
@@ -502,13 +604,20 @@ export const SarahEp289Page = Html.component({
               )
             : null,
           sess && sess.diffFiles.length > 0
-            ? h.div.class("oa-sarah-drawer-fact").children(
-                h.div.class("oa-sarah-drawer-item-title").children("Changed files"),
+            ? h.div.class("oa-sarah-drawer-stack").children(
                 ...sess.diffFiles.map((f) =>
-                  h.div
-                    .key(f.path)
-                    .class("oa-sarah-drawer-item-meta")
-                    .children(`${f.path} (+${f.additions} -${f.deletions})`)
+                  h.div.key(f.path).class("oa-sarah-drawer-fact").children(
+                    h.div.class("oa-sarah-drawer-gitbar").children(
+                      h.span.class("oa-sarah-drawer-item-title").children(f.path),
+                      h.span.class("oa-sarah-diff-stats").children(
+                        h.span.class("oa-sarah-diff-stat-add").children(`+${f.additions}`),
+                        h.span.class("oa-sarah-diff-stat-del").children(`-${f.deletions}`)
+                      )
+                    ),
+                    f.patch
+                      ? renderUnifiedDiffBlock(f.patch, f.path, `sarah-session-diff-${f.path}`)
+                      : null
+                  )
                 )
               )
             : null,
