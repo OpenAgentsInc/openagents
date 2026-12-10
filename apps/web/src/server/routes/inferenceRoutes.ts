@@ -21,9 +21,9 @@ import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/h
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
 import {
   computeInferenceCostMicros,
-  resolveBillingAccountId,
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
+import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
 import {
   meshPrivacyTierSatisfies,
   parseMeshPrivacyTier,
@@ -703,27 +703,6 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             const rawTeamHeader = req.headers["x-openagents-team-id"]
             const requestedTeamId =
               typeof rawTeamHeader === "string" ? rawTeamHeader.trim() : ""
-            let billingTeamId: string | undefined
-            if (requestedTeamId.length > 0) {
-              if (teamProjectStore !== null) {
-                const details = yield* teamProjectStore
-                  .getTeam(principal.accountId, requestedTeamId)
-                  .pipe(Effect.orElseSucceed(() => null))
-                if (details === null) {
-                  return yield* jsonResponse(
-                    {
-                      error: `You do not have access to team ${requestedTeamId}.`,
-                      code: "forbidden"
-                    },
-                    403
-                  )
-                }
-                billingTeamId = details.team.id
-              } else {
-                billingTeamId = requestedTeamId
-              }
-            }
-            const billingAccountId = resolveBillingAccountId(principal.accountId, billingTeamId)
 
             const meterCredits =
               creditLedger !== null &&
@@ -731,8 +710,30 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               principal.authMethod !== "nip98" &&
               principal.accountId.trim().length > 0
 
+            const resolvedBilling = yield* resolveEffectiveBillingTarget({
+              accountId: principal.accountId,
+              email: principal.email,
+              organizationId: principal.organizationId,
+              requestedTeamId,
+              strictTeamMembership: true,
+              teamProjectStore,
+              creditLedger: meterCredits ? creditLedger : null
+            })
+            if (!resolvedBilling.ok) {
+              return yield* jsonResponse(
+                {
+                  error: resolvedBilling.error,
+                  code: "forbidden"
+                },
+                resolvedBilling.status
+              )
+            }
+            const billingTeamId = resolvedBilling.billingTeamId
+            const billingAccountId = resolvedBilling.billingAccountId
+
             if (meterCredits && creditLedger.enforceBalance) {
-              const summary = yield* creditLedger.getAccountSummary(billingAccountId)
+              const summary =
+                resolvedBilling.summary ?? (yield* creditLedger.getAccountSummary(billingAccountId))
               if (summary.balanceUsdMicros <= 0) {
                 const expired = Boolean(summary.starterGrant?.expired)
                 return yield* jsonResponse(

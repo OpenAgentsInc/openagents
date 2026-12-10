@@ -237,10 +237,11 @@ describe("catalog", () => {
     // Qwen4-35B-A3B variants & companions (#14337)
     expect(QWEN4_35B_A3B_Q4KM.modelFamily).toBe("qwen4-35b-a3b");
     expect(QWEN4_35B_A3B_Q4KM.installDirName).toBe("qwen4-35b-a3b");
-    expect(QWEN4_35B_A3B_Q4KM.fileName).toBe("Qwen4-35B-A3B-Q4_K_M.gguf");
-    expect(QWEN4_35B_A3B_Q4KM.expectedBytes).toBe(36_007_915_136);
+    expect(QWEN4_35B_A3B_Q4KM.fileName).toBe("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf");
+    expect(QWEN4_35B_A3B_Q4KM.shards).toHaveLength(3);
+    expect(QWEN4_35B_A3B_Q4KM.expectedBytes).toBe(32_897_838_496);
     expect(QWEN4_35B_A3B_Q4KM.sha256).toBe(
-      "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea",
+      "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c",
     );
     expect(QWEN4_35B_A3B_Q4KM.gpuResidentBytes).toBe(24_764_705_216);
     expect(QWEN4_35B_A3B_Q4KM.pleMmapBytes).toBe(14_080_315_392);
@@ -267,21 +268,22 @@ describe("catalog", () => {
     expect(QWEN4_35B_A3B_IQ2XS.activeStepBytes).toBe(1_580_000_000);
     expect(QWEN4_35B_A3B_IQ2XS.kvCacheTierSummary).toContain("Hadamard q4_0");
 
-    expect(QWEN4_35B_A3B_Q8_0.expectedBytes).toBe(59_402_710_432);
+    expect(QWEN4_35B_A3B_Q8_0.shards).toHaveLength(3);
+    expect(QWEN4_35B_A3B_Q8_0.expectedBytes).toBe(49_003_965_856);
     expect(QWEN4_35B_A3B_Q8_0.sha256).toBe(
-      "346e63634df663c8356105ced2f1df51d477f6327b7e5591fb293fca817d23b0",
+      "b03df4acf9c15005f646f0fe5800e08f6612d8e91542037c5efec740752afe97",
     );
     expect(QWEN4_35B_A3B_CUSTOM.isCustom).toBe(true);
 
-    expect(QWEN4_MTP_Q4KM_COMPANION.fileName).toBe("mtp-Qwen4-35B-A3B-Q4_K_M.gguf");
-    expect(QWEN4_MTP_Q4KM_COMPANION.expectedBytes).toBe(1_288_913_120);
+    expect(QWEN4_MTP_Q4KM_COMPANION.fileName).toBe("mtp-Qwen4-35B-A3B-Q4_0.gguf");
+    expect(QWEN4_MTP_Q4KM_COMPANION.expectedBytes).toBe(1_087_188_640);
     expect(QWEN4_MTP_Q4KM_COMPANION.sha256).toBe(
-      "f77f351497d0f9143b8164a20170468715b77265370f75b5bc06e08c78e54330",
+      "a0ffbc982c16e9a51d47a1cd71259ee1aef68bcf37f1435b1d6df23949e2ae57",
     );
-    expect(QWEN4_MMPROJ_BF16_COMPANION.fileName).toBe("mmproj-Qwen4-35B-A3B-BF16.gguf");
-    expect(QWEN4_MMPROJ_BF16_COMPANION.expectedBytes).toBe(902_822_368);
+    expect(QWEN4_MMPROJ_BF16_COMPANION.fileName).toBe("mmproj-Qwen4-35B-A3B-Q8_0.gguf");
+    expect(QWEN4_MMPROJ_BF16_COMPANION.expectedBytes).toBe(614_194_208);
     expect(QWEN4_MMPROJ_BF16_COMPANION.sha256).toBe(
-      "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab",
+      "a9a7a9f782a7865bf7df063814d0c7914d4c726979c397f9bcad7bd8a79cc491",
     );
 
     expect(selectDefaultQwen4Variant({ platform: "darwin", ramGB: 24 }).id).toBe(
@@ -319,14 +321,10 @@ describe("catalog", () => {
     );
   });
 
-  it("pins verified BEP 52 SwarmLocators on all 12 Desktop/Agent indexed artifacts (#14362)", () => {
+  it("pins verified BEP 52 SwarmLocators on Desktop/Agent indexed artifacts (#14362)", () => {
     const pinnedArtifacts = [
-      QWEN4_35B_A3B_Q4KM,
       QWEN4_35B_A3B_IQ2XS_SHARDS[0]!,
       QWEN4_35B_A3B_IQ2XS_SHARDS[1]!,
-      QWEN4_35B_A3B_Q8_0,
-      QWEN4_MTP_Q4KM_COMPANION,
-      QWEN4_MMPROJ_BF16_COMPANION,
       INKLING_2_MINI_IQ4_NL,
       INKLING_2_MINI_UNCENSORED_LORA,
       INKLING_2_MINI_UNCENSORED_Q4K,
@@ -334,7 +332,7 @@ describe("catalog", () => {
       INKLING_2_MINI_UNCENSORED_IQ2M,
       DSPARK_MTP_COMPANION,
     ];
-    expect(pinnedArtifacts).toHaveLength(12);
+    expect(pinnedArtifacts).toHaveLength(8);
     const seenRoots = new Set<string>();
     for (const entry of pinnedArtifacts) {
       expect(entry.swarm, `missing swarm on ${entry.fileName}`).toBeDefined();
@@ -343,7 +341,7 @@ describe("catalog", () => {
       expect(entry.swarm?.repoInfohashV1).toMatch(/^[0-9a-f]{40}$/);
       seenRoots.add(entry.swarm!.piecesRoot);
     }
-    expect(seenRoots.size).toBe(12);
+    expect(seenRoots.size).toBe(8);
     expect(QWEN4_35B_A3B_IQ2XS_SHARDS[0]?.swarm?.pathInRepoTorrent).toBe(
       "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
     );
@@ -356,7 +354,7 @@ describe("catalog", () => {
     // Prefix-sliced Maple overlay and unpinned/custom variants omit SwarmLocator
     expect(INKLING_2_MINI_UNCENSORED_MAPLE.swarm).toBeUndefined();
     expect(QWEN4_35B_A3B_CUSTOM.swarm).toBeUndefined();
-    expect(PSIONIC_COMPANION_CATALOG.every((c) => Boolean(c.swarm?.piecesRoot))).toBe(true);
+    expect(DSPARK_MTP_COMPANION.swarm?.piecesRoot).toBeDefined();
   });
 });
 
@@ -1572,6 +1570,8 @@ describe("Qwen4-35B-A3B PLE-aware hardware policy, multi-shard store, qwen4exp G
 
     const q4kmPreexisting: PsionicModelVariant = {
       ...QWEN4_35B_A3B_Q4KM,
+      fileName: "Qwen4-35B-A3B-Q4_K_M.gguf",
+      shards: undefined,
       expectedBytes: 4096,
       sha256: "a".repeat(64),
     };

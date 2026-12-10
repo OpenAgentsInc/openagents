@@ -11,7 +11,6 @@ import {
   OA_SCHEMA_AUDIO_TRANSCRIPT,
   type AudioTranscriptRecord
 } from "@openagentsinc/shared/mode.ts"
-import { resolveBillingAccountId } from "@openagentsinc/shared/credits.ts"
 import {
   GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
@@ -20,6 +19,7 @@ import {
 } from "@openagentsinc/voice"
 import { Auth, AuthError } from "../Auth.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
+import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
 import { TeamProjectStore } from "../TeamProjectStore.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
@@ -142,7 +142,11 @@ export const makeProAudioRoutes = (opts?: {
         auth.resolveHeaders(req.headers, req.method)
 
       const resolveOptionalTeamBilling = (
-        accountId: string,
+        principal: {
+          readonly accountId: string
+          readonly email?: string | undefined
+          readonly organizationId?: string | undefined
+        },
         req: HttpServerRequest.HttpServerRequest
       ) =>
         Effect.gen(function*() {
@@ -152,25 +156,22 @@ export const makeProAudioRoutes = (opts?: {
             (url.searchParams.get("teamId") ??
               url.searchParams.get("team_id") ??
               (typeof rawHeader === "string" ? rawHeader : "")).trim()
-          if (requestedTeamId.length === 0) {
-            return {
-              ok: true as const,
-              billingAccountId: accountId,
-              teamId: undefined as string | undefined
-            }
-          }
-          if (teamProjectStore !== null) {
-            const details = yield* teamProjectStore
-              .getTeam(accountId, requestedTeamId)
-              .pipe(Effect.orElseSucceed(() => null))
-            if (details === null) {
-              return { ok: false as const, teamId: requestedTeamId }
-            }
+          const resolved = yield* resolveEffectiveBillingTarget({
+            accountId: principal.accountId,
+            email: principal.email,
+            organizationId: principal.organizationId,
+            requestedTeamId,
+            strictTeamMembership: true,
+            teamProjectStore,
+            creditLedger
+          })
+          if (!resolved.ok) {
+            return { ok: false as const, teamId: resolved.teamId }
           }
           return {
             ok: true as const,
-            billingAccountId: resolveBillingAccountId(accountId, requestedTeamId),
-            teamId: requestedTeamId
+            billingAccountId: resolved.billingAccountId,
+            teamId: resolved.billingTeamId
           }
         })
 
@@ -178,7 +179,7 @@ export const makeProAudioRoutes = (opts?: {
         declareRoute(ROUTE_PRO_VOICE_TOKEN, (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
-            const billing = yield* resolveOptionalTeamBilling(principal.accountId, req)
+            const billing = yield* resolveOptionalTeamBilling(principal, req)
             if (!billing.ok) {
               return yield* jsonResponse(
                 { ok: false, code: "forbidden", error: `You do not have access to team ${billing.teamId}.` },
@@ -311,7 +312,7 @@ export const makeProAudioRoutes = (opts?: {
               )
             }
 
-            const billing = yield* resolveOptionalTeamBilling(principal.accountId, req)
+            const billing = yield* resolveOptionalTeamBilling(principal, req)
             if (!billing.ok) {
               return yield* jsonResponse(
                 { ok: false, code: "forbidden", error: `You do not have access to team ${billing.teamId}.` },

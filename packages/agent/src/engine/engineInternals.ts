@@ -134,6 +134,7 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   selectedModel: string
   lastRequestedModel: string
   authHeader: string | null
+  billingTeamId: string | null
   pinnedContext: string
   timezoneOverride: string
 
@@ -262,6 +263,7 @@ export const createOpenAgentsEngineContext = (
     selectedModel: options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : DEFAULT_NEON_MODEL_ID,
     lastRequestedModel: options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : DEFAULT_NEON_MODEL_ID,
     authHeader,
+    billingTeamId: null,
     pinnedContext: "",
     timezoneOverride: "",
     hostScope: null,

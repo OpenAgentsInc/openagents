@@ -258,6 +258,7 @@ export const makeOpenAgentsOpenCodeLayer = (
   options: OpenAgentsEngineOptions & {
     readonly resolveConversationId: (sessionId: string) => string | null
     readonly getAuthHeader: () => string | null
+    readonly getBillingTeamId?: (() => string | null) | undefined
     readonly getCwd?: ((sessionID?: string) => string) | undefined
     readonly getPinnedContext?: (() => string) | undefined
     readonly getTimezone?: (() => string) | undefined
@@ -343,6 +344,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     getApiOrigin: () => apiOrigin,
     ...(options.inferenceUrl !== undefined ? { getInferenceUrl: () => options.inferenceUrl ?? "" } : {}),
     getAuthHeader: options.getAuthHeader,
+    ...(options.getBillingTeamId !== undefined
+      ? { getBillingTeamId: options.getBillingTeamId }
+      : {}),
     ...(options.refreshAuthHeader !== undefined
       ? { refreshAuthHeader: options.refreshAuthHeader }
       : {}),

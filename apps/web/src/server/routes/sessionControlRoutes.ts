@@ -11,9 +11,9 @@ import {
 } from "@openagentsinc/shared/api.ts"
 import {
   isManagedProviderAccountId,
-  resolveBillingAccountId,
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
+import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
 import {
   formatDesktopGpuSummary,
   parseDesktopHostTelemetry
@@ -695,17 +695,20 @@ export const SessionControlRoutes = HttpRouter.addAll(
                 (payload.teamId && payload.teamId.trim().length > 0
                   ? payload.teamId.trim()
                   : undefined)
-              let billingTeamId: string | undefined
-              if (candidateTeamId) {
-                const teamDetails = yield* teamProjectStore
-                  .getTeam(principal.accountId, candidateTeamId)
-                  .pipe(Effect.orElseSucceed(() => null))
-                if (teamDetails !== null) {
-                  billingTeamId = teamDetails.team.id
-                }
-              }
-              const billingAccountId = resolveBillingAccountId(principal.accountId, billingTeamId)
-              const summary = yield* creditLedger.getAccountSummary(billingAccountId)
+              const resolvedBilling = yield* resolveEffectiveBillingTarget({
+                accountId: principal.accountId,
+                email: principal.email,
+                organizationId: principal.organizationId,
+                requestedTeamId: candidateTeamId,
+                strictTeamMembership: false,
+                teamProjectStore,
+                creditLedger
+              })
+              const billingTeamId = resolvedBilling.ok ? resolvedBilling.billingTeamId : undefined
+              const summary =
+                resolvedBilling.ok && resolvedBilling.summary !== null
+                  ? resolvedBilling.summary
+                  : yield* creditLedger.getAccountSummary(principal.accountId)
               if (summary.balanceUsdMicros <= 0) {
                 const expired = Boolean(summary.starterGrant?.expired)
                 return yield* jsonResponse(

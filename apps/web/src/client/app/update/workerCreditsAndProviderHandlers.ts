@@ -182,6 +182,9 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
           if (teamWithProjects) nextActiveTeamId = teamWithProjects.id
         }
       }
+      if (nextActiveTeamId !== $.model.tp.activeTeamId) {
+        persistAppTeamId(nextActiveTeamId)
+      }
       const nextInspected =
         $.model.tp.inspectedTeamId &&
         activeTeams.some((t) => t.id === $.model.tp.inspectedTeamId)
@@ -377,7 +380,6 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
 
     RequestedOpenSettings: ($) => {
       const closeAfter = isNarrowViewport()
-      queueMicrotask(() => focusAppInput(true))
       const cmds = [
         ...($.model.authState === "signed_in"
           ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
@@ -385,27 +387,21 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
       const tr = $.evolve({
-        settingsOpen: false,
-        activeView: "chat" as const,
-        draft: "/settings",
+        settingsOpen: true,
         modelPickerOpen: false,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
     },
 
-    // Credits in the sidebar opens chat with /settings prefilled so ChatControlToolService surfaces USD credits & controls inline.
     RequestedOpenCredits: ($) => {
       const closeAfter = isNarrowViewport()
-      queueMicrotask(() => focusAppInput(true))
       const cmds = [
         ...($.model.authState === "signed_in" ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })] : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
       const tr = $.evolve({
-        settingsOpen: false,
-        activeView: "chat" as const,
-        draft: "/settings",
+        settingsOpen: true,
         modelPickerOpen: false,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
@@ -414,7 +410,6 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
 
     RequestedOpenLocalModelsSettings: ($) => {
       const closeAfter = isNarrowViewport()
-      queueMicrotask(() => focusAppInput(true))
       const cmds = [
         ...($.model.authState === "signed_in"
           ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
@@ -422,11 +417,9 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
       const tr = $.evolve({
-        settingsOpen: false,
-        activeView: "chat" as const,
-        draft: "/settings",
+        settingsOpen: true,
         modelPickerOpen: false,
-        localModelHighlight: false,
+        localModelHighlight: true,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
@@ -435,6 +428,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     OpenedRecoveryModal: ($) => {
       const closeAfter = isNarrowViewport()
       return $.evolve({
+        settingsOpen: false,
         recoveryModalOpen: true,
         modelPickerOpen: false,
         ...(closeAfter ? { sidebarOpen: false } : {})
@@ -444,8 +438,15 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     ClosedRecoveryModal: ($) => $.evolve({ recoveryModalOpen: false }),
 
     ToggledSettings: ($) => {
+      const nextOpen = !$.model.settingsOpen
       const closeAfter = isNarrowViewport()
-      queueMicrotask(() => focusAppInput(true))
+      if (!nextOpen) {
+        queueMicrotask(() => focusAppInput(true))
+        return $.evolve({
+          settingsOpen: false,
+          localModelHighlight: false
+        })
+      }
       const cmds = [
         ...($.model.authState === "signed_in"
           ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
@@ -453,9 +454,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
       const tr = $.evolve({
-        settingsOpen: false,
-        activeView: "chat" as const,
-        draft: "/settings",
+        settingsOpen: true,
         modelPickerOpen: false,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
@@ -1017,7 +1016,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
             if (typeof window !== "undefined") window.location.reload()
           })
       }
-      return $.model
+      return $.evolve({ hydratedAccountId: "" })
     },
 
     QuestionAskedReceived: ($, { question }) => {

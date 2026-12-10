@@ -308,9 +308,11 @@ export const createSessionWorkerSupervisor = (
                   })
                   if (costMicros > 0) {
                     const billingTeamId =
-                      managed.snapshot.teamId && managed.snapshot.teamId.trim().length > 0
-                        ? managed.snapshot.teamId.trim()
-                        : undefined
+                      managed.activeBillingTeamId && managed.activeBillingTeamId.trim().length > 0
+                        ? managed.activeBillingTeamId.trim()
+                        : managed.snapshot.teamId && managed.snapshot.teamId.trim().length > 0
+                          ? managed.snapshot.teamId.trim()
+                          : undefined
                     forkInSession(
                       managed,
                       creditLedgerOpt.value.deduct({

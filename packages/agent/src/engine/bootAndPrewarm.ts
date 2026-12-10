@@ -456,6 +456,7 @@ export function bootEffect(
       requireAuth: ctx.requireAuth,
       resolveConversationId: (sessionId) => ctx.sessionToConv.get(sessionId) ?? null,
       getAuthHeader: () => ctx.authHeader,
+      getBillingTeamId: () => ctx.billingTeamId,
       ...(ctx.options.refreshAuthHeader !== undefined
         ? {
             refreshAuthHeader: async (opts: { readonly force: boolean }) => {

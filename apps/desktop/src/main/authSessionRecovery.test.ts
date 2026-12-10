@@ -1062,4 +1062,88 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   }, 30_000)
+
+  it("toggling Local -> Cloud while signed in restores the verified session without forcing re-login", () => {
+    const webEvents: Array<Record<string, unknown>> = []
+    const windowBus = makeFakeWindowBus(webEvents)
+    const logger = new DesktopLogger(":memory:")
+    const session = {
+      accessToken: "tok_verified_cloud",
+      refreshToken: "ref_verified_cloud",
+      accountId: "wos_jordan",
+      email: "jordan@arenahall.io",
+      label: "Jordan",
+      expiresAtMs: Date.now() + 3_600_000
+    }
+    let savedPrefs: DesktopPrefs = {
+      ...DEFAULT_DESKTOP_PREFS,
+      localOnlyMode: false,
+      openagentsMode: "cloud",
+      runtimeTrack: "pro",
+      selectedModel: "google/gemini-4-neon"
+    }
+    const tokensSet: Array<string | null> = []
+    let rt: DesktopRuntime | null = null
+    const authCoordinator = createAuthModeCoordinator({
+      ensureRuntime: () => rt!,
+      getRuntime: () => rt,
+      windowBus
+    })
+    rt = {
+      logger,
+      windowBus,
+      authCoordinator,
+      authManager: {
+        currentSession: session,
+        onSessionChange: () => () => {}
+      },
+      store: {
+        savePrefs: (patch: Partial<DesktopPrefs>) => {
+          savedPrefs = { ...savedPrefs, ...patch }
+          return savedPrefs
+        }
+      },
+      engine: {
+        start: async () => {},
+        hydrateJobsForConversation: async () => {},
+        setAccessToken: (t: string | null) => {
+          tokensSet.push(t)
+        },
+        setBillingTeamId: () => {},
+        setModel: () => {},
+        isTurnActive: () => false
+      },
+      localModels: {
+        handlePrefsChanged: () => {},
+        probeAndPrewarmIfConfigured: async () => {}
+      },
+      qwen4Local: {
+        getServerSnapshot: () => ({ state: "idle" })
+      },
+      prefs: savedPrefs,
+      authVerified: true,
+      localOnlyMode: false,
+      authCheckInFlight: false,
+      replyPreviewByConv: new Map(),
+      pendingApprovalIds: new Set<string>()
+    } as unknown as DesktopRuntime
+
+    authCoordinator.enterLocalOnlyMode()
+    expect(rt.localOnlyMode).toBe(true)
+    expect(webEvents.at(-1)).toMatchObject({ kind: "auth", state: "local_only" })
+
+    authCoordinator.exitLocalOnlyMode()
+    expect(rt.localOnlyMode).toBe(false)
+    expect(rt.authVerified).toBe(true)
+    expect(savedPrefs.openagentsMode).toBe("cloud")
+    expect(savedPrefs.localOnlyMode).toBe(false)
+    expect(tokensSet.at(-1)).toBe(session.accessToken)
+    expect(webEvents.at(-1)).toMatchObject({
+      kind: "auth",
+      state: "signed_in",
+      accountId: "wos_jordan",
+      email: "jordan@arenahall.io"
+    })
+    expect(webEvents.some((e) => e["kind"] === "auth" && e["state"] === "signed_out")).toBe(false)
+  })
 })

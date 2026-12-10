@@ -267,21 +267,21 @@ export const AccountRecoveryModal = Html.component({
         busy: false,
         isUnlocked: ok ? true : $.model.isUnlocked,
         unlockDraft: ok ? "" : $.model.unlockDraft,
-        notice: ok ? "Device unlocked with recovery key." : null,
+        notice: ok ? "Unlocked." : null,
         error: ok ? null : error
       })
   },
   view: (h, model) => {
     const accountId = h.props.accountId?.trim() ?? ""
     const statusLabel = !accountId
-      ? "Log in to manage device encryption."
+      ? "Log in for encryption."
       : model.loadedForAccount === accountId
         ? model.isUnlocked
-          ? `Encrypted sync unlocked · ${model.deviceCount} active ${model.deviceCount === 1 ? "device" : "devices"}`
+          ? `Unlocked · ${model.deviceCount} ${model.deviceCount === 1 ? "device" : "devices"}`
           : model.e2eeEnabled
-            ? "Encrypted sync locked on this device"
-            : "Recovery key ready to initialize"
-        : "Private recovery key stays outside chat transcripts"
+            ? "Locked on this device"
+            : "Ready"
+        : "Excluded from chat"
     const keyDisplay =
       model.generatedKey !== null
         ? model.revealed
@@ -317,7 +317,7 @@ export const AccountRecoveryModal = Html.component({
                 loading: model.busy,
                 attrs: { "data-testid": "account-recovery-refresh-btn" },
                 onClick: AccountRecoveryModalMessage.ClickedRefreshStatus(),
-                children: "Check status"
+                children: "Check"
               })
             : null
         ),
@@ -341,7 +341,7 @@ export const AccountRecoveryModal = Html.component({
           .class("rounded-lg border border-default bg-surface-secondary p-3 flex flex-col gap-2")
           .children(
             h.div.class("oa-text-12 text-secondary").children(
-              "Recovery key — masked by default and excluded from chat"
+              "Recovery key"
             ),
             h.code
               .class("font-mono oa-text-12 text-primary break-all select-all")
@@ -356,7 +356,7 @@ export const AccountRecoveryModal = Html.component({
                 loading: model.busy,
                 attrs: { "data-testid": "account-recovery-generate-btn" },
                 onClick: AccountRecoveryModalMessage.ClickedGenerateKey(),
-                children: model.generatedKey ? "Rotate key" : "Generate recovery key"
+                children: model.generatedKey ? "Rotate" : "Generate"
               }),
               model.generatedKey
                 ? Button(h, {
@@ -386,7 +386,7 @@ export const AccountRecoveryModal = Html.component({
                 Input(h, {
                   type: "password",
                   value: model.unlockDraft,
-                  placeholder: "Paste recovery key",
+                  placeholder: "Recovery key",
                   size: "sm",
                   variant: "outline",
                   ariaLabel: "Recovery key",

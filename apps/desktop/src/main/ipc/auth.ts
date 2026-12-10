@@ -261,15 +261,30 @@ export function handleDesktopAuthMessage(
         rt.authCoordinator.exitLocalOnlyMode()
       } else {
         rt.localOnlyMode = false
-        if (rt.prefs.localOnlyMode) {
-          rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+        if (rt.prefs.localOnlyMode || rt.prefs.openagentsMode !== "cloud") {
+          rt.prefs = rt.store.savePrefs({
+            localOnlyMode: false,
+            openagentsMode: "cloud",
+            runtimeTrack: "pro",
+            egressPolicy: "pro_cloud"
+          })
           ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
         }
-        if (!rt.authVerified) {
+        if (rt.authVerified && rt.authManager.currentSession) {
+          rt.engine.setAccessToken(rt.authManager.currentSession.accessToken)
+          ctx.pushAuthStateToWeb(rt.authManager.currentSession)
+        } else if (rt.authManager.currentSession) {
+          void ctx.verifyAuthStateAsync()
+        } else {
           ctx.pushAuthStateToWeb(null)
         }
       }
-      if (id) replyRpc(id, { ok: true })
+      if (id) {
+        replyRpc(id, {
+          ok: true,
+          authenticated: Boolean(rt.authVerified && rt.authManager.currentSession)
+        })
+      }
       return true
     }
 
@@ -350,6 +365,16 @@ export function handleDesktopAuthMessage(
         })
       return true
 
+    case "setBillingTeam": {
+      const nextTeamId =
+        typeof body["teamId"] === "string" && body["teamId"].trim().length > 0
+          ? body["teamId"].trim()
+          : null
+      rt.engine.setBillingTeamId?.(nextTeamId)
+      if (id) replyRpc(id, { ok: true, teamId: nextTeamId })
+      return true
+    }
+
     case "creditsStatus": {
       if (!rt.authVerified) {
         replyRpc(id, { ok: false, error: "Not logged in." })
@@ -359,6 +384,7 @@ export function handleDesktopAuthMessage(
         typeof body["teamId"] === "string" && body["teamId"].trim().length > 0
           ? body["teamId"].trim()
           : undefined
+      rt.engine.setBillingTeamId?.(reqTeamId ?? null)
       void rt.authManager
         .getCreditsStatus(reqTeamId)
         .then((res) => replyRpc(id, res))

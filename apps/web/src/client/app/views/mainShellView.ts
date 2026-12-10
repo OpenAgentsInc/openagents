@@ -42,6 +42,7 @@ import {
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { renderAppHeader } from "./headerView.ts"
+import { renderAppSettingsDialog } from "./settingsDialogView.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
 import { setLatestAppVoiceModel } from "../subscriptions.ts"
 import {
@@ -1044,8 +1045,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
         isDesktop: isElectronLocalModelHost(),
         onClose: AppMsg.ClosedRecoveryModal()
       },
-      overlays:
-        model.toastNotice !== null
+      overlays: [
+        ...(model.settingsOpen ? [renderAppSettingsDialog(h, model)] : []),
+        ...(model.toastNotice !== null
           ? [
               h.div
                 .key(`app-toast-${model.toastGen}`)
@@ -1079,6 +1081,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     )
                 )
             ]
-          : []
+          : [])
+      ]
     })
 }

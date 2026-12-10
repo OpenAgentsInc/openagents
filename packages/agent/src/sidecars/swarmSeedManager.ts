@@ -119,6 +119,8 @@ export interface RunSwarmFetchOptions {
   readonly disableLsd?: boolean | undefined;
   readonly disableDht?: boolean | undefined;
   readonly swarmGraceMs?: number | undefined;
+  /** Maximum milliseconds with zero forward byte progress before killing a stalled swarm fetch so HTTP fallback runs (default: 25_000; <= 0 disables). */
+  readonly stallTimeoutMs?: number | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
   readonly signal: AbortSignal;
   readonly onProgress: (ev: SwarmFetchProgressEvent) => void;
@@ -186,15 +188,18 @@ export async function runSwarmFetch(
     childEnv["HF_TOKEN"] = opts.hfToken;
   }
 
-  return await swarmSeedRuntime.runPromise(
-    Effect.callback<{ readonly lastEvent: SwarmFetchProgressEvent | null }, SwarmFetchError>(
-      (resume) => {
+  let lastEvent: SwarmFetchProgressEvent | null = null;
+  let lastProgressBytes = 0;
+  let lastProgressAtMs = Date.now();
+  const stallTimeoutMs = opts.stallTimeoutMs ?? 25_000;
+
+  const fetchEffect = Effect.callback<{ readonly lastEvent: SwarmFetchProgressEvent | null }, SwarmFetchError>(
+    (resume) => {
       const child = spawn(opts.binaryPath, args, {
         env: childEnv,
         stdio: ["ignore", "pipe", "pipe"],
       });
 
-      let lastEvent: SwarmFetchProgressEvent | null = null;
       let stdoutBuf = "";
       let stderrBuf = "";
       let settled = false;
@@ -244,6 +249,10 @@ export async function runSwarmFetch(
               hfBytes: Number(raw["hfBytes"]) || 0,
             };
             lastEvent = ev;
+            if (ev.downloadedBytes > lastProgressBytes) {
+              lastProgressBytes = ev.downloadedBytes;
+              lastProgressAtMs = Date.now();
+            }
             opts.onProgress(ev);
           } catch (err) {
             recordNonFatalError("swarmSeedManager", err, "parse-fetch-stdout-line");
@@ -294,8 +303,35 @@ export async function runSwarmFetch(
           }
         }
       });
-    }),
+    },
   );
+
+  const guardedEffect =
+    stallTimeoutMs > 0
+      ? Effect.race(
+          fetchEffect,
+          Effect.gen(function* () {
+            const checkInterval = Duration.millis(
+              Math.max(250, Math.min(2000, Math.floor(stallTimeoutMs / 4))),
+            );
+            while (true) {
+              yield* Effect.sleep(checkInterval);
+              if (
+                Date.now() - lastProgressAtMs >= stallTimeoutMs &&
+                (lastEvent?.bytesPerSec ?? 0) <= 0
+              ) {
+                return yield* Effect.fail(
+                  new SwarmFetchError({
+                    message: `openagents-swarm fetch stalled with no byte progress for ${Math.round(stallTimeoutMs / 1000)}s`,
+                  }),
+                );
+              }
+            }
+          }),
+        )
+      : fetchEffect;
+
+  return await swarmSeedRuntime.runPromise(guardedEffect);
 }
 
 export interface SwarmSeedManagerOptions {

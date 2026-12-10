@@ -14,6 +14,7 @@ import refs from "../../confect/_generated/refs"
 import confectSchema from "../../confect/_generated/schema"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
+import { makeInferenceRoutes } from "../server/routes/inferenceRoutes.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
@@ -433,9 +434,22 @@ describe("Team Credits — schema, isolation, ACID turn billing, and HTTP routes
       expect(unfundedJson["scope"]).toBe("team")
       expect(unfundedJson["teamId"]).toBe(emptyTeam.id)
 
-      // 5. Admission: Jordan ($0 personal) is BLOCKED (402) in personal chat,
-      //    but PASSES credit admission in Arena Hall (not 402; fails later only because WorkerBackend is disabled -> 503)
-      const jordanPersonalTurn = await handler(
+      // 5. Admission: Outsider ($0 personal, no funded org) is BLOCKED (402),
+      //    while Jordan ($0 personal, member of funded Arena Hall) draws against Arena Hall org credits
+      //    both when teamId is omitted (automatic org credit fallback) and when explicitly set.
+      const outsiderPersonalTurn = await handler(
+        new Request("http://localhost/api/sessions/sess_outsider_personal/turn", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${tokenFor(outsiderId)}`,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({ task: "Hello outsider" })
+        })
+      )
+      expect(outsiderPersonalTurn.status).toBe(402)
+
+      const jordanImplicitOrgTurn = await handler(
         new Request("http://localhost/api/sessions/sess_jordan_personal/turn", {
           method: "POST",
           headers: {
@@ -445,7 +459,7 @@ describe("Team Credits — schema, isolation, ACID turn billing, and HTTP routes
           body: JSON.stringify({ task: "Hello personal" })
         })
       )
-      expect(jordanPersonalTurn.status).toBe(402)
+      expect(jordanImplicitOrgTurn.status).not.toBe(402)
 
       const jordanTeamTurn = await handler(
         new Request("http://localhost/api/sessions/sess_jordan_team/turn", {
@@ -461,6 +475,166 @@ describe("Team Credits — schema, isolation, ACID turn billing, and HTTP routes
         })
       )
       expect(jordanTeamTurn.status).not.toBe(402)
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("POST /api/v1/inference draws against funded org credits when personal starter credits are expired (with or without x-openagents-team-id)", async () => {
+    const chrisId = "wos_chris_inf"
+    const jordanId = "wos_jordan_inf"
+    const outsiderId = "wos_outsider_inf"
+    const nowMs = Date.now()
+
+    const authLayer = Layer.succeed(
+      Auth,
+      Auth.make({
+        mode: "required",
+        sessionSecret: TEST_SECRET,
+        apiTokens: new Map(),
+        defaultDevAccount: "acct_dev"
+      })
+    )
+    const teamStore = TeamProjectStore.makeMemory()
+    const teamStoreLayer = Layer.succeed(TeamProjectStore, teamStore)
+    const creditLedger = CreditLedgerService.makeMemory({
+      enforceBalance: true,
+      initialGrants: [
+        {
+          grantId: "jordan_expired_starter",
+          grantType: "github_starter",
+          accountId: jordanId,
+          githubUserId: "gh_jordan",
+          githubLogin: "jordan",
+          initialMicros: 100 * USD_MICROS_PER_DOLLAR,
+          remainingMicros: 100 * USD_MICROS_PER_DOLLAR,
+          grantedAtMs: nowMs - 10 * 24 * 60 * 60 * 1000,
+          expiresAtMs: nowMs - 24 * 60 * 60 * 1000,
+          updatedMs: nowMs - 10 * 24 * 60 * 60 * 1000
+        }
+      ]
+    })
+    const creditLedgerLayer = Layer.succeed(CreditLedgerService, creditLedger)
+    const sharedLayer = Layer.mergeAll(authLayer, teamStoreLayer, creditLedgerLayer)
+
+    const arenaHall = await Effect.runPromise(
+      teamStore.createTeam(chrisId, { name: "Arena Hall" }, { email: "chris@openagents.com", displayName: "Chris" })
+    )
+    const inv = await Effect.runPromise(
+      teamStore.inviteMember(chrisId, arenaHall.id, { email: "jordan@arenahall.io", role: "member" })
+    )
+    if (inv.invitation) {
+      await Effect.runPromise(
+        teamStore.acceptInvitation(jordanId, inv.invitation.id, {
+          email: "jordan@arenahall.io",
+          displayName: "Jordan"
+        })
+      )
+    }
+
+    // Grant $1,000 to Arena Hall; Jordan's personal balance is $0 (expired starter credits).
+    const initialTeamMicros = 1000 * USD_MICROS_PER_DOLLAR
+    await Effect.runPromise(
+      creditLedger.grantTeamCredits!({
+        teamId: arenaHall.id,
+        grantId: "arena_hall_inf_1000",
+        amountMicros: initialTeamMicros,
+        expiresAtMs: nowMs + 90 * 24 * 60 * 60 * 1000,
+        actorAccountId: chrisId,
+        nowMs
+      })
+    )
+
+    const fakeFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          id: "chatcmpl-test",
+          object: "chat.completion",
+          model: "google/gemini-4-neon",
+          choices: [{ index: 0, message: { role: "assistant", content: "Connected to Linear." }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 1000, completion_tokens: 500, total_tokens: 1500 }
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+
+    const routes = Layer.mergeAll(
+      makeInferenceRoutes({
+        env: {
+          OA_INFERENCE_URL: "https://upstream.test/v1/chat/completions",
+          OA_INFERENCE_TOKEN: "test-key"
+        },
+        fetchImpl: fakeFetch
+      }),
+      HttpServer.layerServices
+    ).pipe(Layer.provide(sharedLayer))
+    const { handler, dispose } = HttpRouter.toWebHandler(routes, { disableLogger: true })
+
+    const tokenFor = (accountId: string, email: string) =>
+      signNativeAccessToken(
+        { accountId, kind: "person", label: accountId, sessionId: `sess_${accountId}`, email },
+        TEST_SECRET
+      )
+
+    try {
+      // 1. Outsider ($0 personal, no org) is still blocked with 402
+      const outsiderRes = await handler(
+        new Request("http://localhost/api/v1/inference", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${tokenFor(outsiderId, "outsider@example.com")}`,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-neon",
+            messages: [{ role: "user", content: "hi" }],
+            stream: false
+          })
+        })
+      )
+      expect(outsiderRes.status).toBe(402)
+
+      // 2. Jordan WITHOUT x-openagents-team-id (existing rc15 Desktop client!) draws against Arena Hall org credits
+      const jordanFallbackRes = await handler(
+        new Request("http://localhost/api/v1/inference", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${tokenFor(jordanId, "jordan@arenahall.io")}`,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-neon",
+            messages: [{ role: "user", content: "are you connected to linear?" }],
+            stream: false
+          })
+        })
+      )
+      expect(jordanFallbackRes.status).toBe(200)
+      const afterFallback = await Effect.runPromise(
+        creditLedger.getAccountSummary(teamCreditAccountId(arenaHall.id))
+      )
+      expect(afterFallback.balanceUsdMicros).toBeLessThan(initialTeamMicros)
+
+      // 3. Jordan WITH x-openagents-team-id (rc16 Desktop client!) also draws against Arena Hall org credits
+      const jordanHeaderRes = await handler(
+        new Request("http://localhost/api/v1/inference", {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${tokenFor(jordanId, "jordan@arenahall.io")}`,
+            "x-openagents-team-id": arenaHall.id,
+            "content-type": "application/json"
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-neon",
+            messages: [{ role: "user", content: "list issues" }],
+            stream: false
+          })
+        })
+      )
+      expect(jordanHeaderRes.status).toBe(200)
+      const afterHeader = await Effect.runPromise(
+        creditLedger.getAccountSummary(teamCreditAccountId(arenaHall.id))
+      )
+      expect(afterHeader.balanceUsdMicros).toBeLessThan(afterFallback.balanceUsdMicros)
     } finally {
       await dispose()
     }

@@ -437,9 +437,13 @@ export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4L
 
   if (modelDir) {
     if (!mtpPath) {
-      const defaultMtp = path.join(modelDir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf");
-      if (isNonEmptyFile(defaultMtp)) {
-        mtpPath = defaultMtp;
+      const preferredMtps = [
+        path.join(modelDir, "mtp-Qwen4-35B-A3B-Q4_0.gguf"),
+        path.join(modelDir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf")
+      ];
+      const foundMtp = preferredMtps.find((p) => isNonEmptyFile(p));
+      if (foundMtp) {
+        mtpPath = foundMtp;
       } else {
         try {
           const match = fs
@@ -458,9 +462,13 @@ export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4L
     }
 
     if (!mmprojPath) {
-      const defaultMmproj = path.join(modelDir, "mmproj-Qwen4-35B-A3B-BF16.gguf");
-      if (isNonEmptyFile(defaultMmproj)) {
-        mmprojPath = defaultMmproj;
+      const preferredMmprojs = [
+        path.join(modelDir, "mmproj-Qwen4-35B-A3B-Q8_0.gguf"),
+        path.join(modelDir, "mmproj-Qwen4-35B-A3B-BF16.gguf")
+      ];
+      const foundMmproj = preferredMmprojs.find((p) => isNonEmptyFile(p));
+      if (foundMmproj) {
+        mmprojPath = foundMmproj;
       } else {
         try {
           const match = fs

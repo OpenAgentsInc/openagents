@@ -449,25 +449,32 @@ export const renderLocalAgentQReadinessBanner = (
     const supported = isQwen4Track
       ? Boolean(lm.qwen4?.supported ?? lm.hardware.supported)
       : lm.hardware.supported
+    const downloadError = model.localModelError ?? activeVariant.error ?? null
     return ComposerStatusBanner(h, {
       key: "app-local-download-banner",
       testId: "app-local-download-banner",
-      ring: supported
-        ? { state: "idle" }
-        : { state: "semantic", tone: cloudFallbackAvailable ? "warn" : "alert" },
-      title: cloudFallbackAvailable
-        ? supported
-          ? "Weights missing · Cloud"
-          : "No GPU · Cloud"
+      ring: downloadError
+        ? { state: "semantic", tone: "alert" }
         : supported
-          ? `${activeVariant.name} · ${formatLocalBytes(activeVariant.expectedBytes)}`
-          : "No local hardware",
-      detail: supported
-        ? cloudFallbackAvailable
-          ? `${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)})`
-          : undefined
-        : activeVariant.hardwareReason ||
-          "Requires Apple Silicon (12+ GB) or NVIDIA GPU (8+ GB).",
+          ? { state: "idle" }
+          : { state: "semantic", tone: cloudFallbackAvailable ? "warn" : "alert" },
+      title: downloadError
+        ? "Download failed"
+        : cloudFallbackAvailable
+          ? supported
+            ? "Weights missing · Cloud"
+            : "No GPU · Cloud"
+          : supported
+            ? `${activeVariant.name} · ${formatLocalBytes(activeVariant.expectedBytes)}`
+            : "No local hardware",
+      detail: downloadError
+        ? downloadError
+        : supported
+          ? cloudFallbackAvailable
+            ? `${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)})`
+            : undefined
+          : activeVariant.hardwareReason ||
+            "Requires Apple Silicon (12+ GB) or NVIDIA GPU (8+ GB).",
       action: supported
         ? Button(h, {
             color: "primary",
@@ -478,7 +485,7 @@ export const renderLocalAgentQReadinessBanner = (
             onClick: AppMsg.LocalModelClickedDownload({
               variantId: activeVariant.id
             }),
-            children: "Download"
+            children: downloadError ? "Retry download" : "Download"
           })
         : Button(h, {
             color: "secondary",

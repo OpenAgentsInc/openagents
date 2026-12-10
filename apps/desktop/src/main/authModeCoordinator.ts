@@ -106,6 +106,7 @@ export function createAuthModeCoordinator(
     if (logoutInFlight) return
     if (rt.localOnlyMode) {
       rt.engine.setAccessToken(null)
+      rt.engine.setBillingTeamId?.(null)
       return
     }
     rt.authVerified = false
@@ -233,13 +234,28 @@ export function createAuthModeCoordinator(
   const exitLocalOnlyMode = (): void => {
     const rt = deps.ensureRuntime()
     rt.localOnlyMode = false
-    if (rt.prefs.localOnlyMode) {
-      rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+    if (rt.authVerified && rt.authManager.currentSession) {
+      activateVerifiedSession(rt.authManager.currentSession)
+      return
+    }
+    if (
+      rt.prefs.localOnlyMode ||
+      rt.prefs.openagentsMode !== "cloud" ||
+      rt.prefs.runtimeTrack !== "pro"
+    ) {
+      rt.prefs = rt.store.savePrefs({
+        localOnlyMode: false,
+        openagentsMode: "cloud",
+        runtimeTrack: "pro",
+        egressPolicy: "pro_cloud"
+      })
       windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
     }
-    if (!rt.authVerified) {
-      pushAuthStateToWeb(null)
+    if (rt.authManager.currentSession) {
+      void verifyAuthStateAsync()
+      return
     }
+    pushAuthStateToWeb(null)
   }
 
   const verifyAuthStateAsync = async (opts?: {
@@ -265,6 +281,7 @@ export function createAuthModeCoordinator(
       } else if (rt.localOnlyMode) {
         rt.authVerified = false
         rt.engine.setAccessToken(null)
+      rt.engine.setBillingTeamId?.(null)
         ensureLocalFallbackModelSelected()
         pushAuthLocalOnlyToWeb()
         void rt.engine
@@ -298,6 +315,7 @@ export function createAuthModeCoordinator(
         })
         rt.authVerified = false
         rt.engine.setAccessToken(null)
+      rt.engine.setBillingTeamId?.(null)
         if (useLocalOffline) {
           rt.localOnlyMode = true
           ensureLocalFallbackModelSelected({ ergoLocalInstalled, qwen4LocalInstalled })
@@ -319,6 +337,7 @@ export function createAuthModeCoordinator(
       } else {
         rt.authVerified = false
         rt.engine.setAccessToken(null)
+      rt.engine.setBillingTeamId?.(null)
         if (wasAlreadyVerified) {
           void Promise.resolve(rt.engine.interruptAll()).catch((err) => {
             recordNonFatalError("desktop/auth-coordinator", err, "session-lost-interrupt-all")
@@ -370,6 +389,7 @@ export function createAuthModeCoordinator(
       })
       windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       rt.engine.setAccessToken(null)
+      rt.engine.setBillingTeamId?.(null)
       await rt.engine.interruptAll()
       rt.replyPreviewByConv.clear()
       ensureLocalFallbackModelSelected({ persistLocalOnlyFlag: true })

@@ -248,6 +248,11 @@ export interface NeonProviderPluginOptions {
    */
   readonly getAuthHeader: () => string | null
   /**
+   * Optional active organization/team ID whose credit pool should fund hosted inference
+   * via the `X-OpenAgents-Team-Id` header. Returns `null` for personal billing.
+   */
+  readonly getBillingTeamId?: (() => string | null) | undefined
+  /**
    * Optional async auth header refresher invoked proactively before each HTTP request
    * (`force: false`) and reactively once on HTTP 401 (`force: true`) to self-heal
    * expiring short-lived OAuth / Vertex ADC tokens during long multi-step turns.
@@ -477,6 +482,12 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 headers.delete("authorization")
               }
               headers.set("x-openagents-client", "opencode-v2-effect")
+              const billingTeamId = options.getBillingTeamId?.()?.trim() ?? ""
+              if (billingTeamId.length > 0) {
+                headers.set("x-openagents-team-id", billingTeamId)
+              } else {
+                headers.delete("x-openagents-team-id")
+              }
 
               let bodyText =
                 event.request.method === "GET" || event.request.method === "HEAD"

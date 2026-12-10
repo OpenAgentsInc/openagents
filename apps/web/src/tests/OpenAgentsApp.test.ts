@@ -24,6 +24,7 @@ import {
   dispatchAppLiveTeamDetails,
   dispatchAppLiveTeams,
   dispatchAppNewChat,
+  dispatchAppOpenSettings,
   dispatchAppWorkerEvent,
   HydrateAppConvex,
   InterruptAppTurn,
@@ -5498,6 +5499,84 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           else win["__oaDesktopPostMessage"] = prevPost
           resetAppNativeBridgeForTests()
         }
+      })
+  )
+
+  it.effect(
+    "opens Settings dialog via menu shortcut and Cmd+, and keeps signed-in users logged in across Local <-> Cloud toggles",
+    () =>
+      Effect.gen(function* () {
+        resetAppNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevPost = win["__oaDesktopPostMessage"]
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+        document.documentElement.setAttribute("data-desktop-host", "electron")
+        const posted: Array<Record<string, unknown>> = []
+        win["__oaDesktopPostMessage"] = (payload: unknown) => {
+          if (typeof payload === "object" && payload !== null) {
+            posted.push(payload as Record<string, unknown>)
+          }
+        }
+        const submitted: Array<string> = []
+        const testLayer = makeAppTestLayer(submitted)
+
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+          yield* TestHost.settle
+
+          dispatchAppWorkerEvent({
+            kind: "auth",
+            state: "signed_in",
+            accountId: "wos_jordan",
+            email: "jordan@arenahall.io",
+            label: "Jordan"
+          })
+          yield* TestHost.settle
+
+          // 1. Menu Settings… (open-settings shortcut) opens Settings dialog
+          dispatchAppOpenSettings()
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("app-settings-dialog")).toExist()
+          yield* play.expect(Locator.testId("app-settings-account-identity")).toHaveText("jordan@arenahall.io")
+
+          // 2. Cmd+, toggles Settings dialog closed and back open
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: true, bubbles: true }))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("app-settings-dialog")).toBeAbsent()
+
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: true, bubbles: true }))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("app-settings-dialog")).toExist()
+
+          // Close Settings dialog
+          window.dispatchEvent(new KeyboardEvent("keydown", { key: ",", metaKey: true, bubbles: true }))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("app-settings-dialog")).toBeAbsent()
+
+          // 3. Toggling Local -> Cloud while already signed in restores signed-in workspace without showing login gate
+          const localBtn = document.querySelector<HTMLButtonElement>('[data-testid="oa-composer-mode-local"]')
+          if (localBtn) {
+            localBtn.click()
+            yield* TestHost.settle
+            const cloudBtn = document.querySelector<HTMLButtonElement>('[data-testid="oa-composer-mode-cloud"]')
+            assert.ok(cloudBtn !== null)
+            cloudBtn!.click()
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-login-gate")).toBeAbsent()
+            assert.ok(posted.some((m) => m["method"] === "exitLocalOnly"))
+          }
+        }).pipe(
+          Effect.provide(testLayer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              resetAppNativeBridgeForTests()
+              if (prevPost === undefined) delete win["__oaDesktopPostMessage"]
+              else win["__oaDesktopPostMessage"] = prevPost
+              if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+              else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
+            })
+          )
+        )
       })
   )
 })

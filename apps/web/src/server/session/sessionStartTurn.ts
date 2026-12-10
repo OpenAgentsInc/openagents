@@ -29,9 +29,9 @@ import {
 } from "@openagentsinc/shared/context-handoff.ts"
 import {
   isManagedProviderAccountId,
-  resolveBillingAccountId,
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
+import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
 import {
   formatDesktopGpuSummary,
   matchHostLocalRepos,
@@ -247,6 +247,7 @@ export const createStartTurnHandler = (
         req.local === true ||
         effectiveExecutionTarget === "desktop" ||
         Boolean(effectiveDesktopHostId && effectiveDesktopHostId.length > 0)
+      let preResolvedBillingTeamId: string | undefined
       if (
         creditLedgerOpt._tag === "Some" &&
         creditLedgerOpt.value.enforceBalance &&
@@ -272,21 +273,21 @@ export const createStartTurnHandler = (
             ? preExistingConv.teamId.trim()
             : undefined) ??
           (req.teamId && req.teamId.trim().length > 0 ? req.teamId.trim() : undefined)
-        let billingTeamId: string | undefined
-        if (preCandidateTeamId) {
-          if (teamProjectStore._tag === "Some") {
-            const teamDetails = yield* teamProjectStore.value
-              .getTeam(accountId, preCandidateTeamId)
-              .pipe(Effect.orElseSucceed(() => null))
-            if (teamDetails !== null) {
-              billingTeamId = teamDetails.team.id
-            }
-          } else {
-            billingTeamId = preCandidateTeamId
-          }
-        }
-        const billingAccountId = resolveBillingAccountId(accountId, billingTeamId)
-        const summary = yield* creditLedgerOpt.value.getAccountSummary(billingAccountId)
+        const resolvedBilling = yield* resolveEffectiveBillingTarget({
+          accountId,
+          email: ctx?.email,
+          organizationId: ctx?.organizationId,
+          requestedTeamId: preCandidateTeamId,
+          strictTeamMembership: false,
+          teamProjectStore: teamProjectStore._tag === "Some" ? teamProjectStore.value : null,
+          creditLedger: creditLedgerOpt.value
+        })
+        const billingTeamId = resolvedBilling.ok ? resolvedBilling.billingTeamId : undefined
+        preResolvedBillingTeamId = billingTeamId
+        const summary =
+          resolvedBilling.ok && resolvedBilling.summary !== null
+            ? resolvedBilling.summary
+            : yield* creditLedgerOpt.value.getAccountSummary(accountId)
         if (summary.balanceUsdMicros <= 0) {
           const expired = Boolean(summary.starterGrant?.expired)
           return yield* Effect.fail(
@@ -334,6 +335,7 @@ export const createStartTurnHandler = (
                 : "OpenAgents Managed"
           : "OpenAgents Managed"
       managed.activeHarness = requestedHarness
+      managed.activeBillingTeamId = preResolvedBillingTeamId ?? null
       if (req.runtimeId !== undefined && req.runtimeId.trim().length > 0) {
         const cleanRuntimeId = req.runtimeId.trim()
         const lookedUpRuntime =

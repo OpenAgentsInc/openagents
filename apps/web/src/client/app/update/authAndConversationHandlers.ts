@@ -28,9 +28,11 @@ import {
   isAppInteractiveAuth
 } from "../schemas.ts"
 import {
+  DEFAULT_CLOUD_MODEL_ID,
   isAgentQModel,
   isAppModelTextOnly,
   isCloudAuthBypassModel,
+  isLocalAgentQReady,
   isNarrowViewport,
   isValidEmail,
   mergeConversationsChronological,
@@ -49,6 +51,7 @@ import {
 } from "../bridge.ts"
 import {
   extractKnownSubagentIdsFromMessages,
+  fetchAppCreditsCmd,
   fetchAppTeamsProjectsCmd,
   fetchLocalModelStateCmd,
   formatInitialTBenchStatus,
@@ -563,64 +566,47 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       if (!isElectronLocalModelHost()) return $.model
       const lm = $.model.localModel
       const localModelId = "agent-q/agent-q"
-      const activeVar = lm
-        ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
-        : null
-      const anyInstalled = Boolean(activeVar?.installed || lm?.variants.some((v) => v.installed))
+      const activeVar = lm ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null : null
       syncDesktopIdePreferences({ selectedModel: localModelId })
       postNativeMessage({ method: "setModel", model: localModelId, id: `model_${Date.now()}` })
       postNativeMessage({ method: "enterLocalOnly", id: `local_only_${Date.now()}` })
-      const hasAgentQOption = $.model.availableModels.some((m) => isAgentQModel(m.id))
-      const nextModels = hasAgentQOption
+      const nextModels = $.model.availableModels.some((m) => isAgentQModel(m.id))
         ? $.model.availableModels
         : [
-            {
-              id: localModelId,
-              name: "Agent Q",
-              contextLimit: lm?.qwen4?.effectiveContextTokens ?? 262_144,
-              outputLimit: 32_768,
-              local: true,
-              ready: true
-            },
+            { id: localModelId, name: "Agent Q", contextLimit: lm?.qwen4?.effectiveContextTokens ?? 262_144, outputLimit: 32_768, local: true, ready: true },
             ...$.model.availableModels
           ]
-      if (anyInstalled) {
-        queueMicrotask(() => focusAppInput(true))
-      }
+      if (activeVar?.installed || lm?.variants.some((v) => v.installed)) queueMicrotask(() => focusAppInput(true))
       return $.evolve({
-        authState: "local_only" as const,
-        authAccountId: "",
-        authEmail: "",
-        authLabel: "Local Mode",
-        loginPendingAction: "none" as const,
-        loginError: null,
-        loginInfo: null,
-        loginCode: "",
-        credits: EMPTY_APP_CREDITS,
-        conversationsLoading: false,
-        selectedModel: localModelId,
-        availableModels: nextModels,
-        settingsOpen: false,
-        activeView: "chat" as const,
-        localModelHighlight: false,
-        attachments: [],
-        draggingImages: false,
-        attachmentError: null
+        authState: "local_only" as const, authAccountId: "", authEmail: "", authLabel: "Local Mode",
+        loginPendingAction: "none" as const, loginError: null, loginInfo: null, loginCode: "",
+        credits: EMPTY_APP_CREDITS, conversationsLoading: false, selectedModel: localModelId,
+        availableModels: nextModels, settingsOpen: false, activeView: "chat" as const,
+        localModelHighlight: false, attachments: [], draggingImages: false, attachmentError: null
       }).run(fetchLocalModelStateCmd.make())
     },
 
     RequestedSignInFromLocalOnly: ($) => {
       postNativeMessage({ method: "exitLocalOnly", id: `exit_local_${Date.now()}` })
+      if ($.model.hydratedAccountId.trim().length > 0) {
+        const switchToCloudModel = isAgentQModel($.model.selectedModel) && !isLocalAgentQReady($.model.localModel)
+        if (switchToCloudModel) {
+          syncDesktopIdePreferences({ selectedModel: DEFAULT_CLOUD_MODEL_ID })
+          postNativeMessage({ method: "setModel", model: DEFAULT_CLOUD_MODEL_ID, id: `model_cloud_${Date.now()}` })
+        }
+        queueMicrotask(() => focusAppInput(true))
+        return $.evolve({
+          authState: "signed_in" as const, authAccountId: $.model.hydratedAccountId,
+          ...(switchToCloudModel ? { selectedModel: DEFAULT_CLOUD_MODEL_ID } : {}),
+          settingsOpen: false, activeView: "chat" as const, loginPendingAction: "none" as const,
+          loginError: null, loginInfo: null
+        }).run(fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId }))
+      }
       queueMicrotask(() => focusLoginField("login-email-input"))
       return $.evolve({
-        authState: "signed_out" as const,
-        settingsOpen: false,
-        activeView: "chat" as const,
-        loginScreen: "email" as const,
-        loginCode: "",
-        loginPendingAction: "none" as const,
-        loginError: null,
-        loginInfo: null
+        authState: "signed_out" as const, settingsOpen: false, activeView: "chat" as const,
+        loginScreen: "email" as const, loginCode: "", loginPendingAction: "none" as const,
+        loginError: null, loginInfo: null
       })
     },
 

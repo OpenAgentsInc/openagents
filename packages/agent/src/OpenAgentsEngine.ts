@@ -585,6 +585,11 @@ export class OpenAgentsEngine {
     this.ctx.authHeader = clean.length > 0 ? `Bearer ${clean}` : null
   }
 
+  setBillingTeamId(teamId: string | null): void {
+    const clean = teamId?.trim() ?? ""
+    this.ctx.billingTeamId = clean.length > 0 ? clean : null
+  }
+
   setPinnedContext(pinned: string): void {
     this.ctx.pinnedContext = pinned
   }

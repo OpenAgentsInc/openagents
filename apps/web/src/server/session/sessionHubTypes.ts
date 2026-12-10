@@ -188,6 +188,7 @@ export interface ManagedSession {
   activeExecutionTarget: "cloud" | "desktop" | null
   activeDesktopHostId: string | null
   activeBranchName: string | null
+  activeBillingTeamId?: string | null | undefined
   pendingHandoffRecall: ReadonlyArray<RecallPair> | null
   pendingHandoffGitContext: HandoffGitStateContext | null
   pendingHandoffModelContextWindow: number | null

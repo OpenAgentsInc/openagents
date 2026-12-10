@@ -585,10 +585,12 @@ export const readStoredAppTeamId = (): string | null => {
 }
 
 export const persistAppTeamId = (teamId: string | null): void => {
+  const clean = teamId && teamId.trim().length > 0 ? teamId.trim() : null
+  postNativeMessage({ method: "setBillingTeam", teamId: clean })
   try {
     if (typeof window === "undefined" || !window.localStorage) return
-    if (teamId && teamId.trim().length > 0) {
-      window.localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, teamId.trim())
+    if (clean !== null) {
+      window.localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, clean)
     } else {
       window.localStorage.removeItem(ACTIVE_TEAM_STORAGE_KEY)
     }
