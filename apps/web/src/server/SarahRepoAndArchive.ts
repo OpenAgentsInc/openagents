@@ -550,6 +550,7 @@ export class SarahArchiveAndSyncHelper {
     readonly sampleRateHz: number
     readonly durationMs: number
     readonly transcriptText: string
+    readonly audioUrlPrefix?: string | undefined
   }): Effect.Effect<SarahAudioRecordingMeta> {
     const store = this.eventStore
     const convex = this.convexAdmin
@@ -585,6 +586,7 @@ export class SarahArchiveAndSyncHelper {
           )
       }
 
+      const urlPrefix = (options.audioUrlPrefix ?? "/api/public/sarah/audio").replace(/\/+$/, "")
       const meta: SarahAudioRecordingMeta = {
         audioId,
         role: options.role,
@@ -594,7 +596,7 @@ export class SarahArchiveAndSyncHelper {
         transcriptText: options.transcriptText,
         storageId,
         atIso,
-        audioUrl: `/api/public/sarah/audio/${encodeURIComponent(options.sessionToken)}/${encodeURIComponent(audioId)}`
+        audioUrl: `${urlPrefix}/${encodeURIComponent(options.sessionToken)}/${encodeURIComponent(audioId)}`
       }
 
       // 3. Record durable audio metadata event in SessionEventStore

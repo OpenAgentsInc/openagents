@@ -434,11 +434,42 @@ export const SarahEp289Routes = HttpRouter.addAll(
           if (!wav) {
             return yield* jsonResponse({ ok: false, error: "Audio recording not found." }, 404)
           }
+          const total = wav.byteLength
+          const rangeHeader = req.headers["range"]
+          if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=") && total > 0) {
+            const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+            if (match) {
+              const startStr = match[1] ?? ""
+              const endStr = match[2] ?? ""
+              let start = startStr ? Number.parseInt(startStr, 10) : 0
+              let end = endStr ? Number.parseInt(endStr, 10) : total - 1
+              if (!startStr && endStr) {
+                const suffix = Number.parseInt(endStr, 10)
+                start = Math.max(0, total - suffix)
+                end = total - 1
+              }
+              if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start < total) {
+                end = Math.min(total - 1, Math.max(start, end))
+                const slice = wav.subarray(start, end + 1)
+                return HttpServerResponse.uint8Array(slice, {
+                  status: 206,
+                  headers: {
+                    "content-type": "audio/wav",
+                    "accept-ranges": "bytes",
+                    "content-range": `bytes ${start}-${end}/${total}`,
+                    "content-length": String(slice.byteLength),
+                    "cache-control": "private, max-age=3600"
+                  }
+                })
+              }
+            }
+          }
           return HttpServerResponse.uint8Array(wav, {
             status: 200,
             headers: {
               "content-type": "audio/wav",
-              "content-length": String(wav.byteLength),
+              "accept-ranges": "bytes",
+              "content-length": String(total),
               "cache-control": "private, max-age=3600"
             }
           })

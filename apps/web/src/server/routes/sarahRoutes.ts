@@ -433,7 +433,7 @@ export const SarahRoutes = HttpRouter.addAll(
         })
       ),
 
-      declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.downloadAudio, () =>
+      declareRoute(SARAH_PUBLIC_ROUTE_AUTH_SPECS.downloadAudio, (req) =>
         Effect.gen(function*() {
           const params = yield* HttpRouter.params
           const rawToken = (params["sessionToken"] ?? "").trim()
@@ -446,11 +446,44 @@ export const SarahRoutes = HttpRouter.addAll(
           if (!wavBytes) {
             return yield* jsonResponse({ ok: false, error: "Audio WAV blob not found." }, 404)
           }
+          const total = wavBytes.byteLength
+          const rangeHeader = req.headers["range"]
+          if (typeof rangeHeader === "string" && rangeHeader.startsWith("bytes=") && total > 0) {
+            const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+            if (match) {
+              const startStr = match[1] ?? ""
+              const endStr = match[2] ?? ""
+              let start = startStr ? Number.parseInt(startStr, 10) : 0
+              let end = endStr ? Number.parseInt(endStr, 10) : total - 1
+              if (!startStr && endStr) {
+                const suffix = Number.parseInt(endStr, 10)
+                start = Math.max(0, total - suffix)
+                end = total - 1
+              }
+              if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start < total) {
+                end = Math.min(total - 1, Math.max(start, end))
+                const slice = wavBytes.subarray(start, end + 1)
+                return HttpServerResponse.uint8Array(slice, {
+                  status: 206,
+                  contentType: "audio/wav",
+                  headers: {
+                    ...NO_STORE_HEADERS,
+                    "accept-ranges": "bytes",
+                    "content-range": `bytes ${start}-${end}/${total}`,
+                    "content-length": String(slice.byteLength),
+                    "content-disposition": `inline; filename="${audioId}.wav"`
+                  }
+                })
+              }
+            }
+          }
           return HttpServerResponse.uint8Array(wavBytes, {
             status: 200,
             contentType: "audio/wav",
             headers: {
               ...NO_STORE_HEADERS,
+              "accept-ranges": "bytes",
+              "content-length": String(total),
               "content-disposition": `inline; filename="${audioId}.wav"`
             }
           })

@@ -1,5 +1,6 @@
 // Client-side controller for Episode 289 Composable General Agent Sarah at /sarah.
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   renderSarahEp289BriefMarkdown,
   type SarahEp289CanvasTab,
@@ -26,6 +27,12 @@ import {
   type VoiceToolResult,
   type VoiceWebSocketFactory
 } from "@openagentsinc/voice"
+import {
+  mergeSarahAudioRecordings,
+  parseAuthMeSummary,
+  readSarahApiJson,
+  uploadBoundedSarahVoiceTurn
+} from "./sarahApiHelpers.ts"
 
 export interface SarahEp289ServerSnapshotPayload {
   readonly sessionToken?: string
@@ -76,6 +83,8 @@ export class SarahEp289ClientController {
     readonly text: string
     readonly atIso: string
   }> = []
+  private audioRecordingsCache: ReadonlyArray<SarahUiAudioRecording> = []
+  private readonly localAudioBlobUrls = new Map<string, string>()
   private voiceName: string = GEMINI_LIVE_DEFAULT_VOICE
   private textTurnSeq = 0
   private magicPendingToken: string | null = null
@@ -144,6 +153,14 @@ export class SarahEp289ClientController {
       this.rsiLoops = snap.rsiLoops
     }
 
+    if (snap.audioRecordings) {
+      this.audioRecordingsCache = mergeSarahAudioRecordings(
+        this.audioRecordingsCache,
+        snap.audioRecordings,
+        this.localAudioBlobUrls
+      )
+    }
+
     const patch: Record<string, unknown> = {
       sessionToken: this.sessionToken,
       ...(typeof snap.voiceConfigured === "boolean" ? { voiceConfigured: snap.voiceConfigured } : {}),
@@ -156,7 +173,7 @@ export class SarahEp289ClientController {
       plugins: this.plugins,
       rsiLoops: this.rsiLoops,
       ...(typeof snap.textTurnCount === "number" ? { textTurnCount: snap.textTurnCount } : {}),
-      ...(snap.audioRecordings ? { audioRecordings: snap.audioRecordings } : {}),
+      ...(snap.audioRecordings ? { audioRecordings: this.audioRecordingsCache } : {}),
       ...(snap.repoAudit !== undefined ? { repoAudit: snap.repoAudit } : {}),
       ...(snap.linkedConversationId !== undefined
         ? { linkedConversationId: snap.linkedConversationId }
@@ -207,12 +224,12 @@ export class SarahEp289ClientController {
           ...(routeSessionToken ? { sessionToken: routeSessionToken } : {})
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly snapshot?: SarahEp289ServerSnapshotPayload
-      }
-      if (data.ok && data.snapshot) {
-        this.applyServerSnapshot(data.snapshot)
+      }>(res)
+      if (parsed.ok && parsed.data.ok && parsed.data.snapshot) {
+        this.applyServerSnapshot(parsed.data.snapshot)
       }
     } catch (err) {
       this.emit({
@@ -224,22 +241,24 @@ export class SarahEp289ClientController {
 
   async refreshAccountAndGitHub(): Promise<void> {
     try {
-      const authRes = await defaultApiHttpBoundary.fetch("/api/auth/status", {
+      const authRes = await defaultApiHttpBoundary.fetch("/api/auth/me", {
         method: "GET",
         credentials: "same-origin"
       })
-      const authData = (await authRes.json()) as {
-        readonly signedIn?: boolean
-        readonly workosEnabled?: boolean
-        readonly label?: string
-        readonly email?: string | null
-        readonly githubConnected?: boolean
-        readonly githubLogin?: string | null
+      if (!authRes.ok) {
+        this.emit({ accountChecked: true, accountSignedIn: false })
+        return
       }
-      const signedIn = Boolean(authData.signedIn)
+      const authParsed = await readSarahApiJson<Record<string, unknown>>(authRes)
+      if (!authParsed.ok) {
+        this.emit({ accountChecked: true, accountSignedIn: false })
+        return
+      }
+      const authSummary = parseAuthMeSummary(authParsed.data)
+      const signedIn = authSummary.signedIn
       let repos: ReadonlyArray<SarahUiGitHubRepoItem> = []
-      let githubConnected = Boolean(authData.githubConnected)
-      let githubLogin = authData.githubLogin ?? null
+      let githubConnected = authSummary.githubConnected
+      let githubLogin = authSummary.githubLogin
 
       if (signedIn) {
         const ghRes = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/github/repos", {
@@ -247,16 +266,16 @@ export class SarahEp289ClientController {
           credentials: "same-origin"
         })
         if (ghRes.ok) {
-          const ghData = (await ghRes.json()) as {
+          const ghParsed = await readSarahApiJson<{
             readonly ok?: boolean
             readonly githubConnected?: boolean
             readonly githubLogin?: string | null
             readonly repos?: ReadonlyArray<SarahUiGitHubRepoItem>
-          }
-          if (ghData.ok) {
-            githubConnected = Boolean(ghData.githubConnected)
-            githubLogin = ghData.githubLogin ?? githubLogin
-            repos = ghData.repos ?? []
+          }>(ghRes)
+          if (ghParsed.ok && ghParsed.data.ok) {
+            githubConnected = Boolean(ghParsed.data.githubConnected)
+            githubLogin = ghParsed.data.githubLogin ?? githubLogin
+            repos = ghParsed.data.repos ?? []
           }
         }
       }
@@ -264,17 +283,20 @@ export class SarahEp289ClientController {
       this.emit({
         accountChecked: true,
         accountSignedIn: signedIn,
-        accountLabel: authData.label ?? "",
-        accountEmail: authData.email ?? null,
-        workosEnabled: Boolean(authData.workosEnabled),
+        accountLabel: authSummary.label,
+        accountEmail: authSummary.email,
+        workosEnabled: authSummary.workosEnabled,
         githubConnected,
         githubLogin,
-        connectedRepos: repos
+        connectedRepos: repos,
+        ...(repos[0]
+          ? { repoSlugDraft: repos[0].fullName, repoBranchDraft: repos[0].defaultBranch }
+          : {})
       })
     } catch (err) {
+      recordNonFatalError("web/sarah-ep289", err, "refresh-account")
       this.emit({
-        accountChecked: true,
-        repoError: err instanceof Error ? err.message : null
+        accountChecked: true
       })
     }
   }
@@ -293,24 +315,25 @@ export class SarahEp289ClientController {
         credentials: "same-origin",
         body: JSON.stringify({ email: clean })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly pending?: string
         readonly devCode?: string
         readonly error?: string
-      }
-      if (!res.ok || data.ok === false) {
+      }>(res)
+      if (!parsed.ok || parsed.data.ok === false) {
         this.emit({
           authBusy: false,
-          authError: data.error ?? "Could not send verification code."
+          authError: parsed.errorMessage ?? "Could not send verification code."
         })
         return
       }
-      this.magicPendingToken = typeof data.pending === "string" ? data.pending : null
+      this.magicPendingToken =
+        typeof parsed.data.pending === "string" ? parsed.data.pending : null
       this.emit({
         authBusy: false,
         authCodeSent: true,
-        authDevCodeHint: typeof data.devCode === "string" ? data.devCode : null
+        authDevCodeHint: typeof parsed.data.devCode === "string" ? parsed.data.devCode : null
       })
     } catch (err) {
       this.emit({
@@ -340,11 +363,11 @@ export class SarahEp289ClientController {
           next: "/sarah"
         })
       })
-      const data = (await res.json()) as { readonly ok?: boolean; readonly error?: string }
-      if (!res.ok || data.ok === false) {
+      const parsed = await readSarahApiJson<{ readonly ok?: boolean; readonly error?: string }>(res)
+      if (!parsed.ok || parsed.data.ok === false) {
         this.emit({
           authBusy: false,
-          authError: data.error ?? "Invalid or expired verification code."
+          authError: parsed.errorMessage ?? "Invalid or expired verification code."
         })
         return
       }
@@ -389,21 +412,21 @@ export class SarahEp289ClientController {
         credentials: "same-origin",
         body: JSON.stringify({ returnTo: "/sarah?auth_popup=1" })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly authorizeUrl?: string
         readonly error?: string
-      }
-      if (!res.ok || !data.authorizeUrl) {
-        this.emit({ repoError: data.error ?? "GitHub integration is not configured." })
+      }>(res)
+      if (!parsed.ok || !parsed.data.authorizeUrl) {
+        this.emit({ repoError: parsed.errorMessage ?? "GitHub integration is not configured." })
         return
       }
       const popup = window.open(
-        data.authorizeUrl,
+        parsed.data.authorizeUrl,
         "oa_sarah_ep289_gh",
         "popup=yes,width=620,height=720"
       )
       if (!popup) {
-        window.location.assign(data.authorizeUrl)
+        window.location.assign(parsed.data.authorizeUrl)
         return
       }
       const onFocus = () => {
@@ -420,32 +443,18 @@ export class SarahEp289ClientController {
 
   private async persistCompletedVoiceTurn(turn: CompletedVoiceTurn): Promise<void> {
     try {
-      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/voice-turn", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionToken: this.sessionToken,
-          userText: turn.userText,
-          assistantText: turn.assistantText,
-          userAudioWavBase64: turn.userAudioWavBase64,
-          userAudioSampleRateHz: turn.userAudioSampleRateHz,
-          userAudioDurationMs: turn.userAudioDurationMs,
-          assistantAudioWavBase64: turn.assistantAudioWavBase64,
-          assistantAudioSampleRateHz: turn.assistantAudioSampleRateHz,
-          assistantAudioDurationMs: turn.assistantAudioDurationMs
-        })
+      const snapshot = await uploadBoundedSarahVoiceTurn<SarahEp289ServerSnapshotPayload>({
+        endpoint: "/api/public/sarah-agent/voice-turn",
+        sessionToken: this.sessionToken,
+        turn,
+        fetchFn: (url, init) => defaultApiHttpBoundary.fetch(url, init),
+        localBlobUrlsByAudioId: this.localAudioBlobUrls
       })
-      const data = (await res.json()) as {
-        readonly ok?: boolean
-        readonly snapshot?: SarahEp289ServerSnapshotPayload
-      }
-      if (data.ok && data.snapshot) {
-        this.applyServerSnapshot(data.snapshot)
+      if (snapshot) {
+        this.applyServerSnapshot(snapshot)
       }
     } catch (err) {
-      this.emit({
-        actionError: err instanceof Error ? err.message : null
-      })
+      recordNonFatalError("web/sarah-ep289", err, "persist-voice-turn")
     }
   }
 
@@ -461,16 +470,34 @@ export class SarahEp289ClientController {
           args: call.args
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly result?: Record<string, unknown>
         readonly snapshot?: SarahEp289ServerSnapshotPayload
-      }
+      }>(res)
+      const data = parsed.data
       if (data.snapshot) {
-        this.applyServerSnapshot(data.snapshot)
+        const extraPatch: Record<string, unknown> =
+          call.name === "open_repo_workspace_flow"
+            ? {
+                workbenchOpen: true,
+                activeTab: "repo" as const,
+                ...(typeof call.args["repoSlug"] === "string" && call.args["repoSlug"].trim()
+                  ? { repoSlugDraft: call.args["repoSlug"].trim() }
+                  : {}),
+                ...(typeof call.args["focusNotes"] === "string" && call.args["focusNotes"].trim()
+                  ? { repoNotesDraft: call.args["focusNotes"].trim() }
+                  : {})
+              }
+            : {}
+        this.applyServerSnapshot(data.snapshot, extraPatch)
       }
-      const ok = Boolean(data.ok)
-      const resultObj = data.result ?? { ok }
+      const ok = parsed.ok && Boolean(data.ok)
+      const resultObj =
+        data.result ??
+        (ok
+          ? { ok: true }
+          : { ok: false, error: parsed.errorMessage ?? `${call.name} failed` })
       return {
         result: resultObj,
         status: ok ? "done" : "error",
@@ -538,7 +565,7 @@ export class SarahEp289ClientController {
           voiceName
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly transport?: "ai_gateway" | "gemini_direct"
         readonly authToken?: string
@@ -547,14 +574,15 @@ export class SarahEp289ClientController {
         readonly model?: string
         readonly error?: string
         readonly snapshot?: SarahEp289ServerSnapshotPayload
-      }
+      }>(res)
+      const data = parsed.data
       if (data.snapshot) {
         this.applyServerSnapshot(data.snapshot)
       }
-      if (!data.ok || typeof data.authToken !== "string") {
+      if (!parsed.ok || !data.ok || typeof data.authToken !== "string") {
         this.emit({
           voiceStatus: "idle",
-          voiceError: data.error ?? "Voice unavailable. Type below.",
+          voiceError: parsed.errorMessage ?? "Voice unavailable. Type below.",
           workbenchOpen: true
         })
         return
@@ -655,20 +683,20 @@ export class SarahEp289ClientController {
           message: trimmed
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly error?: string
         readonly snapshot?: SarahEp289ServerSnapshotPayload
-      }
+      }>(res)
       if (seq !== this.textTurnSeq) return
-      if (!data.ok) {
+      if (!parsed.ok || !parsed.data.ok) {
         this.emit({
           textBusy: false,
-          actionError: data.error ?? "Could not complete turn."
+          actionError: parsed.errorMessage ?? "Could not complete turn."
         })
         return
       }
-      this.applyServerSnapshot(data.snapshot, { textBusy: false })
+      this.applyServerSnapshot(parsed.data.snapshot, { textBusy: false })
     } catch (err) {
       if (seq !== this.textTurnSeq) return
       this.emit({
@@ -696,19 +724,19 @@ export class SarahEp289ClientController {
           args
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly result?: { readonly error?: string }
         readonly snapshot?: SarahEp289ServerSnapshotPayload
-      }
-      if (!data.ok) {
-        this.applyServerSnapshot(data.snapshot, {
+      }>(res)
+      if (!parsed.ok || !parsed.data.ok) {
+        this.applyServerSnapshot(parsed.data.snapshot, {
           [busyField]: false,
-          [errorField]: data.result?.error ?? "Action failed."
+          [errorField]: parsed.data.result?.error ?? parsed.errorMessage ?? "Action failed."
         })
         return
       }
-      this.applyServerSnapshot(data.snapshot, {
+      this.applyServerSnapshot(parsed.data.snapshot, {
         [busyField]: false,
         [errorField]: null
       })
@@ -793,19 +821,19 @@ export class SarahEp289ClientController {
           focusNotes: input.focusNotes.trim() || undefined
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly error?: string
         readonly snapshot?: SarahEp289ServerSnapshotPayload
-      }
-      if (!res.ok || !data.ok) {
+      }>(res)
+      if (!parsed.ok || !parsed.data.ok) {
         this.emit({
           repoScanBusy: false,
-          repoError: data.error ?? "Repository analysis failed."
+          repoError: parsed.errorMessage ?? "Repository analysis failed."
         })
         return
       }
-      this.applyServerSnapshot(data.snapshot, { repoScanBusy: false, repoError: null })
+      this.applyServerSnapshot(parsed.data.snapshot, { repoScanBusy: false, repoError: null })
     } catch (err) {
       this.emit({
         repoScanBusy: false,
@@ -828,19 +856,19 @@ export class SarahEp289ClientController {
           message: trimmed
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly error?: string
         readonly snapshot?: SarahEp289ServerSnapshotPayload
-      }
-      if (!res.ok || !data.ok) {
+      }>(res)
+      if (!parsed.ok || !parsed.data.ok) {
         this.emit({
           workspaceChatBusy: false,
-          repoError: data.error ?? "Failed to send workspace message."
+          repoError: parsed.errorMessage ?? "Failed to send workspace message."
         })
         return
       }
-      this.applyServerSnapshot(data.snapshot, { workspaceChatBusy: false })
+      this.applyServerSnapshot(parsed.data.snapshot, { workspaceChatBusy: false })
     } catch (err) {
       this.emit({
         workspaceChatBusy: false,

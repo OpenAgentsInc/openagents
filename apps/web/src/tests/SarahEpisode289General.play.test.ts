@@ -122,8 +122,17 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
           ? urlStr
           : `https://openagents.com${urlStr.startsWith("/") ? "" : "/"}${urlStr}`
         if (resolvedUrl.includes("/api/auth/status")) {
+          throw new Error("Deprecated /api/auth/status called; must call /api/auth/me")
+        }
+        if (resolvedUrl.includes("/api/auth/me")) {
           return new Response(
-            JSON.stringify({ signedIn: false, workosEnabled: true }),
+            JSON.stringify({
+              authenticated: false,
+              signedIn: false,
+              workosEnabled: true,
+              principal: null,
+              github: { connected: false, login: null }
+            }),
             { status: 200, headers: { "content-type": "application/json" } }
           )
         }
@@ -221,5 +230,118 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
         yield* Effect.promise(() => dispose())
       }
     }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+  )
+
+  it.effect(
+    "handles plain-text 413 Request Entity Too Large safely, parses nested /api/auth/me, and splits oversized voice-turn uploads",
+    () =>
+      Effect.gen(function* () {
+        const {
+          parseAuthMeSummary,
+          readSarahApiJson,
+          uploadBoundedSarahVoiceTurn
+        } = yield* Effect.promise(() => import("../client/pages/sarahApiHelpers.ts"))
+        const { encodePcm16SamplesToWavBytes, encodeUint8ToBase64 } = yield* Effect.promise(
+          () => import("@openagentsinc/voice")
+        )
+
+        // 1. Plain-text Vercel 413 response never throws Unexpected token 'R'
+        const plain413 = new Response("Request Entity Too Large", {
+          status: 413,
+          headers: { "content-type": "text/plain" }
+        })
+        const parsed413 = yield* Effect.promise(() => readSarahApiJson(plain413))
+        assert.isFalse(parsed413.ok)
+        assert.strictEqual(parsed413.status, 413)
+        assert.strictEqual(parsed413.errorMessage, "Audio recording exceeded upload limit.")
+
+        // 2. Nested /api/auth/me shape parses principal + github status accurately
+        const authSummary = parseAuthMeSummary({
+          authenticated: true,
+          signedIn: true,
+          workosEnabled: true,
+          principal: { label: "Chris David", email: "chris@openagents.com" },
+          github: { connected: true, login: "christopherdavid" }
+        })
+        assert.isTrue(authSummary.signedIn)
+        assert.strictEqual(authSummary.label, "Chris David")
+        assert.strictEqual(authSummary.email, "chris@openagents.com")
+        assert.isTrue(authSummary.githubConnected)
+        assert.strictEqual(authSummary.githubLogin, "christopherdavid")
+
+        // 3. Combined >2.6M base64 voice turn splits into two bounded POSTs (< 2.7 MB each)
+        const bigSamples = new Int16Array(560_000) // ~1.12 MB raw ~= 1.49 MB base64 each -> ~3.0 MB combined
+        bigSamples.fill(1024)
+        const wavB64 = encodeUint8ToBase64(encodePcm16SamplesToWavBytes(bigSamples, 24_000).wavBytes)
+        const postSizes: Array<number> = []
+        const blobs = new Map<string, string>()
+
+        const snap = yield* Effect.promise(() =>
+          uploadBoundedSarahVoiceTurn<{ readonly okSnap: boolean }>({
+            endpoint: "/api/public/sarah-agent/voice-turn",
+            sessionToken: "se1.test",
+            turn: {
+              userText: "Check my workspace",
+              assistantText: "Opening workspace panel now",
+              actions: [],
+              userAudioWavBase64: wavB64,
+              userAudioSampleRateHz: 16_000,
+              userAudioDurationMs: 35_000,
+              assistantAudioWavBase64: wavB64,
+              assistantAudioSampleRateHz: 24_000,
+              assistantAudioDurationMs: 23_000
+            },
+            fetchFn: async (_url, init) => {
+              const bodyStr = String(init.body ?? "")
+              postSizes.push(bodyStr.length)
+              return new Response(
+                JSON.stringify({
+                  ok: true,
+                  savedAudio: [{ audioId: `aud_${postSizes.length}`, role: postSizes.length === 1 ? "user" : "assistant" }],
+                  snapshot: { okSnap: true }
+                }),
+                { status: 200, headers: { "content-type": "application/json" } }
+              )
+            },
+            localBlobUrlsByAudioId: blobs
+          })
+        )
+        assert.strictEqual(postSizes.length, 2, "must split combined >2.6M base64 WAVs into 2 POSTs")
+        for (const sz of postSizes) {
+          assert.isBelow(sz, 3_000_000, "every voice-turn POST must stay well under Vercel 4.5 MB limit")
+        }
+        assert.deepStrictEqual(snap, { okSnap: true })
+
+        // 4. Transcript-only fallback succeeds even if audio POST is rejected with 413
+        const fallbackCalls: Array<Record<string, unknown>> = []
+        const fallbackSnap = yield* Effect.promise(() =>
+          uploadBoundedSarahVoiceTurn<{ readonly savedTranscriptOnly: boolean }>({
+            endpoint: "/api/public/sarah-agent/voice-turn",
+            sessionToken: "se1.test",
+            turn: {
+              userText: "Save my transcript",
+              assistantText: "Saved cleanly",
+              actions: [],
+              userAudioWavBase64: wavB64.slice(0, 8_000),
+              userAudioSampleRateHz: 16_000,
+              userAudioDurationMs: 100
+            },
+            fetchFn: async (_url, init) => {
+              const parsedBody = JSON.parse(String(init.body ?? "{}")) as Record<string, unknown>
+              fallbackCalls.push(parsedBody)
+              if (parsedBody["userAudioWavBase64"]) {
+                return new Response("Request Entity Too Large", { status: 413 })
+              }
+              return new Response(
+                JSON.stringify({ ok: true, snapshot: { savedTranscriptOnly: true } }),
+                { status: 200, headers: { "content-type": "application/json" } }
+              )
+            },
+            localBlobUrlsByAudioId: new Map()
+          })
+        )
+        assert.strictEqual(fallbackCalls.length, 2)
+        assert.deepStrictEqual(fallbackSnap, { savedTranscriptOnly: true })
+      })
   )
 })

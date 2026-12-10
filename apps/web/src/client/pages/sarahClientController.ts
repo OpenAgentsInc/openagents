@@ -21,6 +21,12 @@ import {
   type VoiceToolResult,
   type VoiceWebSocketFactory
 } from "@openagentsinc/voice"
+import {
+  mergeSarahAudioRecordings,
+  parseAuthMeSummary,
+  readSarahApiJson,
+  uploadBoundedSarahVoiceTurn
+} from "./sarahApiHelpers.ts"
 import type {
   SarahUiAudioRecording,
   SarahUiGitHubRepoItem,
@@ -79,6 +85,8 @@ export class SarahFunnelClientController {
     INITIAL_EXPOSURE_PROFILE,
     []
   )
+  private audioRecordingsCache: ReadonlyArray<SarahUiAudioRecording> = []
+  private readonly localAudioBlobUrls = new Map<string, string>()
   private voiceName: string = GEMINI_LIVE_DEFAULT_VOICE
   private textTurnSeq = 0
   private magicPendingToken: string | null = null
@@ -140,6 +148,14 @@ export class SarahFunnelClientController {
     if (snap.probes) this.probes = snap.probes
     if (snap.scorecard) this.scorecard = snap.scorecard
 
+    if (snap.audioRecordings) {
+      this.audioRecordingsCache = mergeSarahAudioRecordings(
+        this.audioRecordingsCache,
+        snap.audioRecordings,
+        this.localAudioBlobUrls
+      )
+    }
+
     const patch: Record<string, unknown> = {
       ...(typeof snap.sessionToken === "string" ? { sessionToken: snap.sessionToken } : {}),
       ...(typeof snap.voiceConfigured === "boolean"
@@ -157,7 +173,7 @@ export class SarahFunnelClientController {
       ...(snap.paymentMode !== undefined ? { paymentMode: snap.paymentMode } : {}),
       ...(typeof snap.escalated === "boolean" ? { escalationSent: snap.escalated } : {}),
       ...(typeof snap.textTurnCount === "number" ? { textTurnCount: snap.textTurnCount } : {}),
-      ...(snap.audioRecordings ? { audioRecordings: [...snap.audioRecordings] } : {}),
+      ...(snap.audioRecordings ? { audioRecordings: [...this.audioRecordingsCache] } : {}),
       ...(snap.repoAudit !== undefined ? { repoAudit: snap.repoAudit } : {}),
       ...(snap.linkedConversationId !== undefined
         ? { linkedConversationId: snap.linkedConversationId }
@@ -199,12 +215,12 @@ export class SarahFunnelClientController {
               ...(routeSessionToken ? { sessionToken: routeSessionToken } : {})
             })
           })
-          const data = (await res.json()) as {
+          const parsed = await readSarahApiJson<{
             readonly ok?: boolean
             readonly snapshot?: ServerSessionSnapshotPayload
-          }
-          if (data.ok && data.snapshot) {
-            this.applyServerSnapshot(data.snapshot)
+          }>(res)
+          if (parsed.ok && parsed.data.ok && parsed.data.snapshot) {
+            this.applyServerSnapshot(parsed.data.snapshot)
           }
         } catch {
           // Non-fatal offline init
@@ -222,23 +238,21 @@ export class SarahFunnelClientController {
         this.emit({ accountChecked: true, accountSignedIn: false })
         return
       }
-      const me = (await meRes.json()) as {
-        readonly signedIn?: boolean
-        readonly workosEnabled?: boolean
-        readonly label?: string
-        readonly email?: string | null
-        readonly githubConnected?: boolean
-        readonly githubLogin?: string | null
+      const meParsed = await readSarahApiJson<Record<string, unknown>>(meRes)
+      if (!meParsed.ok) {
+        this.emit({ accountChecked: true, accountSignedIn: false })
+        return
       }
-      const signedIn = Boolean(me.signedIn)
+      const me = parseAuthMeSummary(meParsed.data)
+      const signedIn = me.signedIn
       this.emit({
         accountChecked: true,
         accountSignedIn: signedIn,
-        workosEnabled: Boolean(me.workosEnabled),
-        accountLabel: typeof me.label === "string" ? me.label : "",
-        accountEmail: typeof me.email === "string" ? me.email : null,
-        githubConnected: Boolean(me.githubConnected),
-        githubLogin: typeof me.githubLogin === "string" ? me.githubLogin : null,
+        workosEnabled: me.workosEnabled,
+        accountLabel: me.label,
+        accountEmail: me.email,
+        githubConnected: me.githubConnected,
+        githubLogin: me.githubLogin,
         ...(signedIn && typeof me.email === "string" && me.email.includes("@")
           ? { leadEmail: me.email }
           : {})
@@ -248,17 +262,17 @@ export class SarahFunnelClientController {
           credentials: "same-origin"
         })
         if (ghRes.ok) {
-          const ghData = (await ghRes.json()) as {
+          const ghParsed = await readSarahApiJson<{
             readonly ok?: boolean
             readonly githubConnected?: boolean
             readonly githubLogin?: string | null
             readonly repos?: ReadonlyArray<SarahUiGitHubRepoItem>
-          }
-          if (ghData.ok) {
-            const repos = ghData.repos ? [...ghData.repos] : []
+          }>(ghRes)
+          if (ghParsed.ok && ghParsed.data.ok) {
+            const repos = ghParsed.data.repos ? [...ghParsed.data.repos] : []
             this.emit({
-              githubConnected: Boolean(ghData.githubConnected),
-              githubLogin: ghData.githubLogin ?? null,
+              githubConnected: Boolean(ghParsed.data.githubConnected),
+              githubLogin: ghParsed.data.githubLogin ?? null,
               connectedRepos: repos,
               ...(repos[0] ? { repoSlugDraft: repos[0].fullName, repoBranchDraft: repos[0].defaultBranch } : {})
             })
@@ -284,24 +298,25 @@ export class SarahFunnelClientController {
         credentials: "same-origin",
         body: JSON.stringify({ email: trimmed })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly pending?: string
         readonly devCode?: string
         readonly error?: string
-      }
-      if (!res.ok || data.ok === false) {
+      }>(res)
+      if (!parsed.ok || parsed.data.ok === false) {
         this.emit({
           authBusy: false,
-          authError: data.error ?? "Could not send verification code."
+          authError: parsed.errorMessage ?? "Could not send verification code."
         })
         return
       }
-      this.magicPendingToken = typeof data.pending === "string" ? data.pending : null
+      this.magicPendingToken =
+        typeof parsed.data.pending === "string" ? parsed.data.pending : null
       this.emit({
         authBusy: false,
         authCodeSent: true,
-        authDevCodeHint: typeof data.devCode === "string" ? data.devCode : null,
+        authDevCodeHint: typeof parsed.data.devCode === "string" ? parsed.data.devCode : null,
         authError: null
       })
     } catch (err) {
@@ -332,11 +347,11 @@ export class SarahFunnelClientController {
           next: "/quantum"
         })
       })
-      const data = (await res.json()) as { readonly ok?: boolean; readonly error?: string }
-      if (!res.ok || data.ok === false) {
+      const parsed = await readSarahApiJson<{ readonly ok?: boolean; readonly error?: string }>(res)
+      if (!parsed.ok || parsed.data.ok === false) {
         this.emit({
           authBusy: false,
-          authError: data.error ?? "Invalid or expired verification code."
+          authError: parsed.errorMessage ?? "Invalid or expired verification code."
         })
         return
       }
@@ -382,17 +397,20 @@ export class SarahFunnelClientController {
         credentials: "same-origin",
         body: JSON.stringify({ returnTo: "/quantum?auth_popup=1" })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly authorizeUrl?: string
         readonly error?: string
-      }
-      if (!res.ok || !data.authorizeUrl) {
-        this.emit({ repoError: data.error ?? "GitHub integration is not configured on this server." })
+      }>(res)
+      if (!parsed.ok || !parsed.data.authorizeUrl) {
+        this.emit({
+          repoError: parsed.errorMessage ?? "GitHub integration is not configured on this server."
+        })
         return
       }
-      const popup = window.open(data.authorizeUrl, "oa_sarah_gh", "popup=yes,width=540,height=680")
+      const authorizeUrl = parsed.data.authorizeUrl
+      const popup = window.open(authorizeUrl, "oa_sarah_gh", "popup=yes,width=540,height=680")
       if (!popup) {
-        window.location.assign(data.authorizeUrl)
+        window.location.assign(authorizeUrl)
         return
       }
       const onFocus = () => {
@@ -427,26 +445,27 @@ export class SarahFunnelClientController {
           focusNotes: options.focusNotes.trim() || null
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly error?: string
         readonly conversationId?: string
         readonly receipt?: SarahUiRepoAudit
         readonly workspaceMessages?: ReadonlyArray<SarahUiWorkspaceMessage>
         readonly snapshot?: ServerSessionSnapshotPayload
-      }
+      }>(res)
+      const data = parsed.data
       if (res.status === 401) {
         this.emit({
           repoScanBusy: false,
           accountSignedIn: false,
-          authError: data.error ?? "Please create or log into your OpenAgents account first."
+          authError: parsed.errorMessage ?? "Please create or log into your OpenAgents account first."
         })
         return
       }
-      if (!res.ok || !data.ok) {
+      if (!parsed.ok || !data.ok) {
         this.emit({
           repoScanBusy: false,
-          repoError: data.error ?? "Repository analysis could not complete."
+          repoError: parsed.errorMessage ?? "Repository analysis could not complete."
         })
         return
       }
@@ -479,25 +498,26 @@ export class SarahFunnelClientController {
           message: trimmed
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly error?: string
         readonly conversationId?: string
         readonly workspaceMessages?: ReadonlyArray<SarahUiWorkspaceMessage>
         readonly snapshot?: ServerSessionSnapshotPayload
-      }
+      }>(res)
+      const data = parsed.data
       if (res.status === 401) {
         this.emit({
           workspaceChatBusy: false,
           accountSignedIn: false,
-          authError: data.error ?? "Log in to continue workspace chat."
+          authError: parsed.errorMessage ?? "Log in to continue workspace chat."
         })
         return
       }
-      if (!res.ok || !data.ok) {
+      if (!parsed.ok || !data.ok) {
         this.emit({
           workspaceChatBusy: false,
-          repoError: data.error ?? "Could not send workspace message."
+          repoError: parsed.errorMessage ?? "Could not send workspace message."
         })
         return
       }
@@ -537,27 +557,15 @@ export class SarahFunnelClientController {
 
   private async persistCompletedVoiceTurn(turn: CompletedVoiceTurn): Promise<void> {
     try {
-      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah/voice-turn", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sessionToken: this.sessionToken,
-          userText: turn.userText,
-          assistantText: turn.assistantText,
-          userAudioWavBase64: turn.userAudioWavBase64,
-          userAudioSampleRateHz: turn.userAudioSampleRateHz,
-          userAudioDurationMs: turn.userAudioDurationMs,
-          assistantAudioWavBase64: turn.assistantAudioWavBase64,
-          assistantAudioSampleRateHz: turn.assistantAudioSampleRateHz,
-          assistantAudioDurationMs: turn.assistantAudioDurationMs
-        })
+      const snapshot = await uploadBoundedSarahVoiceTurn<ServerSessionSnapshotPayload>({
+        endpoint: "/api/public/sarah/voice-turn",
+        sessionToken: this.sessionToken,
+        turn,
+        fetchFn: (url, init) => defaultApiHttpBoundary.fetch(url, init),
+        localBlobUrlsByAudioId: this.localAudioBlobUrls
       })
-      const data = (await res.json()) as {
-        readonly ok?: boolean
-        readonly snapshot?: ServerSessionSnapshotPayload
-      }
-      if (data.ok && data.snapshot) {
-        this.applyServerSnapshot(data.snapshot)
+      if (snapshot) {
+        this.applyServerSnapshot(snapshot)
       }
     } catch {
       // Non-blocking background persistence
@@ -579,11 +587,12 @@ export class SarahFunnelClientController {
           args: call.args
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly result?: Record<string, unknown>
         readonly snapshot?: ServerSessionSnapshotPayload
-      }
+      }>(res)
+      const data = parsed.data
       if (data.snapshot) {
         const switchPatch: Record<string, unknown> =
           call.name === "open_repo_audit_flow"
@@ -640,7 +649,7 @@ export class SarahFunnelClientController {
           voiceName
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly transport?: "ai_gateway" | "gemini_direct"
         readonly authToken?: string
@@ -649,15 +658,16 @@ export class SarahFunnelClientController {
         readonly model?: string
         readonly error?: string
         readonly snapshot?: ServerSessionSnapshotPayload
-      }
+      }>(res)
+      const data = parsed.data
       if (data.snapshot) {
         this.applyServerSnapshot(data.snapshot)
       }
-      if (!data.ok || typeof data.authToken !== "string") {
+      if (!parsed.ok || !data.ok || typeof data.authToken !== "string") {
         this.emit({
           voiceStatus: "idle",
           voiceError:
-            data.error ??
+            parsed.errorMessage ??
             "Live voice token unavailable — you can still ask Sarah anything in the text bar below."
         })
         return
@@ -753,20 +763,20 @@ export class SarahFunnelClientController {
           message: trimmed
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly error?: string
         readonly snapshot?: ServerSessionSnapshotPayload
-      }
+      }>(res)
       if (seq !== this.textTurnSeq) return
-      if (!data.ok) {
+      if (!parsed.ok || !parsed.data.ok) {
         this.emit({
           textBusy: false,
-          actionError: data.error ?? "Could not complete advisor turn."
+          actionError: parsed.errorMessage ?? "Could not complete advisor turn."
         })
         return
       }
-      this.applyServerSnapshot(data.snapshot, { textBusy: false })
+      this.applyServerSnapshot(parsed.data.snapshot, { textBusy: false })
     } catch (err) {
       if (seq !== this.textTurnSeq) return
       this.emit({
@@ -789,12 +799,13 @@ export class SarahFunnelClientController {
           domain: trimmed
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly probe?: TlsProbeReceipt
         readonly snapshot?: ServerSessionSnapshotPayload
         readonly error?: string
-      }
+      }>(res)
+      const data = parsed.data
       if (data.snapshot) {
         this.applyServerSnapshot(data.snapshot, {
           probeBusy: false,
@@ -803,7 +814,7 @@ export class SarahFunnelClientController {
       } else {
         this.emit({
           probeBusy: false,
-          actionError: data.error ?? data.probe?.error ?? "TLS probe failed."
+          actionError: parsed.errorMessage ?? data.probe?.error ?? "TLS probe failed."
         })
       }
     } catch (err) {
@@ -830,19 +841,22 @@ export class SarahFunnelClientController {
           args
         })
       })
-      const data = (await res.json()) as {
+      const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly result?: Record<string, unknown>
         readonly snapshot?: ServerSessionSnapshotPayload
-      }
+      }>(res)
+      const data = parsed.data
       const errStr =
-        data.ok === false && typeof data.result?.["error"] === "string"
-          ? (data.result["error"] as string)
+        !parsed.ok || data.ok === false
+          ? typeof data.result?.["error"] === "string"
+            ? (data.result["error"] as string)
+            : parsed.errorMessage
           : null
       this.applyServerSnapshot(data.snapshot, {
         actionBusy: false,
         actionError: errStr,
-        ...(data.ok ? (extraPatch ?? {}) : {})
+        ...(parsed.ok && data.ok ? (extraPatch ?? {}) : {})
       })
     } catch (err) {
       this.emit({

@@ -452,7 +452,7 @@ export const SarahRepoAuditView = <Msg>(
                       .class("oa-sarah-audio-player")
                       .attrs({
                         controls: "",
-                        preload: "none",
+                        preload: "metadata",
                         src: rec.audioUrl
                       })
                   )

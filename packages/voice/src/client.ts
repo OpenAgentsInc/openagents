@@ -164,6 +164,7 @@ export class GeminiLiveVoiceSession {
   private activeAssistantEntryId: string | null = null
   private turnUserText = ""
   private turnAssistantText = ""
+  private userPreRollChunks: Array<string> = []
   private turnUserPcmChunks: Array<string> = []
   private turnAssistantPcmChunks: Array<string> = []
   private turnActionIds = new Set<string>()
@@ -334,6 +335,7 @@ export class GeminiLiveVoiceSession {
     const turnActions = this.snapshot.actions.filter((a) => this.turnActionIds.has(a.id))
     this.turnUserText = ""
     this.turnAssistantText = ""
+    this.userPreRollChunks = []
     this.turnUserPcmChunks = []
     this.turnAssistantPcmChunks = []
     this.turnActionIds = new Set<string>()
@@ -886,7 +888,7 @@ export class GeminiLiveVoiceSession {
           } else if (this.snapshot.activity !== "speaking") {
             this.update({ activity: "speaking" })
           }
-          if (this.turnAssistantPcmChunks.length < 3_600) {
+          if (this.turnAssistantPcmChunks.length < 1_800) {
             this.turnAssistantPcmChunks.push(ev.base64)
           }
           this.audioOutput?.enqueuePcm16Base64(ev.base64, ev.sampleRate)
@@ -959,11 +961,28 @@ export class GeminiLiveVoiceSession {
             if (rmsLevel > SPEECH_RMS_THRESHOLD && this.snapshot.activity !== "speaking") {
               this.lastUserSpeechMs = this.nowMs()
             }
-            if (
-              (rmsLevel > SPEECH_RMS_THRESHOLD * 0.45 || this.activeUserEntryId !== null) &&
-              this.turnUserPcmChunks.length < 3_600
-            ) {
-              this.turnUserPcmChunks.push(pcm16Base64)
+            const isSpeakingOut = this.snapshot.activity === "speaking"
+            const isActiveSpeech =
+              this.activeUserEntryId !== null ||
+              (!isSpeakingOut && rmsLevel > SPEECH_RMS_THRESHOLD) ||
+              (isSpeakingOut && rmsLevel > SPEECH_RMS_THRESHOLD * 2.4)
+            if (isActiveSpeech) {
+              if (this.userPreRollChunks.length > 0) {
+                for (const pre of this.userPreRollChunks) {
+                  if (this.turnUserPcmChunks.length < 1_800) {
+                    this.turnUserPcmChunks.push(pre)
+                  }
+                }
+                this.userPreRollChunks = []
+              }
+              if (this.turnUserPcmChunks.length < 1_800) {
+                this.turnUserPcmChunks.push(pcm16Base64)
+              }
+            } else if (!isSpeakingOut) {
+              this.userPreRollChunks.push(pcm16Base64)
+              if (this.userPreRollChunks.length > 12) {
+                this.userPreRollChunks.shift()
+              }
             }
             const wireMsg =
               this.activeTransport === "ai_gateway"

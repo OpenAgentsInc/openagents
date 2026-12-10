@@ -38,6 +38,7 @@ import {
   type ActionCallerContext,
   type ActionInvokeServiceApi
 } from "./ActionInvokeService.ts"
+import { ConvexAdminClient, resolveConvexAdminEnv } from "./ConvexAdminClient.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 import { SarahHostedBroker } from "./hosted/HostedSeams.ts"
 import { OpenAgentsCloudRouter, type OpenAgentsCloudRouterApi } from "./OpenAgentsCloudRouter.ts"
@@ -762,6 +763,18 @@ export class SarahEp289Service extends Context.Service<
             let existing = sessions.get(verifiedRef)
             if (!existing) {
               existing = createFreshState(verifiedRef, nowIso)
+              const archived = yield* archiveHelper.readProspectArchive(verifiedRef)
+              if (archived.transcripts.length > 0) {
+                existing.transcripts.push(...archived.transcripts)
+              }
+              if (archived.audioRecordings.length > 0) {
+                existing.audioRecordings.push(
+                  ...archived.audioRecordings.map((a) => ({
+                    ...a,
+                    audioUrl: `/api/public/sarah-agent/audio/${encodeURIComponent(existing!.sessionToken)}/${encodeURIComponent(a.audioId)}`
+                  }))
+                )
+              }
               sessions.set(verifiedRef, existing)
             }
             existing.updatedAtIso = nowIso
@@ -794,6 +807,18 @@ export class SarahEp289Service extends Context.Service<
           if (!existing) {
             const nowMs = yield* Clock.currentTimeMillis
             existing = createFreshState(ref, new Date(nowMs).toISOString())
+            const archived = yield* archiveHelper.readProspectArchive(ref)
+            if (archived.transcripts.length > 0) {
+              existing.transcripts.push(...archived.transcripts)
+            }
+            if (archived.audioRecordings.length > 0) {
+              existing.audioRecordings.push(
+                ...archived.audioRecordings.map((a) => ({
+                  ...a,
+                  audioUrl: `/api/public/sarah-agent/audio/${encodeURIComponent(existing!.sessionToken)}/${encodeURIComponent(a.audioId)}`
+                }))
+              )
+            }
             sessions.set(ref, existing)
           }
           return existing
@@ -1255,7 +1280,8 @@ export class SarahEp289Service extends Context.Service<
                 wavBytes: bytes,
                 sampleRateHz,
                 durationMs,
-                transcriptText
+                transcriptText,
+                audioUrlPrefix: "/api/public/sarah-agent/audio"
               })
               input.session.audioRecordings.push(meta)
               savedAudio.push(meta)
@@ -1384,6 +1410,17 @@ export class SarahEp289Service extends Context.Service<
     Effect.gen(function* () {
       const broker = yield* SarahHostedBroker
       const storeOpt = yield* Effect.serviceOption(SessionEventStore)
+      const convexOpt = yield* Effect.serviceOption(ConvexAdminClient)
+      const convexEnv = convexOpt._tag === "None" ? resolveConvexAdminEnv() : null
+      const convexAdmin =
+        convexOpt._tag === "Some"
+          ? convexOpt.value
+          : convexEnv !== null
+            ? ConvexAdminClient.make({
+                convexUrl: convexEnv.convexUrl,
+                deployKey: convexEnv.deployKey
+              })
+            : null
       const routerOpt = yield* Effect.serviceOption(OpenAgentsCloudRouter)
       const capOpt = yield* Effect.serviceOption(TestTimeCapabilityService)
       const actionOpt = yield* Effect.serviceOption(ActionInvokeService)
@@ -1396,7 +1433,8 @@ export class SarahEp289Service extends Context.Service<
       const nodeEnv = yield* Config.String("NODE_ENV").pipe(Config.withDefault("development"))
 
       const archiveHelper = new SarahArchiveAndSyncHelper({
-        eventStore: Option.getOrNull(storeOpt)
+        eventStore: Option.getOrNull(storeOpt),
+        convexAdmin
       })
       return SarahEp289Service.make({
         broker,

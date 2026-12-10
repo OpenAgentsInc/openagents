@@ -284,7 +284,60 @@ describe("Sarah Episode 289 Composable General Agent (/sarah) & /quantum Route S
       assert.include(briefMd, "Episode 289 Composable General Agent")
       assert.include(briefMd, "Synthesized Test-Time Plugins")
 
-      // 7. Cross-origin CSRF refusal
+      // 7. Voice turn audio upload + canonical /api/public/sarah-agent/audio URL + HTTP 206 Range playback
+      const wavBuf = Buffer.alloc(44 + 480)
+      wavBuf.write("RIFF", 0)
+      wavBuf.writeUInt32LE(36 + 480, 4)
+      wavBuf.write("WAVEfmt ", 8)
+      wavBuf.writeUInt32LE(16, 16)
+      wavBuf.writeUInt16LE(1, 20)
+      wavBuf.writeUInt16LE(1, 22)
+      wavBuf.writeUInt32LE(24_000, 24)
+      wavBuf.writeUInt32LE(48_000, 28)
+      wavBuf.writeUInt16LE(2, 32)
+      wavBuf.writeUInt16LE(16, 34)
+      wavBuf.write("data", 36)
+      wavBuf.writeUInt32LE(480, 40)
+
+      const vtRes = await handler(
+        new Request("https://openagents.com/api/public/sarah-agent/voice-turn", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            origin: "https://openagents.com"
+          },
+          body: JSON.stringify({
+            sessionToken: initBody.snapshot.sessionToken,
+            userText: "Testing audio archive",
+            assistantText: "Audio archived cleanly",
+            assistantAudioWavBase64: wavBuf.toString("base64"),
+            assistantAudioSampleRateHz: 24_000,
+            assistantAudioDurationMs: 10
+          })
+        })
+      )
+      assert.strictEqual(vtRes.status, 200)
+      const vtBody = (await vtRes.json()) as {
+        readonly ok: boolean
+        readonly savedAudio: ReadonlyArray<{ readonly audioId: string; readonly audioUrl: string }>
+      }
+      assert.isTrue(vtBody.ok)
+      assert.strictEqual(vtBody.savedAudio.length, 1)
+      assert.include(vtBody.savedAudio[0]!.audioUrl, "/api/public/sarah-agent/audio/")
+
+      const rangeRes = await handler(
+        new Request(`https://openagents.com${vtBody.savedAudio[0]!.audioUrl}`, {
+          method: "GET",
+          headers: { range: "bytes=0-43" }
+        })
+      )
+      assert.strictEqual(rangeRes.status, 206)
+      assert.strictEqual(rangeRes.headers.get("accept-ranges"), "bytes")
+      assert.strictEqual(rangeRes.headers.get("content-range"), `bytes 0-43/${wavBuf.byteLength}`)
+      const rangeBytes = new Uint8Array(await rangeRes.arrayBuffer())
+      assert.strictEqual(rangeBytes.byteLength, 44)
+
+      // 8. Cross-origin CSRF refusal
       const csrfRes = await handler(
         new Request("https://openagents.com/api/public/sarah-agent/turn", {
           method: "POST",

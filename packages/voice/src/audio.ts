@@ -589,6 +589,161 @@ export function encodeUint8ToBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+export function decodeBase64ToUint8(base64: string): Uint8Array {
+  const clean = base64.trim()
+  if (!clean) return new Uint8Array(0)
+  if (typeof Buffer !== "undefined") {
+    const buf = Buffer.from(clean, "base64")
+    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+  }
+  const binary = atob(clean)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i)
+  }
+  return out
+}
+
+export function encodePcm16SamplesToWavBytes(
+  samples: Int16Array,
+  sampleRateHz: number
+): { readonly wavBytes: Uint8Array; readonly durationMs: number; readonly sampleCount: number } {
+  const safeRate = Math.max(8_000, Math.round(sampleRateHz))
+  const dataByteLength = samples.length * 2
+  const out = new Uint8Array(44 + dataByteLength)
+  const view = new DataView(out.buffer)
+  const writeAscii = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      out[offset + i] = str.charCodeAt(i)
+    }
+  }
+
+  writeAscii(0, "RIFF")
+  view.setUint32(4, 36 + dataByteLength, true)
+  writeAscii(8, "WAVE")
+  writeAscii(12, "fmt ")
+  view.setUint32(16, 16, true)
+  view.setUint16(20, 1, true)
+  view.setUint16(22, 1, true)
+  view.setUint32(24, safeRate, true)
+  view.setUint32(28, safeRate * 2, true)
+  view.setUint16(32, 2, true)
+  view.setUint16(34, 16, true)
+  writeAscii(36, "data")
+  view.setUint32(40, dataByteLength, true)
+
+  let byteCursor = 44
+  for (let i = 0; i < samples.length; i++) {
+    view.setInt16(byteCursor, samples[i] ?? 0, true)
+    byteCursor += 2
+  }
+
+  const durationMs = samples.length > 0 ? Math.round((samples.length / safeRate) * 1000) : 0
+  return {
+    wavBytes: out,
+    durationMs,
+    sampleCount: samples.length
+  }
+}
+
+export const MAX_VOICE_UPLOAD_WAV_BASE64_CHARS = 2_600_000
+
+export interface FittedWavUploadPayload {
+  readonly wavBase64: string
+  readonly sampleRateHz: number
+  readonly durationMs: number
+  readonly byteLength: number
+}
+
+/**
+ * Ensures an encoded 16-bit mono RIFF WAV stays safely under serverless HTTP JSON
+ * body limits (e.g. Vercel's 4.5 MB ceiling -> 2.6M base64 chars ~= 1.95 MB raw WAV)
+ * by downsampling long utterances (24 kHz -> 16 kHz -> 12 kHz -> 8 kHz) and, only if
+ * a turn exceeds ~2 minutes continuously at 8 kHz, retaining the trailing window.
+ */
+export function fitWavBase64ForUpload(
+  wavBase64: string | null | undefined,
+  sampleRateHz: number,
+  durationMs: number,
+  maxBase64Chars: number = MAX_VOICE_UPLOAD_WAV_BASE64_CHARS
+): FittedWavUploadPayload | null {
+  if (!wavBase64) return null
+  const clean = wavBase64.trim()
+  if (!clean) return null
+  const safeMaxChars = Math.max(64_000, Math.floor(maxBase64Chars))
+  if (clean.length <= safeMaxChars) {
+    const approxBytes = Math.floor((clean.length * 3) / 4)
+    return {
+      wavBase64: clean,
+      sampleRateHz: Math.max(8_000, Math.round(sampleRateHz || 24_000)),
+      durationMs: Math.max(0, Math.round(durationMs || 0)),
+      byteLength: approxBytes
+    }
+  }
+
+  let raw: Uint8Array
+  try {
+    raw = decodeBase64ToUint8(clean)
+  } catch (err) {
+    recordVoiceAudioNonFatalError("fit-wav-decode", err)
+    return null
+  }
+  if (
+    raw.byteLength < 44 ||
+    raw[0] !== 0x52 ||
+    raw[1] !== 0x49 ||
+    raw[2] !== 0x46 ||
+    raw[3] !== 0x46
+  ) {
+    return null
+  }
+
+  const hdr = new DataView(raw.buffer, raw.byteOffset, raw.byteLength)
+  const origRate = Math.max(8_000, hdr.getUint32(24, true) || Math.round(sampleRateHz || 24_000))
+  const totalSamples = Math.floor((raw.byteLength - 44) / 2)
+  if (totalSamples <= 0) return null
+
+  const origSamples = new Int16Array(totalSamples)
+  let offset = 44
+  for (let i = 0; i < totalSamples; i++) {
+    origSamples[i] = hdr.getInt16(offset, true)
+    offset += 2
+  }
+
+  const maxRawWavBytes = Math.max(4_096, Math.floor((safeMaxChars * 3) / 4) - 128)
+  const maxSamples = Math.max(512, Math.floor((maxRawWavBytes - 44) / 2))
+
+  let targetRate = origRate
+  for (const candidateRate of [16_000, 12_000, 8_000]) {
+    if (candidateRate < origRate) {
+      const projectedSamples = Math.ceil((totalSamples * candidateRate) / origRate)
+      targetRate = candidateRate
+      if (projectedSamples <= maxSamples) break
+    }
+  }
+
+  let finalSamples: Int16Array
+  if (targetRate < origRate) {
+    const floats = pcm16ToFloat32(origSamples)
+    const resampled = resampleLinear(floats, origRate, targetRate)
+    finalSamples = float32ToPcm16(resampled)
+  } else {
+    finalSamples = origSamples
+  }
+
+  if (finalSamples.length > maxSamples) {
+    finalSamples = finalSamples.subarray(finalSamples.length - maxSamples)
+  }
+
+  const encoded = encodePcm16SamplesToWavBytes(finalSamples, targetRate)
+  return {
+    wavBase64: encodeUint8ToBase64(encoded.wavBytes),
+    sampleRateHz: targetRate,
+    durationMs: encoded.durationMs,
+    byteLength: encoded.wavBytes.byteLength
+  }
+}
+
 export function encodePcm16ChunksToWavBase64(
   pcm16Base64Chunks: ReadonlyArray<string>,
   sampleRateHz: number

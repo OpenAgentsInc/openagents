@@ -4,9 +4,14 @@ import {
   BrowserAudioInputService,
   BrowserAudioOutput,
   BrowserAudioOutputService,
+  MAX_VOICE_UPLOAD_WAV_BASE64_CHARS,
   computeRmsLevel,
+  decodeBase64ToUint8,
   decodePcm16Base64,
   encodePcm16Base64,
+  encodePcm16SamplesToWavBytes,
+  encodeUint8ToBase64,
+  fitWavBase64ForUpload,
   float32ToPcm16,
   makeBrowserAudioInputLayer,
   makeBrowserAudioOutputLayer,
@@ -979,5 +984,26 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
       if (prevAudioCtx === undefined) delete (globalThis as Record<string, unknown>)["AudioContext"]
       else (globalThis as Record<string, unknown>)["AudioContext"] = prevAudioCtx
     }
+  })
+
+  it("fitWavBase64ForUpload downsamples oversized 24 kHz WAVs safely below serverless HTTP payload limits", () => {
+    // 70 seconds at 24 kHz mono PCM16 = 1,680,000 samples = 3.36 MB raw = 4.48 MB base64 (> 2.6M cap)
+    const samples = new Int16Array(1_680_000)
+    for (let i = 0; i < samples.length; i += 64) {
+      samples[i] = 2_048
+    }
+    const rawWav = encodePcm16SamplesToWavBytes(samples, 24_000)
+    const oversizedB64 = encodeUint8ToBase64(rawWav.wavBytes)
+    expect(oversizedB64.length).toBeGreaterThan(MAX_VOICE_UPLOAD_WAV_BASE64_CHARS)
+
+    const fitted = fitWavBase64ForUpload(oversizedB64, 24_000, rawWav.durationMs)
+    expect(fitted).not.toBeNull()
+    expect(fitted!.wavBase64.length).toBeLessThanOrEqual(MAX_VOICE_UPLOAD_WAV_BASE64_CHARS)
+    expect(fitted!.sampleRateHz).toBeLessThan(24_000)
+
+    const decoded = decodeBase64ToUint8(fitted!.wavBase64)
+    expect(decoded.byteLength).toBeGreaterThan(44)
+    expect(String.fromCharCode(decoded[0]!, decoded[1]!, decoded[2]!, decoded[3]!)).toBe("RIFF")
+    expect(String.fromCharCode(decoded[8]!, decoded[9]!, decoded[10]!, decoded[11]!)).toBe("WAVE")
   })
 })
