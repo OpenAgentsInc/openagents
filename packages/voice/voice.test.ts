@@ -35,6 +35,10 @@ import {
   VoiceError
 } from "./src/contracts.ts"
 import {
+  SARAH_EP289_VOICE_CONFIG,
+  buildSarahEp289SystemInstruction
+} from "./src/sarahGeneral.ts"
+import {
   buildAudioInputMessage,
   buildContextUpdateMessage,
   buildGeminiLiveWebSocketUrl,
@@ -1005,5 +1009,20 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     expect(decoded.byteLength).toBeGreaterThan(44)
     expect(String.fromCharCode(decoded[0]!, decoded[1]!, decoded[2]!, decoded[3]!)).toBe("RIFF")
     expect(String.fromCharCode(decoded[8]!, decoded[9]!, decoded[10]!, decoded[11]!)).toBe("WAVE")
+  })
+
+  it("buildSetupMessage(SARAH_EP289_VOICE_CONFIG) wires tuned /sarah prompt, delivery direction, and 700ms VAD silence", () => {
+    const setup = buildSetupMessage({
+      ...SARAH_EP289_VOICE_CONFIG,
+      systemInstruction: buildSarahEp289SystemInstruction({ executionMode: "cloud" })
+    })
+    expect(setup.setup.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe("Sulafat")
+    expect(setup.setup.realtimeInputConfig).toEqual({
+      automaticActivityDetection: { silenceDurationMs: 700 }
+    })
+    const instr = setup.setup.systemInstruction?.parts[0]?.text ?? ""
+    expect(instr).toContain("[VOICE DELIVERY DIRECTION]")
+    expect(instr).toContain("Soft attack on consonants, unhurried breathy warmth.")
+    expect(instr).toContain("Slow, steady cadence.")
   })
 })

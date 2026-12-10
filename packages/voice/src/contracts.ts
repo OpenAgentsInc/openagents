@@ -180,11 +180,59 @@ export const SARAH_SYSTEM_INSTRUCTION = [
   "When the user interrupts you, stop immediately and respond naturally to their new direction."
 ].join(" ")
 
+export type VoiceStartOfSpeechSensitivity =
+  | "START_SENSITIVITY_HIGH"
+  | "START_SENSITIVITY_LOW"
+
+export type VoiceEndOfSpeechSensitivity =
+  | "END_SENSITIVITY_HIGH"
+  | "END_SENSITIVITY_LOW"
+
+export type VoiceActivityHandling =
+  | "START_OF_ACTIVITY_INTERRUPTS"
+  | "NO_INTERRUPTION"
+
+export type VoiceTurnCoverage =
+  | "TURN_INCLUDES_ONLY_ACTIVITY"
+  | "TURN_INCLUDES_ALL_INPUT"
+
+export type VoiceMediaResolution =
+  | "MEDIA_RESOLUTION_LOW"
+  | "MEDIA_RESOLUTION_MEDIUM"
+  | "MEDIA_RESOLUTION_HIGH"
+
+export interface VoiceAutomaticActivityDetectionConfig {
+  readonly disabled?: boolean | undefined
+  readonly startOfSpeechSensitivity?: VoiceStartOfSpeechSensitivity | undefined
+  readonly endOfSpeechSensitivity?: VoiceEndOfSpeechSensitivity | undefined
+  readonly prefixPaddingMs?: number | undefined
+  readonly silenceDurationMs?: number | undefined
+}
+
+export interface VoiceRealtimeInputConfig {
+  readonly automaticActivityDetection?: VoiceAutomaticActivityDetectionConfig | undefined
+  readonly activityHandling?: VoiceActivityHandling | undefined
+  readonly turnCoverage?: VoiceTurnCoverage | undefined
+}
+
 export interface VoiceSessionConfig {
   readonly model: string
   readonly voiceName: string
   readonly languageCode: string
   readonly thinkingLevel: VoiceThinkingLevel
+  readonly thinkingBudget?: number | undefined
+  readonly includeThoughts?: boolean | undefined
+  readonly temperature?: number | undefined
+  readonly topP?: number | undefined
+  readonly topK?: number | undefined
+  readonly maxOutputTokens?: number | undefined
+  readonly seed?: number | undefined
+  readonly presencePenalty?: number | undefined
+  readonly frequencyPenalty?: number | undefined
+  readonly mediaResolution?: VoiceMediaResolution | undefined
+  readonly enableAffectiveDialog?: boolean | undefined
+  readonly proactiveAudio?: boolean | undefined
+  readonly realtimeInputConfig?: VoiceRealtimeInputConfig | undefined
   readonly systemInstruction: string
   readonly tools?: ReadonlyArray<VoiceFunctionDeclaration> | undefined
   readonly enableGoogleSearch?: boolean | undefined

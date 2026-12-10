@@ -48,6 +48,15 @@ export interface BidiGenerateContentSetupPayload {
     readonly model: string
     readonly generationConfig: {
       readonly responseModalities: ReadonlyArray<"AUDIO" | "TEXT">
+      readonly temperature?: number | undefined
+      readonly topP?: number | undefined
+      readonly topK?: number | undefined
+      readonly maxOutputTokens?: number | undefined
+      readonly seed?: number | undefined
+      readonly presencePenalty?: number | undefined
+      readonly frequencyPenalty?: number | undefined
+      readonly mediaResolution?: string | undefined
+      readonly enableAffectiveDialog?: boolean | undefined
       readonly speechConfig: {
         readonly languageCode?: string | undefined
         readonly voiceConfig: {
@@ -57,13 +66,17 @@ export interface BidiGenerateContentSetupPayload {
         }
       }
       readonly thinkingConfig?: {
-        readonly thinkingLevel: "LOW" | "MEDIUM" | "HIGH"
+        readonly thinkingLevel?: "LOW" | "MEDIUM" | "HIGH" | undefined
+        readonly thinkingBudget?: number | undefined
+        readonly includeThoughts?: boolean | undefined
       } | undefined
     }
     readonly systemInstruction?: {
       readonly parts: ReadonlyArray<{ readonly text: string }>
     } | undefined
     readonly tools?: ReadonlyArray<BidiToolEntry> | undefined
+    readonly realtimeInputConfig?: Record<string, unknown> | undefined
+    readonly proactivity?: { readonly proactiveAudio: boolean } | undefined
     readonly sessionResumption?: {
       readonly handle?: string | undefined
     } | undefined
@@ -96,16 +109,108 @@ export function buildSetupMessage(
     speechConfig.languageCode = languageCode
   }
 
+  const thinkingConfig: {
+    thinkingLevel?: "LOW" | "MEDIUM" | "HIGH"
+    thinkingBudget?: number
+    includeThoughts?: boolean
+  } = {}
+  if (thinkingLevel === "LOW" || thinkingLevel === "MEDIUM" || thinkingLevel === "HIGH") {
+    thinkingConfig.thinkingLevel = thinkingLevel
+  }
+  if (typeof config.thinkingBudget === "number" && Number.isFinite(config.thinkingBudget)) {
+    thinkingConfig.thinkingBudget = Math.max(0, Math.round(config.thinkingBudget))
+  }
+  if (config.includeThoughts === true) {
+    thinkingConfig.includeThoughts = true
+  }
+
   const generationConfig: {
     responseModalities: ReadonlyArray<"AUDIO" | "TEXT">
     speechConfig: typeof speechConfig
-    thinkingConfig?: { thinkingLevel: "LOW" | "MEDIUM" | "HIGH" }
+    temperature?: number
+    topP?: number
+    topK?: number
+    maxOutputTokens?: number
+    seed?: number
+    presencePenalty?: number
+    frequencyPenalty?: number
+    mediaResolution?: string
+    enableAffectiveDialog?: boolean
+    thinkingConfig?: typeof thinkingConfig
   } = {
     responseModalities: ["AUDIO"],
     speechConfig
   }
-  if (thinkingLevel === "LOW" || thinkingLevel === "MEDIUM" || thinkingLevel === "HIGH") {
-    generationConfig.thinkingConfig = { thinkingLevel }
+  if (typeof config.temperature === "number" && Number.isFinite(config.temperature)) {
+    generationConfig.temperature = config.temperature
+  }
+  if (typeof config.topP === "number" && Number.isFinite(config.topP)) {
+    generationConfig.topP = config.topP
+  }
+  if (typeof config.topK === "number" && Number.isFinite(config.topK)) {
+    generationConfig.topK = Math.max(1, Math.round(config.topK))
+  }
+  if (typeof config.maxOutputTokens === "number" && Number.isFinite(config.maxOutputTokens)) {
+    generationConfig.maxOutputTokens = Math.max(1, Math.round(config.maxOutputTokens))
+  }
+  if (typeof config.seed === "number" && Number.isFinite(config.seed)) {
+    generationConfig.seed = Math.round(config.seed)
+  }
+  if (typeof config.presencePenalty === "number" && Number.isFinite(config.presencePenalty)) {
+    generationConfig.presencePenalty = config.presencePenalty
+  }
+  if (typeof config.frequencyPenalty === "number" && Number.isFinite(config.frequencyPenalty)) {
+    generationConfig.frequencyPenalty = config.frequencyPenalty
+  }
+  if (config.mediaResolution) {
+    generationConfig.mediaResolution = config.mediaResolution
+  }
+  if (config.enableAffectiveDialog === true) {
+    generationConfig.enableAffectiveDialog = true
+  }
+  if (Object.keys(thinkingConfig).length > 0) {
+    generationConfig.thinkingConfig = thinkingConfig
+  }
+
+  const realtimeInputConfig: Record<string, unknown> = {}
+  if (config.realtimeInputConfig) {
+    const rt = config.realtimeInputConfig
+    if (rt.automaticActivityDetection) {
+      const aad: Record<string, unknown> = {}
+      if (typeof rt.automaticActivityDetection.disabled === "boolean") {
+        aad["disabled"] = rt.automaticActivityDetection.disabled
+      }
+      if (rt.automaticActivityDetection.startOfSpeechSensitivity) {
+        aad["startOfSpeechSensitivity"] = rt.automaticActivityDetection.startOfSpeechSensitivity
+      }
+      if (rt.automaticActivityDetection.endOfSpeechSensitivity) {
+        aad["endOfSpeechSensitivity"] = rt.automaticActivityDetection.endOfSpeechSensitivity
+      }
+      if (
+        typeof rt.automaticActivityDetection.prefixPaddingMs === "number" &&
+        Number.isFinite(rt.automaticActivityDetection.prefixPaddingMs)
+      ) {
+        aad["prefixPaddingMs"] = Math.max(0, Math.round(rt.automaticActivityDetection.prefixPaddingMs))
+      }
+      if (
+        typeof rt.automaticActivityDetection.silenceDurationMs === "number" &&
+        Number.isFinite(rt.automaticActivityDetection.silenceDurationMs)
+      ) {
+        aad["silenceDurationMs"] = Math.max(
+          50,
+          Math.round(rt.automaticActivityDetection.silenceDurationMs)
+        )
+      }
+      if (Object.keys(aad).length > 0) {
+        realtimeInputConfig["automaticActivityDetection"] = aad
+      }
+    }
+    if (rt.activityHandling) {
+      realtimeInputConfig["activityHandling"] = rt.activityHandling
+    }
+    if (rt.turnCoverage) {
+      realtimeInputConfig["turnCoverage"] = rt.turnCoverage
+    }
   }
 
   const tools: Array<BidiToolEntry> = []
@@ -133,6 +238,8 @@ export function buildSetupMessage(
         ? { systemInstruction: { parts: [{ text: systemInstruction }] } }
         : {}),
       ...(tools.length > 0 ? { tools } : {}),
+      ...(Object.keys(realtimeInputConfig).length > 0 ? { realtimeInputConfig } : {}),
+      ...(config.proactiveAudio === true ? { proactivity: { proactiveAudio: true } } : {}),
       ...(config.enableSessionResumption !== false
         ? { sessionResumption: resumptionHandle ? { handle: resumptionHandle } : {} }
         : {}),
