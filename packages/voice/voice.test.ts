@@ -1023,6 +1023,6 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     const instr = setup.setup.systemInstruction?.parts[0]?.text ?? ""
     expect(instr).toContain("[VOICE DELIVERY DIRECTION]")
     expect(instr).toContain("Soft attack on consonants, unhurried breathy warmth.")
-    expect(instr).toContain("Slow, steady cadence.")
+    expect(instr).toContain("genuinely conversational")
   })
 })

@@ -6,6 +6,7 @@ import {
   SarahSynthesizedPluginItem,
   lookupSarahEp289Knowledge
 } from "@openagentsinc/shared/sarah-ep289.ts"
+import { renderHighlightedCodeLine } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, ButtonLink, Input } from "@openagentsinc/ui/primitives"
 import { LiveVoiceTranscript, VoiceControlDock } from "@openagentsinc/ui/voice"
@@ -315,7 +316,25 @@ export const SarahEp289Page = Html.component({
               ? h.pre
                   .class("oa-sarah-drawer-code")
                   .attrs({ "data-testid": "sarah-drawer-code-view" })
-                  .children(code.activeFileContent)
+                  .children(
+                    ...code.activeFileContent.split(/\r?\n/).map((line, idx) =>
+                      h.div
+                        .key(`code-line-${idx}`)
+                        .class("oa-sarah-drawer-code-line")
+                        .children(
+                          h.span.class("oa-sarah-drawer-line-no").children(String(idx + 1)),
+                          h.span.class("oa-sarah-drawer-line-src").children(
+                            ...(line.length > 0
+                              ? renderHighlightedCodeLine(
+                                  h,
+                                  line,
+                                  code.activeFilePath ?? undefined
+                                )
+                              : [" "])
+                          )
+                        )
+                    )
+                  )
               : null,
             model.repoError
               ? Alert(h, { color: "danger", variant: "soft", description: model.repoError })

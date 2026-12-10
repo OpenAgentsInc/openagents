@@ -567,12 +567,25 @@ export async function inspectGitHubRepoCode(options: {
 
   const cleanQuery = options.query?.trim() || null
   const requestedPath = options.filePath?.trim().replace(/^\/+/, "") || null
-  let matchedPaths = blobPaths
-    .map((p) => ({ p, score: scoreCodeSearchPath(p, cleanQuery) }))
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score || a.p.localeCompare(b.p))
-    .slice(0, 10)
-    .map((x) => x.p)
+  const requestedDir = requestedPath ? path.posix.dirname(requestedPath) : null
+  let matchedPaths =
+    !cleanQuery && requestedDir && requestedDir !== "."
+      ? blobPaths
+          .filter(
+            (p) =>
+              path.posix.dirname(p) === requestedDir &&
+              CODE_EXT_RE.test(p) &&
+              !p.includes(".test.") &&
+              !p.includes(".stories.")
+          )
+          .sort((a, b) => a.localeCompare(b))
+          .slice(0, 10)
+      : blobPaths
+          .map((p) => ({ p, score: scoreCodeSearchPath(p, cleanQuery) }))
+          .filter((x) => x.score > 0)
+          .sort((a, b) => b.score - a.score || a.p.localeCompare(b.p))
+          .slice(0, 10)
+          .map((x) => x.p)
 
   if (requestedPath && !matchedPaths.includes(requestedPath)) {
     matchedPaths = [requestedPath, ...matchedPaths].slice(0, 10)

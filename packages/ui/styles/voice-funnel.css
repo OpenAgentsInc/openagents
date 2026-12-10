@@ -757,16 +757,35 @@
 
 .oa-sarah-drawer-code {
   margin: 0;
-  padding: 12px;
+  padding: 10px 0;
   border: 1px solid var(--oa-hairline-subtle);
   border-radius: var(--oa-radius-control);
   background-color: var(--oa-surface-1);
   color: var(--oa-ink-primary);
   font-size: 12px;
-  line-height: 1.5;
+  line-height: 1.55;
   overflow: auto;
   max-height: 58vh;
   white-space: pre;
+}
+
+.oa-sarah-drawer-code-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 0 12px;
+}
+
+.oa-sarah-drawer-line-no {
+  flex: 0 0 28px;
+  text-align: right;
+  color: var(--oa-ink-muted);
+  user-select: none;
+}
+
+.oa-sarah-drawer-line-src {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .oa-sarah-drawer-footer {
