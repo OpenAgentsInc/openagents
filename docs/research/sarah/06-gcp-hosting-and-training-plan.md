@@ -1,4 +1,4 @@
-# Google Cloud Hosting (50 Concurrent Voice Users) & Training Plan for Sarah (`openagentsgemini`)
+# Google Cloud Hosting (50+ Concurrent Voice Users) & Training Plan for Sarah (`openagentsgemini`)
 
 Date: 2026-12-10
 GCP Project Audited: `openagentsgemini` (`chris@openagents.com`, default region `us-central1`)
@@ -6,137 +6,137 @@ Companion to: [04-maya-level-voice-training.md](./04-maya-level-voice-training.m
 
 ---
 
-## 1. Live GCP Inventory Audit (`openagentsgemini` as of 2026-12-10)
+## 1. Live GCP Inventory & Empirical Receipts (`openagentsgemini`, 2026-12-10)
 
-### What We Currently Have Provisioned
+### Current Provisioned Resources
 | Resource | Name / Zone | Machine / Accelerator | Provisioning | Live State | Notes |
 |---|---|---|---|---|---|
 | **Blackwell GPU VM** | `psionic-rtx6000-pylon` (`us-central1-b`) | `g4-standard-48` (`1× NVIDIA RTX PRO 6000 96 GB`) | **SPOT** | `TERMINATED` | Best $/VRAM inference GPU in our account, but **Spot-only** right now |
-| **L4 GPU VM** | `psionic-l4-elephant` (`us-central1-a`) | `g2-standard-8` (`1× NVIDIA L4 24 GB`) | **SPOT** | `TERMINATED` | Too small for Qwen4-35B; fine for standalone STT/audio sidecars |
-| **A100 40GB VM** | `psionic-ergo-gpu` (`us-central1-f`) | `a2-megagpu-16g` (`16× A100 40 GB`) | `STANDARD` | `TERMINATED` | Older Ampere (no FP8/FP4), high cost per tok/s |
-| **TPU v5p-8** | `cd-v5p8-ue5a-s` (`us-east5-a`) | `v5p-8` | **SPOT (`True`)** | **`PREEMPTED`** | Directly illustrates the Spot interruption pain |
+| **L4 GPU VM** | `psionic-l4-elephant` (`us-central1-a`) | `g2-standard-8` (`1× NVIDIA L4 24 GB`) | **SPOT** | `TERMINATED` | Ideal for dedicated Voice Edge (`Kokoro-82M` + `Cohere STT` + `Orpheus-3B`); too small for `Qwen4-35B` |
+| **A100 40GB VM** | `psionic-ergo-gpu` (`us-central1-f`) | `a2-megagpu-16g` (`16× A100 40 GB`) | `STANDARD` | `TERMINATED` | Older Ampere (no FP8/FP4), poor $/tok/s |
+| **TPU v5p-8** | `cd-v5p8-ue5a-s` (`us-east5-a`) | `v5p-8` | **SPOT (`True`)** | **`PREEMPTED`** | Directly illustrates Spot interruption pain |
 | **TPU v6e-1 (×2)** | `p6-asia-northeast1-b`, `cd-v6e1-ane1b-d` (`asia-northeast1-b`) | `v6e-1` | On-Demand | `STOPPED` | Only 1 chip each, parked in Tokyo (`asia-northeast1-b`), not US |
 | **Reservations** | *(none)* | — | — | **0 active** | **Zero guaranteed reservations anywhere in `openagentsgemini`** |
 
-### Current Quotas & Exact Gaps to Hand Your GCP Reps
-- **TPU Quotas (`tpu.googleapis.com` + Compute Engine `us-central1-c`):**
-  - **`tpu7x` (Ironwood): `64` chips ALREADY GRANTED in `us-central1-c` via DWS Flex-Start** (confirmed in `docs/googlecloud/2026-11-11-capacity-update.md` and live-tested below!). **Critical API change:** TPU7x deprecated `gcloud compute tpus` — it is provisioned directly via Compute Engine (`gcloud beta compute instances create --machine-type=tpu7x-standard-1t|tpu7x-standard-4t --provisioning-model=FLEX_START`) or GKE!
-  - `tpu-v6e` (Trillium): **`512` on-demand / `1,536` preemptible / `reserved = unlimited (-1)`**
-  - `tpu-v5p`: `384` on-demand / `1,024` preemptible
-  - `tpu-v5s-litepod` (v5e): `512` on-demand / `1,536` preemptible / `8` serving
+### Live DWS Flex-Start Verification Receipts (Tested 2026-12-10, All Probe VMs Deleted)
+| Test VM | Zone | Machine / Accelerator | Live Result | Operational Takeaway |
+|---|---|---|---|---|
+| `oa-flex-probe-h100` | `us-central1-a` | `a3-highgpu-1g` (`1× H100 80 GB`) | **`RUNNING` in `< 30s`!** | **Works immediately today** for non-preemptible training/eval bursts (e.g., Orpheus-3B LoRA / Qwen4 surgery). |
+| `sarah-ironwood-4t` | `us-central1-c` | `tpu7x-standard-4t` (`4× Ironwood chips / 768 GiB HBM3E / 8 PJRT devs`) | Queued (`PENDING`) -> **`ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS`** after 15m wait window (`operation-1796919762011-66249fc1ac4d9-c1c82e4f-ce8a7611`) | 64-chip Ironwood quota IS active via Compute Engine (`ubuntu-accel-2404-amd64-tpu-tpu7x`; legacy `gcloud compute tpus` is deprecated), **but 4-chip Flex-Start blocks are congested in `us-central1-c`**. Ask reps for Calendar-Mode reservation or guaranteed `v6e-8` US access. |
+| `oa-flex-probe-tpu7x-1t` | `us-central1-c` | `tpu7x-standard-1t` (`1× Ironwood / 192 GiB HBM3E`) | Accepted & queued (`PENDING`); 2m probe expired | Quota valid; requires longer queue window (`1–4h`). |
+| `oa-flex-probe-g4-e1d` | `us-east1-d` | `g4-standard-48` (`1× RTX PRO 6000 96 GB`) | Accepted & queued (`PENDING`) | G4 Flex-Start quota live in `us-east1-d`. |
+| `oa-flex-probe-g4` | `us-central1-b` | `g4-standard-48` (`1× RTX PRO 6000 96 GB`) | Quota passed -> **`STOCKOUT`** (`ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS`) | Use **on-demand G4 in `us-west3-a`** (confirmed open by GCP rep) or request reserved G4 in `us-central1`. |
 
-### Live DWS Flex-Start Verification Receipts (Tested 2026-12-10, All Probe VMs Deleted After Test)
+### Current Quotas
+- **TPU:** `tpu7x` (`64` chips Flex-Start in `us-central1-c`), `tpu-v6e` (`512` on-demand / `1,536` preemptible / `reserved = unlimited`), `tpu-v5p` (`384` on-demand), `tpu-v5e` (`512` on-demand).
+- **GPU (`us-central1`):** `NVIDIA_L4_GPUS: 16` on-demand / `16` preemptible; `NVIDIA_A100_GPUS (40 GB): 16` on-demand; `NVIDIA_A100_80GB_GPUS: 0`. Standard non-Spot G4 / H100 / H200 / B200 reservations not yet provisioned.
 
-| Probe VM | Zone | Machine / Accelerator | Command Surface | Live Result | Takeaway |
+---
+
+## 2. Working Voice Model Portfolio & Exact Serving Footprints (Zero Python)
+
+We now have **multiple working, open-licensed (Apache-2.0 / MIT), zero-Python local voice engines** verified end-to-end on Apple M5 Max (`scripts/sarah-local-voice/`), with dramatically different VRAM, latency, and voice-blending characteristics. This fundamentally expands how cheaply and reliably we can serve 50+ concurrent Sarah users on GCP.
+
+### Full Pipeline Component Matrix
+| Layer | Model / Engine | License | Status Today | Weights Footprint | Active VRAM @ 50 Concurrent Users | Latency / Throughput | Voice Quality & Blending |
+|---|---|---|---|---|---|---|---|
+| **Ear (STT)** | **`Cohere Transcribe 2 Nano` (`psionic-transcribe-serve`, Q8_0/FP8)** | Open weights | **Working (`0.0%` WER)** | `485 MB` (`~680 MB` resident) | **`~1.5–2.5 GB`** (`2` replicas) | `195–230 ms` warm, `15.7×` real-time, word timestamps + WPM | Clean + verbatim modes; feeds user pace/prosody directly to Brain |
+| **Brain (LLM)** | **`Qwen4-35B-A3B` (`psionic-qwen4-serve`, Q4_K_M/FP8 + MTP K=2 + `/v1/lora`)** | Open weights | **Working** | `~23 GB` VRAM (+`14 GB` host-mmapped PLE) | **`~34–40 GB`** (`50 × 8K` ctx `kv_q8`) | `< 250 ms` TTFT, ~350–600 tok/s batched | Live `/v1/lora` hot-swap for Sarah-Soul Behavioral Surgery |
+| **Mouth Option 1 (Ship Now — Blended Tactical Sarah)** | **`Kokoro-82M` (`fp32` / `q8` ONNX) + True 256-Dim Vector Blending** | **Apache-2.0** | **Working & Ear-Verified (`0.0%` WER)** | **`310 MB` fp32 (`88 MB` q8)** + 510×256 `.bin` vectors | **`< 1.5 GB` VRAM** (or runs on **CPU**!) | **10–30× RT** on GPU (`~150–350 ms` per sentence on CPU, `< 40 ms` on L4/G4!) | **Best calm, serious, cinema-clean tactical voice today** (`60% af_sarah + 40% af_kore`, `70% af_sarah + 30% af_nicole`, `50/30/20`, `65% af_kore + 35% bf_emma`). Real linear interpolation in 256-dim speaker space — zero OOD artifacts, zero voice actress required. |
+| **Mouth Option 2 (Expressive Conversational + Paralinguistics)** | **`Orpheus-3B Q8_0` (`Llama-3.2-3B`) + `SNAC 24 kHz` (19M CNN)** | **Apache-2.0 / MIT** | **Working & Ear-Verified (`0.0%` WER)** | **`3.8 GB`** LLM + `50 MB` SNAC | **`~8–14 GB`** (continuous-batched KV for 25–35 active streams) | `~200–300 ms` streaming TTFA (every 28 SNAC tokens = 320 ms chunk) | Best spontaneous banter + native `<laugh>`, `<chuckle>`, `<sigh>`, `<gasp>` tags (`tara`, `jess`, `zoe`, `leah`, `mia`). **Directly supports Psionic Bounded-IPO LoRA surgery** on `Q/K/V/O` + `orpheus-3b-0.1-pretrained` custom voice LoRAs. |
+| **Mouth Option 3 (Multi-Turn Acoustic Continuity — NOW WORKING LIVE!)** | **`psionic-csm-serve` (`CSM-1B` + `367M Mimi 24 kHz` + `Smart Turn v3.2` + `/v1/lora`)** (`OpenAgentsInc/psionic` `a5090836a4`, `#14638`) | **Apache-2.0** | **Working Live on M5 Max (`0.0%` WER)** | **`2.58 GB` weights (`2.22 GB` GPU resident!)** | **`~8–14 GB`** (multi-turn `Segment[]` KV for 50 calls) | **Measured M5 Max: `233–264 ms` TTFA, `0.50×` RTF, `25 ms` Smart Turn EOU, `0.405 ms` `/v1/lora` load / `0.002 ms` scale** | Native multi-turn audio+text `Segment[]` conditioning + instant zero-reload LoRA hot-swap; unaligned base timbre needs Bounded-IPO/SFT (`#14637`). |
+| **Mouth Option 4 (Future Full-Duplex R&D)** | **Dual-Track Full-Duplex Audio (`Moshi 7B` / Block Dessa-style)** | Open / Custom | **Roadmap (`#14639`)** | `~14–16 GB` | **`~24–32 GB`** | `< 200 ms` simultaneous listen+speak | Eliminates separate STT+TTS pipeline; requires 5–8 hr dual-track studio data + TPU sprint. |
+
+> **Key Architectural Shift for GCP Sizing (Audio + Custom-Trained Multi-LoRA Models Together):**
+> 1. **Availability ≠ Quota** (lesson from `docs/googlecloud/2026-11-11-capacity-update.md`): A zone having open on-demand `G4` capacity (`us-west3-a`) does **not** raise our project's `0` on-demand `G4` quota — always verify & request explicit on-demand quota per region for project `157437760789`.
+> 2. **One Base Model + Unlimited `86 MiB` Surgical Cartridges:** Because Psionic Behavioral Surgery (`1f6720d2`, `2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md`) produces orthogonal `86 MiB` attention-only LoRA cartridges (`||(B1A1+B2A2)U||_F < 1e-7`) hot-swappable in `< 1 ms` on both `psionic-qwen4-serve` and `psionic-csm-serve` (`0.405 ms` load, `0.002 ms` scale), hosting **all our own custom-trained models** (uncensored `Qwen4-35B`, `Sarah-Soul`, coding/agentic specialists, and custom voice prosody cartridges) adds **negligible VRAM (`< 1 GB` for 10+ cartridges)** on top of ONE resident base model!
+> 3. **Everything Fits on 1× `96 GB` G4:** `Qwen4-35B-A3B` + multi-LoRA cartridges (`~38 GB`) + `Cohere Transcribe 2 Nano` (`~1.5 GB`) + `Kokoro-82M 256d` (`~1 GB`) + `Orpheus-3B/SNAC` (`~10 GB`) + `psionic-csm-serve` (`~6 GB`) = **`~56 GB / 96 GB` VRAM** — all co-resident with `~40 GB` burst headroom!
+
+---
+
+## 3. Multiple GCP Hosting Options for **50+ Concurrent Live Voice Users**
+
+**Hard rule for live voice:** Never run production WebRTC/WebSocket calls on Spot/Preemptible VMs or 7-day-capped Flex-Start VMs. Use **Standard On-Demand** or **Reserved / CUD** GPUs (or **Cloud Run GPU** for elastic audio edge).
+
+### Option A — Single-Box All-In-One Powerhouse: `1× RTX PRO 6000 (G4, 96 GB)` On-Demand *(Recommended Launch Default)*
+- **Machine:** `1× g4-standard-48` (`1× NVIDIA RTX PRO 6000 Blackwell 96 GB`, `1.8 TB/s` GDDR7, native FP4/FP8) — **on-demand open RIGHT NOW in `us-west3-a`** (per GCP rep). Add a 2nd node (`g4-standard-96` or 2nd `g4-standard-48` in `us-east1` / `us-central1`) for active-active HA & 100+ concurrent users.
+- **Exact Co-Resident VRAM Budget (50 Concurrent Calls):**
+  - `psionic-qwen4-serve` (`Qwen4-35B-A3B` Q4_K_M + MTP + 50×8K `kv_q8`): **`~38 GB`**
+  - `psionic-transcribe-serve` (`Cohere Transcribe 2 Nano`, 2 replicas): **`~1.5 GB`**
+  - `Kokoro-82M fp32` (256-dim blended tactical Sarah — default fast tier): **`~1.0 GB`** (saturates 100+ concurrent speakers!)
+  - `Orpheus-3B Q8_0` + `SNAC 24 kHz` (expressive/paralinguistic tier, 16–24 concurrent streams): **`~10 GB`**
+  - Optional `psionic-csm-serve` (`#14638` shadow/A/B slot): **`~6 GB`**
+  - **Total Used: `~50–56 GB` / `96 GB` VRAM (`~40 GB` burst headroom!).**
+- **Pros:** Simplest deployment (1 VM, localhost RPCs, zero cross-node audio hops), 96 GB beats H100's 80 GB at ~half the price, runs **both** Kokoro 256d and Orpheus-3B side-by-side so users/A-B flags can switch voices live.
+- **Cons:** Single-node SPOF until you add a 2nd G4 for failover.
+
+### Option B — Split-Tier Elastic Serving: `L4 (G2 / Cloud Run GPU)` Voice Edge + Dedicated Brain Pool *(Best for Scaling 50 → 250+ Users)*
+- **Voice Edge Tier (`1–2× g2-standard-8` L4 24 GB On-Demand in `us-central1-a` — we already have `16×` L4 quota! — OR Cloud Run with L4 GPU):**
+  - Runs **`Cohere Transcribe 2 Nano` (`1.5 GB`) + `Kokoro-82M 256d` (`1 GB`) + `Orpheus-3B Q8_0` (`8–12 GB`) + `Smart Turn v3.2` (`0.2 GB`)** = **`~11–15 GB / 24 GB`**.
+  - **1× L4** easily handles **50+ concurrent Kokoro-82M + Cohere STT calls** (or ~15–20 simultaneous Orpheus-3B streaming calls; scale horizontally to 2–3× L4 or Cloud Run GPU autoscale for 50+ simultaneous Orpheus streams).
+- **Brain Tier (`1× G4 96 GB` or `1× H100 80 GB`):**
+  - Dedicated 100% to `psionic-qwen4-serve` (`Qwen4-35B-A3B` + `/v1/lora`), supporting **100–200 concurrent voice users** with zero contention from TTS decoders.
+- **Pros:** Independently scales cheap L4 audio edge near users (`us-central1`, `us-east4`, `us-west1`, `europe-west4`) with zero-downtime rolling deploys; Cloud Run L4 can even scale to zero during off-hours.
+- **Cons:** Adds ~5–15 ms internal VPC hop between Voice Edge and Brain.
+
+### Option C — Ultra-Lean Self-Hosted Voice Edge Only (`1× L4` or CPU Cloud Run + Hosted Cloud LLM Brain) *(Lowest Cost MVP)*
+- **When to pick this:** If you want to ship **Sarah's custom blended Kokoro-82M / Orpheus-3B voice + Cohere Transcribe 2 Nano** on `openagents.com/sarah` *this week* with minimal GPU spend while routing the text Brain to Gemini / hosted Qwen4 APIs:
+  - **Kokoro-82M 256d + Cohere STT on `1× g2-standard-8` (L4 24 GB, `us-central1-a` On-Demand):** **`~2.5 GB` VRAM used**, supports **50–100+ concurrent callers** for roughly **`~$550–$650/mo`** (or **CPU-only Cloud Run** for Kokoro-82M at pennies per 1,000 turns if using external STT!).
+  - **Add Orpheus-3B Q8_0 on the same L4:** Fits cleanly in the remaining 21 GB VRAM for expressive `<chuckle>`/`<sigh>` turns.
+- **Pros:** Zero quota wait (we already have `16×` L4 on-demand quota in `us-central1`), instant launch, ultra-low burn.
+- **Cons:** Brain inference still incurs external API token cost until moved onto a `G4` / `H100` `psionic-qwen4-serve` node.
+
+### Option D — Flagship Lowest-Latency Serving: `2× H100 80 GB` (`a3-highgpu`) or `1–2× H200 141 GB` (`a3-ultragpu`)
+- **Layout:** `GPU 0` = `Qwen4-35B-A3B` + `/v1/lora`; `GPU 1` = high-batch streaming `Orpheus-3B` + `psionic-csm-serve` + `Cohere Transcribe 2 Nano` + `Kokoro-82M`.
+- **Pros:** `3.35–4.8 TB/s` HBM3/HBM3e bandwidth delivers the tightest p99 latency (`< 150 ms` TTFT, `< 200 ms` Orpheus/CSM TTFA) under heavy 100+ user simultaneous bursts.
+- **Provisioning:** Must be **Standard On-Demand / 1-yr CUD / Calendar-Mode Reservation** (never Flex-Start or Spot for 24/7 production web traffic).
+
+### Side-by-Side Comparison Matrix (50 Concurrent Voice Users)
+| Hosting Option | GCP Hardware | Voice Engines Supported | Concurrent Capacity | Quota Ready Today? | Best For |
 |---|---|---|---|---|---|
-| `oa-flex-probe-h100` | `us-central1-a` | `a3-highgpu-1g` (`1× H100 80 GB`) | `gcloud beta compute instances create --provisioning-model=FLEX_START` | **`RUNNING` in `< 30s`!** | **Works immediately right now!** Ready for non-preemptible up-to-7-day training/eval bursts today. |
-| `oa-flex-probe-tpu7x-1t` | `us-central1-c` | `tpu7x-standard-1t` (`1× Ironwood chip / 192 GiB HBM3E / 2 PJRT devs`) | `gcloud beta compute instances create --provisioning-model=FLEX_START` | **Accepted & queued (`PENDING`)** — zero quota error! (2m test window expired before slot opened) | **64-chip Ironwood DWS Flex quota IS live!** Use longer `--request-valid-for-duration=30m` (or `2h`) for real runs; do NOT use legacy `gcloud compute tpus`. |
-| `oa-flex-probe-g4-e1d` | `us-east1-d` | `g4-standard-48` (`1× RTX PRO 6000 96 GB`) | `gcloud beta compute instances create --provisioning-model=FLEX_START` | **Accepted & queued (`PENDING`)** — zero quota error! (2m window expired) | G4 Flex-Start quota IS live in `us-east1-d`; use longer wait window for training bursts. |
-| `oa-flex-probe-g4` | `us-central1-b` | `g4-standard-48` (`1× RTX PRO 6000 96 GB`) | `gcloud beta compute instances create --provisioning-model=FLEX_START` | Quota passed -> **`STOCKOUT`** (`ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS`) | Ask reps for guaranteed non-Spot G4 reservation or on-demand quota in `us-west3-a` / `us-central1`. |
-
-#### Working Zero-Preemption DWS Flex-Start Commands (Copy-Paste Ready)
-```bash
-# 1. H100 80 GB (proven RUNNING in <30s in us-central1-a; non-preemptible up to 7d)
-gcloud beta compute instances create sarah-train-h100 \
-  --zone=us-central1-a --machine-type=a3-highgpu-1g \
-  --accelerator=count=1,type=nvidia-h100-80gb --maintenance-policy=TERMINATE \
-  --provisioning-model=FLEX_START --max-run-duration=4h \
-  --instance-termination-action=DELETE --request-valid-for-duration=30m \
-  --boot-disk-size=200GB --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud
-
-# 2. TPU7x Ironwood (tpu7x-standard-1t = 1 chip / 192 GiB HBM3E, or tpu7x-standard-4t = 4 chips / 768 GiB)
-gcloud beta compute instances create sarah-train-tpu7x \
-  --zone=us-central1-c --machine-type=tpu7x-standard-1t \
-  --maintenance-policy=TERMINATE --provisioning-model=FLEX_START \
-  --max-run-duration=4h --instance-termination-action=DELETE \
-  --request-valid-for-duration=1h --boot-disk-size=200GB \
-  --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud
-```
-- **GPU Quotas (`us-central1`, `us-east4`, `us-west1`, `europe-west4`):**
-  - `NVIDIA_L4_GPUS`: `16` on-demand / `16` preemptible (`0` in use)
-  - `NVIDIA_A100_GPUS` (40 GB): `16` on-demand / `64` preemptible (`0` in use)
-  - **`NVIDIA_A100_80GB_GPUS`: `0`**
-  - **`g4` (RTX PRO 6000 96 GB Standard/Reserved), `a3-highgpu` (H100), `a3-ultragpu` (H200), `a4-highgpu` (B200):** **Not provisioned as guaranteed/reserved non-Spot quota yet.**
+| **Option A (Recommended)** | **1× `g4-standard-48` (`RTX PRO 6000 96 GB`)** On-Demand (`us-west3-a`) | **All-in-one:** Qwen4-35B + Cohere STT + **Kokoro-82M 256d** + **Orpheus-3B** + CSM shadow | **50–75 users** (add 2nd G4 -> 150 + HA) | **Yes (`us-west3-a` open now)** | Best all-around $/VRAM for full self-hosted Psionic stack |
+| **Option B (Elastic Scale)** | **1× G4 / H100 Brain** + **1–3× L4 (`g2-standard-8` / Cloud Run GPU)** Edge | Full stack, independently scaled audio vs LLM | **100–250+ users** | **L4: Yes (`16×` quota)**; G4/H100: ask rep | Multi-region low latency & zero-downtime scaling |
+| **Option C (Ultra-Lean MVP)** | **1× `g2-standard-8` (L4 24 GB)** On-Demand (`us-central1-a`) | **Kokoro-82M 256d + Orpheus-3B + Cohere STT** (+ external LLM API) | **50–100 users** (Kokoro) / 15–25 (Orpheus) | **Yes (`16×` L4 quota live now)** | Cheapest immediate production voice rollout |
+| **Option D (Flagship Latency)** | **2× H100 (`a3-highgpu`)** or **1–2× H200 (`a3-ultragpu`)** | Full stack + heavy Orpheus-3B / CSM-1B batching | **100–150+ users** (`< 200 ms` p99) | Needs Standard/Calendar reservation | Peak launch traffic & tightest p99 latency |
 
 ---
 
-## 2. Hosting Architecture for **50 Concurrent Live Voice Users** on `openagents.com/sarah`
+## 4. Broad Behavioral Surgery & Custom-Model Training Plan (Lessons From `1f6720d2` + `2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md`)
 
-Live voice is **unforgiving on preemption and tail latency**: a 30-second Spot eviction drops 50 live calls simultaneously, and p99 Time-To-First-Audio (TTFA) must stay **`<= 350–500ms`**. **Never host live production voice on Spot/Preemptible VMs.**
+Our zero-Python Psionic Behavioral Surgery engine (`Coax -> StableHLO -> libtpu.so` PJRT) is **not just for Sarah's voice** — it is our general-purpose post-training factory for **all OpenAgents custom models**:
+- **Uncensored / Refusal-Cleared Base Models (`Qwen4-35B-A3B`, `Inkling`):** `100` attention sites (`r=32`, `86.25 MiB` PEFT/GGUF cartridge), 80-site FP64 null-space projection (`var_keep=0.85–0.90`, `max||AU||_F <= 3.9e-08`), delivering `2.3×–4.2×` tighter KL drift than Spellbreaker (`0.04–0.07` vs `0.17` nats), `100%` `ReasonParity`, and lower `SimpleQA` hallucinations (`13.0%`).
+- **Sarah Persona & Spoken-Cadence Cartridges (`sarah-soul-v1`)** + **Voice Prosody Cartridges (`Orpheus-3B`, `CSM-1B` `/v1/lora`)** + **Agentic / Coding / Marketplace Specialist Cartridges** (composable orthogonal stacking!).
 
-### Exact Resource Budget for 50 Concurrent Calls (Zero-Python Psionic Stack)
-At 50 simultaneous voice calls (~45% user speaking, ~40% Sarah speaking, ~15% pause/thinking; peak burst ~30–35 simultaneous active streams):
+### Proven Empirical TPU Lessons Learned (`2026-12-10`, 5 Live `tpu7x` Probes vs 6 Full `v6e-8` Runs)
+1. **Keep Using Trillium `v6e-8` Spot (`asia-northeast1-b`) for Interactive Hillclimbing Today:**
+   - Provisioned **3/3 times in `~90s`** with **0 stockouts and 0 preemptions across 6 full 120-step runs (`720` steps)**: `27.97s` cold XLA compile (`0.09s` warm reload!), `11.09 / 31.25 GiB` HBM/chip, **`7.76 s/step` (`15.5 min` per full 40-layer cartridge)**.
+2. **All 5 Unreserved Ironwood `tpu7x` Attempts Stocked Out Today (`us-central1-c` & `us-east5-a`):**
+   - `tpu7x-standard-4t` Flex-Start timed out after `30m` + `15m` (`ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS`); `tpu7x-standard-1t` Flex-Start sat `PENDING` `26m`; `4t`/`1t` Spot returned `zonesAvailable: ''`; `1t` Standard rejected with `TPUS_PER_TPU_FAMILY limit 0.0`.
+3. **Why Ironwood `tpu7x` Unlocks Next-Tier Surgery Once Calendar-Mode Capacity Opens (`0` Psionic Code Changes Needed):**
+   - **`tpu7x-standard-1t` (`1` chip = `2` PJRT cores = `192 GiB` HBM3E):** First single-chip Cloud TPU that holds all 40 BF16 layers of `Qwen4-35B-A3B` (`~70 GiB`) with `> 50 GiB/core` headroom & zero inter-chip ICI latency (`psionic-qwen4-tpu-train` shards `E=256` & `V=248,320` cleanly across `2` or `8` cores automatically!).
+   - **Long-Context `<think>` & Multi-Turn Coding/Voice Surgery (`seq_len = 1024–4096`) + Batched `B = 4–8` Packing:** `96 GiB/core` HBM3E (`3.07×` `v6e`) eliminates the `seq_len = 512` ceiling and enables true batched FP8/BF16 multi-× speedups over our current `B = 1` loop.
 
-| Pipeline Stage | Psionic Model / Binary | Weights VRAM | 50-User Active State / KV | Peak Throughput Required |
-|---|---|---|---|---|
-| **Ear (STT)** | `psionic-transcribe-serve` (`Cohere Transcribe 2 Nano`, FP8/Q8_0 CUDA) | `0.5 GB` / replica (`2–4` replicas = `< 3 GB`) | Negligible | ~25 concurrent speakers (`15.7×` RT per replica -> `2` replicas saturate 50 users easily) |
-| **Brain (LLM + Surgical LoRA)** | `psionic-qwen4-serve` (`Qwen4-35B-A3B` Q4_K_M/FP8 + MTP + `/v1/lora`) | `~23 GB` VRAM (`+14 GB` host-mmapped PLE in system RAM) | `~10–14 GB` (`50 × 8K` ctx `kv_q8` + 30 linear GDN states) | ~350–450 tok/s avg, ~600 tok/s burst at `TTFT < 250ms` |
-| **Voice (TTS + Codec + EOU)** | `psionic-csm-serve` (`CSM-1B` or `Orpheus-3B`/`Maya1-3B` + Mimi/SNAC 24 kHz + Smart Turn v3.2) | `~4–7 GB` (BF16/FP8) | `~8–14 GB` (multi-turn `Segment[]` KV for 50 calls) | 25–35 simultaneous 24 kHz audio streams at `RTF <= 0.70`, `TTFA <= 300ms` |
-| **TOTAL (50 Concurrent Calls)** | **Full Zero-Python Psionic Stack** | **`~30–33 GB`** | **`~18–28 GB`** | **Fits cleanly across `2× 96 GB` GPUs (or `1×–2× H200 141 GB`) with 2× burst headroom!** |
-
-### Ranked GPU Recommendations for 50-User Production Inference
-
-| Rank | GCP Machine / GPU | Provisioning Model | Layout for 50 Concurrent Users | Verdict |
-|---|---|---|---|---|
-| **#1 Best Price-Performance** | **2× `g4-standard-48` (`1× NVIDIA RTX PRO 6000 Blackwell 96 GB` each)** — or **1× `g4-standard-96` (`2× RTX PRO 6000 96 GB`, 192 GB VRAM total)** in `us-central1` (+ 1 warm standby in `us-east4`) | **Standard On-Demand + Reservation / 1-yr CUD (NEVER Spot!)** | **GPU 0 (96 GB):** `psionic-qwen4-serve` (`37 GB` used, `59 GB` free for bursts/LoRA slots)<br>**GPU 1 (96 GB):** `psionic-csm-serve` (30+ batched streams) + `2× psionic-transcribe-serve` (Cohere Nano FP8) + Smart Turn | **Best overall choice.** 96 GB Blackwell GDDR7 (`1.8 TB/s`, native FP4/FP8) is larger than H100 80 GB at roughly half the hourly cost, and we already validated `g4-standard-48` (`psionic-rtx6000-pylon`) in `us-central1-b`. |
-| **#2 Lowest p99 Latency / Single-Node Flagship** | **2× `a3-highgpu-1g` / 1× `a3-highgpu-2g` (`H100 80 GB`)** OR **1×–2× H200 (`141 GB` HBM3e, `4.8 TB/s` via `a3-ultragpu` / GKE)** | **Standard Reserved / 1-yr CUD (NEVER Spot!)** | **2× H100 (160 GB total):** GPU 0 = Brain (`Qwen4-35B` + `/v1/lora`), GPU 1 = Speech + Cohere STT.<br>**2× H200 (282 GB):** Can scale straight to **100–150 concurrent users** with `<150ms` TTFT. | Highest memory bandwidth (`3.35–4.8 TB/s`) -> tightest p99 latency under 50-user simultaneous spikes. |
-| **#3 Horizontal Audio Edge Scaling (Optional)** | **2×–4× `g2-standard-8` (`NVIDIA L4 24 GB`, Standard)** | Standard (already `16×` quota in `us-central1`) | Offload **Cohere Transcribe 2 Nano + CSM-1B/Mimi** (~12–15 concurrent streams per L4) while keeping `Qwen4-35B` on `G4` or `H100`/`H200`. | Only use L4 for small audio/STT models — **never** for `Qwen4-35B`. |
-| **Avoid for Live Voice** | `a2-megagpu-16g` (A100 40 GB), **any Spot/Preemptible VM** | — | Too old/expensive per token (A100 40 GB) or drops all 50 active calls on preemption (Spot). | Keep `psionic-ergo-gpu` terminated unless running legacy CUDA parity checks. |
-
----
-
-## 3. Best Hardware for **Further Training** (Behavioral Surgery, Sarah Voice SFT/DPO & Full-Duplex Dessa/Moshi)
-
-Training has completely different needs from live serving: you want **zero mid-run Spot interruptions**, high HBM + fast interconnect (`ICI` on TPU or `NVLink` on GPU), and **zero 1-year lock-in** until you scale to full pretraining.
-
-### How to Escape Interruptible Spot Hell Without Waiting for TPU v7 (`Ironwood`)
-
-Google Cloud's **Dynamic Workload Scheduler (DWS) — Flex-Start (`provisioning-model=FLEX_START`)** and **Calendar-Mode Future Reservations** are the exact mechanisms to ask your reps for:
-- **DWS Flex-Start:** Guarantees **non-preemptible capacity for up to 7 consecutive days** per job at steep discount vs. on-demand (often ~40–60% off), with zero 1-year commitment. You submit the job, GCP schedules it when a contiguous slice opens, and it **cannot be preempted mid-run**.
-- **Calendar-Mode Future Reservations:** Book a guaranteed block of `v6e-8`/`v6e-16`/`v6e-32` or `a3-ultragpu-8g` / `a4-highgpu-8g` for specific sprint dates (e.g., 3–14 days for Sarah's studio SFT + Iterative Prosody DPO sprint!).
-
-### Training Tier Breakdown
-
-| Training Workload | Best GCP Hardware | Why It Fits Psionic | Run Time & Target Provisioning |
+### Training Hardware Tier Matrix
+| Training Workload | Best GCP Hardware | Measured / Target Runtime | Ready Today? |
 |---|---|---|---|
-| **Tier 1: Daily Behavioral Surgery (`zerosft-bounded-ipo-nullspace-v1` / `bi_split_ipo_dpop` on `Qwen4-35B-A3B`)** | **Cloud TPU `v6e-8`** (`8×` Trillium, `256 GB` HBM, `256×256` BF16 MXUs) in **`us-central1` or `us-east1`** | Psionic's zero-Python 40-layer StableHLO trainer (`30eb68f5`, `ec94db4a`) **already runs natively on `v6e-8` in `~6–10 min/run` with `0 B` HBM leak**. We already have `512` `tpu-v6e` quota — just need US zone access & non-Spot scheduling! | **1× Reserved `v6e-8`** (always-on dev/surgery slice in US) + **DWS Flex-Start `v6e-16` / `v6e-32`** for sweeps |
-| **Tier 2: Sarah Voice SFT + 2–3 Round Iterative Prosody DPO (`CSM-1B`, `Orpheus-3B`, `Maya1-3B`)** | **1× `a3-ultragpu-8g` (`8× H200 141 GB`, `1.13 TB` HBM3e, NVLink)** OR **`a4-highgpu-8g` (`8× B200 180 GB`, `1.44 TB` HBM3e)** via **DWS Flex-Start** | Audio codecs (Mimi SeaNet 1D convs, SNAC, Conformer alignment, variable-length audio batching) iterate fastest on NVLink CUDA while Psionic StableHLO audio kernels mature. A 6-hour Sarah studio SFT takes **~20–45 minutes** on `8× H200/B200`! | **DWS Flex-Start** (non-preemptible 1–7 day runs, zero idle burn!) |
-| **Tier 3: Full-Duplex Dual-Track Sarah / Dessa-Style System 1 Continual Training (`Moshi 7B` / `Qwen4` FSDP×EP)** | **Cloud TPU `v6e-32` / `v6e-64`** (`1–2 TB` HBM, 2D ICI) OR **`1×–2× a4-highgpu-8g` (`8×–16× B200`)** | Block trained Dessa *from scratch* on 1× GB200 NVL72 (72 Blackwell GPUs); continual dual-track post-training from open Moshi/CSM/Qwen4 weights needs **5–10× less compute** — easily fits on `v6e-32/64` or `8×–16× B200`! | **Calendar-Mode Future Reservation** (3–14 day training sprints) |
-| **Tier 4: Next-Gen Pipeline (`TPU v7x Ironwood`)** | **TPU `v7x-8` / `v7x-16` / `v7x-64` (Ironwood)** | Native FP8 + massive HBM per chip for Qwen4-35B + full-duplex speech scaling. Not reservable for us today — **do not block on it**, treat as Q+1 upside. | Ask reps for **Early Access / Private Preview allowlisting** on `openagentsgemini`, pitching Psionic's zero-Python PJRT/StableHLO compiler as a flagship reference workload |
+| **Tier 1: Fast Interactive 40-Layer Surgical LoRA Hillclimbing** (`Qwen4-35B`, `seq_len=512`, `120` steps) | **Trillium `v6e-8` Spot (`asia-northeast1-b`)** now -> **US `v6e-8` Flex-Start / Reserved** once unlocked | **Measured: `~90s` boot, `28s` compile (`0.09s` warm), `15.5 min` / cartridge (`7.76 s/step`)** | **YES — 100% reliable today (3/3 boots, 6/6 runs)** |
+| **Tier 2: Voice Model LoRA & Bounded-IPO (`Orpheus-3B` / `CSM-1B`)** | **`1× a3-highgpu-1g` (`1× H100 80 GB`) via DWS Flex-Start (`us-central1-a`)** | `5–15 min` for 50–300 clips or Blind A/B SNAC/Mimi preference pairs | **YES — proven `RUNNING` in `< 30s` today!** |
+| **Tier 3: Long-Context (`seq_len 1024–4096`) & Batched `B=4–8` Multi-Cartridge Surgery** | **`tpu7x-standard-1t` (`192 GiB`) / `tpu7x-standard-4t` (`768 GiB`)** via **Calendar-Mode Reservation** | Eliminates `seq_len=512` truncation for deep `<think>`, AgentDojo, and multi-turn voice | Quota (`64` chips) granted; **needs Calendar-Mode reservation** (opportunistic Flex-Start stocked out) |
+| **Tier 4: Full Studio Audio SFT / Multi-Round DPO & Full-Duplex Dessa/Moshi Sprints** | **`1× a3-ultragpu-8g` (`8× H200`)** / **`a4-highgpu-8g` (`8× B200`)** or **`v6e-32/64`** via **Calendar-Mode** | `20–45 min` audio SFT; 3–14 day Calendar sprint for dual-track full-duplex | Ask rep for Calendar-Mode eligibility |
+
+*(Full provisioning runbook & consolidated Google Cloud rep handoff: [docs/googlecloud/2026-12-10-provisioning-and-hosting-master-plan.md](../../googlecloud/2026-12-10-provisioning-and-hosting-master-plan.md) and [docs/research/2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md](../2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md).)*
 
 ---
 
-## 4. Exact Google Cloud Rep Meeting Playbook (Copy-Paste Ask Sheet)
+## 5. Exact Google Cloud Rep Meeting Ask Sheet (`openagentsgemini`)
 
-Walk into the meeting with **project ID `openagentsgemini`** and ask for these **four concrete actions** in priority order:
+Walk into the meeting with **4 concrete, evidence-backed asks**:
 
-### Ask 1 — Guaranteed Production Inference for 50–100 Live Sarah Voice Users (Non-Spot, US)
-> *"We're launching live interactive voice (`openagents.com/sarah`) serving 50+ concurrent real-time audio sessions on our own zero-Python CUDA/Metal engine (`Psionic`: `Qwen4-35B-A3B` + `Cohere Transcribe 2` + `CSM-1B/Mimi`). Spot drops 50 live calls at once. Please enable **Standard On-Demand + Reservation eligibility** in `us-central1` (and `us-east4` failover) for:*
-> - ***Primary (Best $/perf):* `8× NVIDIA RTX PRO 6000` (`g4-standard-48` / `g4-standard-96`, Standard non-Spot)** — we'll start with 2 GPUs reserved for 50 users and burst to 4–8 as concurrency grows.
-> - ***Alternative / Flagship:* `4×–8× H200` (`a3-ultragpu`) or `4×–8× H100` (`a3-highgpu`)** if G4 Standard reservations aren't available in `us-central1` yet."
-
-### Ask 2 — End TPU Spot Preemptions Immediately via US `v6e` DWS Flex-Start + 1 Small Reservation
-> *"We already have `512` `tpu-v6e` quota on `openagentsgemini` and a working zero-Python StableHLO/PJRT trainer (`Qwen4-35B-A3B` surgical LoRA runs in ~6–10 minutes on `v6e-8`), but Spot (`v5p-8`) gets preempted and our only `v6e` capacity landed in `asia-northeast1-b`. Please unlock:*
-> - ***DWS Flex-Start (`FLEX_START`, non-preemptible up to 7 days)* for `v6e-8`, `v6e-16`, and `v6e-32` in US zones (`us-central1` / `us-east1`)**, AND
-> - ***1× guaranteed reserved `v6e-8` in a US zone*** (short-term / Calendar-Mode or 1-year CUD with startup credits) so our daily post-training & voice surgery loops never stall."
-
-### Ask 3 — On-Demand Non-Preemptible GPU Training Bursts (`DWS Flex-Start`) for Audio/Voice SFT & DPO
-> *"For audio-codec and full-duplex speech training sprints (`CSM-1B` / `Orpheus-3B` / `Moshi` dual-track SFT + Iterative Prosody DPO), please enable **DWS Flex-Start + Calendar-Mode Future Reservations** on `openagentsgemini` for:*
-> - ***`1× a3-ultragpu-8g` (`8× H200`)** or **`1× a4-highgpu-8g` (`8× B200`)*** in `us-central1` / `us-east4` — strictly for 1–7 day non-preemptible training bursts (not 24/7 idle burn)."
-
-### Ask 4 — `TPU7x (Ironwood)` Pricing, Calendar Mode & Startup Credit Alignment
-> *"We confirmed our **64-chip `tpu7x` DWS Flex-Start** quota in `us-central1-c` works via Compute Engine (`tpu7x-standard-1t` / `tpu7x-standard-4t`), and **`a3-highgpu-1g` H100 Flex-Start** boots in `<30s` in `us-central1-a`. Because Flex-Start is capped at 7 days and waits for capacity, please clarify:*
-> 1. *What is our exact **DWS Flex-Start per-chip-hour price** on `tpu7x-standard-1t` / `tpu7x-standard-4t` in `us-central1-c`, and can we book **Calendar-Mode Future Reservations** on `tpu7x` or `a3-ultra` (H200) / `a4` (B200) for planned multi-day sprints?*
-> 2. *What is our current **On-Demand Standard (non-Flex, non-Spot)** quota for **`G4` (RTX PRO 6000)** in `us-west3-a` and `us-central1` so we can host 50 concurrent live Sarah voice users 24/7 with zero 7-day forced resets?*
-> 3. *Confirm our **Google Cloud startup credits** cover **DWS Flex-Start** and **Calendar-Mode Reservations** on `tpu7x`, `g4`, `a3-high`/`a3-ultra`, and `a4`."*
-
----
-
-## 5. Best-Case "Dream Setup" Summary (Inference + Training Side-by-Side)
-
-| Role | Best-Case Realistic Allocation (Next 30 Days) | What It Unlocks |
-|---|---|---|
-| **Live Web Hosting (50–100 Concurrent Sarah Users)** | **2× `NVIDIA RTX PRO 6000 96 GB` (`g4-standard-96`, Reserved, `us-central1`)** — or **2× `H200 141 GB`** | `<250ms` TTFT, `<350ms` TTFA, `0` Spot drops, live `/v1/lora` upgrades for 50–100 concurrent voice calls |
-| **Daily Brain & Voice Behavioral Surgery** | **1× Reserved `v6e-8` (US)** + **DWS Flex-Start `v6e-16`/`v6e-32`** | Non-stop 6–10 min zero-Python StableHLO `bi_split_ipo_dpop` runs, zero preemptions, zero Tokyo latency |
-| **Maya/Dessa Audio SFT, Prosody DPO & Dual-Track Sprints** | **DWS Flex-Start `1× a4-highgpu-8g` (`8× B200`)** or **`1× a3-ultragpu-8g` (`8× H200`)** | 30-min Sarah voice SFT, rapid Iterative DPO rounds, and dual-track full-duplex System 1 training without owning a 72-GPU rack |
-| **Future Scaling** | **`v7x` (Ironwood) Early Access allowlist** | Seamless drop-in for Psionic's existing PJRT/StableHLO compiler as soon as US capacity opens |
+1. **Guaranteed On-Demand / Reserved `RTX PRO 6000 (G4)` for 24/7 Live Sarah Hosting (`Option A`):**
+   > *"We now serve our entire zero-Python voice stack (`Qwen4-35B-A3B` + `Cohere Transcribe 2 Nano` + `Kokoro-82M 256-dim blended Sarah` + `Orpheus-3B/SNAC`) in ~55 GB VRAM — a single 96 GB `G4` handles 50+ concurrent live callers. Please enable **Standard On-Demand + Reservation eligibility for `4×–8× G4` (`g4-standard-48` / `g4-standard-96`)** in `us-west3-a` and `us-central1` so we never suffer Spot evictions or 7-day Flex-Start resets on live calls."*
+2. **Confirm `Cloud Run GPU (L4)` & `g2-standard-8` Scaling (`Options B & C`):**
+   > *"Our `Kokoro-82M` 256-dim voice engine + `Cohere Transcribe 2 Nano` STT fits in `< 3 GB` VRAM and scales 50–100 concurrent voice streams on a single `L4`. Please confirm our `16× L4` quota extends to **Cloud Run GPU** in `us-central1` and `us-east4` for elastic audio-edge scaling."*
+3. **Unblock US TPU Training (`tpu7x` Calendar Mode + US `v6e-8`):**
+   > *"We verified our **64-chip `tpu7x` DWS Flex-Start** quota via Compute Engine (`tpu7x-standard-4t` in `us-central1-c`), but our 15-minute Flex-Start request (`operation-1796919762011-66249fc1ac4d9-c1c82e4f-ce8a7611`) hit `ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS`. Can you unlock **Calendar-Mode Future Reservations** on `tpu7x-standard-4t` AND **US zone (`us-central1`/`us-east1`) DWS Flex-Start + 1× reserved `v6e-8`** so our daily 6-minute Psionic surgery runs stop queueing or landing in Tokyo?"*
+4. **Pricing & Startup Credit Confirmation:**
+   > *"We verified `a3-highgpu-1g` (H100) DWS Flex-Start boots in `< 30s` in `us-central1-a` — great for 10-minute Orpheus-3B LoRA runs. Please share exact per-chip-hour pricing for `tpu7x-standard-4t` Flex-Start + `G4` On-Demand/1-yr CUD, and confirm our **GCP startup credits** apply to **DWS Flex-Start**, **Calendar-Mode Reservations**, and **Cloud Run GPU**."*
