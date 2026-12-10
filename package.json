@@ -21,6 +21,8 @@
     "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:gamebuilder && pnpm effect:diagnostics",
     "test:packages": "pnpm --dir packages/shared test && pnpm --dir packages/ui test && pnpm --dir packages/agent test && pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm --dir packages/worlds test && pnpm --dir packages/voice test && pnpm --dir packages/wallet test && pnpm test:scripts",
     "test:gamebuilder": "pnpm --dir apps/gamebuilder test",
+    "test:tear": "tear test packages/effect-acp/rpc.tear.ts packages/wallet/tests/walletService.tear.ts apps/web/src/tests/tear/hostHubStream.system.ts --fixed --schedule pct --runs 25",
+    "test:tear:dst": "vitest run --config vitest.tear.config.ts",
     "fmt": "vp fmt --check",
     "fmt:fix": "vp fmt",
     "lint": "vp lint",
@@ -40,6 +42,7 @@
     "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm check:packages && pnpm effect:diagnostics && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
     "@effect/doctest": "catalog:effect",
     "@effect/language-service": "catalog:effect",
     "@types/node": "catalog:",

@@ -21,6 +21,7 @@
     "effect": "catalog:effect"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
     "@effect/vitest": "catalog:effect",
     "@types/node": "catalog:",
     "typescript": "catalog:",

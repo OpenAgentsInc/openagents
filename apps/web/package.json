@@ -96,6 +96,7 @@
     "prosemirror-view": "^1.44.0"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
     "@confect/test": "10.6.0",
     "@effect/vitest": "catalog:effect",
     "@tailwindcss/vite": "catalog:",

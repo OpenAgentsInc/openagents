@@ -57,6 +57,7 @@
     "node": ">=22.0.0"
   },
   "devDependencies": {
+    "@anomaly/tear": "catalog:",
     "@types/node": "catalog:",
     "effect": "catalog:effect",
     "typescript": "catalog:",
