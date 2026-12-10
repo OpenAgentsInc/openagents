@@ -10,6 +10,7 @@
     "./vite.config.ts",
     "./vitest.config.ts",
     "./acp-tck.test.ts",
+    "./rpc.tear.ts",
     "./src/**/*.ts"
   ]
 }

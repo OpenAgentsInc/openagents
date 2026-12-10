@@ -647,7 +647,7 @@ export function makeFakeSparkDriver(options?: FakeSparkDriverOptions): {
         quotes.delete(quoteId)
         activeSends += 1
         if (activeSends > maxConcurrent) maxConcurrent = activeSends
-        try {
+        return yield* Effect.gen(function* () {
           if (sendDelayMs > 0) {
             yield* Effect.sleep(`${sendDelayMs} millis`)
           }
@@ -722,9 +722,13 @@ export function makeFakeSparkDriver(options?: FakeSparkDriverOptions): {
           }
           payments.set(idempotencyUuid, settled)
           return settled
-        } finally {
-          activeSends -= 1
-        }
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              activeSends -= 1
+            })
+          )
+        )
       }),
     getPaymentByIdempotencyKey: (idempotencyUuid) =>
       Effect.sync(() => {
