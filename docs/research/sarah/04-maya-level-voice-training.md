@@ -1,4 +1,4 @@
-# Training Sarah to Match (and Beat) Live Sesame Maya
+# Training Sarah to Match (and Beat) Live Sesame Maya & Block's Dessa
 
 Date: 2026-12-10
 Companion to: [README.md](./README.md), [02-personality-and-voice-presence.md](./02-personality-and-voice-presence.md), [scripts/sarah-local-voice/](../../../scripts/sarah-local-voice/README.md)
@@ -47,6 +47,48 @@ In Sesame's technical report (*"Crossing the Uncanny Valley of Conversational Vo
 
 ---
 
+## 1B. What Block's Dessa (`block.xyz/dessa`) Proves — And What Sarah Should Steal From It
+
+In October 2026, Block's small internal AI research lab (**Team Dessa**, led by Ragavan Thurairatnam and speech-synthesis veterans including Rayhane Mama, reporting directly to Jack Dorsey) unveiled **[Dessa](https://block.xyz/dessa)** — an experimental **full-duplex, audio-only conversational model** that takes the opposite extreme from text-first LLM cascades.
+
+### What Block Disclosed About Dessa
+- **Zero-text, speech-only from scratch:** Trained *exclusively* on raw recordings of **two synchronized speaker tracks** — zero text tokens, zero transcripts, zero pretrained text LLM underneath.
+- **True full-duplex simultaneous audio:** Listens and speaks at the same time on paired tracks rather than waiting for turn-end VAD gates. Because there is no ASR bottleneck, Dessa natively exhibits **mid-sentence laughter** the moment something is funny (not waiting for turn-end to laugh on cue), **spontaneous overlapping backchannels** (`"yeah!"`, `"got it!"`, `"ooh"`), **volume/energy mirroring** (ask it to speak up and it gets louder), **sentence completion** when a human blanks mid-thought, and sensitivity to sarcasm, sighs, and prosodic stress shifts (*"I didn't say she stole my CUDA code"*).
+- **Accessible compute & local Apple Silicon footprint:** Trained from scratch by a 7-person lab on a **single NVIDIA GB200 NVL72 rack** (72 Blackwell GPUs), and compact enough to run **faster than real time locally on an Apple MacBook Pro M4 Max or better** (our dev hardware is already an **M5 Max 128 GB**).
+- **Closed research preview:** No open weights, no API, and no published paper yet; restricted to a safety-researcher waitlist due to voice cloning / social-engineering risk.
+
+### Sesame Maya vs. Block Dessa vs. OpenAgents Sarah
+
+Block's own page casually nails the core trade-off for a coding agent: *"Dessa learned language from hundreds of times fewer words (**in fairness, LLMs also have to learn C++ and whatever the hell Angular is**)."*
+
+| Dimension | Sesame Maya (Live) | Block Dessa (Preview) | OpenAgents Sarah (Target Hybrid) |
+|---|---|---|---|
+| **Training Paradigm** | Interleaved text + Mimi RVQ audio tokens (1B–8.3B) | **100% raw audio-only**, dual synchronized speaker tracks, zero text | **Split-Brain Hybrid:** Full-duplex audio presence (System 1) + grounded coding/memory LLM (System 2) |
+| **Duplex & Timing** | Low-latency half-duplex streaming + fast barge-in | **True full-duplex** (mid-sentence laughs, live overlapping backchannels) | **Full-duplex System 1 reflex** (Moshi/CSM streaming + Smart Turn v3.2 + overlapping backchannels) |
+| **Acoustic Emotion Hearing** | High (multi-turn Mimi audio context) | **Highest** (zero text bottleneck; hears pitch, sighs, stress, volume directly) | **High** (multi-turn raw audio tokens into speech model + real-time user prosody cues steering persona vectors) |
+| **Coding, GitHub, Tools & Memory** | Weak (chat companion, not a repo operator) | **None** (zero text/code training; cannot edit files, run diffs, or call JSON tools) | **Frontier** (real `SessionHub`, GitHub edits/PRs, green/red diffs, bi-temporal `MemoryLedgerStore`, `SOUL.md`) |
+| **Local Hardware Feasibility** | Cloud-only (3B/8B proprietary) | Faster than real time on **M4 Max** (closed weights) | Faster than real time on **M4/M5 Max** (`$0.00` offline, open weights + `vendor/psionic`) |
+
+### Five Concrete Design Upgrades Folded From Dessa Into Sarah's Plan
+
+1. **Never Throw Away User Prosody at the ASR Boundary (Dual-Channel User Perception):**
+   - Block is right that converting user speech to text and discarding the waveform blinds the AI to emotion, sarcasm, fatigue, and urgency.
+   - Alongside `psionic-parakeet --gpu` transcripts, extract a lightweight real-time **acoustic prosody summary** from the user's mic audio (speaking WPM, RMS loudness/whispering, pitch variance, laughter/sigh event via audio classifier, Smart Turn hesitation) AND feed raw 24 kHz user audio tokens into CSM's `Segment[]` context.
+   - Feed `[USER_VOICE_STATE: quiet/tired | laughing | fast/urgent | frustrated]` both into the LLM prompt **and** as a gentle automatic nudge on Sarah's **live residual-stream persona vectors** (e.g., tired/quiet late-night voice → auto-nudge `warmth +0.25`, soften pacing; amused/laughing → nudge `wit +0.25`).
+2. **Record & Preserve Synchronized Dual-Track Audio With Overlaps Intact (Not Single-Track Cut Turns):**
+   - Every Dessa demo is explicitly built on **"two synchronized speaker tracks"**.
+   - When we record Sarah's custom 5–8 hour studio dataset (Phase B), store **sample-locked stereo/dual-mono tracks (`Track 0 = Sarah`, `Track 1 = Partner`)** with **all overlaps, mid-sentence chuckles, and backchannels preserved**. That single studio capture trains *both* turn-based CSM-1B/Orpheus-3B SFT today *and* a true full-duplex Moshi/Dessa-style dual-stream presence model next!
+3. **Adopt a Split-Brain "System 1 Full-Duplex Presence + System 2 Coding Brain" Architecture:**
+   - Pure audio-only models (Dessa) cannot edit `FileEditor.ts` or emit valid tool JSON; pure text-first pipelines feel robotic and wait awkwardly for turn-end.
+   - **System 1 (Local Full-Duplex Audio Reflex, `<100ms` on M4/M5 Max):** Continuously tracks the user's live audio stream using a dual-track speech model (evolved from Kyutai Moshi's Inner Monologue + CSM streaming + Smart Turn v3.2) to emit instant human timing — quiet backchannels (`"yeah"`, `"mm"`, `"ha"`, `"wait—"`), mid-sentence laughter, volume matching, and zero-latency barge-in yielding.
+   - **System 2 (Grounded Reasoning & Coding Brain — Qwen4 / Agent Q / Cloud `SessionHub`):** Runs asynchronously over streaming transcripts + `USER_VOICE_STATE` + `MemoryLedgerStore`, executes real code/diff/PR tools, and streams concise spoken directives into System 1's inner-monologue channel.
+4. **Independent Validation of Local M4/M5 Max Feasibility (`#14635`):**
+   - Block independently confirmed that a frontier full-duplex speech-to-speech model runs **faster than real time on an M4 Max MacBook Pro**, and even full from-scratch pretraining fits on a single GB200 NVL72 rack. Continual dual-track post-training on open Moshi/CSM/Orpheus checkpoints is well within OpenAgents' compute budget and comfortably fits on M4/M5 Max unified memory.
+5. **Safety & Consent Discipline From Day One:**
+   - Block gated Dessa behind a safety preview specifically over voice impersonation risk. Sarah's voice training must exclusively use **contracted, consented original studio voice data** (never scraping or cloning unconsented speakers), retain audio watermarking on generated streams, and preserve clear identity disclosure in `docs/sarah/SOUL.md`.
+
+---
+
 ## 2. Open-Weight Base Models Worth Benchmarking Before Training (2025–2026)
 
 We have **128 GB unified memory on Apple M5 Max** (plus cloud H100/A100 access for training). We should not assume 1B `csm-1b` is the only base checkpoint to fine-tune. Compare the four strongest Apache-2.0 / permissive open bases:
@@ -57,6 +99,7 @@ We have **128 GB unified memory on Apple M5 Max** (plus cloud H100/A100 access f
 | **`maya-research/maya1`** | **3B** (`LlamaForCausalLM`) | SNAC (24 kHz) | Built explicitly to rival Sesame Maya; **20+ inline nonverbal tags** (`<laugh>`, `<laugh_harder>`, `<sigh>`, `<gasp>`, `<chuckle>`) + natural-language voice description | Text-conditioned (doesn't natively ingest raw user Mimi audio tokens like CSM) | **Immediate high-realism 3B SFT/DPO candidate** on M5 Max |
 | **`canopylabs/orpheus-3b-0.1-ft`** | **3B** (`Llama`) | SNAC (24 kHz) | Strongest 3B open expressiveness + zero-shot emotion tags + **~100–200ms streaming latency**; proven LoRA & DPO recipes | Single-turn TTS paradigm unless context-packed | **Strongest 3B streaming backbone** for fine-tuning Sarah's voice |
 | **`nari-labs/Dia-1.6B`** | 1.6B | DAC (44.1 kHz) | Incredible scripted multi-speaker nonverbals (`[laughs]`, `[sighs]`, overlapping turns) | High latency; designed for offline dialogue scripts rather than live interactive turns | Useful for **synthetic dialogue data augmentation**, not live streaming |
+| **Kyutai `Moshi` / `Hibiki` (`kyutai/moshiko-mlx-q4`)** | 7B | Mimi (12.5 Hz, 24 kHz) | **Closest open-weight architecture to Block's Dessa**: true full-duplex dual-stream audio + Inner Monologue text channel, runs locally on Apple Silicon MLX | Base voice is less sharp than Maya; text/tool reasoning is weaker than Qwen4/frontier LLMs | **Best open base for Phase D's System 1 Full-Duplex Presence Layer** |
 | **Resemble `Chatterbox`** | 0.5B | Custom | Fast 5s voice cloning + scalar emotion exaggeration knob | Smaller capacity; less natural spontaneous turn-taking cadence | Lightweight mobile/fallback TTS |
 
 **Recommendation:** Run a 3-way A/B listening bake-off inside our local Sarah Voice Workbench (`http://localhost:5179`) between:
@@ -96,6 +139,11 @@ Written English destroys TTS naturalness. Add a lightweight spoken-normalizer st
 - Sample codebook 0 (semantic/prosody) with slightly higher temperature (`temp=0.75–0.85, top_k=40–50`) to preserve expressive pitch movement, while keeping acoustic codebooks 1–31 tighter (`temp=0.6–0.7`) to eliminate metallic warble or voice drift.
 - For offline / non-streaming benchmark takes (or async DPO candidate generation), run `psionic-parakeet --gpu` as a fast WER verifier to catch phonetic glitches.
 
+### A5. Lightweight User Acoustic Prosody Extraction → Persona Vector Modulation (Dessa Lesson)
+Stop discarding vocal affect at the `psionic-parakeet` STT boundary:
+- Compute cheap (`<5ms`) acoustic features on every incoming user audio chunk: speaking rate (words/sec), RMS loudness (whispering vs. normal vs. excited), F0 pitch contour/variance, and Smart Turn hesitation score.
+- Inject a compact `[USER_VOICE_STATE]` hint into the LLM turn context AND apply bounded automatic offsets (`±0.25`) to Sarah's live residual-stream persona vectors (`warmth`, `wit`, `conciseness`) so Sarah subtly slows down and softens when you sound exhausted late at night, or matches energy when you're hyped.
+
 ---
 
 ## 4. Phase B — Stage 1 Training: Curating a True "Maya-Grade" Sarah Dataset & SFT
@@ -124,7 +172,7 @@ To own a **100% commercially clean, Apache/OpenAgents-owned, unmistakable Maya-t
 2. **Recording Spec (5 to 8 Hours Total Across 2–3 Sessions):**
    - **Format:** 48 kHz, 24-bit mono WAV (downsampled cleanly to 24 kHz for Mimi/SNAC), treated booth, close-mic large-diaphragm cardioid (6–8 inches off-axis with pop filter).
    - **CRITICAL:** **Disable aggressive noise gates and breath removal!** Soft inhalations before sentences, tiny mouth clicks, quiet chuckles, and trailing exhales are *literally* what signal "living human in the room" to the human ear.
-   - **Two-Person Recording Setup (Dual Isolated Tracks):** Put a **real conversation partner** (e.g., founder / engineer) in a separate booth or on headphones on a separate isolated mic track! Record real back-and-forth technical & casual conversations so the voice actress is *genuinely reacting* — laughing spontaneously, interrupting, thinking out loud, pushing back on bad ideas, whispering late-night thoughts, and celebrating a shipped build.
+   - **Two-Person Recording Setup (Sample-Locked Dual Synchronized Tracks — Dessa-Ready!):** Put a **real conversation partner** (e.g., founder / engineer) in a separate booth or on headphones on a separate isolated mic track! Record real back-and-forth technical & casual conversations as **frame-synchronized dual-mono tracks (`Track 0 = Sarah`, `Track 1 = Partner`)** with **overlaps, mid-sentence chuckles, and backchannels (`"yeah"`, `"wait—"`) preserved** — never hard-trim overlaps out of the master archive! That single studio capture trains *both* multi-turn CSM/Orpheus SFT now *and* a full-duplex dual-stream Moshi/Dessa-style System 1 reflex model later.
    - **Coverage Breakdown (6 Hours):**
      - `2.5 hrs` — Unscripted pair-programming & founder banter (reacting to bugs, architecture debates, playful pushback, quick 1-sentence answers like `"Done."`, `"Diff's up."`, `"Wait—seriously?"`).
      - `1.5 hrs` — Warm casual / late-night conversation (unhurried cadence, empathy, curiosity, storytelling, soft laughs, sighs).
@@ -195,16 +243,18 @@ Even live Sesame Maya has a static personality locked into its weights. Because 
 
 | Milestone | Effort | Est. Cost | Expected Leap Toward Live Maya |
 |---|---|---|---|
-| **M1: Multi-Turn Acoustic Context + Streaming Mimi + Curated Anchor Clip** in `scripts/sarah-local-voice/` | 1 day | `$0` | Huge immediate jump: TTFA drops `~2.4s → ~350ms`; Sarah hears and mirrors your vocal energy |
-| **M2: 3-Way Local 3B Bake-Off** (`CSM-1B multi-turn` vs `Maya1-3B` vs `Orpheus-3B` on M5 Max 128 GB) | 1 day | `$0` | Identifies strongest Apache-2.0 open base on our hardware |
+| **M1: Multi-Turn Acoustic Context + Streaming Mimi + Curated Anchor Clip + User Prosody Features** in `scripts/sarah-local-voice/` | 1–2 days | `$0` | Huge immediate jump: TTFA drops `~2.4s → ~350ms`; Sarah hears and mirrors your vocal energy & affect |
+| **M2: 4-Way Local Bake-Off** (`CSM-1B multi-turn` vs `Maya1-3B` vs `Orpheus-3B` vs `Kyutai Moshi` full-duplex on M5 Max 128 GB) | 1–2 days | `$0` | Identifies strongest Apache-2.0 speech base + validates full-duplex System 1 reflex |
 | **M3: Open Expressive SFT Prototype** (Expresso + DailyTalk multi-turn LoRA on winning base) | 2–3 days | `$0` (M5 Max) or `~$15` (H100) | Validates full multi-turn SFT + nonverbal tag pipeline end-to-end |
-| **M4: Custom Sarah Voice Actress Studio Capture (6 hrs unscripted 2-person dialogue) + Single-Persona SFT** | 1 week | `~$1,000–$3,000` (actor + studio) | **The Maya breakthrough:** locks unmistakable, warm, witty, commercially clean Sarah voice |
+| **M4: Custom Sarah Voice Actress Studio Capture (6 hrs sample-locked dual-track unscripted dialogue) + Single-Persona SFT** | 1 week | `~$1,000–$3,000` (actor + studio) | **The Maya breakthrough (Dessa-ready master archive):** locks unmistakable, warm, witty, commercially clean Sarah voice with overlaps intact |
 | **M5: 3 Rounds of Iterative Prosody DPO** (A/B listener inside local Sarah Workbench, 600 total human pairs + Parakeet WER floor) | 3 days | `~$20` compute + ~45 min listening | Eliminates remaining "AI announcer" tells; matches/beats live Maya presence |
-| **M6: Acoustic Persona Vectors + Native `vendor/psionic` Metal Port** | 2–3 weeks | `$0` | Real-time vocal steering sliders + native offline OpenAgents Desktop/iOS shipping |
+| **M6: Full-Duplex System 1 Reflex (Moshi/Dessa-style dual-track) + Acoustic Persona Vectors + Native `vendor/psionic` Metal Port** | 2–3 weeks | `$0` | Mid-sentence laughs/backchannels + real-time vocal steering sliders + native offline OpenAgents Desktop/iOS shipping (with full System 2 coding/memory intact) |
 
 ---
 
 ## References
+
+- Block, Inc. / Team Dessa (Oct 2026), *[Dessa — the Conversation Model trained only on speech](https://block.xyz/dessa)* — Zero-text full-duplex dual-track speech-to-speech model trained on a single NVIDIA GB200 NVL72, faster than real time locally on Apple M4 Max.
 
 - Sesame AI (Feb 2025), *"Crossing the Uncanny Valley of Conversational Voice"* — CSM-1B/3B/8.3B architecture, Mimi split-RVQ 12.5 Hz tokenization, 1/16th decoder compute amortization, multi-turn interleaved audio+text context.
 - Kyutai (2024–2025), *Moshi & Mimi Neural Audio Codec* — 12.5 Hz semantic+acoustic split-RVQ codec and streaming decoder.
