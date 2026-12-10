@@ -124,7 +124,7 @@ describe("Effect Config & Config.Redacted env parsers (#14523)", () => {
     expect(seamsDef.maxRequestsPerMinute).toBe(600)
     expect(seamsDef.publicOrigin).toBe("http://127.0.0.1:5173")
     expect(seamsDef.brandName).toBe("OpenAgents")
-    expect(seamsDef.sarahMaxVoiceTokensPerHour).toBe(10)
+    expect(seamsDef.sarahMaxVoiceTokensPerHour).toBe(120)
 
     const seamsCfg = Effect.runSync(
       hostedSeamsEnvConfig.parse(

@@ -346,7 +346,7 @@ export const hostedSeamsEnvConfig: Config.Config<HostedSeamsEnvConfig> = Config.
   brandName: optString("OA_BRAND_NAME").pipe(
     Config.map((o) => Option.getOrElse(o, () => "OpenAgents"))
   ),
-  sarahMaxVoiceTokensPerHour: positiveIntWithDefault("OA_SARAH_MAX_VOICE_TOKENS_PER_HOUR", 10),
+  sarahMaxVoiceTokensPerHour: positiveIntWithDefault("OA_SARAH_MAX_VOICE_TOKENS_PER_HOUR", 120),
   sarahAiGatewayApiKey: optRedacted("AI_GATEWAY_API_KEY"),
   sarahDirectGeminiApiKey: firstRedacted([
     "SARAH_GEMINI_API_KEY",
