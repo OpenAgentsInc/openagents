@@ -47,6 +47,7 @@ fi
 Verify the **actual user flow** affected by your change before claiming done:
 - **Desktop UI / Electron shell:** Build and test the real packaged app (`apps/desktop/build.sh --open` or `pnpm --dir apps/desktop dev`), exercising real clicks, focus, keyboard shortcuts, and window controls.
 - **Agent turns / WorkOS / Convex sync:** Run a timeout-bounded live session verifying WorkOS sign-in gating, live streaming responses, tool execution, and Convex conversation hydration.
+- **Hosted `openagents.com` + Convex lockstep:** Whenever `apps/web/convex/` or `apps/web/confect/` changed, run `pnpm convex:deploy:staging && pnpm convex:deploy:production && pnpm convex:check:production` in `openagents.com` (in a sibling worktree) and verify `100%` table + function parity before shipping, plus probe the live `https://openagents.com` routes after Vercel deploys.
 - **Mobile (`apps/ios/`):** Verify `generate.sh` + `xcodebuild -sdk iphonesimulator` + `check.sh` (confirming zero `.wasm` in `Generated/WebUI/`).
 - **Safe probes:** Always set `SSH_CONNECTION=1` for any diagnostic `agy` / OAuth CLI commands so macOS `open` never hijacks Chrome.
 
