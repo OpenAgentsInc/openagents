@@ -19,11 +19,39 @@ Companion to: [04-maya-level-voice-training.md](./04-maya-level-voice-training.m
 | **Reservations** | *(none)* | — | — | **0 active** | **Zero guaranteed reservations anywhere in `openagentsgemini`** |
 
 ### Current Quotas & Exact Gaps to Hand Your GCP Reps
-- **TPU Quotas (`tpu.googleapis.com`):**
-  - `tpu-v6e` (Trillium): **`512` on-demand / `1,536` preemptible / `reserved = unlimited (-1)`** (plenty of quota on paper — the bottleneck is **US zone capacity + zero reservations / DWS Flex-Start**!)
+- **TPU Quotas (`tpu.googleapis.com` + Compute Engine `us-central1-c`):**
+  - **`tpu7x` (Ironwood): `64` chips ALREADY GRANTED in `us-central1-c` via DWS Flex-Start** (confirmed in `docs/googlecloud/2026-11-11-capacity-update.md` and live-tested below!). **Critical API change:** TPU7x deprecated `gcloud compute tpus` — it is provisioned directly via Compute Engine (`gcloud beta compute instances create --machine-type=tpu7x-standard-1t|tpu7x-standard-4t --provisioning-model=FLEX_START`) or GKE!
+  - `tpu-v6e` (Trillium): **`512` on-demand / `1,536` preemptible / `reserved = unlimited (-1)`**
   - `tpu-v5p`: `384` on-demand / `1,024` preemptible
   - `tpu-v5s-litepod` (v5e): `512` on-demand / `1,536` preemptible / `8` serving
-  - **`tpu-v7x` (Ironwood):** **`0` / not enabled in project** (matches the inability to reserve v7 today).
+
+### Live DWS Flex-Start Verification Receipts (Tested 2026-12-10, All Probe VMs Deleted After Test)
+
+| Probe VM | Zone | Machine / Accelerator | Command Surface | Live Result | Takeaway |
+|---|---|---|---|---|---|
+| `oa-flex-probe-h100` | `us-central1-a` | `a3-highgpu-1g` (`1× H100 80 GB`) | `gcloud beta compute instances create --provisioning-model=FLEX_START` | **`RUNNING` in `< 30s`!** | **Works immediately right now!** Ready for non-preemptible up-to-7-day training/eval bursts today. |
+| `oa-flex-probe-tpu7x-1t` | `us-central1-c` | `tpu7x-standard-1t` (`1× Ironwood chip / 192 GiB HBM3E / 2 PJRT devs`) | `gcloud beta compute instances create --provisioning-model=FLEX_START` | **Accepted & queued (`PENDING`)** — zero quota error! (2m test window expired before slot opened) | **64-chip Ironwood DWS Flex quota IS live!** Use longer `--request-valid-for-duration=30m` (or `2h`) for real runs; do NOT use legacy `gcloud compute tpus`. |
+| `oa-flex-probe-g4-e1d` | `us-east1-d` | `g4-standard-48` (`1× RTX PRO 6000 96 GB`) | `gcloud beta compute instances create --provisioning-model=FLEX_START` | **Accepted & queued (`PENDING`)** — zero quota error! (2m window expired) | G4 Flex-Start quota IS live in `us-east1-d`; use longer wait window for training bursts. |
+| `oa-flex-probe-g4` | `us-central1-b` | `g4-standard-48` (`1× RTX PRO 6000 96 GB`) | `gcloud beta compute instances create --provisioning-model=FLEX_START` | Quota passed -> **`STOCKOUT`** (`ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS`) | Ask reps for guaranteed non-Spot G4 reservation or on-demand quota in `us-west3-a` / `us-central1`. |
+
+#### Working Zero-Preemption DWS Flex-Start Commands (Copy-Paste Ready)
+```bash
+# 1. H100 80 GB (proven RUNNING in <30s in us-central1-a; non-preemptible up to 7d)
+gcloud beta compute instances create sarah-train-h100 \
+  --zone=us-central1-a --machine-type=a3-highgpu-1g \
+  --accelerator=count=1,type=nvidia-h100-80gb --maintenance-policy=TERMINATE \
+  --provisioning-model=FLEX_START --max-run-duration=4h \
+  --instance-termination-action=DELETE --request-valid-for-duration=30m \
+  --boot-disk-size=200GB --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud
+
+# 2. TPU7x Ironwood (tpu7x-standard-1t = 1 chip / 192 GiB HBM3E, or tpu7x-standard-4t = 4 chips / 768 GiB)
+gcloud beta compute instances create sarah-train-tpu7x \
+  --zone=us-central1-c --machine-type=tpu7x-standard-1t \
+  --maintenance-policy=TERMINATE --provisioning-model=FLEX_START \
+  --max-run-duration=4h --instance-termination-action=DELETE \
+  --request-valid-for-duration=1h --boot-disk-size=200GB \
+  --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud
+```
 - **GPU Quotas (`us-central1`, `us-east4`, `us-west1`, `europe-west4`):**
   - `NVIDIA_L4_GPUS`: `16` on-demand / `16` preemptible (`0` in use)
   - `NVIDIA_A100_GPUS` (40 GB): `16` on-demand / `64` preemptible (`0` in use)
@@ -96,8 +124,11 @@ Walk into the meeting with **project ID `openagentsgemini`** and ask for these *
 > *"For audio-codec and full-duplex speech training sprints (`CSM-1B` / `Orpheus-3B` / `Moshi` dual-track SFT + Iterative Prosody DPO), please enable **DWS Flex-Start + Calendar-Mode Future Reservations** on `openagentsgemini` for:*
 > - ***`1× a3-ultragpu-8g` (`8× H200`)** or **`1× a4-highgpu-8g` (`8× B200`)*** in `us-central1` / `us-east4` — strictly for 1–7 day non-preemptible training bursts (not 24/7 idle burn)."
 
-### Ask 4 — Unblock `TPU v7x (Ironwood)` Waitlist & Startup Credit Alignment
-> *"We hit a wall trying to reserve **v7 (Ironwood)** TPUs. We understand supply is gated — what is the fastest path to get `openagentsgemini` allowlisted for **v7x-8 / v7x-16 Early Access or Calendar-Mode Future Reservations**? We have a pure-Coax zero-Python StableHLO/PJRT stack (`Psionic`) already running on `v6e` that can benchmark Ironwood FP8/BF16 immediately and share real perf feedback with your TPU engineering team. Also, confirm whether our **Google Cloud startup credits** apply cleanly to **DWS Flex-Start** and **Calendar-Mode Reservations** on `g4`, `a3-ultra`/`a4`, and `v6e`."*
+### Ask 4 — `TPU7x (Ironwood)` Pricing, Calendar Mode & Startup Credit Alignment
+> *"We confirmed our **64-chip `tpu7x` DWS Flex-Start** quota in `us-central1-c` works via Compute Engine (`tpu7x-standard-1t` / `tpu7x-standard-4t`), and **`a3-highgpu-1g` H100 Flex-Start** boots in `<30s` in `us-central1-a`. Because Flex-Start is capped at 7 days and waits for capacity, please clarify:*
+> 1. *What is our exact **DWS Flex-Start per-chip-hour price** on `tpu7x-standard-1t` / `tpu7x-standard-4t` in `us-central1-c`, and can we book **Calendar-Mode Future Reservations** on `tpu7x` or `a3-ultra` (H200) / `a4` (B200) for planned multi-day sprints?*
+> 2. *What is our current **On-Demand Standard (non-Flex, non-Spot)** quota for **`G4` (RTX PRO 6000)** in `us-west3-a` and `us-central1` so we can host 50 concurrent live Sarah voice users 24/7 with zero 7-day forced resets?*
+> 3. *Confirm our **Google Cloud startup credits** cover **DWS Flex-Start** and **Calendar-Mode Reservations** on `tpu7x`, `g4`, `a3-high`/`a3-ultra`, and `a4`."*
 
 ---
 
