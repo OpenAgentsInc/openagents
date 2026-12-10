@@ -775,6 +775,31 @@ export const SARAH_PUBLIC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object
 )
 
 /**
+ * Registered static authorization policy for Owner-Only Cloud Psionic Sarah
+ * routes at `/sarah-private` (`src/server/routes/sarahPrivateRoutes.ts`).
+ */
+export const SARAH_PRIVATE_ROUTE_AUTH_SPECS = {
+  health: {
+    method: "GET",
+    path: "/api/sarah-private/health",
+    authScope: "authenticated",
+    summary: "Check live GCP Cloud Psionic Sarah GPU health (owner-only)"
+  },
+  turn: {
+    method: "POST",
+    path: "/api/sarah-private/turn",
+    authScope: "authenticated",
+    summary: "Run an audio or text voice turn against the private Cloud Psionic Sarah GPU (owner-only)"
+  },
+  reset: {
+    method: "POST",
+    path: "/api/sarah-private/reset",
+    authScope: "authenticated",
+    summary: "Reset conversation history on the private Cloud Psionic Sarah GPU (owner-only)"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+/**
  * Registered static authorization policy for Episode 289 Composable General Agent
  * Sarah routes at `/sarah` (`src/server/routes/sarahEp289Routes.ts`).
  */
@@ -1365,7 +1390,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "companyAlignmentLoraRoutes",
   "openagentsHandoffRoutes",
   "meshRoutes",
-  "sarahEp289Routes"
+  "sarahEp289Routes",
+  "sarahPrivateRoutes"
 ]
 
 /**

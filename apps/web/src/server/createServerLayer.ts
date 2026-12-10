@@ -163,6 +163,7 @@ import { ProviderAccountRoutes } from "./routes/providerAccountRoutes.ts"
 import { ProviderExecutionRoutes } from "./routes/providerExecutionRoutes.ts"
 import { PublicProjectRoutes } from "./routes/publicProjectRoutes.ts"
 import { SarahEp289Routes } from "./routes/sarahEp289Routes.ts"
+import { SarahPrivateRoutes } from "./routes/sarahPrivateRoutes.ts"
 import { SarahRoutes } from "./routes/sarahRoutes.ts"
 import { SarahEp289Service } from "./SarahEp289Service.ts"
 import { SarahFunnelService } from "./SarahFunnelService.ts"
@@ -901,6 +902,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     PublicProjectRoutes,
     SarahRoutes,
     SarahEp289Routes,
+    SarahPrivateRoutes,
     McpHttpRoutes,
     McpGatewayRoutes,
     layerHttp(App, {

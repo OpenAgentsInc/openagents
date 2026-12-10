@@ -13,6 +13,7 @@ export const AppRoute = Route.union({
     params: { projectSlug: Schema.String }
   }),
   Sarah: Route.make("/sarah"),
+  SarahPrivate: Route.make("/sarah-private"),
   SarahSession: Route.make("/sarah/:sessionToken", {
     params: { sessionToken: Schema.String }
   }),

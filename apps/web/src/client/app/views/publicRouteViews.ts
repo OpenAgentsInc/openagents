@@ -7,6 +7,7 @@ import {
   PublicTeamPage
 } from "../../pages/PublicProjectsPage.ts"
 import { SarahEp289Page } from "../../pages/SarahEp289Page.ts"
+import { SarahPrivatePage } from "../../pages/SarahPrivatePage.ts"
 import { SarahPage } from "../../pages/SarahPage.ts"
 
 /**
@@ -26,6 +27,12 @@ export const renderPublicRouteIfMatched = <Msg>(
         theme: "dark",
         className: "min-h-screen bg-surface"
       }).children(SarahEp289Page(h, { key: "sarah-ep289", props: {} }))
+
+    case "SarahPrivate":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(SarahPrivatePage(h, { key: "sarah-private", props: {} }))
 
     case "SarahSession":
       return ThemeProvider(h, {

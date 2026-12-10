@@ -1,0 +1,9 @@
+{
+  "name": "sarah-cloud-gpu",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "kokoro-js": "^1.2.1",
+    "onnxruntime-node": "^1.21.0"
+  }
+}

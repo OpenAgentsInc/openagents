@@ -301,6 +301,9 @@ export interface HostedSeamsEnvConfig {
   readonly sarahDirectTextModel: string
   readonly sarahFounderEmail: string
   readonly sarahFromEmail: string
+  readonly sarahCloudGpuUrl: Option.Option<string>
+  readonly sarahCloudGpuToken: Option.Option<Redacted.Redacted<string>>
+  readonly sarahPrivateAllowedEmails: string
 }
 
 export const hostedSeamsEnvConfig: Config.Config<HostedSeamsEnvConfig> = Config.all({
@@ -370,6 +373,13 @@ export const hostedSeamsEnvConfig: Config.Config<HostedSeamsEnvConfig> = Config.
   ),
   sarahFromEmail: optString("SARAH_FROM_EMAIL").pipe(
     Config.map((o) => Option.getOrElse(o, () => "Sarah at OpenAgents <sarah@openagents.com>"))
+  ),
+  sarahCloudGpuUrl: optString("SARAH_CLOUD_GPU_URL").pipe(
+    Config.map((o) => Option.map(o, (u) => u.replace(/\/+$/, "")))
+  ),
+  sarahCloudGpuToken: optRedacted("SARAH_CLOUD_GPU_TOKEN"),
+  sarahPrivateAllowedEmails: optString("SARAH_PRIVATE_ALLOWED_EMAILS").pipe(
+    Config.map((o) => Option.getOrElse(o, () => "chris@openagents.com"))
   )
 })
 
