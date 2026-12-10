@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 /**
- * Sarah Local Voice Lab — 100% Zero-Python Psionic Metal Server
+ * Sarah Local Voice Lab — 100% Zero-Python Local Neural Voice Server
  *
- * Connects directly to native Psionic Apple Metal binaries:
+ * Connects directly to native Apple Metal binaries (zero Python):
  *   - Brain:  psionic-qwen4-serve (Qwen4-35B-A3B + MTP + live /v1/lora hot-swap on :8091)
- *   - Ear:    psionic-parakeet --gpu --json (Parakeet TDT 0.6B v3 Metal STT)
- *   - Voice:  Auto-detects native psionic-csm-serve on :8092 when available;
- *             otherwise uses offline macOS native speech (say -> WAV -> browser WebAudio DSP).
+ *   - Ear:    psionic-transcribe-serve (Cohere Transcribe 2 Nano Q8_0 Metal on :18090)
+ *             with psionic-parakeet Metal fallback
+ *   - Voice:  Orpheus-3B Q8_0 Metal (llama-server on :8092) + SNAC 24 kHz ONNX (onnxruntime-node)
+ *             — Apache-2.0 expressive human voices (tara/leah/jess/mia/zoe/leo/dan/zac) with
+ *             inline <laugh>/<chuckle>/<sigh>/<gasp> tags; auto-detects psionic-csm-serve on :8092;
+ *             falls back to macOS say only when :8092 is offline or explicitly selected.
  *   - Lab DB: ~/.openagents/sarah-voice-lab/{feedback.jsonl, ab_votes.jsonl, clips/, psionic-harvest.json}
  *
  * Run:
@@ -17,6 +20,7 @@ import { execFile } from "node:child_process"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
+import { createRequire } from "node:module"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -31,8 +35,16 @@ const HOME = os.homedir()
 const PORT = Number.parseInt(process.env["SARAH_VOICE_LAB_PORT"] ?? "5180", 10) || 5180
 const HOST = process.env["SARAH_VOICE_LAB_HOST"] ?? "127.0.0.1"
 const QWEN4_URL = (process.env["PSIONIC_QWEN4_URL"] ?? "http://127.0.0.1:8091").replace(/\/$/, "")
-const PSIONIC_CSM_URL = (process.env["PSIONIC_CSM_URL"] ?? "http://127.0.0.1:8092").replace(/\/$/, "")
+const SPEECH_URL = (
+  process.env["ORPHEUS_URL"] ??
+  process.env["PSIONIC_ORPHEUS_URL"] ??
+  process.env["PSIONIC_CSM_URL"] ??
+  "http://127.0.0.1:8092"
+).replace(/\/$/, "")
 const COHERE_ASR_URL = (process.env["PSIONIC_TRANSCRIBE_URL"] ?? "http://127.0.0.1:18090").replace(/\/$/, "")
+
+const ORPHEUS_VOICES = ["tara", "leah", "jess", "mia", "zoe", "leo", "dan", "zac"] as const
+const ORPHEUS_VOICE_SET = new Set<string>(ORPHEUS_VOICES)
 
 const COHERE_ASR_BIN = path.join(HOME, ".openagents", "bin", "psionic-transcribe-serve")
 const COHERE_ASR_MODEL = path.join(HOME, ".openagents", "models", "cohere-transcribe-2", "nano")
@@ -45,7 +57,9 @@ const PARAKEET_MODEL = path.join(
   "parakeet-tdt-0.6b-v3-541d1f99"
 )
 const QWEN4_MODELS_DIR = path.join(HOME, ".openagents", "models", "qwen4-35b-a3b")
+const SNAC_ONNX_MODEL = path.join(HOME, ".openagents", "models", "snac-24khz", "decoder_model.onnx")
 const LAB_ROOT = path.join(HOME, ".openagents", "sarah-voice-lab")
+const ORT_NODE_PKG = path.join(LAB_ROOT, "ort-node", "package.json")
 const CLIPS_DIR = path.join(LAB_ROOT, "clips")
 const ADAPTERS_DIR = path.join(LAB_ROOT, "adapters")
 const FEEDBACK_JSONL = path.join(LAB_ROOT, "feedback.jsonl")
@@ -131,7 +145,7 @@ function loadDefaultSoulPrompt(): string {
   try {
     if (fs.existsSync(SOUL_MD_PATH)) {
       const raw = fs.readFileSync(SOUL_MD_PATH, "utf8").trim()
-      return `${raw}\n\nSPOKEN VOICE RULE: Reply in 1 to 2 crisp, natural spoken sentences (under 30 words unless asked to explain). Use contractions, zero markdown, zero bullets, zero corporate fluff.`
+      return `${raw}\n\nSPOKEN VOICE RULE: Reply in 1 to 2 crisp, natural spoken sentences (under 30 words unless asked to explain). Use contractions, zero markdown, zero bullets, zero corporate fluff. When genuinely fitting a joke or commiseration, you may sparingly drop an inline vocal cue like <chuckle> or <sigh>.`
     }
   } catch {
     // fallback below
@@ -538,13 +552,202 @@ async function probePsionicQwen4(): Promise<Record<string, unknown> | null> {
   }
 }
 
-async function probePsionicCsm(): Promise<Record<string, unknown> | null> {
+interface SpeechServerProbe {
+  readonly kind: "psionic-csm" | "orpheus-snac" | "offline"
+  readonly health: Record<string, unknown> | null
+  readonly snacReady: boolean
+}
+
+let cachedOrt: {
+  readonly Tensor: new (type: string, data: BigInt64Array, dims: ReadonlyArray<number>) => unknown
+  readonly InferenceSession: {
+    create(modelPath: string): Promise<{
+      run(feeds: Record<string, unknown>): Promise<Record<string, { data: Float32Array; dims: ReadonlyArray<number> }>>
+    }>
+  }
+} | null = null
+let cachedSnacSessionPromise: Promise<{
+  run(feeds: Record<string, unknown>): Promise<Record<string, { data: Float32Array; dims: ReadonlyArray<number> }>>
+}> | null = null
+
+function isSnacReady(): boolean {
+  return fs.existsSync(SNAC_ONNX_MODEL) && fs.existsSync(ORT_NODE_PKG)
+}
+
+async function getSnacDecoder() {
+  if (!isSnacReady()) {
+    throw new Error(`SNAC 24kHz ONNX decoder not ready (${SNAC_ONNX_MODEL} / ${ORT_NODE_PKG})`)
+  }
+  if (!cachedOrt) {
+    const req = createRequire(ORT_NODE_PKG)
+    cachedOrt = req("onnxruntime-node")
+  }
+  if (!cachedSnacSessionPromise) {
+    cachedSnacSessionPromise = cachedOrt!.InferenceSession.create(SNAC_ONNX_MODEL)
+  }
+  const session = await cachedSnacSessionPromise
+  return { ort: cachedOrt!, session }
+}
+
+function encodePcm16MonoWav(samples: Float32Array, sampleRate = 24000): Buffer {
+  // Trim excess leading/trailing digital silence while keeping 40ms breath padding
+  const pad = Math.floor(sampleRate * 0.04)
+  let start = 0
+  let end = samples.length
+  while (start < end && Math.abs(samples[start] ?? 0) < 0.0008) start++
+  while (end > start && Math.abs(samples[end - 1] ?? 0) < 0.0008) end--
+  if (end - start < 240) {
+    start = 0
+    end = samples.length
+  } else {
+    start = Math.max(0, start - pad)
+    end = Math.min(samples.length, end + pad)
+  }
+
+  const len = end - start
+  const dataBytes = len * 2
+  const buf = Buffer.allocUnsafe(44 + dataBytes)
+  buf.write("RIFF", 0, "ascii")
+  buf.writeUInt32LE(36 + dataBytes, 4)
+  buf.write("WAVE", 8, "ascii")
+  buf.write("fmt ", 12, "ascii")
+  buf.writeUInt32LE(16, 16)
+  buf.writeUInt16LE(1, 20)
+  buf.writeUInt16LE(1, 22)
+  buf.writeUInt32LE(sampleRate, 24)
+  buf.writeUInt32LE(sampleRate * 2, 28)
+  buf.writeUInt16LE(2, 32)
+  buf.writeUInt16LE(16, 34)
+  buf.write("data", 36, "ascii")
+  buf.writeUInt32LE(dataBytes, 40)
+
+  for (let i = 0; i < len; i++) {
+    const s = Math.max(-1, Math.min(1, samples[start + i] ?? 0))
+    buf.writeInt16LE(s < 0 ? Math.round(s * 32768) : Math.round(s * 32767), 44 + i * 2)
+  }
+  return buf
+}
+
+async function probeSpeechServer(): Promise<SpeechServerProbe> {
+  const snacReady = isSnacReady()
   try {
-    const res = await fetch(`${PSIONIC_CSM_URL}/health`, { signal: AbortSignal.timeout(1000) })
-    if (!res.ok) return null
-    return (await res.json()) as Record<string, unknown>
+    const res = await fetch(`${SPEECH_URL}/health`, { signal: AbortSignal.timeout(1200) })
+    if (!res.ok) return { kind: "offline", health: null, snacReady }
+    const json = (await res.json()) as Record<string, unknown>
+    if (json["ok"] === true) {
+      return { kind: "psionic-csm", health: json, snacReady }
+    }
+    if (json["status"] === "ok" && snacReady) {
+      return { kind: "orpheus-snac", health: json, snacReady }
+    }
+    return { kind: "offline", health: json, snacReady }
   } catch {
-    return null
+    return { kind: "offline", health: null, snacReady }
+  }
+}
+
+async function synthesizeWithOrpheusSnac(opts: {
+  text: string
+  voice: string
+  temperature?: number
+  repeatPenalty?: number
+}): Promise<{
+  readonly wavBuf: Buffer
+  readonly voice: string
+  readonly audioTokens: number
+  readonly frames: number
+  readonly llmMs: number
+  readonly snacMs: number
+}> {
+  const voice = ORPHEUS_VOICE_SET.has(opts.voice.toLowerCase()) ? opts.voice.toLowerCase() : "tara"
+  // Keep valid Orpheus paralinguistic tags (<laugh>, <chuckle>, <sigh>, <cough>, <sniffle>, <groan>, <yawn>, <gasp>)
+  const cleanText = opts.text.replace(/[*_`#]/g, "").replace(/\s+/g, " ").trim()
+  const prompt = `<|audio|>${voice}: ${cleanText}<|eot_id|>`
+  const temperature =
+    typeof opts.temperature === "number" && Number.isFinite(opts.temperature)
+      ? Math.max(0.1, Math.min(1.2, opts.temperature))
+      : 0.6
+  const repeatPenalty =
+    typeof opts.repeatPenalty === "number" && Number.isFinite(opts.repeatPenalty)
+      ? Math.max(1.0, Math.min(1.5, opts.repeatPenalty))
+      : 1.15
+
+  const tLlm = performance.now()
+  const res = await fetch(`${SPEECH_URL}/v1/completions`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      prompt,
+      max_tokens: 1400,
+      temperature,
+      top_p: 0.9,
+      repeat_penalty: repeatPenalty,
+      stop: ["<custom_token_2>", "<custom_token_0>"]
+    }),
+    signal: AbortSignal.timeout(45_000)
+  })
+  if (!res.ok) {
+    throw new Error(`Orpheus-3B server HTTP ${res.status}`)
+  }
+  const data = (await res.json()) as {
+    choices?: Array<{ text?: string; finish_reason?: string }>
+  }
+  const llmMs = Math.round((performance.now() - tLlm) * 10) / 10
+  const rawTokens = String(data.choices?.[0]?.text ?? "")
+
+  const codes: Array<number> = []
+  const re = /<custom_token_(\d+)>/g
+  let m: RegExpExecArray | null
+  while ((m = re.exec(rawTokens)) !== null) {
+    const n = Number.parseInt(m[1] ?? "0", 10)
+    if (n < 10) continue // skip control tokens (1, 4, 5)
+    const idx = codes.length
+    const val = n - 10 - (idx % 7) * 4096
+    if (val >= 0 && val < 4096) {
+      codes.push(val)
+    }
+  }
+
+  const numFrames = Math.floor(codes.length / 7)
+  if (numFrames < 1) {
+    throw new Error(`Orpheus-3B emitted zero audio frames (raw length=${rawTokens.length})`)
+  }
+
+  const c0 = new BigInt64Array(numFrames)
+  const c1 = new BigInt64Array(numFrames * 2)
+  const c2 = new BigInt64Array(numFrames * 4)
+  for (let j = 0; j < numFrames; j++) {
+    const base = j * 7
+    c0[j] = BigInt(codes[base]!)
+    c1[j * 2] = BigInt(codes[base + 1]!)
+    c1[j * 2 + 1] = BigInt(codes[base + 4]!)
+    c2[j * 4] = BigInt(codes[base + 2]!)
+    c2[j * 4 + 1] = BigInt(codes[base + 3]!)
+    c2[j * 4 + 2] = BigInt(codes[base + 5]!)
+    c2[j * 4 + 3] = BigInt(codes[base + 6]!)
+  }
+
+  const tSnac = performance.now()
+  const { ort, session } = await getSnacDecoder()
+  const outputs = await session.run({
+    "audio_codes.0": new ort.Tensor("int64", c0, [1, numFrames]),
+    "audio_codes.1": new ort.Tensor("int64", c1, [1, numFrames * 2]),
+    "audio_codes.2": new ort.Tensor("int64", c2, [1, numFrames * 4])
+  })
+  const audioOut = outputs["audio_values"]
+  if (!audioOut || !audioOut.data || audioOut.data.length === 0) {
+    throw new Error("SNAC 24kHz ONNX returned empty audio_values")
+  }
+  const wavBuf = encodePcm16MonoWav(audioOut.data, 24000)
+  const snacMs = Math.round((performance.now() - tSnac) * 10) / 10
+
+  return {
+    wavBuf,
+    voice,
+    audioTokens: codes.length,
+    frames: numFrames,
+    llmMs,
+    snacMs
   }
 }
 
@@ -659,6 +862,9 @@ async function synthesizeOfflineWav(opts: {
   voice: string
   rateWpm: number
   preferPsionicCsm: boolean
+  ttsEngine?: "auto" | "orpheus" | "macos-say"
+  orpheusTemp?: number
+  orpheusRepeatPenalty?: number
 }): Promise<{
   readonly wavBuf: Buffer
   readonly engine: string
@@ -669,11 +875,11 @@ async function synthesizeOfflineWav(opts: {
   const cleanText = opts.text.replace(/[*_`#]/g, "").trim()
   const t0 = performance.now()
 
-  // 1. If native zero-Python psionic-csm-serve is running on :8092, use it first!
-  if (opts.preferPsionicCsm) {
-    const csmHealth = await probePsionicCsm()
-    if (csmHealth?.["ok"] === true) {
-      const csmRes = await fetch(`${PSIONIC_CSM_URL}/v1/speak`, {
+  // 1. Auto-detect local zero-Python neural voice server on :8092 (psionic-csm or Orpheus-3B Q8_0 + SNAC 24kHz)
+  if (opts.preferPsionicCsm && opts.ttsEngine !== "macos-say") {
+    const probe = await probeSpeechServer()
+    if (probe.kind === "psionic-csm") {
+      const csmRes = await fetch(`${SPEECH_URL}/v1/speak`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ text: cleanText, voice: opts.voice }),
@@ -689,17 +895,35 @@ async function synthesizeOfflineWav(opts: {
           prosody: analyzeWavProsody(wavBuf)
         }
       }
+    } else if (probe.kind === "orpheus-snac") {
+      const orph = await synthesizeWithOrpheusSnac({
+        text: cleanText,
+        voice: opts.voice,
+        ...(typeof opts.orpheusTemp === "number" ? { temperature: opts.orpheusTemp } : {}),
+        ...(typeof opts.orpheusRepeatPenalty === "number"
+          ? { repeatPenalty: opts.orpheusRepeatPenalty }
+          : {})
+      })
+      return {
+        wavBuf: orph.wavBuf,
+        engine: "orpheus-3b-metal-snac",
+        voice: orph.voice,
+        latencyMs: Math.round((performance.now() - t0) * 10) / 10,
+        prosody: analyzeWavProsody(orph.wavBuf)
+      }
     }
   }
 
-  // 2. Zero-Python offline macOS native speech (say -> 24kHz PCM16 RIFF WAV)
+  // 2. Fallback only when :8092 is offline or macos-say explicitly requested
   const tmpWav = path.join(os.tmpdir(), `oa-say-${crypto.randomUUID()}.wav`)
-  const safeVoice = opts.voice.replace(/[^a-zA-Z0-9 ()_-]/g, "") || "Samantha"
+  const sayVoice = ORPHEUS_VOICE_SET.has(opts.voice.toLowerCase()) ? "Samantha" : opts.voice
+  const safeVoice = sayVoice.replace(/[^a-zA-Z0-9 ()_-]/g, "") || "Samantha"
   const safeRate = Math.max(120, Math.min(260, Math.round(opts.rateWpm || 178)))
+  const sayText = cleanText.replace(/<(laugh|chuckle|sigh|cough|sniffle|groan|yawn|gasp)>/gi, "")
   try {
     await execFileAsync(
       "say",
-      ["-v", safeVoice, "-r", String(safeRate), "-o", tmpWav, "--data-format=LEI16@24000", cleanText],
+      ["-v", safeVoice, "-r", String(safeRate), "-o", tmpWav, "--data-format=LEI16@24000", sayText],
       { timeout: 20_000 }
     )
     const wavBuf = fs.readFileSync(tmpWav)
@@ -898,9 +1122,9 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/api/status") {
-      const [qwen4Health, csmHealth, cohereHealth] = await Promise.all([
+      const [qwen4Health, speechProbe, cohereHealth] = await Promise.all([
         probePsionicQwen4(),
-        probePsionicCsm(),
+        probeSpeechServer(),
         probeCohereTranscribe()
       ])
       const adapters = discoverLoraAdapters()
@@ -912,8 +1136,12 @@ const server = http.createServer(async (req, res) => {
         costUsd: 0.0,
         qwen4Online: qwen4Health !== null,
         qwen4Health,
-        csmOnline: csmHealth?.["ok"] === true,
-        csmHealth,
+        csmOnline: speechProbe.kind === "psionic-csm",
+        orpheusOnline: speechProbe.kind === "orpheus-snac",
+        snacReady: speechProbe.snacReady,
+        speechKind: speechProbe.kind,
+        orpheusVoices: [...ORPHEUS_VOICES],
+        csmHealth: speechProbe.health,
         cohereOnline: cohereHealth?.["ok"] === true,
         cohereHealth,
         cohereInstalled: fs.existsSync(COHERE_ASR_BIN) && fs.existsSync(COHERE_ASR_MODEL),
@@ -931,6 +1159,45 @@ const server = http.createServer(async (req, res) => {
           abVoteCount: abVotes.length,
           historyTurns: Math.floor(conversationHistory.length / 2)
         }
+      })
+      return
+    }
+
+    // Direct TTS voice audition endpoint (instant Orpheus-3B + SNAC 24kHz preview without LLM)
+    if (req.method === "POST" && url.pathname === "/api/speak") {
+      const body = await readJsonBody(req)
+      const text = typeof body["text"] === "string" ? body["text"].trim() : ""
+      if (!text) {
+        sendJson(res, 400, { ok: false, error: "text is required" })
+        return
+      }
+      const synth = await synthesizeOfflineWav({
+        text,
+        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "tara",
+        rateWpm: typeof body["ttsRateWpm"] === "number" ? body["ttsRateWpm"] : 178,
+        preferPsionicCsm: true,
+        ttsEngine:
+          body["ttsEngine"] === "macos-say" || body["ttsEngine"] === "orpheus"
+            ? body["ttsEngine"]
+            : "auto",
+        ...(typeof body["orpheusTemp"] === "number" ? { orpheusTemp: body["orpheusTemp"] } : {}),
+        ...(typeof body["orpheusRepeatPenalty"] === "number"
+          ? { orpheusRepeatPenalty: body["orpheusRepeatPenalty"] }
+          : {})
+      })
+      const wavFile = `audition-${Date.now()}-${crypto.randomBytes(3).toString("hex")}.wav`
+      fs.writeFileSync(path.join(CLIPS_DIR, wavFile), synth.wavBuf)
+      sendJson(res, 200, {
+        ok: true,
+        text,
+        tts: {
+          engine: synth.engine,
+          voice: synth.voice,
+          latencyMs: synth.latencyMs,
+          prosody: synth.prosody
+        },
+        wavFile,
+        audioUrl: `/api/clips/${wavFile}`
       })
       return
     }
@@ -995,9 +1262,17 @@ const server = http.createServer(async (req, res) => {
 
       const synth = await synthesizeOfflineWav({
         text: llm.reply || "Got it.",
-        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "Samantha",
+        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "tara",
         rateWpm: typeof body["ttsRateWpm"] === "number" ? body["ttsRateWpm"] : 178,
-        preferPsionicCsm: body["preferPsionicCsm"] !== false
+        preferPsionicCsm: body["preferPsionicCsm"] !== false,
+        ttsEngine:
+          body["ttsEngine"] === "macos-say" || body["ttsEngine"] === "orpheus"
+            ? body["ttsEngine"]
+            : "auto",
+        ...(typeof body["orpheusTemp"] === "number" ? { orpheusTemp: body["orpheusTemp"] } : {}),
+        ...(typeof body["orpheusRepeatPenalty"] === "number"
+          ? { orpheusRepeatPenalty: body["orpheusRepeatPenalty"] }
+          : {})
       })
 
       const turnId = `turn-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`
@@ -1051,8 +1326,15 @@ const server = http.createServer(async (req, res) => {
         typeof body["systemPrompt"] === "string" && body["systemPrompt"].trim()
           ? body["systemPrompt"]
           : loadDefaultSoulPrompt()
-      const ttsVoice = typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "Samantha"
+      const ttsVoice = typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "tara"
       const ttsRateWpm = typeof body["ttsRateWpm"] === "number" ? body["ttsRateWpm"] : 178
+      const ttsEngine: "auto" | "orpheus" | "macos-say" =
+        body["ttsEngine"] === "macos-say" || body["ttsEngine"] === "orpheus"
+          ? body["ttsEngine"]
+          : "auto"
+      const orpheusTemp = typeof body["orpheusTemp"] === "number" ? body["orpheusTemp"] : 0.6
+      const orpheusRepeatPenalty =
+        typeof body["orpheusRepeatPenalty"] === "number" ? body["orpheusRepeatPenalty"] : 1.15
 
       const adapters = discoverLoraAdapters()
       const chosenLoraPath =
@@ -1103,7 +1385,10 @@ const server = http.createServer(async (req, res) => {
           text: llm.reply || "Got it.",
           voice: ttsVoice,
           rateWpm: ttsRateWpm,
-          preferPsionicCsm: true
+          preferPsionicCsm: true,
+          ttsEngine,
+          orpheusTemp,
+          orpheusRepeatPenalty
         })
         const wavFile = `ab-${Date.now()}-${i}-${crypto.randomBytes(2).toString("hex")}.wav`
         fs.writeFileSync(path.join(CLIPS_DIR, wavFile), synth.wavBuf)
@@ -1140,8 +1425,8 @@ const server = http.createServer(async (req, res) => {
         idealRewrite: String(body["idealRewrite"] ?? ""),
         loraId: typeof body["loraId"] === "string" ? body["loraId"] : null,
         loraScale: typeof body["loraScale"] === "number" ? body["loraScale"] : currentLoraScale,
-        ttsEngine: String(body["ttsEngine"] ?? "macos-native-say"),
-        ttsVoice: String(body["ttsVoice"] ?? "Samantha"),
+        ttsEngine: String(body["ttsEngine"] ?? "orpheus-3b-metal-snac"),
+        ttsVoice: String(body["ttsVoice"] ?? "tara"),
         wavFile: typeof body["wavFile"] === "string" ? body["wavFile"] : null,
         parakeetWer: typeof body["parakeetWer"] === "number" ? body["parakeetWer"] : null,
         prosody: (body["prosody"] as ProsodyMetrics | null) ?? null
@@ -1203,8 +1488,8 @@ const server = http.createServer(async (req, res) => {
 })
 
 server.listen(PORT, HOST, () => {
-  console.log(`[sarah-local-voice] 100% Zero-Python Psionic Voice Lab listening at http://${HOST}:${PORT}`)
+  console.log(`[sarah-local-voice] 100% Zero-Python Voice Lab listening at http://${HOST}:${PORT}`)
   console.log(
-    `[sarah-local-voice] Qwen4-35B Metal: ${QWEN4_URL} | Cohere Transcribe 2 Nano: ${COHERE_ASR_URL} | Parakeet fallback: ${PARAKEET_BIN}`
+    `[sarah-local-voice] Brain: ${QWEN4_URL} | Voice (Orpheus-3B+SNAC / CSM): ${SPEECH_URL} | Ear (Cohere): ${COHERE_ASR_URL}`
   )
 })

@@ -136,6 +136,17 @@
         "Hey Sarah, morning — what should we ship first?"
       ];
 
+      const ORPHEUS_VOICES = [
+        ["tara", "tara (Expressive female · closest to Maya)"],
+        ["leah", "leah (Warm, grounded female)"],
+        ["jess", "jess (Crisp, upbeat female)"],
+        ["mia", "mia (Soft conversational female)"],
+        ["zoe", "zoe (Dry, quick-witted female)"],
+        ["leo", "leo (Natural male)"],
+        ["dan", "dan (Relaxed male)"],
+        ["zac", "zac (Energetic male)"]
+      ];
+
       const MACOS_VOICES = [
         "Samantha",
         "Karen",
@@ -145,12 +156,19 @@
         "Sandy (English (US))"
       ];
 
+      const EMOTION_AUDITIONS = [
+        ["<chuckle> Test", "Wait, <chuckle> you broke the build five minutes before the demo? Pull up the diff, let's fix it."],
+        ["<sigh> Empathy", "<sigh> Four hours on one Metal race condition is brutal. Let's look at the lock order together."],
+        ["<laugh> Banter", "Oh come on, <laugh> you know I already fixed that while you were getting coffee."]
+      ];
+
       const state = {
         tab: "studio", // studio | ab | export | notes
         status: null,
         error: null,
         toast: null,
         busy: false,
+        auditioning: false,
         recording: false,
         promptDraft: "",
         systemPrompt: "",
@@ -165,9 +183,12 @@
         loraScale: 1.0,
         sttBackend: "cohere",
         sttMode: "clean",
-        ttsVoice: "Samantha",
+        ttsEngine: "auto",
+        ttsVoice: "tara",
+        orpheusTemp: 0.6,
+        orpheusRepeatPenalty: 1.15,
         ttsRateWpm: 178,
-        dsp: { playbackRate: 1.0, detuneCents: 0, warmthDb: 1.5, presenceDb: 0.5, airDb: -0.5, gain: 1.0 },
+        dsp: { playbackRate: 1.0, detuneCents: 0, warmthDb: 1.0, presenceDb: 0.5, airDb: 0.0, gain: 1.0 },
         turns: [],
         abPrompt: QUICK_PROMPTS[0],
         abScaleA: 0.0,
@@ -355,9 +376,12 @@
               runParakeetCheck: state.runParakeetCheck,
               sttBackend: state.sttBackend,
               sttMode: state.sttMode,
+              ttsEngine: state.ttsEngine,
               ttsVoice: state.ttsVoice,
+              orpheusTemp: state.orpheusTemp,
+              orpheusRepeatPenalty: state.orpheusRepeatPenalty,
               ttsRateWpm: state.ttsRateWpm,
-              preferPsionicCsm: true
+              preferPsionicCsm: state.ttsEngine !== "macos-say"
             })
           });
           const data = await res.json();
@@ -436,7 +460,10 @@
               loraPath: state.selectedLoraPath,
               scaleA: state.abScaleA,
               scaleB: state.abScaleB,
+              ttsEngine: state.ttsEngine,
               ttsVoice: state.ttsVoice,
+              orpheusTemp: state.orpheusTemp,
+              orpheusRepeatPenalty: state.orpheusRepeatPenalty,
               ttsRateWpm: state.ttsRateWpm
             })
           });
@@ -474,6 +501,36 @@
           await refreshStatus();
         } catch (err) {
           state.error = err?.message || String(err);
+          render();
+        }
+      }
+
+      async function auditionOrpheus(sampleText) {
+        if (state.auditioning) return;
+        state.auditioning = true;
+        state.error = null;
+        render();
+        try {
+          const res = await fetch("/api/speak", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              text: sampleText,
+              ttsEngine: state.ttsEngine,
+              ttsVoice: state.ttsVoice,
+              orpheusTemp: state.orpheusTemp,
+              orpheusRepeatPenalty: state.orpheusRepeatPenalty,
+              ttsRateWpm: state.ttsRateWpm
+            })
+          });
+          const data = await res.json();
+          if (!res.ok || !data.ok) throw new Error(data.error || "Voice audition failed");
+          showToast(`Synthesized ${data.tts.voice} (${data.tts.engine}) in ${Math.round(data.tts.latencyMs)}ms`);
+          if (data.audioUrl) void playWavWithDsp(data.audioUrl);
+        } catch (err) {
+          state.error = err?.message || String(err);
+        } finally {
+          state.auditioning = false;
           render();
         }
       }
@@ -516,7 +573,7 @@
               <div class="brand">
                 <span class="dot ${qwenOk ? "ok" : "err"}"></span>
                 <span class="title">Sarah Local Voice Lab</span>
-                <span class="sub">100% Zero-Python Psionic Metal ($0.00) · Brain: ${qwenOk ? esc(activeLora) : "psionic-qwen4-serve offline"} · Ear: ${st?.cohereOnline ? "Cohere Transcribe 2 Nano (Q8_0 Metal)" : st?.parakeetReady ? "Parakeet GPU" : "offline"} · Speech: ${st?.csmOnline ? "psionic-csm-serve" : "macOS Native + DSP"}</span>
+                <span class="sub">Zero-Python Metal ($0.00) · Brain: ${qwenOk ? esc(activeLora) : "Qwen4 offline"} · Ear: ${st?.cohereOnline ? "Cohere Transcribe 2 Nano" : st?.parakeetReady ? "Parakeet GPU" : "offline"} · Voice: ${st?.orpheusOnline ? `Orpheus-3B Q8_0 + SNAC 24kHz (${esc(state.ttsVoice)})` : st?.csmOnline ? "psionic-csm-serve" : "macOS say fallback"}</span>
               </div>
               <div class="tabs">
                 <button class="btn xs ${state.tab === "studio" ? "active" : ""}" data-tab="studio">Live Studio</button>
@@ -585,6 +642,7 @@
                       <span>Brain: ${esc(t.llm?.loraId || "Base Qwen4-35B")} (scale ${Number(t.loraScale ?? 0).toFixed(2)})</span>
                       ${t.llm?.ttftMs != null ? `<span>TTFT ${t.llm.ttftMs}ms</span>` : ""}
                       ${t.stt ? `<span>${esc(t.stt.engine)} ${t.stt.latencyMs}ms${t.stt.wpm ? ` · ${t.stt.wpm} WPM` : ""}</span>` : ""}
+                      ${t.tts ? `<span>Voice: ${esc(t.tts.engine)} (${esc(t.tts.voice)}) ${Math.round(t.tts.latencyMs)}ms</span>` : ""}
                       ${t.tts?.prosody ? `<span>F0 ${t.tts.prosody.f0MeanHz}±${t.tts.prosody.f0StdHz}Hz · ${t.tts.prosody.durationSec}s</span>` : ""}
                       ${t.parakeetWer != null ? `<span>WER ${(t.parakeetWer * 100).toFixed(1)}%</span>` : ""}
                     </div>
@@ -658,37 +716,55 @@
 
               <div class="card">
                 <div class="card-head">
-                  <span class="card-title">Audio Output & Native Psionic Speech Slot</span>
-                  <span class="${st?.csmOnline ? "badge-ok" : "badge-warn"}">${st?.csmOnline ? "psionic-csm :8092" : "CSM Metal pending"}</span>
+                  <span class="card-title">Neural Voice · Orpheus-3B Q8_0 Metal + SNAC 24kHz</span>
+                  <span class="${st?.orpheusOnline || st?.csmOnline ? "badge-ok" : "badge-warn"}">${st?.orpheusOnline ? "Orpheus+SNAC :8092 ($0.00)" : st?.csmOnline ? "psionic-csm :8092" : "macOS say fallback"}</span>
                 </div>
                 <div class="hint">
-                  ${st?.csmOnline
-                    ? "Connected to native zero-Python psionic-csm-serve (24 kHz Mimi)."
-                    : "Native Coax/Metal psionic-csm-serve is tracked in #14637. Using zero-Python macOS native speech + live WebAudio DSP right now."}
+                  ${st?.orpheusOnline
+                    ? "Zero-Python Apache-2.0 Orpheus-3B Q8_0 on Metal (:8092) + 24 kHz SNAC ONNX. Supports inline &lt;laugh&gt;, &lt;chuckle&gt;, &lt;sigh&gt;, &lt;gasp&gt;."
+                    : st?.csmOnline
+                      ? "Connected to native zero-Python psionic-csm-serve (24 kHz Mimi)."
+                      : "Start llama-server with Orpheus-3b-FT-Q8_0.gguf on :8092 for real neural speech; currently falling back to macOS say."}
                 </div>
                 <div class="grid-2">
                   <div class="field">
-                    <label class="hint">Offline Voice</label>
-                    <select class="select" id="sel-tts-voice">
-                      ${MACOS_VOICES.map((v) => `<option value="${esc(v)}" ${state.ttsVoice === v ? "selected" : ""}>${esc(v)}</option>`).join("")}
+                    <label class="hint">Voice Engine</label>
+                    <select class="select" id="sel-tts-engine">
+                      <option value="auto" ${state.ttsEngine === "auto" ? "selected" : ""}>Orpheus-3B + SNAC 24kHz (Default)</option>
+                      <option value="macos-say" ${state.ttsEngine === "macos-say" ? "selected" : ""}>macOS say (Robotic fallback)</option>
                     </select>
                   </div>
                   <div class="field">
-                    <div class="row"><span class="hint">Speech Rate</span><span class="val">${state.ttsRateWpm} WPM</span></div>
-                    <input class="range" type="range" id="rng-tts-rate" min="130" max="240" step="2" value="${state.ttsRateWpm}" />
+                    <label class="hint">Speaker Voice</label>
+                    <select class="select" id="sel-tts-voice">
+                      ${state.ttsEngine === "macos-say"
+                        ? MACOS_VOICES.map((v) => `<option value="${esc(v)}" ${state.ttsVoice === v ? "selected" : ""}>${esc(v)}</option>`).join("")
+                        : ORPHEUS_VOICES.map(([id, label]) => `<option value="${esc(id)}" ${state.ttsVoice === id ? "selected" : ""}>${esc(label)}</option>`).join("")}
+                    </select>
                   </div>
                 </div>
-                <div class="field">
-                  <div class="row"><span class="hint">WebAudio Speed</span><span class="val">${state.dsp.playbackRate.toFixed(2)}x</span></div>
-                  <input class="range" type="range" id="rng-dsp-speed" min="0.75" max="1.3" step="0.02" value="${state.dsp.playbackRate}" />
+                <div class="grid-2">
+                  <div class="field">
+                    <div class="row"><span class="hint">Orpheus Expressiveness (Temp)</span><span class="val">${state.orpheusTemp.toFixed(2)}</span></div>
+                    <input class="range" type="range" id="rng-orpheus-temp" min="0.2" max="1.0" step="0.05" value="${state.orpheusTemp}" />
+                  </div>
+                  <div class="field">
+                    <div class="row"><span class="hint">Repeat Penalty</span><span class="val">${state.orpheusRepeatPenalty.toFixed(2)}</span></div>
+                    <input class="range" type="range" id="rng-orpheus-rep" min="1.05" max="1.35" step="0.01" value="${state.orpheusRepeatPenalty}" />
+                  </div>
                 </div>
-                <div class="field">
-                  <div class="row"><span class="hint">Pitch Detune</span><span class="val">${state.dsp.detuneCents > 0 ? "+" : ""}${state.dsp.detuneCents}c</span></div>
-                  <input class="range" type="range" id="rng-dsp-detune" min="-250" max="250" step="10" value="${state.dsp.detuneCents}" />
+                <div class="pills">
+                  ${EMOTION_AUDITIONS.map(([label], i) => `<button class="btn xs" data-audition="${i}" ${state.auditioning ? "disabled" : ""}>▶ ${esc(label)}</button>`).join("")}
                 </div>
-                <div class="field">
-                  <div class="row"><span class="hint">Warmth (220 Hz)</span><span class="val">${state.dsp.warmthDb.toFixed(1)} dB</span></div>
-                  <input class="range" type="range" id="rng-dsp-warmth" min="-10" max="10" step="0.5" value="${state.dsp.warmthDb}" />
+                <div class="grid-2">
+                  <div class="field">
+                    <div class="row"><span class="hint">WebAudio Speed</span><span class="val">${state.dsp.playbackRate.toFixed(2)}x</span></div>
+                    <input class="range" type="range" id="rng-dsp-speed" min="0.8" max="1.25" step="0.02" value="${state.dsp.playbackRate}" />
+                  </div>
+                  <div class="field">
+                    <div class="row"><span class="hint">Warmth (220 Hz)</span><span class="val">${state.dsp.warmthDb.toFixed(1)} dB</span></div>
+                    <input class="range" type="range" id="rng-dsp-warmth" min="-8" max="8" step="0.5" value="${state.dsp.warmthDb}" />
+                  </div>
                 </div>
               </div>
 
@@ -910,10 +986,21 @@
 
         byId("sel-stt-backend")?.addEventListener("change", (e) => { state.sttBackend = e.target.value; });
         byId("sel-stt-mode")?.addEventListener("change", (e) => { state.sttMode = e.target.value; });
-        byId("sel-tts-voice")?.addEventListener("change", (e) => { state.ttsVoice = e.target.value; });
-        byId("rng-tts-rate")?.addEventListener("input", (e) => { state.ttsRateWpm = Number(e.target.value); render(); });
+        byId("sel-tts-engine")?.addEventListener("change", (e) => {
+          state.ttsEngine = e.target.value;
+          state.ttsVoice = state.ttsEngine === "macos-say" ? "Samantha" : "tara";
+          render();
+        });
+        byId("sel-tts-voice")?.addEventListener("change", (e) => { state.ttsVoice = e.target.value; render(); });
+        byId("rng-orpheus-temp")?.addEventListener("input", (e) => { state.orpheusTemp = Number(e.target.value); render(); });
+        byId("rng-orpheus-rep")?.addEventListener("input", (e) => { state.orpheusRepeatPenalty = Number(e.target.value); render(); });
+        document.querySelectorAll("[data-audition]").forEach((el) => {
+          el.addEventListener("click", () => {
+            const pair = EMOTION_AUDITIONS[Number(el.dataset.audition)];
+            if (pair) void auditionOrpheus(pair[1]);
+          });
+        });
         byId("rng-dsp-speed")?.addEventListener("input", (e) => { state.dsp.playbackRate = Number(e.target.value); render(); });
-        byId("rng-dsp-detune")?.addEventListener("input", (e) => { state.dsp.detuneCents = Number(e.target.value); render(); });
         byId("rng-dsp-warmth")?.addEventListener("input", (e) => { state.dsp.warmthDb = Number(e.target.value); render(); });
         byId("rng-temp")?.addEventListener("input", (e) => { state.temperature = Number(e.target.value); render(); });
         byId("sel-effort")?.addEventListener("change", (e) => { state.reasoningEffort = e.target.value; });
