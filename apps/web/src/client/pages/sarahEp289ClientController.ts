@@ -43,6 +43,12 @@ export interface SarahRepoCodeViewPayload {
   readonly activeFileContent: string | null
   readonly activeFileTruncated: boolean
   readonly fetchedAtIso: string
+  readonly lastCommitSha?: string | null | undefined
+  readonly lastCommitUrl?: string | null | undefined
+  readonly lastCommitMessage?: string | null | undefined
+  readonly lastPrNumber?: number | null | undefined
+  readonly lastPrUrl?: string | null | undefined
+  readonly lastPrState?: "open" | "merged" | null | undefined
 }
 
 export interface SarahEp289ServerSnapshotPayload {
@@ -88,6 +94,9 @@ export class SarahEp289ClientController {
   private sessionToken: string | null = null
   private executionMode: SarahExecutionMode = "cloud"
   private latestReceipt: SarahEp289RouteReceipt | null = null
+  private accountChecked = false
+  private githubConnected = false
+  private githubLogin: string | null = null
   private plugins: ReadonlyArray<SarahSynthesizedPluginItem> = []
   private rsiLoops: ReadonlyArray<SarahRsiLoopItem> = []
   private transcriptsCache: ReadonlyArray<{
@@ -293,6 +302,9 @@ export class SarahEp289ClientController {
         }
       }
 
+      this.accountChecked = true
+      this.githubConnected = githubConnected
+      this.githubLogin = githubLogin
       this.emit({
         accountChecked: true,
         accountSignedIn: signedIn,
@@ -491,7 +503,11 @@ export class SarahEp289ClientController {
       const data = parsed.data
       if (data.snapshot) {
         const extraPatch: Record<string, unknown> =
-          call.name === "inspect_repo_code" || call.name === "open_repo_workspace_flow"
+          call.name === "inspect_repo_code" ||
+          call.name === "open_repo_workspace_flow" ||
+          call.name === "edit_repo_file" ||
+          call.name === "create_pull_request" ||
+          call.name === "merge_pull_request"
             ? {
                 drawerOpen: true,
                 drawerKind: "workspace" as const,
@@ -577,6 +593,19 @@ export class SarahEp289ClientController {
         const active = typeof result["activeFilePath"] === "string" ? result["activeFilePath"] : null
         return active ? `Opened ${active}` : "Opened repository code"
       }
+      case "edit_repo_file": {
+        const file = typeof result["filePath"] === "string" ? result["filePath"] : "file"
+        const sha = typeof result["shortSha"] === "string" ? ` (${result["shortSha"]})` : ""
+        return `Committed ${file}${sha}`
+      }
+      case "create_pull_request": {
+        const num = typeof result["prNumber"] === "number" ? `#${result["prNumber"]}` : "PR"
+        return `Opened ${num}`
+      }
+      case "merge_pull_request": {
+        const num = typeof result["prNumber"] === "number" ? `#${result["prNumber"]}` : "PR"
+        return `Merged ${num}`
+      }
       case "open_repo_workspace_flow":
         return "Opened Workspace"
       case "handoff_to_quantum_advisor":
@@ -623,9 +652,15 @@ export class SarahEp289ClientController {
         return
       }
 
+      if (!this.accountChecked) {
+        await this.refreshAccountAndGitHub()
+      }
+      const ghSummary = this.githubConnected
+        ? `GitHub: @${this.githubLogin ?? "connected"} (write enabled)`
+        : "GitHub: disconnected (read-only)"
       const contextSummary = this.latestReceipt
-        ? `Route ${this.latestReceipt.route}, plugins ${this.plugins.length}, loops ${this.rsiLoops.length}`
-        : "Fresh session"
+        ? `${ghSummary}. Route ${this.latestReceipt.route}, plugins ${this.plugins.length}, loops ${this.rsiLoops.length}`
+        : ghSummary
 
       const session = new GeminiLiveVoiceSession({
         config: {
@@ -744,8 +779,8 @@ export class SarahEp289ClientController {
   private async invokeServerTool(
     toolName: string,
     args: Record<string, unknown>,
-    busyField: "pluginBusy" | "rsiBusy" | "actionBusy",
-    errorField: "pluginError" | "rsiError" | "actionError"
+    busyField: "pluginBusy" | "rsiBusy" | "actionBusy" | "repoScanBusy",
+    errorField: "pluginError" | "rsiError" | "actionError" | "repoError"
   ): Promise<void> {
     this.emit({ [busyField]: true, [errorField]: null })
     try {
@@ -847,6 +882,22 @@ export class SarahEp289ClientController {
       },
       "actionBusy",
       "actionError"
+    )
+    this.emit({ drawerOpen: true, drawerKind: "workspace" })
+  }
+
+  async openRepository(repoSlug: string): Promise<void> {
+    const cleanSlug = repoSlug.trim()
+    if (!cleanSlug) {
+      this.emit({ repoError: "Enter a GitHub owner/repo." })
+      return
+    }
+    this.emit({ repoScanBusy: true, repoError: null })
+    await this.invokeServerTool(
+      "inspect_repo_code",
+      { repoSlug: cleanSlug },
+      "repoScanBusy",
+      "repoError"
     )
     this.emit({ drawerOpen: true, drawerKind: "workspace" })
   }

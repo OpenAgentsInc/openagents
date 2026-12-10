@@ -64,6 +64,12 @@ export interface SarahRepoCodeView {
   readonly activeFileContent: string | null
   readonly activeFileTruncated: boolean
   readonly fetchedAtIso: string
+  readonly lastCommitSha?: string | null | undefined
+  readonly lastCommitUrl?: string | null | undefined
+  readonly lastCommitMessage?: string | null | undefined
+  readonly lastPrNumber?: number | null | undefined
+  readonly lastPrUrl?: string | null | undefined
+  readonly lastPrState?: "open" | "merged" | null | undefined
 }
 
 export interface SyncedWorkspaceMessage {
@@ -490,6 +496,13 @@ function scoreCodeSearchPath(filePath: string, query: string | null): number {
   else if (lower.startsWith("packages/voice/src/")) score += 24
   else if (lower.startsWith("apps/web/src/server/")) score += 18
   else if (lower.startsWith("packages/ui/src/")) score += 16
+  const lowerQuery = (query ?? "").toLowerCase()
+  if (lower.includes("sarahep289page.ts")) score += 45
+  else if (lower.includes("sarahep289clientcontroller.ts") || lower.includes("sarahgeneral.ts")) score += 35
+  else if (lower.includes("sarahep289routes.ts") || lower.includes("sarahep289service.ts") || lower.includes("sarahrepogithubwrite.ts")) score += 25
+  if (!lowerQuery.includes("quantum") && (base === "sarahpage.ts" || base === "sarahquantum.ts" || base === "sarahclientcontroller.ts")) {
+    score -= 35
+  }
   if (lower.includes(".test.") || lower.includes(".stories.")) score -= 18
   if (lower.startsWith("docs/transcripts/")) score -= 12
   if (CODE_EXT_RE.test(lower)) score += 8

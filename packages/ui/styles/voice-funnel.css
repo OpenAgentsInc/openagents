@@ -755,6 +755,21 @@
   gap: 2px;
 }
 
+.oa-sarah-drawer-gitbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--oa-ink-muted);
+}
+
+.oa-sarah-drawer-gitbar a {
+  color: var(--oa-ink-primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
 .oa-sarah-drawer-code {
   margin: 0;
   padding: 10px 0;

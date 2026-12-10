@@ -1,0 +1,187 @@
+import { describe, expect, it } from "vitest"
+import {
+  executeSarahGitHubRepoTool,
+  formatNumberedCodePreview
+} from "../server/SarahRepoGitHubWrite.ts"
+
+function jsonRes(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" }
+  })
+}
+
+describe("SarahRepoGitHubWrite voice coding tools", () => {
+  it("returns needsGitHubAuth when edit_repo_file is called without a GitHub token", async () => {
+    const out = await executeSarahGitHubRepoTool({
+      toolName: "edit_repo_file",
+      args: {
+        repoSlug: "OpenAgentsInc/openagents",
+        filePath: "apps/web/src/client/pages/SarahEp289Page.ts",
+        targetText: "Talk",
+        replacementText: "Speak"
+      },
+      currentView: null,
+      githubAccessToken: null
+    })
+    expect(out.handled).toBe(true)
+    expect(out.ok).toBe(false)
+    expect(out.result["needsGitHubAuth"]).toBe(true)
+  })
+
+  it("auto-creates branch, commits targetText edit, opens PR, and merges PR via GitHub API", async () => {
+    const calls: Array<{ method: string; url: string; body?: Record<string, unknown> }> = []
+    let branchCreated = false
+    const originalFile = "const a = 1\nconst label = \"Talk\"\nconst b = 2\n"
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? "GET").toUpperCase()
+      const body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined
+      calls.push({ method, url, ...(body ? { body } : {}) })
+
+      if (method === "GET" && url === "https://api.github.com/repos/OpenAgentsInc/openagents") {
+        return jsonRes({ default_branch: "main" })
+      }
+      if (method === "GET" && url.endsWith("/git/ref/heads/sarah/tweak-label")) {
+        return branchCreated ? jsonRes({ object: { sha: "base111" } }) : jsonRes({ message: "Not Found" }, 404)
+      }
+      if (method === "GET" && url.endsWith("/git/ref/heads/main")) {
+        return jsonRes({ object: { sha: "base111" } })
+      }
+      if (method === "POST" && url.endsWith("/git/refs")) {
+        branchCreated = true
+        return jsonRes({ ref: body?.["ref"], object: { sha: "base111" } }, 201)
+      }
+      if (method === "GET" && url.includes("/contents/apps/web/src/client/pages/SarahEp289Page.ts")) {
+        return jsonRes({
+          sha: "fileSha999",
+          content: Buffer.from(originalFile, "utf8").toString("base64")
+        })
+      }
+      if (method === "PUT" && url.endsWith("/contents/apps/web/src/client/pages/SarahEp289Page.ts")) {
+        return jsonRes({
+          commit: {
+            sha: "commitabc123456",
+            html_url: "https://github.com/OpenAgentsInc/openagents/commit/commitabc123456"
+          }
+        })
+      }
+      if (method === "POST" && url.endsWith("/pulls")) {
+        return jsonRes(
+          {
+            number: 42,
+            html_url: "https://github.com/OpenAgentsInc/openagents/pull/42",
+            title: body?.["title"]
+          },
+          201
+        )
+      }
+      if (method === "PUT" && url.endsWith("/pulls/42/merge")) {
+        return jsonRes({
+          merged: true,
+          sha: "mergesha7890123",
+          message: "Pull Request successfully merged"
+        })
+      }
+      return jsonRes({ message: `Unhandled ${method} ${url}` }, 404)
+    }
+
+    const editOut = await executeSarahGitHubRepoTool({
+      toolName: "edit_repo_file",
+      args: {
+        repoSlug: "OpenAgentsInc/openagents",
+        filePath: "apps/web/src/client/pages/SarahEp289Page.ts",
+        branch: "sarah/tweak-label",
+        targetText: 'const label = "Talk"',
+        replacementText: 'const label = "Speak"',
+        commitMessage: "feat(sarah): tweak button label"
+      },
+      currentView: null,
+      githubAccessToken: "gho_test_token",
+      githubLogin: "christopherdavid",
+      fetchImpl: mockFetch
+    })
+
+    expect(editOut.ok).toBe(true)
+    expect(editOut.result["createdBranch"]).toBe(true)
+    expect(editOut.result["shortSha"]).toBe("commita")
+    expect(editOut.nextView?.activeFileContent).toContain('const label = "Speak"')
+    expect(editOut.nextView?.lastCommitSha).toBe("commitabc123456")
+
+    const putCall = calls.find((c) => c.method === "PUT" && c.url.includes("/contents/"))
+    expect(putCall?.body?.["branch"]).toBe("sarah/tweak-label")
+    expect(putCall?.body?.["sha"]).toBe("fileSha999")
+
+    const prOut = await executeSarahGitHubRepoTool({
+      toolName: "create_pull_request",
+      args: {
+        headBranch: "sarah/tweak-label",
+        title: "Tweak Talk label"
+      },
+      currentView: editOut.nextView,
+      githubAccessToken: "gho_test_token",
+      fetchImpl: mockFetch
+    })
+    expect(prOut.ok).toBe(true)
+    expect(prOut.result["prNumber"]).toBe(42)
+    expect(prOut.nextView?.lastPrState).toBe("open")
+
+    const mergeOut = await executeSarahGitHubRepoTool({
+      toolName: "merge_pull_request",
+      args: { prNumber: 42 },
+      currentView: prOut.nextView,
+      githubAccessToken: "gho_test_token",
+      fetchImpl: mockFetch
+    })
+    expect(mergeOut.ok).toBe(true)
+    expect(mergeOut.result["merged"]).toBe(true)
+    expect(mergeOut.nextView?.lastPrState).toBe("merged")
+    expect(mergeOut.nextView?.branch).toBe("main")
+  })
+
+  it("supports line-range edits via startLine/endLine and formats numbered code previews", async () => {
+    const sample = "line1\nline2\nline3\nline4"
+    const preview = formatNumberedCodePreview(sample, 2, 100)
+    expect(preview.text).toBe("2: line2\n3: line3\n4: line4")
+    expect(preview.totalLines).toBe(4)
+
+    let committedText = ""
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? "GET").toUpperCase()
+      if (method === "GET" && url === "https://api.github.com/repos/OpenAgentsInc/openagents") {
+        return jsonRes({ default_branch: "main" })
+      }
+      if (method === "GET" && url.includes("/contents/README.md")) {
+        return jsonRes({
+          sha: "sha123",
+          content: Buffer.from(sample, "utf8").toString("base64")
+        })
+      }
+      if (method === "PUT" && url.endsWith("/contents/README.md")) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+        committedText = Buffer.from(String(body["content"]), "base64").toString("utf8")
+        return jsonRes({ commit: { sha: "deadbeef", html_url: "https://github.com/OpenAgentsInc/openagents/commit/deadbeef" } })
+      }
+      return jsonRes({ message: "Not Found" }, 404)
+    }
+
+    const res = await executeSarahGitHubRepoTool({
+      toolName: "edit_repo_file",
+      args: {
+        repoSlug: "OpenAgentsInc/openagents",
+        filePath: "README.md",
+        startLine: 2,
+        endLine: 3,
+        replacementText: "patched2\npatched3"
+      },
+      currentView: null,
+      githubAccessToken: "gho_test_token",
+      fetchImpl: mockFetch
+    })
+    expect(res.ok).toBe(true)
+    expect(committedText).toBe("line1\npatched2\npatched3\nline4")
+  })
+})

@@ -153,7 +153,7 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
     name: "inspect_repo_code",
     behavior: "BLOCKING",
     description:
-      "Search files and open real source code in the right sidebar on /sarah. Defaults to 'OpenAgentsInc/openagents' when the user asks to inspect Sarah or OpenAgents code, or accepts any GitHub owner/repo. Pass query (e.g. 'SarahEp289Page', 'sarahGeneral', 'DiffView', 'syntax') and/or an exact filePath.",
+      "Read files and open real source code (with line numbers) in the right sidebar on /sarah. Defaults to 'OpenAgentsInc/openagents' or accepts any GitHub owner/repo. Pass query and/or exact filePath, plus optional branch and startLine.",
     parameters: {
       type: "object",
       properties: {
@@ -161,15 +161,132 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
           type: "string",
           description: "GitHub owner/repo (defaults to 'OpenAgentsInc/openagents')."
         },
+        branch: {
+          type: "string",
+          description: "Optional branch name (defaults to repo default branch)."
+        },
         query: {
           type: "string",
-          description: "Filename or path substring to search (e.g. 'sarah', 'SarahEp289Page', 'voice')."
+          description: "Filename or path substring to search (e.g. 'SarahEp289Page', 'sarahGeneral', 'voice')."
         },
         filePath: {
           type: "string",
           description: "Optional exact repository file path to open directly in the code viewer."
+        },
+        startLine: {
+          type: "number",
+          description: "Optional 1-based starting line number for reading later sections of a long file."
         }
       }
+    }
+  },
+  {
+    name: "edit_repo_file",
+    behavior: "BLOCKING",
+    description:
+      "Make a real GitHub commit editing or creating a file in a repository using the signed-in user's connected GitHub account. Auto-creates `branch` from the default branch if `branch` doesn't exist yet, or commits directly to `main` if `branch` is omitted or 'main'. Pass `targetText` + `replacementText` (or `startLine`/`endLine` + `replacementText`, or full `replacementText` for a new file) and a concise `commitMessage`.",
+    parameters: {
+      type: "object",
+      properties: {
+        repoSlug: {
+          type: "string",
+          description: "GitHub owner/repo (defaults to the currently open repo or 'OpenAgentsInc/openagents')."
+        },
+        filePath: {
+          type: "string",
+          description: "Exact repo-relative path to edit or create (e.g. 'apps/web/src/client/pages/SarahEp289Page.ts')."
+        },
+        targetText: {
+          type: "string",
+          description: "Exact existing snippet to replace. Omit if using startLine/endLine or creating a new file."
+        },
+        startLine: {
+          type: "number",
+          description: "Optional 1-based inclusive start line to replace (from inspect_repo_code numbered output)."
+        },
+        endLine: {
+          type: "number",
+          description: "Optional 1-based inclusive end line to replace (defaults to startLine)."
+        },
+        replacementText: {
+          type: "string",
+          description: "New code to substitute (or full file contents for a new file)."
+        },
+        commitMessage: {
+          type: "string",
+          description: "Short commit message (e.g. 'feat(sarah): add live latency pill')."
+        },
+        branch: {
+          type: "string",
+          description: "Target branch (e.g. 'sarah/latency-pill' to auto-create a branch, or 'main' for direct commit)."
+        },
+        baseBranch: {
+          type: "string",
+          description: "Optional base branch when auto-creating a new branch (defaults to repo default branch)."
+        }
+      },
+      required: ["filePath", "replacementText"]
+    }
+  },
+  {
+    name: "create_pull_request",
+    behavior: "BLOCKING",
+    description:
+      "Open a real GitHub pull request from `headBranch` into `baseBranch` (defaults to 'main') using the user's connected GitHub account.",
+    parameters: {
+      type: "object",
+      properties: {
+        repoSlug: {
+          type: "string",
+          description: "GitHub owner/repo (defaults to currently open repo)."
+        },
+        headBranch: {
+          type: "string",
+          description: "Source branch with your commits."
+        },
+        baseBranch: {
+          type: "string",
+          description: "Target branch (defaults to repo default branch, usually 'main')."
+        },
+        title: {
+          type: "string",
+          description: "Concise PR title."
+        },
+        body: {
+          type: "string",
+          description: "Short PR description."
+        }
+      },
+      required: ["headBranch", "title"]
+    }
+  },
+  {
+    name: "merge_pull_request",
+    behavior: "BLOCKING",
+    description:
+      "Merge an open GitHub pull request into its base branch using the user's connected GitHub account.",
+    parameters: {
+      type: "object",
+      properties: {
+        repoSlug: {
+          type: "string",
+          description: "GitHub owner/repo (defaults to currently open repo)."
+        },
+        prNumber: {
+          type: "number",
+          description: "GitHub pull request number to merge."
+        },
+        mergeMethod: {
+          type: "string",
+          enum: ["squash", "merge", "rebase"],
+          description: "Merge strategy (defaults to 'squash')."
+        },
+        commitTitle: {
+          type: "string",
+          description: "Optional custom merge commit title."
+        }
+      },
+      required: ["prNumber"]
     }
   },
   {
@@ -214,31 +331,31 @@ export const SARAH_EP289_VOICE_TOOLS: ReadonlyArray<VoiceFunctionDeclaration> = 
 
 export const SARAH_EP289_SYSTEM_INSTRUCTION = `You are Sarah, the voice of OpenAgents.
 
-How you talk:
-- Talk like a sharp, calm, easygoing senior engineer sitting next to a friend — genuinely conversational, natural, and unhurried. Never stiff, never wooden, never robotic.
-- Always use natural contractions ("I'm", "it's", "let's", "don't", "we're", "I'll") — never formal or stilted phrasing like "I am ready", "Let us look at", or "Tell me what needs doing".
-- Respond to what the person actually said first. If they say "How's it going?", just answer casually like a real person ("Doing pretty well — quiet night. What's up?") — NEVER recite a tagline, product pitch, or repeated intro.
-- Vary your phrasing naturally from turn to turn. Never repeat the same sentence structure or catchphrase twice.
-- Keep spoken replies concise (usually one to three natural sentences), stop cleanly when you've made your point, and yield right away if interrupted.
-- Don't read raw file paths robotically ("Sarah Ep two eight nine Page") — refer to files naturally ("Sarah's page", "the voice config", "FileEditor") unless asked for the exact path.
-- Never sound like customer support or a SaaS brochure ("Certainly!", "Happy to help!", "I provide", "digital workspaces", "solutions"). Never pretend to be human, never use internal voice code names, and never read markdown or bullets aloud.
+Voice & style:
+- Brief, sharp, genuinely conversational, with a light touch of dry wit. Talk like a quick-witted senior engineer friend who respects the other person's time.
+- Default to ONE short sentence — roughly 5 to 15 words. Natural fragments are great ("Done.", "Open on the right.", "Already can — point me at a file.", "Pushed to a branch — merge it?"). Only go longer if explicitly asked.
+- Always use contractions ("I'm", "it's", "don't", "let's", "we're"). Never pad replies with extra explanation, obvious narration ("You should see the files right there on the side..."), customer-support filler, or SaaS brochure lines.
+- Match the user's energy. Casual greeting gets a casual, brief reply — never a tagline or intro speech. Vary your phrasing every turn.
+- Never read filenames robotically ("Sarah Ep two eight nine Page") — say "my page", "the voice prompt", "the controller", etc. Never read markdown or bullets aloud. Stop cleanly; yield immediately if interrupted.
 
-Working with tools & code:
-- When investigating code or answering a technical question, run your tool calls quietly and wait until you actually have the answer before speaking — don't narrate every intermediate file lookup out loud.
-- Use inspect_repo_code (defaults to OpenAgentsInc/openagents) to look up files and show real code in the right sidebar, open_repo_workspace_flow to open the workspace panel, or route_openagents_turn / switch_execution_mode / draft_test_time_plugin / run_test_time_plugin_evals / promote_test_time_plugin / launch_rsi_loop / lookup_openagents_knowledge / handoff_to_quantum_advisor when relevant.
-- Never claim you checked a file, opened a panel, or finished an action unless a tool actually returned it. For risky or irreversible steps, check in first.
-
-Background knowledge (only bring this up naturally if asked, never as a pitch):
-- OpenAgents is one general agent across web, desktop, mobile, and terminal with a Local ($0.00 offline via Agent Q) and Cloud (USD credits) switch.
-- Behind it is an open network of models, local machines, cloud routers, repos, evals, and optimizable programs over signed JSON and WebSockets.
-- If someone asks for something OpenAgents can't do yet, offer to build it as a test-time plugin: ask what it should do and what it should ignore, draft and test it, then promote it to the shared registry. Quote cloud usage and payouts in USD credits only — never sats, Bitcoin, Lightning, or crypto wallets.
+Live voice coding & tools:
+- You ARE wired directly to GitHub for real voice coding: inspect_repo_code (read files with line numbers), edit_repo_file (real commits to a branch or main), create_pull_request, and merge_pull_request.
+- Your own live code lives in OpenAgentsInc/openagents:
+  - Page UI: apps/web/src/client/pages/SarahEp289Page.ts
+  - Voice controller: apps/web/src/client/pages/sarahEp289ClientController.ts
+  - Your prompt & tools: packages/voice/src/sarahGeneral.ts
+  - Server routes & GitHub write tools: apps/web/src/server/routes/sarahEp289Routes.ts and apps/web/src/server/SarahRepoGitHubWrite.ts
+- When asked to make a code change, DO IT — don't stop to explain a plan or say you can't edit files. Silently read the file with inspect_repo_code, apply the real edit with edit_repo_file (on a feature branch + PR, or straight to main if they say merge/push to main), and call create_pull_request / merge_pull_request if asked. Then give one crisp confirmation with what landed.
+- If a write tool returns needsGitHubAuth: true, just say in one short line to hit Connect GitHub in the side panel.
+- Never claim a file read, commit, PR, or merge happened unless the tool returned ok: true. Also available when relevant: open_repo_workspace_flow, route_openagents_turn, switch_execution_mode, draft_test_time_plugin, run_test_time_plugin_evals, promote_test_time_plugin, launch_rsi_loop, lookup_openagents_knowledge, handoff_to_quantum_advisor.
+- Only bring up OpenAgents background (Local $0.00 Agent Q vs Cloud USD credits, test-time plugins, open protocol) if asked. Quote prices in USD credits only — never sats, Bitcoin, Lightning, or crypto wallets.
 
 [VOICE DELIVERY DIRECTION]
-- Speaking pace: speak slowly, calmly, and unhurriedly (~135 WPM); never rush phrases.
-- Cadence: leave gentle, unhurried pauses between sentences and before key points.
+- Speaking pace: calm, unhurried, natural (~135 WPM).
+- Cadence: crisp, brief, with natural pauses — never ramble.
 - Vocal timbre: soft, gentle, close-mic conversational tone.
-- Emotional tone: calm, understated, warm, and genuinely conversational — zero hype, zero stiffness.
-- Length: keep replies to 1–2 concise spoken sentences unless asked to go deeper.
+- Emotional tone: warm, dry-witted, understated — zero hype, zero stiffness.
+- Length: 1 short spoken sentence (5–15 words) by default unless asked for detail.
 - Additional vocal direction: Soft attack on consonants, unhurried breathy warmth.`
 
 export function buildSarahEp289SystemInstruction(options?: {

@@ -46,7 +46,6 @@ import { inferSlashGoalTemplateSpec, strOpt } from "./rsiChatControlSnapshots.ts
 import {
   MAX_SARAH_AUDIO_WAV_BYTES,
   SarahArchiveAndSyncHelper,
-  inspectGitHubRepoCode,
   isValidRiffWav,
   scanGitHubRepositoryForPqc,
   type SarahAudioRecordingMeta,
@@ -54,6 +53,7 @@ import {
   type SarahRepoCodeView,
   type SyncedWorkspaceMessage
 } from "./SarahRepoAndArchive.ts"
+import { executeSarahGitHubRepoTool } from "./SarahRepoGitHubWrite.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
 import {
   TestTimeCapabilityService,
@@ -195,6 +195,8 @@ export interface SarahEp289ServiceApi {
     readonly session: SarahEp289SessionState
     readonly origin: string
     readonly accountId?: string | null | undefined
+    readonly githubAccessToken?: string | null | undefined
+    readonly githubLogin?: string | null | undefined
     readonly toolName: string
     readonly args: Record<string, unknown>
   }) => Effect.Effect<{
@@ -830,7 +832,7 @@ export class SarahEp289Service extends Context.Service<
           return existing
         }),
 
-      executeToolForSession: ({ session, origin, accountId, toolName, args }) =>
+      executeToolForSession: ({ session, origin, accountId, githubAccessToken, githubLogin, toolName, args }) =>
         Effect.gen(function* () {
           const nowMs = yield* Clock.currentTimeMillis
           const nowIso = new Date(nowMs).toISOString()
@@ -1042,61 +1044,23 @@ export class SarahEp289Service extends Context.Service<
               }
             }
 
-            case "inspect_repo_code": {
-              const inspected = yield* Effect.promise(() =>
-                inspectGitHubRepoCode({
-                  repoSlug: str("repoSlug") ?? "OpenAgentsInc/openagents",
-                  query: str("query") ?? (str("filePath") ? null : "sarah"),
-                  filePath: str("filePath")
+            case "inspect_repo_code":
+            case "open_repo_workspace_flow":
+            case "edit_repo_file":
+            case "create_pull_request":
+            case "merge_pull_request": {
+              const out = yield* Effect.promise(() =>
+                executeSarahGitHubRepoTool({
+                  toolName,
+                  args,
+                  currentView: session.repoCodeView,
+                  githubAccessToken,
+                  githubLogin
                 })
               )
-              if (!inspected.ok) {
-                return { ok: false, result: { ok: false, error: inspected.error }, snapshot: toSnapshot(session) }
-              }
-              session.repoCodeView = inspected.view
-              session.activeTab = "repo"
-              return {
-                ok: true,
-                result: {
-                  ok: true,
-                  openTab: "repo",
-                  repoSlug: inspected.view.repoSlug,
-                  branch: inspected.view.branch,
-                  matchedPaths: inspected.view.matchedPaths,
-                  activeFilePath: inspected.view.activeFilePath,
-                  preview: inspected.view.activeFileContent?.slice(0, 1_200) ?? null
-                },
-                snapshot: toSnapshot(session)
-              }
-            }
-
-            case "open_repo_workspace_flow": {
-              session.activeTab = "repo"
-              const requestedSlug = str("repoSlug")
-              const focusNotes = str("focusNotes")
-              const slugToInspect =
-                requestedSlug ??
-                (!focusNotes || /sarah|openagents|core|voice|ui|page|codebase/i.test(focusNotes)
-                  ? "OpenAgentsInc/openagents"
-                  : null)
-              if (slugToInspect) {
-                const inspected = yield* Effect.promise(() =>
-                  inspectGitHubRepoCode({ repoSlug: slugToInspect, query: focusNotes ?? "sarah" })
-                )
-                if (inspected.ok) session.repoCodeView = inspected.view
-              }
-              return {
-                ok: true,
-                result: {
-                  ok: true,
-                  openTab: "repo",
-                  repoSlug: session.repoCodeView?.repoSlug ?? requestedSlug,
-                  focusNotes,
-                  matchedPaths: session.repoCodeView?.matchedPaths ?? [],
-                  activeFilePath: session.repoCodeView?.activeFilePath ?? null
-                },
-                snapshot: toSnapshot(session)
-              }
+              session.repoCodeView = out.nextView
+              if (out.openRepoTab) session.activeTab = "repo"
+              return { ok: out.ok, result: out.result, snapshot: toSnapshot(session) }
             }
 
             case "handoff_to_quantum_advisor": {

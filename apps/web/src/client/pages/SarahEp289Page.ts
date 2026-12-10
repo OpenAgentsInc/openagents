@@ -57,7 +57,13 @@ const RepoCodeViewSchema = Schema.Struct({
   activeFilePath: Schema.NullOr(Schema.String),
   activeFileContent: Schema.NullOr(Schema.String),
   activeFileTruncated: Schema.Boolean,
-  fetchedAtIso: Schema.String
+  fetchedAtIso: Schema.String,
+  lastCommitSha: Schema.optional(Schema.NullOr(Schema.String)),
+  lastCommitUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  lastCommitMessage: Schema.optional(Schema.NullOr(Schema.String)),
+  lastPrNumber: Schema.optional(Schema.NullOr(Schema.Number)),
+  lastPrUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  lastPrState: Schema.optional(Schema.NullOr(Schema.Literals(["open", "merged"])))
 })
 
 const SarahEp289PageModel = Schema.Struct({
@@ -100,6 +106,7 @@ export const SarahEp289PageMessage = UiSchema.TaggedEnum({
   CloseDrawer: {},
   SelectCodeFile: { repoSlug: Schema.String, filePath: Schema.String },
   OpenOAuthPopup: { provider: Schema.Literals(["GitHubOAuth", "GoogleOAuth"]) },
+  ConnectGitHub: {},
   ChangeRepoSlug: { value: Schema.String },
   RunRepoAudit: {},
   RunPluginEvals: { pluginId: Schema.String },
@@ -257,13 +264,13 @@ export const SarahEp289Page = Html.component({
       sarahEp289Controller.openOAuthPopup(provider)
       return $.model
     },
+    ConnectGitHub: ($) => {
+      void sarahEp289Controller.connectGitHub()
+      return $.model
+    },
     ChangeRepoSlug: ($, { value }) => $.evolve({ repoSlugDraft: value }),
     RunRepoAudit: ($) => {
-      void sarahEp289Controller.analyzeRepository({
-        repoSlug: $.model.repoSlugDraft,
-        branch: "main",
-        focusNotes: ""
-      })
+      void sarahEp289Controller.openRepository($.model.repoSlugDraft)
       return $.model
     },
     RunPluginEvals: ($, { pluginId }) => {
@@ -288,7 +295,36 @@ export const SarahEp289Page = Html.component({
       switch (model.drawerKind) {
         case "workspace": {
           const code = model.repoCodeView
+          const hasGitReceipt = Boolean(code && (code.lastCommitSha || code.lastPrNumber))
           return h.div.class("oa-sarah-drawer-stack").children(
+            hasGitReceipt && code
+              ? h.div
+                  .class("oa-sarah-drawer-gitbar")
+                  .attrs({ "data-testid": "sarah-drawer-gitbar" })
+                  .children(
+                    h.span.children(code.branch),
+                    code.lastCommitSha && code.lastCommitUrl
+                      ? h.a
+                          .attrs({
+                            href: code.lastCommitUrl,
+                            target: "_blank",
+                            rel: "noreferrer"
+                          })
+                          .children(code.lastCommitSha.slice(0, 7))
+                      : null,
+                    code.lastPrNumber && code.lastPrUrl
+                      ? h.a
+                          .attrs({
+                            href: code.lastPrUrl,
+                            target: "_blank",
+                            rel: "noreferrer"
+                          })
+                          .children(
+                            `PR #${code.lastPrNumber}${code.lastPrState ? ` · ${code.lastPrState}` : ""}`
+                          )
+                      : null
+                  )
+              : null,
             code && code.matchedPaths.length > 0
               ? h.div
                   .class("oa-sarah-drawer-files")
@@ -381,8 +417,18 @@ export const SarahEp289Page = Html.component({
                       disabled: !model.repoSlugDraft.includes("/"),
                       attrs: { "data-testid": "sarah-drawer-scan-btn" },
                       onClick: () => SarahEp289PageMessage.RunRepoAudit(),
-                      children: "Scan"
+                      children: "Open"
                     }),
+                    !model.githubConnected
+                      ? Button(h, {
+                          size: "sm",
+                          variant: "outline",
+                          color: "secondary",
+                          attrs: { "data-testid": "sarah-drawer-connect-github" },
+                          onClick: () => SarahEp289PageMessage.ConnectGitHub(),
+                          children: "Connect GitHub"
+                        })
+                      : null,
                     model.linkedConversationId
                       ? ButtonLink(h, {
                           size: "sm",

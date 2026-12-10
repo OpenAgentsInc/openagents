@@ -131,13 +131,16 @@ export const SarahEp289Routes = HttpRouter.addAll(
     const ghStoreOpt = yield* Effect.serviceOption(GitHubConnectionStore)
     const workosOpt = yield* Effect.serviceOption(WorkOSService)
 
-    const resolveOptionalAccountId = (req: HttpServerRequest.HttpServerRequest) =>
+    const resolveOptionalPrincipal = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
         if (authOpt._tag === "None") return null
         const p = yield* authOpt.value.resolveHeaders(req.headers, req.method).pipe(Effect.option)
         if (p._tag === "None" || p.value.authMethod === "dev_local") return null
-        return p.value.accountId
+        return p.value
       })
+
+    const resolveOptionalAccountId = (req: HttpServerRequest.HttpServerRequest) =>
+      resolveOptionalPrincipal(req).pipe(Effect.map((p) => p?.accountId ?? null))
 
     const requireSignedInAccount = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
@@ -337,11 +340,16 @@ export const SarahEp289Routes = HttpRouter.addAll(
             cookieToken,
             routeSessionToken: bodyToken
           })
-          const accountId = yield* resolveOptionalAccountId(req)
+          const principal = yield* resolveOptionalPrincipal(req)
+          const ghCreds = principal
+            ? yield* resolveGitHubCredentialsForPrincipal(principal)
+            : { connected: false as const, githubLogin: null, accessToken: null }
           const out = yield* sarah.executeToolForSession({
             session: resolved.session,
             origin: resolveRequestOrigin(req),
-            accountId,
+            accountId: principal?.accountId ?? null,
+            githubAccessToken: ghCreds.accessToken,
+            githubLogin: ghCreds.githubLogin,
             toolName,
             args
           })
