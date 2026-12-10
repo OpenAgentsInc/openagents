@@ -34,6 +34,41 @@ import {
   uploadBoundedSarahVoiceTurn
 } from "./sarahApiHelpers.ts"
 
+export interface SarahLiveSessionViewPayload {
+  readonly sessionId: string | null
+  readonly chatUrl: string | null
+  readonly title: string
+  readonly repoSlug: string | null
+  readonly status: string
+  readonly executionTarget: "cloud" | "desktop"
+  readonly messages: ReadonlyArray<{
+    readonly id: string
+    readonly role: "user" | "assistant"
+    readonly text: string
+    readonly toolSummary: string | null
+  }>
+  readonly diffFiles: ReadonlyArray<{
+    readonly path: string
+    readonly additions: number
+    readonly deletions: number
+  }>
+  readonly machines: ReadonlyArray<{
+    readonly id: string
+    readonly label: string
+    readonly hostname: string
+    readonly platform: string
+    readonly online: boolean
+  }>
+  readonly recentSessions: ReadonlyArray<{
+    readonly id: string
+    readonly title: string
+    readonly workspace: string
+    readonly chatUrl: string
+    readonly executionTarget: "cloud" | "desktop"
+  }>
+  readonly updatedAtIso: string
+}
+
 export interface SarahRepoCodeViewPayload {
   readonly repoSlug: string
   readonly branch: string
@@ -498,16 +533,29 @@ export class SarahEp289ClientController {
       const parsed = await readSarahApiJson<{
         readonly ok?: boolean
         readonly result?: Record<string, unknown>
+        readonly liveSessionView?: SarahLiveSessionViewPayload | null
         readonly snapshot?: SarahEp289ServerSnapshotPayload
       }>(res)
       const data = parsed.data
-      if (data.snapshot) {
-        const extraPatch: Record<string, unknown> =
-          call.name === "inspect_repo_code" ||
-          call.name === "open_repo_workspace_flow" ||
-          call.name === "edit_repo_file" ||
-          call.name === "create_pull_request" ||
-          call.name === "merge_pull_request"
+      const isCloudSessionTool =
+        call.name === "run_coding_agent" ||
+        call.name === "read_session_status" ||
+        call.name === "stop_coding_agent" ||
+        call.name === "list_sessions_and_machines"
+      const isCodeTool =
+        call.name === "inspect_repo_code" ||
+        call.name === "open_repo_workspace_flow" ||
+        call.name === "edit_repo_file" ||
+        call.name === "create_pull_request" ||
+        call.name === "merge_pull_request"
+      if (data.snapshot || data.liveSessionView) {
+        const extraPatch: Record<string, unknown> = isCloudSessionTool
+          ? {
+              drawerOpen: true,
+              drawerKind: "session" as const,
+              ...(data.liveSessionView ? { liveSessionView: data.liveSessionView } : {})
+            }
+          : isCodeTool
             ? {
                 drawerOpen: true,
                 drawerKind: "workspace" as const,
@@ -515,29 +563,14 @@ export class SarahEp289ClientController {
                 activeTab: "repo" as const,
                 ...(typeof call.args["repoSlug"] === "string" && call.args["repoSlug"].trim()
                   ? { repoSlugDraft: call.args["repoSlug"].trim() }
-                  : {}),
-                ...(typeof call.args["focusNotes"] === "string" && call.args["focusNotes"].trim()
-                  ? { repoNotesDraft: call.args["focusNotes"].trim() }
                   : {})
               }
-            : call.name === "draft_test_time_plugin" ||
-                call.name === "run_test_time_plugin_evals" ||
-                call.name === "promote_test_time_plugin"
-              ? { drawerOpen: true, drawerKind: "plugin" as const }
-              : call.name === "launch_rsi_loop"
-                ? { drawerOpen: true, drawerKind: "rsi" as const }
-                : call.name === "lookup_openagents_knowledge"
-                  ? {
-                      drawerOpen: true,
-                      drawerKind: "knowledge" as const,
-                      ...(typeof call.args["query"] === "string"
-                        ? { kbQuery: call.args["query"] }
-                        : {})
-                    }
-                  : call.name === "handoff_to_quantum_advisor"
-                    ? { drawerOpen: true, drawerKind: "quantum" as const }
-                    : {}
-        this.applyServerSnapshot(data.snapshot, extraPatch)
+            : {}
+        if (data.snapshot) {
+          this.applyServerSnapshot(data.snapshot, extraPatch)
+        } else if (Object.keys(extraPatch).length > 0) {
+          this.emit(extraPatch)
+        }
       }
       const ok = parsed.ok && Boolean(data.ok)
       const resultObj =
@@ -589,6 +622,18 @@ export class SarahEp289ClientController {
       }
       case "lookup_openagents_knowledge":
         return "Loaded OpenAgents 2026 knowledge cards"
+      case "run_coding_agent": {
+        const st = typeof result["status"] === "string" ? result["status"] : "started"
+        return result["steered"] ? `Steered coding agent (${st})` : `Started coding agent (${st})`
+      }
+      case "read_session_status": {
+        const st = typeof result["status"] === "string" ? result["status"] : "checked"
+        return `Session ${st}`
+      }
+      case "stop_coding_agent":
+        return "Stopped coding agent"
+      case "list_sessions_and_machines":
+        return "Loaded sessions and machines"
       case "inspect_repo_code": {
         const active = typeof result["activeFilePath"] === "string" ? result["activeFilePath"] : null
         return active ? `Opened ${active}` : "Opened repository code"
@@ -900,6 +945,72 @@ export class SarahEp289ClientController {
       "repoError"
     )
     this.emit({ drawerOpen: true, drawerKind: "workspace" })
+  }
+
+  async refreshCodingSession(sessionId?: string | null): Promise<void> {
+    this.emit({ actionBusy: true, actionError: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/tool-call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          toolName: "read_session_status",
+          args: sessionId ? { sessionId } : {}
+        })
+      })
+      const parsed = await readSarahApiJson<{
+        readonly ok?: boolean
+        readonly result?: { readonly error?: string }
+        readonly liveSessionView?: SarahLiveSessionViewPayload | null
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }>(res)
+      this.applyServerSnapshot(parsed.data.snapshot, {
+        actionBusy: false,
+        actionError: parsed.ok && parsed.data.ok ? null : (parsed.data.result?.error ?? parsed.errorMessage ?? "Refresh failed."),
+        drawerOpen: true,
+        drawerKind: "session",
+        ...(parsed.data.liveSessionView ? { liveSessionView: parsed.data.liveSessionView } : {})
+      })
+    } catch (err) {
+      this.emit({
+        actionBusy: false,
+        actionError: err instanceof Error ? err.message : "Refresh failed."
+      })
+    }
+  }
+
+  async stopCodingSession(sessionId?: string | null): Promise<void> {
+    this.emit({ actionBusy: true, actionError: null })
+    try {
+      const res = await defaultApiHttpBoundary.fetch("/api/public/sarah-agent/tool-call", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          sessionToken: this.sessionToken,
+          toolName: "stop_coding_agent",
+          args: sessionId ? { sessionId } : {}
+        })
+      })
+      const parsed = await readSarahApiJson<{
+        readonly ok?: boolean
+        readonly result?: { readonly error?: string }
+        readonly liveSessionView?: SarahLiveSessionViewPayload | null
+        readonly snapshot?: SarahEp289ServerSnapshotPayload
+      }>(res)
+      this.applyServerSnapshot(parsed.data.snapshot, {
+        actionBusy: false,
+        actionError: parsed.ok && parsed.data.ok ? null : (parsed.data.result?.error ?? parsed.errorMessage ?? "Stop failed."),
+        ...(parsed.data.liveSessionView ? { liveSessionView: parsed.data.liveSessionView } : {})
+      })
+    } catch (err) {
+      this.emit({
+        actionBusy: false,
+        actionError: err instanceof Error ? err.message : "Stop failed."
+      })
+    }
   }
 
   async analyzeRepository(input: {

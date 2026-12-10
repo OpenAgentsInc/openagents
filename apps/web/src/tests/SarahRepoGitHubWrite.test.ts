@@ -1,4 +1,6 @@
+import { Effect, Option } from "effect"
 import { describe, expect, it } from "vitest"
+import { executeSarahCloudAgentTool } from "../server/SarahCloudAgentBridge.ts"
 import {
   executeSarahGitHubRepoTool,
   formatNumberedCodePreview
@@ -183,5 +185,157 @@ describe("SarahRepoGitHubWrite voice coding tools", () => {
     })
     expect(res.ok).toBe(true)
     expect(committedText).toBe("line1\npatched2\npatched3\nline4")
+  })
+
+  it("bridges Sarah cloud agent tools to real SessionHub, DesktopHostHub, and WorkerBackend", async () => {
+    const unauth = await Effect.runPromise(
+      executeSarahCloudAgentTool({
+        deps: {
+          sessionHub: Option.none(),
+          eventStore: Option.none(),
+          desktopHub: Option.none(),
+          workerBackend: Option.none()
+        },
+        principal: null,
+        origin: "https://openagents.com",
+        toolName: "run_coding_agent",
+        args: { task: "Fix tests" },
+        linkedConversationId: null,
+        defaultRepoSlug: null
+      })
+    )
+    expect(unauth.ok).toBe(false)
+    expect(unauth.result["needsSignIn"]).toBe(true)
+
+    let startedTask = ""
+    let steeredTask = ""
+    let status: "idle" | "running" = "idle"
+    const makeSnap = (sessionId: string) =>
+      ({
+        sessionId,
+        seq: 1,
+        status,
+        activeTurn: 1,
+        title: "Fix tests",
+        cwd: "OpenAgentsInc/openagents",
+        model: "google/gemini-4-neon",
+        executionTarget: "cloud",
+        messages: [
+          { id: "m1", role: "user", turn: 1, thinking: "", text: startedTask || "Fix tests", tools: [] },
+          {
+            id: "m2",
+            role: "assistant",
+            turn: 1,
+            thinking: "",
+            text: "Running vitest now.",
+            tools: [{ id: "t1", kind: "command", command: "vitest run", path: "", found: true, exit: null, timedOut: false, output: "" }]
+          }
+        ],
+        pendingPermit: null,
+        todos: [],
+        stats: null
+      }) as any
+
+    const fakeDeps: any = {
+      sessionHub: Option.some({
+        getSnapshot: (id: string) => Effect.succeed(makeSnap(id)),
+        startTurn: (id: string, req: { readonly task: string }) => {
+          startedTask = req.task
+          status = "running"
+          return Effect.succeed(makeSnap(id))
+        },
+        steer: (id: string, req: { readonly steer: string }) => {
+          steeredTask = req.steer
+          return Effect.succeed(makeSnap(id))
+        },
+        stop: (id: string) => {
+          status = "idle"
+          return Effect.succeed(makeSnap(id))
+        }
+      }),
+      eventStore: Option.some({
+        createConversation: (_acct: string, req: { readonly id?: string }) =>
+          Effect.succeed({ id: req.id ?? "conv_test_1" }),
+        listConversations: () =>
+          Effect.succeed([
+            { id: "conv_test_1", title: "Fix tests", workspace: "OpenAgentsInc/openagents", executionTarget: "cloud" }
+          ])
+      }),
+      desktopHub: Option.some({
+        listHosts: () =>
+          Effect.succeed({
+            hosts: [{ id: "host_mac_1", label: "Chris Mac", hostname: "mac.local", platform: "darwin", online: true }],
+            audit: []
+          })
+      }),
+      workerBackend: Option.some({
+        workspace: {
+          getDiff: () =>
+            Effect.succeed({ files: [{ path: "apps/web/src/client/pages/SarahEp289Page.ts", additions: 12, deletions: 4 }] })
+        }
+      })
+    }
+
+    const principal = { accountId: "acct_1", kind: "person" as const, label: "Chris" }
+
+    const listed = await Effect.runPromise(
+      executeSarahCloudAgentTool({
+        deps: fakeDeps,
+        principal,
+        origin: "https://openagents.com",
+        toolName: "list_sessions_and_machines",
+        args: {},
+        linkedConversationId: null,
+        defaultRepoSlug: "OpenAgentsInc/openagents"
+      })
+    )
+    expect(listed.ok).toBe(true)
+    expect(listed.liveSessionView?.machines).toHaveLength(1)
+    expect(listed.liveSessionView?.recentSessions).toHaveLength(1)
+
+    const started = await Effect.runPromise(
+      executeSarahCloudAgentTool({
+        deps: fakeDeps,
+        principal,
+        origin: "https://openagents.com",
+        toolName: "run_coding_agent",
+        args: { task: "Add unit test", repoSlug: "OpenAgentsInc/openagents" },
+        linkedConversationId: null,
+        defaultRepoSlug: null
+      })
+    )
+    expect(started.ok).toBe(true)
+    expect(startedTask).toBe("Add unit test")
+    expect(started.liveSessionView?.status).toBe("running")
+    expect(started.liveSessionView?.diffFiles).toHaveLength(1)
+
+    const steered = await Effect.runPromise(
+      executeSarahCloudAgentTool({
+        deps: fakeDeps,
+        principal,
+        origin: "https://openagents.com",
+        toolName: "run_coding_agent",
+        args: { task: "Also run check:ui" },
+        linkedConversationId: started.linkedConversationId,
+        defaultRepoSlug: null
+      })
+    )
+    expect(steered.ok).toBe(true)
+    expect(steeredTask).toBe("Also run check:ui")
+    expect(steered.result["steered"]).toBe(true)
+
+    const stopped = await Effect.runPromise(
+      executeSarahCloudAgentTool({
+        deps: fakeDeps,
+        principal,
+        origin: "https://openagents.com",
+        toolName: "stop_coding_agent",
+        args: {},
+        linkedConversationId: started.linkedConversationId,
+        defaultRepoSlug: null
+      })
+    )
+    expect(stopped.ok).toBe(true)
+    expect(stopped.liveSessionView?.status).toBe("idle")
   })
 })

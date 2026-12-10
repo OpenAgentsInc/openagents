@@ -5,10 +5,18 @@ import { Effect, Redacted } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { GEMINI_LIVE_DEFAULT_VOICE, VOICE_PRESETS } from "@openagentsinc/voice"
 import { Auth, AuthError } from "../Auth.ts"
+import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { GitHubConnectionStore } from "../GitHubConnectionStore.ts"
 import { SarahHostedBroker } from "../hosted/HostedSeams.ts"
+import { WorkerBackend } from "../SandboxBridge.ts"
+import {
+  executeSarahCloudAgentTool,
+  isSarahCloudAgentTool
+} from "../SarahCloudAgentBridge.ts"
 import { SARAH_EP289_COOKIE_NAME, SarahEp289Service } from "../SarahEp289Service.ts"
 import { listGitHubReposForToken } from "../SarahRepoAndArchive.ts"
+import { SessionEventStore } from "../SessionEventStore.ts"
+import { SessionHub } from "../SessionHub.ts"
 import { WorkOSService } from "../WorkOSContract.ts"
 import { declareRoute, SARAH_EP289_PUBLIC_ROUTE_AUTH_SPECS } from "./routeAuth.ts"
 
@@ -130,6 +138,10 @@ export const SarahEp289Routes = HttpRouter.addAll(
     const authOpt = yield* Effect.serviceOption(Auth)
     const ghStoreOpt = yield* Effect.serviceOption(GitHubConnectionStore)
     const workosOpt = yield* Effect.serviceOption(WorkOSService)
+    const sessionHubOpt = yield* Effect.serviceOption(SessionHub)
+    const eventStoreOpt = yield* Effect.serviceOption(SessionEventStore)
+    const desktopHubOpt = yield* Effect.serviceOption(DesktopHostHub)
+    const workerBackendOpt = yield* Effect.serviceOption(WorkerBackend)
 
     const resolveOptionalPrincipal = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
@@ -341,6 +353,47 @@ export const SarahEp289Routes = HttpRouter.addAll(
             routeSessionToken: bodyToken
           })
           const principal = yield* resolveOptionalPrincipal(req)
+          if (isSarahCloudAgentTool(toolName)) {
+            const cloudOut = yield* executeSarahCloudAgentTool({
+              deps: {
+                sessionHub: sessionHubOpt,
+                eventStore: eventStoreOpt,
+                desktopHub: desktopHubOpt,
+                workerBackend: workerBackendOpt
+              },
+              principal: principal
+                ? {
+                    accountId: principal.accountId,
+                    kind: principal.kind,
+                    label: principal.label,
+                    email: principal.email,
+                    workosUserId: principal.workosUserId,
+                    organizationId: principal.organizationId
+                  }
+                : null,
+              origin: resolveRequestOrigin(req),
+              toolName,
+              args,
+              linkedConversationId: resolved.session.linkedConversationId,
+              defaultRepoSlug: resolved.session.repoCodeView?.repoSlug ?? null
+            })
+            if (cloudOut.linkedConversationId) {
+              resolved.session.linkedConversationId = cloudOut.linkedConversationId
+            }
+            return yield* jsonResponse(
+              {
+                ok: cloudOut.ok,
+                result: cloudOut.result,
+                liveSessionView: cloudOut.liveSessionView,
+                snapshot: {
+                  ...resolved.snapshot,
+                  linkedConversationId: resolved.session.linkedConversationId
+                }
+              },
+              200,
+              resolved.setCookieHeader
+            )
+          }
           const ghCreds = principal
             ? yield* resolveGitHubCredentialsForPrincipal(principal)
             : { connected: false as const, githubLogin: null, accessToken: null }

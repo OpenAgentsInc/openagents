@@ -1025,9 +1025,15 @@ describe("@openagentsinc/voice session, parallel NON_BLOCKING tools & TTFA", () 
     expect(instr).toContain("Soft attack on consonants, unhurried breathy warmth.")
     expect(instr).toContain("genuinely conversational")
     const toolNames = (SARAH_EP289_VOICE_CONFIG.tools ?? []).map((t) => t.name)
-    expect(toolNames).toContain("inspect_repo_code")
-    expect(toolNames).toContain("edit_repo_file")
-    expect(toolNames).toContain("create_pull_request")
-    expect(toolNames).toContain("merge_pull_request")
+    expect(toolNames).toEqual([
+      "run_coding_agent",
+      "read_session_status",
+      "stop_coding_agent",
+      "list_sessions_and_machines",
+      "inspect_repo_code",
+      "edit_repo_file",
+      "create_pull_request",
+      "merge_pull_request"
+    ])
   })
 })
