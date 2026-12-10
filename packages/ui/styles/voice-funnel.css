@@ -661,6 +661,46 @@
   margin: 16px auto 4px;
 }
 
+.oa-sarah-chat-only {
+  height: 100dvh;
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--oa-void);
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+}
+
+.oa-sarah-chat-column {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 24px 20px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.oa-sarah-chat-column .oa-voice-transcript {
+  flex: 1 1 auto;
+  max-width: none;
+  border-color: transparent;
+  background-color: transparent;
+  padding: 0;
+}
+
+.oa-sarah-chat-column .oa-voice-dock {
+  padding: 12px 0 24px;
+  border-top-color: transparent;
+}
+
+.oa-sarah-chat-column .oa-voice-dock-prompt {
+  max-width: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .oa-sarah-rest-type {
     transition: none;

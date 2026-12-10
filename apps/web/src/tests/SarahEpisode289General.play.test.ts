@@ -20,22 +20,6 @@ function visibleTextOfTestNode(node: TestHost.TestNode): string {
   return node.children.map(visibleTextOfTestNode).join(" ")
 }
 
-function findTestElementByAttr(
-  node: TestHost.TestNode,
-  attr: string,
-  value: string,
-  mode: "exact" | "contains" = "exact"
-): TestHost.TestElement | null {
-  if (node._tag !== "Element") return null
-  const actual = String(node.attrs[attr] ?? "")
-  if (mode === "exact" ? actual === value : actual.includes(value)) return node
-  for (const child of node.children) {
-    const found = findTestElementByAttr(child, attr, value, mode)
-    if (found) return found
-  }
-  return null
-}
-
 function countVisibleWordsInNode(node: TestHost.TestNode): number {
   const cleaned = visibleTextOfTestNode(node)
     .replace(/[·•—–→←↔|/\\()[\]{}"'`~*#]+/g, " ")
@@ -111,7 +95,7 @@ function makeSarahEp289PlayWebHandler() {
 }
 
 describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => {
-  it.effect("renders /sarah as orb-at-rest, opens Episode 289 workbench, and synthesizes a Test-Time Plugin", () =>
+  it.effect("renders /sarah as a single chat transcript + voice controls with zero side panels or decorations", () =>
     Effect.gen(function* () {
       const { handler, dispose } = makeSarahEp289PlayWebHandler()
       const origFetch = globalThis.fetch
@@ -159,42 +143,22 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
           yield* TestHost.settle
         })
 
-        // 1. At rest (#14434 invariant): orb alone, zero captions, zero Sulafat leaks
+        // 1. Minimal surface: single chat transcript + Talk button + text input, zero side panels or decorations
         yield* flushAsync
-        yield* play.expect(Locator.testId("sarah-ep289-page")).toHaveAttribute("data-rest", "true")
-        yield* play.expect(Locator.testId("sarah-voice-orb")).toExist()
+        yield* play.expect(Locator.testId("sarah-ep289-page")).toExist()
+        yield* play.expect(Locator.testId("sarah-transcript")).toExist()
+        yield* play.expect(Locator.testId("sarah-connect-btn")).toExist()
+        yield* play.expect(Locator.testId("sarah-prompt-input")).toExist()
+        yield* play.expect(Locator.testId("sarah-prompt-send")).toExist()
+        yield* play.expect(Locator.testId("sarah-voice-orb")).toBeAbsent()
+        yield* play.expect(Locator.testId("sarah-ep289-router-deck")).toBeAbsent()
+        yield* play.expect(Locator.testId("sarah-ep289-plugin-deck")).toBeAbsent()
+        yield* play.expect(Locator.testId("sarah-header-quantum-link")).toBeAbsent()
         yield* play.expect(Locator.text("Sulafat")).toBeAbsent()
-        const restStage = findTestElementByAttr(
-          play.root.container,
-          "class",
-          "oa-sarah-rest-stage",
-          "contains"
-        )
-        assert.isNotNull(restStage)
-        assert.strictEqual(
-          countVisibleWordsInNode(restStage),
-          0,
-          "/sarah at rest stage must render 0 visible words"
-        )
-
-        // 2. Click keyboard button to open Episode 289 Workbench
-        yield* play.click(Locator.testId("sarah-open-workbench"))
-        yield* flushAsync
-        yield* play.expect(Locator.testId("sarah-ep289-router-deck")).toExist()
-        yield* play.expect(Locator.testId("sarah-header-quantum-link")).toExist()
-        yield* play.expect(Locator.text("Sulafat")).toBeAbsent()
-        yield* play.expect(Locator.text("General agent")).toExist()
-        const routerInspector = findTestElementByAttr(
-          play.root.container,
-          "aria-label",
-          "Sarah workbench"
-        )
-        assert.isNotNull(routerInspector)
-        assert.isAbove(countVisibleWordsInNode(routerInspector), 5)
         assert.isAtMost(
-          countVisibleWordsInNode(routerInspector),
-          35,
-          "/sarah Router inspector must stay within Darklit <= 35-word ceiling"
+          countVisibleWordsInNode(play.root.container),
+          5,
+          "/sarah at rest must render only Talk + Send controls with zero clutter"
         )
         assert.notMatch(
           visibleTextOfTestNode(play.root.container),
@@ -202,26 +166,14 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
           "Zero multi-word ALL-CAPS headers on /sarah"
         )
 
-        // 3. Switch to Plugins tab and draft "Turn my meeting notes into Linear tickets"
-        yield* play.click(Locator.testId("sarah-tab-plugins"))
+        // 2. Send a text message and confirm both user + Sarah turns render cleanly in the transcript
+        yield* play.type(Locator.testId("sarah-prompt-input"), "Hello Sarah")
+        yield* play.click(Locator.testId("sarah-prompt-send"))
         yield* flushAsync
-        yield* play.expect(Locator.testId("sarah-ep289-plugin-deck")).toExist()
-        yield* play.click(Locator.testId("sarah-plugin-draft-btn"))
-        yield* flushAsync
-        yield* play.expect(Locator.testId("sarah-plugin-list")).toExist()
-        const pluginsInspector = findTestElementByAttr(
-          play.root.container,
-          "aria-label",
-          "Sarah workbench"
-        )
-        assert.isNotNull(pluginsInspector)
-        assert.isAtMost(
-          countVisibleWordsInNode(pluginsInspector),
-          35,
-          "/sarah Plugins inspector must stay within Darklit <= 35-word ceiling"
-        )
+        yield* play.expect(Locator.text("Hello Sarah")).toExist()
+        yield* play.expect(Locator.text("Sarah")).toExist()
 
-        // 4. Verify QuantumPage (SarahPage) mounts cleanly via HtmlPlay too
+        // 3. Verify QuantumPage (SarahPage) still mounts cleanly via HtmlPlay
         const quantumPlay = yield* HtmlPlay.make(SarahPage, {})
         yield* flushAsync
         yield* quantumPlay.expect(Locator.testId("sarah-voice-orb")).toExist()
