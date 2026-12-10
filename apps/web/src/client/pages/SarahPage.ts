@@ -11,7 +11,6 @@ import {
 } from "@openagentsinc/shared/sarah-funnel.ts"
 import { PQC_KNOWLEDGE_FACTS, lookupPqcKnowledge } from "@openagentsinc/shared/sarah-pqc.ts"
 import {
-  GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
   VOICE_PRESETS,
   VoiceActionRecord,
@@ -20,7 +19,15 @@ import {
   VoiceTranscriptEntry,
   formatVoiceDisplayName
 } from "@openagentsinc/voice"
-import { GlyphTile, PresenceOrb, PresenceOrbButton, type PresenceOrbState } from "@openagentsinc/ui"
+import {
+  GlyphTile,
+  InlinePair,
+  PresenceOrb,
+  PresenceOrbButton,
+  RingGlyph,
+  type PresenceOrbState,
+  type RingGlyphOptions
+} from "@openagentsinc/ui"
 import { Icon, OpenAgentsMark } from "@openagentsinc/ui/icons"
 import { Alert, Button, ButtonLink, Select } from "@openagentsinc/ui/primitives"
 import {
@@ -226,20 +233,16 @@ export type SarahPageMessage = typeof SarahPageMessage.Type
 
 const SARAH_QUICK_PROMPTS: ReadonlyArray<{ readonly label: string; readonly text: string }> = [
   {
-    label: "AWS SaaS + RS256 JWTs",
+    label: "AWS + JWTs",
     text: "We run a B2B SaaS on AWS ALB with Go microservices, Postgres, and RS256 JWTs in browser cookies — how exposed are we?"
   },
   {
-    label: "Probe openagents.com TLS live",
+    label: "Check TLS",
     text: "Please check openagents.com live for hybrid X25519MLKEM768 TLS 1.3 support."
   },
   {
-    label: "Dec 2 CISA advisory vs. FUD?",
-    text: "What did the December 2 CISA and NIST PQC statements actually mean versus the social media panic?"
-  },
-  {
-    label: "Quantum Hardening packages & pricing",
-    text: "Walk me through OpenAgents' Quantum Hardening packages and how fast your fleet ships a CycloneDX CBOM and hybrid TLS."
+    label: "Pricing",
+    text: "Walk me through OpenAgents' Quantum Hardening packages and pricing."
   }
 ]
 
@@ -336,56 +339,42 @@ const initialSarahModel = (props: SarahPageProps): SarahPageModel => {
 }
 
 function sarahOrbPresentation(model: SarahPageModel): {
-  readonly label: string
-  readonly sqClass: string
-  readonly orbState: string
-  readonly heading: string
-  readonly subtitle: string
+  readonly statusLabel: string
+  readonly ring: RingGlyphOptions
+  readonly orbState: PresenceOrbState
 } {
-  const displayName = formatVoiceDisplayName(model.voiceName)
   if (model.voiceStatus === "connecting" || model.voiceStatus === "reconnecting") {
     return {
-      label: "CONNECTING",
-      sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
-      orbState: "connecting",
-      heading: `Connecting to ${displayName}...`,
-      subtitle: "Opening single-use ephemeral Gemini 4 Live voice session..."
+      statusLabel: "Connecting",
+      ring: { state: "working", decorative: true },
+      orbState: "thinking"
     }
   }
   if (model.voiceStatus === "connected") {
     if (model.voiceActivity === "speaking") {
       return {
-        label: "SPEAKING",
-        sqClass: "oa-sarah-sq oa-sarah-sq-ok",
-        orbState: "speaking",
-        heading: displayName,
-        subtitle: "Speaking — interrupt anytime to ask about your stack, TLS, repo, or pricing."
+        statusLabel: "Speaking",
+        ring: { state: "semantic", tone: "ok", decorative: true },
+        orbState: "speaking"
       }
     }
     if (model.muted) {
       return {
-        label: "MUTED",
-        sqClass: "oa-sarah-sq oa-sarah-sq-warn",
-        orbState: "idle",
-        heading: `${displayName} · Muted`,
-        subtitle: "Microphone muted — unmute or type in the bar below."
+        statusLabel: "Muted",
+        ring: { state: "semantic", tone: "warn", decorative: true },
+        orbState: "muted"
       }
     }
     return {
-      label: "LIVE VOICE",
-      sqClass: "oa-sarah-sq oa-sarah-sq-ok",
-      orbState: "listening",
-      heading: `Live with ${displayName}`,
-      subtitle:
-        "Describe your stack casually — your Quantum Exposure Scorecard updates live on the right."
+      statusLabel: "Live",
+      ring: { state: "semantic", tone: "ok", decorative: true },
+      orbState: "listening"
     }
   }
   return {
-    label: "READY · NO FORMS",
-    sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
-    orbState: "idle",
-    heading: "Quantum Risk Assessment",
-    subtitle: "Ask about your stack by voice or text."
+    statusLabel: "Quantum",
+    ring: { state: "idle", decorative: true },
+    orbState: "idle"
   }
 }
 
@@ -477,8 +466,7 @@ export const SarahPage = Html.component({
           "send_exposure_brief",
           { email, company },
           {
-            briefSentMessage:
-              "Your tailored Quantum Exposure Brief has been recorded — click Brief (.md) anytime for your local copy."
+            briefSentMessage: "Brief saved"
           }
         )
       })()
@@ -627,15 +615,7 @@ export const SarahPage = Html.component({
         )
     }
 
-    const orbState: PresenceOrbState = model.muted
-      ? "muted"
-      : pres.orbState === "speaking"
-        ? "speaking"
-        : pres.orbState === "listening"
-          ? "listening"
-          : pres.orbState === "connecting"
-            ? "thinking"
-            : "idle"
+    const displayVoice = formatVoiceDisplayName(model.voiceName)
 
     return h.div
       .class("oa-sarah-page")
@@ -644,36 +624,23 @@ export const SarahPage = Html.component({
         "data-voice-status": model.voiceStatus
       })
       .children(
-        // Architectural Top Header Bar
         h.header.class("oa-sarah-header").children(
           h.div.class("oa-sarah-brand").children(
             h.a
               .class("oa-sarah-brand-link")
               .attrs({ href: "/", "data-native-nav": "true", "data-testid": "sarah-home-link" })
-              .children(
-                h.span.class("inline-flex items-center gap-2").children(
-                  OpenAgentsMark(h, { size: 17 }),
-                  h.span("OpenAgents")
-                )
-              ),
+              .children(OpenAgentsMark(h, { size: 16 }), h.span("OpenAgents")),
             h.span
-              .class("oa-sarah-mono-tag")
+              .class("oa-sarah-status-pair")
               .attrs({ "data-testid": "sarah-ai-disclosure-badge" })
               .children(
-                h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-                h.span("SARAH · AI ADVISOR")
-              ),
-            h.span
-              .class("oa-sarah-mono-tag")
-              .attrs({ "data-testid": "sarah-voice-status-badge" })
-              .children(h.span.class(pres.sqClass), h.span(pres.label)),
-            h.span.class("oa-sarah-mono-tag").children(GEMINI_LIVE_DEFAULT_MODEL.toUpperCase()),
-            model.ttfaMs !== null
-              ? h.span
-                  .class("oa-sarah-mono-tag")
-                  .attrs({ "data-testid": "sarah-ttfa-badge" })
-                  .children(`${Math.round(model.ttfaMs)} MS TTFA`)
-              : null
+                RingGlyph(h, pres.ring),
+                InlinePair(h, {
+                  primary: displayVoice,
+                  muted: pres.statusLabel,
+                  separator: "·"
+                })
+              )
           ),
           h.div.class("oa-voice-selectors").children(
             Select(h, {
@@ -686,7 +653,7 @@ export const SarahPage = Html.component({
                 testId: "sarah-voice-preset-select",
                 items: VOICE_PRESETS.slice(0, 2).map((preset) => ({
                   value: preset.voiceName,
-                  label: `${preset.name} · ${preset.tone}`
+                  label: preset.name
                 }))
               },
               onEmit: {
@@ -695,19 +662,17 @@ export const SarahPage = Html.component({
             }),
             ButtonLink(h, {
               size: "xs",
-              variant: "outline",
+              variant: "ghost",
               color: "secondary",
               href: "https://github.com/OpenAgentsInc/pqc",
               external: true,
               attrs: { "data-testid": "sarah-pqc-repo-link" },
-              children: [h.span("OpenAgentsInc/pqc"), Icon(h, { name: "external-link", size: 14 })]
+              children: [h.span("GitHub"), Icon(h, { name: "external-link", size: 14 })]
             })
           )
         ),
 
-        // Full-Height Architectural Split Shell
         h.main.class("oa-sarah-split").children(
-          // Left Pane: Voice Stage, Live Transcript, Employee Authority Card & Control Dock
           h.section
             .class("oa-sarah-left")
             .attrs({ "aria-label": "Conversation with Sarah" })
@@ -717,7 +682,6 @@ export const SarahPage = Html.component({
                     Alert(h, {
                       color: "warning",
                       variant: "soft",
-                      title: "Live voice notice",
                       description: model.voiceError
                     })
                   )
@@ -727,7 +691,6 @@ export const SarahPage = Html.component({
                     Alert(h, {
                       color: "info",
                       variant: "soft",
-                      title: "Microphone notice",
                       description: model.micNotice
                     })
                   )
@@ -735,7 +698,7 @@ export const SarahPage = Html.component({
 
               h.div.class("oa-sarah-left-stage").children(
                 PresenceOrb(h, {
-                  state: orbState,
+                  state: pres.orbState,
                   level: Math.max(model.inputLevel, model.outputLevel),
                   size: 160,
                   testId: "sarah-voice-orb"
@@ -749,9 +712,8 @@ export const SarahPage = Html.component({
 
                 LiveVoiceTranscript(h, {
                   transcripts: model.transcripts,
-                  assistantSpeakerName: "Sarah · OpenAgents",
-                  emptyLabel:
-                    "Start talking with Sarah or pick a starter scenario below — no signup or form required:",
+                  assistantSpeakerName: "Sarah",
+                  emptyLabel: "",
                   showQuickChips: true,
                   quickChips: SARAH_QUICK_PROMPTS,
                   testIdPrefix: "sarah-voice",
@@ -766,12 +728,10 @@ export const SarahPage = Html.component({
                 isConnecting,
                 isSpeaking: model.voiceActivity === "speaking",
                 muted: model.muted,
-                connectLabel: "Start Talking with Sarah",
-                disconnectLabel: "End Voice Call",
+                connectLabel: "Talk",
+                disconnectLabel: "End",
                 promptDraft: model.promptDraft,
-                promptPlaceholder: isConnected
-                  ? "Speak aloud or type your stack details..."
-                  : "Or type here without mic — e.g. 'Go API on AWS + RS256 JWT cookies'",
+                promptPlaceholder: "Ask anything",
                 allowTextWhenDisconnected: true,
                 textBusy: model.textBusy,
                 testIdPrefix: "sarah-voice",
@@ -784,107 +744,66 @@ export const SarahPage = Html.component({
               })
             ),
 
-          // Right Pane: openagents.com Architectural Telemetry + Scorecard, Repo Audit & Synced Chat, Services, KB
           h.section
             .class("oa-sarah-right")
-            .attrs({ "aria-label": "Quantum Exposure Assessment, Repo Audit & Service Offerings" })
+            .attrs({ "aria-label": "Quantum Exposure Scorecard" })
             .children(
-              // 4-Cell Telemetry Strip (openagents.com .countdown grid aesthetic)
-              h.div
-                .class("oa-sarah-telemetry-strip")
-                .attrs({ "data-testid": "sarah-telemetry-strip" })
-                .children(
-                  h.div.class("oa-sarah-telemetry-cell").children(
-                    h.span.class("oa-sarah-telemetry-label").children("EXPOSURE POSTURE"),
-                    h.span.class("oa-sarah-telemetry-val").children(tierInfo.label)
-                  ),
-                  h.div.class("oa-sarah-telemetry-cell").children(
-                    h.span.class("oa-sarah-telemetry-label").children("PROFILE COVERAGE"),
-                    h.span
-                      .class("oa-sarah-telemetry-val")
-                      .children(`${model.scorecard.completenessPct}% MAPPED`)
-                  ),
-                  h.div.class("oa-sarah-telemetry-cell").children(
-                    h.span.class("oa-sarah-telemetry-label").children("WORKSPACE & REPO"),
-                    h.span.class("oa-sarah-telemetry-val").children(
-                      model.repoAudit
-                        ? model.repoAudit.repoSlug
-                        : model.accountSignedIn
-                          ? "READY · ATTACH REPO"
-                          : "LOG IN · REPO GATE"
-                    )
-                  ),
-                  h.div.class("oa-sarah-telemetry-cell").children(
-                    h.span.class("oa-sarah-telemetry-label").children("SAVED ARCHIVE"),
-                    h.span
-                      .class("oa-sarah-telemetry-val")
-                      .attrs({ "data-testid": "sarah-archive-count-val" })
-                      .children(
-                        `${effectiveTextCount} TXT · ${model.audioRecordings.length} WAV`
-                      )
-                  )
-                ),
-
-              // Architectural Zero-Radius Tabs Bar
-              h.div.class("oa-sarah-tabs-bar").attrs({ role: "tablist" }).children(
+              h.div.class("oa-sarah-inspector-bar").children(
                 h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "scorecard" ? " oa-sarah-tab-item-active" : ""}`
-                  )
+                  .class("oa-sarah-telemetry-strip")
+                  .attrs({ "data-testid": "sarah-telemetry-strip" })
                   .children(
+                    RingGlyph(h, tierInfo.ring),
+                    InlinePair(h, {
+                      primary: tierInfo.label,
+                      muted: model.repoAudit
+                        ? model.repoAudit.repoSlug
+                        : `${model.scorecard.completenessPct}%`,
+                      separator: "·"
+                    })
+                  ),
+                h.div.class("oa-sarah-tabs-bar").attrs({ role: "tablist" }).children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "scorecard" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-scorecard" },
                       onClick: () => SarahPageMessage.SelectTab({ tab: "scorecard" }),
-                      children: `Exposure (${model.scorecard.completenessPct}%)`
+                      children: "Scorecard"
                     })
                   ),
-                h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "repo" ? " oa-sarah-tab-item-active" : ""}`
-                  )
-                  .children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "repo" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-repo" },
                       onClick: () => SarahPageMessage.SelectTab({ tab: "repo" }),
-                      children: model.repoAudit
-                        ? `Repo (${model.repoAudit.repoSlug})`
-                        : "Repo Audit"
+                      children: "Repo"
                     })
                   ),
-                h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "services" ? " oa-sarah-tab-item-active" : ""}`
-                  )
-                  .children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "services" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-services" },
                       onClick: () => SarahPageMessage.SelectTab({ tab: "services" }),
-                      children: "Services"
+                      children: "Pricing"
                     })
                   ),
-                h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "knowledge" ? " oa-sarah-tab-item-active" : ""}`
-                  )
-                  .children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "knowledge" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-knowledge" },
                       onClick: () => SarahPageMessage.SelectTab({ tab: "knowledge" }),
-                      children: "NIST PQC"
+                      children: "Guide"
                     })
                   )
+                )
               ),
 
               h.div.class("oa-sarah-canvas-scroll").children(

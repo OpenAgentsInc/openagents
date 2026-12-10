@@ -122,25 +122,25 @@ export default defineStories({
   stories: {
     RouterDeck: {
       args: { deck: "router", executionMode: "cloud" },
-      budget: { words: 260 },
+      budget: { words: 25 },
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("sarah-ep289-router-deck")).toExist()
     },
     PluginStudio: {
       args: { deck: "plugins" },
-      budget: { words: 160 },
+      budget: { words: 15 },
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("sarah-ep289-plugin-deck")).toExist()
     },
     RsiLauncher: {
       args: { deck: "rsi" },
-      budget: { words: 160 },
+      budget: { words: 20 },
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("sarah-ep289-rsi-deck")).toExist()
     },
     KnowledgeDeck: {
       args: { deck: "knowledge" },
-      budget: { words: 240 },
+      budget: { words: 25 },
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("sarah-ep289-knowledge-deck")).toExist()
     }

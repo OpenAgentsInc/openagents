@@ -35,6 +35,8 @@ if [[ "$list_only" -eq 1 ]]; then
   echo "scripts/proto.sh check"
   echo "scripts/check-books.sh --check"
   if command -v pnpm >/dev/null 2>&1; then
+    echo "pnpm audit:wordiness:check"
+    echo "pnpm design:lint:check"
     echo "pnpm check"
     echo "pnpm test:packages"
     echo "pnpm --dir apps/desktop test"
@@ -59,6 +61,8 @@ COAX="$PWD/vendor/coax/coax/bin/coax" run_gate "contributor-check" vendor/coax/c
 run_gate "proto" scripts/proto.sh check
 run_gate "books" scripts/check-books.sh --check
 if command -v pnpm >/dev/null 2>&1; then
+  run_gate "wordiness-audit" pnpm audit:wordiness:check
+  run_gate "design-lint" pnpm design:lint:check
   run_gate "pnpm-check" pnpm check
   run_gate "pnpm-test-packages" pnpm test:packages
   run_gate "desktop-test" pnpm --dir apps/desktop test

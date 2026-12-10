@@ -888,7 +888,7 @@ export const ActiveSurgicalLoraComposerCard = <Msg = never>(
                   "data-testid": `${testId}-inspect-3d`
                 })
                 .class(
-                  "ml-auto rounded-md border border-subtle bg-surface-base px-2 py-0.5 text-[11px] font-medium text-primary hover:border-default"
+                  "ml-auto rounded-md border border-subtle bg-surface-base px-2 py-0.5 text-xs font-medium text-primary hover:border-default"
                 )
                 .on("click", () => options.onInspect3d!)
                 .children("Inspect 3D")

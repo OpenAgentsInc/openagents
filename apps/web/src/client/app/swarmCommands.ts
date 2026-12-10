@@ -526,20 +526,20 @@ const buildFallbackPiratefaceSimpleView = (
       categories: categories.length
     },
     groups: [
-      { id: "tracker", kind: "tracker", label: "Pirate Face", x: 120, y: 0, color: "#f59e0b", details: { lines: ["Public BEP 52 tracker announcements."] } },
-      { id: "b:0", kind: "dht-band", label: "DHT: far", x: -120, y: 0, color: "#38bdf8", details: { lines: ["Mainline DHT routing table — far XOR band."] } },
-      { id: "b:1", kind: "dht-band", label: "DHT: middle", x: -120, y: 90, color: "#38bdf8", details: { lines: ["Mainline DHT routing table — middle XOR band."] } },
-      { id: "b:2", kind: "dht-band", label: "DHT: near", x: -120, y: 180, color: "#38bdf8", details: { lines: ["Mainline DHT routing table — near XOR band."] } },
-      { id: "b:3", kind: "dht-band", label: "DHT: closest", x: -120, y: 270, color: "#38bdf8", details: { lines: ["Mainline DHT routing table — closest peers to infohash."] } },
-      { id: "s:downloading", kind: "peer-state", label: "Downloading", x: -95, y: 360, color: "#3b82f6", details: { lines: [`${totalDownloaders.toLocaleString("en-US")} active downloaders.`] } },
-      { id: "s:seeder", kind: "peer-state", label: "Seeding", x: 95, y: 360, color: "#22c55e", details: { lines: ["Has every verified piece of the model.", `${totalSeeders.toLocaleString("en-US")} active seeders.`] } },
+      { id: "tracker", kind: "tracker", label: "Pirate Face", x: 120, y: 0, color: "var(--oa-sem-warn)", details: { lines: ["Public BEP 52 tracker announcements."] } },
+      { id: "b:0", kind: "dht-band", label: "DHT: far", x: -120, y: 0, color: "var(--oa-sem-info)", details: { lines: ["Mainline DHT routing table — far XOR band."] } },
+      { id: "b:1", kind: "dht-band", label: "DHT: middle", x: -120, y: 90, color: "var(--oa-sem-info)", details: { lines: ["Mainline DHT routing table — middle XOR band."] } },
+      { id: "b:2", kind: "dht-band", label: "DHT: near", x: -120, y: 180, color: "var(--oa-sem-info)", details: { lines: ["Mainline DHT routing table — near XOR band."] } },
+      { id: "b:3", kind: "dht-band", label: "DHT: closest", x: -120, y: 270, color: "var(--oa-sem-info)", details: { lines: ["Mainline DHT routing table — closest peers to infohash."] } },
+      { id: "s:downloading", kind: "peer-state", label: "Downloading", x: -95, y: 360, color: "var(--oa-ink-body)", details: { lines: [`${totalDownloaders.toLocaleString("en-US")} active downloaders.`] } },
+      { id: "s:seeder", kind: "peer-state", label: "Seeding", x: 95, y: 360, color: "var(--oa-sem-ok)", details: { lines: ["Has every verified piece of the model.", `${totalSeeders.toLocaleString("en-US")} active seeders.`] } },
       ...categories.map((cat, idx) => ({
         id: `c:${cat.name}`,
         kind: "category" as const,
         label: cat.name,
         x: categoryX(idx),
         y: 495,
-        color: "#a855f7",
+        color: "var(--oa-ink-primary)",
         details: {
           lines: [`${cat.seeders.toLocaleString("en-US")} seeders · ${cat.downloaders.toLocaleString("en-US")} downloading`],
           topModels: cat.topModels,
@@ -548,25 +548,25 @@ const buildFallbackPiratefaceSimpleView = (
       }))
     ],
     flows: [
-      { from: "tracker", to: "s:seeder", kind: "tracker", count: Math.max(1, Math.round(totalSeeders * 0.65)), color: "#f59e0b" },
-      { from: "tracker", to: "s:downloading", kind: "tracker", count: Math.max(1, Math.round(totalDownloaders * 0.7)), color: "#f59e0b" },
-      { from: "b:0", to: "b:1", kind: "dht", count: 7_327_949, color: "#38bdf8" },
-      { from: "b:1", to: "b:2", kind: "dht", count: 5_538_701, color: "#38bdf8" },
-      { from: "b:2", to: "b:3", kind: "dht", count: 305_965, color: "#38bdf8" },
-      { from: "b:2", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.3)), color: "#38bdf8" },
-      { from: "b:3", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.05)), color: "#38bdf8" },
-      { from: "b:2", to: "s:downloading", kind: "dht", count: Math.max(1, Math.round(totalDownloaders * 0.25)), color: "#38bdf8" },
+      { from: "tracker", to: "s:seeder", kind: "tracker", count: Math.max(1, Math.round(totalSeeders * 0.65)), color: "var(--oa-sem-warn)" },
+      { from: "tracker", to: "s:downloading", kind: "tracker", count: Math.max(1, Math.round(totalDownloaders * 0.7)), color: "var(--oa-sem-warn)" },
+      { from: "b:0", to: "b:1", kind: "dht", count: 7_327_949, color: "var(--oa-sem-info)" },
+      { from: "b:1", to: "b:2", kind: "dht", count: 5_538_701, color: "var(--oa-sem-info)" },
+      { from: "b:2", to: "b:3", kind: "dht", count: 305_965, color: "var(--oa-sem-info)" },
+      { from: "b:2", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.3)), color: "var(--oa-sem-info)" },
+      { from: "b:3", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.05)), color: "var(--oa-sem-info)" },
+      { from: "b:2", to: "s:downloading", kind: "dht", count: Math.max(1, Math.round(totalDownloaders * 0.25)), color: "var(--oa-sem-info)" },
       ...categories.flatMap((cat) => [
-        ...(cat.seeders > 0 ? [{ from: "s:seeder", to: `c:${cat.name}`, kind: "swarm" as const, count: cat.seeders, color: "#22c55e" }] : []),
-        ...(cat.downloaders > 0 ? [{ from: "s:downloading", to: `c:${cat.name}`, kind: "swarm" as const, count: cat.downloaders, color: "#3b82f6" }] : [])
+        ...(cat.seeders > 0 ? [{ from: "s:seeder", to: `c:${cat.name}`, kind: "swarm" as const, count: cat.seeders, color: "var(--oa-sem-ok)" }] : []),
+        ...(cat.downloaders > 0 ? [{ from: "s:downloading", to: `c:${cat.name}`, kind: "swarm" as const, count: cat.downloaders, color: "var(--oa-ink-body)" }] : [])
       ])
     ],
     legend: [
-      { color: "#f59e0b", label: "Tracker" },
-      { color: "#38bdf8", label: "DHT bands" },
-      { color: "#22c55e", label: "Seeding" },
-      { color: "#3b82f6", label: "Downloading" },
-      { color: "#a855f7", label: "Model categories" }
+      { color: "var(--oa-sem-warn)", label: "Tracker" },
+      { color: "var(--oa-sem-info)", label: "DHT bands" },
+      { color: "var(--oa-sem-ok)", label: "Seeding" },
+      { color: "var(--oa-ink-body)", label: "Downloading" },
+      { color: "var(--oa-ink-primary)", label: "Model categories" }
     ]
   }
 }

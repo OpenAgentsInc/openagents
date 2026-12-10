@@ -149,9 +149,9 @@
   align-items: center;
   padding: 0 5px;
   border: 1px solid var(--oa-hairline);
-  border-radius: 4px;
+  border-radius: 8px;
   color: var(--oa-ink-body);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 15px;
   letter-spacing: 0.01em;
 }

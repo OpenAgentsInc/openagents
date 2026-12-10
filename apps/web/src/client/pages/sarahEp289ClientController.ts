@@ -554,17 +554,15 @@ export class SarahEp289ClientController {
       if (!data.ok || typeof data.authToken !== "string") {
         this.emit({
           voiceStatus: "idle",
-          voiceError:
-            data.error ??
-            "Live voice token unavailable — ask Sarah anything in the text bar below.",
+          voiceError: data.error ?? "Voice unavailable. Type below.",
           workbenchOpen: true
         })
         return
       }
 
       const contextSummary = this.latestReceipt
-        ? `Latest route: ${this.latestReceipt.badgeLabel}. Registered session plugins: ${this.plugins.length}. Active RSI loops: ${this.rsiLoops.length}.`
-        : "Fresh Episode 289 Composable General Agent session."
+        ? `Route ${this.latestReceipt.route}, plugins ${this.plugins.length}, loops ${this.rsiLoops.length}`
+        : "Fresh session"
 
       const session = new GeminiLiveVoiceSession({
         config: {

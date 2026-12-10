@@ -75,6 +75,7 @@ export const MEASURES = [
   { id: "offScaleIcons", label: "Icon sizes off 14, 16, 20 px", target: 0 },
   { id: "headerMultipleBadges", label: "More than one badge in a header", target: 0 },
   { id: "multiMidDots", label: "Two or more mid-dots in one UI string", target: 0 },
+  { id: "allCapsUiStrings", label: "ALL-CAPS UI copy strings (TS)", target: 0 },
   { id: "retiredTerms", label: "Retired theme or kit terms in UI strings", target: 0 }
 ]
 
@@ -211,6 +212,9 @@ const SIGN_IN_RE = /\bSign[ -][Ii]n\b/g
 const ICON_SIZE_RE = /Icon\s*\(\s*h\s*,\s*\{[^}]*?\bsize\s*:\s*(\d+)/g
 const HEADER_BLOCK_RE = /(?:ShellHeader|PanelHeader)\s*\([^;]{0,1200}/g
 const MULTI_MID_DOT_RE = /"[^"\n]* · [^"\n]* · [^"\n]*"/g
+const ALL_CAPS_UI_CALL_RE =
+  /(?:\.children\(\s*|(?:label|title|heading|eyebrow|kicker)\s*:\s*)"([A-Z0-9][A-Z0-9 ·/|&-]{6,}[A-Z])"/g
+const ALL_CAPS_MULTI_WORD_RE = /[A-Z]{4,}\s+(?:[·/|&-]\s+)?[A-Z]{4,}/
 const RETIRED_TERMS_RE = /"[^"\n]*\b(?:Institute Noir|Glass UI|Dark Midnight)\b[^"\n]*"/g
 
 /** Count the measures in one CSS file. */
@@ -260,6 +264,11 @@ export function countTs(source, { tokenFile = false, relPath = "" } = {}) {
   }
   if (!relPath.includes("/showcase/") && !relPath.includes("/qwen4-viz/")) {
     c.multiMidDots = count(ts, MULTI_MID_DOT_RE)
+  }
+  if (!relPath.includes("/qwen4-viz/") && !relPath.includes("/surgery-viz/")) {
+    for (const m of ts.matchAll(ALL_CAPS_UI_CALL_RE)) {
+      if (ALL_CAPS_MULTI_WORD_RE.test(m[1])) c.allCapsUiStrings++
+    }
   }
   c.retiredTerms = count(ts, RETIRED_TERMS_RE)
   return c

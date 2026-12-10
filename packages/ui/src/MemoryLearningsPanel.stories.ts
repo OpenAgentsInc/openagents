@@ -27,12 +27,12 @@ const SAMPLE_RULES: ReadonlyArray<MemoryLearningRuleItem> = [
     evidenceLinks: [
       {
         id: "ev_edit_101",
-        label: "Diff #101",
+        label: "Diff 101",
         href: "/chat?evidence=ev_edit_101"
       },
       {
         id: "ev_react_104",
-        label: "Thread #104"
+        label: "Thread 104"
       }
     ],
     updatedMs: 1_765_200_000_000

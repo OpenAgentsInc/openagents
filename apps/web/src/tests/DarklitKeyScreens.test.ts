@@ -43,13 +43,14 @@ const CLIENT_KEY_ROUTES = [
   "/openagents",
   "/openagents/psionic-ergo",
   "/sarah",
+  "/quantum",
   "/library",
   "/library/foundations/ring"
 ] as const
 
-describe("Darklit 20 key screens contract (#14436 Phase 9.4)", () => {
-  it("covers all 20 key screens across public SSR and client shell routes", () => {
-    assert.strictEqual(PUBLIC_KEY_PATHS.length + CLIENT_KEY_ROUTES.length, 20)
+describe("Darklit 21 key screens contract (#14436 Phase 9.4)", () => {
+  it("covers all 21 key screens across public SSR and client shell routes", () => {
+    assert.strictEqual(PUBLIC_KEY_PATHS.length + CLIENT_KEY_ROUTES.length, 21)
   })
 
   for (const pagePath of PUBLIC_KEY_PATHS) {

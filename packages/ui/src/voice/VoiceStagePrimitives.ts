@@ -166,7 +166,9 @@ export const LiveVoiceTranscript = <Msg>(h: Html.H<Msg>, props: LiveVoiceTranscr
     .children(
       props.transcripts.length === 0
         ? h.div.class("oa-voice-transcript-empty").children(
-            h.div.class("oa-voice-transcript-empty-label").children(props.emptyLabel),
+            props.emptyLabel.trim().length > 0
+              ? h.div.class("oa-voice-transcript-empty-label").children(props.emptyLabel)
+              : null,
             props.showQuickChips && chips.length > 0 && props.onQuickPrompt
               ? h.div.class("oa-voice-chips").children(
                   ...chips.map((item, idx) =>
@@ -270,7 +272,7 @@ export const VoiceControlDock = <Msg>(h: Html.H<Msg>, props: VoiceControlDockPro
             onClick: props.onDisconnect,
             children: [
               Icon(h, { name: "stop", size: 14 }),
-              h.span(props.disconnectLabel ?? "End voice")
+              h.span(props.disconnectLabel ?? "End")
             ]
           })
         : Button(h, {

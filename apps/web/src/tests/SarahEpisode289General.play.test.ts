@@ -4,10 +4,45 @@ import os from "node:os"
 import path from "node:path"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { describe, it } from "@effect/vitest"
+import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { SarahEp289Page } from "../client/pages/SarahEp289Page.ts"
+
+function visibleTextOfTestNode(node: TestHost.TestNode): string {
+  if (node._tag === "Text") return node.value
+  if (node._tag !== "Element") return ""
+  if (node.tag === "svg" || node.tag === "style" || node.tag === "script") return ""
+  if (node.attrs["data-words"] === "skip" || node.attrs["hidden"] !== undefined) return ""
+  const cls = String(node.attrs["class"] ?? "")
+  if (/\b(?:sr-only|oa-sr-only)\b/.test(cls)) return ""
+  if (node.attrs["data-open"] === "false" && cls.includes("oa-hint")) return ""
+  return node.children.map(visibleTextOfTestNode).join(" ")
+}
+
+function findTestElementByAttr(
+  node: TestHost.TestNode,
+  attr: string,
+  value: string,
+  mode: "exact" | "contains" = "exact"
+): TestHost.TestElement | null {
+  if (node._tag !== "Element") return null
+  const actual = String(node.attrs[attr] ?? "")
+  if (mode === "exact" ? actual === value : actual.includes(value)) return node
+  for (const child of node.children) {
+    const found = findTestElementByAttr(child, attr, value, mode)
+    if (found) return found
+  }
+  return null
+}
+
+function countVisibleWordsInNode(node: TestHost.TestNode): number {
+  const cleaned = visibleTextOfTestNode(node)
+    .replace(/[·•—–→←↔|/\\()[\]{}"'`~*#]+/g, " ")
+    .trim()
+  if (!cleaned) return 0
+  return cleaned.split(/\s+/).filter((t) => /[A-Za-z0-9$%]/.test(t)).length
+}
 import { SarahPage } from "../client/pages/SarahPage.ts"
 import { CapabilityGrantService } from "../server/CapabilityGrantService.ts"
 import { SarahHostedBroker } from "../server/hosted/HostedSeams.ts"
@@ -120,6 +155,18 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
         yield* play.expect(Locator.testId("sarah-ep289-page")).toHaveAttribute("data-rest", "true")
         yield* play.expect(Locator.testId("sarah-voice-orb")).toExist()
         yield* play.expect(Locator.text("Sulafat")).toBeAbsent()
+        const restStage = findTestElementByAttr(
+          play.root.container,
+          "class",
+          "oa-sarah-rest-stage",
+          "contains"
+        )
+        assert.isNotNull(restStage)
+        assert.strictEqual(
+          countVisibleWordsInNode(restStage),
+          0,
+          "/sarah at rest stage must render 0 visible words"
+        )
 
         // 2. Click keyboard button to open Episode 289 Workbench
         yield* play.click(Locator.testId("sarah-open-workbench"))
@@ -127,7 +174,23 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
         yield* play.expect(Locator.testId("sarah-ep289-router-deck")).toExist()
         yield* play.expect(Locator.testId("sarah-header-quantum-link")).toExist()
         yield* play.expect(Locator.text("Sulafat")).toBeAbsent()
-        yield* play.expect(Locator.text("SARAH · COMPOSABLE GENERAL AGENT")).toExist()
+        yield* play.expect(Locator.text("General agent")).toExist()
+        const routerInspector = findTestElementByAttr(
+          play.root.container,
+          "aria-label",
+          "Sarah workbench"
+        )
+        assert.isNotNull(routerInspector)
+        assert.isAtMost(
+          countVisibleWordsInNode(routerInspector),
+          35,
+          "/sarah Router inspector must stay within Darklit <= 35-word ceiling"
+        )
+        assert.notMatch(
+          visibleTextOfTestNode(play.root.container),
+          /[A-Z]{4,}\s+(?:[·/|&-]\s+)?[A-Z]{4,}/,
+          "Zero multi-word ALL-CAPS headers on /sarah"
+        )
 
         // 3. Switch to Plugins tab and draft "Turn my meeting notes into Linear tickets"
         yield* play.click(Locator.testId("sarah-tab-plugins"))
@@ -136,6 +199,17 @@ describe("SarahEp289Page (/sarah) & QuantumPage (/quantum) HtmlPlay E2E", () => 
         yield* play.click(Locator.testId("sarah-plugin-draft-btn"))
         yield* flushAsync
         yield* play.expect(Locator.testId("sarah-plugin-list")).toExist()
+        const pluginsInspector = findTestElementByAttr(
+          play.root.container,
+          "aria-label",
+          "Sarah workbench"
+        )
+        assert.isNotNull(pluginsInspector)
+        assert.isAtMost(
+          countVisibleWordsInNode(pluginsInspector),
+          35,
+          "/sarah Plugins inspector must stay within Darklit <= 35-word ceiling"
+        )
 
         // 4. Verify QuantumPage (SarahPage) mounts cleanly via HtmlPlay too
         const quantumPlay = yield* HtmlPlay.make(SarahPage, {})

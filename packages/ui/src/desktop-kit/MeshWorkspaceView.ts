@@ -63,8 +63,8 @@ export const MeshWorkspaceView = <Msg>(
       flexDirection: "column",
       height: "100%",
       width: "100%",
-      background: "var(--oa-void, #000000)",
-      color: "var(--oa-ink-primary, #f5f5f7)",
+      background: "var(--oa-void)",
+      color: "var(--oa-ink-primary)",
       fontFamily: "var(--font-sans, 'Inter Variable', Inter, sans-serif)"
     })
     .children(
@@ -78,7 +78,7 @@ export const MeshWorkspaceView = <Msg>(
           flexWrap: "wrap",
           gap: "12px 16px",
           padding: "8px 20px",
-          background: "var(--oa-surface-0, #09090b)",
+          background: "var(--oa-surface-0)",
           borderBottom: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))"
         })
         .children(
@@ -117,7 +117,7 @@ export const MeshWorkspaceView = <Msg>(
                   .style({
                     fontSize: "14px",
                     fontWeight: "500",
-                    color: "var(--oa-ink-primary, #f5f5f7)"
+                    color: "var(--oa-ink-primary)"
                   })
                   .children("Model Mesh")
               ),
@@ -153,7 +153,7 @@ export const MeshWorkspaceView = <Msg>(
                   .style({
                     fontSize: "12.5px",
                     fontVariantNumeric: "tabular-nums",
-                    color: "var(--oa-ink-body, #a1a1a6)"
+                    color: "var(--oa-ink-body)"
                   })
                   .children(formatMeshUsd(options.balanceCents)),
                 RingGlyph(h, {

@@ -458,7 +458,7 @@ export const emptyRow = <Msg>(
             : h.span
                 .style({
                   fontSize: "13px",
-                  color: "var(--oa-ink-muted, #78787e)"
+                  color: "var(--oa-ink-muted)"
                 })
                 .children(primary)
         ),
@@ -473,7 +473,7 @@ export const pairingCodeBanner = <Msg>(
   h.div
     .attrs({ "data-testid": "mesh-pairing-code-banner" })
     .style({
-      background: "var(--oa-surface-1, #0e0e11)",
+      background: "var(--oa-surface-1)",
       border: "1px solid var(--oa-hairline-strong, rgba(255,255,255,0.16))",
       borderRadius: "12px",
       padding: "14px 16px",
@@ -530,7 +530,7 @@ export const pairingCodeBanner = <Msg>(
           fontFamily: "var(--font-mono, ui-monospace, monospace)",
           fontSize: "12.5px",
           lineHeight: "20px",
-          color: "var(--oa-ink-primary, #f5f5f7)",
+          color: "var(--oa-ink-primary)",
           wordBreak: "break-all"
         })
         .children(code)

@@ -572,7 +572,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                                           turnId: msg.id
                                                         }),
                                                       children: [
-                                                        Icon(h, { name: "git-fork", size: 12 }),
+                                                        Icon(h, { name: "git-fork", size: 14 }),
                                                         h.span("Fork from here")
                                                       ]
                                                     })

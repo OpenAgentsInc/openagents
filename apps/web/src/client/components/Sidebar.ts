@@ -736,11 +736,11 @@ export const Sidebar = Html.component({
             })
           : h.props.isDesktop
             ? SidebarProfileRow(h, {
-                label: "Sign in",
+                label: "Log in",
                 onSelect: SidebarMessage.ClickedDesktopSignIn(),
                 testId: "sidebar-signin-btn"
               })
-            : SidebarProfileRow(h, { label: "Sign in", href: "/login", testId: "sidebar-signin-btn" })
+            : SidebarProfileRow(h, { label: "Log in", href: "/login", testId: "sidebar-signin-btn" })
     })
   }
 })

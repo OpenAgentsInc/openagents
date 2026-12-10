@@ -305,7 +305,7 @@ function buildCalibratedEp289Reply(options: {
   }
 
   if (options.receipt.route === "coder_repos") {
-    return `${intro}Routed to **Coder & Repos** via ${modeTag}. Sign in and attach your GitHub repository in the Repo & Chat tab on the right so our coding agent can inspect the tree and open verified PRs in \`/chat\`.`
+    return `${intro}Routed to **Coder & Repos** via ${modeTag}. Log in and attach your GitHub repository in the Repo tab on the right so our coding agent can inspect the tree and open verified PRs in \`/chat\`.`
   }
 
   if (options.receipt.route === "company_operator") {

@@ -126,6 +126,10 @@ test("emoji, Badge, ItemDescription and Sign in", () => {
   assert.equal(c.itemDescriptionCalls, 1)
   assert.equal(c.signInStrings, 2)
   assert.equal(c.emoji, 2)
+  assert.equal(
+    countTs('h.span.children("EXPOSURE POSTURE"); Row(h, { label: "Calm label" })').allCapsUiStrings,
+    1
+  )
 })
 
 test("findRegressions fails on a rise only", () => {

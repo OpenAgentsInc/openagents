@@ -1462,6 +1462,12 @@
     margin: 1.25em 0;
   }
 
+  .oa-markdown pre,
+  .oa-markdown code {
+    font-family: var(--font-mono);
+    font-size: 0.875em;
+  }
+
   .oa-markdown pre {
     margin: 0.75em 0;
     padding: 12px 14px;
@@ -1469,14 +1475,7 @@
     border-radius: var(--radius-md);
     background: var(--codeblock-background-color);
     overflow-x: auto;
-    font-family: var(--font-mono);
-    font-size: 0.875em;
     line-height: 1.5;
-  }
-
-  .oa-markdown code {
-    font-family: var(--font-mono);
-    font-size: 0.875em;
   }
 
   .oa-markdown :not(pre) > code {

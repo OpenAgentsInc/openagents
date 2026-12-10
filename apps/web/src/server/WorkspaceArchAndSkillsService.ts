@@ -860,7 +860,7 @@ export const makeWorkspaceArchAndSkillsServiceImpl = (deps: {
       "<!doctype html>",
       '<html lang="en"><head><meta charset="utf-8" />',
       `<title>${escapeHtml(sanitizedGraph.title)} — OpenAgents Blueprint</title>`,
-      "<style>body{background:#09090b;color:#f4f4f5;font-family:ui-sans-serif,system-ui,sans-serif;margin:0;padding:32px;}pre{background:#18181b;border:1px solid #27272a;border-radius:6px;padding:16px;overflow:auto;color:#e4e4e7;font-size:13px;}button{background:#27272a;color:#f4f4f5;border:1px solid #3f3f46;border-radius:6px;padding:8px 14px;font-size:13px;cursor:pointer;}</style>",
+      "<style>body{background:rgb(9,9,11);color:rgb(244,244,245);font-family:ui-sans-serif,system-ui,sans-serif;margin:0;padding:32px;}pre{background:rgb(24,24,27);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:16px;overflow:auto;color:rgb(228,228,231);font-size:13px;}button{background:rgb(24,24,27);color:rgb(244,244,245);border:1px solid rgba(255,255,255,0.14);border-radius:8px;padding:8px 14px;font-size:13px;cursor:pointer;}</style>",
       "</head><body>",
       `<h1>${escapeHtml(sanitizedGraph.title)}</h1>`,
       `<div id="schematic">${svg}</div>`,

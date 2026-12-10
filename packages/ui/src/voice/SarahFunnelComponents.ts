@@ -1,108 +1,229 @@
 import type { Html } from "effect/ui/html"
 import {
-  SARAH_EMPLOYEE_CARD,
   SARAH_SERVICE_CATALOG,
   type DealEvaluationResult,
   type ExposureSurfaceAssessment,
+  type ExposureSurfaceId,
   type QuantumExposureScorecard,
   type SarahOfferId,
   type SarahOverallExposureTier,
   type SarahSurfaceSeverity,
   type TlsProbeReceipt
 } from "@openagentsinc/shared/sarah-funnel.ts"
-import type { PqcKnowledgeFact } from "@openagentsinc/shared/sarah-pqc.ts"
+import type { PqcKnowledgeFact, PqcKnowledgeTopicId } from "@openagentsinc/shared/sarah-pqc.ts"
 import { Icon } from "../icons/index.ts"
+import { InlinePair } from "../InlinePair.ts"
 import { Alert, Button, ButtonLink, Input } from "../primitives/index.ts"
+import { RingGlyph, type RingGlyphOptions } from "../RingGlyph.ts"
+import { Row, RowList } from "../Row.ts"
 
 /**
- * Reusable `@openagentsinc/ui/voice` architectural components for the Sarah
- * Quantum Risk Assessment & Lead-Generation Funnel (`https://openagents.com/sarah`),
- * styled after `openagents.com` (`#000000` ground, `1px solid #222222` zero-radius
- * framing, `6px` square status dots, and uppercase monospace micro-headers).
+ * Darklit v2 Quantum Risk Assessment & Service components (`https://openagents.com/quantum`).
+ *
+ * Uses RingGlyph, InlinePair, flat RowList, and <= 35-word inspector budgets
+ * (docs/design/DESIGN-BIBLE.md).
  */
 
-function severitySqClass(severity: SarahSurfaceSeverity): string {
+function severityRing(severity: SarahSurfaceSeverity): RingGlyphOptions {
   switch (severity) {
     case "safe":
-      return "oa-sarah-sq oa-sarah-sq-ok"
+      return { state: "semantic", tone: "ok", decorative: true }
     case "watch":
-      return "oa-sarah-sq oa-sarah-sq-ivory"
+      return { state: "idle", settled: true, decorative: true }
     case "action_needed":
-      return "oa-sarah-sq oa-sarah-sq-warn"
+      return { state: "semantic", tone: "warn", decorative: true }
     case "urgent":
-      return "oa-sarah-sq oa-sarah-sq-danger"
+      return { state: "semantic", tone: "alert", decorative: true }
     default:
-      return "oa-sarah-sq"
+      return { state: "idle", decorative: true }
   }
 }
 
-function severityLabel(severity: SarahSurfaceSeverity): string {
+function severityText(severity: SarahSurfaceSeverity): string {
   switch (severity) {
     case "safe":
-      return "VERIFIED PQ-SAFE"
+      return "Safe"
     case "watch":
-      return "INVENTORY & WATCH"
+      return "Watch"
     case "action_needed":
-      return "ACTION NEEDED"
+      return "Action needed"
     case "urgent":
-      return "URGENT HNDL"
+      return "Urgent"
     default:
-      return "AWAITING DETAIL"
+      return "Unchecked"
+  }
+}
+
+function surfaceShortName(id: ExposureSurfaceId): string {
+  switch (id) {
+    case "transit_hndl":
+      return "Transit"
+    case "auth_tokens":
+      return "Auth"
+    case "signatures_supply_chain":
+      return "Signing"
+    case "schema_agility":
+      return "Schemas"
+    case "at_rest_and_boundaries":
+      return "At rest"
+  }
+}
+
+function surfaceHintSentence(id: ExposureSurfaceId): string {
+  switch (id) {
+    case "transit_hndl":
+      return "Checks TLS 1.3 key exchange for hybrid ML-KEM readiness."
+    case "auth_tokens":
+      return "Flags JWT cookies and proxy headers that overflow with PQ keys."
+    case "signatures_supply_chain":
+      return "Reviews release, webhook, and certificate signing paths."
+    case "schema_agility":
+      return "Checks database columns and wire structs for key-size limits."
+    case "at_rest_and_boundaries":
+      return "Verifies AES-256 and SHA-256 storage posture."
+  }
+}
+
+function trapShortTitle(id: string): string {
+  switch (id) {
+    case "cookie_and_header_overflow":
+      return "Cookie size"
+    case "db_column_truncation":
+      return "Column width"
+    case "tls_clienthello_middleboxes":
+      return "TLS middlebox"
+    case "tls_cert_chain_bloat":
+      return "Cert chain"
+    case "udp_quic_dnssec_mtu":
+      return "UDP budget"
+    case "fixed_length_wire_structs":
+      return "Wire structs"
+    default:
+      return "Sizing risk"
+  }
+}
+
+function offerShortName(id: SarahOfferId): string {
+  switch (id) {
+    case "pqc-oss-self-serve":
+      return "Open-source kit"
+    case "pqc-readiness-cbom":
+      return "CBOM audit"
+    case "pqc-hybrid-quick-win":
+      return "Hybrid TLS"
+    case "pqc-hybrid-multi-service":
+      return "Multi-service PQ"
+    case "pqc-full-migration":
+      return "Full migration"
+    case "oa-platform-credits":
+      return "Cloud workspace"
+    case "oa-agent-quick-win":
+      return "Quick win"
+    case "oa-fleet-sprint-starter":
+      return "Fleet sprint"
+    case "oa-fleet-sprint-full":
+      return "Enterprise fleet"
+    case "oa-autopilot-retainer":
+      return "Autopilot"
+  }
+}
+
+function offerShortPrice(priceDisplayUsd: string): string {
+  return priceDisplayUsd === "Free + USD Compute Credits" ? "Free" : priceDisplayUsd
+}
+
+function pqcTopicShort(id: PqcKnowledgeTopicId): {
+  readonly name: string
+  readonly ref: string
+  readonly hint: string
+} {
+  switch (id) {
+    case "dec2-2026-advisory-calibration":
+      return {
+        name: "CISA advisory",
+        ref: "Dec 2026",
+        hint: "Classical crypto holds tonight, while NIST migration timelines compressed."
+      }
+    case "nist-fips-203-ml-kem":
+      return {
+        name: "ML-KEM",
+        ref: "FIPS 203",
+        hint: "Hybrid key exchange stops harvest-now-decrypt-later traffic capture."
+      }
+    case "nist-fips-204-ml-dsa":
+      return {
+        name: "ML-DSA",
+        ref: "FIPS 204",
+        hint: "Primary lattice signatures for APIs, tokens, and software releases."
+      }
+    case "nist-fips-205-slh-dsa":
+      return {
+        name: "SLH-DSA",
+        ref: "FIPS 205",
+        hint: "Stateless hash signatures for root keys and firmware anchors."
+      }
+    case "symmetric-and-hashes-safe":
+      return {
+        name: "Symmetric",
+        ref: "AES-256",
+        hint: "AES-256 and SHA-256 remain quantum-safe without emergency replacement."
+      }
+    case "six-production-breakage-traps":
+      return {
+        name: "Breakage traps",
+        ref: "6 checks",
+        hint: "Cookie, header, column, MTU, and fixed-array size limits."
+      }
+    case "vetted-production-libraries":
+      return {
+        name: "Libraries",
+        ref: "FIPS 140-3",
+        hint: "Deploy OpenSSL, AWS-LC, BoringSSL, or Go stdlib in production."
+      }
+    case "bitcoin-nostr-protocol-nuance":
+      return {
+        name: "Protocol keys",
+        ref: "secp256k1",
+        hint: "Distinguishes exposed on-chain pubkeys from hash-protected outputs."
+      }
+    case "bip360-p2mr-and-shrincs":
+      return {
+        name: "BIP-360",
+        ref: "P2MR",
+        hint: "Pay-to-Merkle-Root removes exposed elliptic-curve key-path spends."
+      }
   }
 }
 
 export function overallTierTag(tier: SarahOverallExposureTier): {
   readonly label: string
-  readonly sqClass: string
+  readonly ring: RingGlyphOptions
 } {
   switch (tier) {
     case "low":
-      return { label: "LOW EXPOSURE", sqClass: "oa-sarah-sq oa-sarah-sq-ok" }
+      return { label: "Low risk", ring: { state: "semantic", tone: "ok", decorative: true } }
     case "moderate":
-      return { label: "MODERATE", sqClass: "oa-sarah-sq oa-sarah-sq-ivory" }
+      return { label: "Moderate", ring: { state: "idle", settled: true, decorative: true } }
     case "elevated":
-      return { label: "ELEVATED RISK", sqClass: "oa-sarah-sq oa-sarah-sq-warn" }
+      return { label: "Elevated risk", ring: { state: "semantic", tone: "warn", decorative: true } }
     case "high_hndl":
-      return { label: "HIGH HNDL URGENCY", sqClass: "oa-sarah-sq oa-sarah-sq-danger" }
+      return { label: "High urgency", ring: { state: "semantic", tone: "alert", decorative: true } }
     default:
-      return { label: "READY TO ASSESS", sqClass: "oa-sarah-sq oa-sarah-sq-ivory" }
+      return { label: "Unchecked", ring: { state: "idle", decorative: true } }
   }
 }
 
 export const SarahEmployeeCardView = <Msg>(h: Html.H<Msg>) =>
   h.div
-    .class("oa-sarah-employee-card")
+    .class("oa-sarah-employee-line")
     .attrs({ "data-testid": "sarah-employee-card" })
     .children(
-      h.div.class("oa-sarah-arch-head").children(
-        h.span.class("oa-sarah-arch-head-left").children(
-          h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-          h.span("SARAH · AUTHORITY BOUNDARY")
-        ),
-        h.span
-          .class("oa-sarah-arch-meta")
-          .children(
-            `CEILING: $${SARAH_EMPLOYEE_CARD.selfCloseCeilingUsd.toLocaleString("en-US")} USD`
-          )
-      ),
-      h.div.class("oa-sarah-employee-columns").children(
-        h.ul.class("oa-sarah-employee-list").children(
-          ...SARAH_EMPLOYEE_CARD.canDo.map((line, i) =>
-            h.li.key(`can-${i}`).class("oa-sarah-employee-item oa-sarah-employee-can").children(
-              Icon(h, { name: "check", size: 14 }),
-              h.span(line)
-            )
-          )
-        ),
-        h.ul.class("oa-sarah-employee-list").children(
-          ...SARAH_EMPLOYEE_CARD.cannotDo.map((line, i) =>
-            h.li.key(`cant-${i}`).class("oa-sarah-employee-item oa-sarah-employee-cant").children(
-              Icon(h, { name: "x", size: 14 }),
-              h.span(line)
-            )
-          )
-        )
-      )
+      RingGlyph(h, { state: "idle", decorative: true }),
+      InlinePair(h, {
+        primary: "AI advisor",
+        muted: "$10k limit",
+        separator: "·"
+      })
     )
 
 export interface TlsProbeBarProps<Msg> {
@@ -111,124 +232,98 @@ export interface TlsProbeBarProps<Msg> {
   readonly probes: ReadonlyArray<TlsProbeReceipt>
   readonly onChangeDomainDraft: (value: string) => Msg
   readonly onRunProbe: () => Msg
+  readonly onDownloadBrief?: (() => Msg) | undefined
 }
 
 export const TlsProbeBarView = <Msg>(h: Html.H<Msg>, props: TlsProbeBarProps<Msg>) =>
   h.div
-    .class("oa-sarah-arch-card")
+    .class("oa-sarah-card")
     .attrs({ "data-testid": "sarah-tls-probe-box" })
     .children(
-      h.div.class("oa-sarah-arch-head").children(
-        h.span.class("oa-sarah-arch-head-left").children(
-          h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-          h.span("TLS 1.3 PROBE")
-        ),
-        h.span.class("oa-sarah-arch-meta").children("PORT 443 · X25519MLKEM768")
-      ),
-      h.div.class("oa-sarah-arch-body").children(
-        h.p
-          .class("oa-sarah-arch-copy")
-          .children("Probe any public domain on port 443."),
-        h.div.class("oa-sarah-probe-input-row").children(
-          h.div.class("min-w-0 flex-1").children(
-            Input(h, {
-              size: "sm",
-              value: props.domainDraft,
-              placeholder: "example.com",
-              ariaLabel: "Domain to probe",
-              testId: "sarah-tls-domain-input",
-              disabled: props.probeBusy,
-              onInput: (val) => props.onChangeDomainDraft(val),
-              onKeyDown: (ev) =>
-                ev.key === "Enter" && !ev.composing && props.domainDraft.trim().length > 0
-                  ? props.onRunProbe()
-                  : undefined
-            })
-          ),
-          Button(h, {
+      h.div.class("oa-sarah-probe-input-row").children(
+        h.div.class("min-w-0 flex-1").children(
+          Input(h, {
             size: "sm",
-            color: "primary",
-            variant: "solid",
-            loading: props.probeBusy,
-            disabled: props.domainDraft.trim().length === 0,
-            attrs: { "data-testid": "sarah-tls-probe-btn" },
-            onClick: props.onRunProbe,
-            children: [Icon(h, { name: "globe", size: 14 }), h.span("Probe TLS")]
+            value: props.domainDraft,
+            placeholder: "example.com",
+            ariaLabel: "Domain to check",
+            testId: "sarah-tls-domain-input",
+            disabled: props.probeBusy,
+            onInput: (val) => props.onChangeDomainDraft(val),
+            onKeyDown: (ev) =>
+              ev.key === "Enter" && !ev.composing && props.domainDraft.trim().length > 0
+                ? props.onRunProbe()
+                : undefined
           })
         ),
-        props.probes.length > 0
-          ? h.div
-              .class("oa-sarah-probe-results")
-              .attrs({ "data-testid": "sarah-tls-probe-results" })
-              .children(
-                ...props.probes.map((probe) =>
-                  h.div
-                    .key(`${probe.domain}-${probe.checkedAtIso}`)
-                    .class("oa-sarah-probe-receipt")
-                    .attrs({
-                      "data-testid": `sarah-tls-receipt-${probe.domain}`,
-                      "data-pq-ready": probe.pqReady ? "true" : "false"
-                    })
-                    .children(
-                      h.div.class("oa-sarah-probe-receipt-top").children(
-                        h.span.class("oa-sarah-arch-head-left").children(
-                          h.span.class(
-                            probe.pqReady
-                              ? "oa-sarah-sq oa-sarah-sq-ok"
-                              : probe.reachable
-                                ? "oa-sarah-sq oa-sarah-sq-warn"
-                                : "oa-sarah-sq oa-sarah-sq-danger"
-                          ),
-                          h.span.class("oa-sarah-probe-domain").children(probe.domain)
-                        ),
-                        h.span.class("oa-sarah-mono-tag").children(
-                          probe.pqReady
-                            ? `PQ-OK · ${probe.negotiatedGroup ?? "Hybrid ML-KEM"}`
-                            : probe.reachable
-                              ? `CLASSICAL-ONLY · ${probe.negotiatedGroup ?? "ECDH"}`
-                              : "UNREACHABLE"
-                        ),
-                        h.span.class("oa-sarah-probe-meta").children(`${probe.latencyMs} MS`)
-                      ),
-                      h.p.class("oa-sarah-probe-summary").children(probe.summary)
-                    )
-                )
-              )
+        Button(h, {
+          size: "sm",
+          color: "primary",
+          variant: "solid",
+          loading: props.probeBusy,
+          disabled: props.domainDraft.trim().length === 0,
+          attrs: { "data-testid": "sarah-tls-probe-btn" },
+          onClick: props.onRunProbe,
+          children: "Check TLS"
+        }),
+        props.onDownloadBrief
+          ? Button(h, {
+              size: "sm",
+              variant: "ghost",
+              color: "secondary",
+              attrs: { "data-testid": "sarah-download-brief-btn" },
+              onClick: props.onDownloadBrief,
+              children: "Brief"
+            })
           : null
-      )
+      ),
+      props.probes.length > 0
+        ? RowList(h, {
+            label: "TLS checks",
+            testId: "sarah-tls-probe-results",
+            children: props.probes.map((probe) =>
+              Row(h, {
+                key: `${probe.domain}-${probe.checkedAtIso}`,
+                testId: `sarah-tls-receipt-${probe.domain}`,
+                attrs: { "data-pq-ready": probe.pqReady ? "true" : "false" },
+                ring: probe.pqReady
+                  ? { state: "semantic", tone: "ok" }
+                  : probe.reachable
+                    ? { state: "semantic", tone: "warn" }
+                    : { state: "semantic", tone: "alert" },
+                pair: {
+                  primary: probe.domain,
+                  muted: probe.pqReady
+                    ? "Hybrid TLS"
+                    : probe.reachable
+                      ? "Classical TLS"
+                      : "Unreachable",
+                  separator: "·"
+                }
+              })
+            )
+          })
+        : null
     )
 
-function renderSurfaceCard<Msg>(h: Html.H<Msg>, surface: ExposureSurfaceAssessment, idx: number) {
-  return h.div
-    .key(surface.id)
-    .class("oa-sarah-surface-row")
-    .attrs({
-      "data-testid": `sarah-surface-${surface.id}`,
-      "data-severity": surface.severity
-    })
-    .children(
-      h.div.class("oa-sarah-surface-header").children(
-        h.span.class("oa-sarah-arch-head-left").children(
-          h.span.class("oa-sarah-surface-idx").children(`0${idx + 1}`),
-          h.span.class("oa-sarah-surface-title").children(surface.title.replace(/^\d+\.\s*/, ""))
-        ),
-        h.span.class("oa-sarah-mono-tag").children(
-          h.span.class(severitySqClass(surface.severity)),
-          h.span(severityLabel(surface.severity))
-        )
-      ),
-      h.p.class("oa-sarah-surface-summary").children(surface.summary),
-      surface.alreadySafe
-        ? h.div.class("oa-sarah-surface-safe").children(
-            Icon(h, { name: "check-circle", size: 14 }),
-            h.span(surface.alreadySafe)
-          )
-        : null,
-      h.div.class("oa-sarah-surface-action").children(
-        h.span.class("oa-sarah-surface-action-label").children("NEXT MOVE // "),
-        h.span(surface.recommendedAction)
-      )
-    )
+function renderSurfaceRow<Msg>(h: Html.H<Msg>, surface: ExposureSurfaceAssessment) {
+  const shortName = surfaceShortName(surface.id)
+  return Row(h, {
+    key: surface.id,
+    testId: `sarah-surface-${surface.id}`,
+    attrs: { "data-severity": surface.severity },
+    ring: severityRing(surface.severity),
+    pair: {
+      primary: shortName,
+      muted: severityText(surface.severity),
+      separator: "·"
+    },
+    hint: {
+      id: `hint-quantum-${surface.id}`,
+      name: shortName,
+      sentence: surfaceHintSentence(surface.id)
+    }
+  })
 }
 
 export interface QuantumExposureScorecardViewProps<Msg> {
@@ -247,119 +342,52 @@ export interface QuantumExposureScorecardViewProps<Msg> {
 export const QuantumExposureScorecardView = <Msg>(
   h: Html.H<Msg>,
   props: QuantumExposureScorecardViewProps<Msg>
-) => {
-  const tier = overallTierTag(props.scorecard.overallTier)
-  const recOffer = SARAH_SERVICE_CATALOG.find((o) => o.id === props.scorecard.recommendedOfferId)
-
-  return h.div
+) =>
+  h.div
     .class("oa-sarah-scorecard")
     .attrs({
       "data-testid": "sarah-exposure-scorecard",
       "data-overall-tier": props.scorecard.overallTier
     })
     .children(
-      // Executive Summary Architectural Block
-      h.div.class("oa-sarah-arch-card").children(
-        h.div.class("oa-sarah-arch-head").children(
-          h.span
-            .class("oa-sarah-arch-head-left")
-            .attrs({ "data-testid": "sarah-overall-tier-badge" })
-            .children(h.span.class(tier.sqClass), h.span(`POSTURE // ${tier.label}`)),
-          h.div.class("oa-sarah-head-actions").children(
-            Button(h, {
-              size: "xs",
-              variant: "outline",
-              color: "secondary",
-              attrs: { "data-testid": "sarah-download-brief-btn" },
-              onClick: props.onDownloadBrief,
-              children: [Icon(h, { name: "arrow-down", size: 14 }), h.span("Brief (.md)")]
-            })
-          )
-        ),
-        h.div.class("oa-sarah-arch-body").children(
-          h.h2.class("oa-sarah-scorecard-headline").children(props.scorecard.headline),
-          h.p.class("oa-sarah-scorecard-takeaway").children(props.scorecard.calibratedTakeaway),
-          h.div.class("oa-sarah-scorecard-cta-strip").children(
-            Button(h, {
-              size: "sm",
-              color: "primary",
-              variant: "solid",
-              attrs: { "data-testid": "sarah-open-repo-audit-btn" },
-              onClick: props.onOpenRepoAudit,
-              children: [
-                Icon(h, { name: "git-branch", size: 14 }),
-                h.span(
-                  props.repoConnectedSlug
-                    ? `Open Chat (${props.repoConnectedSlug})`
-                    : "Connect Repo & Audit Codebase"
-                )
-              ]
-            }),
-            recOffer
-              ? Button(h, {
-                  size: "sm",
-                  color: "secondary",
-                  variant: "outline",
-                  attrs: { "data-testid": "sarah-jump-recommended-offer" },
-                  onClick: () => props.onViewRecommendedOffer(recOffer.id),
-                  children: [
-                    h.span(`${recOffer.title} (${recOffer.priceDisplayUsd})`),
-                    Icon(h, { name: "arrow-up-right", size: 14 })
-                  ]
-                })
-              : null
-          )
-        )
-      ),
-
       TlsProbeBarView(h, {
         domainDraft: props.domainDraft,
         probeBusy: props.probeBusy,
         probes: props.probes,
         onChangeDomainDraft: props.onChangeDomainDraft,
-        onRunProbe: props.onRunProbe
+        onRunProbe: props.onRunProbe,
+        onDownloadBrief: props.onDownloadBrief
       }),
 
       props.scorecard.triggeredBreakageTraps.length > 0
         ? h.div
-            .class("oa-sarah-arch-card oa-sarah-traps-panel")
+            .class("oa-sarah-card-flush")
             .attrs({ "data-testid": "sarah-triggered-traps" })
             .children(
-              h.div.class("oa-sarah-arch-head").children(
-                h.span.class("oa-sarah-arch-head-left").children(
-                  h.span.class("oa-sarah-sq oa-sarah-sq-warn"),
-                  h.span("PRODUCTION BREAKAGE TRAPS DETECTED")
-                ),
-                h.span
-                  .class("oa-sarah-arch-meta")
-                  .children(`${props.scorecard.triggeredBreakageTraps.length} ACTIVE`)
-              ),
-              h.div.class("oa-sarah-arch-body").children(
-                ...props.scorecard.triggeredBreakageTraps.map((trap) =>
-                  h.div.key(trap.id).class("oa-sarah-trap-item").children(
-                    h.strong(`TRAP 0${trap.number} · ${trap.title.toUpperCase()} — `),
-                    h.span(trap.remediation)
-                  )
+              RowList(h, {
+                label: "Breakage risks",
+                children: props.scorecard.triggeredBreakageTraps.map((trap) =>
+                  Row(h, {
+                    key: trap.id,
+                    ring: { state: "semantic", tone: "warn" },
+                    pair: {
+                      primary: trapShortTitle(trap.id),
+                      muted: "Size limit",
+                      separator: "·"
+                    }
+                  })
                 )
-              )
+              })
             )
         : null,
 
-      // 5 Cryptographic Surfaces in a crisp 1px hairline architectural stack
-      h.div.class("oa-sarah-arch-card").children(
-        h.div.class("oa-sarah-arch-head").children(
-          h.span.class("oa-sarah-arch-head-left").children(
-            h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-            h.span("CRYPTOGRAPHIC EXPOSURE MATRIX")
-          ),
-          h.span.class("oa-sarah-arch-meta").children("FIPS 203/204/205")
-        ),
-        h.div.class("oa-sarah-surfaces-grid").children(
-          ...props.scorecard.surfaces.map((surface, idx) => renderSurfaceCard(h, surface, idx))
-        )
+      h.div.class("oa-sarah-card-flush").children(
+        RowList(h, {
+          label: "Exposure surfaces",
+          children: props.scorecard.surfaces.map((surface) => renderSurfaceRow(h, surface))
+        })
       )
     )
-}
 
 export interface SarahServiceCatalogViewProps<Msg> {
   readonly recommendedOfferId: SarahOfferId
@@ -388,8 +416,6 @@ export const SarahServiceCatalogView = <Msg>(
   h: Html.H<Msg>,
   props: SarahServiceCatalogViewProps<Msg>
 ) => {
-  const pqcOffers = SARAH_SERVICE_CATALOG.filter((o) => o.category === "quantum_hardening")
-  const platformOffers = SARAH_SERVICE_CATALOG.filter((o) => o.category === "openagents_platform")
   const selected =
     SARAH_SERVICE_CATALOG.find((o) => o.id === props.selectedOfferId) ?? SARAH_SERVICE_CATALOG[1]!
   const canSubmitLead = props.leadEmail.includes("@") && props.leadName.trim().length > 0
@@ -402,243 +428,165 @@ export const SarahServiceCatalogView = <Msg>(
         ? Alert(h, {
             color: "danger",
             variant: "soft",
-            title: "Action failed",
             description: props.actionError
           })
         : null,
 
       h.div
-        .class("oa-sarah-arch-card")
+        .class("oa-sarah-card")
         .attrs({ "data-testid": "sarah-deal-box" })
         .children(
-          h.div.class("oa-sarah-arch-head").children(
-            h.span.class("oa-sarah-arch-head-left").children(
-              h.span.class(
-                selected.id === props.recommendedOfferId
-                  ? "oa-sarah-sq oa-sarah-sq-ok"
-                  : "oa-sarah-sq oa-sarah-sq-ivory"
-              ),
-              h.span(
-                selected.id === props.recommendedOfferId
-                  ? "MATCHED PACKAGE"
-                  : "SELECTED PACKAGE"
-              )
-            ),
-            h.span
-              .class("oa-sarah-arch-meta")
-              .children(`${selected.priceDisplayUsd} USD · ${selected.turnaround.toUpperCase()}`)
-          ),
-          h.div.class("oa-sarah-arch-body").children(
-            h.h3.class("oa-sarah-deal-title").children(selected.title),
-            h.p.class("oa-sarah-deal-summary").children(selected.summary),
-            h.ul.class("oa-sarah-deal-deliverables").children(
-              ...selected.deliverables.map((item, idx) =>
-                h.li.key(`deliv-${idx}`).children(Icon(h, { name: "check", size: 14 }), h.span(item))
-              )
-            ),
-            props.activeQuote
-              ? h.div
-                  .class("oa-sarah-quote-receipt")
-                  .attrs({ "data-testid": "sarah-quote-receipt" })
-                  .children(
-                    h.div.class("oa-sarah-quote-top").children(
-                      h.span.class("oa-sarah-quote-ref").children(`QUOTE // ${props.activeQuote.quoteRef}`),
-                      h.span.class("oa-sarah-mono-tag").children(props.activeQuote.status.toUpperCase())
-                    ),
-                    h.p.class("oa-sarah-quote-summary").children(props.activeQuote.summary)
-                  )
-              : null,
-            h.div.class("oa-sarah-lead-grid").children(
-              Input(h, {
-                size: "sm",
-                value: props.leadName,
-                placeholder: "Name",
-                ariaLabel: "Your name",
-                testId: "sarah-lead-name-input",
-                onInput: props.onChangeLeadName
+          h.div.class("oa-sarah-bar-row").children(
+            h.span.class("oa-sarah-status-pair").children(
+              RingGlyph(h, {
+                state: selected.id === props.recommendedOfferId ? "semantic" : "active",
+                tone: "ok",
+                decorative: true
               }),
-              Input(h, {
-                size: "sm",
-                type: "email",
-                value: props.leadEmail,
-                placeholder: "Work email",
-                ariaLabel: "Work email",
-                testId: "sarah-lead-email-input",
-                onInput: props.onChangeLeadEmail
-              }),
-              Input(h, {
-                size: "sm",
-                value: props.leadCompany,
-                placeholder: "Company (optional)",
-                ariaLabel: "Company name",
-                testId: "sarah-lead-company-input",
-                onInput: props.onChangeLeadCompany
+              InlinePair(h, {
+                primary: offerShortName(selected.id),
+                muted: offerShortPrice(selected.priceDisplayUsd),
+                separator: "·"
               })
-            ),
-            h.div.class("oa-sarah-deal-actions").children(
-              Button(h, {
-                size: "sm",
-                variant: "outline",
-                color: "secondary",
-                loading: props.actionBusy,
-                disabled: !canSubmitLead,
-                attrs: { "data-testid": "sarah-send-brief-btn" },
-                onClick: props.onSaveLeadAndSendBrief,
-                children: [
-                  Icon(h, { name: "file-text", size: 14 }),
-                  h.span(props.leadSaved ? "Update brief" : "Email brief")
-                ]
-              }),
-              selected.priceUsd === 0
-                ? ButtonLink(h, {
+            )
+          ),
+          h.div.class("oa-sarah-lead-grid").children(
+            Input(h, {
+              size: "sm",
+              value: props.leadName,
+              placeholder: "Name",
+              ariaLabel: "Your name",
+              testId: "sarah-lead-name-input",
+              onInput: props.onChangeLeadName
+            }),
+            Input(h, {
+              size: "sm",
+              type: "email",
+              value: props.leadEmail,
+              placeholder: "Work email",
+              ariaLabel: "Work email",
+              testId: "sarah-lead-email-input",
+              onInput: props.onChangeLeadEmail
+            }),
+            Input(h, {
+              size: "sm",
+              value: props.leadCompany,
+              placeholder: "Company",
+              ariaLabel: "Company name",
+              testId: "sarah-lead-company-input",
+              onInput: props.onChangeLeadCompany
+            })
+          ),
+          h.div.class("oa-sarah-actions-row").children(
+            Button(h, {
+              size: "sm",
+              variant: "outline",
+              color: "secondary",
+              loading: props.actionBusy,
+              disabled: !canSubmitLead,
+              attrs: { "data-testid": "sarah-send-brief-btn" },
+              onClick: props.onSaveLeadAndSendBrief,
+              children: props.leadSaved ? "Update brief" : "Email brief"
+            }),
+            selected.priceUsd === 0
+              ? ButtonLink(h, {
+                  size: "sm",
+                  color: "primary",
+                  href:
+                    selected.id === "pqc-oss-self-serve"
+                      ? "https://github.com/OpenAgentsInc/pqc"
+                      : "/",
+                  external: selected.id === "pqc-oss-self-serve",
+                  attrs: { "data-testid": "sarah-free-offer-link" },
+                  children: selected.id === "pqc-oss-self-serve" ? "Open GitHub" : "Open app"
+                })
+              : selected.selfCloseable
+                ? Button(h, {
                     size: "sm",
                     color: "primary",
-                    href:
-                      selected.id === "pqc-oss-self-serve"
-                        ? "https://github.com/OpenAgentsInc/pqc"
-                        : "/",
-                    external: selected.id === "pqc-oss-self-serve",
-                    attrs: { "data-testid": "sarah-free-offer-link" },
-                    children: [
-                      h.span(
-                        selected.id === "pqc-oss-self-serve"
-                          ? "Open OpenAgentsInc/pqc"
-                          : "Open OpenAgents"
-                      ),
-                      Icon(h, { name: "arrow-up-right", size: 14 })
-                    ]
+                    loading: props.actionBusy,
+                    disabled: !canSubmitLead,
+                    attrs: { "data-testid": "sarah-create-checkout-btn" },
+                    onClick: props.onRequestCheckoutLink,
+                    children: "Checkout"
                   })
-                : selected.selfCloseable
-                  ? Button(h, {
-                      size: "sm",
-                      color: "primary",
-                      loading: props.actionBusy,
-                      disabled: !canSubmitLead,
-                      attrs: { "data-testid": "sarah-create-checkout-btn" },
-                      onClick: props.onRequestCheckoutLink,
-                      children: [
-                        Icon(h, { name: "credit-card", size: 14 }),
-                        h.span(`Lock In (${selected.priceDisplayUsd} USD)`)
-                      ]
+                : Button(h, {
+                    size: "sm",
+                    color: "primary",
+                    loading: props.actionBusy,
+                    disabled: !canSubmitLead,
+                    attrs: { "data-testid": "sarah-escalate-founder-btn" },
+                    onClick: props.onEscalateToFounder,
+                    children: "Ask Chris"
+                  })
+          ),
+          props.paymentUrl
+            ? h.div
+                .class("oa-sarah-bar-row")
+                .attrs({ "data-testid": "sarah-payment-link-card" })
+                .children(
+                  h.span.class("oa-sarah-status-pair").children(
+                    RingGlyph(h, { state: "semantic", tone: "ok", decorative: true }),
+                    InlinePair(h, {
+                      primary: "Checkout ready",
+                      muted: offerShortPrice(selected.priceDisplayUsd),
+                      separator: "·"
                     })
-                  : Button(h, {
-                      size: "sm",
-                      color: "primary",
-                      loading: props.actionBusy,
-                      disabled: !canSubmitLead,
-                      attrs: { "data-testid": "sarah-escalate-founder-btn" },
-                      onClick: props.onEscalateToFounder,
-                      children: [
-                        Icon(h, { name: "user", size: 14 }),
-                        h.span("Escalate to Founder (Chris)")
-                      ]
-                    })
-            ),
-            props.paymentUrl
-              ? h.div
-                  .class("oa-sarah-checkout-ready")
-                  .attrs({ "data-testid": "sarah-payment-link-card" })
-                  .children(
-                    h.span
-                      .class("oa-sarah-mono-tag")
-                      .children(
-                        props.paymentMode === "live"
-                          ? "STRIPE USD CHECKOUT READY"
-                          : "PREVIEW / DRY-RUN QUOTE"
-                      ),
-                    ButtonLink(h, {
-                      size: "sm",
-                      color: "primary",
-                      href: props.paymentUrl,
-                      external: true,
-                      attrs: { "data-testid": "sarah-stripe-payment-anchor" },
-                      children: [
-                        h.span(`USD Checkout (${selected.priceDisplayUsd})`),
-                        Icon(h, { name: "external-link", size: 14 })
-                      ]
-                    })
-                  )
-              : null,
-            props.escalationSent
-              ? Alert(h, {
-                  color: "success",
-                  variant: "soft",
-                  title: "Escalated to Chris (Founder)",
-                  description:
-                    "Sent your exposure summary and scope to Chris."
-                })
-              : null,
-            props.briefSentMessage
-              ? Alert(h, {
-                  color: "info",
-                  variant: "soft",
-                  title: "Quantum Exposure Brief Ready",
-                  description: props.briefSentMessage
-                })
-              : null
-          )
+                  ),
+                  ButtonLink(h, {
+                    size: "xs",
+                    color: "primary",
+                    href: props.paymentUrl,
+                    external: true,
+                    attrs: { "data-testid": "sarah-stripe-payment-anchor" },
+                    children: [h.span("Pay"), Icon(h, { name: "external-link", size: 14 })]
+                  })
+                )
+            : null,
+          props.escalationSent
+            ? Alert(h, {
+                color: "success",
+                variant: "soft",
+                description: "Escalated to Chris"
+              })
+            : null,
+          props.briefSentMessage
+            ? Alert(h, {
+                color: "info",
+                variant: "soft",
+                description: "Brief saved"
+              })
+            : null
         ),
 
-      h.div.class("oa-sarah-section-heading").children("01 // QUANTUM HARDENING SERVICE LADDER (USD)"),
-      h.div.class("oa-sarah-offer-grid").children(
-        ...pqcOffers.map((offer) =>
-          h.div
-            .key(offer.id)
-            .class(
-              `oa-sarah-offer-card${offer.id === props.selectedOfferId ? " oa-sarah-offer-card-active" : ""}`
-            )
-            .attrs({ "data-testid": `sarah-offer-card-${offer.id}` })
-            .children(
-              h.div.class("oa-sarah-offer-top").children(
-                h.span.class("oa-sarah-offer-title").children(offer.title),
-                h.span.class("oa-sarah-mono-tag").children(offer.priceDisplayUsd)
-              ),
-              h.p.class("oa-sarah-offer-desc").children(offer.summary),
-              h.div.class("oa-sarah-offer-footer").children(
-                h.span.class("oa-sarah-offer-turnaround").children(offer.turnaround),
-                Button(h, {
-                  size: "xs",
-                  variant: offer.id === props.selectedOfferId ? "solid" : "outline",
-                  color: offer.id === props.selectedOfferId ? "primary" : "secondary",
-                  attrs: { "data-testid": `sarah-select-offer-${offer.id}` },
-                  onClick: () => props.onSelectOffer(offer.id),
-                  children: offer.id === props.selectedOfferId ? "Selected" : "Select"
-                })
-              )
-            )
-        )
-      ),
-
-      h.div
-        .class("oa-sarah-section-heading")
-        .children("02 // OPENAGENTS PLATFORM & AGENTIC ENGINEERING SERVICES"),
-      h.div.class("oa-sarah-offer-grid").children(
-        ...platformOffers.map((offer) =>
-          h.div
-            .key(offer.id)
-            .class(
-              `oa-sarah-offer-card${offer.id === props.selectedOfferId ? " oa-sarah-offer-card-active" : ""}`
-            )
-            .attrs({ "data-testid": `sarah-offer-card-${offer.id}` })
-            .children(
-              h.div.class("oa-sarah-offer-top").children(
-                h.span.class("oa-sarah-offer-title").children(offer.title),
-                h.span.class("oa-sarah-mono-tag").children(offer.priceDisplayUsd)
-              ),
-              h.p.class("oa-sarah-offer-desc").children(offer.summary),
-              h.div.class("oa-sarah-offer-footer").children(
-                h.span.class("oa-sarah-offer-turnaround").children(offer.turnaround),
-                Button(h, {
-                  size: "xs",
-                  variant: offer.id === props.selectedOfferId ? "solid" : "outline",
-                  color: offer.id === props.selectedOfferId ? "primary" : "secondary",
-                  attrs: { "data-testid": `sarah-select-offer-${offer.id}` },
-                  onClick: () => props.onSelectOffer(offer.id),
-                  children: offer.id === props.selectedOfferId ? "Selected" : "Select"
-                })
-              )
-            )
-        )
+      h.div.class("oa-sarah-card-flush").children(
+        RowList(h, {
+          label: "Packages",
+          children: SARAH_SERVICE_CATALOG.map((offer) =>
+            Row(h, {
+              key: offer.id,
+              testId: `sarah-offer-card-${offer.id}`,
+              selected: offer.id === props.selectedOfferId,
+              ring:
+                offer.id === props.selectedOfferId
+                  ? { state: "active" }
+                  : { state: "idle" },
+              pair: {
+                primary: offerShortName(offer.id),
+                muted: offerShortPrice(offer.priceDisplayUsd),
+                separator: "·"
+              },
+              control: Button(h, {
+                size: "xs",
+                variant: offer.id === props.selectedOfferId ? "solid" : "ghost",
+                color: offer.id === props.selectedOfferId ? "primary" : "secondary",
+                attrs: { "data-testid": `sarah-select-offer-${offer.id}` },
+                onClick: () => props.onSelectOffer(offer.id),
+                children: offer.id === props.selectedOfferId ? "Selected" : "Select"
+              })
+            })
+          )
+        })
       )
     )
 }
@@ -653,36 +601,37 @@ export const SarahPqcKnowledgeSourcesView = <Msg>(
     .class("oa-sarah-sources")
     .attrs({ "data-testid": "sarah-pqc-sources" })
     .children(
-      ...props.facts.map((fact, idx) =>
-        h.div.key(fact.id).class("oa-sarah-arch-card").children(
-          h.div.class("oa-sarah-arch-head").children(
-            h.span.class("oa-sarah-arch-head-left").children(
-              h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-              h.span(`REF 0${idx + 1} // ${fact.id.toUpperCase()}`)
-            ),
-            h.span.class("oa-sarah-arch-meta").children("PRIMARY STANDARD")
-          ),
-          h.div.class("oa-sarah-arch-body").children(
-            h.h4.class("oa-sarah-source-title").children(fact.title),
-            h.p.class("oa-sarah-source-summary").children(fact.summary),
-            h.ul.class("oa-sarah-source-points").children(
-              ...fact.keyPoints.map((pt, i) => h.li.key(`${fact.id}-pt-${i}`).children(pt))
-            ),
-            h.div.class("oa-sarah-source-links").children(
-              ...fact.citations.map((cit, i) =>
-                h.span.key(`${fact.id}-cit-${i}`).children(
-                  ButtonLink(h, {
+      h.div.class("oa-sarah-card-flush").children(
+        RowList(h, {
+          label: "Standards",
+          children: props.facts.map((fact) => {
+            const meta = pqcTopicShort(fact.id)
+            const firstUrl = fact.citations[0]?.url
+            return Row(h, {
+              key: fact.id,
+              ring: { state: "idle" },
+              pair: {
+                primary: meta.name,
+                muted: meta.ref,
+                separator: "·"
+              },
+              hint: {
+                id: `hint-pqc-${fact.id}`,
+                name: meta.name,
+                sentence: meta.hint
+              },
+              control: firstUrl
+                ? ButtonLink(h, {
                     size: "xs",
-                    variant: "outline",
+                    variant: "ghost",
                     color: "secondary",
-                    href: cit.url,
+                    href: firstUrl,
                     external: true,
-                    children: [h.span(cit.label), Icon(h, { name: "external-link", size: 14 })]
+                    children: [h.span("Open"), Icon(h, { name: "external-link", size: 14 })]
                   })
-                )
-              )
-            )
-          )
-        )
+                : undefined
+            })
+          })
+        })
       )
     )

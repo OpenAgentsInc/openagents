@@ -119,7 +119,7 @@ export const renderPlaygroundView = <Msg>(
           h.div
             .attrs({ "data-testid": "mesh-playground-output" })
             .style({
-              background: "var(--oa-surface-1, #0e0e11)",
+              background: "var(--oa-surface-1)",
               border: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))",
               borderRadius: "12px",
               padding: "16px",
@@ -166,7 +166,7 @@ export const renderPlaygroundView = <Msg>(
                       fontSize: "14px",
                       lineHeight: "22px",
                       whiteSpace: "pre-wrap",
-                      color: "var(--oa-ink-body, #a1a1a6)"
+                      color: "var(--oa-ink-body)"
                     })
                     .children(pg.output)
                 : isRunning
@@ -176,13 +176,13 @@ export const renderPlaygroundView = <Msg>(
                         height: "16px",
                         width: "60%",
                         borderRadius: "8px",
-                        background: "var(--oa-surface-2, #141418)"
+                        background: "var(--oa-surface-2)"
                       })
                   : !hasError
                     ? h.span
                         .style({
                           fontSize: "13px",
-                          color: "var(--oa-ink-muted, #78787e)"
+                          color: "var(--oa-ink-muted)"
                         })
                         .children("Run a prompt")
                     : null
@@ -200,7 +200,7 @@ export const renderPlaygroundView = <Msg>(
           flex: "1 0 260px",
           minWidth: "0",
           maxWidth: "100%",
-          background: "var(--oa-surface-0, #09090b)",
+          background: "var(--oa-surface-0)",
           border: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))",
           borderRadius: "12px",
           padding: "16px",
@@ -211,7 +211,7 @@ export const renderPlaygroundView = <Msg>(
         .children(
           h.div.style({ display: "flex", flexDirection: "column", gap: "6px" }).children(
             h.span
-              .style({ fontSize: "12px", color: "var(--oa-ink-muted, #78787e)" })
+              .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
               .children("Model"),
             Select(h, {
               key: "pg-model",
@@ -230,7 +230,7 @@ export const renderPlaygroundView = <Msg>(
           ),
           h.div.style({ display: "flex", flexDirection: "column", gap: "6px" }).children(
             h.span
-              .style({ fontSize: "12px", color: "var(--oa-ink-muted, #78787e)" })
+              .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
               .children("Privacy tier"),
             Select(h, {
               key: "pg-tier",
@@ -344,7 +344,7 @@ export const renderForgeView = <Msg>(
         ? h.div
             .attrs({ "data-testid": "mesh-forge-new-form" })
             .style({
-              background: "var(--oa-surface-1, #0e0e11)",
+              background: "var(--oa-surface-1)",
               border: "1px solid var(--oa-hairline-strong, rgba(255,255,255,0.16))",
               borderRadius: "12px",
               padding: "16px",
@@ -460,7 +460,7 @@ export const renderForgeView = <Msg>(
                     .style({
                       flex: "999 1 340px",
                       minWidth: "0",
-                      background: "var(--oa-surface-1, #0e0e11)",
+                      background: "var(--oa-surface-1)",
                       border: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))",
                       borderRadius: "12px",
                       padding: "20px",
@@ -516,13 +516,13 @@ export const renderForgeView = <Msg>(
                                 h.span
                                   .style({
                                     fontSize: "12px",
-                                    color: "var(--oa-ink-muted, #78787e)"
+                                    color: "var(--oa-ink-muted)"
                                   })
                                   .children(k),
                                 h.span
                                   .style({
                                     fontSize: "13px",
-                                    color: "var(--oa-ink-primary, #f5f5f7)",
+                                    color: "var(--oa-ink-primary)",
                                     fontVariantNumeric: "tabular-nums"
                                   })
                                   .children(v)
@@ -610,7 +610,7 @@ export const renderApiView = <Msg>(
         ? h.div
             .attrs({ "data-testid": "mesh-api-new-secret" })
             .style({
-              background: "var(--oa-surface-1, #0e0e11)",
+              background: "var(--oa-surface-1)",
               border: "1px solid var(--oa-hairline-strong, rgba(255,255,255,0.16))",
               borderRadius: "12px",
               padding: "14px 16px",
@@ -668,7 +668,7 @@ export const renderApiView = <Msg>(
                   fontFamily: "var(--font-mono, ui-monospace, monospace)",
                   fontSize: "12.5px",
                   lineHeight: "20px",
-                  color: "var(--oa-ink-primary, #f5f5f7)",
+                  color: "var(--oa-ink-primary)",
                   wordBreak: "break-all"
                 })
                 .children(api.newlyMintedKey.secret)
@@ -849,7 +849,7 @@ export const renderCreditsView = <Msg>(
         .children(
           h.div.style({ display: "flex", flexDirection: "column", gap: "2px" }).children(
             h.span
-              .style({ fontSize: "12px", color: "var(--oa-ink-muted, #78787e)" })
+              .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
               .children("Credits"),
             h.span
               .attrs({ "data-testid": "mesh-credits-balance" })
@@ -857,7 +857,7 @@ export const renderCreditsView = <Msg>(
                 fontSize: "24px",
                 fontWeight: "500",
                 fontVariantNumeric: "tabular-nums",
-                color: "var(--oa-ink-primary, #f5f5f7)"
+                color: "var(--oa-ink-primary)"
               })
               .children(formatMeshUsd(credits.balanceCents))
           ),

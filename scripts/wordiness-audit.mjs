@@ -242,7 +242,7 @@ const SKIP_FILE_RE =
   /(?:\.test\.|\.spec\.|\.stories\.|\.d\.ts$|vitest\.config|vite\..*config|electron.*\.config|schemas?\.ts$|Types\.ts$|types\.ts$|msg\.ts$|commands\.ts$|Commands\.ts$|Queries\.ts$|queries\.ts$|Reducer\.ts$|reducer\.ts$|Parser\.ts$|parser\.ts$|Helpers\.ts$|helpers\.ts$|bridge\.ts$|subscriptions\.ts$|acp-registry-snapshot\.json$)/i
 
 // Files that are explicitly non-schema/non-helper UI views even if suffix overlaps
-const FORCE_INCLUDE_RE = /(?:HomePage|LoginPage|ClaimCreditsPage|PublicProjectsPage|SarahPage|SettingsPage|ProjectsPage|ProjectWorkspacePage|EnvironmentsPage|TeamsPage|views\/|components\/|workbench\/|desktop-kit\/|voice\/|i18n\.ts$|HudApp\.ts$)/
+const FORCE_INCLUDE_RE = /(?:HomePage|LoginPage|ClaimCreditsPage|PublicProjectsPage|SarahPage|SarahEp289Page|SettingsPage|ProjectsPage|ProjectWorkspacePage|EnvironmentsPage|TeamsPage|views\/|components\/|workbench\/|desktop-kit\/|voice\/|i18n\.ts$|HudApp\.ts$)/
 
 /**
  * Normalize whitespace and collapse template expressions into single tokens
@@ -1053,7 +1053,8 @@ function classifyWebClientSurface(rel) {
     rel === "apps/web/src/client/pages/LoginPage.ts" ||
     rel === "apps/web/src/client/pages/ClaimCreditsPage.ts" ||
     rel === "apps/web/src/client/pages/PublicProjectsPage.ts" ||
-    rel === "apps/web/src/client/pages/SarahPage.ts"
+    rel === "apps/web/src/client/pages/SarahPage.ts" ||
+    rel === "apps/web/src/client/pages/SarahEp289Page.ts"
   ) {
     return "website-marketing"
   }

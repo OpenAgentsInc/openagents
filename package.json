@@ -33,7 +33,7 @@
     "effect:diagnostics:desktop": "pnpm exec effect-language-service diagnostics --project apps/desktop/tsconfig.node.json --severity warning,error && pnpm exec effect-language-service diagnostics --project apps/desktop/tsconfig.web.json --severity warning,error",
     "effect:diagnostics": "pnpm effect:diagnostics:packages && pnpm effect:diagnostics:gamebuilder && pnpm effect:diagnostics:desktop && pnpm effect:diagnostics:confect && pnpm effect:diagnostics:web",
     "audit:wordiness": "node scripts/wordiness-audit.mjs",
-    "audit:wordiness:check": "node scripts/wordiness-audit.mjs --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words 8845 --max-bloat 150 --top 5",
+    "audit:wordiness:check": "node scripts/wordiness-audit.mjs --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words 7000 --max-bloat 22 --top 5",
     "design:lint": "node scripts/design-lint.mjs",
     "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check",
     "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs",

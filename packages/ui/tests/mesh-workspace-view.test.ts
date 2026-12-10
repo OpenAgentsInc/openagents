@@ -209,7 +209,7 @@ describe("MeshWorkspaceView stateless Darklit contract (#14626)", () => {
     "renders %s tab with Darklit void, <= 1 solid CTA, and zero Bitcoin/sats/Lightning/Wallet strings by default",
     async (tab) => {
       const html = await renderView((h) => MeshWorkspaceView(h, makeBaseOptions({ tab })))
-      expect(html).toContain("var(--oa-void, #000000)")
+      expect(html).toContain("var(--oa-void)")
       expect(html).toContain(`data-testid="mesh-tab-${tab}"`)
 
       // Max 1 inverted primary CTA button per tab:

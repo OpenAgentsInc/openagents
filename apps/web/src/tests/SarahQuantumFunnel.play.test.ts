@@ -12,6 +12,39 @@ import {
   SarahPage,
   setSarahVoiceTestOverrides
 } from "../client/pages/SarahPage.ts"
+
+function visibleTextOfTestNode(node: TestHost.TestNode): string {
+  if (node._tag === "Text") return node.value
+  if (node._tag !== "Element") return ""
+  if (node.tag === "svg" || node.tag === "style" || node.tag === "script") return ""
+  if (node.attrs["data-words"] === "skip" || node.attrs["hidden"] !== undefined) return ""
+  const cls = String(node.attrs["class"] ?? "")
+  if (/\b(?:sr-only|oa-sr-only)\b/.test(cls)) return ""
+  if (node.attrs["data-open"] === "false" && cls.includes("oa-hint")) return ""
+  return node.children.map(visibleTextOfTestNode).join(" ")
+}
+
+function findTestElementByAttr(
+  node: TestHost.TestNode,
+  attr: string,
+  value: string
+): TestHost.TestElement | null {
+  if (node._tag !== "Element") return null
+  if (node.attrs[attr] === value) return node
+  for (const child of node.children) {
+    const found = findTestElementByAttr(child, attr, value)
+    if (found) return found
+  }
+  return null
+}
+
+function countVisibleWordsInNode(node: TestHost.TestNode): number {
+  const cleaned = visibleTextOfTestNode(node)
+    .replace(/[·•—–→←↔|/\\()[\]{}"'`~*#]+/g, " ")
+    .trim()
+  if (!cleaned) return 0
+  return cleaned.split(/\s+/).filter((t) => /[A-Za-z0-9$%]/.test(t)).length
+}
 import { Auth, signSessionToken } from "../server/Auth.ts"
 import { SarahHostedBroker } from "../server/hosted/HostedSeams.ts"
 import { SarahRoutes } from "../server/routes/sarahRoutes.ts"
@@ -287,8 +320,30 @@ describe("SarahPage Interactive Voice, In-Page Account Creation & Synced Repo Ch
           yield* play.expect(Locator.testId("sarah-ai-disclosure-badge")).toExist()
           yield* play.expect(Locator.testId("sarah-telemetry-strip")).toExist()
           yield* play.expect(Locator.testId("sarah-employee-card")).toExist()
-          assert.notInclude(document.body.textContent ?? "", "Sulafat")
-          assert.notInclude(document.body.textContent ?? "", "Leda")
+          const fullVisibleText = visibleTextOfTestNode(play.root.container)
+          assert.notInclude(fullVisibleText, "Sulafat")
+          assert.notInclude(fullVisibleText, "Leda")
+          const inspectorEl = findTestElementByAttr(
+            play.root.container,
+            "aria-label",
+            "Quantum Exposure Scorecard"
+          )
+          assert.isNotNull(inspectorEl)
+          assert.isAtMost(
+            countVisibleWordsInNode(inspectorEl),
+            35,
+            "Quantum inspector must stay within Darklit <= 35-word ceiling"
+          )
+          assert.isAtMost(
+            countVisibleWordsInNode(play.root.container),
+            55,
+            "Full Quantum workbench at rest must stay calm and compact"
+          )
+          assert.notMatch(
+            fullVisibleText,
+            /[A-Z]{4,}\s+(?:[·/|&-]\s+)?[A-Z]{4,}/,
+            "Zero multi-word ALL-CAPS headers on /quantum"
+          )
 
           // 2. Casual text turn updates exposure scorecard + persisted TXT counter
           yield* play.type(
@@ -297,7 +352,7 @@ describe("SarahPage Interactive Voice, In-Page Account Creation & Synced Repo Ch
           )
           yield* play.click(Locator.testId("sarah-voice-prompt-send"))
           yield* flushAsync
-          yield* play.expect(Locator.text("HIGH HNDL URGENCY")).toExist()
+          yield* play.expect(Locator.text("High urgency")).toExist()
           yield* play.expect(Locator.testId("sarah-triggered-traps")).toExist()
 
           // 3. Connect Live Voice via Vercel AI Gateway -> zero "Sulafat" in live heading + WAV turn persisted
@@ -376,7 +431,7 @@ describe("SarahPage Interactive Voice, In-Page Account Creation & Synced Repo Ch
           yield* flushAsync
           yield* play.click(Locator.testId("sarah-escalate-founder-btn"))
           yield* flushAsync
-          yield* play.expect(Locator.text("Escalated to Chris (Founder)")).toExist()
+          yield* play.expect(Locator.text("Escalated to Chris")).toExist()
           assert.isTrue(notifications.some((n) => n.kind === "founder_escalation"))
         } finally {
           setSarahVoiceTestOverrides(null)

@@ -35,7 +35,7 @@
     "check": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json",
     "check:standalone": "node scripts/build-standalone-clis.mjs --check",
     "check:sdk": "node scripts/generate-workspace-sdk.mjs --check",
-    "check:ui": "node scripts/check-ui-only.mjs && vitest run src/tests/DuplicateActionCheck.play.test.ts src/tests/ScreenControlInventory.play.test.ts --maxWorkers=2",
+    "check:ui": "pnpm --dir ../.. audit:wordiness:check && pnpm --dir ../.. design:lint:check && node scripts/check-ui-only.mjs && vitest run src/tests/DuplicateActionCheck.play.test.ts src/tests/ScreenControlInventory.play.test.ts --maxWorkers=2",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
     "check:native-bridges": "node scripts/check-native-bridges.mjs",

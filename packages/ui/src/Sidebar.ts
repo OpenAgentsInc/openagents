@@ -960,7 +960,7 @@ export const SidebarAccountMenu = Html.component({
       props.authAction === "sign-in"
         ? {
             value: "sign-in",
-            label: "Sign in",
+            label: "Log in",
             icon: "cloud",
             separatorBefore: true
           }

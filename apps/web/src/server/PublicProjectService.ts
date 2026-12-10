@@ -357,28 +357,28 @@ const buildDefaultTelemetryForProject = (
   const closedIssues = issues.filter((i) => i.state === "closed").length
   return [
     {
-      label: "MILESTONES",
+      label: "Milestones",
       value:
         project.milestonesTotal > 0
           ? `${project.milestonesCompleted} / ${project.milestonesTotal}`
-          : "ACTIVE",
+          : "Active",
       detail: project.statusLabel,
       tone: "success"
     },
     {
-      label: "TRACKED PATHS",
-      value: `${project.trackedPaths.length || 1} PATH${project.trackedPaths.length === 1 ? "" : "S"}`,
+      label: "Tracked paths",
+      value: `${project.trackedPaths.length || 1} path${project.trackedPaths.length === 1 ? "" : "s"}`,
       detail: project.githubRepo || "Repository scoped",
       tone: "accent"
     },
     {
-      label: "ISSUES",
-      value: `${openIssues} OPEN · ${closedIssues} CLOSED`,
+      label: "Issues",
+      value: `${openIssues} open · ${closedIssues} closed`,
       detail: "Synced from linked repository tracker",
       tone: openIssues > 0 ? "warning" : "neutral"
     },
     {
-      label: "RECENT COMMITS",
+      label: "Recent commits",
       value: `${commits.length}`,
       detail: `License: ${project.license}`,
       tone: "neutral"

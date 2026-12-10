@@ -199,7 +199,7 @@ export const AccountRecoveryModal = Html.component({
       }).emit(AccountRecoveryModalEvents.RequestedClose()),
     ClickedRefreshStatus: ($) => {
       const accountId = $.props.accountId?.trim() ?? ""
-      if (!accountId) return $.evolve({ error: "Sign in to manage your recovery key." })
+      if (!accountId) return $.evolve({ error: "Log in to manage your recovery key." })
       return $.evolve({ busy: true, error: null, notice: null }).run(
         LoadRecoveryStatusCmd.make({
           accountId,
@@ -219,7 +219,7 @@ export const AccountRecoveryModal = Html.component({
       }),
     ClickedGenerateKey: ($) => {
       const accountId = $.props.accountId?.trim() ?? ""
-      if (!accountId) return $.evolve({ error: "Sign in to generate a recovery key." })
+      if (!accountId) return $.evolve({ error: "Log in to generate a recovery key." })
       return $.evolve({ busy: true, error: null, notice: null, copied: false }).run(
         GenerateRecoveryKeyCmd.make({
           accountId,
@@ -274,7 +274,7 @@ export const AccountRecoveryModal = Html.component({
   view: (h, model) => {
     const accountId = h.props.accountId?.trim() ?? ""
     const statusLabel = !accountId
-      ? "Sign in to manage device encryption."
+      ? "Log in to manage device encryption."
       : model.loadedForAccount === accountId
         ? model.isUnlocked
           ? `Encrypted sync unlocked · ${model.deviceCount} active ${model.deviceCount === 1 ? "device" : "devices"}`

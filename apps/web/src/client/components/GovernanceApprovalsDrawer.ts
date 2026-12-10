@@ -447,7 +447,7 @@ export const GovernanceApprovalsDrawer = Html.component({
       .children(
         h.div.class("flex items-center justify-between gap-2 border-b border-subtle pb-2").children(
           h.div.class("flex items-center gap-2").children(
-            Icon(h, { name: "shield", size: 15 }),
+            Icon(h, { name: "shield", size: 16 }),
             h.h2.class("text-sm font-medium text-primary").children("Pending Approvals"),
             Badge(h, {
               color: totalPending > 0 ? "warning" : "secondary",
@@ -467,7 +467,7 @@ export const GovernanceApprovalsDrawer = Html.component({
               },
               disabled: model.loading,
               onClick: GovernanceApprovalsDrawerMessage.ClickedRefresh(),
-              children: Icon(h, { name: "refresh", size: 13 })
+              children: Icon(h, { name: "refresh", size: 14 })
             }),
             Button(h, {
               variant: "ghost",
@@ -478,7 +478,7 @@ export const GovernanceApprovalsDrawer = Html.component({
                 "data-testid": "approvals-close-btn"
               },
               onClick: GovernanceApprovalsDrawerMessage.ClickedClose(),
-              children: Icon(h, { name: "x", size: 13 })
+              children: Icon(h, { name: "x", size: 14 })
             })
           )
         ),
@@ -533,7 +533,7 @@ export const GovernanceApprovalsDrawer = Html.component({
                             children: req.state
                           })
                         ),
-                        h.div.class("flex flex-wrap items-center gap-1.5 text-[11px] text-secondary").children(
+                        h.div.class("flex flex-wrap items-center gap-1.5 text-xs text-secondary").children(
                           Badge(h, {
                             color: "secondary",
                             variant: "soft",
@@ -554,7 +554,7 @@ export const GovernanceApprovalsDrawer = Html.component({
                                   requestId: req.request_id,
                                   decision: "approve"
                                 }),
-                                children: [Icon(h, { name: "check", size: 12 }), h.span("Approve")]
+                                children: [Icon(h, { name: "check", size: 14 }), h.span("Approve")]
                               })
                             : null,
                           req.state === "pending"
@@ -568,7 +568,7 @@ export const GovernanceApprovalsDrawer = Html.component({
                                   requestId: req.request_id,
                                   decision: "deny"
                                 }),
-                                children: [Icon(h, { name: "x", size: 12 }), h.span("Deny")]
+                                children: [Icon(h, { name: "x", size: 14 }), h.span("Deny")]
                               })
                             : null,
                           req.state === "approved" && req.can_resume
@@ -581,7 +581,7 @@ export const GovernanceApprovalsDrawer = Html.component({
                                 onClick: GovernanceApprovalsDrawerMessage.ClickedResumeAccessRequest({
                                   requestId: req.request_id
                                 }),
-                                children: [Icon(h, { name: "play", size: 12 }), h.span("Resume action")]
+                                children: [Icon(h, { name: "play", size: 14 }), h.span("Resume action")]
                               })
                             : null
                         )
@@ -623,7 +623,7 @@ export const GovernanceApprovalsDrawer = Html.component({
                             children: `step #${item.paused_at_index}`
                           })
                         ),
-                        h.div.class("flex flex-col gap-0.5 text-[11px] text-secondary").children(
+                        h.div.class("flex flex-col gap-0.5 text-xs text-secondary").children(
                           item.origin ? h.span.class("truncate").children(item.origin) : null,
                           item.target_label
                             ? h.span.class("truncate text-tertiary").children(`${item.action_kind}: ${item.target_label}`)
@@ -640,7 +640,7 @@ export const GovernanceApprovalsDrawer = Html.component({
                               approvalId: item.approval_id,
                               decision: "approve"
                             }),
-                            children: [Icon(h, { name: "check", size: 12 }), h.span("Approve & Resume")]
+                            children: [Icon(h, { name: "check", size: 14 }), h.span("Approve & Resume")]
                           }),
                           Button(h, {
                             variant: "soft",
@@ -652,7 +652,7 @@ export const GovernanceApprovalsDrawer = Html.component({
                               approvalId: item.approval_id,
                               decision: "deny"
                             }),
-                            children: [Icon(h, { name: "x", size: 12 }), h.span("Deny")]
+                            children: [Icon(h, { name: "x", size: 14 }), h.span("Deny")]
                           })
                         )
                       )

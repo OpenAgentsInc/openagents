@@ -121,7 +121,7 @@ const mapQueryError = (code: string): string | null => {
     return "GitHub connection failed — try again."
   }
   if (code === "oauth_failed" || code === "oauth_exchange_failed") {
-    return "Sign-in incomplete — try again."
+    return "Login incomplete — try again."
   }
   return null
 }
@@ -281,7 +281,7 @@ export const LoginPage = Html.component({
         case "Failed":
           return $.evolve({
             busy: false,
-            error: result.message || "Sign-in incomplete — try again.",
+            error: result.message || "Login incomplete — try again.",
             info: null
           })
       }

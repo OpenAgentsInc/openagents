@@ -82,7 +82,7 @@ export default defineStories({
           ? PirateFaceAddSheet(h, {
               magnet: "magnet:?xt=urn:btmh:1220d30bc8b84bbc05d88bded31c856bb75260608c24f26e2ef253946a7f351ffa6c&dn=Qwen4-35B-A3B",
               inspectedName: "Qwen4-35B-A3B-Q4_K_M.torrent",
-              inspectedSummary: "Hybrid v2 · 36.0 GB · 1 file",
+              inspectedSummary: "Hybrid v2 · 36.0 GB",
               webseed: "https://pirateface.co/api/ws/Qwen/Qwen4-35B-A3B-GGUF/main/",
               displayName: "Qwen4-35B-A3B Q4_K_M",
               advancedOpen: args.advancedOpen,

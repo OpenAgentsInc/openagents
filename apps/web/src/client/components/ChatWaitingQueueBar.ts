@@ -503,9 +503,9 @@ export const ChatWaitingQueueBar = Html.component({
         .children(
           h.div.class("flex items-center justify-between gap-2").children(
             h.div.class("flex items-center gap-1.5").children(
-              Icon(h, { name: lane === "up_now" ? "zap" : "clock", size: 12 }),
+              Icon(h, { name: lane === "up_now" ? "zap" : "clock", size: 14 }),
               h.span
-                .class("text-[11px] font-medium text-secondary")
+                .class("text-xs font-medium text-secondary")
                 .children(lane === "up_now" ? "Up now (steer)" : "Up next (follow-up)"),
               Badge(h, {
                 color: lane === "up_now" ? "warning" : "secondary",
@@ -517,7 +517,7 @@ export const ChatWaitingQueueBar = Html.component({
           ),
           items.length === 0
             ? h.div
-                .class("text-[11px] text-tertiary")
+                .class("text-xs text-tertiary")
                 .children(lane === "up_now" ? "No live steer messages queued." : "No follow-up messages queued.")
             : h.div.class("flex flex-col gap-1").children(
                 ...items.map((item, idx) =>
@@ -546,7 +546,7 @@ export const ChatWaitingQueueBar = Html.component({
                                 targetLane: lane,
                                 targetIndex: idx - 1
                               }),
-                              children: Icon(h, { name: "arrow-up", size: 11 })
+                              children: Icon(h, { name: "arrow-up", size: 14 })
                             })
                           : null,
                         Button(h, {
@@ -581,7 +581,7 @@ export const ChatWaitingQueueBar = Html.component({
                           onClick: ChatWaitingQueueBarMessage.ClickedRemoveItem({
                             itemId: item.item_id
                           }),
-                          children: Icon(h, { name: "x", size: 11 })
+                          children: Icon(h, { name: "x", size: 14 })
                         })
                       )
                     )
@@ -605,7 +605,7 @@ export const ChatWaitingQueueBar = Html.component({
               attrs: { "data-testid": "waiting-queue-toggle" },
               onClick: ChatWaitingQueueBarMessage.ToggledExpanded(),
               children: [
-                Icon(h, { name: "layers", size: 13 }),
+                Icon(h, { name: "layers", size: 14 }),
                 h.span("Queue"),
                 Badge(h, {
                   color: model.upNow.length > 0 ? "warning" : "secondary",
@@ -623,7 +623,7 @@ export const ChatWaitingQueueBar = Html.component({
             }),
             h.span
               .attrs({ "data-testid": "waiting-queue-revision" })
-              .class("text-[11px] text-tertiary")
+              .class("text-xs text-tertiary")
               .children(`rev ${model.waitingRevision}`)
           ),
           Button(h, {
@@ -636,7 +636,7 @@ export const ChatWaitingQueueBar = Html.component({
             },
             disabled: model.loading || model.busy,
             onClick: ChatWaitingQueueBarMessage.ClickedRefresh(),
-            children: Icon(h, { name: "refresh", size: 12 })
+            children: Icon(h, { name: "refresh", size: 14 })
           })
         ),
 

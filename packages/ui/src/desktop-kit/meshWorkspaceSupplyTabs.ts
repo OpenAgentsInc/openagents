@@ -112,7 +112,7 @@ export const renderUnauthenticatedOverview = <Msg>(
             h.div
               .key(tile.label)
               .style({
-                background: "var(--oa-surface-1, #0e0e11)",
+                background: "var(--oa-surface-1)",
                 border: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))",
                 borderRadius: "12px",
                 padding: "14px 16px",
@@ -122,18 +122,18 @@ export const renderUnauthenticatedOverview = <Msg>(
               })
               .children(
                 h.span
-                  .style({ fontSize: "12px", color: "var(--oa-ink-muted, #78787e)" })
+                  .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
                   .children(tile.label),
                 h.span
                   .style({
                     fontSize: "20px",
                     fontWeight: "500",
                     fontVariantNumeric: "tabular-nums",
-                    color: "var(--oa-ink-primary, #f5f5f7)"
+                    color: "var(--oa-ink-primary)"
                   })
                   .children(tile.value),
                 h.span
-                  .style({ fontSize: "12px", color: "var(--oa-ink-muted, #78787e)" })
+                  .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
                   .children(tile.sub)
               )
           )
@@ -187,7 +187,7 @@ export const renderEarnView = <Msg>(
             .style({
               fontFamily: "var(--font-mono, ui-monospace, monospace)",
               fontSize: "12px",
-              color: "var(--oa-ink-muted, #78787e)",
+              color: "var(--oa-ink-muted)",
               padding: "6px 0"
             })
             .children(tick.receipt)
@@ -275,7 +275,7 @@ export const renderEarnView = <Msg>(
             h.div
               .key(tile.label)
               .style({
-                background: "var(--oa-surface-1, #0e0e11)",
+                background: "var(--oa-surface-1)",
                 border: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))",
                 borderRadius: "12px",
                 padding: "14px 16px",
@@ -285,18 +285,18 @@ export const renderEarnView = <Msg>(
               })
               .children(
                 h.span
-                  .style({ fontSize: "12px", color: "var(--oa-ink-muted, #78787e)" })
+                  .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
                   .children(tile.label),
                 h.span
                   .style({
                     fontSize: "20px",
                     fontWeight: "500",
                     fontVariantNumeric: "tabular-nums",
-                    color: "var(--oa-ink-primary, #f5f5f7)"
+                    color: "var(--oa-ink-primary)"
                   })
                   .children(tile.value),
                 h.span
-                  .style({ fontSize: "12px", color: "var(--oa-ink-muted, #78787e)" })
+                  .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
                   .children(tile.sub)
               )
           )

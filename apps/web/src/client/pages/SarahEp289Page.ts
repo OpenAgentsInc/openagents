@@ -10,7 +10,15 @@ import {
   SarahSynthesizedPluginItem,
   lookupSarahEp289Knowledge
 } from "@openagentsinc/shared/sarah-ep289.ts"
-import { GlyphTile, PresenceOrb, PresenceOrbButton, type PresenceOrbState } from "@openagentsinc/ui"
+import {
+  GlyphTile,
+  InlinePair,
+  PresenceOrb,
+  PresenceOrbButton,
+  RingGlyph,
+  type PresenceOrbState,
+  type RingGlyphOptions
+} from "@openagentsinc/ui"
 import { OpenAgentsMark } from "@openagentsinc/ui/icons"
 import { Alert, Button, ButtonLink, Select } from "@openagentsinc/ui/primitives"
 import {
@@ -21,10 +29,10 @@ import {
   SarahEp289RsiDeckView,
   SarahRepoAuditView,
   VoiceActionRail,
-  VoiceControlDock
+  VoiceControlDock,
+  routeShortLabel
 } from "@openagentsinc/ui/voice"
 import {
-  GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
   VOICE_PRESETS,
   VoiceActionRecord,
@@ -134,6 +142,7 @@ const SarahEp289PageModel = Schema.Struct({
   positiveRuleDraft: Schema.String,
   negativeRuleDraft: Schema.String,
   sampleInputDraft: Schema.String,
+  pluginRulesOpen: Schema.Boolean,
   pluginBusy: Schema.Boolean,
   pluginError: Schema.NullOr(Schema.String),
   plugins: Schema.Array(SarahSynthesizedPluginItem),
@@ -189,6 +198,7 @@ export const SarahEp289PageMessage = UiSchema.TaggedEnum({
   ChangePositiveRule: { value: Schema.String },
   ChangeNegativeRule: { value: Schema.String },
   ChangeSampleInput: { value: Schema.String },
+  TogglePluginRules: { open: Schema.Boolean },
   DraftPlugin: {},
   RunPluginEvals: { pluginId: Schema.String },
   PromotePlugin: { pluginId: Schema.String },
@@ -218,20 +228,16 @@ export type SarahEp289PageMessage = typeof SarahEp289PageMessage.Type
 const SARAH_EP289_QUICK_PROMPTS: ReadonlyArray<{ readonly label: string; readonly text: string }> =
   [
     {
-      label: "Turn meeting notes -> Linear tickets",
+      label: "Linear tickets",
       text: "Turn my meeting notes into Linear tickets — build a Test-Time Plugin if OpenAgents doesn't have it yet."
     },
     {
-      label: "Local (Agent Q) vs. Cloud (One Router)",
+      label: "Local vs Cloud",
       text: "How do OpenAgents Local (Agent Q on Psionic) and OpenAgents Cloud (One Router) work together?"
     },
     {
-      label: "Launch an RSI self-improvement loop ($25)",
+      label: "Start RSI",
       text: "Start an RSI loop to improve our customer support triage accuracy with a $25 monthly USD cap."
-    },
-    {
-      label: "DSPy + Jev System One & ReAnchor",
-      text: "Explain how OpenAgents uses native DSPy Signatures, Jev System One decisions, and ReAnchor calibration."
     }
   ]
 
@@ -287,6 +293,7 @@ const initialSarahEp289Model = (props: SarahEp289PageProps): SarahEp289PageModel
   positiveRuleDraft: "Create one structured ticket per explicit action item",
   negativeRuleDraft: "Ignore casual greetings and small talk",
   sampleInputDraft: "- [ ] Ship /sarah Episode 289 front door\n- [ ] Verify Confirm holdout",
+  pluginRulesOpen: false,
   pluginBusy: false,
   pluginError: null,
   plugins: [],
@@ -326,41 +333,41 @@ const initialSarahEp289Model = (props: SarahEp289PageProps): SarahEp289PageModel
 })
 
 function ep289OrbPresentation(model: SarahEp289PageModel): {
-  readonly label: string
-  readonly sqClass: string
-  readonly orbState: string
+  readonly statusLabel: string
+  readonly ring: RingGlyphOptions
+  readonly orbState: PresenceOrbState
 } {
   if (model.voiceStatus === "connecting" || model.voiceStatus === "reconnecting") {
     return {
-      label: "CONNECTING",
-      sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
-      orbState: "connecting"
+      statusLabel: "Connecting",
+      ring: { state: "working", decorative: true },
+      orbState: "thinking"
     }
   }
   if (model.voiceStatus === "connected") {
     if (model.voiceActivity === "speaking") {
       return {
-        label: "SPEAKING",
-        sqClass: "oa-sarah-sq oa-sarah-sq-ok",
+        statusLabel: "Speaking",
+        ring: { state: "semantic", tone: "ok", decorative: true },
         orbState: "speaking"
       }
     }
     if (model.muted) {
       return {
-        label: "MUTED",
-        sqClass: "oa-sarah-sq oa-sarah-sq-warn",
-        orbState: "idle"
+        statusLabel: "Muted",
+        ring: { state: "semantic", tone: "warn", decorative: true },
+        orbState: "muted"
       }
     }
     return {
-      label: "LIVE VOICE",
-      sqClass: "oa-sarah-sq oa-sarah-sq-ok",
+      statusLabel: "Live",
+      ring: { state: "semantic", tone: "ok", decorative: true },
       orbState: "listening"
     }
   }
   return {
-    label: "READY · VOICE & TEXT",
-    sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
+    statusLabel: "General agent",
+    ring: { state: "idle", decorative: true },
     orbState: "idle"
   }
 }
@@ -414,6 +421,7 @@ export const SarahEp289Page = Html.component({
     ChangePositiveRule: ($, { value }) => $.evolve({ positiveRuleDraft: value }),
     ChangeNegativeRule: ($, { value }) => $.evolve({ negativeRuleDraft: value }),
     ChangeSampleInput: ($, { value }) => $.evolve({ sampleInputDraft: value }),
+    TogglePluginRules: ($, { open }) => $.evolve({ pluginRulesOpen: open }),
     DraftPlugin: ($) => {
       const prompt = $.model.pluginPromptDraft.trim()
       if (!prompt) return $.model
@@ -526,7 +534,7 @@ export const SarahEp289Page = Html.component({
             }),
             GlyphTile(h, {
               icon: "keyboard",
-              label: "Open OpenAgents Workbench",
+              label: "Type instead",
               className: "oa-sarah-rest-type",
               testId: "sarah-open-workbench",
               onPress: SarahEp289PageMessage.OpenWorkbench()
@@ -537,16 +545,6 @@ export const SarahEp289Page = Html.component({
           )
         )
     }
-
-    const orbState: PresenceOrbState = model.muted
-      ? "muted"
-      : pres.orbState === "speaking"
-        ? "speaking"
-        : pres.orbState === "listening"
-          ? "listening"
-          : pres.orbState === "connecting"
-            ? "thinking"
-            : "idle"
 
     const displayVoice = formatVoiceDisplayName(model.voiceName)
 
@@ -563,24 +561,18 @@ export const SarahEp289Page = Html.component({
             h.a
               .class("oa-sarah-brand-link")
               .attrs({ href: "/", "data-native-nav": "true", "data-testid": "sarah-home-link" })
-              .children(
-                h.span.class("inline-flex items-center gap-2").children(
-                  OpenAgentsMark(h, { size: 17 }),
-                  h.span("OpenAgents")
-                )
-              ),
+              .children(OpenAgentsMark(h, { size: 16 }), h.span("OpenAgents")),
             h.span
-              .class("oa-sarah-mono-tag")
+              .class("oa-sarah-status-pair")
               .attrs({ "data-testid": "sarah-ai-disclosure-badge" })
               .children(
-                h.span.class("oa-sarah-sq oa-sarah-sq-ok"),
-                h.span(`${displayVoice.toUpperCase()} · COMPOSABLE GENERAL AGENT`)
-              ),
-            h.span
-              .class("oa-sarah-mono-tag")
-              .attrs({ "data-testid": "sarah-voice-status-badge" })
-              .children(h.span.class(pres.sqClass), h.span(pres.label)),
-            h.span.class("oa-sarah-mono-tag").children(GEMINI_LIVE_DEFAULT_MODEL.toUpperCase())
+                RingGlyph(h, pres.ring),
+                InlinePair(h, {
+                  primary: displayVoice,
+                  muted: pres.statusLabel,
+                  separator: "·"
+                })
+              )
           ),
           h.div.class("oa-voice-selectors").children(
             Select(h, {
@@ -594,7 +586,7 @@ export const SarahEp289Page = Html.component({
                 disabled: isConnected || isConnecting,
                 items: VOICE_PRESETS.slice(0, 2).map((preset) => ({
                   value: preset.voiceName,
-                  label: `${preset.name} · ${preset.tone}`
+                  label: preset.name
                 }))
               },
               onEmit: {
@@ -605,17 +597,17 @@ export const SarahEp289Page = Html.component({
               href: "/quantum",
               size: "xs",
               color: "secondary",
-              variant: "outline",
+              variant: "ghost",
               attrs: { "data-native-nav": "true", "data-testid": "sarah-header-quantum-link" },
-              children: "Quantum Audit (/quantum)"
+              children: "Quantum"
             }),
             ButtonLink(h, {
               href: model.linkedConversationId ? `/chat/${model.linkedConversationId}` : "/chat",
               size: "xs",
-              color: "primary",
-              variant: "solid",
+              color: "secondary",
+              variant: "outline",
               attrs: { "data-native-nav": "true", "data-testid": "sarah-open-chat-link" },
-              children: "Open /chat"
+              children: "Chat"
             })
           )
         ),
@@ -623,14 +615,13 @@ export const SarahEp289Page = Html.component({
         h.main.class("oa-sarah-split").children(
           h.section
             .class("oa-sarah-left")
-            .attrs({ "aria-label": "Live Voice & Text Conversation with Sarah" })
+            .attrs({ "aria-label": "Conversation with Sarah" })
             .children(
               model.voiceError
                 ? h.div.class("oa-voice-banner").children(
                     Alert(h, {
                       color: "warning",
                       variant: "soft",
-                      title: "Live voice notice",
                       description: model.voiceError
                     })
                   )
@@ -647,7 +638,7 @@ export const SarahEp289Page = Html.component({
 
               h.div.class("oa-sarah-left-stage").children(
                 PresenceOrb(h, {
-                  state: orbState,
+                  state: pres.orbState,
                   level: Math.max(model.inputLevel, model.outputLevel),
                   size: 160,
                   testId: "sarah-voice-orb"
@@ -661,9 +652,8 @@ export const SarahEp289Page = Html.component({
 
                 LiveVoiceTranscript(h, {
                   transcripts: model.transcripts,
-                  assistantSpeakerName: "Sarah · OpenAgents",
-                  emptyLabel:
-                    "Talk to OpenAgents through Sarah or try an Episode 289 workflow below:",
+                  assistantSpeakerName: "Sarah",
+                  emptyLabel: "",
                   showQuickChips: true,
                   quickChips: SARAH_EP289_QUICK_PROMPTS,
                   testIdPrefix: "sarah-voice",
@@ -676,12 +666,10 @@ export const SarahEp289Page = Html.component({
                 isConnecting,
                 isSpeaking: model.voiceActivity === "speaking",
                 muted: model.muted,
-                connectLabel: "Start Talking with Sarah",
-                disconnectLabel: "End Voice Call",
+                connectLabel: "Talk",
+                disconnectLabel: "End",
                 promptDraft: model.promptDraft,
-                promptPlaceholder: isConnected
-                  ? "Speak aloud or type any goal, plugin idea, or RSI benchmark..."
-                  : "Ask OpenAgents anything, build a Test-Time Plugin, or launch an RSI loop...",
+                promptPlaceholder: "Ask anything",
                 allowTextWhenDisconnected: true,
                 textBusy: model.textBusy,
                 testIdPrefix: "sarah-voice",
@@ -697,114 +685,74 @@ export const SarahEp289Page = Html.component({
 
           h.section
             .class("oa-sarah-right")
-            .attrs({ "aria-label": "Episode 289 One Router, Test-Time Plugins & RSI Workbench" })
+            .attrs({ "aria-label": "Sarah workbench" })
             .children(
-              h.div
-                .class("oa-sarah-telemetry-strip")
-                .attrs({ "data-testid": "sarah-ep289-telemetry-strip" })
-                .children(
-                  h.div.class("oa-sarah-telemetry-cell").children(
-                    h.span.class("oa-sarah-telemetry-label").children("EXECUTION MODE"),
-                    h.span.class("oa-sarah-telemetry-val").children(
-                      model.executionMode === "local" ? "LOCAL · AGENT Q" : "CLOUD · ONE ROUTER"
-                    )
-                  ),
-                  h.div.class("oa-sarah-telemetry-cell").children(
-                    h.span.class("oa-sarah-telemetry-label").children("ACTIVE ROUTE"),
-                    h.span.class("oa-sarah-telemetry-val").children(
-                      model.latestReceipt
-                        ? model.latestReceipt.routeTitle.toUpperCase()
-                        : "8-ROUTE GRAPH READY"
-                    )
-                  ),
-                  h.div.class("oa-sarah-telemetry-cell").children(
-                    h.span.class("oa-sarah-telemetry-label").children("TEST-TIME PLUGINS"),
-                    h.span
-                      .class("oa-sarah-telemetry-val")
-                      .children(`${model.plugins.length} SYNTHESIZED`)
-                  ),
-                  h.div.class("oa-sarah-telemetry-cell").children(
-                    h.span.class("oa-sarah-telemetry-label").children("SAVED ARCHIVE"),
-                    h.span
-                      .class("oa-sarah-telemetry-val")
-                      .attrs({ "data-testid": "sarah-archive-count-val" })
-                      .children(
-                        `${effectiveTextCount} TXT · ${model.audioRecordings.length} WAV`
-                      )
-                  )
-                ),
-
-              h.div.class("oa-sarah-tabs-bar").attrs({ role: "tablist" }).children(
+              h.div.class("oa-sarah-inspector-bar").children(
                 h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "router" ? " oa-sarah-tab-item-active" : ""}`
-                  )
+                  .class("oa-sarah-telemetry-strip")
+                  .attrs({ "data-testid": "sarah-ep289-telemetry-strip" })
                   .children(
+                    RingGlyph(h, { state: "semantic", tone: "ok", decorative: true }),
+                    InlinePair(h, {
+                      primary: model.executionMode === "local" ? "Local" : "Cloud",
+                      muted: model.latestReceipt
+                        ? routeShortLabel(model.latestReceipt.route)
+                        : "Ready",
+                      separator: "·"
+                    })
+                  ),
+                h.div.class("oa-sarah-tabs-bar").attrs({ role: "tablist" }).children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "router" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-router" },
                       onClick: () => SarahEp289PageMessage.SelectTab({ tab: "router" }),
-                      children: "One Router"
+                      children: "Router"
                     })
                   ),
-                h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "plugins" ? " oa-sarah-tab-item-active" : ""}`
-                  )
-                  .children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "plugins" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-plugins" },
                       onClick: () => SarahEp289PageMessage.SelectTab({ tab: "plugins" }),
-                      children: `Plugins (${model.plugins.length})`
+                      children: "Plugins"
                     })
                   ),
-                h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "rsi" ? " oa-sarah-tab-item-active" : ""}`
-                  )
-                  .children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "rsi" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-rsi" },
                       onClick: () => SarahEp289PageMessage.SelectTab({ tab: "rsi" }),
-                      children: `RSI Loops (${model.rsiLoops.length})`
+                      children: "RSI"
                     })
                   ),
-                h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "knowledge" ? " oa-sarah-tab-item-active" : ""}`
-                  )
-                  .children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "knowledge" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-knowledge" },
                       onClick: () => SarahEp289PageMessage.SelectTab({ tab: "knowledge" }),
-                      children: "2026 Stack"
+                      children: "Guide"
                     })
                   ),
-                h.div
-                  .class(
-                    `oa-sarah-tab-item${model.activeTab === "repo" ? " oa-sarah-tab-item-active" : ""}`
-                  )
-                  .children(
+                  h.div.class("oa-sarah-tab-item").children(
                     Button(h, {
                       size: "xs",
                       variant: "ghost",
                       color: model.activeTab === "repo" ? "primary" : "secondary",
                       attrs: { "data-testid": "sarah-tab-repo" },
                       onClick: () => SarahEp289PageMessage.SelectTab({ tab: "repo" }),
-                      children: model.repoAudit ? `Repo (${model.repoAudit.repoSlug})` : "Repo & Chat"
+                      children: "Repo"
                     })
                   )
+                )
               ),
 
               h.div.class("oa-sarah-canvas-scroll").children(
@@ -823,6 +771,7 @@ export const SarahEp289Page = Html.component({
                         positiveRuleDraft: model.positiveRuleDraft,
                         negativeRuleDraft: model.negativeRuleDraft,
                         sampleInputDraft: model.sampleInputDraft,
+                        rulesOpen: model.pluginRulesOpen,
                         pluginBusy: model.pluginBusy,
                         pluginError: model.pluginError,
                         plugins: model.plugins,
@@ -834,6 +783,8 @@ export const SarahEp289Page = Html.component({
                           SarahEp289PageMessage.ChangeNegativeRule({ value }),
                         onChangeSampleInput: (value) =>
                           SarahEp289PageMessage.ChangeSampleInput({ value }),
+                        onToggleRules: (open) =>
+                          SarahEp289PageMessage.TogglePluginRules({ open }),
                         onDraftPlugin: () => SarahEp289PageMessage.DraftPlugin(),
                         onRunEvals: (pluginId) =>
                           SarahEp289PageMessage.RunPluginEvals({ pluginId }),

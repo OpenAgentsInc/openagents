@@ -65,6 +65,28 @@ describe("component library: every story (#14429)", () => {
     }
   })
 
+  it("caps story word budgets to Darklit ceilings so stories cannot self-grant bloated budgets", () => {
+    // Frozen shrinking allowlist for dense multi-node stress fixtures only.
+    const legacyCeilingOverrides: Readonly<Record<string, number>> = {
+      "patterns/spline-graph/sixty": 110,
+      "patterns/spline-graph/selected": 110,
+      "patterns/spline-graph/list": 110,
+      "screens/chat-info-sidebar": 60
+    }
+    for (const { file, story } of everyStory) {
+      if (story.budget === undefined) continue
+      const key = `${file.id}/${story.slug}`
+      const ceiling =
+        legacyCeilingOverrides[key] ??
+        legacyCeilingOverrides[file.id] ??
+        (file.group === "Primitives" ? 35 : 45)
+      expect(
+        story.budget,
+        `${key} declares budget.words=${story.budget}, exceeding Darklit ceiling (${ceiling})`
+      ).toBeLessThanOrEqual(ceiling)
+    }
+  })
+
   it.each(everyStory.map((entry) => [`${entry.file.id}/${entry.story.slug}`, entry] as const))(
     "%s renders on the server within its word budget",
     async (_id, { file, story }) => {

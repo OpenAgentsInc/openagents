@@ -41,7 +41,7 @@ export default defineStories({
         details: h.pre
           .attr("data-words", "skip")
           .style({ margin: "0", fontFamily: "var(--font-mono, ui-monospace, monospace)", fontSize: "12.5px" })
-          .children("+ --oa-ink-muted: #78787e;")
+          .children("+ --oa-ink-muted: rgb(120 120 126);")
       },
       { id: "test", title: "Running tests", state: "pending", type: "Test", icon: "terminal", content: "Kit tests" }
     ]

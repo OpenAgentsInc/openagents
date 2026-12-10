@@ -629,7 +629,7 @@ export const ActivateDevicePage = Html.component({
                       }
                     }),
                     h.span
-                      .class("text-[11px] text-tertiary")
+                      .class("text-xs text-tertiary")
                       .attrs({ "data-testid": "activate-workspace-scope-note" })
                       .children(
                         "Default without teamId — can still access any team or project you belong to."

@@ -475,7 +475,7 @@ export const ChatInfoSidebar = <Msg>(
                           Icon(h, { name: "folder", size: 14, className: "oa-chat-info-icon" }),
                           h.span.class("oa-chat-info-label").children(folderLeafOf(folderPath))
                         ),
-                        Icon(h, { name: "chevron-right", size: 12, className: "oa-chat-info-icon" })
+                        Icon(h, { name: "chevron-right", size: 14, className: "oa-chat-info-icon" })
                       ]
                     })
                   : h.div
@@ -636,7 +636,7 @@ export const ChatInfoSidebar = <Msg>(
                                 "data-testid": `chat-info-work-stop-${item.id}`
                               },
                               onClick: item.onStop,
-                              children: Icon(h, { name: "square", size: 12 })
+                              children: Icon(h, { name: "square", size: 14 })
                             })
                           : null
                       ),
