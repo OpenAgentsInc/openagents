@@ -21,6 +21,7 @@
 		3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5684048ECE9B6A5A07A1A32 /* OpenAgentsApp.swift */; };
 		43F923AC9E6B0E0FBEB39C71 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 776F82566A59AA4CF6654437 /* Assets.xcassets */; };
 		56C85340359B060D8BA79CE4 /* WebUI in Resources */ = {isa = PBXBuildFile; fileRef = BF5BDD61084835F510043EFF /* WebUI */; };
+		6DCE22C77DD1D5D37519E3A9 /* SarahPsionicVoiceBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 270385DBB5760058B6225DFA /* SarahPsionicVoiceBridge.swift */; };
 		7092C376B8AD93FA4E7ECE1B /* GeneratedDarklitTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90F7113AB98C489B8AD1147B /* GeneratedDarklitTokens.swift */; };
 		7A6DFC254BAF0FC93B53307F /* MobileWebViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20E50CF39BDE9DC6045C73E /* MobileWebViewController.swift */; };
 		9ACF93FBF39B83D0E6C83A4E /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2055820A908A3ED4ED7700E /* RootView.swift */; };
@@ -55,6 +56,7 @@
 		011642C585AE2D24C280015C /* WalletKeychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalletKeychain.swift; sourceTree = "<group>"; };
 		08B548329CF51C91C492E9B5 /* GameBuilderBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameBuilderBridge.swift; sourceTree = "<group>"; };
 		1A57A0784FAE75887DF978AA /* MobileCoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCoreTests.swift; sourceTree = "<group>"; };
+		270385DBB5760058B6225DFA /* SarahPsionicVoiceBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SarahPsionicVoiceBridge.swift; sourceTree = "<group>"; };
 		285CD8F8F9EFEFB6BCC6933D /* OpenAgentsTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = OpenAgentsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		28BA9AF7859A421C3D5D4B25 /* MobileCloudSessionBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCloudSessionBridge.swift; sourceTree = "<group>"; };
 		2F408ED81C4E663E2458CEEE /* DeviceKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeviceKey.swift; sourceTree = "<group>"; };
@@ -144,6 +146,7 @@
 				F5684048ECE9B6A5A07A1A32 /* OpenAgentsApp.swift */,
 				5BF240B28DA6C43A1A9B3A2E /* PairCodeCameraViewController.swift */,
 				B2055820A908A3ED4ED7700E /* RootView.swift */,
+				270385DBB5760058B6225DFA /* SarahPsionicVoiceBridge.swift */,
 				EF75972EB91F08AA7258E690 /* TurnNotifications.swift */,
 				EA582415B707553CC69B42D0 /* VoiceDictationController.swift */,
 				4E2C40293D294DDACC14A3AA /* Platform */,
@@ -307,6 +310,7 @@
 				3E1BB32DBE1808DEB0DE0442 /* OpenAgentsApp.swift in Sources */,
 				016BFE76CCA5D6BA86758EAF /* PairCodeCameraViewController.swift in Sources */,
 				9ACF93FBF39B83D0E6C83A4E /* RootView.swift in Sources */,
+				6DCE22C77DD1D5D37519E3A9 /* SarahPsionicVoiceBridge.swift in Sources */,
 				0C129C5342A058EA4AADD92D /* SparkBridgeHost.swift in Sources */,
 				1310BBEABAF2BF245999C552 /* TurnNotifications.swift in Sources */,
 				0ACE2BBE3D3C6C261E063A77 /* VoiceDictationController.swift in Sources */,
@@ -457,7 +461,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1465;
+				CURRENT_PROJECT_VERSION = 1466;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				DEVELOPMENT_TEAM = HQWSG26L43;
 				ENABLE_NS_ASSERTIONS = NO;
@@ -560,7 +564,7 @@
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				CODE_SIGN_STYLE = Automatic;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1465;
+				CURRENT_PROJECT_VERSION = 1466;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				DEVELOPMENT_TEAM = HQWSG26L43;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;

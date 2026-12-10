@@ -32,6 +32,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
     private let mediumHaptic = UIImpactFeedbackGenerator(style: .medium)
     private let selectionHaptic = UISelectionFeedbackGenerator()
     private let voice = VoiceDictationController()
+    private let sarahPsionic = SarahPsionicVoiceBridge()
     private var voiceRateMultiplier: Double = 1.0
     private var updateStatePayload: [String: Any]?
     private var updateCheckInFlight: Bool = false
@@ -106,6 +107,20 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         voice.onOneWayFinal = { [weak self] text in
             self?.pushEvent(topic: "voice.finalTranscript", payload: ["text": text])
         }
+        sarahPsionic.onStateChanged = { [weak self] payload in
+            self?.pushEvent(topic: "voice.stateChanged", payload: payload)
+        }
+        sarahPsionic.onLevel = { [weak self] inputLevel, outputLevel in
+            self?.pushEvent(topic: "voice.level", payload: [
+                "mode": "psionic_ios_native",
+                "level": max(inputLevel, outputLevel),
+                "inputLevel": inputLevel,
+                "outputLevel": outputLevel,
+            ])
+        }
+        sarahPsionic.onTurnResult = { [weak self] turn in
+            self?.pushEvent(topic: "voice.sarahTurn", payload: turn)
+        }
     }
 
     private func currentVoiceStateString() -> String {
@@ -159,6 +174,7 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         sessionBridge.cancelOnTeardown()
         voice.stopLiveVoice()
         voice.stop()
+        sarahPsionic.stopSession()
     }
 
     func pushAppEvent(_ event: [String: Any]) {
@@ -703,6 +719,12 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             NSLog("[OpenAgents MobileWebUI] %@", text)
             return ["ok": true]
         case "voice.getState":
+            if (params["mode"] as? String) == "psionic_sarah" {
+                if (params["probe"] as? Bool) == false {
+                    return sarahPsionic.statePayload()
+                }
+                return await sarahPsionic.probeHealth()
+            }
             return buildVoiceStatePayload()
         case "voice.startDictation":
             voice.toggle(existingText: "") { _ in }
@@ -711,6 +733,13 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             voice.stop()
             return buildVoiceStatePayload()
         case "voice.startDuplex":
+            if (params["mode"] as? String) == "psionic_sarah" {
+                voice.stopLiveVoice()
+                return await sarahPsionic.startSession(
+                    voicePreset: params["voicePreset"] as? String,
+                    preserveConversation: (params["preserveConversation"] as? Bool) ?? false
+                )
+            }
             if let rate = params["speechRate"] as? Double {
                 voiceRateMultiplier = max(0.65, min(1.8, rate))
                 voice.speechRate = Float(0.5 * voiceRateMultiplier)
@@ -733,9 +762,20 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             )
             return buildVoiceStatePayload()
         case "voice.stopDuplex":
+            if (params["mode"] as? String) == "psionic_sarah" || sarahPsionic.isActive {
+                sarahPsionic.stopSession()
+                return sarahPsionic.statePayload()
+            }
             voice.stopLiveVoice()
             return buildVoiceStatePayload()
         case "voice.speakText":
+            if (params["mode"] as? String) == "psionic_sarah" {
+                let text = (params["text"] as? String) ?? ""
+                return await sarahPsionic.sendTextTurn(
+                    text,
+                    voicePreset: params["voicePreset"] as? String
+                )
+            }
             let text = (params["text"] as? String) ?? ""
             let rate = (params["rate"] as? Double) ?? voiceRateMultiplier
             voice.speakText(text, rateMultiplier: rate)
@@ -747,10 +787,29 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             voice.feedAssistantStream(itemID: itemId, fullText: fullText, complete: complete)
             return ["ok": true]
         case "voice.stopSpeaking":
+            if (params["mode"] as? String) == "psionic_sarah" || sarahPsionic.isActive {
+                sarahPsionic.interrupt()
+                return sarahPsionic.statePayload()
+            }
             voice.stopSpeakingImmediate()
             pushVoiceState()
             return buildVoiceStatePayload()
         case "voice.saveSettings":
+            if (params["mode"] as? String) == "psionic_sarah" {
+                if let muted = params["muted"] as? Bool {
+                    sarahPsionic.setMuted(muted)
+                }
+                if let preset = params["voicePreset"] as? String {
+                    sarahPsionic.setVoicePreset(preset)
+                }
+                if let hostUrl = params["hostUrl"] as? String {
+                    sarahPsionic.setHostURL(hostUrl)
+                }
+                if (params["reset"] as? Bool) == true {
+                    await sarahPsionic.resetConversation()
+                }
+                return sarahPsionic.statePayload()
+            }
             if let auto = params["autoSpeak"] as? Bool {
                 voice.autoSpeakEnabled = auto
             }

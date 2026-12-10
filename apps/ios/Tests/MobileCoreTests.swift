@@ -890,6 +890,77 @@ final class MobileCoreTests: XCTestCase {
         )
         XCTAssertEqual(p2mrBad["admitted"] as? Bool, false)
     }
+
+    func testSarahPsionicVoiceBridgeWavAndEndpoints() {
+        let pcm = Data(repeating: 0x11, count: 3200)
+        let wav = SarahPsionicVoiceBridge.wrapPcm16AsWav(pcm16: pcm, sampleRate: 16_000, channels: 1)
+        XCTAssertEqual(wav.count, 44 + 3200)
+        XCTAssertEqual(String(data: wav.subdata(in: 0..<4), encoding: .ascii), "RIFF")
+        XCTAssertEqual(String(data: wav.subdata(in: 8..<12), encoding: .ascii), "WAVE")
+        XCTAssertEqual(String(data: wav.subdata(in: 36..<40), encoding: .ascii), "data")
+
+        let bridge = SarahPsionicVoiceBridge()
+        let prevHost = UserDefaults.standard.string(forKey: SarahPsionicVoiceBridge.hostUrlDefaultsKey)
+        let prevPreset = UserDefaults.standard.string(forKey: SarahPsionicVoiceBridge.voicePresetDefaultsKey)
+        defer {
+            if let prevHost {
+                UserDefaults.standard.set(prevHost, forKey: SarahPsionicVoiceBridge.hostUrlDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: SarahPsionicVoiceBridge.hostUrlDefaultsKey)
+            }
+            if let prevPreset {
+                UserDefaults.standard.set(prevPreset, forKey: SarahPsionicVoiceBridge.voicePresetDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: SarahPsionicVoiceBridge.voicePresetDefaultsKey)
+            }
+        }
+
+        bridge.setHostURL(nil)
+        let urls = bridge.candidateBaseURLs()
+        XCTAssertTrue(urls.contains(SarahPsionicVoiceBridge.defaultTailscaleURL))
+        #if targetEnvironment(simulator)
+        XCTAssertEqual(urls.first, SarahPsionicVoiceBridge.defaultSimulatorURL)
+        #endif
+
+        bridge.setHostURL("https://custom.tailnet.ts.net:8443/")
+        XCTAssertEqual(bridge.candidateBaseURLs().first, "https://custom.tailnet.ts.net:8443")
+
+        bridge.setVoicePreset("csm:conversational_a")
+        XCTAssertEqual(bridge.voicePreset, "csm:conversational_a")
+        XCTAssertEqual(bridge.statePayload()["voiceName"] as? String, "csm:conversational_a")
+        XCTAssertEqual(bridge.statePayload()["mode"] as? String, "psionic_ios_native")
+    }
+
+    func testSarahPsionicVoiceBridgeLiveMacTurnWhenReachable() async throws {
+        let bridge = SarahPsionicVoiceBridge()
+        bridge.setHostURL(nil)
+        let health = await bridge.probeHealth(timeoutSeconds: 3.0)
+        guard (health["ok"] as? Bool) == true else {
+            throw XCTSkip("Local/Tailscale Mac Psionic Sarah server not reachable in this environment.")
+        }
+        XCTAssertEqual(health["qwen4Online"] as? Bool, true)
+        XCTAssertEqual(health["kokoroReady"] as? Bool, true)
+
+        var receivedTurn: [String: Any]?
+        bridge.onTurnResult = { turn in
+            receivedTurn = turn
+        }
+        let turn = await bridge.sendTextTurn("Check my Mac volume.", voicePreset: SarahPsionicVoiceBridge.defaultVoicePreset)
+        XCTAssertEqual(turn["ok"] as? Bool, true, "Live Mac turn failed: \(turn)")
+        let reply = (turn["reply"] as? String) ?? ""
+        XCTAssertFalse(reply.isEmpty, "Expected non-empty Sarah reply")
+        XCTAssertEqual(turn["hasAudio"] as? Bool, true, "Expected 24 kHz WAV audio from Kokoro-82M")
+        XCTAssertNotNil(receivedTurn)
+        bridge.stopSession()
+
+        // Also verify real Tailscale HTTPS TLS endpoint (used by physical iPhone / TestFlight builds).
+        let tsBridge = SarahPsionicVoiceBridge()
+        tsBridge.setHostURL(SarahPsionicVoiceBridge.defaultTailscaleURL)
+        defer { tsBridge.setHostURL(nil) }
+        let tsHealth = await tsBridge.probeHealth(timeoutSeconds: 5.0)
+        XCTAssertEqual(tsHealth["ok"] as? Bool, true, "Tailscale HTTPS health probe failed: \(tsHealth)")
+        XCTAssertEqual(tsHealth["baseUrl"] as? String, SarahPsionicVoiceBridge.defaultTailscaleURL)
+    }
 }
 
 private final class InMemoryTokenStore: TokenStore, @unchecked Sendable {

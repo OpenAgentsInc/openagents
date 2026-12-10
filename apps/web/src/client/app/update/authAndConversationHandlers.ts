@@ -20,6 +20,7 @@ import {
   detectAppSourceDevice,
   generateAppUuid
 } from "../../services/AppConvexSync.ts"
+import { bareVoiceRuntime } from "../../services/AppVoiceRuntime.ts"
 import {
   type AppMessage,
   type AppModel,
@@ -1376,6 +1377,18 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       }),
 
     SubmittedRichComposer: ($, { action, attachments, chips, fileAttachments, prompt }) => {
+      const trimmedPrompt = prompt.trim()
+      if (
+        $.model.voice.status === "connected" &&
+        bareVoiceRuntime.isPsionicSession() &&
+        attachments.length === 0 &&
+        (fileAttachments?.length ?? 0) === 0 &&
+        trimmedPrompt.length > 0 &&
+        !trimmedPrompt.startsWith("/")
+      ) {
+        bareVoiceRuntime.sendText(trimmedPrompt)
+        return $.evolve({ draft: "" })
+      }
       const slashRes = tryHandleVizOrSurgerySlash($, prompt)
       if (slashRes !== null) return slashRes
       if (

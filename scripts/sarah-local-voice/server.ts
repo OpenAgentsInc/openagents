@@ -38,9 +38,9 @@ const QWEN4_URL = (process.env["PSIONIC_QWEN4_URL"] ?? "http://127.0.0.1:8091").
 const SPEECH_URL = (
   process.env["ORPHEUS_URL"] ??
   process.env["PSIONIC_ORPHEUS_URL"] ??
-  process.env["PSIONIC_CSM_URL"] ??
   "http://127.0.0.1:8092"
 ).replace(/\/$/, "")
+const PSIONIC_CSM_URL = (process.env["PSIONIC_CSM_URL"] ?? "http://127.0.0.1:8093").replace(/\/$/, "")
 const COHERE_ASR_URL = (process.env["PSIONIC_TRANSCRIBE_URL"] ?? "http://127.0.0.1:18090").replace(/\/$/, "")
 
 const ORPHEUS_VOICES = ["tara", "leah", "jess", "mia", "zoe", "leo", "dan", "zac"] as const
@@ -1283,6 +1283,31 @@ async function synthesizeOfflineWav(opts: {
   const cleanText = opts.text.replace(/[*_`#]/g, "").trim()
   const t0 = performance.now()
 
+  // 0a. Explicit native Coax/Metal psionic-csm-serve on :8093 (voice starts with "csm:")
+  if (opts.voice.toLowerCase().startsWith("csm:")) {
+    const csmVoice = opts.voice.slice(4).trim() || "conversational_a"
+    try {
+      const csmRes = await fetch(`${PSIONIC_CSM_URL}/v1/speak`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ text: cleanText, voice: csmVoice }),
+        signal: AbortSignal.timeout(45_000)
+      })
+      if (csmRes.ok) {
+        const wavBuf = Buffer.from(await csmRes.arrayBuffer())
+        return {
+          wavBuf,
+          engine: "psionic-csm-metal",
+          voice: `csm:${csmVoice}`,
+          latencyMs: Math.round((performance.now() - t0) * 10) / 10,
+          prosody: analyzeWavProsody(wavBuf)
+        }
+      }
+    } catch {
+      // fall through to Kokoro/Orpheus
+    }
+  }
+
   // 0. If voice starts with kokoro: or engine === "kokoro", synthesize with zero-Python Kokoro-82M fp32 ONNX (true 256-dim vector blending!)
   if ((opts.ttsEngine === "kokoro" || opts.voice.toLowerCase().startsWith("kokoro:")) && isKokoroInstalled()) {
     const k = await synthesizeWithKokoro({
@@ -1439,7 +1464,7 @@ function buildPsionicHarvestExport(): {
   }
 
   const harvest = {
-    schema: "psionic.qwen4.surgical-harvest.v1",
+    format: "sarah-ab-harvest-1",
     generated_at_iso: new Date().toISOString(),
     source: "sarah-local-voice-lab",
     chosen,
@@ -1500,10 +1525,118 @@ function buildPsionicHarvestExport(): {
   }
 }
 
+// ---- Mobile (iOS over Tailscale HTTPS :8443) Sarah Turn + Mac Control Tools ----
+
+const MOBILE_MAC_TOOLS = [
+  { type: "function", function: { name: "get_environment_status", description: "Get Mac active app, volume, appearance, time.", parameters: { type: "object", properties: {} } } },
+  { type: "function", function: { name: "open_application", description: "Launch or focus a macOS app by name.", parameters: { type: "object", properties: { appName: { type: "string" } }, required: ["appName"] } } },
+  { type: "function", function: { name: "open_url", description: "Open an http/https URL on the Mac.", parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] } } },
+  { type: "function", function: { name: "control_volume", description: "Get, set, step, mute, or unmute Mac volume.", parameters: { type: "object", properties: { action: { type: "string", enum: ["get", "set", "up", "down", "mute", "unmute"] }, level: { type: "number" } }, required: ["action"] } } },
+  { type: "function", function: { name: "control_media", description: "Control Spotify or Apple Music playback on the Mac.", parameters: { type: "object", properties: { action: { type: "string", enum: ["play_pause", "next", "previous"] } }, required: ["action"] } } },
+  { type: "function", function: { name: "set_appearance", description: "Switch Mac dark or light mode.", parameters: { type: "object", properties: { mode: { type: "string", enum: ["dark", "light", "toggle"] } }, required: ["mode"] } } },
+  { type: "function", function: { name: "send_notification", description: "Show a macOS notification banner.", parameters: { type: "object", properties: { title: { type: "string" }, body: { type: "string" } }, required: ["title", "body"] } } },
+  { type: "function", function: { name: "run_local_command", description: "Run a quick non-destructive Mac shell command.", parameters: { type: "object", properties: { command: { type: "string" } }, required: ["command"] } } }
+]
+
+const MOBILE_BLOCKED_CMDS = [/\brm\s+-[a-z]*r[a-z]*f\b.*\s+\/(\s|$)/i, /\bsudo\b/i, /\b(mkfs|dd\s+if=|shutdown|reboot|diskutil\s+erase)\b/i]
+
+async function runMacOsa(script: string): Promise<string> {
+  const { stdout } = await execFileAsync("/usr/bin/osascript", ["-e", script], { timeout: 5000 })
+  return stdout.trim()
+}
+
+async function execMobileMacTool(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; summary: string; data?: Record<string, unknown>; error?: string }> {
+  try {
+    switch (name) {
+      case "get_environment_status": {
+        const [frontmost, volRaw, darkRaw] = await Promise.all([
+          runMacOsa('tell application "System Events" to get name of first application process whose frontmost is true').catch(() => "unknown"),
+          runMacOsa("get volume settings").catch(() => ""),
+          runMacOsa('tell application "System Events" to get dark mode of appearance preferences').catch(() => "unknown")
+        ])
+        const vol = volRaw.match(/output volume:(\d+)/i)?.[1] ?? "?"
+        return {
+          ok: true,
+          summary: `Mac: ${frontmost}, volume ${vol}%`,
+          data: { frontmostApp: frontmost, volumePercent: vol, darkMode: darkRaw === "true", time: new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) }
+        }
+      }
+      case "open_application": {
+        const appName = String(args["appName"] ?? "").replace(/[^a-zA-Z0-9 ._-]/g, "").trim()
+        if (!appName) return { ok: false, summary: "Missing appName", error: "appName required" }
+        await execFileAsync("/usr/bin/open", ["-a", appName], { timeout: 8000 })
+        return { ok: true, summary: `Opened ${appName}` }
+      }
+      case "open_url": {
+        const raw = String(args["url"] ?? "").trim()
+        const parsed = new URL(raw.includes("://") ? raw : `https://${raw}`)
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+          return { ok: false, summary: "Blocked non-http URL", error: "http/https only" }
+        }
+        await execFileAsync("/usr/bin/open", [parsed.toString()], { timeout: 8000 })
+        return { ok: true, summary: `Opened ${parsed.hostname}` }
+      }
+      case "control_volume": {
+        const action = String(args["action"] ?? "get").toLowerCase()
+        const curRaw = await runMacOsa("get volume settings")
+        const curVol = Number.parseInt(curRaw.match(/output volume:(\d+)/i)?.[1] ?? "50", 10)
+        const curMuted = curRaw.match(/output muted:(true|false)/i)?.[1]?.toLowerCase() === "true"
+        if (action === "get") return { ok: true, summary: curMuted ? `Muted (${curVol}%)` : `Volume ${curVol}%`, data: { volumePercent: curVol, muted: curMuted } }
+        if (action === "mute") { await runMacOsa("set volume with output muted"); return { ok: true, summary: "Muted Mac audio" } }
+        if (action === "unmute") { await runMacOsa("set volume without output muted"); return { ok: true, summary: `Unmuted (${curVol}%)` } }
+        const lvl = typeof args["level"] === "number" ? args["level"] : null
+        const next = action === "set" ? Math.max(0, Math.min(100, Math.round(lvl ?? 50)))
+          : action === "up" ? Math.min(100, curVol + Math.round(lvl ?? 15))
+          : Math.max(0, curVol - Math.round(lvl ?? 15))
+        await runMacOsa(`set volume output volume ${next} without output muted`)
+        return { ok: true, summary: `Mac volume set to ${next}%`, data: { volumePercent: next } }
+      }
+      case "control_media": {
+        const action = String(args["action"] ?? "play_pause").toLowerCase()
+        const procs = await runMacOsa('tell application "System Events" to get name of every application process')
+        const target = /\bSpotify\b/.test(procs) ? "Spotify" : /\bMusic\b/.test(procs) ? "Music" : null
+        if (!target) return { ok: false, summary: "No music app running", error: "Spotify/Music not running" }
+        const cmd = action === "next" ? "next track" : action === "previous" ? "previous track" : "playpause"
+        await runMacOsa(`tell application "${target}" to ${cmd}`)
+        return { ok: true, summary: `${target}: ${action}` }
+      }
+      case "set_appearance": {
+        const mode = String(args["mode"] ?? "toggle").toLowerCase()
+        const expr = mode === "dark" ? "true" : mode === "light" ? "false" : "not dark mode"
+        await runMacOsa(`tell application "System Events" to tell appearance preferences to set dark mode to ${expr}`)
+        return { ok: true, summary: `Appearance updated (${mode})` }
+      }
+      case "send_notification": {
+        const title = String(args["title"] ?? "Sarah").replace(/["\\]/g, "")
+        const body = String(args["body"] ?? "").replace(/["\\]/g, "")
+        await runMacOsa(`display notification "${body}" with title "${title}"`)
+        return { ok: true, summary: `Sent notification: ${title}` }
+      }
+      case "run_local_command": {
+        const cmd = String(args["command"] ?? "").trim()
+        if (!cmd) return { ok: false, summary: "Missing command", error: "command required" }
+        for (const p of MOBILE_BLOCKED_CMDS) if (p.test(cmd)) return { ok: false, summary: "Blocked unsafe command", error: "blocked" }
+        const { stdout, stderr } = await execFileAsync("/bin/sh", ["-lc", cmd], { cwd: REPO_ROOT, timeout: 15_000, maxBuffer: 256 * 1024 })
+        const out = `${stdout}${stderr ? `\n${stderr}` : ""}`.trim().slice(0, 2500)
+        return { ok: true, summary: `Ran: ${cmd.slice(0, 40)}`, data: { output: out || "(no output)" } }
+      }
+      default:
+        return { ok: false, summary: `Unknown tool: ${name}`, error: "unknown tool" }
+    }
+  } catch (err) {
+    return { ok: false, summary: `${name} failed`, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
+let mobileHistory: Array<{ role: "user" | "assistant"; content: string }> = []
+
 function sendJson(res: http.ServerResponse, status: number, payload: unknown): void {
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store"
+    "cache-control": "no-store",
+    "access-control-allow-origin": "*",
+    "access-control-allow-headers": "content-type",
+    "access-control-allow-methods": "GET, POST, OPTIONS"
   })
   res.end(JSON.stringify(payload))
 }
@@ -1525,6 +1658,177 @@ async function readJsonBody(req: http.IncomingMessage): Promise<Record<string, u
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${HOST}:${PORT}`)
+
+    if (req.method === "OPTIONS") {
+      res.writeHead(204, {
+        "access-control-allow-origin": "*",
+        "access-control-allow-headers": "content-type",
+        "access-control-allow-methods": "GET, POST, OPTIONS"
+      })
+      res.end()
+      return
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/mobile-health") {
+      const [qwen4Health, cohereHealth, speechProbe] = await Promise.all([
+        probePsionicQwen4(),
+        probeCohereTranscribe(),
+        probeSpeechServer()
+      ])
+      let csm8093Online = false
+      try {
+        const cr = await fetch(`${PSIONIC_CSM_URL}/health`, { signal: AbortSignal.timeout(800) })
+        if (cr.ok) {
+          const cj = (await cr.json()) as Record<string, unknown>
+          csm8093Online = cj["ok"] === true
+        }
+      } catch {
+        csm8093Online = false
+      }
+      sendJson(res, 200, {
+        ok: true,
+        host: os.hostname(),
+        qwen4Online: qwen4Health !== null,
+        cohereOnline: cohereHealth?.["ok"] === true,
+        kokoroReady: isKokoroInstalled(),
+        orpheusOnline: speechProbe.kind === "orpheus-snac",
+        csmOnline: csm8093Online,
+        defaultVoice: "kokoro:af_sarah*0.60+af_kore*0.40",
+        model: "psionic/qwen4-35b-a3b"
+      })
+      return
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/mobile-reset") {
+      mobileHistory = []
+      sendJson(res, 200, { ok: true })
+      return
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/mobile-turn") {
+      const body = await readJsonBody(req)
+      const t0 = performance.now()
+      let userText = typeof body["text"] === "string" ? body["text"].trim() : ""
+      let sttEngine: string | null = null
+      let sttLatencyMs: number | null = null
+
+      if (!userText && typeof body["audioWavBase64"] === "string" && body["audioWavBase64"].length > 0) {
+        const wavIn = Buffer.from(body["audioWavBase64"], "base64")
+        const stt = await transcribeWav(wavIn, { backend: "cohere", mode: "clean", language: "en" })
+        userText = stt.text
+        sttEngine = stt.engine
+        sttLatencyMs = stt.latencyMs
+      }
+      if (!userText) {
+        sendJson(res, 200, { ok: true, userText: "", reply: "", actions: [], audioWavBase64: null })
+        return
+      }
+
+      const systemPrompt = `${loadDefaultSoulPrompt()}\n\nMOBILE-TO-MAC CONTROL RULE: You are Sarah, talking live to Chris on his iPhone over Tailscale, connected directly to his MacBook Pro M5 Max. Reply in 1 to 2 calm, crisp declarative sentences (no markdown, no bullets, no exclamation marks). When asked to check or control his Mac (apps, volume, URLs, dark mode, music, notifications, commands), CALL THE TOOL IMMEDIATELY.`
+      const messages: Array<Record<string, unknown>> = [{ role: "system", content: systemPrompt }]
+      for (const h of mobileHistory.slice(-10)) messages.push({ role: h.role, content: h.content })
+      messages.push({ role: "user", content: userText })
+
+      const actions: Array<{
+        id: string
+        toolName: string
+        title: string
+        summary: string
+        status: "done" | "error"
+        startedAtMs: number
+        endedAtMs: number
+      }> = []
+      let reply = ""
+
+      for (let hop = 0; hop < 3; hop++) {
+        const r = await fetch(`${QWEN4_URL}/v1/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "qwen4-35b-a3b",
+            messages,
+            tools: MOBILE_MAC_TOOLS,
+            tool_choice: "auto",
+            temperature: 0.4,
+            top_p: 0.9,
+            max_tokens: 160,
+            reasoning_effort: "none"
+          }),
+          signal: AbortSignal.timeout(45_000)
+        })
+        if (!r.ok) throw new Error(`psionic-qwen4-serve HTTP ${r.status}`)
+        const d = (await r.json()) as {
+          choices?: Array<{
+            message?: {
+              content?: string | null
+              tool_calls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string } }>
+            }
+          }>
+        }
+        const msg = d.choices?.[0]?.message
+        const raw = String(msg?.content ?? "").trim()
+        const calls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : []
+        if (calls.length === 0) {
+          reply = raw
+          break
+        }
+        messages.push({ role: "assistant", content: raw, tool_calls: calls })
+        for (const tc of calls) {
+          const startedAtMs = Date.now()
+          let args: Record<string, unknown> = {}
+          try {
+            args = JSON.parse(tc.function.arguments || "{}") as Record<string, unknown>
+          } catch {
+            args = {}
+          }
+          const resTool = await execMobileMacTool(tc.function.name, args)
+          actions.push({
+            id: tc.id || `act_${crypto.randomBytes(3).toString("hex")}`,
+            toolName: tc.function.name,
+            title: tc.function.name.replace(/_/g, " "),
+            summary: resTool.summary,
+            status: resTool.ok ? "done" : "error",
+            startedAtMs,
+            endedAtMs: Date.now()
+          })
+          messages.push({ role: "tool", tool_call_id: tc.id, name: tc.function.name, content: JSON.stringify(resTool) })
+        }
+      }
+
+      if (!reply) reply = actions.length > 0 ? `${actions.map((a) => a.summary).join(". ")}.` : "Done."
+      mobileHistory.push({ role: "user", content: userText }, { role: "assistant", content: reply })
+      if (mobileHistory.length > 20) mobileHistory = mobileHistory.slice(-20)
+
+      const voicePreset =
+        typeof body["voicePreset"] === "string" && body["voicePreset"].trim()
+          ? body["voicePreset"].trim()
+          : "kokoro:af_sarah*0.60+af_kore*0.40"
+      const synth = await synthesizeOfflineWav({
+        text: reply,
+        voice: voicePreset,
+        rateWpm: 178,
+        preferPsionicCsm: true,
+        ttsEngine: voicePreset.toLowerCase().startsWith("kokoro:") ? "kokoro" : "auto",
+        kokoroSpeed: 0.92,
+        sentencePauseMs: 460
+      })
+
+      sendJson(res, 200, {
+        ok: true,
+        userText,
+        reply,
+        actions,
+        audioWavBase64: synth.wavBuf.toString("base64"),
+        sampleRateHz: 24000,
+        sttEngine,
+        sttLatencyMs,
+        ttsEngine: synth.engine,
+        ttsVoice: synth.voice,
+        ttsLatencyMs: synth.latencyMs,
+        ttfaMs: Math.round(performance.now() - t0)
+      })
+      return
+    }
 
     // Serve UI
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/index.html")) {

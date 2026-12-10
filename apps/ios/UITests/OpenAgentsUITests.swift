@@ -151,4 +151,59 @@ final class OpenAgentsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Continue with Google"].waitForExistence(timeout: 8), "Expected Login Gate after log out")
         XCTAssertFalse(app.buttons["Show sidebar"].exists)
     }
+
+    @MainActor
+    func testSarahPsionicVoiceConnectsAndRespondsInSimulator() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-OAResetStateForTests", "-OADemoPreview", "1"]
+        app.launch()
+
+        let webView = app.webViews["mobile.webui.webview"]
+        XCTAssertTrue(webView.waitForExistence(timeout: 15), "Expected WKWebView host to load")
+
+        // Tap the composer Voice button (aria-label="Voice", aria-pressed="false" -> exposed as switch/toggle in WKWebView).
+        let voiceBtn = webView.descendants(matching: .any)["Voice"].firstMatch
+        XCTAssertTrue(
+            voiceBtn.waitForExistence(timeout: 12),
+            "Expected Voice toggle in composer; switches=\(app.switches.allElementsBoundByIndex.map(\.label)) buttons=\(app.buttons.allElementsBoundByIndex.map(\.label))"
+        )
+        voiceBtn.tap()
+
+        // Wait for the inline Sarah voice bar to reach Connected ("End voice" button + "Listening" status).
+        let endVoiceBtn = webView.descendants(matching: .any)["End voice"].firstMatch
+        XCTAssertTrue(
+            endVoiceBtn.waitForExistence(timeout: 15),
+            "Expected inline Sarah voice bar with End voice button; texts=\(app.staticTexts.allElementsBoundByIndex.map(\.label)) buttons=\(app.buttons.allElementsBoundByIndex.map(\.label))"
+        )
+        let listeningLabel = webView.staticTexts["Listening"].firstMatch
+        XCTAssertTrue(
+            listeningLabel.waitForExistence(timeout: 10),
+            "Expected Sarah voice bar to show Listening; texts=\(app.staticTexts.allElementsBoundByIndex.map(\.label))"
+        )
+
+        // Send a real turn via composer while Sarah voice is active (exercises Mac Qwen4 + volume tool + Kokoro 24 kHz audio).
+        let composer = webView.textViews.firstMatch
+        XCTAssertTrue(composer.waitForExistence(timeout: 5), "Expected composer text input")
+        composer.tap()
+        composer.typeText("Check my Mac volume.")
+        let submitBtn = app.buttons["Submit"].firstMatch
+        XCTAssertTrue(submitBtn.waitForExistence(timeout: 5), "Expected Submit button")
+        submitBtn.tap()
+
+        // Verify Sarah responds with live volume transcript (contains "%") inside the voice bar.
+        let pctPredicate = NSPredicate(format: "label CONTAINS %@", "%")
+        let replyText = webView.staticTexts.matching(pctPredicate).firstMatch
+        XCTAssertTrue(
+            replyText.waitForExistence(timeout: 25),
+            "Expected Sarah live volume reply containing %; staticTexts=\(app.staticTexts.allElementsBoundByIndex.map(\.label))"
+        )
+
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = "SarahPsionicLiveVoiceReply"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+
+        endVoiceBtn.tap()
+    }
 }

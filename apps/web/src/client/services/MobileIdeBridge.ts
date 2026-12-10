@@ -129,11 +129,91 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
     }
   })
 
+  const invokeIde = async <T = Record<string, unknown>>(
+    method: string,
+    params?: Record<string, unknown>
+  ): Promise<T> => {
+    if (core.platform === "ios") {
+      if (method === "voiceGetConfig") {
+        const res = await rpc<Record<string, unknown>>("voice.getState", {
+          mode: "psionic_sarah",
+          probe: true
+        })
+        return res as T
+      }
+      if (method === "voiceMintSessionToken") {
+        const res = await rpc<Record<string, unknown>>(
+          "voice.startDuplex",
+          {
+            mode: "psionic_sarah",
+            preserveConversation: params?.["preserveConversation"] === true,
+            ...(typeof params?.["voicePreset"] === "string"
+              ? { voicePreset: params["voicePreset"] }
+              : {})
+          },
+          20_000
+        )
+        return res as T
+      }
+      if (method === "voiceSendTextTurn") {
+        const res = await rpc<Record<string, unknown>>(
+          "voice.speakText",
+          {
+            mode: "psionic_sarah",
+            text: typeof params?.["text"] === "string" ? params["text"] : "",
+            ...(typeof params?.["voicePreset"] === "string"
+              ? { voicePreset: params["voicePreset"] }
+              : {})
+          },
+          65_000
+        )
+        return res as T
+      }
+      if (method === "voiceInterruptTurn") {
+        const res = await rpc<Record<string, unknown>>("voice.stopSpeaking", {
+          mode: "psionic_sarah"
+        })
+        return res as T
+      }
+      if (method === "voiceStopSession") {
+        const res = await rpc<Record<string, unknown>>("voice.stopDuplex", {
+          mode: "psionic_sarah"
+        })
+        return res as T
+      }
+      if (method === "voiceSetMuted") {
+        const res = await rpc<Record<string, unknown>>("voice.saveSettings", {
+          mode: "psionic_sarah",
+          muted: Boolean(params?.["muted"])
+        })
+        return res as T
+      }
+      if (method === "voiceResetSession") {
+        const res = await rpc<Record<string, unknown>>("voice.saveSettings", {
+          mode: "psionic_sarah",
+          reset: true
+        })
+        return res as T
+      }
+      if (method === "voiceSetPreset") {
+        const res = await rpc<Record<string, unknown>>("voice.saveSettings", {
+          mode: "psionic_sarah",
+          ...(typeof params?.["voicePreset"] === "string"
+            ? { voicePreset: params["voicePreset"] }
+            : {}),
+          ...(typeof params?.["hostUrl"] === "string" ? { hostUrl: params["hostUrl"] } : {})
+        })
+        return res as T
+      }
+    }
+    return core.invokeIde<T>(method, params)
+  }
+
   return {
     get platform(): "ios" | "android" {
       return core.platform
     },
-    invokeIde: core.invokeIde,
+    invokeIde,
     onIdeEvent: core.onIdeEvent,
     setActiveConversation: core.setActiveConversation,
     setTranscriptMessages: core.setTranscriptMessages,
