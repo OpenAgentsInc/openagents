@@ -163,6 +163,8 @@
         reasoningEffort: "none",
         selectedLoraPath: "",
         loraScale: 1.0,
+        sttBackend: "cohere",
+        sttMode: "clean",
         ttsVoice: "Samantha",
         ttsRateWpm: 178,
         dsp: { playbackRate: 1.0, detuneCents: 0, warmthDb: 1.5, presenceDb: 0.5, airDb: -0.5, gain: 1.0 },
@@ -351,6 +353,8 @@
               includeHistory: state.includeHistory,
               applyNotesLive: state.applyNotesLive,
               runParakeetCheck: state.runParakeetCheck,
+              sttBackend: state.sttBackend,
+              sttMode: state.sttMode,
               ttsVoice: state.ttsVoice,
               ttsRateWpm: state.ttsRateWpm,
               preferPsionicCsm: true
@@ -512,7 +516,7 @@
               <div class="brand">
                 <span class="dot ${qwenOk ? "ok" : "err"}"></span>
                 <span class="title">Sarah Local Voice Lab</span>
-                <span class="sub">100% Zero-Python Psionic Metal ($0.00) · Brain: ${qwenOk ? esc(activeLora) : "psionic-qwen4-serve offline"} · Ear: ${st?.parakeetReady ? "Parakeet GPU" : "offline"} · Speech: ${st?.csmOnline ? "psionic-csm-serve" : "macOS Native + DSP"}</span>
+                <span class="sub">100% Zero-Python Psionic Metal ($0.00) · Brain: ${qwenOk ? esc(activeLora) : "psionic-qwen4-serve offline"} · Ear: ${st?.cohereOnline ? "Cohere Transcribe 2 Nano (Q8_0 Metal)" : st?.parakeetReady ? "Parakeet GPU" : "offline"} · Speech: ${st?.csmOnline ? "psionic-csm-serve" : "macOS Native + DSP"}</span>
               </div>
               <div class="tabs">
                 <button class="btn xs ${state.tab === "studio" ? "active" : ""}" data-tab="studio">Live Studio</button>
@@ -551,13 +555,13 @@
                   ${QUICK_PROMPTS.map((p, i) => `<button class="btn xs" data-qprompt="${i}">${esc(p.slice(0, 42))}…</button>`).join("")}
                 </div>
                 <div class="row">
-                  <input class="input" id="inp-prompt" placeholder="Type anything or click Record Mic (Parakeet GPU)..." value="${esc(state.promptDraft)}" />
+                  <input class="input" id="inp-prompt" placeholder="Type anything or click Record Mic (Cohere Transcribe 2 Nano Metal)..." value="${esc(state.promptDraft)}" />
                   <button class="btn ${state.recording ? "danger" : "warn"}" id="btn-mic" ${state.busy ? "disabled" : ""}>${state.recording ? "Stop & Send Mic" : "Record Mic"}</button>
                   <button class="btn primary" id="btn-send" ${state.busy ? "disabled" : ""}>${state.busy ? "Running…" : "Send"}</button>
                 </div>
                 <div class="row">
                   <label class="check"><input type="checkbox" id="chk-notes-live" ${state.applyNotesLive ? "checked" : ""} /><span>Factor my saved notes into live turns immediately (${stats.feedbackCount} notes)</span></label>
-                  <label class="check"><input type="checkbox" id="chk-parakeet-wer" ${state.runParakeetCheck ? "checked" : ""} /><span>Parakeet WER round-trip check</span></label>
+                  <label class="check"><input type="checkbox" id="chk-parakeet-wer" ${state.runParakeetCheck ? "checked" : ""} /><span>Cohere/STT WER round-trip check</span></label>
                 </div>
               </div>
 
@@ -580,7 +584,7 @@
                     <div class="turn-meta">
                       <span>Brain: ${esc(t.llm?.loraId || "Base Qwen4-35B")} (scale ${Number(t.loraScale ?? 0).toFixed(2)})</span>
                       ${t.llm?.ttftMs != null ? `<span>TTFT ${t.llm.ttftMs}ms</span>` : ""}
-                      ${t.stt ? `<span>Parakeet GPU ${t.stt.latencyMs}ms</span>` : ""}
+                      ${t.stt ? `<span>${esc(t.stt.engine)} ${t.stt.latencyMs}ms${t.stt.wpm ? ` · ${t.stt.wpm} WPM` : ""}</span>` : ""}
                       ${t.tts?.prosody ? `<span>F0 ${t.tts.prosody.f0MeanHz}±${t.tts.prosody.f0StdHz}Hz · ${t.tts.prosody.durationSec}s</span>` : ""}
                       ${t.parakeetWer != null ? `<span>WER ${(t.parakeetWer * 100).toFixed(1)}%</span>` : ""}
                     </div>
@@ -626,6 +630,29 @@
                 <div class="pills">
                   <button class="btn xs primary" id="btn-lora-load" ${adapters.length === 0 ? "disabled" : ""}>Hot-Load LoRA (Zero Restart)</button>
                   <button class="btn xs" id="btn-lora-unload">Unload → Base</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-head">
+                  <span class="card-title">Psionic Ear (STT) · Cohere Transcribe 2 Nano</span>
+                  <span class="${st?.cohereOnline ? "badge-ok" : "badge-warn"}">${st?.cohereOnline ? "Online :18090 (Q8_0)" : "Parakeet fallback"}</span>
+                </div>
+                <div class="grid-2">
+                  <div class="field">
+                    <label class="hint">STT Engine</label>
+                    <select class="select" id="sel-stt-backend">
+                      <option value="cohere" ${state.sttBackend === "cohere" ? "selected" : ""}>Cohere Transcribe 2 Nano (Default · 15.7x RT)</option>
+                      <option value="parakeet" ${state.sttBackend === "parakeet" ? "selected" : ""}>Parakeet TDT 0.6B v3 (Fallback)</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label class="hint">Transcript Mode</label>
+                    <select class="select" id="sel-stt-mode">
+                      <option value="clean" ${state.sttMode === "clean" ? "selected" : ""}>Clean (punctuated)</option>
+                      <option value="verbatim" ${state.sttMode === "verbatim" ? "selected" : ""}>Verbatim (raw disfluencies)</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -881,6 +908,8 @@
         byId("btn-lora-load")?.addEventListener("click", () => void applyLora("load"));
         byId("btn-lora-unload")?.addEventListener("click", () => void applyLora("unload"));
 
+        byId("sel-stt-backend")?.addEventListener("change", (e) => { state.sttBackend = e.target.value; });
+        byId("sel-stt-mode")?.addEventListener("change", (e) => { state.sttMode = e.target.value; });
         byId("sel-tts-voice")?.addEventListener("change", (e) => { state.ttsVoice = e.target.value; });
         byId("rng-tts-rate")?.addEventListener("input", (e) => { state.ttsRateWpm = Number(e.target.value); render(); });
         byId("rng-dsp-speed")?.addEventListener("input", (e) => { state.dsp.playbackRate = Number(e.target.value); render(); });

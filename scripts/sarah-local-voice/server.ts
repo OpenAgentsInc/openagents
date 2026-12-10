@@ -32,7 +32,10 @@ const PORT = Number.parseInt(process.env["SARAH_VOICE_LAB_PORT"] ?? "5180", 10) 
 const HOST = process.env["SARAH_VOICE_LAB_HOST"] ?? "127.0.0.1"
 const QWEN4_URL = (process.env["PSIONIC_QWEN4_URL"] ?? "http://127.0.0.1:8091").replace(/\/$/, "")
 const PSIONIC_CSM_URL = (process.env["PSIONIC_CSM_URL"] ?? "http://127.0.0.1:8092").replace(/\/$/, "")
+const COHERE_ASR_URL = (process.env["PSIONIC_TRANSCRIBE_URL"] ?? "http://127.0.0.1:18090").replace(/\/$/, "")
 
+const COHERE_ASR_BIN = path.join(HOME, ".openagents", "bin", "psionic-transcribe-serve")
+const COHERE_ASR_MODEL = path.join(HOME, ".openagents", "models", "cohere-transcribe-2", "nano")
 const PARAKEET_BIN = path.join(HOME, ".openagents", "bin", "psionic-parakeet")
 const PARAKEET_MODEL = path.join(
   HOME,
@@ -413,11 +416,74 @@ function compileUserNotesDirective(): string {
   return lines.join("\n")
 }
 
-async function transcribeWithPsionicParakeet(wavBuf: Buffer): Promise<{
+interface SttResult {
   readonly text: string
   readonly latencyMs: number
   readonly backend: string
-}> {
+  readonly engine: "cohere-transcribe-2-nano" | "parakeet-tdt-0.6b-v3"
+  readonly wpm: number | null
+  readonly wordCount: number
+}
+
+async function probeCohereTranscribe(): Promise<Record<string, unknown> | null> {
+  try {
+    const res = await fetch(`${COHERE_ASR_URL}/health`, { signal: AbortSignal.timeout(1500) })
+    if (!res.ok) return null
+    return (await res.json()) as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
+async function transcribeWithCohere(
+  wavBuf: Buffer,
+  opts: { mode?: "clean" | "verbatim"; language?: string } = {}
+): Promise<SttResult> {
+  const mode = opts.mode === "verbatim" ? "verbatim" : "clean"
+  const lang = (opts.language ?? "en").replace(/[^a-zA-Z0-9_-]/g, "") || "en"
+  const t0 = performance.now()
+  const res = await fetch(
+    `${COHERE_ASR_URL}/v1/audio/transcriptions?language=${encodeURIComponent(lang)}&mode=${encodeURIComponent(mode)}&timestamps=1`,
+    {
+      method: "POST",
+      headers: { "content-type": "audio/wav" },
+      body: new Uint8Array(wavBuf),
+      signal: AbortSignal.timeout(30_000)
+    }
+  )
+  if (!res.ok) {
+    throw new Error(`psionic-transcribe-serve HTTP ${res.status}`)
+  }
+  const parsed = (await res.json()) as {
+    text?: string
+    backend?: string
+    timing?: { total_ms?: number }
+    words?: Array<{ word?: string; start?: number; end?: number }>
+  }
+  const text = String(parsed.text ?? "").trim()
+  const words = Array.isArray(parsed.words) ? parsed.words : []
+  let wpm: number | null = null
+  if (words.length >= 2) {
+    const first = words[0]?.start
+    const last = words[words.length - 1]?.end
+    if (typeof first === "number" && typeof last === "number" && last > first + 0.15) {
+      wpm = Math.round((words.length / (last - first)) * 60)
+    }
+  }
+  return {
+    text,
+    latencyMs:
+      typeof parsed.timing?.total_ms === "number"
+        ? Math.round(parsed.timing.total_ms * 10) / 10
+        : Math.round((performance.now() - t0) * 10) / 10,
+    backend: String(parsed.backend ?? "metal"),
+    engine: "cohere-transcribe-2-nano",
+    wpm,
+    wordCount: words.length || text.split(/\s+/).filter(Boolean).length
+  }
+}
+
+async function transcribeWithPsionicParakeet(wavBuf: Buffer): Promise<SttResult> {
   if (!fs.existsSync(PARAKEET_BIN)) {
     throw new Error(`psionic-parakeet not found at ${PARAKEET_BIN}`)
   }
@@ -431,10 +497,14 @@ async function transcribeWithPsionicParakeet(wavBuf: Buffer): Promise<{
       { timeout: 30_000, maxBuffer: 4 * 1024 * 1024 }
     )
     const parsed = JSON.parse(stdout) as { text?: string; backend?: string }
+    const text = String(parsed.text ?? "").trim()
     return {
-      text: String(parsed.text ?? "").trim(),
+      text,
       latencyMs: Math.round((performance.now() - t0) * 10) / 10,
-      backend: String(parsed.backend ?? "metal")
+      backend: String(parsed.backend ?? "metal"),
+      engine: "parakeet-tdt-0.6b-v3",
+      wpm: null,
+      wordCount: text.split(/\s+/).filter(Boolean).length
     }
   } finally {
     try {
@@ -443,6 +513,19 @@ async function transcribeWithPsionicParakeet(wavBuf: Buffer): Promise<{
       // ignore
     }
   }
+}
+
+async function transcribeWav(
+  wavBuf: Buffer,
+  opts: { backend?: "cohere" | "parakeet"; mode?: "clean" | "verbatim"; language?: string } = {}
+): Promise<SttResult> {
+  if (opts.backend !== "parakeet") {
+    const cohereUp = await probeCohereTranscribe()
+    if (cohereUp?.["ok"] === true) {
+      return transcribeWithCohere(wavBuf, opts)
+    }
+  }
+  return transcribeWithPsionicParakeet(wavBuf)
 }
 
 async function probePsionicQwen4(): Promise<Record<string, unknown> | null> {
@@ -504,6 +587,7 @@ async function psionicQwen4Chat(opts: {
   includeHistory: boolean
   applyNotesLive: boolean
   userProsody?: ProsodyMetrics | null
+  userWpm?: number | null
 }): Promise<{
   readonly reply: string
   readonly ttftMs: number | null
@@ -513,7 +597,7 @@ async function psionicQwen4Chat(opts: {
 }> {
   const notesBlock = opts.applyNotesLive ? compileUserNotesDirective() : ""
   const prosodyBlock = opts.userProsody
-    ? `\n[USER_VOICE_STATE: loudness=${opts.userProsody.loudnessBucket} (${opts.userProsody.rmsDb} dBFS), pitch=${opts.userProsody.f0MeanHz} Hz ±${opts.userProsody.f0StdHz} Hz]`
+    ? `\n[USER_VOICE_STATE: loudness=${opts.userProsody.loudnessBucket} (${opts.userProsody.rmsDb} dBFS), pitch=${opts.userProsody.f0MeanHz} Hz ±${opts.userProsody.f0StdHz} Hz${opts.userWpm ? `, pace=${opts.userWpm} WPM` : ""}]`
     : ""
   const fullSystem = [opts.systemPrompt.trim(), notesBlock, prosodyBlock].filter(Boolean).join("\n\n")
 
@@ -814,7 +898,11 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/api/status") {
-      const [qwen4Health, csmHealth] = await Promise.all([probePsionicQwen4(), probePsionicCsm()])
+      const [qwen4Health, csmHealth, cohereHealth] = await Promise.all([
+        probePsionicQwen4(),
+        probePsionicCsm(),
+        probeCohereTranscribe()
+      ])
       const adapters = discoverLoraAdapters()
       const feedback = readJsonl<FeedbackRecord>(FEEDBACK_JSONL, 500)
       const abVotes = readJsonl<AbVoteRecord>(AB_VOTES_JSONL, 500)
@@ -826,7 +914,11 @@ const server = http.createServer(async (req, res) => {
         qwen4Health,
         csmOnline: csmHealth?.["ok"] === true,
         csmHealth,
+        cohereOnline: cohereHealth?.["ok"] === true,
+        cohereHealth,
+        cohereInstalled: fs.existsSync(COHERE_ASR_BIN) && fs.existsSync(COHERE_ASR_MODEL),
         parakeetReady: fs.existsSync(PARAKEET_BIN) && fs.existsSync(PARAKEET_MODEL),
+        defaultSttBackend: cohereHealth?.["ok"] === true ? "cohere" : "parakeet",
         adapters,
         currentLoraScale,
         defaultSoulPrompt: loadDefaultSoulPrompt(),
@@ -866,13 +958,15 @@ const server = http.createServer(async (req, res) => {
       const body = await readJsonBody(req)
       const tTotal = performance.now()
       let userText = typeof body["text"] === "string" ? body["text"].trim() : ""
-      let sttRes: { text: string; latencyMs: number; backend: string } | null = null
+      let sttRes: SttResult | null = null
       let userProsody: ProsodyMetrics | null = null
+      const sttBackend: "cohere" | "parakeet" = body["sttBackend"] === "parakeet" ? "parakeet" : "cohere"
+      const sttMode: "clean" | "verbatim" = body["sttMode"] === "verbatim" ? "verbatim" : "clean"
 
       if (typeof body["audioWavBase64"] === "string" && body["audioWavBase64"].length > 0) {
         const wavIn = Buffer.from(body["audioWavBase64"], "base64")
         userProsody = analyzeWavProsody(wavIn)
-        sttRes = await transcribeWithPsionicParakeet(wavIn)
+        sttRes = await transcribeWav(wavIn, { backend: sttBackend, mode: sttMode, language: "en" })
         if (!userText) userText = sttRes.text
       }
       if (!userText) {
@@ -895,7 +989,8 @@ const server = http.createServer(async (req, res) => {
             : "none",
         includeHistory: body["includeHistory"] !== false,
         applyNotesLive: body["applyNotesLive"] !== false,
-        userProsody
+        userProsody,
+        userWpm: sttRes?.wpm ?? null
       })
 
       const synth = await synthesizeOfflineWav({
@@ -909,13 +1004,13 @@ const server = http.createServer(async (req, res) => {
       const wavFile = `${turnId}.wav`
       fs.writeFileSync(path.join(CLIPS_DIR, wavFile), synth.wavBuf)
 
-      let parakeetWer: number | null = null
-      if (body["runParakeetCheck"] === true && fs.existsSync(PARAKEET_BIN)) {
+      let sttWer: number | null = null
+      if (body["runParakeetCheck"] === true || body["runWerCheck"] === true) {
         try {
-          const rt = await transcribeWithPsionicParakeet(synth.wavBuf)
-          parakeetWer = computeWer(llm.reply, rt.text)
+          const rt = await transcribeWav(synth.wavBuf, { backend: sttBackend, mode: "clean", language: "en" })
+          sttWer = computeWer(llm.reply, rt.text)
         } catch {
-          parakeetWer = null
+          sttWer = null
         }
       }
 
@@ -935,7 +1030,8 @@ const server = http.createServer(async (req, res) => {
           latencyMs: synth.latencyMs,
           prosody: synth.prosody
         },
-        parakeetWer,
+        parakeetWer: sttWer,
+        sttWer,
         wavFile,
         audioUrl: `/api/clips/${wavFile}`,
         loraScale: currentLoraScale,
@@ -1108,5 +1204,7 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(PORT, HOST, () => {
   console.log(`[sarah-local-voice] 100% Zero-Python Psionic Voice Lab listening at http://${HOST}:${PORT}`)
-  console.log(`[sarah-local-voice] Psionic Qwen4-35B Metal: ${QWEN4_URL} | Parakeet GPU: ${PARAKEET_BIN}`)
+  console.log(
+    `[sarah-local-voice] Qwen4-35B Metal: ${QWEN4_URL} | Cohere Transcribe 2 Nano: ${COHERE_ASR_URL} | Parakeet fallback: ${PARAKEET_BIN}`
+  )
 })
