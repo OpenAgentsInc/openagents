@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-11  
 **Status:** Canonical Unified Execution Plan & Ready-to-Delegate Issue Specifications  
-**Supersedes / Unifies:** Sequences all remaining items from [Round-2 Inference Engineering (`IE-01..IE-20`)](./2026-12-11-inference-engineering-psionic-strategy.md), [Hybrid Cloud & Swarm Audit (`DM-01..DM-12`)](./2026-12-11-distributed-inference-training-mesh-tassadar-audit.md), Surgical LoRA (`psionic#1211`, `#1212`), and Sarah Local/Cloud Voice (`openagents#14635`, `#14637`, `#14639`, `#14649`) into **one single dependency-ordered, collision-free program**.  
+**Supersedes / Unifies:** Sequences all remaining items from [Round-2 Inference Engineering (`IE-01..IE-20`)](./2026-12-11-inference-engineering-psionic-strategy.md), [Hybrid Cloud & Swarm Audit (`DM-01..DM-11`)](./2026-12-11-distributed-inference-training-mesh-tassadar-audit.md), Surgical LoRA (`psionic#1211`, `#1212`), and Sarah Local/Cloud Voice (`openagents#14635`, `#14637`, `#14639`, `#14649`) into **one single dependency-ordered, collision-free program** (100% native OpenAgents `@coax/p2p` + `OACI` + `NIP-PYLON` stack; zero direct external `Mesh-LLM` integration).  
+**Stage 1A Delegation Pack (Ready to Launch Now):** [`docs/psionic/delegation/stage1a-3lanes/README.md`](./delegation/stage1a-3lanes/README.md) (`OO-01`, `OO-02`, `OO-03`)  
 **Baselines:** `OpenAgentsInc/openagents` `origin/main` @ `1000b566b3` · `OpenAgentsInc/psionic` `origin/main` @ `be1b7d06`
 
 > [!IMPORTANT]
@@ -46,9 +47,9 @@ flowchart TD
     end
 
     subgraph S1 ["Stage 1 — The One-Organism Spine (1A Starts NOW; 1B Starts Hour S0 Merges)"]
-        OO01["OO-01 (1A): 5-Plane oa-fleet-router v2 (#14647)"]
-        OO02["OO-02 (1A): OACI PQ1-PQ3 Client/Gateway & 3-Hop Blind Dispatch"]
-        OO03["OO-03 (1A): Headless host-infer.coax + @private QSplit + <5ms Pylon"]
+        OO01["OO-01 (1A): 4-Plane oa-fleet-router v2 (#14647)"]
+        OO02["OO-02 (1A): OACI PQ2/PQ3 Upgrade & 3-Hop Blind Swarm Dispatch"]
+        OO03["OO-03 (1A): Multi-Mesh host-infer.coax + QSplit + <5ms Pylon"]
         OO04["OO-04 (1B): Pre-Merged v15 Root + #1216 Manifest + CUDA SGMV (#1228)"]
         OO05["OO-05 (1B): TPU G1/G2 Prefix Pool + Per-Slot LoRA + /metrics (#1237, #14646)"]
         OO06["OO-06 (1B): In-Engine Tassadar exec-vm-v1 <exec_call> Loop"]
@@ -76,7 +77,7 @@ flowchart TD
         OO19["OO-19: Co-Located GCP WebSocket Voice Cluster & VLM Prefix Cache (#14649)"]
         OO20["OO-20: DFlash2 B=8 Parallel Drafter + Warp-Ballot MoE Dedup (#1236)"]
         OO21["OO-21: V2 Single-Process 0.0s Zero-Flip TPU Daemon (#1240)"]
-        OO22["OO-22: Unified Cloud+Swarm TCO/Standby Controller + Mesh-LLM v0.81 Bridge"]
+        OO22["OO-22: Unified Cloud+Swarm Weekly TCO & Standby Wakeup Controller"]
     end
 
     S0A --> OO04 & OO05 & OO06
@@ -99,9 +100,9 @@ flowchart TD
 |---:|---|---|---|---|---|---|---|
 | **`#0A`** | **Stage 0** *(Active Now)* | W1-L1 | `psionic` + `oa` | `psionic#1238`, `#1211`, `#1212` | Cloud TPU `--think-budget`, ITL prefill, disconnect abort & `v15_L11_24` `7/7` champion | None *(running in `35ba13b3`)* | `qwen4-tpu-*`, `lib/tpu/*`, `oa-serve-us/asia` |
 | **`#0B`** | **Stage 0** *(Active Now)* | W1-L3 | `psionic` | `psionic#1230` (`IE-05`) | RTX PRO 6000 (`sm_120`) Tier 0–1 unlocks (`L2 dvocab` + `188`-SM MoE `dp4a`) | None *(running in `99a5e500`)* | `qwen4-cuda.c`, `qwen4/kernels.coax`, `oa-conf-g4-lane3` |
-| **`OO-01`** | **Stage 1A** *(Start NOW)* | S1-L1 | `openagents` | `openagents#14647` *(expand `IE-13` + `DM-01`)* | Unified 5-Plane `oa-fleet-router` v2 (`OWNED`, `CLOUD_TEE`, `CLOUD_TPU`, `PYLON_SWARM`, `MESHLLM_EXT`) & live cutover | Shipped `550ba1bda5` + `#14555` | `runtime/gateway/fleet-router-policy.coax`, `oaFleetRouter.ts`, `MeshService.ts` |
-| **`OO-02`** | **Stage 1A** *(Start NOW)* | S1-L2 | `openagents` | **`[NEW oa]`** (`DM-02`) | Client & Gateway `OACI PQ1–PQ3` confidential swarm sealing & 3-hop PQ-Sphinx `/openagents/infer/1` streaming | Shipped `psionic#1213`–`#1215` | `packages/agent/src/providers/`, `oaciSwarmDispatch.ts`, `apps/daemon/host-p2p.coax` |
-| **`OO-03`** | **Stage 1A** *(Start NOW)* | S1-L3 | `openagents` | **`[NEW oa]`** (`DM-03`) | Headless `host-infer.coax`, `@private` `QSplitSessionBinding` (`QLlmRoute ⊥ QExecutionWorld`) & `< 5 ms` Mode-S1 Pylon | Shipped `#1213`, `IE-02`, `IE-04` | `apps/daemon/host-infer.coax`, `packages/agent/src/q/`, `packages/shared/src/agent-q-routing.ts` |
+| **`OO-01`** | **Stage 1A** *(Start NOW)* | S1A-L1 | `openagents` | `openagents#14647` *(expand `IE-13` + `DM-01`)* | Unified 4-Plane `oa-fleet-router` v2 (`OWNED`, `CLOUD_TEE`, `CLOUD_TPU`, `PYLON_SWARM`) & live cutover | Shipped `550ba1bda5` + `#14555` | `runtime/gateway/fleet-router-policy.coax`, `oaFleetRouter.ts`, `MeshService.ts`, `inferenceRoutes.ts` |
+| **`OO-02`** | **Stage 1A** *(Start NOW)* | S1A-L2 | `openagents` | **`[NEW oa]`** (`DM-02`) | Upgrade `oaciClient.ts` to `OACI PQ2` (`0x0301`) & wire `PQ3` 3-hop PQ-Sphinx `/openagents/infer/1` blind swarm dispatch | Shipped `psionic#1213`–`#1215` | `packages/agent/src/q/oaciClient.ts`, `e2ee-v3-oaci.ts`, `oaciSwarmDispatch.ts`, `apps/daemon/host-p2p.coax` |
+| **`OO-03`** | **Stage 1A** *(Start NOW)* | S1A-L3 | `openagents` | **`[NEW oa]`** (`DM-03`) | Multi-mesh shared Pylon in `host-infer.coax` (`LOCAL > TRUSTED > MESH` + `< 5 ms` preemption + `QW4PMMAP`) & `QSplit` E2E | Shipped `#1213`, `IE-02`, `IE-04` | `apps/daemon/host-infer.coax`, `remoteQwen4Client.ts`, `seams.ts`, `desktopHostSwarmSync.ts` |
 | **`OO-04`** | **Stage 1B** *(Post-S0 Hour 1)* | S1-L4 | `psionic` | `psionic#1228` *(expand `IE-03` + `#1216` root)* | Pre-merged `v15_L11_24` flagship checkpoint, canonical `#1216` tensor-manifest root & CUDA-Graph `SGMV` multi-LoRA | `#0A`, `#0B` | `qwen4-cuda.c`, `psionic-manifest.c`, `oa-conf-h100-us-1` |
 | **`OO-05`** | **Stage 1B** *(Post-S0 Hour 1)* | S1-L5 | `psionic` + `oa` | `psionic#1237` (`IE-17`) + closes `oa#14646` (`IE-06`) | Cloud TPU `G1/G2` (`377 GiB`/`1.4 TiB`) salted prefix pool, dynamic per-slot LoRA bank & unified TPU `/metrics` | `#0A` | `qwen4-tpu-serve.cc`, `lib/tpu/qwen4-serve-graph.coax`, `oa-serve-us/asia` |
 | **`OO-06`** | **Stage 1B** *(Post-S0 Day 2)* | S1-L6 | `psionic` | **`[NEW psionic]`** (`DM-06`) | In-engine Tassadar `exec-vm-v1` exact-core decode loop (`<exec_call>` zero-round-trip + `Ch 234` receipt spans) | `#0A`, `#0B` | `psionic/lib/peer/executor-audit.coax`, `qwen4-serve.c`, `qwen4-tpu-serve.cc` *(post-`OO-05`)* |
@@ -120,12 +121,12 @@ flowchart TD
 | **`OO-19`** | **Stage 4** *(Weeks 5–7)* | S4-L2 | `openagents` | `openagents#14649` (`IE-15`) | Co-located GCP WebSocket Voice cluster (`< 200 ms` STT, `< 150 ms` `FP8` Orpheus/Kokoro/CSM, `15 ms` SNAC) & VLM prefix cache | `OO-01`, `OO-18` *(optional)* | `apps/web/src/server/routes/`, GCP `L4` / `MIG` voice pool |
 | **`OO-20`** | **Stage 4** *(Weeks 6–8)* | S4-L3 | `psionic` | `psionic#1236` (`IE-12`) | `DFlash2 B=8` parallel block drafter with warp-ballot `T=1..8` MoE expert dedup & `EAGLE-3` head-to-head | `OO-12`, `OO-13` | `qwen4-cuda.c`, `psionic/lib/qwen4/` |
 | **`OO-21`** | **Stage 4** *(Weeks 6–8)* | S4-L4 | `psionic` | `psionic#1240` (`IE-20`) | V2 single-process zero-flip TPU daemon (`0.0s` `SERVE <-> TRAIN` & DiLoCo outer-step interleaving on `v6e-8` & `tpu7x`) | `OO-05`, `OO-14`, `OO-16` | `psionic/platform/qwen4-tpu-daemon.cc`, `lib/tpu/`, `oa-serve-asia` |
-| **`OO-22`** | **Stage 4** *(Weeks 7–8)* | S4-L5 | `openagents` + `psionic` | **`[NEW oa/psionic]`** (`DM-11` + `DM-12`) | Unified Cloud+Swarm Weekly TCO & `Standby` Pylon wakeup controller (`IE-16` v2) + optional `Ch 196` `Mesh-LLM v0.81` Tier-1 bridge | `OO-01`, `OO-10`, `OO-16`, `OO-17` | `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/`, `psionic/lib/peer/meshllm.coax` |
+| **`OO-22`** | **Stage 4** *(Weeks 7–8)* | S4-L5 | `openagents` | **`[NEW oa]`** (`DM-11`) | Unified Cloud+Swarm Weekly TCO & `Standby` Pylon demand-wakeup controller (`IE-16` v2) | `OO-01`, `OO-10`, `OO-16`, `OO-17` | `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/` |
 
 > **100% Open-Issue Accounting Check (`25/25` Open Issues Covered):**
 > - **`openagents` (`12` open):** Program/Wave Epics `#14655`, `#14651`–`#14654` track the overall milestones; `#14647` → `OO-01`; `#14646` → `OO-05`; `#14648` → `OO-10`; `#14637`, `#14635`, `#14639` → `OO-18`; `#14649` → `OO-19`.
 > - **`psionic` (`13` open):** `#1238`, `#1211`, `#1212` → `#0A` (+ `OO-16` closes `#1212`); `#1230` → `#0B`; `#1228` → `OO-04`; `#1237` → `OO-05`; `#1231` → `OO-08`; `#1232` → `OO-09`; `#1235` → `OO-12`; `#1234` → `OO-13`; `#1239` → `OO-14`; `#1236` → `OO-20`; `#1240` → `OO-21`.
-> - **New "One Organism" Issues to Open (`9` crisp issues covering `DM-01..DM-12` without duplicating existing `IE-*` issues):** `OO-02`, `OO-03`, `OO-06`, `OO-07`, `OO-11`, `OO-15`, `OO-16`, `OO-17`, and `OO-22` (`OO-01` expands `#14647`, `OO-04` expands `#1228`).
+> - **New "One Organism" Issues to Open (`9` crisp issues covering `DM-01..DM-11` without duplicating existing `IE-*` issues):** `OO-02`, `OO-03`, `OO-06`, `OO-07`, `OO-11`, `OO-15`, `OO-16`, `OO-17`, and `OO-22` (`OO-01` expands `#14647`, `OO-04` expands `#1228`).
 
 ---
 
@@ -144,46 +145,44 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 
 ### Stage 1 — The "One Organism" Spine *(1A Starts Immediately; 1B Starts Hour Stage 0 Merges)*
 
-#### `OO-01` · `[Stage 1A · Lane S1-L1]` Unified 5-Plane `oa-fleet-router` v2 & Live Multi-Region Cutover
-- **Repo & Issue:** `OpenAgentsInc/openagents` — Expand & close [`openagents#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647) (`IE-13` + `DM-01`)
+#### `OO-01` · `[Stage 1A · Lane S1A-L1]` Unified 4-Plane `oa-fleet-router` v2 & Live Multi-Region Cutover
+- **Repo & Issue:** `OpenAgentsInc/openagents` — Expand & close [`openagents#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647) (`IE-13` + `DM-01`) · **Delegation Brief:** [`lane-1-four-plane-fleet-router-oo01.md`](./delegation/stage1a-3lanes/lane-1-four-plane-fleet-router-oo01.md)
 - **Timing & Dependencies:** **Start Immediately** (depends only on shipped `550ba1bda5` + `#14555`; **0% overlap** with `#0A`/`#0B`) · **Unblocks:** `OO-07`, `OO-10`, `OO-11`, `OO-17`, `OO-22`
-- **Exclusive Scope:** `runtime/gateway/fleet-router-policy.coax`, `apps/web/src/server/lib/oaFleetRouter.ts`, `apps/web/src/server/MeshService.ts`, `apps/web/src/server/routes/inferenceRoutes.ts`
+- **Exclusive Scope:** `runtime/gateway/fleet-router-policy.coax`, `apps/web/src/server/lib/oaFleetRouter.ts`, `apps/web/src/server/lib/inferenceUpstreamDispatch.ts`, `apps/web/src/server/MeshService.ts`, `apps/web/src/server/routes/inferenceRoutes.ts`
 - **Blurb / Specification:**
-  - **Problem:** `oa-fleet-router` v0 (`550ba1bda5`) models only 3 centralized cloud tiers (`tee_gpu`, `tpu_us`, `tpu_asia`), leaving personal/team `@private` Tailscale nodes, verified public Pylons (`PLANE_3`), and external Tier-1 `Mesh-LLM` peers (`PLANE_4`) disconnected from `/v1/chat/completions` and `/api/mesh/*`.
+  - **Problem:** `oa-fleet-router` v0 (`550ba1bda5`) models only 3 centralized cloud tiers (`tee_gpu`, `tpu_us`, `tpu_asia`), leaving personal/team `@private` Tailscale nodes (`PLANE_0_OWNED`) and verified public OpenAgents Pylons (`PLANE_3_PYLON_SWARM`) disconnected from `/v1/chat/completions` and `/api/mesh/*`.
   - **Deliverables:**
-    1. Upgrade `#authority` `runtime/gateway/fleet-router-policy.coax` (`0` surviving mutants, `#forall` exhaustive proof) from 3 tiers to **5 unified compute planes**: `PLANE_0_OWNED` (local / `@private` Ed25519 & Tailscale), `PLANE_1_CLOUD_TEE` (`H100 TDX+CC`, `PRO 6000 SEV+CC`), `PLANE_2_CLOUD_TPU` (`oa-serve-us` primary + `< 35s` `oa-serve-asia` spillover), `PLANE_3_PYLON_SWARM` (verified `NIP-PYLON` Mode-S1..S3 peers), and `PLANE_4_MESHLLM_EXT` (strictly `@tier:open` `AtLevel == 1`).
-    2. Enforce the **Zero Downgrade Law**: `--zdr`, `confidential/psionic-qwen4`, `> 32,768`-token prompts (`> 65,536` post-`OO-05`), and `@tier:tee` (`AtLevel == 4`) never admit onto `PLANE_2_CLOUD_TPU`, unattested `PLANE_3` peers, or `PLANE_4_MESHLLM_EXT`.
+    1. Upgrade `#authority` `runtime/gateway/fleet-router-policy.coax` (`0` surviving mutants, `#forall` exhaustive proof) from 3 tiers to **4 native OpenAgents compute planes**: `PLANE_0_OWNED` (local / `@private` Ed25519 & Tailscale), `PLANE_1_CLOUD_TEE` (`H100 TDX+CC`, `PRO 6000 SEV+CC`), `PLANE_2_CLOUD_TPU` (`oa-serve-us` primary + `< 35s` `oa-serve-asia` spillover), and `PLANE_3_PYLON_SWARM` (verified `NIP-PYLON` Mode-S1..S3 peers — zero external Mesh-LLM bridges).
+    2. Enforce the **Zero Downgrade Law**: `--zdr`, `confidential/psionic-qwen4`, `> 32,768`-token prompts (`> 65,536` post-`OO-05`), and `@tier:tee` (`AtLevel == 4`) never admit onto `PLANE_2_CLOUD_TPU` or unattested `PLANE_3` peers.
     3. Wire `MeshService.ts` (`oa_live_...` API keys, `minTier`, Pylon registry, `SignedCacheAffinity` hints from `pylon-route-policy.coax`) directly into `oaFleetRouter.ts` Rendezvous prefix-affinity + LoRA-affinity + token-weighted queue scoring, routing `P1`/`P2` overflow when `oa-serve-us >= 80%` load to `oa-serve-asia` + `NIP-XP Level >= 2` Mode-S1 Pylons.
-    4. Cut live production `openagents.com` `/api/v1/inference` traffic onto `oa-fleet-router` v2 across VPC `oa-serve-us`, `oa-serve-asia`, and `oa-conf-h100-us-1`.
-  - **Verification Gate:** `coax mutate runtime/gateway/fleet-router-policy.coax --changed origin/main` (`0` survivors); live E2E HTTP streaming turns across `--zdr` (`→ H100 CC`), standard `< 32K` (`→ oa-serve-us` + simulated saturation spillover), `@private` (`→ PLANE_0` or fail-closed `404`), and `@tier:bare-metal` (`→ PLANE_3` attested peer).
+    4. Wire production `openagents.com` `/api/v1/inference` & `/api/mesh/v1/chat/completions` onto `oa-fleet-router` v2.
+  - **Verification Gate:** `coax mutate runtime/gateway/fleet-router-policy.coax --changed origin/main` (`0` survivors); live/mock multi-upstream HTTP streaming E2E across `--zdr` (`→ H100 CC`), standard `< 32K` (`→ oa-serve-us` + saturation spillover), `@private` (`→ PLANE_0` or fail-closed `404`), and `@tier:bare-metal` (`→ PLANE_3` attested peer).
 
 ---
 
-#### `OO-02` · `[Stage 1A · Lane S1-L2]` Client & Gateway `OACI PQ1–PQ3` Confidential Swarm Dispatch & 3-Hop PQ-Sphinx Streaming
-- **Repo & Issue:** `OpenAgentsInc/openagents` — **`[NEW ISSUE]`** (`[OO-02][Swarm] Wire OACI PQ1–PQ3 blind envelopes & 3-hop PQ-Sphinx /openagents/infer/1 streaming`)
-- **Timing & Dependencies:** **Start Immediately** (depends on shipped `psionic#1213`–`#1215` `oaci*.coax`) · **Unblocks:** `OO-07`, `OO-11`, `OO-17`
-- **Exclusive Scope:** `packages/agent/src/providers/oaciClient.ts`, `apps/web/src/server/lib/oaciSwarmDispatch.ts`, `apps/daemon/host-p2p.coax`
+#### `OO-02` · `[Stage 1A · Lane S1A-L2]` `OACI PQ2` (`0x0301`) Upgrade & `OACI PQ3` 3-Hop PQ-Sphinx Blind Swarm Dispatch
+- **Repo & Issue:** `OpenAgentsInc/openagents` — **`[NEW ISSUE]`** (`[OO-02][Swarm] Upgrade oaciClient to OACI PQ2 (0x0301 + PQ receipts) & wire PQ3 3-hop PQ-Sphinx /openagents/infer/1 streaming`) · **Delegation Brief:** [`lane-2-oaci-pq-swarm-dispatch-oo02.md`](./delegation/stage1a-3lanes/lane-2-oaci-pq-swarm-dispatch-oo02.md)
+- **Timing & Dependencies:** **Start Immediately** (depends on shipped `psionic#1213`–`#1215` `oaci*.coax` + existing `packages/agent/src/q/oaciClient.ts`) · **Unblocks:** `OO-07`, `OO-11`, `OO-17`
+- **Exclusive Scope:** `packages/agent/src/q/oaciClient.ts`, `packages/shared/src/e2ee-v3-oaci.ts`, `packages/shared/src/e2ee-v3.ts`, `apps/web/src/server/lib/oaciSwarmDispatch.ts`, `apps/daemon/host-p2p.coax`
 - **Blurb / Specification:**
-  - **Problem:** `psionic-qwen4-serve` already exposes `/v1/oaci/keys` and `/v1/oaci/chat/completions` (`#1213`) plus orthogonal `X25519 + ML-KEM-1024 + HQC-256` (`#1214`) and 3-hop PQ-Sphinx + SURB + decoy-cell blind routing over `/openagents/infer/1` (`#1215`), but neither `@openagentsinc/agent` nor the web gateway seals outbound swarm requests in `OACI` envelopes yet.
+  - **Problem:** `packages/agent/src/q/oaciClient.ts` currently implements `OACI v1` (`0x0201`/`0x0202` + `P-256` receipts) only, whereas `psionic` `main` (`#1214`–`#1215`) already shipped **`OACI PQ2`** (orthogonal `0x0301` `X25519 + ML-KEM-1024 + HQC-256` + `SLH-DSA`/`SHRINCS`/`ML-DSA-87` receipts) and **`OACI PQ3`** (3-hop PQ-Sphinx + SURB + decoy-cell metadata-blind streaming over `/openagents/infer/1`), and the web server lacks `oaciSwarmDispatch.ts` for `PLANE_3` Pylons.
   - **Deliverables:**
-    1. Build `oaciSwarmDispatch` + client `oaciClient` fetching & verifying peer `openagents.att.v2` key bundles (`model_merkle_root`, `lora_sha256`, `AtLevel`), sealing requests under `0x0202` (`AtLevel >= 2` default) or orthogonal `0x0301` (`OACI_SUITE_ORTHOGONAL_XCP`), and streaming decrypted SSE chunks.
-    2. Wire **Metadata-Blind Mode (`@blind` / `OACI_FLAG_PACED_STREAM`)** in `apps/daemon/host-p2p.coax` + Desktop/CLI so clients wrap `OACI` requests in 3-hop PQ-Sphinx onion packets with Single-Use Reply Blocks (SURBs) and authenticated decoy chaff directly over `@coax/p2p` `/openagents/infer/1`—ensuring zero central server ever sees `(client_ip, pylon_id)`.
-    3. Verify canonical `P-256` / `SHRINCS` / `ML-DSA-87` `blind_usage` terminal receipt cells before releasing usage accounting.
-  - **Verification Gate:** Live 4-process E2E (`Desktop/CLI client → relay_1 → relay_2 → psionic-qwen4-serve Pylon`): complete a multi-turn coding prompt over 3-hop PQ-Sphinx SURBs, confirm relay logs contain zero client/destination linkability or plaintext, verify GPU `ps_zero_slot_kv_and_act` execution, and validate the cryptographic `blind_usage` receipt.
+    1. Upgrade `oaciClient.ts` & `e2ee-v3-oaci.ts` to support `OACI PQ2` (`0x0301` orthogonal KEM, `OACI_FLAG_HASH_SENDER_SIG`, `OACI_FLAG_PACED_STREAM`, and PQ `blind_usage` signature verification across `P-256`, `SLH-DSA`, `SHRINCS`, and `P-256 + ML-DSA-87`), plus add standalone `apps/web/src/server/lib/oaciSwarmDispatch.ts` for gateway → `PLANE_3` Pylon OACI streaming.
+    2. Wire **Metadata-Blind Mode (`@blind` / `OACI PQ3`)** in `apps/daemon/host-p2p.coax` + `oaciClient.ts` wrapping OACI requests in 3-hop PQ-Sphinx packets with Single-Use Reply Blocks (`SURB`) and authenticated decoy chaff (`CELL_TYPE_DECOY = 0x02`) over `/openagents/infer/1` forwarding to loopback `127.0.0.1` `/v1/oaci/chat/completions`—ensuring zero coordinator or relay sees `(client_ip, pylon_id)`.
+  - **Verification Gate:** Live 4-process loopback E2E (`client → relay_1 → relay_2 → host-p2p/Pylon`): stream a multi-chunk response over 3-hop PQ-Sphinx SURBs with decoy chaff discard, confirm zero client/destination linkability on relays, and verify PQ `blind_usage` terminal receipt (`CELL_TYPE_RECEIPT = 0x03`).
 
 ---
 
-#### `OO-03` · `[Stage 1A · Lane S1-L3]` Headless `host-infer.coax`, `@private` `QSplitSessionBinding` & `< 5 ms` Owner-First Mode-S1 Pylon
-- **Repo & Issue:** `OpenAgentsInc/openagents` — **`[NEW ISSUE]`** (`[OO-03][Split/Pylon] Ship host-infer.coax daemon, QSplitSessionBinding (QLlmRoute ⊥ QExecutionWorld) & <5ms owner-preemptible Mode-S1 Pylon`)
-- **Timing & Dependencies:** **Start Immediately** (depends on shipped `psionic#1213`, `openagents#14645` `IE-02`, `psionic#1229` `IE-04`) · **Unblocks:** `OO-07`, `OO-15`, `OO-16`
-- **Exclusive Scope:** `apps/daemon/host-infer.coax`, `apps/daemon/host.coax`, `packages/shared/src/agent-q-routing.ts`, `packages/agent/src/q/seams.ts`, `packages/agent/src/agentQProviderPlugin.ts`, `apps/desktop/src/main/psionic/desktopHostSwarmSync.ts`
+#### `OO-03` · `[Stage 1A · Lane S1A-L3]` Multi-Mesh Shared Pylon in `host-infer.coax`, `QSplit` E2E & `< 5 ms` Owner-First Preemption
+- **Repo & Issue:** `OpenAgentsInc/openagents` — **`[NEW ISSUE]`** (`[OO-03][Split/Pylon] Extend host-infer.coax to multi-mesh Earn Mode Mode-S1 Pylon with <5ms owner preemption & live QSplit qualification`) · **Delegation Brief:** [`lane-3-host-infer-qsplit-pylon-oo03.md`](./delegation/stage1a-3lanes/lane-3-host-infer-qsplit-pylon-oo03.md)
+- **Timing & Dependencies:** **Start Immediately** (depends on shipped `apps/daemon/host-infer.coax` `#14390`, `psionic#1213`, `openagents#14645` `IE-02`, `psionic#1229` `IE-04`) · **Unblocks:** `OO-07`, `OO-15`, `OO-16`
+- **Exclusive Scope:** `apps/daemon/host-infer.coax`, `apps/daemon/host.coax`, `runtime/agent/q_split_routing.coax`, `packages/agent/src/q/remoteQwen4Client.ts`, `packages/agent/src/q/remoteExecutionWorld.ts`, `packages/agent/src/q/seams.ts`, `packages/agent/src/agentQProviderPlugin.ts`, `apps/desktop/src/main/psionic/desktopHostSwarmSync.ts`, `apps/desktop/src/main/psionic/qwen4-server-args.ts`
 - **Blurb / Specification:**
-  - **Problem:** Developers with a thin MacBook + a Linux RTX 5090 / Mac Studio cannot yet decouple Agent Q's brain (`QLlmRoute`) from local repo tool execution (`QExecutionWorld`) (`SPLIT_INFERENCE_EXECUTION_SPEC.md`), and headless Linux/macOS boxes lack an `#authority` supervisor exposing `psionic-qwen4-serve` safely onto Tailscale (`@private`) and the public Pylon Swarm (`Earn Mode` Mode S1).
+  - **Problem:** `apps/daemon/host-infer.coax` (`#14390`) already exposes loopback `psionic-qwen4-serve` over same-owner Tailscale (`:47110`, `HA_INFER`), but it cannot yet attach that **same single loaded GPU model** simultaneously to public/trusted `Earn Mode` (`Mode S1: remote_whole_request`) using `psionic#1213`'s `LOCAL > TRUSTED > MESH` request tiers, `IE-02`'s `68 MiB` `QW4PMMAP` `Snapshot A` boot prewarm, and `IE-04`'s `< 5 ms` mid-step preemption when the machine's owner starts typing.
   - **Deliverables:**
-    1. Implement `apps/daemon/host-infer.coax` inside `openagents-host`: supervise loopback `127.0.0.1:8093` `psionic-qwen4-serve` (sharing Desktop's warm PID when Desktop is open!), bind `<tailnet-ip>:47110` (`ht_srv_admit_peer` + `NIP-HOST` `infer` grant), and optionally attach to `NIP-PYLON` (`Mode S1: remote_whole_request`) via single-model multi-mesh isolation (`LOCAL > TRUSTED > MESH` + HKDF `PSQ4ENC3` per-scope cache salts).
-    2. Implement `QSplitSessionBinding` + `world.remote-host` + remote `QLlmRoute` in `packages/agent/` (preserving `Snapshot A`/`B`, scrubbed `/v1/workspace-context`, `< 20 ms` `/v1/infer/cancel`, and Step-0 probe epoch fencing on execution-host switches).
-    3. Wire **Owner-Zero-Impact Preemption**: configure `local_kv_reserve_percent = 35%` + `QW4PMMAP` `Snapshot A` pinning (`IE-02`) + `< 5 ms` `MESH` step throttling/abort (`IE-04`) the instant a `LOCAL` request arrives.
-  - **Verification Gate:** Live two-machine (or isolated Tailscale/loopback daemon) E2E: saturate a Pylon with `C=4` `MESH` streams while submitting a `LOCAL` / `Q-Remote-Brain` Agent Q coding turn executing `read`/`edit`/`shell` in a local repo; verify `< 5 ms` `MESH` yield, `0` `LOCAL` KV evictions, `< 120 ms` warm `LOCAL` Turn-1 TTFT, and `$0.00` cost.
+    1. Upgrade `apps/daemon/host-infer.coax` & `qwen4-server-args.ts` for **single-model multi-mesh shared serving**: stamp non-spoofable `X-Psionic-Request-Tier` (`local` for local loopback, `trusted` for `HA_INFER` Tailnet/team, `mesh` for public `OACI` `/v1/oaci/*` Pylon ingress) + `X-Psionic-Membership-Scope`, configure `--local-kv-reserve-pct 35` + `--prefix-snapshot-load` (`QW4PMMAP`), and trigger immediate `< 5 ms` `MESH` prefill throttling / cancel yield whenever a `LOCAL` or `TRUSTED` owner turn arrives.
+    2. Complete end-to-end `QSplitSessionBinding` (`Q-Remote-Brain` + `Q-Remote-Hands`) wiring across `seams.ts`, `agentQProviderPlugin.ts`, and `desktopHostSwarmSync.ts` (preserving `IE-02` byte-stable `Snapshot A+B`, scrubbed `<= 64 KiB` `/v1/workspace-context`, `< 20 ms` `/v1/infer/cancel`, and Step-0 epoch probe on execution-host switch).
+  - **Verification Gate:** Live Metal 4 `psionic-qwen4-serve` E2E on dedicated port `19301` (`trap` cleanup): saturate `host-infer` with `C=4` concurrent `MESH` streams while firing an owner `LOCAL` / `Q-Remote-Brain` Agent Q turn executing `read`/`edit`/`shell` in a local repo; verify `< 5 ms` `MESH` yield, `0` `LOCAL` KV evictions, `< 120 ms` warm `LOCAL` Turn-1 TTFT, and `$0.00` cost.
 
 ---
 
@@ -432,13 +431,13 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 
 ---
 
-#### `OO-22` · `[Stage 4 · Lane S4-L5]` Unified Cloud + Swarm Weekly TCO & `Standby` Wakeup Controller (`IE-16` v2) + Optional `Ch 196` `Mesh-LLM v0.81` Bridge
-- **Repo & Issue:** `OpenAgentsInc/openagents` + `psionic` — **`[NEW ISSUE]`** (`[OO-22][TCO/Interop] Extend IE-16 TCO & Standby wakeup controller across Cloud+Swarm and refresh Ch 196 Mesh-LLM v0.81 Tier-1 bridge`)
+#### `OO-22` · `[Stage 4 · Lane S4-L5]` Unified Cloud + Swarm Weekly TCO & `Standby` Pylon Demand-Wakeup Controller (`IE-16` v2)
+- **Repo & Issue:** `OpenAgentsInc/openagents` — **`[NEW ISSUE]`** (`[OO-22][TCO/Swarm] Extend IE-16 Weekly TCO & Standby Pylon wakeup controller across Cloud TPUs, Confidential GPUs & Pylon Swarm`)
 - **Timing & Dependencies:** Depends on `OO-01`, `OO-10`, `OO-16`, `OO-17`
-- **Exclusive Scope:** `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/`, `psionic/lib/peer/meshllm.coax`, `books/psionic/ch196-work-with-mesh-llm.md`
+- **Exclusive Scope:** `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/`, `docs/psionic/tco-dashboard-spec.md`
 - **Blurb / Specification:**
-  - **Problem:** Once Cloud TPUs, Confidential GPUs, and Swarm Pylons run as one organism, weekly unit-economics governance (`tco-report.mjs`) and capacity hunting (`oa-rsi-capacity-hunter`) must optimize blended spend across both planes—and optional `Ch 196` `Mesh-LLM` interop (`meshllm.coax`) should be refreshed from stale `f2a7f62` to `v0.81.0-rc.2` (`ad7841163`).
+  - **Problem:** Once Cloud TPUs, Confidential GPUs, and Swarm Pylons run as one organism, weekly unit-economics governance (`tco-report.mjs`) and capacity hunting (`oa-rsi-capacity-hunter`) must optimize blended spend across all 4 native OpenAgents planes rather than datacenter nodes alone.
   - **Deliverables:**
-    1. Extend `scripts/bench/tco-report.mjs` & `oa-rsi-capacity-hunter` to track blended Cloud + Swarm `$/1M` tokens, diurnal spillover savings, W4/W5 cost per promoted Surgical LoRA cartridge, Ch. 5.4/5.5 Scale Gate triggers (`100M tok/day`), and automatic `NIP-PYLON` `Standby` Pylon demand-wakeup signals before provisioning paid Flex-Start VMs.
-    2. Refresh `#authority` `psionic/lib/peer/meshllm.coax` (`Ch 196`) to `Mesh-LLM v0.81.0-rc.2` (`SignedNodeRecord`, `pay.ln.v1`, `/v1/chat/completions`, `openai_exchange.v1` inbound Psionic adapter), hard-gated by `fleet-router-policy.coax` to `PLANE_4_MESHLLM_EXT` (`@tier:open` `AtLevel == 1` only).
-  - **Verification Gate:** `coax mutate psionic/lib/peer/meshllm.coax --root-only` (`0` survivors); gated test proving `--zdr` and `@private` fail closed (`403`/`409`) before `PLANE_4`; live 7-day rolling Cloud+Swarm TCO report generated from production telemetry.
+    1. Extend `scripts/bench/tco-report.mjs` to attribute rolling 7-day volume, P50/P95/P99 latency, and `$/1M` unit economics across `PLANE_0_OWNED` (`$0` COGS), `PLANE_1_CLOUD_TEE`, `PLANE_2_CLOUD_TPU` (netting `M2`/`OO-21` training value), and `PLANE_3_PYLON_SWARM` (verified `USD` / `Spark` payouts + W4/W5 cost per promoted Surgical LoRA cartridge), alongside Ch. 5.4/5.5 Scale Gate triggers (`100M tok/day`).
+    2. Upgrade `oa-rsi-capacity-hunter` to broadcast `NIP-PYLON` `Standby` Pylon demand-wakeup signals first on `P1`/`P2` queue surges, provisioning paid GCP Flex-Start burst slices only when verified Swarm + persistent TPU capacity is saturated.
+  - **Verification Gate:** Live 7-day rolling Cloud+Swarm TCO report generated from production telemetry + unit/integration tests verifying `Standby` Pylon wakeup signaling precedes paid Flex-Start provisioning.
