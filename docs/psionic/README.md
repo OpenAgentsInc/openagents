@@ -32,7 +32,8 @@ issues, still name the paths below.
 | [Effect 3D Inference HUD spec](../desktop/2026-11-30-effect-3d-inference-hud-spec.md) | Live 3D inference telemetry visualization in OpenAgents Desktop & Web. |
 | [Qwen4-35B-A3B local acceleration spec](../desktop/2026-12-04-qwen4-psionic-acceleration-spec.md) | Approved 5-phase Qwen4-35B-A3B Desktop, `@openagentsinc/agent`, & Psionic acceleration architecture (`#14357`, `OpenAgentsInc/psionic#1178`, `OpenAgentsInc/coax#4`). |
 | [Confidential H100 (`TDX + CC`) concurrency benchmark](./2026-12-10-confidential-h100-concurrency-benchmark.md) | Live `C = 1..64` concurrency, VRAM-per-slot, 2K-prompt ZDR burst, and `$/1M` token scaling receipt on `oa-conf-h100-us-1` (`a3-highgpu-1g`, Intel TDX + H100 CC `ON`, `psionic-qwen4-serve --zdr`). |
-| [Psionic & OpenAgents Inference Engineering Strategy (Round 2)](./2026-12-11-inference-engineering-psionic-strategy.md) | Comprehensive Round-2 optimization strategy & execution spec synthesizing Philip Kiely's *Inference Engineering* (Ch. 0–7) onto Psionic H100 CC, RTX PRO 6000, Desktop local, and voice stacks (`IE-01`–`IE-16`). |
+| [Psionic & OpenAgents Inference Engineering Strategy (Round 2)](./2026-12-11-inference-engineering-psionic-strategy.md) | Comprehensive Round-2 optimization strategy & execution spec synthesizing Philip Kiely's *Inference Engineering* (Ch. 0–7) onto Psionic H100 CC, RTX PRO 6000, Cloud TPU, Desktop local, and voice stacks (`IE-01`–`IE-20`). |
+| [Wave 1 — 7-Agent Parallel Delegation Pack](./delegation/wave1-7lanes/README.md) | Zero-collision delegation briefs and resource/file/port isolation matrix for running 7 parallel Wave 1 subagent chats simultaneously. |
 
 ## Agentic Pre-Training, Evaluation & Swarm Research
 
