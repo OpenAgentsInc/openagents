@@ -198,7 +198,7 @@
     --codeblock-background-color: var(--oa-surface-1);
     --dialog-backdrop-dim-background: color-mix(in srgb, var(--oa-void) calc((1 - var(--oa-dim)) * 100%), transparent);
     --menu-item-background-color: var(--oa-surface-2);
-    /* Dim, don't cover: the ground colour over the page leaves the content at --oa-dim. No blur. */
+    /* Dim, don't cover: the ground color over the page leaves the content at --oa-dim. No blur. */
     --modal-backdrop-background: color-mix(in srgb, var(--oa-void) calc((1 - var(--oa-dim)) * 100%), transparent);
     --segmented-control-background: var(--oa-surface-0);
     --segmented-control-thumb-background: var(--oa-surface-3);

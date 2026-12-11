@@ -20,13 +20,13 @@ const referenceCss = readFileSync(
   "utf8"
 )
 
-const normalise = (value: string): string => value.replace(/\s+/g, " ").trim().toLowerCase()
+const normalize = (value: string): string => value.replace(/\s+/g, " ").trim().toLowerCase()
 
 /** Every `--oa-*` declaration in a stylesheet, last one wins. */
 const oaTokens = (css: string): Map<string, string> => {
   const out = new Map<string, string>()
   for (const match of css.matchAll(/(--oa-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
-    out.set(match[1]!, normalise(match[2]!))
+    out.set(match[1]!, normalize(match[2]!))
   }
   return out
 }
@@ -64,7 +64,7 @@ describe("Darklit tokens", () => {
     }
   })
 
-  it("mirrors the colour tokens in DARKLIT_TOKENS for native shells", () => {
+  it("mirrors the color tokens in DARKLIT_TOKENS for native shells", () => {
     const pairs: ReadonlyArray<readonly [string, string]> = [
       ["--oa-void", DARKLIT_TOKENS.void],
       ["--oa-surface-0", DARKLIT_TOKENS.surface0],
@@ -89,7 +89,7 @@ describe("Darklit tokens", () => {
       ["--oa-dur-ring", `${DARKLIT_TOKENS.durRingMs}ms`]
     ]
     for (const [name, value] of pairs) {
-      expect(semantic.get(name), name).toBe(normalise(value))
+      expect(semantic.get(name), name).toBe(normalize(value))
     }
   })
 

@@ -179,7 +179,7 @@
     --oa-grid-dot: rgba(255, 255, 255, 0.08);
 
     /* Names the kit already used, now aliases of the tokens above.
-       --oa-ring is the focus-ring colour (the Ring glyph is the .oa-ring class). */
+       --oa-ring is the focus-ring color (the Ring glyph is the .oa-ring class). */
     --oa-ring: var(--oa-hairline-strong);
     --oa-border: var(--oa-hairline);
     --oa-border-strong: var(--oa-hairline-strong);

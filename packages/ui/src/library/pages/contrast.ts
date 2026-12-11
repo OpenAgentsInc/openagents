@@ -1,4 +1,4 @@
-/** WCAG 2 contrast between two computed CSS colours. Used by the Colour page. */
+/** WCAG 2 contrast between two computed CSS colors. Used by the Color page. */
 
 type Rgb = readonly [number, number, number]
 
@@ -26,7 +26,7 @@ const luminance = ([r, g, b]: Rgb): number => {
   return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
-/** The contrast ratio, from 1 to 21, or `undefined` when either colour can't be parsed. */
+/** The contrast ratio, from 1 to 21, or `undefined` when either color can't be parsed. */
 export const contrastRatio = (foreground: string, background: string): number | undefined => {
   const fg = parseColor(foreground)
   const bg = parseColor(background)

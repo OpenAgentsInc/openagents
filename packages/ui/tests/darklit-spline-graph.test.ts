@@ -74,7 +74,7 @@ describe("SplineGraph layout (#14433, DESIGN-SYSTEM §5.4)", () => {
     expect(reversed.nodes).toEqual(layoutOf(20).nodes)
   })
 
-  it("puts the root at the centre and every node inside the canvas", () => {
+  it("puts the root at the center and every node inside the canvas", () => {
     for (const size of sizes) {
       const layout = layoutOf(size)
       const root = layout.nodes.find((placed) => placed.depth === 0)
@@ -91,11 +91,11 @@ describe("SplineGraph layout (#14433, DESIGN-SYSTEM §5.4)", () => {
     }
   })
 
-  it("balances a radial layout about the centre", () => {
+  it("balances a radial layout about the center", () => {
     for (const size of sizes) {
       const layout = layoutOf(size)
       const ring = layout.nodes.filter((placed) => placed.depth === 1)
-      const meanX = ring.reduce((sum, placed) => sum + placed.x - layout.centre.x, 0) / ring.length
+      const meanX = ring.reduce((sum, placed) => sum + placed.x - layout.center.x, 0) / ring.length
       expect(Math.abs(meanX), `${size} nodes`).toBeLessThan((layout.rings[0] ?? 0) * 0.2)
     }
   })
@@ -173,12 +173,12 @@ describe("SplineGraph keyboard (#14433)", () => {
     expect(isSplineGraphKey("a")).toBe(false)
   })
 
-  it("starts at the centre and moves along edges", () => {
+  it("starts at the center and moves along edges", () => {
     expect(press(start, "ArrowRight").focusedId).toBe("personal")
     const team = press(start, "ArrowRight", "ArrowRight").focusedId
     expect(layout.edges.some((edge) => edge.from === "personal" && edge.to === team)).toBe(true)
     const teamNode = layout.nodes.find((placed) => placed.node.id === team)!
-    expect(teamNode.x).toBeGreaterThan(layout.centre.x)
+    expect(teamNode.x).toBeGreaterThan(layout.center.x)
     // Out to a member, and back along the same edge.
     const member = press(start, "ArrowRight", "ArrowRight", "ArrowRight").focusedId
     expect(layout.edges.some((edge) => edge.from === team && edge.to === member)).toBe(true)
@@ -288,7 +288,7 @@ describe("SplineGraph view (#14433, COMPONENT-LIBRARY §4.27)", () => {
 
 describe("SplineGraph styles (#14433)", () => {
   const css = darklitCss()
-  it("draws 1px splines on the void, with no shadow and no colour for selection", () => {
+  it("draws 1px splines on the void, with no shadow and no color for selection", () => {
     expect(css).toMatch(/\.oa-spline-graph \{\s*position: relative;[^}]*background: var\(--_void\)/)
     expect(css.slice(css.indexOf("SplineGraph (docs"))).not.toMatch(/shadow|blur|perspective|rotate3d/)
     expect(cssRule(css, ".oa-spline-graph-edge {")).toContain("stroke-width: 1px")

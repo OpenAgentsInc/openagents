@@ -10,9 +10,9 @@
 export const MARK = Object.freeze({
   /** Side of the square the mark is drawn in. */
   box: 64,
-  /** Horizontal centre of the ring and the bar. */
+  /** Horizontal center of the ring and the bar. */
   cx: 32,
-  /** Radius of the ring, measured to the centre of its stroke. */
+  /** Radius of the ring, measured to the center of its stroke. */
   ringRadius: 18,
   /** Stroke width of the ring and the bar. Round caps. */
   stroke: 5,
@@ -20,9 +20,9 @@ export const MARK = Object.freeze({
   gapHalfWidth: 10,
   /** Height of the ring's two ends. */
   gapY: 18,
-  /** Top of the bar, measured to the centre of its cap. */
+  /** Top of the bar, measured to the center of its cap. */
   barTop: 10,
-  /** Bottom of the bar, measured to the centre of its cap. */
+  /** Bottom of the bar, measured to the center of its cap. */
   barBottom: 32,
   /** Corner radius of the tile. */
   tileRadius: 14,
@@ -34,7 +34,7 @@ const rise = Math.sqrt(MARK.ringRadius ** 2 - MARK.gapHalfWidth ** 2) // √224
 
 /** Values that follow from `MARK`. */
 export const DERIVED = Object.freeze({
-  /** Ring centre. 32.96663 */
+  /** Ring center. 32.96663 */
   cy: MARK.gapY + rise,
   /** 33.749 */
   gapHalfAngleDeg: (Math.asin(MARK.gapHalfWidth / MARK.ringRadius) * 180) / Math.PI,
@@ -126,7 +126,7 @@ export interface MarkSvgOptions {
   readonly variant?: "glyph" | "tile" | undefined
   /** Rendered width and height in px. */
   readonly size?: number | undefined
-  /** Ink colour. The glyph defaults to `currentColor`, the tile to white. */
+  /** Ink color. The glyph defaults to `currentColor`, the tile to white. */
   readonly color?: string | undefined
   /** Tile fill. */
   readonly background?: string | undefined

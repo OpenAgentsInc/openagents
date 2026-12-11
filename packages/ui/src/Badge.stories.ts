@@ -28,7 +28,7 @@ export default defineStories({
     },
     Count: { args: { label: "12" } },
     Matrix: { matrix: { variant: "*", size: "*" } },
-    Colours: { matrix: { color: "*", variant: "*" } }
+    Colors: { matrix: { color: "*", variant: "*" } }
   },
   budget: { words: 2 }
 })

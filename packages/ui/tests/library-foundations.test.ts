@@ -22,7 +22,7 @@ describe("component library: foundations (#14429)", () => {
     expect(storyTree[0]?.group).toBe("Foundations")
     expect(storyTree[0]?.files.map((file) => file.title)).toEqual([
       "Blueprints",
-      "Colour",
+      "Color",
       "Copy",
       "Icons",
       "Motion",
@@ -52,7 +52,7 @@ describe("component library: foundations (#14429)", () => {
   })
 
   it("renders token values and contrast from the live tokens, and renders without them", async () => {
-    const resolved = resolveStory("foundations", "colour")
+    const resolved = resolveStory("foundations", "color")
     expect(resolved).toBeDefined()
     if (resolved === undefined) return
     const bare = await Effect.runPromise(
@@ -69,7 +69,7 @@ describe("component library: foundations (#14429)", () => {
     expect(live.html).toContain(formatRatio(contrastRatio(tokens["--oa-ink-primary"] ?? "", tokens["--oa-void"] ?? "")))
   })
 
-  it("computes WCAG contrast from computed colours", () => {
+  it("computes WCAG contrast from computed colors", () => {
     expect(parseColor("rgb(255, 255, 255)")).toEqual([255, 255, 255])
     expect(parseColor("rgba(0 0 0 / 0.5)")).toEqual([0, 0, 0])
     expect(parseColor("#fff")).toEqual([255, 255, 255])

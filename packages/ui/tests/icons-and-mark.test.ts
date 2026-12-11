@@ -137,7 +137,7 @@ describe("OpenAgentsMark (@openagentsinc/ui, #14435)", () => {
     expect(tile).toContain('fill="#ffffff"')
   })
 
-  it("takes an ink colour and the icon-weight stroke", async () => {
+  it("takes an ink color and the icon-weight stroke", async () => {
     const html = await mark({ variant: "glyph", size: 16, color: "var(--oa-ink-primary)", stroke: strokeForPx(1.5, 16) })
     expect(attrValues(html, "stroke")).toEqual(["var(--oa-ink-primary)", "var(--oa-ink-primary)"])
     expect(attrValues(html, "stroke-width")).toEqual(["6", "6"])
@@ -181,10 +181,10 @@ describe("Icon (@openagentsinc/ui, #14429)", () => {
       const html = await render((h) => Icon(h, { name: "gauge", size }))
       expect(html).toContain(`width="${size}" height="${size}"`)
     }
-    const labelled = await render((h) => Icon(h, { name: "audio-lines", label: "Voice" }))
-    expect(labelled).toContain('role="img"')
-    expect(labelled).toContain('aria-label="Voice"')
-    expect(labelled).not.toContain("aria-hidden")
+    const labeled = await render((h) => Icon(h, { name: "audio-lines", label: "Voice" }))
+    expect(labeled).toContain('role="img"')
+    expect(labeled).toContain('aria-label="Voice"')
+    expect(labeled).not.toContain("aria-hidden")
   })
 
   it("has every glyph of the feature and chrome vocabulary (DESIGN-SYSTEM §3.3, §3.4)", () => {

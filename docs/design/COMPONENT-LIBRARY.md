@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-07
 **Status:** Decision and specification. The library isn't built yet. It is phase 2 of the [transition roadmap](2026-12-07-TRANSITION-ROADMAP.md).
-**Companion:** [DESIGN-BIBLE.md](DESIGN-BIBLE.md) holds the rules. This document holds the tool, the catalogue, and the specification of every component.
+**Companion:** [DESIGN-BIBLE.md](DESIGN-BIBLE.md) holds the rules. This document holds the tool, the catalog, and the specification of every component.
 
 ## 1. Decision: build our own library, not Storybook
 
@@ -62,7 +62,7 @@ packages/ui/src/
     LibraryShell.ts           tree nav, canvas, controls, spec
     Controls.ts               panel generated from args
     Canvas.ts                 theme, viewport, ground, grid, reduced motion
-    pages/                    foundations: colour, type, radii, motion, icons, copy
+    pages/                    foundations: color, type, radii, motion, icons, copy
 apps/web/src/client/          route /library and /library/:group/:component/:story
 docs/design/                  the rules the pages cite
 ```
@@ -109,7 +109,7 @@ export default defineStories({
 The shell follows the design system it documents.
 
 - **Left:** a `ConnectorTree` of groups and components. The Ring at the top left toggles it.
-- **Centre:** the canvas on `#000000`. One story at a time, or the matrix.
+- **Center:** the canvas on `#000000`. One story at a time, or the matrix.
 - **Right:** an `InspectorCard` with controls, the tokens the component reads, and its word count.
 - **Top right:** `ValueChip`s for viewport (`390`, `768`, `1440`), ground (`void`, `surface-0`, `surface-1`), and reduced motion.
 - **Below the canvas:** the spec section, then do and don't pairs.
@@ -127,7 +127,7 @@ The shell follows the design system it documents.
 |---|---|---|
 | Every exported component has stories | Registry test compares `src/index.ts` exports with the registry | A component ships without a story |
 | Every story renders | `ssr` each story | A story throws |
-| Interaction | `HtmlPlay` on stories with `play` | Behaviour breaks |
+| Interaction | `HtmlPlay` on stories with `play` | Behavior breaks |
 | Word budget | Count rendered text per story | A story exceeds its slot budget |
 | Design lint | Computed styles per story: no drop shadow, radius on scale, font size at least 12 px, Inter on non-code | A component leaves the system |
 | Visual | Headless screenshot per story, compared with the baseline | Pixels change without an approved update |
@@ -135,13 +135,13 @@ The shell follows the design system it documents.
 
 ### 2.6 Rules for adding a component
 
-1. Check the catalogue in §3. Extend an existing component before adding one.
+1. Check the catalog in §3. Extend an existing component before adding one.
 2. Write the spec entry in §4 first: purpose, anatomy, states, tokens, words.
 3. Write the stories: default, every state, the matrix, 390 px.
 4. No CSS outside `packages/ui/styles`. No hex values. Tokens only.
 5. A surface team asks the Kit owner for a primitive. It doesn't add one locally.
 
-## 3. Catalogue
+## 3. Catalog
 
 Status: **new** (doesn't exist), **rework** (exists, fails `v2`), **ok** (minor token changes only), **delete**.
 
@@ -149,7 +149,7 @@ Status: **new** (doesn't exist), **rework** (exists, fails `v2`), **ok** (minor 
 
 | Page | Shows |
 |---|---|
-| Colour | Surface ladder, hairlines, ink ladder, semantic hues, contrast ratios |
+| Color | Surface ladder, hairlines, ink ladder, semantic hues, contrast ratios |
 | Type | The 7 steps, two-tone pair, tabular numbers, mono boundary |
 | Space and radius | 4 px grid, the 5 radii |
 | Motion | The curve, the 3 durations, dim, skeleton fill, reduced motion |
@@ -165,7 +165,7 @@ Status: **new** (doesn't exist), **rework** (exists, fails `v2`), **ok** (minor 
 | `RingGlyph` | new | `LoadingIndicator`, `LoadingDots`, `CircularProgress`, `StatusDot`, row avatars |
 | `InlinePair` | new | title plus description stacks |
 | `GlyphTile` | new | icon buttons in docks and hints |
-| `ValueChip` | new | labelled selects whose value explains itself |
+| `ValueChip` | new | labeled selects whose value explains itself |
 | `WordSwitcher` | new | 2 or 3 mode tabs on one surface |
 | `HintTriad` | new | `ItemDescription`, long tooltips |
 | `PanelHeader` | new | ad hoc panel titles |
@@ -226,7 +226,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 - **Purpose:** Show an agent, a thread, a step or a state. The one status primitive.
 - **Anatomy:** A circle, 10 px (12 or 14 on request), 1.25 px stroke.
 - **States:** `idle` (hollow, `--oa-ink-faint`). `working` (270° arc, `--oa-ink-primary`, 1.1 s linear rotation). `active` (solid dot or bright ring). `semantic` (hollow, stroke `--oa-sem-ok`, `-alert`, `-info` or `-warn`). `person` (8 px filled dot). `phase` (up to 3 concentric rings). `mark` (the brand ring).
-- **Rules:** Never filled with a semantic colour. Reduced motion: `working` stops rotating and brightens its top arc. Each state also differs in shape, so colour is never the only signal. Carries an accessible name (`Working`, `Connected`).
+- **Rules:** Never filled with a semantic color. Reduced motion: `working` stops rotating and brightens its top arc. Each state also differs in shape, so color is never the only signal. Carries an accessible name (`Working`, `Connected`).
 - **Words:** 0.
 
 ### 4.2 `InlinePair`
@@ -251,12 +251,12 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 
 ### 4.5 `HintTriad`
 - **Anatomy:** `GlyphTile`, name in `--oa-ink-primary`, one sentence in `--oa-ink-muted`, 12 px, at most 20 characters wide per line and 3 lines.
-- **Behaviour:** Appears after 300 ms hover, on keyboard focus, or on long press. Fades in 140 ms. One at a time. Also exposed as `aria-describedby`.
+- **Behavior:** Appears after 300 ms hover, on keyboard focus, or on long press. Fades in 140 ms. One at a time. Also exposed as `aria-describedby`.
 - **Words:** name at most 2, sentence at most 12.
 
 ### 4.6 `ValueChip`
 - **Anatomy:** Value text, then a 12 px chevron. 24 px high, 8 px radius, 1 px hairline, 13 px text.
-- **Rules:** No label and no colour. Opens a menu. Use it when the value names itself (`Opus`, `main`, `Weekly`). Otherwise use a labelled `Row`.
+- **Rules:** No label and no color. Opens a menu. Use it when the value names itself (`Opus`, `main`, `Weekly`). Otherwise use a labeled `Row`.
 - **Words:** at most 2.
 
 ### 4.7 `WordSwitcher`
@@ -272,7 +272,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 
 ### 4.9 `Badge`
 - **Anatomy:** 12 px text in `--oa-ink-body`, 1 px hairline, 8 px radius, no fill.
-- **Rules:** One per header at most. Never for status: use `RingGlyph`. Never coloured. Counts use `tabular-nums`.
+- **Rules:** One per header at most. Never for status: use `RingGlyph`. Never colored. Counts use `tabular-nums`.
 - **Words:** at most 2.
 
 ### 4.10 `Alert`
@@ -287,12 +287,12 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 
 ### 4.12 `Menu`, `Select`, `Popover`
 - **Anatomy:** `--oa-surface-1`, 1 px hairline, 12 px radius, no shadow. Items 32 px with 8 px radius.
-- **Behaviour:** Opening dims the content behind to 15%. Closes on escape, outside press and selection.
+- **Behavior:** Opening dims the content behind to 15%. Closes on escape, outside press and selection.
 - **Rules:** At most 7 items before grouping. Item labels at most 3 words. Destructive items are last, in coral text.
 
 ### 4.13 `Dialog`, `Drawer`, sheet
 - **Anatomy:** `--oa-surface-1`, hairline, 12 px radius, no shadow, no blur. A `PanelHeader` with a title of at most 3 words and `×`.
-- **Behaviour:** Dims the content behind. Enters in 220 ms. Focus is trapped and returns to the trigger.
+- **Behavior:** Dims the content behind. Enters in 220 ms. Focus is trapped and returns to the trigger.
 - **Rules:** No description under the title. At most 3 fields before `Advanced`. One primary button.
 
 ### 4.14 `Tooltip`
@@ -309,7 +309,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 
 ### 4.17 `InspectorCard`
 - **Anatomy:** 260 px wide, `--oa-surface-1`, hairline, 12 px radius, 16 px padding. `○ Name`, a divider, at most 4 bullets of at most 5 words, one summary line of at most 12 words, one full-width state button.
-- **Behaviour:** Layer 1. Appears on selection, never by default.
+- **Behavior:** Layer 1. Appears on selection, never by default.
 - **Words:** at most 35.
 
 ### 4.18 `EmptyMessage`
@@ -323,7 +323,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 ### 4.20 `ConnectorTree`
 - **Anatomy:** See DESIGN-SYSTEM §5.7. Row 22 px, indent 20 px, 1 px connector with an 8 px elbow.
 - **States:** rest (`--oa-ink-muted`), focus (`--oa-ink-primary`), open branch, disabled.
-- **Behaviour:** One branch open at a time. Siblings slide in 220 ms. Arrow keys move, right opens, left closes. `role="tree"`.
+- **Behavior:** One branch open at a time. Siblings slide in 220 ms. Arrow keys move, right opens, left closes. `role="tree"`.
 - **Words:** 1 or 2 per label.
 
 ### 4.21 `Message`
@@ -334,11 +334,11 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 - **Anatomy:** A 1 px `--oa-hairline` vertical rail. Each step: a `RingGlyph` on the rail and a 2-word title. Typed rows in the Structure view add a `GlyphTile`, a type word and one line of content.
 - **States per step:** pending (`idle`), running (`working`), done (`idle` in `--oa-ink-muted`), failed (coral ring), waiting on the user (amber ring).
 - **Forms:** linear, branch (sub-nodes `●` chosen and `○` not chosen), gap (dotted segment).
-- **Behaviour:** A step expands in place to show tool output, diffs or logs. Mono is allowed inside the expansion only.
+- **Behavior:** A step expands in place to show tool output, diffs or logs. Mono is allowed inside the expansion only.
 - **Words:** 2 per step title.
 
 ### 4.23 `Composer`
-- **Anatomy:** One row, 48 px, `--oa-surface-1`, hairline, 18 px radius. Left: `audio-lines`. Centre: text, placeholder "Ask anything". Right: `↑`, which becomes `■` while a turn runs.
+- **Anatomy:** One row, 48 px, `--oa-surface-1`, hairline, 18 px radius. Left: `audio-lines`. Center: text, placeholder "Ask anything". Right: `↑`, which becomes `■` while a turn runs.
 - **Rules:** Model, folder, permissions and attachments live behind one `···` or as `ValueChip`s inside it. Grows to at most 8 lines. No shadow.
 - **Words:** 2.
 
@@ -358,9 +358,9 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 
 ### 4.27 `SplineGraph`
 - **Anatomy:** A `#000000` canvas, an optional `#0D0D0F` halo, a central Ring, 1 px Bezier splines, and `RingGlyph` nodes with labels at 12 to 13 px.
-- **Behaviour:** Select a node to open an `InspectorCard`. Above 7 nodes, labels hide while work runs and show on focus. A dot grid appears only when the canvas pans. Above 12 nodes, offer a list with a filter field. With `fitWidth`, the map fits that width (320px and up) and never pans sideways.
+- **Behavior:** Select a node to open an `InspectorCard`. Above 7 nodes, labels hide while work runs and show on focus. A dot grid appears only when the canvas pans. Above 12 nodes, offer a list with a filter field. With `fitWidth`, the map fits that width (320px and up) and never pans sideways.
 - **Accessibility:** Arrow keys move between connected nodes. The same data is exposed as a list for screen readers.
-- **Rules:** Selection by luminance, not colour. No glow, no 3D.
+- **Rules:** Selection by luminance, not color. No glow, no 3D.
 
 ### 4.28 `SettingsSection`
 - **Anatomy:** A title at `--text-heading`, then `Row`s. An `Advanced` fold at the end when needed.

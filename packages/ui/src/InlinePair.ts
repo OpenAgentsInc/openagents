@@ -4,7 +4,7 @@ import { checkWordBudget } from "./WordBudget.ts"
 /**
  * The two-tone inline pair (docs/design/COMPONENT-LIBRARY.md §4.2).
  *
- * States a thing and its value on one line: bright for the thing, grey for the
+ * States a thing and its value on one line: bright for the thing, gray for the
  * value. It replaces a title stacked on a description. It never wraps. The
  * muted part truncates first.
  */

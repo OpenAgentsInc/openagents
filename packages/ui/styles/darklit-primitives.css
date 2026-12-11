@@ -3,7 +3,7 @@
  *
  * Every value reads a `--oa-*` token with a literal fallback, so the file works
  * before and after the token files land. The literals live only in the alias
- * block below. Rules: Darklit only, no drop shadows, semantic colour as a
+ * block below. Rules: Darklit only, no drop shadows, semantic color as a
  * stroke only, Inter, nothing under 12px, radii 0/8/12/18–20/9999, one curve at
  * 140/220/1100ms, and a still form for every animation.
  */
@@ -502,7 +502,7 @@
     overscroll-behavior: contain;
     background: var(--_void);
   }
-  /* A column starts at the top. Centring it hides the first rows above the
+  /* A column starts at the top. Centering it hides the first rows above the
      scroll start once the sections are taller than the pane. */
   .oa-settings-shell[data-layout="stack"] {
     flex-direction: column;
@@ -1523,7 +1523,7 @@
   .oa-inspector-card-action:not(:disabled):active {
     transform: scale(0.98);
   }
-  /* Done: a green check stroke and a quiet label. The colour is never a fill. */
+  /* Done: a green check stroke and a quiet label. The color is never a fill. */
   .oa-inspector-card-action[data-done="true"] {
     color: var(--_ink-body);
   }
@@ -2070,23 +2070,23 @@
   .oa-spline-graph-node > .oa-ring[data-state="active"][data-form="ring"] {
     background-color: var(--_void);
   }
-  /* The centre is the Ring itself: a larger, brighter circle. */
-  .oa-spline-graph-node[data-centre="true"] {
+  /* The center is the Ring itself: a larger, brighter circle. */
+  .oa-spline-graph-node[data-center="true"] {
     width: 40px;
     height: 40px;
     margin: -20px 0 0 -20px;
     border: 1px solid var(--_ink-body);
     background: var(--_void);
   }
-  .oa-spline-graph-node[data-centre="true"][data-ring="idle"]:not([data-kind="person"]) > .oa-ring {
+  .oa-spline-graph-node[data-center="true"][data-ring="idle"]:not([data-kind="person"]) > .oa-ring {
     display: none;
   }
   .oa-spline-graph-node[data-selected="true"],
   .oa-spline-graph-node[data-focused="true"] {
     color: var(--_ink-primary);
   }
-  .oa-spline-graph-node[data-centre="true"][data-selected="true"],
-  .oa-spline-graph-node[data-centre="true"][data-focused="true"] {
+  .oa-spline-graph-node[data-center="true"][data-selected="true"],
+  .oa-spline-graph-node[data-center="true"][data-focused="true"] {
     border-color: var(--_ink-primary);
   }
   .oa-spline-graph-node[data-near="false"] {
@@ -2137,7 +2137,7 @@
   .oa-spline-graph-node[data-label-side="below"] > .oa-spline-graph-label {
     top: calc(100% + 2px);
   }
-  .oa-spline-graph-node[data-centre="true"] > .oa-spline-graph-label {
+  .oa-spline-graph-node[data-center="true"] > .oa-spline-graph-label {
     top: calc(100% + 6px);
     color: var(--_ink-primary);
   }
@@ -2191,7 +2191,7 @@
     display: flex;
     gap: 8px;
   }
-  /* A tile sits beside a 28px button here, so it takes that size and one centre line. */
+  /* A tile sits beside a 28px button here, so it takes that size and one center line. */
   .oa-spline-graph-corner {
     align-items: center;
   }

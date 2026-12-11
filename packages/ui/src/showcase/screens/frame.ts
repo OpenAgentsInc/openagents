@@ -96,7 +96,7 @@ export const ScreenFrame = (h: StoryH, host: ScreenHost, options: ScreenFrameOpt
       )
     )
 
-/** The main pane. `narrow` centres a reading column, as a thread does. */
+/** The main pane. `narrow` centers a reading column, as a thread does. */
 export const ScreenPane = (
   h: StoryH,
   options: { readonly narrow?: boolean | undefined; readonly children: ReadonlyArray<ScreenNode> }

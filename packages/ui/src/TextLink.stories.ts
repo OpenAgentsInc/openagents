@@ -4,7 +4,7 @@ import { TextLink } from "./TextLink.ts"
 export default defineStories({
   group: "Primitives",
   title: "TextLink",
-  spec: "DESIGN-BIBLE.md#31-colour",
+  spec: "DESIGN-BIBLE.md#31-color",
   status: "draft",
   tokens: ["--oa-ink-primary", "--oa-hairline-strong"],
   args: {

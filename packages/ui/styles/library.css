@@ -5,7 +5,7 @@
  *
  * Every value reads a `--oa-*` token. Until the token files land, each alias
  * falls back to the semantic variable it replaces, so this file holds no
- * colour literal of its own.
+ * color literal of its own.
  */
 
 @layer oa.workbench {
@@ -145,7 +145,7 @@
     color: var(--_ink-body);
   }
 
-  /* Centre: the bar and the canvas. */
+  /* Center: the bar and the canvas. */
   .oa-lib-main {
     display: grid;
     grid-template-rows: 48px minmax(0, 1fr);

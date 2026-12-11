@@ -19,7 +19,7 @@ import { WordSwitcher } from "./WordSwitcher.ts"
 /**
  * The Environments map (docs/design/DESIGN-SYSTEM.md §5.4, roadmap 6.2).
  *
- * You at the centre, with your machines, sandboxes and accounts as ring nodes
+ * You at the center, with your machines, sandboxes and accounts as ring nodes
  * on one `SplineGraph`. Selecting a node opens its inspector: the name, at
  * most 4 facts, one state button, a `···` menu and a closed `Details` block
  * for internals. The web page and the app pane both draw this.
@@ -90,7 +90,7 @@ export interface TopologyItem<Msg> {
 export interface EnvironmentsTopologyMapOptions<Msg, R = never> {
   /** A prefix for the keys of the components inside. */
   readonly key: string
-  /** The centre. Defaults to `You`. */
+  /** The center. Defaults to `You`. */
   readonly centreLabel?: string | undefined
   readonly items: ReadonlyArray<TopologyItem<Msg>>
   readonly state: TopologyMapState
@@ -130,7 +130,7 @@ export const filterTopologyItems = <Item extends { readonly kind: TopologyNodeKi
     ? items
     : items.filter((item) => item.kind === (mode === "machines" ? "machine" : "sandbox"))
 
-/** The graph of a set of items: you at the centre, one spoke to each. */
+/** The graph of a set of items: you at the center, one spoke to each. */
 export const topologyGraph = (
   items: ReadonlyArray<{
     readonly id: string

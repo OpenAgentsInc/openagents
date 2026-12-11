@@ -263,13 +263,13 @@ describe("darklit-shell-nav.css follows the system (#14431)", () => {
     }
   })
 
-  it("reads tokens only: no literal colour, gradient or light-mode branch", () => {
+  it("reads tokens only: no literal color, gradient or light-mode branch", () => {
     expect(css.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([])
     expect(css).not.toMatch(/rgba?\(|gradient\(/)
     expect(css).not.toMatch(/prefers-color-scheme|data-theme/)
   })
 
-  it("never fills with a semantic colour", () => {
+  it("never fills with a semantic color", () => {
     expect([...css.matchAll(/background(?:-color)?:\s*var\(--oa-sem-[a-z]+\)/g)]).toEqual([])
   })
 

@@ -102,7 +102,7 @@
  * ========================================================================== */
 
 .dk-surface {
-  /* Colours come from the Darklit tokens. There is one palette and no light branch. */
+  /* Colors come from the Darklit tokens. There is one palette and no light branch. */
   /* Send and WorkingMark use inverted ink. */
   --dk-fill-brand: var(--oa-ink-primary);
   --dk-fill-brand-icon-only: var(--oa-ink-primary);

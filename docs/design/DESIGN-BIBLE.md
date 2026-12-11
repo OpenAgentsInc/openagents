@@ -12,7 +12,7 @@ This is the one document to read before you design or build any OpenAgents surfa
 | [DESIGN-THEORY.md](DESIGN-THEORY.md) | Why: 7 axioms and 5 corollaries |
 | [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) | Exact tokens, scales, blueprints, contracts |
 | [COPY-AND-ICON-PLAYBOOK.md](COPY-AND-ICON-PLAYBOOK.md) | Word budgets and review rules |
-| [COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md) | The library tool, catalogue and component specs |
+| [COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md) | The library tool, catalog and component specs |
 | [tokens.limit.css](tokens.limit.css) | Reference CSS |
 | [MARK.md](MARK.md) | The power symbol: exact geometry, generator, usage |
 | [REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md) | Study of 13 concept videos |
@@ -40,7 +40,7 @@ Three tests apply to anything on screen:
 | 1 | **Void is the material.** | The ground is `#000000`. Don't fill it. No boxes inside boxes. |
 | 2 | **The Ring is the primitive.** | `○` is an agent, a thread, a step, a node. `◠` is working. `●` is a person or the current item. |
 | 3 | **Icons and topology replace prose.** | A rail, a spline or a glyph says what a sentence would. |
-| 4 | **Two tones of Inter.** | Bright for the thing, grey for its value. Luminance is the hierarchy. |
+| 4 | **Two tones of Inter.** | Bright for the thing, gray for its value. Luminance is the hierarchy. |
 | 5 | **Presence is motion.** | The Orb moves when the agent listens, thinks or speaks. No text says so. |
 | 6 | **Two layers.** | Layer 0 is what you need now. Layer 1 is one action away. |
 | 7 | **Draw relationships.** | Teams, machines, projects and swarms are graphs, not tables. |
@@ -56,7 +56,7 @@ Reasons and evidence: [DESIGN-THEORY.md](DESIGN-THEORY.md).
 
 Exact values: [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) §1 to §4.
 
-### 3.1 Colour
+### 3.1 Color
 
 | Role | Token | Value |
 |---|---|---|
@@ -80,11 +80,11 @@ Exact values: [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) §1 to §4.
 The theme is named **Darklit**. It is the only theme. There is no light mode.
 
 **Rules**
-- Colour appears only as a ring stroke, a 6 px dot, or an icon stroke. Never as a fill, a pill, a button, a link or a background.
+- Color appears only as a ring stroke, a 6 px dot, or an icon stroke. Never as a fill, a pill, a button, a link or a background.
 - One inverted element per view: `--oa-ink-primary` fill with `--oa-ink-inverse` text.
 - No drop shadows. No glows. No gradients, except the Orb and the specular rim.
 - No blue chrome. Links are `--oa-ink-primary` with a hairline underline.
-- Every colour in code is a token. No hex values outside the token files.
+- Every color in code is a token. No hex values outside the token files.
 - Contrast: text a person must read uses primary or body ink. Muted ink is for values and hints at 12 px and above. Muted ink is `#78787E`, 4.8:1 on `#000000`, which passes WCAG AA (decision D8). Faint ink is never used for text a person must read. It is for decoration, idle rings and disabled states.
 
 ### 3.2 Type
@@ -142,7 +142,7 @@ The theme is named **Darklit**. It is the only theme. There is no light mode.
 | `●` small | A person |
 | `◎` nested | Phases completed |
 
-A ring replaces every spinner, status pill, status badge, coloured dot and row avatar.
+A ring replaces every spinner, status pill, status badge, colored dot and row avatar.
 
 ## Part 4: Words
 
@@ -234,11 +234,11 @@ Full blueprints: [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) §5.
 - **A form:** a sheet with at most 3 fields, then `Advanced`. Never an inline form on Layer 0.
 - **Help:** a hint on focus. Never a subtitle.
 - **A suggestion:** a dismissable, sourced card. Never an unprompted banner.
-- **An overlay:** dim the rest. Never a shadow, a blur or a scrim colour.
+- **An overlay:** dim the rest. Never a shadow, a blur or a scrim color.
 
 ## Part 6: Components
 
-The catalogue and every component's specification are in [COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md) §3 and §4. The live library runs at `/library` once phase 2 of the roadmap lands.
+The catalog and every component's specification are in [COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md) §3 and §4. The live library runs at `/library` once phase 2 of the roadmap lands.
 
 **Rules for components**
 - Use a kit component. If it doesn't fit, extend it in the kit. Don't build a local copy.
@@ -249,7 +249,7 @@ The catalogue and every component's specification are in [COMPONENT-LIBRARY.md](
 ## Part 7: Accessibility
 
 - **Names:** every icon-only control, ring and graph node has an accessible name. Screen-reader text is protected from word cuts.
-- **Colour is never the only signal.** Ring states differ in shape or motion as well as hue.
+- **Color is never the only signal.** Ring states differ in shape or motion as well as hue.
 - **Keyboard:** everything works from the keyboard. Trees use arrow keys. Graphs move along edges. Focus is visible as a strong hairline.
 - **Hints** are exposed with `aria-describedby`, so removing visible descriptions removes nothing for assistive technology.
 - **Graphs and canvases** expose the same data as a list.
@@ -271,7 +271,7 @@ The catalogue and every component's specification are in [COMPONENT-LIBRARY.md](
 | **Gamebuilder** | The same tokens. The HUD is a name and one ring. |
 | **CLI** | Top-level help is one line per command. Word budgets apply to top-level help only, not to subcommand help (decision D5). |
 
-Native colour values are generated from `packages/ui/src/Theme.ts`. They are never typed by hand.
+Native color values are generated from `packages/ui/src/Theme.ts`. They are never typed by hand.
 
 **Flag-off surfaces.** A surface behind a feature flag is redesigned when the flag turns on. The flag can't turn on before the surface passes this bible (decision D6).
 
@@ -291,7 +291,7 @@ Before you merge a change to any surface:
 
 - [ ] Ground is `#000000` and nothing is boxed inside a box.
 - [ ] The page doesn't bounce. Only the inner container scrolls.
-- [ ] No drop shadow, glow, gradient or filled colour.
+- [ ] No drop shadow, glow, gradient or filled color.
 - [ ] Inter everywhere except code content.
 - [ ] Nothing under 12 px. No uppercase labels.
 - [ ] Radii are 0, 8, 12, 18 to 20 or 9999.

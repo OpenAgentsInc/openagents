@@ -38,7 +38,7 @@ export interface StoryGroupEntry {
   readonly files: ReadonlyArray<StoryFile>
 }
 
-/** The groups that have at least one component, in catalogue order. */
+/** The groups that have at least one component, in catalog order. */
 export const storyTree: ReadonlyArray<StoryGroupEntry> = storyGroups.flatMap((group) => {
   const files = storyFiles.filter((file) => file.group === group)
   const first = files[0]

@@ -1,6 +1,6 @@
 /* Showcase screens (packages/ui/src/showcase/screens): the layout of a
  * 1440 by 900 frame around kit components. Fixtures for the library, not
- * product surfaces. Tokens only. No shadows, gradients or fills of colour.
+ * product surfaces. Tokens only. No shadows, gradients or fills of color.
  */
 @layer oa.workbench {
   .oa-screen {

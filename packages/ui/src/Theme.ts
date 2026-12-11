@@ -20,7 +20,7 @@ export const DEFAULT_COLOR_THEME_ID: UiColorThemeId = "darklit"
  * declares the same values as `--oa-*` CSS variables, and
  * `tests/darklit-tokens.test.ts` keeps the two in step with
  * `docs/design/tokens.limit.css`. Native shells (Electron, iOS, Android) and
- * self-contained HTML documents read colours from here. Never type them by hand.
+ * self-contained HTML documents read colors from here. Never type them by hand.
  */
 export const DARKLIT_TOKENS = {
   void: "#000000",

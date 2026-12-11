@@ -48,7 +48,7 @@ export default defineStories({
     Busy: { args: { loading: true, label: "Saving" } },
     Disabled: { args: { disabled: true } },
     Matrix: { matrix: { variant: "*", size: "*" } },
-    Colours: { matrix: { color: "*", variant: "*" } },
+    Colors: { matrix: { color: "*", variant: "*" } },
     Icon: {
       render: (h, args) =>
         Button(h, {

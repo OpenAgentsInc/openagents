@@ -15,8 +15,8 @@ export interface OpenAgentsMarkOptions extends BrandMarkOptions {
   /** Draw filled paths instead of strokes. */
   readonly outline?: boolean | undefined
   /**
-   * Ink colour. The tile defaults to white, the glyph to `currentColor`. Use an
-   * ink token; the mark never takes a semantic colour (MARK.md §5).
+   * Ink color. The tile defaults to white, the glyph to `currentColor`. Use an
+   * ink token; the mark never takes a semantic color (MARK.md §5).
    */
   readonly color?: string | undefined
   /**

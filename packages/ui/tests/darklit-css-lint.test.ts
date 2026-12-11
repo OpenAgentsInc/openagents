@@ -24,7 +24,7 @@ describe("darklit-primitives.css follows the system (#14429)", () => {
     expect(css).not.toMatch(/prefers-color-scheme|data-theme/)
   })
 
-  it("keeps literal colours in the alias block and reads tokens everywhere else", () => {
+  it("keeps literal colors in the alias block and reads tokens everywhere else", () => {
     expect(aliasEnd).toBeGreaterThan(0)
     const outside = rules.replace(/var\(--oa-tree-line, rgba\(255, 255, 255, 0\.3\)\)/, "")
     expect(outside.match(/#[0-9a-fA-F]{3,8}\b/g)?.filter((hex) => hex !== "#000") ?? []).toEqual([])
@@ -32,7 +32,7 @@ describe("darklit-primitives.css follows the system (#14429)", () => {
     expect(css).toContain("--_ink-muted: var(--oa-ink-muted, #78787e)")
   })
 
-  it("never fills with a semantic colour", () => {
+  it("never fills with a semantic color", () => {
     const fills = [...rules.matchAll(/background(?:-color)?:\s*var\(--_sem-[a-z]+\)/g)]
     expect(fills).toEqual([])
   })

@@ -33,15 +33,15 @@ const rows = (
     })
   )
 
-/** Colour: the surface ladder, hairlines, the ink ladder, semantic hues and contrast on the void. */
+/** Color: the surface ladder, hairlines, the ink ladder, semantic hues and contrast on the void. */
 export default defineStories({
   group: "Foundations",
-  title: "Colour",
-  spec: "DESIGN-BIBLE.md#31-colour",
+  title: "Color",
+  spec: "DESIGN-BIBLE.md#31-color",
   status: "stable",
   layout: "fill",
   render: (h, _args, ctx) =>
-    h.div.class("oa-lib-page").attrs({ "data-testid": "library-page-colour" }).children(
+    h.div.class("oa-lib-page").attrs({ "data-testid": "library-page-color" }).children(
       h.section.class("oa-lib-section").children(h.h3("Surface"), rows(h, surfaceTokens, "block", ctx.tokens)),
       h.section.class("oa-lib-section").children(h.h3("Hairline"), rows(h, hairlineTokens, "line", ctx.tokens)),
       h.section.class("oa-lib-section").children(

@@ -5,7 +5,7 @@
    [data-theme="light"] rules or prefers-color-scheme branches (DESIGN-SYSTEM §2.5).
 
    The --oa-* tokens and the --color-* semantic mapping live in
-   variables-semantic.css. This file holds the theme-level colour literals that
+   variables-semantic.css. This file holds the theme-level color literals that
    aren't tokens: code syntax and diff tints.
 
    The selectors don't depend on an attribute value, so a document that still

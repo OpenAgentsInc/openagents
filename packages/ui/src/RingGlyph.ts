@@ -5,7 +5,7 @@ import type { Html } from "effect/ui/html"
  * docs/design/COMPONENT-LIBRARY.md §4.1).
  *
  * One status primitive for agents, threads, steps and graph nodes. It replaces
- * spinners, status pills, status dots and row avatars. Semantic colour is a
+ * spinners, status pills, status dots and row avatars. Semantic color is a
  * stroke only, never a fill. Every state has its own shape or motion, and every
  * ring carries an accessible name unless it is marked decorative.
  */
@@ -77,8 +77,8 @@ export const ringGlyphLabel = (options?: RingGlyphOptions | undefined): string =
 const STROKE = 1.25
 
 const phaseRings = <Msg>(h: Html.H<Msg>, size: number, phases: number) => {
-  const centre = size / 2
-  const outer = centre - STROKE / 2
+  const center = size / 2
+  const outer = center - STROKE / 2
   const gap = outer / 3
   // The newest finished phase is the outermost ring, and it draws in.
   const radii = [outer, outer - gap, outer - gap * 2].slice(0, phases)
@@ -95,8 +95,8 @@ const phaseRings = <Msg>(h: Html.H<Msg>, size: number, phases: number) => {
       ...radii.map((r, index) =>
         h.circle.attrs({
           class: index === 0 ? "oa-ring-phase oa-ring-phase-outer" : "oa-ring-phase",
-          cx: String(centre),
-          cy: String(centre),
+          cx: String(center),
+          cy: String(center),
           r: r.toFixed(3),
           pathLength: "1",
           "stroke-width": index === 0 ? String(STROKE) : "1"

@@ -2,7 +2,7 @@
  * 2026-12-07 transition roadmap, phase 4.7 to 4.9): the in-app voice stage,
  * the empty chat, the gates and the banners.
  *
- * Tokens only. No shadows, glows, gradients or fills of colour.
+ * Tokens only. No shadows, glows, gradients or fills of color.
  */
 @layer oa.workbench {
   /* =============================================
@@ -117,7 +117,7 @@
   .oa-voice-panel .oa-voice-transcript-empty {
     min-height: 0;
   }
-  /* No bubbles and no role labels: your words are bright, the agent's are grey. */
+  /* No bubbles and no role labels: your words are bright, the agent's are gray. */
   .oa-voice-panel .oa-voice-turn {
     max-width: none;
     padding: 0;

@@ -6,7 +6,7 @@ import type { UiSlot } from "./types.ts"
  * Navigation from the mark (docs/design/DESIGN-SYSTEM.md §5.7).
  *
  * On phone and in focus mode the mark at the top left opens the destination
- * tree. The content behind it dims to `--oa-dim`. There is no scrim colour,
+ * tree. The content behind it dims to `--oa-dim`. There is no scrim color,
  * blur or shadow. The mark, a press outside and Escape close it.
  */
 export interface NavTreeOptions<Msg> {

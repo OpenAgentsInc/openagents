@@ -17,7 +17,7 @@ export interface AlertOptions<Msg, R = never> {
   readonly attrs?: Record<string, string | undefined> | undefined
 }
 
-/** The ring stroke for each alert colour. Neutral alerts draw a plain bright ring. */
+/** The ring stroke for each alert color. Neutral alerts draw a plain bright ring. */
 const alertTone = (color: AlertColor): RingGlyphTone | undefined => {
   switch (color) {
     case "warning":

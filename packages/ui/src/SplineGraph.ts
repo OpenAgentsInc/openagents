@@ -104,7 +104,7 @@ export interface SplineGraphPlacedNode {
   readonly node: SplineGraphNode
   readonly x: number
   readonly y: number
-  /** 0 for the centre. */
+  /** 0 for the center. */
   readonly depth: number
   readonly parentId: string | null
   readonly labelSide: SplineGraphLabelSide
@@ -129,7 +129,7 @@ export interface SplineGraphLayout {
   readonly width: number
   readonly height: number
   readonly rootId: string | null
-  readonly centre: { readonly x: number; readonly y: number }
+  readonly center: { readonly x: number; readonly y: number }
   /** The radius of each ring of a radial layout, nearest first. */
   readonly rings: ReadonlyArray<number>
   readonly nodes: ReadonlyArray<SplineGraphPlacedNode>
@@ -139,7 +139,7 @@ export interface SplineGraphLayout {
 export interface SplineGraphLayoutInput {
   readonly nodes: ReadonlyArray<SplineGraphNode>
   readonly edges: ReadonlyArray<SplineGraphEdge>
-  /** The centre of a radial layout, or the root of a tree. Defaults to the first node. */
+  /** The center of a radial layout, or the root of a tree. Defaults to the first node. */
   readonly rootId?: string | undefined
   readonly layout?: SplineGraphLayoutKind | undefined
   /** Work is running: above 7 nodes, labels wait for hover or focus. */
@@ -207,11 +207,11 @@ const spanningTree = (
 ): TreeNode => {
   const order = new Map(nodes.map((node, index) => [node.id, index] as const))
   const byId = new Map(nodes.map((node) => [node.id, node] as const))
-  const neighbours = new Map<string, Array<string>>()
+  const neighbors = new Map<string, Array<string>>()
   for (const edge of edges) {
     if (!byId.has(edge.from) || !byId.has(edge.to) || edge.from === edge.to) continue
-    neighbours.set(edge.from, [...(neighbours.get(edge.from) ?? []), edge.to])
-    neighbours.set(edge.to, [...(neighbours.get(edge.to) ?? []), edge.from])
+    neighbors.set(edge.from, [...(neighbors.get(edge.from) ?? []), edge.to])
+    neighbors.set(edge.to, [...(neighbors.get(edge.to) ?? []), edge.from])
   }
   const groupOrder = new Map<string, number>()
   for (const node of nodes) {
@@ -231,7 +231,7 @@ const spanningTree = (
   while (frontier.length > 0) {
     const next: Array<TreeNode> = []
     for (const parent of frontier) {
-      for (const id of sortChildren(neighbours.get(parent.node.id) ?? [])) {
+      for (const id of sortChildren(neighbors.get(parent.node.id) ?? [])) {
         if (seen.has(id)) continue
         seen.add(id)
         const child: TreeNode = {
@@ -263,7 +263,7 @@ const emptyLayout = (kind: SplineGraphLayoutKind): SplineGraphLayout => ({
   width: 0,
   height: 0,
   rootId: null,
-  centre: { x: 0, y: 0 },
+  center: { x: 0, y: 0 },
   rings: [],
   nodes: [],
   edges: []
@@ -275,8 +275,8 @@ interface Satellites {
 }
 
 /** How a node's children fan out around it: the arc's radius and the angle between two of them. */
-const satellitesOf = (count: number, labelled: boolean): Satellites => {
-  const pitch = labelled ? LABEL_PITCH + 4 : DOT_PITCH
+const satellitesOf = (count: number, labeled: boolean): Satellites => {
+  const pitch = labeled ? LABEL_PITCH + 4 : DOT_PITCH
   const step = count <= 1 ? 0 : Math.min(Math.PI / 6, (Math.PI * 5) / 6 / (count - 1))
   const radius = step === 0 ? SATELLITE : Math.max(SATELLITE, pitch / (2 * Math.sin(step / 2)))
   return { radius, step }
@@ -424,7 +424,7 @@ const radialLayout = (
     }
   }
 
-  // The canvas is symmetric about the centre, so the central Ring stays in the middle.
+  // The canvas is symmetric about the center, so the central Ring stays in the middle.
   let halfWidth = compact ? 64 : 96
   let halfHeight = 72
   for (const { tree: node, x, y, side, width: fitted } of raw) {
@@ -461,7 +461,7 @@ const radialLayout = (
     const ux = Math.cos(entry.out) * squash
     const uy = Math.sin(entry.out)
     const reach = entry.reach * 0.42
-    // From the centre: leave flat, arrive along the spoke. From a parent: leave
+    // From the center: leave flat, arrive along the spoke. From a parent: leave
     // along the parent's own direction, arrive straight.
     const parentOut = outOf.get(parent.node.id)?.out ?? 0
     const fromX = parent.depth === 0 ? ux : Math.cos(parentOut) * squash
@@ -481,7 +481,7 @@ const radialLayout = (
     width: cx * 2,
     height: cy * 2,
     rootId: tree.node.id,
-    centre: { x: cx, y: cy },
+    center: { x: cx, y: cy },
     rings: [radius, ...(reachMost > radius ? [Math.ceil(reachMost)] : [])],
     nodes: placed,
     edges
@@ -539,7 +539,7 @@ const treeLayout = (tree: TreeNode, total: number, running: boolean): SplineGrap
     width: PAD * 2 + 16 + depthMost * TREE_COLUMN + LABEL_GAP + SPLINE_GRAPH_LABEL_WIDTH,
     height: PAD * 2 + Math.max(1, row) * TREE_ROW,
     rootId: tree.node.id,
-    centre: { x: PAD + 8, y: round(rootY) },
+    center: { x: PAD + 8, y: round(rootY) },
     rings: [],
     nodes: placed,
     edges
@@ -584,7 +584,7 @@ const directions: Record<string, readonly [number, number]> = {
 /**
  * The next state for a key. Arrow keys move along edges to the connected node
  * that lies in that direction, then between siblings. Enter selects, Escape
- * clears and Home returns to the centre.
+ * clears and Home returns to the center.
  */
 export const splineGraphKey = (
   layout: SplineGraphLayout,
@@ -662,8 +662,8 @@ export const splineGraphStateLabel = (node: SplineGraphNode): string =>
 export const splineGraphNodeName = (node: SplineGraphNode): string =>
   `${node.label}, ${splineGraphStateLabel(node)}`
 
-const ringOf = (node: SplineGraphNode, centre: boolean): RingGlyphOptions => {
-  const size = centre ? 14 : 10
+const ringOf = (node: SplineGraphNode, center: boolean): RingGlyphOptions => {
+  const size = center ? 14 : 10
   if (node.kind === "person") return { state: "person", size, decorative: true }
   switch (node.ring ?? "idle") {
     case "idle":
@@ -742,7 +742,7 @@ export interface SplineGraphOptions<Msg, R = never> {
   readonly rail?: UiSlot<Msg, R> | undefined
   /** Glyph tiles in the top right corner, such as `+`. */
   readonly corner?: UiSlot<Msg, R> | undefined
-  /** Draws the halo behind the centre. Defaults to true for a radial layout. */
+  /** Draws the halo behind the center. Defaults to true for a radial layout. */
   readonly halo?: boolean | undefined
   /**
    * Forces the dot grid on or off. By default the grid shows only while the
@@ -835,8 +835,8 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
               layoutKind === "radial" && options.halo !== false && layout.rings.length > 0
                 ? h.circle.attrs({
                   class: "oa-spline-graph-halo",
-                  cx: String(layout.centre.x),
-                  cy: String(layout.centre.y),
+                  cx: String(layout.center.x),
+                  cy: String(layout.center.y),
                   r: String(Math.min(88, Math.round((layout.rings[0] ?? 0) * 0.56)))
                 })
                 : null,
@@ -850,7 +850,7 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
             ),
           ...layout.nodes.map((placed) => {
             const node = placed.node
-            const centre = placed.depth === 0
+            const center = placed.depth === 0
             const isSelected = node.id === selectedId
             return h.div
               .key(`node-${node.id}`)
@@ -862,7 +862,7 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
                 "aria-pressed": isSelected ? "true" : "false",
                 "data-kind": node.kind ?? "thing",
                 "data-ring": node.ring ?? "idle",
-                "data-centre": centre ? "true" : undefined,
+                "data-center": center ? "true" : undefined,
                 "data-selected": isSelected ? "true" : undefined,
                 "data-focused": node.id === focusedId ? "true" : undefined,
                 "data-near": selectedId === null ? undefined : near.has(node.id) ? "true" : "false",
@@ -873,7 +873,7 @@ export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraph
               .style({ left: `${placed.x}px`, top: `${placed.y}px` })
               .on("click", options.onState(splineGraphPress({ ...state, selectedId, focusedId }, node.id)))
               .children(
-                RingGlyph(h, ringOf(node, centre)),
+                RingGlyph(h, ringOf(node, center)),
                 placed.labelWidth !== undefined
                   ? h.span
                     .class("oa-spline-graph-label")

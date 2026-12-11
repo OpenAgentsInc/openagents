@@ -7,15 +7,15 @@ import { checkWordBudget } from "./WordBudget.ts"
  * docs/design/COMPONENT-LIBRARY.md §4.6).
  *
  * A control that shows its own value: `Weekly`, `Opus`, `main`. It has no
- * visible label and no colour, and it opens a menu. Use it when the value
- * names itself. Otherwise use a labelled `Row`.
+ * visible label and no color, and it opens a menu. Use it when the value
+ * names itself. Otherwise use a labeled `Row`.
  */
 export interface ValueChipOptions<Msg> {
   readonly key?: string | undefined
   /** The value. At most 2 words. */
   readonly value: string
   /**
-   * The value is a name the person or a catalogue chose (a model, a folder, a
+   * The value is a name the person or a catalog chose (a model, a folder, a
    * branch), not copy we wrote. It truncates and is not checked against the
    * word budget.
    */

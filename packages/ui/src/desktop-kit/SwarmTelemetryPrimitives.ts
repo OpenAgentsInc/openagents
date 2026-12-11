@@ -460,7 +460,7 @@ export const SwarmEmpty = <Msg>(h: Html.H<Msg>, options: SwarmEmptyOptions<Msg>)
         : null
     )
 
-/** The id of the centre node of the swarm graph: this machine. */
+/** The id of the center node of the swarm graph: this machine. */
 export const SWARM_TOPOLOGY_SELF_ID = "you"
 
 export interface SwarmTopologyPeer {
@@ -473,7 +473,7 @@ export interface SwarmTopologyPeer {
   readonly lan: boolean
 }
 
-/** The swarm as a graph: this machine at the centre, each peer a ring around it. */
+/** The swarm as a graph: this machine at the center, each peer a ring around it. */
 export const swarmTopology = (
   peers: ReadonlyArray<SwarmTopologyPeer>
 ): { readonly nodes: ReadonlyArray<SplineGraphNode>; readonly edges: ReadonlyArray<SplineGraphEdge> } => ({
@@ -504,7 +504,7 @@ export interface SwarmTopologyGraphOptions<Msg> {
 
 /**
  * The swarm topology (docs/design/COMPONENT-LIBRARY.md §4.27): you at the
- * centre, peers as ring nodes, working arcs while bytes move, and labels on
+ * center, peers as ring nodes, working arcs while bytes move, and labels on
  * demand once the graph is busy.
  */
 export const SwarmTopologyGraph = <Msg>(h: Html.H<Msg>, options: SwarmTopologyGraphOptions<Msg>) => {

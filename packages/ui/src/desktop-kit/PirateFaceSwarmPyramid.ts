@@ -118,7 +118,7 @@ export interface PirateFaceSwarmPyramidOptions<Msg> {
   readonly nodeStyle?: "dot" | "ring" | undefined
   /** Render DHT bands as 10px ticks on one vertical bar with left-side labels, omitting band-to-band DHT flows. Defaults to `true`. */
   readonly bandBar?: boolean | undefined
-  /** Bow of each flow as a fraction of its length, away from the graph's vertical centre line. Defaults to `0.1`. */
+  /** Bow of each flow as a fraction of its length, away from the graph's vertical center line. Defaults to `0.1`. */
   readonly flowCurve?: number | undefined
   /** Halo color drawn behind labels so flow lines do not cut through glyphs. Defaults to `"rgba(0, 0, 0, 0.85)"`. */
   readonly labelHalo?: string | undefined

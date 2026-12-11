@@ -22,7 +22,7 @@ describe("Darklit visual snapshot contracts at 390px and 1440px (#14436 Phase 9.
     const sampleTargets = [
       { group: "foundations", component: "ring", story: "default" },
       { group: "foundations", component: "blueprints", story: "default" },
-      { group: "foundations", component: "colour", story: "default" },
+      { group: "foundations", component: "color", story: "default" },
       { group: "primitives", component: "badge", story: "default" }
     ] as const
 

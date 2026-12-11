@@ -35,7 +35,7 @@ export const mapPage = <Msg>(
       ...options.sheets
     )
 
-/** A labelled choice in a sheet. */
+/** A labeled choice in a sheet. */
 export interface SheetSelect<Msg> {
   readonly label: string
   readonly value: string

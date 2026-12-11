@@ -2,7 +2,7 @@
  * The component library shell (docs/design/COMPONENT-LIBRARY.md §2.3).
  *
  * Left: a tree of groups, components and stories. The mark at the top left
- * toggles it. Centre: one story, or its matrix, on the void. Right: an
+ * toggles it. Center: one story, or its matrix, on the void. Right: an
  * inspector with the controls generated from the story's args, the tokens the
  * component reads and its word count. Top right: viewport, ground and reduced
  * motion.

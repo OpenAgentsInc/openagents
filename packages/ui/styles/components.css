@@ -80,7 +80,7 @@
   /* =============================================
     Alert
   ============================================= */
-  /* Darklit: a ring plus one line. No box, no fill. Old colour and variant props only pick the ring. */
+  /* Darklit: a ring plus one line. No box, no fill. Old color and variant props only pick the ring. */
   .oa-alert {
     display: flex;
     align-items: center;
@@ -115,7 +115,7 @@
     justify-content: center;
     flex-shrink: 0;
     align-self: flex-start;
-    /* Centre the 10px ring on the first text line. */
+    /* Center the 10px ring on the first text line. */
     height: var(--alert-line-height);
   }
 
@@ -349,7 +349,7 @@
     height: var(--badge-icon-font-size);
   }
 
-  /* A semantic colour shows only as a small hollow ring before the text, never as fill or ink. */
+  /* A semantic color shows only as a small hollow ring before the text, never as fill or ink. */
   .oa-badge[data-color]:not([data-color="secondary"])::before {
     content: "";
     flex: none;
@@ -622,7 +622,7 @@
   }
 
   /*
-    Darklit looks. Old variant and colour props map onto four:
+    Darklit looks. Old variant and color props map onto four:
       primary  solid + primary                          inverted ink, one per view
       neutral  solid, soft or outline in any other mix  hairline, no fill
       ghost    ghost                                    no chrome until hover
@@ -1170,7 +1170,7 @@
     justify-content: center;
   }
 
-  /* Inside a button the working ring takes the button's text colour. */
+  /* Inside a button the working ring takes the button's text color. */
   .oa-btn-working .oa-ring[data-state="working"] {
     border-color: currentcolor;
     border-top-color: transparent;
@@ -3284,7 +3284,7 @@
     flex-shrink: 0;
   }
 
-  /* On a phone the dock sits above the composer, centred. */
+  /* On a phone the dock sits above the composer, centered. */
   @media (max-width: 767px) {
     .oa-thread-view-dock {
       display: flex;
@@ -3308,7 +3308,7 @@
     padding: 12px 24px;
   }
 
-  /* The desktop and phone shell centres its column: a view takes the full width. */
+  /* The desktop and phone shell centers its column: a view takes the full width. */
   .oa-app-shell > .oa-thread-view {
     align-self: stretch;
     width: 100%;

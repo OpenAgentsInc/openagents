@@ -6,7 +6,7 @@ Apache-2.0 Design System & Agent UI component library for Effect v4 (`effect/ui`
 
 The kit has one look, Darklit. There is no light mode and no theme picker. The spec is in [`docs/design/`](../../docs/design/DESIGN-BIBLE.md), and `pnpm design:lint:check` keeps the counts from rising.
 
-- **Colour:** Use the `--oa-*` tokens: surfaces `--oa-void` to `--oa-surface-3`, hairlines, and the ink ladder (`--oa-ink-primary`, `-body`, `-muted`). `--oa-ink-faint` is for decoration and disabled states, never for text. A semantic colour (`--oa-sem-ok`, `-alert`, `-info`, `-warn`) is a ring or icon stroke, never a fill.
+- **Color:** Use the `--oa-*` tokens: surfaces `--oa-void` to `--oa-surface-3`, hairlines, and the ink ladder (`--oa-ink-primary`, `-body`, `-muted`). `--oa-ink-faint` is for decoration and disabled states, never for text. A semantic color (`--oa-sem-ok`, `-alert`, `-info`, `-warn`) is a ring or icon stroke, never a fill.
 - **Depth:** No drop shadows and no blur. A floating surface is `--oa-surface-1` with a hairline. An overlay dims the page to `--oa-dim`.
 - **Type:** Inter on chrome. Monospace only in code, diffs, terminals and raw values you copy. Nothing renders under 12px. Labels use sentence case.
 - **Shape:** Radii are 0, 8, 12, 18 to 20 and the pill.
