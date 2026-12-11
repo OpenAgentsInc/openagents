@@ -992,7 +992,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
 
     await new Promise<void>((resolve, reject) => {
       mockUpstream.once("error", reject)
-      mockUpstream.listen(18501, "127.0.0.1", () => resolve())
+      mockUpstream.listen(19109, "127.0.0.1", () => resolve())
     })
 
     const pooledClient: PooledUpstreamClient = createPooledUpstreamClient({
@@ -1013,7 +1013,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
     const router = Layer.mergeAll(
       makeInferenceRoutes({
         env: {
-          OA_CONFIDENTIAL_QWEN4_URL: "http://127.0.0.1:18501",
+          OA_CONFIDENTIAL_QWEN4_URL: "http://127.0.0.1:19109",
           OA_CONFIDENTIAL_QWEN4_TOKEN: "oa_conf_pool_tok",
           OA_PSIONIC_SALT_SECRET: "unit-test-hmac-secret"
         },
@@ -1054,7 +1054,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
         expect(timingHeader).toContain("ttft=")
         expect(timingHeader).toContain("itl_p50=")
         expect(timingHeader).toContain("itl_p99=")
-        expect(timingHeader).toContain("backend=oa-conf-h100-us-1")
+        expect(timingHeader).toContain("plane=1,backend=oa-conf-h100-us-1")
         expect(timingHeader).not.toContain(secretPromptMarker)
         expect(timingHeader).not.toContain(tenantId)
 
@@ -1102,7 +1102,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
     }
   })
 
-  it("multiplexes sequential requests over a single persistent HTTP/2 session on port 18502", async () => {
+  it("multiplexes sequential requests over a single persistent HTTP/2 session on port 19109", async () => {
     let h2Sessions = 0
     const h2Server = http2.createServer((req, res) => {
       req.on("data", () => {})
@@ -1123,15 +1123,15 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
 
     await new Promise<void>((resolve, reject) => {
       h2Server.once("error", reject)
-      h2Server.listen(18502, "127.0.0.1", () => resolve())
+      h2Server.listen(19109, "127.0.0.1", () => resolve())
     })
 
     const pooledClient = createPooledUpstreamClient({
-      http2Origins: new Set(["http://127.0.0.1:18502"])
+      http2Origins: new Set(["http://127.0.0.1:19109"])
     })
     try {
       for (let i = 0; i < 5; i++) {
-        const res = await pooledClient.fetch("http://127.0.0.1:18502/v1/chat/completions", {
+        const res = await pooledClient.fetch("http://127.0.0.1:19109/v1/chat/completions", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ model: "qwen4-35b-a3b", messages: [{ role: "user", content: "hi" }] })
@@ -1146,6 +1146,59 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
     } finally {
       pooledClient.close()
       await new Promise<void>((resolve) => h2Server.close(() => resolve()))
+    }
+  })
+
+  it("parses @private/@incognito/@tier:measured-bare-metal selectors and serves OPTIONS/POST on /api/mesh/v1/chat/completions", async () => {
+    const priv = normalizeInferenceRequestBody({
+      model: "psionic-qwen4@private@tier:measured-bare-metal",
+      messages: [{ role: "user", content: "local diff" }]
+    })
+    expect(priv.ok).toBe(true)
+    if (priv.ok) {
+      expect(priv.value.isPrivate).toBe(true)
+      expect(priv.value.minAtLevel).toBe(3)
+      expect(priv.value.effectiveMinTier).toBe("bare-metal")
+      expect(priv.value.upstreamTarget).toBe("psionic_fleet")
+    }
+
+    const { handler, dispose } = makeTestHandler({
+      env: {
+        OA_INFERENCE_TOKEN: "tok_mesh",
+        OA_INFERENCE_URL: "https://vertex.test/us"
+      },
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            id: "cmpl-mesh-route",
+            choices: [{ index: 0, message: { role: "assistant", content: "ok" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 16, completion_tokens: 2 }
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+    })
+    try {
+      const optRes = await handler(
+        new Request("https://openagents.test/api/mesh/v1/chat/completions", { method: "OPTIONS" })
+      )
+      expect(optRes.status).toBe(204)
+
+      const postRes = await handler(
+        new Request("https://openagents.test/api/mesh/v1/chat/completions", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: makeWorkOsBearer("wos_mesh_route")
+          },
+          body: JSON.stringify({
+            model: "google/gemini-4-neon",
+            messages: [{ role: "user", content: "hello mesh" }]
+          })
+        })
+      )
+      expect(postRes.status).toBe(200)
+    } finally {
+      await dispose()
     }
   })
 })

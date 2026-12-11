@@ -1,21 +1,740 @@
 /**
- * Upstream Dispatch, Vertex OAuth2 Token Minting & SSE Frame Parsers for `inferenceRoutes.ts`.
- *
- * Extracted from `apps/web/src/server/routes/inferenceRoutes.ts` to keep the route module
- * crisp and well below the monolith ceiling while uniting Psionic Fleet (`IE-13`) and
- * Vertex AI upstream execution.
+ * Stateless 4-Plane Fleet Types, Model Selector & SignedCacheAffinity Parsers,
+ * Swarm Candidate Dispatch Hook (`OO-01` -> `OO-02`), Vertex OAuth2 Token Minting
+ * & SSE Frame Parsers (`openagents#14647`).
  */
 import crypto from "node:crypto"
 import fs from "node:fs"
-import type {
-  InflightTurnLease,
-  OaFleetRouter,
-  SelectedFleetCandidate
-} from "./oaFleetRouter.ts"
+import { performance } from "node:perf_hooks"
+import { Data } from "effect"
+import type { DesktopHostPresence } from "@openagentsinc/shared/desktop-host.ts"
+import { parseDesktopHostTelemetry } from "@openagentsinc/shared/desktop-host-telemetry.ts"
+import { resolveStrongerMeshPrivacyTier, type MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
+
+export const FLEET_TPU_MAX_CTX_TOKENS = 32_768
+export const FLEET_TPU_EXTENDED_MAX_CTX_TOKENS = 65_536
+export const FLEET_GPU_MAX_CTX_TOKENS = 1_048_576
+export const PYLON_GOSSIP_MAX_TTL_MS = 300_000
+export const PYLON_GOSSIP_MAX_SKEW_MS = 30_000
+export const PYLON_PROD_MASK_REMOTE_WHOLE = 1
+export const PYLON_PROD_MASK_REPLICATED = 2
+export const PYLON_PROD_MASK_DENSE_SPLIT = 4
+export const PYLON_PROD_MASK_SPARSE_EXPERT = 8
+
+export type FleetComputePlane = 0 | 1 | 2 | 3
+export type FleetAtLevel = 1 | 2 | 3 | 4
+export type FleetSwarmMode = "S1_whole" | "S2_split" | "S3_moa"
+export type FleetBackendTier = "owned" | "tee_gpu" | "tpu_us" | "tpu_asia" | "pylon_swarm"
+export type FleetGpuProfile = "h100-tdx" | "g4-sev"
+export type AsiaSupervisorMode = "TRAIN_PRIMARY" | "WAKING_SPILLOVER" | "SERVE_SPILLOVER"
+
+export type FleetRequestPriority =
+  | "P0_interactive_paid"
+  | "P1_interactive_spillover"
+  | "P2_surgical_lora_train"
+  | "P3_offline_eval_rsi"
+
+export type FleetRouteReason =
+  | "owned_private"
+  | "owned_preferred"
+  | "tee_sticky"
+  | "tee_canary_weighted"
+  | "tee_least_loaded"
+  | "tpu_us_primary"
+  | "tpu_asia_spillover"
+  | "pylon_sovereign_tier"
+  | "pylon_swarm_sticky"
+  | "pylon_swarm_overflow"
+  | "pylon_explicit_mode"
+  | "tee_wake_absorption"
+
+export interface SignedCacheAffinityHint {
+  readonly peerId: string
+  readonly prefixHashes: ReadonlyArray<string>
+  readonly seq: number
+  readonly issuedAtMs: number
+  readonly ttlMs: number
+  readonly signatureValid: boolean
+}
+
+export interface FleetOwnedNodeCandidate {
+  readonly id: string
+  readonly accountId: string
+  readonly label?: string | undefined
+  readonly endpointUrl: string
+  readonly token?: string | undefined
+  readonly zone?: string | undefined
+  readonly healthy: boolean
+  readonly ownerAllowlisted: boolean
+  readonly maxCtxTokens: number
+  readonly maxSlots?: number | undefined
+  readonly activeSlots?: number | undefined
+  readonly queueDepth?: number | undefined
+  readonly prefillTps?: number | undefined
+  readonly warmLoras?: ReadonlyArray<string> | undefined
+}
+
+export interface FleetPylonSwarmCandidate {
+  readonly pylonId: string
+  readonly label?: string | undefined
+  readonly endpointUrl: string
+  readonly token?: string | undefined
+  readonly region: string
+  readonly healthy: boolean
+  readonly atLevel: FleetAtLevel
+  readonly zdrCapable: boolean
+  readonly pylonXpLevel: number
+  readonly strikes: number
+  readonly maxCtxTokens: number
+  readonly productMask: number
+  readonly swarmMode?: FleetSwarmMode | undefined
+  readonly rttMs?: number | undefined
+  readonly estimatedTtftMs: number
+  readonly modelMerkleRoot: string
+  readonly warmLoras?: ReadonlyArray<string> | undefined
+  readonly signedCacheAffinity?: SignedCacheAffinityHint | undefined
+  readonly activeSlots?: number | undefined
+  readonly maxSlots?: number | undefined
+  readonly inflightPrefillTokens?: number | undefined
+  readonly prefillTps?: number | undefined
+  readonly queueDepth?: number | undefined
+}
+
+export interface FleetBackendConfig {
+  readonly id: string
+  readonly tier: FleetBackendTier
+  readonly chatCompletionsUrl: string
+  readonly healthUrl: string
+  readonly metricsUrl: string
+  readonly token: string
+  readonly zone: string
+  readonly gpuProfile?: FleetGpuProfile | undefined
+  readonly canaryWeight: number
+  readonly maxSlots: number
+  readonly maxCtxTokens?: number | undefined
+  readonly prefillTps: number
+  readonly decodeSlotWeightMs: number
+  readonly queuePenaltyMs: number
+  readonly ownerAccountId?: string | undefined
+  readonly pylonMeta?: FleetPylonSwarmCandidate | undefined
+}
+
+export interface SelectedFleetCandidate {
+  readonly plane: FleetComputePlane
+  readonly backend: FleetBackendConfig
+  readonly servedTier: MeshPrivacyTier
+  readonly teeHeaderValue: string | null
+  readonly tokenLoadRatio: number
+  readonly estimatedWaitMs: number
+  readonly stickyHit: boolean
+  readonly routeReason: FleetRouteReason
+}
+
+export interface InflightTurnLease {
+  readonly backendId: string
+  readonly markFirstToken: () => void
+  readonly release: (outcome: { readonly ok: boolean; readonly status: number }) => void
+}
+
+export interface FleetTurnLeaseTracker {
+  beginInflightTurn(backendId: string, estimatedPromptTokens: number): InflightTurnLease
+}
+
+export interface ParsedFleetSelector {
+  readonly baseModel: string
+  readonly isPrivate: boolean
+  readonly effectiveMinTier: MeshPrivacyTier
+  readonly minAtLevel: FleetAtLevel
+  readonly explicitSwarmMode: FleetSwarmMode | null
+}
+
+export type ParseFleetSelectorResult =
+  | { readonly ok: true; readonly value: ParsedFleetSelector }
+  | { readonly ok: false; readonly code: "invalid_privacy_tier"; readonly error: string }
+
+export const normalizeChatCompletionsUrl = (rawUrl: string): string => {
+  const stripped = rawUrl.trim().replace(/\/+$/, "")
+  if (stripped.endsWith("/chat/completions")) return stripped
+  if (stripped.endsWith("/v1")) return `${stripped}/chat/completions`
+  return `${stripped}/v1/chat/completions`
+}
+
+export const deriveBaseOriginEndpoint = (chatCompletionsUrl: string, suffix: string): string => {
+  const idx = chatCompletionsUrl.indexOf("/v1/chat/completions")
+  if (idx !== -1) return `${chatCompletionsUrl.slice(0, idx)}${suffix}`
+  return `${new URL(chatCompletionsUrl).origin}${suffix}`
+}
+
+export const logicalPlaneOfTier = (tier: FleetBackendTier): FleetComputePlane => {
+  if (tier === "owned") return 0
+  if (tier === "tee_gpu") return 1
+  if (tier === "tpu_us" || tier === "tpu_asia") return 2
+  return 3
+}
+
+export const meshTierToAtLevel = (tier: MeshPrivacyTier): FleetAtLevel => {
+  if (tier === "tee") return 4
+  if (tier === "bare-metal") return 3
+  if (tier === "hardened-os") return 2
+  return 1
+}
+
+export const atLevelToMeshTier = (atLevel: FleetAtLevel): MeshPrivacyTier => {
+  if (atLevel === 4) return "tee"
+  if (atLevel === 3) return "bare-metal"
+  if (atLevel === 2) return "hardened-os"
+  return "private"
+}
+
+export const resolveEffectiveTpuMaxCtx = (configuredMaxCtx?: number): number => {
+  if (configuredMaxCtx === undefined || !Number.isFinite(configuredMaxCtx) || configuredMaxCtx <= 0) {
+    return FLEET_TPU_MAX_CTX_TOKENS
+  }
+  return Math.min(FLEET_TPU_EXTENDED_MAX_CTX_TOKENS, Math.trunc(configuredMaxCtx))
+}
+
+const parseSingleTierToken = (
+  raw: string
+): { readonly meshTier: MeshPrivacyTier; readonly atLevel: FleetAtLevel } | null => {
+  const norm = raw.trim().toLowerCase()
+  if (norm === "auto" || norm === "open") return { meshTier: "auto", atLevel: 1 }
+  if (norm === "private") return { meshTier: "private", atLevel: 1 }
+  if (norm === "hardened-os") return { meshTier: "hardened-os", atLevel: 2 }
+  if (norm === "measured-bare-metal" || norm === "bare-metal") {
+    return { meshTier: "bare-metal", atLevel: 3 }
+  }
+  if (norm === "tee" || norm === "tee-gpu" || norm === "tee-cloud") {
+    return { meshTier: "tee", atLevel: 4 }
+  }
+  return null
+}
+
+/**
+ * Mirrors `pylon_parse_model_selector` (`runtime/local/pylon-route-policy.coax`) while
+ * preserving `MeshPrivacyTier` compatibility and Zero Downgrade `keyMinTier` enforcement.
+ */
+export const parseFleetModelSelector = (input: {
+  readonly rawModel: string
+  readonly headerMinTier?: string | undefined
+  readonly keyMinTier?: MeshPrivacyTier | undefined
+}): ParseFleetSelectorResult => {
+  const raw = input.rawModel.trim()
+  if (raw.length === 0) {
+    return { ok: false, code: "invalid_privacy_tier", error: "Model selector must be non-empty." }
+  }
+  let baseModel = raw
+  let isPrivate = false
+  let minAtLevel: FleetAtLevel = 1
+  let effectiveMinTier: MeshPrivacyTier = "auto"
+  let explicitSwarmMode: FleetSwarmMode | null = null
+
+  const firstAt = raw.indexOf("@")
+  if (firstAt === 0) {
+    return {
+      ok: false,
+      code: "invalid_privacy_tier",
+      error: `Malformed model selector "${raw}": missing base model before "@".`
+    }
+  }
+  if (firstAt > 0) {
+    baseModel = raw.slice(0, firstAt).trim()
+    if (baseModel.length === 0) {
+      return { ok: false, code: "invalid_privacy_tier", error: `Empty base model in "${raw}".` }
+    }
+    for (const tokRaw of raw.slice(firstAt + 1).split("@")) {
+      const tok = tokRaw.trim().toLowerCase()
+      if (tok.length === 0) {
+        return { ok: false, code: "invalid_privacy_tier", error: `Empty "@" suffix in "${raw}".` }
+      }
+      if (tok === "private" || tok === "incognito") {
+        isPrivate = true
+      } else if (tok === "split" || tok === "dense-split" || tok === "sparse-expert") {
+        explicitSwarmMode = "S2_split"
+      } else if (tok === "moa" || tok === "mesh-moa") {
+        explicitSwarmMode = "S3_moa"
+      } else if (tok.startsWith("tier:")) {
+        const parsed = parseSingleTierToken(tok.slice(5))
+        if (parsed === null) {
+          return {
+            ok: false,
+            code: "invalid_privacy_tier",
+            error: `Unsupported privacy tier "${tok.slice(5)}".`
+          }
+        }
+        if (parsed.atLevel > minAtLevel) minAtLevel = parsed.atLevel
+        effectiveMinTier = resolveStrongerMeshPrivacyTier(effectiveMinTier, parsed.meshTier)
+      } else {
+        return {
+          ok: false,
+          code: "invalid_privacy_tier",
+          error: `Unsupported model selector suffix "@${tokRaw}" in "${raw}".`
+        }
+      }
+    }
+  }
+
+  const lowerBase = baseModel.toLowerCase()
+  if (
+    lowerBase === "mesh-moa" ||
+    lowerBase === "openagents/mesh-moa" ||
+    lowerBase === "psionic/mesh-moa"
+  ) {
+    explicitSwarmMode = "S3_moa"
+  }
+
+  if (typeof input.headerMinTier === "string" && input.headerMinTier.trim().length > 0) {
+    const parsedHeader = parseSingleTierToken(input.headerMinTier)
+    if (parsedHeader === null) {
+      return {
+        ok: false,
+        code: "invalid_privacy_tier",
+        error: `Unsupported X-OpenAgents-Min-Tier header "${input.headerMinTier.trim()}".`
+      }
+    }
+    if (parsedHeader.atLevel > minAtLevel) minAtLevel = parsedHeader.atLevel
+    effectiveMinTier = resolveStrongerMeshPrivacyTier(effectiveMinTier, parsedHeader.meshTier)
+  }
+
+  if (input.keyMinTier !== undefined) {
+    const keyLevel = meshTierToAtLevel(input.keyMinTier)
+    if (keyLevel > minAtLevel) minAtLevel = keyLevel
+    effectiveMinTier = resolveStrongerMeshPrivacyTier(effectiveMinTier, input.keyMinTier)
+  }
+
+  return { ok: true, value: { baseModel, isPrivate, effectiveMinTier, minAtLevel, explicitSwarmMode } }
+}
+
+/**
+ * Mirrors `pylon_admit_signed_gossip` (`runtime/local/pylon-route-policy.coax`) for
+ * origin-signed `SignedCacheAffinity` gossip records.
+ */
+export const admitSignedCacheAffinity = (input: {
+  readonly hint: SignedCacheAffinityHint
+  readonly nowMs: number
+  readonly prevSeq?: number | undefined
+}): boolean => {
+  const { hint, nowMs, prevSeq } = input
+  if (!hint.signatureValid) return false
+  if (
+    hint.prefixHashes.length === 0 ||
+    hint.issuedAtMs <= 0 ||
+    hint.ttlMs <= 0 ||
+    hint.ttlMs > PYLON_GOSSIP_MAX_TTL_MS
+  ) {
+    return false
+  }
+  if (hint.seq <= 0 || (prevSeq !== undefined && hint.seq <= prevSeq)) return false
+  if (hint.issuedAtMs > nowMs + PYLON_GOSSIP_MAX_SKEW_MS) return false
+  if (nowMs > hint.issuedAtMs + hint.ttlMs) return false
+  return true
+}
+
+export const projectOwnedHostCandidates = (
+  hosts: ReadonlyArray<DesktopHostPresence>,
+  requestingAccountId: string
+): ReadonlyArray<FleetOwnedNodeCandidate> => {
+  const cleanAccount = requestingAccountId.trim()
+  if (cleanAccount.length === 0) return []
+  const out: Array<FleetOwnedNodeCandidate> = []
+  for (const host of hosts) {
+    const inf = host.inference
+    const tel = parseDesktopHostTelemetry(host.capabilities)
+    const explicitUrlTag = host.capabilities
+      .find((c) => c.startsWith("infer_url="))
+      ?.slice("infer_url=".length)
+      .trim()
+    const hasInferCap =
+      (inf !== undefined && inf.enabled) ||
+      host.capabilities.includes("infer") ||
+      (tel.inferBackend !== undefined && tel.inferBackend !== "none") ||
+      Boolean(explicitUrlTag)
+    if (!hasInferCap) continue
+
+    const tailnet = host.tailnet
+    const inferPort = tailnet?.inferPort ?? tel.tailnetInferPort ?? 47110
+    const tailnetIp = tailnet?.ipv4?.trim() || tel.tailnetIpv4?.trim() || ""
+    const hostAddr = host.hostname.trim()
+    const isReachableHostname =
+      hostAddr === "127.0.0.1" ||
+      hostAddr === "localhost" ||
+      hostAddr.endsWith(".ts.net") ||
+      hostAddr.endsWith(".tailnet")
+    const rawEndpoint =
+      tailnet?.httpsServeUrl && tailnet.httpsServeUrl.trim().length > 0
+        ? tailnet.httpsServeUrl.trim()
+        : explicitUrlTag && explicitUrlTag.length > 0
+          ? explicitUrlTag
+          : tailnet?.magicDnsName && tailnet.magicDnsName.trim().length > 0
+            ? `http://${tailnet.magicDnsName.trim()}:${inferPort}`
+            : tailnetIp.length > 0
+              ? `http://${tailnetIp}:${inferPort}`
+              : tel.tailnetInferPort !== undefined && isReachableHostname
+                ? `http://${hostAddr}:${inferPort}`
+                : ""
+    if (rawEndpoint.length === 0) continue
+
+    const effectiveInferState = inf?.state ?? tel.inferState
+    const infReady =
+      effectiveInferState === undefined ||
+      effectiveInferState === "ready" ||
+      effectiveInferState === "busy"
+    const effectiveDrain = host.drainState ?? tel.drainState
+    const healthy =
+      host.online && effectiveDrain !== "draining" && effectiveDrain !== "drained" && infReady
+    const maxCtxTokens =
+      inf && inf.models.length > 0
+        ? Math.max(FLEET_TPU_MAX_CTX_TOKENS, ...inf.models.map((m) => Math.trunc(m.contextTokens)))
+        : tel.inferCtx !== undefined && tel.inferCtx > 0
+          ? Math.trunc(tel.inferCtx)
+          : FLEET_TPU_MAX_CTX_TOKENS
+    const prefillTps =
+      inf && inf.models.length > 0
+        ? Math.max(
+            400,
+            ...inf.models.map((m) =>
+              typeof m.measuredTokPerSec === "number" && Number.isFinite(m.measuredTokPerSec)
+                ? Math.trunc(m.measuredTokPerSec * 8)
+                : 1_200
+            )
+          )
+        : tel.inferTokPerSec !== undefined && tel.inferTokPerSec > 0
+          ? Math.max(400, Math.trunc(tel.inferTokPerSec * 8))
+          : 1_200
+    out.push({
+      id: `owned:${host.id}`,
+      accountId: host.accountId,
+      label: host.label || host.hostname || host.id,
+      endpointUrl: rawEndpoint,
+      zone: "tailnet-private",
+      healthy,
+      ownerAllowlisted: host.accountId === cleanAccount,
+      maxCtxTokens,
+      maxSlots: Math.max(1, host.maxRuns ?? 4),
+      activeSlots: Math.max(0, host.activeRuns ?? 0),
+      queueDepth: Math.max(0, inf?.queueDepth ?? 0),
+      prefillTps
+    })
+  }
+  return out
+}
+
+export const deriveTenantCacheSalt = (accountId: string, saltSecret = "oa-conf-cache-v1"): string =>
+  crypto
+    .createHmac("sha256", saltSecret.length > 0 ? saltSecret : "oa-conf-cache-v1")
+    .update(`oa-psionic-salt-v1:${accountId.trim()}`)
+    .digest("hex")
+
+const extractMessageTextChars = (
+  msg: unknown
+): { readonly chars: number; readonly digestChunk: string } => {
+  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) {
+    return { chars: 0, digestChunk: "" }
+  }
+  const rec = msg as Record<string, unknown>
+  const role = typeof rec["role"] === "string" ? rec["role"] : ""
+  const content = rec["content"]
+  let textAcc = ""
+  if (typeof content === "string") {
+    textAcc = content
+  } else if (Array.isArray(content)) {
+    for (const part of content) {
+      if (typeof part === "object" && part !== null && !Array.isArray(part)) {
+        const partRec = part as Record<string, unknown>
+        if (typeof partRec["text"] === "string") textAcc += partRec["text"]
+      }
+    }
+  }
+  const toolCalls = Array.isArray(rec["tool_calls"]) ? JSON.stringify(rec["tool_calls"]) : ""
+  const combined = `${role}:${textAcc}${toolCalls}`
+  const blockDigest = crypto
+    .createHash("sha256")
+    .update(combined.slice(0, 4_096))
+    .digest("hex")
+    .slice(0, 24)
+  return { chars: combined.length, digestChunk: `${role}:${blockDigest}` }
+}
+
+export const estimateChatPromptTokens = (body: Readonly<Record<string, unknown>>): number => {
+  const explicitHint = body["prompt_tokens_hint"]
+  if (typeof explicitHint === "number" && Number.isFinite(explicitHint) && explicitHint >= 0) {
+    return Math.trunc(explicitHint)
+  }
+  let totalChars = 0
+  const messages = body["messages"]
+  if (Array.isArray(messages)) {
+    for (const msg of messages) totalChars += extractMessageTextChars(msg).chars + 16
+  }
+  if (Array.isArray(body["tools"]) && body["tools"].length > 0) {
+    totalChars += JSON.stringify(body["tools"]).length
+  }
+  return Math.max(1, Math.ceil(totalChars / 3.5))
+}
+
+export const computePrefixAffinityKey = (input: {
+  readonly tenantSalt: string
+  readonly body: Readonly<Record<string, unknown>>
+  readonly conversationHint?: string | undefined
+}): string => {
+  const cleanHint = (input.conversationHint ?? "").trim()
+  const messages = Array.isArray(input.body["messages"]) ? input.body["messages"] : []
+  const prefixBlocks: Array<string> = []
+  const anchorCount =
+    messages.length >= 2 ? Math.min(2, messages.length) : Math.min(1, messages.length)
+  for (let i = 0; i < anchorCount; i++) {
+    prefixBlocks.push(extractMessageTextChars(messages[i]).digestChunk)
+  }
+  const toolsDigest =
+    Array.isArray(input.body["tools"]) && input.body["tools"].length > 0
+      ? crypto.createHash("sha256").update(JSON.stringify(input.body["tools"])).digest("hex").slice(0, 16)
+      : "notools"
+  const material =
+    cleanHint.length > 0
+      ? `conv:${cleanHint}|tools:${toolsDigest}`
+      : `prefix:${prefixBlocks.join("|")}|tools:${toolsDigest}`
+  return crypto.createHmac("sha256", input.tenantSalt).update(material).digest("hex")
+}
+
+export const parseFleetReplicaSpecs = (input: {
+  readonly rawList: string | undefined
+  readonly fallbackSingleUrl?: string | undefined
+  readonly tier: FleetBackendTier
+  readonly defaultIdPrefix: string
+  readonly defaultToken: string
+  readonly defaultZone: string
+  readonly defaultMaxSlots: number
+  readonly defaultPrefillTps: number
+  readonly defaultMaxCtxTokens?: number | undefined
+  readonly defaultGpuProfile?: FleetGpuProfile | undefined
+}): ReadonlyArray<FleetBackendConfig> => {
+  const rawCombined =
+    input.rawList && input.rawList.trim().length > 0
+      ? input.rawList.trim()
+      : (input.fallbackSingleUrl ?? "").trim()
+  if (rawCombined.length === 0) return []
+
+  const specs: Array<FleetBackendConfig> = []
+  const parts = rawCombined.split(",")
+  for (let idx = 0; idx < parts.length; idx++) {
+    const entry = (parts[idx] ?? "").trim()
+    if (entry.length === 0) continue
+    let id = idx === 0 && parts.length === 1 ? input.defaultIdPrefix : `${input.defaultIdPrefix}-${idx + 1}`
+    let rest = entry
+    const eqPos = entry.indexOf("=")
+    const protoPos = entry.indexOf("://")
+    if (eqPos > 0 && (protoPos === -1 || eqPos < protoPos)) {
+      id = entry.slice(0, eqPos).trim()
+      rest = entry.slice(eqPos + 1).trim()
+    }
+    const segments = rest.split("@")
+    const baseUrl = (segments[0] ?? "").trim()
+    if (baseUrl.length === 0) continue
+
+    let weight = 100
+    let zone = input.defaultZone
+    let maxSlots = input.defaultMaxSlots
+    let maxCtxTokens = input.defaultMaxCtxTokens
+    let prefillTps = input.defaultPrefillTps
+    let token = input.defaultToken
+    let gpuProfile = input.defaultGpuProfile
+
+    for (let s = 1; s < segments.length; s++) {
+      const seg = (segments[s] ?? "").trim()
+      const kvEq = seg.indexOf("=")
+      if (kvEq <= 0) continue
+      const k = seg.slice(0, kvEq).trim().toLowerCase()
+      const v = seg.slice(kvEq + 1).trim()
+      if (k === "weight") {
+        const n = Number(v)
+        if (Number.isFinite(n) && n >= 0) weight = Math.trunc(n)
+      } else if (k === "zone" && v.length > 0) zone = v
+      else if (k === "slots" || k === "max_slots") {
+        const n = Number(v)
+        if (Number.isFinite(n) && n >= 1) maxSlots = Math.trunc(n)
+      } else if (k === "max_ctx") {
+        const n = Number(v)
+        if (Number.isFinite(n) && n >= 1) maxCtxTokens = Math.trunc(n)
+      } else if (k === "prefill_tps") {
+        const n = Number(v)
+        if (Number.isFinite(n) && n >= 1) prefillTps = Math.trunc(n)
+      } else if (k === "token" && v.length > 0) token = v
+      else if (k === "profile" && (v === "h100-tdx" || v === "g4-sev")) gpuProfile = v
+    }
+
+    const chatCompletionsUrl = normalizeChatCompletionsUrl(baseUrl)
+    specs.push({
+      id,
+      tier: input.tier,
+      chatCompletionsUrl,
+      healthUrl: deriveBaseOriginEndpoint(chatCompletionsUrl, "/health"),
+      metricsUrl: deriveBaseOriginEndpoint(chatCompletionsUrl, "/metrics"),
+      token,
+      zone,
+      ...(gpuProfile !== undefined ? { gpuProfile } : {}),
+      canaryWeight: weight,
+      maxSlots,
+      ...(maxCtxTokens !== undefined ? { maxCtxTokens } : {}),
+      prefillTps,
+      decodeSlotWeightMs: input.tier === "tee_gpu" ? 18 : 12,
+      queuePenaltyMs: 30
+    })
+  }
+  return specs
+}
+
+export const buildFleetBackendsFromEnv = (
+  env: Readonly<Record<string, string | undefined>>
+): ReadonlyArray<FleetBackendConfig> => {
+  const confToken = (env["OA_CONFIDENTIAL_QWEN4_TOKEN"] ?? "").trim()
+  const tpuUsToken = (env["OA_TPU_US_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
+  const tpuAsiaToken = (env["OA_TPU_ASIA_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
+  const tpuMaxCtxRaw = Number(env["OA_TPU_MAX_CTX_TOKENS"])
+  const tpuMaxCtx = resolveEffectiveTpuMaxCtx(
+    Number.isFinite(tpuMaxCtxRaw) && tpuMaxCtxRaw > 0 ? tpuMaxCtxRaw : undefined
+  )
+  return [
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_CONFIDENTIAL_QWEN4_URLS"],
+      fallbackSingleUrl: env["OA_CONFIDENTIAL_QWEN4_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-conf-h100-us-1",
+      defaultToken: confToken,
+      defaultZone: "us-central1-a",
+      defaultMaxSlots: 32,
+      defaultMaxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
+      defaultPrefillTps: 2_800,
+      defaultGpuProfile: "h100-tdx"
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_TPU_US_URLS"],
+      fallbackSingleUrl: env["OA_TPU_US_URL"],
+      tier: "tpu_us",
+      defaultIdPrefix: "oa-serve-us",
+      defaultToken: tpuUsToken,
+      defaultZone: "us-south1-a",
+      defaultMaxSlots: 128,
+      defaultMaxCtxTokens: tpuMaxCtx,
+      defaultPrefillTps: 3_333
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["OA_TPU_ASIA_URLS"],
+      fallbackSingleUrl: env["OA_TPU_ASIA_URL"],
+      tier: "tpu_asia",
+      defaultIdPrefix: "oa-serve-asia",
+      defaultToken: tpuAsiaToken,
+      defaultZone: "asia-northeast1-b",
+      defaultMaxSlots: 64,
+      defaultMaxCtxTokens: tpuMaxCtx,
+      defaultPrefillTps: 4_894
+    })
+  ]
+}
+
+export interface ParsedBackendHealthSnapshot {
+  readonly healthy: boolean
+  readonly activeSlots?: number | undefined
+  readonly maxSlots?: number | undefined
+  readonly queueDepth?: number | undefined
+  readonly p95TtftMs?: number | undefined
+  readonly wakingFromBackfill?: boolean | undefined
+  readonly asiaServeReady?: boolean | undefined
+  readonly warmLoras?: ReadonlyArray<string> | undefined
+}
+
+const parsePromMetricFirstNumber = (text: string, metricName: string): number | undefined => {
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim()
+    if (line.length === 0 || line.startsWith("#") || !line.startsWith(metricName)) continue
+    const after = line.slice(metricName.length)
+    if (after.length > 0 && !after.startsWith(" ") && !after.startsWith("{") && !after.startsWith("\t")) {
+      continue
+    }
+    const tokens = line.split(/\s+/)
+    const val = Number(tokens[tokens.length - 1])
+    if (Number.isFinite(val)) return val
+  }
+  return undefined
+}
+
+export const parsePsionicHealthPayload = (
+  status: number,
+  bodyText: string
+): ParsedBackendHealthSnapshot => {
+  if (status < 200 || status >= 300) return { healthy: false }
+  const trimmed = bodyText.trim()
+  if (trimmed.startsWith("{")) {
+    try {
+      const json = JSON.parse(trimmed) as Record<string, unknown>
+      const statusField = typeof json["status"] === "string" ? json["status"].toLowerCase() : "ok"
+      const modeField =
+        typeof json["supervisor_mode"] === "string" ? json["supervisor_mode"].toUpperCase() : ""
+      const waking =
+        statusField === "waking" ||
+        modeField === "TRAIN_BACKFILL" ||
+        json["waking_from_backfill"] === true
+      const asiaServeReady =
+        modeField === "" || modeField === "SERVE_PRIMARY" || modeField === "SERVE_SPILLOVER"
+      const healthy =
+        statusField === "ok" || statusField === "ready" || statusField === "healthy"
+      const activeSlots =
+        typeof json["active_slots"] === "number" && Number.isFinite(json["active_slots"])
+          ? Math.max(0, Math.trunc(json["active_slots"]))
+          : undefined
+      const maxSlots =
+        typeof json["max_slots"] === "number" && Number.isFinite(json["max_slots"])
+          ? Math.max(1, Math.trunc(json["max_slots"]))
+          : undefined
+      const queueDepth =
+        typeof json["queue_depth"] === "number" && Number.isFinite(json["queue_depth"])
+          ? Math.max(0, Math.trunc(json["queue_depth"]))
+          : undefined
+      const p95TtftMs =
+        typeof json["ttft_p95_ms"] === "number" && Number.isFinite(json["ttft_p95_ms"])
+          ? Math.max(0, json["ttft_p95_ms"])
+          : undefined
+      const warmLoras = Array.isArray(json["warm_loras"])
+        ? json["warm_loras"].filter((x): x is string => typeof x === "string")
+        : typeof json["active_lora"] === "string" && json["active_lora"].trim().length > 0
+          ? [json["active_lora"].trim()]
+          : undefined
+      return {
+        healthy,
+        ...(activeSlots !== undefined ? { activeSlots } : {}),
+        ...(maxSlots !== undefined ? { maxSlots } : {}),
+        ...(queueDepth !== undefined ? { queueDepth } : {}),
+        ...(p95TtftMs !== undefined ? { p95TtftMs } : {}),
+        wakingFromBackfill: waking,
+        asiaServeReady,
+        ...(warmLoras !== undefined ? { warmLoras } : {})
+      }
+    } catch {
+      return { healthy: true }
+    }
+  }
+  const activeSlots = parsePromMetricFirstNumber(trimmed, "psionic_active_slots")
+  const queueDepth = parsePromMetricFirstNumber(trimmed, "psionic_queue_depth")
+  return {
+    healthy: true,
+    ...(activeSlots !== undefined ? { activeSlots: Math.max(0, Math.trunc(activeSlots)) } : {}),
+    ...(queueDepth !== undefined ? { queueDepth: Math.max(0, Math.trunc(queueDepth)) } : {})
+  }
+}
+
+export const injectPlaneIntoOaTiming = (
+  formatted: string,
+  plane: FleetComputePlane | null
+): string => (plane === null ? formatted : formatted.replace(",backend=", `,plane=${plane},backend=`))
+
+// ---------------------------------------------------------------------------
+// Vertex OAuth2 & Upstream Dispatch (`dispatchSwarmCandidate` Hook)
+// ---------------------------------------------------------------------------
 
 const VERTEX_TOKEN_TTL_MS = 45 * 60 * 1000
 const DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
 const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+
+class VertexTokenExchangeError extends Data.TaggedError("VertexTokenExchangeError")<{
+  readonly message: string
+}> {}
 
 interface VertexServiceAccount {
   readonly client_email: string
@@ -32,6 +751,7 @@ interface CachedVertexToken {
 
 let cachedVertexToken: CachedVertexToken | null = null
 let inFlightTokenPromise: Promise<string> | null = null
+const monotonicEpochNowMs = (): number => performance.timeOrigin + performance.now()
 
 export const resetInferenceTokenCacheForTests = (): void => {
   cachedVertexToken = null
@@ -85,9 +805,7 @@ const loadVertexServiceAccount = (
   const keyPath = (env["GOOGLE_APPLICATION_CREDENTIALS"] ?? "").trim()
   if (keyPath.length > 0) {
     try {
-      const content = fs.readFileSync(keyPath, "utf8")
-      const parsed = parseServiceAccountJson(content)
-      if (parsed) return parsed
+      return parseServiceAccountJson(fs.readFileSync(keyPath, "utf8"))
     } catch {
       return null
     }
@@ -120,14 +838,12 @@ const mintVertexAccessToken = async (
   forceRefresh: boolean
 ): Promise<{ readonly token: string; readonly fromServiceAccount: boolean } | null> => {
   const staticToken = (env["OA_INFERENCE_TOKEN"] ?? "").trim()
-  if (staticToken.length > 0) {
-    return { token: staticToken, fromServiceAccount: false }
-  }
+  if (staticToken.length > 0) return { token: staticToken, fromServiceAccount: false }
   const sa = loadVertexServiceAccount(env)
   if (!sa) return null
 
   const cacheKey = `${sa.client_email}:${sa.project_id ?? ""}`
-  const nowMs = Date.now()
+  const nowMs = monotonicEpochNowMs()
   if (
     !forceRefresh &&
     cachedVertexToken !== null &&
@@ -136,14 +852,12 @@ const mintVertexAccessToken = async (
   ) {
     return { token: cachedVertexToken.accessToken, fromServiceAccount: true }
   }
-
   if (!forceRefresh && inFlightTokenPromise !== null) {
-    const token = await inFlightTokenPromise
-    return { token, fromServiceAccount: true }
+    return { token: await inFlightTokenPromise, fromServiceAccount: true }
   }
 
   const doMint = async (): Promise<string> => {
-    const assertion = signServiceAccountJwt(sa, Math.floor(Date.now() / 1000))
+    const assertion = signServiceAccountJwt(sa, Math.floor(monotonicEpochNowMs() / 1000))
     const tokenUri = sa.token_uri ?? DEFAULT_TOKEN_URI
     const res = await fetchImpl(tokenUri, {
       method: "POST",
@@ -155,17 +869,21 @@ const mintVertexAccessToken = async (
     })
     if (!res.ok) {
       const detail = (await res.text().catch(() => "")).slice(0, 240)
-      throw new Error(`Vertex OAuth token exchange failed (HTTP ${res.status}): ${detail}`)
+      throw new VertexTokenExchangeError({
+        message: `Vertex OAuth token exchange failed (HTTP ${res.status}): ${detail}`
+      })
     }
     const data = (await res.json()) as Record<string, unknown>
     const accessToken = typeof data["access_token"] === "string" ? data["access_token"].trim() : ""
     if (accessToken.length === 0) {
-      throw new Error("Vertex OAuth token exchange returned an empty access_token.")
+      throw new VertexTokenExchangeError({
+        message: "Vertex OAuth token exchange returned an empty access_token."
+      })
     }
     cachedVertexToken = {
       cacheKey,
       accessToken,
-      expiresAtMs: Date.now() + VERTEX_TOKEN_TTL_MS
+      expiresAtMs: monotonicEpochNowMs() + VERTEX_TOKEN_TTL_MS
     }
     return accessToken
   }
@@ -173,12 +891,9 @@ const mintVertexAccessToken = async (
   const promise = doMint()
   inFlightTokenPromise = promise
   try {
-    const token = await promise
-    return { token, fromServiceAccount: true }
+    return { token: await promise, fromServiceAccount: true }
   } finally {
-    if (inFlightTokenPromise === promise) {
-      inFlightTokenPromise = null
-    }
+    if (inFlightTokenPromise === promise) inFlightTokenPromise = null
   }
 }
 
@@ -187,14 +902,10 @@ export const resolveConfidentialQwen4Upstream = (
 ): { readonly url: string; readonly token: string } | null => {
   const rawUrl = (env["OA_CONFIDENTIAL_QWEN4_URL"] ?? "").trim()
   if (rawUrl.length === 0) return null
-  const stripped = rawUrl.replace(/\/+$/, "")
-  const url = stripped.endsWith("/chat/completions")
-    ? stripped
-    : stripped.endsWith("/v1")
-      ? `${stripped}/chat/completions`
-      : `${stripped}/v1/chat/completions`
-  const token = (env["OA_CONFIDENTIAL_QWEN4_TOKEN"] ?? "").trim()
-  return { url, token }
+  return {
+    url: normalizeChatCompletionsUrl(rawUrl),
+    token: (env["OA_CONFIDENTIAL_QWEN4_TOKEN"] ?? "").trim()
+  }
 }
 
 const cancelResponseBodySafely = async (res: Response): Promise<boolean> => {
@@ -210,6 +921,21 @@ const cancelResponseBodySafely = async (res: Response): Promise<boolean> => {
 export const shouldFallbackToNextEndpoint = (status: number): boolean =>
   status === 429 || status === 500 || status === 502 || status === 503 || status === 504
 
+export interface SwarmCandidateRequestInit {
+  readonly url: string
+  readonly method: "POST"
+  readonly headers: Readonly<Record<string, string>>
+  readonly bodyText: string
+  readonly signal: AbortSignal
+  readonly cacheSalt: string
+  readonly fetchImpl: typeof fetch
+}
+
+export type DispatchSwarmCandidateFn = (
+  candidate: SelectedFleetCandidate,
+  reqInit: SwarmCandidateRequestInit
+) => Promise<Response>
+
 export interface PsionicFleetFetchSuccess {
   readonly ok: true
   readonly response: Response
@@ -222,13 +948,14 @@ export type PsionicFleetFetchResult =
   | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string }
 
 export const performPsionicFleetFetch = async (input: {
-  readonly fleetRouter: OaFleetRouter
+  readonly fleetRouter: FleetTurnLeaseTracker
   readonly candidates: ReadonlyArray<SelectedFleetCandidate>
   readonly estimatedPromptTokens: number
   readonly bodyText: string
   readonly fetchImpl: typeof fetch
   readonly signal: AbortSignal
   readonly cacheSalt: string
+  readonly dispatchSwarmCandidate?: DispatchSwarmCandidateFn | undefined
 }): Promise<PsionicFleetFetchResult> => {
   let lastErrorResp: {
     readonly response: Response
@@ -245,9 +972,7 @@ export const performPsionicFleetFetch = async (input: {
     )
 
     try {
-      const headers: Record<string, string> = {
-        "content-type": "application/json"
-      }
+      const headers: Record<string, string> = { "content-type": "application/json" }
       if (candidate.backend.token.length > 0) {
         headers["authorization"] = `Bearer ${candidate.backend.token}`
       }
@@ -255,12 +980,23 @@ export const performPsionicFleetFetch = async (input: {
         headers["x-psionic-cache-salt"] = input.cacheSalt
       }
 
-      const res = await input.fetchImpl(candidate.backend.chatCompletionsUrl, {
-        method: "POST",
-        headers,
-        body: input.bodyText,
-        signal: input.signal
-      })
+      const res =
+        candidate.plane === 3 && input.dispatchSwarmCandidate !== undefined
+          ? await input.dispatchSwarmCandidate(candidate, {
+              url: candidate.backend.chatCompletionsUrl,
+              method: "POST",
+              headers,
+              bodyText: input.bodyText,
+              signal: input.signal,
+              cacheSalt: input.cacheSalt,
+              fetchImpl: input.fetchImpl
+            })
+          : await input.fetchImpl(candidate.backend.chatCompletionsUrl, {
+              method: "POST",
+              headers,
+              body: input.bodyText,
+              signal: input.signal
+            })
 
       if (hasNext && shouldFallbackToNextEndpoint(res.status)) {
         await cancelResponseBodySafely(res)
@@ -268,7 +1004,6 @@ export const performPsionicFleetFetch = async (input: {
         lastErrorResp = { response: res, candidate, lease }
         continue
       }
-
       return { ok: true, response: res, candidate, lease }
     } catch (err) {
       lease.release({ ok: false, status: 0 })
@@ -315,9 +1050,7 @@ export const resolveInferenceUpstreamUrls = (
 ): ReadonlyArray<string> => {
   const configured = (env["OA_INFERENCE_URL"] ?? "").trim()
   const fallback = (env["OA_INFERENCE_FALLBACK_URL"] ?? "").trim()
-  if (configured.length > 0) {
-    return fallback.length > 0 ? [configured, fallback] : [configured]
-  }
+  if (configured.length > 0) return fallback.length > 0 ? [configured, fallback] : [configured]
   const sa = loadVertexServiceAccount(env)
   const project = (
     env["OA_VERTEX_PROJECT"] ??
@@ -371,10 +1104,7 @@ export const performUpstreamFetch = async (
     try {
       let res = await fetchImpl(url, {
         method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json"
-        },
+        headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
         body: bodyText,
         signal
       })
@@ -387,10 +1117,7 @@ export const performUpstreamFetch = async (
           token = refreshed.token
           res = await fetchImpl(url, {
             method: "POST",
-            headers: {
-              authorization: `Bearer ${token}`,
-              "content-type": "application/json"
-            },
+            headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
             body: bodyText,
             signal
           })
@@ -427,9 +1154,7 @@ export const performUpstreamFetch = async (
     }
   }
 
-  if (lastResponse) {
-    return { ok: true, response: lastResponse, backendId: lastBackendId }
-  }
+  if (lastResponse) return { ok: true, response: lastResponse, backendId: lastBackendId }
   return {
     ok: false,
     status: 502,
@@ -488,17 +1213,13 @@ export const isTerminalSseDataPayload = (payload: string): boolean => {
   if (!payload.includes("finish_reason") && !payload.includes('"error"')) return false
   try {
     const parsed = JSON.parse(payload) as Record<string, unknown>
-    if (typeof parsed["error"] === "object" && parsed["error"] !== null) {
-      return true
-    }
+    if (typeof parsed["error"] === "object" && parsed["error"] !== null) return true
     const choices = parsed["choices"]
     if (Array.isArray(choices)) {
       for (const choice of choices) {
         if (typeof choice === "object" && choice !== null) {
           const reason = (choice as Record<string, unknown>)["finish_reason"]
-          if (typeof reason === "string" && reason.trim().length > 0) {
-            return true
-          }
+          if (typeof reason === "string" && reason.trim().length > 0) return true
         }
       }
     }

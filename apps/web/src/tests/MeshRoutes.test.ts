@@ -1,3 +1,4 @@
+import http from "node:http"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
@@ -76,18 +77,16 @@ const makeMeshHarness = (opts?: {
     const surgeryLayer = BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
       Layer.provideMerge(actionInvokeLayer)
     )
-    const meshLayer = Layer.effect(
-      MeshService,
-      Effect.gen(function*() {
-        const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
-        return yield* MeshService.makeEffect({
-          creditLedger,
-          swarmXp,
-          desktopHostHub,
-          surgeryMarketplace
-        })
+    const meshService = yield* Effect.gen(function*() {
+      const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
+      return yield* MeshService.makeEffect({
+        creditLedger,
+        swarmXp,
+        desktopHostHub,
+        surgeryMarketplace
       })
-    ).pipe(Layer.provide(surgeryLayer))
+    }).pipe(Effect.provide(surgeryLayer))
+    const meshLayer = Layer.succeed(MeshService, meshService)
 
     const authLayer = Layer.effect(
       Auth,
@@ -131,6 +130,7 @@ const makeMeshHarness = (opts?: {
     return {
       creditLedger,
       desktopHostHub,
+      meshService,
       callRoute,
       dispose: () => webHandler.dispose()
     }
@@ -757,5 +757,165 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
         yield* Effect.promise(() => harness.dispose())
       }
     })
+  )
+
+  it.effect(
+    "routes POST /api/mesh/v1/chat/completions with oa_live_ minTier='bare-metal' to live AtLevel>=3 Pylon on port 19110 while rejecting AtLevel=2 peers and preserving USD-only responses",
+    () =>
+      Effect.gen(function*() {
+        let pylon19110Hits = 0
+        const pylonSrv = http.createServer((req, res) => {
+          pylon19110Hits += 1
+          req.on("data", () => {})
+          req.on("end", () => {
+            res.writeHead(200, { "content-type": "application/json" })
+            res.end(
+              JSON.stringify({
+                id: "chatcmpl-pylon-19110",
+                object: "chat.completion",
+                model: "qwen4-35b-a3b",
+                choices: [
+                  {
+                    index: 0,
+                    message: { role: "assistant", content: "Served by AtLevel=3 Pylon." },
+                    finish_reason: "stop"
+                  }
+                ],
+                usage: { prompt_tokens: 400, completion_tokens: 100, total_tokens: 500 }
+              })
+            )
+          })
+        })
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              pylonSrv.once("error", reject)
+              pylonSrv.listen(19110, "127.0.0.1", () => resolve())
+            })
+        )
+
+        const harness = yield* makeMeshHarness({ fetchImpl: globalThis.fetch })
+        const acct = "acct_mesh_pylon_router"
+        const bearer = makeBearerForAccount(acct)
+        try {
+          yield* harness.creditLedger.grantCredits!({
+            accountId: acct,
+            grantId: "grant_pylon_router_01",
+            amountMicros: 10_000_000,
+            expiresAtMs: Date.now() + 86_400_000 * 30,
+            reason: "mesh_router_funding"
+          })
+
+          // Mint oa_live_ API key pinned to minTier: "bare-metal" (AtLevel >= 3)
+          const mintRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/api-keys", {
+                method: "POST",
+                headers: { authorization: bearer, "content-type": "application/json" },
+                body: JSON.stringify({
+                  label: "Bare-Metal Sovereign Key",
+                  minTier: "bare-metal",
+                  scopes: ["mesh:inference", "mesh:read"]
+                })
+              })
+            )
+          )
+          expect(mintRes.status).toBe(201)
+          const minted = (yield* Effect.promise(() => mintRes.json())) as CreateMeshApiKeyResponse
+
+          // Register ONLY an AtLevel=2 Pylon first -> oa_live_ key with minTier='bare-metal' MUST reject 422!
+          yield* harness.meshService.upsertSwarmPylon({
+            pylonId: "pylon-under-at2",
+            endpointUrl: "http://127.0.0.1:19110",
+            region: "us-central",
+            healthy: true,
+            atLevel: 2,
+            zdrCapable: false,
+            pylonXpLevel: 3,
+            strikes: 0,
+            maxCtxTokens: 65_536,
+            productMask: 1,
+            swarmMode: "S1_whole",
+            estimatedTtftMs: 180,
+            modelMerkleRoot: "root_v15"
+          })
+
+          const rejectedUnder = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/chat/completions", {
+                method: "POST",
+                headers: {
+                  authorization: `Bearer ${minted.secret}`,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  model: "psionic-qwen4@tier:open",
+                  messages: [{ role: "user", content: "Must not downgrade key minTier" }]
+                })
+              })
+            )
+          )
+          expect(rejectedUnder.status).toBe(422)
+          expect(pylon19110Hits).toBe(0)
+
+          // Now register an AtLevel=3 Pylon on 19110 -> succeeds on PLANE_3_PYLON_SWARM!
+          yield* harness.meshService.upsertSwarmPylon({
+            pylonId: "pylon-attested-at3",
+            endpointUrl: "http://127.0.0.1:19110",
+            region: "us-central",
+            healthy: true,
+            atLevel: 3,
+            zdrCapable: false,
+            pylonXpLevel: 3,
+            strikes: 0,
+            maxCtxTokens: 65_536,
+            productMask: 1,
+            swarmMode: "S1_whole",
+            estimatedTtftMs: 190,
+            modelMerkleRoot: "root_v15"
+          })
+
+          const okRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/chat/completions", {
+                method: "POST",
+                headers: {
+                  authorization: `Bearer ${minted.secret}`,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  model: "psionic-qwen4",
+                  messages: [{ role: "user", content: "Route to attested bare-metal Pylon" }]
+                })
+              })
+            )
+          )
+          expect(okRes.status).toBe(200)
+          expect(okRes.headers.get("x-oa-backend")).toBe("pylon-attested-at3")
+          expect(okRes.headers.get("x-openagents-served-tier")).toBe("bare-metal")
+          expect(okRes.headers.get("x-oa-timing")).toContain("plane=3,backend=pylon-attested-at3")
+          const okJson = yield* Effect.promise(() => okRes.json())
+          assertUsdOnlyPayload(okJson)
+          expect(pylon19110Hits).toBe(1)
+
+          // Overview & Topology remain 100% USD-only with live registered swarm Pylons
+          const topoRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/topology", {
+                headers: { authorization: bearer }
+              })
+            )
+          )
+          expect(topoRes.status).toBe(200)
+          const topoJson = (yield* Effect.promise(() => topoRes.json())) as MeshTopology
+          assertUsdOnlyPayload(topoJson)
+          expect(topoJson.hostedPylons.some((p) => p.pylonId === "pylon-attested-at3")).toBe(true)
+        } finally {
+          yield* Effect.promise(() => harness.dispose())
+          yield* Effect.promise(
+            () => new Promise<void>((resolve) => pylonSrv.close(() => resolve()))
+          )
+        }
+      })
   )
 })

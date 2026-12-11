@@ -1,26 +1,63 @@
-// #authority Unified Psionic Fleet Router Admission, Tier Isolation & Spillover Policy (IE-13 / M3)
+// #authority Unified 4-Plane OpenAgents Fleet Router Admission, Tier Isolation & Spillover Policy
+// (OO-01 / IE-13 v2 / DM-01 — openagents#14647)
 //
-// Governs 3-tier routing across Confidential GPUs (Intel TDX H100 / AMD SEV PRO 6000),
-// US Primary Cloud TPU (oa-serve-us v5litepod-8), and Asia Dual-Mode Spillover Cloud TPU
-// (oa-serve-asia v6e-8):
-//   1. Hard Privacy & Context Boundary: --zdr / TEE-required turns and > 32,768-token prompts
-//      NEVER admit onto non-TEE Cloud TPU slices.
-//   2. Interactive Slot Protection: P2/P3 offline training & eval jobs never admit onto
-//      interactive serving replicas.
-//   3. Dual-Mode TPU Spillover & 10m Calm Hysteresis: flips Asia TRAIN_PRIMARY -> SERVE_SPILLOVER
-//      on US health failure (>= 2 probes), backfill wake, >= 85% slot load, queue overflow, or
-//      >= 60s sustained high load, and drains back to TRAIN_PRIMARY only after >= 600s calm.
-//   4. Sticky KV-Prefix Affinity & Token-Weighted Scoring: keeps multi-turn chats on warm G1
-//      replicas unless sticky wait exceeds best replica wait by > max_affinity_wait_ms (250 ms).
+// Governs all 4 native OpenAgents compute planes (strictly zero external Mesh-LLM planes):
+//   0. FR_PLANE_0_OWNED (0): Same-owner local / @private Tailscale or Ed25519 allowlist.
+//      Admits all owner privacy tiers (open..tee, @private, --zdr owner-only) up to node_max_ctx;
+//      fails closed if @private is requested on any non-PLANE_0 plane or unlisted node.
+//   1. FR_PLANE_1_CLOUD_TEE (1): Hardware-attested Confidential Cloud GPUs (oa-conf-h100-* TDX+CC,
+//      oa-conf-g4-* SEV-SNP+CC). Admits open..tee / --zdr up to 1,048,576 tokens; wake absorber.
+//   2. FR_PLANE_2_CLOUD_TPU (2 US primary, 3 Asia spillover): Dual-mode Cloud TPUs
+//      (oa-serve-us v5litepod-8, oa-serve-asia v6e-8). Admits open and standard private turns
+//      <= FR_TPU_MAX_CTX (32,768, configurable up to 65,536 for OO-05).
+//      Hard Invariant: NEVER admits --zdr, @private, or @tier:{hardened-os,measured-bare-metal,tee}.
+//   3. FR_PLANE_3_PYLON_SWARM (4): Verified OpenAgents Pylon Swarm (NIP-PYLON peers).
+//      Zero Downgrade Law: peer_at_level >= req_min_at_level, !req_is_private,
+//      estimated_ctx <= peer_max_ctx, peer_strikes == 0, and (--zdr => peer_at_level == 4 && zdr_capable).
+//      Interactive P0 Guardrail: P0 TPU overflow (>= 80% load or unhealthy on US + Asia) admits ONLY
+//      onto Mode S1 (remote_whole_request) Pylons with pylon_xp_level >= 2, 0 strikes, matching
+//      model_merkle_root, and estimated_ttft_ms <= 600. Mode S2/S3 admit only when explicitly
+//      requested or for P1/P2 async/subagent priorities.
 
 #authority;
 
+// Physical node plane / tier identifiers
+FR_PLANE_0_OWNED :: 0;
+FR_PLANE_1_CLOUD_TEE :: 1;
+FR_PLANE_2_CLOUD_TPU :: 2;
+FR_PLANE_2_CLOUD_TPU_ASIA :: 3;
+FR_PLANE_3_PYLON_SWARM :: 4;
+
+// Backwards-compatible v0 tier aliases
 FR_TIER_TEE_GPU :: 1;
 FR_TIER_TPU_US :: 2;
 FR_TIER_TPU_ASIA :: 3;
 
+// Logical 4-plane identifiers emitted in X-OA-Timing (`plane=0..3`)
+FR_LOGICAL_PLANE_INVALID :: -1;
+FR_LOGICAL_PLANE_OWNED :: 0;
+FR_LOGICAL_PLANE_CLOUD_TEE :: 1;
+FR_LOGICAL_PLANE_CLOUD_TPU :: 2;
+FR_LOGICAL_PLANE_PYLON_SWARM :: 3;
+
 FR_TPU_MAX_CTX :: 32768;
+FR_TPU_EXTENDED_MAX_CTX :: 65536;
 FR_GPU_MAX_CTX :: 1048576;
+
+// RFC-002 / openagents.att.v2 AtLevel privacy tiers
+FR_AT_LEVEL_OPEN :: 1;
+FR_AT_LEVEL_HARDENED_OS :: 2;
+FR_AT_LEVEL_MEASURED_BARE_METAL :: 3;
+FR_AT_LEVEL_TEE_GPU :: 4;
+
+// Pylon Swarm serving modes (Mode S1..S3)
+FR_SWARM_MODE_S1_WHOLE :: 1;
+FR_SWARM_MODE_S2_SPLIT :: 2;
+FR_SWARM_MODE_S3_MOA :: 3;
+
+FR_TPU_SWARM_OVERFLOW_LOAD_PCT :: 80;
+FR_P0_SWARM_MIN_XP_LEVEL :: 2;
+FR_P0_SWARM_MAX_TTFT_MS :: 600;
 
 FR_PRIO_P0_INTERACTIVE :: 0;
 FR_PRIO_P1_SPILLOVER :: 1;
@@ -32,6 +69,17 @@ FR_ASIA_WAKING_SPILLOVER :: 1;
 FR_ASIA_SERVE_SPILLOVER :: 2;
 
 FR_LORA_COLD_PENALTY_MS :: 2150;
+
+// Fail-closed 4-plane admission verdicts
+FR_ADMIT_OK :: 0;
+FR_REFUSE_UNHEALTHY :: 1;
+FR_REFUSE_PRIORITY :: 2;
+FR_REFUSE_CONTEXT :: 3;
+FR_REFUSE_PRIVATE_SCOPE :: 4;
+FR_REFUSE_ZDR_OR_TIER :: 5;
+FR_REFUSE_PEER_STRIKES :: 6;
+FR_REFUSE_SWARM_LATENCY_OR_MODE :: 7;
+FR_REFUSE_INVALID_PLANE :: 8;
 
 #test "TEE and >32K prompts never admit onto non-TEE TPU tiers, and P2/P3 batch jobs never enter interactive slots" {
   #assert fr_node_admits(FR_TIER_TEE_GPU, true, true, 0, FR_PRIO_P0_INTERACTIVE);
@@ -78,6 +126,276 @@ fr_node_admits :: (node_tier: int, healthy: bool, require_tee: bool, estimated_c
     return !require_tee && estimated_ctx <= FR_TPU_MAX_CTX;
   }
   return false;
+}
+
+#test "4-plane logical plane mapping and configurable TPU context ceiling (32K..64K)" {
+  #assert fr_logical_plane_of(-1) == FR_LOGICAL_PLANE_INVALID;
+  #assert fr_logical_plane_of(FR_PLANE_0_OWNED) == FR_LOGICAL_PLANE_OWNED;
+  #assert fr_logical_plane_of(FR_PLANE_1_CLOUD_TEE) == FR_LOGICAL_PLANE_CLOUD_TEE;
+  #assert fr_logical_plane_of(FR_PLANE_2_CLOUD_TPU) == FR_LOGICAL_PLANE_CLOUD_TPU;
+  #assert fr_logical_plane_of(FR_PLANE_2_CLOUD_TPU_ASIA) == FR_LOGICAL_PLANE_CLOUD_TPU;
+  #assert fr_logical_plane_of(FR_PLANE_3_PYLON_SWARM) == FR_LOGICAL_PLANE_PYLON_SWARM;
+  #assert fr_logical_plane_of(5) == FR_LOGICAL_PLANE_INVALID;
+
+  #assert fr_tpu_effective_max_ctx(-1) == FR_TPU_MAX_CTX;
+  #assert fr_tpu_effective_max_ctx(0) == FR_TPU_MAX_CTX;
+  #assert fr_tpu_effective_max_ctx(1) == 1;
+  #assert fr_tpu_effective_max_ctx(FR_TPU_MAX_CTX) == FR_TPU_MAX_CTX;
+  #assert fr_tpu_effective_max_ctx(49152) == 49152;
+  #assert fr_tpu_effective_max_ctx(FR_TPU_EXTENDED_MAX_CTX) == FR_TPU_EXTENDED_MAX_CTX;
+  #assert fr_tpu_effective_max_ctx(FR_TPU_EXTENDED_MAX_CTX + 1) == FR_TPU_EXTENDED_MAX_CTX;
+}
+
+fr_logical_plane_of :: (node_plane: int) -> int #export_c #effects(all) {
+  if node_plane == FR_PLANE_0_OWNED { return FR_LOGICAL_PLANE_OWNED; }
+  if node_plane == FR_PLANE_1_CLOUD_TEE { return FR_LOGICAL_PLANE_CLOUD_TEE; }
+  if node_plane == FR_PLANE_2_CLOUD_TPU || node_plane == FR_PLANE_2_CLOUD_TPU_ASIA {
+    return FR_LOGICAL_PLANE_CLOUD_TPU;
+  }
+  if node_plane == FR_PLANE_3_PYLON_SWARM { return FR_LOGICAL_PLANE_PYLON_SWARM; }
+  return FR_LOGICAL_PLANE_INVALID;
+}
+
+fr_tpu_effective_max_ctx :: (configured_max_ctx: int) -> int #export_c #effects(all) {
+  if configured_max_ctx <= 0 { return FR_TPU_MAX_CTX; }
+  // At configured_max_ctx == FR_TPU_EXTENDED_MAX_CTX both branches evaluate to FR_TPU_EXTENDED_MAX_CTX.
+  if configured_max_ctx > FR_TPU_EXTENDED_MAX_CTX { return FR_TPU_EXTENDED_MAX_CTX; } // mutant: equivalent
+  return configured_max_ctx;
+}
+
+#test "4-plane admission enforces @private PLANE_0 isolation, Zero Downgrade Law across PLANE_1..3, context caps, and strikes" {
+  // Invalid plane, tier, context, health
+  #assert fr_plane_admits_v2(-1, true, false, false, FR_AT_LEVEL_OPEN, 512, 32768, FR_PRIO_P0_INTERACTIVE, true, 4, true, 0) == FR_REFUSE_INVALID_PLANE;
+  #assert fr_plane_admits_v2(5, true, false, false, FR_AT_LEVEL_OPEN, 512, 32768, FR_PRIO_P0_INTERACTIVE, true, 4, true, 0) == FR_REFUSE_INVALID_PLANE;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, 0, 512, 32768, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, 5, 512, 32768, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, FR_AT_LEVEL_OPEN, -1, 32768, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, FR_AT_LEVEL_OPEN, 0, 0, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, FR_AT_LEVEL_OPEN, 1, 1, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_ADMIT_OK;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, FR_AT_LEVEL_OPEN, FR_GPU_MAX_CTX + 1, FR_GPU_MAX_CTX + 10, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, false, false, false, FR_AT_LEVEL_OPEN, 512, FR_GPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_REFUSE_UNHEALTHY;
+
+  // PLANE_0_OWNED: admits all owner privacy tiers (@private, --zdr, tee) when allowlisted, up to node_max_ctx & P0..P2
+  #assert fr_plane_admits_v2(FR_PLANE_0_OWNED, true, true, true, FR_AT_LEVEL_TEE_GPU, 0, 65536, FR_PRIO_P0_INTERACTIVE, true, 1, false, 0) == FR_ADMIT_OK;
+  #assert fr_plane_admits_v2(FR_PLANE_0_OWNED, true, false, false, FR_AT_LEVEL_OPEN, 65536, 65536, FR_PRIO_P2_TRAIN, true, 1, false, 0) == FR_ADMIT_OK;
+  #assert fr_plane_admits_v2(FR_PLANE_0_OWNED, true, true, false, FR_AT_LEVEL_OPEN, 65537, 65536, FR_PRIO_P0_INTERACTIVE, true, 1, false, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_plane_admits_v2(FR_PLANE_0_OWNED, true, true, false, FR_AT_LEVEL_OPEN, 512, 65536, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_REFUSE_PRIVATE_SCOPE;
+  #assert fr_plane_admits_v2(FR_PLANE_0_OWNED, true, false, false, FR_AT_LEVEL_OPEN, 512, 65536, FR_PRIO_P0_INTERACTIVE, false, 4, true, 0) == FR_REFUSE_PRIVATE_SCOPE;
+  #assert fr_plane_admits_v2(FR_PLANE_0_OWNED, true, true, false, FR_AT_LEVEL_OPEN, 512, 65536, -1, true, 4, true, 0) == FR_REFUSE_PRIORITY;
+  #assert fr_plane_admits_v2(FR_PLANE_0_OWNED, true, true, false, FR_AT_LEVEL_OPEN, 512, 65536, FR_PRIO_P3_EVAL, true, 4, true, 0) == FR_REFUSE_PRIORITY;
+
+  // @private NEVER admits onto PLANE_1_CLOUD_TEE, PLANE_2_CLOUD_TPU*, or PLANE_3_PYLON_SWARM
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, true, false, FR_AT_LEVEL_OPEN, 512, FR_GPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true, 4, true, 0) == FR_REFUSE_PRIVATE_SCOPE;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, true, false, FR_AT_LEVEL_OPEN, 512, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true, 4, true, 0) == FR_REFUSE_PRIVATE_SCOPE;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU_ASIA, true, true, false, FR_AT_LEVEL_OPEN, 512, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true, 4, true, 0) == FR_REFUSE_PRIVATE_SCOPE;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, true, false, FR_AT_LEVEL_OPEN, 512, 65536, FR_PRIO_P0_INTERACTIVE, true, 4, true, 0) == FR_REFUSE_PRIVATE_SCOPE;
+
+  // PLANE_1_CLOUD_TEE: admits open..tee & --zdr up to min(node_max_ctx, 1M) for P0..P1
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, true, FR_AT_LEVEL_TEE_GPU, FR_GPU_MAX_CTX, FR_GPU_MAX_CTX, FR_PRIO_P1_SPILLOVER, false, 0, false, 0) == FR_ADMIT_OK;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, FR_AT_LEVEL_OPEN, 131073, 131072, FR_PRIO_P0_INTERACTIVE, false, 0, false, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, FR_AT_LEVEL_OPEN, 512, FR_GPU_MAX_CTX, -1, false, 0, false, 0) == FR_REFUSE_PRIORITY;
+  #assert fr_plane_admits_v2(FR_PLANE_1_CLOUD_TEE, true, false, false, FR_AT_LEVEL_OPEN, 512, FR_GPU_MAX_CTX, FR_PRIO_P2_TRAIN, false, 0, false, 0) == FR_REFUSE_PRIORITY;
+
+  // PLANE_2_CLOUD_TPU (US & Asia): admits ONLY open/standard private (!zdr && min_at_level == 1) <= min(node_max_ctx, 64K) for P0..P1
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, FR_TPU_MAX_CTX, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false, 0, false, 0) == FR_ADMIT_OK;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU_ASIA, true, false, false, FR_AT_LEVEL_OPEN, FR_TPU_EXTENDED_MAX_CTX, FR_TPU_EXTENDED_MAX_CTX, FR_PRIO_P1_SPILLOVER, false, 0, false, 0) == FR_ADMIT_OK;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, FR_TPU_MAX_CTX + 1, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false, 0, false, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, FR_TPU_EXTENDED_MAX_CTX + 1, 131072, FR_PRIO_P0_INTERACTIVE, false, 0, false, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, false, true, FR_AT_LEVEL_OPEN, 512, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false, 0, false, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU_ASIA, true, false, false, FR_AT_LEVEL_HARDENED_OS, 512, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false, 0, false, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_MEASURED_BARE_METAL, 512, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false, 0, false, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_TEE_GPU, 512, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, false, 0, false, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 512, FR_TPU_MAX_CTX, -1, false, 0, false, 0) == FR_REFUSE_PRIORITY;
+  #assert fr_plane_admits_v2(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 512, FR_TPU_MAX_CTX, FR_PRIO_P2_TRAIN, false, 0, false, 0) == FR_REFUSE_PRIORITY;
+
+  // PLANE_3_PYLON_SWARM: Zero Downgrade Law, strikes == 0, zdr => AtLevel 4 && zdr_capable, ctx <= peer_max_ctx, P0..P2
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_MEASURED_BARE_METAL, 32768, 65536, FR_PRIO_P0_INTERACTIVE, false, FR_AT_LEVEL_MEASURED_BARE_METAL, false, 0) == FR_ADMIT_OK;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_HARDENED_OS, 65536, 65536, FR_PRIO_P2_TRAIN, false, FR_AT_LEVEL_MEASURED_BARE_METAL, false, 0) == FR_ADMIT_OK;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, true, FR_AT_LEVEL_OPEN, 8192, 65536, FR_PRIO_P0_INTERACTIVE, false, FR_AT_LEVEL_TEE_GPU, true, 0) == FR_ADMIT_OK;
+  // Reject AtLevel < req_min_at_level or AtLevel > 4
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_MEASURED_BARE_METAL, 1024, 65536, FR_PRIO_P0_INTERACTIVE, false, FR_AT_LEVEL_HARDENED_OS, true, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_OPEN, 1024, 65536, FR_PRIO_P0_INTERACTIVE, false, 5, true, 0) == FR_REFUSE_ZDR_OR_TIER;
+  // Reject --zdr on AtLevel 3 or !peer_zdr_capable on AtLevel 4
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, true, FR_AT_LEVEL_OPEN, 1024, 65536, FR_PRIO_P0_INTERACTIVE, false, FR_AT_LEVEL_MEASURED_BARE_METAL, true, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, true, FR_AT_LEVEL_TEE_GPU, 1024, 65536, FR_PRIO_P0_INTERACTIVE, false, FR_AT_LEVEL_TEE_GPU, false, 0) == FR_REFUSE_ZDR_OR_TIER;
+  // Reject non-zero strikes, context overflow, and invalid priorities
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_OPEN, 1024, 65536, FR_PRIO_P0_INTERACTIVE, false, FR_AT_LEVEL_TEE_GPU, true, 1) == FR_REFUSE_PEER_STRIKES;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_OPEN, 1024, 65536, FR_PRIO_P0_INTERACTIVE, false, FR_AT_LEVEL_TEE_GPU, true, -1) == FR_REFUSE_PEER_STRIKES;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_OPEN, 65537, 65536, FR_PRIO_P0_INTERACTIVE, false, FR_AT_LEVEL_TEE_GPU, true, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_OPEN, 1024, 65536, -1, false, FR_AT_LEVEL_TEE_GPU, true, 0) == FR_REFUSE_PRIORITY;
+  #assert fr_plane_admits_v2(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_OPEN, 1024, 65536, FR_PRIO_P3_EVAL, false, FR_AT_LEVEL_TEE_GPU, true, 0) == FR_REFUSE_PRIORITY;
+}
+
+#forall "Zero Downgrade & @private isolation invariants hold exhaustively across all 4 planes" plane: 0..<5, req_priv: bool, req_zdr: bool, min_lvl: 1..<5, peer_lvl: 1..<5 #steps 100000000 {
+  for zdr_cap: [2] bool . [false, true] {
+    for strikes: [2] int . [0, 1] {
+      v := fr_plane_admits_v2(plane, true, req_priv, req_zdr, min_lvl, 4096, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE, true, peer_lvl, zdr_cap, strikes);
+      if req_priv && plane != FR_PLANE_0_OWNED {
+        #assert v != FR_ADMIT_OK;
+      }
+      if (plane == FR_PLANE_2_CLOUD_TPU || plane == FR_PLANE_2_CLOUD_TPU_ASIA) && (req_zdr || req_priv || min_lvl > FR_AT_LEVEL_OPEN) {
+        #assert v != FR_ADMIT_OK;
+      }
+      if plane == FR_PLANE_3_PYLON_SWARM && (req_priv || strikes != 0 || peer_lvl < min_lvl || (req_zdr && (peer_lvl < FR_AT_LEVEL_TEE_GPU || !zdr_cap))) {
+        #assert v != FR_ADMIT_OK;
+      }
+    }
+  }
+}
+
+fr_plane_admits_v2 :: (
+  node_plane: int,
+  healthy: bool,
+  req_is_private: bool,
+  req_require_zdr: bool,
+  req_min_at_level: int,
+  estimated_ctx: int,
+  node_max_ctx: int,
+  priority: int,
+  owner_allowlisted: bool,
+  peer_at_level: int,
+  peer_zdr_capable: bool,
+  peer_strikes: int
+) -> int #export_c #effects(all) {
+  if node_plane < FR_PLANE_0_OWNED || node_plane > FR_PLANE_3_PYLON_SWARM {
+    return FR_REFUSE_INVALID_PLANE;
+  }
+  if req_min_at_level < FR_AT_LEVEL_OPEN || req_min_at_level > FR_AT_LEVEL_TEE_GPU {
+    return FR_REFUSE_ZDR_OR_TIER;
+  }
+  if estimated_ctx < 0 || node_max_ctx <= 0 || estimated_ctx > FR_GPU_MAX_CTX {
+    return FR_REFUSE_CONTEXT;
+  }
+  if !healthy { return FR_REFUSE_UNHEALTHY; }
+
+  if node_plane == FR_PLANE_0_OWNED {
+    if !owner_allowlisted { return FR_REFUSE_PRIVATE_SCOPE; }
+    if priority < FR_PRIO_P0_INTERACTIVE || priority > FR_PRIO_P2_TRAIN {
+      return FR_REFUSE_PRIORITY;
+    }
+    if estimated_ctx > node_max_ctx { return FR_REFUSE_CONTEXT; }
+    return FR_ADMIT_OK;
+  }
+
+  if req_is_private { return FR_REFUSE_PRIVATE_SCOPE; }
+
+  if node_plane == FR_PLANE_1_CLOUD_TEE {
+    if priority < FR_PRIO_P0_INTERACTIVE || priority > FR_PRIO_P1_SPILLOVER {
+      return FR_REFUSE_PRIORITY;
+    }
+    if estimated_ctx > node_max_ctx { return FR_REFUSE_CONTEXT; }
+    return FR_ADMIT_OK;
+  }
+
+  if node_plane == FR_PLANE_2_CLOUD_TPU || node_plane == FR_PLANE_2_CLOUD_TPU_ASIA {
+    if priority < FR_PRIO_P0_INTERACTIVE || priority > FR_PRIO_P1_SPILLOVER {
+      return FR_REFUSE_PRIORITY;
+    }
+    if req_require_zdr || req_min_at_level > FR_AT_LEVEL_OPEN {
+      return FR_REFUSE_ZDR_OR_TIER;
+    }
+    if estimated_ctx > node_max_ctx || estimated_ctx > FR_TPU_EXTENDED_MAX_CTX {
+      return FR_REFUSE_CONTEXT;
+    }
+    return FR_ADMIT_OK;
+  }
+
+  // FR_PLANE_3_PYLON_SWARM
+  if priority < FR_PRIO_P0_INTERACTIVE || priority > FR_PRIO_P2_TRAIN {
+    return FR_REFUSE_PRIORITY;
+  }
+  if peer_strikes != 0 { return FR_REFUSE_PEER_STRIKES; }
+  need_level := ifx req_require_zdr then FR_AT_LEVEL_TEE_GPU else req_min_at_level;
+  if peer_at_level < need_level || peer_at_level > FR_AT_LEVEL_TEE_GPU {
+    return FR_REFUSE_ZDR_OR_TIER;
+  }
+  if req_require_zdr && !peer_zdr_capable {
+    return FR_REFUSE_ZDR_OR_TIER;
+  }
+  if estimated_ctx > node_max_ctx { return FR_REFUSE_CONTEXT; }
+  return FR_ADMIT_OK;
+}
+
+#test "TPU -> PLANE_3_PYLON_SWARM overflow triggers at >=80% load or unhealthy on both US and Asia legs, and P0 latency guardrail enforces Mode S1 + XP >= 2 + TTFT <= 600ms" {
+  // Overflow trigger boundaries
+  #assert !fr_tpu_should_overflow_to_swarm(true, 79, true, true, 90);
+  #assert !fr_tpu_should_overflow_to_swarm(true, 85, true, true, 79);
+  #assert fr_tpu_should_overflow_to_swarm(true, 80, true, true, 80);
+  #assert fr_tpu_should_overflow_to_swarm(false, 10, true, true, 80);
+  #assert fr_tpu_should_overflow_to_swarm(true, 80, false, true, 10);
+  #assert fr_tpu_should_overflow_to_swarm(true, 80, true, false, 10);
+
+  // Invalid mode, priority, strikes, merkle mismatch, negative TTFT
+  #assert fr_swarm_peer_admits_turn(0, true, false, FR_PRIO_P1_SPILLOVER, 3, 0, true, 200) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(4, true, false, FR_PRIO_P1_SPILLOVER, 3, 0, true, 200) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, false, -1, 3, 0, true, 200) == FR_REFUSE_PRIORITY;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, false, FR_PRIO_P3_EVAL, 3, 0, true, 200) == FR_REFUSE_PRIORITY;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, false, FR_PRIO_P0_INTERACTIVE, 3, 1, true, 200) == FR_REFUSE_PEER_STRIKES;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, false, FR_PRIO_P0_INTERACTIVE, 3, -1, true, 200) == FR_REFUSE_PEER_STRIKES;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, false, FR_PRIO_P0_INTERACTIVE, 3, 0, false, 200) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, false, FR_PRIO_P0_INTERACTIVE, 3, 0, true, -1) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, false, FR_PRIO_P0_INTERACTIVE, 1, 0, true, 0) == FR_ADMIT_OK;
+
+  // Interactive P0 TPU overflow guardrail: Mode S1 ONLY, pylon_xp_level >= 2, estimated_ttft_ms <= 600
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, true, FR_PRIO_P0_INTERACTIVE, 2, 0, true, 600) == FR_ADMIT_OK;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, true, FR_PRIO_P0_INTERACTIVE, 1, 0, true, 200) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S1_WHOLE, false, true, FR_PRIO_P0_INTERACTIVE, 3, 0, true, 601) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S2_SPLIT, true, true, FR_PRIO_P0_INTERACTIVE, 5, 0, true, 100) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S3_MOA, true, true, FR_PRIO_P0_INTERACTIVE, 5, 0, true, 100) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+
+  // Direct P0: Mode S2/S3 require explicit_mode_requested; P1/P2 async/subagent priorities admit S1..S3
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S2_SPLIT, false, false, FR_PRIO_P0_INTERACTIVE, 4, 0, true, 200) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S3_MOA, false, false, FR_PRIO_P0_INTERACTIVE, 4, 0, true, 200) == FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S2_SPLIT, true, false, FR_PRIO_P0_INTERACTIVE, 1, 0, true, 900) == FR_ADMIT_OK;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S3_MOA, true, false, FR_PRIO_P0_INTERACTIVE, 1, 0, true, 900) == FR_ADMIT_OK;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S2_SPLIT, false, true, FR_PRIO_P1_SPILLOVER, 1, 0, true, 900) == FR_ADMIT_OK;
+  #assert fr_swarm_peer_admits_turn(FR_SWARM_MODE_S3_MOA, false, true, FR_PRIO_P2_TRAIN, 1, 0, true, 900) == FR_ADMIT_OK;
+}
+
+fr_tpu_should_overflow_to_swarm :: (
+  us_healthy: bool,
+  us_load_pct: int,
+  asia_serve_ready: bool,
+  asia_healthy: bool,
+  asia_load_pct: int
+) -> bool #export_c #effects(all) {
+  us_busy := !us_healthy || us_load_pct >= FR_TPU_SWARM_OVERFLOW_LOAD_PCT;
+  asia_busy := !asia_serve_ready || !asia_healthy || asia_load_pct >= FR_TPU_SWARM_OVERFLOW_LOAD_PCT;
+  return us_busy && asia_busy;
+}
+
+fr_swarm_peer_admits_turn :: (
+  swarm_mode: int,
+  explicit_mode_requested: bool,
+  is_tpu_overflow: bool,
+  priority: int,
+  pylon_xp_level: int,
+  peer_strikes: int,
+  merkle_matches: bool,
+  estimated_ttft_ms: int
+) -> int #export_c #effects(all) {
+  if swarm_mode < FR_SWARM_MODE_S1_WHOLE || swarm_mode > FR_SWARM_MODE_S3_MOA {
+    return FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  }
+  if priority < FR_PRIO_P0_INTERACTIVE || priority > FR_PRIO_P2_TRAIN {
+    return FR_REFUSE_PRIORITY;
+  }
+  if peer_strikes != 0 { return FR_REFUSE_PEER_STRIKES; }
+  if !merkle_matches || estimated_ttft_ms < 0 {
+    return FR_REFUSE_SWARM_LATENCY_OR_MODE;
+  }
+  if priority < FR_PRIO_P1_SPILLOVER {
+    if is_tpu_overflow {
+      if swarm_mode != FR_SWARM_MODE_S1_WHOLE ||
+         pylon_xp_level < FR_P0_SWARM_MIN_XP_LEVEL ||
+         estimated_ttft_ms > FR_P0_SWARM_MAX_TTFT_MS {
+        return FR_REFUSE_SWARM_LATENCY_OR_MODE;
+      }
+    } else if swarm_mode != FR_SWARM_MODE_S1_WHOLE && !explicit_mode_requested {
+      return FR_REFUSE_SWARM_LATENCY_OR_MODE;
+    }
+  }
+  return FR_ADMIT_OK;
 }
 
 #test "Asia spillover triggers on exact failure, backfill-wake, 85% load, queue depth, and 60s sustained thresholds" {

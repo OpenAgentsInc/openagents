@@ -1,10 +1,11 @@
 /**
- * Model Mesh Control-Plane Service (`#14625`):
+ * Model Mesh Control-Plane Service (`#14625`, upgraded for 4-Plane `oa-fleet-router` v2 `OO-01` / `#14647`):
  *
  * Bridges Convex (`confect/mesh.{spec,impl}.ts`) with graceful in-memory fallback
  * and composes live `SwarmXpRewardsService`, `CreditLedgerService`, `DesktopHostHub`,
- * and `BehavioralSurgeryMarketplaceService` for `/api/mesh/*` and `oa_live_...`
- * OpenAI-compatible bearer API key authentication.
+ * `BehavioralSurgeryMarketplaceService`, and dynamic `PLANE_0_OWNED` + `PLANE_3_PYLON_SWARM`
+ * (`SignedCacheAffinity`) routing snapshots for `/api/mesh/*`, `/api/v1/inference`, and
+ * `oa_live_...` OpenAI-compatible bearer API key authentication.
  *
  * Strict USD-only v1 contract (zero sats/Bitcoin/Lightning/Wallet fields in responses).
  * Strict Effect v4.2.0 (zero `console.*`, zero `Date.now()`, zero `*Unsafe`, zero `new Promise`).
@@ -67,7 +68,17 @@ import {
 } from "./ConvexAdminClient.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
+import {
+  admitSignedCacheAffinity,
+  atLevelToMeshTier,
+  projectOwnedHostCandidates,
+  type FleetOwnedNodeCandidate,
+  type FleetPylonSwarmCandidate,
+  type SignedCacheAffinityHint
+} from "./lib/oaFleetRouter.ts"
 import { SwarmXpRewardsService, type SwarmXpRewardsServiceApi } from "./SwarmXpRewardsService.ts"
+
+export type { FleetOwnedNodeCandidate, FleetPylonSwarmCandidate, SignedCacheAffinityHint }
 
 export type MeshServiceErrorCode =
   | "invalid_input"
@@ -85,6 +96,16 @@ export class MeshServiceError extends Data.TaggedError("MeshServiceError")<{
   constructor(message: string, status = 400, code: MeshServiceErrorCode = "invalid_input") {
     super({ message, status, code })
   }
+}
+
+export interface MeshRoutingCandidatesSnapshot {
+  readonly ownedNodes: ReadonlyArray<FleetOwnedNodeCandidate>
+  readonly swarmPylons: ReadonlyArray<FleetPylonSwarmCandidate>
+}
+
+interface StoredSwarmPylonEntry {
+  readonly candidate: FleetPylonSwarmCandidate
+  readonly ownerAccountId?: string | undefined
 }
 
 interface StoredMeshApiKey {
@@ -113,51 +134,19 @@ interface MemoryMeshState {
   readonly apiKeysById: ReadonlyMap<string, StoredMeshApiKey>
   readonly apiKeyIdByHash: ReadonlyMap<string, string>
   readonly forgeJobsById: ReadonlyMap<string, MeshForgeJob>
+  readonly swarmPylonsById: ReadonlyMap<string, StoredSwarmPylonEntry>
+  readonly cacheAffinityByPeerId: ReadonlyMap<string, SignedCacheAffinityHint>
 }
 
 export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
-  {
-    id: "openagents",
-    upstreamModel: "google/gemini-4-neon",
-    label: "OpenAgents Cloud (Auto)",
-    minTier: "private",
-    contextWindow: 1_048_576
-  },
-  {
-    id: "google/gemini-4-neon",
-    upstreamModel: "google/gemini-4-neon",
-    label: "Gemini 4 Neon",
-    minTier: "private",
-    contextWindow: 1_048_576
-  },
-  {
-    id: "google/gemini-4-carbon",
-    upstreamModel: "google/gemini-4-carbon",
-    label: "Gemini 4 Carbon",
-    minTier: "private",
-    contextWindow: 1_048_576
-  },
-  {
-    id: "google/gemini-4-hydrogen",
-    upstreamModel: "google/gemini-4-hydrogen",
-    label: "Gemini 4 Hydrogen",
-    minTier: "private",
-    contextWindow: 1_048_576
-  },
-  {
-    id: "google/gemini-4-argon",
-    upstreamModel: "google/gemini-4-argon",
-    label: "Gemini 4 Argon",
-    minTier: "private",
-    contextWindow: 1_048_576
-  },
-  {
-    id: "google/gemini-3.8-flash",
-    upstreamModel: "google/gemini-3.8-flash",
-    label: "Gemini 3.8 Flash",
-    minTier: "private",
-    contextWindow: 1_048_576
-  }
+  { id: "openagents", upstreamModel: "google/gemini-4-neon", label: "OpenAgents Cloud (Auto)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Psionic Qwen 4 35B (4-Plane Fleet)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "confidential/psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Confidential Psionic Qwen 4 (TEE)", minTier: "tee", contextWindow: 1_048_576 },
+  { id: "google/gemini-4-neon", upstreamModel: "google/gemini-4-neon", label: "Gemini 4 Neon", minTier: "private", contextWindow: 1_048_576 },
+  { id: "google/gemini-4-carbon", upstreamModel: "google/gemini-4-carbon", label: "Gemini 4 Carbon", minTier: "private", contextWindow: 1_048_576 },
+  { id: "google/gemini-4-hydrogen", upstreamModel: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", minTier: "private", contextWindow: 1_048_576 },
+  { id: "google/gemini-4-argon", upstreamModel: "google/gemini-4-argon", label: "Gemini 4 Argon", minTier: "private", contextWindow: 1_048_576 },
+  { id: "google/gemini-3.8-flash", upstreamModel: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", minTier: "private", contextWindow: 1_048_576 }
 ]
 
 const HOSTED_OPENAGENTS_PYLONS: ReadonlyArray<MeshHostedPylon> = [
@@ -168,7 +157,7 @@ const HOSTED_OPENAGENTS_PYLONS: ReadonlyArray<MeshHostedPylon> = [
     hardware: "Hosted Cloud Pylon",
     privacyTier: "private",
     status: "online",
-    models: ["google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-3.8-flash"]
+    models: ["psionic-qwen4", "google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-3.8-flash"]
   },
   {
     pylonId: "pylon-global-edge-01",
@@ -177,7 +166,7 @@ const HOSTED_OPENAGENTS_PYLONS: ReadonlyArray<MeshHostedPylon> = [
     hardware: "Hosted Cloud Pylon",
     privacyTier: "private",
     status: "online",
-    models: ["google/gemini-4-neon", "google/gemini-4-hydrogen", "google/gemini-4-argon"]
+    models: ["psionic-qwen4", "google/gemini-4-neon", "google/gemini-4-hydrogen", "google/gemini-4-argon"]
   }
 ]
 
@@ -191,47 +180,21 @@ interface PirateFaceCatalogEntry {
 }
 
 const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
-  {
-    id: "qwen4-35b-a3b-q4",
-    name: "Qwen4-35B-A3B Q4_K_M",
-    category: "reasoning",
-    btmh: "d30bc8b84bbc05d88bded31c856bb75260608c24f26e2ef253946a7f351ffa6c",
-    expectedBytes: 36_007_915_136,
-    seeders: 4
-  },
-  {
-    id: "inkling-2-mini-iq4",
-    name: "Inkling-2-Mini IQ4_NL",
-    category: "coding",
-    btmh: "d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727",
-    expectedBytes: 17_627_940_768,
-    seeders: 3
-  },
-  {
-    id: "parakeet-tdt-0.6b-v3",
-    name: "Parakeet TDT 0.6B v3",
-    category: "voice",
-    btmh: "c45e82eef22177cd4689736b18cb45291bb85217a07074e5de390fe24843d899",
-    expectedBytes: 2_510_000_000,
-    seeders: 2
-  }
+  { id: "qwen4-35b-a3b-q4", name: "Qwen4-35B-A3B Q4_K_M", category: "reasoning", btmh: "d30bc8b84bbc05d88bded31c856bb75260608c24f26e2ef253946a7f351ffa6c", expectedBytes: 36_007_915_136, seeders: 4 },
+  { id: "inkling-2-mini-iq4", name: "Inkling-2-Mini IQ4_NL", category: "coding", btmh: "d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727", expectedBytes: 17_627_940_768, seeders: 3 },
+  { id: "parakeet-tdt-0.6b-v3", name: "Parakeet TDT 0.6B v3", category: "voice", btmh: "c45e82eef22177cd4689736b18cb45291bb85217a07074e5de390fe24843d899", expectedBytes: 2_510_000_000, seeders: 2 }
 ]
 
 const sha256Hex = (input: string): string =>
   crypto.createHash("sha256").update(input, "utf8").digest("hex")
 
 const formatByteSize = (bytes: number): string => {
-  if (bytes >= 1_000_000_000) {
-    return `${(bytes / 1_000_000_000).toFixed(1)} GB`
-  }
-  if (bytes >= 1_000_000) {
-    return `${(bytes / 1_000_000).toFixed(0)} MB`
-  }
+  if (bytes >= 1_000_000_000) return `${(bytes / 1_000_000_000).toFixed(1)} GB`
+  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(0)} MB`
   return `${Math.max(1, Math.round(bytes / 1_000))} KB`
 }
 
-const microsToCents = (micros: number): number =>
-  Math.round(Math.max(0, micros) / 10_000)
+const microsToCents = (micros: number): number => Math.round(Math.max(0, micros) / 10_000)
 
 const toApiKeySummary = (doc: StoredMeshApiKey): MeshApiKeySummary => ({
   keyId: doc.keyId,
@@ -290,33 +253,20 @@ const estimateJsonlTokens = (jsonl: string): { readonly lines: number; readonly 
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
   let totalChars = 0
-  for (const line of nonEmpty) {
-    totalChars += line.length
-  }
-  return {
-    lines: nonEmpty.length,
-    tokens: Math.max(0, Math.round(totalChars / 4))
-  }
+  for (const line of nonEmpty) totalChars += line.length
+  return { lines: nonEmpty.length, tokens: Math.max(0, Math.round(totalChars / 4)) }
 }
 
 export interface MeshServiceApi {
   readonly persistenceMode: "convex" | "memory"
-  readonly getOverview: (
-    accountId: string | null
-  ) => Effect.Effect<MeshOverview, MeshServiceError>
-  readonly getEarnPreferences: (
-    accountId: string
-  ) => Effect.Effect<MeshEarnPreferences, MeshServiceError>
-  readonly getEarnStatus: (
-    accountId: string
-  ) => Effect.Effect<MeshEarnStatus, MeshServiceError>
+  readonly getOverview: (accountId: string | null) => Effect.Effect<MeshOverview, MeshServiceError>
+  readonly getEarnPreferences: (accountId: string) => Effect.Effect<MeshEarnPreferences, MeshServiceError>
+  readonly getEarnStatus: (accountId: string) => Effect.Effect<MeshEarnStatus, MeshServiceError>
   readonly updateEarnPreferences: (
     accountId: string,
     patch: UpdateMeshEarnPreferencesRequest
   ) => Effect.Effect<MeshEarnPreferencesUpdateResponse, MeshServiceError>
-  readonly getTopology: (
-    accountId: string
-  ) => Effect.Effect<MeshTopology, MeshServiceError>
+  readonly getTopology: (accountId: string) => Effect.Effect<MeshTopology, MeshServiceError>
   readonly listForgeJobs: (
     accountId: string,
     opts?: { readonly status?: MeshForgeJobStatus | undefined }
@@ -325,13 +275,8 @@ export interface MeshServiceApi {
     accountId: string,
     input: CreateMeshForgeJobRequest
   ) => Effect.Effect<MeshForgeJob, MeshServiceError>
-  readonly getForgeJob: (
-    accountId: string,
-    jobId: string
-  ) => Effect.Effect<MeshForgeJob, MeshServiceError>
-  readonly listApiKeys: (
-    accountId: string
-  ) => Effect.Effect<ReadonlyArray<MeshApiKeySummary>, MeshServiceError>
+  readonly getForgeJob: (accountId: string, jobId: string) => Effect.Effect<MeshForgeJob, MeshServiceError>
+  readonly listApiKeys: (accountId: string) => Effect.Effect<ReadonlyArray<MeshApiKeySummary>, MeshServiceError>
   readonly createApiKey: (
     accountId: string,
     input: CreateMeshApiKeyRequest
@@ -341,14 +286,19 @@ export interface MeshServiceApi {
     keyId: string,
     patch: UpdateMeshApiKeyRequest
   ) => Effect.Effect<MeshApiKeySummary, MeshServiceError>
-  readonly revokeApiKey: (
-    accountId: string,
-    keyId: string
-  ) => Effect.Effect<MeshApiKeySummary, MeshServiceError>
-  readonly verifyBearerApiKey: (
-    rawToken: string
-  ) => Effect.Effect<MeshApiKeyAuthRecord | null>
+  readonly revokeApiKey: (accountId: string, keyId: string) => Effect.Effect<MeshApiKeySummary, MeshServiceError>
+  readonly verifyBearerApiKey: (rawToken: string) => Effect.Effect<MeshApiKeyAuthRecord | null>
   readonly asApiKeyVerifier: () => MeshApiKeyVerifier
+  readonly upsertSwarmPylon: (
+    pylon: FleetPylonSwarmCandidate,
+    opts?: { readonly ownerAccountId?: string | undefined }
+  ) => Effect.Effect<FleetPylonSwarmCandidate>
+  readonly removeSwarmPylon: (pylonId: string) => Effect.Effect<boolean>
+  readonly recordSwarmCacheAffinity: (hint: SignedCacheAffinityHint) => Effect.Effect<boolean>
+  readonly listRoutingCandidates: (
+    accountId: string | null,
+    opts?: { readonly targetPrivateHostId?: string | undefined }
+  ) => Effect.Effect<MeshRoutingCandidatesSnapshot>
 }
 
 export interface MeshServiceDependencies {
@@ -362,9 +312,7 @@ export interface MeshServiceDependencies {
 export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
   "openagents/MeshService"
 ) {
-  static readonly makeEffect = (
-    deps: MeshServiceDependencies
-  ): Effect.Effect<MeshServiceApi> =>
+  static readonly makeEffect = (deps: MeshServiceDependencies): Effect.Effect<MeshServiceApi> =>
     Effect.gen(function*() {
       const convexAdmin = deps.convexAdmin
       const persistenceMode: "convex" | "memory" = convexAdmin ? "convex" : "memory"
@@ -373,16 +321,16 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         preferencesByAccount: new Map(),
         apiKeysById: new Map(),
         apiKeyIdByHash: new Map(),
-        forgeJobsById: new Map()
+        forgeJobsById: new Map(),
+        swarmPylonsById: new Map(),
+        cacheAffinityByPeerId: new Map()
       })
 
       const mapStorageErr =
         (op: string) =>
         (err: unknown): MeshServiceError =>
           new MeshServiceError(
-            `Mesh persistence failed during ${op}: ${
-              err instanceof Error ? err.message : String(err)
-            }`,
+            `Mesh persistence failed during ${op}: ${err instanceof Error ? err.message : String(err)}`,
             503,
             "storage_error"
           )
@@ -390,12 +338,142 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const listAccountHostsSafe = (
         accountId: string
       ): Effect.Effect<ReadonlyArray<DesktopHostPresence>> =>
-        deps.desktopHostHub
-          .listHosts(accountId)
-          .pipe(
-            Effect.map((res) => res.hosts),
-            Effect.orElseSucceed(() => [] as ReadonlyArray<DesktopHostPresence>)
-          )
+        deps.desktopHostHub.listHosts(accountId).pipe(
+          Effect.map((res) => res.hosts),
+          Effect.orElseSucceed(() => [] as ReadonlyArray<DesktopHostPresence>)
+        )
+
+      const upsertSwarmPylon: MeshServiceApi["upsertSwarmPylon"] = (pylon, opts) =>
+        writeLock.withPermits(1)(
+          Effect.gen(function*() {
+            const cur = yield* Ref.get(stateRef)
+            const nextPylons = new Map(cur.swarmPylonsById)
+            const existingAffinity = cur.cacheAffinityByPeerId.get(pylon.pylonId)
+            const merged: FleetPylonSwarmCandidate =
+              pylon.signedCacheAffinity === undefined && existingAffinity !== undefined
+                ? { ...pylon, signedCacheAffinity: existingAffinity }
+                : pylon
+            nextPylons.set(pylon.pylonId, {
+              candidate: merged,
+              ...(opts?.ownerAccountId !== undefined ? { ownerAccountId: opts.ownerAccountId } : {})
+            })
+            yield* Ref.set(stateRef, { ...cur, swarmPylonsById: nextPylons })
+            return merged
+          })
+        )
+
+      const removeSwarmPylon: MeshServiceApi["removeSwarmPylon"] = (pylonId) =>
+        writeLock.withPermits(1)(
+          Effect.gen(function*() {
+            const cur = yield* Ref.get(stateRef)
+            if (!cur.swarmPylonsById.has(pylonId)) return false
+            const nextPylons = new Map(cur.swarmPylonsById)
+            nextPylons.delete(pylonId)
+            const nextAffinity = new Map(cur.cacheAffinityByPeerId)
+            nextAffinity.delete(pylonId)
+            yield* Ref.set(stateRef, {
+              ...cur,
+              swarmPylonsById: nextPylons,
+              cacheAffinityByPeerId: nextAffinity
+            })
+            return true
+          })
+        )
+
+      const recordSwarmCacheAffinity: MeshServiceApi["recordSwarmCacheAffinity"] = (hint) =>
+        writeLock.withPermits(1)(
+          Effect.gen(function*() {
+            const nowMs = yield* Clock.currentTimeMillis
+            const cur = yield* Ref.get(stateRef)
+            const prev = cur.cacheAffinityByPeerId.get(hint.peerId)
+            if (!admitSignedCacheAffinity({ hint, nowMs, prevSeq: prev?.seq })) {
+              return false
+            }
+            const nextAffinity = new Map(cur.cacheAffinityByPeerId)
+            nextAffinity.set(hint.peerId, hint)
+            const nextPylons = new Map(cur.swarmPylonsById)
+            const existingPylon = nextPylons.get(hint.peerId)
+            if (existingPylon) {
+              nextPylons.set(hint.peerId, {
+                ...existingPylon,
+                candidate: { ...existingPylon.candidate, signedCacheAffinity: hint }
+              })
+            }
+            yield* Ref.set(stateRef, {
+              ...cur,
+              swarmPylonsById: nextPylons,
+              cacheAffinityByPeerId: nextAffinity
+            })
+            return true
+          })
+        )
+
+      const listRoutingCandidates: MeshServiceApi["listRoutingCandidates"] = (accountId, opts) =>
+        Effect.gen(function*() {
+          const nowMs = yield* Clock.currentTimeMillis
+          const state = yield* Ref.get(stateRef)
+
+          let ownedNodes: Array<FleetOwnedNodeCandidate> = []
+          const cleanAccount = (accountId ?? "").trim()
+          if (cleanAccount.length > 0) {
+            const accountHosts = yield* listAccountHostsSafe(cleanAccount)
+            ownedNodes = [...projectOwnedHostCandidates(accountHosts, cleanAccount)]
+
+            const targetId = opts?.targetPrivateHostId?.trim() ?? ""
+            if (targetId.length > 0 && deps.desktopHostHub.listAllHostsSnapshot) {
+              const allSnapshot = yield* deps.desktopHostHub
+                .listAllHostsSnapshot()
+                .pipe(Effect.orElseSucceed(() => []))
+              for (const entry of allSnapshot) {
+                if (
+                  entry.accountId !== cleanAccount &&
+                  (entry.host.id === targetId || `owned:${entry.host.id}` === targetId)
+                ) {
+                  ownedNodes.push({
+                    id: `owned:${entry.host.id}`,
+                    accountId: entry.accountId,
+                    label: entry.host.label || entry.host.id,
+                    endpointUrl:
+                      entry.host.tailnet?.httpsServeUrl ??
+                      `http://${entry.host.tailnet?.ipv4 ?? "127.0.0.1"}:${entry.host.tailnet?.inferPort ?? 47110}`,
+                    healthy: entry.host.online,
+                    ownerAllowlisted: false,
+                    maxCtxTokens: 32_768
+                  })
+                }
+              }
+            }
+          }
+
+          const swarmPylons: Array<FleetPylonSwarmCandidate> = []
+          for (const entry of state.swarmPylonsById.values()) {
+            let xpLevel = entry.candidate.pylonXpLevel
+            if (entry.ownerAccountId && entry.ownerAccountId.trim().length > 0) {
+              const xpStatus = yield* deps.swarmXp
+                .getAccountStatus(entry.ownerAccountId)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (xpStatus !== null) {
+                const derivedLevel = Math.max(1, Math.floor((xpStatus.pylonXp ?? 0) / 250) + 1)
+                if (derivedLevel > xpLevel) xpLevel = derivedLevel
+              }
+            }
+            const rawHint =
+              state.cacheAffinityByPeerId.get(entry.candidate.pylonId) ??
+              entry.candidate.signedCacheAffinity
+            const validHint =
+              rawHint !== undefined && admitSignedCacheAffinity({ hint: rawHint, nowMs })
+                ? rawHint
+                : undefined
+            const { signedCacheAffinity: _dropped, ...restCandidate } = entry.candidate
+            swarmPylons.push({
+              ...restCandidate,
+              pylonXpLevel: xpLevel,
+              ...(validHint !== undefined ? { signedCacheAffinity: validHint } : {})
+            })
+          }
+
+          return { ownedNodes, swarmPylons }
+        })
 
       const getEarnPreferences: MeshServiceApi["getEarnPreferences"] = (accountId) =>
         Effect.gen(function*() {
@@ -420,10 +498,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           return state.preferencesByAccount.get(accountId) ?? defaultPreferences(nowMs)
         })
 
-      const updateEarnPreferences: MeshServiceApi["updateEarnPreferences"] = (
-        accountId,
-        patch
-      ) =>
+      const updateEarnPreferences: MeshServiceApi["updateEarnPreferences"] = (accountId, patch) =>
         Effect.gen(function*() {
           const nowMs = yield* Clock.currentTimeMillis
           const current = yield* getEarnPreferences(accountId)
@@ -460,7 +535,6 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             )
           }
 
-          // Non-blocking sync to any online paired Desktop hosts.
           const hosts = yield* listAccountHostsSafe(accountId)
           const onlineHosts = hosts.filter((h) => h.online)
           const syncedHostIds: Array<string> = []
@@ -471,10 +545,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             const dispatched = yield* deps.desktopHostHub
               .dispatchControlCommand(accountId, host.id, accountId, {
                 action: controlAction,
-                manifest: {
-                  kind: "mesh_earn_preferences",
-                  preferences: nextPrefs
-                },
+                manifest: { kind: "mesh_earn_preferences", preferences: nextPrefs },
                 reason: "mesh_earn_preferences_sync",
                 waitMs: 0
               })
@@ -482,16 +553,10 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 Effect.map(() => true),
                 Effect.orElseSucceed(() => false)
               )
-            if (dispatched) {
-              syncedHostIds.push(host.id)
-            }
+            if (dispatched) syncedHostIds.push(host.id)
           }
 
-          return {
-            ok: true,
-            preferences: nextPrefs,
-            syncedHostIds
-          }
+          return { ok: true, preferences: nextPrefs, syncedHostIds }
         })
 
       const listApiKeys: MeshServiceApi["listApiKeys"] = (accountId) =>
@@ -555,106 +620,29 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           const hostPostures = hosts.map(toHostPosture)
           const onlineHostsCount = hostPostures.filter((h) => h.online).length
           const totalSeededCount = hostPostures.reduce((acc, h) => acc + h.seededCount, 0)
-
           const pirateXp = xpStatus.pirateXp ?? xpStatus.totalXp
           const pylonXp = xpStatus.pylonXp ?? 0
           const wizardCount = forgeJobs.length
+
           const classes: ReadonlyArray<MeshEarnClassSummary> = [
-            {
-              id: "pirate",
-              label: "Pirate",
-              level: Math.max(1, Math.floor(pirateXp / 250) + 1),
-              xp: pirateXp,
-              metric:
-                totalSeededCount > 0
-                  ? `${totalSeededCount} models seeded`
-                  : `${xpStatus.quests.length} quests tracked`,
-              enabled: preferences.classes.pirate
-            },
-            {
-              id: "pylon",
-              label: "Pylon",
-              level: Math.max(1, Math.floor(pylonXp / 250) + 1),
-              xp: pylonXp,
-              metric:
-                onlineHostsCount > 0
-                  ? `${onlineHostsCount} online host${onlineHostsCount === 1 ? "" : "s"}`
-                  : `${xpStatus.pylonAwardsCount ?? 0} verified receipts`,
-              enabled: preferences.classes.pylon
-            },
-            {
-              id: "wizard",
-              label: "Wizard",
-              level: Math.max(1, Math.floor(wizardCount / 2) + 1),
-              xp: wizardCount * 100,
-              metric: `${wizardCount} Forge job${wizardCount === 1 ? "" : "s"}`,
-              enabled: preferences.classes.wizard
-            },
-            {
-              id: "rogue",
-              label: "Rogue",
-              level: 1,
-              xp: 0,
-              metric: preferences.classes.rogue ? "Sandboxed audit active" : "Opt-in paused",
-              enabled: preferences.classes.rogue
-            },
-            {
-              id: "builder",
-              label: "Builder",
-              level: 1,
-              xp: 0,
-              metric: "Reproducible builds",
-              enabled: preferences.classes.builder
-            }
+            { id: "pirate", label: "Pirate", level: Math.max(1, Math.floor(pirateXp / 250) + 1), xp: pirateXp, metric: totalSeededCount > 0 ? `${totalSeededCount} models seeded` : `${xpStatus.quests.length} quests tracked`, enabled: preferences.classes.pirate },
+            { id: "pylon", label: "Pylon", level: Math.max(1, Math.floor(pylonXp / 250) + 1), xp: pylonXp, metric: onlineHostsCount > 0 ? `${onlineHostsCount} online host${onlineHostsCount === 1 ? "" : "s"}` : `${xpStatus.pylonAwardsCount ?? 0} verified receipts`, enabled: preferences.classes.pylon },
+            { id: "wizard", label: "Wizard", level: Math.max(1, Math.floor(wizardCount / 2) + 1), xp: wizardCount * 100, metric: `${wizardCount} Forge job${wizardCount === 1 ? "" : "s"}`, enabled: preferences.classes.wizard },
+            { id: "rogue", label: "Rogue", level: 1, xp: 0, metric: preferences.classes.rogue ? "Sandboxed audit active" : "Opt-in paused", enabled: preferences.classes.rogue },
+            { id: "builder", label: "Builder", level: 1, xp: 0, metric: "Reproducible builds", enabled: preferences.classes.builder }
           ]
 
           const activity: Array<MeshActivityItem> = []
           for (const grant of xpStatus.grants) {
-            activity.push({
-              id: `grant:${grant.grantId}`,
-              kind: "credit_grant",
-              title: "Swarm XP credit grant",
-              summary: grant.reason,
-              atMs: grant.grantedAtMs,
-              state: grant.revoked ? "failed" : "done",
-              amountCents: microsToCents(grant.amountMicros),
-              xpDelta: null,
-              receipt: grant.grantId
-            })
+            activity.push({ id: `grant:${grant.grantId}`, kind: "credit_grant", title: "Swarm XP credit grant", summary: grant.reason, atMs: grant.grantedAtMs, state: grant.revoked ? "failed" : "done", amountCents: microsToCents(grant.amountMicros), xpDelta: null, receipt: grant.grantId })
           }
           for (const entry of ledgerPage.entries) {
             const isCredit = entry.deltaMicros >= 0
-            activity.push({
-              id: `ledger:${entry.entryId}`,
-              kind: isCredit ? "credit_grant" : "credit_debit",
-              title: isCredit ? "Credit added" : `Inference metered (${entry.model ?? "mesh"})`,
-              summary: entry.reason,
-              atMs: entry.createdAtMs,
-              state: "done",
-              amountCents: Math.round(entry.deltaMicros / 10_000),
-              xpDelta: null,
-              receipt: entry.entryId
-            })
+            activity.push({ id: `ledger:${entry.entryId}`, kind: isCredit ? "credit_grant" : "credit_debit", title: isCredit ? "Credit added" : `Inference metered (${entry.model ?? "mesh"})`, summary: entry.reason, atMs: entry.createdAtMs, state: "done", amountCents: Math.round(entry.deltaMicros / 10_000), xpDelta: null, receipt: entry.entryId })
           }
           for (const job of forgeJobs.slice(0, 10)) {
-            activity.push({
-              id: `forge:${job.jobId}`,
-              kind: "forge_job",
-              title: `Forge ${job.name}`,
-              summary: `${job.baseModel} · ${job.mode}`,
-              atMs: job.updatedAtMs,
-              state:
-                job.status === "done"
-                  ? "done"
-                  : job.status === "failed"
-                    ? "failed"
-                    : job.status === "running"
-                      ? "running"
-                      : "waiting",
-              amountCents: null,
-              xpDelta: null,
-              receipt: job.adapterSha256 ?? job.jobId
-            })
+            const jobState = job.status === "done" ? "done" : job.status === "failed" ? "failed" : job.status === "running" ? "running" : "waiting"
+            activity.push({ id: `forge:${job.jobId}`, kind: "forge_job", title: `Forge ${job.name}`, summary: `${job.baseModel} · ${job.mode}`, atMs: job.updatedAtMs, state: jobState, amountCents: null, xpDelta: null, receipt: job.adapterSha256 ?? job.jobId })
           }
           activity.sort((a, b) => b.atMs - a.atMs)
 
@@ -688,14 +676,15 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         Effect.gen(function*() {
           const nowMs = yield* Clock.currentTimeMillis
           const snapshotHosts = deps.desktopHostHub.listAllHostsSnapshot
-            ? yield* deps.desktopHostHub
-                .listAllHostsSnapshot()
-                .pipe(Effect.orElseSucceed(() => []))
+            ? yield* deps.desktopHostHub.listAllHostsSnapshot().pipe(Effect.orElseSucceed(() => []))
             : []
-          const globalOnlineDesktopHosts = snapshotHosts.filter((entry) => entry.host.online).length
-          const onlineHostedPylons = HOSTED_OPENAGENTS_PYLONS.filter(
-            (p) => p.status === "online"
+          const state = yield* Ref.get(stateRef)
+          const liveSwarmOnline = Array.from(state.swarmPylonsById.values()).filter(
+            (e) => e.candidate.healthy && e.candidate.strikes === 0
           ).length
+          const globalOnlineDesktopHosts = snapshotHosts.filter((entry) => entry.host.online).length
+          const onlineHostedPylons =
+            HOSTED_OPENAGENTS_PYLONS.filter((p) => p.status === "online").length + liveSwarmOnline
           const seededModels = PIRATEFACE_PINNED_CATALOG.length
 
           let accountSummary: MeshAccountOverviewSummary | null = null
@@ -738,10 +727,12 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const getTopology: MeshServiceApi["getTopology"] = (accountId) =>
         Effect.gen(function*() {
           const nowMs = yield* Clock.currentTimeMillis
-          const hosts = yield* listAccountHostsSafe(accountId)
+          const [hosts, state] = yield* Effect.all([
+            listAccountHostsSafe(accountId),
+            Ref.get(stateRef)
+          ])
           const hostPostures = hosts.map(toHostPosture)
 
-          // Build set of locally seeded BTMH hashes from paired Desktop hosts.
           const seedingBtmhs = new Set<string>()
           const extraHostSeedersByBtmh = new Map<string, number>()
           for (const host of hosts) {
@@ -791,6 +782,20 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             }
           })
 
+          const dynamicHostedPylons: Array<MeshHostedPylon> = [...HOSTED_OPENAGENTS_PYLONS]
+          for (const entry of state.swarmPylonsById.values()) {
+            const p = entry.candidate
+            dynamicHostedPylons.push({
+              pylonId: p.pylonId,
+              label: p.label ?? p.pylonId,
+              region: p.region,
+              hardware: `NIP-PYLON AtLevel ${p.atLevel}`,
+              privacyTier: atLevelToMeshTier(p.atLevel),
+              status: !p.healthy || p.strikes > 0 ? "offline" : "online",
+              models: ["psionic-qwen4"]
+            })
+          }
+
           const nodes: Array<MeshTopologyNode> = [
             {
               id: "mesh-hub",
@@ -798,7 +803,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               ring: "current",
               kind: "thing",
               group: "hub",
-              stateLabel: "Active mesh router",
+              stateLabel: "Active 4-plane mesh router",
               role: "hub",
               online: true,
               privacyTier: "private"
@@ -806,59 +811,19 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           ]
           const edges: Array<MeshTopologyEdge> = []
 
-          // Hosted OpenAgents Pylons
-          for (const pylon of HOSTED_OPENAGENTS_PYLONS) {
+          for (const pylon of dynamicHostedPylons) {
             const nodeId = `pylon:${pylon.pylonId}`
-            nodes.push({
-              id: nodeId,
-              label: pylon.label,
-              ring: pylon.status === "online" ? "ok" : "warn",
-              kind: "agent",
-              group: "hosted_pylons",
-              stateLabel: `${pylon.status} (${pylon.region})`,
-              role: "hosted_pylon",
-              online: pylon.status === "online",
-              hardware: pylon.hardware,
-              privacyTier: pylon.privacyTier,
-              region: pylon.region
-            })
+            nodes.push({ id: nodeId, label: pylon.label, ring: pylon.status === "online" ? "ok" : "warn", kind: "agent", group: "hosted_pylons", stateLabel: `${pylon.status} (${pylon.region})`, role: "hosted_pylon", online: pylon.status === "online", hardware: pylon.hardware, privacyTier: pylon.privacyTier, region: pylon.region })
             edges.push({ from: "mesh-hub", to: nodeId })
           }
-
-          // Paired User Desktop Hosts
           for (const posture of hostPostures) {
             const nodeId = `host:${posture.hostId}`
-            nodes.push({
-              id: nodeId,
-              label: posture.label,
-              ring: posture.online ? "working" : "idle",
-              kind: "thing",
-              group: "paired_hosts",
-              stateLabel: posture.online ? "Online workstation" : "Offline workstation",
-              role: "desktop_host",
-              online: posture.online,
-              hardware: posture.hardware,
-              privacyTier: "hardened-os",
-              seededCount: posture.seededCount,
-              hostId: posture.hostId
-            })
+            nodes.push({ id: nodeId, label: posture.label, ring: posture.online ? "working" : "idle", kind: "thing", group: "paired_hosts", stateLabel: posture.online ? "Online workstation" : "Offline workstation", role: "desktop_host", online: posture.online, hardware: posture.hardware, privacyTier: "hardened-os", seededCount: posture.seededCount, hostId: posture.hostId })
             edges.push({ from: "mesh-hub", to: nodeId })
           }
-
-          // PirateFace BEP-52 Swarm Categories
           for (const cat of swarmCategories) {
             const nodeId = `swarm:${cat.id}`
-            nodes.push({
-              id: nodeId,
-              label: cat.label,
-              ring: cat.activeSeeders > 0 ? "info" : "idle",
-              kind: "thing",
-              group: "pirateface_swarm",
-              stateLabel: `${cat.modelsCount} models · ${cat.activeSeeders} seeders`,
-              role: "swarm_category",
-              online: cat.activeSeeders > 0,
-              seededCount: cat.modelsCount
-            })
+            nodes.push({ id: nodeId, label: cat.label, ring: cat.activeSeeders > 0 ? "info" : "idle", kind: "thing", group: "pirateface_swarm", stateLabel: `${cat.modelsCount} models · ${cat.activeSeeders} seeders`, role: "swarm_category", online: cat.activeSeeders > 0, seededCount: cat.modelsCount })
             edges.push({ from: "mesh-hub", to: nodeId })
           }
 
@@ -876,9 +841,9 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               fleetId: "fleet-hosted-pylons",
               name: "OpenAgents Hosted Pylons",
               mode: "hosted_mesh",
-              hostIds: HOSTED_OPENAGENTS_PYLONS.map((p) => p.pylonId),
-              onlineHosts: HOSTED_OPENAGENTS_PYLONS.filter((p) => p.status === "online").length,
-              totalHosts: HOSTED_OPENAGENTS_PYLONS.length,
+              hostIds: dynamicHostedPylons.map((p) => p.pylonId),
+              onlineHosts: dynamicHostedPylons.filter((p) => p.status === "online").length,
+              totalHosts: dynamicHostedPylons.length,
               airGapped: false
             }
           ]
@@ -888,7 +853,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             nodes,
             edges,
             hosts: hostPostures,
-            hostedPylons: [...HOSTED_OPENAGENTS_PYLONS],
+            hostedPylons: dynamicHostedPylons,
             swarmCategories,
             swarmModels,
             fleets,
@@ -980,7 +945,6 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               state: "running"
             })
           } else {
-            // Wire `surgical_lora` directly into BehavioralSurgeryMarketplaceService.postOrder!
             if (deps.surgeryMarketplace) {
               const rolePubkeys = deps.surgeryMarketplace.getDefaultRolePubkeys()
               const normalizedBaseSha =
@@ -1008,10 +972,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 quorum_threshold: 1
               }
               const order = yield* deps.surgeryMarketplace
-                .postOrder({
-                  spec,
-                  ownerAccountId: accountId
-                })
+                .postOrder({ spec, ownerAccountId: accountId })
                 .pipe(
                   Effect.mapError(
                     (err) =>
@@ -1104,7 +1065,6 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             const state = yield* Ref.get(stateRef)
             found = state.forgeJobsById.get(cleanId) ?? null
           }
-
           if (found === null) {
             return yield* Effect.fail(
               new MeshServiceError(`Forge job "${cleanId}" not found.`, 404, "not_found")
@@ -1112,11 +1072,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           }
           if (found.accountId !== accountId) {
             return yield* Effect.fail(
-              new MeshServiceError(
-                "Forbidden: Forge job belongs to another account.",
-                403,
-                "forbidden"
-              )
+              new MeshServiceError("Forbidden: Forge job belongs to another account.", 403, "forbidden")
             )
           }
           return toForgeJob(found)
@@ -1181,14 +1137,9 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 )
               )
             }
-            return {
-              key: toApiKeySummary(res.key),
-              secret,
-              rotatedKeyId: res.rotatedKeyId
-            }
+            return { key: toApiKeySummary(res.key), secret, rotatedKeyId: res.rotatedKeyId }
           }
 
-          // Atomic in-memory rotation + creation under writeLock.
           const memOutcome = yield* writeLock.withPermits(1)(
             Effect.gen(function*() {
               const cur = yield* Ref.get(stateRef)
@@ -1216,10 +1167,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                     )
                   )
                 }
-                nextById.set(prior.keyId, {
-                  ...prior,
-                  revokedAtMs: prior.revokedAtMs ?? nowMs
-                })
+                nextById.set(prior.keyId, { ...prior, revokedAtMs: prior.revokedAtMs ?? nowMs })
                 rotated = prior.keyId
               }
 
@@ -1394,7 +1342,10 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const verifyBearerApiKey: MeshServiceApi["verifyBearerApiKey"] = (rawToken) =>
         Effect.gen(function*() {
           const trimmed = rawToken.trim()
-          if (!trimmed.startsWith(MESH_API_KEY_PREFIX) || trimmed.length <= MESH_API_KEY_PREFIX.length + 8) {
+          if (
+            !trimmed.startsWith(MESH_API_KEY_PREFIX) ||
+            trimmed.length <= MESH_API_KEY_PREFIX.length + 8
+          ) {
             return null
           }
           const keyHashSha256 = sha256Hex(trimmed)
@@ -1404,10 +1355,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             const doc = yield* convexAdmin
               .query<StoredMeshApiKey | null>("mesh:getApiKeyByHashInternal", { keyHashSha256 })
               .pipe(Effect.orElseSucceed(() => null))
-            if (doc === null || doc.revokedAtMs !== null) {
-              return null
-            }
-            // Stamp lastUsedAtMs best-effort without blocking/failing auth on transient mutation lag.
+            if (doc === null || doc.revokedAtMs !== null) return null
             yield* convexAdmin
               .mutation("mesh:touchApiKeyLastUsedInternal", {
                 keyId: doc.keyId,
@@ -1469,7 +1417,11 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         updateApiKey,
         revokeApiKey,
         verifyBearerApiKey,
-        asApiKeyVerifier
+        asApiKeyVerifier,
+        upsertSwarmPylon,
+        removeSwarmPylon,
+        recordSwarmCacheAffinity,
+        listRoutingCandidates
       })
     })
 

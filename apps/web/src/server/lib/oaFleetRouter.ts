@@ -1,65 +1,120 @@
 /**
- * Unified `oa-fleet-router` v0 (`IE-13` / TPU Milestone `M3` — `openagents#14647`).
+ * Unified 4-Plane `oa-fleet-router` v2 (`OO-01` / `IE-13` / `DM-01` — `openagents#14647`).
  *
- * Mirrors the `#authority` invariants in `runtime/gateway/fleet-router-policy.coax`:
- *   1. Hard Privacy & Context Steering: `--zdr`, `@tier:tee` (or higher than `private`),
- *      `confidential/psionic-qwen4`, and `> 32,768`-token prompts route strictly to
- *      hardware-attested Confidential GPU replicas (`oa-conf-h100-*`, `oa-conf-g4-*`)
- *      and NEVER leak to non-TEE Cloud TPU slices.
- *   2. Standard Non-TEE Routing (`<= 32K`): Routes to `oa-serve-us` (`v5litepod-8`,
- *      `$1.64/1M`) first, spills over to `oa-serve-asia` (`v6e-8`, `< 35s` dual-mode flip)
- *      on slot saturation (`>= 85%`), queue backpressure, sustained `60s` high load,
- *      backfill wake, or `>= 2` failed `5s` health probes, and absorbs `req#1` wake turns
- *      onto Confidential GPU replicas when TPUs are flipping (`0` dropped requests).
- *   3. Sticky KV-Prefix + LoRA Affinity: Uses `HMAC-SHA256(tenantSalt, prefixBlocks[0..3])`
- *      with Rendezvous consistent hashing (and deterministic Canary weight bucketing for
- *      `IE-14` `5% -> 25% -> 50% -> 100%` rollouts) to keep multi-turn coding chats on warm
- *      `G1` VRAM / HBM nodes unless queue wait delta exceeds `250 ms`.
- *   4. Token-Weighted Queue Backpressure: Scores candidate replicas by
- *      `(inflightPrefillTokens + 4 * activeDecodeSlots) / capacity` and estimated millisecond
- *      wait `(inflightPrefillTokens * 1000 / prefillTps) + decodePenalty + queuePenalty + coldLora`.
+ * Mirrors every `#authority` invariant in `runtime/gateway/fleet-router-policy.coax` and
+ * `runtime/local/pylon-route-policy.coax` across all 4 native OpenAgents compute planes
+ * (`PLANE_0_OWNED`, `PLANE_1_CLOUD_TEE`, `PLANE_2_CLOUD_TPU`, `PLANE_3_PYLON_SWARM` —
+ * strictly zero external third-party `Mesh-LLM` integration).
  */
 import crypto from "node:crypto"
 import { Duration, Effect } from "effect"
-import type { MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
+import { MESH_PRIVACY_TIER_RANK, type MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
+import {
+  admitSignedCacheAffinity,
+  atLevelToMeshTier,
+  buildFleetBackendsFromEnv,
+  computePrefixAffinityKey,
+  deriveBaseOriginEndpoint,
+  deriveTenantCacheSalt,
+  estimateChatPromptTokens,
+  FLEET_GPU_MAX_CTX_TOKENS,
+  FLEET_TPU_EXTENDED_MAX_CTX_TOKENS,
+  FLEET_TPU_MAX_CTX_TOKENS,
+  logicalPlaneOfTier,
+  meshTierToAtLevel,
+  normalizeChatCompletionsUrl,
+  parseFleetModelSelector,
+  parseFleetReplicaSpecs,
+  parsePsionicHealthPayload,
+  projectOwnedHostCandidates,
+  PYLON_GOSSIP_MAX_SKEW_MS,
+  PYLON_GOSSIP_MAX_TTL_MS,
+  PYLON_PROD_MASK_DENSE_SPLIT,
+  PYLON_PROD_MASK_REMOTE_WHOLE,
+  PYLON_PROD_MASK_REPLICATED,
+  PYLON_PROD_MASK_SPARSE_EXPERT,
+  resolveEffectiveTpuMaxCtx,
+  type AsiaSupervisorMode,
+  type FleetAtLevel,
+  type FleetBackendConfig,
+  type FleetBackendTier,
+  type FleetComputePlane,
+  type FleetGpuProfile,
+  type FleetOwnedNodeCandidate,
+  type FleetPylonSwarmCandidate,
+  type FleetRequestPriority,
+  type FleetRouteReason,
+  type FleetSwarmMode,
+  type InflightTurnLease,
+  type ParsedBackendHealthSnapshot,
+  type ParsedFleetSelector,
+  type ParseFleetSelectorResult,
+  type SelectedFleetCandidate,
+  type SignedCacheAffinityHint
+} from "./inferenceUpstreamDispatch.ts"
 
-export const FLEET_TPU_MAX_CTX_TOKENS = 32_768
-export const FLEET_GPU_MAX_CTX_TOKENS = 1_048_576
+export {
+  admitSignedCacheAffinity,
+  atLevelToMeshTier,
+  buildFleetBackendsFromEnv,
+  computePrefixAffinityKey,
+  deriveTenantCacheSalt,
+  estimateChatPromptTokens,
+  FLEET_GPU_MAX_CTX_TOKENS,
+  FLEET_TPU_EXTENDED_MAX_CTX_TOKENS,
+  FLEET_TPU_MAX_CTX_TOKENS,
+  logicalPlaneOfTier,
+  meshTierToAtLevel,
+  parseFleetModelSelector,
+  parseFleetReplicaSpecs,
+  parsePsionicHealthPayload,
+  projectOwnedHostCandidates,
+  PYLON_GOSSIP_MAX_SKEW_MS,
+  PYLON_GOSSIP_MAX_TTL_MS,
+  PYLON_PROD_MASK_DENSE_SPLIT,
+  PYLON_PROD_MASK_REMOTE_WHOLE,
+  PYLON_PROD_MASK_REPLICATED,
+  PYLON_PROD_MASK_SPARSE_EXPERT,
+  resolveEffectiveTpuMaxCtx,
+  type AsiaSupervisorMode,
+  type FleetAtLevel,
+  type FleetBackendConfig,
+  type FleetBackendTier,
+  type FleetComputePlane,
+  type FleetGpuProfile,
+  type FleetOwnedNodeCandidate,
+  type FleetPylonSwarmCandidate,
+  type FleetRequestPriority,
+  type FleetRouteReason,
+  type FleetSwarmMode,
+  type InflightTurnLease,
+  type ParsedBackendHealthSnapshot,
+  type ParsedFleetSelector,
+  type ParseFleetSelectorResult,
+  type SelectedFleetCandidate,
+  type SignedCacheAffinityHint
+}
+
 export const DEFAULT_MAX_AFFINITY_WAIT_MS = 250
 export const COLD_LORA_RELOAD_PENALTY_MS = 2_150
 export const DEFAULT_US_QUEUE_SPILLOVER_THRESHOLD = 8
 export const DEFAULT_HEALTH_POLL_INTERVAL_MS = 5_000
 export const ASIA_CALM_DRAIN_HYSTERESIS_SEC = 600
 export const US_SUSTAINED_HIGH_LOAD_SEC = 60
+export const FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT = 80
+export const FLEET_P0_SWARM_MIN_XP_LEVEL = 2
+export const FLEET_P0_SWARM_MAX_TTFT_MS = 600
 
-export type FleetBackendTier = "tee_gpu" | "tpu_us" | "tpu_asia"
-export type FleetGpuProfile = "h100-tdx" | "g4-sev"
-export type FleetRequestPriority =
-  | "P0_interactive_paid"
-  | "P1_interactive_spillover"
-  | "P2_surgical_lora_train"
-  | "P3_offline_eval_rsi"
-
-export type AsiaSupervisorMode =
-  | "TRAIN_PRIMARY"
-  | "WAKING_SPILLOVER"
-  | "SERVE_SPILLOVER"
-
-export interface FleetBackendConfig {
-  readonly id: string
-  readonly tier: FleetBackendTier
-  readonly chatCompletionsUrl: string
-  readonly healthUrl: string
-  readonly metricsUrl: string
-  readonly token: string
-  readonly zone: string
-  readonly gpuProfile?: FleetGpuProfile | undefined
-  readonly canaryWeight: number
-  readonly maxSlots: number
-  readonly prefillTps: number
-  readonly decodeSlotWeightMs: number
-  readonly queuePenaltyMs: number
-}
+export type FleetAdmitVerdict =
+  | "ok"
+  | "refuse_unhealthy"
+  | "refuse_priority"
+  | "refuse_context"
+  | "refuse_private_scope"
+  | "refuse_zdr_or_tier"
+  | "refuse_peer_strikes"
+  | "refuse_swarm_latency_or_mode"
+  | "refuse_invalid_plane"
 
 export interface FleetBackendRuntimeState {
   healthy: boolean
@@ -79,64 +134,43 @@ export interface FleetBackendRuntimeState {
 
 export interface FleetRouterSelectInput {
   readonly requireTee: boolean
+  readonly requireZdr?: boolean | undefined
+  readonly isPrivate?: boolean | undefined
+  readonly preferOwned?: boolean | undefined
+  readonly targetPrivateHostId?: string | undefined
+  readonly accountId?: string | undefined
   readonly effectiveMinTier: MeshPrivacyTier
+  readonly minAtLevel?: FleetAtLevel | undefined
+  readonly explicitSwarmMode?: FleetSwarmMode | null | undefined
+  readonly expectedModelMerkleRoot?: string | undefined
   readonly estimatedPromptTokens: number
   readonly affinityKey: string
   readonly requestedLoraId?: string | undefined
   readonly priority?: FleetRequestPriority | undefined
   readonly preferredZone?: string | undefined
+  readonly ownedNodes?: ReadonlyArray<FleetOwnedNodeCandidate> | undefined
+  readonly swarmPylons?: ReadonlyArray<FleetPylonSwarmCandidate> | undefined
 }
 
-export interface SelectedFleetCandidate {
-  readonly backend: FleetBackendConfig
-  readonly servedTier: MeshPrivacyTier
-  readonly teeHeaderValue: string | null
-  readonly tokenLoadRatio: number
-  readonly estimatedWaitMs: number
-  readonly stickyHit: boolean
-  readonly routeReason:
-    | "tee_sticky"
-    | "tee_canary_weighted"
-    | "tee_least_loaded"
-    | "tpu_us_primary"
-    | "tpu_asia_spillover"
-    | "tee_wake_absorption"
-}
+export type FleetRouteErrorCode =
+  | "inference_not_configured"
+  | "priority_rejected"
+  | "context_exceeded"
+  | "private_host_unavailable"
+  | "private_scope_refused"
+  | "min_tier_unsatisfied"
 
 export interface FleetRoutePlan {
   readonly ok: boolean
   readonly candidates: ReadonlyArray<SelectedFleetCandidate>
   readonly asiaMode: AsiaSupervisorMode
   readonly spilloverActive: boolean
-  readonly errorCode?: "inference_not_configured" | "priority_rejected" | "context_exceeded" | undefined
+  readonly swarmOverflowActive?: boolean | undefined
+  readonly errorCode?: FleetRouteErrorCode | undefined
+  readonly errorStatus?: number | undefined
   readonly errorMessage?: string | undefined
 }
 
-export interface InflightTurnLease {
-  readonly backendId: string
-  readonly markFirstToken: () => void
-  readonly release: (outcome: { readonly ok: boolean; readonly status: number }) => void
-}
-
-const normalizeChatCompletionsUrl = (rawUrl: string): string => {
-  const stripped = rawUrl.trim().replace(/\/+$/, "")
-  if (stripped.endsWith("/chat/completions")) return stripped
-  if (stripped.endsWith("/v1")) return `${stripped}/chat/completions`
-  return `${stripped}/v1/chat/completions`
-}
-
-const deriveBaseOriginEndpoint = (chatCompletionsUrl: string, suffix: string): string => {
-  const idx = chatCompletionsUrl.indexOf("/v1/chat/completions")
-  if (idx !== -1) {
-    return `${chatCompletionsUrl.slice(0, idx)}${suffix}`
-  }
-  const url = new URL(chatCompletionsUrl)
-  return `${url.origin}${suffix}`
-}
-
-/**
- * Pure `#authority` mirror of `fr_node_admits` (`runtime/gateway/fleet-router-policy.coax`).
- */
 export const fleetNodeAdmitsRequest = (input: {
   readonly nodeTier: FleetBackendTier
   readonly healthy: boolean
@@ -145,15 +179,10 @@ export const fleetNodeAdmitsRequest = (input: {
   readonly priority: FleetRequestPriority
 }): boolean => {
   if (!input.healthy || input.estimatedCtx < 0) return false
-  if (
-    input.priority !== "P0_interactive_paid" &&
-    input.priority !== "P1_interactive_spillover"
-  ) {
+  if (input.priority !== "P0_interactive_paid" && input.priority !== "P1_interactive_spillover") {
     return false
   }
-  if (input.nodeTier === "tee_gpu") {
-    return input.estimatedCtx <= FLEET_GPU_MAX_CTX_TOKENS
-  }
+  if (input.nodeTier === "tee_gpu") return input.estimatedCtx <= FLEET_GPU_MAX_CTX_TOKENS
   if (input.nodeTier === "tpu_us" || input.nodeTier === "tpu_asia") {
     return !input.requireTee && input.estimatedCtx <= FLEET_TPU_MAX_CTX_TOKENS
   }
@@ -161,8 +190,128 @@ export const fleetNodeAdmitsRequest = (input: {
 }
 
 /**
- * Pure `#authority` mirror of `fr_asia_should_spillover`.
+ * Pure `#authority` mirror of `fr_plane_admits_v2` (`runtime/gateway/fleet-router-policy.coax`).
  */
+export const fleetPlaneAdmitsV2 = (input: {
+  readonly nodeTier: FleetBackendTier
+  readonly healthy: boolean
+  readonly reqIsPrivate: boolean
+  readonly reqRequireZdr: boolean
+  readonly reqMinAtLevel: number
+  readonly estimatedCtx: number
+  readonly nodeMaxCtx: number
+  readonly priority: FleetRequestPriority
+  readonly ownerAllowlisted: boolean
+  readonly peerAtLevel: number
+  readonly peerZdrCapable: boolean
+  readonly peerStrikes: number
+}): FleetAdmitVerdict => {
+  if (input.reqMinAtLevel < 1 || input.reqMinAtLevel > 4) return "refuse_zdr_or_tier"
+  if (
+    input.estimatedCtx < 0 ||
+    input.nodeMaxCtx <= 0 ||
+    input.estimatedCtx > FLEET_GPU_MAX_CTX_TOKENS
+  ) {
+    return "refuse_context"
+  }
+  if (!input.healthy) return "refuse_unhealthy"
+
+  const isInteractiveOnly =
+    input.priority === "P0_interactive_paid" || input.priority === "P1_interactive_spillover"
+  const isAsyncAllowed = isInteractiveOnly || input.priority === "P2_surgical_lora_train"
+
+  if (input.nodeTier === "owned") {
+    if (!input.ownerAllowlisted) return "refuse_private_scope"
+    if (!isAsyncAllowed) return "refuse_priority"
+    return input.estimatedCtx <= input.nodeMaxCtx ? "ok" : "refuse_context"
+  }
+  if (input.reqIsPrivate) return "refuse_private_scope"
+
+  if (input.nodeTier === "tee_gpu") {
+    if (!isInteractiveOnly) return "refuse_priority"
+    return input.estimatedCtx <= input.nodeMaxCtx ? "ok" : "refuse_context"
+  }
+  if (input.nodeTier === "tpu_us" || input.nodeTier === "tpu_asia") {
+    if (!isInteractiveOnly) return "refuse_priority"
+    if (input.reqRequireZdr || input.reqMinAtLevel > 1) return "refuse_zdr_or_tier"
+    return input.estimatedCtx <= input.nodeMaxCtx &&
+      input.estimatedCtx <= FLEET_TPU_EXTENDED_MAX_CTX_TOKENS
+      ? "ok"
+      : "refuse_context"
+  }
+  if (input.nodeTier === "pylon_swarm") {
+    if (!isAsyncAllowed) return "refuse_priority"
+    if (input.peerStrikes !== 0) return "refuse_peer_strikes"
+    const needLevel = input.reqRequireZdr ? 4 : input.reqMinAtLevel
+    if (input.peerAtLevel < needLevel || input.peerAtLevel > 4) return "refuse_zdr_or_tier"
+    if (input.reqRequireZdr && !input.peerZdrCapable) return "refuse_zdr_or_tier"
+    return input.estimatedCtx <= input.nodeMaxCtx ? "ok" : "refuse_context"
+  }
+  return "refuse_invalid_plane"
+}
+
+export const shouldTpuOverflowToSwarm = (input: {
+  readonly usHealthy: boolean
+  readonly usLoadPct: number
+  readonly asiaServeReady: boolean
+  readonly asiaHealthy: boolean
+  readonly asiaLoadPct: number
+}): boolean => {
+  const usBusy = !input.usHealthy || input.usLoadPct >= FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT
+  const asiaBusy =
+    !input.asiaServeReady ||
+    !input.asiaHealthy ||
+    input.asiaLoadPct >= FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT
+  return usBusy && asiaBusy
+}
+
+export const swarmPeerAdmitsTurn = (input: {
+  readonly swarmMode: FleetSwarmMode
+  readonly explicitModeRequested: boolean
+  readonly isTpuOverflow: boolean
+  readonly priority: FleetRequestPriority
+  readonly pylonXpLevel: number
+  readonly peerStrikes: number
+  readonly merkleMatches: boolean
+  readonly estimatedTtftMs: number
+}): FleetAdmitVerdict => {
+  if (
+    input.priority !== "P0_interactive_paid" &&
+    input.priority !== "P1_interactive_spillover" &&
+    input.priority !== "P2_surgical_lora_train"
+  ) {
+    return "refuse_priority"
+  }
+  if (input.peerStrikes !== 0) return "refuse_peer_strikes"
+  if (!input.merkleMatches || input.estimatedTtftMs < 0) return "refuse_swarm_latency_or_mode"
+  if (input.priority === "P0_interactive_paid") {
+    if (input.isTpuOverflow) {
+      if (
+        input.swarmMode !== "S1_whole" ||
+        input.pylonXpLevel < FLEET_P0_SWARM_MIN_XP_LEVEL ||
+        input.estimatedTtftMs > FLEET_P0_SWARM_MAX_TTFT_MS
+      ) {
+        return "refuse_swarm_latency_or_mode"
+      }
+    } else if (input.swarmMode !== "S1_whole" && !input.explicitModeRequested) {
+      return "refuse_swarm_latency_or_mode"
+    }
+  }
+  return "ok"
+}
+
+export const inferSwarmModeOfCandidate = (peer: FleetPylonSwarmCandidate): FleetSwarmMode => {
+  if (peer.swarmMode !== undefined) return peer.swarmMode
+  if ((peer.productMask & PYLON_PROD_MASK_REMOTE_WHOLE) !== 0) return "S1_whole"
+  if (
+    (peer.productMask & PYLON_PROD_MASK_DENSE_SPLIT) !== 0 ||
+    (peer.productMask & PYLON_PROD_MASK_SPARSE_EXPERT) !== 0
+  ) {
+    return "S2_split"
+  }
+  return "S1_whole"
+}
+
 export const shouldAsiaSpillover = (input: {
   readonly usHealthy: boolean
   readonly usConsecFailures: number
@@ -172,18 +321,11 @@ export const shouldAsiaSpillover = (input: {
   readonly queueThreshold: number
   readonly usSustainedHighSec: number
 }): boolean => {
-  if (!input.usHealthy || input.usConsecFailures >= 2 || input.usWakingFromBackfill) {
-    return true
-  }
-  if (input.usLoadPct >= 85 || input.usSustainedHighSec >= US_SUSTAINED_HIGH_LOAD_SEC) {
-    return true
-  }
+  if (!input.usHealthy || input.usConsecFailures >= 2 || input.usWakingFromBackfill) return true
+  if (input.usLoadPct >= 85 || input.usSustainedHighSec >= US_SUSTAINED_HIGH_LOAD_SEC) return true
   return input.queueThreshold > 0 && input.usQueueDepth > input.queueThreshold
 }
 
-/**
- * Pure `#authority` mirror of `fr_asia_next_mode`.
- */
 export const nextAsiaSupervisorMode = (input: {
   readonly currentMode: AsiaSupervisorMode
   readonly spilloverNeeded: boolean
@@ -206,9 +348,6 @@ export const nextAsiaSupervisorMode = (input: {
   return input.asiaServeReady ? "SERVE_SPILLOVER" : "WAKING_SPILLOVER"
 }
 
-/**
- * Pure `#authority` mirror of `fr_replica_wait_ms`.
- */
 export const computeReplicaWaitMs = (input: {
   readonly inflightPrefillTokens: number
   readonly prefillTps: number
@@ -230,9 +369,6 @@ export const computeReplicaWaitMs = (input: {
   return Math.floor((tok * 1_000) / tps) + dec + queue + lora
 }
 
-/**
- * Pure `#authority` mirror of `fr_prefer_sticky`.
- */
 export const preferStickyReplica = (input: {
   readonly stickyEligible: boolean
   readonly stickyLoadPct: number
@@ -245,355 +381,34 @@ export const preferStickyReplica = (input: {
   return input.stickyWaitMs - input.bestWaitMs <= budget
 }
 
-/**
- * Computes unspoofable per-tenant `X-Psionic-Cache-Salt` (`64` hex chars).
- * Caller headers can NEVER override or spoof another tenant's cache salt.
- */
-export const deriveTenantCacheSalt = (
-  accountId: string,
-  saltSecret = "oa-conf-cache-v1"
-): string =>
-  crypto
-    .createHmac("sha256", saltSecret.length > 0 ? saltSecret : "oa-conf-cache-v1")
-    .update(`oa-psionic-salt-v1:${accountId.trim()}`)
-    .digest("hex")
-
-const extractMessageTextChars = (msg: unknown): { readonly chars: number; readonly digestChunk: string } => {
-  if (typeof msg !== "object" || msg === null || Array.isArray(msg)) {
-    return { chars: 0, digestChunk: "" }
-  }
-  const rec = msg as Record<string, unknown>
-  const role = typeof rec["role"] === "string" ? rec["role"] : ""
-  const content = rec["content"]
-  let textAcc = ""
-  if (typeof content === "string") {
-    textAcc = content
-  } else if (Array.isArray(content)) {
-    for (const part of content) {
-      if (typeof part === "object" && part !== null && !Array.isArray(part)) {
-        const partRec = part as Record<string, unknown>
-        if (typeof partRec["text"] === "string") {
-          textAcc += partRec["text"]
-        }
-      }
-    }
-  }
-  const toolCalls = Array.isArray(rec["tool_calls"]) ? JSON.stringify(rec["tool_calls"]) : ""
-  const combined = `${role}:${textAcc}${toolCalls}`
-  const blockHead = combined.slice(0, 4_096)
-  const blockDigest = crypto.createHash("sha256").update(blockHead).digest("hex").slice(0, 24)
-  return {
-    chars: combined.length,
-    digestChunk: `${role}:${blockDigest}`
-  }
-}
-
-/**
- * Estimates prompt token count from OpenAI Chat Completions payload (`~3.5 chars/token`
- * conservative coding-trace ratio, plus explicit `prompt_tokens_hint` if provided).
- */
-export const estimateChatPromptTokens = (body: Readonly<Record<string, unknown>>): number => {
-  const explicitHint = body["prompt_tokens_hint"]
-  if (typeof explicitHint === "number" && Number.isFinite(explicitHint) && explicitHint >= 0) {
-    return Math.trunc(explicitHint)
-  }
-  let totalChars = 0
-  const messages = body["messages"]
-  if (Array.isArray(messages)) {
-    for (const msg of messages) {
-      totalChars += extractMessageTextChars(msg).chars + 16
-    }
-  }
-  if (Array.isArray(body["tools"]) && body["tools"].length > 0) {
-    totalChars += JSON.stringify(body["tools"]).length
-  }
-  return Math.max(1, Math.ceil(totalChars / 3.5))
-}
-
-/**
- * Computes non-PII sticky prefix affinity key `HMAC-SHA256(tenantSalt, prefixBlocks[0..3])`.
- * Uses ONLY the static prefix blocks `0..min(3, N-1)` (or explicit `conversationHint`) so
- * Turn 1, Turn 2, ... Turn K of a growing multi-turn coding chat produce the EXACT SAME
- * affinity key and stay glued to the warm `G1` VRAM / HBM node!
- */
-export const computePrefixAffinityKey = (input: {
-  readonly tenantSalt: string
-  readonly body: Readonly<Record<string, unknown>>
-  readonly conversationHint?: string | undefined
-}): string => {
-  const cleanHint = (input.conversationHint ?? "").trim()
-  const messages = Array.isArray(input.body["messages"]) ? input.body["messages"] : []
-  const prefixBlocks: Array<string> = []
-  // Anchor on static prefix blocks: if >= 2 messages exist, hash up to the first 2 anchor
-  // blocks (typically system + initial user prompt) so appending assistant/tool/user turns
-  // in Turns 2..N never mutates the prefix hash!
-  const anchorCount = messages.length >= 2 ? Math.min(2, messages.length) : Math.min(1, messages.length)
-  for (let i = 0; i < anchorCount; i++) {
-    prefixBlocks.push(extractMessageTextChars(messages[i]).digestChunk)
-  }
-  const toolsDigest =
-    Array.isArray(input.body["tools"]) && input.body["tools"].length > 0
-      ? crypto
-          .createHash("sha256")
-          .update(JSON.stringify(input.body["tools"]))
-          .digest("hex")
-          .slice(0, 16)
-      : "notools"
-
-  const material =
-    cleanHint.length > 0
-      ? `conv:${cleanHint}|tools:${toolsDigest}`
-      : `prefix:${prefixBlocks.join("|")}|tools:${toolsDigest}`
-
-  return crypto.createHmac("sha256", input.tenantSalt).update(material).digest("hex")
-}
-
-const hashToUint32 = (input: string): number => {
-  const digest = crypto.createHash("sha256").update(input).digest()
-  return digest.readUInt32BE(0)
-}
-
-/**
- * Parses replica specifications of the form:
- *   - `https://34-46-111-79.sslip.io`
- *   - `oa-conf-h100-us-1=https://34-46-111-79.sslip.io@weight=95@zone=us-central1-a@profile=h100-tdx`
- *   - `oa-conf-g4-us-1=https://10.0.0.5:8093@weight=5@zone=us-south1-a@profile=g4-sev`
- */
-export const parseFleetReplicaSpecs = (input: {
-  readonly rawList: string | undefined
-  readonly fallbackSingleUrl?: string | undefined
-  readonly tier: FleetBackendTier
-  readonly defaultIdPrefix: string
-  readonly defaultToken: string
-  readonly defaultZone: string
-  readonly defaultMaxSlots: number
-  readonly defaultPrefillTps: number
-  readonly defaultGpuProfile?: FleetGpuProfile | undefined
-}): ReadonlyArray<FleetBackendConfig> => {
-  const rawCombined =
-    input.rawList && input.rawList.trim().length > 0
-      ? input.rawList.trim()
-      : (input.fallbackSingleUrl ?? "").trim()
-  if (rawCombined.length === 0) return []
-
-  const specs: Array<FleetBackendConfig> = []
-  const parts = rawCombined.split(",")
-  for (let idx = 0; idx < parts.length; idx++) {
-    const entry = (parts[idx] ?? "").trim()
-    if (entry.length === 0) continue
-
-    let id = idx === 0 && parts.length === 1 ? input.defaultIdPrefix : `${input.defaultIdPrefix}-${idx + 1}`
-    let rest = entry
-    const eqPos = entry.indexOf("=")
-    const protoPos = entry.indexOf("://")
-    if (eqPos > 0 && (protoPos === -1 || eqPos < protoPos)) {
-      id = entry.slice(0, eqPos).trim()
-      rest = entry.slice(eqPos + 1).trim()
-    }
-
-    const segments = rest.split("@")
-    const baseUrl = (segments[0] ?? "").trim()
-    if (baseUrl.length === 0) continue
-
-    let weight = 100
-    let zone = input.defaultZone
-    let maxSlots = input.defaultMaxSlots
-    let prefillTps = input.defaultPrefillTps
-    let token = input.defaultToken
-    let gpuProfile = input.defaultGpuProfile
-
-    for (let s = 1; s < segments.length; s++) {
-      const seg = (segments[s] ?? "").trim()
-      const kvEq = seg.indexOf("=")
-      if (kvEq <= 0) continue
-      const k = seg.slice(0, kvEq).trim().toLowerCase()
-      const v = seg.slice(kvEq + 1).trim()
-      if (k === "weight") {
-        const n = Number(v)
-        if (Number.isFinite(n) && n >= 0) weight = Math.trunc(n)
-      } else if (k === "zone" && v.length > 0) {
-        zone = v
-      } else if (k === "slots" || k === "max_slots") {
-        const n = Number(v)
-        if (Number.isFinite(n) && n >= 1) maxSlots = Math.trunc(n)
-      } else if (k === "prefill_tps") {
-        const n = Number(v)
-        if (Number.isFinite(n) && n >= 1) prefillTps = Math.trunc(n)
-      } else if (k === "token" && v.length > 0) {
-        token = v
-      } else if (k === "profile" && (v === "h100-tdx" || v === "g4-sev")) {
-        gpuProfile = v
-      }
-    }
-
-    const chatCompletionsUrl = normalizeChatCompletionsUrl(baseUrl)
-    specs.push({
-      id,
-      tier: input.tier,
-      chatCompletionsUrl,
-      healthUrl: deriveBaseOriginEndpoint(chatCompletionsUrl, "/health"),
-      metricsUrl: deriveBaseOriginEndpoint(chatCompletionsUrl, "/metrics"),
-      token,
-      zone,
-      ...(gpuProfile !== undefined ? { gpuProfile } : {}),
-      canaryWeight: weight,
-      maxSlots,
-      prefillTps,
-      decodeSlotWeightMs: input.tier === "tee_gpu" ? 18 : 12,
-      queuePenaltyMs: 30
-    })
-  }
-  return specs
-}
-
-export const buildFleetBackendsFromEnv = (
-  env: Readonly<Record<string, string | undefined>>
-): ReadonlyArray<FleetBackendConfig> => {
-  const confToken = (env["OA_CONFIDENTIAL_QWEN4_TOKEN"] ?? "").trim()
-  const tpuUsToken = (env["OA_TPU_US_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
-  const tpuAsiaToken = (env["OA_TPU_ASIA_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
-
-  const confReplicas = parseFleetReplicaSpecs({
-    rawList: env["OA_CONFIDENTIAL_QWEN4_URLS"],
-    fallbackSingleUrl: env["OA_CONFIDENTIAL_QWEN4_URL"],
-    tier: "tee_gpu",
-    defaultIdPrefix: "oa-conf-h100-us-1",
-    defaultToken: confToken,
-    defaultZone: "us-central1-a",
-    defaultMaxSlots: 32,
-    defaultPrefillTps: 2_800,
-    defaultGpuProfile: "h100-tdx"
-  })
-
-  const tpuUsReplicas = parseFleetReplicaSpecs({
-    rawList: env["OA_TPU_US_URLS"],
-    fallbackSingleUrl: env["OA_TPU_US_URL"],
-    tier: "tpu_us",
-    defaultIdPrefix: "oa-serve-us",
-    defaultToken: tpuUsToken,
-    defaultZone: "us-south1-a",
-    defaultMaxSlots: 128,
-    defaultPrefillTps: 3_333
-  })
-
-  const tpuAsiaReplicas = parseFleetReplicaSpecs({
-    rawList: env["OA_TPU_ASIA_URLS"],
-    fallbackSingleUrl: env["OA_TPU_ASIA_URL"],
-    tier: "tpu_asia",
-    defaultIdPrefix: "oa-serve-asia",
-    defaultToken: tpuAsiaToken,
-    defaultZone: "asia-northeast1-b",
-    defaultMaxSlots: 64,
-    defaultPrefillTps: 4_894
-  })
-
-  return [...confReplicas, ...tpuUsReplicas, ...tpuAsiaReplicas]
-}
-
-export interface ParsedBackendHealthSnapshot {
-  readonly healthy: boolean
-  readonly activeSlots?: number | undefined
-  readonly maxSlots?: number | undefined
-  readonly queueDepth?: number | undefined
-  readonly p95TtftMs?: number | undefined
-  readonly wakingFromBackfill?: boolean | undefined
-  readonly asiaServeReady?: boolean | undefined
-  readonly warmLoras?: ReadonlyArray<string> | undefined
-}
-
-const parsePromMetricFirstNumber = (text: string, metricName: string): number | undefined => {
-  const lines = text.split("\n")
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-    if (line.length === 0 || line.startsWith("#")) continue
-    if (line.startsWith(metricName)) {
-      const after = line.slice(metricName.length)
-      if (after.length > 0 && !after.startsWith(" ") && !after.startsWith("{") && !after.startsWith("\t")) {
-        continue
-      }
-      const tokens = line.split(/\s+/)
-      const val = Number(tokens[tokens.length - 1])
-      if (Number.isFinite(val)) return val
-    }
-  }
-  return undefined
-}
-
-export const parsePsionicHealthPayload = (
-  status: number,
-  bodyText: string
-): ParsedBackendHealthSnapshot => {
-  if (status < 200 || status >= 300) {
-    return { healthy: false }
-  }
-  const trimmed = bodyText.trim()
-  if (trimmed.startsWith("{")) {
-    try {
-      const json = JSON.parse(trimmed) as Record<string, unknown>
-      const statusField = typeof json["status"] === "string" ? json["status"].toLowerCase() : "ok"
-      const modeField =
-        typeof json["supervisor_mode"] === "string" ? json["supervisor_mode"].toUpperCase() : ""
-      const waking =
-        statusField === "waking" ||
-        modeField === "TRAIN_BACKFILL" ||
-        json["waking_from_backfill"] === true
-      const asiaServeReady =
-        modeField === "" ||
-        modeField === "SERVE_PRIMARY" ||
-        modeField === "SERVE_SPILLOVER"
-      const healthy =
-        statusField === "ok" || statusField === "ready" || statusField === "healthy"
-      const activeSlots =
-        typeof json["active_slots"] === "number" && Number.isFinite(json["active_slots"])
-          ? Math.max(0, Math.trunc(json["active_slots"]))
-          : undefined
-      const maxSlots =
-        typeof json["max_slots"] === "number" && Number.isFinite(json["max_slots"])
-          ? Math.max(1, Math.trunc(json["max_slots"]))
-          : undefined
-      const queueDepth =
-        typeof json["queue_depth"] === "number" && Number.isFinite(json["queue_depth"])
-          ? Math.max(0, Math.trunc(json["queue_depth"]))
-          : undefined
-      const p95TtftMs =
-        typeof json["ttft_p95_ms"] === "number" && Number.isFinite(json["ttft_p95_ms"])
-          ? Math.max(0, json["ttft_p95_ms"])
-          : undefined
-      const warmLoras = Array.isArray(json["warm_loras"])
-        ? json["warm_loras"].filter((x): x is string => typeof x === "string")
-        : typeof json["active_lora"] === "string" && json["active_lora"].trim().length > 0
-          ? [json["active_lora"].trim()]
-          : undefined
-      return {
-        healthy,
-        ...(activeSlots !== undefined ? { activeSlots } : {}),
-        ...(maxSlots !== undefined ? { maxSlots } : {}),
-        ...(queueDepth !== undefined ? { queueDepth } : {}),
-        ...(p95TtftMs !== undefined ? { p95TtftMs } : {}),
-        wakingFromBackfill: waking,
-        asiaServeReady,
-        ...(warmLoras !== undefined ? { warmLoras } : {})
-      }
-    } catch {
-      return { healthy: true }
-    }
-  }
-  const activeSlots = parsePromMetricFirstNumber(trimmed, "psionic_active_slots")
-  const queueDepth = parsePromMetricFirstNumber(trimmed, "psionic_queue_depth")
-  return {
-    healthy: true,
-    ...(activeSlots !== undefined ? { activeSlots: Math.max(0, Math.trunc(activeSlots)) } : {}),
-    ...(queueDepth !== undefined ? { queueDepth: Math.max(0, Math.trunc(queueDepth)) } : {})
-  }
-}
+const hashToUint32 = (input: string): number =>
+  crypto.createHash("sha256").update(input).digest().readUInt32BE(0)
 
 export interface OaFleetRouterOptions {
   readonly backends: ReadonlyArray<FleetBackendConfig>
   readonly maxAffinityWaitMs?: number | undefined
   readonly usQueueSpilloverThreshold?: number | undefined
   readonly unhealthyCooldownMs?: number | undefined
+  readonly tpuMaxCtxTokens?: number | undefined
+  readonly expectedModelMerkleRoot?: string | undefined
   readonly nowMs?: (() => number) | undefined
 }
+
+const makeFreshState = (maxSlots: number): FleetBackendRuntimeState => ({
+  healthy: true,
+  unhealthySinceMs: null,
+  consecutiveFailures: 0,
+  reportedActiveSlots: 0,
+  reportedMaxSlots: Math.max(1, maxSlots),
+  reportedQueueDepth: 0,
+  reportedP95TtftMs: 0,
+  wakingFromBackfill: false,
+  asiaServeReady: true,
+  warmLoras: new Set<string>(),
+  inflightPrefillTokens: 0,
+  inflightDecodeSlots: 0,
+  lastHealthCheckMs: 0
+})
 
 export class OaFleetRouter {
   private readonly backends: ReadonlyArray<FleetBackendConfig>
@@ -601,6 +416,8 @@ export class OaFleetRouter {
   private readonly maxAffinityWaitMs: number
   private readonly usQueueThreshold: number
   private readonly unhealthyCooldownMs: number
+  private readonly tpuMaxCtxTokens: number
+  private readonly defaultModelMerkleRoot: string | undefined
   private readonly nowMs: () => number
   private asiaMode: AsiaSupervisorMode = "TRAIN_PRIMARY"
   private usSustainedHighSec = 0
@@ -610,28 +427,12 @@ export class OaFleetRouter {
   constructor(options: OaFleetRouterOptions) {
     this.backends = options.backends
     this.maxAffinityWaitMs = options.maxAffinityWaitMs ?? DEFAULT_MAX_AFFINITY_WAIT_MS
-    this.usQueueThreshold =
-      options.usQueueSpilloverThreshold ?? DEFAULT_US_QUEUE_SPILLOVER_THRESHOLD
+    this.usQueueThreshold = options.usQueueSpilloverThreshold ?? DEFAULT_US_QUEUE_SPILLOVER_THRESHOLD
     this.unhealthyCooldownMs = options.unhealthyCooldownMs ?? 10_000
-    this.nowMs = options.nowMs ?? (() => Date.now())
-
-    for (const b of this.backends) {
-      this.states.set(b.id, {
-        healthy: true,
-        unhealthySinceMs: null,
-        consecutiveFailures: 0,
-        reportedActiveSlots: 0,
-        reportedMaxSlots: b.maxSlots,
-        reportedQueueDepth: 0,
-        reportedP95TtftMs: 0,
-        wakingFromBackfill: false,
-        asiaServeReady: true,
-        warmLoras: new Set<string>(),
-        inflightPrefillTokens: 0,
-        inflightDecodeSlots: 0,
-        lastHealthCheckMs: 0
-      })
-    }
+    this.tpuMaxCtxTokens = resolveEffectiveTpuMaxCtx(options.tpuMaxCtxTokens)
+    this.defaultModelMerkleRoot = options.expectedModelMerkleRoot
+    this.nowMs = options.nowMs ?? (() => performance.timeOrigin + performance.now())
+    for (const b of this.backends) this.states.set(b.id, makeFreshState(b.maxSlots))
   }
 
   getBackends(): ReadonlyArray<FleetBackendConfig> {
@@ -646,6 +447,34 @@ export class OaFleetRouter {
     return this.states.get(backendId) ?? null
   }
 
+  private ensureDynamicState(
+    backend: FleetBackendConfig,
+    opts: {
+      readonly healthy: boolean
+      readonly activeSlots?: number | undefined
+      readonly maxSlots?: number | undefined
+      readonly queueDepth?: number | undefined
+      readonly inflightPrefillTokens?: number | undefined
+      readonly warmLoras?: ReadonlyArray<string> | undefined
+    }
+  ): FleetBackendRuntimeState {
+    let st = this.states.get(backend.id)
+    if (!st) {
+      st = makeFreshState(opts.maxSlots ?? backend.maxSlots)
+      this.states.set(backend.id, st)
+    }
+    if (!opts.healthy) st.healthy = false
+    else if (st.unhealthySinceMs === null) st.healthy = true
+    if (opts.activeSlots !== undefined) st.reportedActiveSlots = Math.max(0, opts.activeSlots)
+    if (opts.maxSlots !== undefined) st.reportedMaxSlots = Math.max(1, opts.maxSlots)
+    if (opts.queueDepth !== undefined) st.reportedQueueDepth = Math.max(0, opts.queueDepth)
+    if (opts.warmLoras !== undefined) st.warmLoras = new Set(opts.warmLoras)
+    if (opts.inflightPrefillTokens !== undefined && st.inflightPrefillTokens === 0) {
+      st.inflightPrefillTokens = Math.max(0, opts.inflightPrefillTokens)
+    }
+    return st
+  }
+
   private effectiveActiveSlots(st: FleetBackendRuntimeState): number {
     return Math.max(st.reportedActiveSlots, st.inflightDecodeSlots)
   }
@@ -656,15 +485,12 @@ export class OaFleetRouter {
     return Math.min(100, Math.floor((active * 100) / cap))
   }
 
-  /**
-   * Token-weighted queue backpressure ratio (`IE-13` Step 2):
-   * `(inflight_prefill_tokens + 4 * active_decode_slots) / capacity`
-   */
   private computeTokenLoadRatio(b: FleetBackendConfig, st: FleetBackendRuntimeState): number {
     const slotCap = Math.max(1, st.reportedMaxSlots || b.maxSlots)
-    const tokenCap = slotCap * 256
-    const activeDecode = this.effectiveActiveSlots(st)
-    return (st.inflightPrefillTokens + 4 * activeDecode + st.reportedQueueDepth * 64) / tokenCap
+    return (
+      (st.inflightPrefillTokens + 4 * this.effectiveActiveSlots(st) + st.reportedQueueDepth * 64) /
+      (slotCap * 256)
+    )
   }
 
   private computeWaitMs(
@@ -694,7 +520,6 @@ export class OaFleetRouter {
     const st = this.states.get(backendId)
     const cfg = this.backends.find((b) => b.id === backendId)
     if (!st || !cfg) return
-
     st.lastHealthCheckMs = this.nowMs()
     if (snapshot.healthy) {
       st.healthy = true
@@ -711,16 +536,9 @@ export class OaFleetRouter {
     if (snapshot.maxSlots !== undefined) st.reportedMaxSlots = snapshot.maxSlots
     if (snapshot.queueDepth !== undefined) st.reportedQueueDepth = snapshot.queueDepth
     if (snapshot.p95TtftMs !== undefined) st.reportedP95TtftMs = snapshot.p95TtftMs
-    if (snapshot.wakingFromBackfill !== undefined) {
-      st.wakingFromBackfill = snapshot.wakingFromBackfill
-    }
-    if (snapshot.asiaServeReady !== undefined) {
-      st.asiaServeReady = snapshot.asiaServeReady
-    }
-    if (snapshot.warmLoras !== undefined) {
-      st.warmLoras = new Set(snapshot.warmLoras)
-    }
-
+    if (snapshot.wakingFromBackfill !== undefined) st.wakingFromBackfill = snapshot.wakingFromBackfill
+    if (snapshot.asiaServeReady !== undefined) st.asiaServeReady = snapshot.asiaServeReady
+    if (snapshot.warmLoras !== undefined) st.warmLoras = new Set(snapshot.warmLoras)
     this.recomputeSupervisorState(elapsedTickSec)
   }
 
@@ -733,19 +551,12 @@ export class OaFleetRouter {
           ? 0
           : Math.max(0, Math.floor((now - this.lastSupervisorTickMs) / 1_000))
     this.lastSupervisorTickMs = now
-
-    const usNodes = this.backends.filter((b) => b.tier === "tpu_us")
-    if (usNodes.length === 0) return
-
-    const primaryUs = usNodes[0]!
+    const primaryUs = this.backends.find((b) => b.tier === "tpu_us")
+    if (!primaryUs) return
     const usSt = this.states.get(primaryUs.id)!
     const usLoadPct = this.computeLoadPct(primaryUs, usSt)
-
-    if (usLoadPct >= 75 || usSt.reportedP95TtftMs > 800) {
-      this.usSustainedHighSec += deltaSec
-    } else {
-      this.usSustainedHighSec = 0
-    }
+    if (usLoadPct >= 75 || usSt.reportedP95TtftMs > 800) this.usSustainedHighSec += deltaSec
+    else this.usSustainedHighSec = 0
 
     const spillover = shouldAsiaSpillover({
       usHealthy: usSt.healthy,
@@ -756,7 +567,6 @@ export class OaFleetRouter {
       queueThreshold: this.usQueueThreshold,
       usSustainedHighSec: this.usSustainedHighSec
     })
-
     if (
       !spillover &&
       usSt.healthy &&
@@ -769,10 +579,8 @@ export class OaFleetRouter {
     } else if (spillover) {
       this.asiaCalmSec = 0
     }
-
     const asiaNode = this.backends.find((b) => b.tier === "tpu_asia")
     const asiaReady = asiaNode ? (this.states.get(asiaNode.id)?.asiaServeReady ?? false) : false
-
     this.asiaMode = nextAsiaSupervisorMode({
       currentMode: this.asiaMode,
       spilloverNeeded: spillover,
@@ -783,43 +591,70 @@ export class OaFleetRouter {
     })
   }
 
-  private rankPoolCandidates(input: {
-    readonly pool: ReadonlyArray<FleetBackendConfig>
-    readonly affinityKey: string
-    readonly requestedLoraId?: string | undefined
-    readonly preferredZone?: string | undefined
-    readonly baseReason:
-      | "tee_least_loaded"
-      | "tpu_us_primary"
-      | "tpu_asia_spillover"
-      | "tee_wake_absorption"
-  }): ReadonlyArray<SelectedFleetCandidate> {
-    const activePool = input.pool.filter((b) => b.canaryWeight > 0)
+  private resolveServedTierAndHeader(
+    backend: FleetBackendConfig,
+    effectiveMinTier: MeshPrivacyTier
+  ): { readonly servedTier: MeshPrivacyTier; readonly teeHeaderValue: string | null } {
+    if (backend.tier === "owned") {
+      const served =
+        MESH_PRIVACY_TIER_RANK[effectiveMinTier] > MESH_PRIVACY_TIER_RANK["private"]
+          ? effectiveMinTier
+          : "private"
+      return { servedTier: served, teeHeaderValue: "owner-private-plane0" }
+    }
+    if (backend.tier === "tee_gpu") {
+      return {
+        servedTier: "tee",
+        teeHeaderValue:
+          backend.gpuProfile === "g4-sev" ? "amd-sev+nvidia-blackwell-cc" : "intel-tdx+nvidia-h100-cc"
+      }
+    }
+    if (backend.tier === "pylon_swarm" && backend.pylonMeta) {
+      const lvl = backend.pylonMeta.atLevel
+      return {
+        servedTier: atLevelToMeshTier(lvl),
+        teeHeaderValue: lvl === 4 ? "openagents.att.v2+pylon-tee-gpu" : null
+      }
+    }
+    return { servedTier: "private", teeHeaderValue: null }
+  }
+
+  private rankPool(
+    pool: ReadonlyArray<FleetBackendConfig>,
+    input: FleetRouterSelectInput,
+    nowMs: number,
+    baseReason: FleetRouteReason
+  ): ReadonlyArray<SelectedFleetCandidate> {
+    const activePool = pool.filter((b) => b.canaryWeight > 0)
     if (activePool.length === 0) return []
 
     const scored = activePool.map((backend) => {
-      const st = this.states.get(backend.id)!
+      const st = this.states.get(backend.id) ?? makeFreshState(backend.maxSlots)
       const waitMs = this.computeWaitMs(backend, st, input.requestedLoraId)
-      const zonePenaltyMs =
-        input.preferredZone && backend.zone !== input.preferredZone ? 5 : 0
+      const zonePenaltyMs = input.preferredZone && backend.zone !== input.preferredZone ? 5 : 0
       const effectiveWaitMs = waitMs + zonePenaltyMs
       const loadPct = this.computeLoadPct(backend, st)
       const tokenLoadRatio = this.computeTokenLoadRatio(backend, st)
-      const rendezvousScore = hashToUint32(`${input.affinityKey}:${backend.id}`)
-      const servedTier: MeshPrivacyTier = backend.tier === "tee_gpu" ? "tee" : "private"
-      const teeHeaderValue =
-        backend.tier === "tee_gpu"
-          ? backend.gpuProfile === "g4-sev"
-            ? "amd-sev+nvidia-blackwell-cc"
-            : "intel-tdx+nvidia-h100-cc"
-          : null
-      return {
+      const signedHint = backend.pylonMeta?.signedCacheAffinity
+      const hasSignedCacheHit =
+        signedHint !== undefined &&
+        admitSignedCacheAffinity({ hint: signedHint, nowMs }) &&
+        signedHint.prefixHashes.includes(input.affinityKey)
+      const rendezvousScore = hasSignedCacheHit
+        ? 0xffff_ffff
+        : hashToUint32(`${input.affinityKey}:${backend.id}`)
+      const { servedTier, teeHeaderValue } = this.resolveServedTierAndHeader(
         backend,
-        st,
+        input.effectiveMinTier
+      )
+      return {
+        plane: logicalPlaneOfTier(backend.tier),
+        backend,
         effectiveWaitMs,
         loadPct,
         tokenLoadRatio,
         rendezvousScore,
+        hasSignedCacheHit,
         servedTier,
         teeHeaderValue
       }
@@ -829,6 +664,7 @@ export class OaFleetRouter {
       const only = scored[0]!
       return [
         {
+          plane: only.plane,
           backend: only.backend,
           servedTier: only.servedTier,
           teeHeaderValue: only.teeHeaderValue,
@@ -836,29 +672,31 @@ export class OaFleetRouter {
           estimatedWaitMs: only.effectiveWaitMs,
           stickyHit: true,
           routeReason:
-            only.backend.tier === "tee_gpu" && input.baseReason === "tee_least_loaded"
+            only.backend.tier === "tee_gpu" && baseReason === "tee_least_loaded"
               ? "tee_sticky"
-              : input.baseReason
+              : only.hasSignedCacheHit
+                ? "pylon_swarm_sticky"
+                : baseReason
         }
       ]
     }
 
-    const byLeastLoaded = [...scored].sort((a, b) => {
-      if (a.effectiveWaitMs !== b.effectiveWaitMs) return a.effectiveWaitMs - b.effectiveWaitMs
-      if (a.tokenLoadRatio !== b.tokenLoadRatio) return a.tokenLoadRatio - b.tokenLoadRatio
-      return b.rendezvousScore - a.rendezvousScore
-    })
+    const byLeastLoaded = [...scored].sort((a, b) =>
+      a.effectiveWaitMs !== b.effectiveWaitMs
+        ? a.effectiveWaitMs - b.effectiveWaitMs
+        : a.tokenLoadRatio !== b.tokenLoadRatio
+          ? a.tokenLoadRatio - b.tokenLoadRatio
+          : b.rendezvousScore - a.rendezvousScore
+    )
     const bestWaitMs = byLeastLoaded[0]!.effectiveWaitMs
-
-    // Check if distinct Canary weights are configured (`IE-14` 5% -> 25% -> 50% -> 100%).
     const firstWeight = scored[0]!.backend.canaryWeight
-    const hasDistinctCanaryWeights = scored.some((s) => s.backend.canaryWeight !== firstWeight)
+    const hasDistinctWeights = scored.some((s) => s.backend.canaryWeight !== firstWeight)
 
     let primaryPick = byLeastLoaded[0]!
     let stickyUsed = false
-    let primaryReason: SelectedFleetCandidate["routeReason"] = input.baseReason
+    let primaryReason: FleetRouteReason = baseReason
 
-    if (hasDistinctCanaryWeights) {
+    if (hasDistinctWeights) {
       const totalWeight = scored.reduce((acc, s) => acc + s.backend.canaryWeight, 0)
       const bucket = hashToUint32(`canary:${input.affinityKey}`) % Math.max(1, totalWeight)
       let cursor = 0
@@ -882,12 +720,10 @@ export class OaFleetRouter {
         primaryPick = weightedTarget
         stickyUsed = true
         primaryReason =
-          weightedTarget.backend.tier === "tee_gpu" ? "tee_canary_weighted" : input.baseReason
+          weightedTarget.backend.tier === "tee_gpu" ? "tee_canary_weighted" : baseReason
       }
     } else {
-      // Rendezvous / HRW consistent hashing across equal-weight replicas for sticky G1 cache hits.
-      const byRendezvous = [...scored].sort((a, b) => b.rendezvousScore - a.rendezvousScore)
-      const stickyCandidate = byRendezvous[0]!
+      const stickyCandidate = [...scored].sort((a, b) => b.rendezvousScore - a.rendezvousScore)[0]!
       if (
         preferStickyReplica({
           stickyEligible: true,
@@ -900,15 +736,17 @@ export class OaFleetRouter {
         primaryPick = stickyCandidate
         stickyUsed = true
         primaryReason =
-          stickyCandidate.backend.tier === "tee_gpu" && input.baseReason === "tee_least_loaded"
+          stickyCandidate.backend.tier === "tee_gpu" && baseReason === "tee_least_loaded"
             ? "tee_sticky"
-            : input.baseReason
+            : stickyCandidate.backend.tier === "pylon_swarm"
+              ? "pylon_swarm_sticky"
+              : baseReason
       }
     }
 
-    const remaining = byLeastLoaded.filter((s) => s.backend.id !== primaryPick.backend.id)
     return [
       {
+        plane: primaryPick.plane,
         backend: primaryPick.backend,
         servedTier: primaryPick.servedTier,
         teeHeaderValue: primaryPick.teeHeaderValue,
@@ -917,46 +755,143 @@ export class OaFleetRouter {
         stickyHit: stickyUsed,
         routeReason: primaryReason
       },
-      ...remaining.map((s) => ({
-        backend: s.backend,
-        servedTier: s.servedTier,
-        teeHeaderValue: s.teeHeaderValue,
-        tokenLoadRatio: s.tokenLoadRatio,
-        estimatedWaitMs: s.effectiveWaitMs,
-        stickyHit: false,
-        routeReason: input.baseReason
-      }))
+      ...byLeastLoaded
+        .filter((s) => s.backend.id !== primaryPick.backend.id)
+        .map((s) => ({
+          plane: s.plane,
+          backend: s.backend,
+          servedTier: s.servedTier,
+          teeHeaderValue: s.teeHeaderValue,
+          tokenLoadRatio: s.tokenLoadRatio,
+          estimatedWaitMs: s.effectiveWaitMs,
+          stickyHit: false,
+          routeReason: baseReason
+        }))
     ]
+  }
+
+  private materializeOwnedConfigs(
+    nodes: ReadonlyArray<FleetOwnedNodeCandidate> | undefined,
+    targetHostId: string | undefined
+  ): { readonly eligible: ReadonlyArray<FleetBackendConfig>; readonly sawScopeRefusal: boolean } {
+    if (!nodes || nodes.length === 0) return { eligible: [], sawScopeRefusal: false }
+    let sawScopeRefusal = false
+    const eligible: Array<FleetBackendConfig> = []
+    for (const node of nodes) {
+      if (
+        targetHostId !== undefined &&
+        targetHostId.length > 0 &&
+        node.id !== targetHostId &&
+        node.id !== `owned:${targetHostId}`
+      ) {
+        continue
+      }
+      if (!node.ownerAllowlisted) {
+        sawScopeRefusal = true
+        continue
+      }
+      const chatUrl = normalizeChatCompletionsUrl(node.endpointUrl)
+      const cfg: FleetBackendConfig = {
+        id: node.id,
+        tier: "owned",
+        chatCompletionsUrl: chatUrl,
+        healthUrl: deriveBaseOriginEndpoint(chatUrl, "/health"),
+        metricsUrl: deriveBaseOriginEndpoint(chatUrl, "/metrics"),
+        token: (node.token ?? "").trim(),
+        zone: node.zone ?? "tailnet-private",
+        canaryWeight: 100,
+        maxSlots: Math.max(1, node.maxSlots ?? 4),
+        maxCtxTokens: node.maxCtxTokens,
+        prefillTps: Math.max(100, node.prefillTps ?? 1_200),
+        decodeSlotWeightMs: 14,
+        queuePenaltyMs: 25,
+        ownerAccountId: node.accountId
+      }
+      this.ensureDynamicState(cfg, {
+        healthy: node.healthy,
+        activeSlots: node.activeSlots,
+        maxSlots: node.maxSlots,
+        queueDepth: node.queueDepth,
+        warmLoras: node.warmLoras
+      })
+      eligible.push(cfg)
+    }
+    return { eligible, sawScopeRefusal }
+  }
+
+  private materializeSwarmConfigs(
+    pylons: ReadonlyArray<FleetPylonSwarmCandidate> | undefined
+  ): ReadonlyArray<FleetBackendConfig> {
+    if (!pylons || pylons.length === 0) return []
+    return pylons.map((p) => {
+      const chatUrl = normalizeChatCompletionsUrl(p.endpointUrl)
+      const cfg: FleetBackendConfig = {
+        id: p.pylonId,
+        tier: "pylon_swarm",
+        chatCompletionsUrl: chatUrl,
+        healthUrl: deriveBaseOriginEndpoint(chatUrl, "/health"),
+        metricsUrl: deriveBaseOriginEndpoint(chatUrl, "/metrics"),
+        token: (p.token ?? "").trim(),
+        zone: p.region,
+        canaryWeight: 100,
+        maxSlots: Math.max(1, p.maxSlots ?? 16),
+        maxCtxTokens: p.maxCtxTokens,
+        prefillTps: Math.max(100, p.prefillTps ?? 1_500),
+        decodeSlotWeightMs: 16,
+        queuePenaltyMs: 30,
+        pylonMeta: p
+      }
+      this.ensureDynamicState(cfg, {
+        healthy: p.healthy,
+        activeSlots: p.activeSlots,
+        maxSlots: p.maxSlots,
+        queueDepth: p.queueDepth,
+        inflightPrefillTokens: p.inflightPrefillTokens,
+        warmLoras: p.warmLoras
+      })
+      return cfg
+    })
+  }
+
+  private failPlan(
+    errorCode: FleetRouteErrorCode,
+    errorStatus: number,
+    errorMessage: string
+  ): FleetRoutePlan {
+    return {
+      ok: false,
+      candidates: [],
+      asiaMode: this.asiaMode,
+      spilloverActive: false,
+      errorCode,
+      errorStatus,
+      errorMessage
+    }
   }
 
   selectRoutePlan(input: FleetRouterSelectInput): FleetRoutePlan {
     const priority = input.priority ?? "P0_interactive_paid"
-    if (priority !== "P0_interactive_paid" && priority !== "P1_interactive_spillover") {
-      return {
-        ok: false,
-        candidates: [],
-        asiaMode: this.asiaMode,
-        spilloverActive: false,
-        errorCode: "priority_rejected",
-        errorMessage: `Priority "${priority}" cannot be scheduled onto interactive serving slots.`
-      }
-    }
+    const isPrivate = input.isPrivate === true
+    const reqRequireZdr = input.requireZdr ?? input.requireTee
+    const reqMinAtLevel: FleetAtLevel =
+      input.minAtLevel ?? (input.requireTee ? 4 : meshTierToAtLevel(input.effectiveMinTier))
+    const explicitMode = input.explicitSwarmMode ?? null
+    const expectedMerkle = input.expectedModelMerkleRoot ?? this.defaultModelMerkleRoot
 
+    if (priority === "P3_offline_eval_rsi") {
+      return this.failPlan(
+        "priority_rejected",
+        429,
+        `Priority "${priority}" cannot be scheduled onto serving routes.`
+      )
+    }
     if (input.estimatedPromptTokens > FLEET_GPU_MAX_CTX_TOKENS) {
-      return {
-        ok: false,
-        candidates: [],
-        asiaMode: this.asiaMode,
-        spilloverActive: false,
-        errorCode: "context_exceeded",
-        errorMessage: `Estimated prompt context (${input.estimatedPromptTokens} tokens) exceeds maximum fleet window (${FLEET_GPU_MAX_CTX_TOKENS}).`
-      }
+      return this.failPlan(
+        "context_exceeded",
+        400,
+        `Estimated prompt context (${input.estimatedPromptTokens} tokens) exceeds maximum fleet window (${FLEET_GPU_MAX_CTX_TOKENS}).`
+      )
     }
-
-    const mustUseTee =
-      input.requireTee ||
-      (input.effectiveMinTier !== "auto" && input.effectiveMinTier !== "private") ||
-      input.estimatedPromptTokens > FLEET_TPU_MAX_CTX_TOKENS
 
     const now = this.nowMs()
     for (const st of this.states.values()) {
@@ -972,107 +907,261 @@ export class OaFleetRouter {
     }
     this.recomputeSupervisorState(0)
 
-    const eligibleTee = this.backends.filter((b) => {
-      const st = this.states.get(b.id)!
-      return (
-        b.tier === "tee_gpu" &&
-        fleetNodeAdmitsRequest({
-          nodeTier: b.tier,
-          healthy: st.healthy,
-          requireTee: mustUseTee,
+    const ownedMaterialized = this.materializeOwnedConfigs(input.ownedNodes, input.targetPrivateHostId)
+    const admittedOwned = ownedMaterialized.eligible.filter(
+      (b) =>
+        fleetPlaneAdmitsV2({
+          nodeTier: "owned",
+          healthy: this.states.get(b.id)!.healthy,
+          reqIsPrivate: isPrivate,
+          reqRequireZdr,
+          reqMinAtLevel,
           estimatedCtx: input.estimatedPromptTokens,
-          priority
-        })
-      )
-    })
+          nodeMaxCtx: b.maxCtxTokens ?? FLEET_TPU_MAX_CTX_TOKENS,
+          priority,
+          ownerAllowlisted: true,
+          peerAtLevel: 4,
+          peerZdrCapable: true,
+          peerStrikes: 0
+        }) === "ok"
+    )
 
-    // Hard Privacy & Context Boundary: NEVER allow TEE / --zdr / >32K turns onto TPU tiers.
-    if (mustUseTee) {
-      const rankedTee = this.rankPoolCandidates({
-        pool: eligibleTee,
-        affinityKey: input.affinityKey,
-        requestedLoraId: input.requestedLoraId,
-        preferredZone: input.preferredZone,
-        baseReason: "tee_least_loaded"
-      })
-      if (rankedTee.length > 0) {
+    // 1. @private / @incognito -> STRICTLY PLANE_0_OWNED ONLY; fail closed (403 / 404).
+    if (isPrivate) {
+      if (admittedOwned.length > 0) {
         return {
           ok: true,
-          candidates: rankedTee,
+          candidates: this.rankPool(admittedOwned, input, now, "owned_private"),
           asiaMode: this.asiaMode,
           spilloverActive: false
         }
       }
-      // If all configured TEE nodes were temporarily marked unhealthy, allow 1 live attempt
-      // against configured TEE nodes rather than deadlocking, still NEVER touching TPU!
-      const fallbackConfiguredTee = this.backends.filter(
-        (b) => b.tier === "tee_gpu" && b.canaryWeight > 0
-      )
-      if (fallbackConfiguredTee.length > 0) {
-        return {
-          ok: true,
-          candidates: this.rankPoolCandidates({
-            pool: fallbackConfiguredTee,
-            affinityKey: input.affinityKey,
-            requestedLoraId: input.requestedLoraId,
-            preferredZone: input.preferredZone,
-            baseReason: "tee_least_loaded"
-          }),
-          asiaMode: this.asiaMode,
-          spilloverActive: false
-        }
-      }
-      return {
-        ok: false,
-        candidates: [],
-        asiaMode: this.asiaMode,
-        spilloverActive: false,
-        errorCode: "inference_not_configured",
-        errorMessage: "Confidential Cloud Psionic Qwen 4 Abliterated upstream is not configured."
-      }
+      return ownedMaterialized.sawScopeRefusal
+        ? this.failPlan(
+            "private_scope_refused",
+            403,
+            "Forbidden: target @private node is not in this account's PLANE_0_OWNED allowlist."
+          )
+        : this.failPlan(
+            "private_host_unavailable",
+            404,
+            "No online, capable PLANE_0_OWNED host is available for @private routing."
+          )
     }
 
-    // Standard Non-TEE <= 32K Routing: oa-serve-us primary -> oa-serve-asia spillover -> TEE wake absorption.
+    const swarmConfigs = this.materializeSwarmConfigs(input.swarmPylons)
+    const filterSwarmPool = (isTpuOverflow: boolean): ReadonlyArray<FleetBackendConfig> =>
+      swarmConfigs.filter((b) => {
+        const meta = b.pylonMeta!
+        if (
+          fleetPlaneAdmitsV2({
+            nodeTier: "pylon_swarm",
+            healthy: this.states.get(b.id)!.healthy,
+            reqIsPrivate: false,
+            reqRequireZdr,
+            reqMinAtLevel,
+            estimatedCtx: input.estimatedPromptTokens,
+            nodeMaxCtx: meta.maxCtxTokens,
+            priority,
+            ownerAllowlisted: false,
+            peerAtLevel: meta.atLevel,
+            peerZdrCapable: meta.zdrCapable,
+            peerStrikes: meta.strikes
+          }) !== "ok"
+        ) {
+          return false
+        }
+        const peerMode = inferSwarmModeOfCandidate(meta)
+        if (explicitMode !== null && peerMode !== explicitMode) return false
+        const merkleOk =
+          expectedMerkle === undefined ||
+          expectedMerkle.length === 0 ||
+          meta.modelMerkleRoot === expectedMerkle
+        return (
+          swarmPeerAdmitsTurn({
+            swarmMode: peerMode,
+            explicitModeRequested: explicitMode !== null,
+            isTpuOverflow,
+            priority,
+            pylonXpLevel: meta.pylonXpLevel,
+            peerStrikes: meta.strikes,
+            merkleMatches: merkleOk,
+            estimatedTtftMs: meta.estimatedTtftMs
+          }) === "ok"
+        )
+      })
+
+    if (
+      priority === "P2_surgical_lora_train" &&
+      admittedOwned.length === 0 &&
+      swarmConfigs.length === 0
+    ) {
+      return this.failPlan(
+        "priority_rejected",
+        429,
+        `Priority "${priority}" cannot be scheduled onto interactive serving slots.`
+      )
+    }
+
+    const rankedPreferredOwned =
+      input.preferOwned === true && admittedOwned.length > 0
+        ? this.rankPool(admittedOwned, input, now, "owned_preferred")
+        : []
+
+    const eligibleTee = this.backends.filter(
+      (b) =>
+        b.tier === "tee_gpu" &&
+        fleetPlaneAdmitsV2({
+          nodeTier: "tee_gpu",
+          healthy: this.states.get(b.id)!.healthy,
+          reqIsPrivate: false,
+          reqRequireZdr,
+          reqMinAtLevel,
+          estimatedCtx: input.estimatedPromptTokens,
+          nodeMaxCtx: b.maxCtxTokens ?? FLEET_GPU_MAX_CTX_TOKENS,
+          priority,
+          ownerAllowlisted: false,
+          peerAtLevel: 4,
+          peerZdrCapable: true,
+          peerStrikes: 0
+        }) === "ok"
+    )
+
+    // 2. Explicit Swarm Mode (`@split`, `@moa`, `mesh-moa`) -> PLANE_3_PYLON_SWARM only.
+    if (explicitMode !== null) {
+      const directModeSwarm = filterSwarmPool(false)
+      if (directModeSwarm.length > 0) {
+        return {
+          ok: true,
+          candidates: this.rankPool(directModeSwarm, input, now, "pylon_explicit_mode"),
+          asiaMode: this.asiaMode,
+          spilloverActive: false
+        }
+      }
+      return this.failPlan(
+        "min_tier_unsatisfied",
+        422,
+        `No healthy PLANE_3_PYLON_SWARM peers satisfy explicit swarm mode "${explicitMode}".`
+      )
+    }
+
+    // 3. Sovereign Attested Mesh Tiers (`@tier:hardened-os` / `@tier:measured-bare-metal`)
+    if (!reqRequireZdr && (reqMinAtLevel === 2 || reqMinAtLevel === 3)) {
+      const combined = [
+        ...rankedPreferredOwned,
+        ...this.rankPool(filterSwarmPool(false), input, now, "pylon_sovereign_tier"),
+        ...this.rankPool(eligibleTee, input, now, "tee_least_loaded")
+      ]
+      if (combined.length > 0) {
+        return { ok: true, candidates: combined, asiaMode: this.asiaMode, spilloverActive: false }
+      }
+      const hasAnyNodes = this.backends.length > 0 || swarmConfigs.length > 0
+      return this.failPlan(
+        hasAnyNodes ? "min_tier_unsatisfied" : "inference_not_configured",
+        hasAnyNodes ? 422 : 503,
+        `No healthy PLANE_3_PYLON_SWARM (AtLevel >= ${reqMinAtLevel}) or PLANE_1_CLOUD_TEE node satisfies "${input.effectiveMinTier}".`
+      )
+    }
+
+    const mustAvoidTpu =
+      reqRequireZdr ||
+      reqMinAtLevel >= 4 ||
+      input.requireTee ||
+      input.estimatedPromptTokens > this.tpuMaxCtxTokens
+
+    // 4. Hard Zero Downgrade Boundary (`--zdr`, `@tier:tee`, `confidential/psionic-qwen4`, `> tpuMaxCtx`)
+    if (mustAvoidTpu) {
+      const strictCandidates = [
+        ...rankedPreferredOwned,
+        ...this.rankPool(eligibleTee, input, now, "tee_least_loaded"),
+        ...this.rankPool(filterSwarmPool(false), input, now, "pylon_sovereign_tier")
+      ]
+      if (strictCandidates.length > 0) {
+        return {
+          ok: true,
+          candidates: strictCandidates,
+          asiaMode: this.asiaMode,
+          spilloverActive: false
+        }
+      }
+      const fallbackTee = this.backends.filter(
+        (b) => b.tier === "tee_gpu" && b.canaryWeight > 0 && priority !== "P2_surgical_lora_train"
+      )
+      if (fallbackTee.length > 0) {
+        return {
+          ok: true,
+          candidates: this.rankPool(fallbackTee, input, now, "tee_least_loaded"),
+          asiaMode: this.asiaMode,
+          spilloverActive: false
+        }
+      }
+      const hasNonQualifyingPeers =
+        this.backends.some((b) => b.tier === "tpu_us" || b.tier === "tpu_asia") ||
+        swarmConfigs.length > 0
+      return this.failPlan(
+        hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
+        hasNonQualifyingPeers ? 422 : 503,
+        "Confidential Cloud Psionic Qwen 4 Abliterated or AtLevel=4 TEE Pylon is required."
+      )
+    }
+
+    // 5. Standard Open / Private (`<= tpuMaxCtx`): US -> Asia -> Mode S1 XP>=2 Pylon -> Wake TEE
     const eligibleUs = this.backends.filter((b) => {
       const st = this.states.get(b.id)!
       return (
         b.tier === "tpu_us" &&
         !st.wakingFromBackfill &&
-        fleetNodeAdmitsRequest({
-          nodeTier: b.tier,
+        fleetPlaneAdmitsV2({
+          nodeTier: "tpu_us",
           healthy: st.healthy,
-          requireTee: false,
+          reqIsPrivate: false,
+          reqRequireZdr: false,
+          reqMinAtLevel,
           estimatedCtx: input.estimatedPromptTokens,
-          priority
-        })
+          nodeMaxCtx: b.maxCtxTokens ?? this.tpuMaxCtxTokens,
+          priority,
+          ownerAllowlisted: false,
+          peerAtLevel: 1,
+          peerZdrCapable: false,
+          peerStrikes: 0
+        }) === "ok"
       )
     })
-
     const eligibleAsia = this.backends.filter((b) => {
       const st = this.states.get(b.id)!
       return (
         b.tier === "tpu_asia" &&
         st.asiaServeReady &&
-        fleetNodeAdmitsRequest({
-          nodeTier: b.tier,
+        fleetPlaneAdmitsV2({
+          nodeTier: "tpu_asia",
           healthy: st.healthy,
-          requireTee: false,
+          reqIsPrivate: false,
+          reqRequireZdr: false,
+          reqMinAtLevel,
           estimatedCtx: input.estimatedPromptTokens,
-          priority
-        })
+          nodeMaxCtx: b.maxCtxTokens ?? this.tpuMaxCtxTokens,
+          priority,
+          ownerAllowlisted: false,
+          peerAtLevel: 1,
+          peerZdrCapable: false,
+          peerStrikes: 0
+        }) === "ok"
       )
     })
 
     const usConfigured = this.backends.filter((b) => b.tier === "tpu_us")
     let usSaturatedOrDown = usConfigured.length === 0 || eligibleUs.length === 0
-    if (!usSaturatedOrDown) {
+    let maxUsLoadPct = 0
+    if (eligibleUs.length > 0) {
       const allSaturated = eligibleUs.every((b) => {
         const st = this.states.get(b.id)!
+        const ld = this.computeLoadPct(b, st)
+        if (ld > maxUsLoadPct) maxUsLoadPct = ld
         return shouldAsiaSpillover({
           usHealthy: st.healthy,
           usConsecFailures: st.consecutiveFailures,
           usWakingFromBackfill: st.wakingFromBackfill,
-          usLoadPct: this.computeLoadPct(b, st),
+          usLoadPct: ld,
           usQueueDepth: st.reportedQueueDepth,
           queueThreshold: this.usQueueThreshold,
           usSustainedHighSec: this.usSustainedHighSec
@@ -1081,77 +1170,75 @@ export class OaFleetRouter {
       if (allSaturated) usSaturatedOrDown = true
     }
 
-    const rankedUs = this.rankPoolCandidates({
-      pool: eligibleUs,
-      affinityKey: input.affinityKey,
-      requestedLoraId: input.requestedLoraId,
-      preferredZone: input.preferredZone,
-      baseReason: "tpu_us_primary"
-    })
-    const rankedAsia = this.rankPoolCandidates({
-      pool: eligibleAsia,
-      affinityKey: input.affinityKey,
-      requestedLoraId: input.requestedLoraId,
-      preferredZone: input.preferredZone,
-      baseReason: "tpu_asia_spillover"
-    })
-    const rankedWakeTee = this.rankPoolCandidates({
-      pool: eligibleTee,
-      affinityKey: input.affinityKey,
-      requestedLoraId: input.requestedLoraId,
-      preferredZone: input.preferredZone,
-      baseReason: "tee_wake_absorption"
+    let maxAsiaLoadPct = 0
+    for (const b of eligibleAsia) {
+      const ld = this.computeLoadPct(b, this.states.get(b.id)!)
+      if (ld > maxAsiaLoadPct) maxAsiaLoadPct = ld
+    }
+
+    const swarmOverflowNeeded = shouldTpuOverflowToSwarm({
+      usHealthy: eligibleUs.length > 0,
+      usLoadPct: maxUsLoadPct,
+      asiaServeReady: eligibleAsia.length > 0,
+      asiaHealthy: eligibleAsia.length > 0,
+      asiaLoadPct: maxAsiaLoadPct
     })
 
-    const ordered: Array<SelectedFleetCandidate> = usSaturatedOrDown
-      ? [...rankedAsia, ...rankedUs, ...rankedWakeTee]
-      : [...rankedUs, ...rankedAsia, ...rankedWakeTee]
+    const rankedOverflowSwarm = this.rankPool(filterSwarmPool(true), input, now, "pylon_swarm_overflow")
+    const rankedUs = this.rankPool(eligibleUs, input, now, "tpu_us_primary")
+    const rankedAsia = this.rankPool(eligibleAsia, input, now, "tpu_asia_spillover")
+    const rankedWakeTee = this.rankPool(eligibleTee, input, now, "tee_wake_absorption")
+
+    const ordered: Array<SelectedFleetCandidate> = [...rankedPreferredOwned]
+    if (swarmOverflowNeeded) {
+      ordered.push(...rankedOverflowSwarm, ...rankedWakeTee, ...rankedAsia, ...rankedUs)
+    } else if (usSaturatedOrDown) {
+      ordered.push(...rankedAsia, ...rankedOverflowSwarm, ...rankedUs, ...rankedWakeTee)
+    } else {
+      ordered.push(...rankedUs, ...rankedAsia, ...rankedOverflowSwarm, ...rankedWakeTee)
+    }
 
     if (ordered.length > 0) {
       return {
         ok: true,
         candidates: ordered,
         asiaMode: this.asiaMode,
-        spilloverActive: usSaturatedOrDown && rankedAsia.length > 0
+        spilloverActive: usSaturatedOrDown && rankedAsia.length > 0,
+        swarmOverflowActive: swarmOverflowNeeded && rankedOverflowSwarm.length > 0
       }
     }
 
-    // Last-resort attempt if configured nodes exist so transient probe blips self-heal on live 200 OK.
+    if (priority === "P2_surgical_lora_train") {
+      return this.failPlan(
+        "priority_rejected",
+        429,
+        `Priority "${priority}" has no eligible PLANE_0_OWNED or PLANE_3_PYLON_SWARM capacity.`
+      )
+    }
+
     const anyConfigured = this.backends.filter((b) => b.canaryWeight > 0)
     if (anyConfigured.length > 0) {
       return {
         ok: true,
-        candidates: this.rankPoolCandidates({
-          pool: anyConfigured,
-          affinityKey: input.affinityKey,
-          requestedLoraId: input.requestedLoraId,
-          preferredZone: input.preferredZone,
-          baseReason: "tpu_us_primary"
-        }),
+        candidates: this.rankPool(anyConfigured, input, now, "tpu_us_primary"),
         asiaMode: this.asiaMode,
         spilloverActive: usSaturatedOrDown
       }
     }
 
-    return {
-      ok: false,
-      candidates: [],
-      asiaMode: this.asiaMode,
-      spilloverActive: false,
-      errorCode: "inference_not_configured",
-      errorMessage: "Psionic fleet upstreams are not configured on this control plane."
-    }
+    return this.failPlan(
+      "inference_not_configured",
+      503,
+      "Psionic fleet upstreams are not configured on this control plane."
+    )
   }
 
   beginInflightTurn(backendId: string, estimatedPromptTokens: number): InflightTurnLease {
     const st = this.states.get(backendId)
     const safePromptTok = Math.max(0, Math.trunc(estimatedPromptTokens))
-    if (st) {
-      st.inflightPrefillTokens += safePromptTok
-    }
+    if (st) st.inflightPrefillTokens += safePromptTok
     let transitionedToDecode = false
     let released = false
-
     return {
       backendId,
       markFirstToken: () => {
@@ -1197,15 +1284,12 @@ export class OaFleetRouter {
   async pollHealthOnce(fetchImpl: typeof fetch): Promise<void> {
     await Promise.all(
       this.backends.map(async (b) => {
-        const headers: Record<string, string> = {}
-        if (b.token.length > 0) {
-          headers["authorization"] = `Bearer ${b.token}`
-        }
+        const headers: Record<string, string> =
+          b.token.length > 0 ? { authorization: `Bearer ${b.token}` } : {}
         try {
           const res = await fetchImpl(b.healthUrl, { method: "GET", headers })
           const body = await res.text()
-          const parsed = parsePsionicHealthPayload(res.status, body)
-          this.applyHealthSnapshot(b.id, parsed, 5)
+          this.applyHealthSnapshot(b.id, parsePsionicHealthPayload(res.status, body), 5)
         } catch {
           this.applyHealthSnapshot(b.id, { healthy: false }, 5)
         }
