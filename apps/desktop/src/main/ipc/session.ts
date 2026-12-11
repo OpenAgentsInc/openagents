@@ -204,8 +204,8 @@ export async function handleSessionIdeInvoke(
       const prevPrefs = rt.prefs
       const effort = params["localModelReasoningEffort"]
       const patch: Partial<DesktopPrefs> = {
-        ...(typeof params["selectedModel"] === "string"
-          ? { selectedModel: "agent-q/agent-q" }
+        ...(typeof params["selectedModel"] === "string" && params["selectedModel"].trim().length > 0
+          ? { selectedModel: params["selectedModel"].trim() }
           : {}),
         ...(isValidDesktopColorTheme(params["colorTheme"])
           ? { colorTheme: params["colorTheme"] }

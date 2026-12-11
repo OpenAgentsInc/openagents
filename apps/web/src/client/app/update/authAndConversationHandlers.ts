@@ -220,6 +220,7 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     const steerCmd = SubmitAppPrompt.make({
       ...(activeConvId.length > 0 ? { conversationId: activeConvId } : {}),
       text: baseSteerPrompt,
+      model: $.model.selectedModel,
       ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
       ...(input.fileAttachments && input.fileAttachments.length > 0
         ? { fileAttachments: [...input.fileAttachments] }
@@ -412,6 +413,7 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
       : SubmitAppPrompt.make({
           conversationId,
           text: workerPrompt,
+          model: effectiveSelectedModel,
           ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
           ...(input.fileAttachments && input.fileAttachments.length > 0
             ? { fileAttachments: [...input.fileAttachments] }

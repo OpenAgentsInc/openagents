@@ -157,5 +157,42 @@ export async function auditProductReliabilityGuards(webRoot, monorepoRoot) {
     }
   }
 
+  // 7. call_dynamic_tool must strip undeclared `output` from inner MCP tool results
+  const toolRegPath = path.join(monorepoRoot, "packages/agent/src/plugin/toolRegistration.ts")
+  const toolRegSrc = await readTextIfExists(toolRegPath)
+  if (toolRegSrc) {
+    if (
+      !/\bstripUndeclaredDynamicToolOutput\b/.test(toolRegSrc) ||
+      !/Effect\.map\(\s*stripUndeclaredDynamicToolOutput\s*\)/.test(toolRegSrc)
+    ) {
+      violations.push(
+        "packages/agent/src/plugin/toolRegistration.ts: call_dynamic_tool must pipe toolCtx.tool.call() through Effect.map(stripUndeclaredDynamicToolOutput) so MCP servers returning structuredContent (Linear, etc.) never die with 'Tool result declared output without an output schema'"
+      )
+    }
+  }
+
+  // 8. Desktop model sync must never hardcode `selectedModel: "agent-q/agent-q"` over user/cloud model selections
+  const sessionIpcPath = path.join(monorepoRoot, "apps/desktop/src/main/ipc/session.ts")
+  const sessionIpcSrc = await readTextIfExists(sessionIpcPath)
+  if (sessionIpcSrc) {
+    const ideSetPrefsMatch = /case "ideSetPrefs":[\s\S]{0,600}/.exec(sessionIpcSrc)
+    if (ideSetPrefsMatch && /selectedModel:\s*"agent-q\/agent-q"/.test(ideSetPrefsMatch[0])) {
+      violations.push(
+        "apps/desktop/src/main/ipc/session.ts: ideSetPrefs must honor params['selectedModel'], never overwrite it with hardcoded 'agent-q/agent-q'"
+      )
+    }
+  }
+
+  const appSubsPath = path.join(webRoot, "src/client/app/subscriptions.ts")
+  const appSubsSrc = await readTextIfExists(appSubsPath)
+  if (appSubsSrc) {
+    const ideSyncMatch = /AppMsg\.IdePreferencesSynced\s*\(\s*\{[\s\S]{0,250}/.exec(appSubsSrc)
+    if (ideSyncMatch && /selectedModel:\s*"agent-q\/agent-q"/.test(ideSyncMatch[0])) {
+      violations.push(
+        "apps/web/src/client/app/subscriptions.ts: IdePreferencesSynced must forward the parsed selectedModel, never hardcode 'agent-q/agent-q'"
+      )
+    }
+  }
+
   return violations
 }

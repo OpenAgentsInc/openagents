@@ -86,3 +86,18 @@ export const summarizeThoughtLine = (rawText: string): string => {
   const clean = singleLineText(firstSentence).replace(/[*`]+/g, "")
   return clean.length > 84 ? `${clean.slice(0, 83)}…` : clean
 }
+
+const SCRIPT_OR_FILE_EXT_RE =
+  /\.(?:sh|bash|zsh|ts|tsx|js|jsx|mjs|cjs|py|rb|rs|go|c|cc|cpp|h|hpp|coax|json|yaml|yml|toml|md|txt|sql|css|html|swift|kt|java|exe|bin)$/i
+
+/** True when a command label is an MCP or dynamic tool invocation (e.g. `linear.whoami`, `get_dynamic_tools`). */
+export const isDynamicOrMcpToolCommand = (rawCmd: string): boolean => {
+  const firstToken = singleLineText(rawCmd).split(" ", 1)[0] ?? ""
+  return (
+    firstToken === "get_dynamic_tools" ||
+    firstToken === "call_dynamic_tool" ||
+    firstToken.startsWith("mcp.") ||
+    (/^[a-z][a-z0-9_-]*\.[a-z][a-z0-9_-]*$/i.test(firstToken) &&
+      !SCRIPT_OR_FILE_EXT_RE.test(firstToken))
+  )
+}

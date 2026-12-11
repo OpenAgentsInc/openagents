@@ -1176,6 +1176,7 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
     args: {
       conversationId: Schema.optional(Schema.String),
       text: Schema.String,
+      model: Schema.optional(Schema.String),
       attachments: Schema.optional(Schema.Array(ImageAttachment)),
       fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
       delivery: Schema.optional(Schema.Literals(["steer", "queue"])),
@@ -1186,7 +1187,7 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
   }
 ) {
   static readonly layer = this.toLayer(
-    ({ attachments, bypassFastPath, conversationId, delivery, escalateFastPathRuleId, fileAttachments, text }) =>
+    ({ attachments, bypassFastPath, conversationId, delivery, escalateFastPathRuleId, fileAttachments, model, text }) =>
     Effect.promise<AppMsg>(
       () =>
         new Promise((resolve) => {
@@ -1216,6 +1217,7 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
             method: delivery === "steer" ? "steer" : "submit",
             ...(convId.length > 0 ? { conversationId: convId } : {}),
             text: effectiveText,
+            ...(model && model.trim().length > 0 ? { model: model.trim() } : {}),
             ...(delivery !== undefined ? { delivery } : {}),
             ...(bypassFastPath === true ? { bypassFastPath: true } : {}),
             ...(escalateFastPathRuleId ? { escalateFastPathRuleId } : {})

@@ -210,7 +210,7 @@ export const applyWorkerEvent = (
     return { model, commands: [] }
   }
   if (event.kind === "programmatic_ui_sync") {
-    const nextSelectedModel = "agent-q/agent-q"
+    const nextSelectedModel = event.selectedModel?.trim() || model.selectedModel
     const unlockLocalOnly =
       model.authState === "signed_out" && isCloudAuthBypassModel(nextSelectedModel)
     const targetConvId = event.conversationId?.trim() ?? ""
@@ -344,7 +344,7 @@ export const applyWorkerEvent = (
       model: {
         ...model,
         ...(unlockLocalOnly ? { authState: "local_only" as const, authLabel: "Local Mode" } : {}),
-        selectedModel: "agent-q/agent-q",
+        selectedModel: event.model?.trim() || model.selectedModel,
         conversationId: event.conversationId,
         conversations: nextConversations,
         activeTurnId: turnId,

@@ -314,7 +314,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
                 Queue.offerUnsafe(
                   queue,
                   AppMsg.IdePreferencesSynced({
-                    selectedModel: "agent-q/agent-q",
+                    selectedModel,
                     interactiveApprovals,
                     models: [...models]
                   })

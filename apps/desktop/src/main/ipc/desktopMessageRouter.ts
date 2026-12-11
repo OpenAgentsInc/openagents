@@ -367,6 +367,15 @@ export function handleDesktopMessageWithContext(
     }
 
     case "submit": {
+      const requestedSubmitModel =
+        typeof body["model"] === "string" ? body["model"].trim() : ""
+      if (requestedSubmitModel.length > 0 && requestedSubmitModel !== rt.prefs.selectedModel) {
+        const prevPrefs = rt.prefs
+        rt.prefs = rt.store.savePrefs({ selectedModel: requestedSubmitModel })
+        rt.engine.setModel(rt.prefs.selectedModel)
+        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+        rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
+      }
       const bypassCloudAuth = shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
       if (!bypassCloudAuth && (!rt.authVerified || !rt.authManager.isAuthenticated)) {
         if (rt.localOnlyMode) {

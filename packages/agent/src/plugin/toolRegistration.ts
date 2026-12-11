@@ -39,6 +39,36 @@ import {
 import { buildVerifiedMemoryTools } from "./contextAndSpillHelpers.ts"
 import { asRecord, type HarnessPluginRuntime } from "./pluginTypes.ts"
 
+/**
+ * Strips any undeclared `output` key returned by an inner MCP/secondary tool before
+ * returning from `call_dynamic_tool`, which declares no `output` schema. Without this,
+ * `@opencode/core` aborts with `Effect.die("Tool result declared output without an output schema")`
+ * on every MCP server that returns `structuredContent` (e.g. Linear, GitHub, Notion).
+ */
+export const stripUndeclaredDynamicToolOutput = (
+  result: unknown
+): Tool.Result<never> => {
+  const rec =
+    typeof result === "object" && result !== null ? (result as Record<string, unknown>) : {}
+  const rawContent = Array.isArray(rec["content"])
+    ? (rec["content"] as ReadonlyArray<
+        | { readonly type: "text"; readonly text: string }
+        | { readonly type: "file"; readonly mime: string; readonly uri: string; readonly name?: string | undefined }
+      >)
+    : []
+  let content = rawContent
+  if (content.length === 0 && rec["output"] !== undefined) {
+    const out = rec["output"]
+    const text = typeof out === "string" ? out : JSON.stringify(out, null, 2)
+    content = [{ type: "text", text }]
+  }
+  const metadata =
+    typeof rec["metadata"] === "object" && rec["metadata"] !== null
+      ? (rec["metadata"] as Record<string, unknown>)
+      : undefined
+  return metadata !== undefined ? { content, metadata } : { content }
+}
+
 export const registerHarnessToolsAndAgents = (
   rt: HarnessPluginRuntime,
   ctx: Plugin.Context
@@ -216,6 +246,7 @@ export const registerHarnessToolsAndAgents = (
               const prevDepth = activeDynamicDispatchDepth.get(sid) ?? 0
               activeDynamicDispatchDepth.set(sid, prevDepth + 1)
               return yield* toolCtx.tool.call(resolved.entry.targetId, callArgs).pipe(
+                Effect.map(stripUndeclaredDynamicToolOutput),
                 Effect.ensuring(
                   Effect.sync(() => {
                     const cur = activeDynamicDispatchDepth.get(sid) ?? 1

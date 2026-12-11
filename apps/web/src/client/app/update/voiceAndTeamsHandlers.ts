@@ -736,7 +736,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       ]
       const submitCmd = SubmitAppPrompt.make({
         conversationId: convId,
-        text: trimmed
+        text: trimmed,
+        model: $.model.selectedModel
       })
       const saveUserCmd =
         $.model.authState === "signed_in"

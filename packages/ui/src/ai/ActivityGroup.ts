@@ -3,7 +3,11 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { ActivityItem } from "@openagentsinc/shared/wire.ts"
 import { CopyButton } from "../Button.ts"
-import { humanizeToolCommand, summarizeThoughtLine } from "./activityText.ts"
+import {
+  humanizeToolCommand,
+  isDynamicOrMcpToolCommand,
+  summarizeThoughtLine
+} from "./activityText.ts"
 export { humanizeToolCommand, summarizeThoughtLine } from "./activityText.ts"
 import { DiffView, parseUnifiedDiffLines } from "../DiffView.ts"
 import { ExecutionRail, railTitleWords, type RailStepState } from "../ExecutionRail.ts"
@@ -17,6 +21,7 @@ export type ActivityCategory =
   | "thought"
   | "said"
   | "exec"
+  | "tool"
   | "read"
   | "edit"
   | "write"
@@ -435,12 +440,13 @@ export const classifyActivityItem = (item: ActivityItem): ClassifiedActivityRow 
     }
   }
 
-  // Generic shell command
+  // Dynamic / MCP tool calls vs generic shell command
   const compact = singleLine(rawCmd)
+  const isTool = isDynamicOrMcpToolCommand(rawCmd)
   return {
-    category: "exec",
-    icon: "terminal",
-    verb: running ? "Running" : interrupted ? "Interrupted" : "Ran",
+    category: isTool ? "tool" : "exec",
+    icon: isTool ? "plug" : "terminal",
+    verb: running ? (isTool ? "Calling" : "Running") : interrupted ? "Interrupted" : (isTool ? "Called" : "Ran"),
     target: compact,
     fullTarget: rawCmd,
     call: rawCmd.includes("\n") || rawCmd.length > 84 ? rawCmd : "",
@@ -472,6 +478,7 @@ export const formatActivitySummary = (
 ): string => {
   let thoughts = 0
   let commands = 0
+  let tools = 0
   let edits = 0
   let reads = 0
   let searches = 0
@@ -488,6 +495,7 @@ export const formatActivitySummary = (
       continue
     }
     if (row.category === "exec") commands += 1
+    else if (row.category === "tool") tools += 1
     else if (row.category === "edit" || row.category === "write") edits += 1
     else if (row.category === "read") reads += 1
     else if (row.category === "search" || row.category === "glob") searches += 1
@@ -513,6 +521,7 @@ export const formatActivitySummary = (
   if (thoughts === 1) parts.push("thought process")
   else if (thoughts > 1) parts.push(`thought ${thoughts} times`)
   if (commands > 0) parts.push(`ran ${plural(commands, "command", "commands")}`)
+  if (tools > 0) parts.push(`called ${plural(tools, "tool", "tools")}`)
   if (edits > 0) parts.push(`edited ${plural(edits, "file", "files")}`)
   if (reads > 0) parts.push(`read ${plural(reads, "file", "files")}`)
   if (searches > 0) parts.push(`searched ${plural(searches, "time", "times")}`)
@@ -856,7 +865,7 @@ const ActivityToolRow = Html.component({
 
 // ---- Consecutive completed tool-call compaction ----
 
-export type ActivityBatchBucket = "read" | "edit" | "search" | "exec" | "web"
+export type ActivityBatchBucket = "read" | "edit" | "search" | "exec" | "tool" | "web"
 
 export type GroupedActivityEntry =
   | {
@@ -882,6 +891,8 @@ const batchBucketFor = (category: ActivityCategory): ActivityBatchBucket | null 
       return "search"
     case "exec":
       return "exec"
+    case "tool":
+      return "tool"
     case "web":
       return "web"
     default:
@@ -983,7 +994,9 @@ const formatBatchSummary = (
           ? "search"
           : bucket === "web"
             ? "globe"
-            : "terminal"
+            : bucket === "tool"
+              ? "plug"
+              : "terminal"
 
   const verb =
     bucket === "read"
@@ -994,7 +1007,9 @@ const formatBatchSummary = (
           ? "Searched"
           : bucket === "web"
             ? "Fetched"
-            : "Ran"
+            : bucket === "tool"
+              ? "Called"
+              : "Ran"
 
   if (sameSingleTarget && (bucket === "read" || bucket === "edit")) {
     return {
@@ -1014,7 +1029,9 @@ const formatBatchSummary = (
         ? `${count} searches`
         : bucket === "web"
           ? `${count} pages`
-          : `${count} commands`
+          : bucket === "tool"
+            ? `${count} tools`
+            : `${count} commands`
 
   let preview = ""
   if (bucket === "read" || bucket === "edit") {
@@ -1279,6 +1296,8 @@ export const activityStepTitle = (entry: GroupedActivityEntry): string => {
         return running ? `Running ${n} searches` : `Ran ${n} searches`
       case "web":
         return running ? `Fetching ${n} pages` : `Fetched ${n} pages`
+      case "tool":
+        return `${running ? "Calling" : "Called"} ${n} tools`
       case "exec":
       default:
         return running ? `Running ${n} commands` : `Ran ${n} commands`
@@ -1303,6 +1322,8 @@ export const activityStepTitle = (entry: GroupedActivityEntry): string => {
       return row.running ? "Finding files" : "Found files"
     case "web":
       return row.running ? "Fetching page" : "Fetched page"
+    case "tool":
+      return `${row.running ? "Calling" : "Called"} tool`
     default:
       if (isTestCommand(item.command ?? "")) {
         return row.running ? "Running tests" : "Ran tests"
