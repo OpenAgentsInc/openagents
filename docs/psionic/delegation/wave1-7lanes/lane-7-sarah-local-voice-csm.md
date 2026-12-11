@@ -1,6 +1,6 @@
 # Lane 7 Delegation Brief — Sarah Local Voice Engine (`psionic-csm-serve`: CSM-1B + Mimi 24 kHz + Smart Turn v3.2 + `/v1/lora`)
 
-> **Copy-paste everything below this line into a fresh Antigravity chat.**
+> **STATUS: ALREADY ACTIVE in conversation `bbb30851-de8a-480e-8a50-2116c7d57837`** (`../psionic-lane7-voice`, `../oa-lane7-voice`, port `18701`). **Do NOT start a duplicate Lane 7 chat.** Only use the prompt below if restarting Lane 7 after `bbb30851` ends.
 
 ---
 
