@@ -1,6 +1,6 @@
 # Lane 3 Delegation Brief — RTX PRO 6000 Blackwell (`sm_120`) Tier 0–1 Unlocks (`IE-05`)
 
-> **Copy-paste everything below this line into a fresh Antigravity chat.**
+> **STATUS: ALREADY ACTIVE in conversation `99a5e500-4771-4fa1-90d4-d8b834614b47`** (`../psionic-lane3-pro6000`, ephemeral `oa-conf-g4-lane3`). **Do NOT start a duplicate Lane 3 chat.** Only use the prompt below if restarting Lane 3 after `99a5e500` ends.
 
 ---
 
