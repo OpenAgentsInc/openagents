@@ -256,9 +256,12 @@ Today, when `Qwen4-35B-A3B` invokes a Tassadar Class-E module (`<exec_call name=
 
 ---
 
-## Part VI — Sequenced, Zero-Collision Execution Roadmap (`Waves D1–D4`, `DM-01..DM-12`)
+## Part VI — Sequenced, Zero-Collision Execution Roadmap (`Waves D1–D4`, `DM-01..DM-12` → Unified into `OO-01..OO-22`)
 
-To avoid colliding with active Round-2 Inference Engineering worktrees (**Lane 1** owning `psionic/lib/tpu/*` & `qwen4-tpu-*`, **Lane 3** owning `qwen4-cuda.c` & `qwen4/kernels.coax`, and upcoming Wave 2–3 kernel issues `IE-03`, `IE-07`–`IE-12`), the Distributed Inference, Training, Mesh-LLM & Tassadar rollout is partitioned into **4 clean waves (`DM-01..DM-12`)**:
+> [!TIP]
+> **Canonical Unified Execution Order (`OO-01..OO-22`):** For the single combined dependency DAG, parallel multi-agent lane schedule (showing which `DM-*` items start **immediately in Stage 1A** alongside Wave 1 finishers vs. which pair in parallel with Waves 2–4 `IE-*` kernel work), and **complete ready-to-file GitHub issue specifications ("blurbs")**, see **[The "One Organism" Master Roadmap (`2026-12-11-one-organism-unified-roadmap.md`)](./2026-12-11-one-organism-unified-roadmap.md)**.
+
+To avoid colliding with active Round-2 Inference Engineering worktrees (**Lane 1** owning `psionic/lib/tpu/*` & `qwen4-tpu-*`, **Lane 3** owning `qwen4-cuda.c` & `qwen4/kernels.coax`, and upcoming Wave 2–3 kernel issues `IE-03`, `IE-07`–`IE-12`), the Distributed Inference, Training, Mesh-LLM & Tassadar capabilities below (`DM-01..DM-12`) interleave directly with `IE-01..IE-20` in [`2026-12-11-one-organism-unified-roadmap.md`](./2026-12-11-one-organism-unified-roadmap.md):
 
 | ID | Wave | Deliverable & Architectural Scope | Primary Files / Repos | Real End-to-End Verification Gate |
 |---|---|---|---|---|

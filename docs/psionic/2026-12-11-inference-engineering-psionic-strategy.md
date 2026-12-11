@@ -14,6 +14,8 @@
 - Benchmarked Blackwell target `g4-standard-48` (`NVIDIA RTX PRO 6000 Blackwell 96 GB`, `sm_120`) & Local Apple Silicon (`M5 Max 128 GB`) / Consumer CUDA (`RTX 4080`/`5090`)
 
 **Companion Documents:**
+- [**The "One Organism" Master Roadmap (`OO-01..OO-22` Unified Cloud + Swarm + Tassadar Execution Order & Issue Specs)**](./2026-12-11-one-organism-unified-roadmap.md)
+- [Psionic Hybrid Cloud & Swarm Architecture Audit (Mesh-LLM, Tassadar & DiLoCo)](./2026-12-11-distributed-inference-training-mesh-tassadar-audit.md)
 - [Psionic vs. Spellbreaker (`Qwen4-35B-A3B` Full-N `BF16` & `Q4_K_M` Head-to-Head)](../research/2026-12-09-psionic-vs-spellbreaker-qwen4.md)
 - [Psionic Multi-Region TPU Fleet: Dual-Mode Inference & Spare-Capacity Training Spec (`B=1..128` Live Benchmarks)](../research/2026-12-10-psionic-tpu-fleet-dual-mode-scheduling-spec.md)
 - [Confidential H100 (`TDX + CC`) Concurrency Benchmark](./2026-12-10-confidential-h100-concurrency-benchmark.md)
