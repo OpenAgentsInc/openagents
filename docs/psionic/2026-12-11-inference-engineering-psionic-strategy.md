@@ -2,6 +2,7 @@
 
 **Date:** 2026-12-11  
 **Status:** Master Engineering Strategy & Execution Specification  
+**Program Tracking Epics:** [Master Epic (`openagents#14655`)](https://github.com/OpenAgentsInc/openagents/issues/14655) · [Wave 1 (`#14651`)](https://github.com/OpenAgentsInc/openagents/issues/14651) · [Wave 2 (`#14652`)](https://github.com/OpenAgentsInc/openagents/issues/14652) · [Wave 3 (`#14653`)](https://github.com/OpenAgentsInc/openagents/issues/14653) · [Wave 4 (`#14654`)](https://github.com/OpenAgentsInc/openagents/issues/14654)  
 **Primary Source Material:** Philip Kiely, *Inference Engineering* (Baseten Books, January 2026, 259 pp., Ch. 0–7 + Appendices A–B)  
 **Audited Baselines:**
 - `OpenAgentsInc/openagents` `origin/main` (`21e7045bc4`, including `9949f84373` per-tenant salted cache + batched prefix-cache fixes)
@@ -563,26 +564,29 @@ ncu --set roofline --kernel-name-base demangled \
 nvidia-smi dmon -s pucm -d 1
 ```
 
-### 3. Execution Tracker (Ready for GitHub Issues Across `psionic` & `openagents`)
+### 3. Execution Tracker (Live GitHub Epics & Issues Across `psionic` & `openagents`)
 
-| ID | Wave | Repo | Deliverable | Target Impact |
+- **Master Program Epic:** [`OpenAgentsInc/openagents#14655`](https://github.com/OpenAgentsInc/openagents/issues/14655)
+- **Wave Epics:** [Wave 1 (`#14651`)](https://github.com/OpenAgentsInc/openagents/issues/14651) · [Wave 2 (`#14652`)](https://github.com/OpenAgentsInc/openagents/issues/14652) · [Wave 3 (`#14653`)](https://github.com/OpenAgentsInc/openagents/issues/14653) · [Wave 4 (`#14654`)](https://github.com/OpenAgentsInc/openagents/issues/14654)
+
+| ID | Wave | GitHub Issue | Deliverable | Target Impact |
 |---|---|---|---|---|
-| **IE-01** | Wave 1 | `psionic` | Raise `Q4_SNAP_KV_MAX_TOK` to `262,144` + G1/G2 pinned host-RAM prefix pool with salted `--zdr` TTL zeroing | Eliminates 32K cache cliff (`>90%` hit up to 256K ctx; `<40 ms` G2 restore) |
-| **IE-02** | Wave 1 | `openagents` | Agent harness prefix-stability audit (`packages/agent/`) + local Desktop boot prewarm `Snapshot A` mmap | `100%` turn-to-turn cache preservation; local cold Turn-1 TTFT `< 120 ms` |
-| **IE-03** | Wave 1 | `psionic` | Pre-merged `Qwen4-35B-A3B-v11a` flagship checkpoint + CUDA-Graph-safe indirect-pointer dynamic LoRA (`SGMV`) | Re-enables CUDA Graphs + fused QKV + MTP on `confidential/psionic-qwen4` (`+30–60%` `C=1`) |
-| **IE-04** | Wave 1 | `psionic` | ITL-protecting adaptive `prefill_chunk(n_dec)` scheduler + `< 5 ms` mid-stream steer abort | Keeps P99 ITL `< 35 ms` during concurrent long prefills; zero wasted tokens on steer |
-| **IE-05** | Wave 1 | `psionic` | RTX PRO 6000 (`sm_120`) Tier 0–1 unlocks (`Q4_K`/`Q6_K`/`Q8_0` MoE `dp4a`, `188`-SM CTA scaling, L2 `dvocab`) | `95 → 420–700 tok/s` on `$2.55/hr` `g4-sev` (`2×` cheaper than H100) |
-| **IE-06** | Wave 1 | `openagents` + `psionic` | Gateway HTTP/2 keep-alive audit (`inferenceRoutes.ts`) + Prometheus `/metrics` (P50/P90/P95/P99 + cache tiers) | Cuts cold TLS overhead (`-30–50 ms` TTFT); full production observability |
-| **IE-07** | Wave 2 | `psionic` | Hopper `sm_90` native `FP8 (E4M3)` `wgmma` + TMA grouped-MoE & prefill kernels + FlashAttention-3 (`#1225`) | **`20,000–30,000+ tok/s` prefill**; `700–1,200 tok/s` H100 aggregate (`~$1.20–$2.10 / 1M`) |
-| **IE-08** | Wave 2 | `psionic` | Blackwell `sm_120` native `NVFP4` (block-16) + `MXFP8` + PDL (`griddepcontrol`) + FlashAttention-4 | `480–620 tok/s` `T=1`, `15,000–25,000 tok/s` prefill on RTX PRO 6000 / B200 |
-| **IE-09** | Wave 2 | `openagents` + `psionic` | Automated 3-tier quantization/kernel quality gate (`PPL/AgenticPPL` + `HumanEval/ReasonParity` + tool-call evals) | Zero perceptible quality or abliteration regression across all fast paths |
-| **IE-10** | Wave 3 | `psionic` | Batch-adaptive speculation controller `K(C, accept_rate)` + multi-slot (`C = 2..4`) MTP verification | Accelerates low-`C` without hurting high-`C` batched throughput |
-| **IE-11** | Wave 3 | `psionic` + `openagents` | Zero-model N-gram + workspace AST speculative drafter + deterministic `<tool_call>` scaffolding skip | `10+`-token bursts on code edits & file rewrites (beats EAGLE on coding) |
-| **IE-12** | Wave 3 | `psionic` | Deploy `DFlash2 B=8` parallel drafter with warp-ballot `T=1..8` MoE expert dedup (`#1226`) | **`350–500+ tok/s` H100 / `1,150–1,600+ tok/s` Blackwell** coding-agent decode |
-| **IE-13** | Wave 4 | `openagents` | Multi-replica KV-cache-aware + LoRA-aware + token-weighted router + priority queue + offline pool split | Scales seamlessly across `N` GPUs with high cache affinity & strict online SLOs |
-| **IE-14** | Wave 4 | `openagents` | Automated rolling Day-5.5 Flex-Start renewal, regional GCS weight mirrors (`< 45 s` cold start), 4-step Canary, multi-zone active-active | `99.99%` uptime, zero manual renewals, `< 25 ms` geo-latency, EU/US data residency |
-| **IE-15** | Wave 4 | `openagents` + `psionic` | Co-located GCP WebSocket Voice cluster (`Cohere STT < 200 ms`, FP8 `Orpheus`/`Kokoro`/`CSM < 150 ms` TTFB, `15 ms` SNAC batch, WebSocket == batch cap) + VLM screenshot prefix cache | Full multi-modal production parity across voice + vision + coding agents |
-| **IE-16** | Wave 4 | `openagents` | Weekly TCO dashboard + 5-profile jittered `psionic-bench` suite (`A–E`) + `nsys`/`ncu` profiling cadence | Continuous economics & tail-latency governance |
+| **IE-01** | Wave 1 | [`psionic#1227`](https://github.com/OpenAgentsInc/psionic/issues/1227) | Raise `Q4_SNAP_KV_MAX_TOK` to `262,144` + G1/G2 pinned host-RAM prefix pool with salted `--zdr` TTL zeroing | Eliminates 32K cache cliff (`>90%` hit up to 256K ctx; `<40 ms` G2 restore) |
+| **IE-02** | Wave 1 | [`openagents#14645`](https://github.com/OpenAgentsInc/openagents/issues/14645) | Agent harness prefix-stability audit (`packages/agent/`) + local Desktop boot prewarm `Snapshot A` mmap | `100%` turn-to-turn cache preservation; local cold Turn-1 TTFT `< 120 ms` |
+| **IE-03** | Wave 1 | [`psionic#1228`](https://github.com/OpenAgentsInc/psionic/issues/1228) | Pre-merged `Qwen4-35B-A3B-v11a` flagship checkpoint + CUDA-Graph-safe indirect-pointer dynamic LoRA (`SGMV`) | Re-enables CUDA Graphs + fused QKV + MTP on `confidential/psionic-qwen4` (`+30–60%` `C=1`) |
+| **IE-04** | Wave 1 | [`psionic#1229`](https://github.com/OpenAgentsInc/psionic/issues/1229) | ITL-protecting adaptive `prefill_chunk(n_dec)` scheduler + `< 5 ms` mid-stream steer abort | Keeps P99 ITL `< 35 ms` during concurrent long prefills; zero wasted tokens on steer |
+| **IE-05** | Wave 1 | [`psionic#1230`](https://github.com/OpenAgentsInc/psionic/issues/1230) | RTX PRO 6000 (`sm_120`) Tier 0–1 unlocks (`Q4_K`/`Q6_K`/`Q8_0` MoE `dp4a`, `188`-SM CTA scaling, L2 `dvocab`) | `95 → 420–700 tok/s` on `$2.55/hr` `g4-sev` (`2×` cheaper than H100) |
+| **IE-06** | Wave 1 | [`openagents#14646`](https://github.com/OpenAgentsInc/openagents/issues/14646) | Gateway HTTP/2 keep-alive audit (`inferenceRoutes.ts`) + Prometheus `/metrics` (P50/P90/P95/P99 + cache tiers) | Cuts cold TLS overhead (`-30–50 ms` TTFT); full production observability |
+| **IE-07** | Wave 2 | [`psionic#1231`](https://github.com/OpenAgentsInc/psionic/issues/1231) | Hopper `sm_90` native `FP8 (E4M3)` `wgmma` + TMA grouped-MoE & prefill kernels + FlashAttention-3 (`#1226`) | **`20,000–30,000+ tok/s` prefill**; `700–1,200 tok/s` H100 aggregate (`~$1.20–$2.10 / 1M`) |
+| **IE-08** | Wave 2 | [`psionic#1232`](https://github.com/OpenAgentsInc/psionic/issues/1232) | Blackwell `sm_120` native `NVFP4` (block-16) + `MXFP8` + PDL (`griddepcontrol`) + FlashAttention-4 | `480–620 tok/s` `T=1`, `15,000–25,000 tok/s` prefill on RTX PRO 6000 / B200 |
+| **IE-09** | Wave 2 | [`psionic#1233`](https://github.com/OpenAgentsInc/psionic/issues/1233) | Automated 3-tier quantization/kernel quality gate (`PPL/AgenticPPL` + `HumanEval/ReasonParity` + tool-call evals) | Zero perceptible quality or abliteration regression across all fast paths |
+| **IE-10** | Wave 3 | [`psionic#1234`](https://github.com/OpenAgentsInc/psionic/issues/1234) | Batch-adaptive speculation controller `K(C, accept_rate)` + multi-slot (`C = 2..4`) MTP verification | Accelerates low-`C` without hurting high-`C` batched throughput |
+| **IE-11** | Wave 3 | [`psionic#1235`](https://github.com/OpenAgentsInc/psionic/issues/1235) | Zero-model N-gram + workspace AST speculative drafter + deterministic `<tool_call>` scaffolding skip | `10+`-token bursts on code edits & file rewrites (beats EAGLE on coding) |
+| **IE-12** | Wave 3 | [`psionic#1236`](https://github.com/OpenAgentsInc/psionic/issues/1236) | Deploy `DFlash2 B=8` parallel drafter with warp-ballot `T=1..8` MoE expert dedup (`#1226`) | **`350–500+ tok/s` H100 / `1,150–1,600+ tok/s` Blackwell** coding-agent decode |
+| **IE-13** | Wave 4 | [`openagents#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647) | Multi-replica KV-cache-aware + LoRA-aware + token-weighted router + priority queue + offline pool split | Scales seamlessly across `N` GPUs with high cache affinity & strict online SLOs |
+| **IE-14** | Wave 4 | [`openagents#14648`](https://github.com/OpenAgentsInc/openagents/issues/14648) | Automated rolling Day-5.5 Flex-Start renewal, regional GCS weight mirrors (`< 45 s` cold start), 4-step Canary, multi-zone active-active | `99.99%` uptime, zero manual renewals, `< 25 ms` geo-latency, EU/US data residency |
+| **IE-15** | Wave 4 | [`openagents#14649`](https://github.com/OpenAgentsInc/openagents/issues/14649) | Co-located GCP WebSocket Voice cluster (`Cohere STT < 200 ms`, FP8 `Orpheus`/`Kokoro`/`CSM < 150 ms` TTFB, `15 ms` SNAC batch, WebSocket == batch cap) + VLM screenshot prefix cache | Full multi-modal production parity across voice + vision + coding agents |
+| **IE-16** | Wave 4 | [`openagents#14650`](https://github.com/OpenAgentsInc/openagents/issues/14650) | Weekly TCO dashboard + 5-profile jittered `psionic-bench` suite (`A–E`) + `nsys`/`ncu` profiling cadence | Continuous economics & tail-latency governance |
 
 ---
 
