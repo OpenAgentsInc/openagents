@@ -41,11 +41,23 @@ describe("component library: shell (#14429)", () => {
     expect(html).toContain("oa-lib-shell")
   })
 
-  it("keeps its own chrome to the component name, tree labels and values", async () => {
+  it("keeps its own chrome to the breadcrumb trail, tree labels and values", async () => {
     const { html } = await Effect.runPromise(HtmlServer.renderToHtml(LibraryShell, badge))
     const bar = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
-    // Title, three viewports, three grounds. The reduced-motion control is a glyph.
-    expect(countWords(bar)).toBe(7)
+    // Breadcrumb (Library > Primitives > Badge), three viewports, three grounds.
+    // The reduced-motion control and breadcrumb chevrons are glyphs.
+    expect(bar).toContain('data-testid="library-breadcrumb"')
+    expect(bar).toContain('href="/library"')
+    expect(bar).toContain('href="/library/primitives"')
+    expect(countWords(bar)).toBe(9)
+
+    const matrix = await Effect.runPromise(
+      HtmlServer.renderToHtml(LibraryShell, { ...badge, story: "matrix" })
+    )
+    const matrixBar = matrix.html.slice(matrix.html.indexOf("<header"), matrix.html.indexOf("</header>"))
+    expect(matrixBar).toContain('href="/library/primitives/badge"')
+    expect(matrixBar).toContain('data-testid="library-crumb-story"')
+    expect(matrixBar).toContain(">Matrix<")
   })
 
   it("renders a matrix story as a grid", async () => {

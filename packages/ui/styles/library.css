@@ -160,6 +160,72 @@
     min-width: 0;
     padding: 0 16px 0 8px;
   }
+  .oa-lib-breadcrumb {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .oa-lib-breadcrumb-list {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .oa-lib-breadcrumb-item {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .oa-lib-breadcrumb-link {
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 6px;
+    border-radius: var(--_radius-control);
+    color: var(--_ink-muted);
+    font-size: 13px;
+    line-height: 18px;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color var(--_fast) var(--_ease), background-color var(--_fast) var(--_ease);
+  }
+  .oa-lib-breadcrumb-link:hover {
+    background: var(--_surface-1);
+    color: var(--_ink-primary);
+  }
+  .oa-lib-breadcrumb-link:focus-visible {
+    outline: 1px solid var(--_hairline-strong);
+    outline-offset: 1px;
+  }
+  .oa-lib-breadcrumb-sep {
+    display: inline-flex;
+    align-items: center;
+    flex: none;
+    color: var(--_ink-faint);
+  }
+  .oa-lib-breadcrumb-current {
+    padding-left: 4px;
+  }
+  .oa-lib-breadcrumb-component {
+    padding: 0 6px;
+  }
+  .oa-lib-breadcrumb-component .oa-lib-title {
+    color: inherit;
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .oa-lib-breadcrumb-story-name {
+    overflow: hidden;
+    padding-left: 4px;
+    color: var(--_ink-primary);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 21px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .oa-lib-title {
     margin: 0;
     overflow: hidden;
@@ -602,6 +668,9 @@
     }
     .oa-lib-bar {
       padding-left: 52px;
+    }
+    .oa-lib-breadcrumb [data-crumb="root"] {
+      display: none;
     }
     .oa-lib-scroll {
       padding: 8px 0 24px;

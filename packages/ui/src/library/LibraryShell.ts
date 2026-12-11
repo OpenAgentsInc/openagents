@@ -438,6 +438,65 @@ export const LibraryShell = Html.component({
         )
       )
 
+    const isNonDefaultStory = story !== file.stories[0]
+    const breadcrumb = h.nav
+      .class("oa-lib-breadcrumb")
+      .attrs({ "aria-label": "Breadcrumb", "data-testid": "library-breadcrumb" })
+      .children(
+        h.ol.class("oa-lib-breadcrumb-list").children(
+          h.li.class("oa-lib-breadcrumb-item").attrs({ "data-crumb": "root" }).children(
+            h.a
+              .class("oa-lib-breadcrumb-link")
+              .attrs({ href: "/library", "data-testid": "library-crumb-root" })
+              .children("Library")
+          ),
+          h.li
+            .class("oa-lib-breadcrumb-sep")
+            .attrs({ "aria-hidden": "true", "data-crumb": "root" })
+            .children(Icon(h, { name: "chevron-right", size: 14 })),
+          h.li.class("oa-lib-breadcrumb-item").attrs({ "data-crumb": "group" }).children(
+            h.a
+              .class("oa-lib-breadcrumb-link")
+              .attrs({
+                href: `/library/${file.groupSlug}`,
+                "data-testid": "library-crumb-group"
+              })
+              .children(file.group)
+          ),
+          h.li
+            .class("oa-lib-breadcrumb-sep")
+            .attrs({ "aria-hidden": "true", "data-crumb": "group" })
+            .children(Icon(h, { name: "chevron-right", size: 14 })),
+          h.li.class("oa-lib-breadcrumb-item oa-lib-breadcrumb-current").children(
+            isNonDefaultStory
+              ? h.a
+                .class("oa-lib-breadcrumb-link oa-lib-breadcrumb-component")
+                .attrs({ href: libraryPath(file), "data-testid": "library-crumb-component" })
+                .children(
+                  h.h1.class("oa-lib-title").attrs({ "data-testid": "library-title" }).children(file.title)
+                )
+              : h.h1
+                .class("oa-lib-title")
+                .attrs({ "aria-current": "page", "data-testid": "library-title" })
+                .children(file.title)
+          ),
+          isNonDefaultStory
+            ? h.li
+              .class("oa-lib-breadcrumb-sep")
+              .attrs({ "aria-hidden": "true" })
+              .children(Icon(h, { name: "chevron-right", size: 14 }))
+            : null,
+          isNonDefaultStory
+            ? h.li.class("oa-lib-breadcrumb-item oa-lib-breadcrumb-story").children(
+              h.span
+                .class("oa-lib-breadcrumb-story-name")
+                .attrs({ "aria-current": "page", "data-testid": "library-crumb-story" })
+                .children(story.name)
+            )
+            : null
+        )
+      )
+
     return h.div
       .class("oa-lib-root oa-lib-shell")
       .attrs({
@@ -465,7 +524,7 @@ export const LibraryShell = Html.component({
           ),
         h.main.class("oa-lib-main").children(
           h.header.class("oa-lib-bar").children(
-            h.h1.class("oa-lib-title").attrs({ "data-testid": "library-title" }).children(file.title),
+            breadcrumb,
             chips
           ),
           h.div.class("oa-lib-scroll").children(
