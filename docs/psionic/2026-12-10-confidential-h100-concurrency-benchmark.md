@@ -3,12 +3,22 @@
 **Date:** `2026-12-10`  
 **Node:** `oa-conf-h100-us-1` (`us-central1-a`, GCP `a3-highgpu-1g`, 7-day non-preemptible `FLEX_START`, `~$5.23/hr`)  
 **Silicon & TEE:** 26 vCPUs, 234 GiB RAM, **Intel TDX** (`/dev/tdx_guest`, 8,000-byte DCAP Quote v4) + **1× NVIDIA H100 SXM5 80 GB HBM3** (`580.196.07` Secure-Boot signed open driver, `CC status: ON`, `CC Environment: PRODUCTION`, `ready`)  
-**Engine & Model:** Zero-Python `psionic-qwen4-serve` (`OpenAgentsInc/psionic@27a9f57`, Coax `0.53.0`, CUDA `12.8.93`, prebuilt `sm_90`-only `qwen4-kernels-cuda.ptxb`), `Qwen4-35B-A3B-Q4_K_M` (3 shards, `ggml-org`) + `mtp-Qwen4-35B-A3B-Q4_0.gguf` (`--draft-k 2`), `--ctx-size 32768`, **`--zdr`** (GPU KV/activation zeroing), bound strictly to `127.0.0.1:8093`  
+**Engine & Model:** Zero-Python `psionic-qwen4-serve` (baseline `OpenAgentsInc/psionic@27a9f57` → optimized `OpenAgentsInc/psionic@b01c6499`, Coax `0.53.0`, CUDA `12.8.93`, prebuilt `sm_90`-only `qwen4-kernels-cuda.ptxb`), `Qwen4-35B-A3B-Q4_K_M` (3 shards, `ggml-org`) + `mtp-Qwen4-35B-A3B-Q4_0.gguf`, **`--zdr`** (GPU KV/activation zeroing), bound strictly to `127.0.0.1:8093`  
 **Companion Runbook:** [confidential-h100-tdx-psionic-runbook.md](../googlecloud/confidential-h100-tdx-psionic-runbook.md) · [06 · Zero Data Retention (ZDR)](../encryption/06-zero-data-retention-zdr.md)
 
 ---
 
 ## 1. Executive Summary
+
+> **2026-12-10 Post-Optimization Update (`OpenAgentsInc/psionic@3183ea8c` / `b01c6499`, issues `#1222`–`#1225`):**
+> After landing `sm_90` `OA_LB` occupancy bounds, K-tightened MTP `K=3` wired into multi-slot `serve`, multi-slot CUDA Graph capture + 8-stream DAG fork-join (`--max-slots 32`), zero-VRAM `Q8_0 → Q8S` dense trunk repacking with 128-bit streaming `cu_ldg_cs_u32x4`, and zero-spill `q4_shexp_gu_q8_0_dp4a`:
+> - **Single-stream decode (`C = 1`):** `72.2 → 125.4 tok/s` (**`+73.7%`** on generic bench prompts; **`151–181.7 tok/s`** on code/math prompts with MTP `K=3`; non-speculative `C = 1` `72.2 → 98.15 tok/s`, **`+36%`**).
+> - **8 concurrent users (`C = 8`):** `144.1 → 196.9 tok/s` aggregate (**`+36.6%`**, **`30.8 tok/s`/user** vs. `20.9 tok/s`/user).
+> - **Peak aggregate output (`C = 64`, `--max-slots 32 --draft-k 3 --zdr`):** `144.8 → 221.0 tok/s` (**`+52.6%`**, **`0/64` failures**, `29.3 GiB / 80 GiB` VRAM, cutting `C = 64` wave wall time from `56.6 s → 37.1 s`, **`-34.5%`**) and lowering 100%-util Confidential H100 output cost from **`$10.03 → $6.57 / 1M` tokens**.
+> - **Production `v11a_champion` LoRA (`1,048,576` ctx, `--max-slots 32 --draft-k 3 --zdr`):** `111.6 tok/s` `C=1` decode, `176.8 tok/s` `C=8` agg (`26.7 tok/s`/user), `208.4 tok/s` `C=32` agg at `26.5 GiB` VRAM (`0` failures).
+> See **[Section 6](#6-post-optimization-re-benchmark-psionic3183ea8c--b01c6499-12221225)** for full before/after tables.
+
+Baseline (`psionic@27a9f57`, before `#1222`–`#1225`):
 
 - **Zero failures across 204 live concurrent streaming requests (`0%` error rate, `0` HTTP 503s)** — tested up to **`C = 64` simultaneous in-flight requests** (`8,192` output tokens in a single wave, hitting `PS_BATCH_MAX_POOL = 64`).
 - **Recommended production setting on 80 GB Confidential H100:** **`--max-slots 8 --prefix-slots 8`** (the current CLI ceiling of `psionic-qwen4-serve`). Compared to default `--max-slots 4`:
@@ -103,7 +113,63 @@ Tested concurrent requests sharing an identical `~2,320`-token Agent Q system pr
 
 ---
 
-## 6. Reproducing This Benchmark
+## 6. Post-Optimization Re-Benchmark (`psionic@3183ea8c` / `b01c6499`, `#1222`–`#1225`)
+
+Following the initial baseline sweeps above, we implemented, A/B-tested, and shipped four sets of Psionic CUDA / server optimizations directly to `OpenAgentsInc/psionic` `main` (`3f636c01`, `0658f4fb`, `ee597617`, `319cebb0`, `3183ea8c`, `b01c6499`) and redeployed live on `oa-conf-h100-us-1`:
+
+1. **`#1222` (`3f636c01`, `b01c6499`) — Reliability & Multi-Slot LoRA:** Fixed `ps_zero_slot_kv_and_act` (`hp->key_length`), metadata-only shard-0 loading (`ggml-org` 3-shard `Q4_K_M`), per-tensor CUDA 2D LoRA binding (fixing attention/GDN-only LoRA CUDA error 700), hidden `Q4K_HC_MIX_GATE_T` dispatch bug on CUDA `--lora`, and `Q4CudaLoraBind.target_off` byte-offset matching so all cloned batch slots apply loaded LoRA adapters.
+2. **`#1223` (`0658f4fb`) — `sm_90` Occupancy + Live MTP `K=3` in Multi-Slot Serve:** Extended `OA_LB(N, M)` launch bounds to `__CUDA_ARCH__ >= 860` (`sm_90`/`sm_120`), moved `q4_gdn_scan_warp4` to `lb128_4`, K-tightened `blk.40` draft graph unrolling to active `draft_k`, enabled CUDA Graphs + per-slot MTP state on cloned batch slots, wired `qwen4_step_mtp()` into `q4_batch_worker_step()` for `n_dec == 1`, and reduced `ps_batch_sample_logits()` top-64 scan from `O(K^2·V)` to single-pass `O(V)`.
+3. **`#1224` (`ee597617`, `3183ea8c`) — Multi-Slot CUDA Graphs + 8-Stream Fork-Join + 32 Slots:** Added a 16-entry LRU CUDA Graph cache for `qwen4_step_slots` (`n_slots = 2..32`), 8-stream parallel CUDA Graph fork-join (`slot_streams[8]`) across PLE/GDN/QSA slot loops, chunked LM head projection, raised `--max-slots` from `8 → 32` (with `kv_budget_tokens` clamped to `CB_LIVE_MAX_KV = 16,777,216` for `1M` ctx), raised `use_mma_bf16` threshold from `n_tokens >= 16 → >= 48` (eliminating the `C=16` sparse-MoE MMA cliff), and routed batch `top_k <= 64` sampling through GPU 2-stage top-64 (512 B D2H).
+4. **`#1225` (`319cebb0`) — Zero-VRAM `Q8_0 → Q8S` Dense Repacking + `u32x4` Streaming + Zero-Spill Shexp:** Repacked all 13 trunk `Q8_0` dense projections into 32-byte aligned `Q8S` at session open and freed the raw buffers (`0 MiB` net VRAM delta), added 128-bit streaming `cu_ldg_cs_u32x4` to `q4_dp4a_q8s` for `rows > 260`, and moved `q4_shexp_gu_q8_0_dp4a` from `lb256 → lb256_2` (eliminating its 96-byte `sm_90` inner-loop local-memory spill).
+
+### 6.1 Apples-to-Apples Sweep — Base `Qwen4-35B-A3B-Q4_K_M` (`--max-slots 32 --prefix-slots 4 --draft-k 3 --ctx-size 32768 --zdr`)
+
+| Concurrency (`C`) | Completed / Failed | Wall Time (Before → After) | Aggregate Out `tok/s` (Before → After) | Gain | Per-User Decode `tok/s` (Before → After) | TTFT p50 / max | Peak VRAM | Peak Power |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **`1`** | `1 / 0` | `1.93 s → 1.18 s` | `66.2 → 108.2` | **`+63.5%`** | `72.2 → 125.4` (**`+73.7%`**) | `159.5 / 159.5 ms` | `28,858 MiB` | `237.8 W` |
+| **`2`** | `2 / 0` | `2.68 s → 2.15 s` | `95.4 → 119.4` | **`+25.1%`** | `53.9 → 69.9` (**`+29.6%`**) | `310.8 / 311.1 ms` | `28,866 MiB` | `236.9 W` |
+| **`4`** | `4 / 0` | `4.34 s → 3.22 s` | `118.1 → 159.1` | **`+34.8%`** | `34.3 → 49.0` (**`+42.7%`**) | `600.3 / 601.0 ms` | `28,872 MiB` | `251.8 W` |
+| **`8`** | `8 / 0` | `7.11 s → 5.20 s` | `144.1 → 196.9` | **`+36.6%`** | `20.9 → 30.8` (**`+47.4%`**) | `1,215 / 1,216 ms` | `28,884 MiB` | `266.1 W` |
+| **`16`** | `16 / 0` | `14.25 s → 9.53 s` | `143.7 → 215.0` | **`+49.6%`** | `20.8` *(8q)* → `16.5` *(0q)* | `1,710 / 2,551 ms` | `28,928 MiB` | `278.6 W` |
+| **`32`** | `32 / 0` | `28.37 s → 18.69 s` | `144.4 → 219.1` | **`+51.8%`** | `21.2` *(24q)* → `8.4` *(0q)* | `3,331 / 5,307 ms` | `29,152 MiB` | `287.2 W` |
+| **`64`** | `64 / 0` | `56.57 s → 37.07 s` | `144.8 → 221.0` | **`+52.6%`** | `21.0` *(56q)* → `8.0` *(32q)* | `11,823 / 23,820 ms` | `29,284 MiB` | `291.9 W` |
+
+- **Single-stream CLI MTP `K=3` on real code/math prompts (`--n-predict 96`, `22.40 GiB` VRAM):**
+  - Non-speculative `C=1` decode: **`98.15 tok/s`** (`+36%` vs. `72.2` baseline)
+  - C binary search: **`151.16 tok/s`** (`avg_accept = 2.129`)
+  - Python LRU dataclass: **`145.40 tok/s`** (`avg_accept = 1.969`)
+  - Math word problem: **`181.72 tok/s`** (`avg_accept = 2.654`)
+- **Updated Cost / 1M Output Tokens (Confidential H100 Flex-Start @ `~$5.23/hr`):**
+  - Peak sustained output (`C >= 32`): **`221.0 tok/s`** = **`795,600 tok/hr`** → **`$6.57 / 1M` output tokens** (down from `$10.03 / 1M`, **`-34.5%`**).
+
+### 6.2 Live Production Service — `v11a_champion` LoRA + `1,048,576` (`1M`) Context + `--max-slots 32 --draft-k 3 --zdr`
+
+Verified against live `psionic-qwen4-conf.service` (`CC status: ON`, `PRODUCTION`, `ready`, `/dev/tdx_guest`, `26,548 MiB / 81,559 MiB` VRAM):
+
+| Concurrency (`C`) | Completed / Failed | Wall Time | Aggregate Out (`tok/s`) | Per-User Decode (`tok/s` mean / min) | TTFT p50 / max | Peak VRAM |
+|---:|---:|---:|---:|---:|---:|---:|
+| **`1`** | `1 / 0` | `1.32 s` | **`97.3`** | **`111.6`** / `111.6` | `166.4 / 166.4 ms` | `26,548 MiB` |
+| **`4`** | `4 / 0` | `3.64 s` | **`140.9`** | **`41.1`** / `40.5` | `457.4 / 634.4 ms` | `26,548 MiB` |
+| **`8`** | `8 / 0` | `5.79 s` | **`176.8`** | **`26.7`** / `25.7` | `780.4 / 1,263 ms` | `26,548 MiB` |
+| **`16`** | `16 / 0` | `10.13 s` | **`202.2`** | **`15.4`** / `13.9` | `1,748 / 2,563 ms` | `26,548 MiB` |
+| **`32`** | `32 / 0` | `19.66 s` | **`208.4`** | **`7.9`** / `6.9` | `3,510 / 5,295 ms` | `26,548 MiB` |
+| **2,334-tok ZDR (`C=1`)** | `1 / 0` | `3.51 s` | `36.4` | **`98.7`** *(vs. `67.4` base, `+46.5%`)* | `2,226 / 2,226 ms` | `26,548 MiB` |
+| **2,334-tok ZDR (`C=4`)** | `4 / 0` | `14.57 s` | `35.1` | **`38.7`** *(vs. `24.9` base, `+55.5%`)* | `11,286 / 11,286 ms` | `26,548 MiB` |
+| **2,334-tok ZDR (`C=8`)** | `8 / 0` | `25.34 s` | `40.4` | **`26.0`** *(vs. `15.3` base, `+69.8%`)* | `20,432 / 20,434 ms` | `26,548 MiB` |
+
+### 6.3 Empirical Findings & Remaining High-Leverage Opportunities
+- **Raw H100 CC HBM3 bandwidth measured:** **`2,977.3 GB/s`** (`0.180 ms / 512 MB`) — HBM3 runs at full native speed inside NVIDIA CC.
+- **Tested & rejected on H100 (kept disabled):**
+  - `WY-GDN` (`Q4K_GDN_WY_PREP64` + `APPLY64_MMA`): `14%` slower than `q4_gdn_scan_warp4` on 2.8K–5.5K prefills because GDN scan is only 1.4% of prefill.
+  - `Q4K_GDN_FUSED_1`: `3.6%` slower on `C=1` (`80.45` vs. `83.49 tok/s`) because 16 CTAs underutilize 132 H100 SMs.
+  - GPU-resident PLE (`10.9 GiB` VRAM): host PLE mmap measured only `0.17–0.38 ms/step` (`0.5%` of step) on the 229 GiB RAM H100 because hot PLE pages stay resident in Linux page cache.
+- **Remaining open roadmap:**
+  - `OpenAgentsInc/psionic#1225`: Hopper `sm_90` FP8 / `wgmma` + TMA Tensor Core kernels for `> 20,000 tok/s` long-prompt prefill, and Blackwell `sm_120` NVFP4 kernels for `g4-standard-48`.
+  - `OpenAgentsInc/psionic#1226`: DFlash2 `B=8` checkpoint deployment + multi-slot (`C >= 2`) speculative verification.
+
+---
+
+## 7. Reproducing This Benchmark
 
 On any Confidential GPU node bootstrapped via [`scripts/gcp-confidential-gpu/bootstrap.sh`](../../scripts/gcp-confidential-gpu/bootstrap.sh):
 

@@ -26,9 +26,9 @@ DRIVER_BRANCH="580"
 CUDA_MAJOR_MINOR="12-8"
 SERVE_PORT="8093"
 CTX_SIZE="1048576"
-MAX_SLOTS="8"
-DRAFT_K="2"
-PREFIX_SLOTS="8"
+MAX_SLOTS="32"
+DRAFT_K="3"
+PREFIX_SLOTS="4"
 LORA_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/runs/full40-surgical-v9/v13_native_tight/step_090"
 ENABLE_LORA_ON_START="0"
 SKIP_BUILD="0"
@@ -53,8 +53,9 @@ Bootstrap options:
   --driver-branch VER       Ubuntu signed open driver branch (default: 580)
   --port PORT               Loopback listen port (default: 8093, always bound to 127.0.0.1)
   --ctx-size N              Context window (default: 1048576)
-  --max-slots N             Active concurrent batch slots 1..8 (default: 8)
-  --draft-k N               MTP draft tokens (default: 2)
+  --max-slots N             Active concurrent batch slots 1..32 (default: 32)
+  --draft-k N               MTP draft tokens (default: 3)
+  --prefix-slots N          Prefix cache slots (default: 4)
   --lora-gcs-dir URI        GCS folder for optional surgical LoRA staging (or "none")
   --enable-lora             Pass --lora to psionic-qwen4-serve on boot (default: stage only)
   --skip-build              Reuse existing /mnt/nvme/bin/psionic-qwen4-serve + .ptxb
@@ -76,7 +77,8 @@ while [[ $# -gt 0 ]]; do
     --driver-branch)  DRIVER_BRANCH="$2"; shift 2 ;;
     --port)           SERVE_PORT="$2"; shift 2 ;;
     --ctx-size)       CTX_SIZE="$2"; shift 2 ;;
-    --max-slots)      MAX_SLOTS="$2"; PREFIX_SLOTS="$2"; shift 2 ;;
+    --max-slots)      MAX_SLOTS="$2"; shift 2 ;;
+    --prefix-slots)   PREFIX_SLOTS="$2"; shift 2 ;;
     --draft-k)        DRAFT_K="$2"; shift 2 ;;
     --lora-gcs-dir)   LORA_GCS_DIR="$2"; shift 2 ;;
     --enable-lora)    ENABLE_LORA_ON_START="1"; shift ;;
@@ -314,7 +316,8 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
     COAX_MUTATION=0 bash vendor/coax/coax/build.sh
   fi
 
-  # Guardrail patches for upstream psionic edge cases encountered during 2026-12-10 live H100 bring-up:
+  # Guardrail patches (1)-(3) are now upstreamed in OpenAgentsInc/psionic@b01c6499
+  # (#1222-#1225); kept idempotent below for older --psionic-ref pins.
   # (1) ps_zero_slot_kv_and_act: Qwen4GGUFHParams uses key_length (not head_dim).
   sed -i 's/hp->head_dim/hp->key_length/g' psionic/platform/qwen4-cuda.c
   # (2) ggml-org 3-shard Q4_K_M/Q8_0 splits carry a metadata-only shard 0 (0 tensors).

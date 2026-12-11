@@ -106,12 +106,9 @@ Every step below is automated inside [`provision.sh`](../../scripts/gcp-confiden
    - **Always pass `CUBIN_ARCHES=90 PTX_ARCHES=90` (for H100) or `120` (for RTX PRO 6000):**
      - Without `CUBIN_ARCHES`, `qwen4-cuda-build.sh` compiles 6 GPU architectures in parallel (`170 MB` `.ptxb`).
      - Without `.ptxb`, single-threaded NVRTC JIT on the 74K-line `.cu` takes **4.5 minutes** on every cold boot (`272,036 ms`), whereas a prebuilt `sm_90`-only `.ptxb` (`64 MB`) loads in **`95.6 ms`** (**13 seconds** total cold start).
-   - **Upstream Psionic patches applied automatically by `bootstrap.sh` (as of `psionic@27a9f57`):**
-     1. `psionic/platform/qwen4-cuda.c` (`ps_zero_slot_kv_and_act`): replaces `hp->head_dim` with `hp->key_length`.
-     2. `psionic/platform/qwen4-gguf.c`: permits metadata-only shard 0 (`n_tensors == 0` when `i == 0 && g->n_shards > 1`) required by `ggml-org/Qwen4-35B-A3B-GGUF` 3-shard `Q4_K_M` / `Q8_0` splits.
-     3. `psionic/platform/qwen4-cuda.c` (`Q4CudaLoraBind.target_off`): matches LoRA bindings by byte offset within `Qwen4Session` so cloned batch slots (`--max-slots > 1`) apply loaded LoRA adapters instead of comparing `&primary->layers[il]` pointers against `&slot->layers[il]`. Verified live on `oa-conf-h100-us-1` (`v11a_champion`, `--max-slots 8`, `C=2` concurrent reasoning-on + reasoning-off): `0/5` refusals vs `3/3` refusals before the fix.
-     4. `psionic/platform/{batch-scheduler.{h,c},qwen4-cuda.c,qwen4-serve.c}`: batched multi-turn prefix cache restoration (`qwen4_prefix_query_match` + `ps_batch_list_unfilled_queued` + turn-boundary snapshot save before `<|im_start|>assistant\n<think>...` + preserving tenant `salt_id` after `qwen4_session_fork_state` + `usable_len` `req_n = pos + 1` fix + H100 `max_batch=1024` / `prefill_chunk=512`). Verified live on `oa-conf-h100-us-1`: multi-step tool-call turns (`reasoning_effort="low"`) hit **`98.1%` cache (`317.8 ms` TTFT, `105.8 tok/s` decode)**; 6-step growing chat (`5K → 17K`) stays flat at **`~2.1–2.2s` TTFT** (`86.3%` cached) vs `52.5s` uncached; concurrent `C=2` decode stays at **`86.9 tok/s`** vs `11.4–13.1 tok/s` before.
-   - **Known issue (`psionic@27a9f57`):** Passing `--lora` with attention/GDN-only safetensors cartridges (`v13_native_tight`) currently triggers `q4_moe_up_gate: CUDA error 700` on CUDA; `bootstrap.sh` stages the LoRA to `/mnt/nvme/models/lora/active/` and keeps `--lora` opt-in (`--enable-lora`) until that upstream CUDA LoRA fix lands.
+   - **Upstream Psionic patches (`OpenAgentsInc/psionic@b01c6499`, `#1222`–`#1225`):**
+     1. **Now upstreamed in `psionic@b01c6499`** (kept as idempotent guards in `bootstrap.sh` for older `--psionic-ref` pins): `ps_zero_slot_kv_and_act` (`hp->key_length`), metadata-only shard 0 (`n_tensors == 0`), per-tensor CUDA 2D LoRA binding + `Q4K_HC_MIX_GATE_T` fix (attention/GDN-only LoRAs like `v13_native_tight` and `v11a_champion` now run cleanly with zero CUDA 700 errors), `Q4CudaLoraBind.target_off` byte-offset matching for cloned batch slots (`--max-slots > 1`), `sm_90`/`sm_120` `OA_LB` launch bounds, multi-slot CUDA Graph capture + 8-stream fork-join (`--max-slots 32`), `kv_budget_tokens` clamping to `CB_LIVE_MAX_KV` (`16M`) for `1M` ctx × `32` slots, zero-VRAM `Q8_0 → Q8S` dense repacking with `cu_ldg_cs_u32x4`, and zero-spill `q4_shexp_gu_q8_0_dp4a`.
+     2. **Applied by `bootstrap.sh` (`psionic/platform/{batch-scheduler.{h,c},qwen4-cuda.c,qwen4-serve.c}`):** batched multi-turn prefix cache restoration (`qwen4_prefix_query_match` + `ps_batch_list_unfilled_queued` + turn-boundary snapshot save before `<|im_start|>assistant\n<think>...` + preserving tenant `salt_id` after `qwen4_session_fork_state` + `usable_len` `req_n = pos + 1` fix + H100 `max_batch=1024` / `prefill_chunk=512`). Verified live on `oa-conf-h100-us-1`: multi-step tool-call turns (`reasoning_effort="low"`) hit **`98.1%` cache (`317.8 ms` TTFT, `105.8 tok/s` decode)**; 6-step growing chat (`5K → 17K`) stays flat at **`~2.1–2.2s` TTFT** (`86.3%` cached) vs `52.5s` uncached; concurrent `C=2` decode stays at **`86.9 tok/s`** vs `11.4–13.1 tok/s` before.
 
 6. **Loopback Isolation, `--zdr`, and TLS/Tunnel Exposure:**
    - `psionic-qwen4-conf.service` binds **strictly to `127.0.0.1:8093`** with **`--zdr`** (zero data retention + `ps_zero_slot_kv_and_act` GPU KV/activation zeroing on slot release).
@@ -151,18 +148,18 @@ Because `FLEX_START` has a hard 7-day (`604800s`) hypervisor termination limit (
   - `NVIDIA H100 80GB HBM3` · Driver `580.196.07` (Secure-Boot signed `linux-modules-nvidia-580-server-open-7.0.0-1021-gcp`)
   - `CC status: ON` · `CC Environment: PRODUCTION` · `Confidential Compute GPUs Ready state: ready`
 - **Runtime & Storage:**
-  - `OpenAgentsInc/psionic@27a9f57` + `OpenAgentsInc/coax` `0.53.0` + CUDA `12.8.93`
-  - `qwen4-kernels-cuda.ptxb` (`64 MB`, `sm_90`-only): loaded in **`95.6 ms`** (13 s cold start)
-  - Model: `Qwen4-35B-A3B-Q4_K_M` (3 shards, `ggml-org`) + `mtp-Qwen4-35B-A3B-Q4_0.gguf` (`K=2`) + `--lora /mnt/nvme/models/lora/v11a_champion/adapter_model.safetensors`, **`1,048,576` (`1M`) ctx** (elastic `32,768`-token `kv_q8` pages on 10 QSA + 1 MTP attention layers, O(1) recurrent state on 30 GDN layers), `8` batch/prefix slots, **`--zdr`**
-  - Memory: `22,886 MiB / 81,559 MiB` VRAM idle (`20,691 MB` allocated, `57.7 GiB` free VRAM; `24,348 MiB` after live `49,464`-token needle-in-a-haystack verification crossing the `32K → 64K` elastic KV page boundary with exact needle retrieval) · `10,987 MB` host PLE · `750 GiB` NVMe RAID0 at `/mnt/nvme`
+  - `OpenAgentsInc/psionic@b01c6499` (`#1222`–`#1225`) + `OpenAgentsInc/coax` `0.53.0` + CUDA `12.8.93`
+  - `qwen4-kernels-cuda.ptxb` (`64 MB`, `sm_90`-only): loaded in **`94–98 ms`** (13 s cold start)
+  - Model: `Qwen4-35B-A3B-Q4_K_M` (3 shards, `ggml-org`) + `mtp-Qwen4-35B-A3B-Q4_0.gguf` (`--draft-k 3`) + `--lora /mnt/nvme/models/lora/v11a_champion/adapter_model.safetensors`, **`1,048,576` (`1M`) ctx** (elastic `32,768`-token `kv_q8` pages on 10 QSA + 1 MTP attention layers, O(1) recurrent state on 30 GDN layers), **`32` batch slots** (`4` prefix slots), **`--zdr`**
+  - Memory: `26,548 MiB / 81,559 MiB` VRAM active (`20,691 MB` allocated, `55.0 GiB` free VRAM; `24,348 MiB` verified across the `32K → 64K` elastic KV page boundary with exact needle retrieval) · `10,987 MB` host PLE · `750 GiB` NVMe RAID0 at `/mnt/nvme`
   - Socket: `LISTEN 127.0.0.1:8093` (loopback only)
 
 ### Live `/v1/chat/completions` Streaming Benchmarks (Inside TDX + H100 CC)
 
-| Turn | Prompt | Completion Tokens | TTFT | Decode Throughput | End-to-End Throughput |
-|---|---|---:|---:|---:|---:|
-| **Turn 1 (warmup)** | Python binary search + complexity | `160` | **`164.3 ms`** | **`72.2 tok/s`** | `67.2 tok/s` |
-| **Turn 2 (steady-state code)** | TypeScript `O(1)` LRU cache | `256` | **`153.4 ms`** | **`72.1 tok/s`** | `69.1 tok/s` |
-| **Turn 3 (prose)** | Intel TDX + Hopper CC explanation | `256` | **`158.4 ms`** | **`72.1 tok/s`** | `69.0 tok/s` |
+| Configuration (`oa-conf-h100-us-1`, `--zdr`) | `C=1` Decode | `C=8` Aggregate (`per-user`) | `C=32` Aggregate | `C=64` Aggregate | Peak VRAM |
+|---|---:|---:|---:|---:|---:|
+| **Baseline (`psionic@27a9f57`, `--max-slots 8 --draft-k 2`)** | `72.2 tok/s` | `144.1 tok/s` (`20.9`/u) | `144.4 tok/s` | `144.8 tok/s` | `24,168 MiB` |
+| **Optimized Base (`psionic@3183ea8c`, `--max-slots 32 --draft-k 3`, 32K)** | **`125.4 tok/s`** (`+73.7%`) | **`196.9 tok/s`** (`30.8`/u, `+36.6%`) | **`219.1 tok/s`** (`+51.8%`) | **`221.0 tok/s`** (`+52.6%`) | `29,284 MiB` |
+| **Live Production (`psionic@b01c6499`, `v11a_champion` LoRA, `1M` ctx, 32 slots)** | **`111.6 tok/s`** | **`176.8 tok/s`** (`26.7`/u) | **`208.4 tok/s`** | — | `26,548 MiB` |
 
-*(Note: `psionic-qwen4-serve` on `Q4_K_M` is currently utilizing only a small fraction of H100's 3.35 TB/s HBM3 bandwidth due to un-repacked scalar FP32 MoE fallbacks documented in [2026-12-06-qwen4-rtx-pro-6000-audit-and-optimization-plan.md](../desktop/2026-12-06-qwen4-rtx-pro-6000-audit-and-optimization-plan.md); as those CUDA MoE kernels land in `OpenAgentsInc/psionic`, re-running `bootstrap.sh` on this exact H100 node will scale single-stream decode well past `400–1,000+ tok/s`.)*
+*(Full concurrency & MTP `K=3` code/math tables (`151–181.7 tok/s` single-stream) are documented in [2026-12-10-confidential-h100-concurrency-benchmark.md](../psionic/2026-12-10-confidential-h100-concurrency-benchmark.md). Remaining Hopper FP8/`wgmma`+TMA prefill and DFlash2 `B=8` work is tracked in `OpenAgentsInc/psionic#1225` and `#1226`.)*
