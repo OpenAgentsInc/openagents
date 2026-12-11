@@ -12,6 +12,7 @@ Real-time cloud voice SDK for OpenAgents Desktop, Web, iOS, Android, and CLI, bu
 | `@openagentsinc/voice/audio` | Zero-WASM PCM16/Float32 resampling, base64 codec, RMS metering, and browser WebAudio `AudioWorklet` capture + 24 kHz barge-in playback |
 | `@openagentsinc/voice/client` | `GeminiLiveVoiceSession` real-time bidirectional conversation manager |
 | `@openagentsinc/voice/tokens` | Server / Electron-Main ephemeral token minter (`POST /v1beta/auth_tokens`) and prebuilt voice catalog helper |
+| `@openagentsinc/voice/psionic-csm` | Local Apple Metal `psionic-csm-serve` Effect v4 client (`health`, `speakWav`, `speakStream` 24 kHz PCM16/Float32 with `Segment[]` context & `< 5 ms` `AbortSignal` barge-in, `setLora`, `smartTurn`) |
 
 ## Sarah (`Sulafat`) Default Preset
 

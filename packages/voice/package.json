@@ -70,6 +70,11 @@
       "types": "./dist/types/src/tokens.d.ts",
       "import": "./dist/tokens.js"
     },
+    "./psionic-csm": {
+      "development": "./src/psionicCsm.ts",
+      "types": "./dist/types/src/psionicCsm.d.ts",
+      "import": "./dist/psionicCsm.js"
+    },
     "./package.json": "./package.json"
   },
   "dependencies": {

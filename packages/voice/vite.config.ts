@@ -18,6 +18,7 @@ export default defineConfig({
       "@openagentsinc/voice/client": path.resolve(here, "src/client.ts"),
       "@openagentsinc/voice/ambient": path.resolve(here, "src/ambientController.ts"),
       "@openagentsinc/voice/tokens": path.resolve(here, "src/tokens.ts"),
+      "@openagentsinc/voice/psionic-csm": path.resolve(here, "src/psionicCsm.ts"),
       "@openagentsinc/voice": path.resolve(here, "index.ts")
     }
   },
@@ -35,7 +36,8 @@ export default defineConfig({
         audio: path.resolve(here, "src/audio.ts"),
         client: path.resolve(here, "src/client.ts"),
         ambientController: path.resolve(here, "src/ambientController.ts"),
-        tokens: path.resolve(here, "src/tokens.ts")
+        tokens: path.resolve(here, "src/tokens.ts"),
+        psionicCsm: path.resolve(here, "src/psionicCsm.ts")
       },
       formats: ["es"]
     },
