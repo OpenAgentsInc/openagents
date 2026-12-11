@@ -436,8 +436,12 @@
   position: relative;
   display: flex;
   width: 100%;
+  height: auto;
   min-width: 0;
   flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
   border-radius: var(--oa-radius-composer);
   border: 1px solid var(--color-border);
   background: var(--color-surface-elevated);
